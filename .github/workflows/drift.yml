@@ -1,0 +1,73 @@
+name: drift
+
+on:
+  pull_request:
+
+concurrency:
+  group: drift-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  drift:
+    name: spec drift + quint parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout (Solidity)
+        uses: actions/checkout@v4
+        with:
+          path: membrane-solidity
+          fetch-depth: 0
+
+      - name: Checkout (Core)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/membrane-core
+          path: membrane-core
+          fetch-depth: 1
+        continue-on-error: true
+
+      - name: Run SPEC_MAP drift check
+        working-directory: membrane-solidity
+        env:
+          DRIFT_BASE: origin/${{ github.base_ref }}
+        run: |
+          git fetch origin "${{ github.base_ref }}":"refs/remotes/origin/${{ github.base_ref }}" || true
+          bash specs/scripts/check_drift.sh
+
+      - name: Quint baseline-tree parity (core ⊆ solidity)
+        run: |
+          set -e
+          if [ ! -d membrane-core/specs/quint ]; then
+            echo "::warning title=Core repo unavailable::membrane-core checkout not present; skipping baseline-tree parity."
+            exit 0
+          fi
+          fail=0
+          for sub in lib organs shared infrastructure compositions tests; do
+            core_dir="membrane-core/specs/quint/${sub}"
+            sol_dir="membrane-solidity/specs/quint/${sub}"
+            if [ ! -d "${core_dir}" ]; then
+              echo "::warning title=Missing core subtree::${core_dir} not present in membrane-core."
+              continue
+            fi
+            if [ ! -d "${sol_dir}" ]; then
+              echo "::error title=Missing solidity subtree::${sol_dir} is required (must mirror ${core_dir})."
+              fail=1
+              continue
+            fi
+            echo "::group::diff -r ${core_dir} ${sol_dir}"
+            if ! diff -r "${core_dir}" "${sol_dir}"; then
+              echo "::error title=Quint parity drift::${sub}/ diverges from membrane-core baseline."
+              fail=1
+            fi
+            echo "::endgroup::"
+          done
+
+          # solidity_lift/ is allowed to exist only on the Solidity side.
+          if [ -d membrane-solidity/specs/quint/solidity_lift ] \
+             && [ -d membrane-core/specs/quint/solidity_lift ]; then
+            echo "::error title=solidity_lift in core::solidity_lift/ must NOT exist in membrane-core."
+            fail=1
+          fi
+
+          exit "${fail}"

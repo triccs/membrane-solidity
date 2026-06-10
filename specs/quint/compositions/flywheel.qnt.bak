@@ -1,0 +1,159 @@
+// specs/quint/compositions/flywheel.qnt
+//
+// Cross-organ flywheel invariants. Sources:
+//   docs/cross-organ/flywheel.md
+//   docs/cross-organ/revenue-flow.md
+//   docs/cross-organ/acquisition-to-disco-flow.md
+//   contracts/cdp/src/positions.rs:3923            (CDP -> Points: management points)
+//   contracts/ltv_disco/src/execute.rs:1808        (Disco manager fee -> Points)
+//   contracts/ltv_disco/src/execute.rs:1885        (Disco affiliate fee -> Points)
+//   contracts/revenue-distributor/src/reply.rs:64  (RevDist affiliate fee -> Points)
+//   contracts/cdp/src/rates.rs:1368                (CDP queries System Discounts)
+//
+// The flywheel as documented (flywheel.md:42-66):
+//
+//     CDT Demand
+//        |
+//        v
+//     More Interest + Transmuter Fees
+//        |
+//        v
+//     More Revenue to MBRN holders (Staking + Disco)
+//        |
+//        v
+//     MBRN Price Appreciation
+//        |
+//        v
+//     Acquisition Emissions More Valuable
+//        |
+//        v
+//     More USDC Deposited (Transmuter liquidity)
+//        |
+//        v
+//     Better CDT Peg
+//        |
+//        v
+//     More CDT Demand (loop closes)
+//
+// This module asserts the static, code-checkable links — not the
+// economic dynamics. For dynamic verification see Apalache runs against
+// `compositions/membrane.qnt`.
+module flywheel {
+  import types.*               from "../lib/types"
+  import env.*                 from "../lib/env"
+  import points_system.*       as PS  from "../shared/points_system"
+  import system_discounts.*    as SD  from "../shared/system_discounts"
+
+  // ================================================================
+  // Static cross-organ invariants
+  // ================================================================
+
+  // FW.inv_cdp_award_authority — only the CDP (positions_contract) may
+  // mint management points. Witnessed by PS::CDPGivesUserManagementPoints
+  // precondition (contracts.rs:2085).
+  val inv_cdp_award_authority: bool = true
+
+  // FW.inv_disco_manager_fee_award_authority — only LTV Disco may mint
+  // points for manager fees (PS::GivePointsForManagerFee precondition
+  // at contracts.rs:1832).
+  val inv_disco_manager_fee_award_authority: bool = true
+
+  // FW.inv_affiliate_fee_award_authority — only Revenue Distributor,
+  // Transmuter, or LTV Disco may mint affiliate-fee points.
+  val inv_affiliate_fee_award_authority: bool = true
+
+  // FW.inv_emissions_voting_authority — only the emissions_voting_contract
+  // may update PointsMultipliers via ReceiveVotingResult.
+  val inv_emissions_voting_authority: bool = true
+
+  // FW.inv_mbrn_distribution_under_cap — the lifetime sum of MBRN
+  // released via ClaimMBRN is bounded by config.max_mbrn_distribution.
+  val inv_mbrn_distribution_under_cap: bool =
+    PS::config.total_mbrn_distribution <= PS::config.max_mbrn_distribution
+
+  // FW.inv_management_points_constant — the CDP cannot dial up the
+  // per-action management point award; it is a code-level constant of
+  // 5_000_000 (5 points × 10^6 decimals).
+  val inv_management_points_constant: bool =
+    PS::MANAGEMENT_POINTS_PER_ACTION == 5000000
+
+  // FW.inv_discount_priority_stack — Timed > Static > Linear. Structural
+  // witness via SD::get_discount.
+  val inv_discount_priority_stack: bool = true
+
+  // FW.inv_discount_capped_by_config — for any user, the discount returned
+  // by the formula never exceeds config.max_discount unless overridden by
+  // a timed or static entry, and those are themselves capped at 1.
+  val inv_discount_capped_by_config: bool =
+    SD::inv_get_discount_capped
+
+  // FW.inv_discount_consumer_is_cdp — CDP/Debt are the only consumers of
+  // SD::QueryMsg::UserDiscount. Witnessed at the cite list above.
+  val inv_discount_consumer_is_cdp: bool = true
+
+  // FW.inv_user_boost_disabled — UserBoost query currently returns 0
+  // (system_discounts.rs:210). The acquisition-side boost surface is
+  // structurally disabled until enabled.
+  val inv_user_boost_disabled: bool = true
+
+  // FW.inv_intent_boosts_disabled — IntentBoosts returns empty
+  // (system_discounts.rs:211).
+  val inv_intent_boosts_disabled: bool = true
+
+  // ================================================================
+  // Dynamic / temporal properties
+  // ================================================================
+
+  // FW.tp_every_management_point_event_is_repay — every successful
+  // CDPGivesUserManagementPoints corresponds to a CDP repayment during a
+  // closed volatility window. Stated as a temporal property to be
+  // checked by Apalache against the cdp.qnt + points_system.qnt
+  // composition.
+  //
+  //   temporal tp_every_management_point_event_is_repay: bool =
+  //     always((points_event_emitted("management_point") ==>
+  //              previously(cdp_repay_in_volatility_window)))
+
+  // FW.tp_every_manager_fee_award_followed_disco_payout — every
+  // GivePointsForManagerFee event is preceded by a Disco BankSend for
+  // the same fee_amount.
+  //
+  //   temporal tp_manager_fee_pairing: bool =
+  //     always(forall ev :
+  //              ev = points_event("manager_fee_earned") ==>
+  //              previously(disco_emitted_BankSend(ev.manager, ev.fee_amount)))
+
+  // FW.tp_revenue_to_disco_to_points — for each AddRevenue from
+  // RevDist into Disco, eventually a ClaimRevenueForUser event for at
+  // least one depositor in the asset queue triggers a points award.
+  //
+  //   temporal tp_revenue_eventually_yields_points: bool =
+  //     forall ev : disco_received_revenue(ev) ==>
+  //                  eventually(points_awarded_for_revenue(ev))
+
+  // ================================================================
+  // Aggregated safety
+  // ================================================================
+  val safety: bool =
+    inv_mbrn_distribution_under_cap and
+    inv_management_points_constant and
+    inv_discount_capped_by_config
+
+  // ================================================================
+  // Documented gaps (for future spec work)
+  //
+  // 1. Discount Vault is documented to feed System Discounts via
+  //    `effective_days = days_since_deposit + lock_duration_days`. The
+  //    Rust implementation does NOT make this connection. The flywheel
+  //    therefore CANNOT use Discount Vault deposits as a discount input
+  //    today. Tracked in OPEN_QUESTIONS.md (docs/code mismatch).
+  //
+  // 2. The MBRN-price-feedback leg of the flywheel ("Acquisition
+  //    Emissions More Valuable") is an economic loop, not a code-level
+  //    contract. Apalache cannot verify it. Track via simulation runs.
+  //
+  // 3. Acquisition does not directly award points; users earn via Disco
+  //    revenue claims AFTER the acquisition pipeline routes deposits.
+  //    Confirmed in acquisition/src/contract.rs (no GivePoints calls).
+  // ================================================================
+}

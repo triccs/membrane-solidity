@@ -1,0 +1,308 @@
+---
+name: evm-defi-audit
+description: Systematic security auditing of Solidity/EVM DeFi contracts. Use when the user asks to audit Solidity contracts, review EVM contract security, or check for vulnerabilities specific to Ethereum-style smart contracts. Mirrors the CosmWasm contract-audit skill's methodology but targets EVM-specific findings (reentrancy, ERC20 quirks, signature replay, CEI violations, MEV, donation attacks). Updates itself with "debug finds" from each audit session — the bottom of this file accumulates real findings to inform future scans.
+---
+
+# EVM DeFi Audit Skill
+
+Solidity-specific audit methodology. Patterns synthesized from common public DeFi audit findings (Sherlock, Code4rena, Spearbit, Trail of Bits, OpenZeppelin, Consensys Diligence) and from real findings on the Membrane port.
+
+> **Related:** `contract-audit` (membrane-core) is the CosmWasm analogue. A security audit is orthogonal to a *parity* audit — run the global `port-parity-audit` skill to catch coverage gaps a security pass misses. Chain-agnostic quick checklist: `~/claude-knowledge/defi-audit/defi-lending-audit-checklist.md`.
+
+**Token-efficiency rule**: Read ONLY the reference file relevant to the current investigation. Each reference is self-contained.
+
+## Reference files (read on-demand)
+
+| File | Read when | Size |
+|---|---|---|
+| `references/solodit-checklist.md` | Primary reference — 109 distilled checks from Cyfrin Solodit for Lending/CDP/Stablecoin protocols. Read this BEFORE any contract-specific scan. Grouped by category: Donation, Front-running, Price Manipulation, Reentrancy, Replay, Sandwich, Access Control, Array/Loop, Math, AMM/Swap, FlashLoan, Lending, Oracle, AAVE/Compound, ERC20 | 139 lines |
+| `references/cyfrin-full-checklist.json` | Full Cyfrin audit checklist (15 categories, 268KB). Search via `jq` when you need patterns OUTSIDE the distilled 109. | 7000+ items |
+| `../../../audit/seed-corpus/README.md` | **The self-hardening loop.** How this skill is measured: real historical findings re-injected as labeled mutants, scored on recall (do we catch them?) + precision (do we cry wolf on clean code?) + calibration. Read before any spec/skill-hardening pass. This is the L8 analogue of the formal-verification skill's L7 mutation gate. |
+
+## Self-hardening (how this skill stays honest)
+
+This skill is **measured, not assumed**. Every finding it has ever produced lives in
+`audit/seed-corpus/` as an injectable mutant with a known answer. The loop:
+
+1. Re-inject each historical finding into the (now-fixed) source — one mutation at a time.
+2. Audit the mutated code **blind** (the auditor never sees the corpus, the rubric, or the
+   `## Debug finds` log — that would leak answers) across decorrelated context framings.
+3. A judge scores caught/missed against the seed's rubric → **recall** (gate: Critical 100%,
+   Major ≥ 90%), plus **precision** on clean controls and **calibration** (Brier).
+4. **Every miss becomes a new entry below in `## Debug finds`** (a concrete grep + property),
+   so the next scan has a hook. That feedback edge is the self-hardening.
+
+Run it via the `audit-recall` workflow (`.claude/workflows/audit-recall.js`) — it's expensive
+(per-seed worktree + build), so it runs on explicit opt-in, typically before a launch gate.
+
+> **Independence caveat:** spec, implementation, and these auditors are all Claude. Decorrelation
+> is reconstructed by context-framing only (see corpus README §3), not by model diversity. Treat
+> L8 recall as a competence floor, not a safety proof.
+
+---
+
+## Audit Pipeline
+
+### Step 1: Classify (1 minute)
+
+| If the contract... | It's a... | Top scan priorities |
+|---|---|---|
+| Manages collateral + debt positions | **Lending/CDP** | Liquidation, oracle, access control, bad-debt accounting |
+| Pools liquidity for token swaps | **DEX/AMM** | Refund/donation, swap math, K-invariant manipulation |
+| Offers leveraged trading | **Perpetuals** | Funding-rate skew, position tracking, oracle latency, bad debt |
+| Tokenizes staked assets | **Liquid Staking** | Slashing accounting, rewards, unbounded validator iteration |
+| Distributes rewards / vaults | **Staking/Vault** | Reward-share math (donation attacks), CEI, unbounded loops |
+| Bridges/escrows cross-chain | **Bridge** | Signature replay, message ordering, finality assumptions |
+
+### Step 2: Rapid scan (10 minutes, parallelizable)
+
+Run all scans below. Don't skip any — missing a critical is worse than a few extra tokens.
+
+**Scan A — Access control surface**
+
+```
+grep -nE "function [a-zA-Z_]+.*external|function [a-zA-Z_]+.*public" <contract>.sol
+```
+
+For each external function, check:
+- Is there a modifier (`onlyOwner`, `onlyRole`, etc.) OR an inline `msg.sender ==` check?
+- If neither, this is a finding (unless the function is intentionally permissionless, e.g., `liquidate`, `distribute`, `harvest`).
+
+Also check `setX` functions — if they configure trusted addresses or pricing parameters, they MUST be admin-gated.
+
+**Scan B — Reentrancy / CEI**
+
+```
+grep -nE "\.call\(|\.transfer\(|\.send\(|safeTransfer|safeTransferFrom|\.mint\(|\.burn\(" <contract>.sol
+```
+
+For each external call:
+1. Identify whether state is mutated BEFORE or AFTER the call.
+2. State mutations AFTER → potential reentrancy.
+3. Check whether the contract uses `ReentrancyGuard` / `nonReentrant`.
+
+Reentrancy ALWAYS matters when the called token is:
+- Untrusted (any ERC20 that the protocol accepts).
+- Hook-enabled (ERC777, ERC1363, ERC4626 with custom logic).
+- The CALLER itself (any external contract you `.call(data)` with no length restriction).
+
+Reentrancy is OK when:
+- The token is protocol-owned and known-pure ERC20.
+- State is fully committed before the call (true CEI).
+
+**Scan C — ERC20 third-party quirks**
+
+```
+grep -nE "IERC20|safeTransfer|approve\(" <contract>.sol
+```
+
+Pitfalls to check for each ERC20 integration:
+- **Fee-on-transfer**: `safeTransferFrom(user, vault, 100)` → vault receives < 100. Vault accounting drift. Mitigation: read pre/post balance.
+- **Non-standard return**: USDT-style `transfer()` returns no bool. `safeTransfer` handles this; raw `.transfer` does not.
+- **Approve race**: `approve(spender, X)` → must zero first if non-zero allowance exists. OZ `safeApprove` is deprecated for this reason. Use `forceApprove` or `approve(0)` then `approve(X)`.
+- **Approve revert vs return-false**: Some tokens revert, some return false. Always check the return path.
+- **Decimals mismatch**: Don't assume 18 decimals. Read `token.decimals()` if scaling.
+
+**Scan D — Unbounded iteration / DoS**
+
+```
+grep -nE "for *\(|while *\(" <contract>.sol
+```
+
+For each loop:
+- Is the iteration bound user-controlled (array length, mapping size)?
+- Is the bound capped by a constant or governance-set limit?
+- Worst case: how many iterations? If > 10K, gas-DoS risk.
+- Pay attention to loops that scale with HISTORY (epoch count, transaction count) — these grow forever.
+
+**Scan E — Math + precision**
+
+```
+grep -nE "mulDiv|mulRatio|/|\.div\(" <contract>.sol
+```
+
+For each division/ratio:
+- Is the divisor checked for zero before use?
+- Is rounding direction correct for the protocol's safety bias?
+  - Round DOWN when computing user OUTPUTS (don't over-pay).
+  - Round UP when computing user OBLIGATIONS (don't under-charge).
+- For percentages, is the result clamped to a sane range (e.g., ≤ 100%)?
+
+**Scan F — Oracle integration**
+
+```
+grep -nE "getPrice|latestAnswer|latestRoundData|observe\(|slot0\(|twap" <contract>.sol
+```
+
+For each price read:
+- **Staleness check**: `block.timestamp - updatedAt ≤ window`?
+- **Sequencer-down protection (L2)**: on Optimism/Arbitrum, check the sequencer uptime feed.
+- **Negative price guard**: Chainlink's `answer` is int256 — reject `answer <= 0`.
+- **Decimals scaling**: Chainlink USD feeds are 8 decimals; protocol typically wants 18. Scale via `*10^(18-decimals)`.
+- **Single-source risk**: If only one oracle, that's a SPOF. Prefer multi-source with deviation cap.
+- **Spot price**: NEVER use `getReserves()` or `slot0()` directly — flash-loan manipulable. Use TWAP or external oracle.
+
+**Scan G — Donation / first-depositor / share-inflation attack**
+
+ERC4626 vaults, share-minting AMMs, and any "deposit-to-shares" pattern are vulnerable:
+- First depositor deposits 1 wei, gets 1 share.
+- Attacker donates 1 ETH via direct transfer to the vault.
+- Second depositor's shares are computed as `amount * totalShares / totalAssets` → rounds to 0 → attacker gets victim's deposit.
+
+Mitigation: mint dead shares on first deposit, or read total-assets via internal accounting (not balance).
+
+```
+grep -nE "totalSupply\(|balanceOf\(this|totalAssets|mintShares|_mintShares" <contract>.sol
+```
+
+**Scan H — Signature replay**
+
+For any `recover`, `ecrecover`, `permit`, `verifySignature`:
+- Does the signed payload include a nonce or deadline?
+- Does the payload include `block.chainid`?
+- Is the signer recovered with `ecrecover` (vulnerable to malleability) or `OZ ECDSA.recover` (rejects high-s)?
+- Is there replay-protection across forks (chainid in domain separator)?
+
+### Step 3: Read and trace
+
+For each Step-2 hit:
+1. Read the full function body (50+ lines surrounding).
+2. Trace the flow end-to-end across function boundaries.
+3. Check for mitigations elsewhere (modifiers on callers, off-chain validation, etc.).
+4. Verify exploitability — what's the actual attack? What's the smallest input that triggers it?
+
+Only read a reference file when you need detailed pattern comparison.
+
+### Step 4: Classify severity
+
+| Severity | Trigger |
+|---|---|
+| **Critical** | Direct loss of funds, protocol insolvency, permanent DoS |
+| **Major** | Incorrect state for non-trivial inputs, temporary DoS, broken invariant |
+| **Minor** | Best-practice violation, gas waste, suboptimal pattern |
+| **Informational** | Code quality, naming, NatSpec gaps |
+
+### Step 5: Report
+
+Use the exact format from the CosmWasm `contract-audit` skill (executive summary + summary table + detailed findings + positive observations).
+
+---
+
+## Debug finds (lessons learned, updated per audit session)
+
+This section is a living log. After each audit, append non-obvious findings here so the next audit benefits.
+
+### 2026-05-10 — Membrane port audit (this session)
+
+1. **`recordRevenue` missing access control** (RevenueDistributor):
+   - Pattern: a function that increments an accounting accumulator with no actual asset transfer. Anyone can inflate the accumulator with `amount = type(uint128).max`. Down the line, `distribute()` operates on the inflated number.
+   - Lesson: scan ALL functions that mutate state (not just those that transfer assets) for access control. Permissionless state-mutating functions need `onlyRevDist` / `onlyCdp` / equivalent role gate.
+
+2. **`swapForFee` declared but doesn't pull or transfer** (Auction):
+   - Pattern: function takes a `paid` argument but never `.safeTransferFrom`s it from the caller, and computes a `payout` that never gets transferred either. State (`feeAuctions[denom].auctionAssetAmount`) decrements as if the swap happened.
+   - Lesson: every "swap" or "exchange" function MUST have BOTH a `safeTransferFrom(caller, ...)` for the input AND a `safeTransfer(caller, ...)` for the output. Anything less is accounting drift waiting to ship.
+   - In this case the port agent flagged it as a Phase D wiring gap. Confirm wiring before mainnet.
+
+3. **`claimRefill` iterates unbounded epoch history** (Transmuter):
+   - Pattern: claim function walks from `epoch = 1` to `latest = epochId[asset]`. As haircut events accumulate over the contract's lifetime, gas cost grows linearly.
+   - Lesson: any per-user claim that loops over a global counter (epochs, rounds, ticks) needs a `lastClaimedEpoch[user][asset]` cursor so each call walks ONLY new history. Without it, claims become gas-prohibitive at scale.
+
+4. **Zero `ReentrancyGuard` across 8 production contracts** (Membrane port):
+   - Pattern: the port uses internal libraries (Tokenfactory) for transfers, follows CEI in most paths, but doesn't use OZ's `ReentrancyGuard`.
+   - Lesson: for any contract accepting arbitrary ERC20 collateral (LiqQueue, CDP withdrawal paths), add `nonReentrant` defensively. CEI is a best-practice fallback, not a guarantee — gas-heavy paths can drift over time.
+
+5. **via_ir loop-invariant hoisting of `block.timestamp`** (Foundry test pattern):
+   - Pattern: `vm.warp(block.timestamp + N)` inside a loop, OR a captured `t0 = block.timestamp` reused across iterations, gets hoisted by the IR optimizer. Subsequent warps land at stale values.
+   - Lesson: in test loops with timelock advancement, use `skip(N)` from forge-std (which is a function call the optimizer can't hoist), NOT inline `vm.warp(block.timestamp + N)`.
+   - Same pattern hits when computing `expectRevert` arguments from `block.timestamp` — capture into a uniquely-named local FIRST.
+
+6. **`vm.prank` consumed by inline view-call** (Foundry test pattern):
+   - Pattern: `vm.prank(OWNER); cdt.grantRole(cdt.MINTER_ROLE(), x)` — the inner `cdt.MINTER_ROLE()` view-call consumes the prank, so the actual `grantRole` runs as the test contract, not OWNER.
+   - Lesson: cache the role into a local FIRST: `bytes32 r = cdt.MINTER_ROLE(); vm.prank(OWNER); cdt.grantRole(r, x);`.
+   - Symptom when missed: tests silently produce wrong behavior (role doesn't get granted), and downstream assertions fail with confusing messages ("role not granted") rather than "prank wrong." High debug cost.
+   - Resurfaced in `audit/CL4-LIQQUEUE-TESTS.md` (2026-05-15) — recurring pattern when wiring token roles in test setUp.
+
+7. **Internal-pure-library reverts can't be caught by `vm.expectRevert`** (Foundry test pattern):
+   - Pattern: a `library Foo { function bar() internal pure { revert(...); } }` call gets inlined at the test-contract callsite; `vm.expectRevert()` can't catch reverts that occur in the test contract itself.
+   - Lesson: wrap library calls in an external method on the test contract: `function _callBar() external pure { Foo.bar(); }` then `vm.expectRevert(); this._callBar();`.
+
+8. **Wide public structs hit Yul stack-too-deep under coverage** (Solidity 0.8.x):
+   - Pattern: `StructWith16Fields public x;` generates a multi-return auto-getter; under `forge coverage --ir-minimum`, the extra source-map slots push the codegen past the EVM stack limit.
+   - Lesson: for storage structs with >10 fields, declare as `internal _x` and expose via a single `function x() external view returns (StructName memory)` — single memory-pointer return bypasses the stack pressure.
+
+9. **Auto-CB-trip branch unreachable when `cbTripThreshold >= maxDeviation`** (Oracle deviation logic):
+   - Pattern: a flow like `if (dev > maxDeviation) revert; if (dev > cbTripThreshold) trip();` — the second branch only fires when `cbTripThreshold < maxDeviation`, but the constructor enforces `cbTripThreshold >= maxDeviation`, making the trip-on-set branch dead code.
+   - Lesson: when a contract has multiple coupled thresholds, document the ordering and mark structurally-unreachable branches in NatSpec. Reviewer expectation: each branch is reachable OR explicitly justified.
+
+10. **`block.timestamp` inside a TWAP read produces a "fresh-by-construction" timestamp** (Oracle TWAP):
+    - Pattern: `_readUniswap` sets `out.updatedAt = block.timestamp` after a successful `observe()`. Any staleness check against `block.timestamp - out.updatedAt` is trivially zero — dead check.
+    - Lesson: don't apply a generic "staleness window" to TWAP reads. The TWAP is the time-weighted average UP TO NOW; if `observe()` succeeded, it IS fresh by definition. Staleness windows apply ONLY to push-style oracles (Chainlink) and operator-fallback caches.
+
+### 2026-05-10 — full Phase D+E audit (5 parallel agents)
+
+11. **"Compute-but-no-transfer" — a SYSTEMIC port-time bug class** (CDP, Auction, LiqQueue, LiquidationEngine):
+    - Pattern: when porting a Quint state-machine to Solidity, contracts mutate accounting state (`p.amount += X`, `pendingRevenue -= Y`) but the corresponding asset transfer (`safeTransferFrom`, `safeTransfer`, `mint`, `burn`) is omitted. Five separate occurrences in this port — `Cdp.repay/deposit/closePosition`, `Auction.swapForFee`, `LiqQueue._drainSlot`, `LiquidationEngine._step9_feeTransfer`, `LiquidationEngine._step4_lqQueue → q.liquidate` (burns bidder CDT, never delivers collateral).
+    - Root cause: Quint abstracts transfers as `Msg_BankSend({to, denom, amount})` queued onto `msg_queue`. Port agents implemented the state mutations but forgot to wire the corresponding `Tokenfactory.*` call on the EVM side.
+    - Lesson: for every Quint action emitting a `Msg_BankSend`/`Msg_Tokenfactory_*`, the EVM port MUST have a matching `Tokenfactory.send/pull/mint/burn` call inline. Audit scan: grep `Msg_BankSend\|Msg_Tokenfactory` in the corresponding `.qnt`, then grep `safeTransfer\|safeTransferFrom\|Tokenfactory\.\|mint\|burn` in the `.sol`. Count parity per action.
+
+12. **"Caller-supplied oracle inputs" — same class** (CDP, LiquidationEngine):
+    - Pattern: external function takes `(bytes32[] denoms, uint256[] prices)` as calldata and passes them straight into `insolvent()` / `avgMaxLTV()`. Attacker quotes price=0 to free-liquidate any position; price=max to mint unbounded debt.
+    - Root cause: Quint actions accept `prices` as parameters (state-machine modeling shortcut for "assume the oracle gave us these"). The Rust source queries the oracle inline via `deps.querier.query_wasm_smart(...)`. The port agent took the Quint signature verbatim and exposed prices externally.
+    - Lesson: when a Quint action signature includes `prices: List[(Denom, Price)]` or `denoms`, replace it with an INTERNAL oracle query (`oracle.getPrice(asset)` for each collateral). External function must not accept prices as user input.
+
+13. **Permissionless `accrueInterest(elapsed)` with caller-supplied elapsed** (Cdp.accrue):
+    - Pattern: `function accrue(uint256 elapsed) external { debt.accrueInterest(elapsed); }` — anyone can call with any `elapsed`. Inflates `pending_revenue` linearly or, when called with `elapsed=1`, freezes the accrual window by setting `last_accrued = block.timestamp`.
+    - Lesson: time-based accumulator inputs must be derived inside the contract (`block.timestamp - last_accrued`), not accepted from the caller. Cross-organ delegations that pass `elapsed` through inherit the attack surface.
+
+14. **Permissionless `recordRevenue(asset, amount)` inflates downstream `burn(this, X)` revert chains** (RevenueDistributor):
+    - Pattern: an accounting-only function with no asset transfer increments a counter. Downstream actions assume the counter is bounded by the contract's actual CDT balance and call `burn(address(this), amount)`. Attacker inflates the counter → downstream burn reverts → DoS of the bad-debt cascade.
+    - Lesson: any accumulator-only function needs caller auth gates. Specifically: if `counterX` is later used as input to `burn(address(this), counterX)` or similar, the function that writes `counterX` must be gated.
+
+15. **Advisory intent flow — request stored, never read** (Transmuter switching intents):
+    - Pattern: contract has `requestSwitch` / `executeSwitch` / `cancelSwitch` storing entries in `switchingIntents`. But the exit path (`exitVault`) never reads `switchingIntents` or `userIntentIndex` — the 14d+2d delay is advertised but not enforced.
+    - Lesson: grep for the READ side of every state mapping. A storage-write surface with no read is a dead feature; in security contexts it's worse — protocol-described mitigations that don't actually apply.
+
+16. **Permissionless trip-circuit-breaker with caller-fabricated `observedPrice`** (Oracle.tripCircuitBreaker):
+    - Pattern: function accepts `observedPrice` from any caller, compares against cached fallback, and trips the CB if deviation exceeds the threshold. No on-chain attestation of the observed price — attacker provides any value > trip-threshold % off and freezes every `whenPriceSafe` consumer.
+    - Lesson: any "tripCircuitBreaker(externalPrice)" pattern must re-read the on-chain primary (UV3/Chainlink) inside the function, not trust the caller's number. Otherwise restrict to `onlyOwnerOrGovernance`.
+
+17. **Loss-index NEVER resets across auction events** (LtvDisco.depositLossIndex):
+    - Pattern: a slashing accumulator (`deposit_loss_index[asset]`) increments per auction fill, then stays elevated forever. Fresh deposits via a 1:1 raw-to-VT mint get instantly haircut by the historical index. New entrants effectively pay for past slashes.
+    - Lesson: ERC4626-style share-mint on entry: `vtMinted = amount * 1e18 / (1e18 - loss_index)`. Then `effectiveBalance = raw * (1 - loss_index)` lands correctly for new and old entrants. Without the entry-time scaling, the contract drifts harder with each haircut.
+
+18. **Asymmetric freeze-lift across termination paths** (Disco + Auction):
+    - Pattern: a per-asset freeze flag (`assetAuction[asset].active = true`) is set on auction start, lifted on the "happy path" termination (`cdtCovered`), but not on alternative terminations (`mbrnExhausted && !cdtCovered`, admin force-close). Asset becomes permanently locked.
+    - Lesson: when an admin/operator path can clear state, audit EVERY termination path for the matching state-lift. Pair the flag-set with a "flag-lift in any termination" invariant; symmetry-test in invariant suite.
+
+19. **Liquity-port omission — `_drainSlot` deletes bidder claims** (LiqQueue):
+    - Pattern: a Liquity-style premium-tier liquidation queue. The drain path resets `productSnapshot` / `currentEpoch` per slot and calls `delete bidIndex[asset][bidId]`. The recovery state (`epochScaleSum`) is WRITE-ONLY — no reader exists, so bidders cannot reconstruct their unaccrued collateral after a drain.
+    - Lesson: when porting forked codebases (Liquity, Uniswap V3 TickMath, Compound interest accrual), grep for the READ side of every storage var the original protocol writes. Missing readers = missing user-facing recovery.
+
+20. **`redeem` with `tokenAmount == 0` silently burns points** (PointsSystem):
+    - Pattern: `redeem(points)` computes `tokenAmount = mulDiv(points, rate, 1e18)`. If `points * rate < 1e18`, tokenAmount floors to 0. `_safeTransfer` short-circuits on amount==0 returning true. Balance decrement commits, user loses points for no token.
+    - Lesson: any `mulDiv`-based conversion from "user units → external units" must check `result > 0` before debiting the user-side balance. Same hazard in ERC4626 `withdraw`/`redeem` if shares→assets rounds to zero.
+
+21. **Cascade architectures need `nonReentrant` on every callback hook** (CDP bad-debt cascade):
+    - Pattern: CDP calls 5 external organs in sequence (`reserve → disco → junior → senior → haircut`). Each call is to a trusted protocol contract today, but if any of those contracts is later upgraded or replaced with a proxy that introduces hooks, the cascade can be reentered. Without `nonReentrant`, partial state across organs could be observed.
+    - Lesson: even when all callees are protocol-owned, defensively add `nonReentrant` to the entry points of cross-organ cascades. Cheap insurance against future drift.
+
+### 2026-06-09 — L8 audit-recall campaign (the self-hardening loop's first clean run)
+
+22. **Blind auditors catch ADDED-bad-input bugs but MISS OMISSION bugs** (L8 recall measurement):
+    - Pattern: the `audit-recall` campaign re-injected 7 historical Cdp findings as mutants and scored blind auditors. Result: the auditor **caught `CDP-C-3`** (caller-supplied prices — a *positive*, added bad parameter; Brier 0.01) but **missed every `missing-asset-transfer` mutant** (`CDP-C-1` repay, `CDP-C-2` deposit, `CDP-C-5` closePosition, `CDP-C-6` liquidate) and `CDP-M-5`/`M-7`. The deleted-burn/deleted-transfer bugs are *absences* — there's no token to flag, you have to notice something MISSING in 3000+ lines.
+    - Lesson: this is the single most important blind spot for an LLM auditor on a port. **Make omission-detection an explicit, mechanical step, not a hope.** For EVERY state-mutating action, build the parity table: does each accounting mutation (`p.amount ±`, `creditMinted ±`, `debt_total ±`) have a matching `Tokenfactory.pull/send/mint/burn` or `safeTransfer*`? A mutation with no paired transfer IS the finding. This is the same check as #11/#12 above — but #11/#12 live in this (hidden-from-auditor) log, so the *method* must be pushed into the auditor's scan prompt, not just recorded here. (Done: `audit-recall.js` framing now reads Steps 1–3 of this file, excluding `## Debug finds`.)
+    - Meta: the loop did its job — it converted "we hope the auditor is good" into a measured, specific, reproducible weakness with a concrete fix. Re-run after the framing change should move `missing-asset-transfer` recall up.
+
+23. **The clean-precision control is itself a real audit** (L8 precision pass, 0.80 precision):
+    - Pattern: auditing the *unmutated* production `Cdp.sol` as a precision control surfaced 4 judge-CONFIRMED grounded issues (1 false positive → 0.8 precision): (F1) `liquidate` unconditionally `delete p.collateral_assets` + decrements by FULL stored amount without reading what the engine actually seized → borrower residual-collateral loss (in-code comment already self-flags it Major); (F2) `withdraw` price-safety asymmetry — `_requirePriceSafe` only on withdrawn denoms, but final solvency reads ALL collateral via `_resolvePrices` with no safety guard; (F3) `deposit` credits collateral when `assetToken[denom]==0` without pulling tokens (bootstrap-window phantom-collateral mint); (F4) fee-on-transfer over-credit (governance-gated, low likelihood).
+    - Lesson: run the precision control on production code at every campaign — it doubles as a live audit. Triage F1/F2/F3 against the Rust source before launch. *(These are findings about CURRENT source, not seeds — route to the audit backlog.)*
+
+---
+
+## Efficiency guidelines
+
+- Don't read all references upfront; only the one relevant to a current finding.
+- Always run ALL Step-2 scans (A through H); skipping is more expensive than running.
+- Report positive findings too: strong defenses (rate-assurance, runtime invariants, capped iterations) calibrate trust.
+- Combine related searches when reading a function (access control + CEI together).
+- Append a new "debug finds" entry every audit session.

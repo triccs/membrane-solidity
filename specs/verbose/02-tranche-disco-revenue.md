@@ -1,0 +1,2044 @@
+# Spec: Tranche + Disco + Revenue + Auction layer
+
+**Artifact:** verbose, math-first specification of the four contracts that
+implement the **Phase-D bad-debt cascade** in the Membrane Solidity port
+plus the depositor-funded MBRN auction and the revenue split.
+
+**Scope:** `Transmuter.sol`, `LtvDisco.sol`, `RevenueDistributor.sol`,
+`Auction.sol` (4 contracts; ~6 351 LOC).
+
+**Cite convention:** `Transmuter.sol:L1124` = file:line. NatSpec is quoted
+verbatim with three-tick fences. `qnt:NNN` refers to the canonical Quint
+spec; `contract.rs:NNN` refers to the Rust source of truth. The audit ID
+shorthand (`P-1`, `T-4`, `AUC-D-01`, `RDP-7`, `Pass-B-C-1`, …) cross-refs
+the audit reports under `audit/`.
+
+---
+
+## 0. Scope and assumptions
+
+### 0.1 Vocabulary
+
+| Symbol                 | Definition                                                                  |
+|------------------------|------------------------------------------------------------------------------|
+| `CDT`                  | The protocol stable. ERC-20, mintable/burnable by Debt + auction sites.     |
+| `MBRN`                 | The protocol governance token. ERC-20. Sold (never minted) by the auction.   |
+| `paired_asset`         | A second ERC-20 the Transmuter swaps 1:1 against CDT with `usage_fee`.      |
+| `DECIMAL_FRACTIONAL`   | `MembraneConstants.DECIMAL_FRACTIONAL = 1e18`. The fixed-point unit.        |
+| `asset` (`bytes32`)    | A collateral denom key. The Collateral basket validates membership.         |
+| Tranche `(asset, j)`   | `j ∈ {true=junior, false=senior}`. Per-asset, per-tier vault.               |
+| `vault_token_supply`   | Share count for a tranche; ERC-4626-style.                                  |
+| `total_staked`         | CDT-equivalent stake backing the shares.                                    |
+| Rate                   | `r(asset, j) := total_staked × DECIMAL_FRACTIONAL / vault_token_supply`.    |
+| Disco loss index `λ(a)`| Per-asset slash accumulator ∈ `[0, 1e18]`. Caps at 1e18 = "fully slashed".  |
+| Effective bal          | `raw × (1 - λ(a))` for Disco; `shares × r(asset, j) / 1e18` for Transmuter. |
+| Hard-cap (BD §2.4)     | `mbrn_used ≤ mbrn_allocated ≤ mbrn_under_asset_snapshot` per asset.         |
+| FIFO refill            | `BAD_DEBT_WATERFALL.md §5.2` — oldest open epoch drains first.              |
+| Disco route            | RevenueDistributor routes the disco-portion unconditionally to Disco; lenders are not a separate destination in this port. |
+
+### 0.2 Translation rules in force (port plan §3)
+
+1. **Bank/Coin → ERC-20**: every Cosmos `info.funds` becomes
+   `safeTransferFrom`/`safeTransfer` via OZ `SafeERC20`. Recorded as
+   `Tokenfactory.pull` / `Tokenfactory.send` for the contracts whose
+   tests still reference the wrapper.
+2. **Cross-organ Wasm `query_wasm_smart` → interface call**: every read
+   path becomes an `IPhaseD.*` interface view (see `ICollateral`,
+   `IDiscoOracle`, `ITransmuterRefill`, …).
+3. **Reply-chain → synchronous call**: every Rust `SubMsg` reply ID
+   collapses into a direct call. The auction's recursive carry loop
+   (`Auction.buySuppliedMBRN`) becomes an internal `while`-loop after
+   AUC-Mn-02.
+
+### 0.3 Trust boundaries
+
+- **CDP** is the sole caller of `Transmuter.{absorbFromJunior,
+  absorbFromSenior, assignBadDebt}`, of `RevenueDistributor.{
+  absorbFromReserve, toggleBadDebtFulfillment, setCdpContract}`'s gate,
+  and of `LtvDisco.{addBadDebt, queueAuction}`. Source: per-function
+  `onlyCdp` modifier or `msg.sender == cdpContract` guard.
+- **RevenueDistributor** is the sole caller of
+  `Transmuter.refillSeniorClaim` and of `LtvDisco.{addRevenue,
+  addExcessYield}` (the latter via the `revenueDistributor` storage
+  slot).
+- **Auction** is the sole caller of `LtvDisco.{sendMBRNForSale,
+  clearBadDebtFreeze, addDepositTokenRevenue}` (gated via
+  `auctionContract`); and the sole caller of `Debt.burnAgainstBadDebt`
+  via `debtBurnSite`.
+- **LtvDisco** is the sole caller of `Auction.startMBRNSale`
+  (gated via `ltvDiscoContract`).
+
+### 0.4 What is intentionally elided
+
+- **Slot data on Disco**: per port plan decision #4 the per-slot vector
+  from the Rust source is omitted; off-chain indexers reconstruct slots
+  from `DepositSubmitted` events. Only the `(minLTV, maxLTV, active)`
+  range is on-chain per `AssetQueue`.
+- **Compound-swap reply chain on Disco**: collapsed to synchronous
+  claim per port plan decision #2. The legacy `compoundClaims` slot is
+  removed (audit LTV-Mn-03).
+- **MBRN minting** is forbidden in either the Rust or port spec — the
+  auction sells Disco's existing MBRN pool. The Rust `DebtAuction` Item
+  is dropped entirely (`Auction.sol:67`).
+- **Rust `WithdrawReserve` operator action** is removed in the port —
+  reserve has exactly one exit path, `absorbFromReserve`
+  (`BAD_DEBT_WATERFALL.md §1`).
+- **TWAP / oracle on the MBRN sale** is elided per BD §2.4 — the
+  auction is purely discount-driven. The TWAP config knob
+  (`twapTimeframeM`) remains for parity but is unused in the sale path.
+
+### 0.5 Determinism + invariant model
+
+Per PHASE-N1 directive, each contract runs **runtime invariant**
+checks at the tail of every state-changing external (`_checkInvariants`
+private view; reverts with `InvariantViolation_*` errors). The Foundry
+handler runs the **expensive** (`ghost`, iteration-bound) predicates
+out-of-band. No defensive `assert`s in business logic — failures
+revert with typed errors.
+
+---
+
+## 1. State variables (per contract)
+
+### 1.1 Transmuter
+
+**`TConfig public config`** (`Transmuter.sol:L199`, struct at `:L119-L134`)
+
+| Field                                     | Type      | Cat | Mutator                                   |
+|-------------------------------------------|-----------|-----|-------------------------------------------|
+| `discounts_contract`                      | `address` | A   | `_applyConfigChange("transmuter.discounts")` (timelocked) |
+| `cdp_contract`                            | `address` | A   | `_applyConfigChange("transmuter.cdp")` (timelocked, non-zero gate) |
+| `collateral_contract`                     | `address` | A   | `_applyConfigChange("transmuter.collateral")` |
+| `acquisition_contract`                    | `address` | A   | `_applyConfigChange("transmuter.acquisition")` |
+| `revenue_distributor`                     | `address` | A   | `_applyConfigChange("transmuter.revdist")` |
+| `cdt_denom`                               | `bytes32` | A   | `_applyConfigChange("transmuter.cdtdenom")` |
+| `paired_asset_denom`                      | `bytes32` | A   | `_applyConfigChange("transmuter.paired")` |
+| `usage_fee`                               | `uint256` | B   | `updateOperationalConfig` (owner; capped at `MAX_USAGE_FEE = 1e17`) |
+| `affiliate_fee`                           | `uint256` | B   | `updateOperationalConfig` (≤ `MAX_AFFILIATE_FEE`) |
+| `send_swap_fee`                           | `bool`    | B   | `updateOperationalConfig` |
+| `revenue_distributor_fee_percentage`      | `uint256` | B   | `updateOperationalConfig` (≤ `MAX_REVDIST_PERCENTAGE`) |
+| `max_management_fee`                      | `uint256` | B   | `updateOperationalConfig` (≤ `MAX_MAX_MGT_FEE = 1e18`; raised from Quint 25% to 100% — per-manager INCREASE-TIMELOCKED flow protects depositors) |
+| `switching_period`                        | `uint64`  | B   | `updateOperationalConfig` (≥ `MIN_SWITCHING_PERIOD_S = 7 days`) |
+| `switching_execution_window`              | `uint64`  | B   | `updateOperationalConfig` |
+
+Cat A fields move only through the 14-day-unlock+2-day-window
+`MembraneAccessControl` timelock per `_applyConfigChange` at `:L1960`.
+Cat B fields move owner-only.
+
+**Initial:** constructor argument `initialCfg`, validated by
+`_validateConfig` at `:L1988`.
+
+**Invariants (subset, formal IDs in §8):**
+
+```
+inv_usage_fee_capped     :  config.usage_fee     ≤ MAX_USAGE_FEE
+inv_revdist_pct_capped   :  config.revenue_distributor_fee_percentage ≤ MAX_REVDIST_PERCENTAGE
+inv_max_mgt_fee_capped   :  config.max_management_fee ≤ MAX_MAX_MGT_FEE
+inv_switching_period_floor : config.switching_period ≥ MIN_SWITCHING_PERIOD_S
+```
+
+---
+
+**`mapping(address => mapping(bytes32 => mapping(bool => uint256))) public userTranches`**
+(`:L203`)
+Semantic: `userTranches[user][asset][junior]` = vault-share balance.
+Mutated by: `enterVault`, `exitVault`, `repayUserDebt`,
+`transferDepositOwnership`, `requestTrancheUpdate`.
+
+**`mapping(bytes32 => mapping(bool => TrancheState)) public trancheStates`**
+(`:L206`, struct `:L72-L75`)
+`TrancheState = { vault_token_supply, total_staked }`. The per-share
+rate is derived `r = total_staked × 1e18 / vault_token_supply`.
+
+**`mapping(bytes32 => mapping(bool => TrancheRateAssurance)) public trancheRateAssurance`**
+(`:L210`, struct `:L79-L82`)
+Pre-mutation snapshot of `{pre_vault_token_supply, pre_total_staked}`.
+Set by `_snapshotRateAssurance` (`:L1998`); consumed by
+`_assertRateNonDecreasing` (`:L2009`) which then `delete`s the row.
+
+**`uint256 public totalTrancheStaked`** (`:L213`)
+Sum of `total_staked` across every `(asset, junior)`. **Load-bearing**
+in the B-2 fix at `:L1201`:
+
+```
+cdtAvail = cdtBal − seniorRefillEscrow − totalTrancheStaked
+```
+
+so paired→CDT swaps cannot drain the CDT that backs the exitVault
+payout obligation.
+
+**`uint256 public acquisitionDepositTotalValue`** (`:L217`)
+Acquisition-routed deposit total; read by `Acquisition` via
+`ITransmuterAcquisitionView.acquisitionDepositTotal()`.
+
+**Manager subsystem** (`:L220-L228`):
+
+| Slot                                            | Semantic                                       |
+|-------------------------------------------------|------------------------------------------------|
+| `mapping(address => address) transmuterManager` | user → manager                                  |
+| `mapping(address => uint256) transmuterManagerFee` | manager → fee (DECIMAL_FRACTIONAL units)     |
+| `mapping(address => mapping(address => bool)) managedUsers` | mgr → user → bool                  |
+| `mapping(address => uint256) managedUserCount`  | mgr → live count                                |
+| `mapping(address => uint256) userPrincipalBase` | user → CDT-equivalent principal (T-13)          |
+| `mapping(address => FeeChangeRequest) pendingFeeChange` | one pending fee-up per manager           |
+
+**Switching intents** (`:L230-L243`):
+
+```
+mapping(uint256 => SwitchingIntent) switchingIntents
+uint256 nextIntentId = 1
+mapping(address => mapping(uint256 => bool)) userIntentIndex
+mapping(address => mapping(uint8 => mapping(bytes32 => mapping(bool => uint256))))
+    intentBudget
+```
+
+The `intentBudget` ledger is the T-4 / P-2 fix. `executeSwitch`
+credits `intentBudget[user][kind][asset][junior] += vt_amount`;
+`exitVault` debits the corresponding entry by the consumed amount in
+`_requireIntentCovered` (`:L2091`). Quint predicate is
+`tranche_entry_covered`.
+
+**Senior-haircut ledger** (BAD_DEBT_WATERFALL §5, `:L246-L289`):
+
+| Slot                                                                            | Semantic                                              |
+|---------------------------------------------------------------------------------|-------------------------------------------------------|
+| `mapping(bytes32 => uint256) epochId`                                           | monotone per-asset epoch counter                       |
+| `mapping(uint256 => mapping(bytes32 => uint256)) snapshotShares`                | `vault_token_supply` at epoch open                     |
+| `mapping(uint256 => mapping(bytes32 => mapping(address => uint256))) shareAtSnapshot` | per-user share at snapshot (lazy)              |
+| `mapping(uint256 => mapping(bytes32 => mapping(address => bool))) snapshotted`  | finalization flag for above                            |
+| `mapping(uint256 => mapping(bytes32 => uint256)) outstandingClaim`              | FIFO residual per (epoch, asset)                       |
+| `mapping(bytes32 => uint256) oldestOpenEpoch`                                   | head pointer for the FIFO drain                        |
+| `mapping(address => mapping(bytes32 => uint256)) claimRefilled`                 | per-(user, asset) CDT refilled cumulative              |
+| `mapping(bytes32 => mapping(address => uint256)) seniorJoinedAtEpoch`           | join epoch — §5.3 new-entrant exclusion                |
+| `uint256 seniorRefillEscrow`                                                    | CDT escrow funding payouts                             |
+| `mapping(address => mapping(bytes32 => uint256)) lastClaimedEpoch`              | T-2 cursor (gas bound)                                 |
+| `mapping(address => mapping(bytes32 => uint256)) lastMaterializedEpoch`         | T-3 cursor (gas bound)                                 |
+| `mapping(uint256 => mapping(bytes32 => uint256)) _initialResidualAt`            | mirror of residual at epoch open                       |
+| `mapping(address => mapping(bytes32 => mapping(uint256 => uint256))) _epochClaimPaid` | per-(user, asset, epoch) cumulative paid         |
+
+**Immutables:**
+
+- `IERC20 public immutable cdt` (`:L294`)
+- `IERC20 public immutable pairedAsset` (`:L301`) — zero ⇒ swap disabled
+
+**Swap / revenue accounting** (`:L317-L350`):
+
+- `uint256 undistributedFees` — CDT pot drained by `distributeSwapFees`.
+- `mapping(address => bool) swapAllowlist` — fee-exempt callers.
+- `mapping(address => bool) deploymentVenue` — paired-asset outflow
+  destinations.
+- `uint256 deployedPairedAsset` — outstanding paired at venues.
+- `uint256 pendingPairedRevenue` — paired-asset fees not yet converted.
+- `uint256 cumulativeVolume` — all-time CDT-equivalent volume.
+- `VolumeWindow volumeWindow` — current open window.
+- `uint64 lastRateUpdate` — last `addToRateHistory` timestamp.
+- `TransmuteSnapshot[] transmuteHistory` — capped at 200.
+- `VolumeWindow[]    volumeHistory`     — capped at 365.
+- `RateHistoryEntry[] rateHistory`       — capped at 365.
+
+**Affiliates** (`:L355-L360`):
+
+- `mapping(address => AffiliateRecord[]) affiliates` — cap `AFFILIATE_LIMIT = 10`.
+- `mapping(address => mapping(address => uint256)) affiliatePaidCumulative`.
+
+**Hard caps (port-immutable)** (`:L177-L193`):
+
+```
+AFFILIATE_LIMIT             = 10
+TRANSMUTE_HISTORY_CAP       = 200
+VOLUME_HISTORY_CAP          = 365
+RATE_HISTORY_CAP            = 365
+RATE_HISTORY_MIN_INTERVAL_S = 1 days
+MAX_EPOCHS_PER_CALL         = 64
+```
+
+### 1.2 LtvDisco
+
+**`Config public config`** (`LtvDisco.sol:L243`, struct `:L231-L241`):
+
+| Field                              | Min / Cap                                | Mutator                                  |
+|------------------------------------|------------------------------------------|------------------------------------------|
+| `minimumDeposit`                   | 0                                        | `_applyConfigChange("disco.minimum_deposit")` |
+| `unstakingPeriod`                  | `≥ MIN_UNSTAKING_PERIOD_S`              | `_applyConfigChange("disco.unstaking_period")` |
+| `unstakeExecutionWindow`           | 0                                        | `_applyConfigChange("disco.unstake_execution_window")` |
+| `ltvSwitchingPeriod`               | `≥ MIN_SWITCHING_PERIOD_S` (`= 7 days`)  | `_applyConfigChange("disco.ltv_switching_period")` |
+| `ltvSwitchingExecutionWindow`      | 0                                        | `_applyConfigChange("disco.ltv_switch_exec_window")` |
+| `managerFeeChangePeriod`           | `≥ MIN_SWITCHING_PERIOD_S`              | `_applyConfigChange("disco.mgr_fee_change_period")` |
+| `managerFeeChangeExecutionWindow`  | 0                                        | `_applyConfigChange("disco.mgr_fee_exec_window")` |
+| `affiliateFee`                     | `≤ MAX_AFFILIATE_FEE = 5%`              | `_applyConfigChange("disco.affiliate_fee")` |
+| `maxManagementFee`                 | `≤ MAX_MANAGEMENT_FEE = 100%` (Solidity lift; INCREASE-TIMELOCKED at the per-manager level) | `_applyConfigChange("disco.max_management_fee")` |
+
+**Constants:**
+
+```
+AFFILIATE_LIMIT                     = 10           (per-user)
+MAX_USER_DEPOSITS_PER_ASSET         = 100          (LTV-Mn-01 loop bound)
+MAX_MANAGED_DEPOSITS_PER_MANAGER    = 256          (Pass-B-C-2)
+UNSTAKE_COOLDOWN_S                  = 14 days
+UNSTAKE_EXECUTION_WINDOW_S          =  2 days
+LTV_SWITCHING_PERIOD_S              = 14 days
+LTV_SWITCHING_EXECUTION_WINDOW_S    =  2 days
+FEE_CHANGE_PERIOD_S                 = 14 days
+FEE_CHANGE_WINDOW_S                 =  2 days
+```
+
+**Cross-organ wiring** (`:L252-L270`):
+
+- `IERC20 immutable mbrn` — Disco's deposit token.
+- `IERC20 immutable cdt`  — revenue + auction settlement.
+- `address cdpContract`            — sole caller of `queueAuction`, `addBadDebt`.
+- `address auctionContract`        — sole caller of `sendMBRNForSale`, `clearBadDebtFreeze`, `addDepositTokenRevenue`.
+- `address acquisitionContract`    — sole caller of `acquisitionUnstake`, `depositOnBehalf`.
+- `address revenueDistributor`     — sole caller of `addRevenue`, `addExcessYield`.
+- `address emissionsVotingContract`   — optional oracle (LTVP-M-01).
+- `address liquidationEngineContract` — optional oracle (LTVP-M-02).
+- `address pointsSystemContract`      — optional sink.
+- `address collateralContract`        — sole caller of `markAssetsBootstrapped`.
+
+**Cross-organ — Phase O.1.B genesis-asset votability flip:**
+
+- **`markAssetsBootstrapped(bytes32[] assetsToMark) external`**
+  (`LtvDisco.sol:2638`). Collateral-only. Flips each entry's
+  `assetBootstrapped[asset]` bit and caches `decimals()` if not already
+  cached. Idempotent — already-bootstrapped assets are silently
+  skipped. Wired through `Collateral.markGenesisAssetsVotable(assets)`
+  (`Collateral.sol:314`, owner-only pre-renounce) so the constructor-
+  onboarded genesis basket can graduate to the route-voting +
+  median-price path without an autonomous bootstrap deposit. Reverts
+  `NotCollateral` on a non-Collateral caller. Reentrancy: intra-protocol
+  callback gated by `msg.sender == collateralContract` (no
+  `nonReentrant` — matches the established convention for cross-organ
+  flips).
+
+**Deposit / VT state** (`:L277-L339`):
+
+| Slot                                                                        | Semantic                                                |
+|-----------------------------------------------------------------------------|---------------------------------------------------------|
+| `mapping(bytes32 => BackingDeposit) backingDeposits`                        | `keccak(asset, slot, user, depositId) → record`         |
+| `mapping(address => mapping(bytes32 => bytes32[])) _userDepositKeys`        | per-(user, asset) deposit-key list                       |
+| `mapping(address => mapping(bytes32 => mapping(bytes32 => bool))) _userDepositPresent` | presence map (O(1) membership)                |
+| `mapping(address => bytes32[]) _managedDepositKeys`                         | manager → keys; capped at 256                            |
+| `mapping(address => mapping(bytes32 => bool)) _managedDepositPresent`       | presence map for above                                   |
+| `mapping(address => uint256) managerFee`                                    | per-manager fee (DECIMAL_FRACTIONAL)                     |
+| `mapping(bytes32 => UnstakeRequest) unstakeRequests`                        | request lifecycle                                        |
+| `mapping(uint256 => LowerLTVIntent) lowerLTVIntents`                        | intent ID → row                                          |
+| `mapping(bytes32 => uint256) depositLTVIntent`                              | deposit-key → live intent ID (or 0)                      |
+| `mapping(address => PendingFeeChange) pendingFeeChange`                     | one pending fee-up per manager                           |
+| `mapping(bytes32 => uint256) nextDepositId`                                 | per-asset deposit-id counter                             |
+| `mapping(bytes32 => AssetAuction) assetAuction`                             | per-asset snapshot + freeze (BD §2.1)                    |
+| `mapping(bytes32 => uint256) depositLossIndex`                              | per-asset slash accumulator (DECIMAL_FRACTIONAL, cap=1e18) |
+| `mapping(bytes32 => uint256) assetTotalMbrn`                                | raw MBRN total                                           |
+| `mapping(bytes32 => uint256) comparativeSupplyOf`                           | mirror; consumed by Collateral.currentMaxLTV             |
+| `mapping(bytes32 => uint256) excessYieldOf`                                 | accumulated CDT routed by RevDist via `addExcessYield`   |
+| `mapping(bytes32 => uint256) revenuePoolOf`                                 | accumulated CDT routed by RevDist                        |
+| `mapping(address => mapping(bytes32 => uint256)) revenueClaimedOf`          | per-user watermark                                       |
+| `mapping(bytes32 => uint256) assetTotalVT`                                  | per-asset VT supply                                      |
+| `mapping(bytes32 => uint256) lastVTRate`                                    | last rate snapshot (`MBRN × 1e18 / VT`)                  |
+| `mapping(bytes32 => bytes32) assetOfDeposit`                                | depositKey → asset                                       |
+| `mapping(bytes32 => AssetQueue) assetQueues`                                | LTVP-Major onboarding row                                |
+| `mapping(address => AffiliateData[]) _affiliates`                           | cap = 10 per user                                        |
+| `mapping(bytes32 => uint256) assetLtvSupplyFloor`                           | LTV-M-03 floor                                           |
+| `mapping(address => mapping(bytes32 => uint256)) _userVtTotal`              | LTV-Mn-01 cached aggregate                               |
+
+**Stream 1 / Phase O additions** (`LtvDisco.sol` near L2100-L2210):
+
+| Slot | Semantic |
+|---|---|
+| `mapping(bytes32 => V3PoolSelector.Route[]) routes`                          | All proposed routes per asset (append-only) |
+| `mapping(bytes32 => mapping(uint256 => mapping(address => uint256))) votes` | `votes[asset][routeIdx][voter] := weight` allocated by voter |
+| `mapping(bytes32 => mapping(uint256 => uint256)) totalVotesByRoute`          | Aggregate votes per (asset, routeIdx) |
+| `mapping(bytes32 => uint256[5]) activeRouteIndices`                          | Top-5 route indices by vote weight; recomputed on every vote |
+| `mapping(bytes32 => uint8) _decimalsCache`                                   | Per-asset cached `decimals()` for `DecimalNormalizer` |
+| `address public v3Factory`                                                   | Uniswap V3 factory address (set via `setStream1V3Factory`) |
+| `address[] public quoteTokens`                                               | USDC/USDT/WETH candidate set for route enumeration |
+
+### 1.3 RevenueDistributor
+
+**`RevenueSplit public revenueSplit`** (`RevenueDistributor.sol:L130`,
+struct `:L110-L115`)
+
+```
+struct RevenueSplit {
+    uint256 disco_ratio;
+    uint256 junior_ratio;
+    uint256 senior_ratio;
+    uint256 reserve_ratio;
+}
+inv_split_sums_to_one:  disco + junior + senior + reserve == DECIMAL_FRACTIONAL
+inv_each_component:     ratio ≤ MAX_REVDIST_PERCENTAGE
+```
+
+Validated by `_validateSplit` at `:L804`. Mutator: `_applyConfigChange("revdist.split")`.
+
+**State** (`:L123-L207`):
+
+| Slot                                            | Semantic                                                  |
+|-------------------------------------------------|-----------------------------------------------------------|
+| `IERC20 immutable cdt`                          | CDT token                                                  |
+| `uint256 reserveAccumulation`                   | reserve CDT — sole exit `absorbFromReserve`                |
+| `uint256 seniorHaircutHeld`                     | analytics-only running total of consumed haircut refills   |
+| `mapping(bytes32 => uint256) seniorHaircutHeldFor` | per-asset analytics counter                            |
+| `uint64  lastDistributionTime`                  | window throttle anchor                                     |
+| `view revenueDispersalWindowS()`                | window size — Phase O Stream 3.D returns the protocol constant `MembraneConstants.REVENUE_DISPERSAL_WINDOW_S` (1 day). The storage slot + `setRevenueDispersalWindow` setter are deleted. |
+| `mapping(bytes32 => uint256) epochRevenueAccumulation` | per-asset accumulator drained by `distribute`        |
+| `mapping(bytes32 => uint256) perAssetRevenueAttribution` | cumulative analytics                                |
+| `bool badDebtActive`                            | CDP-only gate; while true `distribute` is no-op            |
+| `address cdpContract`                           | sole caller of `absorbFromReserve`, `toggleBadDebtFulfillment` |
+| `ITransmuterRefill transmuter`                  | refill priority target + junior/senior credit target       |
+| `IDiscoExcessYield discoExcessYield`            | disco route — receives the disco-portion unconditionally   |
+| `mapping(address => bool) revenueSources`       | allowlist for `recordRevenue` (R-1)                        |
+
+**REMEDIATION (RevDist lender-pool cleanup).** The `lendingPool` storage,
+`ILenderCountSource` interface, and `lendersFor(asset)` view are deleted.
+Lenders are not a separate revenue destination in this port; the
+disco-portion of every `distribute()` call routes unconditionally to the
+wired `discoExcessYield` contract. The historical "spec divergence
+(RDP-8)" block where the lender-share lingered in RevDist with no
+on-chain claim path is also gone. `distribute()` is now a straight 4-way
+split: junior / senior / disco / reserve.
+
+### 1.4 Auction
+
+**`Config public config`** (`Auction.sol:L178`, struct `:L160-L172`):
+
+| Field                            | Range                                                  |
+|----------------------------------|--------------------------------------------------------|
+| `mbrnDenom`                      | `bytes32`                                              |
+| `cdtDenom`                       | `bytes32`                                              |
+| `desiredAsset`                   | `bytes32`                                              |
+| `positionsContract`              | `address`                                              |
+| `stakingContract`                | `address`                                              |
+| `twapTimeframeM`                 | `[MIN_TWAP_TIMEFRAME_M, MAX_TWAP_TIMEFRAME_M] = [60, 480]` (unused in sale) |
+| `initialDiscount`                | `[MIN_DISCOUNT_PCT, MAX_DISCOUNT_PCT] = [1e16, 1e17]`   |
+| `discountIncreaseTimeframeS`     | `[MIN_TIMEFRAME_S, MAX_TIMEFRAME_S] = [10, 300]`       |
+| `discountIncrease`               | `[MIN_DISCOUNT_INCREASE, MAX_DISCOUNT_INCREASE] = [1e16, 5e16]` |
+| `sendToStakers`                  | `bool`                                                 |
+| `delayWindowM`                   | minutes; delays discount curve onset                   |
+
+**Constants** (`:L114-L127`):
+
+```
+MIN_DISCOUNT_PCT          = 1e16 (1%)
+MAX_DISCOUNT_PCT          = 1e17 (10%)
+MIN_DISCOUNT_INCREASE     = 1e16 (1%)
+MAX_DISCOUNT_INCREASE     = 5e16 (5%)
+MIN_TIMEFRAME_S           = 10
+MAX_TIMEFRAME_S           = 300
+MIN_TWAP_TIMEFRAME_M      = 60
+MAX_TWAP_TIMEFRAME_M      = 480
+MAX_BUY_RECURSION_DEPTH   = 3
+DISCOUNT_CAP              = 99e16 (saturating 99%)
+```
+
+**State** (`:L181-L232`):
+
+| Slot                                                                | Semantic                                              |
+|---------------------------------------------------------------------|-------------------------------------------------------|
+| `mapping(bytes32 => FeeAuction) feeAuctions`                        | per-denom fee auction                                  |
+| `MBRNSale mbrnSale`                                                 | singleton sale                                         |
+| `bool mbrnSaleActive`                                               | `Option[MBRNSale]` discriminator                       |
+| `bytes32[] saleAssets`                                              | per-sale asset list                                    |
+| `mapping(bytes32 => AssetBadDebtAllocation) saleAlloc`              | per-asset allocation                                   |
+| `mapping(bytes32 => bool) saleAssetActive`                          | active flag (vs. removed)                              |
+| `ICdpShortfallHandler cdpShortfallHandler`                          | step-3 re-entry (BD §2.3)                              |
+| `ILtvDiscoMbrnSink ltvDiscoSink`                                    | MBRN payout + freeze-lift sink                         |
+| `IRevDistRevenueRouter revenueRouter`                               | swapForFee proceeds router (AUC-D-01)                  |
+| `IDebtBurnSite debtBurnSite`                                        | applied-CDT burn site (A-D-09)                         |
+| `IERC20 immutable cdt`                                              | CDT token                                              |
+| `address ltvDiscoContract`                                          | sole caller of `startMBRNSale`                         |
+| `mapping(bytes32 => IERC20) feeAssetToken`                          | per-denom ERC-20 registry (AUC-C-01)                   |
+
+---
+
+## 2. Entry points (per contract)
+
+We enumerate every external function. Format per entry: **`name`** (file:line)
+— **Auth** | **Preconditions** | **State writes** | **External calls**
+| **Events** | **Postconditions** | **Failure modes**.
+
+### 2.1 Transmuter — externals (17 callable + 9 view + 7 admin)
+
+#### 2.1.1 `absorbFromJunior(bytes32 asset, uint256 amount) → uint256 absorbed` (`:L541`)
+
+- **Auth:** `onlyCdp` (`config.cdp_contract`).
+- **Preconditions:** none beyond auth.
+- **State writes:**
+  ```
+  let j := trancheStates[asset][true]
+  absorbed := min(amount, j.total_staked)
+  j.total_staked            -= absorbed
+  totalTrancheStaked        -= absorbed
+  trancheRateAssurance[asset][true] := { pre_vts = j.vts, pre_ts = j.total_staked }    // post-mutation
+  ```
+- **External calls:** none.
+- **Events:** `JuniorAbsorbed(asset, amount, absorbed)`.
+- **Postcondition:** `_assertRateNonDecreasing` is vacuously true (snapshot
+  is taken **after** mutation; T-9 design).
+- **Failure modes:** `nonReentrant` only; cannot revert from auth (CDP-only).
+
+#### 2.1.2 `absorbFromSenior(bytes32 asset, uint256 amount) → (absorbed, residual)` (`:L570`)
+
+- **Auth:** `onlyCdp`.
+- **State writes:** as junior; additionally on `residual > 0`:
+  ```
+  vts := trancheStates[asset][false].vault_token_supply     // captured before slash; vts is NEVER mutated in slash
+  _openHaircutEpoch(asset, residual, vts):
+      newEpoch := ++epochId[asset]
+      snapshotShares[newEpoch][asset]      := vts
+      outstandingClaim[newEpoch][asset]    := residual
+      _initialResidualAt[newEpoch][asset]  := residual
+      if oldestOpenEpoch[asset] == 0: oldestOpenEpoch[asset] := newEpoch
+      emit SeniorHaircutOpened(asset, newEpoch, residual, vts)
+  ```
+- **Events:** `SeniorAbsorbed(asset, amount, absorbed, residual)`, optional
+  `SeniorHaircutOpened`.
+- **Postcondition:** BAD_DEBT_WATERFALL §5.1 — open haircut iff `residual > 0`.
+- **Failure modes:** `nonReentrant`.
+
+#### 2.1.3 `assignBadDebt(bytes32 asset, uint256 amount)` (`:L609`)
+
+Legacy combined junior+senior cascade. Mirrors Rust `:827-894`. Per
+P-8 the Rust version permitted any caller; the port enforces
+`onlyCdp`. Internal logic identical to chained
+`absorbFromJunior(amount) ; absorbFromSenior(residual)`.
+
+#### 2.1.4 `refillSeniorClaim(bytes32 asset, uint256 seniorPortion) → uint256 consumed` (`:L649`)
+
+- **Auth:** `onlyRevenueDistributor`.
+- **Precondition:** `seniorPortion > 0` (else returns `0` without mutation).
+- **State writes:**
+  ```
+  remaining := seniorPortion ; consumed := 0
+  loop:
+      e := oldestOpenEpoch[asset]
+      if e == 0: break
+      outstanding := outstandingClaim[e][asset]
+      if outstanding == 0: _advanceOldestEpoch(asset, e); continue
+      take := min(remaining, outstanding)
+      outstandingClaim[e][asset] -= take
+      remaining                  -= take
+      consumed                   += take
+      emit SeniorClaimRefilled(asset, e, take, outstanding - take)
+      if outstandingClaim[e][asset] == 0: _advanceOldestEpoch(asset, e)
+  // STEP 2 (CEI fix T-5): pull AFTER state-mutation
+  if consumed > 0:
+      cdt.safeTransferFrom(msg.sender, this, consumed)
+      seniorRefillEscrow += consumed
+  ```
+- **External calls:** `cdt.safeTransferFrom` (post state-update; T-5 fix).
+- **Events:** `SeniorClaimRefilled` per epoch consumed.
+- **Postconditions:** `consumed ≤ seniorPortion`; FIFO order
+  `oldestOpenEpoch` monotone non-decreasing.
+
+#### 2.1.5 `claimRefill(bytes32 asset) → uint256 paid` (`:L697`)
+
+- **Auth:** anyone (`msg.sender` is the claimant).
+- **Preconditions:** `start := lastClaimedEpoch[user][asset]+1 ≤ epochId[asset]`
+  (else returns 0).
+- **State writes (per visited epoch `e`):**
+  ```
+  totalShares := snapshotShares[e][asset]
+  if totalShares == 0: continue
+  joined := seniorJoinedAtEpoch[asset][user]
+  if joined != 0 ∧ joined > e: continue       // §5.3 exclusion
+
+  userShare := snapshotted[e][asset][user] ? shareAtSnapshot[e][asset][user]
+                                            : userTranches[user][asset][false]
+  shareAtSnapshot[e][asset][user] := userShare
+  snapshotted[e][asset][user]     := true
+
+  consumedSoFar := _initialResidualAt[e][asset] − outstandingClaim[e][asset]
+  entitlement    := consumedSoFar × userShare / totalShares
+  alreadyPaid    := _epochClaimPaid[user][asset][e]
+  if entitlement > alreadyPaid:
+      _epochClaimPaid[user][asset][e] := entitlement
+      owed += entitlement − alreadyPaid
+  ```
+  Cursor advance: `lastClaimedEpoch[user][asset]` advances to `end` if we
+  walked through the latest epoch with **no open** epochs in the range;
+  otherwise to the most recent fully-closed epoch (so future calls revisit
+  open epochs to harvest partial-refill deltas).
+- **External calls:** `cdt.safeTransfer(user, owed)` after state-update.
+- **Events:** `SeniorClaimDrained(user, asset, owed)`.
+- **Loop bound:** `MAX_EPOCHS_PER_CALL = 64` (T-2 fix).
+
+#### 2.1.6 `acquisitionDepositTotal() → uint256` (`:L794`, view)
+
+Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
+`_assertAcquisitionRateAssurance`.
+
+#### 2.1.7 `enterVault(recipient, fundsCdt, fundsPaired, trancheAssets[], trancheJunior[], trancheAmounts[], affiliate)` (`:L844`)
+
+- **Auth:** anyone.
+- **Preconditions:**
+  ```
+  fundsCdt + fundsPaired > 0
+  trancheAssets.length > 0
+  arrays equal-length
+  ∀i: ICollateral(config.collateral_contract).isValidCollateral(trancheAssets[i])    // P-20
+  Σ trancheAmounts[i] == fundsCdt + fundsPaired                                       // sum-match
+  fundsPaired > 0 ⇒ pairedAsset != address(0)
+  ```
+- **State writes:** for each `i`:
+  ```
+  ts := trancheStates[trancheAssets[i]][trancheJunior[i]]
+  if ts.vault_token_supply == 0 ∨ ts.total_staked == 0:
+      newShares := trancheAmounts[i]
+  else:
+      newShares := trancheAmounts[i] × ts.vault_token_supply / ts.total_staked
+  ts.total_staked            += trancheAmounts[i]
+  ts.vault_token_supply      += newShares
+  totalTrancheStaked         += trancheAmounts[i]
+  userTranches[effRec][a][j] += newShares
+  if ¬trancheJunior[i] ∧ seniorJoinedAtEpoch[a][effRec] == 0:
+      seniorJoinedAtEpoch[a][effRec] := epochId[a] + 1
+  ```
+  Acquisition branch: `effRec == config.acquisition_contract` →
+  `acquisitionDepositTotalValue += funds`. Otherwise
+  `userPrincipalBase[effRec] += funds`.
+- **External calls:** `Tokenfactory.pull(cdt, msg.sender, this, fundsCdt)` and
+  `Tokenfactory.pull(pairedAsset, msg.sender, this, fundsPaired)` AFTER the
+  sum-match guard (T-7 CEI).
+- **Events:** `EnteredVault(sender, effRec, fundsCdt, fundsPaired, affiliate)`,
+  optional `AffiliatePaid` + `AffiliateRegistered`.
+- **Postcondition:** `_assertRateNonDecreasing` per touched tranche.
+- **Failure modes:** `ZeroAmount`, `WindowMalformed`, `InvalidSwapFunds`,
+  `InvalidCollateralAsset`, `AffiliateLimit`.
+
+#### 2.1.8 `exitVault(effectiveUser, recipient, trancheAssets[], trancheJunior[], vtAmounts[])` (`:L984`)
+
+- **Auth:** `msg.sender ∈ {effectiveUser, this, acquisition_contract, cdp_contract}`.
+- **Manager-binding guard:** `transmuterManager[effectiveUser] == msg.sender ∧ effectiveUser != msg.sender` → revert
+  (managers cannot directly exit user balance).
+- **Preconditions** (non-acquisition, non-CDP path):
+  ```
+  ∀i: _requireExitPermitted(effectiveUser, asset[i], junior[i], vtAmounts[i])
+      ⇔ asset is not in onboarding window  ∨  exit gate satisfied
+  ∀i: _requireIntentCovered(effectiveUser, asset[i], junior[i], vtAmounts[i])
+      ⇔ intentBudget[user][kind][asset][side] ≥ vtAmounts[i]
+        (junior or senior-during-onboarding only)
+  ```
+- **State writes (per `i`):**
+  ```
+  userBal := userTranches[user][a][j]
+  stake   := vtAmounts[i] × ts.total_staked / ts.vault_token_supply       // round down
+  userTranches[user][a][j] := userBal − vtAmounts[i]
+  ts.vault_token_supply    -= vtAmounts[i]
+  ts.total_staked          -= stake
+  totalTrancheStaked       -= stake
+
+  if ¬j ∧ userTranches[user][a][false] == 0:                              // T-10
+      delete seniorJoinedAtEpoch[a][user]
+
+  if ¬isAcquisition:                                                       // T-13
+      userPrincipalBase[user] := max(0, userPrincipalBase[user] − stake)
+  ```
+- **External calls:** `Tokenfactory.send(cdt, rcpt, stake)` per entry.
+  Senior path: `_materializeSeniorSnapshots(user, asset)` first (T-3).
+- **Events:** `ExitedVault(sender, effectiveUser, recipient, stake)` per entry.
+- **Postcondition:** `_assertRateNonDecreasing` per tranche.
+- **Failure modes:** `WindowMalformed`, `NotIntentOwner`, `AssetInOnboarding`,
+  `IntentNotCovered`, `InsufficientShares`.
+
+#### 2.1.9 `transmute(bool cdtIn, uint256 amount, address recipient) → (received, fee)` (`:L1124`)
+
+- **Auth:** anyone for `paired → CDT`; `cdtIn = true` restricted to
+  `this`/`cdp_contract`.
+- **Preconditions:** `amount > 0`, `pairedAsset != 0`.
+- **Fee:** `usage_fee` applied unless `swapAllowlist[msg.sender] ∨
+  msg.sender == cdp_contract ∨ msg.sender == this`. Non-allowlisted
+  caller: `0 < usage_fee < 1e18` else revert; `fee = amount × usage_fee / 1e18`;
+  `effectiveOffered = amount − fee`.
+- **Swap math:** `received = effectiveOffered` (1:1).
+- **Available-CDT bound (B-2 / P-19 fix at `:L1201`):**
+  ```
+  cdtBal      := cdt.balanceOf(this)
+  reserved    := seniorRefillEscrow + totalTrancheStaked
+  cdtAvail    := max(0, cdtBal − reserved)
+  // paired→CDT requires cdtAvail ≥ received
+  // cdtIn=true   requires pairedAsset.balanceOf(this) ≥ received
+  ```
+- **State writes:**
+  ```
+  // STEP 5: send received side
+  // STEP 6 (deployment-venue):
+  if deploymentVenue[msg.sender]:
+      cdtIn  ⇒ deployedPairedAsset += received
+      ¬cdtIn ⇒ deployedPairedAsset := max(0, deployedPairedAsset − amount)
+  // STEP 7: history + window
+  _appendTransmuteSnapshot(cdtIn, amount, received)
+  _applyVolumeUpdate(...)
+  // STEP 8: fee distribution per send_swap_fee
+  _distributeFeeFromSwap(cdtIn, fee)
+  ```
+- **External calls:** ERC-20 pull + send (Translation Rule 1); optional
+  fee transfer to `config.revenue_distributor`.
+- **Events:** `Transmuted(sender, rcpt, cdtIn, amount, received, fee)`,
+  optionally `SwapFeesRouted`.
+- **Failure modes:** `InvalidSwapFunds`, `CdtToPairedRestricted`,
+  `UsageFeeZero`, `UsageFeeBlocks`, `InsufficientPairedBalance`.
+
+#### 2.1.10 `distributeSwapFees(bytes32[] assets, bool[] juniors)` (`:L1258`)
+
+- **Auth:** anyone (permissionless).
+- **Preconditions:** equal-length arrays.
+- **State writes (per `i`):**
+  ```
+  if i < last:  share := undistributedFees × ts.total_staked / totalTrancheStaked
+  else:         share := undistributedFees − distributed           // last absorbs rounding
+  ts.total_staked      += share
+  totalTrancheStaked   += share
+  distributed          += share
+  ```
+  After loop: `undistributedFees := 0`.
+- **Events:** `RevenueAdded(asset, junior, share)` per entry,
+  `SwapFeesDistributed(distributed, remaining)`.
+- **Failure modes:** `WindowMalformed`.
+
+#### 2.1.11 `addRevenue(bytes32 asset, bool junior, uint256 amount)` (`:L1311`)
+
+Anyone-callable rate-rise mechanism. Pulls CDT, bumps `ts.total_staked`,
+which **raises** the per-share rate. Requires `_requireValidCollateralAsset`
+(P-20).
+
+#### 2.1.12 `repayUserDebt(uint256 positionId, bytes32 asset, bool junior, uint256 cdtAmount)` (`:L1365`)
+
+REMEDIATION (P-3). Burns the user's share-equivalent (rounded UP) of
+`cdtAmount` from `userTranches`, calls `ICdpRepay.repay(positionId,
+msg.sender, cdtAmount, asset)`, forwards any CDP refund back to the
+user. T-3 + T-10 + T-13 side-effects preserved. Bypasses the intent
+gate explicitly (Rust parity).
+
+#### 2.1.13 `transferDepositOwnership(fromUser, toUser, asset, junior, vtAmount)` (`:L1510`)
+
+REMEDIATION (P-6). `msg.sender == fromUser`. Pure share transfer; rate
+preserved by construction (supply + stake unchanged). **Senior-side
+epoch inheritance (critical):**
+
+```
+senderJoin   := seniorJoinedAtEpoch[asset][fromUser]
+receiverJoin := seniorJoinedAtEpoch[asset][toUser]
+if receiverJoin == 0:                       // brand-new senior position
+    seniorJoinedAtEpoch[asset][toUser] := senderJoin              // verbatim inherit
+elif senderJoin != 0 ∧ senderJoin < receiverJoin:                 // pessimistic
+    seniorJoinedAtEpoch[asset][toUser] := senderJoin
+// If sender fully exits senior:
+if userTranches[fromUser][asset][false] == 0:
+    delete seniorJoinedAtEpoch[asset][fromUser]
+```
+
+Without this rule, BAD_DEBT_WATERFALL §5.3 ("new entrants excluded")
+would be evaded by laundering shares through a fresh address.
+
+#### 2.1.14 `requestTrancheUpdate(user, addAssets[], addJunior[], addAmounts[], removeAssets[], removeJunior[], removeAmounts[])` (`:L1603`)
+
+- **Auth:** `transmuterManager[user] == msg.sender`.
+- **Net-zero check:** `Σ addAmounts == Σ removeAmounts` (`NetZeroViolation`).
+- **T-1 fix:** mutates **both** `userTranches[user][a][j]` and
+  `ts.vault_token_supply` by the same delta (legacy mutated only the
+  supply, enabling rate manipulation).
+- **State writes:**
+  ```
+  // remove side (asset gated by P-20 + onboarding via _requireWithdrawAllowed):
+  userTranches[user][a][j]       -= removeAmounts[i]
+  ts.vault_token_supply (sat-sub) -= removeAmounts[i]
+  // add side:
+  userTranches[user][a][j]       += addAmounts[i]
+  ts.vault_token_supply           += addAmounts[i]
+  // senior-side join-epoch:
+  if ¬addJunior[i] ∧ seniorJoinedAtEpoch[a][user] == 0:
+      seniorJoinedAtEpoch[a][user] := epochId[a] + 1
+  ```
+- **Postcondition:** per-share rate preserved on every touched tranche
+  (no `total_staked` change).
+
+#### 2.1.15 Manager subsystem (`:L1714-L1781`)
+
+```
+setTransmuterManager(newManager)              — user-self; toggles managed-user count.
+requestManagerFeeChange(newFee)               — decrease applies INSTANTLY; increase queues.
+executeManagerFeeChange(manager)              — within [unlock, expire] window.
+cancelManagerFeeChange()                      — manager-self.
+clearTransmuterManagerFee(manager)            — anyone, only when managedUserCount[manager] == 0.
+```
+
+Floor: `config.switching_period ≥ MIN_SWITCHING_PERIOD_S`. Cap:
+`newFee ≤ config.max_management_fee`.
+
+#### 2.1.16 Switching intents (`:L1792-L1859`)
+
+```
+requestSwitch(kind, data) → id
+executeSwitch(id)
+cancelSwitch(id)
+pruneExpiredIntent(id)             — idempotent missing per T-11
+```
+
+`executeSwitch` credits `intentBudget[user][kind][asset][side] += vt_amount`
+per `_decodeIntentPayload`:
+
+| Kind                  | Payload `(asset, vt_amount, [recipient])` | Side |
+|-----------------------|-------------------------------------------|------|
+| `JuniorExit`          | `(asset, vt_amount, recipient)`           | `true`  |
+| `JuniorToSenior`      | `(asset, vt_amount)`                      | `true`  (charged on exit) |
+| `SeniorOnboardingExit`| `(asset, vt_amount, recipient)`           | `false` |
+| `RemoveAsset`         | `(asset, recipient)`; `vt_amount=0` (port narrow) | `false` |
+
+#### 2.1.17 Admin (`:L1866-L1957`)
+
+```
+updateOperationalConfig(...)        — owner; B-fields with caps.
+setSwapAllowlisted(who, allowed)    — owner.
+setDeploymentVenue(venue, isVenue)  — owner.
+setAffiliate(affiliate)             — caller-self.
+addToRateHistory()                  — rate-limited 1 day.
+updateVolumeWindow()                — permissionless.
+_applyConfigChange(field, newValue) — timelocked Cat-A.
+```
+
+### 2.2 LtvDisco — externals (32 callable + 9 view + 11 admin)
+
+#### Deposit lifecycle
+
+- **`submitDeposit(asset, slot, amount, user, manager, revenueDestination) → key`**
+  (`LtvDisco.sol:L605`). Preconditions:
+  `amount ≥ config.minimumDeposit`, `¬assetAuction[asset].active`,
+  `assetQueue.active` if queue exists, `depositLossIndex[asset] < 1e18`.
+  ERC-4626-style mint with `vtMinted = amount × 1e18 / (1e18 − λ)`
+  (LTV-C-02 fix — fresh deposits land 1:1 effective MBRN post-haircut).
+  Caps: `_userDepositKeys[user][asset].length < 100`,
+  `_managedDepositKeys[manager].length < 256` (Pass-B-C-2).
+- **`depositOnBehalf(asset, slot, amount, recipient, manager, _) → depositId`**
+  (`:L751`). Acquisition-only; delegates to `submitDeposit`.
+- **`requestUnstake(depositKey, vtAmount) → requestKey`** (`:L777`).
+  Auth: `d.user == msg.sender`. **Auto-claims** revenue (LTVP-Mn-01) before
+  recording the request. Blocked if asset has active emissions vote
+  (LTVP-M-01) or active auction freeze.
+- **`completeUnstake(requestKey)`** (`:L851`). Permissionless within
+  `[unlockTime, expireTime]`. LTVP-M-02 lockout: if last liquidation for
+  asset was within `config.unstakingPeriod`, revert. LTVP-Mn-03:
+  remaining post-burn effective balance must be ≥ `minimumDeposit` or
+  full drain.
+- **`cancelUnstake(requestKey)`** (`:L934`). Caller-self.
+- **`acquisitionUnstake(depositKey, vtAmount)`** (`:L946`). Acquisition-only
+  bypass of cooldown.
+- **`moveDeposit(depositKey, newSlot, isLowerLTV)`** (`:L989`). Higher-LTV
+  emits event only; lower-LTV → revert (use intent flow).
+- **`requestLowerLTVMove(depositKey, asset, srcSlot, dstSlot, vtAmount) → id`**
+  (`:L1001`).
+- **`executeLowerLTVMove(id)`** (`:L1031`).
+- **`cancelLowerLTVMove(id)`** (`:L1044`).
+- **`updateDeposit(depositKey, newOwner, newManager, newRevenueDest, clearManager, clearRevenueDest)`**
+  (`:L1867`). Owner OR current manager for manager rotation
+  (auto-claims first; LTVP-M-03). Owner-only for ownership change /
+  revenue-dest change.
+
+#### Manager / affiliate
+
+- **`requestManagerFeeChange(newFee)`** (`:L1059`). Decrease instant;
+  increase queued.
+- **`executeManagerFeeChange(manager)`** (`:L1082`).
+- **`cancelManagerFeeChange()`** (`:L1095`).
+- **`cleanManagerFee(manager)`** (`:L2033`). Permissionless GC when
+  `_managedDepositKeys[manager].length == 0`.
+- **`setAffiliate(user, affiliate, label)`** (`:L1971`). **Pass-B-C-1 gate:**
+  `affiliate != user` (else `AffiliateSelfRelabel`). Cap `AFFILIATE_LIMIT = 10`.
+- **`removeAffiliate(affiliate)`** (`:L2006`). Caller-self.
+
+#### Revenue + cross-organ
+
+- **`addRevenue(bytes32 asset, uint256 amount)`** (`:L1108`). Auth:
+  `revenueDistributor`. Pulls CDT, bumps `revenuePoolOf[asset]`.
+- **`addExcessYield(bytes32 asset, uint256 amount)`** (`:L1275`). Auth:
+  `revenueDistributor`. Pulls CDT (LTV-M-01 / LTVP-M-08 fix — legacy
+  was accumulator-only and silently drained from `addRevenue`'s
+  deposits). Bumps `excessYieldOf` + `revenuePoolOf`.
+- **`addDepositTokenRevenue(bytes32 asset, uint256 amount)`** (`:L1294`).
+  Auth: `auctionContract`. Pulls MBRN, bumps `assetTotalMbrn` (rate
+  goes UP).
+- **`claimRevenueForUser(user, asset) → paid`** (`:L1134`). Pro-rata over
+  per-asset `revenuePoolOf` against `userVT / assetTotalVT`; deducts
+  manager-fee per `d.manager` (Σ over user's deposits), affiliate-fee
+  split (equal across affiliates — port simplification of Rust
+  time-decay).
+
+#### Bad-debt waterfall
+
+- **`addBadDebt(bytes32 asset, uint256 amount) → reservedCdt`** (`:L1315`).
+  Auth: CDP. Legacy entry; delegates to `_queueAuctionInternal`.
+- **`queueAuction(bytes32 asset, uint256 residual) → reservedCdt`**
+  (`:L1323`). Auth: CDP. Reservation entry (BD §2.1).
+- **`sendMBRNForSale(bytes32 asset, uint256 mbrnAmount, address buyer)`**
+  (`:L1418`). Auth: Auction. Dual hard-cap, slash, drain, MBRN payout.
+- **`clearBadDebtFreeze(bytes32 asset, uint256 cdtFulfilled)`** (`:L1519`).
+  Auth: Auction. Idempotent lift; emits `AuctionFreezeLifted`.
+
+#### Views (`:L1561-L1621`)
+
+- `queryAverageLTV(asset) → uint256` — Disco's reading consumed by
+  Collateral.currentMaxLTV. `raw < assetLtvSupplyFloor ⇒ 0` (LTV-M-03).
+- `comparativeSupply(asset)`.
+- `userBalanceOf(user, asset)`.
+- `depositBalanceOf(depositKey)`.
+- `isAssetFrozen(asset)`.
+- `userDepositKeysAt/Length`, `managedDepositKeysAt/Length`.
+- `affiliateCountOf`, `affiliateAt`.
+
+#### Admin (`:L543-L588`, `:L726-L746`, `:L1816`)
+
+- `setCdpContract`, `setAuctionContract`, `setAcquisitionContract`,
+  `setRevenueDistributor`, `setEmissionsVotingContract`,
+  `setLiquidationEngineContract`, `setPointsSystemContract`,
+  `setAssetLtvSupplyFloor` — owner.
+- `createQueue(asset, minLTV, maxLTV)`, `removeQueue(asset)` — owner.
+- `_applyConfigChange(field, newValue)` — timelocked, 9 fields.
+
+#### GC
+
+- `pruneExpiredUnstakes(keys[])` (`:L2044`) — permissionless.
+- `pruneExpiredLTVIntents(intentIds[])` (`:L2058`) — permissionless.
+
+#### Stream 1 / Phase O — V3-route voting (Disco-stake-weighted top-5)
+
+Mirrors `quint/solidity_lift/onboarding_oracle_voting.qnt`. Spec ref:
+`specs/AUTONOMOUS_COLLATERAL.md §7`.
+
+- **`proposeRoute(bytes32 asset, V3PoolSelector.Route route) nonReentrant`**
+  (`:L2208`). Permissionless. Validates `route.length ∈ {1, 2}` (2-hop
+  max). Appends to `routes[asset]`. No automatic vote — the proposer
+  must vote separately.
+- **`voteRoute(bytes32 asset, uint256 routeIdx, uint256 weight) nonReentrant`**
+  (`:L2226`). Caller's Disco stake **in the asset's slot only** must
+  cover `(votes[asset][routeIdx][msg.sender] + weight) ≤ stake`. Reverts
+  `InsufficientDiscoStakeForVote` otherwise. Updates
+  `votes / totalVotesByRoute / activeRouteIndices` and pushes the new
+  top-5 to `Oracle.setRouteOracle` via `try/catch` (see §10 — pending
+  hardening to emit `OracleRouteSyncFailed` event).
+- **`unvoteRoute(bytes32 asset, uint256 routeIdx, uint256 weight) nonReentrant`**
+  (`:L2246`). Inverse of `voteRoute`. Triggers `_recomputeActiveSet`.
+- **`_recomputeActiveSet(bytes32 asset) internal`** (`:L2290`).
+  Partial-sort the top-5 routes by `totalVotesByRoute` and write to
+  `activeRouteIndices[asset]`. Idempotent.
+- **`projectedStartingLtv(bytes32 asset) public view → uint256`**
+  (`LtvDisco.sol:2569`). **Phase O.1.A — landed.** Peer-ranked
+  algorithm; replaces the prior `MAX_STARTING_LTV`-pinned placeholder.
+  Steps:
+  1. Score the candidate: `myScore = _scoreAsset(asset)`.
+  2. Enumerate peers via
+     `Collateral.peersForOnboarding(asset) → bytes32[]` (onboarded
+     AND out-of-window; `asset` excluded). Try/catch wrapped — Collateral
+     unwired ⇒ empty peer set.
+  3. **Edge:** `|peers| == 0 ⇒ MAX_STARTING_LTV / 2` (conservative
+     midpoint when ranking has no signal).
+  4. **Edge:** `myScore == 0 ⇒ 0` (unscoreable asset cannot bootstrap
+     with non-zero risk capacity).
+  5. Otherwise: `rank = |{p : score(p) < myScore}|`,
+     `percentile = rank × 1e18 / |peers|`,
+     `result = min(percentile × MAX_STARTING_LTV / 1e18, MAX_STARTING_LTV)`.
+- **`_scoreAsset(bytes32 asset) internal view → uint256`**
+  (`LtvDisco.sol:2467`). Phase O.1.A. Returns
+  `bestTvl × volInverse / 1e18` where `bestTvl` is the maximum averaged
+  liquidity across the asset's V3 candidate routes (try/catch wrapped at
+  the route-probe and vol-probe boundaries so a broken pool cannot DoS
+  the view), and `volInverse = max(0, 1e18 − routeVolProxy)`. Returns
+  0 when `v3Factory == 0`, the route enumeration returns empty, every
+  pool fails its probe, or the volatility proxy saturates at 1e18.
+- **`bootstrapAssetIfNeeded(bytes32 asset) external`** (`:L2410`).
+  Permissionless entry. No-op if `asset` is already registered;
+  otherwise calls `_bootstrapAsset`.
+- **`_bootstrapAsset(bytes32 asset) internal`** (`:L2423`).
+  - Fee-on-transfer probe: balance-delta check on a 0-amount transfer;
+    reverts `FeeOnTransferTokenRejected` if detected.
+  - Caches `decimals()` via `DecimalNormalizer`.
+  - Enumerates V3 routes via `V3PoolSelector.enumerateCandidateRoutes`.
+  - Picks the highest-averaged-TVL initial active route (the spec's
+    "default until votes populate").
+  - Computes `startingLtv = projectedStartingLtv(asset)`.
+  - Calls `Collateral.maybeOnboard(asset, route, startingLtv, windowEnd)`.
+
+Stream 1 setters:
+
+- `setStream1V3Factory(address factory) onlyOwner` — Uniswap V3 factory.
+- `setStream1QuoteTokens(address[] tokens) onlyOwner` — USDC/USDT/WETH.
+- `setStream1Oracle(address oracle) onlyOwner` — Oracle for setRouteOracle pushes.
+
+### 2.3 RevenueDistributor — externals (5 callable + 8 admin + 0 view)
+
+#### 2.3.1 `recordRevenue(bytes32 asset, uint256 amount)` (`:L340`)
+
+- **Auth:** `msg.sender == cdpContract ∨ revenueSources[msg.sender]` else
+  `NotAuthorized` (R-1 / RDP-1 fix; previously permissionless drain).
+- **Preconditions:** `amount > 0`; CDT must already sit at this contract.
+- **State writes:**
+  ```
+  perAssetRevenueAttribution[asset] += amount
+  epochRevenueAccumulation[asset]   += amount
+  ```
+- **Events:** `RevenueDeposited(asset, amount, msg.sender)`.
+
+#### 2.3.2 `distribute(bytes32 asset) → uint256 distributedTotal` (`:L395`)
+
+- **Auth:** anyone.
+- **Preconditions:** `epochRevenueAccumulation[asset] > 0`. Window throttle:
+  `block.timestamp ≥ lastDistributionTime + MembraneConstants.REVENUE_DISPERSAL_WINDOW_S`
+  (R-8 / RDP-9). The window is the protocol constant (1 day) per
+  Phase O Stream 3.D — the prior governance-set storage slot is gone.
+- **bad-debt gate:** when `badDebtActive == true`, emits
+  `EpochAccumulated` and returns `0` (no state mutation; spec qnt:171-172).
+- **State writes (CEI ordering R-2 / RDP-10):**
+  ```
+  amount := epochRevenueAccumulation[asset]
+  reservePortion := amount × s.reserve_ratio / 1e18
+  discoPortion   := amount × s.disco_ratio   / 1e18
+  juniorPortion  := amount × s.junior_ratio  / 1e18
+  seniorPortion  := amount − reservePortion − discoPortion − juniorPortion
+                                        // senior absorbs rounding remainder
+
+  reserveAccumulation               += reservePortion          // STEP D-4
+  epochRevenueAccumulation[asset]   := 0                       // STEP D-5 (CEI)
+  lastDistributionTime              := block.timestamp
+
+  // STEP D-6: senior haircut refill priority
+  if seniorPortion > 0 ∧ transmuter != 0:
+      cdt.forceApprove(transmuter, seniorPortion)
+      seniorConsumed := transmuter.refillSeniorClaim(asset, seniorPortion)
+      cdt.forceApprove(transmuter, 0)
+      seniorConsumed := min(seniorConsumed, seniorPortion)     // defensive clamp
+      seniorHaircutHeld           += seniorConsumed            // analytics-only
+      seniorHaircutHeldFor[asset] += seniorConsumed
+
+  // STEP D-7: senior remainder credit
+  seniorOut := seniorPortion − seniorConsumed
+  if seniorOut > 0 ∧ transmuter != 0:
+      _creditTrancheRevenue(asset, seniorOut, false)           // forceApprove + creditSeniorRevenue
+  // STEP D-8: junior credit
+  if juniorPortion > 0 ∧ transmuter != 0:
+      _creditTrancheRevenue(asset, juniorPortion, true)
+
+  // STEP D-9: disco credit (unconditional)
+  if discoPortion > 0 ∧ discoExcessYield != 0:
+      cdt.safeTransfer(discoExcessYield, discoPortion)
+      discoExcessYield.addExcessYield(asset, discoPortion)
+  // RevDist lender-pool cleanup: lenders are not a separate destination;
+  // the disco-portion always routes unconditionally to Disco.
+  ```
+- **Events:** `Distributed`, optional `ReserveAccumulated`,
+  `JuniorCredited`, `SeniorCredited`, `TodoTransmuterUnset`,
+  `TodoDiscoUnset`, `TodoJuniorCreditUnset`, `TodoSeniorCreditUnset`.
+
+The `forceApprove(transmuter, seniorPortion)` BEFORE
+`refillSeniorClaim` (Track 2.D fix) is load-bearing because the
+Transmuter pulls via `safeTransferFrom`; without the approval the
+refill silently drops to zero. Approval is cleared after the call.
+
+#### 2.3.3 `absorbFromReserve(uint256 amount) → uint256 absorbed` (`:L602`)
+
+- **Auth:** `onlyCdp`.
+- **State writes:**
+  ```
+  absorbed := min(amount, reserveAccumulation, cdt.balanceOf(this))    // R-5 clamp
+  reserveAccumulation -= absorbed
+  IMintableBurnableERC20(cdt).burn(this, absorbed)
+  ```
+- **Events:** `ReserveAbsorbed`.
+
+#### 2.3.4 `toggleBadDebtFulfillment(bool active)` (`:L639`)
+
+CDP-only gate. **No `nonReentrant`** (intra-protocol callback; would
+deadlock the cascade per inline `REENTRANCY:` comment).
+
+#### 2.3.5 Admin (post Phase O Stream 3.A + 3.D)
+
+- Cross-organ wiring (`cdpContract`, `transmuter`, `discoExcessYield`,
+  `lendingPool`) is folded into the one-shot `initialize(...)` per
+  Stream 3.A; the individual `setX(address)` setters are deleted.
+- `setRevenueSource` — owner.
+- `setLendersFor` — DELETED (Phase O Stream 3.D). The per-asset
+  lender count is now derived autonomously from the wired
+  `lendingPool` via `lenderCount(asset)`.
+- `setRevenueDispersalWindow` — DELETED (Phase O Stream 3.D). The
+  window is the protocol constant
+  `MembraneConstants.REVENUE_DISPERSAL_WINDOW_S = 1 day`.
+- `_applyConfigChange("revdist.split", ...)` — timelocked.
+
+### 2.4 Auction — externals (12 callable + 8 admin + 6 view)
+
+#### 2.4.1 `startAuction(bytes32 denom, uint256 amount)` (`:L337`)
+
+- **Auth:** `owner ∨ positionsContract ∨ stakingContract`.
+- **Preconditions:** `denom != config.cdtDenom`
+  (`inv_no_cdt_in_fee_auctions`). `amount > 0`.
+- **State writes:**
+  ```
+  if feeAssetToken[denom] != 0:
+      feeToken.safeTransferFrom(msg.sender, this, amount)          // AUC-M-03 pull
+  if feeAuctions[denom].exists:
+      feeAuctions[denom].auctionAssetAmount += amount               // top-up; preserves start time
+  else:
+      feeAuctions[denom] := { denom, amount, now, exists=true }
+  ```
+
+#### 2.4.2 `swapForFee(bytes32 denom, uint256 paid) → uint256 payout` (`:L400`)
+
+- **Auth:** anyone.
+- **Preconditions:** `feeAuctions[denom].exists ∧ feeAssetToken[denom] != 0 ∧ paid > 0`.
+- **Discount:** `d := _getDiscountRatio(a.auctionStartTime)` ∈ `[initialDiscount, DISCOUNT_CAP=99e16]`.
+  `delayWindowM` defers discount onset.
+- **Math:**
+  ```
+  effFactor   := 1e18 − d
+  grossPayout := paid × effFactor / 1e18
+  payout      := min(grossPayout, a.auctionAssetAmount)
+  remaining   := a.auctionAssetAmount − payout
+  if remaining ≤ 1: delete feeAuctions[denom]      // dust drain qnt:248
+  else: feeAuctions[denom].auctionAssetAmount := remaining
+  ```
+- **External calls:**
+  ```
+  Tokenfactory.pull(cdt, msg.sender, this, paid)
+  feeToken.safeTransfer(msg.sender, payout)
+  if revenueRouter != 0:                                    // AUC-D-01
+      cdt.safeTransfer(revenueRouter, paid)
+      revenueRouter.recordRevenue(denom, paid)
+  ```
+- **Events:** `FeeSwap`, `ProceedsForwardedToRevDist` or `ProceedsHeldForSweep`.
+
+#### 2.4.3 `removeAuction()` (`:L494`)
+
+Owner / positions only. `_clearMBRNSale()` — iterates `saleAssets`,
+calls `ltvDiscoSink.clearBadDebtFreeze(asset, cdtFulfilled)` per
+active allocation (AUC-M-01 / A-D-04) in try/catch (admin priority
+over misbehaving sink), then deletes everything.
+
+#### 2.4.4 `startMBRNSale(uint256 maxCdt, bytes32 asset, uint256 mbrnAllocation)` (`:L517`)
+
+- **Auth:** `msg.sender == ltvDiscoContract`. `maxCdt > 0 ∧ mbrnAllocation > 0`.
+- **State writes:**
+  ```
+  if ¬mbrnSaleActive:
+      mbrnSale := { maxCdt, 0, now, msg.sender }; mbrnSaleActive := true
+  else:
+      mbrnSale.maxCdt += maxCdt                                       // A-D-08 accumulate
+
+  if saleAssetActive[asset]:                                          // A-D-08
+      saleAlloc[asset].mbrnAllocated += mbrnAllocation
+      saleAlloc[asset].cdtBadDebt    += maxCdt
+  else:
+      saleAlloc[asset] := { asset, mbrnAllocation, 0, maxCdt, 0 }
+      saleAssetActive[asset] := true
+      saleAssets.push(asset)
+  ```
+
+#### 2.4.5 `fulfillBadDebt(bytes32 asset, uint256 sentCdt) → (applied, refund)` (`:L580`)
+
+- **Auth:** anyone (`mbrnSaleActive ∧ saleAssetActive[asset] ∧ sentCdt > 0`).
+- **Math:**
+  ```
+  outstanding := alloc.cdtBadDebt − alloc.cdtFulfilled
+  applied     := min(sentCdt, outstanding)
+  refund      := sentCdt − applied
+  ```
+- **External calls:**
+  ```
+  Tokenfactory.pull(cdt, msg.sender, this, applied)
+  alloc.cdtFulfilled       += applied
+  mbrnSale.cdtFulfilled    += applied
+  if debtBurnSite != 0:                                              // A-D-09
+      cdt.forceApprove(debtBurnSite, applied)
+      debtBurnSite.burnAgainstBadDebt(applied)
+      cdt.forceApprove(debtBurnSite, 0)
+  if assetDone:
+      _terminateAsset(...)
+      ltvDiscoSink.clearBadDebtFreeze(asset, cdtFulfilledLocal)
+  ```
+- **Events:** `BadDebtFulfilled`, optional `BadDebtBurned`.
+
+#### 2.4.6 `buySuppliedMBRN(uint256 depth, address buyerOverride, uint256 sentCdt) → (mbrnPaid, cdtUsed)` (`:L669`)
+
+- **Auth:** anyone; `recursiveCall` requires `msg.sender == address(this)`
+  (back-compat — internal-loop replaces self-call per AUC-Mn-02).
+- **Loop:** internal `_buy` over `_firstActiveAsset()` bounded by
+  `MAX_BUY_RECURSION_DEPTH = 3`. Each step:
+  ```
+  d            := _getDiscountRatio(mbrnSale.auctionStartTime)
+  priceFactor  := 1e18 − d ∈ [1e16, 1e18)
+  outstandingMbrn := alloc.mbrnAllocated − alloc.mbrnUsed
+  outstandingCdt  := alloc.cdtBadDebt    − alloc.cdtFulfilled
+  mbrnLimitedCdt  := outstandingMbrn × priceFactor / 1e18
+  cdtUsed       := min(sentCdt, outstandingCdt, mbrnLimitedCdt)
+  mbrnPaid      := (cdtUsed == mbrnLimitedCdt) ? outstandingMbrn
+                                               : cdtUsed × 1e18 / priceFactor
+  require mbrnUsed + mbrnPaid ≤ mbrnAllocated                 // STEP E — hard cap
+  alloc.mbrnUsed       += mbrnPaid
+  alloc.cdtFulfilled   += cdtUsed
+  mbrnSale.cdtFulfilled += cdtUsed
+  ltvDiscoSink.sendMBRNForSale(asset, mbrnPaid, buyer)        // external, post state-update
+  if mbrnUsed ≥ mbrnAllocated ∨ cdtFulfilled ≥ cdtBadDebt:
+      _terminateAsset(...)
+      ltvDiscoSink.clearBadDebtFreeze(asset, cdtFulfilledLocal)
+  ```
+- **Top-level only:** pull all `sentCdt` from buyer up front; refund
+  `carry` at the end.
+
+#### 2.4.7 Admin (`:L835-L903`)
+
+```
+setCdpShortfallHandler   — owner.
+setLtvDiscoSink          — owner.
+setLtvDiscoContract      — owner.
+setFeeAssetToken         — owner.
+setRevenueRouter         — owner. (open follow-up §10: no timelock)
+setDebtBurnSite          — owner. (open follow-up §10: no timelock)
+sweepCdtTo               — owner; reverts with RouterAlreadyWired when revenueRouter != 0.
+_applyConfigChange       — timelocked; 8 fields with range gates.
+```
+
+---
+
+## 3. Tranche accounting (Transmuter)
+
+### 3.1 TrancheState
+
+```
+TrancheState { uint256 vault_token_supply; uint256 total_staked; }
+```
+
+Per-share **rate**:
+
+```
+r(asset, j) := total_staked[asset][j] × DECIMAL_FRACTIONAL / vault_token_supply[asset][j]
+```
+
+Invariant (per asset, junior):
+
+```
+inv_rate_monotonic:    r_t+1 ≥ r_t          (across non-slash mutations)
+```
+
+Slash paths intentionally violate `inv_rate_monotonic` on `total_staked`
+only; the snapshot is taken **after** the mutation so the assertion
+goes through vacuously (T-9). Foundry handler observes the witness.
+
+### 3.2 enterVault — share mint
+
+For first depositor in `(asset, j)`:
+```
+ts.vault_token_supply == 0  ∨  ts.total_staked == 0   ⇒   newShares = amount
+```
+
+Otherwise (proportional mint, rounds down):
+```
+newShares = amount × ts.vault_token_supply / ts.total_staked
+```
+
+### 3.3 exitVault — share burn (rounds down)
+
+```
+stake = vtAmount × ts.total_staked / ts.vault_token_supply       // floor
+```
+
+Pays `stake` of **CDT** regardless of deposit shape (Quint:451-531).
+This is why `B-2 / P-19` matters: the CDT balance backing the
+`stake` payout obligation must not be siphoned by paired→CDT swaps.
+
+### 3.4 Senior-haircut snapshot ledger (BAD_DEBT_WATERFALL §5)
+
+```
+absorbFromSenior(asset, amount):
+    s := trancheStates[asset][false]
+    absorbed := min(amount, s.total_staked)
+    s.total_staked     -= absorbed
+    totalTrancheStaked -= absorbed
+    residual := amount − absorbed
+    if residual > 0:
+        _openHaircutEpoch(asset, residual, s.vault_token_supply)
+    return (absorbed, residual)
+
+_openHaircutEpoch(asset, residual, vts):
+    e := ++epochId[asset]
+    snapshotShares[e][asset]      := vts
+    outstandingClaim[e][asset]    := residual
+    _initialResidualAt[e][asset]  := residual
+    if oldestOpenEpoch[asset] == 0: oldestOpenEpoch[asset] := e
+```
+
+**Per-user join-epoch** captures the `epochId[a]+1` value the FIRST
+time the user takes a senior position (via `enterVault` or
+`requestTrancheUpdate`). T-10 resets it on full senior exit. P-6
+preserves it on `transferDepositOwnership` (the receiver inherits
+the sender's value — see §2.1.13).
+
+**Pro-rata entitlement per epoch `e`:**
+
+```
+totalShares    = snapshotShares[e][asset]
+userShare      = shareAtSnapshot[e][asset][user]
+consumedSoFar  = _initialResidualAt[e][asset] − outstandingClaim[e][asset]
+entitlement(user, e) = consumedSoFar × userShare / totalShares
+delta(user, e) = max(0, entitlement(user, e) − _epochClaimPaid[user][asset][e])
+```
+
+`§5.3` exclusion: `seniorJoinedAtEpoch[asset][user] > e` ⇒ `delta = 0`.
+
+### 3.5 transmute — paired↔CDT swap and the B-2 fix
+
+`transmute(cdtIn, amount, recipient) → (received, fee)`:
+
+```
+fee := allowlisted ? 0 : amount × usage_fee / 1e18
+received := amount − fee     // 1:1 swap
+
+if cdtIn:
+    require pairedAsset.balanceOf(this) ≥ received
+else:
+    cdtBal      := cdt.balanceOf(this)
+    reserved    := seniorRefillEscrow + totalTrancheStaked       // ★ B-2 fix
+    cdtAvail    := max(0, cdtBal − reserved)
+    require cdtAvail ≥ received
+```
+
+**Why `totalTrancheStaked`:** `exitVault` pays in CDT
+regardless of deposit shape (paired-deposits become CDT-debits on
+exit). The CDT that backs every active share is bound by the per-share
+rate × supply; the conservative bound `Σ ts.total_staked` ensures
+no `transmute` can leave the contract unable to honor an exit.
+
+**Trade-off (documented at `:L1196`):** a 100%-paired deposit raises
+`totalTrancheStaked` above `cdtBal − escrow`, freezing paired→CDT until
+someone deposits CDT — UX cost, not deadlock (any depositor can
+rebalance). The proper fix is the full
+`ensure_deposit_alignment` (Rust) — tracked as Major P-19 follow-up.
+
+### 3.6 `repayUserDebt` (P-3)
+
+Burns shares = `ceildiv(cdtAmount × vts, total_staked)` (rounds shares
+**up** so the user is debited at least `cdtAmount` of stake — pro-rate
+direction). `total_staked -= cdtAmount` (exactly), `vault_token_supply
+-= sharesToBurn`. Approves CDP for `cdtAmount`, calls
+`ICdpRepay.repay`. Forwards CDP refund (over-payment branch) to user
+via balance-diff `(cdtPre − cdtPost) < cdtAmount`.
+
+### 3.7 `transferDepositOwnership` (P-6)
+
+Pure share move (no `total_staked` change, no `vault_token_supply`
+change). Rate trivially preserved. Senior-side epoch inheritance is the
+load-bearing part (see §2.1.13).
+
+### 3.8 `_requireValidCollateralAsset` (P-20)
+
+```
+_requireValidCollateralAsset(asset):
+    if config.collateral_contract == 0: return        // fail-open in bootstrap
+    if ¬ICollateral(...).isValidCollateral(asset):
+        revert InvalidCollateralAsset(asset)
+```
+
+Wired at the head of `enterVault`, `addRevenue`, `requestTrancheUpdate`
+(both sides), `repayUserDebt`, `transferDepositOwnership`. Closes the
+"ghost-tranche" inflation path that combined `addRevenue` on an
+unknown asset with `exitVault` payout.
+
+---
+
+## 4. LtvDisco mechanics
+
+### 4.1 BACKING_DEPOSITS shape
+
+```
+struct BackingDeposit {
+    address user;
+    address manager;          // 0 ⇒ unmanaged
+    address depositor;        // for clawback (acquisition)
+    address revenueDestination;  // 0 ⇒ default to user
+    uint256 vaultTokens;
+    uint256 lastClaimedAt;
+    uint256 startTime;
+    bool    exists;
+}
+key := keccak256(abi.encode(asset, slot, user, depositId))
+```
+
+### 4.2 Per-asset model
+
+```
+assetTotalMbrn[asset]            — raw MBRN supply (live)
+assetTotalVT[asset]              — share supply
+depositLossIndex[asset]          — slash accumulator ∈ [0, 1e18]
+effective_balance(user, asset)   := userVT × (1 − λ) / 1e18
+
+invariant (port simplification):
+    raw_total = assetTotalMbrn[asset]
+    raw_total / VT_total ≈ (1 − λ) post any slash
+```
+
+### 4.3 `queueAuction` reservation flow (BD §2.1)
+
+```
+_queueAuctionInternal(asset, residual) → reservedCdt:
+    require ¬assetAuction[asset].active                                 // STEP 1
+    snapshot    := assetTotalMbrn[asset]                                // STEP 2
+    reservedCdt := min(residual, snapshot)                              // 1:1 parity cap
+    assetAuction[asset] := {                                            // STEP 3
+        mbrnUnderAssetSnapshot = snapshot,
+        mbrnAllocated          = reservedCdt,                           // == reservedCdt at parity
+        mbrnUsed               = 0,
+        cdtFulfilled           = 0,
+        reservedCdt            = reservedCdt,
+        active                 = true                                    // ★ freeze
+    }
+    if reservedCdt > 0 ∧ auctionContract != 0:
+        IAuctionForLtvDisco(auctionContract).startMBRNSale(             // STEP 4
+            reservedCdt, asset, reservedCdt)
+```
+
+`mbrnAllocated == reservedCdt` at parity — this is the
+**dual hard-cap binding** later enforced in `sendMBRNForSale`.
+
+### 4.4 `clearBadDebtFreeze` (Auction → Disco)
+
+```
+clearBadDebtFreeze(asset, cdtFulfilled):
+    if ¬a.active:                                                   // idempotent
+        emit AuctionFreezeLifted(asset, a.reservedCdt, cdtFulfilled, 0)
+        return
+    a.cdtFulfilled := cdtFulfilled
+    a.active       := false                                         // single LIFT
+    shortfall      := max(0, a.reservedCdt − cdtFulfilled)
+    emit AuctionFreezeLifted
+```
+
+**Spec divergence (BD §2.3):** Disco does NOT re-issue the
+`handleAuctionShortfall` call here. The Auction's `_terminateAsset`
+owns that handoff. Without this divergence the shortfall would
+double-count on covered paths and double-call CDP on others
+(LTV-C-01 / LTVP-C-01 fix).
+
+### 4.5 Rate-assurance pattern
+
+```
+_assertVTRateNonDecreasing(asset):
+    vt   := assetTotalVT[asset]
+    if vt == 0: lastVTRate[asset] := 0; return
+    rate := assetTotalMbrn[asset] × 1e18 / vt
+    if assetAuction[asset].active:                                  // legitimate slash path
+        lastVTRate[asset] := rate; return
+    if rate < lastVTRate[asset]:
+        revert VtRateDecreased(asset, prev, rate)
+    lastVTRate[asset] := rate
+```
+
+**Pass-B-C-3:** removed the unmotivated `rate > 100 × DECIMAL_FRACTIONAL`
+ceiling that confused units (MBRN/VT ratio is not an interest rate)
+and contradicted the monotone-non-decreasing predicate.
+
+Wired into 10 production paths (per `:L1742-L1747` NatSpec):
+`submitDeposit`, `requestUnstake`, `completeUnstake`,
+`acquisitionUnstake`, `addRevenue`, `addExcessYield`,
+`claimRevenueForUser`, `addBadDebt`, `sendMBRNForSale`,
+`addDepositTokenRevenue`.
+
+### 4.6 Managed-deposit cap (Pass-B C-2)
+
+```
+MAX_MANAGED_DEPOSITS_PER_MANAGER = 256
+
+_attachManager(depositKey, manager):
+    if manager == 0: return
+    if ¬present:
+        require _managedDepositKeys[manager].length < 256
+                   else revert ManagedDepositLimitExceeded
+        _managedDepositKeys[manager].push(depositKey)
+        _managedDepositPresent[manager][depositKey] := true
+```
+
+**Why 256:** the Rust port has no cap. Solidity-side gas guard:
+`_detachManager` scans the array linearly; 256 keeps worst case
+under ~50k gas. `MAX_USER_DEPOSITS_PER_ASSET = 100` already caps
+per-user; 256 accommodates a manager aggregating across assets.
+
+### 4.7 Affiliate self-relabel block (Pass-B C-1)
+
+```
+setAffiliate(user, affiliate, label):
+    if affiliate == 0: revert ZeroAmount
+    if affiliate == user: revert AffiliateSelfRelabel       // ★ Pass-B-C-1
+    ...
+```
+
+Closes the drain where a user/manager re-routed `config.affiliateFee × claimed`
+back to themselves via `claimRevenueForUser` STEP 3.
+
+### 4.8 Rate-ceiling removal (Pass-B C-3)
+
+Documented above (4.5). The audit citation is in
+`TRACK2C-LTVDISCO-MAJORS.md §3`.
+
+### 4.9 `sendMBRNForSale` (auction hard-cap; called by Auction)
+
+```
+sendMBRNForSale(asset, mbrnAmount, buyer):
+    require msg.sender == auctionContract                             // STEP 1
+    require assetAuction[asset].active
+    require mbrnAmount > 0
+
+    newUsed := a.mbrnUsed + mbrnAmount                                 // STEP 2
+    require newUsed ≤ a.mbrnAllocated                                   // ★ hard cap 1
+    require newUsed ≤ a.mbrnUnderAssetSnapshot                          // ★ hard cap 2 (defense-in-depth)
+    a.mbrnUsed := newUsed
+
+    // STEP 3: pro-rata slash
+    snapshot := a.mbrnUnderAssetSnapshot
+    delta    := snapshot == 0 ? 0 : mbrnAmount × 1e18 / snapshot
+    newIdx   := min(depositLossIndex[asset] + delta, 1e18)
+    depositLossIndex[asset] := newIdx
+
+    // STEP 4: drain live raw MBRN
+    assetTotalMbrn[asset]    -= min(mbrnAmount, assetTotalMbrn[asset])
+    comparativeSupplyOf[asset] := assetTotalMbrn[asset]
+
+    // STEP 5: external (CEI)
+    mbrn.safeTransfer(buyer, mbrnAmount)
+    emit MBRNSentForSale(asset, buyer, mbrnAmount, newIdx)
+
+    // STEP 6: rate witness
+    _assertVTRateNonDecreasing(asset)
+```
+
+---
+
+## 5. RevenueDistributor cascade
+
+### 5.1 Four-way split
+
+```
+require disco_ratio + junior_ratio + senior_ratio + reserve_ratio == 1e18
+require each ratio ≤ MAX_REVDIST_PERCENTAGE = 50%
+```
+
+Per `distribute(asset)`:
+
+```
+reservePortion := amount × s.reserve_ratio / 1e18
+discoPortion   := amount × s.disco_ratio   / 1e18
+juniorPortion  := amount × s.junior_ratio  / 1e18
+seniorPortion  := amount − reservePortion − discoPortion − juniorPortion
+```
+
+Conservation: `reservePortion + discoPortion + juniorPortion + seniorPortion ≡ amount`.
+
+### 5.2 Disco routing (unconditional)
+
+```
+if discoPortion > 0 ∧ discoExcessYield != 0:
+    cdt.safeTransfer(discoExcessYield, discoPortion)
+    discoExcessYield.addExcessYield(asset, discoPortion)
+else:
+    // Disco target unwired — disco-bound CDT stays in RevDist; TodoDiscoUnset emitted.
+```
+
+**REMEDIATION (RevDist lender-pool cleanup).** The previous "lender route"
+branch (route the disco-portion to off-chain lenders when
+`lendersFor[asset] > 0`) is deleted. Lenders are not a separate
+destination in this port; the disco-portion always routes unconditionally
+to Disco. The `ILenderCountSource` interface, the `lendingPool` storage,
+the `lendersFor(asset)` view, and the matching `LendingPoolUpdated` event
+are all gone.
+
+### 5.3 Bad-debt-active inhibit
+
+```
+if badDebtActive:
+    emit EpochAccumulated(asset, amount); return 0
+```
+
+While `badDebtActive`, all revenue accumulates in
+`epochRevenueAccumulation[asset]` for later sweep. CDP-only toggle via
+`toggleBadDebtFulfillment`. Quint:171-172.
+
+### 5.4 `absorbFromReserve` (cascade step 1)
+
+```
+absorbFromReserve(amount):                                  // onlyCdp, nonReentrant
+    absorbed := min(amount, reserveAccumulation, cdt.balanceOf(this))
+    reserveAccumulation -= absorbed
+    burn(this, absorbed)
+```
+
+R-5 clamp on `balanceOf(this)` is defense-in-depth — R-1 closed the
+inflation vector (`recordRevenue` allowlist).
+
+### 5.5 Senior-haircut refill from future revenue (BD §5)
+
+`distribute` STEP D-6: calls `transmuter.refillSeniorClaim(asset,
+seniorPortion)` **BEFORE** the normal senior credit. The consumed
+amount flows to the haircut claim FIFO; the remainder flows via
+`creditSeniorRevenue`. Order matters: §5.2 mandates haircut-refill is
+FIFO-prioritized over new senior epoch earnings.
+
+### 5.6 `forceApprove` before refill / credit (Track 2.D fix)
+
+The Transmuter pulls via `safeTransferFrom`; without
+`cdt.forceApprove(transmuter, seniorPortion)` at `:L471`, the pull
+silently returns 0. Allowance is cleared afterward
+(`forceApprove(transmuter, 0)` at `:L476`).
+
+The same pattern applies in `_creditTrancheRevenue` (`:L738`) for
+junior + senior credits, then again in Auction's `fulfillBadDebt`
+(`:L631`) for the burn site.
+
+### 5.7 `recordRevenue` allowlist (R-1 / RDP-1)
+
+```
+if msg.sender != cdpContract ∧ ¬revenueSources[msg.sender]:
+    revert NotAuthorized(msg.sender)
+```
+
+Allow-listed members: Auction (after `setRevenueSource(auctionAddr, true)`),
+Debt, Acquisition. CDP is implicitly allowed.
+
+---
+
+## 6. Auction (FeeAuction + MBRN sale)
+
+### 6.1 Two-auction model
+
+```
+feeAuctions: map[bytes32 denom → FeeAuction]                 // ad-hoc per-fee
+mbrnSale   : MBRNSale (singleton, sentinel-flagged)
+saleAssets : bytes32[]                                       // allocation index
+saleAlloc  : map[bytes32 → AssetBadDebtAllocation]
+saleAssetActive : map[bytes32 → bool]
+```
+
+### 6.2 `swapForFee` → RevenueDistributor (AUC-D-01)
+
+After `Tokenfactory.pull(cdt, msg.sender, this, paid)` and the fee-asset
+push, `paid` CDT routes to `revenueRouter` via `safeTransfer +
+recordRevenue`. `sweepCdtTo` reverts with `RouterAlreadyWired` once a
+router is wired — closes the owner-pocket escape hatch.
+
+### 6.3 `fulfillBadDebt` → `Debt.burnAgainstBadDebt` (A-D-09)
+
+```
+applied := min(sentCdt, outstanding)
+Tokenfactory.pull(cdt, msg.sender, this, applied)
+alloc.cdtFulfilled    += applied
+mbrnSale.cdtFulfilled += applied
+if debtBurnSite != 0:
+    cdt.forceApprove(debtBurnSite, applied)
+    debtBurnSite.burnAgainstBadDebt(applied)           // ★ A-D-09 routing
+    cdt.forceApprove(debtBurnSite, 0)
+```
+
+Burned CDT decrements `Debt.cdt_minted`, closing the
+post-fulfillment conservation gap.
+
+### 6.4 Recursive BuySuppliedMBRN bounded loop (AUC-Mn-02)
+
+```
+buySuppliedMBRN(depth=0, buyerOverride=0, sentCdt):
+    pull sentCdt from msg.sender               // top-level only
+    (mbrnPaid, cdtUsed) := _buy(0, buyer, sentCdt)
+    carry := sentCdt − cdtUsed
+    nextDepth := 1
+    while carry > 0 ∧ nextDepth ≤ MAX_BUY_RECURSION_DEPTH=3
+                    ∧ mbrnSaleActive
+                    ∧ _firstActiveAsset() != 0:
+        (stepMbrn, stepCdt) := _buy(nextDepth, buyer, carry)
+        if stepCdt == 0: break                // defensive against dust
+        carry      -= stepCdt
+        nextDepth  += 1
+    if carry > 0: cdt.safeTransfer(buyer, carry)
+```
+
+The previous external self-call shape was replaced by an internal
+loop — closes the nonReentrant-self-collision and removes a reentry
+surface; the `buyerOverride`/`SelfCallRequired` guard remains for ABI
+back-compat (functionally dead).
+
+### 6.5 Hard-cap snapshot invariant
+
+```
+mbrn_used ≤ mbrn_allocated ≤ mbrn_under_asset_snapshot       (per BD §2.4)
+```
+
+Enforced **twice**:
+
+1. In `Auction._buy` STEP E (`:L797`): `newUsed > alloc.mbrnAllocated
+   ⇒ revert MbrnUsedAboveAllocation`.
+2. In `LtvDisco.sendMBRNForSale` STEP 2 (`:L1442-L1445`): cap against
+   BOTH `mbrnAllocated` AND `mbrnUnderAssetSnapshot`.
+
+### 6.6 `sendMBRNForSale` heavy-comment cleanup (Track 2.D)
+
+The function previously had no `[STEP N]` markers (37 lines, audit grade B).
+Track 2.D rewrote with six steps + `WHY:` blocks; see §4.9. Grade B→A.
+
+---
+
+## 7. Cross-organ chains
+
+### 7.1 CDP.liquidate → bad-debt waterfall
+
+```
+                                       residual flow
+CDP.liquidate(position)
+   |
+   |── (a) Reserve absorb
+   |    RevenueDistributor.absorbFromReserve(amount) → burned CDT against pending_bad_debt
+   |
+   |── (b) Disco auction queue
+   |    LtvDisco.queueAuction(asset, residual_after_a) → reservedCdt
+   |        → Auction.startMBRNSale(reservedCdt, asset, reservedCdt)
+   |        → assetAuction[asset].active = true (FREEZE on Disco)
+   |        → residual_b = residual_after_a − reservedCdt   (immediate flow to step c)
+   |
+   |── (c) Junior tranche slash
+   |    Transmuter.absorbFromJunior(asset, residual_b) → absorbed
+   |        → junior.total_staked -= absorbed   (rate drops)
+   |
+   |── (d) Senior tranche slash
+   |    Transmuter.absorbFromSenior(asset, residual_b - absorbed) → (absorbed_s, residual_d)
+   |        → senior.total_staked -= absorbed_s
+   |        → if residual_d > 0: open haircut epoch (BD §5)
+   |
+   └── (e) Future revenue → refill haircut FIFO
+        RevenueDistributor.distribute(asset) sees seniorPortion
+            → Transmuter.refillSeniorClaim(asset, seniorPortion)
+                → drains outstandingClaim[oldestOpenEpoch][asset] FIFO
+                → pulls CDT from RevDist (forceApprove + safeTransferFrom)
+                → seniorRefillEscrow += consumed
+            → remainder routed via creditSeniorRevenue
+        User-initiated:
+        Transmuter.claimRefill(asset) → pays out (consumedSoFar × userShare / totalShares − alreadyPaid)
+```
+
+### 7.2 Auction termination chain
+
+```
+Auction._buy (or fulfillBadDebt) detects mbrnExhausted ∨ cdtCovered
+    → _terminateAsset(asset, mbrnAllocated, mbrnUsed, cdtFulfilled)
+        → delete saleAlloc[asset]; saleAssetActive[asset] = false
+        → emit MBRNSaleTerminated(asset, reservedCdt, cdtFulfilled, shortfall)
+        → if shortfall > 0 ∧ cdpShortfallHandler != 0:
+              ICdpShortfallHandler.handleAuctionShortfall(asset, shortfall)
+                  ↩ CDP re-enters at step (c) with `shortfall` as residual
+        → if active asset count == 0:
+              _clearMBRNSale()
+    → ltvDiscoSink.clearBadDebtFreeze(asset, cdtFulfilled)
+        → Disco: a.active = false; emit AuctionFreezeLifted
+```
+
+### 7.3 Acquisition deposits → Transmuter tranche + LtvDisco
+
+```
+Acquisition acts as recipient for tranche deposits:
+    Transmuter.enterVault(effRec = acquisition_contract, ...)
+        → acquisitionDepositTotalValue += funds
+        → userTranches[acquisition][asset][junior] += newShares
+
+Acquisition routes Disco deposits on behalf of users:
+    LtvDisco.depositOnBehalf(asset, slot, amount, recipient, manager, _)
+        → backingDeposits.depositor = acquisition_contract (clawback eligible)
+        → backingDeposits.user      = recipient
+
+Clawback path:
+    LtvDisco.acquisitionUnstake(depositKey, vtAmount)
+        → bypasses cooldown, but blocked by per-asset freeze
+        → mbrn.safeTransfer(acquisition_contract, payoutMbrn)
+```
+
+### 7.4 Senior-haircut refill ⇆ RevenueDistributor
+
+The cross-call surface is:
+
+```
+RevenueDistributor.distribute(asset):
+    seniorPortion = amount × senior_ratio / 1e18  (+ rounding remainder)
+    cdt.forceApprove(transmuter, seniorPortion)
+    seniorConsumed = transmuter.refillSeniorClaim(asset, seniorPortion)
+                        # ← Transmuter pulls `seniorConsumed` via safeTransferFrom
+                        # ← seniorRefillEscrow += seniorConsumed
+    cdt.forceApprove(transmuter, 0)
+    seniorOut = seniorPortion − seniorConsumed
+    if seniorOut > 0:
+        _creditTrancheRevenue(asset, seniorOut, false)
+            → cdt.forceApprove(transmuter, seniorOut)
+            → ITransmuterSeniorCredit(transmuter).creditSeniorRevenue(asset, seniorOut)
+            → cdt.forceApprove(transmuter, 0)
+```
+
+The Transmuter's `seniorRefillEscrow` is **physically held in the
+Transmuter** post-pull. RevenueDistributor's `seniorHaircutHeld` is
+analytics-only (RDP-3 partial mitigation; integrators must query
+`Transmuter.seniorRefillEscrow` for the on-chain held figure).
+
+---
+
+## 8. Invariants (per contract + cross-contract)
+
+Format: `INV-ID | predicate | enforcement site(s) | runtime/handler`.
+
+### 8.1 Transmuter
+
+| ID                                   | Predicate                                                                 | Site                                | Mode    |
+|--------------------------------------|---------------------------------------------------------------------------|-------------------------------------|---------|
+| `T-INV-1` tranche-stake conservation | `Σ over (a, j) of ts.total_staked == totalTrancheStaked`                  | every mutator                       | handler |
+| `T-INV-2` VT-rate monotone           | post-action `r(a, j) ≥ r_pre(a, j)` (slash exempt; T-9)                   | `_assertRateNonDecreasing`          | runtime |
+| `T-INV-3` rate-history monotone-time | `rateHistory[i].timestamp + RATE_HISTORY_MIN_INTERVAL_S ≤ rateHistory[i+1].timestamp` | `addToRateHistory` guard  | runtime |
+| `T-INV-4` haircut conservation       | `Σ_e outstandingClaim[e][a] + Σ_(u) claimRefilled[u][a] = Σ_e _initialResidualAt[e][a]` | refill paths     | handler |
+| `T-INV-5` join-epoch monotone        | `seniorJoinedAtEpoch[a][u] ∈ {0} ∪ {epochId[a]_at_first_entry + 1}`        | enterVault / requestTrancheUpdate / transferDepositOwnership | handler |
+| `T-INV-6` intent-budget non-negative | `intentBudget[u][k][a][j] ≥ 0`                                            | _requireIntentCovered debits         | runtime |
+| `T-INV-7` `epochId` monotone         | `epochId[a]_t+1 ≥ epochId[a]_t`                                           | `_openHaircutEpoch` only writer      | runtime |
+| `T-INV-8` `oldestOpenEpoch` ≤ `epochId` | `oldestOpenEpoch[a] ∈ {0} ∪ [1, epochId[a]]`                            | `_advanceOldestEpoch`               | runtime |
+| `T-INV-9` swap-availability          | `cdt.balanceOf(this) ≥ seniorRefillEscrow + totalTrancheStaked` (after swap) | `transmute` STEP 4               | runtime |
+| `T-INV-10` affiliate-cap             | `affiliates[u].length ≤ AFFILIATE_LIMIT`                                  | `_addAffiliateFromDeposit`          | runtime |
+| `T-INV-11` history-cap               | `transmuteHistory.length ≤ TRANSMUTE_HISTORY_CAP`                         | `_appendTransmuteSnapshot`          | runtime |
+
+### 8.2 LtvDisco
+
+| ID                                  | Predicate                                                                | Site                                  | Mode    |
+|-------------------------------------|--------------------------------------------------------------------------|---------------------------------------|---------|
+| `D-INV-1` rate-assurance            | post-action `MBRN/VT ratio ≥ prev` (auction-active exempt)               | `_assertVTRateNonDecreasing`          | runtime |
+| `D-INV-2` loss-index saturation     | `depositLossIndex[asset] ≤ 1e18`                                          | `sendMBRNForSale` clamp                | runtime |
+| `D-INV-3` hard-cap snapshot         | `assetAuction[a].mbrnUsed ≤ mbrnAllocated ≤ mbrnUnderAssetSnapshot`       | `sendMBRNForSale` STEP 2               | runtime |
+| `D-INV-4` freeze idempotency        | `queueAuction` while `active=true` reverts; `clearBadDebtFreeze` no-op when already lifted | `_queueAuctionInternal`, `clearBadDebtFreeze` | runtime |
+| `D-INV-5` per-user deposit cap      | `|_userDepositKeys[u][a]| ≤ 100`                                          | `submitDeposit`                        | runtime |
+| `D-INV-6` per-manager deposit cap   | `|_managedDepositKeys[m]| ≤ 256`                                          | `_attachManager`                        | runtime |
+| `D-INV-7` affiliate cap             | `|_affiliates[u]| ≤ 10`                                                   | `setAffiliate`                          | runtime |
+| `D-INV-8` affiliate self-relabel    | `_affiliates[u][i].affiliateAddress != u`                                 | `setAffiliate` Pass-B-C-1 guard        | runtime |
+| `D-INV-9` `assetTotalVT` consistency | `assetTotalVT[a] == Σ over keys k with assetOfDeposit[k]==a of backingDeposits[k].vaultTokens` | submit/unstake/_removeDeposit | handler |
+| `D-INV-10` `_userVtTotal` cache      | `_userVtTotal[u][a] == Σ over keys k in _userDepositKeys[u][a] of backingDeposits[k].vaultTokens` | LTV-Mn-01 sites               | handler |
+
+### 8.3 RevenueDistributor
+
+| ID                                   | Predicate                                                            | Site                                | Mode    |
+|--------------------------------------|----------------------------------------------------------------------|-------------------------------------|---------|
+| `R-INV-1` split-sums-to-one          | `Σ ratios == DECIMAL_FRACTIONAL`                                     | `_validateSplit`, `_checkInvariants`| runtime |
+| `R-INV-2` per-component cap          | `each ratio ≤ MAX_REVDIST_PERCENTAGE`                                | `_validateSplit`                     | runtime |
+| `R-INV-3` no-unilateral-capital-loss | composite: ratios bounded + owner ≠ governance                       | `_checkInvariants`                   | runtime |
+| `R-INV-4` reserve non-neg            | `reserveAccumulation ≥ 0`                                            | `_checkInvariants`                   | runtime |
+| `R-INV-5` window-monotone            | `lastDistributionTime` only advances                                 | `distribute` writes                  | runtime |
+| `R-INV-6` accumulator zeroing        | `distribute` zeros `epochRevenueAccumulation[asset]` BEFORE external | STEP D-5 (CEI)                       | runtime |
+| `R-INV-7` allowance hygiene          | `cdt.allowance(this, transmuter) == 0` outside critical region        | `_creditTrancheRevenue` / distribute STEP D-6 | runtime |
+| `R-INV-8` owner ≠ governance         | `owner != governance`                                                | `_checkInvariants`                   | runtime |
+
+### 8.4 Auction
+
+| ID                                  | Predicate                                                            | Site                                | Mode    |
+|-------------------------------------|----------------------------------------------------------------------|-------------------------------------|---------|
+| `A-INV-1` no-CDT-in-fee-auctions    | `feeAuctions[config.cdtDenom].exists == false`                       | `_checkInvariants`                   | runtime |
+| `A-INV-2` mbrn-sale-summed-consistent | `mbrnSaleActive ⇒ mbrnSale.cdtFulfilled ≤ mbrnSale.maxCdt`         | `_checkInvariants`                   | runtime |
+| `A-INV-3` mbrn-sale-allocations-consistent | `∀a: alloc.mbrnUsed ≤ alloc.mbrnAllocated ∧ alloc.cdtFulfilled ≤ alloc.cdtBadDebt` | `_buy` STEP E + `fulfillBadDebt` clamp | handler |
+| `A-INV-4` discount bounds           | `initialDiscount ∈ [1e16, 1e17]`, `discountIncrease ∈ [1e16, 5e16]`, `timeframe_s ∈ [10, 300]` | `_validateConfig` | runtime |
+| `A-INV-5` recursion depth bound     | `depth ≤ MAX_BUY_RECURSION_DEPTH`                                    | `buySuppliedMBRN`                     | runtime |
+| `A-INV-6` discount-cap saturation   | `_getDiscountRatio(...) ≤ DISCOUNT_CAP = 99e16`                       | `_getDiscountRatio`                   | runtime |
+| `A-INV-7` proceeds-router monopoly  | `revenueRouter != 0 ⇒ sweepCdtTo reverts`                            | `sweepCdtTo`                          | runtime |
+
+### 8.5 Cross-contract
+
+| ID                                  | Predicate                                                                                              |
+|-------------------------------------|--------------------------------------------------------------------------------------------------------|
+| `X-INV-1` hard-cap dual-binding     | `Auction.alloc.mbrnAllocated == Disco.assetAuction[asset].mbrnAllocated` post-queue                    |
+| `X-INV-2` freeze-symmetry            | `Disco.assetAuction[a].active ⇔ Auction.saleAssetActive[a] (within sale life)`                         |
+| `X-INV-3` shortfall single-path     | `Auction._terminateAsset` issues exactly one `handleAuctionShortfall` per asset (Disco does NOT)        |
+| `X-INV-4` haircut conservation E2E  | `RevDist.seniorHaircutHeldFor[a] ≥ Σ refills consumed; Transmuter.seniorRefillEscrow ≥ Σ owed_but_unpaid` |
+| `X-INV-5` no-mint-of-MBRN           | Auction transfers MBRN sourced from Disco only; never `mint`                                            |
+| `X-INV-6` reserve-single-exit       | `RevenueDistributor.reserveAccumulation` decreases only via `absorbFromReserve` (CDP-only)              |
+| `X-INV-7` recordRevenue allowlist   | `RevenueDistributor.recordRevenue` callable only by CDP or `revenueSources[]`                          |
+| `X-INV-8` empty-lender routing      | `lendersFor[a] == 0 ⇒ discoPortion lands on discoExcessYield (or TODO event when unwired)`             |
+| `X-INV-9` bad-debt-active inhibit   | `RevDist.badDebtActive ⇒ distribute is no-op`                                                          |
+
+---
+
+## 9. Critical bug-fixes — REMEDIATION reference
+
+Every `REMEDIATION (X)` marker in source, mapped to audit finding + fix mechanism.
+
+| ID                 | Source marker                                            | Mechanism                                                                            |
+|--------------------|----------------------------------------------------------|--------------------------------------------------------------------------------------|
+| **Transmuter**     |                                                          |                                                                                      |
+| `P-1`              | `transmute` introduction (`:L1102`)                       | Port the CDT↔paired swap missing from prior port; 1:1 + usage_fee + send_swap_fee.   |
+| `P-3`              | `repayUserDebt` (`:L1334`)                                 | Burn shares directly (no intent-gate detour) + `ICdpRepay.repay` + refund forwarding. |
+| `P-6`              | `transferDepositOwnership` (`:L1478`)                      | Peer-to-peer share move + sender-epoch inheritance on senior side.                   |
+| `P-7`              | `affiliates[]` cap (`:L177`)                               | `AFFILIATE_LIMIT = 10` per user.                                                      |
+| `P-8`              | `assignBadDebt` (`:L609`)                                  | `onlyCdp` (Rust permitted any caller).                                                |
+| `P-9` / `P-10`     | `transmuteHistory[]`, `volumeHistory[]`                    | Cap at 200 / 365 with FIFO eviction.                                                  |
+| `P-17`             | epoch cursors                                              | `lastClaimedEpoch`, `lastMaterializedEpoch` per (user, asset).                        |
+| `P-19` / `B-2`     | `transmute` STEP 4 (`:L1201`)                              | `cdtAvail = cdtBal − (seniorRefillEscrow + totalTrancheStaked)`.                      |
+| `P-20`             | `_requireValidCollateralAsset` (`:L2065`)                  | Reject ghost-asset entry on `enterVault`, `addRevenue`, etc.                          |
+| `T-1`              | `requestTrancheUpdate` (`:L1599`)                          | Mutate BOTH user share map and tranche supply by same delta.                          |
+| `T-2`              | `claimRefill` cursor (`:L702`)                             | `MAX_EPOCHS_PER_CALL = 64` gas bound.                                                 |
+| `T-3`              | `_materializeSeniorSnapshots` (`:L806`)                   | Lazy snapshot before any senior-share reduction.                                       |
+| `T-4` / `P-2`      | `intentBudget` (`:L242`)                                   | Quint `tranche_entry_covered` predicate on-chain.                                     |
+| `T-5`              | `refillSeniorClaim` CEI (`:L655`)                          | Pull CDT after state-mutation.                                                        |
+| `T-7`              | `enterVault` STEP 4 (`:L889`)                              | Pre-check sum BEFORE pulling tokens.                                                  |
+| `T-9`              | post-mutation snapshot                                     | Slash paths take the rate-witness AFTER mutation (vacuous-by-design).                 |
+| `T-10`             | `exitVault` STEP 3.last (`:L1061`)                         | Reset `seniorJoinedAtEpoch` on full senior exit.                                      |
+| `T-11`             | `pruneExpiredIntent` (`:L1853`)                            | Idempotent missing.                                                                   |
+| `T-13`             | `userPrincipalBase` decrement                              | Keep base in sync with active stake.                                                  |
+| **LtvDisco**       |                                                          |                                                                                      |
+| `Pass-B-C-1`       | `setAffiliate` STEP 0 (`:L1976`)                           | `revert AffiliateSelfRelabel` when `affiliate == user`.                               |
+| `Pass-B-C-2`       | `_attachManager` (`:L1684`)                                | `MAX_MANAGED_DEPOSITS_PER_MANAGER = 256`.                                              |
+| `Pass-B-C-3`       | `_assertVTRateNonDecreasing` (`:L1753`)                    | Remove unmotivated `100×` ceiling; align with Rust monotone-only.                     |
+| `LTV-C-01` / `LTVP-C-01` | `clearBadDebtFreeze` (`:L1519`)                       | LIFT-ONLY; CDP shortfall owned by Auction.                                            |
+| `LTV-C-02` / `LTVP-C-02` | `submitDeposit` STEP 2 (`:L646`)                       | Mint VT with `(1−λ)` scaling so fresh deposit lands 1:1 effective.                    |
+| `LTV-M-01` / `LTVP-M-08` | `addExcessYield` (`:L1275`)                            | Pull CDT (no longer accumulator-only).                                                |
+| `LTV-M-03` / `LTVP-M-09` | `queryAverageLTV` floor (`:L1566`)                     | `raw < assetLtvSupplyFloor ⇒ 0`.                                                     |
+| `LTV-M-04`         | `_assertVTRateNonDecreasing` auction exempt                 | Re-baseline during auction (slash legitimately drops rate).                            |
+| `LTV-Mn-01`        | `_userVtTotal` cache                                       | Eliminate O(n) user-VT loop.                                                          |
+| `LTV-Mn-03`        | `compoundClaims` slot removed                              | Storage slot was set but never read; eliminate.                                       |
+| `LTVP-Mn-01`       | `requestUnstake` auto-claim (`:L820`)                       | Drain pending revenue before recording request.                                       |
+| `LTVP-Mn-03`       | `completeUnstake` remainder check (`:L911`)                 | Reject partial below `minimumDeposit`.                                                 |
+| `LTVP-M-01`        | `requestUnstake` emissions vote-lock (`:L804`)              | Block while user has active emissions votes.                                          |
+| `LTVP-M-02`        | `completeUnstake` liq cooldown (`:L869`)                    | Block within `unstakingPeriod` of last-liq.                                            |
+| `LTVP-M-03`        | `updateDeposit` (`:L1867`)                                  | Manager rotation auto-claims first.                                                   |
+| `LTVP-M-05`        | `addDepositTokenRevenue` (`:L1294`)                         | MBRN-yield-back-to-depositors path.                                                    |
+| `LTVP-M-06`        | `_claimRevenueInternal` (`:L1146`)                          | Manager-fee + affiliate-fee split + PointsSystem credit.                              |
+| `LTVP-M-07`        | `setAffiliate` (`:L1971`) + `removeAffiliate` (`:L2006`)    | Affiliate registry with cap.                                                          |
+| `LTVP-Mn-10`       | `cleanManagerFee` (`:L2033`)                                | Permissionless GC.                                                                   |
+| `LTVP-Mn-11`       | `pruneExpiredUnstakes` (`:L2044`)                           | Permissionless GC.                                                                   |
+| `LTVP-Mn-12`       | `pruneExpiredLTVIntents` (`:L2058`)                         | Permissionless GC.                                                                   |
+| **RevenueDistributor** |                                                      |                                                                                      |
+| `R-1` / `RDP-1`    | `recordRevenue` allowlist (`:L345`)                         | CDP + `revenueSources[]` only.                                                       |
+| `R-2` / `RDP-10`   | `distribute` STEP D-5 (`:L449`)                             | Zero accumulator + `nonReentrant` BEFORE external calls (CEI).                       |
+| `R-5`              | `absorbFromReserve` clamp (`:L611`)                         | Clamp absorbed to `cdt.balanceOf(this)`.                                              |
+| `R-7`              | `ReentrancyGuard` mixin                                     | Guard `distribute`, `absorbFromReserve`, `recordRevenue`.                              |
+| `R-8` / `RDP-9`    | `distribute` STEP D-2 (`:L417`)                             | Enforce dispersal window when set.                                                    |
+| `RDP-6`            | `_creditTrancheRevenue(asset, …, false)` (`:L505`)          | Push senior remainder via `creditSeniorRevenue`.                                      |
+| `RDP-7`            | `_creditTrancheRevenue(asset, …, true)` (`:L524`)            | Push junior portion via `creditJuniorRevenue`.                                        |
+| `RDP-20`           | rounding-direction comment (`:L431`)                        | Senior absorbs `amount − rest` remainder.                                              |
+| Track 2.D fix      | `cdt.forceApprove(transmuter, …)` (`:L471`)                 | Approve before `refillSeniorClaim` and after-call clear.                              |
+| `M1-RD-1`          | `distribute` STEP D-6 + `_creditTrancheRevenue`             | Wrap every Transmuter call in `try/catch`; on revert force-clear the `forceApprove` allowance (defense-in-depth) and emit `SeniorRefillFailed` / `TrancheCreditFailed`; the rest of distribution proceeds. CDT for failed branches stays in RevDist. |
+| **Auction**        |                                                          |                                                                                      |
+| `AUC-C-01` / `A-D-01` | `feeAssetToken` registry + `swapForFee` (`:L232`, `:L443`) | Pull `paid` CDT + push `payout` fee asset.                                            |
+| `AUC-C-02` / `A-D-03` | `_buy` STEP H (`:L824`)                                   | `clearBadDebtFreeze` on BOTH termination edges.                                       |
+| `AUC-D-01`         | `swapForFee` STEP 5 (`:L465`) + `sweepCdtTo` gate (`:L897`) | Route proceeds via RevDist; gate `sweepCdtTo` on `RouterAlreadyWired`.                |
+| `AUC-M-01` / `A-D-04` | `_clearMBRNSale` (`:L1127`)                                | Lift every per-asset freeze via try/catch before wipe.                                |
+| `AUC-M-03` / `A-D-05` | `startAuction` STEP 3 (`:L348`)                            | Pull fee asset from caller (Translation Rule 1).                                      |
+| `AUC-Mn-02`        | `buySuppliedMBRN` internal loop (`:L711`)                    | Replace recursive external self-call.                                                |
+| `A-D-08`           | `startMBRNSale` accumulate (`:L545`)                         | Top-up existing allocation rather than revert.                                        |
+| `A-D-09`           | `fulfillBadDebt` STEP 4 (`:L630`)                            | Forward applied CDT to `Debt.burnAgainstBadDebt`.                                     |
+
+---
+
+## 10. Open follow-ups
+
+### 10.1 Track 2.D `setAuction` / `setRevenueRouter` no-timelock concern
+
+Both setters are `onlyOwner` (no timelock). The audit (Track 2.D §10
+"Residual TODOs") flagged that ownership compromise during cascade
+window could swap routers mid-flight. Mitigations in place:
+
+- The `setRevenueRouter`/`setDebtBurnSite` writes are atomic — any
+  in-progress `swapForFee` / `fulfillBadDebt` either runs entirely
+  against the OLD router or, if the setter lands first in a block,
+  entirely against the NEW one.
+- `nonReentrant` on the externals keeps the swap atomic relative to
+  the setter.
+
+Recommended hardening (out-of-scope for current track):
+
+- Promote to timelocked `_applyConfigChange("auction.revenueRouter", ...)`.
+- Same for `setLtvDiscoContract`, `setLtvDiscoSink`,
+  `setCdpShortfallHandler`, `setDebtBurnSite`, `setFeeAssetToken`.
+
+### 10.2 RevDist `setCdpContract` no-timelock (R-9 deferred)
+
+Documented at `RevenueDistributor.sol:L649-L655` — owner-only setter
+consistent with other Phase D wiring. Owner compromise mitigated by
+two-step ownership transfer + bad-debt-active gate. Promotion to
+timelock is a separate field migration.
+
+### 10.3 RDP-3 analytics-only counters
+
+`RevenueDistributor.seniorHaircutHeld` and `seniorHaircutHeldFor[asset]`
+are cumulative-consumed counters — funds are physically held in the
+Transmuter post `refillSeniorClaim` pull. The audit recommends removing
+these entirely; the port retains them as analytics-only to avoid an ABI
+break.
+
+### 10.4 A-D-11 — `swapForFee` desired-asset routing
+
+The Rust source uses an oracle-driven `desired_asset` selection.
+Currently the port hardcodes CDT as the quote asset and routes
+proceeds to RevDist. The full dynamic desired-asset path is a separate
+parity item; no security impact in the current shape (RevDist owns the
+final split).
+
+### 10.5 P-19 — `ensure_deposit_alignment`
+
+`transmute` STEP 4 uses the **conservative** bound `cdtBal −
+(seniorRefillEscrow + totalTrancheStaked)`. The proper fix is the
+Rust `ensure_deposit_alignment` that enforces `cdt_target_ratio` on
+every deposit + maintains a separate `swap_pool_cdt` accumulator
+distinct from tranche stake. Tracked as P-19 follow-up.
+
+### 10.6 LtvDisco port elisions
+
+- Slot-vector data (per port plan decision #4) — off-chain only.
+- Compound-swap reply chain (decision #2 + LTV-Mn-03) — synchronous claim.
+- Rust time-decay affiliate-fee split — replaced by equal split
+  across `_affiliates[user]` (port-side SPEC DIVERGENCE).
+
+### 10.7 RDP-8 lender-share off-chain ledger
+
+When `lendersFor[asset] > 0`, the lender-bound CDT physically remains
+in RevenueDistributor with no explicit on-chain claim path. The
+integrated Lending pool is expected to ledger off-chain. No per-asset
+escrow yet.
+
+---
+
+## 11. Verification obligations
+
+Flat list — `ID | statement | affected | difficulty`.
+
+| ID    | Statement                                                                                            | Affected functions                                              | Difficulty |
+|-------|------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------|------------|
+| VO-1  | `_assertRateNonDecreasing` holds post every Transmuter mutator (slash exempt; T-9)                   | `enterVault`, `exitVault`, `requestTrancheUpdate`, `addRevenue`, `distributeSwapFees`, `repayUserDebt`, `transferDepositOwnership` | medium |
+| VO-2  | `Σ ts.total_staked == totalTrancheStaked` across every state transition                              | all Transmuter mutators                                          | medium    |
+| VO-3  | `epochId[a]` monotone non-decreasing                                                                  | `_openHaircutEpoch` (sole writer)                                 | trivial   |
+| VO-4  | `outstandingClaim[e][a] ≤ _initialResidualAt[e][a]` and decreases only via `refillSeniorClaim`         | `refillSeniorClaim`                                               | easy      |
+| VO-5  | `seniorRefillEscrow == Σ (consumed across refills) − Σ (paid via claimRefill)`                       | `refillSeniorClaim`, `claimRefill`                                | hard       |
+| VO-6  | `intentBudget` non-negative; debits never exceed credits                                              | `executeSwitch`, `_requireIntentCovered`                          | medium    |
+| VO-7  | New senior entrants excluded from earlier-epoch haircut: `joined > e ⇒ entitlement = 0`              | `claimRefill`, `_materializeSeniorSnapshots`                       | medium    |
+| VO-8  | `transferDepositOwnership` preserves the senior-side epoch (no `currentEpoch+1` fresh stamp)         | `transferDepositOwnership`                                         | easy      |
+| VO-9  | `transmute` paired→CDT cannot reduce `cdt.balanceOf(this)` below `seniorRefillEscrow + totalTrancheStaked` | `transmute`                                                  | medium    |
+| VO-10 | RevDist split arithmetic conservation: `reserve + disco + junior + senior ≡ amount` per `distribute`  | `distribute`                                                       | trivial   |
+| VO-11 | `recordRevenue` accepts only CDP or `revenueSources[]` members                                        | `recordRevenue`                                                    | trivial   |
+| VO-12 | `epochRevenueAccumulation[asset]` zeroed BEFORE any external call (CEI)                              | `distribute`                                                       | easy      |
+| VO-13 | `cdt.allowance(this, *)` returns to 0 after every credit/refill call                                 | `_creditTrancheRevenue`, `distribute` STEP D-6, `fulfillBadDebt` STEP 4 | easy |
+| VO-14 | `reserveAccumulation` decreases only via `absorbFromReserve` (CDP-only)                              | `absorbFromReserve`                                                 | trivial   |
+| VO-15 | `revenueSplit.disco_ratio + junior_ratio + senior_ratio + reserve_ratio == 1e18` (constructor + write) | constructor, `_applyConfigChange("revdist.split")`                | trivial   |
+| VO-16 | Disco `assetAuction[a].active` flips true via `_queueAuctionInternal`, false via `clearBadDebtFreeze` | `_queueAuctionInternal`, `clearBadDebtFreeze`                       | easy      |
+| VO-17 | `_queueAuctionInternal` rejects when `active=true` (idempotent guard)                                 | `_queueAuctionInternal`                                              | trivial   |
+| VO-18 | `sendMBRNForSale` dual hard-cap: `newUsed ≤ mbrnAllocated ∧ ≤ mbrnUnderAssetSnapshot`                 | `sendMBRNForSale`                                                    | trivial   |
+| VO-19 | `depositLossIndex[a]` is monotone non-decreasing and saturates at 1e18                               | `sendMBRNForSale`                                                    | easy      |
+| VO-20 | `submitDeposit` reverts when `depositLossIndex[a] == 1e18` (`AssetFullySlashed`)                     | `submitDeposit`                                                      | trivial   |
+| VO-21 | `submitDeposit` mint formula yields effective balance ≥ `amount × (1 − ε)` post-haircut              | `submitDeposit` STEP 2 + `_effectiveBalance`                          | medium    |
+| VO-22 | `_userVtTotal[u][a] == Σ over k in _userDepositKeys[u][a] of d.vaultTokens`                          | every Disco mutator that touches `vaultTokens`                       | hard      |
+| VO-23 | `_managedDepositKeys[m].length ≤ 256`                                                                | `_attachManager`                                                     | trivial   |
+| VO-24 | `setAffiliate` reverts when `affiliate == user`                                                       | `setAffiliate`                                                       | trivial   |
+| VO-25 | `_assertVTRateNonDecreasing(asset)` post every Disco mutator (auction-active exempt)                  | 10 wired paths                                                        | medium    |
+| VO-26 | `assetAuction[a].active ⇒ requestUnstake / completeUnstake / submitDeposit revert`                   | all three sites                                                        | easy      |
+| VO-27 | Auction `buySuppliedMBRN` depth bound 3                                                              | `buySuppliedMBRN` while-loop                                          | trivial   |
+| VO-28 | Auction `_getDiscountRatio` saturates at `DISCOUNT_CAP = 99e16`                                       | `_getDiscountRatio`                                                   | trivial   |
+| VO-29 | Auction `_buy` STEP E hard-cap: `newUsed ≤ alloc.mbrnAllocated`                                       | `_buy`                                                                | trivial   |
+| VO-30 | `fulfillBadDebt` over-payment refund: `applied = min(sentCdt, outstanding)`                          | `fulfillBadDebt`                                                       | trivial   |
+| VO-31 | `swapForFee` paid CDT lands on `revenueRouter` (when wired)                                          | `swapForFee` STEP 5                                                    | easy      |
+| VO-32 | `sweepCdtTo` reverts when `revenueRouter != 0`                                                        | `sweepCdtTo`                                                           | trivial   |
+| VO-33 | `_terminateAsset` issues at most one `handleAuctionShortfall` per asset                              | `_terminateAsset`, `clearBadDebtFreeze`                                | medium    |
+| VO-34 | `mbrn` never minted; transfers only sourced from Disco's pool                                         | end-to-end Auction + Disco                                             | hard      |
+| VO-35 | Cross-contract: `RevDist.seniorHaircutHeldFor[a] == Σ consumed in Transmuter.refillSeniorClaim(a, ·)`  | `distribute` + `refillSeniorClaim`                                     | hard      |
+| VO-36 | `RevDist.badDebtActive` toggle owned exclusively by CDP                                               | `toggleBadDebtFulfillment`                                              | trivial   |
+| VO-37 | `lendersFor[a] == 0 ⇒ discoPortion routed to `discoExcessYield.addExcessYield`                       | `distribute` STEP D-9                                                   | easy      |
+| VO-38 | `Auction.removeAuction` lifts every active freeze before wipe (try/catch tolerant)                    | `_clearMBRNSale`                                                        | medium    |
+| VO-39 | `Auction.fulfillBadDebt` burns applied CDT against `Debt.cdt_minted` (when `debtBurnSite` wired)      | `fulfillBadDebt` STEP 4 + `Debt.burnAgainstBadDebt`                     | medium    |
+| VO-40 | `Auction.startMBRNSale` accumulates `mbrnAllocated` + `cdtBadDebt` on repeat allocation               | `startMBRNSale`                                                          | trivial   |
+
+**Difficulty key:** trivial = `assert` once on the line; easy = single-function reasoning; medium = invariant across loop iterations or multiple sites; hard = stateful, cross-contract, or requires ghost variables.
+
+---
+
+*End of spec. Next layer: `03-cdp-collateral-liquidation.md`.*

@@ -1,0 +1,3175 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+import {MembraneAccessControl} from "./lib/AccessControl.sol";
+import {MembraneConstants} from "./lib/Constants.sol";
+import {MembraneMath} from "./lib/Math.sol";
+import {CdpInternal} from "./lib/CdpInternal.sol";
+import {CdpFixedRate} from "./lib/CdpFixedRate.sol";
+import {CdpInvariants} from "./invariants/CdpInvariants.sol";
+import {Tokenfactory, IMintableBurnableERC20} from "./lib/Tokenfactory.sol";
+
+import {Collateral} from "./Collateral.sol";
+import {Debt} from "./Debt.sol";
+import {SystemDiscounts} from "./SystemDiscounts.sol";
+// Oracle is imported indirectly via the IOracleMin interface above; the
+// concrete `Oracle` contract conforms to IOracleMin in production. We
+// avoid the direct dependency to keep the test surface mock-friendly.
+import {
+    ICdpAuctionShortfallHandler,
+    ICdpView,
+    IRevDistReserveAbsorber,
+    ILtvDiscoQueueAuction,
+    ILtvDiscoRateView,
+    ITransmuterJuniorAbsorber,
+    ITransmuterSeniorAbsorber,
+    ITransmuterTrancheView,
+    ILiquidationEngine
+} from "./interfaces/IPhaseD.sol";
+import {IDeployableVenue} from "./interfaces/IDeployableVenue.sol";
+
+/// @title  IOracleMin
+/// @notice Minimal Oracle surface CDP consumes. Lets tests inject a mock
+///         without standing up the full Uniswap V3 TWAP pipeline.
+interface IOracleMin {
+    function getPrice(bytes32 asset) external view returns (uint256 price, uint256 timestamp);
+    function isPriceSafe(bytes32 asset) external view returns (bool);
+}
+
+/// @title  ITransmuterPegSwap
+/// @notice Minimal Transmuter surface the CDP calls into for the peg-debt
+///         post-mint swap. Mirrors the on-chain `Transmuter.transmute`
+///         signature (`bool cdtIn, uint256 amount, address recipient`).
+/// @dev    The CDP holds CDT after `mintBorrow`, sets `cdtIn = true`, and
+///         points `recipient` at the borrower so the swapped USDC lands
+///         in their wallet without a second hop.
+///
+///         Rust ref: positions.rs:1740-1753 — peg_debt path emits a
+///         `Transmute { recipient: Some(info.sender) }` message after the
+///         mint.
+interface ITransmuterPegSwap {
+    function transmute(bool cdtIn, uint256 amount, address recipient)
+        external
+        returns (uint256 received, uint256 fee);
+}
+
+/// @title  Cdp
+/// @notice Solidity port of `specs/quint/organs/cdp.qnt`, plus the May 2026
+///         audit remediation pass against `audit/Cdp-findings.md` (security)
+///         and `audit/Cdp-parity.md` (Rust parity).
+///
+/// @dev    Cross-organ integrations:
+///         - Collateral.sol (Phase B): per-asset LTV + onboarding window.
+///         - Debt.sol (Phase B): `mintBorrow`, `accrueInterest`, `takeRevenue`.
+///         - SystemDiscounts.sol (Phase C): `getDiscountFor` discount curve.
+///         - RevenueDistributor.sol (Phase C): step 1 of bad-debt cascade.
+///         - LtvDisco / Transmuter / LiquidationEngine: cross-organ surface
+///           via `IPhaseD.sol`.
+///         - Oracle.sol (Phase B): trusted price source.
+///         - Tokenfactory: CDT mint/burn + collateral pull/push.
+///
+///         Audit remediation map (May 2026):
+///         - C-1 / C-2 / C-5 — Tokenfactory transfers wired in deposit,
+///           repay, closePosition, withdraw, increaseDebt.
+///         - C-3 — caller-supplied prices REMOVED; `_resolvePrices()` reads
+///           from the trusted `Oracle` set via `setOracle`.
+///         - C-4 — `accrue(elapsed)` parameter REMOVED; elapsed derived
+///           internally from `basket.last_accrued`.
+///         - C-6 — `liquidate` mutates per-position state under the
+///           engine's view; LiquidationEngine sets the residual via
+///           `recordPendingBadDebt`.
+///         - C-7 — `nonReentrant` on every state-changing entrypoint.
+///         - Parity C-2 / C-3 / F — frozen-basket guard added on `repay`
+///           and `accrue`; the basket also writes `FREEZE_TIMER` and
+///           enforces the 1-hour post-unfreeze liquidation grace.
+///         - Parity C-5 — `Oracle.isPriceSafe` consulted per asset on
+///           withdraw / increaseDebt / liquidate.
+///         - Parity C-6 — supply-cap ratio enforced post-mutation.
+///         - Parity D — `rates.rs` structural shell ported via
+///           `_accruePosition` and `RateSegment.rate` is now populated
+///           by `CdpInternal.computeBorrowRate`.
+///         - M-1 — `_assertCollateralRateAlignment` now reads
+///           `Debt.basket().pending_revenue` instead of the dead
+///           `pendingRevenue` storage.
+///         - M-5 — `debtMinimum` enforced post-decrement on repay / close.
+///         - M-6 — withdraw splices zero-amount collateral entries.
+///         - M-7 — `closePosition` accepts `borrowAsset` and decrements
+///           `totalBorrowedAgainstAsset` / `supplyCaps[].debt_total`.
+contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHandler, ICdpView {
+
+    // -----------------------------------------------------------------
+    // Constants — cdp.qnt:35-40
+    // -----------------------------------------------------------------
+
+    /// @notice cdp.qnt:35 — per-user position cap.
+    uint256 public constant MAX_POSITIONS_AMOUNT = 9;
+
+    /// @notice cdp.qnt:36 — per-position affiliate cap.
+    uint256 public constant AFFILIATE_LIMIT_PER_POS = 3;
+
+    /// @notice cdp.qnt:37 — bad-debt caller fee (1%, DECIMAL_FRACTIONAL).
+    uint256 public constant BAD_DEBT_CALLER_FEE = 1e16;
+
+    /// @notice Post-unfreeze grace before liquidations are re-enabled.
+    /// @dev    Rust `liquidations.rs:73-82` — 1 hour. Borrowers get a
+    ///         window to top-up / repay before keepers can swing in.
+    uint256 public constant POST_FREEZE_LIQUIDATION_GRACE_S = 1 hours;
+
+    /// @notice Peg target for the CPC (credit-price-rate controller).
+    /// @dev    REMEDIATION (Phase O Stream 3.D — `setCpcTargetCreditPrice`
+    ///         deletion): the peg target is the CDT denomination's intrinsic
+    ///         design point (`DECIMAL_FRACTIONAL == 1.0`) and is therefore a
+    ///         compile-time constant. Previously a setter let owner/governance
+    ///         retarget the peg, but altering the peg out-of-band is a
+    ///         protocol-design change not a runtime parameter, so the setter
+    ///         is deleted along with the underlying storage. The CPC
+    ///         continues to compare `creditPriceForController(...)` against
+    ///         this target during `_refreshAdaptiveRate`.
+    uint256 public constant CPC_TARGET_CREDIT_PRICE = MembraneConstants.DECIMAL_FRACTIONAL;
+
+    // -----------------------------------------------------------------
+    // Constants — Stream 4 (deployment vaults)
+    //
+    // REMEDIATION (Stream 4 / DV-1, DV-2, DV-3): venue-recall flow as
+    // described in AUTONOMOUS_COLLATERAL.md §11. Locked design knobs:
+    //   - MAX 3 venues per position
+    //   - 1-day GLOBAL ban after a venue's first liquidation failure
+    //   - Gas-metered view + external calls so malicious venues can
+    //     halt at most one liquidation (and never re-burn gas within
+    //     the ban window)
+    // Rust ref: contracts/cdp/src/liquidations.rs:600-689.
+    // -----------------------------------------------------------------
+
+    /// @notice REMEDIATION (Stream 4 / DV-1) — per-position cap on
+    ///         deployment venues. Bounds the linear scan inside
+    ///         `_step1_5_venueRecall` and `_step1_5` registration paths
+    ///         so the gas envelope of the cascade is deterministic.
+    uint8 public constant MAX_DEPLOYMENT_VENUES_PER_POSITION = 3;
+
+    /// @notice REMEDIATION (Stream 4 / DV-5) — gas budget for
+    ///         `IDeployableVenue.retrievableCdt` (VIEW). A 150k allowance
+    ///         catches venues that try to gas-grief the cascade in the
+    ///         view-call lane.
+    uint32 public constant VENUE_VIEW_GAS_LIMIT = 150_000;
+
+    /// @notice REMEDIATION (Stream 4 / DV-5) — gas budget for
+    ///         `IDeployableVenue.repayUserDebt` (MUTATING). A 500k
+    ///         allowance is enough for an ERC20 transfer + bookkeeping
+    ///         on the venue side; venues that exceed it are marked failed.
+    uint32 public constant VENUE_CALL_GAS_LIMIT = 500_000;
+
+    /// @notice REMEDIATION (Stream 4 / DV-5) — minimum gas left in the
+    ///         outer call frame before invoking a venue. Ensures the
+    ///         rest of the liquidation cascade (collateral seizure,
+    ///         bad-debt routing) still has headroom even if a venue
+    ///         eats its full allowance.
+    uint32 public constant VENUE_LIQ_MIN_RESERVE_GAS = 300_000;
+
+    /// @notice REMEDIATION (Stream 4 / DV-2) — duration of the GLOBAL
+    ///         ban placed on a venue after its first failed liquidation
+    ///         (revert on retrievableCdt, revert on repayUserDebt, or
+    ///         silent zero-delta transfer). 1 day is long enough for a
+    ///         buggy venue to be patched / users to deregister, short
+    ///         enough that a transient venue outage doesn't permanently
+    ///         block its users from CDT yield.
+    uint32 public constant VENUE_BAN_DURATION = 1 days;
+
+    // -----------------------------------------------------------------
+    // Types — cdp.qnt:84-156
+    // -----------------------------------------------------------------
+
+    /// @notice Mirrors `SupplyCap` cdp.qnt:84-89.
+    /// @dev    `cap` is interpreted as MAX SHARE OF BASKET (DECIMAL_FRACTIONAL).
+    ///         Rust `risk_engine.rs:154-207` enforces `current / basketTotal <=
+    ///         supply_cap_ratio`. To preserve UX with the existing test surface
+    ///         we additionally accept a `cap` value > 1e18 as an "absolute"
+    ///         supply ceiling (see `_enforceSupplyCap`).
+    struct SupplyCap {
+        bytes32 asset_denom;
+        uint256 cap;
+        uint256 current;
+        uint256 debt_total;
+    }
+
+    /// @notice Affiliation record per cdp.qnt:944-960.
+    struct AffiliateData {
+        address affiliate;
+        uint256 fee;
+        bytes32 label;
+        uint64 timeAffiliated;
+    }
+
+    /// @notice Liquidation propagation snapshot — cdp.qnt:144-156.
+    ///         Per Translation Rule 4 the engine call is synchronous on EVM,
+    ///         so the `active` flag is informational only.
+    struct LiquidationPropagation {
+        address targetOwner;
+        uint256 targetPositionId;
+        address caller;
+        uint256 totalRepaid;
+        bool active;
+    }
+
+    /// @notice Freeze-timer pair — mirrors Rust `FREEZE_TIMER`
+    ///         (`positions.rs:3372-3393`). On freeze, `startTime` stamps now;
+    ///         on unfreeze, `endTime` stamps now. The 1-hour grace gate in
+    ///         `liquidate` consults `endTime`.
+    struct FreezeTimer {
+        uint64 startTime;
+        uint64 endTime;
+    }
+
+    // -----------------------------------------------------------------
+    // Storage
+    // -----------------------------------------------------------------
+
+    // REMEDIATION (Stream 3.D revert — autonomous-freeze flag deletion).
+    // The persistent `basketFrozenAutonomous` flag was an overreach: an
+    // invariant breach should revert the current transaction; state should
+    // never persist. The flag and its supporting paths
+    // (`tryClearBasketFreeze`, `triggerAutonomousFreeze`,
+    // `_tryAutonomousFreezeFromInvariantBreach`, the try/catch wrapper
+    // around `_assertCollateralRateAlignment`) are deleted. The assertion
+    // now reverts directly. The `notFrozen` modifier is preserved as a
+    // no-op so the existing caller annotations stay valid; per-asset
+    // bad-debt freezes (`bad_debt_freeze[asset]`) are a separate concept
+    // and remain in force.
+
+    /// @notice Freeze-timer state (parity C-4 + Min-3 remediation).
+    FreezeTimer public freezeTimer;
+
+    /// @notice Outstanding minted CDT against this basket (mirrors
+    ///         cdp.qnt:96 `credit_minted`). Aggregated across positions.
+    uint256 public creditMinted;
+
+    /// @notice Pending bad-debt accumulator (cdp.qnt:98). Routed through
+    ///         the 5-step waterfall on absorb.
+    uint256 public pendingBadDebt;
+
+    /// @notice Per-asset live total borrowed against `asset` — drives the
+    ///         onboarding-window borrow cap (AUTONOMOUS_COLLATERAL.md §3).
+    mapping(bytes32 => uint256) public totalBorrowedAgainstAsset;
+
+    /// @notice Per-asset registered max-LTV — used by invariants and
+    ///         basket-supply cap math.
+    SupplyCap[] public supplyCaps;
+    mapping(bytes32 => uint256) public supplyCapIndex; // 1-based; 0 = absent
+
+    /// @notice Position counter per cdp.qnt `current_position_id`.
+    uint256 public currentPositionId;
+
+    /// @notice Per-user list of positions.
+    mapping(address => uint256[]) public userPositionIds;
+
+    /// @notice REMEDIATION (Stream 4 / DV-1) — per-position deployment
+    ///         venue pointer. Each entry is a contract implementing
+    ///         `IDeployableVenue`. `deployedAmount` is informational only;
+    ///         the protocol uses balance-delta accounting on recall, so
+    ///         it does NOT trust this value when computing debt offsets.
+    /// @dev    Rust ref: `DeploymentVenue` (positions.rs) +
+    ///         `liquidations.rs:600-689`.
+    struct DeploymentVenue {
+        address venue;          // implements IDeployableVenue
+        uint256 deployedAmount; // CDT the user reports having sent there (informational)
+    }
+
+    /// @notice Position storage by id. Position structs hold collateral and
+    ///         rate-segment lists.
+    struct StoredPosition {
+        uint256 position_id;
+        address owner;
+        CdpInternal.CAsset[] collateral_assets;
+        CdpInternal.RateSegment[] rate_segments;
+        CdpInternal.RateSegment[] peg_rate_segments;
+        uint256 pending_interest;
+        uint256 total_interest_accrued;
+        bool exists;
+        // [Class A] every position tracks the asset it borrowed against
+        // for the *latest* increaseDebt. Lets `closePosition` decrement
+        // the right `totalBorrowedAgainstAsset` and supply-cap debt
+        // (M-7). A position is borrowed against at most one asset at a
+        // time in the simplified port.
+        bytes32 borrowAsset;
+        // [Class D] timestamp of the last per-position accrual. Used by
+        // `_accruePosition` to derive elapsed in lieu of caller input.
+        uint64 lastAccrued;
+        // REMEDIATION (Stream 4 / DV-1): per-position list of external
+        // contracts holding this owner's CDT. Bounded at
+        // MAX_DEPLOYMENT_VENUES_PER_POSITION (=3) so the linear scan in
+        // `_step1_5_venueRecall` is O(constant).
+        DeploymentVenue[] deployedTo;
+    }
+
+    mapping(uint256 => StoredPosition) internal _positions;
+
+    /// @notice Per-position affiliations.
+    mapping(uint256 => AffiliateData[]) internal _affiliations;
+
+    /// @notice Liquidation in-flight propagation (cdp.qnt:144-156). Set by
+    ///         `liquidate()` and cleared on cascade settle.
+    LiquidationPropagation public repayPropagation;
+
+    /// @notice Per-asset rate assurance snapshot — mirrors
+    ///         `collateral_rate_assurance` storage in cdp.qnt:204.
+    mapping(bytes32 => uint256) public collateralRateAssurance;
+
+    /// @notice Affiliate-fee max (DECIMAL_FRACTIONAL). Set by config; must be
+    ///         ≤ MAX_AFFILIATE_FEE.
+    uint256 public affiliateFeeMax;
+
+    /// @notice Liquidation-fee bp (DECIMAL_FRACTIONAL). Must be ≤ MAX_LIQ_FEE.
+    uint256 public liqFee;
+
+    /// @notice Liquidation-stat ring buffer length cap.
+    uint256 public liquidationStatLimit;
+
+    /// @notice Live count of recorded liquidation stats (ring-buffered).
+    /// @dev    Parity M-9 — the counter rolls over instead of freezing.
+    uint256 public liquidationStatsLength;
+
+    /// @notice Min position debt (cdp.qnt:173).
+    uint256 public debtMinimum;
+
+    // -----------------------------------------------------------------
+    // Cross-organ wiring (settable; default address(0) per port plan)
+    // -----------------------------------------------------------------
+
+    Collateral public collateral;
+    Debt public debtContract;
+    SystemDiscounts public systemDiscounts;
+    IRevDistReserveAbsorber public revenueDistributor;
+    ILtvDiscoQueueAuction public ltvDisco;
+    ITransmuterJuniorAbsorber public transmuterJunior;
+    ITransmuterSeniorAbsorber public transmuterSenior;
+    ILiquidationEngine public liquidationEngine;
+    address public auctionContract;
+
+    /// @notice Price oracle. Required for solvency checks; address(0) means
+    ///         every flow that needs a price MUST revert.
+    /// @dev    Set via `setOracle` (owner-only). Per audit C-3, replaces
+    ///         the prior caller-supplied price arrays. Typed against
+    ///         `IOracleMin` so tests can supply a mock without standing
+    ///         up the full Uniswap V3 stack.
+    IOracleMin public oracle;
+
+    /// @notice Per-denom ERC20 mapping for collateral pull/push.
+    /// @dev    Tokenfactory denom-keyed transfers on CosmWasm map to
+    ///         per-asset ERC20s on EVM. Owner registers each denom → ERC20
+    ///         pair via `setAssetToken`. `deposit`, `withdraw`, `repay`,
+    ///         and `closePosition` use this to move actual tokens.
+    mapping(bytes32 => IERC20) public assetToken;
+
+    /// @notice Rate-engine config snapshot. Owner-set via timelock.
+    /// @dev    Defaults: base = 5%/yr, max = 100%/yr, min = 0%/yr, bump = 0.
+    CdpInternal.RatesConfig public ratesConfig;
+
+    /// @notice Per-asset "current adaptive rate" snapshot. Rust
+    ///         `Rates.current_adaptive_rate[i]` (rates.rs:386-389).
+    /// @dev    REMEDIATION (Major-C-1): the map is now LIVE — populated
+    ///         by `_refreshAdaptiveRate(denom)` on the
+    ///         `increaseDebt` rate-recomputation path. The induction
+    ///         model averages two market signals per
+    ///         `specs/AUTONOMOUS_COLLATERAL.md` §4:
+    ///         (a) Disco's comparative-supply ratio (lender tally), AND
+    ///         (b) the TVL-standardized lending-pool insurance ratio.
+    ///         The final rate is hard-capped at MAX_INTEREST_RATE_BPS.
+    mapping(bytes32 => uint256) public currentAdaptiveRate;
+
+    /// @notice Fallback credit-price snapshot for the CPC (credit-price-rate
+    ///         controller). DECIMAL_FRACTIONAL units; 1e18 = peg.
+    /// @dev    REMEDIATION (CDP-rates-cpc-oracle): the CPC now reads the
+    ///         CDT price from the wired Oracle via `_creditPriceForController`,
+    ///         keyed by `cdtDenom`. This field is the SAFETY FALLBACK used
+    ///         when the oracle is unset, reverts, or reports the price as
+    ///         unsafe — governance can still push a manual reading.
+    ///         When neither path produces a usable price the controller
+    ///         silently no-ops (rate passes through unchanged).
+    uint256 public creditPriceSnapshot;
+
+    // REMEDIATION (Phase O Stream 3.D): `cpcTargetCreditPrice` is now the
+    // compile-time constant `CPC_TARGET_CREDIT_PRICE = DECIMAL_FRACTIONAL`.
+    // The previous storage slot and `setCpcTargetCreditPrice` setter are
+    // deleted; see the prior NatSpec preserved on the constant at the
+    // top of this contract.
+
+    /// @notice Oracle key under which the CDT price is registered.
+    /// @dev    REMEDIATION (CDP-rates-cpc-oracle): the CPC reads
+    ///         `oracle.getPrice(cdtDenom)` to obtain the live CDT price.
+    ///         When zero, the oracle path is disabled and the controller
+    ///         falls back to `creditPriceSnapshot`.
+    bytes32 public cdtDenom;
+
+    /// @notice Fixed-rate + peg-debt caps and bucket-amount ledger.
+    /// @dev    REMEDIATION (Stream 3 / fixed-rate + peg-debt port).
+    ///         Rust ref: `positions.rs:2972-2988` (defaults) +
+    ///         `debt_manager.rs:479-483` (apply_delta_to_caps).
+    ///
+    ///         USER-LOCKED DIVERGENCE: Rust caps each of the three
+    ///         duration buckets at `Decimal::one()` (= 100% per bucket).
+    ///         The Solidity port collapses that to a single basket-wide
+    ///         `totalCap = 20e16` (20% of total debt) enforced at
+    ///         `increaseDebt` time across BOTH regular and peg fixed
+    ///         rates (`CdpFixedRate.fixedRateAggregateCapHolds`).
+    ///
+    ///         The struct still carries per-bucket `amount` counters
+    ///         because the rollover / accrual math reads them; only the
+    ///         per-bucket `cap` field is dead (kept for ABI loose-
+    ///         coupling with the Rust types). Seeded by the constructor
+    ///         via `CdpFixedRate.defaultFixedRateCaps()`.
+    CdpFixedRate.FixedRateCaps public fixedRateCaps;
+
+    /// @notice Wired Transmuter contract for the peg-debt swap (CDT→USDC).
+    /// @dev    Set via `setTransmuterForPeg(address)` (owner-only). When
+    ///         `address(0)`, `increaseDebt(...,pegDebt=true,...)` reverts
+    ///         with `TransmuterNotWired`. Mirrors Rust
+    ///         `positions.rs:1438-1442` (`config.transmuter_addr.is_none()`
+    ///         check on the peg path).
+    ITransmuterPegSwap public transmuterForPeg;
+
+    /// @notice Per-asset last-refresh timestamp for the adaptive rate.
+    /// @dev    REMEDIATION (CDP-rates-smoothing): the exponential-smoothing
+    ///         port (`CdpInternal.adaptiveSmoothRate`) needs `time_elapsed`
+    ///         between refreshes. We stamp this on every `_refreshAdaptiveRate`
+    ///         call. Bootstrap: a zero entry means "never refreshed"; the
+    ///         smoothing routine jumps straight to the destination rate
+    ///         (rates.rs:71-75).
+    mapping(bytes32 => uint64) public rateLastAccruedAt;
+
+    /// @notice REMEDIATION (Stream 4 / DV-2) — global venue ban registry.
+    ///         A venue is banned protocol-wide (not per-position) when it
+    ///         fails a liquidation recall: reverts in either
+    ///         `retrievableCdt` or `repayUserDebt`, or accepts the call
+    ///         but transfers zero CDT. WHY GLOBAL: a venue that misbehaves
+    ///         for one user is overwhelmingly likely to misbehave for all
+    ///         — buggy code, drained reserves, or actively malicious. The
+    ///         ban runs for `VENUE_BAN_DURATION` (1 day) from the failure
+    ///         timestamp; subsequent liquidations skip the venue without
+    ///         burning gas. Registration also rejects banned venues. After
+    ///         the ban expires the venue can be re-registered (so a
+    ///         transient outage doesn't permanently exile a legitimate
+    ///         yield vault). Storage is `uint64` — `block.timestamp + 1 day`
+    ///         fits easily.
+    mapping(address => uint64) public globalVenueBannedUntil;
+
+    // -----------------------------------------------------------------
+    // Errors
+    // -----------------------------------------------------------------
+
+    // REMEDIATION (Stream 3.D revert): `BasketFrozen()` removed — the
+    // persistent autonomous-freeze flag is gone, so the only paths that
+    // emitted this revert have been deleted.
+    error NotAuction();
+    error NotEngine();
+    error PositionNotFound(uint256 positionId);
+    error TooManyPositions();
+    error EmptyFunds();
+    error AssetNotInBasket(bytes32 denom);
+    error NotPositionOwner();
+    error InsolventAfterAction();
+    error DebtBelowMinimum(uint256 debt);
+    error DebtCapExceeded();
+    error AmountAboveDebt(uint256 amount, uint256 debt);
+    error CollateralRateAssuranceFailed(bytes32 asset, uint256 expected, uint256 actual);
+    error LiqFeeAboveCap(uint256 attempted, uint256 cap);
+    error AffiliateFeeAboveCap(uint256 attempted, uint256 cap);
+    error AffiliateLimitReached();
+    error AffiliateFeeAboveMax(uint256 attempted, uint256 cap);
+    error UnknownConfigField(bytes32 fieldId);
+    error ZeroAmount();
+    // ZeroAddress() inherited from MembraneAccessControl.
+    error OracleNotSet();
+    error AssetTokenNotSet(bytes32 denom);
+    error PriceUnsafe(bytes32 asset);
+    error LiquidationGraceActive(uint256 nowTs, uint256 graceEnds);
+    error SupplyCapExceeded(bytes32 asset, uint256 current, uint256 cap);
+    error WrongBorrowAsset(bytes32 expected, bytes32 supplied);
+    error DuplicateAsset(bytes32 asset);
+    /// @notice REMEDIATION (Phase O Stream 4 / Invariant B): a state-mutating
+    ///         operation left a position under-collateralized when measured
+    ///         from scratch against live oracle prices and current max-LTVs.
+    error PositionUnsolventPostOp(uint256 positionId, uint256 debtUsd, uint256 backedUsd);
+
+    /// @notice Stream 3 fixed-rate port — caller mixed `pegDebt=true` with
+    ///         an exclusive flag (`mintToAddr`, deployment intent, or a
+    ///         non-empty regular-pool split). Mirrors Rust mutual-exclusion
+    ///         check (`positions.rs:1430-1443`).
+    error PegDebtMutualExclusion();
+
+    /// @notice Stream 3 fixed-rate port — the aggregate fixed-rate share
+    ///         across regular + peg pools (1m + 3m + 6m) would exceed
+    ///         the basket-wide ceiling (`fixedRateCaps.totalCap`, 20% by
+    ///         default).
+    error FixedRateCapExceeded();
+
+    /// @notice Stream 3 fixed-rate port — peg-debt path attempted with no
+    ///         Transmuter wired. Mirrors Rust `positions.rs:1438-1442`.
+    error TransmuterNotWired();
+
+    /// @notice Stream 3 fixed-rate port — segment-amount accounting drift
+    ///         detected by `_assertFixedRateLedgerAlignment`. The sum of
+    ///         per-segment fixed amounts across all positions must equal
+    ///         the bucket `amount` fields. We check on the touched position
+    ///         only (O(segments) per call) rather than iterating the whole
+    ///         position set.
+    error FixedRateLedgerMismatch();
+
+    /// @notice REMEDIATION (Stream 4 / DV-1): position already holds the
+    ///         maximum number of deployment-venue pointers
+    ///         (`MAX_DEPLOYMENT_VENUES_PER_POSITION = 3`).
+    error TooManyDeploymentVenues(uint8 limit);
+    /// @notice REMEDIATION (Stream 4 / DV-1): venue is already registered
+    ///         against this position. Deregister first to update.
+    error VenueAlreadyRegistered(address venue);
+    /// @notice REMEDIATION (Stream 4 / DV-1): venue lookup miss in the
+    ///         position's `deployedTo[]` array.
+    error VenueNotRegistered(address venue);
+    /// @notice REMEDIATION (Stream 4 / DV-4): registration probe found
+    ///         the venue exposes zero retrievable CDT for this user (or
+    ///         reverted). Prevents bogus pointers bloating `deployedTo[]`.
+    error VenueHasNoFunds(address venue);
+    /// @notice REMEDIATION (Stream 4 / DV-2): venue is currently under
+    ///         the post-failure global ban. Try again after `untilTimestamp`.
+    error VenueGloballyBanned(address venue, uint64 untilTimestamp);
+
+    // -----------------------------------------------------------------
+    // Events
+    // -----------------------------------------------------------------
+
+    event Deposit(address indexed owner, uint256 indexed positionId, bytes32 asset, uint256 amount);
+    event Withdraw(address indexed owner, uint256 indexed positionId, bytes32 asset, uint256 amount);
+    event DebtIncreased(address indexed owner, uint256 indexed positionId, bytes32 asset, uint256 amount);
+    event Repaid(address indexed owner, uint256 indexed positionId, uint256 amount);
+    event PositionLiquidated(address indexed owner, uint256 indexed positionId);
+    event PositionClosed(address indexed owner, uint256 indexed positionId);
+    event InterestAccrued(uint256 indexed positionId, uint256 elapsed, uint256 grossInterest, uint256 discountedInterest);
+    event BadDebtAbsorbed(
+        bytes32 indexed asset,
+        uint256 amountIn,
+        uint256 reserveAbsorbed,
+        uint256 discoReserved,
+        uint256 juniorAbsorbed,
+        uint256 seniorAbsorbed,
+        uint256 haircut
+    );
+    event AuctionShortfallHandled(bytes32 indexed asset, uint256 shortfall, uint256 juniorAbsorbed, uint256 seniorAbsorbed, uint256 haircut);
+    event CollateralRateAlignmentChecked(bytes32 asset);
+    event AffiliateAdded(uint256 indexed positionId, address indexed affiliate, uint256 fee);
+    event OracleUpdated(address indexed previous, address indexed current);
+    event AssetTokenUpdated(bytes32 indexed denom, address indexed previous, address indexed current);
+    event RatesConfigUpdated(uint256 baseRate, uint256 maxRate, uint256 minRate);
+
+    /// @notice REMEDIATION (Stream 4 / DV-1).
+    event DeploymentVenueRegistered(uint256 indexed positionId, address indexed venue, uint256 deployedAmount);
+    /// @notice REMEDIATION (Stream 4 / DV-1).
+    event DeploymentVenueDeregistered(uint256 indexed positionId, address indexed venue);
+    /// @notice REMEDIATION (Stream 4 / DV-2). Emitted by the engine-only
+    ///         `markVenueLiquidationFailed` path.
+    event VenueLiquidationFailed(uint256 indexed positionId, address indexed venue, uint64 bannedUntil);
+    /// @notice REMEDIATION (Stream 4 / DV-3). Emitted by the engine-only
+    ///         `applyVenueRecall` path AFTER the balance-delta debt offset.
+    event VenueRecallSucceeded(uint256 indexed positionId, address indexed venue, uint256 amountRecalled);
+    // REMEDIATION (Stream 3.D revert): `BasketFrozenChanged` removed — the
+    // emitting paths (`_recordFreeze` / `_recordUnfreeze`) are deleted.
+
+    // -----------------------------------------------------------------
+    // Modifiers
+    // -----------------------------------------------------------------
+
+    /// @dev REMEDIATION (Stream 3.D revert): the autonomous-freeze flag was
+    ///      an overreach. Invariant breaches now revert the current tx via
+    ///      `_assertCollateralRateAlignment` directly; no state persists.
+    ///      The modifier is kept as a no-op so the existing annotations on
+    ///      `deposit / withdraw / increaseDebt / repay / accrue / …` remain
+    ///      valid call-site documentation of which paths are gated by the
+    ///      rate-assurance invariant (now via direct assertion rather than
+    ///      a persistent flag).
+    modifier notFrozen() {
+        _;
+    }
+
+    modifier onlyAuction() {
+        if (msg.sender != auctionContract) revert NotAuction();
+        _;
+    }
+
+    /// @notice Authorization for `recordPendingBadDebt`. Parity M-3 hardens
+    ///         the prior `address(this)` self-call leak by collapsing the
+    ///         authority to the LiquidationEngine only.
+    modifier onlyEngine() {
+        if (msg.sender != address(liquidationEngine)) revert NotEngine();
+        _;
+    }
+
+    // -----------------------------------------------------------------
+    // Constructor
+    // -----------------------------------------------------------------
+
+    struct ConstructorParams {
+        address owner;
+        address governance;
+        address collateral;
+        address debtContract;
+        address systemDiscounts;
+        address oracle;
+        uint256 liqFee;
+        uint256 affiliateFeeMax;
+        uint256 debtMinimum;
+        uint256 liquidationStatLimit;
+        uint256 baseInterestRate;
+        uint256 maxAdaptiveRate;
+    }
+
+    constructor(ConstructorParams memory p) {
+        _initAccessControl(p.owner, p.governance);
+        if (p.liqFee > MembraneConstants.MAX_LIQ_FEE) {
+            revert LiqFeeAboveCap(p.liqFee, MembraneConstants.MAX_LIQ_FEE);
+        }
+        if (p.affiliateFeeMax > MembraneConstants.MAX_AFFILIATE_FEE) {
+            revert AffiliateFeeAboveCap(p.affiliateFeeMax, MembraneConstants.MAX_AFFILIATE_FEE);
+        }
+        collateral = Collateral(p.collateral);
+        debtContract = Debt(p.debtContract);
+        systemDiscounts = SystemDiscounts(p.systemDiscounts);
+        oracle = IOracleMin(p.oracle);
+        liqFee = p.liqFee;
+        affiliateFeeMax = p.affiliateFeeMax;
+        debtMinimum = p.debtMinimum;
+        liquidationStatLimit = p.liquidationStatLimit;
+        currentPositionId = 1;
+
+        // [Stream 3 fixed-rate port] Seed `fixedRateCaps` with the Rust
+        // default multipliers (1.1× / 1.3× / 1.7×) and the Solidity-
+        // divergent aggregate `totalCap = 20%`. See storage NatSpec.
+        // Rust ref: positions.rs:2972-2988.
+        fixedRateCaps = CdpFixedRate.defaultFixedRateCaps();
+
+        // [Class D] Seed the rate-engine config. The constructor params
+        // give sensible defaults; runtime tuning runs through the
+        // timelocked `_applyConfigChange` paths below.
+        ratesConfig = CdpInternal.RatesConfig({
+            baseInterestRate: p.baseInterestRate == 0 ? 5e16 : p.baseInterestRate,
+            maxAdaptiveRate: p.maxAdaptiveRate == 0 ? 1e18 : p.maxAdaptiveRate,
+            minAdaptiveRate: 0,
+            cpcMultiplier: 0,
+            cpcMarginOfError: 0,
+            acquisitionBumpRate: 0,
+            // Default adjustmentSpeed: 1.0 / year (DECIMAL_FRACTIONAL). At
+            // this speed a 50% destination delta converges ~70% over a
+            // year of continuous refreshes. Governance tunes via the
+            // timelocked config-change path. Setting to zero disables
+            // smoothing (rate jumps direct to destination).
+            adjustmentSpeed: MembraneConstants.DECIMAL_FRACTIONAL
+        });
+
+        // REMEDIATION (Major-C-1 + Phase O Stream 3.D) — peg target is now
+        // the compile-time constant `CPC_TARGET_CREDIT_PRICE`; only the
+        // mutable fallback snapshot remains, seeded to 1e18 so the
+        // controller is a no-op until the on-chain CDT oracle (or
+        // governance via `setCreditPrice`) pushes a live reading.
+        creditPriceSnapshot = MembraneConstants.DECIMAL_FRACTIONAL;
+    }
+
+    // -----------------------------------------------------------------
+    // Cross-organ wiring — one-shot initialize (Phase O Stream 3.A)
+    // -----------------------------------------------------------------
+
+    /// @notice One-shot cross-organ wiring. Owner-only and callable exactly
+    ///         once. The legacy per-sibling setters were deleted; siblings
+    ///         can only ever be changed via full-contract redeploy +
+    ///         Stream-3.B migration. After this call the deployment script
+    ///         invokes `renounceOwnership()` and the protocol graph is
+    ///         frozen.
+    ///
+    /// @dev    Args in alphabetical order by sibling-contract name.
+    ///         REQUIRED: `auction`, `liquidationEngine_`, `oracle_`,
+    ///         `revenueDistributor_` (oracle and liqEngine are critical;
+    ///         revDist is the bad-debt waterfall STEP 1; auction is the
+    ///         counterparty for `recordPendingBadDebt`).
+    ///         OPTIONAL (may be `address(0)`): `ltvDisco_`,
+    ///         `transmuterJunior_`, `transmuterSenior_`. Integrations are
+    ///         silently skipped when the address is zero — useful for
+    ///         partial test graphs that don't stand up every sibling.
+    function initialize(
+        address auction,
+        address liquidationEngine_,
+        address ltvDisco_,
+        address oracle_,
+        address revenueDistributor_,
+        address transmuterJunior_,
+        address transmuterSenior_
+    ) external onlyOwner {
+        if (_initialized) revert AlreadyInitialized();
+        if (auction == address(0)) revert ZeroAddress();
+        if (liquidationEngine_ == address(0)) revert ZeroAddress();
+        if (oracle_ == address(0)) revert ZeroAddress();
+        if (revenueDistributor_ == address(0)) revert ZeroAddress();
+
+        auctionContract = auction;
+        liquidationEngine = ILiquidationEngine(liquidationEngine_);
+        ltvDisco = ILtvDiscoQueueAuction(ltvDisco_);
+        address prevOracle = address(oracle);
+        oracle = IOracleMin(oracle_);
+        revenueDistributor = IRevDistReserveAbsorber(revenueDistributor_);
+        transmuterJunior = ITransmuterJuniorAbsorber(transmuterJunior_);
+        transmuterSenior = ITransmuterSeniorAbsorber(transmuterSenior_);
+
+        _initialized = true;
+        emit OracleUpdated(prevOracle, oracle_);
+        emit Initialized(msg.sender);
+    }
+
+    /// @notice Register the ERC20 for a Tokenfactory denom. Owner-only.
+    /// @dev    Required before `deposit / withdraw / repay / closePosition`
+    ///         can move that denom's funds. Audit C-1 / C-2 / C-5. NOT
+    ///         folded into `initialize` — this is per-asset onboarding,
+    ///         not cross-organ wiring (Stream 1 territory).
+    function setAssetToken(bytes32 denom, address token) external onlyOwner {
+        address prev = address(assetToken[denom]);
+        assetToken[denom] = IERC20(token);
+        emit AssetTokenUpdated(denom, prev, token);
+    }
+
+    /// @notice REMEDIATION (CDP-rates-cpc-oracle): governance fallback
+    ///         for the CPC credit-price snapshot. Used ONLY when the
+    ///         oracle path (`oracle.getPrice(cdtDenom)`) reverts or
+    ///         reports the price as unsafe. Otherwise the on-chain
+    ///         oracle drives the controller.
+    function setCreditPrice(uint256 priceFractional) external onlyOwnerOrGovernance {
+        creditPriceSnapshot = priceFractional;
+    }
+
+    /// @notice REMEDIATION (CDP-rates-cpc-oracle): register the oracle
+    ///         key under which the CDT price is published. Setting to
+    ///         zero disables the oracle path (the controller falls back
+    ///         to `creditPriceSnapshot`).
+    function setCdtDenom(bytes32 denom) external onlyOwner {
+        cdtDenom = denom;
+    }
+
+    /// @notice Stream 3 fixed-rate port — wire the Transmuter contract
+    ///         used for the peg-debt CDT→USDC swap. Owner-only.
+    /// @dev    Setting to `address(0)` re-disables the peg path — any
+    ///         subsequent `increaseDebt(...,pegDebt=true,...)` reverts
+    ///         with `TransmuterNotWired`.
+    function setTransmuterForPeg(address transmuter_) external onlyOwner {
+        transmuterForPeg = ITransmuterPegSwap(transmuter_);
+    }
+
+    // REMEDIATION (Phase O Stream 3.D — `setCpcTargetCreditPrice` deletion).
+    // The CPC peg target is now the compile-time `CPC_TARGET_CREDIT_PRICE`
+    // constant. Prior NatSpec preserved on the constant declaration above.
+
+    // REMEDIATION (Stream 3.D revert — autonomous-freeze flag deletion).
+    // `tryClearBasketFreeze`, `_assertCollateralRateAlignmentExternal`,
+    // and the try/catch wrapper around `_assertCollateralRateAlignment`
+    // are deleted. Invariant breaches now revert the current tx; nothing
+    // persists. There is therefore nothing to "clear".
+
+    function registerSupplyCap(bytes32 denom, uint256 cap) external onlyOwner {
+        if (supplyCapIndex[denom] == 0) {
+            supplyCaps.push(SupplyCap({asset_denom: denom, cap: cap, current: 0, debt_total: 0}));
+            supplyCapIndex[denom] = supplyCaps.length;
+        } else {
+            supplyCaps[supplyCapIndex[denom] - 1].cap = cap;
+        }
+    }
+
+    // REMEDIATION (Phase O Stream 3.D — `setLentIntoTrancheValue` /
+    // `setLentIntoTrancheView` deletion). The CDP derives the
+    // onboarding-window borrow cap autonomously from the wired Transmuter
+    // via `ITransmuterTrancheView.trancheTotalStaked(asset)`. The legacy
+    // owner-set shim store + Stream-3.C test-compat short-circuit are
+    // removed. When the Transmuter is unwired or the view reverts the
+    // CDP falls back to zero — which preserves the strict "no borrow
+    // during onboarding without tranche backing" semantic from
+    // `AUTONOMOUS_COLLATERAL.md §3`.
+    function _lentIntoTranche(bytes32 asset) internal view returns (uint256) {
+        // [STEP 1] resolve the wired Transmuter. Both absorber pointers
+        // hit the same Transmuter contract per `initialize`; we read
+        // through the junior pointer with a senior fallback.
+        address t = address(transmuterJunior);
+        if (t == address(0)) {
+            t = address(transmuterSenior);
+        }
+        if (t == address(0)) return 0;
+        // [STEP 2] live read with defence-in-depth try/catch. A future
+        // Transmuter version that drops the view degrades to zero
+        // instead of bricking borrows during onboarding.
+        try ITransmuterTrancheView(t).trancheTotalStaked(asset) returns (uint256 staked) {
+            return staked;
+        } catch {
+            return 0;
+        }
+    }
+
+    // REMEDIATION (Stream 3.D revert): `_recordFreeze` / `_recordUnfreeze`
+    // are deleted alongside the persistent freeze flag they served. The
+    // `freezeTimer` storage and the `POST_FREEZE_LIQUIDATION_GRACE_S`
+    // grace gate remain, since the per-asset bad-debt freeze path
+    // (`bad_debt_freeze[asset]`) still uses them.
+
+    // REMEDIATION (Phase O Stream 3.D — finalisation): the Stream-3.C
+    // test-compat shims (`setBasketFrozen`, `basketFrozen()`,
+    // `setLentIntoTrancheValue`, `setLentIntoTrancheView`, and their
+    // backing storage `_lentIntoTrancheStore` / `_useLentIntoTrancheStore`)
+    // remain deleted. The onboarding-window borrow cap is derived from
+    // the live `ITransmuterTrancheView`. Tests reach the same state via
+    // real Transmuter stubs (`MockJunior`/`MockSenior` implementing
+    // `ITransmuterTrancheView`).
+
+    // -----------------------------------------------------------------
+    // Action — Deposit (cdp.qnt:550-601)
+    // -----------------------------------------------------------------
+
+    /// @notice Deposit `funds` into a position owned by `positionOwner`.
+    ///
+    /// @dev    FLOW:
+    ///         1. Validate funds + position id (allocate fresh if 0).
+    ///         2. Pull each `funds[i]` via `Tokenfactory.pull` (C-2).
+    ///         3. Merge into position-level collateral list (Quint
+    ///            `merge_fund`).
+    ///         4. Increment `collateralRateAssurance[denom]` and
+    ///            `supplyCaps[idx].current`; enforce ratio cap (parity C-6).
+    ///         5. Run rate-assurance invariant.
+    function deposit(uint256 positionId, address positionOwner, CdpInternal.Fund[] calldata funds)
+        external
+        nonReentrant
+        notFrozen
+        returns (uint256 finalPositionId)
+    {
+        if (funds.length == 0) revert EmptyFunds();
+        if (positionOwner == address(0)) revert ZeroAddress();
+        CdpInternal.assertNoDuplicateFunds(funds);
+        if (userPositionIds[positionOwner].length >= MAX_POSITIONS_AMOUNT && positionId == 0) {
+            revert TooManyPositions();
+        }
+
+        // [STEP 1: position resolution]
+        // Allocate a fresh id (sentinel 0) or look up an existing one.
+        // PORT NOTE: position id 0 is the "create-new" sentinel, so the
+        // counter is seeded to 1 and uses post-increment — see Min-2/4.
+        bool isNew = positionId == 0;
+        if (isNew) {
+            finalPositionId = currentPositionId++;
+            userPositionIds[positionOwner].push(finalPositionId);
+            StoredPosition storage np = _positions[finalPositionId];
+            np.position_id = finalPositionId;
+            np.owner = positionOwner;
+            np.exists = true;
+            np.lastAccrued = uint64(block.timestamp);
+        } else {
+            finalPositionId = positionId;
+            StoredPosition storage existing = _positions[positionId];
+            if (!existing.exists || existing.owner != positionOwner) {
+                revert PositionNotFound(positionId);
+            }
+        }
+
+        StoredPosition storage p = _positions[finalPositionId];
+        // [/STEP 1]
+
+        // [STEP 2: pull collateral and merge per-asset]
+        // Per Translation Rule 1, the Quint Msg_BankSend abstraction
+        // becomes a synchronous safeTransferFrom on EVM. Audit C-2:
+        // previously the position was credited with zero asset movement.
+        // Rust ref: positions.rs:142 (deposit).
+        for (uint256 i = 0; i < funds.length; ++i) {
+            CdpInternal.Fund calldata f = funds[i];
+            if (f.amount == 0) revert ZeroAmount();
+
+            IERC20 token = assetToken[f.denom];
+            if (address(token) != address(0)) {
+                // Funded denoms route through Tokenfactory. Denoms with no
+                // mapped ERC20 are accepted as accounting-only (governance
+                // hot-path / bootstrap), but the warning is loud in
+                // production deploys: ALWAYS register tokens via
+                // `setAssetToken`.
+                Tokenfactory.pull(token, msg.sender, address(this), f.amount);
+            }
+
+            // Read fresh max-LTV from Collateral per AUTONOMOUS_COLLATERAL.md §1.
+            uint256 ltv = address(collateral) != address(0)
+                ? collateral.currentMaxLTV(f.denom)
+                : MembraneConstants.MAX_LTV_HARD_CAP;
+
+            // Merge into stored collateral list (Quint merge_fund).
+            uint256 idx = _findStoredCassetIdx(p, f.denom);
+            if (idx == type(uint256).max) {
+                p.collateral_assets.push(
+                    CdpInternal.CAsset({
+                        asset_denom: f.denom,
+                        asset_amount: f.amount,
+                        max_borrow_LTV: ltv,
+                        max_LTV: ltv,
+                        rate_index: MembraneConstants.DECIMAL_FRACTIONAL,
+                        peg_rate_index: MembraneConstants.DECIMAL_FRACTIONAL,
+                        max_threshold_to_delay: 0
+                    })
+                );
+            } else {
+                p.collateral_assets[idx].asset_amount += f.amount;
+                p.collateral_assets[idx].max_LTV = ltv;
+                p.collateral_assets[idx].max_borrow_LTV = ltv;
+            }
+
+            collateralRateAssurance[f.denom] += f.amount;
+            if (supplyCapIndex[f.denom] != 0) {
+                SupplyCap storage sc = supplyCaps[supplyCapIndex[f.denom] - 1];
+                sc.current += f.amount;
+                _enforceSupplyCap(sc);
+            }
+            emit Deposit(positionOwner, finalPositionId, f.denom, f.amount);
+        }
+        // [/STEP 2]
+
+        // [STEP 3: rate-assurance]
+        _assertCollateralRateAlignment();
+        // [/STEP 3]
+
+        // [STEP 4: Invariant B — post-op per-position solvency.]
+        _assertPositionSolventPostOp(p);
+    }
+
+    // -----------------------------------------------------------------
+    // Action — Withdraw (cdp.qnt:643-687)
+    // -----------------------------------------------------------------
+
+    /// @notice Withdraw `funds` from a position the caller owns.
+    /// @dev    Audit C-3 — prices are now oracle-resolved internally.
+    ///         Audit Class A — collateral is pushed via `Tokenfactory.send`.
+    ///         Audit M-6 — zero-amount entries are spliced out.
+    ///         Parity C-5 — each touched asset must be price-safe.
+    function withdraw(uint256 positionId, CdpInternal.Fund[] calldata funds)
+        external
+        nonReentrant
+        notFrozen
+    {
+        if (funds.length == 0) revert EmptyFunds();
+        CdpInternal.assertNoDuplicateFunds(funds);
+        StoredPosition storage p = _positions[positionId];
+        if (!p.exists || p.owner != msg.sender) revert PositionNotFound(positionId);
+
+        // [STEP 1: per-asset gates]
+        // (a) onboarding-window lock per AUTONOMOUS_COLLATERAL §2/§3.
+        // (b) oracle circuit-breaker per parity C-5: `oracle.isPriceSafe`.
+        for (uint256 i = 0; i < funds.length; ++i) {
+            if (address(collateral) != address(0)) {
+                collateral.requireWithdrawAllowed(funds[i].denom);
+            }
+            _requirePriceSafe(funds[i].denom);
+        }
+        // [/STEP 1]
+
+        // [STEP 2: accrue interest before any state change]
+        // Rust `positions.rs:413` calls `accrue` *before* the withdraw
+        // mutation so the solvency check at the end runs against the
+        // up-to-date debt.
+        _accruePosition(p);
+        // [/STEP 2]
+
+        // [STEP 3: validate availability, decrement, push tokens]
+        for (uint256 i = 0; i < funds.length; ++i) {
+            uint256 idx = _findStoredCassetIdx(p, funds[i].denom);
+            if (idx == type(uint256).max) revert AssetNotInBasket(funds[i].denom);
+            if (p.collateral_assets[idx].asset_amount < funds[i].amount) {
+                revert AssetNotInBasket(funds[i].denom);
+            }
+            p.collateral_assets[idx].asset_amount -= funds[i].amount;
+
+            // Audit M-6 — splice the entry out when fully drained, else
+            // the array grows unboundedly across deposit/withdraw cycles
+            // and eventually DoSes the position.
+            if (p.collateral_assets[idx].asset_amount == 0) {
+                _spliceCollateralEntry(p, idx);
+            }
+
+            collateralRateAssurance[funds[i].denom] = CdpInternal.satSub(
+                collateralRateAssurance[funds[i].denom], funds[i].amount
+            );
+            if (supplyCapIndex[funds[i].denom] != 0) {
+                SupplyCap storage sc = supplyCaps[supplyCapIndex[funds[i].denom] - 1];
+                sc.current = CdpInternal.satSub(sc.current, funds[i].amount);
+                // Parity C-6 — even post-decrement we re-check the cap;
+                // it's a no-op in the common case (decrement always moves
+                // toward the cap) but matters when `cap` is being held
+                // close to the line during governance edits.
+                _enforceSupplyCap(sc);
+            }
+
+            // [Class A] Push collateral back to the caller.
+            IERC20 token = assetToken[funds[i].denom];
+            if (address(token) != address(0)) {
+                Tokenfactory.send(token, msg.sender, funds[i].amount);
+            }
+            emit Withdraw(msg.sender, positionId, funds[i].denom, funds[i].amount);
+        }
+        // [/STEP 3]
+
+        // [STEP 4: refresh LTV from Collateral on remaining entries]
+        _refreshLtvFromCollateral(p);
+        // [/STEP 4]
+
+        // [STEP 5: solvency check]
+        // Oracle prices are pulled fresh in `_resolvePrices`.
+        uint256[] memory prices = _resolvePrices(p);
+        if (CdpInternal.insolvent(_loadMemPosition(p), prices)) {
+            revert InsolventAfterAction();
+        }
+        // [/STEP 5]
+
+        _assertCollateralRateAlignment();
+
+        // [STEP 6: Invariant B — post-op per-position solvency.]
+        _assertPositionSolventPostOp(p);
+    }
+
+    // -----------------------------------------------------------------
+    // Action — IncreaseDebt (cdp.qnt:603-641)
+    // -----------------------------------------------------------------
+
+    /// @notice Mint additional CDT against the position. Audit C-3 / parity
+    ///         C-5 — internal oracle, asset circuit-breaker per touched
+    ///         collateral.
+    function increaseDebt(uint256 positionId, bytes32 borrowAsset, uint256 amount)
+        external
+        nonReentrant
+        notFrozen
+    {
+        if (amount == 0) revert ZeroAmount();
+        StoredPosition storage p = _positions[positionId];
+        if (!p.exists || p.owner != msg.sender) revert PositionNotFound(positionId);
+
+        // [STEP 1: enforce per-position single-borrow-asset]
+        // The simplified port stores `borrowAsset` on the position so
+        // closePosition can decrement the right per-asset ledger (M-7).
+        if (p.borrowAsset == bytes32(0)) {
+            p.borrowAsset = borrowAsset;
+        } else if (p.borrowAsset != borrowAsset) {
+            revert WrongBorrowAsset(p.borrowAsset, borrowAsset);
+        }
+        // [/STEP 1]
+
+        // [STEP 2: §3 borrow cap during onboarding window]
+        if (address(collateral) != address(0)) {
+            collateral.requireBorrowAllowed(
+                borrowAsset,
+                totalBorrowedAgainstAsset[borrowAsset],
+                amount,
+                _lentIntoTranche(borrowAsset)
+            );
+        }
+        // [/STEP 2]
+
+        // [STEP 3: parity C-5 — circuit-breaker on every position asset]
+        // Mirror Rust `check_assets_not_frozen` in `positions.rs:1456-1462`.
+        for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
+            _requirePriceSafe(p.collateral_assets[i].asset_denom);
+        }
+        // [/STEP 3]
+
+        // [STEP 4: accrue per-position interest before the segment push]
+        // Rust `positions.rs:1465`: `accrue(position)` first so the new
+        // segment's rate snapshot reflects current adaptive state.
+        _accruePosition(p);
+        // [/STEP 4]
+
+        // [STEP 5: compute the segment's rate snapshot]
+        // Audit parity C-1 — RateSegment.rate is no longer hard-coded
+        // to zero. We compute the per-position effective rate using
+        // CdpInternal.computeBorrowRate.
+        uint256 segmentRate = _positionEffectiveRate(p);
+        //
+        // REMEDIATION (Major-M-8): rate_segments was unbounded.
+        //
+        // [STEP 5a: merge same-rate borrows into the tail segment]
+        // WHY: every prior `increaseDebt` pushed a fresh `RateSegment`,
+        // even when the computed rate matched the last entry. With
+        // repeated borrows the array grows linearly until
+        // `_accruePosition` / `closePosition` / `totalPositionDebt`
+        // run out of gas. The Rust path merges variable-rate adds into
+        // the existing variable segment (`debt_manager.rs:342-350`,
+        // `create_segments_from_split`) — the segment count is bounded
+        // by the number of distinct rate regimes the position has seen,
+        // not by the number of borrows. Segments are append-only in
+        // chronological order so only the tail can be merged; an
+        // O(1) length-1 check is sufficient.
+        uint256 segLen = p.rate_segments.length;
+        if (
+            segLen > 0
+                && p.rate_segments[segLen - 1].rate == segmentRate
+                && p.rate_segments[segLen - 1].fixedRate.end.endTime == 0
+        ) {
+            p.rate_segments[segLen - 1].amount += amount;
+        } else {
+            p.rate_segments.push();
+            CdpInternal.RateSegment storage newSeg = p.rate_segments[p.rate_segments.length - 1];
+            newSeg.amount = amount;
+            newSeg.rate = segmentRate;
+            // Variable segment: leave newSeg.fixedRate as default-zeroed
+            // (endTime == 0 sentinel from `CdpFixedRate.emptyFixedRate()`).
+        }
+        // [/STEP 5a]
+        // [/STEP 5]
+
+        // [STEP 6: solvency + debt-minimum]
+        uint256[] memory prices = _resolvePrices(p);
+        if (CdpInternal.insolvent(_loadMemPosition(p), prices)) {
+            revert InsolventAfterAction();
+        }
+        uint256 totalDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
+        if (totalDebt < debtMinimum) revert DebtBelowMinimum(totalDebt);
+        // [/STEP 6]
+
+        // [STEP 7: book the new debt + mint CDT]
+        creditMinted += amount;
+        totalBorrowedAgainstAsset[borrowAsset] += amount;
+        if (supplyCapIndex[borrowAsset] != 0) {
+            supplyCaps[supplyCapIndex[borrowAsset] - 1].debt_total += amount;
+        }
+        if (address(debtContract) != address(0)) {
+            debtContract.mintBorrow(msg.sender, amount);
+        }
+        // [/STEP 7]
+
+        emit DebtIncreased(msg.sender, positionId, borrowAsset, amount);
+
+        // [STEP 8: Invariant B — post-op per-position solvency.] The mint
+        //         cap check at step 2 uses pre-state; this re-derives from
+        //         post-state with LIVE oracle + currentMaxLTV reads.
+        _assertPositionSolventPostOp(p);
+    }
+
+    // -----------------------------------------------------------------
+    // Action — IncreaseDebt (fixed-rate + peg-debt overload)
+    // -----------------------------------------------------------------
+
+    /// @notice Stream 3 fixed-rate + peg-debt port — the full-feature
+    ///         `increaseDebt` variant. Wraps the legacy 3-arg path with
+    ///         a caller-supplied `pegDebt` toggle and a `DebtSplit` that
+    ///         partitions the new debt across variable / 1m / 3m / 6m
+    ///         buckets in both the regular and peg pools.
+    ///
+    /// @dev    MUTUAL EXCLUSION:
+    ///         - `pegDebt=true` reverts if combined with a regular-pool
+    ///           split (`split.variable | oneM | threeM | sixM != 0`).
+    ///         - peg + regular splits cannot both be non-empty. If `pegDebt=false`
+    ///           the peg-pool fractions must all be zero.
+    ///         Mirrors Rust `positions.rs:1430-1443`.
+    ///
+    /// @dev    FLOW:
+    ///         1. Reuse the legacy gates (asset, owner, price-safe).
+    ///         2. Accrue interest BEFORE the cap check (drains expired
+    ///            fixed segments to variable so the cap is measured
+    ///            against the true fixed-share).
+    ///         3. Compute the per-position effective rate (used as
+    ///            `collateral_weighted_rate` input for fixed-rate
+    ///            recalculation, mirroring Rust `rates.rs:881-906`).
+    ///         4. Build per-pool segment outcomes via
+    ///            `CdpFixedRate.createSegmentsFromSplit`.
+    ///         5. Aggregate-cap predicate against
+    ///            `totalDebtAfter` (= existing debt + amount).
+    ///         6. Append segments to the position arrays.
+    ///         7. Solvency / minimum-debt checks.
+    ///         8. Mint CDT. If pegDebt, swap to USDC via Transmuter and
+    ///            send to msg.sender. CEI: the external Transmuter call
+    ///            happens AFTER all state writes (nonReentrant guards
+    ///            re-entry).
+    ///         9. Apply deltas to `fixedRateCaps` (regular + peg, shared
+    ///            pool), bump cross-organ counters, emit event.
+    ///        10. Post-op invariant B.
+    ///
+    /// @custom:cite rates.rs:433-447 — peg rates clone effective rates.
+    /// @custom:cite positions.rs:1413-1801 — increase_debt with peg_debt branch.
+    /// @custom:cite debt_manager.rs:255-395 — create_segments_from_split.
+    function increaseDebt(
+        uint256 positionId,
+        bytes32 borrowAsset,
+        uint256 amount,
+        bool pegDebt,
+        CdpFixedRate.DebtSplit calldata split
+    ) external nonReentrant notFrozen {
+        if (amount == 0) revert ZeroAmount();
+        StoredPosition storage p = _positions[positionId];
+        if (!p.exists || p.owner != msg.sender) revert PositionNotFound(positionId);
+
+        // [STEP 1: mutual exclusion]
+        //   - peg path forbids a regular-pool split (Rust:1430-1443).
+        //   - non-peg path forbids any peg-pool fractions.
+        //   - peg path requires a wired Transmuter (Rust:1438-1442).
+        {
+            uint256 regularSplitSum = split.variable + split.oneM + split.threeM + split.sixM;
+            uint256 pegSplitSum = split.pegVariable + split.pegOneM + split.pegThreeM + split.pegSixM;
+            if (pegDebt) {
+                if (regularSplitSum != 0) revert PegDebtMutualExclusion();
+                if (address(transmuterForPeg) == address(0)) revert TransmuterNotWired();
+            } else {
+                if (pegSplitSum != 0) revert PegDebtMutualExclusion();
+            }
+        }
+        // [/STEP 1]
+
+        // [STEP 2: enforce per-position single-borrow-asset]
+        if (p.borrowAsset == bytes32(0)) {
+            p.borrowAsset = borrowAsset;
+        } else if (p.borrowAsset != borrowAsset) {
+            revert WrongBorrowAsset(p.borrowAsset, borrowAsset);
+        }
+        // [/STEP 2]
+
+        // [STEP 3: onboarding-window borrow cap]
+        if (address(collateral) != address(0)) {
+            collateral.requireBorrowAllowed(
+                borrowAsset,
+                totalBorrowedAgainstAsset[borrowAsset],
+                amount,
+                _lentIntoTranche(borrowAsset)
+            );
+        }
+        // [/STEP 3]
+
+        // [STEP 4: per-asset price safety]
+        for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
+            _requirePriceSafe(p.collateral_assets[i].asset_denom);
+        }
+        // [/STEP 4]
+
+        // [STEP 5: accrue first so cap measures live state]
+        _accruePosition(p);
+        // [/STEP 5]
+
+        // [STEP 6: compose new segments via the library (per pool).]
+        uint256 segmentRate = _positionEffectiveRate(p);
+        uint64 nowTs = uint64(block.timestamp);
+
+        CdpFixedRate.CreatedSegments memory regCreated;
+        CdpFixedRate.SegmentDeltas memory regDeltas;
+        CdpFixedRate.CreatedSegments memory pegCreated;
+        CdpFixedRate.SegmentDeltas memory pegDeltas;
+
+        if (pegDebt) {
+            // Peg path: route ALL `amount` through the peg split. If the
+            // caller passed zero peg-pool fractions, default to all-variable
+            // (matches Rust `positions.rs:1617-1622`).
+            uint256 pv = split.pegVariable;
+            uint256 p1 = split.pegOneM;
+            uint256 p3 = split.pegThreeM;
+            uint256 p6 = split.pegSixM;
+            if (pv + p1 + p3 + p6 == 0) {
+                pv = MembraneConstants.DECIMAL_FRACTIONAL;
+            }
+            (pegCreated, pegDeltas) = CdpFixedRate.createSegmentsFromSplit(
+                fixedRateCaps,
+                pv, p1, p3, p6,
+                split.rolloverFlags,
+                /*isPeg=*/ true,
+                amount,
+                segmentRate,
+                nowTs
+            );
+        } else {
+            // Regular path: route ALL `amount` through the regular split.
+            // Default to all-variable on empty split (Rust:1663-1667).
+            uint256 v = split.variable;
+            uint256 m1 = split.oneM;
+            uint256 m3 = split.threeM;
+            uint256 m6 = split.sixM;
+            if (v + m1 + m3 + m6 == 0) {
+                v = MembraneConstants.DECIMAL_FRACTIONAL;
+            }
+            (regCreated, regDeltas) = CdpFixedRate.createSegmentsFromSplit(
+                fixedRateCaps,
+                v, m1, m3, m6,
+                split.rolloverFlags,
+                /*isPeg=*/ false,
+                amount,
+                segmentRate,
+                nowTs
+            );
+        }
+        // [/STEP 6]
+
+        // [STEP 7: aggregate cap predicate]
+        // totalDebtAfter is the position's debt + the new mint. We use
+        // position debt because the cap is enforced AGAINST the position's
+        // own pool share in this port — the alternative basket-wide
+        // measure would require iterating every position which is O(N).
+        // The intent of the cap is to bound per-position fixed-rate
+        // exposure; spec language says "share of total debt" and the user
+        // brief codifies that as `(sum1m+sum3m+sum6m+delta) / totalDebt`.
+        // The position-debt denominator is the conservative reading: a
+        // single position cannot put more than 20% of ITS OWN debt into
+        // fixed buckets when combined with the shared cap pool ledger.
+        uint256 totalDebtAfter = CdpInternal.totalPositionDebt(_loadMemPosition(p)) + amount;
+        if (
+            !CdpFixedRate.fixedRateAggregateCapHolds(
+                fixedRateCaps, regDeltas, pegDeltas, totalDebtAfter
+            )
+        ) {
+            revert FixedRateCapExceeded();
+        }
+        // [/STEP 7]
+
+        // [STEP 8: append segments]
+        if (pegDebt) {
+            _appendCreatedSegments(p.peg_rate_segments, pegCreated, segmentRate);
+        } else {
+            _appendCreatedSegments(p.rate_segments, regCreated, segmentRate);
+        }
+        // [/STEP 8]
+
+        // [STEP 9: solvency + min-debt]
+        {
+            uint256[] memory prices = _resolvePrices(p);
+            if (CdpInternal.insolvent(_loadMemPosition(p), prices)) {
+                revert InsolventAfterAction();
+            }
+            uint256 totalDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
+            if (totalDebt < debtMinimum) revert DebtBelowMinimum(totalDebt);
+        }
+        // [/STEP 9]
+
+        // [STEP 10: book new debt + apply cap deltas]
+        creditMinted += amount;
+        totalBorrowedAgainstAsset[borrowAsset] += amount;
+        if (supplyCapIndex[borrowAsset] != 0) {
+            supplyCaps[supplyCapIndex[borrowAsset] - 1].debt_total += amount;
+        }
+        CdpFixedRate.applyDeltaToCaps(fixedRateCaps, regDeltas);
+        CdpFixedRate.applyDeltaToCaps(fixedRateCaps, pegDeltas);
+        // [/STEP 10]
+
+        // [STEP 11: mint CDT. peg path mints to THIS contract first; the
+        //          Transmuter swap then forwards USDC to msg.sender.
+        //          Otherwise mint direct to msg.sender. CEI: state writes
+        //          above; external calls (mint + transmute) here.
+        //          nonReentrant prevents the Transmuter from re-entering
+        //          increaseDebt.]
+        if (address(debtContract) != address(0)) {
+            address mintTo = pegDebt ? address(this) : msg.sender;
+            debtContract.mintBorrow(mintTo, amount);
+            if (pegDebt) {
+                // Approve the Transmuter to pull our freshly-minted CDT.
+                IERC20 cdt = IERC20(address(debtContract.cdt()));
+                // Reset-then-set to play nicely with USDT-style ERC20s.
+                cdt.approve(address(transmuterForPeg), 0);
+                cdt.approve(address(transmuterForPeg), amount);
+                transmuterForPeg.transmute(true, amount, msg.sender);
+            }
+        }
+        // [/STEP 11]
+
+        emit DebtIncreased(msg.sender, positionId, borrowAsset, amount);
+
+        // [STEP 12: post-op invariants]
+        _assertPositionSolventPostOp(p);
+        _assertFixedRateLedgerAlignment(p);
+    }
+
+    /// @notice Append the segments produced by
+    ///         `CdpFixedRate.createSegmentsFromSplit` to a storage array
+    ///         (`rate_segments` or `peg_rate_segments`). Variable segments
+    ///         merge into the tail variable segment if one exists at the
+    ///         same rate (Rust `debt_manager.rs:342-350`); fixed segments
+    ///         always append.
+    function _appendCreatedSegments(
+        CdpInternal.RateSegment[] storage segments,
+        CdpFixedRate.CreatedSegments memory created,
+        uint256 variableRate
+    ) internal {
+        // [Variable bucket: merge if matched tail-variable rate.]
+        if (created.variableAmount > 0) {
+            uint256 segLen = segments.length;
+            if (
+                segLen > 0
+                    && segments[segLen - 1].rate == variableRate
+                    && segments[segLen - 1].fixedRate.end.endTime == 0
+            ) {
+                segments[segLen - 1].amount += created.variableAmount;
+            } else {
+                segments.push();
+                CdpInternal.RateSegment storage tail = segments[segments.length - 1];
+                tail.amount = created.variableAmount;
+                tail.rate = variableRate;
+                // Default-zeroed fixedRate ⇒ endTime == 0 ⇒ variable.
+            }
+        }
+        // [Fixed buckets: always append a fresh segment per duration.]
+        _pushFixedSegment(segments, created.oneMonthAmount, created.oneMonthRate, created.oneMonthEndTime, 1, created.oneMonthRollover);
+        _pushFixedSegment(segments, created.threeMonthAmount, created.threeMonthRate, created.threeMonthEndTime, 3, created.threeMonthRollover);
+        _pushFixedSegment(segments, created.sixMonthAmount, created.sixMonthRate, created.sixMonthEndTime, 6, created.sixMonthRollover);
+    }
+
+    function _pushFixedSegment(
+        CdpInternal.RateSegment[] storage segments,
+        uint256 amount,
+        uint256 fixedRate_,
+        uint64 endTime,
+        uint8 durationMonths,
+        bool rollover
+    ) internal {
+        if (amount == 0) return;
+        segments.push();
+        CdpInternal.RateSegment storage tail = segments[segments.length - 1];
+        tail.amount = amount;
+        // For fixed segments the `rate` field carries the locked rate so
+        // accrual (which reads `seg.rate` for fixed segments too) uses
+        // the multiplier-derived rate, matching Rust:856-879 semantics.
+        tail.rate = fixedRate_;
+        tail.fixedRate = CdpFixedRate.FixedRate({
+            rate: fixedRate_,
+            end: CdpFixedRate.FixedRateEnd({
+                endTime: endTime,
+                rollover: rollover,
+                durationMonths: durationMonths
+            })
+        });
+    }
+
+    /// @notice Post-op invariant: the per-bucket fixed amounts on
+    ///         `fixedRateCaps` must equal the sum of fixed amounts in
+    ///         the touched position (PLUS whatever other positions
+    ///         already contributed). We measure the per-position
+    ///         contribution and assert it never exceeds the bucket
+    ///         counter (necessary condition; the sum equality is a
+    ///         consequence of monotonic application via
+    ///         `applyDeltaToCaps`).
+    function _assertFixedRateLedgerAlignment(StoredPosition storage p) internal view {
+        (uint256 p1, uint256 p3, uint256 p6) = _sumPositionFixed(p);
+        if (p1 > fixedRateCaps.oneMonth.amount) revert FixedRateLedgerMismatch();
+        if (p3 > fixedRateCaps.threeMonth.amount) revert FixedRateLedgerMismatch();
+        if (p6 > fixedRateCaps.sixMonth.amount) revert FixedRateLedgerMismatch();
+    }
+
+    function _sumPositionFixed(StoredPosition storage p)
+        internal
+        view
+        returns (uint256 oneM, uint256 threeM, uint256 sixM)
+    {
+        for (uint256 i = 0; i < p.rate_segments.length; ++i) {
+            CdpInternal.RateSegment storage s = p.rate_segments[i];
+            if (s.fixedRate.end.endTime == 0) continue;
+            uint8 d = s.fixedRate.end.durationMonths;
+            if (d == 1) oneM += s.amount;
+            else if (d == 3) threeM += s.amount;
+            else if (d == 6) sixM += s.amount;
+        }
+        for (uint256 i = 0; i < p.peg_rate_segments.length; ++i) {
+            CdpInternal.RateSegment storage s = p.peg_rate_segments[i];
+            if (s.fixedRate.end.endTime == 0) continue;
+            uint8 d = s.fixedRate.end.durationMonths;
+            if (d == 1) oneM += s.amount;
+            else if (d == 3) threeM += s.amount;
+            else if (d == 6) sixM += s.amount;
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Action — Repay (cdp.qnt:689-725)
+    // -----------------------------------------------------------------
+
+    /// @notice Repay `amount` against `(positionOwner, positionId)`.
+    ///
+    /// @dev    FLOW:
+    ///         1. Validate amount and position.
+    ///         2. Accrue interest first so the LIFO drain hits up-to-date
+    ///            principal + interest.
+    ///         3. PULL CDT via Tokenfactory.burn — audit C-1 fix.
+    ///         4. Drain `pending_interest` then rate-segments LIFO.
+    ///         5. Decrement `creditMinted`, per-asset borrow totals,
+    ///            supply-cap debt counters.
+    ///         6. Refund over-payment (parity M-6).
+    ///         7. Enforce `debtMinimum` post-decrement (audit M-5).
+    ///
+    /// @dev    Parity C-2 — `notFrozen` was missing previously.
+    function repay(uint256 positionId, address positionOwner, uint256 amount, bytes32 borrowAsset)
+        external
+        nonReentrant
+        notFrozen
+    {
+        if (amount == 0) revert ZeroAmount();
+        StoredPosition storage p = _positions[positionId];
+        if (!p.exists || p.owner != positionOwner) revert PositionNotFound(positionId);
+
+        // [STEP 1: accrue then snapshot]
+        _accruePosition(p);
+        uint256 currentDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
+
+        // Parity M-6 — Rust `positions.rs:898-916` refunds excess instead
+        // of reverting. We follow the same UX: clamp `amount` to debt.
+        uint256 effectiveAmount = amount > currentDebt ? currentDebt : amount;
+        uint256 excess = amount - effectiveAmount;
+        if (effectiveAmount == 0) revert AmountAboveDebt(amount, currentDebt);
+        // [/STEP 1]
+
+        // [STEP 2: pull CDT and burn against pending revenue]
+        // Audit C-1 fix. The caller sends `amount` (including excess);
+        // we burn `effectiveAmount` of it and refund the surplus.
+        IERC20 cdt = address(debtContract) != address(0)
+            ? IERC20(address(debtContract.cdt()))
+            : IERC20(address(0));
+        if (address(cdt) != address(0)) {
+            // Pull the full amount, burn the effective portion, send the
+            // excess back. We pull first to keep CEI clean — burns and
+            // refund happen after the inbound transfer settles.
+            Tokenfactory.pull(cdt, msg.sender, address(this), amount);
+            Tokenfactory.burn(cdt, address(this), effectiveAmount);
+            if (excess > 0) {
+                Tokenfactory.send(cdt, msg.sender, excess);
+            }
+        }
+        // [/STEP 2]
+
+        // [STEP 3: LIFO drain — pending_interest first, then segments]
+        uint256 remaining = effectiveAmount;
+        if (p.pending_interest >= remaining) {
+            p.pending_interest -= remaining;
+            remaining = 0;
+        } else {
+            remaining -= p.pending_interest;
+            p.pending_interest = 0;
+        }
+        for (uint256 i = p.rate_segments.length; i > 0 && remaining > 0; --i) {
+            CdpInternal.RateSegment storage seg = p.rate_segments[i - 1];
+            if (seg.amount >= remaining) {
+                seg.amount -= remaining;
+                remaining = 0;
+                if (seg.amount == 0) p.rate_segments.pop();
+            } else {
+                remaining -= seg.amount;
+                p.rate_segments.pop();
+            }
+        }
+        // [/STEP 3]
+
+        // [STEP 4: cross-organ bookkeeping]
+        creditMinted = CdpInternal.satSub(creditMinted, effectiveAmount);
+        totalBorrowedAgainstAsset[borrowAsset] = CdpInternal.satSub(totalBorrowedAgainstAsset[borrowAsset], effectiveAmount);
+        if (supplyCapIndex[borrowAsset] != 0) {
+            SupplyCap storage sc = supplyCaps[supplyCapIndex[borrowAsset] - 1];
+            sc.debt_total = CdpInternal.satSub(sc.debt_total, effectiveAmount);
+        }
+        // [/STEP 4]
+
+        // [STEP 5: debtMinimum post-decrement (audit M-5)]
+        uint256 remainingDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
+        if (remainingDebt > 0 && remainingDebt < debtMinimum) {
+            revert DebtBelowMinimum(remainingDebt);
+        }
+        // [/STEP 5]
+
+        emit Repaid(positionOwner, positionId, effectiveAmount);
+
+        // [STEP 6: Invariant B — post-op per-position solvency.]
+        _assertPositionSolventPostOp(p);
+    }
+
+    // -----------------------------------------------------------------
+    // Action — Liquidate (cdp.qnt:727-772)
+    // -----------------------------------------------------------------
+
+    /// @notice Liquidate an insolvent position via LiquidationEngine.
+    ///
+    /// @dev    FLOW:
+    ///         1. Gate: 1-hour post-unfreeze grace (parity C-4).
+    ///         2. Solvency check using internal oracle prices.
+    ///         3. Per-asset price-safety check (parity C-5).
+    ///         4. Set propagation, call engine.
+    ///         5. Update ring-buffered stats counter (parity M-9).
+    ///         6. Run rate-assurance.
+    function liquidate(uint256 positionId, address positionOwner)
+        external
+        nonReentrant
+        notFrozen
+    {
+        StoredPosition storage p = _positions[positionId];
+        if (!p.exists || p.owner != positionOwner) revert PositionNotFound(positionId);
+
+        // [STEP 1: post-unfreeze grace gate]
+        // Rust `liquidations.rs:73-82` — 1-hour window after unfreeze.
+        uint256 endTime = freezeTimer.endTime;
+        if (endTime != 0) {
+            uint256 graceEnds = endTime + POST_FREEZE_LIQUIDATION_GRACE_S;
+            if (block.timestamp < graceEnds) {
+                revert LiquidationGraceActive(block.timestamp, graceEnds);
+            }
+        }
+        // [/STEP 1]
+
+        // [STEP 2: accrue + solvency check]
+        _accruePosition(p);
+        uint256[] memory prices = _resolvePrices(p);
+        if (!CdpInternal.insolvent(_loadMemPosition(p), prices)) {
+            revert InsolventAfterAction();
+        }
+        // [/STEP 2]
+
+        // [STEP 3: per-asset price-safety (parity C-5)]
+        for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
+            _requirePriceSafe(p.collateral_assets[i].asset_denom);
+        }
+        // [/STEP 3]
+
+        // [STEP 4: stage the propagation, call engine]
+        // Note (parity Min-2): the engine's `liquidate(positionId, owner_)`
+        // is called via the CDP contract, so the engine sees msg.sender ==
+        // address(this). The caller is tracked in `repayPropagation` for
+        // engines that consult CDP's view; the keeper-fee routing question
+        // tracked at Min-2 is out of scope here because the engine API
+        // (`ILiquidationEngine.liquidate`) doesn't accept a caller arg.
+        // TODO(remediation): pass `msg.sender` to engine — needs
+        // ILiquidationEngine ABI extension; coordinated change.
+        repayPropagation = LiquidationPropagation({
+            targetOwner: positionOwner,
+            targetPositionId: positionId,
+            caller: msg.sender,
+            totalRepaid: 0,
+            active: true
+        });
+
+        if (address(liquidationEngine) != address(0)) {
+            liquidationEngine.liquidate(positionId, positionOwner);
+
+            // [STEP 4.5: REMEDIATION (B-1, Track 1.C). The cascade has
+            //            physically moved collateral (to LiqQueue, sell-
+            //            wall, fee recipients) and routed any residual
+            //            debt through `recordPendingBadDebt` →
+            //            `_absorbBadDebt` (5-step waterfall). The
+            //            position's stored state was NOT mutated. We
+            //            close the position here so it cannot be replay-
+            //            liquidated. WHY this is correct: `_accruePosition`
+            //            above brought debt to current; the engine ran
+            //            the cascade against that snapshot; any residual
+            //            bad debt was absorbed via the waterfall (reserve
+            //            → Disco → junior → senior haircut). Whatever
+            //            collateral the position had is now consumed by
+            //            the cascade. Any unconsumed dust remaining in
+            //            the LiqQueue or sell-wall path is a known
+            //            follow-up (residual-collateral accounting,
+            //            Major). For the safety-critical replay vector,
+            //            the position's stored state IS the attack
+            //            surface — we zero it.
+            bytes32 borrowAssetCached = p.borrowAsset;
+            uint256 prevDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
+
+            // Wipe rate_segments + pending_interest.
+            delete p.rate_segments;
+            p.pending_interest = 0;
+
+            // Decrement per-asset borrow ledgers + global creditMinted.
+            if (borrowAssetCached != bytes32(0) && prevDebt > 0) {
+                totalBorrowedAgainstAsset[borrowAssetCached] = CdpInternal.satSub(
+                    totalBorrowedAgainstAsset[borrowAssetCached], prevDebt
+                );
+                if (supplyCapIndex[borrowAssetCached] != 0) {
+                    SupplyCap storage scd = supplyCaps[supplyCapIndex[borrowAssetCached] - 1];
+                    scd.debt_total = CdpInternal.satSub(scd.debt_total, prevDebt);
+                }
+            }
+            creditMinted = CdpInternal.satSub(creditMinted, prevDebt);
+
+            // Zero collateral entries + decrement collateral-side ledgers.
+            uint256 nAssets = p.collateral_assets.length;
+            for (uint256 i = 0; i < nAssets; ++i) {
+                CdpInternal.CAsset storage cEntry = p.collateral_assets[i];
+                uint256 amt = cEntry.asset_amount;
+                if (amt == 0) continue;
+                collateralRateAssurance[cEntry.asset_denom] = CdpInternal.satSub(
+                    collateralRateAssurance[cEntry.asset_denom], amt
+                );
+                if (supplyCapIndex[cEntry.asset_denom] != 0) {
+                    SupplyCap storage sca = supplyCaps[supplyCapIndex[cEntry.asset_denom] - 1];
+                    sca.current = CdpInternal.satSub(sca.current, amt);
+                }
+            }
+            delete p.collateral_assets;
+
+            // Clear affiliations + mark position non-existent. The
+            // combination prevents replay: any subsequent
+            // `liquidate(positionId, ...)` reverts at the
+            // `PositionNotFound` gate at the top of this function.
+            delete _affiliations[positionId];
+            p.exists = false;
+            // [/STEP 4.5]
+        }
+        // [/STEP 4]
+
+        // [STEP 5: ring-buffered counter (parity M-9 — rolls instead of
+        // freezing)]
+        unchecked {
+            liquidationStatsLength = liquidationStatLimit == 0
+                ? liquidationStatsLength + 1
+                : (liquidationStatsLength + 1) % (liquidationStatLimit + 1);
+        }
+        // [/STEP 5]
+
+        emit PositionLiquidated(positionOwner, positionId);
+        repayPropagation.active = false;
+
+        _assertCollateralRateAlignment();
+
+        // [STEP 6: Invariant B — post-op per-position solvency.] Skip when
+        //         the position was wiped by the cascade (B-1 fix sets
+        //         `exists = false` on full liquidation).
+        if (p.exists) {
+            _assertPositionSolventPostOp(p);
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Action — ClosePosition (cdp.qnt:795-847)
+    // -----------------------------------------------------------------
+
+    /// @notice Close `closePercentage` (DECIMAL_FRACTIONAL) of the position.
+    ///
+    /// @dev    Audit C-5 fix — pulls CDT for the closed debt, pushes
+    ///         pro-rata collateral back to the caller. Audit M-7 — the
+    ///         function now takes `borrowAsset` so the per-asset borrow
+    ///         ledger and supply-cap debt total are decremented.
+    ///         Parity Min-1 — clamp percentage at 1e18 instead of revert.
+    function closePosition(uint256 positionId, uint256 closePercentage, bytes32 borrowAsset)
+        external
+        nonReentrant
+        notFrozen
+    {
+        StoredPosition storage p = _positions[positionId];
+        if (!p.exists || p.owner != msg.sender) revert PositionNotFound(positionId);
+        if (closePercentage == 0) revert ZeroAmount();
+
+        // Parity Min-1 — Rust clamps closePercentage at 1e18 (positions.rs:1904-1907).
+        uint256 clamped = closePercentage > MembraneConstants.DECIMAL_FRACTIONAL
+            ? MembraneConstants.DECIMAL_FRACTIONAL
+            : closePercentage;
+
+        if (p.borrowAsset != bytes32(0) && p.borrowAsset != borrowAsset) {
+            revert WrongBorrowAsset(p.borrowAsset, borrowAsset);
+        }
+
+        // [STEP 1: accrue + compute close amount]
+        _accruePosition(p);
+        uint256 totalDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
+        uint256 closeAmount = MembraneMath.mulRatio(clamped, totalDebt, MembraneConstants.DECIMAL_FRACTIONAL);
+        // [/STEP 1]
+
+        // [STEP 2: pull and burn CDT (audit C-5 fix)]
+        if (closeAmount > 0 && address(debtContract) != address(0)) {
+            IERC20 cdt = IERC20(address(debtContract.cdt()));
+            Tokenfactory.pull(cdt, msg.sender, address(this), closeAmount);
+            Tokenfactory.burn(cdt, address(this), closeAmount);
+        }
+        // [/STEP 2]
+
+        // [STEP 3: LIFO drain]
+        uint256 remaining = closeAmount;
+        if (p.pending_interest >= remaining) {
+            p.pending_interest -= remaining;
+            remaining = 0;
+        } else {
+            remaining -= p.pending_interest;
+            p.pending_interest = 0;
+        }
+        for (uint256 i = p.rate_segments.length; i > 0 && remaining > 0; --i) {
+            CdpInternal.RateSegment storage seg = p.rate_segments[i - 1];
+            if (seg.amount >= remaining) {
+                seg.amount -= remaining;
+                remaining = 0;
+                if (seg.amount == 0) p.rate_segments.pop();
+            } else {
+                remaining -= seg.amount;
+                p.rate_segments.pop();
+            }
+        }
+        creditMinted = CdpInternal.satSub(creditMinted, closeAmount);
+        // [/STEP 3]
+
+        // [STEP 4: per-asset borrow ledger (audit M-7)]
+        totalBorrowedAgainstAsset[borrowAsset] = CdpInternal.satSub(totalBorrowedAgainstAsset[borrowAsset], closeAmount);
+        if (supplyCapIndex[borrowAsset] != 0) {
+            SupplyCap storage sc = supplyCaps[supplyCapIndex[borrowAsset] - 1];
+            sc.debt_total = CdpInternal.satSub(sc.debt_total, closeAmount);
+        }
+        // [/STEP 4]
+
+        // [STEP 5: debtMinimum post-decrement (audit M-5)]
+        uint256 remainingDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
+        if (remainingDebt > 0 && remainingDebt < debtMinimum) {
+            revert DebtBelowMinimum(remainingDebt);
+        }
+        // [/STEP 5]
+
+        // [STEP 6: pay out residual collateral pro-rata to the close pct
+        //          and splice now-empty entries]
+        // Audit Class A — closePosition was previously dropping the
+        // collateral payout entirely. We compute the pro-rata share per
+        // asset and push it back via Tokenfactory.send.
+        if (clamped > 0) {
+            uint256 n = p.collateral_assets.length;
+            for (uint256 i = 0; i < n; ++i) {
+                CdpInternal.CAsset storage entry = p.collateral_assets[i];
+                uint256 payout = MembraneMath.mulRatio(
+                    entry.asset_amount, clamped, MembraneConstants.DECIMAL_FRACTIONAL
+                );
+                if (payout == 0) continue;
+                entry.asset_amount = CdpInternal.satSub(entry.asset_amount, payout);
+
+                collateralRateAssurance[entry.asset_denom] = CdpInternal.satSub(
+                    collateralRateAssurance[entry.asset_denom], payout
+                );
+                if (supplyCapIndex[entry.asset_denom] != 0) {
+                    SupplyCap storage sc = supplyCaps[supplyCapIndex[entry.asset_denom] - 1];
+                    sc.current = CdpInternal.satSub(sc.current, payout);
+                }
+
+                IERC20 token = assetToken[entry.asset_denom];
+                if (address(token) != address(0)) {
+                    Tokenfactory.send(token, msg.sender, payout);
+                }
+                emit Withdraw(msg.sender, positionId, entry.asset_denom, payout);
+            }
+            // Splice any entry that hit zero after the payout. We walk
+            // back-to-front so each splice doesn't shift subsequent indices.
+            for (uint256 i = p.collateral_assets.length; i > 0; --i) {
+                if (p.collateral_assets[i - 1].asset_amount == 0) {
+                    _spliceCollateralEntry(p, i - 1);
+                }
+            }
+        }
+        // [/STEP 6]
+
+        // Audit M-8 — clear affiliations once the position fully closes.
+        if (clamped == MembraneConstants.DECIMAL_FRACTIONAL) {
+            delete _affiliations[positionId];
+        }
+
+        emit PositionClosed(msg.sender, positionId);
+
+        _assertCollateralRateAlignment();
+
+        // [STEP 7: Invariant B — post-op per-position solvency.] Skip on a
+        //         100% close — the position has no residual debt and we'd
+        //         just be doing a trivial-zero check.
+        if (clamped != MembraneConstants.DECIMAL_FRACTIONAL) {
+            _assertPositionSolventPostOp(p);
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Action — Accrue (cdp.qnt:774-793)
+    // -----------------------------------------------------------------
+
+    /// @notice Drive interest accrual on a list of positions (Rust
+    ///         `external_accrue_call`, rates.rs:268-324).
+    ///
+    /// @dev    Audit C-4 + parity C-3 — `elapsed` parameter REMOVED.
+    ///         Elapsed is derived internally from `position.lastAccrued`
+    ///         (per-position) and `Debt.basket.last_accrued` (global).
+    ///         `notFrozen` modifier added.
+    function accrue(address positionOwner, uint256[] calldata positionIds)
+        external
+        nonReentrant
+        notFrozen
+    {
+        // [STEP 1: per-position accrual loop]
+        // Rust loops `external_accrue_call` over caller-supplied ids
+        // and dispatches `accrue` per position. The per-position
+        // accrual is encapsulated in `_accruePosition`.
+        for (uint256 i = 0; i < positionIds.length; ++i) {
+            StoredPosition storage p = _positions[positionIds[i]];
+            if (!p.exists || p.owner != positionOwner) revert PositionNotFound(positionIds[i]);
+            _accruePosition(p);
+            // Invariant B — every position whose state we just touched
+            // must remain solvent under live oracle reads.
+            _assertPositionSolventPostOp(p);
+        }
+        // [/STEP 1]
+
+        // [STEP 2: global pending_revenue tick on Debt]
+        // The Debt organ holds the basket-level pending_revenue. After
+        // per-position accrual we tick the global accumulator. `elapsed`
+        // is computed server-side from `basket.last_accrued`.
+        if (address(debtContract) != address(0)) {
+            // Compute elapsed strictly inside Debt.accrueInterest — this
+            // function's only job here is to forward. Debt already reverts
+            // on `elapsed == 0` so back-to-back accrue calls are harmless.
+            // PORT NOTE: Debt.accrueInterest still accepts `elapsed` as a
+            // parameter — we feed the server-derived value to keep the
+            // interface stable. The previous caller-supplied form is dead.
+            Debt.Basket memory db = _readDebtBasket();
+            uint256 elapsed = block.timestamp - db.last_accrued;
+            if (elapsed > 0) {
+                debtContract.accrueInterest(elapsed);
+            }
+        }
+        // [/STEP 2]
+
+        _assertCollateralRateAlignment();
+    }
+
+    /// @notice Backward-compat shim — accrue with no positions runs only
+    ///         the global Debt tick. Useful for keepers that don't track
+    ///         per-position state.
+    /// @dev    Audit C-4 — `elapsed` is derived, not caller-supplied.
+    function accrueGlobal() external nonReentrant notFrozen {
+        if (address(debtContract) != address(0)) {
+            Debt.Basket memory db = _readDebtBasket();
+            uint256 elapsed = block.timestamp - db.last_accrued;
+            if (elapsed > 0) debtContract.accrueInterest(elapsed);
+        }
+        _assertCollateralRateAlignment();
+    }
+
+    // -----------------------------------------------------------------
+    // Action — SetAffiliate (cdp.qnt:943-978)
+    // -----------------------------------------------------------------
+
+    /// @notice Register or update an affiliate for a position.
+    /// @dev    Parity M-2 / M-3 — `fee == 0` is allowed (free-tier
+    ///         attribution); existing affiliates can update their own fee
+    ///         by re-calling from their own address.
+    function setAffiliate(uint256 positionId, address affiliate, uint256 fee, bytes32 label)
+        external
+        nonReentrant
+    {
+        StoredPosition storage p = _positions[positionId];
+        if (!p.exists || p.owner != msg.sender) revert PositionNotFound(positionId);
+        if (affiliate == address(0)) revert ZeroAddress();
+        if (fee > affiliateFeeMax) revert AffiliateFeeAboveMax(fee, affiliateFeeMax);
+
+        // Parity M-3 — find an existing entry by affiliate address. If
+        // present, only the affiliate itself may rewrite its fee.
+        AffiliateData[] storage list = _affiliations[positionId];
+        for (uint256 i = 0; i < list.length; ++i) {
+            if (list[i].affiliate == affiliate) {
+                if (msg.sender != affiliate && msg.sender != p.owner) {
+                    revert NotOwner();
+                }
+                list[i].fee = fee;
+                list[i].label = label;
+                list[i].timeAffiliated = uint64(block.timestamp);
+                emit AffiliateAdded(positionId, affiliate, fee);
+                return;
+            }
+        }
+        if (list.length >= AFFILIATE_LIMIT_PER_POS) revert AffiliateLimitReached();
+        list.push(AffiliateData({affiliate: affiliate, fee: fee, label: label, timeAffiliated: uint64(block.timestamp)}));
+        emit AffiliateAdded(positionId, affiliate, fee);
+    }
+
+    function affiliationsLength(uint256 positionId) external view returns (uint256) {
+        return _affiliations[positionId].length;
+    }
+
+    // -----------------------------------------------------------------
+    // Bad-debt waterfall — BAD_DEBT_WATERFALL.md §§1-5
+    // -----------------------------------------------------------------
+
+    /// @notice Liquidation-engine entrypoint to record residual bad debt
+    ///         and immediately route through the 5-step cascade.
+    /// @dev    Audit M-3 — only the LiquidationEngine may call this.
+    ///         NOTE: `nonReentrant` is INTENTIONALLY OMITTED. This is an
+    ///         intra-protocol callback invoked from inside `liquidate()` →
+    ///         `LiquidationEngine.liquidate()` → `Cdp.recordPendingBadDebt()`.
+    ///         Auth is gated to `onlyEngine`; the protocol-internal cascade
+    ///         does not constitute reentrancy by an external attacker.
+    // REENTRANCY: intra-protocol callback gated by onlyEngine; nonReentrant would deadlock the cascade
+    function recordPendingBadDebt(bytes32 asset, uint256 amount) external onlyEngine {
+        pendingBadDebt += amount;
+        uint256 head = pendingBadDebt;
+        pendingBadDebt = 0;
+        _absorbBadDebt(asset, head);
+    }
+
+    /// @notice Internal 5-step cascade per BAD_DEBT_WATERFALL.md.
+    function _absorbBadDebt(bytes32 asset, uint256 amount) internal {
+        uint256 residual = amount;
+
+        // [STEP 1: Reserve drain — §1]
+        uint256 reserveAbsorbed = 0;
+        if (address(revenueDistributor) != address(0) && residual > 0) {
+            reserveAbsorbed = revenueDistributor.absorbFromReserve(residual);
+            residual -= reserveAbsorbed;
+        }
+        // [/STEP 1]
+
+        // [STEP 2: Disco auction reservation — §2]
+        uint256 discoReserved = 0;
+        if (address(ltvDisco) != address(0) && residual > 0) {
+            discoReserved = ltvDisco.queueAuction(asset, residual);
+            residual -= discoReserved;
+        }
+        // [/STEP 2]
+
+        // [STEP 3: Junior tranche slash — §3]
+        uint256 juniorAbsorbed = 0;
+        if (address(transmuterJunior) != address(0) && residual > 0) {
+            juniorAbsorbed = transmuterJunior.absorbFromJunior(asset, residual);
+            residual -= juniorAbsorbed;
+        }
+        // [/STEP 3]
+
+        // [STEP 4: Senior tranche slash — §4]
+        uint256 seniorAbsorbed = 0;
+        uint256 haircut = residual;
+        if (address(transmuterSenior) != address(0) && residual > 0) {
+            (uint256 absorbed, uint256 newResidual) = transmuterSenior.absorbFromSenior(asset, residual);
+            seniorAbsorbed = absorbed;
+            haircut = newResidual;
+        }
+        // [/STEP 4]
+
+        // [STEP 5: haircut recorded inside Transmuter — §5]
+        emit BadDebtAbsorbed(asset, amount, reserveAbsorbed, discoReserved, juniorAbsorbed, seniorAbsorbed, haircut);
+        // [/STEP 5]
+    }
+
+    // -----------------------------------------------------------------
+    // Stream 4 — Deployment-vault registration & engine-only recall sinks
+    //
+    // REMEDIATION (Stream 4 / DV-1..DV-5). See AUTONOMOUS_COLLATERAL.md
+    // §11 for the user-facing model. Rust ref:
+    //   contracts/cdp/src/liquidations.rs:600-689
+    //
+    // Flow on liquidation:
+    //   LE._step1_5_venueRecall walks `position.deployedTo[]`. For each
+    //   non-banned entry it:
+    //     a) queries `IDeployableVenue.retrievableCdt(owner)` with
+    //        VENUE_VIEW_GAS_LIMIT gas;
+    //     b) calls `IDeployableVenue.repayUserDebt(owner, amount)` with
+    //        VENUE_CALL_GAS_LIMIT gas;
+    //     c) measures the actual CDT transferred to the CDP via
+    //        balance-delta (NEVER trust the venue's return value);
+    //     d) invokes `applyVenueRecall(positionId, venue, delta)` to
+    //        reduce position debt by the measured amount;
+    //     e) on revert / zero-delta / out-of-gas the venue is GLOBAL-
+    //        BANNED via `markVenueLiquidationFailed`.
+    //
+    // Why GLOBAL ban (DV-2): a venue that misbehaves for one user is
+    // almost certainly buggy / actively malicious for ALL users. Per-
+    // position bans would let a malicious venue keep griefing fresh
+    // positions. Global bans + the 150k/500k gas budgets together cap
+    // griefing at one wasted liquidation per ban-window per venue.
+    // -----------------------------------------------------------------
+
+    /// @notice Register a deployment-vault pointer against a position.
+    /// @dev    REMEDIATION (Stream 4 / DV-1, DV-2, DV-4):
+    ///         - Only the position owner may add pointers.
+    ///         - Position is capped at `MAX_DEPLOYMENT_VENUES_PER_POSITION`.
+    ///         - Globally-banned venues are rejected with `VenueGloballyBanned`.
+    ///         - Duplicate pointers within the same position are rejected.
+    ///         - We IMMEDIATELY probe `IDeployableVenue.retrievableCdt(msg.sender)`
+    ///           and reject when zero / reverts (`VenueHasNoFunds`). This
+    ///           prevents users from bloating `deployedTo[]` with empty
+    ///           or unimplemented contract addresses, which would force the
+    ///           LE to burn gas on dead pointers during liquidation.
+    /// @param  positionId      target position.
+    /// @param  venue           contract implementing `IDeployableVenue`.
+    /// @param  deployedAmount  informational; the protocol never trusts
+    ///                         this number for accounting — balance-delta
+    ///                         is the canonical signal.
+    function registerDeploymentVenue(uint256 positionId, address venue, uint256 deployedAmount)
+        external
+        nonReentrant
+    {
+        if (venue == address(0)) revert ZeroAddress();
+        StoredPosition storage p = _positions[positionId];
+        if (!p.exists) revert PositionNotFound(positionId);
+        if (p.owner != msg.sender) revert NotPositionOwner();
+
+        // [STEP 1: per-position cap]
+        if (p.deployedTo.length >= MAX_DEPLOYMENT_VENUES_PER_POSITION) {
+            revert TooManyDeploymentVenues(MAX_DEPLOYMENT_VENUES_PER_POSITION);
+        }
+        // [/STEP 1]
+
+        // [STEP 2: global-ban gate]
+        uint64 bannedUntil = globalVenueBannedUntil[venue];
+        if (bannedUntil > block.timestamp) {
+            revert VenueGloballyBanned(venue, bannedUntil);
+        }
+        // [/STEP 2]
+
+        // [STEP 3: duplicate check]
+        uint256 n = p.deployedTo.length;
+        for (uint256 i = 0; i < n; ++i) {
+            if (p.deployedTo[i].venue == venue) revert VenueAlreadyRegistered(venue);
+        }
+        // [/STEP 3]
+
+        // [STEP 4: immediate-probe — confirm the venue has funds for THIS
+        //          user right now. Wrapped in try/catch so an EOA / non-
+        //          conformant contract is rejected with the typed error
+        //          rather than bubbling an opaque revert.]
+        try IDeployableVenue(venue).retrievableCdt(msg.sender) returns (uint256 retrievable) {
+            if (retrievable == 0) revert VenueHasNoFunds(venue);
+        } catch {
+            revert VenueHasNoFunds(venue);
+        }
+        // [/STEP 4]
+
+        p.deployedTo.push(DeploymentVenue({venue: venue, deployedAmount: deployedAmount}));
+        emit DeploymentVenueRegistered(positionId, venue, deployedAmount);
+    }
+
+    /// @notice Remove a deployment-vault pointer from a position.
+    /// @dev    REMEDIATION (Stream 4 / DV-1): swap-and-pop O(1) removal.
+    ///         Only the position owner may deregister. Reverts with
+    ///         `VenueNotRegistered` if the venue is absent.
+    function deregisterDeploymentVenue(uint256 positionId, address venue)
+        external
+        nonReentrant
+    {
+        StoredPosition storage p = _positions[positionId];
+        if (!p.exists) revert PositionNotFound(positionId);
+        if (p.owner != msg.sender) revert NotPositionOwner();
+
+        uint256 n = p.deployedTo.length;
+        for (uint256 i = 0; i < n; ++i) {
+            if (p.deployedTo[i].venue == venue) {
+                if (i != n - 1) {
+                    p.deployedTo[i] = p.deployedTo[n - 1];
+                }
+                p.deployedTo.pop();
+                emit DeploymentVenueDeregistered(positionId, venue);
+                return;
+            }
+        }
+        revert VenueNotRegistered(venue);
+    }
+
+    /// @notice Engine-only: apply a recalled CDT amount against a
+    ///         position's debt. Called by `LiquidationEngine._step1_5_venueRecall`
+    ///         AFTER measuring the balance-delta of an
+    ///         `IDeployableVenue.repayUserDebt` call.
+    /// @dev    REMEDIATION (Stream 4 / DV-3, DV-7):
+    ///         - Reduces debt LIFO (pending_interest first, then rate
+    ///           segments from the tail), mirroring `repay`'s drain.
+    ///         - Decrements per-asset borrow ledgers + supply-cap debt
+    ///           counters so invariants stay consistent.
+    ///         - Decrements `creditMinted` by the same amount.
+    ///         - Updates the (informational) `deployedAmount` for the
+    ///           matching venue entry.
+    ///         - Does NOT touch the venue's banned status — successful
+    ///           recall leaves the venue in good standing.
+    ///         No re-entrancy guard: this is an intra-protocol callback
+    ///         from the LE inside its own non-reentrant `liquidate` frame.
+    function applyVenueRecall(uint256 positionId, address venue, uint256 recalledAmount)
+        external
+        onlyEngine
+    {
+        if (recalledAmount == 0) return;
+        StoredPosition storage p = _positions[positionId];
+        // The LE never calls this for non-existent positions; defensive
+        // exit keeps the surface honest.
+        if (!p.exists) return;
+
+        // [STEP 1: cap recall at position's live debt — the LE caps at
+        //          (totalDebt - totalRepaid) but a parallel mutation
+        //          (interest accrual) could leave the on-storage debt
+        //          slightly under. Clamp so we never underflow.]
+        uint256 currentDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
+        uint256 toDrain = recalledAmount > currentDebt ? currentDebt : recalledAmount;
+        // [/STEP 1]
+
+        // [STEP 2: LIFO drain — pending_interest first, then rate segments
+        //          from the tail. Mirrors `repay` Step 3.]
+        uint256 remaining = toDrain;
+        if (p.pending_interest >= remaining) {
+            p.pending_interest -= remaining;
+            remaining = 0;
+        } else {
+            remaining -= p.pending_interest;
+            p.pending_interest = 0;
+        }
+        for (uint256 i = p.rate_segments.length; i > 0 && remaining > 0; --i) {
+            CdpInternal.RateSegment storage seg = p.rate_segments[i - 1];
+            if (seg.amount >= remaining) {
+                seg.amount -= remaining;
+                remaining = 0;
+                if (seg.amount == 0) p.rate_segments.pop();
+            } else {
+                remaining -= seg.amount;
+                p.rate_segments.pop();
+            }
+        }
+        // [/STEP 2]
+
+        // [STEP 3: cross-organ ledgers]
+        creditMinted = CdpInternal.satSub(creditMinted, toDrain);
+        bytes32 ba = p.borrowAsset;
+        if (ba != bytes32(0)) {
+            totalBorrowedAgainstAsset[ba] = CdpInternal.satSub(totalBorrowedAgainstAsset[ba], toDrain);
+            if (supplyCapIndex[ba] != 0) {
+                SupplyCap storage sc = supplyCaps[supplyCapIndex[ba] - 1];
+                sc.debt_total = CdpInternal.satSub(sc.debt_total, toDrain);
+            }
+        }
+        // [/STEP 3]
+
+        // [STEP 4: informational venue-side bookkeeping]
+        uint256 n = p.deployedTo.length;
+        for (uint256 i = 0; i < n; ++i) {
+            if (p.deployedTo[i].venue == venue) {
+                p.deployedTo[i].deployedAmount = recalledAmount >= p.deployedTo[i].deployedAmount
+                    ? 0
+                    : p.deployedTo[i].deployedAmount - recalledAmount;
+                break;
+            }
+        }
+        // [/STEP 4]
+
+        // [STEP 5: burn the recalled CDT to keep `creditMinted` in lockstep
+        //          with the live token supply. WHY HERE: the LE forwarded
+        //          the recalled CDT to this contract via `safeTransfer`
+        //          BEFORE calling `applyVenueRecall`, so the tokens sit on
+        //          our balance. Burning them retires the debt physically.
+        //          Idempotent guards: if the LE failed to forward (mis-
+        //          configured BURNER_ROLE, etc.), the burn would revert and
+        //          the LE-side measurement would still over-report. The
+        //          burn is therefore inside a try/catch so accounting still
+        //          settles even if the physical burn is degraded — admins
+        //          can sweep any residue post-cascade.]
+        if (address(debtContract) != address(0)) {
+            IERC20 cdt = IERC20(address(debtContract.cdt()));
+            if (address(cdt) != address(0)) {
+                uint256 selfBalance = cdt.balanceOf(address(this));
+                uint256 burnAmt = toDrain > selfBalance ? selfBalance : toDrain;
+                if (burnAmt > 0) {
+                    try IMintableBurnableERC20(address(cdt)).burn(address(this), burnAmt) {}
+                    catch { /* admin sweep on degraded burn */ }
+                }
+            }
+        }
+        // [/STEP 5]
+
+        emit VenueRecallSucceeded(positionId, venue, toDrain);
+    }
+
+    /// @notice Engine-only: mark a venue's liquidation attempt as failed.
+    ///         Removes the venue from the position and GLOBAL-bans it for
+    ///         `VENUE_BAN_DURATION` (1 day).
+    /// @dev    REMEDIATION (Stream 4 / DV-2, DV-5):
+    ///         - Called by the LE when `retrievableCdt` reverts /
+    ///           out-of-gases, when `repayUserDebt` reverts, or when the
+    ///           balance-delta after `repayUserDebt` is zero.
+    ///         - Swap-and-pop deletion from the position-level list.
+    ///         - Sets `globalVenueBannedUntil[venue] = now + 1 day`.
+    ///         - Subsequent liquidations skip the venue entirely; new
+    ///           registrations reject it.
+    function markVenueLiquidationFailed(uint256 positionId, address venue)
+        external
+        onlyEngine
+    {
+        StoredPosition storage p = _positions[positionId];
+        // Defensive: position may have been closed mid-cascade; the ban
+        // still applies globally.
+        if (p.exists) {
+            uint256 n = p.deployedTo.length;
+            for (uint256 i = 0; i < n; ++i) {
+                if (p.deployedTo[i].venue == venue) {
+                    if (i != n - 1) {
+                        p.deployedTo[i] = p.deployedTo[n - 1];
+                    }
+                    p.deployedTo.pop();
+                    break;
+                }
+            }
+        }
+
+        uint64 bannedUntil = uint64(block.timestamp + VENUE_BAN_DURATION);
+        globalVenueBannedUntil[venue] = bannedUntil;
+        emit VenueLiquidationFailed(positionId, venue, bannedUntil);
+    }
+
+    /// @notice External view: snapshot of the position's deployment-vault
+    ///         pointer list. Used by `LiquidationEngine._step1_5_venueRecall`
+    ///         and useful for off-chain monitoring.
+    /// @dev    REMEDIATION (Stream 4 / DV-6). Returns a memory copy so the
+    ///         engine can iterate without paying repeated SLOADs in
+    ///         storage-ref form. The list is bounded by
+    ///         `MAX_DEPLOYMENT_VENUES_PER_POSITION`.
+    function getDeployedTo(uint256 positionId) external view returns (DeploymentVenue[] memory list) {
+        StoredPosition storage p = _positions[positionId];
+        uint256 n = p.deployedTo.length;
+        list = new DeploymentVenue[](n);
+        for (uint256 i = 0; i < n; ++i) {
+            list[i] = p.deployedTo[i];
+        }
+    }
+
+    /// @notice External view: how many deployment venues a position has.
+    /// @dev    REMEDIATION (Stream 4 / DV-6). Cheap probe useful for the
+    ///         registration UX (avoid encoding a revert just to ask).
+    function deployedToLength(uint256 positionId) external view returns (uint256) {
+        return _positions[positionId].deployedTo.length;
+    }
+
+    /// @notice Auction-termination shortfall re-entry (BAD_DEBT_WATERFALL §2.3).
+    function handleAuctionShortfall(bytes32 asset, uint256 shortfall)
+        external
+        override
+        nonReentrant
+        onlyAuction
+    {
+        uint256 residual = shortfall;
+        uint256 juniorAbsorbed = 0;
+        if (address(transmuterJunior) != address(0) && residual > 0) {
+            juniorAbsorbed = transmuterJunior.absorbFromJunior(asset, residual);
+            residual -= juniorAbsorbed;
+        }
+        uint256 seniorAbsorbed = 0;
+        uint256 haircut = residual;
+        if (address(transmuterSenior) != address(0) && residual > 0) {
+            (uint256 absorbed, uint256 newResidual) = transmuterSenior.absorbFromSenior(asset, residual);
+            seniorAbsorbed = absorbed;
+            haircut = newResidual;
+        }
+        emit AuctionShortfallHandled(asset, shortfall, juniorAbsorbed, seniorAbsorbed, haircut);
+    }
+
+    // -----------------------------------------------------------------
+    // Views consumed by other organs / invariants
+    // -----------------------------------------------------------------
+
+    function totalBorrowedAgainst(bytes32 asset) external view override returns (uint256) {
+        return totalBorrowedAgainstAsset[asset];
+    }
+
+    function position(uint256 positionId)
+        external
+        view
+        returns (
+            uint256 id,
+            address owner_,
+            uint256 pendingInterest,
+            uint256 totalAccrued,
+            uint256 collateralLen,
+            uint256 segmentsLen
+        )
+    {
+        StoredPosition storage p = _positions[positionId];
+        return (p.position_id, p.owner, p.pending_interest, p.total_interest_accrued, p.collateral_assets.length, p.rate_segments.length);
+    }
+
+    function positionDebt(uint256 positionId) external view returns (uint256) {
+        return CdpInternal.totalPositionDebt(_loadMemPosition(_positions[positionId]));
+    }
+
+    function positionCollateralValue(uint256 positionId) external view returns (uint256) {
+        StoredPosition storage p = _positions[positionId];
+        uint256[] memory prices = _resolvePrices(p);
+        return CdpInternal.collateralValue(_loadMemPosition(p), prices);
+    }
+
+    function borrowRateDiscount(address user) external view returns (uint256) {
+        if (address(systemDiscounts) == address(0)) return 0;
+        return systemDiscounts.getDiscountFor(user);
+    }
+
+    function supplyCapsLength() external view returns (uint256) {
+        return supplyCaps.length;
+    }
+
+    /// @notice Stream 3 fixed-rate port — typed snapshot of `fixedRateCaps`.
+    ///         The auto-generated public getter returns a flat tuple; this
+    ///         convenience wrapper returns the struct so tests can read
+    ///         per-bucket amounts directly.
+    function fixedRateCapsView() external view returns (CdpFixedRate.FixedRateCaps memory) {
+        return fixedRateCaps;
+    }
+
+    /// @notice Stream 3 fixed-rate port — number of peg-pool segments on
+    ///         a position. Useful for tests that want to verify the peg
+    ///         path populated `peg_rate_segments`.
+    function pegRateSegmentsLength(uint256 positionId) external view returns (uint256) {
+        return _positions[positionId].peg_rate_segments.length;
+    }
+
+    /// @notice Stream 3 fixed-rate port — per-position peg segment view.
+    ///         Returns `(amount, rate, endTime, durationMonths, rollover)`
+    ///         for the segment at `idx`.
+    function pegRateSegmentAt(uint256 positionId, uint256 idx)
+        external
+        view
+        returns (uint256 amount, uint256 rate, uint64 endTime, uint8 durationMonths, bool rollover)
+    {
+        CdpInternal.RateSegment storage seg = _positions[positionId].peg_rate_segments[idx];
+        return (seg.amount, seg.rate, seg.fixedRate.end.endTime, seg.fixedRate.end.durationMonths, seg.fixedRate.end.rollover);
+    }
+
+    /// @notice Stream 3 fixed-rate port — regular segment view. Returns
+    ///         the same shape as `pegRateSegmentAt`.
+    function rateSegmentAt(uint256 positionId, uint256 idx)
+        external
+        view
+        returns (uint256 amount, uint256 rate, uint64 endTime, uint8 durationMonths, bool rollover)
+    {
+        CdpInternal.RateSegment storage seg = _positions[positionId].rate_segments[idx];
+        return (seg.amount, seg.rate, seg.fixedRate.end.endTime, seg.fixedRate.end.durationMonths, seg.fixedRate.end.rollover);
+    }
+
+    // -----------------------------------------------------------------
+    // Rate-assurance — `_assertCollateralRateAlignment`
+    // -----------------------------------------------------------------
+
+    /// @notice CDP's always-on rate-assurance check.
+    /// @dev    Audit M-1 fix — read `pending_revenue` from the live
+    ///         `Debt.basket`, not from the now-dead `Cdp.pendingRevenue`
+    ///         storage. Also populates `max_LTV` per asset from
+    ///         `Collateral.currentMaxLTV` so the `inv_max_ltv_capped`
+    ///         check is meaningful.
+    ///
+    ///         REMEDIATION (Stream 3.D revert): the persistent
+    ///         autonomous-freeze flag is gone. Breaches now revert the
+    ///         current transaction directly; state never persists.
+    function _assertCollateralRateAlignment() internal {
+        if (!_checkCollateralRateAlignment()) {
+            revert CollateralRateAssuranceFailed(bytes32(0), 0, 0);
+        }
+        emit CollateralRateAlignmentChecked(bytes32(0));
+    }
+
+    /// @notice Non-reverting variant of `_assertCollateralRateAlignment`.
+    /// @dev    Returns `true` iff every predicate currently holds. Kept
+    ///         as an internal helper for views / off-chain probes; the
+    ///         autonomous-freeze trigger that previously consumed it has
+    ///         been deleted alongside the persistent freeze flag.
+    function _checkCollateralRateAlignment() internal view returns (bool) {
+        // [STEP 1: assemble basket snapshot]
+        CdpInvariants.Basket memory b;
+        b.credit_minted = int256(creditMinted);
+
+        // Audit M-1: read pending revenue from Debt, not the dead
+        // `Cdp.pendingRevenue` storage that no callsite writes.
+        if (address(debtContract) != address(0)) {
+            Debt.Basket memory db = _readDebtBasket();
+            b.pending_revenue = int256(db.pending_revenue);
+        }
+        b.pending_bad_debt = int256(pendingBadDebt);
+
+        b.collateral_types = new CdpInvariants.CollateralType[](supplyCaps.length);
+        b.collateral_supply_caps = new CdpInvariants.SupplyCap[](supplyCaps.length);
+        Collateral coll = collateral;
+        bool collWired = address(coll) != address(0);
+        for (uint256 i = 0; i < supplyCaps.length; ++i) {
+            SupplyCap memory sc = supplyCaps[i];
+            uint256 ltv = 0;
+            if (collWired) {
+                try coll.currentMaxLTV(sc.asset_denom) returns (uint256 v) {
+                    ltv = v;
+                } catch {
+                    ltv = 0;
+                }
+            }
+            b.collateral_types[i] = CdpInvariants.CollateralType({denom: sc.asset_denom, max_LTV: ltv});
+            b.collateral_supply_caps[i] =
+                CdpInvariants.SupplyCap({denom: sc.asset_denom, current: sc.current, cap: sc.cap});
+        }
+        // [/STEP 1]
+
+        // [STEP 2: assemble config snapshot]
+        CdpInvariants.Config memory c;
+        c.owner = owner;
+        c.governance = governance;
+        c.liq_fee = liqFee;
+        c.affiliate_fee_max = affiliateFeeMax;
+        c.liquidation_stat_limit = liquidationStatLimit;
+        // [/STEP 2]
+
+        // [STEP 3: run predicates]
+        if (!CdpInvariants.inv_no_unilateral_capital_loss_path_CDP(b, c)) return false;
+        if (!CdpInvariants.inv_credit_minted_nonneg(b)) return false;
+        if (!CdpInvariants.inv_pending_revenue_nonneg(b)) return false;
+        if (!CdpInvariants.inv_pending_bad_debt_nonneg(b)) return false;
+        if (!CdpInvariants.inv_liquidation_stats_capped(liquidationStatsLength, c)) return false;
+        // [/STEP 3]
+        return true;
+    }
+
+    // REMEDIATION (Stream 3.D revert): `triggerAutonomousFreeze` and
+    // `_tryAutonomousFreezeFromInvariantBreach` are deleted alongside the
+    // persistent freeze flag. Invariant breaches now revert the current
+    // transaction directly via `_assertCollateralRateAlignment`; the next
+    // call is clean.
+
+    /// @notice REMEDIATION (Phase O Stream 4 / Invariant B): structural
+    ///         solvency check that runs at the end of every state-changing
+    ///         position-touching external. Catches cap-formula bugs in
+    ///         `increaseDebt` by re-deriving solvency from scratch via a
+    ///         DIFFERENT path: collateral × maxLtv × price >= debt × creditPrice.
+    ///         If any state mutation produces an under-collateralized
+    ///         position, this assertion reverts the transaction.
+    ///
+    ///         WHY THIS CATCHES MINT BUGS: the cap check at mint time uses
+    ///         the same formula as this assertion, but it's evaluated against
+    ///         pre-state. This assertion evaluates against post-state, AND
+    ///         it uses live oracle reads + currentMaxLTV reads (which can
+    ///         change since the cap was checked). If anything has drifted
+    ///         in a way that produces under-collateralization, this catches it.
+    ///
+    /// @dev    Cost: O(numCollateralAssets) per call. Positions typically
+    ///         have 1-3 collateral types; not a performance concern.
+    function _assertPositionSolventPostOp(StoredPosition storage p) internal view {
+        // [STEP 1] Sum the post-state debt from the in-storage segments.
+        uint256 debtCdt = p.pending_interest;
+        for (uint256 i = 0; i < p.rate_segments.length; ++i) {
+            debtCdt += p.rate_segments[i].amount;
+        }
+        for (uint256 i = 0; i < p.peg_rate_segments.length; ++i) {
+            debtCdt += p.peg_rate_segments[i].amount;
+        }
+        if (debtCdt == 0) return; // no debt → trivially solvent
+
+        // [STEP 2] Convert debt to USD via the live credit-price reader.
+        // The reader has a 3-tier fallback (oracle → snapshot → peg) so it
+        // cannot DoS; worst case it returns the peg (1e18) and the check
+        // proceeds against a 1:1 valuation.
+        uint256 creditPrice = _creditPriceForController();
+        uint256 debtValueUSD = MembraneMath.mulRatio(
+            debtCdt, creditPrice, MembraneConstants.DECIMAL_FRACTIONAL
+        );
+
+        // [STEP 3] Re-derive the collateral-backed USD from scratch using
+        // LIVE oracle + LIVE currentMaxLTV reads. Deliberately INDEPENDENT
+        // of any cached `max_borrow_LTV` on the position so cap-formula
+        // bugs in `increaseDebt` cannot mask under-collateralization.
+        uint256 collateralBackedUSD = 0;
+        for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
+            CdpInternal.CAsset memory c = p.collateral_assets[i];
+            uint256 price = 0;
+            if (address(oracle) != address(0)) {
+                try oracle.getPrice(c.asset_denom) returns (uint256 px, uint256) {
+                    price = px;
+                } catch {}
+            }
+            uint256 maxLtv = 0;
+            if (address(collateral) != address(0)) {
+                try collateral.currentMaxLTV(c.asset_denom) returns (uint256 ltv) {
+                    maxLtv = ltv;
+                } catch {}
+            }
+            uint256 collateralValueAtMaxLtv = MembraneMath.mulRatio(
+                MembraneMath.mulRatio(c.asset_amount, price, MembraneConstants.DECIMAL_FRACTIONAL),
+                maxLtv,
+                MembraneConstants.DECIMAL_FRACTIONAL
+            );
+            collateralBackedUSD += collateralValueAtMaxLtv;
+        }
+
+        if (debtValueUSD > collateralBackedUSD) {
+            revert PositionUnsolventPostOp(p.position_id, debtValueUSD, collateralBackedUSD);
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Internal helpers
+    // -----------------------------------------------------------------
+
+    /// @dev Reads the `Debt.basket` Solidity tuple via the public getter.
+    ///      The autogen `basket()` returns a 6-tuple; we wrap it into the
+    ///      `Debt.Basket` struct used by other helpers in this file.
+    function _readDebtBasket() internal view returns (Debt.Basket memory db) {
+        (
+            uint256 minted,
+            uint256 pendingRev,
+            uint256 debtCap,
+            uint256 baseRate,
+            uint64 lastAcc,
+            bool cb
+        ) = debtContract.basket();
+        db.cdt_minted = minted;
+        db.pending_revenue = pendingRev;
+        db.debt_cap = debtCap;
+        db.base_interest_rate = baseRate;
+        db.last_accrued = lastAcc;
+        db.circuit_breaker = cb;
+    }
+
+    function _findStoredCassetIdx(StoredPosition storage p, bytes32 denom) internal view returns (uint256) {
+        uint256 n = p.collateral_assets.length;
+        for (uint256 i = 0; i < n; ++i) {
+            if (p.collateral_assets[i].asset_denom == denom) return i;
+        }
+        return type(uint256).max;
+    }
+
+    function _loadMemPosition(StoredPosition storage p) internal view returns (CdpInternal.Position memory mp) {
+        mp.position_id = p.position_id;
+        mp.collateral_assets = new CdpInternal.CAsset[](p.collateral_assets.length);
+        for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
+            mp.collateral_assets[i] = p.collateral_assets[i];
+        }
+        mp.rate_segments = new CdpInternal.RateSegment[](p.rate_segments.length);
+        for (uint256 i = 0; i < p.rate_segments.length; ++i) {
+            mp.rate_segments[i] = p.rate_segments[i];
+        }
+        mp.peg_rate_segments = new CdpInternal.RateSegment[](p.peg_rate_segments.length);
+        for (uint256 i = 0; i < p.peg_rate_segments.length; ++i) {
+            mp.peg_rate_segments[i] = p.peg_rate_segments[i];
+        }
+        mp.pending_interest = p.pending_interest;
+        mp.total_interest_accrued = p.total_interest_accrued;
+    }
+
+    function _refreshLtvFromCollateral(StoredPosition storage p) internal {
+        if (address(collateral) == address(0)) return;
+        for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
+            uint256 ltv = collateral.currentMaxLTV(p.collateral_assets[i].asset_denom);
+            p.collateral_assets[i].max_LTV = ltv;
+            p.collateral_assets[i].max_borrow_LTV = ltv;
+        }
+    }
+
+    /// @notice Audit M-6 — swap-and-pop the entry at `idx`. Called when
+    ///         a collateral entry's `asset_amount` reaches zero.
+    function _spliceCollateralEntry(StoredPosition storage p, uint256 idx) internal {
+        uint256 last = p.collateral_assets.length - 1;
+        if (idx != last) {
+            p.collateral_assets[idx] = p.collateral_assets[last];
+        }
+        p.collateral_assets.pop();
+    }
+
+    /// @notice Resolve oracle prices for every asset in `p.collateral_assets`
+    ///         and return them in matching order. Audit C-3 — replaces the
+    ///         caller-supplied price arrays.
+    /// @dev    Reverts with `OracleNotSet` if `oracle == address(0)`.
+    ///         Reverts via the oracle's `whenPriceSafe(asset)` modifier
+    ///         on any unsafe price.
+    function _resolvePrices(StoredPosition storage p)
+        internal
+        view
+        returns (uint256[] memory prices)
+    {
+        uint256 n = p.collateral_assets.length;
+        prices = new uint256[](n);
+        if (n == 0) return prices;
+        if (address(oracle) == address(0)) revert OracleNotSet();
+        for (uint256 i = 0; i < n; ++i) {
+            (uint256 px, ) = oracle.getPrice(p.collateral_assets[i].asset_denom);
+            prices[i] = px;
+        }
+    }
+
+    /// @notice Parity C-5 — assert the asset's oracle path is currently
+    ///         safe (no breaker trip, no stale fallback, no source
+    ///         disagreement). Mirrors Rust `check_assets_not_frozen`.
+    function _requirePriceSafe(bytes32 denom) internal view {
+        if (address(oracle) == address(0)) return; // bootstrap path
+        if (!oracle.isPriceSafe(denom)) revert PriceUnsafe(denom);
+    }
+
+    /// @notice Parity C-6 — enforce per-asset supply cap.
+    /// @dev    Two cap shapes are accepted to avoid breaking the existing
+    ///         test surface:
+    ///         (a) `cap <= DECIMAL_FRACTIONAL` (ratio): the cap is the
+    ///             max share of the basket TOTAL `current` for this asset.
+    ///         (b) `cap > DECIMAL_FRACTIONAL` (absolute): the cap is an
+    ///             absolute token amount.
+    ///         Mode (a) mirrors Rust `risk_engine.rs:154-207` exactly;
+    ///         mode (b) preserves the registerSupplyCap(1_000_000e18)
+    ///         pattern used in the existing test rig.
+    function _enforceSupplyCap(SupplyCap storage sc) internal view {
+        if (sc.cap == 0) return;
+        if (sc.cap > MembraneConstants.DECIMAL_FRACTIONAL) {
+            // Absolute cap.
+            if (sc.current > sc.cap) revert SupplyCapExceeded(sc.asset_denom, sc.current, sc.cap);
+            return;
+        }
+        // Ratio cap — current / basketTotal <= sc.cap. We approximate
+        // basketTotal as the sum of every supplyCap[].current. Cheap to
+        // iterate because `supplyCaps.length` is governance-bounded.
+        uint256 total = 0;
+        for (uint256 i = 0; i < supplyCaps.length; ++i) {
+            total += supplyCaps[i].current;
+        }
+        if (total == 0) return; // bootstrap
+        uint256 ratio = MembraneMath.mulRatio(sc.current, MembraneConstants.DECIMAL_FRACTIONAL, total);
+        if (ratio > sc.cap) revert SupplyCapExceeded(sc.asset_denom, ratio, sc.cap);
+    }
+
+    // -----------------------------------------------------------------
+    // Rate engine — Class D port of rates.rs
+    // -----------------------------------------------------------------
+
+    /// @notice Run the per-position accrual loop, mirroring Rust `accrue`
+    ///         (rates.rs:949-1338) at structural fidelity.
+    ///
+    /// @dev    PORT (REMEDIATION Major-C-1):
+    ///         1. elapsed = now - p.lastAccrued.
+    ///         2. For each rate segment, compute interest = amount * rate
+    ///            * elapsed / 1e18 / SECONDS_PER_YEAR.
+    ///         3. Sum to gross.
+    ///         4. Apply SystemDiscounts via `applyDiscount`.
+    ///         5. Add discounted interest to `pending_interest` and
+    ///            `total_interest_accrued`.
+    ///         6. Update p.lastAccrued.
+    ///
+    ///         Live per-asset destination rates are computed in
+    ///         `_refreshAdaptiveRate(denom)` (called from
+    ///         `_positionEffectiveRate` before each segment-append).
+    ///         Per-asset pending_revenue routing is owned by the
+    ///         RevenueDistributor (Phase C), not the rate engine.
+    function _accruePosition(StoredPosition storage p) internal {
+        if (p.rate_segments.length == 0 && p.peg_rate_segments.length == 0) {
+            p.lastAccrued = uint64(block.timestamp);
+            return;
+        }
+        uint64 prev = p.lastAccrued == 0 ? uint64(block.timestamp) : p.lastAccrued;
+        uint256 elapsed = block.timestamp - uint256(prev);
+        if (elapsed == 0) return;
+
+        // [STEP 1: sum per-segment interest across both pools and HANDLE
+        //          FIXED-RATE EXPIRATION (rates.rs:910-945). Regular pool
+        //          first, then peg pool — rates.rs:1186-1224 treats them
+        //          symmetrically.]
+        uint256 gross = 0;
+        uint64 nowTs = uint64(block.timestamp);
+        uint256 collateralWeightedRate = _positionEffectiveRateView(p);
+
+        gross += _accrueAndExpireSegments(p.rate_segments, elapsed, collateralWeightedRate, nowTs);
+        gross += _accrueAndExpireSegments(p.peg_rate_segments, elapsed, collateralWeightedRate, nowTs);
+        // [/STEP 1]
+
+        // [STEP 2: apply SystemDiscounts]
+        uint256 discount = address(systemDiscounts) != address(0)
+            ? systemDiscounts.getDiscountFor(p.owner)
+            : 0;
+        uint256 discounted = CdpInternal.applyDiscount(gross, discount);
+        // [/STEP 2]
+
+        // [STEP 3: book interest on the position]
+        if (discounted > 0) {
+            p.pending_interest += discounted;
+            p.total_interest_accrued += discounted;
+        }
+        // [/STEP 3]
+
+        p.lastAccrued = uint64(block.timestamp);
+        emit InterestAccrued(p.position_id, elapsed, gross, discounted);
+    }
+
+    /// @notice Accrue interest on one pool's segments and, in the same
+    ///         pass, run `CdpFixedRate.checkAndHandleFixedRateExpiration`
+    ///         so expired fixed segments either roll over (rate refresh +
+    ///         endTime extension) or flip to variable. On a fixed→variable
+    ///         conversion we shift the bucket counter on `fixedRateCaps`
+    ///         via `applyDeltaToCaps`.
+    /// @custom:cite rates.rs:1186-1224, rates.rs:910-945.
+    function _accrueAndExpireSegments(
+        CdpInternal.RateSegment[] storage segments,
+        uint256 elapsed,
+        uint256 collateralWeightedRate,
+        uint64 nowTs
+    ) internal returns (uint256 grossInterest) {
+        for (uint256 i = 0; i < segments.length; ++i) {
+            CdpInternal.RateSegment storage seg = segments[i];
+            if (seg.amount == 0 || seg.rate == 0) {
+                // Still check expiration in case of zero-amount-rolled segments.
+            } else {
+                grossInterest += CdpInternal.segmentInterest(seg.amount, seg.rate, elapsed);
+            }
+
+            if (seg.fixedRate.end.endTime == 0) continue;
+
+            CdpFixedRate.ExpirationOutcome memory outcome =
+                CdpFixedRate.checkAndHandleFixedRateExpiration(
+                    seg.fixedRate, fixedRateCaps, collateralWeightedRate, nowTs
+                );
+
+            if (outcome.rolledOver) {
+                // Rate + endTime were recomputed. Persist them; amount and
+                // bucket assignment remain unchanged.
+                seg.fixedRate = outcome.newFixedRate;
+                seg.rate = outcome.newFixedRate.rate;
+            } else if (outcome.convertedToVariable) {
+                // Flip to variable: zero out fixed metadata. Bucket
+                // counter must reflect the conversion: amount moves OUT
+                // of the matched duration bucket. Rust:debt_manager.rs:104-112
+                // tracks this in `SegmentDeltas` and apply_delta_to_caps
+                // decrements the bucket.
+                CdpFixedRate.SegmentDeltas memory d;
+                CdpFixedRate.SegmentDelta memory neg =
+                    CdpFixedRate.SegmentDelta({amount: seg.amount, isNegative: true});
+                if (outcome.durationBefore == 1) d.oneMonth = neg;
+                else if (outcome.durationBefore == 3) d.threeMonth = neg;
+                else if (outcome.durationBefore == 6) d.sixMonth = neg;
+                CdpFixedRate.applyDeltaToCaps(fixedRateCaps, d);
+
+                seg.fixedRate = CdpFixedRate.emptyFixedRate();
+                // Variable rate after flip: snapshot the current variable
+                // rate so subsequent accrual integrates correctly. We
+                // cannot leave `seg.rate` at the prior fixed rate or the
+                // segment would keep paying the fixed rate forever.
+                seg.rate = collateralWeightedRate;
+            }
+        }
+    }
+
+    /// @notice View-mode variant of `_positionEffectiveRate` used inside
+    ///         `_accruePosition` to avoid the mutating `_refreshAdaptiveRate`
+    ///         call (which would itself try to re-enter the rate refresh
+    ///         loop while we're mid-accrual). Reads the stored adaptive
+    ///         rates and composes the weighted-average locally.
+    function _positionEffectiveRateView(StoredPosition storage p)
+        internal
+        view
+        returns (uint256 rate)
+    {
+        uint256[] memory prices = _resolvePricesView(p);
+        uint256 cv = CdpInternal.collateralValue(_loadMemPosition(p), prices);
+        uint256 weightedRate = ratesConfig.baseInterestRate;
+        uint256 weightedLtv = 0;
+        if (cv > 0) {
+            uint256 accumRate = 0;
+            uint256 accumLtv = 0;
+            for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
+                CdpInternal.CAsset storage entry = p.collateral_assets[i];
+                uint256 px = i < prices.length ? prices[i] : 0;
+                uint256 assetV = MembraneMath.mulRatio(
+                    px, entry.asset_amount, MembraneConstants.DECIMAL_FRACTIONAL
+                );
+                uint256 weight = MembraneMath.mulRatio(assetV, MembraneConstants.DECIMAL_FRACTIONAL, cv);
+                uint256 storedAdaptive = currentAdaptiveRate[entry.asset_denom];
+                if (storedAdaptive == 0) storedAdaptive = ratesConfig.baseInterestRate;
+                accumRate += MembraneMath.mulRatio(
+                    storedAdaptive, weight, MembraneConstants.DECIMAL_FRACTIONAL
+                );
+                accumLtv += MembraneMath.mulRatio(entry.max_LTV, weight, MembraneConstants.DECIMAL_FRACTIONAL);
+            }
+            if (accumRate > 0) weightedRate = accumRate;
+            weightedLtv = accumLtv;
+        }
+        rate = CdpInternal.computeBorrowRate(weightedRate, weightedLtv, ratesConfig);
+    }
+
+    /// @notice Compute the per-position effective borrow rate for the
+    ///         NEXT rate segment.
+    /// @dev    Mirrors Rust `update_rate_indices`'s effective-rate path
+    ///         (rates.rs:415-424). We compute the value-weighted
+    ///         adaptive rate from `currentAdaptiveRate[denom]` snapshots
+    ///         per position asset, then add the acquisition bump.
+    function _positionEffectiveRate(StoredPosition storage p)
+        internal
+        returns (uint256 rate)
+    {
+        // REMEDIATION (Major-C-1): refresh per-asset adaptive rate
+        // snapshots LIVE before we read them. Each call now queries the
+        // LtvDisco lender tally and the lending-pool TVL aggregate, then
+        // averages the two destination rates per spec §4. The
+        // previously-static anchor at `baseInterestRate` is gone.
+        //
+        // [STEP 1: refresh per-asset adaptive rate snapshots]
+        for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
+            _refreshAdaptiveRate(p.collateral_assets[i].asset_denom);
+        }
+        // [/STEP 1]
+
+        // [STEP 2: value-weighted adaptive rate + LTV]
+        // Weights = each asset's value share of total collateral value.
+        uint256[] memory prices = _resolvePricesView(p);
+        uint256 cv = CdpInternal.collateralValue(_loadMemPosition(p), prices);
+        uint256 weightedRate = ratesConfig.baseInterestRate;
+        uint256 weightedLtv = 0;
+        if (cv > 0) {
+            uint256 accumRate = 0;
+            uint256 accumLtv = 0;
+            for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
+                CdpInternal.CAsset storage entry = p.collateral_assets[i];
+                uint256 px = i < prices.length ? prices[i] : 0;
+                uint256 assetV = MembraneMath.mulRatio(
+                    px, entry.asset_amount, MembraneConstants.DECIMAL_FRACTIONAL
+                );
+                uint256 weight = MembraneMath.mulRatio(assetV, MembraneConstants.DECIMAL_FRACTIONAL, cv);
+                accumRate += MembraneMath.mulRatio(
+                    currentAdaptiveRate[entry.asset_denom], weight, MembraneConstants.DECIMAL_FRACTIONAL
+                );
+                accumLtv += MembraneMath.mulRatio(entry.max_LTV, weight, MembraneConstants.DECIMAL_FRACTIONAL);
+            }
+            if (accumRate > 0) weightedRate = accumRate;
+            weightedLtv = accumLtv;
+        }
+        // [/STEP 2]
+
+        // [STEP 3: compose effective rate via CdpInternal]
+        rate = CdpInternal.computeBorrowRate(weightedRate, weightedLtv, ratesConfig);
+        // [/STEP 3]
+    }
+
+    // -----------------------------------------------------------------
+    // REMEDIATION (Major-C-1) — AdaptiveCurveIRM destination-rate path
+    // -----------------------------------------------------------------
+
+    /// @notice Refresh `currentAdaptiveRate[denom]` from live signals.
+    /// @dev    Spec ref: `specs/AUTONOMOUS_COLLATERAL.md` §4 — the rate
+    ///         is the AVERAGE of:
+    ///           (a) Disco's comparative-supply ratio for the asset
+    ///               (lender tally), AND
+    ///           (b) the lending pool's comparative ratio for the asset
+    ///               (TVL-standardized insurance ratio).
+    ///
+    ///         The final value is then run through the credit-price-rate
+    ///         controller and hard-capped at MAX_INTEREST_RATE_BPS.
+    ///
+    ///         Rust references:
+    ///         - `rates.rs:get_interest_rates` (rates.rs:470-721) —
+    ///           computes the lending-pool destination per asset.
+    ///         - `rates.rs:get_asset_total_deposits` (rates.rs:222-265) —
+    ///           pulls per-asset Disco deposit totals.
+    ///         - `rates.rs:get_credit_rate_of_change` (rates.rs:765-843) —
+    ///           CPC delta.
+    ///
+    ///         WHY: previously the map was statically anchored at
+    ///         `baseInterestRate`. Borrowers paid a flat rate regardless
+    ///         of lender supply — that is the Parity C-1 audit finding.
+    function _refreshAdaptiveRate(bytes32 denom) internal {
+        uint256 baseRate = ratesConfig.baseInterestRate;
+        uint64 nowTs = uint64(block.timestamp);
+
+        // [STEP 1: bootstrap — when no Disco is wired, fall back to base]
+        // The function MUST be safe to call from any borrow flow; if
+        // Disco is not yet set (Phase-D bootstrap path) we anchor at
+        // base so existing tests / single-organ fixtures keep working.
+        if (address(ltvDisco) == address(0)) {
+            currentAdaptiveRate[denom] = baseRate;
+            rateLastAccruedAt[denom] = nowTs;
+            return;
+        }
+        // [/STEP 1]
+
+        // [STEP 2: read this asset's lender tally and basket-level
+        // aggregates required for the TVL-standardized insurance ratio.]
+        ILtvDiscoRateView discoView = ILtvDiscoRateView(address(ltvDisco));
+        (uint256 assetDeposit, uint256 totalDeposit) = _discoSupplyAggregates(discoView, denom);
+        (uint256 assetTvl, uint256 totalTvl) = _basketTvlAggregates(denom);
+        uint256 discoLtv = _safeDiscoLtv(discoView, denom);
+        // [/STEP 2]
+
+        // [STEP 3: compute the two destination rates per spec §4.]
+        uint256 insurance = CdpInternal.insuranceRatio(
+            assetDeposit, totalDeposit, assetTvl, totalTvl
+        );
+        uint256 lendingPoolRate = CdpInternal.lendingPoolComparativeRate(baseRate, insurance);
+        uint256 discoRate = CdpInternal.discoComparativeRate(baseRate, discoLtv);
+        // [/STEP 3]
+
+        // [STEP 4: average + hard cap (spec §4). This is the DESTINATION
+        //          rate — smoothing in STEP 6 converges toward it.]
+        uint256 destination = CdpInternal.averageInducedRate(
+            lendingPoolRate, discoRate, ratesConfig.maxAdaptiveRate
+        );
+        // [/STEP 4]
+
+        // [STEP 5: CPC controller (rates.rs:765-843).]
+        // REMEDIATION (CDP-rates-cpc-oracle + Phase O Stream 3.D): read
+        // CDT price from the wired Oracle (`oracle.getPrice(cdtDenom)`)
+        // with safety fallback to `creditPriceSnapshot`. When BOTH paths
+        // fail we pass `CPC_TARGET_CREDIT_PRICE` (no-op the controller —
+        // rate sits within margin).
+        uint256 cdtPrice = _creditPriceForController();
+        destination = CdpInternal.applyCreditPriceController(
+            destination,
+            cdtPrice,
+            CPC_TARGET_CREDIT_PRICE,
+            ratesConfig.cpcMarginOfError,
+            ratesConfig.cpcMultiplier
+        );
+        // [/STEP 5]
+
+        // [STEP 6: exponential smoothing toward the destination rate.
+        //          REMEDIATION (CDP-rates-smoothing): mirrors Rust
+        //          `adaptive_smooth_rate` (rates.rs:60-109). Without
+        //          this, a single Disco shock would flip the rate
+        //          instantaneously — exploitable + bad UX.]
+        uint64 lastTs = rateLastAccruedAt[denom];
+        uint256 elapsed = lastTs == 0 ? 0 : (nowTs > lastTs ? nowTs - lastTs : 0);
+        uint256 smoothed = CdpInternal.adaptiveSmoothRate(
+            currentAdaptiveRate[denom],
+            destination,
+            elapsed,
+            ratesConfig.minAdaptiveRate,
+            ratesConfig.maxAdaptiveRate,
+            ratesConfig.adjustmentSpeed
+        );
+        // [/STEP 6]
+
+        currentAdaptiveRate[denom] = smoothed;
+        rateLastAccruedAt[denom] = nowTs;
+    }
+
+    /// @notice Read the CDT credit price for the CPC controller.
+    /// @dev    REMEDIATION (CDP-rates-cpc-oracle). Priority:
+    ///         1. `oracle.getPrice(cdtDenom)` when both are wired AND
+    ///            `oracle.isPriceSafe(cdtDenom)` returns true.
+    ///         2. `creditPriceSnapshot` governance fallback.
+    ///         3. `CPC_TARGET_CREDIT_PRICE` (returns the peg ⇒ controller
+    ///            silently no-ops).
+    ///         Wrapped in try/catch so a broken oracle CANNOT DoS
+    ///         borrow-rate refresh (same defense-in-depth posture as the
+    ///         Disco-aggregate readers above).
+    function _creditPriceForController() internal view returns (uint256) {
+        bytes32 denom = cdtDenom;
+        if (address(oracle) != address(0) && denom != bytes32(0)) {
+            try oracle.isPriceSafe(denom) returns (bool safe) {
+                if (safe) {
+                    try oracle.getPrice(denom) returns (uint256 px, uint256) {
+                        if (px > 0) return px;
+                    } catch {}
+                }
+            } catch {}
+        }
+        if (creditPriceSnapshot != 0) return creditPriceSnapshot;
+        return CPC_TARGET_CREDIT_PRICE;
+    }
+
+    /// @notice Read this asset's Disco deposit AND the basket-wide total
+    ///         Disco deposit (sum across `supplyCaps`). The basket-wide
+    ///         total is needed to compute deposit_ratio for the TVL-
+    ///         standardized insurance ratio.
+    /// @dev    Failures (non-disco-asset, queue not yet onboarded) are
+    ///         caught with try/catch so the rate refresh can never DoS
+    ///         a borrow. Worst case the assets without a Disco tally
+    ///         contribute zero to the total and the function returns 0
+    ///         for both fields (caller treats as "no signal").
+    function _discoSupplyAggregates(ILtvDiscoRateView view_, bytes32 denom)
+        internal
+        view
+        returns (uint256 assetDeposit, uint256 totalDeposit)
+    {
+        assetDeposit = _safeDiscoSupply(view_, denom);
+        for (uint256 i = 0; i < supplyCaps.length; ++i) {
+            totalDeposit += _safeDiscoSupply(view_, supplyCaps[i].asset_denom);
+        }
+    }
+
+    /// @dev try/catch wrapper around `ILtvDiscoRateView.comparativeSupply`.
+    function _safeDiscoSupply(ILtvDiscoRateView view_, bytes32 denom)
+        internal
+        view
+        returns (uint256)
+    {
+        try view_.comparativeSupply(denom) returns (uint256 v) {
+            return v;
+        } catch {
+            return 0;
+        }
+    }
+
+    /// @dev try/catch wrapper around `ILtvDiscoRateView.queryAverageLTV`.
+    function _safeDiscoLtv(ILtvDiscoRateView view_, bytes32 denom)
+        internal
+        view
+        returns (uint256)
+    {
+        try view_.queryAverageLTV(denom) returns (uint256 v) {
+            return v;
+        } catch {
+            return 0;
+        }
+    }
+
+    /// @notice Per-asset and basket-wide TVL aggregates in
+    ///         DECIMAL_FRACTIONAL units.
+    /// @dev    TVL = sum(price * supplyCaps[i].current). When the oracle
+    ///         is unset (single-organ fixtures) `getPrice` is wrapped
+    ///         in try/catch and zeros are substituted. Mirrors the
+    ///         tolerant pattern in `_resolvePricesView`.
+    function _basketTvlAggregates(bytes32 denom)
+        internal
+        view
+        returns (uint256 assetTvl, uint256 totalTvl)
+    {
+        for (uint256 i = 0; i < supplyCaps.length; ++i) {
+            bytes32 d = supplyCaps[i].asset_denom;
+            uint256 px = 0;
+            if (address(oracle) != address(0)) {
+                try oracle.getPrice(d) returns (uint256 p, uint256) {
+                    px = p;
+                } catch {
+                    px = 0;
+                }
+            }
+            uint256 v = MembraneMath.mulRatio(
+                px, supplyCaps[i].current, MembraneConstants.DECIMAL_FRACTIONAL
+            );
+            totalTvl += v;
+            if (d == denom) assetTvl = v;
+        }
+    }
+
+    /// @notice Like `_resolvePrices` but tolerant — returns zeros when
+    ///         the oracle is unset (rate-engine bootstrap path).
+    function _resolvePricesView(StoredPosition storage p) internal view returns (uint256[] memory prices) {
+        uint256 n = p.collateral_assets.length;
+        prices = new uint256[](n);
+        if (n == 0 || address(oracle) == address(0)) return prices;
+        for (uint256 i = 0; i < n; ++i) {
+            try oracle.getPrice(p.collateral_assets[i].asset_denom) returns (uint256 px, uint256) {
+                prices[i] = px;
+            } catch {
+                prices[i] = 0;
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Timelocked config — `_applyConfigChange`
+    // -----------------------------------------------------------------
+
+    function _applyConfigChange(bytes32 fieldId, bytes memory newValue) internal override {
+        if (fieldId == bytes32("cdp.liq_fee")) {
+            uint256 v = abi.decode(newValue, (uint256));
+            if (v > MembraneConstants.MAX_LIQ_FEE) revert LiqFeeAboveCap(v, MembraneConstants.MAX_LIQ_FEE);
+            liqFee = v;
+        } else if (fieldId == bytes32("cdp.affiliate_fee_max")) {
+            uint256 v = abi.decode(newValue, (uint256));
+            if (v > MembraneConstants.MAX_AFFILIATE_FEE) {
+                revert AffiliateFeeAboveCap(v, MembraneConstants.MAX_AFFILIATE_FEE);
+            }
+            affiliateFeeMax = v;
+        } else if (fieldId == bytes32("cdp.debt_minimum")) {
+            debtMinimum = abi.decode(newValue, (uint256));
+        } else if (fieldId == bytes32("cdp.liquidation_stat_limit")) {
+            liquidationStatLimit = abi.decode(newValue, (uint256));
+        } else if (fieldId == bytes32("cdp.base_interest_rate")) {
+            uint256 v = abi.decode(newValue, (uint256));
+            if (v > MembraneConstants.MAX_INTEREST_RATE_BPS) revert AffiliateFeeAboveCap(v, MembraneConstants.MAX_INTEREST_RATE_BPS);
+            ratesConfig.baseInterestRate = v;
+            emit RatesConfigUpdated(ratesConfig.baseInterestRate, ratesConfig.maxAdaptiveRate, ratesConfig.minAdaptiveRate);
+        } else if (fieldId == bytes32("cdp.max_adaptive_rate")) {
+            uint256 v = abi.decode(newValue, (uint256));
+            if (v > MembraneConstants.MAX_INTEREST_RATE_BPS) revert AffiliateFeeAboveCap(v, MembraneConstants.MAX_INTEREST_RATE_BPS);
+            ratesConfig.maxAdaptiveRate = v;
+            emit RatesConfigUpdated(ratesConfig.baseInterestRate, ratesConfig.maxAdaptiveRate, ratesConfig.minAdaptiveRate);
+        } else if (fieldId == bytes32("cdp.acquisition_bump_rate")) {
+            ratesConfig.acquisitionBumpRate = abi.decode(newValue, (uint256));
+        } else if (fieldId == bytes32("cdp.cpc_multiplier")) {
+            // REMEDIATION (CDP-rates-cpc-oracle): governance-tunable
+            // CPC controller multiplier. Set to 0 to disable the
+            // controller (rate passes through unchanged regardless of
+            // CDT price deviation).
+            ratesConfig.cpcMultiplier = abi.decode(newValue, (uint256));
+        } else if (fieldId == bytes32("cdp.cpc_margin_of_error")) {
+            // REMEDIATION (CDP-rates-cpc-oracle): governance-tunable
+            // dead-band around the peg before the CPC kicks in.
+            ratesConfig.cpcMarginOfError = abi.decode(newValue, (uint256));
+        } else if (fieldId == bytes32("cdp.min_adaptive_rate")) {
+            uint256 v = abi.decode(newValue, (uint256));
+            if (v > MembraneConstants.MAX_INTEREST_RATE_BPS) {
+                revert AffiliateFeeAboveCap(v, MembraneConstants.MAX_INTEREST_RATE_BPS);
+            }
+            ratesConfig.minAdaptiveRate = v;
+            emit RatesConfigUpdated(ratesConfig.baseInterestRate, ratesConfig.maxAdaptiveRate, ratesConfig.minAdaptiveRate);
+        } else if (fieldId == bytes32("cdp.adjustment_speed")) {
+            // REMEDIATION (CDP-rates-smoothing): governance-tunable
+            // exponential-smoothing decay coefficient. Higher = faster
+            // convergence to destination; 0 disables smoothing (jump
+            // direct to destination).
+            ratesConfig.adjustmentSpeed = abi.decode(newValue, (uint256));
+        } else {
+            revert UnknownConfigField(fieldId);
+        }
+    }
+
+}

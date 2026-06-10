@@ -1,0 +1,1650 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {MembraneAccessControl} from "./lib/AccessControl.sol";
+import {MembraneConstants} from "./lib/Constants.sol";
+import {MembraneMath} from "./lib/Math.sol";
+import {
+    ILiquidationEngine,
+    ILiqQueueLiquidate,
+    ICdpBadDebtSink,
+    ITransmuterAssignBadDebt
+} from "./interfaces/IPhaseD.sol";
+import {IDeployableVenue} from "./interfaces/IDeployableVenue.sol";
+
+/// @title  ILiquidationPositionView
+/// @notice Read interface a position-aware organ (CDP) implements so the
+///         engine can fetch the per-position state needed for a single
+///         synchronous run of the 9-step chain. The Rust engine pulled this
+///         data from Debt/Collateral/Positions reply-by-reply; in the EVM
+///         port everything is fetched up-front via this view.
+/// @dev    Settable; default address(0) ⇒ the engine's read-helpers return
+///         zero-shaped data and the chain produces an empty/no-op outcome
+///         (used in unit tests).
+///
+///         REMEDIATION (LE-D-04): `accrueAndReadDebt` is the canonical
+///         non-`view` accrual-and-read entry — Rust's `Debt.AccrueAndReturnDebt`
+///         MUTATES `pending_revenue` and `last_accrued`. `positionDebt`
+///         remains as a back-compat `view` shim; the engine prefers the
+///         non-view path when wired. If the CDP-cluster's Debt.sol does
+///         not yet expose `accrueInterest(positionId)`, implementors may
+///         alias the two methods to the same body (idempotent reads).
+interface ILiquidationPositionView {
+    /// @notice Non-view accrual + read. Implementation MUST call the Debt
+    ///         organ's `accrueInterest` lever before reading the position
+    ///         total. Rust ref: `liquidations.rs:60-78`.
+    function accrueAndReadDebt(uint256 positionId, address owner)
+        external
+        returns (uint256 totalDebt, uint256 creditPrice, uint256 venueRecallAmount);
+
+    /// @notice Position-level debt + price totals (matches Quint
+    ///         `Reply_DebtAccrue` payload). Legacy `view` shim retained for
+    ///         test harnesses that only need a stale read.
+    function positionDebt(uint256 positionId, address owner)
+        external
+        view
+        returns (uint256 totalDebt, uint256 creditPrice, uint256 venueRecallAmount);
+
+    /// @notice Position-level collateral + LTV snapshot. Returns four parallel
+    ///         arrays of equal length (`assets`, `amounts`, `ratios`, `prices`)
+    ///         plus the four LTV scalars and the "any frozen" flag.
+    function positionCollateral(uint256 positionId, address owner)
+        external
+        view
+        returns (
+            bytes32[] memory assets,
+            uint256[] memory amounts,
+            uint256[] memory ratios,
+            uint256[] memory prices,
+            uint256 avgMaxLtv,
+            uint256 avgMaxBorrowLtv,
+            uint256 avgMaxThresholdToDelay,
+            uint256 currentLtv,
+            bool anyAssetFrozen
+        );
+
+    /// @notice The amount the sell wall is able to absorb for this position.
+    ///         Matches Quint `Reply_SellWall.additional_repaid`.
+    function sellWallAbsorb(uint256 positionId, address owner) external view returns (uint256);
+}
+
+/// @title  ICdpDeploymentVenueView
+/// @notice REMEDIATION (Stream 4 / DV-3): cross-organ CDP surface used by
+///         `_step1_5_venueRecall`. Lets the engine enumerate a position's
+///         deployment-venue pointers, check the global-ban registry, apply
+///         a balance-delta debt offset on successful recall, and mark a
+///         venue as failed on revert / zero-delta.
+/// @dev    The concrete `Cdp` contract implements this interface. Settable
+///         on the engine via the existing `positionView` slot (the CDP
+///         already implements both `ILiquidationPositionView` and this
+///         interface). When `positionView == address(0)` the engine
+///         silently skips the venue-recall step (test-mode no-op).
+interface ICdpDeploymentVenueView {
+    /// @dev Mirrors `Cdp.DeploymentVenue` field-for-field. Solidity lets
+    ///      external callers reconstruct the struct from a tuple of equal
+    ///      shape, so we declare it locally to avoid the `Cdp` import.
+    struct DeploymentVenue {
+        address venue;
+        uint256 deployedAmount;
+    }
+
+    function getDeployedTo(uint256 positionId) external view returns (DeploymentVenue[] memory);
+    function globalVenueBannedUntil(address venue) external view returns (uint64);
+    function applyVenueRecall(uint256 positionId, address venue, uint256 amount) external;
+    function markVenueLiquidationFailed(uint256 positionId, address venue) external;
+}
+
+/// @title  ICollateralFeeExtractor
+/// @notice REMEDIATION (LE-D-01): Rust's Step 2 submits a
+///         `Collateral.AuthorizedTransfer` SubMsg to move per-asset fee
+///         tokens out of the position's lockbox; Step 9 then sends those
+///         tokens to the caller. The EVM port consolidates both motions
+///         into this interface — the CDP/Collateral organ implements
+///         `pullFee` to release the engine-requested fee tokens into the
+///         engine's balance for forwarding.
+///
+/// @dev    `recipient` is the destination address (caller or protocol).
+///         Settable; default address(0) ⇒ fee transfers are skipped (Phase C
+///         wiring, used by current unit tests). The CDP-cluster wiring is
+///         expected to land alongside `Cdp.handleAuthorizedTransfer` in
+///         the Phase D wiring matrix.
+interface ICollateralFeeExtractor {
+    /// @notice Move `amount` of `asset` from the position's collateral
+    ///         lockbox to `recipient`. Reverts if the position lacks
+    ///         sufficient backing. Idempotent: if `amount == 0`, returns
+    ///         a no-op.
+    function pullFee(uint256 positionId, address positionOwner, bytes32 asset, uint256 amount, address recipient)
+        external;
+}
+
+/// @title  IDebtAuctionStarter
+/// @notice Optional MBRN-sale starter for residual bad debt. Mirrors the
+///         Quint `Callback_BadDebtCheck` — when set and `amount > 0`, the
+///         engine kicks off a debt auction.
+interface IDebtAuctionStarter {
+    function startMBRNSale(bytes32 asset, uint256 amount) external;
+}
+
+/// @title  LiquidationEngine
+/// @notice Solidity port of `specs/quint/organs/liquidation_engine.qnt`
+///         (~604 lines). Orchestrates the 9-step liquidation chain as a
+///         single synchronous call: `liquidate(positionId, owner)` invokes
+///         9 private callees `_step1_*` through `_step9_*`. The Cosmos
+///         SubMsg-reply pattern collapses on EVM because EVM is synchronous.
+///
+///         Step ordering (matches Quint `reply.rs:74` execution sequence
+///         1→2→9→3→4→5→6→7→8):
+///
+///         Quint action / Rust handler                 | Solidity callee
+///         --------------------------------------------|--------------------------
+///         Reply_DebtAccrue        (qnt:456-476)       | `_step1_debtAccrue`
+///         Reply_CollateralAssess  (qnt:479-554)       | `_step2_collateralAssess`
+///         Reply_FeeTransfer       (qnt:562-589)       | `_step9_feeTransfer`
+///         Reply_LqQueueTransfer   (qnt:598-619)       | `_step3_lqQueueTransfer`
+///         Reply_LqQueue           (qnt:622-650)       | `_step4_lqQueue`
+///         Reply_SellWall          (qnt:653-670)       | `_step5_sellWall`
+///         Reply_DebtUpdate        (qnt:676-692)       | `_step6_debtUpdate`
+///         Reply_ClaimUpdate       (qnt:701-735)       | `_step7_claimUpdate`
+///         Reply_BadDebtCheck      (qnt:743-751)       | `_step8_badDebtCheck`
+///
+/// @dev    Style notes:
+///         - `LiquidationPropagation` lives only in `memory`, threaded
+///           between step functions. NOT in storage. Mirrors Quint
+///           `var liquidation_propagation: Option[LiquidationPropagation]`
+///           but eliminated as runtime state since the chain is synchronous.
+///         - No `_checkInvariants` runtime call — LiquidationEngine has no
+///           rate-assurance per the master plan (D row).
+///         - Cross-organ deps via `IPhaseD.sol` interfaces with settable
+///           addresses (default address(0) → graceful no-op).
+///         - Bad debt residual flows to `ICdpBadDebtSink.recordPendingBadDebt`
+///           per BAD_DEBT_WATERFALL.md §1 (CDP routes through its 5-step
+///           cascade `_absorbBadDebt`). Optional direct slash via
+///           `ITransmuterAssignBadDebt` is wired but unused by default.
+///
+///         REMEDIATION NOTES (2026-05-10 audit pass; findings + parity):
+///         - LE-D-01 / Finding #1: `_step9_feeTransfer` now invokes the
+///           settable `ICollateralFeeExtractor.pullFee` for each per-asset
+///           caller-fee and protocol-fee tuple. Removed the `view` modifier.
+///         - LE-D-02 / Finding #2: `_step4_lqQueue` converts `collAmount`
+///           into a CDT-equivalent `maxAmount` via the per-asset price
+///           and the credit price before invoking the queue.
+///         - LE-D-03 / Finding #3: `_step3_lqQueueTransfer` now performs
+///           an `ICollateralFeeExtractor.pullFee(..., recipient=address(liqQueue))`
+///           call to physically deliver collateral to the queue BEFORE
+///           the `liquidate()` invocation.
+///         - LE-D-04 / Finding #4: `_step1_debtAccrue` is no longer
+///           `view`; calls `ILiquidationPositionView.accrueAndReadDebt`.
+///         - LE-D-05: Step 2 emits a `SavedByDelay` stat + early exit when
+///           a previously-armed timer's position has fallen back to a
+///           solvent LTV.
+///         - LE-D-06 / Finding #6 / LE-D-08: `_step9_feeTransfer` now
+///           computes `callerRate = max(0, currentLtv - avgMaxLtv)` per
+///           Rust `liquidations.rs:134-138`; `_feeAmountForAsset` operates
+///           in COLLATERAL units (converted via `p.cAssetPrices[i]`).
+///         - LE-D-07 / Finding #5: `_step6_debtUpdate` only stamps
+///           Outcome.Immediate when the prior outcome was `Pending`.
+///         - LE-D-11 / Finding #9: `_step5_sellWall` preserves per-asset
+///           provenance by expanding the absorbed amount across each
+///           collateral asset proportionally to its `cAssetRatios` (best
+///           available signal without changing the view interface).
+///         - LE-D-14 / Finding #4: `ReentrancyGuard` added on `liquidate`.
+///         - LE-D-14: `LiquidationEvent` now carries `timerStartedAt` for
+///           full parity with Rust's stat record.
+///         - LE-D-12 / Finding #8: `_step8_badDebtCheck` still routes ALL
+///           shortfall to the auction. The `< $1 residual` collateral
+///           threshold is TODO(remediation) pending a `positionView`
+///           extension that returns the post-liquidation residual.
+contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    // -----------------------------------------------------------------
+    // Types — qnt:67-103
+    // -----------------------------------------------------------------
+
+    /// @notice qnt:59-65 LiquidationOutcome enum.
+    enum LiquidationOutcome {
+        Pending,
+        Immediate,
+        BrokeWindow,
+        DelayExpired,
+        TimerStarted,
+        SavedByDelay
+    }
+
+    /// @notice qnt:67-90 LiquidationPropagation. Memory-only struct threaded
+    ///         between the 9 step functions.
+    struct LiquidationPropagation {
+        uint256 positionId;
+        address positionOwner;
+        address caller;
+        uint256 totalDebt;
+        uint256 creditPrice;
+        uint256 venueRecallAmount;
+        bytes32[] collateralAssets;
+        uint256[] collateralAmounts;
+        uint256[] cAssetRatios;
+        uint256[] cAssetPrices;
+        uint256 avgMaxLtv;
+        uint256 avgMaxBorrowLtv;
+        uint256 avgMaxThresholdToDelay;
+        uint256 currentLtv;
+        bytes32[] perAssetRepayDenoms;
+        uint256[] perAssetRepayAmounts;
+        uint256 liqQueueRepayment;
+        bytes32[] sellWallDenoms;
+        uint256[] sellWallAmounts;
+        bytes32[] callerFeeDenoms;
+        uint256[] callerFeeAmounts;
+        bytes32[] protocolFeeDenoms;
+        uint256[] protocolFeeAmounts;
+        uint256 totalRepaid;
+        uint64 timerStartedAt;
+        bool timerStartedAtSet;
+        bool timerStartOnly;
+        LiquidationOutcome outcome;
+    }
+
+    /// @notice qnt:92-95 LiquidationTimer. Persistent across calls (delay
+    ///         window).
+    struct LiquidationTimer {
+        bool active;
+        uint64 startTime;
+        address caller;
+    }
+
+    /// @notice qnt:97-103 LiquidationEvent. Capped ring-buffer of recent
+    ///         liquidations. Push to `_appendStat`.
+    /// @dev    REMEDIATION (LE-D-14): `timerStartedAt` field added for
+    ///         parity with Rust's stat record.
+    struct LiquidationEvent {
+        uint64 blockTime;
+        uint256 positionId;
+        address positionOwner;
+        LiquidationOutcome outcome;
+        uint256 debtRepaid;
+        uint64 timerStartedAt;
+    }
+
+    // -----------------------------------------------------------------
+    // Constants (qnt:38-40)
+    // -----------------------------------------------------------------
+
+    uint256 internal constant DEFAULT_LIQUIDATION_DELAY_S = 28800;
+    uint256 internal constant LIQUIDATION_STATS_CAP = 500;
+
+    /// @notice REMEDIATION (Stream 4 / DV-5): venue-recall gas budgets.
+    ///         Mirror `Cdp.VENUE_VIEW_GAS_LIMIT` / `VENUE_CALL_GAS_LIMIT`
+    ///         / `VENUE_LIQ_MIN_RESERVE_GAS`. Duplicated here to avoid an
+    ///         SLOAD-style external call per loop iteration (the CDP-side
+    ///         constants are the source of truth; if they change, this
+    ///         file is updated in lock-step under DV-5 review).
+    uint256 internal constant VENUE_VIEW_GAS_LIMIT = 150_000;
+    uint256 internal constant VENUE_CALL_GAS_LIMIT = 500_000;
+    uint256 internal constant VENUE_LIQ_MIN_RESERVE_GAS = 300_000;
+
+    /// @notice The invariants library uses 5e16 (5%) as the cap for
+    ///         `inv_liq_fee_capped`. This is stricter than the protocol-wide
+    ///         `MembraneConstants.MAX_LIQ_FEE = 1e17` (10%). The engine
+    ///         enforces the stricter library cap so the runtime invariant
+    ///         is always satisfied.
+    uint256 internal constant MAX_LIQ_FEE_LE = 5e16;
+
+    /// @notice qnt:148 — 1% in DECIMAL_FRACTIONAL units.
+    uint256 internal constant ONE_PERCENT_RAW = 1e16;
+
+    /// @notice qnt:40 MAX_SELL_WALL_SPREAD = 0.9.
+    uint256 internal constant MAX_SELL_WALL_SPREAD = 9e17;
+
+    // -----------------------------------------------------------------
+    // State (mirrors qnt:108-111)
+    // -----------------------------------------------------------------
+
+    /// @notice qnt:50 — the address of the on-chain LiqQueue. Settable.
+    ILiqQueueLiquidate public liqQueue;
+
+    /// @notice qnt:52 — the optional debt-auction starter (MBRN sale).
+    ///         Settable. Default address(0) ⇒ skip.
+    IDebtAuctionStarter public debtAuction;
+
+    /// @notice CDP bad-debt sink (BAD_DEBT_WATERFALL §1). Settable.
+    ///         Default address(0) ⇒ residual not routed.
+    ICdpBadDebtSink public badDebtSink;
+
+    /// @notice Optional direct Transmuter slash hook (legacy, kept on
+    ///         interface). Settable. Default address(0) ⇒ unused.
+    ITransmuterAssignBadDebt public transmuterAssign;
+
+    /// @notice Per-position view data provider. Settable. Default
+    ///         address(0) ⇒ all reads return zero (test mode).
+    ILiquidationPositionView public positionView;
+
+    /// @notice REMEDIATION (LE-D-01 / LE-D-03): per-collateral-asset ERC20
+    ///         + the org that owns "release this collateral" semantics.
+    ///         `collateralToken[denom]` is the concrete ERC20; the
+    ///         `feeExtractor` is the CDP/Collateral organ that pulls the
+    ///         fee tokens out of the position's lockbox into a recipient.
+    ///         When either is address(0), the engine logs the accounting
+    ///         on the propagation struct but cannot settle on-chain.
+    mapping(bytes32 => IERC20) public collateralToken;
+    ICollateralFeeExtractor public feeExtractor;
+
+    /// @notice REMEDIATION (Stream 4 / DV-3): the CDT ERC20 the engine uses
+    ///         for balance-delta accounting during venue recall. Settable
+    ///         via `setCdtToken` (owner-only). When `address(0)`, the
+    ///         venue-recall step is skipped silently — useful for unit
+    ///         tests that don't stand up a real token.
+    IERC20 public cdtToken;
+
+    /// @notice REMEDIATION (LE-D-01): protocol-fee destination. Settable.
+    ///         Default address(0) ⇒ protocol fees stay in the engine
+    ///         (admin sweeps via `sweep`); production wiring will point
+    ///         this at the RevenueDistributor.
+    address public protocolFeeRecipient;
+
+    /// @notice qnt:54 liq_fee.
+    uint256 public liqFee;
+
+    /// @notice Engine mirror of the CDP `debt_minimum` config, in credit-VALUE
+    ///         units (DECIMAL_FRACTIONAL-scaled), used by `_getRepayQuantities`
+    ///         to floor the partial-liquidation repay target (Rust
+    ///         `cdp/src/liquidations.rs:485-499`). When 0 the floor branch is a
+    ///         no-op and the engine repays exactly the computed partial amount.
+    ///         Set via `setLiqDebtMinimum` to match `Cdp.debtMinimum`.
+    uint256 public liqDebtMinimum;
+
+    /// @notice qnt:55 credit_denom (None encoded as bytes32(0)).
+    bytes32 public creditDenom;
+
+    /// @notice qnt:56 liquidation_delay.
+    uint256 public liquidationDelay;
+
+    /// @notice qnt:111 liquidation_timers[(owner, positionId)] -> timer.
+    mapping(bytes32 => LiquidationTimer) internal _timers;
+
+    /// @notice qnt:110 liquidation_stats. Bounded ring buffer.
+    LiquidationEvent[] internal _stats;
+
+    /// @notice qnt:39 LIQUIDATION_STATS_CAP. Index of the next slot to
+    ///         overwrite in the ring buffer when at cap.
+    uint256 internal _statsHead;
+
+    // -----------------------------------------------------------------
+    // Errors
+    // -----------------------------------------------------------------
+
+    error LiqFeeAboveCap(uint256 attempted, uint256 cap);
+    error LiquidationDelayZero();
+    error AssetFrozen();
+    error TimerActive();
+    error InvalidPositionView();
+    error UnknownConfigField(bytes32 fieldId);
+    /// @notice REMEDIATION (Finding #12): typed error replacing
+    ///         `require("out of bounds")` in `statAt`.
+    error StatOutOfBounds(uint256 idx, uint256 len);
+    /// @notice REMEDIATION (Finding #8 / LE-D-10): zero credit price with
+    ///         non-zero debt cannot value the position. Refuse rather than
+    ///         silently route through a dead-code branch.
+    error CreditPriceZero();
+
+    // -----------------------------------------------------------------
+    // Events
+    // -----------------------------------------------------------------
+
+    event LiqQueueUpdated(address indexed previous, address indexed current);
+    event DebtAuctionUpdated(address indexed previous, address indexed current);
+    event BadDebtSinkUpdated(address indexed previous, address indexed current);
+    event TransmuterAssignUpdated(address indexed previous, address indexed current);
+    event PositionViewUpdated(address indexed previous, address indexed current);
+    event FeeExtractorUpdated(address indexed previous, address indexed current);
+    event CollateralTokenUpdated(bytes32 indexed asset, address previous, address current);
+    event ProtocolFeeRecipientUpdated(address indexed previous, address indexed current);
+    event LiqFeeUpdated(uint256 previous, uint256 current);
+    event LiqDebtMinimumUpdated(uint256 previous, uint256 current);
+    event CreditDenomUpdated(bytes32 previous, bytes32 current);
+    event LiquidationDelayUpdated(uint256 previous, uint256 current);
+
+    event LiquidationStarted(uint256 indexed positionId, address indexed owner, address indexed caller);
+    event LiquidationOutcomeFinalized(
+        uint256 indexed positionId, address indexed owner, LiquidationOutcome outcome, uint256 debtRepaid
+    );
+    event LiquidationTimerStarted(uint256 indexed positionId, address indexed owner, uint64 startTime);
+    event LiquidationTimerCleared(uint256 indexed positionId, address indexed owner);
+    event LiquidationSavedByDelay(uint256 indexed positionId, address indexed owner);
+    event LiqQueueWalk(uint256 indexed positionId, bytes32 indexed asset, uint256 amountSold, uint256 amountReceived);
+    /// @notice REMEDIATION (Stream 4 / DV-3): emitted once per successful
+    ///         venue recall (balance-delta > 0). `recalled` is the
+    ///         measured (NOT venue-reported) amount.
+    event VenueRecalled(uint256 indexed positionId, address indexed venue, uint256 recalled);
+    /// @notice REMEDIATION (Stream 4 / DV-2): emitted from the engine side
+    ///         (paired with `Cdp.VenueLiquidationFailed`) so off-chain
+    ///         monitoring can attribute the failure to the engine call.
+    event VenueRecallSkipped(uint256 indexed positionId, address indexed venue, bytes32 reason);
+    /// @notice REMEDIATION (Stream 4 / DV-3): emitted on `setCdtToken`.
+    event CdtTokenUpdated(address indexed previous, address indexed current);
+    event SellWallAbsorbed(uint256 indexed positionId, uint256 additionalRepaid);
+    event ResidualBadDebtRouted(uint256 indexed positionId, bytes32 asset, uint256 amount);
+    event MBRNSaleStarted(uint256 indexed positionId, bytes32 asset, uint256 amount);
+    event StatsAppended(uint256 indexed positionId, address indexed owner, LiquidationOutcome outcome, uint256 debtRepaid);
+    event FeeCapHit(uint256 indexed positionId, uint256 requestedCallerRate, uint256 cappedCallerRate);
+    event CallerFeePaid(uint256 indexed positionId, address indexed caller, bytes32 indexed asset, uint256 amount);
+    event ProtocolFeePaid(uint256 indexed positionId, address indexed recipient, bytes32 indexed asset, uint256 amount);
+
+    // -----------------------------------------------------------------
+    // Constructor
+    // -----------------------------------------------------------------
+
+    /// @param owner_           access-control owner (timelock proposer)
+    /// @param governance_      access-control governance (immediate-action multisig)
+    /// @param liqFee_          DECIMAL_FRACTIONAL; ≤ MAX_LIQ_FEE_LE (5e16 = 5%)
+    /// @param liquidationDelay_   delay window seconds; > 0
+    /// @param creditDenom_     CDT denom identifier; bytes32(0) means "use default" (qnt:706 fallback "cdt")
+    constructor(
+        address owner_,
+        address governance_,
+        uint256 liqFee_,
+        uint256 liquidationDelay_,
+        bytes32 creditDenom_
+    ) {
+        _initAccessControl(owner_, governance_);
+        if (liqFee_ > MAX_LIQ_FEE_LE) revert LiqFeeAboveCap(liqFee_, MAX_LIQ_FEE_LE);
+        if (liquidationDelay_ == 0) revert LiquidationDelayZero();
+        liqFee = liqFee_;
+        liquidationDelay = liquidationDelay_;
+        creditDenom = creditDenom_;
+    }
+
+    // -----------------------------------------------------------------
+    // Owner-only setters for cross-organ wiring
+    // -----------------------------------------------------------------
+
+    /// @notice One-shot cross-organ wiring (Phase O Stream 3.A). Owner-only,
+    ///         callable exactly once. The legacy `setLiqQueue` / `setDebtAuction`
+    ///         / `setBadDebtSink` / `setTransmuterAssign` / `setPositionView`
+    ///         / `setFeeExtractor` / `setProtocolFeeRecipient` setters were
+    ///         deleted.
+    /// @dev    Args alphabetical. All OPTIONAL — LE supports many partial
+    ///         test graphs. NOTE: `setCollateralToken` (per-asset onboarding)
+    ///         stays as a separate owner setter.
+    function initialize(
+        address badDebtSink_,
+        address debtAuction_,
+        address feeExtractor_,
+        address liqQueue_,
+        address positionView_,
+        address protocolFeeRecipient_,
+        address transmuterAssign_
+    ) external onlyOwner {
+        if (_initialized) revert AlreadyInitialized();
+
+        address prevLq = address(liqQueue);
+        liqQueue = ILiqQueueLiquidate(liqQueue_);
+        emit LiqQueueUpdated(prevLq, liqQueue_);
+
+        address prevDa = address(debtAuction);
+        debtAuction = IDebtAuctionStarter(debtAuction_);
+        emit DebtAuctionUpdated(prevDa, debtAuction_);
+
+        address prevSink = address(badDebtSink);
+        badDebtSink = ICdpBadDebtSink(badDebtSink_);
+        emit BadDebtSinkUpdated(prevSink, badDebtSink_);
+
+        address prevTm = address(transmuterAssign);
+        transmuterAssign = ITransmuterAssignBadDebt(transmuterAssign_);
+        emit TransmuterAssignUpdated(prevTm, transmuterAssign_);
+
+        address prevView = address(positionView);
+        positionView = ILiquidationPositionView(positionView_);
+        emit PositionViewUpdated(prevView, positionView_);
+
+        address prevExt = address(feeExtractor);
+        feeExtractor = ICollateralFeeExtractor(feeExtractor_);
+        emit FeeExtractorUpdated(prevExt, feeExtractor_);
+
+        address prevRecipient = protocolFeeRecipient;
+        protocolFeeRecipient = protocolFeeRecipient_;
+        emit ProtocolFeeRecipientUpdated(prevRecipient, protocolFeeRecipient_);
+
+        _initialized = true;
+        emit Initialized(msg.sender);
+    }
+
+    /// @notice REMEDIATION (LE-D-01): register the ERC20 backing a
+    ///         collateral denom so transfer-side calls can resolve the
+    ///         concrete token. Per-asset onboarding — NOT folded into
+    ///         `initialize`.
+    function setCollateralToken(bytes32 asset, IERC20 token) external onlyOwner {
+        address prev = address(collateralToken[asset]);
+        collateralToken[asset] = token;
+        emit CollateralTokenUpdated(asset, prev, address(token));
+    }
+
+    /// @notice REMEDIATION (Stream 4 / DV-3): register the CDT ERC20 the
+    ///         engine uses for balance-delta accounting in
+    ///         `_step1_5_venueRecall`. Per-asset onboarding (NOT folded
+    ///         into `initialize`). Setting to `address(0)` disables the
+    ///         venue-recall step.
+    function setCdtToken(IERC20 token) external onlyOwner {
+        address prev = address(cdtToken);
+        cdtToken = token;
+        emit CdtTokenUpdated(prev, address(token));
+    }
+
+    /// @notice Set the engine's mirror of CDP `debt_minimum` (credit-VALUE units)
+    ///         used to floor the partial-liquidation repay target. Keep in sync
+    ///         with `Cdp.debtMinimum`. 0 disables the floor (repay exact partial).
+    /// @dev    Owner-only config; non-timelocked like the other per-asset wiring
+    ///         setters. Part of partial-liquidation parity (F1).
+    function setLiqDebtMinimum(uint256 value) external onlyOwner {
+        uint256 prev = liqDebtMinimum;
+        liqDebtMinimum = value;
+        emit LiqDebtMinimumUpdated(prev, value);
+    }
+
+    // -----------------------------------------------------------------
+    // Timelocked config — `_applyConfigChange`
+    // -----------------------------------------------------------------
+
+    /// @inheritdoc MembraneAccessControl
+    /// @dev Three timelocked fields:
+    ///      - `le.liq_fee`            (uint256, ≤ 5e16)
+    ///      - `le.liquidation_delay`  (uint256, > 0)
+    ///      - `le.credit_denom`       (bytes32)
+    function _applyConfigChange(bytes32 fieldId, bytes memory newValue) internal override {
+        if (fieldId == bytes32("le.liq_fee")) {
+            uint256 v = abi.decode(newValue, (uint256));
+            if (v > MAX_LIQ_FEE_LE) revert LiqFeeAboveCap(v, MAX_LIQ_FEE_LE);
+            uint256 prev = liqFee;
+            liqFee = v;
+            emit LiqFeeUpdated(prev, v);
+        } else if (fieldId == bytes32("le.liquidation_delay")) {
+            uint256 v = abi.decode(newValue, (uint256));
+            if (v == 0) revert LiquidationDelayZero();
+            uint256 prev = liquidationDelay;
+            liquidationDelay = v;
+            emit LiquidationDelayUpdated(prev, v);
+        } else if (fieldId == bytes32("le.credit_denom")) {
+            bytes32 v = abi.decode(newValue, (bytes32));
+            bytes32 prev = creditDenom;
+            creditDenom = v;
+            emit CreditDenomUpdated(prev, v);
+        } else {
+            revert UnknownConfigField(fieldId);
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Public read helpers
+    // -----------------------------------------------------------------
+
+    /// @notice Returns true iff a delay-window timer is active for the
+    ///         given position. Mirrors qnt:134 `timer_active`.
+    function isTimerActive(uint256 positionId, address owner_) external view returns (bool) {
+        LiquidationTimer memory t = _timers[_timerKey(owner_, positionId)];
+        if (!t.active) return false;
+        return block.timestamp < uint256(t.startTime) + liquidationDelay;
+    }
+
+    /// @notice Returns the most-recently-recorded liquidation events,
+    ///         oldest first. Bounded by `LIQUIDATION_STATS_CAP`.
+    function statsLength() external view returns (uint256) {
+        return _stats.length;
+    }
+
+    /// @notice Returns stat at logical position `i` (0 = oldest).
+    /// @dev    REMEDIATION (Finding #12): typed error.
+    function statAt(uint256 i) external view returns (LiquidationEvent memory) {
+        uint256 n = _stats.length;
+        if (i >= n) revert StatOutOfBounds(i, n);
+        // When the buffer is full we wrap; until then storage order matches logical order.
+        if (n < LIQUIDATION_STATS_CAP) return _stats[i];
+        // wrapped
+        return _stats[(_statsHead + i) % LIQUIDATION_STATS_CAP];
+    }
+
+    /// @notice Public view of the chosen `apply_fee_cap` (qnt:140-151)
+    ///         result for unit testing.
+    function applyFeeCap(uint256 callerFee, uint256 protocolFee, uint256 repayValue, uint256 collateralValue)
+        external
+        pure
+        returns (uint256, uint256)
+    {
+        return _applyFeeCap(callerFee, protocolFee, repayValue, collateralValue);
+    }
+
+    /// @notice Public view of the qnt:129 `immediate_threshold` helper.
+    function immediateThreshold(uint256 avgMaxLtv, uint256 avgMaxThresholdToDelay) external pure returns (uint256) {
+        return _immediateThreshold(avgMaxLtv, avgMaxThresholdToDelay);
+    }
+
+    // -----------------------------------------------------------------
+    // External entrypoint — `ILiquidationEngine`
+    // -----------------------------------------------------------------
+
+    /// @inheritdoc ILiquidationEngine
+    /// @notice qnt:423-453 Liquidate(sender, position_id, position_owner).
+    ///         Drives the 9-step chain synchronously.
+    /// @dev    REMEDIATION (Finding #4 / LE-D-14): `nonReentrant` added.
+    ///         The downstream `liqQueue.liquidate` may invoke hook-enabled
+    ///         collateral via `_step3_lqQueueTransfer`; without the guard
+    ///         a re-entry could double-route bad debt.
+    function liquidate(uint256 positionId, address owner_) external override nonReentrant {
+        if (owner_ == address(0)) revert ZeroAddress();
+        emit LiquidationStarted(positionId, owner_, msg.sender);
+
+        // Build the propagation; threads through every step in memory.
+        LiquidationPropagation memory p;
+        p.positionId = positionId;
+        p.positionOwner = owner_;
+        p.caller = msg.sender;
+        p.outcome = LiquidationOutcome.Pending;
+
+        // Step 1 → Step 1.5 → Step 2 → (early-exit on timer-only path) Step 9 → 3 → 4 → 5 → 6 → 7 → 8.
+        // REMEDIATION (Stream 4 / DV-3): Step 1.5 — recall CDT from any
+        // registered deployment venues BEFORE assessing collateral. A
+        // successful recall reduces position debt via balance-delta, which
+        // may either fully cover the position (no further cascade needed)
+        // or shrink the seizure to the residual.
+        p = _step1_debtAccrue(p);
+        p = _step1_5_venueRecall(p);
+
+        bool earlyExit;
+        (p, earlyExit) = _step2_collateralAssess(p);
+        if (earlyExit) {
+            // qnt:539-541 timer-only path clears propagation & ends the chain.
+            // Step 8's no-op still fires for parity with the Rust spec
+            // (reply_on_error: even errored chain-tails run BadDebtCheck).
+            _step8_badDebtCheck(p);
+            return;
+        }
+
+        p = _step9_feeTransfer(p);
+        p = _step3_lqQueueTransfer(p);
+        p = _step4_lqQueue(p);
+        p = _step5_sellWall(p);
+        p = _step6_debtUpdate(p);
+        p = _step7_claimUpdate(p);
+        _step8_badDebtCheck(p);
+    }
+
+    // =================================================================
+    // Step 1 (qnt:456-476) — DebtAccrue
+    // Reply ID:  DEBT_ACCRUE_REPLY (Rust reply.rs:74)
+    // Next step: triggers Step 2 (CollateralAssess) unconditionally.
+    // Role:      MUTATING accrual + read of position debt totals.
+    // Notes:     Rust `Debt.AccrueAndReturnDebt` MUTATES pending_revenue
+    //            and last_accrued; non-view interface required.
+    // =================================================================
+
+    /// @dev Pulls position-level debt + price totals from the position view.
+    ///      When `positionView == address(0)` the values stay zero and the
+    ///      chain still completes (used by unit tests for shape coverage).
+    /// @dev REMEDIATION (LE-D-04): non-view; calls
+    ///      `accrueAndReadDebt`. The CDP/Debt cluster should route this
+    ///      through `Debt.accrueInterest(elapsed)` internally.
+    function _step1_debtAccrue(LiquidationPropagation memory p) internal returns (LiquidationPropagation memory) {
+        // [STEP 1: bind the wired position view; bail out gracefully when
+        //          unset so unit tests can still drive the chain.]
+        ILiquidationPositionView v = positionView;
+        if (address(v) == address(0)) return p;
+        // [/STEP 1]
+
+        // [STEP 2: call the MUTATING accrual path. This may revert if the
+        //          CDP rejects the position (e.g., closed). PORT NOTE:
+        //          Rust submits this as a SubMsg; we collapse the round-trip.]
+        (uint256 td, uint256 cp, uint256 vra) = v.accrueAndReadDebt(p.positionId, p.positionOwner);
+        // [/STEP 2]
+
+        // [STEP 3: validate creditPrice is non-zero when totalDebt > 0
+        //          (Finding #8 / LE-D-10).]
+        if (td > 0 && cp == 0) revert CreditPriceZero();
+        // [/STEP 3]
+
+        p.totalDebt = td;
+        p.creditPrice = cp;
+        p.venueRecallAmount = vra;
+        return p;
+    }
+
+    // =================================================================
+    // Step 1.5 (Stream 4 — REMEDIATION DV-3..DV-7) — VenueRecall
+    // Rust ref: contracts/cdp/src/liquidations.rs:600-689
+    // Next step: Step 2 (CollateralAssess) regardless of recall outcome.
+    // Role:      Walk position.deployedTo[] and recall CDT from each
+    //            non-banned venue using BALANCE-DELTA accounting. A
+    //            successful recall reduces position debt (via
+    //            applyVenueRecall) and shrinks the seizure that Step 2+
+    //            will compute. A failed venue is GLOBAL-BANNED so it
+    //            cannot burn cascade gas on subsequent liquidations
+    //            within the ban window.
+    // =================================================================
+
+    /// @notice Stream-4 venue recall pass.
+    /// @dev    REMEDIATION (Stream 4 / DV-3, DV-4, DV-5, DV-6, DV-7):
+    ///         - Skips when `positionView` is unwired (test mode).
+    ///         - Skips when `cdtToken` is unwired — balance-delta is
+    ///           impossible without it. The whole step degrades
+    ///           gracefully: collateral seizure still runs in Step 2+.
+    ///         - Skips a venue when its `globalVenueBannedUntil > now`.
+    ///         - Reserves `VENUE_VIEW_GAS_LIMIT + VENUE_LIQ_MIN_RESERVE_GAS`
+    ///           before the view call and `VENUE_CALL_GAS_LIMIT +
+    ///           VENUE_LIQ_MIN_RESERVE_GAS` before the external call.
+    ///           When `gasleft()` is below either threshold, breaks out
+    ///           of the loop — the rest of the cascade is then guaranteed
+    ///           to have its full gas envelope.
+    ///         - Wraps both calls in `try` with explicit gas budgets so
+    ///           a malicious venue cannot consume more than 150k / 500k
+    ///           respectively.
+    ///         - `retrievableCdt() == 0` returns are LEGITIMATE (venue is
+    ///           empty for this user); we skip without banning.
+    ///         - Caps the sent amount at remaining debt
+    ///           (`totalDebt - totalRepaid`) so we don't over-recall.
+    ///         - Measures the actual CDT transfer via
+    ///           `cdtToken.balanceOf(address(cdp))` deltas — NEVER trusts
+    ///           the venue-reported `actuallyReturned`.
+    ///         - Zero-delta = silent failure → ban.
+    ///         - Both `applyVenueRecall` and `markVenueLiquidationFailed`
+    ///           are gated by the CDP's `onlyEngine` modifier; we are
+    ///           inside the LE's reentrancy-guarded frame.
+    function _step1_5_venueRecall(LiquidationPropagation memory p)
+        internal
+        returns (LiquidationPropagation memory)
+    {
+        // [STEP 1: graceful no-op when the wiring isn't fully set up.]
+        ILiquidationPositionView pv = positionView;
+        if (address(pv) == address(0)) return p;
+        IERC20 cdt = cdtToken;
+        if (address(cdt) == address(0)) return p;
+        // Edge: zero-debt position has nothing to recall against.
+        if (p.totalDebt == 0) return p;
+        if (p.totalRepaid >= p.totalDebt) return p;
+        // [/STEP 1]
+
+        // [STEP 2: enumerate the position's deployed-to list once.]
+        ICdpDeploymentVenueView cdp = ICdpDeploymentVenueView(address(pv));
+        ICdpDeploymentVenueView.DeploymentVenue[] memory venues;
+        try cdp.getDeployedTo(p.positionId) returns (ICdpDeploymentVenueView.DeploymentVenue[] memory list) {
+            venues = list;
+        } catch {
+            // Position view does not implement the venue surface — skip.
+            return p;
+        }
+        if (venues.length == 0) return p;
+        // [/STEP 2]
+
+        address cdpAddr = address(cdp);
+        address owner = p.positionOwner;
+
+        // [STEP 3: walk venues with per-call gas + ban filtering.]
+        for (uint256 i = 0; i < venues.length; ++i) {
+            address venue = venues[i].venue;
+
+            // [STEP 3a: skip globally-banned venues. Reads the live CDP
+            //          mapping so a venue banned mid-loop (impossible
+            //          today; defensive) still gets skipped.]
+            try cdp.globalVenueBannedUntil(venue) returns (uint64 bannedUntil) {
+                if (bannedUntil > block.timestamp) {
+                    emit VenueRecallSkipped(p.positionId, venue, "banned");
+                    continue;
+                }
+            } catch {
+                // View failure → skip without banning (CDP-side problem,
+                // not venue-side).
+                continue;
+            }
+
+            // [STEP 3b: gas reserve check before the view call.]
+            if (gasleft() < VENUE_VIEW_GAS_LIMIT + VENUE_LIQ_MIN_RESERVE_GAS) {
+                emit VenueRecallSkipped(p.positionId, venue, "no_gas_view");
+                break;
+            }
+
+            // [STEP 4: gas-metered retrievableCdt query. A revert /
+            //          out-of-gas marks the venue failed + bans it.]
+            uint256 retrievable;
+            try IDeployableVenue(venue).retrievableCdt{gas: VENUE_VIEW_GAS_LIMIT}(owner) returns (uint256 r) {
+                retrievable = r;
+            } catch {
+                cdp.markVenueLiquidationFailed(p.positionId, venue);
+                emit VenueRecallSkipped(p.positionId, venue, "view_revert");
+                continue;
+            }
+            if (retrievable == 0) {
+                // Legitimate empty venue — skip without banning.
+                continue;
+            }
+            // [/STEP 4]
+
+            // [STEP 5: cap the sent amount at remaining debt.]
+            uint256 outstanding = p.totalDebt - p.totalRepaid;
+            uint256 sendAmount = retrievable > outstanding ? outstanding : retrievable;
+            if (sendAmount == 0) break;
+            // [/STEP 5]
+
+            // [STEP 6: gas reserve check before the external call.]
+            if (gasleft() < VENUE_CALL_GAS_LIMIT + VENUE_LIQ_MIN_RESERVE_GAS) {
+                emit VenueRecallSkipped(p.positionId, venue, "no_gas_call");
+                break;
+            }
+            // [/STEP 6]
+
+            // [STEP 7: balance-delta accounting. NEVER trust the venue's
+            //          return value.
+            //
+            //          NOTE: `repayUserDebt` runs with the LE as
+            //          `msg.sender`, so a conforming venue transfers CDT
+            //          to THIS contract. We measure OUR balance delta,
+            //          then forward the recalled tokens to the CDP so its
+            //          `applyVenueRecall` can burn them in lockstep with
+            //          the `creditMinted` decrement.]
+            uint256 preBalance = cdt.balanceOf(address(this));
+            bool callOk;
+            // The venue MAY revert; we catch and ban.
+            try IDeployableVenue(venue).repayUserDebt{gas: VENUE_CALL_GAS_LIMIT}(owner, sendAmount) {
+                callOk = true;
+            } catch {
+                cdp.markVenueLiquidationFailed(p.positionId, venue);
+                emit VenueRecallSkipped(p.positionId, venue, "call_revert");
+                continue;
+            }
+            if (!callOk) continue;
+
+            uint256 postBalance = cdt.balanceOf(address(this));
+            // Defensive: a malicious venue could deliver MORE than asked
+            // (impossible in well-behaved flows). Use the floor.
+            uint256 delta = postBalance > preBalance ? postBalance - preBalance : 0;
+            if (delta == 0) {
+                // Venue accepted the call but transferred nothing —
+                // silent failure → ban.
+                cdp.markVenueLiquidationFailed(p.positionId, venue);
+                emit VenueRecallSkipped(p.positionId, venue, "zero_delta");
+                continue;
+            }
+
+            // Cap delta at outstanding so applyVenueRecall never gets a
+            // larger figure than the position's live debt. The CDP also
+            // clamps internally; double-belt for clarity.
+            uint256 applied = delta > outstanding ? outstanding : delta;
+
+            // Forward the recalled CDT to the CDP so it can burn them
+            // against the debt-side decrement inside `applyVenueRecall`.
+            // We forward the FULL delta (could exceed `applied` if the
+            // venue over-paid); the CDP clamps its burn at the lesser of
+            // `toDrain` and its own balance. Excess CDT remains on the
+            // CDP for admin sweep / re-routing.
+            cdt.safeTransfer(cdpAddr, delta);
+
+            cdp.applyVenueRecall(p.positionId, venue, applied);
+            p.totalRepaid += applied;
+            emit VenueRecalled(p.positionId, venue, applied);
+            // [/STEP 7]
+
+            // Short-circuit when the position is fully covered.
+            if (p.totalRepaid >= p.totalDebt) break;
+        }
+        // [/STEP 3]
+
+        return p;
+    }
+
+    // =================================================================
+    // Step 2 (qnt:479-554) — CollateralAssess
+    // Reply ID:  COLLATERAL_ASSESS_REPLY (Rust reply.rs:74)
+    // Next step: Step 9 (FeeTransfer) on Immediate/BrokeWindow/DelayExpired,
+    //            or short-circuit + Step 8 on TimerStarted / SavedByDelay.
+    // Role:      classify outcome; open/close per-position timers.
+    // Notes:     REMEDIATION (LE-D-05) adds the SavedByDelay branch.
+    // =================================================================
+
+    /// @dev Implements the timer logic + immediate / broke-window / delay-
+    ///      expired / timer-started classification. Returns `earlyExit` =
+    ///      true iff the chain must short-circuit (timer-only path,
+    ///      qnt:539-541).
+    function _step2_collateralAssess(LiquidationPropagation memory p)
+        internal
+        returns (LiquidationPropagation memory, bool)
+    {
+        // [STEP 1: load collateral snapshot.]
+        ILiquidationPositionView v = positionView;
+        bool anyAssetFrozen;
+        if (address(v) != address(0)) {
+            (
+                p.collateralAssets,
+                p.collateralAmounts,
+                p.cAssetRatios,
+                p.cAssetPrices,
+                p.avgMaxLtv,
+                p.avgMaxBorrowLtv,
+                p.avgMaxThresholdToDelay,
+                p.currentLtv,
+                anyAssetFrozen
+            ) = v.positionCollateral(p.positionId, p.positionOwner);
+        }
+        if (anyAssetFrozen) revert AssetFrozen();
+        // [/STEP 1]
+
+        // [STEP 2: compute thresholds + timer state.]
+        uint256 threshold = _immediateThreshold(p.avgMaxLtv, p.avgMaxThresholdToDelay);
+        bool aboveThreshold = p.currentLtv > threshold;
+
+        bytes32 key = _timerKey(p.positionOwner, p.positionId);
+        LiquidationTimer storage t = _timers[key];
+        bool hasTimer = t.active;
+        bool timerExpired = hasTimer && block.timestamp >= uint256(t.startTime) + liquidationDelay;
+        bool timerActive_ = hasTimer && block.timestamp < uint256(t.startTime) + liquidationDelay;
+        if (hasTimer) {
+            p.timerStartedAt = t.startTime;
+            p.timerStartedAtSet = true;
+        }
+        // [/STEP 2]
+
+        // [STEP 3: SavedByDelay branch (LE-D-05).
+        //          WHY: when a previously-armed timer's position has fallen
+        //          back to solvency (currentLtv ≤ avgMaxLtv), Rust emits a
+        //          `SavedByDelay` stat and clears the timer rather than
+        //          re-arming. Solidity port adds the symmetric branch.
+        //          Rust ref: reply.rs:228-266.]
+        if (hasTimer && !aboveThreshold && p.currentLtv <= p.avgMaxLtv) {
+            // Snapshot the timer-start before delete.
+            uint64 startWas = t.startTime;
+            delete _timers[key];
+            _appendStat(
+                LiquidationEvent({
+                    blockTime: uint64(block.timestamp),
+                    positionId: p.positionId,
+                    positionOwner: p.positionOwner,
+                    outcome: LiquidationOutcome.SavedByDelay,
+                    debtRepaid: 0,
+                    timerStartedAt: startWas
+                })
+            );
+            emit LiquidationSavedByDelay(p.positionId, p.positionOwner);
+            emit LiquidationTimerCleared(p.positionId, p.positionOwner);
+            p.outcome = LiquidationOutcome.SavedByDelay;
+            p.timerStartOnly = true; // reuse the short-circuit lane
+            return (p, true);
+        }
+        // [/STEP 3]
+
+        // [STEP 4: timer-active block. qnt:545: not(timer_is_active) or
+        //          above_threshold or timer_is_expired.]
+        if (timerActive_ && !aboveThreshold && !timerExpired) revert TimerActive();
+        // [/STEP 4]
+
+        // [STEP 5: outcome classification.]
+        LiquidationOutcome outcome;
+        if (aboveThreshold && hasTimer) {
+            outcome = LiquidationOutcome.BrokeWindow;
+        } else if (aboveThreshold) {
+            outcome = LiquidationOutcome.Immediate;
+        } else if (timerExpired) {
+            outcome = LiquidationOutcome.DelayExpired;
+        } else {
+            outcome = LiquidationOutcome.TimerStarted;
+        }
+        // [/STEP 5]
+
+        bool timerStartOnly = (outcome == LiquidationOutcome.TimerStarted);
+
+        if (timerStartOnly) {
+            // Open / refresh the delay-window timer for this position.
+            _timers[key] = LiquidationTimer({
+                active: true,
+                startTime: uint64(block.timestamp),
+                caller: p.caller
+            });
+            p.timerStartedAt = uint64(block.timestamp);
+            p.timerStartedAtSet = true;
+            emit LiquidationTimerStarted(p.positionId, p.positionOwner, uint64(block.timestamp));
+        } else if (hasTimer) {
+            // Window broken / expired — clear the timer (qnt:512-513).
+            delete _timers[key];
+            emit LiquidationTimerCleared(p.positionId, p.positionOwner);
+        }
+
+        p.timerStartOnly = timerStartOnly;
+        p.outcome = outcome;
+
+        if (timerStartOnly) {
+            // qnt:520-528 — append a TimerStarted event before short-circuit.
+            _appendStat(
+                LiquidationEvent({
+                    blockTime: uint64(block.timestamp),
+                    positionId: p.positionId,
+                    positionOwner: p.positionOwner,
+                    outcome: outcome,
+                    debtRepaid: 0,
+                    timerStartedAt: p.timerStartedAt
+                })
+            );
+            return (p, true);
+        }
+
+        return (p, false);
+    }
+
+    // =================================================================
+    // Step 9 (qnt:562-589) — FeeTransfer
+    // Reply ID:  FEE_TRANSFER_REPLY (Rust reply.rs:74)
+    // Next step: Step 3 (LqQueueTransfer).
+    // Role:      compute + DELIVER caller + protocol fees.
+    // Notes:     REMEDIATION (LE-D-01, LE-D-06, LE-D-08, Finding #1):
+    //            actual ERC20 transfers wired via ICollateralFeeExtractor.
+    // =================================================================
+
+    /// @dev Applies the aggregate fee cap (qnt:140-151), expands per-asset
+    ///      fee splits in COLLATERAL UNITS (qnt:334-350 build_fee_lists),
+    ///      then PULLS the fee tokens from the position's lockbox and
+    ///      pushes them to caller / protocol.
+    /// @dev REMEDIATION (LE-D-06): `callerRate = max(0, currentLtv -
+    ///      avgMaxLtv)` per Rust `liquidations.rs:134-138`. The `protocol
+    ///      rate` remains the static `liqFee` config.
+    function _step9_feeTransfer(LiquidationPropagation memory p) internal returns (LiquidationPropagation memory) {
+        // [STEP 1: derive caller + protocol rates.
+        //          callerRate scales with insolvency depth (Rust dynamic).
+        //          protocolRate = static liqFee.]
+        uint256 callerRate = p.currentLtv > p.avgMaxLtv ? (p.currentLtv - p.avgMaxLtv) : 0;
+        uint256 protocolRate = liqFee;
+        // [/STEP 1]
+
+        // [STEP 2: compute aggregate values for the cap (qnt:329-330).
+        //          repayValue is in (DECIMAL × debt) units;
+        //          collateralValue is in (DECIMAL × ?) units. Rust collapses
+        //          to a single Decimal numeraire; the port assumes both
+        //          prices are quoted in the same numeraire (same as Rust
+        //          `oracle.get_value`).]
+        uint256 repayValue = MembraneMath.mulRatio(p.creditPrice, p.totalDebt, MembraneConstants.DECIMAL_FRACTIONAL);
+        uint256 collateralValue = _collateralValueTotal(p);
+
+        uint256 requestedCallerRate = callerRate;
+        (callerRate, protocolRate) = _applyFeeCap(callerRate, protocolRate, repayValue, collateralValue);
+        if (callerRate != requestedCallerRate) {
+            emit FeeCapHit(p.positionId, requestedCallerRate, callerRate);
+        }
+        // [/STEP 2]
+
+        // [STEP 3: per-asset fee lists (qnt:334-350 build_fee_lists).
+        //          REMEDIATION (LE-D-08 / Finding #6): convert into
+        //          COLLATERAL UNITS via per-asset price BEFORE clamping to
+        //          `posAmount`.]
+        uint256 n = p.collateralAssets.length;
+        bytes32[] memory callerDenoms = new bytes32[](n);
+        uint256[] memory callerAmts = new uint256[](n);
+        bytes32[] memory protoDenoms = new bytes32[](n);
+        uint256[] memory protoAmts = new uint256[](n);
+        uint256 callerCount;
+        uint256 protoCount;
+        for (uint256 i = 0; i < n; i++) {
+            uint256 callerAmt = _feeAmountForAsset(p, i, callerRate, repayValue);
+            uint256 protoAmt = _feeAmountForAsset(p, i, protocolRate, repayValue);
+            if (callerAmt > 0) {
+                callerDenoms[callerCount] = p.collateralAssets[i];
+                callerAmts[callerCount] = callerAmt;
+                callerCount++;
+            }
+            if (protoAmt > 0) {
+                protoDenoms[protoCount] = p.collateralAssets[i];
+                protoAmts[protoCount] = protoAmt;
+                protoCount++;
+            }
+            // REMEDIATION (M1-LE-2): debit the in-memory snapshot by the fees
+            // that Step 9 will physically pull from the lockbox below. Without
+            // this, Step 3 below reads the PRE-FEE `collateralAmounts[i]` and
+            // tries to pull a quantity the lockbox no longer holds → revert
+            // on every liquidation where `callerAmt + protoAmt > 0`.
+            uint256 totalFee = callerAmt + protoAmt;
+            if (totalFee > 0) {
+                // Bounded subtraction: `_feeAmountForAsset` returns 0 when
+                // a single leg would exceed `posAmount = p.collateralAmounts[i]`,
+                // but the SUM of both legs (caller + protocol) can still
+                // exceed `posAmount` even when each leg individually is
+                // below it. We clamp the SUM here so Step 3 reads a
+                // non-negative remaining amount.
+                p.collateralAmounts[i] = totalFee >= p.collateralAmounts[i]
+                    ? 0
+                    : p.collateralAmounts[i] - totalFee;
+            }
+        }
+        // Trim.
+        bytes32[] memory cd = new bytes32[](callerCount);
+        uint256[] memory ca = new uint256[](callerCount);
+        for (uint256 i = 0; i < callerCount; i++) {
+            cd[i] = callerDenoms[i];
+            ca[i] = callerAmts[i];
+        }
+        bytes32[] memory pd = new bytes32[](protoCount);
+        uint256[] memory pa = new uint256[](protoCount);
+        for (uint256 i = 0; i < protoCount; i++) {
+            pd[i] = protoDenoms[i];
+            pa[i] = protoAmts[i];
+        }
+        p.callerFeeDenoms = cd;
+        p.callerFeeAmounts = ca;
+        p.protocolFeeDenoms = pd;
+        p.protocolFeeAmounts = pa;
+        // [/STEP 3]
+
+        // [STEP 4: SETTLEMENT. REMEDIATION (LE-D-01 / Finding #1).
+        //          Call the fee extractor for every (denom, amount) tuple.
+        //          When the extractor is unset OR the asset isn't mapped,
+        //          the call is a no-op — accounting still records the
+        //          intent on the propagation struct. Production deploys
+        //          MUST wire the extractor before liquidations settle.]
+        ICollateralFeeExtractor ext = feeExtractor;
+        if (address(ext) != address(0)) {
+            // Caller fees → p.caller.
+            for (uint256 i = 0; i < callerCount; i++) {
+                ext.pullFee(p.positionId, p.positionOwner, cd[i], ca[i], p.caller);
+                emit CallerFeePaid(p.positionId, p.caller, cd[i], ca[i]);
+            }
+            // Protocol fees → protocolFeeRecipient (falls back to this
+            // engine if unset; admin sweeps via the legacy escape hatch).
+            address dest = protocolFeeRecipient == address(0) ? address(this) : protocolFeeRecipient;
+            for (uint256 i = 0; i < protoCount; i++) {
+                ext.pullFee(p.positionId, p.positionOwner, pd[i], pa[i], dest);
+                emit ProtocolFeePaid(p.positionId, dest, pd[i], pa[i]);
+            }
+        }
+        // [/STEP 4]
+
+        return p;
+    }
+
+    // =================================================================
+    // Step 3 (qnt:598-619) — LqQueueTransfer
+    // Reply ID:  LQ_QUEUE_TRANSFER_REPLY (Rust reply.rs:74)
+    // Next step: Step 4 (LqQueue invocation).
+    // Role:      MOVE collateral from the position into the LiqQueue.
+    // Notes:     REMEDIATION (LE-D-03 / Finding #3): the prior identity
+    //            no-op left bidders with un-backed IOUs. Now performs an
+    //            ICollateralFeeExtractor.pullFee(..., recipient=liqQueue)
+    //            for each collateral asset.
+    // =================================================================
+
+    /// @dev MOVES the per-asset collateral from the position's lockbox into
+    ///      the LiqQueue contract. Per Rust `reply.rs:1132-1147`, the
+    ///      AuthorizedTransfer fires BEFORE the queue's `liquidate` call.
+    function _step3_lqQueueTransfer(LiquidationPropagation memory p)
+        internal
+        returns (LiquidationPropagation memory)
+    {
+        // [STEP 1: early-exit when there's no queue OR no extractor — the
+        //          port's accounting-only mode (Phase C / unit tests).]
+        ILiqQueueLiquidate q = liqQueue;
+        ICollateralFeeExtractor ext = feeExtractor;
+        if (address(q) == address(0) || address(ext) == address(0)) return p;
+        // [/STEP 1]
+
+        // [STEP 2: route every non-zero collateral position to the queue
+        //          contract address. WHY: the queue's pro-rata payouts
+        //          assume its `collateralToken[asset].balanceOf(self)`
+        //          actually carries the sent amount.]
+        uint256 n = p.collateralAssets.length;
+        for (uint256 i = 0; i < n; i++) {
+            uint256 collAmount = p.collateralAmounts[i];
+            if (collAmount == 0) continue;
+            // The Rust transfer is "best-effort against the lockbox cap";
+            // the extractor MUST revert if the position lacks balance.
+            ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], collAmount, address(q));
+        }
+        // [/STEP 2]
+
+        return p;
+    }
+
+    // =================================================================
+    // Step 4 (qnt:622-650) — LqQueue (premium walk)
+    // Reply ID:  LQ_QUEUE_REPLY (Rust reply.rs:74)
+    // Next step: Step 5 (SellWall).
+    // Role:      invoke per-asset LiqQueue.liquidate; collect repayment.
+    // Notes:     REMEDIATION (LE-D-02 / Finding #2): maxAmount is now the
+    //            CDT-equivalent of the offered collateral (price-converted).
+    // =================================================================
+
+    /// @dev Iterates over every collateral asset and calls the LiqQueue
+    ///      premium walk. Each non-zero asset records (amountSold,
+    ///      amountReceived); the totals stamp into liqQueueRepayment +
+    ///      totalRepaid + perAssetRepay*. Stops early if the running
+    ///      total covers totalDebt.
+    function _step4_lqQueue(LiquidationPropagation memory p) internal returns (LiquidationPropagation memory) {
+        ILiqQueueLiquidate q = liqQueue;
+        uint256 n = p.collateralAssets.length;
+
+        // Pre-allocate per-asset ledger; trim later.
+        bytes32[] memory perAssetDenoms = new bytes32[](n);
+        uint256[] memory perAssetAmts = new uint256[](n);
+        uint256 perCount;
+
+        for (uint256 i = 0; i < n; i++) {
+            if (p.totalRepaid >= p.totalDebt) break;
+            uint256 collAmount = p.collateralAmounts[i];
+            if (collAmount == 0) continue;
+
+            // [STEP A: convert collateral → CDT-equivalent.
+            //          maxAmount = collAmount * cAssetPrices[i] / creditPrice
+            //          Floored. Floor is pro-protocol: the queue will absorb
+            //          at most the CDT-equivalent of the collateral we send.
+            //          WHY (LE-D-02): the prior port passed `collAmount`
+            //          for both arguments, causing scale mismatch when
+            //          collateral price ≠ credit price.]
+            uint256 maxAmount;
+            if (p.creditPrice > 0 && i < p.cAssetPrices.length) {
+                maxAmount = MembraneMath.mulRatio(collAmount, p.cAssetPrices[i], p.creditPrice);
+            } else {
+                // Fallback: pre-existing port behavior. Tests that don't
+                // set prices rely on this equality.
+                maxAmount = collAmount;
+            }
+            // [/STEP A]
+
+            uint256 amountSold;
+            uint256 amountReceived;
+            if (address(q) != address(0)) {
+                (amountSold, amountReceived) = q.liquidate(
+                    p.collateralAssets[i],
+                    maxAmount,
+                    collAmount,
+                    p.positionOwner
+                );
+            }
+
+            // qnt:628 — add_repaid bumps both liqQueueRepayment and totalRepaid
+            // by the same `repay_amount` value. amountReceived is the
+            // CDT/credit-side return.
+            p.liqQueueRepayment += amountReceived;
+            p.totalRepaid += amountReceived;
+
+            if (amountReceived > 0) {
+                perAssetDenoms[perCount] = p.collateralAssets[i];
+                perAssetAmts[perCount] = amountReceived;
+                perCount++;
+            }
+
+            emit LiqQueueWalk(p.positionId, p.collateralAssets[i], amountSold, amountReceived);
+        }
+
+        bytes32[] memory dTrim = new bytes32[](perCount);
+        uint256[] memory aTrim = new uint256[](perCount);
+        for (uint256 i = 0; i < perCount; i++) {
+            dTrim[i] = perAssetDenoms[i];
+            aTrim[i] = perAssetAmts[i];
+        }
+        p.perAssetRepayDenoms = dTrim;
+        p.perAssetRepayAmounts = aTrim;
+        return p;
+    }
+
+    // =================================================================
+    // Step 5 (qnt:653-670) — SellWall
+    // Reply ID:  SELL_WALL_REPLY (Rust reply.rs:74)
+    // Next step: Step 6 (DebtUpdate).
+    // Role:      ask the position view for sell-wall absorption; record
+    //            per-asset provenance.
+    // Notes:     REMEDIATION (LE-D-11 / Finding #9): per-asset provenance
+    //            preserved via cAssetRatios-weighted split.
+    // =================================================================
+
+    /// @dev Pulls the sell-wall absorption amount from the position view and
+    ///      adds it to totalRepaid. Skipped when the LiqQueue walk already
+    ///      covered totalDebt.
+    function _step5_sellWall(LiquidationPropagation memory p) internal returns (LiquidationPropagation memory) {
+        if (p.totalRepaid >= p.totalDebt) return p;
+        ILiquidationPositionView v = positionView;
+        uint256 additional;
+        if (address(v) != address(0)) {
+            additional = v.sellWallAbsorb(p.positionId, p.positionOwner);
+        }
+        if (additional > 0) {
+            p.totalRepaid += additional;
+
+            // [STEP 1: expand `additional` per asset proportionally to
+            //          `cAssetRatios`. This preserves the per-asset
+            //          provenance Rust records (`Vec<Asset>` per qnt:281-302)
+            //          without requiring a new view-interface return shape.
+            //          WHY (LE-D-11): the prior sentinel `bytes32(0)`
+            //          slot lost off-chain analytics' ability to attribute
+            //          absorption to specific collateral. The proportional
+            //          split is a faithful approximation when the view
+            //          doesn't expose per-asset granularity.
+            //          Floor-rounding leaves dust in the residual slot.]
+            uint256 n = p.collateralAssets.length;
+            if (n > 0) {
+                bytes32[] memory sd = new bytes32[](n);
+                uint256[] memory sa = new uint256[](n);
+                uint256 written;
+                uint256 distributed;
+                for (uint256 i = 0; i < n; i++) {
+                    if (i < p.cAssetRatios.length) {
+                        uint256 share = MembraneMath.mulRatio(
+                            additional, p.cAssetRatios[i], MembraneConstants.DECIMAL_FRACTIONAL
+                        );
+                        if (share > 0) {
+                            sd[written] = p.collateralAssets[i];
+                            sa[written] = share;
+                            written++;
+                            distributed += share;
+                        }
+                    }
+                }
+                // Dust residue (additional - distributed) attaches to the
+                // first written slot or a sentinel slot when ratios summed
+                // to 0 (defensive — preserves total).
+                if (distributed < additional) {
+                    uint256 residue = additional - distributed;
+                    if (written > 0) {
+                        sa[0] += residue;
+                    } else {
+                        sd[0] = bytes32(0);
+                        sa[0] = residue;
+                        written = 1;
+                    }
+                }
+                // Trim.
+                bytes32[] memory sdT = new bytes32[](written);
+                uint256[] memory saT = new uint256[](written);
+                for (uint256 i = 0; i < written; i++) {
+                    sdT[i] = sd[i];
+                    saT[i] = sa[i];
+                }
+                p.sellWallDenoms = sdT;
+                p.sellWallAmounts = saT;
+            } else {
+                // Fallback: legacy sentinel slot when no asset list.
+                bytes32[] memory sd = new bytes32[](1);
+                uint256[] memory sa = new uint256[](1);
+                sd[0] = bytes32(0);
+                sa[0] = additional;
+                p.sellWallDenoms = sd;
+                p.sellWallAmounts = sa;
+            }
+            // [/STEP 1]
+
+            emit SellWallAbsorbed(p.positionId, additional);
+        }
+        return p;
+    }
+
+    // =================================================================
+    // Step 6 (qnt:676-692) — DebtUpdate (finalize_outcome)
+    // Reply ID:  DEBT_UPDATE_REPLY (Rust reply.rs:74)
+    // Next step: Step 7 (ClaimUpdate).
+    // Role:      finalize the outcome label (Rust `finalize_outcome`).
+    // Notes:     REMEDIATION (LE-D-07 / Finding #5): only upgrade to
+    //            Immediate when prior outcome was Pending; preserve
+    //            BrokeWindow / DelayExpired provenance.
+    // =================================================================
+
+    /// @dev qnt:379-403 finalize_outcome: if totalRepaid covered totalDebt
+    ///      AND the prior outcome was Pending, stamp Outcome.Immediate.
+    ///      Otherwise preserve the Step 2 classification.
+    function _step6_debtUpdate(LiquidationPropagation memory p)
+        internal
+        pure
+        returns (LiquidationPropagation memory)
+    {
+        // WHY (LE-D-07): Rust `reply.rs:967-975` reads the outcome assigned
+        // in Step 2 (BrokeWindow / DelayExpired / Immediate) and DOES NOT
+        // overwrite. The previous port-bug unconditionally stamped
+        // Immediate, destroying off-chain analytics' ability to distinguish
+        // "broke the delay window" from "above threshold from the start".
+        if (p.outcome == LiquidationOutcome.Pending && p.totalRepaid >= p.totalDebt) {
+            p.outcome = LiquidationOutcome.Immediate;
+        }
+        return p;
+    }
+
+    // =================================================================
+    // Step 7 (qnt:701-735) — ClaimUpdate (commit + bad-debt route)
+    // Reply ID:  CLAIM_UPDATE_REPLY (Rust reply.rs:74)
+    // Next step: Step 8 (BadDebtCheck).
+    // Role:      append stats; route residual bad debt to the CDP sink.
+    // =================================================================
+
+    /// @dev Final commit: appends a stat, routes residual bad debt to the
+    ///      CDP sink (BAD_DEBT_WATERFALL §1).
+    function _step7_claimUpdate(LiquidationPropagation memory p) internal returns (LiquidationPropagation memory) {
+        uint256 badDebt = p.totalRepaid >= p.totalDebt ? 0 : (p.totalDebt - p.totalRepaid);
+
+        bytes32 cd = creditDenom == bytes32(0) ? bytes32("cdt") : creditDenom;
+
+        _appendStat(
+            LiquidationEvent({
+                blockTime: uint64(block.timestamp),
+                positionId: p.positionId,
+                positionOwner: p.positionOwner,
+                outcome: p.outcome,
+                debtRepaid: p.totalRepaid,
+                timerStartedAt: p.timerStartedAt
+            })
+        );
+
+        emit LiquidationOutcomeFinalized(p.positionId, p.positionOwner, p.outcome, p.totalRepaid);
+
+        if (badDebt > 0) {
+            ICdpBadDebtSink sink = badDebtSink;
+            if (address(sink) != address(0)) {
+                sink.recordPendingBadDebt(cd, badDebt);
+                emit ResidualBadDebtRouted(p.positionId, cd, badDebt);
+            }
+            // Optional direct-slash legacy hook — wired but only fires if set.
+            ITransmuterAssignBadDebt tm = transmuterAssign;
+            if (address(tm) != address(0)) {
+                tm.assignBadDebt(cd, badDebt);
+            }
+        }
+
+        return p;
+    }
+
+    // =================================================================
+    // Step 8 (qnt:743-751) — BadDebtCheck (no-op self-callback)
+    // Reply ID:  BAD_DEBT_CHECK_REPLY (Rust reply.rs:74)
+    // Next step: terminal — fires once the chain completes.
+    // Role:      kicks off the optional MBRN sale on residual debt.
+    // Notes:     REMEDIATION TODO (LE-D-12 / Finding #8 deferred): the
+    //            `< $1 residual` collateral threshold is not yet wired —
+    //            ALL residual bad debt routes to the MBRN sale, regardless
+    //            of remaining collateral value. Document accepted, narrow
+    //            divergence from Rust.
+    // =================================================================
+
+    /// @dev qnt:743-751 — kick off the optional MBRN sale (qnt:759-768
+    ///      Callback_BadDebtCheck), which the spec inlines into the
+    ///      callback that immediately follows reply 8 in Cosmos.
+    function _step8_badDebtCheck(LiquidationPropagation memory p) internal {
+        if (p.timerStartOnly) return;
+
+        uint256 badDebt = p.totalRepaid >= p.totalDebt ? 0 : (p.totalDebt - p.totalRepaid);
+        if (badDebt == 0) return;
+
+        IDebtAuctionStarter da = debtAuction;
+        if (address(da) == address(0)) return;
+        bytes32 cd = creditDenom == bytes32(0) ? bytes32("cdt") : creditDenom;
+        // TODO(remediation) LE-D-12: skip the auction when the position has
+        // remaining collateral worth ≥ $1 (Rust threshold). Awaiting a
+        // `positionView.residualCollateralValue` extension.
+        da.startMBRNSale(cd, badDebt);
+        emit MBRNSaleStarted(p.positionId, cd, badDebt);
+    }
+
+    // =================================================================
+    // Pure helpers (qnt:128-156)
+    // =================================================================
+
+    /// @notice qnt:129-132 immediate_threshold(avgMaxLtv, avgMaxThresholdToDelay).
+    /// @dev `avgMaxLtv + avgMaxThresholdToDelay * avgMaxLtv / 1e18`.
+    function _immediateThreshold(uint256 avgMaxLtv, uint256 avgMaxThresholdToDelay) internal pure returns (uint256) {
+        return avgMaxLtv
+            + MembraneMath.mulRatio(avgMaxThresholdToDelay, avgMaxLtv, MembraneConstants.DECIMAL_FRACTIONAL);
+    }
+
+    /// @notice qnt:140-151 apply_fee_cap. Returns (callerRate, protocolRate)
+    ///         capped if `(callerFee + protocolFee) * repayValue > collateralValue`.
+    function _applyFeeCap(uint256 callerFee, uint256 protocolFee, uint256 repayValue, uint256 collateralValue)
+        internal
+        pure
+        returns (uint256, uint256)
+    {
+        uint256 totalRate = callerFee + protocolFee;
+        uint256 totalEst = MembraneMath.mulRatio(totalRate, repayValue, MembraneConstants.DECIMAL_FRACTIONAL);
+        if (totalEst > collateralValue && repayValue > 0) {
+            // qnt:146 maxRate = collateralValue / repayValue (in decimal units).
+            uint256 maxRate = MembraneMath.mulRatio(collateralValue, MembraneConstants.DECIMAL_FRACTIONAL, repayValue);
+            uint256 capped = ONE_PERCENT_RAW <= maxRate ? ONE_PERCENT_RAW : maxRate;
+            return (capped, 0);
+        }
+        return (callerFee, protocolFee);
+    }
+
+    /// @notice qnt:313-321 fee_amount_for_asset, in COLLATERAL units.
+    /// @dev    REMEDIATION (LE-D-08 / Finding #6): the prior port mixed
+    ///         debt-units and collateral-units in the `rawFee >= posAmount`
+    ///         guard. The fix:
+    ///           1. Compute the *value* assigned to this asset:
+    ///                assetValue = ratio * repayValue / 1e18  (DECIMAL units)
+    ///           2. Multiply by the fee rate:
+    ///                feeValue = rate * assetValue / 1e18
+    ///           3. Convert to COLLATERAL units via the asset's price:
+    ///                feeColl = feeValue * 1e18 / price
+    ///           4. **Return 0 when `feeColl >= posAmount`** (defensive
+    ///              zero-cap on overflow, matches Rust `reply.rs:411-417`).
+    ///              Note: this is NOT a clamp-to-posAmount; the fee is
+    ///              dropped entirely when the computed amount would exceed
+    ///              the position's holding. Step 9's downstream debit logic
+    ///              accounts for this by skipping the leg.
+    function _feeAmountForAsset(LiquidationPropagation memory p, uint256 i, uint256 rate, uint256 repayValue)
+        internal
+        pure
+        returns (uint256)
+    {
+        uint256 ratio = p.cAssetRatios[i];
+        uint256 posAmount = p.collateralAmounts[i];
+        uint256 price = i < p.cAssetPrices.length ? p.cAssetPrices[i] : 0;
+
+        // [STEP 1: assetValue = ratio × repayValue / 1e18 (value-numeraire).
+        //          When `ratio` or `repayValue` is zero this is zero — no
+        //          fee due.]
+        uint256 assetValue = MembraneMath.mulRatio(ratio, repayValue, MembraneConstants.DECIMAL_FRACTIONAL);
+        // [/STEP 1]
+
+        // [STEP 2: feeValue = rate × assetValue / 1e18.]
+        uint256 feeValue = MembraneMath.mulRatio(rate, assetValue, MembraneConstants.DECIMAL_FRACTIONAL);
+        // [/STEP 2]
+
+        // [STEP 3: convert to collateral units via the asset's price.
+        //          PORT NOTE: when `price == 0` we fall back to the
+        //          value-as-units approximation (back-compat with tests
+        //          that don't set prices).]
+        uint256 feeColl;
+        if (price > 0) {
+            feeColl = MembraneMath.mulRatio(feeValue, MembraneConstants.DECIMAL_FRACTIONAL, price);
+        } else {
+            feeColl = feeValue;
+        }
+        // [/STEP 3]
+
+        // [STEP 4: clamp to posAmount. Rust returns 0 when the cap would
+        //          be exceeded; we preserve that defensive behavior.]
+        if (feeColl >= posAmount) return 0;
+        return feeColl;
+        // [/STEP 4]
+    }
+
+    /// @notice qnt:323-327 collateral_value_total. Σ prices[i] × amounts[i].
+    function _collateralValueTotal(LiquidationPropagation memory p) internal pure returns (uint256) {
+        uint256 acc;
+        uint256 n = p.collateralAssets.length;
+        uint256 priceLen = p.cAssetPrices.length;
+        for (uint256 i = 0; i < n; i++) {
+            if (i < priceLen) {
+                acc += MembraneMath.mulRatio(
+                    p.cAssetPrices[i], p.collateralAmounts[i], MembraneConstants.DECIMAL_FRACTIONAL
+                );
+            }
+        }
+        return acc;
+    }
+
+    /// @notice Port of Rust `cdp/src/liquidations.rs:457-513` `get_repay_quantities`.
+    ///         Computes the PARTIAL-liquidation target: repay only enough debt to
+    ///         restore the position to `avgMaxBorrowLtv`, NOT the full debt. This
+    ///         is the foundation of partial-liquidation parity (F1) — the live
+    ///         cascade currently targets `p.totalDebt` (full liquidation); this
+    ///         helper produces the smaller target that later steps will thread.
+    /// @dev    Decimal ops in DECIMAL_FRACTIONAL units:
+    ///         - decimal_division(a,b) = mulRatio(a, DECIMAL, b)
+    ///         - decimal_multiplication(a,b) = mulRatio(a, b, DECIMAL)
+    ///         - credit_price.get_value(amt) = mulRatio(price, amt, DECIMAL)
+    ///         - credit_price.get_amount(val) = mulRatio(val, DECIMAL, price)
+    /// @return repayValue        credit-VALUE to repay (DECIMAL-scaled).
+    /// @return creditRepayAmount CDT amount to repay; clamped to (0, totalDebt].
+    function _getRepayQuantities(LiquidationPropagation memory p)
+        internal
+        view
+        returns (uint256 repayValue, uint256 creditRepayAmount)
+    {
+        uint256 D = MembraneConstants.DECIMAL_FRACTIONAL;
+
+        // loan_value = credit_price.get_value(total_debt)   (liquidations.rs:467)
+        uint256 loanValue = MembraneMath.mulRatio(p.creditPrice, p.totalDebt, D);
+
+        if (p.currentLtv >= D) {
+            // LTV >= 100% → repay against ALL collateral value (rs:472-473).
+            repayValue = _collateralValueTotal(p);
+        } else {
+            // repay_value = ((current_LTV - borrow_LTV) / current_LTV) * loan_value
+            // (rs:475-482). Clamp the numerator at 0 for the just-above-borrow case.
+            uint256 ltvGap = p.currentLtv > p.avgMaxBorrowLtv
+                ? (p.currentLtv - p.avgMaxBorrowLtv)
+                : 0;
+            uint256 frac = MembraneMath.mulRatio(ltvGap, D, p.currentLtv); // decimal_division
+            repayValue = MembraneMath.mulRatio(frac, loanValue, D);        // decimal_multiplication
+        }
+
+        // debt_minimum floor (rs:485-499). `liqDebtMinimum == 0` disables it.
+        uint256 dMin = liqDebtMinimum;
+        if (dMin != 0 && repayValue < dMin) {
+            if (loanValue < dMin) {
+                repayValue = loanValue;                       // repay all (rs:491-492)
+            } else if (loanValue - dMin >= dMin) {
+                repayValue = dMin;                            // partial, leave >= min (rs:493-494)
+            } else {
+                repayValue = loanValue;                       // repay all (rs:496-497)
+            }
+        }
+
+        // credit_repay_amount = credit_price.get_amount(repay_value), clamped
+        // to (0, total_debt] (rs:501-510). 0 here means "position solvent" upstream.
+        creditRepayAmount = p.creditPrice == 0
+            ? 0
+            : MembraneMath.mulRatio(repayValue, D, p.creditPrice);
+        if (creditRepayAmount > p.totalDebt) creditRepayAmount = p.totalDebt;
+    }
+
+    /// @notice qnt:153-156 stats_capped — append with ring-buffer wrap at
+    ///         LIQUIDATION_STATS_CAP.
+    function _appendStat(LiquidationEvent memory e) internal {
+        uint256 n = _stats.length;
+        if (n < LIQUIDATION_STATS_CAP) {
+            _stats.push(e);
+        } else {
+            _stats[_statsHead] = e;
+            _statsHead = (_statsHead + 1) % LIQUIDATION_STATS_CAP;
+        }
+        emit StatsAppended(e.positionId, e.positionOwner, e.outcome, e.debtRepaid);
+    }
+
+    /// @notice Pack (owner, positionId) into a single mapping key.
+    function _timerKey(address owner_, uint256 positionId) internal pure returns (bytes32) {
+        return keccak256(abi.encode(owner_, positionId));
+    }
+
+    /// @notice Admin escape hatch — when `protocolFeeRecipient` is unset,
+    ///         protocol fees pool here; admin sweeps to RevDist/Governance.
+    function sweep(IERC20 token, address to, uint256 amount) external onlyOwner nonReentrant {
+        if (to == address(0)) revert ZeroAddress();
+        token.safeTransfer(to, amount);
+    }
+}

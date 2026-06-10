@@ -1,0 +1,707 @@
+# Autonomous Collateral Onboarding — Solidity Port
+
+**Scope:** This document is canonical for the Solidity port. It describes how
+new collateral assets are onboarded **autonomously** — without owner
+intervention beyond the initial timelocked add — and the per-action
+constraints that apply during the 90-day onboarding window.
+
+Companion docs:
+- `BAD_DEBT_WATERFALL.md` — the 5-step bad-debt cascade (referenced in §6).
+- `quint/solidity_lift/` — Quint modules encoding the rules in this doc as
+  invariants verified by Apalache.
+
+---
+
+## Two onboarding paths
+
+```
+                          ┌────────────────────────────────────────────┐
+                          │ Path 1 — Constructor (genesis collateral)  │
+                          │                                            │
+addAssetAtInstantiate     │  Called only from contract constructor.    │
+   (asset, params)        │  No onboarding window (window_end = 0).    │
+                          │  LTV is read from Disco from day one.      │
+                          │  Used for assets that already have Disco   │
+                          │  coverage at genesis.                      │
+                          └────────────────────────────────────────────┘
+
+                          ┌────────────────────────────────────────────┐
+                          │ Path 2 — Permissionless (post-launch)      │
+                          │                                            │
+addAssetAutonomous        │  Triggered by capital-at-risk deposit:     │
+   (asset, oracleHint)    │  anyone who deposits into a tranche OR     │
+                          │  into Disco for a previously-unknown asset │
+                          │  bootstraps onboarding. NO owner step.     │
+                          │  Stamps onboarding_window_end =            │
+                          │     block.timestamp + 90 days.             │
+                          │  Oracle auto-selected from V3 pools (§7).  │
+                          │  temp_ltv derived from V3 pool liquidity   │
+                          │  depth, NOT caller-supplied (§7).          │
+                          └────────────────────────────────────────────┘
+```
+
+Both paths converge on the same asset record. After path 2's window ends,
+the asset behaves identically to a path-1 asset: LTV from Disco, no
+window-gated constraints.
+
+---
+
+## Asset record (shape under the port)
+
+```solidity
+struct CollateralAsset {
+    bytes32 denom;
+    uint256 temp_ltv;                // bootstrap LTV; only consulted while
+                                     //   block.timestamp < onboarding_window_end
+    uint64  onboarding_window_end;   // 0 for path-1; T+90d for path-2
+    bool    bad_debt_freeze;         // §6 — set when an LtvDisco auction is
+                                     //   running for this asset, blocks
+                                     //   tranche/disco withdrawals
+    // ... other fields (max_ltv_cap, supply_cap, etc.) per CDP storage
+}
+```
+
+**Invariants (all encoded in `quint/solidity_lift/`):**
+
+- `temp_ltv` is set exactly once, at asset add. Cannot be updated after the
+  asset is registered — `updateAsset` must reject any write to it.
+- `onboarding_window_end` is set exactly once, at asset add. Cannot be
+  extended, shortened, or zeroed by `updateAsset`.
+- `currentMaxLTV(asset)` is dynamic:
+  - while `block.timestamp < onboarding_window_end`: returns `temp_ltv`.
+  - otherwise: returns the averaged read from Disco (§5).
+
+---
+
+## §1 — Initial LTV from Disco (enhancement #1)
+
+**Rule:** for any asset whose `onboarding_window_end == 0` (genesis) OR whose
+window has passed, `currentMaxLTV(asset)` is computed dynamically from
+LTV Disco, **not** from a stored config field. Disco's
+`comparativeSupply(asset)` and the lending pool's comparative ratio drive
+the value (averaged per §5). The CDP reads this on every action that needs
+the LTV (deposit, withdraw, increase debt, liquidate).
+
+**Why:** dynamic, market-driven LTV cannot be manipulated by governance
+toggle. The autonomous collateral path eliminates the need for an admin to
+set/update an LTV per asset — Disco maintains it continuously.
+
+**Implementation:**
+- `Collateral.currentMaxLTV(asset)` is a public view; CDP consumes it.
+- Disco exposes `queueAverageLTV(asset)` and `comparativeSupply(asset)`.
+- The averaging happens in Collateral (or a thin shim), not in Disco.
+
+**Bootstrap:** during the 90-day window, Disco doesn't have enough data to
+produce a stable LTV. The `temp_ltv` provides a stakeholder-set bootstrap
+value. After the window ends, the dynamic Disco-derived value takes over
+permanently and `temp_ltv` becomes inert.
+
+---
+
+## §2 — 90-day onboarding window — hard no-withdraw lock (enhancements #2 + #3)
+
+**Rule:** while `block.timestamp < onboarding_window_end[asset]`, ALL
+withdrawals from positions / tranches / Disco deposits in this asset
+revert. Hard lock — no junior, no senior, no lender, no exit intent
+during the window.
+
+This enhancement supersedes the earlier "junior-gated senior" framing
+(#2): the canonical onboarding rule is enhancement #3, the hard lock.
+
+**Why:** the asset has no Disco coverage yet (§1 bootstrap), no liquidation
+history, and no proven price stability. Letting depositors yank capital
+during this period exposes the protocol to manipulation: a depositor could
+deposit, observe early bad-debt or price stress, and withdraw before the
+slash mechanism stabilizes — externalizing risk to remaining depositors.
+
+**Scope:**
+- CDP: `Withdraw(position, asset)` reverts if asset is in window.
+- Transmuter: `requestTrancheUpdate` for `(asset, *)` reverts; `assignBadDebt` still proceeds (slashes are not withdrawals).
+- LtvDisco: `requestUnstake` for `(asset, *)` reverts; `acquisitionUnstake` reverts.
+
+**Exit:** when `block.timestamp >= onboarding_window_end[asset]`, all
+withdrawal paths unlock simultaneously. No cliff, no vesting.
+
+---
+
+## §3 — Borrow cap during onboarding (enhancement #4)
+
+**Rule:** while `block.timestamp < onboarding_window_end[asset]`, the
+total borrowed CDT against this asset cannot exceed the lent capital in
+the asset's tranche.
+
+```
+require:  total_borrowed_against(asset) + amount
+          ≤ lent_into_tranche(asset)            (during onboarding)
+```
+
+This is a **CDP-side precondition** on `IncreaseDebt(asset, amount)`. It
+applies only while in the onboarding window.
+
+**Why:** during onboarding, the asset's price stability is unproven. If
+borrowing exceeds the senior+junior tranche capital available to absorb
+liquidations, the protocol is exposed to bad-debt blast risk. Capping
+borrows ≤ tranche-lent ensures liquidations always have lender capital
+to seize against. Reduces leveraged-yield growth during onboarding.
+
+**After window:** the cap is lifted; standard supply caps and LTV
+constraints apply.
+
+---
+
+## §4 — Rate-induction model: averaged (enhancement #5)
+
+**Rule:** rates derived from market signals are computed as the **average**
+of:
+- (a) Disco's comparative-supply ratio for the asset, AND
+- (b) the lending pool's comparative ratio for the asset.
+
+```
+induced_rate(asset) = (disco_ratio(asset) + lending_pool_ratio(asset)) / 2
+```
+
+**Why:** averaging dampens single-source manipulation. Either subsystem
+alone could be skewed by a large operator; their average is more robust
+to one-sided pressure.
+
+**Scope:**
+- CDP base interest rate per asset.
+- LTV inputs to `currentMaxLTV(asset)` (§1).
+- Any cross-asset spread accruals.
+
+**Hard cap:** `induced_rate ≤ MembraneConstants.MAX_INTEREST_RATE_BPS` and
+`MAX_COMPARATIVE_RATE` per `quint/lib/access_control.qnt`. The dynamic
+nature of induction does not bypass the hard cap — both inputs must stay
+within bounds, and the average is bounded by the maximum input.
+
+---
+
+## §5 — Disco-share routing (RevDist lender-pool cleanup)
+
+**Rule:** the disco-portion of every RevenueDistributor `distribute()`
+call routes UNCONDITIONALLY to LTV Disco. There is no separate lender
+destination in this port.
+
+```
+distribute(asset):
+    ...
+    if discoPortion > 0 ∧ discoExcessYield != 0:
+        cdt.safeTransfer(discoExcessYield, discoPortion)
+        discoExcessYield.addExcessYield(asset, discoPortion)
+```
+
+**Port history (deleted as of the RevDist lender-pool cleanup pass).**
+Earlier drafts split the disco-portion into a "disco-share" and a
+"lender-share" routed conditionally on `lendersFor[asset]`. That branch
+was dead code — the lender-routed bucket had no on-chain claim path,
+sat in the contract as a documented "SPEC DIVERGENCE (RDP-8)", and
+introduced an `ILenderCountSource` interface + `lendingPool` storage +
+`lendersFor(asset)` view that no other organ consumed. The cleanup pass
+collapsed the routing to the unconditional 4-way split: junior / senior
+/ disco / reserve.
+
+**Scope:** RevenueDistributor's per-asset distribution cycle.
+
+---
+
+## §6 — Interaction with the bad-debt waterfall
+
+The autonomous collateral rules apply to fresh assets in the 90-day
+onboarding window. The bad-debt waterfall (`BAD_DEBT_WATERFALL.md`) applies
+to liquidation residuals on any asset, regardless of onboarding state.
+
+**Cross-cutting interactions:**
+
+1. **§2 hard lock + bad-debt freeze:** when an asset enters the
+   `bad_debt_freeze` state (because step 2 of the waterfall queued an
+   auction against its deposits), the per-asset withdrawal freeze is
+   active. If the asset is also still in its onboarding window, BOTH
+   freezes apply — they don't conflict, they reinforce. The freeze lifts
+   when the auction terminates AND the window has passed (whichever is
+   later).
+
+2. **§3 borrow cap + tranche slash:** when the bad-debt waterfall slashes
+   junior/senior tranches via the cascade, `lent_into_tranche(asset)`
+   decreases. The §3 borrow cap reads the live (post-slash) value, so a
+   tranche slash automatically tightens new borrowing.
+
+3. **§4 rate-averaging + Disco slash:** when the bad-debt waterfall
+   slashes Disco's deposits via `deposit_loss_index[asset]`,
+   `comparativeSupply(asset)` is computed off the post-slash effective
+   balance. The averaged rate self-corrects: deposit slash → lower Disco
+   ratio → lower induced rate → reduced yield pressure during recovery.
+
+4. **§5 disco routing + auction shortfall:** if an auction
+   shortfall (BAD_DEBT_WATERFALL.md §2.3) flows down to seniors and
+   creates a haircut claim, the `senior_haircut_claim[asset]` is refilled
+   from senior-bound revenue. Per §5, the disco-portion routes
+   unconditionally to Disco — but the senior-haircut refill priority
+   in `BAD_DEBT_WATERFALL.md §5` takes precedence: senior-bound revenue
+   refills the claim before any lender redirect.
+
+---
+
+## §7 — Permissionless onboarding via V3-pool oracle selection
+
+**Rule:** asset onboarding requires NO owner action. Anyone who makes a
+capital-at-risk deposit toward a new asset triggers onboarding:
+
+- **Tranche deposit** for unknown asset → senior/junior tranche is created
+  for that asset, onboarding begins.
+- **Disco deposit** for unknown asset → Disco slot for the asset is
+  initialized, onboarding begins.
+
+The first such deposit is the bootstrap event. It locks the asset's
+oracle choice and stamps `onboarding_window_end = block.timestamp + 90 days`.
+
+### Oracle auto-selection from V3 pools
+
+When an asset enters onboarding, the protocol queries Uniswap V3
+factories for that asset/CDT or asset/WETH pair and picks the pool by a
+deterministic ranking:
+
+1. **TVL filter:** pool must have ≥ `MIN_BOOTSTRAP_LIQUIDITY` (constant)
+   in the reference quote token.
+2. **TWAP availability:** the pool must report `MIN_TWAP_SECS` (300 s) of
+   observation history. Pools with shorter history are rejected.
+3. **Fee-tier preference:** the highest-TVL pool that satisfies (1)+(2)
+   wins. Tie-breakers by lowest fee tier.
+4. **Bootstrap LTV:** `temp_ltv` is derived from the chosen pool's
+   24-hour realized volatility relative to the quote token. A volatile
+   pool gets a conservative bootstrap LTV; a stable pool gets a higher
+   one. Caller cannot override.
+
+If NO V3 pool satisfies the filters, onboarding reverts. There is no
+admin override — assets without observable on-chain price discovery
+cannot be added.
+
+### Why no admin step
+
+The Rust path-2 onboarding was timelock-gated and owner-confirmed.
+Per the Solidity port directive, the owner is removed from this loop
+entirely. Anyone with capital at risk can onboard. The V3-pool oracle
+auto-selection eliminates the only remaining admin decision (which
+oracle to trust). The protocol's incentive design (90-day hard lock,
+borrow cap, dynamic LTV) prevents abuse: a depositor onboarding a
+bad asset locks their own capital for 90 days under conditions they
+cannot change.
+
+### Limits on which params are caller-controlled
+
+| Param | Source |
+|---|---|
+| `oracle` | Auto-selected from V3 pools (§7 above). |
+| `temp_ltv` | Derived from V3 pool volatility. NOT caller-supplied. |
+| `onboarding_window_end` | `block.timestamp + 90 days`. Fixed. |
+| `max_ltv_cap` | Constant: `MAX_LTV_HARD_CAP` (90%). |
+| `bad_debt_freeze` | Set by waterfall, not by caller. |
+| `denom` | The asset address itself. |
+
+This closes the surface to zero caller-controlled params. Onboarding is
+**deterministic given the asset address** and the state of V3 pools
+at deposit time.
+
+---
+
+## §8 — Param governance after onboarding (capital-at-risk only)
+
+After an asset is onboarded, post-onboarding param changes follow
+**capital-at-risk governance**, modeled on Disco's existing pattern:
+
+- Only addresses with active capital in the relevant asset's
+  tranche/Disco can vote on param changes affecting that asset.
+- Vote weight is computed in **USD value at risk**, not token counts:
+
+  ```
+  voteWeight(holder) = sqrt(usdValueAtRisk(holder) × timeStaked)
+
+  usdValueAtRisk(holder) =
+      transmuterTvlUSD(holder)   // sum of holder's tranche stake
+                                 // (all junior/senior, all assets),
+                                 // USD-valued via oracle
+    + ltvDiscoTvlUSD(holder)     // sum of holder's Disco deposits,
+                                 // USD-valued via oracle
+  ```
+
+  (a) **Two sources, both post-mint locked capital.** The Transmuter
+  tranches absorb CDT depeg / bad-debt loss; LtvDisco absorbs
+  slot-level liquidation shortfall. A voter must commit capital to
+  one of these two surfaces — both of which carry real protocol risk.
+  The Transmuter half captures CDT-side stakeholders; the Disco half
+  captures MBRN-side stakeholders. Together they cover the protocol's
+  full economic base.
+
+  (b) **USD-valuation via on-chain oracle.** The weight reads the
+  voter's locked positions through the same Oracle routes that price
+  collateral. Token-price collapses reduce a voter's weight; price
+  spikes increase it. Weight tracks real-time value at risk, not
+  nominal token count.
+
+  (c) **Why not CDT supply, why not MBRN supply.** Weighting by
+  raw CDT balance would let anyone with collateral self-mint vote
+  weight — gameable for free. Weighting by raw MBRN balance would
+  hand permanent dominance to pre-launch acquisition cohorts whose
+  tokens carry no current protocol risk. The Transmuter-TVL +
+  Disco-TVL base resolves both: weight requires real value currently
+  committed at real protocol risk. Sybil-resistant by construction.
+
+  (d) **Time-weighting.** `timeStaked` is per-deposit-cell — each
+  contiguous-stake interval contributes its own duration. Longer
+  continuous stakes earn proportionally more weight; withdrawals
+  reset the per-cell clock. This is the standard quadratic-vote
+  time-weighting pattern.
+
+- Owner role is REMOVED from per-asset param changes. The setter
+  pattern (`setMaxLtv`, `setLiqFee`, etc.) is replaced by a
+  capital-gated proposal flow.
+
+### Param classes (post-onboarding)
+
+| Class | Examples | Mechanism |
+|---|---|---|
+| **Constants** | `MAX_LTV_HARD_CAP`, `MIN_UNSTAKING_PERIOD_S`, `MIN_TWAP_SECS`, all the rate hard-caps from `Constants.sol` | Solidity `constant`. Cannot change ever. |
+| **Capital-at-risk gov** | per-asset `max_ltv` (within hard cap), per-asset `liq_fee`, `supply_cap` | Capital-gated vote. 14d+2d timelock. |
+| **Control systems** | `currentMaxLTV(asset)`, `induced_rate(asset)`, `senior_haircut_claim[asset]`, `loss_index[asset]` | Computed continuously from on-chain market data. No vote, no admin. |
+| **Owner-residual** | (intentionally empty) | The owner role retains zero per-asset authority post-onboarding. |
+
+### Why this is not "immutable and brittle"
+
+The protocol is not frozen — it adapts via two mechanisms:
+
+1. **Control systems** (LTV, rates, haircut claims, loss indices) react
+   continuously to market signals without any vote. The system
+   self-tunes around current liquidity and price stability.
+2. **Capital-at-risk governance** lets the people with skin in the
+   game tune the parameters that aren't control-system-driven. Anyone
+   trying to manipulate a vote has to put real capital at risk, and
+   the capital is locked for the duration of any change they make.
+
+The owner role retains authority ONLY over:
+- The initial constructor (immutable after deployment).
+- Bug-fix proxies (if any) — TBD; current target is no proxies.
+- Emergency circuit-breakers (e.g. `Pausable`) — only on input-validation
+  failures, never on user fund movements.
+
+This is the "lives thru the cycles of the universe" target: no admin
+key can drain capital, but the protocol still adapts via control
+systems + capital-gated votes.
+
+---
+
+## §9 — Frozen-core + extension surface (Bitcoin-style innovation)
+
+After §8 closes the per-asset parameter surface, the only remaining
+"protocol-wide" question is: how does the protocol absorb innovation
+over time? Answer: **the core is deployed once and frozen forever;
+innovation lives in third-party extension contracts** built on top of
+the protocol's stable, public interfaces. Bitcoin's L1 changes about
+once a decade; everything else lives at L2 / on top. Membrane runs
+the same way — the core organs (Cdp, Transmuter, LtvDisco, etc.) are
+write-once, and new product surfaces (tranche vaults, deployment
+vaults, manager overlays, structured-position managers, …) are
+deployed as separate contracts that *consume* the protocol via its
+public mutators + view functions.
+
+### 9.1 The frozen-core guarantee
+
+A deployment is the full tuple of stateful contracts (Cdp, Debt,
+Transmuter, LtvDisco, Collateral, Oracle, LiquidationEngine, LiqQueue,
+Auction, RevenueDistributor, Acquisition, Staking, Vesting,
+PointsSystem, SystemDiscounts, Governance, TwalOracle). These
+contracts are deployed once. After Stream 3.A's `initialize(...)`
+runs and `renounceOwnership()` sets `owner = address(0)`:
+
+- Cross-organ wiring is permanent (the per-organ sibling pointers are
+  fixed for the life of the deployment).
+- Every previously-owner-gated function reverts `NotOwner`.
+- Capital-at-risk param governance via `Governance.sol` continues to
+  work (see §8); admin governance does not.
+
+The only autonomous reactive behaviour is the per-asset
+`basketFrozenAutonomous` flag (Stream 3.D), which flips when a runtime
+invariant breach is detected and clears via the permissionless
+`tryClearBasketFreeze`. No human can pause the protocol; the protocol
+pauses itself when it detects internal incoherence.
+
+### 9.2 The extension surface
+
+Innovation happens in **extension contracts** — third-party contracts
+that read the core's view functions and call the core's external
+mutators on a user's behalf. The core is a stable substrate; extensions
+are the application layer. Concretely, the protocol publishes:
+
+- **Position-level views.** `Cdp.position(positionId)`,
+  `Cdp.positionDebt`, `Cdp.positionCollateralValue`,
+  `Transmuter.userTranches(user, asset, junior)`,
+  `Transmuter.trancheStates(asset, junior)`,
+  `LtvDisco.backingDeposits(depositKey)`,
+  `Acquisition.getDeposit(user, windowId)`,
+  `Vesting.getAllocation(recipient)`, `Vesting.getSchedule(recipient, weekId)`,
+  etc. These are sufficient for any extension to reconstruct user
+  state without trusting the extension.
+- **Public mutators.** `Cdp.deposit / withdraw / increaseDebt / repay`,
+  `Transmuter.enterVault / exitVault / transmute`, `LtvDisco.submitDeposit
+  / unstake`, `Acquisition.submitDeposit / claim`, etc. Extensions
+  hand-craft calldata against these and forward user transactions.
+
+A user always retains the option of interacting with the core
+directly — bypassing every extension. Extension authors do not gain
+custodial powers by virtue of being an extension; they only gain
+whatever the user explicitly grants them (ERC20 approvals, position
+ownership transfer, etc.).
+
+### 9.3 Bug-fix path
+
+When a bug is found in the deployed protocol:
+
+- **If the bug is in an extension contract**, the extension author
+  ships a new extension, users migrate at their leisure. The core is
+  not involved.
+- **If the bug is in the core**, deploy a fresh full tuple of core
+  contracts. There is no in-place upgrade. Users opt in by withdrawing
+  from the old deployment (which keeps working) and depositing into
+  the new one. The old deployment retains autonomous freezes and exit
+  paths.
+
+This is the same risk model Bitcoin uses for L1 forks: the old chain
+keeps running, users adopt the new chain at their own pace, and
+there is no "force migrate" operation.
+
+### 9.4 What is intentionally NOT supported
+
+- **No upgradeable proxies.** Contracts are not behind delegate-call
+  proxies. The implementation a user signed up for is the
+  implementation they keep, byte-for-byte, forever.
+- **No central kill switch.** No admin path exists to pause user exit
+  on the core organs.
+- **No version registry / no `migrateFromV`.** The earlier draft of
+  this section had per-organ `migrateFromV(prev, ...)` calls and an
+  append-only `VersionRegistry`. That model was removed in favor of
+  the frozen-core + extension model: in-protocol migration is
+  unnecessary when the deployment is permanent and innovation lives
+  out-of-protocol.
+
+### 9.5 The "lives through the cycles of the universe" claim
+
+Combining §8 (capital-at-risk governance / control-system parameters)
+and §9 (frozen core + extension surface):
+
+- Per-asset parameters: control systems + capital-vote — adapts.
+- Cross-asset wiring: frozen at construction, immutable after renounce.
+- Innovation: third-party extension contracts.
+- No admin key, no governance multisig, no proxy.
+
+The structural backbone for the reserve-currency goal: the protocol
+substrate is permanent, and the surface of products built on it grows
+without disturbing existing users.
+
+### 9.6 Verification model (INV-6)
+
+**INV-6 (frozen core)**: the protocol's stateful contracts are
+deployed once and never modified. Flexibility lives in third-party
+extension contracts built against the public mutator + view surface.
+
+| Property                          | Solidity site                                       |
+| --------------------------------- | --------------------------------------------------- |
+| Init-then-renounce one-shot       | `lib/AccessControl.sol`, every organ's `initialize` |
+| No `migrateFromV` / `markX` paths | grep clean across `contracts/`                      |
+| Autonomous freeze (no admin)      | `Cdp.basketFrozenAutonomous` / `tryClearBasketFreeze` |
+| View surface for extensions       | per-organ public mappings + `position` / `getDeposit` / `getAllocation` etc. |
+
+---
+
+## §10 — Extension surface catalog
+
+The protocol publishes the following valves where extension contracts
+plug in. Each entry names the surface the extension consumes and the
+canonical extension shape that uses it.
+
+| Surface (core)                                                  | Canonical extension                          |
+| --------------------------------------------------------------- | -------------------------------------------- |
+| `Transmuter.enterVault / exitVault` + `userTranches(...)`        | Tranche vault wrappers (e.g. junior/senior   |
+|                                                                 | bundles for retail-friendly UX).             |
+| `LiqQueue` bid + `Cdp.liquidate` view                            | Deployment vaults — pooled liquidity for     |
+|                                                                 | LiqQueue bidders, with per-vault risk knobs. |
+| `LtvDisco.submitDeposit / unstake` + `backingDeposits(...)`      | Disco position managers (rebalancing across  |
+|                                                                 | assets / slots, manager-fee skim).           |
+| `Cdp.deposit / withdraw / increaseDebt / repay` + `position`     | CDP managers (auto-deleverage, basket        |
+|                                                                 | rebalance, yield-stacked positions).         |
+| `Acquisition.submitDeposit / claim` + `getDeposit`               | Acquisition aggregators (boost-stack across  |
+|                                                                 | windows, points-flywheel overlays).          |
+| `Vesting.withdrawVestedUnlocked` + `getAllocation / getSchedule` | Vesting-cliff loan markets, secondary VS     |
+|                                                                 | trading desks.                               |
+| `Staking.stake / unstake / claimRewards`                         | Staking aggregators (lockup-multiplier       |
+|                                                                 | strategies).                                 |
+
+The pattern is uniform across all entries: the core exposes the
+minimum mutators + views needed for an external contract to
+re-implement any per-user strategy. Extensions do not require admin
+permissions on the core; they require only the user's ERC20 approvals
+(and, where relevant, a `transferDepositOwnership`-style hand-off).
+
+---
+
+## §11 — Deployment vaults: yield-without-liquidation-risk for borrowed CDT
+
+**User-facing promise:** *"Your borrowed CDT can earn yield in external
+venues without risking liquidation of the collateral that backs it.
+We'll recall the funds first."*
+
+Borrowers routinely deploy CDT into yield strategies (lending markets,
+vaults, custom contracts). Without protocol-side coordination, a
+collateral price-drop forces the position to either (a) repay quickly
+by un-deploying CDT through the venue's own UX (latency!) or (b) sit
+through a liquidation that seizes collateral while the equivalent CDT
+sits productively elsewhere. §11 closes that gap.
+
+### 11.1 The model
+
+A position tracks pointers (`deployedTo: DeploymentVenue[]`, bounded
+at **3 per position**) to external `IDeployableVenue` contracts holding
+the owner's CDT. Each pointer carries the venue address and an
+informational `deployedAmount` reported by the user at registration
+time. On liquidation, the protocol queries each venue, asks it to
+return as much CDT as is available for THIS user, and reduces the
+position's debt by the **balance-delta actually received** — not by
+what the venue self-reports.
+
+### 11.2 The venue interface
+
+```solidity
+interface IDeployableVenue {
+    function retrievableCdt(address user) external view returns (uint256);
+    function repayUserDebt(address user, uint256 amount)
+        external returns (uint256 actuallyReturned);
+}
+```
+
+Both methods are **gas-metered** and **fault-tolerant** on the caller
+side. A buggy or actively malicious venue can halt at most ONE
+liquidation per ban-window before it is globally banned (see §11.4).
+
+### 11.3 Registration
+
+`Cdp.registerDeploymentVenue(positionId, venue, deployedAmount)`.
+Owner-only. Rejects:
+
+- `TooManyDeploymentVenues(3)` — list at cap.
+- `VenueAlreadyRegistered(venue)` — duplicate.
+- `VenueGloballyBanned(venue, until)` — banned.
+- `VenueHasNoFunds(venue)` — the immediate probe of
+  `retrievableCdt(msg.sender)` returned zero or reverted. This
+  prevents bogus pointers (or unimplemented contracts) from bloating
+  `deployedTo[]` and forcing the LE to burn gas on dead addresses
+  during liquidation.
+
+`deregisterDeploymentVenue(positionId, venue)` is the owner's swap-and-
+pop removal path.
+
+### 11.4 The recall flow (LiquidationEngine Step 1.5)
+
+Inserted between Step 1 (debt accrue) and Step 2 (collateral assess).
+For each non-banned venue in `position.deployedTo`:
+
+1. **Gas reserve check** — break if `gasleft() < VENUE_VIEW_GAS_LIMIT +
+   VENUE_LIQ_MIN_RESERVE_GAS` (150k + 300k).
+2. **Gas-metered view** — `venue.retrievableCdt{gas: 150_000}(owner)`.
+   Revert → mark venue failed + global ban. Zero → skip (legitimate
+   empty).
+3. **Cap** — `sendAmount = min(retrievable, outstandingDebt)`.
+4. **Gas reserve check** — break if `gasleft() < VENUE_CALL_GAS_LIMIT +
+   VENUE_LIQ_MIN_RESERVE_GAS` (500k + 300k).
+5. **Balance-delta accounting** —
+   `pre = cdt.balanceOf(engine);
+    venue.repayUserDebt{gas: 500_000}(owner, sendAmount);
+    delta = cdt.balanceOf(engine) - pre;`
+   Revert → mark venue failed + global ban. Zero delta → mark venue
+   failed + global ban (silent failure is indistinguishable from
+   theft). Otherwise: `cdt.safeTransfer(cdp, delta);
+   cdp.applyVenueRecall(positionId, venue, min(delta, outstanding));`
+6. Break when the position is fully repaid.
+
+### 11.5 The 1-day global ban
+
+When a venue fails (revert in either call, or silent zero-delta),
+`globalVenueBannedUntil[venue] = block.timestamp + 1 days`. The ban
+is **protocol-wide**, not per-position. Reasoning:
+
+- A venue that misbehaves for one user is overwhelmingly likely buggy
+  or actively malicious for ALL users (shared code path, drained
+  reserves, etc.).
+- Per-position bans would let a malicious venue grief every fresh
+  position indefinitely. Global bans cap griefing at **one wasted
+  liquidation per ban-window, protocol-wide**.
+- 1 day is long enough for users to deregister buggy venues and for
+  off-chain monitoring to flag the failure; short enough that a
+  transient venue outage doesn't permanently exile a benign vault.
+  After the ban window the venue is auto-rehabilitated and can be
+  re-registered.
+
+### 11.6 Why balance-delta (not venue-reported amounts)
+
+Venues are untrusted code by definition (anyone can deploy one).
+Trusting `actuallyReturned` would let a malicious venue:
+
+- Report `1_000_000` while transferring `0` (steal a position's debt
+  reduction).
+- Report `0` while transferring `1_000_000` (corner case — the
+  protocol would have under-paid the position).
+- Charge an internal fee and confuse the accounting.
+
+The protocol observes only the on-chain CDT balance change on its own
+address across the call. That number is forwarded to the CDP and used
+verbatim (capped at outstanding debt) as the debt offset. Venue fees
+are handled venue-side and invisible to the protocol — the protocol
+simply pays out less debt-reduction than the user expected, which is
+the venue's contractual responsibility to disclose to the user.
+
+### 11.7 Implementation references
+
+- `contracts/interfaces/IDeployableVenue.sol` — venue interface.
+- `contracts/Cdp.sol`:
+  - constants `MAX_DEPLOYMENT_VENUES_PER_POSITION`,
+    `VENUE_VIEW_GAS_LIMIT`, `VENUE_CALL_GAS_LIMIT`,
+    `VENUE_LIQ_MIN_RESERVE_GAS`, `VENUE_BAN_DURATION`.
+  - struct `DeploymentVenue`.
+  - field `StoredPosition.deployedTo`.
+  - mapping `globalVenueBannedUntil`.
+  - externals `registerDeploymentVenue`,
+    `deregisterDeploymentVenue`, `applyVenueRecall` (engine-only),
+    `markVenueLiquidationFailed` (engine-only), `getDeployedTo`,
+    `deployedToLength`.
+- `contracts/LiquidationEngine.sol`:
+  - interface `ICdpDeploymentVenueView`.
+  - storage `cdtToken` + setter `setCdtToken`.
+  - cascade insertion `_step1_5_venueRecall` between Step 1 and
+    Step 2.
+- Test coverage in `test/Stream4/` — registration, recall happy path,
+  failure modes, balance-delta, gas griefing, global ban, debt drain.
+
+---
+
+## Status
+
+All six enhancements + the bad-debt waterfall + V3-pool oracle
+auto-selection + capital-at-risk param governance + deployment-vault
+recall are confirmed for the port.
+Verification target:
+
+| Enhancement | Quint module |
+|---|---|
+| §1 (LTV from Disco) | `quint/solidity_lift/onboarding_ltv.qnt` |
+| §2 (hard no-withdraw lock) | `quint/solidity_lift/onboarding_window.qnt` |
+| §3 (borrow cap) | `quint/solidity_lift/onboarding_borrow_cap.qnt` |
+| §4 (averaged rate) | `quint/solidity_lift/rate_induction.qnt` |
+| §5 (disco routing — unconditional) | `quint/solidity_lift/empty_lender_routing.qnt` |
+| Bad-debt waterfall | `quint/solidity_lift/bad_debt_waterfall.qnt` |
+
+Each module asserts `inv_*` predicates verified at 5-step Apalache and
+50×1000 random fuzz before Phase B begins.
+
+Implementation phases (per the master port plan):
+- Constants + access control gates: Phase A (done).
+- Collateral.sol with §1–§3: Phase B.
+- RevenueDistributor with §5: Phase C.
+- CDP rate path with §4: Phase D.
+- Bad-debt waterfall integration: Phase C (RevDist, Auction)
+  and Phase D (CDP, LtvDisco, Transmuter).

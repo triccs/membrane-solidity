@@ -1,0 +1,1915 @@
+# Spec: Credit Core (Cdp + Debt + LiquidationEngine + LiqQueue)
+
+> Status: VERBOSE spec, draft 1. Sources: `contracts/Cdp.sol`,
+> `contracts/lib/CdpInternal.sol`, `contracts/Debt.sol`,
+> `contracts/LiquidationEngine.sol`, `contracts/LiqQueue.sol`,
+> `contracts/invariants/{Cdp,Debt,LiquidationEngine,LiqQueue}Invariants.sol`,
+> `specs/AUTONOMOUS_COLLATERAL.md`, `specs/BAD_DEBT_WATERFALL.md`,
+> `audit/PHASE-M-AGGREGATE.md`, `audit/PHASE-N-TRACK-AGGREGATE.md`.
+> Rust parity citations point at `/Users/EBmic/membrane-core/contracts/cdp/src/`
+> (`rates.rs`, `liquidations.rs`, `positions.rs`, `debt_manager.rs`,
+> `contract.rs`, `risk_engine.rs`, `reply.rs`).
+
+---
+
+## 0. Scope and assumptions
+
+### 0.1 Scope
+
+This document specifies the credit-and-liquidation core of the Membrane
+CDP protocol as four cooperating organs:
+
+- **`Cdp`** (`contracts/Cdp.sol`, 2056 LoC) — position storage, deposit /
+  withdraw / borrow / repay / liquidate entrypoints, the per-position
+  rate engine, the 5-step bad-debt waterfall router, oracle and supply
+  cap enforcement, basket freeze, and the cross-organ wiring.
+- **`Debt`** (`contracts/Debt.sol`, 380 LoC) — global CDT principal
+  accumulator, daily borrow-flow quota (Amendment 5), system-level
+  interest accrual, revenue drain to RevDist, governance circuit
+  breaker, and the bad-debt-burn callback from Auction
+  (`burnAgainstBadDebt`).
+- **`LiquidationEngine`** (`contracts/LiquidationEngine.sol`, 1309 LoC)
+  — orchestrates the 9-step liquidation cascade as a single
+  synchronous Solidity call; the Cosmos SubMsg-reply pattern is
+  collapsed because EVM is synchronous.
+- **`LiqQueue`** (`contracts/LiqQueue.sol`, 1193 LoC) — per-asset
+  premium-priority bid auction with Liquity-style scalable product/sum
+  payout accounting.
+
+This spec excludes (will be specified in companion docs): Collateral
+(asset registry + onboarding), Oracle, SystemDiscounts, Tokenfactory,
+LtvDisco, Transmuter (junior/senior tranches), Auction, RevenueDistributor.
+Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
+`ICdpAuctionShortfallHandler`, `IRevDistReserveAbsorber`,
+`ILtvDiscoQueueAuction`, `ILtvDiscoRateView`,
+`ITransmuterJuniorAbsorber`, `ITransmuterSeniorAbsorber`,
+`ILiquidationEngine`, `ICdpBadDebtSink`, `ILiqQueueLiquidate`,
+`ITransmuterAssignBadDebt`, `IDebtAuctionStarter`,
+`ICollateralFeeExtractor`, `ILiquidationPositionView`.
+
+### 0.2 Assumptions and global constants
+
+- Solidity ≥ 0.8.24; `via_ir = true`. Default arithmetic is checked
+  (revert on overflow); only `unchecked { … }` blocks may wrap.
+- All ratios and per-asset prices are in `DECIMAL_FRACTIONAL = 1e18`
+  fixed-point. Rate fields are DECIMAL_FRACTIONAL per year.
+- `MembraneConstants` (see `lib/Constants.sol`):
+  - `DECIMAL_FRACTIONAL = 1e18`
+  - `MAX_LIQ_FEE = 1e17` (10%; `LiquidationEngine` further restricts to
+    `MAX_LIQ_FEE_LE = 5e16` (5%) — see `LiquidationEngine.sol:256`).
+  - `MAX_AFFILIATE_FEE`, `MAX_INTEREST_RATE_BPS` (the hard rate cap
+    consumed by the rate engine and `applyCreditPriceController`),
+    `MAX_DAILY_BORROW_PCT`, `MAX_LTV_HARD_CAP = 99e16` (in
+    `CdpInvariants`), `DAILY_WINDOW_S = 1 day`.
+- `MembraneMath` (`lib/Math.sol`):
+  - `mulRatio(a, b, c) := floor(a * b / c)` (OZ `Math.mulDiv` default
+    floor). Floor is pro-protocol everywhere.
+  - `SECONDS_PER_YEAR` (constant) drives `accrueInterest`.
+  - `accrueInterest(amount, rate, elapsed) := mulRatio(amount, rate *
+    elapsed, DECIMAL_FRACTIONAL * SECONDS_PER_YEAR)` — proven
+    sub-additive over disjoint intervals by
+    `specs/lean/MembraneSpec/Arithmetic/InterestAccrual.lean`
+    (`accrued_additive`).
+  - `liqFeeCap(callerFee, protoFee, repayValue, collateralValue)` — the
+    capped (callerFee, protoFee) pair used by both `Cdp` and `LE`;
+    proven safe by `specs/lean/MembraneSpec/Arithmetic/LiqFeeCap.lean`
+    (`liq_fee_cap_safe`).
+- Cross-organ wiring is "settable, default `address(0) == no-op`".
+  Bootstrap scenarios (mocks, single-organ fixtures) never DoS the
+  capital-handling paths because every cross-organ call is guarded
+  by an `address(0)` check before the external send.
+- "Position" means a per-user record stored in `Cdp._positions[id]`.
+  Position IDs are 1-indexed (`Cdp.currentPositionId` seeded to 1;
+  the 0 id is the "create-new" sentinel in `deposit`).
+- All structs and storage variables here use Solidity-typical
+  conventions: `bytes32` denoms (the Tokenfactory denom is opaque),
+  `address` ERC20 token references via `IERC20`, `uint64` for
+  per-position timestamps, `uint256` for amounts and rates.
+- Pre-existing reentrancy posture: every external state-mutating
+  function uses `nonReentrant` from
+  `@openzeppelin/contracts/utils/ReentrancyGuard.sol` (Phase N-0
+  sweep, `audit/PHASE-N0-REENTRANCY.md`). Three intra-protocol
+  callbacks are intentionally *not* `nonReentrant` because the
+  bad-debt cascade re-enters them: `Cdp.recordPendingBadDebt`,
+  `Debt.accrueInterest`, `Debt.mintBorrow`, `Debt.takeRevenue`,
+  `Debt.burnAgainstBadDebt`. Each is tagged with a `// REENTRANCY:
+  intra-protocol callback ... would deadlock the cascade` comment.
+
+### 0.3 Notational conventions
+
+- "Position p" refers to `Cdp._positions[positionId]` as a
+  `StoredPosition`. `mp(p)` is the memory snapshot
+  `_loadMemPosition(p)` (Cdp.sol:1576).
+- `totalDebt(p) := sum_i p.rate_segments[i].amount +
+  sum_i p.peg_rate_segments[i].amount + p.pending_interest`
+  (`CdpInternal.totalPositionDebt`, CdpInternal.sol:238).
+- `collateralValue(p) := sum_i prices[i] * p.collateral_assets[i].asset_amount / 1e18`
+  (`CdpInternal.collateralValue`, CdpInternal.sol:280).
+- `avgMaxLTV(p) := sum_i (assetValue_i / cv) * max_LTV_i`
+  (`CdpInternal.avgMaxLTV`, CdpInternal.sol:300).
+- `insolvent(p) := (cv > 0 ⇒ totalDebt/cv > avgMaxLTV) ∧
+  (cv == 0 ⇒ totalDebt > 0)` (CdpInternal.sol:324).
+
+---
+
+## 1. State variables (per contract)
+
+### 1.1 `Cdp`
+
+#### Constants (CDP.sol:88-99)
+
+| Name | Type | Value | Meaning |
+|---|---|---|---|
+| `MAX_POSITIONS_AMOUNT` | `uint256` | `9` | Per-user position cap (cdp.qnt:35). |
+| `AFFILIATE_LIMIT_PER_POS` | `uint256` | `3` | Per-position affiliate cap (cdp.qnt:36). |
+| `BAD_DEBT_CALLER_FEE` | `uint256` | `1e16` | 1% caller-fee multiplier (cdp.qnt:37). |
+| `POST_FREEZE_LIQUIDATION_GRACE_S` | `uint256` | `1 hours` | Post-unfreeze liquidation grace (`liquidations.rs:73-82`). |
+| `MAX_DEPLOYMENT_VENUES_PER_POSITION` | `uint8` | `3` | REMEDIATION (Stream 4 / DV-1). Per-position cap on `deployedTo[]` so the LE step-1.5 venue-recall scan is O(constant). |
+| `VENUE_VIEW_GAS_LIMIT` | `uint32` | `150_000` | REMEDIATION (Stream 4 / DV-5). Gas budget for `IDeployableVenue.retrievableCdt`. |
+| `VENUE_CALL_GAS_LIMIT` | `uint32` | `500_000` | REMEDIATION (Stream 4 / DV-5). Gas budget for `IDeployableVenue.repayUserDebt`. |
+| `VENUE_LIQ_MIN_RESERVE_GAS` | `uint32` | `300_000` | REMEDIATION (Stream 4 / DV-5). Minimum gas reserve before each venue call so the remainder of the cascade has headroom. |
+| `VENUE_BAN_DURATION` | `uint32` | `1 days` | REMEDIATION (Stream 4 / DV-2). Duration of the GLOBAL ban placed on a venue that fails a liquidation recall. |
+
+#### Mutable storage
+
+| Name | Type | Initial | Meaning / mutators |
+|---|---|---|---|
+| `freezeTimer` | `FreezeTimer{startTime,endTime}` | `(0,0)` | Cdp.sol. Stamped by the per-asset bad-debt freeze path; `liquidate` consults `endTime + 1 hour` as the post-unfreeze grace gate. REMEDIATION (Stream 3.D revert): the persistent `basketFrozenAutonomous` flag + `triggerAutonomousFreeze` / `tryClearBasketFreeze` / `_tryAutonomousFreezeFromInvariantBreach` paths are deleted. Invariant breaches now revert the current transaction directly via `_assertCollateralRateAlignment`; nothing persists. The `notFrozen` modifier remains as a no-op annotation on the gated externals. |
+| `creditMinted` | `uint256` | `0` | Cdp.sol:159. Outstanding CDT minted against this basket. Incremented in `increaseDebt`; decremented in `repay`, `closePosition`, and `liquidate` post-cascade. |
+| `pendingBadDebt` | `uint256` | `0` | Cdp.sol:163. Accumulator for residual unabsorbed bad debt. Incremented and immediately drained inside `recordPendingBadDebt`. |
+| `totalBorrowedAgainstAsset` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:167. Drives §3 borrow cap. Incremented in `increaseDebt`; decremented in `repay`, `closePosition`, `liquidate` post-cascade. |
+| `supplyCaps` | `SupplyCap[]` | empty | Cdp.sol:171. One entry per asset (denom, cap, current, debt_total). |
+| `supplyCapIndex` | `mapping(bytes32 ⇒ uint256)` | empty | 1-based index; 0 == absent. |
+| `currentPositionId` | `uint256` | `1` (constructor) | Cdp.sol:175. Post-increment counter. |
+| `userPositionIds` | `mapping(address ⇒ uint256[])` | empty | Cdp.sol:178. Per-user position id list. |
+| `_positions` | `mapping(uint256 ⇒ StoredPosition)` | empty | Cdp.sol:202. Position storage. |
+| `_affiliations` | `mapping(uint256 ⇒ AffiliateData[])` | empty | Cdp.sol:205. Per-position affiliate list. |
+| `repayPropagation` | `LiquidationPropagation` | zero | Cdp.sol:209. Snapshot set by `liquidate`; cleared post-cascade. |
+| `collateralRateAssurance` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:213. Per-asset accounting used by rate-assurance invariants. |
+| `affiliateFeeMax` | `uint256` | constructor | Cdp.sol:217. ≤ `MAX_AFFILIATE_FEE`. |
+| `liqFee` | `uint256` | constructor | Cdp.sol:220. ≤ `MAX_LIQ_FEE`. |
+| `liquidationStatLimit` | `uint256` | constructor | Cdp.sol:223. Ring-buffer cap. |
+| `liquidationStatsLength` | `uint256` | `0` | Cdp.sol:227. Ring-buffered counter (Parity M-9). |
+| `debtMinimum` | `uint256` | constructor | Cdp.sol:230. Minimum non-zero per-position debt. |
+| `collateral` | `Collateral` | constructor | Cdp.sol:236. Source of `currentMaxLTV(denom)` and onboarding-window gates. |
+| `debtContract` | `Debt` | constructor | Cdp.sol:237. Sole CDT minter; consumed via `mintBorrow`, `accrueInterest`, `basket()`. |
+| `systemDiscounts` | `SystemDiscounts` | constructor | Cdp.sol:238. Per-user discount curve. |
+| `revenueDistributor` | `IRevDistReserveAbsorber` | `address(0)` | Cdp.sol:239. Reserve absorber (waterfall §1). |
+| `ltvDisco` | `ILtvDiscoQueueAuction` | `address(0)` | Cdp.sol:240. Auction queue (waterfall §2). |
+| `transmuterJunior` | `ITransmuterJuniorAbsorber` | `address(0)` | Cdp.sol:241. Junior tranche (§3). |
+| `transmuterSenior` | `ITransmuterSeniorAbsorber` | `address(0)` | Cdp.sol:242. Senior tranche (§4) + haircut claim (§5). |
+| `liquidationEngine` | `ILiquidationEngine` | `address(0)` | Cdp.sol:243. The 9-step orchestrator. |
+| `auctionContract` | `address` | `address(0)` | Cdp.sol:244. Auctioneer; only `handleAuctionShortfall` caller. |
+| `oracle` | `IOracleMin` | constructor | Cdp.sol:252. Trusted price feed. |
+| `assetToken` | `mapping(bytes32 ⇒ IERC20)` | empty | Cdp.sol:259. Per-denom ERC20. |
+| `ratesConfig` | `CdpInternal.RatesConfig` | constructor | Cdp.sol:263. Rate engine config: `baseInterestRate`, `maxAdaptiveRate`, `minAdaptiveRate`, `cpcMultiplier`, `cpcMarginOfError`, `acquisitionBumpRate`, `adjustmentSpeed`. |
+| `currentAdaptiveRate` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:275. Live per-asset adaptive rate, written by `_refreshAdaptiveRate`. |
+| `creditPriceSnapshot` | `uint256` | `1e18` (constructor) | Cdp.sol:286. Governance fallback for CPC controller. |
+| `cpcTargetCreditPrice` | `uint256` | `1e18` (constructor) | Cdp.sol:289. CPC peg target. |
+| `cdtDenom` | `bytes32` | `0` | Cdp.sol:296. Key under which CDT price is registered in `oracle`. |
+| `rateLastAccruedAt` | `mapping(bytes32 ⇒ uint64)` | empty | Cdp.sol:305. Per-asset last `_refreshAdaptiveRate` timestamp. |
+| `globalVenueBannedUntil` | `mapping(address ⇒ uint64)` | empty | REMEDIATION (Stream 4 / DV-2). Global venue-ban registry. Stamped to `now + VENUE_BAN_DURATION` by `markVenueLiquidationFailed`. Read by `registerDeploymentVenue` (rejection gate) and by `LiquidationEngine._step1_5_venueRecall` (skip-on-banned). |
+| `_trancheViewExternal` | `address` | `0` | Cdp.sol:558. Optional external view for §3 borrow cap; unused in current tests. |
+| `_lentIntoTrancheStore` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:559. Stub for `lent_into_tranche(asset)`. |
+
+#### Per-position storage (`StoredPosition`, Cdp.sol:182-200)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `position_id` | `uint256` | Stable id. |
+| `owner` | `address` | Position owner. |
+| `collateral_assets` | `CdpInternal.CAsset[]` | Per-position collateral entries (denom, amount, max_LTV, max_borrow_LTV, …). |
+| `rate_segments` | `CdpInternal.RateSegment[]` | Variable-rate debt segments. |
+| `peg_rate_segments` | `CdpInternal.RateSegment[]` | Reserved (peg-rate segments — empty in this port). |
+| `pending_interest` | `uint256` | Discounted interest, accrued but not yet repaid. |
+| `total_interest_accrued` | `uint256` | Lifetime accumulator. |
+| `exists` | `bool` | Flipped to `false` by `liquidate` post-cascade (B-1 fix) so replay liquidations revert. |
+| `borrowAsset` | `bytes32` | The single asset borrowed against (Class A; M-7). |
+| `lastAccrued` | `uint64` | Last `_accruePosition` stamp. |
+| `deployedTo` | `DeploymentVenue[]` | REMEDIATION (Stream 4 / DV-1). Bounded list (max `MAX_DEPLOYMENT_VENUES_PER_POSITION = 3`) of external `IDeployableVenue` pointers holding the owner's CDT. Mutated by `registerDeploymentVenue` / `deregisterDeploymentVenue` (owner-only) and `markVenueLiquidationFailed` (engine-only swap-and-pop). Read by `LiquidationEngine._step1_5_venueRecall` via `getDeployedTo(positionId)`. |
+
+Participates in invariants: `inv_credit_minted_nonneg`,
+`inv_pending_bad_debt_nonneg`, `inv_supply_caps_respected`,
+`inv_max_ltv_capped`, `inv_liq_fee_capped`,
+`inv_liquidation_stats_capped`, `inv_owner_governance_distinct`,
+`inv_no_unilateral_capital_loss_path_CDP` (composite).
+
+### 1.2 `Debt`
+
+| Field | Type | Initial | Meaning |
+|---|---|---|---|
+| `basket.cdt_minted` | `uint256` | constructor | Debt.sol:31. Outstanding CDT principal. Incremented in `mintBorrow`; decremented in `burnAgainstBadDebt`. |
+| `basket.pending_revenue` | `uint256` | constructor | Debt.sol:32. Accrued interest, drained by `takeRevenue`. |
+| `basket.debt_cap` | `uint256` | constructor | Governance ceiling on `cdt_minted`. |
+| `basket.base_interest_rate` | `uint256` | constructor | DECIMAL_FRACTIONAL/yr; ≤ MAX_INTEREST_RATE_BPS. |
+| `basket.last_accrued` | `uint64` | `0` | Last `accrueInterest` stamp. |
+| `basket.circuit_breaker` | `bool` | `false` | Governance trip; blocks `mintBorrow`. |
+| `borrowWindow.window_start` | `uint64` | `block.timestamp` | Start of the 24h flow window. |
+| `borrowWindow.minted_at_window_start` | `uint256` | `initial.cdt_minted` | Snapshot at window roll. |
+| `borrowWindow.minted_in_window` | `uint256` | `0` | Sum of mints since roll. |
+| `borrow_limit_pct` | `uint256` | constructor | ≤ `MAX_DAILY_BORROW_PCT`. |
+| `cdpContract` | `address` (immutable) | constructor | Sole authorised caller of state-mutating entrypoints. |
+| `cdt` | `IERC20` (immutable) | constructor | The CDT ERC20 token. |
+| `revenueDistributor` | `address` | `0` | Set via `setRevenueDistributor`. Receives drained CDT. |
+| `auctionContract` | `address` | `0` | Set via `setAuction`. Sole caller of `burnAgainstBadDebt`. |
+
+Participates in invariants: `inv_debt_under_cap`,
+`inv_interest_rate_capped`, `inv_borrow_limit_pct_capped`,
+`inv_minted_in_window_under_quota`, `inv_window_wellformed`,
+`inv_no_unilateral_capital_loss_path_DBT` (composite).
+
+### 1.3 `LiquidationEngine`
+
+Constants: `DEFAULT_LIQUIDATION_DELAY_S = 28800` (LiquidationEngine.sol:248),
+`LIQUIDATION_STATS_CAP = 500` (l.249), `MAX_LIQ_FEE_LE = 5e16` (l.256,
+stricter than the protocol-wide cap), `ONE_PERCENT_RAW = 1e16` (l.259),
+`MAX_SELL_WALL_SPREAD = 9e17` (l.262).
+
+| Field | Type | Initial | Meaning |
+|---|---|---|---|
+| `liqQueue` | `ILiqQueueLiquidate` | `0` | Settable; default no-op. |
+| `debtAuction` | `IDebtAuctionStarter` | `0` | Optional MBRN-sale starter. |
+| `badDebtSink` | `ICdpBadDebtSink` | `0` | CDP's `recordPendingBadDebt`. |
+| `transmuterAssign` | `ITransmuterAssignBadDebt` | `0` | Legacy direct-slash hook. |
+| `positionView` | `ILiquidationPositionView` | `0` | Settable; supplies position data each call. |
+| `collateralToken` | `mapping(bytes32 ⇒ IERC20)` | empty | Per-asset ERC20. |
+| `feeExtractor` | `ICollateralFeeExtractor` | `0` | LE-D-01: pulls fee tokens from lockbox. |
+| `protocolFeeRecipient` | `address` | `0` | LE-D-01; falls back to `this` then admin sweeps. |
+| `liqFee` | `uint256` | constructor | DECIMAL_FRACTIONAL; ≤ `MAX_LIQ_FEE_LE`. |
+| `creditDenom` | `bytes32` | constructor | CDT denom; `bytes32(0)` is the "default `\"cdt\"`" sentinel. |
+| `liquidationDelay` | `uint256` | constructor | Per-position delay-window seconds; > 0. |
+| `_timers` | `mapping(bytes32 ⇒ LiquidationTimer)` | empty | Key = `keccak256(owner, positionId)`. Tracks Step-2 delay-window timer. |
+| `_stats` | `LiquidationEvent[]` | empty | Ring buffer capped at `LIQUIDATION_STATS_CAP`. |
+| `_statsHead` | `uint256` | `0` | Wrap pointer once buffer is full. |
+
+Participates in invariants: `inv_only_one_in_flight`,
+`inv_outcome_well_formed`, `inv_timer_window_wellformed`,
+`inv_stats_capped`, `inv_liq_fee_capped`,
+`inv_liquidation_delay_positive`, `inv_owner_governance_distinct`,
+`inv_fee_cap_safety`, `inv_chain_complete_structural`,
+`inv_no_unilateral_capital_loss_path_LE`.
+
+### 1.4 `LiqQueue`
+
+Constants: `MIN_PREMIUM = 1`, `MAX_PREMIUM = 50` (LiqQueue.sol:84),
+`MIN_BID_THRESHOLD = 1_000_000`, `MAX_BID_THRESHOLD = 10_000_000` (l.93).
+
+| Field | Type | Initial | Meaning |
+|---|---|---|---|
+| `config` | `Config` (positionsContract, osmosisProxyContract, waitingPeriod, bidAsset, minimumBid, maximumWaitingBids) | constructor | CDT ERC20 (immutable in practice — `updateConfig` preserves `bidAsset`). |
+| `queues` | `mapping(bytes32 ⇒ Queue)` | empty | Per-asset queue (max_premium, current_bid_id, bid_threshold, exists). |
+| `slots` | `mapping(bytes32 ⇒ mapping(uint256 ⇒ PremiumSlot))` | empty | Per-(asset, premium) Liquity-style bid pool. |
+| `epochScaleSum` | `mapping(bytes32 ⇒ uint256)` | empty | Key = `keccak256(asset, premium, epoch, scale)`. Written by `_partialDraw` (Rust `store_epoch_scale_sum`, bid.rs:651-658) AND `_drainSlot` on every consumption. Read by `_calculateLiquidatedCollateral` (two-portion math) and indirectly by `_calculateRemainingBid` for compute-on-read. Closes CL-5 / LQ-D-12. |
+| `bidIndex` | `mapping(bytes32 ⇒ mapping(uint256 ⇒ BidLoc))` | empty | O(1) `bidId → (premium, idx, waiting)` lookup. Cleared by `_drainSlot` when a bid is fully consumed (REMEDIATION M1-LQ-1). |
+| `collateralToken` | `mapping(bytes32 ⇒ IERC20)` | empty | Per-asset ERC20 paid out on retract/claim. |
+| `claimableCollateral` | `mapping(bytes32 ⇒ mapping(address ⇒ uint256))` | empty | Per-asset, per-bidder aggregate of liquidation collateral that has been moved out of `bids[]` storage by `_drainSlot` (REMEDIATION M1-LQ-1). Drained by `claimLiquidations` for `msg.sender`. |
+
+Per-slot state (`PremiumSlot`, LiqQueue.sol:116-128): `bids[]`,
+`waitingBids[]`, `liqPremium`, `sumSnapshot`, `productSnapshot`
+(initialised to 1e18 on slot creation), `totalBidAmount`, `lastTotal`,
+`currentEpoch`, `currentScale`, `residueCollateral`, `residueBid`.
+
+Per-bid state (`Bid`, LiqQueue.sol:101-113): `user`, `id`, `amount`,
+`liqPremium`, `productSnapshot`, `sumSnapshot`,
+`pendingLiquidatedCollateral`, `waitEnd`, `waiting`, `epochSnapshot`,
+`scaleSnapshot`.
+
+**Compute-on-read model (Rust-parity; CL-5 / LQ-D-12 closure).**
+Per the Rust reference (bid.rs:591-680, 862-913), `_partialDraw` is
+O(1) — it updates the slot's `(productSnapshot, sumSnapshot,
+totalBidAmount)` and writes `epochScaleSum[(epoch, scale)] =
+sumSnapshot`, but does NOT iterate or mutate `bids[i].amount`. After a
+partial draw a bid's stored `amount` is the LAST-snapshotted principal,
+not the live one. Live values are recovered on demand via:
+
+| Helper | Rust source | Returns |
+|---|---|---|
+| `_calculateRemainingBid(b, s)` | `bid.rs:862-913` `calculate_remaining_bid` | Live principal: same-scale = `b.amount * P_now / P_snap`; scale_diff = 1 divides by `SCALE_FACTOR (1e9)`; scale_diff > 1 or epoch_diff > 0 → 0. |
+| `_calculateLiquidatedCollateral(asset, premium, b, s)` | `bid.rs:779-834` `calculate_liquidated_collateral` | Two-portion accrued collateral: `first_portion = referenceSum - b.sumSnapshot`; `second_portion = (nextScaleSum - referenceSum) / SCALE_FACTOR`; `liquidated = b.amount * (first + second) / P_snapshot`. |
+| `getActiveBidLive(asset, premium, idx)` | view wrapper | Live principal of an active bid (calls `_calculateRemainingBid`). |
+| `pendingCollateral(asset, bidId)` | view wrapper | `b.pendingLiquidatedCollateral + _calculateLiquidatedCollateral(...)`. |
+| `_accrueBid(b, asset, premium, s)` | settle path, mirrors `claim_liquidations` write block `bid.rs:554-566` | Adds the period's `liquidated` to `b.pendingLiquidatedCollateral`, then writes `b.amount = remaining`, rolls all snapshots forward. |
+
+**Stress-test coverage (Stream5 addendum).** The Rust product-stress
+suite (`contracts/liq-queue/src/testing/product_stress_tests.rs`)
+exercises the Liquity-style product/sum/scale arithmetic over 100
+iterations of (submitBid → liquidate) across 8 regimes, asserting that
+the recovered collateral aggregate drifts from physical collateral
+consumed by less than 0.001%. The Solidity port reproduces every regime
+verbatim in `test/LiqQueue.t.sol` (10 tests, 1519 → 1529 passing):
+
+| Test | Iters | Bid (CDT) | Asset price | Liq pattern | Tolerance |
+|---|---|---|---|---|---|
+| `test_StressRegime1_1MBids_20Price_TightAlt` | 100 | 1e12 | 20.00 | tight alt | 0.001% |
+| `test_StressRegime2_10Bids_20Price_TightFlat` | 100 | 1e7 | 20.00 | tight flat | 0.001% |
+| `test_StressRegime3_1MBids_10kPrice_HighFlat` | 100 | 1e12 | 10 000.00 | high flat | 0.001% |
+| `test_StressRegime4_10kBids_10kPrice_HighFlat` | 100 | 10 001 USD | 10 000.00 | high flat | 0.001% |
+| `test_StressRegime5_1MBids_50Price_TwoScaleAlt` | 100 | 1e12 | 50.00 | two-scale alt | 0.001% |
+| `test_StressRegime6_100Bids_50Price_TwoScaleAlt` | 100 | 1e8 | 50.00 | two-scale alt | 0.001% |
+| `test_StressRegime7_100kBids_100Price_TightFlat` | 100 | 1e11 | 100.00 | tight flat | 0.001% |
+| `test_StressRegime8_100kBids_lowPrice_VeryTight` | 100 | 1e11 | 0.10 | very tight | 0.001% |
+| `test_StressMega_1000Iters_1MBids_TightAlt` | 1 000 | 1e12 | 20.00 | tight alt | 0.001% |
+| `test_StressUltra_10000Iters_1MBids_TightAlt` | 10 000 | 1e12 | 20.00 | tight alt | 0.001% |
+
+The mega + ultra regimes extend coverage past the Rust ceiling of 100
+iterations; per-call `liquidate` gas is asserted ≤ 600k inside the
+mega/ultra helper, confirming the Stream5 compute-on-read flow is
+genuinely O(1) at production scale. Cumulative wall budget for the
+10k regime is ~2.9e9 gas; `foundry.toml` lifts `block_gas_limit` to
+accommodate. Documented in `audit/STREAM5-STRESS-PORT.md`.
+
+The 8 Rust-mirror regimes face one Solidity-port-specific quirk: the
+contract caps `MAX_BID_THRESHOLD = 1e7` (LiqQueue.sol:100), so for
+regimes 1, 3, 4, 5, 7, 8 the per-iteration bid exceeds the active
+threshold and lands waiting. The lazy promotion path (LQ-D-03,
+`_processWaitingBids`) at the head of each subsequent `liquidate`
+activates it — by induction the test produces the same active-bid
+trajectory as the Rust version with the much higher 1e13 threshold.
+Confirmed empirically: drift < 0.001% in all 10 regimes.
+
+Participates in invariants: `inv_max_premium_within_bounds`,
+`inv_bid_threshold_within_bounds`, `inv_owner_governance_distinct`,
+`inv_consumption_lowest_premium_first`, `inv_no_reply_handlers`,
+`inv_no_stability_pool`, `inv_only_positions_liquidates`,
+`inv_no_unilateral_capital_loss_path_LQ`.
+
+---
+
+## 2. Entry points (per contract)
+
+### 2.A `Cdp`
+
+#### 2.A.1 `deposit(uint256 positionId, address positionOwner, CdpInternal.Fund[] funds) → finalPositionId`
+
+(Cdp.sol:579-673; cdp.qnt:550-601; Rust `positions.rs:142`.)
+
+- **Auth:** any address; the deposit is credited to `positionOwner`,
+  but the asset is pulled FROM `msg.sender`. `nonReentrant`,
+  `notFrozen`.
+- **Preconditions:**
+  - `funds.length > 0` → else `EmptyFunds()`.
+  - `positionOwner != address(0)` → else `ZeroAddress()`.
+  - `CdpInternal.assertNoDuplicateFunds(funds)` → mirror of Rust
+    `duplicate_asset_check`; reverts `AssetNotInBasket(d)` on a dupe.
+  - `positionId == 0` is the "create-new" sentinel. If new and
+    `userPositionIds[positionOwner].length >= MAX_POSITIONS_AMOUNT`,
+    revert `TooManyPositions()`.
+  - For each `f` in `funds`: `f.amount > 0` (else `ZeroAmount()`).
+- **State writes:**
+  - New position: bumps `currentPositionId++`, pushes id into
+    `userPositionIds[positionOwner]`, initialises `StoredPosition`
+    with `exists=true`, `lastAccrued = now`.
+  - For each fund: increments `p.collateral_assets[i].asset_amount`
+    (or appends a fresh `CAsset` if absent — reading `max_LTV` via
+    `Collateral.currentMaxLTV(denom)` per AUTONOMOUS_COLLATERAL.md §1;
+    bootstrap path uses `MAX_LTV_HARD_CAP`); updates
+    `max_LTV` and `max_borrow_LTV` on existing entries.
+  - `collateralRateAssurance[denom] += amount`.
+  - If `supplyCapIndex[denom] != 0`:
+    `supplyCaps[idx].current += amount`; `_enforceSupplyCap`.
+- **External calls:**
+  - `Tokenfactory.pull(assetToken[f.denom], msg.sender, this, f.amount)`
+    iff `assetToken[denom] != address(0)`.
+  - `Collateral.currentMaxLTV(f.denom)` iff `collateral != address(0)`.
+- **Events:** `Deposit(positionOwner, finalPositionId, f.denom, f.amount)` per fund.
+- **Postconditions:**
+  - `_assertCollateralRateAlignment()` succeeds (Cdp.sol:1478).
+  - `p.collateral_assets` has no duplicate denoms.
+  - For every touched denom `d`,
+    `collateralRateAssurance[d] = sum over positions of asset_amount(d)`.
+- **Failure modes / recovery:**
+  - Duplicate fund denom → revert; caller retries with deduplicated
+    funds.
+  - Supply-cap breach → revert `SupplyCapExceeded`; caller waits for
+    other positions to repay/close, or governance raises the cap.
+  - Tokenfactory pull revert (insufficient allowance / balance) →
+    revert; caller approves the token.
+
+#### 2.A.2 `withdraw(uint256 positionId, CdpInternal.Fund[] funds)`
+
+(Cdp.sol:684-763; cdp.qnt:643-687; Rust `positions.rs:413`.)
+
+- **Auth:** owner-of-position; `nonReentrant`, `notFrozen`.
+- **Preconditions:**
+  - `funds.length > 0`; deduplicated; position exists and owner matches.
+  - Per asset: `Collateral.requireWithdrawAllowed(denom)` enforces the
+    AUTONOMOUS_COLLATERAL.md §2 hard no-withdraw lock during the 90-day
+    onboarding window.
+  - Per asset: `_requirePriceSafe(denom)` — Parity C-5.
+  - Per fund: `_findStoredCassetIdx(p, denom) != type(uint256).max` and
+    `p.collateral_assets[idx].asset_amount >= funds[i].amount`.
+- **State writes:**
+  - `_accruePosition(p)` first (so the post-action solvency check uses
+    fresh debt).
+  - Per fund: decrement `asset_amount`; if drained to zero,
+    `_spliceCollateralEntry` (audit M-6).
+  - `collateralRateAssurance[denom] -= amount` (saturating).
+  - `supplyCaps[idx].current -= amount` (saturating); re-run
+    `_enforceSupplyCap`.
+  - `Tokenfactory.send(token, msg.sender, amount)` per fund.
+  - `_refreshLtvFromCollateral(p)` on remaining entries.
+  - Post-mutation solvency check on the in-memory snapshot using
+    oracle-resolved prices.
+- **External calls:** `Collateral`, `oracle.isPriceSafe`,
+  `oracle.getPrice` (via `_resolvePrices`), `Tokenfactory.send`.
+- **Events:** `Withdraw(owner, positionId, denom, amount)` per fund.
+- **Postconditions:**
+  - `!CdpInternal.insolvent(mp(p), prices)` → else
+    `InsolventAfterAction()`.
+  - `_assertCollateralRateAlignment` holds.
+- **Failure modes:**
+  - Asset frozen by §2 onboarding window → revert.
+  - Oracle unsafe → revert `PriceUnsafe(denom)`.
+  - Post-withdraw insolvency → revert; caller withdraws less.
+
+#### 2.A.3 `increaseDebt(uint256 positionId, bytes32 borrowAsset, uint256 amount)`
+
+(Cdp.sol:772-865; cdp.qnt:603-641; Rust `positions.rs:1465`.)
+
+- **Auth:** owner-of-position; `nonReentrant`, `notFrozen`.
+- **Preconditions:**
+  - `amount > 0`; position exists; caller is owner.
+  - Per-position single-borrow-asset (M-7): if `p.borrowAsset == 0`
+    it is set to `borrowAsset`; otherwise must match exactly.
+  - `Collateral.requireBorrowAllowed(borrowAsset,
+    totalBorrowedAgainstAsset[borrowAsset], amount,
+    _lentIntoTranche(borrowAsset))` (AUTONOMOUS_COLLATERAL.md §3).
+  - For each asset in `p.collateral_assets`: `_requirePriceSafe(denom)`.
+- **State writes:**
+  - `_accruePosition(p)` first.
+  - `segmentRate = _positionEffectiveRate(p)` (refreshes per-asset
+    adaptive rate, then computes value-weighted effective rate via
+    `CdpInternal.computeBorrowRate`).
+  - Tail-merge with the last `rate_segments[]` entry when
+    `last.rate == segmentRate` (M-8 fix); else push a new
+    `RateSegment(amount, segmentRate)`.
+  - `creditMinted += amount`,
+    `totalBorrowedAgainstAsset[borrowAsset] += amount`,
+    `supplyCaps[idx].debt_total += amount`.
+  - `Debt.mintBorrow(msg.sender, amount)` mints CDT.
+- **External calls:** `Collateral`, `oracle.isPriceSafe`, `Debt.mintBorrow`,
+  and transitively `ltvDisco.comparativeSupply` /
+  `ltvDisco.queryAverageLTV` / `oracle.getPrice` via
+  `_refreshAdaptiveRate`.
+- **Events:** `DebtIncreased(owner, positionId, borrowAsset, amount)`.
+- **Postconditions:**
+  - `!CdpInternal.insolvent(mp(p), prices)`.
+  - `totalDebt(p) >= debtMinimum`.
+- **Failure modes:**
+  - Wrong borrow asset → `WrongBorrowAsset`; caller closes existing
+    position first or switches.
+  - Insolvency / below-minimum → revert; caller deposits more or
+    borrows less.
+  - `Debt.mintBorrow` revert (cap, quota, circuit breaker) → revert.
+
+#### 2.A.4 `repay(uint256 positionId, address positionOwner, uint256 amount, bytes32 borrowAsset)`
+
+(Cdp.sol:885-962; cdp.qnt:689-725; Rust `positions.rs:898-916`.)
+
+- **Auth:** anyone may repay (`positionOwner` is the target); the CDT
+  is pulled from `msg.sender`. `nonReentrant`, `notFrozen`.
+- **Preconditions:** `amount > 0`; position exists; matches owner.
+- **State writes:**
+  - `_accruePosition(p)`; snapshot `currentDebt = totalDebt(mp(p))`.
+  - Clamp `effectiveAmount = min(amount, currentDebt)`; `excess =
+    amount - effectiveAmount` (Parity M-6).
+  - `Tokenfactory.pull(cdt, msg.sender, this, amount)`;
+    `Tokenfactory.burn(cdt, this, effectiveAmount)`;
+    `Tokenfactory.send(cdt, msg.sender, excess)` if excess > 0.
+  - LIFO drain: `pending_interest` first, then `rate_segments` tail
+    until `remaining == 0` (pop drained segments).
+  - `creditMinted -= effectiveAmount` (saturating).
+  - `totalBorrowedAgainstAsset[borrowAsset] -=` and
+    `supplyCaps[idx].debt_total -=` (saturating).
+- **External calls:** `Tokenfactory.pull/burn/send` on the CDT token
+  (read via `debtContract.cdt()`).
+- **Events:** `Repaid(positionOwner, positionId, effectiveAmount)`.
+- **Postconditions:**
+  - If `remainingDebt > 0`, then `remainingDebt >= debtMinimum`
+    (audit M-5, post-decrement).
+- **Failure modes:** `AmountAboveDebt(amount, currentDebt)` if
+  `effectiveAmount == 0`; `DebtBelowMinimum` if a partial repay would
+  leave a dust position.
+
+#### 2.A.5 `liquidate(uint256 positionId, address positionOwner)`
+
+(Cdp.sol:977-1107; cdp.qnt:727-772; Rust `liquidations.rs:73-82`.)
+
+- **Auth:** any caller (a permissionless keeper path); `nonReentrant`,
+  `notFrozen`.
+- **Preconditions:**
+  - Position exists; owner matches.
+  - Post-unfreeze grace: if `freezeTimer.endTime != 0` and `now <
+    freezeTimer.endTime + 1h`, revert `LiquidationGraceActive`.
+  - `_accruePosition(p)`; `CdpInternal.insolvent(mp(p), prices)`
+    (else `InsolventAfterAction()`).
+  - For each position asset: `_requirePriceSafe(denom)` (Parity C-5).
+- **State writes (B-1 fix; Track 1.C):**
+  1. `repayPropagation = LiquidationPropagation(positionOwner,
+     positionId, msg.sender, 0, true)`.
+  2. `liquidationEngine.liquidate(positionId, positionOwner)` runs the
+     9-step cascade.
+  3. AFTER the engine returns, the CDP wipes per-position state to
+     prevent replay (Cdp.sol:1030-1090):
+     - Capture `prevDebt = totalDebt(mp(p))` and `borrowAssetCached`.
+     - `delete p.rate_segments`; `p.pending_interest = 0`.
+     - `totalBorrowedAgainstAsset[borrowAssetCached] -= prevDebt`
+       (saturating); `supplyCaps[idx].debt_total -=` same.
+     - `creditMinted -= prevDebt` (saturating).
+     - For each collateral entry: decrement
+       `collateralRateAssurance[d]` and `supplyCaps[d].current`
+       (saturating).
+     - `delete p.collateral_assets`; `delete _affiliations[pid]`;
+       `p.exists = false`.
+  4. `liquidationStatsLength = (liquidationStatsLength + 1) %
+     (liquidationStatLimit + 1)` (ring-buffer; M-9).
+  5. `repayPropagation.active = false`.
+- **External calls:** `ILiquidationEngine.liquidate` (which in turn
+  drives every Phase-D organ — see §3.B).
+- **Events:** `PositionLiquidated(owner, positionId)`.
+- **Postconditions:**
+  - `!_positions[positionId].exists`.
+  - `_assertCollateralRateAlignment()` holds.
+  - Any unabsorbed bad debt is routed through `_absorbBadDebt` via
+    `LE → Cdp.recordPendingBadDebt`.
+- **Failure modes:** Post-cascade state-wipe is unconditional; the
+  engine must absorb whatever it can, and the residual feeds the
+  waterfall. Replay liquidations on the same id revert at
+  `PositionNotFound` (because `exists=false`).
+
+#### 2.A.6 `closePosition(uint256 positionId, uint256 closePercentage, bytes32 borrowAsset)`
+
+(Cdp.sol:1120-1237; cdp.qnt:795-847.) `nonReentrant`, `notFrozen`,
+owner-only.
+
+- **Preconditions:** `closePercentage > 0`; clamped to
+  `DECIMAL_FRACTIONAL` (Parity Min-1); `borrowAsset` matches
+  `p.borrowAsset` if set.
+- **State writes:** `_accruePosition`; `closeAmount = clamped *
+  totalDebt / 1e18`; pull CDT and burn; LIFO drain; decrement global
+  ledgers; for each collateral asset, payout = `entry.asset_amount *
+  clamped / 1e18`; push back via `Tokenfactory.send`; splice drained
+  entries. On full close (`clamped == 1e18`), `delete
+  _affiliations[positionId]`.
+- **Postconditions:** `remainingDebt == 0 ∨ remainingDebt >= debtMinimum`.
+- **Events:** `PositionClosed(owner, positionId)`; per-asset
+  `Withdraw` events for the payout.
+
+#### 2.A.7 `accrue(address positionOwner, uint256[] positionIds)` / `accrueGlobal()`
+
+(Cdp.sol:1250-1299.) `nonReentrant`, `notFrozen`. Drives
+`_accruePosition` over every id and then ticks `Debt.accrueInterest`
+with the server-derived `elapsed = now - basket.last_accrued`. Audit
+C-4: `elapsed` parameter is REMOVED from the public surface.
+
+#### 2.A.8 `setAffiliate(uint256 positionId, address affiliate, uint256 fee, bytes32 label)`
+
+(Cdp.sol:1309-1333.) `nonReentrant`, owner-only. Parity M-2/M-3:
+`fee == 0` is allowed; existing affiliate may self-update; cap of
+`AFFILIATE_LIMIT_PER_POS`.
+
+#### 2.A.9 `recordPendingBadDebt(bytes32 asset, uint256 amount)`
+
+(Cdp.sol:1352-1357.) `onlyEngine` (Parity M-3) — intentionally NOT
+`nonReentrant` because this is an intra-protocol callback from inside
+`liquidate()`. Sets `pendingBadDebt += amount` then immediately drains
+it through `_absorbBadDebt(asset, head)`.
+
+#### 2.A.10 `handleAuctionShortfall(bytes32 asset, uint256 shortfall)`
+
+(Cdp.sol:1403-1423.) `onlyAuction`, `nonReentrant`,
+`override ICdpAuctionShortfallHandler`. Re-enters the waterfall at
+step 3 (junior → senior → haircut) — BAD_DEBT_WATERFALL §2.3.
+
+#### 2.A.11 Owner-only setters (post Phase O Stream 3.D)
+
+`setAssetToken`, `setCreditPrice`, `setCdtDenom`, `registerSupplyCap`.
+Constraints: `onlyOwner`. The Stream 3.A cross-organ setters
+(`setOracle`, `setLiquidationEngine`, `setAuctionContract`,
+`setRevenueDistributor`, `setLtvDisco`, `setTransmuter`) were folded
+into a single one-shot `initialize(...)` and are no longer
+individually owner-gated. The Stream 3.D Category-C/E setters
+(`setBasketFrozen`, `setCpcTargetCreditPrice`,
+`setLentIntoTrancheView`, `setLentIntoTrancheValue`) were deleted:
+the freeze flag is now autonomous (`basketFrozenAutonomous` flipped
+only by `triggerAutonomousFreeze` / `tryClearBasketFreeze`); the CPC
+target is the compile-time constant
+`Cdp.CPC_TARGET_CREDIT_PRICE = MembraneConstants.DECIMAL_FRACTIONAL`;
+and the per-asset "lent into tranche" figure is read live from the
+wired Transmuter via `ITransmuterTrancheView.trancheTotalStaked`.
+
+### 2.B `Debt`
+
+#### 2.B.1 `accrueInterest(uint256 elapsed)`
+
+(Debt.sol:164-171.) `onlyCdp`. Computes `delta =
+mulRatio(basket.cdt_minted * basket.base_interest_rate * elapsed,
+…, DECIMAL_FRACTIONAL * SECONDS_PER_YEAR)`; increments
+`basket.pending_revenue`; stamps `basket.last_accrued = now`.
+Reverts on `elapsed == 0`. Calls `_checkInvariants()` at end.
+
+#### 2.B.2 `mintBorrow(address recipient, uint256 amount)`
+
+(Debt.sol:177-204.) `onlyCdp`. Preconditions: `amount > 0`,
+`!basket.circuit_breaker`. Rolls the window when
+`now >= window_start + DAILY_WINDOW_S`. Enforces
+`borrowWindow.minted_in_window + amount <= _windowQuota()` and
+`basket.cdt_minted + amount <= basket.debt_cap`. Mints CDT via
+`Tokenfactory.mint(cdt, recipient, amount)`. Invariant guard at end.
+
+#### 2.B.3 `takeRevenue()`
+
+(Debt.sol:212-221.) `onlyCdp`. Drains `basket.pending_revenue` and
+mints that amount to `revenueDistributor`. Reverts if RevDist is
+unset.
+
+#### 2.B.4 `burnAgainstBadDebt(uint256 amount)`
+
+(Debt.sol:242-260.) `onlyAuction` (REMEDIATION A-D-09). Pulls
+`amount` of CDT from the auction, burns it via
+`Tokenfactory.burn(cdt, this, amount)`, then
+`basket.cdt_minted = satSub(basket.cdt_minted, amount)`.
+
+#### 2.B.5 Admin
+
+`setRevenueDistributor`, `setAuction`, `tripCircuitBreaker`,
+`_applyConfigChange(fieldId, newValue)` with fields
+`debt.debt_cap`, `debt.base_interest_rate`, `debt.borrow_limit_pct`.
+Each writes invariants at end.
+
+### 2.C `LiquidationEngine`
+
+#### 2.C.1 `liquidate(uint256 positionId, address owner_)`
+
+(LiquidationEngine.sol:541-572.) `nonReentrant` (LE-D-14). The
+external entrypoint. Reverts on `owner_ == 0`. Runs the 9-step
+cascade (see §6).
+
+#### 2.C.2 Owner-only setters
+
+`setLiqQueue`, `setDebtAuction`, `setBadDebtSink`,
+`setTransmuterAssign`, `setPositionView`, `setFeeExtractor`,
+`setCollateralToken`, `setProtocolFeeRecipient`. Plus
+`_applyConfigChange` for `le.liq_fee` (≤ `MAX_LIQ_FEE_LE`),
+`le.liquidation_delay` (> 0), `le.credit_denom` (`bytes32`).
+
+#### 2.C.3 `sweep(IERC20 token, address to, uint256 amount)`
+
+(LiquidationEngine.sol:1305-1308.) `onlyOwner`, `nonReentrant`.
+Admin escape hatch for protocol fees pooled in the engine when
+`protocolFeeRecipient == 0`.
+
+### 2.D `LiqQueue`
+
+#### 2.D.1 `addQueue(bytes32 bidFor, uint256 maxPremium_, uint256 bidThreshold_, IERC20 collateral)`
+
+(LiqQueue.sol:321-351.) Auth: owner OR `config.positionsContract`.
+Validates premium and threshold; initialises `maxPremium + 1` slots
+with `productSnapshot = 1e18` (qnt:275); writes `collateralToken[bidFor]`.
+
+#### 2.D.2 `updateQueue(bidFor, maxPremiumSet, maxPremium_, bidThresholdSet, bidThreshold_)`
+
+(LiqQueue.sol:362-398.) `onlyOwner`, `nonReentrant`. Initialises any
+newly-exposed slots so `productSnapshot > 0`. Mutates
+`q.maxPremium` and `q.bidThreshold` per setter flags.
+
+#### 2.D.3 `submitBid(bytes32 bidFor, uint256 liqPremium_, uint256 bidAmount, address bidOwner) → bidId`
+
+(LiqQueue.sol:411-478.) `nonReentrant`. Preconditions:
+`bidAmount > 0`, `bidAmount >= config.minimumBid` (LQ-D-08),
+queue exists, `liqPremium_ <= q.maxPremium`. Either appends to
+`bids[]` (active path) if
+`s.totalBidAmount + bidAmount < q.bidThreshold + config.minimumBid`,
+else to `waitingBids[]` (waiting path) capped by
+`config.maximumWaitingBids`. Pulls CDT via `Tokenfactory.pull`.
+Increments `q.currentBidId`. Indexes via `bidIndex[asset][bidId]`.
+
+#### 2.D.4 `retractBid(bytes32 bidFor, uint256 bidId, uint256 amount) → retracted`
+
+(LiqQueue.sol:491-561.) `nonReentrant`. Owner-of-bid only. Accrues
+pending collateral on active bids, then refunds CDT and pays out
+pending collateral. Rejects partial retract leaving residue
+`0 < r < config.minimumBid` (LQ-D-04). On full retract, removes
+bid via swap-and-pop and clears `bidIndex` entry.
+
+#### 2.D.5 `liquidate(bytes32 asset, uint256 maxAmount, uint256 sentAmount, address /* owner_ */) → (amountSold, amountReceived)`
+
+(LiqQueue.sol:577-693.) `nonReentrant`. Auth: `msg.sender ==
+config.positionsContract`. Preconditions: `maxAmount > 0`,
+`sentAmount > 0`, queue exists, `collToken.balanceOf(this) >=
+sentAmount` (defense-in-depth confirming the engine's Step 3
+pre-funded the queue; M1-LE-1).
+
+Algorithm:
+1. Lazy-promote waiting bids via `_processWaitingBids` over every
+   premium ∈ [0, q.maxPremium].
+2. Walk slots ascending. For each non-empty slot:
+   - `cdtToConsume = min(slotTotal, cdtBudget)`.
+   - `slotCollateral = mulDiv(sentAmount, cdtToConsume, wantTotal)` (floor).
+   - If `cdtToConsume == slotTotal`: `_drainSlot` (REMEDIATION
+     (M1-LQ-1) supersedes LQ-D-01: pre-accrues each bid, migrates its
+     pending collateral into `claimableCollateral[asset][bidder]`,
+     swap-and-pop deletes the bid from `s.bids[]` + `bidIndex`, bumps
+     epoch; leaves `s.bids[]` empty so subsequent drain cycles cannot
+     accumulate stale records).
+   - Else: `_partialDraw` — O(1) Rust-parity path (Stream5 / CL-5 /
+     LQ-D-12 closure). Updates only the slot's
+     `(productSnapshot, sumSnapshot, totalBidAmount)` and writes
+     `epochScaleSum[(epoch, scale)] = sumSnapshot`. Implements the
+     1e9 scale-bump (`bid.rs:672-680`) when the post-draw product
+     would truncate below `SCALE_FACTOR`. Per-bid live values are
+     resolved on read via `_calculateRemainingBid` /
+     `_calculateLiquidatedCollateral` and settled at claim/retract
+     time by `_accrueBid`.
+3. Burn `cdtConsumed` of CDT via `Tokenfactory.burn`.
+4. Refund un-allocated collateral if `collateralAllocated < sentAmount`.
+
+#### 2.D.6 `claimLiquidations(bytes32 asset, uint256[] bidIds) → total`
+
+(LiqQueue.sol.) `nonReentrant`. Owner-of-bid only on each non-empty
+`bidIds` entry. Requires strictly-increasing `bidIds` (Finding #5)
+when the array is non-empty.
+
+REMEDIATION (M1-LQ-1): `bidIds` may be empty when the caller's only
+outstanding payout is the per-bidder aggregate
+`claimableCollateral[asset][msg.sender]` populated by `_drainSlot`.
+Otherwise empty `bidIds` reverts `ZeroAmount`.
+
+For each active bid in `bidIds`: `_accrueBid`, then zero
+`pendingLiquidatedCollateral`. At the end of the loop, the
+per-bidder `claimableCollateral[asset][msg.sender]` aggregate is also
+drained (zeroed + added to `total`). Sends `total` collateral via
+`Tokenfactory.send`.
+
+#### 2.D.7 Admin
+
+`setPositionsContract` (`onlyOwner`), `updateConfig`
+(`onlyOwner`, `nonReentrant`), `_applyConfigChange` for
+`liqqueue.waiting_period`, `liqqueue.minimum_bid`,
+`liqqueue.maximum_waiting_bids`, `liqqueue.positions_contract`,
+`liqqueue.osmosis_proxy`.
+
+---
+
+## 3. Cross-organ interactions
+
+### 3.A `Cdp.liquidate` → `LiquidationEngine.liquidate` (9-step cascade)
+
+```
+caller ─keeper──▶ Cdp.liquidate(positionId, owner)
+       │
+       │  [STEP 1] post-unfreeze grace check + accrue + insolvency check
+       │  [STEP 2] _requirePriceSafe per asset
+       │  [STEP 3] repayPropagation = (owner, pid, caller, 0, true)
+       │
+       └────────▶ LiquidationEngine.liquidate(pid, owner)
+                        │
+                        │  Build memory propagation `p`.
+                        │  Step 1 → 2 → (early-exit?) → 9 → 3 → 4 → 5 → 6 → 7 → 8
+                        ▼
+                  (see §6 full step-by-step)
+
+       ◀────── returns
+       │
+       │  [STEP 4.5 — B-1 fix] zero p.rate_segments, pending_interest,
+       │                   collateral_assets, affiliations;
+       │                   decrement creditMinted, totalBorrowedAgainstAsset,
+       │                   supplyCaps; flip p.exists = false.
+       │  [STEP 5] liquidationStatsLength ring-buffer
+       │  [STEP 6] _assertCollateralRateAlignment
+       │  repayPropagation.active = false
+       ▼
+   PositionLiquidated event.
+```
+
+### 3.B `LiquidationEngine` → `LiqQueue.liquidate` (post-Track-1 pre-funded queue)
+
+The pre-Track-1 path had Step 3 emit a `pullFee` to the queue's
+address **and** LiqQueue.liquidate then pulled `sentAmount` from
+`msg.sender` (the engine). M1-LE-1 closed the double-pull by removing
+the queue's pull and replacing it with a balance-check (defense-in-depth):
+
+```
+LE._step3_lqQueueTransfer(p):
+    for each collateral asset i:
+        feeExtractor.pullFee(pid, owner, asset, collateralAmounts[i],
+                             recipient = address(liqQueue))
+            // physically moves tokens from CDP/Collateral lockbox → LiqQueue
+
+LE._step4_lqQueue(p):
+    for each asset i (until totalRepaid >= totalDebt):
+        maxAmount = mulRatio(collAmount, cAssetPrices[i], creditPrice)   // CDT-equiv
+        (amountSold, amountReceived) = liqQueue.liquidate(
+            asset, maxAmount, collAmount, owner)
+        p.totalRepaid += amountReceived
+
+LiqQueue.liquidate(asset, maxAmount, sentAmount, _owner):
+    require msg.sender == positionsContract        // = LiquidationEngine
+    if collateralToken[asset] != 0:
+        require collToken.balanceOf(this) >= sentAmount  // M1-LE-1 check
+    _processWaitingBids(asset, every premium)
+    walk slots ascending, drain or partialDraw each
+    burn cdtConsumed of CDT
+    refund (sentAmount - collateralAllocated) via collToken.send
+```
+
+### 3.C Bad-debt waterfall cascade
+
+```
+LE._step7_claimUpdate(p):
+    badDebt = totalRepaid >= totalDebt ? 0 : totalDebt - totalRepaid
+    if badDebt > 0:
+        badDebtSink.recordPendingBadDebt(creditDenom, badDebt)
+        ─────────────────────────▶ Cdp.recordPendingBadDebt(asset, amount)
+                                          (onlyEngine; not nonReentrant)
+                                          │
+                                          │  pendingBadDebt += amount
+                                          │  head = pendingBadDebt
+                                          │  pendingBadDebt = 0
+                                          ▼
+                                   _absorbBadDebt(asset, head):
+                                      // §1 Reserve drain
+                                      reserveAbsorbed =
+                                         revenueDistributor.absorbFromReserve(residual)
+                                      residual -= reserveAbsorbed
+
+                                      // §2 Disco auction reservation
+                                      discoReserved =
+                                         ltvDisco.queueAuction(asset, residual)
+                                      residual -= discoReserved
+
+                                      // §3 Junior tranche slash
+                                      juniorAbsorbed =
+                                         transmuterJunior.absorbFromJunior(asset,
+                                                                           residual)
+                                      residual -= juniorAbsorbed
+
+                                      // §4 Senior tranche slash
+                                      (seniorAbsorbed, haircut) =
+                                         transmuterSenior.absorbFromSenior(asset,
+                                                                           residual)
+
+                                      emit BadDebtAbsorbed(asset, amount,
+                                            reserveAbsorbed, discoReserved,
+                                            juniorAbsorbed, seniorAbsorbed,
+                                            haircut)
+```
+
+Notes:
+- Disco's auction termination shortfall re-enters via
+  `Auction → Cdp.handleAuctionShortfall(asset, shortfall)`, which runs
+  steps 3+4+haircut again on the shortfall (Cdp.sol:1403-1423).
+- The senior haircut claim is recorded inside the Senior Transmuter
+  (§5 of the waterfall) and refilled by RevenueDistributor; the CDP
+  does not see it directly.
+- Each step has `address(0)` guards so a partially-wired bootstrap
+  cascade gracefully forwards the residual to the next step. The
+  invariant `pending_bad_debt_nonneg` (CdpInvariants) is preserved
+  because each absorber returns `≤ residual`.
+
+### 3.D `Cdp._refreshAdaptiveRate` reads from Disco + Oracle
+
+```
+Cdp._refreshAdaptiveRate(denom):
+    if ltvDisco == 0: write base rate, return
+    discoView = ILtvDiscoRateView(ltvDisco)
+    (assetDeposit, totalDeposit) = _discoSupplyAggregates(discoView, denom)
+        try discoView.comparativeSupply(denom)        // try/catch — never DoS
+        for each supplyCap[i]: try comparativeSupply
+    (assetTvl, totalTvl) = _basketTvlAggregates(denom)
+        for each supplyCap[i]: try oracle.getPrice
+    discoLtv = _safeDiscoLtv(discoView, denom)        // try queryAverageLTV
+    insurance = CdpInternal.insuranceRatio(...)
+    lendingPoolRate = CdpInternal.lendingPoolComparativeRate(base, insurance)
+    discoRate = CdpInternal.discoComparativeRate(base, discoLtv)
+    destination = CdpInternal.averageInducedRate(lendingPoolRate, discoRate,
+                                                 ratesConfig.maxAdaptiveRate)
+    cdtPrice = _creditPriceForController()
+        try oracle.isPriceSafe(cdtDenom)
+        try oracle.getPrice(cdtDenom)
+        fallback creditPriceSnapshot, then cpcTargetCreditPrice
+    destination = CdpInternal.applyCreditPriceController(
+        destination, cdtPrice, cpcTargetCreditPrice, cpcMarginOfError,
+        cpcMultiplier)
+    smoothed = CdpInternal.adaptiveSmoothRate(
+        currentAdaptiveRate[denom], destination,
+        now - rateLastAccruedAt[denom], minAdaptiveRate, maxAdaptiveRate,
+        adjustmentSpeed)
+    currentAdaptiveRate[denom] = smoothed
+    rateLastAccruedAt[denom] = now
+```
+
+Every external read is wrapped in `try/catch` so a broken oracle or
+unbooted Disco cannot DoS the borrow path.
+
+### 3.E `Cdp.liquidate` post-cascade position state mutation (B-1 fix)
+
+The cascade physically moves collateral (to LiqQueue, sell-wall, fee
+recipients) and routes residual debt through `recordPendingBadDebt`.
+The position's stored state was *not* mutated by the engine, so the
+CDP zeros it itself (Cdp.sol:1030-1090). Sequence:
+
+1. Capture `prevDebt = totalDebt(mp(p))` and `borrowAssetCached =
+   p.borrowAsset`.
+2. Wipe `rate_segments`, `pending_interest`.
+3. Decrement `totalBorrowedAgainstAsset[borrowAssetCached] -= prevDebt`
+   and `supplyCaps[idx].debt_total -= prevDebt` (saturating).
+4. Decrement `creditMinted -= prevDebt` (saturating).
+5. For each collateral entry: decrement
+   `collateralRateAssurance[d]` and `supplyCaps[d].current`
+   (saturating).
+6. `delete p.collateral_assets`, `delete _affiliations[positionId]`,
+   `p.exists = false`.
+
+This is the single most safety-critical mutation in the credit core:
+without it, every liquidation could be replayed by anyone, double-paying
+caller fees and double-routing bad debt.
+
+### 3.F Deployment-vault venue recall (Stream 4)
+
+REMEDIATION (Stream 4 / DV-1..DV-7). Spec source:
+`specs/AUTONOMOUS_COLLATERAL.md §11`. Rust ref:
+`membrane-core/contracts/cdp/src/liquidations.rs:600-689`.
+
+User-facing model: a position's owner may deploy borrowed CDT to one or
+more external yield venues (`IDeployableVenue` implementations) without
+risking liquidation of the underlying collateral — the protocol recalls
+the deployed CDT FIRST and only seizes collateral for what remains.
+
+State surface:
+
+- `_positions[positionId].deployedTo[]` — bounded list (≤ 3) of
+  `(venue, deployedAmount)` tuples.
+- `globalVenueBannedUntil[venue]` — protocol-wide cooldown registry.
+
+User-facing externals (`Cdp.sol`):
+
+- `registerDeploymentVenue(positionId, venue, deployedAmount)`. Owner
+  only. Rejects: position-not-found, not-owner, cap-reached
+  (`TooManyDeploymentVenues(3)`), already-registered
+  (`VenueAlreadyRegistered`), currently-banned
+  (`VenueGloballyBanned(venue, until)`), and venue-empty
+  (`VenueHasNoFunds`). The empty-check probes
+  `IDeployableVenue.retrievableCdt(msg.sender)` immediately — a revert
+  or zero return is treated as no-funds (rejects bogus pointers).
+- `deregisterDeploymentVenue(positionId, venue)`. Owner only.
+  Swap-and-pop O(1). Reverts with `VenueNotRegistered` if absent.
+- `getDeployedTo(positionId)` view, `deployedToLength(positionId)` view.
+
+Engine-only externals (gated by `onlyEngine`):
+
+- `applyVenueRecall(positionId, venue, recalledAmount)`. Reduces the
+  position's debt by `min(recalledAmount, currentDebt)` using a LIFO
+  drain (mirrors `repay`), decrements cross-organ ledgers
+  (`creditMinted`, `totalBorrowedAgainstAsset`,
+  `supplyCaps[].debt_total`), updates the venue's informational
+  `deployedAmount`, and burns the equivalent CDT from the CDP's own
+  balance to keep `creditMinted` in lockstep with token supply.
+- `markVenueLiquidationFailed(positionId, venue)`. Swap-and-pop removes
+  the venue from the position and sets
+  `globalVenueBannedUntil[venue] = block.timestamp + VENUE_BAN_DURATION`
+  (1 day).
+
+Engine-side flow (`LiquidationEngine._step1_5_venueRecall`,
+LiquidationEngine.sol after Step 1):
+
+1. Skip when `positionView == address(0)` or `cdtToken == address(0)`
+   or position has zero debt.
+2. Fetch the venue list via `getDeployedTo`. Skip on revert.
+3. For each entry:
+   - Skip if `globalVenueBannedUntil[venue] > now`.
+   - Reserve `VENUE_VIEW_GAS_LIMIT + VENUE_LIQ_MIN_RESERVE_GAS` gas
+     before calling `retrievableCdt`. Break on insufficient gas.
+   - Gas-metered (`{gas: VENUE_VIEW_GAS_LIMIT}`) `retrievableCdt`. On
+     revert, call `markVenueLiquidationFailed` and continue. On
+     legitimate zero, skip without banning.
+   - Cap `sendAmount = min(retrievable, outstandingDebt)`.
+   - Reserve `VENUE_CALL_GAS_LIMIT + VENUE_LIQ_MIN_RESERVE_GAS` before
+     the mutating call. Break on insufficient gas.
+   - Measure `pre = cdt.balanceOf(address(this))`, gas-metered call
+     to `repayUserDebt`, measure `post`, compute
+     `delta = post - pre`. On revert → ban + continue. On zero-delta
+     → ban + continue. Otherwise:
+     - `cdt.safeTransfer(cdp, delta)` to forward physically-recalled
+       CDT to the CDP.
+     - `cdp.applyVenueRecall(positionId, venue, min(delta, outstanding))`.
+     - `p.totalRepaid += applied`.
+   - Break when `totalRepaid >= totalDebt` (position fully covered).
+
+Why GLOBAL ban (vs per-position) — DV-2 reasoning:
+
+A venue that misbehaves for one user is overwhelmingly likely buggy or
+adversarial for ALL users. Per-position bans would let a malicious
+venue keep griefing fresh positions ad infinitum. The 1-day global ban
+combined with the 150k / 500k gas budgets caps griefing at **one
+wasted liquidation per ban-window per venue, protocol-wide**. After
+the window expires, legitimate venues can be re-registered (so a
+transient outage doesn't permanently exile a benign vault).
+
+Why BALANCE-DELTA — DV-3 reasoning:
+
+`IDeployableVenue.repayUserDebt` returns an `actuallyReturned` figure
+but the protocol NEVER trusts it. The engine measures the CDT-balance
+delta on its own address across the call and uses that as the debt
+offset. A venue that lies (high or low), charges an internal fee, or
+delivers less than requested cannot mislead the protocol's debt
+accounting — only the physical transfer matters.
+
+Verification obligations (§9):
+
+- After `applyVenueRecall(p, v, a)`: `p.debt` decreased by exactly
+  `min(a, p.debtPre)`; `creditMinted` decreased by the same;
+  `totalBorrowedAgainstAsset[p.borrowAsset]` decreased by the same;
+  `supplyCaps[p.borrowAsset].debt_total` decreased by the same.
+- After `markVenueLiquidationFailed(p, v)`: `v ∉ p.deployedTo` AND
+  `globalVenueBannedUntil[v] == block.timestamp + VENUE_BAN_DURATION`.
+- For any `liquidate(p)` call: for each `(v, _) ∈ p.deployedTo_pre`,
+  `v` is either fully recalled, partially recalled, or banned. No
+  venue is silently skipped except (a) banned venues, (b) gas-reserve
+  breaks, (c) legitimate empty-retrievable returns.
+- Gas-griefing bound: no single `liquidate` call can spend more than
+  `len(deployedTo) × (VENUE_VIEW_GAS_LIMIT + VENUE_CALL_GAS_LIMIT)` on
+  Step 1.5 — capped at `3 × 650k = 1.95M gas`, well under block
+  limits.
+
+---
+
+## 4. Invariants
+
+### 4.A Per-contract invariants
+
+#### 4.A.1 `Cdp` (CdpInvariants.sol)
+
+| Name | Predicate | Proof obligation | Cost | Runtime |
+|---|---|---|---|---|
+| `inv_position_solvent_before_mint` | Pre-condition: for every position `p` after `increaseDebt`, `¬insolvent(p)` | `increaseDebt` STEP 6 reverts if `insolvent(mp(p), prices)` | structural | no-op |
+| **Invariant B** — `inv_position_solvent_post_op` | For every position `p` at the END of every state-mutating position-touching external (`deposit`, `withdraw`, `increaseDebt`, `repay`, `closePosition`, `liquidate`, `accrue`): `debt(p) × creditPrice ≤ ∑_i collateral_amount_i × oracle.getPrice(asset_i) × collateral.currentMaxLTV(asset_i)`. Re-derived from scratch with LIVE oracle + LIVE max-LTV reads (independent of cached `max_borrow_LTV` on the position). | `_assertPositionSolventPostOp(p)` reverts with `PositionUnsolventPostOp(positionId, debtUsd, backedUsd)`. Cost: O(`p.collateral_assets.length`), typically 1–3. | structural | revert |
+| `inv_credit_minted_nonneg` | `creditMinted ≥ 0` | All decrements (`repay`, `closePosition`, `liquidate`) use `satSub` | cheap | revert |
+| `inv_pending_revenue_nonneg` | `Debt.basket.pending_revenue ≥ 0` | `takeRevenue` zeroes; only mutators are `accrueInterest` (additive) | cheap | revert |
+| `inv_pending_bad_debt_nonneg` | `pendingBadDebt ≥ 0` | `recordPendingBadDebt` adds then zeroes; cascade is residual-non-negative by construction | cheap | revert |
+| `inv_max_positions_per_user` | `forall u: count(userPositionIds[u]) ≤ MAX_POSITIONS_AMOUNT` | `deposit` rejects new id when count == max | ghost | log (write-site enforced) |
+| `inv_affiliate_limit` | `forall pid: |_affiliations[pid]| ≤ AFFILIATE_LIMIT_PER_POS` | `setAffiliate` rejects on cap | ghost | log |
+| `inv_affiliate_fees_capped` | `forall a in _affiliations: a.fee ≤ affiliateFeeMax` | `setAffiliate` rejects if fee > max | ghost | log |
+| `inv_liq_fee_capped` | `liqFee ≤ MAX_LIQ_FEE` (= 5e16 in invariants library) | constructor + `_applyConfigChange("cdp.liq_fee")` | cheap | revert |
+| `inv_max_ltv_capped` | `forall sc in supplyCaps: collateral.currentMaxLTV(sc.asset_denom) ≤ MAX_LTV_HARD_CAP (99e16)` | governance of `Collateral`; bootstrapped via `MAX_LTV_HARD_CAP` | expensive | revert |
+| `inv_position_debt_at_minimum_or_zero` | `forall p: totalDebt(p) == 0 ∨ totalDebt(p) ≥ debtMinimum` | enforced by `repay`, `increaseDebt`, `closePosition` | structural | no-op |
+| `inv_supply_caps_respected` | `forall sc: sc.current ≤ sc.cap` (when cap is absolute) | `_enforceSupplyCap` on every increment | expensive | circuit-breaker |
+| `inv_liquidation_stats_capped` | `liquidationStatsLength ≤ liquidationStatLimit` | ring-buffer modulo | cheap | log |
+| `inv_owner_governance_distinct` | `owner ≠ governance` | `AccessControl._initAccessControl` rejects equality | cheap | revert |
+| `inv_no_unilateral_capital_loss_path_CDP` | `inv_liq_fee_capped ∧ inv_max_ltv_capped ∧ inv_owner_governance_distinct` | composite | cheap | revert |
+| `inv_deployment_venues_bounded` (Stream 4 / DV-1) | `forall pid: |_positions[pid].deployedTo| ≤ MAX_DEPLOYMENT_VENUES_PER_POSITION` (= 3) | `registerDeploymentVenue` reverts with `TooManyDeploymentVenues` at the cap; only owner-callable; `markVenueLiquidationFailed` only shrinks. | cheap | revert |
+| `inv_venue_recall_credit_minted_lockstep` (Stream 4 / DV-3) | After every successful `applyVenueRecall(p, v, a)`: `creditMinted` decremented by exactly `min(a, debtPre(p))` AND the matching CDT burn either succeeds OR the residual sits on the CDP awaiting admin sweep — supply never inflates. | `applyVenueRecall` uses `satSub` on `creditMinted` and burns from its own balance | structural | revert / log |
+| `inv_venue_global_ban_monotone` (Stream 4 / DV-2) | `globalVenueBannedUntil[v]` is only written by `markVenueLiquidationFailed` to `block.timestamp + VENUE_BAN_DURATION`; the value only goes up before the natural-time expiry. | only-engine modifier on the sole mutator | cheap | log |
+
+#### 4.A.2 `Debt` (DebtInvariants.sol)
+
+| Name | Predicate | Proof obligation | Cost | Runtime |
+|---|---|---|---|---|
+| `inv_accrued_interest_formula` | `pending_revenue == ∑ accrueInterest(prev_cdt_minted, base_rate, Δt)` | `accrueInterest` is the only writer | expensive | log |
+| `inv_debt_under_cap` | `basket.cdt_minted ≤ basket.debt_cap` | `mintBorrow` reverts if violated; config change rejects shrink below current | cheap | revert |
+| `inv_interest_rate_capped` | `basket.base_interest_rate ≤ MAX_INTEREST_RATE` (1e18) | constructor + config change | cheap | revert |
+| `inv_borrow_limit_pct_capped` | `borrow_limit_pct ≤ MAX_BORROW_LIMIT_PCT` (1e18) | constructor + config change | cheap | revert |
+| `inv_minted_in_window_under_quota` | `minted_in_window ≤ window_quota` | `mintBorrow` reverts on `newWindow > quota` | cheap | revert |
+| `inv_window_wellformed` | `window_start ≤ window_end` (= window_start + DAILY_WINDOW_S) | trivial; window rolls forward | cheap | revert |
+| `inv_no_unilateral_capital_loss_path_DBT` | composite of `inv_debt_under_cap ∧ inv_interest_rate_capped ∧ inv_borrow_limit_pct_capped` | composite | cheap | revert |
+
+Linked Lean theorem: `InterestAccrual.accrued_additive` proves that
+the discretized accrual is sub-additive over disjoint intervals, so
+`takeRevenue` can never drain more than the integrated interest.
+
+#### 4.A.3 `LiquidationEngine` (LiquidationEngineInvariants.sol)
+
+| Name | Predicate | Cost | Runtime |
+|---|---|---|---|
+| `inv_only_one_in_flight` | `¬(f1.active ∧ f2.active ∧ f1.pid ≠ f2.pid)` | cheap | revert |
+| `inv_outcome_well_formed` | `finalized ⇒ totalDebt > 0 ∨ totalCollateral > 0` (stub `|| true` in current code) | cheap | revert (effectively log) |
+| `inv_timer_window_wellformed` | `windowStart ≤ windowEnd` | cheap | revert |
+| `inv_stats_capped` | `_stats.length ≤ LIQUIDATION_STATS_CAP (500)` | cheap | log |
+| `inv_liq_fee_capped` | `liqFee ≤ MAX_LIQ_FEE_LE (5e16)` | cheap | revert |
+| `inv_liquidation_delay_positive` | `liquidationDelay > 0` | cheap | revert |
+| `inv_owner_governance_distinct` | `owner ≠ governance` | cheap | revert |
+| `inv_fee_cap_safety` | `liqFee ≤ MAX_LIQ_FEE_LE` (alias of above) | cheap | revert |
+| `inv_chain_complete_structural` | every entry to `liquidate` reaches Step 8 (timer-only path included) | structural | no-op |
+| `inv_no_unilateral_capital_loss_path_LE` | composite | cheap | revert |
+
+Linked Lean theorem: `LiqFeeCap.liq_fee_cap_safe` proves
+`_applyFeeCap` returns `(callerFee', protocolFee')` such that
+`(callerFee' + protocolFee') * repayValue ≤ collateralValue`.
+
+#### 4.A.4 `LiqQueue` (LiqQueueInvariants.sol)
+
+| Name | Predicate | Cost | Runtime |
+|---|---|---|---|
+| `inv_max_premium_within_bounds` | `q.maxPremium ≤ MAX_PREMIUM_HARD_CAP (1e18)` | cheap | revert |
+| `inv_bid_threshold_within_bounds` | `q.bidThreshold ≤ MAX_BID_THRESHOLD (1e30 in library; 1e7 at queue add)` | cheap | revert |
+| `inv_slots_match_max_premium` | `max_slots > 0` (stub) | cheap | revert |
+| `inv_bid_id_monotone` | `curr ≥ prev` after every `submitBid` | cheap | revert |
+| `inv_total_bid_amount_matches_active_sum` | `s.totalBidAmount == sum of s.bids[i].amount` (ghost) | ghost | log |
+| `inv_waiting_bids_capped` | `|s.waitingBids| ≤ config.maximumWaitingBids` (write-site enforced) | cheap | log |
+| `inv_active_bid_no_wait_end` | for every `b ∈ s.bids`, `b.waitEnd == 0 ∧ ¬b.waiting` | ghost | log |
+| `inv_waiting_bid_has_wait_end` | for every `b ∈ s.waitingBids`, `b.waitEnd > 0 ∧ b.waiting` | ghost | log |
+| `inv_product_snapshot_positive` | for every initialised slot, `s.productSnapshot > 0` (floor-clamped to 1 in `_partialDraw`) | ghost | log |
+| `inv_consumption_lowest_premium_first` | structural; the `for p in 0..maxPremium` loop in `liquidate` | structural | revert (constant true) |
+| `inv_no_reply_handlers` | structural | structural | revert |
+| `inv_no_stability_pool` | structural | structural | revert |
+| `inv_only_positions_liquidates` | `msg.sender == config.positionsContract` enforced at write site (`NotPositionsContract`) | structural | revert |
+| `inv_owner_governance_distinct` | cheap | revert |
+| `inv_no_unilateral_capital_loss_path_LQ` | composite | cheap | revert |
+
+### 4.B Cross-contract invariants
+
+| Name | Statement | Maintainers |
+|---|---|---|
+| `inv_cdt_supply_conservation` | `IERC20(cdt).totalSupply() == Debt.basket.cdt_minted + Debt.basket.pending_revenue - sum(unclaimed_burns)` | `Debt.mintBorrow` (mint), `Cdp.repay` / `closePosition` (burn), `Debt.takeRevenue` (mint to RevDist), `Debt.burnAgainstBadDebt` (burn) |
+| `inv_credit_minted_alignment` | `Cdp.creditMinted ≤ Debt.basket.cdt_minted` | `Cdp.increaseDebt` adds to both; `Cdp.repay/closePosition/liquidate` `satSub` the CDP side; `Debt.burnAgainstBadDebt` only decrements the Debt side. The ≤ direction is preserved because the Cdp side never independently increments. |
+| `inv_bad_debt_conservation` | At cascade settle: `amount_recorded_at_T0 == reserve_drained + disco_cdt_fulfilled + junior_slashed_total + senior_slashed_total + senior_haircut_claim` (BAD_DEBT_WATERFALL.md "Conservation invariant") | `_absorbBadDebt` emits one `BadDebtAbsorbed` event with all five legs; downstream invariants live in RevDist, LtvDisco, Transmuter. |
+| `inv_position_state_eradicated_after_liquidation` | After `Cdp.liquidate` returns, `_positions[pid].exists == false`, `_affiliations[pid] == []`, and the totals decrement to zero | Cdp.sol:1030-1090 (B-1 fix). |
+| `inv_collateral_rate_alignment` | For every `denom`, `collateralRateAssurance[denom] == sum over p of asset_amount(denom)` | Every deposit/withdraw/closePosition increments/decrements identically. Liquidate's post-cascade wipe also decrements. |
+| `inv_total_borrowed_alignment` | For every `denom`, `totalBorrowedAgainstAsset[denom] == sum over p with p.borrowAsset == denom of totalDebt(p) - excess_already_repaid` (modulo bookkeeping race during cascade) | Every increment/decrement is paired. |
+| `inv_supply_cap_alignment` | `supplyCaps[i].current == collateralRateAssurance[supplyCaps[i].asset_denom]` and `supplyCaps[i].debt_total == sum of position rate_segments amounts for borrows against asset_denom` | Each mutator updates both maps in lockstep. |
+| `inv_queue_cdt_balance_alignment` | `IERC20(cdt).balanceOf(LiqQueue) ≥ sum over (asset, premium) of slots[asset][premium].totalBidAmount` | `submitBid` pulls equal; `retractBid` sends equal; `liquidate` burns equal. |
+| `inv_queue_collateral_balance_alignment` | For every `asset`, `collateralToken[asset].balanceOf(LiqQueue) ≥ sum over active bids of b.pendingLiquidatedCollateral` | `liquidate` pre-funded; refunds preserve residual; claim/retract send out. |
+| `inv_liquidation_engine_collateral_zero_balance` | The LE holds NO collateral between liquidations | every Step-9 / Step-3 transfer pushes to caller / queue / fee recipient |
+
+---
+
+## 5. Critical bug-fixes — REMEDIATION reference
+
+(Compact map of `REMEDIATION (...)` and `Parity ...` and `Audit ...`
+markers visible in the four source files. Tests under `test/`.)
+
+### Cdp.sol
+
+| Marker | Bug | Fix | Regression test |
+|---|---|---|---|
+| Audit C-1 | `repay` did not pull/burn CDT; CDT could be repaid notionally | `repay` now `Tokenfactory.pull/burn/send` (Cdp.sol:908-920) | `test_Repay_PullsAndBurnsCDT` |
+| Audit C-2 | `deposit` did not move collateral tokens | `Tokenfactory.pull` per fund (Cdp.sol:632) | `test_Deposit_PullsCollateral` |
+| Audit C-3 | Caller-supplied prices to `withdraw / increaseDebt / liquidate` | All paths use `_resolvePrices(p)` driven by the on-chain `oracle` (`IOracleMin`) | `test_Withdraw_UsesOracle` |
+| Audit C-4 | `accrue(elapsed)` was caller-supplied → time inflation attack | `elapsed` derived internally from `basket.last_accrued` (Cdp.sol:1278) | `test_Accrue_RejectsCallerElapsed` |
+| Audit C-5 | `closePosition` dropped the collateral payout and skipped CDT pull/burn | Pulls/burns CDT and pushes pro-rata collateral via `Tokenfactory.send` | `test_ClosePosition_PaysOutCollateral` |
+| Audit C-6 | every state-changing entrypoint missing `nonReentrant` | `nonReentrant` applied to deposit/withdraw/increaseDebt/repay/liquidate/closePosition/accrue/setAffiliate/handleAuctionShortfall/sweep | covered by Phase N-0 |
+| Audit C-7 | composite of C-1 to C-6 | composite | composite |
+| Parity C-2/C-3 | `repay` and `accrue` missed `notFrozen` | Modifier applied (Cdp.sol:887, 1253) | `test_Repay_RejectedWhenFrozen` |
+| Parity C-4 | post-unfreeze 1h grace not enforced | `freezeTimer.endTime + 1h` guard in `liquidate` | `test_Liquidate_RespectsPostUnfreezeGrace` |
+| Parity C-5 | per-asset `oracle.isPriceSafe` check missing | `_requirePriceSafe` in withdraw / increaseDebt / liquidate | `test_Withdraw_RevertsOnUnsafePrice` |
+| Parity C-6 | supply-cap not enforced post-mutation | `_enforceSupplyCap` after every increment | `test_Deposit_RespectsSupplyCap` |
+| Parity D | `rates.rs` rate engine not ported | Live `_refreshAdaptiveRate` + `_accruePosition` + smoothing | `test_AdaptiveRate_RespondsToDiscoLenderTally` |
+| Audit M-1 | `_assertCollateralRateAlignment` read dead `pendingRevenue` storage | Reads `Debt.basket().pending_revenue` via `_readDebtBasket` | invariant assertion in handler |
+| Audit M-3 | `recordPendingBadDebt` callable by `address(this)` self-call | Tightened to `onlyEngine` | `test_RecordPendingBadDebt_RejectsCdp` |
+| Audit M-5 | `debtMinimum` enforced pre-decrement (could brick during repay) | Post-decrement assertion | `test_Repay_RejectsBelowMinimum` |
+| Audit M-6 | zero-amount collateral entries unbounded | `_spliceCollateralEntry` on drain | `test_Withdraw_SplicesEmptyEntries` |
+| Audit M-7 | `closePosition` missed per-asset borrow ledger updates | `borrowAsset` parameter added; ledgers decremented | `test_ClosePosition_DecrementsBorrowLedger` |
+| Audit M-8 | `_affiliations[pid]` never cleared on full close | `delete _affiliations[positionId]` when `clamped == 1e18` | `test_ClosePosition_ClearsAffiliations` |
+| Parity M-9 | `liquidationStatsLength` froze at limit | Ring-buffered modulo | `test_Liquidate_RingBuffersStats` |
+| Parity Min-1 | `closePercentage > 1e18` revert | Clamp to 1e18 | `test_ClosePosition_ClampsPercentage` |
+| Parity Min-2 | engine caller routing | Snapshot in `repayPropagation`; TODO documented re: ABI extension | tracked |
+| Parity Min-3 | freeze timer not written | `setBasketFrozen` writes startTime/endTime per edge | `test_FreezeTimer_Stamped` |
+| REMEDIATION (Major-C-1) | adaptive rate map statically anchored at base | Live `_refreshAdaptiveRate` reads Disco lender tally + TVL-standardized insurance + CPC | `test_AdaptiveRate_RespondsToDiscoLenderTally` |
+| REMEDIATION (Major-M-8) | `rate_segments[]` linear-growth DoS | Same-rate tail-merge in `increaseDebt` (Cdp.sol:835-840) | `test_IncreaseDebt_MergesSegmentsAtSameRate` |
+| REMEDIATION (CDP-rates-cpc-oracle) | CPC silently failed open | Oracle path + safety fallback + governance hook | `test_AdaptiveRate_CpcOracle_BumpsRateOnBelowPeg`, `test_AdaptiveRate_CpcOracle_FallsBackToSnapshot` |
+| REMEDIATION (CDP-rates-smoothing) | rate destination applied without smoothing | `adaptiveSmoothRate` Taylor-exp port + `rateLastAccruedAt` | `test_AdaptiveRate_Smoothing_DampensImmediateShock` |
+| REMEDIATION (B-1 / Track 1.C) | replay-liquidation vulnerability | Cdp.liquidate Step 4.5 wipes position state | `test_Liquidate_PositionClosedAfterCascade_BlocksReplay` |
+
+### Debt.sol
+
+| Marker | Bug | Fix | Regression test |
+|---|---|---|---|
+| REMEDIATION (A-D-09) | applied CDT stayed in Auction after `fulfillBadDebt` | New `burnAgainstBadDebt(amount)` callable only by Auction; pulls + burns + decrements `cdt_minted` | `test_BurnAgainstBadDebt_PullsBurnsAndDecrementsMinted` |
+| Phase N-1 | `_checkInvariants` missing | Invariant assertion at end of every state-changing path | suite-wide |
+
+### LiquidationEngine.sol
+
+| Marker | Bug | Fix | Regression test |
+|---|---|---|---|
+| LE-D-01 / Finding #1 | Step 9 was `view`, no actual ERC20 transfer | `ICollateralFeeExtractor.pullFee` per (asset, amount) for caller and protocol legs | `test_LE_FeeTransfer_DeliversToRecipients` |
+| LE-D-02 / Finding #2 | Step 4 passed `collAmount` for both `maxAmount` and `sentAmount` | `maxAmount = mulRatio(collAmount, cAssetPrices[i], creditPrice)` | `test_LE_LqQueue_UsesCdtEquivalent` |
+| LE-D-03 / Finding #3 | LiqQueue had IOUs not actual collateral | Step 3 does `pullFee(..., recipient=address(liqQueue))` before Step 4 | `test_LE_LqQueueTransfer_PrefundsQueue` |
+| LE-D-04 / Finding #4 | Step 1 was `view`, no accrual happened | `accrueAndReadDebt` non-view path | `test_LE_DebtAccrue_MutatesAccrual` |
+| LE-D-05 | No `SavedByDelay` branch | Step 2 emits and clears the timer | `test_LE_SavedByDelay_EmittedOnRecovery` |
+| LE-D-06 / Finding #6 / LE-D-08 | static `callerRate` ignored insolvency depth + units mixed | `callerRate = max(0, currentLtv - avgMaxLtv)`; `_feeAmountForAsset` in collateral units | `test_LE_FeeAmount_ConvertsToCollateral` |
+| LE-D-07 / Finding #5 | Step 6 always stamped Immediate | Only upgrade if prior outcome was Pending | `test_Liquidate_BrokeWindow_Outcome` |
+| LE-D-10 / Finding #8 | totalDebt > 0 with creditPrice == 0 silently routed | `revert CreditPriceZero()` | `test_LE_DebtAccrue_RevertsOnZeroCreditPrice` |
+| LE-D-11 / Finding #9 | Sell-wall absorption lost per-asset provenance | Proportional split via `cAssetRatios` + dust residue | `test_Liquidate_PartialLq_ThenSellWall_Covers` |
+| LE-D-12 / Finding #8 (deferred) | `< $1 residual` threshold not wired | All residual routed to MBRN sale; TODO documented | n/a |
+| LE-D-14 / Finding #4 | reentrancy via collateral hooks | `nonReentrant` on `liquidate` | covered by Phase N-0 |
+| Finding #12 | `statAt` used `require("...")` | Typed `StatOutOfBounds(idx, len)` | `test_StatAt_OutOfBoundsReverts` |
+| M1-LE-1 (Track 1) | LE Step 3 + LiqQueue.liquidate double-pulled collateral | LiqQueue removes its `pull`, adds balance-check instead | `test_LE_LqQueueTransfer_PrefundsQueue` (asserts queue balance delta == post-fee collateral; `vm.expectCall` proves the pre-funded Step-3 transfer) |
+| M1-LE-2 (Track 1) | Step 9 → Step 3 ordering inverted | Step 9 debits the in-memory `collateralAmounts[i]` by the fee, Step 3 reads post-fee | `test_LE_LqQueueTransfer_PrefundsQueue` (prefund amount asserted equal to `collateralAmount - (callerFee + protoFee)`) |
+
+### LiqQueue.sol
+
+| Marker | Bug | Fix | Regression test |
+|---|---|---|---|
+| LQ-D-01 / Finding #1 | `_drainSlot` deleted bids + indices; bidders lost collateral | Pre-accrue each bid before epoch bump; zero principal only; keep `bidIndex` | `test_DrainSlot_PreservesPending` (CL-5) |
+| LQ-D-02 / Finding #2 | LiqQueue did not pull collateral on `liquidate` | Pre-funded by engine Step 3 (M1-LE-1) + balance check | `test_LiqQueue_RequiresPrefunded` |
+| LQ-D-03 | Waiting bids never promoted | `_processWaitingBids` at head of every liquidate | `test_WaitingBids_PromoteOnLiquidate` (CL-5) |
+| LQ-D-04 | partial retract could leave dust below minimum | `InvalidWithdrawal(residue, minimumBid)` | `test_RetractBid_RejectsDustResidue` (CL-4) |
+| LQ-D-06 (deferred) | Liquity scale-bump not wired | TODO; floor-at-1 clamp prevents division by zero | n/a |
+| LQ-D-08 / Finding #16 | dust-bid spam DoS | `BidTooSmall(amount, minimumBid)` | `test_SubmitBid_RejectsBelowMinimum` (CL-5) |
+| LQ-D-12 | cross-epoch / cross-scale two-portion claim recovery | CLOSED (Stream5 Rust-parity pass): `_calculateLiquidatedCollateral` ports `bid.rs:779-834`; `epochScaleSum` is written on every consumption (`_partialDraw` + `_drainSlot`) and read at claim/retract time; second-portion path consults `(epoch, scale+1)` and divides by `SCALE_FACTOR`. | `test_LQ_D_12_TwoPortionClaim_AcrossEpoch`, `test_LQ_D_12_ScaleBumpDuringPartialDraw` |
+| LQ-D-14 (Track 1 / M1-LE-1) | inbound double-pull | balance-check-only path | `test_LiqQueue_DoesNotDoublePull` |
+| Finding #3, #4 | non-reentrant external surface | `ReentrancyGuard` on every external | N-0 |
+| Finding #5 | duplicate-id grief in `claimLiquidations` | strictly-increasing `bidIds` | `test_ClaimLiquidations_RejectsDuplicates` (CL-4) |
+| CL-5 / Phase O backlog | `_partialDraw` walks `s.bids[]` O(num_active_bids) | CLOSED (Stream5 Rust-parity pass): `_partialDraw` is now O(1) — ports Rust `execute_pool_liquidation` (bid.rs:591-680). The slot snapshots are the source of truth; per-bid live principal is computed on read via `_calculateRemainingBid` (bid.rs:862-913) and settled at claim/retract time by `_accrueBid`. | `test_PartialDraw_O1_NoIterationCost`, `test_PartialDraw_LiveAmountsMatchEagerScaling`, `test_PartialDraw_EpochAdvanceOnFullEmpty` |
+
+---
+
+## 6. The 9-step liquidation cascade (full unrolled spec)
+
+The cascade runs synchronously inside `LiquidationEngine.liquidate`,
+collapsing the Cosmos SubMsg-reply chain that Rust's `reply.rs`
+implements over multiple message dispatches. Step order matches Quint
+`reply.rs:74` execution sequence **1→2→9→3→4→5→6→7→8**, identical to
+the Rust dispatch order in `liquidations.rs`.
+
+The struct `LiquidationPropagation p` (defined at
+LiquidationEngine.sol:192-221) is memory-only and threads through each
+step. It carries every per-position fact the chain needs.
+
+### Step 1 — DebtAccrue
+
+(LiquidationEngine.sol:589-611; Rust `liquidations.rs:60-78`.)
+
+- **Inputs:** `p.positionId`, `p.positionOwner`.
+- **Action:** `positionView.accrueAndReadDebt(positionId, owner)`.
+  Implementations route this through `Cdp._accruePosition` and
+  `Debt.accrueInterest(elapsed)` so the read reflects up-to-date
+  accruals. Returns `(totalDebt, creditPrice, venueRecallAmount)`.
+- **State writes:** `p.totalDebt = td`, `p.creditPrice = cp`,
+  `p.venueRecallAmount = vra`.
+- **Error paths:** `revert CreditPriceZero()` when `td > 0 ∧ cp == 0`
+  (LE-D-10).
+- **Output:** updated `p`.
+
+### Step 1.5 — VenueRecall (Stream 4)
+
+(LiquidationEngine.sol `_step1_5_venueRecall`; Rust
+`liquidations.rs:600-689`.)
+
+REMEDIATION (Stream 4 / DV-3..DV-7). Inserted between Step 1 and Step 2
+to recall CDT from a position's registered deployment venues BEFORE
+collateral seizure. The step is additive: when the position has no
+deployed-to entries, or wiring is partial, it is a pure no-op.
+
+- **Inputs:** `p` (with `totalDebt`, `totalRepaid=0`), wired
+  `positionView` (must also implement `ICdpDeploymentVenueView`),
+  wired `cdtToken`.
+- **Action:**
+  1. Bail on `positionView == 0` / `cdtToken == 0` / `totalDebt == 0`
+     / `totalRepaid >= totalDebt`.
+  2. `venues = cdp.getDeployedTo(positionId)` (try/catch — bail on
+     failure).
+  3. For each `(venue, _)`:
+     - Skip if `cdp.globalVenueBannedUntil(venue) > now`.
+     - Break if `gasleft() < VENUE_VIEW_GAS_LIMIT +
+       VENUE_LIQ_MIN_RESERVE_GAS`.
+     - Gas-metered `venue.retrievableCdt{gas: VENUE_VIEW_GAS_LIMIT}(owner)`.
+       Revert → `markVenueLiquidationFailed` and continue. Zero →
+       skip (legitimate empty).
+     - `sendAmount = min(retrievable, p.totalDebt - p.totalRepaid)`.
+     - Break if `gasleft() < VENUE_CALL_GAS_LIMIT +
+       VENUE_LIQ_MIN_RESERVE_GAS`.
+     - Measure `pre = cdt.balanceOf(self)`,
+       `venue.repayUserDebt{gas: VENUE_CALL_GAS_LIMIT}(owner, sendAmount)`,
+       `post = cdt.balanceOf(self)`, `delta = post - pre`.
+     - Revert → `markVenueLiquidationFailed`. Zero-delta →
+       `markVenueLiquidationFailed`. Else `cdt.safeTransfer(cdp,
+       delta)` + `cdp.applyVenueRecall(positionId, venue,
+       min(delta, outstanding))`; `p.totalRepaid += applied`.
+     - Break when `p.totalRepaid >= p.totalDebt`.
+- **State writes:** none on LE storage; mutations land on the CDP via
+  `applyVenueRecall` / `markVenueLiquidationFailed`. Emits
+  `VenueRecalled` per successful recall and `VenueRecallSkipped` per
+  banned / gas-starved / failure path.
+- **Error paths:** none — every external call is wrapped in `try/catch`
+  and the step degrades gracefully.
+- **Output:** updated `p` (possibly with `totalRepaid > 0`).
+
+Gas-griefing bound: at most
+`3 × (VENUE_VIEW_GAS_LIMIT + VENUE_CALL_GAS_LIMIT) ≈ 1.95M` per call.
+
+### Step 2 — CollateralAssess
+
+(LiquidationEngine.sol:626-747; Rust `reply.rs:228-266`.)
+
+- **Inputs:** `p`, the wired `positionView`.
+- **Action:**
+  1. Load `(collateralAssets, collateralAmounts, cAssetRatios,
+     cAssetPrices, avgMaxLtv, avgMaxBorrowLtv, avgMaxThresholdToDelay,
+     currentLtv, anyAssetFrozen)` via
+     `positionView.positionCollateral(...)`.
+  2. If `anyAssetFrozen`, revert `AssetFrozen()`.
+  3. `threshold = _immediateThreshold(avgMaxLtv,
+     avgMaxThresholdToDelay) := avgMaxLtv + mulRatio(avgMaxThresholdToDelay,
+     avgMaxLtv, 1e18)` (Quint qnt:129-132).
+  4. Read the per-position timer
+     `t = _timers[keccak256(owner, pid)]`.
+  5. **SavedByDelay branch** (LE-D-05): if `hasTimer ∧ ¬aboveThreshold ∧
+     currentLtv ≤ avgMaxLtv`, append a `SavedByDelay` stat, clear the
+     timer, return early.
+  6. **Timer-active gate** (qnt:545): if `timerActive ∧ ¬aboveThreshold
+     ∧ ¬timerExpired`, revert `TimerActive()`.
+  7. Classify outcome:
+     - `aboveThreshold ∧ hasTimer` → `BrokeWindow`
+     - `aboveThreshold` → `Immediate`
+     - `timerExpired` → `DelayExpired`
+     - else → `TimerStarted`
+  8. If `TimerStarted`, write the timer and short-circuit (return
+     `earlyExit = true`); else clear any existing timer.
+- **State writes:** writes to `_timers`, appends to `_stats` on
+  `TimerStarted` / `SavedByDelay`.
+- **Output:** `(p, earlyExit)`.
+
+### Step 9 — FeeTransfer (run before Step 3, per Quint dispatch order)
+
+(LiquidationEngine.sol:765-871; Rust `liquidations.rs:134-138`.)
+
+- **Inputs:** `p` post-Step 2.
+- **Action:**
+  1. `callerRate = max(0, currentLtv − avgMaxLtv)` (LE-D-06).
+  2. `protocolRate = liqFee`.
+  3. `repayValue = mulRatio(creditPrice, totalDebt, 1e18)`.
+  4. `collateralValue = _collateralValueTotal(p) = Σ mulRatio(cAssetPrices[i],
+     collateralAmounts[i], 1e18)`.
+  5. Apply `_applyFeeCap(callerRate, protocolRate, repayValue,
+     collateralValue)`: when
+     `(callerRate + protocolRate) * repayValue > collateralValue`,
+     collapse to `(min(1%, collateralValue/repayValue), 0)` (qnt:140-151).
+  6. For each asset i:
+     - `callerAmt = _feeAmountForAsset(p, i, callerRate, repayValue)`
+       (collateral-units, qnt:313-321 / LE-D-08).
+     - `protoAmt = _feeAmountForAsset(p, i, protocolRate, repayValue)`.
+     - **Debit `p.collateralAmounts[i]` by `callerAmt + protoAmt`**
+       (M1-LE-2). Clamp to zero on overflow.
+  7. Settlement loop: for each non-zero leg call
+     `feeExtractor.pullFee(pid, owner, asset, amount, recipient)`
+     with `recipient = p.caller` for caller fees and
+     `recipient = protocolFeeRecipient || address(this)` for protocol
+     fees.
+- **Events:** `FeeCapHit` (if cap clamped), `CallerFeePaid`,
+  `ProtocolFeePaid`.
+
+### Step 3 — LqQueueTransfer
+
+(LiquidationEngine.sol:887-913; Rust `reply.rs:1132-1147`.)
+
+- **Inputs:** `p` with post-fee `collateralAmounts[i]`.
+- **Action:** for each non-zero collateral asset, call
+  `feeExtractor.pullFee(pid, owner, asset, collAmount,
+  recipient = address(liqQueue))`. Physically moves tokens from the
+  CDP/Collateral lockbox INTO the LiqQueue contract.
+- **Pre-Track-1 bug:** the inbound `LiqQueue.liquidate` also pulled,
+  double-sourcing. Closed by M1-LE-1.
+
+### Step 4 — LqQueue (premium walk)
+
+(LiquidationEngine.sol:929-995; Rust `reply.rs:?`.)
+
+- **Inputs:** `p` after Step 3.
+- **Action:** for each collateral asset (early-exit when
+  `p.totalRepaid >= p.totalDebt`):
+  1. `maxAmount = mulRatio(collAmount, cAssetPrices[i], creditPrice)`
+     (CDT-equivalent of the offered collateral; LE-D-02).
+  2. `(amountSold, amountReceived) = liqQueue.liquidate(asset,
+     maxAmount, collAmount, owner)`.
+  3. `p.liqQueueRepayment += amountReceived;
+     p.totalRepaid += amountReceived`.
+  4. Record `(asset, amountReceived)` into `perAssetRepay*`.
+- **Output:** `p` with `perAssetRepayDenoms / perAssetRepayAmounts`
+  populated.
+
+### Step 5 — SellWall
+
+(LiquidationEngine.sol:1010-1085; Rust `reply.rs:?`.)
+
+- **Inputs:** `p` after Step 4.
+- **Action:**
+  1. Skip if `p.totalRepaid >= p.totalDebt`.
+  2. `additional = positionView.sellWallAbsorb(positionId, owner)`.
+  3. `p.totalRepaid += additional`.
+  4. Expand `additional` proportionally over `cAssetRatios` (LE-D-11);
+     dust residue attaches to the first written slot.
+- **Output:** `p` with `sellWallDenoms / sellWallAmounts` populated.
+
+### Step 6 — DebtUpdate (finalize_outcome)
+
+(LiquidationEngine.sol:1100-1114; Rust `reply.rs:967-975`.)
+
+- **Inputs:** `p` after Step 5.
+- **Action:** if `p.outcome == Pending ∧ p.totalRepaid >= p.totalDebt`,
+  stamp `p.outcome = Immediate`. Otherwise preserve the Step 2
+  classification (LE-D-07).
+
+### Step 7 — ClaimUpdate
+
+(LiquidationEngine.sol:1125-1157.)
+
+- **Inputs:** `p` after Step 6.
+- **Action:**
+  1. `badDebt = p.totalRepaid >= p.totalDebt ? 0 : p.totalDebt − p.totalRepaid`.
+  2. `cd = creditDenom == 0 ? bytes32("cdt") : creditDenom`.
+  3. `_appendStat(LiquidationEvent{blockTime, pid, owner, outcome,
+     debtRepaid = totalRepaid, timerStartedAt})`.
+  4. Emit `LiquidationOutcomeFinalized`.
+  5. If `badDebt > 0`, call `badDebtSink.recordPendingBadDebt(cd,
+     badDebt)` (CDP enters the waterfall). Also `transmuterAssign.assignBadDebt`
+     if wired (legacy direct-slash hook).
+- **Cross-organ:** triggers the §3.C waterfall on the CDP side.
+
+### Step 8 — BadDebtCheck (terminal)
+
+(LiquidationEngine.sol:1174-1188.)
+
+- **Inputs:** `p` after Step 7.
+- **Action:**
+  1. Skip if `p.timerStartOnly` (timer-only short-circuit path).
+  2. Recompute `badDebt`. If zero, return.
+  3. If `debtAuction` wired, `debtAuction.startMBRNSale(cd, badDebt)`.
+- **TODO (LE-D-12):** the `< $1 residual collateral` threshold from
+  Rust is not yet wired; ALL residual currently routes to the MBRN
+  sale.
+
+---
+
+## 7. Adaptive rate engine (§4 of AUTONOMOUS_COLLATERAL.md)
+
+The engine lives in `CdpInternal.sol` as `internal pure` math
+primitives and `Cdp.sol` as the storage-bound driver
+`_refreshAdaptiveRate(denom)`. Live and per-asset destination rates are
+computed on every borrow segment-append.
+
+### 7.1 Insurance ratio (TVL-standardized)
+
+```
+depositRatio = mulRatio(assetDeposit, 1e18, totalDeposit)
+tvlRatio     = mulRatio(assetTvl,     1e18, totalTvl)
+insuranceRatio = depositRatio / tvlRatio   (≥ 1.0 means well-insured)
+```
+
+If any input is zero, the ratio is zero (treated as "no signal"
+downstream). Implementation: CdpInternal.sol:519-538. Rust:
+`rates.rs:530-543`.
+
+### 7.2 Lending-pool comparative rate (§4(b))
+
+```
+lendingPoolRate =
+   insurance == 0                     ? MAX_INTEREST_RATE_BPS
+ : insurance >= 1e18                  ? baseInterestRate
+ : mulRatio(baseInterestRate, 1e18, insurance)
+```
+
+Inverse-proportional penalty: under-insured assets get a higher rate.
+Hard cap applied AFTER averaging. Implementation:
+CdpInternal.sol:555-571. Rust: `rates.rs:553-585`.
+
+### 7.3 Disco comparative rate (§4(a))
+
+```
+discoRate =
+   discoLtv == 0          ? baseInterestRate    (bootstrap; no signal)
+ : discoLtv >= 1e18       ? baseInterestRate
+ : mulRatio(baseInterestRate, 1e18, discoLtv)
+```
+
+`discoLtv = ILtvDiscoRateView.queryAverageLTV(asset)` returns
+DECIMAL_FRACTIONAL units (1e18 == full backing). Implementation:
+CdpInternal.sol:584-592.
+
+### 7.4 Averaged induced rate
+
+```
+induced = (lendingPoolRate + discoRate) / 2
+cap = min(ratesConfig.maxAdaptiveRate, MAX_INTEREST_RATE_BPS)
+destination = min(induced, cap)
+```
+
+Implementation: CdpInternal.sol:598-607. Rust: `rates.rs:574-576`.
+
+### 7.5 Credit-price-rate controller (CPC)
+
+When the CDT credit price strays beyond `cpcMarginOfError` from the
+peg (`cpcTargetCreditPrice`, default 1e18), the rate is bumped by
+`cpcMultiplier * (|delta| − margin) / target`. Bumped UP when price
+< peg (encourage repayment, reduce supply), DOWN when price > peg.
+
+```
+absDelta = |creditPrice − targetPrice|
+if absDelta ≤ margin OR multiplier == 0 OR targetPrice == 0:
+    return inputRate
+bump = mulRatio(multiplier, absDelta − margin, targetPrice)
+if creditPrice < targetPrice:
+    return min(inputRate + bump, MAX_INTEREST_RATE_BPS)
+else:
+    return bump >= inputRate ? 0 : inputRate − bump
+```
+
+Implementation: CdpInternal.sol:624-656. Rust:
+`rates.rs:765-843` + `rates.rs:1057-1112`.
+
+#### 7.5.1 Oracle priority and snapshot fallback (Cdp.sol:1893-1906)
+
+```
+1. If oracle != 0 AND cdtDenom != 0:
+       try oracle.isPriceSafe(cdtDenom)        // try/catch — never DoS
+       if safe: try oracle.getPrice(cdtDenom) → px
+            if px > 0: return px
+2. If creditPriceSnapshot != 0: return creditPriceSnapshot
+3. return cpcTargetCreditPrice                 // no-op the controller
+```
+
+Both `try` wrappers catch any revert so a broken oracle cannot block
+the borrow path.
+
+### 7.6 Exponential smoothing (Taylor approximation of exp)
+
+The destination rate is the TARGET; the smoothing function converges
+`currentAdaptiveRate[denom]` toward it over time. Rust ref:
+`rates.rs:60-109`.
+
+```
+errAbs = |destination − current| / current        (DECIMAL_FRACTIONAL)
+errNegative = destination < current
+dt = elapsed / SECONDS_PER_YEAR
+exponent = min(adjustmentSpeed * errAbs * dt, 1e18)   // cap at 1.0 → ≤2% Taylor error
+multiplier = signedTaylorExp(exponent, errNegative)
+new = current * multiplier
+// Never overshoot:
+if !errNegative: new = min(new, destination)
+else            : new = max(new, destination)
+new = clamp(new, minAdaptiveRate, maxAdaptiveRate)
+```
+
+`taylorExp(x) ≈ 1 + x + x²/2 + x³/6`
+(CdpInternal.sol:680-688; Rust `rates.rs:32-43`).
+`signedTaylorExp(absX, neg)` returns `exp(x)` when `¬neg` else
+`1 / exp(|x|) ≈ 1e36 / exp(|x|)` (CdpInternal.sol:695-702).
+
+Bootstrap (Rust `rates.rs:71-75`): when `current == 0`, jump directly
+to `destination` (clamped to bounds).
+
+### 7.7 Per-position effective rate
+
+`_positionEffectiveRate(p)` (Cdp.sol:1735-1780):
+
+1. For each `p.collateral_assets[i]`, call
+   `_refreshAdaptiveRate(asset_denom)`.
+2. Resolve prices (tolerant: zeros on oracle failure).
+3. Compute value-weighted rate and LTV:
+   `weight_i = mulRatio(assetValue_i, 1e18, cv)`,
+   `weightedRate = Σ mulRatio(currentAdaptiveRate[d_i], weight_i, 1e18)`,
+   `weightedLtv = Σ mulRatio(max_LTV_i, weight_i, 1e18)`.
+4. `rate = CdpInternal.computeBorrowRate(weightedRate, weightedLtv,
+   ratesConfig)`:
+   - `rate = weightedRate == 0 ? base : weightedRate`
+   - `rate += mulRatio(acquisitionBumpRate, weightedLtv, 1e18)`
+     (rates.rs:417)
+   - clamp to `[minAdaptiveRate, maxAdaptiveRate]`.
+
+`segmentInterest(amount, rate, elapsed) = MembraneMath.accrueInterest(...)`
+(CdpInternal.sol:457-463); `applyDiscount(gross, discount) = gross *
+(1e18 − discount) / 1e18` (CdpInternal.sol:469-478).
+
+### 7.8 Fixed-rate buckets + peg-debt (Stream 3 port)
+
+Stream 3 ports `rates.rs:850-945` (fixed-rate math) and
+`positions.rs:1413-1801` (increase_debt peg branch + split path).
+
+**Types** (`contracts/lib/CdpFixedRate.sol`):
+
+```
+FixedRate     = { rate, FixedRateEnd { endTime, rollover, durationMonths } }
+FixedRateCap  = { cap, amount, multiplier }        // cap unused in this port
+FixedRateCaps = { totalCap, oneMonth, threeMonth, sixMonth }
+DebtSplit     = { variable, oneM, threeM, sixM,
+                  pegVariable, pegOneM, pegThreeM, pegSixM,
+                  rolloverFlags: packed uint8 — bit0..2 regular, bit3..5 peg }
+```
+
+The existing `RateSegment` struct (`CdpInternal.sol`) gains a `fixedRate`
+field — `fixedRate.end.endTime == 0` is the variable-rate sentinel.
+
+**Multipliers** (Rust `positions.rs:2976-2986`, verbatim):
+- 1m: `1.1e18`
+- 3m: `1.3e18`
+- 6m: `1.7e18`
+
+**Per-segment fixed rate**: `rate = multiplier × collateralWeightedRate`,
+clamped to `MAX_INTEREST_RATE_BPS`. End-time: `currentTime + months × 30
+days` (CdpFixedRate.sol `recalculateFixedRate`; Rust `rates.rs:881-906`).
+
+**Per-segment fixed accrual**: `amount × rate × elapsed / SECONDS_PER_YEAR`,
+floor-rounded (CdpFixedRate.sol `calculateFixedRateAccrual`; Rust
+`rates.rs:856-879`). Routed through `MembraneMath.accrueInterest`.
+
+**Expiration handling** (CdpFixedRate.sol `checkAndHandleFixedRateExpiration`;
+Rust `rates.rs:910-945`): on every accrue, each fixed segment is checked:
+- if `currentTime < endTime`: pass through;
+- if `rollover == true`: recompute rate via the multiplier × new weighted
+  rate, extend end-time by `durationMonths × 30 days`;
+- if `rollover == false`: zero out the FixedRate (segment becomes
+  variable, amount preserved). A negative delta is emitted into the
+  bucket counter via `applyDeltaToCaps`.
+
+**Peg debt** (`Cdp.increaseDebt(..., pegDebt=true, split)`): the function
+mints CDT to itself, then calls
+`Transmuter.transmute(true, amount, msg.sender)` which delivers USDC to
+the borrower. Mutual exclusion (Rust `positions.rs:1430-1443`):
+`pegDebt=true` and any non-zero regular-split fraction is rejected with
+`PegDebtMutualExclusion()`; ditto for a peg-split with `pegDebt=false`.
+The peg path also requires a wired Transmuter (`setTransmuterForPeg`).
+
+**Peg rates = regular rates** (Rust `rates.rs:433-447`): peg variable
+segments use the SAME effective rate as the regular pool. No separate
+rate path. The Solidity port carries this verbatim — `_accruePosition`
+loops both segment arrays with the same `collateralWeightedRate`.
+
+#### 7.8.1 USER-LOCKED DIVERGENCE: aggregate 20% cap (NOT Rust per-bucket)
+
+**Rust baseline** (`positions.rs:2972-2988`): each of the three duration
+buckets is independently capped at `Decimal::one()` (= 100% of total
+debt). Up to 100% in each bucket means the fixed-rate share can in
+principle saturate.
+
+**Solidity divergence** (user-locked): the port replaces the per-bucket
+cap with ONE basket-wide aggregate ceiling — `totalCap = 20e16` (= 20%
+of total debt across ALL three durations AND across BOTH the regular
+and peg pools). The per-bucket `cap` field is preserved on the struct
+for ABI loose-coupling but is ignored at runtime; only `totalCap` is
+enforced.
+
+Cap predicate at `increaseDebt`:
+
+```
+existing = caps.oneMonth.amount + caps.threeMonth.amount + caps.sixMonth.amount
+incoming = sum of incoming positive fixed deltas (regular + peg)
+ok       = (existing + incoming) ≤ mulRatio(totalCap, totalDebtAfter, 1e18)
+```
+
+Failures revert with `Cdp.FixedRateCapExceeded()`. Implementation:
+`CdpFixedRate.fixedRateAggregateCapHolds` (CdpFixedRate.sol).
+
+Why diverge: a single basket-wide cap is a more conservative LP-side
+risk control under the Solidity rates model. The Rust per-bucket cap is
+intended to be tuned dynamically by governance; the Solidity port
+treats fixed-rate exposure as a single risk basket and pins the
+ceiling at a deliberately tight 20% so a parameter mistake cannot
+escalate into a bucket-saturation event. The cap pool is shared across
+peg and regular debt because they trade fungibly inside the protocol
+(peg CDT was minted at the same rate, then swapped). Future governance
+work can re-introduce per-bucket caps if the model evolves.
+
+#### 7.8.2 Storage updates
+
+- `Cdp.fixedRateCaps: CdpFixedRate.FixedRateCaps` — seeded at construction
+  via `CdpFixedRate.defaultFixedRateCaps()`.
+- `Cdp.transmuterForPeg: ITransmuterPegSwap` — owner-set via
+  `setTransmuterForPeg`. Zero-address disables the peg path.
+- `StoredPosition.peg_rate_segments: RateSegment[]` — pre-existing
+  parallel array now consumed by the peg path.
+- `RateSegment.fixedRate: CdpFixedRate.FixedRate` — new field; variable
+  segments carry the zeroed sentinel.
+
+#### 7.8.3 Invariants
+
+1. `fixedRateAggregateCapHolds` — predicate enforced at every
+   `increaseDebt`; never lapses (`Cdp.FixedRateCapExceeded` revert).
+2. `segmentAmountConservation` — `caps.oneMonth.amount` equals the sum
+   of `seg.amount` across every position's 1m-fixed segments (regular +
+   peg). Same for 3m / 6m. Maintained by `applyDeltaToCaps` on every
+   create / rollover-flip path.
+3. `pegVariableMirrorsRegularVariable` — variable-rate segments in both
+   pools accrue at the same rate (Rust:433-447 invariant).
+4. `_assertFixedRateLedgerAlignment(p)` — per-position post-op
+   alignment check: the position's contribution to each bucket can
+   never exceed the bucket's running counter. Revert:
+   `FixedRateLedgerMismatch`.
+
+---
+
+## 8. Open follow-ups
+
+- **CDP M-8 closed**. LiqQueue `_partialDraw` scale-bump is now WIRED
+  (LQ-D-06 + LQ-D-12 closure; Stream5 Rust-parity pass): when post-draw
+  `productSnapshot < SCALE_FACTOR (1e9)` the slot's `currentScale`
+  bumps and the product is re-scaled by `SCALE_FACTOR` before
+  re-applying `(1 - expense_per_bid)`. The matching claim path
+  (`_calculateLiquidatedCollateral`'s second-portion read at
+  `(epoch, scale+1)`) recovers collateral accrued across the scale
+  boundary. Floor-on-floor safety: if a pathological mulDiv chain
+  underflows the re-scaled product to 0, we clamp at 1 to keep the
+  compute-on-read division well-defined (Rust's Decimal256 doesn't need
+  the clamp because of higher internal precision).
+- **CDP C-1 partial** — `_refreshAdaptiveRate` is live, but the Rust
+  `get_credit_rate_of_change` controller (rates.rs:1057-1112) is only
+  partially ported through `applyCreditPriceController`. The
+  `negative_rates` toggle in the Rust `RatesConfig` is not exposed
+  in Solidity (intentional, since the port collapses to non-negative
+  rates).
+- **LE-D-12 / Finding #8 (deferred)** — the `< $1 residual collateral`
+  threshold from Rust is not wired; ALL residual currently routes to
+  the MBRN sale. Awaits a `positionView.residualCollateralValue`
+  extension.
+- **Parity Min-2** — `ILiquidationEngine.liquidate(positionId, owner)`
+  signature does not pass `msg.sender`. Engine sees the CDP contract
+  as caller. The `repayPropagation.caller` field is informational only.
+- **LQ-D-12 — CLOSED (Stream5 Rust-parity pass).** Cross-epoch /
+  cross-scale claim recovery via the Liquity two-portion formula is now
+  the canonical claim path. `_calculateLiquidatedCollateral` ports
+  Rust `calculate_liquidated_collateral` (bid.rs:779-834): reads the
+  closing sum at `(bid.epoch, bid.scale)`, computes
+  `first_portion = referenceSum - bid.sumSnapshot`, fetches
+  `nextScaleSum` at `(bid.epoch, bid.scale + 1)`, and adds
+  `second_portion = (nextScaleSum - referenceSum) / SCALE_FACTOR`. Both
+  `_partialDraw` and `_drainSlot` write to `epochScaleSum` on every
+  consumption so the closing sum is always recoverable.
+
+---
+
+## 9. Verification obligations summary
+
+A flat list of every property the verifier (Tama / Certora / Halmos /
+Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
+`N` is the index.
+
+| ID | Statement | Affected functions | Difficulty |
+|---|---|---|---|
+| V-C-01 | `creditMinted` is non-negative at every reachable state | every `Cdp` external | trivial |
+| V-C-02 | `pendingBadDebt` is non-negative at every reachable state | `recordPendingBadDebt`, cascade | trivial |
+| V-C-03 | After `increaseDebt(pid, …, amount)`, `!insolvent(_positions[pid])` (or the call reverts) | `increaseDebt` | structural |
+| V-C-04 | After `withdraw(pid, funds)`, `!insolvent(_positions[pid])` (or the call reverts) | `withdraw` | structural |
+| V-C-05 | If `liquidate(pid, owner)` reverts with `LiquidationGraceActive`, then `now < freezeTimer.endTime + 1h` | `liquidate` | trivial |
+| V-C-06 | If `liquidate(pid, owner)` returns successfully, `_positions[pid].exists == false` | `liquidate` | structural (B-1 fix) |
+| V-C-07 | `liquidationStatsLength ≤ liquidationStatLimit` is invariant | `liquidate`, `_applyConfigChange` | trivial |
+| V-C-08 | For every position p, `totalDebt(p) == 0 ∨ totalDebt(p) ≥ debtMinimum` | `repay`, `closePosition`, `increaseDebt` | structural |
+| V-C-09 | For every supply cap entry sc, `sc.current ≤ sc.cap` when cap is absolute (`cap > 1e18`) | `deposit`, `withdraw`, `setSupplyCap` | structural |
+| V-C-10 | For every supply cap entry sc with ratio cap (`cap ≤ 1e18`), `sc.current / basketTotal ≤ sc.cap` | `_enforceSupplyCap` | arithmetic |
+| V-C-11 | The 5-step waterfall preserves `pending_bad_debt_input == reserveAbsorbed + discoReserved + juniorAbsorbed + seniorAbsorbed + haircut` | `_absorbBadDebt`, `handleAuctionShortfall` | cross-organ |
+| V-C-12 | `_refreshAdaptiveRate(denom)` never reverts on any oracle/Disco failure (try/catch wraps every external read) | `_refreshAdaptiveRate` | structural |
+| V-C-13 | `adaptiveSmoothRate(curr, dest, dt, lo, hi, speed) ∈ [lo, hi]` for all inputs | `CdpInternal.adaptiveSmoothRate` | arithmetic |
+| V-C-14 | `adaptiveSmoothRate` never overshoots destination | same | arithmetic |
+| V-C-15 | `applyCreditPriceController` returns `r ≤ MAX_INTEREST_RATE_BPS` | `CdpInternal.applyCreditPriceController` | arithmetic |
+| V-C-16 | `taylorExp(x) ≤ exp(x) * (1 + ε)` for `x ≤ 1e18` and `ε ≤ 2%` (truncation bound) | `CdpInternal.taylorExp` | arithmetic |
+| V-C-17 | `collateralValue(p, prices) == Σ_i mulRatio(prices[i], p.collateral_assets[i].asset_amount, 1e18)` | `CdpInternal.collateralValue` | arithmetic |
+| V-C-18 | `avgMaxLTV(p, prices)` is a value-weighted average bounded by `[0, MAX_LTV_HARD_CAP]` | `CdpInternal.avgMaxLTV` | arithmetic |
+| V-C-19 | `repay` clamps `effectiveAmount = min(amount, currentDebt)` and refunds the excess (no token loss) | `repay` | trivial |
+| V-C-20 | `setBasketFrozen(true → false)` stamps `freezeTimer.endTime = now` exactly once per flip | `setBasketFrozen` | trivial |
+| V-C-21 | `recordPendingBadDebt` is callable only by the wired LiquidationEngine | `recordPendingBadDebt` modifier | trivial |
+| V-C-22 | After any state-changing external, `_assertCollateralRateAlignment` predicates hold | every CDP external | structural |
+| V-C-23 | After `liquidate(pid, _)`, `_affiliations[pid].length == 0` | `liquidate` | trivial |
+| V-C-24 | `assertNoDuplicateFunds(funds)` reverts iff `∃ i ≠ j: funds[i].denom == funds[j].denom` | `CdpInternal.assertNoDuplicateFunds` | trivial |
+| V-C-25 | `cdt_minted` in Debt monotonically tracks CDT mint/burn calls from `mintBorrow / takeRevenue / burnAgainstBadDebt` | Debt mutators | trivial |
+| V-D-01 | `basket.cdt_minted ≤ basket.debt_cap` at every reachable state | `mintBorrow`, `_applyConfigChange("debt.debt_cap")` | trivial |
+| V-D-02 | `basket.base_interest_rate ≤ MAX_INTEREST_RATE` at every state | constructor, config change | trivial |
+| V-D-03 | `borrow_limit_pct ≤ MAX_DAILY_BORROW_PCT` at every state | constructor, config change | trivial |
+| V-D-04 | `borrowWindow.minted_in_window ≤ _windowQuota()` always | `mintBorrow` | structural |
+| V-D-05 | `borrowWindow.window_start ≤ borrowWindow.window_start + DAILY_WINDOW_S` (i.e. window is well-formed) | trivial | trivial |
+| V-D-06 | `accrueInterest(elapsed)` reverts iff `elapsed == 0`, and otherwise `pending_revenue` increases by exactly `mulRatio(cdt_minted * base_rate * elapsed, 1, 1e18 * SECONDS_PER_YEAR)` | `accrueInterest` | arithmetic (covered by Lean `InterestAccrual.accrued_additive`) |
+| V-D-07 | `takeRevenue` zeroes `pending_revenue` and mints exactly that amount of CDT to RevDist | `takeRevenue` | trivial |
+| V-D-08 | `burnAgainstBadDebt(amount)` pulls `amount` CDT from Auction, burns it, and saturating-subs `cdt_minted` | `burnAgainstBadDebt` | trivial |
+| V-D-09 | `mintBorrow` reverts when `basket.circuit_breaker == true` | `mintBorrow` | trivial |
+| V-D-10 | `_checkInvariants` succeeds at the END of every state-changing external | composite | structural |
+| V-CDP-B | **Invariant B / `_assertPositionSolventPostOp`**: at the END of every state-mutating position-touching external (`deposit`, `withdraw`, `increaseDebt`, `repay`, `closePosition`, `liquidate` if the position still exists, `accrue`), every touched position satisfies `debt × creditPrice ≤ ∑ collateral × oracle.getPrice × currentMaxLTV` measured AGAINST POST-STATE with LIVE oracle + LIVE max-LTV reads (independent of cached `max_borrow_LTV` on the position). Reverts `PositionUnsolventPostOp` otherwise. Complements the pre-mint cap formula by re-deriving solvency from a different path; catches cap-formula bugs in `increaseDebt`. | `_assertPositionSolventPostOp(p)` | structural |
+| V-CDP-RA | `_assertCollateralRateAlignment()` reverts the current transaction on rate-assurance breach. REMEDIATION (Stream 3.D revert): no persistent freeze flag; the assertion bubbles up directly to the caller and the next call is clean. | `_assertCollateralRateAlignment` | structural |
+| V-LE-01 | `liquidate(pid, owner)` always reaches Step 8 (terminal) or reverts | `liquidate` | structural |
+| V-LE-02 | If Step 2 returns `earlyExit = true`, only Step 8 runs after (no fee transfer, no queue, no debt update) | `liquidate` | structural |
+| V-LE-03 | `_applyFeeCap(c, p, r, v)` returns `(c', p')` with `(c' + p') * r ≤ v` whenever `r > 0` | `_applyFeeCap` | arithmetic (Lean `LiqFeeCap.liq_fee_cap_safe`) |
+| V-LE-04 | `_feeAmountForAsset(p, i, rate, repayValue)` returns 0 when the computed `feeColl >= p.collateralAmounts[i]`; otherwise returns `feeColl` strictly less than `posAmount`. NOT a clamp — the leg is fully dropped on overflow (matches Rust `reply.rs:411-417`). | `_feeAmountForAsset` | arithmetic |
+| V-LE-05 | Step 9 debits `p.collateralAmounts[i]` by `callerAmt + protoAmt` (clamped to zero) before Step 3 reads it | `_step9_feeTransfer` | structural (M1-LE-2) |
+| V-LE-06 | Step 3's `pullFee(..., recipient=address(liqQueue))` transfers exactly the (post-fee) `collateralAmounts[i]` | `_step3_lqQueueTransfer` | structural |
+| V-LE-07 | `maxAmount = mulRatio(collAmount, cAssetPrices[i], creditPrice)` in Step 4 (CDT-equivalent) | `_step4_lqQueue` | arithmetic |
+| V-LE-08 | Step 4 early-exits when `p.totalRepaid >= p.totalDebt` | `_step4_lqQueue` | trivial |
+| V-LE-09 | Step 5 expands `additional` proportionally over `cAssetRatios`, with residue attached to the first slot (no token loss) | `_step5_sellWall` | arithmetic |
+| V-LE-10 | Step 6 only stamps `Immediate` when prior outcome was `Pending ∧ totalRepaid >= totalDebt` | `_step6_debtUpdate` | trivial |
+| V-LE-11 | Step 7's `badDebt = max(0, totalDebt − totalRepaid)` is recorded via `badDebtSink.recordPendingBadDebt` | `_step7_claimUpdate` | trivial |
+| V-LE-12 | `_appendStat` ring-buffers at `LIQUIDATION_STATS_CAP (500)` | `_appendStat` | trivial |
+| V-LE-13 | `_step1_debtAccrue` reverts `CreditPriceZero` when `td > 0 ∧ cp == 0` | `_step1_debtAccrue` | trivial |
+| V-LE-14 | `liqFee ≤ MAX_LIQ_FEE_LE (5e16)` at every state | constructor, `_applyConfigChange("le.liq_fee")` | trivial |
+| V-LE-15 | `liquidationDelay > 0` at every state | constructor, `_applyConfigChange("le.liquidation_delay")` | trivial |
+| V-LE-16 | `_timerKey(owner, pid)` is injective on `(owner, pid)` | `_timerKey` | trivial (keccak collision-resistance) |
+| V-LE-17 | Only one in-flight liquidation per position (Step 2 reverts `TimerActive`) | `_step2_collateralAssess` | structural |
+| V-LE-18 | `SavedByDelay` branch fires iff `hasTimer ∧ ¬aboveThreshold ∧ currentLtv ≤ avgMaxLtv` | `_step2_collateralAssess` | trivial |
+| V-LQ-01 | `submitBid(amount, …)` reverts if `amount < config.minimumBid` | `submitBid` | trivial |
+| V-LQ-02 | `submitBid` increases `q.currentBidId` by exactly 1 | `submitBid` | trivial |
+| V-LQ-03 | After `submitBid`, `bidIndex[asset][bidId]` is consistent with the bid's storage location | `submitBid` | structural |
+| V-LQ-04 | `retractBid` rejects residues in `(0, config.minimumBid)` | `retractBid` | trivial |
+| V-LQ-05 | After `retractBid(amount=available)`, `bidIndex[asset][bidId]` is cleared | `retractBid` + `_removeBid` | structural |
+| V-LQ-06 | `liquidate` requires `msg.sender == config.positionsContract` | `liquidate` | trivial |
+| V-LQ-07 | `liquidate` requires `collToken.balanceOf(this) >= sentAmount` (M1-LE-1) | `liquidate` | trivial |
+| V-LQ-08 | `liquidate` walks slots ascending (`p` from 0 to `q.maxPremium`), never higher-premium before lower | `liquidate` | structural |
+| V-LQ-09 | `_drainSlot` pre-accrues each bid's pending collateral via `_calculateLiquidatedCollateral` BEFORE bumping `currentEpoch`, then migrates the pending into `claimableCollateral[asset][bidder]` and pops the bid out of `bids[]` + `bidIndex` | `_drainSlot` | structural |
+| V-LQ-10 | `_drainSlot` sets `s.productSnapshot = 1e18` and `s.sumSnapshot = 0` after epoch bump | `_drainSlot` | trivial |
+| V-LQ-11 | `_partialDraw` is O(1) — does NOT iterate `s.bids[]`. Updates only `(productSnapshot, sumSnapshot, totalBidAmount)` and writes `epochScaleSum[(epoch, scale)]`. Per-bid live values are computed on read | `_partialDraw` | structural |
+| V-LQ-12 | `_processWaitingBids` promotes a waiting bid iff `b.waitEnd <= now ∨ s.totalBidAmount <= q.bidThreshold` | `_processWaitingBids` | trivial |
+| V-LQ-13 | `claimLiquidations(bidIds)` reverts if `bidIds` is not strictly increasing | `claimLiquidations` | trivial |
+| V-LQ-14 | For every active bid b after any liquidate, `_calculateRemainingBid(b, s).remaining + b.pendingLiquidatedCollateral + _calculateLiquidatedCollateral(...).liquidated` is bounded by the pre-liquidate sum (pro-rata floor rounding is pro-protocol) | `_drainSlot`, `_partialDraw`, `_calculateRemainingBid`, `_calculateLiquidatedCollateral` | arithmetic |
+| V-LQ-19 | `_partialDraw` bumps `s.currentScale` and re-scales the product by `SCALE_FACTOR (1e9)` iff the post-draw product would have truncated below `SCALE_FACTOR` (Rust bid.rs:672-680) | `_partialDraw` | arithmetic |
+| V-LQ-20 | `_calculateRemainingBid` returns 0 when `epoch_diff > 0` or `scale_diff >= 2`; same-scale branch returns `b.amount * P_now / P_snap`; `scale_diff == 1` divides that by `SCALE_FACTOR` (Rust bid.rs:862-913) | `_calculateRemainingBid` | arithmetic |
+| V-LQ-21 | `_calculateLiquidatedCollateral` returns 0 when `epochScaleSum[(asset, premium, bid.epoch, bid.scale)] == 0` or `< bid.sumSnapshot` (Rust bid.rs:794-796) | `_calculateLiquidatedCollateral` | trivial |
+| V-LQ-22 | Over any (submitBid → liquidate) iteration regime, the aggregate recovered collateral satisfies `0 < (totalLiquidated - totalClaimed) × 1e18 / totalLiquidated < 1e13` (drift under 0.001%), where `totalClaimed = Σ pendingCollateral(asset, bidId) + claimableCollateral[asset][bidder]`. Mirrors Rust `product_stress_tests.rs:259-266` TOLERANCE = 0.00001. | composite: `_partialDraw`, `_drainSlot`, `_calculateLiquidatedCollateral`, `_calculateRemainingBid` | arithmetic (stress) |
+| V-LQ-23 | For every `liquidate(...)` call, per-call gas is bounded by an O(1) constant in active bid count (≤ 600k in the stress harness at bid counts up to 10 000). `_partialDraw` and `_processWaitingBids` carry no per-bid loop term wrt the slot's `bids[]` length. | `_partialDraw`, `_processWaitingBids`, `liquidate` | structural (stress) |
+| V-LQ-24 | `totalClaimed ≤ totalLiquidated` across any regime — floor-only mulDiv math guarantees no over-allocation of collateral via the compute-on-read views. | `_calculateLiquidatedCollateral`, `pendingCollateral` | arithmetic (stress) |
+| V-LQ-15 | `q.maxPremium ∈ [MIN_PREMIUM, MAX_PREMIUM]` at every state | `addQueue`, `updateQueue` | trivial |
+| V-LQ-16 | `q.bidThreshold ∈ [MIN_BID_THRESHOLD, MAX_BID_THRESHOLD]` at every state | `addQueue`, `updateQueue` | trivial |
+| V-LQ-17 | `IERC20(cdt).balanceOf(LiqQueue) ≥ Σ_{(asset, premium)} slots[asset][premium].totalBidAmount` | composite | cross-organ |
+| V-LQ-18 | For every asset, `collateralToken[asset].balanceOf(LiqQueue) ≥ Σ over active bids of b.pendingLiquidatedCollateral` | composite | cross-organ |
+| V-X-01 | `IERC20(cdt).totalSupply() == Debt.basket.cdt_minted + (pending unburn CDT in flight)` | global | cross-organ |
+| V-X-02 | `Cdp.creditMinted ≤ Debt.basket.cdt_minted` at every reachable state | global | cross-organ |
+| V-X-03 | After a successful `Cdp.liquidate`, the position is unreachable via every public CDP function (`PositionNotFound` everywhere) | global | cross-organ (B-1 fix) |
+| V-X-04 | Bad-debt conservation: at cascade settle, `input_amount == reserveAbsorbed + discoReserved + juniorAbsorbed + seniorAbsorbed + haircut` | global | cross-organ |
+| V-X-05 | Liquidation engine is the only entity that may invoke `Cdp.recordPendingBadDebt` | onlyEngine modifier | trivial |
+| V-X-06 | Auction is the only entity that may invoke `Cdp.handleAuctionShortfall` | onlyAuction modifier | trivial |
+| V-X-07 | Auction is the only entity that may invoke `Debt.burnAgainstBadDebt` | onlyAuction in Debt | trivial |
+| V-X-08 | CDP is the only entity that may invoke `Debt.mintBorrow`, `Debt.accrueInterest`, `Debt.takeRevenue` | onlyCdp modifier | trivial |
+| V-X-09 | Positions contract (CDP) is the only entity that may invoke `LiqQueue.liquidate` | `NotPositionsContract` check | trivial |
+| V-X-10 | If `Cdp.basketFrozen == true`, all of `deposit`, `withdraw`, `increaseDebt`, `repay`, `liquidate`, `closePosition`, `accrue`, `accrueGlobal` revert with `BasketFrozen()` | `notFrozen` modifier | trivial |
+
+---
+
+### Appendix A — Module dependency map
+
+```
+Cdp ─── Collateral             (currentMaxLTV, requireBorrowAllowed, requireWithdrawAllowed)
+    ─── Debt                   (mintBorrow, accrueInterest, takeRevenue, basket())
+    ─── SystemDiscounts        (getDiscountFor)
+    ─── IOracleMin             (getPrice, isPriceSafe)
+    ─── IRevDistReserveAbsorber (absorbFromReserve)
+    ─── ILtvDiscoQueueAuction  (queueAuction)
+    ─── ILtvDiscoRateView      (comparativeSupply, queryAverageLTV)
+    ─── ITransmuterJuniorAbsorber (absorbFromJunior)
+    ─── ITransmuterSeniorAbsorber (absorbFromSenior)
+    ─── ILiquidationEngine     (liquidate)
+    ─── auctionContract        (handleAuctionShortfall caller)
+
+LiquidationEngine ─── ILiquidationPositionView   (Cdp implementer)
+                  ─── ICdpBadDebtSink            (Cdp implementer)
+                  ─── ICollateralFeeExtractor    (Cdp/Collateral implementer)
+                  ─── ILiqQueueLiquidate         (LiqQueue)
+                  ─── IDebtAuctionStarter        (Auction)
+                  ─── ITransmuterAssignBadDebt   (Transmuter)
+
+LiqQueue ─── config.bidAsset = CDT ERC20
+         ─── collateralToken[asset] = collateral ERC20
+
+Debt   ─── cdt (CDT ERC20)
+       ─── cdpContract (CDP)
+       ─── revenueDistributor
+       ─── auctionContract
+```
+
+### Appendix B — Solidity source line index
+
+| Function | File | Lines |
+|---|---|---|
+| `Cdp.deposit` | Cdp.sol | 579-673 |
+| `Cdp.withdraw` | Cdp.sol | 684-763 |
+| `Cdp.increaseDebt` | Cdp.sol | 772-865 |
+| `Cdp.repay` | Cdp.sol | 885-962 |
+| `Cdp.liquidate` | Cdp.sol | 977-1107 |
+| `Cdp.closePosition` | Cdp.sol | 1120-1237 |
+| `Cdp.accrue / accrueGlobal` | Cdp.sol | 1250-1299 |
+| `Cdp.setAffiliate` | Cdp.sol | 1309-1333 |
+| `Cdp.recordPendingBadDebt` | Cdp.sol | 1352-1357 |
+| `Cdp._absorbBadDebt` | Cdp.sol | 1360-1400 |
+| `Cdp.handleAuctionShortfall` | Cdp.sol | 1403-1423 |
+| `Cdp._assertCollateralRateAlignment` | Cdp.sol | 1478-1542 |
+| `Cdp._accruePosition` | Cdp.sol | 1693-1727 |
+| `Cdp._positionEffectiveRate` | Cdp.sol | 1735-1780 |
+| `Cdp._refreshAdaptiveRate` | Cdp.sol | 1808-1881 |
+| `Cdp._creditPriceForController` | Cdp.sol | 1893-1906 |
+| `Cdp._applyConfigChange` | Cdp.sol | 2002-2055 |
+| `Debt.accrueInterest` | Debt.sol | 164-171 |
+| `Debt.mintBorrow` | Debt.sol | 177-204 |
+| `Debt.takeRevenue` | Debt.sol | 212-221 |
+| `Debt.burnAgainstBadDebt` | Debt.sol | 242-260 |
+| `Debt._checkInvariants` | Debt.sol | 328-364 |
+| `LE.liquidate` | LiquidationEngine.sol | 541-572 |
+| `LE._step1_debtAccrue` | LiquidationEngine.sol | 589-611 |
+| `LE._step2_collateralAssess` | LiquidationEngine.sol | 626-747 |
+| `LE._step9_feeTransfer` | LiquidationEngine.sol | 765-871 |
+| `LE._step3_lqQueueTransfer` | LiquidationEngine.sol | 887-913 |
+| `LE._step4_lqQueue` | LiquidationEngine.sol | 929-995 |
+| `LE._step5_sellWall` | LiquidationEngine.sol | 1010-1085 |
+| `LE._step6_debtUpdate` | LiquidationEngine.sol | 1100-1114 |
+| `LE._step7_claimUpdate` | LiquidationEngine.sol | 1125-1157 |
+| `LE._step8_badDebtCheck` | LiquidationEngine.sol | 1174-1188 |
+| `LE._applyFeeCap` | LiquidationEngine.sol | 1203-1217 |
+| `LE._feeAmountForAsset` | LiquidationEngine.sol | 1232-1268 |
+| `LiqQueue.addQueue` | LiqQueue.sol | 321-351 |
+| `LiqQueue.submitBid` | LiqQueue.sol | 411-478 |
+| `LiqQueue.retractBid` | LiqQueue.sol | 491-561 |
+| `LiqQueue.liquidate` | LiqQueue.sol | 577-693 |
+| `LiqQueue.claimLiquidations` | LiqQueue.sol | 707-760 |
+| `LiqQueue._drainSlot` | LiqQueue.sol | 900-950 |
+| `LiqQueue._partialDraw` | LiqQueue.sol | 966-1018 |
+| `LiqQueue._processWaitingBids` | LiqQueue.sol | 1025-1074 |
+| `CdpInternal.insolvent` | CdpInternal.sol | 324-331 |
+| `CdpInternal.insuranceRatio` | CdpInternal.sol | 519-538 |
+| `CdpInternal.lendingPoolComparativeRate` | CdpInternal.sol | 555-571 |
+| `CdpInternal.discoComparativeRate` | CdpInternal.sol | 584-592 |
+| `CdpInternal.averageInducedRate` | CdpInternal.sol | 598-607 |
+| `CdpInternal.applyCreditPriceController` | CdpInternal.sol | 624-656 |
+| `CdpInternal.taylorExp` | CdpInternal.sol | 680-688 |
+| `CdpInternal.adaptiveSmoothRate` | CdpInternal.sol | 720-798 |
+
+End of spec.

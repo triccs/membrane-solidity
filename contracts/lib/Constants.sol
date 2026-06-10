@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+/// @title  MembraneConstants
+/// @notice Code-immutable hard caps and time-period floors used across the
+///         Membrane protocol port. These mirror the `pure val` declarations
+///         in `specs/quint/lib/access_control.qnt` (which the Quint random
+///         fuzz, Apalache symbolic, and Halmos symbolic stacks all assume
+///         to be code-level constants).
+/// @dev    Source of truth: `quint/lib/access_control.qnt:51-80`.
+///         Every dangerous admin action in `CAPITAL_LOSS_SURFACE.md`
+///         tagged `Mit_HardCap` validates against ONE of these constants.
+///         Values are in DECIMAL_FRACTIONAL units (1e18 = 100%) for
+///         percentages, seconds for durations.
+library MembraneConstants {
+    // -----------------------------------------------------------------
+    // Hard caps — admin can never push the corresponding param above
+    // (or below) these. Validated at every config-write callsite.
+    // -----------------------------------------------------------------
+
+    /// @notice 90% — collateral max-LTV ceiling.
+    /// @dev    `quint/lib/access_control.qnt:51` MAX_LTV_HARD_CAP.
+    uint256 internal constant MAX_LTV_HARD_CAP = 9e17;
+
+    /// @notice 5% — Transmuter usage-fee ceiling (per swap).
+    /// @dev    `quint/lib/access_control.qnt:52` MAX_USAGE_FEE.
+    uint256 internal constant MAX_USAGE_FEE = 5e16;
+
+    /// @notice 50% — RevenueDistributor split-component ceiling
+    ///         (no single recipient may take more than half of revenue).
+    /// @dev    `quint/lib/access_control.qnt:53` MAX_REVDIST_PERCENTAGE.
+    uint256 internal constant MAX_REVDIST_PERCENTAGE = 5e17;
+
+    /// @notice 100% — manager-fee ceiling on Disco managed deposits.
+    /// @dev    Quint reference: `quint/lib/access_control.qnt:54`
+    ///         MAX_MAX_MGT_FEE. The Quint baseline used 25% (Cosmos
+    ///         spec); the Solidity port raises this to 100% because
+    ///         `LtvDisco.requestManagerFeeChange` already enforces a
+    ///         DECREASE-INSTANT / INCREASE-TIMELOCKED discipline at the
+    ///         per-manager level
+    ///         (`config.managerFeeChangePeriod` + execution window).
+    ///         Depositors who object to a pending fee increase have
+    ///         the full notice window to withdraw before it takes
+    ///         effect. The fee cannot be raised by surprise, so the
+    ///         global ceiling does not need to be tight.
+    uint256 internal constant MAX_MAX_MGT_FEE = 1e18;
+
+    /// @notice 10% — CDP liquidation-fee ceiling.
+    /// @dev    `quint/lib/access_control.qnt:55` MAX_LIQ_FEE.
+    uint256 internal constant MAX_LIQ_FEE = 1e17;
+
+    /// @notice 100%/yr — CDP base interest rate ceiling.
+    /// @dev    `quint/lib/access_control.qnt:66` MAX_INTEREST_RATE_BPS.
+    ///         Amendment 5 (2026-04-30) raised the ceiling from prior versions.
+    uint256 internal constant MAX_INTEREST_RATE_BPS = 1e18;
+
+    /// @notice 100%/yr — comparative-rate ceiling for cross-asset spread accruals.
+    /// @dev    `quint/lib/access_control.qnt:67` MAX_COMPARATIVE_RATE.
+    uint256 internal constant MAX_COMPARATIVE_RATE = 1e18;
+
+    /// @notice 5% — affiliate-fee ceiling.
+    /// @dev    `quint/lib/access_control.qnt:69` MAX_AFFILIATE_FEE.
+    uint256 internal constant MAX_AFFILIATE_FEE = 5e16;
+
+    /// @notice 10% per oracle update — price-deviation ceiling.
+    /// @dev    `quint/lib/access_control.qnt:74` MAX_PRICE_DEVIATION_PCT.
+    uint256 internal constant MAX_PRICE_DEVIATION_PCT = 1e17;
+
+    /// @notice 10%/day — static borrow flow limit (Amendment 5).
+    /// @dev    `quint/lib/access_control.qnt:79` MAX_DAILY_BORROW_PCT.
+    uint256 internal constant MAX_DAILY_BORROW_PCT = 1e17;
+
+    // -----------------------------------------------------------------
+    // Time-period floors — config fields validate `>= MIN_*`.
+    // -----------------------------------------------------------------
+
+    /// @notice 7 days — switching-period floor (Transmuter, Disco).
+    /// @dev    `quint/lib/access_control.qnt:70` MIN_SWITCHING_PERIOD_S.
+    uint256 internal constant MIN_SWITCHING_PERIOD_S = 7 days;
+
+    /// @notice 7 days — Disco unstaking-cooldown floor.
+    /// @dev    `quint/lib/access_control.qnt:71` MIN_UNSTAKING_PERIOD_S.
+    uint256 internal constant MIN_UNSTAKING_PERIOD_S = 7 days;
+
+    /// @notice 7 days — Staking unbonding-period floor.
+    /// @dev    `quint/lib/access_control.qnt:72` MIN_UNBONDING_PERIOD_S.
+    uint256 internal constant MIN_UNBONDING_PERIOD_S = 7 days;
+
+    /// @notice 1 hour — oracle staleness ceiling (Chainlink + Uniswap V3 TWAP).
+    /// @dev    `quint/lib/access_control.qnt:73` MAX_ORACLE_STALENESS_S.
+    uint256 internal constant MAX_ORACLE_STALENESS_S = 1 hours;
+
+    /// @notice 24 hours — daily-borrow window length.
+    /// @dev    `quint/lib/access_control.qnt:80` DAILY_WINDOW_S.
+    uint256 internal constant DAILY_WINDOW_S = 1 days;
+
+    /// @notice 1 day — RevenueDistributor batched-distribution window.
+    /// @dev    REMEDIATION (Phase O Stream 3.D — `setRevenueDispersalWindow`
+    ///         deletion): the runtime setter let governance retune the
+    ///         distribute() throttle out-of-band. Pinning the window as a
+    ///         protocol constant removes the surface. 1 day matches the
+    ///         spec recommendation and amortises the per-block fragmentation
+    ///         loss without holding revenue back from the senior/junior
+    ///         tranches for unreasonable spans.
+    uint64 internal constant REVENUE_DISPERSAL_WINDOW_S = 1 days;
+
+    // -----------------------------------------------------------------
+    // Recommended defaults — used by AccessControl.sol's timelocked
+    // ConfigChangeRequest builder. NOT hard caps; callers can choose
+    // any value above the corresponding MIN_* floor.
+    // -----------------------------------------------------------------
+
+    /// @notice 14 days — recommended switching-period default per spec.
+    /// @dev    `quint/organs/transmuter.qnt:104` switching_period default.
+    uint256 internal constant DEFAULT_TIMELOCK_REQUEST_S = 14 days;
+
+    /// @notice 2 days — recommended timelock execution-window default.
+    /// @dev    `quint/organs/transmuter.qnt:105` switching_execution_window default.
+    uint256 internal constant DEFAULT_TIMELOCK_EXECUTE_S = 2 days;
+
+    // -----------------------------------------------------------------
+    // Decimal scale (mirrored from MembraneMath for callers that pull
+    // only Constants.sol; identical 1e18 fixed-point semantics).
+    // -----------------------------------------------------------------
+
+    /// @notice 1e18 — fixed-point scale matching DECIMAL_FRACTIONAL.
+    uint256 internal constant DECIMAL_FRACTIONAL = 1e18;
+
+    // -----------------------------------------------------------------
+    // Stream 1 / Phase O — Permissionless V3-pool oracle onboarding
+    // (REMEDIATION: see specs/AUTONOMOUS_COLLATERAL.md §7-8 +
+    //  specs/quint/solidity_lift/onboarding_oracle_voting.qnt).
+    // -----------------------------------------------------------------
+
+    /// @notice 40% — cap on the Disco-derived starting LTV stamped on a
+    ///         newly bootstrapped asset (`temp_ltv` in
+    ///         AUTONOMOUS_COLLATERAL §7). The starting LTV is derived from
+    ///         TVL × volInverse relative-to-peers; this hard cap ensures
+    ///         no bootstrap LTV exceeds 40% irrespective of the relative
+    ///         score, because the asset has no Disco coverage yet.
+    /// @dev    Pinned per the Phase O directive. Cannot be raised by
+    ///         governance — `_registerAsset` validates against this AND
+    ///         the global `MAX_LTV_HARD_CAP`.
+    uint256 internal constant MAX_STARTING_LTV = 4e17;
+}

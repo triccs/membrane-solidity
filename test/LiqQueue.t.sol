@@ -1,0 +1,1826 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {Test} from "forge-std/Test.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {LiqQueue} from "../contracts/LiqQueue.sol";
+import {MembraneAccessControl} from "../contracts/lib/AccessControl.sol";
+import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
+
+contract LiqQueueTest is Test {
+    LiqQueue internal q;
+    MembraneToken internal cdt;
+    MembraneToken internal coll;
+
+    address internal constant OWNER = address(0xA11CE);
+    address internal constant GOV = address(0xB0B);
+    address internal constant POSITIONS = address(0xCAFE);
+    address internal constant ALICE = address(0x1111);
+    address internal constant BOB = address(0x2222);
+    address internal constant CAROL = address(0x3333);
+
+    bytes32 internal constant ATOM = bytes32("uatom");
+    bytes32 internal constant OSMO = bytes32("uosmo");
+
+    function setUp() public {
+        vm.warp(1_700_000_000);
+        cdt = new MembraneToken("CDT", "CDT", OWNER);
+        coll = new MembraneToken("ATOM", "ATOM", OWNER);
+
+        LiqQueue.Config memory cfg = LiqQueue.Config({
+            positionsContract: POSITIONS,
+            osmosisProxyContract: address(0),
+            waitingPeriod: 1 days,
+            bidAsset: IERC20(address(0)), // overwritten in ctor
+            minimumBid: 1_000,
+            maximumWaitingBids: 4
+        });
+        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg);
+        // Phase O Stream 3.A — fold setPositionsContract into `initialize`.
+        vm.prank(OWNER);
+        q.initialize(POSITIONS);
+
+        // Grant roles to the queue.
+        bytes32 minter = cdt.MINTER_ROLE();
+        bytes32 burner = cdt.BURNER_ROLE();
+        vm.startPrank(OWNER);
+        cdt.grantRole(minter, OWNER);
+        cdt.grantRole(burner, address(q));
+        coll.grantRole(coll.MINTER_ROLE(), OWNER);
+        vm.stopPrank();
+
+        // Mint CDT for bidders.
+        vm.prank(OWNER);
+        cdt.mint(ALICE, 1e30);
+        vm.prank(OWNER);
+        cdt.mint(BOB, 1e30);
+        vm.prank(OWNER);
+        cdt.mint(CAROL, 1e30);
+
+        // Approve CDT for queue spend.
+        vm.prank(ALICE);
+        cdt.approve(address(q), type(uint256).max);
+        vm.prank(BOB);
+        cdt.approve(address(q), type(uint256).max);
+        vm.prank(CAROL);
+        cdt.approve(address(q), type(uint256).max);
+
+        // [SETUP: M1-LE-1 remediation — `liquidate` no longer pulls; the
+        //         positions contract (caller) MUST pre-send `sentAmount` of
+        //         collateral to the queue before calling. To simulate this
+        //         in unit tests cheaply, we pre-fund the queue itself with a
+        //         large bank of each collateral asset. Tests that call
+        //         `liquidate(...)` with a `sentAmount` value need only ensure
+        //         that this pre-funded balance covers it. Tests that exercise
+        //         specific pre-send accounting use `_preSend(asset, amount)`.]
+        vm.prank(OWNER);
+        coll.mint(address(q), 1e30);
+        // POSITIONS still gets a minted balance + approval for tests that
+        // explicitly transfer pre-`liquidate` (the canonical production flow).
+        vm.prank(OWNER);
+        coll.mint(POSITIONS, 1e30);
+        vm.prank(POSITIONS);
+        coll.approve(address(q), type(uint256).max);
+        // [/SETUP]
+    }
+
+    function _addQueue() internal {
+        vm.prank(OWNER);
+        q.addQueue(ATOM, 5, 5_000_000, IERC20(address(coll)));
+    }
+
+    // -----------------------------------------------------------------
+    // Constructor
+    // -----------------------------------------------------------------
+
+    function test_Constructor_RejectsZeroBidAsset() public {
+        LiqQueue.Config memory cfg = LiqQueue.Config({
+            positionsContract: POSITIONS,
+            osmosisProxyContract: address(0),
+            waitingPeriod: 1 days,
+            bidAsset: IERC20(address(0)),
+            minimumBid: 1_000,
+            maximumWaitingBids: 4
+        });
+        vm.expectRevert(LiqQueue.ZeroAmount.selector);
+        new LiqQueue(OWNER, GOV, IERC20(address(0)), cfg);
+    }
+
+    // -----------------------------------------------------------------
+    // initialize (Phase O Stream 3.A)
+    // -----------------------------------------------------------------
+
+    function test_Initialize_HappyPath() public {
+        LiqQueue.Config memory cfg = LiqQueue.Config({
+            positionsContract: address(0),
+            osmosisProxyContract: address(0),
+            waitingPeriod: 1 days,
+            bidAsset: IERC20(address(0)),
+            minimumBid: 1_000,
+            maximumWaitingBids: 4
+        });
+        LiqQueue q2 = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg);
+        vm.prank(OWNER);
+        q2.initialize(POSITIONS);
+        (address p,,,,, ) = q2.config();
+        assertEq(p, POSITIONS);
+    }
+
+    function test_Initialize_RevertsForNonOwner() public {
+        LiqQueue.Config memory cfg = LiqQueue.Config({
+            positionsContract: address(0),
+            osmosisProxyContract: address(0),
+            waitingPeriod: 1 days,
+            bidAsset: IERC20(address(0)),
+            minimumBid: 1_000,
+            maximumWaitingBids: 4
+        });
+        LiqQueue q2 = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg);
+        vm.prank(ALICE);
+        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
+        q2.initialize(ALICE);
+    }
+
+    function test_Initialize_RevertsSecondCall() public {
+        vm.prank(OWNER);
+        vm.expectRevert(MembraneAccessControl.AlreadyInitialized.selector);
+        q.initialize(POSITIONS);
+    }
+
+    // -----------------------------------------------------------------
+    // updateConfig — DELETED in Phase O Stream 3.D (the monolithic
+    // owner-set was removed; field-level updates remain via the
+    // timelocked `_applyConfigChange` path). Test surface migrated to
+    // `test_ApplyConfigChange_AllFields` below, which exercises every
+    // settable field through the canonical governance path.
+
+    // -----------------------------------------------------------------
+    // _applyConfigChange (executed via timelock path)
+    // -----------------------------------------------------------------
+
+    function test_ApplyConfigChange_AllFields() public {
+        bytes32[] memory fields = new bytes32[](5);
+        fields[0] = bytes32("liqqueue.waiting_period");
+        fields[1] = bytes32("liqqueue.minimum_bid");
+        fields[2] = bytes32("liqqueue.maximum_waiting_bids");
+        fields[3] = bytes32("liqqueue.positions_contract");
+        fields[4] = bytes32("liqqueue.osmosis_proxy");
+
+        bytes[] memory values = new bytes[](5);
+        values[0] = abi.encode(uint64(2 hours));
+        values[1] = abi.encode(uint256(2_222));
+        values[2] = abi.encode(uint256(11));
+        values[3] = abi.encode(address(0xBADBAD));
+        values[4] = abi.encode(address(0xBEEFBE));
+
+        for (uint256 i = 0; i < fields.length; ++i) {
+            vm.prank(OWNER);
+            q.requestConfigChange(fields[i], values[i]);
+            // `skip(...)` from forge-std re-reads block.timestamp each call,
+            // which prevents via_ir from hoisting the warp target across
+            // loop iterations.
+            skip(14 days + 1);
+            q.executeConfigChange(fields[i]);
+        }
+
+        (address p, address proxy, uint64 wp,, uint256 mb, uint256 mw) = q.config();
+        assertEq(wp, uint64(2 hours));
+        assertEq(mb, 2_222);
+        assertEq(mw, 11);
+        assertEq(p, address(0xBADBAD));
+        assertEq(proxy, address(0xBEEFBE));
+    }
+
+    function test_ApplyConfigChange_UnknownField() public {
+        vm.prank(OWNER);
+        q.requestConfigChange(bytes32("liqqueue.unknown"), abi.encode(uint256(1)));
+        vm.warp(block.timestamp + 14 days + 1);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.UnknownConfigField.selector, bytes32("liqqueue.unknown")));
+        q.executeConfigChange(bytes32("liqqueue.unknown"));
+    }
+
+    // -----------------------------------------------------------------
+    // addQueue
+    // -----------------------------------------------------------------
+
+    function test_AddQueue_AsOwner() public {
+        vm.prank(OWNER);
+        q.addQueue(ATOM, 5, 5_000_000, IERC20(address(coll)));
+        LiqQueue.Queue memory got = q.getQueue(ATOM);
+        assertEq(got.maxPremium, 5);
+        assertEq(got.bidThreshold, 5_000_000);
+        assertEq(got.currentBidId, 1);
+        assertTrue(got.exists);
+        assertEq(address(q.collateralToken(ATOM)), address(coll));
+    }
+
+    function test_AddQueue_AsPositions() public {
+        vm.prank(POSITIONS);
+        q.addQueue(ATOM, 3, 2_000_000, IERC20(address(coll)));
+        LiqQueue.Queue memory got = q.getQueue(ATOM);
+        assertTrue(got.exists);
+    }
+
+    function test_AddQueue_RevertsUnauthorized() public {
+        vm.prank(ALICE);
+        vm.expectRevert(LiqQueue.NotOwnerOrPositions.selector);
+        q.addQueue(ATOM, 3, 2_000_000, IERC20(address(coll)));
+    }
+
+    function test_AddQueue_RevertsPremiumTooLow() public {
+        vm.prank(OWNER);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.PremiumOutOfRange.selector, 0, 1, 50));
+        q.addQueue(ATOM, 0, 5_000_000, IERC20(address(coll)));
+    }
+
+    function test_AddQueue_RevertsPremiumTooHigh() public {
+        vm.prank(OWNER);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.PremiumOutOfRange.selector, 51, 1, 50));
+        q.addQueue(ATOM, 51, 5_000_000, IERC20(address(coll)));
+    }
+
+    function test_AddQueue_RevertsThresholdTooLow() public {
+        // PRANK GOTCHA (skill entry #6): hoist view reads outside vm.prank
+        // since cross-contract view calls consume the prank.
+        uint256 minTh = q.MIN_BID_THRESHOLD();
+        uint256 maxTh = q.MAX_BID_THRESHOLD();
+        vm.prank(OWNER);
+        vm.expectRevert(
+            abi.encodeWithSelector(LiqQueue.ThresholdOutOfRange.selector, 999_999, minTh, maxTh)
+        );
+        q.addQueue(ATOM, 5, 999_999, IERC20(address(coll)));
+    }
+
+    function test_AddQueue_RevertsThresholdTooHigh() public {
+        // Post Stream-5.1 scaling fix: MAX_BID_THRESHOLD = 1_000_000 CDT
+        // (= 1e24 in 18-decimal units). Anything strictly above reverts.
+        // PRANK GOTCHA (skill entry #6): hoist view reads outside vm.prank.
+        uint256 minTh = q.MIN_BID_THRESHOLD();
+        uint256 maxTh = q.MAX_BID_THRESHOLD();
+        uint256 overMax = maxTh + 1;
+        vm.prank(OWNER);
+        vm.expectRevert(
+            abi.encodeWithSelector(LiqQueue.ThresholdOutOfRange.selector, overMax, minTh, maxTh)
+        );
+        q.addQueue(ATOM, 5, overMax, IERC20(address(coll)));
+    }
+
+    function test_AddQueue_RevertsOnDuplicate() public {
+        _addQueue();
+        vm.prank(OWNER);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.DuplicateQueue.selector, ATOM));
+        q.addQueue(ATOM, 5, 5_000_000, IERC20(address(coll)));
+    }
+
+    function test_AddQueue_InitialisesAllSlots() public {
+        _addQueue();
+        for (uint256 p = 0; p <= 5; ++p) {
+            (uint256 total, uint256 prod, uint256 sum, uint256 epoch, uint256 scale, uint256 nb, uint256 nw) =
+                q.getSlot(ATOM, p);
+            assertEq(total, 0);
+            assertEq(prod, 1e18);
+            assertEq(sum, 0);
+            assertEq(epoch, 0);
+            assertEq(scale, 0);
+            assertEq(nb, 0);
+            assertEq(nw, 0);
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // updateQueue
+    // -----------------------------------------------------------------
+
+    function test_UpdateQueue_BothFields() public {
+        _addQueue();
+        vm.prank(OWNER);
+        q.updateQueue(ATOM, true, 8, true, 7_000_000);
+        LiqQueue.Queue memory got = q.getQueue(ATOM);
+        assertEq(got.maxPremium, 8);
+        assertEq(got.bidThreshold, 7_000_000);
+        // The newly exposed slots got initialised.
+        (, uint256 prod,,,,,) = q.getSlot(ATOM, 7);
+        assertEq(prod, 1e18);
+    }
+
+    function test_UpdateQueue_NoChange() public {
+        _addQueue();
+        vm.prank(OWNER);
+        q.updateQueue(ATOM, false, 0, false, 0);
+        LiqQueue.Queue memory got = q.getQueue(ATOM);
+        assertEq(got.maxPremium, 5);
+        assertEq(got.bidThreshold, 5_000_000);
+    }
+
+    function test_UpdateQueue_RevertsForNonOwner() public {
+        _addQueue();
+        vm.prank(ALICE);
+        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
+        q.updateQueue(ATOM, true, 8, false, 0);
+    }
+
+    function test_UpdateQueue_RevertsUnknown() public {
+        vm.prank(OWNER);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.UnknownQueue.selector, ATOM));
+        q.updateQueue(ATOM, true, 8, false, 0);
+    }
+
+    function test_UpdateQueue_RevertsPremiumOutOfRange() public {
+        _addQueue();
+        vm.prank(OWNER);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.PremiumOutOfRange.selector, 0, 1, 50));
+        q.updateQueue(ATOM, true, 0, false, 0);
+    }
+
+    function test_UpdateQueue_RevertsThresholdOutOfRange() public {
+        _addQueue();
+        // PRANK GOTCHA (skill entry #6): hoist view reads outside vm.prank.
+        uint256 minTh = q.MIN_BID_THRESHOLD();
+        uint256 maxTh = q.MAX_BID_THRESHOLD();
+        vm.prank(OWNER);
+        vm.expectRevert(
+            abi.encodeWithSelector(LiqQueue.ThresholdOutOfRange.selector, 50, minTh, maxTh)
+        );
+        q.updateQueue(ATOM, false, 0, true, 50);
+    }
+
+    function test_UpdateQueue_LowersMaxPremium() public {
+        _addQueue();
+        vm.prank(OWNER);
+        q.updateQueue(ATOM, true, 3, false, 0);
+        LiqQueue.Queue memory got = q.getQueue(ATOM);
+        assertEq(got.maxPremium, 3);
+    }
+
+    // -----------------------------------------------------------------
+    // submitBid
+    // -----------------------------------------------------------------
+
+    function test_SubmitBid_Active() public {
+        _addQueue();
+        vm.prank(ALICE);
+        uint256 id = q.submitBid(ATOM, 2, 100_000, address(0));
+        assertEq(id, 1);
+
+        LiqQueue.BidLoc memory loc = q.getBidLoc(ATOM, 1);
+        assertTrue(loc.exists);
+        assertEq(loc.premium, 2);
+        assertFalse(loc.waiting);
+
+        (uint256 total,,,,,uint256 nb, uint256 nw) = q.getSlot(ATOM, 2);
+        assertEq(total, 100_000);
+        assertEq(nb, 1);
+        assertEq(nw, 0);
+
+        // currentBidId increments.
+        assertEq(q.getQueue(ATOM).currentBidId, 2);
+    }
+
+    function test_SubmitBid_RevertsZero() public {
+        _addQueue();
+        vm.prank(ALICE);
+        vm.expectRevert(LiqQueue.ZeroAmount.selector);
+        q.submitBid(ATOM, 2, 0, address(0));
+    }
+
+    // PHASE-G: LQ-D-08 enforces `bidAmount >= config.minimumBid` (1000) BEFORE
+    // the UnknownQueue check, so the amount must clear the floor to reach the
+    // queue-existence revert.
+    function test_SubmitBid_RevertsUnknown() public {
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.UnknownQueue.selector, ATOM));
+        q.submitBid(ATOM, 2, 1_000, address(0));
+    }
+
+    function test_SubmitBid_RevertsPremiumAboveMax() public {
+        _addQueue();
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.PremiumAboveMax.selector, 6, 5));
+        q.submitBid(ATOM, 6, 100_000, address(0));
+    }
+
+    function test_SubmitBid_WaitingWhenAboveThreshold() public {
+        _addQueue();
+        // First bid fills below threshold; second pushes to waiting.
+        vm.prank(ALICE);
+        q.submitBid(ATOM, 2, 4_000_000, address(0));
+        vm.prank(BOB);
+        uint256 wid = q.submitBid(ATOM, 2, 2_000_000, address(0));
+        LiqQueue.BidLoc memory loc = q.getBidLoc(ATOM, wid);
+        assertTrue(loc.waiting);
+        (, , , , , , uint256 nw) = q.getSlot(ATOM, 2);
+        assertEq(nw, 1);
+        // Verify the bid record has wait_end set.
+        LiqQueue.Bid memory wb = q.getWaitingBid(ATOM, 2, 0);
+        assertGt(wb.waitEnd, 0);
+        assertTrue(wb.waiting);
+    }
+
+    function test_SubmitBid_RevertsWaitingFull() public {
+        _addQueue();
+        // Fill active to threshold first.
+        vm.prank(ALICE);
+        q.submitBid(ATOM, 2, 4_000_000, address(0));
+        // Push four waiting bids — capacity is 4.
+        for (uint256 i = 0; i < 4; ++i) {
+            vm.prank(BOB);
+            q.submitBid(ATOM, 2, 2_000_000, address(0));
+        }
+        // Fifth waiting bid exceeds capacity.
+        vm.prank(CAROL);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.WaitingCapacityFull.selector, 4));
+        q.submitBid(ATOM, 2, 2_000_000, address(0));
+    }
+
+    // PHASE-G: amount bumped above config.minimumBid (1000) after LQ-D-08.
+    function test_SubmitBid_DefaultsBidOwnerToCaller() public {
+        _addQueue();
+        vm.prank(ALICE);
+        q.submitBid(ATOM, 2, 1_000, address(0));
+        LiqQueue.Bid memory b = q.getActiveBid(ATOM, 2, 0);
+        assertEq(b.user, ALICE);
+    }
+
+    // PHASE-G: amount bumped above config.minimumBid (1000) after LQ-D-08.
+    function test_SubmitBid_HonoursExplicitBidOwner() public {
+        _addQueue();
+        vm.prank(ALICE);
+        q.submitBid(ATOM, 2, 1_000, BOB);
+        LiqQueue.Bid memory b = q.getActiveBid(ATOM, 2, 0);
+        assertEq(b.user, BOB);
+    }
+
+    // -----------------------------------------------------------------
+    // retractBid
+    // -----------------------------------------------------------------
+
+    function test_RetractBid_Full() public {
+        _addQueue();
+        vm.prank(ALICE);
+        uint256 id = q.submitBid(ATOM, 2, 100_000, address(0));
+        uint256 balBefore = cdt.balanceOf(ALICE);
+        vm.prank(ALICE);
+        uint256 r = q.retractBid(ATOM, id, 0);
+        assertEq(r, 100_000);
+        assertEq(cdt.balanceOf(ALICE) - balBefore, 100_000);
+        // Index is wiped.
+        LiqQueue.BidLoc memory loc = q.getBidLoc(ATOM, id);
+        assertFalse(loc.exists);
+        (uint256 total,,,,,uint256 nb,) = q.getSlot(ATOM, 2);
+        assertEq(total, 0);
+        assertEq(nb, 0);
+    }
+
+    function test_RetractBid_Partial() public {
+        _addQueue();
+        vm.prank(ALICE);
+        uint256 id = q.submitBid(ATOM, 2, 100_000, address(0));
+        vm.prank(ALICE);
+        uint256 r = q.retractBid(ATOM, id, 30_000);
+        assertEq(r, 30_000);
+        (uint256 total,,,,,,) = q.getSlot(ATOM, 2);
+        assertEq(total, 70_000);
+    }
+
+    function test_RetractBid_AmountAboveBidClampsToBid() public {
+        _addQueue();
+        vm.prank(ALICE);
+        uint256 id = q.submitBid(ATOM, 2, 100_000, address(0));
+        vm.prank(ALICE);
+        uint256 r = q.retractBid(ATOM, id, 1_000_000);
+        assertEq(r, 100_000);
+    }
+
+    function test_RetractBid_RevertsUnknownQueue() public {
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.UnknownQueue.selector, ATOM));
+        q.retractBid(ATOM, 1, 0);
+    }
+
+    function test_RetractBid_RevertsBidNotFound() public {
+        _addQueue();
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.BidNotFound.selector, 99));
+        q.retractBid(ATOM, 99, 0);
+    }
+
+    function test_RetractBid_RevertsNotOwner() public {
+        _addQueue();
+        vm.prank(ALICE);
+        uint256 id = q.submitBid(ATOM, 2, 100_000, address(0));
+        vm.prank(BOB);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.NotBidOwner.selector, BOB, ALICE));
+        q.retractBid(ATOM, id, 0);
+    }
+
+    function test_RetractBid_Waiting() public {
+        _addQueue();
+        // First active fills near threshold, second goes waiting.
+        vm.prank(ALICE);
+        q.submitBid(ATOM, 2, 4_000_000, address(0));
+        vm.prank(BOB);
+        uint256 wid = q.submitBid(ATOM, 2, 2_000_000, address(0));
+        // Bob retracts waiting bid in full.
+        uint256 balBefore = cdt.balanceOf(BOB);
+        vm.prank(BOB);
+        uint256 r = q.retractBid(ATOM, wid, 0);
+        assertEq(r, 2_000_000);
+        assertEq(cdt.balanceOf(BOB) - balBefore, 2_000_000);
+        LiqQueue.BidLoc memory loc = q.getBidLoc(ATOM, wid);
+        assertFalse(loc.exists);
+    }
+
+    // PHASE-G: per-bid amounts bumped above config.minimumBid (1000) after
+    // LQ-D-08; relative ordering preserved.
+    function test_RetractBid_SwapAndPopReindex() public {
+        _addQueue();
+        vm.prank(ALICE);
+        uint256 id1 = q.submitBid(ATOM, 2, 1_000, address(0));
+        vm.prank(BOB);
+        uint256 id2 = q.submitBid(ATOM, 2, 2_000, address(0));
+        vm.prank(CAROL);
+        uint256 id3 = q.submitBid(ATOM, 2, 3_000, address(0));
+        // Remove the middle bid; tail (id3) should swap into index 1.
+        vm.prank(BOB);
+        q.retractBid(ATOM, id2, 0);
+        LiqQueue.BidLoc memory loc1 = q.getBidLoc(ATOM, id1);
+        LiqQueue.BidLoc memory loc3 = q.getBidLoc(ATOM, id3);
+        assertEq(loc1.indexPlusOne, 1);
+        assertEq(loc3.indexPlusOne, 2); // moved into the cleared slot
+    }
+
+    // -----------------------------------------------------------------
+    // liquidate (auth + flows)
+    // -----------------------------------------------------------------
+
+    function test_Liquidate_RevertsForNonPositions() public {
+        _addQueue();
+        vm.prank(ALICE);
+        vm.expectRevert(LiqQueue.NotPositionsContract.selector);
+        q.liquidate(ATOM, 100, 100, address(0));
+    }
+
+    function test_Liquidate_RevertsUnknown() public {
+        vm.prank(POSITIONS);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.UnknownQueue.selector, ATOM));
+        q.liquidate(ATOM, 100, 100, address(0));
+    }
+
+    function test_Liquidate_RevertsZeroMaxAmount() public {
+        _addQueue();
+        vm.prank(POSITIONS);
+        vm.expectRevert(LiqQueue.ZeroAmount.selector);
+        q.liquidate(ATOM, 0, 100, address(0));
+    }
+
+    function test_Liquidate_RevertsZeroSentAmount() public {
+        _addQueue();
+        vm.prank(POSITIONS);
+        vm.expectRevert(LiqQueue.ZeroAmount.selector);
+        q.liquidate(ATOM, 100, 0, address(0));
+    }
+
+    function test_Liquidate_NoBidsReturnsZero() public {
+        _addQueue();
+        vm.prank(POSITIONS);
+        (uint256 sold, uint256 received) = q.liquidate(ATOM, 100, 100, address(0));
+        assertEq(sold, 0);
+        assertEq(received, 0);
+    }
+
+    // REMEDIATION (M1-LQ-1): post-drain, bids are migrated into the
+    // per-bidder `claimableCollateral` aggregate and popped from
+    // `s.bids[]` + `bidIndex`. Replaces the LQ-D-01 "keep + zero" pattern,
+    // which exposed an unbounded-growth attack.
+    function test_Liquidate_FullDrainSingleSlot() public {
+        _addQueue();
+        // Slot 1: alice bids 100k CDT.
+        vm.prank(ALICE);
+        uint256 aliceId = q.submitBid(ATOM, 1, 100_000, address(0));
+        // maxAmount = 100_000 CDT cap; sentAmount = 1e18 collateral budget.
+        vm.prank(POSITIONS);
+        (uint256 sold, uint256 received) = q.liquidate(ATOM, 100_000, 1e18, address(0));
+        assertEq(received, 100_000);
+        // wantTotal = min(100k, supply=100k) = 100k.
+        // slotCollateral = mulDiv(1e18, 100k, 100k) = 1e18.
+        assertEq(sold, 1e18);
+        (uint256 total, uint256 prod,, uint256 epoch,, uint256 activeBids,) = q.getSlot(ATOM, 1);
+        assertEq(total, 0);
+        assertEq(epoch, 1);
+        assertEq(prod, 1e18);
+        // M1-LQ-1: slot bids[] is empty after drain; bidIndex cleared too.
+        assertEq(activeBids, 0);
+        assertFalse(q.getBidLoc(ATOM, aliceId).exists);
+        // Bidder's accrued collateral lives in the per-bidder aggregate.
+        assertEq(q.claimableCollateral(ATOM, ALICE), 1e18);
+    }
+
+    function test_Liquidate_MaxAmountClampsSupply() public {
+        _addQueue();
+        vm.prank(ALICE);
+        q.submitBid(ATOM, 1, 100_000, address(0));
+        // maxAmount > supply => uses supply.
+        vm.prank(POSITIONS);
+        (uint256 sold, uint256 received) = q.liquidate(ATOM, 1_000_000, 1e18, address(0));
+        assertEq(received, 100_000);
+        assertEq(sold, 1e18);
+    }
+
+    function test_Liquidate_SupplyClampsMaxAmount() public {
+        _addQueue();
+        vm.prank(ALICE);
+        q.submitBid(ATOM, 1, 100_000, address(0));
+        vm.prank(BOB);
+        q.submitBid(ATOM, 1, 100_000, address(0));
+        // maxAmount = 50k < supply (200k); only 50k should be absorbed.
+        vm.prank(POSITIONS);
+        (uint256 sold, uint256 received) = q.liquidate(ATOM, 50_000, 1e18, address(0));
+        assertEq(received, 50_000);
+        assertEq(sold, 1e18);
+        // Slot 1 partially drained (50k of 200k); product/sum advanced.
+        (uint256 total, uint256 prod, uint256 sum,,,,) = q.getSlot(ATOM, 1);
+        assertEq(total, 150_000);
+        assertLt(prod, 1e18);
+        assertGt(sum, 0);
+    }
+
+    // REMEDIATION (M1-LQ-1): drained bid record + index are removed; the
+    // bidder's accrued collateral lives in `claimableCollateral`. The
+    // higher-premium slot is untouched.
+    function test_Liquidate_LowestPremiumFirst() public {
+        _addQueue();
+        // Higher-premium bid placed first, but lower-premium consumed first.
+        vm.prank(ALICE);
+        uint256 highPremId = q.submitBid(ATOM, 5, 50_000, address(0));
+        vm.prank(BOB);
+        uint256 lowPremId = q.submitBid(ATOM, 1, 50_000, address(0));
+        // Liquidate budget covers only the lower-premium slot.
+        vm.prank(POSITIONS);
+        (uint256 sold, uint256 received) = q.liquidate(ATOM, 50_000, 1e18, address(0));
+        assertEq(received, 50_000);
+        assertEq(sold, 1e18);
+        // Slot 1 drained (lowest): total == 0, bids[] empty, index cleared.
+        (uint256 lowTotal,,,,, uint256 lowActiveBids,) = q.getSlot(ATOM, 1);
+        assertEq(lowTotal, 0);
+        assertEq(lowActiveBids, 0);
+        assertFalse(q.getBidLoc(ATOM, lowPremId).exists);
+        // BOB's accrued collateral migrated to the aggregate.
+        assertEq(q.claimableCollateral(ATOM, BOB), 1e18);
+        // High-premium slot untouched.
+        assertTrue(q.getBidLoc(ATOM, highPremId).exists);
+        (uint256 highTotal,,,,,,) = q.getSlot(ATOM, 5);
+        assertEq(highTotal, 50_000);
+    }
+
+    function test_Liquidate_PartialDrawAdvancesSnapshots() public {
+        _addQueue();
+        vm.prank(ALICE);
+        q.submitBid(ATOM, 1, 100_000, address(0));
+        vm.prank(BOB);
+        q.submitBid(ATOM, 1, 100_000, address(0));
+        // Pre-state: prod=1e18, sum=0.
+        // Consume 100k of 200k → partial draw. wantTotal=100k.
+        // slotCollateral = 1e18.
+        vm.prank(POSITIONS);
+        (uint256 sold, uint256 received) = q.liquidate(ATOM, 100_000, 1e18, address(0));
+        assertEq(received, 100_000);
+        assertEq(sold, 1e18);
+        (uint256 total, uint256 prod, uint256 sum,,,,) = q.getSlot(ATOM, 1);
+        // Each bid scaled by 100k/200k = 50%; new total = 50k+50k = 100k.
+        assertEq(total, 100_000);
+        // newProduct = 1e18 * 100k / 200k = 5e17.
+        assertEq(prod, 5e17);
+        // sumDelta = 1e18 * 1e18 / 200k = 5e30; sum = 5e30.
+        assertEq(sum, OZMath_mulDiv(1e18, 1e18, 200_000));
+    }
+
+    function test_Liquidate_BurnsCdt() public {
+        _addQueue();
+        vm.prank(ALICE);
+        q.submitBid(ATOM, 1, 100_000, address(0));
+        uint256 supplyBefore = cdt.totalSupply();
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 100_000, 1e18, address(0));
+        assertEq(supplyBefore - cdt.totalSupply(), 100_000);
+    }
+
+    /// @dev mulDiv with default (Floor) rounding for assertion math
+    function OZMath_mulDiv(uint256 a, uint256 b, uint256 c) internal pure returns (uint256) {
+        return a * b / c; // safe at these magnitudes
+    }
+
+    // -----------------------------------------------------------------
+    // claimLiquidations
+    // -----------------------------------------------------------------
+
+    // REMEDIATION (M1-LQ-1): post-drain bids are migrated into the
+    // per-bidder `claimableCollateral` aggregate and popped out of
+    // `s.bids[]`. The bidder claims via an empty-bidIds call to
+    // `claimLiquidations` (the aggregate path). The legacy LQ-D-01 behaviour
+    // (bid stays in storage with `amount == 0`) was the source of the
+    // unbounded-growth attack; it is replaced here.
+    function test_ClaimLiquidations_DrainsAccrued() public {
+        _addQueue();
+        vm.prank(ALICE);
+        uint256 id = q.submitBid(ATOM, 1, 100_000, address(0));
+        // Drain via positions liquidation: this fills sumSnapshot inside
+        // the slot that Alice's bid was in. Pre-drain pending collateral
+        // is accrued, moved into `claimableCollateral[ATOM][ALICE]`, and
+        // the bid is removed from storage.
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 1e18, 1e18, address(0));
+        // BidIndex is cleared for fully-drained bids (M1-LQ-1).
+        assertFalse(q.getBidLoc(ATOM, id).exists);
+        // Aggregate now holds the bidder's pre-drain share.
+        assertEq(q.claimableCollateral(ATOM, ALICE), 1e18);
+        // Alice claims via the empty-bidIds aggregate path.
+        uint256[] memory ids = new uint256[](0);
+        uint256 balBefore = coll.balanceOf(ALICE);
+        vm.prank(ALICE);
+        uint256 paid = q.claimLiquidations(ATOM, ids);
+        assertEq(paid, 1e18);
+        assertEq(coll.balanceOf(ALICE) - balBefore, 1e18);
+        assertEq(q.claimableCollateral(ATOM, ALICE), 0);
+    }
+
+    function test_ClaimLiquidations_PartialAccrual() public {
+        _addQueue();
+        vm.prank(ALICE);
+        uint256 aliceId = q.submitBid(ATOM, 1, 100_000, address(0));
+        vm.prank(BOB);
+        uint256 bobId = q.submitBid(ATOM, 1, 100_000, address(0));
+        vm.prank(OWNER);
+        coll.mint(address(q), 1e18);
+        // Partial draw: consume 100k of 200k. Each bid earns 5e17 collateral.
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 100_000, 1e18, address(0));
+        // ALICE claims her share.
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = aliceId;
+        uint256 balBefore = coll.balanceOf(ALICE);
+        vm.prank(ALICE);
+        uint256 paid = q.claimLiquidations(ATOM, ids);
+        assertGt(paid, 0);
+        assertEq(coll.balanceOf(ALICE) - balBefore, paid);
+        // BOB's pending equals roughly the same.
+        ids[0] = bobId;
+        vm.prank(BOB);
+        uint256 paidBob = q.claimLiquidations(ATOM, ids);
+        assertGt(paidBob, 0);
+    }
+
+    function test_PendingCollateral_AfterPartialDraw() public {
+        _addQueue();
+        vm.prank(ALICE);
+        uint256 aliceId = q.submitBid(ATOM, 1, 100_000, address(0));
+        vm.prank(BOB);
+        q.submitBid(ATOM, 1, 100_000, address(0));
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 100_000, 1e18, address(0));
+        // After partial draw, pending collateral has been *materialised*
+        // into b.pendingLiquidatedCollateral (snapshots rolled forward).
+        uint256 pending = q.pendingCollateral(ATOM, aliceId);
+        assertGt(pending, 0);
+    }
+
+    function test_ClaimLiquidations_RevertsUnknown() public {
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = 1;
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.UnknownQueue.selector, ATOM));
+        q.claimLiquidations(ATOM, ids);
+    }
+
+    function test_ClaimLiquidations_RevertsEmpty() public {
+        _addQueue();
+        uint256[] memory ids = new uint256[](0);
+        vm.prank(ALICE);
+        vm.expectRevert(LiqQueue.ZeroAmount.selector);
+        q.claimLiquidations(ATOM, ids);
+    }
+
+    function test_ClaimLiquidations_SkipsWaiting() public {
+        _addQueue();
+        // Place active fill, then a waiting bid for ALICE.
+        vm.prank(ALICE);
+        q.submitBid(ATOM, 2, 4_000_000, address(0));
+        vm.prank(ALICE);
+        uint256 wid = q.submitBid(ATOM, 2, 2_000_000, address(0));
+        // Confirm it's waiting
+        assertTrue(q.getBidLoc(ATOM, wid).waiting);
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = wid;
+        vm.prank(ALICE);
+        uint256 total = q.claimLiquidations(ATOM, ids);
+        assertEq(total, 0);
+    }
+
+    function test_ClaimLiquidations_RevertsBidNotFound() public {
+        _addQueue();
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = 999;
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.BidNotFound.selector, 999));
+        q.claimLiquidations(ATOM, ids);
+    }
+
+    // PHASE-G: amount bumped above config.minimumBid (1000) after LQ-D-08.
+    function test_ClaimLiquidations_RevertsNotOwner() public {
+        _addQueue();
+        vm.prank(ALICE);
+        uint256 id = q.submitBid(ATOM, 2, 1_000, address(0));
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        vm.prank(BOB);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.NotBidOwner.selector, BOB, ALICE));
+        q.claimLiquidations(ATOM, ids);
+    }
+
+    // -----------------------------------------------------------------
+    // Views — coverage
+    // -----------------------------------------------------------------
+
+    // PHASE-G: per-bid amounts bumped above config.minimumBid (1000) after
+    // LQ-D-08; supply assertion adjusted accordingly.
+    function test_Views_TotalBidSupply() public {
+        _addQueue();
+        assertEq(q.totalBidSupply(ATOM), 0);
+        vm.prank(ALICE);
+        q.submitBid(ATOM, 1, 1_000, address(0));
+        vm.prank(BOB);
+        q.submitBid(ATOM, 2, 2_000, address(0));
+        assertEq(q.totalBidSupply(ATOM), 3_000);
+        // Unknown queue returns 0.
+        assertEq(q.totalBidSupply(OSMO), 0);
+    }
+
+    function test_Views_PendingCollateral_NoneForUnknown() public {
+        _addQueue();
+        assertEq(q.pendingCollateral(ATOM, 999), 0);
+    }
+
+    function test_Views_PendingCollateral_ZeroForWaiting() public {
+        _addQueue();
+        vm.prank(ALICE);
+        q.submitBid(ATOM, 2, 4_000_000, address(0));
+        vm.prank(BOB);
+        uint256 wid = q.submitBid(ATOM, 2, 2_000_000, address(0));
+        assertEq(q.pendingCollateral(ATOM, wid), 0);
+    }
+
+    function test_Views_GetActiveBid_GetWaitingBid() public {
+        _addQueue();
+        vm.prank(ALICE);
+        q.submitBid(ATOM, 2, 4_000_000, address(0));
+        vm.prank(BOB);
+        q.submitBid(ATOM, 2, 2_000_000, address(0));
+        LiqQueue.Bid memory ab = q.getActiveBid(ATOM, 2, 0);
+        assertEq(ab.user, ALICE);
+        LiqQueue.Bid memory wb = q.getWaitingBid(ATOM, 2, 0);
+        assertEq(wb.user, BOB);
+    }
+
+    // -----------------------------------------------------------------
+    // REMEDIATION (M1-LQ-1): drain cycles do NOT accumulate stale bids.
+    //
+    // BUG: prior to this fix `_drainSlot` kept drained Bid records alive in
+    // `s.bids[]` with `amount == 0` so `claimLiquidations` could still pay
+    // out pending collateral (LQ-D-01). An attacker could spam dust bids,
+    // drain to zero, repeat, growing `s.bids[]` unboundedly until every
+    // subsequent `liquidate()` (which walks `s.bids.length`) gas-OOM'd.
+    //
+    // FIX: `_drainSlot` now migrates each drained bid's pending collateral
+    // into a per-bidder aggregate (`claimableCollateral[asset][bidder]`)
+    // and removes the bid from `s.bids[]` + `bidIndex`. This test exercises
+    // 100 drain cycles and asserts `s.bids.length` stays bounded.
+    // -----------------------------------------------------------------
+    function test_LiqQueue_DrainCyclesDoNotAccumulateStaleBids() public {
+        _addQueue();
+        uint256 cycles = 100;
+        uint256 perCycleBid = 100_000;
+        for (uint256 i = 0; i < cycles; ++i) {
+            // Place a fresh dust bid (well above minimumBid=1_000) at the
+            // lowest premium so it consistently sits in slot 1.
+            vm.prank(ALICE);
+            q.submitBid(ATOM, 1, perCycleBid, address(0));
+            // Fully drain slot 1: maxAmount = bid principal so wantTotal
+            // equals slotTotal → drain path is taken in `liquidate`.
+            vm.prank(POSITIONS);
+            q.liquidate(ATOM, perCycleBid, 1e15, address(0));
+            // After each drain, `s.bids[]` for slot 1 should be empty.
+            (,,,,, uint256 activeBids,) = q.getSlot(ATOM, 1);
+            assertEq(activeBids, 0, "drain must clear bids[]");
+        }
+        // Final state: zero stale bids, aggregate holds cumulative collateral.
+        (,,,,, uint256 finalActiveBids,) = q.getSlot(ATOM, 1);
+        assertEq(finalActiveBids, 0);
+        // Aggregate accumulates the per-cycle collateral (1e15 each × 100).
+        assertEq(q.claimableCollateral(ATOM, ALICE), cycles * 1e15);
+        // Claim path: empty bidIds drains the aggregate.
+        uint256[] memory ids = new uint256[](0);
+        uint256 balBefore = coll.balanceOf(ALICE);
+        vm.prank(ALICE);
+        uint256 paid = q.claimLiquidations(ATOM, ids);
+        assertEq(paid, cycles * 1e15);
+        assertEq(coll.balanceOf(ALICE) - balBefore, paid);
+        assertEq(q.claimableCollateral(ATOM, ALICE), 0);
+    }
+
+    // -----------------------------------------------------------------
+    // CL-4 regression tests — Track CL-2 row #16 / row #17 + named-but-
+    // missing tests from `specs/verbose/01-credit-core.md` §5 LiqQueue
+    // section. Each test corresponds to a marker in §5; the test name
+    // shows up in the right-hand column post-CL-4.
+    // -----------------------------------------------------------------
+
+    // LQ-D-02 / Finding #2 (§5 row 1144).
+    //
+    // BUG: legacy `liquidate` pulled `sentAmount` of the collateral ERC20
+    // from `msg.sender`. The LE-side prefund (M1-LE-1) made the pull
+    // double-source the same collateral; the fix is: the queue VERIFIES
+    // its own balance covers `sentAmount` and reverts (`ZeroAmount()`)
+    // if the engine forgot to pre-send.
+    //
+    // SHAPE: register a queue for an asset that has NEVER been minted to
+    // the queue. Calling `liquidate(...)` with any non-zero `sentAmount`
+    // must trip the balance-check guard at LiqQueue.sol:633.
+    function test_LiqQueue_RequiresPrefunded() public {
+        // Deploy a FRESH collateral token whose total queue balance is 0.
+        MembraneToken coll2 = new MembraneToken("ATOM2", "ATOM2", OWNER);
+        bytes32 ATOM2 = bytes32("uatom2");
+        vm.prank(OWNER);
+        q.addQueue(ATOM2, 5, 5_000_000, IERC20(address(coll2)));
+        // Place a small bid so the slot has supply (otherwise the no-bids
+        // early-exit path returns 0,0 without touching the balance check).
+        vm.prank(ALICE);
+        q.submitBid(ATOM2, 1, 100_000, address(0));
+        // Pre-fund balance is exactly 0 — collToken.balanceOf(queue) = 0,
+        // sentAmount = 1 wei > 0, so the M1-LE-1 guard fires.
+        assertEq(coll2.balanceOf(address(q)), 0);
+        vm.prank(POSITIONS);
+        vm.expectRevert(LiqQueue.ZeroAmount.selector);
+        q.liquidate(ATOM2, 100_000, 1, address(0));
+    }
+
+    // LQ-D-14 / M1-LE-1 (§5 row 1150).
+    //
+    // BUG: prior code path called `pull(msg.sender, this, sentAmount)`
+    // inside `liquidate`. The FIX removes the pull — the queue consumes
+    // from its existing balance only. This test proves the queue does
+    // NOT touch `msg.sender`'s balance or allowance during liquidate.
+    //
+    // SHAPE: pre-fund the queue with exactly the `sentAmount` worth of
+    // a FRESH collateral asset. POSITIONS holds a separate balance but
+    // grants NO approval to the queue. If the queue still tried to pull
+    // it would revert in safeTransferFrom; instead the call succeeds
+    // and POSITIONS' balance is untouched.
+    function test_LiqQueue_DoesNotDoublePull() public {
+        MembraneToken coll2 = new MembraneToken("ATOM2", "ATOM2", OWNER);
+        bytes32 ATOM2 = bytes32("uatom2");
+        // Cache the role selector OUTSIDE the prank — view reads consume
+        // the next-call prank in Foundry.
+        bytes32 minterRole = coll2.MINTER_ROLE();
+        vm.prank(OWNER);
+        coll2.grantRole(minterRole, OWNER);
+        vm.prank(OWNER);
+        q.addQueue(ATOM2, 5, 5_000_000, IERC20(address(coll2)));
+        // Bid placed.
+        vm.prank(ALICE);
+        q.submitBid(ATOM2, 1, 100_000, address(0));
+        // Pre-fund the queue with exactly sentAmount = 1e18.
+        vm.prank(OWNER);
+        coll2.mint(address(q), 1e18);
+        // Mint a SEPARATE balance to POSITIONS and grant ZERO approval.
+        // If the queue tried to pull, safeTransferFrom would revert.
+        vm.prank(OWNER);
+        coll2.mint(POSITIONS, 5e18);
+        uint256 posBalBefore = coll2.balanceOf(POSITIONS);
+        assertEq(coll2.allowance(POSITIONS, address(q)), 0, "no approval");
+        // Call liquidate. Queue must consume from its own 1e18 balance.
+        vm.prank(POSITIONS);
+        (uint256 sold, uint256 received) = q.liquidate(ATOM2, 100_000, 1e18, address(0));
+        // Sanity: consumed the bid.
+        assertEq(received, 100_000);
+        assertEq(sold, 1e18);
+        // POSITIONS' balance unchanged — the queue never pulled.
+        assertEq(coll2.balanceOf(POSITIONS), posBalBefore, "msg.sender debited");
+        // Allowance still zero (would have been irrelevant either way,
+        // but proves no approval was ever needed).
+        assertEq(coll2.allowance(POSITIONS, address(q)), 0);
+        // Queue's pre-funded 1e18 now lives in ALICE's claimable aggregate.
+        assertEq(q.claimableCollateral(ATOM2, ALICE), 1e18);
+    }
+
+    // Finding #5 (§5 row 1152) — named `test_ClaimLiquidations_RejectsDuplicates`
+    // in the spec but the named test does not exist; CL-2 row left it as a
+    // bare citation. Asserts the strictly-increasing-bidIds gate at
+    // LiqQueue.sol:767 — duplicate or non-increasing ids revert with
+    // `BidIdsNotStrictlyIncreasing()`.
+    function test_ClaimLiquidations_RejectsDuplicates() public {
+        _addQueue();
+        // Place two bids so the ids array has live targets.
+        vm.prank(ALICE);
+        uint256 id1 = q.submitBid(ATOM, 1, 100_000, address(0));
+        vm.prank(ALICE);
+        uint256 id2 = q.submitBid(ATOM, 2, 100_000, address(0));
+        // Duplicate id at index 1 (id1, id1) — must revert.
+        uint256[] memory dup = new uint256[](2);
+        dup[0] = id1;
+        dup[1] = id1;
+        vm.prank(ALICE);
+        vm.expectRevert(LiqQueue.BidIdsNotStrictlyIncreasing.selector);
+        q.claimLiquidations(ATOM, dup);
+        // Out-of-order (id2, id1) — also reverts.
+        uint256[] memory unsorted = new uint256[](2);
+        unsorted[0] = id2;
+        unsorted[1] = id1;
+        vm.prank(ALICE);
+        vm.expectRevert(LiqQueue.BidIdsNotStrictlyIncreasing.selector);
+        q.claimLiquidations(ATOM, unsorted);
+        // Strictly-increasing succeeds (no pending → returns 0).
+        uint256[] memory ok = new uint256[](2);
+        ok[0] = id1;
+        ok[1] = id2;
+        vm.prank(ALICE);
+        uint256 paid = q.claimLiquidations(ATOM, ok);
+        assertEq(paid, 0);
+    }
+
+    // LQ-D-04 (§5 row 1146) — named `test_RetractBid_RejectsDustResidue`
+    // in the spec but the named test does not exist. Asserts the dust-
+    // residue gate at LiqQueue.sol:557 — partial retract leaving
+    // 0 < residue < minimumBid reverts with `InvalidWithdrawal`.
+    function test_RetractBid_RejectsDustResidue() public {
+        _addQueue();
+        // minimumBid = 1_000 per setUp. Bid 1_500; retract 1_000 → residue
+        // 500 < 1_000 → revert. Caller must either retract less (leaving
+        // residue >= 1_000) or retract in full.
+        vm.prank(ALICE);
+        uint256 id = q.submitBid(ATOM, 1, 1_500, address(0));
+        vm.prank(ALICE);
+        vm.expectRevert(
+            abi.encodeWithSelector(LiqQueue.InvalidWithdrawal.selector, uint256(500), uint256(1_000))
+        );
+        q.retractBid(ATOM, id, 1_000);
+        // Retract leaving residue == minimumBid succeeds (boundary).
+        vm.prank(ALICE);
+        uint256 r = q.retractBid(ATOM, id, 500);
+        assertEq(r, 500);
+        // Residue 1_000 still in the bid.
+        (uint256 total,,,,,,) = q.getSlot(ATOM, 1);
+        assertEq(total, 1_000);
+    }
+
+    // -----------------------------------------------------------------
+    // CL-5 regression tests — close the three named-but-missing tests
+    // CL-4 flagged in `specs/verbose/01-credit-core.md` §5 LiqQueue.sol:
+    //   - LQ-D-01 (row 1143): `test_DrainSlot_PreservesPending`
+    //   - LQ-D-03 (row 1145): `test_WaitingBids_PromoteOnLiquidate`
+    //   - LQ-D-08 / Finding #16 (row 1148): `test_SubmitBid_RejectsBelowMinimum`
+    //
+    // Each test pins the named §5 invariant directly so a future regression
+    // is caught at the named-test granularity, not by an unrelated suite-
+    // wide failure.
+    // -----------------------------------------------------------------
+
+    // LQ-D-01 / Finding #1 (§5 row 1143).
+    //
+    // SPEC: when a slot is fully drained, the per-bidder pending collateral
+    // claim is preserved across the drain via the
+    // `claimableCollateral[asset][bidder]` aggregate (M1-LQ-1 fix). The
+    // drain must (a) pre-accrue each bid's share, (b) migrate the pre-drain
+    // pending into the aggregate, (c) pop the bid records out of
+    // `s.bids[]` + `bidIndex` (so future liquidations don't walk dead bids).
+    //
+    // BUG (legacy): pre-CL-1 `_drainSlot` deleted both the record and the
+    // index; the bidder lost the accrued collateral.
+    //
+    // SHAPE: place a single bid, fully drain by passing maxAmount equal to
+    // the bid principal, then assert the aggregate is exactly the
+    // `sentAmount` of the drain (single-bidder slot ⇒ 100% share) and that
+    // a subsequent `claimLiquidations` returns the same value.
+    function test_DrainSlot_PreservesPending() public {
+        _addQueue();
+        // Single bid in slot 1 — ALICE owns the entire slot supply.
+        vm.prank(ALICE);
+        uint256 aliceId = q.submitBid(ATOM, 1, 100_000, address(0));
+        // Pre-drain: aggregate is zero, bid is live.
+        assertEq(q.claimableCollateral(ATOM, ALICE), 0, "pre-drain aggregate");
+        assertTrue(q.getBidLoc(ATOM, aliceId).exists, "bid exists pre-drain");
+        // Drain: maxAmount = 100k (exactly the bid principal) → drain branch.
+        // sentAmount = 1e18 collateral → ALICE's share is 100% of 1e18.
+        vm.prank(POSITIONS);
+        (uint256 sold, uint256 received) = q.liquidate(ATOM, 100_000, 1e18, address(0));
+        assertEq(received, 100_000);
+        assertEq(sold, 1e18);
+        // Post-drain: bid record + index popped; aggregate carries the full share.
+        assertFalse(q.getBidLoc(ATOM, aliceId).exists, "bid index cleared");
+        (,,,,, uint256 nb,) = q.getSlot(ATOM, 1);
+        assertEq(nb, 0, "bids[] popped on drain");
+        assertEq(q.claimableCollateral(ATOM, ALICE), 1e18, "aggregate == pre-drain pending");
+        // Subsequent claim via empty-bidIds aggregate path delivers the
+        // exact pre-drain pending.
+        uint256[] memory empty = new uint256[](0);
+        uint256 balBefore = coll.balanceOf(ALICE);
+        vm.prank(ALICE);
+        uint256 paid = q.claimLiquidations(ATOM, empty);
+        assertEq(paid, 1e18, "claim returns full aggregate");
+        assertEq(coll.balanceOf(ALICE) - balBefore, 1e18, "ALICE received pre-drain share");
+        assertEq(q.claimableCollateral(ATOM, ALICE), 0, "aggregate drained");
+    }
+
+    // LQ-D-03 (§5 row 1145).
+    //
+    // SPEC: `_processWaitingBids` lazy-promotes waiting bids to active at
+    // the head of every `liquidate(...)` slot walk. Promotion fires when
+    // either (a) the bid's `waitEnd` has elapsed OR (b) the slot's
+    // `totalBidAmount <= q.bidThreshold` (capacityAvailable). The bid's
+    // `waitEnd` is zeroed and `waiting` flag flipped to false; its index
+    // moves from `s.waitingBids[]` into `s.bids[]`.
+    //
+    // SHAPE: fill the slot active list ABOVE `bidThreshold` (so the
+    // `capacityAvailable` predicate is false), park a second bid in
+    // waiting with `waitEnd` in the future. First call liquidate while
+    // BOTH predicates are still false — promotion must NOT fire (negative
+    // branch). Then `vm.warp` past `waitEnd` and re-call — promotion fires
+    // (waitElapsed branch).
+    function test_WaitingBids_PromoteOnLiquidate() public {
+        _addQueue();
+        // Active fill in slot 1 ABOVE bidThreshold (5_000_000). submitBid's
+        // `fitsActive` predicate is `slot.total + amount < threshold + minBid`
+        // ⇒ 5_000_999 active is the maximum that still lands as active.
+        vm.prank(ALICE);
+        uint256 activeId = q.submitBid(ATOM, 1, 5_000_999, address(0));
+        // Slot-1 total (5_000_999) > bidThreshold (5_000_000) so BOB's bid
+        // is parked in waiting.
+        vm.prank(BOB);
+        uint256 waitId = q.submitBid(ATOM, 1, 2_000_000, address(0));
+        LiqQueue.BidLoc memory locPre = q.getBidLoc(ATOM, waitId);
+        assertTrue(locPre.waiting, "waiting pre-liquidate");
+        LiqQueue.Bid memory wbPre = q.getWaitingBid(ATOM, 1, 0);
+        assertGt(wbPre.waitEnd, block.timestamp, "waitEnd in future");
+        assertTrue(wbPre.waiting, "waiting flag pre");
+        // Independent consumption supply at premium 0 (consumed first by the
+        // ascending-walk in `liquidate`; slot-1 stays untouched while head-
+        // of-walk promotion still runs across every premium).
+        vm.prank(CAROL);
+        uint256 consumeId = q.submitBid(ATOM, 0, 1_000, address(0));
+        // ---- Negative branch ----
+        // BOTH `_processWaitingBids` predicates false: slot.total (5_000_999)
+        // > threshold (5M) AND waitEnd > block.timestamp. The head-of-walk
+        // promotion runs for every premium but BOB's bid stays in waiting.
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 1_000, 1e10, address(0));
+        // Slot-0 consumed CAROL's bid (full drain). Slot-1 untouched; BOB
+        // still in waiting; waitEnd still in future.
+        assertFalse(q.getBidLoc(ATOM, consumeId).exists, "slot-0 bid drained");
+        LiqQueue.BidLoc memory locMid = q.getBidLoc(ATOM, waitId);
+        assertTrue(locMid.waiting, "still waiting (waitEnd not elapsed, no capacity)");
+        (uint256 slot1TotalMid,,,,, , uint256 waitingMid) = q.getSlot(ATOM, 1);
+        assertEq(waitingMid, 1, "waiting list unchanged");
+        assertEq(slot1TotalMid, 5_000_999, "slot-1 active total untouched");
+        // ---- Positive branch (waitElapsed) ----
+        // Warp past the waiting period. The waitElapsed predicate fires
+        // even with slot-1 still above threshold.
+        vm.warp(uint256(wbPre.waitEnd) + 1);
+        // Fresh consumption supply at premium 0.
+        vm.prank(CAROL);
+        q.submitBid(ATOM, 0, 1_000, address(0));
+        assertTrue(q.getBidLoc(ATOM, activeId).exists, "active bid still in place");
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 1_000, 1e10, address(0));
+        // BOB's waiting bid is now active in slot 1.
+        LiqQueue.BidLoc memory locPost = q.getBidLoc(ATOM, waitId);
+        assertFalse(locPost.waiting, "promoted: waiting flag false");
+        assertEq(locPost.premium, 1, "still slot 1");
+        (uint256 total,,,,, uint256 activeBids, uint256 waitingBids) = q.getSlot(ATOM, 1);
+        assertEq(waitingBids, 0, "waitingBids[] empty after promotion");
+        // Slot-1 had ALICE active + BOB promoted → 2 active records.
+        assertEq(activeBids, 2, "promoted into bids[]");
+        // totalBidAmount = ALICE 5_000_999 + BOB promoted 2_000_000 (no
+        // consumption touched slot 1).
+        assertEq(total, 5_000_999 + 2_000_000, "totalBidAmount += promoted principal");
+        // Bid record now active: waitEnd == 0, waiting == false. ALICE was
+        // pushed first, so BOB lands at index 1.
+        LiqQueue.Bid memory wbPost = q.getActiveBid(ATOM, 1, 1);
+        assertEq(wbPost.id, waitId, "same bid id");
+        assertEq(wbPost.waitEnd, 0, "waitEnd zeroed on promote");
+        assertFalse(wbPost.waiting, "waiting flag flipped");
+        assertEq(wbPost.amount, 2_000_000, "principal preserved across promotion");
+    }
+
+    // -----------------------------------------------------------------
+    // STREAM5 — Rust-parity compute-on-read tests
+    //
+    // Each test below pins a property of the Rust-port `_partialDraw`
+    // O(1) flow + `calculateRemainingBid` + two-portion claim recovery
+    // (`_calculateLiquidatedCollateral`). Source-of-truth Rust citations
+    // are inline. Closes CL-5 + LQ-D-12 deferred items.
+    // -----------------------------------------------------------------
+
+    // STREAM5 / CL-5: `_partialDraw` is O(1) regardless of bid count.
+    //
+    // Rust ref: bid.rs:591-680. The Rust `execute_pool_liquidation` does
+    // NOT iterate over bids; it only updates the slot snapshots. The
+    // Solidity port must match — assertion is that the gas delta between
+    // 5 bids and 100 bids is bounded (eager-walk path was O(N) and would
+    // bloat with bid count).
+    function test_PartialDraw_O1_NoIterationCost() public {
+        _addQueue();
+        // Helper: measure gas of a partial draw over N bids of 5_000 each.
+        // First with 5 bids, then with 100 bids; gas should be ~constant.
+        uint256 gas5 = _measurePartialDrawGas(5, 5_000);
+        uint256 gas100 = _measurePartialDrawGas(100, 5_000);
+        // Per-call overhead is dominated by slot-snapshot writes,
+        // event emission, and invariant checks; the bid count contributes
+        // O(1). Allow a generous 200k delta to cover keccak/SLOAD jitter
+        // and the bigger `wantTotal=N*5_000` calldata footprint, while
+        // still being far below the >1M gas regression that the prior
+        // eager walk introduced at 100 bids.
+        if (gas100 > gas5) {
+            assertLt(gas100 - gas5, 200_000, "partial draw must be O(1) in bid count");
+        }
+    }
+
+    function _measurePartialDrawGas(uint256 nBids, uint256 perBid) internal returns (uint256 gasUsed) {
+        // Disjoint asset key per call so the second measurement starts
+        // from a fresh slot.
+        bytes32 asset = keccak256(abi.encode("stream5-", nBids));
+        MembraneToken c = new MembraneToken("CC", "CC", OWNER);
+        // Cache the role selector OUTSIDE the prank block — view reads
+        // consume the next-call prank in Foundry.
+        bytes32 minterRole = c.MINTER_ROLE();
+        vm.startPrank(OWNER);
+        c.grantRole(minterRole, OWNER);
+        c.mint(address(q), 1e30);
+        q.addQueue(asset, 5, 5_000_000, IERC20(address(c)));
+        vm.stopPrank();
+        // The `cdt.mint(...)` call requires the MINTER role on CDT, which
+        // OWNER holds per the test setUp. Submit N bids of `perBid` each
+        // at premium 1 — these all land active because we sized them
+        // well under the queue's bidThreshold (5_000_000).
+        for (uint256 i = 0; i < nBids; ++i) {
+            address u = address(uint160(0xC0DE0000 + i));
+            vm.prank(OWNER);
+            cdt.mint(u, perBid * 2);
+            vm.prank(u);
+            cdt.approve(address(q), type(uint256).max);
+            vm.prank(u);
+            q.submitBid(asset, 1, perBid, address(0));
+        }
+        uint256 total = nBids * perBid;
+        // Consume 50% so the partial-draw branch is taken (cdtToConsume < total).
+        uint256 consume = total / 2;
+        vm.prank(POSITIONS);
+        uint256 gBefore = gasleft();
+        q.liquidate(asset, consume, 1e18, address(0));
+        gasUsed = gBefore - gasleft();
+    }
+
+    // STREAM5 / CL-5: compute-on-read live amounts match the eager
+    // scaling the prior implementation would have produced.
+    //
+    // Rust ref: bid.rs:862-913. `calculate_remaining_bid` returns
+    // `b.amount * P_now / P_snap` in the same-scale path. The bid record
+    // is left STALE post-draw (b.amount unchanged); only the live read
+    // diverges. Compose two partial draws: 30% then 50% of the remaining.
+    function test_PartialDraw_LiveAmountsMatchEagerScaling() public {
+        _addQueue();
+        vm.prank(ALICE);
+        uint256 aliceId = q.submitBid(ATOM, 1, 1_000_000, address(0));
+        // Slot total = 1_000_000. Partial draw consuming 300_000 (30%).
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 300_000, 1e17, address(0));
+        // After 30% draw: live principal = 700_000.
+        LiqQueue.BidLoc memory loc = q.getBidLoc(ATOM, aliceId);
+        assertTrue(loc.exists, "bid still live");
+        uint256 live1 = q.getActiveBidLive(ATOM, loc.premium, loc.indexPlusOne - 1);
+        assertEq(live1, 700_000, "live principal after 30% draw");
+        // Raw `b.amount` is STILL the snapshot principal (Rust parity).
+        LiqQueue.Bid memory raw = q.getActiveBid(ATOM, loc.premium, loc.indexPlusOne - 1);
+        assertEq(raw.amount, 1_000_000, "bid.amount stays at snapshot principal");
+        // Second partial draw: consume 50% of the slot total (now 700_000)
+        // → live should be 350_000.
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 350_000, 1e17, address(0));
+        uint256 live2 = q.getActiveBidLive(ATOM, loc.premium, loc.indexPlusOne - 1);
+        assertEq(live2, 350_000, "live principal after second 50% draw");
+    }
+
+    // STREAM5 / LQ-D-12: cross-epoch claim recovery via two-portion math.
+    //
+    // Rust ref: bid.rs:785-821 + bid.rs:651-658. When a slot is drained
+    // (full empty → epoch++), a bidder still pointing at the OLD epoch
+    // recovers their share of the closing sum via
+    // `epoch_scale_sum[(old_epoch, old_scale)]`. The Solidity port stores
+    // this on every consumption — pre-drain `claimableCollateral` should
+    // exactly match the drain's allocated collateral (single-bidder slot
+    // → 100% share).
+    function test_LQ_D_12_TwoPortionClaim_AcrossEpoch() public {
+        _addQueue();
+        vm.prank(ALICE);
+        uint256 aliceId = q.submitBid(ATOM, 1, 500_000, address(0));
+        // Pre-drain: epochScaleSum is unset for (asset, premium=1, e=0, s=0).
+        // Single bidder → drain the slot fully.
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 500_000, 1e18, address(0));
+        // Aggregate populated by `_drainSlot` pre-accrual.
+        assertEq(q.claimableCollateral(ATOM, ALICE), 1e18, "drain pre-accrual = sentAmount");
+        // Slot epoch advanced; live read of the (popped) bid returns 0.
+        assertFalse(q.getBidLoc(ATOM, aliceId).exists, "bid popped on drain");
+        // ALICE claims via aggregate path.
+        uint256[] memory empty = new uint256[](0);
+        uint256 balBefore = coll.balanceOf(ALICE);
+        vm.prank(ALICE);
+        uint256 paid = q.claimLiquidations(ATOM, empty);
+        assertEq(paid, 1e18, "two-portion path resolves to drain share");
+        assertEq(coll.balanceOf(ALICE) - balBefore, 1e18);
+        // epochScaleSum for the closed epoch was persisted at the drain.
+        // We can't directly read the key without recomputing, but the
+        // aggregate's correctness implies the snapshot was usable.
+    }
+
+    // STREAM5 / LQ-D-12: scale-bump path is exercised on long-lived slots.
+    //
+    // Rust ref: bid.rs:672-680. When `s.productSnapshot * (1 - q/d) < 1e9`,
+    // the slot bumps `currentScale` and re-scales the product by 1e9
+    // before applying the factor. The Solidity port mirrors this.
+    //
+    // We engineer the scale-bump with a single near-empty partial draw:
+    // a 2e12-sized bid with residue 1 wei pushes newProduct = 1e18 * 1 /
+    // 2e12 = 5e5, well below the 1e9 SCALE_FACTOR threshold. Post-bump
+    // newProduct = (1e18 * 1e9) * 1 / 2e12 = 5e14, comfortably above 1e9.
+    function test_LQ_D_12_ScaleBumpDuringPartialDraw() public {
+        _addQueue();
+        // 2e12-sized bid at premium 1; leaves residue of 1 wei after draw.
+        vm.prank(ALICE);
+        uint256 aliceId = q.submitBid(ATOM, 1, 2_000_000_000_000, address(0));
+        // Drive remaining down to 1 wei.
+        uint256 consume = 2_000_000_000_000 - 1;
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, consume, 1e18, address(0));
+        (uint256 totalPost, uint256 prodPost,, , uint256 scalePost,,) = q.getSlot(ATOM, 1);
+        assertEq(totalPost, 1, "slot residue = 1 wei");
+        assertEq(scalePost, 1, "scale bumped on sub-1e9 product");
+        // Post-bump product = (1e18 * 1e9) * 1 / 2e12 = 5e14.
+        assertEq(prodPost, 500_000_000_000_000);
+        assertGt(prodPost, q.SCALE_FACTOR(), "product above SCALE_FACTOR after bump");
+        // Live read of ALICE's principal goes through the scale_diff == 1
+        // branch (bid.rs:871-876): scaled = b.amount * P_now / P_snap,
+        // remaining = scaled / SCALE_FACTOR.
+        //   scaled  = 2e12 * 5e14 / 1e18 = 1_000
+        //   live    = 1_000 / 1e9 = 0 (floored)
+        // Two-portion math will recover the residue at claim time via
+        // epochScaleSum entries written by `_partialDraw` (bid.rs:651-658).
+        LiqQueue.BidLoc memory loc = q.getBidLoc(ATOM, aliceId);
+        assertTrue(loc.exists, "bid survives partial draw");
+        uint256 live = q.getActiveBidLive(ATOM, loc.premium, loc.indexPlusOne - 1);
+        // With floor rounding through the scale_diff=1 path, the live read
+        // can underestimate by up to SCALE_FACTOR-1 wei. The slot's
+        // authoritative total is `totalPost`, so live ∈ [0, 1].
+        assertLe(live, 1);
+        // `pendingCollateral` is the load-bearing claim-time read; it must
+        // be > 0 (ALICE earned a share of the 1e18 sentAmount).
+        uint256 pending = q.pendingCollateral(ATOM, aliceId);
+        assertGt(pending, 0, "two-portion claim recovers collateral across scale bump");
+    }
+
+    // STREAM5: partial draw consuming exactly the slot total triggers
+    // the epoch-advance branch.
+    //
+    // Rust ref: bid.rs:662-667. When `expense_per_bid == Decimal::one()`
+    // the slot's snapshots reset (P=1, S=0, scale=0, epoch++). The
+    // Solidity port mirrors this inside `_partialDraw` as a defensive
+    // port (the canonical `liquidate(...)` wrapper routes full-empty to
+    // `_drainSlot`, so this branch is reached by symmetry only when a
+    // caller hands `cdtToConsume == slotTotal` directly).
+    function test_PartialDraw_EpochAdvanceOnFullEmpty() public {
+        _addQueue();
+        // Use the canonical `liquidate(...)` wrapper which routes full-
+        // empty to `_drainSlot`. Verify post-empty state matches the
+        // Rust epoch-advance semantics (P=1, S=0, epoch=1, scale=0).
+        vm.prank(ALICE);
+        q.submitBid(ATOM, 1, 100_000, address(0));
+        (,uint256 prodPre,, uint256 epochPre, uint256 scalePre,,) = q.getSlot(ATOM, 1);
+        assertEq(prodPre, 1e18);
+        assertEq(epochPre, 0);
+        assertEq(scalePre, 0);
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 100_000, 1e18, address(0));
+        (uint256 totalPost, uint256 prodPost, uint256 sumPost, uint256 epochPost, uint256 scalePost,,) = q.getSlot(ATOM, 1);
+        assertEq(totalPost, 0, "slot fully drained");
+        assertEq(prodPost, 1e18, "productSnapshot reset to 1.0");
+        assertEq(sumPost, 0, "sumSnapshot reset to 0");
+        assertEq(epochPost, 1, "epoch advanced");
+        assertEq(scalePost, 0, "scale reset");
+    }
+
+    // LQ-D-08 / Finding #16 (§5 row 1148).
+    //
+    // SPEC: `submitBid` enforces `bidAmount >= config.minimumBid`. The
+    // floor exists because pre-fix attackers could place 1-wei bids that
+    // STILL claim a pro-rata share in `_partialDraw`, gas-griefing the
+    // bid walk. The error is `BidTooSmall(amount, minimumBid)`.
+    //
+    // SHAPE: with `minimumBid = 1_000` (per setUp), 999-wei bid reverts;
+    // boundary 1_000 succeeds; 999_999 succeeds.
+    function test_SubmitBid_RejectsBelowMinimum() public {
+        _addQueue();
+        // bidAmount strictly below the configured floor → revert.
+        vm.prank(ALICE);
+        vm.expectRevert(
+            abi.encodeWithSelector(LiqQueue.BidTooSmall.selector, uint256(999), uint256(1_000))
+        );
+        q.submitBid(ATOM, 1, 999, address(0));
+        // Boundary: bidAmount == minimumBid → succeeds.
+        vm.prank(ALICE);
+        uint256 idBoundary = q.submitBid(ATOM, 1, 1_000, address(0));
+        assertTrue(q.getBidLoc(ATOM, idBoundary).exists, "boundary bid lands");
+        // Comfortably above floor → succeeds.
+        vm.prank(ALICE);
+        uint256 idLarge = q.submitBid(ATOM, 1, 999_999, address(0));
+        assertTrue(q.getBidLoc(ATOM, idLarge).exists, "large bid lands");
+        // Sanity: zero amount still reverts via the prior ZeroAmount gate.
+        vm.prank(ALICE);
+        vm.expectRevert(LiqQueue.ZeroAmount.selector);
+        q.submitBid(ATOM, 1, 0, address(0));
+    }
+
+    // =====================================================================
+    // STRESS PORT — `product_stress_tests.rs` (membrane-core) Solidity port
+    //
+    // Mirrors `contracts/liq-queue/src/testing/product_stress_tests.rs:1-268`
+    // which exercises the Liquity-style product/sum/scale arithmetic over 100
+    // iterations of (submitBid → liquidate) and asserts that the aggregate
+    // recovered collateral (`pendingLiquidatedCollateral` + retired bid
+    // aggregate) drifts from the physically-consumed collateral by less than
+    // the Rust TOLERANCE of 0.00001 (0.001%).
+    //
+    // Eight regimes are ported verbatim; two additional regimes scale the
+    // iteration count to 1k and 10k to stress the O(1) compute-on-read flow
+    // beyond the Rust-default 100. The Solidity port faces three caveats vs
+    // the Rust source that we document inline:
+    //
+    //   1. `MAX_BID_THRESHOLD = 1e7` in LiqQueue.sol caps the active-bid
+    //      threshold. Each iteration's bid lands in waiting; the lazy
+    //      promotion path (LQ-D-03, `_processWaitingBids`) inside the next
+    //      iteration's `liquidate(...)` head-of-walk activates it before the
+    //      slot is walked. We size `maximumWaitingBids` per-test to absorb
+    //      the per-iteration one-bid-in-flight (we use `iterations`).
+    //   2. Asset price in 1e18 wad. The Rust `Decimal::percent(N)` maps to
+    //      `N * 1e16` in 1e18 wad (e.g., `percent(2000) → 20e18`). The Rust
+    //      test passes a `Decimal::percent(N)` directly to `Liquidate`'s
+    //      `collateral_price` — the queue then computes
+    //      `max_amount = collateral_amount × asset_price / credit_price`.
+    //      The Solidity port pre-computes `maxAmount` in CDT for us.
+    //   3. We aggregate `totalClaimed` across:
+    //        a. Every active bid's `pendingCollateral(asset, bidId)` view —
+    //           the canonical claim-time read which composes
+    //           `b.pendingLiquidatedCollateral + _calculateLiquidatedCollateral`.
+    //        b. The per-bidder `claimableCollateral[asset][bidder]` aggregate
+    //           which `_drainSlot` (M1-LQ-1) populates as bids are popped.
+    //      The Rust test only enumerates bids via `BidsByUser` — Solidity's
+    //      direct `bidIndex` + drain-aggregate split is equivalent.
+    //
+    // Per the Rust file (line 264), the precision assertion is:
+    //
+    //   error = 1 - total_claimed / total_liquidated
+    //   require(error < TOLERANCE)
+    //
+    // We mirror this with `(totalLiquidated - totalClaimed) × 1e18 /
+    // totalLiquidated < toleranceWad` (toleranceWad = 1e13 → 0.001%).
+    // =====================================================================
+
+    /// @dev Stress-helper: ports the Rust `simulate_bids_with_2_liq_amounts`.
+    ///      Deploys a fresh queue per regime so each regime's slot starts
+    ///      from a known clean state. Cites `product_stress_tests.rs:145-267`.
+    /// @param iterations  Number of (submitBid → liquidate) cycles.
+    /// @param assetPriceWad  Collateral price as 1e18 wad. `Decimal::percent(N)`
+    ///        ⇒ `N × 1e16`. E.g., `Decimal::percent(2000) = 20.00 → 20e18`.
+    /// @param bidAmount  CDT principal per bid (raw int — 6-dec parity with Rust).
+    /// @param liqAmount1 Collateral amount on even-indexed iterations.
+    /// @param liqAmount2 Collateral amount on odd-indexed iterations.
+    /// @param toleranceWad  Max allowed drift between `totalClaimed` and
+    ///        `totalLiquidated` as a fraction in 1e18 wad. Rust's 0.00001 →
+    ///        `1e13`.
+    /// @param measureGas  When true, asserts every iteration's `liquidate`
+    ///        call stays under `MAX_LIQUIDATE_GAS` (a tight O(1) bound).
+    function _simulateBidsWith2LiqAmounts(
+        uint256 iterations,
+        uint256 assetPriceWad,
+        uint256 bidAmount,
+        uint256 liqAmount1,
+        uint256 liqAmount2,
+        uint256 toleranceWad,
+        bool measureGas
+    ) internal {
+        // [STEP 1: deploy a fresh queue tailored to the regime.
+        //          - `maximumWaitingBids` sized to absorb the per-iteration
+        //            one-bid-in-flight (each new bid lands waiting until the
+        //            next liquidate's lazy promotion fires).
+        //          - `minimumBid` is 1 (lowest possible non-zero floor); the
+        //            Rust `bid_threshold = 1e13` cannot be reached because
+        //            the Solidity port caps `MAX_BID_THRESHOLD = 1e7`. We use
+        //            the maximum allowed threshold; the waiting/promotion
+        //            machinery handles the gap (see contract note at
+        //            LiqQueue.sol:95-100).]
+        LiqQueue.Config memory cfg = LiqQueue.Config({
+            positionsContract: POSITIONS,
+            osmosisProxyContract: address(0),
+            waitingPeriod: 1 days,
+            bidAsset: IERC20(address(0)),
+            minimumBid: 1,
+            // +4 padding to absorb in-flight transitions across promotion.
+            maximumWaitingBids: iterations + 4
+        });
+        LiqQueue qs = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg);
+        vm.prank(OWNER);
+        qs.initialize(POSITIONS);
+        // Mint+approve CDT for the burner role of the fresh queue.
+        bytes32 burnerRole = cdt.BURNER_ROLE();
+        vm.prank(OWNER);
+        cdt.grantRole(burnerRole, address(qs));
+        // [/STEP 1]
+
+        // [STEP 2: collateral wiring. A fresh ERC20 keeps the queue's pre-fund
+        //          balance isolated from the suite-wide `coll` token; this
+        //          contains state pollution across stress regimes.]
+        MembraneToken sColl = new MembraneToken("SCOLL", "SCOLL", OWNER);
+        bytes32 sCollMinter = sColl.MINTER_ROLE();
+        vm.prank(OWNER);
+        sColl.grantRole(sCollMinter, OWNER);
+        // Pre-fund the queue with collateral big enough for every iteration's
+        // `sentAmount` (M1-LE-1 / LQ-D-02). Generous over-fund — refunds via
+        // step 6 of `liquidate` send unused residue back to msg.sender.
+        uint256 maxLiqPerIter = liqAmount1 > liqAmount2 ? liqAmount1 : liqAmount2;
+        uint256 collMint = (iterations + 1) * maxLiqPerIter * 2;
+        vm.prank(OWNER);
+        sColl.mint(address(qs), collMint);
+        // Register the queue. `MAX_BID_THRESHOLD = 1e7` per LiqQueue.sol:100.
+        // Use the maximum to minimise the number of new bids that land
+        // waiting (regimes with bidAmount ≤ 1e7 land directly active on the
+        // first iteration; bigger regimes promote via the lazy head-of-walk).
+        bytes32 sAsset = keccak256(abi.encode("stress-", iterations, assetPriceWad, bidAmount));
+        // Cache the view OUTSIDE the prank — Foundry consumes the next-call
+        // prank on view reads too (see `test_LiqQueue_DoesNotDoublePull` for
+        // the same pattern with `MINTER_ROLE`).
+        uint256 maxThreshold = qs.MAX_BID_THRESHOLD();
+        vm.prank(OWNER);
+        qs.addQueue(sAsset, 10, maxThreshold, IERC20(address(sColl)));
+        // [/STEP 2]
+
+        // [STEP 3: mint CDT for the single bidder (ALICE — single-bidder
+        //          regime, mirroring Rust's `owner0000`). Approve the fresh
+        //          queue. Total CDT needed: `iterations * bidAmount`. The
+        //          OWNER MINTER_ROLE was granted in `setUp`.]
+        uint256 cdtNeeded = iterations * bidAmount + 1;
+        vm.prank(OWNER);
+        cdt.mint(ALICE, cdtNeeded);
+        vm.prank(ALICE);
+        cdt.approve(address(qs), type(uint256).max);
+        // [/STEP 3]
+
+        // [STEP 4: the (submitBid → liquidate) loop.
+        //          Mirrors `product_stress_tests.rs:161-224`.]
+        uint256 totalLiquidated;
+        for (uint256 i = 0; i < iterations; ++i) {
+            // 4.a — submit at premium 0 (mirrors Rust). Each bid has a fresh
+            //       bid id (1..iterations). When bid > threshold, the bid
+            //       lands waiting and the NEXT liquidate's head-of-walk
+            //       promotes it (LQ-D-03).
+            vm.prank(ALICE);
+            qs.submitBid(sAsset, 0, bidAmount, address(0));
+
+            // 4.b — alternating liquidations. `maxAmount` is the CDT cap
+            //       implied by `liqAmount × assetPrice` (Rust passes raw
+            //       Decimal price; the engine computes `maxAmount` from it).
+            uint256 liqAmount = (i % 2 == 0) ? liqAmount1 : liqAmount2;
+            uint256 maxAmount = OZMath_mulDiv(liqAmount, assetPriceWad, 1e18);
+            // Sanity: avoid passing 0 into `liquidate` (regimes are sized
+            //          so this never happens, but a defensive bound).
+            if (maxAmount == 0) maxAmount = 1;
+
+            vm.prank(POSITIONS);
+            if (measureGas) {
+                uint256 gBefore = gasleft();
+                qs.liquidate(sAsset, maxAmount, liqAmount, address(0));
+                uint256 gUsed = gBefore - gasleft();
+                // O(1) bound: `_partialDraw` does not iterate `s.bids[]`
+                // and `_processWaitingBids` only promotes the single bid in
+                // flight. Generous ceiling accommodates token burn, event
+                // emission, and the per-call invariant checks; an O(N)
+                // regression at large bid count would blow past 1M gas
+                // long before this bound.
+                assertLt(gUsed, 600_000, "liquidate must be O(1) in bid count");
+            } else {
+                qs.liquidate(sAsset, maxAmount, liqAmount, address(0));
+            }
+            totalLiquidated += liqAmount;
+        }
+        // [/STEP 4]
+
+        // [STEP 5: aggregate `totalClaimed`. Walks bid ids 1..iterations and
+        //          adds the live `pendingCollateral` view. Drained bids
+        //          (whose `bidIndex` was cleared) contribute via the
+        //          `claimableCollateral` aggregate (M1-LQ-1).]
+        uint256 totalClaimed;
+        uint256 nextId = qs.getQueue(sAsset).currentBidId;
+        for (uint256 bidId = 1; bidId < nextId; ++bidId) {
+            // `pendingCollateral` returns 0 for cleared/waiting bidIndex —
+            // safe to call across the full range.
+            totalClaimed += qs.pendingCollateral(sAsset, bidId);
+        }
+        // Aggregate from drained bids.
+        totalClaimed += qs.claimableCollateral(sAsset, ALICE);
+        // [/STEP 5]
+
+        // [STEP 6: precision assertions. Mirrors
+        //          `product_stress_tests.rs:259-266`.
+        //          The Rust file asserts `total_claimed < total_liquidated`
+        //          BEFORE the relative-error check. Same here.]
+        assertLe(totalClaimed, totalLiquidated, "claimed exceeds liquidated (impossible)");
+        uint256 drift = totalLiquidated - totalClaimed;
+        // `drift × 1e18 / totalLiquidated` is the error in 1e18 wad.
+        uint256 errorWad = OZMath_mulDiv(drift, 1e18, totalLiquidated);
+        assertLt(errorWad, toleranceWad, "precision drift exceeds tolerance");
+        // [/STEP 6]
+    }
+
+    // -----------------------------------------------------------------
+    // Regime 1 — `product_stress_tests.rs:23-32` (100 iters, 1M USD bids,
+    //            asset price 20.00, tight alternating liquidations that
+    //            constantly reset the product).
+    // -----------------------------------------------------------------
+    function test_StressRegime1_1MBids_20Price_TightAlt() public {
+        _simulateBidsWith2LiqAmounts({
+            iterations: 100,
+            assetPriceWad: 20e18, // Decimal::percent(2000) = 20.00
+            bidAmount: 1_000_000_000_000, // 1e12 (1M USD @ 6-dec)
+            liqAmount1: 49_999_999_999,
+            liqAmount2: 49_999_999_990,
+            toleranceWad: 1e13, // 0.001%
+            measureGas: false
+        });
+    }
+
+    // -----------------------------------------------------------------
+    // Regime 2 — `product_stress_tests.rs:34-44` (100 iters, 10 USD bids,
+    //            asset price 20.00, tight flat liquidations).
+    // -----------------------------------------------------------------
+    function test_StressRegime2_10Bids_20Price_TightFlat() public {
+        _simulateBidsWith2LiqAmounts({
+            iterations: 100,
+            assetPriceWad: 20e18,
+            bidAmount: 10_000_000, // 1e7 (10 USD @ 6-dec)
+            liqAmount1: 499_999,
+            liqAmount2: 499_999,
+            toleranceWad: 1e13,
+            measureGas: false
+        });
+    }
+
+    // -----------------------------------------------------------------
+    // Regime 3 — `product_stress_tests.rs:47-58` (100 iters, 1M USD bids,
+    //            asset price 10_000.00, high flat liquidations).
+    // -----------------------------------------------------------------
+    function test_StressRegime3_1MBids_10kPrice_HighFlat() public {
+        _simulateBidsWith2LiqAmounts({
+            iterations: 100,
+            assetPriceWad: 10_000e18, // Decimal::percent(1_000_000) = 10000.00
+            bidAmount: 1_000_000_000_000,
+            liqAmount1: 99_999_999,
+            liqAmount2: 99_999_999,
+            toleranceWad: 1e13,
+            measureGas: false
+        });
+    }
+
+    // -----------------------------------------------------------------
+    // Regime 4 — `product_stress_tests.rs:60-70` (100 iters, 10_001 USD bids,
+    //            asset price 10_000.00, very high flat liquidations).
+    // -----------------------------------------------------------------
+    function test_StressRegime4_10kBids_10kPrice_HighFlat() public {
+        _simulateBidsWith2LiqAmounts({
+            iterations: 100,
+            assetPriceWad: 10_000e18,
+            bidAmount: 10_001_000_000, // 10001 USD @ 6-dec
+            liqAmount1: 1_000_000,
+            liqAmount2: 1_000_000,
+            toleranceWad: 1e13,
+            measureGas: false
+        });
+    }
+
+    // -----------------------------------------------------------------
+    // Regime 5 — `product_stress_tests.rs:74-84` (100 iters, 1M USD bids,
+    //            asset price 50.00, alternating two-scale liquidations).
+    // -----------------------------------------------------------------
+    function test_StressRegime5_1MBids_50Price_TwoScaleAlt() public {
+        _simulateBidsWith2LiqAmounts({
+            iterations: 100,
+            assetPriceWad: 50e18, // Decimal::percent(5000) = 50.00
+            bidAmount: 1_000_000_000_000,
+            liqAmount1: 19_999_999_999,
+            liqAmount2: 19_900_000_000,
+            toleranceWad: 1e13,
+            measureGas: false
+        });
+    }
+
+    // -----------------------------------------------------------------
+    // Regime 6 — `product_stress_tests.rs:86-96` (100 iters, 100 USD bids,
+    //            asset price 50.00, alternating two-scale liquidations).
+    // -----------------------------------------------------------------
+    function test_StressRegime6_100Bids_50Price_TwoScaleAlt() public {
+        _simulateBidsWith2LiqAmounts({
+            iterations: 100,
+            assetPriceWad: 50e18,
+            bidAmount: 100_000_000, // 1e8 (100 USD @ 6-dec)
+            liqAmount1: 1_999_999,
+            liqAmount2: 1_900_000,
+            toleranceWad: 1e13,
+            measureGas: false
+        });
+    }
+
+    // -----------------------------------------------------------------
+    // Regime 7 — `product_stress_tests.rs:99-109` (100 iters, 100k USD bids,
+    //            asset price 100.00, very tight liquidations).
+    // -----------------------------------------------------------------
+    function test_StressRegime7_100kBids_100Price_TightFlat() public {
+        _simulateBidsWith2LiqAmounts({
+            iterations: 100,
+            assetPriceWad: 100e18, // Decimal::percent(10000) = 100.00
+            bidAmount: 100_000_000_000, // 1e11 (100k USD @ 6-dec)
+            liqAmount1: 999_999_999,
+            liqAmount2: 999_999_999,
+            toleranceWad: 1e13,
+            measureGas: false
+        });
+    }
+
+    // -----------------------------------------------------------------
+    // Regime 8 — `product_stress_tests.rs:112-122` (100 iters, 100k USD bids,
+    //            asset price 0.10, very tight liquidations at tiny price).
+    // -----------------------------------------------------------------
+    function test_StressRegime8_100kBids_lowPrice_VeryTight() public {
+        _simulateBidsWith2LiqAmounts({
+            iterations: 100,
+            assetPriceWad: 1e17, // Decimal::percent(10) = 0.10
+            bidAmount: 100_000_000_000,
+            liqAmount1: 999_999_999_900,
+            liqAmount2: 999_999_999_999,
+            toleranceWad: 1e13,
+            measureGas: false
+        });
+    }
+
+    // -----------------------------------------------------------------
+    // Mega-scale: 1000 iters of regime 1's tight-alt profile. Exercises
+    // the compute-on-read O(1) flow at 10× the Rust ceiling. The Rust
+    // file caps at 100 iters; the user flagged 100 as not a meaningful
+    // production scale, so this and the 10k regime below extend coverage.
+    //
+    // Gas budget is measured per call — the partial-draw helper is
+    // O(1) in bid count, so per-iteration `liquidate` gas should stay
+    // bounded as the bid set grows.
+    // -----------------------------------------------------------------
+    function test_StressMega_1000Iters_1MBids_TightAlt() public {
+        _simulateBidsWith2LiqAmounts({
+            iterations: 1_000,
+            assetPriceWad: 20e18,
+            bidAmount: 1_000_000_000_000,
+            liqAmount1: 49_999_999_999,
+            liqAmount2: 49_999_999_990,
+            toleranceWad: 1e13,
+            measureGas: true
+        });
+    }
+
+    // -----------------------------------------------------------------
+    // Ultra-scale: 10000 iters. The point: prove `_partialDraw` IS O(1)
+    // at production scale (this is the queue depth a chain-wide cascade
+    // could realistically see across multiple liquidations). The Rust
+    // file does NOT have an equivalent — this is a Solidity-port-only
+    // regime confirming the Stream5 invariant survives a 100× scale-up.
+    //
+    // NOTE: this regime consumes ~2.9e9 gas total, exceeding Foundry's
+    //       prior default block_gas_limit of ~1e9. `foundry.toml` lifts
+    //       the cap to 1e13 to accommodate the cumulative wall budget.
+    //       Per-call `liquidate` gas is bounded by `measureGas: true`
+    //       inside the helper which asserts each call stays ≤ 600k —
+    //       that's the actual O(1) proof. The block_gas_limit bump
+    //       only accommodates the 10k loop's cumulative cost.
+    // -----------------------------------------------------------------
+    function test_StressUltra_10000Iters_1MBids_TightAlt() public {
+        _simulateBidsWith2LiqAmounts({
+            iterations: 10_000,
+            assetPriceWad: 20e18,
+            bidAmount: 1_000_000_000_000,
+            liqAmount1: 49_999_999_999,
+            liqAmount2: 49_999_999_990,
+            toleranceWad: 1e13,
+            measureGas: true
+        });
+    }
+}

@@ -1,0 +1,92 @@
+name: certora
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: certora-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  certora:
+    name: verify specs
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CERTORAKEY: ${{ secrets.CERTORA_KEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Check for Certora key
+        id: gate
+        run: |
+          if [ -z "${CERTORAKEY:-}" ]; then
+            echo "::warning title=Certora skipped::CERTORA_KEY secret is not configured; skipping spec verification."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Python
+        if: steps.gate.outputs.skip != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Foundry
+        if: steps.gate.outputs.skip != 'true'
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+
+      - name: Install solc-select and pin solc 0.8.28
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install solc-select
+          solc-select install 0.8.28
+          solc-select use 0.8.28
+          solc --version
+
+      - name: Install Certora CLI
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          python3 -m pip install certora-cli
+          certoraRun --version
+
+      - name: Discover specs
+        if: steps.gate.outputs.skip != 'true'
+        id: discover
+        run: |
+          if [ ! -d certora ]; then
+            echo "::warning title=No certora dir::certora/ directory missing; nothing to verify."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mapfile -t specs < <(find certora -type f -name '*.spec' | sort)
+          if [ "${#specs[@]}" -eq 0 ]; then
+            echo "::warning title=No specs::No .spec files found under certora/."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' "${specs[@]}"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run Certora on every spec
+        if: steps.gate.outputs.skip != 'true' && steps.discover.outputs.found == 'true'
+        run: |
+          set -e
+          rc=0
+          while IFS= read -r spec; do
+            echo "::group::certoraRun ${spec}"
+            if ! certoraRun "${spec}" --rule_sanity advanced; then
+              echo "::error title=Certora failure::${spec} failed verification."
+              rc=1
+            fi
+            echo "::endgroup::"
+          done < <(find certora -type f -name '*.spec' | sort)
+          exit "${rc}"

@@ -1,0 +1,129 @@
+==> Sandbox: /tmp/membrane-mut-sandbox-CdpFixedRate
+==> Cloning source into sandbox (cp -r)
+==> Pre-warming sandbox compile cache
+==> Sanity check: running baseline tests in sandbox
+==> Baseline green; commencing campaign
+INFO:Slither-Mutate:Starting mutation campaign in contracts/lib/CdpFixedRate.sol
+INFO:Slither-Mutate:Preparing to mutate contracts:
+- CdpFixedRate
+INFO:Slither-Mutate:Timing tests..
+INFO:Slither-Mutate:Test suite passes in 48 seconds, commencing mutation campaign with a timeout of 120 seconds
+
+INFO:Slither-Mutate:Mutating contract CdpFixedRate
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 266: 'newEndTime = currentTime + (SECONDS_PER_MONTH * uint64(durationMonths))' ==> 'newEndTime = currentTime + (SECONDS_PER_MONTH + uint64(durationMonths))' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 266: 'newEndTime = currentTime + (SECONDS_PER_MONTH * uint64(durationMonths))' ==> 'newEndTime = currentTime + (SECONDS_PER_MONTH / uint64(durationMonths))' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 266: 'newEndTime = currentTime + (SECONDS_PER_MONTH * uint64(durationMonths))' ==> 'newEndTime = currentTime + (SECONDS_PER_MONTH - uint64(durationMonths))' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 266: 'newEndTime = currentTime + (SECONDS_PER_MONTH * uint64(durationMonths))' ==> 'newEndTime = currentTime + (SECONDS_PER_MONTH % uint64(durationMonths))' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 266: 'newEndTime = currentTime + (SECONDS_PER_MONTH * uint64(durationMonths))' ==> 'newEndTime = currentTime / (SECONDS_PER_MONTH * uint64(durationMonths))' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 266: 'newEndTime = currentTime + (SECONDS_PER_MONTH * uint64(durationMonths))' ==> 'newEndTime = currentTime * (SECONDS_PER_MONTH * uint64(durationMonths))' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 266: 'newEndTime = currentTime + (SECONDS_PER_MONTH * uint64(durationMonths))' ==> 'newEndTime = currentTime - (SECONDS_PER_MONTH * uint64(durationMonths))' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 266: 'newEndTime = currentTime + (SECONDS_PER_MONTH * uint64(durationMonths))' ==> 'newEndTime = currentTime % (SECONDS_PER_MONTH * uint64(durationMonths))' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 369: 'bucket.amount -= d.amount' ==> 'bucket.amount += d.amount' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 369: 'bucket.amount -= d.amount' ==> 'bucket.amount /= d.amount' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 369: 'bucket.amount -= d.amount' ==> 'bucket.amount *= d.amount' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 369: 'bucket.amount -= d.amount' ==> 'bucket.amount %= d.amount' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 372: 'bucket.amount += d.amount' ==> 'bucket.amount /= d.amount' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 372: 'bucket.amount += d.amount' ==> 'bucket.amount *= d.amount' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 372: 'bucket.amount += d.amount' ==> 'bucket.amount -= d.amount' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 372: 'bucket.amount += d.amount' ==> 'bucket.amount %= d.amount' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 401: 'return _sumIncomingFixed(incomingRegular) + _sumIncomingFixed(incomingPeg) == 0' ==> 'return _sumIncomingFixed(incomingRegular) / _sumIncomingFixed(incomingPeg) == 0' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 401: 'return _sumIncomingFixed(incomingRegular) + _sumIncomingFixed(incomingPeg) == 0' ==> 'return _sumIncomingFixed(incomingRegular) * _sumIncomingFixed(incomingPeg) == 0' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 401: 'return _sumIncomingFixed(incomingRegular) + _sumIncomingFixed(incomingPeg) == 0' ==> 'return _sumIncomingFixed(incomingRegular) - _sumIncomingFixed(incomingPeg) == 0' --> UNCAUGHT
+INFO:Slither-Mutate:[AOR] Line 401: 'return _sumIncomingFixed(incomingRegular) + _sumIncomingFixed(incomingPeg) == 0' ==> 'return _sumIncomingFixed(incomingRegular) % _sumIncomingFixed(incomingPeg) == 0' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 407: 'uint256 incoming = _sumIncomingFixed(incomingRegular) + _sumIncomingFixed(incomingPeg)' ==> 'uint256 incoming = _sumIncomingFixed(incomingRegular) / _sumIncomingFixed(incomingPeg)' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 407: 'uint256 incoming = _sumIncomingFixed(incomingRegular) + _sumIncomingFixed(incomingPeg)' ==> 'uint256 incoming = _sumIncomingFixed(incomingRegular) * _sumIncomingFixed(incomingPeg)' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 407: 'uint256 incoming = _sumIncomingFixed(incomingRegular) + _sumIncomingFixed(incomingPeg)' ==> 'uint256 incoming = _sumIncomingFixed(incomingRegular) - _sumIncomingFixed(incomingPeg)' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 407: 'uint256 incoming = _sumIncomingFixed(incomingRegular) + _sumIncomingFixed(incomingPeg)' ==> 'uint256 incoming = _sumIncomingFixed(incomingRegular) % _sumIncomingFixed(incomingPeg)' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 412: 'return existing + incoming <= ceilingAbs' ==> 'return existing / incoming <= ceilingAbs' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 412: 'return existing + incoming <= ceilingAbs' ==> 'return existing * incoming <= ceilingAbs' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 412: 'return existing + incoming <= ceilingAbs' ==> 'return existing - incoming <= ceilingAbs' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 412: 'return existing + incoming <= ceilingAbs' ==> 'return existing % incoming <= ceilingAbs' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 416: 'total += d.oneMonth.amount' ==> 'total /= d.oneMonth.amount' --> CAUGHT
+INFO:Slither-Mutate:[AOR] Line 416: 'total += d.oneMonth.amount' ==> 'total *= d.oneMonth.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 416: 'total += d.oneMonth.amount' ==> 'total -= d.oneMonth.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 416: 'total += d.oneMonth.amount' ==> 'total %= d.oneMonth.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 417: 'total += d.threeMonth.amount' ==> 'total /= d.threeMonth.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 417: 'total += d.threeMonth.amount' ==> 'total *= d.threeMonth.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 417: 'total += d.threeMonth.amount' ==> 'total -= d.threeMonth.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 417: 'total += d.threeMonth.amount' ==> 'total %= d.threeMonth.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 418: 'total += d.sixMonth.amount' ==> 'total /= d.sixMonth.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 418: 'total += d.sixMonth.amount' ==> 'total *= d.sixMonth.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 418: 'total += d.sixMonth.amount' ==> 'total -= d.sixMonth.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 418: 'total += d.sixMonth.amount' ==> 'total %= d.sixMonth.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 436: 'return (flags >> (offset + bit)) & 1 == 1' ==> 'return (flags >> (offset / bit)) & 1 == 1' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 436: 'return (flags >> (offset + bit)) & 1 == 1' ==> 'return (flags >> (offset * bit)) & 1 == 1' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 436: 'return (flags >> (offset + bit)) & 1 == 1' ==> 'return (flags >> (offset - bit)) & 1 == 1' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 436: 'return (flags >> (offset + bit)) & 1 == 1' ==> 'return (flags >> (offset % bit)) & 1 == 1' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 462: 'v += (totalDelta - assigned)' ==> 'v += (totalDelta + assigned)' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 462: 'v += (totalDelta - assigned)' ==> 'v += (totalDelta / assigned)' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 462: 'v += (totalDelta - assigned)' ==> 'v += (totalDelta * assigned)' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 462: 'v += (totalDelta - assigned)' ==> 'v += (totalDelta % assigned)' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 462: 'v += (totalDelta - assigned)' ==> 'v /= (totalDelta - assigned)' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 462: 'v += (totalDelta - assigned)' ==> 'v *= (totalDelta - assigned)' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 462: 'v += (totalDelta - assigned)' ==> 'v -= (totalDelta - assigned)' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 462: 'v += (totalDelta - assigned)' ==> 'v %= (totalDelta - assigned)' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 539: 'out.amount = a.amount + b.amount' ==> 'out.amount = a.amount / b.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 539: 'out.amount = a.amount + b.amount' ==> 'out.amount = a.amount * b.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 539: 'out.amount = a.amount + b.amount' ==> 'out.amount = a.amount - b.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 539: 'out.amount = a.amount + b.amount' ==> 'out.amount = a.amount % b.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 545: 'out.amount = a.amount - b.amount' ==> 'out.amount = a.amount + b.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 545: 'out.amount = a.amount - b.amount' ==> 'out.amount = a.amount / b.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 545: 'out.amount = a.amount - b.amount' ==> 'out.amount = a.amount * b.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 545: 'out.amount = a.amount - b.amount' ==> 'out.amount = a.amount % b.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 548: 'out.amount = b.amount - a.amount' ==> 'out.amount = b.amount + a.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 548: 'out.amount = b.amount - a.amount' ==> 'out.amount = b.amount / a.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 548: 'out.amount = b.amount - a.amount' ==> 'out.amount = b.amount * a.amount' --> CAUGHT
+INFO:Slither-Mutate:Tests took too long, consider increasing the timeout
+INFO:Slither-Mutate:[AOR] Line 548: 'out.amount = b.amount - a.amount' ==> 'out.amount = b.amount % a.amount' --> CAUGHT
+INFO:Slither-Mutate:Mutator AOR found 63 caught tweak mutants (out of 64 that compile)
+INFO:Slither-Mutate:Running total: found 63 caught tweak mutants (out of 64 that compile)
+INFO:Slither-Mutate:Done mutating CdpFixedRate.
+INFO:Slither-Mutate:Zero Revert mutants analyzed
+INFO:Slither-Mutate:Zero Comment mutants analyzed
+INFO:Slither-Mutate:Tweak mutants: 63 caught of 64 (98.4% caught)
+INFO:Slither-Mutate:Finished mutation testing assessment of 'contracts/lib/CdpFixedRate.sol' in 2 hours
+
+==> Copying results back to /Users/EBmic/membrane-solidity/mutation_campaign/CdpFixedRate/
+==> Campaign complete. Sandbox preserved at: /tmp/membrane-mut-sandbox-CdpFixedRate
+==> Results in canonical tree at: /Users/EBmic/membrane-solidity/mutation_campaign/CdpFixedRate/
+==> The canonical source files were NOT modified by this campaign.

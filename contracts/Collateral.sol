@@ -1,0 +1,411 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {MembraneAccessControl} from "./lib/AccessControl.sol";
+import {MembraneConstants} from "./lib/Constants.sol";
+import {V3PoolSelector} from "./lib/V3PoolSelector.sol";
+
+/// @title  IDiscoOracle
+/// @notice The Disco-driven LTV/rate oracle interface. Implementation lands in
+///         Phase D when LtvDisco.sol is built. Until then, Collateral can be
+///         deployed with `address(0)` for the oracle and falls back to
+///         `temp_ltv` for `currentMaxLTV`.
+interface IDiscoOracle {
+    /// @notice Disco's averaged LTV read for `asset`. Returns 0 if unavailable.
+    function queryAverageLTV(bytes32 asset) external view returns (uint256);
+}
+
+/// @title  Collateral
+/// @notice Per-asset collateral parameters (cAssets). Solidity port of
+///         `specs/quint/organs/collateral.qnt`, extended with the autonomous-
+///         onboarding rules from `AUTONOMOUS_COLLATERAL.md` enhancements
+///         #1 (LTV from Disco), #2/#3 (90-day hard no-withdraw lock), #4
+///         (borrow cap during onboarding).
+/// @dev    Two onboarding paths:
+///         (1) `addAssetAtInstantiate` — owner-only, callable while no
+///             window is active for the asset. Sets `onboarding_window_end = 0`
+///             so the asset behaves as fully-onboarded from day one.
+///         (2) REMEDIATION (Stream 1 / Phase O): `maybeOnboard` — Disco-only.
+///             Called once from `LtvDisco._bootstrapAsset` when a previously
+///             unknown asset's first capital-at-risk deposit lands (Transmuter
+///             tranche or Disco slot). Stamps `onboarding_window_end =
+///             block.timestamp + 90 days`, sets `temp_ltv` from a 40%-capped
+///             Disco-derived starting LTV. NO owner / governance step exists
+///             on this path. Mirrors `RegisterAsset` in
+///             quint/solidity_lift/onboarding_oracle_voting.qnt.
+///         Withdrawal-bearing organs (CDP, Transmuter, LtvDisco) consult
+///         `requireWithdrawAllowed` before processing exits during the window.
+///         The CDP consults `requireBorrowAllowed` for borrow-cap enforcement.
+contract Collateral is MembraneAccessControl, ReentrancyGuard {
+    // -----------------------------------------------------------------
+    // Asset record
+    // -----------------------------------------------------------------
+
+    struct AssetParams {
+        bytes32 denom;
+        uint256 temp_ltv; // bootstrap LTV; ≤ MAX_LTV_HARD_CAP
+        uint256 max_threshold_to_delay; // CDP threshold for liquidation delay
+        address oracle_source; // per-asset price oracle
+        bool enabled; // governance toggle
+        uint64 onboarding_window_end; // 0 = genesis; T+90d = autonomous
+    }
+
+    // -----------------------------------------------------------------
+    // Storage
+    // -----------------------------------------------------------------
+
+    /// @notice 90 days in seconds. Hard-coded per AUTONOMOUS_COLLATERAL.md.
+    uint256 public constant ONBOARDING_WINDOW_DURATION = 90 days;
+
+    /// @notice Per-asset registry. Keyed by `denom`.
+    mapping(bytes32 => AssetParams) public assets;
+
+    /// @notice Tracks whether an asset has ever been registered. Lets us
+    ///         distinguish "no record" from "record with zero values".
+    mapping(bytes32 => bool) public assetExists;
+
+    /// @notice Ordered list of every registered asset. Append-only — used by
+    ///         `peersForOnboarding` to enumerate the eligible peer set
+    ///         (onboarded AND out-of-window) for Phase O.1.A's
+    ///         peer-ranked starting LTV.
+    /// @dev    Bounded by the realistic asset count (≤ ~50 over protocol
+    ///         lifetime). `peersForOnboarding` is view-only; the O(N) scan
+    ///         is acceptable.
+    bytes32[] internal _assetList;
+
+    /// @notice Disco oracle. Set after Phase D's LtvDisco.sol is deployed.
+    ///         When `address(0)`, `currentMaxLTV` falls back to `temp_ltv`.
+    IDiscoOracle public discoOracle;
+
+    /// @notice LtvDisco contract address — the sole caller permitted to
+    ///         invoke `maybeOnboard`. Stream 1 / Phase O. Default
+    ///         `address(0)` ⇒ no autonomous onboarding can occur until
+    ///         governance wires Disco via `setLtvDiscoContract`.
+    address public ltvDiscoContract;
+
+    // -----------------------------------------------------------------
+    // Errors
+    // -----------------------------------------------------------------
+
+    error AssetAlreadyRegistered(bytes32 denom);
+    error AssetNotRegistered(bytes32 denom);
+    error LtvAboveHardCap(uint256 attempted, uint256 cap);
+    error AssetInOnboardingWindow(bytes32 denom, uint64 windowEnd);
+    error BorrowExceedsTrancheCap(bytes32 denom, uint256 totalAfter, uint256 lent);
+    error WindowEndImmutable(uint64 attempted, uint64 existing);
+    error TempLtvImmutable(uint256 attempted, uint256 existing);
+    error InvalidParams();
+    error UnknownConfigField(bytes32 fieldId);
+    // REMEDIATION (Stream 1 / Phase O):
+    error NotLtvDisco();
+    error StartingLtvAboveCap(uint256 attempted, uint256 cap);
+    error WindowEndMismatch(uint64 attempted, uint64 expected);
+
+    // -----------------------------------------------------------------
+    // Events
+    // -----------------------------------------------------------------
+
+    event AssetAddedAtInstantiate(bytes32 indexed denom, uint256 tempLtv);
+    /// @notice Emitted by `maybeOnboard` for Stream-1 autonomous adds.
+    event AssetMaybeOnboarded(bytes32 indexed denom, uint256 startingLtv, uint64 windowEnd);
+    event AssetUpdated(bytes32 indexed denom);
+    event DiscoOracleUpdated(address previous, address current);
+    event LtvDiscoContractUpdated(address previous, address current);
+
+    // -----------------------------------------------------------------
+    // Constructor
+    // -----------------------------------------------------------------
+
+    /// @param genesisAssets List of assets to register at instantiate time.
+    ///                      Each gets `onboarding_window_end = 0`.
+    constructor(address owner_, address governance_, AssetParams[] memory genesisAssets) {
+        _initAccessControl(owner_, governance_);
+        for (uint256 i = 0; i < genesisAssets.length; ++i) {
+            AssetParams memory p = genesisAssets[i];
+            if (p.onboarding_window_end != 0) revert InvalidParams();
+            _registerAsset(p);
+            emit AssetAddedAtInstantiate(p.denom, p.temp_ltv);
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Add / update
+    // -----------------------------------------------------------------
+
+    /// @notice Owner-callable runtime add for a genesis-style asset (no
+    ///         onboarding window). Useful when governance wants to onboard
+    ///         a pre-vetted asset without the 90-day cooling period.
+    function addAssetAtInstantiate(AssetParams calldata params) external onlyOwner nonReentrant {
+        if (params.onboarding_window_end != 0) revert InvalidParams();
+        _registerAsset(params);
+        emit AssetAddedAtInstantiate(params.denom, params.temp_ltv);
+    }
+
+    /// @notice REMEDIATION (Stream 1 / Phase O): autonomous onboarding entry.
+    ///         Disco-only. Replaces the previous `addAssetAutonomous` which
+    ///         was owner-or-governance-gated (capped at the legacy 90% LTV).
+    ///         This path stamps a 90-day window and locks a Disco-derived
+    ///         `temp_ltv` capped at `MAX_STARTING_LTV` (40%).
+    /// @param  asset        the asset's `bytes32` denom (= address cast).
+    /// @param  route        the bootstrap route chosen by Disco at register
+    ///                      time (currently emitted via Oracle.setRouteOracle;
+    ///                      we accept it here for traceability + so future
+    ///                      param-record additions can audit the choice).
+    /// @param  startingLtv  Disco-derived starting LTV (≤ MAX_STARTING_LTV).
+    /// @param  windowEnd    MUST equal `block.timestamp + 90 days`. Disco
+    ///                      computes the value; we re-verify here so a
+    ///                      compromised Disco cannot stamp a longer window.
+    /// @dev    Mirrors quint/solidity_lift/onboarding_oracle_voting.qnt
+    ///         action `RegisterAsset` + AUTONOMOUS_COLLATERAL §7 ("oracle
+    ///         auto-selected from V3 pools").
+    ///
+    ///         REENTRANCY: intra-protocol callback gated by onlyDisco —
+    ///         no nonReentrant. Disco may call this synchronously from
+    ///         inside its own `nonReentrant` paths (`submitDeposit` ⇒
+    ///         `_bootstrapAsset` ⇒ `maybeOnboard`).
+    function maybeOnboard(
+        bytes32 asset,
+        V3PoolSelector.Route calldata route,
+        uint256 startingLtv,
+        uint64 windowEnd
+    ) external {
+        // [STEP MO-1: auth.]
+        if (msg.sender != ltvDiscoContract) revert NotLtvDisco();
+        // [/STEP MO-1]
+
+        // [STEP MO-2: idempotency — silently no-op on second call so the
+        //              Disco bootstrap path can be defensive against
+        //              re-entry from a follow-on deposit.]
+        // WHY: the spec says "subsequent deposits no-op" (MaybeOnboard.t.sol);
+        // we model that by returning early when the asset is already
+        // registered. We do NOT revert because Disco's `submitDeposit` will
+        // call this on EVERY deposit (it gates internally) and we want a
+        // cheap no-op rather than a hard-revert on the hot path.
+        if (assetExists[asset]) return;
+        // [/STEP MO-2]
+
+        // [STEP MO-3: starting-LTV cap.]
+        if (startingLtv > MembraneConstants.MAX_STARTING_LTV) {
+            revert StartingLtvAboveCap(startingLtv, MembraneConstants.MAX_STARTING_LTV);
+        }
+        // [/STEP MO-3]
+
+        // [STEP MO-4: window-end re-verification.]
+        // WHY: even though Disco computes this, we recompute and compare —
+        // ensures a compromised Disco cannot stamp a longer window (a
+        // 365-day window would freeze deposits indefinitely under §2).
+        uint64 expectedEnd = uint64(block.timestamp + ONBOARDING_WINDOW_DURATION);
+        if (windowEnd != expectedEnd) {
+            revert WindowEndMismatch(windowEnd, expectedEnd);
+        }
+        // [/STEP MO-4]
+
+        // [STEP MO-5: build the asset record + register.]
+        AssetParams memory stamped;
+        stamped.denom = asset;
+        stamped.temp_ltv = startingLtv;
+        stamped.max_threshold_to_delay = 95e16; // conservative default
+        stamped.oracle_source = address(0); // Disco-routed via Oracle.setRouteOracle
+        stamped.enabled = true;
+        stamped.onboarding_window_end = windowEnd;
+        _registerAsset(stamped);
+        // [/STEP MO-5]
+
+        emit AssetMaybeOnboarded(asset, startingLtv, windowEnd);
+        // Silences the unused-param lint while preserving the route on the
+        // calldata for off-chain indexers / future param-record additions.
+        route;
+    }
+
+    /// @notice Owner-only mutator for fields OTHER than `onboarding_window_end`
+    ///         and `temp_ltv` — both immutable post-registration.
+    function updateAsset(AssetParams calldata params) external onlyOwner nonReentrant {
+        if (!assetExists[params.denom]) revert AssetNotRegistered(params.denom);
+        AssetParams storage existing = assets[params.denom];
+        if (params.onboarding_window_end != existing.onboarding_window_end) {
+            revert WindowEndImmutable(params.onboarding_window_end, existing.onboarding_window_end);
+        }
+        if (params.temp_ltv != existing.temp_ltv) {
+            revert TempLtvImmutable(params.temp_ltv, existing.temp_ltv);
+        }
+        existing.max_threshold_to_delay = params.max_threshold_to_delay;
+        existing.oracle_source = params.oracle_source;
+        existing.enabled = params.enabled;
+        emit AssetUpdated(params.denom);
+    }
+
+    function _registerAsset(AssetParams memory p) internal {
+        if (p.denom == bytes32(0)) revert InvalidParams();
+        if (assetExists[p.denom]) revert AssetAlreadyRegistered(p.denom);
+        if (p.temp_ltv > MembraneConstants.MAX_LTV_HARD_CAP) {
+            revert LtvAboveHardCap(p.temp_ltv, MembraneConstants.MAX_LTV_HARD_CAP);
+        }
+        assets[p.denom] = p;
+        assetExists[p.denom] = true;
+        // REMEDIATION (Phase O.1.A): index the asset so the peer-ranked
+        // starting-LTV view can enumerate the eligible peer set.
+        _assetList.push(p.denom);
+    }
+
+    // -----------------------------------------------------------------
+    // REMEDIATION (Phase O.1.A) — peer enumeration for projectedStartingLtv
+    // -----------------------------------------------------------------
+
+    /// @notice Public view: every asset that has been onboarded AND is out
+    ///         of its onboarding window, excluding `newAsset`. Consumed by
+    ///         `LtvDisco.projectedStartingLtv` to rank a candidate's score
+    ///         against the live peer set.
+    /// @dev    Bounded by the realistic asset count (≤ ~50 over the
+    ///         protocol's lifetime). `newAsset` is excluded so the caller
+    ///         can pass the to-be-bootstrapped asset and get a clean peer
+    ///         set in one query.
+    function peersForOnboarding(bytes32 newAsset) external view returns (bytes32[] memory peers) {
+        // [STEP PFO-1: count eligible peers so we can size the array.]
+        uint256 count = 0;
+        uint256 n = _assetList.length;
+        for (uint256 i = 0; i < n; i++) {
+            bytes32 denom = _assetList[i];
+            if (denom == newAsset) continue;
+            AssetParams memory p = assets[denom];
+            // Eligible iff onboarded (assetExists) AND out-of-window
+            // (`block.timestamp >= onboarding_window_end`). Genesis assets
+            // have `onboarding_window_end == 0`, so they always qualify.
+            if (uint256(p.onboarding_window_end) <= block.timestamp) {
+                count++;
+            }
+        }
+        // [/STEP PFO-1]
+
+        // [STEP PFO-2: fill.]
+        peers = new bytes32[](count);
+        uint256 j = 0;
+        for (uint256 i = 0; i < n; i++) {
+            bytes32 denom = _assetList[i];
+            if (denom == newAsset) continue;
+            AssetParams memory p = assets[denom];
+            if (uint256(p.onboarding_window_end) <= block.timestamp) {
+                peers[j++] = denom;
+            }
+        }
+        // [/STEP PFO-2]
+    }
+
+    // -----------------------------------------------------------------
+    // §1 — Dynamic LTV (Disco-driven outside onboarding window)
+    // -----------------------------------------------------------------
+
+    /// @notice Current max-LTV for `asset`. During the onboarding window
+    ///         returns `temp_ltv`; afterward returns the Disco-averaged value
+    ///         (or `temp_ltv` as a fallback when the oracle is unset).
+    function currentMaxLTV(bytes32 asset) public view returns (uint256 ltv) {
+        if (!assetExists[asset]) revert AssetNotRegistered(asset);
+        AssetParams memory p = assets[asset];
+        if (block.timestamp < p.onboarding_window_end) {
+            return p.temp_ltv;
+        }
+        if (address(discoOracle) == address(0)) {
+            return p.temp_ltv;
+        }
+        ltv = discoOracle.queryAverageLTV(asset);
+        if (ltv == 0) {
+            ltv = p.temp_ltv;
+        }
+        if (ltv > MembraneConstants.MAX_LTV_HARD_CAP) {
+            ltv = MembraneConstants.MAX_LTV_HARD_CAP;
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // §2 / §3 — Hard no-withdraw lock during onboarding window
+    // -----------------------------------------------------------------
+
+    function isAssetInOnboarding(bytes32 asset) public view returns (bool) {
+        if (!assetExists[asset]) return false;
+        return block.timestamp < assets[asset].onboarding_window_end;
+    }
+
+    // -----------------------------------------------------------------
+    // REMEDIATION (P-20): expose a public view for whether `asset` is a
+    // registered collateral. Consumed by Transmuter._requireValidCollateralAsset
+    // so callers cannot mint ghost tranches or siphon revenue against
+    // unknown asset IDs.
+    //
+    // Rust ref: contracts/transmuter/src/contract.rs:1652-1673
+    //   `validate_collateral_denoms` queries the Collateral basket and
+    //   ensures every (denom, junior) pair belongs to a registered asset.
+    //   The Solidity port collapses the basket query into a direct
+    //   `assetExists` read (Translation Rule 3 — `query_wasm_smart` →
+    //   IPhaseD interface call).
+    // -----------------------------------------------------------------
+    function isValidCollateral(bytes32 asset) external view returns (bool) {
+        // WHY: trivially `assetExists[asset]`. Zero-denom is never registered
+        // (`_registerAsset` rejects `bytes32(0)`), so the natural zero-init
+        // case returns false without an explicit guard.
+        return assetExists[asset];
+    }
+
+    /// @notice Reverts if `asset` is in its onboarding window. Withdrawal-
+    ///         bearing organs call this before processing exits.
+    function requireWithdrawAllowed(bytes32 asset) external view {
+        if (!assetExists[asset]) revert AssetNotRegistered(asset);
+        AssetParams memory p = assets[asset];
+        if (block.timestamp < p.onboarding_window_end) {
+            revert AssetInOnboardingWindow(asset, p.onboarding_window_end);
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // §4 — Borrow cap during onboarding window
+    // -----------------------------------------------------------------
+
+    /// @notice Reverts if borrowing `requestedAmount` against `asset` would
+    ///         exceed `lentIntoTranche` while `asset` is in its onboarding
+    ///         window. Outside the window the cap is lifted.
+    function requireBorrowAllowed(
+        bytes32 asset,
+        uint256 totalBorrowedSoFar,
+        uint256 requestedAmount,
+        uint256 lentIntoTranche
+    ) external view {
+        if (!assetExists[asset]) revert AssetNotRegistered(asset);
+        AssetParams memory p = assets[asset];
+        if (block.timestamp >= p.onboarding_window_end) return; // no cap post-window
+        uint256 totalAfter = totalBorrowedSoFar + requestedAmount;
+        if (totalAfter > lentIntoTranche) {
+            revert BorrowExceedsTrancheCap(asset, totalAfter, lentIntoTranche);
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Admin
+    // -----------------------------------------------------------------
+
+    /// @notice One-shot cross-organ wiring (Phase O Stream 3.A). Owner-only,
+    ///         callable exactly once. Replaces the legacy `setDiscoOracle` /
+    ///         `setLtvDiscoContract` setters.
+    /// @dev    Args alphabetical. Both OPTIONAL — `address(0)` disables
+    ///         the corresponding integration (autonomous onboarding skipped
+    ///         when LtvDisco is zero; discount oracle skipped when oracle
+    ///         is zero).
+    function initialize(address discoOracle_, address ltvDiscoContract_) external onlyOwner {
+        if (_initialized) revert AlreadyInitialized();
+
+        address prevOracle = address(discoOracle);
+        discoOracle = IDiscoOracle(discoOracle_);
+        emit DiscoOracleUpdated(prevOracle, discoOracle_);
+
+        emit LtvDiscoContractUpdated(ltvDiscoContract, ltvDiscoContract_);
+        ltvDiscoContract = ltvDiscoContract_;
+
+        _initialized = true;
+        emit Initialized(msg.sender);
+    }
+
+    /// @inheritdoc MembraneAccessControl
+    function _applyConfigChange(bytes32 fieldId, bytes memory) internal pure override {
+        // No timelocked config fields on Collateral — onboarding_window_end
+        // and temp_ltv are immutable; oracle/enabled change via direct admin.
+        revert UnknownConfigField(fieldId);
+    }
+}

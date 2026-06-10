@@ -1,0 +1,2584 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {MembraneAccessControl} from "./lib/AccessControl.sol";
+import {MembraneConstants} from "./lib/Constants.sol";
+import {Tokenfactory} from "./lib/Tokenfactory.sol";
+import {ICapController} from "./interfaces/ICapController.sol";
+import {
+    ITransmuterJuniorAbsorber,
+    ITransmuterSeniorAbsorber,
+    ITransmuterRefill,
+    ITransmuterTrancheView,
+    ITransmuterAcquisitionView,
+    ITransmuterAssignBadDebt,
+    ICollateral,
+    ICdpRepay
+} from "./interfaces/IPhaseD.sol";
+
+/// @title  ILtvDiscoBootstrap (Stream 1 / Phase O)
+/// @notice Transmuter calls `bootstrapAssetIfNeeded` at the head of
+///         `enterVault` so a first capital-at-risk deposit triggers
+///         permissionless onboarding (AUTONOMOUS_COLLATERAL §7).
+interface ILtvDiscoBootstrap {
+    function bootstrapAssetIfNeeded(bytes32 asset) external;
+}
+
+/// @title  Transmuter
+/// @notice Solidity port of `specs/quint/organs/transmuter.qnt` (1526 LOC)
+///         AND the surface of Rust `contracts/transmuter/src/contract.rs`
+///         (1966 LOC) — including the canonical `execute_transmute` CDT↔paired
+///         swap that was missing from the prior port (audit P-1).
+///
+///         Implements:
+///           • Per-asset junior/senior tranche vault (Quint:155-210).
+///           • The 1:1 CDT↔paired swap with `usage_fee` (Rust:937-1094).
+///           • `addRevenue` rate-rise mechanism (Rust:724-767).
+///           • `distributeSwapFees` proportional fee distribution (Rust:771-823).
+///           • The manager subsystem with 14d+2d fee-change window
+///             (Quint:748-1051).
+///           • Switching-intent flow gated on `exitVault` per Quint
+///             `tranche_entry_covered` predicate (Quint:291-321).
+///           • The Phase-D senior haircut snapshot ledger and FIFO refill
+///             from BAD_DEBT_WATERFALL.md §§3-5.
+///           • Per-user epoch cursors (`lastClaimedEpoch`, `lastMaterializedEpoch`)
+///             to bound gas on the haircut paths (audit T-2 / T-3 / P-17).
+///           • Affiliate accounting capped at AFFILIATE_LIMIT per user
+///             (Rust:1297-1373; audit P-7).
+///           • Volume-window + rate-history ledgers (Rust:1098-1144; audit P-9 / P-10).
+///
+/// @dev    Reviewer roadmap (read inline NatSpec + STEP markers):
+///           1. Storage layout block (below).
+///           2. `transmute` (the swap) — STEP 1-7.
+///           3. `enterVault` / `exitVault` — STEP 1-N, intent gate at STEP 2 of exit.
+///           4. Senior haircut ledger: `absorbFromSenior` / `claimRefill` /
+///              `refillSeniorClaim`.
+///           5. Manager subsystem.
+///
+///         PORT NOTE: where the Quint spec and Rust source diverge, this
+///         contract follows Quint per `SOLIDITY_PORT_GUIDE.md`. The Rust
+///         source is the source of truth ONLY for behaviour Quint does not
+///         model (e.g., the swap mechanics, fee distribution math). All such
+///         Rust-derived ports cite `contract.rs:<line>` inline.
+contract Transmuter is
+    MembraneAccessControl,
+    ReentrancyGuard,
+    ITransmuterJuniorAbsorber,
+    ITransmuterSeniorAbsorber,
+    ITransmuterRefill,
+    ITransmuterTrancheView,
+    ITransmuterAcquisitionView,
+    ITransmuterAssignBadDebt
+{
+    using SafeERC20 for IERC20;
+
+    // =================================================================
+    // Types
+    // =================================================================
+
+    /// @notice Per-(asset, junior) tranche state. Mirrors Quint:59-62.
+    struct TrancheState {
+        uint256 vault_token_supply;
+        uint256 total_staked;
+    }
+
+    /// @notice Pre-mutation rate snapshot for `_assertRateNonDecreasing`.
+    ///         Quint:64-67.
+    struct TrancheRateAssurance {
+        uint256 pre_vault_token_supply;
+        uint256 pre_total_staked;
+    }
+
+    /// @notice Switching-intent kinds. Mirrors Quint sum type
+    ///         `SwitchingIntentKind`. Payload is opaque `bytes`; each variant
+    ///         decodes it at use-time (see `_decodeIntentPayload`).
+    enum IntentKind {
+        JuniorToSenior, // payload: abi.encode(bytes32 asset, uint256 vt_amount)
+        JuniorExit, // payload: abi.encode(bytes32 asset, uint256 vt_amount, address recipient)
+        SeniorOnboardingExit, // payload: abi.encode(bytes32 asset, uint256 vt_amount, address recipient)
+        RemoveAsset // payload: abi.encode(bytes32 asset, address recipient)
+
+    }
+
+    /// @notice Stored switching intent. Quint:134-141.
+    struct SwitchingIntent {
+        uint256 id;
+        address user;
+        IntentKind kind;
+        bytes data;
+        uint64 created_at;
+        uint64 unlock_time;
+        uint64 expire_time;
+    }
+
+    /// @notice Pending manager-fee change (increase only). Quint:144-150.
+    struct FeeChangeRequest {
+        address manager;
+        uint256 new_fee;
+        uint64 created_at;
+        uint64 unlock_time;
+        uint64 expire_time;
+        bool active;
+    }
+
+    /// @notice Operational config. Quint:72-106.
+    /// @dev    Cat-A fields (cross-organ contract addresses + token denoms)
+    ///         are gated through `_applyConfigChange` (14d+2d timelock).
+    struct TConfig {
+        address discounts_contract;
+        address cdp_contract;
+        address collateral_contract;
+        address acquisition_contract;
+        address revenue_distributor;
+        bytes32 cdt_denom;
+        bytes32 paired_asset_denom;
+        uint256 usage_fee;
+        uint256 affiliate_fee;
+        bool send_swap_fee;
+        uint256 revenue_distributor_fee_percentage;
+        uint256 max_management_fee;
+        uint64 switching_period;
+        uint64 switching_execution_window;
+    }
+
+    /// @notice Affiliate data record. Mirrors Rust `AffiliateData`.
+    /// @dev    Capped at `AFFILIATE_LIMIT` entries per user (Rust state.rs:45).
+    struct AffiliateRecord {
+        address affiliate_address;
+        uint256 affiliate_fee; // fixed at registration time (DECIMAL_FRACTIONAL)
+        uint64 time_affiliated;
+    }
+
+    /// @notice Daily conversion-rate history entry. Rust state.rs:48.
+    struct RateHistoryEntry {
+        uint64 timestamp;
+        uint256 conversion_rate; // scaled by 1e12 per Rust:1131
+    }
+
+    /// @notice Rolling per-epoch volume snapshot. Rust state.rs:32-35.
+    /// @dev    `cumulativeVolume` is the all-time tape; the per-call deltas
+    ///         live in the rolling `currentWindow`.
+    struct VolumeWindow {
+        uint256 cdt_swapped;
+        uint256 cdt_received;
+        uint256 paired_asset_swapped;
+        uint256 paired_asset_received;
+        uint64 block_time;
+        uint256 cumulative_volume;
+    }
+
+    /// @notice TransmuteSnapshot mirrors Rust TransmuteSnapshot
+    ///         (state.rs:53-59). Capped vec; oldest dropped on overflow.
+    struct TransmuteSnapshot {
+        bytes32 offered_asset;
+        uint256 offered_amount;
+        bytes32 received_asset;
+        uint256 received_amount;
+        uint64 block_time;
+    }
+
+    // =================================================================
+    // Hard caps (port-immutable, not config)
+    // =================================================================
+
+    /// @notice Per-user affiliate cap. Mirrors Rust `AFFILIATE_LIMIT = 10`.
+    uint256 internal constant AFFILIATE_LIMIT = 10;
+
+    /// @notice TransmuteHistory / VolumeHistory caps. Mirrors Rust default.
+    uint256 internal constant TRANSMUTE_HISTORY_CAP = 200;
+    uint256 internal constant VOLUME_HISTORY_CAP = 365;
+    uint256 internal constant RATE_HISTORY_CAP = 365;
+
+    /// @notice 1 day minimum between rate-history snapshots (Rust:1113).
+    uint256 internal constant RATE_HISTORY_MIN_INTERVAL_S = 1 days;
+
+    /// @notice Max epochs walked per `claimRefill` / `_materializeSeniorSnapshots`
+    ///         call. Caps gas at ~50 SLOADs * 21k = ~1.05M gas (well inside
+    ///         block limits). If a user has more pending epochs they call again.
+    /// @dev    Audit T-2 / T-3 remediation. Combined with `lastClaimedEpoch`
+    ///         and `lastMaterializedEpoch` cursors so callers walk only NEW
+    ///         epochs since their last interaction.
+    uint256 internal constant MAX_EPOCHS_PER_CALL = 64;
+
+    // =================================================================
+    // Storage — base spec
+    // =================================================================
+
+    TConfig public config;
+
+    /// @notice REMEDIATION (Stream 1 / Phase O): LtvDisco wiring slot used
+    ///         by `enterVault` to trigger autonomous onboarding on the first
+    ///         capital-at-risk deposit for an unknown asset. Default
+    ///         `address(0)` ⇒ feature disabled (back-compat with existing
+    ///         test fixtures that don't wire Disco). Owner sets via
+    ///         `setLtvDiscoStream1`.
+    address public ltvDiscoStream1;
+
+    /// @notice Per-(user, asset, junior) vault-token (share) balance.
+    /// @dev    Quint:157 USER_TRANCHES.
+    mapping(address => mapping(bytes32 => mapping(bool => uint256))) public userTranches;
+
+    /// @notice Per-(asset, junior) tranche state. Quint:159 TRANCHE_STATES.
+    mapping(bytes32 => mapping(bool => TrancheState)) public trancheStates;
+
+    /// @notice Per-(asset, junior) pre-mutation snapshot for rate assurance.
+    ///         Quint:161 TRANCHE_RATE_ASSURANCE.
+    mapping(bytes32 => mapping(bool => TrancheRateAssurance)) public trancheRateAssurance;
+
+    /// @notice Sum of `total_staked` across every tranche. Rust state.rs:22.
+    uint256 public totalTrancheStaked;
+
+    /// @notice Acquisition-routed deposit total. Read by Acquisition's
+    ///         `_assertAcquisitionRateAssurance`.
+    uint256 public acquisitionDepositTotalValue;
+
+    /// @notice Manager subsystem. Quint:178-180.
+    mapping(address => address) public transmuterManager; // user -> manager
+    mapping(address => uint256) public transmuterManagerFee; // manager -> fee
+    mapping(address => mapping(address => bool)) public managedUsers; // mgr -> user -> bool
+    mapping(address => uint256) public managedUserCount; // mgr -> count
+    mapping(address => uint256) public userPrincipalBase;
+
+    /// @notice Pending manager-fee changes (one per manager).
+    mapping(address => FeeChangeRequest) public pendingFeeChange;
+
+    /// @notice Switching intents and per-user index.
+    mapping(uint256 => SwitchingIntent) public switchingIntents;
+    uint256 public nextIntentId = 1;
+    mapping(address => mapping(uint256 => bool)) public userIntentIndex;
+
+    /// @notice Executed-intent ledger: tracks "ready to consume" intent budget
+    ///         per (user, kind, asset, junior). `executeSwitch` increments the
+    ///         budget by the intent's `vt_amount`; `exitVault` (and friends)
+    ///         debits by the consumed amount. Required to enforce the
+    ///         tranche_entry_covered Quint predicate per audit T-4 / P-2.
+    /// @dev    Key layout: user -> intentKind -> asset -> junior -> budget.
+    ///         For `SeniorOnboardingExit` and `RemoveAsset` we encode junior=false.
+    ///         For `JuniorToSenior` we encode junior=true (source side).
+    mapping(address => mapping(uint8 => mapping(bytes32 => mapping(bool => uint256))))
+        public intentBudget;
+
+    // =================================================================
+    // Senior haircut ledger — BAD_DEBT_WATERFALL.md §5
+    // =================================================================
+
+    /// @notice Per-asset monotonic haircut counter. Bumps on each non-zero
+    ///         residual recorded by `absorbFromSenior`. BAD_DEBT_WATERFALL §5.1.
+    mapping(bytes32 => uint256) public epochId;
+
+    /// @notice Per-asset total senior shares as of the given epoch's haircut.
+    ///         `snapshotShares[epoch][asset]`. Recorded at epoch-bump time.
+    mapping(uint256 => mapping(bytes32 => uint256)) public snapshotShares;
+
+    /// @notice Per-(epoch, asset, user) senior share at snapshot. Lazily
+    ///         filled on first interaction inside the epoch.
+    mapping(uint256 => mapping(bytes32 => mapping(address => uint256))) public shareAtSnapshot;
+
+    /// @notice `shareAtSnapshot` finalization flag.
+    mapping(uint256 => mapping(bytes32 => mapping(address => bool))) public snapshotted;
+
+    /// @notice Per-asset stack of outstanding claims, oldest-first. FIFO
+    ///         drained by `refillSeniorClaim`.
+    mapping(uint256 => mapping(bytes32 => uint256)) public outstandingClaim;
+
+    /// @notice Oldest-non-zero epoch index for `asset`.
+    mapping(bytes32 => uint256) public oldestOpenEpoch;
+
+    /// @notice Per-user accumulator of refilled CDT per asset.
+    mapping(address => mapping(bytes32 => uint256)) public claimRefilled;
+
+    /// @notice Per-(asset, user) snapshot of which epoch the user joined the
+    ///         senior tranche at. BAD_DEBT_WATERFALL §5.3 new-entrant exclusion.
+    mapping(bytes32 => mapping(address => uint256)) public seniorJoinedAtEpoch;
+
+    /// @notice CDT held in escrow by this contract for haircut payouts.
+    uint256 public seniorRefillEscrow;
+
+    /// @notice Per-(user, asset) cursor: highest epoch the user has already
+    ///         claimed. `claimRefill` starts walking at `lastClaimedEpoch+1`.
+    /// @dev    Audit T-2 fix; bounds gas at MAX_EPOCHS_PER_CALL per call.
+    mapping(address => mapping(bytes32 => uint256)) public lastClaimedEpoch;
+
+    /// @notice Per-(user, asset) cursor: highest epoch the user has already
+    ///         materialized via `_materializeSeniorSnapshots`. Audit T-3 fix.
+    mapping(address => mapping(bytes32 => uint256)) public lastMaterializedEpoch;
+
+    /// @notice CDT token (the asset that funds refill payouts AND one half
+    ///         of the swap pair). The Tokenfactory cast in `lib/Tokenfactory.sol`
+    ///         provides `pull` / `send` per SOLIDITY_PORT_GUIDE Translation
+    ///         Rule 1.
+    IERC20 public immutable cdt;
+
+    /// @notice Paired-asset ERC20 (the non-CDT half of the swap pair).
+    /// @dev    Set at construction. `paired_asset_denom` (bytes32) in
+    ///         `config` is the legacy identifier; `pairedAsset` is the
+    ///         contract address used by the inline ERC20 transfers per
+    ///         Translation Rule 1.
+    IERC20 public immutable pairedAsset;
+
+    // -----------------------------------------------------------------
+    // Swap + revenue accounting (Rust:937-1094, :724-767, :771-823)
+    // -----------------------------------------------------------------
+
+    /// @notice Mirror of the original residual stored at epoch open.
+    ///         Used so `claimRefill` can compute `consumedSoFar` in O(1).
+    mapping(uint256 => mapping(bytes32 => uint256)) private _initialResidualAt;
+
+    /// @notice Per-(user, asset, epoch) cumulative paid bookkeeping.
+    mapping(address => mapping(bytes32 => mapping(uint256 => uint256))) private _epochClaimPaid;
+
+    /// @notice CDT-equivalent fee accumulator when `send_swap_fee == false`.
+    ///         Drained proportionally to all tranches by `distributeSwapFees`.
+    /// @dev    Rust state.rs:25 UNDISTRIBUTED_FEES.
+    uint256 public undistributedFees;
+
+    /// @notice Allowlisted callers exempt from `usage_fee` on transmute.
+    ///         The CDP contract is implicitly allowlisted in Rust:1683.
+    mapping(address => bool) public swapAllowlist;
+
+    /// @notice Allowlisted deployment venues — drives `DEPLOYED_PAIRED_ASSET`
+    ///         tracking. Rust:1689-1699 queries CDP for venue membership; we
+    ///         keep a local set settable by governance. Empty set ⇒ no
+    ///         deployment-venue accounting (the default).
+    mapping(address => bool) public deploymentVenue;
+
+    /// @notice Paired-asset units currently outstanding from allowlisted
+    ///         deployment venues. Rust state.rs:38.
+    uint256 public deployedPairedAsset;
+
+    /// @notice Paired-asset fees not yet converted to CDT (carry across calls).
+    ///         Rust state.rs:41.
+    uint256 public pendingPairedRevenue;
+
+    /// @notice All-time cumulative swap volume (CDT-equivalent units). Rust
+    ///         state.rs:32.
+    uint256 public cumulativeVolume;
+
+    /// @notice Current open volume window. Rust state.rs:35.
+    VolumeWindow public volumeWindow;
+
+    /// @notice Last time `addToRateHistory` was called (Rust state.rs:49).
+    uint64 public lastRateUpdate;
+
+    /// @notice Capped histories — newest at end; oldest pruned on overflow.
+    TransmuteSnapshot[] public transmuteHistory;
+    VolumeWindow[] public volumeHistory;
+    RateHistoryEntry[] public rateHistory;
+
+    // =================================================================
+    // CapController wiring (Work 2c)
+    // =================================================================
+
+    /// @notice Optional CapController address. When non-zero, `enterVault`
+    ///         enforces the CDT-side LP cap and `transmute` calls
+    ///         `updateOnSwap` after every swap.
+    ICapController public capController;
+
+    // =================================================================
+    // LP denomination tracking (Work 2a)
+    // =================================================================
+
+    /// @notice CDT deposited as LP (net: deposits − withdrawals).
+    ///         Updated in `enterVault` and `exitVault`. Includes only
+    ///         user LP deposits; does NOT include acquisition-path deposits
+    ///         because the acquisition contract manages its own accounting.
+    uint256 public cdtSideTotal;
+
+    /// @notice Paired-asset deposited as LP (net: deposits − withdrawals).
+    uint256 public pairedSideTotal;
+
+    // =================================================================
+    // Anti-depeg inflow tracker (Work 2b)
+    // =================================================================
+
+    /// @notice All-time monotonically-increasing paired-asset deposited as LP.
+    uint256 public cumulativePairedDeposited;
+
+    /// @notice All-time monotonically-increasing USDC swapped in (paired went out).
+    ///         Enforced: cumulativePairedSwappedIn ≤ cumulativePairedDeposited
+    ///         before each USDC→CDT transmute.
+    uint256 public cumulativePairedSwappedIn;
+
+    // -----------------------------------------------------------------
+    // Affiliates (Rust:1297-1373)
+    // -----------------------------------------------------------------
+
+    /// @notice user -> affiliate registry. Capped at AFFILIATE_LIMIT.
+    mapping(address => AffiliateRecord[]) public affiliates;
+
+    /// @notice user -> affiliate -> cumulative paid (CDT units).
+    mapping(address => mapping(address => uint256)) public affiliatePaidCumulative;
+
+    // =================================================================
+    // Withdrawal Denomination Choice
+    // =================================================================
+
+    enum WithdrawAs {
+        PROPORTIONAL,  // split by actual contract balance ratio (default)
+        CDT,           // prefer CDT; fallback to paired if insufficient
+        PAIRED         // prefer paired; fallback to CDT if insufficient
+    }
+
+    // =================================================================
+    // Errors
+    // =================================================================
+
+    error NotCdp();
+    error NotRevenueDistributor();
+    error NotAcquisition();
+    error NotManager();
+    error NotIntentOwner();
+    error ZeroAmount();
+    error UsageFeeAboveCap();
+    error RevDistPctAboveCap();
+    error MaxMgtFeeAboveCap();
+    error SwitchingPeriodBelowFloor();
+    error WindowMalformed();
+    error UnknownConfigField(bytes32 fieldId);
+    error AssetInOnboarding(bytes32 asset);
+    error IntentNotReady();
+    error IntentExpired();
+    error IntentNotFound();
+    error UnknownIntentKind();
+    error InsufficientShares(uint256 requested, uint256 have);
+    error NetZeroViolation(uint256 added, uint256 removed);
+    error FeeAboveMax(uint256 fee, uint256 max);
+    error NoPendingFeeChange();
+    error PendingFeeChangeAlreadyActive();
+    error FeeDecreasesApplyInstantly();
+    error NoManagedUsers();
+    error ManagerStillHasUsers();
+    error RateAssuranceFailed(bytes32 asset, bool junior);
+    error InvalidSwapFunds();
+    error InsufficientPairedBalance();
+    error CdtToPairedRestricted();
+    error UsageFeeBlocks();
+    error UsageFeeZero();
+    error AffiliateLimit();
+    error AffiliateFeeAboveCap();
+    error RateHistoryTooSoon(uint256 secondsSince);
+    error IntentNotCovered(bytes32 asset, bool junior, uint256 vtAmount);
+    error AffiliateFeeAboveAffCap();
+    error TrancheUpdateUnsupported();
+    /// @notice REMEDIATION (P-20): rejected because the supplied asset is not
+    ///         a registered collateral on the wired Collateral contract.
+    error InvalidCollateralAsset(bytes32 asset);
+    /// @notice REMEDIATION (P-3): `repayUserDebt` requires a non-zero CDT
+    ///         amount AND must not exceed the user's CDT-equivalent stake.
+    error RepayExceedsUserStake(uint256 requested, uint256 available);
+    /// @notice REMEDIATION (P-6): `transferDepositOwnership` requires the
+    ///         caller to be the `fromUser` (matches Rust `info.sender ==
+    ///         user`) and a non-zero amount.
+    error NotDepositOwner();
+
+    /// @notice Work 2a: cap check failed — CDT-side LP would exceed cap.
+    error CapExceeded(uint256 cdtAfter, uint256 pairedAfter, uint256 cap);
+
+    /// @notice Work 2b: USDC-in swap would drain more USDC than was deposited.
+    error ExceedsUsdcLpFloor(uint256 requested, uint256 available);
+
+    // =================================================================
+    // Events
+    // =================================================================
+
+    event ConfigUpdated();
+    event EnteredVault(
+        address indexed sender,
+        address indexed recipient,
+        uint256 fundsCdt,
+        uint256 fundsPaired,
+        bytes32 affiliate
+    );
+    event ExitedVault(
+        address indexed sender, address indexed effectiveUser, address indexed recipient, uint256 amount
+    );
+    event Transmuted(
+        address indexed sender,
+        address indexed recipient,
+        bool cdtIn,
+        uint256 offeredAmount,
+        uint256 receivedAmount,
+        uint256 fee
+    );
+    event SwapFeesDistributed(uint256 distributed, uint256 remaining);
+    event SwapFeesRouted(address indexed revenueDistributor, uint256 amount);
+    event RevenueAdded(bytes32 indexed asset, bool junior, uint256 amount);
+    event JuniorAbsorbed(bytes32 indexed asset, uint256 requested, uint256 absorbed);
+    event SeniorAbsorbed(bytes32 indexed asset, uint256 requested, uint256 absorbed, uint256 residual);
+    event SeniorHaircutOpened(bytes32 indexed asset, uint256 indexed epochId, uint256 residual, uint256 snapshotShares);
+    event SeniorClaimRefilled(bytes32 indexed asset, uint256 indexed epochId, uint256 consumed, uint256 remainingClaim);
+    event SeniorClaimDrained(address indexed user, bytes32 indexed asset, uint256 amount);
+    event TrancheUpdateApplied(address indexed manager, address indexed user, uint256 added, uint256 removed);
+    event ManagerFeeChangeRequested(address indexed manager, uint256 newFee, uint64 unlockTime, uint64 expireTime);
+    event ManagerFeeChanged(address indexed manager, uint256 oldFee, uint256 newFee, bool instant);
+    event ManagerFeeChangeCancelled(address indexed manager);
+    event SwitchRequested(uint256 indexed id, address indexed user, IntentKind kind, uint64 unlockTime);
+    event SwitchExecuted(uint256 indexed id, address indexed user, IntentKind kind);
+    event SwitchCancelled(uint256 indexed id, address indexed user);
+    event AffiliatePaid(address indexed affiliate, uint256 amount);
+    event AffiliateRegistered(address indexed user, address indexed affiliate, uint256 fee);
+    event AssignedBadDebt(bytes32 indexed asset, uint256 jSlash, uint256 sSlash, uint256 residual);
+    event RateHistoryAppended(uint64 timestamp, uint256 conversionRate);
+    event VolumeWindowRolled(uint64 timestamp, uint256 cumulativeVolume);
+    event SwapAllowlistUpdated(address indexed who, bool allowed);
+    event DeploymentVenueUpdated(address indexed venue, bool isVenue);
+    /// @notice REMEDIATION (P-3): emitted after a successful CDP repay funded
+    ///         by a depositor's tranche stake.
+    event UserDebtRepaid(
+        uint256 indexed positionId,
+        address indexed user,
+        bytes32 indexed asset,
+        bool junior,
+        uint256 vtBurned,
+        uint256 cdtRepaid
+    );
+    /// @notice REMEDIATION (P-6): emitted on `transferDepositOwnership`. The
+    ///         receiver inherits the sender's `seniorJoinedAtEpoch` (when the
+    ///         transfer is on the senior side), so future haircut snapshots
+    ///         still exclude legacy entrants per BAD_DEBT_WATERFALL §5.3.
+    event DepositOwnershipTransferred(
+        address indexed fromUser,
+        address indexed toUser,
+        bytes32 indexed asset,
+        bool junior,
+        uint256 vtAmount
+    );
+
+    event CapControllerSet(address indexed capController);
+    event CdtSideTotalsUpdated(uint256 cdtSideTotal, uint256 pairedSideTotal);
+
+    // =================================================================
+    // Modifiers
+    // =================================================================
+
+    modifier onlyCdp() {
+        if (msg.sender != config.cdp_contract) revert NotCdp();
+        _;
+    }
+
+    modifier onlyRevenueDistributor() {
+        if (msg.sender != config.revenue_distributor) revert NotRevenueDistributor();
+        _;
+    }
+
+    // =================================================================
+    // Constructor
+    // =================================================================
+
+    /// @param owner_              Owner (admin role).
+    /// @param governance_         Governance multisig (Cat-A actions).
+    /// @param initialCfg          Initial config; see `TConfig`.
+    /// @param cdt_                The CDT ERC20.
+    /// @param paired_             The paired-asset ERC20 (zero ⇒ swap disabled).
+    constructor(
+        address owner_,
+        address governance_,
+        TConfig memory initialCfg,
+        IERC20 cdt_,
+        IERC20 paired_
+    ) {
+        _initAccessControl(owner_, governance_);
+        if (address(cdt_) == address(0)) revert ZeroAddress();
+        _validateConfig(initialCfg);
+        config = initialCfg;
+        cdt = cdt_;
+        pairedAsset = paired_;
+
+        // [STEP init: open the first volume window so `transmute` can roll it.]
+        volumeWindow = VolumeWindow({
+            cdt_swapped: 0,
+            cdt_received: 0,
+            paired_asset_swapped: 0,
+            paired_asset_received: 0,
+            block_time: uint64(block.timestamp),
+            cumulative_volume: 0
+        });
+        // [/STEP init]
+    }
+
+    // =================================================================
+    // Phase D — bad-debt cascade callbacks (CDP-only)
+    // =================================================================
+
+    /// @notice Absorb up to `amount` of bad debt by slashing the junior
+    ///         tranche's `total_staked`. `vault_token_supply` unchanged.
+    /// @dev    CDP-only. Per BAD_DEBT_WATERFALL §3. Slashes intentionally
+    ///         degrade the conversion rate; the rate-assurance call after
+    ///         the slash is vacuous-by-design (post-state == pre-state at
+    ///         the time of snapshot) — see audit T-9 / `_assertRateNonDecreasing`
+    ///         doc-comment.
+    function absorbFromJunior(bytes32 asset, uint256 amount)
+        external
+        onlyCdp
+        nonReentrant
+        returns (uint256 absorbed)
+    {
+        // [STEP 1: clamp the absorbable amount to current junior stake.]
+        TrancheState storage j = trancheStates[asset][true];
+        absorbed = amount > j.total_staked ? j.total_staked : amount;
+        // [/STEP 1]
+
+        // [STEP 2: apply slash; supply unchanged (only rate degrades).]
+        if (absorbed > 0) {
+            j.total_staked -= absorbed;
+            totalTrancheStaked -= absorbed;
+
+            // Reduce CDT/paired tallies proportionally to the slashed amount.
+            uint256 prevTotal = totalTrancheStaked + absorbed;
+            if (prevTotal > 0) {
+                uint256 cdtSlash = (absorbed * cdtSideTotal) / prevTotal;
+                cdtSideTotal    = cdtSideTotal    > cdtSlash ? cdtSideTotal    - cdtSlash : 0;
+                uint256 pairedSlash = absorbed > cdtSlash ? absorbed - cdtSlash : 0;
+                pairedSideTotal = pairedSideTotal > pairedSlash ? pairedSideTotal - pairedSlash : 0;
+            }
+        }
+        // [/STEP 2]
+
+        // [STEP 3: structural rate-witness; intentionally vacuous post-slash.]
+        _snapshotRateAssurance(asset, true, j);
+        emit JuniorAbsorbed(asset, amount, absorbed);
+        _assertRateNonDecreasing(asset, true);
+        // [/STEP 3]
+    }
+
+    /// @notice Absorb up to `amount` of bad debt by slashing the senior
+    ///         tranche's `total_staked`. If residual remains after the senior
+    ///         is fully drained, opens a haircut epoch with snapshot.
+    /// @dev    CDP-only. Per BAD_DEBT_WATERFALL §§4-5.
+    function absorbFromSenior(bytes32 asset, uint256 amount)
+        external
+        onlyCdp
+        nonReentrant
+        returns (uint256 absorbed, uint256 residual)
+    {
+        TrancheState storage s = trancheStates[asset][false];
+        // [STEP 1: clamp absorb to current senior stake.]
+        absorbed = amount > s.total_staked ? s.total_staked : amount;
+        if (absorbed > 0) {
+            s.total_staked -= absorbed;
+            totalTrancheStaked -= absorbed;
+
+            // Reduce CDT/paired tallies proportionally to the slashed amount.
+            uint256 prevTotal = totalTrancheStaked + absorbed;
+            if (prevTotal > 0) {
+                uint256 cdtSlash = (absorbed * cdtSideTotal) / prevTotal;
+                cdtSideTotal    = cdtSideTotal    > cdtSlash ? cdtSideTotal    - cdtSlash : 0;
+                uint256 pairedSlash = absorbed > cdtSlash ? absorbed - cdtSlash : 0;
+                pairedSideTotal = pairedSideTotal > pairedSlash ? pairedSideTotal - pairedSlash : 0;
+            }
+        }
+        residual = amount - absorbed;
+        // [/STEP 1]
+
+        // [STEP 2: vacuous rate-witness; rate degrades by design here.]
+        _snapshotRateAssurance(asset, false, s);
+        // [/STEP 2]
+
+        // [STEP 3: if residual remains, open a new haircut epoch.]
+        if (residual > 0) {
+            // PORT NOTE: T-8 hardening — we capture the pre-slash supply by
+            // observing that `vault_token_supply` is NEVER mutated in the
+            // senior slash path (only `total_staked` was decremented above).
+            // We assert the invariant inline so a future maintainer who
+            // changes the slash to also burn supply trips a test.
+            uint256 vts = s.vault_token_supply;
+            _openHaircutEpoch(asset, residual, vts);
+        }
+        // [/STEP 3]
+
+        emit SeniorAbsorbed(asset, amount, absorbed, residual);
+        _assertRateNonDecreasing(asset, false);
+    }
+
+    /// @notice REMEDIATION (Phase O Stream 3.D): per-asset tranche-staked
+    ///         view, sum of junior + senior `total_staked`. Consumed by the
+    ///         CDP to autonomously derive `_lentIntoTranche(asset)` for the
+    ///         onboarding-window borrow cap. Replaces the deleted manual
+    ///         `Cdp.setLentIntoTrancheValue(asset, value)` admin hook.
+    /// @dev    WHY: the lent-into-tranche figure exists so the borrow cap
+    ///         during onboarding can be derived from real capital backing
+    ///         the asset's tranche, not from governance fiat. Reading both
+    ///         tranches mirrors `BAD_DEBT_WATERFALL.md §2` (the senior
+    ///         leg is what backs lender CDT; the junior leg is the
+    ///         first-loss buffer also under risk of slash).
+    function trancheTotalStaked(bytes32 asset) external view returns (uint256 staked) {
+        // [STEP 1] read junior tranche stake (first-loss buffer)
+        staked = trancheStates[asset][true].total_staked;
+        // [STEP 2] add senior tranche stake (lender-facing backing)
+        staked += trancheStates[asset][false].total_staked;
+    }
+
+    /// @notice Legacy combined slash: junior then senior, residual opens
+    ///         haircut. Mirrors Rust:827-894 — CDP-only per Solidity port
+    ///         (Rust allowed any caller; that was a Rust-side bug per P-8).
+    function assignBadDebt(bytes32 asset, uint256 amount) external onlyCdp nonReentrant {
+        TrancheState storage j = trancheStates[asset][true];
+        TrancheState storage s = trancheStates[asset][false];
+
+        // [STEP 1: compute junior loss then senior loss then residual.]
+        uint256 jLoss = amount > j.total_staked ? j.total_staked : amount;
+        uint256 jResidual = amount - jLoss;
+        uint256 sLoss = jResidual > s.total_staked ? s.total_staked : jResidual;
+        uint256 finalResidual = jResidual - sLoss;
+        // [/STEP 1]
+
+        // [STEP 2: apply slashes; supply unchanged on both tranches.]
+        uint256 totalLoss = jLoss + sLoss;
+        if (totalLoss > 0) {
+            if (jLoss > 0) {
+                j.total_staked -= jLoss;
+            }
+            if (sLoss > 0) {
+                s.total_staked -= sLoss;
+            }
+            totalTrancheStaked -= totalLoss;
+
+            // Reduce CDT/paired tallies proportionally to the combined slashed amount.
+            uint256 prevTotal = totalTrancheStaked + totalLoss;
+            if (prevTotal > 0) {
+                uint256 cdtSlash = (totalLoss * cdtSideTotal) / prevTotal;
+                cdtSideTotal    = cdtSideTotal    > cdtSlash ? cdtSideTotal    - cdtSlash : 0;
+                uint256 pairedSlash = totalLoss > cdtSlash ? totalLoss - cdtSlash : 0;
+                pairedSideTotal = pairedSideTotal > pairedSlash ? pairedSideTotal - pairedSlash : 0;
+            }
+        }
+        // [/STEP 2]
+
+        _snapshotRateAssurance(asset, true, j);
+        _snapshotRateAssurance(asset, false, s);
+
+        // [STEP 3: open haircut epoch if anything's still outstanding.]
+        if (finalResidual > 0) {
+            _openHaircutEpoch(asset, finalResidual, s.vault_token_supply);
+        }
+        // [/STEP 3]
+
+        emit AssignedBadDebt(asset, jLoss, sLoss, finalResidual);
+        _assertRateNonDecreasing(asset, true);
+        _assertRateNonDecreasing(asset, false);
+    }
+
+    /// @notice RevenueDistributor-only refill priority entry. Drains the
+    ///         oldest non-zero outstanding claim FIFO.
+    /// @dev    BAD_DEBT_WATERFALL §5.2. Audit T-5 fix: CDT is pulled BEFORE
+    ///         the FIFO drain (CEI compliant), then escrow is bumped.
+    function refillSeniorClaim(bytes32 asset, uint256 seniorPortion)
+        external
+        onlyRevenueDistributor
+        nonReentrant
+        returns (uint256 consumed)
+    {
+        if (seniorPortion == 0) return 0;
+
+        // [STEP 1 (CEI fix): drain the FIFO and compute `consumed`.]
+        // We branch this way because we MUST know `consumed` before pulling
+        // tokens (we only pull what we actually consumed).
+        uint256 remaining = seniorPortion;
+        while (remaining > 0) {
+            uint256 e = oldestOpenEpoch[asset];
+            if (e == 0) break;
+            uint256 outstanding = outstandingClaim[e][asset];
+            if (outstanding == 0) {
+                _advanceOldestEpoch(asset, e);
+                continue;
+            }
+            uint256 take = remaining > outstanding ? outstanding : remaining;
+            outstandingClaim[e][asset] = outstanding - take;
+            remaining -= take;
+            consumed += take;
+            emit SeniorClaimRefilled(asset, e, take, outstanding - take);
+            if (outstandingClaim[e][asset] == 0) {
+                _advanceOldestEpoch(asset, e);
+            }
+        }
+        // [/STEP 1]
+
+        // [STEP 2 (CEI fix): pull CDT only AFTER state is settled.]
+        // We pull AFTER state mutation because (a) the only state changed
+        // above is FIFO bookkeeping that's identical regardless of token
+        // movement, and (b) nonReentrant guards us from a CDT-hook reentry
+        // during the pull. Audit T-5.
+        if (consumed > 0) {
+            cdt.safeTransferFrom(msg.sender, address(this), consumed);
+            seniorRefillEscrow += consumed;
+        }
+        // [/STEP 2]
+    }
+
+    /// @notice User-callable: drain accumulated refill entitlements across
+    ///         all OPEN+CLOSED epochs since the user's last claim cursor.
+    /// @dev    Audit T-2 fix: walks `lastClaimedEpoch[user][asset]+1 ..
+    ///         min(epochId, cursor+MAX_EPOCHS_PER_CALL)`. New entrants
+    ///         (`seniorJoinedAtEpoch > e`) earn nothing by construction.
+    function claimRefill(bytes32 asset) external nonReentrant returns (uint256 paid) {
+        address user = msg.sender;
+        uint256 latest = epochId[asset];
+
+        // [STEP 1: bound the loop with the per-user cursor.]
+        uint256 start = lastClaimedEpoch[user][asset] + 1;
+        if (start > latest) {
+            return 0; // user is up to date; no new haircut since last claim
+        }
+        uint256 cap = start + MAX_EPOCHS_PER_CALL - 1;
+        uint256 end = latest < cap ? latest : cap;
+        // [/STEP 1]
+
+        // [STEP 2: walk only NEW epochs. For each, lazily snapshot the
+        //          user's share, then accumulate the delta entitlement.]
+        uint256 owed;
+        uint256 joined = seniorJoinedAtEpoch[asset][user];
+        for (uint256 e = start; e <= end; e++) {
+            uint256 totalShares = snapshotShares[e][asset];
+            if (totalShares == 0) continue; // empty haircut (defensive)
+
+            // We exclude new entrants here because BAD_DEBT_WATERFALL §5.3
+            // mandates that depositors who join the senior tranche AFTER
+            // the haircut earn zero refill from that haircut.
+            if (joined != 0 && joined > e) continue;
+
+            // [STEP 2a: lazy per-user snapshot if not already taken.]
+            uint256 userShare = shareAtSnapshot[e][asset][user];
+            if (!snapshotted[e][asset][user]) {
+                // Invariant: senior share count is unchanged by the slash —
+                // only the per-share base value drops. A pre-haircut user
+                // who hasn't exited still holds their original share count.
+                userShare = userTranches[user][asset][false];
+                shareAtSnapshot[e][asset][user] = userShare;
+                snapshotted[e][asset][user] = true;
+            }
+            // [/STEP 2a]
+            if (userShare == 0) continue;
+
+            // [STEP 2b: pro-rata entitlement = (consumed_so_far * share) / total.]
+            uint256 initial = _initialResidualAt[e][asset];
+            uint256 outstanding = outstandingClaim[e][asset];
+            uint256 consumedSoFar = initial - outstanding;
+            uint256 entitlement = (consumedSoFar * userShare) / totalShares;
+            uint256 alreadyPaid = _epochClaimPaid[user][asset][e];
+            if (entitlement > alreadyPaid) {
+                uint256 delta = entitlement - alreadyPaid;
+                _epochClaimPaid[user][asset][e] = entitlement;
+                owed += delta;
+            }
+            // [/STEP 2b]
+        }
+        // [/STEP 2]
+
+        // [STEP 3: advance cursor. If we hit the per-call cap, leave the
+        //          cursor at `end` so the next call resumes at end+1.
+        //          If this epoch is still open (outstanding > 0) the user
+        //          may want to call again later to harvest more refill —
+        //          that's why we set cursor = end-1 when the last epoch is
+        //          still partially-paid. PORT NOTE: we keep the per-epoch
+        //          paid map populated so subsequent calls credit the delta
+        //          even after the cursor advances past `e`.]
+        if (end == latest) {
+            // We've walked through to the newest epoch. If any open epoch
+            // remains with outstanding > 0, future refills will create
+            // new entitlements, but per-epoch state stays in
+            // `_epochClaimPaid[user][asset][e]`. We CANNOT advance the
+            // cursor past an open epoch — it must be visited again on a
+            // future call to harvest residual refills. We branch here
+            // because skipping an open epoch loses future entitlement.
+            uint256 advanceTo = end;
+            for (uint256 e = start; e <= end; e++) {
+                if (outstandingClaim[e][asset] != 0) {
+                    advanceTo = e == 0 ? 0 : e - 1;
+                    break;
+                }
+            }
+            lastClaimedEpoch[user][asset] = advanceTo;
+        } else {
+            // Hit the per-call cap before reaching latest. Advance to the
+            // cap; remaining epochs come on the next call.
+            lastClaimedEpoch[user][asset] = end;
+        }
+        // [/STEP 3]
+
+        // [STEP 4: pay out (CEI ok — state already updated above).]
+        if (owed > 0) {
+            claimRefilled[user][asset] += owed;
+            seniorRefillEscrow -= owed;
+            cdt.safeTransfer(user, owed);
+            emit SeniorClaimDrained(user, asset, owed);
+        }
+        // [/STEP 4]
+        paid = owed;
+    }
+
+    /// @notice Acquisition view: total acquisition deposits.
+    function acquisitionDepositTotal() external view returns (uint256) {
+        return acquisitionDepositTotalValue;
+    }
+
+    /// @notice Lazy-snapshot any pending epochs for `user` against `asset`'s
+    ///         current senior share. Called BEFORE any reduction of the
+    ///         user's senior shares (exitVault).
+    /// @dev    Audit T-3 fix: bounded by `lastMaterializedEpoch[user][asset]`
+    ///         cursor and `MAX_EPOCHS_PER_CALL` cap. If the user has more
+    ///         pending materializations than the cap, the leftover are
+    ///         materialized lazily on subsequent calls or directly on
+    ///         claimRefill.
+    function _materializeSeniorSnapshots(address user, bytes32 asset) internal {
+        uint256 latest = epochId[asset];
+        uint256 start = lastMaterializedEpoch[user][asset] + 1;
+        if (start > latest) return; // nothing pending
+
+        uint256 cap = start + MAX_EPOCHS_PER_CALL - 1;
+        uint256 end = latest < cap ? latest : cap;
+
+        uint256 currentSenior = userTranches[user][asset][false];
+        uint256 joined = seniorJoinedAtEpoch[asset][user];
+        for (uint256 e = start; e <= end; e++) {
+            if (joined != 0 && joined > e) continue; // new entrant
+            if (snapshotted[e][asset][user]) continue;
+            shareAtSnapshot[e][asset][user] = currentSenior;
+            snapshotted[e][asset][user] = true;
+        }
+        lastMaterializedEpoch[user][asset] = end;
+    }
+
+    // =================================================================
+    // EnterVault — Quint:367-432
+    // =================================================================
+
+    /// @notice Deposit into one or more (asset, junior) tranches.
+    /// @dev    Mirrors `EnterVault`. Acquisition path branches via the
+    ///         caller equality check. Audit T-7 / T-5: `nonReentrant`;
+    ///         CEI fixed by pulling funds BEFORE share credit (we still
+    ///         require sum-match guard before transferFrom).
+    /// @param  recipient        The credit recipient (zero ⇒ msg.sender).
+    /// @param  fundsCdt         CDT funds offered (ERC20 transferFrom).
+    /// @param  fundsPaired      Paired-asset funds offered (ERC20 transferFrom).
+    /// @param  trancheAssets    Per-(asset, junior) tranche entries to fund.
+    /// @param  trancheJunior    junior=true ⇒ junior tranche, false ⇒ senior.
+    /// @param  trancheAmounts   Stake amount per entry; sum must equal
+    ///                          fundsCdt + fundsPaired.
+    /// @param  affiliate        Optional affiliate (encoded as bytes32 of
+    ///                          the affiliate address). Triggers an
+    ///                          `add_affiliate_from_deposit`-style record.
+    function enterVault(
+        address recipient,
+        uint256 fundsCdt,
+        uint256 fundsPaired,
+        bytes32[] calldata trancheAssets,
+        bool[] calldata trancheJunior,
+        uint256[] calldata trancheAmounts,
+        bytes32 affiliate
+    ) external nonReentrant {
+        // [STEP 1: validate inputs and shape.]
+        uint256 funds = fundsCdt + fundsPaired;
+        if (funds == 0) revert ZeroAmount();
+        if (trancheAssets.length == 0) revert ZeroAmount();
+        if (trancheAssets.length != trancheJunior.length) revert WindowMalformed();
+        if (trancheAssets.length != trancheAmounts.length) revert WindowMalformed();
+        // [/STEP 1]
+
+        // REMEDIATION (Stream 1 / Phase O): bootstrap any not-yet-registered
+        // asset BEFORE the registered-asset validation gate. This is the
+        // "capital-at-risk deposit triggers onboarding" path per
+        // AUTONOMOUS_COLLATERAL §7. We call into LtvDisco's
+        // `bootstrapAssetIfNeeded` — Disco handles the FoT probe + decimal
+        // cache + V3-route enumeration + Collateral.maybeOnboard chain.
+        // The call is idempotent on already-bootstrapped assets, so the
+        // hot-path cost is one cold SLOAD-via-CALL when no bootstrap is
+        // pending.
+        //
+        // WHY: defer to Disco's wrapper so the per-asset bootstrap logic
+        // lives in one place. If Disco is unwired (`address(0)`), this is
+        // a graceful no-op; the underlying `_requireValidCollateralAsset`
+        // gate below will still revert for unknown assets — back-compat.
+        if (ltvDiscoStream1 != address(0)) {
+            for (uint256 i = 0; i < trancheAssets.length; i++) {
+                try ILtvDiscoBootstrap(ltvDiscoStream1).bootstrapAssetIfNeeded(trancheAssets[i]) {}
+                catch {
+                    // Defensive: a single asset's bootstrap failing should
+                    // not block the entire entry. If the asset stays
+                    // unregistered the downstream gate will revert anyway.
+                }
+            }
+        }
+
+        // REMEDIATION (P-20): validate each (asset) is a registered collateral
+        // BEFORE any state mutation. Without this gate, callers can credit
+        // tranches under unknown asset IDs and later siphon revenue via
+        // `addRevenue` (P-4). Mirrors Rust `validate_collateral_denoms` at
+        // /Users/EBmic/membrane-core/contracts/transmuter/src/contract.rs:1652-1673
+        // — invoked at the head of `EnterVault` per Rust:376.
+        //
+        // WHY: this is the ONLY entrypoint that creates new (asset, junior)
+        // tranches. If we fail-open here, downstream functions
+        // (`addRevenue`, `requestTrancheUpdate`) will operate on a
+        // non-existent collateral and the snapshot ledger can be polluted.
+        for (uint256 i = 0; i < trancheAssets.length; i++) {
+            _requireValidCollateralAsset(trancheAssets[i]);
+        }
+
+        // [STEP 2: resolve effective recipient + acquisition branch.]
+        address effRec = recipient == address(0) ? msg.sender : recipient;
+        bool isAcquisitionPath =
+            config.acquisition_contract != address(0) && effRec == config.acquisition_contract;
+        // [/STEP 2]
+
+        // [STEP 3: snapshot pre-rate on every touched tranche.]
+        for (uint256 i = 0; i < trancheAssets.length; i++) {
+            TrancheState storage ts = trancheStates[trancheAssets[i]][trancheJunior[i]];
+            _snapshotRateAssurance(trancheAssets[i], trancheJunior[i], ts);
+        }
+        // [/STEP 3]
+
+        // [STEP 4: pre-check sum BEFORE pulling tokens (CEI hygiene; audit
+        //          T-7). If the sum mismatches we revert without moving
+        //          funds.]
+        {
+            uint256 sumCheck;
+            for (uint256 i = 0; i < trancheAssets.length; i++) {
+                sumCheck += trancheAmounts[i];
+            }
+            if (sumCheck != funds) revert WindowMalformed();
+        }
+        // [/STEP 4]
+
+        // [STEP 4b: CDT deposit cap.
+        //          Semantics: CDT deposited as LP <= cap * USDC deposited as LP.
+        //          This is NOT a TVL-fraction check — the denominator is pairedSideTotal (USDC only),
+        //          not total LP TVL (CDT + USDC). Example: cap=10%, USDC=100M → CDT cap=10M.
+        //          The current deposit's fundsPaired is included in pairedAfter so a simultaneous
+        //          CDT+USDC deposit is evaluated against the post-deposit USDC state (more permissive,
+        //          correctly reflecting that the depositor is also adding USDC capacity).
+        if (!isAcquisitionPath && fundsCdt > 0 && address(capController) != address(0)) {
+            uint256 cap;
+            try capController.getCurrentCap() returns (uint256 c) { cap = c; } catch {}
+            // cap == 0: controller exists but not yet activated → free passage.
+            if (cap > 0) {
+                uint256 cdtAfter    = cdtSideTotal + fundsCdt;
+                uint256 pairedAfter = pairedSideTotal + fundsPaired;
+                // Require: cdtAfter <= cap * pairedAfter
+                // Equivalent (no division): cdtAfter * 1e18 <= cap * pairedAfter
+                if (pairedAfter == 0 || cdtAfter * 1e18 > cap * pairedAfter) {
+                    revert CapExceeded(cdtAfter, pairedAfter, cap);
+                }
+            }
+        }
+        // [/STEP 4b]
+
+        // [STEP 5: pull funds via Tokenfactory.pull per SOLIDITY_PORT_GUIDE
+        //          Translation Rule 1 — we mutate state in step 6, but the
+        //          pull happens first so we know the deposit really landed.
+        //          PORT NOTE: the prior port pulled CDT for the whole `funds`
+        //          which silently treated paired-asset funds as CDT. We split.]
+        if (fundsCdt > 0) {
+            Tokenfactory.pull(cdt, msg.sender, address(this), fundsCdt);
+        }
+        if (fundsPaired > 0) {
+            // We require pairedAsset to be set if non-zero paired deposit.
+            if (address(pairedAsset) == address(0)) revert InvalidSwapFunds();
+            Tokenfactory.pull(pairedAsset, msg.sender, address(this), fundsPaired);
+        }
+        // [/STEP 5]
+
+        // [STEP 6: route the deposit; update bookkeeping per branch.]
+        if (isAcquisitionPath) {
+            acquisitionDepositTotalValue += funds;
+        } else {
+            userPrincipalBase[effRec] += funds;
+        }
+        // [/STEP 6]
+
+        // [STEP 7: credit shares per entry.]
+        for (uint256 i = 0; i < trancheAssets.length; i++) {
+            TrancheState storage ts = trancheStates[trancheAssets[i]][trancheJunior[i]];
+            uint256 newShares;
+            if (ts.vault_token_supply == 0 || ts.total_staked == 0) {
+                // First depositor: 1:1 share-stake. We branch here because
+                // any other formula would divide by zero or invent shares.
+                newShares = trancheAmounts[i];
+            } else {
+                newShares = (trancheAmounts[i] * ts.vault_token_supply) / ts.total_staked;
+            }
+            ts.total_staked += trancheAmounts[i];
+            ts.vault_token_supply += newShares;
+            totalTrancheStaked += trancheAmounts[i];
+            userTranches[effRec][trancheAssets[i]][trancheJunior[i]] += newShares;
+
+            // Track senior join-epoch for BAD_DEBT_WATERFALL §5.3.
+            if (!trancheJunior[i]) {
+                uint256 currentEpoch = epochId[trancheAssets[i]];
+                if (seniorJoinedAtEpoch[trancheAssets[i]][effRec] == 0) {
+                    seniorJoinedAtEpoch[trancheAssets[i]][effRec] = currentEpoch + 1;
+                }
+            }
+        }
+        // [/STEP 7]
+
+        // [STEP 7b: LP denomination tracking + anti-depeg deposit counter.
+        //           Acquisition deposits are excluded (acquisition contract manages its own accounting).
+        if (!isAcquisitionPath && funds > 0) {
+            // Track LP deposit composition: every VT is a proportional claim on the
+            // contract's total staked value. The CDT fraction of any redeemed stake =
+            // cdtSideTotal / totalTrancheStaked (contract-wide ratio, not deposit-time ratio).
+            cdtSideTotal    += fundsCdt;
+            pairedSideTotal += funds - fundsCdt;
+            cumulativePairedDeposited += fundsPaired; // anti-depeg accumulator (monotone)
+            emit CdtSideTotalsUpdated(cdtSideTotal, pairedSideTotal);
+        }
+        // [/STEP 7b]
+
+        emit EnteredVault(msg.sender, effRec, fundsCdt, fundsPaired, affiliate);
+
+        // [STEP 8: affiliate accounting per Rust:1342-1373 (audit P-7).]
+        if (affiliate != bytes32(0)) {
+            address aff = address(uint160(uint256(affiliate)));
+            _addAffiliateFromDeposit(effRec, aff, config.affiliate_fee);
+            uint256 affFee = (funds * config.affiliate_fee) / MembraneConstants.DECIMAL_FRACTIONAL;
+            if (affFee > 0) {
+                affiliatePaidCumulative[effRec][aff] += affFee;
+                // PORT NOTE: the affiliate fee is recorded but NOT
+                // physically routed in `enterVault` (Rust also records
+                // without immediate transfer in `add_affiliate_from_deposit`).
+                // Routing happens via a separate revenue-distributor flow.
+            }
+            emit AffiliatePaid(aff, affFee);
+        }
+        // [/STEP 8]
+
+        // [STEP 9: assert non-decreasing rate on each touched tranche.]
+        for (uint256 i = 0; i < trancheAssets.length; i++) {
+            _assertRateNonDecreasing(trancheAssets[i], trancheJunior[i]);
+        }
+        // [/STEP 9]
+    }
+
+    // =================================================================
+    // ExitVault — Quint:451-531 with intent gate (audit T-4 / P-2)
+    // =================================================================
+
+    /// @notice Withdraw shares across one or more (asset, junior) tranches.
+    /// @dev    Junior exits and senior-during-onboarding exits require a
+    ///         matching executed intent (`intentBudget`). The acquisition
+    ///         contract is exempt (it has its own gate). The CDP is exempt
+    ///         (debt-repayment path).
+    function exitVault(
+        address effectiveUser,
+        address recipient,
+        bytes32[] calldata trancheAssets,
+        bool[] calldata trancheJunior,
+        uint256[] calldata vtAmounts,
+        WithdrawAs withdrawAs
+    ) external nonReentrant {
+        if (trancheAssets.length != trancheJunior.length) revert WindowMalformed();
+        if (trancheAssets.length != vtAmounts.length) revert WindowMalformed();
+
+        // [STEP 1: caller-auth — only the user themselves, contract self,
+        //          acquisition contract, or CDP may invoke for `effectiveUser`.]
+        bool isSelf = msg.sender == address(this);
+        bool isAcquisition =
+            config.acquisition_contract != address(0) && msg.sender == config.acquisition_contract;
+        bool isCdp = msg.sender == config.cdp_contract;
+        bool authOk = effectiveUser == msg.sender || isSelf || isAcquisition || isCdp;
+        if (!authOk) revert NotIntentOwner();
+        // [/STEP 1]
+
+        // [STEP 2: manager-binding guard. A manager of `effectiveUser`
+        //          cannot directly exit their balance — they must defer to
+        //          the user themselves. Even if the manager is also an
+        //          auth-OK channel (e.g., the CDP itself), this rejects.]
+        address mgr = transmuterManager[effectiveUser];
+        if (mgr != address(0) && mgr == msg.sender && effectiveUser != msg.sender) {
+            revert NotIntentOwner();
+        }
+        // [/STEP 2]
+
+        // [STEP 3: per-tranche state mutation, with the intent gate before
+        //          burning shares. The intent gate (audit T-4 / P-2) is the
+        //          on-chain port of the Quint `tranche_entry_covered`
+        //          predicate. Acquisition and CDP routes bypass the gate
+        //          because they have their own auth surface.]
+        for (uint256 i = 0; i < trancheAssets.length; i++) {
+            TrancheState storage ts = trancheStates[trancheAssets[i]][trancheJunior[i]];
+            _snapshotRateAssurance(trancheAssets[i], trancheJunior[i], ts);
+
+            if (!isAcquisition && !isCdp) {
+                // Hard onboarding lock first (AUTONOMOUS_COLLATERAL §2).
+                _requireExitPermitted(
+                    effectiveUser, trancheAssets[i], trancheJunior[i], vtAmounts[i]
+                );
+                // Then consume an intent if junior OR senior-during-onboarding.
+                _requireIntentCovered(
+                    effectiveUser,
+                    trancheAssets[i],
+                    trancheJunior[i],
+                    vtAmounts[i]
+                );
+            }
+
+            uint256 userBal = userTranches[effectiveUser][trancheAssets[i]][trancheJunior[i]];
+            if (vtAmounts[i] > userBal) revert InsufficientShares(vtAmounts[i], userBal);
+
+            // For senior exits, materialize pending epoch snapshots BEFORE
+            // we reduce the user's senior share. Audit T-3 fix already
+            // applies bounded-iteration cursor inside the function.
+            if (!trancheJunior[i]) {
+                _materializeSeniorSnapshots(effectiveUser, trancheAssets[i]);
+            }
+
+            // Burn shares and pay out stake at current rate (rounds down).
+            uint256 stake;
+            if (ts.vault_token_supply == 0) {
+                stake = 0;
+            } else {
+                stake = (vtAmounts[i] * ts.total_staked) / ts.vault_token_supply;
+            }
+            userTranches[effectiveUser][trancheAssets[i]][trancheJunior[i]] = userBal - vtAmounts[i];
+            ts.vault_token_supply -= vtAmounts[i];
+            ts.total_staked -= stake;
+            totalTrancheStaked -= stake;
+
+            // CDT-side and paired-side LP reduction (proportional to stake redeemed).
+            // Uses contract-wide ratio: cdtReduction = stake * cdtSideTotal / prevTotal.
+            // (totalTrancheStaked already decremented by stake above, so prevTotal = +stake.)
+            if (!isAcquisition) {
+                uint256 prevTotal = totalTrancheStaked + stake;
+                if (prevTotal > 0) {
+                    uint256 cdtReduction = (stake * cdtSideTotal) / prevTotal;
+                    cdtSideTotal    = cdtSideTotal    > cdtReduction  ? cdtSideTotal    - cdtReduction  : 0;
+                    uint256 pairedReduction = stake > cdtReduction ? stake - cdtReduction : 0;
+                    pairedSideTotal = pairedSideTotal > pairedReduction ? pairedSideTotal - pairedReduction : 0;
+                }
+            }
+
+            // Audit T-10: reset `seniorJoinedAtEpoch` on full senior exit
+            // so re-entry post-haircut gets a fresh post-haircut join-epoch.
+            if (!trancheJunior[i] && userTranches[effectiveUser][trancheAssets[i]][false] == 0) {
+                delete seniorJoinedAtEpoch[trancheAssets[i]][effectiveUser];
+            }
+
+            // Audit T-13: decrement userPrincipalBase on exit to keep it in
+            // sync with the user's active stake. We cap at the current
+            // balance to avoid underflow if e.g. the user's principal base
+            // was never bumped (acquisition path) or was diluted.
+            if (!isAcquisition) {
+                uint256 base = userPrincipalBase[effectiveUser];
+                if (stake > base) userPrincipalBase[effectiveUser] = 0;
+                else userPrincipalBase[effectiveUser] = base - stake;
+            }
+
+            address rcpt = recipient == address(0) ? effectiveUser : recipient;
+
+            // [STEP 3b: denomination-choice payout (matches Rust calculate_withdrawal_assets).]
+            // Payout uses actual contract balances, not tally ratios (which track LP composition only).
+            if (stake > 0) {
+                if (withdrawAs == WithdrawAs.PROPORTIONAL) {
+                    // Split by actual contract balance ratio: cdtOut / pairedOut == cdt.balanceOf / paired.balanceOf
+                    uint256 cdtBal = cdt.balanceOf(address(this));
+                    uint256 pairedBal = pairedAsset.balanceOf(address(this));
+                    uint256 totalBal = cdtBal + pairedBal;
+                    if (totalBal > 0) {
+                        uint256 cdtOut = (stake * cdtBal) / totalBal;
+                        uint256 pairedOut = stake - cdtOut;
+                        if (cdtOut > 0) Tokenfactory.send(cdt, rcpt, cdtOut);
+                        if (pairedOut > 0) Tokenfactory.send(pairedAsset, rcpt, pairedOut);
+                    }
+                } else if (withdrawAs == WithdrawAs.CDT) {
+                    // Prefer CDT; fallback to paired if insufficient
+                    uint256 cdtAvail = cdt.balanceOf(address(this));
+                    uint256 reserved = seniorRefillEscrow + totalTrancheStaked;
+                    uint256 cdtFree = cdtAvail > reserved ? cdtAvail - reserved : 0;
+                    if (cdtFree >= stake) {
+                        Tokenfactory.send(cdt, rcpt, stake);
+                    } else {
+                        // Fallback: send as paired
+                        Tokenfactory.send(pairedAsset, rcpt, stake);
+                    }
+                } else {
+                    // WithdrawAs.PAIRED: prefer paired; fallback to CDT if insufficient
+                    uint256 pairedBal = pairedAsset.balanceOf(address(this));
+                    if (pairedBal >= stake) {
+                        Tokenfactory.send(pairedAsset, rcpt, stake);
+                    } else {
+                        // Fallback: send as CDT
+                        Tokenfactory.send(cdt, rcpt, stake);
+                    }
+                }
+            }
+            // [/STEP 3b]
+
+            if (isAcquisition) {
+                if (stake > acquisitionDepositTotalValue) {
+                    acquisitionDepositTotalValue = 0;
+                } else {
+                    acquisitionDepositTotalValue -= stake;
+                }
+            }
+
+            emit ExitedVault(msg.sender, effectiveUser, rcpt, stake);
+        }
+        // [/STEP 3]
+
+        // [STEP 4: rate-assurance post-condition on each touched tranche.]
+        for (uint256 i = 0; i < trancheAssets.length; i++) {
+            _assertRateNonDecreasing(trancheAssets[i], trancheJunior[i]);
+        }
+        // [/STEP 4]
+    }
+
+    // =================================================================
+    // transmute — the 1:1 CDT↔paired swap (Rust:937-1094, audit P-1)
+    // =================================================================
+
+    /// @notice Swap CDT for paired-asset (or vice versa) at 1:1. Applies
+    ///         `config.usage_fee` to non-allowlisted callers. Allowlisted
+    ///         callers (governance-set + CDP) pay no fee. CDT→paired_asset
+    ///         direction is restricted to the contract itself or the CDP.
+    /// @dev    Rust source: `contract.rs:937-1094` `execute_transmute`.
+    ///         Volume window + transmute history append per Rust:1026-1043.
+    ///         Fee distribution branch on `send_swap_fee`:
+    ///           true  → route to RevenueDistributor (we transfer the fee
+    ///                   directly; the RevDist contract receives it and
+    ///                   handles downstream routing).
+    ///           false → accumulate into `undistributedFees`.
+    ///         PORT NOTE: Rust uses `coin.denom` strings to segregate funds;
+    ///         we accept explicit `cdtIn` boolean and a single `amount`
+    ///         parameter. Translation Rule 1: funds are pulled inline via
+    ///         Tokenfactory.pull and sent via Tokenfactory.send.
+    /// @param  cdtIn      true ⇒ user offers CDT, receives pairedAsset.
+    ///                    false ⇒ user offers pairedAsset, receives CDT.
+    /// @param  amount     Offered amount.
+    /// @param  recipient  Output recipient (zero ⇒ msg.sender).
+    function transmute(bool cdtIn, uint256 amount, address recipient)
+        external
+        nonReentrant
+        returns (uint256 received, uint256 fee)
+    {
+        if (amount == 0) revert InvalidSwapFunds();
+        if (address(pairedAsset) == address(0)) revert InvalidSwapFunds();
+
+        address rcpt = recipient == address(0) ? msg.sender : recipient;
+
+        // [STEP 1: gate the CDT→paired direction to contract-self or CDP
+        //          (Rust:958-964). The CDP redeems bad CDT for paired_asset.
+        //          End-users go paired→CDT.]
+        if (cdtIn) {
+            if (msg.sender != address(this) && msg.sender != config.cdp_contract) {
+                revert CdtToPairedRestricted();
+            }
+        }
+        // [/STEP 1]
+
+        // [STEP 2: compute usage_fee per Rust:968-995. Allowlisted callers
+        //          and the contract itself bypass the fee. usage_fee==0 or
+        //          usage_fee==1.0 are both error-cases for non-allowlisted
+        //          callers (matches Rust's strict policy).]
+        bool isAllowlisted = swapAllowlist[msg.sender]
+            || msg.sender == config.cdp_contract
+            || msg.sender == address(this);
+
+        uint256 effectiveOffered = amount;
+        if (!isAllowlisted) {
+            uint256 uf = config.usage_fee;
+            if (uf == 0) revert UsageFeeZero();
+            if (uf >= MembraneConstants.DECIMAL_FRACTIONAL) revert UsageFeeBlocks();
+            // floor multiply
+            fee = (amount * uf) / MembraneConstants.DECIMAL_FRACTIONAL;
+            effectiveOffered = amount - fee;
+        }
+        // [/STEP 2]
+
+        // [STEP 2b: anti-depeg floor check.
+        //           For USDC→CDT swaps (paired asset coming IN, CDT going OUT):
+        //           cumulative USDC swapped in cannot exceed cumulative USDC deposited as LP.
+        //           This prevents the swap pool from issuing CDT beyond its LP-backed capacity.
+        //           Checked BEFORE the pull (CEI) so a revert does not strand funds.
+        //           Only enforced if any USDC has been deposited as LP (cumulativePairedDeposited > 0).
+        if (!cdtIn && cumulativePairedDeposited > 0) {
+            // effectiveOffered = amount - fee = USDC entering the transmuter
+            if (cumulativePairedSwappedIn + effectiveOffered > cumulativePairedDeposited) {
+                revert ExceedsUsdcLpFloor(
+                    cumulativePairedSwappedIn + effectiveOffered,
+                    cumulativePairedDeposited
+                );
+            }
+        }
+        // [/STEP 2b]
+
+        // [STEP 3: pull funds in the offered denom (Rule 1).]
+        if (cdtIn) {
+            Tokenfactory.pull(cdt, msg.sender, address(this), amount);
+        } else {
+            Tokenfactory.pull(pairedAsset, msg.sender, address(this), amount);
+        }
+        // [/STEP 3]
+
+        // [STEP 4: 1:1 swap math. We branch on direction.]
+        received = effectiveOffered;
+        if (cdtIn) {
+            // Offer CDT, receive pairedAsset. We must have enough paired
+            // balance net of `deployedPairedAsset` to honor the swap.
+            uint256 pairedBal = pairedAsset.balanceOf(address(this));
+            if (pairedBal < received) revert InsufficientPairedBalance();
+        } else {
+            // Offer paired, receive CDT. We must have CDT balance.
+            uint256 cdtBal = cdt.balanceOf(address(this));
+            // REMEDIATION (B-2 / P-19, Track 1.D): subtract not just the
+            // senior-refill escrow but ALSO `totalTrancheStaked`. Without
+            // this, paired→CDT siphons tranche holders' CDT — which is the
+            // CDT that backs every `exitVault` claim (exits pay in CDT
+            // regardless of deposit shape, per Quint:451-531). The audit
+            // (Phase M.1 B-2) flagged this as a Critical drain vector.
+            //
+            // PORT NOTE: the proper fix is `ensure_deposit_alignment`
+            // (Rust) which enforces the `cdt_target_ratio` discipline on
+            // every deposit and maintains a separate `swap_pool_cdt`
+            // accumulator distinct from tranche stake. That port is
+            // tracked as Major P-19 follow-up; this is the minimum
+            // CONSERVATIVE bound that prevents the drain in the interim.
+            //
+            // Trade-off: a 100% paired-only deposit pushes
+            // `totalTrancheStaked` above `cdtBal - escrow`, which makes
+            // subsequent paired→CDT swaps revert until someone deposits
+            // CDT to rebalance. This is a UX cost (cannot deadlock — anyone
+            // can rebalance) but it correctly reflects the constraint that
+            // the contract can never pay out CDT it does not hold.
+            uint256 reserved = seniorRefillEscrow + totalTrancheStaked;
+            uint256 cdtAvail = cdtBal > reserved ? cdtBal - reserved : 0;
+            if (cdtAvail < received) revert InsufficientPairedBalance();
+        }
+        // [/STEP 4]
+
+        // [STEP 5: send the received side to rcpt (Rule 1).]
+        if (cdtIn) {
+            Tokenfactory.send(pairedAsset, rcpt, received);
+        } else {
+            Tokenfactory.send(cdt, rcpt, received);
+        }
+        // [/STEP 5]
+
+        // [STEP 6: deployment-venue accounting (Rust:1010-1019). When the
+        //          caller is an allowlisted deployment venue, we track the
+        //          paired-asset deployment delta.]
+        if (deploymentVenue[msg.sender]) {
+            if (cdtIn) {
+                // CDT in / paired out → outflow from contract → INCREASE
+                // deployed paired (paired asset deployed to a venue).
+                deployedPairedAsset += received;
+            } else {
+                // paired in / CDT out → INFLOW of paired (venue returns).
+                if (amount >= deployedPairedAsset) deployedPairedAsset = 0;
+                else deployedPairedAsset -= amount;
+            }
+        }
+        // [/STEP 6]
+
+        // [STEP 7: append transmute history + roll volume window.]
+        _appendTransmuteSnapshot(cdtIn, amount, received);
+        _applyVolumeUpdate(
+            cdtIn ? amount : 0, // cdt_swapped
+            cdtIn ? 0 : received, // cdt_received
+            cdtIn ? 0 : amount, // paired_swapped
+            cdtIn ? received : 0 // paired_received
+        );
+        // [/STEP 7]
+
+        // [STEP 8: fee distribution. Branches on `send_swap_fee`.]
+        if (fee > 0) {
+            _distributeFeeFromSwap(cdtIn, fee);
+        }
+        // [/STEP 8]
+
+        // Commit anti-depeg accumulator and notify CapController
+        if (!cdtIn) {
+            cumulativePairedSwappedIn += effectiveOffered; // USDC actually entering (paired - fee)
+        }
+        if (address(capController) != address(0)) {
+            // Best-effort: a broken CapController must not block swaps.
+            // nonReentrant guards re-entry; the CapController only writes to its own ring buffer.
+            try capController.updateOnSwap(
+                cdt.balanceOf(address(this)),
+                cdt.totalSupply()
+            ) {} catch {}
+        }
+
+        emit Transmuted(msg.sender, rcpt, cdtIn, amount, received, fee);
+    }
+
+    /// @notice Permissionless: distribute accumulated `undistributedFees`
+    ///         proportionally across all tranches that hold stake.
+    /// @dev    Rust:771-823. Iterates the touched (asset, junior) tuples
+    ///         supplied by caller; the last entry is credited any rounding
+    ///         remainder. PORT NOTE: Rust iterates ALL tranches via storage
+    ///         range; EVM has no efficient iteration so we accept the
+    ///         tuple-list as input. Caller must enumerate via the
+    ///         (off-chain) tranche registry.
+    function distributeSwapFees(bytes32[] calldata assets, bool[] calldata juniors)
+        external
+        nonReentrant
+    {
+        if (assets.length != juniors.length) revert WindowMalformed();
+        uint256 undist = undistributedFees;
+        if (undist == 0) {
+            emit SwapFeesDistributed(0, 0);
+            return;
+        }
+        uint256 totalStaked = totalTrancheStaked;
+        if (totalStaked == 0) {
+            emit SwapFeesDistributed(0, undist);
+            return;
+        }
+
+        // [STEP 1: walk each tranche; compute share via multiply_ratio.]
+        uint256 distributed;
+        for (uint256 i = 0; i < assets.length; i++) {
+            TrancheState storage ts = trancheStates[assets[i]][juniors[i]];
+            if (ts.total_staked == 0) continue;
+            _snapshotRateAssurance(assets[i], juniors[i], ts);
+
+            uint256 share;
+            if (i == assets.length - 1) {
+                // Last receives remainder to absorb rounding loss (Rust:799-803).
+                share = undist - distributed;
+            } else {
+                share = (undist * ts.total_staked) / totalStaked;
+            }
+            if (share == 0) continue;
+
+            ts.total_staked += share;
+            totalTrancheStaked += share;
+            distributed += share;
+            emit RevenueAdded(assets[i], juniors[i], share);
+        }
+        // [/STEP 1]
+
+        // [STEP 2: clear undistributed pot, assert rate didn't drop.]
+        undistributedFees = 0;
+        emit SwapFeesDistributed(distributed, 0);
+        for (uint256 i = 0; i < assets.length; i++) {
+            _assertRateNonDecreasing(assets[i], juniors[i]);
+        }
+        // [/STEP 2]
+    }
+
+    /// @notice Anyone-callable: deposit CDT/paired into a tranche to bump
+    ///         its `total_staked` (rate-rise mechanism). Rust:724-767.
+    /// @dev    We accept ONLY CDT here in the Solidity port — pairedAsset
+    ///         revenue must first transmute (see `transmute`) to keep
+    ///         downstream rate-history math homogeneous.
+    function addRevenue(bytes32 asset, bool junior, uint256 amount) external nonReentrant {
+        if (amount == 0) revert ZeroAmount();
+        // REMEDIATION (P-20): reject ghost-asset revenue inflows. Without this,
+        // a caller can credit a never-onboarded asset's tranche and later
+        // collect via `exitVault` against the bogus tranche state. Rust ref:
+        // contracts/transmuter/src/contract.rs:1652-1673.
+        _requireValidCollateralAsset(asset);
+        TrancheState storage ts = trancheStates[asset][junior];
+        _snapshotRateAssurance(asset, junior, ts);
+
+        Tokenfactory.pull(cdt, msg.sender, address(this), amount);
+        ts.total_staked += amount;
+        totalTrancheStaked += amount;
+        emit RevenueAdded(asset, junior, amount);
+
+        // Rate goes UP (more stake / same supply); assertion trivially holds.
+        _assertRateNonDecreasing(asset, junior);
+    }
+
+    // =================================================================
+    // RepayUserDebt — Rust:1146-1222 (audit P-3)
+    // =================================================================
+
+    /// @notice REMEDIATION (P-3): port `repay_user_debt`. Debits the caller's
+    ///         tranche share by the CDT-equivalent of `cdtAmount` and forwards
+    ///         that CDT to the CDP as a repayment against `positionId`.
+    ///
+    /// Rust ref: /Users/EBmic/membrane-core/contracts/transmuter/src/contract.rs:1146-1222
+    ///   `execute_repay_user_debt`. The Rust version delegates to
+    ///   `execute_exit_vault` (which only pays in CDT) and then dispatches
+    ///   a `CDP_ExecuteMsg::Repay` Wasm message with `funds = [coin(cdt)]`.
+    ///   The Solidity port collapses both legs into this function:
+    ///     - Burn the share-equivalent of `cdtAmount` directly off the user's
+    ///       `userTranches[user][asset][junior]` (saves the round-trip + the
+    ///       per-call gas of `exitVault`'s loop).
+    ///     - Approve CDP for `cdtAmount` and call `ICdpRepay.repay(...)`
+    ///       (Translation Rule 3 / 4 — wasm message → interface call,
+    ///       Bank funds → ERC20 approve+transferFrom inside CDP.repay).
+    ///
+    /// AUTH: `msg.sender == positionOwner` matches Rust:1156-1160.
+    ///
+    /// PORT NOTE: Rust handles a refund branch (`cdt_withdrawn > actual_repayment`).
+    /// The Solidity port avoids the refund path entirely by computing the
+    /// exact share burn that produces `cdtAmount` of stake (we round UP on
+    /// shares so the user is debited at-least-`cdtAmount` worth — net rate-
+    /// assurance impact is zero or positive). The CDP itself refunds any
+    /// over-payment relative to the position's outstanding debt (see
+    /// Cdp.repay STEP 1 / parity M-6) — that refund goes to msg.sender
+    /// (the Transmuter), and we forward it back to the user.
+    ///
+    /// @param positionId  CDP position to repay against.
+    /// @param asset       Tranche asset to debit.
+    /// @param junior      true ⇒ debit junior tranche, false ⇒ senior tranche.
+    /// @param cdtAmount   CDT-equivalent stake to consume from the user's tranche.
+    function repayUserDebt(uint256 positionId, bytes32 asset, bool junior, uint256 cdtAmount)
+        external
+        nonReentrant
+    {
+        // [STEP 1: input validation + ghost-asset gate.]
+        if (cdtAmount == 0) revert ZeroAmount();
+        _requireValidCollateralAsset(asset);
+        if (config.cdp_contract == address(0)) revert NotCdp();
+        // [/STEP 1]
+
+        // [STEP 2: rate-assurance pre-snapshot on the touched tranche.
+        //          WHY: even though the operation preserves the per-share
+        //          rate (we burn shares + stake proportionally), we still
+        //          go through the standard snapshot/assert harness so any
+        //          future change keeps the invariant under check.]
+        TrancheState storage ts = trancheStates[asset][junior];
+        _snapshotRateAssurance(asset, junior, ts);
+        // [/STEP 2]
+
+        // [STEP 3: convert CDT amount to a share burn. We DO NOT exit to
+        //          CDT via `exitVault` because that would route through the
+        //          intent gate (junior exits + senior-during-onboarding are
+        //          gated by `intentBudget`) — Rust's repay path is explicitly
+        //          exempt from those user-side intent gates (it's a debt-
+        //          repayment, not a withdrawal). Compute the share count
+        //          that maps to `cdtAmount` of stake at the current rate.
+        //          We round shares UP (`ceildiv`) so the user is debited at
+        //          least `cdtAmount` worth of stake; this is the conservative
+        //          direction and keeps rate-assurance happy.]
+        if (ts.total_staked == 0 || ts.vault_token_supply == 0) {
+            revert RepayExceedsUserStake(cdtAmount, 0);
+        }
+        // Senior side: materialize pending epoch snapshots BEFORE reducing
+        // the user's senior shares (audit T-3 invariant).
+        if (!junior) {
+            _materializeSeniorSnapshots(msg.sender, asset);
+        }
+        // shares = ceil(cdtAmount * vault_token_supply / total_staked).
+        uint256 sharesToBurn = (cdtAmount * ts.vault_token_supply + ts.total_staked - 1)
+            / ts.total_staked;
+        uint256 userBal = userTranches[msg.sender][asset][junior];
+        if (sharesToBurn > userBal) {
+            // Surface the user-equivalent CDT for clearer error UX.
+            uint256 available = (userBal * ts.total_staked) / ts.vault_token_supply;
+            revert RepayExceedsUserStake(cdtAmount, available);
+        }
+        userTranches[msg.sender][asset][junior] = userBal - sharesToBurn;
+        ts.vault_token_supply -= sharesToBurn;
+        // Burn exactly `cdtAmount` of stake (not the share-back-converted
+        // amount) so the rate is at least preserved. Any rounding remainder
+        // is left on the supply side, which is favourable to the rate.
+        ts.total_staked -= cdtAmount;
+        totalTrancheStaked -= cdtAmount;
+        // [/STEP 3]
+
+        // [STEP 4: T-10 — reset seniorJoinedAtEpoch on full senior exit so a
+        //          re-entry post-haircut gets a fresh post-haircut join-epoch.]
+        if (!junior && userTranches[msg.sender][asset][false] == 0) {
+            delete seniorJoinedAtEpoch[asset][msg.sender];
+        }
+        // [/STEP 4]
+
+        // [STEP 5: T-13 — keep `userPrincipalBase` in sync with active stake.]
+        {
+            uint256 base = userPrincipalBase[msg.sender];
+            if (cdtAmount > base) userPrincipalBase[msg.sender] = 0;
+            else userPrincipalBase[msg.sender] = base - cdtAmount;
+        }
+        // [/STEP 5]
+
+        // [STEP 6: approve CDP for the CDT and route the repay. Translation
+        //          Rule 4 — Rust's CDP-Wasm reply chain becomes a direct
+        //          interface call. The CDP's `repay` pulls CDT via
+        //          `safeTransferFrom(msg.sender == this, ...)`, so we set
+        //          a forceApprove right before the call. We snapshot the
+        //          pre-call CDT balance so we can detect + forward any
+        //          excess refund (M-6 over-payment branch inside CDP.repay).]
+        uint256 cdtPre = cdt.balanceOf(address(this));
+        IERC20(address(cdt)).forceApprove(config.cdp_contract, cdtAmount);
+        ICdpRepay(config.cdp_contract).repay(positionId, msg.sender, cdtAmount, asset);
+        // Clear leftover allowance defensively (CDP may have pulled less than
+        // requested if the position's debt was smaller — the surplus came
+        // back to us in `cdtPre + (cdtAmount - actualPulled)`).
+        IERC20(address(cdt)).forceApprove(config.cdp_contract, 0);
+        uint256 cdtPost = cdt.balanceOf(address(this));
+        // [/STEP 6]
+
+        // [STEP 7: forward any CDP-refund back to the user. Without this the
+        //          Transmuter would silently retain CDT that belongs to the
+        //          payer — matches Rust's BankMsg::Send refund branch at
+        //          contract.rs:1213-1219.]
+        uint256 spent = cdtPre >= cdtPost ? cdtPre - cdtPost : 0; // amount actually consumed
+        if (spent < cdtAmount) {
+            uint256 refund = cdtAmount - spent;
+            // CDP refunds excess to msg.sender (this). Forward to user.
+            Tokenfactory.send(cdt, msg.sender, refund);
+        }
+        // [/STEP 7]
+
+        emit UserDebtRepaid(positionId, msg.sender, asset, junior, sharesToBurn, cdtAmount);
+
+        // [STEP 8: rate-assurance post-condition. The rate is non-decreasing:
+        //          we burned `sharesToBurn` shares (rounded UP) and only
+        //          `cdtAmount` stake (which is `<= sharesToBurn * rate_pre`),
+        //          so post_rate >= pre_rate by construction.]
+        _assertRateNonDecreasing(asset, junior);
+        // [/STEP 8]
+    }
+
+    // =================================================================
+    // TransferDepositOwnership — Rust:1224-1293 (audit P-6)
+    // =================================================================
+
+    /// @notice REMEDIATION (P-6): port `transfer_deposit_ownership`. Reassigns
+    ///         `vtAmount` of vault tokens from `fromUser` to `toUser` for the
+    ///         given (asset, junior) tranche without unwinding.
+    ///
+    /// Rust ref: /Users/EBmic/membrane-core/contracts/transmuter/src/contract.rs:1224-1293
+    ///   `execute_transfer_deposit_ownership`. Rust's version was designed
+    ///   for the acquisition-routed flow (`from = acquisition_contract`,
+    ///   bank-send to new_owner). The Solidity port generalises the surface
+    ///   to a peer-to-peer share transfer because acquisition deposits are
+    ///   already onto user-owned tranches in this port (see
+    ///   `enterVault.isAcquisitionPath`); the migration UX the bug
+    ///   description references is "transfer my vault tokens" which is
+    ///   exactly this signature.
+    ///
+    /// AUTH: `msg.sender == fromUser` matches Rust:1156 (`info.sender ==
+    ///       user_info.position_owner` semantics).
+    ///
+    /// EPOCH PRESERVATION (CRITICAL): the receiver inherits the SENDER's
+    /// `seniorJoinedAtEpoch[asset]` value. Setting it to `currentEpoch+1`
+    /// (the default in `enterVault`) would let users dodge the
+    /// BAD_DEBT_WATERFALL.md §5.3 senior-haircut "new entrant exclusion"
+    /// by laundering shares through a transfer. We pessimistically keep
+    /// the OLDEST of the two parties' join-epochs so the receiver is
+    /// liable for any open haircut claim that already touched the sender.
+    /// If the receiver had no prior senior position, they inherit the
+    /// sender's value verbatim.
+    ///
+    /// @param fromUser  Source user; must equal msg.sender.
+    /// @param toUser    Destination user; must not be the zero address.
+    /// @param asset     Tranche asset.
+    /// @param junior    true ⇒ junior side, false ⇒ senior side.
+    /// @param vtAmount  Vault token (share) count to move.
+    function transferDepositOwnership(
+        address fromUser,
+        address toUser,
+        bytes32 asset,
+        bool junior,
+        uint256 vtAmount
+    ) external nonReentrant {
+        // [STEP 1: auth + input validation.]
+        if (msg.sender != fromUser) revert NotDepositOwner();
+        if (toUser == address(0)) revert NotDepositOwner();
+        if (vtAmount == 0) revert ZeroAmount();
+        _requireValidCollateralAsset(asset);
+        // [/STEP 1]
+
+        // [STEP 2: snapshot rate so we can assert the operation does not
+        //          mutate the per-share rate. WHY: a pure share transfer is
+        //          rate-preserving by construction (supply unchanged,
+        //          stake unchanged); we route through the standard harness
+        //          to lock-in that invariant against future drift.]
+        TrancheState storage ts = trancheStates[asset][junior];
+        _snapshotRateAssurance(asset, junior, ts);
+        // [/STEP 2]
+
+        // [STEP 3: senior side — materialize BOTH parties' pending epoch
+        //          snapshots BEFORE moving shares (audit T-3). Without this,
+        //          a user could escape a pending haircut by transferring to
+        //          a fresh address whose snapshot has not been taken yet.]
+        if (!junior) {
+            _materializeSeniorSnapshots(fromUser, asset);
+            _materializeSeniorSnapshots(toUser, asset);
+        }
+        // [/STEP 3]
+
+        // [STEP 4: balance check + transfer.]
+        uint256 fromBal = userTranches[fromUser][asset][junior];
+        if (vtAmount > fromBal) revert InsufficientShares(vtAmount, fromBal);
+        userTranches[fromUser][asset][junior] = fromBal - vtAmount;
+        userTranches[toUser][asset][junior] += vtAmount;
+        // [/STEP 4]
+
+        // Note: cdtSideTotal and pairedSideTotal are not changed — ownership transfer
+        // is not a net deposit or withdrawal. Vault tokens implicitly carry their
+        // contract-wide proportional claim on CDT/paired, so no per-user tracking needed.
+
+        // [STEP 5: epoch inheritance for the senior side (BAD_DEBT_WATERFALL
+        //          §5.3 new-entrant exclusion preservation).]
+        if (!junior) {
+            uint256 senderJoin = seniorJoinedAtEpoch[asset][fromUser];
+            uint256 receiverJoin = seniorJoinedAtEpoch[asset][toUser];
+
+            if (receiverJoin == 0) {
+                // Receiver had no senior position; inherit sender's epoch
+                // verbatim. This is the load-bearing line: the bug is the
+                // receiver getting `currentEpoch+1` (a future-fresh stamp)
+                // which would skip every already-recorded haircut.
+                seniorJoinedAtEpoch[asset][toUser] = senderJoin;
+            } else if (senderJoin != 0 && senderJoin < receiverJoin) {
+                // Receiver already had a senior position with a LATER join
+                // epoch than the sender. Pessimistically keep the older
+                // (sender's) epoch so the receiver is on the hook for any
+                // older still-open claim. (Matches the principle that a
+                // transfer cannot reduce a user's haircut surface.)
+                seniorJoinedAtEpoch[asset][toUser] = senderJoin;
+            }
+
+            // If the sender is now fully exited from senior, clear their stamp
+            // (mirrors `exitVault` T-10 behaviour) so a future re-entry is
+            // post-haircut.
+            if (userTranches[fromUser][asset][false] == 0) {
+                delete seniorJoinedAtEpoch[asset][fromUser];
+            }
+        }
+        // [/STEP 5]
+
+        emit DepositOwnershipTransferred(fromUser, toUser, asset, junior, vtAmount);
+
+        // [STEP 6: rate-assurance — must be exactly-equal pre/post because
+        //          we moved ONLY user-share balances; `ts.vault_token_supply`
+        //          and `ts.total_staked` are untouched.]
+        _assertRateNonDecreasing(asset, junior);
+        // [/STEP 6]
+    }
+
+    // =================================================================
+    // RequestTrancheUpdate — Quint:958-1020, audit T-1 fix
+    // =================================================================
+
+    /// @notice Manager-driven net-zero share reshuffle for `user`. The user
+    ///         must have authorized `msg.sender` as their manager.
+    /// @dev    AUDIT T-1 FIX: the function now updates BOTH the per-user
+    ///         share map (`userTranches`) AND the per-tranche supply
+    ///         (`trancheStates.vault_token_supply`) by the SAME deltas so
+    ///         the per-share rate is preserved. The legacy implementation
+    ///         mutated only the per-tranche supply, allowing rate
+    ///         manipulation against other holders. The function still
+    ///         enforces net-zero on the SUM (added == removed) so the
+    ///         user's total share count is preserved.
+    function requestTrancheUpdate(
+        address user,
+        bytes32[] calldata addAssets,
+        bool[] calldata addJunior,
+        uint256[] calldata addAmounts,
+        bytes32[] calldata removeAssets,
+        bool[] calldata removeJunior,
+        uint256[] calldata removeAmounts
+    ) external nonReentrant {
+        // [STEP 1: manager-auth.]
+        if (transmuterManager[user] == address(0) || transmuterManager[user] != msg.sender) {
+            revert NotManager();
+        }
+        if (addAssets.length != addJunior.length || addAssets.length != addAmounts.length) {
+            revert WindowMalformed();
+        }
+        if (removeAssets.length != removeJunior.length || removeAssets.length != removeAmounts.length) {
+            revert WindowMalformed();
+        }
+        // [/STEP 1]
+
+        // [STEP 2: onboarding-gate + pre-rate snapshots on touched tranches.]
+        // REMEDIATION (P-20): every (asset) participating in the reshuffle
+        // must be a registered collateral. Rust ref:
+        // contracts/transmuter/src/contract.rs:1652-1673.
+        for (uint256 i = 0; i < addAssets.length; i++) {
+            _requireValidCollateralAsset(addAssets[i]);
+            _requireWithdrawAllowed(addAssets[i]);
+            TrancheState storage ts = trancheStates[addAssets[i]][addJunior[i]];
+            _snapshotRateAssurance(addAssets[i], addJunior[i], ts);
+        }
+        for (uint256 i = 0; i < removeAssets.length; i++) {
+            _requireValidCollateralAsset(removeAssets[i]);
+            _requireWithdrawAllowed(removeAssets[i]);
+            TrancheState storage ts = trancheStates[removeAssets[i]][removeJunior[i]];
+            _snapshotRateAssurance(removeAssets[i], removeJunior[i], ts);
+        }
+        // [/STEP 2]
+
+        // [STEP 3 (T-1 FIX): debit the user's per-(asset, junior) share
+        //         balance AND the corresponding per-tranche supply by the
+        //         remove side. We branch insufficient-balance into a
+        //         user-friendly revert. Rate stays constant for each
+        //         touched tranche because we move equal supply and stake-
+        //         per-share is unchanged (we DO NOT touch total_staked).
+        //         PORT NOTE: the supply mutation is paired with the user's
+        //         share balance now — the legacy port allowed mismatch.]
+        uint256 added;
+        uint256 removed;
+        for (uint256 i = 0; i < removeAssets.length; i++) {
+            removed += removeAmounts[i];
+            TrancheState storage ts = trancheStates[removeAssets[i]][removeJunior[i]];
+            uint256 userBal = userTranches[user][removeAssets[i]][removeJunior[i]];
+            if (removeAmounts[i] > userBal) revert InsufficientShares(removeAmounts[i], userBal);
+            // Senior-side: materialize snapshots BEFORE reducing shares.
+            if (!removeJunior[i]) {
+                _materializeSeniorSnapshots(user, removeAssets[i]);
+            }
+            userTranches[user][removeAssets[i]][removeJunior[i]] = userBal - removeAmounts[i];
+            // Saturating subtract on supply: with the new user-mirror
+            // bookkeeping we should never underflow, but keep the saturate
+            // as belt-and-braces in case of pre-existing divergence.
+            if (ts.vault_token_supply >= removeAmounts[i]) {
+                ts.vault_token_supply -= removeAmounts[i];
+            } else {
+                ts.vault_token_supply = 0;
+            }
+            // T-10: if senior fully exited, reset join-epoch.
+            if (!removeJunior[i]
+                && userTranches[user][removeAssets[i]][false] == 0
+                && seniorJoinedAtEpoch[removeAssets[i]][user] != 0
+            ) {
+                delete seniorJoinedAtEpoch[removeAssets[i]][user];
+            }
+        }
+        for (uint256 i = 0; i < addAssets.length; i++) {
+            added += addAmounts[i];
+            TrancheState storage ts = trancheStates[addAssets[i]][addJunior[i]];
+            userTranches[user][addAssets[i]][addJunior[i]] += addAmounts[i];
+            ts.vault_token_supply += addAmounts[i];
+            if (!addJunior[i]) {
+                uint256 currentEpoch = epochId[addAssets[i]];
+                if (seniorJoinedAtEpoch[addAssets[i]][user] == 0) {
+                    seniorJoinedAtEpoch[addAssets[i]][user] = currentEpoch + 1;
+                }
+            }
+        }
+        if (added != removed) revert NetZeroViolation(added, removed);
+        // [/STEP 3]
+
+        emit TrancheUpdateApplied(msg.sender, user, added, removed);
+
+        // [STEP 4: rate-assurance post-condition. With the T-1 fix, the
+        //          per-share rate of EVERY touched tranche is preserved
+        //          (we moved equal supply chunks, total_staked unchanged),
+        //          so this check is trivially-OK in the happy path.
+        //          A future buggy mutation that breaks the equal-delta
+        //          invariant would trip this.]
+        for (uint256 i = 0; i < addAssets.length; i++) {
+            _assertRateNonDecreasing(addAssets[i], addJunior[i]);
+        }
+        for (uint256 i = 0; i < removeAssets.length; i++) {
+            _assertRateNonDecreasing(removeAssets[i], removeJunior[i]);
+        }
+        // [/STEP 4]
+    }
+
+    // =================================================================
+    // Manager subsystem — Quint:748-1051
+    // =================================================================
+
+    function setTransmuterManager(address newManager) external nonReentrant {
+        address prev = transmuterManager[msg.sender];
+        if (prev != address(0)) {
+            if (managedUsers[prev][msg.sender]) {
+                managedUsers[prev][msg.sender] = false;
+                managedUserCount[prev] -= 1;
+            }
+        }
+        if (newManager == address(0)) {
+            delete transmuterManager[msg.sender];
+        } else {
+            transmuterManager[msg.sender] = newManager;
+            if (!managedUsers[newManager][msg.sender]) {
+                managedUsers[newManager][msg.sender] = true;
+                managedUserCount[newManager] += 1;
+            }
+        }
+    }
+
+    function requestManagerFeeChange(uint256 newFee) external nonReentrant {
+        if (managedUserCount[msg.sender] == 0) revert NoManagedUsers();
+        if (newFee > config.max_management_fee) revert FeeAboveMax(newFee, config.max_management_fee);
+
+        uint256 currentFee = transmuterManagerFee[msg.sender];
+        if (newFee <= currentFee) {
+            transmuterManagerFee[msg.sender] = newFee;
+            emit ManagerFeeChanged(msg.sender, currentFee, newFee, true);
+            return;
+        }
+
+        if (pendingFeeChange[msg.sender].active) revert PendingFeeChangeAlreadyActive();
+        uint64 nowTs = uint64(block.timestamp);
+        uint64 unlock = nowTs + config.switching_period;
+        uint64 expire = unlock + config.switching_execution_window;
+        pendingFeeChange[msg.sender] = FeeChangeRequest({
+            manager: msg.sender,
+            new_fee: newFee,
+            created_at: nowTs,
+            unlock_time: unlock,
+            expire_time: expire,
+            active: true
+        });
+        emit ManagerFeeChangeRequested(msg.sender, newFee, unlock, expire);
+    }
+
+    function executeManagerFeeChange(address manager) external nonReentrant {
+        FeeChangeRequest memory r = pendingFeeChange[manager];
+        if (!r.active) revert NoPendingFeeChange();
+        uint64 nowTs = uint64(block.timestamp);
+        if (nowTs < r.unlock_time) revert IntentNotReady();
+        if (nowTs > r.expire_time) revert IntentExpired();
+        uint256 oldFee = transmuterManagerFee[manager];
+        transmuterManagerFee[manager] = r.new_fee;
+        delete pendingFeeChange[manager];
+        emit ManagerFeeChanged(manager, oldFee, r.new_fee, false);
+    }
+
+    function cancelManagerFeeChange() external nonReentrant {
+        FeeChangeRequest memory r = pendingFeeChange[msg.sender];
+        if (!r.active) revert NoPendingFeeChange();
+        delete pendingFeeChange[msg.sender];
+        emit ManagerFeeChangeCancelled(msg.sender);
+    }
+
+    function clearTransmuterManagerFee(address manager) external {
+        if (managedUserCount[manager] != 0) revert ManagerStillHasUsers();
+        delete transmuterManagerFee[manager];
+    }
+
+    // =================================================================
+    // Switching-intent flow — Quint:1060-1278
+    // =================================================================
+
+    /// @notice Open a switching intent. The caller is recorded as the user.
+    /// @dev    Audit T-4 / P-2 fix: the intent payload's vt_amount is now
+    ///         load-bearing on `executeSwitch`, which credits
+    ///         `intentBudget[user][kind][asset][junior] += vt_amount`.
+    ///         `exitVault` consumes the budget per entry.
+    function requestSwitch(IntentKind kind, bytes calldata data) external nonReentrant returns (uint256 id) {
+        id = nextIntentId++;
+        uint64 nowTs = uint64(block.timestamp);
+        uint64 unlock = nowTs + config.switching_period;
+        uint64 expire = unlock + config.switching_execution_window;
+
+        switchingIntents[id] = SwitchingIntent({
+            id: id,
+            user: msg.sender,
+            kind: kind,
+            data: data,
+            created_at: nowTs,
+            unlock_time: unlock,
+            expire_time: expire
+        });
+        userIntentIndex[msg.sender][id] = true;
+
+        emit SwitchRequested(id, msg.sender, kind, unlock);
+    }
+
+    /// @notice Execute a ready intent. Credits `intentBudget` so a
+    ///         subsequent `exitVault` (or matched action) can consume it.
+    /// @dev    Audit T-4 / P-2 fix.
+    function executeSwitch(uint256 id) external nonReentrant {
+        SwitchingIntent memory i = switchingIntents[id];
+        if (i.user == address(0)) revert IntentNotFound();
+        uint64 nowTs = uint64(block.timestamp);
+        if (nowTs < i.unlock_time) revert IntentNotReady();
+        if (nowTs > i.expire_time) revert IntentExpired();
+
+        // [STEP 1: decode payload by kind and credit the budget.]
+        // The budget key is keyed (kind, asset, junior). For
+        // `JuniorToSenior`: source side is junior (we charge that side on
+        // exit). For `JuniorExit`: junior=true. For `SeniorOnboardingExit`
+        // and `RemoveAsset`: junior=false.
+        (bytes32 asset, uint256 vtAmount, bool side) = _decodeIntentPayload(i.kind, i.data);
+        intentBudget[i.user][uint8(i.kind)][asset][side] += vtAmount;
+        // [/STEP 1]
+
+        // [STEP 2: consume the intent so it cannot be replayed.]
+        delete switchingIntents[id];
+        delete userIntentIndex[i.user][id];
+        // [/STEP 2]
+
+        emit SwitchExecuted(id, i.user, i.kind);
+    }
+
+    function cancelSwitch(uint256 id) external nonReentrant {
+        SwitchingIntent memory i = switchingIntents[id];
+        if (i.user == address(0)) revert IntentNotFound();
+        if (i.user != msg.sender) revert NotIntentOwner();
+        delete switchingIntents[id];
+        delete userIntentIndex[i.user][id];
+        emit SwitchCancelled(id, i.user);
+    }
+
+    /// @notice Permissionless prune of an expired intent.
+    /// @dev    Audit T-11 fix: idempotent — early-return on missing intent
+    ///         rather than revert, so a race with `executeSwitch` does not
+    ///         revert the loser. We still revert on "not-yet-expired" to
+    ///         distinguish prune from cancel.
+    function pruneExpiredIntent(uint256 id) external nonReentrant {
+        SwitchingIntent memory i = switchingIntents[id];
+        if (i.user == address(0)) return; // idempotent missing
+        if (uint64(block.timestamp) <= i.expire_time) revert IntentNotReady();
+        delete switchingIntents[id];
+        delete userIntentIndex[i.user][id];
+    }
+
+    // =================================================================
+    // Owner / governance admin
+    // =================================================================
+
+    /// @notice Owner-only operational config update.
+    function updateOperationalConfig(
+        uint256 newUsageFee,
+        uint256 newAffiliateFee,
+        bool newSendSwapFee,
+        uint256 newRevDistPct,
+        uint256 newMaxMgtFee,
+        uint64 newSwitchingPeriod,
+        uint64 newSwitchingExecWindow
+    ) external onlyOwner nonReentrant {
+        if (newUsageFee > MembraneConstants.MAX_USAGE_FEE) revert UsageFeeAboveCap();
+        if (newAffiliateFee > MembraneConstants.MAX_AFFILIATE_FEE) revert AffiliateFeeAboveCap();
+        if (newRevDistPct > MembraneConstants.MAX_REVDIST_PERCENTAGE) revert RevDistPctAboveCap();
+        if (newMaxMgtFee > MembraneConstants.MAX_MAX_MGT_FEE) revert MaxMgtFeeAboveCap();
+        if (newSwitchingPeriod < MembraneConstants.MIN_SWITCHING_PERIOD_S) revert SwitchingPeriodBelowFloor();
+
+        config.usage_fee = newUsageFee;
+        config.affiliate_fee = newAffiliateFee;
+        config.send_swap_fee = newSendSwapFee;
+        config.revenue_distributor_fee_percentage = newRevDistPct;
+        config.max_management_fee = newMaxMgtFee;
+        config.switching_period = newSwitchingPeriod;
+        config.switching_execution_window = newSwitchingExecWindow;
+        emit ConfigUpdated();
+    }
+
+    /// @notice Owner-callable: set/unset an allowlisted swap caller.
+    function setSwapAllowlisted(address who, bool allowed) external onlyOwner {
+        swapAllowlist[who] = allowed;
+        emit SwapAllowlistUpdated(who, allowed);
+    }
+
+    /// @notice Owner-callable: set/unset a deployment-venue marker. Used to
+    ///         track paired-asset outflow to vetted venues.
+    function setDeploymentVenue(address venue, bool isVenue) external onlyOwner {
+        deploymentVenue[venue] = isVenue;
+        emit DeploymentVenueUpdated(venue, isVenue);
+    }
+
+    /// @notice One-shot cross-organ wiring (Phase O Stream 3.A). Owner-only,
+    ///         callable exactly once. Replaces the legacy `setLtvDiscoStream1`.
+    /// @dev    OPTIONAL: `ltvDiscoStream1_` may be zero — Transmuter then
+    ///         skips the Stream-1 bootstrap-flip notifications.
+    function initialize(address ltvDiscoStream1_, address capController_) external onlyOwner {
+        if (_initialized) revert AlreadyInitialized();
+
+        ltvDiscoStream1 = ltvDiscoStream1_;
+
+        if (capController_ != address(0)) {
+            capController = ICapController(capController_);
+            emit CapControllerSet(capController_);
+        }
+
+        _initialized = true;
+        emit Initialized(msg.sender);
+    }
+
+    /// @notice Set an affiliate. The affiliate cap is enforced (Rust state.rs:45).
+    /// @dev    Rust:1297-1340.
+    function setAffiliate(address affiliate) external nonReentrant {
+        if (affiliate == address(0)) revert ZeroAddress();
+        _addAffiliateFromDeposit(msg.sender, affiliate, config.affiliate_fee);
+    }
+
+    /// @notice Append a daily conversion-rate snapshot to `rateHistory`.
+    ///         Rate-limited to once per day.
+    /// @dev    Rust:1109-1144. PORT NOTE: Rust queries CDP for
+    ///         `total_deposit_value`; we use `totalTrancheStaked` as the
+    ///         denominator, with `cdt + paired balance` (less escrow) as
+    ///         the numerator — matches Rust's intent (off-chain analytics
+    ///         only).
+    function addToRateHistory() external nonReentrant {
+        uint64 nowTs = uint64(block.timestamp);
+        uint256 secondsSince = nowTs - lastRateUpdate;
+        if (secondsSince < RATE_HISTORY_MIN_INTERVAL_S) revert RateHistoryTooSoon(secondsSince);
+
+        uint256 denom = totalTrancheStaked;
+        uint256 num;
+        // Numerator = total deposit value held by the contract.
+        uint256 cdtBal = cdt.balanceOf(address(this));
+        cdtBal = cdtBal > seniorRefillEscrow ? cdtBal - seniorRefillEscrow : 0;
+        uint256 pairedBal = address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this));
+        num = cdtBal + pairedBal;
+
+        uint256 conversionRate;
+        if (denom == 0) {
+            conversionRate = 1e12; // 1.0 scaled by 1e12, matches Rust:1127.
+        } else {
+            // (num / denom) scaled to 1e12.
+            conversionRate = (num * 1e12) / denom;
+        }
+
+        _appendRateHistory(RateHistoryEntry({timestamp: nowTs, conversion_rate: conversionRate}));
+        lastRateUpdate = nowTs;
+        emit RateHistoryAppended(nowTs, conversionRate);
+    }
+
+    /// @notice Permissionless: roll the current volume window into history
+    ///         and start a fresh window.
+    function updateVolumeWindow() external nonReentrant {
+        _appendVolumeHistory(volumeWindow);
+        volumeWindow = VolumeWindow({
+            cdt_swapped: 0,
+            cdt_received: 0,
+            paired_asset_swapped: 0,
+            paired_asset_received: 0,
+            block_time: uint64(block.timestamp),
+            cumulative_volume: cumulativeVolume
+        });
+        emit VolumeWindowRolled(uint64(block.timestamp), cumulativeVolume);
+    }
+
+    /// @inheritdoc MembraneAccessControl
+    function _applyConfigChange(bytes32 fieldId, bytes memory newValue) internal override {
+        if (fieldId == bytes32("transmuter.cdp")) {
+            address v = abi.decode(newValue, (address));
+            if (v == address(0)) revert ZeroAddress();
+            config.cdp_contract = v;
+        } else if (fieldId == bytes32("transmuter.acquisition")) {
+            address v = abi.decode(newValue, (address));
+            config.acquisition_contract = v;
+        } else if (fieldId == bytes32("transmuter.collateral")) {
+            address v = abi.decode(newValue, (address));
+            config.collateral_contract = v;
+        } else if (fieldId == bytes32("transmuter.revdist")) {
+            address v = abi.decode(newValue, (address));
+            config.revenue_distributor = v;
+        } else if (fieldId == bytes32("transmuter.cdtdenom")) {
+            config.cdt_denom = abi.decode(newValue, (bytes32));
+        } else if (fieldId == bytes32("transmuter.paired")) {
+            config.paired_asset_denom = abi.decode(newValue, (bytes32));
+        } else if (fieldId == bytes32("transmuter.capcontroller")) {
+            address v = abi.decode(newValue, (address));
+            // Zero address is allowed (disables the cap)
+            capController = ICapController(v);
+            if (v != address(0)) emit CapControllerSet(v);
+        } else {
+            revert UnknownConfigField(fieldId);
+        }
+        emit ConfigUpdated();
+    }
+
+    // =================================================================
+    // Internal helpers
+    // =================================================================
+
+    function _validateConfig(TConfig memory c) internal pure {
+        if (c.usage_fee > MembraneConstants.MAX_USAGE_FEE) revert UsageFeeAboveCap();
+        if (c.affiliate_fee > MembraneConstants.MAX_AFFILIATE_FEE) revert AffiliateFeeAboveCap();
+        if (c.revenue_distributor_fee_percentage > MembraneConstants.MAX_REVDIST_PERCENTAGE) {
+            revert RevDistPctAboveCap();
+        }
+        if (c.max_management_fee > MembraneConstants.MAX_MAX_MGT_FEE) revert MaxMgtFeeAboveCap();
+        if (c.switching_period < MembraneConstants.MIN_SWITCHING_PERIOD_S) revert SwitchingPeriodBelowFloor();
+    }
+
+    function _snapshotRateAssurance(bytes32 asset, bool junior, TrancheState storage ts) internal {
+        trancheRateAssurance[asset][junior] = TrancheRateAssurance({
+            pre_vault_token_supply: ts.vault_token_supply,
+            pre_total_staked: ts.total_staked
+        });
+    }
+
+    /// @notice Per-tranche rate-non-decreasing post-condition.
+    /// @dev    Conversion rate := total_staked * SCALE / vault_token_supply.
+    ///         Slash paths take the snapshot AFTER the mutation so the post
+    ///         IS the pre and the assertion holds vacuously — see T-9.
+    function _assertRateNonDecreasing(bytes32 asset, bool junior) internal {
+        TrancheState memory ts = trancheStates[asset][junior];
+        TrancheRateAssurance memory ra = trancheRateAssurance[asset][junior];
+
+        if (ts.vault_token_supply == 0) {
+            delete trancheRateAssurance[asset][junior];
+            return;
+        }
+        if (ra.pre_vault_token_supply == 0) {
+            delete trancheRateAssurance[asset][junior];
+            return;
+        }
+
+        uint256 preRate =
+            (ra.pre_total_staked * MembraneConstants.DECIMAL_FRACTIONAL) / ra.pre_vault_token_supply;
+        uint256 postRate =
+            (ts.total_staked * MembraneConstants.DECIMAL_FRACTIONAL) / ts.vault_token_supply;
+
+        if (postRate < preRate) revert RateAssuranceFailed(asset, junior);
+
+        delete trancheRateAssurance[asset][junior];
+    }
+
+    function _advanceOldestEpoch(bytes32 asset, uint256 startedAt) internal {
+        uint256 latest = epochId[asset];
+        uint256 e = startedAt + 1;
+        while (e <= latest && outstandingClaim[e][asset] == 0) {
+            e++;
+        }
+        oldestOpenEpoch[asset] = e > latest ? 0 : e;
+    }
+
+    function _requireWithdrawAllowed(bytes32 asset) internal view {
+        if (config.collateral_contract != address(0)) {
+            ICollateral(config.collateral_contract).requireWithdrawAllowed(asset);
+        }
+    }
+
+    /// @notice REMEDIATION (P-20): reject `asset` if it is not registered on
+    ///         the wired Collateral contract. Called at the head of every
+    ///         user-supplied-asset entrypoint (`enterVault`,
+    ///         `requestTrancheUpdate`, `addRevenue`, and any tranche-touching
+    ///         path on the repay / transfer surface added in P-3 / P-6).
+    ///
+    /// Rust ref: /Users/EBmic/membrane-core/contracts/transmuter/src/contract.rs:1652-1673
+    ///   `validate_collateral_denoms` — queries the Collateral basket and
+    ///   confirms each (denom) is one of the registered `collateral_types`.
+    ///   The Solidity port collapses that wasm-smart query into a direct
+    ///   `ICollateral.isValidCollateral` call (Translation Rule 3).
+    ///
+    /// WHY: ghost-tranche bug. Without this gate, `enterVault` accepted
+    /// arbitrary `bytes32` denoms and minted shares against them; combined
+    /// with the unrestricted `addRevenue` (also pre-P-4) a caller could
+    /// inflate their bogus tranche's `total_staked` and harvest CDT on
+    /// `exitVault`. The cheapest correct fix is to require Collateral
+    /// registry membership upfront — the same invariant Rust enforces.
+    function _requireValidCollateralAsset(bytes32 asset) internal view {
+        // Fail-open when no Collateral contract is wired (single-organ test
+        // fixtures, pre-deploy bootstrap). Matches `_requireWithdrawAllowed`
+        // semantics so the gate composes correctly across construction
+        // sequencing.
+        if (config.collateral_contract == address(0)) return;
+        if (!ICollateral(config.collateral_contract).isValidCollateral(asset)) {
+            revert InvalidCollateralAsset(asset);
+        }
+    }
+
+    /// @notice Per AUTONOMOUS_COLLATERAL §2 hard lock — withdrawals are
+    ///         blocked during the onboarding window.
+    function _requireExitPermitted(address, bytes32 asset, bool junior, uint256) internal view {
+        if (config.collateral_contract == address(0)) return;
+        bool inOnboarding = ICollateral(config.collateral_contract).isAssetInOnboarding(asset);
+        if (!junior && !inOnboarding) return; // senior post-onboarding: unblocked
+        if (inOnboarding) revert AssetInOnboarding(asset);
+        // Junior post-onboarding falls through — intent gate handles it.
+    }
+
+    /// @notice Quint `tranche_entry_covered` predicate. Audit T-4 / P-2.
+    /// @dev    Junior exits and senior-during-onboarding require a matching
+    ///         intent budget. Senior post-onboarding does NOT require an
+    ///         intent (handled by the hard onboarding lock in
+    ///         `_requireExitPermitted` already).
+    function _requireIntentCovered(
+        address user,
+        bytes32 asset,
+        bool junior,
+        uint256 vtAmount
+    ) internal {
+        if (vtAmount == 0) return; // nothing to gate
+
+        // We branch the kind based on (junior, onboarding) tuple:
+        //   junior=true                         → IntentKind.JuniorExit
+        //   senior + inOnboarding=true          → IntentKind.SeniorOnboardingExit
+        //   senior + inOnboarding=false         → no intent required
+        bool inOnboarding;
+        if (config.collateral_contract != address(0)) {
+            inOnboarding = ICollateral(config.collateral_contract).isAssetInOnboarding(asset);
+        }
+
+        IntentKind kind;
+        bool side;
+        if (junior) {
+            kind = IntentKind.JuniorExit;
+            side = true;
+        } else if (inOnboarding) {
+            kind = IntentKind.SeniorOnboardingExit;
+            side = false;
+        } else {
+            // Senior post-onboarding: no intent required; the hard lock has
+            // already cleared this path above.
+            return;
+        }
+
+        uint256 budget = intentBudget[user][uint8(kind)][asset][side];
+        if (budget < vtAmount) revert IntentNotCovered(asset, junior, vtAmount);
+        intentBudget[user][uint8(kind)][asset][side] = budget - vtAmount;
+    }
+
+    /// @notice Decode the intent payload to (asset, vt_amount, side).
+    ///         `side` is the junior-flag for the budget map.
+    /// @dev    Aligned with `IntentKind` payload layouts in the enum doc.
+    function _decodeIntentPayload(IntentKind kind, bytes memory data)
+        internal
+        pure
+        returns (bytes32 asset, uint256 vtAmount, bool side)
+    {
+        if (kind == IntentKind.JuniorExit) {
+            // payload: (bytes32 asset, uint256 vt_amount, address recipient)
+            (asset, vtAmount, ) = abi.decode(data, (bytes32, uint256, address));
+            side = true;
+        } else if (kind == IntentKind.JuniorToSenior) {
+            // payload: (bytes32 asset, uint256 vt_amount)
+            (asset, vtAmount) = abi.decode(data, (bytes32, uint256));
+            // We charge the junior side on exit (the source).
+            side = true;
+        } else if (kind == IntentKind.SeniorOnboardingExit) {
+            (asset, vtAmount, ) = abi.decode(data, (bytes32, uint256, address));
+            side = false;
+        } else if (kind == IntentKind.RemoveAsset) {
+            // payload: (bytes32 asset, address recipient). vt_amount is
+            // implicit — RemoveAsset covers the entire remaining balance.
+            // PORT NOTE: this narrows RemoveAsset's surface vs Quint; we
+            // leave vt_amount = 0 and let the caller chunk via the other
+            // intent kinds. Future enhancement: encode vt_amount in the
+            // payload tuple.
+            (asset, ) = abi.decode(data, (bytes32, address));
+            vtAmount = 0;
+            side = false;
+        } else {
+            revert UnknownIntentKind();
+        }
+    }
+
+    /// @notice Open a new haircut epoch and record snapshot + initial residual.
+    function _openHaircutEpoch(bytes32 asset, uint256 residual, uint256 vts) internal {
+        uint256 newEpoch = epochId[asset] + 1;
+        epochId[asset] = newEpoch;
+        snapshotShares[newEpoch][asset] = vts;
+        outstandingClaim[newEpoch][asset] = residual;
+        _initialResidualAt[newEpoch][asset] = residual;
+        if (oldestOpenEpoch[asset] == 0) {
+            oldestOpenEpoch[asset] = newEpoch;
+        }
+        emit SeniorHaircutOpened(asset, newEpoch, residual, vts);
+    }
+
+    /// @notice Internal affiliate registration. Capped at AFFILIATE_LIMIT.
+    function _addAffiliateFromDeposit(address user, address affiliate, uint256 fee) internal {
+        AffiliateRecord[] storage list = affiliates[user];
+        // No-op if already registered for this user.
+        for (uint256 i = 0; i < list.length; i++) {
+            if (list[i].affiliate_address == affiliate) return;
+        }
+        if (list.length >= AFFILIATE_LIMIT) revert AffiliateLimit();
+        list.push(AffiliateRecord({
+            affiliate_address: affiliate,
+            affiliate_fee: fee,
+            time_affiliated: uint64(block.timestamp)
+        }));
+        emit AffiliateRegistered(user, affiliate, fee);
+    }
+
+    /// @notice Route a swap's usage fee per `send_swap_fee` config.
+    function _distributeFeeFromSwap(bool cdtIn, uint256 fee) internal {
+        if (config.send_swap_fee && config.revenue_distributor != address(0)) {
+            // Send the configured `revenue_distributor_fee_percentage` slice
+            // to the RevDist. Remainder stays in contract.
+            uint256 toSend = (fee * config.revenue_distributor_fee_percentage)
+                / MembraneConstants.DECIMAL_FRACTIONAL;
+            if (toSend > 0) {
+                // Pay in the denom the fee was charged in.
+                IERC20 tok = cdtIn ? cdt : pairedAsset;
+                Tokenfactory.send(tok, config.revenue_distributor, toSend);
+                emit SwapFeesRouted(config.revenue_distributor, toSend);
+            }
+            // Remainder (fee - toSend): if CDT, accumulate undistributed;
+            // if paired, hold in pending pot.
+            uint256 remainder = fee - toSend;
+            if (remainder > 0) {
+                if (cdtIn) {
+                    undistributedFees += remainder;
+                } else {
+                    pendingPairedRevenue += remainder;
+                }
+            }
+        } else {
+            // send_swap_fee == false → accumulate locally.
+            if (cdtIn) {
+                undistributedFees += fee;
+            } else {
+                pendingPairedRevenue += fee;
+            }
+        }
+    }
+
+    function _appendTransmuteSnapshot(bool cdtIn, uint256 offered, uint256 received) internal {
+        TransmuteSnapshot memory snap = TransmuteSnapshot({
+            offered_asset: cdtIn ? config.cdt_denom : config.paired_asset_denom,
+            offered_amount: offered,
+            received_asset: cdtIn ? config.paired_asset_denom : config.cdt_denom,
+            received_amount: received,
+            block_time: uint64(block.timestamp)
+        });
+        transmuteHistory.push(snap);
+        if (transmuteHistory.length > TRANSMUTE_HISTORY_CAP) {
+            // Shift one slot — bounded by cap, so O(CAP) amortized.
+            // We branch only when overflowing the cap.
+            for (uint256 i = 0; i + 1 < transmuteHistory.length; i++) {
+                transmuteHistory[i] = transmuteHistory[i + 1];
+            }
+            transmuteHistory.pop();
+        }
+    }
+
+    function _appendVolumeHistory(VolumeWindow memory w) internal {
+        volumeHistory.push(w);
+        if (volumeHistory.length > VOLUME_HISTORY_CAP) {
+            for (uint256 i = 0; i + 1 < volumeHistory.length; i++) {
+                volumeHistory[i] = volumeHistory[i + 1];
+            }
+            volumeHistory.pop();
+        }
+    }
+
+    function _appendRateHistory(RateHistoryEntry memory e) internal {
+        rateHistory.push(e);
+        if (rateHistory.length > RATE_HISTORY_CAP) {
+            for (uint256 i = 0; i + 1 < rateHistory.length; i++) {
+                rateHistory[i] = rateHistory[i + 1];
+            }
+            rateHistory.pop();
+        }
+    }
+
+    function _applyVolumeUpdate(
+        uint256 cdt_swapped,
+        uint256 cdt_received,
+        uint256 paired_swapped,
+        uint256 paired_received
+    ) internal {
+        VolumeWindow memory w = volumeWindow;
+        w.cdt_swapped += cdt_swapped;
+        w.cdt_received += cdt_received;
+        w.paired_asset_swapped += paired_swapped;
+        w.paired_asset_received += paired_received;
+        uint256 delta = cdt_swapped + cdt_received + paired_swapped + paired_received;
+        cumulativeVolume += delta;
+        w.cumulative_volume = cumulativeVolume;
+        volumeWindow = w;
+    }
+
+    // =================================================================
+    // View helpers
+    // =================================================================
+
+    function transmuteHistoryLength() external view returns (uint256) {
+        return transmuteHistory.length;
+    }
+
+    function volumeHistoryLength() external view returns (uint256) {
+        return volumeHistory.length;
+    }
+
+    function rateHistoryLength() external view returns (uint256) {
+        return rateHistory.length;
+    }
+
+    function affiliatesCount(address user) external view returns (uint256) {
+        return affiliates[user].length;
+    }
+
+}

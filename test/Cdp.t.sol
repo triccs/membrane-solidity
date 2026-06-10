@@ -1,0 +1,1555 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {Test} from "forge-std/Test.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+
+import {Cdp, IOracleMin} from "../contracts/Cdp.sol";
+import {CdpInternal} from "../contracts/lib/CdpInternal.sol";
+import {Collateral, IDiscoOracle} from "../contracts/Collateral.sol";
+import {V3PoolSelector} from "../contracts/lib/V3PoolSelector.sol";
+import {Debt} from "../contracts/Debt.sol";
+import {SystemDiscounts} from "../contracts/SystemDiscounts.sol";
+import {MembraneAccessControl} from "../contracts/lib/AccessControl.sol";
+import {MembraneConstants} from "../contracts/lib/Constants.sol";
+import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
+import {
+    ICdpAuctionShortfallHandler,
+    IRevDistReserveAbsorber,
+    ILtvDiscoQueueAuction,
+    ITransmuterJuniorAbsorber,
+    ITransmuterSeniorAbsorber,
+    ITransmuterTrancheView,
+    ILiquidationEngine
+} from "../contracts/interfaces/IPhaseD.sol";
+
+// =====================================================================
+// Mock cross-organ contracts
+// =====================================================================
+
+contract MockReserveAbsorber is IRevDistReserveAbsorber {
+    uint256 public absorbedTotal;
+    uint256 public capacity;
+
+    function setCapacity(uint256 c) external {
+        capacity = c;
+    }
+
+    function absorbFromReserve(uint256 amount) external returns (uint256 absorbed) {
+        absorbed = amount > capacity ? capacity : amount;
+        capacity -= absorbed;
+        absorbedTotal += absorbed;
+    }
+}
+
+contract MockDiscoQueue is ILtvDiscoQueueAuction {
+    uint256 public reservedTotal;
+    uint256 public capacity;
+
+    // REMEDIATION (Major-C-1): mock implements ILtvDiscoRateView too so
+    // the CDP rate-refresh path (`_refreshAdaptiveRate`) can read a
+    // controlled lender tally for assertion tests.
+    mapping(bytes32 => uint256) public comparativeSupply;
+    mapping(bytes32 => uint256) public ltvOf;
+
+    function setCapacity(uint256 c) external {
+        capacity = c;
+    }
+
+    function setComparativeSupply(bytes32 asset, uint256 v) external {
+        comparativeSupply[asset] = v;
+    }
+
+    function setAvgLtv(bytes32 asset, uint256 v) external {
+        ltvOf[asset] = v;
+    }
+
+    function queryAverageLTV(bytes32 asset) external view returns (uint256) {
+        return ltvOf[asset];
+    }
+
+    function queueAuction(bytes32, uint256 residual) external returns (uint256 reservedCdt) {
+        reservedCdt = residual > capacity ? capacity : residual;
+        capacity -= reservedCdt;
+        reservedTotal += reservedCdt;
+    }
+}
+
+contract MockJunior is ITransmuterJuniorAbsorber, ITransmuterTrancheView {
+    uint256 public absorbedTotal;
+    uint256 public capacity;
+
+    // Phase O Stream 3.D — drive the live tranche-staked view path.
+    // CDP's `_lentIntoTranche` reads from the wired Transmuter via
+    // `ITransmuterTrancheView.trancheTotalStaked(asset)`. The legacy
+    // `Cdp.setLentIntoTrancheValue(asset, v)` admin shim is gone.
+    mapping(bytes32 => uint256) public stakedFor;
+
+    function setCapacity(uint256 c) external {
+        capacity = c;
+    }
+
+    function setTrancheStaked(bytes32 asset, uint256 staked) external {
+        stakedFor[asset] = staked;
+    }
+
+    function trancheTotalStaked(bytes32 asset) external view returns (uint256) {
+        return stakedFor[asset];
+    }
+
+    function absorbFromJunior(bytes32, uint256 amount) external returns (uint256 absorbed) {
+        absorbed = amount > capacity ? capacity : amount;
+        capacity -= absorbed;
+        absorbedTotal += absorbed;
+    }
+}
+
+contract MockSenior is ITransmuterSeniorAbsorber {
+    uint256 public absorbedTotal;
+    uint256 public capacity;
+    uint256 public residualReturned;
+
+    function setCapacity(uint256 c) external {
+        capacity = c;
+    }
+
+    function absorbFromSenior(bytes32, uint256 amount) external returns (uint256 absorbed, uint256 residual) {
+        absorbed = amount > capacity ? capacity : amount;
+        capacity -= absorbed;
+        absorbedTotal += absorbed;
+        residual = amount - absorbed;
+        residualReturned = residual;
+    }
+}
+
+contract MockLiquidationEngine is ILiquidationEngine {
+    address public cdpAddr;
+    bytes32 public asset;
+    uint256 public residualToRecord;
+
+    function setCdp(address c) external {
+        cdpAddr = c;
+    }
+
+    function arm(bytes32 a, uint256 r) external {
+        asset = a;
+        residualToRecord = r;
+    }
+
+    function liquidate(uint256, address) external {
+        if (residualToRecord > 0) {
+            Cdp(cdpAddr).recordPendingBadDebt(asset, residualToRecord);
+            residualToRecord = 0;
+        }
+    }
+}
+
+contract DiscoStub is IDiscoOracle {
+    mapping(bytes32 => uint256) public ltvs;
+
+    function setLtv(bytes32 a, uint256 v) external {
+        ltvs[a] = v;
+    }
+
+    function queryAverageLTV(bytes32 a) external view returns (uint256) {
+        return ltvs[a];
+    }
+}
+
+/// @title  MockOracle
+/// @notice Mocks the IOracleMin surface. Lets tests pin a price per asset
+///         and toggle the price-safe flag — replaces the previous
+///         caller-supplied price arrays.
+contract MockOracle is IOracleMin {
+    mapping(bytes32 => uint256) public prices;
+    mapping(bytes32 => bool) public unsafe;
+
+    function setPrice(bytes32 a, uint256 p) external {
+        prices[a] = p;
+    }
+
+    function setUnsafe(bytes32 a, bool u) external {
+        unsafe[a] = u;
+    }
+
+    function getPrice(bytes32 asset) external view returns (uint256 price, uint256 timestamp) {
+        price = prices[asset];
+        timestamp = block.timestamp;
+    }
+
+    function isPriceSafe(bytes32 asset) external view returns (bool) {
+        return !unsafe[asset];
+    }
+}
+
+// =====================================================================
+// Test
+// =====================================================================
+
+contract CdpTest is Test {
+    Cdp internal cdp;
+    Collateral internal collateral;
+    Debt internal debt;
+    SystemDiscounts internal sysd;
+    MembraneToken internal cdt;
+    MembraneToken internal atomToken;
+    MembraneToken internal newToken;
+
+    MockReserveAbsorber internal mReserve;
+    MockDiscoQueue internal mDisco;
+    MockJunior internal mJunior;
+    MockSenior internal mSenior;
+    MockLiquidationEngine internal mEngine;
+    DiscoStub internal discoStub;
+    MockOracle internal mockOracle;
+
+    address internal constant OWNER = address(0xA11CE);
+    address internal constant GOV = address(0xB0B);
+    address internal constant ALICE = address(0x1111);
+    address internal constant BOB = address(0x2222);
+    address internal constant LIQ = address(0x3333);
+    address internal constant AUCTION_ADDR = address(0xAACC);
+
+    bytes32 internal constant ATOM = bytes32("ATOM");
+    bytes32 internal constant NEWASSET = bytes32("NEW");
+
+    function setUp() public {
+        // Genesis collateral (no onboarding window).
+        Collateral.AssetParams[] memory genesis = new Collateral.AssetParams[](1);
+        genesis[0].denom = ATOM;
+        genesis[0].temp_ltv = 7e17;
+        genesis[0].max_threshold_to_delay = 95e16;
+        genesis[0].oracle_source = address(0xFEED);
+        genesis[0].enabled = true;
+        genesis[0].onboarding_window_end = 0;
+
+        collateral = new Collateral(OWNER, GOV, genesis);
+        discoStub = new DiscoStub();
+        discoStub.setLtv(ATOM, 7e17);
+
+        // Phase O Stream 3.A — fold setDiscoOracle + setLtvDiscoContract
+        // into a single `initialize` call.
+        address mockDisco = address(0xD15C0);
+        vm.prank(OWNER);
+        collateral.initialize(address(discoStub), mockDisco);
+
+        V3PoolSelector.Route memory dummyRoute;
+        dummyRoute.pools = new address[](1);
+        dummyRoute.fees = new uint24[](1);
+        dummyRoute.zeroForOne = new bool[](1);
+        dummyRoute.length = 1;
+        // Pre-compute window-end OUTSIDE the prank — calling the view
+        // would otherwise consume the prank stamp.
+        uint64 we = uint64(block.timestamp + collateral.ONBOARDING_WINDOW_DURATION());
+        vm.prank(mockDisco);
+        // Starting-LTV capped at 40% (`MAX_STARTING_LTV`). Previous tests
+        // used 50% — the cap forces the Disco-bootstrap path to a lower
+        // value, which is fine for CDP-side assertions that operate
+        // through `currentMaxLTV` (those tests still use ATOM = 70%).
+        collateral.maybeOnboard(NEWASSET, dummyRoute, 4e17, we);
+
+        cdt = new MembraneToken("Membrane CDT", "CDT", OWNER);
+        atomToken = new MembraneToken("ATOM", "ATOM", OWNER);
+        newToken = new MembraneToken("NEW", "NEW", OWNER);
+
+        sysd = new SystemDiscounts(OWNER, GOV);
+
+        // Oracle for solvency reads.
+        mockOracle = new MockOracle();
+        mockOracle.setPrice(ATOM, 1e18);
+        mockOracle.setPrice(NEWASSET, 1e18);
+
+        Debt.Basket memory seeded = Debt.Basket({
+            cdt_minted: 100_000e18,
+            pending_revenue: 0,
+            debt_cap: 1_000_000e18,
+            base_interest_rate: 5e16,
+            last_accrued: uint64(block.timestamp),
+            circuit_breaker: false
+        });
+
+        address predictedCdp = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1);
+        debt = new Debt(OWNER, GOV, predictedCdp, IERC20(address(cdt)), seeded, 1e17);
+
+        Cdp.ConstructorParams memory cp;
+        cp.owner = OWNER;
+        cp.governance = GOV;
+        cp.collateral = address(collateral);
+        cp.debtContract = address(debt);
+        cp.systemDiscounts = address(sysd);
+        cp.oracle = address(mockOracle);
+        cp.liqFee = 5e16;
+        cp.affiliateFeeMax = 5e16;
+        cp.debtMinimum = 0;
+        cp.liquidationStatLimit = 100;
+        cp.baseInterestRate = 5e16;
+        cp.maxAdaptiveRate = 1e18;
+        cdp = new Cdp(cp);
+        require(address(cdp) == predictedCdp, "cdp prediction mismatch");
+
+        bytes32 _minterRole = cdt.MINTER_ROLE();
+        bytes32 _burnerRole = cdt.BURNER_ROLE();
+        vm.startPrank(OWNER);
+        cdt.grantRole(_minterRole, address(debt));
+        cdt.grantRole(_minterRole, OWNER); // for test setup minting
+        cdt.grantRole(_burnerRole, address(cdp));
+        atomToken.grantRole(atomToken.MINTER_ROLE(), OWNER);
+        newToken.grantRole(newToken.MINTER_ROLE(), OWNER);
+        debt.initialize(address(0), address(0xDEADBEEF));
+        vm.stopPrank();
+
+        // Mocks for cascade.
+        mReserve = new MockReserveAbsorber();
+        mDisco = new MockDiscoQueue();
+        mJunior = new MockJunior();
+        mSenior = new MockSenior();
+        mEngine = new MockLiquidationEngine();
+        mEngine.setCdp(address(cdp));
+
+        vm.startPrank(OWNER);
+        // Phase O Stream 3.A — one-shot cross-organ wiring.
+        cdp.initialize(
+            AUCTION_ADDR,           // auction
+            address(mEngine),       // liquidationEngine
+            address(mDisco),        // ltvDisco
+            address(mockOracle),    // oracle (already passed via ConstructorParams; re-wire idempotent)
+            address(mReserve),      // revenueDistributor
+            address(mJunior),       // transmuterJunior
+            address(mSenior)        // transmuterSenior
+        );
+        cdp.registerSupplyCap(ATOM, 1_000_000e18);
+        cdp.registerSupplyCap(NEWASSET, 1_000_000e18);
+        cdp.setAssetToken(ATOM, address(atomToken));
+        cdp.setAssetToken(NEWASSET, address(newToken));
+        vm.stopPrank();
+
+        // Seed user balances + approvals so deposits/repays can pull tokens.
+        _mintAndApprove(ALICE, 10_000e18);
+        _mintAndApprove(BOB, 10_000e18);
+        _mintAndApprove(LIQ, 10_000e18);
+    }
+
+    /// @notice Helper: mint collateral and CDT balances to `user` and
+    ///         pre-approve the CDP contract. Required so deposit / repay
+    ///         tokenfactory pulls succeed.
+    function _mintAndApprove(address user, uint256 amount) internal {
+        vm.startPrank(OWNER);
+        atomToken.mint(user, amount);
+        newToken.mint(user, amount);
+        cdt.mint(user, amount);
+        vm.stopPrank();
+
+        vm.startPrank(user);
+        atomToken.approve(address(cdp), type(uint256).max);
+        newToken.approve(address(cdp), type(uint256).max);
+        cdt.approve(address(cdp), type(uint256).max);
+        vm.stopPrank();
+    }
+
+    // -----------------------------------------------------------------
+    // Helpers
+    // -----------------------------------------------------------------
+
+    function _funds(bytes32 d, uint256 a) internal pure returns (CdpInternal.Fund[] memory f) {
+        f = new CdpInternal.Fund[](1);
+        f[0] = CdpInternal.Fund({denom: d, amount: a});
+    }
+
+    function _depositAtom(address user, uint256 amount) internal returns (uint256 pid) {
+        vm.prank(user);
+        pid = cdp.deposit(0, user, _funds(ATOM, amount));
+    }
+
+    function _emptyIds() internal pure returns (uint256[] memory ids) {
+        ids = new uint256[](0);
+    }
+
+    function _idArr(uint256 pid) internal pure returns (uint256[] memory ids) {
+        ids = new uint256[](1);
+        ids[0] = pid;
+    }
+
+    // -----------------------------------------------------------------
+    // Freeze-timer test helpers (post-Stream-3.D-revert).
+    //
+    // The persistent autonomous-freeze flag was deleted; invariant
+    // breaches now revert directly. The `freezeTimer` storage, however,
+    // remains in service of the per-asset bad-debt freeze path and the
+    // 1-hour post-unfreeze liquidation grace gate. These helpers stamp
+    // the timer slot directly so the grace-gate test can exercise the
+    // boundary deterministically.
+    //
+    // Storage slot derivation (Cdp inheritance chain):
+    //   slot 0: MembraneAccessControl.owner
+    //   slot 1: MembraneAccessControl.governance
+    //   slot 2: MembraneAccessControl.pendingOwner + _initialized (packed)
+    //   slot 3: MembraneAccessControl.pendingChanges (mapping)
+    //   slot 4: Cdp.freezeTimer (FreezeTimer{ uint64 startTime, uint64 endTime })
+    // ReentrancyGuard uses an ERC-7201 namespaced slot (does NOT shift the
+    // sequential storage slots).
+    uint256 internal constant _SLOT_FREEZE_TIMER = 4;
+
+    function _stampFreezeTimerStart() internal {
+        vm.store(address(cdp), bytes32(_SLOT_FREEZE_TIMER), bytes32(uint256(block.timestamp)));
+    }
+
+    function _stampFreezeTimerEnd() internal {
+        // Slot layout: bytes 0..7 startTime (uint64), bytes 8..15 endTime (uint64).
+        bytes32 cur = vm.load(address(cdp), bytes32(_SLOT_FREEZE_TIMER));
+        uint64 startTime = uint64(uint256(cur));
+        uint256 packed = uint256(startTime) | (uint256(uint64(block.timestamp)) << 64);
+        vm.store(address(cdp), bytes32(_SLOT_FREEZE_TIMER), bytes32(packed));
+    }
+
+    // -----------------------------------------------------------------
+    // Constructor
+    // -----------------------------------------------------------------
+
+    function test_Constructor_RejectsLiqFeeAboveCap() public {
+        Cdp.ConstructorParams memory cp;
+        cp.owner = OWNER;
+        cp.governance = GOV;
+        cp.liqFee = MembraneConstants.MAX_LIQ_FEE + 1;
+        vm.expectRevert();
+        new Cdp(cp);
+    }
+
+    function test_Constructor_RejectsAffiliateFeeAboveCap() public {
+        Cdp.ConstructorParams memory cp;
+        cp.owner = OWNER;
+        cp.governance = GOV;
+        cp.affiliateFeeMax = MembraneConstants.MAX_AFFILIATE_FEE + 1;
+        vm.expectRevert();
+        new Cdp(cp);
+    }
+
+    // -----------------------------------------------------------------
+    // Deposit
+    // -----------------------------------------------------------------
+
+    function test_Deposit_Genesis_HappyPath() public {
+        uint256 atomBefore = atomToken.balanceOf(ALICE);
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        assertEq(pid, 1);
+        assertEq(cdp.collateralRateAssurance(ATOM), 100e18);
+        // Audit C-2: tokens actually moved from ALICE into CDP.
+        assertEq(atomToken.balanceOf(ALICE), atomBefore - 100e18);
+        assertEq(atomToken.balanceOf(address(cdp)), 100e18);
+    }
+
+    function test_Deposit_RevertEmptyFunds() public {
+        vm.prank(ALICE);
+        CdpInternal.Fund[] memory empty = new CdpInternal.Fund[](0);
+        vm.expectRevert(Cdp.EmptyFunds.selector);
+        cdp.deposit(0, ALICE, empty);
+    }
+
+    function test_Deposit_RevertZeroAmount() public {
+        vm.prank(ALICE);
+        vm.expectRevert(Cdp.ZeroAmount.selector);
+        cdp.deposit(0, ALICE, _funds(ATOM, 0));
+    }
+
+    function test_Deposit_RevertZeroOwner() public {
+        vm.prank(ALICE);
+        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
+        cdp.deposit(0, address(0), _funds(ATOM, 100e18));
+    }
+
+    // REMEDIATION (Stream 3.D revert): `test_Deposit_RevertWhenFrozen`
+    // deleted — the persistent autonomous-freeze flag is gone, so there
+    // is no longer a freeze-flag-shaped revert to assert.
+
+    function test_Deposit_AppendsToExistingPosition() public {
+        uint256 pid = _depositAtom(ALICE, 50e18);
+        vm.prank(ALICE);
+        cdp.deposit(pid, ALICE, _funds(ATOM, 30e18));
+        (,,,, uint256 collLen,) = cdp.position(pid);
+        assertEq(collLen, 1);
+        assertEq(cdp.collateralRateAssurance(ATOM), 80e18);
+    }
+
+    function test_Deposit_UnknownPositionReverts() public {
+        vm.prank(ALICE);
+        vm.expectRevert();
+        cdp.deposit(99, ALICE, _funds(ATOM, 50e18));
+    }
+
+    function test_Deposit_TooManyPositionsReverts() public {
+        for (uint256 i = 0; i < 9; ++i) {
+            _depositAtom(ALICE, 1e18);
+        }
+        vm.prank(ALICE);
+        vm.expectRevert(Cdp.TooManyPositions.selector);
+        cdp.deposit(0, ALICE, _funds(ATOM, 1e18));
+    }
+
+    // -----------------------------------------------------------------
+    // IncreaseDebt — happy path + onboarding-window enforcement
+    // -----------------------------------------------------------------
+
+    function test_IncreaseDebt_HappyPath_Genesis() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 50e18);
+        assertEq(cdp.creditMinted(), 50e18);
+        assertEq(cdp.totalBorrowedAgainst(ATOM), 50e18);
+    }
+
+    function test_IncreaseDebt_RevertWhenInsolvent() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        vm.expectRevert(Cdp.InsolventAfterAction.selector);
+        cdp.increaseDebt(pid, ATOM, 200e18);
+    }
+
+    function test_IncreaseDebt_BorrowCapDuringOnboarding_Reverts() public {
+        vm.prank(ALICE);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(NEWASSET, 100e18));
+        // No lent_into_tranche → cap is 0; any borrow > 0 reverts.
+        vm.prank(ALICE);
+        vm.expectRevert();
+        cdp.increaseDebt(pid, NEWASSET, 1e18);
+    }
+
+    function test_IncreaseDebt_BorrowCapDuringOnboarding_AllowsUnderCap() public {
+        vm.prank(ALICE);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(NEWASSET, 200e18));
+        // Phase O Stream 3.D — drive the live Transmuter tranche-staked
+        // view instead of the deleted `setLentIntoTrancheValue` admin shim.
+        mJunior.setTrancheStaked(NEWASSET, 50e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, NEWASSET, 50e18);
+        assertEq(cdp.totalBorrowedAgainst(NEWASSET), 50e18);
+    }
+
+    function test_IncreaseDebt_BorrowCapAfterOnboarding_Lifted() public {
+        vm.prank(ALICE);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(NEWASSET, 200e18));
+        vm.warp(block.timestamp + 91 days);
+        discoStub.setLtv(NEWASSET, 5e17);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, NEWASSET, 50e18);
+        assertEq(cdp.totalBorrowedAgainst(NEWASSET), 50e18);
+    }
+
+    function test_IncreaseDebt_RevertZeroAmount() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        vm.expectRevert(Cdp.ZeroAmount.selector);
+        cdp.increaseDebt(pid, ATOM, 0);
+    }
+
+    function test_IncreaseDebt_RevertNotOwner() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(BOB);
+        vm.expectRevert();
+        cdp.increaseDebt(pid, ATOM, 50e18);
+    }
+
+    function test_IncreaseDebt_RevertPriceUnsafe() public {
+        // Parity C-5 — circuit-breaker on every asset.
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        mockOracle.setUnsafe(ATOM, true);
+        vm.prank(ALICE);
+        vm.expectRevert();
+        cdp.increaseDebt(pid, ATOM, 50e18);
+    }
+
+    // -----------------------------------------------------------------
+    // REMEDIATION (Major-M-8): rate_segments was unbounded
+    //
+    // Regression: prior to the fix every `increaseDebt` push'd a new
+    // RateSegment even when the computed rate matched the tail entry.
+    // At N=2000+ segments the position became un-touchable due to gas.
+    // The fix merges into the tail when rates match (mirrors Rust
+    // `debt_manager.rs:342-350` variable-segment merge).
+    // -----------------------------------------------------------------
+    function test_IncreaseDebt_MergesSegmentsAtSameRate() public {
+        uint256 pid = _depositAtom(ALICE, 1_000e18);
+        vm.startPrank(ALICE);
+        for (uint256 i = 0; i < 10; ++i) {
+            cdp.increaseDebt(pid, ATOM, 5e18);
+        }
+        vm.stopPrank();
+        (,,,,, uint256 segmentsLen) = cdp.position(pid);
+        // All ten borrows at the same rate => one merged segment.
+        assertEq(segmentsLen, 1, "tail-merge should keep length at 1");
+        // Total debt equals the sum of borrows.
+        assertEq(cdp.positionDebt(pid), 50e18);
+    }
+
+    // -----------------------------------------------------------------
+    // REMEDIATION (Major-C-1): currentAdaptiveRate now responds to Disco
+    //
+    // Regression: prior to the fix `currentAdaptiveRate[denom]` was
+    // hard-anchored at `baseInterestRate` regardless of lender tally.
+    // The fix wires `_refreshAdaptiveRate` to consume Disco's
+    // comparativeSupply + queryAverageLTV per spec §4.
+    // -----------------------------------------------------------------
+    function test_AdaptiveRate_RespondsToDiscoLenderTally() public {
+        // [Step 1] borrow once at the default Disco tally — bootstrap
+        // path of `adaptiveSmoothRate` jumps directly to destination
+        // (rateLastAccruedAt == 0). Destination at peg ≈ averaged base.
+        uint256 pid = _depositAtom(ALICE, 1_000e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 10e18);
+        uint256 rateUnderPeg = cdp.currentAdaptiveRate(ATOM);
+
+        // [Step 2] crash Disco's lender tally for ATOM — half-coverage.
+        // discoComparativeRate destination rate doubles (base × 1e18/ltv).
+        mDisco.setAvgLtv(ATOM, 5e17);
+
+        // [Step 3] CDP-rates-smoothing: warp 1 year forward so the
+        // exponential converges meaningfully toward the new destination
+        // — at default `adjustmentSpeed = 1.0/yr` the rate would barely
+        // move with a sub-block elapsed value. The warp lets smoothing
+        // accumulate so the assertion is observable.
+        vm.warp(block.timestamp + 365 days);
+
+        uint256 pid2 = _depositAtom(BOB, 1_000e18);
+        vm.prank(BOB);
+        cdp.increaseDebt(pid2, ATOM, 10e18);
+        uint256 rateUnderStress = cdp.currentAdaptiveRate(ATOM);
+
+        assertGt(rateUnderStress, rateUnderPeg, "Disco crash must push rate up");
+    }
+
+    // REGRESSION (CDP-rates-smoothing): exponential smoothing dampens
+    // immediate destination shocks. A back-to-back refresh after a
+    // Disco crash should leave the rate close to the prior value;
+    // a refresh after a long elapsed period should converge much
+    // further toward the destination. Without smoothing the rate
+    // would jump in a single block — exploitable by anyone who can
+    // briefly spike Disco signal.
+    function test_AdaptiveRate_Smoothing_DampensImmediateShock() public {
+        // [Step 1] establish a baseline rate snapshot.
+        uint256 pid = _depositAtom(ALICE, 1_000e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 10e18);
+        uint256 baseline = cdp.currentAdaptiveRate(ATOM);
+
+        // [Step 2] crash Disco signal — destination jumps high.
+        mDisco.setAvgLtv(ATOM, 1e17); // 10% coverage → 10× rate
+
+        // [Step 3] immediate re-borrow (sub-second elapsed). Smoothing
+        // says: tiny dt ⇒ tiny exponent ⇒ multiplier ≈ 1. Rate should
+        // be essentially unchanged.
+        uint256 pid2 = _depositAtom(BOB, 1_000e18);
+        vm.prank(BOB);
+        cdp.increaseDebt(pid2, ATOM, 10e18);
+        uint256 immediateRate = cdp.currentAdaptiveRate(ATOM);
+
+        // Assert tight bound: the immediate refresh must move the rate
+        // by less than 1 % of the baseline (i.e., 99% of baseline
+        // ≤ immediate ≤ 101% of baseline). This is the smoothing
+        // contract: a destination shock cannot flip the rate in one
+        // block.
+        uint256 lower = (baseline * 99) / 100;
+        uint256 upper = (baseline * 101) / 100;
+        assertGe(immediateRate, lower, "smoothing: rate dropped too much");
+        assertLe(immediateRate, upper, "smoothing: rate jumped too much");
+
+        // [Step 4] warp 30 days forward, refresh again. The rate should
+        // have moved noticeably toward the destination.
+        vm.warp(block.timestamp + 30 days);
+        uint256 pid3 = _depositAtom(LIQ, 1_000e18);
+        vm.prank(LIQ);
+        cdp.increaseDebt(pid3, ATOM, 10e18);
+        uint256 delayedRate = cdp.currentAdaptiveRate(ATOM);
+        assertGt(delayedRate, immediateRate, "smoothing: should converge over time");
+    }
+
+    // REGRESSION (CDP-rates-cpc-oracle): the CPC controller reads the
+    // CDT price via the wired oracle (keyed by `cdtDenom`). With the
+    // oracle returning a below-peg price + CPC enabled, the rate is
+    // bumped UP per `applyCreditPriceController`.
+    function test_AdaptiveRate_CpcOracle_BumpsRateOnBelowPeg() public {
+        // [Step 1] enable CPC: multiplier > 0, margin = 1%, register CDT
+        // under bytes32("CDT"), price it BELOW peg in the mock oracle.
+        bytes32 cdt = bytes32("CDT");
+        vm.prank(OWNER);
+        cdp.setCdtDenom(cdt);
+        mockOracle.setPrice(cdt, 9e17); // 0.9 = 10 % below peg
+        mockOracle.setUnsafe(cdt, false);
+
+        // CPC config: multiplier=1e18 (1×), margin=1e16 (1 %).
+        vm.startPrank(OWNER);
+        cdp.requestConfigChange(bytes32("cdp.cpc_multiplier"), abi.encode(uint256(1e18)));
+        cdp.requestConfigChange(bytes32("cdp.cpc_margin_of_error"), abi.encode(uint256(1e16)));
+        vm.stopPrank();
+        // Land mid-window: 14d (delay) + 1d (inside the 2d execute window).
+        vm.warp(block.timestamp + 14 days + 1 days);
+        vm.startPrank(OWNER);
+        cdp.executeConfigChange(bytes32("cdp.cpc_multiplier"));
+        cdp.executeConfigChange(bytes32("cdp.cpc_margin_of_error"));
+        vm.stopPrank();
+
+        // [Step 2] first borrow w/o oracle path (cdtDenom unset would
+        // disable; here it IS set + oracle reports below-peg). Smoothing
+        // is bootstrap on first refresh → rate jumps to destination
+        // including the CPC bump.
+        uint256 pid = _depositAtom(ALICE, 1_000e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 10e18);
+        uint256 withBump = cdp.currentAdaptiveRate(ATOM);
+
+        // [Step 3] flip oracle to peg. Future destination should be lower
+        // (CPC delta is 0).
+        mockOracle.setPrice(cdt, 1e18);
+        vm.warp(block.timestamp + 365 days);
+        uint256 pid2 = _depositAtom(BOB, 1_000e18);
+        vm.prank(BOB);
+        cdp.increaseDebt(pid2, ATOM, 10e18);
+        uint256 atPeg = cdp.currentAdaptiveRate(ATOM);
+
+        assertGt(withBump, atPeg, "CPC must bump rate when CDT below peg");
+    }
+
+    // REGRESSION (CDP-rates-cpc-oracle): when the oracle is unset OR
+    // marks the price unsafe, the controller MUST fall back to the
+    // governance `creditPriceSnapshot`. Verifies fallback path doesn't
+    // revert and produces the expected behavior.
+    function test_AdaptiveRate_CpcOracle_FallsBackToSnapshot() public {
+        // No `setCdtDenom` call — oracle path disabled. CPC default
+        // multiplier = 0 means controller is a no-op regardless, but we
+        // still exercise the fallback branch.
+        vm.prank(OWNER);
+        cdp.setCreditPrice(95e16); // 0.95
+        uint256 pid = _depositAtom(ALICE, 1_000e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 10e18);
+        // The mere fact that the borrow succeeds is the assertion:
+        // _creditPriceForController must NOT revert when cdtDenom is
+        // unset and only the snapshot is wired.
+        assertTrue(cdp.currentAdaptiveRate(ATOM) > 0);
+    }
+
+    // -----------------------------------------------------------------
+    // Withdraw
+    // -----------------------------------------------------------------
+
+    function test_Withdraw_HappyPath_Genesis() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        uint256 atomBefore = atomToken.balanceOf(ALICE);
+        vm.prank(ALICE);
+        cdp.withdraw(pid, _funds(ATOM, 50e18));
+        assertEq(cdp.collateralRateAssurance(ATOM), 50e18);
+        // Class A: tokens flow back to caller.
+        assertEq(atomToken.balanceOf(ALICE), atomBefore + 50e18);
+    }
+
+    function test_Withdraw_LockedDuringOnboardingWindow() public {
+        vm.prank(ALICE);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(NEWASSET, 100e18));
+        vm.prank(ALICE);
+        vm.expectRevert();
+        cdp.withdraw(pid, _funds(NEWASSET, 10e18));
+    }
+
+    function test_Withdraw_AfterOnboarding_Allowed() public {
+        vm.prank(ALICE);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(NEWASSET, 100e18));
+        vm.warp(block.timestamp + 91 days);
+        discoStub.setLtv(NEWASSET, 5e17);
+        vm.prank(ALICE);
+        cdp.withdraw(pid, _funds(NEWASSET, 10e18));
+        assertEq(cdp.collateralRateAssurance(NEWASSET), 90e18);
+    }
+
+    function test_Withdraw_RevertEmptyFunds() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        CdpInternal.Fund[] memory empty = new CdpInternal.Fund[](0);
+        vm.prank(ALICE);
+        vm.expectRevert(Cdp.EmptyFunds.selector);
+        cdp.withdraw(pid, empty);
+    }
+
+    function test_Withdraw_RevertNotOwner() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(BOB);
+        vm.expectRevert();
+        cdp.withdraw(pid, _funds(ATOM, 10e18));
+    }
+
+    function test_Withdraw_RevertWhenAssetMissing() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        vm.expectRevert();
+        cdp.withdraw(pid, _funds(bytes32("UNKNOWN"), 10e18));
+    }
+
+    function test_Withdraw_RevertOverWithdraw() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        vm.expectRevert();
+        cdp.withdraw(pid, _funds(ATOM, 200e18));
+    }
+
+    function test_Withdraw_RevertInsolventAfterWithdraw() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 50e18);
+        vm.prank(ALICE);
+        vm.expectRevert(Cdp.InsolventAfterAction.selector);
+        cdp.withdraw(pid, _funds(ATOM, 95e18));
+    }
+
+    function test_Withdraw_RevertOnDuplicateAsset() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        CdpInternal.Fund[] memory dup = new CdpInternal.Fund[](2);
+        dup[0] = CdpInternal.Fund({denom: ATOM, amount: 5e18});
+        dup[1] = CdpInternal.Fund({denom: ATOM, amount: 5e18});
+        vm.prank(ALICE);
+        vm.expectRevert();
+        cdp.withdraw(pid, dup);
+    }
+
+    function test_Withdraw_SplicesEmptyCollateralEntry() public {
+        // Audit M-6 — fully draining a collateral entry should remove it
+        // from the array.
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.withdraw(pid, _funds(ATOM, 100e18));
+        (,,,, uint256 collLen,) = cdp.position(pid);
+        assertEq(collLen, 0);
+    }
+
+    // -----------------------------------------------------------------
+    // Repay
+    // -----------------------------------------------------------------
+
+    function test_Repay_HappyPath() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 50e18);
+        uint256 cdtBefore = cdt.balanceOf(ALICE);
+        vm.prank(ALICE);
+        cdp.repay(pid, ALICE, 30e18, ATOM);
+        assertEq(cdp.creditMinted(), 20e18);
+        // Class A: 30e18 CDT pulled and burned.
+        assertEq(cdt.balanceOf(ALICE), cdtBefore - 30e18);
+    }
+
+    function test_Repay_PartialDrainsLifo() public {
+        uint256 pid = _depositAtom(ALICE, 200e18);
+        vm.startPrank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 30e18);
+        cdp.increaseDebt(pid, ATOM, 20e18);
+        vm.stopPrank();
+        vm.prank(ALICE);
+        cdp.repay(pid, ALICE, 25e18, ATOM);
+        assertEq(cdp.positionDebt(pid), 25e18);
+    }
+
+    function test_Repay_ExcessRefunded() public {
+        // Parity M-6 — Rust refunds the excess instead of reverting.
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 50e18);
+        uint256 cdtBefore = cdt.balanceOf(ALICE);
+        vm.prank(ALICE);
+        cdp.repay(pid, ALICE, 80e18, ATOM); // 30 over
+        assertEq(cdp.creditMinted(), 0);
+        // 50 burned, 30 refunded → net -50.
+        assertEq(cdt.balanceOf(ALICE), cdtBefore - 50e18);
+    }
+
+    function test_Repay_RevertZero() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        vm.expectRevert(Cdp.ZeroAmount.selector);
+        cdp.repay(pid, ALICE, 0, ATOM);
+    }
+
+    function test_Repay_RevertWrongOwner() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(BOB);
+        vm.expectRevert();
+        cdp.repay(pid, BOB, 10e18, ATOM);
+    }
+
+    // REMEDIATION (Stream 3.D revert): `test_Repay_RevertWhenFrozen`
+    // deleted — see deposit equivalent above.
+
+    // -----------------------------------------------------------------
+    // ClosePosition
+    // -----------------------------------------------------------------
+
+    function test_ClosePosition_HappyPath() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 40e18);
+        vm.prank(ALICE);
+        cdp.closePosition(pid, MembraneConstants.DECIMAL_FRACTIONAL, ATOM); // 100%
+        assertEq(cdp.creditMinted(), 0);
+    }
+
+    function test_ClosePosition_PartialClose() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 40e18);
+        vm.prank(ALICE);
+        cdp.closePosition(pid, 5e17, ATOM); // 50%
+        assertEq(cdp.positionDebt(pid), 20e18);
+    }
+
+    function test_ClosePosition_ClampsAbove100Pct() public {
+        // Parity Min-1 — Rust clamps to 1e18 instead of reverting.
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 40e18);
+        vm.prank(ALICE);
+        cdp.closePosition(pid, MembraneConstants.DECIMAL_FRACTIONAL + 1, ATOM);
+        assertEq(cdp.creditMinted(), 0);
+    }
+
+    function test_ClosePosition_RevertZeroPct() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        vm.expectRevert(Cdp.ZeroAmount.selector);
+        cdp.closePosition(pid, 0, ATOM);
+    }
+
+    function test_ClosePosition_RevertNotOwner() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(BOB);
+        vm.expectRevert();
+        cdp.closePosition(pid, 5e17, ATOM);
+    }
+
+    // REMEDIATION (Stream 3.D revert): `test_ClosePosition_RevertWhenFrozen`
+    // deleted — see deposit equivalent above.
+
+    function test_ClosePosition_DecrementsBorrowAssetLedger() public {
+        // Audit M-7 — borrow-asset ledger must be decremented.
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 40e18);
+        assertEq(cdp.totalBorrowedAgainst(ATOM), 40e18);
+        vm.prank(ALICE);
+        cdp.closePosition(pid, MembraneConstants.DECIMAL_FRACTIONAL, ATOM);
+        assertEq(cdp.totalBorrowedAgainst(ATOM), 0);
+    }
+
+    // -----------------------------------------------------------------
+    // Bad-debt cascade — assert order, conservation, and re-entry
+    // -----------------------------------------------------------------
+
+    function _cascade(bytes32 a, uint256 amount) internal {
+        // Phase O Stream 3.A — `setLiquidationEngine` was removed. Drive
+        // `recordPendingBadDebt` by impersonating the wired mEngine via
+        // `vm.prank`.
+        vm.prank(address(mEngine));
+        cdp.recordPendingBadDebt(a, amount);
+    }
+
+    function test_BadDebt_Cascade_AllStepsExecuteInOrder() public {
+        mReserve.setCapacity(30);
+        mDisco.setCapacity(20);
+        mJunior.setCapacity(25);
+        mSenior.setCapacity(15);
+
+        _cascade(ATOM, 100);
+        assertEq(mReserve.absorbedTotal(), 30);
+        assertEq(mDisco.reservedTotal(), 20);
+        assertEq(mJunior.absorbedTotal(), 25);
+        assertEq(mSenior.absorbedTotal(), 15);
+        assertEq(mSenior.residualReturned(), 10);
+        assertEq(mReserve.absorbedTotal() + mDisco.reservedTotal() + mJunior.absorbedTotal() + mSenior.absorbedTotal() + mSenior.residualReturned(), 100);
+    }
+
+    function test_BadDebt_Cascade_ReserveCoversFully() public {
+        mReserve.setCapacity(100);
+        mDisco.setCapacity(0);
+        mJunior.setCapacity(0);
+        mSenior.setCapacity(0);
+        _cascade(ATOM, 100);
+        assertEq(mReserve.absorbedTotal(), 100);
+        assertEq(mDisco.reservedTotal(), 0);
+        assertEq(mJunior.absorbedTotal(), 0);
+        assertEq(mSenior.absorbedTotal(), 0);
+    }
+
+    function test_BadDebt_Cascade_OnlyHaircut() public {
+        mReserve.setCapacity(0);
+        mDisco.setCapacity(0);
+        mJunior.setCapacity(0);
+        mSenior.setCapacity(0);
+        _cascade(ATOM, 100);
+        assertEq(mSenior.residualReturned(), 100);
+    }
+
+    function test_BadDebt_Cascade_RevertOnUnauthorizedCall() public {
+        // Audit M-3 — only the LiquidationEngine may call recordPendingBadDebt.
+        vm.prank(BOB);
+        vm.expectRevert();
+        cdp.recordPendingBadDebt(ATOM, 100);
+    }
+
+    function test_AuctionShortfall_ReentersAtStep3() public {
+        mJunior.setCapacity(30);
+        mSenior.setCapacity(15);
+        vm.prank(AUCTION_ADDR);
+        cdp.handleAuctionShortfall(ATOM, 60);
+        assertEq(mJunior.absorbedTotal(), 30);
+        assertEq(mSenior.absorbedTotal(), 15);
+        assertEq(mSenior.residualReturned(), 15);
+        assertEq(mReserve.absorbedTotal(), 0);
+        assertEq(mDisco.reservedTotal(), 0);
+    }
+
+    function test_AuctionShortfall_RevertNotAuction() public {
+        vm.prank(BOB);
+        vm.expectRevert(Cdp.NotAuction.selector);
+        cdp.handleAuctionShortfall(ATOM, 60);
+    }
+
+    // -----------------------------------------------------------------
+    // Liquidation
+    // -----------------------------------------------------------------
+
+    function test_Liquidate_RoutesEngineAndCascadesResidual() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 50e18);
+        // Trigger insolvency by dropping the oracle price.
+        mockOracle.setPrice(ATOM, 4e17); // 40 cents
+        mEngine.arm(ATOM, 100);
+        mReserve.setCapacity(40);
+        mDisco.setCapacity(20);
+        mJunior.setCapacity(20);
+        mSenior.setCapacity(15);
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+
+        assertEq(mReserve.absorbedTotal(), 40);
+        assertEq(mDisco.reservedTotal(), 20);
+        assertEq(mJunior.absorbedTotal(), 20);
+        assertEq(mSenior.absorbedTotal(), 15);
+        assertEq(mSenior.residualReturned(), 5);
+    }
+
+    // REGRESSION (Track 1.C / B-1): after a successful liquidate, the
+    // position MUST be marked non-existent so a second call from the same
+    // (or any) keeper reverts at the `PositionNotFound` gate. Without the
+    // B-1 fix, the position's stored state was untouched and an attacker
+    // could replay the cascade — siphoning caller-fees on every call.
+    function test_Liquidate_PositionClosedAfterCascade_BlocksReplay() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 50e18);
+        mockOracle.setPrice(ATOM, 4e17);
+        mEngine.arm(ATOM, 100);
+        mReserve.setCapacity(40);
+        mDisco.setCapacity(20);
+        mJunior.setCapacity(20);
+        mSenior.setCapacity(15);
+
+        // First liquidation: success.
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+
+        // Replay attempt: must revert because the position no longer exists.
+        vm.prank(LIQ);
+        vm.expectRevert(abi.encodeWithSelector(Cdp.PositionNotFound.selector, pid));
+        cdp.liquidate(pid, ALICE);
+    }
+
+    function test_Liquidate_RevertSolvent() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 50e18);
+        vm.prank(LIQ);
+        vm.expectRevert(Cdp.InsolventAfterAction.selector);
+        cdp.liquidate(pid, ALICE);
+    }
+
+    function test_Liquidate_RevertWrongOwner() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(LIQ);
+        vm.expectRevert();
+        cdp.liquidate(pid, BOB);
+    }
+
+    // REMEDIATION (Stream 3.D revert): `test_Liquidate_RevertWhenFrozen`
+    // deleted — the persistent freeze flag is gone.
+
+    function test_Liquidate_RevertWithin1hPostUnfreezeGrace() public {
+        // Parity C-4 — 1-hour grace after unfreeze. The `freezeTimer`
+        // storage remains in service of the per-asset bad-debt freeze
+        // path; we stamp it directly to drive the grace gate.
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 50e18);
+        mockOracle.setPrice(ATOM, 4e17);
+
+        _stampFreezeTimerStart();
+        _stampFreezeTimerEnd();
+
+        // Inside the 1-hour window — revert.
+        vm.prank(LIQ);
+        vm.expectRevert();
+        cdp.liquidate(pid, ALICE);
+
+        // After 1 hour + 1 — succeed.
+        vm.warp(block.timestamp + 1 hours + 1);
+        mEngine.arm(ATOM, 0);
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+    }
+
+    function test_Liquidate_RevertPriceUnsafe() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 50e18);
+        mockOracle.setPrice(ATOM, 4e17);
+        mockOracle.setUnsafe(ATOM, true);
+        vm.prank(LIQ);
+        vm.expectRevert();
+        cdp.liquidate(pid, ALICE);
+    }
+
+    // -----------------------------------------------------------------
+    // Accrue (new API)
+    // -----------------------------------------------------------------
+
+    function test_Accrue_GlobalNoPositions() public {
+        vm.warp(block.timestamp + 3600);
+        cdp.accrue(ALICE, _emptyIds());
+    }
+
+    function test_Accrue_PerPositionInterest() public {
+        // Set discount to zero so we observe the raw accrual.
+        uint256 pid = _depositAtom(ALICE, 1000e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 100e18);
+
+        uint256 debtBefore = cdp.positionDebt(pid);
+        vm.warp(block.timestamp + 365 days);
+        cdp.accrue(ALICE, _idArr(pid));
+        uint256 debtAfter = cdp.positionDebt(pid);
+        // Class D: per-segment interest should accrue at the configured 5%.
+        assertGt(debtAfter, debtBefore);
+    }
+
+    // REMEDIATION (Stream 3.D revert): `test_Accrue_RevertWhenFrozen`
+    // deleted — the persistent freeze flag is gone.
+
+    function test_AccrueGlobal_NoOp_WhenNoElapsed() public {
+        // Two back-to-back accrueGlobal calls — second is a no-op
+        // because Debt.accrueInterest reverts on elapsed == 0 but
+        // accrueGlobal short-circuits.
+        cdp.accrueGlobal();
+        cdp.accrueGlobal();
+    }
+
+    // -----------------------------------------------------------------
+    // SetAffiliate
+    // -----------------------------------------------------------------
+
+    function test_SetAffiliate_HappyPath() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.setAffiliate(pid, BOB, 1e16, bytes32("ref"));
+        assertEq(cdp.affiliationsLength(pid), 1);
+    }
+
+    function test_SetAffiliate_AllowsZeroFee() public {
+        // Parity M-2 — Rust allows fee == 0.
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.setAffiliate(pid, BOB, 0, bytes32("free"));
+        assertEq(cdp.affiliationsLength(pid), 1);
+    }
+
+    function test_SetAffiliate_DedupesByAffiliate() public {
+        // Parity M-3 — same affiliate updates the existing entry.
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.setAffiliate(pid, BOB, 1e16, bytes32("a"));
+        vm.prank(ALICE);
+        cdp.setAffiliate(pid, BOB, 2e16, bytes32("b"));
+        assertEq(cdp.affiliationsLength(pid), 1);
+    }
+
+    function test_SetAffiliate_RevertOverCap() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        vm.expectRevert();
+        cdp.setAffiliate(pid, BOB, 6e16, bytes32("ref"));
+    }
+
+    function test_SetAffiliate_RevertOverLimit() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.startPrank(ALICE);
+        cdp.setAffiliate(pid, address(0x1), 1e16, bytes32("a"));
+        cdp.setAffiliate(pid, address(0x2), 1e16, bytes32("b"));
+        cdp.setAffiliate(pid, address(0x3), 1e16, bytes32("c"));
+        vm.expectRevert(Cdp.AffiliateLimitReached.selector);
+        cdp.setAffiliate(pid, address(0x4), 1e16, bytes32("d"));
+        vm.stopPrank();
+    }
+
+    function test_SetAffiliate_RevertNotOwner() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(BOB);
+        vm.expectRevert();
+        cdp.setAffiliate(pid, BOB, 1e16, bytes32("a"));
+    }
+
+    // -----------------------------------------------------------------
+    // Setters / config
+    // -----------------------------------------------------------------
+
+    function test_Setters_AreOwnerGated() public {
+        // Phase O Stream 3.A — the cross-organ setters are gone; only
+        // per-asset / per-feature owner paths survive. Test those.
+        // Phase O Stream 3.D — the test-compat shims `setBasketFrozen`,
+        // `setLentIntoTrancheValue`, and `setLentIntoTrancheView` were
+        // deleted (the autonomous-freeze + autonomous tranche-view paths
+        // replace them); no owner-gate assertions remain for them.
+        vm.prank(BOB);
+        vm.expectRevert();
+        cdp.registerSupplyCap(ATOM, 1);
+        vm.prank(BOB);
+        vm.expectRevert();
+        cdp.setAssetToken(ATOM, address(0));
+    }
+
+    function test_Initialize_RevertsSecondCall() public {
+        vm.prank(OWNER);
+        vm.expectRevert(MembraneAccessControl.AlreadyInitialized.selector);
+        cdp.initialize(
+            AUCTION_ADDR,
+            address(mEngine),
+            address(mDisco),
+            address(mockOracle),
+            address(mReserve),
+            address(mJunior),
+            address(mSenior)
+        );
+    }
+
+    function test_RenounceOwnership_BlocksSetters() public {
+        vm.prank(OWNER);
+        cdp.renounceOwnership();
+        vm.prank(OWNER);
+        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
+        cdp.setAssetToken(ATOM, address(0));
+    }
+
+    function test_RegisterSupplyCap_UpdatesExisting() public {
+        vm.prank(OWNER);
+        cdp.registerSupplyCap(ATOM, 2_000_000e18);
+        _depositAtom(ALICE, 100e18);
+    }
+
+    function _executeAfterTimelock(bytes32 fieldId, bytes memory val) internal {
+        vm.prank(OWNER);
+        cdp.requestConfigChange(fieldId, val);
+        skip(MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
+        cdp.executeConfigChange(fieldId);
+    }
+
+    function test_ApplyConfigChange_AllFields() public {
+        _executeAfterTimelock(bytes32("cdp.liq_fee"), abi.encode(uint256(2e16)));
+        assertEq(cdp.liqFee(), 2e16);
+
+        _executeAfterTimelock(bytes32("cdp.affiliate_fee_max"), abi.encode(uint256(3e16)));
+        assertEq(cdp.affiliateFeeMax(), 3e16);
+
+        _executeAfterTimelock(bytes32("cdp.debt_minimum"), abi.encode(uint256(7e18)));
+        assertEq(cdp.debtMinimum(), 7e18);
+
+        _executeAfterTimelock(bytes32("cdp.liquidation_stat_limit"), abi.encode(uint256(50)));
+        assertEq(cdp.liquidationStatLimit(), 50);
+    }
+
+    function test_ApplyConfigChange_RejectAboveLiqFeeCap() public {
+        vm.prank(OWNER);
+        cdp.requestConfigChange(bytes32("cdp.liq_fee"), abi.encode(MembraneConstants.MAX_LIQ_FEE + 1));
+        vm.warp(block.timestamp + MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
+        vm.expectRevert();
+        cdp.executeConfigChange(bytes32("cdp.liq_fee"));
+    }
+
+    function test_ApplyConfigChange_RejectAboveAffiliateCap() public {
+        vm.prank(OWNER);
+        cdp.requestConfigChange(bytes32("cdp.affiliate_fee_max"), abi.encode(MembraneConstants.MAX_AFFILIATE_FEE + 1));
+        vm.warp(block.timestamp + MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
+        vm.expectRevert();
+        cdp.executeConfigChange(bytes32("cdp.affiliate_fee_max"));
+    }
+
+    function test_ApplyConfigChange_RejectUnknown() public {
+        vm.prank(OWNER);
+        cdp.requestConfigChange(bytes32("cdp.unknown"), abi.encode(uint256(0)));
+        vm.warp(block.timestamp + MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
+        vm.expectRevert();
+        cdp.executeConfigChange(bytes32("cdp.unknown"));
+    }
+
+    // -----------------------------------------------------------------
+    // Views
+    // -----------------------------------------------------------------
+
+    function test_View_TotalBorrowedAgainst() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 50e18);
+        assertEq(cdp.totalBorrowedAgainst(ATOM), 50e18);
+    }
+
+    function test_View_PositionMetadata() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        (uint256 id, address own,,, uint256 cl, uint256 sl) = cdp.position(pid);
+        assertEq(id, pid);
+        assertEq(own, ALICE);
+        assertEq(cl, 1);
+        assertEq(sl, 0);
+    }
+
+    function test_View_PositionCollateralValue() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        uint256 v = cdp.positionCollateralValue(pid);
+        // 100e18 ATOM @ $1 == 100e18 in fixed point.
+        assertEq(v, 100e18);
+    }
+
+    function test_View_BorrowRateDiscount_WithSysd() public {
+        assertEq(cdp.borrowRateDiscount(ALICE), 0);
+    }
+
+    function test_View_SupplyCapsLength() public {
+        assertEq(cdp.supplyCapsLength(), 2);
+    }
+
+    // -----------------------------------------------------------------
+    // REMEDIATION (Stream 3.D revert): `test_AutonomousFreeze_*` regression
+    // tests and the `stdstoreSlot_liqFee` helper that backed them are
+    // deleted. The persistent autonomous-freeze flag was an overreach:
+    // invariant breaches now revert the current transaction directly via
+    // `_assertCollateralRateAlignment`. There is no flag to fire / clear.
+    // -----------------------------------------------------------------
+
+    function test_View_PendingRevenue_FromDebtBasket() public {
+        // Audit M-1 — `_assertCollateralRateAlignment` must read the
+        // live `Debt.basket.pending_revenue`.
+        cdp.accrueGlobal();
+        // The function ran without revert — the new reader path works.
+    }
+
+    // -----------------------------------------------------------------
+    // Phase O Stream 4 / Invariant B — _assertPositionSolventPostOp.
+    // -----------------------------------------------------------------
+
+    /// @notice Drop the collateral price BELOW the level that backs the
+    ///         pre-existing debt after the mint, then try to mint up to
+    ///         the original cap. Invariant B re-derives solvency from
+    ///         scratch using the LIVE oracle, so the second mint must
+    ///         revert with `PositionUnsolventPostOp` even though the
+    ///         mint-time cap was computed against the OLD price.
+    function test_InvariantB_PreventsMintWhenSolvencyBreaks() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+
+        // First mint succeeds at the original price (1e18).
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 10e18);
+
+        // Crash the oracle price — collateral now backs ~1/10 of the
+        // original debt. Any further mint must surface the breach via
+        // Invariant B (the historical max-LTV cached on the position
+        // would otherwise mask it).
+        mockOracle.setPrice(ATOM, 5e16); // 0.05 — 95% drawdown.
+
+        vm.prank(ALICE);
+        vm.expectRevert(); // PositionUnsolventPostOp OR pre-flight InsolventAfterAction
+        cdp.increaseDebt(pid, ATOM, 1e18);
+    }
+
+    function test_View_AffiliationsLengthZero() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        assertEq(cdp.affiliationsLength(pid), 0);
+    }
+
+    // -----------------------------------------------------------------
+    // CdpInternal direct exercise — pure helpers that aren't reached
+    // through the main contract surface.
+    // -----------------------------------------------------------------
+
+    function test_CdpInternal_FundsAvailableTrue() public pure {
+        CdpInternal.CAsset[] memory coll = new CdpInternal.CAsset[](1);
+        coll[0].asset_denom = bytes32("X");
+        coll[0].asset_amount = 100;
+        CdpInternal.Fund[] memory funds = new CdpInternal.Fund[](1);
+        funds[0] = CdpInternal.Fund({denom: bytes32("X"), amount: 50});
+        assertTrue(CdpInternal.fundsAvailable(coll, funds));
+    }
+
+    function test_CdpInternal_FundsAvailableMissing() public pure {
+        CdpInternal.CAsset[] memory coll = new CdpInternal.CAsset[](0);
+        CdpInternal.Fund[] memory funds = new CdpInternal.Fund[](1);
+        funds[0] = CdpInternal.Fund({denom: bytes32("X"), amount: 50});
+        assertFalse(CdpInternal.fundsAvailable(coll, funds));
+    }
+
+    function test_CdpInternal_FundsAvailableShort() public pure {
+        CdpInternal.CAsset[] memory coll = new CdpInternal.CAsset[](1);
+        coll[0].asset_denom = bytes32("X");
+        coll[0].asset_amount = 10;
+        CdpInternal.Fund[] memory funds = new CdpInternal.Fund[](1);
+        funds[0] = CdpInternal.Fund({denom: bytes32("X"), amount: 50});
+        assertFalse(CdpInternal.fundsAvailable(coll, funds));
+    }
+
+    function test_CdpInternal_SatSub() public pure {
+        assertEq(CdpInternal.satSub(10, 3), 7);
+        assertEq(CdpInternal.satSub(3, 10), 0);
+    }
+
+    function test_CdpInternal_MergeFundExisting() public pure {
+        CdpInternal.CAsset[] memory coll = new CdpInternal.CAsset[](1);
+        coll[0].asset_denom = bytes32("X");
+        coll[0].asset_amount = 10;
+        CdpInternal.Fund memory f = CdpInternal.Fund({denom: bytes32("X"), amount: 5});
+        CdpInternal.CAsset memory cfg;
+        CdpInternal.CAsset[] memory next = CdpInternal.mergeFund(coll, f, cfg);
+        assertEq(next.length, 1);
+        assertEq(next[0].asset_amount, 15);
+    }
+
+    function test_CdpInternal_MergeFundAppend() public pure {
+        CdpInternal.CAsset[] memory coll = new CdpInternal.CAsset[](0);
+        CdpInternal.Fund memory f = CdpInternal.Fund({denom: bytes32("Y"), amount: 5});
+        CdpInternal.CAsset memory cfg;
+        cfg.asset_denom = bytes32("Y");
+        cfg.max_LTV = 5e17;
+        CdpInternal.CAsset[] memory next = CdpInternal.mergeFund(coll, f, cfg);
+        assertEq(next.length, 1);
+        assertEq(next[0].asset_amount, 5);
+    }
+
+    function test_CdpInternal_MergeAllFunds() public pure {
+        CdpInternal.CAsset[] memory coll = new CdpInternal.CAsset[](0);
+        CdpInternal.CAsset[] memory basketAssets = new CdpInternal.CAsset[](2);
+        basketAssets[0].asset_denom = bytes32("A");
+        basketAssets[0].max_LTV = 5e17;
+        basketAssets[1].asset_denom = bytes32("B");
+        basketAssets[1].max_LTV = 6e17;
+        CdpInternal.Fund[] memory funds = new CdpInternal.Fund[](2);
+        funds[0] = CdpInternal.Fund({denom: bytes32("A"), amount: 10});
+        funds[1] = CdpInternal.Fund({denom: bytes32("B"), amount: 20});
+        CdpInternal.CAsset[] memory next = CdpInternal.mergeAllFunds(coll, funds, basketAssets);
+        assertEq(next.length, 2);
+    }
+
+    function test_CdpInternal_FindCassetCfgRevert() public {
+        vm.expectRevert();
+        this._callFindCassetCfg(bytes32("X"));
+    }
+
+    function _callFindCassetCfg(bytes32 d) external pure returns (CdpInternal.CAsset memory) {
+        CdpInternal.CAsset[] memory basketAssets = new CdpInternal.CAsset[](0);
+        return CdpInternal.findCassetCfg(basketAssets, d);
+    }
+
+    function test_CdpInternal_SubtractFundMissing() public pure {
+        CdpInternal.CAsset[] memory coll = new CdpInternal.CAsset[](0);
+        CdpInternal.Fund memory f = CdpInternal.Fund({denom: bytes32("X"), amount: 5});
+        CdpInternal.CAsset[] memory next = CdpInternal.subtractFund(coll, f);
+        assertEq(next.length, 0);
+    }
+
+    function test_CdpInternal_SubtractAllFunds() public pure {
+        CdpInternal.CAsset[] memory coll = new CdpInternal.CAsset[](1);
+        coll[0].asset_denom = bytes32("X");
+        coll[0].asset_amount = 50;
+        CdpInternal.Fund[] memory funds = new CdpInternal.Fund[](1);
+        funds[0] = CdpInternal.Fund({denom: bytes32("X"), amount: 20});
+        CdpInternal.CAsset[] memory next = CdpInternal.subtractAllFunds(coll, funds);
+        assertEq(next[0].asset_amount, 30);
+    }
+
+    function test_CdpInternal_TotalDebt() public pure {
+        CdpInternal.Position memory p;
+        p.rate_segments = new CdpInternal.RateSegment[](2);
+        p.rate_segments[0].amount = 10;
+        p.rate_segments[1].amount = 20;
+        p.peg_rate_segments = new CdpInternal.RateSegment[](1);
+        p.peg_rate_segments[0].amount = 5;
+        p.pending_interest = 3;
+        assertEq(CdpInternal.totalPositionDebt(p), 38);
+    }
+
+    function test_CdpInternal_AvgMaxLtvZeroCv() public pure {
+        CdpInternal.Position memory p;
+        uint256[] memory prices = new uint256[](0);
+        assertEq(CdpInternal.avgMaxLTV(p, prices), 0);
+    }
+
+    function test_CdpInternal_InsolventNoCollatNoDebt() public pure {
+        CdpInternal.Position memory p;
+        uint256[] memory prices = new uint256[](0);
+        assertFalse(CdpInternal.insolvent(p, prices));
+    }
+
+    function test_CdpInternal_InsolventNoCollatWithDebt() public pure {
+        CdpInternal.Position memory p;
+        p.rate_segments = new CdpInternal.RateSegment[](1);
+        p.rate_segments[0].amount = 10;
+        uint256[] memory prices = new uint256[](0);
+        assertTrue(CdpInternal.insolvent(p, prices));
+    }
+
+    function test_CdpInternal_CappedCallerFee_NoCap() public pure {
+        uint256 capped = CdpInternal.cappedCallerFee(1e16, 0, 100, 1_000_000);
+        assertEq(capped, 1e16);
+    }
+
+    function test_CdpInternal_CappedCallerFee_Capped() public pure {
+        uint256 capped = CdpInternal.cappedCallerFee(1e18, 0, 100, 1);
+        assertTrue(capped < 1e18);
+    }
+
+    function test_CdpInternal_FindCassetIdxAbsent() public pure {
+        CdpInternal.CAsset[] memory coll = new CdpInternal.CAsset[](1);
+        coll[0].asset_denom = bytes32("A");
+        assertEq(CdpInternal.findCassetIdx(coll, bytes32("B")), type(uint256).max);
+    }
+
+    function test_CdpInternal_ComputeBorrowRate() public pure {
+        // Smoke-test the rate engine: with zero adaptive rate the
+        // function falls back to baseInterestRate.
+        CdpInternal.RatesConfig memory cfg;
+        cfg.baseInterestRate = 5e16;
+        cfg.maxAdaptiveRate = 1e18;
+        cfg.minAdaptiveRate = 0;
+        assertEq(CdpInternal.computeBorrowRate(0, 7e17, cfg), 5e16);
+    }
+
+    function test_CdpInternal_ApplyDiscount() public pure {
+        // 20% discount on 100 → 80.
+        assertEq(CdpInternal.applyDiscount(100, 2e17), 80);
+        assertEq(CdpInternal.applyDiscount(100, 0), 100);
+        assertEq(CdpInternal.applyDiscount(100, 1e18), 0);
+    }
+
+    function test_CdpInternal_SegmentInterest() public pure {
+        // 100 principal × 10%/yr × half year ≈ 5
+        uint256 interest = CdpInternal.segmentInterest(100, 1e17, 31_536_000 / 2);
+        assertEq(interest, 5);
+    }
+
+    function test_CdpInternal_AssertNoDuplicateFunds() public {
+        CdpInternal.Fund[] memory dup = new CdpInternal.Fund[](2);
+        dup[0] = CdpInternal.Fund({denom: bytes32("A"), amount: 1});
+        dup[1] = CdpInternal.Fund({denom: bytes32("A"), amount: 1});
+        vm.expectRevert();
+        this._callAssertNoDup(dup);
+    }
+
+    function _callAssertNoDup(CdpInternal.Fund[] memory funds) external pure {
+        CdpInternal.assertNoDuplicateFunds(funds);
+    }
+}

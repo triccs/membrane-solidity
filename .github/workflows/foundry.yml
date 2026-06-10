@@ -1,0 +1,99 @@
+name: foundry
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: foundry-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test-coverage:
+    name: build / test / coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+
+      - name: Show Foundry versions
+        run: |
+          forge --version
+          cast --version
+
+      - name: Build
+        run: forge build --sizes
+
+      - name: Test
+        run: forge test -vvv
+        timeout-minutes: 5
+
+      - name: Coverage (summary)
+        id: coverage
+        run: |
+          set -o pipefail
+          forge coverage --ir-minimum --no-match-coverage 'test/|script/' --report summary \
+            | tee coverage-summary.txt
+
+      - name: Enforce coverage thresholds
+        env:
+          MIN_LINE: "95"
+          MIN_BRANCH: "90"
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+
+          min_line = float(os.environ["MIN_LINE"])
+          min_branch = float(os.environ["MIN_BRANCH"])
+
+          with open("coverage-summary.txt", "r", encoding="utf-8") as f:
+              text = f.read()
+
+          # Forge coverage summary table format:
+          # | File   | % Lines        | % Statements   | % Branches    | % Funcs       |
+          # | Total  | 95.42% (123/.) | 92.10% (.../.) | 90.00% (.../.)| 99.00% (.../.)|
+          row = None
+          for line in text.splitlines():
+              if line.lstrip().startswith("| Total"):
+                  row = line
+                  break
+
+          if row is None:
+              print("Coverage summary did not contain a Total row:", file=sys.stderr)
+              print(text, file=sys.stderr)
+              sys.exit(2)
+
+          pcts = [float(m.group(1)) for m in re.finditer(r"(\d+(?:\.\d+)?)%", row)]
+          if len(pcts) < 4:
+              print(f"Could not parse 4 percentages from Total row: {row!r}", file=sys.stderr)
+              sys.exit(2)
+
+          line_pct, _stmt_pct, branch_pct, _func_pct = pcts[:4]
+          print(f"Line coverage:   {line_pct:.2f}%  (min {min_line}%)")
+          print(f"Branch coverage: {branch_pct:.2f}%  (min {min_branch}%)")
+
+          fail = False
+          if line_pct < min_line:
+              print(f"FAIL: line coverage {line_pct:.2f}% < {min_line}%", file=sys.stderr)
+              fail = True
+          if branch_pct < min_branch:
+              print(f"FAIL: branch coverage {branch_pct:.2f}% < {min_branch}%", file=sys.stderr)
+              fail = True
+          sys.exit(1 if fail else 0)
+          PY
+
+      - name: Upload coverage summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-summary
+          path: coverage-summary.txt

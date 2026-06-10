@@ -1,0 +1,3 @@
+
+# audit seed-corpus mutation scratch (never commit transient mutant files)
+.mutation-scratch/

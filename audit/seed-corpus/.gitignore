@@ -1,0 +1,3 @@
+# mutation scratch + per-run scoring artifacts are transient; keep only REPORT.md
+results/*
+!results/**/REPORT.md

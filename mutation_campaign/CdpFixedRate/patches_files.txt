@@ -1,0 +1,12 @@
+--- ./contracts/lib/CdpFixedRate.sol
++++ ./contracts/lib/CdpFixedRate.sol
+@@ -398,7 +398,7 @@
+             // Any positive incoming fixed delta with zero total debt is a
+             // mathematical impossibility (the delta is part of the total),
+             // so this branch is reachable only when nothing is being added.
+-            return _sumIncomingFixed(incomingRegular) + _sumIncomingFixed(incomingPeg) == 0;
++            return _sumIncomingFixed(incomingRegular) - _sumIncomingFixed(incomingPeg) == 0;
+         }
+         uint256 ceilingAbs = MembraneMath.mulRatio(
+             caps.totalCap, totalDebtAfter, MembraneConstants.DECIMAL_FRACTIONAL
+
