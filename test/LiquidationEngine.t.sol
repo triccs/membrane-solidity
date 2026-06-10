@@ -622,7 +622,7 @@ contract LiquidationEngineTest is Test {
         uint256[] memory pr = _arrU(1e18);
 
         view_.setDebt(100e18, 1e18, 0);
-        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 7e17, false);
+        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 15e17, false);
 
         lq.setReturn(ATOM, 60e18, 60e18);
         view_.setSellWall(40e18);
@@ -647,10 +647,10 @@ contract LiquidationEngineTest is Test {
         uint256[] memory pr = _arrU(1e18);
 
         view_.setDebt(100e18, 1e18, 0);
-        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 7e17, false);
+        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 15e17, false);
 
         // LiqQueue + sell wall together cover only 70.
-        lq.setReturn(ATOM, 50e18, 50e18);
+        lq.setReturn(ATOM, 1000e18, 50e18);
         view_.setSellWall(20e18);
 
         vm.prank(LIQUIDATOR);
@@ -694,8 +694,8 @@ contract LiquidationEngineTest is Test {
         uint256[] memory pr = _arrU(1e18);
 
         view_.setDebt(100e18, 1e18, 0);
-        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 7e17, false);
-        lq.setReturn(ATOM, 50e18, 50e18);
+        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 15e17, false);
+        lq.setReturn(ATOM, 1000e18, 50e18);
 
         vm.prank(LIQUIDATOR);
         engine.liquidate(4, POS_OWNER);
@@ -723,8 +723,8 @@ contract LiquidationEngineTest is Test {
         uint256[] memory pr = _arrU(1e18);
 
         view_.setDebt(100e18, 1e18, 0);
-        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 7e17, false);
-        lq.setReturn(ATOM, 30e18, 30e18);
+        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 15e17, false);
+        lq.setReturn(ATOM, 1000e18, 30e18);
 
         vm.prank(LIQUIDATOR);
         engine.liquidate(5, POS_OWNER);
@@ -893,8 +893,8 @@ contract LiquidationEngineTest is Test {
         uint256[] memory pr = _arrU(1e18);
 
         view_.setDebt(100e18, 1e18, 0);
-        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 7e17, false);
-        lq.setReturn(ATOM, 30e18, 30e18);
+        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 15e17, false);
+        lq.setReturn(ATOM, 1000e18, 30e18);
 
         engine.liquidate(12, POS_OWNER);
 
@@ -922,7 +922,7 @@ contract LiquidationEngineTest is Test {
         pr[1] = 1e18;
 
         view_.setDebt(100e18, 1e18, 0);
-        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 7e17, false);
+        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 15e17, false);
 
         lq.setReturn(ATOM, 30e18, 30e18);
         lq.setReturn(OSMO, 70e18, 70e18);
@@ -1175,7 +1175,7 @@ contract LiquidationEngineTest is Test {
         // Immediate-path liquidation with currentLtv > avgMaxLtv so
         // callerRate = currentLtv - avgMaxLtv > 0 AND protocolRate = liqFee > 0.
         view_.setDebt(60e18, 1e18, 0);
-        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 7e17, false);
+        view_.setCollateral(a, n, r, pr, 8e17, 8e17, 1e17, 1e18, false);
         lq.setReturn(ATOM, 60e18, 60e18);
 
         // Expected fee amounts (see LE math above the test contract):
@@ -1248,7 +1248,7 @@ contract LiquidationEngineTest is Test {
         uint256[] memory pr = _arrU(2e18);
 
         view_.setDebt(60e18, 1e18, 0);
-        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 7e17, false);
+        view_.setCollateral(a, n, r, pr, 8e17, 8e17, 1e17, 1e18, false);
         // Pre-compute the LiqQueue return so the cascade can complete.
         // Step 4 sees `maxAmount = collAmount * 2 / 1 = 170e18` after Step 9
         // debits 15e18 of fees → collAmount becomes 85e18 → maxAmount = 170e18.
@@ -1318,7 +1318,7 @@ contract LiquidationEngineTest is Test {
         uint256[] memory pr = _arrU(1e18);
 
         view_.setDebt(60e18, 1e18, 0);
-        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 7e17, false);
+        view_.setCollateral(a, n, r, pr, 8e17, 8e17, 1e17, 1e18, false);
         lq.setReturn(ATOM, 60e18, 60e18);
 
         // Expected fee debits at price=1e18 (see math in
@@ -1388,25 +1388,28 @@ contract LiquidationEngineTest is Test {
         // Collateral price 2e18 (each unit of ATOM = 2 units of credit).
         uint256[] memory pr = _arrU(2e18);
 
-        // Credit price = 1e18. totalDebt = 60.
-        view_.setDebt(60e18, 1e18, 0);
-        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 7e17, false);
+        // Credit price = 1e18. totalDebt = 200 so the F1 partial-target cap
+        // (repayTarget) does NOT bind and we observe the pure CDT-equivalent
+        // scaling this test is about.
+        view_.setDebt(200e18, 1e18, 0);
+        view_.setCollateral(a, n, r, pr, 8e17, 8e17, 1e17, 1e18, false);
         lqTracker.setReturn(ATOM, 60e18, 60e18);
 
         vm.prank(LIQUIDATOR);
         e.liquidate(107, POS_OWNER);
 
         // Math walk-through with price=2e18, creditPrice=1e18:
-        //   callerFeeColl = 6e18, protoFeeColl = 1.5e18 (see
-        //     test_LE_FeeAmount_ConvertsToCollateral). Step 9 debits both
-        //     from `p.collateralAmounts[0]` per M1-LE-2.
-        //   sentAmount    = posAmount - totalFee = 100e18 - 7.5e18 = 92.5e18
+        //   repayValue    = creditPrice * repayTarget = 200e18 (seize-all,
+        //                   collateral value 200 == debt 200)
+        //   callerFeeColl = (0.2 * 200) / price 2 = 20e18
+        //   protoFeeColl  = (0.05 * 200) / price 2 = 5e18
+        //   sentAmount    = posAmount - totalFee = 100e18 - 25e18 = 75e18
         //   maxAmount     = sentAmount * cAssetPrices[i] / creditPrice
-        //                 = 92.5e18 * 2e18 / 1e18 = 185e18
-        // The pre-fix bug (LE-D-02) passed maxAmount = sentAmount = 92.5e18.
+        //                 = 75e18 * 2e18 / 1e18 = 150e18  (< repayTarget 200, so uncapped)
+        // The pre-fix bug (LE-D-02) passed maxAmount = sentAmount = 75e18.
         // The fixed code passes maxAmount = 2 × sentAmount (CDT-equivalent).
-        uint256 expSent = 925e17; // 92.5e18
-        uint256 expMax = 185e18;  // 2 × 92.5e18
+        uint256 expSent = 75e18;
+        uint256 expMax = 150e18; // 2 × 75e18
 
         assertEq(lqTracker.liqArgsLength(), 1, "exactly one queue.liquidate call");
         (bytes32 asset, uint256 maxAmount, uint256 sentAmount,) = lqTracker.liqArgs(0);

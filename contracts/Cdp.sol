@@ -98,6 +98,24 @@ interface ITransmuterPegSwap {
 ///         - M-6 — withdraw splices zero-amount collateral entries.
 ///         - M-7 — `closePosition` accepts `borrowAsset` and decrements
 ///           `totalBorrowedAgainstAsset` / `supplyCaps[].debt_total`.
+/// @notice F1 — minimal view of the LiquidationEngine's stashed settlement
+///         result, read by CDP after `engine.liquidate()` returns to settle the
+///         position (reduce-not-zero) without a reentrant callback.
+interface ILiquidationEngineResult {
+    function lastLiquidationResult()
+        external
+        view
+        returns (
+            uint256 positionId,
+            address owner,
+            uint256 debtRepaid,
+            bool fullyLiquidated,
+            bool valid,
+            bytes32[] memory remainingDenoms,
+            uint256[] memory remainingAmounts
+        );
+}
+
 contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHandler, ICdpView {
 
     // -----------------------------------------------------------------
@@ -1632,66 +1650,42 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         if (address(liquidationEngine) != address(0)) {
             liquidationEngine.liquidate(positionId, positionOwner);
 
-            // [STEP 4.5: REMEDIATION (B-1, Track 1.C). The cascade has
-            //            physically moved collateral (to LiqQueue, sell-
-            //            wall, fee recipients) and routed any residual
-            //            debt through `recordPendingBadDebt` →
-            //            `_absorbBadDebt` (5-step waterfall). The
-            //            position's stored state was NOT mutated. We
-            //            close the position here so it cannot be replay-
-            //            liquidated. WHY this is correct: `_accruePosition`
-            //            above brought debt to current; the engine ran
-            //            the cascade against that snapshot; any residual
-            //            bad debt was absorbed via the waterfall (reserve
-            //            → Disco → junior → senior haircut). Whatever
-            //            collateral the position had is now consumed by
-            //            the cascade. Any unconsumed dust remaining in
-            //            the LiqQueue or sell-wall path is a known
-            //            follow-up (residual-collateral accounting,
-            //            Major). For the safety-critical replay vector,
-            //            the position's stored state IS the attack
-            //            surface — we zero it.
-            bytes32 borrowAssetCached = p.borrowAsset;
-            uint256 prevDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
-
-            // Wipe rate_segments + pending_interest.
-            delete p.rate_segments;
-            p.pending_interest = 0;
-
-            // Decrement per-asset borrow ledgers + global creditMinted.
-            if (borrowAssetCached != bytes32(0) && prevDebt > 0) {
-                totalBorrowedAgainstAsset[borrowAssetCached] = CdpInternal.satSub(
-                    totalBorrowedAgainstAsset[borrowAssetCached], prevDebt
-                );
-                if (supplyCapIndex[borrowAssetCached] != 0) {
-                    SupplyCap storage scd = supplyCaps[supplyCapIndex[borrowAssetCached] - 1];
-                    scd.debt_total = CdpInternal.satSub(scd.debt_total, prevDebt);
+            // [STEP 4.5: F1 — settle from the engine's reported result.
+            //  The engine ran the cascade and stashed (debtRepaid, the
+            //  REMAINING per-asset collateral, and whether the collateral was
+            //  exhausted). We REDUCE the position by what was actually
+            //  seized/repaid and keep it OPEN on a true partial liquidation;
+            //  we FULLY CLOSE (letting the bad-debt waterfall stand) only when
+            //  the engine reports the collateral exhausted. A mock/legacy
+            //  engine that exposes no result (valid==false or no getter) falls
+            //  back to the pre-F1 full close, so existing wiring is unaffected.
+            //  Reading the result AFTER the synchronous call avoids a reentrant
+            //  callback into this nonReentrant frame.]
+            bool settled = false;
+            try ILiquidationEngineResult(address(liquidationEngine)).lastLiquidationResult()
+                returns (
+                    uint256 rPid,
+                    address rOwner,
+                    uint256 rRepaid,
+                    bool fully,
+                    bool valid,
+                    bytes32[] memory remDenoms,
+                    uint256[] memory remAmounts
+                )
+            {
+                if (valid && rPid == positionId && rOwner == positionOwner) {
+                    if (fully) {
+                        _closePositionFully(p, positionId);
+                    } else {
+                        _applyPartialLiquidation(p, positionId, rRepaid, remDenoms, remAmounts);
+                    }
+                    settled = true;
                 }
-            }
-            creditMinted = CdpInternal.satSub(creditMinted, prevDebt);
+            } catch {}
 
-            // Zero collateral entries + decrement collateral-side ledgers.
-            uint256 nAssets = p.collateral_assets.length;
-            for (uint256 i = 0; i < nAssets; ++i) {
-                CdpInternal.CAsset storage cEntry = p.collateral_assets[i];
-                uint256 amt = cEntry.asset_amount;
-                if (amt == 0) continue;
-                collateralRateAssurance[cEntry.asset_denom] = CdpInternal.satSub(
-                    collateralRateAssurance[cEntry.asset_denom], amt
-                );
-                if (supplyCapIndex[cEntry.asset_denom] != 0) {
-                    SupplyCap storage sca = supplyCaps[supplyCapIndex[cEntry.asset_denom] - 1];
-                    sca.current = CdpInternal.satSub(sca.current, amt);
-                }
+            if (!settled) {
+                _closePositionFully(p, positionId);
             }
-            delete p.collateral_assets;
-
-            // Clear affiliations + mark position non-existent. The
-            // combination prevents replay: any subsequent
-            // `liquidate(positionId, ...)` reverts at the
-            // `PositionNotFound` gate at the top of this function.
-            delete _affiliations[positionId];
-            p.exists = false;
             // [/STEP 4.5]
         }
         // [/STEP 4]
@@ -1716,6 +1710,135 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         if (p.exists) {
             _assertPositionSolventPostOp(p);
         }
+    }
+
+    /// @notice F1 — full close of a liquidated position (collateral exhausted, or
+    ///         legacy/mock-engine fallback). Zeroes debt + collateral, decrements
+    ///         every ledger by the FULL stored amount, and marks the position
+    ///         non-existent so it cannot be replay-liquidated. This is the pre-F1
+    ///         STEP 4.5 behavior, now reached only when the engine reports the
+    ///         position fully liquidated (or exposes no result).
+    function _closePositionFully(StoredPosition storage p, uint256 positionId) internal {
+        bytes32 borrowAssetCached = p.borrowAsset;
+        uint256 prevDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
+
+        delete p.rate_segments;
+        p.pending_interest = 0;
+
+        if (borrowAssetCached != bytes32(0) && prevDebt > 0) {
+            totalBorrowedAgainstAsset[borrowAssetCached] = CdpInternal.satSub(
+                totalBorrowedAgainstAsset[borrowAssetCached], prevDebt
+            );
+            if (supplyCapIndex[borrowAssetCached] != 0) {
+                SupplyCap storage scd = supplyCaps[supplyCapIndex[borrowAssetCached] - 1];
+                scd.debt_total = CdpInternal.satSub(scd.debt_total, prevDebt);
+            }
+        }
+        creditMinted = CdpInternal.satSub(creditMinted, prevDebt);
+
+        uint256 nAssets = p.collateral_assets.length;
+        for (uint256 i = 0; i < nAssets; ++i) {
+            CdpInternal.CAsset storage cEntry = p.collateral_assets[i];
+            uint256 amt = cEntry.asset_amount;
+            if (amt == 0) continue;
+            collateralRateAssurance[cEntry.asset_denom] = CdpInternal.satSub(
+                collateralRateAssurance[cEntry.asset_denom], amt
+            );
+            if (supplyCapIndex[cEntry.asset_denom] != 0) {
+                SupplyCap storage sca = supplyCaps[supplyCapIndex[cEntry.asset_denom] - 1];
+                sca.current = CdpInternal.satSub(sca.current, amt);
+            }
+        }
+        delete p.collateral_assets;
+
+        delete _affiliations[positionId];
+        p.exists = false;
+    }
+
+    /// @notice F1 — settle a PARTIAL liquidation: reduce the position by exactly
+    ///         what the engine seized/repaid and keep it OPEN.
+    /// @dev    - Debt: LIFO-drain `debtRepaid` (pending_interest first, then
+    ///           rate_segments tail-first), mirroring `repay`.
+    ///         - Collateral: set each asset to the engine's REMAINING amount,
+    ///           decrement collateral-side ledgers by the seized delta, splice
+    ///           fully-drained entries. Residual debt + collateral stay on the
+    ///           position; it stays liquidatable again only if still insolvent
+    ///           (enforced by the normal `liquidate` solvency gate).
+    function _applyPartialLiquidation(
+        StoredPosition storage p,
+        uint256, /* positionId (unused; position stays open) */
+        uint256 debtRepaid,
+        bytes32[] memory remDenoms,
+        uint256[] memory remAmounts
+    ) internal {
+        // [debt — LIFO drain by debtRepaid]
+        uint256 remaining = debtRepaid;
+        if (p.pending_interest >= remaining) {
+            p.pending_interest -= remaining;
+            remaining = 0;
+        } else {
+            remaining -= p.pending_interest;
+            p.pending_interest = 0;
+        }
+        for (uint256 i = p.rate_segments.length; i > 0 && remaining > 0; --i) {
+            CdpInternal.RateSegment storage seg = p.rate_segments[i - 1];
+            if (seg.amount >= remaining) {
+                seg.amount -= remaining;
+                remaining = 0;
+                if (seg.amount == 0) p.rate_segments.pop();
+            } else {
+                remaining -= seg.amount;
+                p.rate_segments.pop();
+            }
+        }
+
+        // [debt ledgers — decrement by what was actually repaid]
+        bytes32 borrowAssetCached = p.borrowAsset;
+        if (borrowAssetCached != bytes32(0) && debtRepaid > 0) {
+            totalBorrowedAgainstAsset[borrowAssetCached] = CdpInternal.satSub(
+                totalBorrowedAgainstAsset[borrowAssetCached], debtRepaid
+            );
+            if (supplyCapIndex[borrowAssetCached] != 0) {
+                SupplyCap storage scd = supplyCaps[supplyCapIndex[borrowAssetCached] - 1];
+                scd.debt_total = CdpInternal.satSub(scd.debt_total, debtRepaid);
+            }
+        }
+        creditMinted = CdpInternal.satSub(creditMinted, debtRepaid);
+
+        // [collateral — reduce each asset to its remaining; iterate backwards so
+        //  splicing fully-drained entries is index-safe]
+        for (uint256 i = p.collateral_assets.length; i > 0; --i) {
+            CdpInternal.CAsset storage cEntry = p.collateral_assets[i - 1];
+            uint256 orig = cEntry.asset_amount;
+            uint256 rem = _lookupRemaining(cEntry.asset_denom, remDenoms, remAmounts);
+            if (rem > orig) rem = orig; // never increase
+            uint256 seized = orig - rem;
+            if (seized > 0) {
+                collateralRateAssurance[cEntry.asset_denom] = CdpInternal.satSub(
+                    collateralRateAssurance[cEntry.asset_denom], seized
+                );
+                if (supplyCapIndex[cEntry.asset_denom] != 0) {
+                    SupplyCap storage sca = supplyCaps[supplyCapIndex[cEntry.asset_denom] - 1];
+                    sca.current = CdpInternal.satSub(sca.current, seized);
+                }
+            }
+            cEntry.asset_amount = rem;
+            if (rem == 0) _spliceCollateralEntry(p, i - 1);
+        }
+        // Position stays open (p.exists unchanged).
+    }
+
+    /// @notice F1 — look up a denom's remaining collateral in the engine's
+    ///         result arrays; 0 when the asset was fully seized (absent).
+    function _lookupRemaining(bytes32 denom, bytes32[] memory denoms, uint256[] memory amounts)
+        internal
+        pure
+        returns (uint256)
+    {
+        for (uint256 i = 0; i < denoms.length; ++i) {
+            if (denoms[i] == denom) return amounts[i];
+        }
+        return 0;
     }
 
     // -----------------------------------------------------------------

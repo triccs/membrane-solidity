@@ -223,6 +223,11 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         uint256 totalDebt;
         uint256 creditPrice;
         uint256 venueRecallAmount;
+        // F1 partial-liquidation: the amount of debt this liquidation TARGETS —
+        // the partial amount from `_getRepayQuantities` (only enough to restore
+        // the position to avgMaxBorrowLtv, or all collateral when LTV >= 100%).
+        // Every cascade stop measures against this, not totalDebt.
+        uint256 repayTarget;
         bytes32[] collateralAssets;
         uint256[] collateralAmounts;
         uint256[] cAssetRatios;
@@ -246,6 +251,23 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         bool timerStartOnly;
         LiquidationOutcome outcome;
     }
+
+    /// @notice F1 — the outcome of the most recent `liquidate()` cascade, stashed
+    ///         so the calling CDP can settle the position (reduce-not-zero) after
+    ///         the synchronous call returns. Read-after-return avoids a reentrant
+    ///         callback into CDP's `nonReentrant` frame.
+    /// @dev    `valid` is false on timer-only / early-exit paths (no settlement).
+    struct LiquidationResult {
+        uint256 positionId;
+        address owner;
+        uint256 debtRepaid;
+        bool fullyLiquidated;   // collateral exhausted → CDP closes the position
+        bool valid;             // a real liquidation happened this call
+        bytes32[] remainingDenoms;
+        uint256[] remainingAmounts;
+    }
+
+    LiquidationResult internal _lastResult;
 
     /// @notice qnt:92-95 LiquidationTimer. Persistent across calls (delay
     ///         window).
@@ -355,6 +377,14 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         Set via `setLiqDebtMinimum` to match `Cdp.debtMinimum`.
     uint256 public liqDebtMinimum;
 
+    /// @notice F1 residual-collateral dust threshold (credit-VALUE units). After
+    ///         the cascade, if the position's REMAINING collateral value is at or
+    ///         below this, the position is treated as fully liquidated: it closes
+    ///         and any still-uncovered debt becomes bad debt. Wires the "< $1
+    ///         residual" threshold the cascade previously left as a TODO. 0 =
+    ///         exact ("exhausted" only when literally nothing remains).
+    uint256 public residualDustValue;
+
     /// @notice qnt:55 credit_denom (None encoded as bytes32(0)).
     bytes32 public creditDenom;
 
@@ -403,6 +433,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     event ProtocolFeeRecipientUpdated(address indexed previous, address indexed current);
     event LiqFeeUpdated(uint256 previous, uint256 current);
     event LiqDebtMinimumUpdated(uint256 previous, uint256 current);
+    event ResidualDustValueUpdated(uint256 previous, uint256 current);
     event CreditDenomUpdated(bytes32 previous, bytes32 current);
     event LiquidationDelayUpdated(uint256 previous, uint256 current);
 
@@ -543,6 +574,15 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         emit LiqDebtMinimumUpdated(prev, value);
     }
 
+    /// @notice Set the residual-collateral dust threshold (credit-VALUE units)
+    ///         used to decide, post-cascade, whether a position is fully
+    ///         liquidated. 0 = exact.
+    function setResidualDustValue(uint256 value) external onlyOwner {
+        uint256 prev = residualDustValue;
+        residualDustValue = value;
+        emit ResidualDustValueUpdated(prev, value);
+    }
+
     // -----------------------------------------------------------------
     // Timelocked config — `_applyConfigChange`
     // -----------------------------------------------------------------
@@ -634,6 +674,11 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         if (owner_ == address(0)) revert ZeroAddress();
         emit LiquidationStarted(positionId, owner_, msg.sender);
 
+        // F1: invalidate any prior stashed result up front. Only a completed
+        // cascade re-validates it; early-exit paths leave it invalid so CDP
+        // does not mis-settle on a timer-only call.
+        _lastResult.valid = false;
+
         // Build the propagation; threads through every step in memory.
         LiquidationPropagation memory p;
         p.positionId = positionId;
@@ -667,6 +712,58 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         p = _step6_debtUpdate(p);
         p = _step7_claimUpdate(p);
         _step8_badDebtCheck(p);
+
+        // F1: stash the settlement result for the calling CDP to read.
+        _stashLiquidationResult(p);
+    }
+
+    /// @notice F1 — record the post-cascade outcome for CDP settlement. Builds
+    ///         the REMAINING per-asset collateral (what `collateralAmounts` was
+    ///         debited down to), the actual debt repaid, and whether the
+    ///         position is fully liquidated (collateral exhausted).
+    function _stashLiquidationResult(LiquidationPropagation memory p) internal {
+        _lastResult.positionId = p.positionId;
+        _lastResult.owner = p.positionOwner;
+        _lastResult.debtRepaid = p.totalRepaid;
+        _lastResult.fullyLiquidated = _collateralValueTotal(p) <= residualDustValue;
+        _lastResult.valid = true;
+
+        delete _lastResult.remainingDenoms;
+        delete _lastResult.remainingAmounts;
+        uint256 n = p.collateralAssets.length;
+        for (uint256 i = 0; i < n; i++) {
+            if (p.collateralAmounts[i] > 0) {
+                _lastResult.remainingDenoms.push(p.collateralAssets[i]);
+                _lastResult.remainingAmounts.push(p.collateralAmounts[i]);
+            }
+        }
+    }
+
+    /// @notice F1 — the most recent liquidation's settlement result, read by CDP
+    ///         after `liquidate()` returns. `valid` is false on early-exit paths.
+    function lastLiquidationResult()
+        external
+        view
+        returns (
+            uint256 positionId,
+            address owner_,
+            uint256 debtRepaid,
+            bool fullyLiquidated,
+            bool valid,
+            bytes32[] memory remainingDenoms,
+            uint256[] memory remainingAmounts
+        )
+    {
+        LiquidationResult storage r = _lastResult;
+        return (
+            r.positionId,
+            r.owner,
+            r.debtRepaid,
+            r.fullyLiquidated,
+            r.valid,
+            r.remainingDenoms,
+            r.remainingAmounts
+        );
     }
 
     // =================================================================
@@ -705,6 +802,12 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         p.totalDebt = td;
         p.creditPrice = cp;
         p.venueRecallAmount = vra;
+        // Default the liquidation target to the full debt. Step 2 narrows it to
+        // the partial `_getRepayQuantities` amount when partialLiquidationEnabled.
+        // Set here (before step 1.5 venue recall) so every pre-step-2 stop has a
+        // valid for the pre-step-2 venue-recall stop; step 2 narrows it to the
+        // partial `_getRepayQuantities` amount once the collateral snapshot is in.
+        p.repayTarget = td;
         return p;
     }
 
@@ -759,7 +862,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         if (address(cdt) == address(0)) return p;
         // Edge: zero-debt position has nothing to recall against.
         if (p.totalDebt == 0) return p;
-        if (p.totalRepaid >= p.totalDebt) return p;
+        if (p.totalRepaid >= p.repayTarget) return p;
         // [/STEP 1]
 
         // [STEP 2: enumerate the position's deployed-to list once.]
@@ -818,7 +921,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             // [/STEP 4]
 
             // [STEP 5: cap the sent amount at remaining debt.]
-            uint256 outstanding = p.totalDebt - p.totalRepaid;
+            uint256 outstanding = p.repayTarget - p.totalRepaid;
             uint256 sendAmount = retrievable > outstanding ? outstanding : retrievable;
             if (sendAmount == 0) break;
             // [/STEP 5]
@@ -882,7 +985,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             // [/STEP 7]
 
             // Short-circuit when the position is fully covered.
-            if (p.totalRepaid >= p.totalDebt) break;
+            if (p.totalRepaid >= p.repayTarget) break;
         }
         // [/STEP 3]
 
@@ -1022,6 +1125,18 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             return (p, true);
         }
 
+        // F1 partial-liquidation: now that the collateral snapshot + LTVs are
+        // known and we've committed to liquidating (no timer short-circuit),
+        // narrow the target to the partial repay amount (Rust get_repay_quantities).
+        // A zero result means "solvent" — leave repayTarget at totalDebt rather
+        // than no-op'ing a real liquidation. Whether the position ends up FULLY
+        // liquidated (and any uncovered debt becomes bad debt) is decided AFTER
+        // the cascade from the collateral actually left, not from LTV here.
+        {
+            (, uint256 tgt) = _getRepayQuantities(p);
+            if (tgt > 0) p.repayTarget = tgt;
+        }
+
         return (p, false);
     }
 
@@ -1055,7 +1170,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         //          to a single Decimal numeraire; the port assumes both
         //          prices are quoted in the same numeraire (same as Rust
         //          `oracle.get_value`).]
-        uint256 repayValue = MembraneMath.mulRatio(p.creditPrice, p.totalDebt, MembraneConstants.DECIMAL_FRACTIONAL);
+        // F1: fees scale with what we actually repay (repayTarget), not the
+        // full debt. When the flag is off repayTarget == totalDebt → unchanged.
+        uint256 repayValue = MembraneMath.mulRatio(p.creditPrice, p.repayTarget, MembraneConstants.DECIMAL_FRACTIONAL);
         uint256 collateralValue = _collateralValueTotal(p);
 
         uint256 requestedCallerRate = callerRate;
@@ -1218,7 +1335,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         uint256 perCount;
 
         for (uint256 i = 0; i < n; i++) {
-            if (p.totalRepaid >= p.totalDebt) break;
+            if (p.totalRepaid >= p.repayTarget) break;
             uint256 collAmount = p.collateralAmounts[i];
             if (collAmount == 0) continue;
 
@@ -1237,6 +1354,15 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                 // set prices rely on this equality.
                 maxAmount = collAmount;
             }
+            // F1: never ask the queue to repay past the (partial) target — cap
+            // at the remaining target so a single rich asset can't overshoot
+            // repayTarget and over-liquidate the position.
+            {
+                uint256 remainingTarget = p.repayTarget > p.totalRepaid
+                    ? p.repayTarget - p.totalRepaid
+                    : 0;
+                if (maxAmount > remainingTarget) maxAmount = remainingTarget;
+            }
             // [/STEP A]
 
             uint256 amountSold;
@@ -1248,6 +1374,16 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                     collAmount,
                     p.positionOwner
                 );
+            }
+
+            // F1: debit the in-memory collateral snapshot by what the queue
+            // actually consumed, so post-cascade `p.collateralAmounts` reflects
+            // the collateral REMAINING on the position (used to decide bad debt
+            // and what CDP keeps). Bounded subtraction for safety.
+            if (amountSold > 0) {
+                p.collateralAmounts[i] = amountSold >= p.collateralAmounts[i]
+                    ? 0
+                    : p.collateralAmounts[i] - amountSold;
             }
 
             // qnt:628 — add_repaid bumps both liqQueueRepayment and totalRepaid
@@ -1290,11 +1426,17 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///      adds it to totalRepaid. Skipped when the LiqQueue walk already
     ///      covered totalDebt.
     function _step5_sellWall(LiquidationPropagation memory p) internal returns (LiquidationPropagation memory) {
-        if (p.totalRepaid >= p.totalDebt) return p;
+        if (p.totalRepaid >= p.repayTarget) return p;
         ILiquidationPositionView v = positionView;
         uint256 additional;
         if (address(v) != address(0)) {
             additional = v.sellWallAbsorb(p.positionId, p.positionOwner);
+        }
+        // F1: cap sell-wall absorption at the remaining target so the sell-wall
+        // can't push totalRepaid past repayTarget and over-liquidate.
+        if (additional > 0) {
+            uint256 remainingTarget = p.repayTarget > p.totalRepaid ? p.repayTarget - p.totalRepaid : 0;
+            if (additional > remainingTarget) additional = remainingTarget;
         }
         if (additional > 0) {
             p.totalRepaid += additional;
@@ -1325,6 +1467,17 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                             sa[written] = share;
                             written++;
                             distributed += share;
+                            // F1: debit the collateral the sell-wall consumed to
+                            // produce this credit `share`, so post-cascade
+                            // `collateralAmounts` reflects what REMAINS. Convert
+                            // credit-units → collateral-units via prices.
+                            if (i < p.cAssetPrices.length && p.cAssetPrices[i] > 0) {
+                                uint256 collConsumed =
+                                    MembraneMath.mulRatio(share, p.creditPrice, p.cAssetPrices[i]);
+                                p.collateralAmounts[i] = collConsumed >= p.collateralAmounts[i]
+                                    ? 0
+                                    : p.collateralAmounts[i] - collConsumed;
+                            }
                         }
                     }
                 }
@@ -1389,7 +1542,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // overwrite. The previous port-bug unconditionally stamped
         // Immediate, destroying off-chain analytics' ability to distinguish
         // "broke the delay window" from "above threshold from the start".
-        if (p.outcome == LiquidationOutcome.Pending && p.totalRepaid >= p.totalDebt) {
+        if (p.outcome == LiquidationOutcome.Pending && p.totalRepaid >= p.repayTarget) {
             p.outcome = LiquidationOutcome.Immediate;
         }
         return p;
@@ -1405,7 +1558,20 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     /// @dev Final commit: appends a stat, routes residual bad debt to the
     ///      CDP sink (BAD_DEBT_WATERFALL §1).
     function _step7_claimUpdate(LiquidationPropagation memory p) internal returns (LiquidationPropagation memory) {
-        uint256 badDebt = p.totalRepaid >= p.totalDebt ? 0 : (p.totalDebt - p.totalRepaid);
+        // F1: bad debt is decided AFTER the cascade from the collateral that
+        // actually remains, NOT from LTV up front. `p.collateralAmounts` was
+        // debited by every consumer (fees, queue sales, sell-wall), so its
+        // remaining value tells us whether the position is fully liquidated:
+        // - collateral exhausted (<= dust): the position closes, so ALL
+        //   still-uncovered debt (totalDebt - repaid) is bad debt. This covers
+        //   BOTH seize-all (LTV >= 100%) AND a partial that ran the collateral
+        //   dry without clearing the target.
+        // - collateral remains: a successful partial; the residual debt stays on
+        //   the still-open position and is NOT bad debt.
+        bool collateralExhausted = _collateralValueTotal(p) <= residualDustValue;
+        uint256 badDebt = (collateralExhausted && p.totalDebt > p.totalRepaid)
+            ? (p.totalDebt - p.totalRepaid)
+            : 0;
 
         bytes32 cd = creditDenom == bytes32(0) ? bytes32("cdt") : creditDenom;
 
@@ -1456,7 +1622,20 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     function _step8_badDebtCheck(LiquidationPropagation memory p) internal {
         if (p.timerStartOnly) return;
 
-        uint256 badDebt = p.totalRepaid >= p.totalDebt ? 0 : (p.totalDebt - p.totalRepaid);
+        // F1: bad debt is decided AFTER the cascade from the collateral that
+        // actually remains, NOT from LTV up front. `p.collateralAmounts` was
+        // debited by every consumer (fees, queue sales, sell-wall), so its
+        // remaining value tells us whether the position is fully liquidated:
+        // - collateral exhausted (<= dust): the position closes, so ALL
+        //   still-uncovered debt (totalDebt - repaid) is bad debt. This covers
+        //   BOTH seize-all (LTV >= 100%) AND a partial that ran the collateral
+        //   dry without clearing the target.
+        // - collateral remains: a successful partial; the residual debt stays on
+        //   the still-open position and is NOT bad debt.
+        bool collateralExhausted = _collateralValueTotal(p) <= residualDustValue;
+        uint256 badDebt = (collateralExhausted && p.totalDebt > p.totalRepaid)
+            ? (p.totalDebt - p.totalRepaid)
+            : 0;
         if (badDebt == 0) return;
 
         IDebtAuctionStarter da = debtAuction;

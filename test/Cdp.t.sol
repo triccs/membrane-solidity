@@ -127,6 +127,17 @@ contract MockLiquidationEngine is ILiquidationEngine {
     bytes32 public asset;
     uint256 public residualToRecord;
 
+    // F1: optional stashed settlement result. Default `_resultValid == false`
+    // → CDP's STEP 4.5 falls back to the legacy full close, so every existing
+    // test is unaffected. `armResult` opts a test into the partial/close path.
+    bool internal _resultValid;
+    uint256 internal _rPid;
+    address internal _rOwner;
+    uint256 internal _rRepaid;
+    bool internal _rFully;
+    bytes32[] internal _rDenoms;
+    uint256[] internal _rAmounts;
+
     function setCdp(address c) external {
         cdpAddr = c;
     }
@@ -136,11 +147,36 @@ contract MockLiquidationEngine is ILiquidationEngine {
         residualToRecord = r;
     }
 
+    function armResult(
+        uint256 pid,
+        address owner_,
+        uint256 repaid,
+        bool fully,
+        bytes32[] memory denoms,
+        uint256[] memory amounts
+    ) external {
+        _resultValid = true;
+        _rPid = pid;
+        _rOwner = owner_;
+        _rRepaid = repaid;
+        _rFully = fully;
+        _rDenoms = denoms;
+        _rAmounts = amounts;
+    }
+
     function liquidate(uint256, address) external {
         if (residualToRecord > 0) {
             Cdp(cdpAddr).recordPendingBadDebt(asset, residualToRecord);
             residualToRecord = 0;
         }
+    }
+
+    function lastLiquidationResult()
+        external
+        view
+        returns (uint256, address, uint256, bool, bool, bytes32[] memory, uint256[] memory)
+    {
+        return (_rPid, _rOwner, _rRepaid, _rFully, _resultValid, _rDenoms, _rAmounts);
     }
 }
 
@@ -1062,6 +1098,60 @@ contract CdpTest is Test {
         cdp.increaseDebt(pid, ATOM, 50e18);
         vm.prank(LIQ);
         vm.expectRevert(Cdp.InsolventAfterAction.selector);
+        cdp.liquidate(pid, ALICE);
+    }
+
+    // -----------------------------------------------------------------
+    // F1 — partial liquidation settlement (reduce-not-zero, stays open)
+    // -----------------------------------------------------------------
+
+    /// End-to-end: an insolvent-but-recoverable position is PARTIALLY liquidated.
+    /// CDP reads the engine's result and reduces the position (collateral + debt)
+    /// instead of zeroing it — the borrower keeps the residual and the position
+    /// stays OPEN (and solvent).
+    function test_F1_PartialLiquidation_ReducesAndStaysOpen() public {
+        uint256 pid = _depositAtom(ALICE, 100e18); // 100 ATOM
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 50e18); // debt 50, LTV 0.5 @ price 1
+
+        // Mild insolvency: price 0.6 → collateral value 60 (> debt 50, recoverable),
+        // LTV 0.83 > maxLTV 0.7 → liquidatable.
+        mockOracle.setPrice(ATOM, 6e17);
+
+        // Engine reports a PARTIAL: repaid 15, seized 10 ATOM (remaining 90), open.
+        // Post-op: collateral value 90*0.6 = 54, debt 35; 35 <= 54*0.7 = 37.8 → solvent.
+        bytes32[] memory denoms = new bytes32[](1);
+        denoms[0] = ATOM;
+        uint256[] memory amts = new uint256[](1);
+        amts[0] = 90e18;
+        mEngine.armResult(pid, ALICE, 15e18, false, denoms, amts);
+
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+
+        // Reduced, NOT zeroed; position still open.
+        assertEq(cdp.positionDebt(pid), 35e18, "debt reduced by repaid (50 - 15)");
+        assertEq(cdp.positionCollateralValue(pid), 54e18, "collateral reduced to 90 ATOM @ 0.6");
+    }
+
+    /// End-to-end: when the engine reports the collateral exhausted
+    /// (fullyLiquidated), CDP closes the position — a replay reverts.
+    function test_F1_FullyLiquidated_ClosesViaResult() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 50e18);
+        mockOracle.setPrice(ATOM, 4e17); // deeply underwater
+
+        bytes32[] memory denoms = new bytes32[](0);
+        uint256[] memory amts = new uint256[](0);
+        mEngine.armResult(pid, ALICE, 20e18, true, denoms, amts); // fully liquidated
+
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+
+        // Closed → replay reverts at the PositionNotFound gate.
+        vm.prank(LIQ);
+        vm.expectRevert(abi.encodeWithSelector(Cdp.PositionNotFound.selector, pid));
         cdp.liquidate(pid, ALICE);
     }
 
