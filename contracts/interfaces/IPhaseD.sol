@@ -215,6 +215,9 @@ interface ILiqQueueLiquidate {
 ///         liquidation reply chain. Internal callees are private.
 interface ILiquidationEngine {
     function liquidate(uint256 positionId, address owner) external;
+    /// @notice Min-2: liquidate routing the caller fee to `caller` (the CDP
+    ///         forwards the real liquidator so the keeper fee reaches them).
+    function liquidate(uint256 positionId, address owner, address caller) external;
 }
 
 // ---------------------------------------------------------------------

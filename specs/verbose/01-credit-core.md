@@ -236,6 +236,9 @@ stricter than the protocol-wide cap), `ONE_PERCENT_RAW = 1e16` (l.259),
 | `feeExtractor` | `ICollateralFeeExtractor` | `0` | LE-D-01: pulls fee tokens from lockbox. |
 | `protocolFeeRecipient` | `address` | `0` | LE-D-01; falls back to `this` then admin sweeps. |
 | `liqFee` | `uint256` | constructor | DECIMAL_FRACTIONAL; ≤ `MAX_LIQ_FEE_LE`. |
+| `liqDebtMinimum` | `uint256` | `0` | F1: engine mirror of `Cdp.debtMinimum` (credit-value units) flooring the partial repay target in `_getRepayQuantities`. 0 = no floor. `setLiqDebtMinimum`. |
+| `residualDustValue` | `uint256` | `0` | F1: post-cascade dust threshold; a position whose remaining collateral value ≤ this is treated as fully liquidated (closed + uncovered debt → bad debt). Wires LE-D-12's "$1 residual". `setResidualDustValue`. |
+| `_lastResult` | `LiquidationResult` | empty | F1: per-call settlement result (remaining per-asset collateral, `debtRepaid`, `fullyLiquidated`, `valid`) read by CDP after `liquidate()` returns via `lastLiquidationResult()`. `valid=false` on early-exit. |
 | `creditDenom` | `bytes32` | constructor | CDT denom; `bytes32(0)` is the "default `\"cdt\"`" sentinel. |
 | `liquidationDelay` | `uint256` | constructor | Per-position delay-window seconds; > 0. |
 | `_timers` | `mapping(bytes32 ⇒ LiquidationTimer)` | empty | Key = `keccak256(owner, positionId)`. Tracks Step-2 delay-window timer. |
@@ -902,28 +905,40 @@ Cdp._refreshAdaptiveRate(denom):
 Every external read is wrapped in `try/catch` so a broken oracle or
 unbooted Disco cannot DoS the borrow path.
 
-### 3.E `Cdp.liquidate` post-cascade position state mutation (B-1 fix)
+### 3.E `Cdp.liquidate` post-cascade position settlement (B-1 + F1 partial liquidation)
 
-The cascade physically moves collateral (to LiqQueue, sell-wall, fee
-recipients) and routes residual debt through `recordPendingBadDebt`.
-The position's stored state was *not* mutated by the engine, so the
-CDP zeros it itself (Cdp.sol:1030-1090). Sequence:
+The engine runs the cascade against an in-memory snapshot, debiting that
+snapshot's `collateralAmounts` by everything it consumes (fees, queue sales,
+sell-wall), and stashes a `LiquidationResult { debtRepaid, fullyLiquidated,
+remainingDenoms[], remainingAmounts[], valid }`. After `engine.liquidate()`
+RETURNS, `Cdp` reads that result (`ILiquidationEngineResult.lastLiquidationResult`,
+read-after-return — no reentrant callback into the `nonReentrant` frame) and
+settles the stored position accordingly (Cdp STEP 4.5):
 
-1. Capture `prevDebt = totalDebt(mp(p))` and `borrowAssetCached =
-   p.borrowAsset`.
-2. Wipe `rate_segments`, `pending_interest`.
-3. Decrement `totalBorrowedAgainstAsset[borrowAssetCached] -= prevDebt`
-   and `supplyCaps[idx].debt_total -= prevDebt` (saturating).
-4. Decrement `creditMinted -= prevDebt` (saturating).
-5. For each collateral entry: decrement
-   `collateralRateAssurance[d]` and `supplyCaps[d].current`
-   (saturating).
-6. `delete p.collateral_assets`, `delete _affiliations[positionId]`,
-   `p.exists = false`.
+- **`valid && !fullyLiquidated` → `_applyPartialLiquidation` (reduce-not-zero).**
+  The position STAYS OPEN. (a) LIFO-drain `debtRepaid` from `pending_interest`,
+  then `rate_segments`, then `peg_rate_segments` (Rust default order). (b)
+  Decrement `creditMinted` / `totalBorrowedAgainstAsset` / `supplyCaps.debt_total`
+  by `debtRepaid`. (c) Set each collateral asset to its engine-reported REMAINING
+  amount, decrement `collateralRateAssurance[d]` / `supplyCaps[d].current` by the
+  seized delta, splice fully-drained entries. The residual collateral + debt stay
+  with the borrower; the position is liquidatable again only if still insolvent
+  (normal solvency gate). Post-op `_assertPositionSolventPostOp` runs (p.exists).
+- **`valid && fullyLiquidated` → `_closePositionFully`.** Collateral exhausted
+  (engine: remaining value ≤ `residualDustValue`); the uncovered debt was already
+  routed as bad debt. Zero debt + collateral, decrement every ledger by the FULL
+  stored amount, `delete _affiliations`, `p.exists = false`.
+- **`!valid` (mock / legacy engine with no result) → `_closePositionFully`** as a
+  fallback, preserving pre-F1 full-close behavior for non-result engines.
 
-This is the single most safety-critical mutation in the credit core:
-without it, every liquidation could be replayed by anyone, double-paying
-caller fees and double-routing bad debt.
+The full-close path remains the safety-critical replay guard (without it, a
+liquidation could be replayed, double-paying caller fees / double-routing bad
+debt). The partial path is the F1 parity fix: an over-collateralised position
+liquidated on a blip keeps its residual instead of being zeroed.
+
+Min-2: `Cdp` calls the 3-arg `engine.liquidate(positionId, owner, msg.sender)`,
+forwarding the real liquidator so the caller/keeper fee routes to them rather
+than to the CDP.
 
 ### 3.F Deployment-vault venue recall (Stream 4)
 
@@ -1162,13 +1177,18 @@ markers visible in the four source files. Tests under `test/`.)
 | Audit M-8 | `_affiliations[pid]` never cleared on full close | `delete _affiliations[positionId]` when `clamped == 1e18` | `test_ClosePosition_ClearsAffiliations` |
 | Parity M-9 | `liquidationStatsLength` froze at limit | Ring-buffered modulo | `test_Liquidate_RingBuffersStats` |
 | Parity Min-1 | `closePercentage > 1e18` revert | Clamp to 1e18 | `test_ClosePosition_ClampsPercentage` |
-| Parity Min-2 | engine caller routing | Snapshot in `repayPropagation`; TODO documented re: ABI extension | tracked |
+| Parity Min-2 (FIXED) | keeper/caller fee routed to the CDP, not the real liquidator | `ILiquidationEngine` gained a 3-arg `liquidate(positionId, owner, caller)`; CDP forwards `msg.sender` so the caller fee reaches the liquidator | `test_LE_Min2_CallerFeeRoutesToPassedCaller` |
 | Parity Min-3 | freeze timer not written | `setBasketFrozen` writes startTime/endTime per edge | `test_FreezeTimer_Stamped` |
 | REMEDIATION (Major-C-1) | adaptive rate map statically anchored at base | Live `_refreshAdaptiveRate` reads Disco lender tally + TVL-standardized insurance + CPC | `test_AdaptiveRate_RespondsToDiscoLenderTally` |
 | REMEDIATION (Major-M-8) | `rate_segments[]` linear-growth DoS | Same-rate tail-merge in `increaseDebt` (Cdp.sol:835-840) | `test_IncreaseDebt_MergesSegmentsAtSameRate` |
 | REMEDIATION (CDP-rates-cpc-oracle) | CPC silently failed open | Oracle path + safety fallback + governance hook | `test_AdaptiveRate_CpcOracle_BumpsRateOnBelowPeg`, `test_AdaptiveRate_CpcOracle_FallsBackToSnapshot` |
 | REMEDIATION (CDP-rates-smoothing) | rate destination applied without smoothing | `adaptiveSmoothRate` Taylor-exp port + `rateLastAccruedAt` | `test_AdaptiveRate_Smoothing_DampensImmediateShock` |
-| REMEDIATION (B-1 / Track 1.C) | replay-liquidation vulnerability | Cdp.liquidate Step 4.5 wipes position state | `test_Liquidate_PositionClosedAfterCascade_BlocksReplay` |
+| REMEDIATION (B-1 / Track 1.C) | replay-liquidation vulnerability | Cdp STEP 4.5 settles from the engine's `LiquidationResult`: `_closePositionFully` on full liquidation (replay guard) | `test_Liquidate_PositionClosedAfterCascade_BlocksReplay`, `test_F1_FullyLiquidated_ClosesViaResult` |
+| F1 (partial-liquidation parity) | engine zeroed the whole position even when only part was needed → borrower lost residual collateral | Engine targets the Rust `get_repay_quantities` partial amount; bad debt decided post-cascade from remaining collateral; CDP `_applyPartialLiquidation` reduces-not-zeroes and keeps the position open (Cdp STEP 4.5 + LiquidationEngine `_runLiquidation`/`_stashLiquidationResult`) | `test_F1_PartialLiquidation_ReducesAndStaysOpen`, `PartialLiquidation.t.sol` (8) |
+| F2 | `withdraw` price-safety checked only withdrawn denoms; solvency reads ALL collateral | `withdraw` now `_requirePriceSafe` over every `collateral_assets[i]` before the solvency check | `test_F2_Withdraw_RevertsWhenOtherAssetPriceUnsafe` |
+| F3 | `deposit` credited unregistered denoms with no token movement (phantom collateral) | `deposit` reverts `UnregisteredCollateral(denom)` when `assetToken[denom] == 0` | `test_F3_Deposit_RevertsOnUnregisteredCollateral` |
+| F4 | `deposit` credited nominal `f.amount`, not the received amount (fee-on-transfer over-credit) | `deposit` credits the `balanceOf` delta across the pull | `test_F4_Deposit_CreditsReceivedNotNominal` |
+| Peg-debt (Critical) | `peg_rate_segments` was minted but NEVER drained → peg debt unrepayable, counted forever | LIFO drain extended to `peg_rate_segments` (Rust default order) in repay / closePosition / applyVenueRecall / `_applyPartialLiquidation`; deleted in `_closePositionFully` | `test_PegDebt_CanBeRepaid` |
 
 ### Debt.sol
 
@@ -1190,7 +1210,9 @@ markers visible in the four source files. Tests under `test/`.)
 | LE-D-07 / Finding #5 | Step 6 always stamped Immediate | Only upgrade if prior outcome was Pending | `test_Liquidate_BrokeWindow_Outcome` |
 | LE-D-10 / Finding #8 | totalDebt > 0 with creditPrice == 0 silently routed | `revert CreditPriceZero()` | `test_LE_DebtAccrue_RevertsOnZeroCreditPrice` |
 | LE-D-11 / Finding #9 | Sell-wall absorption lost per-asset provenance | Proportional split via `cAssetRatios` + dust residue | `test_Liquidate_PartialLq_ThenSellWall_Covers` |
-| LE-D-12 / Finding #8 (deferred) | `< $1 residual` threshold not wired | All residual routed to MBRN sale; TODO documented | n/a |
+| LE-D-12 / Finding #8 (addressed via F1) | `< $1 residual` threshold not wired | Bad debt is non-zero only when collateral is exhausted (remaining value ≤ `residualDustValue`); positions retaining collateral above the dust floor settle as partials and never reach the MBRN sale | `PartialLiquidation.t.sol` |
+| F1 (engine) | engine liquidated the FULL debt and reported nothing back to CDP | Ported `get_repay_quantities` (`_getRepayQuantities`); threaded `repayTarget` through the cascade (capped each source); post-cascade `collateralExhausted` bad-debt; `_stashLiquidationResult` exposes remaining collateral + debtRepaid + fullyLiquidated to CDP | `PartialLiquidation.t.sol` (8) |
+| Min-2 (engine) | caller fee bound to `msg.sender` (= the CDP) | 3-arg `liquidate(positionId, owner, caller)` overload sets `p.caller = caller` (the forwarded liquidator) | `test_LE_Min2_CallerFeeRoutesToPassedCaller` |
 | LE-D-14 / Finding #4 | reentrancy via collateral hooks | `nonReentrant` on `liquidate` | covered by Phase N-0 |
 | Finding #12 | `statAt` used `require("...")` | Typed `StatOutOfBounds(idx, len)` | `test_StatAt_OutOfBoundsReverts` |
 | M1-LE-1 (Track 1) | LE Step 3 + LiqQueue.liquidate double-pulled collateral | LiqQueue removes its `pull`, adds balance-check instead | `test_LE_LqQueueTransfer_PrefundsQueue` (asserts queue balance delta == post-fee collateral; `vm.expectCall` proves the pre-funded Step-3 transfer) |

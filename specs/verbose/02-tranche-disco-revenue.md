@@ -1614,8 +1614,13 @@ saleAssetActive : map[bytes32 → bool]
 
 After `Tokenfactory.pull(cdt, msg.sender, this, paid)` and the fee-asset
 push, `paid` CDT routes to `revenueRouter` via `safeTransfer +
-recordRevenue`. `sweepCdtTo` reverts with `RouterAlreadyWired` once a
-router is wired — closes the owner-pocket escape hatch.
+recordRevenue` when the router is wired. While it is UNWIRED (pre-launch
+legacy mode), `paid` is accumulated per-denom in `heldProceeds[denom]`
+(keys tracked in `_heldDenoms`); when the router is wired at `initialize`,
+`_sweepHeldProceedsToRouter` forwards every held denom to it (same
+`safeTransfer + recordRevenue` pattern). `sweepCdtTo` reverts with
+`RouterAlreadyWired` once a router is wired — together this means no swap
+proceeds are ever left for an admin sweep (AUC-D-01 completed).
 
 ### 6.3 `fulfillBadDebt` → `Debt.burnAgainstBadDebt` (A-D-09)
 
@@ -1913,7 +1918,7 @@ Every `REMEDIATION (X)` marker in source, mapped to audit finding + fix mechanis
 | **Auction**        |                                                          |                                                                                      |
 | `AUC-C-01` / `A-D-01` | `feeAssetToken` registry + `swapForFee` (`:L232`, `:L443`) | Pull `paid` CDT + push `payout` fee asset.                                            |
 | `AUC-C-02` / `A-D-03` | `_buy` STEP H (`:L824`)                                   | `clearBadDebtFreeze` on BOTH termination edges.                                       |
-| `AUC-D-01`         | `swapForFee` STEP 5 (`:L465`) + `sweepCdtTo` gate (`:L897`) | Route proceeds via RevDist; gate `sweepCdtTo` on `RouterAlreadyWired`.                |
+| `AUC-D-01` (completed) | `swapForFee` STEP 5 + `sweepCdtTo` gate + `_sweepHeldProceedsToRouter` | Route proceeds via RevDist four-way split; gate `sweepCdtTo` on `RouterAlreadyWired`; while unwired, track proceeds per-denom (`heldProceeds`/`_heldDenoms`) and sweep them to the router when it is wired at `initialize` — so no legacy proceeds remain for an admin sweep. Tests: `test_swapForFee_ForwardsProceedsToRevDist`, `test_AUCD01_HeldProceeds_SweptToRouterOnInitialize`. |
 | `AUC-M-01` / `A-D-04` | `_clearMBRNSale` (`:L1127`)                                | Lift every per-asset freeze via try/catch before wipe.                                |
 | `AUC-M-03` / `A-D-05` | `startAuction` STEP 3 (`:L348`)                            | Pull fee asset from caller (Translation Rule 1).                                      |
 | `AUC-Mn-02`        | `buySuppliedMBRN` internal loop (`:L711`)                    | Replace recursive external self-call.                                                |
@@ -1958,13 +1963,17 @@ Transmuter post `refillSeniorClaim` pull. The audit recommends removing
 these entirely; the port retains them as analytics-only to avoid an ABI
 break.
 
-### 10.4 A-D-11 — `swapForFee` desired-asset routing
+### 10.4 A-D-11 — discount delay-window MBRN bypass (DONE)
 
-The Rust source uses an oracle-driven `desired_asset` selection.
-Currently the port hardcodes CDT as the quote asset and routes
-proceeds to RevDist. The full dynamic desired-asset path is a separate
-parity item; no security impact in the current shape (RevDist owns the
-final split).
+`_getDiscountRatio` now skips the discount delay window (`delayS = 0`) when the
+contract's `config.desiredAsset == config.mbrnDenom`, applying the configured
+delay otherwise — matching Rust `auction/src/contracts.rs:455`
+(`config.desired_asset == config.mbrn_denom ? 0 : delay_window*60`). For a MBRN
+desired asset the discount ramps immediately from `auctionStart`; for any other
+desired asset it stays flat at `initialDiscount` through the delay window.
+Regression: `test_AD11_MbrnDesiredAsset_SkipsDelayWindow`. (The broader
+oracle-driven dynamic desired-asset selection remains a separate, no-security-
+impact parity item — RevDist still owns the final split.)
 
 ### 10.5 P-19 — `ensure_deposit_alignment`
 

@@ -1081,8 +1081,92 @@ contract AuctionTest is Test {
     /// @notice REMEDIATION (A-D-09): `fulfillBadDebt` MUST forward the
     ///         applied CDT to the wired Debt burn site so it can be burned
     ///         against outstanding `cdt_minted`. Without this, applied CDT
-    ///         strands in the Auction and the bad-debt conservation
-    ///         invariant relies on out-of-contract reconciliation.
+    /// @notice AUC-D-01 completion: proceeds held while the router is unwired
+    ///         (legacy mode) are SWEPT to the router the moment it is wired at
+    /// @notice A-D-11: a fresh auction whose desired asset IS the MBRN denom
+    ///         skips the discount delay window (ramps immediately); a non-MBRN
+    ///         desired asset keeps the configured delay (flat initial discount
+    ///         within it). Mirrors Rust `contracts.rs:455`.
+    function _cfgDesired(bytes32 desired) internal pure returns (Auction.Config memory) {
+        return Auction.Config({
+            mbrnDenom: MBRN_DENOM,
+            cdtDenom: CDT_DENOM,
+            desiredAsset: desired,
+            positionsContract: POSITIONS,
+            stakingContract: STAKING,
+            twapTimeframeM: 60,
+            initialDiscount: 3e16, // 3%
+            discountIncreaseTimeframeS: 60, // 1 tick / minute
+            discountIncrease: 1e16, // +1% per tick
+            sendToStakers: false,
+            delayWindowM: 60 // 60-minute delay (for non-MBRN)
+        });
+    }
+
+    function test_AD11_MbrnDesiredAsset_SkipsDelayWindow() public {
+        uint64 start = uint64(block.timestamp);
+        vm.warp(block.timestamp + 5 minutes); // 5 ticks into a would-be 60-min delay
+
+        // Non-MBRN desired asset → delay applies → flat initial discount.
+        Auction nonMbrn = new Auction(OWNER, GOV, IERC20(address(cdt)), _cfgDesired(bytes32("uosmo")));
+        assertEq(nonMbrn.getDiscountRatio(start), 3e16, "non-MBRN: flat initial discount within delay");
+
+        // MBRN desired asset → delay skipped → discount already ramped (5 ticks).
+        Auction mbrn = new Auction(OWNER, GOV, IERC20(address(cdt)), _cfgDesired(MBRN_DENOM));
+        assertEq(mbrn.getDiscountRatio(start), 8e16, "MBRN: delay skipped, discount ramped 3% + 5*1%");
+    }
+
+    /// @notice AUC-D-01 completion: proceeds held while the router is unwired
+    ///         (legacy mode) are SWEPT to the router the moment it is wired at
+    ///         `initialize` — so they cannot be admin-pocketed via `sweepCdtTo`.
+    function test_AUCD01_HeldProceeds_SweptToRouterOnInitialize() public {
+        // Fresh, UNINITIALIZED auction → legacy mode (revenueRouter unset).
+        Auction.Config memory cfg = Auction.Config({
+            mbrnDenom: MBRN_DENOM,
+            cdtDenom: CDT_DENOM,
+            desiredAsset: bytes32("uosmo"),
+            positionsContract: POSITIONS,
+            stakingContract: STAKING,
+            twapTimeframeM: 60,
+            initialDiscount: 3e16,
+            discountIncreaseTimeframeS: 60,
+            discountIncrease: 1e16,
+            sendToStakers: false,
+            delayWindowM: 60
+        });
+        Auction a = new Auction(OWNER, GOV, IERC20(address(cdt)), cfg);
+
+        // Wire fee asset + funding, then swap in LEGACY mode (router unwired).
+        vm.prank(OWNER);
+        a.setFeeAssetToken(ATOM, IERC20(address(atomToken)));
+        vm.prank(OWNER);
+        atomToken.mint(OWNER, 1_000_000e18);
+        vm.prank(OWNER);
+        atomToken.approve(address(a), type(uint256).max);
+        vm.prank(BUYER);
+        cdt.approve(address(a), type(uint256).max);
+
+        vm.prank(OWNER);
+        a.startAuction(ATOM, 1_000_000);
+        vm.warp(block.timestamp + 30 minutes);
+        vm.prank(BUYER);
+        a.swapForFee(ATOM, 1_000); // legacy → proceeds held
+
+        assertEq(a.heldProceeds(ATOM), 1_000, "proceeds held while router unwired");
+        assertEq(cdt.balanceOf(address(a)), 1_000, "CDT sits in the auction");
+
+        // Wire the router via one-shot initialize → held proceeds get swept out.
+        MockRevenueRouter router = new MockRevenueRouter();
+        vm.prank(OWNER);
+        a.initialize(address(shortfall), address(0), LTV_DISCO, address(sink), address(router));
+
+        assertEq(a.heldProceeds(ATOM), 0, "held cleared on wire");
+        assertEq(cdt.balanceOf(address(a)), 0, "CDT swept out of the auction");
+        assertEq(cdt.balanceOf(address(router)), 1_000, "CDT swept to the router");
+        assertEq(router.lastAmount(), 1_000, "recordRevenue forwarded the proceeds");
+        assertEq(router.lastAsset(), ATOM);
+    }
+
     function test_fulfillBadDebt_BurnsCdtAgainstDebt() public {
         // Phase O Stream 3.A — build a fresh Auction with the debt-burn-site
         // wired via `initialize`. Wire the fee asset locally.

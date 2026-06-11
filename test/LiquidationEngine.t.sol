@@ -11,6 +11,7 @@ import {
 } from "../contracts/LiquidationEngine.sol";
 import {MembraneAccessControl} from "../contracts/lib/AccessControl.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
+import {MembraneDeploymentDefaults} from "../contracts/lib/DeploymentDefaults.sol";
 import {ILiqQueueLiquidate, ICdpBadDebtSink, ITransmuterAssignBadDebt} from "../contracts/interfaces/IPhaseD.sol";
 
 // =====================================================================
@@ -374,6 +375,15 @@ contract LiquidationEngineTest is Test {
         assertEq(engine.liqFee(), FIVE_PCT);
         assertEq(engine.liquidationDelay(), DELAY);
         assertEq(engine.creditDenom(), CDT);
+    }
+
+    /// @notice F1 deploy defaults are applied at instantiation (no setter call
+    ///         needed) — `residualDustValue` ~$1, `liqDebtMinimum` ~$100.
+    function test_Constructor_AppliesDeployDefaults() public view {
+        assertEq(engine.residualDustValue(), MembraneDeploymentDefaults.RESIDUAL_DUST_VALUE, "residualDustValue default");
+        assertEq(engine.liqDebtMinimum(), MembraneDeploymentDefaults.DEBT_MINIMUM, "liqDebtMinimum default");
+        assertEq(engine.residualDustValue(), 1e18, "~$1");
+        assertEq(engine.liqDebtMinimum(), 100e18, "~$100");
     }
 
     function test_Constructor_RejectsLiqFeeAboveCap() public {
@@ -1149,6 +1159,42 @@ contract LiquidationEngineTest is Test {
     ///         leg (recipient = caller) and protocol-fee leg
     ///         (recipient = protocolFeeRecipient). Asserts both legs are
     ///         delivered to the right recipients with non-zero amounts.
+    /// @notice Min-2 fix: the 3-arg `liquidate(id, owner, caller)` routes the
+    ///         CALLER fee to the passed `caller` (the real liquidator the CDP
+    ///         forwards), NOT to `msg.sender`. Here msg.sender is a relayer and
+    ///         the keeper fee must land on KEEPER.
+    function test_LE_Min2_CallerFeeRoutesToPassedCaller() public {
+        MockFeeExtractor ext = new MockFeeExtractor();
+        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
+        vm.prank(OWNER);
+        e.initialize(
+            address(sink), address(da), address(ext), address(lq), address(view_), address(0x9999), address(0)
+        );
+
+        bytes32[] memory a = _arrB(ATOM);
+        uint256[] memory n = _arrU(100e18);
+        uint256[] memory r = _arrU(1e18);
+        uint256[] memory pr = _arrU(1e18);
+        view_.setDebt(60e18, 1e18, 0);
+        view_.setCollateral(a, n, r, pr, 8e17, 8e17, 1e17, 1e18, false);
+        lq.setReturn(ATOM, 60e18, 60e18);
+
+        address KEEPER = address(0x7777);
+        address RELAYER = address(0x8888);
+
+        // CallerFeePaid must name KEEPER, even though RELAYER sends the tx.
+        // (amount not checked — checkData=false.)
+        vm.expectEmit(true, true, true, false, address(e));
+        emit LiquidationEngine.CallerFeePaid(201, KEEPER, ATOM, 0);
+
+        vm.prank(RELAYER);
+        e.liquidate(201, POS_OWNER, KEEPER);
+
+        // First pullFee leg is the caller fee → recipient must be KEEPER.
+        (,,,, address callerFeeRecipient) = ext.calls(0);
+        assertEq(callerFeeRecipient, KEEPER, "caller fee routed to passed keeper, not msg.sender");
+    }
+
     function test_LE_FeeTransfer_DeliversToRecipients() public {
         // Build a fresh engine wired with fee-extractor + protocol-fee
         // recipient. We re-use `view_`, `lq`, `sink`, `da`.

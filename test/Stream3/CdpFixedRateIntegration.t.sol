@@ -72,6 +72,7 @@ contract MockSenior is ITransmuterSeniorAbsorber {
 }
 
 contract MockEngine is ILiquidationEngine {
+    function liquidate(uint256 _mpid, address _mowner, address) external { this.liquidate(_mpid, _mowner); } // Min-2: 3-arg overload
     function liquidate(uint256, address) external {}
 }
 

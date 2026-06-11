@@ -7,6 +7,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 import {MembraneAccessControl} from "./lib/AccessControl.sol";
 import {MembraneConstants} from "./lib/Constants.sol";
 import {MembraneMath} from "./lib/Math.sol";
+import {MembraneDeploymentDefaults} from "./lib/DeploymentDefaults.sol";
 import {CdpInternal} from "./lib/CdpInternal.sol";
 import {CdpFixedRate} from "./lib/CdpFixedRate.sol";
 import {CdpInvariants} from "./invariants/CdpInvariants.sol";
@@ -497,6 +498,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     error AffiliateFeeAboveMax(uint256 attempted, uint256 cap);
     error UnknownConfigField(bytes32 fieldId);
     error ZeroAmount();
+    error UnregisteredCollateral(bytes32 denom);
     // ZeroAddress() inherited from MembraneAccessControl.
     error OracleNotSet();
     error AssetTokenNotSet(bytes32 denom);
@@ -654,7 +656,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         oracle = IOracleMin(p.oracle);
         liqFee = p.liqFee;
         affiliateFeeMax = p.affiliateFeeMax;
-        debtMinimum = p.debtMinimum;
+        // Deploy default: 0 is the sentinel for "use the protocol default"
+        // (MembraneDeploymentDefaults.DEBT_MINIMUM, ~$100 — sized above Ethereum
+        // gas so liquidation stays economical). Keep this in step with the
+        // LiquidationEngine's `liqDebtMinimum`, which defaults to the same value.
+        debtMinimum = p.debtMinimum == 0 ? MembraneDeploymentDefaults.DEBT_MINIMUM : p.debtMinimum;
         liquidationStatLimit = p.liquidationStatLimit;
         currentPositionId = 1;
 
@@ -899,14 +905,24 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             if (f.amount == 0) revert ZeroAmount();
 
             IERC20 token = assetToken[f.denom];
-            if (address(token) != address(0)) {
-                // Funded denoms route through Tokenfactory. Denoms with no
-                // mapped ERC20 are accepted as accounting-only (governance
-                // hot-path / bootstrap), but the warning is loud in
-                // production deploys: ALWAYS register tokens via
-                // `setAssetToken`.
-                Tokenfactory.pull(token, msg.sender, address(this), f.amount);
-            }
+            // F3 (audit): collateral must be a registered token. Previously a
+            // denom with no ERC20 mapping was credited "accounting-only" with
+            // ZERO asset movement — a phantom-collateral mint vector and a
+            // divergence from the Rust source (`assert_basket_assets` rejects
+            // unconfigured assets). A Collateral-registered asset whose ERC20
+            // isn't wired yet is an owner-only `setAssetToken` step, not a user
+            // deposit path.
+            if (address(token) == address(0)) revert UnregisteredCollateral(f.denom);
+
+            // F4 (audit): credit the amount ACTUALLY RECEIVED, not the nominal
+            // `f.amount`. A fee-on-transfer token delivers less than requested;
+            // crediting the nominal amount would over-collateralize the position
+            // versus the vault's real balance and under-collateralize the
+            // protocol. Measure the balance delta across the pull.
+            uint256 balBefore = token.balanceOf(address(this));
+            Tokenfactory.pull(token, msg.sender, address(this), f.amount);
+            uint256 credited = token.balanceOf(address(this)) - balBefore;
+            if (credited == 0) revert ZeroAmount();
 
             // Read fresh max-LTV from Collateral per AUTONOMOUS_COLLATERAL.md §1.
             uint256 ltv = address(collateral) != address(0)
@@ -919,7 +935,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 p.collateral_assets.push(
                     CdpInternal.CAsset({
                         asset_denom: f.denom,
-                        asset_amount: f.amount,
+                        asset_amount: credited,
                         max_borrow_LTV: ltv,
                         max_LTV: ltv,
                         rate_index: MembraneConstants.DECIMAL_FRACTIONAL,
@@ -928,18 +944,18 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                     })
                 );
             } else {
-                p.collateral_assets[idx].asset_amount += f.amount;
+                p.collateral_assets[idx].asset_amount += credited;
                 p.collateral_assets[idx].max_LTV = ltv;
                 p.collateral_assets[idx].max_borrow_LTV = ltv;
             }
 
-            collateralRateAssurance[f.denom] += f.amount;
+            collateralRateAssurance[f.denom] += credited;
             if (supplyCapIndex[f.denom] != 0) {
                 SupplyCap storage sc = supplyCaps[supplyCapIndex[f.denom] - 1];
-                sc.current += f.amount;
+                sc.current += credited;
                 _enforceSupplyCap(sc);
             }
-            emit Deposit(positionOwner, finalPositionId, f.denom, f.amount);
+            emit Deposit(positionOwner, finalPositionId, f.denom, credited);
         }
         // [/STEP 2]
 
@@ -1031,6 +1047,17 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [/STEP 4]
 
         // [STEP 5: solvency check]
+        // F2 (audit): the post-withdraw solvency check values ALL remaining
+        // collateral, so EVERY collateral asset's price must be safe — not just
+        // the withdrawn denoms gated in STEP 1. Otherwise a withdrawal could be
+        // approved against a stale/unsafe price on a NON-withdrawn asset, and
+        // when that price corrects the position is left undercollateralised.
+        // Mirrors `increaseDebt`/`liquidate` (which already loop all collateral)
+        // and the Rust source (`check_assets_not_frozen` over the whole position).
+        for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
+            _requirePriceSafe(p.collateral_assets[i].asset_denom);
+        }
+
         // Oracle prices are pulled fresh in `_resolvePrices`.
         uint256[] memory prices = _resolvePrices(p);
         if (CdpInternal.insolvent(_loadMemPosition(p), prices)) {
@@ -1560,6 +1587,22 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 p.rate_segments.pop();
             }
         }
+        // Peg-debt fix: drain any leftover into peg_rate_segments (Rust default
+        // order — regular pool first, then peg pool; debt_manager.rs
+        // repay_segments_default_order). Without this, peg debt is minted but
+        // NEVER repaid — totalPositionDebt counts it forever and a pure-peg
+        // position can't be repaid or fully closed.
+        for (uint256 i = p.peg_rate_segments.length; i > 0 && remaining > 0; --i) {
+            CdpInternal.RateSegment storage pseg = p.peg_rate_segments[i - 1];
+            if (pseg.amount >= remaining) {
+                pseg.amount -= remaining;
+                remaining = 0;
+                if (pseg.amount == 0) p.peg_rate_segments.pop();
+            } else {
+                remaining -= pseg.amount;
+                p.peg_rate_segments.pop();
+            }
+        }
         // [/STEP 3]
 
         // [STEP 4: cross-organ bookkeeping]
@@ -1631,14 +1674,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [/STEP 3]
 
         // [STEP 4: stage the propagation, call engine]
-        // Note (parity Min-2): the engine's `liquidate(positionId, owner_)`
-        // is called via the CDP contract, so the engine sees msg.sender ==
-        // address(this). The caller is tracked in `repayPropagation` for
-        // engines that consult CDP's view; the keeper-fee routing question
-        // tracked at Min-2 is out of scope here because the engine API
-        // (`ILiquidationEngine.liquidate`) doesn't accept a caller arg.
-        // TODO(remediation): pass `msg.sender` to engine — needs
-        // ILiquidationEngine ABI extension; coordinated change.
+        // Min-2 (FIXED): forward the real liquidator (`msg.sender`) to the
+        // engine via the 3-arg `liquidate`, so the keeper/caller fee routes to
+        // the actual liquidator and not to this CDP (which the engine would
+        // otherwise see as `msg.sender`). Also mirrored into `repayPropagation`.
         repayPropagation = LiquidationPropagation({
             targetOwner: positionOwner,
             targetPositionId: positionId,
@@ -1648,7 +1687,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         });
 
         if (address(liquidationEngine) != address(0)) {
-            liquidationEngine.liquidate(positionId, positionOwner);
+            liquidationEngine.liquidate(positionId, positionOwner, msg.sender);
 
             // [STEP 4.5: F1 — settle from the engine's reported result.
             //  The engine ran the cascade and stashed (debtRepaid, the
@@ -1723,6 +1762,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         uint256 prevDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
 
         delete p.rate_segments;
+        delete p.peg_rate_segments; // peg-debt fix: full close must clear peg debt too
         p.pending_interest = 0;
 
         if (borrowAssetCached != bytes32(0) && prevDebt > 0) {
@@ -1789,6 +1829,22 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             } else {
                 remaining -= seg.amount;
                 p.rate_segments.pop();
+            }
+        }
+        // Peg-debt fix: drain any leftover into peg_rate_segments (Rust default
+        // order — regular pool first, then peg pool; debt_manager.rs
+        // repay_segments_default_order). Without this, peg debt is minted but
+        // NEVER repaid — totalPositionDebt counts it forever and a pure-peg
+        // position can't be repaid or fully closed.
+        for (uint256 i = p.peg_rate_segments.length; i > 0 && remaining > 0; --i) {
+            CdpInternal.RateSegment storage pseg = p.peg_rate_segments[i - 1];
+            if (pseg.amount >= remaining) {
+                pseg.amount -= remaining;
+                remaining = 0;
+                if (pseg.amount == 0) p.peg_rate_segments.pop();
+            } else {
+                remaining -= pseg.amount;
+                p.peg_rate_segments.pop();
             }
         }
 
@@ -1902,6 +1958,22 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             } else {
                 remaining -= seg.amount;
                 p.rate_segments.pop();
+            }
+        }
+        // Peg-debt fix: drain any leftover into peg_rate_segments (Rust default
+        // order — regular pool first, then peg pool; debt_manager.rs
+        // repay_segments_default_order). Without this, peg debt is minted but
+        // NEVER repaid — totalPositionDebt counts it forever and a pure-peg
+        // position can't be repaid or fully closed.
+        for (uint256 i = p.peg_rate_segments.length; i > 0 && remaining > 0; --i) {
+            CdpInternal.RateSegment storage pseg = p.peg_rate_segments[i - 1];
+            if (pseg.amount >= remaining) {
+                pseg.amount -= remaining;
+                remaining = 0;
+                if (pseg.amount == 0) p.peg_rate_segments.pop();
+            } else {
+                remaining -= pseg.amount;
+                p.peg_rate_segments.pop();
             }
         }
         creditMinted = CdpInternal.satSub(creditMinted, closeAmount);
@@ -2314,6 +2386,22 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             } else {
                 remaining -= seg.amount;
                 p.rate_segments.pop();
+            }
+        }
+        // Peg-debt fix: drain any leftover into peg_rate_segments (Rust default
+        // order — regular pool first, then peg pool; debt_manager.rs
+        // repay_segments_default_order). Without this, peg debt is minted but
+        // NEVER repaid — totalPositionDebt counts it forever and a pure-peg
+        // position can't be repaid or fully closed.
+        for (uint256 i = p.peg_rate_segments.length; i > 0 && remaining > 0; --i) {
+            CdpInternal.RateSegment storage pseg = p.peg_rate_segments[i - 1];
+            if (pseg.amount >= remaining) {
+                pseg.amount -= remaining;
+                remaining = 0;
+                if (pseg.amount == 0) p.peg_rate_segments.pop();
+            } else {
+                remaining -= pseg.amount;
+                p.peg_rate_segments.pop();
             }
         }
         // [/STEP 2]

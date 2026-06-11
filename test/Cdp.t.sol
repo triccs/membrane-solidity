@@ -6,12 +6,14 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {Cdp, IOracleMin} from "../contracts/Cdp.sol";
 import {CdpInternal} from "../contracts/lib/CdpInternal.sol";
+import {CdpFixedRate} from "../contracts/lib/CdpFixedRate.sol";
 import {Collateral, IDiscoOracle} from "../contracts/Collateral.sol";
 import {V3PoolSelector} from "../contracts/lib/V3PoolSelector.sol";
 import {Debt} from "../contracts/Debt.sol";
 import {SystemDiscounts} from "../contracts/SystemDiscounts.sol";
 import {MembraneAccessControl} from "../contracts/lib/AccessControl.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
+import {MembraneDeploymentDefaults} from "../contracts/lib/DeploymentDefaults.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {
     ICdpAuctionShortfallHandler,
@@ -164,6 +166,7 @@ contract MockLiquidationEngine is ILiquidationEngine {
         _rAmounts = amounts;
     }
 
+    function liquidate(uint256 _mpid, address _mowner, address) external { this.liquidate(_mpid, _mowner); } // Min-2: 3-arg overload
     function liquidate(uint256, address) external {
         if (residualToRecord > 0) {
             Cdp(cdpAddr).recordPendingBadDebt(asset, residualToRecord);
@@ -177,6 +180,55 @@ contract MockLiquidationEngine is ILiquidationEngine {
         returns (uint256, address, uint256, bool, bool, bytes32[] memory, uint256[] memory)
     {
         return (_rPid, _rOwner, _rRepaid, _rFully, _resultValid, _rDenoms, _rAmounts);
+    }
+}
+
+/// @dev Fee-on-transfer ERC20: delivers `amount - 2%` on transfer. Used to prove
+///      deposit credits the RECEIVED amount, not the nominal one (F4).
+contract MockFeeToken is IERC20 {
+    string public name = "Fee";
+    string public symbol = "FEE";
+    uint8 public decimals = 18;
+    uint256 public totalSupply;
+    uint256 public constant FEE_BPS = 200; // 2%
+    mapping(address => uint256) public balanceOf;
+    mapping(address => mapping(address => uint256)) public allowance;
+
+    function mint(address to, uint256 a) external {
+        balanceOf[to] += a;
+        totalSupply += a;
+    }
+
+    function approve(address s, uint256 a) external returns (bool) {
+        allowance[msg.sender][s] = a;
+        emit Approval(msg.sender, s, a);
+        return true;
+    }
+
+    function transfer(address to, uint256 a) external returns (bool) {
+        return _xfer(msg.sender, to, a);
+    }
+
+    function transferFrom(address f, address to, uint256 a) external returns (bool) {
+        uint256 al = allowance[f][msg.sender];
+        if (al != type(uint256).max) allowance[f][msg.sender] = al - a;
+        return _xfer(f, to, a);
+    }
+
+    function _xfer(address f, address to, uint256 a) internal returns (bool) {
+        balanceOf[f] -= a;
+        uint256 fee = (a * FEE_BPS) / 10_000;
+        balanceOf[to] += a - fee; // fee burned
+        emit Transfer(f, to, a - fee);
+        return true;
+    }
+}
+
+/// @dev No-op peg-swap transmuter so peg-debt can be created in tests. The CDP
+///      mints CDT to itself and calls transmute; we just acknowledge it.
+contract MockTransmuterPegSwap {
+    function transmute(bool, uint256 amount, address) external pure returns (uint256, uint256) {
+        return (amount, 0);
     }
 }
 
@@ -224,6 +276,7 @@ contract MockOracle is IOracleMin {
 
 contract CdpTest is Test {
     Cdp internal cdp;
+    Cdp.ConstructorParams internal cp; // built in setUp; reusable by tests deploying a fresh Cdp
     Collateral internal collateral;
     Debt internal debt;
     SystemDiscounts internal sysd;
@@ -307,7 +360,7 @@ contract CdpTest is Test {
         address predictedCdp = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1);
         debt = new Debt(OWNER, GOV, predictedCdp, IERC20(address(cdt)), seeded, 1e17);
 
-        Cdp.ConstructorParams memory cp;
+        // `cp` is the contract-level state var (reusable by tests that deploy a fresh Cdp).
         cp.owner = OWNER;
         cp.governance = GOV;
         cp.collateral = address(collateral);
@@ -316,7 +369,10 @@ contract CdpTest is Test {
         cp.oracle = address(mockOracle);
         cp.liqFee = 5e16;
         cp.affiliateFeeMax = 5e16;
-        cp.debtMinimum = 0;
+        // 1 wei = effectively no minimum (these tests use small debts). NOTE: 0
+        // is now the sentinel for "use MembraneDeploymentDefaults.DEBT_MINIMUM"
+        // (~$100) — see test_Constructor_DebtMinimumDefaultsWhenZero.
+        cp.debtMinimum = 1;
         cp.liquidationStatLimit = 100;
         cp.baseInterestRate = 5e16;
         cp.maxAdaptiveRate = 1e18;
@@ -442,21 +498,21 @@ contract CdpTest is Test {
     // -----------------------------------------------------------------
 
     function test_Constructor_RejectsLiqFeeAboveCap() public {
-        Cdp.ConstructorParams memory cp;
-        cp.owner = OWNER;
-        cp.governance = GOV;
-        cp.liqFee = MembraneConstants.MAX_LIQ_FEE + 1;
+        Cdp.ConstructorParams memory badCp;
+        badCp.owner = OWNER;
+        badCp.governance = GOV;
+        badCp.liqFee = MembraneConstants.MAX_LIQ_FEE + 1;
         vm.expectRevert();
-        new Cdp(cp);
+        new Cdp(badCp);
     }
 
     function test_Constructor_RejectsAffiliateFeeAboveCap() public {
-        Cdp.ConstructorParams memory cp;
-        cp.owner = OWNER;
-        cp.governance = GOV;
-        cp.affiliateFeeMax = MembraneConstants.MAX_AFFILIATE_FEE + 1;
+        Cdp.ConstructorParams memory badCp;
+        badCp.owner = OWNER;
+        badCp.governance = GOV;
+        badCp.affiliateFeeMax = MembraneConstants.MAX_AFFILIATE_FEE + 1;
         vm.expectRevert();
-        new Cdp(cp);
+        new Cdp(badCp);
     }
 
     // -----------------------------------------------------------------
@@ -1099,6 +1155,97 @@ contract CdpTest is Test {
         vm.prank(LIQ);
         vm.expectRevert(Cdp.InsolventAfterAction.selector);
         cdp.liquidate(pid, ALICE);
+    }
+
+    // -----------------------------------------------------------------
+    // F2/F3/F4 — deposit/withdraw audit fixes
+    // -----------------------------------------------------------------
+
+    /// Deploy default: `debtMinimum == 0` is the sentinel for "use
+    /// MembraneDeploymentDefaults.DEBT_MINIMUM" (~$100), applied at construction
+    /// so the deployer need not pass it. A non-zero value is used as-is.
+    function test_Constructor_DebtMinimumDefaultsWhenZero() public {
+        cp.debtMinimum = 0;
+        Cdp c = new Cdp(cp);
+        assertEq(c.debtMinimum(), MembraneDeploymentDefaults.DEBT_MINIMUM, "0 -> default");
+        assertEq(c.debtMinimum(), 100e18, "~$100");
+
+        cp.debtMinimum = 7e18;
+        Cdp c2 = new Cdp(cp);
+        assertEq(c2.debtMinimum(), 7e18, "non-zero used as-is");
+    }
+
+    /// F3: depositing a denom with no registered ERC20 reverts (was credited
+    /// "accounting-only" — phantom collateral).
+    function test_F3_Deposit_RevertsOnUnregisteredCollateral() public {
+        bytes32 foo = bytes32("FOO");
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(Cdp.UnregisteredCollateral.selector, foo));
+        cdp.deposit(0, ALICE, _funds(foo, 1e18));
+    }
+
+    /// F4: a fee-on-transfer token credits the RECEIVED amount (98), not the
+    /// nominal amount (100) — so position collateral matches the vault balance.
+    function test_F4_Deposit_CreditsReceivedNotNominal() public {
+        MockFeeToken ft = new MockFeeToken();
+        vm.prank(OWNER);
+        cdp.setAssetToken(ATOM, address(ft)); // ATOM is Collateral-registered (genesis)
+        ft.mint(ALICE, 100e18);
+        vm.prank(ALICE);
+        ft.approve(address(cdp), type(uint256).max);
+
+        vm.prank(ALICE);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 100e18));
+
+        // 2% fee → 98 received. ATOM price 1 → collateral value 98, not 100.
+        assertEq(cdp.positionCollateralValue(pid), 98e18, "credits received (98), not nominal (100)");
+    }
+
+    /// F2: withdraw reverts when a NON-withdrawn collateral asset has an unsafe
+    /// price (the solvency check values all collateral, so all must be safe).
+    function test_F2_Withdraw_RevertsWhenOtherAssetPriceUnsafe() public {
+        uint256 pid = _depositAtom(ALICE, 100e18); // ATOM
+        vm.prank(ALICE);
+        cdp.deposit(pid, ALICE, _funds(NEWASSET, 100e18)); // add NEWASSET
+
+        mockOracle.setUnsafe(NEWASSET, true); // non-withdrawn asset unsafe
+
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(Cdp.PriceUnsafe.selector, NEWASSET));
+        cdp.withdraw(pid, _funds(ATOM, 10e18)); // withdrawing ATOM (which IS safe)
+    }
+
+    // -----------------------------------------------------------------
+    // Peg-debt drain fix — peg debt was minted but NEVER repayable
+    // -----------------------------------------------------------------
+
+    /// Regression: before the fix, `peg_rate_segments` was created by
+    /// `increaseDebt(pegDebt=true)` but never drained by repay/close/liquidate,
+    /// so peg debt could never be repaid and totalPositionDebt counted it
+    /// forever. After the fix, repay drains the regular pool then the peg pool.
+    function test_PegDebt_CanBeRepaid() public {
+        MockTransmuterPegSwap pegTm = new MockTransmuterPegSwap();
+        vm.prank(OWNER);
+        cdp.setTransmuterForPeg(address(pegTm));
+
+        uint256 pid = _depositAtom(ALICE, 1_000e18);
+
+        CdpFixedRate.DebtSplit memory split;
+        split.pegVariable = 1e18; // 100% into the peg variable pool
+
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 50e18, true, split);
+
+        assertEq(cdp.positionDebt(pid), 50e18, "peg debt counts toward total");
+        assertGt(cdp.pegRateSegmentsLength(pid), 0, "peg segment created");
+
+        // Give ALICE CDT and repay the whole peg debt.
+        _mintAndApprove(ALICE, 50e18);
+        vm.prank(ALICE);
+        cdp.repay(pid, ALICE, 50e18, ATOM);
+
+        assertEq(cdp.positionDebt(pid), 0, "peg debt fully repaid (impossible before fix)");
+        assertEq(cdp.pegRateSegmentsLength(pid), 0, "peg segments drained");
     }
 
     // -----------------------------------------------------------------

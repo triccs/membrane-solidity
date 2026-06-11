@@ -81,10 +81,12 @@ interface IDebtBurnSite {
 ///         - AUC-C-01 / A-D-01: `swapForFee` now PULLS the CDT-quoted `paid`
 ///           from the caller AND PUSHES `payout` of the fee asset to them.
 ///           A per-denom `feeAssetToken` registry resolves bytes32 ↦ IERC20.
-///           The full Rust proceeds-router (oracle reads, RevDist /
-///           Staking / Disco distribution) remains TODO(remediation) — the
-///           default route is "hold CDT in this contract"; admins forward
-///           via `sweepCdtTo`. See A-D-01 follow-ups in parity report.
+///           AUC-D-01 (DONE): `swapForFee` forwards gross CDT proceeds to the
+///           RevenueDistributor, which owns the junior/senior/disco/reserve
+///           four-way split. While the router is unwired (pre-launch), proceeds
+///           are tracked per-denom and SWEPT to the router the moment it is
+///           wired at `initialize` (`_sweepHeldProceedsToRouter`), so nothing is
+///           left for an admin sweep.
 ///         - AUC-C-02 / A-D-03: `clearBadDebtFreeze` is now called on BOTH
 ///           termination edges (MBRN exhausted OR CDT covered) AND on
 ///           admin `removeAuction` paths, before allocation deletion.
@@ -206,6 +208,14 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
     ///         here. Default `address(0)` ⇒ legacy "hold CDT + admin-sweep"
     ///         mode (the AUC-D-01 PARTIAL state — owner can pocket proceeds).
     IRevDistRevenueRouter public revenueRouter;
+
+    /// @notice AUC-D-01 completion: CDT proceeds accumulated per fee-denom while
+    ///         the router is unwired (legacy mode). When the router is wired at
+    ///         `initialize`, these are swept to it (recordRevenue per denom) so
+    ///         no legacy proceeds are left for an admin sweep. `_heldDenoms`
+    ///         is the iterable key set (mappings aren't enumerable).
+    mapping(bytes32 => uint256) public heldProceeds;
+    bytes32[] internal _heldDenoms;
 
     /// @notice REMEDIATION (A-D-09): the Debt contract — the canonical site
     ///         for burning CDT against outstanding `cdt_minted`. Default
@@ -474,9 +484,12 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
             router.recordRevenue(denom, paid);
             emit ProceedsForwardedToRevDist(denom, address(router), paid);
         } else {
-            // Legacy mode: CDT remains in this contract. Owner forwards via
-            // `sweepCdtTo` once a router lands. The watch event lets
-            // off-chain monitoring flag unrouted swaps.
+            // Legacy mode: CDT remains in this contract, tracked per-denom so it
+            // can be swept to the router the moment one is wired at `initialize`
+            // (AUC-D-01 completion). The watch event still lets off-chain
+            // monitoring flag unrouted swaps.
+            if (heldProceeds[denom] == 0) _heldDenoms.push(denom);
+            heldProceeds[denom] += paid;
             emit ProceedsHeldForSweep(denom, paid);
         }
         // [/STEP 5]
@@ -865,6 +878,12 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
         revenueRouter = IRevDistRevenueRouter(revenueRouter_);
         emit RevenueRouterUpdated(prevRouter, revenueRouter_);
 
+        // AUC-D-01 completion: any CDT proceeds held while the router was unwired
+        // are swept to the now-wired router, so they cannot be admin-pocketed.
+        if (revenueRouter_ != address(0)) {
+            _sweepHeldProceedsToRouter(IRevDistRevenueRouter(revenueRouter_));
+        }
+
         address prevBurn = address(debtBurnSite);
         debtBurnSite = IDebtBurnSite(debtBurnSite_);
         emit DebtBurnSiteUpdated(prevBurn, debtBurnSite_);
@@ -908,6 +927,29 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
         cdt.safeTransfer(to, amount);
         emit CdtSwept(to, amount);
         _checkInvariants();
+    }
+
+    /// @notice AUC-D-01 completion — forward every per-denom proceed held during
+    ///         legacy mode to the now-wired router, using the same pattern as
+    ///         `swapForFee` STEP 5 (safeTransfer CDT, then recordRevenue), and
+    ///         clear the trackers.
+    /// @dev    Requires this Auction to be an authorised RevDist revenue source
+    ///         (`setRevenueSource(auction, true)`) when held proceeds exist; in
+    ///         the normal deploy (router wired before any swap) `_heldDenoms` is
+    ///         empty and this is a no-op.
+    function _sweepHeldProceedsToRouter(IRevDistRevenueRouter router) internal {
+        uint256 n = _heldDenoms.length;
+        for (uint256 i = 0; i < n; ++i) {
+            bytes32 d = _heldDenoms[i];
+            uint256 amt = heldProceeds[d];
+            if (amt > 0) {
+                heldProceeds[d] = 0;
+                cdt.safeTransfer(address(router), amt);
+                router.recordRevenue(d, amt);
+                emit ProceedsForwardedToRevDist(d, address(router), amt);
+            }
+        }
+        delete _heldDenoms;
     }
 
     /// @inheritdoc MembraneAccessControl
@@ -1003,11 +1045,11 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
     }
 
     /// @dev qnt:121-131 — `total = initial + increase * ticks`, capped at 99%.
-    ///      PORT NOTE (A-D-11): Rust skips the delay window entirely when
-    ///      `desired_asset == mbrn_denom`. The MBRN-bypass branch is
-    ///      TODO(remediation) until the full proceeds router lands.
+    ///      A-D-11 (DONE): the delay window is skipped (0) when the contract's
+    ///      desired asset is MBRN, the configured delay otherwise — matching Rust
+    ///      `auction/src/contracts.rs:455` (`config.desired_asset == config.mbrn_denom`).
     function _getDiscountRatio(uint64 auctionStart) internal view returns (uint256) {
-        uint256 delayS = config.delayWindowM * 60;
+        uint256 delayS = (config.desiredAsset == config.mbrnDenom) ? 0 : config.delayWindowM * 60;
         uint256 nowTs = block.timestamp;
         if (nowTs <= uint256(auctionStart) + delayS) {
             return config.initialDiscount;

@@ -41,6 +41,7 @@ contract MockSeniorM is ITransmuterSeniorAbsorber {
     function absorbFromSenior(bytes32, uint256 a) external pure returns (uint256, uint256) { return (0, a); }
 }
 contract MockEngineM is ILiquidationEngine {
+    function liquidate(uint256 _mpid, address _mowner, address) external { this.liquidate(_mpid, _mowner); } // Min-2: 3-arg overload
     function liquidate(uint256, address) external {}
 }
 contract MockDiscoOracle is IDiscoOracle {

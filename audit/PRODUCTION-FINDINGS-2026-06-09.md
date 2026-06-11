@@ -4,8 +4,20 @@ Source: the L8 `audit-recall` **precision control** (auditing unmutated producti
 these; each was cross-checked against the Rust source-of-truth in `membrane-core`. These are about
 **current code**, not seed mutants. Severity is the proposed rating; confirm before acting.
 
-Status: **fix plan only** — no code changed. Each fix needs its own review + differential (L6) test
-against Rust traces before merge.
+Status: **ALL IMPLEMENTED + tested (2026-06-10).** Each fix shipped with regression tests; full
+suite green (Cdp 107, LiquidationEngine 46, Auction 79, PartialLiquidation 8, Cdp/LE invariants
+24+29). Summary:
+- **F1** — partial-liquidation parity: engine targets only the repay amount (Rust `get_repay_quantities`),
+  bad debt decided post-cascade from collateral actually remaining, CDP reduces-not-zeroes the position
+  (reduce collateral + LIFO debt drain, keeps it open) or closes when collateral is exhausted.
+- **F2** — `withdraw` now requires ALL collateral price-safe, not just withdrawn denoms.
+- **F3** — `deposit` rejects unregistered collateral (no phantom credit).
+- **F4** — `deposit` credits the balance-delta received (fee-on-transfer safe).
+- Plus (same session): **peg-debt Critical** (`peg_rate_segments` now drained everywhere),
+  **AUC-D-01** (held proceeds sweep to RevDist on wire), **Min-2** (keeper fee routes to the real
+  liquidator via 3-arg `liquidate`), and **LE-D-12** (fell out of F1's `residualDustValue`).
+
+Original plan retained below for reference.
 
 | ID | Title | Severity | Fix risk |
 |---|---|---|---|

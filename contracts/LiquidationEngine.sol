@@ -7,6 +7,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 import {MembraneAccessControl} from "./lib/AccessControl.sol";
 import {MembraneConstants} from "./lib/Constants.sol";
 import {MembraneMath} from "./lib/Math.sol";
+import {MembraneDeploymentDefaults} from "./lib/DeploymentDefaults.sol";
 import {
     ILiquidationEngine,
     ILiqQueueLiquidate,
@@ -485,6 +486,12 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         liqFee = liqFee_;
         liquidationDelay = liquidationDelay_;
         creditDenom = creditDenom_;
+        // F1 deploy defaults — applied at instantiation so the deployer need not
+        // call the setters. Governance can still change them later via
+        // `setResidualDustValue` / `setLiqDebtMinimum`. Keep `liqDebtMinimum` in
+        // step with the CDP's `debtMinimum` (see MembraneDeploymentDefaults).
+        residualDustValue = MembraneDeploymentDefaults.RESIDUAL_DUST_VALUE;
+        liqDebtMinimum = MembraneDeploymentDefaults.DEBT_MINIMUM;
     }
 
     // -----------------------------------------------------------------
@@ -671,8 +678,25 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         collateral via `_step3_lqQueueTransfer`; without the guard
     ///         a re-entry could double-route bad debt.
     function liquidate(uint256 positionId, address owner_) external override nonReentrant {
+        _runLiquidation(positionId, owner_, msg.sender);
+    }
+
+    /// @notice Min-2 fix: liquidate routing the caller fee to `caller_`. The CDP
+    ///         forwards the REAL liquidator here so the keeper fee reaches them
+    ///         instead of the CDP (which is `msg.sender` when CDP calls the
+    ///         engine). Permissionless like the 2-arg form; `caller_` only sets
+    ///         the caller-fee recipient.
+    function liquidate(uint256 positionId, address owner_, address caller_)
+        external
+        override
+        nonReentrant
+    {
+        _runLiquidation(positionId, owner_, caller_);
+    }
+
+    function _runLiquidation(uint256 positionId, address owner_, address caller_) internal {
         if (owner_ == address(0)) revert ZeroAddress();
-        emit LiquidationStarted(positionId, owner_, msg.sender);
+        emit LiquidationStarted(positionId, owner_, caller_);
 
         // F1: invalidate any prior stashed result up front. Only a completed
         // cascade re-validates it; early-exit paths leave it invalid so CDP
@@ -683,7 +707,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         LiquidationPropagation memory p;
         p.positionId = positionId;
         p.positionOwner = owner_;
-        p.caller = msg.sender;
+        p.caller = caller_;
         p.outcome = LiquidationOutcome.Pending;
 
         // Step 1 → Step 1.5 → Step 2 → (early-exit on timer-only path) Step 9 → 3 → 4 → 5 → 6 → 7 → 8.
@@ -1609,11 +1633,13 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     // Reply ID:  BAD_DEBT_CHECK_REPLY (Rust reply.rs:74)
     // Next step: terminal — fires once the chain completes.
     // Role:      kicks off the optional MBRN sale on residual debt.
-    // Notes:     REMEDIATION TODO (LE-D-12 / Finding #8 deferred): the
-    //            `< $1 residual` collateral threshold is not yet wired —
-    //            ALL residual bad debt routes to the MBRN sale, regardless
-    //            of remaining collateral value. Document accepted, narrow
-    //            divergence from Rust.
+    // Notes:     LE-D-12 (ADDRESSED via F1 partial liquidation): bad debt is
+    //            non-zero ONLY when the position's collateral is exhausted
+    //            (remaining value <= `residualDustValue`). A position that keeps
+    //            collateral worth more than the dust floor settles as a partial
+    //            (bad debt 0) and never reaches the MBRN sale. Set
+    //            `residualDustValue` to the "$1" floor to realise the Rust
+    //            threshold exactly.
     // =================================================================
 
     /// @dev qnt:743-751 — kick off the optional MBRN sale (qnt:759-768
@@ -1641,9 +1667,10 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         IDebtAuctionStarter da = debtAuction;
         if (address(da) == address(0)) return;
         bytes32 cd = creditDenom == bytes32(0) ? bytes32("cdt") : creditDenom;
-        // TODO(remediation) LE-D-12: skip the auction when the position has
-        // remaining collateral worth ≥ $1 (Rust threshold). Awaiting a
-        // `positionView.residualCollateralValue` extension.
+        // LE-D-12 (addressed via F1): we only reach here when badDebt > 0, which
+        // now requires the collateral to be exhausted (<= residualDustValue), so
+        // positions retaining collateral above the dust floor are already
+        // skipped — the Rust "skip when residual collateral >= $1" behavior.
         da.startMBRNSale(cd, badDebt);
         emit MBRNSaleStarted(p.positionId, cd, badDebt);
     }
