@@ -59,6 +59,24 @@ interface IDebtBurnSite {
     function burnAgainstBadDebt(uint256 amount) external;
 }
 
+/// @title ICdpBlacklistExtraction
+/// @notice Net-new (PORT NOTE: no Quint parity) cross-organ stub for the USDC
+///         blacklist auction. The CDP holds per-position USDC custody clones;
+///         the Auction reads their blacklist state, quotes the frozen amount,
+///         and on settlement asks the CDP to repay the position's debt with the
+///         proceeds + detach the clone (sold path) or route the position into
+///         the bad-debt cycle (unsold path). Default `address(0)` ⇒ the
+///         blacklist auction is disabled.
+interface ICdpBlacklistExtraction {
+    function isUsdcCloneBlacklisted(uint256 positionId) external view returns (bool);
+    function quoteFrozenAuction(uint256 positionId)
+        external
+        view
+        returns (address clone, uint256 usdcAmount, address positionOwner);
+    function extractFrozenUsdc(uint256 positionId, address winner, uint256 proceeds, address sendExcessTo) external;
+    function routeFrozenToBadDebt(uint256 positionId) external;
+}
+
 /// @title  Auction
 /// @notice Solidity port of `specs/quint/organs/auction.qnt` (398 lines).
 ///         Hosts (a) per-asset fee auctions decayed via a discount curve and
@@ -157,6 +175,20 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
         address supplier;
     }
 
+    /// @notice Net-new (PORT NOTE: no Quint parity). A Dutch auction that sells
+    ///         ALL of a position's frozen (blacklisted) USDC for CDT. Proceeds
+    ///         repay the position's debt; any excess goes to `sendExcessTo`.
+    ///         Keyed by the source position id (one per position).
+    struct BlacklistAuction {
+        uint256 sourcePositionId;
+        address custodyClone;
+        uint256 frozenUsdcAmount; // total frozen USDC being auctioned (face)
+        address sendExcessTo; // proceeds above the position's debt (default: owner)
+        uint64 auctionStartTime;
+        uint64 auctionEndTime; // past this, unsettled ⇒ failed ⇒ bad-debt route
+        bool exists;
+    }
+
     /// @notice qnt:68-88 — auctioneer config. Mutable via timelocked
     ///         `requestConfigChange` / `executeConfigChange`.
     struct Config {
@@ -242,6 +274,25 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
     mapping(bytes32 => IERC20) public feeAssetToken;
 
     // -----------------------------------------------------------------
+    // USDC blacklist auction (net-new; PORT NOTE: no Quint parity)
+    // -----------------------------------------------------------------
+
+    /// @notice CDP cross-organ target for the blacklist auction. Default
+    ///         address(0) ⇒ blacklist auctions disabled. Owner-set.
+    ICdpBlacklistExtraction public cdpBlacklistExtraction;
+
+    /// @notice Per-position frozen-USDC auction (keyed by source position id).
+    mapping(uint256 => BlacklistAuction) public blacklistAuctions;
+
+    /// @notice How long a blacklist auction stays open before it can be
+    ///         concluded unsold and routed to the bad-debt cycle. Owner-set;
+    ///         defaults to 7 days. Bounded by [1h, 30d].
+    uint64 public blacklistAuctionDuration = 7 days;
+
+    uint64 internal constant MIN_BLACKLIST_AUCTION_DURATION = 1 hours;
+    uint64 internal constant MAX_BLACKLIST_AUCTION_DURATION = 30 days;
+
+    // -----------------------------------------------------------------
     // Errors
     // -----------------------------------------------------------------
 
@@ -271,6 +322,17 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
     ///         only legitimate exit for swap proceeds is the four-way split
     ///         inside `swapForFee`.
     error RouterAlreadyWired();
+
+    // USDC blacklist auction (net-new)
+    error BlacklistAuctionDisabled();
+    error BlacklistAuctionActive(uint256 positionId);
+    error BlacklistAuctionNotFound(uint256 positionId);
+    error UsdcNotBlacklisted(uint256 positionId);
+    error NothingToAuction(uint256 positionId);
+    error BlacklistAuctionExpired(uint256 positionId);
+    error BlacklistAuctionStillLive(uint256 positionId);
+    error BlacklistAuctionDurationOutOfRange(uint64 value);
+    error CloneStillFrozen(uint256 positionId);
 
     // =================================================================
     // Runtime invariant violation errors (PHASE-N1).
@@ -315,6 +377,16 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
     event BadDebtBurned(bytes32 indexed asset, uint256 amount);
     event RevenueRouterUpdated(address previous, address current);
     event DebtBurnSiteUpdated(address previous, address current);
+
+    // USDC blacklist auction (net-new)
+    event CdpBlacklistExtractionUpdated(address previous, address current);
+    event BlacklistAuctionDurationUpdated(uint64 previous, uint64 current);
+    event BlacklistAuctionStarted(
+        uint256 indexed positionId, address indexed clone, uint256 usdcAmount, address sendExcessTo, uint64 endTime
+    );
+    event BlacklistAuctionSettled(uint256 indexed positionId, address indexed winner, uint256 price);
+    event BlacklistAuctionCancelled(uint256 indexed positionId);
+    event BlacklistAuctionConcludedUnsold(uint256 indexed positionId);
 
     // -----------------------------------------------------------------
     // Constructor
@@ -903,6 +975,119 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
         feeAssetToken[denom] = token;
         emit FeeAssetTokenUpdated(denom, prev, address(token));
         _checkInvariants();
+    }
+
+    // -----------------------------------------------------------------
+    // USDC blacklist auction (net-new; PORT NOTE: no Quint parity)
+    // -----------------------------------------------------------------
+
+    /// @notice Wire the CDP cross-organ target for blacklist auctions.
+    function setCdpBlacklistExtraction(address target) external onlyOwner {
+        address prev = address(cdpBlacklistExtraction);
+        cdpBlacklistExtraction = ICdpBlacklistExtraction(target);
+        emit CdpBlacklistExtractionUpdated(prev, target);
+    }
+
+    /// @notice Set how long a blacklist auction stays open before it can be
+    ///         concluded unsold. Bounded to [1h, 30d].
+    function setBlacklistAuctionDuration(uint64 duration) external onlyOwner {
+        if (duration < MIN_BLACKLIST_AUCTION_DURATION || duration > MAX_BLACKLIST_AUCTION_DURATION) {
+            revert BlacklistAuctionDurationOutOfRange(duration);
+        }
+        uint64 prev = blacklistAuctionDuration;
+        blacklistAuctionDuration = duration;
+        emit BlacklistAuctionDurationUpdated(prev, duration);
+    }
+
+    /// @notice Open a Dutch auction for a position's frozen (blacklisted) USDC.
+    ///         Permissionless — the on-chain `isUsdcCloneBlacklisted` gate makes
+    ///         it unforgeable.
+    function startBlacklistAuction(uint256 positionId) external nonReentrant {
+        if (address(cdpBlacklistExtraction) == address(0)) revert BlacklistAuctionDisabled();
+        if (blacklistAuctions[positionId].exists) revert BlacklistAuctionActive(positionId);
+        if (!cdpBlacklistExtraction.isUsdcCloneBlacklisted(positionId)) revert UsdcNotBlacklisted(positionId);
+
+        (address clone, uint256 usdcAmount, address positionOwner) =
+            cdpBlacklistExtraction.quoteFrozenAuction(positionId);
+        if (usdcAmount == 0 || clone == address(0)) revert NothingToAuction(positionId);
+
+        uint64 endTime = uint64(block.timestamp) + blacklistAuctionDuration;
+        blacklistAuctions[positionId] = BlacklistAuction({
+            sourcePositionId: positionId,
+            custodyClone: clone,
+            frozenUsdcAmount: usdcAmount,
+            sendExcessTo: positionOwner,
+            auctionStartTime: uint64(block.timestamp),
+            auctionEndTime: endTime,
+            exists: true
+        });
+        emit BlacklistAuctionStarted(positionId, clone, usdcAmount, positionOwner, endTime);
+        _checkInvariants();
+    }
+
+    /// @notice Current CDT price a buyer would pay to settle `positionId`'s
+    ///         blacklist auction. Decays from the USDC face toward a floor as
+    ///         the discount curve grows.
+    function blacklistAuctionPrice(uint256 positionId) external view returns (uint256) {
+        BlacklistAuction memory a = blacklistAuctions[positionId];
+        if (!a.exists) revert BlacklistAuctionNotFound(positionId);
+        return _blacklistPrice(a);
+    }
+
+    function _blacklistPrice(BlacklistAuction memory a) internal view returns (uint256) {
+        uint256 d = _getDiscountRatio(a.auctionStartTime);
+        return MembraneMath.mulRatio(
+            a.frozenUsdcAmount, MembraneMath.DECIMAL_FRACTIONAL - d, MembraneMath.DECIMAL_FRACTIONAL
+        );
+    }
+
+    /// @notice Buy the frozen USDC: pay the discounted CDT price, which the CDP
+    ///         uses to repay the position's debt (excess → original owner); the
+    ///         custody clone is detached to the buyer, who claims directly from
+    ///         it once Circle un-freezes it.
+    function settleBlacklistAuction(uint256 positionId) external nonReentrant returns (uint256 price) {
+        BlacklistAuction memory a = blacklistAuctions[positionId];
+        if (!a.exists) revert BlacklistAuctionNotFound(positionId);
+        if (block.timestamp > a.auctionEndTime) revert BlacklistAuctionExpired(positionId);
+
+        price = _blacklistPrice(a);
+
+        // CEI: clear auction state before external calls.
+        delete blacklistAuctions[positionId];
+
+        // Pull the CDT price from the buyer, let the CDP consume it during
+        // extraction (it pulls `price` from this contract, burns the repaid
+        // portion, and refunds any excess to `sendExcessTo`).
+        if (price > 0) {
+            Tokenfactory.pull(cdt, msg.sender, address(this), price);
+            cdt.forceApprove(address(cdpBlacklistExtraction), price);
+        }
+        cdpBlacklistExtraction.extractFrozenUsdc(positionId, msg.sender, price, a.sendExcessTo);
+
+        emit BlacklistAuctionSettled(positionId, msg.sender, price);
+        _checkInvariants();
+    }
+
+    /// @notice Retire a blacklist auction whose clone Circle has un-frozen —
+    ///         the position can now resolve its USDC normally.
+    function cancelBlacklistAuction(uint256 positionId) external nonReentrant {
+        if (!blacklistAuctions[positionId].exists) revert BlacklistAuctionNotFound(positionId);
+        if (cdpBlacklistExtraction.isUsdcCloneBlacklisted(positionId)) revert CloneStillFrozen(positionId);
+        delete blacklistAuctions[positionId];
+        emit BlacklistAuctionCancelled(positionId);
+    }
+
+    /// @notice Conclude an EXPIRED, unsold blacklist auction: route the
+    ///         position into the bad-debt cycle and hand the unsold clone to
+    ///         the protocol. Permissionless once the auction window has passed.
+    function concludeUnsoldBlacklistAuction(uint256 positionId) external nonReentrant {
+        BlacklistAuction memory a = blacklistAuctions[positionId];
+        if (!a.exists) revert BlacklistAuctionNotFound(positionId);
+        if (block.timestamp <= a.auctionEndTime) revert BlacklistAuctionStillLive(positionId);
+
+        delete blacklistAuctions[positionId];
+        cdpBlacklistExtraction.routeFrozenToBadDebt(positionId);
+        emit BlacklistAuctionConcludedUnsold(positionId);
     }
 
     /// @notice DEPRECATED (Phase O Stream 3.D) — circuit-breaker callable
