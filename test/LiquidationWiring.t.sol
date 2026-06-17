@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {Test} from "forge-std/Test.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+
+import {Cdp, IOracleMin} from "../contracts/Cdp.sol";
+import {CdpInternal} from "../contracts/lib/CdpInternal.sol";
+import {Collateral, IDiscoOracle} from "../contracts/Collateral.sol";
+import {Debt} from "../contracts/Debt.sol";
+import {SystemDiscounts} from "../contracts/SystemDiscounts.sol";
+import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
+import {LiquidationEngine} from "../contracts/LiquidationEngine.sol";
+import {ISellWallRouter} from "../contracts/interfaces/ISellWallRouter.sol";
+import {
+    IRevDistReserveAbsorber,
+    ILtvDiscoQueueAuction,
+    ITransmuterJuniorAbsorber,
+    ITransmuterSeniorAbsorber,
+    ITransmuterTrancheView,
+    ICdpBadDebtSink
+} from "../contracts/interfaces/IPhaseD.sol";
+
+// ---- mocks ----
+
+contract LW_Reserve is IRevDistReserveAbsorber {
+    function absorbFromReserve(uint256) external pure returns (uint256) {
+        return 0;
+    }
+}
+
+contract LW_Disco is ILtvDiscoQueueAuction {
+    uint256 public reservedTotal;
+
+    function queueAuction(bytes32, uint256 residual) external returns (uint256) {
+        reservedTotal += residual;
+        return residual;
+    }
+}
+
+contract LW_Oracle is IOracleMin {
+    mapping(bytes32 => uint256) public prices;
+
+    function setPrice(bytes32 a, uint256 p) external {
+        prices[a] = p;
+    }
+
+    function getPrice(bytes32 a) external view returns (uint256, uint256) {
+        return (prices[a], block.timestamp);
+    }
+
+    function isPriceSafe(bytes32) external pure returns (bool) {
+        return true;
+    }
+}
+
+contract LW_DiscoStub is IDiscoOracle {
+    mapping(bytes32 => uint256) public ltvs;
+
+    function setLtv(bytes32 a, uint256 v) external {
+        ltvs[a] = v;
+    }
+
+    function queryAverageLTV(bytes32 a) external view returns (uint256) {
+        return ltvs[a];
+    }
+}
+
+/// @notice Sell-wall router test double: the CDP sends it collateral, it mints
+///         CDT (the swap proceeds) back to the CDP at a settable rate.
+contract MockSellWallRouter is ISellWallRouter {
+    MembraneToken public cdt;
+    uint256 public rateFrac = 1e18; // CDT out per token in (DECIMAL_FRACTIONAL)
+
+    constructor(MembraneToken cdt_) {
+        cdt = cdt_;
+    }
+
+    function setRate(uint256 r) external {
+        rateFrac = r;
+    }
+
+    function sellToCdt(address, /*tokenIn*/ uint256 amountIn, uint256) external returns (uint256 out) {
+        out = amountIn * rateFrac / 1e18;
+        cdt.mint(msg.sender, out); // proceeds back to the CDP
+    }
+}
+
+contract LiquidationWiringTest is Test {
+    Cdp internal cdp;
+    Collateral internal collateral;
+    Debt internal debt;
+    SystemDiscounts internal sysd;
+    LiquidationEngine internal engine;
+    LW_Oracle internal oracle;
+    LW_Disco internal disco;
+    MembraneToken internal cdt;
+    MembraneToken internal atomToken;
+    MockSellWallRouter internal router;
+
+    address internal constant OWNER = address(0xA11CE);
+    address internal constant GOV = address(0xB0B);
+    address internal constant ALICE = address(0x1111);
+    address internal constant LIQ = address(0x3333);
+    address internal constant PROTOCOL = address(0x7777);
+
+    bytes32 internal constant ATOM = bytes32("ATOM");
+    bytes32 internal constant CDT_DENOM = bytes32("CDT");
+
+    function setUp() public {
+        Collateral.AssetParams[] memory genesis = new Collateral.AssetParams[](1);
+        genesis[0].denom = ATOM;
+        genesis[0].temp_ltv = 7e17;
+        genesis[0].max_threshold_to_delay = 1e16; // small  immediate liquidation
+        genesis[0].oracle_source = address(0xFEED);
+        genesis[0].enabled = true;
+
+        collateral = new Collateral(OWNER, GOV, genesis);
+        LW_DiscoStub discoStub = new LW_DiscoStub();
+        discoStub.setLtv(ATOM, 7e17);
+        vm.prank(OWNER);
+        collateral.initialize(address(discoStub), address(0xD15C0));
+
+        cdt = new MembraneToken("Membrane CDT", "CDT", OWNER);
+        atomToken = new MembraneToken("ATOM", "ATOM", OWNER);
+        sysd = new SystemDiscounts(OWNER, GOV);
+        oracle = new LW_Oracle();
+        oracle.setPrice(ATOM, 1e18);
+        oracle.setPrice(CDT_DENOM, 1e18);
+
+        Debt.Basket memory seeded = Debt.Basket({
+            cdt_minted: 1_000_000e18,
+            pending_revenue: 0,
+            debt_cap: 10_000_000e18,
+            base_interest_rate: 5e16,
+            last_accrued: uint64(block.timestamp),
+            circuit_breaker: false
+        });
+        address predictedCdp = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1);
+        debt = new Debt(OWNER, GOV, predictedCdp, IERC20(address(cdt)), seeded, 1e17);
+
+        Cdp.ConstructorParams memory cp;
+        cp.owner = OWNER;
+        cp.governance = GOV;
+        cp.collateral = address(collateral);
+        cp.debtContract = address(debt);
+        cp.systemDiscounts = address(sysd);
+        cp.oracle = address(oracle);
+        cp.liqFee = 0;
+        cp.affiliateFeeMax = 5e16;
+        cp.debtMinimum = 1;
+        cp.liquidationStatLimit = 100;
+        cp.baseInterestRate = 5e16;
+        cp.maxAdaptiveRate = 1e18;
+        cdp = new Cdp(cp);
+        require(address(cdp) == predictedCdp, "cdp prediction");
+
+        engine = new LiquidationEngine(OWNER, GOV, 0, 1, CDT_DENOM);
+        router = new MockSellWallRouter(cdt);
+
+        vm.startPrank(OWNER);
+        cdt.grantRole(cdt.MINTER_ROLE(), address(debt));
+        cdt.grantRole(cdt.MINTER_ROLE(), OWNER);
+        cdt.grantRole(cdt.MINTER_ROLE(), address(router)); // router mints swap proceeds
+        cdt.grantRole(cdt.BURNER_ROLE(), address(cdp));
+        atomToken.grantRole(atomToken.MINTER_ROLE(), OWNER);
+        debt.initialize(address(0), address(0xDEADBEEF));
+        vm.stopPrank();
+
+        LW_Reserve mReserve = new LW_Reserve();
+        disco = new LW_Disco();
+
+        vm.startPrank(OWNER);
+        cdp.initialize(
+            address(0xA0C),      // auction (unused here)
+            address(engine),     // liquidationEngine
+            address(disco),      // ltvDisco
+            address(oracle),     // oracle
+            address(mReserve),   // revenueDistributor
+            address(0),          // transmuterJunior
+            address(0)           // transmuterSenior
+        );
+        cdp.registerSupplyCap(ATOM, 10_000_000e18);
+        cdp.setAssetToken(ATOM, address(atomToken));
+        cdp.setSellWallRouter(address(router));
+
+        // Wire the engine to use the CDP as BOTH position view and fee extractor.
+        engine.initialize(
+            address(cdp),   // badDebtSink
+            address(0),     // debtAuction
+            address(cdp),   // feeExtractor
+            address(0),     // liqQueue (skip queue  sell wall covers)
+            address(cdp),   // positionView
+            PROTOCOL,       // protocolFeeRecipient
+            address(0)      // transmuterAssign
+        );
+        engine.setCdtToken(IERC20(address(cdt)));
+        engine.setCollateralToken(ATOM, IERC20(address(atomToken)));
+        vm.stopPrank();
+
+        vm.startPrank(OWNER);
+        atomToken.mint(ALICE, 1_000_000e18);
+        vm.stopPrank();
+        vm.prank(ALICE);
+        atomToken.approve(address(cdp), type(uint256).max);
+    }
+
+    function _openIndebted(uint256 atomAmt, uint256 borrow) internal returns (uint256 pid) {
+        vm.startPrank(ALICE);
+        pid = cdp.deposit(0, ALICE, _funds(ATOM, atomAmt));
+        cdp.increaseDebt(pid, ATOM, borrow);
+        vm.stopPrank();
+    }
+
+    function _funds(bytes32 d, uint256 a) internal pure returns (CdpInternal.Fund[] memory f) {
+        f = new CdpInternal.Fund[](1);
+        f[0] = CdpInternal.Fund({denom: d, amount: a});
+    }
+
+    // =====================================================================
+
+    function test_Liquidate_SellWall_SeizesCollateralAndRepaysDebt() public {
+        uint256 pid = _openIndebted(100e18, 50e18); // 100 ATOM @ $1 backs 50 CDT (LTV 50%)
+        oracle.setPrice(ATOM, 6e17); // drop to $0.60  value 60, LTV 83% > 70%  insolvent
+        router.setRate(6e17); // router pays $0.60 of CDT per ATOM
+
+        uint256 debtBefore = cdp.positionDebt(pid);
+        uint256 atomInCdpBefore = atomToken.balanceOf(address(cdp));
+        uint256 cdtSupplyBefore = cdt.totalSupply();
+
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+
+        // Debt was repaid (engine ran the real cascade: positionCollateral +
+        // sell wall via the CDP).
+        assertLt(cdp.positionDebt(pid), debtBefore, "debt reduced by liquidation");
+        // ATOM left the CDP (sold to the router + caller fee).
+        assertLt(atomToken.balanceOf(address(cdp)), atomInCdpBefore, "collateral seized from CDP");
+        // The router received ATOM and minted CDT that the CDP burned  net CDT
+        // supply change reflects the burn of swap proceeds.
+        assertGt(atomToken.balanceOf(address(router)), 0, "router received collateral to sell");
+        // creditMinted (system debt ledger) dropped.
+        assertLt(cdt.totalSupply(), cdtSupplyBefore + 1, "swap proceeds burned, not net-minted");
+    }
+
+    function test_PositionCollateral_PricesFrozenAssetsConsistently() public {
+        uint256 pid = _openIndebted(100e18, 50e18);
+        (bytes32[] memory assets, uint256[] memory amounts,, uint256[] memory prices,,,, uint256 currentLtv, bool frozen)
+        = cdp.positionCollateral(pid, ALICE);
+        assertEq(assets.length, 1);
+        assertEq(amounts[0], 100e18);
+        assertEq(prices[0], 1e18);
+        assertEq(currentLtv, 5e17, "50/100 = 50% LTV");
+        assertFalse(frozen, "price-safe oracle  not frozen");
+    }
+}

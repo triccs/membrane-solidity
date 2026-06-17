@@ -235,6 +235,21 @@ contract MockFeeExtractor is ICollateralFeeExtractor {
         }
     }
 
+    /// @notice Configurable realized sell-wall proceeds (default 0 ⇒ no-op).
+    uint256 public sellWallRealized;
+
+    function setSellWallRealized(uint256 amount) external {
+        sellWallRealized = amount;
+    }
+
+    function sellCollateralViaWall(uint256, address, bytes32[] calldata, uint256[] calldata, uint256)
+        external
+        view
+        returns (uint256)
+    {
+        return sellWallRealized;
+    }
+
     function callsLength() external view returns (uint256) {
         return calls.length;
     }
