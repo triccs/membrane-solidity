@@ -12,6 +12,8 @@ import {SystemDiscounts} from "../contracts/SystemDiscounts.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {LiquidationEngine} from "../contracts/LiquidationEngine.sol";
 import {ISellWallRouter} from "../contracts/interfaces/ISellWallRouter.sol";
+import {UsdcCustody, IUsdcCustody} from "../contracts/lib/UsdcCustody.sol";
+import {MockFiatToken} from "./mocks/MockFiatToken.sol";
 import {
     IRevDistReserveAbsorber,
     ILtvDiscoQueueAuction,
@@ -97,6 +99,11 @@ contract LiquidationWiringTest is Test {
     MembraneToken internal cdt;
     MembraneToken internal atomToken;
     MockSellWallRouter internal router;
+    MockFiatToken internal usdc;
+    UsdcCustody internal custodyImpl;
+
+    bytes32 internal constant USDC = bytes32("USDC");
+    address internal constant TREASURY = address(0x7778);
 
     address internal constant OWNER = address(0xA11CE);
     address internal constant GOV = address(0xB0B);
@@ -108,24 +115,33 @@ contract LiquidationWiringTest is Test {
     bytes32 internal constant CDT_DENOM = bytes32("CDT");
 
     function setUp() public {
-        Collateral.AssetParams[] memory genesis = new Collateral.AssetParams[](1);
+        Collateral.AssetParams[] memory genesis = new Collateral.AssetParams[](2);
         genesis[0].denom = ATOM;
         genesis[0].temp_ltv = 7e17;
         genesis[0].max_threshold_to_delay = 1e16; // small  immediate liquidation
         genesis[0].oracle_source = address(0xFEED);
         genesis[0].enabled = true;
+        genesis[1].denom = USDC;
+        genesis[1].temp_ltv = 9e17;
+        genesis[1].max_threshold_to_delay = 1e16;
+        genesis[1].oracle_source = address(0xFEED);
+        genesis[1].enabled = true;
 
         collateral = new Collateral(OWNER, GOV, genesis);
         LW_DiscoStub discoStub = new LW_DiscoStub();
         discoStub.setLtv(ATOM, 7e17);
+        discoStub.setLtv(USDC, 9e17);
         vm.prank(OWNER);
         collateral.initialize(address(discoStub), address(0xD15C0));
 
         cdt = new MembraneToken("Membrane CDT", "CDT", OWNER);
         atomToken = new MembraneToken("ATOM", "ATOM", OWNER);
+        usdc = new MockFiatToken("USD Coin", "USDC");
+        custodyImpl = new UsdcCustody();
         sysd = new SystemDiscounts(OWNER, GOV);
         oracle = new LW_Oracle();
         oracle.setPrice(ATOM, 1e18);
+        oracle.setPrice(USDC, 1e18);
         oracle.setPrice(CDT_DENOM, 1e18);
 
         Debt.Basket memory seeded = Debt.Basket({
@@ -181,8 +197,14 @@ contract LiquidationWiringTest is Test {
             address(0)           // transmuterSenior
         );
         cdp.registerSupplyCap(ATOM, 10_000_000e18);
+        cdp.registerSupplyCap(USDC, 10_000_000e18);
         cdp.setAssetToken(ATOM, address(atomToken));
+        cdp.setAssetToken(USDC, address(usdc));
         cdp.setSellWallRouter(address(router));
+        // USDC blacklist-isolation wiring.
+        cdp.setUsdcCustodyImpl(address(custodyImpl));
+        cdp.setCustodiedDenom(USDC, true);
+        cdp.setProtocolTreasury(TREASURY);
 
         // Wire the engine to use the CDP as BOTH position view and fee extractor.
         engine.initialize(
@@ -196,11 +218,13 @@ contract LiquidationWiringTest is Test {
         );
         engine.setCdtToken(IERC20(address(cdt)));
         engine.setCollateralToken(ATOM, IERC20(address(atomToken)));
+        engine.setCollateralToken(USDC, IERC20(address(usdc)));
         vm.stopPrank();
 
         vm.startPrank(OWNER);
         atomToken.mint(ALICE, 1_000_000e18);
         vm.stopPrank();
+        usdc.mint(ALICE, 1_000_000e18);
         vm.prank(ALICE);
         atomToken.approve(address(cdp), type(uint256).max);
     }
@@ -241,6 +265,39 @@ contract LiquidationWiringTest is Test {
         assertGt(atomToken.balanceOf(address(router)), 0, "router received collateral to sell");
         // creditMinted (system debt ledger) dropped.
         assertLt(cdt.totalSupply(), cdtSupplyBefore + 1, "swap proceeds burned, not net-minted");
+    }
+
+    function test_Liquidate_FrozenUsdc_RealEngine_PreservesUsdc() public {
+        // Mixed position: 50 ATOM + 100 USDC (custodied) backing 80 CDT.
+        vm.startPrank(ALICE);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 50e18));
+        address clone = cdp.ensureUsdcCustody(pid);
+        usdc.approve(clone, type(uint256).max);
+        cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        cdp.increaseDebt(pid, USDC, 80e18);
+        vm.stopPrank();
+        router.setRate(1e18);
+
+        // Circle freezes the USDC clone. Valued at 0, ATOM (50) < debt (80) ->
+        // at-risk -> liquidatable through the REAL engine.
+        usdc.blacklist(clone);
+
+        uint256 debtBefore = cdp.positionDebt(pid);
+        uint256 cdpAtomBefore = atomToken.balanceOf(address(cdp));
+
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+
+        // *** Reconciliation invariants: the real engine liquidated the NON-frozen
+        // collateral and PRESERVED the frozen USDC (never full-closed/orphaned). ***
+        assertEq(usdc.balanceOf(clone), 100e18, "frozen USDC physically preserved in its clone");
+        assertEq(cdp.usdcCustodyOf(pid), clone, "clone still attached to the position");
+        (,,,, uint256 clen,) = cdp.position(pid);
+        assertEq(clen, 1, "position open, holding only the frozen USDC");
+        assertLt(atomToken.balanceOf(address(cdp)), cdpAtomBefore, "non-frozen ATOM seized by the engine");
+        assertLt(cdp.positionDebt(pid), debtBefore, "debt reduced by the liquidation");
+        // The preserved frozen USDC is now resolvable by the blacklist auction.
+        assertTrue(cdp.isUsdcCloneBlacklisted(pid), "still frozen, pending the auction");
     }
 
     function test_PositionCollateral_PricesFrozenAssetsConsistently() public {

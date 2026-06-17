@@ -61,6 +61,33 @@ contract BL_Engine is ILiquidationEngine {
     bool public liquidateCalled;
     uint256 public lastLiquidatedPid;
 
+    // Optional armed result so a test can simulate the real engine seizing the
+    // non-frozen collateral and leaving the frozen USDC in `remainingAmounts`.
+    bool internal _valid;
+    uint256 internal _rPid;
+    address internal _rOwner;
+    uint256 internal _rRepaid;
+    bool internal _rFully;
+    bytes32[] internal _rDenoms;
+    uint256[] internal _rAmounts;
+
+    function armResult(
+        uint256 pid,
+        address owner_,
+        uint256 repaid,
+        bool fully,
+        bytes32[] memory denoms,
+        uint256[] memory amounts
+    ) external {
+        _valid = true;
+        _rPid = pid;
+        _rOwner = owner_;
+        _rRepaid = repaid;
+        _rFully = fully;
+        _rDenoms = denoms;
+        _rAmounts = amounts;
+    }
+
     function liquidate(uint256 pid, address owner_, address) external {
         this.liquidate(pid, owner_);
     }
@@ -72,10 +99,10 @@ contract BL_Engine is ILiquidationEngine {
 
     function lastLiquidationResult()
         external
-        pure
+        view
         returns (uint256, address, uint256, bool, bool, bytes32[] memory, uint256[] memory)
     {
-        return (0, address(0), 0, false, false, new bytes32[](0), new uint256[](0));
+        return (_rPid, _rOwner, _rRepaid, _rFully, _valid, _rDenoms, _rAmounts);
     }
 }
 
@@ -274,6 +301,18 @@ contract UsdcBlacklistAuctionTest is Test {
         f[0] = CdpInternal.Fund({denom: d, amount: a});
     }
 
+    /// @notice Arm the mock engine to report a liquidation that seized ALL the
+    ///         non-frozen collateral (only `USDC` remains, at `usdcRemaining`)
+    ///         and repaid `repaid` of debt — i.e. the frozen USDC is preserved in
+    ///         `remainingAmounts`, mirroring how the real engine prices it at 0.
+    function _armEngineSeizesAtom(uint256 pid, uint256 usdcRemaining, uint256 repaid) internal {
+        bytes32[] memory rd = new bytes32[](1);
+        rd[0] = USDC;
+        uint256[] memory ra = new uint256[](1);
+        ra[0] = usdcRemaining;
+        mEngine.armResult(pid, ALICE, repaid, false, rd, ra);
+    }
+
     /// @notice Open a position for `user` holding `usdcAmt` USDC (in its clone)
     ///         plus a dust ATOM seed used only to create the position, then
     ///         optionally remove the seed for a USDC-only position.
@@ -428,6 +467,9 @@ contract UsdcBlacklistAuctionTest is Test {
         vm.stopPrank();
         usdc.blacklist(clone);
 
+        // Simulate the engine seizing the non-frozen ATOM and leaving the frozen
+        // USDC in `remainingAmounts` (priced 0, untouched) at full amount.
+        _armEngineSeizesAtom(pid, 100e18, 10e18);
         cdp.liquidate(pid, ALICE);
 
         assertTrue(mEngine.liquidateCalled(), "non-frozen ATOM ran through the engine");
@@ -451,7 +493,8 @@ contract UsdcBlacklistAuctionTest is Test {
         vm.stopPrank();
         usdc.blacklist(clone);
 
-        // 1) regular liquidation first
+        // 1) regular liquidation first (engine seizes ATOM, leaves frozen USDC)
+        _armEngineSeizesAtom(pid, 100e18, 10e18);
         cdp.liquidate(pid, ALICE);
         // 2) auction the frozen USDC
         auction.startBlacklistAuction(pid);

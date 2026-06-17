@@ -1789,43 +1789,25 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [STEP 2: accrue]
         _accruePosition(p);
 
-        // [STEP 2.5: USDC-isolation freeze handling (net-new)]
-        // A blacklisted USDC custody clone cannot be seized (its transfer would
-        // revert). Value it at 0: if the position's SEIZABLE (non-frozen)
-        // collateral already covers the debt, the protocol isn't at risk and the
-        // position is NOT liquidatable — the frozen USDC just sits until Circle
-        // un-freezes it (or the owner auctions it for liquidity).
-        //
-        // If it IS at risk (debt relies on the frozen USDC), the resolution
-        // pipeline is: REGULAR LIQUIDATION FIRST (sell the non-frozen collateral
-        // via the engine, bypassing the frozen USDC) → THEN the blacklist AUCTION
-        // (sell the frozen USDC) → THEN BAD DEBT (only if the auction fails). So
-        // here we run the standard liquidation over the non-frozen collateral and
-        // leave the position OPEN holding [frozen USDC + residual debt], which the
-        // auction (`startBlacklistAuction`) then resolves.
-        {
-            (bool frozen, uint256 fIdx) = _frozenUsdcIdx(positionId);
-            if (frozen) {
-                uint256[] memory zeroed = _resolvePrices(p);
-                zeroed[fIdx] = 0;
-                if (!CdpInternal.insolvent(_loadMemPosition(p), zeroed)) {
-                    revert InsolventAfterAction(); // non-frozen collateral covers it
-                }
-                _liquidateNonFrozenLeavingFrozenResidual(p, positionId, positionOwner);
-                unchecked {
-                    liquidationStatsLength = liquidationStatLimit == 0
-                        ? liquidationStatsLength + 1
-                        : (liquidationStatsLength + 1) % (liquidationStatLimit + 1);
-                }
-                emit PositionLiquidated(positionOwner, positionId);
-                _assertCollateralRateAlignment();
-                return;
-            }
-        }
+        // [STEP 2.5: USDC-isolation freeze awareness (net-new)]
+        // A blacklisted USDC custody clone cannot be seized. We value it at 0 for
+        // the solvency gate, and the engine ALSO prices it 0 in
+        // `positionCollateral` — so the standard cascade liquidates the SEIZABLE
+        // (non-frozen) collateral and leaves the frozen USDC untouched (reported
+        // at full amount in `remainingAmounts`). The frozen position is then left
+        // OPEN holding [frozen USDC + residual debt], which the blacklist auction
+        // resolves next; this is the "regular liquidation FIRST, then auction,
+        // then bad debt" pipeline, handled entirely by the normal path below
+        // (no custom branch — keeps one liquidation code path consistent with the
+        // real engine). If the non-frozen collateral already covers the debt
+        // (solvent at 0), the protocol isn't at risk and the position is NOT
+        // liquidatable.
+        bool frozen = isUsdcCloneBlacklisted(positionId)
+            && _findStoredCassetIdx(p, usdcDenom) != type(uint256).max;
         // [/STEP 2.5]
 
-        // [STEP 2b: solvency check]
-        uint256[] memory prices = _resolvePrices(p);
+        // [STEP 2b: solvency check — frozen USDC valued at 0 when present]
+        uint256[] memory prices = frozen ? _liquidationPrices(p, positionId) : _resolvePrices(p);
         if (!CdpInternal.insolvent(_loadMemPosition(p), prices)) {
             revert InsolventAfterAction();
         }
@@ -1877,7 +1859,12 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 )
             {
                 if (valid && rPid == positionId && rOwner == positionOwner) {
-                    if (fully) {
+                    // A FROZEN position is NEVER fully closed: the frozen USDC
+                    // physically remains (priced 0 to the engine, so it sits in
+                    // `remainingAmounts` at full amount) and must be preserved for
+                    // the blacklist auction. Always apply the partial settlement,
+                    // which keeps the frozen USDC and removes only what was seized.
+                    if (fully && !frozen) {
                         _closePositionFully(p, positionId);
                     } else {
                         _applyPartialLiquidation(p, positionId, rRepaid, remDenoms, remAmounts);
@@ -1886,7 +1873,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 }
             } catch {}
 
-            if (!settled) {
+            // Legacy/mock fallback full-close — but never for a frozen position
+            // (would wipe + orphan the frozen USDC clone).
+            if (!settled && !frozen) {
                 _closePositionFully(p, positionId);
             }
             // [/STEP 4.5]
@@ -1909,8 +1898,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
         // [STEP 6: Invariant B — post-op per-position solvency.] Skip when
         //         the position was wiped by the cascade (B-1 fix sets
-        //         `exists = false` on full liquidation).
-        if (p.exists) {
+        //         `exists = false` on full liquidation), AND skip for a FROZEN
+        //         position: it is intentionally left with residual debt backed by
+        //         the (not-yet-liquidatable) frozen USDC pending the blacklist
+        //         auction, so a real-price solvency assertion would wrongly revert.
+        if (p.exists && !frozen) {
             _assertPositionSolventPostOp(p);
         }
     }
@@ -2907,71 +2899,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         }
         _accruePosition(p);
         _routeFrozenToBadDebtInternal(p, positionId, clone);
-    }
-
-    /// @notice REGULAR LIQUIDATION FIRST: run the standard liquidation engine
-    ///         over the position's NON-frozen collateral (the frozen USDC is
-    ///         bypassed — it can't be seized), reduce the debt by whatever the
-    ///         engine recovers, drop the seized non-frozen collateral, and leave
-    ///         the position OPEN holding only [frozen USDC + residual debt]. The
-    ///         blacklist auction then sells the frozen USDC; bad debt is the last
-    ///         resort if that auction fails.
-    /// @dev    The engine's sell-wall is currently accounting-only across the
-    ///         port (see the engine-wiring plan), so `recovered` is 0 until it is
-    ///         wired — the residual is then the full debt. The structure is
-    ///         correct for the wired case with no further change here.
-    function _liquidateNonFrozenLeavingFrozenResidual(
-        StoredPosition storage p,
-        uint256 positionId,
-        address positionOwner
-    ) internal {
-        // [1] Run the standard engine to seize/sell the NON-frozen collateral and
-        //     read back how much debt it repaid.
-        uint256 recovered;
-        if (address(liquidationEngine) != address(0)) {
-            repayPropagation = LiquidationPropagation({
-                targetOwner: positionOwner,
-                targetPositionId: positionId,
-                caller: msg.sender,
-                totalRepaid: 0,
-                active: true
-            });
-            liquidationEngine.liquidate(positionId, positionOwner, msg.sender);
-            try ILiquidationEngineResult(address(liquidationEngine)).lastLiquidationResult() returns (
-                uint256 rPid, address rOwner, uint256 rRepaid, bool, bool valid, bytes32[] memory, uint256[] memory
-            ) {
-                if (valid && rPid == positionId && rOwner == positionOwner) recovered = rRepaid;
-            } catch {}
-            repayPropagation.active = false;
-        }
-
-        // [2] Apply the recovered repayment to the position's debt.
-        uint256 debt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
-        if (recovered > debt) recovered = debt;
-        if (recovered > 0) {
-            _drainPositionDebt(p, recovered);
-            _reduceDebtLedgers(p.borrowAsset, recovered);
-        }
-
-        // [3] Drop ALL non-frozen collateral (seized/sold by the engine), keeping
-        //     only the frozen USDC. The position stays OPEN with the residual
-        //     debt, ready for the blacklist auction.
-        uint256 usdcIdx = _findStoredCassetIdx(p, usdcDenom);
-        CdpInternal.CAsset memory usdcEntry = p.collateral_assets[usdcIdx];
-        uint256 n = p.collateral_assets.length;
-        for (uint256 i = 0; i < n; ++i) {
-            CdpInternal.CAsset storage c = p.collateral_assets[i];
-            if (c.asset_denom == usdcDenom) continue;
-            uint256 amt = c.asset_amount;
-            if (amt == 0) continue;
-            collateralRateAssurance[c.asset_denom] = CdpInternal.satSub(collateralRateAssurance[c.asset_denom], amt);
-            if (supplyCapIndex[c.asset_denom] != 0) {
-                SupplyCap storage sc = supplyCaps[supplyCapIndex[c.asset_denom] - 1];
-                sc.current = CdpInternal.satSub(sc.current, amt);
-            }
-        }
-        delete p.collateral_assets;
-        p.collateral_assets.push(usdcEntry); // frozen USDC accounting untouched — it stays in the position
     }
 
     /// @notice Shared routing core: feed the position's debt into the existing
