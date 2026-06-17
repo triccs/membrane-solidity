@@ -119,6 +119,21 @@ interface ICollateralFeeExtractor {
     ///         a no-op.
     function pullFee(uint256 positionId, address positionOwner, bytes32 asset, uint256 amount, address recipient)
         external;
+
+    /// @notice Step 5 sell wall: swap the per-asset `amounts` of `denoms` from
+    ///         the position's lockbox to CDT (via the CDP's pluggable sell-wall
+    ///         router), burn the proceeds, and return the CDT repaid. Mirrors
+    ///         Rust `Collateral::AuthorizedSellCollateral`. The engine reduces
+    ///         its in-memory `collateralAmounts` by `amounts` so the CDP's
+    ///         post-cascade settlement reconciles. Returns 0 when no router is
+    ///         wired (sell wall skipped → leftover to the bad-debt cascade).
+    function sellCollateralViaWall(
+        uint256 positionId,
+        address positionOwner,
+        bytes32[] calldata denoms,
+        uint256[] calldata amounts,
+        uint256 minCdtOut
+    ) external returns (uint256 cdtRepaid);
 }
 
 /// @title  IDebtAuctionStarter
@@ -1451,6 +1466,16 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///      covered totalDebt.
     function _step5_sellWall(LiquidationPropagation memory p) internal returns (LiquidationPropagation memory) {
         if (p.totalRepaid >= p.repayTarget) return p;
+
+        // REAL sell wall: when the collateral extractor (the CDP) is wired, swap
+        // leftover collateral → CDT via the CDP's pluggable router and credit the
+        // REALIZED proceeds. Mirrors Rust Collateral::AuthorizedSellCollateral.
+        if (address(feeExtractor) != address(0)) {
+            return _executeSellWall(p);
+        }
+
+        // LEGACY notional path (no extractor wired — Phase C unit tests): read the
+        // position view's notional absorb amount and credit it without a swap.
         ILiquidationPositionView v = positionView;
         uint256 additional;
         if (address(v) != address(0)) {
@@ -1540,6 +1565,63 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
 
             emit SellWallAbsorbed(p.positionId, additional);
         }
+        return p;
+    }
+
+    /// @dev Real sell-wall execution. Computes per-asset collateral sell amounts
+    ///      (proportional to value ratios, capped at holdings) needed to cover
+    ///      the remaining target, hands them to the CDP's `sellCollateralViaWall`
+    ///      (which swaps via the pluggable router and burns the CDT), credits the
+    ///      REALIZED proceeds, and debits the sold collateral so the post-cascade
+    ///      `collateralAmounts` reflect what remains.
+    function _executeSellWall(LiquidationPropagation memory p) internal returns (LiquidationPropagation memory) {
+        uint256 remaining = p.repayTarget - p.totalRepaid; // credit units
+        uint256 n = p.collateralAssets.length;
+        bytes32[] memory sd = new bytes32[](n);
+        uint256[] memory sa = new uint256[](n); // collateral units to sell
+        uint256 written;
+        for (uint256 i = 0; i < n; i++) {
+            if (i >= p.cAssetRatios.length || i >= p.cAssetPrices.length) continue;
+            if (p.cAssetPrices[i] == 0 || p.collateralAmounts[i] == 0) continue;
+            uint256 creditShare = MembraneMath.mulRatio(remaining, p.cAssetRatios[i], MembraneConstants.DECIMAL_FRACTIONAL);
+            if (creditShare == 0) continue;
+            // credit-units → collateral-units: collateral = creditShare * creditPrice / collateralPrice
+            uint256 collToSell = MembraneMath.mulRatio(creditShare, p.creditPrice, p.cAssetPrices[i]);
+            if (collToSell > p.collateralAmounts[i]) collToSell = p.collateralAmounts[i];
+            if (collToSell == 0) continue;
+            sd[written] = p.collateralAssets[i];
+            sa[written] = collToSell;
+            written++;
+        }
+        if (written == 0) return p;
+
+        bytes32[] memory sdT = new bytes32[](written);
+        uint256[] memory saT = new uint256[](written);
+        for (uint256 i = 0; i < written; i++) {
+            sdT[i] = sd[i];
+            saT[i] = sa[i];
+        }
+
+        uint256 realized =
+            ICollateralFeeExtractor(address(feeExtractor)).sellCollateralViaWall(p.positionId, p.positionOwner, sdT, saT, 0);
+
+        // Debit the collateral actually sent to be sold.
+        for (uint256 i = 0; i < written; i++) {
+            for (uint256 j = 0; j < n; j++) {
+                if (p.collateralAssets[j] == sdT[i]) {
+                    p.collateralAmounts[j] = saT[i] >= p.collateralAmounts[j] ? 0 : p.collateralAmounts[j] - saT[i];
+                    break;
+                }
+            }
+        }
+
+        // Credit realized proceeds, capped at the remaining target so the sell
+        // wall can't push totalRepaid past repayTarget and over-liquidate.
+        if (realized > remaining) realized = remaining;
+        p.totalRepaid += realized;
+        p.sellWallDenoms = sdT;
+        p.sellWallAmounts = saT;
+        emit SellWallAbsorbed(p.positionId, realized);
         return p;
     }
 
