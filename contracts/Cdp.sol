@@ -409,6 +409,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @notice positionId ⇒ its USDC custody clone (address(0) = none yet).
     mapping(uint256 => address) public usdcCustodyOf;
 
+    /// @notice Per-position toggle, flipped TRUE by the Auction when this
+    ///         position's frozen USDC has gone through its blacklist auction and
+    ///         it ENDED UNSOLD. Acts as the "auction ended" gate for `liquidate`:
+    ///         once set (and the frozen USDC is all that remains), a normal
+    ///         liquidate call routes the position into the bad-debt cycle and
+    ///         hands the clone to the protocol — so the bot-runnable liquidation
+    ///         path resolves it, not only the stakeholder conclude call. Reset
+    ///         FALSE when a fresh auction starts.
+    mapping(uint256 => bool) public hasGoneThroughUSDCAuction;
+
     /// @notice Recipient of an UNSOLD frozen-USDC clone once a position is
     ///         routed to the bad-debt cycle. Owner-set; falls back to `owner`.
     address public protocolTreasury;
@@ -523,7 +533,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     error CustodyConfigInvalid(bytes32 denom);
     error NoUsdcCustody(uint256 positionId);
     error UsdcCloneNotBlacklisted(uint256 positionId);
-    error FrozenRoutingRequiresUsdcOnly(uint256 positionId);
     error SellWallSlippage(uint256 received, uint256 minOut);
     error PositionNotFound(uint256 positionId);
     error TooManyPositions();
@@ -628,6 +637,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     event UsdcCustodyImplUpdated(address indexed previous, address indexed current);
     event CustodiedDenomUpdated(bytes32 indexed denom, bool custodied);
     event ProtocolTreasuryUpdated(address indexed previous, address indexed current);
+    event UsdcAuctionEndedMarked(uint256 indexed positionId, bool ended);
     event SellWallRouterUpdated(address indexed previous, address indexed current);
     event SellWallExecuted(uint256 indexed positionId, uint256 cdtRepaid);
     event UsdcCustodyDeployed(uint256 indexed positionId, address indexed clone);
@@ -1804,6 +1814,31 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // liquidatable.
         bool frozen = isUsdcCloneBlacklisted(positionId)
             && _findStoredCassetIdx(p, usdcDenom) != type(uint256).max;
+
+        // [STEP 2.6: auction-ended bad-debt route (net-new)]
+        // Once this position's frozen USDC has gone through its blacklist auction
+        // UNSOLD (`hasGoneThroughUSDCAuction` flipped by the Auction) and the
+        // frozen USDC is all that remains, route it into the bad-debt cycle and
+        // hand the clone to the protocol. This runs on the normal `liquidate`
+        // path so any keeper/bot resolves it — not only the stakeholder conclude
+        // call. (Incentive is weak: no value is left in the position.)
+        if (
+            frozen && hasGoneThroughUSDCAuction[positionId]
+                && p.collateral_assets.length == 1
+                && p.collateral_assets[0].asset_denom == usdcDenom
+                && CdpInternal.totalPositionDebt(_loadMemPosition(p)) > 0
+        ) {
+            _routeFrozenToBadDebtInternal(p, positionId, usdcCustodyOf[positionId]);
+            unchecked {
+                liquidationStatsLength = liquidationStatLimit == 0
+                    ? liquidationStatsLength + 1
+                    : (liquidationStatsLength + 1) % (liquidationStatLimit + 1);
+            }
+            emit PositionLiquidated(positionOwner, positionId);
+            _assertCollateralRateAlignment();
+            return;
+        }
+        // [/STEP 2.6]
         // [/STEP 2.5]
 
         // [STEP 2b: solvency check — frozen USDC valued at 0 when present]
@@ -2878,27 +2913,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @notice Route a position whose frozen USDC could NOT be sold into the
     ///         existing bad-debt cascade, and hand the unsold clone to the
     ///         protocol treasury (recovered later if Circle un-freezes).
-    /// @dev    `onlyAuction` — the Auction calls this after a blacklist auction
-    ///         expires unsold (it owns the expiry check). Requires the frozen
-    ///         USDC to be the position's ONLY collateral, i.e. any other
-    ///         collateral has already been liquidated normally; this is the
-    ///         "residual bad debt backed only by frozen USDC" case.
-    function routeFrozenToBadDebt(uint256 positionId) external nonReentrant onlyAuction {
-        StoredPosition storage p = _positions[positionId];
-        if (!p.exists) revert PositionNotFound(positionId);
-        address clone = usdcCustodyOf[positionId];
-        if (clone == address(0)) revert NoUsdcCustody(positionId);
-        if (!_isCloneBlacklisted(clone)) revert UsdcCloneNotBlacklisted(positionId);
-        // Auction-conclude path: only valid once the frozen USDC is the sole
-        // collateral. A position still holding other collateral is healthy on
-        // it — wiping that here would hand the owner's good collateral away.
-        // (The insolvent-mixed case is the LIQUIDATE path, which seizes other
-        // collateral first.)
-        if (p.collateral_assets.length != 1 || p.collateral_assets[0].asset_denom != usdcDenom) {
-            revert FrozenRoutingRequiresUsdcOnly(positionId);
-        }
-        _accruePosition(p);
-        _routeFrozenToBadDebtInternal(p, positionId, clone);
+    /// @dev    `onlyAuction`. The Auction flips this TRUE when a blacklist
+    ///         auction ends unsold (and FALSE when a fresh one starts). It does
+    ///         NOT route to bad debt here — the routing happens on the normal
+    ///         `liquidate` path once this flag is set and the frozen USDC is all
+    ///         that remains, so any keeper/bot already running liquidation
+    ///         resolves the position (the incentive is weak — no value is left —
+    ///         but it rides the existing liquidation infrastructure).
+    function markUsdcAuctionEnded(uint256 positionId, bool ended) external onlyAuction {
+        hasGoneThroughUSDCAuction[positionId] = ended;
+        emit UsdcAuctionEndedMarked(positionId, ended);
     }
 
     /// @notice Shared routing core: feed the position's debt into the existing
