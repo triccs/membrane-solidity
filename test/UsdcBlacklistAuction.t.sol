@@ -429,11 +429,7 @@ contract UsdcBlacklistAuctionTest is Test {
         vm.warp(block.timestamp + auction.blacklistAuctionDuration() + 1);
 
         uint256 reservedBefore = disco.reservedTotal();
-        // Conclude only FLIPS the auction-ended flag (cheap, permissionless).
         auction.concludeUnsoldBlacklistAuction(pid);
-        assertTrue(cdp.hasGoneThroughUSDCAuction(pid), "auction-ended flag set");
-        // A normal liquidate then routes it to bad debt + protocol (bot path).
-        cdp.liquidate(pid, ALICE);
 
         // Position routed to bad debt + closed; clone handed to the protocol.
         // Queued debt = 50 principal + ~7d accrued interest (≈50.5).
@@ -503,40 +499,11 @@ contract UsdcBlacklistAuctionTest is Test {
         // 2) auction the frozen USDC
         auction.startBlacklistAuction(pid);
         vm.warp(block.timestamp + auction.blacklistAuctionDuration() + 1);
-        // 3) unsold → conclude flips the flag → a normal liquidate routes the
-        //    USDC-only frozen residual to bad debt + hands the USDC to protocol.
+        // 3) unsold → bad debt + USDC to protocol
         uint256 reservedBefore = disco.reservedTotal();
         auction.concludeUnsoldBlacklistAuction(pid);
-        assertTrue(cdp.hasGoneThroughUSDCAuction(pid), "auction-ended flag set");
-        cdp.liquidate(pid, ALICE);
         assertGt(disco.reservedTotal() - reservedBefore, 0, "residual debt routed to cascade");
         assertEq(IUsdcCustody(clone).owner(), TREASURY, "frozen USDC to protocol");
-    }
-
-    function test_AuctionEndedFlag_GatesBadDebtRoute() public {
-        (uint256 pid, address clone) = _openUsdcPosition(ALICE, 100e18, true);
-        vm.prank(ALICE);
-        cdp.increaseDebt(pid, USDC, 50e18);
-        usdc.blacklist(clone);
-
-        // Flag NOT set (auction hasn't run/ended): a liquidate must NOT route to
-        // bad debt — the frozen USDC is preserved for the auction.
-        assertFalse(cdp.hasGoneThroughUSDCAuction(pid), "flag starts false");
-        uint256 reservedBefore = disco.reservedTotal();
-        cdp.liquidate(pid, ALICE);
-        assertEq(disco.reservedTotal(), reservedBefore, "no bad-debt route before auction ends");
-        assertEq(cdp.usdcCustodyOf(pid), clone, "position + clone preserved");
-        assertGt(cdp.positionDebt(pid), 0, "debt intact");
-
-        // Run + expire the auction; conclude flips the flag; liquidate now routes.
-        auction.startBlacklistAuction(pid);
-        assertFalse(cdp.hasGoneThroughUSDCAuction(pid), "start resets the flag");
-        vm.warp(block.timestamp + auction.blacklistAuctionDuration() + 1);
-        auction.concludeUnsoldBlacklistAuction(pid);
-        assertTrue(cdp.hasGoneThroughUSDCAuction(pid), "conclude sets the flag");
-        cdp.liquidate(pid, ALICE);
-        assertGt(disco.reservedTotal() - reservedBefore, 0, "routed to bad debt after flag set");
-        assertEq(IUsdcCustody(clone).owner(), TREASURY, "clone to protocol");
     }
 
     function test_Pipeline_LiquidateThenAuctionSold() public {

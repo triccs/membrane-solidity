@@ -74,7 +74,7 @@ interface ICdpBlacklistExtraction {
         view
         returns (address clone, uint256 usdcAmount, address positionOwner);
     function extractFrozenUsdc(uint256 positionId, address winner, uint256 proceeds, address sendExcessTo) external;
-    function markUsdcAuctionEnded(uint256 positionId, bool ended) external;
+    function routeFrozenToBadDebt(uint256 positionId) external;
 }
 
 /// @title  Auction
@@ -1021,9 +1021,6 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
             auctionEndTime: endTime,
             exists: true
         });
-        // Reset the position's auction-ended flag — a fresh auction is running,
-        // so liquidation must not route to bad debt until THIS one ends unsold.
-        cdpBlacklistExtraction.markUsdcAuctionEnded(positionId, false);
         emit BlacklistAuctionStarted(positionId, clone, usdcAmount, positionOwner, endTime);
         _checkInvariants();
     }
@@ -1080,18 +1077,16 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
         emit BlacklistAuctionCancelled(positionId);
     }
 
-    /// @notice Conclude an EXPIRED, unsold blacklist auction: flip the position's
-    ///         `hasGoneThroughUSDCAuction` flag so a normal `liquidate` call can
-    ///         route it into the bad-debt cycle. Permissionless once the auction
-    ///         window has passed. The actual bad-debt routing + protocol hand-off
-    ///         happens on the liquidation path (bot-runnable), not here.
+    /// @notice Conclude an EXPIRED, unsold blacklist auction: route the
+    ///         position into the bad-debt cycle and hand the unsold clone to
+    ///         the protocol. Permissionless once the auction window has passed.
     function concludeUnsoldBlacklistAuction(uint256 positionId) external nonReentrant {
         BlacklistAuction memory a = blacklistAuctions[positionId];
         if (!a.exists) revert BlacklistAuctionNotFound(positionId);
         if (block.timestamp <= a.auctionEndTime) revert BlacklistAuctionStillLive(positionId);
 
         delete blacklistAuctions[positionId];
-        cdpBlacklistExtraction.markUsdcAuctionEnded(positionId, true);
+        cdpBlacklistExtraction.routeFrozenToBadDebt(positionId);
         emit BlacklistAuctionConcludedUnsold(positionId);
     }
 
