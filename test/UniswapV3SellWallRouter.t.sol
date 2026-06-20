@@ -147,6 +147,27 @@ contract UniswapV3SellWallRouterTest is Test {
         assertEq(router.lastAmountOutMinimum(), 95e18, "5% slippage => 95% floor");
     }
 
+    function test_CallerMinCdtOut_OverridesLowerFloor() public {
+        // Caller passes a tighter bound than the 90% floor — the higher wins.
+        atom.mint(address(adapter), 100e18);
+        router.setOutput(50e18);
+        vm.prank(CDP);
+        adapter.sellToCdt(address(atom), 100e18, 50e18); // minCdtOut 50 > floor 10
+        assertEq(router.lastAmountOutMinimum(), 50e18, "caller bound used when higher");
+    }
+
+    function test_MultiHopPath_SwapsThroughMid() public {
+        TestERC20 mid = new TestERC20("WETH", "WETH", 18);
+        vm.prank(OWNER);
+        adapter.setSwapConfig(
+            address(atom), ATOM_DENOM, abi.encodePacked(address(atom), uint24(3000), address(mid), uint24(500), address(cdt))
+        );
+        router.setOutput(100e18);
+        uint256 out = _sell(atom, 100e18);
+        assertEq(out, 100e18, "multi-hop path routes to CDT");
+        assertEq(cdt.balanceOf(CDP), 100e18);
+    }
+
     // ---- guards ----
 
     function test_OnlyCdp() public {
@@ -165,6 +186,23 @@ contract UniswapV3SellWallRouterTest is Test {
 
     function test_UnsafeOracle_Reverts() public {
         oracle.setUnsafe(ATOM_DENOM, true);
+        atom.mint(address(adapter), 1e18);
+        vm.prank(CDP);
+        vm.expectRevert(abi.encodeWithSelector(UniswapV3SellWallRouter.SellWallOracleUnsafe.selector, ATOM_DENOM));
+        adapter.sellToCdt(address(atom), 1e18, 0);
+    }
+
+    function test_UnsafeCdtOracle_Reverts() public {
+        oracle.setUnsafe(CDT_DENOM, true);
+        atom.mint(address(adapter), 1e18);
+        vm.prank(CDP);
+        vm.expectRevert(abi.encodeWithSelector(UniswapV3SellWallRouter.SellWallOracleUnsafe.selector, CDT_DENOM));
+        adapter.sellToCdt(address(atom), 1e18, 0);
+    }
+
+    function test_ZeroPrice_Reverts() public {
+        // Oracle reports "safe" but a zero price (degenerate) must not swap blind.
+        oracle.setPrice(ATOM_DENOM, 0);
         atom.mint(address(adapter), 1e18);
         vm.prank(CDP);
         vm.expectRevert(abi.encodeWithSelector(UniswapV3SellWallRouter.SellWallOracleUnsafe.selector, ATOM_DENOM));

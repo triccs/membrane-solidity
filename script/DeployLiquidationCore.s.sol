@@ -72,9 +72,11 @@ contract DeployLiquidationCore is Script {
     uint256 internal constant ATOM_MAX_LTV = 55e16;
     uint256 internal constant ATOM_THRESHOLD_TO_DELAY = 4e16; // per-asset delay threshold 4%
 
-    // Uniswap V3 SwapRouter address for the sell wall (chain-specific; e.g.
-    // Ethereum mainnet SwapRouter02 0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45).
-    // 0 ⇒ no adapter deployed and the sell wall stays off (leftover debt → cascade).
+    // Uniswap V3 SwapRouter address for the sell wall (chain-specific). MUST be
+    // the ORIGINAL deadline-bearing SwapRouter the adapter's ISwapRouter targets
+    // — Ethereum mainnet `0xE592427A0AEce92De3Edee1F18E0157C05861564`. (Do NOT use
+    // SwapRouter02 0x68b3…Fc45 without editing the adapter's struct — it dropped
+    // `deadline`.) 0 ⇒ no adapter deployed and the sell wall stays off.
     // Override via `UNISWAP_V3_SWAP_ROUTER` env var.
 
     function run() external {

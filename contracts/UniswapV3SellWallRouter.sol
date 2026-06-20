@@ -22,6 +22,13 @@ interface IOracleMin {
 /// @notice Minimal Uniswap V3 SwapRouter surface (periphery is not vendored in
 ///         this repo, so we declare only what we call). `path` is the standard
 ///         V3 encoded path: `tokenIn | fee(3) | [mid | fee(3) |] tokenOut`.
+/// @dev    IMPORTANT — this matches the ORIGINAL Uniswap V3 `SwapRouter`
+///         (`0xE592427A0AEce92De3Edee1F18E0157C05861564` on most chains), which
+///         INCLUDES the `deadline` field. The newer `SwapRouter02`
+///         (`0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45`) DROPPED `deadline` from
+///         `ExactInputParams`; wiring this adapter to SwapRouter02 would
+///         mis-encode the call. Wire `swapRouter` to the deadline-bearing v1
+///         router, or remove `deadline` here (and at the call site) for 02.
 interface ISwapRouter {
     struct ExactInputParams {
         bytes path;
