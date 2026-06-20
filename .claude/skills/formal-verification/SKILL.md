@@ -81,6 +81,9 @@ From `/Users/EBmic/membrane-solidity/`:
 forge test --match-test "_AbiMatches"                      # pinned-selector tests (no RPC)
 FORK_URL=$ETH_RPC forge test --match-test "_ForkConformance"  # live-ABI fork tests (needs RPC)
 
+# Deploy-conformance gate — cross-organ wiring auth (require() block in the script)
+forge script script/DeployLiquidationCore.s.sol --sender 0x1804c8AB1F12E6bbf3894d4083f33e07309d1f38
+
 # L4 + L5 — fastest, runs on every change
 forge test                                                 # full suite
 forge test --match-path 'test/Stream3/*.t.sol' -vv         # focused
@@ -158,6 +161,7 @@ Every bug produces **three artifacts** before it is considered closed:
 |---|---|---|
 | Math / invariant / missing property | L7 kill test + campaign report | `mutation_campaign/<name>/REPORT.md` |
 | External-contract ABI / boundary | L0 conformance test (`_AbiMatches` / `_ForkConformance`) | L0 section above |
+| Deploy / cross-organ wiring auth mismatch (wrong contract authorized as a caller; unit tests wire their OWN stacks and can't see it) | `require()` conformance block at the end of the deploy script (assert each cross-organ authorization), enforced by the `forge script <Deploy>.s.sol` sim gate | the deploy script + this row |
 | LLM-auditor missed it | `evm-defi-audit` scan + seed corpus | `evm-defi-audit/SKILL.md` `## Debug finds` + `audit/seed-corpus/` |
 | Spec ↔ impl drift | L6 differential scenario | `specs/SPEC_MAP.md` |
 | Test-harness foot-gun (prank/warp/etc.) | — | `evm-defi-audit/SKILL.md` `## Debug finds` |
