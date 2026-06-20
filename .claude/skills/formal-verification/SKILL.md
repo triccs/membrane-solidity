@@ -30,6 +30,7 @@ The Membrane port carries multiple verification layers stacked on the same set o
 
 | Layer | Tool | Granularity | Confidence | When to use |
 |---|---|---|---|---|
+| **L0 — External-boundary conformance** | Fork test / pinned-selector assertion | Hand-declared interface vs the REAL external ABI | Bytecode-grade (fork) or signature-pinned | EVERY in-repo-declared interface to a non-vendored external contract (Uniswap, Chainlink, any DEX/router). The one thing L1–L8 structurally cannot catch. |
 | **L1 — Theorem** | Lean 4 + Mathlib | Exact mathematical equality | Proof-grade | Math primitives in `contracts/lib/Math.sol`. Anchor every helper to a Lean theorem in its NatSpec. |
 | **L2 — Symbolic state-machine** | Quint + Apalache | Reachable state predicates over the protocol state graph | Bounded model checking (length 3-5) | Per-organ and cross-organ invariants. The spec source of truth. |
 | **L3 — Symbolic execution** | Halmos / Certora | Per-function pre/postconditions | SMT-decided | Bytecode-level rules over a single function. Use for the math library and for "no unilateral capital loss" rules. |
@@ -41,6 +42,34 @@ The Membrane port carries multiple verification layers stacked on the same set o
 
 L1-L6 verify the protocol against properties. **L7 verifies the properties themselves** (do the TESTS fail on broken code?). **L8 verifies the auditor** (does the AUDIT AGENT catch broken code?) — same mutation-survival philosophy, but the mutants are *real historical findings* and the detector is an audit agent, not the test suite. See `audit/seed-corpus/README.md`.
 
+**L0 is different in kind** from L1-L8: those all verify our OWN code against properties. L0 verifies that the *boundary assumption* — a hand-declared interface to a contract we do NOT own and did NOT vendor — matches reality. If the boundary is wrong, every other layer verifies the wrong thing (see below).
+
+---
+
+## L0 — External-boundary conformance (the mock-tautology blindspot)
+
+> A self-written mock of an external contract is written to satisfy YOUR interface. The mock and the interface encode the **same assumption**. So every test that runs against the mock — fuzz, invariant, differential, even a surviving-mutant kill test — passes whether or not your interface matches the real deployed ABI. **L7 mutation survival is 0% and the bug is still there**, because the mutation operates on your code, never on the boundary.
+
+**Provenance (why this layer exists).** `UniswapV3SellWallRouter` shipped a hand-declared `ISwapRouter.ExactInputParams` with a `deadline` field (the original SwapRouter **v1** ABI), while its deploy address pointed at **SwapRouter02**, which dropped `deadline`. 15 unit + 3 integration tests were green — against a mock that matched the wrong interface. A real call would mis-encode calldata and revert. Caught only by manual inspection during a "does it actually work on deploy" review — exactly the failure mode L0 closes.
+
+### The gate (mandatory for any contract that calls a non-vendored external address)
+
+1. **Enumerate** every hand-declared external interface and split vendored from hand-rolled:
+   ```bash
+   grep -rnE "interface I[A-Za-z0-9]+" contracts/ --include=*.sol   # all declared interfaces
+   # A hand-declared interface that is CALLED via a stored/settable/constructor
+   # address (not vendored under lib/) is an UNVERIFIED ASSUMPTION until step 2.
+   grep -rnE "I[A-Za-z0-9]+\((swapRouter|oracle|router|factory|feed|[a-z]+Contract)\)\." contracts/
+   ```
+
+2. **Each must have ONE of:**
+   - **(a) Fork-conformance test** (gold standard): `vm.createSelectFork(<RPC>)`, call the real canonical contract at its mainnet address THROUGH the declared interface, assert it executes (doesn't revert on decode). Opt-in/skipped when `FORK_URL` is unset, but written and run in CI with an RPC. Proves selector + struct layout against live bytecode.
+   - **(b) Pinned-selector conformance test** (no RPC, always runnable): assert `IExternal.fn.selector == bytes4(keccak256("<canonical signature copied verbatim from the pinned source>"))`. Any struct/arg drift changes the selector and **fails the test**. Pin the source (`@uniswap/v3-periphery@<ver>::ISwapRouter`, or the deployed address) in the test comment. Example: `test/UniswapV3SellWallRouter.t.sol::test_ISwapRouter_AbiMatchesV1`.
+
+3. **Deploy-address discipline:** the external-address constant/param must NAME the exact contract whose ABI the interface matches and forbid incompatible variants in a comment (e.g. "SwapRouter v1 `0xE592…`; NOT SwapRouter02 `0x68b3…`, which dropped `deadline`").
+
+If none of (a)/(b) exist for a hand-declared external interface, the integration is **NOT verified**, no matter how green the mock-based suite is. A green suite over a self-mock is L0-blind by construction.
+
 ---
 
 ## Daily-driver commands
@@ -48,6 +77,10 @@ L1-L6 verify the protocol against properties. **L7 verifies the properties thems
 From `/Users/EBmic/membrane-solidity/`:
 
 ```bash
+# L0 — external-boundary conformance
+forge test --match-test "_AbiMatches"                      # pinned-selector tests (no RPC)
+FORK_URL=$ETH_RPC forge test --match-test "_ForkConformance"  # live-ABI fork tests (needs RPC)
+
 # L4 + L5 — fastest, runs on every change
 forge test                                                 # full suite
 forge test --match-path 'test/Stream3/*.t.sol' -vv         # focused
@@ -97,9 +130,40 @@ bash scripts/mutation-sandbox.sh <file.sol> '<test glob>' <name> \
 - L6 differential replay green for ≥ 5 scenarios per organ.
 - Mutation **kill rate ≥ 80%** on AOR + ROR + LOR.
 
+**Any contract that calls a non-vendored external contract (adapters, oracle readers, DEX routers):** ALSO **L0 — external-boundary conformance** for every hand-declared external interface (fork-conformance test OR pinned-selector test). A green mock-based suite does NOT satisfy this gate — the mock is part of your assumption, not a check on it.
+
 A property suite that does not kill ≥ 80% / 90% of mutants is **not formally verified**, no matter how many specs it carries. That's the whole point of L7.
 
 ---
+
+## The bug-to-hardening protocol (every bug patches the workflow)
+
+**Rule: no bug is "fixed" until the workflow can catch its CLASS on its own.** A fix that only repairs the one instance leaves the next variant free to bypass the suite. This applies to EVERY bug, from ANY source — audit finding, fork/deploy review, user report, manual inspection, a mutation survivor, a production incident. The mutation loop (below), L0, and L8 are all *instances* of this one rule.
+
+Every bug produces **three artifacts** before it is considered closed:
+
+1. **Instance regression** — a test that fails on the bug and passes on the fix. Necessary, never sufficient (it only pins the one occurrence).
+2. **Class detector** — a mechanical check that catches the *category*, not the single occurrence. Pick the cheapest that is real:
+   - a conformance/assertion test (e.g. L0 pinned-selector for external-ABI drift),
+   - a mutation kill test (L7) when the bug is a missing property,
+   - an audit scan + a `Debug finds` grep-hook in `evm-defi-audit/SKILL.md` when it's an LLM-auditor blind spot,
+   - a NEW layer/section (the way L0 was created) when no existing detector covers the class.
+3. **Wiring** — the detector runs in the standard workflow (`forge test`), not only in prose. If it genuinely cannot (needs an RPC/fork), name it `_ForkConformance` and gate it in CI. **A class that is documented but not enforced still bypasses the suite and is INCOMPLETE.**
+
+**Then prove the detector works** — flip the code (or the golden) to the broken variant and confirm the detector FAILS; restore and confirm it passes. This is the L7 philosophy applied to the detector itself; skipping it ships a detector that may not detect. (Example: the L0 selector test was negative-controlled against the SwapRouter02 signature.)
+
+### Route by source — where the class detector + provenance live
+
+| Bug source | Class detector home | Provenance log |
+|---|---|---|
+| Math / invariant / missing property | L7 kill test + campaign report | `mutation_campaign/<name>/REPORT.md` |
+| External-contract ABI / boundary | L0 conformance test (`_AbiMatches` / `_ForkConformance`) | L0 section above |
+| LLM-auditor missed it | `evm-defi-audit` scan + seed corpus | `evm-defi-audit/SKILL.md` `## Debug finds` + `audit/seed-corpus/` |
+| Spec ↔ impl drift | L6 differential scenario | `specs/SPEC_MAP.md` |
+| Test-harness foot-gun (prank/warp/etc.) | — | `evm-defi-audit/SKILL.md` `## Debug finds` |
+| New class, no detector exists | **create the layer/scan**, then record it | the skill you extended |
+
+The provenance entry is mandatory and must name: the instance, the class, the detector (with its test name or grep), and where it's wired. "Fixed in a commit" with no detector is not closed — it is a latent regression.
 
 ## The mutation-survival hardening loop (THE method)
 

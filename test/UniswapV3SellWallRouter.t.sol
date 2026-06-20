@@ -111,6 +111,25 @@ contract UniswapV3SellWallRouterTest is Test {
         return adapter.sellToCdt(address(token), amt, 0);
     }
 
+    // ---- L0: external-boundary conformance ----
+
+    /// @notice Pins the adapter's hand-declared `ISwapRouter` to the canonical
+    ///         Uniswap V3 SwapRouter (v1) ABI. A self-written mock cannot catch
+    ///         interface drift (it encodes the same assumption), so we assert the
+    ///         selector against the verbatim canonical signature. SwapRouter02
+    ///         dropped `deadline` from `ExactInputParams` -> a DIFFERENT selector;
+    ///         if anyone edits the struct (e.g. to target 02) without re-aligning
+    ///         the wired router address, this test fails.
+    /// @dev    Canonical: @uniswap/v3-periphery ISwapRouter.exactInput, v1
+    ///         SwapRouter 0xE592427A0AEce92De3Edee1F18E0157C05861564.
+    function test_ISwapRouter_AbiMatchesV1() public pure {
+        bytes4 canonical = bytes4(keccak256("exactInput((bytes,address,uint256,uint256,uint256))"));
+        assertTrue(
+            ISwapRouter.exactInput.selector == canonical,
+            "ISwapRouter drifted from Uniswap V3 SwapRouter v1 (SwapRouter02 has no `deadline`)"
+        );
+    }
+
     // ---- happy path ----
 
     function test_HappyPath_SwapsToCdtAtFloor() public {
