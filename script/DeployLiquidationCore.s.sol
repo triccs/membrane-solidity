@@ -206,7 +206,11 @@ contract DeployLiquidationCore is Script {
         cdp.setAssetToken(ATOM, address(atomToken));
         cdp.setSellWallRouter(address(sellWall)); // address(0) ⇒ sell wall off
 
-        liqQueue.initialize(address(cdp));
+        // LiqQueue authorizes its `positionsContract` to call `liquidate` — and
+        // the ENGINE is the caller (Cdp -> engine._step4 -> queue.liquidate), NOT
+        // the CDP. Wiring this to the CDP makes every queue liquidation revert
+        // NotPositionsContract. (Regression: LiquidationQueueWiring.t.sol.)
+        liqQueue.initialize(address(engine));
         liqQueue.addQueue(ATOM, LQ_MAX_PREMIUM, LQ_BID_THRESHOLD, IERC20(address(atomToken)));
 
         // *** The headline wiring of this branch: CDP as positionView + feeExtractor. ***
@@ -221,6 +225,19 @@ contract DeployLiquidationCore is Script {
         );
         engine.setCdtToken(IERC20(address(cdt)));
         engine.setCollateralToken(ATOM, IERC20(address(atomToken)));
+
+        // === Deploy-conformance gate (bug-to-hardening: cross-organ auth mismatch) ===
+        // The unit/integration tests each wire their OWN stack, so a mis-wire in THIS
+        // script is invisible to them. The class that shipped: liqQueue.initialize(cdp)
+        // when the ENGINE is the caller of q.liquidate → every queue liquidation reverts
+        // NotPositionsContract on mainnet. Assert the critical authorizations here so a
+        // bad wire fails the deploy simulation instead of production.
+        (address queuePositionsContract,,,,,) = liqQueue.config();
+        require(queuePositionsContract == address(engine), "DEPLOY: LiqQueue.positionsContract must be the engine");
+        require(address(engine.liqQueue()) == address(liqQueue), "DEPLOY: engine.liqQueue must be the queue");
+        require(address(engine.positionView()) == address(cdp), "DEPLOY: engine.positionView must be the CDP");
+        require(address(engine.feeExtractor()) == address(cdp), "DEPLOY: engine.feeExtractor must be the CDP");
+        require(address(engine.badDebtSink()) == address(cdp), "DEPLOY: engine.badDebtSink must be the CDP");
 
         vm.stopBroadcast();
 
