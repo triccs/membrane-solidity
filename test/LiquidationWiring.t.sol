@@ -11,7 +11,7 @@ import {Debt} from "../contracts/Debt.sol";
 import {SystemDiscounts} from "../contracts/SystemDiscounts.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {LiquidationEngine} from "../contracts/LiquidationEngine.sol";
-import {ISellWallRouter} from "../contracts/interfaces/ISellWallRouter.sol";
+import {UniswapV3SellWallRouter, ISwapRouter} from "../contracts/UniswapV3SellWallRouter.sol";
 import {UsdcCustody, IUsdcCustody} from "../contracts/lib/UsdcCustody.sol";
 import {MockFiatToken} from "./mocks/MockFiatToken.sol";
 import {
@@ -68,9 +68,11 @@ contract LW_DiscoStub is IDiscoOracle {
     }
 }
 
-/// @notice Sell-wall router test double: the CDP sends it collateral, it mints
-///         CDT (the swap proceeds) back to the CDP at a settable rate.
-contract MockSellWallRouter is ISellWallRouter {
+/// @notice Rate-based Uniswap V3 SwapRouter double used to exercise the REAL
+///         `UniswapV3SellWallRouter` adapter end-to-end: pulls tokenIn from the
+///         adapter (verifying its approval) and mints CDT to the recipient (the
+///         CDP) at a settable rate, honoring `amountOutMinimum`.
+contract LW_SwapRouter is ISwapRouter {
     MembraneToken public cdt;
     uint256 public rateFrac = 1e18; // CDT out per token in (DECIMAL_FRACTIONAL)
 
@@ -82,9 +84,12 @@ contract MockSellWallRouter is ISellWallRouter {
         rateFrac = r;
     }
 
-    function sellToCdt(address, /*tokenIn*/ uint256 amountIn, uint256) external returns (uint256 out) {
-        out = amountIn * rateFrac / 1e18;
-        cdt.mint(msg.sender, out); // proceeds back to the CDP
+    function exactInput(ExactInputParams calldata p) external payable returns (uint256 out) {
+        address tokenIn = address(bytes20(p.path[:20]));
+        IERC20(tokenIn).transferFrom(msg.sender, address(this), p.amountIn);
+        out = p.amountIn * rateFrac / 1e18;
+        require(out >= p.amountOutMinimum, "STF");
+        cdt.mint(p.recipient, out);
     }
 }
 
@@ -98,7 +103,8 @@ contract LiquidationWiringTest is Test {
     LW_Disco internal disco;
     MembraneToken internal cdt;
     MembraneToken internal atomToken;
-    MockSellWallRouter internal router;
+    UniswapV3SellWallRouter internal adapter;
+    LW_SwapRouter internal swapRouter;
     MockFiatToken internal usdc;
     UsdcCustody internal custodyImpl;
 
@@ -172,12 +178,16 @@ contract LiquidationWiringTest is Test {
         require(address(cdp) == predictedCdp, "cdp prediction");
 
         engine = new LiquidationEngine(OWNER, GOV, 0, 1, CDT_DENOM);
-        router = new MockSellWallRouter(cdt);
+        swapRouter = new LW_SwapRouter(cdt);
+        // Real adapter: CDP -> adapter -> (V3) swapRouter -> CDT to CDP.
+        adapter = new UniswapV3SellWallRouter(
+            OWNER, GOV, address(cdp), address(oracle), address(swapRouter), CDT_DENOM, address(cdt)
+        );
 
         vm.startPrank(OWNER);
         cdt.grantRole(cdt.MINTER_ROLE(), address(debt));
         cdt.grantRole(cdt.MINTER_ROLE(), OWNER);
-        cdt.grantRole(cdt.MINTER_ROLE(), address(router)); // router mints swap proceeds
+        cdt.grantRole(cdt.MINTER_ROLE(), address(swapRouter)); // swap router mints proceeds
         cdt.grantRole(cdt.BURNER_ROLE(), address(cdp));
         atomToken.grantRole(atomToken.MINTER_ROLE(), OWNER);
         debt.initialize(address(0), address(0xDEADBEEF));
@@ -200,7 +210,8 @@ contract LiquidationWiringTest is Test {
         cdp.registerSupplyCap(USDC, 10_000_000e18);
         cdp.setAssetToken(ATOM, address(atomToken));
         cdp.setAssetToken(USDC, address(usdc));
-        cdp.setSellWallRouter(address(router));
+        cdp.setSellWallRouter(address(adapter));
+        adapter.setSwapConfig(address(atomToken), ATOM, abi.encodePacked(address(atomToken), uint24(3000), address(cdt)));
         // USDC blacklist-isolation wiring.
         cdp.setUsdcCustodyImpl(address(custodyImpl));
         cdp.setCustodiedDenom(USDC, true);
@@ -246,7 +257,7 @@ contract LiquidationWiringTest is Test {
     function test_Liquidate_SellWall_SeizesCollateralAndRepaysDebt() public {
         uint256 pid = _openIndebted(100e18, 50e18); // 100 ATOM @ $1 backs 50 CDT (LTV 50%)
         oracle.setPrice(ATOM, 6e17); // drop to $0.60  value 60, LTV 83% > 70%  insolvent
-        router.setRate(6e17); // router pays $0.60 of CDT per ATOM
+        swapRouter.setRate(6e17); // V3 pool pays $0.60 of CDT per ATOM
 
         uint256 debtBefore = cdp.positionDebt(pid);
         uint256 atomInCdpBefore = atomToken.balanceOf(address(cdp));
@@ -260,9 +271,10 @@ contract LiquidationWiringTest is Test {
         assertLt(cdp.positionDebt(pid), debtBefore, "debt reduced by liquidation");
         // ATOM left the CDP (sold to the router + caller fee).
         assertLt(atomToken.balanceOf(address(cdp)), atomInCdpBefore, "collateral seized from CDP");
-        // The router received ATOM and minted CDT that the CDP burned  net CDT
-        // supply change reflects the burn of swap proceeds.
-        assertGt(atomToken.balanceOf(address(router)), 0, "router received collateral to sell");
+        // The V3 swap router pulled the ATOM from the adapter and minted CDT that
+        // the CDP burned; net CDT supply change reflects the burn of proceeds.
+        assertGt(atomToken.balanceOf(address(swapRouter)), 0, "collateral routed through the V3 swap");
+        assertEq(atomToken.balanceOf(address(adapter)), 0, "adapter holds no residual collateral");
         // creditMinted (system debt ledger) dropped.
         assertLt(cdt.totalSupply(), cdtSupplyBefore + 1, "swap proceeds burned, not net-minted");
     }
@@ -276,7 +288,7 @@ contract LiquidationWiringTest is Test {
         cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
         cdp.increaseDebt(pid, USDC, 80e18);
         vm.stopPrank();
-        router.setRate(1e18);
+        swapRouter.setRate(1e18);
 
         // Circle freezes the USDC clone. Valued at 0, ATOM (50) < debt (80) ->
         // at-risk -> liquidatable through the REAL engine.

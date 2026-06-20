@@ -13,6 +13,7 @@ import {Cdp} from "../contracts/Cdp.sol";
 import {Auction} from "../contracts/Auction.sol";
 import {LiqQueue} from "../contracts/LiqQueue.sol";
 import {LiquidationEngine} from "../contracts/LiquidationEngine.sol";
+import {UniswapV3SellWallRouter} from "../contracts/UniswapV3SellWallRouter.sol";
 
 /// @title  DeployLiquidationCore
 /// @notice Foundry port of the liquidation-critical slice of the Rust launch
@@ -71,8 +72,10 @@ contract DeployLiquidationCore is Script {
     uint256 internal constant ATOM_MAX_LTV = 55e16;
     uint256 internal constant ATOM_THRESHOLD_TO_DELAY = 4e16; // per-asset delay threshold 4%
 
-    // Set to the deployed Uniswap V3 ISellWallRouter adapter (0 ⇒ sell wall off).
-    address internal constant SELL_WALL_ROUTER = address(0);
+    // Uniswap V3 SwapRouter address for the sell wall (chain-specific; e.g.
+    // Ethereum mainnet SwapRouter02 0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45).
+    // 0 ⇒ no adapter deployed and the sell wall stays off (leftover debt → cascade).
+    // Override via `UNISWAP_V3_SWAP_ROUTER` env var.
 
     function run() external {
         address owner = msg.sender;
@@ -165,14 +168,23 @@ contract DeployLiquidationCore is Script {
         LiquidationEngine engine =
             new LiquidationEngine(owner, governance, LIQ_FEE, LIQUIDATION_DELAY_S, bytes32("CDT"));
 
+        // [10] Uniswap V3 sell-wall adapter (only if a SwapRouter is provided).
+        address uniSwapRouter = vm.envOr("UNISWAP_V3_SWAP_ROUTER", address(0));
+        UniswapV3SellWallRouter sellWall;
+        if (uniSwapRouter != address(0)) {
+            sellWall = new UniswapV3SellWallRouter(
+                owner, governance, address(cdp), address(oracle), uniSwapRouter, bytes32("CDT"), address(cdt)
+            );
+            // POST-DEPLOY per-asset onboarding (chain-specific, not done here):
+            //   sellWall.setSwapConfig(token, denom, abi.encodePacked(token, fee, [mid, fee,] CDT));
+            //   oracle.addAsset(bytes32("CDT"), <CDT/USD source>); // adapter prices CDT
+            // The adapter sources real CDT from the pool — it needs NO mint role.
+        }
+
         // ---- roles ----
         cdt.grantRole(cdt.MINTER_ROLE(), address(debt));
         cdt.grantRole(cdt.BURNER_ROLE(), address(cdp));
         cdt.grantRole(cdt.BURNER_ROLE(), address(debt));
-        if (SELL_WALL_ROUTER != address(0)) {
-            // The V3 sell-wall adapter mints/sources the CDT swap proceeds.
-            cdt.grantRole(cdt.MINTER_ROLE(), SELL_WALL_ROUTER);
-        }
 
         // ---- one-shot cross-organ wiring (Phase O Stream 3.A) ----
         collateral.initialize(address(0), address(0)); // discoOracle / ltvDisco optional
@@ -190,7 +202,7 @@ contract DeployLiquidationCore is Script {
         );
         cdp.registerSupplyCap(ATOM, type(uint128).max);
         cdp.setAssetToken(ATOM, address(atomToken));
-        cdp.setSellWallRouter(SELL_WALL_ROUTER);
+        cdp.setSellWallRouter(address(sellWall)); // address(0) ⇒ sell wall off
 
         liqQueue.initialize(address(cdp));
         liqQueue.addQueue(ATOM, LQ_MAX_PREMIUM, LQ_BID_THRESHOLD, IERC20(address(atomToken)));
@@ -219,5 +231,6 @@ contract DeployLiquidationCore is Script {
         console2.log("Auction", address(auction));
         console2.log("LiqQueue", address(liqQueue));
         console2.log("LiquidationEngine", address(engine));
+        console2.log("SellWallAdapter", address(sellWall));
     }
 }
