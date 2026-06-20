@@ -297,7 +297,18 @@ This section is a living log. After each audit, append non-obvious findings here
     - Pattern: auditing the *unmutated* production `Cdp.sol` as a precision control surfaced 4 judge-CONFIRMED grounded issues (1 false positive → 0.8 precision): (F1) `liquidate` unconditionally `delete p.collateral_assets` + decrements by FULL stored amount without reading what the engine actually seized → borrower residual-collateral loss (in-code comment already self-flags it Major); (F2) `withdraw` price-safety asymmetry — `_requirePriceSafe` only on withdrawn denoms, but final solvency reads ALL collateral via `_resolvePrices` with no safety guard; (F3) `deposit` credits collateral when `assetToken[denom]==0` without pulling tokens (bootstrap-window phantom-collateral mint); (F4) fee-on-transfer over-credit (governance-gated, low likelihood).
     - Lesson: run the precision control on production code at every campaign — it doubles as a live audit. Triage F1/F2/F3 against the Rust source before launch. *(These are findings about CURRENT source, not seeds — route to the audit backlog.)*
 
----
+### 2026-06-19 — UniswapV3SellWallRouter (DEX sell-wall adapter)
+
+24. **Swap-the-passed-amount, not the held-balance → fee-on-transfer brick** (DEX adapter):
+    - Pattern: a "caller transfers tokenIn first, then calls swap(amountIn)" adapter approves and swaps the *passed* `amountIn`. If `tokenIn` is fee-on-transfer, the adapter received `< amountIn`, so the router's `transferFrom(adapter, amountIn)` reverts — bricking the whole liquidation/flow. Also breaks if the caller over/under-sends.
+    - Lesson: a pull-then-act adapter should swap `min(amountIn, IERC20(tokenIn).balanceOf(address(this)))` and derive any slippage floor from THAT, not the passed value. Capping at `amountIn` also stops a stray donation from being swept into the swap.
+
+25. **Adapter holds no funds, but add `sweep` + cap anyway** (DEX adapter, stuck-token):
+    - Pattern: an atomic swap adapter (approve → exactInput → reset approve, all in one `nonReentrant` call) holds nothing between calls, so "stuck tokens" seems impossible — until a stray/donated transfer lands. No recovery path = permanently stuck.
+    - Lesson: even stateless-between-calls adapters want an `onlyOwner sweep(token, to)`. Cheap, and the only way to rescue mis-sent tokens.
+
+26. **Positive: slippage floor MUST reference TWAP, not the swap's own spot** (DEX adapter, MEV):
+    - Pattern: when an adapter is the *sole* slippage gate (caller passes `minOut = 0`), the floor `expectedOut = amountIn * priceIn / priceOut` must use the protocol's **median-route TWAP oracle**, never a fresh Quoter/`slot0`. A spot reference lets a sandwich move both the pool AND the floor. With a TWAP floor, even a 90%-loose bound caps extractable value at the discount vs a manipulation-resistant price. `deadline = block.timestamp` is correct here because the swap is atomic *inside* the liquidation tx (it never sits in the mempool as its own tx).
 
 ## Efficiency guidelines
 

@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+import {MembraneAccessControl} from "./lib/AccessControl.sol";
+import {MembraneMath} from "./lib/Math.sol";
+import {ISellWallRouter} from "./interfaces/ISellWallRouter.sol";
+
+/// @title  IOracleMin
+/// @notice Minimal slice of the Membrane Oracle the adapter reads for a
+///         manipulation-resistant (median-route V3 TWAP) USD price. Identical
+///         signature to the `IOracleMin` the CDP consumes.
+interface IOracleMin {
+    function getPrice(bytes32 asset) external view returns (uint256 price, uint256 timestamp);
+    function isPriceSafe(bytes32 asset) external view returns (bool);
+}
+
+/// @title  ISwapRouter
+/// @notice Minimal Uniswap V3 SwapRouter surface (periphery is not vendored in
+///         this repo, so we declare only what we call). `path` is the standard
+///         V3 encoded path: `tokenIn | fee(3) | [mid | fee(3) |] tokenOut`.
+interface ISwapRouter {
+    struct ExactInputParams {
+        bytes path;
+        address recipient;
+        uint256 deadline;
+        uint256 amountIn;
+        uint256 amountOutMinimum;
+    }
+
+    function exactInput(ExactInputParams calldata params) external payable returns (uint256 amountOut);
+}
+
+/// @title  UniswapV3SellWallRouter
+/// @notice Concrete `ISellWallRouter` backing the CDP liquidation sell wall:
+///         swaps seized collateral into CDT on Uniswap V3. The CDP transfers the
+///         collateral here, then calls `sellToCdt`; the V3 SwapRouter swaps and
+///         delivers the CDT straight to the CDP (the caller), which burns it
+///         against the debt.
+/// @dev    PORT NOTE: net-new. Mirrors the Rust sell wall
+///         (`Collateral::AuthorizedSellCollateral` → chain_proxy `ExecuteSwaps`).
+///
+///         SLIPPAGE: the CDP/engine pass `minCdtOut = 0`, so THIS contract is the
+///         sole slippage-enforcement point. It bounds output against the Oracle's
+///         median-route V3 TWAP (not a manipulable spot price). The default bound
+///         is intentionally LOOSE (90%): reaching the sell wall means the premium
+///         LiqQueue could not place the collateral, so any open-market recovery
+///         beats bad debt — the TWAP floor only blocks a near-total loss. Owner
+///         may tune `maxSlippage` within `[0, 99%]`.
+contract UniswapV3SellWallRouter is MembraneAccessControl, ReentrancyGuard, ISellWallRouter {
+    using SafeERC20 for IERC20;
+
+    /// @notice Per-`tokenIn` swap config: the oracle denom (for the price
+    ///         reference) and the V3 encoded swap path ending in CDT.
+    struct SwapConfig {
+        bytes32 denom;
+        bytes path;
+        bool exists;
+    }
+
+    /// @notice Default + maximum slippage bound (DECIMAL_FRACTIONAL units).
+    uint256 internal constant DEFAULT_MAX_SLIPPAGE = 90e16; // 90%
+    uint256 internal constant MAX_MAX_SLIPPAGE = 99e16; // a 100% bound = no protection
+
+    /// @notice Uniswap V3 SwapRouter.
+    address public swapRouter;
+    /// @notice Price oracle (median-route V3 TWAP).
+    IOracleMin public oracle;
+    /// @notice The only authorized caller (the CDP).
+    address public cdp;
+    /// @notice CDT's oracle denom + ERC20 (the swap's terminal token).
+    bytes32 public cdtDenom;
+    address public cdt;
+    /// @notice Max accepted slippage vs the oracle TWAP, DECIMAL_FRACTIONAL units.
+    uint256 public maxSlippage;
+
+    mapping(address => SwapConfig) public swapConfig;
+
+    error NotCdp();
+    error UnknownConfigField(bytes32 fieldId);
+    error SellWallTokenUnconfigured(address tokenIn);
+    error SellWallOracleUnsafe(bytes32 denom);
+    error SlippageOutOfRange(uint256 value);
+    error InvalidSwapPath();
+
+    event SwapRouterUpdated(address indexed previous, address indexed current);
+    event OracleUpdated(address indexed previous, address indexed current);
+    event CdpUpdated(address indexed previous, address indexed current);
+    event CdtUpdated(bytes32 denom, address token);
+    event MaxSlippageUpdated(uint256 previous, uint256 current);
+    event SwapConfigSet(address indexed tokenIn, bytes32 denom, bytes path);
+    event SwapConfigRemoved(address indexed tokenIn);
+    event SellExecuted(address indexed tokenIn, uint256 amountIn, uint256 cdtOut, uint256 minOut);
+
+    modifier onlyCdp() {
+        if (msg.sender != cdp) revert NotCdp();
+        _;
+    }
+
+    constructor(
+        address owner_,
+        address governance_,
+        address cdp_,
+        address oracle_,
+        address swapRouter_,
+        bytes32 cdtDenom_,
+        address cdt_
+    ) {
+        _initAccessControl(owner_, governance_);
+        if (cdp_ == address(0) || oracle_ == address(0) || swapRouter_ == address(0) || cdt_ == address(0)) {
+            revert ZeroAddress();
+        }
+        cdp = cdp_;
+        oracle = IOracleMin(oracle_);
+        swapRouter = swapRouter_;
+        cdtDenom = cdtDenom_;
+        cdt = cdt_;
+        maxSlippage = DEFAULT_MAX_SLIPPAGE;
+    }
+
+    // -----------------------------------------------------------------
+    // Sell wall (ISellWallRouter)
+    // -----------------------------------------------------------------
+
+    /// @inheritdoc ISellWallRouter
+    /// @dev The CDP has already transferred `amountIn` of `tokenIn` to this
+    ///      contract. We bound output at `max(minCdtOut, oracleFloor)` and route
+    ///      the CDT to `msg.sender` (the CDP). `minCdtOut` is 0 in practice; the
+    ///      oracle floor is the real protection.
+    function sellToCdt(address tokenIn, uint256 amountIn, uint256 minCdtOut)
+        external
+        onlyCdp
+        nonReentrant
+        returns (uint256 cdtOut)
+    {
+        SwapConfig storage cfg = swapConfig[tokenIn];
+        if (!cfg.exists) revert SellWallTokenUnconfigured(tokenIn);
+
+        // Swap only what we actually hold: tolerates a fee-on-transfer `tokenIn`
+        // (we received < amountIn) without a hard revert that would brick the
+        // sell wall, and caps at `amountIn` so a stray donation isn't swapped.
+        uint256 bal = IERC20(tokenIn).balanceOf(address(this));
+        if (amountIn > bal) amountIn = bal;
+        if (amountIn == 0) return 0;
+
+        // Price both legs off the manipulation-resistant oracle. Refuse to dump
+        // at an unknown price (reverts the sell-wall step → position falls to the
+        // bad-debt cascade — an accepted edge when the oracle is unsafe).
+        if (!oracle.isPriceSafe(cfg.denom)) revert SellWallOracleUnsafe(cfg.denom);
+        if (!oracle.isPriceSafe(cdtDenom)) revert SellWallOracleUnsafe(cdtDenom);
+        (uint256 priceIn,) = oracle.getPrice(cfg.denom);
+        (uint256 priceCdt,) = oracle.getPrice(cdtDenom);
+        if (priceIn == 0 || priceCdt == 0) revert SellWallOracleUnsafe(priceIn == 0 ? cfg.denom : cdtDenom);
+
+        // expectedCdt (CDT native units): the oracle prices already encode each
+        // token's decimals, so amountIn * priceIn / priceCdt yields CDT directly
+        // (same identity as CdpInternal.collateralValue).
+        uint256 expectedCdt = MembraneMath.mulRatio(amountIn, priceIn, priceCdt);
+        uint256 floor =
+            MembraneMath.mulRatio(expectedCdt, MembraneMath.DECIMAL_FRACTIONAL - maxSlippage, MembraneMath.DECIMAL_FRACTIONAL);
+        uint256 effMin = minCdtOut > floor ? minCdtOut : floor;
+
+        IERC20(tokenIn).forceApprove(swapRouter, amountIn);
+        cdtOut = ISwapRouter(swapRouter).exactInput(
+            ISwapRouter.ExactInputParams({
+                path: cfg.path,
+                recipient: msg.sender, // CDT goes straight to the CDP
+                deadline: block.timestamp,
+                amountIn: amountIn,
+                amountOutMinimum: effMin
+            })
+        );
+        // Clear any residual allowance (exactInput should consume it all).
+        IERC20(tokenIn).forceApprove(swapRouter, 0);
+
+        emit SellExecuted(tokenIn, amountIn, cdtOut, effMin);
+    }
+
+    // -----------------------------------------------------------------
+    // Owner configuration
+    // -----------------------------------------------------------------
+
+    function setSwapRouter(address router) external onlyOwner {
+        if (router == address(0)) revert ZeroAddress();
+        emit SwapRouterUpdated(swapRouter, router);
+        swapRouter = router;
+    }
+
+    function setOracle(address oracle_) external onlyOwner {
+        if (oracle_ == address(0)) revert ZeroAddress();
+        emit OracleUpdated(address(oracle), oracle_);
+        oracle = IOracleMin(oracle_);
+    }
+
+    function setCdp(address cdp_) external onlyOwner {
+        if (cdp_ == address(0)) revert ZeroAddress();
+        emit CdpUpdated(cdp, cdp_);
+        cdp = cdp_;
+    }
+
+    function setCdt(bytes32 denom, address token) external onlyOwner {
+        if (token == address(0)) revert ZeroAddress();
+        cdtDenom = denom;
+        cdt = token;
+        emit CdtUpdated(denom, token);
+    }
+
+    function setMaxSlippage(uint256 value) external onlyOwner {
+        if (value > MAX_MAX_SLIPPAGE) revert SlippageOutOfRange(value);
+        emit MaxSlippageUpdated(maxSlippage, value);
+        maxSlippage = value;
+    }
+
+    /// @notice Register the swap for `tokenIn`: its oracle `denom` and the V3
+    ///         encoded `path`. The path MUST start at `tokenIn` and terminate at
+    ///         the CDT ERC20, and be well-formed (20 + n*23 bytes).
+    function setSwapConfig(address tokenIn, bytes32 denom, bytes calldata path) external onlyOwner {
+        if (tokenIn == address(0)) revert ZeroAddress();
+        _validatePath(tokenIn, path);
+        swapConfig[tokenIn] = SwapConfig({denom: denom, path: path, exists: true});
+        emit SwapConfigSet(tokenIn, denom, path);
+    }
+
+    function removeSwapConfig(address tokenIn) external onlyOwner {
+        delete swapConfig[tokenIn];
+        emit SwapConfigRemoved(tokenIn);
+    }
+
+    /// @notice Recover tokens accidentally sent to this adapter. The adapter
+    ///         holds no funds between calls (each swap is atomic), so this only
+    ///         rescues stray transfers/donations. Owner-gated.
+    function sweep(address token, address to) external onlyOwner {
+        if (to == address(0)) revert ZeroAddress();
+        IERC20(token).safeTransfer(to, IERC20(token).balanceOf(address(this)));
+    }
+
+    /// @dev No timelocked config fields — all configuration is via the direct
+    ///      owner setters above, so the timelock path is unused.
+    function _applyConfigChange(bytes32 fieldId, bytes memory) internal pure override {
+        revert UnknownConfigField(fieldId);
+    }
+
+    /// @dev A V3 path is `tokenIn | fee(3) | token | ... | tokenOut`, i.e.
+    ///      20 + 23*hops bytes, with `hops >= 1`. Validate the structure and the
+    ///      two endpoints (first 20 bytes == tokenIn, last 20 bytes == CDT).
+    function _validatePath(address tokenIn, bytes calldata path) internal view {
+        uint256 len = path.length;
+        if (len < 43 || (len - 20) % 23 != 0) revert InvalidSwapPath();
+        if (address(bytes20(path[:20])) != tokenIn) revert InvalidSwapPath();
+        if (address(bytes20(path[len - 20:])) != cdt) revert InvalidSwapPath();
+    }
+}

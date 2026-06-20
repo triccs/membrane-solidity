@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {Test} from "forge-std/Test.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+
+import {UniswapV3SellWallRouter, ISwapRouter, IOracleMin} from "../contracts/UniswapV3SellWallRouter.sol";
+
+contract TestERC20 is ERC20 {
+    uint8 private _dec;
+
+    constructor(string memory n, string memory s, uint8 d) ERC20(n, s) {
+        _dec = d;
+    }
+
+    function decimals() public view override returns (uint8) {
+        return _dec;
+    }
+
+    function mint(address to, uint256 a) external {
+        _mint(to, a);
+    }
+}
+
+/// @notice Settable-output Uniswap V3 SwapRouter double. Pulls tokenIn via
+///         transferFrom (so it verifies the adapter approved it) and mints
+///         `output` CDT to the recipient, reverting when output < amountOutMin.
+contract MockSwapRouter is ISwapRouter {
+    TestERC20 public cdt;
+    uint256 public output;
+    uint256 public lastAmountOutMinimum;
+    address public lastTokenIn;
+
+    constructor(TestERC20 cdt_) {
+        cdt = cdt_;
+    }
+
+    function setOutput(uint256 o) external {
+        output = o;
+    }
+
+    function exactInput(ExactInputParams calldata p) external payable returns (uint256) {
+        lastTokenIn = address(bytes20(p.path[:20]));
+        lastAmountOutMinimum = p.amountOutMinimum;
+        IERC20(lastTokenIn).transferFrom(msg.sender, address(this), p.amountIn);
+        require(output >= p.amountOutMinimum, "STF"); // simulate slippage revert
+        cdt.mint(p.recipient, output);
+        return output;
+    }
+}
+
+contract MockOracle is IOracleMin {
+    mapping(bytes32 => uint256) public prices;
+    mapping(bytes32 => bool) public unsafe;
+
+    function setPrice(bytes32 a, uint256 p) external {
+        prices[a] = p;
+    }
+
+    function setUnsafe(bytes32 a, bool u) external {
+        unsafe[a] = u;
+    }
+
+    function getPrice(bytes32 a) external view returns (uint256, uint256) {
+        return (prices[a], block.timestamp);
+    }
+
+    function isPriceSafe(bytes32 a) external view returns (bool) {
+        return !unsafe[a];
+    }
+}
+
+contract UniswapV3SellWallRouterTest is Test {
+    UniswapV3SellWallRouter internal adapter;
+    MockSwapRouter internal router;
+    MockOracle internal oracle;
+    TestERC20 internal cdt;
+    TestERC20 internal atom;
+
+    address internal constant OWNER = address(0xA11CE);
+    address internal constant GOV = address(0xB0B);
+    address internal constant CDP = address(0xCD9);
+
+    bytes32 internal constant CDT_DENOM = bytes32("CDT");
+    bytes32 internal constant ATOM_DENOM = bytes32("ATOM");
+
+    function setUp() public {
+        cdt = new TestERC20("Membrane CDT", "CDT", 18);
+        atom = new TestERC20("Cosmos Hub", "ATOM", 18);
+        oracle = new MockOracle();
+        oracle.setPrice(CDT_DENOM, 1e18);
+        oracle.setPrice(ATOM_DENOM, 1e18);
+        router = new MockSwapRouter(cdt);
+
+        adapter = new UniswapV3SellWallRouter(OWNER, GOV, CDP, address(oracle), address(router), CDT_DENOM, address(cdt));
+
+        vm.prank(OWNER);
+        adapter.setSwapConfig(address(atom), ATOM_DENOM, _path(address(atom), 3000, address(cdt)));
+    }
+
+    function _path(address a, uint24 fee, address b) internal pure returns (bytes memory) {
+        return abi.encodePacked(a, fee, b);
+    }
+
+    /// @notice Mimic the CDP: send `amt` of `token` to the adapter, then (as CDP)
+    ///         call sellToCdt.
+    function _sell(TestERC20 token, uint256 amt) internal returns (uint256) {
+        token.mint(address(adapter), amt);
+        vm.prank(CDP);
+        return adapter.sellToCdt(address(token), amt, 0);
+    }
+
+    // ---- happy path ----
+
+    function test_HappyPath_SwapsToCdtAtFloor() public {
+        router.setOutput(100e18); // full oracle value
+        uint256 out = _sell(atom, 100e18);
+
+        assertEq(out, 100e18, "returns swap output");
+        assertEq(cdt.balanceOf(CDP), 100e18, "CDT delivered to the CDP");
+        // floor = expectedCdt(100) * (1 - 90%) = 10 CDT
+        assertEq(router.lastAmountOutMinimum(), 10e18, "90% slippage floor passed to router");
+        assertEq(atom.allowance(address(adapter), address(router)), 0, "approval reset to 0");
+    }
+
+    // ---- slippage floor ----
+
+    function test_Floor90_RevertsBelow_SucceedsAtFloor() public {
+        atom.mint(address(adapter), 100e18);
+        router.setOutput(9e18); // below the 10 CDT floor
+        vm.prank(CDP);
+        vm.expectRevert(bytes("STF"));
+        adapter.sellToCdt(address(atom), 100e18, 0);
+
+        router.setOutput(10e18); // exactly at the floor
+        vm.prank(CDP);
+        uint256 out = adapter.sellToCdt(address(atom), 100e18, 0);
+        assertEq(out, 10e18);
+    }
+
+    function test_TighterSlippage_RaisesFloor() public {
+        vm.prank(OWNER);
+        adapter.setMaxSlippage(5e16); // 5%
+        router.setOutput(100e18);
+        _sell(atom, 100e18);
+        assertEq(router.lastAmountOutMinimum(), 95e18, "5% slippage => 95% floor");
+    }
+
+    // ---- guards ----
+
+    function test_OnlyCdp() public {
+        atom.mint(address(adapter), 1e18);
+        vm.expectRevert(UniswapV3SellWallRouter.NotCdp.selector);
+        adapter.sellToCdt(address(atom), 1e18, 0);
+    }
+
+    function test_UnconfiguredToken_Reverts() public {
+        TestERC20 other = new TestERC20("X", "X", 18);
+        other.mint(address(adapter), 1e18);
+        vm.prank(CDP);
+        vm.expectRevert(abi.encodeWithSelector(UniswapV3SellWallRouter.SellWallTokenUnconfigured.selector, address(other)));
+        adapter.sellToCdt(address(other), 1e18, 0);
+    }
+
+    function test_UnsafeOracle_Reverts() public {
+        oracle.setUnsafe(ATOM_DENOM, true);
+        atom.mint(address(adapter), 1e18);
+        vm.prank(CDP);
+        vm.expectRevert(abi.encodeWithSelector(UniswapV3SellWallRouter.SellWallOracleUnsafe.selector, ATOM_DENOM));
+        adapter.sellToCdt(address(atom), 1e18, 0);
+    }
+
+    function test_PathValidation_RejectsBadEndpoints() public {
+        // path must start at tokenIn and end at CDT.
+        vm.startPrank(OWNER);
+        vm.expectRevert(UniswapV3SellWallRouter.InvalidSwapPath.selector);
+        adapter.setSwapConfig(address(atom), ATOM_DENOM, _path(address(cdt), 3000, address(cdt))); // wrong start
+        vm.expectRevert(UniswapV3SellWallRouter.InvalidSwapPath.selector);
+        adapter.setSwapConfig(address(atom), ATOM_DENOM, _path(address(atom), 3000, address(atom))); // wrong end
+        vm.stopPrank();
+    }
+
+    function test_MaxSlippageBound() public {
+        vm.startPrank(OWNER);
+        vm.expectRevert(abi.encodeWithSelector(UniswapV3SellWallRouter.SlippageOutOfRange.selector, 100e16));
+        adapter.setMaxSlippage(100e16);
+        adapter.setMaxSlippage(50e16);
+        assertEq(adapter.maxSlippage(), 50e16);
+        vm.stopPrank();
+    }
+
+    // ---- robustness: balance cap + sweep ----
+
+    function test_CapsAmountInToActualBalance() public {
+        // Simulate fee-on-transfer / under-send: the adapter holds only 98 though
+        // the CDP passed 100. The adapter swaps 98 and prices the floor off 98.
+        atom.mint(address(adapter), 98e18);
+        router.setOutput(98e18);
+        vm.prank(CDP);
+        adapter.sellToCdt(address(atom), 100e18, 0);
+        assertEq(router.lastAmountOutMinimum(), 98e18 / 10, "floor = 98 * 10% = 9.8 CDT");
+        assertEq(cdt.balanceOf(CDP), 98e18);
+    }
+
+    function test_Sweep_RecoversStrayTokens() public {
+        atom.mint(address(adapter), 5e18); // stray donation, no swap
+        vm.prank(OWNER);
+        adapter.sweep(address(atom), OWNER);
+        assertEq(atom.balanceOf(OWNER), 5e18, "owner recovered stray tokens");
+        assertEq(atom.balanceOf(address(adapter)), 0);
+    }
+
+    // ---- decimals (6-decimal collateral) ----
+
+    function test_Decimals_SixDecimalCollateral() public {
+        TestERC20 usdc = new TestERC20("USD Coin", "USDC", 6);
+        bytes32 usdcDenom = bytes32("USDC6");
+        // 6-decimal $1 token: value = amount(1e6) * price / 1e18 = USD(1e18) => price = 1e30.
+        oracle.setPrice(usdcDenom, 1e30);
+        vm.prank(OWNER);
+        adapter.setSwapConfig(address(usdc), usdcDenom, _path(address(usdc), 500, address(cdt)));
+
+        usdc.mint(address(adapter), 100e6); // 100 USDC
+        router.setOutput(100e18);
+        vm.prank(CDP);
+        adapter.sellToCdt(address(usdc), 100e6, 0);
+
+        // expectedCdt = 100e6 * 1e30 / 1e18 = 100e18; floor = 10e18.
+        assertEq(router.lastAmountOutMinimum(), 10e18, "decimals-correct floor (10 CDT)");
+        assertEq(cdt.balanceOf(CDP), 100e18, "100 CDT delivered");
+    }
+}
