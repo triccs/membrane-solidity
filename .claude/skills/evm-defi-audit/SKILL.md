@@ -192,6 +192,8 @@ Use the exact format from the CosmWasm `contract-audit` skill (executive summary
 
 This section is a living log. After each audit, append non-obvious findings here so the next audit benefits.
 
+> **Governing rule:** every bug — from here or anywhere — must follow the **bug-to-hardening protocol** in `formal-verification/SKILL.md`: an instance regression, a *class detector* wired into `forge test` (an entry here with a concrete grep + property counts), and a negative-control proving the detector fails on the bug. A `Debug finds` entry with no enforceable hook is half a fix.
+
 ### 2026-05-10 — Membrane port audit (this session)
 
 1. **`recordRevenue` missing access control** (RevenueDistributor):
