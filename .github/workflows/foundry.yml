@@ -37,6 +37,21 @@ jobs:
         run: forge test -vvv
         timeout-minutes: 5
 
+      # Deploy-conformance gate (bug-to-hardening: cross-organ auth mismatch).
+      # The unit/integration tests each wire their OWN stack, so a mis-wire in a
+      # deploy script is invisible to `forge test`. Each script ends with a
+      # require() block asserting the real cross-organ graph; `forge script`
+      # exits non-zero when one reverts, so a bad wire fails the PR here instead
+      # of mainnet. Sender is the canonical Foundry default (the CDP-address
+      # prediction is nonce-relative, so any fresh sender works).
+      - name: Deploy conformance (sim)
+        run: |
+          forge script script/DeployLiquidationCore.s.sol \
+            --sender 0x1804c8AB1F12E6bbf3894d4083f33e07309d1f38
+          forge script script/DeployFullSystem.s.sol \
+            --sender 0x1804c8AB1F12E6bbf3894d4083f33e07309d1f38
+        timeout-minutes: 5
+
       - name: Coverage (summary)
         id: coverage
         run: |
