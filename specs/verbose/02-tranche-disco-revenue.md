@@ -384,8 +384,12 @@ Validated by `_validateSplit` at `:L804`. Mutator: `_applyConfigChange("revdist.
 | `mapping(bytes32 => uint256) perAssetRevenueAttribution` | cumulative analytics                                |
 | `bool badDebtActive`                            | CDP-only gate; while true `distribute` is no-op            |
 | `address cdpContract`                           | sole caller of `absorbFromReserve`, `toggleBadDebtFulfillment` |
-| `ITransmuterRefill transmuter`                  | refill priority target + junior/senior credit target       |
-| `IDiscoExcessYield discoExcessYield`            | disco route — receives the disco-portion unconditionally   |
+| `ITransmuterRefill transmuter`                  | refill priority + junior/senior credit target; SET-ONCE     |
+| `IDiscoExcessYield discoExcessYield`            | disco route (approve+pull); SET-ONCE                        |
+| `mapping(bytes32 => uint256) heldTransmuterJuniorFor` | junior CDT held for `asset` awaiting the Transmuter   |
+| `mapping(bytes32 => uint256) heldTransmuterSeniorFor` | senior CDT (refill + remainder) held awaiting the Transmuter |
+| `mapping(bytes32 => uint256) heldDiscoFor`      | disco-portion CDT held awaiting the Disco sink             |
+| `bytes32[] _heldAssets`                         | enumerable held-asset set (deduped) — flush iteration domain |
 | `mapping(address => bool) revenueSources`       | allowlist for `recordRevenue` (R-1)                        |
 
 **REMEDIATION (RevDist lender-pool cleanup).** The `lendingPool` storage,
@@ -396,6 +400,31 @@ wired `discoExcessYield` contract. The historical "spec divergence
 (RDP-8)" block where the lender-share lingered in RevDist with no
 on-chain claim path is also gone. `distribute()` is now a straight 4-way
 split: junior / senior / disco / reserve.
+
+**Port divergence (sub-sink wiring + held revenue) — docket #4.** The Rust
+contract instantiates the whole organ graph atomically, so its revenue sinks
+are never `address(0)` at runtime. The EVM port deploys organs **incrementally**
+(`DeployLiquidationCore.s.sol` initializes RevDist with both sinks deferred to
+`address(0)`), which creates a runtime window the Rust source never has: a
+`distribute()` with an unwired sink. Two port-only mechanisms close it, with no
+Rust analogue:
+
+1. **Held-revenue ledgers.** A portion whose sink is unset — or wired but whose
+   credit call reverts — is recorded in `heldTransmuter{Junior,Senior}For` /
+   `heldDiscoFor` and the CDT **stays in this contract** (conservation: every
+   nonzero held entry is physically backed). It is never pushed out to a
+   `address(0)` and never left as untracked balance.
+2. **SET-ONCE sink wiring + flush-on-wire.** `setTransmuter` /
+   `setDiscoExcessYield` wire a deferred sink exactly once (re-pointing reverts
+   `SinkAlreadyWired`, preserving the immutability the Stream-3.A one-shot
+   `initialize` intended) and flush the held revenue to it. `flushHeld(asset)`
+   is a permissionless retry crank. Senior flush keeps the haircut-refill FIFO
+   priority of `BAD_DEBT_WATERFALL.md §5.2`.
+
+The disco credit path also moves from the buggy transfer-then-call to
+approve-then-pull — see §2.3.2 `_creditDisco`. This whole surface is governed by
+the `RDP.port.*` rows in `SPEC_MAP.md` (Solidity port-parity), which make the
+`check_drift` Solidity gate live for `RevenueDistributor.sol`.
 
 ### 1.4 Auction
 
@@ -962,7 +991,7 @@ Stream 1 setters:
 - `setStream1QuoteTokens(address[] tokens) onlyOwner` — USDC/USDT/WETH.
 - `setStream1Oracle(address oracle) onlyOwner` — Oracle for setRouteOracle pushes.
 
-### 2.3 RevenueDistributor — externals (5 callable + 8 admin + 0 view)
+### 2.3 RevenueDistributor — externals (6 callable + 10 admin + 1 view)
 
 #### 2.3.1 `recordRevenue(bytes32 asset, uint256 amount)` (`:L340`)
 
@@ -1007,29 +1036,60 @@ Stream 1 setters:
       seniorHaircutHeld           += seniorConsumed            // analytics-only
       seniorHaircutHeldFor[asset] += seniorConsumed
 
-  // STEP D-7: senior remainder credit
+  // STEP D-7: senior remainder credit — HELD on unset or credit-revert
   seniorOut := seniorPortion − seniorConsumed
-  if seniorOut > 0 ∧ transmuter != 0:
-      _creditTrancheRevenue(asset, seniorOut, false)           // forceApprove + creditSeniorRevenue
-  // STEP D-8: junior credit
-  if juniorPortion > 0 ∧ transmuter != 0:
-      _creditTrancheRevenue(asset, juniorPortion, true)
+  if seniorOut > 0:
+      if transmuter != 0 ∧ _creditTrancheRevenue(asset, seniorOut, false):  // forceApprove + creditSeniorRevenue
+          emit SeniorCredited
+      else:                                                    // sink unset OR credit reverted
+          heldTransmuterSeniorFor[asset] += seniorOut          // CDT stays in contract
+          _noteHeldAsset(asset); emit TodoSeniorCreditUnset
+  // STEP D-8: junior credit — HELD on unset or credit-revert
+  if juniorPortion > 0:
+      if transmuter != 0 ∧ _creditTrancheRevenue(asset, juniorPortion, true):
+          emit JuniorCredited
+      else:
+          heldTransmuterJuniorFor[asset] += juniorPortion
+          _noteHeldAsset(asset); emit TodoJuniorCreditUnset
 
-  // STEP D-9: disco credit (unconditional)
-  if discoPortion > 0 ∧ discoExcessYield != 0:
-      cdt.safeTransfer(discoExcessYield, discoPortion)
-      discoExcessYield.addExcessYield(asset, discoPortion)
+  // STEP D-9: disco credit — APPROVE+PULL (not transfer), HELD on unset/revert
+  if discoPortion > 0:
+      if discoExcessYield != 0 ∧ _creditDisco(asset, discoPortion):  // forceApprove + addExcessYield (Disco PULLS)
+          emit DiscoCredited
+      else:
+          heldDiscoFor[asset] += discoPortion
+          _noteHeldAsset(asset); emit TodoDiscoUnset
   // RevDist lender-pool cleanup: lenders are not a separate destination;
-  // the disco-portion always routes unconditionally to Disco.
+  // the disco-portion always routes to the wired Disco (or is held).
   ```
 - **Events:** `Distributed`, optional `ReserveAccumulated`,
-  `JuniorCredited`, `SeniorCredited`, `TodoTransmuterUnset`,
-  `TodoDiscoUnset`, `TodoJuniorCreditUnset`, `TodoSeniorCreditUnset`.
+  `JuniorCredited`, `SeniorCredited`, `DiscoCredited`, and (when a sink is
+  unset or its credit reverts) `TodoTransmuterUnset`, `TodoDiscoUnset`,
+  `TodoJuniorCreditUnset`, `TodoSeniorCreditUnset`, `DiscoCreditFailed`,
+  `TrancheCreditFailed`, `SeniorRefillFailed`.
 
 The `forceApprove(transmuter, seniorPortion)` BEFORE
 `refillSeniorClaim` (Track 2.D fix) is load-bearing because the
 Transmuter pulls via `safeTransferFrom`; without the approval the
 refill silently drops to zero. Approval is cleared after the call.
+
+**`_creditDisco` = approve-then-pull (BUGFIX).** The real
+`LtvDisco.addExcessYield` (`LtvDisco.sol:1326`) PULLS its input via
+`safeTransferFrom(msg.sender, this, amount)`, exactly like the Transmuter
+credit hooks. The pre-port D-9 did `safeTransfer(disco, x)` AND then called
+`addExcessYield`, so against the real Disco the value moved twice — and with
+no approval set, the pull reverted in production. It was masked in tests by a
+mock that recorded the amount but never pulled (the mock-tautology blindspot;
+formal-verification **L0**). `_creditDisco` now `forceApprove`s and lets Disco
+pull, mirroring `_creditTrancheRevenue`, and clears the allowance after.
+
+**Held-revenue routing (port-only).** When a sink (`transmuter` /
+`discoExcessYield`) is `address(0)` at distribute time — or wired but its
+credit call reverts — the corresponding CDT portion is recorded in
+`heldTransmuter{Junior,Senior}For` / `heldDiscoFor` and the CDT stays in this
+contract (never stranded as opaque balance). `flushHeld(asset)` and the
+on-wire flush in `setTransmuter` / `setDiscoExcessYield` push it once the sink
+is available. See §1.3 *Port divergence (sub-sink wiring + held revenue)*.
 
 #### 2.3.3 `absorbFromReserve(uint256 amount) → uint256 absorbed` (`:L602`)
 
@@ -1047,11 +1107,34 @@ refill silently drops to zero. Approval is cleared after the call.
 CDP-only gate. **No `nonReentrant`** (intra-protocol callback; would
 deadlock the cascade per inline `REENTRANCY:` comment).
 
-#### 2.3.5 Admin (post Phase O Stream 3.A + 3.D)
+#### 2.3.5 `flushHeld(bytes32 asset) → uint256 flushed` (`:L971`)
 
-- Cross-organ wiring (`cdpContract`, `transmuter`, `discoExcessYield`,
-  `lendingPool`) is folded into the one-shot `initialize(...)` per
-  Stream 3.A; the individual `setX(address)` setters are deleted.
+- **Auth:** anyone (permissionless crank — only moves protocol CDT to the
+  canonical protocol sinks; no attack surface).
+- **Effect:** pushes any `heldTransmuter{Senior,Junior}For[asset]` (senior:
+  haircut-refill FIFO priority, then remainder) and `heldDiscoFor[asset]` to
+  the now-wired sinks. Resilient: a reverting sink leaves the unflushable
+  portion held (re-credited to the ledger) for a later retry.
+- **Events:** `HeldRevenueFlushed`, plus the per-credit events.
+
+#### 2.3.6 `heldAssets() → bytes32[]` (`:L980`, view)
+
+Enumerable set of assets that have ever accrued held revenue (deduped,
+append-only) — the iteration domain for the on-wire flush.
+
+#### 2.3.7 Admin (post Phase O Stream 3.A + 3.D, + docket #4 sub-sink wiring)
+
+- The one-shot `initialize(cdpContract, discoExcessYield, transmuter)`
+  (Stream 3.A) wires all three at deploy when ready. `cdpContract` is
+  required; the two sinks may be deferred (`address(0)`).
+- **`setTransmuter(address)` / `setDiscoExcessYield(address)` — SET-ONCE
+  (docket #4).** Re-added for the deferred-wiring case (the deploy initializes
+  the sinks to `address(0)`; see `DeployLiquidationCore.s.sol:194`). Owner-only,
+  `nonReentrant`. Each wires its sink **only from `address(0)`** — re-pointing a
+  wired sink reverts `SinkAlreadyWired` (immutability-after-wire preserves the
+  Stream-3.A intent that a compromised owner cannot redirect held revenue).
+  On wire they auto-flush all held revenue for that sink (bounded by the
+  held-asset count; resilient).
 - `setRevenueSource` — owner.
 - `setLendersFor` — DELETED (Phase O Stream 3.D). The per-asset
   lender count is now derived autonomously from the wired
