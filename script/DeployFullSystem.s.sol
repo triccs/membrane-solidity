@@ -54,6 +54,80 @@ import {CapController} from "../contracts/CapController.sol";
 ///         Config VALUES mirror `DeployLiquidationCore` for the core slice and
 ///         use launch-sane, validation-passing values for the new organs.
 ///         RE-EVALUATE every economic parameter before mainnet.
+// ===========================================================================
+// MAINNET OPERATIONAL CHECKLIST
+// ---------------------------------------------------------------------------
+// This script is launch-faithful for the cross-organ WIRING graph and sims
+// clean, but it deploys a representative, oracle-less, single-collateral system
+// with mock tokens. The steps below are CHAIN-SPECIFIC and CANNOT be encoded
+// here — they need real on-chain addresses, V3 pools, and a governance
+// multisig. Do them as a scripted post-deploy run (or fold into run() once the
+// addresses are known). Items A–D are REQUIRED for the system to function;
+// E–J are launch hygiene.
+//
+// A. REAL TOKENS — `cdt`/`mbrn` are protocol tokens (these deployments are
+//    fine, or point at the canonical already-live token). But every EXTERNAL
+//    collateral (ATOM, OSMO, allBTC, NobleUSDC, …) MUST be the real bridged
+//    token address — replace each `new MembraneToken("Cosmos Hub", …)` mock
+//    with the live ERC20. Set GOVERNANCE env to the real multisig (it defaults
+//    to 0xBEEF here).
+//
+// B. FULL COLLATERAL BASKET — this script onboards only a representative ATOM.
+//    Onboard the real genesis basket (osmosis_deploy.sh:1550-1647 — OSMO 50% /
+//    ATOM 55% / allBTC 70% / NobleUSDC 96%). Per asset:
+//      collateral.addAssetAtInstantiate(AssetParams{denom, temp_ltv,
+//          max_threshold_to_delay, oracle_source, enabled});   // onlyOwner
+//      cdp.registerSupplyCap(denom, <cap>);
+//      cdp.setAssetToken(denom, <real token>);
+//      liqQueue.addQueue(denom, <maxPremium>, <bidThreshold>, <real token>);
+//      engine.setCollateralToken(denom, <real token>);
+//
+// C. ORACLE PRICE SOURCES — without these EVERY getPrice() read fails, so
+//    liquidations, the solvency gate, and the sell wall do NOT function. For
+//    EACH collateral AND for CDT itself (the adapter prices CDT):
+//      oracle.addAsset(asset, OracleSource{
+//          uniswapPool: <V3 pool>, twapSecs: <≥MIN_TWAP_SECS>,
+//          uniswapInverted: <bool>, decimals: <token dec>,
+//          isUsdPar: <true for USD stables>});                 // onlyOwner
+//    Optionally seed oracle.setFallbackPrice(asset, price) (onlyGovernance).
+//    Median-route V3 sets are installed by LtvDisco via
+//      oracle.setRouteOracle(asset, routes, twapSecs)          // onlyLtvDisco
+//    once the V3 pools exist.
+//
+// D. SELL-WALL ADAPTER — set UNISWAP_V3_SWAP_ROUTER env to the ORIGINAL
+//    deadline-bearing V3 SwapRouter (mainnet 0xE592427A0AEce92De3Edee1F18E0157C05861564),
+//    NOT SwapRouter02 0x68b3…Fc45 (it dropped `deadline`; the adapter's
+//    ISwapRouter targets v1 — see the L0 pinned-selector test). Per collateral:
+//      sellWall.setSwapConfig(token, denom,
+//          abi.encodePacked(token, fee, /*[mid, fee,]*/ address(cdt)));  // onlyOwner
+//    Review maxSlippage (default 90%) per-asset against liquidity depth.
+//
+// E. AUCTION → STAKING — kept deferred (sendToStakers=false, stakingContract=0)
+//    to avoid the Auction↔Staking constructor cycle. If staker fee revenue is
+//    wanted, redeploy Auction with stakingContract set (predict Staking's
+//    address) and sendToStakers=true; document the address-prediction.
+//
+// F. OWNERSHIP HANDOFF — transfer owner from the deployer EOA to the governance
+//    timelock/multisig for every organ, and revoke the deployer's token
+//    MINTER/BURNER admin once the protocol roles above are granted.
+//
+// G. TIMELOCKED CONFIG — post-launch tuning of splits, rates, windows, and any
+//    Transmuter/Staking/etc. cross-organ field reachable only via
+//    `_applyConfigChange` goes through requestConfigChange → 14d + 2d →
+//    executeConfigChange. (The deploy-time cross-organ links are all set at
+//    construction or via the immediate setters used above.)
+//
+// H. ECONOMIC PARAMETERS — RE-EVALUATE every constant (LTVs, liq fee, interest,
+//    dispersal window, acquisition rates, governance quorum/threshold) against
+//    the launch risk model before broadcasting.
+//
+// I. SEEDING — initial MBRN supply/distribution, Vesting allocations (bounded by
+//    the totalAllocationCap passed here), and any bootstrap liquidity.
+//
+// J. RE-RUN THE GATE — after any wiring change, re-run the deploy sim; the
+//    _assertConformance() block + CI `Deploy conformance (sim)` step must stay
+//    green.
+// ===========================================================================
 contract DeployFullSystem is Script {
     uint256 internal constant DECIMAL = 1e18;
 
