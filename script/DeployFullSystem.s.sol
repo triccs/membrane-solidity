@@ -1,0 +1,479 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {Script, console2} from "forge-std/Script.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+
+import {MembraneToken, IMintableBurnableERC20} from "../contracts/lib/Tokenfactory.sol";
+import {Oracle} from "../contracts/Oracle.sol";
+import {TwalOracle} from "../contracts/TwalOracle.sol";
+import {Collateral} from "../contracts/Collateral.sol";
+import {RevenueDistributor} from "../contracts/RevenueDistributor.sol";
+import {Debt} from "../contracts/Debt.sol";
+import {Cdp} from "../contracts/Cdp.sol";
+import {Auction} from "../contracts/Auction.sol";
+import {LiqQueue} from "../contracts/LiqQueue.sol";
+import {LiquidationEngine} from "../contracts/LiquidationEngine.sol";
+import {UniswapV3SellWallRouter} from "../contracts/UniswapV3SellWallRouter.sol";
+import {SystemDiscounts} from "../contracts/SystemDiscounts.sol";
+import {PointsSystem} from "../contracts/PointsSystem.sol";
+import {Vesting} from "../contracts/Vesting.sol";
+import {Staking} from "../contracts/Staking.sol";
+import {Governance} from "../contracts/Governance.sol";
+import {LtvDisco} from "../contracts/LtvDisco.sol";
+import {Acquisition} from "../contracts/Acquisition.sol";
+import {Transmuter} from "../contracts/Transmuter.sol";
+import {CapController} from "../contracts/CapController.sol";
+
+/// @title  DeployFullSystem
+/// @notice Full 15+-organ Membrane deploy: the liquidation core
+///         (`DeployLiquidationCore`) PLUS the tranche / governance / auxiliary
+///         layer (Transmuter, LtvDisco, CapController, Staking, Vesting,
+///         Governance, PointsSystem, SystemDiscounts, Acquisition, TwalOracle).
+///
+/// @dev    DEPLOY ORDERING — prediction-free except the existing Debt→CDP
+///         adjacency. The contracts are deployed in dependency order so every
+///         constructor that needs another organ's address already has it:
+///
+///         tokens → Oracle/TwalOracle → Collateral → RevenueDistributor →
+///         SystemDiscounts → Debt → CDP → Auction → LiqQueue → Engine →
+///         (SellWall) → PointsSystem → Vesting → Staking → Governance →
+///         LtvDisco → Acquisition → Transmuter → CapController.
+///
+///         CYCLES are broken by post-deploy wiring, NOT predicted addresses:
+///         - RevDist ↔ Transmuter: RevDist defers its Transmuter sink to
+///           `address(0)`; Transmuter's TConfig takes the (already-deployed)
+///           RevDist; then `revdist.setTransmuter(...)` (SET-ONCE) wires back
+///           and flushes any held revenue.  Same for `setDiscoExcessYield`.
+///         - Transmuter ↔ CapController: Transmuter is deployed first;
+///           CapController's constructor takes it; then
+///           `transmuter.initialize(ltvDisco, capController)` wires back.
+///         - Auction ↔ Staking: kept asymmetric (`sendToStakers=false`,
+///           `Auction.stakingContract=0`) exactly as the core, so no cycle.
+///
+///         Config VALUES mirror `DeployLiquidationCore` for the core slice and
+///         use launch-sane, validation-passing values for the new organs.
+///         RE-EVALUATE every economic parameter before mainnet.
+contract DeployFullSystem is Script {
+    uint256 internal constant DECIMAL = 1e18;
+
+    // ---- core slice (identical to DeployLiquidationCore) ----
+    uint256 internal constant DEBT_MINIMUM = 20e18;
+    uint256 internal constant BASE_INTEREST_RATE = 3e16;
+    uint256 internal constant DEBT_CAP = 1_000_000_000e18;
+    uint256 internal constant AFFILIATE_FEE_MAX = 1e16;
+    uint256 internal constant MAX_ADAPTIVE_RATE = 2e18;
+    uint256 internal constant BORROW_LIMIT_PCT = 1e17;
+    uint256 internal constant LIQ_FEE = 1e16;
+    uint256 internal constant LIQUIDATION_DELAY_S = 8 hours;
+    uint64 internal constant LQ_WAITING_PERIOD_S = 60;
+    uint256 internal constant LQ_MIN_BID = 5e18;
+    uint256 internal constant LQ_MAX_WAITING_BIDS = 5000;
+    uint256 internal constant LQ_MAX_PREMIUM = 30;
+    uint256 internal constant LQ_BID_THRESHOLD = 1e24;
+    uint256 internal constant ORACLE_FALLBACK_STALENESS_S = 600;
+    uint256 internal constant ORACLE_MAX_DEVIATION_PCT = 5e16;
+    uint256 internal constant ORACLE_CB_TRIP_PCT = 1e17;
+    bytes32 internal constant ATOM = bytes32("ATOM");
+    uint256 internal constant ATOM_MAX_LTV = 55e16;
+    uint256 internal constant ATOM_THRESHOLD_TO_DELAY = 4e16;
+
+    // Addresses captured during run() for the conformance gate + logging.
+    struct Sys {
+        MembraneToken cdt;
+        MembraneToken mbrn;
+        MembraneToken atomToken;
+        Oracle oracle;
+        TwalOracle twal;
+        Collateral collateral;
+        RevenueDistributor revdist;
+        SystemDiscounts discounts;
+        Debt debt;
+        Cdp cdp;
+        Auction auction;
+        LiqQueue liqQueue;
+        LiquidationEngine engine;
+        UniswapV3SellWallRouter sellWall;
+        PointsSystem points;
+        Vesting vesting;
+        Staking staking;
+        Governance governance;
+        LtvDisco disco;
+        Acquisition acquisition;
+        Transmuter transmuter;
+        CapController capController;
+    }
+
+    function run() external {
+        address owner = msg.sender;
+        address gov = vm.envOr("GOVERNANCE", address(0xBEEF));
+
+        vm.startBroadcast();
+
+        Sys memory s;
+
+        // ---------- deploy (dependency order) ----------
+        s.cdt = new MembraneToken("Membrane CDT", "CDT", owner);
+        s.mbrn = new MembraneToken("Membrane MBRN", "MBRN", owner);
+        s.atomToken = new MembraneToken("Cosmos Hub", "ATOM", owner);
+
+        s.oracle =
+            new Oracle(owner, gov, ORACLE_FALLBACK_STALENESS_S, ORACLE_MAX_DEVIATION_PCT, ORACLE_CB_TRIP_PCT);
+        s.twal = new TwalOracle(owner, gov);
+
+        Collateral.AssetParams[] memory genesis = new Collateral.AssetParams[](1);
+        genesis[0].denom = ATOM;
+        genesis[0].temp_ltv = ATOM_MAX_LTV;
+        genesis[0].max_threshold_to_delay = ATOM_THRESHOLD_TO_DELAY;
+        genesis[0].oracle_source = address(s.oracle);
+        genesis[0].enabled = true;
+        s.collateral = new Collateral(owner, gov, genesis);
+
+        RevenueDistributor.RevenueSplit memory split = RevenueDistributor.RevenueSplit({
+            disco_ratio: 25e16, junior_ratio: 25e16, senior_ratio: 25e16, reserve_ratio: 25e16
+        });
+        s.revdist = new RevenueDistributor(owner, gov, IERC20(address(s.cdt)), split);
+
+        s.discounts = new SystemDiscounts(owner, gov);
+
+        // Debt then CDP must be ADJACENT — CDP is predicted as the next CREATE.
+        uint256 nonce = vm.getNonce(owner);
+        address predictedCdp = vm.computeCreateAddress(owner, nonce + 1);
+        Debt.Basket memory basket = Debt.Basket({
+            cdt_minted: 0,
+            pending_revenue: 0,
+            debt_cap: DEBT_CAP,
+            base_interest_rate: BASE_INTEREST_RATE,
+            last_accrued: uint64(block.timestamp),
+            circuit_breaker: false
+        });
+        s.debt = new Debt(owner, gov, predictedCdp, IERC20(address(s.cdt)), basket, BORROW_LIMIT_PCT);
+
+        Cdp.ConstructorParams memory cp;
+        cp.owner = owner;
+        cp.governance = gov;
+        cp.collateral = address(s.collateral);
+        cp.debtContract = address(s.debt);
+        cp.systemDiscounts = address(s.discounts); // wired (was address(0) in core)
+        cp.oracle = address(s.oracle);
+        cp.liqFee = LIQ_FEE;
+        cp.affiliateFeeMax = AFFILIATE_FEE_MAX;
+        cp.debtMinimum = DEBT_MINIMUM;
+        cp.liquidationStatLimit = 100;
+        cp.baseInterestRate = BASE_INTEREST_RATE;
+        cp.maxAdaptiveRate = MAX_ADAPTIVE_RATE;
+        s.cdp = new Cdp(cp);
+        require(address(s.cdp) == predictedCdp, "CDP address prediction mismatch");
+
+        Auction.Config memory acfg = Auction.Config({
+            mbrnDenom: bytes32("MBRN"),
+            cdtDenom: bytes32("CDT"),
+            desiredAsset: bytes32("MBRN"),
+            positionsContract: address(s.cdp),
+            stakingContract: address(0), // Auction→Staking deferred (sendToStakers=false)
+            twapTimeframeM: 60,
+            initialDiscount: 1e16,
+            discountIncreaseTimeframeS: 36,
+            discountIncrease: 1e16,
+            sendToStakers: false,
+            delayWindowM: 60
+        });
+        s.auction = new Auction(owner, gov, IERC20(address(s.cdt)), acfg);
+
+        LiqQueue.Config memory qcfg = LiqQueue.Config({
+            positionsContract: address(s.cdp),
+            osmosisProxyContract: address(0),
+            waitingPeriod: LQ_WAITING_PERIOD_S,
+            bidAsset: IERC20(address(s.cdt)),
+            minimumBid: LQ_MIN_BID,
+            maximumWaitingBids: LQ_MAX_WAITING_BIDS
+        });
+        s.liqQueue = new LiqQueue(owner, gov, IERC20(address(s.cdt)), qcfg);
+
+        s.engine = new LiquidationEngine(owner, gov, LIQ_FEE, LIQUIDATION_DELAY_S, bytes32("CDT"));
+
+        address uniSwapRouter = vm.envOr("UNISWAP_V3_SWAP_ROUTER", address(0));
+        if (uniSwapRouter != address(0)) {
+            s.sellWall = new UniswapV3SellWallRouter(
+                owner, gov, address(s.cdp), address(s.oracle), uniSwapRouter, bytes32("CDT"), address(s.cdt)
+            );
+        }
+
+        s.points = new PointsSystem(owner, gov);
+        s.vesting = new Vesting(owner, gov, IERC20(address(s.mbrn)), 10_000_000e18);
+
+        Staking.Config memory stcfg = Staking.Config({
+            unstakingPeriodS: 14 days,
+            lockDurationCeilingS: 365 days,
+            maxCommissionRate: 1e17,
+            vestingRevMultiplier: 1,
+            positionsContract: address(s.cdp),
+            auctionContract: address(s.auction),
+            vestingContract: address(s.vesting)
+        });
+        s.staking = new Staking(owner, gov, IMintableBurnableERC20(address(s.mbrn)), stcfg);
+
+        Governance.Config memory gcfg = Governance.Config({
+            minimum_total_stake: 1e18,
+            vesting_voting_power_multiplier: 1,
+            proposal_voting_period: 7 days,
+            expedited_proposal_voting_period: 1 days,
+            proposal_effective_delay: 1 days,
+            proposal_expiration_period: 14 days,
+            proposal_required_stake: 1_000_000_000,
+            proposal_required_quorum: 33e16,
+            proposal_required_threshold: 51e16,
+            quadratic_voting: false
+        });
+        s.governance = new Governance(owner, gov, gcfg);
+
+        LtvDisco.Config memory dcfg = LtvDisco.Config({
+            minimumDeposit: 0,
+            unstakingPeriod: 7 days,
+            unstakeExecutionWindow: 2 days,
+            ltvSwitchingPeriod: 7 days,
+            ltvSwitchingExecutionWindow: 2 days,
+            managerFeeChangePeriod: 7 days,
+            managerFeeChangeExecutionWindow: 2 days,
+            affiliateFee: 1e16,
+            maxManagementFee: 1e18
+        });
+        s.disco = new LtvDisco(owner, gov, IERC20(address(s.mbrn)), IERC20(address(s.cdt)), dcfg);
+
+        s.acquisition = _deployAcquisition(owner, gov, s);
+
+        Transmuter.TConfig memory tcfg = Transmuter.TConfig({
+            discounts_contract: address(s.discounts),
+            cdp_contract: address(s.cdp),
+            collateral_contract: address(s.collateral),
+            acquisition_contract: address(s.acquisition),
+            revenue_distributor: address(s.revdist),
+            cdt_denom: bytes32("CDT"),
+            paired_asset_denom: bytes32(0),
+            usage_fee: 1e16,
+            affiliate_fee: 1e16,
+            send_swap_fee: false,
+            revenue_distributor_fee_percentage: 1e17,
+            max_management_fee: 2e17,
+            switching_period: 14 days,
+            switching_execution_window: 2 days
+        });
+        s.transmuter = new Transmuter(owner, gov, tcfg, IERC20(address(s.cdt)), IERC20(address(0)));
+
+        s.capController = new CapController(address(s.transmuter));
+
+        // ---------- roles ----------
+        // CDT: debt mints on borrow; cdp/debt/liqQueue/revdist all burn at runtime
+        // (queue consumes bidder CDT; revdist.absorbFromReserve burns the reserve).
+        // The core script omits the liqQueue + revdist BURNER grants — a latent
+        // runtime gap this full deploy closes.
+        s.cdt.grantRole(s.cdt.MINTER_ROLE(), address(s.debt));
+        s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.cdp));
+        s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.debt));
+        s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.liqQueue));
+        s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.revdist));
+        // MBRN: auction sells it, acquisition emits it, staking pays rewards.
+        s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.auction));
+        s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.acquisition));
+        s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.staking));
+
+        // ---------- cross-organ wiring (post-deploy, no timelock) ----------
+        _wire(owner, s);
+
+        // ---------- deploy-conformance gate ----------
+        _assertConformance(s);
+
+        vm.stopBroadcast();
+
+        _log(s);
+    }
+
+    /// @dev Acquisition is split out to keep `run()` under the stack limit — its
+    ///      three constructor structs are large.
+    function _deployAcquisition(address owner, address gov, Sys memory s)
+        internal
+        returns (Acquisition)
+    {
+        Acquisition.ProtocolConfig memory pc = Acquisition.ProtocolConfig({
+            transmuter_contract: address(0), // zeroed in ctor; wired via initialize
+            neutron_proxy: address(0),
+            cdp_contract: address(s.cdp),
+            deposit_period_days: 90,
+            withdrawal_period_days: 90,
+            deposit_token: bytes32("USDC"),
+            minimum_deposit: 0,
+            mbrn_denom: bytes32("MBRN"),
+            staking_contract: address(s.staking),
+            ltv_disco_contract: address(0), // wired via initialize
+            discounts_contract: address(s.discounts),
+            cliff_period_seconds: 30 days
+        });
+        Acquisition.AcquisitionConfigParams memory ap = Acquisition.AcquisitionConfigParams({
+            base_acquisition_rate: 1e16,
+            initial_acquisition_amount: 1000e18,
+            max_mbrn_emission: 1_000_000e18,
+            target_utilization: 5e17,
+            bump_increment: 1e16,
+            bump_interval_seconds: 1 days,
+            reduction_speed_multiplier: 1e18,
+            efficiency_threshold: 5e17,
+            max_rate_change_per_mutation: 1e17,
+            max_bump_rate: 1e18,
+            mutation_cooldown_seconds: 1 hours,
+            accrual_ramp_seconds: 7 days,
+            accrual_ramp_start_fraction: 1e17
+        });
+        Acquisition.AcquisitionModelState memory as_;
+        as_.current_acquisition_rate = 1e16;
+        as_.last_accrual_time = uint64(block.timestamp);
+        as_.last_bump_time = uint64(block.timestamp);
+        return new Acquisition(owner, gov, pc, ap, as_, IERC20(address(s.mbrn)));
+    }
+
+    function _wire(address owner, Sys memory s) internal {
+        // Collateral: wire LtvDisco (discoOracle optional).
+        s.collateral.initialize(address(0), address(s.disco));
+
+        // Debt: auction + revdist.
+        s.debt.initialize(address(s.auction), address(s.revdist));
+
+        // RevenueDistributor: cdp required; sinks DEFERRED then SET-ONCE wired so
+        // any revenue distributed in between is held and flushed on wire.
+        s.revdist.initialize(address(s.cdp), address(0), address(0));
+        s.revdist.setDiscoExcessYield(address(s.disco));
+        s.revdist.setTransmuter(address(s.transmuter));
+
+        // CDP: now that LtvDisco + Transmuter exist, wire them (were 0 in core).
+        s.cdp.initialize(
+            address(s.auction),
+            address(s.engine),
+            address(s.disco), // ltvDisco
+            address(s.oracle),
+            address(s.revdist),
+            address(s.transmuter), // transmuterJunior
+            address(s.transmuter) // transmuterSenior
+        );
+        s.cdp.registerSupplyCap(ATOM, type(uint128).max);
+        s.cdp.setAssetToken(ATOM, address(s.atomToken));
+        s.cdp.setSellWallRouter(address(s.sellWall));
+
+        // Auction: wire its bad-debt MBRN-sale sinks.
+        s.auction.initialize(
+            address(s.cdp), // cdpShortfallHandler
+            address(s.debt), // debtBurnSite
+            address(s.disco), // ltvDiscoContract
+            address(s.disco), // ltvDiscoSink
+            address(s.revdist) // revenueRouter
+        );
+
+        // LiqQueue: the ENGINE is the caller of q.liquidate, not the CDP.
+        s.liqQueue.initialize(address(s.engine));
+        s.liqQueue.addQueue(ATOM, LQ_MAX_PREMIUM, LQ_BID_THRESHOLD, IERC20(address(s.atomToken)));
+
+        // LiquidationEngine: CDP is positionView + feeExtractor; transmuter for assign.
+        s.engine.initialize(
+            address(s.cdp), // badDebtSink
+            address(0), // debtAuction (dropped; bad debt → cascade)
+            address(s.cdp), // feeExtractor
+            address(s.liqQueue),
+            address(s.cdp), // positionView
+            owner, // protocolFeeRecipient
+            address(s.transmuter) // transmuterAssign
+        );
+        s.engine.setCdtToken(IERC20(address(s.cdt)));
+        s.engine.setCollateralToken(ATOM, IERC20(address(s.atomToken)));
+
+        // Staking / Vesting / Governance one-shot wiring.
+        s.staking.initialize(address(s.revdist));
+        s.vesting.initialize(address(s.governance), address(0), address(s.staking));
+        s.governance.initialize(address(s.staking));
+
+        // LtvDisco one-shot wiring (V3/oracle peers optional → address(0)).
+        address[] memory quoteTokens = new address[](0);
+        s.disco.initialize(
+            address(s.acquisition),
+            address(s.auction),
+            address(s.cdp),
+            address(0), // collateralStream1 (V3 peer)
+            address(0), // emissionsVoting
+            address(s.engine), // liquidationEngine
+            address(0), // oracleStream1 (V3 peer)
+            address(s.points),
+            quoteTokens,
+            address(s.revdist),
+            address(0), // v3Factory
+            address(0) // weth
+        );
+
+        // Transmuter ↔ CapController back-wire; LtvDisco bootstrap stream.
+        s.transmuter.initialize(address(s.disco), address(s.capController));
+
+        // Acquisition ↔ Transmuter / LtvDisco back-wire.
+        s.acquisition.initialize(address(s.disco), address(s.transmuter));
+
+        // PointsSystem source allowlists.
+        s.points.setManagementSource(address(s.cdp), true);
+        s.points.setAffiliateSource(address(s.revdist), true);
+        s.points.setAffiliateSource(address(s.transmuter), true);
+        s.points.setAffiliateSource(address(s.disco), true);
+        s.points.setManagerSource(address(s.disco), true);
+        s.points.setActionSource(address(s.engine), true);
+        s.points.setActionSource(address(s.governance), true);
+    }
+
+    /// @dev Cross-organ authorization conformance — a mis-wire here fails the
+    ///      deploy SIM instead of mainnet (bug-to-hardening). Each unit/integration
+    ///      test wires its own stack, so only this gate sees the real graph.
+    function _assertConformance(Sys memory s) internal view {
+        // Liquidation core (from DeployLiquidationCore).
+        (address queuePositions,,,,,) = s.liqQueue.config();
+        require(queuePositions == address(s.engine), "DEPLOY: LiqQueue.positionsContract must be the engine");
+        require(address(s.engine.liqQueue()) == address(s.liqQueue), "DEPLOY: engine.liqQueue");
+        require(address(s.engine.positionView()) == address(s.cdp), "DEPLOY: engine.positionView==CDP");
+        require(address(s.engine.feeExtractor()) == address(s.cdp), "DEPLOY: engine.feeExtractor==CDP");
+        require(address(s.engine.badDebtSink()) == address(s.cdp), "DEPLOY: engine.badDebtSink==CDP");
+
+        // Revenue sinks SET-ONCE wired (the held-revenue flush target is live).
+        require(address(s.revdist.transmuter()) == address(s.transmuter), "DEPLOY: revdist.transmuter");
+        require(
+            address(s.revdist.discoExcessYield()) == address(s.disco), "DEPLOY: revdist.discoExcessYield"
+        );
+
+        // Transmuter ↔ CapController back-wire.
+        require(s.capController.transmuter() == address(s.transmuter), "DEPLOY: capController.transmuter");
+
+        // Governance ↔ Staking, Staking ↔ RevDist.
+        require(
+            address(s.governance.stakingVotingPower()) == address(s.staking), "DEPLOY: governance.staking"
+        );
+
+        // CDT burn authority for the runtime burners (the latent gap the core
+        // script left open). bytes32 role from the token.
+        bytes32 burner = s.cdt.BURNER_ROLE();
+        require(s.cdt.hasRole(burner, address(s.liqQueue)), "DEPLOY: liqQueue needs CDT BURNER_ROLE");
+        require(s.cdt.hasRole(burner, address(s.revdist)), "DEPLOY: revdist needs CDT BURNER_ROLE");
+    }
+
+    function _log(Sys memory s) internal pure {
+        console2.log("CDT", address(s.cdt));
+        console2.log("MBRN", address(s.mbrn));
+        console2.log("Oracle", address(s.oracle));
+        console2.log("TwalOracle", address(s.twal));
+        console2.log("Collateral", address(s.collateral));
+        console2.log("RevenueDistributor", address(s.revdist));
+        console2.log("SystemDiscounts", address(s.discounts));
+        console2.log("Debt", address(s.debt));
+        console2.log("CDP", address(s.cdp));
+        console2.log("Auction", address(s.auction));
+        console2.log("LiqQueue", address(s.liqQueue));
+        console2.log("LiquidationEngine", address(s.engine));
+        console2.log("PointsSystem", address(s.points));
+        console2.log("Vesting", address(s.vesting));
+        console2.log("Staking", address(s.staking));
+        console2.log("Governance", address(s.governance));
+        console2.log("LtvDisco", address(s.disco));
+        console2.log("Acquisition", address(s.acquisition));
+        console2.log("Transmuter", address(s.transmuter));
+        console2.log("CapController", address(s.capController));
+    }
+}
