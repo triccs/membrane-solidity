@@ -88,8 +88,18 @@ contract HandlerDisco is IDiscoExcessYield {
     uint256 public discoPot;
     uint256 public routedToDisco;
     mapping(bytes32 => uint256) public perAssetReceived;
+    IERC20 internal _cdt;
+
+    function setCdt(IERC20 c) external {
+        _cdt = c;
+    }
 
     function addExcessYield(bytes32 asset, uint256 amount) external {
+        // FAITHFUL: pull via the RevenueDistributor's pre-approved allowance,
+        // mirroring the real LtvDisco.addExcessYield (LtvDisco.sol:1326).
+        if (address(_cdt) != address(0)) {
+            _cdt.transferFrom(msg.sender, address(this), amount);
+        }
         discoPot += amount;
         routedToDisco += amount;
         perAssetReceived[asset] += amount;
@@ -228,6 +238,7 @@ contract RevenueDistributorInvariantsTest is Test {
         transmuter = new HandlerTransmuter();
         disco = new HandlerDisco();
         transmuter.setCdt(IERC20(address(cdt)));
+        disco.setCdt(IERC20(address(cdt)));
 
         bytes32 minterRole = cdt.MINTER_ROLE();
         bytes32 burnerRole = cdt.BURNER_ROLE();

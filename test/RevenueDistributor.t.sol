@@ -92,12 +92,35 @@ contract MockTransmuter is ITransmuterRefill, ITransmuterJuniorCredit, ITransmut
     }
 }
 
+/// @dev FAITHFUL mock — mirrors the REAL `LtvDisco.addExcessYield`
+///      (LtvDisco.sol:1326), which PULLS its input via `safeTransferFrom`.
+///      The old non-pulling mock masked the disco double-transfer bug: under
+///      the buggy `safeTransfer`-then-call code this pull would demand a SECOND
+///      `amount` (no allowance) and revert. A faithful pulling mock is the
+///      class regression — it would have caught the bug on day one. (Bug-to-
+///      hardening: the mock-tautology blindspot, formal-verification L0.)
 contract MockDisco is IDiscoExcessYield {
     bytes32 public lastAsset;
     uint256 public lastAmount;
     uint256 public totalReceived;
+    IERC20 internal _cdt;
+    bool public revertOnCredit;
+
+    function setCdt(IERC20 c) external {
+        _cdt = c;
+    }
+
+    function setRevertOnCredit(bool v) external {
+        revertOnCredit = v;
+    }
 
     function addExcessYield(bytes32 asset, uint256 amount) external {
+        if (revertOnCredit) revert("MockDisco: forced revert");
+        // PULL via the allowance the RevenueDistributor pre-approves before
+        // calling (RevenueDistributor `_creditDisco`). Production-faithful.
+        if (address(_cdt) != address(0)) {
+            _cdt.transferFrom(msg.sender, address(this), amount);
+        }
         lastAsset = asset;
         lastAmount = amount;
         totalReceived += amount;
@@ -148,10 +171,11 @@ contract RevenueDistributorTest is Test {
         transmuter = new MockTransmuter();
         disco = new MockDisco();
 
-        // Wire CDT into the transmuter mock so its refill/credit pulls
-        // execute the production safeTransferFrom path. The
-        // RevenueDistributor approves itself per call.
+        // Wire CDT into the transmuter + disco mocks so their pulls execute
+        // the production safeTransferFrom path. The RevenueDistributor
+        // approves itself per call.
         transmuter.setCdt(IERC20(address(cdt)));
+        disco.setCdt(IERC20(address(cdt)));
 
         // Grant mint/burn role to RD so absorb-from-reserve can burn.
         bytes32 minterRole = cdt.MINTER_ROLE();
@@ -923,6 +947,166 @@ contract RevenueDistributorTest is Test {
         // returned 0 consumed). seniorOut = 30% of 1_000e18.
         assertEq(srt.juniorTotalReceived(), 500e18);
         assertEq(srt.seniorTotalReceived(), 300e18);
+    }
+
+    // ================================================================
+    // Sub-sink wiring + flush-held-on-wire (docket #4)
+    // ================================================================
+
+    /// @dev Fresh RD with BOTH optional sinks DEFERRED (address(0)).
+    ///      Allowlists the test as a revenue source + warps past the window.
+    function _freshUnsetRd() internal returns (RevenueDistributor rdU) {
+        rdU = new RevenueDistributor(OWNER, GOV, IERC20(address(cdt)), _defaultSplit());
+        vm.prank(OWNER);
+        rdU.initialize(CDP, address(0), address(0)); // sinks deferred
+        vm.prank(OWNER);
+        rdU.setRevenueSource(address(this), true);
+        vm.warp(block.timestamp + MembraneConstants.REVENUE_DISPERSAL_WINDOW_S + 1);
+    }
+
+    function _seedInto(RevenueDistributor rdU, bytes32 asset, uint256 amount) internal {
+        vm.prank(OWNER);
+        cdt.mint(address(rdU), amount);
+        rdU.recordRevenue(asset, amount);
+    }
+
+    /// @notice With both sinks unset, distribute() records held revenue per
+    ///         asset and keeps ALL the CDT in the contract — nothing stranded.
+    function test_SubSink_DistributeWithSinksUnset_AccruesHeld() public {
+        RevenueDistributor rdU = _freshUnsetRd();
+        _seedInto(rdU, ASSET, 1_000e18);
+        rdU.distribute(ASSET);
+
+        // Held: senior 30% + junior 50% (transmuter), disco 16%.
+        assertEq(rdU.heldTransmuterSeniorFor(ASSET), 300e18, "senior held");
+        assertEq(rdU.heldTransmuterJuniorFor(ASSET), 500e18, "junior held");
+        assertEq(rdU.heldDiscoFor(ASSET), 160e18, "disco held");
+        assertEq(rdU.reserveAccumulation(), 40e18, "reserve accrued");
+        // Conservation: held(960) + reserve(40) all physically present.
+        assertEq(cdt.balanceOf(address(rdU)), 1_000e18, "all CDT present, none stranded");
+        // The asset is enumerable for the on-wire flush.
+        bytes32[] memory held = rdU.heldAssets();
+        assertEq(held.length, 1, "one held asset");
+        assertEq(held[0], ASSET, "held asset is ASSET");
+    }
+
+    /// @notice Wiring the Transmuter post-deploy flushes held senior + junior.
+    function test_SubSink_SetTransmuter_FlushesHeldTrancheRevenue() public {
+        RevenueDistributor rdU = _freshUnsetRd();
+        _seedInto(rdU, ASSET, 1_000e18);
+        rdU.distribute(ASSET);
+
+        MockTransmuter tm = new MockTransmuter();
+        tm.setCdt(IERC20(address(cdt)));
+        vm.prank(OWNER);
+        rdU.setTransmuter(address(tm)); // auto-flushes on wire
+
+        // No outstanding claim → refill consumes 0 → full senior credited.
+        assertEq(tm.seniorTotalReceived(), 300e18, "senior flushed to transmuter");
+        assertEq(tm.juniorTotalReceived(), 500e18, "junior flushed to transmuter");
+        assertEq(rdU.heldTransmuterSeniorFor(ASSET), 0, "senior held cleared");
+        assertEq(rdU.heldTransmuterJuniorFor(ASSET), 0, "junior held cleared");
+        // Disco still held (sink not wired yet).
+        assertEq(rdU.heldDiscoFor(ASSET), 160e18, "disco still held");
+        // RD now holds disco(160) + reserve(40).
+        assertEq(cdt.balanceOf(address(rdU)), 200e18, "rd balance after transmuter flush");
+    }
+
+    /// @notice On flush the haircut-refill claim is FIFO-prioritized over the
+    ///         new-epoch senior credit (BAD_DEBT_WATERFALL.md §5.2).
+    function test_SubSink_SetTransmuter_RoutesHaircutRefillFirst() public {
+        RevenueDistributor rdU = _freshUnsetRd();
+        _seedInto(rdU, ASSET, 1_000e18);
+        rdU.distribute(ASSET);
+
+        MockTransmuter tm = new MockTransmuter();
+        tm.setCdt(IERC20(address(cdt)));
+        tm.setClaim(100e18); // outstanding haircut claim drains first
+        vm.prank(OWNER);
+        rdU.setTransmuter(address(tm));
+
+        assertEq(rdU.seniorHaircutHeldFor(ASSET), 100e18, "100 consumed by haircut refill");
+        assertEq(tm.seniorTotalReceived(), 200e18, "200 senior remainder credited");
+        assertEq(tm.juniorTotalReceived(), 500e18, "junior credited");
+        assertEq(rdU.heldTransmuterSeniorFor(ASSET), 0, "senior held fully cleared");
+    }
+
+    /// @notice Wiring the Disco sink post-deploy flushes held disco revenue.
+    function test_SubSink_SetDisco_FlushesHeldDisco() public {
+        RevenueDistributor rdU = _freshUnsetRd();
+        _seedInto(rdU, ASSET, 1_000e18);
+        rdU.distribute(ASSET);
+
+        MockDisco d2 = new MockDisco();
+        d2.setCdt(IERC20(address(cdt)));
+        vm.prank(OWNER);
+        rdU.setDiscoExcessYield(address(d2));
+
+        assertEq(d2.totalReceived(), 160e18, "disco flushed on wire");
+        assertEq(rdU.heldDiscoFor(ASSET), 0, "disco held cleared");
+        assertEq(cdt.balanceOf(address(d2)), 160e18, "disco physically pulled the CDT");
+    }
+
+    /// @notice Sinks are SET-ONCE: re-pointing a wired sink reverts.
+    function test_SubSink_SetOnce_RevertsOnRewire() public {
+        // The default `rd` was initialized WITH both sinks already wired.
+        vm.prank(OWNER);
+        vm.expectRevert(RevenueDistributor.SinkAlreadyWired.selector);
+        rd.setTransmuter(address(0xBEEF));
+
+        vm.prank(OWNER);
+        vm.expectRevert(RevenueDistributor.SinkAlreadyWired.selector);
+        rd.setDiscoExcessYield(address(0xBEEF));
+    }
+
+    /// @notice Setters reject the zero address and non-owner callers.
+    function test_SubSink_Setters_RejectZeroAndNonOwner() public {
+        RevenueDistributor rdU = _freshUnsetRd();
+        vm.prank(OWNER);
+        vm.expectRevert(); // ZeroAddress
+        rdU.setTransmuter(address(0));
+
+        vm.prank(ALICE);
+        vm.expectRevert(); // not owner
+        rdU.setTransmuter(address(0xBEEF));
+    }
+
+    /// @notice The permissionless `flushHeld` crank retries held revenue once a
+    ///         previously-reverting (already-wired) sink recovers.
+    function test_SubSink_FlushHeld_CrankRetriesAfterSinkRecovers() public {
+        // Disco wired (setUp) but forced to revert → held accrues despite wiring.
+        disco.setRevertOnCredit(true);
+        _seedRevenue(ASSET, 1_000e18);
+        vm.warp(block.timestamp + MembraneConstants.REVENUE_DISPERSAL_WINDOW_S + 1);
+        rd.distribute(ASSET);
+        assertEq(rd.heldDiscoFor(ASSET), 160e18, "disco held after sink revert");
+
+        // Sink recovers; anyone can crank the flush.
+        disco.setRevertOnCredit(false);
+        uint256 before = disco.totalReceived();
+        vm.prank(ALICE); // permissionless
+        uint256 flushed = rd.flushHeld(ASSET);
+        assertEq(flushed, 160e18, "flushed amount");
+        assertEq(disco.totalReceived() - before, 160e18, "disco received on retry");
+        assertEq(rd.heldDiscoFor(ASSET), 0, "disco held cleared");
+    }
+
+    /// @notice REGRESSION (disco approve/transfer mismatch): with a FAITHFUL
+    ///         pulling Disco mock, a normal distribute routes EXACTLY the
+    ///         disco portion once — conserving balance. Under the old
+    ///         transfer-then-call code the pulling mock would demand a second
+    ///         portion (no allowance) and revert; this test is the class guard.
+    function test_SubSink_Disco_RoutesExactlyOnce_Conserved() public {
+        _seedRevenue(ASSET, 1_000e18);
+        vm.warp(block.timestamp + MembraneConstants.REVENUE_DISPERSAL_WINDOW_S + 1);
+        uint256 rdBefore = cdt.balanceOf(address(rd));
+        rd.distribute(ASSET);
+        // Disco pulled exactly 16%, once.
+        assertEq(disco.totalReceived(), 160e18, "disco received exactly its portion");
+        assertEq(cdt.balanceOf(address(disco)), 160e18, "disco balance == one portion");
+        // RD lost exactly disco(160)+junior(500)+senior(300) to the pulling
+        // sinks; reserve(40) stays. Net: balance dropped by 960.
+        assertEq(rdBefore - cdt.balanceOf(address(rd)), 960e18, "exactly the routed portions left RD");
     }
 }
 

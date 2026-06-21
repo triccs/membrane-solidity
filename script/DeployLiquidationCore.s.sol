@@ -191,6 +191,11 @@ contract DeployLiquidationCore is Script {
         // ---- one-shot cross-organ wiring (Phase O Stream 3.A) ----
         collateral.initialize(address(0), address(0)); // discoOracle / ltvDisco optional
         debt.initialize(address(auction), address(revdist));
+        // The Transmuter + Disco sinks are deferred (deployed in a later phase).
+        // They are wired post-deploy via the SET-ONCE `revdist.setTransmuter` /
+        // `revdist.setDiscoExcessYield`, which flush any revenue that accrued to
+        // the held ledgers while they were unset. Until then the junior/senior/
+        // disco portions are held (not stranded) and the reserve accrues normally.
         revdist.initialize(address(cdp), address(0), address(0));
 
         cdp.initialize(
