@@ -180,6 +180,35 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     /// @notice Per-asset cumulative attribution (for routing analytics).
     mapping(bytes32 => uint256) public perAssetRevenueAttribution;
 
+    // -----------------------------------------------------------------
+    // Held-revenue ledgers (sink not yet wired, or a credit reverted)
+    // -----------------------------------------------------------------
+    // When a sink (`transmuter` / `discoExcessYield`) is `address(0)` at
+    // distribute() time — or wired but its credit call reverts — the
+    // corresponding CDT portion is NOT stranded as opaque balance. It is
+    // recorded here against the asset, the CDT stays in this contract, and
+    // `flushHeld(asset)` (or the auto-flush on `setTransmuter` /
+    // `setDiscoExcessYield`) pushes it to the sink once available.
+    // Conservation: the CDT for every nonzero held entry is physically
+    // present in this contract until flushed.
+
+    /// @notice Junior-tranche CDT held for `asset` awaiting the Transmuter.
+    mapping(bytes32 => uint256) public heldTransmuterJuniorFor;
+    /// @notice Senior-tranche CDT (haircut-refill + remainder) held for
+    ///         `asset` awaiting the Transmuter. On flush the haircut-refill
+    ///         claim is FIFO-prioritized (BAD_DEBT_WATERFALL.md §5.2) before
+    ///         the remainder reaches new-epoch senior stakers.
+    mapping(bytes32 => uint256) public heldTransmuterSeniorFor;
+    /// @notice Disco-portion CDT held for `asset` awaiting the Disco sink.
+    mapping(bytes32 => uint256) public heldDiscoFor;
+
+    /// @notice Enumerable set of assets that have EVER accrued held revenue,
+    ///         so the on-wire flush can iterate. Append-only + deduped; never
+    ///         pruned (bounded by the collateral-asset count). Entries whose
+    ///         held ledgers are all zero are skipped by the flush.
+    bytes32[] private _heldAssets;
+    mapping(bytes32 => bool) private _heldAssetKnown;
+
     // REMEDIATION (RevDist lender-pool cleanup): the `lendingPool` storage
     // and `lendersFor(asset)` view are deleted. The disco-portion of every
     // distribute call now routes unconditionally to Disco; there is no
@@ -239,6 +268,12 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     ///         Raised by `distribute` (R-8).
     error WindowNotElapsed(uint64 nextEligibleAt);
 
+    /// @notice A sink (`transmuter` / `discoExcessYield`) is already wired.
+    ///         Sinks are SET-ONCE: re-pointing a wired sink is forbidden so a
+    ///         compromised owner cannot redirect held revenue to a hostile
+    ///         contract. To migrate, redeploy. Raised by the sink setters.
+    error SinkAlreadyWired();
+
     // =================================================================
     // Runtime invariant violation errors (PHASE-N1).
     // =================================================================
@@ -281,6 +316,14 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     event TodoSeniorCreditUnset(bytes32 indexed asset, uint256 seniorRemainder);
     event JuniorCredited(bytes32 indexed asset, uint256 amount);
     event SeniorCredited(bytes32 indexed asset, uint256 amount);
+    /// @notice Disco-portion successfully credited to the Disco sink. The
+    ///         Disco contract PULLS via `transferFrom`, so the credit path
+    ///         approves-then-calls (NOT transfer-then-call); see `_creditDisco`.
+    event DiscoCredited(bytes32 indexed asset, uint256 amount);
+    /// @notice Disco credit call reverted; allowance cleared, CDT stays held.
+    event DiscoCreditFailed(bytes32 indexed asset, uint256 amount);
+    /// @notice Held revenue for `asset` flushed to its now-wired sink.
+    event HeldRevenueFlushed(bytes32 indexed asset, uint256 amount);
     /// @notice REMEDIATION (M1-RD-1): emitted when a per-tranche credit call
     ///         to the Transmuter reverts. The corresponding `forceApprove`
     ///         allowance is cleared, the CDT stays in this contract, and
@@ -544,19 +587,19 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         // PORT NOTE: we approve+call the Transmuter's `creditSeniorRevenue`
         // entrypoint (see IPhaseD.ITransmuterSeniorCredit). The Transmuter
         // pulls via `safeTransferFrom`; we approve `seniorOut` then call.
+        // The held accrual `+= seniorOut` covers BOTH unset (seniorConsumed==0,
+        // seniorOut==seniorPortion) AND wired-but-credit-reverted (seniorOut==
+        // remainder). The `&&` short-circuit guards `_creditTrancheRevenue`
+        // against being called with `transmuter == address(0)`.
         uint256 seniorOut = seniorPortion - seniorConsumed;
         if (seniorOut > 0) {
-            if (address(transmuter) != address(0)) {
-                if (_creditTrancheRevenue(asset, seniorOut, /*junior=*/ false)) {
-                    emit SeniorCredited(asset, seniorOut);
-                }
-                // On failure `_creditTrancheRevenue` emits TrancheCreditFailed
-                // and clears the allowance. CDT stays in this contract.
+            if (address(transmuter) != address(0) && _creditTrancheRevenue(asset, seniorOut, /*junior=*/ false)) {
+                emit SeniorCredited(asset, seniorOut);
             } else {
-                // CDT stays in this contract until Transmuter is wired.
-                // Conservation check: caller can read both the TODO event
-                // and `epochRevenueAccumulation` (zero) to determine the
-                // stranded CDT held against this asset's senior tranche.
+                // Unset, or the credit reverted (TrancheCreditFailed already
+                // emitted, allowance cleared). Hold the CDT for `flushHeld`.
+                heldTransmuterSeniorFor[asset] += seniorOut;
+                _noteHeldAsset(asset);
                 emit TodoSeniorCreditUnset(asset, seniorOut);
             }
         }
@@ -568,13 +611,12 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         // the bad-debt waterfall, so its credit is independent of the
         // haircut refill.
         if (juniorPortion > 0) {
-            if (address(transmuter) != address(0)) {
-                if (_creditTrancheRevenue(asset, juniorPortion, /*junior=*/ true)) {
-                    emit JuniorCredited(asset, juniorPortion);
-                }
-                // Failure path: M1-RD-1 try/catch path inside
-                // `_creditTrancheRevenue` clears allowance + emits event.
+            if (address(transmuter) != address(0) && _creditTrancheRevenue(asset, juniorPortion, /*junior=*/ true)) {
+                emit JuniorCredited(asset, juniorPortion);
             } else {
+                // Unset, or the credit reverted. Hold for `flushHeld`.
+                heldTransmuterJuniorFor[asset] += juniorPortion;
+                _noteHeldAsset(asset);
                 emit TodoJuniorCreditUnset(asset, juniorPortion);
             }
         }
@@ -586,14 +628,22 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         //         file): lenders are not a separate revenue destination in
         //         this port. When the Disco contract is unwired, the CDT
         //         remains in this contract pending the post-deploy wiring.
+        // BUGFIX (disco approve/transfer mismatch): `LtvDisco.addExcessYield`
+        // PULLS its input via `safeTransferFrom(msg.sender, this, amount)`
+        // (LtvDisco.sol:1326) — exactly like the Transmuter credit hooks. The
+        // old code did `safeTransfer(disco, x)` AND then called `addExcessYield`,
+        // so the real Disco would pull a SECOND `x` it had no allowance for —
+        // a revert in production, masked in tests by a mock that didn't pull
+        // (the mock-tautology blindspot). `_creditDisco` now approves-then-calls,
+        // mirroring `_creditTrancheRevenue`. Reentrancy is blocked by the
+        // contract-level `nonReentrant` on `distribute()`.
         if (discoPortion > 0) {
-            if (address(discoExcessYield) != address(0)) {
-                // SafeERC20 + interface call. The disco target accepts
-                // arbitrary code; reentrancy is blocked by the contract-level
-                // `nonReentrant` modifier on `distribute()`.
-                cdt.safeTransfer(address(discoExcessYield), discoPortion);
-                discoExcessYield.addExcessYield(asset, discoPortion);
+            if (address(discoExcessYield) != address(0) && _creditDisco(asset, discoPortion)) {
+                // DiscoCredited emitted inside _creditDisco.
             } else {
+                // Unset, or the credit reverted (allowance cleared). Hold it.
+                heldDiscoFor[asset] += discoPortion;
+                _noteHeldAsset(asset);
                 emit TodoDiscoUnset(asset, discoPortion);
             }
         }
@@ -814,6 +864,158 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         if (cdt.allowance(address(this), tm) > 0) {
             cdt.forceApprove(tm, 0);
         }
+    }
+
+    /// @notice Credit the Disco sink via approve-then-pull, mirroring
+    ///         `_creditTrancheRevenue`. `LtvDisco.addExcessYield` pulls via
+    ///         `safeTransferFrom`, so we grant a scoped allowance — NOT a
+    ///         pre-transfer (the old transfer-then-call double-paid / reverted).
+    /// @return success true on a successful credit; false if the call reverted
+    ///                 (allowance force-cleared, `DiscoCreditFailed` emitted).
+    function _creditDisco(bytes32 asset, uint256 amount) internal returns (bool success) {
+        address d = address(discoExcessYield);
+        cdt.forceApprove(d, amount);
+        try discoExcessYield.addExcessYield(asset, amount) {
+            success = true;
+            if (cdt.allowance(address(this), d) > 0) {
+                cdt.forceApprove(d, 0);
+            }
+            emit DiscoCredited(asset, amount);
+        } catch {
+            cdt.forceApprove(d, 0);
+            emit DiscoCreditFailed(asset, amount);
+            return false;
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Held-revenue flush — sub-sink wiring + flush-on-wire
+    // -----------------------------------------------------------------
+
+    /// @notice Record `asset` in the enumerable held-asset set (deduped).
+    function _noteHeldAsset(bytes32 asset) internal {
+        if (!_heldAssetKnown[asset]) {
+            _heldAssetKnown[asset] = true;
+            _heldAssets.push(asset);
+        }
+    }
+
+    /// @notice Push any Transmuter-held revenue for `asset` to the wired
+    ///         Transmuter: haircut-refill FIFO priority, then the senior
+    ///         remainder, then junior. Resilient — a reverting sink leaves the
+    ///         unflushable portion held (re-credited to the ledger) for retry.
+    function _flushTransmuterAsset(bytes32 asset) internal returns (uint256 flushed) {
+        address tm = address(transmuter);
+        if (tm == address(0)) return 0;
+
+        uint256 heldSenior = heldTransmuterSeniorFor[asset];
+        if (heldSenior > 0) {
+            heldTransmuterSeniorFor[asset] = 0; // CEI; residue re-held below
+            uint256 consumed;
+            cdt.forceApprove(tm, heldSenior);
+            try transmuter.refillSeniorClaim(asset, heldSenior) returns (uint256 c) {
+                consumed = c > heldSenior ? heldSenior : c;
+                if (cdt.allowance(address(this), tm) > 0) {
+                    cdt.forceApprove(tm, 0);
+                }
+                if (consumed > 0) {
+                    seniorHaircutHeld += consumed;
+                    seniorHaircutHeldFor[asset] += consumed;
+                    flushed += consumed;
+                }
+                uint256 remainder = heldSenior - consumed;
+                if (remainder > 0) {
+                    if (_creditTrancheRevenue(asset, remainder, /*junior=*/ false)) {
+                        emit SeniorCredited(asset, remainder);
+                        flushed += remainder;
+                    } else {
+                        heldTransmuterSeniorFor[asset] += remainder; // re-hold remainder
+                    }
+                }
+            } catch {
+                cdt.forceApprove(tm, 0);
+                heldTransmuterSeniorFor[asset] = heldSenior; // restore full
+                emit SeniorRefillFailed(asset, heldSenior);
+            }
+        }
+
+        uint256 heldJunior = heldTransmuterJuniorFor[asset];
+        if (heldJunior > 0) {
+            heldTransmuterJuniorFor[asset] = 0;
+            if (_creditTrancheRevenue(asset, heldJunior, /*junior=*/ true)) {
+                emit JuniorCredited(asset, heldJunior);
+                flushed += heldJunior;
+            } else {
+                heldTransmuterJuniorFor[asset] = heldJunior; // re-hold
+            }
+        }
+    }
+
+    /// @notice Push any Disco-held revenue for `asset` to the wired Disco sink.
+    ///         Resilient — a reverting sink leaves the CDT held for retry.
+    function _flushDiscoAsset(bytes32 asset) internal returns (uint256 flushed) {
+        if (address(discoExcessYield) == address(0)) return 0;
+        uint256 held = heldDiscoFor[asset];
+        if (held == 0) return 0;
+        heldDiscoFor[asset] = 0;
+        if (_creditDisco(asset, held)) {
+            flushed = held;
+        } else {
+            heldDiscoFor[asset] = held; // re-hold
+        }
+    }
+
+    /// @notice Permissionless crank: flush all held revenue for `asset` to its
+    ///         now-wired sinks. Safe to call by anyone — it only moves protocol
+    ///         CDT to the canonical protocol sinks. Returns the amount flushed.
+    function flushHeld(bytes32 asset) public nonReentrant returns (uint256 flushed) {
+        flushed = _flushTransmuterAsset(asset) + _flushDiscoAsset(asset);
+        if (flushed > 0) {
+            emit HeldRevenueFlushed(asset, flushed);
+        }
+        _checkInvariants();
+    }
+
+    /// @notice The enumerable set of assets that have ever accrued held revenue.
+    function heldAssets() external view returns (bytes32[] memory) {
+        return _heldAssets;
+    }
+
+    // -----------------------------------------------------------------
+    // Sub-sink wiring (SET-ONCE) — closes the post-deploy wiring gap
+    // -----------------------------------------------------------------
+
+    /// @notice Wire the Transmuter AFTER deploy, then flush all held senior +
+    ///         junior revenue to it. SET-ONCE: reverts if already wired (see
+    ///         `SinkAlreadyWired`). For the deploy-time-ready case, `initialize`
+    ///         still wires it; this is the deferred-wiring path.
+    /// @dev    The auto-flush loop is bounded by the held-asset count and is
+    ///         resilient — a reverting Transmuter leaves the unflushable portion
+    ///         held for a later `flushHeld` retry rather than bricking the wire.
+    function setTransmuter(address transmuter_) external onlyOwner nonReentrant {
+        if (transmuter_ == address(0)) revert ZeroAddress();
+        if (address(transmuter) != address(0)) revert SinkAlreadyWired();
+        emit TransmuterUpdated(address(transmuter), transmuter_);
+        transmuter = ITransmuterRefill(transmuter_);
+        uint256 n = _heldAssets.length;
+        for (uint256 i = 0; i < n; i++) {
+            _flushTransmuterAsset(_heldAssets[i]);
+        }
+        _checkInvariants();
+    }
+
+    /// @notice Wire the Disco sink AFTER deploy, then flush all held disco
+    ///         revenue to it. SET-ONCE (see `setTransmuter`).
+    function setDiscoExcessYield(address disco_) external onlyOwner nonReentrant {
+        if (disco_ == address(0)) revert ZeroAddress();
+        if (address(discoExcessYield) != address(0)) revert SinkAlreadyWired();
+        emit DiscoExcessYieldUpdated(address(discoExcessYield), disco_);
+        discoExcessYield = IDiscoExcessYield(disco_);
+        uint256 n = _heldAssets.length;
+        for (uint256 i = 0; i < n; i++) {
+            _flushDiscoAsset(_heldAssets[i]);
+        }
+        _checkInvariants();
     }
 
     // -----------------------------------------------------------------
