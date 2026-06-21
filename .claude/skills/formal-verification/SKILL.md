@@ -84,6 +84,12 @@ FORK_URL=$ETH_RPC forge test --match-test "_ForkConformance"  # live-ABI fork te
 # Deploy-conformance gate — cross-organ wiring auth (require() block in the script)
 forge script script/DeployLiquidationCore.s.sol --sender 0x1804c8AB1F12E6bbf3894d4083f33e07309d1f38
 
+# Spec drift / port-parity gate — SPEC_MAP rows vs the .sol they cite.
+# Part 2 validates every `*.sol:lines` row (file exists + range in-bounds), so
+# `RDP.port.*` rows make the gate live for the port. DRIFT_BASE defaults to
+# origin/main; set it to your merge base in a feature branch.
+DRIFT_BASE=master bash specs/scripts/check_drift.sh
+
 # L4 + L5 — fastest, runs on every change
 forge test                                                 # full suite
 forge test --match-path 'test/Stream3/*.t.sol' -vv         # focused

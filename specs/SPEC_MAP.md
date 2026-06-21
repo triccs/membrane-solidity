@@ -361,6 +361,22 @@ Still deferred until core LTV choice lands: `CDP.inv_starting_max_ltv_set_withou
 | RD.reply.REVENUE_DESTINATION_REPLY_ID=2 | organs/revenue_distributor.qnt | contracts/revenue-distributor/src/reply.rs:99 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | |
 | RD.reply.TAKE_REVENUE_REPLY_ID=3 | organs/revenue_distributor.qnt | contracts/revenue-distributor/src/reply.rs:123 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | |
 
+#### Revenue Distributor — Solidity port-parity (`RDP.port.*`)
+
+These rows pin port-only behavior to the **Solidity** implementation, so the
+`check_drift.sh` Solidity-existence gate (Part 2) guards `RevenueDistributor.sol`
+directly. `<pending-init-sync>` keeps them out of the Rust-drift pass (Part 1).
+The held-revenue + sub-sink-wiring surface has NO Rust analogue — see
+`specs/verbose/02-tranche-disco-revenue.md` §1.3 *Port divergence*.
+
+| Invariant ID | Quint / origin | Solidity source (file:lines) | Last synced commit | Notes |
+|---|---|---|---|---|
+| RDP.port.disco_approve_pull | port-only (BUGFIX) | contracts/RevenueDistributor.sol:875-901 | `<pending-init-sync>` | `_creditDisco` approves+lets Disco PULL (mirrors `_creditTrancheRevenue`); fixes the transfer-then-call double-transfer vs the real `LtvDisco.addExcessYield`. |
+| RDP.port.held_revenue_conserved | port-only | contracts/RevenueDistributor.sol:463-665 | `<pending-init-sync>` | `distribute` routes an unset/reverted sink's portion to `heldTransmuter{Junior,Senior}For`/`heldDiscoFor`; CDT stays in-contract (never stranded, never pushed to `address(0)`). |
+| RDP.port.flush_refill_priority | mirrors BAD_DEBT_WATERFALL.md §5.2 | contracts/RevenueDistributor.sol:907-969 | `<pending-init-sync>` | On flush the senior haircut-refill claim is FIFO-prioritized before the senior remainder credit. |
+| RDP.port.flush_held_crank | port-only | contracts/RevenueDistributor.sol:971-983 | `<pending-init-sync>` | `flushHeld(asset)` permissionless retry crank + `heldAssets()` enumeration. |
+| RDP.port.sink_set_once | port-only | contracts/RevenueDistributor.sol:995-1022 | `<pending-init-sync>` | `setTransmuter`/`setDiscoExcessYield` wire a deferred sink ONCE (re-point → `SinkAlreadyWired`) and auto-flush held revenue on wire. |
+
 ### Auction
 
 | Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |

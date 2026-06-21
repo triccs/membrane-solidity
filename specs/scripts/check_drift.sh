@@ -13,6 +13,18 @@
 
 set -euo pipefail
 
+# Quote-safe whitespace trim. The previous `echo "$x" | xargs` trim treated the
+# cell as a shell word-list, so an apostrophe in a note/source cell (e.g.
+# "every organ's safety") raised `xargs: unterminated quote` and, under
+# `set -e`, killed the whole gate. This trims leading/trailing whitespace via
+# pure parameter expansion — no quote interpretation.
+trim() {
+  local s="$1"
+  s="${s#"${s%%[![:space:]]*}"}"
+  s="${s%"${s##*[![:space:]]}"}"
+  printf '%s' "$s"
+}
+
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 SPEC_MAP="${REPO_ROOT}/specs/SPEC_MAP.md"
 
@@ -30,8 +42,8 @@ drift_count=0
 # | TR.inv_foo | organs/transmuter.qnt:inv_foo | contracts/.../file.rs:10-20 | <sha> | notes |
 # Extract "file:lines" and the recorded sha.
 grep -E '^\| [A-Z]+\.' "${SPEC_MAP}" | while IFS='|' read -r _ _id _qloc rust sha _notes _; do
-  rust="$(echo "${rust}" | xargs)"
-  sha="$(echo "${sha}" | xargs)"
+  rust="$(trim "${rust}")"
+  sha="$(trim "${sha}")"
 
   if [[ -z "${rust}" || "${rust}" == "—" || "${rust}" == "-" ]]; then
     continue
@@ -44,7 +56,7 @@ grep -E '^\| [A-Z]+\.' "${SPEC_MAP}" | while IFS='|' read -r _ _id _qloc rust sh
   # rust may be semicolon-separated list of file:lines — check each.
   IFS=';' read -ra refs <<< "${rust}"
   for ref in "${refs[@]}"; do
-    ref="$(echo "${ref}" | xargs)"
+    ref="$(trim "${ref}")"
     file="$(echo "${ref}" | awk -F: '{print $1}')"
     if [[ -z "${file}" ]]; then continue; fi
     if [[ ! -f "${REPO_ROOT}/${file}" ]]; then
@@ -93,15 +105,15 @@ sol_missing=0
 
 # shellcheck disable=SC2034
 while IFS='|' read -r _ _id _qloc src _sha _notes _; do
-  src="$(echo "${src}" | xargs)"
-  _id="$(echo "${_id}" | xargs)"
+  src="$(trim "${src}")"
+  _id="$(trim "${_id}")"
   if [[ -z "${src}" || "${src}" == "—" || "${src}" == "-" ]]; then
     continue
   fi
 
   IFS=';' read -ra refs <<< "${src}"
   for ref in "${refs[@]}"; do
-    ref="$(echo "${ref}" | xargs)"
+    ref="$(trim "${ref}")"
     file="$(echo "${ref}" | awk -F: '{print $1}')"
     locspec="$(echo "${ref}" | awk -F: '{print $2}')"
     [[ "${file}" == *.sol ]] || continue
@@ -119,7 +131,7 @@ while IFS='|' read -r _ _id _qloc src _sha _notes _; do
     # Split locspec on commas; each token is a single line or "a-b" range.
     IFS=',' read -ra parts <<< "${locspec}"
     for part in "${parts[@]}"; do
-      part="$(echo "${part}" | xargs)"
+      part="$(trim "${part}")"
       [[ -z "${part}" ]] && continue
       if [[ "${part}" =~ ^([0-9]+)-([0-9]+)$ ]]; then
         lo="${BASH_REMATCH[1]}"
