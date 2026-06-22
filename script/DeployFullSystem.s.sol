@@ -65,16 +65,23 @@ import {CapController} from "../contracts/CapController.sol";
 // addresses are known). Items A–D are REQUIRED for the system to function;
 // E–J are launch hygiene.
 //
-// A. REAL TOKENS — `cdt`/`mbrn` are protocol tokens (these deployments are
-//    fine, or point at the canonical already-live token). But every EXTERNAL
-//    collateral (ATOM, OSMO, allBTC, NobleUSDC, …) MUST be the real bridged
-//    token address — replace each `new MembraneToken("Cosmos Hub", …)` mock
-//    with the live ERC20. Set GOVERNANCE env to the real multisig (it defaults
-//    to 0xBEEF here).
+// A. REAL TOKENS — every token this script deploys is a PLACEHOLDER mock.
+//    (TBD — the canonical EVM token model is not settled; revisit before launch.)
+//    - Collateral: the script never deploys collateral on mainnet. Replace each
+//      representative `new MembraneToken(...)` with the REAL EVM ERC20 at its
+//      canonical mainnet address (WETH, WBTC, USDC, wstETH, …).
+//    - CDT / MBRN: do NOT assume the ad-hoc `new MembraneToken` mint here is the
+//      launch model. The protocol tokens' deployment, mint/burn authority,
+//      supply, and ownership are TBD — wire CDT/MBRN per the canonical EVM token
+//      deployment, THEN grant the protocol roles (see "roles" below) to the live
+//      organs. (Here the deployer mints freely, which is a sim convenience only.)
+//    - Set GOVERNANCE env to the real multisig (defaults to 0xBEEF here).
 //
-// B. FULL COLLATERAL BASKET — this script onboards only a representative ATOM.
-//    Onboard the real genesis basket (osmosis_deploy.sh:1550-1647 — OSMO 50% /
-//    ATOM 55% / allBTC 70% / NobleUSDC 96%). Per asset:
+// B. FULL COLLATERAL BASKET — this script onboards only ONE representative asset
+//    (a WETH mock) to prove the wiring sims. Define the REAL EVM collateral set
+//    and risk-modeled LTVs before launch — e.g. WETH / WBTC / USDC / wstETH.
+//    (The Osmosis basket ATOM/OSMO/allBTC/NobleUSDC is NOT the EVM target and is
+//    not a source of truth for LTVs here.) Per asset:
 //      collateral.addAssetAtInstantiate(AssetParams{denom, temp_ltv,
 //          max_threshold_to_delay, oracle_source, enabled});   // onlyOwner
 //      cdp.registerSupplyCap(denom, <cap>);
@@ -148,15 +155,18 @@ contract DeployFullSystem is Script {
     uint256 internal constant ORACLE_FALLBACK_STALENESS_S = 600;
     uint256 internal constant ORACLE_MAX_DEVIATION_PCT = 5e16;
     uint256 internal constant ORACLE_CB_TRIP_PCT = 1e17;
-    bytes32 internal constant ATOM = bytes32("ATOM");
-    uint256 internal constant ATOM_MAX_LTV = 55e16;
-    uint256 internal constant ATOM_THRESHOLD_TO_DELAY = 4e16;
+    // Representative EVM collateral used ONLY to prove the wiring sims. The real
+    // basket (WETH/WBTC/USDC/wstETH, …) is onboarded post-deploy — see the
+    // MAINNET OPERATIONAL CHECKLIST §B. `WETH_MAX_LTV` is a placeholder value.
+    bytes32 internal constant WETH = bytes32("WETH");
+    uint256 internal constant WETH_MAX_LTV = 80e16; // placeholder; re-derive per risk model
+    uint256 internal constant WETH_THRESHOLD_TO_DELAY = 4e16;
 
     // Addresses captured during run() for the conformance gate + logging.
     struct Sys {
         MembraneToken cdt;
         MembraneToken mbrn;
-        MembraneToken atomToken;
+        MembraneToken wethToken;
         Oracle oracle;
         TwalOracle twal;
         Collateral collateral;
@@ -189,16 +199,16 @@ contract DeployFullSystem is Script {
         // ---------- deploy (dependency order) ----------
         s.cdt = new MembraneToken("Membrane CDT", "CDT", owner);
         s.mbrn = new MembraneToken("Membrane MBRN", "MBRN", owner);
-        s.atomToken = new MembraneToken("Cosmos Hub", "ATOM", owner);
+        s.wethToken = new MembraneToken("Wrapped Ether", "WETH", owner);
 
         s.oracle =
             new Oracle(owner, gov, ORACLE_FALLBACK_STALENESS_S, ORACLE_MAX_DEVIATION_PCT, ORACLE_CB_TRIP_PCT);
         s.twal = new TwalOracle(owner, gov);
 
         Collateral.AssetParams[] memory genesis = new Collateral.AssetParams[](1);
-        genesis[0].denom = ATOM;
-        genesis[0].temp_ltv = ATOM_MAX_LTV;
-        genesis[0].max_threshold_to_delay = ATOM_THRESHOLD_TO_DELAY;
+        genesis[0].denom = WETH;
+        genesis[0].temp_ltv = WETH_MAX_LTV;
+        genesis[0].max_threshold_to_delay = WETH_THRESHOLD_TO_DELAY;
         genesis[0].oracle_source = address(s.oracle);
         genesis[0].enabled = true;
         s.collateral = new Collateral(owner, gov, genesis);
@@ -427,8 +437,8 @@ contract DeployFullSystem is Script {
             address(s.transmuter), // transmuterJunior
             address(s.transmuter) // transmuterSenior
         );
-        s.cdp.registerSupplyCap(ATOM, type(uint128).max);
-        s.cdp.setAssetToken(ATOM, address(s.atomToken));
+        s.cdp.registerSupplyCap(WETH, type(uint128).max);
+        s.cdp.setAssetToken(WETH, address(s.wethToken));
         s.cdp.setSellWallRouter(address(s.sellWall));
 
         // Auction: wire its bad-debt MBRN-sale sinks.
@@ -442,7 +452,7 @@ contract DeployFullSystem is Script {
 
         // LiqQueue: the ENGINE is the caller of q.liquidate, not the CDP.
         s.liqQueue.initialize(address(s.engine));
-        s.liqQueue.addQueue(ATOM, LQ_MAX_PREMIUM, LQ_BID_THRESHOLD, IERC20(address(s.atomToken)));
+        s.liqQueue.addQueue(WETH, LQ_MAX_PREMIUM, LQ_BID_THRESHOLD, IERC20(address(s.wethToken)));
 
         // LiquidationEngine: CDP is positionView + feeExtractor; transmuter for assign.
         s.engine.initialize(
@@ -455,7 +465,7 @@ contract DeployFullSystem is Script {
             address(s.transmuter) // transmuterAssign
         );
         s.engine.setCdtToken(IERC20(address(s.cdt)));
-        s.engine.setCollateralToken(ATOM, IERC20(address(s.atomToken)));
+        s.engine.setCollateralToken(WETH, IERC20(address(s.wethToken)));
 
         // Staking / Vesting / Governance one-shot wiring.
         s.staking.initialize(address(s.revdist));
