@@ -15,4 +15,10 @@
 ## Frontend note
 The new `pendingRewards*` views (W2) are correct mirrors of the accrual math either way; today they will simply return 0 in production because no fees ever accrue.
 
-**Decision needed from protocol owner — do stakers earn fee revenue in the port?**
+## RESOLUTION (2026-07-06, protocol owner)
+**KNOWN-BY-DESIGN: the Staking contract is not in use in the port — it earns nothing.**
+No fee source will be wired; the payout-less `claimRewards` is dead surface, not a bug.
+Consequences: parity audits must not flag staking revenue as drift; the frontend claims
+aggregator's staking-rewards leg is naturally inert (staked totals stay 0) and the
+pendingRewards views (W2) correctly return 0. The misleading "minted to sendTo" natspec
+can be cleaned up whenever Staking.sol is next touched for real work.
