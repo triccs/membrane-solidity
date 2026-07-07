@@ -292,6 +292,37 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
     }
 
     // -----------------------------------------------------------------
+    // PORT-ONLY — frontend enumeration views over `_assetList`
+    // -----------------------------------------------------------------
+
+    /// @notice Number of registered assets. Lets a periphery lens size its
+    ///         result array in one read before pulling per-asset params.
+    /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded
+    ///         from parity audits. Exposes the length of the append-only
+    ///         `_assetList` (which is `internal`).
+    function assetCount() external view returns (uint256) {
+        return _assetList.length;
+    }
+
+    /// @notice The `denom` of the asset at index `i` in registration order.
+    /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded
+    ///         from parity audits. Reverts (array OOB) if `i >= assetCount()`.
+    function assetAt(uint256 i) external view returns (bytes32) {
+        return _assetList[i];
+    }
+
+    /// @notice The full ordered list of registered asset denoms. Consumed by
+    ///         FrontendLens to enumerate the collateral basket in one call.
+    /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded
+    ///         from parity audits. Copies `_assetList` (the `internal`
+    ///         append-only index) to memory. Bounded by the realistic asset
+    ///         count (≤ ~50 over the protocol's lifetime) — same bound as
+    ///         `peersForOnboarding`.
+    function assetList() external view returns (bytes32[] memory) {
+        return _assetList;
+    }
+
+    // -----------------------------------------------------------------
     // §1 — Dynamic LTV (Disco-driven outside onboarding window)
     // -----------------------------------------------------------------
 

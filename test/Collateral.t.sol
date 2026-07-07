@@ -395,4 +395,53 @@ contract CollateralTest is Test {
         vm.expectRevert();
         col.executeConfigChange(fid);
     }
+
+    // ---------------------------------------------------------------
+    // PORT-ONLY — enumeration views (assetCount / assetAt / assetList)
+    // ---------------------------------------------------------------
+
+    function test_AssetCount_GenesisOnly() public view {
+        // setUp registers exactly one genesis asset (ATOM).
+        assertEq(col.assetCount(), 1);
+    }
+
+    function test_AssetCount_TracksRegistration() public {
+        vm.prank(OWNER);
+        col.addAssetAtInstantiate(_params(OSMO, 6e17));
+        assertEq(col.assetCount(), 2);
+        _onboardAutonomous(bytes32("USDC"), 4e17);
+        assertEq(col.assetCount(), 3);
+    }
+
+    function test_AssetAt_ReturnsRegistrationOrder() public {
+        vm.prank(OWNER);
+        col.addAssetAtInstantiate(_params(OSMO, 6e17));
+        assertEq(col.assetAt(0), ATOM);
+        assertEq(col.assetAt(1), OSMO);
+    }
+
+    function test_AssetAt_RevertsOutOfBounds() public {
+        // Only index 0 exists (ATOM genesis).
+        vm.expectRevert();
+        col.assetAt(1);
+    }
+
+    function test_AssetList_ReturnsFullOrderedSet() public {
+        vm.prank(OWNER);
+        col.addAssetAtInstantiate(_params(OSMO, 6e17));
+        _onboardAutonomous(bytes32("USDC"), 4e17);
+
+        bytes32[] memory list = col.assetList();
+        assertEq(list.length, 3);
+        assertEq(list[0], ATOM);
+        assertEq(list[1], OSMO);
+        assertEq(list[2], bytes32("USDC"));
+    }
+
+    function test_AssetList_EmptyWhenNoAssets() public {
+        Collateral.AssetParams[] memory g = new Collateral.AssetParams[](0);
+        Collateral empty = new Collateral(OWNER, GOV, g);
+        assertEq(empty.assetCount(), 0);
+        assertEq(empty.assetList().length, 0);
+    }
 }

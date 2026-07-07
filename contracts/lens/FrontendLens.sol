@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+/// @title  ICollateralViews
+/// @notice Minimal read slice of `contracts/Collateral.sol`. Only the public
+///         views the lens aggregates are declared. `assets(...)` is the
+///         auto-generated getter for the public `mapping(bytes32 => AssetParams)`
+///         (Collateral.sol:62); the tuple order mirrors the struct fields at
+///         Collateral.sol:45-52.
+interface ICollateralViews {
+    function assetList() external view returns (bytes32[] memory);
+    function assetCount() external view returns (uint256);
+    function assets(bytes32 denom)
+        external
+        view
+        returns (
+            bytes32 denom_,
+            uint256 temp_ltv,
+            uint256 max_threshold_to_delay,
+            address oracle_source,
+            bool enabled,
+            uint64 onboarding_window_end
+        );
+    function currentMaxLTV(bytes32 asset) external view returns (uint256);
+    function isAssetInOnboarding(bytes32 asset) external view returns (bool);
+}
+
+/// @title  ICdpViews
+/// @notice Minimal read slice of `contracts/Cdp.sol`. The CDP is the sole
+///         owner of the denom→ERC20 registry and the per-denom supply-cap
+///         bookkeeping (Cdp.sol:387, 214-219, 282-283). Declared as `address`
+///         where Cdp returns `IERC20` — ABI-identical (both 20-byte words).
+interface ICdpViews {
+    /// @notice Cdp.assetToken (Cdp.sol:387). `address(0)` ⇒ denom has no ERC20
+    ///         registered yet (deposits revert with `UnregisteredCollateral`).
+    function assetToken(bytes32 denom) external view returns (address);
+
+    /// @notice Cdp.supplyCapIndex (Cdp.sol:283). 1-based index into
+    ///         `supplyCaps`; `0` ⇒ no cap registered for `denom`.
+    function supplyCapIndex(bytes32 denom) external view returns (uint256);
+
+    /// @notice Cdp.supplyCaps public array getter (Cdp.sol:282, struct at
+    ///         Cdp.sol:214-219). `current` is the live deposited amount for
+    ///         the denom; `cap` is the ceiling.
+    function supplyCaps(uint256 index)
+        external
+        view
+        returns (bytes32 asset_denom, uint256 cap, uint256 current, uint256 debt_total);
+}
+
+/// @title  IAuctionViews
+/// @notice Minimal read slice of `contracts/Auction.sol`. `feeAuctions` is the
+///         public `mapping(bytes32 => FeeAuction)` (Auction.sol:215); tuple
+///         order mirrors the struct at Auction.sol:154-159.
+interface IAuctionViews {
+    function feeAuctions(bytes32 denom)
+        external
+        view
+        returns (bytes32 auctionAssetDenom, uint256 auctionAssetAmount, uint64 auctionStartTime, bool exists);
+}
+
+/// @title  FrontendLens
+/// @notice PORT-ONLY read-only aggregator. Gives the membrane-app EVM frontend
+///         a one-call surface for (1) the full collateral basket + its live
+///         params (resurrects the `getBasket` Mint/vault stub) and (2) the set
+///         of live fee auctions (replaces `AuctionStarted` event reconstruction).
+/// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded from
+///         parity audits (same treatment as the founder vest). This contract:
+///           - holds NO mutable state (only the three immutable addresses it
+///             reads),
+///           - makes NO privileged / state-mutating external calls (every hop
+///             is a `view`),
+///           - invents NO parallel registry — it reuses the canonical mappings
+///             on Collateral / Cdp / Auction.
+///
+///         Data sourcing (contract:line):
+///           - denom set ...... Collateral.assetList()            (Collateral.sol assetList view)
+///           - token .......... Cdp.assetToken(denom)             (Cdp.sol:387)
+///           - currentMaxLTV .. Collateral.currentMaxLTV(denom)   (Collateral.sol:301)
+///           - tempLtv ........ Collateral.assets(denom).temp_ltv (Collateral.sol:47)
+///           - supply cap/live  Cdp.supplyCaps[idx]               (Cdp.sol:214-219)
+///           - onboarding ..... Collateral.isAssetInOnboarding    (Collateral.sol:323)
+///           - fee auctions ... Auction.feeAuctions(denom)        (Auction.sol:215)
+contract FrontendLens {
+    // -----------------------------------------------------------------
+    // Immutables — the contracts this lens reads
+    // -----------------------------------------------------------------
+
+    ICollateralViews public immutable collateral;
+    ICdpViews public immutable cdp;
+    IAuctionViews public immutable auction;
+
+    /// @notice Extra denoms probed by `liveFeeAuctions` on top of the
+    ///         collateral basket. Per the frontend `assetKey()` short-name
+    ///         convention, CDT / MBRN fee auctions (e.g. protocol-revenue
+    ///         buybacks) key off these literals. A CDT fee auction is in fact
+    ///         forbidden on-chain (`Auction.CdtAuctionForbidden`), so probing
+    ///         "CDT" simply returns `exists = false`; it is included for
+    ///         completeness / symmetry with the frontend's probe set.
+    bytes32 internal constant CDT_DENOM = bytes32("CDT");
+    bytes32 internal constant MBRN_DENOM = bytes32("MBRN");
+
+    // -----------------------------------------------------------------
+    // Return types
+    // -----------------------------------------------------------------
+
+    /// @notice One row per registered collateral asset.
+    /// @dev    `maxBorrowLTV` is intentionally NOT a separate stored field:
+    ///         this port has no borrow-LTV distinct from `currentMaxLTV` — the
+    ///         CDP gates borrowing directly on `Collateral.currentMaxLTV`
+    ///         (Cdp.sol:1047). `currentMaxLTV` therefore IS the max borrow LTV;
+    ///         `tempLtv` is the bootstrap/fallback floor used in-window or when
+    ///         the Disco oracle is unset. `maxThresholdToDelay` is the
+    ///         liquidation-delay threshold (Collateral.AssetParams, not a
+    ///         borrow gate).
+    struct CollateralParams {
+        bytes32 denom;
+        address token; // Cdp.assetToken(denom); address(0) if unregistered
+        uint256 currentMaxLTV; // live borrow-gating LTV
+        uint256 tempLtv; // bootstrap / fallback LTV floor
+        uint256 maxThresholdToDelay; // liquidation-delay threshold
+        bool enabled; // governance enable flag
+        bool isInOnboarding; // in the 90-day autonomous-onboarding window
+        uint64 onboardingWindowEnd; // 0 = genesis; else window end timestamp
+        bool supplyCapRegistered; // whether a supply-cap row exists on the CDP
+        uint256 supplyCap; // cap ceiling (0 when unregistered)
+        uint256 currentSupply; // live deposited amount (0 when unregistered)
+    }
+
+    /// @notice A live fee auction (exists == true on the Auction).
+    struct LiveAuction {
+        bytes32 denom;
+        uint256 amount;
+        uint64 startTime;
+    }
+
+    // -----------------------------------------------------------------
+    // Constructor
+    // -----------------------------------------------------------------
+
+    /// @param collateral_ Collateral contract (asset registry + LTV).
+    /// @param cdp_        Cdp contract (denom→ERC20 + supply caps).
+    /// @param auction_    Auction contract (fee-auction registry).
+    /// @dev   CapController is intentionally NOT a dependency — it is a
+    ///        CDT-LP allocation-cap controller for the Transmuter, not the
+    ///        per-collateral supply-cap registry (that lives on the CDP).
+    constructor(address collateral_, address cdp_, address auction_) {
+        collateral = ICollateralViews(collateral_);
+        cdp = ICdpViews(cdp_);
+        auction = IAuctionViews(auction_);
+    }
+
+    // -----------------------------------------------------------------
+    // Collateral params
+    // -----------------------------------------------------------------
+
+    /// @notice Full per-asset collateral params for every registered asset in
+    ///         `Collateral.assetList()`. One call to rebuild the frontend Mint
+    ///         tables / vault summaries.
+    /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded
+    ///         from parity audits.
+    ///
+    ///         GAS: O(N) with ~5 external `view` hops per asset. `assetList`
+    ///         is bounded to ≈50 assets over the protocol lifetime
+    ///         (Collateral.sol:72-74), so a full read stays well within any
+    ///         RPC `eth_call` budget. For paranoia at large N, use
+    ///         `getCollateralParamsRange` to page.
+    function getAllCollateralParams() external view returns (CollateralParams[] memory out) {
+        bytes32[] memory denoms = collateral.assetList();
+        out = new CollateralParams[](denoms.length);
+        for (uint256 i = 0; i < denoms.length; i++) {
+            out[i] = _paramsFor(denoms[i]);
+        }
+    }
+
+    /// @notice Paginated variant of `getAllCollateralParams`. Reads
+    ///         `[start, start + count)` clamped to `assetCount()`. A gas-bounded
+    ///         fallback for hypothetically large asset counts.
+    /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded
+    ///         from parity audits.
+    function getCollateralParamsRange(uint256 start, uint256 count)
+        external
+        view
+        returns (CollateralParams[] memory out)
+    {
+        bytes32[] memory denoms = collateral.assetList();
+        uint256 n = denoms.length;
+        if (start >= n) return new CollateralParams[](0);
+        uint256 end = start + count;
+        if (end > n) end = n;
+        out = new CollateralParams[](end - start);
+        for (uint256 i = start; i < end; i++) {
+            out[i - start] = _paramsFor(denoms[i]);
+        }
+    }
+
+    /// @dev Assemble the param row for one already-registered `denom`.
+    ///      `currentMaxLTV` / `assets` never revert here because `denom` came
+    ///      straight from `assetList()` (all such denoms exist).
+    function _paramsFor(bytes32 denom) internal view returns (CollateralParams memory p) {
+        p.denom = denom;
+        p.token = cdp.assetToken(denom);
+        p.currentMaxLTV = collateral.currentMaxLTV(denom);
+
+        (, uint256 tempLtv, uint256 maxThreshold,, bool enabled, uint64 windowEnd) = collateral.assets(denom);
+        p.tempLtv = tempLtv;
+        p.maxThresholdToDelay = maxThreshold;
+        p.enabled = enabled;
+        p.onboardingWindowEnd = windowEnd;
+        p.isInOnboarding = collateral.isAssetInOnboarding(denom);
+
+        // Supply cap: `supplyCapIndex` is 1-based (0 ⇒ unregistered).
+        uint256 idx = cdp.supplyCapIndex(denom);
+        if (idx != 0) {
+            (, uint256 cap, uint256 current,) = cdp.supplyCaps(idx - 1);
+            p.supplyCapRegistered = true;
+            p.supplyCap = cap;
+            p.currentSupply = current;
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // denom ↔ token mapping
+    // -----------------------------------------------------------------
+
+    /// @notice ERC20 token address for `denom`, or `address(0)` if the CDP has
+    ///         no token registered for it.
+    /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded
+    ///         from parity audits. Thin pass-through to `Cdp.assetToken`
+    ///         (Cdp.sol:387) — the canonical forward mapping.
+    function tokenOf(bytes32 denom) external view returns (address) {
+        return cdp.assetToken(denom);
+    }
+
+    /// @notice The denom whose registered ERC20 equals `token`, or
+    ///         `bytes32(0)` if none matches.
+    /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded
+    ///         from parity audits.
+    ///
+    ///         NO on-chain reverse (address→denom) mapping exists — the CDP
+    ///         stores only the forward `assetToken` map. This view reconstructs
+    ///         the reverse by scanning `Collateral.assetList()` and matching
+    ///         each denom's `Cdp.assetToken`. O(N) over the bounded asset set;
+    ///         returns the FIRST match (denom→token is expected 1:1). A
+    ///         `token == address(0)` query returns `bytes32(0)` without a scan
+    ///         since unregistered denoms would spuriously match.
+    function denomOf(address token) external view returns (bytes32) {
+        if (token == address(0)) return bytes32(0);
+        bytes32[] memory denoms = collateral.assetList();
+        for (uint256 i = 0; i < denoms.length; i++) {
+            if (cdp.assetToken(denoms[i]) == token) {
+                return denoms[i];
+            }
+        }
+        return bytes32(0);
+    }
+
+    // -----------------------------------------------------------------
+    // Live fee auctions
+    // -----------------------------------------------------------------
+
+    /// @notice Every live fee auction (`exists == true`) across the collateral
+    ///         basket plus the CDT / MBRN protocol denoms. Replaces the
+    ///         frontend's `AuctionStarted` event reconstruction.
+    /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded
+    ///         from parity audits. Probes `Auction.feeAuctions(denom)`
+    ///         (Auction.sol:215) over `Collateral.assetList()` ∪ {CDT, MBRN}.
+    ///         CDT/MBRN are skipped if they already appear in the basket to
+    ///         avoid a duplicate row.
+    function liveFeeAuctions() external view returns (LiveAuction[] memory out) {
+        bytes32[] memory denoms = collateral.assetList();
+        uint256 n = denoms.length;
+
+        // Build the candidate probe set: basket + CDT + MBRN (deduped).
+        bool includeCdt = !_contains(denoms, CDT_DENOM);
+        bool includeMbrn = !_contains(denoms, MBRN_DENOM) && MBRN_DENOM != CDT_DENOM;
+        uint256 extra = (includeCdt ? 1 : 0) + (includeMbrn ? 1 : 0);
+
+        bytes32[] memory candidates = new bytes32[](n + extra);
+        for (uint256 i = 0; i < n; i++) {
+            candidates[i] = denoms[i];
+        }
+        uint256 k = n;
+        if (includeCdt) candidates[k++] = CDT_DENOM;
+        if (includeMbrn) candidates[k++] = MBRN_DENOM;
+
+        // First pass: count live auctions to size the result array.
+        uint256 liveCount = 0;
+        for (uint256 i = 0; i < candidates.length; i++) {
+            (,,, bool exists) = auction.feeAuctions(candidates[i]);
+            if (exists) liveCount++;
+        }
+
+        // Second pass: fill.
+        out = new LiveAuction[](liveCount);
+        uint256 j = 0;
+        for (uint256 i = 0; i < candidates.length; i++) {
+            (, uint256 amount, uint64 startTime, bool exists) = auction.feeAuctions(candidates[i]);
+            if (exists) {
+                out[j++] = LiveAuction({denom: candidates[i], amount: amount, startTime: startTime});
+            }
+        }
+    }
+
+    /// @dev Linear membership test over a small bounded array.
+    function _contains(bytes32[] memory arr, bytes32 v) internal pure returns (bool) {
+        for (uint256 i = 0; i < arr.length; i++) {
+            if (arr[i] == v) return true;
+        }
+        return false;
+    }
+}
