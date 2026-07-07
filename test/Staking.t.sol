@@ -682,4 +682,144 @@ contract StakingTest is Test {
         vm.expectRevert();
         staking.executeConfigChange(fid);
     }
+
+    // ---------------------------------------------------------------
+    // pendingRewards views (PORT-ONLY frontend read surface)
+    // The invariant under test: pendingRewards(user, denom) == the amount
+    // claimRewards(denom) actually returns, at the same block.
+    // ---------------------------------------------------------------
+
+    function test_PendingRewards_MatchesClaimPayout() public {
+        vm.prank(ALICE);
+        staking.stake(address(0), MIN_STAKE, _noLock());
+        vm.prank(POSITIONS);
+        staking.depositFee(address(cdt), MIN_STAKE); // perUnit == 1e18
+
+        // View quote BEFORE claiming.
+        uint256 quoted = staking.pendingRewards(ALICE, address(cdt));
+        // Execute the actual claim and compare payouts.
+        vm.prank(ALICE);
+        uint256 claimed = staking.claimRewards(address(cdt), address(0));
+        assertEq(quoted, claimed);
+        assertEq(quoted, MIN_STAKE);
+    }
+
+    function test_PendingRewards_ZeroForNonStaker() public {
+        // No deposits at all.
+        assertEq(staking.pendingRewards(BOB, address(cdt)), 0);
+        // Unknown denom for a staker with deposits.
+        vm.prank(ALICE);
+        staking.stake(address(0), MIN_STAKE, _noLock());
+        assertEq(staking.pendingRewards(ALICE, address(0xDEAD)), 0);
+    }
+
+    function test_PendingRewards_ZeroAfterClaimNoNewFees() public {
+        vm.prank(ALICE);
+        staking.stake(address(0), MIN_STAKE, _noLock());
+        vm.prank(POSITIONS);
+        staking.depositFee(address(cdt), MIN_STAKE);
+        vm.prank(ALICE);
+        staking.claimRewards(address(cdt), address(0));
+        // lastIdx now == accumulator; view must report zero pending.
+        assertEq(staking.pendingRewards(ALICE, address(cdt)), 0);
+    }
+
+    function test_PendingRewards_MultipleDepositsAggregate() public {
+        // Two separate deposits for Alice; both share in the fee.
+        vm.startPrank(ALICE);
+        staking.stake(address(0), MIN_STAKE, _noLock());
+        staking.stake(address(0), 3 * MIN_STAKE, _perpetualLock(uint64(block.timestamp + 30 days), 30));
+        vm.stopPrank();
+        // Fee distributed across 4*MIN_STAKE weighted total.
+        vm.prank(POSITIONS);
+        staking.depositFee(address(cdt), 4 * MIN_STAKE); // perUnit == 1e18
+
+        // Per-deposit view matches per-deposit share.
+        assertEq(staking.pendingRewardsOf(ALICE, 0, address(cdt)), MIN_STAKE);
+        assertEq(staking.pendingRewardsOf(ALICE, 1, address(cdt)), 3 * MIN_STAKE);
+        // Aggregate view == sum of the two == executed claim.
+        uint256 quoted = staking.pendingRewards(ALICE, address(cdt));
+        vm.prank(ALICE);
+        uint256 claimed = staking.claimRewards(address(cdt), address(0));
+        assertEq(quoted, claimed);
+        assertEq(quoted, 4 * MIN_STAKE);
+    }
+
+    function test_PendingRewards_MonotonicGrowthOverFees() public {
+        vm.prank(ALICE);
+        staking.stake(address(0), MIN_STAKE, _noLock());
+
+        uint256 p0 = staking.pendingRewards(ALICE, address(cdt));
+        assertEq(p0, 0);
+
+        vm.prank(POSITIONS);
+        staking.depositFee(address(cdt), MIN_STAKE);
+        uint256 p1 = staking.pendingRewards(ALICE, address(cdt));
+        assertGt(p1, p0);
+
+        // Warp forward WITHOUT new fees — accrual is fee-driven, not time-driven,
+        // so the quote must NOT change on time alone.
+        vm.warp(block.timestamp + 30 days);
+        assertEq(staking.pendingRewards(ALICE, address(cdt)), p1);
+
+        // A further fee strictly increases the quote.
+        vm.prank(POSITIONS);
+        staking.depositFee(address(cdt), MIN_STAKE);
+        uint256 p2 = staking.pendingRewards(ALICE, address(cdt));
+        assertGt(p2, p1);
+
+        // Final: quote still equals what claim pays out.
+        vm.prank(ALICE);
+        uint256 claimed = staking.claimRewards(address(cdt), address(0));
+        assertEq(claimed, p2);
+    }
+
+    function test_PendingRewards_NewStakerNoPreStakeHistory() public {
+        // Mirror of the ST-1 fix: a staker entering after a fee sees zero
+        // pending (lastIdx snapshotted at stake), matching claim payout.
+        vm.prank(ALICE);
+        staking.stake(address(0), MIN_STAKE, _noLock());
+        vm.prank(POSITIONS);
+        staking.depositFee(address(cdt), MIN_STAKE);
+        vm.prank(BOB);
+        staking.stake(address(0), MIN_STAKE, _noLock());
+
+        // Bob has no pre-stake accrual.
+        assertEq(staking.pendingRewards(BOB, address(cdt)), 0);
+        // Alice still owed the full pre-Bob delta; view == claim.
+        uint256 quotedA = staking.pendingRewards(ALICE, address(cdt));
+        vm.prank(ALICE);
+        uint256 claimedA = staking.claimRewards(address(cdt), address(0));
+        assertEq(quotedA, claimedA);
+        assertEq(quotedA, MIN_STAKE);
+    }
+
+    function test_PendingRewardsAll_MultiDenom() public {
+        // Two distinct fee denoms; aggregate view must return both, aligned.
+        MembraneToken usdc = new MembraneToken("USDC", "USDC", OWNER);
+
+        vm.prank(ALICE);
+        staking.stake(address(0), MIN_STAKE, _noLock());
+        vm.startPrank(POSITIONS);
+        staking.depositFee(address(cdt), MIN_STAKE); // perUnit 1e18 → owed MIN_STAKE
+        staking.depositFee(address(usdc), 2 * MIN_STAKE); // perUnit 2e18 → owed 2*MIN_STAKE
+        vm.stopPrank();
+
+        (address[] memory denoms, uint256[] memory amounts) = staking.pendingRewardsAll(ALICE);
+        assertEq(denoms.length, 2);
+        assertEq(amounts.length, 2);
+        // seenDenoms order is insertion order: cdt then usdc.
+        assertEq(denoms[0], address(cdt));
+        assertEq(denoms[1], address(usdc));
+
+        // Each aggregate entry equals its executed single-denom claim.
+        vm.prank(ALICE);
+        uint256 claimedCdt = staking.claimRewards(address(cdt), address(0));
+        vm.prank(ALICE);
+        uint256 claimedUsdc = staking.claimRewards(address(usdc), address(0));
+        assertEq(amounts[0], claimedCdt);
+        assertEq(amounts[1], claimedUsdc);
+        assertEq(amounts[0], MIN_STAKE);
+        assertEq(amounts[1], 2 * MIN_STAKE);
+    }
 }

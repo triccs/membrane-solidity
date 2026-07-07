@@ -482,6 +482,90 @@ contract Staking is MembraneAccessControl, ReentrancyGuard {
     }
 
     // -----------------------------------------------------------------
+    // Pending-rewards read surface (PORT-ONLY)
+    // -----------------------------------------------------------------
+
+    /// @notice Claimable `denom` rewards for `user` across all deposits, as
+    ///         of the current accumulator. Byte-for-byte mirror of the
+    ///         `claimRewards(denom, ...)` payout math (accrual cite:
+    ///         Staking.sol:402-416) with the `lastIdx` write elided — a
+    ///         subsequent `claimRewards(denom)` in the same block returns
+    ///         exactly this value. No storage writes, no block.timestamp
+    ///         dependence (accrual advances only on `depositFee`).
+    /// @param  user  staker to quote
+    /// @param  denom fee-asset address to quote (as passed to claimRewards)
+    /// @return pending total claimable in `denom`
+    /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded from parity audits.
+    function pendingRewards(address user, address denom) external view returns (uint256 pending) {
+        StakeDeposit[] storage list = _deposits[user];
+        uint256 cur = accFeePerUnit[denom];
+        for (uint256 i = 0; i < list.length; ++i) {
+            uint256 last = lastIdx[user][i][denom];
+            if (cur > last) {
+                // Same per-deposit floor + summation order as claimRewards, so
+                // integer rounding is identical (mulRatio floors — Math.sol:53).
+                pending += MembraneMath.mulRatio(list[i].amount, cur - last, MembraneMath.DECIMAL_FRACTIONAL);
+            }
+        }
+    }
+
+    /// @notice Claimable `denom` rewards for a single deposit of `user`.
+    ///         Per-deposit variant of `pendingRewards`; mirrors one iteration
+    ///         of the `claimRewards` loop (Staking.sol:407-412).
+    /// @param  user         staker to quote
+    /// @param  depositIndex index into the staker's deposit list
+    /// @param  denom        fee-asset address to quote
+    /// @return pending      claimable in `denom` for that deposit
+    /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded from parity audits.
+    function pendingRewardsOf(address user, uint256 depositIndex, address denom)
+        external
+        view
+        returns (uint256 pending)
+    {
+        uint256 cur = accFeePerUnit[denom];
+        uint256 last = lastIdx[user][depositIndex][denom];
+        if (cur > last) {
+            pending =
+                MembraneMath.mulRatio(_deposits[user][depositIndex].amount, cur - last, MembraneMath.DECIMAL_FRACTIONAL);
+        }
+    }
+
+    /// @notice Multi-asset claimable snapshot for `user`: parallel arrays of
+    ///         every fee denom ever observed by `depositFee` (`seenDenoms`)
+    ///         and the total `user` could claim in each. Lets the frontend
+    ///         claims aggregator show/gate amounts without knowing the fee
+    ///         denom set a priori. Entries may be zero (no accrual for that
+    ///         denom); the frontend filters those.
+    /// @param  user    staker to quote
+    /// @return denoms  fee-asset addresses (== `seenDenoms`)
+    /// @return amounts claimable per `denoms[i]`, aligned by index
+    /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded from parity audits.
+    function pendingRewardsAll(address user)
+        external
+        view
+        returns (address[] memory denoms, uint256[] memory amounts)
+    {
+        uint256 n = seenDenoms.length;
+        denoms = new address[](n);
+        amounts = new uint256[](n);
+        StakeDeposit[] storage list = _deposits[user];
+        uint256 dLen = list.length;
+        for (uint256 j = 0; j < n; ++j) {
+            address dn = seenDenoms[j];
+            denoms[j] = dn;
+            uint256 cur = accFeePerUnit[dn];
+            uint256 sum;
+            for (uint256 i = 0; i < dLen; ++i) {
+                uint256 last = lastIdx[user][i][dn];
+                if (cur > last) {
+                    sum += MembraneMath.mulRatio(list[i].amount, cur - last, MembraneMath.DECIMAL_FRACTIONAL);
+                }
+            }
+            amounts[j] = sum;
+        }
+    }
+
+    // -----------------------------------------------------------------
     // Admin
     // -----------------------------------------------------------------
 
