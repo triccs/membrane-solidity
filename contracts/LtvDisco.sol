@@ -383,6 +383,14 @@ contract LtvDisco is
     ///         remove the O(n) loop in `_userVtFor` (audit LTV-Mn-01).
     mapping(address => mapping(bytes32 => uint256)) internal _userVtTotal;
 
+    /// @notice M6 (event-driven vote-power tracking): per-user, per-asset VT
+    ///         sitting in an active (un-completed) unstake request. Voting-
+    ///         effective stake = full VT − this. Mutated ONLY by the user's own
+    ///         requestUnstake / cancelUnstake(restake) / completeUnstake — no
+    ///         global rederivation. `voteRoute` eligibility and the vote-sync
+    ///         both read it so voting power tracks stake at every stake event.
+    mapping(address => mapping(bytes32 => uint256)) public pendingUnstakeVt;
+
     /// @notice Cross-organ wiring added per LTVP-M-01 / LTVP-M-02. Each
     ///         defaults to `address(0)` ⇒ "feature disabled" so existing
     ///         tests do not need to mock the oracles.
@@ -677,6 +685,10 @@ contract LtvDisco is
         address owner_ = user == address(0) ? msg.sender : user;
         address depositor = msg.sender;
 
+        // M6: snapshot the owner's VT BEFORE this deposit is recorded, so the
+        // post-deposit vote-sync scales existing votes up by the exact ratio.
+        uint256 vtBefore = _userVtFor(owner_, asset);
+
         // [STEP 2: per-asset ERC4626-style share mint]
         // WHY (LTV-C-02): a previously-slashed asset has `depositLossIndex >
         // 0`, which would otherwise immediately haircut the new depositor.
@@ -756,6 +768,29 @@ contract LtvDisco is
         assetTotalMbrn[asset] += amount;
         assetTotalVT[asset] += vtMinted;
         comparativeSupplyOf[asset] = assetTotalMbrn[asset];
+
+        // M6: stake added ⇒ scale the owner's existing route votes up in
+        // proportion (a no-op if they haven't voted). Effective stake nets any
+        // pending unstake reservation, held constant across this deposit.
+        {
+            uint256 pend = pendingUnstakeVt[owner_][asset];
+            _syncVotesToStake(asset, owner_, _sat(vtBefore, pend), _sat(vtBefore + vtMinted, pend));
+        }
+
+        // [STEP 4b: revenue watermark checkpoint (C2 fix). WHY: revenue is
+        //           claimed as `pool * userVt / totalVt - revenueClaimedOf`.
+        //           A fresh depositor starts with `revenueClaimedOf == 0`, so
+        //           without this bump they could immediately claim a pro-rata
+        //           slice of the ENTIRE historical `revenuePoolOf[asset]` —
+        //           revenue earned by prior depositors (a same-block snipe).
+        //           MasterChef-style fix: raise the user's watermark by the
+        //           newly-minted VT's share of the CURRENT pool, so the deposit
+        //           confers a claim on FUTURE `addRevenue` only, never on the
+        //           pool that already accrued. Uses the POST-update total VT.]
+        uint256 poolNow = revenuePoolOf[asset];
+        if (poolNow > 0) {
+            revenueClaimedOf[owner_][asset] += MembraneMath.mulRatio(poolNow, vtMinted, assetTotalVT[asset]);
+        }
         // [/STEP 4]
 
         emit DepositSubmitted(key, asset, owner_, slot, amount, manager, depositor, revenueDestination);
@@ -884,6 +919,17 @@ contract LtvDisco is
         emit UnstakeRequested(requestKey, depositKey, msg.sender, vtAmount, unlockTs);
         // [/STEP 4]
 
+        // [STEP 5: M6 — unstake STARTED ⇒ drop voting power now (not at
+        //          completion). Reserve `vtAmount` and scale the user's route
+        //          votes down by the effective-stake ratio.]
+        {
+            uint256 fullVt = _userVtFor(msg.sender, asset);
+            uint256 pend = pendingUnstakeVt[msg.sender][asset];
+            pendingUnstakeVt[msg.sender][asset] = pend + vtAmount;
+            _syncVotesToStake(asset, msg.sender, _sat(fullVt, pend), _sat(fullVt, pend + vtAmount));
+        }
+        // [/STEP 5]
+
         _assertVTRateNonDecreasing(asset);
     }
 
@@ -941,6 +987,9 @@ contract LtvDisco is
         comparativeSupplyOf[asset] = assetTotalMbrn[asset];
         // [/STEP 3]
 
+        // [STEP 3b moved below — M6 vote reconciliation now runs AFTER the
+        //  `_userVtTotal` decrement so `_voterStake` reflects the post-burn VT.]
+
         bool drain = d.vaultTokens == 0;
         address user = r.user;
         bytes32 dkey = r.depositKey;
@@ -949,6 +998,19 @@ contract LtvDisco is
         _userVtTotal[user][asset] = _userVtTotal[user][asset] >= burnVt
             ? _userVtTotal[user][asset] - burnVt
             : 0;
+
+        // [STEP 3b: M6 — the request is consumed: release its full pending
+        //           reservation and clamp the owner's votes to the now-reduced
+        //           effective stake. Votes were already scaled down at
+        //           requestUnstake time; this handles any over-request remainder
+        //           and guarantees `_voterTotalWeight <= _voterStake` on exit.
+        //           Runs post-`_userVtTotal` decrement so `_voterStake` is live.]
+        pendingUnstakeVt[user][asset] = _sat(pendingUnstakeVt[user][asset], r.vaultTokens);
+        if (_voterTotalWeight(asset, user) > _voterStake(asset, user)) {
+            _clearVoterVotes(asset, user);
+            _recomputeActiveSet(asset);
+        }
+        // [/STEP 3b]
 
         // [STEP 4: LTVP-Mn-03 — minimum-deposit remainder check]
         // WHY: prevents dust deposits that bypass the minimum threshold.
@@ -977,13 +1039,43 @@ contract LtvDisco is
         _assertVTRateNonDecreasing(asset);
     }
 
-    /// @notice qnt:472-495 CancelUnstake.
+    /// @notice qnt:472-495 CancelUnstake. Also the "restake" primitive — it has
+    ///         NO window gate, so an un-withdrawn request whose execution window
+    ///         already expired can still be returned to full stake.
     function cancelUnstake(bytes32 requestKey) external nonReentrant {
+        _cancelUnstake(requestKey);
+    }
+
+    /// @notice Alias for `cancelUnstake`: re-stake an un-completed (including
+    ///         expired) unstake request, restoring the voting power that
+    ///         `requestUnstake` dropped. The VT was never burned, so this only
+    ///         clears the request, releases its reservation, and rescales votes.
+    function restake(bytes32 requestKey) external nonReentrant {
+        _cancelUnstake(requestKey);
+    }
+
+    function _cancelUnstake(bytes32 requestKey) internal {
         UnstakeRequest storage r = unstakeRequests[requestKey];
         if (!r.active) revert UnstakeRequestMissing(requestKey);
         if (r.user != msg.sender) revert NotOwnerOrManager();
         address user = r.user;
+        bytes32 depositKey = r.depositKey;
+        uint256 vtAmount = r.vaultTokens;
+        BackingDeposit storage d = backingDeposits[depositKey];
         delete unstakeRequests[requestKey];
+
+        // M6: restore the voting power dropped at requestUnstake time — release
+        // the reservation and scale the user's votes back up. Guarded on the
+        // deposit still existing (a drained deposit has no stake to restore).
+        if (d.exists) {
+            bytes32 asset = _assetForDeposit(depositKey, d);
+            uint256 fullVt = _userVtFor(user, asset);
+            uint256 pend = pendingUnstakeVt[user][asset];
+            uint256 pendNew = _sat(pend, vtAmount);
+            pendingUnstakeVt[user][asset] = pendNew;
+            _syncVotesToStake(asset, user, _sat(fullVt, pend), _sat(fullVt, pendNew));
+        }
+
         emit UnstakeCancelled(requestKey, user);
     }
 
@@ -2135,6 +2227,16 @@ contract LtvDisco is
     ///         protocol-level constant.
     uint32 public constant ROUTE_TWAP_SECS = 3600;
 
+    /// @notice Minimum `observationCardinality` a pool must carry to enter the
+    ///         active set — a non-forgeable lower bound on distinct-block
+    ///         observation history (specs/ORACLE_ROUTE_HEALTH.md §5). Cardinality
+    ///         advances ≤ once per block on writes, so it cannot be
+    ///         fast-forwarded; this is the "pool isn't freshly spun up" proof
+    ///         that `observe(largeSecondsAgo)` structurally cannot give for
+    ///         active pools. ~3600 ≈ ≥ a half-day of distinct active blocks at
+    ///         ~12s/block (and bounded above by the V3 max of 65_535).
+    uint16 public constant MIN_OBS_CARDINALITY = 3600;
+
     /// @notice Per-asset registry of proposed routes.
     mapping(bytes32 => V3PoolSelector.Route[]) internal _routes;
 
@@ -2184,6 +2286,91 @@ contract LtvDisco is
     /// @notice WETH for 2-hop bridging.
     address public weth;
 
+    /// @notice Gates the §4/§5 route-health filter at active-set entry.
+    ///         DEFAULT TRUE — the hardened behavior (reject immature / fake /
+    ///         no-history pools) is the default; there is no prod deployment to
+    ///         stage a rollout behind. The §4 USD liquidity floor remains
+    ///         independently gated per quote by `Oracle.minQuoteLiqUsd` (0 =
+    ///         that quote's floor disabled until governance calibrates it).
+    ///         Governance may still flip this off via `setRouteHealthGate`.
+    ///         (specs/ORACLE_ROUTE_HEALTH.md §3/§8).
+    bool public routeHealthGateEnabled = true;
+
+    /// @notice Governance toggles the active-set route-health gate.
+    function setRouteHealthGate(bool enabled) external onlyGovernance {
+        routeHealthGateEnabled = enabled;
+        emit RouteHealthGateUpdated(enabled);
+    }
+
+    event RouteHealthGateUpdated(bool enabled);
+
+    // -----------------------------------------------------------------
+    // §14 Quote-asset switch governance (specs/ORACLE_ROUTE_HEALTH.md §14)
+    // -----------------------------------------------------------------
+
+    uint64 public constant QUOTE_WINDOW_SECS = 14 days;
+    uint256 internal constant QUOTE_BPS = 10_000;
+    uint256 internal constant QUOTE_VETO_BPS = 1_000; // 10% of Disco-slot stake
+    uint256 internal constant QUOTE_PASS_BPS = 3_300; // 33% for ADD or SWITCH
+
+    /// @notice Per-asset allowed pricing quotes (small set). Seeded at bootstrap
+    ///         with the bootstrap route's terminal quote. A route whose terminal
+    ///         quote is not here cannot be active until a §14 window adopts it.
+    mapping(bytes32 => address[]) internal _allowedQuotes;
+
+    struct QuoteWindow {
+        address quote; // candidate new quote under vote
+        uint64 deadline;
+        uint64 nonce; // scopes per-voter votes to THIS window instance
+        bool open;
+        uint256 quorumBase; // snapshot of assetTotalMbrn at open (§14.4)
+        uint256 addTotal;
+        uint256 switchTotal;
+        uint256 vetoTotal;
+    }
+
+    struct QuoteVote {
+        uint256 add;
+        uint256 sw;
+        uint256 veto;
+    }
+
+    /// @notice One open window per asset at a time (§14.2).
+    mapping(bytes32 => QuoteWindow) internal _quoteWindow;
+    /// @notice Per-(asset, windowNonce, voter) vote weights — mutable; each
+    ///         option capped by the voter's Disco-slot stake (ADD & SWITCH are
+    ///         non-exclusive, §14.3).
+    mapping(bytes32 => mapping(uint64 => mapping(address => QuoteVote))) internal _quoteVote;
+
+    error NoOpenQuoteWindow(bytes32 asset);
+    error QuoteWindowExpired(bytes32 asset);
+    error QuoteWindowNotResolvable(bytes32 asset);
+    error QuoteVoteExceedsStake(uint256 attempted, uint256 stake);
+
+    event QuoteWindowOpened(bytes32 indexed asset, address indexed quote, uint64 deadline, uint256 quorumBase);
+    event QuoteVoteCast(bytes32 indexed asset, address indexed voter, uint256 addW, uint256 switchW, uint256 vetoW);
+    /// @notice outcome ∈ {"VETO","SWITCH","ADD","NOT_ADOPTED","UNPRICEABLE"}.
+    event QuoteWindowResolved(bytes32 indexed asset, address indexed quote, bytes32 outcome);
+
+    /// @notice Public view: is `quote` an allowed pricing quote for `asset`?
+    function isAllowedQuote(bytes32 asset, address quote) external view returns (bool) {
+        return _isAllowedQuote(asset, quote);
+    }
+
+    function _isAllowedQuote(bytes32 asset, address quote) internal view returns (bool) {
+        address[] storage qs = _allowedQuotes[asset];
+        for (uint256 i = 0; i < qs.length; i++) {
+            if (qs[i] == quote) return true;
+        }
+        return false;
+    }
+
+    function _seedAllowedQuote(bytes32 asset, address quote) internal {
+        if (quote != address(0) && !_isAllowedQuote(asset, quote)) {
+            _allowedQuotes[asset].push(quote);
+        }
+    }
+
     // -----------------------------------------------------------------
     // Stream-1 events
     // -----------------------------------------------------------------
@@ -2216,6 +2403,16 @@ contract LtvDisco is
     ///         from "recovery from a divergence" for monitoring.
     event OracleRouteSyncRecovered(bytes32 indexed asset, uint8 count);
 
+    /// @notice A vote-ranked route was kept OUT of the active set because it
+    ///         failed the §4 USD liquidity floor at active-set entry.
+    event RouteRejectedLowLiquidity(bytes32 indexed asset, uint256 routeIdx);
+
+    /// @notice A vote-ranked route was kept OUT of the active set because it
+    ///         failed the §5 maturity / authenticity / history gate.
+    /// @param  observationCardinality min cardinality observed (0 = read failed
+    ///         OR not-canonical OR insufficient history — all fail closed).
+    event RouteRejectedImmature(bytes32 indexed asset, uint256 routeIdx, uint16 observationCardinality);
+
     // -----------------------------------------------------------------
     // Stream-1 errors
     // -----------------------------------------------------------------
@@ -2224,6 +2421,10 @@ contract LtvDisco is
     error AssetNotBootstrapped(bytes32 asset);
     error RouteHopCountOutOfRange(uint8 length);
     error RouteIndexOutOfRange(uint256 idx);
+    /// @notice §8 propose-time pre-check: route is non-canonical or lacks the
+    ///         minimum observation history. Only raised when the route-health
+    ///         gate is enabled.
+    error RouteUnhealthyAtPropose(bytes32 asset);
     error VoteWeightExceedsStake(uint256 attempted, uint256 stake);
     error VoteUnderflow(uint256 attempted, uint256 current);
     error FeeOnTransferAsset(bytes32 asset);
@@ -2252,6 +2453,18 @@ contract LtvDisco is
     {
         if (!assetBootstrapped[asset]) revert AssetNotBootstrapped(asset);
         if (route.length == 0 || route.length > 2) revert RouteHopCountOutOfRange(route.length);
+        // §8 propose-time pre-check (UX fail-fast): reject routes that can never
+        // clear the entry gate's immutable checks — non-canonical (fake) pools
+        // or sub-window observation history. The cardinality / liquidity-floor
+        // gates are NOT applied here (they can change after proposal); they are
+        // enforced at active-set entry. Cheap: no oracle call. Gated so it is a
+        // no-op until governance enables the route-health gate.
+        if (routeHealthGateEnabled) {
+            if (!V3PoolSelector.routeIsCanonical(v3Factory, route)
+                || !V3PoolSelector.routeHasMinObservationHistory(route, ROUTE_TWAP_SECS)) {
+                revert RouteUnhealthyAtPropose(asset);
+            }
+        }
         _routes[asset].push(route);
         routeIdx = _routes[asset].length - 1;
         emit RouteProposed(asset, routeIdx);
@@ -2297,6 +2510,22 @@ contract LtvDisco is
         emit RouteUnvoted(asset, routeIdx, msg.sender, weight);
     }
 
+    /// @notice M6 — clear all of `voter`'s route votes for `asset`, keeping the
+    ///         per-route running totals in sync. Called when a completed unstake
+    ///         drops the voter's stake below their outstanding vote weight so
+    ///         that withdrawn stake can no longer steer route selection. Bounded
+    ///         by the route count (same loop as `_voterTotalWeight`).
+    function _clearVoterVotes(bytes32 asset, address voter) internal {
+        uint256 n = _routes[asset].length;
+        for (uint256 i = 0; i < n; i++) {
+            uint256 v = votes[asset][i][voter];
+            if (v > 0) {
+                votes[asset][i][voter] = 0;
+                totalVotesByRoute[asset][i] -= v;
+            }
+        }
+    }
+
     /// @notice Public view — voter's per-asset Disco-slot stake (effective
     ///         post-slash MBRN balance). Drives `voteRoute`'s eligibility
     ///         gate per the qnt invariant `inv_only_disco_stakers_vote`.
@@ -2304,9 +2533,36 @@ contract LtvDisco is
         return _voterStake(asset, voter);
     }
 
-    function _voterStake(bytes32 asset, address voter) internal view returns (uint256) {
+    function _voterStake(bytes32 asset, address voter) internal view virtual returns (uint256) {
         uint256 rawVt = _userVtFor(voter, asset);
-        return _effectiveBalance(asset, rawVt);
+        // M6: exclude VT reserved by an active unstake request — that stake is
+        // on its way out and must not confer voting power.
+        return _effectiveBalance(asset, _sat(rawVt, pendingUnstakeVt[voter][asset]));
+    }
+
+    /// @dev Saturating subtraction helper (a − b, floored at 0).
+    function _sat(uint256 a, uint256 b) private pure returns (uint256) {
+        return a > b ? a - b : 0;
+    }
+
+    /// @notice M6: scale a voter's route votes by their effective-stake ratio —
+    ///         up on deposit, down on unstake-start, restored on restake. No-op
+    ///         if the voter has no active votes. Preserves each route's
+    ///         votes/stake intensity, so multiple interleaved stake events
+    ///         compose consistently. Recomputes the active set if anything moved.
+    function _syncVotesToStake(bytes32 asset, address voter, uint256 oldEff, uint256 newEff) internal {
+        if (oldEff == newEff || oldEff == 0) return;
+        uint256 n = _routes[asset].length;
+        bool changed;
+        for (uint256 i = 0; i < n; ++i) {
+            uint256 v = votes[asset][i][voter];
+            if (v == 0) continue;
+            uint256 nv = MembraneMath.mulRatio(v, newEff, oldEff);
+            votes[asset][i][voter] = nv;
+            totalVotesByRoute[asset][i] = totalVotesByRoute[asset][i] - v + nv;
+            changed = true;
+        }
+        if (changed) _recomputeActiveSet(asset);
     }
 
     function _voterTotalWeight(bytes32 asset, address voter) internal view returns (uint256 tot) {
@@ -2364,21 +2620,211 @@ contract LtvDisco is
         }
         // [/STEP RA-1]
 
-        for (uint8 i = 0; i < 5; i++) {
-            _activeRouteIndices[asset][i] = i < picked ? top[i] : 0;
-        }
-        _activeRouteCount[asset] = picked;
-
-        // [STEP RA-2: push the active set to Oracle via the observable
-        // helper (`_pushActiveRoutesToOracle`).]
-        if (oracleContract != address(0)) {
-            V3PoolSelector.Route[] memory pushed = new V3PoolSelector.Route[](picked);
-            for (uint8 i = 0; i < picked; i++) {
-                pushed[i] = _routes[asset][top[i]];
+        // [STEP RA-2: optionally filter the vote-ranked top-5 through the
+        // route-health gate (§4 liquidity floor + §5 maturity/authenticity/
+        // history), then set the active set + push it to the Oracle. When the
+        // gate is disabled `finalTop == top` and behavior is unchanged.
+        // NOTE: filtering is applied to the picked top-5 only — an unhealthy
+        // route in a top-5 slot is dropped but a healthy route ranked #6 is
+        // NOT promoted (bounded gas; documented in §13).]
+        uint8[5] memory finalTop;
+        uint8 finalCount = 0;
+        for (uint8 i = 0; i < picked; i++) {
+            if (!routeHealthGateEnabled) {
+                finalTop[finalCount++] = top[i];
+                continue;
             }
-            _pushActiveRoutesToOracle(asset, pushed, picked);
+            if (!_routeHealthyForActive(asset, top[i], _routes[asset][top[i]])) continue;
+            // §14 trigger: empty allowlist ⇒ quote governance not yet in effect
+            // (back-compat) ⇒ allow. Otherwise a healthy, vote-ranked route
+            // whose TERMINAL quote is not allowed cannot be priced — open a
+            // quote-switch window instead of activating it.
+            if (_allowedQuotes[asset].length == 0) {
+                finalTop[finalCount++] = top[i];
+                continue;
+            }
+            address tq = V3PoolSelector.routeTerminalQuote(_routes[asset][top[i]]);
+            if (_isAllowedQuote(asset, tq)) {
+                finalTop[finalCount++] = top[i];
+            } else {
+                _maybeOpenQuoteWindow(asset, tq);
+            }
+        }
+
+        for (uint8 i = 0; i < 5; i++) {
+            _activeRouteIndices[asset][i] = i < finalCount ? finalTop[i] : 0;
+        }
+        _activeRouteCount[asset] = finalCount;
+
+        if (oracleContract != address(0)) {
+            V3PoolSelector.Route[] memory pushed = new V3PoolSelector.Route[](finalCount);
+            for (uint8 i = 0; i < finalCount; i++) {
+                pushed[i] = _routes[asset][finalTop[i]];
+            }
+            _pushActiveRoutesToOracle(asset, pushed, finalCount);
         }
         // [/STEP RA-2]
+    }
+
+    /// @notice Active-set entry health gate (specs/ORACLE_ROUTE_HEALTH.md §4/§5).
+    ///         A vote-ranked route may enter the active (priced) set only if it
+    ///         (a) has ≥ ROUTE_TWAP_SECS observation history, (b) is the
+    ///         canonical factory pool (authenticity), (c) carries
+    ///         ≥ MIN_OBS_CARDINALITY (maturity), and (d) clears the quote
+    ///         token's USD liquidity floor. Emits the specific rejection reason
+    ///         and fails closed. Only consulted when `routeHealthGateEnabled`.
+    /// @dev    Non-view (emits). Called from `_recomputeActiveSet`, itself run
+    ///         under the `nonReentrant` vote/unvote lock.
+    function _routeHealthyForActive(
+        bytes32 asset,
+        uint256 routeIdx,
+        V3PoolSelector.Route memory route
+    ) internal returns (bool) {
+        // §5 — history (window coverage), then authenticity, then maturity.
+        if (!V3PoolSelector.routeHasMinObservationHistory(route, ROUTE_TWAP_SECS)) {
+            emit RouteRejectedImmature(asset, routeIdx, 0);
+            return false;
+        }
+        if (!V3PoolSelector.routeIsCanonical(v3Factory, route)) {
+            emit RouteRejectedImmature(asset, routeIdx, 0);
+            return false;
+        }
+        uint16 card = V3PoolSelector.routeMinCardinality(route);
+        if (card < MIN_OBS_CARDINALITY) {
+            emit RouteRejectedImmature(asset, routeIdx, card);
+            return false;
+        }
+        // §4 — USD liquidity floor (entry side of the read+entry gate).
+        if (oracleContract != address(0)
+            && !IOracleForDisco(oracleContract).routeMeetsLiquidityFloor(route, ROUTE_TWAP_SECS)) {
+            emit RouteRejectedLowLiquidity(asset, routeIdx);
+            return false;
+        }
+        return true;
+    }
+
+    // -----------------------------------------------------------------
+    // §14 Quote-asset switch governance — trigger / vote / resolve
+    // -----------------------------------------------------------------
+
+    /// @notice Open a 2-week quote-switch window for (`asset`, `quote`) if none
+    ///         is open (§14.2). Called from `_recomputeActiveSet` when a
+    ///         healthy, vote-ranked route's TERMINAL quote is not yet allowed.
+    function _maybeOpenQuoteWindow(bytes32 asset, address quote) internal {
+        if (quote == address(0)) return;
+        QuoteWindow storage w = _quoteWindow[asset];
+        if (w.open) return; // one window per asset (§14.2)
+        w.quote = quote;
+        w.deadline = uint64(block.timestamp + QUOTE_WINDOW_SECS);
+        w.nonce += 1;
+        w.open = true;
+        w.quorumBase = assetTotalMbrn[asset]; // snapshot (§14.4)
+        w.addTotal = 0;
+        w.switchTotal = 0;
+        w.vetoTotal = 0;
+        emit QuoteWindowOpened(asset, quote, w.deadline, w.quorumBase);
+    }
+
+    /// @notice Cast/replace the caller's (add, switch, veto) weights on the open
+    ///         window for `asset` (§14.3). Each option is capped by the caller's
+    ///         Disco-slot stake; ADD and SWITCH are non-exclusive. Idempotent
+    ///         re-vote — the previous weights are replaced, tallies adjusted.
+    /// @dev    REENTRANCY: nonReentrant — public mutator.
+    function voteQuoteSwitch(bytes32 asset, uint256 addW, uint256 switchW, uint256 vetoW)
+        external
+        nonReentrant
+    {
+        QuoteWindow storage w = _quoteWindow[asset];
+        if (!w.open) revert NoOpenQuoteWindow(asset);
+        if (block.timestamp > w.deadline) revert QuoteWindowExpired(asset);
+
+        uint256 stake = _voterStake(asset, msg.sender);
+        if (addW > stake || switchW > stake || vetoW > stake) {
+            revert QuoteVoteExceedsStake(_max3(addW, switchW, vetoW), stake);
+        }
+
+        QuoteVote storage v = _quoteVote[asset][w.nonce][msg.sender];
+        // Replace prior weights: subtract old, add new (no over/underflow —
+        // totals always equal the sum of current per-voter weights).
+        w.addTotal = w.addTotal - v.add + addW;
+        w.switchTotal = w.switchTotal - v.sw + switchW;
+        w.vetoTotal = w.vetoTotal - v.veto + vetoW;
+        v.add = addW;
+        v.sw = switchW;
+        v.veto = vetoW;
+
+        emit QuoteVoteCast(asset, msg.sender, addW, switchW, vetoW);
+    }
+
+    /// @notice Resolve the open window for `asset` (§14.4). Permissionless.
+    ///         Callable once VETO crosses 10% (early) OR after the deadline.
+    ///         Precedence: VETO(≥10%) → SWITCH(≥33%) → ADD(≥33%) → NOT_ADOPTED.
+    ///         A non-vetoed adoption requires the new quote to be exogenously
+    ///         priceable (§14.5); otherwise NOT_ADOPTED.
+    /// @dev    REENTRANCY: nonReentrant — public mutator with cross-organ call.
+    function resolveQuoteWindow(bytes32 asset) external nonReentrant {
+        QuoteWindow storage w = _quoteWindow[asset];
+        if (!w.open) revert NoOpenQuoteWindow(asset);
+
+        bool vetoed = w.vetoTotal * QUOTE_BPS >= QUOTE_VETO_BPS * w.quorumBase;
+        if (!vetoed && block.timestamp <= w.deadline) {
+            revert QuoteWindowNotResolvable(asset);
+        }
+
+        address q = w.quote;
+        bytes32 outcome;
+        if (vetoed) {
+            outcome = "VETO";
+        } else if (w.switchTotal * QUOTE_BPS >= QUOTE_PASS_BPS * w.quorumBase) {
+            outcome = _adoptQuote(asset, q, true); // SWITCH (sole quote)
+        } else if (w.addTotal * QUOTE_BPS >= QUOTE_PASS_BPS * w.quorumBase) {
+            outcome = _adoptQuote(asset, q, false); // ADD (coexist)
+        } else {
+            outcome = "NOT_ADOPTED";
+        }
+
+        w.open = false;
+        emit QuoteWindowResolved(asset, q, outcome);
+
+        // FORMAL-MODEL FIX (onboarding_quote_governance.qnt
+        // inv_pending_quote_not_active): an adoption changed the allowed-quote
+        // set, so re-filter the active set immediately. A SWITCH must prune
+        // routes priced in the now-disallowed old quote; an ADD admits the
+        // newly-allowed-quote route. Without this, stale disallowed-quote
+        // routes keep pricing the asset until the next vote happens to recompute.
+        if (outcome == "ADD" || outcome == "SWITCH") {
+            _recomputeActiveSet(asset);
+        }
+    }
+
+    /// @notice Apply an ADD/SWITCH outcome: the quote must be exogenously
+    ///         priceable (§14.5) or the adoption is refused (NOT_ADOPTED with an
+    ///         UNPRICEABLE tag). SWITCH replaces the allowed set with `{quote}`;
+    ///         ADD appends. Either re-bases the price ⇒ reset the Oracle anchor.
+    function _adoptQuote(bytes32 asset, address quote, bool isSwitch)
+        internal
+        returns (bytes32 outcome)
+    {
+        if (oracleContract != address(0)
+            && !IOracleForDisco(oracleContract).quoteHasExogenousPrice(quote)) {
+            return "UNPRICEABLE";
+        }
+        if (isSwitch) {
+            delete _allowedQuotes[asset];
+            _allowedQuotes[asset].push(quote);
+            outcome = "SWITCH";
+        } else {
+            _seedAllowedQuote(asset, quote);
+            outcome = "ADD";
+        }
+        if (oracleContract != address(0)) {
+            IOracleForDisco(oracleContract).resetMedianAnchor(asset); // §14.6
+        }
+    }
+
+    function _max3(uint256 a, uint256 b, uint256 c) private pure returns (uint256) {
+        uint256 m = a > b ? a : b;
+        return m > c ? m : c;
     }
 
     /// @notice Push the current active-route set to the wired Oracle.
@@ -2542,7 +2988,7 @@ contract LtvDisco is
         if (!V3PoolSelector.routeHasMinObservationHistory(r, ROUTE_TWAP_SECS)) {
             return (false, 0);
         }
-        tvl = V3PoolSelector.routeTvl(r);
+        tvl = V3PoolSelector.routeTvl(r, ROUTE_TWAP_SECS); // H12: TWAP depth, not spot
         ok = tvl > 0;
     }
 
@@ -2708,7 +3154,7 @@ contract LtvDisco is
             uint256 bestIdx = type(uint256).max;
             for (uint256 i = 0; i < candidates.length; i++) {
                 if (!V3PoolSelector.routeHasMinObservationHistory(candidates[i], ROUTE_TWAP_SECS)) continue;
-                uint256 t = V3PoolSelector.routeTvl(candidates[i]);
+                uint256 t = V3PoolSelector.routeTvl(candidates[i], ROUTE_TWAP_SECS); // H12: TWAP depth
                 if (bestIdx == type(uint256).max || t > bestTvl) {
                     bestTvl = t;
                     bestIdx = i;
@@ -2740,6 +3186,9 @@ contract LtvDisco is
             _routes[asset].push(pickedRoute);
             _activeRouteIndices[asset][0] = 0;
             _activeRouteCount[asset] = 1;
+            // §14.2: seed the asset's allowed-quote set with the bootstrap
+            // route's terminal quote (the genesis pricing denomination).
+            _seedAllowedQuote(asset, V3PoolSelector.routeTerminalQuote(pickedRoute));
             if (oracleContract != address(0)) {
                 V3PoolSelector.Route[] memory pushed = new V3PoolSelector.Route[](1);
                 pushed[0] = pickedRoute;

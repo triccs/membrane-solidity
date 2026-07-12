@@ -82,6 +82,9 @@ contract HandlerTransmuter is ITransmuterRefill, ITransmuterJuniorCredit, ITrans
         }
         totalSeniorCredited += amount;
     }
+
+    function refillLargestFirst(uint256) external returns (uint256) { return 0; }
+    function totalOutstandingHole() external view returns (uint256) { return 0; }
 }
 
 contract HandlerDisco is IDiscoExcessYield {
@@ -133,6 +136,12 @@ contract RevenueDistributorHandler is Test {
     uint256 public totalJuniorOut;
     uint256 public totalSeniorOut;
 
+    // --- PORT-ONLY founder skim ghosts (solidity_lift/founder_flows.qnt) ---
+    /// @notice Sum of every founder portion carved by successful distributes.
+    uint256 public sumFounderSkimmed;
+    /// @notice Skim observed at/after expiry (must stay 0 — strict `<`).
+    uint256 public skimmedAfterExpiry;
+
     constructor(
         RevenueDistributor rd_,
         MembraneToken cdt_,
@@ -169,22 +178,49 @@ contract RevenueDistributorHandler is Test {
         uint256 amount = rd.epochRevenueAccumulation(a);
         if (amount == 0) return;
 
-        // Snapshot pre-state to derive the four portions.
+        // Snapshot pre-state to derive the portions (incl. STEP D-2.5 skim).
         bool bd = rd.badDebtActive();
+        bool founderActive = rd.founderRevenueActive();
+        uint256 vaultBefore = cdt.balanceOf(rd.founderRevenueRecipient());
         (uint256 dr, uint256 jr,, uint256 rr) = rd.revenueSplit();
 
         try rd.distribute(a) returns (uint256) {
             if (bd) return;
-            uint256 reservePortion = (amount * rr) / 1e18;
-            uint256 discoPortion = (amount * dr) / 1e18;
-            uint256 juniorPortion = (amount * jr) / 1e18;
-            uint256 seniorPortion = amount - reservePortion - discoPortion - juniorPortion;
+            // PORT-ONLY founder skim: 1% of gross off the top, floored;
+            // the 4-way split operates on the post-skim base.
+            uint256 founderPortion = founderActive ? (amount * 1e16) / 1e18 : 0;
+            uint256 base = amount - founderPortion;
+            uint256 reservePortion = (base * rr) / 1e18;
+            uint256 discoPortion = (base * dr) / 1e18;
+            uint256 juniorPortion = (base * jr) / 1e18;
+            uint256 seniorPortion = base - reservePortion - discoPortion - juniorPortion;
             discoPortion; // disco-portion always routes to Disco; counted via disco mock.
             juniorOutPerAsset[a] += juniorPortion;
             seniorOutPerAsset[a] += seniorPortion; // includes refilled portion
             totalJuniorOut += juniorPortion;
             totalSeniorOut += seniorPortion;
+
+            // Independent witness: what the vault ACTUALLY received.
+            uint256 skimmed = cdt.balanceOf(rd.founderRevenueRecipient()) - vaultBefore;
+            sumFounderSkimmed += skimmed;
+            if (!founderActive) skimmedAfterExpiry += skimmed;
+            assertEq(skimmed, founderPortion, "actual skim != expected 1% floor");
+            // Per-distribute exact conservation (founder_flows.qnt
+            // inv_founder_skim_conserved): skim + 4-way == gross.
+            assertEq(
+                skimmed + reservePortion + discoPortion + juniorPortion + seniorPortion,
+                amount,
+                "skim + 4-way != gross"
+            );
         } catch {}
+    }
+
+    /// @dev Time driver: lets the fuzzer cross BOTH the 1-day dispersal
+    ///      window (so distribute() actually executes) and the founder skim
+    ///      expiry (so the strict-`<` boundary gets exercised on each side).
+    function jumpTime(uint256 jumpSeconds) external {
+        jumpSeconds = bound(jumpSeconds, 1, 30 days);
+        vm.warp(block.timestamp + jumpSeconds);
     }
 
     function absorbFromReserve(uint256 amount) external {
@@ -223,8 +259,15 @@ contract RevenueDistributorInvariantsTest is Test {
     address internal constant OWNER = address(0xA11CE);
     address internal constant GOV = address(0xB0B);
     address internal constant CDP = address(0xCDD);
+    address internal constant FOUNDER_VAULT = address(0xF04D0);
+    /// @dev Short enough that the fuzzer's jumpTime (≤30d/step, depth 50)
+    ///      routinely crosses the expiry — both boundary sides get runs.
+    uint64 internal constant FOUNDER_TTL = 90 days;
 
     function setUp() public {
+        // Non-zero base time so warps and the expiry math are meaningful.
+        vm.warp(1_700_000_000);
+
         cdt = new MembraneToken("CDT", "CDT", OWNER);
 
         RevenueDistributor.RevenueSplit memory split = RevenueDistributor.RevenueSplit({
@@ -233,7 +276,10 @@ contract RevenueDistributorInvariantsTest is Test {
             senior_ratio: 30e16,
             reserve_ratio: 4e16
         });
-        rd = new RevenueDistributor(OWNER, GOV, IERC20(address(cdt)), split);
+        // Founder skim ENABLED (PORT-ONLY) so the fuzzer exercises STEP D-2.5.
+        rd = new RevenueDistributor(
+            OWNER, GOV, IERC20(address(cdt)), split, FOUNDER_VAULT, uint64(block.timestamp) + FOUNDER_TTL
+        );
 
         transmuter = new HandlerTransmuter();
         disco = new HandlerDisco();
@@ -312,9 +358,12 @@ contract RevenueDistributorInvariantsTest is Test {
         uint256 reserveBurned = handler.totalReserveBurned();
         uint256 discoOut = disco.routedToDisco();
         uint256 transmuterHeld = transmuter.totalCdtHeld();
+        // PORT-ONLY founder skim: CDT pushed to the FounderRevenue vault is
+        // a fourth physical outflow (STEP D-5.5).
+        uint256 founderOut = cdt.balanceOf(FOUNDER_VAULT);
         assertEq(
             totalIn,
-            liveBalance + reserveBurned + discoOut + transmuterHeld,
+            liveBalance + reserveBurned + discoOut + transmuterHeld + founderOut,
             "RD physical conservation broken"
         );
 
@@ -328,8 +377,11 @@ contract RevenueDistributorInvariantsTest is Test {
         }
         uint256 reserveCurrent = rd.reserveAccumulation();
         uint256 stuck = liveBalance - reserveCurrent - epochSum;
+        // The founder skim leaves the protocol ledger entirely (pushed to
+        // the personal vault), so the POST-SKIM revenue is what the legacy
+        // 4-way conservation equation must balance.
         assertTrue(Inv.inv_distribute_conservation(
-            totalIn,
+            totalIn - founderOut,
             reserveCurrent + reserveBurned,
             discoOut,
             transmuter.totalJuniorCredited(),
@@ -341,6 +393,29 @@ contract RevenueDistributorInvariantsTest is Test {
             stuck,
             epochSum
         ));
+    }
+
+    // ----------------------------------------------------------------
+    // PORT-ONLY founder skim invariants (solidity_lift/founder_flows.qnt)
+    // ----------------------------------------------------------------
+
+    /// @notice The vault is passive: its balance is exactly the sum of the
+    ///         per-distribute skims the handler witnessed.
+    function invariant_founder_vault_balance_matches_skims() public view {
+        assertEq(cdt.balanceOf(FOUNDER_VAULT), handler.sumFounderSkimmed());
+    }
+
+    /// @notice founder_flows.qnt inv_founder_skim_bounded: the cumulative
+    ///         skim never exceeds 1% of cumulative revenue in (floored per
+    ///         distribute, so `<=` is the exact bound).
+    function invariant_founder_skim_bounded() public view {
+        assertLe(handler.sumFounderSkimmed(), handler.totalRevenueIn() / 100);
+    }
+
+    /// @notice founder_flows.qnt inv_founder_skim_expired: nothing skims at
+    ///         or after `founderRevenueExpiry` (strict `<`).
+    function invariant_founder_no_skim_after_expiry() public view {
+        assertEq(handler.skimmedAfterExpiry(), 0);
     }
 
     function invariant_routing_conservation() public view {

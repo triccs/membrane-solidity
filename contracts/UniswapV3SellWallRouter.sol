@@ -41,6 +41,12 @@ interface ISwapRouter {
     function exactInput(ExactInputParams calldata params) external payable returns (uint256 amountOut);
 }
 
+/// @title  IVaultRegistryMin
+/// @notice Minimal DeploymentVaultFactory registry surface (in-repo).
+interface IVaultRegistryMin {
+    function isFactoryVault(address vault) external view returns (bool);
+}
+
 /// @title  UniswapV3SellWallRouter
 /// @notice Concrete `ISellWallRouter` backing the CDP liquidation sell wall:
 ///         swaps seized collateral into CDT on Uniswap V3. The CDP transfers the
@@ -78,6 +84,9 @@ contract UniswapV3SellWallRouter is MembraneAccessControl, ReentrancyGuard, ISel
     IOracleMin public oracle;
     /// @notice The only authorized caller (the CDP).
     address public cdp;
+    /// @notice DeploymentVaultFactory (§11.8.6): factory-registered vaults
+    ///         may also sell (reward-token compounding). Zero ⇒ disabled.
+    address public vaultFactory;
     /// @notice CDT's oracle denom + ERC20 (the swap's terminal token).
     bytes32 public cdtDenom;
     address public cdt;
@@ -101,9 +110,19 @@ contract UniswapV3SellWallRouter is MembraneAccessControl, ReentrancyGuard, ISel
     event SwapConfigSet(address indexed tokenIn, bytes32 denom, bytes path);
     event SwapConfigRemoved(address indexed tokenIn);
     event SellExecuted(address indexed tokenIn, uint256 amountIn, uint256 cdtOut, uint256 minOut);
+    event VaultFactoryUpdated(address indexed previous, address indexed current);
 
+    /// @dev CDP, or a DeploymentVaultFactory-registered vault (§11.8.6).
+    ///      Vault sells reuse the same oracle-floor bound; the surface adds
+    ///      no fee-bypass or price authority — worst case a vault dumps its
+    ///      OWN reward tokens at the oracle-floored price.
     modifier onlyCdp() {
-        if (msg.sender != cdp) revert NotCdp();
+        if (msg.sender != cdp) {
+            address f = vaultFactory;
+            if (f == address(0) || !IVaultRegistryMin(f).isFactoryVault(msg.sender)) {
+                revert NotCdp();
+            }
+        }
         _;
     }
 
@@ -194,6 +213,13 @@ contract UniswapV3SellWallRouter is MembraneAccessControl, ReentrancyGuard, ISel
         if (router == address(0)) revert ZeroAddress();
         emit SwapRouterUpdated(swapRouter, router);
         swapRouter = router;
+    }
+
+    /// @notice Wire the DeploymentVaultFactory so factory vaults may sell
+    ///         reward tokens (§11.8.6). Zero disables the vault surface.
+    function setVaultFactory(address factory_) external onlyOwner {
+        emit VaultFactoryUpdated(vaultFactory, factory_);
+        vaultFactory = factory_;
     }
 
     function setOracle(address oracle_) external onlyOwner {

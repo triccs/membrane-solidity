@@ -35,6 +35,27 @@
 - **Symptom:** The new `execute_transmute` port handles the swap, but `ensure_deposit_alignment` and `swap_pool_cdt` accounting from Rust were never ported (parity item P-19). Paired-asset deposits drain the CDT side of the swap pool.
 - **Impact:** Tranche holders cannot later exit when reserves are gone. Composition-skew vector is now load-bearing because P-1 (`transmute`) is live.
 - **Source:** `audit/M1-Cdp-Transmuter-reaudit.md` Pass B B-2 + `M2-Cdp-Transmuter-LtvDisco-parity-recheck.md` P-19.
+- **DISPOSITION (2026-07-02) — CLOSED, design-intent + P-19 port.** The
+  finding's premise (tranche stake must be exit-guaranteed in CDT) does not
+  match the protocol design, per user confirmation: **all Transmuter assets
+  are tranched and tranche deposits ARE the swap inventory** — providing
+  `transmute` counterparty liquidity is how stakers earn yield. Stake is a
+  denomination-blind value claim; exits pay via proportional /
+  preferred-with-fallback. Staker protections are the usage fee, the USDC LP
+  floor (STEP 2b), and the now-ported P-19 composition discipline
+  (`cdtTargetRatio` + `compositionLeeway` + `_ensureDepositAlignment` in
+  `enterVault` STEP 4c) which steers composition by gating deposits.
+  Rust's separate `swap_pool_cdt` accumulator is intentionally NOT ported —
+  under the confirmed design there is no reserved swap pool distinct from
+  stake; only `seniorRefillEscrow` is reserved. The Track 1.D interim bound
+  (`escrow + totalTrancheStaked`) over-reserved and effectively disabled
+  swaps; it is replaced by an escrow-only bound in `transmute` STEP 4 and
+  the `WithdrawAs.CDT` exit path. Accepted residual (documented): tranche
+  LPs bear paired-asset depeg on swapped-in flow, bounded by the LP floor —
+  inherent peg-pool exposure. Tests: `test_transmute_swapsAgainstTrancheCapital`,
+  `test_transmute_seniorEscrowNeverSwappable`, `test_alignment_*`
+  (`test/Transmuter.t.sol`). Do NOT re-flag swaps-consume-stake as a
+  vulnerability in future passes.
 
 ### M1-LE-1 / LiquidationEngine — Step 3 collateral double-pull (would be Critical *if* the path were exercised end-to-end)
 - **File:** `contracts/LiquidationEngine.sol` `_step3_lqQueueTransfer`
@@ -86,7 +107,7 @@ Given the user's explicit directive — *"runtime invariant checks to make sure 
 
 ### Track 1 — Fix the four Criticals (gating)
 1. CDP `liquidate()` position-state mutation (B-1).
-2. Transmuter `ensure_deposit_alignment` + `swap_pool_cdt` port (B-2 / P-19).
+2. ~~Transmuter `ensure_deposit_alignment` + `swap_pool_cdt` port (B-2 / P-19).~~ **CLOSED 2026-07-02** — alignment gate ported; `swap_pool_cdt` intentionally not ported (design intent: tranche capital IS swap inventory). See B-2 DISPOSITION above.
 3. LE Step 3 collateral routing (M1-LE-1).
 4. LE Step 9 ↔ Step 3 reorder (M1-LE-2).
 
@@ -112,7 +133,7 @@ Port the four missing Rust handlers/guards and finish the rate engine. Roughly 2
 
 **Critical (4):**
 - [ ] CDP B-1 — `liquidate()` mutate position state
-- [ ] Transmuter B-2 / P-19 — `ensure_deposit_alignment` + `swap_pool_cdt`
+- [x] Transmuter B-2 / P-19 — CLOSED 2026-07-02 (alignment gate ported; escrow-only swap bound per design intent — see DISPOSITION)
 - [ ] LE M1-LE-1 — Step 3 collateral routing
 - [ ] LE M1-LE-2 — Step 9 ↔ Step 3 reorder
 
@@ -141,7 +162,7 @@ Per-organ:
 | Organ | Ready for Phase N (Foundry handlers + Certora)? | Mainnet-ready? |
 |---|---|---|
 | CDP | Yes, with B-1 fixed | No until C-1 + M-8 land |
-| Transmuter | No — fix B-2 / P-19 first | No until P-3, P-6, P-20 land |
+| Transmuter | Yes (B-2 / P-19 closed 2026-07-02) | No until P-3, P-6, P-20 land |
 | LtvDisco | Yes | Close C-1/C-2/C-3 first |
 | LiquidationEngine | No — fix M1-LE-1, M1-LE-2 first | Same |
 | LiqQueue | Yes | Yes |

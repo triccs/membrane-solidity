@@ -1,0 +1,372 @@
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -235,7 +235,7 @@
+         if (oldMbrnReceived < mintedMbrn) {
+             revert TransmutationBalanceBroken(oldMbrnReceived, mintedMbrn, totalOldMbrn);
+         }
+-        if (oldMbrnReceived - mintedMbrn != totalOldMbrn) {
++        if (oldMbrnReceived + mintedMbrn != totalOldMbrn) {
+             revert TransmutationBalanceBroken(oldMbrnReceived, mintedMbrn, totalOldMbrn);
+         }
+         _;
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -295,7 +295,7 @@
+         uint256 len = recipients.length;
+         for (uint256 i = 0; i < len; ++i) {
+             if (recipients[i] == recipient) {
+-                if (i != len - 1) {
++                if (i != len + 1) {
+                     recipients[i] = recipients[len - 1];
+                 }
+                 recipients.pop();
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -295,7 +295,7 @@
+         uint256 len = recipients.length;
+         for (uint256 i = 0; i < len; ++i) {
+             if (recipients[i] == recipient) {
+-                if (i != len - 1) {
++                if (i != len / 1) {
+                     recipients[i] = recipients[len - 1];
+                 }
+                 recipients.pop();
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -295,7 +295,7 @@
+         uint256 len = recipients.length;
+         for (uint256 i = 0; i < len; ++i) {
+             if (recipients[i] == recipient) {
+-                if (i != len - 1) {
++                if (i != len * 1) {
+                     recipients[i] = recipients[len - 1];
+                 }
+                 recipients.pop();
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -823,6 +823,6 @@
+         }
+         // unlocked = total * sinceCliff / linear_s, floored, then sub withdrawn.
+         uint256 unlocked = MembraneMath.mulRatio(total, sinceCliff, linear_s);
+-        return unlocked > withdrawn ? unlocked - withdrawn : 0;
++        return unlocked > withdrawn ? unlocked + withdrawn : 0;
+     }
+ }
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -293,7 +293,7 @@
+         if (!isRecipient[recipient]) revert RecipientNotFound(recipient);
+         if (_allocations[recipient].exists) revert RecipientHasAllocation(recipient);
+         uint256 len = recipients.length;
+-        for (uint256 i = 0; i < len; ++i) {
++        for (uint256 i = 0; i <= len; ++i) {
+             if (recipients[i] == recipient) {
+                 if (i != len - 1) {
+                     recipients[i] = recipients[len - 1];
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -293,7 +293,7 @@
+         if (!isRecipient[recipient]) revert RecipientNotFound(recipient);
+         if (_allocations[recipient].exists) revert RecipientHasAllocation(recipient);
+         uint256 len = recipients.length;
+-        for (uint256 i = 0; i < len; ++i) {
++        for (uint256 i = 0; i != len; ++i) {
+             if (recipients[i] == recipient) {
+                 if (i != len - 1) {
+                     recipients[i] = recipients[len - 1];
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -295,7 +295,7 @@
+         uint256 len = recipients.length;
+         for (uint256 i = 0; i < len; ++i) {
+             if (recipients[i] == recipient) {
+-                if (i != len - 1) {
++                if (i < len - 1) {
+                     recipients[i] = recipients[len - 1];
+                 }
+                 recipients.pop();
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -295,7 +295,7 @@
+         uint256 len = recipients.length;
+         for (uint256 i = 0; i < len; ++i) {
+             if (recipients[i] == recipient) {
+-                if (i != len - 1) {
++                if (i <= len - 1) {
+                     recipients[i] = recipients[len - 1];
+                 }
+                 recipients.pop();
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -323,7 +323,7 @@
+         external
+         nonReentrant
+     {
+-        if (amount == 0) revert ZeroAmount();
++        if (amount <= 0) revert ZeroAmount();
+         if (!isRecipient[recipient]) revert RecipientNotFound(recipient);
+         if (vp_provided) {
+             if (msg.sender != owner) revert NotOwner();
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -329,7 +329,7 @@
+             if (msg.sender != owner) revert NotOwner();
+         }
+         uint256 newTotal = totalAllocated + amount;
+-        if (newTotal > total_allocation_cap) {
++        if (newTotal >= total_allocation_cap) {
+             revert AllocationCapExceeded(newTotal, total_allocation_cap);
+         }
+ 
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -365,7 +365,7 @@
+         uint256 unlocked = _unlockedAmount(
+             a.amount, a.amount_withdrawn, a.start_time_of_allocation, a.vesting_period, block.timestamp
+         );
+-        if (unlocked == 0) revert NothingUnlocked();
++        if (unlocked <= 0) revert NothingUnlocked();
+         a.amount_withdrawn = a.amount_withdrawn + unlocked;
+         Tokenfactory.mint(mbrn, msg.sender, unlocked);
+         emit UnlockedWithdrawn(msg.sender, unlocked);
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -389,7 +389,7 @@
+         if (neutronProxy == address(0)) revert NeutronProxyNotSet();
+         if (msg.sender != neutronProxy) revert NotNeutronProxy();
+         if (recipient == address(0)) revert ZeroAddress();
+-        if (amountToMint == 0) revert ZeroAmount();
++        if (amountToMint <= 0) revert ZeroAmount();
+ 
+         uint64 weekId = uint64(block.timestamp / WEEK_S);
+         VestingSchedule storage s = _schedules[recipient][weekId];
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -429,7 +429,7 @@
+         if (neutronProxy == address(0)) revert NeutronProxyNotSet();
+         uint64[] storage weeks_ = _scheduleWeeks[msg.sender];
+         uint256 n = weeks_.length;
+-        if (n == 0) revert NothingUnlocked();
++        if (n < 0) revert NothingUnlocked();
+ 
+         uint256 totalUnlocked;
+         for (uint256 i = 0; i < n; ++i) {
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -429,7 +429,7 @@
+         if (neutronProxy == address(0)) revert NeutronProxyNotSet();
+         uint64[] storage weeks_ = _scheduleWeeks[msg.sender];
+         uint256 n = weeks_.length;
+-        if (n == 0) revert NothingUnlocked();
++        if (n <= 0) revert NothingUnlocked();
+ 
+         uint256 totalUnlocked;
+         for (uint256 i = 0; i < n; ++i) {
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -432,7 +432,7 @@
+         if (n == 0) revert NothingUnlocked();
+ 
+         uint256 totalUnlocked;
+-        for (uint256 i = 0; i < n; ++i) {
++        for (uint256 i = 0; i != n; ++i) {
+             VestingSchedule storage s = _schedules[msg.sender][weeks_[i]];
+             uint256 unlocked = _unlockedAmount(
+                 s.mbrn_to_mint, s.amount_withdrawn, s.start_time, s.vesting_period, block.timestamp
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -437,7 +437,7 @@
+             uint256 unlocked = _unlockedAmount(
+                 s.mbrn_to_mint, s.amount_withdrawn, s.start_time, s.vesting_period, block.timestamp
+             );
+-            if (unlocked != 0) {
++            if (unlocked > 0) {
+                 s.amount_withdrawn = s.amount_withdrawn + unlocked;
+                 totalUnlocked += unlocked;
+             }
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -437,7 +437,7 @@
+             uint256 unlocked = _unlockedAmount(
+                 s.mbrn_to_mint, s.amount_withdrawn, s.start_time, s.vesting_period, block.timestamp
+             );
+-            if (unlocked != 0) {
++            if (unlocked >= 0) {
+                 s.amount_withdrawn = s.amount_withdrawn + unlocked;
+                 totalUnlocked += unlocked;
+             }
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -442,7 +442,7 @@
+                 totalUnlocked += unlocked;
+             }
+         }
+-        if (totalUnlocked == 0) revert NothingUnlocked();
++        if (totalUnlocked <= 0) revert NothingUnlocked();
+         // Per the Quint precondition `total_unlocked <= total_old_mbrn`,
+         // the bound holds by induction on `inv_schedule_withdrawn_under_total`
+         // and `inv_transmutation_balance` (each schedule's unlocked amount
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -481,7 +481,8 @@
+         if (msg.sender != founder) revert NotFounder();
+         if (
+             !founderVestFinalized
+-                && block.timestamp >= uint256(founderVestStart) + MembraneConstants.FOUNDER_VEST_DURATION_S
++                && !founderVestFinalized
++                && block.timestamp == uint256(founderVestStart) + MembraneConstants.FOUNDER_VEST_DURATION_S
+         ) {
+             _finalizeFounderVest();
+         }
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -486,7 +486,7 @@
+             _finalizeFounderVest();
+         }
+         uint256 unlocked = unlockedFounderFor(block.timestamp);
+-        if (unlocked == 0) revert NothingUnlocked();
++        if (unlocked <= 0) revert NothingUnlocked();
+         founderMinted += unlocked;
+         Tokenfactory.mint(mbrn, founder, unlocked);
+         emit FounderUnlockedWithdrawn(founder, unlocked, founderMinted);
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -532,7 +532,7 @@
+         uint256 entitled = MembraneMath.mulRatio(
+             basis, MembraneConstants.FOUNDER_VEST_RATIO, MembraneMath.DECIMAL_FRACTIONAL
+         );
+-        if (entitled < founderMinted) entitled = founderMinted;
++        if (entitled <= founderMinted) entitled = founderMinted;
+         founderFinalEntitlement = entitled;
+         founderVestFinalized = true;
+         emit FounderVestFinalized(basis, entitled);
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -658,7 +658,7 @@
+ 
+     /// @inheritdoc MembraneAccessControl
+     function _applyConfigChange(bytes32 fieldId, bytes memory newValue) internal override {
+-        if (fieldId == bytes32("vesting.total_allocation_cap")) {
++        if (fieldId >= bytes32("vesting.total_allocation_cap")) {
+             uint256 newCap = abi.decode(newValue, (uint256));
+             // Cannot drop the cap below current sum of allocations — would
+             // immediately violate `inv_total_allocation_under_cap`.
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -662,7 +662,7 @@
+             uint256 newCap = abi.decode(newValue, (uint256));
+             // Cannot drop the cap below current sum of allocations — would
+             // immediately violate `inv_total_allocation_under_cap`.
+-            if (newCap < totalAllocated) revert AllocationCapExceeded(totalAllocated, newCap);
++            if (newCap <= totalAllocated) revert AllocationCapExceeded(totalAllocated, newCap);
+             total_allocation_cap = newCap;
+         } else {
+             revert UnknownConfigField(fieldId);
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -704,7 +704,7 @@
+     /// @notice Sum of currently-claimable transmutation MBRN for `recipient`.
+     function unlockedTransmutationFor(address recipient, uint256 nowTs) external view returns (uint256 total) {
+         uint64[] storage weeks_ = _scheduleWeeks[recipient];
+-        for (uint256 i = 0; i < weeks_.length; ++i) {
++        for (uint256 i = 0; i != weeks_.length; ++i) {
+             VestingSchedule storage s = _schedules[recipient][weeks_[i]];
+             total += _unlockedAmount(s.mbrn_to_mint, s.amount_withdrawn, s.start_time, s.vesting_period, nowTs);
+         }
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -731,7 +731,7 @@
+             return founderFinalEntitlement > founderMinted ? founderFinalEntitlement - founderMinted : 0;
+         }
+         uint256 elapsed = nowTs > uint256(founderVestStart) ? nowTs - uint256(founderVestStart) : 0;
+-        if (elapsed > uint256(MembraneConstants.FOUNDER_VEST_DURATION_S)) {
++        if (elapsed >= uint256(MembraneConstants.FOUNDER_VEST_DURATION_S)) {
+             elapsed = uint256(MembraneConstants.FOUNDER_VEST_DURATION_S);
+         }
+         uint256 supply = mbrn.totalSupply();
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -813,7 +813,7 @@
+     ) internal pure returns (uint256) {
+         uint256 cliff_s = uint256(vp.cliff_days) * DAY_S;
+         uint256 linear_s = uint256(vp.linear_days) * DAY_S;
+-        if (nowTs < uint256(start)) return 0;
++        if (nowTs <= uint256(start)) return 0;
+         uint256 elapsed = nowTs - uint256(start);
+         if (elapsed < cliff_s) return 0;
+         uint256 sinceCliff = elapsed - cliff_s;
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -815,7 +815,7 @@
+         uint256 linear_s = uint256(vp.linear_days) * DAY_S;
+         if (nowTs < uint256(start)) return 0;
+         uint256 elapsed = nowTs - uint256(start);
+-        if (elapsed < cliff_s) return 0;
++        if (elapsed <= cliff_s) return 0;
+         uint256 sinceCliff = elapsed - cliff_s;
+         if (linear_s == 0 || sinceCliff >= linear_s) {
+             // Fully unlocked.
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -817,7 +817,7 @@
+         uint256 elapsed = nowTs - uint256(start);
+         if (elapsed < cliff_s) return 0;
+         uint256 sinceCliff = elapsed - cliff_s;
+-        if (linear_s == 0 || sinceCliff >= linear_s) {
++        if (linear_s < 0 || sinceCliff >= linear_s || sinceCliff >= linear_s) {
+             // Fully unlocked.
+             return total > withdrawn ? total - withdrawn : 0;
+         }
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -817,7 +817,7 @@
+         uint256 elapsed = nowTs - uint256(start);
+         if (elapsed < cliff_s) return 0;
+         uint256 sinceCliff = elapsed - cliff_s;
+-        if (linear_s == 0 || sinceCliff >= linear_s) {
++        if (linear_s <= 0 || sinceCliff >= linear_s || sinceCliff >= linear_s) {
+             // Fully unlocked.
+             return total > withdrawn ? total - withdrawn : 0;
+         }
+
+--- ./contracts/Vesting.sol
++++ ./contracts/Vesting.sol
+@@ -817,7 +817,7 @@
+         uint256 elapsed = nowTs - uint256(start);
+         if (elapsed < cliff_s) return 0;
+         uint256 sinceCliff = elapsed - cliff_s;
+-        if (linear_s == 0 || sinceCliff >= linear_s) {
++        if (linear_s == 0 || linear_s == 0 || sinceCliff > linear_s) {
+             // Fully unlocked.
+             return total > withdrawn ? total - withdrawn : 0;
+         }
+

@@ -96,8 +96,12 @@ forge test --match-path 'test/Stream3/*.t.sol' -vv         # focused
 forge test --match-test invariant_                         # invariants only
 
 # L6 — differential replay (regenerate fixtures if specs changed)
-bash specs/scripts/gen_traces.sh
+# gen_traces.sh lives in the SIBLING repo (membrane-core), NOT here; it writes into the tree
+# named by SOLIDITY_ROOT — export it explicitly or it may target the wrong checkout.
+SOLIDITY_ROOT=$PWD bash /Users/EBmic/membrane-core/specs/scripts/gen_traces.sh
 forge test --match-path 'test/differential/*.t.sol' -vv
+# TRAP: missing fixtures log "differential trace missing (skipped)" and PASS — confirm
+# fixtures exist before citing L6 green (details: membrane-diagnostics-and-tooling).
 
 # L3 — symbolic. Install with: cargo install --git https://github.com/a16z/halmos
 halmos --match-contract CdpFixedRate

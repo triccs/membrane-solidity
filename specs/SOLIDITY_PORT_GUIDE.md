@@ -301,7 +301,7 @@ For each organ, list every execute action and its status. **Concrete** = full st
 |---|---|---|
 | AccrueInterest | concrete | Computes `delta = cdt_minted * rate * elapsed / SECONDS_PER_YEAR` and bumps `pending_revenue` + `last_accrued`. |
 | MintBorrow | concrete | Rolls the 24h borrow window if expired, enforces `daily_quota` cap, bumps `cdt_minted` + window mint counter. |
-| TakeRevenue | concrete | Auth on `cdp_contract`, zeroes `pending_revenue`, emits `Msg_RevDist_AddRevenue`. |
+| TakeRevenue | concrete | Auth on `cdp_contract` **in the Quint spec**, zeroes `pending_revenue`, emits `Msg_RevDist_AddRevenue`. PORT ADJUDICATION (2026-07-12): the Rust production source (cdp/src/contract.rs:411-457) auths `revenue_distributor`, not the CDP — the debt.qnt `cdp_contract` gate is a spec-side simplification of the message chain. The Solidity port follows the RUST auth: `Debt.takeRevenue()` is callable only by the RevenueDistributor, pulled via the ported `takeRevenueFromBasket()` (see RDP-15). The original port's `onlyCdp` gate followed debt.qnt literally and, with no CDP call site, orphaned the entire interest-revenue path. |
 
 ### Liquidation Engine (organs/liquidation_engine.qnt)
 
@@ -448,7 +448,7 @@ For each organ, list every execute action and its status. **Concrete** = full st
 | SetPromises | concrete | Appends new promises, accumulates `per_asset_revenue_attribution` and `epoch_revenue_accumulation`. |
 | DistributePromises | semi | Snapshots `distribution_prop = promises`, branches on `bad_debt_active` to choose CDP-fulfill vs. affiliate-send reply, advances `last_distribution_time` when the dispersal window has passed. The actual splitting math is in the deferred replies. |
 | Reply_Distribution | concrete | Pops head of `distribution_prop`, removes the matching promise, records failure into `failed_distributions[addr]` on `not(success)`, queues points reply on success. |
-| TakeRevenueFromBasket | concrete | Snapshots `pre_take_revenue_balance = basket_balance`, queues `TAKE_REVENUE_REPLY_ID`. |
+| TakeRevenueFromBasket | concrete | Snapshots `pre_take_revenue_balance = basket_balance`, queues `TAKE_REVENUE_REPLY_ID`. PORTED (2026-07-12) as the internal `_pullBasketRevenue()` auto-pull at the top of `RevenueDistributor.distribute(bytes32("CDT"))` — mirroring the Rust distribution flow, which calls this internally (contract.rs:1000-1014). NOT ported as a standalone external entrypoint: protocol-owner ruling 2026-07-12 — the standalone execute existed as a governance-triggered pull and there is no governing DAO. The port uses `Debt.takeRevenue()`'s return value in place of the reply-handler balance delta and resolves the Debt organ via `Cdp.debtContract` (config parity: only `cdp_contract` is stored, as in Rust). |
 | ToggleBadDebtFulfillment | concrete | CDP-only auth, sets `bad_debt_active = toggle`. |
 | WithdrawReserve | concrete | Owner auth, `sat_sub` from `reserve_accumulation`, emits BankSend. |
 | UpdateConfig | concrete | Owner-or-governance auth, `split_sums_to_one` invariant guard, full config replacement. |

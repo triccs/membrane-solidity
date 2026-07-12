@@ -188,6 +188,9 @@ contract ProjectedStartingLtvPeerRankedTest is Test {
     function _wirePool(address asset, uint128 liquidity) internal {
         MockV3Pool pool = new MockV3Pool(asset, QUOTE, liquidity);
         pool.setMeanTick(0, 3600); // observe returns [0, 0]
+        // H12: routeTvl now ranks by harmonic-mean TWAP liquidity, so set it to
+        // match the spot liquidity (score = liquidity, as before).
+        pool.setHarmonicLiquidity(liquidity, 3600);
         // sqrtPriceX96 at tick 0 = 2**96 ⇒ slot0 reads the same price as
         // the TWAP. dev = 0 ⇒ volInverse = 1e18 ⇒ score = liquidity.
         pool.setSlot0SqrtPriceX96(uint160(1) << 96);

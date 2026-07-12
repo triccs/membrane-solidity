@@ -33,7 +33,7 @@ the audit reports under `audit/`.
 | Disco loss index `λ(a)`| Per-asset slash accumulator ∈ `[0, 1e18]`. Caps at 1e18 = "fully slashed".  |
 | Effective bal          | `raw × (1 - λ(a))` for Disco; `shares × r(asset, j) / 1e18` for Transmuter. |
 | Hard-cap (BD §2.4)     | `mbrn_used ≤ mbrn_allocated ≤ mbrn_under_asset_snapshot` per asset.         |
-| FIFO refill            | `BAD_DEBT_WATERFALL.md §5.2` — oldest open epoch drains first.              |
+| Global recap           | `BAD_DEBT_WATERFALL.md §5.2` — while any hole is open, 100% of revenue fills the LARGEST open claim across ALL assets first (`Transmuter.refillLargestFirst`, `totalOutstandingHole` gate). Legacy per-asset FIFO `refillSeniorClaim` kept for the held-ledger flush. |
 | Disco route            | RevenueDistributor routes the disco-portion unconditionally to Disco; lenders are not a separate destination in this port. |
 
 ### 0.2 Translation rules in force (port plan §3)
@@ -120,6 +120,8 @@ revert with typed errors.
 | `max_management_fee`                      | `uint256` | B   | `updateOperationalConfig` (≤ `MAX_MAX_MGT_FEE = 1e18`; raised from Quint 25% to 100% — per-manager INCREASE-TIMELOCKED flow protects depositors) |
 | `switching_period`                        | `uint64`  | B   | `updateOperationalConfig` (≥ `MIN_SWITCHING_PERIOD_S = 7 days`) |
 | `switching_execution_window`              | `uint64`  | B   | `updateOperationalConfig` |
+| `cdtTargetRatio` (standalone slot, P-19)  | `uint256` | B   | `setCompositionTarget` (owner; ≤ 1e18, `RatioAboveOne`) |
+| `compositionLeeway` (standalone slot, P-19) | `uint256` | B | `setCompositionTarget` (owner; ≤ 1e18; 0 ⇒ alignment gate off) |
 
 Cat A fields move only through the 14-day-unlock+2-day-window
 `MembraneAccessControl` timelock per `_applyConfigChange` at `:L1960`.
@@ -135,6 +137,10 @@ inv_usage_fee_capped     :  config.usage_fee     ≤ MAX_USAGE_FEE
 inv_revdist_pct_capped   :  config.revenue_distributor_fee_percentage ≤ MAX_REVDIST_PERCENTAGE
 inv_max_mgt_fee_capped   :  config.max_management_fee ≤ MAX_MAX_MGT_FEE
 inv_switching_period_floor : config.switching_period ≥ MIN_SWITCHING_PERIOD_S
+inv_composition_ratios_capped : cdtTargetRatio ≤ 1e18 ∧ compositionLeeway ≤ 1e18   (P-19)
+inv_escrow_never_swappable    : transmute paired→CDT preserves cdt.balanceOf ≥ seniorRefillEscrow  (P-19)
+inv_deposit_moves_composition_toward_target : gate-admitted deposits satisfy
+    |newRatio − target| ≤ leeway ∨ |newRatio − target| ≤ |preRatio − target|     (P-19)
 ```
 
 ---
@@ -157,15 +163,43 @@ Set by `_snapshotRateAssurance` (`:L1998`); consumed by
 `_assertRateNonDecreasing` (`:L2009`) which then `delete`s the row.
 
 **`uint256 public totalTrancheStaked`** (`:L213`)
-Sum of `total_staked` across every `(asset, junior)`. **Load-bearing**
-in the B-2 fix at `:L1201`:
+Sum of `total_staked` across every `(asset, junior)`. NO LONGER part of
+the swap bound: per the P-19 design-intent correction (2026-07-02),
+**tranche capital IS the swap inventory** — stake is a
+denomination-blind value claim, and providing `transmute` counterparty
+liquidity is what stakers are paid for. The swap and `WithdrawAs.CDT`
+bounds reserve `seniorRefillEscrow` ONLY:
 
 ```
-cdtAvail = cdtBal − seniorRefillEscrow − totalTrancheStaked
+cdtAvail = cdtBal − seniorRefillEscrow
 ```
 
-so paired→CDT swaps cannot drain the CDT that backs the exitVault
-payout obligation.
+Composition is steered on the DEPOSIT side instead (STEP 4c alignment
+gate, §2.1.5a below). See the B-2/B-11 DISPOSITION in
+`audit/M1-Cdp-Transmuter-reaudit.md`.
+
+**`uint256 public cdtTargetRatio` / `uint256 public compositionLeeway`** (P-19)
+Composition target: desired CDT share of on-hand CDT+paired holdings and
+its allowed deviation (both `DECIMAL_FRACTIONAL`-scaled). Set together
+via owner-only `setCompositionTarget(target, leeway)` (operational-class,
+same tier as `usage_fee`; both capped at 1e18, `RatioAboveOne`).
+`compositionLeeway == 0` ⇒ alignment gate disabled (PORT NOTE: Rust runs
+it unconditionally; the port gates for pre-prod fixture back-compat).
+Emits `CompositionTargetUpdated`. Enforcement: `enterVault` STEP 4c calls
+`_ensureDepositAlignment(fundsCdt, fundsPaired)` whenever
+`totalTrancheStaked > 0 ∨ acquisitionDepositTotalValue > 0`:
+
+```
+target      := max(cdtTargetRatio, deployedPairedAsset / (onHand − acqTotal))   // effective floor
+newRatio    := (cdtBal + fundsCdt) / (onHand + deposit)
+ok          ⇔ |newRatio − target| ≤ leeway
+             ∨ |newRatio − target| ≤ |currentRatio − target|                    // moving toward
+else revert DepositMisaligned(newRatio, target, leeway)
+```
+
+Mirrors Rust `ensure_deposit_alignment` + `compute_effective_cdt_target_ratio`
+(`contract.rs:1733-1793`). Worst-case owner abuse is deposit griefing
+(blocking entries), never extraction — swaps/exits ignore these fields.
 
 **`uint256 public acquisitionDepositTotalValue`** (`:L217`)
 Acquisition-routed deposit total; read by `Acquisition` via
@@ -379,7 +413,7 @@ Validated by `_validateSplit` at `:L804`. Mutator: `_applyConfigChange("revdist.
 | `uint256 seniorHaircutHeld`                     | analytics-only running total of consumed haircut refills   |
 | `mapping(bytes32 => uint256) seniorHaircutHeldFor` | per-asset analytics counter                            |
 | `uint64  lastDistributionTime`                  | window throttle anchor                                     |
-| `view revenueDispersalWindowS()`                | window size — Phase O Stream 3.D returns the protocol constant `MembraneConstants.REVENUE_DISPERSAL_WINDOW_S` (1 day). The storage slot + `setRevenueDispersalWindow` setter are deleted. |
+| `view revenueDispersalWindowS()`                | window size — returns `MembraneConstants.REVENUE_DISPERSAL_WINDOW_S` (**7 days**). The storage slot + `setRevenueDispersalWindow` setter are deleted. Also the cadence at which open bad-debt holes are recapitalized. |
 | `mapping(bytes32 => uint256) epochRevenueAccumulation` | per-asset accumulator drained by `distribute`        |
 | `mapping(bytes32 => uint256) perAssetRevenueAttribution` | cumulative analytics                                |
 | `bool badDebtActive`                            | CDP-only gate; while true `distribute` is no-op            |
@@ -391,6 +425,34 @@ Validated by `_validateSplit` at `:L804`. Mutator: `_applyConfigChange("revdist.
 | `mapping(bytes32 => uint256) heldDiscoFor`      | disco-portion CDT held awaiting the Disco sink             |
 | `bytes32[] _heldAssets`                         | enumerable held-asset set (deduped) — flush iteration domain |
 | `mapping(address => bool) revenueSources`       | allowlist for `recordRevenue` (R-1)                        |
+| `address immutable founderRevenueRecipient`     | PORT-ONLY founder skim target (the `FounderRevenue` sweep-vault contract); zero ⇒ skim disabled (`:L142`) |
+| `uint64 immutable founderRevenueExpiry`         | skim auto-expiry = `Vesting.founderVestStart + FOUNDER_VEST_DURATION_S`; strict `<` gate (`:L148`) |
+
+**Port divergence (founder revenue skim) — PORT-ONLY, no Rust analogue.**
+The Rust contract's "promises" (`SetPromises`/`DistributePromises`) — the only
+off-the-top carve in the source of truth — were NOT ported. The founder skim
+occupies that vacant slot: while `block.timestamp < founderRevenueExpiry`,
+**1% of the gross epoch amount** (`MembraneConstants.FOUNDER_REVENUE_RATIO`)
+is carved in `distribute()` STEP D-2.5 (after the bad-debt gate + window
+throttle AND after the global hole recap D-2.2, BEFORE the 4-way portion math)
+via `MembraneMath.feeSplit` (Lean: `FeeSplit.fee_split_exact` — exact-complement
+conservation), and pushed to `founderRevenueRecipient` in STEP D-5.5 (after the
+CEI drain; PUSH not approve-pull — the vault is passive). NOTE the recap gate:
+while any hole is open (`transmuter.totalOutstandingHole() > 0`) 100% of gross
+recapitalizes first (D-2.2, PORT DIVERGENCE) so the founder skims from the
+POST-recap remainder — the founder earns 0 while the protocol is underwater. The
+remaining amount flows through the unchanged reserve/disco/junior/senior split; senior still absorbs
+the 4-way dust (RDP-20); the held ledgers and `flushHeld` only ever see
+post-skim amounts (no double skim). `Distributed.totalAmount` stays GROSS;
+the additive `FounderRevenueSkimmed(asset, amount)` event records the carve.
+Expiry semantics: strict `<`, so the skim is off the same second the founder
+vest curve completes (`elapsed == duration` is fully vested — see
+`03-auxiliary-economic.md` §3.7). Both immutables are constructor-set — the
+deploy script's conformance gate asserts
+`founderRevenueExpiry == vesting.founderVestStart() + FOUNDER_VEST_DURATION_S`.
+Amount-level model + invariants: `quint/solidity_lift/founder_flows.qnt`
+(`inv_founder_skim_conserved`, `inv_founder_skim_expired`,
+`inv_founder_skim_bounded`, `inv_founder_skim_disabled`).
 
 **REMEDIATION (RevDist lender-pool cleanup).** The `lendingPool` storage,
 `ILenderCountSource` interface, and `lendersFor(asset)` view are deleted.
@@ -631,8 +693,15 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
 - **Events:** `EnteredVault(sender, effRec, fundsCdt, fundsPaired, affiliate)`,
   optional `AffiliatePaid` + `AffiliateRegistered`.
 - **Postcondition:** `_assertRateNonDecreasing` per touched tranche.
+- **P-19 alignment gate (STEP 4c):** when `compositionLeeway > 0 ∧
+  (totalTrancheStaked > 0 ∨ acquisitionDepositTotalValue > 0)`, the
+  deposit must keep the on-hand CDT ratio within leeway of the effective
+  target or move toward it (`_ensureDepositAlignment`, see the
+  `cdtTargetRatio` storage entry in §2.1.1). Applies to acquisition-path
+  deposits too (Rust parity).
 - **Failure modes:** `ZeroAmount`, `WindowMalformed`, `InvalidSwapFunds`,
-  `InvalidCollateralAsset`, `AffiliateLimit`.
+  `InvalidCollateralAsset`, `AffiliateLimit`,
+  `DepositMisaligned(newRatio, target, leeway)`, `CapExceeded`.
 
 #### 2.1.8 `exitVault(effectiveUser, recipient, trancheAssets[], trancheJunior[], vtAmounts[])` (`:L984`)
 
@@ -679,14 +748,19 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   caller: `0 < usage_fee < 1e18` else revert; `fee = amount × usage_fee / 1e18`;
   `effectiveOffered = amount − fee`.
 - **Swap math:** `received = effectiveOffered` (1:1).
-- **Available-CDT bound (B-2 / P-19 fix at `:L1201`):**
+- **Available-CDT bound (P-19 full fix, 2026-07-02 — escrow-only; tranche
+  capital is the swap inventory by design):**
   ```
   cdtBal      := cdt.balanceOf(this)
-  reserved    := seniorRefillEscrow + totalTrancheStaked
+  reserved    := seniorRefillEscrow          // ONLY earmarked CDT
   cdtAvail    := max(0, cdtBal − reserved)
   // paired→CDT requires cdtAvail ≥ received
   // cdtIn=true   requires pairedAsset.balanceOf(this) ≥ received
   ```
+  Additional paired→CDT bound: the USDC LP floor (STEP 2b,
+  `cumulativePairedSwappedIn + effectiveOffered ≤ cumulativePairedDeposited`).
+  Accepted residual (design property): tranche LPs bear paired-asset depeg
+  on swapped-in flow, bounded by the LP floor, compensated by `usage_fee`.
 - **State writes:**
   ```
   // STEP 5: send received side
@@ -1005,6 +1079,34 @@ Stream 1 setters:
   ```
 - **Events:** `RevenueDeposited(asset, amount, msg.sender)`.
 
+#### 2.3.1b `_pullBasketRevenue() → uint256 drained` (internal; added 2026-07-12, RDP-15 fix)
+
+- **Trigger:** runs automatically at STEP D-0 of
+  `distribute(BASKET_REVENUE_ASSET)` — there is deliberately NO standalone
+  external pull entrypoint. Protocol-owner ruling 2026-07-12: the Rust
+  `take_revenue_from_basket` execute existed as a governance-triggered pull
+  and there is no governing DAO; the port mirrors the Rust distribution
+  flow instead, which calls the pull internally
+  (revenue-distributor/src/contract.rs:1000-1014).
+- **Flow:** resolves the Debt organ via
+  `ICdpDebtSource(cdpContract).debtContract()` (no separate Debt config
+  slot; config parity with Rust which stores only `cdp_contract`), then
+  calls `Debt.takeRevenue()` — auth'd to this contract — which mints
+  `basket.pending_revenue` CDT here and returns the amount.
+- **Zero-drain:** no-op returning 0, so a fresh system's
+  `distribute(bytes32("CDT"))` reverts with exactly `ZeroAmount` — the
+  deploy-conformance sim uses that selector as proof the pull chain is
+  wired (any wiring/auth break yields a different selector). A broken
+  chain HARD-REVERTS — a silent skip would recreate the orphaned-revenue
+  bug this replaces.
+- **State writes** (same accumulators as `recordRevenue`, under the
+  canonical key `BASKET_REVENUE_ASSET = bytes32("CDT")`):
+  ```
+  perAssetRevenueAttribution["CDT"] += drained
+  epochRevenueAccumulation["CDT"]   += drained
+  ```
+- **Events:** `RevenueDeposited("CDT", drained, debtSource)`.
+
 #### 2.3.2 `distribute(bytes32 asset) → uint256 distributedTotal` (`:L395`)
 
 - **Auth:** anyone.
@@ -1017,6 +1119,13 @@ Stream 1 setters:
 - **State writes (CEI ordering R-2 / RDP-10):**
   ```
   amount := epochRevenueAccumulation[asset]
+
+  // STEP D-2.5 (PORT-ONLY): founder off-the-top skim — 1% of GROSS,
+  // strict `<` expiry; feeSplit floors the cut, exact complement.
+  gross := amount
+  if founderRevenueRecipient != 0 ∧ block.timestamp < founderRevenueExpiry:
+      (founderPortion, amount) := feeSplit(FOUNDER_REVENUE_RATIO, amount)
+
   reservePortion := amount × s.reserve_ratio / 1e18
   discoPortion   := amount × s.disco_ratio   / 1e18
   juniorPortion  := amount × s.junior_ratio  / 1e18
@@ -1026,6 +1135,13 @@ Stream 1 setters:
   reserveAccumulation               += reservePortion          // STEP D-4
   epochRevenueAccumulation[asset]   := 0                       // STEP D-5 (CEI)
   lastDistributionTime              := block.timestamp
+
+  // STEP D-5.5 (PORT-ONLY): founder skim push — first external call,
+  // after the CEI drain. PUSH (safeTransfer), not approve-pull: the
+  // FounderRevenue vault is passive.
+  if founderPortion > 0:
+      cdt.safeTransfer(founderRevenueRecipient, founderPortion)
+      emit FounderRevenueSkimmed(asset, founderPortion)
 
   // STEP D-6: senior haircut refill priority
   if seniorPortion > 0 ∧ transmuter != 0:
@@ -1062,11 +1178,15 @@ Stream 1 setters:
   // RevDist lender-pool cleanup: lenders are not a separate destination;
   // the disco-portion always routes to the wired Disco (or is held).
   ```
-- **Events:** `Distributed`, optional `ReserveAccumulated`,
+- **Events:** `Distributed` (`totalAmount` = GROSS, pre-skim), optional
+  `ReserveAccumulated`, `FounderRevenueSkimmed`,
   `JuniorCredited`, `SeniorCredited`, `DiscoCredited`, and (when a sink is
   unset or its credit reverts) `TodoTransmuterUnset`, `TodoDiscoUnset`,
   `TodoJuniorCreditUnset`, `TodoSeniorCreditUnset`, `DiscoCreditFailed`,
   `TrancheCreditFailed`, `SeniorRefillFailed`.
+- **Return:** `distributedTotal = juniorPortion + seniorOut + discoPortion +
+  seniorConsumed + founderPortion` (everything physically routed; reserve
+  stays in-contract).
 
 The `forceApprove(transmuter, seniorPortion)` BEFORE
 `refillSeniorClaim` (Track 2.D fix) is load-bearing because the
@@ -1363,7 +1483,7 @@ delta(user, e) = max(0, entitlement(user, e) − _epochClaimPaid[user][asset][e]
 
 `§5.3` exclusion: `seniorJoinedAtEpoch[asset][user] > e` ⇒ `delta = 0`.
 
-### 3.5 transmute — paired↔CDT swap and the B-2 fix
+### 3.5 transmute — paired↔CDT swap and the P-19 composition model
 
 `transmute(cdtIn, amount, recipient) → (received, fee)`:
 
@@ -1374,23 +1494,38 @@ received := amount − fee     // 1:1 swap
 if cdtIn:
     require pairedAsset.balanceOf(this) ≥ received
 else:
+    require cumulativePairedSwappedIn + received ≤ cumulativePairedDeposited   // LP floor
     cdtBal      := cdt.balanceOf(this)
-    reserved    := seniorRefillEscrow + totalTrancheStaked       // ★ B-2 fix
+    reserved    := seniorRefillEscrow            // ★ P-19: escrow ONLY
     cdtAvail    := max(0, cdtBal − reserved)
     require cdtAvail ≥ received
 ```
 
-**Why `totalTrancheStaked`:** `exitVault` pays in CDT
-regardless of deposit shape (paired-deposits become CDT-debits on
-exit). The CDT that backs every active share is bound by the per-share
-rate × supply; the conservative bound `Σ ts.total_staked` ensures
-no `transmute` can leave the contract unable to honor an exit.
+**Design intent (2026-07-02, supersedes the B-2 framing):** all
+Transmuter assets are tranched, and **tranche deposits ARE the swap
+inventory** — providing counterparty liquidity is what stakers earn
+`usage_fee` + revenue for. Stake is a denomination-blind VALUE claim;
+exits pay via the proportional/preferred-with-fallback split (§2.1.6),
+never guaranteed in-kind. Only `seniorRefillEscrow` (CDT owed to a
+haircut snapshot) is reserved from swaps — and from the
+`WithdrawAs.CDT` exit preference, which uses the same escrow-only
+bound.
 
-**Trade-off (documented at `:L1196`):** a 100%-paired deposit raises
-`totalTrancheStaked` above `cdtBal − escrow`, freezing paired→CDT until
-someone deposits CDT — UX cost, not deadlock (any depositor can
-rebalance). The proper fix is the full
-`ensure_deposit_alignment` (Rust) — tracked as Major P-19 follow-up.
+**Composition steering** happens on the DEPOSIT side: the STEP 4c
+alignment gate (`cdtTargetRatio` ± `compositionLeeway`, with the
+`deployedPairedAsset` floor) only admits deposits that keep the on-hand
+mix near target or move it there. Swaps skew the mix; deposits restore
+it.
+
+**Accepted residual (design property):** during a paired-asset depeg,
+tranche LPs bear the depeg on swapped-in flow — bounded by the LP
+floor, compensated by fees. Inherent peg-pool LP exposure.
+
+**History:** the Track 1.D interim bound (`escrow + totalTrancheStaked`)
+was the audit-driven conservative stopgap; it over-reserved (stake
+includes paired-side value) and drove swap capacity to ~0. Removed with
+the P-19 port. See B-2/B-11 DISPOSITION in
+`audit/M1-Cdp-Transmuter-reaudit.md`.
 
 ### 3.6 `repayUserDebt` (P-3)
 

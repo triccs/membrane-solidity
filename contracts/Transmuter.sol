@@ -287,6 +287,35 @@ contract Transmuter is
     /// @notice Oldest-non-zero epoch index for `asset`.
     mapping(bytes32 => uint256) public oldestOpenEpoch;
 
+    // -----------------------------------------------------------------
+    // Global open-claim registry — BAD_DEBT_WATERFALL.md global recap
+    // -----------------------------------------------------------------
+    // PORT DIVERGENCE: holes are recapitalized GLOBALLY, largest-first, across
+    // all assets (`refillLargestFirst`). This registry enumerates every open
+    // haircut claim so the RevenueDistributor can (a) cheaply ask "is any hole
+    // open?" via `totalOutstandingHole` and (b) fill the largest one first.
+
+    /// @notice Sum of every open `outstandingClaim` across all assets/epochs.
+    ///         O(1) "is the protocol underwater?" signal for the distributor.
+    uint256 public totalOutstandingHole;
+
+    /// @notice One open haircut claim, identified by (asset, epoch).
+    struct OpenClaim {
+        bytes32 asset;
+        uint256 epoch;
+    }
+
+    /// @notice Enumerable set of open claims (swap-pop on fill).
+    OpenClaim[] private _openClaims;
+
+    /// @notice `(asset,epoch) → index+1` into `_openClaims` (0 ⇒ not present).
+    mapping(bytes32 => mapping(uint256 => uint256)) private _openClaimIndexPlus1;
+
+    /// @notice Per-call bound on the largest-first scan/fill loop so a large
+    ///         open-claim set can't gas-DoS a distribution. Remaining claims
+    ///         heal on subsequent `distribute()`s (still monotonic).
+    uint256 internal constant MAX_RECAP_CLAIMS_PER_CALL = 64;
+
     /// @notice Per-user accumulator of refilled CDT per asset.
     mapping(address => mapping(bytes32 => uint256)) public claimRefilled;
 
@@ -391,6 +420,28 @@ contract Transmuter is
     uint256 public pairedSideTotal;
 
     // =================================================================
+    // Composition targeting (P-19 port — Rust `cdt_target_ratio` +
+    // `ensure_deposit_alignment`, contract.rs:1733-1793)
+    // =================================================================
+
+    /// @notice Target CDT share of the pool's on-hand CDT+paired holdings
+    ///         (DECIMAL_FRACTIONAL-scaled). DESIGN INTENT (user-confirmed
+    ///         2026-07-02): all Transmuter assets are tranched and tranche
+    ///         deposits ARE the swap inventory — composition is steered by
+    ///         gating what may ENTER via `enterVault`, never by reserving
+    ///         stake from swaps. See `_ensureDepositAlignment`.
+    uint256 public cdtTargetRatio;
+
+    /// @notice Allowed deviation of the pool's CDT ratio from
+    ///         `cdtTargetRatio` (DECIMAL_FRACTIONAL-scaled).
+    /// @dev    PORT NOTE: Rust runs the alignment gate unconditionally;
+    ///         the port gates on `compositionLeeway > 0` (0 ⇒ disabled)
+    ///         for back-compat with pre-prod fixtures that deposit
+    ///         arbitrary mixes. Enable by setting both fields via
+    ///         `setCompositionTarget`.
+    uint256 public compositionLeeway;
+
+    // =================================================================
     // Anti-depeg inflow tracker (Work 2b)
     // =================================================================
 
@@ -479,6 +530,8 @@ contract Transmuter is
 
     /// @notice Work 2b: USDC-in swap would drain more USDC than was deposited.
     error ExceedsUsdcLpFloor(uint256 requested, uint256 available);
+    error DepositMisaligned(uint256 newRatio, uint256 target, uint256 leeway);
+    error RatioAboveOne();
 
     // =================================================================
     // Events
@@ -511,6 +564,9 @@ contract Transmuter is
     event SeniorHaircutOpened(bytes32 indexed asset, uint256 indexed epochId, uint256 residual, uint256 snapshotShares);
     event SeniorClaimRefilled(bytes32 indexed asset, uint256 indexed epochId, uint256 consumed, uint256 remainingClaim);
     event SeniorClaimDrained(address indexed user, bytes32 indexed asset, uint256 amount);
+    /// @notice `refillLargestFirst` hit its per-call claim cap with holes still
+    ///         open; the remainder heals on the next distribution.
+    event RecapClaimCapHit(uint256 openClaimsRemaining, uint256 unfilledAmount);
     event TrancheUpdateApplied(address indexed manager, address indexed user, uint256 added, uint256 removed);
     event ManagerFeeChangeRequested(address indexed manager, uint256 newFee, uint64 unlockTime, uint64 expireTime);
     event ManagerFeeChanged(address indexed manager, uint256 oldFee, uint256 newFee, bool instant);
@@ -549,6 +605,7 @@ contract Transmuter is
 
     event CapControllerSet(address indexed capController);
     event CdtSideTotalsUpdated(uint256 cdtSideTotal, uint256 pairedSideTotal);
+    event CompositionTargetUpdated(uint256 cdtTargetRatio, uint256 compositionLeeway);
 
     // =================================================================
     // Modifiers
@@ -787,10 +844,12 @@ contract Transmuter is
             }
             uint256 take = remaining > outstanding ? outstanding : remaining;
             outstandingClaim[e][asset] = outstanding - take;
+            totalOutstandingHole -= take;
             remaining -= take;
             consumed += take;
             emit SeniorClaimRefilled(asset, e, take, outstanding - take);
             if (outstandingClaim[e][asset] == 0) {
+                _removeOpenClaim(asset, e);
                 _advanceOldestEpoch(asset, e);
             }
         }
@@ -806,6 +865,69 @@ contract Transmuter is
             seniorRefillEscrow += consumed;
         }
         // [/STEP 2]
+    }
+
+    /// @notice GLOBAL largest-first recap: fill the biggest open haircut claim
+    ///         across ALL assets first, then the next biggest, until `amount`
+    ///         is exhausted or no claim remains. PORT DIVERGENCE — the
+    ///         RevenueDistributor routes 100% of every asset's revenue here
+    ///         while `totalOutstandingHole > 0`, so one asset's revenue heals
+    ///         another asset's senior hole (cross-asset socialization). Each
+    ///         fill credits that claim's own seniors-of-record snapshot (the
+    ///         `claimRefill` payout math is order-agnostic).
+    /// @dev    Callable ONLY by the RevenueDistributor. CEI: bookkeeping first,
+    ///         single CDT pull of `consumed` last (mirrors `refillSeniorClaim`,
+    ///         audit T-5). Bounded by `MAX_RECAP_CLAIMS_PER_CALL`; a filled
+    ///         claim is removed so the next iteration picks the new max.
+    /// @return consumed CDT actually applied to holes (`≤ amount`).
+    function refillLargestFirst(uint256 amount)
+        external
+        onlyRevenueDistributor
+        nonReentrant
+        returns (uint256 consumed)
+    {
+        if (amount == 0) return 0;
+
+        uint256 remaining = amount;
+        uint256 iters = 0;
+        while (remaining > 0 && _openClaims.length > 0 && iters < MAX_RECAP_CLAIMS_PER_CALL) {
+            (bytes32 a, uint256 e, uint256 outstanding) = _largestOpenClaim();
+            if (outstanding == 0) break; // set non-empty but all zero (defensive)
+
+            uint256 take = remaining > outstanding ? outstanding : remaining;
+            outstandingClaim[e][a] = outstanding - take;
+            totalOutstandingHole -= take;
+            remaining -= take;
+            consumed += take;
+            emit SeniorClaimRefilled(a, e, take, outstanding - take);
+
+            if (outstandingClaim[e][a] == 0) {
+                _removeOpenClaim(a, e);
+                // Only advance the per-asset FIFO cursor if we just filled the
+                // OLDEST open epoch — largest-first may fill an out-of-order
+                // epoch, and `_advanceOldestEpoch` assumes `e` is the oldest
+                // (advancing from a non-oldest epoch would skip still-open
+                // older claims).
+                if (oldestOpenEpoch[a] == e) {
+                    _advanceOldestEpoch(a, e);
+                }
+            }
+            unchecked {
+                ++iters;
+            }
+        }
+
+        // Visibility: if we hit the per-call cap with holes still open, surface
+        // it — the remainder heals on the next distribution (no silent stop).
+        if (iters == MAX_RECAP_CLAIMS_PER_CALL && _openClaims.length > 0 && remaining > 0) {
+            emit RecapClaimCapHit(_openClaims.length, remaining);
+        }
+
+        // CEI: pull only what was consumed, AFTER state is settled (T-5).
+        if (consumed > 0) {
+            cdt.safeTransferFrom(msg.sender, address(this), consumed);
+            seniorRefillEscrow += consumed;
+        }
     }
 
     /// @notice User-callable: drain accumulated refill entitlements across
@@ -1065,6 +1187,22 @@ contract Transmuter is
         }
         // [/STEP 4b]
 
+        // [STEP 4c: P-19 deposit-alignment gate (Rust ensure_deposit_alignment,
+        //          contract.rs:1744-1793, wired at :385-392). Deposits must
+        //          keep the pool's CDT/(CDT+paired) ratio within
+        //          `compositionLeeway` of the effective target, or move it
+        //          toward the target. This — not swap-side reservation — is
+        //          how the pool's composition is steered: tranche capital IS
+        //          the swap inventory (design intent, 2026-07-02).
+        //          Gate mirrors Rust's condition (existing stake or
+        //          acquisition deposits) and applies to acquisition-path
+        //          deposits too, per Rust :385. Disabled while
+        //          compositionLeeway == 0 (PORT NOTE on the field).]
+        if (compositionLeeway > 0 && (totalTrancheStaked > 0 || acquisitionDepositTotalValue > 0)) {
+            _ensureDepositAlignment(fundsCdt, fundsPaired);
+        }
+        // [/STEP 4c]
+
         // [STEP 5: pull funds via Tokenfactory.pull per SOLIDITY_PORT_GUIDE
         //          Translation Rule 1 — we mutate state in step 6, but the
         //          pull happens first so we know the deposit really landed.
@@ -1272,20 +1410,35 @@ contract Transmuter is
             // Payout uses actual contract balances, not tally ratios (which track LP composition only).
             if (stake > 0) {
                 if (withdrawAs == WithdrawAs.PROPORTIONAL) {
-                    // Split by actual contract balance ratio: cdtOut / pairedOut == cdt.balanceOf / paired.balanceOf
+                    // Split by actual contract balance ratio, but NEVER dip into
+                    // the senior-refill escrow (C6): the CDT leg is sized from
+                    // the escrow-FREE balance, matching the WithdrawAs.CDT branch
+                    // below. The escrow sits ON TOP of the tranche pool (funded
+                    // by refillSeniorClaim), so netting it still leaves enough
+                    // free balance to cover any single stake claim.
                     uint256 cdtBal = cdt.balanceOf(address(this));
+                    uint256 reserved = seniorRefillEscrow;
+                    uint256 cdtFree = cdtBal > reserved ? cdtBal - reserved : 0;
                     uint256 pairedBal = pairedAsset.balanceOf(address(this));
-                    uint256 totalBal = cdtBal + pairedBal;
+                    uint256 totalBal = cdtFree + pairedBal;
                     if (totalBal > 0) {
-                        uint256 cdtOut = (stake * cdtBal) / totalBal;
+                        uint256 cdtOut = (stake * cdtFree) / totalBal;
                         uint256 pairedOut = stake - cdtOut;
+                        // Defensive: never send more paired than held (floor dust).
+                        if (pairedOut > pairedBal) pairedOut = pairedBal;
                         if (cdtOut > 0) Tokenfactory.send(cdt, rcpt, cdtOut);
                         if (pairedOut > 0) Tokenfactory.send(pairedAsset, rcpt, pairedOut);
                     }
                 } else if (withdrawAs == WithdrawAs.CDT) {
-                    // Prefer CDT; fallback to paired if insufficient
+                    // Prefer CDT; fallback to paired if insufficient.
+                    // P-19 (2026-07-02): reserve escrow ONLY — stake is a
+                    // denomination-blind value claim on pool balances, so
+                    // other stakers' CDT is legitimately payable here; the
+                    // deposit-alignment gate steers composition back.
+                    // (`totalTrancheStaked` was already decremented by this
+                    // exit's stake above.)
                     uint256 cdtAvail = cdt.balanceOf(address(this));
-                    uint256 reserved = seniorRefillEscrow + totalTrancheStaked;
+                    uint256 reserved = seniorRefillEscrow;
                     uint256 cdtFree = cdtAvail > reserved ? cdtAvail - reserved : 0;
                     if (cdtFree >= stake) {
                         Tokenfactory.send(cdt, rcpt, stake);
@@ -1299,8 +1452,22 @@ contract Transmuter is
                     if (pairedBal >= stake) {
                         Tokenfactory.send(pairedAsset, rcpt, stake);
                     } else {
-                        // Fallback: send as CDT
-                        Tokenfactory.send(cdt, rcpt, stake);
+                        // Fallback: send as CDT, but NEVER dip into the
+                        // senior-refill escrow (C6). Use escrow-free CDT; if that
+                        // alone can't cover, combine the available paired with
+                        // escrow-free CDT (stake <= pairedBal + cdtFree because
+                        // the escrow sits on top of the tranche pool).
+                        uint256 cdtAvail = cdt.balanceOf(address(this));
+                        uint256 reserved = seniorRefillEscrow;
+                        uint256 cdtFree = cdtAvail > reserved ? cdtAvail - reserved : 0;
+                        if (cdtFree >= stake) {
+                            Tokenfactory.send(cdt, rcpt, stake);
+                        } else {
+                            if (pairedBal > 0) Tokenfactory.send(pairedAsset, rcpt, pairedBal);
+                            uint256 remaining = stake > pairedBal ? stake - pairedBal : 0;
+                            uint256 cdtOut = remaining < cdtFree ? remaining : cdtFree;
+                            if (cdtOut > 0) Tokenfactory.send(cdt, rcpt, cdtOut);
+                        }
                     }
                 }
             }
@@ -1422,27 +1589,30 @@ contract Transmuter is
         } else {
             // Offer paired, receive CDT. We must have CDT balance.
             uint256 cdtBal = cdt.balanceOf(address(this));
-            // REMEDIATION (B-2 / P-19, Track 1.D): subtract not just the
-            // senior-refill escrow but ALSO `totalTrancheStaked`. Without
-            // this, paired→CDT siphons tranche holders' CDT — which is the
-            // CDT that backs every `exitVault` claim (exits pay in CDT
-            // regardless of deposit shape, per Quint:451-531). The audit
-            // (Phase M.1 B-2) flagged this as a Critical drain vector.
+            // REMEDIATION (P-19 full fix, supersedes the Track 1.D interim
+            // bound; design-intent correction 2026-07-02): reserve ONLY the
+            // senior-refill escrow. Tranche capital is deliberately
+            // swappable — all Transmuter assets are tranched and providing
+            // `transmute` counterparty liquidity is how stakers earn their
+            // yield (usage fees + revenue), alongside bad-debt absorption.
+            // Stake is a denomination-blind VALUE claim; exits pay via the
+            // proportional/preferred-with-fallback split, not in-kind.
             //
-            // PORT NOTE: the proper fix is `ensure_deposit_alignment`
-            // (Rust) which enforces the `cdt_target_ratio` discipline on
-            // every deposit and maintains a separate `swap_pool_cdt`
-            // accumulator distinct from tranche stake. That port is
-            // tracked as Major P-19 follow-up; this is the minimum
-            // CONSERVATIVE bound that prevents the drain in the interim.
+            // The audit's B-2 "siphon" framing assumed stake must be
+            // exit-guaranteed in CDT; that is not the design. Staker
+            // protections are (a) the usage fee, (b) the USDC LP floor
+            // (STEP 2b), and (c) the P-19 deposit-alignment gate in
+            // `enterVault` STEP 4c, which steers composition by gating
+            // what may ENTER. The interim bound (escrow + ALL of
+            // `totalTrancheStaked`) over-reserved — stake includes
+            // paired-side value — and drove swap capacity to ~0,
+            // effectively disabling the product.
             //
-            // Trade-off: a 100% paired-only deposit pushes
-            // `totalTrancheStaked` above `cdtBal - escrow`, which makes
-            // subsequent paired→CDT swaps revert until someone deposits
-            // CDT to rebalance. This is a UX cost (cannot deadlock — anyone
-            // can rebalance) but it correctly reflects the constraint that
-            // the contract can never pay out CDT it does not hold.
-            uint256 reserved = seniorRefillEscrow + totalTrancheStaked;
+            // Accepted residual (spec'd): during a paired-asset depeg,
+            // tranche LPs bear the depeg on swapped-in flow, bounded by
+            // the LP floor and compensated by fees — inherent peg-pool LP
+            // exposure.
+            uint256 reserved = seniorRefillEscrow;
             uint256 cdtAvail = cdtBal > reserved ? cdtBal - reserved : 0;
             if (cdtAvail < received) revert InsufficientPairedBalance();
         }
@@ -2149,6 +2319,23 @@ contract Transmuter is
         emit ConfigUpdated();
     }
 
+    /// @notice Owner-only: set the P-19 composition target + leeway.
+    ///         `compositionLeeway == 0` disables the deposit-alignment gate.
+    /// @dev    Operational-class param (same tier as `usage_fee` in
+    ///         `updateOperationalConfig`, not Cat-A): worst-case abuse is
+    ///         deposit griefing (blocking entries), never extraction —
+    ///         swaps/exits are unaffected by these fields.
+    function setCompositionTarget(uint256 newTargetRatio, uint256 newLeeway)
+        external
+        onlyOwner
+    {
+        if (newTargetRatio > MembraneConstants.DECIMAL_FRACTIONAL) revert RatioAboveOne();
+        if (newLeeway > MembraneConstants.DECIMAL_FRACTIONAL) revert RatioAboveOne();
+        cdtTargetRatio = newTargetRatio;
+        compositionLeeway = newLeeway;
+        emit CompositionTargetUpdated(newTargetRatio, newLeeway);
+    }
+
     /// @notice Owner-callable: set/unset an allowlisted swap caller.
     function setSwapAllowlisted(address who, bool allowed) external onlyOwner {
         swapAllowlist[who] = allowed;
@@ -2220,6 +2407,23 @@ contract Transmuter is
         emit RateHistoryAppended(nowTs, conversionRate);
     }
 
+    /// @notice Vault aggregates consumed by Acquisition's dynamic bump-rate
+    ///         cap gate. Mirrors the two fields of Rust `VaultInfo` that the
+    ///         acquisition crank reads: `total_deposit_value` and
+    ///         `paired_asset_balance`. Utilization (1 - paired/total) is
+    ///         computed by the caller.
+    /// @dev    `totalDepositValue` uses `totalTrancheStaked` (the same
+    ///         stand-in `addToRateHistory` uses for `total_deposit_value`).
+    function vaultInfoForAcquisition()
+        external
+        view
+        returns (uint256 totalDepositValue, uint256 pairedAssetBalance)
+    {
+        totalDepositValue = totalTrancheStaked;
+        pairedAssetBalance =
+            address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this));
+    }
+
     /// @notice Permissionless: roll the current volume window into history
     ///         and start a fresh window.
     function updateVolumeWindow() external nonReentrant {
@@ -2277,6 +2481,72 @@ contract Transmuter is
         }
         if (c.max_management_fee > MembraneConstants.MAX_MAX_MGT_FEE) revert MaxMgtFeeAboveCap();
         if (c.switching_period < MembraneConstants.MIN_SWITCHING_PERIOD_S) revert SwitchingPeriodBelowFloor();
+    }
+
+    /// @notice P-19: effective CDT target ratio. Floors the configured
+    ///         target by `deployedPairedAsset / totalDeposits` — paired
+    ///         asset deployed to venues is not on hand, so the on-hand mix
+    ///         must carry proportionally more CDT. Mirrors Rust
+    ///         `compute_effective_cdt_target_ratio` (contract.rs:1733-1741;
+    ///         total_deposits excludes acquisition deposits per
+    ///         `get_total_deposit_value`, :1826-1833).
+    function _effectiveCdtTargetRatio() internal view returns (uint256) {
+        uint256 target = cdtTargetRatio;
+        uint256 total = cdt.balanceOf(address(this))
+            + (address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this)));
+        uint256 acq = acquisitionDepositTotalValue;
+        total = total > acq ? total - acq : 0;
+        if (total == 0) return target;
+        uint256 minTarget =
+            (deployedPairedAsset * MembraneConstants.DECIMAL_FRACTIONAL) / total;
+        if (minTarget > MembraneConstants.DECIMAL_FRACTIONAL) {
+            minTarget = MembraneConstants.DECIMAL_FRACTIONAL;
+        }
+        return minTarget > target ? minTarget : target;
+    }
+
+    /// @notice P-19: deposit-alignment gate. A deposit must leave the
+    ///         pool's CDT/(CDT+paired) ratio within `compositionLeeway` of
+    ///         the effective target, or move it toward the target. Mirrors
+    ///         Rust `ensure_deposit_alignment` (contract.rs:1744-1793).
+    /// @dev    Called BEFORE the pull (enterVault STEP 4c precedes STEP 5),
+    ///         so current balances are the Rust "pre" balances and the
+    ///         post-deposit state is computed by addition — no subtraction
+    ///         underflow branch needed.
+    function _ensureDepositAlignment(uint256 fundsCdt, uint256 fundsPaired) internal view {
+        uint256 target = _effectiveCdtTargetRatio();
+        uint256 leeway = compositionLeeway;
+        uint256 dFrac = MembraneConstants.DECIMAL_FRACTIONAL;
+
+        uint256 preCdt = cdt.balanceOf(address(this));
+        uint256 prePaired =
+            address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this));
+        uint256 totalBefore = preCdt + prePaired;
+        uint256 depositValue = fundsCdt + fundsPaired; // nonzero per STEP 1
+
+        if (totalBefore == 0) {
+            // First value into an empty pool: the deposit's own mix must
+            // sit within leeway of target (Rust :1765-1769).
+            uint256 depositRatio = (fundsCdt * dFrac) / depositValue;
+            if (_absDiff(depositRatio, target) > leeway) {
+                revert DepositMisaligned(depositRatio, target, leeway);
+            }
+            return;
+        }
+
+        uint256 currentRatio = (preCdt * dFrac) / totalBefore;
+        uint256 newRatio = ((preCdt + fundsCdt) * dFrac) / (totalBefore + depositValue);
+        uint256 newDiff = _absDiff(newRatio, target);
+        if (newDiff <= leeway) return;
+        // Outside leeway: allowed only if not moving further from target
+        // (Rust :1781-1791 rejects strictly-worse deposits).
+        if (newDiff > _absDiff(currentRatio, target)) {
+            revert DepositMisaligned(newRatio, target, leeway);
+        }
+    }
+
+    function _absDiff(uint256 a, uint256 b) internal pure returns (uint256) {
+        return a >= b ? a - b : b - a;
     }
 
     function _snapshotRateAssurance(bytes32 asset, bool junior, TrancheState storage ts) internal {
@@ -2453,7 +2723,53 @@ contract Transmuter is
         if (oldestOpenEpoch[asset] == 0) {
             oldestOpenEpoch[asset] = newEpoch;
         }
+        // Global registry: track this claim + grow the global hole.
+        if (residual > 0) {
+            totalOutstandingHole += residual;
+            _registerOpenClaim(asset, newEpoch);
+        }
         emit SeniorHaircutOpened(asset, newEpoch, residual, vts);
+    }
+
+    // -----------------------------------------------------------------
+    // Global open-claim registry helpers
+    // -----------------------------------------------------------------
+
+    /// @notice Append `(asset,epoch)` to the open-claim set (idempotent).
+    function _registerOpenClaim(bytes32 asset, uint256 epoch) internal {
+        if (_openClaimIndexPlus1[asset][epoch] != 0) return; // already present
+        _openClaims.push(OpenClaim({asset: asset, epoch: epoch}));
+        _openClaimIndexPlus1[asset][epoch] = _openClaims.length; // index+1
+    }
+
+    /// @notice Swap-pop `(asset,epoch)` out of the open-claim set (idempotent).
+    function _removeOpenClaim(bytes32 asset, uint256 epoch) internal {
+        uint256 idxPlus1 = _openClaimIndexPlus1[asset][epoch];
+        if (idxPlus1 == 0) return; // not present
+        uint256 idx = idxPlus1 - 1;
+        uint256 lastIdx = _openClaims.length - 1;
+        if (idx != lastIdx) {
+            OpenClaim memory moved = _openClaims[lastIdx];
+            _openClaims[idx] = moved;
+            _openClaimIndexPlus1[moved.asset][moved.epoch] = idx + 1;
+        }
+        _openClaims.pop();
+        _openClaimIndexPlus1[asset][epoch] = 0;
+    }
+
+    /// @notice The open claim with the largest `outstandingClaim` (O(n) scan).
+    ///         Returns `outstanding == 0` iff the set is empty.
+    function _largestOpenClaim() internal view returns (bytes32 asset, uint256 epoch, uint256 outstanding) {
+        uint256 n = _openClaims.length;
+        for (uint256 i = 0; i < n; ++i) {
+            OpenClaim storage c = _openClaims[i];
+            uint256 o = outstandingClaim[c.epoch][c.asset];
+            if (o > outstanding) {
+                outstanding = o;
+                asset = c.asset;
+                epoch = c.epoch;
+            }
+        }
     }
 
     /// @notice Internal affiliate registration. Capped at AFFILIATE_LIMIT.

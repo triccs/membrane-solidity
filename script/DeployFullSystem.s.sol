@@ -5,6 +5,8 @@ import {Script, console2} from "forge-std/Script.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {MembraneToken, IMintableBurnableERC20} from "../contracts/lib/Tokenfactory.sol";
+import {MembraneConstants} from "../contracts/lib/Constants.sol";
+import {FounderRevenue} from "../contracts/FounderRevenue.sol";
 import {Oracle} from "../contracts/Oracle.sol";
 import {TwalOracle} from "../contracts/TwalOracle.sol";
 import {Collateral} from "../contracts/Collateral.sol";
@@ -170,6 +172,7 @@ contract DeployFullSystem is Script {
         Oracle oracle;
         TwalOracle twal;
         Collateral collateral;
+        FounderRevenue founderRevenue;
         RevenueDistributor revdist;
         SystemDiscounts discounts;
         Debt debt;
@@ -214,9 +217,22 @@ contract DeployFullSystem is Script {
         s.collateral = new Collateral(owner, gov, genesis);
 
         RevenueDistributor.RevenueSplit memory split = RevenueDistributor.RevenueSplit({
-            disco_ratio: 25e16, junior_ratio: 25e16, senior_ratio: 25e16, reserve_ratio: 25e16
+            disco_ratio: 20e16, junior_ratio: 64e16, senior_ratio: 16e16, reserve_ratio: 0
         });
-        s.revdist = new RevenueDistributor(owner, gov, IERC20(address(s.cdt)), split);
+        // Founder revenue skim (PORT-ONLY): the FounderRevenue sweep-vault
+        // deploys FIRST so RevDist's immutable recipient can point at it.
+        // Expiry = now + 4y; Vesting (deployed below, same tx batch ⇒ same
+        // block.timestamp) stamps the identical founderVestStart, asserted
+        // in _assertConformance.
+        s.founderRevenue = new FounderRevenue(vm.envOr("FOUNDER", address(0xF04D)));
+        s.revdist = new RevenueDistributor(
+            owner,
+            gov,
+            IERC20(address(s.cdt)),
+            split,
+            address(s.founderRevenue),
+            uint64(block.timestamp) + MembraneConstants.FOUNDER_VEST_DURATION_S
+        );
 
         s.discounts = new SystemDiscounts(owner, gov);
 
@@ -284,7 +300,12 @@ contract DeployFullSystem is Script {
         }
 
         s.points = new PointsSystem(owner, gov);
-        s.vesting = new Vesting(owner, gov, IERC20(address(s.mbrn)), 10_000_000e18);
+        // Founder proportional vest (PORT-ONLY): FOUNDER env selects the
+        // founder address; defaults to a representative non-zero address so
+        // the sim exercises the founder paths. Set the REAL founder wallet
+        // before mainnet.
+        s.vesting =
+            new Vesting(owner, gov, IERC20(address(s.mbrn)), 10_000_000e18, vm.envOr("FOUNDER", address(0xF04D)));
 
         Staking.Config memory stcfg = Staking.Config({
             unstakingPeriodS: 14 days,
@@ -365,6 +386,23 @@ contract DeployFullSystem is Script {
         _wire(owner, s);
 
         // ---------- deploy-conformance gate ----------
+        // Live probe of the interest-revenue pull chain (RDP-15 fix):
+        // `distribute(CDT)` auto-pulls Debt-basket revenue before anything
+        // else, so on a fresh system it must revert with EXACTLY
+        // `ZeroAmount` — that selector is only reachable AFTER a successful
+        // zero-drain pull through RevDist → Cdp.debtContract() →
+        // Debt.takeRevenue (auth on RevDist). A wiring/auth break surfaces
+        // as a different selector and fails this require. Detector for the
+        // documented-hook-with-no-caller class (pre-fix, takeRevenue was
+        // orphaned and all interest revenue silently burned).
+        (bool probeOk, bytes memory probeRet) =
+            address(s.revdist).call(abi.encodeCall(s.revdist.distribute, (bytes32("CDT"))));
+        require(!probeOk, "DEPLOY: fresh-system distribute(CDT) must revert");
+        require(
+            probeRet.length >= 4 && bytes4(probeRet) == RevenueDistributor.ZeroAmount.selector,
+            "DEPLOY: revenue pull chain broken (expected ZeroAmount)"
+        );
+
         _assertConformance(s);
 
         vm.stopBroadcast();
@@ -523,6 +561,11 @@ contract DeployFullSystem is Script {
             address(s.revdist.discoExcessYield()) == address(s.disco), "DEPLOY: revdist.discoExcessYield"
         );
 
+        // Interest-revenue pull chain (RDP-15 fix): RevDist resolves Debt
+        // through the CDP, and Debt mints revenue only to the RevDist.
+        require(address(s.cdp.debtContract()) == address(s.debt), "DEPLOY: cdp.debtContract");
+        require(s.debt.revenueDistributor() == address(s.revdist), "DEPLOY: debt.revenueDistributor");
+
         // Transmuter ↔ CapController back-wire.
         require(s.capController.transmuter() == address(s.transmuter), "DEPLOY: capController.transmuter");
 
@@ -536,6 +579,21 @@ contract DeployFullSystem is Script {
         bytes32 burner = s.cdt.BURNER_ROLE();
         require(s.cdt.hasRole(burner, address(s.liqQueue)), "DEPLOY: liqQueue needs CDT BURNER_ROLE");
         require(s.cdt.hasRole(burner, address(s.revdist)), "DEPLOY: revdist needs CDT BURNER_ROLE");
+
+        // Founder vest + revenue skim (PORT-ONLY) — the skim's auto-expiry
+        // must land exactly 4y after the Vesting vest-start, and the skim
+        // must route to the FounderRevenue sweep-vault.
+        require(
+            s.revdist.founderRevenueRecipient() == address(s.founderRevenue),
+            "DEPLOY: revdist.founderRevenueRecipient"
+        );
+        require(
+            s.revdist.founderRevenueExpiry()
+                == s.vesting.founderVestStart() + MembraneConstants.FOUNDER_VEST_DURATION_S,
+            "DEPLOY: founder expiry != vestStart + 4y"
+        );
+        require(s.vesting.founder() != address(0), "DEPLOY: vesting.founder unset");
+        require(s.founderRevenue.owner() == s.vesting.founder(), "DEPLOY: founderRevenue.owner != founder");
     }
 
     function _log(Sys memory s) internal pure {
@@ -544,6 +602,7 @@ contract DeployFullSystem is Script {
         console2.log("Oracle", address(s.oracle));
         console2.log("TwalOracle", address(s.twal));
         console2.log("Collateral", address(s.collateral));
+        console2.log("FounderRevenue", address(s.founderRevenue));
         console2.log("RevenueDistributor", address(s.revdist));
         console2.log("SystemDiscounts", address(s.discounts));
         console2.log("Debt", address(s.debt));

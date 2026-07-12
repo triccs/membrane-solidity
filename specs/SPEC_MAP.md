@@ -25,6 +25,20 @@ When code in the referenced lines changes, the corresponding spec must be update
 | TR.inv_transmute_history_capped | organs/transmuter.qnt:inv_transmute_history_capped | contracts/transmuter/src/state.rs:110-128 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Transmute history capped at `config.swap_history_cap`. |
 | TR.inv_rate_history_capped | organs/transmuter.qnt:inv_rate_history_capped | contracts/transmuter/src/state.rs:175-193 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Rate history capped at 365 entries, 24h rate-limited. |
 
+#### Transmuter — Solidity port-parity (`TRP.port.*`, P-19 composition model)
+
+Design intent (user-confirmed 2026-07-02): tranche capital IS the swap
+inventory; only `seniorRefillEscrow` is reserved from swaps. Composition is
+steered by the deposit-alignment gate. Rust's `swap_pool_cdt` deliberately
+not ported. See `audit/M1-Cdp-Transmuter-reaudit.md` B-2/B-11 DISPOSITION.
+
+| Invariant ID | Quint / origin | Solidity source (file:lines) | Last synced commit | Notes |
+|---|---|---|---|---|
+| TRP.port.deposit_alignment | mirrors TR.inv_deposit_alignment (Rust contract.rs:1744-1793) | contracts/Transmuter.sol:1093-1107 | `<pending-init-sync>` | `enterVault` STEP 4c: admitted deposits keep the CDT ratio within `compositionLeeway` of the effective target (floored by `deployedPairedAsset/total`) or move toward it; else `DepositMisaligned`. PORT NOTE: gate off while `compositionLeeway == 0`. Tests: `test_alignment_*` (test/Transmuter.t.sol). |
+| TRP.port.escrow_only_swap_bound | port-only (design intent) | contracts/Transmuter.sol:1465-1497 | `<pending-init-sync>` | paired→CDT swap reserves `seniorRefillEscrow` ONLY (`cdtAvail = cdtBal − escrow`); tranche stake is swappable. Tests: `test_transmute_swapsAgainstTrancheCapital`, `test_transmute_seniorEscrowNeverSwappable`. |
+| TRP.port.escrow_only_exit_preference | port-only (design intent) | contracts/Transmuter.sol:1326-1341 | `<pending-init-sync>` | `WithdrawAs.CDT` exit preference uses the same escrow-only bound. |
+| TRP.port.composition_ratios_capped | port-only | contracts/Transmuter.sol:2208-2223 | `<pending-init-sync>` | `setCompositionTarget` (owner, operational-class): both fields ≤ 1e18 else `RatioAboveOne`. Test: `test_setCompositionTarget_authAndBounds`. |
+
 ### Transmuter manager subsystem (new in this proposal)
 
 | Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |
@@ -347,6 +361,22 @@ Still deferred until core LTV choice lands: `CDP.inv_starting_max_ltv_set_withou
 | VS.inv_transmutation_balance | organs/vesting.qnt:inv_transmutation_balance | contracts/vesting/src/contract.rs:1124-1150 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | OLD_MBRN - MINTED == TOTAL_OLD. |
 | VS.inv_owner_governance_distinct | organs/vesting.qnt | packages/membrane/src/vesting.rs:142-157 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Amendment 4. |
 
+#### Vesting — Solidity port-parity (`VS.port.*`)
+
+Port-only founder proportional vest — NO Rust analogue. See
+`specs/verbose/03-auxiliary-economic.md` §3.7. `<pending-init-sync>` keeps
+these rows out of the Rust-drift pass (Part 1); the Solidity-existence gate
+(Part 2) guards them.
+
+| Invariant ID | Quint / origin | Solidity source (file:lines) | Last synced commit | Notes |
+|---|---|---|---|---|
+| VS.port.founder_vest | organs/vesting.qnt:WithdrawFounderUnlocked | contracts/Vesting.sol:461-518 | `<pending-init-sync>` | Rebase-at-claim proportional vest: claimable = min(elapsed/4y,1)·9%·(totalSupply−founderMinted)−founderMinted, clamped ≥0. Basis invariant under own claims; outside `total_allocation_cap` by design. Claims at/after the end auto-finalize (see founder_finalize). |
+| VS.port.founder_finalize | organs/vesting.qnt:FinalizeFounderVest | contracts/Vesting.sol:520-541 | `<pending-init-sync>` | Permissionless one-shot crank at/after `founderVestStart + 4y`: freezes `founderFinalEntitlement = max(⌊9%·basis⌋, founderMinted)`. The vest total NEVER grows past the end; frozen IOU is growth- and burn-immune. |
+| VS.port.founder_unlock_formula | organs/vesting.qnt:founder_unlocked_amount | contracts/Vesting.sol:728-746 | `<pending-init-sync>` | Post-finalize: frozen `finalEntitlement − founderMinted`. Pre-finalize: single-floor `mulRatio(basis, 9e16·elapsed, 1e18·4y)`; inclusive clamp at `elapsed == FOUNDER_VEST_DURATION_S`; saturating basis. |
+| VS.inv_founder_minted_under_ratio | organs/vesting.qnt:inv_founder_minted_under_max_basis | contracts/Vesting.sol:497-513 | `<pending-init-sync>` | CLAIM-SITE-ONLY runtime check (burn-transient), pre-finalize branch; ghost max-basis form in L5 (`invariant_founder_minted_under_max_basis`). Predicate: `contracts/invariants/VestingInvariants.sol:104`. |
+| VS.inv_founder_start_set | organs/vesting.qnt:inv_founder_start_set | contracts/Vesting.sol:779-782 | `<pending-init-sync>` | Global `_checkInvariants()` tail. Predicate: `contracts/invariants/VestingInvariants.sol:114`. |
+| VS.inv_founder_minted_under_final | organs/vesting.qnt:inv_founder_final_frozen | contracts/Vesting.sol:786-794 | `<pending-init-sync>` | Post-finalize frozen-ceiling bound; burn-robust, lives in the global `_checkInvariants()` tail guarded by `founderVestFinalized`. Predicate: `contracts/invariants/VestingInvariants.sol:128`. |
+
 ### Revenue Distributor
 
 | Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |
@@ -376,6 +406,7 @@ The held-revenue + sub-sink-wiring surface has NO Rust analogue — see
 | RDP.port.flush_refill_priority | mirrors BAD_DEBT_WATERFALL.md §5.2 | contracts/RevenueDistributor.sol:907-969 | `<pending-init-sync>` | On flush the senior haircut-refill claim is FIFO-prioritized before the senior remainder credit. |
 | RDP.port.flush_held_crank | port-only | contracts/RevenueDistributor.sol:971-983 | `<pending-init-sync>` | `flushHeld(asset)` permissionless retry crank + `heldAssets()` enumeration. |
 | RDP.port.sink_set_once | port-only | contracts/RevenueDistributor.sol:995-1022 | `<pending-init-sync>` | `setTransmuter`/`setDiscoExcessYield` wire a deferred sink ONCE (re-point → `SinkAlreadyWired`) and auto-flush held revenue on wire. |
+| RDP.port.founder_skim | solidity_lift/founder_flows.qnt:Distribute | contracts/RevenueDistributor.sol:532-549 | `<pending-init-sync>` | STEP D-2.5: 1% off-the-top founder skim of GROSS, pre-split, strict-`<` auto-expiry at `founderVestStart + 4y`; `feeSplit` exact complement (Lean `fee_split_exact`); push in STEP D-5.5; held ledgers/flush see post-skim only. Invariants: `inv_founder_skim_conserved`, `inv_founder_skim_expired`, `inv_founder_skim_bounded`. |
 
 ### Auction
 
@@ -403,6 +434,50 @@ The held-revenue + sub-sink-wiring surface has NO Rust analogue — see
 | OR.inv_consumers_use_price_safe_structural | shared/oracle.qnt + composition | contracts/cdp/src/, contracts/liquidation-engine/src/, contracts/transmuter/src/ | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Every price read is gated by `price_safe`. |
 | OR.aggregation_hierarchy | shared/oracle.qnt:aggregate_price | contracts/oracle/src/contracts.rs:648-984 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Pyth → Osmosis TWAP → median(USD-par TWAP) → asset/USD. |
 | OR.inv_owner_governance_distinct | shared/oracle.qnt | packages/membrane/src/oracle.rs:92-108 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Amendment 4. |
+
+#### Oracle route-health — Solidity port (`specs/ORACLE_ROUTE_HEALTH.md`)
+
+Solidity-port-only hardening of the Disco-voted V3-route oracle path; no Rust
+origin (the Rust oracle has no route-voting path). Source rows cite the `.sol`.
+
+| Invariant ID | Quint location | Solidity source (file:lines) | Last synced commit | Notes |
+|---|---|---|---|---|
+| ORH.inv_median_only_over_liquid_routes | solidity_lift/onboarding_oracle_voting.qnt:inv_median_only_over_liquid_routes | contracts/Oracle.sol:_scanSurvivors/_routeLiqUsd/getMedianRoutePrice; contracts/lib/V3PoolSelector.sol:evalRoute | `HEAD` | §4 USD liquidity floor. A sub-floor route can never be a median input; all-dropped ⇒ NoRouteSurvivors ⇒ legacy fallback (drop-with-fallback). |
+| ORH.entry_maturity_authenticity | (no Quint var yet — cardinality var deferred) | contracts/lib/V3PoolSelector.sol:routeMinCardinality/routeIsCanonical; contracts/LtvDisco.sol:_routeHealthyForActive | `HEAD` | §5 entry-only maturity (`observationCardinality ≥ MIN_OBS_CARDINALITY`) + factory authenticity. Gated by `routeHealthGateEnabled`. inv_active_routes_mature pending a cardinality var. |
+| ORH.L0_v3_boundary | test/Stream1/RouteHealth.t.sol:test_ISwap_AbiMatches_PoolMinimal,_ForkConformance | contracts/lib/V3PoolSelector.sol:IUniswapV3PoolMinimal,IUniswapV3Factory | `HEAD` | L0 pinned-selector (args) + fork-conformance (observe 2-array return, slot0 cardinality). |
+
+#### Quote-asset switch governance — Solidity port (`ORACLE_ROUTE_HEALTH.md` §14)
+
+Quint module `solidity_lift/onboarding_quote_governance.qnt` — typechecks + passes
+`safety` under randomized model-checking. It caught the missing active-set re-filter
+on adoption (see `inv_pending_quote_not_active` note).
+
+| Invariant ID | Quint location | Solidity source (file:lines) | Last synced commit | Notes |
+|---|---|---|---|---|
+| QG.inv_pending_quote_not_active | onboarding_quote_governance.qnt:inv_pending_quote_not_active | contracts/LtvDisco.sol:resolveQuoteWindow (_recomputeActiveSet on adoption); _recomputeActiveSet (allowed-quote filter) | `HEAD` | A non-allowed-quote route is never active. **Model-found fix**: SWITCH/ADD re-run _recomputeActiveSet to prune now-disallowed routes. |
+| QG.inv_quote_vote_bounded_by_stake | onboarding_quote_governance.qnt:inv_quote_vote_bounded_by_stake | contracts/LtvDisco.sol:voteQuoteSwitch | `HEAD` | Each of add/switch/veto ≤ voter Disco-slot stake (non-exclusive). |
+| QG.inv_totals_match_votes | onboarding_quote_governance.qnt:inv_totals_match_votes | contracts/LtvDisco.sol:voteQuoteSwitch (tally adjust) | `HEAD` | Window tallies == Σ current-window per-voter votes (re-vote correctness). |
+| QG.inv_allowed_quotes_priceable | onboarding_quote_governance.qnt:inv_allowed_quotes_priceable | contracts/LtvDisco.sol:_adoptQuote (quoteHasExogenousPrice gate) | `HEAD` | Every allowed quote has an exogenous USD source (§14.5 normalization precondition). |
+
+#### DeploymentVault — Solidity port (`AUTONOMOUS_COLLATERAL.md` §11.8)
+
+Quint module `solidity_lift/deployment_vault.qnt` — typechecks + passes
+`safety` under randomized model-checking (3000 traces × 50 steps). L7:
+`scripts/targeted-mut-deployvault.sh` 10/10 KILLED. Audit doc:
+`audit/STREAM6-DEPLOYMENT-VAULT-IMPL.md`.
+
+| Invariant ID | Quint location | Solidity source (file:lines) | Last synced commit | Notes |
+|---|---|---|---|---|
+| DV.inv_shares_conservation | deployment_vault.qnt:inv_shares_conservation | contracts/vaults/DeploymentVaultBase.sol (OZ ERC20Upgradeable supply accounting; non-transferable `_update`) | `HEAD` | totalSupply == Σ user shares; transfers disabled (mint/burn only). |
+| DV.inv_value_conservation | deployment_vault.qnt:inv_value_conservation | contracts/vaults/DeploymentVaultBase.sol (internal ledgers; every receipt balance-delta'd) | `HEAD` | Fuzz mirror: `invariant_noValueCreation` (test/invariants/DeploymentVaultInvariants.t.sol). |
+| DV.inv_claims_covered | deployment_vault.qnt:inv_claims_covered | contracts/vaults/DeploymentVaultBase.sol (floor claims; ceil burns) | `HEAD` | Fuzz mirror: `invariant_claimsCovered`. |
+| DV.inv_retrievable_le_claim | deployment_vault.qnt:inv_retrievable_le_claim | contracts/vaults/DeploymentVaultBase.sol:retrievableCdt (`min(claim, liquid)`) | `HEAD` | Fuzz mirror: `invariant_retrievableNeverExceedsClaim`; mutation `retrievable_claim_cap` KILLED. |
+| DV.inv_divested_no_deploy | deployment_vault.qnt:inv_divested_no_deploy | contracts/vaults/DeploymentVaultBase.sol:_deployExcess (divested guard) | `HEAD` | Deposits stay idle post-divest; deposits revert while divested. |
+| DV.port.recall_never_reverts | port-only | contracts/vaults/DeploymentVaultBase.sol:repayUserDebt | `HEAD` | Best-effort recall: handler asserts NO revert across 12.8k fuzz calls; zero-retrievable returns 0 (LE skip path, no ban). Gas pins: retrievableCdt < 150k, repayUserDebt < 500k (`test_Gas_*`). |
+| DV.port.transmuter_bound_mirrored | mirrors TRP.port.escrow_only_swap_bound | contracts/vaults/DeploymentVaultBase.sol:_liquidCdt | `HEAD` | USDC-vault retrievable mirrors the LIVE transmute STEP-4 bound + LP floor, MAX_USAGE_FEE haircut (conservative). |
+| DV.port.upgrade_delay | port-only | contracts/lib/UpgradeDelay.sol:_authorizeUpgrade | `HEAD` | Announce → 2d → execute, one-shot; renounce = permanent immutability. Mutation `upgrade_gate_drop` KILLED. |
+| DV.port.l0_boundaries | port-only (L0) | contracts/interfaces/IExternalVenue4626.sol | `HEAD` | Also IAaveV3PoolMinimal.sol + IStakedUsdeMinimal.sol + IYearnV2VaultMinimal.sol. Pinned-selector + negative-control tests (test/DeploymentVault/L0Conformance.t.sol); fork conformance FORK_URL-gated. |
+| DV.port.yearn_v2_share_conversion | port-only | contracts/vaults/DeploymentVaultYearnV2.sol | `HEAD` | Underlying→share conversion rounds UP (never under-withdraw), capped at balance; `_venueLiquid` = min(position, yVault idle funds) — strategy-locked value is priced but never promised to the LE. Mutations `yearn_share_round_down` + `yearn_idle_cap_drop` KILLED. |
 
 ### Osmosis Proxy
 

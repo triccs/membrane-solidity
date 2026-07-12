@@ -496,17 +496,19 @@ holdings" semantic is now moot from a discount-oracle standpoint.)
 
 ## 3. Vesting
 
-Solidity port of `specs/quint/organs/vesting.qnt`. Two MINT paths are kept
+Solidity port of `specs/quint/organs/vesting.qnt`. Three MINT paths are kept
 separate for auditability — a recipient could conceivably have both an
 `Allocation` (legacy cliff+linear) and one or more `VestingSchedule`s
-(transmutation, per-week bucketed) attached.
+(transmutation, per-week bucketed) attached; the founder path (§3.7,
+PORT-ONLY) is a supply-proportional third mechanism with its own state.
 
-### 3.1 Two parallel mint paths
+### 3.1 Three parallel mint paths
 
 | Path | Source | Trigger | Mint target |
 |------|--------|---------|-------------|
 | Legacy `Allocation` | Owner / top-up caller via `addAllocation` | Recipient calls `withdrawUnlocked` | Recipient |
 | Transmutation `VestingSchedule[week]` | `neutronProxy` via `addVestedTransmutation` | Recipient calls `withdrawVestedUnlocked` | Recipient |
+| Founder proportional vest (§3.7, PORT-ONLY) | Constructor (`founder_` arg) | Founder calls `withdrawFounderUnlocked` | Founder |
 
 Both paths share the unlock curve `_unlockedAmount`:
 
@@ -553,6 +555,12 @@ Both transmutation-path entries are guarded by the `verifyTransmutationBalance` 
 | `oldMbrnReceived` | `uint256` | Σ all `amountToMint` | `0` | `addVestedTransmutation` |
 | `mintedMbrn` | `uint256` | Σ minted via transmutation path | `0` | `withdrawVestedUnlocked` |
 | `totalOldMbrn` | `uint256` | `oldMbrnReceived - mintedMbrn` | `0` | both transmutation paths |
+| `founder` | `address` | Founder-path claimant (§3.7); zero ⇒ disabled | constructor arg | 2-step `proposeFounderTransfer`/`acceptFounderTransfer` |
+| `pendingFounder` | `address` | Pending founder rotation | `address(0)` | founder transfer pair |
+| `founderVestStart` | `uint64` | Vest-curve origin, stamped at construction | `block.timestamp` (when founder ≠ 0) | — |
+| `founderMinted` | `uint256` | Σ minted via founder path | `0` | `withdrawFounderUnlocked` |
+| `founderVestFinalized` | `bool` | Entitlement frozen at the 4-year end | `false` | `finalizeFounderVest` (once) |
+| `founderFinalEntitlement` | `uint256` | Frozen cumulative mint ceiling | `0` | `finalizeFounderVest` (once) |
 
 ### 3.4 Entry points (Vesting)
 
@@ -564,6 +572,10 @@ Both transmutation-path entries are guarded by the `verifyTransmutationBalance` 
 | `withdrawUnlocked()` | recipient | `_allocations[msg.sender].amount_withdrawn += unlocked`; `Tokenfactory.mint(mbrn, msg.sender, unlocked)` | `RecipientNotFound`, `NoAllocation`, `NothingUnlocked` |
 | `addVestedTransmutation(r, amountToMint, vp)` | `neutronProxy` only | mutate `_schedules[r][weekId]`; bump transmutation counters | `NeutronProxyNotSet`, `NotNeutronProxy`, `ZeroAddress`, `ZeroAmount`, transmutation invariant |
 | `withdrawVestedUnlocked()` | recipient | fold across `_scheduleWeeks[msg.sender]`, mint `totalUnlocked`; `mintedMbrn += totalUnlocked`, `totalOldMbrn -= totalUnlocked` | `NeutronProxyNotSet`, `NothingUnlocked`, transmutation invariant |
+| `withdrawFounderUnlocked()` | `msg.sender == founder` | auto-finalize at/after end; `founderMinted += unlocked`; `Tokenfactory.mint(mbrn, founder, unlocked)` | `FounderNotSet`, `NotFounder`, `NothingUnlocked`, `InvariantViolation_inv_founder_minted_under_ratio` (pre-finalize) |
+| `finalizeFounderVest()` | anyone (permissionless crank) | `founderFinalEntitlement = max(⌊9%·basis⌋, founderMinted)`; `founderVestFinalized = true` | `FounderNotSet`, `FounderVestAlreadyFinalized`, `FounderVestNotEnded` |
+| `proposeFounderTransfer(a)` | founder | `pendingFounder = a` | `FounderNotSet`, `NotFounder`, `ZeroAddress` |
+| `acceptFounderTransfer()` | pending founder | `founder = pendingFounder; pendingFounder = 0` | `NotPendingFounder` |
 | `claimFeesForContract()` | open | none locally | `StakingNotSet` |
 | `claimFeesForRecipient()` | recipient | none locally | `RecipientNotFound`, `StakingNotSet` |
 | `submitProposal(title, desc)` | recipient | none locally | `RecipientNotFound`, `GovernanceForwarderNotSet` |
@@ -597,7 +609,93 @@ Until each peer is wired (Phase D), the forwarders revert (`StakingNotSet`,
 
 ⟦V6⟧ **inv_no_unilateral_capital_loss_path_VS** — composite of V1+V5.
 
+⟦V7⟧ **inv_founder_minted_under_ratio** `(cheap, revert, CLAIM-SITE ONLY, pre-finalize)` — `founderMinted ≤ ⌊9% · (totalSupply − founderMinted)⌋`, checked only at the tail of `withdrawFounderUnlocked` while the vest is un-finalized (`Vesting.sol:479-518`, predicate `VestingInvariants.sol:104`). NOT in the global `_checkInvariants()` tail: an external `BURNER_ROLE` burn can shrink the basis and transiently break the bound with no founder action. The burn-robust ghost form (`founderMinted ≤ max over claims of the floored entitlement`) lives in the L5 handler suite (`invariant_founder_minted_under_max_basis`) and in `quint/organs/vesting.qnt` (`inv_founder_minted_under_max_basis`).
+
+⟦V8⟧ **inv_founder_start_set** `(cheap, revert, wired)` — `founder ≠ 0 ⇒ founderVestStart ≠ 0` (`VestingInvariants.sol:114`); joins the global `_checkInvariants()` tail.
+
+⟦V9⟧ **inv_founder_minted_under_final** `(cheap, revert, wired post-finalize)` — `founderVestFinalized ⇒ founderMinted ≤ founderFinalEntitlement` (`VestingInvariants.sol:128`). Burn-robust (the ceiling is a fixed IOU), so unlike ⟦V7⟧ it lives in the global `_checkInvariants()` tail, guarded by the finalized flag. Quint: `inv_founder_final_frozen`.
+
 **Runtime status**: wired via `_checkInvariants()` (`Vesting.sol:547-580`); transmutation invariant also fires on entry via the `verifyTransmutationBalance` modifier.
+
+### 3.7 Founder proportional vest (PORT-ONLY)
+
+No Rust analogue. MBRN has no hard max supply (the debt auction may mint past
+the soft cap), so the founder allocation is supply-PROPORTIONAL rather than a
+fixed amount: over 4 years the founder vests linearly toward at most **9% of
+the non-founder supply basis**.
+
+**Unlock formula** (`unlockedFounderFor`, `Vesting.sol:728-746`):
+
+```
+if founderVestFinalized:
+    claimable = sat_sub(founderFinalEntitlement, founderMinted)   # FROZEN
+else:
+    elapsed  = min(now - founderVestStart, FOUNDER_VEST_DURATION_S)   # INCLUSIVE clamp
+    basis    = sat_sub(totalSupply, founderMinted)                    # excludes founder mints
+    entitled = mulRatio(basis, FOUNDER_VEST_RATIO · elapsed,
+                        DECIMAL_FRACTIONAL · FOUNDER_VEST_DURATION_S)  # ONE floor, 512-bit mulDiv
+    claimable = sat_sub(entitled, founderMinted)
+```
+
+Constants (`Constants.sol`, pinned in `test/Constants.t.sol`):
+`FOUNDER_VEST_RATIO = 9e16`, `FOUNDER_VEST_DURATION_S = 1460 days = 126_144_000 s`,
+`FOUNDER_REVENUE_RATIO = 1e16` (used by RevenueDistributor STEP D-2.5, see
+`02-tranche-disco-revenue.md`).
+
+**Key properties** (proved in unit/fuzz + L5; mirrored in
+`quint/organs/vesting.qnt` `WithdrawFounderUnlocked` / `ExternalSupplyChange`):
+
+- **Basis invariance under own claims.** A claim of `c` grows `totalSupply`
+  and `founderMinted` by the same `c`, so `basis` is unchanged and an
+  immediate re-claim yields 0 (`NothingUnlocked`). Claim frequency gains
+  nothing while the basis is non-decreasing; floor dust (≤ 1 wei per claim)
+  is deferred to the next claim, never lost.
+- **9% is of the BASIS, not total supply.** At the fixed point the founder
+  holds `0.09/1.09 ≈ 8.26%` of total supply. Intentional — do not "fix".
+- **Burns clamp, never claw back.** If the basis shrinks below the level
+  backing prior claims, `claimable = 0` until external growth catches up.
+  Consequence: with a non-monotone basis the founder can ratchet at basis
+  peaks — bounded by the ghost invariant `founderMinted ≤ 9% · max over
+  claims of (v·basis)` (burns are governance-gated `BURNER_ROLE`).
+- **Frozen at the 4-year end.** The vest total does NOT grow past the end:
+  the PERMISSIONLESS `finalizeFounderVest()` crank
+  (`Vesting.sol:520-541`), callable at/after `founderVestStart + 4y`,
+  freezes `founderFinalEntitlement = max(⌊9% · basis⌋, founderMinted)` at
+  the crank moment. Post-finalize: `claimable = founderFinalEntitlement −
+  founderMinted` — a fixed IOU, immune to later supply growth AND burns.
+  Claims at/after the end AUTO-finalize first, so the founder can never
+  claim from a rebased basis past the end. Between the end and the crank
+  the entitlement still rebases — cranking promptly is in the protocol's
+  interest and anyone may do it (same permissionless-crank pattern as
+  `flushHeld` / `ExecuteRevenueDistribution`). The REVENUE skim (1%,
+  RevenueDistributor) independently auto-expires at the same instant
+  (strict `<` at `founderVestStart + 4y`).
+- **Cap exclusion.** The founder path does NOT consume
+  `total_allocation_cap`: that cap bounds the fixed-amount `totalAllocated`
+  ledger, while the founder entitlement is supply-relative (folding it in
+  would brick claims once supply outgrows cap headroom or force perpetual
+  governance cap raises). Precedent: the transmutation path also mints
+  outside the cap. Bounded instead by ⟦V7⟧ + the ghost max-basis invariant.
+
+**Key rotation**: 2-step `proposeFounderTransfer` / `acceptFounderTransfer`
+(`Vesting.sol:544-560`), mirroring `MembraneAccessControl`'s owner transfer —
+compromised-key recovery without governance involvement.
+
+**Verification obligations**:
+
+- VO-V-7 `(arithmetic)` — unlock formula floor/clamp correctness: unit
+  boundary tests (`test_FounderUnlock_*`) + `testFuzz_FounderClaim_NeverExceedsRatioAtClaim` (10k runs via CI fuzz profile).
+- VO-V-8 `(arithmetic)` — claim-schedule independence WITHIN the vest
+  window: `testFuzz_FounderClaim_ScheduleIndependent` (dual-instance
+  differential; past the end the freeze intentionally breaks the property).
+- VO-V-9 `(state-machine)` — L5 ghosts: monotone `founderMinted`, max-basis
+  bound, post-claim-zero, founder-balance == founderMinted, frozen-ceiling
+  bound (`test/invariants/VestingInvariants.t.sol`).
+- VO-V-10 `(state-machine)` — finalize freeze semantics: one-shot, gated at
+  the end, permissionless, auto-finalize on claim, growth/burn immunity
+  post-freeze, min-clamp to `founderMinted`
+  (`test_FinalizeFounderVest_*`, `test_FounderVest_Frozen*`,
+  `test_WithdrawFounder_AutoFinalizesAtEnd`).
 
 ---
 

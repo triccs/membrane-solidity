@@ -15,6 +15,11 @@
 //   DISTRIBUTION_REPLY_ID         = 1
 //   REVENUE_DESTINATION_REPLY_ID  = 2
 //   TAKE_REVENUE_REPLY_ID         = 3
+//
+// PORT-ONLY divergence: the Solidity port adds a founder revenue skim
+// (1% off the top of distribute(), auto-expiring 4 years after deploy).
+// This file stays Rust-shaped; the skim's amount-level model + invariants
+// live in solidity_lift/founder_flows.qnt.
 module revenue_distributor {
   import types.*          from "../lib/types"
   import money.*          from "../lib/money"
@@ -37,11 +42,13 @@ module revenue_distributor {
   }
 
   // RevenueSplit — invariant: disco + junior + senior + reserve = 1.
+  // Only constraint is `split_sums_to_one`; components are NOT individually
+  // capped (MAX_REVDIST_PERCENTAGE governs the Transmuter fee, not this split).
   type RevenueSplit = {
-    disco_ratio: Decimal,           // default 16%
+    disco_ratio: Decimal,           // default 20%
     junior_ratio: Decimal,          // default 64%
     senior_ratio: Decimal,          // default 16%
-    reserve_ratio: Decimal,         // default 4%
+    reserve_ratio: Decimal,         // default 0% (reserve unfunded by default)
   }
 
   type RDVaultInfo = {

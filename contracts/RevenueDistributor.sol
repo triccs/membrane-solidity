@@ -6,6 +6,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {MembraneAccessControl} from "./lib/AccessControl.sol";
 import {MembraneConstants} from "./lib/Constants.sol";
+import {MembraneMath} from "./lib/Math.sol";
 import {IMintableBurnableERC20} from "./lib/Tokenfactory.sol";
 import {RevenueDistributorInvariants} from "./invariants/RevenueDistributorInvariants.sol";
 
@@ -39,6 +40,15 @@ import {RevenueDistributorInvariants} from "./invariants/RevenueDistributorInvar
 ///         to "no refill" (TODO log).
 interface ITransmuterRefill {
     function refillSeniorClaim(bytes32 asset, uint256 seniorPortion) external returns (uint256 consumed);
+
+    /// @notice GLOBAL largest-first recap: apply up to `amount` CDT to the
+    ///         biggest open haircut claim across ALL assets, then the next,
+    ///         until exhausted or no hole remains. Returns CDT consumed.
+    function refillLargestFirst(uint256 amount) external returns (uint256 consumed);
+
+    /// @notice Sum of all open haircut claims across all assets (auto-getter).
+    ///         O(1) "is any hole open?" gate for `distribute()`.
+    function totalOutstandingHole() external view returns (uint256);
 }
 
 /// @title  IDiscoExcessYield
@@ -68,6 +78,23 @@ interface ITransmuterJuniorCredit {
 ///         haircut-refill priority is satisfied (RDP-6 fix).
 interface ITransmuterSeniorCredit {
     function creditSeniorRevenue(bytes32 asset, uint256 amount) external;
+}
+
+/// @title  ICdpDebtSource
+/// @notice Minimal read of the CDP's public `debtContract` var, used by
+///         `takeRevenueFromBasket` to resolve the Debt organ through the
+///         already-trusted CDP address (no separate Debt config slot —
+///         mirrors the Rust config, which stores only `cdp_contract`).
+interface ICdpDebtSource {
+    function debtContract() external view returns (address);
+}
+
+/// @title  IDebtBasketRevenue
+/// @notice `Debt.takeRevenue()` — drains `basket.pending_revenue`, mints
+///         that CDT to this contract, returns the amount. Auth'd on this
+///         contract's address (Rust cdp/src/contract.rs:411-457).
+interface IDebtBasketRevenue {
+    function takeRevenue() external returns (uint256);
 }
 
 /// @title  RevenueDistributor
@@ -129,6 +156,22 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     /// @notice The canonical asset (CDT). Reserve and revenue accumulate in
     ///         this token; the auto-drain calls `cdt.burn(this, amount)`.
     IERC20 public immutable cdt;
+
+    /// @notice PORT-ONLY founder revenue skim (no Rust analogue). Recipient
+    ///         of the 1% off-the-top carve in `distribute()` (STEP D-2.5) —
+    ///         a CONTRACT (FounderRevenue.sol), never an EOA, so the founder
+    ///         can layer programmability later. Zero ⇒ skim disabled.
+    /// @dev    The Rust "promises" mechanism (the only off-the-top carve in
+    ///         the source of truth) was not ported; the founder skim
+    ///         occupies that vacant slot. Immutable: governance cannot
+    ///         redirect the founder's revenue share.
+    address public immutable founderRevenueRecipient;
+
+    /// @notice Timestamp at which the founder skim auto-expires:
+    ///         `Vesting.founderVestStart + FOUNDER_VEST_DURATION_S`.
+    ///         The skim is active while `block.timestamp < expiry` (STRICT
+    ///         `<` — off the same second the founder vest curve completes).
+    uint64 public immutable founderRevenueExpiry;
 
     // -----------------------------------------------------------------
     // Storage
@@ -257,8 +300,11 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     error NotCdp();
     error ZeroAmount();
     error SplitDoesNotSumToOne(uint256 sum);
-    error SplitComponentAboveCap(uint256 attempted, uint256 cap);
     error UnknownConfigField(bytes32 fieldId);
+
+    /// @notice A founder recipient was supplied with an expiry that is not
+    ///         in the future. Raised by the constructor.
+    error FounderExpiryInPast(uint64 expiry);
 
     /// @notice Caller is neither the CDP nor on the `revenueSources` allowlist.
     ///         Raised by `recordRevenue` (R-1).
@@ -296,10 +342,18 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         uint256 discoPortion,
         uint256 juniorPortion,
         uint256 seniorPortion,
-        uint256 seniorRefillConsumed
+        uint256 seniorRefillConsumed,
+        uint256 recapConsumed
     );
+    /// @notice GLOBAL largest-first hole recap consumed part of this asset's
+    ///         revenue before any normal split (BAD_DEBT_WATERFALL.md recap).
+    ///         `holeRemaining` is the protocol-wide `totalOutstandingHole` after.
+    event HoleRecapitalized(bytes32 indexed asset, uint256 consumed, uint256 holeRemaining);
     event ReserveAccumulated(uint256 amount, uint256 newTotal);
     event ReserveAbsorbed(uint256 amount, uint256 newTotal);
+    /// @notice A tranche's pending epoch revenue was drained+burned against bad
+    ///         debt by the cascade (BAD_DEBT_WATERFALL.md revenue stops).
+    event PendingRevenueAbsorbed(bytes32 indexed asset, uint256 amount, uint256 newPending);
     event EpochAccumulated(bytes32 indexed asset, uint256 amount);
     event BadDebtToggled(bool active);
     event SplitUpdated(uint256 disco, uint256 junior, uint256 senior, uint256 reserve);
@@ -333,6 +387,11 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     ///         call to the Transmuter reverts. Allowance is cleared so a
     ///         subsequent reentrant call cannot spend the residual.
     event SeniorRefillFailed(bytes32 indexed asset, uint256 amount);
+    /// @notice PORT-ONLY: 1% founder skim carved off the top of a
+    ///         distribution and pushed to `founderRevenueRecipient`.
+    ///         `Distributed.totalAmount` stays GROSS (pre-skim) — this event
+    ///         is the additive skim record.
+    event FounderRevenueSkimmed(bytes32 indexed asset, uint256 amount);
 
     // -----------------------------------------------------------------
     // Modifiers
@@ -352,8 +411,15 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     /// @param governance_  Governance multisig (config tuning).
     /// @param cdt_         The CDT ERC20.
     /// @param initialSplit Four-way split. MUST sum to 1e18.
+    /// @param founderRecipient_ PORT-ONLY founder skim recipient (the
+    ///                     FounderRevenue contract; deploys before this).
+    ///                     Zero disables the skim.
+    /// @param founderExpiry_ Skim auto-expiry; must equal
+    ///                     `Vesting.founderVestStart + FOUNDER_VEST_DURATION_S`
+    ///                     (asserted by the deploy script's conformance gate).
     /// @dev [STEP CTOR-1]: install access roles + null-check the CDT pointer.
-    /// @dev [STEP CTOR-2]: validate the initial split (sum-to-one, per-cap).
+    /// @dev [STEP CTOR-2]: validate the initial split (sum-to-one, per-cap)
+    ///                     + founder expiry-in-future when recipient set.
     /// @dev [STEP CTOR-3]: persist immutables + first distribution
     ///                     timestamp (so the window throttle starts NOW).
     ///
@@ -363,17 +429,24 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         address owner_,
         address governance_,
         IERC20 cdt_,
-        RevenueSplit memory initialSplit
+        RevenueSplit memory initialSplit,
+        address founderRecipient_,
+        uint64 founderExpiry_
     ) {
         // [STEP CTOR-1]
         _initAccessControl(owner_, governance_);
         if (address(cdt_) == address(0)) revert ZeroAddress();
         // [STEP CTOR-2]
         _validateSplit(initialSplit);
+        if (founderRecipient_ != address(0) && founderExpiry_ <= block.timestamp) {
+            revert FounderExpiryInPast(founderExpiry_);
+        }
         // [STEP CTOR-3]
         cdt = cdt_;
         revenueSplit = initialSplit;
         lastDistributionTime = uint64(block.timestamp);
+        founderRevenueRecipient = founderRecipient_;
+        founderRevenueExpiry = founderExpiry_;
         // [/STEP CTOR-3]
     }
 
@@ -431,6 +504,43 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         _checkInvariants();
     }
 
+    /// @notice Attribution key for basket interest revenue auto-pulled by
+    ///         `distribute` — the canonical CDT denom key used across
+    ///         deploys (Quint `canonical_asset` in revenue_flow.qnt).
+    bytes32 public constant BASKET_REVENUE_ASSET = bytes32("CDT");
+
+    /// @notice Pull the Debt basket's accrued interest revenue into this
+    ///         contract and record it under `BASKET_REVENUE_ASSET`. Runs
+    ///         automatically at the top of `distribute(BASKET_REVENUE_ASSET)`
+    ///         — there is deliberately NO standalone external pull
+    ///         entrypoint. Protocol-owner ruling 2026-07-12: the Rust
+    ///         `take_revenue_from_basket` execute existed as a
+    ///         governance-triggered pull; with no governing DAO the port
+    ///         folds the pull into the distribution flow, which is also
+    ///         what the Rust distribution entrypoint itself does
+    ///         (revenue-distributor/src/contract.rs:1000-1014 calls
+    ///         take_revenue_from_basket internally before distributing).
+    /// @dev    Debt.takeRevenue() (auth'd to this contract; Rust
+    ///         cdp/src/contract.rs:411-457) mints `drained` CDT here and
+    ///         returns the amount — used in place of Rust's reply-handler
+    ///         balance delta. Zero-drain is a no-op so a fresh system's
+    ///         `distribute` probe reverts with exactly `ZeroAmount` (the
+    ///         deploy-conformance signal that the pull chain is wired).
+    ///         Hard-reverts on a broken chain — a silent skip here would
+    ///         recreate the orphaned-revenue bug this replaces (RDP-15).
+    function _pullBasketRevenue() internal returns (uint256 drained) {
+        if (cdpContract == address(0)) revert ZeroAddress();
+        address debtSource = ICdpDebtSource(cdpContract).debtContract();
+
+        drained = IDebtBasketRevenue(debtSource).takeRevenue();
+        if (drained == 0) return 0;
+
+        // Same accumulators `recordRevenue` writes.
+        perAssetRevenueAttribution[BASKET_REVENUE_ASSET] += drained;
+        epochRevenueAccumulation[BASKET_REVENUE_ASSET] += drained;
+        emit RevenueDeposited(BASKET_REVENUE_ASSET, drained, debtSource);
+    }
+
     // -----------------------------------------------------------------
     // Distribution — quint/organs/revenue_distributor.qnt:165-194
     // -----------------------------------------------------------------
@@ -440,6 +550,10 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     ///         no-op and revenue stays in `epochRevenueAccumulation` for
     ///         later sweep (per spec line 171–172).
     /// @dev    Order of operations:
+    ///           0. Basket-revenue auto-pull (RDP-15 fix) — when `asset` is
+    ///              the canonical CDT key, `_pullBasketRevenue()` realizes
+    ///              pending Debt-basket interest into the epoch accumulator
+    ///              first (mirrors Rust contract.rs:1000-1014).
     ///           1. Window check (R-8) — revert if window hasn't elapsed.
     ///           2. Reserve carve — `reservePortion` accrues into
     ///              `reserveAccumulation` (auto-drain target).
@@ -461,6 +575,15 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     ///         (RDP-2 verified mathematically).
     /// @custom:cite contracts/revenue-distributor/src/contract.rs:341-465
     function distribute(bytes32 asset) external nonReentrant returns (uint256 distributedTotal) {
+        // [STEP D-0: basket-revenue auto-pull (RDP-15 fix)]
+        // Distributing the canonical CDT key first realizes any pending
+        // Debt-basket interest into the epoch accumulator, mirroring the
+        // Rust distribution flow's internal take_revenue_from_basket call.
+        if (asset == BASKET_REVENUE_ASSET) {
+            _pullBasketRevenue();
+        }
+        // [/STEP D-0]
+
         uint256 amount = epochRevenueAccumulation[asset];
         if (amount == 0) revert ZeroAmount();
 
@@ -490,6 +613,70 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         }
         // [/STEP D-2]
 
+        // [STEP D-2.1: CEI drain — zero epoch + bump window BEFORE any external
+        //  call (recap/founder/credits), R-2/RDP-10. `gross` snapshots the full
+        //  epoch revenue for the Distributed event; `amount` is progressively
+        //  reduced by recap → founder → split below.]
+        uint256 gross = amount;
+        epochRevenueAccumulation[asset] = 0;
+        lastDistributionTime = uint64(block.timestamp);
+        // [/STEP D-2.1]
+
+        // [STEP D-2.2: GLOBAL largest-first hole recap (PORT DIVERGENCE)]
+        // While ANY asset has an open haircut hole, 100% of THIS asset's
+        // revenue (including the founder 1%) fills the largest open holes first,
+        // ACROSS ALL ASSETS, before any normal split or skim — the protocol
+        // heals before anyone is paid. Auto-resumes when `totalOutstandingHole
+        // == 0` (the Transmuter returns consumed == 0, so this block no-ops).
+        // Cross-asset + cross-tranche socialization is intentional; see
+        // BAD_DEBT_WATERFALL.md. Same try/catch shape as D-6 so a Transmuter
+        // revert can't strand an allowance and doesn't halt distribution.
+        uint256 recapConsumed;
+        if (address(transmuter) != address(0) && transmuter.totalOutstandingHole() > 0) {
+            address tmRecap = address(transmuter);
+            cdt.forceApprove(tmRecap, amount);
+            try transmuter.refillLargestFirst(amount) returns (uint256 c) {
+                recapConsumed = c > amount ? amount : c; // defensive truncation
+                if (cdt.allowance(address(this), tmRecap) > 0) {
+                    cdt.forceApprove(tmRecap, 0);
+                }
+                if (recapConsumed > 0) {
+                    // Analytics counters (CDT already pulled by the Transmuter).
+                    seniorHaircutHeld += recapConsumed;
+                    seniorHaircutHeldFor[asset] += recapConsumed;
+                    amount -= recapConsumed;
+                    emit HoleRecapitalized(asset, recapConsumed, transmuter.totalOutstandingHole());
+                }
+            } catch {
+                cdt.forceApprove(tmRecap, 0);
+                emit SeniorRefillFailed(asset, amount);
+                recapConsumed = 0;
+            }
+        }
+        // Holes consumed everything → no founder skim, no normal split.
+        if (amount == 0) {
+            emit Distributed(asset, gross, 0, 0, 0, 0, 0, recapConsumed);
+            _checkInvariants();
+            return recapConsumed;
+        }
+        // [/STEP D-2.2]
+
+        // [STEP D-2.5: founder off-the-top skim (PORT-ONLY)]
+        // 1% of the POST-RECAP amount, carved BEFORE the 4-way split, while
+        // `block.timestamp < founderRevenueExpiry` (strict `<`: the skim is
+        // off the same second the founder vest curve completes). Placement:
+        // after the recap, so while any hole is open the founder gets 0 (100%
+        // of revenue recapitalizes) and only earns 1% of the healed remainder.
+        // The senior refill (D-6) then operates on the post-skim senior portion.
+        // `feeSplit` floors the founder cut and returns the exact complement
+        // (Lean anchor: FeeSplit.fee_split_exact), so
+        // founderPortion + amount' == (post-recap amount) exactly.
+        uint256 founderPortion;
+        if (founderRevenueRecipient != address(0) && block.timestamp < founderRevenueExpiry) {
+            (founderPortion, amount) = MembraneMath.feeSplit(MembraneConstants.FOUNDER_REVENUE_RATIO, amount);
+        }
+        // [/STEP D-2.5]
+
         // [STEP D-3: compute the four portions]
         // Snapshot ratios into locals (one SLOAD).
         RevenueSplit memory s = revenueSplit;
@@ -510,14 +697,20 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         }
         // [/STEP D-4]
 
-        // [STEP D-5: CEI — drain epoch + bump window BEFORE external calls]
-        // R-2 / RDP-10 remediation: zero `epochRevenueAccumulation[asset]`
-        // and bump `lastDistributionTime` BEFORE we make any external call,
-        // so a reentrant `distribute(asset)` (or recursive entry through a
-        // hooked CDT) sees `amount == 0` and bails out at the top check.
-        epochRevenueAccumulation[asset] = 0;
-        lastDistributionTime = uint64(block.timestamp);
-        // [/STEP D-5]
+        // [STEP D-5: CEI already done at D-2.1 — epoch zeroed + window bumped
+        //  BEFORE the recap external call. Nothing to drain here.]
+
+        // [STEP D-5.5: founder skim push (PORT-ONLY)]
+        // First external call, AFTER the CEI drain above. PUSH via
+        // `safeTransfer` (not approve-then-pull like the tranche credits):
+        // FounderRevenue is a passive sweep-vault with no pull hook, and a
+        // push cannot re-enter `distribute()` past the `nonReentrant` guard
+        // + zeroed epoch.
+        if (founderPortion > 0) {
+            cdt.safeTransfer(founderRevenueRecipient, founderPortion);
+            emit FounderRevenueSkimmed(asset, founderPortion);
+        }
+        // [/STEP D-5.5]
 
         // [STEP D-6: senior haircut refill priority (BAD_DEBT_WATERFALL.md §5)]
         // Call BEFORE crediting the senior tranche normally. The consumed
@@ -650,21 +843,25 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         // [/STEP D-9]
 
         // [STEP D-10: emit Distributed event + compute return value]
+        // `totalAmount` stays GROSS (pre-skim) — unchanged ABI/semantics;
+        // the founder skim is the additive `FounderRevenueSkimmed` event.
         emit Distributed(
             asset,
-            amount,
+            gross,
             reservePortion,
             discoPortion,
             juniorPortion,
             seniorPortion,
-            seniorConsumed
+            seniorConsumed,
+            recapConsumed
         );
 
         // The "distributed total" returned excludes the reserve (which stays
-        // in the contract awaiting auto-drain). Sum of the four physically-
-        // routed components: junior credit + senior remainder + disco +
-        // senior haircut refill consumed.
-        distributedTotal = juniorPortion + seniorOut + discoPortion + seniorConsumed;
+        // in the contract awaiting auto-drain). Sum of the physically-routed
+        // components: global recap + junior credit + senior remainder + disco +
+        // senior haircut refill consumed + founder skim.
+        distributedTotal =
+            recapConsumed + juniorPortion + seniorOut + discoPortion + seniorConsumed + founderPortion;
         // [/STEP D-10]
         _checkInvariants();
     }
@@ -709,6 +906,46 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
             IMintableBurnableERC20(address(cdt)).burn(address(this), absorbed);
             emit ReserveAbsorbed(absorbed, reserveAccumulation);
             // [/STEP AR-3]
+        }
+        _checkInvariants();
+    }
+
+    /// @notice Drain up to `amount` of this asset's PENDING (undistributed)
+    ///         epoch revenue and burn it against bad debt. CDP-only.
+    /// @dev    PORT DIVERGENCE (BAD_DEBT_WATERFALL.md "revenue stops"): the
+    ///         bad-debt cascade taps each tranche's pending revenue share
+    ///         BEFORE slashing that tranche's capital, so yield is lost before
+    ///         principal. Same drain-and-burn shape as `absorbFromReserve`.
+    ///
+    ///         The CALLER (`Cdp._absorbBadDebt`) is responsible for capping
+    ///         `amount` to the recipient's ratio share, computed from a single
+    ///         `epochRevenueAccumulation(asset)` snapshot so the three
+    ///         sequential stops don't shrink each other's base. This function's
+    ///         own safety bound is the total pending pool (and the live CDT
+    ///         balance, R-5 defense-in-depth).
+    /// @return absorbed `min(amount, epochRevenueAccumulation[asset], balanceOf(this))`.
+    function absorbFromPendingRevenue(bytes32 asset, uint256 amount)
+        external
+        onlyCdp
+        nonReentrant
+        returns (uint256 absorbed)
+    {
+        uint256 pending = epochRevenueAccumulation[asset];
+        absorbed = amount > pending ? pending : amount;
+
+        uint256 bal = cdt.balanceOf(address(this));
+        if (absorbed > bal) {
+            absorbed = bal;
+        }
+
+        if (absorbed > 0) {
+            // Decrement the epoch counter first, then burn — mirrors
+            // `absorbFromReserve` ordering. Both `epochRevenueAccumulation`
+            // and the CDT balance drop by `absorbed`, preserving the
+            // `balanceOf >= reserveAccumulation + Σ epoch + held` invariant.
+            epochRevenueAccumulation[asset] -= absorbed;
+            IMintableBurnableERC20(address(cdt)).burn(address(this), absorbed);
+            emit PendingRevenueAbsorbed(asset, absorbed, epochRevenueAccumulation[asset]);
         }
         _checkInvariants();
     }
@@ -779,6 +1016,12 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     ///         on the contract address and read the live cadence.
     function revenueDispersalWindowS() external pure returns (uint64) {
         return MembraneConstants.REVENUE_DISPERSAL_WINDOW_S;
+    }
+
+    /// @notice True while the PORT-ONLY founder skim (STEP D-2.5) is live:
+    ///         recipient wired and `block.timestamp < founderRevenueExpiry`.
+    function founderRevenueActive() public view returns (bool) {
+        return founderRevenueRecipient != address(0) && block.timestamp < founderRevenueExpiry;
     }
 
     // REMEDIATION (Phase O Stream 3.D — `setRevenueDispersalWindow`
@@ -1069,20 +1312,16 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     }
 
     function _validateSplit(RevenueSplit memory s) internal pure {
-        // Each component ≤ MAX_REVDIST_PERCENTAGE per
-        // `quint/lib/access_control.qnt:53` (50% ceiling per recipient).
-        if (s.disco_ratio > MembraneConstants.MAX_REVDIST_PERCENTAGE) {
-            revert SplitComponentAboveCap(s.disco_ratio, MembraneConstants.MAX_REVDIST_PERCENTAGE);
-        }
-        if (s.junior_ratio > MembraneConstants.MAX_REVDIST_PERCENTAGE) {
-            revert SplitComponentAboveCap(s.junior_ratio, MembraneConstants.MAX_REVDIST_PERCENTAGE);
-        }
-        if (s.senior_ratio > MembraneConstants.MAX_REVDIST_PERCENTAGE) {
-            revert SplitComponentAboveCap(s.senior_ratio, MembraneConstants.MAX_REVDIST_PERCENTAGE);
-        }
-        if (s.reserve_ratio > MembraneConstants.MAX_REVDIST_PERCENTAGE) {
-            revert SplitComponentAboveCap(s.reserve_ratio, MembraneConstants.MAX_REVDIST_PERCENTAGE);
-        }
+        // PARITY: the only Rust constraint on the revenue split is
+        // `split_sums_to_one` (`quint/organs/revenue_distributor.qnt:110`,
+        // enforced in `init` and `UpdateConfig:315`). An earlier port build
+        // additionally capped each component at MAX_REVDIST_PERCENTAGE (50%),
+        // but that constant governs the Transmuter's
+        // `revenue_distributor_fee_percentage` (`transmuter.qnt:1408`), NOT the
+        // split — so the per-component cap was a port-introduced
+        // over-restriction and has been removed to match the source spec.
+        // Governance may concentrate the split arbitrarily (e.g. junior 64%);
+        // the sole constraint is that the four ratios sum to 1e18.
         uint256 sum = s.disco_ratio + s.junior_ratio + s.senior_ratio + s.reserve_ratio;
         if (sum != MembraneConstants.DECIMAL_FRACTIONAL) {
             revert SplitDoesNotSumToOne(sum);

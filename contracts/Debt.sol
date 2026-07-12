@@ -80,6 +80,7 @@ contract Debt is MembraneAccessControl {
     error CircuitBreakerTripped();
     error UnknownConfigField(bytes32 fieldId);
     error RevenueDistributorNotSet();
+    error NotRevenueDistributor();
     error AuctionNotSet();
 
     // =================================================================
@@ -207,10 +208,22 @@ contract Debt is MembraneAccessControl {
     /// @dev    Mirrors Quint TakeRevenue. The `pending_revenue` is notional
     ///         (interest accrual increments the bookkeeping but no CDT is
     ///         minted at accrual time); this function realizes the mint.
+    ///
+    ///         AUTH — RevenueDistributor, NOT the CDP. The Rust source
+    ///         (contracts/cdp/src/contract.rs:411-457) validates
+    ///         `info.sender == config.revenue_distributor`; the pull side is
+    ///         the auto-pull at the top of `RevenueDistributor.distribute`
+    ///         (mirroring Rust's distribution flow, which calls
+    ///         take_revenue_from_basket internally — there is no standalone
+    ///         pull entrypoint by protocol-owner ruling 2026-07-12, no
+    ///         governing DAO). The original port shipped `onlyCdp` here,
+    ///         which — with no CDP call site — orphaned the whole
+    ///         interest-revenue path (RDP-15 escalation, fixed 2026-07-12).
     /// @return drained amount of CDT minted to RevDist
-    // REENTRANCY: intra-protocol callback gated by onlyCdp; nonReentrant would deadlock the cascade
-    function takeRevenue() external onlyCdp returns (uint256 drained) {
+    // REENTRANCY: intra-protocol callback gated to the RevenueDistributor; nonReentrant would deadlock the cascade
+    function takeRevenue() external returns (uint256 drained) {
         if (revenueDistributor == address(0)) revert RevenueDistributorNotSet();
+        if (msg.sender != revenueDistributor) revert NotRevenueDistributor();
         drained = basket.pending_revenue;
         basket.pending_revenue = 0;
         if (drained > 0) {
@@ -367,6 +380,16 @@ contract Debt is MembraneAccessControl {
 
     /// @notice The daily quota under the current window — `minted_at_window_start * borrow_limit_pct / 1e18`.
     function _windowQuota() internal view returns (uint256) {
+        // L1: genesis carve-out. The quota is `minted_at_window_start * pct`, so
+        // when the basket has zero outstanding CDT at a window boundary (fresh
+        // deploy, or fully repaid exactly at a roll) the quota is 0 and EVERY
+        // mint reverts forever — `cdt_minted` can never grow, so the deadlock is
+        // self-sustaining with no on-chain recovery. When the window opened with
+        // zero minted, fall back to `debt_cap` (mints are still hard-bounded by
+        // the debt-cap check in `mintBorrow`) so borrowing can bootstrap.
+        if (borrowWindow.minted_at_window_start == 0) {
+            return basket.debt_cap;
+        }
         return MembraneMath.mulRatio(
             borrowWindow.minted_at_window_start, borrow_limit_pct, MembraneConstants.DECIMAL_FRACTIONAL
         );

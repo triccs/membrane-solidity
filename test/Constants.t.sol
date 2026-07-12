@@ -42,6 +42,13 @@ contract MembraneConstantsTest is Test {
         assertEq(MembraneConstants.DECIMAL_FRACTIONAL, 1e18);
     }
 
+    function test_FounderConstants_MatchSpec() public pure {
+        // PORT-ONLY founder vest + revenue share. specs/verbose/03-auxiliary-economic.md §3.7.
+        assertEq(MembraneConstants.FOUNDER_VEST_RATIO, 90_000_000_000_000_000, "FOUNDER_VEST_RATIO (9%)");
+        assertEq(MembraneConstants.FOUNDER_REVENUE_RATIO, 10_000_000_000_000_000, "FOUNDER_REVENUE_RATIO (1%)");
+        assertEq(MembraneConstants.FOUNDER_VEST_DURATION_S, 126_144_000, "FOUNDER_VEST_DURATION_S (4 x 365 days)");
+    }
+
     function test_FloorBelowDefault() public pure {
         // The recommended timelock-request default must be >= the floor.
         assertGe(MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S, MembraneConstants.MIN_SWITCHING_PERIOD_S);

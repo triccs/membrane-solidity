@@ -281,6 +281,21 @@ contract TransmuterInvariantsTest is Test {
         assertTrue(Tr.inv_onboarding_mirror_nonneg(_basket()));
     }
 
+    /// @notice REGRESSION (C6): the senior-refill escrow must always be
+    ///         physically backed — the contract's CDT balance can never fall
+    ///         below `seniorRefillEscrow`. A withdrawal branch that pays out of
+    ///         the reserved escrow (the PROPORTIONAL / PAIRED-fallback leak)
+    ///         drops the balance below the escrow and breaks a later
+    ///         `claimRefill`. The handler drives PROPORTIONAL exits + refills +
+    ///         claims, so the fuzzer exercises exactly that path.
+    function invariant_escrow_is_backed() public view {
+        assertGe(
+            cdt.balanceOf(address(tr)),
+            tr.seniorRefillEscrow(),
+            "C6: CDT balance must cover the reserved senior-refill escrow"
+        );
+    }
+
     // -----------------------------------------------------------------
     // Direct predicate unit tests — register library coverage that
     // invariant runs alone do not always reach.

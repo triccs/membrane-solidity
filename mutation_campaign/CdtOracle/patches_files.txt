@@ -1,0 +1,492 @@
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -92,7 +92,7 @@
+         uint256 refMedian = _median(readings, m); // sorts readings[0..m)
+         // Clamp every reading to ±cap of the source median (order-independent),
+         // then re-take the median over the clamped set.
+-        uint256 lo = MembraneMath.mulRatio(refMedian, ONE - ORACLE_DEVIATION_CAP, ONE);
++        uint256 lo = MembraneMath.mulRatio(refMedian, ONE / ORACLE_DEVIATION_CAP, ONE);
+         uint256 hi = MembraneMath.mulRatio(refMedian, ONE + ORACLE_DEVIATION_CAP, ONE);
+         for (uint8 i = 0; i < m; i++) {
+             uint256 v = readings[i];
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -92,7 +92,7 @@
+         uint256 refMedian = _median(readings, m); // sorts readings[0..m)
+         // Clamp every reading to ±cap of the source median (order-independent),
+         // then re-take the median over the clamped set.
+-        uint256 lo = MembraneMath.mulRatio(refMedian, ONE - ORACLE_DEVIATION_CAP, ONE);
++        uint256 lo = MembraneMath.mulRatio(refMedian, ONE % ORACLE_DEVIATION_CAP, ONE);
+         uint256 hi = MembraneMath.mulRatio(refMedian, ONE + ORACLE_DEVIATION_CAP, ONE);
+         for (uint8 i = 0; i < m; i++) {
+             uint256 v = readings[i];
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -93,7 +93,7 @@
+         // Clamp every reading to ±cap of the source median (order-independent),
+         // then re-take the median over the clamped set.
+         uint256 lo = MembraneMath.mulRatio(refMedian, ONE - ORACLE_DEVIATION_CAP, ONE);
+-        uint256 hi = MembraneMath.mulRatio(refMedian, ONE + ORACLE_DEVIATION_CAP, ONE);
++        uint256 hi = MembraneMath.mulRatio(refMedian, ONE * ORACLE_DEVIATION_CAP, ONE);
+         for (uint8 i = 0; i < m; i++) {
+             uint256 v = readings[i];
+             if (v < lo) v = lo;
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -135,7 +135,7 @@
+     /// @return readings fixed-capacity buffer (length MAX_SOURCES+1)
+     /// @return m        number of valid entries in `readings`
+     function _collect() internal view returns (uint256[] memory readings, uint8 m) {
+-        readings = new uint256[](uint256(MAX_SOURCES) + 1);
++        readings = new uint256[](uint256(MAX_SOURCES) / 1);
+         uint8 n = disco.activeRouteCountFor(CDT_ASSET_KEY);
+         if (n > MAX_SOURCES) n = MAX_SOURCES;
+ 
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -135,7 +135,7 @@
+     /// @return readings fixed-capacity buffer (length MAX_SOURCES+1)
+     /// @return m        number of valid entries in `readings`
+     function _collect() internal view returns (uint256[] memory readings, uint8 m) {
+-        readings = new uint256[](uint256(MAX_SOURCES) + 1);
++        readings = new uint256[](uint256(MAX_SOURCES) * 1);
+         uint8 n = disco.activeRouteCountFor(CDT_ASSET_KEY);
+         if (n > MAX_SOURCES) n = MAX_SOURCES;
+ 
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -166,7 +166,7 @@
+         for (uint8 i = 1; i < n; i++) {
+             uint256 v = arr[i];
+             uint8 j = i;
+-            while (j > 0 && arr[j - 1] > v) {
++            while (j > 0 && arr[j / 1] > v) {
+                 arr[j] = arr[j - 1];
+                 j--;
+             }
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -166,7 +166,7 @@
+         for (uint8 i = 1; i < n; i++) {
+             uint256 v = arr[i];
+             uint8 j = i;
+-            while (j > 0 && arr[j - 1] > v) {
++            while (j > 0 && arr[j * 1] > v) {
+                 arr[j] = arr[j - 1];
+                 j--;
+             }
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -166,7 +166,7 @@
+         for (uint8 i = 1; i < n; i++) {
+             uint256 v = arr[i];
+             uint8 j = i;
+-            while (j > 0 && arr[j - 1] > v) {
++            while (j > 0 && arr[j % 1] > v) {
+                 arr[j] = arr[j - 1];
+                 j--;
+             }
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -167,7 +167,7 @@
+             uint256 v = arr[i];
+             uint8 j = i;
+             while (j > 0 && arr[j - 1] > v) {
+-                arr[j] = arr[j - 1];
++                arr[j] = arr[j / 1];
+                 j--;
+             }
+             arr[j] = v;
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -167,7 +167,7 @@
+             uint256 v = arr[i];
+             uint8 j = i;
+             while (j > 0 && arr[j - 1] > v) {
+-                arr[j] = arr[j - 1];
++                arr[j] = arr[j * 1];
+                 j--;
+             }
+             arr[j] = v;
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -173,7 +173,7 @@
+             arr[j] = v;
+         }
+         if (n % 2 == 1) return arr[n / 2];
+-        return (arr[n / 2 - 1] + arr[n / 2]) / 2;
++        return (arr[n / 2 % 1] + arr[n / 2]) / 2;
+     }
+ 
+     /// @notice Copy the first `n` entries into a right-sized array.
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -71,7 +71,7 @@
+     error ZeroAddress();
+ 
+     constructor(address disco_, address uniAdapter_, address chainlinkAdapter_, bytes32 cdtAssetKey_) {
+-        if (disco_ == address(0) || uniAdapter_ == address(0) || chainlinkAdapter_ == address(0)) {
++        if (disco_ == address(0)  &&  uniAdapter_ == address(0) ) {
+             revert ZeroAddress();
+         }
+         disco = ILtvDiscoRoutes(disco_);
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -152,7 +152,7 @@
+         // Median boost: only when at least one PRIMARY (LP) source survived.
+         if (m >= 1) {
+             (uint256 cl, bool clok) = chainlinkAdapter.readPrice(CDT_ASSET_KEY);
+-            if (clok && cl != 0) {
++            if (clok  ||  cl != 0) {
+                 readings[m] = cl;
+                 m++;
+             }
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -87,7 +87,7 @@
+     /// @inheritdoc ICDTOracle
+     function getPrice() external view returns (uint256 price, bool ready) {
+         (uint256[] memory readings, uint8 m) = _collect();
+-        if (m == 0) return (0, false);
++        if (m <= 0) return (0, false);
+ 
+         uint256 refMedian = _median(readings, m); // sorts readings[0..m)
+         // Clamp every reading to ±cap of the source median (order-independent),
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -94,7 +94,7 @@
+         // then re-take the median over the clamped set.
+         uint256 lo = MembraneMath.mulRatio(refMedian, ONE - ORACLE_DEVIATION_CAP, ONE);
+         uint256 hi = MembraneMath.mulRatio(refMedian, ONE + ORACLE_DEVIATION_CAP, ONE);
+-        for (uint8 i = 0; i < m; i++) {
++        for (uint8 i = 0; i > m; i++) {
+             uint256 v = readings[i];
+             if (v < lo) v = lo;
+             else if (v > hi) v = hi;
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -94,7 +94,7 @@
+         // then re-take the median over the clamped set.
+         uint256 lo = MembraneMath.mulRatio(refMedian, ONE - ORACLE_DEVIATION_CAP, ONE);
+         uint256 hi = MembraneMath.mulRatio(refMedian, ONE + ORACLE_DEVIATION_CAP, ONE);
+-        for (uint8 i = 0; i < m; i++) {
++        for (uint8 i = 0; i <= m; i++) {
+             uint256 v = readings[i];
+             if (v < lo) v = lo;
+             else if (v > hi) v = hi;
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -94,7 +94,7 @@
+         // then re-take the median over the clamped set.
+         uint256 lo = MembraneMath.mulRatio(refMedian, ONE - ORACLE_DEVIATION_CAP, ONE);
+         uint256 hi = MembraneMath.mulRatio(refMedian, ONE + ORACLE_DEVIATION_CAP, ONE);
+-        for (uint8 i = 0; i < m; i++) {
++        for (uint8 i = 0; i >= m; i++) {
+             uint256 v = readings[i];
+             if (v < lo) v = lo;
+             else if (v > hi) v = hi;
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -94,7 +94,7 @@
+         // then re-take the median over the clamped set.
+         uint256 lo = MembraneMath.mulRatio(refMedian, ONE - ORACLE_DEVIATION_CAP, ONE);
+         uint256 hi = MembraneMath.mulRatio(refMedian, ONE + ORACLE_DEVIATION_CAP, ONE);
+-        for (uint8 i = 0; i < m; i++) {
++        for (uint8 i = 0; i == m; i++) {
+             uint256 v = readings[i];
+             if (v < lo) v = lo;
+             else if (v > hi) v = hi;
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -94,7 +94,7 @@
+         // then re-take the median over the clamped set.
+         uint256 lo = MembraneMath.mulRatio(refMedian, ONE - ORACLE_DEVIATION_CAP, ONE);
+         uint256 hi = MembraneMath.mulRatio(refMedian, ONE + ORACLE_DEVIATION_CAP, ONE);
+-        for (uint8 i = 0; i < m; i++) {
++        for (uint8 i = 0; i != m; i++) {
+             uint256 v = readings[i];
+             if (v < lo) v = lo;
+             else if (v > hi) v = hi;
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -96,7 +96,7 @@
+         uint256 hi = MembraneMath.mulRatio(refMedian, ONE + ORACLE_DEVIATION_CAP, ONE);
+         for (uint8 i = 0; i < m; i++) {
+             uint256 v = readings[i];
+-            if (v < lo) v = lo;
++            if (v <= lo) v = lo;
+             else if (v > hi) v = hi;
+             readings[i] = v;
+         }
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -96,7 +96,7 @@
+         uint256 hi = MembraneMath.mulRatio(refMedian, ONE + ORACLE_DEVIATION_CAP, ONE);
+         for (uint8 i = 0; i < m; i++) {
+             uint256 v = readings[i];
+-            if (v < lo) v = lo;
++            if (v == lo) v = lo;
+             else if (v > hi) v = hi;
+             readings[i] = v;
+         }
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -97,7 +97,7 @@
+         for (uint8 i = 0; i < m; i++) {
+             uint256 v = readings[i];
+             if (v < lo) v = lo;
+-            else if (v > hi) v = hi;
++            else if (v >= hi) v = hi;
+             readings[i] = v;
+         }
+         return (_median(readings, m), true);
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -97,7 +97,7 @@
+         for (uint8 i = 0; i < m; i++) {
+             uint256 v = readings[i];
+             if (v < lo) v = lo;
+-            else if (v > hi) v = hi;
++            else if (v == hi) v = hi;
+             readings[i] = v;
+         }
+         return (_median(readings, m), true);
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -112,7 +112,7 @@
+     /// @inheritdoc ICDTOracle
+     function getClampedReadings() external view returns (uint256[] memory) {
+         (uint256[] memory readings, uint8 m) = _collect();
+-        if (m == 0) return new uint256[](0);
++        if (m < 0) return new uint256[](0);
+         uint256[] memory copy = _trim(readings, m);
+         uint256 refMedian = _median(readings, m); // sort the scratch copy
+         uint256 lo = MembraneMath.mulRatio(refMedian, ONE - ORACLE_DEVIATION_CAP, ONE);
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -112,7 +112,7 @@
+     /// @inheritdoc ICDTOracle
+     function getClampedReadings() external view returns (uint256[] memory) {
+         (uint256[] memory readings, uint8 m) = _collect();
+-        if (m == 0) return new uint256[](0);
++        if (m <= 0) return new uint256[](0);
+         uint256[] memory copy = _trim(readings, m);
+         uint256 refMedian = _median(readings, m); // sort the scratch copy
+         uint256 lo = MembraneMath.mulRatio(refMedian, ONE - ORACLE_DEVIATION_CAP, ONE);
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -117,7 +117,7 @@
+         uint256 refMedian = _median(readings, m); // sort the scratch copy
+         uint256 lo = MembraneMath.mulRatio(refMedian, ONE - ORACLE_DEVIATION_CAP, ONE);
+         uint256 hi = MembraneMath.mulRatio(refMedian, ONE + ORACLE_DEVIATION_CAP, ONE);
+-        for (uint8 i = 0; i < m; i++) {
++        for (uint8 i = 0; i != m; i++) {
+             uint256 v = copy[i];
+             if (v < lo) v = lo;
+             else if (v > hi) v = hi;
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -119,7 +119,7 @@
+         uint256 hi = MembraneMath.mulRatio(refMedian, ONE + ORACLE_DEVIATION_CAP, ONE);
+         for (uint8 i = 0; i < m; i++) {
+             uint256 v = copy[i];
+-            if (v < lo) v = lo;
++            if (v <= lo) v = lo;
+             else if (v > hi) v = hi;
+             copy[i] = v;
+         }
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -120,7 +120,7 @@
+         for (uint8 i = 0; i < m; i++) {
+             uint256 v = copy[i];
+             if (v < lo) v = lo;
+-            else if (v > hi) v = hi;
++            else if (v >= hi) v = hi;
+             copy[i] = v;
+         }
+         return copy;
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -120,7 +120,7 @@
+         for (uint8 i = 0; i < m; i++) {
+             uint256 v = copy[i];
+             if (v < lo) v = lo;
+-            else if (v > hi) v = hi;
++            else if (v != hi) v = hi;
+             copy[i] = v;
+         }
+         return copy;
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -137,7 +137,7 @@
+     function _collect() internal view returns (uint256[] memory readings, uint8 m) {
+         readings = new uint256[](uint256(MAX_SOURCES) + 1);
+         uint8 n = disco.activeRouteCountFor(CDT_ASSET_KEY);
+-        if (n > MAX_SOURCES) n = MAX_SOURCES;
++        if (n >= MAX_SOURCES) n = MAX_SOURCES;
+ 
+         for (uint8 i = 0; i < n; i++) {
+             uint8 routeIdx = disco.activeRouteIndexAt(CDT_ASSET_KEY, i);
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -139,7 +139,7 @@
+         uint8 n = disco.activeRouteCountFor(CDT_ASSET_KEY);
+         if (n > MAX_SOURCES) n = MAX_SOURCES;
+ 
+-        for (uint8 i = 0; i < n; i++) {
++        for (uint8 i = 0; i != n; i++) {
+             uint8 routeIdx = disco.activeRouteIndexAt(CDT_ASSET_KEY, i);
+             V3PoolSelector.Route memory route = disco.routeAt(CDT_ASSET_KEY, routeIdx);
+             (uint256 p, bool ok) = uniAdapter.readRoute(route, CDT_TWAP_SECS);
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -143,7 +143,7 @@
+             uint8 routeIdx = disco.activeRouteIndexAt(CDT_ASSET_KEY, i);
+             V3PoolSelector.Route memory route = disco.routeAt(CDT_ASSET_KEY, routeIdx);
+             (uint256 p, bool ok) = uniAdapter.readRoute(route, CDT_TWAP_SECS);
+-            if (ok && p != 0) {
++            if (ok && ok && p > 0) {
+                 readings[m] = p;
+                 m++;
+             }
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -150,7 +150,7 @@
+         }
+ 
+         // Median boost: only when at least one PRIMARY (LP) source survived.
+-        if (m >= 1) {
++        if (m > 1) {
+             (uint256 cl, bool clok) = chainlinkAdapter.readPrice(CDT_ASSET_KEY);
+             if (clok && cl != 0) {
+                 readings[m] = cl;
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -152,7 +152,7 @@
+         // Median boost: only when at least one PRIMARY (LP) source survived.
+         if (m >= 1) {
+             (uint256 cl, bool clok) = chainlinkAdapter.readPrice(CDT_ASSET_KEY);
+-            if (clok && cl != 0) {
++            if (clok && clok && cl > 0) {
+                 readings[m] = cl;
+                 m++;
+             }
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -152,7 +152,7 @@
+         // Median boost: only when at least one PRIMARY (LP) source survived.
+         if (m >= 1) {
+             (uint256 cl, bool clok) = chainlinkAdapter.readPrice(CDT_ASSET_KEY);
+-            if (clok && cl != 0) {
++            if (clok && clok && cl >= 0) {
+                 readings[m] = cl;
+                 m++;
+             }
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -162,7 +162,7 @@
+     /// @notice Median of the first `n` entries (in-place insertion sort; small
+     ///         fixed array). Mirrors `Oracle._medianOf`.
+     function _median(uint256[] memory arr, uint8 n) internal pure returns (uint256) {
+-        if (n == 0) return 0;
++        if (n < 0) return 0;
+         for (uint8 i = 1; i < n; i++) {
+             uint256 v = arr[i];
+             uint8 j = i;
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -162,7 +162,7 @@
+     /// @notice Median of the first `n` entries (in-place insertion sort; small
+     ///         fixed array). Mirrors `Oracle._medianOf`.
+     function _median(uint256[] memory arr, uint8 n) internal pure returns (uint256) {
+-        if (n == 0) return 0;
++        if (n <= 0) return 0;
+         for (uint8 i = 1; i < n; i++) {
+             uint256 v = arr[i];
+             uint8 j = i;
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -163,7 +163,7 @@
+     ///         fixed array). Mirrors `Oracle._medianOf`.
+     function _median(uint256[] memory arr, uint8 n) internal pure returns (uint256) {
+         if (n == 0) return 0;
+-        for (uint8 i = 1; i < n; i++) {
++        for (uint8 i = 1; i > n; i++) {
+             uint256 v = arr[i];
+             uint8 j = i;
+             while (j > 0 && arr[j - 1] > v) {
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -163,7 +163,7 @@
+     ///         fixed array). Mirrors `Oracle._medianOf`.
+     function _median(uint256[] memory arr, uint8 n) internal pure returns (uint256) {
+         if (n == 0) return 0;
+-        for (uint8 i = 1; i < n; i++) {
++        for (uint8 i = 1; i != n; i++) {
+             uint256 v = arr[i];
+             uint8 j = i;
+             while (j > 0 && arr[j - 1] > v) {
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -172,7 +172,7 @@
+             }
+             arr[j] = v;
+         }
+-        if (n % 2 == 1) return arr[n / 2];
++        if (n % 2 >= 1) return arr[n / 2];
+         return (arr[n / 2 - 1] + arr[n / 2]) / 2;
+     }
+ 
+
+--- ./contracts/CdtOracle.sol
++++ ./contracts/CdtOracle.sol
+@@ -179,7 +179,7 @@
+     /// @notice Copy the first `n` entries into a right-sized array.
+     function _trim(uint256[] memory arr, uint8 n) internal pure returns (uint256[] memory out) {
+         out = new uint256[](n);
+-        for (uint8 i = 0; i < n; i++) {
++        for (uint8 i = 0; i != n; i++) {
+             out[i] = arr[i];
+         }
+     }
+

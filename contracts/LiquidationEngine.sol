@@ -1333,18 +1333,18 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         if (address(q) == address(0) || address(ext) == address(0)) return p;
         // [/STEP 1]
 
-        // [STEP 2: route every non-zero collateral position to the queue
-        //          contract address. WHY: the queue's pro-rata payouts
-        //          assume its `collateralToken[asset].balanceOf(self)`
-        //          actually carries the sent amount.]
-        uint256 n = p.collateralAssets.length;
-        for (uint256 i = 0; i < n; i++) {
-            uint256 collAmount = p.collateralAmounts[i];
-            if (collAmount == 0) continue;
-            // The Rust transfer is "best-effort against the lockbox cap";
-            // the extractor MUST revert if the position lacks balance.
-            ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], collAmount, address(q));
-        }
+        // [STEP 2: (REMEDIATION C3) the collateral seizure was MOVED into
+        //          `_step4_lqQueue`. WHY: pre-sending the FULL collateral here
+        //          and then capping only the CDT budget in Step 4 let the
+        //          queue distribute 100% of the collateral for a fraction of
+        //          its value (the queue pro-rates `sentAmount` over the CDT it
+        //          consumes). Step 4 now seizes ONLY the collateral worth
+        //          `min(maxAmount, queue supply)` per asset, so `sentAmount`
+        //          always equals the collateral the queue will actually
+        //          consume. Un-seized collateral stays in the lockbox and is
+        //          available to the Step 5 sell wall. This function is kept as
+        //          a pipeline stage for the reply-chain shape; `ext`/`q` are
+        //          resolved again in Step 4.]
         // [/STEP 2]
 
         return p;
@@ -1407,12 +1407,39 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             uint256 amountSold;
             uint256 amountReceived;
             if (address(q) != address(0)) {
-                (amountSold, amountReceived) = q.liquidate(
-                    p.collateralAssets[i],
-                    maxAmount,
-                    collAmount,
-                    p.positionOwner
-                );
+                ICollateralFeeExtractor ext = feeExtractor;
+                if (address(ext) != address(0)) {
+                    // [REMEDIATION C3] Real collateral path. Seize ONLY the
+                    // collateral worth the CDT the queue can actually consume
+                    // (`min(maxAmount, supply)`), so `sentAmount` always equals
+                    // the collateral the queue's pro-rata walk will allocate.
+                    // Prior code pre-sent the FULL collateral and capped only
+                    // the CDT budget, so the queue gave away 100% of the
+                    // collateral for a fraction of its value. Un-seized
+                    // collateral stays in the lockbox for the Step 5 sell wall.
+                    uint256 supply = q.totalBidSupply(p.collateralAssets[i]);
+                    uint256 consumeCdt = maxAmount < supply ? maxAmount : supply;
+                    if (consumeCdt == 0) continue; // no bids — leave for sell wall
+                    uint256 sentColl;
+                    if (p.creditPrice > 0 && i < p.cAssetPrices.length && p.cAssetPrices[i] > 0) {
+                        // Collateral worth `consumeCdt`, floored (pro-protocol).
+                        sentColl = MembraneMath.mulRatio(consumeCdt, p.creditPrice, p.cAssetPrices[i]);
+                    } else {
+                        // Price==credit fallback (parity with the maxAmount branch).
+                        sentColl = consumeCdt;
+                    }
+                    if (sentColl > collAmount) sentColl = collAmount;
+                    if (sentColl == 0) continue;
+                    // Seize exactly `sentColl` into the queue, then consume.
+                    ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], sentColl, address(q));
+                    (amountSold, amountReceived) =
+                        q.liquidate(p.collateralAssets[i], consumeCdt, sentColl, p.positionOwner);
+                } else {
+                    // Accounting-only mode (no extractor wired — Phase C unit
+                    // tests): no real collateral moves; preserve legacy shape.
+                    (amountSold, amountReceived) =
+                        q.liquidate(p.collateralAssets[i], maxAmount, collAmount, p.positionOwner);
+                }
             }
 
             // F1: debit the in-memory collateral snapshot by what the queue
@@ -1695,15 +1722,15 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         emit LiquidationOutcomeFinalized(p.positionId, p.positionOwner, p.outcome, p.totalRepaid);
 
         if (badDebt > 0) {
+            // M2: route the shortfall to EXACTLY ONE sink (priority: primary
+            // sink > legacy direct-slash hook). Previously both fired when both
+            // were wired, double-booking the same bad debt across organs.
             ICdpBadDebtSink sink = badDebtSink;
             if (address(sink) != address(0)) {
                 sink.recordPendingBadDebt(cd, badDebt);
                 emit ResidualBadDebtRouted(p.positionId, cd, badDebt);
-            }
-            // Optional direct-slash legacy hook — wired but only fires if set.
-            ITransmuterAssignBadDebt tm = transmuterAssign;
-            if (address(tm) != address(0)) {
-                tm.assignBadDebt(cd, badDebt);
+            } else if (address(transmuterAssign) != address(0)) {
+                transmuterAssign.assignBadDebt(cd, badDebt);
             }
         }
 
@@ -1745,6 +1772,12 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             ? (p.totalDebt - p.totalRepaid)
             : 0;
         if (badDebt == 0) return;
+
+        // M2: the MBRN sale is the LAST-resort sink. If a primary sink
+        // (badDebtSink or the legacy transmuterAssign hook) is wired it already
+        // booked this shortfall in Step 7 — skip the auction so the same bad
+        // debt is never counted twice.
+        if (address(badDebtSink) != address(0) || address(transmuterAssign) != address(0)) return;
 
         IDebtAuctionStarter da = debtAuction;
         if (address(da) == address(0)) return;

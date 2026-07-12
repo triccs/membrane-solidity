@@ -55,7 +55,7 @@ contract Bug07_AssignBadDebtFieldNameTypo is Test {
             senior_ratio: 25e16,
             reserve_ratio: 25e16
         });
-        revdist = new RevenueDistributor(OWNER, GOV, IERC20(address(cdt)), split);
+        revdist = new RevenueDistributor(OWNER, GOV, IERC20(address(cdt)), split, address(0), 0);
 
         // Deploy the Transmuter and wire the addresses.
         Transmuter.TConfig memory cfg;

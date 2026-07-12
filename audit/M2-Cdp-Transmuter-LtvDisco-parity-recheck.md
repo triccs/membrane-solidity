@@ -77,7 +77,7 @@ Inputs:
 | P-16 | `enterVault` event payload divergence | **CLOSED (already)** | Documented; affiliate field now load-bearing post-P-7. |
 | P-17 | Snapshot-ledger and FIFO refill (intentional) | **CLOSED (already)** | BAD_DEBT_WATERFALL §5 port; cursor pattern for `_materializeSeniorSnapshots` already present (audit T-3). |
 | P-18 | Two-axis admin model | **CLOSED (already)** | Documented as port hardening. |
-| P-19 | `ensure_deposit_alignment` missing | **OPEN** | No `ensureDepositAlignment` / `cdt_target_ratio` consultation in `enterVault`. With P-1 now ported, this becomes immediately load-bearing — attackers can skew the CDT/paired composition pool. |
+| P-19 | `ensure_deposit_alignment` missing | **CLOSED (2026-07-02)** | Ported: `cdtTargetRatio` + `compositionLeeway` (`setCompositionTarget`, owner) + `_ensureDepositAlignment`/`_effectiveCdtTargetRatio` wired at `enterVault` STEP 4c, incl. the deployed-paired floor. PORT NOTE: gate is disabled while `compositionLeeway == 0` (Rust runs unconditionally) for pre-prod fixture back-compat. Rust's `swap_pool_cdt` deliberately NOT ported — design intent (2026-07-02): tranche capital IS the swap inventory; swap/exit bounds reserve `seniorRefillEscrow` only. See B-2 DISPOSITION in `M1-Cdp-Transmuter-reaudit.md`. |
 | P-20 | `validate_collateral_denoms` missing | **PARTIAL** | `enterVault` still does not call into Collateral to validate `(denom)` membership; ghost tranches still mintable for arbitrary `bytes32` asset IDs. With P-1 ported, the impact surface widens. Mitigation: `assignBadDebt` is `onlyCdp` so attacker-minted tranches are unslashable, but `addRevenue` is permissionless and would credit ghost tranches. |
 
 ---
@@ -109,7 +109,7 @@ Inputs:
 
 1. **Cdp C-1 PARTIAL — AdaptiveCurveIRM is a shell.** Per-position interest does accrue now and `RateSegment.rate` is non-zero, but `currentAdaptiveRate[denom]` is statically anchored at `baseInterestRate`. The TVL-standardized insurance-ratio path, credit-price-rate controller, and per-asset `pending_revenue.per_asset_rev` split are still deferred via `TODO(cdp-rates)` markers. Borrowers owe interest, but interest doesn't react to lender demand / discount conditions — economic invariants downstream of the Rust IRM remain off-spec.
 2. **Cdp M-8 OPEN — rate_segments[] still grows unboundedly.** `increaseDebt` still pushes one segment per call (Cdp.sol:752) instead of merging into the existing variable segment per the Rust `create_segments_from_split` (Rust `debt_manager.rs:255-359`). Borrower can be DoS'd into being unrepayable past block-gas-limit after enough `increaseDebt` cycles.
-3. **Transmuter P-3 / P-6 / P-19 / P-20 OPEN — four Rust handlers/guards still missing.** `repayUserDebt`, `transferDepositOwnership`, `ensureDepositAlignment`, `validateCollateralDenoms` are not ported. With P-1 (transmute) now live, P-19's composition-skew risk is immediately load-bearing — paired-asset-only deposits can drain the CDT side of the swap pool. P-20 enables ghost tranches via arbitrary `bytes32` asset IDs (caller-supplied), and the now-permissionless `addRevenue` (P-4) can credit them.
+3. **Transmuter P-3 / P-6 / P-20 OPEN — three Rust handlers/guards still missing.** `repayUserDebt`, `transferDepositOwnership`, `validateCollateralDenoms` are not ported. (P-19 `ensureDepositAlignment` CLOSED 2026-07-02 — see the parity table row.) P-20 enables ghost tranches via arbitrary `bytes32` asset IDs (caller-supplied), and the now-permissionless `addRevenue` (P-4) can credit them.
 
 ---
 

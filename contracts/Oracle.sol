@@ -7,6 +7,7 @@ import {MembraneConstants} from "./lib/Constants.sol";
 import {MembraneMath} from "./lib/Math.sol";
 import {IUniswapV3Pool} from "./interfaces/IUniswapV3.sol";
 import {V3PoolSelector} from "./lib/V3PoolSelector.sol";
+import {DecimalNormalizer} from "./lib/DecimalNormalizer.sol";
 
 /// @title  Oracle
 /// @notice Two-tier price oracle for the Membrane Solidity port. Mirrors
@@ -158,6 +159,15 @@ contract Oracle is MembraneAccessControl, ReentrancyGuard {
     ///         `MembraneConstants.MAX_ORACLE_STALENESS_S` (also 1h). The
     ///         lower 300s minimum is no longer permitted on any route.
     uint32 public constant MIN_TWAP_SECS = 3600;
+
+    /// @notice H14 — minimum interval between deviation-anchor (`lastGoodMedian`)
+    ///         updates via `commitMedianPrice`. Without a floor, the anchor was
+    ///         re-anchored to the current median on every (permissionless)
+    ///         commit, so an attacker could walk it arbitrarily far via many
+    ///         small in-tolerance commits ("boiling-frog" ratchet). Rate-limited
+    ///         re-anchoring (once per hour) + a per-step clamp to
+    ///         `maxDeviationPct` bounds the anchor to genuine price movement.
+    uint32 public constant ANCHOR_UPDATE_INTERVAL = 3600;
 
     // -----------------------------------------------------------------
     // Constructor
@@ -367,6 +377,12 @@ contract Oracle is MembraneAccessControl, ReentrancyGuard {
         view
         returns (uint256 price, uint256 timestamp)
     {
+        // M1: consult the circuit breaker on EVERY price path. Previously the
+        // route/median path (STEP GP-1) returned before any breaker check, so a
+        // tripped breaker was silently ineffective for route-mode assets — the
+        // exact assets the permissionless-trip infrastructure was built for.
+        if (circuitBreaker[asset]) revert CircuitBreakerTripped(asset);
+
         // [STEP GP-1: try the median-of-routes path.]
         // WHY: assets with a Stream-1 route set have their canonical price
         // resolved as the median TWAP across surviving routes — manipulating
@@ -762,6 +778,69 @@ contract Oracle is MembraneAccessControl, ReentrancyGuard {
     /// @notice Emitted when `commitMedianPrice` advances the anchor.
     event LastGoodMedianUpdated(bytes32 indexed asset, uint256 price, uint64 at);
 
+    // -----------------------------------------------------------------
+    // Route liquidity floor (specs/ORACLE_ROUTE_HEALTH.md §4)
+    // -----------------------------------------------------------------
+
+    /// @notice Per-QUOTE-TOKEN minimum trusted-side route depth, in 18-dec USD.
+    ///         Keyed by the quote token's asset id (`bytes32(uint256(uint160(
+    ///         quoteToken)))`). `0` ⇒ the liquidity gate is DISABLED for routes
+    ///         quoted in that token (back-compat default). A route quoted in a
+    ///         token with no trusted/exogenous price (route-mode, not legacy)
+    ///         cannot be valued and is treated as failing the floor whenever
+    ///         the floor is non-zero. See §4 for the circularity argument: the
+    ///         floor values the QUOTE side at the TWAP price and the quote
+    ///         token's own exogenous oracle — the asset's manipulable price is
+    ///         never used.
+    mapping(bytes32 => uint256) public minQuoteLiqUsd;
+
+    /// @notice Governance sets the per-quote-token USD floor. Quote set is
+    ///         small (USDC, WETH, CDT, …); not a per-asset parameter.
+    event MinQuoteLiqUsdUpdated(bytes32 indexed quoteAsset, uint256 previous, uint256 current);
+
+    /// @notice A route was dropped from the median because its trusted-side
+    ///         depth fell below the quote token's floor. Emitted from the
+    ///         non-view `commitMedianPrice` heartbeat (view reads cannot emit).
+    event RouteDroppedLowLiquidity(
+        bytes32 indexed asset, uint8 routeIndex, uint256 liquidityUsd, uint256 floorUsd
+    );
+
+    /// @notice The median for `asset` was computed over fewer routes than the
+    ///         active set (some dropped for liquidity or a broken TWAP).
+    ///         `fellBackToLegacy` is true when EVERY route dropped and the
+    ///         price resolves via the legacy 2-tier path instead.
+    event MedianDegraded(bytes32 indexed asset, uint8 survivors, uint8 total, bool fellBackToLegacy);
+
+    /// @notice Governance-only: set the USD liquidity floor for routes quoted
+    ///         in `quoteAsset` (= `bytes32(uint256(uint160(quoteToken)))`).
+    function setMinQuoteLiqUsd(bytes32 quoteAsset, uint256 floorUsd) external onlyGovernance {
+        emit MinQuoteLiqUsdUpdated(quoteAsset, minQuoteLiqUsd[quoteAsset], floorUsd);
+        minQuoteLiqUsd[quoteAsset] = floorUsd;
+    }
+
+    /// @notice §14.5 — `quoteToken` is priceable iff it is NOT route-mode
+    ///         (must be exogenous/legacy) AND `getPrice` returns non-zero.
+    function quoteHasExogenousPrice(address quoteToken) external view returns (bool) {
+        if (quoteToken == address(0)) return false;
+        bytes32 quoteAsset = bytes32(uint256(uint160(quoteToken)));
+        if (_routeSets[quoteAsset].count != 0) return false;
+        try this.getPrice(quoteAsset) returns (uint256 p, uint256) {
+            return p != 0;
+        } catch {
+            return false;
+        }
+    }
+
+    /// @notice §14.6 — reset the median deviation anchor after a quote switch/
+    ///         add re-bases the price. LtvDisco-only (the organ that resolves
+    ///         quote windows). No-op-safe if already zero.
+    function resetMedianAnchor(bytes32 asset) external {
+        if (msg.sender != ltvDiscoContract) revert NotLtvDisco();
+        lastGoodMedian[asset] = 0;
+        lastGoodMedianAt[asset] = 0;
+        emit LastGoodMedianUpdated(asset, 0, 0);
+    }
+
     /// @notice One-shot cross-organ wiring (Phase O Stream 3.A). Owner-only,
     ///         callable exactly once. Replaces the legacy `setLtvDiscoContract`.
     /// @dev    OPTIONAL: `ltvDiscoContract_` may be zero — Oracle then
@@ -824,64 +903,190 @@ contract Oracle is MembraneAccessControl, ReentrancyGuard {
         return _routeSets[asset].count;
     }
 
+    /// @notice Result of `_scanSurvivors` — shared by the view read path and
+    ///         the non-view `commitMedianPrice` event path so they can never
+    ///         diverge (§6/§7). `prices[0..n-1]` are the survivor TWAPs; the
+    ///         per-route arrays (length = active count) carry drop detail for
+    ///         event emission.
+    struct SurvivorScan {
+        uint256[] prices;
+        uint8 n;
+        uint256[] routeLiqUsd; // trusted-side USD depth per route (0 if broken/unpriced)
+        bool[] routeDroppedLiq; // dropped for liquidity (priced<floor OR unpriceable with floor>0)
+        uint256[] routeFloorUsd; // floor applied per route
+    }
+
+    /// @notice Collect surviving routes for `asset`: a route survives iff its
+    ///         TWAP reads non-zero AND (the quote's floor is disabled OR its
+    ///         trusted-side USD depth ≥ the floor). Centralizes the §4 gate.
+    function _scanSurvivors(bytes32 asset) internal view returns (SurvivorScan memory s) {
+        RouteSet storage rs = _routeSets[asset];
+        uint8 count = rs.count;
+        s.prices = new uint256[](count);
+        s.routeLiqUsd = new uint256[](count);
+        s.routeDroppedLiq = new bool[](count);
+        s.routeFloorUsd = new uint256[](count);
+        for (uint8 i = 0; i < count; i++) {
+            V3PoolSelector.RouteEval memory e = V3PoolSelector.evalRoute(rs.routes[i], rs.twapSecs);
+            if (e.price18 == 0) continue; // broken TWAP — dropped (not a low-liq drop)
+            // §14.5 — normalize to USD via the route's TERMINAL quote price so a
+            // multi-quote asset's routes are median-comparable. Identity for a
+            // single (USD-par) quote; raw when the quote is unpriceable (legacy).
+            uint256 pm = _normalizedRoutePrice(rs.routes[i], e.price18);
+            bytes32 trustedAsset = bytes32(uint256(uint160(e.trustedToken)));
+            uint256 floor = minQuoteLiqUsd[trustedAsset];
+            s.routeFloorUsd[i] = floor;
+            if (floor == 0) {
+                s.prices[s.n++] = pm; // gate disabled for this quote
+                continue;
+            }
+            (uint256 usd, bool priced) = _routeLiqUsd(e);
+            s.routeLiqUsd[i] = usd;
+            if (priced && usd >= floor) {
+                s.prices[s.n++] = pm;
+            } else {
+                s.routeDroppedLiq[i] = true; // fail closed
+            }
+        }
+    }
+
+    /// @notice Value a route's hop[0] trusted-side reserve in 18-dec USD, using
+    ///         the trusted token's OWN exogenous price (§4 — never the asset's
+    ///         price). `priced == false` iff the trusted token has no usable
+    ///         exogenous (legacy-path) price; the caller then fails the route
+    ///         closed whenever the floor is non-zero.
+    function _routeLiqUsd(V3PoolSelector.RouteEval memory e)
+        internal
+        view
+        returns (uint256 usd, bool priced)
+    {
+        if (e.trustedToken == address(0) || e.trustedReserveRaw == 0) return (0, false);
+        bytes32 trustedAsset = bytes32(uint256(uint160(e.trustedToken)));
+        // The quote token MUST be exogenously priced (legacy single-pool path),
+        // not itself route-mode — else the floor would inherit the very
+        // manipulability it exists to bound.
+        if (_routeSets[trustedAsset].count != 0) return (0, false);
+        try this.getPrice(trustedAsset) returns (uint256 p, uint256) {
+            if (p == 0) return (0, false);
+            uint8 dec = sources[trustedAsset].decimals;
+            if (dec == 0) dec = 18;
+            uint256 reserve18 = DecimalNormalizer.toCanonical(e.trustedReserveRaw, dec);
+            usd = MembraneMath.mulRatio(reserve18, p, MembraneMath.DECIMAL_FRACTIONAL);
+            priced = true;
+        } catch {
+            return (0, false);
+        }
+    }
+
+    /// @notice §14.5 — normalize a route's raw TWAP (`asset` per its terminal
+    ///         quote) into USD by multiplying by the terminal quote's OWN
+    ///         exogenous price. Returns `rawPrice` unchanged when the terminal
+    ///         quote is route-mode or unpriceable (legacy single-quote assets
+    ///         stay on their existing scale; §14 only ever adopts priceable
+    ///         quotes, so a multi-quote set normalizes uniformly).
+    function _normalizedRoutePrice(V3PoolSelector.Route storage route, uint256 rawPrice)
+        internal
+        view
+        returns (uint256)
+    {
+        address tq = V3PoolSelector.routeTerminalQuote(route);
+        if (tq == address(0)) return rawPrice;
+        bytes32 tqAsset = bytes32(uint256(uint160(tq)));
+        if (_routeSets[tqAsset].count != 0) return rawPrice; // must be exogenous
+        try this.getPrice(tqAsset) returns (uint256 p, uint256) {
+            if (p == 0) return rawPrice;
+            return MembraneMath.mulRatio(rawPrice, p, MembraneMath.DECIMAL_FRACTIONAL);
+        } catch {
+            return rawPrice; // unpriceable ⇒ raw (legacy back-compat)
+        }
+    }
+
+    /// @notice External view used by `LtvDisco` at active-set entry (§8): does
+    ///         `route` clear the quote token's USD liquidity floor right now?
+    ///         Returns true when the route is readable AND (floor disabled OR
+    ///         depth ≥ floor). The maturity/authenticity gates are checked by
+    ///         the library directly in LtvDisco; this covers only the floor.
+    function routeMeetsLiquidityFloor(V3PoolSelector.Route calldata route, uint32 twapSecs)
+        external
+        view
+        returns (bool)
+    {
+        V3PoolSelector.RouteEval memory e = V3PoolSelector.evalRoute(route, twapSecs);
+        if (e.price18 == 0) return false;
+        bytes32 trustedAsset = bytes32(uint256(uint160(e.trustedToken)));
+        uint256 floor = minQuoteLiqUsd[trustedAsset];
+        if (floor == 0) return true;
+        (uint256 usd, bool priced) = _routeLiqUsd(e);
+        return priced && usd >= floor;
+    }
+
     /// @notice Public view: median TWAP across surviving routes for `asset`.
-    ///         A route "survives" iff `V3PoolSelector.getRouteTwap` returns
-    ///         a non-zero value (the library wraps each pool's
-    ///         `observe()` in try/catch, so a broken pool yields 0 and is
-    ///         skipped rather than reverting the whole read).
-    /// @dev    REMEDIATION (Phase O.1.B): resilient form — the median is
-    ///         computed over the SURVIVOR set, not over the full route
-    ///         array. Returns 0 if the asset has no route mode set. Reverts
-    ///         `NoRouteSurvivors` if a route set exists but every route's
-    ///         TWAP read failed — the caller (`getPrice`) catches the
-    ///         revert and falls through to the legacy 2-tier path.
+    ///         A route survives iff its TWAP reads non-zero AND it clears the
+    ///         quote token's USD liquidity floor (§4). Returns 0 if the asset
+    ///         has no route mode set. Reverts `NoRouteSurvivors` if a route set
+    ///         exists but every route was dropped — the caller (`getPrice`)
+    ///         catches the revert and falls through to the legacy 2-tier path.
     ///         Mirrors `median_price` in onboarding_oracle_voting.qnt.
+    /// @dev    VIEW — cannot emit drop events. Observability lives in the
+    ///         non-view `commitMedianPrice` heartbeat (§7).
     function getMedianRoutePrice(bytes32 asset) public view returns (uint256) {
         RouteSet storage rs = _routeSets[asset];
         if (!rs.exists || rs.count == 0) return 0;
-        uint256[] memory prices = new uint256[](rs.count);
-        uint8 n = 0;
-        for (uint8 i = 0; i < rs.count; i++) {
-            // [STEP MRP-1: collect survivors only.]
-            uint256 p = V3PoolSelector.getRouteTwap(rs.routes[i], rs.twapSecs);
-            if (p > 0) {
-                prices[n++] = p;
-            }
-            // [/STEP MRP-1]
-        }
-        if (n == 0) revert NoRouteSurvivors(asset);
-        return _medianOf(prices, n);
+        SurvivorScan memory s = _scanSurvivors(asset);
+        if (s.n == 0) revert NoRouteSurvivors(asset);
+        return _medianOf(s.prices, s.n);
     }
 
-    /// @notice REMEDIATION (Phase O.1.B): permissionless updater that
-    ///         advances `lastGoodMedian[asset]` to the current median TWAP.
-    ///         Used as the deviation anchor by `getPrice` — a manipulated
-    ///         median that drifts beyond `maxDeviationPct` from this anchor
-    ///         falls through to the legacy fallback path instead of
-    ///         poisoning consumers.
-    /// @dev    Permissionless because the median is itself a hard-to-
-    ///         manipulate quantity (single-route attacks cannot move it).
-    ///         A misbehaving caller can at worst force the anchor to track
-    ///         the live median; this is the same operational stance as
-    ///         monitoring + retry on `OracleRouteSyncFailed`.
-    ///         REENTRANCY: nonReentrant — public mutator with no
-    ///         intra-protocol callback constraint.
+    /// @notice REMEDIATION (Phase O.1.B): permissionless updater that advances
+    ///         `lastGoodMedian[asset]` to the current median TWAP, AND the
+    ///         §7 observability heartbeat — emits per-route low-liquidity drops
+    ///         and a degradation event. Reverts `NoRouteSurvivors` if every
+    ///         route dropped (events for the all-dropped case roll back with
+    ///         the revert; the revert itself is the signal, and `getPrice`
+    ///         falls back to legacy).
+    /// @dev    Permissionless because the median is itself hard to manipulate
+    ///         (single-route attacks cannot move it). REENTRANCY: nonReentrant.
     function commitMedianPrice(bytes32 asset) external nonReentrant returns (uint256) {
         RouteSet storage rs = _routeSets[asset];
         if (!rs.exists || rs.count == 0) revert NoRouteSurvivors(asset);
+        uint8 count = rs.count;
 
-        uint256[] memory prices = new uint256[](rs.count);
-        uint8 n = 0;
-        for (uint8 i = 0; i < rs.count; i++) {
-            uint256 p = V3PoolSelector.getRouteTwap(rs.routes[i], rs.twapSecs);
-            if (p > 0) prices[n++] = p;
+        SurvivorScan memory s = _scanSurvivors(asset);
+
+        for (uint8 i = 0; i < count; i++) {
+            if (s.routeDroppedLiq[i]) {
+                emit RouteDroppedLowLiquidity(asset, i, s.routeLiqUsd[i], s.routeFloorUsd[i]);
+            }
         }
-        if (n == 0) revert NoRouteSurvivors(asset);
-        uint256 med = _medianOf(prices, n);
+        if (s.n < count) {
+            emit MedianDegraded(asset, s.n, count, s.n == 0);
+        }
+        if (s.n == 0) revert NoRouteSurvivors(asset);
 
-        lastGoodMedian[asset] = med;
-        lastGoodMedianAt[asset] = uint64(block.timestamp);
-        emit LastGoodMedianUpdated(asset, med, uint64(block.timestamp));
+        uint256 med = _medianOf(s.prices, s.n);
+
+        // H14: rate-limit + clamp the deviation-anchor update so a permissionless
+        // caller cannot ratchet `lastGoodMedian` arbitrarily far via repeated
+        // in-tolerance commits. Bootstrap freely; thereafter re-anchor at most
+        // once per ANCHOR_UPDATE_INTERVAL and by at most maxDeviationPct.
+        uint256 prev = lastGoodMedian[asset];
+        if (prev == 0) {
+            lastGoodMedian[asset] = med;
+            lastGoodMedianAt[asset] = uint64(block.timestamp);
+            emit LastGoodMedianUpdated(asset, med, uint64(block.timestamp));
+        } else if (block.timestamp >= uint256(lastGoodMedianAt[asset]) + ANCHOR_UPDATE_INTERVAL) {
+            uint256 newAnchor;
+            if (_deviationPct(med, prev) <= maxDeviationPct) {
+                newAnchor = med;
+            } else {
+                uint256 maxStep = MembraneMath.mulRatio(prev, maxDeviationPct, MembraneMath.DECIMAL_FRACTIONAL);
+                newAnchor = med > prev ? prev + maxStep : (prev > maxStep ? prev - maxStep : 0);
+            }
+            lastGoodMedian[asset] = newAnchor;
+            lastGoodMedianAt[asset] = uint64(block.timestamp);
+            emit LastGoodMedianUpdated(asset, newAnchor, uint64(block.timestamp));
+        }
+        // else: within the interval — anchor unchanged (ratchet-resistant).
         return med;
     }
 

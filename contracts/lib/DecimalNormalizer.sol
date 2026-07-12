@@ -17,11 +17,11 @@ library DecimalNormalizer {
         if (decimalsT < 18) {
             // [STEP DN-1: scale UP]
             // WHY: 1 unit at 6 decimals = 1e12 units at 18 decimals.
-            unchecked {
-                uint256 factor = 10 ** uint256(18 - decimalsT);
-                // Use checked mul; let Solidity 0.8 revert on overflow.
-                return amount * factor;
-            }
+            // L9: the multiply is CHECKED (outside `unchecked`) so an overflow
+            // reverts rather than silently wrapping — the prior code kept it
+            // inside `unchecked`, contradicting its own "let 0.8 revert" comment.
+            uint256 factor = 10 ** uint256(18 - decimalsT);
+            return amount * factor;
         }
         // [STEP DN-2: scale DOWN]
         // WHY: tokens >18 dec (unusual but legal). Integer division
@@ -38,9 +38,8 @@ library DecimalNormalizer {
             uint256 down = 10 ** uint256(18 - decimalsT);
             return canonicalAmount / down;
         }
-        unchecked {
-            uint256 factor = 10 ** uint256(decimalsT - 18);
-            return canonicalAmount * factor;
-        }
+        // L9: checked multiply (reverts on overflow).
+        uint256 factor = 10 ** uint256(decimalsT - 18);
+        return canonicalAmount * factor;
     }
 }

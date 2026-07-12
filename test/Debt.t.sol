@@ -292,7 +292,7 @@ contract DebtTest is Test {
         vm.prank(CDP);
         seeded.accrueInterest(31_536_000);
 
-        vm.prank(CDP);
+        vm.prank(REVDIST);
         uint256 drained = seeded.takeRevenue();
         assertEq(drained, 50e18);
         assertEq(cdt.balanceOf(REVDIST), 50e18);
@@ -302,15 +302,24 @@ contract DebtTest is Test {
     }
 
     function test_TakeRevenue_NoOpOnZeroPending() public {
-        vm.prank(CDP);
+        vm.prank(REVDIST);
         uint256 drained = debt.takeRevenue();
         assertEq(drained, 0);
         assertEq(cdt.balanceOf(REVDIST), 0);
     }
 
-    function test_TakeRevenue_OnlyCdp() public {
+    /// @dev Auth parity with Rust cdp/src/contract.rs:411-457 — the ONLY
+    ///      authorized caller is the RevenueDistributor. The original port's
+    ///      `onlyCdp` gate (with no CDP call site) orphaned the revenue path
+    ///      (RDP-15); the CDP-rejection case below is the regression guard.
+    function test_TakeRevenue_OnlyRevenueDistributor() public {
         vm.prank(BOB);
-        vm.expectRevert(Debt.NotCdp.selector);
+        vm.expectRevert(Debt.NotRevenueDistributor.selector);
+        debt.takeRevenue();
+
+        // The CDP itself is NOT authorized (pre-fix it was the only caller).
+        vm.prank(CDP);
+        vm.expectRevert(Debt.NotRevenueDistributor.selector);
         debt.takeRevenue();
     }
 
@@ -466,8 +475,12 @@ contract DebtTest is Test {
     }
 
     function test_WindowQuota_OnFreshBasket() public view {
-        // minted_at_window_start = 0 → quota = 0.
-        assertEq(debt.windowQuota(), 0);
+        // L1: genesis carve-out. A fresh basket (minted_at_window_start == 0)
+        // now reports the debt cap as the quota so the first mint can bootstrap;
+        // previously the quota was 0, which bricked ALL minting forever with no
+        // on-chain recovery.
+        (,, uint256 cap,,,) = debt.basket();
+        assertEq(debt.windowQuota(), cap);
     }
 
     // -----------------------------------------------------------------

@@ -15,6 +15,11 @@ import {AcquisitionInvariants as AqInv} from "./invariants/AcquisitionInvariants
 ///         `acquisition_deposit_total` (see Quint:540).
 interface ITransmuterAcquisitionView {
     function acquisitionDepositTotal() external view returns (uint256);
+    /// @notice (total_deposit_value, paired_asset_balance) — see Transmuter.
+    function vaultInfoForAcquisition()
+        external
+        view
+        returns (uint256 totalDepositValue, uint256 pairedAssetBalance);
 }
 
 /// @title  ILtvDiscoForAcquisition
@@ -168,6 +173,19 @@ contract Acquisition is MembraneAccessControl, ReentrancyGuard {
     uint256 public acquisitionHistoryLen;
 
     // -----------------------------------------------------------------
+    // Dynamic bump-rate cap (split gate)
+    // -----------------------------------------------------------------
+    // The cap on `bump_rate` (the flat interest the acquisition crank adds
+    // to CDP peg debt) defaults to BUMP_CAP_BASE (9%). It rises to
+    // BUMP_CAP_ELEVATED (100%) — both still clamped to the configured
+    // `max_bump_rate` ceiling — ONLY when the Transmuter clears BOTH gates:
+    // total deposit value >= BUMP_CAP_TVL_GATE AND utilization > BUMP_CAP_UTIL_GATE.
+    uint256 internal constant BUMP_CAP_BASE = 9e16;              // 9%
+    uint256 internal constant BUMP_CAP_ELEVATED = 1e18;         // 100%
+    uint256 internal constant BUMP_CAP_TVL_GATE = 10_000_000e18; // 10M deposit value (1e18 units)
+    uint256 internal constant BUMP_CAP_UTIL_GATE = 9e17;        // 90% utilization
+
+    // -----------------------------------------------------------------
     // External struct getters — single-pointer returns; bypass the
     // multi-value auto-getter stack pressure.
     // -----------------------------------------------------------------
@@ -211,6 +229,7 @@ contract Acquisition is MembraneAccessControl, ReentrancyGuard {
     error NoDepositForKey(address user, uint256 windowId);
     error CliffNotReached(uint64 nowTime, uint64 vestedAt);
     error WithdrawalWindowStillOpen(uint64 nowTime, uint64 withdrawalEnd);
+    error AlreadySentToDisco(address user, uint256 windowId);
     error RateAboveMaxBump(uint256 rate, uint256 cap);
     error BumpAboveMaxBump(uint256 bump, uint256 cap);
     error RateAssuranceFailed(uint256 transmuterTotal, uint256 windowTotal);
@@ -460,7 +479,11 @@ contract Acquisition is MembraneAccessControl, ReentrancyGuard {
         if (newRate > ac.max_bump_rate && newRate > _acquisitionState.current_acquisition_rate) {
             revert RateAboveMaxBump(newRate, ac.max_bump_rate);
         }
-        if (newBumpRate > ac.max_bump_rate) revert BumpAboveMaxBump(newBumpRate, ac.max_bump_rate);
+        // Split cap: the bump cap is BUMP_CAP_BASE (9%) by default and only
+        // rises to BUMP_CAP_ELEVATED (100%) when the Transmuter clears the
+        // TVL + utilization gates. See `_effectiveBumpCap`.
+        uint256 bumpCap = _effectiveBumpCap();
+        if (newBumpRate > bumpCap) revert BumpAboveMaxBump(newBumpRate, bumpCap);
 
         AcquisitionModelState storage s = _acquisitionState;
         bool bumpChanged = newBumpRate != s.bump_rate;
@@ -482,6 +505,43 @@ contract Acquisition is MembraneAccessControl, ReentrancyGuard {
         // invariants and the rate-assurance hook required by Phase F.2.
         _assertCheapInvariants();
         _assertAcquisitionRateAssurance();
+    }
+
+    /// @notice Effective cap on `bump_rate`.
+    /// @dev    Default is BUMP_CAP_BASE (9%); it rises to BUMP_CAP_ELEVATED
+    ///         (100%) only when the Transmuter holds at least BUMP_CAP_TVL_GATE
+    ///         of total deposit value AND its utilization exceeds
+    ///         BUMP_CAP_UTIL_GATE. Both the base and elevated values are then
+    ///         clamped to the configured `max_bump_rate` ceiling, so governance
+    ///         can still lower the absolute maximum.
+    ///
+    ///         Utilization mirrors Rust `get_transmuter_utilization`:
+    ///         `1 - paired_asset_balance / total_deposit_value`. A drained
+    ///         paired (USDC) side ⇒ high utilization.
+    ///
+    ///         If the Transmuter is unwired or its view reverts we stay
+    ///         conservatively at the base cap — the elevated cap requires a
+    ///         positive confirmation of both gates.
+    function _effectiveBumpCap() internal view returns (uint256) {
+        uint256 ceiling = _acquisitionConfig.max_bump_rate;
+        uint256 base = BUMP_CAP_BASE < ceiling ? BUMP_CAP_BASE : ceiling;
+
+        address tr = _protocolConfig.transmuter_contract;
+        if (tr == address(0)) return base;
+
+        try ITransmuterAcquisitionView(tr).vaultInfoForAcquisition() returns (
+            uint256 tvl,
+            uint256 paired
+        ) {
+            if (tvl < BUMP_CAP_TVL_GATE) return base;
+            // utilization = 1 - paired/tvl, in 1e18 units. paired >= tvl ⇒ 0.
+            uint256 utilWad = paired >= tvl ? 0 : 1e18 - (paired * 1e18) / tvl;
+            if (utilWad <= BUMP_CAP_UTIL_GATE) return base;
+            uint256 elevated = BUMP_CAP_ELEVATED < ceiling ? BUMP_CAP_ELEVATED : ceiling;
+            return elevated;
+        } catch {
+            return base;
+        }
     }
 
     /// @notice Claim the accrued MBRN for `(user, windowId)` after the
@@ -513,7 +573,7 @@ contract Acquisition is MembraneAccessControl, ReentrancyGuard {
     /// @notice Route an existing post-cliff deposit's MBRN to Disco. Mirrors
     ///         Quint:480-513. Caller must be the deposit owner; the spec's
     ///         `sender == key.0` precondition is implicit.
-    function sendAcquisitionRewardsToDisco(uint256 windowId, bytes32 asset, uint256 slot, uint256 boostedAmount)
+    function sendAcquisitionRewardsToDisco(uint256 windowId, bytes32 asset, uint256 slot, uint256 /* boostedAmount */ )
         external
         nonReentrant
     {
@@ -524,9 +584,24 @@ contract Acquisition is MembraneAccessControl, ReentrancyGuard {
         }
 
         AcquisitionDeposit storage d = _userDeposits[key];
+        // C5: routing to disco is one-shot per deposit. Without this guard the
+        // function could be re-called on the same deposit to mint repeatedly.
+        if (d.sent_to_disco) revert AlreadySentToDisco(msg.sender, windowId);
+
+        // C5: mint ONLY the deposit's own accrued entitlement, NEVER a
+        // caller-supplied amount. The `boostedAmount` argument is retained for
+        // ABI compatibility but ignored — the prior code minted it directly,
+        // letting any post-cliff depositor mint unbounded MBRN. The entitlement
+        // is materialized by the canonical accrual paths (same source as
+        // `claim()`), and is consumed here so it cannot ALSO be minted via
+        // `claim()` (which would otherwise double-spend the same reward).
+        uint256 sendAmount = d.mbrn_claim_amount_set ? d.mbrn_claim_amount : 0;
+
         d.sent_to_disco = true;
-        d.claimed_mbrn_amount = boostedAmount;
+        d.claimed_mbrn_amount = sendAmount;
         d.claimed_mbrn_amount_set = true;
+        d.mbrn_claim_amount = 0;
+        d.mbrn_claim_amount_set = false;
         d.disco_asset = asset;
         d.disco_asset_set = true;
         d.disco_slot = slot;
@@ -535,11 +610,11 @@ contract Acquisition is MembraneAccessControl, ReentrancyGuard {
         d.disco_deposit_id_set = true;
 
         // Mint MBRN to this contract (Msg_Tokenfactory_Mint to SELF).
-        if (boostedAmount > 0) {
-            Tokenfactory.mint(mbrn, address(this), boostedAmount);
+        if (sendAmount > 0) {
+            Tokenfactory.mint(mbrn, address(this), sendAmount);
         }
 
-        emit RewardsSentToDisco(msg.sender, windowId, asset, slot, boostedAmount);
+        emit RewardsSentToDisco(msg.sender, windowId, asset, slot, sendAmount);
 
         _assertCheapInvariants();
         _assertAcquisitionRateAssurance();

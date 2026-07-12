@@ -134,6 +134,24 @@ function liquidate(uint256 positionId, address positionOwner)
 
 ### B-2 (Critical) — `transmute()` discount-vault drain: paired-asset deposit + transmute extracts CDT minted via deposit
 
+> **DISPOSITION (2026-07-02) — CLOSED, design-intent + P-19 port.** The finding
+> assumed tranche stake must be exit-guaranteed in CDT. Per user-confirmed
+> design intent, **tranche deposits ARE the swap inventory** — stakers are
+> paid the usage fee + revenue precisely for providing `transmute`
+> counterparty liquidity; stake is a denomination-blind value claim with
+> proportional/preferred-fallback exits. Fix shipped: P-19 composition
+> discipline ported (`cdtTargetRatio`/`compositionLeeway` +
+> `_ensureDepositAlignment` in `enterVault` STEP 4c); the swap and
+> `WithdrawAs.CDT` bounds reserve `seniorRefillEscrow` ONLY (the Track 1.D
+> interim bound over-reserved and disabled swaps). Rust's `swap_pool_cdt`
+> accumulator is intentionally NOT ported — under the confirmed design no
+> reserved swap pool exists distinct from stake. Accepted residual: tranche
+> LPs bear paired-asset depeg on swapped-in flow, bounded by the USDC LP
+> floor. Tests: `test_transmute_swapsAgainstTrancheCapital`,
+> `test_transmute_seniorEscrowNeverSwappable`, `test_alignment_*`. Do NOT
+> re-flag swaps-consume-stake in future passes. Same disposition applies to
+> **B-11**.
+
 **Location:** `Transmuter.sol:1077-1182` (transmute), `Transmuter.sol:812-925` (enterVault).
 
 **Description:** `transmute` in the paired→CDT direction credits the caller with CDT at 1:1 minus `usage_fee`, drawing from `cdt.balanceOf(this) - seniorRefillEscrow`. The contract holds CDT from two sources:
@@ -303,6 +321,12 @@ But the gas wasted is significant: large `funds[]` arrays send tokens then ABORT
 ---
 
 ### B-11 (Minor) — `transmute` does not gate paired→CDT against tranche-stake CDT; missing `addRevenue`-style alignment
+
+> **DISPOSITION (2026-07-02) — CLOSED by design intent; see the B-2
+> disposition block above.** `balanceOf − seniorRefillEscrow` is the CORRECT
+> swap bound: tranche capital is deliberately swappable (it is the swap
+> inventory stakers are paid to provide). No `swapPoolCdt` tracking will be
+> added.
 
 **Location:** `Transmuter.sol:1132-1137`.
 

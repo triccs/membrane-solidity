@@ -10,6 +10,9 @@ pragma solidity ^0.8.24;
 ///         - inv_transmutation_balance              : cheap     | revert
 ///         - inv_owner_governance_distinct          : cheap     | revert
 ///         - inv_no_unilateral_capital_loss_path_VS : cheap     | revert (composite)
+///         - inv_founder_minted_under_ratio         : cheap     | revert (CLAIM-SITE ONLY, pre-finalize)
+///         - inv_founder_start_set                  : cheap     | revert
+///         - inv_founder_minted_under_final         : cheap     | revert (post-finalize)
 library VestingInvariants {
     struct Config {
         address owner;
@@ -86,5 +89,47 @@ library VestingInvariants {
         returns (bool)
     {
         return inv_total_allocation_under_cap(totalAllocated, c) && inv_owner_governance_distinct(c);
+    }
+
+    /// COST: cheap (2 SLOAD + 1 STATICCALL at the callsite) | FAIL-MODE: revert (CLAIM-SITE ONLY)
+    /// @dev PORT-ONLY (`quint/organs/vesting.qnt` inv_founder_minted_under_max_basis
+    ///      is the burn-robust ghost form). `founderMinted ≤ 9% · basis` where
+    ///      `basis = totalSupply − founderMinted`. Checked ONLY at the end of
+    ///      `withdrawFounderUnlocked` — an external BURNER_ROLE burn can shrink
+    ///      the basis and transiently break this bound with no founder action,
+    ///      so it must NOT join the global `_checkInvariants()` tail.
+    ///      9e16/1e18 mirrors MembraneConstants.FOUNDER_VEST_RATIO over
+    ///      DECIMAL_FRACTIONAL; `basis * 9e16` cannot overflow for any
+    ///      reachable MBRN supply (would need ~1.3e42 whole tokens).
+    function inv_founder_minted_under_ratio(uint256 founderMinted, uint256 basis)
+        internal
+        pure
+        returns (bool)
+    {
+        return founderMinted <= (basis * 9e16) / 1e18;
+    }
+
+    /// COST: cheap (2 SLOAD) | FAIL-MODE: revert
+    /// @dev PORT-ONLY. Founder configured ⇒ vest-start timestamp recorded.
+    function inv_founder_start_set(address founder, uint64 founderVestStart)
+        internal
+        pure
+        returns (bool)
+    {
+        return founder == address(0) || founderVestStart != 0;
+    }
+
+    /// COST: cheap (2 SLOAD) | FAIL-MODE: revert
+    /// @dev PORT-ONLY. Once `finalizeFounderVest` freezes the entitlement
+    ///      at the 4-year end, cumulative founder mints never exceed it.
+    ///      Burn-robust (the ceiling is a fixed IOU, not supply-relative),
+    ///      so this joins the global `_checkInvariants()` tail — guarded by
+    ///      the finalized flag at the callsite.
+    function inv_founder_minted_under_final(uint256 founderMinted, uint256 finalEntitlement)
+        internal
+        pure
+        returns (bool)
+    {
+        return founderMinted <= finalEntitlement;
     }
 }

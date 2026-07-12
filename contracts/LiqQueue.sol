@@ -309,6 +309,9 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     constructor(address owner_, address governance_, IERC20 bidAsset_, Config memory cfg) {
         _initAccessControl(owner_, governance_);
         if (address(bidAsset_) == address(0)) revert ZeroAmount();
+        // H7: reject a zero minimum bid at genesis (dust-spam floor). Governance
+        // changes go through the same guard in `_applyConfigChange`.
+        if (cfg.minimumBid == 0) revert ZeroAmount();
         cfg.bidAsset = bidAsset_;
         // Phase O Stream 3.A — cross-organ wiring goes through `initialize`,
         // not the constructor. Zero the positions-contract pointer.
@@ -358,7 +361,11 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         if (fieldId == bytes32("liqqueue.waiting_period")) {
             config.waitingPeriod = abi.decode(newValue, (uint64));
         } else if (fieldId == bytes32("liqqueue.minimum_bid")) {
-            config.minimumBid = abi.decode(newValue, (uint256));
+            uint256 mb = abi.decode(newValue, (uint256));
+            // H7: a zero/dust minimum bid is the lever that lets dust-bid spam
+            // approach the active-bid cap cheaply; require a non-zero floor.
+            if (mb == 0) revert ZeroAmount();
+            config.minimumBid = mb;
         } else if (fieldId == bytes32("liqqueue.maximum_waiting_bids")) {
             config.maximumWaitingBids = abi.decode(newValue, (uint256));
         } else if (fieldId == bytes32("liqqueue.positions_contract")) {

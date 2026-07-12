@@ -643,6 +643,30 @@ contract LtvDiscoTest is Test {
         assertEq(paid2, 0);
     }
 
+    /// @notice REGRESSION (C2): a depositor who joins AFTER revenue has accrued
+    ///         must not be able to claim a slice of that pre-existing pool.
+    ///         Pre-fix, `revenueClaimedOf[BOB]` defaulted to 0, so BOB's
+    ///         `share = pool * bobVt / totalVt` was fully claimable — letting a
+    ///         same-block deposit snipe revenue earned entirely by ALICE. The
+    ///         fix checkpoints BOB's watermark at deposit time.
+    function test_submitDeposit_C2_freshDepositCannotSnipeRevenue() public {
+        // ALICE deposits, then revenue accrues to the pool (earned by ALICE).
+        _seed(ALICE, ATOM, 100e18);
+        vm.prank(REVDIST);
+        disco.addRevenue(ATOM, 10e18);
+
+        // BOB deposits an EQUAL stake AFTER the revenue accrued, then claims.
+        _seed(BOB, ATOM, 100e18);
+        uint256 bobPaid = disco.claimRevenueForUser(BOB, ATOM);
+        assertEq(bobPaid, 0, "C2: late depositor claims nothing from pre-existing revenue");
+
+        // Fresh revenue added after BOB joins IS shared pro-rata (50/50).
+        vm.prank(REVDIST);
+        disco.addRevenue(ATOM, 4e18);
+        uint256 bobPaid2 = disco.claimRevenueForUser(BOB, ATOM);
+        assertEq(bobPaid2, 2e18, "C2: late depositor shares only revenue accrued after joining");
+    }
+
     function test_claimRevenueForUser_zero_when_no_vt() public {
         uint256 paid = disco.claimRevenueForUser(ALICE, ATOM);
         assertEq(paid, 0);

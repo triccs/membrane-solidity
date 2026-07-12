@@ -141,6 +141,10 @@ contract MockCapQueue is ILiqQueueLiquidate {
         if (recv > maxAmount) recv = maxAmount; // respect the cap
         return (recv, recv); // price 1: sold == received (good price)
     }
+
+    function totalBidSupply(bytes32) external pure returns (uint256) {
+        return type(uint256).max;
+    }
 }
 
 /// @notice F1 step 2 — flag-ON integration: prove the cascade targets the

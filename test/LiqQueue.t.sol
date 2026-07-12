@@ -191,6 +191,32 @@ contract LiqQueueTest is Test {
         assertEq(proxy, address(0xBEEFBE));
     }
 
+    /// @notice REGRESSION (H7): a zero minimum bid is the lever that lets
+    ///         dust-bid spam approach the per-slot bid count cheaply (each active
+    ///         bid is ≥ minimumBid, so the count is bounded by
+    ///         bidThreshold/minimumBid — unbounded when minimumBid can be 0).
+    ///         The constructor and the timelocked config path both reject it.
+    function test_constructor_H7_RejectsZeroMinimumBid() public {
+        LiqQueue.Config memory cfg = LiqQueue.Config({
+            positionsContract: POSITIONS,
+            osmosisProxyContract: address(0),
+            waitingPeriod: 1 days,
+            bidAsset: IERC20(address(0)),
+            minimumBid: 0,
+            maximumWaitingBids: 4
+        });
+        vm.expectRevert(LiqQueue.ZeroAmount.selector);
+        new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg);
+    }
+
+    function test_config_H7_RejectsZeroMinimumBid() public {
+        vm.prank(OWNER);
+        q.requestConfigChange(bytes32("liqqueue.minimum_bid"), abi.encode(uint256(0)));
+        skip(14 days + 1);
+        vm.expectRevert(LiqQueue.ZeroAmount.selector);
+        q.executeConfigChange(bytes32("liqqueue.minimum_bid"));
+    }
+
     function test_ApplyConfigChange_UnknownField() public {
         vm.prank(OWNER);
         q.requestConfigChange(bytes32("liqqueue.unknown"), abi.encode(uint256(1)));

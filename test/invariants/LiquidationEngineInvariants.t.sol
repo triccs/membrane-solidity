@@ -88,6 +88,10 @@ contract NoopLq is ILiqQueueLiquidate {
     function liquidate(bytes32, uint256, uint256, address) external pure returns (uint256, uint256) {
         return (0, 0);
     }
+
+    function totalBidSupply(bytes32) external pure returns (uint256) {
+        return type(uint256).max;
+    }
 }
 
 contract NoopSink is ICdpBadDebtSink {

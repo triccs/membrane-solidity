@@ -164,10 +164,10 @@ module revenue_flow {
   // deduplication folds RD::config' and CDP::config' into the same slot,
   // so setting RD::config' here is sufficient — we never read CDP::config.)
   pure val DEFAULT_REVENUE_SPLIT: RD::RevenueSplit = {
-    disco_ratio:   16 * (DECIMAL_FRACTIONAL / 100),    // 16%
+    disco_ratio:   20 * (DECIMAL_FRACTIONAL / 100),    // 20%
     junior_ratio:  64 * (DECIMAL_FRACTIONAL / 100),    // 64%
     senior_ratio:  16 * (DECIMAL_FRACTIONAL / 100),    // 16%
-    reserve_ratio:  4 * (DECIMAL_FRACTIONAL / 100),    //  4%
+    reserve_ratio:   0 * (DECIMAL_FRACTIONAL / 100),   //  0% (reserve unfunded by default)
   }
 
   pure val DEFAULT_RD_CONFIG: RD::Config = {

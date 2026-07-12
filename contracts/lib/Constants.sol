@@ -98,11 +98,11 @@ library MembraneConstants {
     /// @dev    REMEDIATION (Phase O Stream 3.D — `setRevenueDispersalWindow`
     ///         deletion): the runtime setter let governance retune the
     ///         distribute() throttle out-of-band. Pinning the window as a
-    ///         protocol constant removes the surface. 1 day matches the
-    ///         spec recommendation and amortises the per-block fragmentation
-    ///         loss without holding revenue back from the senior/junior
-    ///         tranches for unreasonable spans.
-    uint64 internal constant REVENUE_DISPERSAL_WINDOW_S = 1 days;
+    ///         protocol constant removes the surface. 7 days amortises the
+    ///         per-block fragmentation loss and batches revenue into weekly
+    ///         distributions (also the cadence at which open bad-debt holes
+    ///         are recapitalized — see BAD_DEBT_WATERFALL.md global recap).
+    uint64 internal constant REVENUE_DISPERSAL_WINDOW_S = 7 days;
 
     // -----------------------------------------------------------------
     // Recommended defaults — used by AccessControl.sol's timelocked
@@ -142,4 +142,28 @@ library MembraneConstants {
     ///         governance — `_registerAsset` validates against this AND
     ///         the global `MAX_LTV_HARD_CAP`.
     uint256 internal constant MAX_STARTING_LTV = 4e17;
+
+    // -----------------------------------------------------------------
+    // Founder vest + revenue share (PORT-ONLY: no Rust analogue).
+    // MBRN has no hard max supply (the debt auction may mint past the
+    // soft cap), so the founder allocation is supply-PROPORTIONAL, not
+    // a fixed amount. See `quint/organs/vesting.qnt` founder actions and
+    // `specs/verbose/03-auxiliary-economic.md` §3.7.
+    // -----------------------------------------------------------------
+
+    /// @notice 9% — founder vest ratio. At full vest the founder may have
+    ///         minted at most 9% of the NON-FOUNDER supply basis
+    ///         (totalSupply − founderMinted), ≈ 8.26% of total supply at
+    ///         the fixed point. Pinned as a protocol constant: governance
+    ///         cannot retune the founder entitlement.
+    uint256 internal constant FOUNDER_VEST_RATIO = 9e16;
+
+    /// @notice 1% — founder revenue skim, taken off the top of each
+    ///         RevenueDistributor distribution until `founderRevenueExpiry`.
+    uint256 internal constant FOUNDER_REVENUE_RATIO = 1e16;
+
+    /// @notice 4 years (4 × 365 days = 126_144_000 s) — founder vest
+    ///         duration AND the lifetime of the revenue skim. Matches the
+    ///         365-day year used by SECONDS_PER_YEAR conventions elsewhere.
+    uint64 internal constant FOUNDER_VEST_DURATION_S = 1460 days;
 }

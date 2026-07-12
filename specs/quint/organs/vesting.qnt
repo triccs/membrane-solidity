@@ -10,12 +10,23 @@
 //   packages/membrane/src/vesting.rs            (Config, ExecuteMsg, types)
 //   packages/membrane/src/types.rs:882-915      (VestingPeriod, Allocation, Recipient)
 //
-// Solidity-port note: vesting has TWO mint paths:
+// Solidity-port note: vesting has THREE mint paths:
 //   1) Legacy: per-recipient `Allocation` via osmosis_proxy.MintTokens.
 //   2) Transmutation: per-week `VestingSchedule` via neutron_proxy.MintTokens,
 //      gated by an old-MBRN burn invariant (OLD_MBRN_RECEIVED - MINTED_MBRN ==
 //      TOTAL_OLD_MBRN). The Solidity port should keep these as separate
 //      functions to preserve the auditability boundary.
+//   3) PORT-ONLY founder proportional vest (no Rust analogue): MBRN has no
+//      hard max supply, so the founder allocation is supply-PROPORTIONAL:
+//        claimable(t) = min(elapsed/4y, 1) * 9% * (supply - founder_minted)
+//                       - founder_minted, clamped >= 0.
+//      The basis excludes founder mints, so it is INVARIANT under founder
+//      claims; holding to t = 4y yields exactly 9% of the non-founder supply.
+//      The vest total does NOT grow past the 4-year end: the permissionless
+//      FinalizeFounderVest crank freezes the entitlement at 9% * basis the
+//      moment it runs at/after the end. (Solidity auto-finalizes on a claim
+//      at/after the end — modeled here as Finalize;Claim sequencing: claims
+//      with elapsed >= duration are guarded on founder_finalized.)
 module vesting {
   import types.*          from "../lib/types"
   import money.*          from "../lib/money"
@@ -75,7 +86,18 @@ module vesting {
   var minted_mbrn:        Uint128
   var total_old_mbrn:     Uint128
 
-  action init(cfg: Config): bool = all {
+  // --- PORT-ONLY founder proportional vest state (Vesting.sol) ---
+  var founder:            Option[Addr]   // None => path disabled
+  var founder_vest_start: Timestamp
+  var founder_minted:     Uint128        // cumulative founder-path mints
+  var founder_finalized:  bool           // FinalizeFounderVest has run
+  var founder_final_entitlement: Uint128 // frozen mint ceiling at finalize
+  var mbrn_total_supply:  Uint128        // model of MembraneToken.totalSupply()
+  // Ghost (not contract state): max over claims of the floored entitlement
+  // floor(9% * v(t) * basis). Burn-robust bound for founder_minted.
+  var max_claim_entitled: Uint128
+
+  action init(cfg: Config, founder_addr: Option[Addr]): bool = all {
     config' = cfg,
     recipients' = List(),
     ownership_transfer' = None,
@@ -83,6 +105,13 @@ module vesting {
     old_mbrn_received' = 0,
     minted_mbrn' = 0,
     total_old_mbrn' = 0,
+    founder' = founder_addr,
+    founder_vest_start' = 0,
+    founder_minted' = 0,
+    founder_finalized' = false,
+    founder_final_entitlement' = 0,
+    mbrn_total_supply' = 0,
+    max_claim_entitled' = 0,
     block_time' = 0,
     block_height' = 0,
     balances' = Map(),
@@ -123,6 +152,26 @@ module vesting {
       sat_sub(unlocked, withdrawn)
     }
     else sat_sub(total, withdrawn)
+  }
+
+  // --- PORT-ONLY founder vest constants (contracts/lib/Constants.sol) ---
+  pure val FOUNDER_VEST_RATIO: Decimal = 90000000000000000   // 9e16 = 9%
+  pure val FOUNDER_VEST_DURATION_S: int = 126144000          // 4 * 365 days
+
+  // Founder unlock formula (Vesting.sol unlockedFounderFor). Single floor,
+  // mirroring MembraneMath.mulRatio(basis, ratio * elapsed, 1e18 * duration).
+  pure def founder_entitled(basis: Uint128, elapsed_clamped: int): Uint128 =
+    (basis * FOUNDER_VEST_RATIO * elapsed_clamped)
+      / (DECIMAL_FRACTIONAL * FOUNDER_VEST_DURATION_S)
+
+  pure def founder_unlocked_amount(supply: Uint128, f_minted: Uint128,
+                                    start: Timestamp, now: Timestamp): Uint128 = {
+    val elapsed_raw: int = if (now > start) now - start else 0
+    // Inclusive clamp: elapsed == duration is fully vested, and v stays 1 forever.
+    val elapsed: int = if (elapsed_raw > FOUNDER_VEST_DURATION_S)
+                          FOUNDER_VEST_DURATION_S else elapsed_raw
+    val basis: Uint128 = sat_sub(supply, f_minted)   // saturating: burns can shrink supply
+    sat_sub(founder_entitled(basis, elapsed), f_minted)
   }
 
   pure def alloc_amount(o: Option[Allocation]): Uint128 =
@@ -195,6 +244,13 @@ module vesting {
     old_mbrn_received' = old_mbrn_received,
     minted_mbrn' = minted_mbrn,
     total_old_mbrn' = total_old_mbrn,
+    founder' = founder,
+    founder_vest_start' = founder_vest_start,
+    founder_minted' = founder_minted,
+    mbrn_total_supply' = mbrn_total_supply,
+    founder_finalized' = founder_finalized,
+    founder_final_entitlement' = founder_final_entitlement,
+    max_claim_entitled' = max_claim_entitled,
     block_time' = block_time, block_height' = block_height,
     balances' = balances, msg_queue' = msg_queue, pending_reply' = pending_reply,
   }
@@ -214,6 +270,13 @@ module vesting {
       old_mbrn_received' = old_mbrn_received,
       minted_mbrn' = minted_mbrn,
       total_old_mbrn' = total_old_mbrn,
+      founder' = founder,
+      founder_vest_start' = founder_vest_start,
+      founder_minted' = founder_minted,
+      mbrn_total_supply' = mbrn_total_supply,
+      founder_finalized' = founder_finalized,
+      founder_final_entitlement' = founder_final_entitlement,
+      max_claim_entitled' = max_claim_entitled,
       block_time' = block_time, block_height' = block_height,
       balances' = balances, msg_queue' = msg_queue, pending_reply' = pending_reply,
     }
@@ -265,6 +328,13 @@ module vesting {
       old_mbrn_received' = old_mbrn_received,
       minted_mbrn' = minted_mbrn,
       total_old_mbrn' = total_old_mbrn,
+      founder' = founder,
+      founder_vest_start' = founder_vest_start,
+      founder_minted' = founder_minted,
+      mbrn_total_supply' = mbrn_total_supply,
+      founder_finalized' = founder_finalized,
+      founder_final_entitlement' = founder_final_entitlement,
+      max_claim_entitled' = max_claim_entitled,
       block_time' = block_time, block_height' = block_height,
       balances' = balances, msg_queue' = msg_queue, pending_reply' = pending_reply,
     }
@@ -307,6 +377,13 @@ module vesting {
       old_mbrn_received' = old_mbrn_received,
       minted_mbrn' = minted_mbrn,
       total_old_mbrn' = total_old_mbrn,
+      founder' = founder,
+      founder_vest_start' = founder_vest_start,
+      founder_minted' = founder_minted,
+      mbrn_total_supply' = mbrn_total_supply + unlocked,   // legacy path mints
+      founder_finalized' = founder_finalized,
+      founder_final_entitlement' = founder_final_entitlement,
+      max_claim_entitled' = max_claim_entitled,
       block_time' = block_time, block_height' = block_height,
       balances' = balances, pending_reply' = pending_reply,
     }
@@ -352,6 +429,13 @@ module vesting {
       minted_mbrn' = minted_mbrn,
       config' = config, recipients' = recipients,
       ownership_transfer' = ownership_transfer,
+      founder' = founder,
+      founder_vest_start' = founder_vest_start,
+      founder_minted' = founder_minted,
+      mbrn_total_supply' = mbrn_total_supply,
+      founder_finalized' = founder_finalized,
+      founder_final_entitlement' = founder_final_entitlement,
+      max_claim_entitled' = max_claim_entitled,
       block_time' = block_time, block_height' = block_height,
       balances' = balances, msg_queue' = msg_queue, pending_reply' = pending_reply,
     }
@@ -381,6 +465,13 @@ module vesting {
       config' = config, recipients' = recipients,
       ownership_transfer' = ownership_transfer,
       old_mbrn_received' = old_mbrn_received,
+      founder' = founder,
+      founder_vest_start' = founder_vest_start,
+      founder_minted' = founder_minted,
+      mbrn_total_supply' = mbrn_total_supply + total_unlocked,   // transmutation path mints
+      founder_finalized' = founder_finalized,
+      founder_final_entitlement' = founder_final_entitlement,
+      max_claim_entitled' = max_claim_entitled,
       block_time' = block_time, block_height' = block_height,
       balances' = balances, pending_reply' = pending_reply,
     }
@@ -400,6 +491,13 @@ module vesting {
     old_mbrn_received' = old_mbrn_received,
     minted_mbrn' = minted_mbrn,
     total_old_mbrn' = total_old_mbrn,
+    founder' = founder,
+    founder_vest_start' = founder_vest_start,
+    founder_minted' = founder_minted,
+    mbrn_total_supply' = mbrn_total_supply,
+    founder_finalized' = founder_finalized,
+    founder_final_entitlement' = founder_final_entitlement,
+    max_claim_entitled' = max_claim_entitled,
     block_time' = block_time, block_height' = block_height,
     balances' = balances, pending_reply' = pending_reply,
   }
@@ -416,6 +514,13 @@ module vesting {
     old_mbrn_received' = old_mbrn_received,
     minted_mbrn' = minted_mbrn,
     total_old_mbrn' = total_old_mbrn,
+    founder' = founder,
+    founder_vest_start' = founder_vest_start,
+    founder_minted' = founder_minted,
+    mbrn_total_supply' = mbrn_total_supply,
+    founder_finalized' = founder_finalized,
+    founder_final_entitlement' = founder_final_entitlement,
+    max_claim_entitled' = max_claim_entitled,
     block_time' = block_time, block_height' = block_height,
     balances' = balances, pending_reply' = pending_reply,
   }
@@ -436,6 +541,13 @@ module vesting {
     old_mbrn_received' = old_mbrn_received,
     minted_mbrn' = minted_mbrn,
     total_old_mbrn' = total_old_mbrn,
+    founder' = founder,
+    founder_vest_start' = founder_vest_start,
+    founder_minted' = founder_minted,
+    mbrn_total_supply' = mbrn_total_supply,
+    founder_finalized' = founder_finalized,
+    founder_final_entitlement' = founder_final_entitlement,
+    max_claim_entitled' = max_claim_entitled,
     block_time' = block_time, block_height' = block_height,
     balances' = balances, pending_reply' = pending_reply,
   }
@@ -452,6 +564,13 @@ module vesting {
     old_mbrn_received' = old_mbrn_received,
     minted_mbrn' = minted_mbrn,
     total_old_mbrn' = total_old_mbrn,
+    founder' = founder,
+    founder_vest_start' = founder_vest_start,
+    founder_minted' = founder_minted,
+    mbrn_total_supply' = mbrn_total_supply,
+    founder_finalized' = founder_finalized,
+    founder_final_entitlement' = founder_final_entitlement,
+    max_claim_entitled' = max_claim_entitled,
     block_time' = block_time, block_height' = block_height,
     balances' = balances, pending_reply' = pending_reply,
   }
@@ -467,6 +586,125 @@ module vesting {
     old_mbrn_received' = old_mbrn_received,
     minted_mbrn' = minted_mbrn,
     total_old_mbrn' = total_old_mbrn,
+    founder' = founder,
+    founder_vest_start' = founder_vest_start,
+    founder_minted' = founder_minted,
+    mbrn_total_supply' = mbrn_total_supply,
+    founder_finalized' = founder_finalized,
+    founder_final_entitlement' = founder_final_entitlement,
+    max_claim_entitled' = max_claim_entitled,
+    block_time' = block_time, block_height' = block_height,
+    balances' = balances, msg_queue' = msg_queue, pending_reply' = pending_reply,
+  }
+
+  // --- WithdrawFounderUnlocked (PORT-ONLY: Vesting.sol) ---
+  // Founder claims the currently-unlocked proportional MBRN. Mints via the
+  // same tokenfactory path as the legacy allocations. Basis (supply -
+  // founder_minted) is invariant under this action: supply and founder_minted
+  // both grow by `unlocked`, so an immediate re-claim yields 0.
+  // Post-end claims require founder_finalized (Solidity auto-finalizes on
+  // claim; the model reaches the same states via Finalize;Claim sequencing).
+  // Once finalized, the claim draws from the FROZEN ceiling only.
+  action WithdrawFounderUnlocked(sender: Addr): bool = {
+    val auth_ok: bool = match founder {
+      | Some(f) => sender == f
+      | None => false
+    }
+    val elapsed_raw: int = if (block_time > founder_vest_start)
+                              block_time - founder_vest_start else 0
+    val elapsed: int = if (elapsed_raw > FOUNDER_VEST_DURATION_S)
+                          FOUNDER_VEST_DURATION_S else elapsed_raw
+    val basis: Uint128 = sat_sub(mbrn_total_supply, founder_minted)
+    val entitled: Uint128 = if (founder_finalized)
+                               founder_final_entitlement
+                             else founder_entitled(basis, elapsed)
+    val unlocked: Uint128 = sat_sub(entitled, founder_minted)
+    all {
+      auth_ok,
+      // Mirror of the Solidity auto-finalize: at/after the end, a claim
+      // only proceeds from the frozen ceiling.
+      elapsed_raw < FOUNDER_VEST_DURATION_S or founder_finalized,
+      unlocked > 0,
+      founder_minted' = founder_minted + unlocked,
+      mbrn_total_supply' = mbrn_total_supply + unlocked,
+      max_claim_entitled' = if (entitled > max_claim_entitled)
+                               entitled else max_claim_entitled,
+      msg_queue' = msg_queue.append(Msg_Tokenfactory_Mint({
+        denom: config.mbrn_denom, to: sender, amount: unlocked
+      })),
+      config' = config, recipients' = recipients,
+      ownership_transfer' = ownership_transfer,
+      vesting_schedules' = vesting_schedules,
+      old_mbrn_received' = old_mbrn_received,
+      minted_mbrn' = minted_mbrn,
+      total_old_mbrn' = total_old_mbrn,
+      founder' = founder,
+      founder_vest_start' = founder_vest_start,
+      founder_finalized' = founder_finalized,
+      founder_final_entitlement' = founder_final_entitlement,
+      block_time' = block_time, block_height' = block_height,
+      balances' = balances, pending_reply' = pending_reply,
+    }
+  }
+
+  // --- FinalizeFounderVest (PORT-ONLY: Vesting.sol, permissionless) ---
+  // Freezes the founder entitlement at 9% of the basis observed when the
+  // crank runs at/after the 4-year end. The vest total never grows again.
+  // max(entitled, founder_minted) handles a basis burned below the level
+  // backing prior claims (no clawback; claimable is simply 0).
+  action FinalizeFounderVest(sender: Addr): bool = {
+    val elapsed_raw: int = if (block_time > founder_vest_start)
+                              block_time - founder_vest_start else 0
+    val basis: Uint128 = sat_sub(mbrn_total_supply, founder_minted)
+    val entitled_now: Uint128 = founder_entitled(basis, FOUNDER_VEST_DURATION_S)
+    val frozen: Uint128 = if (entitled_now > founder_minted)
+                             entitled_now else founder_minted
+    all {
+      founder != None,
+      not(founder_finalized),
+      elapsed_raw >= FOUNDER_VEST_DURATION_S,
+      founder_finalized' = true,
+      founder_final_entitlement' = frozen,
+      // The frozen ceiling is itself an entitlement observed at the crank —
+      // feed the ghost so the max-basis bound stays inductive.
+      max_claim_entitled' = if (frozen > max_claim_entitled)
+                               frozen else max_claim_entitled,
+      config' = config, recipients' = recipients,
+      ownership_transfer' = ownership_transfer,
+      vesting_schedules' = vesting_schedules,
+      old_mbrn_received' = old_mbrn_received,
+      minted_mbrn' = minted_mbrn,
+      total_old_mbrn' = total_old_mbrn,
+      founder' = founder,
+      founder_vest_start' = founder_vest_start,
+      founder_minted' = founder_minted,
+      mbrn_total_supply' = mbrn_total_supply,
+      block_time' = block_time, block_height' = block_height,
+      balances' = balances, msg_queue' = msg_queue, pending_reply' = pending_reply,
+    }
+  }
+
+  // --- ExternalSupplyChange (PORT-ONLY model action) ---
+  // Exogenous MBRN mint (delta > 0) or burn (delta < 0) by OTHER organs
+  // (staking rewards, debt auction, acquisition, BURNER_ROLE burns). Gives
+  // the model checker the supply-growth AND supply-shrink branches that the
+  // founder formula's clamps depend on.
+  action ExternalSupplyChange(delta: int): bool = all {
+    delta != 0,
+    mbrn_total_supply + delta >= 0,
+    mbrn_total_supply' = mbrn_total_supply + delta,
+    config' = config, recipients' = recipients,
+    ownership_transfer' = ownership_transfer,
+    vesting_schedules' = vesting_schedules,
+    old_mbrn_received' = old_mbrn_received,
+    minted_mbrn' = minted_mbrn,
+    total_old_mbrn' = total_old_mbrn,
+    founder' = founder,
+    founder_vest_start' = founder_vest_start,
+    founder_minted' = founder_minted,
+    founder_finalized' = founder_finalized,
+    founder_final_entitlement' = founder_final_entitlement,
+    max_claim_entitled' = max_claim_entitled,
     block_time' = block_time, block_height' = block_height,
     balances' = balances, msg_queue' = msg_queue, pending_reply' = pending_reply,
   }
@@ -501,12 +739,34 @@ module vesting {
     inv_total_allocation_under_cap and
     inv_owner_governance_distinct
 
+  // --- PORT-ONLY founder vest invariants ---
+
+  // Burn-robust bound: founder_minted never exceeds the LARGEST floored
+  // entitlement 9% * v(t) * basis(t) observed at any claim. (The plain
+  // "founder_minted <= 9% * current basis" bound is claim-site-only in the
+  // contract because an external burn can transiently break it with no
+  // founder action — this ghost version holds globally.)
+  val inv_founder_minted_under_max_basis: bool =
+    founder_minted <= max_claim_entitled
+
+  // Founder path disabled => no founder mints, ever.
+  val inv_founder_disabled_no_mints: bool =
+    founder != None or founder_minted == 0
+
+  // Post-finalize the frozen ceiling is a fixed IOU: founder_minted can
+  // never exceed it, regardless of later supply moves (burn-robust).
+  val inv_founder_final_frozen: bool =
+    not(founder_finalized) or founder_minted <= founder_final_entitlement
+
   val safety: bool =
     inv_total_allocation_under_cap and
     inv_amount_withdrawn_under_amount and
     inv_schedule_withdrawn_under_total and
     inv_transmutation_balance and
-    inv_no_unilateral_capital_loss_path_VS
+    inv_no_unilateral_capital_loss_path_VS and
+    inv_founder_minted_under_max_basis and
+    inv_founder_disabled_no_mints and
+    inv_founder_final_frozen
 
   action step: bool = all {
     advance_time(1),
@@ -517,5 +777,12 @@ module vesting {
     old_mbrn_received' = old_mbrn_received,
     minted_mbrn' = minted_mbrn,
     total_old_mbrn' = total_old_mbrn,
+    founder' = founder,
+    founder_vest_start' = founder_vest_start,
+    founder_minted' = founder_minted,
+    mbrn_total_supply' = mbrn_total_supply,
+    founder_finalized' = founder_finalized,
+    founder_final_entitlement' = founder_final_entitlement,
+    max_claim_entitled' = max_claim_entitled,
   }
 }

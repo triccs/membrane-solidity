@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {MembraneAccessControl} from "./lib/AccessControl.sol";
+import {MembraneConstants} from "./lib/Constants.sol";
 import {MembraneMath} from "./lib/Math.sol";
 import {Tokenfactory} from "./lib/Tokenfactory.sol";
 import {VestingInvariants} from "./invariants/VestingInvariants.sol";
@@ -33,10 +34,31 @@ interface IGovernanceForwarder {
 
 /// @title  Vesting
 /// @notice Solidity port of `specs/quint/organs/vesting.qnt`. MBRN vesting
-///         with two parallel mint paths kept SEPARATE for auditability:
-///         (1) Legacy per-recipient `Allocation` (cliff + linear), and
+///         with three parallel mint paths kept SEPARATE for auditability:
+///         (1) Legacy per-recipient `Allocation` (cliff + linear),
 ///         (2) Per-week `VestingSchedule` minted against burned old-MBRN
-///             (the "transmutation" path).
+///             (the "transmutation" path), and
+///         (3) PORT-ONLY founder proportional vest (no Rust analogue):
+///             MBRN has no hard max supply, so the founder allocation is
+///             supply-PROPORTIONAL — over 4 years linearly up to 9% of the
+///             non-founder supply basis (totalSupply − founderMinted).
+///             At the fixed point the founder holds 0.09/1.09 ≈ 8.26% of
+///             TOTAL supply — the 9% is of the basis, by design; do not
+///             "fix" this. The vest total does NOT grow past the 4-year
+///             end: the permissionless `finalizeFounderVest` crank freezes
+///             the entitlement at `⌊9% · basis⌋` the moment it is called at
+///             or after the end (claims at/after the end auto-finalize
+///             first). Until the crank runs, the entitlement keeps tracking
+///             the basis — cranking promptly at the end is in the
+///             protocol's interest and anyone may do it. The founder path
+///             does NOT consume `total_allocation_cap`: that cap bounds
+///             the fixed-amount `totalAllocated` ledger, while the founder
+///             entitlement is supply-relative (folding it into the cap
+///             would brick claims once supply outgrows the cap headroom).
+///             Precedent: the transmutation path also mints outside the
+///             cap. It is bounded by its own claim-site invariant
+///             `inv_founder_minted_under_ratio` (pre-finalize) and by
+///             `inv_founder_minted_under_final` (post-finalize) instead.
 /// @dev    Holds `MINTER_ROLE` on the MBRN ERC20. Per the master plan,
 ///         Vesting has NO rate-assurance check (no vault), so
 ///         `VestingInvariants` is invoked only from the Foundry handler at
@@ -121,6 +143,24 @@ contract Vesting is MembraneAccessControl, ReentrancyGuard {
     ///         `oldMbrnReceived - mintedMbrn` by `inv_transmutation_balance`.
     uint256 public totalOldMbrn;
 
+    // --- PORT-ONLY founder proportional vest (no Rust analogue) ---
+    // quint/organs/vesting.qnt WithdrawFounderUnlocked.
+
+    /// @notice The founder address. Zero ⇒ founder path disabled.
+    address public founder;
+    /// @notice Pending founder for the 2-step key rotation.
+    address public pendingFounder;
+    /// @notice Vest-curve start, stamped at construction when `founder != 0`.
+    uint64 public founderVestStart;
+    /// @notice Cumulative MBRN minted via `withdrawFounderUnlocked`.
+    uint256 public founderMinted;
+    /// @notice True once `finalizeFounderVest` has frozen the entitlement.
+    bool public founderVestFinalized;
+    /// @notice Frozen cumulative mint ceiling, snapshotted at finalize:
+    ///         `max(⌊9% · basis⌋, founderMinted)` at the crank moment. After
+    ///         finalize the vest total NEVER grows with supply again.
+    uint256 public founderFinalEntitlement;
+
     /// @notice One day in seconds.
     uint256 internal constant DAY_S = 86_400;
     /// @notice One week in seconds (used for `week_id` bucketing).
@@ -143,6 +183,11 @@ contract Vesting is MembraneAccessControl, ReentrancyGuard {
     error UnknownConfigField(bytes32 fieldId);
     error StakingNotSet();
     error GovernanceForwarderNotSet();
+    error FounderNotSet();
+    error NotFounder();
+    error NotPendingFounder();
+    error FounderVestNotEnded(uint256 endsAt);
+    error FounderVestAlreadyFinalized();
 
     // =================================================================
     // Runtime invariant violation errors (PHASE-N1).
@@ -152,6 +197,9 @@ contract Vesting is MembraneAccessControl, ReentrancyGuard {
     error InvariantViolation_inv_transmutation_balance();
     error InvariantViolation_inv_owner_governance_distinct();
     error InvariantViolation_inv_no_unilateral_capital_loss_path_VS();
+    error InvariantViolation_inv_founder_minted_under_ratio();
+    error InvariantViolation_inv_founder_start_set();
+    error InvariantViolation_inv_founder_minted_under_final();
 
     // -----------------------------------------------------------------
     // Events
@@ -171,6 +219,10 @@ contract Vesting is MembraneAccessControl, ReentrancyGuard {
     event StakingClaimForwarded(address indexed recipient);
     event ProposalForwarded(address indexed proposer);
     event VoteForwarded(address indexed voter, uint256 proposalId);
+    event FounderUnlockedWithdrawn(address indexed founder, uint256 amount, uint256 newFounderMinted);
+    event FounderTransferProposed(address indexed current, address indexed proposed);
+    event FounderTransferAccepted(address indexed previous, address indexed current);
+    event FounderVestFinalized(uint256 basisAtFinalize, uint256 finalEntitlement);
 
     // -----------------------------------------------------------------
     // Modifiers
@@ -193,16 +245,25 @@ contract Vesting is MembraneAccessControl, ReentrancyGuard {
     // Constructor
     // -----------------------------------------------------------------
 
+    /// @param founder_ Founder for the PORT-ONLY proportional vest path.
+    ///        Zero disables the path. Set at construction (not `initialize`,
+    ///        which is reserved for one-shot cross-organ wiring) so the
+    ///        4-year vest clock starts at deploy time.
     constructor(
         address owner_,
         address governance_,
         IERC20 mbrn_,
-        uint256 totalAllocationCap_
+        uint256 totalAllocationCap_,
+        address founder_
     ) {
         _initAccessControl(owner_, governance_);
         if (address(mbrn_) == address(0)) revert ZeroAddress();
         mbrn = mbrn_;
         total_allocation_cap = totalAllocationCap_;
+        if (founder_ != address(0)) {
+            founder = founder_;
+            founderVestStart = uint64(block.timestamp);
+        }
     }
 
     // -----------------------------------------------------------------
@@ -275,8 +336,17 @@ contract Vesting is MembraneAccessControl, ReentrancyGuard {
         Allocation storage a = _allocations[recipient];
         if (a.exists) {
             // Top-up: amount += amount, vesting_period & start unchanged.
+            // This is the intentional permissionless top-up path (reuses the
+            // existing VP); see test_AddAllocation_TopUp_PermissionlessPath.
             a.amount += amount;
         } else {
+            // C4: CREATING a new allocation is owner-only, regardless of
+            // `vp_provided`. The prior code only gated the `vp_provided` branch,
+            // so a non-owner calling with `vp_provided == false` could create a
+            // brand-new allocation with a {0,0} (instantly-vested) schedule and
+            // mint cap-headroom MBRN via withdrawUnlocked(). The non-owner path
+            // is a TOP-UP of an existing allocation only.
+            if (msg.sender != owner) revert NotOwner();
             VestingPeriod memory vp = vp_provided ? vp_in : VestingPeriod({cliff_days: 0, linear_days: 0});
             a.amount = amount;
             a.amount_withdrawn = 0;
@@ -394,6 +464,107 @@ contract Vesting is MembraneAccessControl, ReentrancyGuard {
         Tokenfactory.mint(mbrn, msg.sender, totalUnlocked);
         emit VestedUnlockedWithdrawn(msg.sender, totalUnlocked);
         _checkInvariants();
+    }
+
+    // -----------------------------------------------------------------
+    // WithdrawFounderUnlocked (founder) — PORT-ONLY,
+    // quint/organs/vesting.qnt WithdrawFounderUnlocked
+    // -----------------------------------------------------------------
+
+    /// @notice Founder claims the currently-unlocked proportional MBRN.
+    /// @dev    Pre-finalize: claimable = min(elapsed/4y, 1) · 9% ·
+    ///         (totalSupply − founderMinted) − founderMinted, clamped ≥ 0
+    ///         (see `unlockedFounderFor`). The basis excludes founder mints,
+    ///         so it is INVARIANT under this call (supply and founderMinted
+    ///         both grow by `unlocked`) — an immediate re-claim yields 0 and
+    ///         claim frequency gains nothing while the basis is
+    ///         non-decreasing. Post-finalize: claimable =
+    ///         founderFinalEntitlement − founderMinted (frozen — the vest
+    ///         total never grows past the 4-year end). A claim at/after the
+    ///         end auto-finalizes FIRST so it is paid from the frozen
+    ///         ceiling, never a rebased basis. Does NOT touch
+    ///         `totalAllocated` / `total_allocation_cap` (supply-relative
+    ///         path; see the contract header).
+    function withdrawFounderUnlocked() external nonReentrant {
+        if (founder == address(0)) revert FounderNotSet();
+        if (msg.sender != founder) revert NotFounder();
+        if (
+            !founderVestFinalized
+                && block.timestamp >= uint256(founderVestStart) + MembraneConstants.FOUNDER_VEST_DURATION_S
+        ) {
+            _finalizeFounderVest();
+        }
+        uint256 unlocked = unlockedFounderFor(block.timestamp);
+        if (unlocked == 0) revert NothingUnlocked();
+        founderMinted += unlocked;
+        Tokenfactory.mint(mbrn, founder, unlocked);
+        emit FounderUnlockedWithdrawn(founder, unlocked, founderMinted);
+        if (!founderVestFinalized) {
+            // CLAIM-SITE-ONLY bound: founderMinted ≤ 9% · post-mint basis. An
+            // external BURNER_ROLE burn can shrink the basis and transiently
+            // break this with no founder action, so it must NOT join the global
+            // `_checkInvariants()` tail. The burn-robust ghost form
+            // (`inv_founder_minted_under_max_basis`) is checked in the L5 suite.
+            // Post-finalize the frozen-ceiling bound
+            // (`inv_founder_minted_under_final`) applies instead — that one IS
+            // burn-robust and lives in the global tail.
+            uint256 supply = mbrn.totalSupply();
+            uint256 basis = supply > founderMinted ? supply - founderMinted : 0;
+            if (!VestingInvariants.inv_founder_minted_under_ratio(founderMinted, basis)) {
+                revert InvariantViolation_inv_founder_minted_under_ratio();
+            }
+        }
+        _checkInvariants();
+    }
+
+    /// @notice Freeze the founder entitlement at the 4-year vest end.
+    ///         PERMISSIONLESS — cranking promptly at the end stops the
+    ///         entitlement from tracking further supply growth, so anyone
+    ///         (keepers, governance, community) is expected to call it the
+    ///         moment the vest completes. Claims at/after the end
+    ///         auto-finalize, so the founder cannot claim past the freeze.
+    /// @dev    `founderFinalEntitlement = max(⌊9% · basis⌋, founderMinted)`
+    ///         (the max handles a basis burned below the level backing
+    ///         prior claims — no clawback, claimable is simply 0).
+    function finalizeFounderVest() external nonReentrant {
+        _finalizeFounderVest();
+        _checkInvariants();
+    }
+
+    function _finalizeFounderVest() private {
+        if (founder == address(0)) revert FounderNotSet();
+        if (founderVestFinalized) revert FounderVestAlreadyFinalized();
+        uint256 endsAt = uint256(founderVestStart) + MembraneConstants.FOUNDER_VEST_DURATION_S;
+        if (block.timestamp < endsAt) revert FounderVestNotEnded(endsAt);
+        uint256 supply = mbrn.totalSupply();
+        uint256 basis = supply > founderMinted ? supply - founderMinted : 0;
+        uint256 entitled = MembraneMath.mulRatio(
+            basis, MembraneConstants.FOUNDER_VEST_RATIO, MembraneMath.DECIMAL_FRACTIONAL
+        );
+        if (entitled < founderMinted) entitled = founderMinted;
+        founderFinalEntitlement = entitled;
+        founderVestFinalized = true;
+        emit FounderVestFinalized(basis, entitled);
+    }
+
+    /// @notice Propose a new founder address (2-step, founder-only).
+    /// @dev    Mirrors `MembraneAccessControl.proposeOwnerTransfer`. Keeps a
+    ///         compromised-key rotation story without governance involvement.
+    function proposeFounderTransfer(address proposed) external {
+        if (founder == address(0)) revert FounderNotSet();
+        if (msg.sender != founder) revert NotFounder();
+        if (proposed == address(0)) revert ZeroAddress();
+        pendingFounder = proposed;
+        emit FounderTransferProposed(founder, proposed);
+    }
+
+    /// @notice Accept a pending founder transfer. Pending-founder only.
+    function acceptFounderTransfer() external {
+        if (msg.sender != pendingFounder) revert NotPendingFounder();
+        address previous = founder;
+        founder = pendingFounder;
+        pendingFounder = address(0);
+        emit FounderTransferAccepted(previous, founder);
     }
 
     // -----------------------------------------------------------------
@@ -548,6 +719,40 @@ contract Vesting is MembraneAccessControl, ReentrancyGuard {
         }
     }
 
+    /// @notice Currently-claimable founder MBRN at `nowTs` (PORT-ONLY path).
+    /// @dev    Post-finalize: `founderFinalEntitlement − founderMinted`,
+    ///         clamped ≥ 0 — frozen, never tracks supply again.
+    ///         Pre-finalize: entitled = ⌊basis · 9e16 · elapsed / (1e18 · 4y)⌋
+    ///         with basis = totalSupply − founderMinted (saturating:
+    ///         BURNER_ROLE burns can shrink supply below founderMinted) and
+    ///         `elapsed` clamped INCLUSIVELY at the duration (elapsed ==
+    ///         duration is fully vested). Between the vest end and the
+    ///         `finalizeFounderVest` crank the entitlement still rebases —
+    ///         crank promptly. One combined `mulRatio` keeps a single floor;
+    ///         512-bit-safe via OZ mulDiv (Lean anchor:
+    ///         DecimalMulRatio.multiplyRatio_le). Returns entitled −
+    ///         founderMinted clamped ≥ 0 — the clamp covers basis shrink
+    ///         after prior claims (no clawback; claimable resumes once
+    ///         external supply growth catches back up).
+    function unlockedFounderFor(uint256 nowTs) public view returns (uint256) {
+        if (founder == address(0)) return 0;
+        if (founderVestFinalized) {
+            return founderFinalEntitlement > founderMinted ? founderFinalEntitlement - founderMinted : 0;
+        }
+        uint256 elapsed = nowTs > uint256(founderVestStart) ? nowTs - uint256(founderVestStart) : 0;
+        if (elapsed > uint256(MembraneConstants.FOUNDER_VEST_DURATION_S)) {
+            elapsed = uint256(MembraneConstants.FOUNDER_VEST_DURATION_S);
+        }
+        uint256 supply = mbrn.totalSupply();
+        uint256 basis = supply > founderMinted ? supply - founderMinted : 0;
+        uint256 entitled = MembraneMath.mulRatio(
+            basis,
+            MembraneConstants.FOUNDER_VEST_RATIO * elapsed,
+            MembraneMath.DECIMAL_FRACTIONAL * uint256(MembraneConstants.FOUNDER_VEST_DURATION_S)
+        );
+        return entitled > founderMinted ? entitled - founderMinted : 0;
+    }
+
     // -----------------------------------------------------------------
     // Internal: vesting curve — quint/organs/vesting.qnt:113-126
     // -----------------------------------------------------------------
@@ -583,12 +788,29 @@ contract Vesting is MembraneAccessControl, ReentrancyGuard {
             revert InvariantViolation_inv_transmutation_balance();
         }
 
+        // PORT-ONLY founder path: founder configured ⇒ vest start recorded.
+        if (!VestingInvariants.inv_founder_start_set(founder, founderVestStart)) {
+            revert InvariantViolation_inv_founder_start_set();
+        }
+        // PORT-ONLY founder path: post-finalize the frozen ceiling is
+        // burn-robust (finalEntitlement is a fixed IOU), so unlike the
+        // ratio bound it CAN live in the global tail.
+        if (
+            founderVestFinalized
+                && !VestingInvariants.inv_founder_minted_under_final(founderMinted, founderFinalEntitlement)
+        ) {
+            revert InvariantViolation_inv_founder_minted_under_final();
+        }
+
         // NOTE: inv_amount_withdrawn_under_amount and
         // inv_schedule_withdrawn_under_total are `ghost` (iterate
         // allocations / schedules) — skipped per PHASE-N1 budget. The
         // per-call `_unlockedAmount` floor + `amount_withdrawn += unlocked`
         // saturating-subtract guarantees the underlying property at the
         // write site.
+        // NOTE: inv_founder_minted_under_ratio is CLAIM-SITE ONLY (end of
+        // `withdrawFounderUnlocked`) — an external burn can transiently
+        // break it with no founder action, so it must not live here.
     }
 
     function _unlockedAmount(

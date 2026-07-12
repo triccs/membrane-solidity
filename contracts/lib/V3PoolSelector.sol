@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {MembraneMath} from "./Math.sol";
+
 // -----------------------------------------------------------------
 // Minimal interfaces (file-level, not nested in the library — Solidity
 // forbids nested contract/interface declarations inside libraries).
@@ -172,19 +174,27 @@ library V3PoolSelector {
     // -----------------------------------------------------------------
 
     /// @notice Returns the route's TVL as the AVERAGE of per-pool
-    ///         `liquidity()` readings across hops.
-    /// @dev    Average (not min, not product) per the prompt spec
-    ///         (`routeTvl(route) → uint256 — average of per-pool TVLs`).
-    ///         A 2-hop route with one shallow leg will rank below a
-    ///         direct route with deep liquidity, which is what we want.
-    ///         Returns 0 for empty / malformed routes (defensive).
-    function routeTvl(Route memory route) internal view returns (uint256) {
-        if (route.length == 0) return 0;
+    ///         harmonic-mean TWAP liquidity across hops.
+    /// @dev    H12: ranks by the manipulation-resistant harmonic-mean in-range
+    ///         liquidity over `secondsAgo` (the same measure `evalRoute`/
+    ///         `_hopTwapLiq` use for the §4 trusted-reserve floor), NOT the spot
+    ///         `liquidity()` reading. Spot liquidity can be inflated within a
+    ///         single block via a JIT mint/burn, which let an attacker get a
+    ///         thin or attacker-controlled pool ranked highest and selected as
+    ///         the asset's canonical price route — after which its (thin, and
+    ///         thus cheaply-manipulable) TWAP becomes the price feed. Averaging
+    ///         over the TWAP window neutralizes the single-block inflation.
+    ///         A hop with unreadable price (`hopPx == 0`) or zero TWAP depth
+    ///         ranks the route at/near 0. Returns 0 for empty/malformed routes.
+    function routeTvl(Route memory route, uint32 secondsAgo) internal view returns (uint256) {
+        if (route.length == 0 || secondsAgo == 0) return 0;
         uint256 sum;
         for (uint8 i = 0; i < route.length; i++) {
             address pool = route.pools[i];
             if (pool == address(0)) return 0;
-            sum += uint256(IUniswapV3PoolMinimal(pool).liquidity());
+            (uint256 hopPx, uint128 harmonicLiq,) = _hopTwapLiq(pool, secondsAgo, route.zeroForOne[i]);
+            if (hopPx == 0) return 0; // unreadable hop ⇒ not a valid route
+            sum += uint256(harmonicLiq);
         }
         return sum / route.length;
     }
@@ -245,6 +255,197 @@ library V3PoolSelector {
             // [/STEP RT-1]
         }
         return acc;
+    }
+
+    // -----------------------------------------------------------------
+    // Route health evaluation — TWAP + manipulation-cost depth
+    // (specs/ORACLE_ROUTE_HEALTH.md §4)
+    // -----------------------------------------------------------------
+
+    /// @notice Per-route evaluation used by the Oracle survivor scan and the
+    ///         LtvDisco entry gate. Bundles the route TWAP with the
+    ///         hop[0] trusted-side virtual reserve — the quote/bridge-token
+    ///         depth that sets the cost of manipulating this route's price.
+    /// @param  price18           route TWAP (18-dec); 0 iff any hop is unreadable
+    /// @param  trustedToken      hop[0]'s NON-asset token (the quote or bridge)
+    /// @param  trustedReserveRaw hop[0] trusted-side virtual reserve at the
+    ///                           TWAP price, in `trustedToken` native units.
+    ///                           The caller values this in USD via the trusted
+    ///                           token's own (exogenous) oracle and compares it
+    ///                           to the per-quote-token floor — the asset's own
+    ///                           manipulable price never enters the gate (§4).
+    struct RouteEval {
+        uint256 price18;
+        address trustedToken;
+        uint256 trustedReserveRaw;
+    }
+
+    /// @notice Evaluate `route` over `secondsAgo`: route TWAP (all hops) plus
+    ///         hop[0]'s trusted-side depth, derived from the **harmonic-mean
+    ///         in-range liquidity** over the window (manipulation-resistant —
+    ///         not flash-inflatable spot liquidity) priced at the **TWAP**
+    ///         sqrtPrice (manipulation-resistant by construction).
+    /// @dev    Rides the SAME `observe()` call that yields the TWAP — the
+    ///         `secondsPerLiquidityCumulativeX128` array is already returned and
+    ///         was previously discarded. Returns `price18 == 0` on ANY hop
+    ///         failure so the caller's survivor filter drops the route.
+    ///         The trusted-side reserve uses hop[0] (asset-proximal); for a
+    ///         2-hop `asset→WETH→quote` route the bridge↔quote leg is a
+    ///         canonical major pair assumed deep — documented limitation (§4).
+    function evalRoute(Route memory route, uint32 secondsAgo)
+        internal
+        view
+        returns (RouteEval memory e)
+    {
+        if (route.length == 0 || secondsAgo == 0) return e; // price18 == 0
+
+        uint256 acc = 1e18;
+        for (uint8 i = 0; i < route.length; i++) {
+            (uint256 hopPx, uint128 harmonicLiq, int24 meanTick) =
+                _hopTwapLiq(route.pools[i], secondsAgo, route.zeroForOne[i]);
+            // Fail closed on PRICE only: an unreadable hop ⇒ the route is not a
+            // survivor at all. Liquidity (`harmonicLiq`) is INDEPENDENT — a
+            // zero seconds-per-liquidity delta leaves the price valid and only
+            // zeroes the depth, so the route still prices when no floor applies
+            // (back-compat) but fails the floor closed when one does (§4).
+            if (hopPx == 0) {
+                e.price18 = 0;
+                e.trustedReserveRaw = 0;
+                return e;
+            }
+            acc = (acc * hopPx) / 1e18;
+
+            if (i == 0) {
+                // [STEP ER-1: hop[0] trusted-side virtual reserve.]
+                // sqrtP is the pool-convention sqrtPrice(token1/token0) at the
+                // TWAP mean tick — NOT the asset-oriented price. Virtual
+                // reserves at sqrtP: reserve1 = L·sqrtP/2^96, reserve0 =
+                // L·2^96/sqrtP. The trusted token is the non-asset side:
+                // asset==token0 (zeroForOne[0]==true) ⇒ trusted is token1.
+                // `trustedReserveRaw` stays 0 when liquidity is unknown
+                // (splDelta == 0) ⇒ the floor check fails closed.
+                bool assetIsToken0 = route.zeroForOne[0];
+                e.trustedToken = assetIsToken0
+                    ? IUniswapV3PoolMinimal(route.pools[0]).token1()
+                    : IUniswapV3PoolMinimal(route.pools[0]).token0();
+                if (harmonicLiq > 0) {
+                    uint160 sqrtP = _getSqrtRatioAtTick(meanTick);
+                    e.trustedReserveRaw = assetIsToken0
+                        ? MembraneMath.mulRatio(uint256(harmonicLiq), uint256(sqrtP), 1 << 96)
+                        : MembraneMath.mulRatio(uint256(harmonicLiq), 1 << 96, uint256(sqrtP));
+                }
+                // [/STEP ER-1]
+            }
+        }
+        e.price18 = acc;
+    }
+
+    /// @dev Like `_hopTwap` but ALSO returns the harmonic-mean in-range
+    ///      liquidity over the window and the raw mean tick. Returns
+    ///      `(0, 0, 0)` on observe failure, and `(price, 0, tick)` when the
+    ///      seconds-per-liquidity delta is zero (so the caller fails the route
+    ///      closed rather than dividing by zero). Mirrors Uniswap
+    ///      `OracleLibrary.consult`'s harmonic-mean-liquidity formula.
+    function _hopTwapLiq(address pool, uint32 secondsAgo, bool assetIsToken0)
+        private
+        view
+        returns (uint256 price, uint128 harmonicLiq, int24 meanTick)
+    {
+        uint32[] memory ago = new uint32[](2);
+        ago[0] = secondsAgo;
+        ago[1] = 0;
+        try IUniswapV3PoolMinimal(pool).observe(ago) returns (
+            int56[] memory tickCumulatives, uint160[] memory secondsPerLiqX128
+        ) {
+            if (tickCumulatives.length < 2 || secondsPerLiqX128.length < 2) return (0, 0, 0);
+
+            int56 delta = tickCumulatives[1] - tickCumulatives[0];
+            meanTick = int24(delta / int56(int32(secondsAgo)));
+            if (delta < 0 && (delta % int56(int32(secondsAgo)) != 0)) {
+                meanTick--;
+            }
+            price = _tickToPriceCanonical(meanTick, !assetIsToken0);
+            if (price == 0) return (0, 0, meanTick);
+
+            // [STEP HL-1: harmonic-mean liquidity = (secondsAgo << 128) / Δspl.]
+            // Δspl is intentionally computed with wrapping uint160 subtraction —
+            // V3 accumulates secondsPerLiquidityCumulativeX128 modulo 2^160.
+            uint160 splDelta;
+            unchecked {
+                splDelta = secondsPerLiqX128[1] - secondsPerLiqX128[0];
+            }
+            if (splDelta == 0) return (price, 0, meanTick); // FAIL-CLOSED div-by-zero guard
+            harmonicLiq = uint128((uint256(secondsAgo) << 128) / uint256(splDelta));
+            // [/STEP HL-1]
+        } catch {
+            return (0, 0, 0);
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Maturity & authenticity gates (entry-only; §5)
+    // -----------------------------------------------------------------
+
+    /// @notice Minimum `observationCardinality` across the route's hops — a
+    ///         non-forgeable lower bound on the number of distinct blocks each
+    ///         pool has been observed across (cardinality advances ≤ once per
+    ///         block, on writes only). Used as the "pool isn't freshly spun
+    ///         up" maturity proof (§5). Returns 0 if any hop reverts on
+    ///         `slot0()` (fail closed).
+    function routeMinCardinality(Route memory route) internal view returns (uint16 minCard) {
+        if (route.length == 0) return 0;
+        minCard = type(uint16).max;
+        for (uint8 i = 0; i < route.length; i++) {
+            try IUniswapV3PoolMinimal(route.pools[i]).slot0() returns (
+                uint160, int24, uint16, uint16 observationCardinality, uint16, uint8, bool
+            ) {
+                if (observationCardinality < minCard) minCard = observationCardinality;
+            } catch {
+                return 0;
+            }
+        }
+    }
+
+    /// @notice True iff every hop's pool is the canonical CREATE2 pool the V3
+    ///         `factory` returns for that hop's `(token0, token1, fee)` —
+    ///         rejects a contract that merely mimics `IUniswapV3Pool` and
+    ///         returns attacker-chosen `observe()` data (§5). Fails closed on
+    ///         any read revert or `factory == address(0)`.
+    function routeIsCanonical(address factory, Route memory route) internal view returns (bool) {
+        if (factory == address(0) || route.length == 0) return false;
+        for (uint8 i = 0; i < route.length; i++) {
+            address pool = route.pools[i];
+            if (pool == address(0)) return false;
+            try IUniswapV3PoolMinimal(pool).token0() returns (address t0) {
+                try IUniswapV3PoolMinimal(pool).token1() returns (address t1) {
+                    address canonical =
+                        IUniswapV3Factory(factory).getPool(t0, t1, route.fees[i]);
+                    if (canonical != pool) return false;
+                } catch {
+                    return false;
+                }
+            } catch {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// @notice The route's TERMINAL quote token — the pricing denomination
+    ///         (specs/ORACLE_ROUTE_HEALTH.md §14.2). It is the non-input token
+    ///         of the LAST hop: for a 1-hop `asset→quote` route the non-asset
+    ///         side; for a 2-hop `asset→WETH→quote` route the non-WETH side of
+    ///         hop[1] (i.e. the final quote, NOT the WETH bridge). Distinct
+    ///         from `evalRoute`'s hop[0] `trustedToken` used by the §4 floor.
+    function routeTerminalQuote(Route memory route) internal view returns (address) {
+        if (route.length == 0) return address(0);
+        uint8 last = route.length - 1;
+        address pool = route.pools[last];
+        // zeroForOne[last] is true iff the hop's INPUT token (asset for hop0,
+        // WETH for hop1) is token0 ⇒ the quote is the other side.
+        return route.zeroForOne[last]
+            ? IUniswapV3PoolMinimal(pool).token1()
+            : IUniswapV3PoolMinimal(pool).token0();
     }
 
     // -----------------------------------------------------------------

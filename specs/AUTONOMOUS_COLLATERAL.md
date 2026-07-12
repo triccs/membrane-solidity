@@ -677,6 +677,188 @@ the venue's contractual responsibility to disclose to the user.
 - Test coverage in `test/Stream4/` — registration, recall happy path,
   failure modes, balance-delta, gas griefing, global ban, debt drain.
 
+### 11.8 DeploymentVault — the protocol's reference venue implementation
+
+§§11.1–11.7 define the CDP/LE side: how the protocol talks to ANY venue.
+§11.8 defines the venue the protocol ships: **EIP-4626 deployment vaults**
+that take user deposits (USDC or CDT — users commonly mint → transmute →
+deploy), push them into ONE external yield venue, and satisfy
+`IDeployableVenue` so the LE can unwind and repay for a user mid-liquidation.
+
+#### 11.8.1 Architecture & ownership
+
+- **`DeploymentVaultFactory`** (permissionless): anyone instantiates a vault
+  as an **ERC-1967/UUPS proxy** over a factory-registered implementation.
+  Caller picks `(implementation, externalVenue, depositToken ∈ {USDC, CDT})`
+  — zero other risk params. Factory validates with a funded conformance
+  probe (tiny deposit/withdraw round-trip; the residue becomes a permanent
+  dead-shares seed) and registers one vault per (impl, venue).
+- **Owner = instantiator.** Powers: `upgradeToAndCall` behind a **2-day
+  announce→execute delay** (withdrawals are never pausable, so depositors
+  can always exit an announced upgrade); `setBufferBps` within hard bounds;
+  `divest()`/`reinvest()`; pause **deposits only**; transfer/renounce.
+  `renounceUpgrade()` permanently freezes the implementation. Trust model:
+  depositors trust the vault creator; the protocol core does NOT (the
+  §11.4/§11.5 machinery already treats every venue as untrusted).
+- **Venue heterogeneity by implementation variant, not runtime adapters**
+  (no delegatecall plugins): `DeploymentVaultBase` is abstract over four
+  internal hooks — `_venueDeposit(amount)`, `_venueWithdraw(amount) →
+  received` (balance-delta measured), `_venueLiquid() → view`
+  (instantly-withdrawable), `_venueTotal() → view` — plus optional
+  `_claimRewards()`. All vault contracts live in `contracts/vaults/`.
+  Shipped variants and their canonical factory implIds:
+
+  | implId | Variant | Venue |
+  |---|---|---|
+  | `bytes32("erc4626")` | `DeploymentVault4626` | any external ERC-4626 — **including Yearn V3** |
+  | `bytes32("yearn-v2")` | `DeploymentVaultYearnV2` | Yearn V2 (Vyper API: share-denominated `withdraw`, `pricePerShare` valuation; `_venueLiquid` = yVault IDLE funds only — beyond idle forces strategy unwinds) |
+  | `bytes32("aave-v3")` | `DeploymentVaultAaveV3` | Aave V3 Pool (`_venueLiquid = min(aTokenBal, reserve available liquidity)`) |
+  | `bytes32("susde")` | `DeploymentVaultUSDe` | Ethena sUSDe (cooldown ⇒ `_venueLiquid = 0` while cooling — buffer-only recall, no special-casing) |
+- **Non-transferable shares**: mint/burn only, `deposit/mint` require
+  `receiver == msg.sender`, no approvals, `withdraw/redeem` owner-of-shares
+  only. Rationale: transferable shares let a borrower move shares away
+  pre-liquidation so `retrievableCdt(owner) → 0`, hollowing the recall
+  (safe — LE falls through to collateral sale — but feature-defeating);
+  non-transferability also kills every allowance-based cross-user vector
+  and pins the §11.3 registration probe to the position owner.
+
+#### 11.8.2 Query semantics
+
+- **`retrievableCdt(user)`** (the frozen `IDeployableVenue` surface) — CDT
+  deliverable for THIS user RIGHT NOW through the full conversion path:
+  - CDT vault: `min(claim, idleLedger + _venueLiquid())`.
+  - USDC vault: `min(claimUsdc, idleUsdc + _venueLiquid())` → net of the
+    Transmuter `usage_fee` → capped by the Transmuter's live swap bound
+    (`cdt.balanceOf(transmuter) − seniorRefillEscrow`, mirroring transmute
+    STEP 4 post-P-19) AND the USDC LP floor
+    (`cumulativePairedDeposited − cumulativePairedSwappedIn`). Mirror the
+    live bound — never hardcode it.
+  - Every external read gas-capped + try/catch (failure ⇒ idle-only);
+    returns **0** under `_reentrancyGuardEntered()` (zero = the LE's
+    legitimate-skip path; a revert would trigger the §11.5 ban).
+  - MUST fit the 150k view budget in all three call contexts (CDP Step 1,
+    LE Step 1.5, `positionDebt` views). The LE reads it and calls
+    `repayUserDebt` in the SAME tx, so reported liquidity cannot change
+    in between.
+- **`userDeposit(user) → (shares, depositTokenValue)`** — the "what do I
+  own" query: `convertToAssets(balanceOf(user))`, round-down, uncapped by
+  liquidity. Distinct from the "what can liquidation pull" query above.
+  (Port-side addition; Rust earn vaults expose only vault-token balance.)
+
+#### 11.8.3 `repayUserDebt(user, amount)` — recall path
+
+`onlyLiquidationEngine` AND `nonReentrant` (the Phase N.0 onlyX carve-out
+does NOT apply: the body calls untrusted external contracts, and the LE
+wraps the call in gas-metered try/catch — a guard revert degrades to a
+ban, never a cascade deadlock). Best-effort, revert-free:
+
+1. `target = min(amount, user claim as CDT net of conversion)`; 0 ⇒ return 0.
+2. Serve from the **CDT buffer slice**, then idle deposit token, then
+   `try _venueWithdraw(...)` with reserve gas — every receipt balance-delta
+   measured, never `preview*`.
+3. USDC vault: `transmuter.transmute(false, usdc, address(this))`
+   (permissionless direction, loop-free ~150k gas) in try/catch — the cap
+   in step 1 pre-read the same bound in the same tx, so a revert here only
+   clamps to what idle CDT covers.
+4. Burn user shares for value actually delivered (share math rounds UP,
+   capped at balance); `cdt.transfer(msg.sender, sent)` — the LE measures
+   its own delta (§11.4.5).
+5. `_checkInvariants()`; return `sent`.
+
+**No DEX swaps in this path, ever.** The only conversion is the Transmuter.
+Gas gate: per-venue fork benchmark must show worst-case recall inside the
+500k envelope, else the venue ships documented as buffer-only-recall.
+
+#### 11.8.4 Buffer (variable, refilled on withdrawals)
+
+`bufferBps` per vault (owner-set within hard bounds, e.g. 2%–25%; defaults
+sized to the venue's liquidity profile — cooldown-prone venues higher).
+USDC vaults hold `bufferCdtBps` of the buffer **pre-transmuted as CDT**:
+the latency hedge against venue AND transmuter illiquidity, and the gas
+hedge for the 500k envelope. Refill: every user withdrawal that leaves
+`idle < target` pulls `withdrawn + shortfall` from the venue (capped by
+`_venueLiquid()`); deposits top the buffer before deploying excess;
+cranks refill opportunistically.
+
+#### 11.8.5 Emergency divest
+
+**Why:** the external venue is the vault's dominant failure domain (pause,
+depletion, cooldown regime, exploit). When it degrades, recall weakens
+toward buffer-only, exits queue behind venue liquidity, and auto-deploying
+new deposits compounds the damage. Divest is the circuit breaker: pull
+everything liquid back to idle, stop deploying, degrade to a pass-through
+box serving withdrawals + recall 1:1 from idle. It is NOT a rescue
+mechanism — balance-delta accounting means whatever the venue actually
+returns is what depositors share, pro-rata through the 4626 rate.
+
+**How — two layers:**
+1. **Owner `divest()`** — anytime, judgment call. Withdraws
+   `_venueLiquid()` max (balance-delta), sets `divested = true` (deposits
+   stop routing to the venue), repeatedly callable as the venue frees up.
+   `reinvest()` re-enables after recovery/upgrade.
+2. **Permissionless `emergencyDivest()`** — trigger-gated, protects
+   depositors when the owner is absent or renounced: callable by anyone
+   once an on-chain health probe has failed persistently
+   (`_venueLiquid() == 0` while the venue position is nonzero, or a
+   recorded recall venue-withdraw failure, sustained ≥
+   `DIVEST_TRIGGER_WINDOW` ≈ 24h via a `probeFailedSince` timestamp).
+   Trigger-gating prevents griefers from yanking a healthy vault out of
+   yield.
+
+**Never pausable by anyone:** user withdrawals and `repayUserDebt`.
+
+#### 11.8.6 Yield intents & reward compounding
+
+Per-user single `YieldIntent { mode: None|Compound|RepayCdp|Distribute,
+recipient, positionId, lastConversionRate, keeperFeeBps ≤ 500,
+minYieldCdt }`. `setIntent` depositor-only; first set checkpoints
+`lastConversionRate` to the current rate (pre-existing yield is not
+keeper-extractable). `fulfillIntents(users[≤10])` is a permissionless
+keeper crank, per-user try-continue, realizing **yield above the
+checkpoint only — principal is never keeper-touchable** (which is also the
+liquidation-ordering answer: a front-run fulfillment moves at most yield
+the user already owned). RepayCdp converts yield→CDT (USDC vaults:
+Transmuter) then `Cdp.repay(positionId, user, amt, borrowAsset)` in
+try/catch; Distribute pays `recipient`. Griefing floor: `minYieldCdt` +
+crank interval. **Reward-token compounding** (`compoundRewards()`,
+permissionless): `_claimRewards()` → swap via the shared protocol-owned
+`UniswapV3SellWallRouter` (oracle-median-TWAP-bounded minOut; per-token
+`SwapConfig` lives at the router so vaults carry no route config) →
+credits idle ⇒ all shareholders via the rate. **The only DEX swap in the
+system.**
+
+#### 11.8.7 Accounting & 4626 correctness
+
+- OZ `ERC4626Upgradeable`, `_decimalsOffset() = 3` + factory dead-shares
+  seed (inflation attack).
+- `totalAssets() = idleLedger + cdtBufferLedger(converted) + _venueTotal()`
+  using **internal ledgers, never `balanceOf`** — donations are inert to
+  the rate and to `retrievableCdt` (sweepable, never priced in).
+- `maxWithdraw/maxRedeem` reflect idle + venue liquidity; no
+  deposit/withdraw fees ⇒ `preview* == actual`; rounding against the user.
+- Negative yield socializes pro-rata through the rate; recall shortfall
+  vs `deployedAmount` is covered by the LE's collateral sale (§11.4).
+- Yield history: `VTClaimCheckpoint` **ring buffer** (`MAX_CHECKPOINTS =
+  96`; the Rust `ClaimTracker` Vec was unbounded — do not copy),
+  merge-same-rate, `MIN_CHECKPOINT_INTERVAL = 1h`, permissionless
+  `crankRealizedAPR()`, `realizedApr(window) → (apr, negative)`.
+- Rate-assurance: `_assertRateAssurance()` on every mutator (rate moves ≤
+  rounding across deposit/withdraw; no-profit round-trip).
+
+#### 11.8.8 Invariants (runtime, Phase N.1 pattern)
+
+```
+inv_ledgers_backed        : idleLedger + cdtBufferLedger ≤ actual balances
+inv_checkpoint_monotone   : checkpoint timestamps non-decreasing
+inv_empty_vault_dustless  : totalSupply == 0 ⇒ holdings ≤ dead-shares seed + dust
+inv_divested_no_deploy    : divested ⇒ no new venue deposits
+inv_buffer_bounds         : BUFFER_MIN_BPS ≤ bufferBps ≤ BUFFER_MAX_BPS
+```
+Ghost/fuzz-only: `Σ userDeposit ≤ totalAssets + N·rounding`;
+`retrievableCdt(u) ≤ userDeposit(u) as CDT`; no-profit-roundtrip;
+ring-buffer integrity; buffer convergence. Quint:
+`quint/solidity_lift/deployment_vault.qnt`.
+
 ---
 
 ## Status
@@ -694,6 +876,7 @@ Verification target:
 | §4 (averaged rate) | `quint/solidity_lift/rate_induction.qnt` |
 | §5 (disco routing — unconditional) | `quint/solidity_lift/empty_lender_routing.qnt` |
 | Bad-debt waterfall | `quint/solidity_lift/bad_debt_waterfall.qnt` |
+| §11.8 (deployment vault impl) | `quint/solidity_lift/deployment_vault.qnt` |
 
 Each module asserts `inv_*` predicates verified at 5-step Apalache and
 50×1000 random fuzz before Phase B begins.

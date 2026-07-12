@@ -59,13 +59,36 @@ contract V3PoolSelectorTest is Test {
     function test_RouteTvl_AveragesPerPool() public {
         MockV3Pool p1 = new MockV3Pool(asset, weth, 100);
         MockV3Pool p2 = new MockV3Pool(weth, usdc, 300);
+        // H12: routeTvl now ranks by harmonic-mean TWAP liquidity over the
+        // window, not spot `liquidity()`. Configure matching TWAP depth.
+        p1.setHarmonicLiquidity(100, 3600);
+        p2.setHarmonicLiquidity(300, 3600);
         factory.setPool(asset, weth, 3000, address(p1));
         factory.setPool(weth, usdc, 3000, address(p2));
 
         V3PoolSelector.Route[] memory routes = _enumerate();
         // Find the 2-hop route.
-        uint256 tvl = V3PoolSelector.routeTvl(routes[0]);
-        assertEq(tvl, 200); // average of 100 and 300
+        uint256 tvl = V3PoolSelector.routeTvl(routes[0], 3600);
+        assertApproxEqAbs(tvl, 200, 1); // average of TWAP depth 100 and 300
+    }
+
+    /// @notice REGRESSION (H12): route ranking must use manipulation-resistant
+    ///         harmonic-mean TWAP liquidity, NOT spot `liquidity()`. A single-
+    ///         block JIT mint can inflate spot liquidity to get a thin /
+    ///         attacker-controlled pool ranked highest and selected as the
+    ///         asset's canonical price route.
+    function test_RouteTvl_H12_UsesTwapNotSpotLiquidity() public {
+        // HIGH spot liquidity but LOW harmonic-mean TWAP depth — the shape a
+        // JIT-liquidity attacker manufactures at the ranking block.
+        MockV3Pool p = new MockV3Pool(asset, usdc, 1_000_000);
+        p.setHarmonicLiquidity(50, 3600); // true TWAP depth is tiny
+        factory.setPool(asset, usdc, 500, address(p));
+
+        V3PoolSelector.Route[] memory routes = _enumerate();
+        uint256 tvl = V3PoolSelector.routeTvl(routes[0], 3600);
+        // Ranked by TWAP depth (~50), NOT the manipulable spot (1_000_000).
+        assertApproxEqAbs(tvl, 50, 1, "routeTvl must use TWAP depth");
+        assertLt(tvl, 1000, "not the inflated spot value");
     }
 
     function test_RouteHasMinObservationHistory_FailsOnRevert() public {

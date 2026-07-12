@@ -29,6 +29,9 @@ import {
 // =====================================================================
 contract MockReserve is IRevDistReserveAbsorber {
     function absorbFromReserve(uint256) external pure returns (uint256) { return 0; }
+    function absorbFromPendingRevenue(bytes32, uint256) external pure returns (uint256) { return 0; }
+    function epochRevenueAccumulation(bytes32) external pure returns (uint256) { return 0; }
+    function revenueSplit() external pure returns (uint256, uint256, uint256, uint256) { return (0, 0, 0, 0); }
 }
 contract MockDiscoQ is ILtvDiscoQueueAuction {
     function queueAuction(bytes32, uint256) external pure returns (uint256) { return 0; }

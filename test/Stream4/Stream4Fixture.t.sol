@@ -36,6 +36,10 @@ contract S4MockReserve is IRevDistReserveAbsorber {
         absorbed = amount > capacity ? capacity : amount;
         capacity -= absorbed;
     }
+
+    function absorbFromPendingRevenue(bytes32, uint256) external pure returns (uint256) { return 0; }
+    function epochRevenueAccumulation(bytes32) external pure returns (uint256) { return 0; }
+    function revenueSplit() external pure returns (uint256, uint256, uint256, uint256) { return (0, 0, 0, 0); }
 }
 
 contract S4MockDisco is ILtvDiscoQueueAuction {

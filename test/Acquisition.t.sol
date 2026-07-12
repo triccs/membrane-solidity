@@ -13,13 +13,28 @@ import {AcquisitionInvariants as AqInv} from "../contracts/invariants/Acquisitio
 /// @notice Minimal Transmuter mock that returns whatever we set.
 contract MockTransmuter is ITransmuterAcquisitionView {
     uint256 public stored;
+    uint256 public tvl;
+    uint256 public paired;
 
     function setTotal(uint256 v) external {
         stored = v;
     }
 
+    function setVaultInfo(uint256 tvl_, uint256 paired_) external {
+        tvl = tvl_;
+        paired = paired_;
+    }
+
     function acquisitionDepositTotal() external view returns (uint256) {
         return stored;
+    }
+
+    function vaultInfoForAcquisition()
+        external
+        view
+        returns (uint256 totalDepositValue, uint256 pairedAssetBalance)
+    {
+        return (tvl, paired);
     }
 }
 
@@ -485,6 +500,34 @@ contract AcquisitionTest is Test {
         aq.accruePool(0, 1e16, 1e18, false);
     }
 
+    /// @notice Split bump cap: default 9%, rises to the configured ceiling
+    ///         only when the Transmuter clears BOTH the 10M TVL gate and the
+    ///         >90% utilization gate. (Test config caps max_bump_rate at 50%.)
+    function test_AccruePool_BumpCap_SplitGate() public {
+        // Ungated (tr TVL = 0): cap is the 9% base. A 20% bump is rejected.
+        vm.expectRevert();
+        aq.accruePool(0, 1e16, 2e17, false);
+
+        // Clear BOTH gates: TVL = 10M, paired = 0 ⇒ utilization = 100% > 90%.
+        tr.setVaultInfo(10_000_000e18, 0);
+        aq.accruePool(0, 1e16, 2e17, false); // now allowed (cap = min(100%, 50%) = 50%)
+        AqInv.AcquisitionState memory s = aq.liveStateSnapshot();
+        assertEq(s.bump_rate, 2e17, "elevated cap admits the 20% bump");
+    }
+
+    /// @notice The elevated cap requires BOTH gates; either alone stays at base.
+    function test_AccruePool_BumpCap_RequiresBothGates() public {
+        // TVL just below 10M, utilization 100% ⇒ still base (9%) ⇒ reject 20%.
+        tr.setVaultInfo(10_000_000e18 - 1, 0);
+        vm.expectRevert();
+        aq.accruePool(0, 1e16, 2e17, false);
+
+        // TVL >= 10M but utilization = 50% (paired = half) ⇒ base ⇒ reject 20%.
+        tr.setVaultInfo(10_000_000e18, 5_000_000e18);
+        vm.expectRevert();
+        aq.accruePool(0, 1e16, 2e17, false);
+    }
+
     function test_AccruePool_RateAssurance_Holds() public {
         vm.prank(ALICE);
         aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
@@ -624,6 +667,11 @@ contract AcquisitionTest is Test {
         aq.sendAcquisitionRewardsToDisco(wid, CASSET, 0, 100);
     }
 
+    /// @notice REGRESSION (C5): the caller-supplied `boostedAmount` argument is
+    ///         IGNORED — routing to disco mints only the deposit's accrued
+    ///         entitlement (`mbrn_claim_amount`), which no path has set here, so
+    ///         the mint is 0. Pre-fix, the arbitrary `250` was minted directly,
+    ///         making this a permissionless unbounded-MBRN-mint primitive.
     function test_SendDisco_PostWithdrawal_HappyPath() public {
         uint256 wid = aq.currentWindowId();
         vm.prank(ALICE);
@@ -633,12 +681,30 @@ contract AcquisitionTest is Test {
         vm.prank(ALICE);
         aq.sendAcquisitionRewardsToDisco(wid, CASSET, 5, 250);
 
-        assertEq(mbrn.balanceOf(address(aq)), 250);
+        // The caller passed 250, but nothing was minted — no entitlement accrued.
+        assertEq(mbrn.balanceOf(address(aq)), 0, "C5: caller-supplied amount is not minted");
         Acquisition.AcquisitionDeposit memory d = aq.getDeposit(ALICE, wid);
         assertTrue(d.sent_to_disco);
         assertEq(d.disco_slot, 5);
         assertEq(d.disco_asset, CASSET);
-        assertEq(d.claimed_mbrn_amount, 250);
+        assertEq(d.claimed_mbrn_amount, 0, "C5: routed entitlement is 0, not the caller's 250");
+    }
+
+    /// @notice REGRESSION (C5): routing to disco is one-shot. Pre-fix, the
+    ///         function had no replay guard, so it could be called repeatedly on
+    ///         the same deposit to mint a caller-chosen amount each time.
+    function test_SendDisco_C5_SecondCallReverts() public {
+        uint256 wid = aq.currentWindowId();
+        vm.prank(ALICE);
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        tr.setTotal(1_000);
+        vm.warp(block.timestamp + 11 days);
+        vm.prank(ALICE);
+        aq.sendAcquisitionRewardsToDisco(wid, CASSET, 0, 999_999e18);
+
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(Acquisition.AlreadySentToDisco.selector, ALICE, wid));
+        aq.sendAcquisitionRewardsToDisco(wid, CASSET, 0, 999_999e18);
     }
 
     function test_SendDisco_NoDeposit_Reverts() public {

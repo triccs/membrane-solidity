@@ -2,6 +2,21 @@
 
 Snapshot of what is currently passing at each layer. Update this file when a new layer or target is added; do not let it drift.
 
+## L0 — External-boundary conformance
+
+| Hand-declared external interface | Caller | Conformance |
+|---|---|---|
+| `IAggregatorV3` (Chainlink) | `contracts/oracle/ChainlinkAdapter.sol` | `test/OracleAdapters.t.sol::test_IAggregatorV3_AbiMatches_Selectors` (pinned, always-on) + `test_IAggregatorV3_ForkConformance` (live ABI, skipped without `FORK_URL`) |
+
+`UniswapV3Adapter` consumes the in-repo `V3PoolSelector` library (not a fresh hand-declared
+external interface), so it inherits the existing V3 boundary coverage.
+
+**Reproduce:**
+```bash
+forge test --match-test "_AbiMatches"
+FORK_URL=$ETH_RPC forge test --match-test "_ForkConformance"
+```
+
 ## L1 — Lean theorems
 
 7 / 7 proofs build clean. Mathlib pin `d7317655e2826dc1f1de9a0c138db2775c4bb841` (Lean 4.13.0).
@@ -63,13 +78,13 @@ forge test --match-test invariant_ -vv           # invariants only
 
 ## L6 — Differential trace replay
 
-Per-organ TraceReplay subclasses under `test/differential/`. Each consumes ITF JSON traces emitted by Quint via `specs/scripts/gen_traces.sh`, replays them through the Solidity organ, and asserts state-hash equality at every step.
+Per-organ TraceReplay subclasses under `test/differential/`. Each consumes ITF JSON traces emitted by Quint via the sibling repo's `membrane-core/specs/scripts/gen_traces.sh` (the script is NOT in this repo), replays them through the Solidity organ, and asserts state-hash equality at every step.
 
-Currently green: `Cdp`, `LtvDisco`, `Debt`, `Collateral`, `Auction`, `Transmuter`, `LiqQueue`, `LiquidationEngine`.
+Currently green: `Cdp`, `LtvDisco`, `Debt`, `Collateral`, `Auction`, `Transmuter`, `LiqQueue`, `LiquidationEngine`. Caveat: the replay tests silently skip-and-PASS when a trace fixture is missing (`differential trace missing (skipped)`) — "green" only counts if fixtures were present.
 
 **Reproduce:**
 ```bash
-bash specs/scripts/gen_traces.sh
+SOLIDITY_ROOT=$PWD bash /Users/EBmic/membrane-core/specs/scripts/gen_traces.sh
 forge test --match-path 'test/differential/*.t.sol' -vv
 ```
 
@@ -80,8 +95,18 @@ slither-mutate is installed at `~/.venvs/slither/bin/slither-mutate`. Campaigns 
 | Target | Mutators | Raw / post-triage | Date |
 |---|---|---|---|
 | `contracts/lib/CdpFixedRate.sol` | AOR | 98.4% / **100%** (1 survivor closed) | 2026-06-09 |
+| `contracts/CreditPriceController.sol` | AOR,ROR,LOR | 87.1% / **100% killable** (3 real gaps closed, 6 equivalents) | 2026-06-23 |
+| `contracts/CdtOracle.sol` | AOR,ROR,LOR | 69.2% / **100% killable** (~16 gaps closed, ~25 equivalents incl. output-inert clamp) | 2026-06-23 |
 
-Reference artefact: [`mutation_campaign/CdpFixedRate/REPORT.md`](../../../mutation_campaign/CdpFixedRate/REPORT.md).
+Reference artefacts:
+- [`mutation_campaign/CdpFixedRate/REPORT.md`](../../../mutation_campaign/CdpFixedRate/REPORT.md)
+- [`mutation_campaign/CreditPriceController/REPORT.md`](../../../mutation_campaign/CreditPriceController/REPORT.md)
+- [`mutation_campaign/CdtOracle/REPORT.md`](../../../mutation_campaign/CdtOracle/REPORT.md)
+
+**Notable L7 finding (2026-06-23):** the CdtOracle campaign proved the 4% inter-source clamp
+is a NO-OP on `getPrice()` (the median is invariant under clamping toward the median). The
+clamp is retained as monitoring-only and documented in `CdtOracle.getPrice` NatSpec; the
+median itself is the manipulation resistance. Kept by design decision.
 
 **Reproduce (always via sandbox):**
 ```bash

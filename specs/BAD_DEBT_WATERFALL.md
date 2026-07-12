@@ -7,84 +7,138 @@ Ethereum L1, but **preserves** the existing `Auction.MBRNSale` mechanic from
 existing MBRN holdings for CDT — no MBRN is minted, in either Rust or port).
 
 The Rust spec required operator action for reserve absorption (`WithdrawReserve`
-+ `FulfillBadDebt` with CDT). The port replaces that with an automatic cascade
-through five steps. Each step takes what it can; the residual flows to the
-next. No step mints MBRN.
++ `FulfillBadDebt` with CDT). The port replaces that with an automatic cascade.
+Each step takes what it can; the residual flows to the next. No step mints MBRN.
+
+**PORT DIVERGENCE — revenue stops (no Rust parity):** before each *capital*
+step the cascade first drains that tranche's **pending, undistributed epoch
+revenue** and burns it against the bad debt. Yield is lost before principal
+(strict per-tranche seniority: a tranche loses its yield AND its capital before
+the next tranche loses any yield). This turns the 5-step capital cascade into an
+8-step interleave. See "Revenue stops" below.
+
+**PORT DIVERGENCE — global largest-first recap (no Rust parity):** whatever
+residual survives the cascade becomes a per-`(asset, epoch)` senior haircut
+claim (a "hole"). While ANY asset has an open hole, **100% of every asset's
+revenue** (all portions, including the founder 1% skim) is routed by
+`RevenueDistributor.distribute()` to fill the **largest open hole across all
+assets first**, until no hole remains. Normal distribution + founder skim
+auto-resume once `totalOutstandingHole == 0`. See "Global recap" below.
 
 ---
 
 ## Order of absorption
 
 When `CDP.pending_bad_debt[asset]` becomes non-zero, the CDP routes the amount
-to a single internal function — call it `_absorbBadDebt(asset, amount)` — which
-executes the cascade in this exact order.
+to a single internal function — `_absorbBadDebt(asset, amount)` — which executes
+the cascade in this exact order (★ = revenue stop, PORT DIVERGENCE):
 
 ```
                 CDP.pending_bad_debt[asset] = X
                               │
                               ▼
         ┌────────────────────────────────────────┐
-        │ 1. Reserve                             │
-        │    RevenueDistributor.reserve_accum    │
-        │    Drain min(X, reserve) of CDT,       │
-        │    burn against bad debt.              │
+        │ 1. Reserve  (default reserve_ratio=0%) │
+        │    RevenueDistributor.reserveAccum     │
+        │    drain min(X, reserve), burn.        │
         └─────────────┬──────────────────────────┘
                       │ residual
                       ▼
         ┌────────────────────────────────────────┐
-        │ 2. Disco (auction, depositor-funded)   │
-        │    Auction sells MBRN sourced from     │
-        │    Disco's deposits at the discount    │
-        │    curve. NO TWAP. Reservation =       │
-        │    min(residual, mbrn_under_asset) at  │
-        │    1:1 parity. Auction terminates when │
-        │    MBRN exhausted OR bad debt covered. │
-        │    Deposits slashed pro-rata via loss  │
-        │    index on each fill.                 │
+        │ 2★ Disco revenue stop                  │
+        │    burn min(residual, pending×disco%)  │
         └─────────────┬──────────────────────────┘
-                      │ residual
                       ▼
         ┌────────────────────────────────────────┐
-        │ 3. Junior transmuter                   │
-        │    Transmuter.tranche_states[          │
-        │      (asset, junior=true)]             │
-        │    total_staked decreases (slash).     │
+        │ 3. Disco capital (auction, 1:1 parity) │
+        │    NO TWAP; deposits slashed on fill.  │
         └─────────────┬──────────────────────────┘
-                      │ residual
                       ▼
         ┌────────────────────────────────────────┐
-        │ 4. Senior transmuter                   │
-        │    Transmuter.tranche_states[          │
-        │      (asset, junior=false)]            │
-        │    total_staked decreases (slash).     │
+        │ 4★ Junior revenue stop                 │
+        │    burn min(residual, pending×junior%) │
         └─────────────┬──────────────────────────┘
-                      │ residual (≥ 0) → senior haircut claim
                       ▼
         ┌────────────────────────────────────────┐
-        │ 5. Revenue distribution                │
-        │    Future senior-bound revenue routes  │
-        │    first to refilling the haircut      │
-        │    claim, paid pro-rata to the         │
-        │    snapshot of seniors-of-record at    │
-        │    the haircut moment. New entrants    │
-        │    excluded by construction.           │
+        │ 5. Junior capital slash                │
+        └─────────────┬──────────────────────────┘
+                      ▼
+        ┌────────────────────────────────────────┐
+        │ 6★ Senior revenue stop                 │
+        │    burn min(residual, pending×senior%) │
+        └─────────────┬──────────────────────────┘
+                      ▼
+        ┌────────────────────────────────────────┐
+        │ 7. Senior capital slash                │
+        └─────────────┬──────────────────────────┘
+                      │ residual (≥ 0) → senior haircut hole
+                      ▼
+        ┌────────────────────────────────────────┐
+        │ 8. Senior haircut claim opened;        │
+        │    recapitalized later by the GLOBAL   │
+        │    largest-first recap (see below).    │
         └────────────────────────────────────────┘
 ```
 
-Steps 1, 3, 4, and 5 are fully automatic. Step 2's buyer-driven realization
+The three revenue-stop caps are snapshotted ONCE from
+`epochRevenueAccumulation[asset]` at cascade start (draining disco's share must
+not shrink junior's); `Σ caps ≤ pending` because the ratios sum ≤ 1e18. The same
+junior+senior stops are applied in the async `handleAuctionShortfall` re-entry
+(fresh snapshot; no Disco stop, since Disco capital isn't slashed there).
+
+Steps 1–8 are automatic. Step 3's buyer-driven realization
 is asynchronous, but its **absorption capacity** is computed and committed at
 cascade time so residual flow to step 3 is not blocked on a buyer arriving.
+
+---
+
+## §0.5 — Revenue stops (steps 2★/4★/6★, PORT DIVERGENCE)
+
+Each revenue stop drains a tranche's pending epoch revenue and burns it against
+the bad debt before that tranche's capital is touched, via
+`RevenueDistributor.absorbFromPendingRevenue(asset, amount)` (CDP-only; the same
+drain-and-burn shape as `absorbFromReserve`, capped by
+`epochRevenueAccumulation[asset]` and the live CDT balance).
+
+- **Caps snapshotted once:** at cascade start the CDP reads
+  `pending = epochRevenueAccumulation(asset)` and the split ratios, then
+  `discoRevCap = pending·disco% / 1e18` (and junior/senior likewise). Draining
+  disco's share does not shrink junior's base. `Σ caps ≤ pending`.
+- **Strict seniority:** each stop is capped at its own tranche's ratio share, so
+  disco capital is slashed before junior's *yield* is touched, and so on. A
+  tranche loses yield AND capital before the next tranche loses any yield.
+- **Double-hit:** disco and junior therefore forfeit both yield and capital in a
+  single event. Intended.
+- **Reserve epoch share** (`pending·reserve%`, default 0) is NOT tapped by the
+  stops; it distributes normally (or is swept by the global recap if a hole
+  remains).
+- **Both entry paths:** `_absorbBadDebt` (disco+junior+senior stops) and the
+  async `handleAuctionShortfall` (junior+senior stops, fresh snapshot — a later
+  tx, so revenue already burned in pass 1 is gone; no double-burn).
 
 ---
 
 ## §1 — Reserve drain (auto)
 
 The `RevenueDistributor` accumulates a fraction of every revenue epoch into
-`reserve_accumulation` (Rust default 4%, governance-tunable; the split formula
-is unchanged). On the port, `absorbFromReserve(amount) → uint256 absorbed` is
-callable only by the CDP, drains up to `min(amount, reserve_accumulation)` of
-CDT, and burns it against `pending_bad_debt`.
+`reserve_accumulation`, governance-tunable via `reserve_ratio`. On the port,
+`absorbFromReserve(amount) → uint256 absorbed` is callable only by the CDP,
+drains up to `min(amount, reserve_accumulation)` of CDT, and burns it against
+`pending_bad_debt`.
 
+- **Deploy default is `reserve_ratio = 0%`** (split `disco 20 / junior 64 /
+  senior 16 / reserve 0` — see `DeployFullSystem.s.sol` /
+  `DeployLiquidationCore.s.sol`). With no reserve funded, the cascade begins
+  absorbing at step 2 (Disco) in practice. The step remains wired so governance
+  can re-fund the reserve later; nothing else in the cascade changes.
+- **No per-component cap on the split.** The only constraint is that the four
+  ratios sum to `1e18` (`split_sums_to_one`). A single recipient may take up to
+  100%. An earlier port build capped each component at 50% via
+  `MAX_REVDIST_PERCENTAGE`, but that constant governs the Transmuter's
+  `revenue_distributor_fee_percentage` (`transmuter.qnt:1408`), not this split —
+  the cap was a port over-restriction and has been removed to match the Rust
+  spec (`revenue_distributor.qnt` `split_sums_to_one`, enforced in `init` and
+  `UpdateConfig`).
 - The Rust `WithdrawReserve` operator action is **removed** in the port.
   Reserve has exactly one exit path: bad-debt absorption.
 - Conservation: every CDT drained burns 1:1 against `CDP.pending_bad_debt`.
@@ -300,17 +354,35 @@ map, depending on per-asset depositor count and gas analysis at port time).
 A new `epochId` is bumped against the asset; subsequent senior deposits enter
 `epochId + 1` and do not appear in `shareAtSnapshot`.
 
-### 5.2 Refill priority
+### 5.2 Refill priority — GLOBAL largest-first recap (PORT DIVERGENCE)
 
-`RevenueDistributor.distribute()` for the asset computes the senior portion
-of revenue per the configured `revenue_split`. Before crediting the new-epoch
-senior tranche normally, it calls
-`Transmuter.refillSeniorClaim(asset, seniorPortion) → consumed`:
+The port does NOT refill per-asset from the senior portion only. Instead,
+`RevenueDistributor.distribute(asset)` gates on the protocol-wide
+`Transmuter.totalOutstandingHole()`:
 
-- `consumed = min(seniorPortion, outstandingClaim)`.
-- The remainder distributes normally to the new-epoch senior tranche.
-- Per-user accumulator: `claimRefilled[user] += consumed * shareAtSnapshot[user] / snapshotShares`. This is claimable via `claimRefill(user, asset)` and pays out CDT from RevenueDistributor.
-- When `outstandingClaim` reaches zero, the haircut is closed; new-epoch seniors begin earning the asset's senior revenue normally.
+- **While any hole is open**, 100% of this asset's epoch revenue — computed as
+  the full `gross` amount BEFORE the founder 1% skim and BEFORE the four-way
+  split — is offered to `Transmuter.refillLargestFirst(amount) → consumed`. The
+  Transmuter fills the **largest open `outstandingClaim` across ALL assets**
+  first, then the next largest, bounded by `MAX_RECAP_CLAIMS_PER_CALL` per call
+  (remainder heals on the next `distribute()`). `consumed` is escrowed in
+  `seniorRefillEscrow`; each fill credits that claim's own seniors-of-record
+  snapshot (the `claimRefill` payout math is order-agnostic:
+  `consumedSoFar = initialResidual − outstandingClaim`).
+- **Cross-asset + cross-tranche socialization is intentional:** asset A's
+  revenue (its junior/disco/senior/founder shares alike) can heal asset B's
+  senior hole. The protocol heals before anyone is paid — the founder earns 0
+  and normal tranche credits are skipped while any hole is open.
+- **Auto-resume:** when `totalOutstandingHole == 0`, `refillLargestFirst`
+  returns `consumed == 0`, the founder skim runs on the (full) amount, and the
+  normal four-way split proceeds. No gate flag; the counter IS the gate.
+- Per-user accumulator: `claimRefilled[user] += consumed * shareAtSnapshot[user] / snapshotShares`, claimable via `claimRefill(user, asset)` (pays CDT from the Transmuter escrow).
+- The legacy per-asset `refillSeniorClaim(asset, seniorPortion)` (FIFO, oldest-first) remains for the held-ledger flush path (`_flushTransmuterAsset`) and also keeps `totalOutstandingHole` in sync.
+
+**Recap cadence:** the dispersal window is a single GLOBAL timestamp
+(`REVENUE_DISPERSAL_WINDOW_S = 7 days`), so recap fills at most weekly. A hole
+can persist up to a window between fills. A window-bypassing `recapitalizeHole()`
+entrypoint is a possible follow-up (not in v1).
 
 ### 5.3 New-entrant exclusion
 

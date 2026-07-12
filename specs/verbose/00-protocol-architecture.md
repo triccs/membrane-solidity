@@ -61,7 +61,7 @@ residual owner authority over capital.
 
 ## 1. Architectural invariants — the protocol's identity
 
-The seven protocol-level claims below are what every per-contract spec
+The eight protocol-level claims below are what every per-contract spec
 must collectively prove. Each invariant is restated mathematically,
 mapped to participating contracts, given a proof obligation, and
 classified by current verification status.
@@ -399,6 +399,56 @@ either:
   (`audit/PHASE-N-TRACK-AGGREGATE.md` line 78). Each requires
   classification + replacement.
 - Status: **future work**, Phase O Stream 2 + Stream 3.
+
+### INV-8 — Founder mint authority is ratio-bounded and end-frozen (PORT-ONLY).
+
+**Mathematical statement.** The founder vest path (the only
+non-protocol-driven MBRN mint authority) can never have minted more
+than 9% of the non-founder supply basis observed at any of its claims,
+and once the vest is finalized at/after the 4-year end the ceiling is
+FROZEN — it never grows with supply again:
+
+```
+pre-finalize:
+  founderMinted ≤ FOUNDER_VEST_RATIO · max over claims t of ( v(t) · basis(t) )
+      where basis(t) = totalSupply(t) − founderMinted(t)
+            v(t)     = min(elapsed(t) / FOUNDER_VEST_DURATION_S, 1)
+post-finalize (finalizeFounderVest, permissionless, t ≥ start + 4y):
+  founderMinted ≤ founderFinalEntitlement
+      where founderFinalEntitlement = max(⌊9% · basis(t_finalize)⌋, founderMinted(t_finalize))
+```
+
+At every pre-finalize claim site the tighter bound
+`founderMinted ≤ ⌊9% · basis⌋` holds post-mint (claim-site-only:
+external `BURNER_ROLE` burns can transiently break the plain bound
+with no founder action). Claims at/after the end auto-finalize first,
+so no claim is ever paid from a rebased basis past the end.
+
+**Participating contracts.** `Vesting.sol` (mint path + claim-site
+check), `Tokenfactory.sol`/`MembraneToken` (MINTER_ROLE surface),
+`RevenueDistributor.sol` (the sibling 1% revenue skim, auto-expiring
+at `founderVestStart + FOUNDER_VEST_DURATION_S` — strictly bounded by
+construction, `feeSplit` floor).
+
+**Proof obligation.** `VestingInvariants.inv_founder_minted_under_ratio`
+at the claim site (pre-finalize) and
+`VestingInvariants.inv_founder_minted_under_final` in the global
+`_checkInvariants()` tail (post-finalize; burn-robust); ghost max-basis
+form in the L5 handler suite
+(`invariant_founder_minted_under_max_basis`) and
+`quint/organs/vesting.qnt::inv_founder_minted_under_max_basis` +
+`inv_founder_final_frozen`;
+basis-invariance-under-own-claims (the algebraic core: a claim grows
+supply and founderMinted equally, so the basis — and hence the
+entitlement — is fixed under founder action) via
+`testFuzz_FounderBasis_InvariantUnderOwnClaims`.
+
+**Current verification status.**
+- Foundry runtime: claim-site check wired (`Vesting.sol`
+  `withdrawFounderUnlocked`); L5 ghosts green at 256×50.
+- Quint: state + actions + invariant in `organs/vesting.qnt`
+  (typecheck-clean; Apalache pending a Java runtime on CI).
+- See `03-auxiliary-economic.md` §3.7 for the full property set.
 
 ---
 

@@ -896,6 +896,19 @@ Source of truth: `quint/lib/access_control.qnt:51-80`.
 | `DEFAULT_TIMELOCK_EXECUTE_S` | `2 days` | Window within which it must be executed before expiry |
 | `DECIMAL_FRACTIONAL` | `1e18` | mirrored from `MembraneMath` for callers that only import Constants |
 
+#### Founder vest + revenue share (PORT-ONLY, no Rust analogue)
+
+| Constant | Value | Use |
+|---|---|---|
+| `FOUNDER_VEST_RATIO` | `9e16` (9%) | Vesting founder proportional vest ceiling — 9% of the non-founder supply basis at full vest (`03-auxiliary-economic.md` §3.7). Pinned as a constant so governance cannot retune the founder entitlement. |
+| `FOUNDER_REVENUE_RATIO` | `1e16` (1%) | RevenueDistributor STEP D-2.5 off-the-top founder skim (`02-tranche-disco-revenue.md` §1.3/§2.3.2). |
+| `FOUNDER_VEST_DURATION_S` | `1460 days` (126_144_000 s = 4 × 365d) | Founder vest duration AND the revenue skim's lifetime (`founderRevenueExpiry = founderVestStart + this`). |
+
+Pinned in `test/Constants.t.sol::test_FounderConstants_MatchSpec`. Spec
+mirrors: `quint/organs/vesting.qnt` (`FOUNDER_VEST_RATIO`,
+`FOUNDER_VEST_DURATION_S`), `quint/solidity_lift/founder_flows.qnt`
+(`FOUNDER_REVENUE_RATIO`).
+
 Verification obligation **CONST-1**: every owner/governance-writable
 field validates against the corresponding constant at the call site.
 The audit catalogue in `CAPITAL_LOSS_SURFACE.md` tags every such

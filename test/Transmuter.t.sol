@@ -263,6 +263,59 @@ contract TransmuterTest is Test {
         tr.exitVault(ALICE, ALICE, a, j, v, Transmuter.WithdrawAs.PROPORTIONAL);
     }
 
+    /// @notice REGRESSION (C6): a PROPORTIONAL exit must never pay CDT out of
+    ///         the reserved `seniorRefillEscrow`. The escrow sits in the
+    ///         contract's CDT balance; the CDT branch nets it, but the
+    ///         PROPORTIONAL branch used the RAW balance, so an exiting staker
+    ///         (especially one funded mostly in paired) drew CDT from the
+    ///         escrow via the inflated CDT/total ratio — dropping the balance
+    ///         below the escrow and bricking a later `claimRefill`.
+    function test_exitVault_C6_proportionalDoesNotDrainSeniorEscrow() public {
+        // ALICE seniors a small mixed position, then a full absorb wipes the
+        // tranche and opens a haircut epoch she is a claimant of.
+        _enterMixed(ALICE, 10e18, 10e18); // contract: cdt 10, paired 10
+        vm.prank(CDP);
+        tr.absorbFromSenior(ASSET, 120e18); // absorbed 20, residual 100 → epoch 1
+
+        // RevDist refills the 100 claim; escrow now reserves 100 CDT.
+        vm.startPrank(REVDIST);
+        cdt.approve(address(tr), 100e18);
+        tr.refillSeniorClaim(ASSET, 100e18);
+        vm.stopPrank();
+        assertEq(tr.seniorRefillEscrow(), 100e18, "escrow funded");
+
+        // CAROL seniors AFTER the refill, funded MOSTLY in paired so her
+        // proportional CDT payout is drawn against the escrow-inflated CDT side.
+        _enterMixed(CAROL, 5e18, 95e18); // stake value 100
+
+        uint256 escrowBefore = tr.seniorRefillEscrow();
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = ASSET;
+        j[0] = false;
+        v[0] = 100e18; // CAROL exits her full stake
+        vm.prank(CAROL);
+        tr.exitVault(CAROL, CAROL, a, j, v, Transmuter.WithdrawAs.PROPORTIONAL);
+
+        // THE C6 invariant: the escrow must remain physically backed. Pre-fix,
+        // CAROL's proportional CDT leg (~52e18 at the raw ratio) dropped the
+        // balance below the 100e18 escrow.
+        assertGe(
+            cdt.balanceOf(address(tr)),
+            escrowBefore,
+            "C6: CDT balance still covers the reserved escrow after a proportional exit"
+        );
+        // And the escrow counter itself is untouched by an unrelated exit.
+        assertEq(tr.seniorRefillEscrow(), escrowBefore, "escrow counter unchanged by exit");
+
+        // The senior claimant can still be paid in full — the leak would have
+        // bricked this with an insufficient-balance revert.
+        vm.prank(ALICE);
+        tr.claimRefill(ASSET);
+        assertGe(cdt.balanceOf(ALICE), 0);
+    }
+
     function test_exitVault_authRequiresSelfOrAcquisition() public {
         _enter(ALICE, ASSET, false, 100e18);
         bytes32[] memory a = new bytes32[](1);
@@ -1677,30 +1730,249 @@ contract TransmuterTest is Test {
         tr.transmute(false, 0, ALICE);
     }
 
-    // REGRESSION (Track 1.D / B-2 / P-19): paired→CDT must NOT siphon
-    // tranche-stake CDT. Setup: a tranche holder deposits CDT (so the
-    // contract's CDT balance includes their stake). A third party tries
-    // to transmute paired→CDT in an amount that would only succeed if the
-    // tranche stake were ignored. With the B-2 fix, swap availability
-    // subtracts `totalTrancheStaked` and the transmute reverts.
-    function test_transmute_blocksTrancheSiphon() public {
-        // ALICE enters with 100 CDT into the senior tranche of ASSET.
-        // After the deposit, totalTrancheStaked == 100e18 and the
-        // contract holds 100 CDT.
+    // REGRESSION (P-19 full fix — design-intent correction 2026-07-02,
+    // supersedes the Track 1.D interim bound): tranche capital IS the swap
+    // inventory. Providing `transmute` counterparty liquidity is how
+    // tranche stakers earn yield; stake is a denomination-blind VALUE
+    // claim, not an in-kind CDT claim. Swaps reserve ONLY
+    // `seniorRefillEscrow`. The former `test_transmute_blocksTrancheSiphon`
+    // pinned the interim over-reservation (escrow + totalTrancheStaked)
+    // and is replaced by the two tests below.
+    function test_transmute_swapsAgainstTrancheCapital() public {
+        // ALICE stakes 100 CDT into the senior tranche. The contract's
+        // entire CDT balance is tranche-funded.
         _enter(ALICE, ASSET, false, 100e18);
-        // BOB tries to swap 100 paired for 100 CDT. The CDT balance is
-        // 100, escrow is 0, but totalTrancheStaked is 100 — no CDT is
-        // available for swap.
-        vm.startPrank(BOB);
-        paired.approve(address(tr), 100e18);
-        vm.expectRevert(Transmuter.InsufficientPairedBalance.selector);
-        tr.transmute(false, 100e18, BOB);
-        vm.stopPrank();
 
-        // ALICE's stake should remain intact (the swap reverted).
+        // BOB swaps 50 paired → CDT. Under the interim bound this
+        // reverted; under the design-correct bound it succeeds (1% fee).
+        vm.startPrank(BOB);
+        paired.approve(address(tr), 50e18);
+        (uint256 received, uint256 fee) = tr.transmute(false, 50e18, BOB);
+        vm.stopPrank();
+        assertEq(fee, 0.5e18);
+        assertEq(received, 49.5e18);
+
+        // Books unchanged: stake is a value claim on the pool.
         (, uint256 stake) = tr.trancheStates(ASSET, false);
         assertEq(stake, 100e18);
-        assertEq(cdt.balanceOf(address(tr)), 100e18);
+        assertEq(tr.totalTrancheStaked(), 100e18);
+        // Denomination mix shifted: CDT out, paired in.
+        assertEq(cdt.balanceOf(address(tr)), 100e18 - 49.5e18);
+        assertEq(paired.balanceOf(address(tr)), 50e18);
+    }
+
+    // The one reservation that survives P-19: senior-refill escrow CDT is
+    // owed to a haircut snapshot and must never be swappable.
+    function test_transmute_seniorEscrowNeverSwappable() public {
+        // Build a haircut epoch (senior fully drained, residual opens
+        // epoch 1), then refill 60 CDT from RevDist → escrow = 60.
+        _enter(ALICE, ASSET, false, 100e18);
+        vm.prank(CDP);
+        tr.absorbFromSenior(ASSET, 250e18); // absorbs 100, residual 150
+        vm.startPrank(REVDIST);
+        cdt.approve(address(tr), 60e18);
+        tr.refillSeniorClaim(ASSET, 60e18);
+        vm.stopPrank();
+        assertEq(tr.seniorRefillEscrow(), 60e18);
+        // Contract holds 100 (slashed stake stays on balance) + 60 escrow.
+        assertEq(cdt.balanceOf(address(tr)), 160e18);
+
+        // A swap needing more than balance − escrow = 100 must revert…
+        vm.startPrank(BOB);
+        paired.approve(address(tr), 210e18);
+        vm.expectRevert(Transmuter.InsufficientPairedBalance.selector);
+        tr.transmute(false, 105e18, BOB); // received would be 103.95 > 100
+        // …and one inside the free balance succeeds (received 99 ≤ 100).
+        (uint256 received,) = tr.transmute(false, 100e18, BOB);
+        vm.stopPrank();
+        assertEq(received, 99e18);
+        // Escrow untouched.
+        assertEq(tr.seniorRefillEscrow(), 60e18);
+        assertGe(cdt.balanceOf(address(tr)), 60e18);
+    }
+
+    // -----------------------------------------------------------------
+    // P-19 composition targeting — setCompositionTarget + the
+    // enterVault deposit-alignment gate (Rust ensure_deposit_alignment)
+    // -----------------------------------------------------------------
+
+    function _enterMixed(address user, uint256 fundsCdt, uint256 fundsPaired) internal {
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = ASSET;
+        j[0] = false;
+        v[0] = fundsCdt + fundsPaired;
+        vm.startPrank(user);
+        cdt.approve(address(tr), fundsCdt);
+        paired.approve(address(tr), fundsPaired);
+        tr.enterVault(user, fundsCdt, fundsPaired, a, j, v, bytes32(0));
+        vm.stopPrank();
+    }
+
+    function test_setCompositionTarget_authAndBounds() public {
+        vm.prank(BOB);
+        vm.expectRevert();
+        tr.setCompositionTarget(0.5e18, 0.1e18);
+
+        vm.startPrank(OWNER);
+        vm.expectRevert(Transmuter.RatioAboveOne.selector);
+        tr.setCompositionTarget(1e18 + 1, 0.1e18);
+        vm.expectRevert(Transmuter.RatioAboveOne.selector);
+        tr.setCompositionTarget(0.5e18, 1e18 + 1);
+        tr.setCompositionTarget(0.5e18, 0.1e18);
+        vm.stopPrank();
+        assertEq(tr.cdtTargetRatio(), 0.5e18);
+        assertEq(tr.compositionLeeway(), 0.1e18);
+    }
+
+    /// @notice Gate is off while compositionLeeway == 0 (back-compat
+    ///         PORT NOTE) — arbitrary mixes may enter.
+    function test_alignment_disabledByDefault() public {
+        _enterMixed(ALICE, 100e18, 0);
+        _enterMixed(BOB, 500e18, 0); // wildly CDT-heavy, still fine
+        assertEq(tr.totalTrancheStaked(), 600e18);
+    }
+
+    function test_alignment_allowsWithinLeeway_rejectsWorsening() public {
+        // Seed a balanced pool (ratio 0.5), then enable target 0.5 ± 0.1.
+        _enterMixed(ALICE, 50e18, 50e18);
+        vm.prank(OWNER);
+        tr.setCompositionTarget(0.5e18, 0.1e18);
+
+        // Within leeway: 10 CDT → ratio 60/110 ≈ 0.545. OK.
+        _enterMixed(BOB, 10e18, 0);
+
+        // Worsening beyond leeway: +200 CDT → ratio 260/310 ≈ 0.839. Reject.
+        vm.startPrank(CAROL);
+        cdt.approve(address(tr), 200e18);
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = ASSET;
+        j[0] = false;
+        v[0] = 200e18;
+        // newRatio = 260/310 (floor-truncated), target 0.5, leeway 0.1.
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Transmuter.DepositMisaligned.selector,
+                uint256(260e18) * 1e18 / 310e18,
+                0.5e18,
+                0.1e18
+            )
+        );
+        tr.enterVault(CAROL, 200e18, 0, a, j, v, bytes32(0));
+        vm.stopPrank();
+    }
+
+    /// @notice A deposit OUTSIDE leeway is still allowed if it moves the
+    ///         ratio toward the target (Rust :1781-1791).
+    function test_alignment_allowsMovingTowardTarget() public {
+        // Skew the pool all-CDT before enabling the gate (ratio 1.0).
+        _enterMixed(ALICE, 100e18, 0);
+        vm.prank(OWNER);
+        tr.setCompositionTarget(0.5e18, 0.1e18);
+
+        // +20 paired → ratio 100/120 ≈ 0.833: outside leeway but closer
+        // to 0.5 than 1.0 was. Allowed.
+        _enterMixed(BOB, 0, 20e18);
+        assertEq(tr.totalTrancheStaked(), 120e18);
+    }
+
+    /// @notice The steering loop: swaps skew the on-hand mix; the gate
+    ///         then only admits deposits that restore it.
+    function test_alignment_steersCompositionAfterSwapSkew() public {
+        _enterMixed(ALICE, 50e18, 50e18);
+        vm.prank(OWNER);
+        tr.setCompositionTarget(0.5e18, 0.1e18);
+
+        // BOB swaps 40 paired → CDT (fee 1%): balances CDT 10.4 / paired 90.
+        vm.startPrank(BOB);
+        paired.approve(address(tr), 40e18);
+        tr.transmute(false, 40e18, BOB);
+        vm.stopPrank();
+
+        // All-paired deposit worsens (ratio falls further from 0.5): reject.
+        vm.startPrank(CAROL);
+        paired.approve(address(tr), 100e18);
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = ASSET;
+        j[0] = false;
+        v[0] = 100e18;
+        // Post-swap balances: CDT 10.4 / paired 90 → new ratio
+        // 10.4/200.4 with the 100-paired deposit.
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Transmuter.DepositMisaligned.selector,
+                uint256(10.4e18) * 1e18 / 200.4e18,
+                0.5e18,
+                0.1e18
+            )
+        );
+        tr.enterVault(CAROL, 0, 100e18, a, j, v, bytes32(0));
+        vm.stopPrank();
+
+        // Re-aligning CDT deposit is admitted: 80 CDT → 90.4/180 ≈ 0.502.
+        _enterMixed(CAROL, 80e18, 0);
+    }
+
+    /// @notice Effective target is floored by deployedPairedAsset/total —
+    ///         deployed paired is off-balance, so the on-hand mix must
+    ///         carry proportionally more CDT (Rust
+    ///         compute_effective_cdt_target_ratio).
+    function test_alignment_effectiveTargetFloorFromDeployedPaired() public {
+        // Pool: 40 CDT / 260 paired, gate still off.
+        _enterMixed(ALICE, 40e18, 260e18);
+
+        // CDP is marked a deployment venue and pulls 200 paired out via
+        // CDT→paired transmute: deployedPairedAsset = 200. On-hand
+        // balances become 240 CDT / 60 paired (total 300).
+        vm.prank(OWNER);
+        tr.setDeploymentVenue(CDP, true);
+        vm.prank(OWNER);
+        cdt.mint(CDP, 200e18);
+        vm.startPrank(CDP);
+        cdt.approve(address(tr), 200e18);
+        tr.transmute(true, 200e18, CDP); // CDP allowlisted: no fee
+        vm.stopPrank();
+        assertEq(tr.deployedPairedAsset(), 200e18);
+        // Effective target floor = 200/300 ≈ 0.667 even with target 0.
+
+        // Configured target 0 — WITHOUT the floor, any paired-ward move
+        // would be admitted. Leeway 5%.
+        vm.prank(OWNER);
+        tr.setCompositionTarget(0, 0.05e18);
+
+        // 60 paired: new ratio 240/360 = 0.667 = the floored target.
+        // Allowed (diff 0).
+        _enterMixed(BOB, 0, 60e18);
+
+        // 300 more paired: floor is now 200/360 ≈ 0.556, current ratio
+        // 240/360 = 0.667 (diff 0.111); new ratio 240/660 ≈ 0.364
+        // (diff 0.192) — further from the floor and outside leeway →
+        // rejected. (With target 0 and no floor this would have been
+        // admitted as a move toward 0.)
+        vm.startPrank(CAROL);
+        paired.approve(address(tr), 300e18);
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = ASSET;
+        j[0] = false;
+        v[0] = 300e18;
+        // newRatio = 240/660, floored effective target = 200/360.
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Transmuter.DepositMisaligned.selector,
+                uint256(240e18) * 1e18 / 660e18,
+                uint256(200e18) * 1e18 / 360e18,
+                0.05e18
+            )
+        );
+        tr.enterVault(CAROL, 0, 300e18, a, j, v, bytes32(0));
+        vm.stopPrank();
     }
 
     // -----------------------------------------------------------------

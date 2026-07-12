@@ -33,6 +33,7 @@ import {
 import {IDeployableVenue} from "./interfaces/IDeployableVenue.sol";
 import {IFiatTokenBlacklist} from "./interfaces/IFiatTokenBlacklist.sol";
 import {ISellWallRouter} from "./interfaces/ISellWallRouter.sol";
+import {ICreditPriceController} from "./interfaces/ICreditPriceController.sol";
 import {IUsdcCustody} from "./lib/UsdcCustody.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 
@@ -69,7 +70,9 @@ interface ITransmuterPegSwap {
 ///
 /// @dev    Cross-organ integrations:
 ///         - Collateral.sol (Phase B): per-asset LTV + onboarding window.
-///         - Debt.sol (Phase B): `mintBorrow`, `accrueInterest`, `takeRevenue`.
+///         - Debt.sol (Phase B): `mintBorrow`, `accrueInterest`. (`takeRevenue`
+///           is NOT a CDP call — the RevenueDistributor auto-pulls it inside
+///           `distribute(bytes32("CDT"))`; RDP-15 fix 2026-07-12.)
 ///         - SystemDiscounts.sol (Phase C): `getDiscountFor` discount curve.
 ///         - RevenueDistributor.sol (Phase C): step 1 of bad-debt cascade.
 ///         - LtvDisco / Transmuter / LiquidationEngine: cross-organ surface
@@ -172,6 +175,19 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         `_step1_5_venueRecall` and `_step1_5` registration paths
     ///         so the gas envelope of the cascade is deterministic.
     uint8 public constant MAX_DEPLOYMENT_VENUES_PER_POSITION = 3;
+
+    /// @notice REMEDIATION (H2) — hard cap on the number of rate segments a
+    ///         single position may hold (per `rate_segments` / `peg_rate_segments`
+    ///         list). Fixed-rate segments never merge, so without a bound a
+    ///         position owner could accumulate an unbounded number of segments;
+    ///         since every debt-touching path — including the permissionless
+    ///         `liquidate()` — is O(segments), a large enough count pushes
+    ///         `liquidate()` past the block gas limit and makes the position
+    ///         permanently unliquidatable (socialized bad debt). 64 is far above
+    ///         any legitimate usage (each segment is a distinct fixed-rate
+    ///         borrow); an owner at the cap can repay to pop segments (LIFO) or
+    ///         wait for natural fixed→variable expiry before borrowing more.
+    uint256 public constant MAX_RATE_SEGMENTS_PER_POSITION = 64;
 
     /// @notice REMEDIATION (Stream 4 / DV-5) — gas budget for
     ///         `IDeployableVenue.retrievableCdt` (VIEW). A 150k allowance
@@ -418,7 +434,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     address public sellWallRouter;
 
     /// @notice Rate-engine config snapshot. Owner-set via timelock.
-    /// @dev    Defaults: base = 5%/yr, max = 100%/yr, min = 0%/yr, bump = 0.
+    /// @dev    Defaults: base = 1%/yr, max = 100%/yr, min = 0%/yr, bump = 2%.
+    ///         The 2% bump is the seed acquisition bump applied to PEG debt
+    ///         only; the acquisition crank tunes it thereafter.
     CdpInternal.RatesConfig public ratesConfig;
 
     /// @notice Per-asset "current adaptive rate" snapshot. Rust
@@ -443,6 +461,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         When neither path produces a usable price the controller
     ///         silently no-ops (rate passes through unchanged).
     uint256 public creditPriceSnapshot;
+
+    /// @notice CreditPriceController (managed-float minting price bands). When
+    ///         set AND activated, its redemption price becomes the CDT credit
+    ///         (minting/valuation) price returned by `_creditPriceForController`.
+    ///         This is a VALUATION-price source swap only — it never mutates
+    ///         debt principal and is not a denomination flip. The redemption
+    ///         price seeds at peg (1e18, == `CPC_TARGET_CREDIT_PRICE`) and
+    ///         drifts at most `REDEMPTION_RATE_CAP` (15%/yr), so wiring it in
+    ///         is continuous at the activation latch (no atomic LTV jump).
+    ICreditPriceController public creditPriceController;
 
     // REMEDIATION (Phase O Stream 3.D): `cpcTargetCreditPrice` is now the
     // compile-time constant `CPC_TARGET_CREDIT_PRICE = DECIMAL_FRACTIONAL`.
@@ -508,6 +536,17 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         yield vault). Storage is `uint64` — `block.timestamp + 1 day`
     ///         fits easily.
     mapping(address => uint64) public globalVenueBannedUntil;
+
+    /// @notice Per-position operator approvals. `positionOperator[owner][op]`
+    ///         is true when `owner` has authorized `op` to act on the owner's
+    ///         positions (borrow / withdraw) on their behalf. Opt-in, blanket,
+    ///         per-owner consent — mirrors ERC-721 `setApprovalForAll`. Used by
+    ///         the periphery `CdpRouter` to execute atomic multi-step flows.
+    /// @dev    PORT-ONLY periphery-enablement (position operators) — no Rust
+    ///         counterpart; excluded from parity audits. Owner-approved
+    ///         2026-07-06.  STORAGE-SAFETY: appended after all pre-existing
+    ///         state variables; no existing slot order changed.
+    mapping(address => mapping(address => bool)) public positionOperator;
 
     // -----------------------------------------------------------------
     // Errors
@@ -583,6 +622,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         maximum number of deployment-venue pointers
     ///         (`MAX_DEPLOYMENT_VENUES_PER_POSITION = 3`).
     error TooManyDeploymentVenues(uint8 limit);
+    error TooManyRateSegments(uint256 count, uint256 limit);
     /// @notice REMEDIATION (Stream 4 / DV-1): venue is already registered
     ///         against this position. Deregister first to update.
     error VenueAlreadyRegistered(address venue);
@@ -612,17 +652,33 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         bytes32 indexed asset,
         uint256 amountIn,
         uint256 reserveAbsorbed,
+        uint256 discoRevAbsorbed,
         uint256 discoReserved,
+        uint256 juniorRevAbsorbed,
         uint256 juniorAbsorbed,
+        uint256 seniorRevAbsorbed,
         uint256 seniorAbsorbed,
         uint256 haircut
     );
-    event AuctionShortfallHandled(bytes32 indexed asset, uint256 shortfall, uint256 juniorAbsorbed, uint256 seniorAbsorbed, uint256 haircut);
+    event AuctionShortfallHandled(
+        bytes32 indexed asset,
+        uint256 shortfall,
+        uint256 juniorRevAbsorbed,
+        uint256 juniorAbsorbed,
+        uint256 seniorRevAbsorbed,
+        uint256 seniorAbsorbed,
+        uint256 haircut
+    );
     event CollateralRateAlignmentChecked(bytes32 asset);
     event AffiliateAdded(uint256 indexed positionId, address indexed affiliate, uint256 fee);
     event OracleUpdated(address indexed previous, address indexed current);
     event AssetTokenUpdated(bytes32 indexed denom, address indexed previous, address indexed current);
     event RatesConfigUpdated(uint256 baseRate, uint256 maxRate, uint256 minRate);
+
+    /// @notice Emitted when an owner grants or revokes a position operator.
+    /// @dev    PORT-ONLY periphery-enablement (position operators) — no Rust
+    ///         counterpart; excluded from parity audits. Owner-approved 2026-07-06.
+    event PositionOperatorSet(address indexed owner, address indexed operator, bool approved);
 
     // USDC blacklist isolation (net-new)
     event UsdcCustodyImplUpdated(address indexed previous, address indexed current);
@@ -732,12 +788,13 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // give sensible defaults; runtime tuning runs through the
         // timelocked `_applyConfigChange` paths below.
         ratesConfig = CdpInternal.RatesConfig({
-            baseInterestRate: p.baseInterestRate == 0 ? 5e16 : p.baseInterestRate,
+            baseInterestRate: p.baseInterestRate == 0 ? 1e16 : p.baseInterestRate,
             maxAdaptiveRate: p.maxAdaptiveRate == 0 ? 1e18 : p.maxAdaptiveRate,
             minAdaptiveRate: 0,
             cpcMultiplier: 0,
             cpcMarginOfError: 0,
-            acquisitionBumpRate: 0,
+            // Seed acquisition bump: 2% (peg debt only). Crank tunes it later.
+            acquisitionBumpRate: 2e16,
             // Default adjustmentSpeed: 1.0 / year (DECIMAL_FRACTIONAL). At
             // this speed a 50% destination delta converges ~70% over a
             // year of continuous refreshes. Governance tunes via the
@@ -880,6 +937,14 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         cdtDenom = denom;
     }
 
+    /// @notice Wire the CreditPriceController. Once it is set AND activated,
+    ///         its redemption price drives the CDT credit (minting/valuation)
+    ///         price. Setting to `address(0)` re-disables the path (the
+    ///         controller falls back to the oracle / snapshot / peg chain).
+    function setCreditPriceController(address controller_) external onlyOwner {
+        creditPriceController = ICreditPriceController(controller_);
+    }
+
     /// @notice Stream 3 fixed-rate port — wire the Transmuter contract
     ///         used for the peg-debt CDT→USDC swap. Owner-only.
     /// @dev    Setting to `address(0)` re-disables the peg path — any
@@ -950,6 +1015,34 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     // the live `ITransmuterTrancheView`. Tests reach the same state via
     // real Transmuter stubs (`MockJunior`/`MockSenior` implementing
     // `ITransmuterTrancheView`).
+
+    // -----------------------------------------------------------------
+    // Position operators (PORT-ONLY periphery enablement)
+    // -----------------------------------------------------------------
+
+    /// @notice Grant or revoke `operator` the right to act on the caller's
+    ///         positions (borrow / withdraw on their behalf). Opt-in, blanket,
+    ///         per-owner consent — the ERC-721 `setApprovalForAll` analogue.
+    ///         Outbound funds from operator-driven borrow/withdraw are routed
+    ///         to the position OWNER (not the operator), so an operator such as
+    ///         `CdpRouter` never custodies the owner's CDT or collateral.
+    /// @dev    PORT-ONLY periphery-enablement (position operators) — no Rust
+    ///         counterpart; excluded from parity audits. Owner-approved 2026-07-06.
+    ///         No auth beyond `msg.sender` being the granting owner.
+    function setPositionOperator(address operator, bool approved) external {
+        if (operator == address(0)) revert ZeroAddress();
+        positionOperator[msg.sender][operator] = approved;
+        emit PositionOperatorSet(msg.sender, operator, approved);
+    }
+
+    /// @notice True when `msg.sender` may act on a position owned by
+    ///         `positionOwner` — either as the owner directly or as an
+    ///         approved operator.
+    /// @dev    PORT-ONLY periphery-enablement (position operators) — no Rust
+    ///         counterpart; excluded from parity audits. Owner-approved 2026-07-06.
+    function _authorizedFor(address positionOwner) internal view returns (bool) {
+        return msg.sender == positionOwner || positionOperator[positionOwner][msg.sender];
+    }
 
     // -----------------------------------------------------------------
     // Action — Deposit (cdp.qnt:550-601)
@@ -1102,7 +1195,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         if (funds.length == 0) revert EmptyFunds();
         CdpInternal.assertNoDuplicateFunds(funds);
         StoredPosition storage p = _positions[positionId];
-        if (!p.exists || p.owner != msg.sender) revert PositionNotFound(positionId);
+        // PORT-ONLY periphery-enablement (position operators): owner OR an
+        // approved operator may withdraw; collateral is routed to the OWNER
+        // below (never the operator). No Rust counterpart; excluded from
+        // parity audits. Owner-approved 2026-07-06.
+        if (!p.exists || !_authorizedFor(p.owner)) revert PositionNotFound(positionId);
 
         // [STEP 1: per-asset gates]
         // (a) onboarding-window lock per AUTONOMOUS_COLLATERAL §2/§3.
@@ -1151,21 +1248,26 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 _enforceSupplyCap(sc);
             }
 
-            // [Class A] Push collateral back to the caller. A custodied denom
-            // comes out of the position's clone (USDC-isolation); a blacklisted
-            // clone makes only THIS position's USDC withdrawal revert, leaving
-            // the rest of the vault unaffected.
+            // [Class A] Push collateral back to the position OWNER. A custodied
+            // denom comes out of the position's clone (USDC-isolation); a
+            // blacklisted clone makes only THIS position's USDC withdrawal
+            // revert, leaving the rest of the vault unaffected.
+            // PORT-ONLY periphery-enablement (position operators): recipient is
+            // p.owner, not msg.sender. Behavior-identical for direct owners
+            // (msg.sender == p.owner); for operator calls collateral goes
+            // straight to the owner so an operator never custodies it. No Rust
+            // counterpart; excluded from parity audits. Owner-approved 2026-07-06.
             if (isCustodiedDenom[funds[i].denom]) {
                 address clone = usdcCustodyOf[positionId];
                 if (clone == address(0)) revert NoUsdcCustody(positionId);
-                IUsdcCustody(clone).pushOut(msg.sender, funds[i].amount);
+                IUsdcCustody(clone).pushOut(p.owner, funds[i].amount);
             } else {
                 IERC20 token = assetToken[funds[i].denom];
                 if (address(token) != address(0)) {
-                    Tokenfactory.send(token, msg.sender, funds[i].amount);
+                    Tokenfactory.send(token, p.owner, funds[i].amount);
                 }
             }
-            emit Withdraw(msg.sender, positionId, funds[i].denom, funds[i].amount);
+            emit Withdraw(p.owner, positionId, funds[i].denom, funds[i].amount);
         }
         // [/STEP 3]
 
@@ -1212,7 +1314,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     {
         if (amount == 0) revert ZeroAmount();
         StoredPosition storage p = _positions[positionId];
-        if (!p.exists || p.owner != msg.sender) revert PositionNotFound(positionId);
+        // PORT-ONLY periphery-enablement (position operators): owner OR an
+        // approved operator may borrow; CDT is minted to the OWNER below
+        // (never the operator). No Rust counterpart; excluded from parity
+        // audits. Owner-approved 2026-07-06.
+        if (!p.exists || !_authorizedFor(p.owner)) revert PositionNotFound(positionId);
 
         // [STEP 1: enforce per-position single-borrow-asset]
         // The simplified port stores `borrowAsset` on the position so
@@ -1251,8 +1357,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [STEP 5: compute the segment's rate snapshot]
         // Audit parity C-1 — RateSegment.rate is no longer hard-coded
         // to zero. We compute the per-position effective rate using
-        // CdpInternal.computeBorrowRate.
-        uint256 segmentRate = _positionEffectiveRate(p);
+        // CdpInternal.computeBorrowRate. This path mints REGULAR (CDT)
+        // debt, so the acquisition bump is excluded (peg-debt only).
+        uint256 segmentRate = _positionEffectiveRate(p, /*includeBump=*/ false);
         //
         // REMEDIATION (Major-M-8): rate_segments was unbounded.
         //
@@ -1302,11 +1409,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             supplyCaps[supplyCapIndex[borrowAsset] - 1].debt_total += amount;
         }
         if (address(debtContract) != address(0)) {
-            debtContract.mintBorrow(msg.sender, amount);
+            // PORT-ONLY periphery-enablement (position operators): mint to the
+            // position OWNER, not msg.sender. Behavior-identical for direct
+            // owners (msg.sender == p.owner); for operator calls it routes CDT
+            // straight to the owner so an operator never custodies it. No Rust
+            // counterpart; excluded from parity audits. Owner-approved 2026-07-06.
+            debtContract.mintBorrow(p.owner, amount);
         }
         // [/STEP 7]
 
-        emit DebtIncreased(msg.sender, positionId, borrowAsset, amount);
+        emit DebtIncreased(p.owner, positionId, borrowAsset, amount);
 
         // [STEP 8: Invariant B — post-op per-position solvency.] The mint
         //         cap check at step 2 uses pre-state; this re-derives from
@@ -1365,7 +1477,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ) external nonReentrant notFrozen {
         if (amount == 0) revert ZeroAmount();
         StoredPosition storage p = _positions[positionId];
-        if (!p.exists || p.owner != msg.sender) revert PositionNotFound(positionId);
+        // PORT-ONLY periphery-enablement (position operators): owner OR an
+        // approved operator may borrow; CDT (or transmuted USDC on the peg
+        // path) is routed to the OWNER below (never the operator). No Rust
+        // counterpart; excluded from parity audits. Owner-approved 2026-07-06.
+        if (!p.exists || !_authorizedFor(p.owner)) revert PositionNotFound(positionId);
 
         // [STEP 1: mutual exclusion]
         //   - peg path forbids a regular-pool split (Rust:1430-1443).
@@ -1413,7 +1529,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [/STEP 5]
 
         // [STEP 6: compose new segments via the library (per pool).]
-        uint256 segmentRate = _positionEffectiveRate(p);
+        // Acquisition bump applies to PEG debt only — include it iff this
+        // mint routes to the peg pool.
+        uint256 segmentRate = _positionEffectiveRate(p, /*includeBump=*/ pegDebt);
         uint64 nowTs = uint64(block.timestamp);
 
         CdpFixedRate.CreatedSegments memory regCreated;
@@ -1464,17 +1582,17 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [/STEP 6]
 
         // [STEP 7: aggregate cap predicate]
-        // totalDebtAfter is the position's debt + the new mint. We use
-        // position debt because the cap is enforced AGAINST the position's
-        // own pool share in this port — the alternative basket-wide
-        // measure would require iterating every position which is O(N).
-        // The intent of the cap is to bound per-position fixed-rate
-        // exposure; spec language says "share of total debt" and the user
-        // brief codifies that as `(sum1m+sum3m+sum6m+delta) / totalDebt`.
-        // The position-debt denominator is the conservative reading: a
-        // single position cannot put more than 20% of ITS OWN debt into
-        // fixed buckets when combined with the shared cap pool ledger.
-        uint256 totalDebtAfter = CdpInternal.totalPositionDebt(_loadMemPosition(p)) + amount;
+        // H4: the numerator (`fixedRateCaps.*.amount`) is the BASKET-WIDE fixed
+        // total across all positions, so the denominator must also be
+        // basket-wide — otherwise a small position is checked against a tiny
+        // per-position ceiling while `existing` is global (over-restrictive for
+        // small positions; the largest position effectively gates the shared
+        // pool). Rust enforces `combined_breakdown(basket) ≤ 20% ×
+        // basket.total_all_debt()` (positions.rs:1628-1637). `creditMinted` is
+        // the O(1) basket-wide principal counter (the prior comment wrongly
+        // assumed the basket-wide measure needed an O(N) scan). `+ amount`
+        // mirrors Rust's `total_all_debt() + amount`.
+        uint256 totalDebtAfter = creditMinted + amount;
         if (
             !CdpFixedRate.fixedRateAggregateCapHolds(
                 fixedRateCaps, regDeltas, pegDeltas, totalDebtAfter
@@ -1520,7 +1638,15 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         //          nonReentrant prevents the Transmuter from re-entering
         //          increaseDebt.]
         if (address(debtContract) != address(0)) {
-            address mintTo = pegDebt ? address(this) : msg.sender;
+            // PORT-ONLY periphery-enablement (position operators): the final
+            // recipient is the position OWNER, not msg.sender. Non-peg mints
+            // straight to the owner; peg mints to this contract and the
+            // Transmuter forwards USDC to the owner. Behavior-identical for
+            // direct owners (msg.sender == p.owner); for operator calls it
+            // routes funds straight to the owner so an operator never
+            // custodies them. No Rust counterpart; excluded from parity
+            // audits. Owner-approved 2026-07-06.
+            address mintTo = pegDebt ? address(this) : p.owner;
             debtContract.mintBorrow(mintTo, amount);
             if (pegDebt) {
                 // Approve the Transmuter to pull our freshly-minted CDT.
@@ -1528,12 +1654,12 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 // Reset-then-set to play nicely with USDT-style ERC20s.
                 cdt.approve(address(transmuterForPeg), 0);
                 cdt.approve(address(transmuterForPeg), amount);
-                transmuterForPeg.transmute(true, amount, msg.sender);
+                transmuterForPeg.transmute(true, amount, p.owner);
             }
         }
         // [/STEP 11]
 
-        emit DebtIncreased(msg.sender, positionId, borrowAsset, amount);
+        emit DebtIncreased(p.owner, positionId, borrowAsset, amount);
 
         // [STEP 12: post-op invariants]
         _assertPositionSolventPostOp(p);
@@ -1572,6 +1698,12 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         _pushFixedSegment(segments, created.oneMonthAmount, created.oneMonthRate, created.oneMonthEndTime, 1, created.oneMonthRollover);
         _pushFixedSegment(segments, created.threeMonthAmount, created.threeMonthRate, created.threeMonthEndTime, 3, created.threeMonthRollover);
         _pushFixedSegment(segments, created.sixMonthAmount, created.sixMonthRate, created.sixMonthEndTime, 6, created.sixMonthRollover);
+
+        // H2: bound the per-position segment count so `liquidate()` (O(segments))
+        // can never be pushed past the block gas limit into un-liquidatability.
+        if (segments.length > MAX_RATE_SEGMENTS_PER_POSITION) {
+            revert TooManyRateSegments(segments.length, MAX_RATE_SEGMENTS_PER_POSITION);
+        }
     }
 
     function _pushFixedSegment(
@@ -1613,6 +1745,27 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         if (p1 > fixedRateCaps.oneMonth.amount) revert FixedRateLedgerMismatch();
         if (p3 > fixedRateCaps.threeMonth.amount) revert FixedRateLedgerMismatch();
         if (p6 > fixedRateCaps.sixMonth.amount) revert FixedRateLedgerMismatch();
+    }
+
+    /// @notice REMEDIATION (H3): decrement the global `fixedRateCaps` buckets by
+    ///         the fixed amount a debt reduction just removed from a position.
+    ///         Pass the position's per-duration fixed totals captured BEFORE the
+    ///         drain (and AFTER any accrual-driven expiry, which already adjusts
+    ///         the caps itself); this recomputes the totals now and applies the
+    ///         shrinkage. Without this the caps only ever ratcheted up on early
+    ///         repay/close/liquidation — fixed segments were popped from the
+    ///         position but the buckets never shrank — so phantom fixed debt
+    ///         accumulated until `fixedRateAggregateCapHolds` permanently blocked
+    ///         all fixed/peg-debt borrows (a self-worsening feature DoS).
+    function _releaseFixedCaps(uint256 before1, uint256 before3, uint256 before6, StoredPosition storage p)
+        internal
+    {
+        (uint256 a1, uint256 a3, uint256 a6) = _sumPositionFixed(p);
+        CdpFixedRate.SegmentDeltas memory d;
+        if (before1 > a1) d.oneMonth = CdpFixedRate.SegmentDelta({amount: before1 - a1, isNegative: true});
+        if (before3 > a3) d.threeMonth = CdpFixedRate.SegmentDelta({amount: before3 - a3, isNegative: true});
+        if (before6 > a6) d.sixMonth = CdpFixedRate.SegmentDelta({amount: before6 - a6, isNegative: true});
+        CdpFixedRate.applyDeltaToCaps(fixedRateCaps, d);
     }
 
     function _sumPositionFixed(StoredPosition storage p)
@@ -1668,6 +1821,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [STEP 1: accrue then snapshot]
         _accruePosition(p);
         uint256 currentDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
+        // H3: snapshot the position's per-duration fixed totals AFTER accrual
+        // (which already released caps for any naturally-expired segments) so we
+        // can release the caps for whatever this repay pops early.
+        (uint256 fx1, uint256 fx3, uint256 fx6) = _sumPositionFixed(p);
 
         // Parity M-6 — Rust `positions.rs:898-916` refunds excess instead
         // of reverting. We follow the same UX: clamp `amount` to debt.
@@ -1703,6 +1860,14 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             remaining -= p.pending_interest;
             p.pending_interest = 0;
         }
+        // H1: the system debt ledgers (creditMinted / totalBorrowedAgainstAsset /
+        // debt_total) track PRINCIPAL only — they are incremented by principal at
+        // borrow and never by accrued interest. `remaining` here (after draining
+        // pending_interest) is exactly the principal portion of this repayment;
+        // decrementing the ledgers by the interest-inclusive `effectiveAmount`
+        // would drift them below true outstanding principal and free phantom
+        // borrow-cap headroom.
+        uint256 principalPaid = remaining;
         for (uint256 i = p.rate_segments.length; i > 0 && remaining > 0; --i) {
             CdpInternal.RateSegment storage seg = p.rate_segments[i - 1];
             if (seg.amount >= remaining) {
@@ -1730,14 +1895,17 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 p.peg_rate_segments.pop();
             }
         }
+        // H3: release the fixed-rate caps for the fixed segments this repay
+        // popped early (before their natural expiry).
+        _releaseFixedCaps(fx1, fx3, fx6, p);
         // [/STEP 3]
 
         // [STEP 4: cross-organ bookkeeping]
-        creditMinted = CdpInternal.satSub(creditMinted, effectiveAmount);
-        totalBorrowedAgainstAsset[borrowAsset] = CdpInternal.satSub(totalBorrowedAgainstAsset[borrowAsset], effectiveAmount);
+        creditMinted = CdpInternal.satSub(creditMinted, principalPaid);
+        totalBorrowedAgainstAsset[borrowAsset] = CdpInternal.satSub(totalBorrowedAgainstAsset[borrowAsset], principalPaid);
         if (supplyCapIndex[borrowAsset] != 0) {
             SupplyCap storage sc = supplyCaps[supplyCapIndex[borrowAsset] - 1];
-            sc.debt_total = CdpInternal.satSub(sc.debt_total, effectiveAmount);
+            sc.debt_total = CdpInternal.satSub(sc.debt_total, principalPaid);
         }
         // [/STEP 4]
 
@@ -1916,21 +2084,27 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     function _closePositionFully(StoredPosition storage p, uint256 positionId) internal {
         bytes32 borrowAssetCached = p.borrowAsset;
         uint256 prevDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
+        // H1: the ledgers track principal only. Subtract the interest portion so
+        // the decrement matches how creditMinted etc. were incremented at borrow.
+        uint256 principalPortion = prevDebt > p.pending_interest ? prevDebt - p.pending_interest : 0;
+        // H3: snapshot fixed totals before the wipe so the caps are released.
+        (uint256 fx1, uint256 fx3, uint256 fx6) = _sumPositionFixed(p);
 
         delete p.rate_segments;
         delete p.peg_rate_segments; // peg-debt fix: full close must clear peg debt too
         p.pending_interest = 0;
+        _releaseFixedCaps(fx1, fx3, fx6, p); // H3: buckets now empty for this position
 
-        if (borrowAssetCached != bytes32(0) && prevDebt > 0) {
+        if (borrowAssetCached != bytes32(0) && principalPortion > 0) {
             totalBorrowedAgainstAsset[borrowAssetCached] = CdpInternal.satSub(
-                totalBorrowedAgainstAsset[borrowAssetCached], prevDebt
+                totalBorrowedAgainstAsset[borrowAssetCached], principalPortion
             );
             if (supplyCapIndex[borrowAssetCached] != 0) {
                 SupplyCap storage scd = supplyCaps[supplyCapIndex[borrowAssetCached] - 1];
-                scd.debt_total = CdpInternal.satSub(scd.debt_total, prevDebt);
+                scd.debt_total = CdpInternal.satSub(scd.debt_total, principalPortion);
             }
         }
-        creditMinted = CdpInternal.satSub(creditMinted, prevDebt);
+        creditMinted = CdpInternal.satSub(creditMinted, principalPortion);
 
         uint256 nAssets = p.collateral_assets.length;
         for (uint256 i = 0; i < nAssets; ++i) {
@@ -1967,6 +2141,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         bytes32[] memory remDenoms,
         uint256[] memory remAmounts
     ) internal {
+        // H3: snapshot fixed totals before the drain (the caller `liquidate`
+        // already accrued, so any expiry-driven cap release has happened).
+        (uint256 fx1, uint256 fx3, uint256 fx6) = _sumPositionFixed(p);
+
         // [debt — LIFO drain by debtRepaid]
         uint256 remaining = debtRepaid;
         if (p.pending_interest >= remaining) {
@@ -1976,6 +2154,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             remaining -= p.pending_interest;
             p.pending_interest = 0;
         }
+        // H1: ledgers track principal only — capture the principal portion
+        // (debtRepaid minus the interest just drained) before the segment walk.
+        uint256 principalRepaid = remaining;
         for (uint256 i = p.rate_segments.length; i > 0 && remaining > 0; --i) {
             CdpInternal.RateSegment storage seg = p.rate_segments[i - 1];
             if (seg.amount >= remaining) {
@@ -2004,18 +2185,21 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             }
         }
 
-        // [debt ledgers — decrement by what was actually repaid]
+        // H3: release the fixed caps for segments this partial liquidation popped.
+        _releaseFixedCaps(fx1, fx3, fx6, p);
+
+        // [debt ledgers — decrement by the PRINCIPAL portion (H1)]
         bytes32 borrowAssetCached = p.borrowAsset;
-        if (borrowAssetCached != bytes32(0) && debtRepaid > 0) {
+        if (borrowAssetCached != bytes32(0) && principalRepaid > 0) {
             totalBorrowedAgainstAsset[borrowAssetCached] = CdpInternal.satSub(
-                totalBorrowedAgainstAsset[borrowAssetCached], debtRepaid
+                totalBorrowedAgainstAsset[borrowAssetCached], principalRepaid
             );
             if (supplyCapIndex[borrowAssetCached] != 0) {
                 SupplyCap storage scd = supplyCaps[supplyCapIndex[borrowAssetCached] - 1];
-                scd.debt_total = CdpInternal.satSub(scd.debt_total, debtRepaid);
+                scd.debt_total = CdpInternal.satSub(scd.debt_total, principalRepaid);
             }
         }
-        creditMinted = CdpInternal.satSub(creditMinted, debtRepaid);
+        creditMinted = CdpInternal.satSub(creditMinted, principalRepaid);
 
         // [collateral — reduce each asset to its remaining; iterate backwards so
         //  splicing fully-drained entries is index-safe]
@@ -2086,6 +2270,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         _accruePosition(p);
         uint256 totalDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
         uint256 closeAmount = MembraneMath.mulRatio(clamped, totalDebt, MembraneConstants.DECIMAL_FRACTIONAL);
+        // H3: snapshot fixed totals after accrual, before the drain.
+        (uint256 fx1, uint256 fx3, uint256 fx6) = _sumPositionFixed(p);
         // [/STEP 1]
 
         // [STEP 2: pull and burn CDT (audit C-5 fix)]
@@ -2105,6 +2291,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             remaining -= p.pending_interest;
             p.pending_interest = 0;
         }
+        // H1: ledgers track principal only — capture the principal portion
+        // (closeAmount minus the interest just drained) before the segment walk.
+        uint256 principalPaid = remaining;
         for (uint256 i = p.rate_segments.length; i > 0 && remaining > 0; --i) {
             CdpInternal.RateSegment storage seg = p.rate_segments[i - 1];
             if (seg.amount >= remaining) {
@@ -2132,16 +2321,19 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 p.peg_rate_segments.pop();
             }
         }
-        creditMinted = CdpInternal.satSub(creditMinted, closeAmount);
+        creditMinted = CdpInternal.satSub(creditMinted, principalPaid);
         // [/STEP 3]
 
-        // [STEP 4: per-asset borrow ledger (audit M-7)]
-        totalBorrowedAgainstAsset[borrowAsset] = CdpInternal.satSub(totalBorrowedAgainstAsset[borrowAsset], closeAmount);
+        // [STEP 4: per-asset borrow ledger (audit M-7) — principal only (H1)]
+        totalBorrowedAgainstAsset[borrowAsset] = CdpInternal.satSub(totalBorrowedAgainstAsset[borrowAsset], principalPaid);
         if (supplyCapIndex[borrowAsset] != 0) {
             SupplyCap storage sc = supplyCaps[supplyCapIndex[borrowAsset] - 1];
-            sc.debt_total = CdpInternal.satSub(sc.debt_total, closeAmount);
+            sc.debt_total = CdpInternal.satSub(sc.debt_total, principalPaid);
         }
         // [/STEP 4]
+
+        // H3: release the fixed caps for segments this close popped early.
+        _releaseFixedCaps(fx1, fx3, fx6, p);
 
         // [STEP 5: debtMinimum post-decrement (audit M-5)]
         uint256 remainingDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
@@ -2332,47 +2524,143 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         _absorbBadDebt(asset, head);
     }
 
-    /// @notice Internal 5-step cascade per BAD_DEBT_WATERFALL.md.
+    /// @notice Internal 8-step cascade per BAD_DEBT_WATERFALL.md. Each capital
+    ///         step is preceded by a "revenue stop" (PORT DIVERGENCE) that
+    ///         drains that tranche's pending epoch revenue before its capital,
+    ///         so yield is lost before principal (strict per-tranche seniority).
     function _absorbBadDebt(bytes32 asset, uint256 amount) internal {
         uint256 residual = amount;
 
         // [STEP 1: Reserve drain — §1]
+        // H5: every cross-organ absorber below is wrapped in try/catch. A
+        // revert in any single sink (bug, pause, upgrade-in-progress) must NOT
+        // brick `liquidate()` system-wide; the step simply absorbs 0 and the
+        // residual flows to the next waterfall stage.
         uint256 reserveAbsorbed = 0;
         if (address(revenueDistributor) != address(0) && residual > 0) {
-            reserveAbsorbed = revenueDistributor.absorbFromReserve(residual);
+            try revenueDistributor.absorbFromReserve(residual) returns (uint256 a) {
+                reserveAbsorbed = a;
+            } catch {
+                reserveAbsorbed = 0;
+            }
             residual -= reserveAbsorbed;
         }
         // [/STEP 1]
 
-        // [STEP 2: Disco auction reservation — §2]
-        uint256 discoReserved = 0;
-        if (address(ltvDisco) != address(0) && residual > 0) {
-            discoReserved = ltvDisco.queueAuction(asset, residual);
-            residual -= discoReserved;
+        // Snapshot pending revenue + split ratios ONCE so the three per-tranche
+        // stops (§2/§4/§6) size against a frozen base — draining disco's share
+        // must not shrink junior's. Each cap = pending * ratio; Σ caps ≤ pending
+        // (ratios sum ≤ 1e18). `absorbFromPendingRevenue` re-clamps to the live
+        // pool, so a cap can never overdraw.
+        uint256 discoRevCap;
+        uint256 juniorRevCap;
+        uint256 seniorRevCap;
+        if (address(revenueDistributor) != address(0)) {
+            // H5: a revert here leaves all three caps at 0 (revenue stops become
+            // no-ops) rather than bricking the cascade.
+            try revenueDistributor.epochRevenueAccumulation(asset) returns (uint256 pending) {
+                if (pending > 0) {
+                    try revenueDistributor.revenueSplit() returns (uint256 dR, uint256 jR, uint256 sR, uint256) {
+                        discoRevCap = (pending * dR) / MembraneConstants.DECIMAL_FRACTIONAL;
+                        juniorRevCap = (pending * jR) / MembraneConstants.DECIMAL_FRACTIONAL;
+                        seniorRevCap = (pending * sR) / MembraneConstants.DECIMAL_FRACTIONAL;
+                    } catch {}
+                }
+            } catch {}
         }
+
+        // [STEP 2: Disco revenue stop — §2] disco yield before disco capital
+        uint256 discoRevAbsorbed = _pendingRevenueStop(asset, residual, discoRevCap);
+        residual -= discoRevAbsorbed;
         // [/STEP 2]
 
-        // [STEP 3: Junior tranche slash — §3]
-        uint256 juniorAbsorbed = 0;
-        if (address(transmuterJunior) != address(0) && residual > 0) {
-            juniorAbsorbed = transmuterJunior.absorbFromJunior(asset, residual);
-            residual -= juniorAbsorbed;
+        // [STEP 3: Disco auction reservation — §3]
+        uint256 discoReserved = 0;
+        if (address(ltvDisco) != address(0) && residual > 0) {
+            try ltvDisco.queueAuction(asset, residual) returns (uint256 r) {
+                discoReserved = r;
+            } catch {
+                discoReserved = 0;
+            }
+            residual -= discoReserved;
         }
         // [/STEP 3]
 
-        // [STEP 4: Senior tranche slash — §4]
+        // [STEP 4: Junior revenue stop — §4] junior yield before junior capital
+        uint256 juniorRevAbsorbed = _pendingRevenueStop(asset, residual, juniorRevCap);
+        residual -= juniorRevAbsorbed;
+        // [/STEP 4]
+
+        // [STEP 5: Junior tranche slash — §5]
+        uint256 juniorAbsorbed = 0;
+        if (address(transmuterJunior) != address(0) && residual > 0) {
+            try transmuterJunior.absorbFromJunior(asset, residual) returns (uint256 a) {
+                juniorAbsorbed = a;
+            } catch {
+                juniorAbsorbed = 0;
+            }
+            residual -= juniorAbsorbed;
+        }
+        // [/STEP 5]
+
+        // [STEP 6: Senior revenue stop — §6] senior yield before senior capital
+        uint256 seniorRevAbsorbed = _pendingRevenueStop(asset, residual, seniorRevCap);
+        residual -= seniorRevAbsorbed;
+        // [/STEP 6]
+
+        // [STEP 7: Senior tranche slash — §7]
         uint256 seniorAbsorbed = 0;
         uint256 haircut = residual;
         if (address(transmuterSenior) != address(0) && residual > 0) {
-            (uint256 absorbed, uint256 newResidual) = transmuterSenior.absorbFromSenior(asset, residual);
-            seniorAbsorbed = absorbed;
-            haircut = newResidual;
+            try transmuterSenior.absorbFromSenior(asset, residual) returns (uint256 absorbed, uint256 newResidual) {
+                seniorAbsorbed = absorbed;
+                haircut = newResidual;
+            } catch {
+                // H5: senior absorber reverted — nothing absorbed, full residual
+                // becomes the haircut (recapitalized later by the global recap).
+                seniorAbsorbed = 0;
+                haircut = residual;
+            }
         }
-        // [/STEP 4]
+        // [/STEP 7]
 
-        // [STEP 5: haircut recorded inside Transmuter — §5]
-        emit BadDebtAbsorbed(asset, amount, reserveAbsorbed, discoReserved, juniorAbsorbed, seniorAbsorbed, haircut);
-        // [/STEP 5]
+        // [STEP 8: haircut recorded inside Transmuter — §8; recapitalized later
+        //          by the global largest-first recap in RevenueDistributor]
+        emit BadDebtAbsorbed(
+            asset,
+            amount,
+            reserveAbsorbed,
+            discoRevAbsorbed,
+            discoReserved,
+            juniorRevAbsorbed,
+            juniorAbsorbed,
+            seniorRevAbsorbed,
+            seniorAbsorbed,
+            haircut
+        );
+        // [/STEP 8]
+    }
+
+    /// @notice One revenue stop: drain+burn up to `min(residual, cap)` of the
+    ///         asset's pending epoch revenue against bad debt. `cap` is the
+    ///         tranche's frozen ratio share (0 ⇒ no-op).
+    function _pendingRevenueStop(bytes32 asset, uint256 residual, uint256 cap)
+        internal
+        returns (uint256 absorbed)
+    {
+        if (residual == 0 || cap == 0 || address(revenueDistributor) == address(0)) {
+            return 0;
+        }
+        uint256 want = residual < cap ? residual : cap;
+        // H5: fault isolation — a reverting revenue distributor must not brick
+        // the whole liquidation cascade (which would freeze liquidations
+        // system-wide). On revert this stop absorbs 0 and the residual carries
+        // forward to the next waterfall step (ultimately a larger haircut).
+        try revenueDistributor.absorbFromPendingRevenue(asset, want) returns (uint256 a) {
+            absorbed = a;
+        } catch {
+            absorbed = 0;
+        }
     }
 
     // -----------------------------------------------------------------
@@ -2521,6 +2809,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         //          slightly under. Clamp so we never underflow.]
         uint256 currentDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
         uint256 toDrain = recalledAmount > currentDebt ? currentDebt : recalledAmount;
+        // H3: snapshot fixed totals before the drain (caller `liquidate` accrued).
+        (uint256 fx1, uint256 fx3, uint256 fx6) = _sumPositionFixed(p);
         // [/STEP 1]
 
         // [STEP 2: LIFO drain — pending_interest first, then rate segments
@@ -2533,6 +2823,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             remaining -= p.pending_interest;
             p.pending_interest = 0;
         }
+        // H1: ledgers track principal only — capture the principal portion
+        // (toDrain minus the interest just drained) before the segment walk.
+        uint256 principalDrained = remaining;
         for (uint256 i = p.rate_segments.length; i > 0 && remaining > 0; --i) {
             CdpInternal.RateSegment storage seg = p.rate_segments[i - 1];
             if (seg.amount >= remaining) {
@@ -2562,16 +2855,18 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         }
         // [/STEP 2]
 
-        // [STEP 3: cross-organ ledgers]
-        creditMinted = CdpInternal.satSub(creditMinted, toDrain);
+        // [STEP 3: cross-organ ledgers — principal only (H1)]
+        creditMinted = CdpInternal.satSub(creditMinted, principalDrained);
         bytes32 ba = p.borrowAsset;
         if (ba != bytes32(0)) {
-            totalBorrowedAgainstAsset[ba] = CdpInternal.satSub(totalBorrowedAgainstAsset[ba], toDrain);
+            totalBorrowedAgainstAsset[ba] = CdpInternal.satSub(totalBorrowedAgainstAsset[ba], principalDrained);
             if (supplyCapIndex[ba] != 0) {
                 SupplyCap storage sc = supplyCaps[supplyCapIndex[ba] - 1];
-                sc.debt_total = CdpInternal.satSub(sc.debt_total, toDrain);
+                sc.debt_total = CdpInternal.satSub(sc.debt_total, principalDrained);
             }
         }
+        // H3: release the fixed caps for segments this recall popped early.
+        _releaseFixedCaps(fx1, fx3, fx6, p);
         // [/STEP 3]
 
         // [STEP 4: informational venue-side bookkeeping]
@@ -2680,11 +2975,35 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         onlyAuction
     {
         uint256 residual = shortfall;
+
+        // FRESH snapshot of pending revenue + junior/senior ratios at shortfall
+        // time (a later tx than the original cascade; revenue already burned in
+        // pass 1 is gone, so no double-burn). No Disco stop here — Disco capital
+        // is not slashed on the shortfall path. Junior/senior revenue stops
+        // precede their capital, same as `_absorbBadDebt`.
+        uint256 juniorRevCap;
+        uint256 seniorRevCap;
+        if (address(revenueDistributor) != address(0)) {
+            uint256 pending = revenueDistributor.epochRevenueAccumulation(asset);
+            if (pending > 0) {
+                (, uint256 jR, uint256 sR,) = revenueDistributor.revenueSplit();
+                juniorRevCap = (pending * jR) / MembraneConstants.DECIMAL_FRACTIONAL;
+                seniorRevCap = (pending * sR) / MembraneConstants.DECIMAL_FRACTIONAL;
+            }
+        }
+
+        // Junior revenue stop → junior capital.
+        uint256 juniorRevAbsorbed = _pendingRevenueStop(asset, residual, juniorRevCap);
+        residual -= juniorRevAbsorbed;
         uint256 juniorAbsorbed = 0;
         if (address(transmuterJunior) != address(0) && residual > 0) {
             juniorAbsorbed = transmuterJunior.absorbFromJunior(asset, residual);
             residual -= juniorAbsorbed;
         }
+
+        // Senior revenue stop → senior capital.
+        uint256 seniorRevAbsorbed = _pendingRevenueStop(asset, residual, seniorRevCap);
+        residual -= seniorRevAbsorbed;
         uint256 seniorAbsorbed = 0;
         uint256 haircut = residual;
         if (address(transmuterSenior) != address(0) && residual > 0) {
@@ -2692,7 +3011,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             seniorAbsorbed = absorbed;
             haircut = newResidual;
         }
-        emit AuctionShortfallHandled(asset, shortfall, juniorAbsorbed, seniorAbsorbed, haircut);
+        emit AuctionShortfallHandled(
+            asset, shortfall, juniorRevAbsorbed, juniorAbsorbed, seniorRevAbsorbed, seniorAbsorbed, haircut
+        );
     }
 
     // -----------------------------------------------------------------
@@ -2766,7 +3087,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
     /// @notice LIFO-drain `amount` of debt off `p` (pending_interest, then
     ///         rate_segments, then peg_rate_segments). Mirrors `repay` STEP 3.
-    function _drainPositionDebt(StoredPosition storage p, uint256 amount) internal {
+    function _drainPositionDebt(StoredPosition storage p, uint256 amount)
+        internal
+        returns (uint256 principalDrained)
+    {
         uint256 remaining = amount;
         if (p.pending_interest >= remaining) {
             p.pending_interest -= remaining;
@@ -2775,6 +3099,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             remaining -= p.pending_interest;
             p.pending_interest = 0;
         }
+        // H1: `remaining` after draining pending_interest is the principal
+        // portion — the amount by which the system ledgers should decrease.
+        principalDrained = remaining;
         for (uint256 i = p.rate_segments.length; i > 0 && remaining > 0; --i) {
             CdpInternal.RateSegment storage seg = p.rate_segments[i - 1];
             if (seg.amount >= remaining) {
@@ -2860,10 +3187,15 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             if (excess > 0 && sendExcessTo != address(0)) Tokenfactory.send(cdt, sendExcessTo, excess);
         }
 
-        // Reduce position debt + system ledgers by `repaid`.
+        // Reduce position debt + system ledgers. H1: the ledgers track principal
+        // only, so decrement by the principal portion the drain actually removed
+        // (not the interest-inclusive `repaid`).
         if (repaid > 0) {
-            _drainPositionDebt(p, repaid);
-            _reduceDebtLedgers(p.borrowAsset, repaid);
+            // H3: snapshot fixed totals before the drain (accrued at STEP above).
+            (uint256 fx1, uint256 fx3, uint256 fx6) = _sumPositionFixed(p);
+            uint256 principalRepaid = _drainPositionDebt(p, repaid);
+            _reduceDebtLedgers(p.borrowAsset, principalRepaid);
+            _releaseFixedCaps(fx1, fx3, fx6, p); // H3
         }
 
         // Remove the USDC from the position so it is never double-counted, then
@@ -2921,10 +3253,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         }
 
         // Clear debt + reverse the system ledgers (now owned by the cascade).
+        // H1: the ledgers track principal only — reverse the principal portion
+        // of the written-off debt (badDebt minus its accrued-interest part).
+        uint256 principalWritten = badDebt > p.pending_interest ? badDebt - p.pending_interest : 0;
+        // H3: snapshot fixed totals before the wipe so the caps are released.
+        (uint256 fx1, uint256 fx3, uint256 fx6) = _sumPositionFixed(p);
         delete p.rate_segments;
         delete p.peg_rate_segments;
         p.pending_interest = 0;
-        _reduceDebtLedgers(borrowAssetCached, badDebt);
+        _reduceDebtLedgers(borrowAssetCached, principalWritten);
+        _releaseFixedCaps(fx1, fx3, fx6, p); // H3
 
         // Reverse ALL collateral accounting (frozen USDC + any non-frozen).
         uint256 usdcAmount;
@@ -3560,10 +3898,15 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         //          symmetrically.]
         uint256 gross = 0;
         uint64 nowTs = uint64(block.timestamp);
-        uint256 collateralWeightedRate = _positionEffectiveRateView(p);
+        // Acquisition bump is peg-debt only, so each pool gets its own
+        // collateral-weighted rate (used for fixed-rate rollover recalcs
+        // and fixed->variable conversions). Regular pool excludes the bump;
+        // peg pool includes it.
+        uint256 regularWeightedRate = _positionEffectiveRateView(p, /*includeBump=*/ false);
+        uint256 pegWeightedRate = _positionEffectiveRateView(p, /*includeBump=*/ true);
 
-        gross += _accrueAndExpireSegments(p.rate_segments, elapsed, collateralWeightedRate, nowTs);
-        gross += _accrueAndExpireSegments(p.peg_rate_segments, elapsed, collateralWeightedRate, nowTs);
+        gross += _accrueAndExpireSegments(p.rate_segments, elapsed, regularWeightedRate, nowTs);
+        gross += _accrueAndExpireSegments(p.peg_rate_segments, elapsed, pegWeightedRate, nowTs);
         // [/STEP 1]
 
         // [STEP 2: apply SystemDiscounts]
@@ -3646,7 +3989,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         call (which would itself try to re-enter the rate refresh
     ///         loop while we're mid-accrual). Reads the stored adaptive
     ///         rates and composes the weighted-average locally.
-    function _positionEffectiveRateView(StoredPosition storage p)
+    function _positionEffectiveRateView(StoredPosition storage p, bool includeBump)
         internal
         view
         returns (uint256 rate)
@@ -3654,10 +3997,12 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         uint256[] memory prices = _resolvePricesView(p);
         uint256 cv = CdpInternal.collateralValue(_loadMemPosition(p), prices);
         uint256 weightedRate = ratesConfig.baseInterestRate;
-        uint256 weightedLtv = 0;
+        // Value-weighted average of (1 / max_LTV), per asset (see the
+        // mutating variant for the Jensen rationale).
+        uint256 weightedInvLtv = 0;
         if (cv > 0) {
             uint256 accumRate = 0;
-            uint256 accumLtv = 0;
+            uint256 accumInvLtv = 0;
             for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
                 CdpInternal.CAsset storage entry = p.collateral_assets[i];
                 uint256 px = i < prices.length ? prices[i] : 0;
@@ -3670,12 +4015,17 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 accumRate += MembraneMath.mulRatio(
                     storedAdaptive, weight, MembraneConstants.DECIMAL_FRACTIONAL
                 );
-                accumLtv += MembraneMath.mulRatio(entry.max_LTV, weight, MembraneConstants.DECIMAL_FRACTIONAL);
+                accumInvLtv += entry.max_LTV > 0
+                    ? MembraneMath.mulRatio(weight, MembraneConstants.DECIMAL_FRACTIONAL, entry.max_LTV)
+                    : weight;
             }
             if (accumRate > 0) weightedRate = accumRate;
-            weightedLtv = accumLtv;
+            weightedInvLtv = accumInvLtv;
         }
-        rate = CdpInternal.computeBorrowRate(weightedRate, weightedLtv, ratesConfig);
+        // Acquisition bump is peg-debt only; zero it for the regular pool.
+        CdpInternal.RatesConfig memory cfg = ratesConfig;
+        if (!includeBump) cfg.acquisitionBumpRate = 0;
+        rate = CdpInternal.computeBorrowRate(weightedRate, weightedInvLtv, cfg);
     }
 
     /// @notice Compute the per-position effective borrow rate for the
@@ -3684,7 +4034,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         (rates.rs:415-424). We compute the value-weighted
     ///         adaptive rate from `currentAdaptiveRate[denom]` snapshots
     ///         per position asset, then add the acquisition bump.
-    function _positionEffectiveRate(StoredPosition storage p)
+    function _positionEffectiveRate(StoredPosition storage p, bool includeBump)
         internal
         returns (uint256 rate)
     {
@@ -3705,10 +4055,13 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         uint256[] memory prices = _resolvePricesView(p);
         uint256 cv = CdpInternal.collateralValue(_loadMemPosition(p), prices);
         uint256 weightedRate = ratesConfig.baseInterestRate;
-        uint256 weightedLtv = 0;
+        // Value-weighted average of (1 / max_LTV), computed PER ASSET to
+        // match Rust's per-asset bump (avoids the Jensen gap of
+        // 1/weighted_avg(LTV)).
+        uint256 weightedInvLtv = 0;
         if (cv > 0) {
             uint256 accumRate = 0;
-            uint256 accumLtv = 0;
+            uint256 accumInvLtv = 0;
             for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
                 CdpInternal.CAsset storage entry = p.collateral_assets[i];
                 uint256 px = i < prices.length ? prices[i] : 0;
@@ -3719,15 +4072,25 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 accumRate += MembraneMath.mulRatio(
                     currentAdaptiveRate[entry.asset_denom], weight, MembraneConstants.DECIMAL_FRACTIONAL
                 );
-                accumLtv += MembraneMath.mulRatio(entry.max_LTV, weight, MembraneConstants.DECIMAL_FRACTIONAL);
+                // weight * (1 / max_LTV). max_LTV == 0 ⇒ treat 1/LTV as 1.0
+                // (Rust `decimal_division(1, max_LTV).unwrap_or(1)`).
+                accumInvLtv += entry.max_LTV > 0
+                    ? MembraneMath.mulRatio(weight, MembraneConstants.DECIMAL_FRACTIONAL, entry.max_LTV)
+                    : weight;
             }
             if (accumRate > 0) weightedRate = accumRate;
-            weightedLtv = accumLtv;
+            weightedInvLtv = accumInvLtv;
         }
         // [/STEP 2]
 
         // [STEP 3: compose effective rate via CdpInternal]
-        rate = CdpInternal.computeBorrowRate(weightedRate, weightedLtv, ratesConfig);
+        // The acquisition bump is scoped to PEG (USDC) debt ONLY. For the
+        // regular (CDT) pool we zero the bump on a local config copy so
+        // regular borrowers are never charged it. Mirrors Rust
+        // rates.rs:413-448 where the bump feeds peg_rate_index only.
+        CdpInternal.RatesConfig memory cfg = ratesConfig;
+        if (!includeBump) cfg.acquisitionBumpRate = 0;
+        rate = CdpInternal.computeBorrowRate(weightedRate, weightedInvLtv, cfg);
         // [/STEP 3]
     }
 
@@ -3834,15 +4197,29 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
     /// @notice Read the CDT credit price for the CPC controller.
     /// @dev    REMEDIATION (CDP-rates-cpc-oracle). Priority:
+    ///         0. CreditPriceController redemption price, when set AND
+    ///            activated — the managed-float minting/valuation price.
     ///         1. `oracle.getPrice(cdtDenom)` when both are wired AND
     ///            `oracle.isPriceSafe(cdtDenom)` returns true.
     ///         2. `creditPriceSnapshot` governance fallback.
     ///         3. `CPC_TARGET_CREDIT_PRICE` (returns the peg ⇒ controller
     ///            silently no-ops).
-    ///         Wrapped in try/catch so a broken oracle CANNOT DoS
+    ///         Wrapped in try/catch so a broken oracle/controller CANNOT DoS
     ///         borrow-rate refresh (same defense-in-depth posture as the
     ///         Disco-aggregate readers above).
     function _creditPriceForController() internal view returns (uint256) {
+        // Priority 0: managed-float redemption price once the CPC has latched.
+        ICreditPriceController cpc = creditPriceController;
+        if (address(cpc) != address(0)) {
+            try cpc.isActivated() returns (bool active) {
+                if (active) {
+                    try cpc.getRedemptionPrice() returns (uint256 rp) {
+                        if (rp > 0) return rp;
+                    } catch {}
+                }
+            } catch {}
+        }
+
         bytes32 denom = cdtDenom;
         if (address(oracle) != address(0) && denom != bytes32(0)) {
             try oracle.isPriceSafe(denom) returns (bool safe) {

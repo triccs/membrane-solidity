@@ -146,6 +146,10 @@ contract MockLiqQueue is ILiqQueueLiquidate {
         callCount++;
         return (soldFor[asset], receivedFor[asset]);
     }
+
+    function totalBidSupply(bytes32) external pure returns (uint256) {
+        return type(uint256).max;
+    }
 }
 
 contract MockBadDebtSink is ICdpBadDebtSink {
@@ -306,11 +310,24 @@ contract MockLiqQueueWithArgs is ILiqQueueLiquidate {
     LiquidateArgs[] public liqArgs;
     mapping(bytes32 => uint256) public soldFor;
     mapping(bytes32 => uint256) public receivedFor;
+    mapping(bytes32 => uint256) public supplyFor;
+    bool public supplySet;
     uint256 public callCount;
 
     function setReturn(bytes32 asset, uint256 sold, uint256 received) external {
         soldFor[asset] = sold;
         receivedFor[asset] = received;
+    }
+
+    function setSupply(bytes32 asset, uint256 supply) external {
+        supplyFor[asset] = supply;
+        supplySet = true;
+    }
+
+    function totalBidSupply(bytes32 asset) external view returns (uint256) {
+        // Default to unbounded so tests that don't care about supply sizing
+        // behave as before; tests exercising C3 call `setSupply`.
+        return supplySet ? supplyFor[asset] : type(uint256).max;
     }
 
     function liquidate(bytes32 asset, uint256 maxAmount, uint256 sentAmount, address owner)
@@ -681,13 +698,13 @@ contract LiquidationEngineTest is Test {
         vm.prank(LIQUIDATOR);
         engine.liquidate(3, POS_OWNER);
 
+        // M2: with the primary sink wired, the shortfall routes ONLY to the
+        // sink; the last-resort debt auction must NOT also fire (no double-book).
         assertEq(sink.callCount(), 1);
         assertEq(sink.lastAsset(), CDT);
         assertEq(sink.lastAmount(), 30e18);
 
-        assertEq(da.callCount(), 1);
-        assertEq(da.lastAsset(), CDT);
-        assertEq(da.lastAmount(), 30e18);
+        assertEq(da.callCount(), 0, "M2: auction skipped when primary sink handles bad debt");
 
         LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
         // Outcome remained Immediate because totalRepaid < totalDebt and
@@ -701,16 +718,16 @@ contract LiquidationEngineTest is Test {
     // liquidate — TransmuterAssign also fires when set
     // -----------------------------------------------------------------
 
+    /// @notice M2: the legacy `transmuterAssign` hook is the FALLBACK sink used
+    ///         only when no primary `badDebtSink` is wired. (Previously it fired
+    ///         in ADDITION to the sink, double-booking the same shortfall.)
     function test_Liquidate_BadDebt_AlsoCallsTransmuterAssign() public {
-        // Phase O Stream 3.A — `setTransmuterAssign` is gone. Build a fresh
-        // engine with the assign-sink wired from the start.
+        // Wire transmuterAssign but NO primary sink → tm is the sink.
         LiquidationEngine engineWithTm = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
         vm.prank(OWNER);
         engineWithTm.initialize(
-            address(sink), address(da), address(0), address(lq), address(view_), address(0), address(tm)
+            address(0), address(da), address(0), address(lq), address(view_), address(0), address(tm)
         );
-        // Forward the test's view/lq/sink/da references onto the new engine
-        // by reassigning the test-local `engine` for the rest of the body.
         engine = engineWithTm;
 
         bytes32[] memory a = _arrB(ATOM);
@@ -725,8 +742,10 @@ contract LiquidationEngineTest is Test {
         vm.prank(LIQUIDATOR);
         engine.liquidate(4, POS_OWNER);
 
+        // transmuterAssign handles the bad debt; the auction does NOT also fire.
         assertEq(tm.callCount(), 1);
         assertEq(tm.lastAmount(), 50e18);
+        assertEq(da.callCount(), 0, "M2: auction skipped when transmuterAssign is the sink");
     }
 
     // -----------------------------------------------------------------
@@ -1259,10 +1278,11 @@ contract LiquidationEngineTest is Test {
         vm.prank(LIQUIDATOR);
         e.liquidate(104, POS_OWNER);
 
-        // Step 9 makes 2 pullFee calls (caller + proto), Step 3 makes 1
-        // more (prefund the queue with the post-fee collateral). Total: 3.
+        // Step 9 makes 2 pullFee calls (caller + proto), Step 4 makes 1
+        // more (seize the CDT-budget-worth of collateral into the queue).
+        // Total: 3.
         uint256 nCalls = ext.callsLength();
-        assertEq(nCalls, 3, "two fee legs + one prefund");
+        assertEq(nCalls, 3, "two fee legs + one bounded seizure");
 
         // Caller fee → recipient == LIQUIDATOR.
         (uint256 pid0,, bytes32 a0, uint256 amt0, address r0) = ext.calls(0);
@@ -1278,13 +1298,16 @@ contract LiquidationEngineTest is Test {
         assertEq(amt1, expProto);
         assertEq(r1, protoRecipient);
 
-        // Step 3 prefund → recipient == address(liqQueue).
+        // Step 4 seizure → recipient == address(liqQueue).
         (,, , uint256 amt2, address r2) = ext.calls(2);
         assertEq(r2, address(lq));
-        // The prefund amount equals the in-memory `collateralAmounts[0]`
-        // after Step 9 debited the caller + proto fees from it:
-        //   posAmount - (callerFee + protoFee) = 100e18 - (12e18 + 3e18) = 85e18
-        assertEq(amt2, 100e18 - expCaller - expProto, "prefund == posAmount - fees");
+        // REGRESSION (C3): the seizure is bounded to the collateral worth the
+        // CDT budget (repayTarget = 60e18 @ price 1:1 = 60e18), NOT the full
+        // post-fee collateral (85e18). The PRE-FIX code seized 85e18 and let
+        // the queue give it all away for 60e18 of CDT.
+        uint256 postFeeColl = 100e18 - expCaller - expProto; // 85e18
+        assertEq(amt2, 60e18, "C3: seizure == CDT-budget-worth of collateral");
+        assertLt(amt2, postFeeColl, "C3: seizure strictly below full post-fee collateral");
     }
 
     /// @notice REMEDIATION (LE-D-08 / Finding #6): `_feeAmountForAsset`
@@ -1378,20 +1401,30 @@ contract LiquidationEngineTest is Test {
         uint256[] memory r = _arrU(1e18);
         uint256[] memory pr = _arrU(1e18);
 
+        // currentLtv = 1e18 (100%) ⇒ _getRepayQuantities repays against ALL
+        // collateral value, clamped to totalDebt ⇒ repayTarget = 60e18.
         view_.setDebt(60e18, 1e18, 0);
         view_.setCollateral(a, n, r, pr, 8e17, 8e17, 1e17, 1e18, false);
         lq.setReturn(ATOM, 60e18, 60e18);
 
-        // Expected fee debits at price=1e18 (see math in
-        // test_LE_FeeTransfer_DeliversToRecipients): caller = 12e18,
-        // proto = 3e18; total = 15e18. Prefund amount = posAmount - fees.
-        uint256 expFees = 12e18 + 3e18;
-        uint256 expPrefund = 100e18 - expFees;
+        // Fee debits at price=1e18: caller = 12e18, proto = 3e18; total = 15e18.
+        // Post-fee collateral in the lockbox = 100 - 15 = 85e18 (worth 85e18).
+        //
+        // REGRESSION (C3): the engine must seize ONLY the collateral worth the
+        // CDT it will actually repay — min(maxAmount, supply). Here the CDT
+        // budget binds at repayTarget = 60e18, and price is 1:1, so the queue
+        // must receive 60e18 of collateral, NOT the full 85e18 post-fee amount.
+        // The PRE-FIX code pre-sent the full 85e18 and let the queue distribute
+        // all of it for only 60e18 of CDT (25e18 collateral windfall to bidders
+        // + fictitious bad debt). That old behavior asserted `== 85e18` here.
+        uint256 repayTarget = 60e18;
+        uint256 postFeeColl = 100e18 - (12e18 + 3e18); // 85e18
+        uint256 expSeize = 60e18; // = repayTarget worth of collateral @ price 1:1
+        assertLt(expSeize, postFeeColl, "C3: seizure strictly below full post-fee collateral");
 
         uint256 preQueue = atomToken.balanceOf(address(lq));
 
-        // Use `vm.expectCall` to confirm Step 3's pullFee carries
-        // recipient = address(queue) AND amount = expPrefund.
+        // Step 4's pullFee must carry recipient = queue AND the BOUNDED amount.
         vm.expectCall(
             address(ext),
             abi.encodeWithSelector(
@@ -1399,7 +1432,7 @@ contract LiquidationEngineTest is Test {
                 uint256(106),
                 POS_OWNER,
                 ATOM,
-                expPrefund,
+                expSeize,
                 address(lq)
             )
         );
@@ -1408,15 +1441,16 @@ contract LiquidationEngineTest is Test {
         e.liquidate(106, POS_OWNER);
 
         uint256 postQueue = atomToken.balanceOf(address(lq));
-        // The queue balance must increase by exactly the prefund amount.
-        // This is the M1-LE-1 invariant: the queue is funded BEFORE
-        // `q.liquidate(...)` is called (LiqQueue does NOT pull from
-        // msg.sender — the engine pre-funds).
+        // The queue receives exactly the CDT-budget-worth of collateral, funded
+        // BEFORE `q.liquidate(...)` (LiqQueue does not pull from msg.sender).
         assertEq(
             postQueue - preQueue,
-            expPrefund,
-            "queue balance delta == collateralAmount - fees"
+            expSeize,
+            "queue balance delta == CDT-budget-worth of collateral (bounded)"
         );
+        // THE C3 invariant: collateral delivered, valued in CDT, never exceeds
+        // the CDT the queue repays. price==creditPrice==1e18 here.
+        assertLe((postQueue - preQueue) * 1e18 / 1e18, repayTarget, "C3: offered collateral value <= CDT repaid");
     }
 
     // -----------------------------------------------------------------
@@ -1481,6 +1515,66 @@ contract LiquidationEngineTest is Test {
         // the chosen price ratio. The bug would have maxAmount == sentAmount.
         assertEq(maxAmount, sentAmount * 2, "LE-D-02 scaling (cAssetPrice / creditPrice = 2)");
         assertTrue(maxAmount != sentAmount, "scale mismatch guard");
+    }
+
+    /// @notice REGRESSION (C3): with a real extractor wired and a PARTIAL-LTV
+    ///         repay target, the collateral seized into the queue must equal
+    ///         the collateral worth the CDT budget (`maxAmount * creditPrice /
+    ///         price`), never the full holding. Exercises the price!=credit
+    ///         sizing conversion the 1:1 prefund tests don't. Pre-fix, the
+    ///         queue received the FULL collateral (sentAmount == collAmount),
+    ///         so `sentAmount * price / creditPrice` (200e18) hugely exceeded
+    ///         the CDT budget (~15.8e18) — the assertion below would FAIL.
+    function test_LE_C3_QueueSeizureBoundedToBudget() public {
+        MockLiqQueueWithArgs lqTracker = new MockLiqQueueWithArgs();
+        MockFeeExtractor ext = new MockFeeExtractor(); // records pullFee; no ERC20 move
+
+        // liqFee = 0 ⇒ no protocol fee; caller fee (currentLtv-maxLtv) is small.
+        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, 0, DELAY, CDT);
+        vm.prank(OWNER);
+        e.initialize(
+            address(sink), address(da), address(ext), address(lqTracker), address(view_), address(0), address(0)
+        );
+
+        bytes32[] memory a = _arrB(ATOM);
+        uint256[] memory n = _arrU(100e18); // 100 ATOM
+        uint256[] memory r = _arrU(1e18);
+        uint256[] memory pr = _arrU(2e18); // ATOM = 2 CDT ⇒ collateral value 200e18
+
+        // Small debt (20e18) vs large collateral value (200e18): the repay
+        // target clamps to the debt, so the CDT budget (20e18) is far below the
+        // collateral's worth. currentLtv 1e18 > maxLtv 0.8 ⇒ Immediate.
+        //   repayTarget = min(collateralValue, debt) = 20e18
+        view_.setDebt(20e18, 1e18, 0);
+        view_.setCollateral(a, n, r, pr, 0.8e18, 0.8e18, 0, 1e18, false);
+
+        lqTracker.setSupply(ATOM, 1_000_000e18); // ample ⇒ budget binds, not supply
+        lqTracker.setReturn(ATOM, 8e18, 21e18); // received >= target ⇒ sell-wall skipped
+
+        vm.prank(LIQUIDATOR);
+        e.liquidate(207, POS_OWNER);
+
+        assertEq(lqTracker.liqArgsLength(), 1, "one queue.liquidate call");
+        (, uint256 maxAmount, uint256 sentAmount,) = lqTracker.liqArgs(0);
+
+        // THE C3 invariant: collateral offered, valued in CDT, must not exceed
+        // the CDT budget. Pre-fix sentAmount == 100e18 ⇒ 200e18 > 20e18 ⇒ FAIL.
+        // With the fix, sentAmount == 20e18 worth of collateral @ price 2 = 10e18.
+        assertLe(sentAmount * 2e18 / 1e18, maxAmount, "C3: offered collateral value <= CDT budget");
+        assertLt(sentAmount, 100e18, "C3: partial seizure, not full collateral");
+        assertLe(maxAmount, 20e18, "budget ~= partial repay target (clamped to debt)");
+        assertGt(sentAmount, 0, "seized something");
+
+        // The physical Step-4 seizure (pullFee → queue) equals sentAmount: no
+        // full-collateral pre-send remains.
+        uint256 queueSeized;
+        uint256 nCalls = ext.callsLength();
+        for (uint256 i = 0; i < nCalls; i++) {
+            (,, bytes32 asset_, uint256 amt_, address rcpt_) = ext.calls(i);
+            if (rcpt_ == address(lqTracker) && asset_ == ATOM) queueSeized += amt_;
+        }
+        assertEq(queueSeized, sentAmount, "seized collateral == sentAmount");
+        assertLt(queueSeized, 100e18, "C3: queue received a bounded slice, not all collateral");
     }
 
     // -----------------------------------------------------------------

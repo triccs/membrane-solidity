@@ -23,6 +23,15 @@ contract MirrorTransmuter is ITransmuterAcquisitionView {
         Aq.AcquisitionWindow memory w = aq.liveWindowSnapshot();
         return w.total_deposit_amount;
     }
+
+    function vaultInfoForAcquisition()
+        external
+        pure
+        returns (uint256 totalDepositValue, uint256 pairedAssetBalance)
+    {
+        // Gate stays closed for invariant fuzzing ⇒ base (9%) bump cap.
+        return (0, 0);
+    }
 }
 
 /// @notice Disco mock — accepts the routed deposit and returns a unique id.

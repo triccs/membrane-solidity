@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {Vesting, IStakingClaimer, IGovernanceForwarder} from "../contracts/Vesting.sol";
 import {MembraneAccessControl} from "../contracts/lib/AccessControl.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
@@ -47,6 +48,9 @@ contract VestingTest is Test {
     MockStaking internal staking;
     MockGovernance internal gov;
 
+    // Local mirror for `vm.expectEmit` matching.
+    event FounderUnlockedWithdrawn(address indexed founder, uint256 amount, uint256 newFounderMinted);
+
     address internal constant OWNER = address(0xA11CE);
     address internal constant GOV = address(0xB0B);
     address internal constant NEUTRON = address(0xCAFE);
@@ -58,7 +62,7 @@ contract VestingTest is Test {
 
     function setUp() public {
         mbrn = new MembraneToken("Membrane", "MBRN", OWNER);
-        vesting = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP);
+        vesting = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP, address(0));
 
         bytes32 minterRole = mbrn.MINTER_ROLE();
         vm.prank(OWNER);
@@ -83,7 +87,7 @@ contract VestingTest is Test {
 
     function test_Constructor_RejectsZeroMbrn() public {
         vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
-        new Vesting(OWNER, GOV, IERC20(address(0)), CAP);
+        new Vesting(OWNER, GOV, IERC20(address(0)), CAP, address(0));
     }
 
     function test_Constructor_StoresCap() public view {
@@ -207,6 +211,28 @@ contract VestingTest is Test {
         assertEq(vesting.totalAllocated(), 150e18);
     }
 
+    /// @notice REGRESSION (C4): a non-owner must NOT be able to CREATE a new
+    ///         allocation via the `vp_provided == false` path. Pre-fix, a
+    ///         registered-but-unfunded recipient (or anyone acting for one)
+    ///         created a {cliff:0, linear:0} instantly-vested allocation for
+    ///         cap-headroom MBRN and withdrew it immediately — a permissionless
+    ///         mint. The permissionless path is a TOP-UP of an existing
+    ///         allocation only.
+    function test_AddAllocation_C4_NonOwnerCannotCreateViaTopUpPath() public {
+        vm.prank(OWNER);
+        vesting.addRecipient(ALICE); // registered, but NO allocation yet
+
+        // Non-owner tries to CREATE an allocation through the top-up path.
+        vm.prank(BOB);
+        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
+        vesting.addAllocation(ALICE, 1_000e18, false, Vesting.VestingPeriod({cliff_days: 0, linear_days: 0}));
+
+        // Nothing was created or allocated.
+        Vesting.Allocation memory a = vesting.getAllocation(ALICE);
+        assertFalse(a.exists, "C4: non-owner must not create an allocation");
+        assertEq(vesting.totalAllocated(), 0, "C4: no MBRN allocated by the unauthorized call");
+    }
+
     function test_AddAllocation_VpProvidedNonOwnerReverts() public {
         vm.prank(OWNER);
         vesting.addRecipient(ALICE);
@@ -296,6 +322,25 @@ contract VestingTest is Test {
         vm.prank(ALICE);
         vesting.withdrawUnlocked();
         assertEq(mbrn.balanceOf(ALICE), 100e18);
+    }
+
+    function test_WithdrawUnlocked_TwoPartialClaims_BothMidLinear() public {
+        // MUTATION KILL (VestingFounder campaign survivor): both claims land
+        // INSIDE the linear window, so the second one exercises the
+        // `unlocked - withdrawn` subtraction on the linear branch (the
+        // fully-vested branch of TwoStagedClaims uses a different line).
+        _seedAlice(100e18, 1, 10);
+        vm.warp(block.timestamp + 1 days + 5 days); // 50% of linear
+        vm.prank(ALICE);
+        vesting.withdrawUnlocked();
+        assertEq(mbrn.balanceOf(ALICE), 50e18);
+
+        vm.warp(block.timestamp + 2 days + 12 hours); // 75% of linear
+        vm.prank(ALICE);
+        vesting.withdrawUnlocked();
+        // Second claim mints exactly the 25e18 delta — NOT unlocked+withdrawn.
+        assertEq(mbrn.balanceOf(ALICE), 75e18);
+        assertEq(vesting.getAllocation(ALICE).amount_withdrawn, 75e18);
     }
 
     function test_WithdrawUnlocked_NotRecipient_Reverts() public {
@@ -412,7 +457,7 @@ contract VestingTest is Test {
 
     function test_AddVestedTransmutation_ProxyUnset_Reverts() public {
         // Phase O Stream 3.A — fresh Vesting with neutron-proxy slot zero.
-        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP);
+        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP, address(0));
         vm.prank(OWNER);
         v2.initialize(address(gov), address(0), address(staking));
         vm.prank(NEUTRON);
@@ -462,6 +507,34 @@ contract VestingTest is Test {
         assertEq(vesting.oldMbrnReceived(), 100e18);
     }
 
+    function test_TransmutationPath_ReentersAfterMint_BalanceHolds() public {
+        // MUTATION KILL (VestingFounder campaign survivor): once a withdrawal
+        // has set mintedMbrn > 0, BOTH transmutation entrypoints must still
+        // pass the `oldMbrnReceived - mintedMbrn == totalOldMbrn` modifier —
+        // an operator flip (- → +) in the modifier only bites on re-entry
+        // with a non-zero mintedMbrn.
+        _wireNeutron();
+        vm.prank(NEUTRON);
+        vesting.addVestedTransmutation(ALICE, 100e18, Vesting.VestingPeriod({cliff_days: 0, linear_days: 10}));
+        vm.warp(block.timestamp + 5 days);
+        vm.prank(ALICE);
+        vesting.withdrawVestedUnlocked(); // mintedMbrn = 50e18
+
+        // Re-enter the add path in a later week: modifier must not revert.
+        vm.warp(block.timestamp + 7 days);
+        vm.prank(NEUTRON);
+        vesting.addVestedTransmutation(ALICE, 40e18, Vesting.VestingPeriod({cliff_days: 0, linear_days: 10}));
+        assertEq(vesting.oldMbrnReceived(), 140e18);
+        assertEq(vesting.totalOldMbrn(), 90e18); // 140 received - 50 minted
+
+        // And the withdraw path again, with mintedMbrn already > 0.
+        vm.warp(block.timestamp + 30 days);
+        vm.prank(ALICE);
+        vesting.withdrawVestedUnlocked();
+        assertEq(vesting.mintedMbrn(), 140e18);
+        assertEq(vesting.totalOldMbrn(), 0);
+    }
+
     function test_WithdrawVestedUnlocked_AcrossTwoWeeks() public {
         _wireNeutron();
         vm.prank(NEUTRON);
@@ -501,7 +574,7 @@ contract VestingTest is Test {
 
     function test_WithdrawVestedUnlocked_ProxyUnset_Reverts() public {
         // Phase O Stream 3.A — fresh Vesting with neutron-proxy slot zero.
-        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP);
+        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP, address(0));
         vm.prank(OWNER);
         v2.initialize(address(gov), address(0), address(staking));
         vm.prank(ALICE);
@@ -554,7 +627,7 @@ contract VestingTest is Test {
     function test_ClaimFeesForContract_StakingUnset_Reverts() public {
         // Phase O Stream 3.A — stand up a fresh Vesting with the staking
         // slot left zero in `initialize`.
-        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP);
+        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP, address(0));
         vm.prank(OWNER);
         v2.initialize(address(gov), NEUTRON, address(0));
         vm.expectRevert(Vesting.StakingNotSet.selector);
@@ -577,7 +650,7 @@ contract VestingTest is Test {
 
     function test_ClaimFeesForRecipient_StakingUnset_Reverts() public {
         // Phase O Stream 3.A — fresh Vesting with staking slot zero.
-        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP);
+        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP, address(0));
         vm.prank(OWNER);
         v2.initialize(address(gov), NEUTRON, address(0));
         vm.prank(OWNER);
@@ -605,7 +678,7 @@ contract VestingTest is Test {
 
     function test_SubmitProposal_GovUnset_Reverts() public {
         // Phase O Stream 3.A — fresh Vesting with governance slot zero.
-        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP);
+        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP, address(0));
         vm.prank(OWNER);
         v2.initialize(address(0), NEUTRON, address(staking));
         vm.prank(OWNER);
@@ -632,7 +705,7 @@ contract VestingTest is Test {
 
     function test_CastVote_GovUnset_Reverts() public {
         // Phase O Stream 3.A — fresh Vesting with governance slot zero.
-        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP);
+        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP, address(0));
         vm.prank(OWNER);
         v2.initialize(address(0), NEUTRON, address(staking));
         vm.prank(OWNER);
@@ -647,7 +720,7 @@ contract VestingTest is Test {
     // ---------------------------------------------------------------
 
     function test_Initialize_OnlyOwner() public {
-        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP);
+        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP, address(0));
         vm.prank(BOB);
         vm.expectRevert(MembraneAccessControl.NotOwner.selector);
         v2.initialize(address(gov), NEUTRON, address(staking));
@@ -779,5 +852,422 @@ contract VestingTest is Test {
 
     function _totalOldMbrnSlot() internal pure returns (uint256) {
         return 16;
+    }
+
+    // ===============================================================
+    // Founder proportional vest (PORT-ONLY path)
+    // ===============================================================
+
+    address internal constant FOUNDER = address(0xF04D);
+    uint256 internal constant DUR = 126_144_000; // FOUNDER_VEST_DURATION_S
+
+    /// @dev Fresh founder-enabled instance on a FRESH token so exogenous
+    ///      supply is fully controlled by the test. The test contract gets
+    ///      MINTER+BURNER to model other organs (staking, auction, burns).
+    function _newFounderVesting() internal returns (Vesting vf, MembraneToken token) {
+        token = new MembraneToken("Membrane", "MBRN", OWNER);
+        vf = new Vesting(OWNER, GOV, IERC20(address(token)), CAP, FOUNDER);
+        vm.startPrank(OWNER);
+        token.grantRole(token.MINTER_ROLE(), address(vf));
+        token.grantRole(token.MINTER_ROLE(), address(this));
+        token.grantRole(token.BURNER_ROLE(), address(this));
+        vm.stopPrank();
+    }
+
+    /// @dev Expected entitlement: floor(basis * 9e16 * elapsed / (1e18 * DUR)).
+    function _entitled(uint256 basis, uint256 elapsed) internal pure returns (uint256) {
+        if (elapsed > DUR) elapsed = DUR;
+        return Math.mulDiv(basis, 9e16 * elapsed, 1e18 * DUR);
+    }
+
+    function test_FounderConstructor_StoresFounderAndStart() public {
+        (Vesting vf,) = _newFounderVesting();
+        assertEq(vf.founder(), FOUNDER);
+        assertEq(vf.founderVestStart(), uint64(block.timestamp));
+        assertEq(vf.founderMinted(), 0);
+    }
+
+    function test_FounderConstructor_ZeroFounderDisablesPath() public {
+        // The default `vesting` instance has founder == 0.
+        assertEq(vesting.founder(), address(0));
+        assertEq(vesting.founderVestStart(), 0);
+        assertEq(vesting.unlockedFounderFor(block.timestamp + DUR), 0);
+        vm.prank(ALICE);
+        vm.expectRevert(Vesting.FounderNotSet.selector);
+        vesting.withdrawFounderUnlocked();
+    }
+
+    function test_WithdrawFounder_OnlyFounder() public {
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        token.mint(ALICE, 1_000_000e18);
+        vm.warp(block.timestamp + DUR);
+        vm.prank(BOB);
+        vm.expectRevert(Vesting.NotFounder.selector);
+        vf.withdrawFounderUnlocked();
+    }
+
+    function test_WithdrawFounder_NothingUnlockedAtStart() public {
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        token.mint(ALICE, 1_000_000e18);
+        // elapsed == 0 -> entitled == 0.
+        vm.prank(FOUNDER);
+        vm.expectRevert(Vesting.NothingUnlocked.selector);
+        vf.withdrawFounderUnlocked();
+    }
+
+    function test_FounderUnlock_ZeroSupplyIsZero() public {
+        (Vesting vf,) = _newFounderVesting();
+        vm.warp(block.timestamp + DUR);
+        assertEq(vf.unlockedFounderFor(block.timestamp), 0);
+    }
+
+    function test_FounderUnlock_LinearMidpoint() public {
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        uint256 supply = 1_000_000e18;
+        token.mint(ALICE, supply);
+        vm.warp(block.timestamp + DUR / 2);
+        // Half-vested: 4.5% of the basis.
+        assertEq(vf.unlockedFounderFor(block.timestamp), (supply * 45) / 1000);
+    }
+
+    function test_FounderUnlock_FullVestAtExactly4y() public {
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        uint256 supply = 1_000_000e18;
+        token.mint(ALICE, supply);
+        // Inclusive clamp: elapsed == DUR is FULLY vested.
+        vm.warp(block.timestamp + DUR);
+        assertEq(vf.unlockedFounderFor(block.timestamp), (supply * 9) / 100);
+    }
+
+    function test_FounderUnlock_PreFinalize_StillRebasesAfterEnd() public {
+        // Between the vest end and the finalize crank the entitlement still
+        // tracks the basis (v is clamped at 1) — this is exactly why the
+        // permissionless crank must be run promptly at the end.
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        uint256 supply = 1_000_000e18;
+        token.mint(ALICE, supply);
+        vm.warp(block.timestamp + DUR + 10 * 365 days);
+        assertEq(vf.unlockedFounderFor(block.timestamp), (supply * 9) / 100);
+    }
+
+    function test_WithdrawFounder_MintsAndUpdates() public {
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        uint256 supply = 1_000_000e18;
+        token.mint(ALICE, supply);
+        vm.warp(block.timestamp + DUR);
+
+        uint256 expected = (supply * 9) / 100;
+        vm.expectEmit(true, false, false, true, address(vf));
+        emit FounderUnlockedWithdrawn(FOUNDER, expected, expected);
+        vm.prank(FOUNDER);
+        vf.withdrawFounderUnlocked();
+
+        assertEq(token.balanceOf(FOUNDER), expected);
+        assertEq(vf.founderMinted(), expected);
+        assertEq(token.totalSupply(), supply + expected);
+    }
+
+    function test_WithdrawFounder_ImmediateReclaimReverts() public {
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        token.mint(ALICE, 1_000_000e18);
+        vm.warp(block.timestamp + DUR);
+        vm.prank(FOUNDER);
+        vf.withdrawFounderUnlocked();
+        // Basis is invariant under the founder's own claim -> claimable == 0.
+        assertEq(vf.unlockedFounderFor(block.timestamp), 0);
+        vm.prank(FOUNDER);
+        vm.expectRevert(Vesting.NothingUnlocked.selector);
+        vf.withdrawFounderUnlocked();
+    }
+
+    function test_FounderBasis_InvariantUnderOwnClaims() public {
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        token.mint(ALICE, 777_777e18);
+        vm.warp(block.timestamp + DUR / 3);
+        uint256 basisBefore = token.totalSupply() - vf.founderMinted();
+        vm.prank(FOUNDER);
+        vf.withdrawFounderUnlocked();
+        uint256 basisAfter = token.totalSupply() - vf.founderMinted();
+        assertEq(basisAfter, basisBefore);
+    }
+
+    function test_FounderUnlock_SupplyGrowthIncreasesClaimable_DuringVest() public {
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        token.mint(ALICE, 1_000_000e18);
+        vm.warp(block.timestamp + DUR / 2);
+        vm.prank(FOUNDER);
+        vf.withdrawFounderUnlocked();
+        assertEq(vf.unlockedFounderFor(block.timestamp), 0);
+
+        // WITHIN the vest window, exogenous growth (staking rewards / debt
+        // auction) re-opens the claim: v · 9% of the new external supply.
+        token.mint(BOB, 100_000e18);
+        assertEq(vf.unlockedFounderFor(block.timestamp), (100_000e18 * 45) / 1000);
+    }
+
+    function test_FounderUnlock_BurnShrinkClampsToZero_NoClawback() public {
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        token.mint(ALICE, 1_000_000e18);
+        vm.warp(block.timestamp + DUR);
+        vm.prank(FOUNDER);
+        vf.withdrawFounderUnlocked();
+        uint256 mintedBefore = vf.founderMinted();
+
+        // External burn shrinks the basis below the already-claimed level.
+        token.burn(ALICE, 900_000e18);
+        assertEq(vf.unlockedFounderFor(block.timestamp), 0);
+        // No clawback: founderMinted is untouched and the founder keeps the MBRN.
+        assertEq(vf.founderMinted(), mintedBefore);
+        assertEq(token.balanceOf(FOUNDER), mintedBefore);
+    }
+
+    function test_WithdrawFounder_DoesNotTouchAllocationCap() public {
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        token.mint(ALICE, 1_000_000e18);
+        vm.warp(block.timestamp + DUR);
+        uint256 allocatedBefore = vf.totalAllocated();
+        vm.prank(FOUNDER);
+        vf.withdrawFounderUnlocked();
+        assertEq(vf.totalAllocated(), allocatedBefore);
+        assertEq(vf.total_allocation_cap(), CAP);
+    }
+
+    function test_FounderTransfer_TwoStep() public {
+        (Vesting vf,) = _newFounderVesting();
+        vm.prank(FOUNDER);
+        vf.proposeFounderTransfer(CAROL);
+        assertEq(vf.pendingFounder(), CAROL);
+        // Still the old founder until accepted.
+        assertEq(vf.founder(), FOUNDER);
+        vm.prank(CAROL);
+        vf.acceptFounderTransfer();
+        assertEq(vf.founder(), CAROL);
+        assertEq(vf.pendingFounder(), address(0));
+    }
+
+    function test_FounderTransfer_Gates() public {
+        (Vesting vf,) = _newFounderVesting();
+        vm.prank(BOB);
+        vm.expectRevert(Vesting.NotFounder.selector);
+        vf.proposeFounderTransfer(BOB);
+
+        vm.prank(FOUNDER);
+        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
+        vf.proposeFounderTransfer(address(0));
+
+        vm.prank(FOUNDER);
+        vf.proposeFounderTransfer(CAROL);
+        vm.prank(BOB);
+        vm.expectRevert(Vesting.NotPendingFounder.selector);
+        vf.acceptFounderTransfer();
+
+        // Disabled path: propose reverts FounderNotSet.
+        vm.expectRevert(Vesting.FounderNotSet.selector);
+        vesting.proposeFounderTransfer(CAROL);
+    }
+
+    function test_FounderPath_LegacyAndTransmutationUnaffected() public {
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        token.mint(ALICE, 1_000_000e18);
+
+        // Legacy allocation works side-by-side on the founder-enabled instance.
+        vm.prank(OWNER);
+        vf.addRecipient(ALICE);
+        vm.prank(OWNER);
+        vf.addAllocation(ALICE, 100e18, true, Vesting.VestingPeriod({cliff_days: 0, linear_days: 1}));
+        vm.warp(block.timestamp + 2 days);
+        vm.prank(ALICE);
+        vf.withdrawUnlocked();
+        assertEq(token.balanceOf(ALICE), 1_000_000e18 + 100e18);
+
+        // Founder claim still computes on the enlarged basis.
+        uint256 basis = token.totalSupply() - vf.founderMinted();
+        assertEq(vf.unlockedFounderFor(block.timestamp), _entitled(basis, 2 days));
+    }
+
+    // ---------------------------------------------------------------
+    // finalizeFounderVest — the 4-year freeze
+    // ---------------------------------------------------------------
+
+    function test_FinalizeFounderVest_RevertsBeforeEnd() public {
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        token.mint(ALICE, 1_000_000e18);
+        uint256 endsAt = uint256(vf.founderVestStart()) + DUR;
+        vm.warp(endsAt - 1);
+        vm.expectRevert(abi.encodeWithSelector(Vesting.FounderVestNotEnded.selector, endsAt));
+        vf.finalizeFounderVest();
+    }
+
+    function test_FinalizeFounderVest_RevertsIfFounderNotSet() public {
+        vm.warp(block.timestamp + DUR);
+        vm.expectRevert(Vesting.FounderNotSet.selector);
+        vesting.finalizeFounderVest();
+    }
+
+    function test_FinalizeFounderVest_PermissionlessAtEnd() public {
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        uint256 supply = 1_000_000e18;
+        token.mint(ALICE, supply);
+        vm.warp(block.timestamp + DUR);
+
+        // Anyone can crank — BOB is not the founder.
+        vm.prank(BOB);
+        vf.finalizeFounderVest();
+
+        assertTrue(vf.founderVestFinalized());
+        assertEq(vf.founderFinalEntitlement(), (supply * 9) / 100);
+        assertEq(vf.unlockedFounderFor(block.timestamp), (supply * 9) / 100);
+
+        vm.expectRevert(Vesting.FounderVestAlreadyFinalized.selector);
+        vf.finalizeFounderVest();
+    }
+
+    function test_FounderVest_FrozenAfterFinalize_GrowthIgnored() public {
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        uint256 supply = 1_000_000e18;
+        token.mint(ALICE, supply);
+        vm.warp(block.timestamp + DUR);
+        vf.finalizeFounderVest();
+
+        // Post-freeze supply growth NEVER accrues to the founder.
+        token.mint(BOB, 5_000_000e18);
+        vm.warp(block.timestamp + 365 days);
+        assertEq(vf.unlockedFounderFor(block.timestamp), (supply * 9) / 100);
+
+        vm.prank(FOUNDER);
+        vf.withdrawFounderUnlocked();
+        assertEq(vf.founderMinted(), (supply * 9) / 100);
+        assertEq(vf.unlockedFounderFor(block.timestamp), 0);
+        // Even more growth: still nothing.
+        token.mint(BOB, 5_000_000e18);
+        assertEq(vf.unlockedFounderFor(block.timestamp), 0);
+        vm.prank(FOUNDER);
+        vm.expectRevert(Vesting.NothingUnlocked.selector);
+        vf.withdrawFounderUnlocked();
+    }
+
+    function test_FounderVest_FrozenAfterFinalize_BurnIgnored() public {
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        uint256 supply = 1_000_000e18;
+        token.mint(ALICE, supply);
+        vm.warp(block.timestamp + DUR);
+        vf.finalizeFounderVest();
+
+        // The frozen entitlement is a fixed IOU: a later burn does not
+        // shrink the unclaimed amount.
+        token.burn(ALICE, 900_000e18);
+        assertEq(vf.unlockedFounderFor(block.timestamp), (supply * 9) / 100);
+        vm.prank(FOUNDER);
+        vf.withdrawFounderUnlocked();
+        assertEq(token.balanceOf(FOUNDER), (supply * 9) / 100);
+    }
+
+    function test_WithdrawFounder_AutoFinalizesAtEnd() public {
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        uint256 supply = 1_000_000e18;
+        token.mint(ALICE, supply);
+        vm.warp(block.timestamp + DUR);
+
+        // A claim at/after the end finalizes FIRST, then pays from the
+        // frozen ceiling.
+        vm.prank(FOUNDER);
+        vf.withdrawFounderUnlocked();
+        assertTrue(vf.founderVestFinalized());
+        assertEq(vf.founderMinted(), (supply * 9) / 100);
+
+        // Growth after the auto-finalize is ignored.
+        token.mint(BOB, 1_000_000e18);
+        assertEq(vf.unlockedFounderFor(block.timestamp), 0);
+    }
+
+    function test_FinalizeFounderVest_ClampsToMintedWhenBurnedBelow() public {
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        token.mint(ALICE, 1_000_000e18);
+        // Claim mid-vest, then burn the basis far below the claimed level.
+        vm.warp(block.timestamp + DUR / 2);
+        vm.prank(FOUNDER);
+        vf.withdrawFounderUnlocked(); // mints 45_000e18
+        token.burn(ALICE, 999_000e18);
+
+        vm.warp(block.timestamp + DUR / 2);
+        vf.finalizeFounderVest();
+        // 9% of the tiny remaining basis < founderMinted → frozen clamps to
+        // founderMinted; claimable is 0, no clawback.
+        assertEq(vf.founderFinalEntitlement(), vf.founderMinted());
+        assertEq(vf.unlockedFounderFor(block.timestamp), 0);
+    }
+
+    // ---------------------------------------------------------------
+    // Founder fuzz properties
+    // ---------------------------------------------------------------
+
+    /// @dev After ANY claim, founderMinted <= 9% of the post-mint basis.
+    function testFuzz_FounderClaim_NeverExceedsRatioAtClaim(uint256 supply, uint256 elapsed) public {
+        supply = bound(supply, 1, 1e33);
+        elapsed = bound(elapsed, 1, 3 * DUR);
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        token.mint(ALICE, supply);
+        vm.warp(block.timestamp + elapsed);
+        uint256 unlocked = vf.unlockedFounderFor(block.timestamp);
+        if (unlocked == 0) return;
+        vm.prank(FOUNDER);
+        vf.withdrawFounderUnlocked();
+        uint256 basis = token.totalSupply() - vf.founderMinted();
+        assertLe(vf.founderMinted(), (basis * 9e16) / 1e18);
+    }
+
+    /// @dev The basis is invariant under the founder's own claims.
+    function testFuzz_FounderBasis_InvariantUnderOwnClaims(uint256 supply, uint256 elapsed) public {
+        supply = bound(supply, 1, 1e33);
+        elapsed = bound(elapsed, 1, 3 * DUR);
+        (Vesting vf, MembraneToken token) = _newFounderVesting();
+        token.mint(ALICE, supply);
+        vm.warp(block.timestamp + elapsed);
+        uint256 basisBefore = token.totalSupply() - vf.founderMinted();
+        if (vf.unlockedFounderFor(block.timestamp) == 0) return;
+        vm.prank(FOUNDER);
+        vf.withdrawFounderUnlocked();
+        assertEq(token.totalSupply() - vf.founderMinted(), basisBefore);
+    }
+
+    /// @dev Claim-schedule independence under non-decreasing basis: claiming
+    ///      at every step vs claiming once at the end differ by at most
+    ///      1 wei per intermediate claim (floor dust is deferred, not lost).
+    ///      Two instances on two SEPARATE tokens so supplies don't interact.
+    ///      Bounded WITHIN the vest window (max 4·DUR/8 = DUR/2): past the
+    ///      end the property intentionally breaks — the finalize freeze
+    ///      makes early vs late finalization capture different bases, which
+    ///      is covered by the deterministic freeze tests instead.
+    function testFuzz_FounderClaim_ScheduleIndependent(uint256[4] memory mints, uint256[4] memory jumps) public {
+        (Vesting vfA, MembraneToken tokenA) = _newFounderVesting();
+        (Vesting vfB, MembraneToken tokenB) = _newFounderVesting();
+        assertEq(vfA.founderVestStart(), vfB.founderVestStart());
+
+        uint256 claims;
+        for (uint256 i = 0; i < 4; ++i) {
+            uint256 m = bound(mints[i], 1, 1e30);
+            uint256 dt = bound(jumps[i], 1, DUR / 8);
+            tokenA.mint(ALICE, m);
+            tokenB.mint(ALICE, m);
+            vm.warp(block.timestamp + dt);
+            if (vfA.unlockedFounderFor(block.timestamp) > 0) {
+                vm.prank(FOUNDER);
+                vfA.withdrawFounderUnlocked();
+                claims += 1;
+            }
+        }
+        if (vfA.unlockedFounderFor(block.timestamp) > 0) {
+            vm.prank(FOUNDER);
+            vfA.withdrawFounderUnlocked();
+            claims += 1;
+        }
+        if (vfB.unlockedFounderFor(block.timestamp) > 0) {
+            vm.prank(FOUNDER);
+            vfB.withdrawFounderUnlocked();
+        }
+        // Same external supply history, same elapsed time: the many-claim
+        // instance can only trail the single-claim one by floor dust.
+        assertLe(vfA.founderMinted(), vfB.founderMinted() + 1);
+        assertLe(vfB.founderMinted(), vfA.founderMinted() + claims);
     }
 }

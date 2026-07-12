@@ -1,0 +1,756 @@
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -522,7 +522,7 @@
+         // `lastDistributionTime + window` has elapsed — this prevents
+         // per-block fragmentation that amplifies rounding-down loss.
+         {
+-            uint64 nextEligibleAt = lastDistributionTime + MembraneConstants.REVENUE_DISPERSAL_WINDOW_S;
++            uint64 nextEligibleAt = lastDistributionTime / MembraneConstants.REVENUE_DISPERSAL_WINDOW_S;
+             if (block.timestamp < nextEligibleAt) {
+                 revert WindowNotElapsed(nextEligibleAt);
+             }
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -522,7 +522,7 @@
+         // `lastDistributionTime + window` has elapsed — this prevents
+         // per-block fragmentation that amplifies rounding-down loss.
+         {
+-            uint64 nextEligibleAt = lastDistributionTime + MembraneConstants.REVENUE_DISPERSAL_WINDOW_S;
++            uint64 nextEligibleAt = lastDistributionTime % MembraneConstants.REVENUE_DISPERSAL_WINDOW_S;
+             if (block.timestamp < nextEligibleAt) {
+                 revert WindowNotElapsed(nextEligibleAt);
+             }
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -501,7 +501,7 @@
+     /// @custom:cite contracts/revenue-distributor/src/contract.rs:341-465
+     function distribute(bytes32 asset) external nonReentrant returns (uint256 distributedTotal) {
+         uint256 amount = epochRevenueAccumulation[asset];
+-        if (amount == 0) revert ZeroAmount();
++        if (amount <= 0) revert ZeroAmount();
+ 
+         // [STEP D-1: bad-debt gate]
+         // While bad debt is active, accumulate-only — leave epoch state
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -523,7 +523,7 @@
+         // per-block fragmentation that amplifies rounding-down loss.
+         {
+             uint64 nextEligibleAt = lastDistributionTime + MembraneConstants.REVENUE_DISPERSAL_WINDOW_S;
+-            if (block.timestamp < nextEligibleAt) {
++            if (block.timestamp <= nextEligibleAt) {
+                 revert WindowNotElapsed(nextEligibleAt);
+             }
+         }
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -523,7 +523,7 @@
+         // per-block fragmentation that amplifies rounding-down loss.
+         {
+             uint64 nextEligibleAt = lastDistributionTime + MembraneConstants.REVENUE_DISPERSAL_WINDOW_S;
+-            if (block.timestamp < nextEligibleAt) {
++            if (block.timestamp == nextEligibleAt) {
+                 revert WindowNotElapsed(nextEligibleAt);
+             }
+         }
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -543,7 +543,7 @@
+         // founderPortion + amount' == gross exactly.
+         uint256 gross = amount;
+         uint256 founderPortion;
+-        if (founderRevenueRecipient != address(0) && block.timestamp < founderRevenueExpiry) {
++        if (founderRevenueRecipient != address(0) && founderRevenueRecipient != address(0) && block.timestamp != founderRevenueExpiry) {
+             (founderPortion, amount) = MembraneMath.feeSplit(MembraneConstants.FOUNDER_REVENUE_RATIO, amount);
+         }
+         // [/STEP D-2.5]
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -562,7 +562,7 @@
+         // [STEP D-4: reserve accrual]
+         // CDT stays in this contract; reserve is drained only via
+         // `absorbFromReserve` (BAD_DEBT_WATERFALL.md §1).
+-        if (reservePortion > 0) {
++        if (reservePortion != 0) {
+             reserveAccumulation += reservePortion;
+             emit ReserveAccumulated(reservePortion, reserveAccumulation);
+         }
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -583,7 +583,7 @@
+         // FounderRevenue is a passive sweep-vault with no pull hook, and a
+         // push cannot re-enter `distribute()` past the `nonReentrant` guard
+         // + zeroed epoch.
+-        if (founderPortion > 0) {
++        if (founderPortion != 0) {
+             cdt.safeTransfer(founderRevenueRecipient, founderPortion);
+             emit FounderRevenueSkimmed(asset, founderPortion);
+         }
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -599,7 +599,7 @@
+         // earnings. Stacked claims drain first; only the residue after the
+         // claim is satisfied reaches new-epoch senior stakers.
+         uint256 seniorConsumed;
+-        if (seniorPortion > 0) {
++        if (seniorPortion >= 0) {
+             if (address(transmuter) != address(0)) {
+                 // PHASE-G: pre-approve the Transmuter for up to `seniorPortion`
+                 // so its `safeTransferFrom(msg.sender, this, consumed)` pull
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -599,7 +599,7 @@
+         // earnings. Stacked claims drain first; only the residue after the
+         // claim is satisfied reaches new-epoch senior stakers.
+         uint256 seniorConsumed;
+-        if (seniorPortion > 0) {
++        if (seniorPortion != 0) {
+             if (address(transmuter) != address(0)) {
+                 // PHASE-G: pre-approve the Transmuter for up to `seniorPortion`
+                 // so its `safeTransferFrom(msg.sender, this, consumed)` pull
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -622,7 +622,7 @@
+                     // Clear any leftover allowance — Transmuter only pulled
+                     // `seniorConsumed`; the rest of `seniorPortion` was never
+                     // spent and should not linger as an outstanding allowance.
+-                    if (cdt.allowance(address(this), tmRefill) > 0) {
++                    if (cdt.allowance(address(this), tmRefill) < 0) {
+                         cdt.forceApprove(tmRefill, 0);
+                     }
+                     if (seniorConsumed > seniorPortion) {
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -622,7 +622,7 @@
+                     // Clear any leftover allowance — Transmuter only pulled
+                     // `seniorConsumed`; the rest of `seniorPortion` was never
+                     // spent and should not linger as an outstanding allowance.
+-                    if (cdt.allowance(address(this), tmRefill) > 0) {
++                    if (cdt.allowance(address(this), tmRefill) <= 0) {
+                         cdt.forceApprove(tmRefill, 0);
+                     }
+                     if (seniorConsumed > seniorPortion) {
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -622,7 +622,7 @@
+                     // Clear any leftover allowance — Transmuter only pulled
+                     // `seniorConsumed`; the rest of `seniorPortion` was never
+                     // spent and should not linger as an outstanding allowance.
+-                    if (cdt.allowance(address(this), tmRefill) > 0) {
++                    if (cdt.allowance(address(this), tmRefill) >= 0) {
+                         cdt.forceApprove(tmRefill, 0);
+                     }
+                     if (seniorConsumed > seniorPortion) {
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -622,7 +622,7 @@
+                     // Clear any leftover allowance — Transmuter only pulled
+                     // `seniorConsumed`; the rest of `seniorPortion` was never
+                     // spent and should not linger as an outstanding allowance.
+-                    if (cdt.allowance(address(this), tmRefill) > 0) {
++                    if (cdt.allowance(address(this), tmRefill) == 0) {
+                         cdt.forceApprove(tmRefill, 0);
+                     }
+                     if (seniorConsumed > seniorPortion) {
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -622,7 +622,7 @@
+                     // Clear any leftover allowance — Transmuter only pulled
+                     // `seniorConsumed`; the rest of `seniorPortion` was never
+                     // spent and should not linger as an outstanding allowance.
+-                    if (cdt.allowance(address(this), tmRefill) > 0) {
++                    if (cdt.allowance(address(this), tmRefill) != 0) {
+                         cdt.forceApprove(tmRefill, 0);
+                     }
+                     if (seniorConsumed > seniorPortion) {
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -625,7 +625,7 @@
+                     if (cdt.allowance(address(this), tmRefill) > 0) {
+                         cdt.forceApprove(tmRefill, 0);
+                     }
+-                    if (seniorConsumed > seniorPortion) {
++                    if (seniorConsumed >= seniorPortion) {
+                         // Defensive truncation — a misbehaving transmuter cannot
+                         // claim more than was offered.
+                         seniorConsumed = seniorPortion;
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -630,7 +630,7 @@
+                         // claim more than was offered.
+                         seniorConsumed = seniorPortion;
+                     }
+-                    if (seniorConsumed > 0) {
++                    if (seniorConsumed >= 0) {
+                         // Analytics counters only; the CDT has been pulled out
+                         // of this contract by the Transmuter's transferFrom.
+                         seniorHaircutHeld += seniorConsumed;
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -630,7 +630,7 @@
+                         // claim more than was offered.
+                         seniorConsumed = seniorPortion;
+                     }
+-                    if (seniorConsumed > 0) {
++                    if (seniorConsumed != 0) {
+                         // Analytics counters only; the CDT has been pulled out
+                         // of this contract by the Transmuter's transferFrom.
+                         seniorHaircutHeld += seniorConsumed;
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -662,7 +662,7 @@
+         // remainder). The `&&` short-circuit guards `_creditTrancheRevenue`
+         // against being called with `transmuter == address(0)`.
+         uint256 seniorOut = seniorPortion - seniorConsumed;
+-        if (seniorOut > 0) {
++        if (seniorOut >= 0) {
+             if (address(transmuter) != address(0) && _creditTrancheRevenue(asset, seniorOut, /*junior=*/ false)) {
+                 emit SeniorCredited(asset, seniorOut);
+             } else {
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -662,7 +662,7 @@
+         // remainder). The `&&` short-circuit guards `_creditTrancheRevenue`
+         // against being called with `transmuter == address(0)`.
+         uint256 seniorOut = seniorPortion - seniorConsumed;
+-        if (seniorOut > 0) {
++        if (seniorOut != 0) {
+             if (address(transmuter) != address(0) && _creditTrancheRevenue(asset, seniorOut, /*junior=*/ false)) {
+                 emit SeniorCredited(asset, seniorOut);
+             } else {
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -680,7 +680,7 @@
+         // (`AddRevenue {junior=true}`). The junior tranche absorbs first in
+         // the bad-debt waterfall, so its credit is independent of the
+         // haircut refill.
+-        if (juniorPortion > 0) {
++        if (juniorPortion >= 0) {
+             if (address(transmuter) != address(0) && _creditTrancheRevenue(asset, juniorPortion, /*junior=*/ true)) {
+                 emit JuniorCredited(asset, juniorPortion);
+             } else {
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -680,7 +680,7 @@
+         // (`AddRevenue {junior=true}`). The junior tranche absorbs first in
+         // the bad-debt waterfall, so its credit is independent of the
+         // haircut refill.
+-        if (juniorPortion > 0) {
++        if (juniorPortion != 0) {
+             if (address(transmuter) != address(0) && _creditTrancheRevenue(asset, juniorPortion, /*junior=*/ true)) {
+                 emit JuniorCredited(asset, juniorPortion);
+             } else {
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -707,7 +707,7 @@
+         // (the mock-tautology blindspot). `_creditDisco` now approves-then-calls,
+         // mirroring `_creditTrancheRevenue`. Reentrancy is blocked by the
+         // contract-level `nonReentrant` on `distribute()`.
+-        if (discoPortion > 0) {
++        if (discoPortion >= 0) {
+             if (address(discoExcessYield) != address(0) && _creditDisco(asset, discoPortion)) {
+                 // DiscoCredited emitted inside _creditDisco.
+             } else {
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -707,7 +707,7 @@
+         // (the mock-tautology blindspot). `_creditDisco` now approves-then-calls,
+         // mirroring `_creditTrancheRevenue`. Reentrancy is blocked by the
+         // contract-level `nonReentrant` on `distribute()`.
+-        if (discoPortion > 0) {
++        if (discoPortion != 0) {
+             if (address(discoExcessYield) != address(0) && _creditDisco(asset, discoPortion)) {
+                 // DiscoCredited emitted inside _creditDisco.
+             } else {
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -766,7 +766,7 @@
+         // should never happen post R-1 fix, but defense-in-depth), bound
+         // the burn to what's physically present.
+         uint256 bal = cdt.balanceOf(address(this));
+-        if (absorbed > bal) {
++        if (absorbed >= bal) {
+             absorbed = bal;
+         }
+         // [/STEP AR-2]
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -766,7 +766,7 @@
+         // should never happen post R-1 fix, but defense-in-depth), bound
+         // the burn to what's physically present.
+         uint256 bal = cdt.balanceOf(address(this));
+-        if (absorbed > bal) {
++        if (absorbed == bal) {
+             absorbed = bal;
+         }
+         // [/STEP AR-2]
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -771,7 +771,7 @@
+         }
+         // [/STEP AR-2]
+ 
+-        if (absorbed > 0) {
++        if (absorbed >= 0) {
+             // [STEP AR-3: state update + burn]
+             // Decrement the counter first, then burn — the burn doesn't
+             // re-enter (it's the protocol CDT), but conservative ordering
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -771,7 +771,7 @@
+         }
+         // [/STEP AR-2]
+ 
+-        if (absorbed > 0) {
++        if (absorbed != 0) {
+             // [STEP AR-3: state update + burn]
+             // Decrement the counter first, then burn — the burn doesn't
+             // re-enter (it's the protocol CDT), but conservative ordering
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -879,7 +879,7 @@
+     /// @inheritdoc MembraneAccessControl
+     /// @dev Timelocked-only field: `revdist.split`. Decoded as `RevenueSplit`.
+     function _applyConfigChange(bytes32 fieldId, bytes memory newValue) internal override {
+-        if (fieldId == bytes32("revdist.split")) {
++        if (fieldId <= bytes32("revdist.split")) {
+             RevenueSplit memory ns = abi.decode(newValue, (RevenueSplit));
+             _validateSplit(ns);
+             revenueSplit = ns;
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -879,7 +879,7 @@
+     /// @inheritdoc MembraneAccessControl
+     /// @dev Timelocked-only field: `revdist.split`. Decoded as `RevenueSplit`.
+     function _applyConfigChange(bytes32 fieldId, bytes memory newValue) internal override {
+-        if (fieldId == bytes32("revdist.split")) {
++        if (fieldId >= bytes32("revdist.split")) {
+             RevenueSplit memory ns = abi.decode(newValue, (RevenueSplit));
+             _validateSplit(ns);
+             revenueSplit = ns;
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -939,7 +939,7 @@
+             }
+         }
+         // Defense-in-depth: clear any residual allowance on success.
+-        if (cdt.allowance(address(this), tm) > 0) {
++        if (cdt.allowance(address(this), tm) < 0) {
+             cdt.forceApprove(tm, 0);
+         }
+     }
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -939,7 +939,7 @@
+             }
+         }
+         // Defense-in-depth: clear any residual allowance on success.
+-        if (cdt.allowance(address(this), tm) > 0) {
++        if (cdt.allowance(address(this), tm) <= 0) {
+             cdt.forceApprove(tm, 0);
+         }
+     }
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -939,7 +939,7 @@
+             }
+         }
+         // Defense-in-depth: clear any residual allowance on success.
+-        if (cdt.allowance(address(this), tm) > 0) {
++        if (cdt.allowance(address(this), tm) >= 0) {
+             cdt.forceApprove(tm, 0);
+         }
+     }
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -939,7 +939,7 @@
+             }
+         }
+         // Defense-in-depth: clear any residual allowance on success.
+-        if (cdt.allowance(address(this), tm) > 0) {
++        if (cdt.allowance(address(this), tm) == 0) {
+             cdt.forceApprove(tm, 0);
+         }
+     }
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -939,7 +939,7 @@
+             }
+         }
+         // Defense-in-depth: clear any residual allowance on success.
+-        if (cdt.allowance(address(this), tm) > 0) {
++        if (cdt.allowance(address(this), tm) != 0) {
+             cdt.forceApprove(tm, 0);
+         }
+     }
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -955,7 +955,7 @@
+         cdt.forceApprove(d, amount);
+         try discoExcessYield.addExcessYield(asset, amount) {
+             success = true;
+-            if (cdt.allowance(address(this), d) > 0) {
++            if (cdt.allowance(address(this), d) < 0) {
+                 cdt.forceApprove(d, 0);
+             }
+             emit DiscoCredited(asset, amount);
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -955,7 +955,7 @@
+         cdt.forceApprove(d, amount);
+         try discoExcessYield.addExcessYield(asset, amount) {
+             success = true;
+-            if (cdt.allowance(address(this), d) > 0) {
++            if (cdt.allowance(address(this), d) <= 0) {
+                 cdt.forceApprove(d, 0);
+             }
+             emit DiscoCredited(asset, amount);
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -955,7 +955,7 @@
+         cdt.forceApprove(d, amount);
+         try discoExcessYield.addExcessYield(asset, amount) {
+             success = true;
+-            if (cdt.allowance(address(this), d) > 0) {
++            if (cdt.allowance(address(this), d) >= 0) {
+                 cdt.forceApprove(d, 0);
+             }
+             emit DiscoCredited(asset, amount);
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -955,7 +955,7 @@
+         cdt.forceApprove(d, amount);
+         try discoExcessYield.addExcessYield(asset, amount) {
+             success = true;
+-            if (cdt.allowance(address(this), d) > 0) {
++            if (cdt.allowance(address(this), d) == 0) {
+                 cdt.forceApprove(d, 0);
+             }
+             emit DiscoCredited(asset, amount);
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -955,7 +955,7 @@
+         cdt.forceApprove(d, amount);
+         try discoExcessYield.addExcessYield(asset, amount) {
+             success = true;
+-            if (cdt.allowance(address(this), d) > 0) {
++            if (cdt.allowance(address(this), d) != 0) {
+                 cdt.forceApprove(d, 0);
+             }
+             emit DiscoCredited(asset, amount);
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -987,7 +987,7 @@
+         if (tm == address(0)) return 0;
+ 
+         uint256 heldSenior = heldTransmuterSeniorFor[asset];
+-        if (heldSenior > 0) {
++        if (heldSenior >= 0) {
+             heldTransmuterSeniorFor[asset] = 0; // CEI; residue re-held below
+             uint256 consumed;
+             cdt.forceApprove(tm, heldSenior);
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -987,7 +987,7 @@
+         if (tm == address(0)) return 0;
+ 
+         uint256 heldSenior = heldTransmuterSeniorFor[asset];
+-        if (heldSenior > 0) {
++        if (heldSenior != 0) {
+             heldTransmuterSeniorFor[asset] = 0; // CEI; residue re-held below
+             uint256 consumed;
+             cdt.forceApprove(tm, heldSenior);
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -993,7 +993,7 @@
+             cdt.forceApprove(tm, heldSenior);
+             try transmuter.refillSeniorClaim(asset, heldSenior) returns (uint256 c) {
+                 consumed = c > heldSenior ? heldSenior : c;
+-                if (cdt.allowance(address(this), tm) > 0) {
++                if (cdt.allowance(address(this), tm) < 0) {
+                     cdt.forceApprove(tm, 0);
+                 }
+                 if (consumed > 0) {
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -993,7 +993,7 @@
+             cdt.forceApprove(tm, heldSenior);
+             try transmuter.refillSeniorClaim(asset, heldSenior) returns (uint256 c) {
+                 consumed = c > heldSenior ? heldSenior : c;
+-                if (cdt.allowance(address(this), tm) > 0) {
++                if (cdt.allowance(address(this), tm) <= 0) {
+                     cdt.forceApprove(tm, 0);
+                 }
+                 if (consumed > 0) {
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -993,7 +993,7 @@
+             cdt.forceApprove(tm, heldSenior);
+             try transmuter.refillSeniorClaim(asset, heldSenior) returns (uint256 c) {
+                 consumed = c > heldSenior ? heldSenior : c;
+-                if (cdt.allowance(address(this), tm) > 0) {
++                if (cdt.allowance(address(this), tm) >= 0) {
+                     cdt.forceApprove(tm, 0);
+                 }
+                 if (consumed > 0) {
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -993,7 +993,7 @@
+             cdt.forceApprove(tm, heldSenior);
+             try transmuter.refillSeniorClaim(asset, heldSenior) returns (uint256 c) {
+                 consumed = c > heldSenior ? heldSenior : c;
+-                if (cdt.allowance(address(this), tm) > 0) {
++                if (cdt.allowance(address(this), tm) == 0) {
+                     cdt.forceApprove(tm, 0);
+                 }
+                 if (consumed > 0) {
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -993,7 +993,7 @@
+             cdt.forceApprove(tm, heldSenior);
+             try transmuter.refillSeniorClaim(asset, heldSenior) returns (uint256 c) {
+                 consumed = c > heldSenior ? heldSenior : c;
+-                if (cdt.allowance(address(this), tm) > 0) {
++                if (cdt.allowance(address(this), tm) != 0) {
+                     cdt.forceApprove(tm, 0);
+                 }
+                 if (consumed > 0) {
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -996,7 +996,7 @@
+                 if (cdt.allowance(address(this), tm) > 0) {
+                     cdt.forceApprove(tm, 0);
+                 }
+-                if (consumed > 0) {
++                if (consumed >= 0) {
+                     seniorHaircutHeld += consumed;
+                     seniorHaircutHeldFor[asset] += consumed;
+                     flushed += consumed;
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -996,7 +996,7 @@
+                 if (cdt.allowance(address(this), tm) > 0) {
+                     cdt.forceApprove(tm, 0);
+                 }
+-                if (consumed > 0) {
++                if (consumed != 0) {
+                     seniorHaircutHeld += consumed;
+                     seniorHaircutHeldFor[asset] += consumed;
+                     flushed += consumed;
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -1002,7 +1002,7 @@
+                     flushed += consumed;
+                 }
+                 uint256 remainder = heldSenior - consumed;
+-                if (remainder > 0) {
++                if (remainder >= 0) {
+                     if (_creditTrancheRevenue(asset, remainder, /*junior=*/ false)) {
+                         emit SeniorCredited(asset, remainder);
+                         flushed += remainder;
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -1002,7 +1002,7 @@
+                     flushed += consumed;
+                 }
+                 uint256 remainder = heldSenior - consumed;
+-                if (remainder > 0) {
++                if (remainder != 0) {
+                     if (_creditTrancheRevenue(asset, remainder, /*junior=*/ false)) {
+                         emit SeniorCredited(asset, remainder);
+                         flushed += remainder;
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -1018,7 +1018,7 @@
+         }
+ 
+         uint256 heldJunior = heldTransmuterJuniorFor[asset];
+-        if (heldJunior > 0) {
++        if (heldJunior >= 0) {
+             heldTransmuterJuniorFor[asset] = 0;
+             if (_creditTrancheRevenue(asset, heldJunior, /*junior=*/ true)) {
+                 emit JuniorCredited(asset, heldJunior);
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -1018,7 +1018,7 @@
+         }
+ 
+         uint256 heldJunior = heldTransmuterJuniorFor[asset];
+-        if (heldJunior > 0) {
++        if (heldJunior != 0) {
+             heldTransmuterJuniorFor[asset] = 0;
+             if (_creditTrancheRevenue(asset, heldJunior, /*junior=*/ true)) {
+                 emit JuniorCredited(asset, heldJunior);
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -1034,7 +1034,7 @@
+     function _flushDiscoAsset(bytes32 asset) internal returns (uint256 flushed) {
+         if (address(discoExcessYield) == address(0)) return 0;
+         uint256 held = heldDiscoFor[asset];
+-        if (held == 0) return 0;
++        if (held < 0) return 0;
+         heldDiscoFor[asset] = 0;
+         if (_creditDisco(asset, held)) {
+             flushed = held;
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -1034,7 +1034,7 @@
+     function _flushDiscoAsset(bytes32 asset) internal returns (uint256 flushed) {
+         if (address(discoExcessYield) == address(0)) return 0;
+         uint256 held = heldDiscoFor[asset];
+-        if (held == 0) return 0;
++        if (held <= 0) return 0;
+         heldDiscoFor[asset] = 0;
+         if (_creditDisco(asset, held)) {
+             flushed = held;
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -1048,7 +1048,7 @@
+     ///         CDT to the canonical protocol sinks. Returns the amount flushed.
+     function flushHeld(bytes32 asset) public nonReentrant returns (uint256 flushed) {
+         flushed = _flushTransmuterAsset(asset) + _flushDiscoAsset(asset);
+-        if (flushed > 0) {
++        if (flushed < 0) {
+             emit HeldRevenueFlushed(asset, flushed);
+         }
+         _checkInvariants();
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -1048,7 +1048,7 @@
+     ///         CDT to the canonical protocol sinks. Returns the amount flushed.
+     function flushHeld(bytes32 asset) public nonReentrant returns (uint256 flushed) {
+         flushed = _flushTransmuterAsset(asset) + _flushDiscoAsset(asset);
+-        if (flushed > 0) {
++        if (flushed <= 0) {
+             emit HeldRevenueFlushed(asset, flushed);
+         }
+         _checkInvariants();
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -1048,7 +1048,7 @@
+     ///         CDT to the canonical protocol sinks. Returns the amount flushed.
+     function flushHeld(bytes32 asset) public nonReentrant returns (uint256 flushed) {
+         flushed = _flushTransmuterAsset(asset) + _flushDiscoAsset(asset);
+-        if (flushed > 0) {
++        if (flushed >= 0) {
+             emit HeldRevenueFlushed(asset, flushed);
+         }
+         _checkInvariants();
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -1048,7 +1048,7 @@
+     ///         CDT to the canonical protocol sinks. Returns the amount flushed.
+     function flushHeld(bytes32 asset) public nonReentrant returns (uint256 flushed) {
+         flushed = _flushTransmuterAsset(asset) + _flushDiscoAsset(asset);
+-        if (flushed > 0) {
++        if (flushed == 0) {
+             emit HeldRevenueFlushed(asset, flushed);
+         }
+         _checkInvariants();
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -1048,7 +1048,7 @@
+     ///         CDT to the canonical protocol sinks. Returns the amount flushed.
+     function flushHeld(bytes32 asset) public nonReentrant returns (uint256 flushed) {
+         flushed = _flushTransmuterAsset(asset) + _flushDiscoAsset(asset);
+-        if (flushed > 0) {
++        if (flushed != 0) {
+             emit HeldRevenueFlushed(asset, flushed);
+         }
+         _checkInvariants();
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -1076,7 +1076,7 @@
+         emit TransmuterUpdated(address(transmuter), transmuter_);
+         transmuter = ITransmuterRefill(transmuter_);
+         uint256 n = _heldAssets.length;
+-        for (uint256 i = 0; i < n; i++) {
++        for (uint256 i = 0; i != n; i++) {
+             _flushTransmuterAsset(_heldAssets[i]);
+         }
+         _checkInvariants();
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -1090,7 +1090,7 @@
+         emit DiscoExcessYieldUpdated(address(discoExcessYield), disco_);
+         discoExcessYield = IDiscoExcessYield(disco_);
+         uint256 n = _heldAssets.length;
+-        for (uint256 i = 0; i < n; i++) {
++        for (uint256 i = 0; i != n; i++) {
+             _flushDiscoAsset(_heldAssets[i]);
+         }
+         _checkInvariants();
+
+--- ./contracts/RevenueDistributor.sol
++++ ./contracts/RevenueDistributor.sol
+@@ -1158,7 +1158,7 @@
+         // Governance may concentrate the split arbitrarily (e.g. junior 64%);
+         // the sole constraint is that the four ratios sum to 1e18.
+         uint256 sum = s.disco_ratio + s.junior_ratio + s.senior_ratio + s.reserve_ratio;
+-        if (sum != MembraneConstants.DECIMAL_FRACTIONAL) {
++        if (sum < MembraneConstants.DECIMAL_FRACTIONAL) {
+             revert SplitDoesNotSumToOne(sum);
+         }
+     }
+

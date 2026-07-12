@@ -60,7 +60,7 @@ Three classes of divergence:
 | RDP-12 | Minor | Drift | Rust `keep_raw_cdt` flag (route raw CDT to stakers vs auction it) is not modeled in the port |
 | RDP-13 | Minor | Drift | Rust `add_non_cdt_revenue` (collateral-fee → auction `StartAuction`) is omitted; the port has no analog |
 | RDP-14 | Minor | Drift | Rust `clear_failed_distributions` + `retry_failed_distribute` + `clear_pending_distributions` admin paths are omitted (port has no failure ledger) |
-| RDP-15 | Minor | Drift | Rust `take_revenue_from_basket` (pull from CDP `TakeRevenue`) is omitted — port relies on the CDP pushing via `recordRevenue` with no on-chain pull |
+| RDP-15 | ~~Minor~~ **Major (escalated 2026-07-12), FIXED** | Drift | Rust `take_revenue_from_basket` (pull from CDP `TakeRevenue`) was omitted. ESCALATION: the original entry's claim that the "port relies on the CDP pushing via `recordRevenue`" was WRONG — no push existed either. `Debt.takeRevenue()` had ZERO callers repo-wide, its `onlyCdp` auth contradicted Rust (cdp/src/contract.rs:411-457 auths the revenue distributor), and even a successful mint would have stranded CDT invisible to `distribute()` (nothing bumped `epochRevenueAccumulation`). Net effect: 100% of interest revenue orphaned. FIXED 2026-07-12: `distribute(bytes32("CDT"))` now auto-pulls the Debt basket revenue at STEP D-0 (internal `_pullBasketRevenue`), mirroring the Rust distribution flow's internal `take_revenue_from_basket` call (contract.rs:1000-1014); `Debt.takeRevenue()` auth corrected to revenue-distributor-only. Protocol-owner ruling 2026-07-12: NO standalone external pull entrypoint is ported — the Rust execute existed as a governance-triggered pull and there is no governing DAO. Regression + end-to-end tests in `test/RevenueFlow.t.sol`; selector-checked deploy-conformance probe in `DeployFullSystem.s.sol`. |
 | RDP-16 | Minor | Drift | Rust `update_dispersal_window` cross-organ propagates the window value to LtvDisco and Acquisition; port `setRevenueDispersalWindow` is local-only |
 | RDP-17 | Minor | Drift | Rust per-asset attribution map (`PER_ASSET_REVENUE_ATTRIBUTION`) is the asset-weight basis for fan-out; port `perAssetRevenueAttribution` is write-only analytics never read by distribute |
 | RDP-18 | Minor | Intentional | Rust `revenue_dispersal_window` units are DAYS (default 7); port uses SECONDS (`uint64 windowS`) — unit difference acceptable if config tooling reconciles |
@@ -394,7 +394,7 @@ Confirm this is consistent with `Cdp._absorbBadDebt`.
 | `keep_raw_cdt` config flag | `contract.rs:1588-1604` | Not modeled |
 | `add_non_cdt_revenue` → auction StartAuction | `contract.rs:752-812` | Not present |
 | `clear_failed_distributions` + retry | `contract.rs:635-748` | Not present (no failure ledger) |
-| `take_revenue_from_basket` (CDP `TakeRevenue` pull) | `contract.rs:931-974` | Not present — port relies on push via `recordRevenue` |
+| `take_revenue_from_basket` (CDP `TakeRevenue` pull) | `contract.rs:931-974` | ~~Not present — port relies on push via `recordRevenue`~~ PORTED 2026-07-12 as `takeRevenueFromBasket()` (see escalated RDP-15 — the "push" this row assumed never existed) |
 | `update_dispersal_window` cross-organ propagation to LtvDisco + Lockdrop | `contract.rs:1018-1111` | Local-only setter |
 | `PER_ASSET_REVENUE_ATTRIBUTION` weighted fan-out | `contract.rs:817-927` | Replaced by per-asset `distribute(asset)` calls (one asset at a time) |
 | `revenue_dispersal_window` units | `contract.rs:88, 343-358` (DAYS) | Port uses SECONDS |

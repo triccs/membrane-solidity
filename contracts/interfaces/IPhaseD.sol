@@ -183,6 +183,21 @@ interface IDebtBurnAgainstBadDebt {
 ///         `WithdrawReserve` operator action.
 interface IRevDistReserveAbsorber {
     function absorbFromReserve(uint256 amount) external returns (uint256 absorbed);
+
+    /// @notice Drain+burn up to `amount` of `asset`'s pending epoch revenue
+    ///         against bad debt (BAD_DEBT_WATERFALL.md revenue stops). CDP-only.
+    function absorbFromPendingRevenue(bytes32 asset, uint256 amount) external returns (uint256 absorbed);
+
+    /// @notice Undistributed epoch revenue for `asset` (auto-getter). The CDP
+    ///         snapshots this once per cascade to size the per-tranche stops.
+    function epochRevenueAccumulation(bytes32 asset) external view returns (uint256);
+
+    /// @notice The four-way split ratios (auto-getter). Tuple order MUST mirror
+    ///         `RevenueSplit`: disco / junior / senior / reserve.
+    function revenueSplit()
+        external
+        view
+        returns (uint256 disco_ratio, uint256 junior_ratio, uint256 senior_ratio, uint256 reserve_ratio);
 }
 
 /// @notice Records inbound CDT revenue against a per-asset epoch
@@ -209,6 +224,12 @@ interface ILiqQueueLiquidate {
     function liquidate(bytes32 asset, uint256 maxAmount, uint256 sentAmount, address owner)
         external
         returns (uint256 amountSold, uint256 amountReceived);
+
+    /// @notice Active (already-promoted) total bid supply for `asset`, in CDT
+    ///         units. The engine reads this to size the collateral it seizes so
+    ///         the queue never receives more collateral than the CDT it can
+    ///         consume (Finding C3). Returns 0 for an unknown queue.
+    function totalBidSupply(bytes32 asset) external view returns (uint256);
 }
 
 /// @notice Called by CDP. Single external entrypoint for the 9-step

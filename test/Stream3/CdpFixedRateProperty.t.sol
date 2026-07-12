@@ -24,6 +24,9 @@ import {
 // Mock stubs (kept minimal so they don't pollute the call surface)
 contract _Reserve is IRevDistReserveAbsorber {
     function absorbFromReserve(uint256) external pure returns (uint256) { return 0; }
+    function absorbFromPendingRevenue(bytes32, uint256) external pure returns (uint256) { return 0; }
+    function epochRevenueAccumulation(bytes32) external pure returns (uint256) { return 0; }
+    function revenueSplit() external pure returns (uint256, uint256, uint256, uint256) { return (0, 0, 0, 0); }
 }
 contract _Disco is ILtvDiscoQueueAuction {
     function queueAuction(bytes32, uint256) external pure returns (uint256) { return 0; }
@@ -366,20 +369,21 @@ contract CdpFixedRatePropertyTest is StdInvariant, Test {
         }
     }
 
-    /// @notice Invariant 4: rate parity — for any newly-created variable
-    ///         segment in the peg pool the stored `rate` matches the
-    ///         tail-variable rate in the regular pool when both exist.
-    ///         (rates.rs:433-447 — peg rates clone regular rates.)
-    function invariant_pegVariableMirrorsRegularVariable() public view {
+    /// @notice Invariant 4: peg variable rate >= regular variable rate.
+    ///         The acquisition bump is applied to PEG debt ONLY and is
+    ///         non-negative (rates.rs:413-448), so a peg variable segment's
+    ///         stored `rate` is the regular rate plus that bump — never less.
+    ///         They are equal exactly when the bump is zero.
+    function invariant_pegVariableAtLeastRegularVariable() public view {
         for (uint256 i = 0; i < 3; ++i) {
             uint256 pid = handler.pids(i);
             if (pid == 0) continue;
             // Find tail-variable rates in each pool.
             uint256 regVar = _tailVariableRate(pid, true);
             uint256 pegVar = _tailVariableRate(pid, false);
-            // If both pools have variable segments, rates must match.
+            // If both pools have variable segments, peg carries the bump.
             if (regVar != 0 && pegVar != 0) {
-                assertEq(regVar, pegVar, "peg/regular variable rate parity");
+                assertGe(pegVar, regVar, "peg variable rate >= regular (peg-only bump)");
             }
         }
     }

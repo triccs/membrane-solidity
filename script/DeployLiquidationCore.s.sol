@@ -102,10 +102,11 @@ contract DeployLiquidationCore is Script {
         genesis[0].enabled = true;
         Collateral collateral = new Collateral(owner, governance, genesis);
 
-        // [4] RevenueDistributor (four-way split: disco/junior/senior/reserve).
+        // [4] RevenueDistributor (four-way split: disco/junior/senior/reserve;
+        //     reserve default 0 — junior-weighted 20/64/16/0).
         RevenueDistributor.RevenueSplit memory split =
-            RevenueDistributor.RevenueSplit({disco_ratio: 25e16, junior_ratio: 25e16, senior_ratio: 25e16, reserve_ratio: 25e16});
-        RevenueDistributor revdist = new RevenueDistributor(owner, governance, IERC20(address(cdt)), split);
+            RevenueDistributor.RevenueSplit({disco_ratio: 20e16, junior_ratio: 64e16, senior_ratio: 16e16, reserve_ratio: 0});
+        RevenueDistributor revdist = new RevenueDistributor(owner, governance, IERC20(address(cdt)), split, address(0), 0);
 
         // [5] Debt — needs the CDP address; predict it (next CREATE from `owner`).
         uint256 nonce = vm.getNonce(owner);

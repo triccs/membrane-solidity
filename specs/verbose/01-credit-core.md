@@ -622,9 +622,15 @@ Reverts on `elapsed == 0`. Calls `_checkInvariants()` at end.
 
 #### 2.B.3 `takeRevenue()`
 
-(Debt.sol:212-221.) `onlyCdp`. Drains `basket.pending_revenue` and
-mints that amount to `revenueDistributor`. Reverts if RevDist is
-unset.
+(Debt.sol:212-234.) Auth: **RevenueDistributor only** (`NotRevenueDistributor`),
+per Rust cdp/src/contract.rs:411-457 — NOT `onlyCdp` (the original port's
+CDP gate had zero call sites and orphaned the revenue path; RDP-15, fixed
+2026-07-12). Drains `basket.pending_revenue` and mints that amount to
+`revenueDistributor`. Reverts if RevDist is unset. Pulled by the auto-pull at the top of
+`RevenueDistributor.distribute(bytes32("CDT"))` (internal
+`_pullBasketRevenue`; no standalone pull entrypoint by protocol-owner
+ruling 2026-07-12 — no governing DAO), which also records the amount into
+the distribution accumulators (see 02-tranche-disco-revenue.md).
 
 #### 2.B.4 `burnAgainstBadDebt(uint256 amount)`
 
@@ -1842,7 +1848,7 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-X-05 | Liquidation engine is the only entity that may invoke `Cdp.recordPendingBadDebt` | onlyEngine modifier | trivial |
 | V-X-06 | Auction is the only entity that may invoke `Cdp.handleAuctionShortfall` | onlyAuction modifier | trivial |
 | V-X-07 | Auction is the only entity that may invoke `Debt.burnAgainstBadDebt` | onlyAuction in Debt | trivial |
-| V-X-08 | CDP is the only entity that may invoke `Debt.mintBorrow`, `Debt.accrueInterest`, `Debt.takeRevenue` | onlyCdp modifier | trivial |
+| V-X-08 | CDP is the only entity that may invoke `Debt.mintBorrow`, `Debt.accrueInterest`; the RevenueDistributor is the only entity that may invoke `Debt.takeRevenue` (RDP-15 auth fix, 2026-07-12) | onlyCdp modifier; `NotRevenueDistributor` check | trivial |
 | V-X-09 | Positions contract (CDP) is the only entity that may invoke `LiqQueue.liquidate` | `NotPositionsContract` check | trivial |
 | V-X-10 | If `Cdp.basketFrozen == true`, all of `deposit`, `withdraw`, `increaseDebt`, `repay`, `liquidate`, `closePosition`, `accrue`, `accrueGlobal` revert with `BasketFrozen()` | `notFrozen` modifier | trivial |
 

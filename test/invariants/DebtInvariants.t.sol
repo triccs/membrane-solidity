@@ -36,7 +36,9 @@ contract DebtHandler is Test {
     }
 
     function takeRevenue() external {
-        vm.prank(cdp);
+        // Auth parity fix (RDP-15): the RevenueDistributor, not the CDP,
+        // is the authorized caller.
+        vm.prank(debt.revenueDistributor());
         try debt.takeRevenue() returns (uint256) {} catch {}
     }
 

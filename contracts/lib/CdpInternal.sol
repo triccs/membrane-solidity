@@ -411,7 +411,7 @@ library CdpInternal {
     ///          a per-asset map and computes the value-weighted average
     ///          before calling).
     ///        - For each asset: effective_rate = smoothed_rate
-    ///                                          + acquisition_bump_rate * max_LTV
+    ///                                          + acquisition_bump_rate * (1 / max_LTV)
     ///        - Apply per-user discount via SystemDiscounts at accrual time
     ///          (NOT here — discount is applied in `applyDiscount` when
     ///          `accrue()` runs).
@@ -424,7 +424,7 @@ library CdpInternal {
     ///        via `adaptiveSmoothRate` (Rust `rates.rs:60-109`).
     function computeBorrowRate(
         uint256 weightedAdaptiveRate,
-        uint256 weightedMaxLtv,
+        uint256 weightedInvLtv,
         RatesConfig memory cfg
     ) internal pure returns (uint256 rate) {
         // [STEP 1: smoothed_rate base]
@@ -437,12 +437,19 @@ library CdpInternal {
         // [/STEP 1]
 
         // [STEP 2: acquisition bump]
-        // rates.rs:417-423 — adds `acquisition_bump_rate * max_LTV`
-        // to penalize positions that aim primarily at acquisition
-        // bonuses (the bump scales with LTV).
-        if (cfg.acquisitionBumpRate > 0 && weightedMaxLtv > 0) {
+        // rates.rs:417-423 — adds `acquisition_bump_rate * (1 / max_LTV)`,
+        // applied PER ASSET then value-weighted (rates.rs weights the
+        // per-asset peg_rate_index, not the LTV). The caller therefore
+        // passes `weightedInvLtv = Σ weight_i * (1 / max_LTV_i)` so this
+        // multiply reproduces `weighted_avg(1/LTV)` exactly — avoiding the
+        // Jensen gap of `1 / weighted_avg(LTV)`.
+        // The bump scales INVERSELY with LTV: riskier (low-LTV) collateral
+        // pays a larger bump, matching the base destination rate which is
+        // also `base_interest_rate * (1 / max_LTV)` (rates.rs:555).
+        // Fixed-point: bump = bumpRate * weightedInvLtv / 1e18.
+        if (cfg.acquisitionBumpRate > 0 && weightedInvLtv > 0) {
             uint256 bump = MembraneMath.mulRatio(
-                cfg.acquisitionBumpRate, weightedMaxLtv, MembraneConstants.DECIMAL_FRACTIONAL
+                cfg.acquisitionBumpRate, weightedInvLtv, MembraneConstants.DECIMAL_FRACTIONAL
             );
             rate += bump;
         }

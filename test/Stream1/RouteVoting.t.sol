@@ -56,6 +56,11 @@ contract RouteVotingTest is Test {
             address(oracle),    // oracleStream1
             address(0), emptyQuotes, address(0), address(0), address(0)
         );
+        // These tests exercise route-voting MECHANICS with synthetic (zero-pool)
+        // routes; the §4/§5 health gate is on by default but is covered by
+        // RouteHealth/QuoteGovernance — opt out here.
+        vm.prank(GOV);
+        disco.setRouteHealthGate(false);
 
         // Bootstrap an asset (no v3Factory wired ⇒ no routes added).
         NormalMockERC20 t = new NormalMockERC20();
@@ -89,6 +94,8 @@ contract RouteVotingTest is Test {
             oracleAddr,       // oracleStream1
             address(0), emptyQuotes, address(0), address(0), address(0)
         );
+        vm.prank(GOV);
+        d.setRouteHealthGate(false); // mechanics-only trio (see setUp note)
     }
 
     function _hop(uint8 length) internal pure returns (V3PoolSelector.Route memory r) {
@@ -190,6 +197,62 @@ contract RouteVotingTest is Test {
         emit LtvDisco.OracleRouteSyncRecovered(ASSET, 1);
         disco.pokeOracleSync(ASSET);
         assertFalse(disco.oracleSyncDiverged(ASSET), "diverged flag must clear");
+    }
+
+    // -----------------------------------------------------------------
+    // M6 — event-driven vote-power tracking (unstake ↓ / restake ↑ / deposit ↑)
+    // -----------------------------------------------------------------
+
+    function _fundStakeVote(address voter, uint256 amount, uint256 routeIdx, uint256 weight)
+        internal
+        returns (bytes32 depositKey)
+    {
+        // NormalMockERC20.transferFrom always succeeds; VT accounting is
+        // internal to LtvDisco, so no real funding/approve is needed here.
+        vm.startPrank(voter);
+        depositKey = disco.submitDeposit(ASSET, 0, amount, address(0), address(0), address(0));
+        if (weight > 0) disco.voteRoute(ASSET, routeIdx, weight);
+        vm.stopPrank();
+    }
+
+    function test_M6_unstakeStart_dropsVotePower() public {
+        disco.proposeRoute(ASSET, _hop(1));
+        bytes32 dk = _fundStakeVote(ALICE, 1000e18, 0, 1000e18);
+        assertEq(disco.totalVotesByRoute(ASSET, 0), 1000e18, "full vote pre-unstake");
+
+        // Unstake 40% ⇒ vote power scales to 60% and the reservation is recorded.
+        vm.prank(ALICE);
+        disco.requestUnstake(dk, 400e18);
+        assertEq(disco.pendingUnstakeVt(ALICE, ASSET), 400e18, "reservation recorded at unstake start");
+        assertEq(disco.votes(ASSET, 0, ALICE), 600e18, "vote scaled down at unstake start");
+        assertEq(disco.totalVotesByRoute(ASSET, 0), 600e18, "route total tracks the drop");
+        assertLe(disco.votes(ASSET, 0, ALICE), disco.voterStakeIn(ASSET, ALICE), "M6 invariant: weight <= stake");
+    }
+
+    function test_M6_restake_restoresVotePower() public {
+        disco.proposeRoute(ASSET, _hop(1));
+        bytes32 dk = _fundStakeVote(ALICE, 1000e18, 0, 1000e18);
+        vm.prank(ALICE);
+        bytes32 rk = disco.requestUnstake(dk, 400e18);
+        assertEq(disco.votes(ASSET, 0, ALICE), 600e18);
+
+        // Restake (== cancelUnstake) returns the reserved stake and its vote power.
+        vm.prank(ALICE);
+        disco.restake(rk);
+        assertEq(disco.pendingUnstakeVt(ALICE, ASSET), 0, "reservation cleared on restake");
+        assertEq(disco.votes(ASSET, 0, ALICE), 1000e18, "vote power restored on restake");
+        assertEq(disco.totalVotesByRoute(ASSET, 0), 1000e18, "route total restored");
+    }
+
+    function test_M6_deposit_scalesVotePowerUp() public {
+        disco.proposeRoute(ASSET, _hop(1));
+        _fundStakeVote(ALICE, 1000e18, 0, 1000e18);
+        assertEq(disco.votes(ASSET, 0, ALICE), 1000e18);
+
+        // A second deposit (no new explicit vote) scales the existing vote up.
+        _fundStakeVote(ALICE, 1000e18, 0, 0);
+        assertEq(disco.votes(ASSET, 0, ALICE), 2000e18, "vote power scaled up on deposit");
+        assertLe(disco.votes(ASSET, 0, ALICE), disco.voterStakeIn(ASSET, ALICE), "M6 invariant: weight <= stake");
     }
 }
 

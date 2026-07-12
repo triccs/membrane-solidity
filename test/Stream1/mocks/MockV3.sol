@@ -20,6 +20,14 @@ contract MockV3Pool {
     uint160 public slot0SqrtPriceX96;
     bool public slot0Reverts;
 
+    // ORACLE_ROUTE_HEALTH §4/§5: configurable seconds-per-liquidity cumulative
+    // (for harmonic-mean liquidity) + observation cardinality (for maturity).
+    // Defaults of 0 preserve every pre-existing fixture (splDelta == 0 ⇒
+    // liquidity unknown ⇒ floor fails closed only when a floor is set).
+    uint160 public splStart;
+    uint160 public splEnd;
+    uint16 public observationCardinalityVal;
+
     constructor(address token0_, address token1_, uint128 liquidity_) {
         token0 = token0_;
         token1 = token1_;
@@ -33,6 +41,21 @@ contract MockV3Pool {
     function setSlot0SqrtPriceX96(uint160 v) external { slot0SqrtPriceX96 = v; }
 
     function setSlot0Reverts(bool b) external { slot0Reverts = b; }
+
+    function setSecondsPerLiquidity(uint160 start_, uint160 end_) external {
+        splStart = start_;
+        splEnd = end_;
+    }
+
+    /// @notice Set seconds-per-liquidity delta to imply a target harmonic-mean
+    ///         liquidity `L` over `window`: Δspl = (window << 128) / L.
+    function setHarmonicLiquidity(uint128 L, uint32 window) external {
+        require(L > 0, "L=0");
+        splStart = 0;
+        splEnd = uint160((uint256(window) << 128) / uint256(L));
+    }
+
+    function setCardinality(uint16 c) external { observationCardinalityVal = c; }
 
     /// @notice Set the cumulative ticks. The mock returns `[start, end]`
     ///         per `observe([secondsAgo, 0])` — meanTick = (end-start)/window.
@@ -58,6 +81,8 @@ contract MockV3Pool {
         tickCumulatives[0] = tickCumulativeStart;
         tickCumulatives[1] = tickCumulativeEnd;
         secondsPerLiquidityCumulativeX128 = new uint160[](2);
+        secondsPerLiquidityCumulativeX128[0] = splStart;
+        secondsPerLiquidityCumulativeX128[1] = splEnd;
     }
 
     function slot0()
@@ -74,7 +99,7 @@ contract MockV3Pool {
         )
     {
         require(!slot0Reverts, "SLOT0_REVERT");
-        return (slot0SqrtPriceX96, 0, 0, 0, 0, 0, true);
+        return (slot0SqrtPriceX96, 0, 0, observationCardinalityVal, 0, 0, true);
     }
 }
 

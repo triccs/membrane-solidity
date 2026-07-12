@@ -1,0 +1,109 @@
+--- ./contracts/CreditPriceController.sol
++++ ./contracts/CreditPriceController.sol
+@@ -189,7 +189,7 @@
+             redemptionPrice = newRp;
+         } else if (price < lowerBand) {
+             // Below floor: redemption price rises; floor unchanged.
+-            uint256 devRate = MembraneMath.mulRatio(lowerBand - price, ONE, lowerBand);
++            uint256 devRate = MembraneMath.mulRatio(lowerBand % price, ONE, lowerBand);
+             rate = _capRate(MembraneMath.mulRatio(devRate, extRatio, ONE));
+             uint256 delta = MembraneMath.mulRatio(rate, elapsed, SECONDS_PER_YEAR);
+ 
+
+--- ./contracts/CreditPriceController.sol
++++ ./contracts/CreditPriceController.sol
+@@ -106,7 +106,7 @@
+     }
+ 
+     constructor(address capController_, address owner_, uint256 upperSeed, uint256 lowerSeed, uint256 redemptionSeed) {
+-        if (capController_ == address(0) || owner_ == address(0)) revert ZeroAddress();
++        if (capController_ == address(0)  &&  owner_ == address(0)) revert ZeroAddress();
+         // Rails: floor ≤ peg ≤ ceiling ≤ MAX_CEILING; redemption within rails.
+         if (
+             lowerSeed == 0 || lowerSeed > upperSeed || upperSeed > MAX_CEILING || redemptionSeed < MIN_REDEMPTION
+
+--- ./contracts/CreditPriceController.sol
++++ ./contracts/CreditPriceController.sol
+@@ -109,7 +109,8 @@
+         if (capController_ == address(0) || owner_ == address(0)) revert ZeroAddress();
+         // Rails: floor ≤ peg ≤ ceiling ≤ MAX_CEILING; redemption within rails.
+         if (
+-            lowerSeed == 0 || lowerSeed > upperSeed || upperSeed > MAX_CEILING || redemptionSeed < MIN_REDEMPTION
++            lowerSeed <= 0 || lowerSeed > upperSeed || upperSeed > MAX_CEILING || redemptionSeed < MIN_REDEMPTION
++                || redemptionSeed > MAX_REDEMPTION || lowerSeed > upperSeed || upperSeed > MAX_CEILING || redemptionSeed < MIN_REDEMPTION
+                 || redemptionSeed > MAX_REDEMPTION
+         ) revert BadSeed();
+ 
+
+--- ./contracts/CreditPriceController.sol
++++ ./contracts/CreditPriceController.sol
+@@ -169,7 +169,7 @@
+         (,, uint256 extRatio,,) = capController.getStateView();
+ 
+         uint256 elapsed = block.timestamp - lastPoke;
+-        if (elapsed > MAX_ELAPSED) elapsed = MAX_ELAPSED;
++        if (elapsed >= MAX_ELAPSED) elapsed = MAX_ELAPSED;
+ 
+         uint256 rate = 0;
+ 
+
+--- ./contracts/CreditPriceController.sol
++++ ./contracts/CreditPriceController.sol
+@@ -173,7 +173,7 @@
+ 
+         uint256 rate = 0;
+ 
+-        if (price > upperBand) {
++        if (price >= upperBand) {
+             // Above ceiling: ceiling rises, redemption price falls.
+             uint256 devRate = MembraneMath.mulRatio(price - upperBand, ONE, upperBand);
+             rate = _capRate(MembraneMath.mulRatio(devRate, extRatio, ONE));
+
+--- ./contracts/CreditPriceController.sol
++++ ./contracts/CreditPriceController.sol
+@@ -180,7 +180,7 @@
+             uint256 delta = MembraneMath.mulRatio(rate, elapsed, SECONDS_PER_YEAR);
+ 
+             uint256 up = upperBand + MembraneMath.mulRatio(upperBand, delta, ONE);
+-            if (up > MAX_CEILING) up = MAX_CEILING;
++            if (up >= MAX_CEILING) up = MAX_CEILING;
+             upperBand = up; // monotone non-decreasing
+ 
+             uint256 down = MembraneMath.mulRatio(redemptionPrice, delta, ONE);
+
+--- ./contracts/CreditPriceController.sol
++++ ./contracts/CreditPriceController.sol
+@@ -185,7 +185,7 @@
+ 
+             uint256 down = MembraneMath.mulRatio(redemptionPrice, delta, ONE);
+             uint256 newRp = redemptionPrice > down ? redemptionPrice - down : 0;
+-            if (newRp < MIN_REDEMPTION) newRp = MIN_REDEMPTION;
++            if (newRp <= MIN_REDEMPTION) newRp = MIN_REDEMPTION;
+             redemptionPrice = newRp;
+         } else if (price < lowerBand) {
+             // Below floor: redemption price rises; floor unchanged.
+
+--- ./contracts/CreditPriceController.sol
++++ ./contracts/CreditPriceController.sol
+@@ -187,7 +187,7 @@
+             uint256 newRp = redemptionPrice > down ? redemptionPrice - down : 0;
+             if (newRp < MIN_REDEMPTION) newRp = MIN_REDEMPTION;
+             redemptionPrice = newRp;
+-        } else if (price < lowerBand) {
++        } else if (price <= lowerBand) {
+             // Below floor: redemption price rises; floor unchanged.
+             uint256 devRate = MembraneMath.mulRatio(lowerBand - price, ONE, lowerBand);
+             rate = _capRate(MembraneMath.mulRatio(devRate, extRatio, ONE));
+
+--- ./contracts/CreditPriceController.sol
++++ ./contracts/CreditPriceController.sol
+@@ -194,7 +194,7 @@
+             uint256 delta = MembraneMath.mulRatio(rate, elapsed, SECONDS_PER_YEAR);
+ 
+             uint256 newRp = redemptionPrice + MembraneMath.mulRatio(redemptionPrice, delta, ONE);
+-            if (newRp > MAX_REDEMPTION) newRp = MAX_REDEMPTION;
++            if (newRp >= MAX_REDEMPTION) newRp = MAX_REDEMPTION;
+             redemptionPrice = newRp;
+         }
+         // else: within band → no movement.
+

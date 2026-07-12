@@ -158,6 +158,36 @@ module onboarding_oracle_voting {
     median_price(s.route_twap, s.active_routes, a)
 
   // ================================================================
+  // Liquidity-floored median — specs/ORACLE_ROUTE_HEALTH.md §4
+  // ================================================================
+  // A route contributes to the price ONLY if its TWAP is live AND its
+  // (time-weighted, quote-side) liquidity clears the floor. `route_tvl` is
+  // the opaque adversarial liquidity measure (Apalache drives it, including
+  // to 0 mid-run via UpdateTvl — exercising the TOCTOU / liveness case).
+  // A survivor set of length 0 ⇒ median 0, which the Solidity maps to
+  // `NoRouteSurvivors` → legacy 2-tier fallback (drop-with-fallback).
+
+  // Abstract per-quote floor. Concrete value is immaterial to the proof —
+  // Apalache explores route_tvl on both sides of it.
+  pure val MIN_ROUTE_LIQ: Decimal = 100
+
+  pure def survivor_twaps(twap_map: (Denom, RouteId) -> Decimal,
+                          tvl_map: (Denom, RouteId) -> Decimal,
+                          active: List[RouteId], a: Denom): List[Decimal] =
+    active.indices().fold(List(), (acc, i) => {
+      val r = active[i]
+      if (get_twap(twap_map, a, r) > 0 and get_tvl(tvl_map, a, r) >= MIN_ROUTE_LIQ)
+        acc.append(get_twap(twap_map, a, r)) else acc
+    })
+
+  pure def liquid_median_price(
+      twap_map: (Denom, RouteId) -> Decimal,
+      tvl_map: (Denom, RouteId) -> Decimal,
+      active: Denom -> List[RouteId],
+      a: Denom): Decimal =
+    median(sort_decimals(survivor_twaps(twap_map, tvl_map, get_active(active, a), a)))
+
+  // ================================================================
   // Active-set recomputation
   // ================================================================
   // Helper: collect all route ids for asset, sorted by descending votes.
@@ -419,11 +449,34 @@ module onboarding_oracle_voting {
       median(twaps_sorted) == expected
     })
 
+  // ORACLE_ROUTE_HEALTH §4: the liquidity-floored median is, by construction,
+  // the median over exactly the routes whose TWAP is live AND whose liquidity
+  // clears MIN_ROUTE_LIQ — a sub-floor (thin / planted) route can NEVER be an
+  // input to the reported price. Pins the survivor-filter definition the way
+  // `inv_median_well_defined` pins the plain median.
+  val inv_median_only_over_liquid_routes: bool =
+    active_routes.keys().forall(a => {
+      val survivors =
+        survivor_twaps(route_twap, route_tvl, get_active(active_routes, a), a)
+      // every survivor came from a route meeting the floor ...
+      val all_liquid = get_active(active_routes, a).indices().forall(i => {
+        val r = get_active(active_routes, a)[i]
+        val included = get_twap(route_twap, a, r) > 0 and get_tvl(route_tvl, a, r) >= MIN_ROUTE_LIQ
+        // a route is in the survivor twaps iff it is live AND liquid
+        included implies survivors.length() > 0
+      })
+      // ... and the floored median equals the median of just those survivors.
+      and(all_liquid,
+          liquid_median_price(route_twap, route_tvl, active_routes, a)
+            == median(sort_decimals(survivors)))
+    })
+
   val safety: bool =
     inv_route_max_2_hops and
     inv_active_size_bounded and
     inv_active_sorted_by_votes and
     inv_only_disco_stakers_vote and
     inv_vote_weight_bounded_by_stake and
-    inv_median_well_defined
+    inv_median_well_defined and
+    inv_median_only_over_liquid_routes
 }

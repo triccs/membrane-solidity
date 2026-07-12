@@ -26,6 +26,10 @@ contract QW_Reserve is IRevDistReserveAbsorber {
     function absorbFromReserve(uint256) external pure returns (uint256) {
         return 0;
     }
+
+    function absorbFromPendingRevenue(bytes32, uint256) external pure returns (uint256) { return 0; }
+    function epochRevenueAccumulation(bytes32) external pure returns (uint256) { return 0; }
+    function revenueSplit() external pure returns (uint256, uint256, uint256, uint256) { return (0, 0, 0, 0); }
 }
 
 contract QW_Disco is ILtvDiscoQueueAuction {
@@ -286,7 +290,13 @@ contract LiquidationQueueWiringTest is Test {
         queue.submitBid(ATOM, 0, 5e18, BIDDER); // only 5 CDT of bids
 
         uint256 pid = _openIndebted(100e18, 50e18);
-        oracle.setPrice(ATOM, 6e17); // insolvent
+        // Crash the price so the position is DEEPLY underwater: 100 ATOM * $0.04
+        // = $4 of collateral against $50 of debt. A full liquidation seizes all
+        // collateral (worth far less than the debt), the thin queue absorbs its
+        // 5 CDT, and the remaining ~$45 is genuinely uncollateralized bad debt.
+        // (Pre-C3-fix this used a mild $0.60 drop and relied on the queue's
+        // over-seizure to drain a still-solvent position — the bug C3 fixed.)
+        oracle.setPrice(ATOM, 4e16);
 
         uint256 reservedBefore = disco.reservedTotal();
         vm.prank(LIQ);
