@@ -282,12 +282,30 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     FreezeTimer public freezeTimer;
 
     /// @notice Outstanding minted CDT against this basket (mirrors
-    ///         cdp.qnt:96 `credit_minted`). Aggregated across positions.
-    uint256 public creditMinted;
+    ///         cdp.qnt:96 `credit_minted`).
+    /// @dev    T3 single-source-of-truth (owner ruling 2026-07-16): NO LONGER a
+    ///         stored field — `Debt.basket.cdt_minted` is the sole writer. Read
+    ///         via the `creditMinted()` view below, which nets out the genesis
+    ///         baseline so it stays POSITION-ONLY (== the old field, == Rust
+    ///         `total_all_debt()`). Same selector as the old public getter, so
+    ///         external callers are unaffected. Eliminates the borrow-time
+    ///         double-write and fixes the repay-decrement bug.
 
     /// @notice Pending bad-debt accumulator (cdp.qnt:98). Routed through
     ///         the 5-step waterfall on absorb.
     uint256 public pendingBadDebt;
+
+    /// @notice Transient (per-`liquidate`) accumulator of CDT recalled from
+    ///         deployment venues during the engine's Step-1.5 pass. The engine
+    ///         adds each `applied` recall to its `debtRepaid` result AND calls
+    ///         `applyVenueRecall`, which already drains segments + retires that
+    ///         principal. So the partial-liquidation settlement must subtract
+    ///         this from the reported `debtRepaid` before draining/retiring
+    ///         again — otherwise the recalled principal is retired twice
+    ///         (under-counts `cdt_minted`) and the segments over-drained.
+    ///         Reset at the start of each `liquidate`; `nonReentrant` guards it
+    ///         against cross-liquidation contamination.
+    uint256 private _recalledDebtThisLiq;
 
     /// @notice Per-asset live total borrowed against `asset` — drives the
     ///         onboarding-window borrow cap (AUTONOMOUS_COLLATERAL.md §3).
@@ -1403,7 +1421,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [/STEP 6]
 
         // [STEP 7: book the new debt + mint CDT]
-        creditMinted += amount;
+        // T3: no `creditMinted +=` here — `debtContract.mintBorrow` (below) is
+        // the sole writer of the aggregate counter (`cdt_minted`); double-write removed.
         totalBorrowedAgainstAsset[borrowAsset] += amount;
         if (supplyCapIndex[borrowAsset] != 0) {
             supplyCaps[supplyCapIndex[borrowAsset] - 1].debt_total += amount;
@@ -1592,7 +1611,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // the O(1) basket-wide principal counter (the prior comment wrongly
         // assumed the basket-wide measure needed an O(N) scan). `+ amount`
         // mirrors Rust's `total_all_debt() + amount`.
-        uint256 totalDebtAfter = creditMinted + amount;
+        uint256 totalDebtAfter = creditMinted() + amount;
         if (
             !CdpFixedRate.fixedRateAggregateCapHolds(
                 fixedRateCaps, regDeltas, pegDeltas, totalDebtAfter
@@ -1622,7 +1641,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [/STEP 9]
 
         // [STEP 10: book new debt + apply cap deltas]
-        creditMinted += amount;
+        // T3: no `creditMinted +=` here — `debtContract.mintBorrow` (below) is
+        // the sole writer of the aggregate counter (`cdt_minted`); double-write removed.
         totalBorrowedAgainstAsset[borrowAsset] += amount;
         if (supplyCapIndex[borrowAsset] != 0) {
             supplyCaps[supplyCapIndex[borrowAsset] - 1].debt_total += amount;
@@ -1901,7 +1921,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [/STEP 3]
 
         // [STEP 4: cross-organ bookkeeping]
-        creditMinted = CdpInternal.satSub(creditMinted, principalPaid);
+        _retireDebt(principalPaid);
         totalBorrowedAgainstAsset[borrowAsset] = CdpInternal.satSub(totalBorrowedAgainstAsset[borrowAsset], principalPaid);
         if (supplyCapIndex[borrowAsset] != 0) {
             SupplyCap storage sc = supplyCaps[supplyCapIndex[borrowAsset] - 1];
@@ -2001,6 +2021,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         });
 
         if (address(liquidationEngine) != address(0)) {
+            // Reset the venue-recall accumulator before the engine runs Step 1.5
+            // (which calls back into `applyVenueRecall`).
+            _recalledDebtThisLiq = 0;
             liquidationEngine.liquidate(positionId, positionOwner, msg.sender);
 
             // [STEP 4.5: F1 — settle from the engine's reported result.
@@ -2033,9 +2056,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                     // the blacklist auction. Always apply the partial settlement,
                     // which keeps the frozen USDC and removes only what was seized.
                     if (fully && !frozen) {
+                        // Full close ignores `rRepaid` (retires the remaining
+                        // post-recall principal), so no venue-recall netting needed.
                         _closePositionFully(p, positionId);
                     } else {
-                        _applyPartialLiquidation(p, positionId, rRepaid, remDenoms, remAmounts);
+                        // Net out the venue-recall portion already drained+retired
+                        // by `applyVenueRecall`, so the partial settlement only
+                        // handles the cascade (LiqQueue/sell-wall) repayment.
+                        uint256 cascadeRepaid =
+                            rRepaid > _recalledDebtThisLiq ? rRepaid - _recalledDebtThisLiq : 0;
+                        _applyPartialLiquidation(p, positionId, cascadeRepaid, remDenoms, remAmounts);
                     }
                     settled = true;
                 }
@@ -2104,7 +2134,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 scd.debt_total = CdpInternal.satSub(scd.debt_total, principalPortion);
             }
         }
-        creditMinted = CdpInternal.satSub(creditMinted, principalPortion);
+        _retireDebt(principalPortion);
 
         uint256 nAssets = p.collateral_assets.length;
         for (uint256 i = 0; i < nAssets; ++i) {
@@ -2199,7 +2229,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 scd.debt_total = CdpInternal.satSub(scd.debt_total, principalRepaid);
             }
         }
-        creditMinted = CdpInternal.satSub(creditMinted, principalRepaid);
+        _retireDebt(principalRepaid);
 
         // [collateral — reduce each asset to its remaining; iterate backwards so
         //  splicing fully-drained entries is index-safe]
@@ -2321,7 +2351,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 p.peg_rate_segments.pop();
             }
         }
-        creditMinted = CdpInternal.satSub(creditMinted, principalPaid);
+        _retireDebt(principalPaid);
         // [/STEP 3]
 
         // [STEP 4: per-asset borrow ledger (audit M-7) — principal only (H1)]
@@ -2803,6 +2833,14 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // exit keeps the surface honest.
         if (!p.exists) return;
 
+        // Track this recall so the partial-liquidation settlement can net it out
+        // of the engine's `debtRepaid` (which also includes it) and avoid
+        // retiring/draining the recalled principal twice. Accumulate the ENGINE's
+        // `recalledAmount` (== what it added to `debtRepaid`), not the internally
+        // clamped `toDrain`, so the subtraction removes exactly the engine's
+        // contribution even in the defensive-clamp edge.
+        _recalledDebtThisLiq += recalledAmount;
+
         // [STEP 1: cap recall at position's live debt — the LE caps at
         //          (totalDebt - totalRepaid) but a parallel mutation
         //          (interest accrual) could leave the on-storage debt
@@ -2856,7 +2894,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [/STEP 2]
 
         // [STEP 3: cross-organ ledgers — principal only (H1)]
-        creditMinted = CdpInternal.satSub(creditMinted, principalDrained);
+        _retireDebt(principalDrained);
         bytes32 ba = p.borrowAsset;
         if (ba != bytes32(0)) {
             totalBorrowedAgainstAsset[ba] = CdpInternal.satSub(totalBorrowedAgainstAsset[ba], principalDrained);
@@ -3141,11 +3179,37 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         _spliceCollateralEntry(p, idx);
     }
 
-    /// @notice Decrement the system debt ledgers (creditMinted, per-asset
-    ///         borrow total, supply-cap debt) by `amount` for `borrowAsset`.
+    /// @notice T3 single-source-of-truth: aggregate outstanding minted CDT.
+    ///         Was a stored field; now a view over the sole writer
+    ///         `Debt.basket.cdt_minted`, NETTED of the genesis baseline so it is
+    ///         POSITION-ONLY — identical to the pre-T3 field (`Σ borrow − Σ
+    ///         retire`) and to the Rust `credit_asset.total_all_debt()`. This
+    ///         keeps the fixed-rate aggregate cap and the differential
+    ///         `credit_minted` view parity-correct even if `genesis > 0`
+    ///         (production seeds `genesis == 0`, so it equals `cdt_minted`).
+    ///         Same selector as the prior public getter, so external readers
+    ///         (tests, invariants) are unchanged.
+    function creditMinted() public view returns (uint256) {
+        if (address(debtContract) == address(0)) return 0;
+        return debtContract.positionDebtOutstanding();
+    }
+
+    /// @notice T3: the ONE write for a debt reduction — forwards to
+    ///         `Debt.decreaseOutstanding` (sole writer of `cdt_minted`).
+    ///         Guarded so an unwired `debtContract` (test stacks) is a no-op,
+    ///         matching the borrow path (`mintBorrow` is likewise guarded).
+    function _retireDebt(uint256 amount) internal {
+        if (amount != 0 && address(debtContract) != address(0)) {
+            debtContract.decreaseOutstanding(amount);
+        }
+    }
+
+    /// @notice Decrement the system debt ledgers (aggregate via `_retireDebt`,
+    ///         per-asset borrow total, supply-cap debt) by `amount` for
+    ///         `borrowAsset`.
     function _reduceDebtLedgers(bytes32 borrowAsset, uint256 amount) internal {
         if (amount == 0) return;
-        creditMinted = CdpInternal.satSub(creditMinted, amount);
+        _retireDebt(amount);
         if (borrowAsset != bytes32(0)) {
             totalBorrowedAgainstAsset[borrowAsset] = CdpInternal.satSub(totalBorrowedAgainstAsset[borrowAsset], amount);
             if (supplyCapIndex[borrowAsset] != 0) {
@@ -3610,7 +3674,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     function _checkCollateralRateAlignment() internal view returns (bool) {
         // [STEP 1: assemble basket snapshot]
         CdpInvariants.Basket memory b;
-        b.credit_minted = int256(creditMinted);
+        b.credit_minted = int256(creditMinted());
 
         // Audit M-1: read pending revenue from Debt, not the dead
         // `Cdp.pendingRevenue` storage that no callsite writes.

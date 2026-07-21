@@ -135,8 +135,9 @@ Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
 | Name | Type | Initial | Meaning / mutators |
 |---|---|---|---|
 | `freezeTimer` | `FreezeTimer{startTime,endTime}` | `(0,0)` | Cdp.sol. Stamped by the per-asset bad-debt freeze path; `liquidate` consults `endTime + 1 hour` as the post-unfreeze grace gate. REMEDIATION (Stream 3.D revert): the persistent `basketFrozenAutonomous` flag + `triggerAutonomousFreeze` / `tryClearBasketFreeze` / `_tryAutonomousFreezeFromInvariantBreach` paths are deleted. Invariant breaches now revert the current transaction directly via `_assertCollateralRateAlignment`; nothing persists. The `notFrozen` modifier remains as a no-op annotation on the gated externals. |
-| `creditMinted` | `uint256` | `0` | Cdp.sol:159. Outstanding CDT minted against this basket. Incremented in `increaseDebt`; decremented in `repay`, `closePosition`, and `liquidate` post-cascade. |
+| `creditMinted()` | `uint256` (view) | — | REMEDIATION (T3, owner ruling 2026-07-16): NO LONGER a stored field. A view = `Debt.positionDebtOutstanding()` = `Debt.basket.cdt_minted − genesisCdtMinted`, i.e. POSITION-ONLY outstanding (== Rust `total_all_debt()`, == the old field's `Σborrow − Σretire`). `Debt.basket.cdt_minted` is the sole writer; the borrow-time double-write and the repay-decrement bug are eliminated. Same selector as the old public getter. |
 | `pendingBadDebt` | `uint256` | `0` | Cdp.sol:163. Accumulator for residual unabsorbed bad debt. Incremented and immediately drained inside `recordPendingBadDebt`. |
+| `_recalledDebtThisLiq` | `uint256` (private) | `0` | REMEDIATION (T3 venue-recall double-retire): per-`liquidate` accumulator of CDT recalled via the engine's Step-1.5 `applyVenueRecall`. Reset before the engine call; accumulated in `applyVenueRecall`; netted out of the partial-settlement `rRepaid` so the recalled principal is retired exactly once. `nonReentrant` guards against cross-liquidation contamination. |
 | `totalBorrowedAgainstAsset` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:167. Drives §3 borrow cap. Incremented in `increaseDebt`; decremented in `repay`, `closePosition`, `liquidate` post-cascade. |
 | `supplyCaps` | `SupplyCap[]` | empty | Cdp.sol:171. One entry per asset (denom, cap, current, debt_total). |
 | `supplyCapIndex` | `mapping(bytes32 ⇒ uint256)` | empty | 1-based index; 0 == absent. |
@@ -198,7 +199,8 @@ Participates in invariants: `inv_credit_minted_nonneg`,
 
 | Field | Type | Initial | Meaning |
 |---|---|---|---|
-| `basket.cdt_minted` | `uint256` | constructor | Debt.sol:31. Outstanding CDT principal. Incremented in `mintBorrow`; decremented in `burnAgainstBadDebt`. |
+| `basket.cdt_minted` | `uint256` | constructor | Debt.sol:31. Outstanding CDT principal (system-wide, genesis-inclusive) — the SOLE debt counter (T3). Incremented ONLY in `mintBorrow`; decremented ONLY in `decreaseOutstanding` (the `onlyCdp` retirement entrypoint). `burnAgainstBadDebt` NO LONGER decrements it (retire-at-absorption ruling — see BAD_DEBT_WATERFALL §2.5). |
+| `genesisCdtMinted` | `uint256` (immutable) | `initial.cdt_minted` | REMEDIATION (T3): deploy-time `cdt_minted` baseline not backed by any live position (migration/seed). Netted out by `positionDebtOutstanding()` so the fixed-rate cap + differential `credit_minted` view stay POSITION-ONLY / Rust-parity-correct. Production seeds `0`. |
 | `basket.pending_revenue` | `uint256` | constructor | Debt.sol:32. Accrued interest, drained by `takeRevenue`. |
 | `basket.debt_cap` | `uint256` | constructor | Governance ceiling on `cdt_minted`. |
 | `basket.base_interest_rate` | `uint256` | constructor | DECIMAL_FRACTIONAL/yr; ≤ MAX_INTEREST_RATE_BPS. |
@@ -446,7 +448,7 @@ Participates in invariants: `inv_max_premium_within_bounds`,
   - Tail-merge with the last `rate_segments[]` entry when
     `last.rate == segmentRate` (M-8 fix); else push a new
     `RateSegment(amount, segmentRate)`.
-  - `creditMinted += amount`,
+  - (T3: NO `creditMinted +=` — `Debt.mintBorrow` is the sole counter writer),
     `totalBorrowedAgainstAsset[borrowAsset] += amount`,
     `supplyCaps[idx].debt_total += amount`.
   - `Debt.mintBorrow(msg.sender, amount)` mints CDT.
@@ -481,7 +483,7 @@ Participates in invariants: `inv_max_premium_within_bounds`,
     `Tokenfactory.send(cdt, msg.sender, excess)` if excess > 0.
   - LIFO drain: `pending_interest` first, then `rate_segments` tail
     until `remaining == 0` (pop drained segments).
-  - `creditMinted -= effectiveAmount` (saturating).
+  - T3: `_retireDebt(principalPaid)` → `Debt.decreaseOutstanding` (principal only, saturating).
   - `totalBorrowedAgainstAsset[borrowAsset] -=` and
     `supplyCaps[idx].debt_total -=` (saturating).
 - **External calls:** `Tokenfactory.pull/burn/send` on the CDT token
@@ -518,7 +520,7 @@ Participates in invariants: `inv_max_premium_within_bounds`,
      - `delete p.rate_segments`; `p.pending_interest = 0`.
      - `totalBorrowedAgainstAsset[borrowAssetCached] -= prevDebt`
        (saturating); `supplyCaps[idx].debt_total -=` same.
-     - `creditMinted -= prevDebt` (saturating).
+     - T3: `_retireDebt(principal)` → `Debt.decreaseOutstanding` (saturating); the partial branch first nets out `_recalledDebtThisLiq` (venue-recall double-retire guard).
      - For each collateral entry: decrement
        `collateralRateAssurance[d]` and `supplyCaps[d].current`
        (saturating).
@@ -634,10 +636,24 @@ the distribution accumulators (see 02-tranche-disco-revenue.md).
 
 #### 2.B.4 `burnAgainstBadDebt(uint256 amount)`
 
-(Debt.sol:242-260.) `onlyAuction` (REMEDIATION A-D-09). Pulls
-`amount` of CDT from the auction, burns it via
-`Tokenfactory.burn(cdt, this, amount)`, then
-`basket.cdt_minted = satSub(basket.cdt_minted, amount)`.
+(Debt.sol.) `onlyAuction` (REMEDIATION A-D-09). Pulls `amount` of CDT from the
+auction and burns it via `Tokenfactory.burn(cdt, this, amount)`. REMEDIATION
+(T3, owner ruling 2026-07-16): this is now a **pure circulating-supply burn** —
+it does NOT decrement `basket.cdt_minted`. Bad-debt principal retires at
+ABSORPTION time (via `Cdp.decreaseOutstanding` at position close), so the
+auction recovery here would double-count against that close-time retirement.
+See BAD_DEBT_WATERFALL §2.5.
+
+#### 2.B.4a `decreaseOutstanding(uint256 amount)`  — T3 sole decrementer
+
+(Debt.sol.) `onlyCdp`. `basket.cdt_minted = satSub(basket.cdt_minted, amount)`;
+emits `DebtRetired(amount, cdt_minted)`; invariant guard at end. The ONLY
+decrementer of the debt counter — Cdp calls it (via `_retireDebt`) for every
+debt reduction it orchestrates: `repay`, `closePosition`, `applyVenueRecall`,
+`extractFrozenUsdc`, liquidation settlement (`_applyPartialLiquidation` /
+`_closePositionFully`), and bad-debt writeoff. Does NOT touch the daily mint
+window. `positionDebtOutstanding()` (view) returns `cdt_minted − genesisCdtMinted`
+(position-only == Rust `total_all_debt()`); `Cdp.creditMinted()` is a view over it.
 
 #### 2.B.5 Admin
 
@@ -1079,7 +1095,8 @@ Verification obligations (§9):
 | `inv_owner_governance_distinct` | `owner ≠ governance` | `AccessControl._initAccessControl` rejects equality | cheap | revert |
 | `inv_no_unilateral_capital_loss_path_CDP` | `inv_liq_fee_capped ∧ inv_max_ltv_capped ∧ inv_owner_governance_distinct` | composite | cheap | revert |
 | `inv_deployment_venues_bounded` (Stream 4 / DV-1) | `forall pid: |_positions[pid].deployedTo| ≤ MAX_DEPLOYMENT_VENUES_PER_POSITION` (= 3) | `registerDeploymentVenue` reverts with `TooManyDeploymentVenues` at the cap; only owner-callable; `markVenueLiquidationFailed` only shrinks. | cheap | revert |
-| `inv_venue_recall_credit_minted_lockstep` (Stream 4 / DV-3) | After every successful `applyVenueRecall(p, v, a)`: `creditMinted` decremented by exactly `min(a, debtPre(p))` AND the matching CDT burn either succeeds OR the residual sits on the CDP awaiting admin sweep — supply never inflates. | `applyVenueRecall` uses `satSub` on `creditMinted` and burns from its own balance | structural | revert / log |
+| `inv_venue_recall_credit_minted_lockstep` (Stream 4 / DV-3) | After every successful `applyVenueRecall(p, v, a)`: outstanding decremented by exactly `min(a, debtPre(p))` (via `Debt.decreaseOutstanding`) AND the matching CDT burn either succeeds OR the residual sits on the CDP awaiting admin sweep — supply never inflates. | `applyVenueRecall` retires via `_retireDebt` and burns from its own balance | structural | revert / log |
+| `inv_venue_recall_no_double_retire` (T3) | On a venue-recall + PARTIAL liquidation, the recalled principal is retired EXACTLY ONCE: the engine's `debtRepaid` (which includes the recall) is netted by `_recalledDebtThisLiq` before `_applyPartialLiquidation` drains/retires, so `cdt_minted` falls by `recall + cascade`, never `2·recall + cascade`. | `liquidate` resets the accumulator; `applyVenueRecall` accumulates the engine's `applied`; the partial branch subtracts it. Regression: `test_F1_VenueRecall_PartialLiq_RetiresRecallOnce` (fail-on-bug verified). | structural | revert |
 | `inv_venue_global_ban_monotone` (Stream 4 / DV-2) | `globalVenueBannedUntil[v]` is only written by `markVenueLiquidationFailed` to `block.timestamp + VENUE_BAN_DURATION`; the value only goes up before the natural-time expiry. | only-engine modifier on the sole mutator | cheap | log |
 
 #### 4.A.2 `Debt` (DebtInvariants.sol)
@@ -1141,8 +1158,8 @@ Linked Lean theorem: `LiqFeeCap.liq_fee_cap_safe` proves
 
 | Name | Statement | Maintainers |
 |---|---|---|
-| `inv_cdt_supply_conservation` | `IERC20(cdt).totalSupply() == Debt.basket.cdt_minted + Debt.basket.pending_revenue - sum(unclaimed_burns)` | `Debt.mintBorrow` (mint), `Cdp.repay` / `closePosition` (burn), `Debt.takeRevenue` (mint to RevDist), `Debt.burnAgainstBadDebt` (burn) |
-| `inv_credit_minted_alignment` | `Cdp.creditMinted ≤ Debt.basket.cdt_minted` | `Cdp.increaseDebt` adds to both; `Cdp.repay/closePosition/liquidate` `satSub` the CDP side; `Debt.burnAgainstBadDebt` only decrements the Debt side. The ≤ direction is preserved because the Cdp side never independently increments. |
+| `inv_cdt_supply_conservation` | T3: `cdt_minted == genesisCdtMinted + Σ mintBorrow − Σ decreaseOutstanding`, i.e. NET position-backed debt. Physical `IERC20(cdt).totalSupply()` diverges from `cdt_minted` by the bad-debt supply burns (`burnAgainstBadDebt`, reserve/revenue absorbs) that no longer retire principal — by design (retire-at-absorption). | `Debt.mintBorrow` (+), `Debt.decreaseOutstanding` (−, sole decrementer). `burnAgainstBadDebt` and the reserve/revenue absorb burns reduce supply only. |
+| `inv_credit_minted_alignment` (T3) | `Cdp.creditMinted() == Debt.positionDebtOutstanding() == Debt.basket.cdt_minted − genesisCdtMinted` — exact equality (single writer, view), not just `≤`. Genesis-netting keeps it position-only (== Rust `total_all_debt()`). Verified by `invariant_creditMinted_tracks_cdt_minted` in the Cdp fuzz handler. | `Cdp.creditMinted()` is a pure view; `Debt.mintBorrow` / `Debt.decreaseOutstanding` are the only writers of `cdt_minted`; `genesisCdtMinted` is immutable. |
 | `inv_bad_debt_conservation` | At cascade settle: `amount_recorded_at_T0 == reserve_drained + disco_cdt_fulfilled + junior_slashed_total + senior_slashed_total + senior_haircut_claim` (BAD_DEBT_WATERFALL.md "Conservation invariant") | `_absorbBadDebt` emits one `BadDebtAbsorbed` event with all five legs; downstream invariants live in RevDist, LtvDisco, Transmuter. |
 | `inv_position_state_eradicated_after_liquidation` | After `Cdp.liquidate` returns, `_positions[pid].exists == false`, `_affiliations[pid] == []`, and the totals decrement to zero | Cdp.sol:1030-1090 (B-1 fix). |
 | `inv_collateral_rate_alignment` | For every `denom`, `collateralRateAssurance[denom] == sum over p of asset_amount(denom)` | Every deposit/withdraw/closePosition increments/decrements identically. Liquidate's post-cascade wipe also decrements. |
@@ -1841,8 +1858,9 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-LQ-16 | `q.bidThreshold ∈ [MIN_BID_THRESHOLD, MAX_BID_THRESHOLD]` at every state | `addQueue`, `updateQueue` | trivial |
 | V-LQ-17 | `IERC20(cdt).balanceOf(LiqQueue) ≥ Σ_{(asset, premium)} slots[asset][premium].totalBidAmount` | composite | cross-organ |
 | V-LQ-18 | For every asset, `collateralToken[asset].balanceOf(LiqQueue) ≥ Σ over active bids of b.pendingLiquidatedCollateral` | composite | cross-organ |
-| V-X-01 | `IERC20(cdt).totalSupply() == Debt.basket.cdt_minted + (pending unburn CDT in flight)` | global | cross-organ |
-| V-X-02 | `Cdp.creditMinted ≤ Debt.basket.cdt_minted` at every reachable state | global | cross-organ |
+| V-X-01 | T3: `Debt.basket.cdt_minted == genesisCdtMinted + Σ mintBorrow − Σ decreaseOutstanding`. Physical `totalSupply()` additionally reflects bad-debt supply burns that don't retire principal (retire-at-absorption). | global | cross-organ |
+| V-X-02 (T3) | `Cdp.creditMinted() == Debt.positionDebtOutstanding() == Debt.basket.cdt_minted − genesisCdtMinted` (exact equality — single writer + view) at every reachable state | global | cross-organ |
+| V-X-02b (T3) | Venue-recall + partial liquidation retires the recalled principal exactly once (`_recalledDebtThisLiq` netting); no double-retire / segment over-drain | global | cross-organ |
 | V-X-03 | After a successful `Cdp.liquidate`, the position is unreachable via every public CDP function (`PositionNotFound` everywhere) | global | cross-organ (B-1 fix) |
 | V-X-04 | Bad-debt conservation: at cascade settle, `input_amount == reserveAbsorbed + discoReserved + juniorAbsorbed + seniorAbsorbed + haircut` | global | cross-organ |
 | V-X-05 | Liquidation engine is the only entity that may invoke `Cdp.recordPendingBadDebt` | onlyEngine modifier | trivial |

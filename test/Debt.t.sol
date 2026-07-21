@@ -489,10 +489,14 @@ contract DebtTest is Test {
 
     /// @notice Sanity that the wired Auction can forward CDT here and that
     ///         the burn decrements `cdt_minted`.
-    function test_BurnAgainstBadDebt_PullsBurnsAndDecrementsMinted() public {
+    // T3 (owner ruling 2026-07-16): `burnAgainstBadDebt` is now a PURE supply
+    // burn — bad-debt principal retires at ABSORPTION (via Cdp.decreaseOutstanding),
+    // not at auction recovery, so `cdt_minted` is NOT decremented here (that would
+    // double-count against the close-time retirement).
+    function test_BurnAgainstBadDebt_BurnsSupply_LeavesMintedUnchanged() public {
         address AUCTION = address(0xAEC0);
 
-        // Seed a non-zero outstanding so the satSub decrement is observable.
+        // Seed a non-zero outstanding to show it is LEFT UNCHANGED by the burn.
         Debt.Basket memory initial = Debt.Basket({
             cdt_minted: 1_000e18,
             pending_revenue: 0,
@@ -528,12 +532,13 @@ contract DebtTest is Test {
         vm.prank(AUCTION);
         seeded.burnAgainstBadDebt(40e18);
 
-        // (a) CDT pulled out of the auction and total supply decremented.
+        // (a) CDT pulled out of the auction and total supply decremented (burn happens).
         assertEq(cdt.balanceOf(AUCTION), auctionBalBefore - 40e18);
         assertEq(cdt.totalSupply(), supplyBefore - 40e18);
-        // (b) `cdt_minted` decremented by exactly the burn.
+        // (b) T3: `cdt_minted` is UNCHANGED — the principal was already retired at
+        //     absorption; this burn only reduces circulating supply.
         (uint256 minted,,,,,) = seeded.basket();
-        assertEq(minted, 1_000e18 - 40e18);
+        assertEq(minted, 1_000e18);
     }
 
     function test_BurnAgainstBadDebt_RevertsWhenAuctionUnset() public {
@@ -564,10 +569,13 @@ contract DebtTest is Test {
         assertEq(minted, 0);
     }
 
-    function test_BurnAgainstBadDebt_SaturatesOnExcess() public {
+    // T3: a burn larger than `cdt_minted` no longer clamps the counter — it does
+    // not touch it at all (pure supply burn). The satSub now lives in
+    // `decreaseOutstanding` (see reconciliation tests).
+    function test_BurnAgainstBadDebt_LargeBurn_LeavesMintedUnchanged() public {
         address AUCTION = address(0xAEC0);
 
-        // Seed a small outstanding so a larger burn exercises the satSub.
+        // Seed a small outstanding to show a larger burn leaves it untouched.
         Debt.Basket memory initial = Debt.Basket({
             cdt_minted: 10e18,
             pending_revenue: 0,
@@ -593,10 +601,76 @@ contract DebtTest is Test {
         vm.prank(AUCTION);
         cdt.approve(address(seeded), 100e18);
 
-        // Burn MORE than cdt_minted — satSub should clamp to 0.
+        // T3: burn MORE than cdt_minted — the counter is NOT touched (pure supply
+        // burn), so it stays at its seeded value regardless of burn size.
         vm.prank(AUCTION);
         seeded.burnAgainstBadDebt(50e18);
         (uint256 minted,,,,,) = seeded.basket();
+        assertEq(minted, 10e18);
+    }
+
+    // -----------------------------------------------------------------
+    // T3 — decreaseOutstanding: the SOLE decrementer of `cdt_minted`
+    // (mintBorrow is the sole incrementer). `Cdp.creditMinted()` is a view over
+    // this counter. These pin the accounting primitive directly.
+    // -----------------------------------------------------------------
+
+    function _seededDebt(uint256 mintedSeed) internal returns (Debt d) {
+        Debt.Basket memory initial = Debt.Basket({
+            cdt_minted: mintedSeed,
+            pending_revenue: 0,
+            debt_cap: 1_000_000e18,
+            base_interest_rate: 5e16,
+            last_accrued: uint64(block.timestamp),
+            circuit_breaker: false
+        });
+        d = new Debt(OWNER, GOV, CDP, IERC20(address(cdt)), initial, 1e17);
+        // `decreaseOutstanding` is pure bookkeeping (no mint/burn) — no roles needed.
+    }
+
+    function test_DecreaseOutstanding_DecrementsAndEmits() public {
+        Debt d = _seededDebt(1_000e18);
+        vm.expectEmit(false, false, false, true, address(d));
+        emit Debt.DebtRetired(400e18, 600e18);
+        vm.prank(CDP);
+        d.decreaseOutstanding(400e18);
+        (uint256 minted,,,,,) = d.basket();
+        assertEq(minted, 600e18);
+    }
+
+    function test_DecreaseOutstanding_OnlyCdp() public {
+        Debt d = _seededDebt(1_000e18);
+        vm.prank(BOB);
+        vm.expectRevert(Debt.NotCdp.selector);
+        d.decreaseOutstanding(1);
+    }
+
+    function test_DecreaseOutstanding_SaturatesOnExcess() public {
+        Debt d = _seededDebt(10e18);
+        vm.prank(CDP);
+        d.decreaseOutstanding(50e18); // more than outstanding — clamps, no underflow
+        (uint256 minted,,,,,) = d.basket();
         assertEq(minted, 0);
+    }
+
+    function test_DecreaseOutstanding_ZeroNoop() public {
+        Debt d = _seededDebt(10e18);
+        vm.prank(CDP);
+        d.decreaseOutstanding(0);
+        (uint256 minted,,,,,) = d.basket();
+        assertEq(minted, 10e18);
+    }
+
+    // Core reconciliation: `cdt_minted` nets across repeated retirements from a
+    // genesis baseline (the pre-T3 bug was that retirement never decremented it).
+    function test_DecreaseOutstanding_MultiCall_NetsFromGenesis() public {
+        Debt d = _seededDebt(1_000e18);
+        vm.startPrank(CDP);
+        d.decreaseOutstanding(100e18);
+        d.decreaseOutstanding(250e18);
+        d.decreaseOutstanding(50e18);
+        vm.stopPrank();
+        (uint256 minted,,,,,) = d.basket();
+        assertEq(minted, 1_000e18 - 400e18); // 600e18 net outstanding
     }
 }

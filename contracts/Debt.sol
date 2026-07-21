@@ -54,6 +54,17 @@ contract Debt is MembraneAccessControl {
     /// @notice The CDT ERC20. This contract holds MINTER_ROLE on it.
     IERC20 public immutable cdt;
 
+    /// @notice T3: the genesis (deploy-time) `cdt_minted` baseline — CDT
+    ///         outstanding at construction that is NOT backed by any live CDP
+    ///         position (migration/seed). Constant for the contract's life
+    ///         (`cdt_minted` only moves via position borrow/retire afterwards).
+    ///         `positionDebtOutstanding()` nets it out so position-only debt
+    ///         (== Rust `total_all_debt()`) can be read for the fixed-rate cap
+    ///         and the differential `credit_minted` view. Production deploys
+    ///         seed `cdt_minted = 0`, so this is 0 there and everything collapses
+    ///         to a single value.
+    uint256 public immutable genesisCdtMinted;
+
     /// @notice The Revenue Distributor address. Receives the freshly-minted
     ///         CDT for every accrued-interest drain.
     address public revenueDistributor;
@@ -111,6 +122,12 @@ contract Debt is MembraneAccessControl {
     ///         specific bad-debt allocation.
     event BadDebtBurned(uint256 amount);
 
+    /// @notice T3 (single-source-of-truth): emitted when Cdp retires outstanding
+    ///         principal (repay / close / liquidation settlement / bad-debt
+    ///         writeoff). `cdt_minted` is the sole debt counter; `Cdp.creditMinted()`
+    ///         is a view over it, so this is the one write for a debt reduction.
+    event DebtRetired(uint256 amount, uint256 newOutstanding);
+
     // -----------------------------------------------------------------
     // Modifiers
     // -----------------------------------------------------------------
@@ -144,6 +161,7 @@ contract Debt is MembraneAccessControl {
 
         cdpContract = cdpContract_;
         cdt = cdt_;
+        genesisCdtMinted = initial.cdt_minted;
         basket = initial;
         borrow_limit_pct = limitPct;
         borrowWindow = BorrowWindow({
@@ -264,12 +282,49 @@ contract Debt is MembraneAccessControl {
         // [STEP 2: burn the CDT against the system supply.
         //          The token's BURNER_ROLE is held by this contract.]
         Tokenfactory.burn(cdt, address(this), amount);
-        // [STEP 3: decrement outstanding principal — saturating so a
-        //          mis-ordered cascade (e.g. burn arrives after a partial
-        //          repay zeroed `cdt_minted`) never underflows.]
-        basket.cdt_minted = CdpInternal.satSub(basket.cdt_minted, amount);
+        // [STEP 3: PURE SUPPLY burn — NO `cdt_minted` decrement here.
+        //          Protocol-owner ruling (2026-07-16): bad-debt principal
+        //          retires at ABSORPTION time (reserve/revenue/tranche capital
+        //          pays the bad debt when the position closes, via
+        //          `Cdp.decreaseOutstanding`), NOT at auction recovery. This
+        //          replaces the prior BAD_DEBT_WATERFALL.md §2.3 "destroy
+        //          against outstanding principal at auction" model. Auction
+        //          recovery here reduces CIRCULATING CDT supply but the debt was
+        //          already retired at close — decrementing `cdt_minted` again
+        //          would double-count against that close-time retirement.]
         emit BadDebtBurned(amount);
         _checkInvariants();
+    }
+
+    /// @notice T3 single-source-of-truth: retire `amount` of outstanding CDT
+    ///         principal. `cdt_minted` is the SOLE debt counter — `mintBorrow`
+    ///         is the only incrementer, this is the only decrementer, and
+    ///         `Cdp.creditMinted()` is a view over it. Cdp calls this for every
+    ///         debt reduction it orchestrates: repay, close, venue recall,
+    ///         blacklist settlement, liquidation settlement, and bad-debt
+    ///         writeoff. Fixes the pre-T3 defect where `cdt_minted` only fell on
+    ///         the Auction path, so it ratcheted up and corrupted the interest
+    ///         base (:167) and `debt_cap` ceiling (:315).
+    /// @dev    Saturating so a repay racing a bad-debt writeoff never underflows.
+    ///         Does NOT touch the daily mint window (that quota is an
+    ///         intentionally-gross anti-mint-exploit bound).
+    // REENTRANCY: intra-protocol callback gated by onlyCdp; nonReentrant would deadlock the cascade.
+    function decreaseOutstanding(uint256 amount) external onlyCdp {
+        if (amount == 0) return;
+        basket.cdt_minted = CdpInternal.satSub(basket.cdt_minted, amount);
+        emit DebtRetired(amount, basket.cdt_minted);
+        _checkInvariants();
+    }
+
+    /// @notice T3: POSITION-ONLY outstanding debt = `cdt_minted − genesis`.
+    ///         Equals the Rust `credit_asset.total_all_debt()` (segment sum, no
+    ///         genesis) and reproduces the pre-T3 `Cdp.creditMinted` field
+    ///         exactly (`Σ borrow − Σ retire`). Used by the fixed-rate aggregate
+    ///         cap denominator and the differential `credit_minted` view so both
+    ///         stay parity-correct even if `genesis > 0`. In production
+    ///         (`genesis == 0`) this equals `cdt_minted`.
+    function positionDebtOutstanding() external view returns (uint256) {
+        return basket.cdt_minted > genesisCdtMinted ? basket.cdt_minted - genesisCdtMinted : 0;
     }
 
     // -----------------------------------------------------------------

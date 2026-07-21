@@ -297,6 +297,24 @@ accruing in step 5's ledger).
 - At termination, `shortfall = reservedCdt − cdt_fulfilled` flows back into the cascade starting at step 3 (junior → senior → haircut claim).
 - No `uncovered_carry`, no inter-event state.
 
+### 2.5 `cdt_minted` retirement timing (owner ruling 2026-07-16)
+
+**Outstanding borrowed principal (`Debt.basket.cdt_minted`) retires at ABSORPTION
+time, not at auction recovery.** When a position closes as bad debt, the full
+written-off principal is retired from `cdt_minted` synchronously (via
+`Cdp → Debt.decreaseOutstanding`) — the reserve/revenue/tranche capital that
+absorbs the loss is treated as a *pseudo-repayment* of that principal. The later
+`Auction → Debt.burnAgainstBadDebt` is a **pure circulating-supply burn** of the
+recovered CDT; it no longer decrements `cdt_minted` (doing so would double-count
+against the close-time retirement). This is the single-writer model (T3):
+`cdt_minted` is the sole debt counter — `mintBorrow` is the only incrementer,
+`decreaseOutstanding` the only decrementer. `Cdp.creditMinted()` is a view over
+it, netted of the genesis baseline so it stays POSITION-ONLY (== Rust
+`total_all_debt()`); `Debt.positionDebtOutstanding()` exposes the same. The raw
+genesis-inclusive `cdt_minted` backs Debt's own `debt_cap` / interest / daily
+window. Distinct from the auction's own `cdt_fulfilled / cdt_bad_debt`
+allocation accounting in §2.2, which is unchanged.
+
 ---
 
 ## §3 — Junior tranche slash (auto)

@@ -200,6 +200,20 @@ contract CdpInvariantsTest is Test {
         assertGe(cdp.creditMinted(), 0);
     }
 
+    /// @notice T3 single-source-of-truth: `Cdp.creditMinted()` is a view over the
+    ///         sole debt counter `Debt.basket.cdt_minted`, netted of genesis
+    ///         (== `positionDebtOutstanding()`). Pins that the view stays wired
+    ///         to the one writer across the whole fuzz sequence, so no code path
+    ///         can reintroduce a divergent second counter, and that the
+    ///         genesis-netting identity `creditMinted() == cdt_minted − genesis`
+    ///         holds throughout.
+    function invariant_creditMinted_tracks_cdt_minted() public view {
+        assertEq(cdp.creditMinted(), debt.positionDebtOutstanding());
+        (uint256 cm,,,,,) = debt.basket();
+        uint256 genesis = debt.genesisCdtMinted();
+        assertEq(cdp.creditMinted(), cm > genesis ? cm - genesis : 0);
+    }
+
     function invariant_supply_caps_respected() public view {
         uint256 caps = cdp.supplyCapsLength();
         for (uint256 i = 0; i < caps; ++i) {

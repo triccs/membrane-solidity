@@ -150,8 +150,22 @@ contract MockLiquidationEngine is ILiquidationEngine {
     bytes32[] internal _rDenoms;
     uint256[] internal _rAmounts;
 
+    // Optional Step-1.5 venue-recall simulation: fires `applyVenueRecall` during
+    // `liquidate` (as the real engine does), so a test can exercise the
+    // recall + partial-settlement double-retire guard. A LIST so a single
+    // liquidation can recall from multiple venues (the engine loops).
+    uint256[] internal _recallAmts;
+    address[] internal _recallVenues;
+    uint256 internal _recallPid;
+
     function setCdp(address c) external {
         cdpAddr = c;
+    }
+
+    function armRecall(uint256 pid, address venue, uint256 amt) external {
+        _recallPid = pid;
+        _recallVenues.push(venue);
+        _recallAmts.push(amt);
     }
 
     function arm(bytes32 a, uint256 r) external {
@@ -178,6 +192,14 @@ contract MockLiquidationEngine is ILiquidationEngine {
 
     function liquidate(uint256 _mpid, address _mowner, address) external { this.liquidate(_mpid, _mowner); } // Min-2: 3-arg overload
     function liquidate(uint256, address) external {
+        // Step-1.5 venue recall(s) (as the real engine does): drains + retires
+        // the recalled principal inside the CDP, and each recall is ALSO included
+        // in the `armResult` repaid figure below — the CDP must net them out.
+        for (uint256 i = 0; i < _recallAmts.length; ++i) {
+            Cdp(cdpAddr).applyVenueRecall(_recallPid, _recallVenues[i], _recallAmts[i]);
+        }
+        delete _recallAmts;
+        delete _recallVenues;
         if (residualToRecord > 0) {
             Cdp(cdpAddr).recordPendingBadDebt(asset, residualToRecord);
             residualToRecord = 0;
@@ -594,7 +616,7 @@ contract CdpTest is Test {
         uint256 pid = _depositAtom(ALICE, 100e18);
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 50e18);
-        assertEq(cdp.creditMinted(), 50e18);
+        assertEq(cdp.creditMinted(), 50e18); // T3: creditMinted() is position-only (nets out the setUp:362 genesis)
         assertEq(cdp.totalBorrowedAgainst(ATOM), 50e18);
     }
 
@@ -928,6 +950,8 @@ contract CdpTest is Test {
         uint256 cdtBefore = cdt.balanceOf(ALICE);
         vm.prank(ALICE);
         cdp.repay(pid, ALICE, 30e18, ATOM);
+        // T3 regression: repay now DECREMENTS the sole counter (was the bug — cdt_minted
+        // only fell on the Auction path before). Position-only: 50 borrow − 30 repay = 20e18.
         assertEq(cdp.creditMinted(), 20e18);
         // Class A: 30e18 CDT pulled and burned.
         assertEq(cdt.balanceOf(ALICE), cdtBefore - 30e18);
@@ -952,7 +976,7 @@ contract CdpTest is Test {
         uint256 cdtBefore = cdt.balanceOf(ALICE);
         vm.prank(ALICE);
         cdp.repay(pid, ALICE, 80e18, ATOM); // 30 over
-        assertEq(cdp.creditMinted(), 0);
+        assertEq(cdp.creditMinted(), 0); // T3: creditMinted() is position-only (nets out genesis); fully retired ⇒ 0
         // 50 burned, 30 refunded → net -50.
         assertEq(cdt.balanceOf(ALICE), cdtBefore - 50e18);
     }
@@ -984,7 +1008,7 @@ contract CdpTest is Test {
         cdp.increaseDebt(pid, ATOM, 40e18);
         vm.prank(ALICE);
         cdp.closePosition(pid, MembraneConstants.DECIMAL_FRACTIONAL, ATOM); // 100%
-        assertEq(cdp.creditMinted(), 0);
+        assertEq(cdp.creditMinted(), 0); // T3: creditMinted() is position-only (nets out genesis); fully retired ⇒ 0
     }
 
     function test_ClosePosition_PartialClose() public {
@@ -1003,7 +1027,7 @@ contract CdpTest is Test {
         cdp.increaseDebt(pid, ATOM, 40e18);
         vm.prank(ALICE);
         cdp.closePosition(pid, MembraneConstants.DECIMAL_FRACTIONAL + 1, ATOM);
-        assertEq(cdp.creditMinted(), 0);
+        assertEq(cdp.creditMinted(), 0); // T3: creditMinted() is position-only (nets out genesis); fully retired ⇒ 0
     }
 
     function test_ClosePosition_RevertZeroPct() public {
@@ -1430,6 +1454,93 @@ contract CdpTest is Test {
         // Reduced, NOT zeroed; position still open.
         assertEq(cdp.positionDebt(pid), 35e18, "debt reduced by repaid (50 - 15)");
         assertEq(cdp.positionCollateralValue(pid), 54e18, "collateral reduced to 90 ATOM @ 0.6");
+    }
+
+    /// T3 double-retire guard: a Step-1.5 venue recall that is ALSO included in
+    /// the engine's partial `debtRepaid` must retire the recalled principal
+    /// EXACTLY ONCE (in `applyVenueRecall`), not again in the partial settlement.
+    /// Pre-fix, the recalled 10 was retired twice → debt 25 / creditMinted −25.
+    function test_F1_VenueRecall_PartialLiq_RetiresRecallOnce() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 50e18); // debt 50
+        uint256 mintedBefore = cdp.creditMinted();
+
+        mockOracle.setPrice(ATOM, 6e17); // liquidatable
+
+        // Engine recalls 10 from a venue (drains + retires 10 inside the CDP),
+        // then reports a PARTIAL repaid of 15 that INCLUDES that 10 (10 recall + 5 cascade).
+        mEngine.armRecall(pid, address(0xBEEF), 10e18);
+        bytes32[] memory denoms = new bytes32[](1);
+        denoms[0] = ATOM;
+        uint256[] memory amts = new uint256[](1);
+        amts[0] = 90e18; // 10 ATOM seized for the cascade
+        mEngine.armResult(pid, ALICE, 15e18, false, denoms, amts);
+
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+
+        // Retired 15 TOTAL (10 recall + 5 cascade), not 25 (recall counted twice).
+        assertEq(cdp.creditMinted(), mintedBefore - 15e18, "recalled principal retired exactly once");
+        assertEq(cdp.positionDebt(pid), 35e18, "debt reduced by recall+cascade once (50 - 15)");
+    }
+
+    /// T3 partial-recall (belt-and-suspenders): the CDP nets the ACTUAL recovered
+    /// amount summed across MULTIPLE venues — never a nominal request. Two recalls
+    /// (10 + 15) that also appear in the partial `debtRepaid` are each retired
+    /// once; only the 5 cascade remainder is settled by the partial branch.
+    function test_F1_VenueRecall_MultiVenue_SumsAndNetsOnce() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 60e18); // debt 60
+        uint256 mintedBefore = cdp.creditMinted();
+        mockOracle.setPrice(ATOM, 6e17);
+
+        mEngine.armRecall(pid, address(0xA11), 10e18);
+        mEngine.armRecall(pid, address(0xB22), 15e18);
+        bytes32[] memory denoms = new bytes32[](1);
+        denoms[0] = ATOM;
+        uint256[] memory amts = new uint256[](1);
+        amts[0] = 90e18;
+        mEngine.armResult(pid, ALICE, 30e18, false, denoms, amts); // 25 recall + 5 cascade
+
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+
+        // Retired 30 total (10 + 15 recalls once each + 5 cascade), not 55.
+        assertEq(cdp.creditMinted(), mintedBefore - 30e18, "multi-venue recalls netted, each retired once");
+        assertEq(cdp.positionDebt(pid), 30e18, "debt 60 - 30");
+    }
+
+    /// T3: the recall accumulator is RESET per `liquidate` — a recall in one
+    /// liquidation must not bleed into the netting of the next.
+    function test_F1_VenueRecall_AccumulatorResetsBetweenLiquidations() public {
+        uint256 pid1 = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid1, ATOM, 50e18);
+        uint256 pid2 = _depositAtom(BOB, 100e18);
+        vm.prank(BOB);
+        cdp.increaseDebt(pid2, ATOM, 50e18);
+
+        mockOracle.setPrice(ATOM, 6e17);
+        bytes32[] memory denoms = new bytes32[](1);
+        denoms[0] = ATOM;
+        uint256[] memory amts = new uint256[](1);
+        amts[0] = 90e18;
+
+        // pos1: liquidated WITH a 10 recall + partial 15.
+        mEngine.armRecall(pid1, address(0xBEEF), 10e18);
+        mEngine.armResult(pid1, ALICE, 15e18, false, denoms, amts);
+        vm.prank(LIQ);
+        cdp.liquidate(pid1, ALICE);
+
+        // pos2: liquidated with NO recall + partial 20. Were the accumulator not
+        // reset, cascadeRepaid would be 20 - 10 (stale) = 10 → debt 40 (under-drain).
+        mEngine.armResult(pid2, BOB, 20e18, false, denoms, amts);
+        vm.prank(LIQ);
+        cdp.liquidate(pid2, BOB);
+
+        assertEq(cdp.positionDebt(pid2), 30e18, "pos2 drained by 20 (accumulator reset), not 10");
     }
 
     /// End-to-end: when the engine reports the collateral exhausted
