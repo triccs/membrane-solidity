@@ -277,3 +277,20 @@ its tracker interface is pinned → W5 anytime post-ratification. Every
 workstream: tests + invariants + deploy-sim wiring requires + verbose-spec
 sync + KNOWN-BY-DESIGN/PORT-ONLY entries + mutation targets for the money
 paths (tracker, slash, redemption swap).
+
+## A9. Transmuter-as-liquidator (added 2026-07-19, owner-initiated — PROPOSAL set)
+
+Owner ask: let transmuter tranche CDT liquidate CDP positions and take the
+collateral into the tranche — Liquity-style compounding-liquidation yield —
+as a *supplement* to LiqQueue, without merging contracts. Historic blockers:
+multi-asset-per-bid stability-pool replacement + the "liquidate and compound
+vault" wrappers that needed complex vault-token tracking.
+
+| ID | Analysis / proposal |
+|---|---|
+| HP-44 | **Both historic blockers dissolve in this system's structure.** (a) *No per-user tracking is needed*: Liquity needs P/S product-sum math because deposits (LUSD) and gains (ETH) are different units per-user; transmuter tranche shares (`trancheStates[asset][junior]`, Transmuter.sol:225, `vault_token_supply`/`total_staked`) are **denomination-blind value claims over the pot** — a liquidation is just a composition change (CDT burned to repay debt, collateral in at discount), the share rate captures the premium, and compounding is automatic. The bug class that killed the old vault-token attempt cannot exist because there is no per-user liquidation state at all. (b) *The multi-asset-one-bid problem is gone*: tranches are already per-collateral-asset — asset X's tranche only ever liquidates asset X collateral. This is Liquity v2's per-branch pool structure, already built. |
+| HP-45 | **Architecture: no merge.** LiquidationEngine gains one more liquidity-source step behind an interface (same pattern as LiqQueue / venue recall): order = LiqQueue premium bids first (competition → cheaper premiums for borrowers), transmuter-CDT backstop second (fixed Liquity-style premium), bad-debt cascade last. Narrative shift: tranche capital stops being only the loss-eater at the end of the waterfall and becomes the premium-earner earlier in it. |
+| HP-46 | **The one real design fork — what happens to received collateral.** Option A: retain in pot; exits pay pro-rata **in-kind** across all held assets (max Liquity upside — hold the discounted collateral; preserves the no-oracle-at-exit property; cost: exit UX pays N assets, exit loops). Option B: **instant Dutch-auction recycle via the existing Auction contract** — collateral auctions immediately, proceeds (CDT/USDC) return to the tranche; pot stays two-asset outside auction windows; exits unchanged; premium compounds as cash; loses collateral-retention upside; near-zero new state. **Recommend B first** (most stress-testable), A later as an opt-in per-tranche flag if retention demand is real. NEVER: oracle-valued exits over a multi-asset pot (imports oracle-manipulation surface into the one contract that deliberately has none). |
+| HP-47 | **Guards**: per-epoch cap on the fraction of tranche CDT usable for liquidations (protects USDC→CDT swap-side inventory); junior-first consumption (matches the risk hierarchy — junior earns the premium first and eats losses first); premium fixed/bounded, not discretionary. **Stress-test hook that already exists**: `trancheRateAssurance` / `_assertRateNonDecreasing` (Transmuter.sol:~90,230) — the invariant "share rate never decreases except spec'd bad-debt events" is precisely the property a liquidate→auction→proceeds cycle must preserve; the fuzz/invariant harness extends the existing machinery rather than inventing new. |
+| HP-48 | **Honey-pot interaction**: this adds a fourth lender-yield leg (swap fees + revenue share + 80% of vault payments + liquidation premium) — direct HP-OQ-1 sufficiency relief, funded by borrower liquidations rather than the fee ledger. W-numbering: slots as **W6** in §A8 (depends only on the engine interface, parallel to W2-W5). |
+
