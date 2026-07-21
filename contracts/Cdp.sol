@@ -24,12 +24,12 @@ import {
     ICdpView,
     IRevDistReserveAbsorber,
     ILtvDiscoQueueAuction,
-    ILtvDiscoRateView,
     ITransmuterJuniorAbsorber,
     ITransmuterSeniorAbsorber,
     ITransmuterTrancheView,
     ILiquidationEngine
 } from "./interfaces/IPhaseD.sol";
+import {IAvoidanceRateSource} from "./interfaces/IAvoidanceRateSource.sol";
 import {IDeployableVenue} from "./interfaces/IDeployableVenue.sol";
 import {IFiatTokenBlacklist} from "./interfaces/IFiatTokenBlacklist.sol";
 import {ISellWallRouter} from "./interfaces/ISellWallRouter.sol";
@@ -451,21 +451,20 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     address public sellWallRouter;
 
     /// @notice Rate-engine config snapshot. Owner-set via timelock.
-    /// @dev    Defaults: base = 1%/yr, max = 100%/yr, min = 0%/yr, bump = 2%.
-    ///         The 2% bump is the seed acquisition bump applied to PEG debt
-    ///         only; the acquisition crank tunes it thereafter.
+    /// @dev    Defaults: base = 1%/yr, max = 100%/yr, min = 0%/yr. The
+    ///         acquisition bump was retired (W1 Stage 3 — HP-22).
     CdpInternal.RatesConfig public ratesConfig;
 
     /// @notice Per-asset "current adaptive rate" snapshot. Rust
     ///         `Rates.current_adaptive_rate[i]` (rates.rs:386-389).
-    /// @dev    REMEDIATION (Major-C-1): the map is now LIVE — populated
-    ///         by `_refreshAdaptiveRate(denom)` on the
-    ///         `increaseDebt` rate-recomputation path. The induction
-    ///         model averages two market signals per
-    ///         `specs/AUTONOMOUS_COLLATERAL.md` §4:
-    ///         (a) Disco's comparative-supply ratio (lender tally), AND
-    ///         (b) the TVL-standardized lending-pool insurance ratio.
-    ///         The final rate is hard-capped at MAX_INTEREST_RATE_BPS.
+    /// @dev    The map is LIVE — populated by `_refreshAdaptiveRate(denom)`
+    ///         on the `increaseDebt` rate-recomputation path. DESTINATION
+    ///         SWAP (W1 Stage 3, 2026-07-21 — HP-35 / HP-35b): the destination
+    ///         is the AVOIDANCE RATE read from the wired
+    ///         `IAvoidanceRateSource` (or `ratesConfig.baseInterestRate`
+    ///         when unwired), clamped to [min, max] then exponentially
+    ///         smoothed. The prior §4 Disco/lending-pool comparative-rate
+    ///         averaging is deleted.
     mapping(bytes32 => uint256) public currentAdaptiveRate;
 
     /// @notice Fallback credit-price snapshot for the CPC (credit-price-rate
@@ -527,6 +526,19 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         smoothing routine jumps straight to the destination rate
     ///         (rates.rs:71-75).
     mapping(bytes32 => uint64) public rateLastAccruedAt;
+
+    /// @notice Wired source of the adaptive-rate DESTINATION (the avoidance
+    ///         rate). SET-ONCE: once wired it can never be re-pointed (see
+    ///         `setAvoidanceRateSource`).
+    /// @dev    PORT-ONLY seam (W1 Stage 3, 2026-07-21). When `address(0)`
+    ///         (the pre-W3 state) the destination falls back to
+    ///         `ratesConfig.baseInterestRate`. Once a source is wired, a
+    ///         reverting `avoidanceRate()` HARD-REVERTS the rate refresh
+    ///         (no silent fallback) so a wired-but-broken source is visible,
+    ///         consistent with the repo's revert-vs-no-op policy for
+    ///         safety-critical reads. Future implementation is the LQ
+    ///         lowest-bucket AUM-weighted rate (HP-35b).
+    address public avoidanceRateSource;
 
     /// @notice REMEDIATION (Stream 4 / DV-2) — global venue ban registry.
     ///         A venue is banned protocol-wide (not per-position) when it
@@ -640,6 +652,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         the venue exposes zero retrievable CDT for this user (or
     ///         reverted). Prevents bogus pointers bloating `deployedTo[]`.
     error VenueHasNoFunds(address venue);
+    /// @notice `setAvoidanceRateSource` called after the source was wired.
+    error AvoidanceRateSourceAlreadyWired();
     /// @notice REMEDIATION (Stream 4 / DV-2): venue is currently under
     ///         the post-failure global ban. Try again after `untilTimestamp`.
     error VenueGloballyBanned(address venue, uint64 untilTimestamp);
@@ -681,6 +695,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     event OracleUpdated(address indexed previous, address indexed current);
     event AssetTokenUpdated(bytes32 indexed denom, address indexed previous, address indexed current);
     event RatesConfigUpdated(uint256 baseRate, uint256 maxRate, uint256 minRate);
+    event AvoidanceRateSourceSet(address indexed source);
 
     /// @notice Emitted when an owner grants or revokes a position operator.
     /// @dev    PORT-ONLY periphery-enablement (position operators) — no Rust
@@ -798,8 +813,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             baseInterestRate: p.baseInterestRate == 0 ? 1e16 : p.baseInterestRate,
             maxAdaptiveRate: p.maxAdaptiveRate == 0 ? 1e18 : p.maxAdaptiveRate,
             minAdaptiveRate: 0,
-            // Seed acquisition bump: 2% (peg debt only). Crank tunes it later.
-            acquisitionBumpRate: 2e16,
             // Default adjustmentSpeed: 1.0 / year (DECIMAL_FRACTIONAL). At
             // this speed a 50% destination delta converges ~70% over a
             // year of continuous refreshes. Governance tunes via the
@@ -949,6 +962,22 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         with `TransmuterNotWired`.
     function setTransmuterForPeg(address transmuter_) external onlyOwner {
         transmuterForPeg = ITransmuterPegSwap(transmuter_);
+    }
+
+    /// @notice Wire the avoidance-rate source that feeds the adaptive-rate
+    ///         DESTINATION. Owner-only, SET-ONCE.
+    /// @dev    SET-ONCE following the RevenueDistributor sink house style
+    ///         (`SinkAlreadyWired`): re-pointing a wired source is forbidden
+    ///         so the rate destination cannot be silently swapped out from
+    ///         under live positions. Reverts `ZeroAddress` on a zero arg and
+    ///         `AvoidanceRateSourceAlreadyWired` on a second set. Until this
+    ///         is wired (the pre-W3 state) the destination falls back to
+    ///         `ratesConfig.baseInterestRate`. See HP-35 / HP-35b.
+    function setAvoidanceRateSource(address source) external onlyOwner {
+        if (source == address(0)) revert ZeroAddress();
+        if (avoidanceRateSource != address(0)) revert AvoidanceRateSourceAlreadyWired();
+        avoidanceRateSource = source;
+        emit AvoidanceRateSourceSet(source);
     }
 
     // REMEDIATION (Phase O Stream 3.D — `setCpcTargetCreditPrice` deletion).
@@ -1354,9 +1383,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [STEP 5: compute the segment's rate snapshot]
         // Audit parity C-1 — RateSegment.rate is no longer hard-coded
         // to zero. We compute the per-position effective rate using
-        // CdpInternal.computeBorrowRate. This path mints REGULAR (CDT)
-        // debt, so the acquisition bump is excluded (peg-debt only).
-        uint256 segmentRate = _positionEffectiveRate(p, /*includeBump=*/ false);
+        // CdpInternal.computeBorrowRate.
+        uint256 segmentRate = _positionEffectiveRate(p);
         //
         // REMEDIATION (Major-M-8): rate_segments was unbounded.
         //
@@ -1527,9 +1555,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [/STEP 5]
 
         // [STEP 6: compose new segments via the library (per pool).]
-        // Acquisition bump applies to PEG debt only — include it iff this
-        // mint routes to the peg pool.
-        uint256 segmentRate = _positionEffectiveRate(p, /*includeBump=*/ pegDebt);
+        // Peg and regular debt quote the same weighted adaptive rate
+        // (acquisition bump retired — HP-22).
+        uint256 segmentRate = _positionEffectiveRate(p);
         uint64 nowTs = uint64(block.timestamp);
 
         CdpFixedRate.CreatedSegments memory regCreated;
@@ -3941,15 +3969,13 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         //          symmetrically.]
         uint256 gross = 0;
         uint64 nowTs = uint64(block.timestamp);
-        // Acquisition bump is peg-debt only, so each pool gets its own
-        // collateral-weighted rate (used for fixed-rate rollover recalcs
-        // and fixed->variable conversions). Regular pool excludes the bump;
-        // peg pool includes it.
-        uint256 regularWeightedRate = _positionEffectiveRateView(p, /*includeBump=*/ false);
-        uint256 pegWeightedRate = _positionEffectiveRateView(p, /*includeBump=*/ true);
+        // Acquisition bump retired (HP-22): both pools share one collateral-
+        // weighted rate (used for fixed-rate rollover recalcs and
+        // fixed->variable conversions).
+        uint256 weightedRate = _positionEffectiveRateView(p);
 
-        gross += _accrueAndExpireSegments(p.rate_segments, elapsed, regularWeightedRate, nowTs);
-        gross += _accrueAndExpireSegments(p.peg_rate_segments, elapsed, pegWeightedRate, nowTs);
+        gross += _accrueAndExpireSegments(p.rate_segments, elapsed, weightedRate, nowTs);
+        gross += _accrueAndExpireSegments(p.peg_rate_segments, elapsed, weightedRate, nowTs);
         // [/STEP 1]
 
         // [STEP 2: apply SystemDiscounts]
@@ -4032,7 +4058,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         call (which would itself try to re-enter the rate refresh
     ///         loop while we're mid-accrual). Reads the stored adaptive
     ///         rates and composes the weighted-average locally.
-    function _positionEffectiveRateView(StoredPosition storage p, bool includeBump)
+    function _positionEffectiveRateView(StoredPosition storage p)
         internal
         view
         returns (uint256 rate)
@@ -4040,12 +4066,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         uint256[] memory prices = _resolvePricesView(p);
         uint256 cv = CdpInternal.collateralValue(_loadMemPosition(p), prices);
         uint256 weightedRate = ratesConfig.baseInterestRate;
-        // Value-weighted average of (1 / max_LTV), per asset (see the
-        // mutating variant for the Jensen rationale).
-        uint256 weightedInvLtv = 0;
         if (cv > 0) {
             uint256 accumRate = 0;
-            uint256 accumInvLtv = 0;
             for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
                 CdpInternal.CAsset storage entry = p.collateral_assets[i];
                 uint256 px = i < prices.length ? prices[i] : 0;
@@ -4058,53 +4080,37 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 accumRate += MembraneMath.mulRatio(
                     storedAdaptive, weight, MembraneConstants.DECIMAL_FRACTIONAL
                 );
-                accumInvLtv += entry.max_LTV > 0
-                    ? MembraneMath.mulRatio(weight, MembraneConstants.DECIMAL_FRACTIONAL, entry.max_LTV)
-                    : weight;
             }
             if (accumRate > 0) weightedRate = accumRate;
-            weightedInvLtv = accumInvLtv;
         }
-        // Acquisition bump is peg-debt only; zero it for the regular pool.
-        CdpInternal.RatesConfig memory cfg = ratesConfig;
-        if (!includeBump) cfg.acquisitionBumpRate = 0;
-        rate = CdpInternal.computeBorrowRate(weightedRate, weightedInvLtv, cfg);
+        rate = CdpInternal.computeBorrowRate(weightedRate, ratesConfig);
     }
 
     /// @notice Compute the per-position effective borrow rate for the
     ///         NEXT rate segment.
-    /// @dev    Mirrors Rust `update_rate_indices`'s effective-rate path
-    ///         (rates.rs:415-424). We compute the value-weighted
-    ///         adaptive rate from `currentAdaptiveRate[denom]` snapshots
-    ///         per position asset, then add the acquisition bump.
-    function _positionEffectiveRate(StoredPosition storage p, bool includeBump)
+    /// @dev    ACQUISITION BUMP RETIRED (W1 Stage 3 — HP-22): peg and
+    ///         regular debt now quote the same value-weighted adaptive
+    ///         rate read from `currentAdaptiveRate[denom]` snapshots (the
+    ///         `includeBump` / per-asset `weightedInvLtv` plumbing was
+    ///         deleted).
+    function _positionEffectiveRate(StoredPosition storage p)
         internal
         returns (uint256 rate)
     {
-        // REMEDIATION (Major-C-1): refresh per-asset adaptive rate
-        // snapshots LIVE before we read them. Each call now queries the
-        // LtvDisco lender tally and the lending-pool TVL aggregate, then
-        // averages the two destination rates per spec §4. The
-        // previously-static anchor at `baseInterestRate` is gone.
-        //
-        // [STEP 1: refresh per-asset adaptive rate snapshots]
+        // [STEP 1: refresh per-asset adaptive rate snapshots LIVE before we
+        //          read them (avoidance-rate destination + smoothing).]
         for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
             _refreshAdaptiveRate(p.collateral_assets[i].asset_denom);
         }
         // [/STEP 1]
 
-        // [STEP 2: value-weighted adaptive rate + LTV]
-        // Weights = each asset's value share of total collateral value.
+        // [STEP 2: value-weighted adaptive rate.
+        //          Weights = each asset's value share of total collateral.]
         uint256[] memory prices = _resolvePricesView(p);
         uint256 cv = CdpInternal.collateralValue(_loadMemPosition(p), prices);
         uint256 weightedRate = ratesConfig.baseInterestRate;
-        // Value-weighted average of (1 / max_LTV), computed PER ASSET to
-        // match Rust's per-asset bump (avoids the Jensen gap of
-        // 1/weighted_avg(LTV)).
-        uint256 weightedInvLtv = 0;
         if (cv > 0) {
             uint256 accumRate = 0;
-            uint256 accumInvLtv = 0;
             for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
                 CdpInternal.CAsset storage entry = p.collateral_assets[i];
                 uint256 px = i < prices.length ? prices[i] : 0;
@@ -4115,102 +4121,64 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 accumRate += MembraneMath.mulRatio(
                     currentAdaptiveRate[entry.asset_denom], weight, MembraneConstants.DECIMAL_FRACTIONAL
                 );
-                // weight * (1 / max_LTV). max_LTV == 0 ⇒ treat 1/LTV as 1.0
-                // (Rust `decimal_division(1, max_LTV).unwrap_or(1)`).
-                accumInvLtv += entry.max_LTV > 0
-                    ? MembraneMath.mulRatio(weight, MembraneConstants.DECIMAL_FRACTIONAL, entry.max_LTV)
-                    : weight;
             }
             if (accumRate > 0) weightedRate = accumRate;
-            weightedInvLtv = accumInvLtv;
         }
         // [/STEP 2]
 
-        // [STEP 3: compose effective rate via CdpInternal]
-        // The acquisition bump is scoped to PEG (USDC) debt ONLY. For the
-        // regular (CDT) pool we zero the bump on a local config copy so
-        // regular borrowers are never charged it. Mirrors Rust
-        // rates.rs:413-448 where the bump feeds peg_rate_index only.
-        CdpInternal.RatesConfig memory cfg = ratesConfig;
-        if (!includeBump) cfg.acquisitionBumpRate = 0;
-        rate = CdpInternal.computeBorrowRate(weightedRate, weightedInvLtv, cfg);
+        // [STEP 3: compose effective rate via CdpInternal (clamp to min/max).]
+        rate = CdpInternal.computeBorrowRate(weightedRate, ratesConfig);
         // [/STEP 3]
     }
 
     // -----------------------------------------------------------------
-    // REMEDIATION (Major-C-1) — AdaptiveCurveIRM destination-rate path
+    // Adaptive-rate destination — avoidance-rate seam (W1 Stage 3)
     // -----------------------------------------------------------------
 
-    /// @notice Refresh `currentAdaptiveRate[denom]` from live signals.
-    /// @dev    Spec ref: `specs/AUTONOMOUS_COLLATERAL.md` §4 — the rate
-    ///         is the AVERAGE of:
-    ///           (a) Disco's comparative-supply ratio for the asset
-    ///               (lender tally), AND
-    ///           (b) the lending pool's comparative ratio for the asset
-    ///               (TVL-standardized insurance ratio).
+    /// @notice Refresh `currentAdaptiveRate[denom]` toward the avoidance-rate
+    ///         DESTINATION, then exponentially smooth.
+    /// @dev    DESTINATION SWAP (W1 Stage 3, 2026-07-21 — HP-35 / HP-35b):
+    ///         the destination used to be the average of LtvDisco's
+    ///         comparative-supply lender tally and the TVL-standardized
+    ///         insurance ratio (`specs/AUTONOMOUS_COLLATERAL.md` §4). That
+    ///         logic is DELETED. The destination is now the AVOIDANCE RATE
+    ///         read from the wired `IAvoidanceRateSource`, or
+    ///         `ratesConfig.baseInterestRate` when no source is wired (the
+    ///         pre-W3 config fallback). The destination is clamped into
+    ///         [minAdaptiveRate, maxAdaptiveRate] and fed to the UNCHANGED
+    ///         exponential smoothing (`CdpInternal.adaptiveSmoothRate`,
+    ///         Rust `rates.rs:60-109`). The fixed-rate segment machinery,
+    ///         per-position accrual and min/max clamps are unchanged.
     ///
-    ///         The final value is then run through the credit-price-rate
-    ///         controller and hard-capped at MAX_INTEREST_RATE_BPS.
-    ///
-    ///         Rust references:
-    ///         - `rates.rs:get_interest_rates` (rates.rs:470-721) —
-    ///           computes the lending-pool destination per asset.
-    ///         - `rates.rs:get_asset_total_deposits` (rates.rs:222-265) —
-    ///           pulls per-asset Disco deposit totals.
-    ///         - `rates.rs:get_credit_rate_of_change` (rates.rs:765-843) —
-    ///           CPC delta.
-    ///
-    ///         WHY: previously the map was statically anchored at
-    ///         `baseInterestRate`. Borrowers paid a flat rate regardless
-    ///         of lender supply — that is the Parity C-1 audit finding.
+    ///         REVERT-VS-NO-OP: once a source is wired, a reverting
+    ///         `avoidanceRate()` HARD-REVERTS this refresh (and the
+    ///         borrow/accrual flow that triggered it) — no silent fallback.
+    ///         A wired-but-broken rate source must be visible, consistent
+    ///         with the repo's revert-vs-no-op policy for safety-critical
+    ///         reads. The pre-W3 unwired path (config fallback) cannot
+    ///         revert, so bootstrap flows stay safe.
     function _refreshAdaptiveRate(bytes32 denom) internal {
-        uint256 baseRate = ratesConfig.baseInterestRate;
         uint64 nowTs = uint64(block.timestamp);
 
-        // [STEP 1: bootstrap — when no Disco is wired, fall back to base]
-        // The function MUST be safe to call from any borrow flow; if
-        // Disco is not yet set (Phase-D bootstrap path) we anchor at
-        // base so existing tests / single-organ fixtures keep working.
-        if (address(ltvDisco) == address(0)) {
-            currentAdaptiveRate[denom] = baseRate;
-            rateLastAccruedAt[denom] = nowTs;
-            return;
-        }
+        // [STEP 1: destination = avoidance rate (wired source) OR the config
+        //          fallback `baseInterestRate` (pre-W3 state). A wired source
+        //          that reverts propagates deliberately — no try/catch.]
+        address src = avoidanceRateSource;
+        uint256 destination = src != address(0)
+            ? IAvoidanceRateSource(src).avoidanceRate()
+            : ratesConfig.baseInterestRate;
         // [/STEP 1]
 
-        // [STEP 2: read this asset's lender tally and basket-level
-        // aggregates required for the TVL-standardized insurance ratio.]
-        ILtvDiscoRateView discoView = ILtvDiscoRateView(address(ltvDisco));
-        (uint256 assetDeposit, uint256 totalDeposit) = _discoSupplyAggregates(discoView, denom);
-        (uint256 assetTvl, uint256 totalTvl) = _basketTvlAggregates(denom);
-        uint256 discoLtv = _safeDiscoLtv(discoView, denom);
+        // [STEP 2: clamp destination into [min, max] before smoothing, as the
+        //          prior destination path hard-bounded it.]
+        if (destination < ratesConfig.minAdaptiveRate) destination = ratesConfig.minAdaptiveRate;
+        if (destination > ratesConfig.maxAdaptiveRate) destination = ratesConfig.maxAdaptiveRate;
         // [/STEP 2]
 
-        // [STEP 3: compute the two destination rates per spec §4.]
-        uint256 insurance = CdpInternal.insuranceRatio(
-            assetDeposit, totalDeposit, assetTvl, totalTvl
-        );
-        uint256 lendingPoolRate = CdpInternal.lendingPoolComparativeRate(baseRate, insurance);
-        uint256 discoRate = CdpInternal.discoComparativeRate(baseRate, discoLtv);
-        // [/STEP 3]
-
-        // [STEP 4: average + hard cap (spec §4). This is the DESTINATION
-        //          rate — smoothing in STEP 6 converges toward it.]
-        uint256 destination = CdpInternal.averageInducedRate(
-            lendingPoolRate, discoRate, ratesConfig.maxAdaptiveRate
-        );
-        // [/STEP 4]
-
-        // [STEP 5 removed 2026-07-21: the under-peg CPC rate-bump
-        //  controller was deleted. Peg defense is repay-remint arbitrage
-        //  + inventory bounds, not a rate bump. `_creditPriceForController`
-        //  survives for debt valuation/solvency; it is no longer consulted
-        //  by the adaptive-rate destination.]
-
-        // [STEP 6: exponential smoothing toward the destination rate.
+        // [STEP 3: exponential smoothing toward the destination rate.
         //          REMEDIATION (CDP-rates-smoothing): mirrors Rust
         //          `adaptive_smooth_rate` (rates.rs:60-109). Without
-        //          this, a single Disco shock would flip the rate
+        //          this, a single destination shock would flip the rate
         //          instantaneously — exploitable + bad UX.]
         uint64 lastTs = rateLastAccruedAt[denom];
         uint256 elapsed = lastTs == 0 ? 0 : (nowTs > lastTs ? nowTs - lastTs : 0);
@@ -4222,7 +4190,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             ratesConfig.maxAdaptiveRate,
             ratesConfig.adjustmentSpeed
         );
-        // [/STEP 6]
+        // [/STEP 3]
 
         currentAdaptiveRate[denom] = smoothed;
         rateLastAccruedAt[denom] = nowTs;
@@ -4253,80 +4221,13 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         return CPC_TARGET_CREDIT_PRICE;
     }
 
-    /// @notice Read this asset's Disco deposit AND the basket-wide total
-    ///         Disco deposit (sum across `supplyCaps`). The basket-wide
-    ///         total is needed to compute deposit_ratio for the TVL-
-    ///         standardized insurance ratio.
-    /// @dev    Failures (non-disco-asset, queue not yet onboarded) are
-    ///         caught with try/catch so the rate refresh can never DoS
-    ///         a borrow. Worst case the assets without a Disco tally
-    ///         contribute zero to the total and the function returns 0
-    ///         for both fields (caller treats as "no signal").
-    function _discoSupplyAggregates(ILtvDiscoRateView view_, bytes32 denom)
-        internal
-        view
-        returns (uint256 assetDeposit, uint256 totalDeposit)
-    {
-        assetDeposit = _safeDiscoSupply(view_, denom);
-        for (uint256 i = 0; i < supplyCaps.length; ++i) {
-            totalDeposit += _safeDiscoSupply(view_, supplyCaps[i].asset_denom);
-        }
-    }
-
-    /// @dev try/catch wrapper around `ILtvDiscoRateView.comparativeSupply`.
-    function _safeDiscoSupply(ILtvDiscoRateView view_, bytes32 denom)
-        internal
-        view
-        returns (uint256)
-    {
-        try view_.comparativeSupply(denom) returns (uint256 v) {
-            return v;
-        } catch {
-            return 0;
-        }
-    }
-
-    /// @dev try/catch wrapper around `ILtvDiscoRateView.queryAverageLTV`.
-    function _safeDiscoLtv(ILtvDiscoRateView view_, bytes32 denom)
-        internal
-        view
-        returns (uint256)
-    {
-        try view_.queryAverageLTV(denom) returns (uint256 v) {
-            return v;
-        } catch {
-            return 0;
-        }
-    }
-
-    /// @notice Per-asset and basket-wide TVL aggregates in
-    ///         DECIMAL_FRACTIONAL units.
-    /// @dev    TVL = sum(price * supplyCaps[i].current). When the oracle
-    ///         is unset (single-organ fixtures) `getPrice` is wrapped
-    ///         in try/catch and zeros are substituted. Mirrors the
-    ///         tolerant pattern in `_resolvePricesView`.
-    function _basketTvlAggregates(bytes32 denom)
-        internal
-        view
-        returns (uint256 assetTvl, uint256 totalTvl)
-    {
-        for (uint256 i = 0; i < supplyCaps.length; ++i) {
-            bytes32 d = supplyCaps[i].asset_denom;
-            uint256 px = 0;
-            if (address(oracle) != address(0)) {
-                try oracle.getPrice(d) returns (uint256 p, uint256) {
-                    px = p;
-                } catch {
-                    px = 0;
-                }
-            }
-            uint256 v = MembraneMath.mulRatio(
-                px, supplyCaps[i].current, MembraneConstants.DECIMAL_FRACTIONAL
-            );
-            totalTvl += v;
-            if (d == denom) assetTvl = v;
-        }
-    }
+    // REMEDIATION (W1 Stage 3, 2026-07-21): `_discoSupplyAggregates`,
+    // `_safeDiscoSupply`, `_safeDiscoLtv` and `_basketTvlAggregates` were
+    // DELETED alongside the LtvDisco comparative-rate destination they fed.
+    // The destination is now the avoidance-rate seam (see
+    // `_refreshAdaptiveRate`). LtvDisco's `comparativeSupply` / `queryAverageLTV`
+    // views are now dead on the Cdp side; any cleanup of those views on the
+    // LtvDisco contract is deferred (out of scope for Stage 3).
 
     /// @notice Like `_resolvePrices` but tolerant — returns zeros when
     ///         the oracle is unset (rate-engine bootstrap path).
@@ -4372,8 +4273,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             if (v > MembraneConstants.MAX_INTEREST_RATE_BPS) revert AffiliateFeeAboveCap(v, MembraneConstants.MAX_INTEREST_RATE_BPS);
             ratesConfig.maxAdaptiveRate = v;
             emit RatesConfigUpdated(ratesConfig.baseInterestRate, ratesConfig.maxAdaptiveRate, ratesConfig.minAdaptiveRate);
-        } else if (fieldId == bytes32("cdp.acquisition_bump_rate")) {
-            ratesConfig.acquisitionBumpRate = abi.decode(newValue, (uint256));
         } else if (fieldId == bytes32("cdp.min_adaptive_rate")) {
             uint256 v = abi.decode(newValue, (uint256));
             if (v > MembraneConstants.MAX_INTEREST_RATE_BPS) {

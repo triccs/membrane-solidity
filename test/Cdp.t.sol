@@ -81,6 +81,27 @@ contract MockDiscoQueue is ILtvDiscoQueueAuction {
     }
 }
 
+/// @notice Mock avoidance-rate source (W1 Stage 3 seam). Drives the CDP
+///         adaptive-rate DESTINATION for tests. `shouldRevert` exercises the
+///         hard-revert-on-broken-source contract.
+contract MockAvoidanceRateSource {
+    uint256 public rate;
+    bool public shouldRevert;
+
+    function setRate(uint256 r) external {
+        rate = r;
+    }
+
+    function setShouldRevert(bool v) external {
+        shouldRevert = v;
+    }
+
+    function avoidanceRate() external view returns (uint256) {
+        require(!shouldRevert, "avoidance source down");
+        return rate;
+    }
+}
+
 contract MockJunior is ITransmuterJuniorAbsorber, ITransmuterTrancheView {
     uint256 public absorbedTotal;
     uint256 public capacity;
@@ -704,57 +725,37 @@ contract CdpTest is Test {
     }
 
     // -----------------------------------------------------------------
-    // REMEDIATION (Major-C-1): currentAdaptiveRate now responds to Disco
-    //
-    // Regression: prior to the fix `currentAdaptiveRate[denom]` was
-    // hard-anchored at `baseInterestRate` regardless of lender tally.
-    // The fix wires `_refreshAdaptiveRate` to consume Disco's
-    // comparativeSupply + queryAverageLTV per spec §4.
+    // W1 Stage 3 (2026-07-21 — HP-35): the adaptive-rate DESTINATION is
+    // now the avoidance-rate seam. The prior test
+    // `test_AdaptiveRate_RespondsToDiscoLenderTally` — which asserted the
+    // destination tracked Disco's comparativeSupply/queryAverageLTV §4
+    // averaging — was DELETED with that destination math. Destination
+    // behaviour is now covered by `test_AvoidanceRateSource_*` below.
     // -----------------------------------------------------------------
-    function test_AdaptiveRate_RespondsToDiscoLenderTally() public {
-        // [Step 1] borrow once at the default Disco tally — bootstrap
-        // path of `adaptiveSmoothRate` jumps directly to destination
-        // (rateLastAccruedAt == 0). Destination at peg ≈ averaged base.
-        uint256 pid = _depositAtom(ALICE, 1_000e18);
-        vm.prank(ALICE);
-        cdp.increaseDebt(pid, ATOM, 10e18);
-        uint256 rateUnderPeg = cdp.currentAdaptiveRate(ATOM);
-
-        // [Step 2] crash Disco's lender tally for ATOM — half-coverage.
-        // discoComparativeRate destination rate doubles (base × 1e18/ltv).
-        mDisco.setAvgLtv(ATOM, 5e17);
-
-        // [Step 3] CDP-rates-smoothing: warp 1 year forward so the
-        // exponential converges meaningfully toward the new destination
-        // — at default `adjustmentSpeed = 1.0/yr` the rate would barely
-        // move with a sub-block elapsed value. The warp lets smoothing
-        // accumulate so the assertion is observable.
-        vm.warp(block.timestamp + 365 days);
-
-        uint256 pid2 = _depositAtom(BOB, 1_000e18);
-        vm.prank(BOB);
-        cdp.increaseDebt(pid2, ATOM, 10e18);
-        uint256 rateUnderStress = cdp.currentAdaptiveRate(ATOM);
-
-        assertGt(rateUnderStress, rateUnderPeg, "Disco crash must push rate up");
-    }
 
     // REGRESSION (CDP-rates-smoothing): exponential smoothing dampens
-    // immediate destination shocks. A back-to-back refresh after a
-    // Disco crash should leave the rate close to the prior value;
-    // a refresh after a long elapsed period should converge much
-    // further toward the destination. Without smoothing the rate
-    // would jump in a single block — exploitable by anyone who can
-    // briefly spike Disco signal.
+    // immediate destination shocks. Re-based on the avoidance-rate
+    // destination (W1 Stage 3): a back-to-back refresh after the wired
+    // source jumps should leave the rate close to the prior value; a
+    // refresh after a long elapsed period should converge much further
+    // toward the destination. Without smoothing the rate would jump in a
+    // single block — exploitable by anyone who can briefly spike the source.
     function test_AdaptiveRate_Smoothing_DampensImmediateShock() public {
+        // [Step 0] wire a mock avoidance source at the base rate so the
+        // destination starts at the established baseline.
+        MockAvoidanceRateSource src = new MockAvoidanceRateSource();
+        src.setRate(5e16); // == cp.baseInterestRate
+        vm.prank(OWNER);
+        cdp.setAvoidanceRateSource(address(src));
+
         // [Step 1] establish a baseline rate snapshot.
         uint256 pid = _depositAtom(ALICE, 1_000e18);
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 10e18);
         uint256 baseline = cdp.currentAdaptiveRate(ATOM);
 
-        // [Step 2] crash Disco signal — destination jumps high.
-        mDisco.setAvgLtv(ATOM, 1e17); // 10% coverage → 10× rate
+        // [Step 2] spike the source — destination jumps high.
+        src.setRate(5e17); // 10× the baseline
 
         // [Step 3] immediate re-borrow (sub-second elapsed). Smoothing
         // says: tiny dt ⇒ tiny exponent ⇒ multiplier ≈ 1. Rate should
@@ -782,6 +783,76 @@ contract CdpTest is Test {
         cdp.increaseDebt(pid3, ATOM, 10e18);
         uint256 delayedRate = cdp.currentAdaptiveRate(ATOM);
         assertGt(delayedRate, immediateRate, "smoothing: should converge over time");
+    }
+
+    // -----------------------------------------------------------------
+    // W1 Stage 3 — avoidance-rate source seam (HP-35 / HP-35b)
+    // -----------------------------------------------------------------
+
+    event AvoidanceRateSourceSet(address indexed source);
+
+    // SET-ONCE setter: sets once (emitting the event), rejects a zero arg,
+    // and reverts on any second set.
+    function test_AvoidanceRateSource_SetOnce() public {
+        MockAvoidanceRateSource src = new MockAvoidanceRateSource();
+        MockAvoidanceRateSource src2 = new MockAvoidanceRateSource();
+
+        // Zero arg rejected.
+        vm.prank(OWNER);
+        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
+        cdp.setAvoidanceRateSource(address(0));
+
+        // First set succeeds and emits the event.
+        vm.expectEmit(true, false, false, true, address(cdp));
+        emit AvoidanceRateSourceSet(address(src));
+        vm.prank(OWNER);
+        cdp.setAvoidanceRateSource(address(src));
+        assertEq(cdp.avoidanceRateSource(), address(src));
+
+        // Second set reverts SET-ONCE.
+        vm.prank(OWNER);
+        vm.expectRevert(Cdp.AvoidanceRateSourceAlreadyWired.selector);
+        cdp.setAvoidanceRateSource(address(src2));
+
+        // Non-owner cannot set (fresh CDP would revert; here it is already
+        // wired, but the auth gate must still fire before the wired check).
+        vm.prank(ALICE);
+        vm.expectRevert();
+        cdp.setAvoidanceRateSource(address(src2));
+    }
+
+    // Destination follows the wired source: the rate converges toward the
+    // source value under smoothing, and a reverting source HARD-REVERTS the
+    // borrow flow (no silent fallback once wired).
+    function test_AvoidanceRateSource_DestinationFollowsSourceAndHardReverts() public {
+        MockAvoidanceRateSource src = new MockAvoidanceRateSource();
+        src.setRate(5e16); // == baseInterestRate, matches the unwired baseline
+        vm.prank(OWNER);
+        cdp.setAvoidanceRateSource(address(src));
+
+        // Baseline borrow at the seed rate.
+        uint256 pid = _depositAtom(ALICE, 1_000e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 10e18);
+        uint256 baseline = cdp.currentAdaptiveRate(ATOM);
+
+        // Raise the source, warp so smoothing converges, re-borrow: the
+        // rate must move UP toward the source value.
+        src.setRate(4e17); // 40%
+        vm.warp(block.timestamp + 365 days);
+        uint256 pid2 = _depositAtom(BOB, 1_000e18);
+        vm.prank(BOB);
+        cdp.increaseDebt(pid2, ATOM, 10e18);
+        uint256 raised = cdp.currentAdaptiveRate(ATOM);
+        assertGt(raised, baseline, "rate must follow the source upward");
+        assertLe(raised, 4e17, "rate cannot exceed the destination");
+
+        // A reverting wired source HARD-REVERTS the borrow flow.
+        src.setShouldRevert(true);
+        uint256 pid3 = _depositAtom(LIQ, 1_000e18);
+        vm.prank(LIQ);
+        vm.expectRevert();
+        cdp.increaseDebt(pid3, ATOM, 10e18);
     }
 
     // NOTE (2026-07-21, Stage 2 removal): the CPC under-peg rate-bump
@@ -2009,12 +2080,15 @@ contract CdpTest is Test {
 
     function test_CdpInternal_ComputeBorrowRate() public pure {
         // Smoke-test the rate engine: with zero adaptive rate the
-        // function falls back to baseInterestRate.
+        // function falls back to baseInterestRate (acquisition bump
+        // retired — W1 Stage 3, so no per-asset inverse-LTV bump).
         CdpInternal.RatesConfig memory cfg;
         cfg.baseInterestRate = 5e16;
         cfg.maxAdaptiveRate = 1e18;
         cfg.minAdaptiveRate = 0;
-        assertEq(CdpInternal.computeBorrowRate(0, 7e17, cfg), 5e16);
+        assertEq(CdpInternal.computeBorrowRate(0, cfg), 5e16);
+        // A non-zero weighted rate passes through, clamped to [min, max].
+        assertEq(CdpInternal.computeBorrowRate(7e17, cfg), 7e17);
     }
 
     function test_CdpInternal_ApplyDiscount() public pure {

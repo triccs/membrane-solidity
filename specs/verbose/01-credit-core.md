@@ -41,7 +41,7 @@ This spec excludes (will be specified in companion docs): Collateral
 LtvDisco, Transmuter (junior/senior tranches), Auction, RevenueDistributor.
 Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
 `ICdpAuctionShortfallHandler`, `IRevDistReserveAbsorber`,
-`ILtvDiscoQueueAuction`, `ILtvDiscoRateView`,
+`ILtvDiscoQueueAuction` (`ILtvDiscoRateView` dropped 2026-07-21 — HP-35),
 `ITransmuterJuniorAbsorber`, `ITransmuterSeniorAbsorber`,
 `ILiquidationEngine`, `ICdpBadDebtSink`, `ILiqQueueLiquidate`,
 `ITransmuterAssignBadDebt`, `IDebtAuctionStarter`,
@@ -163,7 +163,8 @@ Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
 | `auctionContract` | `address` | `address(0)` | Cdp.sol:244. Auctioneer; only `handleAuctionShortfall` caller. |
 | `oracle` | `IOracleMin` | constructor | Cdp.sol:252. Trusted price feed. |
 | `assetToken` | `mapping(bytes32 ⇒ IERC20)` | empty | Cdp.sol:259. Per-denom ERC20. |
-| `ratesConfig` | `CdpInternal.RatesConfig` | constructor | Cdp.sol:263. Rate engine config: `baseInterestRate`, `maxAdaptiveRate`, `minAdaptiveRate`, `acquisitionBumpRate`, `adjustmentSpeed`. (`cpcMultiplier` / `cpcMarginOfError` removed 2026-07-21.) |
+| `ratesConfig` | `CdpInternal.RatesConfig` | constructor | Cdp.sol:263. Rate engine config: `baseInterestRate`, `maxAdaptiveRate`, `minAdaptiveRate`, `adjustmentSpeed`. (`cpcMultiplier` / `cpcMarginOfError` removed 2026-07-21; `acquisitionBumpRate` removed 2026-07-21 — HP-22.) |
+| `avoidanceRateSource` | `address` | `address(0)` | Cdp.sol. SET-ONCE seam feeding the adaptive-rate destination (avoidance rate, HP-35). Unwired ⇒ destination falls back to `baseInterestRate`. |
 | `currentAdaptiveRate` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:275. Live per-asset adaptive rate, written by `_refreshAdaptiveRate`. |
 | `creditPriceSnapshot` | `uint256` | `1e18` (constructor) | Cdp.sol:286. Governance fallback for CPC controller. |
 | `cpcTargetCreditPrice` | `uint256` | `1e18` (constructor) | Cdp.sol:289. CPC peg target. |
@@ -453,9 +454,10 @@ Participates in invariants: `inv_max_premium_within_bounds`,
     `supplyCaps[idx].debt_total += amount`.
   - `Debt.mintBorrow(msg.sender, amount)` mints CDT.
 - **External calls:** `Collateral`, `oracle.isPriceSafe`, `Debt.mintBorrow`,
-  and transitively `ltvDisco.comparativeSupply` /
-  `ltvDisco.queryAverageLTV` / `oracle.getPrice` via
-  `_refreshAdaptiveRate`.
+  and transitively `IAvoidanceRateSource.avoidanceRate` via
+  `_refreshAdaptiveRate` (when a source is wired). [changed 2026-07-21 —
+  the prior `ltvDisco.comparativeSupply` / `queryAverageLTV` /
+  `oracle.getPrice` destination reads were deleted, HP-35.]
 - **Events:** `DebtIncreased(owner, positionId, borrowAsset, amount)`.
 - **Postconditions:**
   - `!CdpInternal.insolvent(mp(p), prices)`.
@@ -892,26 +894,23 @@ Notes:
   invariant `pending_bad_debt_nonneg` (CdpInvariants) is preserved
   because each absorber returns `≤ residual`.
 
-### 3.D `Cdp._refreshAdaptiveRate` reads from Disco + Oracle
+### 3.D `Cdp._refreshAdaptiveRate` reads the avoidance-rate seam
+
+[removed 2026-07-21 — avoidance-rate seam, HP-35] The prior destination
+computation — `_discoSupplyAggregates` / `_basketTvlAggregates` /
+`_safeDiscoLtv` feeding `insuranceRatio` + `lendingPoolComparativeRate` +
+`discoComparativeRate` + `averageInducedRate` (the §4 Disco/lending-pool
+comparative-rate averaging) — was DELETED. The destination is now the
+avoidance-rate seam (W1 Stage 3):
 
 ```
 Cdp._refreshAdaptiveRate(denom):
-    if ltvDisco == 0: write base rate, return
-    discoView = ILtvDiscoRateView(ltvDisco)
-    (assetDeposit, totalDeposit) = _discoSupplyAggregates(discoView, denom)
-        try discoView.comparativeSupply(denom)        // try/catch — never DoS
-        for each supplyCap[i]: try comparativeSupply
-    (assetTvl, totalTvl) = _basketTvlAggregates(denom)
-        for each supplyCap[i]: try oracle.getPrice
-    discoLtv = _safeDiscoLtv(discoView, denom)        // try queryAverageLTV
-    insurance = CdpInternal.insuranceRatio(...)
-    lendingPoolRate = CdpInternal.lendingPoolComparativeRate(base, insurance)
-    discoRate = CdpInternal.discoComparativeRate(base, discoLtv)
-    destination = CdpInternal.averageInducedRate(lendingPoolRate, discoRate,
-                                                 ratesConfig.maxAdaptiveRate)
-    // [removed 2026-07-21] the CPC under-peg rate-bump on `destination`
-    // (applyCreditPriceController with _creditPriceForController()) was
-    // deleted; the destination no longer depends on the CDT credit price.
+    src = avoidanceRateSource
+    destination = src != 0 ? IAvoidanceRateSource(src).avoidanceRate()
+                           : ratesConfig.baseInterestRate    // config fallback
+    // HARD-REVERT: a wired source that reverts propagates (no try/catch) —
+    // a wired-but-broken rate source must be visible.
+    clamp destination into [minAdaptiveRate, maxAdaptiveRate]
     smoothed = CdpInternal.adaptiveSmoothRate(
         currentAdaptiveRate[denom], destination,
         now - rateLastAccruedAt[denom], minAdaptiveRate, maxAdaptiveRate,
@@ -920,8 +919,11 @@ Cdp._refreshAdaptiveRate(denom):
     rateLastAccruedAt[denom] = now
 ```
 
-Every external read is wrapped in `try/catch` so a broken oracle or
-unbooted Disco cannot DoS the borrow path.
+The destination is the avoidance rate — the LQ lowest-bucket AUM-weighted
+rate once the redemption engine (W3) ships (HP-35b) — wired SET-ONCE via
+`setAvoidanceRateSource`. Until then the config fallback
+(`baseInterestRate`) holds. The surviving smoothing / clamp / fixed-rate
+segment machinery is unchanged.
 
 ### 3.E `Cdp.liquidate` post-cascade position settlement (B-1 + F1 partial liquidation)
 
@@ -1198,7 +1200,7 @@ markers visible in the four source files. Tests under `test/`.)
 | Parity Min-1 | `closePercentage > 1e18` revert | Clamp to 1e18 | `test_ClosePosition_ClampsPercentage` |
 | Parity Min-2 (FIXED) | keeper/caller fee routed to the CDP, not the real liquidator | `ILiquidationEngine` gained a 3-arg `liquidate(positionId, owner, caller)`; CDP forwards `msg.sender` so the caller fee reaches the liquidator | `test_LE_Min2_CallerFeeRoutesToPassedCaller` |
 | Parity Min-3 | freeze timer not written | `setBasketFrozen` writes startTime/endTime per edge | `test_FreezeTimer_Stamped` |
-| REMEDIATION (Major-C-1) | adaptive rate map statically anchored at base | Live `_refreshAdaptiveRate` reads Disco lender tally + TVL-standardized insurance (CPC bump removed 2026-07-21) | `test_AdaptiveRate_RespondsToDiscoLenderTally` |
+| REMEDIATION (Major-C-1) | adaptive rate map statically anchored at base | [destination swapped 2026-07-21 — avoidance-rate seam, HP-35] `_refreshAdaptiveRate` reads the `IAvoidanceRateSource` seam (config fallback until W3); the Disco lender-tally + TVL-insurance destination math was deleted | `test_AvoidanceRateSource_DestinationFollowsSourceAndHardReverts` |
 | REMEDIATION (Major-M-8) | `rate_segments[]` linear-growth DoS | Same-rate tail-merge in `increaseDebt` (Cdp.sol:835-840) | `test_IncreaseDebt_MergesSegmentsAtSameRate` |
 | REMEDIATION (CDP-rates-cpc-oracle) | [deprecated 2026-07-21 — under-peg bump removed] CPC silently failed open | Oracle path + safety fallback + governance hook (bump surface deleted; `_creditPriceForController` survives for debt valuation) | `test_AdaptiveRate_CpcOracle_FallsBackToSnapshot` |
 | REMEDIATION (CDP-rates-smoothing) | rate destination applied without smoothing | `adaptiveSmoothRate` Taylor-exp port + `rateLastAccruedAt` | `test_AdaptiveRate_Smoothing_DampensImmediateShock` |
@@ -1476,56 +1478,35 @@ Gas-griefing bound: at most
 
 The engine lives in `CdpInternal.sol` as `internal pure` math
 primitives and `Cdp.sol` as the storage-bound driver
-`_refreshAdaptiveRate(denom)`. Live and per-asset destination rates are
-computed on every borrow segment-append.
+`_refreshAdaptiveRate(denom)`. The per-asset destination rate is
+refreshed on every borrow segment-append, then exponentially smoothed.
 
-### 7.1 Insurance ratio (TVL-standardized)
+### 7.1–7.4 Destination rate — avoidance-rate seam
 
-```
-depositRatio = mulRatio(assetDeposit, 1e18, totalDeposit)
-tvlRatio     = mulRatio(assetTvl,     1e18, totalTvl)
-insuranceRatio = depositRatio / tvlRatio   (≥ 1.0 means well-insured)
-```
+[removed 2026-07-21 — avoidance-rate seam, HP-35] The prior §4 destination
+math — the TVL-standardized insurance ratio (`insuranceRatio`), the
+lending-pool comparative rate (`lendingPoolComparativeRate`), the Disco
+comparative rate (`discoComparativeRate`), and their averaging
+(`averageInducedRate`) — was DELETED from `CdpInternal.sol`, along with
+the Cdp-side readers (`_discoSupplyAggregates`, `_basketTvlAggregates`,
+`_safeDiscoSupply`, `_safeDiscoLtv`).
 
-If any input is zero, the ratio is zero (treated as "no signal"
-downstream). Implementation: CdpInternal.sol:519-538. Rust:
-`rates.rs:530-543`.
-
-### 7.2 Lending-pool comparative rate (§4(b))
-
-```
-lendingPoolRate =
-   insurance == 0                     ? MAX_INTEREST_RATE_BPS
- : insurance >= 1e18                  ? baseInterestRate
- : mulRatio(baseInterestRate, 1e18, insurance)
-```
-
-Inverse-proportional penalty: under-insured assets get a higher rate.
-Hard cap applied AFTER averaging. Implementation:
-CdpInternal.sol:555-571. Rust: `rates.rs:553-585`.
-
-### 7.3 Disco comparative rate (§4(a))
+The destination is now the **avoidance rate** read through the
+`IAvoidanceRateSource` seam:
 
 ```
-discoRate =
-   discoLtv == 0          ? baseInterestRate    (bootstrap; no signal)
- : discoLtv >= 1e18       ? baseInterestRate
- : mulRatio(baseInterestRate, 1e18, discoLtv)
+destination = avoidanceRateSource != 0
+                ? IAvoidanceRateSource(avoidanceRateSource).avoidanceRate()
+                : ratesConfig.baseInterestRate        // config fallback
+destination = clamp(destination, minAdaptiveRate, maxAdaptiveRate)
 ```
 
-`discoLtv = ILtvDiscoRateView.queryAverageLTV(asset)` returns
-DECIMAL_FRACTIONAL units (1e18 == full backing). Implementation:
-CdpInternal.sol:584-592.
-
-### 7.4 Averaged induced rate
-
-```
-induced = (lendingPoolRate + discoRate) / 2
-cap = min(ratesConfig.maxAdaptiveRate, MAX_INTEREST_RATE_BPS)
-destination = min(induced, cap)
-```
-
-Implementation: CdpInternal.sol:598-607. Rust: `rates.rs:574-576`.
+The avoidance rate is (once W3 ships) the LQ lowest-0.5%-bucket
+AUM-weighted payment rate (HP-35b). The source is wired SET-ONCE via
+`setAvoidanceRateSource`; a wired source that reverts HARD-REVERTS the
+refresh (no silent fallback). Until W3 the config fallback holds.
+LtvDisco's `comparativeSupply` / `queryAverageLTV` views are now dead on
+the Cdp side (Stage-4 cleanup, out of scope).
 
 ### 7.5 Credit-price-rate controller (CPC) — [removed 2026-07-21]
 
@@ -1588,16 +1569,19 @@ to `destination` (clamped to bounds).
 1. For each `p.collateral_assets[i]`, call
    `_refreshAdaptiveRate(asset_denom)`.
 2. Resolve prices (tolerant: zeros on oracle failure).
-3. Compute value-weighted rate and LTV:
+3. Compute value-weighted rate:
    `weight_i = mulRatio(assetValue_i, 1e18, cv)`,
-   `weightedRate = Σ mulRatio(currentAdaptiveRate[d_i], weight_i, 1e18)`,
-   `weightedLtv = Σ mulRatio(max_LTV_i, weight_i, 1e18)`.
-4. `rate = CdpInternal.computeBorrowRate(weightedRate, weightedLtv,
-   ratesConfig)`:
+   `weightedRate = Σ mulRatio(currentAdaptiveRate[d_i], weight_i, 1e18)`.
+4. `rate = CdpInternal.computeBorrowRate(weightedRate, ratesConfig)`:
    - `rate = weightedRate == 0 ? base : weightedRate`
-   - `rate += mulRatio(acquisitionBumpRate, weightedLtv, 1e18)`
-     (rates.rs:417)
    - clamp to `[minAdaptiveRate, maxAdaptiveRate]`.
+
+   [removed 2026-07-21 — HP-22] The acquisition bump
+   (`rate += mulRatio(acquisitionBumpRate, weightedInvLtv, 1e18)`,
+   rates.rs:417) and its `weightedInvLtv` argument were deleted; the
+   `includeBump` peg/regular distinction is gone (both pools quote the
+   same weighted adaptive rate). `_positionEffectiveRate(p)` and
+   `_positionEffectiveRateView(p)` no longer take an `includeBump` flag.
 
 `segmentInterest(amount, rate, elapsed) = MembraneMath.accrueInterest(...)`
 (CdpInternal.sol:457-463); `applyDiscount(gross, discount) = gross *
@@ -1780,7 +1764,7 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-C-09 | For every supply cap entry sc, `sc.current ≤ sc.cap` when cap is absolute (`cap > 1e18`) | `deposit`, `withdraw`, `setSupplyCap` | structural |
 | V-C-10 | For every supply cap entry sc with ratio cap (`cap ≤ 1e18`), `sc.current / basketTotal ≤ sc.cap` | `_enforceSupplyCap` | arithmetic |
 | V-C-11 | The 5-step waterfall preserves `pending_bad_debt_input == reserveAbsorbed + discoReserved + juniorAbsorbed + seniorAbsorbed + haircut` | `_absorbBadDebt`, `handleAuctionShortfall` | cross-organ |
-| V-C-12 | `_refreshAdaptiveRate(denom)` never reverts on any oracle/Disco failure (try/catch wraps every external read) | `_refreshAdaptiveRate` | structural |
+| V-C-12 | [changed 2026-07-21 — HP-35] When `avoidanceRateSource == 0` the destination is `baseInterestRate` and `_refreshAdaptiveRate(denom)` cannot revert. When a source IS wired, a reverting `avoidanceRate()` HARD-REVERTS the refresh (revert-vs-no-op: a wired-but-broken source must be visible). | `_refreshAdaptiveRate` | structural |
 | V-C-13 | `adaptiveSmoothRate(curr, dest, dt, lo, hi, speed) ∈ [lo, hi]` for all inputs | `CdpInternal.adaptiveSmoothRate` | arithmetic |
 | V-C-14 | `adaptiveSmoothRate` never overshoots destination | same | arithmetic |
 | V-C-15 | [deprecated 2026-07-21 — under-peg bump removed] `applyCreditPriceController` returns `r ≤ MAX_INTEREST_RATE_BPS` | `CdpInternal.applyCreditPriceController` | arithmetic |
@@ -1871,7 +1855,7 @@ Cdp ─── Collateral             (currentMaxLTV, requireBorrowAllowed, requi
     ─── IOracleMin             (getPrice, isPriceSafe)
     ─── IRevDistReserveAbsorber (absorbFromReserve)
     ─── ILtvDiscoQueueAuction  (queueAuction)
-    ─── ILtvDiscoRateView      (comparativeSupply, queryAverageLTV)
+    ─── IAvoidanceRateSource   (avoidanceRate)   // W1 Stage 3 — replaced ILtvDiscoRateView(comparativeSupply, queryAverageLTV), HP-35
     ─── ITransmuterJuniorAbsorber (absorbFromJunior)
     ─── ITransmuterSeniorAbsorber (absorbFromSenior)
     ─── ILiquidationEngine     (liquidate)
@@ -1940,10 +1924,10 @@ Debt   ─── cdt (CDT ERC20)
 | `LiqQueue._partialDraw` | LiqQueue.sol | 966-1018 |
 | `LiqQueue._processWaitingBids` | LiqQueue.sol | 1025-1074 |
 | `CdpInternal.insolvent` | CdpInternal.sol | 324-331 |
-| `CdpInternal.insuranceRatio` | CdpInternal.sol | 519-538 |
-| `CdpInternal.lendingPoolComparativeRate` | CdpInternal.sol | 555-571 |
-| `CdpInternal.discoComparativeRate` | CdpInternal.sol | 584-592 |
-| `CdpInternal.averageInducedRate` | CdpInternal.sol | 598-607 |
+| `CdpInternal.insuranceRatio` | [removed 2026-07-21 — HP-35] | — |
+| `CdpInternal.lendingPoolComparativeRate` | [removed 2026-07-21 — HP-35] | — |
+| `CdpInternal.discoComparativeRate` | [removed 2026-07-21 — HP-35] | — |
+| `CdpInternal.averageInducedRate` | [removed 2026-07-21 — HP-35] | — |
 | `CdpInternal.applyCreditPriceController` | [removed 2026-07-21] | — |
 | `CdpInternal.taylorExp` | CdpInternal.sol | 680-688 |
 | `CdpInternal.adaptiveSmoothRate` | CdpInternal.sol | 720-798 |

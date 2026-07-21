@@ -469,19 +469,16 @@ contract CdpFixedRateIntegrationTest is Test {
     }
 
     // -----------------------------------------------------------------
-    // Scenario 7: peg rate equals regular rate (rates.rs:433-447)
+    // Scenario 7: peg rate equals regular rate
     // -----------------------------------------------------------------
+    /// @notice ACQUISITION BUMP RETIRED (W1 Stage 3 — HP-22): peg and regular
+    ///         variable rates now mirror each other unconditionally (the bump
+    ///         that used to make peg debt more expensive was deleted). The
+    ///         former `test_AcquisitionBump_PegDebtOnly` — which asserted
+    ///         rP > rR under an active bump — was deleted with the model.
     function test_PegRate_EqualsRegularRate() public {
-        // With the acquisition bump at zero, peg and regular variable rates
-        // mirror each other. (The protocol seeds a 2% bump by default, so we
-        // explicitly clear it for this no-bump scenario.)
-        vm.prank(OWNER);
-        cdp.requestConfigChange(bytes32("cdp.acquisition_bump_rate"), abi.encode(uint256(0)));
-        skip(MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
-        cdp.executeConfigChange(bytes32("cdp.acquisition_bump_rate"));
-
-        // Open two positions. One borrows regular variable; one borrows peg variable.
-        // After accrual the variable rate on both segments should be equal.
+        // Open two positions. One borrows regular variable; one borrows peg
+        // variable. The variable rate on both segments must be equal.
         uint256 pidR = _depositAtom(ALICE, 1_000e18);
         uint256 pidP = _depositAtom(BOB, 1_000e18);
 
@@ -498,37 +495,6 @@ contract CdpFixedRateIntegrationTest is Test {
         ( , uint256 rR, , , ) = cdp.rateSegmentAt(pidR, 0);
         ( , uint256 rP, , , ) = cdp.pegRateSegmentAt(pidP, 0);
         assertEq(rR, rP, "peg variable rate mirrors regular variable rate");
-    }
-
-    /// @notice The acquisition bump must apply to PEG (USDC) debt ONLY.
-    ///         With a non-zero bump active and identical ATOM collateral,
-    ///         the peg variable rate must EXCEED the regular variable rate.
-    ///         If the bump leaked onto regular debt the two rates would be
-    ///         equal (both bumped); peg-only is the only configuration where
-    ///         rP > rR. Mirrors the corrected Rust (rates.rs:413-448).
-    function test_AcquisitionBump_PegDebtOnly() public {
-        // Enable a 10% acquisition bump via the timelocked config flow.
-        vm.prank(OWNER);
-        cdp.requestConfigChange(bytes32("cdp.acquisition_bump_rate"), abi.encode(uint256(1e17)));
-        skip(MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
-        cdp.executeConfigChange(bytes32("cdp.acquisition_bump_rate"));
-
-        uint256 pidR = _depositAtom(ALICE, 1_000e18);
-        uint256 pidP = _depositAtom(BOB, 1_000e18);
-
-        CdpFixedRate.DebtSplit memory s;
-        s.variable = MembraneConstants.DECIMAL_FRACTIONAL;
-        vm.prank(ALICE);
-        cdp.increaseDebt(pidR, ATOM, 100e18, false, s);
-
-        CdpFixedRate.DebtSplit memory sp;
-        sp.pegVariable = MembraneConstants.DECIMAL_FRACTIONAL;
-        vm.prank(BOB);
-        cdp.increaseDebt(pidP, ATOM, 100e18, true, sp);
-
-        ( , uint256 rR, , , ) = cdp.rateSegmentAt(pidR, 0);
-        ( , uint256 rP, , , ) = cdp.pegRateSegmentAt(pidP, 0);
-        assertGt(rP, rR, "acquisition bump must apply to peg debt only");
     }
 
     // -----------------------------------------------------------------
