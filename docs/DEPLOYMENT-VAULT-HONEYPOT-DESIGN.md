@@ -343,12 +343,12 @@ condition, not a blocker.
 | Parameter | Pin | Note |
 |---|---|---|
 | Registry cap C (HP-52b) | **32, provisional** | Confirm empirically via HP-54 gas profiling ("32 but we should empirically test that"). |
-| Bond-free base AUM cap (HP-37c) | **OPEN** | Dollar figure still needed (the "32" pin is read as C; flagged to owner). |
+| Bond-free base AUM cap (HP-37c) | **$100k** (owner, 2026-07-21) | The zero-bond experimentation tier; blast radius = own depositors only (§A4). |
 | Bond curve (HP-37c) | **Start 20% of incremental cap → floor 5%, LINEAR ramp over 3 months** of clean record; slash resets the ramp | Supersedes the earlier "5–10% max" phrasing — stricter entry, fast phase-down. |
 | Avoidance-rate genesis seed (HP-35) | **1%** | The borrower rate when no deployments exist; first deployer paying above it captures the rank. SET-ONCE per HP-A8. |
 | Declared-% change gate | 7 days (HP-5, unchanged) | — |
 | Redemption bucket width | 0.5% (HP-25, unchanged, code constant) | — |
 
-W0 gate status: the "final owner design batch" may be MOOT (its offchain
-section was pre-ruled ignored per HP-34; owner queried 2026-07-21). Remaining
-open pin: base AUM cap dollar figure.
+W0 gate status: **CLOSED** (owner, 2026-07-21). The "final design batch" was
+the §A9 liquidation-queue work — already absorbed as HP-44..54. All pins in.
+Next per §A8 ordering: W2 scaffold.
