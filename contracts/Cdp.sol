@@ -33,7 +33,6 @@ import {
 import {IDeployableVenue} from "./interfaces/IDeployableVenue.sol";
 import {IFiatTokenBlacklist} from "./interfaces/IFiatTokenBlacklist.sol";
 import {ISellWallRouter} from "./interfaces/ISellWallRouter.sol";
-import {ICreditPriceController} from "./interfaces/ICreditPriceController.sol";
 import {IUsdcCustody} from "./lib/UsdcCustody.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 
@@ -479,16 +478,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         When neither path produces a usable price the controller
     ///         silently no-ops (rate passes through unchanged).
     uint256 public creditPriceSnapshot;
-
-    /// @notice CreditPriceController (managed-float minting price bands). When
-    ///         set AND activated, its redemption price becomes the CDT credit
-    ///         (minting/valuation) price returned by `_creditPriceForController`.
-    ///         This is a VALUATION-price source swap only — it never mutates
-    ///         debt principal and is not a denomination flip. The redemption
-    ///         price seeds at peg (1e18, == `CPC_TARGET_CREDIT_PRICE`) and
-    ///         drifts at most `REDEMPTION_RATE_CAP` (15%/yr), so wiring it in
-    ///         is continuous at the activation latch (no atomic LTV jump).
-    ICreditPriceController public creditPriceController;
 
     // REMEDIATION (Phase O Stream 3.D): `cpcTargetCreditPrice` is now the
     // compile-time constant `CPC_TARGET_CREDIT_PRICE = DECIMAL_FRACTIONAL`.
@@ -953,14 +942,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         to `creditPriceSnapshot`).
     function setCdtDenom(bytes32 denom) external onlyOwner {
         cdtDenom = denom;
-    }
-
-    /// @notice Wire the CreditPriceController. Once it is set AND activated,
-    ///         its redemption price drives the CDT credit (minting/valuation)
-    ///         price. Setting to `address(0)` re-disables the path (the
-    ///         controller falls back to the oracle / snapshot / peg chain).
-    function setCreditPriceController(address controller_) external onlyOwner {
-        creditPriceController = ICreditPriceController(controller_);
     }
 
     /// @notice Stream 3 fixed-rate port — wire the Transmuter contract
@@ -4261,29 +4242,15 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
     /// @notice Read the CDT credit price for the CPC controller.
     /// @dev    REMEDIATION (CDP-rates-cpc-oracle). Priority:
-    ///         0. CreditPriceController redemption price, when set AND
-    ///            activated — the managed-float minting/valuation price.
     ///         1. `oracle.getPrice(cdtDenom)` when both are wired AND
     ///            `oracle.isPriceSafe(cdtDenom)` returns true.
     ///         2. `creditPriceSnapshot` governance fallback.
     ///         3. `CPC_TARGET_CREDIT_PRICE` (returns the peg ⇒ controller
     ///            silently no-ops).
-    ///         Wrapped in try/catch so a broken oracle/controller CANNOT DoS
+    ///         Wrapped in try/catch so a broken oracle CANNOT DoS
     ///         borrow-rate refresh (same defense-in-depth posture as the
     ///         Disco-aggregate readers above).
     function _creditPriceForController() internal view returns (uint256) {
-        // Priority 0: managed-float redemption price once the CPC has latched.
-        ICreditPriceController cpc = creditPriceController;
-        if (address(cpc) != address(0)) {
-            try cpc.isActivated() returns (bool active) {
-                if (active) {
-                    try cpc.getRedemptionPrice() returns (uint256 rp) {
-                        if (rp > 0) return rp;
-                    } catch {}
-                }
-            } catch {}
-        }
-
         bytes32 denom = cdtDenom;
         if (address(oracle) != address(0) && denom != bytes32(0)) {
             try oracle.isPriceSafe(denom) returns (bool safe) {
