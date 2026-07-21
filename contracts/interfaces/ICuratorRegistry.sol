@@ -59,6 +59,11 @@ interface ICuratorRegistry {
     ///         trailing window) — the ranking key (HP-5, size-neutral).
     function realizedRate(address vault) external view returns (uint256);
 
+    /// @notice The vault's currently declared payment % (WAD) — read by the
+    ///         vault's settleProtocolPayment. (Reconciliation 2026-07-21:
+    ///         was implicit via the public mapping; formalized here.)
+    function declaredRate(address vault) external view returns (uint256);
+
     /// @notice The vault's current 0.5%-bucket index (HP-25), ascending from
     ///         the lowest-paying bucket. Queryable ex-ante by design.
     function bucketOf(address vault) external view returns (uint256);

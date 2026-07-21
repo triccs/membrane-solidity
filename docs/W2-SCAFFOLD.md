@@ -31,6 +31,10 @@ pre-cover the admin surfaces.
 4. **Caps denominated in CDT-value WAD** (base cap $100k ≙ 100_000e18).
 5. **Buffer rebalance budgeted by the draw tracker** — the HP-3 re-conversion
    path and the HP-23 budget are the same pipe by construction.
+   (Correction 2026-07-21, caught by M2: buffer CDT → venue USDC is the
+   `drawForVault` direction — it increments `drawn`, capacity-checked at
+   flow time. `retireForVault` is the opposite, debt-retirement direction.
+   An earlier note here named the wrong function.)
 6. Ranking reads **settled only** (HP-38c); `pendingProtocolPayment` exists
    for UIs and is documented never-ranking (HP-38b withdrawn).
 
