@@ -479,6 +479,27 @@ Quint module `solidity_lift/deployment_vault.qnt` — typechecks + passes
 | DV.port.l0_boundaries | port-only (L0) | contracts/interfaces/IExternalVenue4626.sol | `HEAD` | Also IAaveV3PoolMinimal.sol + IStakedUsdeMinimal.sol + IYearnV2VaultMinimal.sol. Pinned-selector + negative-control tests (test/DeploymentVault/L0Conformance.t.sol); fork conformance FORK_URL-gated. |
 | DV.port.yearn_v2_share_conversion | port-only | contracts/vaults/DeploymentVaultYearnV2.sol | `HEAD` | Underlying→share conversion rounds UP (never under-withdraw), capped at balance; `_venueLiquid` = min(position, yVault idle funds) — strategy-locked value is priced but never promised to the LE. Mutations `yearn_share_round_down` + `yearn_idle_cap_drop` KILLED. |
 
+#### LiquidationQueue cross-asset profile system — Solidity port (`DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md` §A9, HP-50/51/52/52b/53)
+
+Quint module `solidity_lift/lq_profiles.qnt` — typechecks + passes `safety`
+under randomized model-checking (20000 traces × 25 steps). PORT-ONLY (N4): no
+Rust analogue; `.sol` follows this gate (W3 impl). The load-bearing property
+(HP-50) — *the queue never believes it has more consumable CDT than exists* —
+is enforced along two independent seams; a deliberately-broken variant that
+drops the eager cross-asset update (HP-52) violates the DEPTH seam in 65ms
+while the CDT seam stays green, confirming the depth invariant catches
+overstatement that conservation accounting alone cannot see.
+
+| Invariant ID | Quint location | Solidity source (file:lines) | Last synced commit | Notes |
+|---|---|---|---|---|
+| LQ.inv_never_overstate_depth | lq_profiles.qnt:inv_never_overstate_depth | `<pending-W3-impl>` | `HEAD` | DEPTH seam (HP-50/52): `belief[slot] ≤ trueContrib(slot)` — eager cross-asset update keeps them equal; understatement is the safe direction. Bites on a missed cross-leg patch. |
+| LQ.inv_no_overpay | lq_profiles.qnt:inv_no_overpay | `<pending-W3-impl>` | `HEAD` | CDT seam (HP-50/51): `cdtFilled ≤ physIn + potFunded` — never pay out more CDT than ever existed. |
+| LQ.inv_pot_solvent | lq_profiles.qnt:inv_pot_solvent | `<pending-W3-impl>` | `HEAD` | HP-51 min-of pot clamp (`min(commitments, pot×usable)`, HP-47 fraction) keeps `pot ≥ 0`; a swap-drained pot deflates virtual bids gracefully (no phantom fill). |
+| LQ.inv_conservation | lq_profiles.qnt:inv_conservation | `<pending-W3-impl>` | `HEAD` | `cdtFilled == physConsumed + potDrawn` — accounting closure across physical + virtual escrow (HP-51). |
+| LQ.inv_registry_cap | lq_profiles.qnt:inv_registry_cap | `<pending-W3-impl>` | `HEAD` | HP-52b: ≤ C active profile legs per slot; native single-leg pool exempt (HP-53). C is a code constant (HP-54 gas profiling; §A11 pins 32 provisional). |
+| LQ.inv_registry_dedup | lq_profiles.qnt:inv_registry_dedup | `<pending-W3-impl>` | `HEAD` | HP-52b: registry dedupes — one profile per unique election combo. |
+| LQ.inv_native_counted | lq_profiles.qnt:inv_native_counted | `<pending-W3-impl>` | `HEAD` | HP-53: native pools never evicted/displaced — `belief[slot] ≥ nativePool[slot]`. |
+
 ### Osmosis Proxy
 
 | Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |
