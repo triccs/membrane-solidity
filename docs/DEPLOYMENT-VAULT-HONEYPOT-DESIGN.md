@@ -1,0 +1,279 @@
+# Deployment-Vault Honey-Pot Model — Design Memo
+
+**Date:** 2026-07-12 · **Repo:** membrane-solidity (branch `feat/remove-redemption-pricing`, off master `fb3f663`)
+**Scope:** The v2 economic model — zero-interest CDT borrows, protocol revenue from deployment-vault yield skims, payment-ranked redemptions for lender liquidity, and a two-layer (venue-wrapper / curator) vault architecture.
+
+**This is a memo only. No vault-economics code was written.** It records the
+decisions settled across six protocol-owner design passes on 2026-07-12, each
+stamped below. Every mechanism here is a PROPOSAL pinned to the existing
+chassis; nothing in this memo is applied. The in-flight bad-debt-waterfall WIP
+was checkpointed in `fb3f663` and is NOT touched by this memo.
+
+## Verdict
+
+**Feasible on the existing chassis: YES, substantially** — ~70% of the vault
+infrastructure already exists audit-hardened (STREAM6,
+`audit/STREAM6-DEPLOYMENT-VAULT-IMPL.md:19-33`). The genuinely new build is:
+the curator layer (a MetaMorpho variant), the payment-rank + redemption engine,
+the bond/slash machinery, and the zero-base-interest cutover. The single
+number that must be stress-tested before implementation is **revenue
+sufficiency** (HP-OQ-1).
+
+---
+
+## 1. Problem statement (why v1's cycle fails)
+
+The standard lending-market cycle — lenders → borrowers → deployment → fees —
+failed in v1 because borrowers never paid enough to attract lenders, and by
+the time rates rose enough to pay lenders, the rates had killed the borrowers.
+Interest is a tax on *debt*: it binds whether or not the borrower's capital is
+producing. The model also had no answer for loopers and no answer for the
+acquisition model. (Protocol owner, 2026-07-12.)
+
+Competitive benchmark: Flex (flexmeow.com, Yearn-adjacent, Liquity-v2-style
+fixed-rate market). Its live yvUSD/USDC loop market shows borrowers under a
+credible redemption threat voluntarily surrender ~90%+ of gross collateral
+yield to lenders. The auction mechanism works; the lesson is where the skim
+should sit.
+
+## 2. The inversion
+
+**Charge zero interest on CDT borrows. Skim the deployment yield instead.**
+A vault skim is a tax on *production*: the user's share is never negative, so
+borrow-and-deploy is weakly dominant for anyone holding collateral, and
+protocol revenue scales with deployed AUM instead of rate pain. The honey pot
+(the resource pile competition forms around) moves from the borrow side to the
+deployment vaults — people compete to build vaults for CDT, vaults pay the
+protocol, the protocol pays lenders, capital routes back. (Owner raw notes,
+2026-07-12: gold-rush framing.)
+
+Solvency containment that makes this safe: **a venue loss never reaches
+lenders directly.** Borrowed CDT is backed by the borrower's CDP collateral,
+not by the deployed USDC — a venue loss eats the depositor's equity first,
+then their collateral via the existing liquidation recall
+(`LiquidationEngine.sol` `_step1_5_venueRecall`, ~:893-990). Lenders are not
+the backstop.
+
+## 3. Architecture — two layers (Morpho mapping)
+
+| Layer | Analogue | What it is | Economics |
+|---|---|---|---|
+| **Venue wrappers** | Morpho Blue markets | Minimal single-venue adapters, instantiated permissionlessly from owner-audited templates (`DeploymentVaultFactory.createVault`, ~:137-196, funded deposit→withdraw conformance probe). Rate invariants live in the template base; instances carry parameters only. | **Feeless.** Creators build to use (optionally a one-time listing bounty). Maximum experimentation surface. |
+| **Curators** | MetaMorpho vaults | The economic actors: allocate across venue wrappers, post the bond, set the protocol payment %, occupy the redemption rank, hold the CDT buffer, face borrowers/depositors. | Charge **the** ongoing curator fee (market-priced by deposit competition). Yield-curation is paid here; no double fees. |
+
+Collateral-risk curation is the *other* side of the market and is paid from
+protocol fees via the existing `disco_ratio` leg of the RevenueSplit
+(LtvDisco participants set per-asset LTVs). (Owner, 2026-07-12: "yield
+curators get paid the vault fee; collateral risk managers get paid from
+protocol fees — see LtvDisco.")
+
+Build decision: **curator layer = MetaMorpho variant.** Both references are
+open source — MetaMorpho GPL-2.0; Morpho Blue converted BUSL-1.1 → GPL-2.0 on
+2026-01-01. Borrow: role structure (owner/curator/allocator/guardian +
+timelocks), supply/withdraw queues, per-market timelocked caps, fee mechanics.
+Build fresh: payment-% ranking, bond→capacity gate + slash, in-place
+redemption swap, CDT buffer. **Licensing:** GPL-2.0 is copyleft — any copied
+code files must carry GPL headers inside this MIT repo; decide
+copy-vs-reimplement per file at implementation time.
+
+## 4. Settled decisions (stable IDs — cite as HP-N, never renumber)
+
+All rulings: protocol owner, 2026-07-12, across six design passes.
+
+| ID | Decision | Rationale |
+|---|---|---|
+| HP-1 | **Zero base interest on CDT borrows.** | Tax production, not debt; borrow demand becomes unconditional; kills the v1 rate-death loop. |
+| HP-2 | **Protocol + lenders paid from vault yield skims.** Three-way split: protocol (largest), vault users, curator. | The honey pot; where the money is made is where it's collected. |
+| HP-3 | **Redemption = in-place swap** (vault venue USDC ↔ exiting lender's CDT). Position NOT closed; the vault ends up holding CDT = automatic buffer top-up; re-converts to venue USDC when inventory recovers via the vault-permitted direction. User-yield drag is temporary/inventory-cyclical and market-covered (publish realized vs headline user APY). | Lender gets USDC; nothing is force-unwound; the drag prices the curator's payment choice. |
+| HP-4 | **Redemption threat STAYS** as the auction's enforcement. Growth-rationing-as-replacement was proposed and overruled: when vault yields spike, deployment drains inventory fastest exactly when lenders want out — without redemption, lender liquidity is a funded promise (over-incentivized, lose-lose). | Liquidity must be a priced mechanism, not a promise. |
+| HP-5 | **Redemption ordering: % payment rate** (trailing REALIZED payments ÷ AUM), size-neutral. Declared-% changes gated ~7 days (Flex premature-rate-adjustment precedent). | Answers "large vaults always redeemed last"; ranking by what actually arrived is ungameable except by paying. |
+| HP-6 | **Redemptions execute inline in the exiting lender's withdraw tx** (no standing keeper bounty). Walk is bounded per tx; partial fills carry over. | The party demanding liquidity pays the gas for producing it. |
+| HP-7 | **Bond scales capacity**: bond size sets the curator's AUM cap. Bond is a listing requirement, segregated, non-yielding. | Otherwise no reason to bond; ambition self-collateralizes. Precedents: THORChain node bonds (bond ≥ secured capital; RUNE-reflexivity failure argues FOR a stable-denominated bond), Lido CSM (bond caps validator count), ETH validators/EigenLayer/UMA/rollup bonds. |
+| HP-8 | **Slash condition is conjunctive**: below-market payment AND redemption failure. Slash amount = the failed withdrawal amount, capped at 10% of bond per incident (~10 strikes). **Slashed CDT routes through the RevenueDistributor** — never to the lender (they'd game it; principle: never pay the party who can trigger the condition). | Vaults learn to stay redeemable; deterrent proportional to harm, bounded per incident, fatal on repetition. |
+| HP-9 | **Failed-redemption compensation = seniority**: the delayed lender gets first claim on incoming USDC from lower-rated vaults OR into the transmuter (system-wide, not just the failed vault). Fulfillment is keeper-cranked; keeper costs paid from the slashed funds. | Compensation in the asset the lender wanted; failure finances its own cleanup. |
+| HP-10 | **Rule: no CDT-denominated obligations to non-borrowers pre-integration.** Venues are USDC-denominated until CDT earns integrations; a lender expecting USDC cannot be compensated in CDT. | "CDT is only as useful as the thing they can trade for it." |
+| HP-11 | **Vault buffer held as CDT** (not idle USDC). Zero carry cost at 0% interest; serves the CDT-denominated obligations (RepayCdp intents, CDT exits, redemption settlements); venue is the USDC source. Buffer % is an instance parameter priced by deposit competition. | No rebalance gas waste; redemption output (HP-3) is literally a buffer top-up. |
+| HP-12 | **CDT→USDC only terminates in registered vaults.** USDC leaves the system only via vault-user withdrawal under vault liquidity rules. | Kills the free-USDC-ATM parasite (mint at 0% → swap → walk). The earlier "swap-tier vault" idea is DEAD — a swap vault whose USDC exits immediately isn't redeemable (owner caught this). |
+| HP-13 | **Non-vault USDC→CDT pays a utilization-curve fee** on recall-budget tightness (congestion pricing). Vault-originated conversions (recalls, intents, redemptions) are free. | Public swaps consume the finite recall budget (the monotone accumulator, `Transmuter.sol` STEP-4 floor, ~:1563-1571) that vault operations depend on. |
+| HP-14 | **Capacity follows borrower routing to curators at flow time.** Vaults cannot hold/reserve transmuter capacity — nothing to squat on. (Pre-allocation-by-rank was proposed and withdrawn.) | Anti-kingmaking by construction; no recycling machinery needed. |
+| HP-15 | **Anti-kingmaking principles**: rank on % rate never absolute totals; no grandfathering — rank recomputed continuously from trailing realized payments; seniority is rented, never owned. Never freeze small players. | "The hierarchy must be fluid and competitive." Freezing happens to *underpaying* players of any size. |
+| HP-16 | **Acquisition model correctly understood**: MBRN *yield* paid to attract lenders when liquidity is scarce — not a purchase, not revenue-funded. With redemptions providing priced lender liquidity it is mostly obsolete (optional bootstrap topper only). | Two earlier framings in session memory were wrong; this is the corrected, final one. |
+| HP-17 | **Fee ledger (v3, final of session)**: protocol fees fund lender yield + disco share (collateral-risk curation) + machine. Nothing else. | Every other split in the system is market-discovered (Morpho lesson: set mechanisms, not numbers). |
+| HP-18 | **Demand emerges; savings-yield manufacturing is DEAD as a strategy.** Six structural demand sources, none a funded yield promise: curator bonds (∝ declared capacity), vault CDT buffers, repay-remint arb working capital, redemption CDT settlements, debt-as-under-peg-buyer, CDT-denominated venues (later). | "Trying to manufacture that is why it's hard — the 0-interest base allows CDT demand to emerge itself." |
+| HP-19 | **Peg defense needs no redemption mechanism**: (a) repay-remint arb floor survives 0% interest (buy CDT at 0.97 → extinguish $1.00 debt → re-borrow free → redeploy: discount capture, not rate urgency, is what makes debtors buy under peg); (b) issuance is bounded by transmuter inventory; (c) the redemption queue manages liquidity *timing* only. | Widens the redemption-pricing (CPC) removal scope — see §7. |
+
+## 5. Existing chassis (verified 2026-07-12; re-grep before implementation)
+
+| Piece | Where | Status |
+|---|---|---|
+| Permissionless vault instantiation from owner-audited templates, funded conformance probe | `DeploymentVaultFactory.sol` `createVault` ~:137-196; `registerImplementation` onlyOwner ~:119-123 | Built (STREAM6) |
+| Deposit asset = USDC or CDT per instance | `DeploymentVaultFactory.sol` ~:147-149 | Built |
+| Non-transferable 4626 shares (anti-hollow-out) | `DeploymentVaultBase.sol` ~:257-282; rationale `IDeploymentVault.sol:13-15` | Built |
+| YieldIntent modes incl. RepayCdp | `IDeploymentVault.sol:21-26`; fulfillment `DeploymentVaultBase.sol` ~:820-891 | Built |
+| Keeper fee on intents (≤5%) — the ONLY existing skim; **no protocol fee exists in vaults yet** | `DeploymentVaultBase.sol` ~:65, ~:852-855 | Built; protocol split is NEW |
+| Liquidation venue recall (single-user, onlyLiquidationEngine) | `LiquidationEngine.sol` `_step1_5_venueRecall` ~:893-990; `DeploymentVaultBase.sol` `repayUserDebt` ~:454-456 | Built; the redemption engine is a NEW caller path with different semantics (HP-3) |
+| Recall capacity already mirrors the transmuter LP-floor bound | `DeploymentVaultBase.sol` ~:427-444 | Built; becomes load-bearing at redemption scale (HP-OQ-2) |
+| Buffer machinery | `DeploymentVaultBase.sol` `rebalanceBuffer` ~:598-599 | Built; HP-11 re-denominates it as CDT |
+| Revenue intake rail for vault payments | `RevenueDistributor.recordRevenue` ~:481 (allowlist-gated) | Built; curators become allowlisted sources |
+| One-directional vault swap (paired→CDT only) | `DeploymentVaultBase.sol:19-21` | Built; HP-12/HP-13 formalize the system-wide direction policy |
+
+Not built (the implementation surface): curator layer (MetaMorpho variant),
+payment-% ledger + trailing-realized ranking, redemption walk + inline
+execution, bond registry + capacity gate + slash routing, seniority-claim
+queue, utilization-curve swap fee, zero-interest cutover.
+
+## 6. Open questions (HP-OQ-N — each gates implementation)
+
+| ID | Question | Notes |
+|---|---|---|
+| HP-OQ-1 | **Revenue sufficiency** — can the market-discovered protocol share fund lender yield + disco share + machine at plausible venue yields and Flex-like splits? | The ONE administered obligation left. Model before the curator layer is coded. MBRN emissions are only a bootstrap topper (HP-16). |
+| HP-OQ-2 | **Monotone-accumulator policy at redemption scale** — redemption swaps and vault re-conversions consume the lifetime paired→CDT budget (`Transmuter.sol` ~:1563-1571, never decremented). | Redemption engine (HP-3/HP-4) makes this load-bearing. Fix, exempt vault paths, or make it a windowed budget — decide before the engine is built. |
+| HP-OQ-3 | **Bond denomination fork** — CDT bond (demand leg, stable sizing, THORChain reflexivity lesson weighs FOR it; works under HP-8/HP-9 since the lender is compensated by seniority, not the bond) vs USDC bond early (simpler under HP-10). | Owner-undecided as of 2026-07-12. |
+| HP-OQ-4 | **Venue-wrapper creator incentive** — feeless wrappers rely on curators building what they need; is a one-time listing bounty needed for coverage? | Low stakes; decide at implementation. |
+| HP-OQ-5 | **Zero-interest cutover scope** — what existing rate machinery survives? Adaptive rate, fixed-rate segments, acquisition bump, basket base-interest, under-peg CPC bump are all candidates for removal under HP-1 + HP-19. | Intersects the `feat/remove-redemption-pricing` branch; sequence there. |
+
+## 7. What this model obsoletes / impacts
+
+| Surface | Impact | Where tracked |
+|---|---|---|
+| Redemption pricing (CreditPriceController + CdtOracle) | Removal already ruled; HP-19 removes its last rationale. Verified delete-list exists. | `feat/remove-redemption-pricing` branch; removal-scope memory/inventory |
+| Under-peg rate bump (`applyCreditPriceController`, cpc_multiplier/margin) | Candidate for removal under HP-19 (repay-remint floor replaces it). | HP-OQ-5 |
+| Basket interest + revenue auto-pull (`Debt.takeRevenue` ~:224, `RevenueDistributor._pullBasketRevenue` ~:531, fixed in `fb3f663`) | Mooted by HP-1 (no base interest → no basket revenue). The `recordRevenue` rail it feeds is exactly what curator payments use. | This memo |
+| Acquisition (MBRN lender yield) | Mostly obsolete per HP-16; optional bootstrap only. | This memo |
+| Forced redemptions / yielding-collateral rate skim (earlier session's per-collateral `r = s·y` design) | Superseded: the vault skim is the generalized, venue-side version of the same capture. | Session memory (yielding-collateral strategy) |
+
+## 8. Recommended sequencing
+
+1. **Model HP-OQ-1** (revenue sufficiency) — a spreadsheet-grade model, not code.
+2. **MetaMorpho/Blue contract-mapping memo** — contract-by-contract against the
+   curator-layer requirements; reuse-vs-reimplement + licensing call per file.
+   (Next artifact after this memo, per owner.)
+3. **Execute the CPC removal branch** (`feat/remove-redemption-pricing`),
+   scoped by HP-19/HP-OQ-5 — decide the under-peg machinery's fate inside it.
+4. Decide HP-OQ-2 (accumulator) and HP-OQ-3 (bond denomination).
+5. CAPITAL_LOSS_SURFACE rows for: curator listing/ban/slash, bond registry,
+   redemption engine — **before** handlers are written (N2 gate).
+6. Curator-layer implementation.
+
+The single most important decision for the owner: **HP-OQ-1.** Everything else
+in this system is market-discovered; if the protocol share the market discovers
+cannot fund the fee ledger (HP-17), the model needs a floor mechanism, and that
+should be known before any code.
+
+---
+
+# Addendum — 2026-07-13 design session (OQ resolutions + new rulings)
+
+All rulings protocol owner 2026-07-13 unless marked PROPOSAL (mine, pending
+ratification). IDs continue HP-20+; never renumber.
+
+## A1. OQ resolutions
+
+| OQ | Resolution |
+|---|---|
+| HP-OQ-1 | Split changed (HP-20); y* becomes a UI filter tag, not a gate (HP-21); waterfall split PROPOSAL to cut y* (HP-32). Sufficiency dashboard still wanted. |
+| HP-OQ-2 | Resolved as HP-23 — per-vault draw budget, not blanket exemption. |
+| HP-OQ-3 | **Ruled: CDT bond.** (Fork dissolved by HP-8/HP-9 — bond is an obligation to the protocol, whose book is CDT-native.) |
+| HP-OQ-4 | **Ruled: no wrapper bounty at launch.** Closed. |
+| HP-OQ-5 | Staged deletion ratified in the main, BUT some interest machinery survives to implement HP-31 (reference rate on undeployed CDT). Cutover list re-scoped there. |
+
+## A2. New rulings
+
+| ID | Decision |
+|---|---|
+| HP-20 | **RevenueSplit: disco 20%, reserve 0%, lenders (junior+senior) 80%.** Reserve leg deleted — bad-debt absorption has other sources. |
+| HP-21 | **y\* (recommended venue yield) is a frontend filter tag** — a design tag passed to the UI layer — NOT a protocol listing gate. Sub-y\* vaults exist; the UI de-emphasizes them. |
+| HP-22 | **Acquisition model fully retired.** The "MBRN bootstrap topper" was the acquisition model; owner: no use for it. No MBRN emissions leg in this design. (Supersedes the residual in HP-16.) |
+| HP-23 | **Accumulator = per-vault draw budget.** Each vault tracks `transmuterDrawn` (cumulative gross CDT→USDC taken; profits do NOT decrease it) and may retire (paired→CDT) only up to that figure. External-USDC deposits create NO retirement budget (else the vault is a laundering conduit past the anti-issuance guard). Vault instances must expose their deposit asset so the tracker knows which rules bind. Public path keeps the global monotone guard + the HP-13 utilization fee. |
+| HP-24 | **Private vaults allowed** (owner-only deposits; curator fee moot ≈ 0). Protocol payment % still applies — privacy is a deposit-access choice, not a fee exemption. |
+| HP-25 | **Redemption distribution is bucketed pro-rata per 0.5%-point payment-rate buckets**, ascending from the low side. Kills marginal rate-jumping (paying 1bp more to leapfrog) and makes redemption exposure queryable ex-ante — required for offchain venues planning liquidity. |
+| HP-26 | **[REVERSED same-day — see HP-34]** ~~Self-reported revenue on a declared settlement timetable — venues may report revenue that settles to the vault by a declared deadline, enabling offchain lending facilities as venues.~~ Owner reversal 2026-07-13: too trusted; rules cannot be enforced within the system. Kept for history only. |
+| HP-27 | **Bond exit path**: unbonding = declared-cap winddown below the new bond level + a delay window covering pending redemption/slash/settlement claims. Bond is never withdrawable while cap-consuming exposure is live. |
+| HP-28 | **Universal bond-based cap**: ALL vaults — USDC, CDT-denominated, LP, private — are AUM-capped by bond × multiplier, regardless of transmuter usage. (Answers "how do we cap the CDT-denominated ones": by bond, same as everyone.) |
+| HP-29 | **Reputation multiplier**: bond-per-cap multiplier starts strict (malicious actors must be harmed) and loosens with a clean track record (age × no-slash × payment consistency) — more cap per bond over time. Hard multiplier ceiling (~3x); any slash resets it. ⚠ Recorded HP-15 tension: reputation favors incumbents. Mitigation: new entrants start at base multiplier but compete in the same rate-ranked queue; the multiplier buys capital efficiency, never rank. |
+| HP-33 | **LP vaults are a first-class deployable class** (e.g., CDT/USDC DEX positions). Rationale: they absorb secondary-market CDT selling (pool takes in CDT, releases USDC) and redemption can recover the USDC side — curator-funded secondary liquidity instead of protocol-owned-liquidity programs. Their two-asset holdings fit the in-place redemption swap (HP-3) natively. |
+
+## A3. Proposals pending owner ratification
+
+| ID | Proposal |
+|---|---|
+| HP-30 | **Charge on gains only.** Protocol % applies to realized positive yield; no charge in loss periods; losses still liquidate normally. Gaming analysis: under-reporting gains to dodge payment is self-punishing on-chain (ranking uses realized payments — dodging = sliding to the redemption front + capacity freeze); for offchain venues the HP-26 timetable + bond covers it. Makes low-yield CDT integration vaults viable ("as low yield as you want"), which the honey pot needs. |
+| HP-31 | **Reference rate on undeployed CDT** — the workaround answer. Once CDT is useful, borrowers mint and use it directly, never touching vaults; at 0% base that's free. Rule: debt NOT covered by `retrievableCdt` in the position's registered venues (the existing `registerDeploymentVenue` hook is the detector) accrues a reference rate = **smoothed low-percentile (~25th) of realized vault payment rates, long TWAP (30–90d), per-epoch step cap, absolute ceiling** — "mute the peaks" by construction: undeployed borrowers pay the calm floor of the deployment market, never its spikes. The SAME number is the minimum payment floor for CDT-denominated vaults — this closes the shell-vault dodge (parking CDT in a self-owned near-zero-% vault saves nothing vs. the reference rate). OQ-5 survivor set: per-position accrual + the existing exponential smoothing machinery, re-pointed at this reference rate; adaptive destination logic (disco/insurance ratios, CPC bump) still dies. |
+| HP-32 | **Waterfall split instead of pro-rata** to cut y\*: protocol fee pays lenders first up to target `c`, then disco toward its 20% target, overflow → decide (lender bonus / buffer). Effect: sufficiency becomes `p ≥ c/u` instead of `p ≥ c/(0.8u)` — y\* drops ~1.5 points (e.g. 9.3% → 7.8% at c=5.5%, u=0.9). Cost: disco is paid from overflow, so collateral-risk curation is under-paid in tight periods. |
+
+## A4. What is actually limitable (the permissions boundary)
+
+Owner question: "if people can do any ERC-4626 vault, can we actually limit
+anything?" The enforceable list is short by design:
+
+| Limitable (on-chain) | How |
+|---|---|
+| Template code | Owner-audited implementations only (factory gate) |
+| Transmuter draw | Bond×multiplier cap + HP-23 per-vault draw/retire tracker |
+| Retirement budget | `retired ≤ drawn` per vault (HP-23) |
+| Listing / rank / redemption-queue membership | Realized-payment ledger + declared-% gate (7d) |
+| Bond + slash + exit friction | HP-7/8/9/27 |
+| AUM cap | HP-28, universal |
+
+**Not limitable, by design:** what the vault does with drawn USDC downstream
+(any strategy, offchain per HP-26), where user deposits come from, private
+deposit gating (HP-24), how curators split user/owner shares. The protocol
+controls the tap and the register; everything downstream is free. That IS the
+honey pot — do not try to extend control past this list.
+
+## A5. Revised sequencing deltas
+
+- Sufficiency model (HP-OQ-1) now targets the HP-20 split, and should model
+  HP-32 waterfall as scenario B.
+- The removal-branch stage 3 (interest machinery) is re-scoped by HP-31: keep
+  accrual + smoothing, delete destination logic. Stage list in §8 otherwise
+  stands.
+- New pre-code N2 rows: bond registry/multiplier (HP-29), draw tracker
+  (HP-23), self-report settlement (HP-26).
+
+## A6. Second-batch rulings (2026-07-13, later same session)
+
+| ID | Decision |
+|---|---|
+| HP-34 | **Offchain vaults/venues are disallowed — HP-26 REVERSED.** Too trusted; the system cannot set enforceable rules for them. Also disallowed as a second hop (a curator deploying into an offchain facility one level down is the same systemic risk). Profit tracking must be **onchain and standardized within the vault template** — this is also what makes HP-30 (no charge on losses) real, since losses must be mechanically observable. Posture toward inevitable workarounds (an onchain 4626 wrapping an offchain-backed token is not preventable): maximize friction and bound the blast radius — recognize yield only on **realized, withdrawable** share-price gains (not quoted marks); redemption serviceability requirements economically filter slow offchain-backed tokens out of the redemption-exposed set; no offchain-oriented templates will ever be shipped. NOTE: a forthcoming owner design doc contains an offchain-vault section — per owner, that section is to be ignored; this ruling stands. |
+| HP-35 | **Avoidance rate (ratifies + amends HP-31).** Base rate on undeployed CDT = the **lowest** realized vault payment rate — named the *avoidance rate* — market-disciplined because a too-low payer settles upward under redemption pressure. Deployed borrowers pay only their vault's rate (the deployment incentive IS the absence of extra cost). Peaks muted by keeping the existing control system (smoothing) AND keeping the **fixed-rate segment machinery, re-based**: fixed rates quote off the new base within its existing multiplier structure. Empty-market rate discovery: **hold the last discovered rate** — if it's too high, that itself forces new deployment (deploy to undercut); genesis needs a one-time config seed. Guards (PROPOSAL, needed to keep "lowest" honest): (a) discovery set = **redemption-exposed vaults only** (transmuter-drawing/USDC-side) — CDT-denominated vaults are bound by the avoidance rate as their % floor but excluded from setting it, since they face no redemption discipline; (b) de-minimis AUM threshold for rate-eligibility (a dust vault must not set the system rate). |
+| HP-36 | **HP-32 waterfall REJECTED.** "The problem with a target c is finding a target c" — an administered lender target violates set-mechanisms-not-numbers. The ratio split (HP-20) stays: lender arrival/exit against the 80% slice IS the market discovery of c. Sufficiency dashboard reports realized lender yield vs external benchmarks; the market clears via flows. |
+| HP-37 | **Bond sizing re-ruled (amends HP-29 magnitudes).** Bond requirement ≈ **5–10% of AUM cap at MAXIMUM** (≈10–20x multiplier), with the strict phase **phasing out quickly** — a years-long reputation ramp would make new vaults nearly impossible. Alternative under consideration: a **bond-free base cap** (permissionless experimentation tier; a vault's blast radius at base cap is its own depositors, already contained per §A4 — sybil shells without depositors are harmless since deposits, not caps, are the scarce resource), with bonds required only to **boost past the base cap**. Principle: the barrier to entry must stay small — bonds exist ONLY to make the permissionless nature safe, not to gate innovation. |
+| HP-30 | **Ratified**, with the HP-34 dependency made explicit: gains-only charging requires the standardized onchain profit tracking; "loss" means realized vault-level loss per the standard tracker, never a quoted drawdown. |
+| HP-35b | **Avoidance rate = the pro-rata (AUM-weighted) rate of the lowest 0.5% bucket** (owner, amends HP-35). Reuses the HP-25 bucket structure. Both HP-35 guards collapse into it for free: bucket membership derives from the redemption queue, so non-redemption-exposed (CDT-denominated) vaults are excluded automatically, and AUM-weighting makes dust vaults numerically irrelevant — no separate de-minimis rule needed. |
+| HP-38 | **[REJECTED same-session]** ~~Settle-before-rank ("combo" redemption call)~~ — owner: settlement mid-walk promotes vaults out of the bucket, the redeemable AUM evaporates under the lender, fills go partial, and the lender must call multiple withdrawals chasing a moving target. The lender must never pay gas for the vaults' bookkeeping cadence. |
+| HP-38b | **[WITHDRAWN — gameable]** ~~Rank on accrued, not settled.~~ Owner asked whether accrued ranking can be gamed: **yes.** The tracker *code* is audited template, but its *input* is the venue's quoted share price, and the curator picks (and can control) the venue — accrued is a curator-influenceable claim, settled is a fact (tokens at the RevDist). A lying venue can show high accrued forever, rank safely, and never pay. Do not rank on claims. |
+| HP-38c | **Rank on settled only + permissionless settle crank.** `settleProtocolPayment()` is permissionlessly callable by anyone — keepers, and crucially **rival curators in the same bucket, who have a direct incentive to crank laggards** (push them down the rank / expose non-payers). Cadence unfairness dissolves: a vault is always one public crank away from current, and being redeemed while sitting on unsettled payments is self-inflicted. A vault self-settling ahead of an incoming redemption to jump buckets is the system *working* — it escaped by actually paying, and the lender's walk carries into the next bucket per HP-6. Gaming reduces to "pay to rank," which is the design's whole point. |
+| HP-37c | **HP-37 RULED (owner): combo structure.** Bond-free base cap (permissionless experimentation tier), and above it the cap-raise bond requirement starts tight and **loosens linearly with clean track record — reputation is priced**, not granted. Slash resets the ramp (HP-29). HP-29's anti-kingmaking constraint stands: reputation buys capital efficiency (less bond per cap), never rank. Parameters TBD at implementation: base-cap size, starting bond % (~10 per HP-37b analysis), floor % (~2–3), ramp length, reset severity. |
+
+## A7. 2026-07-19 design cycle — buffers, Disco governance, rates & duration
+
+| ID | Decision / analysis |
+|---|---|
+| HP-39 | **Withdrawal buffer lives at the vault/venue layer, not the protocol** (owner direction, analysis concurs it is enough). No forced protocol-wide 10% idle (that is exactly the yield drag this design exists to avoid). The distributed equivalent: each vault instance declares an **instant-liquidity fraction** as a standardized, queryable parameter; the effective system buffer = transmuter idle inventory (first stop, already congestion-priced by the HP-13 utilization fee) + Σ vault instant-liquidity across the redemption-exposed set (second stop, reachable pro-rata via the HP-25 buckets). Buffer sizing is endogenous: an under-buffered vault is a redemption-failure (slash) waiting to happen, so vaults self-size against their declared exposure. UI publishes aggregate withdrawal capacity so lenders see serviceable exit depth ex-ante. |
+| HP-40 | **Disco manager skin-in-the-game metric** (owner): each Disco manager's own capital in the tranches they manage, as an absolute figure and as % of their managed TVL, published as a standard queryable metric (UI surface + tracker view). No mechanism change — pure visibility. |
+| HP-41 | **PROPOSAL (owner-initiated, guardrails mine): deposit-pro-rata supply-cap voting in Disco.** Owner: caps are "too important a parameter to not control" — concur: LTV is the *price* of collateral risk and caps are the *quantity*; the same capital that eats collateral losses should set both, and LtvDisco's deposit-weighted LTV averaging is already the exact primitive — extend it to caps. Guardrails required: (a) vote weight from **time-committed/locked** deposits only (whale-deposit→vote→exit gaming); (b) per-epoch cap-change rate limit; (c) the code-immutable global hard ceiling stays above any voted value; (d) HP-40 skin metric published alongside every cap vote. |
+| HP-42 | **Rates: no tbill oracle — venue competition IS the risk-free-rate transmission** (owner preference, mechanism articulated). The market user's BUG-3 complaint (rate curves calibrated for a low-rate era paying lenders sub-tbill at target utilization) is a disease of *administered rate curves*. This design has **no rate model, only rate discovery**: lender yield = 80% of vault payments; vault payments are bid off external venue yields; and stablecoin venue yields already arbitrage against tbills — capital leaves any venue paying under RFR, so vault payments (and hence the avoidance rate, HP-35b) settle above it endogenously. A rate curve can go stale; a competitive bid cannot. Bonus properties: tbill moves transmit smoothly (venue yields drift, no oracle jumps), and the mechanism is **unit-agnostic** — CDT-denominated venues discover CDT-native rates identically, which matters "as we evolve away from USD one day." Anti-goal recorded: never add an RFR oracle; if lender yield sits below tbills at equilibrium, that is the sufficiency dashboard (HP-OQ-1) saying the venue set is inadequate — fix the venue set, not the rate. |
+| HP-43 | **Duration (BUG-4 answer): three layers, no new machinery.** (1) *Deployed borrowers have structural duration safety*: gains-contingent charging (HP-30) means cost is a fraction of realized yield — a deployed borrower can never "wake up to an 18% borrow rate" because the charge cannot exceed the gain; negative carry is impossible by construction (stronger than any fixed-rate promise, and the Kelp-class stuck-carry failure mode is fee-free here). (2) *Undeployed borrowers*: the avoidance rate is smoothed + step-capped (HP-35), so shocks are bounded and slow. (3) *Explicit duration*: the retained fixed-rate segment machinery (1/3/6-month, HP-35) quotes locks off the avoidance rate within its multiplier — real fixed-term borrowing survives the cutover. Not offered (deliberately, for now): fixed-term *lender* products (Term-style); lender duration is a future product question, not a launch gap. |
+| HP-37b | **Bond-% sizing analysis (owner asked: is 5% too high or too low — the number matters).** The number depends on the bond's JOB, and the job is deterrence, NOT loss backstop: curators never custody funds (the audited template does), so theft-scale malice is contained by template audit + depositor opt-in (§A4), and no affordable bond % could backstop AUM anyway — do not pretend it does. What the bond deters: redemption-grief and process failures. Grief gain ≈ curator fee on delayed AUM ≈ 0.5% × cap × (delay/yr) ≈ ~0.01% of cap per grief-week — even a 1–2% bond with 10%-per-incident slashing over-deters by orders of magnitude. Empirical anchor: Lido CSM (the structurally comparable case — permissionless non-custodial bonded operators) settled at ≈4–8% bond per validator; THORChain's >100% applies only because nodes custody funds — irrelevant here. **Verdict: 5% is the right order of magnitude (matches CSM); 2–3% is defensible after the reputation phase-down; never justify any % as a backstop.** The real permissionless-safety variables are template audit quality and base-cap size, not the bond %. |
+
+## A8. Implementation backlog (added 2026-07-19 — the build plan of record)
+
+Workstreams W1–W5, each a branch-sized unit with its own change-control gates.
+All new surface is PORT-ONLY (N4): tag at introduction, no Rust analogue, no
+.qnt edits (Quint tree is downstream of Rust).
+
+| WS | Scope | Depends on | Delegation shape |
+|---|---|---|---|
+| **W0 — gates** | **Step 1: commit this memo** (done 2026-07-19 — the design record must be durable before further design batches or any build). Then: absorb the owner's final design batch (one more incoming — expect further HP-N addenda; the offchain-vault section in it is pre-ruled ignored per HP-34); sufficiency model (HP-OQ-1 go/no-go); N2 CAPITAL_LOSS rows (bond/slash registry, draw tracker, redemption engine, HP-41 cap voting); parameter pins (base cap, bond start/floor %, ramp length, avoidance genesis seed, TWAP/step-cap); MetaMorpho mapping memo. | — | Main-loop analysis + sonnet explorers over Morpho repos |
+| **W1 — cutover/removal** (= `feat/remove-redemption-pricing`, extended) | Stage 1: CPC + CdtOracle delete (ruled). Stage 2: under-peg bump delete (HP-19). Stage 3: interest *destination* logic delete; keep accrual + smoothing + fixed segments; re-point base rate at an `IAvoidanceRateSource` seam (config-fallback stub until W3 ships). Measure EIP-170 relief per stage. | Stage 3 needs only the seam interface, not W3 itself | Opus implementation, main-loop review, per-stage commit + spec-sync |
+| **W2 — curator layer** (MetaMorpho variant; NEW contracts, no Cdp size pressure) | Roles+timelocks, supply/withdraw queues over venue wrappers, per-market caps; standardized profit tracker (HP-34/HP-30: realized-withdrawable recognition, permissionless `settleProtocolPayment`, gains-only charge); payment ledger + trailing realized % + 7d declared-% gate; bond registry (base cap, bond-to-boost, linear reputation ramp HP-37c, 10%-per-incident slash → RevDist HP-8, exit winddown HP-27); CDT buffer (HP-11). | W0 complete (mapping memo, params, N2 rows) | Largest build; opus agents per module, Fable architecture/review; full verification ladder per module |
+| **W3 — redemption engine + rate discovery** | 0.5% buckets + pro-rata distribution (HP-25); inline bounded walk in lender withdraw w/ carry-over (HP-6); in-place swap (HP-3); seniority claim queue + keeper fulfillment funded by slash (HP-9); avoidance rate = lowest-bucket AUM-weighted (HP-35b), hold-last + genesis seed, feeding the W1 seam; settle cranks (HP-38c). | W2 tracker + payment ledger | Opus + main-loop; heavy invariant/fuzz work |
+| **W4 — transmuter changes** | Per-vault draw/retire tracker (HP-23); CDT→USDC terminates only in registered vaults (HP-12); utilization-curve fee on public USDC→CDT (HP-13); accumulator exemption for vault flows. | Tracker interface agreed w/ W2; otherwise independent | Opus; Transmuter is EIP-170-red — measure sizes |
+| **W5 — Disco side** | Skin-in-game metric views (HP-40); deposit-pro-rata cap voting w/ guardrails (HP-41, after ratification). | HP-41 ratification | Small-medium, independent |
+
+Ordering: W0 → (W1 ∥ start W2 scaffold) → W2 → W3 → W4 can interleave after
+its tracker interface is pinned → W5 anytime post-ratification. Every
+workstream: tests + invariants + deploy-sim wiring requires + verbose-spec
+sync + KNOWN-BY-DESIGN/PORT-ONLY entries + mutation targets for the money
+paths (tracker, slash, redemption swap).
