@@ -8,6 +8,8 @@ import {MembraneAccessControl} from "./lib/AccessControl.sol";
 import {MembraneConstants} from "./lib/Constants.sol";
 import {Tokenfactory} from "./lib/Tokenfactory.sol";
 import {ICapController} from "./interfaces/ICapController.sol";
+import {ITransmuterDrawTracker} from "./interfaces/ITransmuterDrawTracker.sol";
+import {MembraneMath} from "./lib/Math.sol";
 import {
     ITransmuterJuniorAbsorber,
     ITransmuterSeniorAbsorber,
@@ -25,6 +27,13 @@ import {
 ///         permissionless onboarding (AUTONOMOUS_COLLATERAL §7).
 interface ILtvDiscoBootstrap {
     function bootstrapAssetIfNeeded(bytes32 asset) external;
+}
+
+/// @title  ICuratorRegistryMin (W4 / HP-12)
+/// @notice Minimal read the Transmuter needs to authorize the per-vault
+///         draw/retire budget: is `vault` a listed curator vault?
+interface ICuratorRegistryMin {
+    function isListed(address vault) external view returns (bool);
 }
 
 /// @title  Transmuter
@@ -71,7 +80,8 @@ contract Transmuter is
     ITransmuterRefill,
     ITransmuterTrancheView,
     ITransmuterAcquisitionView,
-    ITransmuterAssignBadDebt
+    ITransmuterAssignBadDebt,
+    ITransmuterDrawTracker
 {
     using SafeERC20 for IERC20;
 
@@ -453,6 +463,25 @@ contract Transmuter is
     ///         before each USDC→CDT transmute.
     uint256 public cumulativePairedSwappedIn;
 
+    // =================================================================
+    // Per-vault draw/retire budget (W4 — ITransmuterDrawTracker, HP-23)
+    // =================================================================
+
+    /// @notice Curator registry (`isListed`). SET-ONCE via `setCuratorRegistry`
+    ///         (owner-gated). While zero, `drawForVault` / `retireForVault`
+    ///         revert `NotWired` — never no-op (house sink convention).
+    address public curatorRegistry;
+
+    /// @notice Per-vault cumulative GROSS CDT→USDC drawn (monotone; profits
+    ///         never decrease it). HP-23. Auto-getter satisfies
+    ///         `ITransmuterDrawTracker.drawnOf`.
+    mapping(address => uint256) public override drawnOf;
+
+    /// @notice Per-vault cumulative USDC→CDT retired (monotone). Capped by
+    ///         `drawnOf` — external-USDC deposits create NO budget (HP-23).
+    ///         Auto-getter satisfies `ITransmuterDrawTracker.retiredOf`.
+    mapping(address => uint256) public override retiredOf;
+
     // -----------------------------------------------------------------
     // Affiliates (Rust:1297-1373)
     // -----------------------------------------------------------------
@@ -530,6 +559,11 @@ contract Transmuter is
 
     /// @notice Work 2b: USDC-in swap would drain more USDC than was deposited.
     error ExceedsUsdcLpFloor(uint256 requested, uint256 available);
+    error NotWired();
+    error RegistryAlreadyWired();
+    error NotListedVault(address vault);
+    error RetireExceedsBudget(uint256 retiredAfter, uint256 drawn);
+    error InvariantViolation_RetireGtDraw(address vault);
     error DepositMisaligned(uint256 newRatio, uint256 target, uint256 leeway);
     error RatioAboveOne();
 
@@ -606,6 +640,9 @@ contract Transmuter is
     event CapControllerSet(address indexed capController);
     event CdtSideTotalsUpdated(uint256 cdtSideTotal, uint256 pairedSideTotal);
     event CompositionTargetUpdated(uint256 cdtTargetRatio, uint256 compositionLeeway);
+    event CuratorRegistrySet(address indexed curatorRegistry);
+    event VaultDrawn(address indexed vault, uint256 cdtIn, uint256 usdcOut, uint256 drawnCumulative);
+    event VaultRetired(address indexed vault, uint256 usdcIn, uint256 cdtOut, uint256 retiredCumulative);
 
     // =================================================================
     // Modifiers
@@ -1520,6 +1557,33 @@ contract Transmuter is
         nonReentrant
         returns (uint256 received, uint256 fee)
     {
+        // Public path: STEP-1 gate ON, no fee exemption, HP-13 utilization
+        // curve + the STEP-2b monotone floor + accumulator increment ON.
+        return _transmuteCore(cdtIn, amount, recipient, true, false, true);
+    }
+
+    /// @notice Shared swap engine behind the public `transmute` and the W4
+    ///         vault draw/retire entrypoints. Flags select the caller policy:
+    /// @param  gated       apply the STEP-1 CDT→paired restriction
+    ///                     (self/CDP only). OFF for `drawForVault` — the
+    ///                     registry check has already authorized the vault
+    ///                     (HP-12: vaults reach CDT→USDC ONLY via drawForVault).
+    /// @param  feeExempt   force zero fee (vault draw/retire; matches the CDP
+    ///                     fee-exemption on the existing self/CDP path).
+    /// @param  publicPath  true ⇒ this is the end-user swap: apply the HP-13
+    ///                     utilization-curve fee on !cdtIn, enforce the STEP-2b
+    ///                     monotone LP floor, and increment the accumulator.
+    ///                     false ⇒ vault-internal flow: the retire path is
+    ///                     EXEMPT from both the floor and the accumulator
+    ///                     (HP-23 — budget is enforced by `retiredOf ≤ drawnOf`).
+    function _transmuteCore(
+        bool cdtIn,
+        uint256 amount,
+        address recipient,
+        bool gated,
+        bool feeExempt,
+        bool publicPath
+    ) internal returns (uint256 received, uint256 fee) {
         if (amount == 0) revert InvalidSwapFunds();
         if (address(pairedAsset) == address(0)) revert InvalidSwapFunds();
 
@@ -1528,24 +1592,30 @@ contract Transmuter is
         // [STEP 1: gate the CDT→paired direction to contract-self or CDP
         //          (Rust:958-964). The CDP redeems bad CDT for paired_asset.
         //          End-users go paired→CDT.]
-        if (cdtIn) {
+        if (cdtIn && gated) {
             if (msg.sender != address(this) && msg.sender != config.cdp_contract) {
                 revert CdtToPairedRestricted();
             }
         }
         // [/STEP 1]
 
-        // [STEP 2: compute usage_fee per Rust:968-995. Allowlisted callers
-        //          and the contract itself bypass the fee. usage_fee==0 or
-        //          usage_fee==1.0 are both error-cases for non-allowlisted
-        //          callers (matches Rust's strict policy).]
-        bool isAllowlisted = swapAllowlist[msg.sender]
+        // [STEP 2: compute the fee per Rust:968-995. Allowlisted callers, the
+        //          contract itself, and fee-exempt vault flows bypass the fee.
+        //          For the public USDC→CDT path the flat `usage_fee` is
+        //          REPLACED by the HP-13 utilization curve (=usage_fee at u=0,
+        //          so existing flat-fee behaviour is preserved when no USDC LP
+        //          has been swapped in). usage_fee==0 or ≥1.0 are both
+        //          error-cases for non-exempt callers (Rust's strict policy).]
+        bool exempt = feeExempt
+            || swapAllowlist[msg.sender]
             || msg.sender == config.cdp_contract
             || msg.sender == address(this);
 
         uint256 effectiveOffered = amount;
-        if (!isAllowlisted) {
-            uint256 uf = config.usage_fee;
+        if (!exempt) {
+            uint256 uf = (!cdtIn && publicPath)
+                ? _currentUtilizationFeeWad()
+                : config.usage_fee;
             if (uf == 0) revert UsageFeeZero();
             if (uf >= MembraneConstants.DECIMAL_FRACTIONAL) revert UsageFeeBlocks();
             // floor multiply
@@ -1554,13 +1624,15 @@ contract Transmuter is
         }
         // [/STEP 2]
 
-        // [STEP 2b: anti-depeg floor check.
+        // [STEP 2b: anti-depeg floor check (public path only).
         //           For USDC→CDT swaps (paired asset coming IN, CDT going OUT):
         //           cumulative USDC swapped in cannot exceed cumulative USDC deposited as LP.
         //           This prevents the swap pool from issuing CDT beyond its LP-backed capacity.
         //           Checked BEFORE the pull (CEI) so a revert does not strand funds.
         //           Only enforced if any USDC has been deposited as LP (cumulativePairedDeposited > 0).
-        if (!cdtIn && cumulativePairedDeposited > 0) {
+        //           Vault retirement (publicPath == false) is EXEMPT (HP-23):
+        //           its budget is bounded by `retiredOf ≤ drawnOf` instead.]
+        if (!cdtIn && publicPath && cumulativePairedDeposited > 0) {
             // effectiveOffered = amount - fee = USDC entering the transmuter
             if (cumulativePairedSwappedIn + effectiveOffered > cumulativePairedDeposited) {
                 revert ExceedsUsdcLpFloor(
@@ -1658,8 +1730,10 @@ contract Transmuter is
         }
         // [/STEP 8]
 
-        // Commit anti-depeg accumulator and notify CapController
-        if (!cdtIn) {
+        // Commit anti-depeg accumulator and notify CapController. Only the
+        // public path consumes recall budget; vault retirement (HP-23) is
+        // exempt from the accumulator (see STEP 2b).
+        if (!cdtIn && publicPath) {
             cumulativePairedSwappedIn += effectiveOffered; // USDC actually entering (paired - fee)
         }
         if (address(capController) != address(0)) {
@@ -1672,6 +1746,108 @@ contract Transmuter is
         }
 
         emit Transmuted(msg.sender, rcpt, cdtIn, amount, received, fee);
+    }
+
+    // =================================================================
+    // W4 — per-vault draw/retire budget (ITransmuterDrawTracker, HP-12/13/23)
+    // =================================================================
+
+    /// @notice SET-ONCE curator-registry wiring (owner-gated, house sink
+    ///         convention — re-pointing reverts `RegistryAlreadyWired`).
+    ///         While `curatorRegistry == 0` the draw/retire entrypoints
+    ///         revert `NotWired` (never no-op).
+    function setCuratorRegistry(address registry) external onlyOwner {
+        if (registry == address(0)) revert ZeroAddress();
+        if (curatorRegistry != address(0)) revert RegistryAlreadyWired();
+        curatorRegistry = registry;
+        emit CuratorRegistrySet(registry);
+    }
+
+    /// @inheritdoc ITransmuterDrawTracker
+    /// @dev    HP-12: the ONLY entrypoint through which a curator vault can
+    ///         terminate the CDT→USDC (draw) direction — the public
+    ///         `transmute` gate still admits self/CDP only. Auth: the caller
+    ///         must be a listed curator vault (`isListed(msg.sender)`).
+    ///         Fee-exempt (like the CDP path). Bounded by live paired balance
+    ///         — partial is NOT allowed (HP-51 direction): reverts
+    ///         `InsufficientPairedBalance` on shortfall (the vault checks
+    ///         first). `drawnOf[vault]` grows by the CDT converted; profits
+    ///         never decrease it (HP-23).
+    function drawForVault(uint256 cdtIn)
+        external
+        nonReentrant
+        returns (uint256 usdcOut)
+    {
+        _requireListedVault();
+        // cdtIn=true swap: vault transfers CDT in, receives USDC. gated=false
+        // (registry-authorized), feeExempt=true, publicPath=false.
+        (usdcOut,) = _transmuteCore(true, cdtIn, msg.sender, false, true, false);
+        drawnOf[msg.sender] += usdcOut; // 1:1, fee-exempt ⇒ usdcOut == CDT converted
+        emit VaultDrawn(msg.sender, cdtIn, usdcOut, drawnOf[msg.sender]);
+    }
+
+    /// @inheritdoc ITransmuterDrawTracker
+    /// @dev    USDC→CDT within the vault's budget. Reverts
+    ///         `RetireExceedsBudget` if `retiredOf + usdcIn > drawnOf`
+    ///         (HP-23: external-USDC deposits create NO retirement budget).
+    ///         Fee-exempt AND exempt from the STEP-2b monotone LP floor +
+    ///         accumulator (vault-internal debt-retirement flow); the public
+    ///         !cdtIn path keeps both.
+    function retireForVault(uint256 usdcIn)
+        external
+        nonReentrant
+        returns (uint256 cdtOut)
+    {
+        _requireListedVault();
+        uint256 retiredAfter = retiredOf[msg.sender] + usdcIn;
+        if (retiredAfter > drawnOf[msg.sender]) {
+            revert RetireExceedsBudget(retiredAfter, drawnOf[msg.sender]);
+        }
+        // !cdtIn swap: vault transfers USDC in, receives CDT. feeExempt=true,
+        // publicPath=false ⇒ no floor, no accumulator increment.
+        (cdtOut,) = _transmuteCore(false, usdcIn, msg.sender, false, true, false);
+        retiredOf[msg.sender] = retiredAfter;
+        // Per-call invariant (HP-23): a vault never retires more than it drew.
+        if (retiredOf[msg.sender] > drawnOf[msg.sender]) {
+            revert InvariantViolation_RetireGtDraw(msg.sender);
+        }
+        emit VaultRetired(msg.sender, usdcIn, cdtOut, retiredAfter);
+    }
+
+    /// @inheritdoc ITransmuterDrawTracker
+    function currentUtilizationFeeWad() external view returns (uint256) {
+        return _currentUtilizationFeeWad();
+    }
+
+    /// @notice HP-13 congestion curve. Utilization `u = swappedIn / deposited`
+    ///         (WAD, ∈ [0,1] by the STEP-2b floor). Fee scales convexly:
+    ///         `fee = baseFee + (MAX_USAGE_FEE − baseFee)·u²`, computed with
+    ///         floor `mulDiv` (u² = u·u/1e18). Monotone in u, equals
+    ///         `baseFee` at u=0 (reduces to the flat fee, preserving legacy
+    ///         behaviour and existing fixtures) and `MAX_USAGE_FEE` at u=1;
+    ///         never exceeds the cap. Curve params are code constants
+    ///         (`config.usage_fee` as the floor, `MAX_USAGE_FEE` as the
+    ///         ceiling). Cites HP-13 / CAPITAL_LOSS_SURFACE HP-A5.
+    function _currentUtilizationFeeWad() internal view returns (uint256) {
+        uint256 baseFee = config.usage_fee;
+        uint256 maxFee = MembraneConstants.MAX_USAGE_FEE;
+        uint256 deposited = cumulativePairedDeposited;
+        if (deposited == 0) return baseFee; // u = 0
+        uint256 wad = MembraneConstants.DECIMAL_FRACTIONAL;
+        uint256 u = MembraneMath.mulRatio(cumulativePairedSwappedIn, wad, deposited);
+        if (u > wad) u = wad; // defensive clamp (floor guarantees u ≤ 1e18)
+        uint256 uSq = MembraneMath.mulRatio(u, u, wad); // u²/1e18, WAD
+        if (maxFee <= baseFee) return baseFee; // usage_fee is capped at MAX_USAGE_FEE
+        return baseFee + MembraneMath.mulRatio(maxFee - baseFee, uSq, wad);
+    }
+
+    /// @dev W4 auth helper: caller must be a wired-and-listed curator vault.
+    function _requireListedVault() internal view {
+        address reg = curatorRegistry;
+        if (reg == address(0)) revert NotWired();
+        if (!ICuratorRegistryMin(reg).isListed(msg.sender)) {
+            revert NotListedVault(msg.sender);
+        }
     }
 
     /// @notice Permissionless: distribute accumulated `undistributedFees`
