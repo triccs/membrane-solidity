@@ -301,3 +301,39 @@ vault" wrappers that needed complex vault-token tracking.
 | HP-53 | **RULED (owner, 2026-07-19): the profile system is LQ-native and capital-source-agnostic, and single-leg strategies are never registry-restricted.** (1) Multi-asset profiles are equally available to **direct LQ-only depositors** — the transmuter is just one participant class whose escrow is virtual (HP-51) while direct deposits are physical; principal accounting is identical, only escrow location differs. (2) **Single-(asset,tier) strategies live in the tier's native bid pool** — the LQ's existing per-slot Liquity-style P/S machinery — which is ONE aggregate regardless of bidder count (one update per event), so it needs no cap and is exempt from the registry and from displacement: a plain single-asset bidder can never be evicted. Event loop per liquidation = 1 native-pool update + ≤C profile updates; tier depth = native pool + Σ profile contributions (each split across physical and virtual escrow). |
 | HP-54 | **Gate (owner, 2026-07-19): heavy gas-cost analysis is a named precondition for the HP-50/52/53 component** — a parameterized benchmark suite (full registry × max-leg profiles × event loop; withdraw-walk × tiers × C updates; settle cranks; eviction path) run before the design is declared implementable, producing the empirical cap C (HP-52b) and the walk bounds (HP-6). Sits alongside the formal-stack gate (Quint + invariant fuzz + mutation). |
 
+
+## A10. HP-OQ-1 sufficiency verdict (2026-07-21, live market data)
+
+Inputs (DefiLlama API + FRED/TradingEconomics, pulled 2026-07-21): 3-mo
+T-bill **3.80%**; blue-chip stablecoin venues at RFR-parity or below — Aave
+v3 USDC 3.25% ($190M), Sky sUSDS 3.60% ($4.75B), Ethena sUSDe 3.98%
+($1.58B); curated Morpho USDC vaults 3.4–5.0% (up to ~7% for high-yield
+variants); >10% only in unverified/exotic venues (Saturn 27%/$76M,
+APXUSD 13.9%/$154M — incentive composition unconfirmed). yvUSD data
+low-confidence (7.2% on $2.9M per DefiLlama; does not reconcile with the
+July tweet figures — likely a different vault mode). The 2024-era 500bps
+DeFi-over-RFR spread is gone; structural spread today ≈ 0–150bps.
+
+Recomputed break-even (formula: y* = c/(0.8u) + s_u + s_c, HP-20 split):
+lender outside option c ≈ **4.0–4.5%** (not the 5.5–6% assumed pre-data),
+u = 0.85–0.9 → required p ≈ 5.6–6.6% → **y\* ≈ 6.9–8.0%**, roughly 2 points
+easier than the pre-data estimate. But the venue side compressed too: the
+passive blue-chip set (3.3–4%) can NEVER clear y\*.
+
+**Verdict: CONDITIONAL GO.** The model clears iff the deployed venue set
+sustains a weighted y ≥ ~7% — i.e., sufficiency is a *curation* outcome,
+not a market given. Three structural reliefs make that credible: (1) the
+whole thesis is that curators hunt spread — passive parity venues are
+exactly what the ranking starves; (2) our two **endogenous venues** (HP-49
+LQ-bidder vaults earning liquidation premia; HP-33 LP vaults earning
+fees) produce yield uncorrelated with the compressed lending curve;
+(3) CDT-denominated venues consume zero lender capital (pure numerator).
+Lender pitch is also easier at compressed rates: paying lenders ~4.3–5%
+is a visible premium over every blue-chip alternative AND over T-bills —
+the BUG-3 "why would I?" test passes with a thinner y than assumed.
+
+Gate for launch (feeds HP-21 UI tagging and W2 listing): the sufficiency
+dashboard tracks **spread**, `y_weighted − c_realized`, not absolute
+levels; launch venue set must clear y_weighted ≥ 7% or lender yield lands
+sub-T-bill and BUG-3 bites. HP-OQ-1 status: resolved as a monitored
+condition, not a blocker.
