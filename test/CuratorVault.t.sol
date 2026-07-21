@@ -1,0 +1,693 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {Test} from "forge-std/Test.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
+
+import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+import {ICuratorRegistry} from "../contracts/interfaces/ICuratorRegistry.sol";
+import {ITransmuterDrawTracker} from "../contracts/interfaces/ITransmuterDrawTracker.sol";
+
+// =====================================================================
+// Mocks
+// =====================================================================
+
+/// @dev Plain mintable ERC20 (CDT / USDC stand-ins).
+contract MockToken is ERC20 {
+    constructor(string memory n, string memory s) ERC20(n, s) {}
+
+    function mint(address to, uint256 amount) external {
+        _mint(to, amount);
+    }
+}
+
+/// @dev Minimal ERC-4626 venue wrapper with settable yield/loss. Honest
+///      preview/convert; `accrueYield` donates underlying + books it,
+///      `takeLoss` removes both. Used as the CuratorVault's "market".
+contract MockVenue is ERC20 {
+    IERC20 public immutable underlying;
+    uint256 public depositCap = type(uint256).max;
+    bool public bricked; // reverting-venue (try/catch skip) test
+
+    constructor(IERC20 u) ERC20("mv", "mv") {
+        underlying = u;
+    }
+
+    function setCap(uint256 c) external {
+        depositCap = c;
+    }
+
+    function setBricked(bool b) external {
+        bricked = b;
+    }
+
+    function asset() external view returns (address) {
+        return address(underlying);
+    }
+
+    function totalAssets() public view returns (uint256) {
+        return underlying.balanceOf(address(this));
+    }
+
+    function convertToAssets(uint256 shares) public view returns (uint256) {
+        uint256 ts = totalSupply();
+        if (ts == 0) return shares;
+        return (shares * totalAssets()) / ts;
+    }
+
+    function convertToShares(uint256 assets) public view returns (uint256) {
+        uint256 ta = totalAssets();
+        if (ta == 0 || totalSupply() == 0) return assets;
+        return (assets * totalSupply()) / ta;
+    }
+
+    function maxWithdraw(address owner) external view returns (uint256) {
+        if (bricked) revert("bricked");
+        uint256 held = convertToAssets(balanceOf(owner));
+        uint256 real = underlying.balanceOf(address(this));
+        return held < real ? held : real;
+    }
+
+    function deposit(uint256 assets, address receiver) external returns (uint256 shares) {
+        if (bricked) revert("bricked");
+        require(totalAssets() + assets <= depositCap, "cap");
+        shares = convertToShares(assets);
+        underlying.transferFrom(msg.sender, address(this), assets);
+        _mint(receiver, shares);
+    }
+
+    function withdraw(uint256 assets, address receiver, address owner)
+        external
+        returns (uint256 shares)
+    {
+        if (bricked) revert("bricked");
+        shares = totalSupply() == 0 ? assets : (assets * totalSupply() + totalAssets() - 1) / totalAssets();
+        _burn(owner, shares);
+        underlying.transfer(receiver, assets);
+    }
+
+    /// @notice Simulate yield: caller donates underlying, venue books it.
+    function accrueYield(uint256 amount) external {
+        underlying.transferFrom(msg.sender, address(this), amount);
+    }
+
+    /// @notice Simulate loss: underlying leaves the venue.
+    function takeLoss(uint256 amount) external {
+        underlying.transfer(msg.sender, amount);
+    }
+}
+
+/// @dev Records payments; declaredRate settable (the vault reads it through
+///      its local ICuratorRegistryDeclaredRate seam).
+contract MockRegistry is ICuratorRegistry {
+    mapping(address => uint256) public declared;
+    mapping(address => uint256) public totalRecorded;
+    uint256 public recordCalls;
+
+    function setDeclaredRate(address vault, uint256 rateWad) external {
+        declared[vault] = rateWad;
+    }
+
+    function declaredRate(address vault) external view returns (uint256) {
+        return declared[vault];
+    }
+
+    function recordPayment(address vault, uint256 cdtAmount) external override {
+        totalRecorded[vault] += cdtAmount;
+        recordCalls++;
+    }
+
+    // --- unused surface (revert if hit) ---
+    function list(address) external pure override {revert("na");}
+    function postBond(address, uint256) external pure override {revert("na");}
+    function beginUnbond(address, uint256) external pure override {revert("na");}
+    function completeUnbond(address) external pure override {revert("na");}
+    function aumCap(address) external pure override returns (uint256) {return 0;}
+    function declareRate(address, uint256) external pure override {revert("na");}
+    function realizedRate(address) external pure override returns (uint256) {return 0;}
+    function bucketOf(address) external pure override returns (uint256) {return 0;}
+    function bucketMembers(uint256)
+        external
+        pure
+        override
+        returns (address[] memory, uint256[] memory)
+    {
+        return (new address[](0), new uint256[](0));
+    }
+    function slash(address, uint256) external pure override returns (uint256) {return 0;}
+    function isListed(address) external pure override returns (bool) {return true;}
+    function bondOf(address) external pure override returns (uint256) {return 0;}
+    function rampOf(address) external pure override returns (uint256) {return 0;}
+}
+
+/// @dev Draw tracker seam: CDT→USDC at 1:1 (mints USDC out, pulls CDT in).
+contract MockDrawTracker is ITransmuterDrawTracker {
+    MockToken public immutable cdt;
+    MockToken public immutable usdc;
+    mapping(address => uint256) public drawn;
+    mapping(address => uint256) public retired;
+
+    constructor(MockToken c, MockToken u) {
+        cdt = c;
+        usdc = u;
+    }
+
+    function drawForVault(uint256 cdtIn) external override returns (uint256 usdcOut) {
+        cdt.transferFrom(msg.sender, address(this), cdtIn);
+        usdcOut = cdtIn; // 1:1
+        drawn[msg.sender] += cdtIn;
+        usdc.mint(msg.sender, usdcOut);
+    }
+
+    function retireForVault(uint256 usdcIn) external override returns (uint256 cdtOut) {
+        usdc.transferFrom(msg.sender, address(this), usdcIn);
+        cdtOut = usdcIn;
+        retired[msg.sender] += usdcIn;
+        cdt.mint(msg.sender, cdtOut);
+    }
+
+    function drawnOf(address v) external view override returns (uint256) {return drawn[v];}
+    function retiredOf(address v) external view override returns (uint256) {return retired[v];}
+    function currentUtilizationFeeWad() external pure override returns (uint256) {return 0;}
+}
+
+// =====================================================================
+// Test
+// =====================================================================
+
+contract CuratorVaultTest is Test {
+    MockToken internal cdt;
+    MockToken internal usdc;
+    MockRegistry internal registry;
+    MockDrawTracker internal drawTracker;
+
+    CuratorVault internal vault; // USDC-deposit instance
+    MockVenue internal venueA;
+    MockVenue internal venueB;
+
+    address internal constant OWNER = address(0xA11CE);
+    address internal constant CURATOR = address(0xC0FFEE);
+    address internal constant ALLOCATOR = address(0xA110C);
+    address internal constant GUARDIAN = address(0x6DA2D);
+    address internal constant ENGINE = address(0xE491E);
+    address internal constant ALICE = address(0x1111);
+    address internal constant BOB = address(0x2222);
+    address internal constant RANDO = address(0x3333);
+    address internal constant REVDIST = address(0xDDDD);
+
+    uint256 internal constant TL = 1 days; // timelock
+
+    function setUp() public {
+        vm.warp(30 days);
+        cdt = new MockToken("CDT", "CDT");
+        usdc = new MockToken("USDC", "USDC");
+        registry = new MockRegistry();
+        drawTracker = new MockDrawTracker(cdt, usdc);
+
+        vault = new CuratorVault(
+            CuratorVault.CoreParams({
+                owner: OWNER,
+                asset: address(usdc),
+                name: "cvUSDC",
+                symbol: "cvUSDC",
+                cdt: address(cdt),
+                registry: address(registry),
+                drawTracker: address(drawTracker),
+                revenueDistributor: REVDIST,
+                timelock: TL,
+                bufferTargetWad: 0
+            })
+        );
+
+        venueA = new MockVenue(IERC20(address(usdc)));
+        venueB = new MockVenue(IERC20(address(usdc)));
+
+        vm.startPrank(OWNER);
+        vault.setCurator(CURATOR);
+        vault.setGuardian(GUARDIAN);
+        vault.setIsAllocator(ALLOCATOR, true);
+        vm.stopPrank();
+
+        // Enable both venues. Setting a cap from 0 is a RAISE ⇒ timelocked;
+        // submit, warp, then accept. Route supply A→B afterward.
+        vm.startPrank(CURATOR);
+        vault.submitCap(address(venueA), 1_000_000e18);
+        vault.submitCap(address(venueB), 1_000_000e18);
+        vm.stopPrank();
+        vm.warp(block.timestamp + TL);
+        vault.acceptCap(address(venueA));
+        vault.acceptCap(address(venueB));
+        _setSupplyQueue(_arr(address(venueA), address(venueB)));
+
+        usdc.mint(ALICE, 10_000_000e18);
+        usdc.mint(BOB, 10_000_000e18);
+        usdc.mint(RANDO, 10_000_000e18);
+        cdt.mint(ENGINE, 10_000_000e18);
+    }
+
+    // ---------------- helpers ----------------
+
+    function _arr(address a, address b) internal pure returns (address[] memory arr) {
+        arr = new address[](2);
+        arr[0] = a;
+        arr[1] = b;
+    }
+
+    function _setSupplyQueue(address[] memory q) internal {
+        vm.prank(ALLOCATOR);
+        vault.setSupplyQueue(q);
+    }
+
+    function _deposit(address user, uint256 amount) internal returns (uint256 shares) {
+        vm.startPrank(user);
+        usdc.approve(address(vault), amount);
+        shares = vault.deposit(amount, user);
+        vm.stopPrank();
+    }
+
+    // ================================================================
+    // Deposit walk + caps + try/catch skip
+    // ================================================================
+
+    function test_DepositWalksSupplyQueueRespectingCaps() public {
+        // Cap venueA at 100 so the rest overflows to venueB.
+        vm.prank(CURATOR);
+        vault.submitCap(address(venueA), 100e18); // immediate lower
+
+        _deposit(ALICE, 300e18);
+
+        assertEq(venueA.totalAssets(), 100e18, "A filled to cap");
+        assertEq(venueB.totalAssets(), 200e18, "B took the rest");
+        assertEq(vault.idleLedger(), 0, "no idle left");
+        assertEq(vault.totalAssets(), 300e18, "totalAssets accounts everything");
+    }
+
+    function test_DepositSkipsBrickedVenue() public {
+        venueA.setBricked(true); // deposit into A reverts → skipped
+        _deposit(ALICE, 300e18);
+
+        assertEq(venueA.totalAssets(), 0, "A skipped");
+        assertEq(venueB.totalAssets(), 300e18, "B absorbed all");
+        assertEq(vault.totalAssets(), 300e18);
+    }
+
+    function test_DepositLeavesIdleWhenAllCapsFull() public {
+        vm.startPrank(CURATOR);
+        vault.submitCap(address(venueA), 50e18);
+        vault.submitCap(address(venueB), 50e18);
+        vm.stopPrank();
+
+        _deposit(ALICE, 300e18);
+        assertEq(venueA.totalAssets(), 50e18);
+        assertEq(venueB.totalAssets(), 50e18);
+        assertEq(vault.idleLedger(), 200e18, "overflow stays idle");
+        assertEq(vault.totalAssets(), 300e18);
+    }
+
+    // ================================================================
+    // Withdraw walk
+    // ================================================================
+
+    function test_WithdrawWalksWithdrawQueue() public {
+        _deposit(ALICE, 300e18); // A:100k-cap so all lands in A actually; cap 1M
+        // With 1M caps everything went to venueA (first in supply queue).
+        assertEq(venueA.totalAssets(), 300e18);
+
+        uint256 balBefore = usdc.balanceOf(ALICE);
+        vm.prank(ALICE);
+        vault.withdraw(120e18, ALICE, ALICE);
+
+        assertEq(usdc.balanceOf(ALICE) - balBefore, 120e18, "served in full");
+        assertEq(vault.totalAssets(), 180e18);
+    }
+
+    function test_WithdrawBoundedByLiquidity() public {
+        _deposit(ALICE, 300e18);
+        // Brick venueA so its liquidity is unreachable → maxWithdraw shrinks.
+        venueA.setBricked(true);
+        assertEq(vault.maxWithdraw(ALICE), 0, "no reachable liquidity");
+        vm.prank(ALICE);
+        vm.expectRevert();
+        vault.withdraw(1e18, ALICE, ALICE);
+    }
+
+    // ================================================================
+    // Reallocate net-zero
+    // ================================================================
+
+    function test_ReallocateNetZeroMovesBetweenVenues() public {
+        _deposit(ALICE, 300e18); // all in venueA
+        assertEq(venueA.totalAssets(), 300e18);
+        assertEq(venueB.totalAssets(), 0);
+
+        CuratorVault.Reallocation[] memory r = new CuratorVault.Reallocation[](2);
+        r[0] = CuratorVault.Reallocation({venue: address(venueA), targetAssets: 200e18}); // -100
+        r[1] = CuratorVault.Reallocation({venue: address(venueB), targetAssets: 100e18}); // +100
+
+        vm.prank(ALLOCATOR);
+        vault.reallocate(r);
+
+        assertEq(venueA.totalAssets(), 200e18);
+        assertEq(venueB.totalAssets(), 100e18);
+        assertEq(vault.totalAssets(), 300e18);
+        assertEq(vault.idleLedger(), 0, "net-zero: no idle residue");
+    }
+
+    function test_ReallocateRevertsOnNetDrift() public {
+        _deposit(ALICE, 300e18);
+        // Only withdraw, no matching supply → net drift.
+        CuratorVault.Reallocation[] memory r = new CuratorVault.Reallocation[](1);
+        r[0] = CuratorVault.Reallocation({venue: address(venueA), targetAssets: 100e18}); // -200
+
+        vm.prank(ALLOCATOR);
+        vm.expectRevert(
+            abi.encodeWithSelector(CuratorVault.ReallocationNotNetZero.selector, 200e18, 0)
+        );
+        vault.reallocate(r);
+    }
+
+    function test_ReallocateAuth() public {
+        CuratorVault.Reallocation[] memory r = new CuratorVault.Reallocation[](0);
+        vm.prank(RANDO);
+        vm.expectRevert(CuratorVault.NotAllocator.selector);
+        vault.reallocate(r);
+    }
+
+    // ================================================================
+    // settleProtocolPayment (HP-30/34/38c)
+    // ================================================================
+
+    function test_SettleHappyPathThenNoop() public {
+        registry.setDeclaredRate(address(vault), 1e17); // 10%
+        _deposit(ALICE, 1000e18); // baseline = 1000
+
+        // Venue yields 100.
+        _accrueVenueYield(venueA, 100e18);
+        assertEq(vault.totalAssets(), 1100e18);
+        assertEq(vault.pendingProtocolPayment(), 10e18, "10% of 100 gain");
+
+        uint256 rdBefore = usdc.balanceOf(REVDIST);
+        // Permissionless crank by a rando.
+        vm.prank(RANDO);
+        uint256 paid = vault.settleProtocolPayment();
+
+        assertEq(paid, 10e18, "paid 10% of gain");
+        assertEq(usdc.balanceOf(REVDIST) - rdBefore, 10e18, "revdist funded");
+        assertEq(registry.totalRecorded(address(vault)), 10e18, "recorded");
+        assertEq(vault.totalAssets(), 1090e18, "assets reduced by payment");
+
+        // Second call: no new gain → no-op returns 0.
+        uint256 paid2 = vault.settleProtocolPayment();
+        assertEq(paid2, 0, "no-op on zero gain");
+        assertEq(registry.recordCalls(), 1, "no second record");
+    }
+
+    function test_SettleNoChargeOnLossThenRecovery() public {
+        registry.setDeclaredRate(address(vault), 2e17); // 20%
+        _deposit(ALICE, 1000e18);
+
+        _accrueVenueYield(venueA, 100e18); // +100 → 1100
+        vm.prank(RANDO);
+        vault.settleProtocolPayment(); // pays 20 → snapshot 1080
+
+        // Loss: venue drops 200 → totalAssets 880 (< snapshot 1080).
+        venueA.takeLoss(200e18);
+        assertEq(vault.pendingProtocolPayment(), 0, "no pending on loss");
+        vm.prank(RANDO);
+        uint256 onLoss = vault.settleProtocolPayment();
+        assertEq(onLoss, 0, "no charge on loss");
+
+        // Recovery back above the snapshot: yield +300 → 1180 (snapshot 1080).
+        _accrueVenueYield(venueA, 300e18);
+        // gain measured from snapshot floor = 1180 - 1080 = 100 → 20% = 20.
+        assertEq(vault.pendingProtocolPayment(), 20e18, "charged from snapshot floor");
+        vm.prank(RANDO);
+        uint256 onRecovery = vault.settleProtocolPayment();
+        assertEq(onRecovery, 20e18, "recovery charged on new highs only");
+    }
+
+    function test_SettleZeroRateRecognizesGainWithoutPaying() public {
+        registry.setDeclaredRate(address(vault), 0);
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18);
+        vm.prank(RANDO);
+        uint256 paid = vault.settleProtocolPayment();
+        assertEq(paid, 0);
+        assertEq(registry.recordCalls(), 0, "nothing recorded");
+        // Snapshot advanced so a later rate change doesn't retroactively bill.
+        assertEq(vault.pendingProtocolPayment(), 0);
+    }
+
+    function test_DepositDoesNotCountAsGain() public {
+        registry.setDeclaredRate(address(vault), 5e17); // 50%
+        _deposit(ALICE, 1000e18);
+        // Pure principal inflow must not be billable.
+        _deposit(BOB, 500e18);
+        assertEq(vault.pendingProtocolPayment(), 0, "principal is not gain");
+        vm.prank(RANDO);
+        assertEq(vault.settleProtocolPayment(), 0);
+    }
+
+    // ================================================================
+    // serveRedemption (HP-3)
+    // ================================================================
+
+    function test_ServeRedemptionPartialFillAndBufferCredit() public {
+        _wireEngine();
+        _deposit(ALICE, 300e18); // liquidity in venueA
+
+        // Engine requests 500 USDC (more than the 300 available) delivering
+        // 500 CDT. Expect partial fill of 300, full 500 CDT credited.
+        uint256 bobBefore = usdc.balanceOf(BOB);
+        vm.startPrank(ENGINE);
+        cdt.approve(address(vault), 500e18);
+        uint256 served = vault.serveRedemption(500e18, 500e18, BOB);
+        vm.stopPrank();
+
+        assertEq(served, 300e18, "partial fill = available liquidity");
+        assertEq(usdc.balanceOf(BOB) - bobBefore, 300e18, "lender got USDC");
+        assertEq(vault.bufferBalance(), 500e18, "full CDT credited to buffer");
+        // Position not closed: shares intact.
+        assertGt(vault.balanceOf(ALICE), 0, "position not closed");
+    }
+
+    function test_ServeRedemptionAuth() public {
+        _wireEngine();
+        vm.prank(RANDO);
+        vm.expectRevert(CuratorVault.NotRedemptionEngine.selector);
+        vault.serveRedemption(1e18, 1e18, BOB);
+    }
+
+    function test_ServeRedemptionRevertsBeforeWired() public {
+        // redemptionEngine still zero → any caller rejected.
+        vm.prank(RANDO);
+        vm.expectRevert(CuratorVault.NotRedemptionEngine.selector);
+        vault.serveRedemption(1e18, 1e18, BOB);
+    }
+
+    function test_SetRedemptionEngineIsSetOnce() public {
+        vm.prank(OWNER);
+        vault.setRedemptionEngine(ENGINE);
+        vm.prank(OWNER);
+        vm.expectRevert(CuratorVault.AlreadySet.selector);
+        vault.setRedemptionEngine(RANDO);
+    }
+
+    // ================================================================
+    // Buffer rebalance (HP-11) — USDC instance uses the draw tracker
+    // ================================================================
+
+    function test_RebalanceBufferConvertsExcessCdtToVenue() public {
+        _wireEngine();
+        _deposit(ALICE, 300e18);
+        vm.prank(CURATOR);
+        vault.setBufferTargetWad(0); // target 0 → all buffer is excess
+
+        // Credit the buffer via a redemption (300 USDC out, 400 CDT in).
+        vm.startPrank(ENGINE);
+        cdt.approve(address(vault), 400e18);
+        vault.serveRedemption(300e18, 400e18, BOB);
+        vm.stopPrank();
+        assertEq(vault.bufferBalance(), 400e18);
+
+        uint256 taBefore = vault.totalAssets();
+        vault.rebalanceBuffer(); // permissionless
+
+        assertEq(vault.bufferBalance(), 0, "buffer drained to venues");
+        // 400 CDT → 400 USDC (1:1 mock) deployed into venues.
+        assertEq(vault.totalAssets(), taBefore, "value neutral (1:1 draw)");
+        assertGt(venueA.totalAssets() + venueB.totalAssets(), 0, "deployed to venues");
+    }
+
+    // ================================================================
+    // Non-transferable shares
+    // ================================================================
+
+    function test_SharesNonTransferable() public {
+        _deposit(ALICE, 100e18);
+        vm.prank(ALICE);
+        vm.expectRevert(CuratorVault.SharesNotTransferable.selector);
+        vault.transfer(BOB, 1e18);
+
+        vm.prank(ALICE);
+        vm.expectRevert(CuratorVault.SharesNotTransferable.selector);
+        vault.approve(BOB, 1e18);
+
+        vm.prank(ALICE);
+        vm.expectRevert(CuratorVault.SharesNotTransferable.selector);
+        vault.transferFrom(ALICE, BOB, 1e18);
+    }
+
+    // ================================================================
+    // Timelocked cap RAISE vs immediate lower
+    // ================================================================
+
+    function test_CapRaiseIsTimelockedLowerImmediate() public {
+        // Lower is immediate.
+        vm.prank(CURATOR);
+        vault.submitCap(address(venueA), 10e18);
+        assertEq(vault.venueCap(address(venueA)), 10e18, "lower immediate");
+
+        // Raise is pending; not applied until the timelock elapses.
+        vm.prank(CURATOR);
+        vault.submitCap(address(venueA), 500e18);
+        assertEq(vault.venueCap(address(venueA)), 10e18, "raise still pending");
+
+        // Too early → reverts.
+        vm.expectRevert(CuratorVault.TimelockNotElapsed.selector);
+        vault.acceptCap(address(venueA));
+
+        vm.warp(block.timestamp + TL);
+        vault.acceptCap(address(venueA)); // permissionless accept
+        assertEq(vault.venueCap(address(venueA)), 500e18, "raise applied");
+    }
+
+    function test_GuardianRevokesPendingCapRaise() public {
+        vm.prank(CURATOR);
+        vault.submitCap(address(venueA), 500e18); // pending raise from 1M? no: current 1M
+        // venueA cap is 1M from setUp; 500e18 < 1M ⇒ that was an immediate lower.
+        // Submit a genuine raise instead:
+        vm.prank(CURATOR);
+        vault.submitCap(address(venueA), 2_000_000e18);
+        (uint192 val,) = vault.pendingCap(address(venueA));
+        assertEq(val, 2_000_000e18, "pending raise queued");
+
+        // Guardian revokes (revoke-only).
+        vm.prank(GUARDIAN);
+        vault.revokePendingCap(address(venueA));
+        (uint192 val2, uint64 validAt2) = vault.pendingCap(address(venueA));
+        assertEq(val2, 0);
+        assertEq(validAt2, 0);
+
+        // After revoke there is nothing to accept.
+        vm.warp(block.timestamp + TL);
+        vm.expectRevert(abi.encodeWithSelector(CuratorVault.NoPendingCap.selector, address(venueA)));
+        vault.acceptCap(address(venueA));
+    }
+
+    // ================================================================
+    // Queue management auth + invariants
+    // ================================================================
+
+    function test_SetSupplyQueueRejectsZeroCapVenue() public {
+        MockVenue venueC = new MockVenue(IERC20(address(usdc)));
+        address[] memory q = new address[](1);
+        q[0] = address(venueC); // never capped ⇒ cap 0
+        vm.prank(ALLOCATOR);
+        vm.expectRevert(abi.encodeWithSelector(CuratorVault.ZeroCapVenue.selector, address(venueC)));
+        vault.setSupplyQueue(q);
+    }
+
+    function test_UpdateWithdrawQueueSupersetInvariant() public {
+        _deposit(ALICE, 100e18); // gives venueA a position
+        // Try to drop venueA (index 0) while it still holds assets ⇒ revert.
+        uint256[] memory idx = new uint256[](1);
+        idx[0] = 1; // keep only venueB, drop venueA
+        vm.prank(ALLOCATOR);
+        vm.expectRevert(abi.encodeWithSelector(CuratorVault.MissingVenue.selector, address(venueA)));
+        vault.updateWithdrawQueue(idx);
+    }
+
+    function test_UpdateWithdrawQueueDropsRetiredVenue() public {
+        // venueB has cap>0; lower it to 0 and it has no position ⇒ droppable.
+        vm.prank(CURATOR);
+        vault.submitCap(address(venueB), 0);
+        uint256[] memory idx = new uint256[](1);
+        idx[0] = 0; // keep venueA only
+        vm.prank(ALLOCATOR);
+        vault.updateWithdrawQueue(idx);
+        assertEq(vault.withdrawQueue(0), address(venueA));
+        vm.expectRevert();
+        vault.withdrawQueue(1); // length now 1
+    }
+
+    function test_UpdateWithdrawQueueRejectsReorderDuplicate() public {
+        uint256[] memory idx = new uint256[](2);
+        idx[0] = 0;
+        idx[1] = 0; // duplicate
+        vm.prank(ALLOCATOR);
+        vm.expectRevert(abi.encodeWithSelector(CuratorVault.DuplicateVenue.selector, address(venueA)));
+        vault.updateWithdrawQueue(idx);
+    }
+
+    // ================================================================
+    // Role auths
+    // ================================================================
+
+    function test_RoleAuths() public {
+        // Only owner sets roles.
+        vm.prank(RANDO);
+        vm.expectRevert(CuratorVault.NotOwner.selector);
+        vault.setCurator(RANDO);
+
+        // Only curator submits caps.
+        vm.prank(RANDO);
+        vm.expectRevert(CuratorVault.NotCurator.selector);
+        vault.submitCap(address(venueA), 1e18);
+
+        // Only allocator sets queues.
+        address[] memory q = new address[](0);
+        vm.prank(RANDO);
+        vm.expectRevert(CuratorVault.NotAllocator.selector);
+        vault.setSupplyQueue(q);
+
+        // Guardian cannot raise caps (revoke-only): submitCap by guardian fails.
+        vm.prank(GUARDIAN);
+        vm.expectRevert(CuratorVault.NotCurator.selector);
+        vault.submitCap(address(venueA), 1e18);
+    }
+
+    function test_ConstructorRejectsBadTimelock() public {
+        vm.expectRevert(CuratorVault.TimelockOutOfBounds.selector);
+        new CuratorVault(
+            CuratorVault.CoreParams({
+                owner: OWNER,
+                asset: address(usdc),
+                name: "x",
+                symbol: "x",
+                cdt: address(cdt),
+                registry: address(registry),
+                drawTracker: address(drawTracker),
+                revenueDistributor: REVDIST,
+                timelock: 1 hours, // < MIN_TIMELOCK
+                bufferTargetWad: 0
+            })
+        );
+    }
+
+    // ---------------- internal helpers ----------------
+
+    function _accrueVenueYield(MockVenue venue, uint256 amount) internal {
+        // Mint to this test, approve, and donate into the venue as yield.
+        usdc.mint(address(this), amount);
+        usdc.approve(address(venue), amount);
+        venue.accrueYield(amount);
+    }
+
+    function _wireEngine() internal {
+        vm.prank(OWNER);
+        vault.setRedemptionEngine(ENGINE);
+    }
+}

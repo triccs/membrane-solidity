@@ -26,6 +26,8 @@ import {LtvDisco} from "../contracts/LtvDisco.sol";
 import {Acquisition} from "../contracts/Acquisition.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
 import {CapController} from "../contracts/CapController.sol";
+import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
+import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
 
 /// @title  DeployFullSystem
 /// @notice Full 15+-organ Membrane deploy: the liquidation core
@@ -189,6 +191,8 @@ contract DeployFullSystem is Script {
         Acquisition acquisition;
         Transmuter transmuter;
         CapController capController;
+        CuratorRegistry curatorRegistry;
+        CuratorVaultFactory curatorFactory;
     }
 
     function run() external {
@@ -367,6 +371,14 @@ contract DeployFullSystem is Script {
 
         s.capController = new CapController(address(s.transmuter));
 
+        // Curator layer (PORT-ONLY, W2 — docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md):
+        // the constructor-based curator-vault factory + the economic registry.
+        // The factory is the registry's IFactoryView listing gate (curator
+        // vaults are constructor-immutable, so the clone/UUPS DeploymentVault
+        // factory doesn't fit — see CuratorVaultFactory NatSpec).
+        s.curatorFactory = new CuratorVaultFactory();
+        s.curatorRegistry = new CuratorRegistry(owner, gov, IERC20(address(s.cdt)));
+
         // ---------- roles ----------
         // CDT: debt mints on borrow; cdp/debt/liqQueue/revdist all burn at runtime
         // (queue consumes bidder CDT; revdist.absorbFromReserve burns the reserve).
@@ -541,6 +553,27 @@ contract DeployFullSystem is Script {
         s.points.setManagerSource(address(s.disco), true);
         s.points.setActionSource(address(s.engine), true);
         s.points.setActionSource(address(s.governance), true);
+
+        // Curator layer wiring lives in its own frame (_wireCurator) to keep
+        // _wire's stack margin comfortable under coverage instrumentation.
+        _wireCurator(s);
+    }
+
+    /// @dev Curator layer wiring (PORT-ONLY, W2). The registry gates listing
+    ///      on the curator vault factory and routes slashed bond CDT through
+    ///      the RevenueDistributor — so it MUST be allowlisted via
+    ///      setRevenueSource (R-1) or every slash reverts NotAuthorized. The
+    ///      redemption engine is the SOLE slasher and ships in W3; it is
+    ///      wired zero here (slash reverts NotRedemptionEngine until then —
+    ///      never a silent no-op).
+    function _wireCurator(Sys memory s) internal {
+        s.curatorRegistry.initialize(
+            address(s.revdist), address(s.curatorFactory), address(0) /* redemption engine, W3 */
+        );
+        s.revdist.setRevenueSource(address(s.curatorRegistry), true);
+
+        // W4: wire the draw tracker's vault-auth source (SET-ONCE, HP-23).
+        s.transmuter.setCuratorRegistry(address(s.curatorRegistry));
     }
 
     /// @dev Cross-organ authorization conformance — a mis-wire here fails the
@@ -594,6 +627,28 @@ contract DeployFullSystem is Script {
         );
         require(s.vesting.founder() != address(0), "DEPLOY: vesting.founder unset");
         require(s.founderRevenue.owner() == s.vesting.founder(), "DEPLOY: founderRevenue.owner != founder");
+
+        // Curator layer (PORT-ONLY, W2): the registry must be initialized with
+        // the factory + revdist wiring, and allowlisted as a RevenueDistributor
+        // revenue source or every bond `slash` reverts NotAuthorized on the
+        // `recordRevenue` hand-off.
+        require(s.curatorRegistry.isInitialized(), "DEPLOY: curatorRegistry not initialized");
+        require(
+            s.curatorRegistry.vaultFactory() == address(s.curatorFactory),
+            "DEPLOY: curatorRegistry.vaultFactory != factory"
+        );
+        require(
+            s.transmuter.curatorRegistry() == address(s.curatorRegistry),
+            "DEPLOY: transmuter.curatorRegistry"
+        );
+        require(
+            s.curatorRegistry.revenueDistributor() == address(s.revdist),
+            "DEPLOY: curatorRegistry.revenueDistributor != revdist"
+        );
+        require(
+            s.revdist.revenueSources(address(s.curatorRegistry)),
+            "DEPLOY: curatorRegistry not allowlisted as revenue source"
+        );
     }
 
     function _log(Sys memory s) internal pure {
@@ -618,5 +673,7 @@ contract DeployFullSystem is Script {
         console2.log("Acquisition", address(s.acquisition));
         console2.log("Transmuter", address(s.transmuter));
         console2.log("CapController", address(s.capController));
+        console2.log("CuratorVaultFactory", address(s.curatorFactory));
+        console2.log("CuratorRegistry", address(s.curatorRegistry));
     }
 }

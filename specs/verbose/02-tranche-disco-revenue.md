@@ -2268,4 +2268,85 @@ Flat list — `ID | statement | affected | difficulty`.
 
 ---
 
+## 9. W4 — per-vault transmuter draw/retire tracker (HP-12/13/23)
+
+**Artifact:** `Transmuter.sol` implements `ITransmuterDrawTracker`
+(`contracts/interfaces/ITransmuterDrawTracker.sol`) — the W2/W4 seam for the
+deployment-vault honey-pot model (`docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md`
+HP-12/13/14/23/51). PORT-ONLY: no Rust analogue. Tests:
+`test/TransmuterDrawTracker.t.sol` (16). Consumer: `CuratorVault.rebalanceBuffer`
+(`contracts/vaults/CuratorVault.sol:553`).
+
+### 9.1 State
+
+| Slot | Semantic |
+|---|---|
+| `address public curatorRegistry` | `ICuratorRegistryMin` (local minimal interface — `isListed(vault)`). SET-ONCE via `setCuratorRegistry` (owner-gated; re-point reverts `RegistryAlreadyWired`; zero reverts `ZeroAddress`). While zero, `drawForVault`/`retireForVault` revert `NotWired` — never no-op (house sink convention). |
+| `mapping(address => uint256) public override drawnOf` | Per-vault cumulative GROSS CDT→USDC drawn. Monotone; profits never decrease it (HP-23). |
+| `mapping(address => uint256) public override retiredOf` | Per-vault cumulative USDC→CDT retired. Capped by `drawnOf`. |
+
+### 9.2 Shared swap engine
+
+`transmute` and the two vault entrypoints share `_transmuteCore(cdtIn, amount,
+recipient, gated, feeExempt, publicPath)`. The public `transmute` calls it with
+`(gated=true, feeExempt=false, publicPath=true)` — behaviour unchanged except
+the fee source (§9.4). Flags:
+
+- `gated` — apply the STEP-1 CDT→paired restriction (self/CDP). OFF for
+  `drawForVault` (registry already authorized; HP-12: a listed vault reaches
+  CDT→USDC ONLY through `drawForVault`, never through the public gate).
+- `feeExempt` — force zero fee (vault draw + retire; mirrors the CDP exemption).
+- `publicPath` — true ⇒ apply the HP-13 utilization-curve fee on `!cdtIn`,
+  enforce the STEP-2b monotone LP floor, and increment
+  `cumulativePairedSwappedIn`. false ⇒ vault-internal: the retire path is EXEMPT
+  from both the floor and the accumulator (HP-23 — budget is `retiredOf ≤ drawnOf`).
+
+### 9.3 Entry points
+
+- **`drawForVault(uint256 cdtIn) → usdcOut`** — auth `_requireListedVault`
+  (`NotWired` if unset, `NotListedVault` if not listed). Runs the `cdtIn=true`
+  swap fee-exempt: vault transfers CDT in, receives USDC. Bounded by live paired
+  balance — partial NOT allowed (`InsufficientPairedBalance` on shortfall; the
+  vault checks first, HP-51 direction). `drawnOf[vault] += usdcOut` (1:1,
+  fee-exempt ⇒ `usdcOut == CDT converted`). Emits `VaultDrawn`.
+- **`retireForVault(uint256 usdcIn) → cdtOut`** — same auth. Reverts
+  `RetireExceedsBudget(retiredAfter, drawn)` if `retiredOf + usdcIn > drawnOf`
+  (HP-23: external-USDC deposits create no budget). Runs the `!cdtIn` swap
+  fee-exempt AND `publicPath=false` (exempt from the STEP-2b floor + accumulator).
+  `retiredOf[vault] = retiredAfter`. Per-call invariant assert
+  `retiredOf[v] ≤ drawnOf[v]` (`InvariantViolation_RetireGtDraw`). Emits `VaultRetired`.
+- **`currentUtilizationFeeWad() → uint256`** — view over §9.4.
+
+### 9.4 HP-13 utilization curve (`_currentUtilizationFeeWad`)
+
+```
+u   := cumulativePairedSwappedIn × 1e18 / max(cumulativePairedDeposited, 1)   // WAD, ∈ [0,1] by the STEP-2b floor
+fee := baseFee + (MAX_USAGE_FEE − baseFee) × u²                              // u² via mulDiv (u·u/1e18)
+```
+
+`baseFee = config.usage_fee`, ceiling `MembraneConstants.MAX_USAGE_FEE`
+(`5e16`). Floor `mulRatio` (OZ `mulDiv`, floor rounding). Monotone in `u`;
+equals `baseFee` at `u=0` and `MAX_USAGE_FEE` at `u=1`; never exceeds the cap
+(`baseFee ≤ MAX_USAGE_FEE` is a config invariant, so `MAX−base ≥ 0`). Applied on
+the PUBLIC USDC→CDT path only (`!cdtIn && publicPath`) in place of the flat
+`usage_fee`; the CDT→USDC public path does not exist for non-exempt callers, and
+LP/vault flows are unaffected. **Reconciliation:** at `u=0` the curve reduces
+EXACTLY to the flat `usage_fee`, and `u=0` holds whenever no USDC LP has been
+swapped in (`cumulativePairedDeposited==0 ⇒` early-return `baseFee`, else
+`swappedIn==0`), so every existing flat-fee fixture stays green — the curve only
+diverges upward once the recall budget is being consumed. Cites HP-13 /
+`CAPITAL_LOSS_SURFACE.md` HP-A5.
+
+### 9.5 Added invariants
+
+| ID | Statement | Site |
+|---|---|---|
+| VO-41 | `retiredOf[v] ≤ drawnOf[v]` for every touched vault (per-call assert) | `retireForVault` |
+| VO-42 | `drawnOf[v]` / `retiredOf[v]` monotone non-decreasing | `drawForVault`, `retireForVault` |
+| VO-43 | `curatorRegistry` write-once (zero → nonzero, never re-pointed) | `setCuratorRegistry` |
+| VO-44 | `_currentUtilizationFeeWad()` monotone in `u`, `∈ [usage_fee, MAX_USAGE_FEE]`, `== usage_fee` at `u=0` | `_currentUtilizationFeeWad` |
+| VO-45 | Vault retire does NOT increment `cumulativePairedSwappedIn` (accumulator exempt) | `retireForVault` via `_transmuteCore(publicPath=false)` |
+
+---
+
 *End of spec. Next layer: `03-cdp-collateral-liquidation.md`.*

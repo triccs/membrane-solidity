@@ -357,17 +357,16 @@ library CdpInternal {
     //
     // Port of /Users/EBmic/membrane-core/contracts/cdp/src/rates.rs.
     //
-    // REMEDIATION (Major-C-1) — the per-asset destination-rate path is
-    // LIVE: `insuranceRatio` + `lendingPoolComparativeRate` +
-    // `discoComparativeRate` + `averageInducedRate` compose the
-    // §4 averaged induction model from
-    // `specs/AUTONOMOUS_COLLATERAL.md`. The CPC controller
-    // (`applyCreditPriceController`) ports the credit-price-rate
-    // delta from `rates.rs:765-843`. Exponential smoothing toward the
-    // destination is implemented by `adaptiveSmoothRate` (below; Rust
-    // `rates.rs:60-109`). Cdp.sol's `_refreshAdaptiveRate(denom)` is
-    // the storage-bound caller and reads the CDT price through
-    // `_creditPriceForController` (oracle with governance fallback).
+    // DESTINATION SWAP (W1 Stage 3, 2026-07-21 — HP-35 / HP-35b): the §4
+    // Disco/lending-pool comparative-rate destination math (`insuranceRatio`,
+    // `lendingPoolComparativeRate`, `discoComparativeRate`,
+    // `averageInducedRate`) was DELETED. The destination is now the
+    // avoidance-rate seam read in Cdp.sol's `_refreshAdaptiveRate(denom)`
+    // (`IAvoidanceRateSource`, config fallback until W3 ships). Exponential
+    // smoothing toward the destination is implemented by `adaptiveSmoothRate`
+    // (below; Rust `rates.rs:60-109`). (The under-peg CPC rate-bump
+    // controller was removed 2026-07-21 — peg defense is repay-remint
+    // arbitrage, not a rate bump.)
 
     /// @notice Mirrors Rust `Rates.fixed_rate_caps` aggregate (rates.rs:888).
     ///         The Solidity port packs the three duration buckets into a
@@ -380,18 +379,17 @@ library CdpInternal {
 
     /// @notice Mirrors Rust `Rates` struct from `state.rs:36-43`.
     ///         Fields kept: `base_interest_rate`, `current_adaptive_rate`,
-    ///         `acquisition_bump_rate`, `rates_last_accrued`,
-    ///         `credit_last_accrued`, `negative_rates` toggle,
-    ///         `cpc_margin_of_error`. Per-asset arrays
-    ///         (`current_adaptive_rate[i]`) are flattened into the
-    ///         on-chain SupplyCap entries in Cdp.sol.
+    ///         `rates_last_accrued`, `credit_last_accrued`, `negative_rates`
+    ///         toggle. Per-asset arrays (`current_adaptive_rate[i]`) are
+    ///         flattened into the on-chain SupplyCap entries in Cdp.sol.
+    /// @dev    ACQUISITION BUMP RETIRED (W1 Stage 3, 2026-07-21 — HP-22):
+    ///         `acquisitionBumpRate` was deleted. The acquisition model is
+    ///         retired; peg and regular debt now quote the same weighted
+    ///         adaptive rate.
     struct RatesConfig {
         uint256 baseInterestRate; // DECIMAL_FRACTIONAL/yr (rates.rs base_interest_rate)
         uint256 maxAdaptiveRate; // DECIMAL_FRACTIONAL/yr cap on adaptive curve
         uint256 minAdaptiveRate; // DECIMAL_FRACTIONAL/yr floor on adaptive curve
-        uint256 cpcMultiplier;   // credit-price-rate multiplier (cpc_multiplier, contract.rs:67)
-        uint256 cpcMarginOfError; // tolerance band before CPC kicks in (rates.rs:1081)
-        uint256 acquisitionBumpRate; // rates.rs:417 acquisition bump
         uint256 adjustmentSpeed; // DECIMAL_FRACTIONAL/yr — `adaptive_smooth_rate`
                                  // exponential decay coefficient. Rust
                                  // `IRMConfig.adjustment_speed` (rates.rs:60-109).
@@ -399,32 +397,25 @@ library CdpInternal {
     }
 
     /// @notice Computes the per-position EFFECTIVE borrow rate for a new
-    ///         rate-segment minting. Mirrors the Rust
-    ///         `update_rate_indices` → `effective_rates[i]` formula
-    ///         (rates.rs:415-424) for the simplified variable-rate-only
-    ///         port — the position pays the basket-weighted current
-    ///         adaptive rate plus the acquisition bump.
+    ///         rate-segment minting. The position pays the basket-weighted
+    ///         current adaptive rate, clamped into [min, max].
     ///
-    /// @dev   STEP-BY-STEP (rates.rs:413-424):
-    ///        - smoothed_rate ← variable adaptive rate (here we read the
-    ///          basket's current_adaptive_rate snapshot; Cdp.sol stores
-    ///          a per-asset map and computes the value-weighted average
+    /// @dev   ACQUISITION BUMP RETIRED (W1 Stage 3, 2026-07-21 — HP-22):
+    ///        the per-asset `acquisition_bump_rate * (1 / max_LTV)` term
+    ///        (rates.rs:417-423) and its `weightedInvLtv` argument were
+    ///        deleted. The rate is now the smoothed weighted adaptive rate
+    ///        alone.
+    ///        - smoothed_rate ← variable adaptive rate (Cdp.sol stores a
+    ///          per-asset map and computes the value-weighted average
     ///          before calling).
-    ///        - For each asset: effective_rate = smoothed_rate
-    ///                                          + acquisition_bump_rate * (1 / max_LTV)
-    ///        - Apply per-user discount via SystemDiscounts at accrual time
-    ///          (NOT here — discount is applied in `applyDiscount` when
-    ///          `accrue()` runs).
-    ///
-    ///        REMEDIATION (Major-C-1 / smoothing): the destination-rate
-    ///        loop is live in Cdp.sol's `_refreshAdaptiveRate(denom)`,
-    ///        which averages the §4(a) Disco lender-tally rate and
-    ///        §4(b) TVL-standardized insurance-ratio rate (helpers
-    ///        below) and exponentially smooths toward the destination
-    ///        via `adaptiveSmoothRate` (Rust `rates.rs:60-109`).
+    ///        - Per-user discount via SystemDiscounts is applied at accrual
+    ///          time (NOT here — see `applyDiscount` when `accrue()` runs).
+    ///        The destination-rate refresh is live in Cdp.sol's
+    ///        `_refreshAdaptiveRate(denom)`, which reads the avoidance-rate
+    ///        seam and exponentially smooths via `adaptiveSmoothRate`
+    ///        (Rust `rates.rs:60-109`).
     function computeBorrowRate(
         uint256 weightedAdaptiveRate,
-        uint256 weightedInvLtv,
         RatesConfig memory cfg
     ) internal pure returns (uint256 rate) {
         // [STEP 1: smoothed_rate base]
@@ -432,33 +423,14 @@ library CdpInternal {
         // smoothed adaptive rate. We feed the caller-computed weighted
         // adaptive rate (Cdp.sol computes weighted average of the
         // per-asset adaptive_rate map by the position's collateral
-        // ratios — see `Cdp._weightedAdaptiveRate`).
+        // ratios).
         rate = weightedAdaptiveRate == 0 ? cfg.baseInterestRate : weightedAdaptiveRate;
         // [/STEP 1]
 
-        // [STEP 2: acquisition bump]
-        // rates.rs:417-423 — adds `acquisition_bump_rate * (1 / max_LTV)`,
-        // applied PER ASSET then value-weighted (rates.rs weights the
-        // per-asset peg_rate_index, not the LTV). The caller therefore
-        // passes `weightedInvLtv = Σ weight_i * (1 / max_LTV_i)` so this
-        // multiply reproduces `weighted_avg(1/LTV)` exactly — avoiding the
-        // Jensen gap of `1 / weighted_avg(LTV)`.
-        // The bump scales INVERSELY with LTV: riskier (low-LTV) collateral
-        // pays a larger bump, matching the base destination rate which is
-        // also `base_interest_rate * (1 / max_LTV)` (rates.rs:555).
-        // Fixed-point: bump = bumpRate * weightedInvLtv / 1e18.
-        if (cfg.acquisitionBumpRate > 0 && weightedInvLtv > 0) {
-            uint256 bump = MembraneMath.mulRatio(
-                cfg.acquisitionBumpRate, weightedInvLtv, MembraneConstants.DECIMAL_FRACTIONAL
-            );
-            rate += bump;
-        }
-        // [/STEP 2]
-
-        // [STEP 3: clamp to [min, max]]
+        // [STEP 2: clamp to [min, max]]
         if (rate < cfg.minAdaptiveRate) rate = cfg.minAdaptiveRate;
         if (rate > cfg.maxAdaptiveRate) rate = cfg.maxAdaptiveRate;
-        // [/STEP 3]
+        // [/STEP 2]
     }
 
     /// @notice Interest accrued by one rate segment over `elapsed` seconds.
@@ -490,182 +462,26 @@ library CdpInternal {
     }
 
     // =================================================================
-    // === AdaptiveCurveIRM — REMEDIATION (Major-C-1) port shell      ==
+    // === AdaptiveCurveIRM — smoothing + destination seam            ==
     // =================================================================
     //
-    // Port targets in `/Users/EBmic/membrane-core/contracts/cdp/src/rates.rs`:
-    //   - `get_interest_rates`           (rates.rs:470-721)
-    //     ↳ insurance_ratio + comparative destination rate
+    // Port target in `/Users/EBmic/membrane-core/contracts/cdp/src/rates.rs`:
     //   - `adaptive_smooth_rate`         (rates.rs:60-109)
-    //     ↳ exp-smoothing toward destination rate (deferred)
-    //   - `get_credit_rate_of_change`    (rates.rs:765-843)
-    //     ↳ credit-price-rate controller hook
+    //     ↳ exp-smoothing toward the destination rate.
     //
-    // Per `specs/AUTONOMOUS_COLLATERAL.md` §4 the on-chain rate-induction
-    // model is the AVERAGE of:
-    //   (a) Disco's comparative-supply ratio for the asset, AND
-    //   (b) the lending pool's comparative ratio for the asset.
-    // Both are bounded; the cap is enforced AFTER the average.
-    //
-    // The helpers below are `internal pure` so the CDP contract supplies
-    // the chain reads (Disco totals, supply-cap TVL, basket aggregates)
-    // and the library does the math.
+    // DESTINATION SWAP (W1 Stage 3, 2026-07-21 — HP-35 / HP-35b):
+    //   `insuranceRatio`, `lendingPoolComparativeRate`, `discoComparativeRate`
+    //   and `averageInducedRate` (the §4 Disco/lending-pool comparative-rate
+    //   destination math) were DELETED. The destination is now the
+    //   avoidance-rate seam read in Cdp.sol's `_refreshAdaptiveRate`
+    //   (`IAvoidanceRateSource`, config fallback until W3 ships). The
+    //   surviving library math is the exponential smoothing below.
 
-    /// @notice TVL-standardized insurance ratio for one asset.
-    /// @dev    Mirrors Rust `get_interest_rates` insurance_ratio computation
-    ///         (`rates.rs:530-543`):
-    ///         `insurance_ratio = deposit_ratio / tvl_ratio`.
-    ///         If `tvl_ratio` is zero we return zero (caller should treat
-    ///         it as "no signal — fall back to base rate"). If
-    ///         `deposit_ratio` is zero the ratio is zero too (asset has
-    ///         no Disco backing => higher comparative rate, handled
-    ///         downstream by inverting the ratio).
-    ///
-    /// @param assetDeposit Raw Disco deposit total for this asset
-    ///                     (`ILtvDiscoRateView.comparativeSupply(asset)`).
-    /// @param totalDeposit Sum of Disco deposits across the basket.
-    /// @param assetTvl     This asset's TVL (price × amount).
-    /// @param totalTvl     Basket TVL across all collateral assets.
-    /// @return ratio       DECIMAL_FRACTIONAL units; 1e18 == perfectly
-    ///                     insured relative to TVL share.
-    function insuranceRatio(
-        uint256 assetDeposit,
-        uint256 totalDeposit,
-        uint256 assetTvl,
-        uint256 totalTvl
-    ) internal pure returns (uint256 ratio) {
-        if (totalDeposit == 0 || totalTvl == 0 || assetTvl == 0) return 0;
-        // deposit_ratio = assetDeposit * 1e18 / totalDeposit  (DECIMAL_FRACTIONAL)
-        uint256 depositRatio = MembraneMath.mulRatio(
-            assetDeposit, MembraneConstants.DECIMAL_FRACTIONAL, totalDeposit
-        );
-        // tvl_ratio = assetTvl * 1e18 / totalTvl
-        uint256 tvlRatio = MembraneMath.mulRatio(
-            assetTvl, MembraneConstants.DECIMAL_FRACTIONAL, totalTvl
-        );
-        if (tvlRatio == 0) return 0;
-        // ratio = depositRatio / tvlRatio (still DECIMAL_FRACTIONAL units
-        // because mulRatio applies the 1e18 scale).
-        return MembraneMath.mulRatio(depositRatio, MembraneConstants.DECIMAL_FRACTIONAL, tvlRatio);
-    }
-
-    /// @notice Per-asset destination rate from the lending pool comparative
-    ///         ratio (the §4(b) input to the averaged induction).
-    /// @dev    Mirrors Rust `get_interest_rates` (rates.rs:553-585):
-    ///         the most-insured asset earns `base * (1 / max_LTV)`; less
-    ///         insured assets are penalized by `base * (highest_insurance
-    ///         / asset_insurance)`. In the Solidity per-position refresh
-    ///         we only have the position's own ratio in scope, so we
-    ///         collapse the multi-asset comparison to:
-    ///
-    ///           lendingPoolRate = base * (1e18 / max(insuranceRatio, 1))
-    ///
-    ///         which preserves the inverted-ratio penalty: assets that
-    ///         are under-insured relative to their TVL share get a higher
-    ///         rate. The hard cap `MAX_INTEREST_RATE_BPS` is applied by
-    ///         the caller after averaging with the Disco input.
-    function lendingPoolComparativeRate(
-        uint256 baseInterestRate,
-        uint256 insurance
-    ) internal pure returns (uint256) {
-        if (insurance == 0) {
-            // No deposit signal — treat as max-pressure (asset is unbacked
-            // relative to TVL share). Cap at MAX_INTEREST_RATE_BPS later.
-            return MembraneConstants.MAX_INTEREST_RATE_BPS;
-        }
-        if (insurance >= MembraneConstants.DECIMAL_FRACTIONAL) {
-            // Well-insured (≥ pro-rata share). Rate stays at base.
-            return baseInterestRate;
-        }
-        // Under-insured: scale base UP by the inverse ratio.
-        //   rate = base * 1e18 / insurance
-        return MembraneMath.mulRatio(baseInterestRate, MembraneConstants.DECIMAL_FRACTIONAL, insurance);
-    }
-
-    /// @notice Per-asset destination rate from Disco's lender-tally feed
-    ///         (the §4(a) input to the averaged induction).
-    /// @dev    `queryAverageLTV(asset)` returns the Disco post-slash
-    ///         effective ratio in DECIMAL_FRACTIONAL units (1e18 == full
-    ///         backing, 0 == nothing left). When that drops, the asset
-    ///         needs a HIGHER rate to compensate. Inversion mirrors the
-    ///         §4 Disco-side input.
-    ///
-    ///         When Disco returns 0 we treat it as "no signal" (returns
-    ///         base) so a bootstrap fixture with no MBRN does not
-    ///         immediately peg the rate to 100%.
-    function discoComparativeRate(
-        uint256 baseInterestRate,
-        uint256 discoLtv
-    ) internal pure returns (uint256) {
-        if (discoLtv == 0) return baseInterestRate;
-        if (discoLtv >= MembraneConstants.DECIMAL_FRACTIONAL) return baseInterestRate;
-        // rate = base * 1e18 / discoLtv. Lower coverage ⇒ higher rate.
-        return MembraneMath.mulRatio(baseInterestRate, MembraneConstants.DECIMAL_FRACTIONAL, discoLtv);
-    }
-
-    /// @notice Spec §4 averaging primitive + global hard cap.
-    /// @dev    `induced = (a + b) / 2`, then cap at MAX_INTEREST_RATE_BPS.
-    ///         Saturating at the cap matches `rates.rs:574-576`
-    ///         (`if comparative_rate > config.irm_config.max_adaptive_rate`).
-    function averageInducedRate(uint256 a, uint256 b, uint256 maxAdaptiveRate)
-        internal
-        pure
-        returns (uint256 rate)
-    {
-        rate = (a + b) >> 1;
-        uint256 cap = MembraneConstants.MAX_INTEREST_RATE_BPS;
-        if (maxAdaptiveRate != 0 && maxAdaptiveRate < cap) cap = maxAdaptiveRate;
-        if (rate > cap) rate = cap;
-    }
-
-    /// @notice Credit-price-rate controller delta.
-    /// @dev    Mirrors Rust `get_credit_rate_of_change` (rates.rs:765-843)
-    ///         + the embedded controller block in `rates.rs:1057-1112`.
-    ///         If the CDT price strays beyond the `margin` band from the
-    ///         peg (1e18), the borrow rate is bumped by `multiplier *
-    ///         |delta|`. Bumps UP when price < peg (encourage repayment
-    ///         to reduce supply), DOWN when price > peg.
-    ///
-    ///         All inputs in DECIMAL_FRACTIONAL. Returns the bumped rate.
-    ///
-    ///         When `multiplier == 0` (governance disables CPC) or the
-    ///         price is within `[1-margin, 1+margin]`, the input rate is
-    ///         returned unchanged. Bootstrap-safe: callers that have not
-    ///         wired a credit-price oracle pass `creditPrice = 1e18` and
-    ///         the function is a no-op.
-    function applyCreditPriceController(
-        uint256 inputRate,
-        uint256 creditPrice,
-        uint256 targetPrice,
-        uint256 margin,
-        uint256 multiplier
-    ) internal pure returns (uint256) {
-        if (multiplier == 0 || targetPrice == 0) return inputRate;
-        // Compute |delta / target| in DECIMAL_FRACTIONAL units.
-        uint256 absDelta;
-        bool below;
-        if (creditPrice >= targetPrice) {
-            unchecked { absDelta = creditPrice - targetPrice; }
-            below = false;
-        } else {
-            unchecked { absDelta = targetPrice - creditPrice; }
-            below = true;
-        }
-        if (absDelta <= margin) return inputRate;
-        // bump = multiplier * (absDelta - margin) / target  (DECIMAL_FRACTIONAL)
-        uint256 excess;
-        unchecked { excess = absDelta - margin; }
-        uint256 bump = MembraneMath.mulRatio(multiplier, excess, targetPrice);
-        if (below) {
-            uint256 bumped = inputRate + bump;
-            if (bumped > MembraneConstants.MAX_INTEREST_RATE_BPS) {
-                bumped = MembraneConstants.MAX_INTEREST_RATE_BPS;
-            }
-            return bumped;
-        }
-        if (bump >= inputRate) return 0;
-        unchecked { return inputRate - bump; }
-    }
+    // NOTE (2026-07-21, Stage 2 removal): `applyCreditPriceController`
+    // (the under-peg rate-bump controller) was removed. Peg defense is
+    // repay-remint arbitrage + inventory bounds, not a rate bump. The
+    // surviving interest machinery (adaptive smoothing, base/min/max
+    // adaptive, fixed-rate segments) is untouched.
 
     // =================================================================
     // === Exponential smoothing — REMEDIATION (CDP-rates-smoothing) ===

@@ -1456,8 +1456,11 @@ to market signals without admin input. Examples: `currentMaxLTV(a)`,
 `induced_rate(a)`, credit-price controller (CPC), `senior_haircut_
 claim[a]`, `deposit_loss_index[a]`.
 
-**CPC (Credit-Price Controller).** The continuous credit-price target
-controller in `CdpInternal.applyCreditPriceController`.
+**CPC (Credit-Price Controller).** [removed 2026-07-21 — the under-peg
+rate-bump controller (`CdpInternal.applyCreditPriceController`) was
+deleted; peg defense is repay-remint arbitrage + inventory bounds, not a
+rate bump. `CPC_TARGET_CREDIT_PRICE` / `creditPriceSnapshot` survive only
+for debt-valuation/solvency reads via `_creditPriceForController`.]
 
 **TWAL.** Time-Weighted Average Liquidity. Sampled from Uniswap V3
 pool depth; feeds supply caps. Source: `contracts/TwalOracle.sol`.
@@ -1559,6 +1562,107 @@ Flat list of every protocol-level property. Per-contract specs
 | INV-7.2 | `P_const` values pinned in `contracts/lib/Constants.sol` | each constant | low | done |
 | INV-7.3 | `P_carg` votes are weighted by capital-at-risk in the relevant asset | governance vote module | medium | future |
 | INV-7.4 | `P_control` recomputes on-chain without admin input | each control system | medium | partial (CDP C-1 partial; CPC oracle TODO) |
+
+---
+
+## 10. The curator layer (PORT-ONLY) {#curator-layer}
+
+<a id="sec-10"></a>
+
+Added W2 (2026-07-21). PORT-ONLY — **no Rust / CosmWasm analogue**; the design
+of record is `docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md` (HP-N rulings) and
+`docs/W2-SCAFFOLD.md`. Registered in the KNOWN-BY-DESIGN register
+(`audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`, "Curator layer — W2"); parity
+audits must not flag it as drift. `.qnt` specs are intentionally not extended
+(N4). This is the honey-pot *deployment-vault* market: curators run bonded
+ERC-4626 vaults over protocol venue wrappers, are ranked by realized payments,
+and are slashed on failed redemptions.
+
+### 10.1 Organs {#curator-organs}
+
+- **`CuratorVaultFactory`** (`contracts/CuratorVaultFactory.sol`) — trivial
+  CREATE2 factory. `createCuratorVault(params, salt)` deploys
+  `new CuratorVault{salt}` and records `isCuratorVault[addr]=true`.
+  `isFactoryVault` is an ALIAS of `isCuratorVault` so the registry's committed
+  `IFactoryView` listing gate consumes this factory unchanged. Constructor-based,
+  so — unlike the clone/UUPS `DeploymentVaultFactory` — there is **no funded
+  conformance probe**: `CuratorVault` is fully immutable (no proxy, no upgrade
+  path), CREATE2 fixes the creation bytecode, and the template audit covers each
+  byte-identical instance (HP-52).
+- **`CuratorRegistry`** (`contracts/CuratorRegistry.sol`) — the economic organ:
+  listing (factory-gated), CDT bonds → AUM-cap curve, the trailing-realized
+  payment ledger with 0.5% buckets, and bond slashing. SET-ONCE wired to the
+  RevenueDistributor + factory (+ redemption engine, zero until W3). Bond-curve /
+  slash-cap / bucket-width are **code constants with no setters**
+  (`specs/CAPITAL_LOSS_SURFACE.md` HP-A1/A2).
+- **`CuratorVault`** (`contracts/vaults/CuratorVault.sol`) — ERC-4626 over
+  venue-address-keyed wrappers, non-transferable shares, decimals-offset
+  inflation defense, net-zero reallocate, gains-only profit tracker, CDT buffer,
+  in-place `serveRedemption`. Reimplemented from MetaMorpho SHAPE only
+  (`docs/CURATOR-LAYER-MAPPING.md`), not forked.
+
+### 10.2 Who-calls-whom {#curator-wiring}
+
+| Edge | Call | Auth | Anchor |
+|---|---|---|---|
+| factory → vault | `new CuratorVault{salt}` (CREATE2) | permissionless | HP-52 |
+| registry → factory | `IFactoryView.isFactoryVault(vault)` on `list` | — (view gate) | — |
+| vault → registry | `recordPayment(self, amt)` after `settleProtocolPayment` | listed vault, self | HP-5/38c |
+| vault → registry | `declareRate` / `setAum` | listed vault, self | HP-5 |
+| vault → registry | `bondCurve` / `aumCap` reads | — (view) | HP-7/37c |
+| engine → registry | `slash(vault, failedAmount)` (W3) | redemption engine ONLY | HP-8 |
+| registry → revdist | `safeTransfer` + `recordRevenue("CDT", slashed)` | must be on `revenueSources` allowlist (R-1) | HP-8 |
+| vault → drawTracker | `drawForVault` buffer re-conversion (seam) | — (W4 Transmuter M3) | HP-23 |
+| engine → vault | `serveRedemption(usdc, cdtIn, lender)` (W3) | redemption engine ONLY | HP-3 |
+
+Deploy wiring (`script/DeployFullSystem.s.sol`): registry
+`constructor(owner, gov, cdt)`; `initialize(revdist, curatorFactory,
+address(0) /* engine, W3 */)`; then
+`revdist.setRevenueSource(registry, true)` — **required**, or every `slash`
+reverts `NotAuthorized` on the `recordRevenue` hand-off. `_assertConformance`
+asserts the registry is initialized with the factory + revdist addresses and is
+allowlisted as a revenue source.
+
+### 10.3 Registry state (selected) {#curator-registry-state}
+
+| Var | Meaning | Anchor |
+|---|---|---|
+| `isListed[v]` / `allVaults` | listing set + enumeration | — |
+| `bondOf[v]` / `totalBonded` | segregated CDT bond; conservation vs held balance | HP-8 |
+| `lastRampReset[v]` | reputation clock (listing or last slash) | HP-29/37c |
+| `declaredRate[v]` / `lastDeclareTime[v]` | declared % + 7d gate | HP-5 |
+| `reportedAum[v]` | ranking denominator + bucket weight | HP-5 |
+| `bucketIndexOf[v]` / `inBucketSet[v]` | settled 0.5% bucket membership | HP-25 |
+| `pendingUnbond[v]` | winddown (lower cap + 7d delay) | HP-27 |
+
+Constants: `BASE_CAP = 100_000e18`, curve `20e16 → 5e16` linear over
+`RAMP_DURATION_S = 90 days`, `BUCKET_WIDTH_WAD = 5e15` (0.5%),
+`SLASH_DIVISOR = 10`, `PAYMENT_SLOTS = 30` daily ring-buffer slots.
+
+### 10.4 Invariants {#curator-invariants}
+
+Predicates in `contracts/invariants/CuratorRegistryInvariants.sol`; runtime
+`_checkInvariants` + per-vault asserts on the money paths; fuzzed by
+`test/invariants/CuratorRegistryInvariants.t.sol`.
+
+| ID | Predicate | Cost | Cross-ref |
+|---|---|---|---|
+| bond conservation | `cdt.balanceOf(registry) ≥ totalBonded` | cheap | INV-1 |
+| ramp bounded | `rampOf(v) ∈ [0, 1e18]` | cheap | HP-37c |
+| curve bounded | `bondCurveWad ∈ [5e16, 20e16]` | cheap | HP-37c |
+| cap monotone | `aumCap(v) ≥ BASE_CAP` for listed | cheap | HP-7 |
+| bucket = rate/width | `bucketOf(v) == realizedRate(v) / BUCKET_WIDTH_WAD` | cheap | HP-25 |
+| owner ≠ governance | two-role split | structural | INV-1 |
+
+### 10.5 Cross-cut with W1 rate machinery {#curator-w1-seam}
+
+The W1 removals (CreditPriceController + CdtOracle delete, under-peg bump delete,
+interest-*destination* delete) are HP-1 + HP-19: the repay-remint arb floor
+replaces the redemption/CPC peg mechanism, so the redemption queue manages
+liquidity *timing* only. `Cdp.avoidanceRateSource` / `IAvoidanceRateSource` is
+the intentional config-fallback seam that the **W3** redemption engine's
+lowest-bucket AUM-weighted avoidance rate (HP-35b) feeds; unwired
+(`address(0)`) until then by design.
 
 ---
 

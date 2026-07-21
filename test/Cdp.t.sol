@@ -81,6 +81,27 @@ contract MockDiscoQueue is ILtvDiscoQueueAuction {
     }
 }
 
+/// @notice Mock avoidance-rate source (W1 Stage 3 seam). Drives the CDP
+///         adaptive-rate DESTINATION for tests. `shouldRevert` exercises the
+///         hard-revert-on-broken-source contract.
+contract MockAvoidanceRateSource {
+    uint256 public rate;
+    bool public shouldRevert;
+
+    function setRate(uint256 r) external {
+        rate = r;
+    }
+
+    function setShouldRevert(bool v) external {
+        shouldRevert = v;
+    }
+
+    function avoidanceRate() external view returns (uint256) {
+        require(!shouldRevert, "avoidance source down");
+        return rate;
+    }
+}
+
 contract MockJunior is ITransmuterJuniorAbsorber, ITransmuterTrancheView {
     uint256 public absorbedTotal;
     uint256 public capacity;
@@ -150,8 +171,22 @@ contract MockLiquidationEngine is ILiquidationEngine {
     bytes32[] internal _rDenoms;
     uint256[] internal _rAmounts;
 
+    // Optional Step-1.5 venue-recall simulation: fires `applyVenueRecall` during
+    // `liquidate` (as the real engine does), so a test can exercise the
+    // recall + partial-settlement double-retire guard. A LIST so a single
+    // liquidation can recall from multiple venues (the engine loops).
+    uint256[] internal _recallAmts;
+    address[] internal _recallVenues;
+    uint256 internal _recallPid;
+
     function setCdp(address c) external {
         cdpAddr = c;
+    }
+
+    function armRecall(uint256 pid, address venue, uint256 amt) external {
+        _recallPid = pid;
+        _recallVenues.push(venue);
+        _recallAmts.push(amt);
     }
 
     function arm(bytes32 a, uint256 r) external {
@@ -178,6 +213,14 @@ contract MockLiquidationEngine is ILiquidationEngine {
 
     function liquidate(uint256 _mpid, address _mowner, address) external { this.liquidate(_mpid, _mowner); } // Min-2: 3-arg overload
     function liquidate(uint256, address) external {
+        // Step-1.5 venue recall(s) (as the real engine does): drains + retires
+        // the recalled principal inside the CDP, and each recall is ALSO included
+        // in the `armResult` repaid figure below — the CDP must net them out.
+        for (uint256 i = 0; i < _recallAmts.length; ++i) {
+            Cdp(cdpAddr).applyVenueRecall(_recallPid, _recallVenues[i], _recallAmts[i]);
+        }
+        delete _recallAmts;
+        delete _recallVenues;
         if (residualToRecord > 0) {
             Cdp(cdpAddr).recordPendingBadDebt(asset, residualToRecord);
             residualToRecord = 0;
@@ -594,7 +637,7 @@ contract CdpTest is Test {
         uint256 pid = _depositAtom(ALICE, 100e18);
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 50e18);
-        assertEq(cdp.creditMinted(), 50e18);
+        assertEq(cdp.creditMinted(), 50e18); // T3: creditMinted() is position-only (nets out the setUp:362 genesis)
         assertEq(cdp.totalBorrowedAgainst(ATOM), 50e18);
     }
 
@@ -682,57 +725,37 @@ contract CdpTest is Test {
     }
 
     // -----------------------------------------------------------------
-    // REMEDIATION (Major-C-1): currentAdaptiveRate now responds to Disco
-    //
-    // Regression: prior to the fix `currentAdaptiveRate[denom]` was
-    // hard-anchored at `baseInterestRate` regardless of lender tally.
-    // The fix wires `_refreshAdaptiveRate` to consume Disco's
-    // comparativeSupply + queryAverageLTV per spec §4.
+    // W1 Stage 3 (2026-07-21 — HP-35): the adaptive-rate DESTINATION is
+    // now the avoidance-rate seam. The prior test
+    // `test_AdaptiveRate_RespondsToDiscoLenderTally` — which asserted the
+    // destination tracked Disco's comparativeSupply/queryAverageLTV §4
+    // averaging — was DELETED with that destination math. Destination
+    // behaviour is now covered by `test_AvoidanceRateSource_*` below.
     // -----------------------------------------------------------------
-    function test_AdaptiveRate_RespondsToDiscoLenderTally() public {
-        // [Step 1] borrow once at the default Disco tally — bootstrap
-        // path of `adaptiveSmoothRate` jumps directly to destination
-        // (rateLastAccruedAt == 0). Destination at peg ≈ averaged base.
-        uint256 pid = _depositAtom(ALICE, 1_000e18);
-        vm.prank(ALICE);
-        cdp.increaseDebt(pid, ATOM, 10e18);
-        uint256 rateUnderPeg = cdp.currentAdaptiveRate(ATOM);
-
-        // [Step 2] crash Disco's lender tally for ATOM — half-coverage.
-        // discoComparativeRate destination rate doubles (base × 1e18/ltv).
-        mDisco.setAvgLtv(ATOM, 5e17);
-
-        // [Step 3] CDP-rates-smoothing: warp 1 year forward so the
-        // exponential converges meaningfully toward the new destination
-        // — at default `adjustmentSpeed = 1.0/yr` the rate would barely
-        // move with a sub-block elapsed value. The warp lets smoothing
-        // accumulate so the assertion is observable.
-        vm.warp(block.timestamp + 365 days);
-
-        uint256 pid2 = _depositAtom(BOB, 1_000e18);
-        vm.prank(BOB);
-        cdp.increaseDebt(pid2, ATOM, 10e18);
-        uint256 rateUnderStress = cdp.currentAdaptiveRate(ATOM);
-
-        assertGt(rateUnderStress, rateUnderPeg, "Disco crash must push rate up");
-    }
 
     // REGRESSION (CDP-rates-smoothing): exponential smoothing dampens
-    // immediate destination shocks. A back-to-back refresh after a
-    // Disco crash should leave the rate close to the prior value;
-    // a refresh after a long elapsed period should converge much
-    // further toward the destination. Without smoothing the rate
-    // would jump in a single block — exploitable by anyone who can
-    // briefly spike Disco signal.
+    // immediate destination shocks. Re-based on the avoidance-rate
+    // destination (W1 Stage 3): a back-to-back refresh after the wired
+    // source jumps should leave the rate close to the prior value; a
+    // refresh after a long elapsed period should converge much further
+    // toward the destination. Without smoothing the rate would jump in a
+    // single block — exploitable by anyone who can briefly spike the source.
     function test_AdaptiveRate_Smoothing_DampensImmediateShock() public {
+        // [Step 0] wire a mock avoidance source at the base rate so the
+        // destination starts at the established baseline.
+        MockAvoidanceRateSource src = new MockAvoidanceRateSource();
+        src.setRate(5e16); // == cp.baseInterestRate
+        vm.prank(OWNER);
+        cdp.setAvoidanceRateSource(address(src));
+
         // [Step 1] establish a baseline rate snapshot.
         uint256 pid = _depositAtom(ALICE, 1_000e18);
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 10e18);
         uint256 baseline = cdp.currentAdaptiveRate(ATOM);
 
-        // [Step 2] crash Disco signal — destination jumps high.
-        mDisco.setAvgLtv(ATOM, 1e17); // 10% coverage → 10× rate
+        // [Step 2] spike the source — destination jumps high.
+        src.setRate(5e17); // 10× the baseline
 
         // [Step 3] immediate re-borrow (sub-second elapsed). Smoothing
         // says: tiny dt ⇒ tiny exponent ⇒ multiplier ≈ 1. Rate should
@@ -762,51 +785,80 @@ contract CdpTest is Test {
         assertGt(delayedRate, immediateRate, "smoothing: should converge over time");
     }
 
-    // REGRESSION (CDP-rates-cpc-oracle): the CPC controller reads the
-    // CDT price via the wired oracle (keyed by `cdtDenom`). With the
-    // oracle returning a below-peg price + CPC enabled, the rate is
-    // bumped UP per `applyCreditPriceController`.
-    function test_AdaptiveRate_CpcOracle_BumpsRateOnBelowPeg() public {
-        // [Step 1] enable CPC: multiplier > 0, margin = 1%, register CDT
-        // under bytes32("CDT"), price it BELOW peg in the mock oracle.
-        bytes32 cdt = bytes32("CDT");
+    // -----------------------------------------------------------------
+    // W1 Stage 3 — avoidance-rate source seam (HP-35 / HP-35b)
+    // -----------------------------------------------------------------
+
+    event AvoidanceRateSourceSet(address indexed source);
+
+    // SET-ONCE setter: sets once (emitting the event), rejects a zero arg,
+    // and reverts on any second set.
+    function test_AvoidanceRateSource_SetOnce() public {
+        MockAvoidanceRateSource src = new MockAvoidanceRateSource();
+        MockAvoidanceRateSource src2 = new MockAvoidanceRateSource();
+
+        // Zero arg rejected.
         vm.prank(OWNER);
-        cdp.setCdtDenom(cdt);
-        mockOracle.setPrice(cdt, 9e17); // 0.9 = 10 % below peg
-        mockOracle.setUnsafe(cdt, false);
+        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
+        cdp.setAvoidanceRateSource(address(0));
 
-        // CPC config: multiplier=1e18 (1×), margin=1e16 (1 %).
-        vm.startPrank(OWNER);
-        cdp.requestConfigChange(bytes32("cdp.cpc_multiplier"), abi.encode(uint256(1e18)));
-        cdp.requestConfigChange(bytes32("cdp.cpc_margin_of_error"), abi.encode(uint256(1e16)));
-        vm.stopPrank();
-        // Land mid-window: 14d (delay) + 1d (inside the 2d execute window).
-        vm.warp(block.timestamp + 14 days + 1 days);
-        vm.startPrank(OWNER);
-        cdp.executeConfigChange(bytes32("cdp.cpc_multiplier"));
-        cdp.executeConfigChange(bytes32("cdp.cpc_margin_of_error"));
-        vm.stopPrank();
+        // First set succeeds and emits the event.
+        vm.expectEmit(true, false, false, true, address(cdp));
+        emit AvoidanceRateSourceSet(address(src));
+        vm.prank(OWNER);
+        cdp.setAvoidanceRateSource(address(src));
+        assertEq(cdp.avoidanceRateSource(), address(src));
 
-        // [Step 2] first borrow w/o oracle path (cdtDenom unset would
-        // disable; here it IS set + oracle reports below-peg). Smoothing
-        // is bootstrap on first refresh → rate jumps to destination
-        // including the CPC bump.
+        // Second set reverts SET-ONCE.
+        vm.prank(OWNER);
+        vm.expectRevert(Cdp.AvoidanceRateSourceAlreadyWired.selector);
+        cdp.setAvoidanceRateSource(address(src2));
+
+        // Non-owner cannot set (fresh CDP would revert; here it is already
+        // wired, but the auth gate must still fire before the wired check).
+        vm.prank(ALICE);
+        vm.expectRevert();
+        cdp.setAvoidanceRateSource(address(src2));
+    }
+
+    // Destination follows the wired source: the rate converges toward the
+    // source value under smoothing, and a reverting source HARD-REVERTS the
+    // borrow flow (no silent fallback once wired).
+    function test_AvoidanceRateSource_DestinationFollowsSourceAndHardReverts() public {
+        MockAvoidanceRateSource src = new MockAvoidanceRateSource();
+        src.setRate(5e16); // == baseInterestRate, matches the unwired baseline
+        vm.prank(OWNER);
+        cdp.setAvoidanceRateSource(address(src));
+
+        // Baseline borrow at the seed rate.
         uint256 pid = _depositAtom(ALICE, 1_000e18);
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 10e18);
-        uint256 withBump = cdp.currentAdaptiveRate(ATOM);
+        uint256 baseline = cdp.currentAdaptiveRate(ATOM);
 
-        // [Step 3] flip oracle to peg. Future destination should be lower
-        // (CPC delta is 0).
-        mockOracle.setPrice(cdt, 1e18);
+        // Raise the source, warp so smoothing converges, re-borrow: the
+        // rate must move UP toward the source value.
+        src.setRate(4e17); // 40%
         vm.warp(block.timestamp + 365 days);
         uint256 pid2 = _depositAtom(BOB, 1_000e18);
         vm.prank(BOB);
         cdp.increaseDebt(pid2, ATOM, 10e18);
-        uint256 atPeg = cdp.currentAdaptiveRate(ATOM);
+        uint256 raised = cdp.currentAdaptiveRate(ATOM);
+        assertGt(raised, baseline, "rate must follow the source upward");
+        assertLe(raised, 4e17, "rate cannot exceed the destination");
 
-        assertGt(withBump, atPeg, "CPC must bump rate when CDT below peg");
+        // A reverting wired source HARD-REVERTS the borrow flow.
+        src.setShouldRevert(true);
+        uint256 pid3 = _depositAtom(LIQ, 1_000e18);
+        vm.prank(LIQ);
+        vm.expectRevert();
+        cdp.increaseDebt(pid3, ATOM, 10e18);
     }
+
+    // NOTE (2026-07-21, Stage 2 removal): the CPC under-peg rate-bump
+    // test (`test_AdaptiveRate_CpcOracle_BumpsRateOnBelowPeg`) was removed
+    // along with the `applyCreditPriceController` surface and the
+    // `cdp.cpc_multiplier` / `cdp.cpc_margin_of_error` config fields.
 
     // REGRESSION (CDP-rates-cpc-oracle): when the oracle is unset OR
     // marks the price unsafe, the controller MUST fall back to the
@@ -928,6 +980,8 @@ contract CdpTest is Test {
         uint256 cdtBefore = cdt.balanceOf(ALICE);
         vm.prank(ALICE);
         cdp.repay(pid, ALICE, 30e18, ATOM);
+        // T3 regression: repay now DECREMENTS the sole counter (was the bug — cdt_minted
+        // only fell on the Auction path before). Position-only: 50 borrow − 30 repay = 20e18.
         assertEq(cdp.creditMinted(), 20e18);
         // Class A: 30e18 CDT pulled and burned.
         assertEq(cdt.balanceOf(ALICE), cdtBefore - 30e18);
@@ -952,7 +1006,7 @@ contract CdpTest is Test {
         uint256 cdtBefore = cdt.balanceOf(ALICE);
         vm.prank(ALICE);
         cdp.repay(pid, ALICE, 80e18, ATOM); // 30 over
-        assertEq(cdp.creditMinted(), 0);
+        assertEq(cdp.creditMinted(), 0); // T3: creditMinted() is position-only (nets out genesis); fully retired ⇒ 0
         // 50 burned, 30 refunded → net -50.
         assertEq(cdt.balanceOf(ALICE), cdtBefore - 50e18);
     }
@@ -984,7 +1038,7 @@ contract CdpTest is Test {
         cdp.increaseDebt(pid, ATOM, 40e18);
         vm.prank(ALICE);
         cdp.closePosition(pid, MembraneConstants.DECIMAL_FRACTIONAL, ATOM); // 100%
-        assertEq(cdp.creditMinted(), 0);
+        assertEq(cdp.creditMinted(), 0); // T3: creditMinted() is position-only (nets out genesis); fully retired ⇒ 0
     }
 
     function test_ClosePosition_PartialClose() public {
@@ -1003,7 +1057,7 @@ contract CdpTest is Test {
         cdp.increaseDebt(pid, ATOM, 40e18);
         vm.prank(ALICE);
         cdp.closePosition(pid, MembraneConstants.DECIMAL_FRACTIONAL + 1, ATOM);
-        assertEq(cdp.creditMinted(), 0);
+        assertEq(cdp.creditMinted(), 0); // T3: creditMinted() is position-only (nets out genesis); fully retired ⇒ 0
     }
 
     function test_ClosePosition_RevertZeroPct() public {
@@ -1430,6 +1484,93 @@ contract CdpTest is Test {
         // Reduced, NOT zeroed; position still open.
         assertEq(cdp.positionDebt(pid), 35e18, "debt reduced by repaid (50 - 15)");
         assertEq(cdp.positionCollateralValue(pid), 54e18, "collateral reduced to 90 ATOM @ 0.6");
+    }
+
+    /// T3 double-retire guard: a Step-1.5 venue recall that is ALSO included in
+    /// the engine's partial `debtRepaid` must retire the recalled principal
+    /// EXACTLY ONCE (in `applyVenueRecall`), not again in the partial settlement.
+    /// Pre-fix, the recalled 10 was retired twice → debt 25 / creditMinted −25.
+    function test_F1_VenueRecall_PartialLiq_RetiresRecallOnce() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 50e18); // debt 50
+        uint256 mintedBefore = cdp.creditMinted();
+
+        mockOracle.setPrice(ATOM, 6e17); // liquidatable
+
+        // Engine recalls 10 from a venue (drains + retires 10 inside the CDP),
+        // then reports a PARTIAL repaid of 15 that INCLUDES that 10 (10 recall + 5 cascade).
+        mEngine.armRecall(pid, address(0xBEEF), 10e18);
+        bytes32[] memory denoms = new bytes32[](1);
+        denoms[0] = ATOM;
+        uint256[] memory amts = new uint256[](1);
+        amts[0] = 90e18; // 10 ATOM seized for the cascade
+        mEngine.armResult(pid, ALICE, 15e18, false, denoms, amts);
+
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+
+        // Retired 15 TOTAL (10 recall + 5 cascade), not 25 (recall counted twice).
+        assertEq(cdp.creditMinted(), mintedBefore - 15e18, "recalled principal retired exactly once");
+        assertEq(cdp.positionDebt(pid), 35e18, "debt reduced by recall+cascade once (50 - 15)");
+    }
+
+    /// T3 partial-recall (belt-and-suspenders): the CDP nets the ACTUAL recovered
+    /// amount summed across MULTIPLE venues — never a nominal request. Two recalls
+    /// (10 + 15) that also appear in the partial `debtRepaid` are each retired
+    /// once; only the 5 cascade remainder is settled by the partial branch.
+    function test_F1_VenueRecall_MultiVenue_SumsAndNetsOnce() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 60e18); // debt 60
+        uint256 mintedBefore = cdp.creditMinted();
+        mockOracle.setPrice(ATOM, 6e17);
+
+        mEngine.armRecall(pid, address(0xA11), 10e18);
+        mEngine.armRecall(pid, address(0xB22), 15e18);
+        bytes32[] memory denoms = new bytes32[](1);
+        denoms[0] = ATOM;
+        uint256[] memory amts = new uint256[](1);
+        amts[0] = 90e18;
+        mEngine.armResult(pid, ALICE, 30e18, false, denoms, amts); // 25 recall + 5 cascade
+
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+
+        // Retired 30 total (10 + 15 recalls once each + 5 cascade), not 55.
+        assertEq(cdp.creditMinted(), mintedBefore - 30e18, "multi-venue recalls netted, each retired once");
+        assertEq(cdp.positionDebt(pid), 30e18, "debt 60 - 30");
+    }
+
+    /// T3: the recall accumulator is RESET per `liquidate` — a recall in one
+    /// liquidation must not bleed into the netting of the next.
+    function test_F1_VenueRecall_AccumulatorResetsBetweenLiquidations() public {
+        uint256 pid1 = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid1, ATOM, 50e18);
+        uint256 pid2 = _depositAtom(BOB, 100e18);
+        vm.prank(BOB);
+        cdp.increaseDebt(pid2, ATOM, 50e18);
+
+        mockOracle.setPrice(ATOM, 6e17);
+        bytes32[] memory denoms = new bytes32[](1);
+        denoms[0] = ATOM;
+        uint256[] memory amts = new uint256[](1);
+        amts[0] = 90e18;
+
+        // pos1: liquidated WITH a 10 recall + partial 15.
+        mEngine.armRecall(pid1, address(0xBEEF), 10e18);
+        mEngine.armResult(pid1, ALICE, 15e18, false, denoms, amts);
+        vm.prank(LIQ);
+        cdp.liquidate(pid1, ALICE);
+
+        // pos2: liquidated with NO recall + partial 20. Were the accumulator not
+        // reset, cascadeRepaid would be 20 - 10 (stale) = 10 → debt 40 (under-drain).
+        mEngine.armResult(pid2, BOB, 20e18, false, denoms, amts);
+        vm.prank(LIQ);
+        cdp.liquidate(pid2, BOB);
+
+        assertEq(cdp.positionDebt(pid2), 30e18, "pos2 drained by 20 (accumulator reset), not 10");
     }
 
     /// End-to-end: when the engine reports the collateral exhausted
@@ -1939,12 +2080,15 @@ contract CdpTest is Test {
 
     function test_CdpInternal_ComputeBorrowRate() public pure {
         // Smoke-test the rate engine: with zero adaptive rate the
-        // function falls back to baseInterestRate.
+        // function falls back to baseInterestRate (acquisition bump
+        // retired — W1 Stage 3, so no per-asset inverse-LTV bump).
         CdpInternal.RatesConfig memory cfg;
         cfg.baseInterestRate = 5e16;
         cfg.maxAdaptiveRate = 1e18;
         cfg.minAdaptiveRate = 0;
-        assertEq(CdpInternal.computeBorrowRate(0, 7e17, cfg), 5e16);
+        assertEq(CdpInternal.computeBorrowRate(0, cfg), 5e16);
+        // A non-zero weighted rate passes through, clamped to [min, max].
+        assertEq(CdpInternal.computeBorrowRate(7e17, cfg), 7e17);
     }
 
     function test_CdpInternal_ApplyDiscount() public pure {

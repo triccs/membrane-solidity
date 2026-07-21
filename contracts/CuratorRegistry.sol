@@ -1,0 +1,632 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+import {MembraneAccessControl} from "./lib/AccessControl.sol";
+import {MembraneConstants} from "./lib/Constants.sol";
+import {MembraneMath} from "./lib/Math.sol";
+import {ICuratorRegistry} from "./interfaces/ICuratorRegistry.sol";
+import {CuratorRegistryInvariants} from "./invariants/CuratorRegistryInvariants.sol";
+
+// =====================================================================
+// Local cross-organ interfaces (adapted to the existing getters)
+// =====================================================================
+
+/// @title  IFactoryView
+/// @notice Minimal read of the DeploymentVaultFactory's instance registry.
+/// @dev    The `DeploymentVaultFactory` exposes recognition via the public
+///         mapping `isFactoryVault(address) => bool` (the same getter
+///         `UniswapV3SellWallRouter.onlyCdp` consumes). `list()` gates on it
+///         so only factory-minted proxies (audited implementation + funded
+///         conformance probe) can be listed.
+interface IFactoryView {
+    function isFactoryVault(address vault) external view returns (bool);
+}
+
+/// @title  IRevDistRevenueRouter
+/// @notice The RevenueDistributor bookkeeping entrypoint used to route slashed
+///         bond CDT. The registry `safeTransfer`s the slashed CDT to the
+///         distributor and then calls `recordRevenue` so the distributor
+///         attributes it to the canonical CDT key.
+/// @dev    DEPLOY WIRING REQUIRE: the RevenueDistributor gates `recordRevenue`
+///         on a per-address allowlist (R-1). The deploy script MUST call
+///         `RevenueDistributor.setRevenueSource(address(this registry), true)`
+///         or every `slash` will revert `NotAuthorized`.
+interface IRevDistRevenueRouter {
+    function recordRevenue(bytes32 asset, uint256 amount) external;
+}
+
+/// @title  CuratorRegistry
+/// @notice Curator-layer M1 (docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md): listing,
+///         bonds + AUM caps, the realized-payment ranking ledger with 0.5%
+///         buckets, and bond slashing. PORT-ONLY — no Rust analogue.
+///
+///         Design anchors (stable IDs; economics fixed by the memo — not
+///         re-derived here):
+///         - HP-7/37c:  bond scales capacity. Bond-free base cap = 100_000e18
+///           CDT-value; above it, `aumCap = BASE_CAP + bonded × 1e18 /
+///           bondCurve(ramp)`, where `bondCurve` decays LINEARLY 20% → 5% over
+///           90 days of clean record. Any slash resets the ramp clock.
+///         - HP-5:  ranking = trailing REALIZED payments ÷ AUM (annualized WAD,
+///           size-neutral). Declared-% changes gated 7 days.
+///         - HP-8:  slash = min(failedAmount, 10% of bond) per incident; the
+///           CDT routes through the RevenueDistributor, never to the lender.
+///         - HP-25: ranking is bucketed into 0.5%-point payment-rate buckets
+///           (code constant), ascending from the lowest-paying bucket.
+///         - HP-27: bond exit = declared-cap winddown + a 7-day delay; the
+///           bond is only releasable once the vault's reported AUM sits at or
+///           below the declared cap.
+///
+///         ADMIN SURFACE (specs/CAPITAL_LOSS_SURFACE.md HP-A1..A3): the slash
+///         cap (10% of bond) and every bond-curve parameter (base cap, curve
+///         start/floor, ramp length) are CODE CONSTANTS with NO setters in
+///         this first cut — there is no admin lever to strand or free-ride a
+///         curator's bond.
+/// @dev    Runtime invariants (bond conservation, ramp/curve/cap bounds) are
+///         checked from `_checkInvariants` + targeted per-vault asserts on the
+///         money paths, in the house style.
+contract CuratorRegistry is ICuratorRegistry, MembraneAccessControl, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    // -----------------------------------------------------------------
+    // Constants (all pinned by docs/…-HONEYPOT-DESIGN.md §A11; code-level
+    // per specs/CAPITAL_LOSS_SURFACE.md HP-A1/A2 — no setters)
+    // -----------------------------------------------------------------
+
+    /// @notice Bond-free base AUM cap (CDT-value, 1e18). HP-37c / §A11.
+    uint256 public constant BASE_CAP = 100_000e18;
+
+    /// @notice Bond-curve start: required bond = 20% of incremental cap at a
+    ///         fresh (ramp 0) reputation clock. HP-37c / §A11.
+    uint256 public constant BOND_CURVE_START_WAD = 20e16; // 0.20e18
+
+    /// @notice Bond-curve floor: 5% of incremental cap at a fully-ramped clock.
+    uint256 public constant BOND_CURVE_FLOOR_WAD = 5e16; // 0.05e18
+
+    /// @notice Linear ramp length: 3 months of clean record from start → floor.
+    uint256 public constant RAMP_DURATION_S = 90 days;
+
+    /// @notice Bond-exit winddown delay (HP-27).
+    uint256 public constant WINDDOWN_DELAY_S = 7 days;
+
+    /// @notice Declared-% change gate (HP-5).
+    uint256 public constant DECLARE_GATE_S = 7 days;
+
+    /// @notice Payment-rate bucket width: 0.5% in WAD (HP-25).
+    uint256 public constant BUCKET_WIDTH_WAD = 5e15; // 0.5% == 0.5e16
+
+    /// @notice Per-incident slash cap denominator: 10% of bond (HP-8).
+    uint256 public constant SLASH_DIVISOR = 10;
+
+    /// @notice Trailing realized-payment ring buffer: 30 daily slots.
+    uint256 public constant PAYMENT_SLOTS = 30;
+    uint256 public constant SLOT_DURATION_S = 1 days;
+    /// @notice Trailing window covered by the ring buffer (seconds).
+    uint256 public constant PAYMENT_WINDOW_S = PAYMENT_SLOTS * SLOT_DURATION_S;
+
+    // -----------------------------------------------------------------
+    // Immutable wiring
+    // -----------------------------------------------------------------
+
+    /// @notice The CDT ERC20 — bonds are pulled and slashed in this token.
+    IERC20 public immutable cdt;
+
+    // -----------------------------------------------------------------
+    // SET-ONCE cross-organ wiring (house sink pattern)
+    // -----------------------------------------------------------------
+
+    /// @notice RevenueDistributor — slashed bond CDT routes here. Required.
+    address public revenueDistributor;
+    /// @notice DeploymentVaultFactory — `list()` gate. Required.
+    address public vaultFactory;
+    /// @notice Redemption engine (W3) — the SOLE slasher. May be zero until W3
+    ///         ships; while zero, `slash` reverts `NotRedemptionEngine`
+    ///         (never a silent no-op).
+    address public redemptionEngine;
+
+    // -----------------------------------------------------------------
+    // Per-vault state
+    // -----------------------------------------------------------------
+
+    /// @notice Listing flag.
+    mapping(address => bool) public isListed;
+    /// @notice Segregated bond CDT per vault (own accounting; non-yielding;
+    ///         never counted as anything else).
+    mapping(address => uint256) public bondOf;
+    /// @notice Sum of all live bonds == the CDT the contract holds for bonds.
+    uint256 public totalBonded;
+
+    /// @notice Timestamp of the last ramp reset = listing OR last slash
+    ///         ("lastSlashOrListing"). Zero ⇒ not listed.
+    mapping(address => uint64) public lastRampReset;
+
+    /// @notice Declared payment % (WAD) + the last declare timestamp (7d gate).
+    mapping(address => uint256) public declaredRate;
+    mapping(address => uint64) public lastDeclareTime;
+
+    /// @notice Vault-reported AUM (CDT-value WAD). Reported by the listed vault
+    ///         itself via `setAum`; M2's CuratorVault reports on deposit /
+    ///         withdraw. Ranking denominator + `bucketMembers` weight.
+    mapping(address => uint256) public reportedAum;
+
+    /// @notice Trailing-payment ring buffer: `_slotDay` tags each slot with the
+    ///         day-index it holds; `_slotAmount` is that day's CDT total. A
+    ///         write to a slot whose tag is stale resets it first, so days
+    ///         outside the window are naturally excluded from the trailing sum.
+    mapping(address => uint64[PAYMENT_SLOTS]) private _slotDay;
+    mapping(address => uint256[PAYMENT_SLOTS]) private _slotAmount;
+
+    /// @notice Pending bond-exit winddown (HP-27).
+    struct Unbond {
+        bool active;
+        uint256 newCap;
+        uint64 readyTime;
+    }
+
+    mapping(address => Unbond) public pendingUnbond;
+
+    // -----------------------------------------------------------------
+    // Bucket membership sets (HP-25) — per-bucket address sets, refreshed
+    // on recordPayment / setAum / pokeRank. `bucketMembers` reads the last
+    // SETTLED assignment (HP-38c), while `bucketOf` is the live ex-ante view.
+    // -----------------------------------------------------------------
+
+    mapping(uint256 => address[]) private _bucketList;
+    mapping(uint256 => mapping(address => uint256)) private _bucketPos; // 1-indexed
+    /// @notice The bucket a vault currently sits in (its set membership).
+    mapping(address => uint256) public bucketIndexOf;
+    /// @notice Whether the vault is currently a member of any bucket set.
+    mapping(address => bool) public inBucketSet;
+
+    /// @notice Enumerable listing (bounded by the factory-vault count).
+    address[] public allVaults;
+
+    // -----------------------------------------------------------------
+    // Errors
+    // -----------------------------------------------------------------
+
+    error NotFactoryVault(address vault);
+    error AlreadyListed(address vault);
+    error NotListedError(address vault);
+    error NotVault(address caller, address vault);
+    error ZeroAmount();
+    error DeclareGateActive(uint64 nextAllowedAt);
+    error InvalidNewCap(uint256 newCap, uint256 currentCap);
+    error NoPendingUnbond(address vault);
+    error UnbondNotReady(uint64 readyTime);
+    error AumExceedsCap(uint256 reportedAum, uint256 newCap);
+    error NotRedemptionEngine(address caller);
+
+    error InvariantViolation_bond_conservation();
+    error InvariantViolation_owner_governance_distinct();
+    error InvariantViolation_ramp_bounded();
+    error InvariantViolation_bond_curve_bounded();
+    error InvariantViolation_cap_monotone();
+
+    // -----------------------------------------------------------------
+    // Events
+    // -----------------------------------------------------------------
+
+    event Listed(address indexed vault);
+    event BondPosted(address indexed vault, address indexed payer, uint256 amount, uint256 newBond);
+    event UnbondBegun(address indexed vault, uint256 newCap, uint64 readyTime);
+    event UnbondCompleted(address indexed vault, uint256 newCap, uint256 released);
+    event PaymentRecorded(address indexed vault, uint256 amount, uint256 trailingTotal);
+    event RateDeclared(address indexed vault, uint256 rateWad);
+    event AumReported(address indexed vault, uint256 aum);
+    event BucketChanged(address indexed vault, uint256 previous, uint256 current);
+    event Slashed(address indexed vault, uint256 failedAmount, uint256 slashed, uint256 newBond);
+
+    // -----------------------------------------------------------------
+    // Modifiers
+    // -----------------------------------------------------------------
+
+    /// @notice Sole slasher = the redemption engine. Reverts (never no-ops)
+    ///         while the engine is unwired.
+    modifier onlyRedemptionEngine() {
+        if (redemptionEngine == address(0) || msg.sender != redemptionEngine) {
+            revert NotRedemptionEngine(msg.sender);
+        }
+        _;
+    }
+
+    // -----------------------------------------------------------------
+    // Constructor + SET-ONCE init
+    // -----------------------------------------------------------------
+
+    /// @param owner_      Owner (admin role).
+    /// @param governance_ Governance (must differ from owner).
+    /// @param cdt_        The CDT ERC20.
+    constructor(address owner_, address governance_, IERC20 cdt_) {
+        _initAccessControl(owner_, governance_);
+        if (address(cdt_) == address(0)) revert ZeroAddress();
+        cdt = cdt_;
+    }
+
+    /// @notice One-shot cross-organ wiring (house SET-ONCE pattern).
+    /// @param revenueDistributor_ Slash-routing sink. REQUIRED (non-zero).
+    /// @param vaultFactory_       Listing gate. REQUIRED (non-zero).
+    /// @param redemptionEngine_   Sole slasher. OPTIONAL — may be zero until W3
+    ///                            ships; `slash` reverts while it is zero.
+    function initialize(address revenueDistributor_, address vaultFactory_, address redemptionEngine_)
+        external
+        onlyOwner
+    {
+        if (_initialized) revert AlreadyInitialized();
+        if (revenueDistributor_ == address(0) || vaultFactory_ == address(0)) revert ZeroAddress();
+
+        revenueDistributor = revenueDistributor_;
+        vaultFactory = vaultFactory_;
+        redemptionEngine = redemptionEngine_; // may be zero
+
+        _initialized = true;
+        emit Initialized(msg.sender);
+        _checkInvariants();
+    }
+
+    // =================================================================
+    // Listing + bond
+    // =================================================================
+
+    /// @inheritdoc ICuratorRegistry
+    /// @dev Permissionless, but `vault` must be a factory-recognized instance
+    ///      and not already listed. Grants the bond-free base cap and starts
+    ///      the reputation clock.
+    function list(address vault) external whenInitialized nonReentrant {
+        if (!IFactoryView(vaultFactory).isFactoryVault(vault)) revert NotFactoryVault(vault);
+        if (isListed[vault]) revert AlreadyListed(vault);
+
+        isListed[vault] = true;
+        lastRampReset[vault] = uint64(block.timestamp);
+        allVaults.push(vault);
+
+        // A fresh vault has zero realized payments ⇒ bucket 0.
+        _bucketAdd(0, vault);
+        bucketIndexOf[vault] = 0;
+        inBucketSet[vault] = true;
+
+        emit Listed(vault);
+        _checkInvariants();
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    /// @dev Permissionless payer; the CDT is pulled from `msg.sender` and held
+    ///      as segregated bond for `vault`. Does NOT touch the ramp clock (only
+    ///      a slash resets reputation).
+    function postBond(address vault, uint256 cdtAmount) external nonReentrant {
+        if (!isListed[vault]) revert NotListedError(vault);
+        if (cdtAmount == 0) revert ZeroAmount();
+
+        cdt.safeTransferFrom(msg.sender, address(this), cdtAmount);
+        bondOf[vault] += cdtAmount;
+        totalBonded += cdtAmount;
+
+        _assertVaultBounds(vault);
+        emit BondPosted(vault, msg.sender, cdtAmount, bondOf[vault]);
+        _checkInvariants();
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    /// @dev Auth: the vault itself. Declares a lower AUM cap; the bond becomes
+    ///      releasable after `WINDDOWN_DELAY_S` provided the reported AUM has
+    ///      wound down to at or below `newCap` (checked at completion).
+    function beginUnbond(address vault, uint256 newCap) external {
+        if (msg.sender != vault) revert NotVault(msg.sender, vault);
+        if (!isListed[vault]) revert NotListedError(vault);
+
+        uint256 currentCap = aumCap(vault);
+        if (newCap >= currentCap) revert InvalidNewCap(newCap, currentCap);
+
+        uint64 readyTime = uint64(block.timestamp + WINDDOWN_DELAY_S);
+        pendingUnbond[vault] = Unbond({active: true, newCap: newCap, readyTime: readyTime});
+        emit UnbondBegun(vault, newCap, readyTime);
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    /// @dev Auth: the vault itself. Reverts before the delay elapses, or while
+    ///      the reported AUM still exceeds the declared cap. Releases the bond
+    ///      no longer required to support `newCap` at the vault's current
+    ///      reputation clock, and returns it to the vault.
+    function completeUnbond(address vault) external nonReentrant {
+        if (msg.sender != vault) revert NotVault(msg.sender, vault);
+        Unbond memory u = pendingUnbond[vault];
+        if (!u.active) revert NoPendingUnbond(vault);
+        if (block.timestamp < u.readyTime) revert UnbondNotReady(u.readyTime);
+        if (reportedAum[vault] > u.newCap) revert AumExceedsCap(reportedAum[vault], u.newCap);
+
+        // Bond required to support `newCap` at the current curve.
+        uint256 curve = bondCurveWad(rampOf(vault));
+        uint256 requiredBond =
+            u.newCap <= BASE_CAP ? 0 : MembraneMath.mulRatio(u.newCap - BASE_CAP, curve, MembraneConstants.DECIMAL_FRACTIONAL);
+        uint256 current = bondOf[vault];
+        if (requiredBond > current) requiredBond = current; // defensive clamp
+
+        uint256 released = current - requiredBond;
+        bondOf[vault] = requiredBond;
+        totalBonded -= released;
+        delete pendingUnbond[vault];
+
+        if (released > 0) {
+            cdt.safeTransfer(vault, released);
+        }
+
+        _assertVaultBounds(vault);
+        emit UnbondCompleted(vault, u.newCap, released);
+        _checkInvariants();
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    function aumCap(address vault) public view returns (uint256) {
+        if (!isListed[vault]) return 0;
+        uint256 curve = bondCurveWad(rampOf(vault));
+        // incremental cap = bonded × 1e18 / curve
+        uint256 incremental = MembraneMath.mulRatio(bondOf[vault], MembraneConstants.DECIMAL_FRACTIONAL, curve);
+        return BASE_CAP + incremental;
+    }
+
+    /// @notice Bond-curve value (WAD) at reputation-clock progress `ramp`:
+    ///         linearly interpolates START (20%) → FLOOR (5%) over [0, 1e18].
+    function bondCurveWad(uint256 ramp) public pure returns (uint256) {
+        if (ramp >= MembraneConstants.DECIMAL_FRACTIONAL) return BOND_CURVE_FLOOR_WAD;
+        uint256 drop = MembraneMath.mulRatio(BOND_CURVE_START_WAD - BOND_CURVE_FLOOR_WAD, ramp, MembraneConstants.DECIMAL_FRACTIONAL);
+        return BOND_CURVE_START_WAD - drop;
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    function rampOf(address vault) public view returns (uint256) {
+        uint64 start = lastRampReset[vault];
+        if (start == 0) return 0;
+        uint256 elapsed = block.timestamp - start;
+        if (elapsed >= RAMP_DURATION_S) return MembraneConstants.DECIMAL_FRACTIONAL;
+        return elapsed * MembraneConstants.DECIMAL_FRACTIONAL / RAMP_DURATION_S;
+    }
+
+    // =================================================================
+    // Payment ranking
+    // =================================================================
+
+    /// @inheritdoc ICuratorRegistry
+    /// @dev Auth: the vault records its OWN settled payments
+    ///      (`msg.sender == vault && isListed`). Pure bookkeeping — the CDT was
+    ///      already transferred to the RevenueDistributor by the vault's
+    ///      `settleProtocolPayment`. Refreshes the vault's bucket.
+    function recordPayment(address vault, uint256 cdtAmount) external {
+        if (msg.sender != vault || !isListed[vault]) revert NotVault(msg.sender, vault);
+        if (cdtAmount == 0) revert ZeroAmount();
+
+        uint256 day = block.timestamp / SLOT_DURATION_S;
+        uint256 idx = day % PAYMENT_SLOTS;
+        if (_slotDay[vault][idx] != day) {
+            _slotDay[vault][idx] = uint64(day);
+            _slotAmount[vault][idx] = 0;
+        }
+        _slotAmount[vault][idx] += cdtAmount;
+
+        _recomputeBucket(vault);
+        emit PaymentRecorded(vault, cdtAmount, _trailingPayments(vault));
+    }
+
+    /// @notice The listed vault reports its current AUM (CDT-value WAD).
+    /// @dev Auth: the vault itself. M2's CuratorVault calls this on deposit /
+    ///      withdraw so the ranking denominator + `bucketMembers` weights track
+    ///      real capital. Refreshes the vault's bucket (rate moves with AUM).
+    function setAum(uint256 aum) external {
+        address vault = msg.sender;
+        if (!isListed[vault]) revert NotListedError(vault);
+        reportedAum[vault] = aum;
+        _recomputeBucket(vault);
+        emit AumReported(vault, aum);
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    /// @dev Auth: the vault itself. The declared % is informational (UIs);
+    ///      ranking uses the TRAILING REALIZED rate, not this value. Gated 7d.
+    function declareRate(address vault, uint256 rateWad) external {
+        if (msg.sender != vault || !isListed[vault]) revert NotVault(msg.sender, vault);
+        uint64 last = lastDeclareTime[vault];
+        if (last != 0 && block.timestamp < last + DECLARE_GATE_S) {
+            revert DeclareGateActive(last + uint64(DECLARE_GATE_S));
+        }
+        declaredRate[vault] = rateWad;
+        lastDeclareTime[vault] = uint64(block.timestamp);
+        emit RateDeclared(vault, rateWad);
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    /// @dev `trailingPayments × 1e18 × YEAR / window / max(aum, 1)`, annualized
+    ///      WAD. Computed in two `mulDiv` steps to stay overflow-safe.
+    function realizedRate(address vault) public view returns (uint256) {
+        uint256 trailing = _trailingPayments(vault);
+        if (trailing == 0) return 0;
+        uint256 denom = reportedAum[vault];
+        if (denom == 0) denom = 1;
+        // annualized = trailing × SECONDS_PER_YEAR / window
+        uint256 annualized = MembraneMath.mulRatio(trailing, MembraneMath.SECONDS_PER_YEAR, PAYMENT_WINDOW_S);
+        // rate = annualized × 1e18 / aum
+        return MembraneMath.mulRatio(annualized, MembraneConstants.DECIMAL_FRACTIONAL, denom);
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    function bucketOf(address vault) public view returns (uint256) {
+        return realizedRate(vault) / BUCKET_WIDTH_WAD;
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    /// @dev Reads the SETTLED bucket assignment (HP-38c): membership is
+    ///      refreshed on `recordPayment` / `setAum` / `pokeRank`. Time-decay
+    ///      between refreshes is reflected on the next such call (see
+    ///      `pokeRank`); `bucketOf` is the live ex-ante view.
+    function bucketMembers(uint256 index)
+        external
+        view
+        returns (address[] memory vaults, uint256[] memory aums)
+    {
+        address[] storage list_ = _bucketList[index];
+        uint256 n = list_.length;
+        vaults = new address[](n);
+        aums = new uint256[](n);
+        for (uint256 i = 0; i < n; i++) {
+            address v = list_[i];
+            vaults[i] = v;
+            aums[i] = reportedAum[v];
+        }
+    }
+
+    /// @notice Permissionless refresh of a vault's settled bucket assignment —
+    ///         reconciles the membership set with the live `bucketOf` after
+    ///         time-decay of trailing payments (which no transaction triggers
+    ///         on its own). Cheap; safe to crank before a redemption walk.
+    function pokeRank(address vault) external {
+        if (!isListed[vault]) revert NotListedError(vault);
+        _recomputeBucket(vault);
+    }
+
+    // =================================================================
+    // Slash (redemption-engine only)
+    // =================================================================
+
+    /// @inheritdoc ICuratorRegistry
+    /// @dev HP-8: `slashed = min(failedAmount, bond/10)`; the CDT is
+    ///      transferred to the RevenueDistributor and recorded under the
+    ///      canonical CDT key; the reputation clock resets. The below-market
+    ///      AND failure conjunction is established by the engine's ascending
+    ///      bucket walk (design memo decision #2), not adjudicated here.
+    ///      DEPLOY WIRING: the registry must be allowlisted via
+    ///      `RevenueDistributor.setRevenueSource(this, true)` or `recordRevenue`
+    ///      reverts `NotAuthorized`.
+    function slash(address vault, uint256 failedAmount)
+        external
+        onlyRedemptionEngine
+        nonReentrant
+        returns (uint256 slashed)
+    {
+        uint256 bond = bondOf[vault];
+        uint256 cap = bond / SLASH_DIVISOR;
+        slashed = failedAmount > cap ? cap : failedAmount;
+
+        if (slashed > 0) {
+            bondOf[vault] = bond - slashed;
+            totalBonded -= slashed;
+            cdt.safeTransfer(revenueDistributor, slashed);
+            IRevDistRevenueRouter(revenueDistributor).recordRevenue(bytes32("CDT"), slashed);
+        }
+
+        // Reset the reputation clock (HP-29: any slash resets the ramp).
+        lastRampReset[vault] = uint64(block.timestamp);
+
+        _assertVaultBounds(vault);
+        emit Slashed(vault, failedAmount, slashed, bondOf[vault]);
+        _checkInvariants();
+    }
+
+    // =================================================================
+    // Views
+    // =================================================================
+
+    /// @notice Live trailing-payment total over the ring buffer window.
+    function trailingPayments(address vault) external view returns (uint256) {
+        return _trailingPayments(vault);
+    }
+
+    function allVaultsLength() external view returns (uint256) {
+        return allVaults.length;
+    }
+
+    // =================================================================
+    // Internals — ring buffer
+    // =================================================================
+
+    function _trailingPayments(address vault) internal view returns (uint256 sum) {
+        uint256 day = block.timestamp / SLOT_DURATION_S;
+        uint256 minDay = day + 1 >= PAYMENT_SLOTS ? day + 1 - PAYMENT_SLOTS : 0;
+        uint64[PAYMENT_SLOTS] storage days_ = _slotDay[vault];
+        uint256[PAYMENT_SLOTS] storage amts = _slotAmount[vault];
+        for (uint256 i = 0; i < PAYMENT_SLOTS; i++) {
+            uint256 d = days_[i];
+            if (d >= minDay && d <= day) {
+                sum += amts[i];
+            }
+        }
+    }
+
+    // =================================================================
+    // Internals — bucket membership
+    // =================================================================
+
+    function _recomputeBucket(address vault) internal {
+        uint256 target = bucketOf(vault);
+        if (!inBucketSet[vault]) {
+            _bucketAdd(target, vault);
+            bucketIndexOf[vault] = target;
+            inBucketSet[vault] = true;
+            emit BucketChanged(vault, target, target);
+            return;
+        }
+        uint256 previous = bucketIndexOf[vault];
+        if (previous == target) return;
+        _bucketRemove(previous, vault);
+        _bucketAdd(target, vault);
+        bucketIndexOf[vault] = target;
+        emit BucketChanged(vault, previous, target);
+    }
+
+    function _bucketAdd(uint256 index, address vault) internal {
+        _bucketList[index].push(vault);
+        _bucketPos[index][vault] = _bucketList[index].length; // 1-indexed
+    }
+
+    function _bucketRemove(uint256 index, address vault) internal {
+        uint256 pos = _bucketPos[index][vault];
+        if (pos == 0) return;
+        uint256 lastPos = _bucketList[index].length;
+        if (pos != lastPos) {
+            address last = _bucketList[index][lastPos - 1];
+            _bucketList[index][pos - 1] = last;
+            _bucketPos[index][last] = pos;
+        }
+        _bucketList[index].pop();
+        delete _bucketPos[index][vault];
+    }
+
+    // =================================================================
+    // Internals — invariants
+    // =================================================================
+
+    /// @notice Per-vault bounds asserted on the money paths (mutation targets).
+    function _assertVaultBounds(address vault) internal view {
+        uint256 curve = bondCurveWad(rampOf(vault));
+        if (!CuratorRegistryInvariants.inv_ramp_bounded(rampOf(vault))) {
+            revert InvariantViolation_ramp_bounded();
+        }
+        if (!CuratorRegistryInvariants.inv_bond_curve_bounded(curve, BOND_CURVE_FLOOR_WAD, BOND_CURVE_START_WAD)) {
+            revert InvariantViolation_bond_curve_bounded();
+        }
+        if (!CuratorRegistryInvariants.inv_cap_monotone(aumCap(vault), BASE_CAP)) {
+            revert InvariantViolation_cap_monotone();
+        }
+    }
+
+    /// @dev Cheap, O(1) whole-contract invariants — the last line of every
+    ///      state-changing external in the house style.
+    function _checkInvariants() private view {
+        if (!CuratorRegistryInvariants.inv_bond_conservation(cdt.balanceOf(address(this)), totalBonded)) {
+            revert InvariantViolation_bond_conservation();
+        }
+        if (!CuratorRegistryInvariants.inv_owner_governance_distinct(owner, governance)) {
+            revert InvariantViolation_owner_governance_distinct();
+        }
+    }
+
+    /// @inheritdoc MembraneAccessControl
+    /// @dev No timelocked config fields — every bond-curve / slash parameter is
+    ///      a code constant (specs/CAPITAL_LOSS_SURFACE.md HP-A1/A2). Changing
+    ///      one is a contract upgrade, not a param write.
+    function _applyConfigChange(bytes32 fieldId, bytes memory) internal pure override {
+        revert UnknownConfigField(fieldId);
+    }
+
+    error UnknownConfigField(bytes32 fieldId);
+}

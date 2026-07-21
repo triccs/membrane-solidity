@@ -86,3 +86,49 @@ Each entry: **what looks wrong → why it's intentional → canonical source.**
   send / `DebtIncreased`/`Withdraw` events retargeted `msg.sender` → `p.owner` (behavior-identical
   for direct owners; removes router custody). Consumed by `contracts/periphery/CdpRouter.sol`
   (stateless, permit-or-allowance, `_assertNoResidual`). Do NOT flag as parity drift.
+
+## Curator layer — W2 (PORT-ONLY; added 2026-07-21)
+
+The curator layer (`CuratorRegistry`, `vaults/CuratorVault`, `CuratorVaultFactory`) has **no Rust /
+CosmWasm analogue** — it is the deployment-vault honey-pot model
+(`docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md`, HP-N rulings; protocol-owner rulings 2026-07-12..21).
+Parity audits MUST NOT flag any of it as drift or missing-Rust. `.qnt` specs are intentionally NOT
+extended for it (PORT-ONLY per docs/W2-SCAFFOLD.md N4). Entries below in the
+*what looks wrong → why intentional → source* shape.
+
+- **`CuratorRegistry` has no Rust counterpart, and its bond-curve / slash-cap / bucket-width are code
+  constants with no setters.** → PORT-ONLY economic organ: listing + bond→AUM-cap curve (20%→5% linear
+  over 90d clean record, slash resets the ramp), trailing-realized-payment 0.5% buckets, and 10%-of-bond
+  per-incident slash routed through the RevenueDistributor. The absence of admin setters is deliberate
+  (no lever to strand or free-ride a curator's bond — `specs/CAPITAL_LOSS_SURFACE.md` HP-A1/A2).
+  → Source: HP-5/7/8/25/27/29/37c; `docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md` §A11.
+
+- **`CuratorVault` looks like copied MetaMorpho / Morpho Blue code.** → It is a *reimplementation from
+  the SHAPE description only* (`docs/CURATOR-LAYER-MAPPING.md`, "reimplement-don't-fork"), NOT forked GPL
+  code: ERC-4626 over venue-address-keyed wrappers, non-transferable shares (house rule), virtual-share
+  inflation defense via decimals offset (no dead-deposit seed), net-zero reallocate, gains-only
+  standardized profit tracker (zeroFloorSub — no charge on loss), permissionless `settleProtocolPayment`,
+  CDT buffer, in-place `serveRedemption` swap. → Source: HP-3/11/30/34/38c; CURATOR-LAYER-MAPPING adopted
+  shapes.
+
+- **`CuratorVaultFactory` is a bare CREATE2 factory that deploys `new CuratorVault` directly — it does
+  NOT mint proxies and does NOT run the funded conformance probe that `DeploymentVaultFactory` runs.**
+  → `CuratorVault` is CONSTRUCTOR-based and fully immutable (no `initialize`, no proxy, no UUPS/clone,
+  no upgrade path); CREATE2 fixes the creation bytecode so every instance is byte-identical to the
+  audited template. There is no post-deploy state to probe, so constructor-immutability + the template
+  audit cover what the DeploymentVault probe covers for its *upgradeable proxies*. `isFactoryVault` is a
+  deliberate ALIAS of `isCuratorVault` so `CuratorRegistry`'s committed `IFactoryView` gate points at
+  THIS factory (curator vaults are constructor-based; the clone/UUPS `DeploymentVaultFactory` shape does
+  not fit — scaffold-consistent resolution, docs/W2-SCAFFOLD.md M2). Do NOT flag the "missing probe" or
+  the alias as an inconsistency with `DeploymentVaultFactory`. → Source: HP-52 template model; W2-SCAFFOLD.
+
+- **`Cdp.avoidanceRateSource` / `IAvoidanceRateSource` is a settable seam that is unwired
+  (`address(0)`) and falls back to the config base rate; and W1 DELETED the CreditPriceController +
+  CdtOracle, the under-peg rate bump, and the interest *destination* logic.** → These are the
+  W1 rate-machinery removals under HP-1 + HP-19 (repay-remint arb floor replaces the redemption/CPC peg
+  mechanism; the redemption queue manages liquidity *timing* only). The `IAvoidanceRateSource` seam is
+  the intentional hand-off point for the W3 redemption engine's lowest-bucket AUM-weighted avoidance
+  rate (HP-35b); a config-fallback stub is by design until W3 ships. Do NOT flag the removed CPC/CdtOracle
+  as missing-Rust, nor the unwired seam as a dead/incomplete path. → Source: HP-1/19/35b;
+  `docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md` §7 + W1/W3 workstream rows; branch
+  `feat/remove-redemption-pricing` removal-scope inventory.
