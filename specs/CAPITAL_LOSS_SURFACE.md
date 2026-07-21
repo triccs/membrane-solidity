@@ -127,3 +127,27 @@ This spec adds:
 - Hard caps on the values listed (constants, not config — code-level immutable).
 
 The ASCII table above is the audit-time source of truth. When a new param is added to any organ, append a row here BEFORE writing the corresponding execute handler.
+
+---
+
+## HP. Honey-pot / curator-layer surfaces (pre-code rows, added 2026-07-21)
+
+N2 gate rows for the deployment-vault honey-pot build (docs/
+DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md, HP-N ids). Written BEFORE any handler
+exists, per the row-before-handler rule. All new surface is PORT-ONLY.
+
+| # | Organ / Contract | Action / Param | Loss mechanism | Required mitigation | Design anchor |
+|---|---|---|---|---|---|
+| HP-A1 | Curator bond registry (W2) | Slash execution | Wrongful slash burns curator bond | **CAP** (≤10% of bond per incident, code constant) + structural: slash condition is mechanically objective (below-market % AND failed redemption — no discretionary trigger) + slash routes to RevenueDistributor, never to a party who can trigger it | HP-8 |
+| HP-A2 | Curator bond registry (W2) | Bond-parameter changes (base cap, bond %, reputation ramp) | Raising bond % strands existing curators; shrinking base cap freezes small vaults | **TL** + **CAP** (ramp floor/ceiling code constants); reputation multiplier ceiling code-immutable | HP-29, HP-37c |
+| HP-A3 | Curator listing (W2) | Admin ban/delist of a vault | Paused exposure/AUM for its depositors | **GOV** + **TL** for discretionary bans; the mechanical ban path (failed redemption/settle) is objective and self-triggered — no admin discretion | HP-27, §A4 |
+| HP-A4 | Transmuter draw tracker (W4) | Usable-fraction / per-epoch draw-cap raise | Larger vault draws deplete swap inventory → lender exit liquidity loss | **TL** + **CAP** (hard ceiling on usable fraction, code constant) | HP-23, HP-47 |
+| HP-A5 | Transmuter (W4) | Public USDC→CDT utilization-fee curve change | Steeper curve = swappers pay more; flatter = recall budget drains free | **TL** + **CAP** (max fee bounded by existing MAX_USAGE_FEE-class constant) | HP-13 |
+| HP-A6 | Redemption engine (W3) | Lender exit-fee curve change upward | Exiting lenders pay more when inventory short | **TL** + **CAP** | HP-39 |
+| HP-A7 | Redemption engine (W3) | Bucket width / walk bounds / registry cap C | Mis-set constants distort redemption fairness or gas-brick exits | **CAP** — all three are CODE CONSTANTS (0.5% buckets, empirical C per HP-54), not config; changing them is a contract upgrade, not a param | HP-25, HP-52b |
+| HP-A8 | Avoidance rate (W1/W3) | Genesis seed; TWAP length / step cap params | Mis-set → overcharges undeployed borrowers | **TL** + **CAP** (absolute rate ceiling ≤ existing MAX_INTEREST_RATE_BPS) ; genesis seed SET-ONCE | HP-31, HP-35 |
+| HP-A9 | Disco cap voting (W5) | Deposit-weighted supply-cap votes | Whale vote chokes a collateral or inflates own-bag caps | Structural: **WIN**-class (vote weight from time-locked deposits only) + **CAP** (per-epoch cap-change rate limit; code-immutable global ceiling above any voted value) + HP-40 skin metric published per vote | HP-41 |
+| HP-A10 | Curator vault (W2) | Curator raises declared protocol % | Vault users' realized yield drops | Market action, not admin: **WIN**-class 7d gate on declared-% changes + free user exit; ranking uses trailing realized rate so instant flips don't move rank | HP-5 |
+
+Rows HP-A1–A10 are admission-gated: the corresponding handlers may not be
+written until the row's mitigation is reflected in the implementation design.
