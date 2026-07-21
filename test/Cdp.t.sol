@@ -784,51 +784,10 @@ contract CdpTest is Test {
         assertGt(delayedRate, immediateRate, "smoothing: should converge over time");
     }
 
-    // REGRESSION (CDP-rates-cpc-oracle): the CPC controller reads the
-    // CDT price via the wired oracle (keyed by `cdtDenom`). With the
-    // oracle returning a below-peg price + CPC enabled, the rate is
-    // bumped UP per `applyCreditPriceController`.
-    function test_AdaptiveRate_CpcOracle_BumpsRateOnBelowPeg() public {
-        // [Step 1] enable CPC: multiplier > 0, margin = 1%, register CDT
-        // under bytes32("CDT"), price it BELOW peg in the mock oracle.
-        bytes32 cdt = bytes32("CDT");
-        vm.prank(OWNER);
-        cdp.setCdtDenom(cdt);
-        mockOracle.setPrice(cdt, 9e17); // 0.9 = 10 % below peg
-        mockOracle.setUnsafe(cdt, false);
-
-        // CPC config: multiplier=1e18 (1×), margin=1e16 (1 %).
-        vm.startPrank(OWNER);
-        cdp.requestConfigChange(bytes32("cdp.cpc_multiplier"), abi.encode(uint256(1e18)));
-        cdp.requestConfigChange(bytes32("cdp.cpc_margin_of_error"), abi.encode(uint256(1e16)));
-        vm.stopPrank();
-        // Land mid-window: 14d (delay) + 1d (inside the 2d execute window).
-        vm.warp(block.timestamp + 14 days + 1 days);
-        vm.startPrank(OWNER);
-        cdp.executeConfigChange(bytes32("cdp.cpc_multiplier"));
-        cdp.executeConfigChange(bytes32("cdp.cpc_margin_of_error"));
-        vm.stopPrank();
-
-        // [Step 2] first borrow w/o oracle path (cdtDenom unset would
-        // disable; here it IS set + oracle reports below-peg). Smoothing
-        // is bootstrap on first refresh → rate jumps to destination
-        // including the CPC bump.
-        uint256 pid = _depositAtom(ALICE, 1_000e18);
-        vm.prank(ALICE);
-        cdp.increaseDebt(pid, ATOM, 10e18);
-        uint256 withBump = cdp.currentAdaptiveRate(ATOM);
-
-        // [Step 3] flip oracle to peg. Future destination should be lower
-        // (CPC delta is 0).
-        mockOracle.setPrice(cdt, 1e18);
-        vm.warp(block.timestamp + 365 days);
-        uint256 pid2 = _depositAtom(BOB, 1_000e18);
-        vm.prank(BOB);
-        cdp.increaseDebt(pid2, ATOM, 10e18);
-        uint256 atPeg = cdp.currentAdaptiveRate(ATOM);
-
-        assertGt(withBump, atPeg, "CPC must bump rate when CDT below peg");
-    }
+    // NOTE (2026-07-21, Stage 2 removal): the CPC under-peg rate-bump
+    // test (`test_AdaptiveRate_CpcOracle_BumpsRateOnBelowPeg`) was removed
+    // along with the `applyCreditPriceController` surface and the
+    // `cdp.cpc_multiplier` / `cdp.cpc_margin_of_error` config fields.
 
     // REGRESSION (CDP-rates-cpc-oracle): when the oracle is unset OR
     // marks the price unsafe, the controller MUST fall back to the

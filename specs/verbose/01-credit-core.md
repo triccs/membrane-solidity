@@ -58,7 +58,7 @@ Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
   - `MAX_LIQ_FEE = 1e17` (10%; `LiquidationEngine` further restricts to
     `MAX_LIQ_FEE_LE = 5e16` (5%) — see `LiquidationEngine.sol:256`).
   - `MAX_AFFILIATE_FEE`, `MAX_INTEREST_RATE_BPS` (the hard rate cap
-    consumed by the rate engine and `applyCreditPriceController`),
+    consumed by the rate engine),
     `MAX_DAILY_BORROW_PCT`, `MAX_LTV_HARD_CAP = 99e16` (in
     `CdpInvariants`), `DAILY_WINDOW_S = 1 day`.
 - `MembraneMath` (`lib/Math.sol`):
@@ -163,7 +163,7 @@ Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
 | `auctionContract` | `address` | `address(0)` | Cdp.sol:244. Auctioneer; only `handleAuctionShortfall` caller. |
 | `oracle` | `IOracleMin` | constructor | Cdp.sol:252. Trusted price feed. |
 | `assetToken` | `mapping(bytes32 ⇒ IERC20)` | empty | Cdp.sol:259. Per-denom ERC20. |
-| `ratesConfig` | `CdpInternal.RatesConfig` | constructor | Cdp.sol:263. Rate engine config: `baseInterestRate`, `maxAdaptiveRate`, `minAdaptiveRate`, `cpcMultiplier`, `cpcMarginOfError`, `acquisitionBumpRate`, `adjustmentSpeed`. |
+| `ratesConfig` | `CdpInternal.RatesConfig` | constructor | Cdp.sol:263. Rate engine config: `baseInterestRate`, `maxAdaptiveRate`, `minAdaptiveRate`, `acquisitionBumpRate`, `adjustmentSpeed`. (`cpcMultiplier` / `cpcMarginOfError` removed 2026-07-21.) |
 | `currentAdaptiveRate` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:275. Live per-asset adaptive rate, written by `_refreshAdaptiveRate`. |
 | `creditPriceSnapshot` | `uint256` | `1e18` (constructor) | Cdp.sol:286. Governance fallback for CPC controller. |
 | `cpcTargetCreditPrice` | `uint256` | `1e18` (constructor) | Cdp.sol:289. CPC peg target. |
@@ -909,13 +909,9 @@ Cdp._refreshAdaptiveRate(denom):
     discoRate = CdpInternal.discoComparativeRate(base, discoLtv)
     destination = CdpInternal.averageInducedRate(lendingPoolRate, discoRate,
                                                  ratesConfig.maxAdaptiveRate)
-    cdtPrice = _creditPriceForController()
-        try oracle.isPriceSafe(cdtDenom)
-        try oracle.getPrice(cdtDenom)
-        fallback creditPriceSnapshot, then cpcTargetCreditPrice
-    destination = CdpInternal.applyCreditPriceController(
-        destination, cdtPrice, cpcTargetCreditPrice, cpcMarginOfError,
-        cpcMultiplier)
+    // [removed 2026-07-21] the CPC under-peg rate-bump on `destination`
+    // (applyCreditPriceController with _creditPriceForController()) was
+    // deleted; the destination no longer depends on the CDT credit price.
     smoothed = CdpInternal.adaptiveSmoothRate(
         currentAdaptiveRate[denom], destination,
         now - rateLastAccruedAt[denom], minAdaptiveRate, maxAdaptiveRate,
@@ -1202,9 +1198,9 @@ markers visible in the four source files. Tests under `test/`.)
 | Parity Min-1 | `closePercentage > 1e18` revert | Clamp to 1e18 | `test_ClosePosition_ClampsPercentage` |
 | Parity Min-2 (FIXED) | keeper/caller fee routed to the CDP, not the real liquidator | `ILiquidationEngine` gained a 3-arg `liquidate(positionId, owner, caller)`; CDP forwards `msg.sender` so the caller fee reaches the liquidator | `test_LE_Min2_CallerFeeRoutesToPassedCaller` |
 | Parity Min-3 | freeze timer not written | `setBasketFrozen` writes startTime/endTime per edge | `test_FreezeTimer_Stamped` |
-| REMEDIATION (Major-C-1) | adaptive rate map statically anchored at base | Live `_refreshAdaptiveRate` reads Disco lender tally + TVL-standardized insurance + CPC | `test_AdaptiveRate_RespondsToDiscoLenderTally` |
+| REMEDIATION (Major-C-1) | adaptive rate map statically anchored at base | Live `_refreshAdaptiveRate` reads Disco lender tally + TVL-standardized insurance (CPC bump removed 2026-07-21) | `test_AdaptiveRate_RespondsToDiscoLenderTally` |
 | REMEDIATION (Major-M-8) | `rate_segments[]` linear-growth DoS | Same-rate tail-merge in `increaseDebt` (Cdp.sol:835-840) | `test_IncreaseDebt_MergesSegmentsAtSameRate` |
-| REMEDIATION (CDP-rates-cpc-oracle) | CPC silently failed open | Oracle path + safety fallback + governance hook | `test_AdaptiveRate_CpcOracle_BumpsRateOnBelowPeg`, `test_AdaptiveRate_CpcOracle_FallsBackToSnapshot` |
+| REMEDIATION (CDP-rates-cpc-oracle) | [deprecated 2026-07-21 — under-peg bump removed] CPC silently failed open | Oracle path + safety fallback + governance hook (bump surface deleted; `_creditPriceForController` survives for debt valuation) | `test_AdaptiveRate_CpcOracle_FallsBackToSnapshot` |
 | REMEDIATION (CDP-rates-smoothing) | rate destination applied without smoothing | `adaptiveSmoothRate` Taylor-exp port + `rateLastAccruedAt` | `test_AdaptiveRate_Smoothing_DampensImmediateShock` |
 | REMEDIATION (B-1 / Track 1.C) | replay-liquidation vulnerability | Cdp STEP 4.5 settles from the engine's `LiquidationResult`: `_closePositionFully` on full liquidation (replay guard) | `test_Liquidate_PositionClosedAfterCascade_BlocksReplay`, `test_F1_FullyLiquidated_ClosesViaResult` |
 | F1 (partial-liquidation parity) | engine zeroed the whole position even when only part was needed → borrower lost residual collateral | Engine targets the Rust `get_repay_quantities` partial amount; bad debt decided post-cascade from remaining collateral; CDP `_applyPartialLiquidation` reduces-not-zeroes and keeps the position open (Cdp STEP 4.5 + LiquidationEngine `_runLiquidation`/`_stashLiquidationResult`) | `test_F1_PartialLiquidation_ReducesAndStaysOpen`, `PartialLiquidation.t.sol` (8) |
@@ -1531,26 +1527,18 @@ destination = min(induced, cap)
 
 Implementation: CdpInternal.sol:598-607. Rust: `rates.rs:574-576`.
 
-### 7.5 Credit-price-rate controller (CPC)
+### 7.5 Credit-price-rate controller (CPC) — [removed 2026-07-21]
 
-When the CDT credit price strays beyond `cpcMarginOfError` from the
-peg (`cpcTargetCreditPrice`, default 1e18), the rate is bumped by
-`cpcMultiplier * (|delta| − margin) / target`. Bumped UP when price
-< peg (encourage repayment, reduce supply), DOWN when price > peg.
-
-```
-absDelta = |creditPrice − targetPrice|
-if absDelta ≤ margin OR multiplier == 0 OR targetPrice == 0:
-    return inputRate
-bump = mulRatio(multiplier, absDelta − margin, targetPrice)
-if creditPrice < targetPrice:
-    return min(inputRate + bump, MAX_INTEREST_RATE_BPS)
-else:
-    return bump >= inputRate ? 0 : inputRate − bump
-```
-
-Implementation: CdpInternal.sol:624-656. Rust:
-`rates.rs:765-843` + `rates.rs:1057-1112`.
+[removed 2026-07-21 — the under-peg rate-bump controller
+(`CdpInternal.applyCreditPriceController`, its `cpcMultiplier` /
+`cpcMarginOfError` config fields, and the STEP-5 call in
+`_refreshAdaptiveRate`) was deleted. Peg defense is repay-remint
+arbitrage + inventory bounds, not a rate bump. The former bump logic
+(bump UP below peg / DOWN above peg by `multiplier * (|delta| − margin)
+/ target`) no longer runs; the adaptive-rate destination is no longer a
+function of the CDT credit price. `_creditPriceForController` and its
+oracle/snapshot fallback (§7.5.1) survive only for debt-valuation and
+solvency reads.]
 
 #### 7.5.1 Oracle priority and snapshot fallback (Cdp.sol:1893-1906)
 
@@ -1745,9 +1733,11 @@ work can re-introduce per-bucket caps if the model evolves.
   underflows the re-scaled product to 0, we clamp at 1 to keep the
   compute-on-read division well-defined (Rust's Decimal256 doesn't need
   the clamp because of higher internal precision).
-- **CDP C-1 partial** — `_refreshAdaptiveRate` is live, but the Rust
-  `get_credit_rate_of_change` controller (rates.rs:1057-1112) is only
-  partially ported through `applyCreditPriceController`. The
+- **CDP C-1 partial** — `_refreshAdaptiveRate` is live. The Rust
+  `get_credit_rate_of_change` controller (rates.rs:1057-1112) is
+  intentionally NOT ported: its under-peg rate-bump surface
+  (`applyCreditPriceController`) was removed 2026-07-21 — peg defense is
+  repay-remint arbitrage + inventory bounds, not a rate bump. The
   `negative_rates` toggle in the Rust `RatesConfig` is not exposed
   in Solidity (intentional, since the port collapses to non-negative
   rates).
@@ -1793,7 +1783,7 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-C-12 | `_refreshAdaptiveRate(denom)` never reverts on any oracle/Disco failure (try/catch wraps every external read) | `_refreshAdaptiveRate` | structural |
 | V-C-13 | `adaptiveSmoothRate(curr, dest, dt, lo, hi, speed) ∈ [lo, hi]` for all inputs | `CdpInternal.adaptiveSmoothRate` | arithmetic |
 | V-C-14 | `adaptiveSmoothRate` never overshoots destination | same | arithmetic |
-| V-C-15 | `applyCreditPriceController` returns `r ≤ MAX_INTEREST_RATE_BPS` | `CdpInternal.applyCreditPriceController` | arithmetic |
+| V-C-15 | [deprecated 2026-07-21 — under-peg bump removed] `applyCreditPriceController` returns `r ≤ MAX_INTEREST_RATE_BPS` | `CdpInternal.applyCreditPriceController` | arithmetic |
 | V-C-16 | `taylorExp(x) ≤ exp(x) * (1 + ε)` for `x ≤ 1e18` and `ε ≤ 2%` (truncation bound) | `CdpInternal.taylorExp` | arithmetic |
 | V-C-17 | `collateralValue(p, prices) == Σ_i mulRatio(prices[i], p.collateral_assets[i].asset_amount, 1e18)` | `CdpInternal.collateralValue` | arithmetic |
 | V-C-18 | `avgMaxLTV(p, prices)` is a value-weighted average bounded by `[0, MAX_LTV_HARD_CAP]` | `CdpInternal.avgMaxLTV` | arithmetic |
@@ -1954,7 +1944,7 @@ Debt   ─── cdt (CDT ERC20)
 | `CdpInternal.lendingPoolComparativeRate` | CdpInternal.sol | 555-571 |
 | `CdpInternal.discoComparativeRate` | CdpInternal.sol | 584-592 |
 | `CdpInternal.averageInducedRate` | CdpInternal.sol | 598-607 |
-| `CdpInternal.applyCreditPriceController` | CdpInternal.sol | 624-656 |
+| `CdpInternal.applyCreditPriceController` | [removed 2026-07-21] | — |
 | `CdpInternal.taylorExp` | CdpInternal.sol | 680-688 |
 | `CdpInternal.adaptiveSmoothRate` | CdpInternal.sol | 720-798 |
 

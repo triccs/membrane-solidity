@@ -798,8 +798,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             baseInterestRate: p.baseInterestRate == 0 ? 1e16 : p.baseInterestRate,
             maxAdaptiveRate: p.maxAdaptiveRate == 0 ? 1e18 : p.maxAdaptiveRate,
             minAdaptiveRate: 0,
-            cpcMultiplier: 0,
-            cpcMarginOfError: 0,
             // Seed acquisition bump: 2% (peg debt only). Crank tunes it later.
             acquisitionBumpRate: 2e16,
             // Default adjustmentSpeed: 1.0 / year (DECIMAL_FRACTIONAL). At
@@ -4203,21 +4201,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         );
         // [/STEP 4]
 
-        // [STEP 5: CPC controller (rates.rs:765-843).]
-        // REMEDIATION (CDP-rates-cpc-oracle + Phase O Stream 3.D): read
-        // CDT price from the wired Oracle (`oracle.getPrice(cdtDenom)`)
-        // with safety fallback to `creditPriceSnapshot`. When BOTH paths
-        // fail we pass `CPC_TARGET_CREDIT_PRICE` (no-op the controller —
-        // rate sits within margin).
-        uint256 cdtPrice = _creditPriceForController();
-        destination = CdpInternal.applyCreditPriceController(
-            destination,
-            cdtPrice,
-            CPC_TARGET_CREDIT_PRICE,
-            ratesConfig.cpcMarginOfError,
-            ratesConfig.cpcMultiplier
-        );
-        // [/STEP 5]
+        // [STEP 5 removed 2026-07-21: the under-peg CPC rate-bump
+        //  controller was deleted. Peg defense is repay-remint arbitrage
+        //  + inventory bounds, not a rate bump. `_creditPriceForController`
+        //  survives for debt valuation/solvency; it is no longer consulted
+        //  by the adaptive-rate destination.]
 
         // [STEP 6: exponential smoothing toward the destination rate.
         //          REMEDIATION (CDP-rates-smoothing): mirrors Rust
@@ -4386,16 +4374,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             emit RatesConfigUpdated(ratesConfig.baseInterestRate, ratesConfig.maxAdaptiveRate, ratesConfig.minAdaptiveRate);
         } else if (fieldId == bytes32("cdp.acquisition_bump_rate")) {
             ratesConfig.acquisitionBumpRate = abi.decode(newValue, (uint256));
-        } else if (fieldId == bytes32("cdp.cpc_multiplier")) {
-            // REMEDIATION (CDP-rates-cpc-oracle): governance-tunable
-            // CPC controller multiplier. Set to 0 to disable the
-            // controller (rate passes through unchanged regardless of
-            // CDT price deviation).
-            ratesConfig.cpcMultiplier = abi.decode(newValue, (uint256));
-        } else if (fieldId == bytes32("cdp.cpc_margin_of_error")) {
-            // REMEDIATION (CDP-rates-cpc-oracle): governance-tunable
-            // dead-band around the peg before the CPC kicks in.
-            ratesConfig.cpcMarginOfError = abi.decode(newValue, (uint256));
         } else if (fieldId == bytes32("cdp.min_adaptive_rate")) {
             uint256 v = abi.decode(newValue, (uint256));
             if (v > MembraneConstants.MAX_INTEREST_RATE_BPS) {

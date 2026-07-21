@@ -270,7 +270,7 @@ For each organ, list every execute action and its status. **Concrete** = full st
 
 | Action | Status | Notes for the Solidity port |
 |---|---|---|
-| UpdateConfig | concrete | Plain config replacement with `liq_fee` and `affiliate_fee_max` caps. |
+| UpdateConfig | concrete | Plain config replacement with `liq_fee` and `affiliate_fee_max` caps. PORT ADJUDICATION (2026-07-21): the Quint `RatesConfig` (organs/cdp.qnt:172) still models `cpc_multiplier` (and `cpc_margin_of_error`) — the under-peg credit-price rate-bump controller. The Solidity port REMOVES that surface (`CdpInternal.applyCreditPriceController`, the `cpcMultiplier`/`cpcMarginOfError` config fields, and the `_refreshAdaptiveRate` STEP-5 bump). Protocol-owner ruling: peg defense is repay-remint arbitrage + inventory bounds, not a rate bump. The remaining rate machinery (adaptive smoothing, base/min/max adaptive, acquisition bump, fixed-rate segments) is unchanged. The Quint `cpc_multiplier` field is a spec-side residual, NOT drift — the Quint spec is downstream of Rust and cannot be edited here. `CPC_TARGET_CREDIT_PRICE` / `creditPriceSnapshot` survive in Solidity only for debt-valuation/solvency reads via `_creditPriceForController`. |
 | Deposit | concrete | Builds a new `Position` (or merges into existing) via `merge_all_funds` / `position_with_collaterals` and bumps `basket.current_position_id`. |
 | IncreaseDebt | concrete | `RateSegment` append (peg-aware), `basket.credit_minted` bump, solvency + `debt_minimum` checks. |
 | Withdraw | abstract | Body sets only `withdraw_propagation` + emits `WITHDRAW_REPLY_ID`. No collateral deduction or post-solvency check. Solidity port writes the full math. |

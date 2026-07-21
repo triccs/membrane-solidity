@@ -361,13 +361,12 @@ library CdpInternal {
     // LIVE: `insuranceRatio` + `lendingPoolComparativeRate` +
     // `discoComparativeRate` + `averageInducedRate` compose the
     // §4 averaged induction model from
-    // `specs/AUTONOMOUS_COLLATERAL.md`. The CPC controller
-    // (`applyCreditPriceController`) ports the credit-price-rate
-    // delta from `rates.rs:765-843`. Exponential smoothing toward the
+    // `specs/AUTONOMOUS_COLLATERAL.md`. Exponential smoothing toward the
     // destination is implemented by `adaptiveSmoothRate` (below; Rust
     // `rates.rs:60-109`). Cdp.sol's `_refreshAdaptiveRate(denom)` is
-    // the storage-bound caller and reads the CDT price through
-    // `_creditPriceForController` (oracle with governance fallback).
+    // the storage-bound caller. (The under-peg CPC rate-bump controller
+    // was removed 2026-07-21 — peg defense is repay-remint arbitrage,
+    // not a rate bump.)
 
     /// @notice Mirrors Rust `Rates.fixed_rate_caps` aggregate (rates.rs:888).
     ///         The Solidity port packs the three duration buckets into a
@@ -381,16 +380,14 @@ library CdpInternal {
     /// @notice Mirrors Rust `Rates` struct from `state.rs:36-43`.
     ///         Fields kept: `base_interest_rate`, `current_adaptive_rate`,
     ///         `acquisition_bump_rate`, `rates_last_accrued`,
-    ///         `credit_last_accrued`, `negative_rates` toggle,
-    ///         `cpc_margin_of_error`. Per-asset arrays
+    ///         `credit_last_accrued`, `negative_rates` toggle.
+    ///         Per-asset arrays
     ///         (`current_adaptive_rate[i]`) are flattened into the
     ///         on-chain SupplyCap entries in Cdp.sol.
     struct RatesConfig {
         uint256 baseInterestRate; // DECIMAL_FRACTIONAL/yr (rates.rs base_interest_rate)
         uint256 maxAdaptiveRate; // DECIMAL_FRACTIONAL/yr cap on adaptive curve
         uint256 minAdaptiveRate; // DECIMAL_FRACTIONAL/yr floor on adaptive curve
-        uint256 cpcMultiplier;   // credit-price-rate multiplier (cpc_multiplier, contract.rs:67)
-        uint256 cpcMarginOfError; // tolerance band before CPC kicks in (rates.rs:1081)
         uint256 acquisitionBumpRate; // rates.rs:417 acquisition bump
         uint256 adjustmentSpeed; // DECIMAL_FRACTIONAL/yr — `adaptive_smooth_rate`
                                  // exponential decay coefficient. Rust
@@ -618,54 +615,11 @@ library CdpInternal {
         if (rate > cap) rate = cap;
     }
 
-    /// @notice Credit-price-rate controller delta.
-    /// @dev    Mirrors Rust `get_credit_rate_of_change` (rates.rs:765-843)
-    ///         + the embedded controller block in `rates.rs:1057-1112`.
-    ///         If the CDT price strays beyond the `margin` band from the
-    ///         peg (1e18), the borrow rate is bumped by `multiplier *
-    ///         |delta|`. Bumps UP when price < peg (encourage repayment
-    ///         to reduce supply), DOWN when price > peg.
-    ///
-    ///         All inputs in DECIMAL_FRACTIONAL. Returns the bumped rate.
-    ///
-    ///         When `multiplier == 0` (governance disables CPC) or the
-    ///         price is within `[1-margin, 1+margin]`, the input rate is
-    ///         returned unchanged. Bootstrap-safe: callers that have not
-    ///         wired a credit-price oracle pass `creditPrice = 1e18` and
-    ///         the function is a no-op.
-    function applyCreditPriceController(
-        uint256 inputRate,
-        uint256 creditPrice,
-        uint256 targetPrice,
-        uint256 margin,
-        uint256 multiplier
-    ) internal pure returns (uint256) {
-        if (multiplier == 0 || targetPrice == 0) return inputRate;
-        // Compute |delta / target| in DECIMAL_FRACTIONAL units.
-        uint256 absDelta;
-        bool below;
-        if (creditPrice >= targetPrice) {
-            unchecked { absDelta = creditPrice - targetPrice; }
-            below = false;
-        } else {
-            unchecked { absDelta = targetPrice - creditPrice; }
-            below = true;
-        }
-        if (absDelta <= margin) return inputRate;
-        // bump = multiplier * (absDelta - margin) / target  (DECIMAL_FRACTIONAL)
-        uint256 excess;
-        unchecked { excess = absDelta - margin; }
-        uint256 bump = MembraneMath.mulRatio(multiplier, excess, targetPrice);
-        if (below) {
-            uint256 bumped = inputRate + bump;
-            if (bumped > MembraneConstants.MAX_INTEREST_RATE_BPS) {
-                bumped = MembraneConstants.MAX_INTEREST_RATE_BPS;
-            }
-            return bumped;
-        }
-        if (bump >= inputRate) return 0;
-        unchecked { return inputRate - bump; }
-    }
+    // NOTE (2026-07-21, Stage 2 removal): `applyCreditPriceController`
+    // (the under-peg rate-bump controller) was removed. Peg defense is
+    // repay-remint arbitrage + inventory bounds, not a rate bump. The
+    // surviving interest machinery (adaptive smoothing, base/min/max
+    // adaptive, acquisition bump, fixed-rate segments) is untouched.
 
     // =================================================================
     // === Exponential smoothing — REMEDIATION (CDP-rates-smoothing) ===

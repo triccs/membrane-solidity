@@ -1456,8 +1456,11 @@ to market signals without admin input. Examples: `currentMaxLTV(a)`,
 `induced_rate(a)`, credit-price controller (CPC), `senior_haircut_
 claim[a]`, `deposit_loss_index[a]`.
 
-**CPC (Credit-Price Controller).** The continuous credit-price target
-controller in `CdpInternal.applyCreditPriceController`.
+**CPC (Credit-Price Controller).** [removed 2026-07-21 — the under-peg
+rate-bump controller (`CdpInternal.applyCreditPriceController`) was
+deleted; peg defense is repay-remint arbitrage + inventory bounds, not a
+rate bump. `CPC_TARGET_CREDIT_PRICE` / `creditPriceSnapshot` survive only
+for debt-valuation/solvency reads via `_creditPriceForController`.]
 
 **TWAL.** Time-Weighted Average Liquidity. Sampled from Uniswap V3
 pool depth; feeds supply caps. Source: `contracts/TwalOracle.sol`.
