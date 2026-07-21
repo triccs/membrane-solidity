@@ -554,12 +554,19 @@ contract DeployFullSystem is Script {
         s.points.setActionSource(address(s.engine), true);
         s.points.setActionSource(address(s.governance), true);
 
-        // Curator layer wiring (PORT-ONLY, W2). The registry gates listing on
-        // the curator vault factory and routes slashed bond CDT through the
-        // RevenueDistributor — so it MUST be allowlisted via setRevenueSource
-        // (R-1) or every slash reverts NotAuthorized. The redemption engine is
-        // the SOLE slasher and ships in W3; it is wired zero here (slash reverts
-        // NotRedemptionEngine until then — never a silent no-op).
+        // Curator layer wiring lives in its own frame (_wireCurator) to keep
+        // _wire's stack margin comfortable under coverage instrumentation.
+        _wireCurator(s);
+    }
+
+    /// @dev Curator layer wiring (PORT-ONLY, W2). The registry gates listing
+    ///      on the curator vault factory and routes slashed bond CDT through
+    ///      the RevenueDistributor — so it MUST be allowlisted via
+    ///      setRevenueSource (R-1) or every slash reverts NotAuthorized. The
+    ///      redemption engine is the SOLE slasher and ships in W3; it is
+    ///      wired zero here (slash reverts NotRedemptionEngine until then —
+    ///      never a silent no-op).
+    function _wireCurator(Sys memory s) internal {
         s.curatorRegistry.initialize(
             address(s.revdist), address(s.curatorFactory), address(0) /* redemption engine, W3 */
         );
