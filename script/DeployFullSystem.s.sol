@@ -570,13 +570,18 @@ contract DeployFullSystem is Script {
     ///      `initialize`'s 3rd arg (SET-ONCE — the registry has no setter).
     function _wireCurator(Sys memory s) internal {
         // W3: deploy the redemption engine BEFORE registry.initialize (its 3rd
-        // arg wires the sole slasher; there is no post-init setter). Served
-        // asset = USDC (the curator vaults' venue-exit asset). The paired-USDC
-        // ERC20 is denom-stubbed in this sim, so use a representative token —
-        // consistent with the WETH/WBTC/USDC representative-token convention.
-        MembraneToken usdcServed = new MembraneToken("USD Coin", "USDC", msg.sender);
+        // arg wires the sole slasher; there is no post-init setter). G11: the
+        // served asset is the Transmuter's paired asset (USDC) — the single
+        // canonical source, so servedAsset == pairedAsset == vault-exit asset by
+        // construction. In this sim the paired asset is denom-stubbed (zero), so
+        // fall back to a representative token (WETH/WBTC/USDC convention);
+        // production wires a real paired asset and the conformance require binds
+        // them.
+        address paired = address(s.transmuter.pairedAsset());
+        address served =
+            paired != address(0) ? paired : address(new MembraneToken("USD Coin", "USDC", msg.sender));
         s.redemptionEngine =
-            new RedemptionEngine(address(s.curatorRegistry), address(s.cdt), address(usdcServed));
+            new RedemptionEngine(address(s.curatorRegistry), address(s.cdt), served);
 
         s.curatorRegistry.initialize(
             address(s.revdist), address(s.curatorFactory), address(s.redemptionEngine)
@@ -657,6 +662,14 @@ contract DeployFullSystem is Script {
         require(
             address(s.redemptionEngine.registry()) == address(s.curatorRegistry),
             "DEPLOY: redemptionEngine.registry != curatorRegistry"
+        );
+        // G11: in production the served asset MUST be the transmuter's paired
+        // asset (single canonical USDC). Enforced whenever the paired asset is
+        // wired (non-zero); the sim's denom-stubbed zero paired is exempt.
+        require(
+            address(s.transmuter.pairedAsset()) == address(0)
+                || s.redemptionEngine.servedAsset() == address(s.transmuter.pairedAsset()),
+            "DEPLOY: engine.servedAsset != transmuter.pairedAsset"
         );
         require(
             s.curatorRegistry.vaultFactory() == address(s.curatorFactory),

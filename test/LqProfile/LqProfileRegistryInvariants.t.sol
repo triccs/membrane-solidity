@@ -152,6 +152,8 @@ contract LqProfileRegistryInvariantsTest is StdInvariant, Test {
     function setUp() public {
         reg = new LqProfileRegistry(OWNER, GOV);
         handler = new LqProfileHandler(reg);
+        vm.prank(OWNER);
+        reg.setLiquidator(address(handler)); // G10: the fuzz handler drives liquidation
         targetContract(address(handler));
     }
 

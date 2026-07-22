@@ -130,6 +130,13 @@ contract RedemptionEngine is ReentrancyGuard {
     ///         vaults ascending by bucket, pro-rata within each bucket. Any
     ///         unserved remainder opens a seniority claim (returns its id, else
     ///         NO_CLAIM). `minServedOut` guards immediate slippage.
+    /// @dev    G12: the walk ranks on the registry's CURRENT bucket placement.
+    ///         Bucket = realizedRate/0.5%, which drifts as the 30d trailing
+    ///         window rolls; `CuratorRegistry.pokeRank` (permissionless) refreshes
+    ///         a vault's placement. Per HP-38c this is left to keeper/rival
+    ///         cranking rather than force-poked in-walk (poking mid-walk would
+    ///         mutate bucket membership under iteration); a redeemer wanting the
+    ///         freshest ranks pokes the relevant vaults first.
     /// @return served    served-asset delivered to the caller this tx.
     /// @return claimId   opened claim id, or NO_CLAIM if fully served.
     function redeem(uint256 cdtAmount, uint256 minServedOut, uint256 maxVaults)

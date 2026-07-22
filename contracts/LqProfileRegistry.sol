@@ -152,6 +152,12 @@ contract LqProfileRegistry is MembraneAccessControl {
     address public lqPot; // external pot (settable-but-zero; W6)
     uint256 public pot; // internal pot accounting (Quint `pot`)
 
+    /// @notice The sole caller authorized to drive liquidation events (G10) —
+    ///         the LQ/transmuter consumer wired in W6. Registration and deposits
+    ///         stay permissionless (users self-serve); only the value-moving
+    ///         liquidation paths are gated. Zero until W6 ⇒ liquidation reverts.
+    address public liquidator;
+
     // --- conservation counters (the CDT seam) ---
     uint256 public physIn; // cumulative physical CDT deposited
     uint256 public potFunded; // cumulative CDT funded into the pot
@@ -164,6 +170,7 @@ contract LqProfileRegistry is MembraneAccessControl {
     // -----------------------------------------------------------------
 
     event PotWired(address indexed pot);
+    event LiquidatorSet(address indexed liquidator);
     event ProfileRegistered(uint256 indexed id, uint8 escrow, uint256 amount);
     event ProfileDeposit(uint256 indexed id, uint256 amount);
     event NativeSeeded(bytes32 indexed slot, uint256 amount);
@@ -186,6 +193,7 @@ contract LqProfileRegistry is MembraneAccessControl {
     error NoRoom();
     error NothingToConsume();
     error UnknownConfigField(bytes32 fieldId);
+    error NotLiquidator();
 
     // -----------------------------------------------------------------
     // Construction / wiring
@@ -204,6 +212,18 @@ contract LqProfileRegistry is MembraneAccessControl {
         _initialized = true;
         emit PotWired(pot_);
         emit Initialized(msg.sender);
+    }
+
+    /// @notice Owner-set the sole liquidation caller (G10). Settable so the W6
+    ///         consumer can be (re)wired; zero disables liquidation.
+    function setLiquidator(address liquidator_) external onlyOwner {
+        liquidator = liquidator_;
+        emit LiquidatorSet(liquidator_);
+    }
+
+    modifier onlyLiquidator() {
+        if (liquidator == address(0) || msg.sender != liquidator) revert NotLiquidator();
+        _;
     }
 
     /// @dev No timelocked config fields in v1 — C and the usable fraction are
@@ -229,6 +249,10 @@ contract LqProfileRegistry is MembraneAccessControl {
         returns (uint256 id)
     {
         uint256 n = assets.length;
+        // G13 (dust spam) is contained structurally: the registry DEDUPES combos
+        // (a spammer cannot register duplicate strategies) and displacement-by-
+        // size evicts the smallest incumbent, so dust cannot hold a slot against
+        // any real profile. A nominal non-zero deposit is all that is required.
         if (n == 0 || n != tiers.length || amount == 0 || escrow > 1) revert BadInput();
 
         bytes32 comboHash = keccak256(abi.encode(assets, tiers));
@@ -351,7 +375,7 @@ contract LqProfileRegistry is MembraneAccessControl {
     /// @notice Liquidation consuming from a NATIVE aggregate — ONE product/sum
     ///         update (HP-53, lq_profiles.qnt:284-305). Understatement-safe:
     ///         `c = min(amount, total)`.
-    function liquidateNative(bytes32 asset, uint256 tier, uint256 amount) external returns (uint256 c) {
+    function liquidateNative(bytes32 asset, uint256 tier, uint256 amount) external onlyLiquidator returns (uint256 c) {
         if (amount == 0) revert BadInput();
         bytes32 slot = _slot(asset, tier);
         NativePool storage np = native[slot];
@@ -378,7 +402,7 @@ contract LqProfileRegistry is MembraneAccessControl {
     ///         by `c` eagerly shrinks the profile's depth on EVERY active leg.
     ///         A VIRTUAL leg is clamped to `pot × usableFraction` (HP-51), so a
     ///         drained pot deflates the fill and `pot` never goes negative.
-    function liquidateProfile(uint256 id, bytes32 asset, uint256 amount) external returns (uint256 c) {
+    function liquidateProfile(uint256 id, bytes32 asset, uint256 amount) external onlyLiquidator returns (uint256 c) {
         Profile storage p = profiles[id];
         if (!p.exists) revert UnknownProfile();
         if (amount == 0) revert BadInput();
@@ -404,7 +428,11 @@ contract LqProfileRegistry is MembraneAccessControl {
     ///         eager-cross-updating its other legs. This is the production
     ///         per-liquidation event whose gas Layout A validated (HP-54).
     /// @return consumed total CDT consumed across native + profiles.
-    function liquidationEvent(bytes32 asset, uint256 tier, uint256 amount) external returns (uint256 consumed) {
+    function liquidationEvent(bytes32 asset, uint256 tier, uint256 amount)
+        external
+        onlyLiquidator
+        returns (uint256 consumed)
+    {
         if (amount == 0) revert BadInput();
         bytes32 slot = _slot(asset, tier);
 

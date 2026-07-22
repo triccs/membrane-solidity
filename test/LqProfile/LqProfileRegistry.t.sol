@@ -34,6 +34,14 @@ contract LqProfileRegistryTest is Test {
 
     function setUp() public {
         reg = new LqProfileRegistry(OWNER, GOV);
+        vm.prank(OWNER);
+        reg.setLiquidator(address(this)); // G10: this test drives liquidation
+    }
+
+    function test_g10_liquidationGatedToLiquidator() public {
+        vm.prank(address(0xBAD));
+        vm.expectRevert(LqProfileRegistry.NotLiquidator.selector);
+        reg.liquidationEvent(bytes32("BTC"), 1, 1);
     }
 
     // ---- helpers -----------------------------------------------------
