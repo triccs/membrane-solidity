@@ -27,6 +27,7 @@ import {Acquisition} from "../contracts/Acquisition.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
 import {CapController} from "../contracts/CapController.sol";
 import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
+import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
 import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
 
 /// @title  DeployFullSystem
@@ -193,6 +194,7 @@ contract DeployFullSystem is Script {
         CapController capController;
         CuratorRegistry curatorRegistry;
         CuratorVaultFactory curatorFactory;
+        RedemptionEngine redemptionEngine;
     }
 
     function run() external {
@@ -563,12 +565,21 @@ contract DeployFullSystem is Script {
     ///      on the curator vault factory and routes slashed bond CDT through
     ///      the RevenueDistributor — so it MUST be allowlisted via
     ///      setRevenueSource (R-1) or every slash reverts NotAuthorized. The
-    ///      redemption engine is the SOLE slasher and ships in W3; it is
-    ///      wired zero here (slash reverts NotRedemptionEngine until then —
-    ///      never a silent no-op).
+    ///      redemption engine (W3) is the SOLE slasher and the SOLE caller of
+    ///      each vault's serveRedemption; it is deployed here and passed as
+    ///      `initialize`'s 3rd arg (SET-ONCE — the registry has no setter).
     function _wireCurator(Sys memory s) internal {
+        // W3: deploy the redemption engine BEFORE registry.initialize (its 3rd
+        // arg wires the sole slasher; there is no post-init setter). Served
+        // asset = USDC (the curator vaults' venue-exit asset). The paired-USDC
+        // ERC20 is denom-stubbed in this sim, so use a representative token —
+        // consistent with the WETH/WBTC/USDC representative-token convention.
+        MembraneToken usdcServed = new MembraneToken("USD Coin", "USDC", msg.sender);
+        s.redemptionEngine =
+            new RedemptionEngine(address(s.curatorRegistry), address(s.cdt), address(usdcServed));
+
         s.curatorRegistry.initialize(
-            address(s.revdist), address(s.curatorFactory), address(0) /* redemption engine, W3 */
+            address(s.revdist), address(s.curatorFactory), address(s.redemptionEngine)
         );
         s.revdist.setRevenueSource(address(s.curatorRegistry), true);
 
@@ -639,6 +650,14 @@ contract DeployFullSystem is Script {
         // revenue source or every bond `slash` reverts NotAuthorized on the
         // `recordRevenue` hand-off.
         require(s.curatorRegistry.isInitialized(), "DEPLOY: curatorRegistry not initialized");
+        require(
+            s.curatorRegistry.redemptionEngine() == address(s.redemptionEngine),
+            "DEPLOY: curatorRegistry.redemptionEngine != engine"
+        );
+        require(
+            address(s.redemptionEngine.registry()) == address(s.curatorRegistry),
+            "DEPLOY: redemptionEngine.registry != curatorRegistry"
+        );
         require(
             s.curatorRegistry.vaultFactory() == address(s.curatorFactory),
             "DEPLOY: curatorRegistry.vaultFactory != factory"

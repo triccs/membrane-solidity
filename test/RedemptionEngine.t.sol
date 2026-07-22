@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {Test} from "forge-std/Test.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
+
+contract TU is ERC20 {
+    constructor(string memory n) ERC20(n, n) {}
+
+    function mint(address to, uint256 v) external {
+        _mint(to, v);
+    }
+}
+
+/// @dev A curator vault stand-in for the redemption lane. Holds served-asset
+///      (USDC) liquidity; `serveRedemption` pulls the FULL cdtIn (matching the
+///      real vault) and serves `min(usdcRequested, serveCap)` — `serveCap`
+///      < instant liquidity models an over-reporting (slashable) vault.
+contract MockRedemptionVault {
+    IERC20 public immutable cdt;
+    IERC20 public immutable usdc;
+    address public immutable asset;
+    uint256 public liquidity; // reported instant liquidity
+    uint256 public serveCap; // actual servable this call (defaults to liquidity)
+    bool public capSet;
+
+    constructor(address cdt_, address usdc_) {
+        cdt = IERC20(cdt_);
+        usdc = IERC20(usdc_);
+        asset = usdc_;
+    }
+
+    function fund(uint256 amount) external {
+        liquidity += amount;
+    }
+
+    function setServeCap(uint256 cap) external {
+        serveCap = cap;
+        capSet = true;
+    }
+
+    function instantLiquidity() external view returns (uint256) {
+        return liquidity;
+    }
+
+    function serveRedemption(uint256 usdcRequested, uint256 cdtIn, address lender) external returns (uint256 served) {
+        cdt.transferFrom(msg.sender, address(this), cdtIn); // FULL pull (real semantics)
+        uint256 servable = capSet ? serveCap : liquidity;
+        served = usdcRequested < servable ? usdcRequested : servable;
+        if (served > 0) {
+            usdc.transfer(lender, served);
+            liquidity -= served;
+        }
+        capSet = false; // one-shot
+    }
+}
+
+/// @dev A vault whose asset() != servedAsset — must be skipped by the engine.
+contract MockOtherAssetVault {
+    address public immutable asset;
+
+    constructor(address a) {
+        asset = a;
+    }
+
+    function instantLiquidity() external pure returns (uint256) {
+        return 1_000_000e18;
+    }
+
+    function serveRedemption(uint256, uint256, address) external pure returns (uint256) {
+        revert("should not be called");
+    }
+}
+
+contract MockRedRegistry {
+    uint256 internal constant NO = type(uint256).max;
+    mapping(uint256 => address[]) internal _members;
+    mapping(uint256 => uint256[]) internal _aums;
+    uint256 internal _min = NO;
+    uint256 internal _max;
+
+    mapping(address => uint256) public slashedOf;
+    uint256 public slashCalls;
+
+    function setBucket(uint256 b, address[] memory vs, uint256[] memory a) external {
+        _members[b] = vs;
+        _aums[b] = a;
+        if (b < _min) _min = b;
+        if (b > _max) _max = b;
+    }
+
+    function bucketMembers(uint256 i) external view returns (address[] memory, uint256[] memory) {
+        return (_members[i], _aums[i]);
+    }
+
+    function slash(address v, uint256 amt) external returns (uint256) {
+        slashedOf[v] += amt;
+        slashCalls++;
+        return amt;
+    }
+
+    function lowestNonEmptyBucket() external view returns (uint256) {
+        return _min;
+    }
+
+    function highestSeenBucket() external view returns (uint256) {
+        return _max;
+    }
+
+    function noBucketSentinel() external pure returns (uint256) {
+        return NO;
+    }
+}
+
+contract RedemptionEngineTest is Test {
+    TU internal cdt;
+    TU internal usdc;
+    MockRedRegistry internal registry;
+    RedemptionEngine internal engine;
+
+    address internal constant LENDER = address(0x1E4DE2);
+
+    function setUp() public {
+        cdt = new TU("CDT");
+        usdc = new TU("USDC");
+        registry = new MockRedRegistry();
+        engine = new RedemptionEngine(address(registry), address(cdt), address(usdc));
+    }
+
+    function _mkVault(uint256 liq) internal returns (MockRedemptionVault v) {
+        v = new MockRedemptionVault(address(cdt), address(usdc));
+        usdc.mint(address(v), liq);
+        v.fund(liq);
+    }
+
+    function _bucket(uint256 b, address v, uint256 aum) internal {
+        address[] memory vs = new address[](1);
+        uint256[] memory as_ = new uint256[](1);
+        vs[0] = v;
+        as_[0] = aum;
+        registry.setBucket(b, vs, as_);
+    }
+
+    function _redeem(uint256 amount, uint256 minOut, uint256 maxV) internal returns (uint256 served, uint256 claimId) {
+        cdt.mint(LENDER, amount);
+        vm.startPrank(LENDER);
+        cdt.approve(address(engine), amount);
+        (served, claimId) = engine.redeem(amount, minOut, maxV);
+        vm.stopPrank();
+    }
+
+    function test_Redeem_FullFromOneVault() public {
+        MockRedemptionVault v = _mkVault(1_000e18);
+        _bucket(3, address(v), 1_000e18);
+
+        (uint256 served, uint256 claimId) = _redeem(500e18, 500e18, 8);
+        assertEq(served, 500e18);
+        assertEq(claimId, engine.noClaimSentinel()); // fully served
+        assertEq(usdc.balanceOf(LENDER), 500e18);
+    }
+
+    function test_Redeem_WalksAscendingLowestFirst() public {
+        MockRedemptionVault lowV = _mkVault(300e18); // low bucket = redeemed first
+        MockRedemptionVault hiV = _mkVault(1_000e18);
+        _bucket(2, address(lowV), 300e18);
+        _bucket(9, address(hiV), 1_000e18);
+
+        // Need 500: 300 from the low vault, then 200 from the high vault.
+        (uint256 served,) = _redeem(500e18, 500e18, 8);
+        assertEq(served, 500e18);
+        assertEq(lowV.liquidity(), 0); // low bucket drained first
+        assertEq(hiV.liquidity(), 800e18); // then 200 from high
+    }
+
+    function test_Redeem_ProRataWithinBucket() public {
+        // Two vaults, same bucket, AUM 1:3 ⇒ a 400 redemption splits 100/300.
+        MockRedemptionVault a = _mkVault(1_000e18);
+        MockRedemptionVault b = _mkVault(1_000e18);
+        address[] memory vs = new address[](2);
+        uint256[] memory as_ = new uint256[](2);
+        vs[0] = address(a);
+        vs[1] = address(b);
+        as_[0] = 100_000e18;
+        as_[1] = 300_000e18;
+        registry.setBucket(4, vs, as_);
+
+        (uint256 served,) = _redeem(400e18, 400e18, 8);
+        assertEq(served, 400e18);
+        assertEq(a.liquidity(), 900e18); // served 100 (1/4)
+        assertEq(b.liquidity(), 700e18); // served 300 (3/4)
+    }
+
+    function test_Redeem_PartialOpensClaim() public {
+        MockRedemptionVault v = _mkVault(200e18);
+        _bucket(1, address(v), 1_000e18);
+
+        (uint256 served, uint256 claimId) = _redeem(500e18, 0, 8);
+        assertEq(served, 200e18);
+        assertEq(claimId, 0); // first claim
+        (address lender, uint256 cdtRemaining, bool active) = engine.claims(0);
+        assertEq(lender, LENDER);
+        assertEq(cdtRemaining, 300e18);
+        assertTrue(active);
+        // engine holds the unserved CDT backing the claim
+        assertEq(cdt.balanceOf(address(engine)), 300e18);
+    }
+
+    function test_FulfillClaim_AfterLiquidityReturns() public {
+        MockRedemptionVault v = _mkVault(200e18);
+        _bucket(1, address(v), 1_000e18);
+        (, uint256 claimId) = _redeem(500e18, 0, 8);
+        assertEq(claimId, 0);
+
+        // Liquidity replenishes; crank the claim.
+        usdc.mint(address(v), 300e18);
+        v.fund(300e18);
+        uint256 served = engine.fulfillClaim(0, 8);
+        assertEq(served, 300e18);
+        assertEq(usdc.balanceOf(LENDER), 500e18); // 200 + 300
+        (,, bool active) = engine.claims(0);
+        assertFalse(active);
+        assertEq(engine.nextSeniorClaim(), 1); // advanced past the filled claim
+    }
+
+    function test_Redeem_SlashesUnderServingVault() public {
+        MockRedemptionVault v = _mkVault(500e18);
+        v.setServeCap(300e18); // reports 500 liquidity but only serves 300
+        _bucket(0, address(v), 1_000e18);
+
+        (uint256 served,) = _redeem(500e18, 0, 8);
+        assertEq(served, 300e18);
+        // shortfall = take(500) - served(300) = 200 ⇒ slashed
+        assertEq(registry.slashCalls(), 1);
+        assertEq(registry.slashedOf(address(v)), 200e18);
+    }
+
+    function test_Redeem_SkipsOtherAssetVault() public {
+        MockOtherAssetVault other = new MockOtherAssetVault(address(0xDEAD));
+        _bucket(0, address(other), 1_000e18);
+        // no served-asset members ⇒ nothing served, full claim opened.
+        (uint256 served, uint256 claimId) = _redeem(100e18, 0, 8);
+        assertEq(served, 0);
+        assertEq(claimId, 0);
+    }
+
+    function test_Redeem_EmptyQueueOpensFullClaim() public {
+        (uint256 served, uint256 claimId) = _redeem(100e18, 0, 8);
+        assertEq(served, 0);
+        assertEq(claimId, 0);
+        (, uint256 cdtRemaining,) = engine.claims(0);
+        assertEq(cdtRemaining, 100e18);
+    }
+
+    function test_Redeem_SlippageReverts() public {
+        MockRedemptionVault v = _mkVault(200e18);
+        _bucket(1, address(v), 1_000e18);
+        cdt.mint(LENDER, 500e18);
+        vm.startPrank(LENDER);
+        cdt.approve(address(engine), 500e18);
+        vm.expectRevert(abi.encodeWithSelector(RedemptionEngine.SlippageExceeded.selector, 200e18, 500e18));
+        engine.redeem(500e18, 500e18, 8);
+        vm.stopPrank();
+    }
+
+    function test_Redeem_MaxVaultsBounds() public {
+        // Three vaults across three buckets; maxVaults=2 stops after two.
+        MockRedemptionVault v1 = _mkVault(100e18);
+        MockRedemptionVault v2 = _mkVault(100e18);
+        MockRedemptionVault v3 = _mkVault(100e18);
+        _bucket(1, address(v1), 1e18);
+        _bucket(2, address(v2), 1e18);
+        _bucket(3, address(v3), 1e18);
+
+        (uint256 served, uint256 claimId) = _redeem(300e18, 0, 2);
+        assertEq(served, 200e18); // only two vaults walked
+        assertEq(claimId, 0);
+        assertEq(v3.liquidity(), 100e18); // untouched
+    }
+
+    function test_Constructor_RejectsZero() public {
+        vm.expectRevert(RedemptionEngine.ZeroAddress.selector);
+        new RedemptionEngine(address(0), address(cdt), address(usdc));
+    }
+}

@@ -538,6 +538,23 @@ contract CuratorRegistry is
         }
     }
 
+    /// @notice Lowest non-empty bucket index, or `NO_BUCKET` when the queue is
+    ///         empty. The RedemptionEngine walks ASCENDING from here (HP-38c:
+    ///         lowest realized-payment vaults redeemed first). O(1) hint.
+    function lowestNonEmptyBucket() external view returns (uint256) {
+        return _minNonEmptyBucket;
+    }
+
+    /// @notice Highest bucket index ever populated — the walk's upper bound.
+    function highestSeenBucket() external view returns (uint256) {
+        return _maxSeenBucket;
+    }
+
+    /// @notice The `NO_BUCKET` sentinel value, so a walker can detect "empty".
+    function noBucketSentinel() external pure returns (uint256) {
+        return NO_BUCKET;
+    }
+
     /// @inheritdoc IAvoidanceRateSource
     /// @dev Stored read — NEVER reverts (Cdp's seam hard-reverts on a reverting
     ///      source; a view over stored state is the safe shape, HP-35b).
