@@ -46,14 +46,21 @@ contract MockRedemptionVault {
     }
 
     function serveRedemption(uint256 usdcRequested, uint256 cdtIn, address lender) external returns (uint256 served) {
-        cdt.transferFrom(msg.sender, address(this), cdtIn); // FULL pull (real semantics)
         uint256 servable = capSet ? serveCap : liquidity;
         served = usdcRequested < servable ? usdcRequested : servable;
+        // G2: pull ONLY the CDT matching what we serve (1:1), never the full cdtIn.
+        uint256 cdtKeep = served < cdtIn ? served : cdtIn;
+        if (cdtKeep > 0) cdt.transferFrom(msg.sender, address(this), cdtKeep);
         if (served > 0) {
             usdc.transfer(lender, served);
             liquidity -= served;
         }
         capSet = false; // one-shot
+    }
+
+    // The redemption lane serves USDC; the engine reads this off the caller.
+    function servedAsset() external view returns (address) {
+        return address(usdc);
     }
 }
 
@@ -83,6 +90,15 @@ contract MockRedRegistry {
 
     mapping(address => uint256) public slashedOf;
     uint256 public slashCalls;
+    mapping(address => bool) internal _notExposed; // default: exposed
+
+    function setNotExposed(address v) external {
+        _notExposed[v] = true;
+    }
+
+    function redemptionExposed(address v) external view returns (bool) {
+        return !_notExposed[v];
+    }
 
     function setBucket(uint256 b, address[] memory vs, uint256[] memory a) external {
         _members[b] = vs;
@@ -203,8 +219,13 @@ contract RedemptionEngineTest is Test {
         assertEq(lender, LENDER);
         assertEq(cdtRemaining, 300e18);
         assertTrue(active);
-        // engine holds the unserved CDT backing the claim
+        // engine holds ONLY the unserved CDT backing the claim (G2: no leak —
+        // the vault kept just the 200 it served, not the full 500 allocation).
         assertEq(cdt.balanceOf(address(engine)), 300e18);
+        // G9: the vault was allocated 500 (≤ its AUM) but delivered 200 in USDC,
+        // so the 300 shortfall is slashed.
+        assertEq(registry.slashCalls(), 1);
+        assertEq(registry.slashedOf(address(v)), 300e18);
     }
 
     function test_FulfillClaim_AfterLiquidityReturns() public {
@@ -236,13 +257,29 @@ contract RedemptionEngineTest is Test {
         assertEq(registry.slashedOf(address(v)), 200e18);
     }
 
-    function test_Redeem_SkipsOtherAssetVault() public {
+    function test_Redeem_SkipsNonExposedCdtVault() public {
+        // A CDT-denominated (non-exposed) vault is never redeemed nor slashed.
+        MockRedemptionVault cdtVault = _mkVault(1_000e18);
+        registry.setNotExposed(address(cdtVault));
+        _bucket(0, address(cdtVault), 1_000e18);
+
+        (uint256 served, uint256 claimId) = _redeem(100e18, 0, 8);
+        assertEq(served, 0); // skipped
+        assertEq(claimId, 0); // full claim opens
+        assertEq(registry.slashCalls(), 0); // not slashed
+        assertEq(cdtVault.liquidity(), 1_000e18); // untouched
+    }
+
+    function test_Redeem_SlashesExposedVaultThatReverts() public {
+        // An EXPOSED vault that cannot serve USDC (reverts) is slashed its
+        // allocation — G1 try/catch (no DoS) + G9 (must deliver USDC or slash).
         MockOtherAssetVault other = new MockOtherAssetVault(address(0xDEAD));
         _bucket(0, address(other), 1_000e18);
-        // no served-asset members ⇒ nothing served, full claim opened.
         (uint256 served, uint256 claimId) = _redeem(100e18, 0, 8);
         assertEq(served, 0);
-        assertEq(claimId, 0);
+        assertEq(claimId, 0); // full claim opens (nothing served)
+        assertEq(registry.slashCalls(), 1);
+        assertEq(registry.slashedOf(address(other)), 100e18); // full allocation
     }
 
     function test_Redeem_EmptyQueueOpensFullClaim() public {
@@ -269,14 +306,14 @@ contract RedemptionEngineTest is Test {
         MockRedemptionVault v1 = _mkVault(100e18);
         MockRedemptionVault v2 = _mkVault(100e18);
         MockRedemptionVault v3 = _mkVault(100e18);
-        _bucket(1, address(v1), 1e18);
-        _bucket(2, address(v2), 1e18);
-        _bucket(3, address(v3), 1e18);
+        _bucket(1, address(v1), 1_000e18);
+        _bucket(2, address(v2), 1_000e18);
+        _bucket(3, address(v3), 1_000e18);
 
         (uint256 served, uint256 claimId) = _redeem(300e18, 0, 2);
-        assertEq(served, 200e18); // only two vaults walked
+        assertEq(served, 200e18); // only two vaults walked (100 each)
         assertEq(claimId, 0);
-        assertEq(v3.liquidity(), 100e18); // untouched
+        assertEq(v3.liquidity(), 100e18); // untouched by the bounded walk
     }
 
     function test_Constructor_RejectsZero() public {

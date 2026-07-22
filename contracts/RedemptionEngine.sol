@@ -7,12 +7,6 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 import {ICuratorRegistry} from "./interfaces/ICuratorRegistry.sol";
 import {ICuratorVault} from "./interfaces/ICuratorVault.sol";
 
-/// @dev Minimal 4626 asset probe — the engine only redeems against vaults whose
-///      deposit asset is the served asset (USDC lane, v1).
-interface IVaultAssetView {
-    function asset() external view returns (address);
-}
-
 /// @dev Bucket-range views the engine needs to walk the queue ascending. These
 ///      are read from the CuratorRegistry (added alongside this engine).
 interface IBucketRange {
@@ -44,12 +38,14 @@ interface IBucketRange {
 ///         every listed vault is redemption-wired by construction (G1) — a
 ///         vault cannot opt out of redemption/slashing by staying unwired.
 ///
-///         CDT-sizing (load-bearing): `serveRedemption` pulls the FULL `cdtIn`
-///         but serves only up to its instant liquidity. So the engine sizes
-///         `cdtIn == usdcRequested == min(remaining, vault.instantLiquidity(),
-///         proRata)` — an honest vault then serves exactly that (1:1 at peg),
-///         and any `served < requested` means the vault over-reported its
-///         capacity and is slashed for the shortfall.
+///         USDC-or-slash (G9, load-bearing): every redemption-exposed (non-CDT)
+///         vault MUST deliver USDC for its pro-rata bucket share — sourcing OR
+///         swapping into USDC is a required ruleset, exactly like paying revenue
+///         in CDT. The engine asks each exposed vault for its full AUM-pro-rata
+///         share (NOT capped by self-reported liquidity — a vault cannot dodge
+///         by reporting zero) and slashes any shortfall (or a full revert). This
+///         is safe because `serveRedemption` pulls only the CDT it actually
+///         serves (G2: no leak on under-serve) — the swap is exactly 1:1 at peg.
 ///
 ///         v1 seniority: claims carry a monotonic id = creation order = their
 ///         seniority. `fulfillClaim` is permissionless (keeper/lender cranked);
@@ -66,8 +62,9 @@ contract RedemptionEngine is ReentrancyGuard {
 
     ICuratorRegistry public immutable registry;
     IERC20 public immutable cdt;
-    /// @notice The deposit asset the redemption lane serves (USDC). Vaults with
-    ///         a different `asset()` are skipped in v1.
+    /// @notice The asset the redemption lane serves to lenders (USDC). Vaults
+    ///         read this via `servedAsset()` to know what to deliver; a non-USDC
+    ///         vault must source/swap into it or be slashed (G9).
     address public immutable servedAsset;
 
     /// @notice Max vaults touched per `redeem`/`fulfillClaim` walk (HP-6).
@@ -195,22 +192,28 @@ contract RedemptionEngine is ReentrancyGuard {
             // bucket, snapshotted at bucket entry.
             uint256 totalAum;
             for (uint256 i = 0; i < nMembers; ++i) {
-                if (_serves(vaults[i])) totalAum += aums[i];
+                if (registry.redemptionExposed(vaults[i])) totalAum += aums[i];
             }
             if (totalAum == 0) continue;
 
             uint256 bucketNeed = remaining; // pro-rata reference for this bucket
             for (uint256 i = 0; i < nMembers && walked < cap && remaining > 0; ++i) {
                 address vault = vaults[i];
-                if (!_serves(vault)) continue;
+                // G9: every redemption-EXPOSED (non-CDT) vault must deliver USDC
+                // for its pro-rata share or be slashed — sourcing OR swapping into
+                // USDC is a required ruleset, exactly like paying revenue in CDT.
+                // CDT-denominated vaults never redeem.
+                if (!registry.redemptionExposed(vault)) continue;
 
-                uint256 avail = ICuratorVault(vault).instantLiquidity();
-                if (avail == 0) continue;
-
-                // pro-rata by AUM, capped by the vault's instant liquidity and
-                // the (shrinking) remaining need.
+                // Pro-rata by AUM, capped by the vault's own AUM and the
+                // remaining need. NOT capped by self-reported liquidity — a vault
+                // cannot dodge redemption/slash by reporting zero; it is
+                // responsible for redeeming up to its AUM into USDC (endogenous
+                // liquidity sizing via slash risk, HP-39) or being slashed the
+                // shortfall. Safe because G2 makes the vault pull only the CDT it
+                // actually serves (no leak on under-serve).
                 uint256 share = (bucketNeed * aums[i]) / totalAum;
-                uint256 take = share < avail ? share : avail;
+                uint256 take = share < aums[i] ? share : aums[i];
                 if (take > remaining) take = remaining;
                 if (take == 0) {
                     ++walked;
@@ -218,33 +221,26 @@ contract RedemptionEngine is ReentrancyGuard {
                 }
 
                 cdt.forceApprove(vault, take);
-                uint256 got = ICuratorVault(vault).serveRedemption(take, take, lender);
-                cdt.forceApprove(vault, 0);
-
-                served += got;
-                remaining -= take; // the vault pulled the full `take` CDT
-                ++walked;
-                emit VaultServed(vault, b, take, got);
-
-                // Under-serve vs its own reported capacity ⇒ slash the shortfall
-                // (HP-8: low-bucket position + failure = conjunctive condition).
-                if (got < take) {
-                    uint256 shortfall = take - got;
-                    uint256 slashed = registry.slash(vault, shortfall);
-                    emit VaultSlashed(vault, shortfall, slashed);
+                // G1: a reverting vault is slashed, never allowed to DoS the walk.
+                try ICuratorVault(vault).serveRedemption(take, take, lender) returns (uint256 got) {
+                    cdt.forceApprove(vault, 0);
+                    if (got > take) got = take; // defensive
+                    served += got;
+                    remaining -= got; // G2: the vault kept only `got` CDT
+                    emit VaultServed(vault, b, take, got);
+                    if (got < take) {
+                        uint256 slashed = registry.slash(vault, take - got);
+                        emit VaultSlashed(vault, take - got, slashed);
+                    }
+                } catch {
+                    cdt.forceApprove(vault, 0);
+                    uint256 slashed = registry.slash(vault, take);
+                    emit VaultSlashed(vault, take, slashed);
                 }
+                ++walked;
             }
         }
         leftover = remaining;
-    }
-
-    /// @dev True iff the vault's deposit asset is the served asset (v1 USDC lane).
-    function _serves(address vault) internal view returns (bool) {
-        try IVaultAssetView(vault).asset() returns (address a) {
-            return a == servedAsset;
-        } catch {
-            return false;
-        }
     }
 
     function _advanceSenior() internal {

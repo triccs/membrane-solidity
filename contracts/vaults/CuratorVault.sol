@@ -39,6 +39,13 @@ interface ITransmuteSwap {
         returns (uint256 received, uint256 fee);
 }
 
+/// @dev The redemption engine declares the asset the lane serves (USDC). The
+///      vault reads it from the verified engine caller so redemptions always
+///      settle in USDC regardless of the vault's own deposit asset (G9).
+interface IRedemptionServedAsset {
+    function servedAsset() external view returns (address);
+}
+
 /// @title  CuratorVault
 /// @notice ERC-4626 curator vault over protocol venue wrappers (existing
 ///         DeploymentVault instances), keyed by venue ADDRESS. Reimplements
@@ -498,12 +505,14 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     // Redemption hook (HP-3, engine-only)
     // =================================================================
 
-    /// @notice In-place swap (position NOT closed). Pulls `cdtIn` CDT from the
-    ///         engine via `transferFrom` (the engine pre-approves), credits it
-    ///         to the buffer, and serves up to `usdcRequested` of deposit-
-    ///         asset instant liquidity to `lender`. Partial fills are safe
-    ///         (under-serving never over-states; repeated failure while low-
-    ///         ranked is the engine-adjudicated slash trigger). Auth: engine.
+    /// @notice In-place swap (position NOT closed): the vault delivers USDC to
+    ///         `lender` and keeps the matching CDT (buffer top-up, HP-3). The
+    ///         lane always settles in USDC (G9): a USDC-denominated vault serves
+    ///         from venue instant liquidity; a non-USDC vault must have
+    ///         sourced/swapped USDC (a required ruleset) and serves from its
+    ///         held USDC balance — otherwise it under-serves and the engine
+    ///         slashes it. Only the CDT matching the USDC actually served is
+    ///         pulled (G2: no leak on under-serve). Auth: registry-sourced engine.
     function serveRedemption(uint256 usdcRequested, uint256 cdtIn, address lender)
         external
         override
@@ -511,30 +520,41 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         nonReentrant
         returns (uint256 usdcServed)
     {
-        // Pull CDT from the engine (NatSpec choice: transferFrom against the
-        // engine's pre-approval) and credit the buffer.
-        if (cdtIn > 0) {
-            cdt.safeTransferFrom(msg.sender, address(this), cdtIn);
-            cdtBufferLedger += cdtIn;
-        }
+        // The engine (already verified as the caller) declares the served asset.
+        address usdc = IRedemptionServedAsset(msg.sender).servedAsset();
 
-        // Serve deposit-asset from idle + venue instant liquidity.
-        _pullForWithdraw(usdcRequested);
-        usdcServed = usdcRequested < idleLedger ? usdcRequested : idleLedger;
-        if (usdcServed > 0) {
-            idleLedger -= usdcServed;
-            IERC20(asset()).safeTransfer(lender, usdcServed);
-        }
-
-        // Keep the profit baseline neutral to the swap (received CDT minus
-        // served deposit-asset) so a redemption is not mischarged as gain/loss.
-        if (cdtIn >= usdcServed) {
-            lastSettledAssets += (cdtIn - usdcServed);
+        // G9: deliver USDC.
+        if (asset() == usdc) {
+            _pullForWithdraw(usdcRequested);
+            usdcServed = usdcRequested < idleLedger ? usdcRequested : idleLedger;
+            if (usdcServed > 0) idleLedger -= usdcServed;
         } else {
-            lastSettledAssets = _zeroFloorSub(lastSettledAssets, usdcServed - cdtIn);
+            uint256 bal = IERC20(usdc).balanceOf(address(this));
+            usdcServed = usdcRequested < bal ? usdcRequested : bal;
         }
 
-        emit RedemptionServed(lender, usdcServed, cdtIn);
+        // G2: pull ONLY the CDT matching what we served (1:1 at peg). Never the
+        // full cdtIn — that is the leak an under-serving vault used to keep.
+        uint256 cdtKeep = usdcServed < cdtIn ? usdcServed : cdtIn;
+        if (cdtKeep > 0) {
+            cdt.safeTransferFrom(msg.sender, address(this), cdtKeep);
+            cdtBufferLedger += cdtKeep;
+        }
+        if (usdcServed > 0) IERC20(usdc).safeTransfer(lender, usdcServed);
+
+        // Profit-neutral baseline only when USDC is the accounted asset (a USDC
+        // vault): CDT in (buffer) vs asset out. For a non-USDC vault both legs
+        // are non-asset tokens, so totalAssets() is untouched. cdtKeep ==
+        // usdcServed at peg ⇒ neutral either way.
+        if (asset() == usdc) {
+            if (cdtKeep >= usdcServed) {
+                lastSettledAssets += (cdtKeep - usdcServed);
+            } else {
+                lastSettledAssets = _zeroFloorSub(lastSettledAssets, usdcServed - cdtKeep);
+            }
+        }
+
+        emit RedemptionServed(lender, usdcServed, cdtKeep);
     }
 
     /// @notice Instantly-serveable deposit-asset (buffer-adjacent + venue

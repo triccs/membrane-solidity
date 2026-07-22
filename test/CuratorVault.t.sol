@@ -142,9 +142,20 @@ contract MockRegistry is ICuratorRegistry {
         return (new address[](0), new uint256[](0));
     }
     function slash(address, uint256) external pure override returns (uint256) {return 0;}
+    function redemptionExposed(address) external pure override returns (bool) {return true;}
     function isListed(address) external pure override returns (bool) {return true;}
     function bondOf(address) external pure override returns (uint256) {return 0;}
     function rampOf(address) external pure override returns (uint256) {return 0;}
+}
+
+/// @dev Stand-in redemption engine: the vault reads `servedAsset()` off its
+///      caller to know what to deliver (G9).
+contract MockEngine {
+    address public immutable servedAsset;
+
+    constructor(address u) {
+        servedAsset = u;
+    }
 }
 
 /// @dev Draw tracker seam: CDT→USDC at 1:1 (mints USDC out, pulls CDT in).
@@ -222,7 +233,7 @@ contract CuratorVaultTest is Test {
     address internal constant CURATOR = address(0xC0FFEE);
     address internal constant ALLOCATOR = address(0xA110C);
     address internal constant GUARDIAN = address(0x6DA2D);
-    address internal constant ENGINE = address(0xE491E);
+    address internal ENGINE; // deployed MockEngine (returns servedAsset==usdc)
     address internal constant ALICE = address(0x1111);
     address internal constant BOB = address(0x2222);
     address internal constant RANDO = address(0x3333);
@@ -236,6 +247,7 @@ contract CuratorVaultTest is Test {
         usdc = new MockToken("USDC", "USDC");
         registry = new MockRegistry();
         drawTracker = new MockDrawTracker(cdt, usdc);
+        ENGINE = address(new MockEngine(address(usdc)));
 
         vault = new CuratorVault(
             CuratorVault.CoreParams({
@@ -550,8 +562,9 @@ contract CuratorVaultTest is Test {
         _wireEngine();
         _deposit(ALICE, 300e18); // liquidity in venueA
 
-        // Engine requests 500 USDC (more than the 300 available) delivering
-        // 500 CDT. Expect partial fill of 300, full 500 CDT credited.
+        // Engine allocates 500 USDC / 500 CDT (more than the 300 available).
+        // Partial fill of 300; G2: ONLY the 300 CDT matching the served USDC is
+        // pulled + credited (the unserved 200 is never taken — no leak).
         uint256 bobBefore = usdc.balanceOf(BOB);
         vm.startPrank(ENGINE);
         cdt.approve(address(vault), 500e18);
@@ -560,7 +573,7 @@ contract CuratorVaultTest is Test {
 
         assertEq(served, 300e18, "partial fill = available liquidity");
         assertEq(usdc.balanceOf(BOB) - bobBefore, 300e18, "lender got USDC");
-        assertEq(vault.bufferBalance(), 500e18, "full CDT credited to buffer");
+        assertEq(vault.bufferBalance(), 300e18, "only served CDT credited (G2: no leak)");
         // Position not closed: shares intact.
         assertGt(vault.balanceOf(ALICE), 0, "position not closed");
     }
@@ -603,18 +616,19 @@ contract CuratorVaultTest is Test {
         vm.prank(CURATOR);
         vault.setBufferTargetWad(0); // target 0 → all buffer is excess
 
-        // Credit the buffer via a redemption (300 USDC out, 400 CDT in).
+        // Credit the buffer via a redemption. Allocated 400 CDT but only 300
+        // USDC is available ⇒ G2 pulls just the 300 CDT matching what's served.
         vm.startPrank(ENGINE);
         cdt.approve(address(vault), 400e18);
         vault.serveRedemption(300e18, 400e18, BOB);
         vm.stopPrank();
-        assertEq(vault.bufferBalance(), 400e18);
+        assertEq(vault.bufferBalance(), 300e18);
 
         uint256 taBefore = vault.totalAssets();
         vault.rebalanceBuffer(); // permissionless
 
         assertEq(vault.bufferBalance(), 0, "buffer drained to venues");
-        // 400 CDT → 400 USDC (1:1 mock) deployed into venues.
+        // 300 CDT → 300 USDC (1:1 mock) deployed into venues.
         assertEq(vault.totalAssets(), taBefore, "value neutral (1:1 draw)");
         assertGt(venueA.totalAssets() + venueB.totalAssets(), 0, "deployed to venues");
     }
