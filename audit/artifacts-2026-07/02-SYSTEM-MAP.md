@@ -41,7 +41,7 @@ A reusable orientation doc for scoping future passes. 22 production contracts + 
 
 ### Governance / access / caps / acquisition
 | Governance.sol | 611 | 11 | Proposals, voting, timelocked execution (interim Phase-C) |
-| CapController.sol | 297 | 4 | Supply-cap TWAP control law |
+| CapController.sol | 297 | 4 | Supply-cap TWAP control law (PORT-ONLY) |
 | Acquisition.sol | 780 | 19 | Acquisition windows, MBRN emission, disco rewards |
 | lib/AccessControl.sol | 271 | – | 2-step owner transfer, one-shot init |
 | lib/UpgradeDelay.sol | – | – | Announced-upgrade timelock |

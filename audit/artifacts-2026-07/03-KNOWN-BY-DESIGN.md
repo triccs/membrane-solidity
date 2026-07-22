@@ -35,6 +35,20 @@ Each entry: **what looks wrong → why it's intentional → canonical source.**
   STEP D-2.5 → `FounderRevenue.sol`). These have **no Rust counterpart** and are intentional port
   additions. → Parity audits must NOT flag them as drift. Source: `project_founder_vest_port_only`.
 
+## CapController — CDT external-ratio cap (PORT-ONLY; owner-approved 2026-07-22)
+
+- **`CapController.sol` — the hourly-TWAP + PD control law that ratchets the CDT
+  external-ratio deposit cap — has NO Rust counterpart.** No `membrane-core` analogue
+  (`cap_controller` / `pd_control` / `external_ratio` do not exist; the nearest Rust
+  concept, `risk_engine` `supply_cap_ratio`, is a *static per-collateral* cap, not a
+  TWAP/PD ratchet on CDT's external ratio), no `SPEC_MAP.md` row, no Quint spec. It is a
+  Solidity-native managed-float mechanism. → Parity audits must NOT flag it as
+  missing-Rust drift. Wired LIVE: constructed `DeployFullSystem.s.sol:374`, back-wired
+  into Transmuter (`:545`, `require` `:625`), consumed every swap (`Transmuter.sol:1739`)
+  and enforced as a deposit gate (`Transmuter.sol:1211-1223`; `cap==0` = free passage
+  until the 180-day activation). → Source: owner ruling 2026-07-22; fix `13c33b7` revived
+  the always-0 `elapsed` fail-open.
+
 ## LtvDisco / Oracle route selection
 
 - Permissionless asset onboarding + stake-weighted oracle-route voting (top-5 active set) is the
