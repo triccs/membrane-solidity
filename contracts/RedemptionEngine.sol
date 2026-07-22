@@ -39,8 +39,10 @@ interface IBucketRange {
 ///
 /// @dev    PORT-ONLY (N4) — NO Rust analogue; a honey-pot-redesign surface.
 ///         The sole slasher wired into `CuratorRegistry` (initialize 3rd arg)
-///         and the sole caller of each vault's `serveRedemption`
-///         (`setRedemptionEngine`, per-vault SET-ONCE).
+///         and the sole caller of each vault's `serveRedemption`. Vaults read
+///         the engine from the registry (`registry.redemptionEngine()`), so
+///         every listed vault is redemption-wired by construction (G1) — a
+///         vault cannot opt out of redemption/slashing by staying unwired.
 ///
 ///         CDT-sizing (load-bearing): `serveRedemption` pulls the FULL `cdtIn`
 ///         but serves only up to its instant liquidity. So the engine sizes

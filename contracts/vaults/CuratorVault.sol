@@ -116,12 +116,6 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     mapping(address => bool) public isAllocator;
 
     // =================================================================
-    // Redemption engine (SET-ONCE; zero until W3)
-    // =================================================================
-
-    address public redemptionEngine;
-
-    // =================================================================
     // Queues + caps (MetaMorpho shapes over venue addresses)
     // =================================================================
 
@@ -171,7 +165,6 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     event CuratorSet(address indexed curator);
     event GuardianSet(address indexed guardian);
     event AllocatorSet(address indexed allocator, bool enabled);
-    event RedemptionEngineSet(address indexed engine);
     event SupplyQueueSet(address indexed caller, address[] queue);
     event WithdrawQueueSet(address indexed caller, address[] queue);
     event CapSet(address indexed venue, uint256 cap);
@@ -229,7 +222,11 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     }
 
     modifier onlyRedemptionEngine() {
-        if (msg.sender != redemptionEngine || redemptionEngine == address(0)) {
+        // G1: the engine is read from the registry (single source of truth), so
+        // every listed vault is redemption-wired by construction — no per-vault
+        // setter to forget, no way to opt out of redemption/slashing.
+        address engine = registry.redemptionEngine();
+        if (msg.sender != engine || engine == address(0)) {
             revert NotRedemptionEngine();
         }
         _;
@@ -734,13 +731,6 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         emit BufferTargetSet(newTargetWad);
     }
 
-    /// @notice SET-ONCE wiring of the redemption engine (zero until W3).
-    function setRedemptionEngine(address engine) external onlyOwner {
-        if (redemptionEngine != address(0)) revert AlreadySet();
-        if (engine == address(0)) revert ZeroAddress();
-        redemptionEngine = engine;
-        emit RedemptionEngineSet(engine);
-    }
 
     // =================================================================
     // Internal helpers

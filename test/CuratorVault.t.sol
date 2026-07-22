@@ -105,6 +105,11 @@ contract MockRegistry is ICuratorRegistry {
     mapping(address => uint256) public declared;
     mapping(address => uint256) public totalRecorded;
     uint256 public recordCalls;
+    address public redemptionEngine; // G1: single source of truth for vault auth
+
+    function wireEngine(address e) external {
+        redemptionEngine = e;
+    }
 
     function setDeclaredRate(address vault, uint256 rateWad) external {
         declared[vault] = rateWad;
@@ -574,12 +579,18 @@ contract CuratorVaultTest is Test {
         vault.serveRedemption(1e18, 1e18, BOB);
     }
 
-    function test_SetRedemptionEngineIsSetOnce() public {
-        vm.prank(OWNER);
-        vault.setRedemptionEngine(ENGINE);
-        vm.prank(OWNER);
-        vm.expectRevert(CuratorVault.AlreadySet.selector);
-        vault.setRedemptionEngine(RANDO);
+    function test_RedemptionEngineSourcedFromRegistry() public {
+        // G1: the vault reads the engine from the registry — no per-vault setter.
+        // A non-engine caller is rejected even after the registry wires ENGINE.
+        registry.wireEngine(ENGINE);
+        vm.prank(RANDO);
+        vm.expectRevert(CuratorVault.NotRedemptionEngine.selector);
+        vault.serveRedemption(1e18, 1e18, BOB);
+        // Re-wiring the registry (single source of truth) moves auth atomically.
+        registry.wireEngine(RANDO);
+        vm.prank(ENGINE);
+        vm.expectRevert(CuratorVault.NotRedemptionEngine.selector);
+        vault.serveRedemption(1e18, 1e18, BOB);
     }
 
     // ================================================================
@@ -774,8 +785,7 @@ contract CuratorVaultTest is Test {
     }
 
     function _wireEngine() internal {
-        vm.prank(OWNER);
-        vault.setRedemptionEngine(ENGINE);
+        registry.wireEngine(ENGINE);
     }
 
     /// @dev Build a CDT-denominated CuratorVault (asset()==cdt) over a single
