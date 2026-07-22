@@ -598,6 +598,31 @@ contract CuratorVaultTest is Test {
         vm.stopPrank();
     }
 
+    /// @dev Symmetric tripwire for the DEPOSIT-ASSET (idle) ledger: a USDC drain
+    ///      below `idleLedger` is caught on the next money path (assetHeld <
+    ///      tracked ⇒ revert). Kills the _checkHeldLedgers asset-side ROR mutant
+    ///      (the CDT side is covered by test_Guard_TripsOnCdtBufferDrain).
+    function test_Guard_TripsOnIdleAssetDrain() public {
+        // Empty supply queue so the deposit stays as idle asset in the vault
+        // (no venue absorbs it) and assetHeld == idleLedger to start.
+        vm.prank(ALLOCATOR);
+        vault.setSupplyQueue(new address[](0));
+        _deposit(ALICE, 100e18);
+        assertEq(vault.idleLedger(), 100e18);
+        assertEq(usdc.balanceOf(address(vault)), 100e18);
+
+        // Drain 60 USDC past the ledger (idle now over-states the real balance).
+        deal(address(usdc), address(vault), 40e18);
+
+        // The next money path detects held(40+10) < tracked(100+10) and reverts.
+        usdc.mint(ALICE, 10e18);
+        vm.startPrank(ALICE);
+        usdc.approve(address(vault), 10e18);
+        vm.expectRevert(abi.encodeWithSelector(CuratorVault.HeldLedgerMismatch.selector, 50e18, 110e18));
+        vault.deposit(10e18, ALICE);
+        vm.stopPrank();
+    }
+
     function test_ServeRedemptionAuth() public {
         _wireEngine();
         vm.prank(RANDO);
