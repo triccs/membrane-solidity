@@ -519,4 +519,80 @@ contract CuratorRegistryTest is Test {
         assertEq(cdt.balanceOf(address(reg)), reg.totalBonded());
         assertEq(reg.totalBonded(), 900e18);
     }
+
+    // ================================================================
+    // Avoidance rate (IAvoidanceRateSource, HP-35 / HP-35b)
+    // ================================================================
+
+    /// @dev Give a listed vault an AUM + one payment (small ⇒ realizedRate stays
+    ///      under 0.5% ⇒ bucket 0), so several such vaults co-locate in the
+    ///      lowest bucket and exercise the AUM-weighted average.
+    function _seedRate(address vault, uint256 aum, uint256 pay) internal {
+        vm.prank(vault);
+        reg.setAum(aum);
+        vm.prank(vault);
+        reg.recordPayment(vault, pay);
+    }
+
+    function test_Avoidance_GenesisSeedBeforeAnyPayment() public {
+        _init(ENGINE);
+        assertEq(reg.avoidanceRate(), reg.GENESIS_AVOIDANCE_RATE_WAD());
+        assertEq(reg.avoidanceRate(), 1e16); // 1% (§A11 pin)
+    }
+
+    function test_Avoidance_LowestBucketAumWeighted() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _listBonded(VAULT2, 0);
+        _seedRate(VAULT, 100_000e18, 10e18);
+        _seedRate(VAULT2, 200_000e18, 30e18);
+
+        uint256 r1 = reg.realizedRate(VAULT);
+        uint256 r2 = reg.realizedRate(VAULT2);
+        // both under 0.5% ⇒ both in bucket 0 (the discovery set).
+        assertEq(reg.bucketOf(VAULT), 0);
+        assertEq(reg.bucketOf(VAULT2), 0);
+        uint256 expected = (r1 * 100_000e18 + r2 * 200_000e18) / (300_000e18);
+        assertEq(reg.avoidanceRate(), expected);
+    }
+
+    function test_Avoidance_HoldsLastWhenNoExposedAum() public {
+        _init(ENGINE);
+        // A CDT-denominated vault is NOT redemption-exposed (HP-35): even listed
+        // + paying, it never enters the discovery set ⇒ rate holds genesis.
+        MockCdtVault cdtVault = new MockCdtVault(address(cdt));
+        factory.setVault(address(cdtVault), true);
+        _listBonded(address(cdtVault), 0);
+        _seedRate(address(cdtVault), 100_000e18, 10e18);
+
+        assertFalse(reg.redemptionExposed(address(cdtVault)));
+        assertEq(reg.avoidanceRate(), 1e16); // still genesis (hold-last)
+    }
+
+    function test_Avoidance_CdtVaultExcludedFromWeighting() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _seedRate(VAULT, 100_000e18, 10e18);
+
+        MockCdtVault cdtVault = new MockCdtVault(address(cdt));
+        factory.setVault(address(cdtVault), true);
+        _listBonded(address(cdtVault), 0);
+        _seedRate(address(cdtVault), 100_000e18, 40e18); // would drag the blend
+
+        // Only the exposed vault sets the rate; the CDT vault is skipped.
+        assertEq(reg.avoidanceRate(), reg.realizedRate(VAULT));
+    }
+}
+
+/// @dev A CDT-denominated curator vault: asset()==cdt ⇒ not redemption-exposed.
+contract MockCdtVault {
+    address private immutable _cdt;
+
+    constructor(address cdt_) {
+        _cdt = cdt_;
+    }
+
+    function asset() external view returns (address) {
+        return _cdt;
+    }
 }

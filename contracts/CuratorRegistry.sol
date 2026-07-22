@@ -9,6 +9,7 @@ import {MembraneAccessControl} from "./lib/AccessControl.sol";
 import {MembraneConstants} from "./lib/Constants.sol";
 import {MembraneMath} from "./lib/Math.sol";
 import {ICuratorRegistry} from "./interfaces/ICuratorRegistry.sol";
+import {IAvoidanceRateSource} from "./interfaces/IAvoidanceRateSource.sol";
 import {CuratorRegistryInvariants} from "./invariants/CuratorRegistryInvariants.sol";
 
 // =====================================================================
@@ -37,6 +38,19 @@ interface IFactoryView {
 ///         or every `slash` will revert `NotAuthorized`.
 interface IRevDistRevenueRouter {
     function recordRevenue(bytes32 asset, uint256 amount) external;
+}
+
+/// @title  IVaultAsset
+/// @notice Minimal read of a listed vault's ERC-4626 deposit asset, used ONLY
+///         to classify redemption exposure at `list()` (HP-35 / HP-35b): a
+///         vault whose `asset()` equals the CDT is CDT-denominated and faces no
+///         redemption discipline, so it is EXCLUDED from setting the avoidance
+///         rate. The probe is defensive — an address with no `asset()` signal
+///         (e.g. a non-4626 address) defaults to redemption-EXPOSED (included),
+///         which is safe because production listings are factory-gated to real
+///         CuratorVault (ERC-4626) instances that always answer `asset()`.
+interface IVaultAsset {
+    function asset() external view returns (address);
 }
 
 /// @title  CuratorRegistry
@@ -68,7 +82,12 @@ interface IRevDistRevenueRouter {
 /// @dev    Runtime invariants (bond conservation, ramp/curve/cap bounds) are
 ///         checked from `_checkInvariants` + targeted per-vault asserts on the
 ///         money paths, in the house style.
-contract CuratorRegistry is ICuratorRegistry, MembraneAccessControl, ReentrancyGuard {
+contract CuratorRegistry is
+    ICuratorRegistry,
+    IAvoidanceRateSource,
+    MembraneAccessControl,
+    ReentrancyGuard
+{
     using SafeERC20 for IERC20;
 
     // -----------------------------------------------------------------
@@ -100,6 +119,12 @@ contract CuratorRegistry is ICuratorRegistry, MembraneAccessControl, ReentrancyG
 
     /// @notice Per-incident slash cap denominator: 10% of bond (HP-8).
     uint256 public constant SLASH_DIVISOR = 10;
+
+    /// @notice Avoidance-rate genesis seed (HP-35 / §A11 pin): 1% in WAD
+    ///         (DECIMAL_FRACTIONAL/yr, same units as `ratesConfig.baseInterestRate`).
+    ///         Seeded ONCE in `initialize`; thereafter the avoidance rate is
+    ///         discovered from the lowest 0.5% bucket (HP-35b) or held-last.
+    uint256 public constant GENESIS_AVOIDANCE_RATE_WAD = 1e16;
 
     /// @notice Trailing realized-payment ring buffer: 30 daily slots.
     uint256 public constant PAYMENT_SLOTS = 30;
@@ -185,6 +210,36 @@ contract CuratorRegistry is ICuratorRegistry, MembraneAccessControl, ReentrancyG
     address[] public allVaults;
 
     // -----------------------------------------------------------------
+    // Avoidance rate (IAvoidanceRateSource, HP-35 / HP-35b)
+    // -----------------------------------------------------------------
+
+    /// @notice Sentinel for "no non-empty bucket" (the hint below).
+    uint256 private constant NO_BUCKET = type(uint256).max;
+
+    /// @notice Last discovered avoidance rate (WAD, DECIMAL_FRACTIONAL/yr).
+    ///         Seeded to GENESIS_AVOIDANCE_RATE_WAD in `initialize` and
+    ///         refreshed on the bucket-mutation path. A stored read can never
+    ///         revert — deliberate, since Cdp's rate seam HARD-REVERTS if a
+    ///         wired source reverts (contracts/Cdp.sol:4160-4169).
+    uint256 private _lastAvoidanceRate;
+
+    /// @notice Lowest non-empty bucket index (hint), or NO_BUCKET when every
+    ///         bucket set is empty. Maintained O(1) on add; on the rare event
+    ///         that the minimum bucket empties, advanced by a forward scan
+    ///         bounded by `_maxSeenBucket` (never a scan of ALL buckets).
+    uint256 private _minNonEmptyBucket = NO_BUCKET;
+    /// @notice Highest bucket index ever populated (monotone) — the upper
+    ///         bound for the forward scan that re-finds the minimum.
+    uint256 private _maxSeenBucket;
+
+    /// @notice Redemption-exposure classification captured at `list()`
+    ///         (HP-35): true ⇒ the vault participates in avoidance-rate
+    ///         discovery; false ⇒ CDT-denominated (asset()==cdt), excluded
+    ///         from SETTING the rate. Bucket membership is unaffected — only
+    ///         the avoidance computation filters on this flag.
+    mapping(address => bool) public redemptionExposed;
+
+    // -----------------------------------------------------------------
     // Errors
     // -----------------------------------------------------------------
 
@@ -262,6 +317,10 @@ contract CuratorRegistry is ICuratorRegistry, MembraneAccessControl, ReentrancyG
         vaultFactory = vaultFactory_;
         redemptionEngine = redemptionEngine_; // may be zero
 
+        // Genesis avoidance-rate seed (§A11 pin). SET-ONCE holds because
+        // `initialize` is one-shot; thereafter discovery / hold-last governs.
+        _lastAvoidanceRate = GENESIS_AVOIDANCE_RATE_WAD;
+
         _initialized = true;
         emit Initialized(msg.sender);
         _checkInvariants();
@@ -282,6 +341,10 @@ contract CuratorRegistry is ICuratorRegistry, MembraneAccessControl, ReentrancyG
         isListed[vault] = true;
         lastRampReset[vault] = uint64(block.timestamp);
         allVaults.push(vault);
+
+        // Classify redemption exposure ONCE at listing (HP-35): CDT-denominated
+        // vaults are excluded from SETTING the avoidance rate.
+        redemptionExposed[vault] = _isRedemptionExposed(vault);
 
         // A fresh vault has zero realized payments ⇒ bucket 0.
         _bucketAdd(0, vault);
@@ -475,6 +538,13 @@ contract CuratorRegistry is ICuratorRegistry, MembraneAccessControl, ReentrancyG
         }
     }
 
+    /// @inheritdoc IAvoidanceRateSource
+    /// @dev Stored read — NEVER reverts (Cdp's seam hard-reverts on a reverting
+    ///      source; a view over stored state is the safe shape, HP-35b).
+    function avoidanceRate() external view returns (uint256) {
+        return _lastAvoidanceRate;
+    }
+
     /// @notice Permissionless refresh of a vault's settled bucket assignment —
     ///         reconciles the membership set with the live `bucketOf` after
     ///         time-decay of trailing payments (which no transaction triggers
@@ -563,19 +633,30 @@ contract CuratorRegistry is ICuratorRegistry, MembraneAccessControl, ReentrancyG
             bucketIndexOf[vault] = target;
             inBucketSet[vault] = true;
             emit BucketChanged(vault, target, target);
+            _refreshAvoidanceRate();
             return;
         }
         uint256 previous = bucketIndexOf[vault];
-        if (previous == target) return;
+        if (previous == target) {
+            // Membership unchanged, but the underlying realized rate / AUM may
+            // have moved within the same bucket — refresh so the AUM-weighted
+            // rate tracks (e.g. a `setAum` that keeps the vault in its bucket).
+            _refreshAvoidanceRate();
+            return;
+        }
         _bucketRemove(previous, vault);
         _bucketAdd(target, vault);
         bucketIndexOf[vault] = target;
         emit BucketChanged(vault, previous, target);
+        _refreshAvoidanceRate();
     }
 
     function _bucketAdd(uint256 index, address vault) internal {
         _bucketList[index].push(vault);
         _bucketPos[index][vault] = _bucketList[index].length; // 1-indexed
+        // Hint maintenance (O(1)): a fresh member can only LOWER the minimum.
+        if (index < _minNonEmptyBucket) _minNonEmptyBucket = index;
+        if (index > _maxSeenBucket) _maxSeenBucket = index;
     }
 
     function _bucketRemove(uint256 index, address vault) internal {
@@ -589,6 +670,64 @@ contract CuratorRegistry is ICuratorRegistry, MembraneAccessControl, ReentrancyG
         }
         _bucketList[index].pop();
         delete _bucketPos[index][vault];
+        // If the current MINIMUM bucket just emptied, advance the hint by a
+        // forward scan bounded by `_maxSeenBucket` (never all buckets; in
+        // practice bucket indices are small annualized-rate fractions).
+        if (index == _minNonEmptyBucket && _bucketList[index].length == 0) {
+            _minNonEmptyBucket = _findMinNonEmpty(index + 1);
+        }
+    }
+
+    /// @dev Forward scan for the lowest non-empty bucket at or above `from`,
+    ///      bounded by the highest index ever populated. Returns NO_BUCKET when
+    ///      none remain.
+    function _findMinNonEmpty(uint256 from) internal view returns (uint256) {
+        uint256 hi = _maxSeenBucket;
+        for (uint256 i = from; i <= hi; i++) {
+            if (_bucketList[i].length != 0) return i;
+        }
+        return NO_BUCKET;
+    }
+
+    /// @dev Recompute the avoidance rate (HP-35b): the AUM-weighted realized
+    ///      rate of the redemption-EXPOSED members of the LOWEST non-empty
+    ///      bucket. Reads exactly one bucket's (bounded) member list. Dust is
+    ///      auto-handled by AUM-weighting; CDT-denominated members are skipped.
+    ///      HOLD-LAST when that discovery set carries no AUM (leaves
+    ///      `_lastAvoidanceRate` untouched — genesis seed persists at launch).
+    function _refreshAvoidanceRate() internal {
+        uint256 minB = _minNonEmptyBucket;
+        if (minB == NO_BUCKET) return; // no bucket populated ⇒ hold-last
+        address[] storage members = _bucketList[minB];
+        uint256 n = members.length;
+
+        uint256 weightedNumerator; // Σ realizedRate_i × aum_i
+        uint256 totalAum; // Σ aum_i (redemption-exposed only)
+        for (uint256 i = 0; i < n; i++) {
+            address v = members[i];
+            if (!redemptionExposed[v]) continue; // HP-35: CDT vaults excluded
+            uint256 aum = reportedAum[v];
+            if (aum == 0) continue; // zero weight ⇒ numerically irrelevant
+            // realizedRate_i × aum_i == the vault's annualized trailing CDT
+            // payment, bounded by real token amounts ⇒ no practical overflow.
+            weightedNumerator += realizedRate(v) * aum;
+            totalAum += aum;
+        }
+        if (totalAum == 0) return; // discovery set empty ⇒ hold-last
+        _lastAvoidanceRate = weightedNumerator / totalAum;
+    }
+
+    /// @dev Redemption-exposure probe (HP-35). A CuratorVault answers `asset()`;
+    ///      asset()==cdt ⇒ CDT-denominated (NOT exposed). No `asset()` signal
+    ///      (non-4626 address, e.g. a bare test address) defaults to EXPOSED —
+    ///      safe because production listings are factory-gated to real vaults.
+    function _isRedemptionExposed(address vault) internal view returns (bool) {
+        if (vault.code.length == 0) return true; // no code ⇒ default exposed
+        try IVaultAsset(vault).asset() returns (address a) {
+            return a != address(cdt);
+        } catch {
+            return true; // unreadable asset() ⇒ default exposed
+        }
     }
 
     // =================================================================

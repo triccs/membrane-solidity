@@ -143,15 +143,23 @@ contract MockRegistry is ICuratorRegistry {
 }
 
 /// @dev Draw tracker seam: CDT→USDC at 1:1 (mints USDC out, pulls CDT in).
+///      Also stands in for the Transmuter's PUBLIC `transmute` path used by
+///      `settleProtocolPayment` on a non-CDT vault (USDC→CDT), with a settable
+///      HP-13 utilization fee so tests can assert the fee reduces recorded CDT.
 contract MockDrawTracker is ITransmuterDrawTracker {
     MockToken public immutable cdt;
     MockToken public immutable usdc;
     mapping(address => uint256) public drawn;
     mapping(address => uint256) public retired;
+    uint256 public feeWad; // simulated utilization fee (WAD fraction of amount)
 
     constructor(MockToken c, MockToken u) {
         cdt = c;
         usdc = u;
+    }
+
+    function setFeeWad(uint256 w) external {
+        feeWad = w;
     }
 
     function drawForVault(uint256 cdtIn) external override returns (uint256 usdcOut) {
@@ -166,6 +174,24 @@ contract MockDrawTracker is ITransmuterDrawTracker {
         cdtOut = usdcIn;
         retired[msg.sender] += usdcIn;
         cdt.mint(msg.sender, cdtOut);
+    }
+
+    /// @notice Public transmute path. `cdtIn=false` ⇒ USDC in / CDT out (the
+    ///         settle-payment conversion direction), fee applied to output.
+    function transmute(bool cdtIn, uint256 amount, address recipient)
+        external
+        returns (uint256 received, uint256 fee)
+    {
+        address rcpt = recipient == address(0) ? msg.sender : recipient;
+        fee = (amount * feeWad) / 1e18;
+        received = amount - fee;
+        if (cdtIn) {
+            cdt.transferFrom(msg.sender, address(this), amount);
+            usdc.mint(rcpt, received);
+        } else {
+            usdc.transferFrom(msg.sender, address(this), amount);
+            cdt.mint(rcpt, received);
+        }
     }
 
     function drawnOf(address v) external view override returns (uint256) {return drawn[v];}
@@ -388,14 +414,17 @@ contract CuratorVaultTest is Test {
         assertEq(vault.totalAssets(), 1100e18);
         assertEq(vault.pendingProtocolPayment(), 10e18, "10% of 100 gain");
 
-        uint256 rdBefore = usdc.balanceOf(REVDIST);
+        // Non-CDT (USDC) vault: the 10 USDC payment is force-converted to CDT
+        // (owner ruling 2026-07-21) and REVDIST is funded in CDT, not USDC.
+        uint256 rdBefore = cdt.balanceOf(REVDIST);
         // Permissionless crank by a rando.
         vm.prank(RANDO);
         uint256 paid = vault.settleProtocolPayment();
 
-        assertEq(paid, 10e18, "paid 10% of gain");
-        assertEq(usdc.balanceOf(REVDIST) - rdBefore, 10e18, "revdist funded");
-        assertEq(registry.totalRecorded(address(vault)), 10e18, "recorded");
+        assertEq(paid, 10e18, "paid 10% of gain (CDT, fee 0)");
+        assertEq(cdt.balanceOf(REVDIST) - rdBefore, 10e18, "revdist funded in CDT");
+        assertEq(usdc.balanceOf(REVDIST), 0, "no USDC handed to revdist");
+        assertEq(registry.totalRecorded(address(vault)), 10e18, "recorded CDT");
         assertEq(vault.totalAssets(), 1090e18, "assets reduced by payment");
 
         // Second call: no new gain → no-op returns 0.
@@ -448,6 +477,64 @@ contract CuratorVaultTest is Test {
         assertEq(vault.pendingProtocolPayment(), 0, "principal is not gain");
         vm.prank(RANDO);
         assertEq(vault.settleProtocolPayment(), 0);
+    }
+
+    /// @notice Non-CDT (USDC) vault: the deposit-asset payment is force-
+    ///         converted to CDT via the public transmute path, and the HP-13
+    ///         utilization fee reduces the CDT that is recorded (owner ruling
+    ///         2026-07-21). recordPayment must receive the CDT amount, NOT the
+    ///         raw USDC `actual`.
+    function test_SettleNonCdtConvertsToCdtNetOfFee() public {
+        registry.setDeclaredRate(address(vault), 1e17); // 10%
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18); // +100 gain
+        // Simulate a 10% HP-13 utilization fee on the USDC→CDT conversion.
+        drawTracker.setFeeWad(1e17);
+
+        uint256 rdCdtBefore = cdt.balanceOf(REVDIST);
+        vm.prank(RANDO);
+        uint256 paid = vault.settleProtocolPayment();
+
+        // pay = 10% of 100 = 10 USDC; converted at a 10% fee ⇒ 9 CDT.
+        assertEq(paid, 9e18, "CDT received net of the utilization fee");
+        assertEq(cdt.balanceOf(REVDIST) - rdCdtBefore, 9e18, "revdist funded in CDT net of fee");
+        assertEq(
+            registry.totalRecorded(address(vault)), 9e18, "recorded the CDT amount, not the 10 USDC"
+        );
+        assertEq(usdc.balanceOf(REVDIST), 0, "no USDC handed to revdist");
+        // The 10 USDC left idle (converted); totalAssets drops by the full 10.
+        assertEq(vault.totalAssets(), 1090e18, "assets reduced by the gathered payment");
+    }
+
+    /// @notice CDT-denominated instance (`asset()==cdt`): the gathered payment
+    ///         IS CDT — transfer + record directly with NO transmute conversion.
+    function test_SettleCdtVaultRecordsDirectlyNoConversion() public {
+        (CuratorVault cVault, MockVenue cVenue) = _newCdtVault();
+        registry.setDeclaredRate(address(cVault), 2e17); // 20%
+
+        // Deposit 1000 CDT.
+        cdt.mint(ALICE, 1000e18);
+        vm.startPrank(ALICE);
+        cdt.approve(address(cVault), 1000e18);
+        cVault.deposit(1000e18, ALICE);
+        vm.stopPrank();
+
+        // Venue yields 100 CDT.
+        cdt.mint(address(this), 100e18);
+        cdt.approve(address(cVenue), 100e18);
+        cVenue.accrueYield(100e18);
+        assertEq(cVault.totalAssets(), 1100e18);
+
+        uint256 rdBefore = cdt.balanceOf(REVDIST);
+        uint256 drawnBefore = drawTracker.drawnOf(address(cVault));
+        vm.prank(RANDO);
+        uint256 paid = cVault.settleProtocolPayment();
+
+        assertEq(paid, 20e18, "20% of 100 CDT gain, no fee");
+        assertEq(cdt.balanceOf(REVDIST) - rdBefore, 20e18, "revdist funded directly in CDT");
+        assertEq(registry.totalRecorded(address(cVault)), 20e18, "recorded CDT");
+        // The conversion rail was NEVER touched for a CDT vault.
+        assertEq(drawTracker.drawnOf(address(cVault)), drawnBefore, "no draw/transmute for CDT vault");
     }
 
     // ================================================================
@@ -689,5 +776,40 @@ contract CuratorVaultTest is Test {
     function _wireEngine() internal {
         vm.prank(OWNER);
         vault.setRedemptionEngine(ENGINE);
+    }
+
+    /// @dev Build a CDT-denominated CuratorVault (asset()==cdt) over a single
+    ///      CDT venue, fully wired (curator/allocator/cap/supply queue).
+    function _newCdtVault() internal returns (CuratorVault cVault, MockVenue cVenue) {
+        cVault = new CuratorVault(
+            CuratorVault.CoreParams({
+                owner: OWNER,
+                asset: address(cdt),
+                name: "cvCDT",
+                symbol: "cvCDT",
+                cdt: address(cdt),
+                registry: address(registry),
+                drawTracker: address(drawTracker),
+                revenueDistributor: REVDIST,
+                timelock: TL,
+                bufferTargetWad: 0
+            })
+        );
+        cVenue = new MockVenue(IERC20(address(cdt)));
+
+        vm.startPrank(OWNER);
+        cVault.setCurator(CURATOR);
+        cVault.setIsAllocator(ALLOCATOR, true);
+        vm.stopPrank();
+
+        vm.prank(CURATOR);
+        cVault.submitCap(address(cVenue), 1_000_000e18);
+        vm.warp(block.timestamp + TL);
+        cVault.acceptCap(address(cVenue));
+
+        address[] memory q = new address[](1);
+        q[0] = address(cVenue);
+        vm.prank(ALLOCATOR);
+        cVault.setSupplyQueue(q);
     }
 }

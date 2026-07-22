@@ -574,6 +574,12 @@ contract DeployFullSystem is Script {
 
         // W4: wire the draw tracker's vault-auth source (SET-ONCE, HP-23).
         s.transmuter.setCuratorRegistry(address(s.curatorRegistry));
+
+        // W3: point the CDP adaptive-rate seam at the registry as the avoidance
+        // rate source (SET-ONCE, owner). The registry implements
+        // IAvoidanceRateSource; until this is wired the CDP falls back to
+        // `ratesConfig.baseInterestRate` (HP-35 / HP-35b).
+        s.cdp.setAvoidanceRateSource(address(s.curatorRegistry));
     }
 
     /// @dev Cross-organ authorization conformance — a mis-wire here fails the
@@ -648,6 +654,13 @@ contract DeployFullSystem is Script {
         require(
             s.revdist.revenueSources(address(s.curatorRegistry)),
             "DEPLOY: curatorRegistry not allowlisted as revenue source"
+        );
+        // W3: the CDP adaptive-rate seam must read the registry as its
+        // avoidance rate source (SET-ONCE), or the rate destination silently
+        // stays on the config fallback at launch.
+        require(
+            s.cdp.avoidanceRateSource() == address(s.curatorRegistry),
+            "DEPLOY: cdp.avoidanceRateSource != curatorRegistry"
         );
     }
 

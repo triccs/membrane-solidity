@@ -26,6 +26,19 @@ interface ICuratorRegistryDeclaredRate {
     function declaredRate(address vault) external view returns (uint256 rateWad);
 }
 
+/// @dev Minimal seam to the Transmuter's PUBLIC transmute path (M2 residual,
+///      OWNER RULING 2026-07-21). The vault's `drawTracker` address IS the
+///      Transmuter (contracts/Transmuter.sol:1555). A non-CDT vault force-
+///      converts its deposit-asset protocol payment into CDT here before
+///      hand-off; `cdtIn=false` is the open (paired→CDT) direction and carries
+///      the HP-13 utilization fee, which reduces the received CDT — the
+///      intended "reduced margin" penalty for paying in a non-CDT asset.
+interface ITransmuteSwap {
+    function transmute(bool cdtIn, uint256 amount, address recipient)
+        external
+        returns (uint256 received, uint256 fee);
+}
+
 /// @title  CuratorVault
 /// @notice ERC-4626 curator vault over protocol venue wrappers (existing
 ///         DeploymentVault instances), keyed by venue ADDRESS. Reimplements
@@ -83,9 +96,10 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     ///         `rebalanceBuffer` on USDC instances. Immutable.
     ITransmuterDrawTracker public immutable drawTracker;
 
-    /// @notice Protocol-payment sink. v1 pays in the DEPOSIT asset here (see
-    ///         `settleProtocolPayment` NatSpec; CDT-conversion routing is a
-    ///         W4 integration item). Immutable.
+    /// @notice Protocol-payment sink. Payments are settled in CDT here (owner
+    ///         ruling 2026-07-21): a non-CDT instance force-converts via the
+    ///         public transmute path before hand-off (see
+    ///         `settleProtocolPayment`). Immutable.
     address public immutable revenueDistributor;
 
     /// @notice Instance timelock for venue-cap RAISES. Immutable, clamped to
@@ -419,12 +433,21 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     ///         `registry.recordPayment`. No-op (returns 0) on zero/negative
     ///         gain (zeroFloorSub: no charge on loss; losses still liquidate).
     ///
-    ///         v1 PAYMENT-ASSET NOTE (W4 integration): the payment must
-    ///         ultimately be CDT. For v1 we transfer the payment in the
-    ///         DEPOSIT asset to the RevenueDistributor; the CDT-conversion
-    ///         routing (deposit-asset → CDT via the transmuter/draw tracker
-    ///         before hand-off) is finalized in W4. Do NOT read a transmuter
-    ///         swap into this path here.
+    ///         PAYMENT MUST BE CDT (OWNER RULING 2026-07-21). The registry
+    ///         ledger (`recordPayment` / `reportedAum`) is CDT-value WAD, so
+    ///         the payment is denominated in CDT:
+    ///         - CDT-denominated instance (`asset()==cdt`): the gathered payment
+    ///           IS CDT — transfer + `recordPayment` directly, no conversion.
+    ///         - Non-CDT instance: force-convert the gathered deposit-asset
+    ///           payment → CDT via the Transmuter's PUBLIC `transmute` path
+    ///           (the vault's `drawTracker` address). The HP-13 utilization fee
+    ///           reduces the received CDT — INTENDED: a vault that pays in a
+    ///           non-CDT asset takes a reduced realized margin (moving it up the
+    ///           redemption queue). No try/catch: if the transmuter genuinely
+    ///           cannot convert, this PERMISSIONLESS settle simply reverts and
+    ///           is retried later; meanwhile the vault's realizedRate decays via
+    ///           the trailing-30d window (redeemed first — the intended teeth).
+    ///         Returns the CDT actually recorded.
     function settleProtocolPayment() external nonReentrant returns (uint256 paidCdt) {
         uint256 ta = totalAssets();
         uint256 gain = _zeroFloorSub(ta, lastSettledAssets);
@@ -439,18 +462,31 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         }
 
         // Gather the payment into idle (realized ⇒ withdrawable). Partial if
-        // instant liquidity is short — record only what actually transfers.
+        // instant liquidity is short — record only what actually converts.
         _pullForWithdraw(pay);
         uint256 actual = pay < idleLedger ? pay : idleLedger;
         if (actual > 0) {
             idleLedger -= actual;
-            IERC20(asset()).safeTransfer(revenueDistributor, actual);
-            registry.recordPayment(address(this), actual);
+            if (_isCdtVault()) {
+                // The gathered asset IS CDT — hand off + record directly.
+                cdt.safeTransfer(revenueDistributor, actual);
+                registry.recordPayment(address(this), actual);
+                paidCdt = actual;
+            } else {
+                // Force-convert deposit-asset → CDT (public transmute path).
+                IERC20 a = IERC20(asset());
+                a.forceApprove(address(drawTracker), actual);
+                (uint256 cdtReceived,) =
+                    ITransmuteSwap(address(drawTracker)).transmute(false, actual, address(this));
+                a.forceApprove(address(drawTracker), 0);
+                cdt.safeTransfer(revenueDistributor, cdtReceived);
+                registry.recordPayment(address(this), cdtReceived);
+                paidCdt = cdtReceived;
+            }
         }
 
         lastSettledAssets = totalAssets();
-        emit ProtocolPaymentSettled(gain, actual);
-        return actual;
+        emit ProtocolPaymentSettled(gain, paidCdt);
     }
 
     /// @notice VIEW ONLY, for UIs — NEVER used internally for ranking.
