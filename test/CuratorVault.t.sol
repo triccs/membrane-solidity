@@ -578,6 +578,26 @@ contract CuratorVaultTest is Test {
         assertGt(vault.balanceOf(ALICE), 0, "position not closed");
     }
 
+    /// @dev Exploit tripwire: a CDT drain that bypasses the buffer ledger is
+    ///      detected on the next money path (held < tracked ⇒ revert).
+    function test_Guard_TripsOnCdtBufferDrain() public {
+        _wireEngine();
+        _deposit(ALICE, 300e18);
+        vm.startPrank(ENGINE);
+        cdt.approve(address(vault), 300e18);
+        vault.serveRedemption(300e18, 300e18, BOB);
+        vm.stopPrank();
+        assertEq(vault.bufferBalance(), 300e18);
+
+        deal(address(cdt), address(vault), 100e18); // drain 200 CDT past the ledger
+        usdc.mint(ALICE, 10e18);
+        vm.startPrank(ALICE);
+        usdc.approve(address(vault), 10e18);
+        vm.expectRevert(abi.encodeWithSelector(CuratorVault.HeldLedgerMismatch.selector, 100e18, 300e18));
+        vault.deposit(10e18, ALICE);
+        vm.stopPrank();
+    }
+
     function test_ServeRedemptionAuth() public {
         _wireEngine();
         vm.prank(RANDO);

@@ -375,6 +375,17 @@ contract RedemptionEngineTest is Test {
         engine.fulfillClaim(1, 8); // no longer reverts NotSeniorClaim
     }
 
+    /// @dev Exploit tripwire: a CDT drain that bypasses the claim ledger is
+    ///      detected on the next money path (held < owed ⇒ revert).
+    function test_Guard_TripsOnEngineDrain() public {
+        _openClaim(LENDER, 100e18); // claimedCdt=100, held=100
+        _openClaim(BOB, 200e18); // claimedCdt=300, held=300
+        deal(address(cdt), address(engine), 250e18); // simulate a 50 CDT drain
+        vm.prank(LENDER);
+        vm.expectRevert(abi.encodeWithSelector(RedemptionEngine.LedgerBalanceMismatch.selector, 150e18, 200e18));
+        engine.cancelClaim(0);
+    }
+
     function test_Constructor_RejectsZero() public {
         vm.expectRevert(RedemptionEngine.ZeroAddress.selector);
         new RedemptionEngine(address(0), address(cdt), address(usdc));

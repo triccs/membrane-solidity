@@ -87,6 +87,11 @@ contract RedemptionEngine is ReentrancyGuard {
     ///         claims lazily on fulfilment.
     uint256 public nextSeniorClaim;
 
+    /// @notice Σ cdtRemaining over ACTIVE claims — the CDT the engine MUST hold
+    ///         to back them. Every money path asserts the real CDT balance
+    ///         covers it (exploit tripwire).
+    uint256 public claimedCdt;
+
     // =================================================================
     // Events / errors
     // =================================================================
@@ -105,6 +110,7 @@ contract RedemptionEngine is ReentrancyGuard {
     error ClaimInactive();
     error NotSeniorClaim(uint256 claimId, uint256 senior);
     error NotClaimLender();
+    error LedgerBalanceMismatch(uint256 held, uint256 owed);
 
     // sentinel: "no claim opened"
     uint256 internal constant NO_CLAIM = type(uint256).max;
@@ -143,8 +149,10 @@ contract RedemptionEngine is ReentrancyGuard {
         if (remaining > 0) {
             claimId = claims.length;
             claims.push(Claim({lender: msg.sender, cdtRemaining: remaining, active: true}));
+            claimedCdt += remaining;
             emit ClaimOpened(claimId, msg.sender, remaining);
         }
+        _assertSolvent();
         emit Redeemed(msg.sender, cdtAmount, served, claimId);
     }
 
@@ -162,13 +170,16 @@ contract RedemptionEngine is ReentrancyGuard {
         Claim storage cl = claims[claimId];
         if (!cl.active) revert ClaimInactive();
 
+        uint256 before = cl.cdtRemaining;
         uint256 remaining;
-        (served, remaining) = _walk(cl.lender, cl.cdtRemaining, maxVaults);
+        (served, remaining) = _walk(cl.lender, before, maxVaults);
         cl.cdtRemaining = remaining;
+        claimedCdt -= (before - remaining); // CDT consumed left to vaults
         if (remaining == 0) {
             cl.active = false;
             _advanceSenior();
         }
+        _assertSolvent();
         emit ClaimFulfilled(claimId, served, remaining);
     }
 
@@ -185,8 +196,10 @@ contract RedemptionEngine is ReentrancyGuard {
         refunded = cl.cdtRemaining;
         cl.cdtRemaining = 0;
         cl.active = false;
+        claimedCdt -= refunded;
         if (claimId == nextSeniorClaim) _advanceSenior();
         if (refunded > 0) cdt.safeTransfer(cl.lender, refunded);
+        _assertSolvent();
         emit ClaimCancelled(claimId, refunded);
     }
 
@@ -269,6 +282,14 @@ contract RedemptionEngine is ReentrancyGuard {
             }
         }
         leftover = remaining;
+    }
+
+    /// @dev Exploit tripwire (state-vs-balance): the engine's real CDT balance
+    ///      must always cover what it owes to open claims. A drain that bypasses
+    ///      the ledger trips this immediately. `>=` tolerates donations.
+    function _assertSolvent() internal view {
+        uint256 held = cdt.balanceOf(address(this));
+        if (held < claimedCdt) revert LedgerBalanceMismatch(held, claimedCdt);
     }
 
     function _advanceSenior() internal {

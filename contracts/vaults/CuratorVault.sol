@@ -192,6 +192,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     error NotAllocator();
     error NotGuardianOrCurator();
     error NotRedemptionEngine();
+    error HeldLedgerMismatch(uint256 held, uint256 tracked);
     error SharesNotTransferable();
     error ReceiverMustBeSender();
     error ZeroAddress();
@@ -338,6 +339,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         idleLedger += assets;
         lastSettledAssets += assets;
         _supplyToQueue(assets);
+        _checkHeldLedgers();
     }
 
     /// @dev Gathers liquidity into idle (idle first, then withdrawQueue),
@@ -355,6 +357,19 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         super._withdraw(caller, receiver, owner_, assets, shares);
         idleLedger -= assets;
         lastSettledAssets = _zeroFloorSub(lastSettledAssets, assets);
+        _checkHeldLedgers();
+    }
+
+    /// @dev Exploit tripwire (state-vs-balance, owner requirement): the vault's
+    ///      real held balances must always cover its instant-liquidity ledgers.
+    ///      A drain that bypasses a ledger trips this immediately. `>=` tolerates
+    ///      donations and venue-deployed capital (not held here). Called as the
+    ///      last line of every path that moves idle asset or the CDT buffer.
+    function _checkHeldLedgers() internal view {
+        uint256 cdtHeld = cdt.balanceOf(address(this));
+        if (cdtHeld < cdtBufferLedger) revert HeldLedgerMismatch(cdtHeld, cdtBufferLedger);
+        uint256 assetHeld = IERC20(asset()).balanceOf(address(this));
+        if (assetHeld < idleLedger) revert HeldLedgerMismatch(assetHeld, idleLedger);
     }
 
     /// @notice Bound to REAL instant liquidity (idle + venue maxWithdraw,
@@ -426,6 +441,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
             revert ReallocationNotNetZero(totalWithdrawn, totalSupplied);
         }
         emit Reallocated(msg.sender, totalWithdrawn, totalSupplied);
+        _checkHeldLedgers();
     }
 
     // =================================================================
@@ -491,6 +507,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
 
         lastSettledAssets = totalAssets();
         emit ProtocolPaymentSettled(gain, paidCdt);
+        _checkHeldLedgers();
     }
 
     /// @notice VIEW ONLY, for UIs — NEVER used internally for ranking.
@@ -555,6 +572,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         }
 
         emit RedemptionServed(lender, usdcServed, cdtKeep);
+        _checkHeldLedgers();
     }
 
     /// @notice Instantly-serveable deposit-asset (buffer-adjacent + venue
@@ -597,6 +615,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
             idleLedger += excess;
             uint256 deployed = _supplyToQueue(excess);
             emit BufferRebalanced(excess, deployed);
+            _checkHeldLedgers();
             return;
         }
 
@@ -620,6 +639,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         idleLedger += usdcOut;
         uint256 dep = _supplyToQueue(usdcOut);
         emit BufferRebalanced(excess, dep);
+        _checkHeldLedgers();
     }
 
     // =================================================================
