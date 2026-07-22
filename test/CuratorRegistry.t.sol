@@ -569,6 +569,44 @@ contract CuratorRegistryTest is Test {
         assertEq(reg.avoidanceRate(), 1e16); // still genesis (hold-last)
     }
 
+    // --- G4 de-minimis floor stress: 3% of total exposed AUM ---
+    //
+    // A dust vault parked in the lowest bucket (rate ≈ 0) tries to drag the
+    // borrower avoidance rate down. The 3% floor decides whether it can. These
+    // two cases bracket the pinned 3% — below it the dust is ignored (the legit
+    // vault sets the rate), at/above it the vault is a real participant. Gaming
+    // the rate therefore costs ≥ 3% of exposed TVL in bonded capital.
+
+    function test_Avoidance_DeMinimisFloor_BlocksDustBelow3pct() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0); // legit, larger
+        _listBonded(VAULT2, 0); // dust
+        _seedRate(VAULT, 97_000e18, 97e18); // ~1.2% ⇒ a higher bucket
+        _seedRate(VAULT2, 2_000e18, 1); // ~0% ⇒ bucket 0; 2% of 99k < 3% floor
+
+        assertEq(reg.bucketOf(VAULT2), 0); // dust sits in the lowest bucket
+        assertGt(reg.bucketOf(VAULT), 0); // legit is higher
+        // Dust is excluded ⇒ the LOWEST QUALIFYING bucket (the legit vault) wins,
+        // NOT the dust's ~0 in bucket 0.
+        assertEq(reg.avoidanceRate(), reg.realizedRate(VAULT));
+        assertGt(reg.avoidanceRate(), 0);
+    }
+
+    function test_Avoidance_DeMinimisFloor_AdmitsVaultAbove3pct() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _listBonded(VAULT2, 0);
+        _seedRate(VAULT, 97_000e18, 97e18); // higher bucket
+        _seedRate(VAULT2, 5_000e18, 1); // bucket 0; ~4.9% of 102k ≥ 3% floor
+
+        // Now the low-bucket vault QUALIFIES and sets the rate (its ~0), dragging
+        // the avoidance rate below the legit vault's — it is a real participant,
+        // not dust.
+        assertEq(reg.bucketOf(VAULT2), 0);
+        assertEq(reg.avoidanceRate(), reg.realizedRate(VAULT2));
+        assertLt(reg.avoidanceRate(), reg.realizedRate(VAULT));
+    }
+
     function test_Avoidance_CdtVaultExcludedFromWeighting() public {
         _init(ENGINE);
         _listBonded(VAULT, 0);

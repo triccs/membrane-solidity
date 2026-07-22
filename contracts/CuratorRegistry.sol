@@ -126,6 +126,13 @@ contract CuratorRegistry is
     ///         discovered from the lowest 0.5% bucket (HP-35b) or held-last.
     uint256 public constant GENESIS_AVOIDANCE_RATE_WAD = 1e16;
 
+    /// @notice De-minimis floor for the avoidance-rate discovery set (HP-35 /
+    ///         G4): a member must hold at least this fraction of TOTAL
+    ///         redemption-exposed AUM to help set the borrower rate, so a dust
+    ///         vault cannot drag the rate. 3% in bps (owner; stress-tested).
+    ///         Gaming it then costs ≥3% of exposed TVL in bonded capital.
+    uint256 public constant MIN_AUM_DISCOVERY_BPS = 300;
+
     /// @notice Trailing realized-payment ring buffer: 30 daily slots.
     uint256 public constant PAYMENT_SLOTS = 30;
     uint256 public constant SLOT_DURATION_S = 1 days;
@@ -222,6 +229,11 @@ contract CuratorRegistry is
     ///         revert — deliberate, since Cdp's rate seam HARD-REVERTS if a
     ///         wired source reverts (contracts/Cdp.sol:4160-4169).
     uint256 private _lastAvoidanceRate;
+
+    /// @notice Σ reportedAum over redemption-EXPOSED listed vaults — the
+    ///         denominator for the de-minimis discovery floor (G4). Maintained
+    ///         on `setAum` deltas for exposed vaults.
+    uint256 private _totalExposedAum;
 
     /// @notice Lowest non-empty bucket index (hint), or NO_BUCKET when every
     ///         bucket set is empty. Maintained O(1) on add; on the rare event
@@ -479,6 +491,10 @@ contract CuratorRegistry is
     function setAum(uint256 aum) external {
         address vault = msg.sender;
         if (!isListed[vault]) revert NotListedError(vault);
+        // Maintain the exposed-AUM running total (G4 discovery denominator).
+        if (redemptionExposed[vault]) {
+            _totalExposedAum = _totalExposedAum - reportedAum[vault] + aum;
+        }
         reportedAum[vault] = aum;
         _recomputeBucket(vault);
         emit AumReported(vault, aum);
@@ -713,25 +729,37 @@ contract CuratorRegistry is
     ///      HOLD-LAST when that discovery set carries no AUM (leaves
     ///      `_lastAvoidanceRate` untouched — genesis seed persists at launch).
     function _refreshAvoidanceRate() internal {
-        uint256 minB = _minNonEmptyBucket;
-        if (minB == NO_BUCKET) return; // no bucket populated ⇒ hold-last
-        address[] storage members = _bucketList[minB];
-        uint256 n = members.length;
+        uint256 lo = _minNonEmptyBucket;
+        if (lo == NO_BUCKET) return; // no bucket populated ⇒ hold-last
+        uint256 hi = _maxSeenBucket;
 
-        uint256 weightedNumerator; // Σ realizedRate_i × aum_i
-        uint256 totalAum; // Σ aum_i (redemption-exposed only)
-        for (uint256 i = 0; i < n; i++) {
-            address v = members[i];
-            if (!redemptionExposed[v]) continue; // HP-35: CDT vaults excluded
-            uint256 aum = reportedAum[v];
-            if (aum == 0) continue; // zero weight ⇒ numerically irrelevant
-            // realizedRate_i × aum_i == the vault's annualized trailing CDT
-            // payment, bounded by real token amounts ⇒ no practical overflow.
-            weightedNumerator += realizedRate(v) * aum;
-            totalAum += aum;
+        // De-minimis floor (G4): a discovery member must hold >= 3% of total
+        // redemption-exposed AUM, so a dust vault cannot set the borrower rate.
+        // A bucket whose only members are dust is passed over to the next bucket
+        // with a qualifying member — the LOWEST MEANINGFUL bucket wins.
+        uint256 minAum = (_totalExposedAum * MIN_AUM_DISCOVERY_BPS) / 10_000;
+
+        for (uint256 b = lo; b <= hi; b++) {
+            address[] storage members = _bucketList[b];
+            uint256 n = members.length;
+            uint256 weightedNumerator; // Σ realizedRate_i × aum_i
+            uint256 totalAum; // Σ aum_i (exposed, ≥ minAum)
+            for (uint256 i = 0; i < n; i++) {
+                address v = members[i];
+                if (!redemptionExposed[v]) continue; // HP-35: CDT vaults excluded
+                uint256 aum = reportedAum[v];
+                if (aum == 0 || aum < minAum) continue; // zero + dust skipped
+                // realizedRate_i × aum_i == annualized trailing CDT payment,
+                // bounded by real token amounts ⇒ no practical overflow.
+                weightedNumerator += realizedRate(v) * aum;
+                totalAum += aum;
+            }
+            if (totalAum > 0) {
+                _lastAvoidanceRate = weightedNumerator / totalAum;
+                return; // lowest bucket with a qualifying member wins
+            }
         }
-        if (totalAum == 0) return; // discovery set empty ⇒ hold-last
-        _lastAvoidanceRate = weightedNumerator / totalAum;
+        // No bucket has a qualifying member ⇒ hold-last.
     }
 
     /// @dev Redemption-exposure probe (HP-35). A CuratorVault answers `asset()`;
