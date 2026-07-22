@@ -137,6 +137,8 @@ contract RedemptionEngineTest is Test {
     RedemptionEngine internal engine;
 
     address internal constant LENDER = address(0x1E4DE2);
+    address internal constant BOB = address(0xB0B2);
+    address internal constant RANDO = address(0xDEAD01);
 
     function setUp() public {
         cdt = new TU("CDT");
@@ -314,6 +316,63 @@ contract RedemptionEngineTest is Test {
         assertEq(served, 200e18); // only two vaults walked (100 each)
         assertEq(claimId, 0);
         assertEq(v3.liquidity(), 100e18); // untouched by the bounded walk
+    }
+
+    // ================================================================
+    // Claim queue: cancellation (G3) + strict seniority (G5)
+    // ================================================================
+
+    /// @dev With an empty queue, redeem serves nothing and opens a full claim.
+    function _openClaim(address lender, uint256 amount) internal returns (uint256 claimId) {
+        cdt.mint(lender, amount);
+        vm.startPrank(lender);
+        cdt.approve(address(engine), amount);
+        (, claimId) = engine.redeem(amount, 0, 8);
+        vm.stopPrank();
+    }
+
+    function test_CancelClaim_ReturnsCdtToLender() public {
+        uint256 c0 = _openClaim(LENDER, 100e18);
+        assertEq(c0, 0);
+        assertEq(cdt.balanceOf(address(engine)), 100e18);
+
+        vm.prank(LENDER);
+        uint256 refunded = engine.cancelClaim(0);
+        assertEq(refunded, 100e18);
+        assertEq(cdt.balanceOf(LENDER), 100e18); // CDT returned
+        assertEq(cdt.balanceOf(address(engine)), 0);
+        (,, bool active) = engine.claims(0);
+        assertFalse(active);
+    }
+
+    function test_CancelClaim_OnlyLender() public {
+        _openClaim(LENDER, 100e18);
+        vm.prank(RANDO);
+        vm.expectRevert(RedemptionEngine.NotClaimLender.selector);
+        engine.cancelClaim(0);
+    }
+
+    function test_FulfillClaim_EnforcesSeniority() public {
+        _openClaim(LENDER, 100e18); // claim 0 (senior)
+        _openClaim(BOB, 200e18); // claim 1 (junior)
+
+        // A junior claim cannot be filled ahead of the senior.
+        vm.expectRevert(abi.encodeWithSelector(RedemptionEngine.NotSeniorClaim.selector, 1, 0));
+        engine.fulfillClaim(1, 8);
+
+        // The senior may be cranked (serves 0 here — no liquidity — but no revert).
+        engine.fulfillClaim(0, 8);
+    }
+
+    function test_CancelSeniorUnblocksJunior() public {
+        _openClaim(LENDER, 100e18); // claim 0 (senior)
+        _openClaim(BOB, 200e18); // claim 1 (junior, blocked)
+
+        vm.prank(LENDER);
+        engine.cancelClaim(0); // senior lender releases
+        assertEq(engine.nextSeniorClaim(), 1); // junior is now senior
+
+        engine.fulfillClaim(1, 8); // no longer reverts NotSeniorClaim
     }
 
     function test_Constructor_RejectsZero() public {

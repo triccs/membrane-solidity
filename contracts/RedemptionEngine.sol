@@ -47,12 +47,14 @@ interface IBucketRange {
 ///         is safe because `serveRedemption` pulls only the CDT it actually
 ///         serves (G2: no leak on under-serve) — the swap is exactly 1:1 at peg.
 ///
-///         v1 seniority: claims carry a monotonic id = creation order = their
-///         seniority. `fulfillClaim` is permissionless (keeper/lender cranked);
-///         a `nextSeniorClaim` hint marks the oldest unfilled claim so cranks
-///         serve oldest-first. Cross-redemption inflow routing (auto-diverting
-///         a fresh redeem's liquidity to senior claims) is deferred; the crank
-///         is the v1 fulfilment path.
+///         Seniority: claims carry a monotonic id = creation order = seniority.
+///         `fulfillClaim` is permissionless but ENFORCES oldest-first (only the
+///         `nextSeniorClaim` may be filled), so a junior claimant cannot drain
+///         returning liquidity ahead of a senior one (G5). No deadlock — anyone
+///         can crank the senior, and a stuck senior lender can `cancelClaim`
+///         (G3) to reclaim its CDT and let juniors past. (A fresh `redeem`
+///         serves the active redeemer immediately rather than diverting to the
+///         queued claims — the queue itself is strict FIFO.)
 contract RedemptionEngine is ReentrancyGuard {
     using SafeERC20 for IERC20;
 
@@ -92,6 +94,7 @@ contract RedemptionEngine is ReentrancyGuard {
     event Redeemed(address indexed lender, uint256 cdtIn, uint256 served, uint256 claimId);
     event ClaimOpened(uint256 indexed claimId, address indexed lender, uint256 cdtRemaining);
     event ClaimFulfilled(uint256 indexed claimId, uint256 served, uint256 cdtRemaining);
+    event ClaimCancelled(uint256 indexed claimId, uint256 refunded);
     event VaultServed(address indexed vault, uint256 bucket, uint256 requested, uint256 served);
     event VaultSlashed(address indexed vault, uint256 shortfall, uint256 slashed);
 
@@ -100,6 +103,8 @@ contract RedemptionEngine is ReentrancyGuard {
     error SlippageExceeded(uint256 served, uint256 minOut);
     error UnknownClaim();
     error ClaimInactive();
+    error NotSeniorClaim(uint256 claimId, uint256 senior);
+    error NotClaimLender();
 
     // sentinel: "no claim opened"
     uint256 internal constant NO_CLAIM = type(uint256).max;
@@ -149,6 +154,11 @@ contract RedemptionEngine is ReentrancyGuard {
     ///         hint). Bounded walk; the claim carries over if still short.
     function fulfillClaim(uint256 claimId, uint256 maxVaults) external nonReentrant returns (uint256 served) {
         if (claimId >= claims.length) revert UnknownClaim();
+        // G5: strict seniority — only the OLDEST active claim may be filled, so a
+        // junior claimant cannot drain returning liquidity ahead of a senior one.
+        // Permissionless (anyone can crank the senior), so no deadlock; a truly
+        // stuck senior can `cancelClaim` to release its CDT and let juniors past.
+        if (claimId != nextSeniorClaim) revert NotSeniorClaim(claimId, nextSeniorClaim);
         Claim storage cl = claims[claimId];
         if (!cl.active) revert ClaimInactive();
 
@@ -160,6 +170,24 @@ contract RedemptionEngine is ReentrancyGuard {
             _advanceSenior();
         }
         emit ClaimFulfilled(claimId, served, remaining);
+    }
+
+    /// @notice The claim's lender reclaims its unserved CDT and closes the claim
+    ///         (G3) — so CDT is never permanently locked when redemption
+    ///         liquidity does not return. Cancelling the senior claim also
+    ///         unblocks juniors (advances the seniority hint).
+    function cancelClaim(uint256 claimId) external nonReentrant returns (uint256 refunded) {
+        if (claimId >= claims.length) revert UnknownClaim();
+        Claim storage cl = claims[claimId];
+        if (!cl.active) revert ClaimInactive();
+        if (msg.sender != cl.lender) revert NotClaimLender();
+
+        refunded = cl.cdtRemaining;
+        cl.cdtRemaining = 0;
+        cl.active = false;
+        if (claimId == nextSeniorClaim) _advanceSenior();
+        if (refunded > 0) cdt.safeTransfer(cl.lender, refunded);
+        emit ClaimCancelled(claimId, refunded);
     }
 
     // =================================================================
