@@ -132,3 +132,46 @@ extended for it (PORT-ONLY per docs/W2-SCAFFOLD.md N4). Entries below in the
   as missing-Rust, nor the unwired seam as a dead/incomplete path. → Source: HP-1/19/35b;
   `docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md` §7 + W1/W3 workstream rows; branch
   `feat/remove-redemption-pricing` removal-scope inventory.
+
+## Curator layer — W3 (PORT-ONLY; added 2026-07-21)
+
+The redemption engine, the avoidance-rate source, and the LQ cross-asset profile system — all
+**no Rust / CosmWasm analogue** (honey-pot redesign, `docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md`
+§A9/§A11). Parity audits MUST NOT flag as drift. Same *what looks wrong → why intentional → source*
+shape.
+
+- **`RedemptionEngine` has no Rust counterpart; it can `slash` vaults and sizes each `serveRedemption`'s
+  `cdtIn` to the vault's own `instantLiquidity()` report.** → PORT-ONLY fast-lane lender liquidity
+  (HP-3/6/8/25/38c). It walks the registry buckets ASCENDING (lowest realized-payment first), pro-rata by
+  AUM within each 0.5% bucket, bounded (MAX_WALK=32). CDT-sizing is load-bearing: `serveRedemption` pulls
+  the FULL `cdtIn` but serves only up to instant liquidity, so `cdtIn == usdcRequested == min(remaining,
+  instantLiquidity, proRata)`; `served < requested` means the vault over-reported and is SLASHED for the
+  shortfall (the walk only reaches below-market vaults first ⇒ HP-8 conjunctive condition holds by
+  position). Unserved remainder opens a seniority claim cranked by permissionless `fulfillClaim`. Do NOT
+  flag the slash-on-under-serve, the full-cdtIn pull, or the v1 keeper-cranked seniority as bugs.
+  → Source: HP-3/6/8/25/38c; §A9.
+
+- **`CuratorRegistry.avoidanceRate()` is now wired (was the W2 config-fallback stub) and returns STORED
+  state that never reverts; it holds-last when the discovery set is empty.** → It implements
+  `IAvoidanceRateSource` (HP-35/35b): the AUM-weighted `realizedRate` of the redemption-EXPOSED members of
+  the lowest non-empty 0.5% bucket, refreshed on bucket mutations via an O(1) `_minNonEmptyBucket` hint;
+  seeded to a 1% genesis constant (§A11). A stored read is deliberately non-reverting so Cdp's
+  hard-revert-on-wired-broken seam is safe; CDT-denominated vaults are excluded via `redemptionExposed[]`
+  (an `asset()==cdt` probe at `list()`). Do NOT flag the non-reverting view or the CDT-vault exclusion.
+  → Source: HP-35/35b; §A11.
+
+- **`CuratorVault.settleProtocolPayment` force-converts the deposit-asset payment to CDT through the public
+  `transmute()` path (paying the HP-13 utilization fee) rather than a fee-exempt vault rail.** → OWNER
+  RULING 2026-07-21: payment is not allowed in any asset but CDT; a vault must convert, and the conversion
+  cost reducing the recorded CDT IS the intended "reduced realized margin ⇒ moves up the redemption queue"
+  penalty. A CDT vault (`asset()==cdt`) records directly. Do NOT flag the fee as a leak, nor propose a
+  fee-exempt conversion rail (the fee is the mechanism). → Source: owner ruling; supersedes the M2 W4-defer
+  NatSpec note.
+
+- **`LqProfileRegistry` is a standalone, unconsumed contract with an `ILqPot` seam that may be
+  `address(0)`.** → PORT-ONLY LQ cross-asset profile infrastructure (HP-50/51/52/52b/53), a faithful port
+  of `specs/quint/solidity_lift/lq_profiles.qnt` gated by the HP-54 gas profiling (C=32 confirmed). It is
+  STANDALONE by design in W3 — the transmuter/LiqQueue consumer wiring is W6 — so the escrow-pot seam is
+  intentionally settable-but-zero and there is no live caller yet. Its never-overstate safety is proven by
+  the 10 Foundry invariants mirroring the Quint model. Do NOT flag it as dead code or the zero pot seam as
+  an incomplete wire. → Source: HP-50/51/52/52b/53/54; §A9/§A11; `docs/HP54-GAS-REPORT.md`.
