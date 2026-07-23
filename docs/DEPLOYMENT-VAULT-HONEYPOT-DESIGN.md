@@ -352,3 +352,23 @@ condition, not a blocker.
 W0 gate status: **CLOSED** (owner, 2026-07-21). The "final design batch" was
 the §A9 liquidation-queue work — already absorbed as HP-44..54. All pins in.
 Next per §A8 ordering: W2 scaffold.
+
+## A12. Automated rule-based strategies (owner-initiated, 2026-07-22)
+
+Driver: SEC warning (x.com/cryptographicas/status/2079951557081104895) — a
+curator exercising discretion over others' deployed assets may be a fund
+manager. Owner ruling: do NOT remove human curators; ADD automated rule-based
+strategies as a first-class curator class, across disco, tranches, and
+deployment vaults — enabling bootstrap without legal entities.
+
+| ID | Decision / analysis |
+|---|---|
+| HP-55 | **RULED: automated rule-based vaults are a first-class curator class** alongside human curators. A rule-based vault exercises zero discretion post-deploy: strategy logic is an audited template, parameters are rules, no entity decides deployment of user assets — infrastructure, not asset management. Human curators remain the competitive discretionary tier. |
+| HP-56 | **The role collapse (design).** Our curator machinery already treats curation as a parameter-set, so automation = collapsing roles onto rules: curator role → immutable rule contract (or absent — rules baked into the template); allocator → **permissionless crank** executing the deterministic rule (owner's "rebalance on deposits" = the supplyQueue walk IS deposit-time rebalancing; add a crankable rule-driven reallocate, e.g. sort venues by trailing realized yield within caps); owner → renounced post-deploy; guardian → unnecessary (nothing discretionary to revoke). Even the declared payment % can be a rule (auto-target a rank off the public ledger), bounded by the existing 7d gate + template rate caps (guards against reflexive rate wars between rule vaults). Bond: base-cap tier ($100k, bond-free) or deployer/protocol-seeded; slash mechanics unchanged — a rule vault is arguably SAFER on redemption serviceability since the buffer rule cannot get lazy. |
+| HP-57 | **Performance framework: mostly already built.** The HP-34 standardized tracker + settled-payment ledger + realized-vs-headline APY publication rank automated and human vaults by IDENTICAL machinery — performance comparison is native, no separate framework needed. Addition: a standard performance view (net realized APY, drawdown, redemption-service record) via the existing lens pattern. |
+| HP-58 | **Scope: all three curation surfaces.** (1) Deployment vaults: venue-rotation rule templates. (2) Tranches/LQ: automated profile election = a wrapper vault that elects premium tiers by rule — fully consistent with HP-49's per-user model, since the wrapper IS the depositing user. (3) Disco: ALREADY automated — lender-driven LTV averaging is the in-repo precedent that this whole pattern generalizes; deposit-weighted cap voting (HP-41) extends it. |
+| HP-59 | **Bootstrap plan**: launch with flagship automated vaults occupying the honey pot day one (e.g. blue-chip rotation, LQ-bidder auto-compounder, LP range manager) — no entity recruitment required; human curators join to beat the rules. Slots as **W7** in §A8 (depends on W2 machinery only; parallel to W3). |
+
+Open (decide at W7 design time): rule-parameter immutability vs
+narrow-band tunability; crank gas economics (existing ≤5% keeper-fee
+pattern is the candidate); whether flagship bonds are protocol-seeded.
