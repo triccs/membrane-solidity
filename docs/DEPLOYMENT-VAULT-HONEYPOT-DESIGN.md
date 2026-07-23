@@ -369,6 +369,18 @@ deployment vaults — enabling bootstrap without legal entities.
 | HP-58 | **Scope: all three curation surfaces.** (1) Deployment vaults: venue-rotation rule templates. (2) Tranches/LQ: automated profile election = a wrapper vault that elects premium tiers by rule — fully consistent with HP-49's per-user model, since the wrapper IS the depositing user. (3) Disco: ALREADY automated — lender-driven LTV averaging is the in-repo precedent that this whole pattern generalizes; deposit-weighted cap voting (HP-41) extends it. |
 | HP-59 | **Bootstrap plan**: launch with flagship automated vaults occupying the honey pot day one (e.g. blue-chip rotation, LQ-bidder auto-compounder, LP range manager) — no entity recruitment required; human curators join to beat the rules. Slots as **W7** in §A8 (depends on W2 machinery only; parallel to W3). |
 
+W7 scope clarification (owner Q&A, 2026-07-22): TWO template classes to
+build — (1) deployment-rotation rule templates; (2) the tranche/LQ wrapper
+vault (deposit aggregation + rule-based profile election + prompt collateral
+disposal + compounding) — which GENERALIZES the HP-49 LQ-bidder vault, not a
+new invention. ONE optional — disco vote automation (disco needs no wrapper
+to be automated: deposit-weighted LTV averaging is already rule-native; a
+wrapper only automates the choice itself). ZERO new role machinery: cranks
+are permissionless + keeper-fee-paid everywhere (rivals already incentivized
+per HP-38c); the rule IS the curator; the only human act remaining is
+template audit/registration. Human discretionary curators = competition,
+not operations.
+
 Open (decide at W7 design time): rule-parameter immutability vs
 narrow-band tunability; crank gas economics (existing ≤5% keeper-fee
 pattern is the candidate); whether flagship bonds are protocol-seeded.
