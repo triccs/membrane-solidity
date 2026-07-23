@@ -218,3 +218,62 @@ Deposit-pro-rata supply-cap voting — **no Rust / CosmWasm analogue** (honey-po
   while unwired. Do NOT flag the zero-weight-fresh-deposit, the clamp-to-ceiling, or the per-epoch cap on
   cap moves as bugs — they are the mitigation. → Source: HP-41 (a)-(d); §A7; `specs/CAPITAL_LOSS_SURFACE.md`
   HP-A11.
+
+## Curator layer — W6 Stage 3 (PORT-ONLY; added 2026-07-22)
+
+The transmuter-as-liquidator cascade backstop — **no Rust / CosmWasm analogue**
+(honey-pot redesign, `docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md` §A9 HP-45/46/47/49/51,
+`docs/W6-TRANSMUTER-LIQUIDATOR-DESIGN.md`). Parity audits MUST NOT flag as drift.
+PORT-ONLY N4 — the `.qnt` specs are intentionally NOT extended for it.
+
+- **`LiquidationEngine` gained a NEW cascade step `_step4b_lqProfileBackstop`, inserted INTO the frozen
+  9-step liquidation core BETWEEN `_step4_lqQueue` and `_step5_sellWall`, and it calls OUT to the
+  Transmuter (`drawForLiquidation`) + `LqProfileRegistry` (`liquidationEvent`).** → This is the W6
+  Stage-3 frozen-core insertion (owner-approved engine change, HP-45 "one more liquidity-source step
+  behind an interface"; it overrides HP-49's early "no engine changes" simplification, which the owner
+  acknowledged is mutually exclusive with HP-51's "CDT stays in the pot"). LiqQueue premium bids run
+  FIRST (competition → cheaper premiums), the transmuter tranche-CDT backstop SECOND (fixed/bounded
+  premium), sell-wall + bad-debt LAST. The step is a NO-OP whenever `lqRegistry`/`lqTransmuter` are
+  unwired (`address(0)`) or there is no credit price, so every pre-W6 unit graph is behaviour-identical
+  — do NOT flag the added step as a cascade-ordering regression, nor the new engine→Transmuter /
+  engine→registry calls as unexpected cross-organ coupling. → Source: HP-45; `docs/W6-...-DESIGN.md`.
+
+- **The backstop draws tranche CDT from the Transmuter pot, BURNS it to repay debt, and the drawn CDT
+  is "off-book" (it never touches the tranche `total_staked`/`vault_token_supply` ledger).** → Intended
+  HP-51 double-dip: the CDT stays in the pot backing swaps/exits until a fill, then `drawForLiquidation`
+  moves exactly the registry-`consumed` amount to the engine (rate-assurance-gated Transmuter-side, but
+  vacuously — the ledger is not mutated, so the share rate stays FLAT on the draw). The engine burns
+  that CDT because it repaid debt at parity (CDT supply must track the debt decrement; parity with how
+  the LiqQueue burns bidder CDT and the sell-wall router burns swap proceeds). The engine holds the CDT
+  `BURNER_ROLE` for exactly this. Do NOT flag the off-book draw as an untracked leak, nor the engine
+  burning CDT as a new mint/burn authority surprise — it is the repayment. → Source: HP-49/51;
+  `Transmuter.drawForLiquidation` docstring.
+
+- **The registry can return a `consumed` STRICTLY BELOW the amount asked (e.g. 49 for a 50 ask), and the
+  premium schedule lives in the ENGINE as a code constant, not in the registry.** → Both are by design.
+  (1) `LqProfileRegistry.liquidationEvent` floors the per-profile pro-rata and clamps to `usablePot ×
+  80%` — understatement is the safe direction (never-overstate invariant); the engine treats `consumed`
+  as authoritative and never assumes more. (2) The `LqProfileRegistry` is premium-AGNOSTIC (`tier` is an
+  opaque `(asset,tier)` slot key); the tier→premium mapping is `LiquidationEngine._tierPremiumWad` — a
+  code-immutable, non-discretionary schedule (tier 1 = 1%, 2 = 5%, 3 = 10%), each ≤
+  `LQ_BACKSTOP_MAX_PREMIUM_WAD` (50%), consumed ascending (cheapest first). This satisfies HP-47
+  "premium fixed/bounded, not discretionary" — there is no owner lever and no per-liquidation premium
+  input. Do NOT flag the under-ask fill as a shortfall bug, nor the engine-side premium constant as a
+  "missing registry premium" — the registry deliberately does not carry one. → Source: HP-47/50/51;
+  `LqProfileRegistry` never-overstate invariants; `_tierPremiumWad`.
+
+- **The won collateral is NOT auctioned synchronously by the engine; it is delivered to the Auction sink
+  and the tranche is recorded as the proceeds beneficiary via event, with proceeds returning through the
+  existing RevenueDistributor→`addRevenue` path (epoch-deferred).** → HP-46 Option B, resolved F3. A
+  synchronous handoff is too invasive AND partly unfinished: the engine is NOT an authorized
+  `startAuction` caller (auth = owner|positionsContract|stakingContract), the proceeds round-trip is
+  multi-tx/market-driven, and the `RevenueDistributor`→Transmuter `creditJuniorRevenue`/`creditSeniorRevenue`
+  credit hooks are stubbed (Phase-D unfinished — a PRE-EXISTING gap, not W6's). So `_step4b` seizes the
+  won collateral out of the position (decrementing `collateralAmounts`, floored + capped at the
+  collateral that remains — NEVER oracle-valued at exit, priced at the same liquidation
+  creditPrice/cAssetPrices the rest of the cascade uses), delivers it to the `lqAuction` sink, and emits
+  `LqBackstopRecycled(...)` recording the junior/senior beneficiary split; the owner/keeper lists it in
+  the Auction's trusted-top-up mode and proceeds credit the tranche via the existing revenue path,
+  epoch-deferred. A same-block direct-to-tranche path is the documented v2 option. Do NOT flag the
+  deferred/keeper-mediated recycle or the beneficiary-by-event as an incomplete wire — it is the F3
+  design of record. → Source: HP-46B; `docs/W6-...-DESIGN.md` F3.

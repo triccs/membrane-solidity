@@ -121,6 +121,69 @@ contract TransmuterHandler is Test {
         dt = bound(dt, 1, 7 days);
         vm.warp(block.timestamp + dt);
     }
+
+    // -----------------------------------------------------------------
+    // W6 Stage 3 — liquidation-backstop cycle (the Stage-3 gate).
+    // Models the FULL draw→repay→auction→addRevenue cycle the
+    // LiquidationEngine `_step4b` drives against the Transmuter:
+    //   1. drawForLiquidation moves pot CDT to the consumer (this handler) —
+    //      OFF-BOOK, so the tranche share rate stays FLAT.
+    //   2. the won collateral is auctioned; proceeds (≥ the draw, by the
+    //      fixed premium) return to the tranche via addRevenue, junior-first —
+    //      the tranche share rate RISES.
+    // The property: across the whole cycle the junior/senior share rate never
+    // decreases. A loss that decreases the rate is a SPEC'D bad-debt event
+    // (absorb_junior/absorb_senior) — modelled by the SEPARATE absorb actions,
+    // never by this cycle. `backstopViolations` counts any cycle whose post-rate
+    // dipped below its pre-rate; the invariant asserts it stays zero.
+    // -----------------------------------------------------------------
+
+    /// @notice Ghost: number of backstop cycles that decreased a tranche rate.
+    uint256 public backstopViolations;
+
+    function _rate(bool junior) internal view returns (uint256) {
+        (uint256 vts, uint256 stake) = tr.trancheStates(asset, junior);
+        return vts == 0 ? 0 : (stake * 1e18) / vts;
+    }
+
+    function liquidate_backstop(bool junior, uint256 drawAmt, uint256 premiumBps) external {
+        // The registry clamps a real fill to pot × 80% (never-overstate); here
+        // the handler draws directly, so bound the draw to the pot CDT ABOVE the
+        // reserved senior-refill escrow — draws never eat the escrow backing
+        // (keeps invariant_escrow_is_backed green), matching the production
+        // clamp's spirit.
+        uint256 pot = cdt.balanceOf(address(tr));
+        uint256 escrow = tr.seniorRefillEscrow();
+        uint256 headroom = pot > escrow ? pot - escrow : 0;
+        if (headroom == 0) return;
+        drawAmt = bound(drawAmt, 1, headroom);
+        premiumBps = bound(premiumBps, 0, 5000); // ≤ 50%, the fixed/bounded premium
+
+        // Snapshot BOTH tranche rates before the atomic cycle.
+        uint256 jBefore = _rate(true);
+        uint256 sBefore = _rate(false);
+
+        // 1. Draw (msg.sender == this handler == the wired liquidationConsumer).
+        try tr.drawForLiquidation(asset, junior, drawAmt) {}
+        catch {
+            return;
+        }
+
+        // 2. Recycle proceeds back to the SAME tranche the draw hit, at parity +
+        //    the premium (auction upside). The handler holds the drawn CDT plus
+        //    its own pre-funded balance for the premium.
+        uint256 proceeds = drawAmt + (drawAmt * premiumBps) / 10_000;
+        cdt.approve(address(tr), proceeds);
+        try tr.addRevenue(asset, junior, proceeds) {}
+        catch {
+            return;
+        }
+
+        // Post-cycle: neither tranche rate may have fallen.
+        if (_rate(true) < jBefore || _rate(false) < sBefore) {
+            backstopViolations++;
+        }
+    }
 }
 
 /// @title TransmuterInvariantsTest
@@ -182,6 +245,16 @@ contract TransmuterInvariantsTest is Test {
         vm.stopPrank();
 
         handler = new TransmuterHandler(tr, cdt, OWNER, CDP, REVDIST, ASSET);
+
+        // W6 Stage 3: the handler stands in for the LiquidationEngine consumer.
+        // Wire it as the sole liquidationConsumer (SET-ONCE) so it may draw pot
+        // CDT, and fund it so it can pay auction proceeds (draw + premium) back
+        // via addRevenue.
+        vm.prank(OWNER);
+        tr.setLiquidationConsumer(address(handler));
+        vm.prank(OWNER);
+        cdt.mint(address(handler), 10_000_000e18);
+
         targetContract(address(handler));
     }
 
@@ -293,6 +366,21 @@ contract TransmuterInvariantsTest is Test {
             cdt.balanceOf(address(tr)),
             tr.seniorRefillEscrow(),
             "C6: CDT balance must cover the reserved senior-refill escrow"
+        );
+    }
+
+    /// @notice W6 Stage 3 GATE (HP-47): a fuzzed liquidation-backstop cycle
+    ///         (drawForLiquidation → addRevenue, junior-first) must NEVER
+    ///         decrease the junior/senior tranche share rate. The handler
+    ///         snapshots both rates around each atomic cycle and flags any
+    ///         decrease; this asserts none occurred. Rate DECREASES are reserved
+    ///         for the spec'd bad-debt events (absorb_junior/absorb_senior),
+    ///         which are separate handler actions outside this cycle.
+    function invariant_backstop_rate_nondecreasing() public view {
+        assertEq(
+            handler.backstopViolations(),
+            0,
+            "W6-S3: liquidation-backstop cycle decreased a tranche share rate"
         );
     }
 

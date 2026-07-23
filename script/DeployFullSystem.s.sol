@@ -28,6 +28,8 @@ import {Transmuter} from "../contracts/Transmuter.sol";
 import {CapController} from "../contracts/CapController.sol";
 import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
 import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
+import {LqProfileRegistry} from "../contracts/LqProfileRegistry.sol";
+import {TranchePotAdapter} from "../contracts/TranchePotAdapter.sol";
 import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
 import {FrontendLens} from "../contracts/lens/FrontendLens.sol";
 import {DiscoCapVoting} from "../contracts/DiscoCapVoting.sol";
@@ -199,6 +201,8 @@ contract DeployFullSystem is Script {
         RedemptionEngine redemptionEngine;
         FrontendLens frontendLens;
         DiscoCapVoting capVoting;
+        LqProfileRegistry lqRegistry;
+        TranchePotAdapter tranchePotAdapter;
     }
 
     function run() external {
@@ -560,12 +564,54 @@ contract DeployFullSystem is Script {
         s.points.setActionSource(address(s.engine), true);
         s.points.setActionSource(address(s.governance), true);
 
+        // W6 Stage 3 (HP-45/46/47/49/51) transmuter-as-liquidator backstop —
+        // its own frame, deliberately BEFORE the curator/HP-41 frames so it
+        // never touches their wiring.
+        _wireLiquidationBackstop(s);
+
         // Curator layer wiring lives in its own frame (_wireCurator) to keep
         // _wire's stack margin comfortable under coverage instrumentation.
         _wireCurator(s);
 
         // W5 (HP-41) deposit-pro-rata supply-cap voting lives in its own frame.
         _wireCapVoting(s);
+    }
+
+    /// @dev W6 Stage 3 (PORT-ONLY N4, docs/W6-TRANSMUTER-LIQUIDATOR-DESIGN.md):
+    ///      deploy the LqProfileRegistry depth ledger + the TranchePotAdapter
+    ///      (ILqPot over the transmuter's CDT balance) and wire the full
+    ///      draw→backstop→recycle graph. All SET-ONCE / owner calls; the frame
+    ///      is self-contained and disturbs no other organ's wiring.
+    function _wireLiquidationBackstop(Sys memory s) internal {
+        // Adapter reports raw usable pot CDT (cdt.balanceOf(transmuter)); the
+        // registry applies the HP-47 80% haircut + never-overstate clamp.
+        s.tranchePotAdapter = new TranchePotAdapter(address(s.cdt), address(s.transmuter));
+        // Reuse the system governance the engine was constructed with (owner ≠
+        // governance is enforced by _initAccessControl).
+        s.lqRegistry = new LqProfileRegistry(msg.sender, s.engine.governance());
+
+        // F1 external-pot mode: fills draw against the adapter's usableCdt view
+        // (min-of the internal pot is bypassed — the transmuter pot is the
+        // backing). SET-ONCE.
+        s.lqRegistry.initialize(address(s.tranchePotAdapter));
+        // The engine is the sole liquidation consumer of the registry (G10).
+        s.lqRegistry.setLiquidator(address(s.engine));
+        // The transmuter is the sole virtual-seeder (SET-ONCE) — toggleLqBid
+        // pushes aggregate virtual depth per (asset, tier).
+        s.lqRegistry.setVirtualSeeder(address(s.transmuter));
+
+        // Transmuter side (Stage 1/2 setters, SET-ONCE): where toggleLqBid seeds
+        // the registry, and who may draw pot CDT for a fill.
+        s.transmuter.setLqRegistry(address(s.lqRegistry));
+        s.transmuter.setLiquidationConsumer(address(s.engine));
+
+        // Engine side: point the cascade backstop at the registry + transmuter,
+        // and the HP-46B recycle sink at the Auction (SET-ONCE).
+        s.engine.setLqBackstop(address(s.lqRegistry), address(s.transmuter), address(s.auction));
+
+        // The engine burns the drawn tranche CDT that repays debt at parity, so
+        // it needs the CDT BURNER_ROLE (mirrors the liqQueue/revdist grants).
+        s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.engine));
     }
 
     /// @dev W5 (HP-41, PORT-ONLY N4): deploy the deposit-weighted supply-cap
@@ -728,6 +774,44 @@ contract DeployFullSystem is Script {
         require(address(s.capVoting.cdp()) == address(s.cdp), "DEPLOY: capVoting.cdp != cdp");
         require(
             address(s.capVoting.lens()) == address(s.frontendLens), "DEPLOY: capVoting.lens != frontendLens"
+        );
+
+        // W6 Stage 3 (HP-45/46/47/49/51): the transmuter-as-liquidator backstop
+        // must be fully wired both directions, or the cascade's registry step is
+        // a silent no-op (registry unwired) OR the draw reverts (transmuter
+        // consumer unwired). Each leg asserted here.
+        require(s.lqRegistry.isInitialized(), "DEPLOY: lqRegistry not initialized");
+        require(
+            s.lqRegistry.lqPot() == address(s.tranchePotAdapter),
+            "DEPLOY: lqRegistry.lqPot != tranchePotAdapter"
+        );
+        require(
+            s.tranchePotAdapter.transmuter() == address(s.transmuter),
+            "DEPLOY: tranchePotAdapter.transmuter != transmuter"
+        );
+        require(
+            address(s.tranchePotAdapter.cdt()) == address(s.cdt), "DEPLOY: tranchePotAdapter.cdt != CDT"
+        );
+        require(s.lqRegistry.liquidator() == address(s.engine), "DEPLOY: lqRegistry.liquidator != engine");
+        require(
+            s.lqRegistry.virtualSeeder() == address(s.transmuter),
+            "DEPLOY: lqRegistry.virtualSeeder != transmuter"
+        );
+        require(s.transmuter.lqRegistry() == address(s.lqRegistry), "DEPLOY: transmuter.lqRegistry");
+        require(
+            s.transmuter.liquidationConsumer() == address(s.engine),
+            "DEPLOY: transmuter.liquidationConsumer != engine"
+        );
+        require(
+            address(s.engine.lqRegistry()) == address(s.lqRegistry), "DEPLOY: engine.lqRegistry != registry"
+        );
+        require(
+            address(s.engine.lqTransmuter()) == address(s.transmuter),
+            "DEPLOY: engine.lqTransmuter != transmuter"
+        );
+        require(s.engine.lqAuction() == address(s.auction), "DEPLOY: engine.lqAuction != auction");
+        require(
+            s.cdt.hasRole(burner, address(s.engine)), "DEPLOY: engine needs CDT BURNER_ROLE (backstop burn)"
         );
     }
 
