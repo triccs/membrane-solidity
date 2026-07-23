@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {LtvDisco, IAuctionForLtvDisco} from "../contracts/LtvDisco.sol";
+import {FrontendLens} from "../contracts/lens/FrontendLens.sol";
 import {ICdpAuctionShortfallHandler} from "../contracts/interfaces/IPhaseD.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
@@ -207,6 +208,42 @@ contract LtvDiscoTest is Test {
 
         // managed_deposits index.
         assertEq(disco.managedDepositKeysLength(MANAGER), 1);
+    }
+
+    // -----------------------------------------------------------------
+    // HP-40 skin-in-the-game metric (W5)
+    // -----------------------------------------------------------------
+
+    function test_managerSkin_ownAndManagedTvlAndRatio() public {
+        // Fund MANAGER so it can stake its OWN capital under its management.
+        vm.prank(OWNER);
+        mbrn.mint(MANAGER, 1_000_000e18);
+        vm.prank(MANAGER);
+        mbrn.approve(address(disco), type(uint256).max);
+
+        // MANAGER stakes 100 of its own capital (user==manager ⇒ counts as skin).
+        vm.prank(MANAGER);
+        bytes32 ownKey = disco.submitDeposit(ATOM, 0, 100e18, address(0), MANAGER, address(0));
+        // ALICE stakes 300 under MANAGER (managed TVL, NOT the manager's skin).
+        vm.prank(ALICE);
+        bytes32 aliceKey = disco.submitDeposit(ATOM, 0, 300e18, address(0), MANAGER, address(0));
+
+        FrontendLens lens = new FrontendLens(address(0), address(0), address(0));
+        (uint256 own, uint256 tvl, uint256 skin) = lens.managerSkin(address(disco), MANAGER);
+        uint256 ownExp = disco.depositBalanceOf(ownKey);
+        uint256 tvlExp = ownExp + disco.depositBalanceOf(aliceKey);
+        assertEq(own, ownExp, "own capital = manager's own deposit");
+        assertEq(tvl, tvlExp, "managed TVL = all managed deposits");
+        assertEq(skin, (ownExp * 1e18) / tvlExp, "skin = own/managed WAD");
+        assertApproxEqAbs(skin, 25e16, 1e12, "100/400 == 25%");
+    }
+
+    function test_managerSkin_zeroWhenManagesNothing() public {
+        FrontendLens lens = new FrontendLens(address(0), address(0), address(0));
+        (uint256 own, uint256 tvl, uint256 skin) = lens.managerSkin(address(disco), BOB);
+        assertEq(own, 0);
+        assertEq(tvl, 0);
+        assertEq(skin, 0, "no managed TVL => ratio 0, not a divide-by-zero");
     }
 
     function test_submitDeposit_reverts_below_minimum() public {
