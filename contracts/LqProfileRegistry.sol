@@ -152,6 +152,25 @@ contract LqProfileRegistry is MembraneAccessControl {
     address public lqPot; // external pot (settable-but-zero; W6)
     uint256 public pot; // internal pot accounting (Quint `pot`)
 
+    /// @notice W6 Stage 2a — the sole authorized seeder of the transmuter's
+    ///         AGGREGATE virtual-bid depth (`seedVirtual`). SET-ONCE, owner-set;
+    ///         in production the wired `Transmuter`. Registration/deposit stay
+    ///         permissionless — only the protocol-owned aggregate seed is gated
+    ///         (so the combo-dedupe surface can't be griefed out from under it).
+    address public virtualSeeder;
+
+    /// @notice slot -> (aggregate VIRT profile id + 1). The single per-(asset,tier)
+    ///         VIRTUAL profile the transmuter maintains for ALL its depositors'
+    ///         LQ elections (F2: aggregate, no per-user profiles). 0 ⇒ none yet.
+    mapping(bytes32 => uint256) internal seedIdPlus1;
+
+    /// @notice W6 F1 — cumulative CDT delivered by virtual fills in EXTERNAL-POT
+    ///         mode (the real CDT lives in the transmuter and is moved by the
+    ///         consumer's `drawForLiquidation`, so the internal `pot`/`potDrawn`
+    ///         accounting is NOT touched). Kept on a dedicated counter so the
+    ///         standalone internal-pot invariants stay exactly as-is.
+    uint256 public extPotDrawn;
+
     /// @notice The sole caller authorized to drive liquidation events (G10) —
     ///         the LQ/transmuter consumer wired in W6. Registration and deposits
     ///         stay permissionless (users self-serve); only the value-moving
@@ -171,6 +190,8 @@ contract LqProfileRegistry is MembraneAccessControl {
 
     event PotWired(address indexed pot);
     event LiquidatorSet(address indexed liquidator);
+    event VirtualSeederSet(address indexed seeder);
+    event VirtualSeeded(bytes32 indexed slot, uint256 indexed id, uint256 principal);
     event ProfileRegistered(uint256 indexed id, uint8 escrow, uint256 amount);
     event ProfileDeposit(uint256 indexed id, uint256 amount);
     event NativeSeeded(bytes32 indexed slot, uint256 amount);
@@ -194,6 +215,8 @@ contract LqProfileRegistry is MembraneAccessControl {
     error NothingToConsume();
     error UnknownConfigField(bytes32 fieldId);
     error NotLiquidator();
+    error NotVirtualSeeder();
+    error SeederAlreadyWired();
 
     // -----------------------------------------------------------------
     // Construction / wiring
@@ -223,6 +246,21 @@ contract LqProfileRegistry is MembraneAccessControl {
 
     modifier onlyLiquidator() {
         if (liquidator == address(0) || msg.sender != liquidator) revert NotLiquidator();
+        _;
+    }
+
+    /// @notice Owner-set the sole virtual-seed caller (W6 Stage 2a). SET-ONCE
+    ///         (house sink convention): the protocol-owned aggregate seed must
+    ///         bind to exactly one Transmuter; re-pointing reverts.
+    function setVirtualSeeder(address seeder_) external onlyOwner {
+        if (seeder_ == address(0)) revert BadInput();
+        if (virtualSeeder != address(0)) revert SeederAlreadyWired();
+        virtualSeeder = seeder_;
+        emit VirtualSeederSet(seeder_);
+    }
+
+    modifier onlyVirtualSeeder() {
+        if (virtualSeeder == address(0) || msg.sender != virtualSeeder) revert NotVirtualSeeder();
         _;
     }
 
@@ -366,6 +404,93 @@ contract LqProfileRegistry is MembraneAccessControl {
         pot += amount;
         potFunded += amount;
         emit PotFunded(amount);
+    }
+
+    // =================================================================
+    // W6 Stage 2a — aggregate virtual-bid seed (transmuter-owned)
+    // =================================================================
+
+    /// @notice Adjust the transmuter's AGGREGATE virtual-bid depth for a slot.
+    ///         `delta` (signed) is applied to the SINGLE per-(asset,tier) VIRTUAL
+    ///         profile the transmuter maintains for ALL its tranche depositors'
+    ///         LQ elections — F2: the transmuter's position is aggregate
+    ///         (pot/share-rate), NOT per-user profiles. Positive on
+    ///         `Transmuter.toggleLqBid`, negative on `untoggleLqBid`.
+    /// @dev    Authorized (`onlyVirtualSeeder`). Bypasses the permissionless
+    ///         `registerProfile`/`deposit` path (and its combo-dedupe griefing
+    ///         surface) because the seed is protocol-owned. Depth is advertised
+    ///         conservatively: every fill re-clamps to `usableCdt × 80%` (HP-51,
+    ///         `_potUsable`), so the never-overstate seam holds for ANY `delta`.
+    ///         A negative `delta` larger than the live principal (e.g. after a
+    ///         consumption already shrank it) clamps to zero — the depth ledger
+    ///         only ever understates.
+    function seedVirtual(bytes32 asset, uint256 tier, int256 delta) external onlyVirtualSeeder {
+        if (delta == 0) return;
+        bytes32 slot = _slot(asset, tier);
+        uint256 idp = seedIdPlus1[slot];
+
+        if (idp == 0) {
+            // Lazy-create the slot's aggregate VIRT profile on first positive seed.
+            if (delta < 0) return; // nothing elected yet — nothing to retract
+            uint256 amount = uint256(delta);
+            uint256 id = profileCount++;
+            Profile storage np = profiles[id];
+            np.principal = amount;
+            np.escrow = 1; // VIRT (HP-51): external-pot backed, NO physIn inflow.
+            np.exists = true;
+            np.productSnapshot = PRODUCT_UNIT;
+            np.legs.push(asset);
+            legElected[id][asset] = true;
+            legTier[id][asset] = tier;
+            _placeSeedLeg(id, asset, slot, amount);
+            seedIdPlus1[slot] = id + 1;
+            emit VirtualSeeded(slot, id, np.principal);
+            return;
+        }
+
+        uint256 sid = idp - 1;
+        Profile storage sp = profiles[sid];
+        uint256 cur = sp.principal;
+        if (delta > 0) {
+            uint256 d = uint256(delta);
+            sp.principal = cur + d;
+            // Grow the advertised depth only while the leg is active (unpaused).
+            if (legActive[sid][asset]) slotProfileTotal[slot] += d;
+        } else {
+            uint256 d = uint256(-delta);
+            if (d > cur) d = cur; // clamp: a prior fill may have shrunk it
+            sp.principal = cur - d;
+            if (legActive[sid][asset]) {
+                uint256 spt = slotProfileTotal[slot];
+                slotProfileTotal[slot] = spt > d ? spt - d : 0;
+            }
+        }
+        emit VirtualSeeded(slot, sid, sp.principal);
+    }
+
+    /// @dev Place a freshly-created seed leg on its slot registry, honouring the
+    ///      C-cap via displacement-by-size (mirrors `registerProfile`'s per-leg
+    ///      branch). A seed that can't out-size the smallest incumbent starts
+    ///      paused (elected, zero depth) — the conservative direction.
+    function _placeSeedLeg(uint256 id, bytes32 asset, bytes32 slot, uint256 amount) internal {
+        uint256[] storage reg = slotRegistry[slot];
+        if (reg.length < C) {
+            reg.push(id);
+            legActive[id][asset] = true;
+            slotProfileTotal[slot] += amount;
+        } else {
+            (uint256 smIdx, uint256 smPrin, uint256 smId) = _smallest(reg);
+            if (amount > smPrin) {
+                legActive[smId][asset] = false;
+                slotProfileTotal[slot] -= smPrin;
+                reg[smIdx] = id;
+                legActive[id][asset] = true;
+                slotProfileTotal[slot] += amount;
+                emit LegDisplaced(smId, asset, id);
+            } else {
+                legActive[id][asset] = false;
+            }
+        }
     }
 
     // =================================================================
@@ -527,8 +652,19 @@ contract LqProfileRegistry is MembraneAccessControl {
 
         // CDT seam.
         if (p.escrow == 1) {
-            pot -= c; // clamp guarantees c <= pot·frac <= pot
-            potDrawn += c;
+            if (lqPot != address(0)) {
+                // F1 EXTERNAL-POT MODE: the real CDT lives in the transmuter and
+                // is moved out-of-band by the consumer (`drawForLiquidation`)
+                // against the SAME `usableCdt` view that clamped this fill — so
+                // the registry keeps NO internal-pot decrement here. Tracked on a
+                // dedicated counter so the standalone internal-pot invariants are
+                // untouched. Conservation generalises to
+                // `cdtFilled == physConsumed + potDrawn + extPotDrawn`.
+                extPotDrawn += c;
+            } else {
+                pot -= c; // clamp guarantees c <= pot·frac <= pot
+                potDrawn += c;
+            }
         } else {
             physConsumed += c;
         }
@@ -575,13 +711,19 @@ contract LqProfileRegistry is MembraneAccessControl {
     ///      `min(available) × usableFraction`, re-queried each call. While the
     ///      external pot is unwired, `available` is the internal `pot`.
     function _potUsable() internal view returns (uint256) {
-        uint256 raw = pot;
         address ext = lqPot;
         if (ext != address(0)) {
-            uint256 e = ILqPot(ext).usableCdt();
-            if (e < raw) raw = e; // never-overstate: take the smaller live view
+            // F1 EXTERNAL-POT MODE (W6): once the external pot is wired it IS the
+            // sole backing for virtual fills — the real CDT sits in the transmuter
+            // and is moved by the consumer's `drawForLiquidation`, so the internal
+            // `pot` var is bypassed (it is never funded in this mode). A fill of
+            // `c` virtual CDT is valid iff `c <= usableCdt × 80%`, re-queried live,
+            // which is the never-overstate guarantee (a swap-drained pot deflates
+            // the fill; understatement is the safe direction).
+            return OZMath.mulDiv(ILqPot(ext).usableCdt(), USABLE_NUM, USABLE_DEN);
         }
-        return OZMath.mulDiv(raw, USABLE_NUM, USABLE_DEN);
+        // STANDALONE INTERNAL-POT MODE: fills draw against the funded internal var.
+        return OZMath.mulDiv(pot, USABLE_NUM, USABLE_DEN);
     }
 
     function _slot(bytes32 asset, uint256 tier) internal pure returns (bytes32) {

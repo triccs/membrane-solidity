@@ -329,4 +329,108 @@ contract LqProfileRegistryTest is Test {
         vm.expectRevert(MembraneAccessControl.AlreadyInitialized.selector);
         reg.initialize(address(0));
     }
+
+    // =================================================================
+    // W6 F1 — external-pot mode (fills draw against usableCdt, no internal
+    // decrement) + Stage 2a aggregate virtual seed (`seedVirtual`)
+    // =================================================================
+
+    /// @notice `seedVirtual` is gated to the wired virtualSeeder (SET-ONCE).
+    function test_seedVirtual_authAndSetOnce() public {
+        vm.prank(address(0xBAD));
+        vm.expectRevert(LqProfileRegistry.NotVirtualSeeder.selector);
+        reg.seedVirtual(BTC, 1, 100);
+
+        // owner-only setter
+        vm.expectRevert();
+        reg.setVirtualSeeder(address(this));
+        vm.prank(OWNER);
+        reg.setVirtualSeeder(address(this));
+
+        // SET-ONCE
+        vm.prank(OWNER);
+        vm.expectRevert(LqProfileRegistry.SeederAlreadyWired.selector);
+        reg.setVirtualSeeder(address(0xCAFE));
+    }
+
+    /// @notice The aggregate seed grows/shrinks the slot's virtual depth as
+    ///         elections toggle; never-overstate holds throughout.
+    function test_seedVirtual_aggregateGrowShrink() public {
+        vm.prank(OWNER);
+        reg.setVirtualSeeder(address(this));
+
+        // First positive seed lazily creates the (BTC,1) aggregate VIRT profile.
+        reg.seedVirtual(BTC, 1, 1000);
+        assertEq(reg.beliefOf(BTC, 1), 1000, "belief seeded");
+        assertLe(reg.beliefOf(BTC, 1), reg.trueContribOf(BTC, 1), "no overstate");
+
+        // Another election at the same slot grows the SAME aggregate profile.
+        reg.seedVirtual(BTC, 1, 500);
+        assertEq(reg.beliefOf(BTC, 1), 1500, "belief grew");
+        assertEq(reg.slotRegistryLength(BTC, 1), 1, "still a single aggregate profile");
+
+        // Retraction shrinks it.
+        reg.seedVirtual(BTC, 1, -600);
+        assertEq(reg.beliefOf(BTC, 1), 900, "belief shrank");
+        assertLe(reg.beliefOf(BTC, 1), reg.trueContribOf(BTC, 1), "no overstate after shrink");
+
+        // Over-retraction clamps to zero (never underflows / overstates).
+        reg.seedVirtual(BTC, 1, -100000);
+        assertEq(reg.beliefOf(BTC, 1), 0, "belief clamped to zero");
+    }
+
+    /// @notice F1 external-pot mode: a virtual fill on the aggregate seed draws
+    ///         against the external `usableCdt` (×80%), with NO internal-pot
+    ///         decrement — the real CDT is moved by the consumer. Conservation
+    ///         generalises to cdtFilled == physConsumed + potDrawn + extPotDrawn.
+    function test_externalPot_fill_drawsAgainstUsableCdt_noInternalDecrement() public {
+        MockPot mp = new MockPot();
+        vm.prank(OWNER);
+        reg.initialize(address(mp)); // wire external pot → F1 mode
+        vm.prank(OWNER);
+        reg.setVirtualSeeder(address(this));
+
+        reg.seedVirtual(BTC, 1, 1000); // aggregate virtual depth = 1000
+        mp.set(500); // external usable raw = 500 → 400 after 80%
+
+        uint256 c = reg.liquidationEvent(BTC, 1, 1000);
+        assertEq(c, 400, "fill clamped to external usableCdt * 80%");
+
+        // NO internal-pot decrement in external mode.
+        assertEq(reg.pot(), 0, "internal pot untouched (unfunded)");
+        assertEq(reg.potDrawn(), 0, "internal potDrawn untouched");
+        assertEq(reg.extPotDrawn(), 400, "external draw counter incremented");
+
+        // Generalised conservation.
+        assertEq(
+            reg.cdtFilled(),
+            reg.physConsumed() + reg.potDrawn() + reg.extPotDrawn(),
+            "conservation with external draws"
+        );
+        // Depth deflated by the consumed amount; never-overstate preserved.
+        assertEq(reg.beliefOf(BTC, 1), 600, "belief deflated by fill");
+        assertLe(reg.beliefOf(BTC, 1), reg.trueContribOf(BTC, 1), "no overstate post-fill");
+    }
+
+    /// @notice A drained external pot deflates the fill to zero (partial, never
+    ///         phantom) in F1 mode.
+    function test_externalPot_drainedPotDeflatesFill() public {
+        MockPot mp = new MockPot();
+        vm.prank(OWNER);
+        reg.initialize(address(mp));
+        vm.prank(OWNER);
+        reg.setVirtualSeeder(address(this));
+
+        reg.seedVirtual(ETH, 2, 1000);
+        mp.set(0); // fully drained
+
+        vm.expectRevert(LqProfileRegistry.NothingToConsume.selector);
+        reg.liquidateProfile(_seedId(ETH, 2), ETH, 1000);
+    }
+
+    /// @dev Recover the aggregate seed profile id for a slot (id 0 is the first
+    ///      profile created here since setUp registers none).
+    function _seedId(bytes32, uint256) internal pure returns (uint256) {
+        return 0;
+    }
 }

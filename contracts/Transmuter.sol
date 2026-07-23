@@ -36,6 +36,17 @@ interface ICuratorRegistryMin {
     function isListed(address vault) external view returns (bool);
 }
 
+/// @title  ILqSeed (W6 Stage 2a)
+/// @notice The single call the Transmuter needs into `LqProfileRegistry`: push
+///         a signed AGGREGATE virtual-bid depth `delta` for an (asset, tier)
+///         slot. Positive on `toggleLqBid`, negative on `untoggleLqBid`. The
+///         registry maintains one protocol-owned VIRTUAL profile per slot (F2:
+///         aggregate, no per-user profiles) and clamps every fill to the
+///         external pot's `usableCdt × 80%`, so overstatement is impossible.
+interface ILqSeed {
+    function seedVirtual(bytes32 asset, uint256 tier, int256 delta) external;
+}
+
 /// @title  Transmuter
 /// @notice Solidity port of `specs/quint/organs/transmuter.qnt` (1526 LOC)
 ///         AND the surface of Rust `contracts/transmuter/src/contract.rs`
@@ -482,6 +493,32 @@ contract Transmuter is
     ///         Auto-getter satisfies `ITransmuterDrawTracker.retiredOf`.
     mapping(address => uint256) public override retiredOf;
 
+    // =================================================================
+    // W6 Stage 2 — transmuter-as-liquidator (LQ virtual bids + draw path)
+    // =================================================================
+
+    /// @notice SET-ONCE wiring to the `LqProfileRegistry` (`seedVirtual`).
+    ///         While zero, `toggleLqBid`/`untoggleLqBid` revert `NotWired`.
+    ///         Owner-set (house sink convention — re-pointing reverts).
+    address public lqRegistry;
+
+    /// @notice SET-ONCE wiring to the liquidation consumer (Stage 3's
+    ///         `LiquidationEngine`) — the ONLY caller of `drawForLiquidation`.
+    ///         While zero, `drawForLiquidation` reverts `NotWired`.
+    address public liquidationConsumer;
+
+    /// @notice Per-(user, asset, junior, tier) elected virtual-bid amount. A
+    ///         depositor toggles part of their OWN tranche stake into LQ bidding
+    ///         WITHOUT moving it (HP-49 double-dip: the stake keeps its
+    ///         revenue-share + waterfall role AND backs the bid). Denominated in
+    ///         the same unit as `userTranches` (vault-token shares); the bound is
+    ///         `Σ_tier lqElected <= userTranches[user][asset][junior]`.
+    mapping(address => mapping(bytes32 => mapping(bool => mapping(uint256 => uint256)))) public lqElected;
+
+    /// @notice Per-(user, asset, junior) total elected across all tiers — the
+    ///         running sum enforcing the `userTranches` bound in O(1).
+    mapping(address => mapping(bytes32 => mapping(bool => uint256))) public lqElectedTotal;
+
     // -----------------------------------------------------------------
     // Affiliates (Rust:1297-1373)
     // -----------------------------------------------------------------
@@ -564,6 +601,15 @@ contract Transmuter is
     error NotListedVault(address vault);
     error RetireExceedsBudget(uint256 retiredAfter, uint256 drawn);
     error InvariantViolation_RetireGtDraw(address vault);
+    /// @notice W6 Stage 2a: election would exceed the caller's tranche stake.
+    error LqBidExceedsStake(uint256 requested, uint256 available);
+    /// @notice W6 Stage 2a: retraction exceeds the caller's elected amount.
+    error LqBidUnderflow(uint256 requested, uint256 elected);
+    /// @notice W6: a SET-ONCE wire (`lqRegistry`/`liquidationConsumer`) was
+    ///         already bound; re-pointing is refused.
+    error AlreadyWired();
+    /// @notice W6 Stage 2b: caller is not the wired liquidation consumer.
+    error NotLiquidationConsumer();
     error DepositMisaligned(uint256 newRatio, uint256 target, uint256 leeway);
     error RatioAboveOne();
 
@@ -643,6 +689,12 @@ contract Transmuter is
     event CuratorRegistrySet(address indexed curatorRegistry);
     event VaultDrawn(address indexed vault, uint256 cdtIn, uint256 usdcOut, uint256 drawnCumulative);
     event VaultRetired(address indexed vault, uint256 usdcIn, uint256 cdtOut, uint256 retiredCumulative);
+    // W6 Stage 2
+    event LqRegistrySet(address indexed lqRegistry);
+    event LiquidationConsumerSet(address indexed consumer);
+    event LqBidToggled(address indexed user, bytes32 indexed asset, bool junior, uint256 tier, uint256 amount, uint256 electedTotal);
+    event LqBidUntoggled(address indexed user, bytes32 indexed asset, bool junior, uint256 tier, uint256 amount, uint256 electedTotal);
+    event LiquidationDrawn(address indexed consumer, bytes32 indexed asset, bool junior, uint256 cdtAmount);
 
     // =================================================================
     // Modifiers
@@ -1848,6 +1900,117 @@ contract Transmuter is
         if (!ICuratorRegistryMin(reg).isListed(msg.sender)) {
             revert NotListedVault(msg.sender);
         }
+    }
+
+    // =================================================================
+    // W6 Stage 2 — transmuter-as-liquidator supply side
+    // =================================================================
+
+    /// @notice SET-ONCE wiring to the `LqProfileRegistry` (owner-gated, house
+    ///         sink convention). While zero, `toggleLqBid`/`untoggleLqBid`
+    ///         revert `NotWired`.
+    function setLqRegistry(address registry) external onlyOwner {
+        if (registry == address(0)) revert ZeroAddress();
+        if (lqRegistry != address(0)) revert AlreadyWired();
+        lqRegistry = registry;
+        emit LqRegistrySet(registry);
+    }
+
+    /// @notice SET-ONCE wiring to the liquidation consumer (Stage 3's
+    ///         `LiquidationEngine`) — the sole `drawForLiquidation` caller.
+    ///         Owner-gated; re-pointing reverts `AlreadyWired`.
+    function setLiquidationConsumer(address consumer) external onlyOwner {
+        if (consumer == address(0)) revert ZeroAddress();
+        if (liquidationConsumer != address(0)) revert AlreadyWired();
+        liquidationConsumer = consumer;
+        emit LiquidationConsumerSet(consumer);
+    }
+
+    /// @notice HP-49 double-dip: elect `amount` of your OWN (asset, junior)
+    ///         tranche stake to back VIRTUAL LQ bids at `tier`. The stake is NOT
+    ///         moved — it keeps its tranche revenue-share + waterfall role AND
+    ///         backs the bid. The election feeds AGGREGATE virtual depth into the
+    ///         `LqProfileRegistry` (F2: one protocol-owned virtual profile per
+    ///         (asset, tier); no per-user profiles). The registry clamps every
+    ///         fill to the pot's `usableCdt × 80%`, so this election is a NOTIONAL
+    ///         commitment — never an overstatement of real backing.
+    /// @dev    Bound: `Σ_tier lqElected[user][asset][junior] <=
+    ///         userTranches[user][asset][junior]` (shares). `amount` is in the
+    ///         same share unit. No token movement — nonReentrant is not required
+    ///         (only an external `seedVirtual` call to the trusted registry).
+    function toggleLqBid(bytes32 asset, bool junior, uint256 amount, uint256 tier) external {
+        if (amount == 0) revert ZeroAmount();
+        address reg = lqRegistry;
+        if (reg == address(0)) revert NotWired();
+
+        uint256 newTotal = lqElectedTotal[msg.sender][asset][junior] + amount;
+        uint256 stake = userTranches[msg.sender][asset][junior];
+        if (newTotal > stake) revert LqBidExceedsStake(newTotal, stake);
+
+        lqElected[msg.sender][asset][junior][tier] += amount;
+        lqElectedTotal[msg.sender][asset][junior] = newTotal;
+
+        // Grow the slot's aggregate virtual depth (junior/senior fold into the
+        // same (asset, tier) registry slot — junior-first CONSUMPTION order is a
+        // Stage-3 caller concern, not a depth concern).
+        ILqSeed(reg).seedVirtual(asset, tier, int256(amount));
+        emit LqBidToggled(msg.sender, asset, junior, tier, amount, newTotal);
+    }
+
+    /// @notice Retract `amount` of a prior `toggleLqBid` election at `tier`.
+    ///         Deflates the slot's aggregate virtual depth by the same amount.
+    function untoggleLqBid(bytes32 asset, bool junior, uint256 amount, uint256 tier) external {
+        if (amount == 0) revert ZeroAmount();
+        address reg = lqRegistry;
+        if (reg == address(0)) revert NotWired();
+
+        uint256 elected = lqElected[msg.sender][asset][junior][tier];
+        if (amount > elected) revert LqBidUnderflow(amount, elected);
+
+        lqElected[msg.sender][asset][junior][tier] = elected - amount;
+        lqElectedTotal[msg.sender][asset][junior] -= amount;
+
+        ILqSeed(reg).seedVirtual(asset, tier, -int256(amount));
+        emit LqBidUntoggled(msg.sender, asset, junior, tier, amount, lqElectedTotal[msg.sender][asset][junior]);
+    }
+
+    /// @notice W6 Stage 2b — authorized draw of `cdtAmount` CDT out of the pot to
+    ///         the wired liquidation consumer, which uses it to repay liquidated
+    ///         debt with the consumed virtual-bid CDT (the registry's
+    ///         `liquidationEvent` decides `cdtAmount`; junior-first is enforced by
+    ///         the CALLER — here we just serve the requested (asset, junior)).
+    /// @dev    Auth: `msg.sender == liquidationConsumer` (SET-ONCE). RATE-NEUTRAL
+    ///         by design: the drawn CDT is the tranche's capital deployed OFF-BOOK
+    ///         as a winning-bid receivable (HP-49 double-dip — the stake ledger
+    ///         `total_staked`/`vault_token_supply` is NOT touched, so no user is
+    ///         attributed a loss; F2 aggregate). Value returns via Stage 3's
+    ///         won-collateral → Auction → `addRevenue`, which raises the share
+    ///         rate. The `_snapshotRateAssurance`/`_assertRateNonDecreasing`
+    ///         bracket is the HP-47 stress hook (Transmuter.sol rate-assurance):
+    ///         because the ledger is untouched the rate is preserved and the
+    ///         assertion holds; were any future edit to book a loss against
+    ///         `total_staked` here WITHOUT compensation, it reverts
+    ///         `RateAssuranceFailed`. The physical CDT balance dropping below the
+    ///         ledger is the accepted double-dip (bounded by the registry's 80%
+    ///         `usableCdt` clamp at consumption).
+    function drawForLiquidation(bytes32 asset, bool junior, uint256 cdtAmount)
+        external
+        nonReentrant
+    {
+        if (cdtAmount == 0) revert ZeroAmount();
+        if (liquidationConsumer == address(0)) revert NotWired();
+        if (msg.sender != liquidationConsumer) revert NotLiquidationConsumer();
+
+        // HP-47 stress hook: pre-snapshot the affected tranche, move the CDT, and
+        // assert the share rate did not decrease. RATE-NEUTRAL: we transfer CDT
+        // only; the tranche ledger is untouched, so the assertion holds.
+        TrancheState storage ts = trancheStates[asset][junior];
+        _snapshotRateAssurance(asset, junior, ts);
+
+        Tokenfactory.send(cdt, liquidationConsumer, cdtAmount);
+
+        _assertRateNonDecreasing(asset, junior);
+        emit LiquidationDrawn(liquidationConsumer, asset, junior, cdtAmount);
     }
 
     /// @notice Permissionless: distribute accumulated `undistributedFees`
