@@ -70,6 +70,18 @@ library MembraneConstants {
     /// @dev    `quint/lib/access_control.qnt:79` MAX_DAILY_BORROW_PCT.
     uint256 internal constant MAX_DAILY_BORROW_PCT = 1e17;
 
+    /// @notice 1e30 — code-immutable GLOBAL hard ceiling on any CDP supply cap
+    ///         (`Cdp.registerSupplyCap` / the HP-41 `setVotedSupplyCap` seam).
+    ///         PORT-ONLY (N4): no Rust analogue — deployment-vault honey-pot
+    ///         redesign, docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md §A7 HP-41
+    ///         guardrail (c). Caps are absolute token amounts above 1e18 or
+    ///         basket ratios ≤1e18 (Cdp.sol:224-228); 1e30 sits above any
+    ///         legitimate cap in either regime (≈1e12 whole tokens at 18
+    ///         decimals) while bounding a compromised/erroneous voter from
+    ///         pushing an unbounded value. The voted cap is min(voted, ceiling)
+    ///         and this ceiling is NEVER votable.
+    uint256 internal constant MAX_SUPPLY_CAP = 1e30;
+
     // -----------------------------------------------------------------
     // Time-period floors — config fields validate `>= MIN_*`.
     // -----------------------------------------------------------------

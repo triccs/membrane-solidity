@@ -540,6 +540,13 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         lowest-bucket AUM-weighted rate (HP-35b).
     address public avoidanceRateSource;
 
+    /// @notice HP-41 — SET-ONCE authorized writer of deposit-voted supply
+    ///         caps (the `DiscoCapVoting` contract). While unwired
+    ///         (`address(0)`) the voted-cap seam reverts; caps are then only
+    ///         settable by the owner via `registerSupplyCap`. PORT-ONLY (N4):
+    ///         docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md §A7 HP-41.
+    address public supplyCapVoter;
+
     /// @notice REMEDIATION (Stream 4 / DV-2) — global venue ban registry.
     ///         A venue is banned protocol-wide (not per-position) when it
     ///         fails a liquidation recall: reverts in either
@@ -654,6 +661,12 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     error VenueHasNoFunds(address venue);
     /// @notice `setAvoidanceRateSource` called after the source was wired.
     error AvoidanceRateSourceAlreadyWired();
+    /// @notice `setSupplyCapVoter` called after the voter was wired (HP-41).
+    error SupplyCapVoterAlreadyWired();
+    /// @notice `setVotedSupplyCap` called by a non-`supplyCapVoter` (HP-41).
+    error NotSupplyCapVoter(address caller);
+    /// @notice A cap write exceeded the code-immutable global ceiling (HP-41 (c)).
+    error SupplyCapAboveCeiling(uint256 cap, uint256 ceiling);
     /// @notice REMEDIATION (Stream 4 / DV-2): venue is currently under
     ///         the post-failure global ban. Try again after `untilTimestamp`.
     error VenueGloballyBanned(address venue, uint64 untilTimestamp);
@@ -696,6 +709,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     event AssetTokenUpdated(bytes32 indexed denom, address indexed previous, address indexed current);
     event RatesConfigUpdated(uint256 baseRate, uint256 maxRate, uint256 minRate);
     event AvoidanceRateSourceSet(address indexed source);
+    event SupplyCapVoterSet(address indexed voter);
+    event VotedSupplyCapApplied(bytes32 indexed denom, uint256 cap);
 
     /// @notice Emitted when an owner grants or revokes a position operator.
     /// @dev    PORT-ONLY periphery-enablement (position operators) — no Rust
@@ -991,6 +1006,38 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     // persists. There is therefore nothing to "clear".
 
     function registerSupplyCap(bytes32 denom, uint256 cap) external onlyOwner {
+        _writeSupplyCap(denom, cap);
+    }
+
+    /// @notice HP-41 — wire the SET-ONCE deposit-vote cap writer
+    ///         (`DiscoCapVoting`). Owner-only, SET-ONCE, following the
+    ///         `setAvoidanceRateSource` house style: reverts `ZeroAddress` on a
+    ///         zero arg and `SupplyCapVoterAlreadyWired` on a second set, so the
+    ///         cap-setter cannot be silently swapped under live collateral.
+    function setSupplyCapVoter(address voter) external onlyOwner {
+        if (voter == address(0)) revert ZeroAddress();
+        if (supplyCapVoter != address(0)) revert SupplyCapVoterAlreadyWired();
+        supplyCapVoter = voter;
+        emit SupplyCapVoterSet(voter);
+    }
+
+    /// @notice HP-41 — apply a deposit-weighted voted supply cap. Callable only
+    ///         by the wired `supplyCapVoter`. The global ceiling is re-enforced
+    ///         here (defense in depth: even a compromised voting contract cannot
+    ///         push a cap above `MAX_SUPPLY_CAP`). Upserts the cap without
+    ///         disturbing the live `current` / `debt_total` accounting.
+    function setVotedSupplyCap(bytes32 denom, uint256 cap) external {
+        if (msg.sender != supplyCapVoter) revert NotSupplyCapVoter(msg.sender);
+        if (cap > MembraneConstants.MAX_SUPPLY_CAP) {
+            revert SupplyCapAboveCeiling(cap, MembraneConstants.MAX_SUPPLY_CAP);
+        }
+        _writeSupplyCap(denom, cap);
+        emit VotedSupplyCapApplied(denom, cap);
+    }
+
+    /// @dev Upsert a supply cap for `denom` — new caps start with zeroed
+    ///      `current`/`debt_total`; existing caps update only the `cap` field.
+    function _writeSupplyCap(bytes32 denom, uint256 cap) internal {
         if (supplyCapIndex[denom] == 0) {
             supplyCaps.push(SupplyCap({asset_denom: denom, cap: cap, current: 0, debt_total: 0}));
             supplyCapIndex[denom] = supplyCaps.length;

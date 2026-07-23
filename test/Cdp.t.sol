@@ -2115,4 +2115,69 @@ contract CdpTest is Test {
     function _callAssertNoDup(CdpInternal.Fund[] memory funds) external pure {
         CdpInternal.assertNoDuplicateFunds(funds);
     }
+
+    // -----------------------------------------------------------------
+    // HP-41 — voted-supply-cap seam (DiscoCapVoting authorized writer)
+    // -----------------------------------------------------------------
+
+    function _capOf(bytes32 denom) internal view returns (uint256) {
+        uint256 idx = cdp.supplyCapIndex(denom);
+        if (idx == 0) return 0;
+        (, uint256 cap,,) = cdp.supplyCaps(idx - 1);
+        return cap;
+    }
+
+    function test_HP41_setSupplyCapVoter_setOnce() public {
+        address voter = address(0xF00D);
+        // Non-owner cannot wire.
+        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
+        cdp.setSupplyCapVoter(voter);
+
+        vm.startPrank(OWNER);
+        // Zero rejected.
+        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
+        cdp.setSupplyCapVoter(address(0));
+        // First wire sticks.
+        cdp.setSupplyCapVoter(voter);
+        assertEq(cdp.supplyCapVoter(), voter);
+        // Second wire rejected (SET-ONCE).
+        vm.expectRevert(Cdp.SupplyCapVoterAlreadyWired.selector);
+        cdp.setSupplyCapVoter(address(0xBEEF));
+        vm.stopPrank();
+    }
+
+    function test_HP41_setVotedSupplyCap_onlyVoter() public {
+        address voter = address(this);
+        // Unwired: seam reverts (never a silent no-op).
+        vm.expectRevert(abi.encodeWithSelector(Cdp.NotSupplyCapVoter.selector, voter));
+        cdp.setVotedSupplyCap(ATOM, 500e18);
+
+        vm.prank(OWNER);
+        cdp.setSupplyCapVoter(voter);
+
+        // Wired voter upserts the cap without disturbing accounting.
+        cdp.setVotedSupplyCap(ATOM, 777e18);
+        assertEq(_capOf(ATOM), 777e18, "voter upsert applies");
+
+        // A non-voter is rejected.
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(Cdp.NotSupplyCapVoter.selector, ALICE));
+        cdp.setVotedSupplyCap(ATOM, 1e18);
+    }
+
+    function test_HP41_setVotedSupplyCap_ceilingEnforced() public {
+        vm.prank(OWNER);
+        cdp.setSupplyCapVoter(address(this));
+
+        // At the ceiling: allowed.
+        cdp.setVotedSupplyCap(ATOM, MembraneConstants.MAX_SUPPLY_CAP);
+        assertEq(_capOf(ATOM), MembraneConstants.MAX_SUPPLY_CAP);
+
+        // Above the code-immutable ceiling: rejected even from the wired voter.
+        uint256 over = MembraneConstants.MAX_SUPPLY_CAP + 1;
+        vm.expectRevert(
+            abi.encodeWithSelector(Cdp.SupplyCapAboveCeiling.selector, over, MembraneConstants.MAX_SUPPLY_CAP)
+        );
+        cdp.setVotedSupplyCap(ATOM, over);
+    }
 }

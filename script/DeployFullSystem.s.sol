@@ -29,6 +29,8 @@ import {CapController} from "../contracts/CapController.sol";
 import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
 import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
 import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
+import {FrontendLens} from "../contracts/lens/FrontendLens.sol";
+import {DiscoCapVoting} from "../contracts/DiscoCapVoting.sol";
 
 /// @title  DeployFullSystem
 /// @notice Full 15+-organ Membrane deploy: the liquidation core
@@ -195,6 +197,8 @@ contract DeployFullSystem is Script {
         CuratorRegistry curatorRegistry;
         CuratorVaultFactory curatorFactory;
         RedemptionEngine redemptionEngine;
+        FrontendLens frontendLens;
+        DiscoCapVoting capVoting;
     }
 
     function run() external {
@@ -559,6 +563,24 @@ contract DeployFullSystem is Script {
         // Curator layer wiring lives in its own frame (_wireCurator) to keep
         // _wire's stack margin comfortable under coverage instrumentation.
         _wireCurator(s);
+
+        // W5 (HP-41) deposit-pro-rata supply-cap voting lives in its own frame.
+        _wireCapVoting(s);
+    }
+
+    /// @dev W5 (HP-41, PORT-ONLY N4): deploy the deposit-weighted supply-cap
+    ///      voting contract and SET-ONCE wire it as the CDP's authorized voted-
+    ///      cap writer. It READS LtvDisco's deposit weights + lock state and the
+    ///      HP-40 skin lens, and WRITES the guardrailed (time-committed weight /
+    ///      per-epoch rate limit / code-immutable ceiling) cap into the CDP.
+    ///      LtvDisco's bytecode is unchanged — the vote ledger lives here.
+    ///      docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md §A7 HP-41.
+    function _wireCapVoting(Sys memory s) internal {
+        // The HP-40 skin lens (guardrail d) — published alongside every vote.
+        s.frontendLens = new FrontendLens(address(s.collateral), address(s.cdp), address(s.auction));
+        s.capVoting = new DiscoCapVoting(address(s.disco), address(s.cdp), address(s.frontendLens));
+        // SET-ONCE: the voting contract becomes the sole voted-cap writer.
+        s.cdp.setSupplyCapVoter(address(s.capVoting));
     }
 
     /// @dev Curator layer wiring (PORT-ONLY, W2). The registry gates listing
@@ -693,6 +715,19 @@ contract DeployFullSystem is Script {
         require(
             s.cdp.avoidanceRateSource() == address(s.curatorRegistry),
             "DEPLOY: cdp.avoidanceRateSource != curatorRegistry"
+        );
+
+        // W5 (HP-41): the deposit-vote cap writer must be SET-ONCE wired as the
+        // CDP's authorized voted-cap setter, and the voting contract must read
+        // the live disco + skin lens, or cap votes cannot reach the CDP.
+        require(
+            s.cdp.supplyCapVoter() == address(s.capVoting),
+            "DEPLOY: cdp.supplyCapVoter != capVoting"
+        );
+        require(address(s.capVoting.disco()) == address(s.disco), "DEPLOY: capVoting.disco != disco");
+        require(address(s.capVoting.cdp()) == address(s.cdp), "DEPLOY: capVoting.cdp != cdp");
+        require(
+            address(s.capVoting.lens()) == address(s.frontendLens), "DEPLOY: capVoting.lens != frontendLens"
         );
     }
 

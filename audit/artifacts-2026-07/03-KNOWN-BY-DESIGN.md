@@ -191,3 +191,30 @@ shape.
   registration + deposits stay permissionless. Its never-overstate safety is proven by the 10 Foundry
   invariants mirroring the Quint model. Do NOT flag the zero pot seam / zero liquidator as an incomplete
   wire (W6 wires both). → Source: HP-50/51/52/52b/53/54; §A9/§A11; gap G10; `docs/HP54-GAS-REPORT.md`.
+
+## Curator layer — W5 (PORT-ONLY; added 2026-07-22)
+
+Deposit-pro-rata supply-cap voting — **no Rust / CosmWasm analogue** (honey-pot redesign,
+`docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md` §A7 HP-41). Parity audits MUST NOT flag as drift.
+
+- **`DiscoCapVoting` is a SEPARATE contract that READS LtvDisco (deposit weights + lock state) and WRITES
+  a computed supply cap into the CDP through a new `Cdp.setVotedSupplyCap` seam; LtvDisco's bytecode is
+  unchanged.** → PORT-ONLY HP-41. It is separate BY DESIGN, not an oversight: LtvDisco is EIP-170-red and
+  has NO on-chain per-entity proposal storage or depositor enumeration (the Rust per-slot vote vector lives
+  off-chain, port plan decision #4, `LtvDisco.sol:234-235`), so the proposal ledger + append-only voter set
+  live in `DiscoCapVoting`. The applied cap is the deposit-weighted average of live proposals (Σ w·cap / Σ w,
+  mirroring `LtvDisco.queryAverageLTV` and `CuratorRegistry.avoidanceRate`). Do NOT flag the extra contract,
+  the CDP seam, or the off-chain-fed voter set as missing-Rust or an incomplete wire. → Source: HP-41; §A7.
+
+- **A fresh or exiting deposit confers ZERO cap-vote weight; the applied cap can move only a bounded fraction
+  per epoch; and a voted value above `MembraneConstants.MAX_SUPPLY_CAP` is silently capped, never applied
+  verbatim.** → The four HP-41 guardrails: (a) `committedWeight` counts only deposits aged ≥
+  `COMMITMENT_PERIOD_S` (14d) and subtracts pending-unstake VT — a whale cannot deposit→vote→exit; (b)
+  `applyCap` clamps the move to `MAX_CAP_CHANGE_PER_EPOCH_WAD` (20%) off the LIVE CDP cap, ≤ once per
+  `EPOCH_S` (7d); (c) the code-immutable `MAX_SUPPLY_CAP` ceiling is never votable — clamped in
+  `DiscoCapVoting` AND re-enforced in `Cdp.setVotedSupplyCap` (defense in depth); (d) the HP-40 skin metric
+  (`FrontendLens.managerSkin`) is emitted in `CapVoted` and returned by `voteOf`, so a cap vote is never read
+  without the proposer's skin. `Cdp.setSupplyCapVoter` is SET-ONCE and the seam reverts `NotSupplyCapVoter`
+  while unwired. Do NOT flag the zero-weight-fresh-deposit, the clamp-to-ceiling, or the per-epoch cap on
+  cap moves as bugs — they are the mitigation. → Source: HP-41 (a)-(d); §A7; `specs/CAPITAL_LOSS_SURFACE.md`
+  HP-A11.
