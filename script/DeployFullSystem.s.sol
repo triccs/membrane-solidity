@@ -31,8 +31,14 @@ import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
 import {LqProfileRegistry} from "../contracts/LqProfileRegistry.sol";
 import {TranchePotAdapter} from "../contracts/TranchePotAdapter.sol";
 import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
+import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {FrontendLens} from "../contracts/lens/FrontendLens.sol";
 import {DiscoCapVoting} from "../contracts/DiscoCapVoting.sol";
+// W7 rule vaults (PORT-ONLY, §A12): automated rule-based curator templates.
+import {RuleVaultFactory, LqBidderDeployer} from "../contracts/vaults/rulevaults/RuleVaultFactory.sol";
+import {LqBidderVault} from "../contracts/vaults/rulevaults/LqBidderVault.sol";
+import {RotationStrategist} from "../contracts/vaults/rulevaults/RotationStrategist.sol";
+import {PassiveVenue4626} from "../contracts/vaults/rulevaults/PassiveVenue4626.sol";
 
 /// @title  DeployFullSystem
 /// @notice Full 15+-organ Membrane deploy: the liquidation core
@@ -386,7 +392,14 @@ contract DeployFullSystem is Script {
         // The factory is the registry's IFactoryView listing gate (curator
         // vaults are constructor-immutable, so the clone/UUPS DeploymentVault
         // factory doesn't fit — see CuratorVaultFactory NatSpec).
-        s.curatorFactory = new CuratorVaultFactory();
+        // W7 (§A12): the registry's single trusted factory is the
+        // behavior-preserving RuleVaultFactory SUPERSET — it mints byte-identical
+        // CuratorVaults for every existing path AND recognizes rule-based
+        // LqBidderVaults, so those ride the same listing/payment machinery
+        // without touching the frozen CuratorRegistry/CuratorVault. The
+        // conformance require `vaultFactory() == curatorFactory` is preserved
+        // (a RuleVaultFactory IS-A CuratorVaultFactory).
+        s.curatorFactory = new RuleVaultFactory(new LqBidderDeployer());
         s.curatorRegistry = new CuratorRegistry(owner, gov, IERC20(address(s.cdt)));
 
         // ---------- roles ----------
@@ -575,6 +588,11 @@ contract DeployFullSystem is Script {
 
         // W5 (HP-41) deposit-pro-rata supply-cap voting lives in its own frame.
         _wireCapVoting(s);
+
+        // W7 (§A12 HP-58/59) automated rule-based curator flagships — its own
+        // frame, AFTER the curator layer is initialized, and touches NONE of the
+        // existing curator/HP-41/backstop wiring above.
+        _wireRuleVaults(s);
     }
 
     /// @dev W6 Stage 3 (PORT-ONLY N4, docs/W6-TRANSMUTER-LIQUIDATOR-DESIGN.md):
@@ -627,6 +645,94 @@ contract DeployFullSystem is Script {
         s.capVoting = new DiscoCapVoting(address(s.disco), address(s.cdp), address(s.frontendLens));
         // SET-ONCE: the voting contract becomes the sole voted-cap writer.
         s.cdp.setSupplyCapVoter(address(s.capVoting));
+    }
+
+    /// @dev W7 (PORT-ONLY N4, docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md §A12
+    ///      HP-55..59): deploy ONE flagship of EACH automated rule-based curator
+    ///      template — occupying the honey pot day one (HP-59 bootstrap) — over
+    ///      the existing curator/tranche machinery, wired + listed, human owner
+    ///      renounced. Touches NONE of the frozen core: the automation lives in
+    ///      the new strategist/wrapper contracts; both ride existing machinery.
+    ///
+    ///      ROLE COLLAPSE (HP-56): curator role → immutable rule; allocator →
+    ///      the strategist as a permissionless crank; owner → renounced (handed
+    ///      to the rule contract, which has no admin code path); guardian →
+    ///      unnecessary. The only human act left was the template audit.
+    function _wireRuleVaults(Sys memory s) internal {
+        RuleVaultFactory f = RuleVaultFactory(address(s.curatorFactory));
+
+        // ── Template 1: RotationStrategist over a standard CuratorVault ──
+        // Two passive CDT venues are the rotation set; the strategist is the
+        // vault's SOLE allocator (zero-discretion rule crank).
+        PassiveVenue4626 venueA =
+            new PassiveVenue4626(IERC20(address(s.cdt)), "Rotation Venue A", "rvA");
+        PassiveVenue4626 venueB =
+            new PassiveVenue4626(IERC20(address(s.cdt)), "Rotation Venue B", "rvB");
+
+        CuratorVault cv = CuratorVault(
+            f.createCuratorVault(
+                CuratorVault.CoreParams({
+                    owner: msg.sender,
+                    asset: address(s.cdt),
+                    name: "Rotation Strategist Vault",
+                    symbol: "rsvCDT",
+                    cdt: address(s.cdt),
+                    registry: address(s.curatorRegistry),
+                    drawTracker: address(s.transmuter),
+                    revenueDistributor: address(s.revdist),
+                    timelock: 1 days,
+                    bufferTargetWad: 0
+                }),
+                keccak256("W7.rotation.flagship")
+            )
+        );
+
+        address[] memory venues = new address[](2);
+        venues[0] = address(venueA);
+        venues[1] = address(venueB);
+        RotationStrategist strat = new RotationStrategist(cv, venues, 6 hours, 2000);
+
+        // Wire the strategist as the vault's allocator, seed caps (the RAISE
+        // timelock completes post-launch via the permissionless `acceptCap` +
+        // `strat.syncSupplyQueue()` keeper cranks), list, then RENOUNCE the
+        // human owner to the rule contract (which has no admin code path).
+        cv.setIsAllocator(address(strat), true);
+        cv.submitCap(address(venueA), 5_000_000e18);
+        cv.submitCap(address(venueB), 5_000_000e18);
+        s.curatorRegistry.list(address(cv));
+        cv.transferOwnership(address(strat)); // owner renounced onto the rule
+
+        // ── Template 2: LqBidderVault over the WETH senior tranche ──
+        // Immutable tier ladder (50/30/20 across tiers 1/2/3), 10% protocol take.
+        uint256[] memory tiers = new uint256[](3);
+        uint256[] memory weights = new uint256[](3);
+        tiers[0] = 1;
+        tiers[1] = 2;
+        tiers[2] = 3;
+        weights[0] = 5e17;
+        weights[1] = 3e17;
+        weights[2] = 2e17;
+
+        address lqbAddr = f.createLqBidderVault(
+            LqBidderVault.Params({
+                transmuter: address(s.transmuter),
+                cdt: address(s.cdt),
+                trancheAsset: WETH,
+                junior: false,
+                registry: address(s.curatorRegistry),
+                revenueDistributor: address(s.revdist),
+                protocolRateWad: 1e17,
+                name: "LQ Bidder Vault",
+                symbol: "lqbCDT",
+                tiers: tiers,
+                weights: weights
+            }),
+            keccak256("W7.lqbidder.flagship")
+        );
+        // Listed + declared like any curator vault; it has NO owner (immutable),
+        // so there is nothing to renounce — the rule IS the curator.
+        s.curatorRegistry.list(lqbAddr);
+        LqBidderVault(lqbAddr).syncDeclaredRate();
     }
 
     /// @dev Curator layer wiring (PORT-ONLY, W2). The registry gates listing

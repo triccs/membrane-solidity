@@ -277,3 +277,93 @@ PORT-ONLY N4 — the `.qnt` specs are intentionally NOT extended for it.
   epoch-deferred. A same-block direct-to-tranche path is the documented v2 option. Do NOT flag the
   deferred/keeper-mediated recycle or the beneficiary-by-event as an incomplete wire — it is the F3
   design of record. → Source: HP-46B; `docs/W6-...-DESIGN.md` F3.
+
+## Curator layer — W7 (PORT-ONLY; added 2026-07-23)
+
+Automated rule-based curator templates — **no Rust / CosmWasm analogue**
+(honey-pot redesign, `docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md` §A12 HP-55..59).
+Parity audits MUST NOT flag as drift. PORT-ONLY N4 — the `.qnt` specs are
+intentionally NOT extended for it. The whole point is these templates RIDE the
+existing (W2/W3/W6) machinery: they are NEW contracts only
+(`contracts/vaults/rulevaults/`), and the frozen core — `CuratorVault`,
+`Transmuter`, `LqProfileRegistry`, `LiquidationEngine`, `CuratorRegistry` — is
+UNCHANGED. The §A12 open question (rule-parameter immutability vs narrow-band
+tunability) is RESOLVED to **immutability** for trustless zero-discretion: every
+rule parameter is `immutable`/constructor-fixed and there is no owner, guardian,
+or setter on either template — the only mutating entrypoints are the standard
+4626 deposit/withdraw plus PERMISSIONLESS cranks.
+
+- **`RotationStrategist` (Template 1, HP-58(1)) is set as the ALLOCATOR of an
+  otherwise-standard `CuratorVault`, and drives venue rotation purely through
+  the vault's EXISTING `reallocate`/`setSupplyQueue` allocator surface — the
+  `CuratorVault` bytecode is NOT changed.** → This is the HP-56 role collapse:
+  curator → immutable rule; allocator → the strategist as a permissionless
+  `rotate()` crank; owner → renounced onto the strategist (which has no admin
+  code path); guardian → unnecessary. `rotate()` samples each venue's ERC-4626
+  share rate (`convertToAssets(1e18)`), ranks venues by TRAILING REALIZED yield
+  since the last snapshot, and shifts `maxShiftBps` of deployed capital from the
+  worst to the best venue via `reallocate` — always sized down to the source
+  venue's position AND instant liquidity AND the destination's cap headroom, so
+  the vault's net-zero reallocation invariant (`withdrawn == supplied`) always
+  holds. Cadence-guarded (spam-proof), deterministic (immutable venue-set order
+  breaks ties), reverts `NoProfitableShift` as a pure no-op when no improving
+  move exists. Do NOT flag the strategist-as-allocator, the permissionless
+  crank, or the "no owner" shape as a missing access control — the absence IS
+  the design (zero discretion). → Source: HP-55/56/57/58(1); `§A12`.
+
+- **`LqBidderVault` (Template 2, HP-58(2)/HP-59) is a NEW ERC-4626 vault
+  (asset = CDT) that IS the depositing tranche user (HP-49) and values its NAV
+  as `userTranches shares × total_staked / vault_token_supply` — the live
+  tranche share rate — NOT by handling raw collateral.** → Intended F2 aggregate
+  model. `totalAssets() = idle CDT + (shares × share rate)`, which is EXACTLY how
+  `Transmuter.exitVault` prices a stake on withdrawal (`vt × total_staked /
+  vault_token_supply`), so NAV == realizable value at peg. When the W6 backstop
+  wins collateral, the Transmuter converts it and `addRevenue`s CDT into the
+  tranche, RAISING `total_staked` and thus the share rate — so the wrapper's NAV
+  appreciation from liquidation premiums is AUTOMATIC and there is no bespoke
+  NAV-valuation window (prompt realization is the Transmuter's job). The vault
+  deposits pooled CDT via `enterVault` and elects premium tiers BY RULE via
+  `toggleLqBid` on a permissionless `elect()` crank (a fixed immutable tier
+  ladder, `Σ elected ≤ shares`), stakes the **SENIOR** side (junior=false) so
+  exits need no switching-intent machinery, and withdraws pro-rata via
+  `exitVault(WithdrawAs.CDT)` after deflating its LQ election. Do NOT flag the
+  share-rate valuation as an unbacked NAV, nor the wrapper never touching raw
+  collateral as a missing settlement leg — the tranche share rate IS the
+  settlement. → Source: HP-49/58(2)/59; `LqBidderVault.tranchePosition`; `§A12`.
+
+- **The `LqBidderVault` is listed as a curator vault and pays the protocol % on
+  realized gains (`registry.list` + `settleProtocolPayment` →
+  RevenueDistributor + `recordPayment`/`setAum`), even though it is NOT a
+  `CuratorVault` — enabled by making the registry's single trusted factory the
+  `RuleVaultFactory` SUPERSET.** → This is the ONE seam that touched the deploy
+  wiring (never the frozen core). `CuratorRegistry.list` gates on
+  `isFactoryVault(vault)` and the registry trusts exactly one factory
+  (conformance-pinned `vaultFactory() == curatorFactory`). `RuleVaultFactory`
+  IS-A `CuratorVaultFactory`: it mints BYTE-IDENTICAL `CuratorVault`s for every
+  existing path (zero behavior change; the conformance equality is preserved)
+  AND recognizes `LqBidderVault`s in the same `isFactoryVault` set. The
+  `LqBidderVault` init code is held in a split `LqBidderDeployer` so the factory
+  stays under EIP-170. Listing a CDT-denominated wrapper is SAFE: the
+  `RedemptionEngine` skips non-redemption-exposed (`asset()==cdt`) vaults
+  (`RedemptionEngine.sol:254`), so `serveRedemption`/`slash` are never invoked
+  on it — it sits in the ranking buckets only. The `settleProtocolPayment`/
+  `setAum`/`declareRate` cranks are guarded by `isListed`, so an unlisted
+  deployment still auto-compounds; it just does not rank. Do NOT flag the
+  factory superset or the CDT-vault listing as an unexpected trust surface — it
+  is the minimal ride that avoids editing the frozen `CuratorRegistry`. →
+  Source: HP-56/57/59; `RuleVaultFactory` NatSpec; `§A12`.
+
+- **Both flagship rule vaults are deployed in a dedicated `_wireRuleVaults`
+  frame (HP-59 bootstrap) that lives OUTSIDE the existing curator/HP-41/backstop
+  wiring frames; the RotationStrategist flagship's venue caps are SUBMITTED at
+  deploy but accepted post-launch by a keeper (the `CuratorVault` cap-RAISE
+  timelock cannot elapse inside a single deploy block).** → By design. The
+  deploy wires the strategist as allocator, submits the caps, lists the vault,
+  and RENOUNCES the human owner onto the strategist (`CuratorVault` blocks
+  `transferOwnership(address(0))`, so ownership collapses onto the rule contract
+  which has no admin code path). The permissionless `acceptCap` +
+  `RotationStrategist.syncSupplyQueue` cranks complete venue onboarding once the
+  1-day timelock elapses. Do NOT flag the pending caps / un-set supply queue in
+  a fresh deploy sim as an incomplete wire — the timelock is the frozen
+  `CuratorVault`'s, and completing it is the documented keeper step. → Source:
+  HP-59; `script/DeployFullSystem.s.sol` `_wireRuleVaults`; `§A12`.

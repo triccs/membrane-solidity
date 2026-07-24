@@ -384,3 +384,19 @@ not operations.
 Open (decide at W7 design time): rule-parameter immutability vs
 narrow-band tunability; crank gas economics (existing ≤5% keeper-fee
 pattern is the candidate); whether flagship bonds are protocol-seeded.
+
+W7 RESOLUTION (2026-07-23, build): rule-parameter immutability question
+**RESOLVED to full immutability** — every rule parameter is
+`immutable`/constructor-fixed with NO owner/guardian/setter on either
+template (trustless zero-discretion). Built as NEW contracts under
+`contracts/vaults/rulevaults/` (PORT-ONLY N4), riding the frozen core
+unchanged: `RotationStrategist` (Template 1) is a permissionless-crank
+ALLOCATOR on a standard `CuratorVault`; `LqBidderVault` (Template 2) is a
+CDT ERC-4626 wrapper that IS the depositing tranche user (HP-49), valuing
+NAV at the tranche share rate and electing tiers by rule via `toggleLqBid`.
+Both cranks permissionless; both flagships deployed + listed + owner
+renounced in `_wireRuleVaults`. The one deploy-wiring seam: the registry's
+trusted factory is the `RuleVaultFactory` SUPERSET (mints byte-identical
+`CuratorVault`s AND recognizes `LqBidderVault`s) so Template 2 rides the
+same listing/payment machinery without editing the frozen `CuratorRegistry`.
+See `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md` § "Curator layer — W7".
