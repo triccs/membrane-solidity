@@ -155,7 +155,7 @@ contract TwalOracleTest is Test {
         vm.prank(WRITER);
         twal.recordObservation(ATOM, 1_000e18);
         // Stay within the same SAMPLE_BUCKET_S bucket.
-        vm.warp(block.timestamp + BUCKET_S - 1);
+        skip(BUCKET_S - 1);
         vm.prank(WRITER);
         twal.recordObservation(ATOM, 9_999e18);
         // Count and head unchanged.
@@ -182,7 +182,7 @@ contract TwalOracleTest is Test {
     function test_RecordObservation_HeadRotates() public {
         // Write 3 observations, each in a fresh bucket.
         for (uint256 i = 0; i < 3; ++i) {
-            vm.warp(block.timestamp + BUCKET_S + 1);
+            skip(BUCKET_S + 1);
             vm.prank(WRITER);
             twal.recordObservation(ATOM, 1_000e18 * (i + 1));
         }
@@ -194,7 +194,7 @@ contract TwalOracleTest is Test {
         // Fill the entire ring + 2 extra to verify the oldest got overwritten.
         uint256 n = BUFFER_CAP + 2;
         for (uint256 i = 0; i < n; ++i) {
-            vm.warp(block.timestamp + BUCKET_S + 1);
+            skip(BUCKET_S + 1);
             vm.prank(WRITER);
             // Encode the iteration index in the liquidity so we can recognize slots.
             twal.recordObservation(ATOM, (i + 1) * 1e18);
@@ -322,7 +322,7 @@ contract TwalOracleTest is Test {
         // Fill the ring with a constant value so we can check that walking
         // backwards across the wrap boundary still produces the right average.
         for (uint256 i = 0; i < BUFFER_CAP + 5; ++i) {
-            vm.warp(block.timestamp + BUCKET_S + 1);
+            skip(BUCKET_S + 1);
             vm.prank(WRITER);
             twal.recordObservation(ATOM, 9_876);
         }

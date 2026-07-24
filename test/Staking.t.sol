@@ -248,7 +248,7 @@ contract StakingTest is Test {
         staking.unstake(0, false);
         vm.warp(block.timestamp + 1);
         staking.stake(address(0), MIN_STAKE, _noLock()); // second deposit, not unbonding
-        vm.warp(block.timestamp + 14 days);
+        skip(14 days);
         staking.withdrawMatured();
         vm.stopPrank();
         assertEq(staking.depositCountOf(ALICE), 1);

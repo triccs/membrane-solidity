@@ -312,13 +312,13 @@ contract VestingTest is Test {
 
     function test_WithdrawUnlocked_TwoStagedClaims() public {
         _seedAlice(100e18, 1, 10);
-        vm.warp(block.timestamp + 1 days + 5 days);
+        skip(1 days + 5 days);
         vm.prank(ALICE);
         vesting.withdrawUnlocked();
         uint256 first = mbrn.balanceOf(ALICE);
         assertEq(first, 50e18);
         // Advance another 5 days → fully vested.
-        vm.warp(block.timestamp + 5 days);
+        skip(5 days);
         vm.prank(ALICE);
         vesting.withdrawUnlocked();
         assertEq(mbrn.balanceOf(ALICE), 100e18);
@@ -330,12 +330,12 @@ contract VestingTest is Test {
         // `unlocked - withdrawn` subtraction on the linear branch (the
         // fully-vested branch of TwoStagedClaims uses a different line).
         _seedAlice(100e18, 1, 10);
-        vm.warp(block.timestamp + 1 days + 5 days); // 50% of linear
+        skip(1 days + 5 days); // 50% of linear
         vm.prank(ALICE);
         vesting.withdrawUnlocked();
         assertEq(mbrn.balanceOf(ALICE), 50e18);
 
-        vm.warp(block.timestamp + 2 days + 12 hours); // 75% of linear
+        skip(2 days + 12 hours); // 75% of linear
         vm.prank(ALICE);
         vesting.withdrawUnlocked();
         // Second claim mints exactly the 25e18 delta — NOT unlocked+withdrawn.
@@ -516,19 +516,19 @@ contract VestingTest is Test {
         _wireNeutron();
         vm.prank(NEUTRON);
         vesting.addVestedTransmutation(ALICE, 100e18, Vesting.VestingPeriod({cliff_days: 0, linear_days: 10}));
-        vm.warp(block.timestamp + 5 days);
+        skip(5 days);
         vm.prank(ALICE);
         vesting.withdrawVestedUnlocked(); // mintedMbrn = 50e18
 
         // Re-enter the add path in a later week: modifier must not revert.
-        vm.warp(block.timestamp + 7 days);
+        skip(7 days);
         vm.prank(NEUTRON);
         vesting.addVestedTransmutation(ALICE, 40e18, Vesting.VestingPeriod({cliff_days: 0, linear_days: 10}));
         assertEq(vesting.oldMbrnReceived(), 140e18);
         assertEq(vesting.totalOldMbrn(), 90e18); // 140 received - 50 minted
 
         // And the withdraw path again, with mintedMbrn already > 0.
-        vm.warp(block.timestamp + 30 days);
+        skip(30 days);
         vm.prank(ALICE);
         vesting.withdrawVestedUnlocked();
         assertEq(vesting.mintedMbrn(), 140e18);
@@ -539,12 +539,12 @@ contract VestingTest is Test {
         _wireNeutron();
         vm.prank(NEUTRON);
         vesting.addVestedTransmutation(ALICE, 100e18, Vesting.VestingPeriod({cliff_days: 0, linear_days: 1}));
-        vm.warp(block.timestamp + 7 days);
+        skip(7 days);
         vm.prank(NEUTRON);
         vesting.addVestedTransmutation(ALICE, 200e18, Vesting.VestingPeriod({cliff_days: 0, linear_days: 1}));
 
         // Advance long past both linear periods.
-        vm.warp(block.timestamp + 30 days);
+        skip(30 days);
         vm.prank(ALICE);
         vesting.withdrawVestedUnlocked();
         assertEq(mbrn.balanceOf(ALICE), 300e18);
@@ -557,13 +557,13 @@ contract VestingTest is Test {
         // First schedule with 0/30 vesting period (no cliff).
         vm.prank(NEUTRON);
         vesting.addVestedTransmutation(ALICE, 100e18, Vesting.VestingPeriod({cliff_days: 0, linear_days: 30}));
-        vm.warp(block.timestamp + 7 days);
+        skip(7 days);
         // Second schedule, fresh start — has not unlocked anything yet.
         vm.prank(NEUTRON);
         vesting.addVestedTransmutation(ALICE, 50e18, Vesting.VestingPeriod({cliff_days: 30, linear_days: 30}));
 
         // Advance time so first is partly unlocked, second is still in cliff.
-        vm.warp(block.timestamp + 1 days);
+        skip(1 days);
         vm.prank(ALICE);
         vesting.withdrawVestedUnlocked();
 
@@ -607,10 +607,10 @@ contract VestingTest is Test {
         _wireNeutron();
         vm.prank(NEUTRON);
         vesting.addVestedTransmutation(ALICE, 100e18, Vesting.VestingPeriod({cliff_days: 0, linear_days: 1}));
-        vm.warp(block.timestamp + 7 days);
+        skip(7 days);
         vm.prank(NEUTRON);
         vesting.addVestedTransmutation(ALICE, 50e18, Vesting.VestingPeriod({cliff_days: 0, linear_days: 1}));
-        vm.warp(block.timestamp + 30 days);
+        skip(30 days);
         assertEq(vesting.unlockedTransmutationFor(ALICE, block.timestamp), 150e18);
     }
 
@@ -1131,7 +1131,7 @@ contract VestingTest is Test {
 
         // Post-freeze supply growth NEVER accrues to the founder.
         token.mint(BOB, 5_000_000e18);
-        vm.warp(block.timestamp + 365 days);
+        skip(365 days);
         assertEq(vf.unlockedFounderFor(block.timestamp), (supply * 9) / 100);
 
         vm.prank(FOUNDER);
@@ -1189,7 +1189,7 @@ contract VestingTest is Test {
         vf.withdrawFounderUnlocked(); // mints 45_000e18
         token.burn(ALICE, 999_000e18);
 
-        vm.warp(block.timestamp + DUR / 2);
+        skip(DUR / 2);
         vf.finalizeFounderVest();
         // 9% of the tiny remaining basis < founderMinted → frozen clamps to
         // founderMinted; claimable is 0, no clawback.
@@ -1249,7 +1249,7 @@ contract VestingTest is Test {
             uint256 dt = bound(jumps[i], 1, DUR / 8);
             tokenA.mint(ALICE, m);
             tokenB.mint(ALICE, m);
-            vm.warp(block.timestamp + dt);
+            skip(dt);
             if (vfA.unlockedFounderFor(block.timestamp) > 0) {
                 vm.prank(FOUNDER);
                 vfA.withdrawFounderUnlocked();

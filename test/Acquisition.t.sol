@@ -426,7 +426,7 @@ contract AcquisitionTest is Test {
         vm.prank(ALICE);
         aq.sendAcquisitionRewardsToDisco(wid, CASSET, 0, 100);
 
-        vm.warp(block.timestamp + 31 days); // past cliff
+        skip(31 days); // past cliff
         vm.recordLogs();
         vm.prank(ALICE);
         aq.withdraw(1_000);

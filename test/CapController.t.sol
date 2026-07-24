@@ -87,7 +87,7 @@ contract CapControllerTest is Test {
 
         // Simulate 30 days of hourly observations
         for (uint256 i = 0; i < 30 * 24; i++) {
-            vm.warp(block.timestamp + 1 hours);
+            skip(1 hours);
             vm.prank(transmuter);
             cc.updateOnSwap(cdtInTx, totalSupply);
         }
@@ -107,7 +107,7 @@ contract CapControllerTest is Test {
     /// Very large time jump should be capped at 7 days in the control law.
     function test_timestampManipulation_Bounded() public {
         // Bootstrap to activation (180 days past) with baseline history
-        vm.warp(block.timestamp + 180 days + 1);
+        skip(180 days + 1);
 
         uint256 totalSupply = 1_000_000e18;
         uint256 externalCdt = 100_000e18;
@@ -115,7 +115,7 @@ contract CapControllerTest is Test {
 
         // Fill baseline window (4320 hours = 180 days)
         for (uint256 i = 0; i < 4320; i++) {
-            vm.warp(block.timestamp + 1 hours);
+            skip(1 hours);
             vm.prank(transmuter);
             cc.updateOnSwap(cdtInTx, totalSupply);
         }
@@ -123,7 +123,7 @@ contract CapControllerTest is Test {
         uint256 capBefore = cc.currentCap();
 
         // Jump 14 days (double MAX_TIME_ELAPSED = 7 days)
-        vm.warp(block.timestamp + 14 days);
+        skip(14 days);
         vm.prank(transmuter);
         cc.updateOnSwap(cdtInTx, totalSupply);
 
@@ -145,14 +145,14 @@ contract CapControllerTest is Test {
         // We can test this by reaching 1.0 naturally:
         // Set externalRatio = 1.0 for a long time, cap will approach 1.0.
 
-        vm.warp(block.timestamp + 180 days + 1);
+        skip(180 days + 1);
 
         uint256 totalSupply = 1_000_000e18;
         uint256 cdtInTx = 1_000_000e18;  // 100% external (unrealistic but for testing)
 
         // Fill baseline
         for (uint256 i = 0; i < 4320; i++) {
-            vm.warp(block.timestamp + 1 hours);
+            skip(1 hours);
             vm.prank(transmuter);
             cc.updateOnSwap(cdtInTx, totalSupply);
         }
@@ -163,7 +163,7 @@ contract CapControllerTest is Test {
         assertLe(cc.currentCap(), 1e18);
 
         uint256 capBefore = cc.currentCap();
-        vm.warp(block.timestamp + 30 days);
+        skip(30 days);
         vm.prank(transmuter);
         cc.updateOnSwap(cdtInTx, totalSupply);
 
@@ -181,7 +181,7 @@ contract CapControllerTest is Test {
 
         // Write many observations; count should saturate at RING_SIZE
         for (uint256 i = 0; i < 200; i++) {
-            vm.warp(block.timestamp + 1 hours + i);  // Ensure different hour buckets
+            skip(1 hours + i);  // Ensure different hour buckets
             vm.prank(transmuter);
             cc.updateOnSwap(cdtInTx, totalSupply);
         }
@@ -213,7 +213,7 @@ contract CapControllerTest is Test {
     /// @notice test_capMonotonic
     /// Cap should never decrease.
     function test_capMonotonic() public {
-        vm.warp(block.timestamp + 180 days + 1);
+        skip(180 days + 1);
 
         uint256 totalSupply = 1_000_000e18;
         uint256[] memory externalRatios = new uint256[](3);
@@ -224,7 +224,7 @@ contract CapControllerTest is Test {
         // Fill baseline first
         uint256 initialExternal = 50_000e18;
         for (uint256 i = 0; i < 4320; i++) {
-            vm.warp(block.timestamp + 1 hours);
+            skip(1 hours);
             vm.prank(transmuter);
             cc.updateOnSwap(totalSupply - initialExternal, totalSupply);
         }
@@ -234,7 +234,7 @@ contract CapControllerTest is Test {
         for (uint256 i = 0; i < externalRatios.length; i++) {
             uint256 cdtInTx = totalSupply - externalRatios[i];
             for (uint256 j = 0; j < 100; j++) {
-                vm.warp(block.timestamp + 1 hours);
+                skip(1 hours);
                 vm.prank(transmuter);
                 cc.updateOnSwap(cdtInTx, totalSupply);
             }
@@ -252,14 +252,14 @@ contract CapControllerTest is Test {
     /// @notice testFuzz_CapMonotone
     /// Property: across any sequence of external ratio updates, cap is always monotone.
     function testFuzz_CapMonotone(uint256 seed) public {
-        vm.warp(block.timestamp + 180 days + 1);
+        skip(180 days + 1);
 
         uint256 totalSupply = 1_000_000e18;
         uint256 initialExternal = totalSupply / 2;
 
         // Fill baseline with a "baseline" external ratio
         for (uint256 i = 0; i < 4320; i++) {
-            vm.warp(block.timestamp + 1 hours);
+            skip(1 hours);
             vm.prank(transmuter);
             cc.updateOnSwap(totalSupply - initialExternal, totalSupply);
         }
@@ -272,7 +272,7 @@ contract CapControllerTest is Test {
             if (externalRatio < totalSupply) {
                 uint256 cdtInTx = totalSupply - externalRatio;
                 for (uint256 j = 0; j < 24; j++) {
-                    vm.warp(block.timestamp + 1 hours);
+                    skip(1 hours);
                     vm.prank(transmuter);
                     cc.updateOnSwap(cdtInTx, totalSupply);
                 }
@@ -288,14 +288,14 @@ contract CapControllerTest is Test {
     /// @notice testFuzz_CapBounded
     /// Property: cap never exceeds 1e18.
     function testFuzz_CapBounded(uint256 seed) public {
-        vm.warp(block.timestamp + 180 days + 1);
+        skip(180 days + 1);
 
         uint256 totalSupply = 1_000_000e18;
         uint256 initialExternal = totalSupply / 2;
 
         // Fill baseline
         for (uint256 i = 0; i < 4320; i++) {
-            vm.warp(block.timestamp + 1 hours);
+            skip(1 hours);
             vm.prank(transmuter);
             cc.updateOnSwap(totalSupply - initialExternal, totalSupply);
         }
@@ -305,7 +305,7 @@ contract CapControllerTest is Test {
             uint256 externalRatio = seed % (totalSupply + 1);
             if (externalRatio < totalSupply) {
                 uint256 cdtInTx = totalSupply - externalRatio;
-                vm.warp(block.timestamp + 1 hours);
+                skip(1 hours);
                 vm.prank(transmuter);
                 cc.updateOnSwap(cdtInTx, totalSupply);
 
@@ -324,7 +324,7 @@ contract CapControllerTest is Test {
         numUpdates = bound(numUpdates, 1, 10000);
 
         for (uint256 i = 0; i < numUpdates; i++) {
-            vm.warp(block.timestamp + 1 hours);
+            skip(1 hours);
             vm.prank(transmuter);
             cc.updateOnSwap(totalSupply - externalCdt, totalSupply);
         }
@@ -340,7 +340,7 @@ contract CapControllerTest is Test {
     /// Property: CapController remains in consistent state even if updateOnSwap
     /// is called many times in sequence (testing gas resilience).
     function testFuzz_UpdateOnSwapResilience_OofGas(uint256 numCalls) public {
-        vm.warp(block.timestamp + 180 days + 1);
+        skip(180 days + 1);
 
         uint256 totalSupply = 1_000_000e18;
         uint256 externalCdt = 100_000e18;
@@ -348,7 +348,7 @@ contract CapControllerTest is Test {
         numCalls = bound(numCalls, 1, 5000);
 
         for (uint256 i = 0; i < numCalls; i++) {
-            vm.warp(block.timestamp + 1 hours);
+            skip(1 hours);
             vm.prank(transmuter);
             cc.updateOnSwap(totalSupply - externalCdt, totalSupply);
         }
@@ -361,7 +361,7 @@ contract CapControllerTest is Test {
     /// @notice test_ThousandHourSequence_CapMonotone
     /// Stress test: 1000 hourly observations should maintain monotone cap.
     function test_ThousandHourSequence_CapMonotone() public {
-        vm.warp(block.timestamp + 180 days + 1);
+        skip(180 days + 1);
 
         uint256 totalSupply = 1_000_000e18;
         uint256[] memory externalRatios = new uint256[](4);
@@ -371,7 +371,7 @@ contract CapControllerTest is Test {
         externalRatios[3] = 200_000e18; // 20%
 
         for (uint256 i = 0; i < 1000; i++) {
-            vm.warp(block.timestamp + 1 hours);
+            skip(1 hours);
             uint256 externalCdt = externalRatios[i % 4];
             vm.prank(transmuter);
             cc.updateOnSwap(totalSupply - externalCdt, totalSupply);
