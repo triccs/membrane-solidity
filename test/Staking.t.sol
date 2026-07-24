@@ -242,7 +242,13 @@ contract StakingTest is Test {
         staking.withdrawMatured();
     }
 
-    function test_WithdrawMatured_PartialMaturity() public {
+    /// @dev NOT a time-partial case, despite the original name: the second
+    ///      deposit is excluded because it never entered unbonding
+    ///      (`unstakeStartTime == 0`, Staking.sol:300), which holds at ANY
+    ///      elapsed time — this passes identically at +1s and +14d. Still valid
+    ///      coverage of the unstake-STATUS axis; the TIME axis is covered by
+    ///      `test_WithdrawMatured_TimePartial`.
+    function test_WithdrawMatured_ExcludesNonUnbonding() public {
         vm.startPrank(ALICE);
         staking.stake(address(0), MIN_STAKE, _noLock());
         staking.unstake(0, false);
@@ -253,6 +259,34 @@ contract StakingTest is Test {
         vm.stopPrank();
         assertEq(staking.depositCountOf(ALICE), 1);
         assertEq(staking.totalUserStake(ALICE), MIN_STAKE);
+    }
+
+    /// @dev The genuine time-partial case: BOTH deposits are unbonding, but only
+    ///      the first has served the full `unstakingPeriodS` (14d here). Works
+    ///      because `unstake` stamps ONLY deposits whose `unstakeStartTime` is
+    ///      still zero (Staking.sol:281), so calling it twice leaves the two
+    ///      deposits with DIFFERENT unbonding starts.
+    function test_WithdrawMatured_TimePartial() public {
+        vm.startPrank(ALICE);
+        staking.stake(address(0), MIN_STAKE, _noLock()); // deposit 0
+        staking.unstake(0, false); // deposit 0 starts unbonding at T0
+        skip(1 days);
+        staking.stake(address(0), MIN_STAKE, _noLock()); // deposit 1
+        staking.unstake(0, false); // deposit 1 starts at T0+1d; deposit 0 untouched
+
+        // now == T0+14d: deposit 0 has served exactly 14d, deposit 1 only 13d.
+        skip(13 days);
+        staking.withdrawMatured();
+        assertEq(staking.depositCountOf(ALICE), 1, "only the matured deposit leaves");
+        assertEq(staking.totalUserStake(ALICE), MIN_STAKE, "one deposit still unbonding");
+
+        // Discriminator the sibling test cannot make: the remainder is gated by
+        // TIME, not status — one more day matures it.
+        skip(1 days);
+        staking.withdrawMatured();
+        vm.stopPrank();
+        assertEq(staking.depositCountOf(ALICE), 0, "second deposit matures on time");
+        assertEq(staking.totalUserStake(ALICE), 0);
     }
 
     // ---------------------------------------------------------------
