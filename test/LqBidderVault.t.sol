@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+
 import {TransmuterTest} from "./Transmuter.t.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
+import {LiqQueue} from "../contracts/LiqQueue.sol";
 import {LqProfileRegistry} from "../contracts/LqProfileRegistry.sol";
 import {TranchePotAdapter} from "../contracts/TranchePotAdapter.sol";
+import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {LqBidderVault} from "../contracts/vaults/rulevaults/LqBidderVault.sol";
 import {ICuratorRegistryLite} from "../contracts/vaults/rulevaults/LqBidderVault.sol";
 
@@ -48,19 +52,39 @@ contract LqBidderVaultTest is TransmuterTest {
     TranchePotAdapter internal adapter;
     MockLiteRegistry internal curReg;
     LqBidderVault internal vault;
+    LiqQueue internal q;
+    MembraneToken internal coll;
 
     uint256 internal constant PROTOCOL_RATE = 1e17; // 10%
 
     function setUp() public override {
         super.setUp();
 
-        // Wire the transmuter's LQ registry (so toggleLqBid works).
+        // Wire the transmuter's LQ registry AND the real LiqQueue the wrapper's
+        // own bids live in — both are required before `toggleLqBid` works.
         reg = new LqProfileRegistry(OWNER, GOV);
         adapter = new TranchePotAdapter(address(cdt), address(tr));
+        coll = new MembraneToken("ETHC", "ETHC", OWNER);
+
+        LiqQueue.Config memory qcfg = LiqQueue.Config({
+            positionsContract: address(0),
+            osmosisProxyContract: address(0),
+            waitingPeriod: 1 days,
+            bidAsset: IERC20(address(0)),
+            minimumBid: 1_000,
+            maximumWaitingBids: 4
+        });
+        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), qcfg);
+
         vm.startPrank(OWNER);
+        q.initialize(address(0xF0F0));
+        q.addQueue(ASSET, 3, 1_000_000e18, IERC20(address(coll)));
         reg.initialize(address(adapter));
+        reg.setLiquidator(address(q));
         reg.setVirtualSeeder(address(tr));
         tr.setLqRegistry(address(reg));
+        tr.setLiquidationConsumer(address(q));
+        q.setLqBackstop(address(reg), address(tr));
         vm.stopPrank();
 
         curReg = new MockLiteRegistry();

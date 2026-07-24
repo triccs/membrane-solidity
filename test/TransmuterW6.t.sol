@@ -1,30 +1,60 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+
 import {TransmuterTest} from "./Transmuter.t.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
+import {LiqQueue} from "../contracts/LiqQueue.sol";
 import {LqProfileRegistry} from "../contracts/LqProfileRegistry.sol";
 import {TranchePotAdapter} from "../contracts/TranchePotAdapter.sol";
+import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
 
-/// @title  Transmuter W6 Stage 2 — LQ virtual-bid toggle + draw path
-/// @notice Covers 2a (`toggleLqBid`/`untoggleLqBid`, userTranches bound,
-///         HP-49 double-dip, aggregate seed into the real `LqProfileRegistry`)
-///         and 2b (`drawForLiquidation` auth + rate-assurance preservation).
+/// @title  Transmuter W6 — LQ per-user bid election + the share-burning draw
+/// @notice OWNER-CORRECTED MODEL (2026-07-22).
+///           * `toggleLqBid` creates a REAL LQ bid OWNED BY THE DEPOSITOR.
+///           * `drawForLiquidation(user, ...)` takes the consumed CDT OFF THAT
+///             DEPOSITOR'S POSITION (share burn at the live rate) — the fix for
+///             `invariant_escrow_is_backed` (C6).
+///           * There is no junior-first ordering and no recycle.
 contract TransmuterW6Test is TransmuterTest {
     LqProfileRegistry internal reg;
     TranchePotAdapter internal adapter;
-    address internal constant CONSUMER = address(0x60D5);
+    LiqQueue internal q;
+    MembraneToken internal coll;
+
+    address internal constant POSITIONS = address(0x60D5);
 
     function setUp() public override {
         super.setUp();
         reg = new LqProfileRegistry(OWNER, GOV);
         adapter = new TranchePotAdapter(address(cdt), address(tr));
+        coll = new MembraneToken("ETHC", "ETHC", OWNER);
+
+        LiqQueue.Config memory qcfg = LiqQueue.Config({
+            positionsContract: address(0),
+            osmosisProxyContract: address(0),
+            waitingPeriod: 1 days,
+            bidAsset: IERC20(address(0)),
+            minimumBid: 1_000,
+            maximumWaitingBids: 4
+        });
+        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), qcfg);
+
         vm.startPrank(OWNER);
+        q.initialize(POSITIONS);
+        q.addQueue(ASSET, 3, 1_000_000e18, IERC20(address(coll)));
+        cdt.grantRole(cdt.BURNER_ROLE(), address(q));
+
         reg.initialize(address(adapter)); // F1 external-pot over the transmuter CDT
-        reg.setVirtualSeeder(address(tr)); // the transmuter drives the aggregate seed
+        reg.setLiquidator(address(q));
+        reg.setVirtualSeeder(address(tr));
         tr.setLqRegistry(address(reg));
-        tr.setLiquidationConsumer(CONSUMER);
+        // The QUEUE is the consumer: it holds the depositors' bids and is the
+        // sole `drawForLiquidation` caller.
+        tr.setLiquidationConsumer(address(q));
+        q.setLqBackstop(address(reg), address(tr));
         vm.stopPrank();
     }
 
@@ -34,36 +64,52 @@ contract TransmuterW6Test is TransmuterTest {
         return (staked * MembraneConstants.DECIMAL_FRACTIONAL) / supply;
     }
 
-    // ---- 2a: toggle / untoggle -------------------------------------------
+    /// @dev Stand in for the queue's only authorized draw caller.
+    function _draw(address user, bool junior, uint256 amount) internal returns (uint256 drawn) {
+        vm.prank(address(q));
+        drawn = tr.drawForLiquidation(user, ASSET, junior, amount);
+    }
 
-    function test_toggle_boundedByUserTranches_andDoubleDip() public {
+    // ---- election: a REAL per-user LQ bid --------------------------------
+
+    function test_toggle_createsPerUserLqBid_ownedByTheDepositor() public {
         _enter(ALICE, ASSET, true, 100e18);
         uint256 shares = _juniorShares(ALICE, ASSET);
         assertGt(shares, 0, "alice has junior shares");
 
-        // Elect part of the stake.
         vm.prank(ALICE);
         tr.toggleLqBid(ASSET, true, 60e18, 1);
-        assertEq(tr.lqElected(ALICE, ASSET, true, 1), 60e18, "elected tier 1");
+
+        // THE PROPERTY: the election IS an ordinary LQ bid whose owner is ALICE.
+        (uint256 bidId, uint256 amount) = q.virtualBidOf(ASSET, 1, ALICE, true);
+        assertEq(amount, 60e18, "bid seated at the elected premium");
+        LiqQueue.Bid memory b = q.getActiveBid(ASSET, q.VIRTUAL_SLOT_BASE() + 1, 0);
+        assertEq(b.user, ALICE, "Bid.user IS the depositor");
+        assertEq(b.id, bidId, "indexed by the queue's own bid id");
+        assertTrue(b.junior, "junior side recorded on the bid");
+        assertEq(tr.lqElected(ALICE, ASSET, true, 1), 60e18, "per-tier view reads the queue");
         assertEq(tr.lqElectedTotal(ALICE, ASSET, true), 60e18, "elected total");
 
-        // HP-49 double-dip: the stake did NOT move.
+        // HP-49 double-dip: the stake did NOT move (until a fill).
         assertEq(_juniorShares(ALICE, ASSET), shares, "stake stays in the tranche");
-        // Aggregate virtual depth reached the registry.
+        // No CDT was escrowed in the queue (HP-51 virtual escrow).
+        assertEq(cdt.balanceOf(address(q)), 0, "nothing escrowed at submit");
+        // The registry depth ledger is in lockstep.
         assertEq(reg.beliefOf(ASSET, 1), 60e18, "registry aggregate depth");
 
         // Bound: electing beyond the remaining stake reverts.
+        uint256 stakeCdt = tr.userStakeCdt(ALICE, ASSET, true);
         vm.prank(ALICE);
         vm.expectRevert(
-            abi.encodeWithSelector(Transmuter.LqBidExceedsStake.selector, uint256(60e18 + 50e18), shares)
+            abi.encodeWithSelector(Transmuter.LqBidExceedsStake.selector, uint256(60e18 + 50e18), stakeCdt)
         );
         tr.toggleLqBid(ASSET, true, 50e18, 2);
 
         // Exactly up to the bound is allowed (electing across a different tier).
         vm.prank(ALICE);
-        tr.toggleLqBid(ASSET, true, shares - 60e18, 2);
-        assertEq(tr.lqElectedTotal(ALICE, ASSET, true), shares, "elected total == full stake");
-        assertEq(reg.beliefOf(ASSET, 2), shares - 60e18, "tier-2 slot depth");
+        tr.toggleLqBid(ASSET, true, stakeCdt - 60e18, 2);
+        assertEq(tr.lqElectedTotal(ALICE, ASSET, true), stakeCdt, "elected total == full stake");
+        assertEq(reg.beliefOf(ASSET, 2), stakeCdt - 60e18, "tier-2 slot depth");
     }
 
     function test_untoggle_deflatesAndBounds() public {
@@ -73,11 +119,11 @@ contract TransmuterW6Test is TransmuterTest {
 
         vm.prank(ALICE);
         tr.untoggleLqBid(ASSET, true, 20e18, 1);
-        assertEq(tr.lqElected(ALICE, ASSET, true, 1), 40e18, "elected reduced");
+        assertEq(tr.lqElected(ALICE, ASSET, true, 1), 40e18, "bid reduced");
         assertEq(tr.lqElectedTotal(ALICE, ASSET, true), 40e18, "total reduced");
         assertEq(reg.beliefOf(ASSET, 1), 40e18, "aggregate depth deflated");
 
-        // Over-retraction reverts.
+        // Over-retraction reverts (the clamp is reported back as the underflow).
         vm.prank(ALICE);
         vm.expectRevert(
             abi.encodeWithSelector(Transmuter.LqBidUnderflow.selector, uint256(41e18), uint256(40e18))
@@ -85,7 +131,7 @@ contract TransmuterW6Test is TransmuterTest {
         tr.untoggleLqBid(ASSET, true, 41e18, 1);
     }
 
-    function test_toggle_aggregatesAcrossUsers() public {
+    function test_toggle_twoUsersAreTwoSeparateBidsInOneSlot() public {
         _enter(ALICE, ASSET, true, 100e18);
         _enter(BOB, ASSET, true, 100e18);
 
@@ -94,13 +140,19 @@ contract TransmuterW6Test is TransmuterTest {
         vm.prank(BOB);
         tr.toggleLqBid(ASSET, true, 45e18, 1);
 
-        // F2: both users fold into ONE aggregate (asset, tier) profile.
-        assertEq(reg.beliefOf(ASSET, 1), 75e18, "aggregate across users");
-        assertEq(reg.slotRegistryLength(ASSET, 1), 1, "single aggregate profile");
+        // PER-USER, not aggregate: two Bid records, two owners, one slot.
+        assertEq(q.virtualBidCount(ASSET, 1), 2, "two distinct per-user bids");
+        assertEq(q.virtualSlotTotal(ASSET, 1), 75e18, "slot depth is their sum");
+        (, uint256 aAmt) = q.virtualBidOf(ASSET, 1, ALICE, true);
+        (, uint256 bAmt) = q.virtualBidOf(ASSET, 1, BOB, true);
+        assertEq(aAmt, 30e18);
+        assertEq(bAmt, 45e18);
+        // The registry keeps ONE depth number for the slot (its cross-asset
+        // never-overstate seam operates on depth, not identity).
+        assertEq(reg.beliefOf(ASSET, 1), 75e18, "aggregate depth across users");
     }
 
-    function test_toggle_revertsWhenRegistryUnwired() public {
-        // Fresh transmuter with no lqRegistry wired.
+    function test_toggle_revertsWhenUnwired() public {
         Transmuter.TConfig memory cfg = _defaultConfig();
         Transmuter t2 = new Transmuter(OWNER, GOV, cfg, cdt, paired);
         vm.prank(ALICE);
@@ -108,48 +160,109 @@ contract TransmuterW6Test is TransmuterTest {
         t2.toggleLqBid(ASSET, true, 1e18, 1);
     }
 
-    // ---- 2b: drawForLiquidation ------------------------------------------
+    function test_virtualBid_cannotBeRetractedThroughRetractBid() public {
+        _enter(ALICE, ASSET, true, 100e18);
+        vm.prank(ALICE);
+        tr.toggleLqBid(ASSET, true, 60e18, 1);
+        (uint256 bidId,) = q.virtualBidOf(ASSET, 1, ALICE, true);
+
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.VirtualBidNotRetractable.selector, bidId));
+        q.retractBid(ASSET, bidId, 0);
+    }
+
+    function test_submitVirtualBid_onlyTransmuter() public {
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.NotLqTransmuter.selector, ALICE));
+        q.submitVirtualBid(ASSET, 1, 1e18, ALICE, true);
+    }
+
+    // ---- drawForLiquidation: the C6 fix ----------------------------------
 
     function test_draw_authOnlyConsumer() public {
         _enter(ALICE, ASSET, false, 100e18);
 
         vm.prank(address(0xBAD));
         vm.expectRevert(Transmuter.NotLiquidationConsumer.selector);
-        tr.drawForLiquidation(ASSET, false, 10e18);
+        tr.drawForLiquidation(ALICE, ASSET, false, 10e18);
     }
 
     function test_draw_revertsWhenConsumerUnwired() public {
         Transmuter.TConfig memory cfg = _defaultConfig();
         Transmuter t2 = new Transmuter(OWNER, GOV, cfg, cdt, paired);
-        vm.prank(CONSUMER);
+        vm.prank(POSITIONS);
         vm.expectRevert(Transmuter.NotWired.selector);
-        t2.drawForLiquidation(ASSET, false, 1e18);
+        t2.drawForLiquidation(ALICE, ASSET, false, 1e18);
     }
 
-    function test_draw_movesCdt_andPreservesRate() public {
+    /// @notice THE CRITICAL FIX. The consumed CDT comes OFF the depositor's
+    ///         position: their shares AND `total_staked` both fall, the share
+    ///         rate is unchanged for everyone else, and the physical CDT and the
+    ///         ledger move together.
+    function test_draw_burnsTheDepositorsSharesAndLeavesOthersWhole() public {
         _enter(ALICE, ASSET, false, 100e18);
+        _enter(BOB, ASSET, false, 100e18);
+
         uint256 rateBefore = _rate(ASSET, false);
         (uint256 supBefore, uint256 stakedBefore) = tr.trancheStates(ASSET, false);
+        uint256 aliceBefore = tr.userTranches(ALICE, ASSET, false);
+        uint256 bobBefore = tr.userTranches(BOB, ASSET, false);
+        uint256 bobStakeBefore = tr.userStakeCdt(BOB, ASSET, false);
         uint256 trBalBefore = cdt.balanceOf(address(tr));
 
-        vm.prank(CONSUMER);
-        tr.drawForLiquidation(ASSET, false, 10e18);
+        uint256 drawn = _draw(ALICE, false, 10e18);
+        assertEq(drawn, 10e18, "draw honoured in full");
 
-        // CDT physically moved to the consumer.
-        assertEq(cdt.balanceOf(CONSUMER), 10e18, "consumer received CDT");
-        assertEq(cdt.balanceOf(address(tr)), trBalBefore - 10e18, "pot drained by draw");
+        // CDT physically moved to the queue (the consumer).
+        assertEq(cdt.balanceOf(address(q)), 10e18, "queue received the CDT");
+        assertEq(cdt.balanceOf(address(tr)), trBalBefore - 10e18, "pot drained by the draw");
 
-        // RATE-NEUTRAL: the tranche ledger is untouched, so the share rate is
-        // preserved (rate-assurance holds; HP-49 double-dip — no user is slashed).
+        // THE LEDGER MOVED WITH IT.
         (uint256 supAfter, uint256 stakedAfter) = tr.trancheStates(ASSET, false);
-        assertEq(supAfter, supBefore, "supply untouched");
-        assertEq(stakedAfter, stakedBefore, "staked untouched");
-        assertEq(_rate(ASSET, false), rateBefore, "share rate preserved");
+        assertEq(stakedAfter, stakedBefore - 10e18, "total_staked fell by the drawn CDT");
+        uint256 vtBurn = supBefore - supAfter;
+        assertGt(vtBurn, 0, "shares were burned");
+        assertEq(tr.userTranches(ALICE, ASSET, false), aliceBefore - vtBurn, "burned from ALICE only");
+
+        // RATE-NEUTRAL for everyone else.
+        assertGe(_rate(ASSET, false), rateBefore, "share rate never decreases");
+        assertEq(tr.userTranches(BOB, ASSET, false), bobBefore, "BOB's shares untouched");
+        assertApproxEqAbs(
+            tr.userStakeCdt(BOB, ASSET, false), bobStakeBefore, 1, "BOB's claim is unchanged"
+        );
+    }
+
+    /// @notice Never-overstate at the FILL seam: a depositor who no longer owns
+    ///         the stake simply under-delivers; the draw is clamped, never
+    ///         underflowed.
+    function test_draw_clampsToTheDepositorsRemainingStake() public {
+        _enter(ALICE, ASSET, false, 100e18);
+        _enter(BOB, ASSET, false, 100e18);
+
+        uint256 drawn = _draw(ALICE, false, 500e18);
+        assertApproxEqAbs(drawn, 100e18, 1, "clamped to ALICE's own position");
+        assertEq(tr.userTranches(ALICE, ASSET, false), 0, "ALICE fully consumed");
+        assertEq(tr.userTranches(BOB, ASSET, false), 100e18, "BOB untouched");
+
+        assertEq(_draw(ALICE, false, 1e18), 0, "a spent depositor delivers nothing");
+    }
+
+    function test_draw_shrinksTheElectionInLockstepWithTheStake() public {
+        _enter(ALICE, ASSET, false, 100e18);
+        vm.prank(ALICE);
+        tr.toggleLqBid(ASSET, false, 100e18, 1);
+        assertEq(tr.lqElectedTotal(ALICE, ASSET, false), 100e18);
+
+        _draw(ALICE, false, 40e18);
+
+        // Bound `elected <= stake` is preserved EXACTLY by the fill.
+        assertEq(tr.lqElectedTotal(ALICE, ASSET, false), 60e18, "election shrank by the drawn CDT");
+        assertApproxEqAbs(tr.userStakeCdt(ALICE, ASSET, false), 60e18, 1, "stake shrank by the same");
     }
 
     function test_draw_zeroReverts() public {
-        vm.prank(CONSUMER);
+        vm.prank(address(q));
         vm.expectRevert(Transmuter.ZeroAmount.selector);
-        tr.drawForLiquidation(ASSET, false, 0);
+        tr.drawForLiquidation(ALICE, ASSET, false, 0);
     }
 }

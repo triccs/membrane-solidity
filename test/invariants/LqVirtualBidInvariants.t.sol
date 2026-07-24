@@ -32,7 +32,6 @@ contract LqVirtualBidHandler is Test {
     MembraneToken internal immutable coll;
     address internal immutable owner;
     address internal immutable positions;
-    address internal immutable sink;
 
     bytes32 internal constant ATOM = bytes32("uatom");
     uint256 internal constant MAX_PREMIUM = 2;
@@ -57,8 +56,6 @@ contract LqVirtualBidHandler is Test {
     uint256 public collateralIn;
     /// @notice Σ collateral refunded to the caller as un-allocated residue.
     uint256 public collateralRefunded;
-    /// @notice Σ collateral routed to the HP-46B recycle sink (virtual winnings).
-    uint256 public collateralToSink;
 
     /// @notice Ghost: fills where the virtual leg's collateral-per-CDT rate
     ///         DIFFERED from the native leg's rate in the SAME premium slot.
@@ -80,8 +77,7 @@ contract LqVirtualBidHandler is Test {
         MembraneToken cdt_,
         MembraneToken coll_,
         address owner_,
-        address positions_,
-        address sink_
+        address positions_
     ) {
         q = q_;
         tr = tr_;
@@ -90,7 +86,6 @@ contract LqVirtualBidHandler is Test {
         coll = coll_;
         owner = owner_;
         positions = positions_;
-        sink = sink_;
 
         bidders[0] = address(0xB1D1);
         bidders[1] = address(0xB1D2);
@@ -212,7 +207,6 @@ contract LqVirtualBidHandler is Test {
         collateralIn += sentAmount;
 
         uint256 potBefore = cdt.balanceOf(address(tr));
-        uint256 sinkBefore = coll.balanceOf(sink);
         uint256 callerCollBefore = coll.balanceOf(positions);
 
         // Snapshot the believed depth per slot BEFORE the walk, so the
@@ -233,8 +227,19 @@ contract LqVirtualBidHandler is Test {
         }
 
         potDrawnTotal += potBefore - cdt.balanceOf(address(tr));
-        collateralToSink += coll.balanceOf(sink) - sinkBefore;
         collateralRefunded += coll.balanceOf(positions) - callerCollBefore;
+    }
+
+    /// @notice A tranche depositor claims the collateral their OWN bid won —
+    ///         the ordinary `claimLiquidations` path, exactly as a native bidder
+    ///         uses it. (Bid ids are unknown to the fuzzer, so the aggregate
+    ///         branch is exercised; per-bid claims are covered in the unit
+    ///         suite.)
+    function claimElector(uint256 whoSeed) external {
+        address u = electors[whoSeed % electors.length];
+        uint256[] memory none = new uint256[](0);
+        vm.prank(u);
+        try q.claimLiquidations(ATOM, none) returns (uint256) {} catch {}
     }
 
     /// @dev Read the walk's per-slot events and check the two per-slot
@@ -242,7 +247,7 @@ contract LqVirtualBidHandler is Test {
     function _accountWalk(uint256 clampBefore) internal {
         Vm.Log[] memory logs = vm.getRecordedLogs();
         bytes32 slotTopic = keccak256("SlotConsumed(bytes32,uint256,uint256,uint256)");
-        bytes32 virtTopic = keccak256("LqVirtualFilled(bytes32,uint256,uint256,uint256,uint256,uint256,uint256)");
+        bytes32 virtTopic = keccak256("LqVirtualFilled(bytes32,uint256,uint256,uint256,uint256)");
 
         uint256 virtInWalk;
         for (uint256 i = 0; i < logs.length; ++i) {
@@ -257,8 +262,7 @@ contract LqVirtualBidHandler is Test {
             for (uint256 j = 0; j < logs.length; ++j) {
                 if (logs[j].topics[0] != virtTopic) continue;
                 if (uint256(logs[j].topics[2]) != premium) continue;
-                (, uint256 filled,,, uint256 c) =
-                    abi.decode(logs[j].data, (uint256, uint256, uint256, uint256, uint256));
+                (, uint256 filled, uint256 c) = abi.decode(logs[j].data, (uint256, uint256, uint256));
                 vFilled = filled;
                 vColl = c;
             }
@@ -297,18 +301,28 @@ contract LqVirtualBidHandler is Test {
     // -----------------------------------------------------------------
 
     /// @notice Σ of every outstanding collateral claim the queue owes: per-bid
-    ///         pending (computed on the live P/S snapshots) plus the per-bidder
-    ///         drained aggregate plus anything parked for the recycle sink.
+    ///         pending (escrowed bids on the live P/S snapshots, PLUS the
+    ///         per-depositor virtual bids in the shadow slots) plus every
+    ///         claimant's drained aggregate.
     function outstandingClaims() external view returns (uint256 total) {
+        uint256 vbase = q.VIRTUAL_SLOT_BASE();
         for (uint256 p = 0; p <= MAX_PREMIUM; ++p) {
             (,,,,, uint256 nb,) = q.getSlot(ATOM, p);
             for (uint256 i = 0; i < nb; ++i) {
                 LiqQueue.Bid memory b = q.getActiveBid(ATOM, p, i);
                 total += q.pendingCollateral(ATOM, b.id);
             }
+            (,,,,, uint256 vb,) = q.getSlot(ATOM, vbase + p);
+            for (uint256 i = 0; i < vb; ++i) {
+                LiqQueue.Bid memory b = q.getActiveBid(ATOM, vbase + p, i);
+                total += q.pendingCollateral(ATOM, b.id);
+            }
         }
         for (uint256 i = 0; i < bidders.length; ++i) {
             total += q.claimableCollateral(ATOM, bidders[i]);
+        }
+        for (uint256 i = 0; i < electors.length; ++i) {
+            total += q.claimableCollateral(ATOM, electors[i]);
         }
         total += q.claimableCollateral(ATOM, address(q));
     }
@@ -336,7 +350,6 @@ contract LqVirtualBidInvariantsTest is Test {
     address internal constant OWNER = address(uint160(uint256(keccak256("lqvb.owner"))));
     address internal constant GOV = address(uint160(uint256(keccak256("lqvb.governance"))));
     address internal constant POSITIONS = address(uint160(uint256(keccak256("lqvb.positions"))));
-    address internal constant SINK = address(uint160(uint256(keccak256("lqvb.sink"))));
 
     bytes32 internal constant ATOM = bytes32("uatom");
 
@@ -390,7 +403,7 @@ contract LqVirtualBidInvariantsTest is Test {
         registry.setVirtualSeeder(address(tr));
         tr.setLqRegistry(address(registry));
         tr.setLiquidationConsumer(address(q));
-        q.setLqBackstop(address(registry), address(tr), SINK);
+        q.setLqBackstop(address(registry), address(tr));
         vm.stopPrank();
 
         // Seat the two tranche depositors so elections have real stake behind
@@ -398,7 +411,7 @@ contract LqVirtualBidInvariantsTest is Test {
         _seat(address(0xE1E1), true, 400e18);
         _seat(address(0xE2E2), false, 600e18);
 
-        handler = new LqVirtualBidHandler(q, tr, registry, cdt, coll, OWNER, POSITIONS, SINK);
+        handler = new LqVirtualBidHandler(q, tr, registry, cdt, coll, OWNER, POSITIONS);
         targetContract(address(handler));
     }
 
@@ -475,12 +488,26 @@ contract LqVirtualBidInvariantsTest is Test {
 
     /// @notice Collateral conservation across the whole queue: everything
     ///         delivered in is either still held, refunded as un-allocated
-    ///         residue, paid out to claimants, or routed to the HP-46B sink.
-    ///         Nothing is created and nothing leaks.
+    ///         residue, or paid out to a claimant — ESCROWED BIDDER OR TRANCHE
+    ///         DEPOSITOR ALIKE. There is no sink: a virtual bid's winnings go to
+    ///         the depositor who funded it. Nothing is created and nothing leaks.
     function invariant_collateral_conservation() public view {
-        uint256 out = handler.collateralRefunded() + handler.collateralToSink()
-            + coll.balanceOf(handler.bidders(0)) + coll.balanceOf(handler.bidders(1));
+        uint256 out = handler.collateralRefunded() + coll.balanceOf(handler.bidders(0))
+            + coll.balanceOf(handler.bidders(1)) + coll.balanceOf(handler.electors(0))
+            + coll.balanceOf(handler.electors(1));
         assertEq(handler.collateralIn(), coll.balanceOf(address(q)) + out, "collateral leaked or was minted");
+    }
+
+    /// @notice OWNER'S MODEL: the collateral a transmuter-backed bid wins is
+    ///         attributable to a DEPOSITOR, never parked in the tranche or a
+    ///         sink. The queue holds no claim under its own address (the old
+    ///         HP-46B recycle parking slot) at any point.
+    function invariant_no_recycle_parking() public view {
+        assertEq(
+            q.claimableCollateral(ATOM, address(q)),
+            0,
+            "collateral parked under the queue itself: the recycle path is gone"
+        );
     }
 
     /// @notice THE OWNER'S REQUIREMENT: a transmuter VIRTUAL bid and a NATIVE
@@ -517,6 +544,7 @@ contract LqVirtualBidInvariantsTest is Test {
 
         assertEq(q.escrowedBidSupply(ATOM), 30e18, "native leg seated");
         assertEq(q.virtualDepthAt(ATOM, 1), 80e18, "virtual leg seated at the SAME premium slot");
+        assertEq(q.virtualBidCount(ATOM, 1), 2, "TWO per-user bids, one per depositor");
 
         handler.liquidate(1_000e18, 1_000e18);
 

@@ -15,22 +15,26 @@ import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {MockPositionView} from "./LiquidationEngine.t.sol";
 import {MockCollateralI} from "./invariants/TransmuterInvariants.t.sol";
 
-/// @title  W6 Stage 3 (REWORKED to HP-49) — transmuter VIRTUAL bids INSIDE the
-///         LiquidationQueue.
-/// @notice HP-49 SUPERSEDES HP-45. The prior build (commit 6175c3c) added a
-///         SEPARATE cascade step `LiquidationEngine._step4b_lqProfileBackstop`
-///         with its own engine-side 1/5/10% premium schedule, running after the
-///         whole LiqQueue step. That was reverted: the engine is byte-identical
-///         to pre-W6 again.
+/// @title  W6 Stage 3 — transmuter-backed PER-USER bids inside the LiqQueue.
+/// @notice OWNER-CORRECTED MODEL (2026-07-22). This SUPERSEDES the F2
+///         "aggregate transmuter position + recycle" build:
 ///
-///         The transmuter's tranche CDT is now an ORDINARY BID in the queue's
-///         own premium slots:
-///           * consumed in the SAME `LiqQueue.liquidate()` slot walk,
-///           * at the premium the DEPOSITOR ELECTED (`toggleLqBid(..., tier)`),
-///           * splitting collateral at the SAME pro-rata rate as native bids.
-///         The only special case is HP-51 virtual escrow: no CDT at
-///         `submitBid`, depth believed only to `pot × 80%`, real CDT pulled at
-///         fill time via `drawForLiquidation` (junior-first, HP-47).
+///           "the 'tranche' isn't earning anything. The user who's deposit it is
+///            is earning the collateral and will claim it in the LQ just like
+///            every other LQ deposit."
+///           "junior first is unnecessary. from the user perspective its all
+///            prorata."
+///
+///         So a depositor's election is an ORDINARY PER-USER LQ BID:
+///           * `Bid.user` IS the depositor;
+///           * consumption at a premium is pro-rata across every bid in the
+///             slot — escrowed and virtual, junior and senior, no priority;
+///           * won collateral is the DEPOSITOR'S and is claimed through
+///             `claimLiquidations`; there is NO recycle and no tranche upside;
+///           * on a fill the consumed CDT comes OFF THE DEPOSITOR'S POSITION
+///             (share burn at the live rate) — the C6 fix.
+///         The only special case remains HP-51 virtual escrow: no CDT at submit,
+///         depth believed only to `pot × 80%`, real CDT drawn at fill time.
 contract W6Stage3LqVirtualBidTest is Test {
     LiqQueue internal q;
     LiquidationEngine internal engine;
@@ -49,8 +53,7 @@ contract W6Stage3LqVirtualBidTest is Test {
     address internal constant POS_OWNER = address(0x2222);
     address internal constant ALICE = address(0xA1); // junior depositor
     address internal constant BOB = address(0xB1); // senior depositor
-    address internal constant NAT = address(0xC1); // native bidder
-    address internal constant SINK = address(0x5111); // stands in for the Auction
+    address internal constant NAT = address(0xC1); // native (escrowed) bidder
 
     bytes32 internal constant WETH = bytes32("WETH");
     uint256 internal constant FIVE_PCT = 5e16;
@@ -119,14 +122,15 @@ contract W6Stage3LqVirtualBidTest is Test {
         engine.setCdtToken(IERC20(address(cdt)));
 
         // --- W6 Stage 3 wiring, mirroring DeployFullSystem._wireLiquidationBackstop.
-        //     HP-49: the QUEUE is the registry's liquidator and the transmuter's
-        //     liquidationConsumer. The ENGINE is wired to NEITHER.
+        //     The QUEUE is the registry's liquidator, the transmuter's
+        //     liquidationConsumer, AND the ledger the depositors' bids live in.
+        //     The ENGINE is wired to NEITHER.
         registry.initialize(address(adapter)); // F1 external-pot mode
         registry.setLiquidator(address(q));
         registry.setVirtualSeeder(address(tr));
         tr.setLqRegistry(address(registry));
         tr.setLiquidationConsumer(address(q));
-        q.setLqBackstop(address(registry), address(tr), SINK);
+        q.setLqBackstop(address(registry), address(tr));
 
         cdt.grantRole(cdt.MINTER_ROLE(), OWNER);
         cdt.grantRole(cdt.BURNER_ROLE(), address(q));
@@ -165,7 +169,8 @@ contract W6Stage3LqVirtualBidTest is Test {
     }
 
     /// @dev Both depositors elect their whole stake at `tier` — the ELECTED
-    ///      premium, which IS the queue's premium slot.
+    ///      premium, which IS the queue's premium slot. Two SEPARATE per-user
+    ///      bids land in the same slot.
     function _electAt(uint256 tier) internal {
         vm.prank(ALICE);
         tr.toggleLqBid(WETH, true, JR, tier);
@@ -197,33 +202,49 @@ contract W6Stage3LqVirtualBidTest is Test {
         uint256 premium;
         uint256 requested;
         uint256 filled;
-        uint256 juniorDraw;
-        uint256 seniorDraw;
         uint256 collateral;
     }
 
     function _readVirtualFill() internal returns (VFill memory f, uint256 count) {
         Vm.Log[] memory logs = vm.getRecordedLogs();
-        bytes32 topic = keccak256("LqVirtualFilled(bytes32,uint256,uint256,uint256,uint256,uint256,uint256)");
+        bytes32 topic = keccak256("LqVirtualFilled(bytes32,uint256,uint256,uint256,uint256)");
         for (uint256 i = 0; i < logs.length; i++) {
             if (logs[i].topics[0] != topic) continue;
             count++;
             f.premium = uint256(logs[i].topics[2]);
-            (f.requested, f.filled, f.juniorDraw, f.seniorDraw, f.collateral) =
-                abi.decode(logs[i].data, (uint256, uint256, uint256, uint256, uint256));
+            (f.requested, f.filled, f.collateral) = abi.decode(logs[i].data, (uint256, uint256, uint256));
         }
     }
 
+    function _claim(address u) internal returns (uint256) {
+        uint256[] memory none = new uint256[](0);
+        vm.prank(u);
+        return q.claimLiquidations(WETH, none);
+    }
+
+    function _claimBid(address u, uint256 bidId) internal returns (uint256) {
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = bidId;
+        vm.prank(u);
+        return q.claimLiquidations(WETH, ids);
+    }
+
     // =================================================================
-    // 1. The owner's requirement: a native bid and a transmuter virtual
-    //    bid at the SAME premium slot are consumed PRO-RATA at the SAME
-    //    rate and receive proportional collateral.
+    // 1. The election IS a per-user bid, and a native bid at the SAME
+    //    premium receives the SAME pro-rata rate.
     // =================================================================
 
     function test_SamePremium_NativeAndVirtual_SameProRataRate() public {
         _electAt(1);
         uint256 natBid = 50e18;
         uint256 bidId = _nativeBid(1, natBid);
+
+        // Two SEPARATE per-user bids seated at the elected premium.
+        assertEq(q.virtualBidCount(WETH, 1), 2, "one bid per depositor");
+        (uint256 aliceBidId, uint256 aliceAmt) = q.virtualBidOf(WETH, 1, ALICE, true);
+        (uint256 bobBidId, uint256 bobAmt) = q.virtualBidOf(WETH, 1, BOB, false);
+        assertEq(aliceAmt, JR, "alice's own bid");
+        assertEq(bobAmt, SR, "bob's own bid");
 
         // Believed depth: escrowed 50 + virtual min(70, 56) = 106.
         assertEq(q.escrowedBidSupply(WETH), natBid, "escrowed supply");
@@ -254,44 +275,122 @@ contract W6Stage3LqVirtualBidTest is Test {
         uint256 natRate = (nativeColl * 1e27) / expectNative;
         assertApproxEqAbs(virtRate, natRate, 1e9, "same premium slot: same collateral-per-CDT rate");
 
-        // --- ... and the collateral is split in the same proportion as the CDT.
-        assertApproxEqAbs(
-            f.collateral, (sold * f.filled) / want, 1, "virtual collateral is its pro-rata share"
-        );
-
         // --- The native bid's own claim came through the UNCHANGED P/S path.
         assertApproxEqAbs(q.pendingCollateral(WETH, bidId), nativeColl, 2, "native bid accrues via P/S");
 
-        // --- HP-51: the CDT was pulled at FILL time out of the pot, not escrowed.
+        // --- HP-51: the CDT was drawn at FILL time out of the depositors'
+        //     positions, not escrowed.
         assertEq(cdt.balanceOf(address(tr)), potBefore - f.filled, "pot drew exactly the filled amount");
         assertEq(cdt.totalSupply(), supplyBefore - want, "ALL consumed CDT burned (native + virtual)");
         assertEq(cdt.balanceOf(address(q)), natBid - expectNative, "queue holds only the un-consumed escrow");
 
-        // --- F2: the aggregate position's winnings went to the ONE beneficiary.
-        assertEq(weth.balanceOf(SINK), f.collateral, "virtual winnings routed to the recycle sink");
+        // --- THE COLLATERAL IS THE DEPOSITORS'. Split pro-rata by their own
+        //     bids (30 : 40) and claimable to THEIR addresses.
+        uint256 aliceOwed = q.pendingCollateral(WETH, aliceBidId);
+        uint256 bobOwed = q.pendingCollateral(WETH, bobBidId);
+        assertApproxEqAbs(aliceOwed + bobOwed, f.collateral, 2, "virtual winnings fully attributed");
+        assertApproxEqAbs(
+            aliceOwed * SR, bobOwed * JR, 1e18, "split pro-rata by each depositor's own bid"
+        );
+        assertEq(_claimBid(ALICE, aliceBidId), aliceOwed, "alice claims her own collateral");
+        assertEq(weth.balanceOf(ALICE), aliceOwed, "paid to ALICE, not to a sink or the tranche");
+        assertEq(_claimBid(BOB, bobBidId), bobOwed, "bob claims his own collateral");
+        assertEq(weth.balanceOf(BOB), bobOwed, "paid to BOB");
     }
 
     // =================================================================
-    // 2. HP-47 junior-first draw ordering.
+    // 2. THE CRITICAL FIX: a fill takes the CDT OFF the depositor's own
+    //    tranche position, rate-neutrally for everyone else.
     // =================================================================
 
-    function test_JuniorFirstDrawOrdering() public {
-        _electAt(1);
-        // No native bid: the whole (clamped) virtual depth is consumed.
-        assertEq(q.totalBidSupply(WETH), USABLE, "virtual-only supply");
+    function test_Fill_DecrementsTheDepositorsLedger_RateNeutralForOthers() public {
+        // A THIRD, non-electing junior depositor whose claim must not move.
+        address carol = address(0xC0FFEE);
+        vm.prank(OWNER);
+        cdt.mint(carol, 100e18);
+        _enter(carol, true, 20e18);
+
+        // Only ALICE elects (junior tier 1).
+        vm.prank(ALICE);
+        tr.toggleLqBid(WETH, true, JR, 1);
+
+        (uint256 supBefore, uint256 stakedBefore) = tr.trancheStates(WETH, true);
+        uint256 aliceSharesBefore = tr.userTranches(ALICE, WETH, true);
+        uint256 carolSharesBefore = tr.userTranches(carol, WETH, true);
+        uint256 carolStakeBefore = tr.userStakeCdt(carol, WETH, true);
+        uint256 rateBefore = (stakedBefore * 1e18) / supBefore;
 
         vm.recordLogs();
-        (, uint256 received) = _walk(USABLE, USABLE);
+        (, uint256 received) = _walk(10e18, 10e18);
         (VFill memory f,) = _readVirtualFill();
+        assertEq(received, 10e18, "the whole request filled off ALICE's bid");
+        assertEq(f.filled, 10e18);
 
-        assertEq(received, USABLE, "the whole pot-clamped depth filled");
-        assertEq(f.juniorDraw, JR, "junior tranche drained FIRST, up to its total_staked");
-        assertEq(f.seniorDraw, USABLE - JR, "senior only covers the remainder");
-        assertEq(f.juniorDraw + f.seniorDraw, f.filled, "the draw exactly funds the fill");
+        (uint256 supAfter, uint256 stakedAfter) = tr.trancheStates(WETH, true);
+        // total_staked fell by exactly the CDT that physically left.
+        assertEq(stakedAfter, stakedBefore - 10e18, "total_staked -= consumed");
+        uint256 vtBurn = supBefore - supAfter;
+        assertGt(vtBurn, 0, "shares burned");
+        assertEq(
+            tr.userTranches(ALICE, WETH, true), aliceSharesBefore - vtBurn, "burned from ALICE only"
+        );
+        // vtBurn == c * supply / staked (ceil'd so the rate cannot fall).
+        assertApproxEqAbs(vtBurn, (10e18 * supBefore) / stakedBefore, 1, "vtBurn = c * supply / staked");
+
+        // THE RATE IS UNCHANGED FOR THE NON-PARTICIPANT.
+        assertGe((stakedAfter * 1e18) / supAfter, rateBefore, "share rate never falls");
+        assertEq(tr.userTranches(carol, WETH, true), carolSharesBefore, "carol's shares untouched");
+        assertApproxEqAbs(tr.userStakeCdt(carol, WETH, true), carolStakeBefore, 1, "carol's claim intact");
+
+        // C6: the pot still covers every reserved obligation.
+        assertGe(cdt.balanceOf(address(tr)), tr.seniorRefillEscrow(), "C6 holds after the fill");
+
+        // The election shrank in lockstep, so the bound survives.
+        assertEq(tr.lqElectedTotal(ALICE, WETH, true), JR - 10e18, "election shrank by the fill");
+        assertApproxEqAbs(
+            tr.userStakeCdt(ALICE, WETH, true), JR - 10e18, 1, "stake shrank by the same amount"
+        );
     }
 
     // =================================================================
-    // 3. Never-overstate: the queue believes at most escrowed + pot×80%,
+    // 3. Two depositors at the SAME premium share the slot pro-rata.
+    // =================================================================
+
+    function test_TwoDepositors_SamePremium_SplitProRata_ClaimToTheirOwnAddress() public {
+        _electAt(2); // ALICE 30 junior, BOB 40 senior, both at premium 2
+        (uint256 aliceBidId,) = q.virtualBidOf(WETH, 2, ALICE, true);
+        (uint256 bobBidId,) = q.virtualBidOf(WETH, 2, BOB, false);
+
+        uint256 want = 35e18; // < the 56 clamp, so both bids partially fill
+        vm.recordLogs();
+        (uint256 sold,) = _walk(want, want);
+        (VFill memory f,) = _readVirtualFill();
+        assertEq(f.filled, want, "the whole request filled across the two bids");
+        assertEq(sold, want, "collateral 1:1 at par");
+
+        // CDT came off each position in proportion to their own bid (30 : 40).
+        assertApproxEqAbs(
+            JR - tr.userStakeCdt(ALICE, WETH, true), (want * JR) / POT, 2, "alice's pro-rata share"
+        );
+        assertApproxEqAbs(
+            SR - tr.userStakeCdt(BOB, WETH, false), (want * SR) / POT, 2, "bob's pro-rata share"
+        );
+
+        // ... and so did the collateral, claimable to THEIR addresses.
+        uint256 aliceOwed = q.pendingCollateral(WETH, aliceBidId);
+        uint256 bobOwed = q.pendingCollateral(WETH, bobBidId);
+        assertApproxEqAbs(aliceOwed, (sold * JR) / POT, 2, "alice's collateral share");
+        assertApproxEqAbs(bobOwed, (sold * SR) / POT, 2, "bob's collateral share");
+        _claimBid(ALICE, aliceBidId);
+        _claimBid(BOB, bobBidId);
+        assertEq(weth.balanceOf(ALICE), aliceOwed);
+        assertEq(weth.balanceOf(BOB), bobOwed);
+        // Nothing was routed anywhere else: no sink, no tranche upside.
+        assertApproxEqAbs(weth.balanceOf(address(q)), sold - aliceOwed - bobOwed, 2, "no leak");
+    }
+
+    // =================================================================
+    // 4. Never-overstate: the queue believes at most escrowed + pot×80%,
     //    and a drained pot deflates the fill (partial, never phantom).
     // =================================================================
 
@@ -299,6 +398,7 @@ contract W6Stage3LqVirtualBidTest is Test {
         _electAt(1);
         // 70 CDT elected, but only 56 is believable.
         assertEq(registry.seedDepthOf(WETH, 1), POT, "notional election is the full 70");
+        assertEq(q.virtualSlotTotal(WETH, 1), POT, "queue-side election matches it exactly");
         assertEq(registry.potUsable(), USABLE, "never-overstate ceiling");
         assertEq(q.virtualDepthAt(WETH, 1), USABLE, "the queue believes the CLAMPED number");
 
@@ -325,9 +425,8 @@ contract W6Stage3LqVirtualBidTest is Test {
     }
 
     // =================================================================
-    // 4. The premium is the DEPOSITOR's election — there is no engine-side
-    //    schedule anywhere. Electing at tier 3 puts the virtual bid BEHIND a
-    //    cheaper native bid in the queue's own lowest-premium-first walk.
+    // 5. The premium is the DEPOSITOR's election — there is no engine-side
+    //    schedule anywhere, and no junior/senior ordering.
     // =================================================================
 
     function test_ElectedPremiumIsTheSlot_LowestPremiumFirst() public {
@@ -338,27 +437,91 @@ contract W6Stage3LqVirtualBidTest is Test {
         assertEq(q.virtualDepthAt(WETH, 3), USABLE, "the elected tier IS the LQ premium slot");
 
         // Consume only 20 — the cheaper native slot absorbs all of it and the
-        // virtual bid at premium 3 is untouched.
+        // virtual bids at premium 3 are untouched.
         vm.recordLogs();
         (, uint256 received) = _walk(20e18, 20e18);
         (, uint256 n) = _readVirtualFill();
         assertEq(received, 20e18, "consumed the cheap slot");
-        assertEq(n, 0, "the premium-3 virtual bid was NOT reached");
+        assertEq(n, 0, "the premium-3 virtual bids were NOT reached");
 
-        // Now consume past it: the virtual bid fills at premium 3, not at some
+        // Now consume past it: the bids fill at premium 3, not at some
         // engine-chosen tier.
         vm.recordLogs();
         _walk(30e18, 30e18);
         (VFill memory f, uint256 n2) = _readVirtualFill();
-        assertEq(n2, 1, "virtual bid reached once the cheap slot is exhausted");
+        assertEq(n2, 1, "virtual leg reached once the cheap slot is exhausted");
         assertEq(f.premium, 3, "filled at the ELECTED premium slot");
     }
 
+    /// @notice NO JUNIOR-FIRST. Junior and senior bids at the same premium are
+    ///         consumed strictly pro-rata; the junior is not drained first.
+    function test_NoJuniorFirst_JuniorAndSeniorConsumedProRata() public {
+        _electAt(1);
+
+        vm.recordLogs();
+        (, uint256 received) = _walk(USABLE, USABLE);
+        (VFill memory f,) = _readVirtualFill();
+        assertEq(received, USABLE, "the whole pot-clamped depth filled");
+        assertEq(f.filled, USABLE);
+
+        uint256 juniorDrawn = JR - tr.userStakeCdt(ALICE, WETH, true);
+        uint256 seniorDrawn = SR - tr.userStakeCdt(BOB, WETH, false);
+        assertApproxEqAbs(juniorDrawn + seniorDrawn, USABLE, 2, "the draws exactly fund the fill");
+        // Junior-first would have taken all 30 from ALICE. Pro-rata takes 30/70.
+        assertApproxEqAbs(juniorDrawn, (USABLE * JR) / POT, 2, "junior took only its pro-rata share");
+        assertApproxEqAbs(seniorDrawn, (USABLE * SR) / POT, 2, "senior took its pro-rata share");
+        assertLt(juniorDrawn, JR, "the junior tranche was NOT drained first");
+    }
+
     // =================================================================
-    // 5. Debt actually decreases: the burn is backed by a real debt decrement.
-    //    LiqQueue.amountReceived → LiquidationEngine.totalRepaid →
-    //    _lastResult.debtRepaid, which Cdp LIFO-drains in
-    //    `_applyPartialLiquidation` (contracts/Cdp.sol:2221-2240).
+    // 6. Cross-asset: the pot is shared, so a fill on asset A shrinks the
+    //    believed depth on asset B.
+    // =================================================================
+
+    function test_CrossAsset_FillOnAShrinksBelievedDepthOnB() public {
+        bytes32 LINK = bytes32("LINK");
+        MembraneToken link = new MembraneToken("LINK", "LINK", OWNER);
+        vm.startPrank(OWNER);
+        link.grantRole(link.MINTER_ROLE(), OWNER);
+        q.addQueue(LINK, 3, 1_000_000e18, IERC20(address(link)));
+        vm.stopPrank();
+
+        // ALICE splits one deposit across TWO tranches and elects on both.
+        vm.prank(OWNER);
+        cdt.mint(ALICE, 100e18);
+        bytes32[] memory a = new bytes32[](2);
+        bool[] memory j = new bool[](2);
+        uint256[] memory v = new uint256[](2);
+        a[0] = WETH;
+        a[1] = LINK;
+        j[0] = true;
+        j[1] = true;
+        v[0] = 20e18;
+        v[1] = 20e18;
+        vm.startPrank(ALICE);
+        cdt.approve(address(tr), 40e18);
+        tr.enterVault(ALICE, 40e18, 0, a, j, v, bytes32(0));
+        tr.toggleLqBid(WETH, true, 20e18, 1);
+        tr.toggleLqBid(LINK, true, 20e18, 1);
+        vm.stopPrank();
+
+        uint256 depthBBefore = q.virtualDepthAt(LINK, 1);
+        assertEq(depthBBefore, 20e18, "asset B depth seated");
+
+        // Fill on asset A. The pot shrinks, so B's believable depth shrinks too.
+        _walk(20e18, 20e18);
+
+        assertLt(q.virtualDepthAt(LINK, 1), depthBBefore + 1, "B never grew");
+        assertLe(q.virtualBidSupply(LINK), registry.potUsable(), "B still under the live ceiling");
+        assertEq(
+            q.virtualSlotTotal(LINK, 1), 20e18, "B's election itself is untouched (its stake is separate)"
+        );
+        // The shared-pot clamp is the cross-asset seam.
+        assertLe(q.virtualDepthAt(LINK, 1), registry.potUsable(), "B clamped by the shared pot");
+    }
+
+    // =================================================================
+    // 7. Debt actually decreases: the burn is backed by a real debt decrement.
     // =================================================================
 
     function test_DebtDecrement_BacksTheBurn_ThroughTheRealCascade() public {
@@ -396,7 +559,7 @@ contract W6Stage3LqVirtualBidTest is Test {
         assertEq(f.filled, USABLE, "the virtual leg carried its share of the repayment");
 
         // THE PROOF: the burn equals the debt decrement, and the virtual part of
-        // that burn is CDT that physically left the transmuter pot.
+        // that burn is CDT that physically left the depositors' positions.
         assertEq(cdt.totalSupply(), supplyBefore - debtRepaid, "burn == debt decrement, exactly");
         assertEq(cdt.balanceOf(address(tr)), potBefore - f.filled, "the virtual burn came out of the pot");
         assertEq(cdt.balanceOf(address(q)), 0, "queue holds no un-burned CDT");
@@ -404,8 +567,8 @@ contract W6Stage3LqVirtualBidTest is Test {
     }
 
     // =================================================================
-    // 6. Regression: with the seam UNWIRED the queue is behaviour-identical
-    //    to pre-W6 (this is what makes the revert of HP-45 safe).
+    // 8. Regression: with the seam UNWIRED the queue is behaviour-identical
+    //    to pre-W6.
     // =================================================================
 
     function test_UnwiredQueue_IsPreW6Identical() public {
@@ -442,7 +605,7 @@ contract W6Stage3LqVirtualBidTest is Test {
     }
 
     // =================================================================
-    // 7. Auth: only the wired queue may consume the registry / draw the pot.
+    // 9. Auth.
     // =================================================================
 
     function test_Auth_OnlyQueueMayConsumeAndDraw() public {
@@ -451,12 +614,22 @@ contract W6Stage3LqVirtualBidTest is Test {
         registry.liquidateVirtual(WETH, 1, 1e18);
 
         vm.expectRevert(Transmuter.NotLiquidationConsumer.selector);
-        tr.drawForLiquidation(WETH, true, 1e18);
+        tr.drawForLiquidation(ALICE, WETH, true, 1e18);
+    }
+
+    function test_Auth_OnlyTransmuterMayWriteVirtualBids() public {
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.NotLqTransmuter.selector, ALICE));
+        q.submitVirtualBid(WETH, 1, 1e18, ALICE, true);
+
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.NotLqTransmuter.selector, ALICE));
+        q.retractVirtualBid(WETH, 1, ALICE, true, 1e18);
     }
 
     function test_SetLqBackstop_IsSetOnce() public {
         vm.prank(OWNER);
         vm.expectRevert();
-        q.setLqBackstop(address(registry), address(tr), SINK);
+        q.setLqBackstop(address(registry), address(tr));
     }
 }

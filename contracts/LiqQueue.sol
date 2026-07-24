@@ -30,16 +30,19 @@ interface ILqVirtualDepth {
 /// @title  ILqTransmuterDraw
 /// @notice W6 Stage 3 (HP-51 virtual escrow) — the Transmuter surface the queue
 ///         PULLS the real CDT from at FILL time (the CDT stays in the pot until
-///         then; it is never escrowed at `submitBid`). `trancheStates(...).
-///         total_staked` on the junior side is the queryable junior capacity
-///         used for the HP-47 junior-first draw ordering.
+///         then; it is never escrowed at `submitBid`).
 /// @dev    The queue must be wired as the Transmuter's `liquidationConsumer`.
+///         OWNER-CORRECTED MODEL (2026-07-22): the draw is PER-DEPOSITOR. The
+///         consumed CDT comes OFF THAT DEPOSITOR'S TRANCHE POSITION (share burn
+///         at the live rate — Liquity stability-pool semantics), so the ledger
+///         and the physical CDT move together. The Transmuter returns what it
+///         actually honoured (clamped to the depositor's remaining stake), which
+///         may be less than requested; the queue attributes collateral off the
+///         RETURNED number, never the requested one.
 interface ILqTransmuterDraw {
-    function drawForLiquidation(bytes32 asset, bool junior, uint256 cdtAmount) external;
-    function trancheStates(bytes32 asset, bool junior)
+    function drawForLiquidation(address user, bytes32 asset, bool junior, uint256 cdtAmount)
         external
-        view
-        returns (uint256 vault_token_supply, uint256 total_staked);
+        returns (uint256 drawn);
 }
 
 /// @title  LiqQueue
@@ -166,6 +169,10 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         uint256 pendingLiquidatedCollateral;
         uint64 waitEnd; // 0 ⇒ active; nonzero ⇒ waiting until that timestamp
         bool waiting; // true iff this bid is in waiting_bids list
+        /// @notice W6 (HP-49/51) — VIRTUAL (transmuter-backed) bids only: which
+        ///         side of the depositor's tranche backs this bid. Meaningless
+        ///         (and always false) for ordinary escrowed bids.
+        bool junior;
         uint256 epochSnapshot;
         uint256 scaleSnapshot;
     }
@@ -216,22 +223,24 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         bool exists;
     }
 
-    /// @notice W6 Stage 3 — per-`liquidate()` running state for the transmuter's
-    ///         VIRTUAL bids. Memory-only; never stored.
+    /// @notice W6 Stage 3 — per-`liquidate()` running state for the transmuter-
+    ///         backed VIRTUAL bids. Memory-only; never stored.
     /// @dev    `potBudget` is the HP-51 never-overstate ceiling (`potUsable()` =
     ///         usable pot × 80%), read ONCE and spent down across the slot walk
-    ///         because a single pot backs every tier. `juniorCap` is the junior
-    ///         tranche's `total_staked` (HP-47 junior-first draw ordering) —
-    ///         also spent down locally, since a draw is rate-neutral and does not
-    ///         decrement the tranche ledger. `collateralOut` accumulates the
-    ///         virtual leg's winnings for the single post-walk recycle hop.
+    ///         because a SINGLE pot backs every tier of every asset — that is the
+    ///         cross-asset never-overstate seam. `drawn` carries the per-virtual-
+    ///         bid CDT actually pulled for the slot currently being filled, so the
+    ///         collateral pass can attribute winnings to the SAME depositors in
+    ///         the SAME proportion.
+    ///
+    ///         There is NO junior-first ordering (deleted, owner 2026-07-22:
+    ///         "junior first is unnecessary. from the user perspective its all
+    ///         prorata") and NO recycle sink — won collateral belongs to the
+    ///         depositor and is claimed through `claimLiquidations`.
     struct _VirtualWalk {
         bool active;
         uint256 potBudget;
-        uint256 juniorCap;
-        uint256 collateralOut;
-        uint256 lastJunior;
-        uint256 lastSenior;
+        uint256[] drawn;
     }
 
     // =================================================================
@@ -282,42 +291,64 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     mapping(bytes32 => mapping(address => uint256)) public claimableCollateral;
 
     // -----------------------------------------------------------------
-    // W6 Stage 3 (PORT-ONLY N4) — transmuter VIRTUAL bids inside the queue.
-    // docs/W6-TRANSMUTER-LIQUIDATOR-DESIGN.md, HP-46B/47/49/51.
+    // W6 Stage 3 (PORT-ONLY N4) — transmuter-backed VIRTUAL bids inside the
+    // queue. docs/W6-TRANSMUTER-LIQUIDATOR-DESIGN.md, HP-49/50/51.
     //
-    // HP-49 (SUPERSEDES HP-45): the transmuter backstops the LiquidationQueue
-    // FROM INSIDE IT. Its tranche CDT is an ORDINARY BID in the queue's own
-    // premium slots — consumed in the SAME slot walk, at the premium the
-    // DEPOSITOR ELECTED (`Transmuter.toggleLqBid(..., tier)` → the registry's
-    // `(asset, tier)` slot, which IS this queue's `(asset, premium)` slot),
-    // sharing collateral through the SAME Liquity P/S pro-rata attribution.
-    // There is NO engine-side premium schedule and NO separate cascade step.
+    // OWNER-CORRECTED MODEL (2026-07-22). A tranche depositor's election is an
+    // ORDINARY PER-USER BID:
+    //   * `Transmuter.toggleLqBid` creates/updates a REAL `Bid` record whose
+    //     `Bid.user` IS THE DEPOSITOR, at the premium the depositor elected.
+    //   * Consumption inside a premium slot is PRO-RATA across every bid at
+    //     that premium — escrowed and virtual alike, at one identical
+    //     collateral-per-CDT rate. There is NO junior/senior priority: the
+    //     premium ladder is the only ordering.
+    //   * Won collateral belongs to the DEPOSITOR and is claimed through the
+    //     ordinary `claimLiquidations` path. The tranche earns NOTHING from
+    //     this; there is no recycle.
     //
     // The ONE special case is HP-51 VIRTUAL ESCROW: the CDT stays in the
-    // transmuter pot, so the bid is not escrowed at `submitBid`. Depth is
-    // believed only up to `pot × 80%` (re-queried live) and the real CDT is
-    // PULLED AT FILL TIME via `drawForLiquidation`.
+    // transmuter pot, so the bid is not escrowed at submit. Depth is believed
+    // only up to `pot × 80%` (re-queried live, ONE budget across every tier of
+    // every asset — the cross-asset never-overstate seam) and the real CDT is
+    // PULLED AT FILL TIME via `drawForLiquidation`, which BURNS THE DEPOSITOR'S
+    // SHARES for exactly the CDT that left.
+    //
+    // STORAGE SHAPE: virtual bids live in a SHADOW premium index,
+    // `slots[asset][VIRTUAL_SLOT_BASE + premium]`, so every existing per-slot
+    // primitive (`bidIndex`, `_removeBid`, `claimLiquidations`,
+    // `pendingCollateral`, `_accrueBid`) applies to them verbatim. The shadow
+    // slot's Liquity P/S accumulators are left at genesis (P = 1e18, S = 0) on
+    // purpose: the virtual leg is settled by DIRECT per-bid writes (it must be —
+    // the CDT for each bid is drawn from a different depositor's position and a
+    // draw can come up short), and at genesis P/S the compute-on-read helpers
+    // degrade to the identity, so the shared read paths stay correct.
     // -----------------------------------------------------------------
+
+    /// @notice Shadow premium index for the virtual leg. Far above
+    ///         `MAX_PREMIUM` (50), so a real premium can never collide.
+    uint256 public constant VIRTUAL_SLOT_BASE = 1_000_000;
+
+    /// @notice Per-slot cap on DISTINCT virtual bidders. The virtual leg is
+    ///         settled by an O(n) walk at fill time (unavoidable — per-user
+    ///         draws), so the walk must be bounded. Mirrors the
+    ///         `LqProfileRegistry` per-slot registry cap C (HP-52b / HP-54).
+    uint256 public constant MAX_VIRTUAL_BIDS_PER_SLOT = 32;
 
     /// @notice The `LqProfileRegistry` depth ledger. `address(0)` ⇒ virtual
     ///         depth is zero everywhere and the queue behaves exactly as it did
     ///         pre-W6 (every existing unit graph is behaviour-identical).
     ILqVirtualDepth public lqRegistry;
 
-    /// @notice The Transmuter whose tranche pot backs the virtual bids. The
-    ///         queue must be its `liquidationConsumer` — `drawForLiquidation`
-    ///         sends the drawn CDT here. `address(0)` ⇒ no virtual depth.
+    /// @notice The Transmuter whose tranche positions back the virtual bids. It
+    ///         is both the only authorized writer of virtual bids
+    ///         (`submitVirtualBid` / `retractVirtualBid`) and the source of the
+    ///         drawn CDT. The queue must be its `liquidationConsumer`.
+    ///         `address(0)` ⇒ no virtual depth.
     ILqTransmuterDraw public lqTransmuter;
 
-    /// @notice HP-46B recycle sink for the collateral the transmuter's virtual
-    ///         bid WINS. Per HP-49/F2 the transmuter's position is AGGREGATE
-    ///         (no per-user tracking), so its won collateral is routed to ONE
-    ///         beneficiary rather than accrued per-bid. In production the
-    ///         `Auction`; proceeds return to the tranche via the existing
-    ///         RevenueDistributor → `Transmuter.addRevenue` path (F3, epoch-
-    ///         deferred). `address(0)` ⇒ the collateral is parked in the
-    ///         `claimableCollateral` aggregate under `address(this)`.
-    address public lqRecycleSink;
+    /// @notice `(asset, premium, depositor, junior)` → virtual bid id + 1.
+    ///         0 ⇒ this depositor holds no virtual bid in that slot.
+    mapping(bytes32 => mapping(uint256 => mapping(address => mapping(bool => uint256)))) internal virtualBidIdPlus1;
 
     /// @notice SET-ONCE guard for the Stage-3 wiring.
     bool internal _lqBackstopWired;
@@ -348,23 +379,27 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     ///         drained bid's pending collateral into `claimableCollateral`.
     event DrainedClaimAccrued(bytes32 indexed asset, address indexed bidder, uint256 indexed bidId, uint256 amount);
     /// @notice W6 Stage 3 — emitted once on `setLqBackstop` (SET-ONCE).
-    event LqBackstopWired(address registry, address transmuter, address sink);
-    /// @notice W6 Stage 3 — one per slot whose transmuter VIRTUAL bid was
-    ///         (partly) consumed. `requested` is the pro-rata share of the
-    ///         slot's consumption that fell to the virtual leg; `filled` is what
-    ///         the registry's live `pot × 80%` clamp actually honoured (a drained
-    ///         pot deflates the fill — partial, never phantom). `juniorDraw` +
-    ///         `seniorDraw` is the HP-47 junior-first split of the CDT pulled out
-    ///         of the pot. `collateral` is the virtual leg's share of the slot's
-    ///         collateral at the SAME pro-rata rate every native bid in the slot
-    ///         receives.
+    event LqBackstopWired(address registry, address transmuter);
+    /// @notice W6 Stage 3 — one per slot whose transmuter-backed VIRTUAL bids
+    ///         were (partly) consumed. `requested` is the pro-rata share of the
+    ///         slot's consumption that fell to the virtual leg; `filled` is the
+    ///         CDT the depositors' positions actually honoured (a drained pot or
+    ///         a depositor who has since exited deflates the fill — partial,
+    ///         never phantom). `collateral` is the virtual leg's share of the
+    ///         slot's collateral, at the SAME pro-rata rate every escrowed bid in
+    ///         the slot receives, and it is credited PER DEPOSITOR.
     event LqVirtualFilled(
+        bytes32 indexed asset, uint256 indexed premium, uint256 requested, uint256 filled, uint256 collateral
+    );
+    /// @notice W6 Stage 3 — a depositor's virtual bid was filled: `drawn` CDT
+    ///         came off THEIR tranche position, `collateral` is now claimable by
+    ///         THEM via `claimLiquidations`.
+    event LqVirtualBidFilled(
         bytes32 indexed asset,
         uint256 indexed premium,
-        uint256 requested,
-        uint256 filled,
-        uint256 juniorDraw,
-        uint256 seniorDraw,
+        address indexed depositor,
+        bool junior,
+        uint256 drawn,
         uint256 collateral
     );
 
@@ -391,6 +426,15 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     error InvalidWithdrawal(uint256 residue, uint256 minimumBid);
     /// @notice REMEDIATION (Finding #5): duplicate / non-increasing bid id.
     error BidIdsNotStrictlyIncreasing();
+    /// @notice W6: only the wired Transmuter may write virtual bids.
+    error NotLqTransmuter(address caller);
+    /// @notice W6: the slot already holds `MAX_VIRTUAL_BIDS_PER_SLOT` distinct
+    ///          virtual bidders — the fill walk must stay bounded.
+    error VirtualSlotFull(bytes32 asset, uint256 premium);
+    /// @notice W6: a virtual bid is retracted through
+    ///          `Transmuter.untoggleLqBid`, never through `retractBid` (there is
+    ///          no escrowed CDT here to refund).
+    error VirtualBidNotRetractable(uint256 bidId);
 
     // =================================================================
     // Runtime invariant violation errors (PHASE-N1).
@@ -460,15 +504,136 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     ///                      as its `liquidator` or `liquidateVirtual` reverts.
     /// @param  transmuter_  the Transmuter; this queue MUST also be set as its
     ///                      `liquidationConsumer` or `drawForLiquidation` reverts.
-    /// @param  sink_        the HP-46B recycle sink for won collateral (the
-    ///                      `Auction` in production; may be `address(0)`).
-    function setLqBackstop(address registry_, address transmuter_, address sink_) external onlyOwner {
+    ///                      It is also the ONLY authorized writer of virtual bids.
+    function setLqBackstop(address registry_, address transmuter_) external onlyOwner {
         if (_lqBackstopWired) revert AlreadyInitialized();
         lqRegistry = ILqVirtualDepth(registry_);
         lqTransmuter = ILqTransmuterDraw(transmuter_);
-        lqRecycleSink = sink_;
         _lqBackstopWired = true;
-        emit LqBackstopWired(registry_, transmuter_, sink_);
+        emit LqBackstopWired(registry_, transmuter_);
+    }
+
+    // =================================================================
+    // W6 Stage 3 — the per-depositor VIRTUAL bid write surface.
+    // Sole caller: the wired Transmuter (`toggleLqBid` / `untoggleLqBid`).
+    // =================================================================
+
+    modifier onlyLqTransmuter() {
+        if (address(lqTransmuter) == address(0) || msg.sender != address(lqTransmuter)) {
+            revert NotLqTransmuter(msg.sender);
+        }
+        _;
+    }
+
+    /// @notice Create or grow `depositor`'s VIRTUAL bid at `premium`. This is an
+    ///         ordinary bid in every respect that matters — `Bid.user` IS the
+    ///         depositor, it is consumed pro-rata with the escrowed bids at the
+    ///         same premium, and its winnings are claimed through
+    ///         `claimLiquidations`. The ONLY difference is HP-51 virtual escrow:
+    ///         no CDT is pulled here; it stays in the depositor's tranche
+    ///         position and is drawn (with a matching share burn) at fill time.
+    /// @dev    The Transmuter is responsible for the "believed depth never
+    ///         exceeds the depositor's stake" bound at this seam; the queue
+    ///         additionally can never fill more than the pot's live 80% ceiling,
+    ///         and a fill can never exceed what `drawForLiquidation` returns.
+    function submitVirtualBid(bytes32 asset, uint256 premium, uint256 amount, address depositor, bool junior)
+        external
+        onlyLqTransmuter
+        returns (uint256 bidId)
+    {
+        if (amount == 0) revert ZeroAmount();
+        if (depositor == address(0)) revert ZeroAddress();
+        Queue storage q = queues[asset];
+        if (!q.exists) revert UnknownQueue(asset);
+        if (premium > q.maxPremium) revert PremiumAboveMax(premium, q.maxPremium);
+
+        PremiumSlot storage vs = slots[asset][VIRTUAL_SLOT_BASE + premium];
+        // Genesis P/S so the shared compute-on-read helpers are the identity.
+        if (vs.productSnapshot == 0) vs.productSnapshot = MembraneConstants.DECIMAL_FRACTIONAL;
+
+        uint256 idp = virtualBidIdPlus1[asset][premium][depositor][junior];
+        if (idp != 0) {
+            bidId = idp - 1;
+            BidLoc memory loc = bidIndex[asset][bidId];
+            vs.bids[loc.indexPlusOne - 1].amount += amount;
+        } else {
+            // Dust floor on a NEW bidder (top-ups are exempt, exactly as
+            // `submitBid` floors only the initial escrow). Without it, 32
+            // dust-stake addresses could squat the slot's bounded walk and lock
+            // real depositors out — the same DoS `minimumBid` closes for
+            // escrowed bids (LQ-D-08 / Finding #16).
+            if (amount < config.minimumBid) revert BidTooSmall(amount, config.minimumBid);
+            if (vs.bids.length >= MAX_VIRTUAL_BIDS_PER_SLOT) revert VirtualSlotFull(asset, premium);
+            bidId = q.currentBidId;
+            q.currentBidId = bidId + 1;
+
+            Bid memory b;
+            b.user = depositor;
+            b.id = bidId;
+            b.amount = amount;
+            b.liqPremium = premium;
+            b.junior = junior;
+            b.productSnapshot = vs.productSnapshot;
+            b.epochSnapshot = vs.currentEpoch;
+            b.scaleSnapshot = vs.currentScale;
+            vs.bids.push(b);
+            bidIndex[asset][bidId] = BidLoc({
+                premium: VIRTUAL_SLOT_BASE + premium,
+                indexPlusOne: vs.bids.length,
+                waiting: false,
+                exists: true
+            });
+            virtualBidIdPlus1[asset][premium][depositor][junior] = bidId + 1;
+        }
+        vs.totalBidAmount += amount;
+        emit BidSubmitted(asset, bidId, depositor, premium, amount, false);
+        _checkInvariantsForQueue(asset);
+    }
+
+    /// @notice Shrink (or close) `depositor`'s VIRTUAL bid at `premium`.
+    /// @return retracted the amount actually removed (clamped to the live bid).
+    function retractVirtualBid(bytes32 asset, uint256 premium, address depositor, bool junior, uint256 amount)
+        external
+        onlyLqTransmuter
+        returns (uint256 retracted)
+    {
+        uint256 idp = virtualBidIdPlus1[asset][premium][depositor][junior];
+        if (idp == 0) return 0;
+        uint256 bidId = idp - 1;
+        BidLoc memory loc = bidIndex[asset][bidId];
+        if (!loc.exists) return 0;
+
+        PremiumSlot storage vs = slots[asset][VIRTUAL_SLOT_BASE + premium];
+        uint256 idx = loc.indexPlusOne - 1;
+        Bid storage b = vs.bids[idx];
+
+        retracted = amount > b.amount ? b.amount : amount;
+        if (retracted == 0) return 0;
+        b.amount -= retracted;
+        vs.totalBidAmount -= retracted;
+        if (b.amount == 0) _closeVirtualBid(asset, premium, vs, idx, bidId);
+
+        emit BidRetracted(asset, bidId, depositor, retracted);
+        _checkInvariantsForQueue(asset);
+    }
+
+    /// @dev Retire an exhausted virtual bid: migrate any un-claimed collateral
+    ///      into the depositor's `claimableCollateral` aggregate (the SAME
+    ///      ledger `_drainSlot` uses, drained by `claimLiquidations`), then pop
+    ///      the record so the bounded fill walk stays short.
+    function _closeVirtualBid(bytes32 asset, uint256 premium, PremiumSlot storage vs, uint256 idx, uint256 bidId)
+        internal
+    {
+        Bid storage b = vs.bids[idx];
+        address depositor = b.user;
+        bool junior = b.junior;
+        uint256 owed = b.pendingLiquidatedCollateral;
+        if (owed > 0) {
+            claimableCollateral[asset][depositor] += owed;
+            emit DrainedClaimAccrued(asset, depositor, bidId, owed);
+        }
+        delete virtualBidIdPlus1[asset][premium][depositor][junior];
+        _removeBid(asset, bidId, false, VIRTUAL_SLOT_BASE + premium, idx);
     }
 
     // REMEDIATION (Phase O Stream 3.D — `updateConfig` deletion). The
@@ -699,6 +864,11 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
 
         BidLoc memory loc = bidIndex[bidFor][bidId];
         if (!loc.exists) revert BidNotFound(bidId);
+        // W6: a VIRTUAL bid escrows no CDT here, so there is nothing to refund.
+        // Its size is governed by the depositor's tranche position — retraction
+        // goes through `Transmuter.untoggleLqBid`, which drives
+        // `retractVirtualBid` above.
+        if (loc.premium >= VIRTUAL_SLOT_BASE) revert VirtualBidNotRetractable(bidId);
 
         PremiumSlot storage s = slots[bidFor][loc.premium];
         uint256 idx = loc.indexPlusOne - 1;
@@ -818,21 +988,18 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         }
         // [/STEP 3]
 
-        // [STEP 3b: W6 Stage 3 (HP-49/51). Establish the transmuter's VIRTUAL
-        //          depth budget for THIS walk. The pot is shared across every
-        //          tier, so `potUsable()` (= usable pot × 80%) is read ONCE and
-        //          spent down as slots consume it — summing per-slot elections
-        //          without a global budget would let the queue believe more CDT
-        //          than the pot holds, which is exactly the failure the
-        //          never-overstate rule forbids. The junior tranche's
-        //          `total_staked` is the HP-47 junior-first draw capacity; it is
-        //          also spent down across the walk (a draw is rate-neutral and
-        //          does NOT decrement the ledger, so we track it locally).]
+        // [STEP 3b: W6 Stage 3 (HP-49/51). Establish the VIRTUAL depth budget for
+        //          THIS walk. ONE pot backs every tier of every asset, so
+        //          `potUsable()` (= free pot CDT × 80%) is read ONCE and spent
+        //          down as slots consume it — summing per-slot elections without
+        //          a global budget would let the queue believe more CDT than the
+        //          pot holds, which is exactly the failure the never-overstate
+        //          rule forbids, and it is what makes a fill on ONE asset shrink
+        //          the believed depth on every OTHER asset.]
         _VirtualWalk memory vw;
         if (address(lqRegistry) != address(0) && address(lqTransmuter) != address(0)) {
             vw.active = true;
             vw.potBudget = lqRegistry.potUsable();
-            (, vw.juniorCap) = lqTransmuter.trancheStates(asset, true);
         }
         // [/STEP 3b]
 
@@ -857,10 +1024,10 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
             PremiumSlot storage s = slots[asset][p];
             // ESCROWED native depth (CDT physically pulled at `submitBid`).
             uint256 slotTotal = s.bids.length == 0 ? 0 : s.totalBidAmount;
-            // W6 Stage 3 (HP-49): the transmuter's VIRTUAL depth at this SAME
-            // premium — the depositor's ELECTED tier IS this slot. It is a peer
-            // of the native bids in the slot, not a deeper liquidity tier: no
-            // priority order between them, no second premium ladder.
+            // W6 Stage 3 (HP-49): the depositors' VIRTUAL depth at this SAME
+            // premium — the depositor's ELECTED tier IS this slot. Those bids are
+            // peers of the escrowed bids in the slot, not a deeper liquidity
+            // tier: no priority order between them, no second premium ladder.
             uint256 vDepth = _virtualDepth(asset, p, vw);
             uint256 slotDepth = slotTotal + vDepth;
             if (slotDepth == 0) continue;
@@ -886,11 +1053,12 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
             // [/split]
 
             // [W6 Stage 3: fill the virtual leg BEFORE the collateral split, so
-            //  a pot drained since `potUsable()` was read deflates this slot's
-            //  consumption (partial fill) instead of minting a phantom one.
-            //  `_fillVirtual` consumes the registry seed at the live pot clamp,
-            //  pulls the real CDT junior-first (HP-47), and leaves it in this
-            //  contract to be burned with the rest at STEP 5.]
+            //  a pot drained since `potUsable()` was read (or a depositor who has
+            //  since exited) deflates this slot's consumption (partial fill)
+            //  instead of minting a phantom one. `_fillVirtual` consumes the
+            //  registry seed at the live pot clamp, then draws the real CDT
+            //  PER DEPOSITOR — burning each one's shares for exactly what left —
+            //  and leaves it here to be burned with the rest at STEP 5.]
             uint256 vFilled;
             if (vPart > 0) {
                 vFilled = _fillVirtual(asset, p, vPart, vw);
@@ -925,11 +1093,11 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
                 }
             }
             if (vFilled > 0) {
-                // F2: the transmuter's position is AGGREGATE (no per-user
-                // tracking), so its winnings accumulate to ONE beneficiary and
-                // are routed once after the walk (STEP 5b).
-                vw.collateralOut += vColl;
-                emit LqVirtualFilled(asset, p, vPart, vFilled, vw.lastJunior, vw.lastSenior, vColl);
+                // The winnings belong to the DEPOSITORS, split in exactly the
+                // proportion their positions funded the fill. Credited to their
+                // own bid records → `claimLiquidations` pays THEM.
+                _creditVirtualCollateral(asset, p, vColl, vFilled, vw);
+                emit LqVirtualFilled(asset, p, vPart, vFilled, vColl);
             }
 
             cdtConsumed += cdtToConsume;
@@ -957,28 +1125,13 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         }
         // [/STEP 5]
 
-        // [STEP 5b: HP-46B recycle. The collateral the transmuter's VIRTUAL bid
-        //           won goes to ONE beneficiary (F2 aggregate position) — the
-        //           `Auction` sink in production. OPTION-B DEFERRED: a
-        //           synchronous `startAuction` handoff is not available, the
-        //           Auction gates `startAuction` to `owner | positionsContract |
-        //           stakingContract` (Auction.sol:420-423) and this queue is
-        //           none of them; the sink's trusted-top-up mode consumes the
-        //           pre-pushed collateral out-of-band. Proceeds return to the
-        //           (asset, junior) tranche via the existing revenue path
-        //           (`Transmuter.addRevenue`), epoch-deferred (F3), which raises
-        //           the pot/share rate so the premium lands on the depositors.
-        //           With no sink wired (or in accounting-only mode) the winnings
-        //           are parked in the claim ledger instead of being sent.]
-        if (vw.collateralOut > 0) {
-            address sink = lqRecycleSink;
-            if (sink != address(0) && address(collToken) != address(0)) {
-                collToken.send(sink, vw.collateralOut);
-            } else {
-                claimableCollateral[asset][sink == address(0) ? address(this) : sink] += vw.collateralOut;
-            }
-        }
-        // [/STEP 5b]
+        // [STEP 5b DELETED — there is NO recycle. The collateral a virtual bid
+        //  wins belongs to the DEPOSITOR who funded it, exactly as it does for
+        //  any other bidder; it was credited to their own bid record inside the
+        //  walk (`_creditVirtualCollateral`) and is drawn by the ordinary
+        //  `claimLiquidations` path. The tranche earns nothing from a fill —
+        //  the depositor's principal was spent and converted into their
+        //  collateral claim (Liquity stability-pool semantics).]
 
         // [STEP 6: refund un-allocated collateral.
         //          WHY: if `wantTotal < sentAmount` (queue supply was too
@@ -1165,8 +1318,38 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     function virtualDepthAt(bytes32 asset, uint256 premium) external view returns (uint256) {
         if (address(lqRegistry) == address(0) || address(lqTransmuter) == address(0)) return 0;
         uint256 budget = lqRegistry.potUsable();
-        uint256 d = lqRegistry.seedDepthOf(asset, premium);
+        uint256 d = slots[asset][VIRTUAL_SLOT_BASE + premium].totalBidAmount;
+        uint256 seed = lqRegistry.seedDepthOf(asset, premium);
+        if (seed < d) d = seed;
         return d < budget ? d : budget;
+    }
+
+    /// @notice UNCLAMPED Σ of the per-depositor virtual bids seated at one
+    ///         premium slot (the notional election). The consumable number is
+    ///         `virtualDepthAt`.
+    function virtualSlotTotal(bytes32 asset, uint256 premium) external view returns (uint256) {
+        return slots[asset][VIRTUAL_SLOT_BASE + premium].totalBidAmount;
+    }
+
+    /// @notice The number of distinct depositors holding a virtual bid at one
+    ///         premium slot (bounded by `MAX_VIRTUAL_BIDS_PER_SLOT`).
+    function virtualBidCount(bytes32 asset, uint256 premium) external view returns (uint256) {
+        return slots[asset][VIRTUAL_SLOT_BASE + premium].bids.length;
+    }
+
+    /// @notice A depositor's live virtual bid at `(asset, premium, junior)`:
+    ///         its id and remaining size. `id == 0 && amount == 0` ⇒ none.
+    function virtualBidOf(bytes32 asset, uint256 premium, address depositor, bool junior)
+        external
+        view
+        returns (uint256 bidId, uint256 amount)
+    {
+        uint256 idp = virtualBidIdPlus1[asset][premium][depositor][junior];
+        if (idp == 0) return (0, 0);
+        bidId = idp - 1;
+        BidLoc memory loc = bidIndex[asset][bidId];
+        if (!loc.exists) return (bidId, 0);
+        amount = slots[asset][VIRTUAL_SLOT_BASE + premium].bids[loc.indexPlusOne - 1].amount;
     }
 
     /// @notice Pending liquidation collateral for an active bid, computed
@@ -1557,23 +1740,29 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     // W6 Stage 3 — transmuter VIRTUAL bid depth (HP-49 / HP-51)
     // -----------------------------------------------------------------
 
-    /// @dev The believed virtual depth at ONE slot, clamped by the walk's
-    ///      remaining global pot budget. Understatement is the safe direction —
-    ///      a slot never gets to believe CDT another slot already spent.
+    /// @dev The believed virtual depth at ONE slot: the Σ of the per-depositor
+    ///      virtual bids seated there, cross-checked against the registry's own
+    ///      depth ledger (`min` of the two — the safe direction if they ever
+    ///      drift) and clamped by the walk's remaining global pot budget.
+    ///      Understatement is the safe direction — a slot never gets to believe
+    ///      CDT another slot, or another ASSET's slot, already spent.
     function _virtualDepth(bytes32 asset, uint256 premium, _VirtualWalk memory vw)
         internal
         view
         returns (uint256 d)
     {
         if (!vw.active || vw.potBudget == 0) return 0;
-        d = lqRegistry.seedDepthOf(asset, premium);
+        d = slots[asset][VIRTUAL_SLOT_BASE + premium].totalBidAmount;
+        uint256 seed = lqRegistry.seedDepthOf(asset, premium);
+        if (seed < d) d = seed;
         if (d > vw.potBudget) d = vw.potBudget;
     }
 
     /// @dev Total believed virtual depth across an asset's tiers under a global
     ///      `budget` (= `potUsable()`). Σ elections is capped by the budget: the
-    ///      pot backs all tiers at once, so the sum of per-tier elections is a
-    ///      notional number and MUST NOT be advertised as consumable.
+    ///      pot backs all tiers of all assets at once, so the sum of per-tier
+    ///      elections is a notional number and MUST NOT be advertised as
+    ///      consumable.
     function _virtualSupply(bytes32 asset, uint256 maxPremium_, uint256 budget)
         internal
         view
@@ -1583,43 +1772,97 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
             return 0;
         }
         for (uint256 p = 0; p <= maxPremium_; ++p) {
-            total += lqRegistry.seedDepthOf(asset, p);
+            uint256 d = slots[asset][VIRTUAL_SLOT_BASE + p].totalBidAmount;
+            uint256 seed = lqRegistry.seedDepthOf(asset, p);
+            total += seed < d ? seed : d;
             if (total >= budget) return budget;
         }
     }
 
-    /// @dev Consume `want` of the slot's virtual depth and PULL the real CDT out
-    ///      of the transmuter pot (HP-51: the CDT was never escrowed here).
-    ///      Returns what was actually honoured — the registry re-clamps to the
-    ///      LIVE `pot × 80%`, so a pot drained between advertisement and fill
-    ///      deflates the fill. Never a phantom fill.
-    /// @dev HP-47 JUNIOR-FIRST: the junior tranche's elected depth is drained
-    ///      before any senior CDT is touched, so the tranche that is paid to take
-    ///      first loss is the one deployed first.
+    /// @dev Consume `want` of the slot's virtual depth and draw the real CDT out
+    ///      of the electing DEPOSITORS' tranche positions (HP-51: the CDT was
+    ///      never escrowed here). Returns what was actually honoured.
+    ///
+    ///      TWO independent deflations, both in the never-overstate direction:
+    ///        (1) the registry re-clamps to the LIVE `pot × 80%`, so a pot
+    ///            drained between advertisement and fill shrinks the grant;
+    ///        (2) each depositor's own draw is clamped to THEIR remaining stake,
+    ///            so a depositor who exited since electing simply under-delivers.
+    ///      Never a phantom fill.
+    ///
+    ///      Split within the slot is PRO-RATA by bid size — no junior/senior
+    ///      priority (deleted; the premium ladder is the only ordering). The
+    ///      requested share is removed from the bid whether or not the draw
+    ///      honoured it in full: capacity that cannot be delivered was never
+    ///      real, and dropping it keeps the queue's belief and the registry's
+    ///      ledger in lockstep.
     function _fillVirtual(bytes32 asset, uint256 premium, uint256 want, _VirtualWalk memory vw)
         internal
         returns (uint256 filled)
     {
-        vw.lastJunior = 0;
-        vw.lastSenior = 0;
-        filled = lqRegistry.liquidateVirtual(asset, premium, want);
-        // Defensive: never believe the ledger over-reported past what we asked.
-        if (filled > want) filled = want;
-        if (filled == 0) return 0;
+        vw.drawn = new uint256[](0);
+        PremiumSlot storage vs = slots[asset][VIRTUAL_SLOT_BASE + premium];
+        uint256 vTotal = vs.totalBidAmount;
+        uint256 n = vs.bids.length;
+        if (vTotal == 0 || n == 0) return 0;
 
-        uint256 jd = filled <= vw.juniorCap ? filled : vw.juniorCap;
-        uint256 sd = filled - jd;
-        if (jd > 0) {
-            lqTransmuter.drawForLiquidation(asset, true, jd);
-            vw.juniorCap -= jd;
+        uint256 granted = lqRegistry.liquidateVirtual(asset, premium, want);
+        // Defensive: never believe the ledger over-reported past what we asked.
+        if (granted > want) granted = want;
+        if (granted > vTotal) granted = vTotal;
+        if (granted == 0) return 0;
+
+        uint256[] memory drawn = new uint256[](n);
+        uint256 remaining = granted;
+        for (uint256 i = 0; i < n && remaining > 0; ++i) {
+            Bid storage b = vs.bids[i];
+            uint256 share = i + 1 == n ? remaining : OZMath.mulDiv(granted, b.amount, vTotal);
+            if (share > b.amount) share = b.amount;
+            if (share > remaining) share = remaining;
+            if (share == 0) continue;
+
+            uint256 got = lqTransmuter.drawForLiquidation(b.user, asset, b.junior, share);
+            if (got > share) got = share; // defensive: never over-credit a draw
+            b.amount -= share;
+            remaining -= share;
+            drawn[i] = got;
+            filled += got;
         }
-        if (sd > 0) {
-            lqTransmuter.drawForLiquidation(asset, false, sd);
-        }
-        vw.lastJunior = jd;
-        vw.lastSenior = sd;
-        // `filled <= _virtualDepth(...) <= vw.potBudget` by construction.
+        vs.totalBidAmount = vTotal - (granted - remaining);
+        vw.drawn = drawn;
+        // `filled <= granted <= _virtualDepth(...) <= vw.potBudget`.
         vw.potBudget -= filled;
+    }
+
+    /// @dev Attribute the virtual leg's collateral back to the depositors that
+    ///      funded it, in EXACTLY the proportion their positions delivered CDT —
+    ///      i.e. at the same collateral-per-CDT rate every escrowed bid in the
+    ///      slot receives. Credited to each depositor's own `Bid` record, so
+    ///      `claimLiquidations` pays THEM. Exhausted bids are retired into the
+    ///      `claimableCollateral` aggregate (same ledger `_drainSlot` uses).
+    ///      Iterated tail→head so the swap-and-pop never disturbs an unvisited
+    ///      index. Floor rounding leaves at most `n` wei of dust held by the
+    ///      queue — never over-attributed.
+    function _creditVirtualCollateral(
+        bytes32 asset,
+        uint256 premium,
+        uint256 vColl,
+        uint256 filled,
+        _VirtualWalk memory vw
+    ) internal {
+        PremiumSlot storage vs = slots[asset][VIRTUAL_SLOT_BASE + premium];
+        uint256[] memory drawn = vw.drawn;
+        for (uint256 i = drawn.length; i > 0; --i) {
+            uint256 idx = i - 1;
+            Bid storage b = vs.bids[idx];
+            uint256 got = drawn[idx];
+            uint256 c = (got == 0 || vColl == 0) ? 0 : OZMath.mulDiv(vColl, got, filled);
+            if (c > 0) b.pendingLiquidatedCollateral += c;
+            if (got > 0) {
+                emit LqVirtualBidFilled(asset, premium, b.user, b.junior, got, c);
+            }
+            if (b.amount == 0) _closeVirtualBid(asset, premium, vs, idx, b.id);
+        }
     }
 
     function _epochScaleKey(bytes32 asset, uint256 premium, uint256 epoch, uint256 scale)

@@ -597,15 +597,17 @@ contract DeployFullSystem is Script {
 
     /// @dev W6 Stage 3 (PORT-ONLY N4, docs/W6-TRANSMUTER-LIQUIDATOR-DESIGN.md):
     ///      deploy the LqProfileRegistry depth ledger + the TranchePotAdapter
-    ///      (ILqPot over the transmuter's CDT balance) and wire the full
-    ///      draw→fill→recycle graph. All SET-ONCE / owner calls; the frame
+    ///      (ILqPot over the transmuter's CDT balance) and wire the
+    ///      elect→fill→claim graph. All SET-ONCE / owner calls; the frame
     ///      is self-contained and disturbs no other organ's wiring.
     ///
     ///      HP-49 (SUPERSEDES HP-45): the consumer is the **LiquidationQueue**,
-    ///      not the LiquidationEngine. The transmuter's tranche CDT is an
-    ///      ordinary bid inside the queue's own premium slots, so the queue is
-    ///      the registry's `liquidator` and the transmuter's
-    ///      `liquidationConsumer`. The engine's bytecode is UNCHANGED.
+    ///      not the LiquidationEngine. A tranche depositor's election is an
+    ///      ORDINARY PER-USER BID inside the queue's own premium slots, so the
+    ///      queue is the registry's `liquidator`, the transmuter's
+    ///      `liquidationConsumer`, and the ledger the depositor's bids live in.
+    ///      There is NO recycle sink (owner, 2026-07-22: won collateral belongs
+    ///      to the depositor). The engine's bytecode is UNCHANGED.
     function _wireLiquidationBackstop(Sys memory s) internal {
         // Adapter reports raw usable pot CDT (cdt.balanceOf(transmuter)); the
         // registry applies the HP-47 80% haircut + never-overstate clamp.
@@ -631,9 +633,11 @@ contract DeployFullSystem is Script {
         s.transmuter.setLqRegistry(address(s.lqRegistry));
         s.transmuter.setLiquidationConsumer(address(s.liqQueue));
 
-        // Queue side: point the virtual-bid seam at the registry + transmuter,
-        // and the HP-46B recycle sink at the Auction (SET-ONCE).
-        s.liqQueue.setLqBackstop(address(s.lqRegistry), address(s.transmuter), address(s.auction));
+        // Queue side: point the virtual-bid seam at the registry + transmuter
+        // (SET-ONCE). No sink argument — a virtual bid's winnings belong to the
+        // DEPOSITOR who funded it and are claimed through the ordinary
+        // `claimLiquidations`, exactly like any other bidder's.
+        s.liqQueue.setLqBackstop(address(s.lqRegistry), address(s.transmuter));
 
         // NOTE: no new CDT BURNER_ROLE grant is needed — the queue already burns
         // the CDT it consumes (LiqQueue STEP 5) and already holds the role.
@@ -922,7 +926,6 @@ contract DeployFullSystem is Script {
             address(s.liqQueue.lqTransmuter()) == address(s.transmuter),
             "DEPLOY: liqQueue.lqTransmuter != transmuter"
         );
-        require(s.liqQueue.lqRecycleSink() == address(s.auction), "DEPLOY: liqQueue.lqRecycleSink != auction");
         // The queue burns the CDT it consumes (native escrow + virtual draw);
         // the grant is pre-existing, asserted here because Stage 3 now relies on
         // it to cover the drawn tranche CDT as well.
