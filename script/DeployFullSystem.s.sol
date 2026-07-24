@@ -598,8 +598,14 @@ contract DeployFullSystem is Script {
     /// @dev W6 Stage 3 (PORT-ONLY N4, docs/W6-TRANSMUTER-LIQUIDATOR-DESIGN.md):
     ///      deploy the LqProfileRegistry depth ledger + the TranchePotAdapter
     ///      (ILqPot over the transmuter's CDT balance) and wire the full
-    ///      draw→backstop→recycle graph. All SET-ONCE / owner calls; the frame
+    ///      draw→fill→recycle graph. All SET-ONCE / owner calls; the frame
     ///      is self-contained and disturbs no other organ's wiring.
+    ///
+    ///      HP-49 (SUPERSEDES HP-45): the consumer is the **LiquidationQueue**,
+    ///      not the LiquidationEngine. The transmuter's tranche CDT is an
+    ///      ordinary bid inside the queue's own premium slots, so the queue is
+    ///      the registry's `liquidator` and the transmuter's
+    ///      `liquidationConsumer`. The engine's bytecode is UNCHANGED.
     function _wireLiquidationBackstop(Sys memory s) internal {
         // Adapter reports raw usable pot CDT (cdt.balanceOf(transmuter)); the
         // registry applies the HP-47 80% haircut + never-overstate clamp.
@@ -612,24 +618,25 @@ contract DeployFullSystem is Script {
         // (min-of the internal pot is bypassed — the transmuter pot is the
         // backing). SET-ONCE.
         s.lqRegistry.initialize(address(s.tranchePotAdapter));
-        // The engine is the sole liquidation consumer of the registry (G10).
-        s.lqRegistry.setLiquidator(address(s.engine));
+        // HP-49: the LIQUIDATION QUEUE is the sole liquidation caller of the
+        // registry (G10) — it consumes virtual depth from inside its own slot
+        // walk, at the premium the depositor elected.
+        s.lqRegistry.setLiquidator(address(s.liqQueue));
         // The transmuter is the sole virtual-seeder (SET-ONCE) — toggleLqBid
         // pushes aggregate virtual depth per (asset, tier).
         s.lqRegistry.setVirtualSeeder(address(s.transmuter));
 
         // Transmuter side (Stage 1/2 setters, SET-ONCE): where toggleLqBid seeds
-        // the registry, and who may draw pot CDT for a fill.
+        // the registry, and who may draw pot CDT for a fill. HP-49: the queue.
         s.transmuter.setLqRegistry(address(s.lqRegistry));
-        s.transmuter.setLiquidationConsumer(address(s.engine));
+        s.transmuter.setLiquidationConsumer(address(s.liqQueue));
 
-        // Engine side: point the cascade backstop at the registry + transmuter,
+        // Queue side: point the virtual-bid seam at the registry + transmuter,
         // and the HP-46B recycle sink at the Auction (SET-ONCE).
-        s.engine.setLqBackstop(address(s.lqRegistry), address(s.transmuter), address(s.auction));
+        s.liqQueue.setLqBackstop(address(s.lqRegistry), address(s.transmuter), address(s.auction));
 
-        // The engine burns the drawn tranche CDT that repays debt at parity, so
-        // it needs the CDT BURNER_ROLE (mirrors the liqQueue/revdist grants).
-        s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.engine));
+        // NOTE: no new CDT BURNER_ROLE grant is needed — the queue already burns
+        // the CDT it consumes (LiqQueue STEP 5) and already holds the role.
     }
 
     /// @dev W5 (HP-41, PORT-ONLY N4): deploy the deposit-weighted supply-cap
@@ -882,10 +889,10 @@ contract DeployFullSystem is Script {
             address(s.capVoting.lens()) == address(s.frontendLens), "DEPLOY: capVoting.lens != frontendLens"
         );
 
-        // W6 Stage 3 (HP-45/46/47/49/51): the transmuter-as-liquidator backstop
-        // must be fully wired both directions, or the cascade's registry step is
-        // a silent no-op (registry unwired) OR the draw reverts (transmuter
-        // consumer unwired). Each leg asserted here.
+        // W6 Stage 3 (HP-46B/47/49/51): the transmuter's VIRTUAL bids must be
+        // wired both directions THROUGH THE QUEUE, or the queue's slot walk sees
+        // zero virtual depth (registry unwired) OR the fill-time draw reverts
+        // (transmuter consumer unwired). Each leg asserted here.
         require(s.lqRegistry.isInitialized(), "DEPLOY: lqRegistry not initialized");
         require(
             s.lqRegistry.lqPot() == address(s.tranchePotAdapter),
@@ -898,26 +905,29 @@ contract DeployFullSystem is Script {
         require(
             address(s.tranchePotAdapter.cdt()) == address(s.cdt), "DEPLOY: tranchePotAdapter.cdt != CDT"
         );
-        require(s.lqRegistry.liquidator() == address(s.engine), "DEPLOY: lqRegistry.liquidator != engine");
+        require(s.lqRegistry.liquidator() == address(s.liqQueue), "DEPLOY: lqRegistry.liquidator != liqQueue");
         require(
             s.lqRegistry.virtualSeeder() == address(s.transmuter),
             "DEPLOY: lqRegistry.virtualSeeder != transmuter"
         );
         require(s.transmuter.lqRegistry() == address(s.lqRegistry), "DEPLOY: transmuter.lqRegistry");
         require(
-            s.transmuter.liquidationConsumer() == address(s.engine),
-            "DEPLOY: transmuter.liquidationConsumer != engine"
+            s.transmuter.liquidationConsumer() == address(s.liqQueue),
+            "DEPLOY: transmuter.liquidationConsumer != liqQueue"
         );
         require(
-            address(s.engine.lqRegistry()) == address(s.lqRegistry), "DEPLOY: engine.lqRegistry != registry"
+            address(s.liqQueue.lqRegistry()) == address(s.lqRegistry), "DEPLOY: liqQueue.lqRegistry != registry"
         );
         require(
-            address(s.engine.lqTransmuter()) == address(s.transmuter),
-            "DEPLOY: engine.lqTransmuter != transmuter"
+            address(s.liqQueue.lqTransmuter()) == address(s.transmuter),
+            "DEPLOY: liqQueue.lqTransmuter != transmuter"
         );
-        require(s.engine.lqAuction() == address(s.auction), "DEPLOY: engine.lqAuction != auction");
+        require(s.liqQueue.lqRecycleSink() == address(s.auction), "DEPLOY: liqQueue.lqRecycleSink != auction");
+        // The queue burns the CDT it consumes (native escrow + virtual draw);
+        // the grant is pre-existing, asserted here because Stage 3 now relies on
+        // it to cover the drawn tranche CDT as well.
         require(
-            s.cdt.hasRole(burner, address(s.engine)), "DEPLOY: engine needs CDT BURNER_ROLE (backstop burn)"
+            s.cdt.hasRole(burner, address(s.liqQueue)), "DEPLOY: liqQueue needs CDT BURNER_ROLE"
         );
     }
 

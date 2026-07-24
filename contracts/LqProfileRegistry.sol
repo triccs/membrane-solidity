@@ -601,6 +601,45 @@ contract LqProfileRegistry is MembraneAccessControl {
         }
     }
 
+    /// @notice W6 Stage 3 (HP-49) — consume the slot's SINGLE transmuter-owned
+    ///         aggregate VIRTUAL seed (`seedVirtual`), and nothing else. This is
+    ///         the primitive the **LiquidationQueue** calls from inside its own
+    ///         slot walk when it fills the transmuter's virtual bid at the
+    ///         depositor's elected premium.
+    /// @dev    Deliberately NOT `liquidationEvent`: that batched sweep also
+    ///         consumes the registry's permissionless `seedNative` pool and every
+    ///         permissionlessly-`registerProfile`'d cohort, none of which is
+    ///         backed by CDT the LQ can actually draw. Consuming only the seed
+    ///         profile keeps `consumed` == "CDT the transmuter pot will honour".
+    ///         The HP-51 never-overstate clamp (`_potUsable`, pot × 80%) is
+    ///         re-queried HERE, at fill time, so a pot drained between
+    ///         advertisement and fill deflates the fill (partial, never phantom).
+    ///         Returns 0 (rather than reverting) on every "nothing to consume"
+    ///         path so the LQ's slot walk can skip empty slots without reverting
+    ///         an otherwise-good liquidation.
+    function liquidateVirtual(bytes32 asset, uint256 tier, uint256 amount)
+        external
+        onlyLiquidator
+        returns (uint256 c)
+    {
+        if (amount == 0) return 0;
+        bytes32 slot = _slot(asset, tier);
+        uint256 idp = seedIdPlus1[slot];
+        if (idp == 0) return 0;
+        uint256 id = idp - 1;
+        if (!legActive[id][asset]) return 0;
+
+        uint256 prin = profiles[id].principal;
+        c = amount < prin ? amount : prin;
+        // HP-51: re-clamp to the live usable pot (never-overstate seam).
+        uint256 pu = _potUsable();
+        if (c > pu) c = pu;
+        if (c == 0) return 0;
+
+        _consumeProfile(id, c);
+        emit ProfileLiquidated(id, asset, c);
+    }
+
     /// @notice Lazy re-entry of a paused leg from its frozen snapshot (HP-52b,
     ///         lq_profiles.qnt:349-372) once room reopens on the slot. The
     ///         principal was frozen intact, so its FULL current depth is
@@ -755,6 +794,28 @@ contract LqProfileRegistry is MembraneAccessControl {
                 depth += profiles[id].principal;
             }
         }
+    }
+
+    /// @notice W6 Stage 3 — the transmuter's AGGREGATE virtual seed principal on
+    ///         `(asset, tier)`, UNCLAMPED (the notional election). 0 when no seed
+    ///         exists or its leg is displaced/paused. The consumable number is
+    ///         `min(Σ seedDepthOf over the asset's tiers, potUsable())` — the
+    ///         pot is shared across tiers, so the caller applies ONE global
+    ///         `potUsable` budget across its walk (see `LiqQueue.liquidate`).
+    function seedDepthOf(bytes32 asset, uint256 tier) external view returns (uint256) {
+        bytes32 slot = _slot(asset, tier);
+        uint256 idp = seedIdPlus1[slot];
+        if (idp == 0) return 0;
+        uint256 id = idp - 1;
+        if (!legActive[id][asset]) return 0;
+        return profiles[id].principal;
+    }
+
+    /// @notice W6 Stage 3 — the HP-51 never-overstate ceiling on ALL virtual
+    ///         fills right now: `usableCdt × 80%` (external-pot mode) or
+    ///         `pot × 80%` (standalone). Re-queried live by every consumer.
+    function potUsable() external view returns (uint256) {
+        return _potUsable();
     }
 
     function slotProfileTotalOf(bytes32 asset, uint256 tier) external view returns (uint256) {

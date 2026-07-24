@@ -125,7 +125,9 @@ contract TransmuterHandler is Test {
     // -----------------------------------------------------------------
     // W6 Stage 3 — liquidation-backstop cycle (the Stage-3 gate).
     // Models the FULL draw→repay→auction→addRevenue cycle the
-    // LiquidationEngine `_step4b` drives against the Transmuter:
+    // LIQUIDATION QUEUE drives against the Transmuter when it fills the
+    // transmuter's VIRTUAL bid from inside its own slot walk (HP-49; the
+    // engine-side `_step4b` of HP-45 was reverted as superseded):
     //   1. drawForLiquidation moves pot CDT to the consumer (this handler) —
     //      OFF-BOOK, so the tranche share rate stays FLAT.
     //   2. the won collateral is auctioned; proceeds (≥ the draw, by the
@@ -246,7 +248,7 @@ contract TransmuterInvariantsTest is Test {
 
         handler = new TransmuterHandler(tr, cdt, OWNER, CDP, REVDIST, ASSET);
 
-        // W6 Stage 3: the handler stands in for the LiquidationEngine consumer.
+        // W6 Stage 3: the handler stands in for the LiqQueue consumer (HP-49).
         // Wire it as the sole liquidationConsumer (SET-ONCE) so it may draw pot
         // CDT, and fund it so it can pay auction proceeds (draw + premium) back
         // via addRevenue.

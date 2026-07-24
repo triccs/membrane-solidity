@@ -8,7 +8,6 @@ import {MembraneAccessControl} from "./lib/AccessControl.sol";
 import {MembraneConstants} from "./lib/Constants.sol";
 import {MembraneMath} from "./lib/Math.sol";
 import {MembraneDeploymentDefaults} from "./lib/DeploymentDefaults.sol";
-import {Tokenfactory} from "./lib/Tokenfactory.sol";
 import {
     ILiquidationEngine,
     ILiqQueueLiquidate,
@@ -143,43 +142,6 @@ interface ICollateralFeeExtractor {
 ///         engine kicks off a debt auction.
 interface IDebtAuctionStarter {
     function startMBRNSale(bytes32 asset, uint256 amount) external;
-}
-
-/// @title  ILqProfileBackstop
-/// @notice W6 Stage 3 (PORT-ONLY N4) — the `LqProfileRegistry` depth-ledger
-///         surface the engine consumes as a liquidity-source step behind
-///         LiqQueue (HP-45). `liquidationEvent` consumes virtual bid depth for
-///         an `(asset, tier)` slot and returns the CDT the transmuter tranche
-///         backs, already clamped by the registry's never-overstate rule
-///         (usable pot × 80%, re-queried at fill). The engine treats `consumed`
-///         as authoritative and never assumes more than it returns.
-/// @dev    The concrete `contracts/LqProfileRegistry.sol` implements this. The
-///         engine must be wired as the registry's `liquidator` (SET via
-///         `setLiquidator`) or `liquidationEvent` reverts `NotLiquidator`.
-interface ILqProfileBackstop {
-    function liquidationEvent(bytes32 asset, uint256 tier, uint256 amount)
-        external
-        returns (uint256 consumed);
-}
-
-/// @title  ITransmuterBackstop
-/// @notice W6 Stage 3 (PORT-ONLY N4) — the Transmuter surface the engine draws
-///         tranche CDT from (HP-51 double-dip: the CDT stays in the pot until
-///         a fill). `drawForLiquidation` moves `cdtAmount` pot CDT to the engine
-///         (the wired `liquidationConsumer`) and is rate-assurance-gated
-///         Transmuter-side; junior/senior ordering is the CALLER's job (HP-47
-///         junior-first). `trancheStates` exposes the per-tranche
-///         `(vault_token_supply, total_staked)` — `total_staked` on the junior
-///         side is the queryable junior CDT capacity used to split the draw.
-/// @dev    The concrete `contracts/Transmuter.sol` implements both (Stage 1/2,
-///         already shipped). The engine must be wired as the Transmuter's
-///         `liquidationConsumer` (SET-ONCE) or `drawForLiquidation` reverts.
-interface ITransmuterBackstop {
-    function drawForLiquidation(bytes32 asset, bool junior, uint256 cdtAmount) external;
-    function trancheStates(bytes32 asset, bool junior)
-        external
-        view
-        returns (uint256 vault_token_supply, uint256 total_staked);
 }
 
 /// @title  LiquidationEngine
@@ -374,23 +336,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     /// @notice qnt:40 MAX_SELL_WALL_SPREAD = 0.9.
     uint256 internal constant MAX_SELL_WALL_SPREAD = 9e17;
 
-    /// @notice W6 Stage 3 — the number of canonical LqProfileRegistry premium
-    ///         tiers the backstop consumes, iterated ASCENDING (tier 1 = lowest
-    ///         premium ⇒ best for the borrower, mirroring the LiqQueue premium
-    ///         walk). The registry keys slots by an opaque `(asset, tier)` and
-    ///         is premium-AGNOSTIC; the premium schedule is a code-immutable,
-    ///         non-discretionary constant here (HP-47 "premium fixed/bounded,
-    ///         not discretionary" — no owner lever, no per-liquidation input).
-    ///         Matches the [1,2,3] tier convention used by the toggleLqBid /
-    ///         registry test suites.
-    uint256 internal constant LQ_TIER_COUNT = 3;
-
-    /// @notice W6 Stage 3 — hard ceiling on any backstop premium (WAD, 1e18 =
-    ///         100%). Mirrors LiqQueue's MAX_PREMIUM (50%). Every entry in
-    ///         `_tierPremiumWad` MUST stay ≤ this; a static bound the audit can
-    ///         eyeball against the schedule.
-    uint256 internal constant LQ_BACKSTOP_MAX_PREMIUM_WAD = 5e17;
-
     // -----------------------------------------------------------------
     // State (mirrors qnt:108-111)
     // -----------------------------------------------------------------
@@ -436,34 +381,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         (admin sweeps via `sweep`); production wiring will point
     ///         this at the RevenueDistributor.
     address public protocolFeeRecipient;
-
-    // -----------------------------------------------------------------
-    // W6 Stage 3 — transmuter-as-liquidator cascade backstop (PORT-ONLY N4)
-    // docs/W6-TRANSMUTER-LIQUIDATOR-DESIGN.md, HP-45/46/47/49/51.
-    // -----------------------------------------------------------------
-
-    /// @notice The `LqProfileRegistry` depth ledger. Set via `setLqBackstop`
-    ///         (SET-ONCE). `address(0)` ⇒ the backstop step (`_step4b`) is a
-    ///         no-op, so every existing unit graph that never wires it is
-    ///         behaviour-identical to before W6.
-    ILqProfileBackstop public lqRegistry;
-
-    /// @notice The Transmuter the engine draws tranche CDT from. Set via
-    ///         `setLqBackstop` (SET-ONCE). `address(0)` ⇒ `_step4b` no-op.
-    ITransmuterBackstop public lqTransmuter;
-
-    /// @notice HP-46 Option B recycle sink for backstop-won collateral. Set via
-    ///         `setLqBackstop`. In production the `Auction` contract; the engine
-    ///         delivers the won collateral here (a plain transfer — the engine is
-    ///         NOT an authorized `startAuction` caller, so the owner/keeper lists
-    ///         it in the Auction's trusted-top-up mode). Proceeds return to the
-    ///         tranche via the existing RevenueDistributor→`addRevenue` path,
-    ///         junior-first, epoch-deferred (design F3). `address(0)` ⇒ won
-    ///         collateral is held by the engine for admin recycle.
-    address public lqAuction;
-
-    /// @notice SET-ONCE guard for the backstop wiring.
-    bool internal _lqBackstopWired;
 
     /// @notice qnt:54 liq_fee.
     uint256 public liqFee;
@@ -544,25 +461,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     event LiquidationTimerCleared(uint256 indexed positionId, address indexed owner);
     event LiquidationSavedByDelay(uint256 indexed positionId, address indexed owner);
     event LiqQueueWalk(uint256 indexed positionId, bytes32 indexed asset, uint256 amountSold, uint256 amountReceived);
-    /// @notice W6 Stage 3 — emitted on `setLqBackstop` (SET-ONCE).
-    event LqBackstopWired(address registry, address transmuter, address auction);
-    /// @notice W6 Stage 3 — one per `(asset, tier)` backstop fill. `consumed` is
-    ///         the tranche CDT that repaid debt (burned); `juniorDraw`/`seniorDraw`
-    ///         split it junior-first (HP-47); `wonCollateral` is the collateral
-    ///         seized out of the position (consumed × (1 + premium), floored,
-    ///         capped) and delivered to `sink` for the HP-46B auction recycle.
-    ///         The (asset, junior) tranche is the proceeds beneficiary — proceeds
-    ///         return via the existing revenue path (F3), epoch-deferred.
-    event LqBackstopRecycled(
-        uint256 indexed positionId,
-        bytes32 indexed asset,
-        uint256 tier,
-        uint256 consumed,
-        uint256 juniorDraw,
-        uint256 seniorDraw,
-        uint256 wonCollateral,
-        address sink
-    );
     /// @notice REMEDIATION (Stream 4 / DV-3): emitted once per successful
     ///         venue recall (balance-delta > 0). `recalled` is the
     ///         measured (NOT venue-reported) amount.
@@ -707,26 +605,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         emit ResidualDustValueUpdated(prev, value);
     }
 
-    /// @notice W6 Stage 3 (PORT-ONLY N4) — SET-ONCE wiring for the
-    ///         transmuter-as-liquidator cascade backstop. Kept OUT of the 7-arg
-    ///         `initialize` on purpose (that signature is pinned by the deploy
-    ///         scripts + every LE unit test); this is the additive Stage-3 seam.
-    ///         `registry_` is the `LqProfileRegistry`; `transmuter_` is the
-    ///         Transmuter the engine draws pot CDT from; `auction_` is the HP-46B
-    ///         recycle sink (may be `address(0)` ⇒ won collateral held by the
-    ///         engine). Leaving `registry_`/`transmuter_` zero keeps `_step4b` a
-    ///         no-op. The engine must ALSO be wired as the registry's
-    ///         `liquidator` and the Transmuter's `liquidationConsumer`, and hold
-    ///         the CDT `BURNER_ROLE` (it burns the drawn CDT that repays debt).
-    function setLqBackstop(address registry_, address transmuter_, address auction_) external onlyOwner {
-        if (_lqBackstopWired) revert AlreadyInitialized();
-        lqRegistry = ILqProfileBackstop(registry_);
-        lqTransmuter = ITransmuterBackstop(transmuter_);
-        lqAuction = auction_;
-        _lqBackstopWired = true;
-        emit LqBackstopWired(registry_, transmuter_, auction_);
-    }
-
     // -----------------------------------------------------------------
     // Timelocked config — `_applyConfigChange`
     // -----------------------------------------------------------------
@@ -869,7 +747,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         p = _step9_feeTransfer(p);
         p = _step3_lqQueueTransfer(p);
         p = _step4_lqQueue(p);
-        p = _step4b_lqProfileBackstop(p);
         p = _step5_sellWall(p);
         p = _step6_debtUpdate(p);
         p = _step7_claimUpdate(p);
@@ -1599,139 +1476,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         p.perAssetRepayDenoms = dTrim;
         p.perAssetRepayAmounts = aTrim;
         return p;
-    }
-
-    // =================================================================
-    // Step 4b (W6 Stage 3, PORT-ONLY N4) — transmuter tranche-CDT backstop
-    // docs/W6-TRANSMUTER-LIQUIDATOR-DESIGN.md, HP-45/46/47/49/51.
-    // Runs AFTER _step4_lqQueue (competitive premium bids) and BEFORE
-    // _step5_sellWall + the bad-debt cascade (HP-45 ordering): a fixed/bounded-
-    // premium liquidity source one step deeper than the LiqQueue.
-    // =================================================================
-
-    /// @notice W6 Stage 3 — for each collateral asset still short of the repay
-    ///         target, consume `LqProfileRegistry` virtual depth ASCENDING by
-    ///         premium tier, draw the returned CDT from the Transmuter pot
-    ///         JUNIOR-FIRST (HP-47), burn it to repay debt at parity, seize the
-    ///         won collateral (consumed × (1 + premium)) out of the position, and
-    ///         route it to the HP-46B recycle sink (Auction) with the tranche as
-    ///         the proceeds beneficiary.
-    /// @dev    No-op when the backstop is unwired (`lqRegistry`/`lqTransmuter`
-    ///         zero) or there is no usable credit price — so every pre-W6 unit
-    ///         graph is behaviour-identical. `totalRepaid` is never allowed past
-    ///         `repayTarget` (each fill is capped at the remaining target AND the
-    ///         asset's remaining collateral value, mirroring `_step4_lqQueue`).
-    function _step4b_lqProfileBackstop(LiquidationPropagation memory p)
-        internal
-        returns (LiquidationPropagation memory)
-    {
-        ILqProfileBackstop reg = lqRegistry;
-        ITransmuterBackstop tm = lqTransmuter;
-        // Optional step — unwired ⇒ skip (identical to pre-W6 behaviour).
-        if (address(reg) == address(0) || address(tm) == address(0)) return p;
-        // Need a credit price to convert collateral ⇄ CDT-value. No price ⇒ skip.
-        if (p.creditPrice == 0) return p;
-
-        uint256 n = p.collateralAssets.length;
-        for (uint256 i = 0; i < n; i++) {
-            if (p.totalRepaid >= p.repayTarget) break;
-            if (p.collateralAmounts[i] == 0) continue;
-            if (i >= p.cAssetPrices.length || p.cAssetPrices[i] == 0) continue;
-
-            bytes32 asset = p.collateralAssets[i];
-
-            // HP-47 junior-first: the junior tranche's staked CDT is the
-            // queryable junior capacity. Draw junior up to this, senior after.
-            // Decremented as junior draws happen across the tiers for this asset.
-            (, uint256 juniorCap) = tm.trancheStates(asset, true);
-
-            // Consume tiers ascending (tier 1 = lowest premium ⇒ best for the
-            // borrower). Each tier's `consumed` is bounded by the registry's
-            // never-overstate clamp (pot × 80%); we respect it exactly.
-            for (uint256 tier = 1; tier <= LQ_TIER_COUNT; tier++) {
-                if (p.totalRepaid >= p.repayTarget) break;
-
-                // Cap the ask at BOTH the remaining target AND this asset's
-                // remaining collateral value (CDT-equiv), so a rich tranche can
-                // neither overshoot repayTarget nor win more collateral than the
-                // position holds. Same guard shape as _step4_lqQueue.
-                uint256 stillNeeded = p.repayTarget - p.totalRepaid;
-                uint256 assetCdtEquiv =
-                    MembraneMath.mulRatio(p.collateralAmounts[i], p.cAssetPrices[i], p.creditPrice);
-                if (stillNeeded > assetCdtEquiv) stillNeeded = assetCdtEquiv;
-                if (stillNeeded == 0) break;
-
-                uint256 consumed = reg.liquidationEvent(asset, tier, stillNeeded);
-                if (consumed == 0) continue;
-                // Defensive: never let the registry over-report past the cap.
-                if (consumed > stillNeeded) consumed = stillNeeded;
-
-                // --- Draw JUNIOR-FIRST from the transmuter pot into the engine.
-                uint256 juniorDraw = consumed <= juniorCap ? consumed : juniorCap;
-                uint256 seniorDraw = consumed - juniorDraw;
-                if (juniorDraw > 0) {
-                    tm.drawForLiquidation(asset, true, juniorDraw);
-                    juniorCap -= juniorDraw;
-                }
-                if (seniorDraw > 0) {
-                    tm.drawForLiquidation(asset, false, seniorDraw);
-                }
-
-                // The drawn CDT repaid `consumed` of debt. Burn it (parity with
-                // how the LiqQueue burns bidder CDT and the sell-wall router
-                // burns swap proceeds) so CDT supply tracks the debt decrement.
-                // Skipped only in the accounting-only test graph (no cdtToken).
-                IERC20 cdt = cdtToken;
-                if (address(cdt) != address(0)) {
-                    Tokenfactory.burn(cdt, address(this), consumed);
-                }
-                p.totalRepaid += consumed;
-
-                // --- Won collateral = consumed × (1 + premium), floored
-                //     (pro-protocol), capped at the collateral that remains.
-                //     Priced at the SAME liquidation creditPrice/cAssetPrices the
-                //     rest of the cascade uses — NEVER a fresh exit oracle (HP-46).
-                uint256 premiumWad = _tierPremiumWad(tier);
-                uint256 wonCdtValue = consumed
-                    + MembraneMath.mulRatio(consumed, premiumWad, MembraneConstants.DECIMAL_FRACTIONAL);
-                uint256 wonColl = MembraneMath.mulRatio(wonCdtValue, p.creditPrice, p.cAssetPrices[i]);
-                if (wonColl > p.collateralAmounts[i]) wonColl = p.collateralAmounts[i];
-
-                if (wonColl > 0) {
-                    // HP-46B recycle: deliver the won collateral to the Auction
-                    // sink (or hold in-engine if unset). The engine is NOT an
-                    // authorized startAuction caller, so the owner/keeper lists it
-                    // in trusted-top-up mode; proceeds return to the (asset,
-                    // junior) tranche via the existing revenue path, epoch-
-                    // deferred (F3). The event records the beneficiary split.
-                    address sink = lqAuction != address(0) ? lqAuction : address(this);
-                    ICollateralFeeExtractor ext = feeExtractor;
-                    if (address(ext) != address(0)) {
-                        ext.pullFee(p.positionId, p.positionOwner, asset, wonColl, sink);
-                    }
-                    // The collateral leaves the position regardless of extractor
-                    // wiring (mirrors _step4_lqQueue's accounting-only branch).
-                    p.collateralAmounts[i] = wonColl >= p.collateralAmounts[i]
-                        ? 0
-                        : p.collateralAmounts[i] - wonColl;
-
-                    emit LqBackstopRecycled(
-                        p.positionId, asset, tier, consumed, juniorDraw, seniorDraw, wonColl, sink
-                    );
-                }
-            }
-        }
-        return p;
-    }
-
-    /// @notice W6 Stage 3 — the code-immutable, non-discretionary premium (WAD)
-    ///         for a backstop tier. Ascending by tier so tier 1 is the cheapest
-    ///         fill for the borrower. Every branch MUST stay ≤
-    ///         `LQ_BACKSTOP_MAX_PREMIUM_WAD` (HP-47 "premium fixed/bounded").
-    function _tierPremiumWad(uint256 tier) internal pure returns (uint256) {
-        if (tier == 1) return 1e16; // 1%
-        if (tier == 2) return 5e16; // 5%
-        return 1e17; // 10% (tier 3)
     }
 
     // =================================================================
