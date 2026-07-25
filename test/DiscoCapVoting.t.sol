@@ -89,6 +89,10 @@ contract DiscoCapVotingTest is Test {
     address internal constant ACQ = address(0xACC);
 
     bytes32 internal constant ATOM = bytes32("uatom");
+    /// @dev Second denom — the path-independence test needs two independent
+    ///      glide clocks running under identical votes and identical elapsed
+    ///      time, differing only in how often the crank was called.
+    bytes32 internal constant OSMO = bytes32("uosmo");
 
     function setUp() public {
         mbrn = new MembraneToken("MBRN", "MBRN", OWNER);
@@ -214,13 +218,24 @@ contract DiscoCapVotingTest is Test {
     }
 
     // -----------------------------------------------------------------
-    // Guardrail (b): ASYMMETRIC rate limit — increases braked in magnitude
-    // AND cadence, decreases immediate and unclamped.
-    // (Owner ruling 2026-07-25: a decrease removes risk; rate-limiting it
-    // forced a ~70-day wait to cut a cap 90%.)
+    // Guardrail (b): CONTINUOUS SYMMETRIC GLIDE — 20% per 7 days, in BOTH
+    // directions, accruing with wall-clock time, with NO cadence gate.
+    //
+    // Owner ruling 2026-07-25 (superseding the asymmetric clamp shipped
+    // earlier the SAME day): "shouldnt it work like the LTVs that accrue
+    // overtime. I dont think we can make the decreases instant, if the manager
+    // wants to exit they're gonna have to withdraw. Any instant changes make
+    // the mechanism risky and having slow accrual simply means managers can't
+    // vote near the edge of risk in the first place."
+    //
+    // The cap was never the risk-EXIT tool — WITHDRAWAL is. Cutting a cap only
+    // blocks NEW borrowing and never touches existing debt, so instant
+    // decreases bought little and armed a weapon (vote low, fire the cut,
+    // revote high). Slow movement in BOTH directions is the DISCIPLINING
+    // mechanism. Do NOT re-introduce instant decreases.
     // -----------------------------------------------------------------
 
-    function test_b_rateLimitClampsUpwardMove() public {
+    function test_b_glideClampsUpwardMove() public {
         _deposit(ALICE, ATOM, 100e18);
         _commit();
         cdp.seedCap(ATOM, 1000e18); // pre-existing cap
@@ -229,70 +244,76 @@ contract DiscoCapVotingTest is Test {
         voting.castVote(ATOM, 100_000e18); // wildly above +20%
 
         uint256 applied = voting.applyCap(ATOM);
-        // +20% of 1000e18 = 1200e18.
-        assertEq(applied, 1200e18, "upward move clamped to +20%/epoch");
+        // +20% of 1000e18 = 1200e18 — one period's worth of allowance.
+        assertEq(applied, 1200e18, "upward move glides at most +20%/period");
         assertEq(cdp.capOf(ATOM), 1200e18);
     }
 
-    /// @dev ASYMMETRY: a decrease is NOT rate-limited. The voted value lands in
-    ///      full on the first call — the old symmetric clamp would have stopped
-    ///      at 800e18 (-20%) and needed dozens of epochs to reach 1e18.
-    function test_b_decreasePassesThroughUnclamped() public {
+    /// @dev SYMMETRY: the SAME magnitude bound applies up and down. The
+    ///      allowance is a function of the live cap and elapsed time only —
+    ///      the SIGN of the move is not an input to it.
+    function test_b_glideIsSymmetricInBothDirections() public {
         _deposit(ALICE, ATOM, 100e18);
         _commit();
         cdp.seedCap(ATOM, 1000e18);
 
+        // UP from 1000: a wildly high vote buys +20% and no more.
         vm.prank(ALICE);
-        voting.castVote(ATOM, 1e18); // a 99.9% cut
+        voting.castVote(ATOM, 100_000e18);
+        uint256 up = voting.applyCap(ATOM);
+        assertEq(up, 1200e18, "up move bounded at +20%/period");
 
-        uint256 applied = voting.applyCap(ATOM);
-        assertEq(applied, 1e18, "decrease applies in full, unclamped");
-        assertEq(cdp.capOf(ATOM), 1e18);
+        // Reset to the same prior and let a full period accrue again.
+        cdp.seedCap(ATOM, 1000e18);
+        skip(voting.GLIDE_PERIOD_S());
+
+        // DOWN from 1000: a 99.9999% cut buys -20% and no more. The old
+        // asymmetric build landed this at 1 in a single call.
+        vm.prank(ALICE);
+        voting.castVote(ATOM, 1);
+        uint256 down = voting.applyCap(ATOM);
+        assertEq(down, 800e18, "down move bounded at -20%/period - NOT unclamped");
+        assertEq(cdp.capOf(ATOM), 800e18);
+
+        assertEq(up - 1000e18, 1000e18 - down, "identical magnitude bound both ways");
     }
 
-    /// @dev The epoch cadence gates INCREASES only. A decrease may land at any
-    ///      time, including inside an epoch that just consumed an increase.
-    function test_b_epochCadenceEnforcedForIncreasesOnly() public {
+    /// @dev There is no cadence and no slot to consume: `applyCap` never
+    ///      reverts for being "too soon", it simply moves by whatever has
+    ///      accrued — which at zero elapsed is zero. Movement is strictly
+    ///      pro-rata in elapsed time.
+    function test_b_glideAllowanceAccruesProRataWithTime() public {
         _deposit(ALICE, ATOM, 100e18);
         _commit();
         cdp.seedCap(ATOM, 1000e18);
         vm.prank(ALICE);
         voting.castVote(ATOM, 100_000e18);
 
-        voting.applyCap(ATOM); // 1200e18 (+20%)
-        // A second INCREASE within the same epoch reverts.
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                DiscoCapVoting.EpochNotElapsed.selector, ATOM, block.timestamp + voting.EPOCH_S()
-            )
-        );
-        voting.applyCap(ATOM);
+        // Consume the standing allowance; the clock is now anchored at `now`.
+        assertEq(voting.applyCap(ATOM), 1200e18);
 
-        // ...but a DECREASE in that same epoch is accepted immediately.
-        vm.prank(ALICE);
-        voting.castVote(ATOM, 500e18);
-        assertEq(voting.applyCap(ATOM), 500e18, "decrease is not epoch-gated");
-        assertEq(cdp.capOf(ATOM), 500e18);
+        // Immediately again: zero elapsed ⇒ zero allowance ⇒ no movement, and
+        // crucially NO REVERT (the old EpochNotElapsed gate is gone).
+        assertEq(voting.applyCap(ATOM), 1200e18, "zero elapsed moves nothing");
+        assertEq(cdp.capOf(ATOM), 1200e18, "CDP untouched");
+        assertEq(voting.accruedElapsed(ATOM), 0, "no allowance accrued yet");
 
-        // The decrease stamped the clock, so the next INCREASE is braked again.
-        vm.prank(ALICE);
-        voting.castVote(ATOM, 100_000e18);
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                DiscoCapVoting.EpochNotElapsed.selector, ATOM, block.timestamp + voting.EPOCH_S()
-            )
-        );
-        voting.applyCap(ATOM);
+        // A QUARTER period ⇒ a quarter of the 20% allowance = +5%.
+        skip(voting.GLIDE_PERIOD_S() / 4);
+        assertEq(voting.accruedElapsed(ATOM), voting.GLIDE_PERIOD_S() / 4, "elapsed tracked");
+        assertEq(voting.applyCap(ATOM), 1200e18 + 1200e18 / 20, "quarter period => +5%");
 
-        // After an epoch the cap steps again (+20% of 500e18 = 600e18).
-        skip(voting.EPOCH_S());
-        assertEq(voting.applyCap(ATOM), 600e18, "next epoch steps up +20%");
+        // HALF a period ⇒ +10% off the new live cap.
+        uint256 mid = cdp.capOf(ATOM);
+        skip(voting.GLIDE_PERIOD_S() / 2);
+        assertEq(voting.applyCap(ATOM), mid + mid / 10, "half period => +10%");
     }
 
-    /// @dev The crisis path the asymmetry exists for: a live cap, the
-    ///      deposit-weighted risk-bearers swing to ~0, and ONE `applyCap`
-    ///      lands it — mid-epoch, no waiting.
-    function test_b_crisisCapCollapsesInOneCall() public {
+    /// @dev INVERTED from `test_b_crisisCapCollapsesInOneCall` (deleted design).
+    ///      A unanimous swing to ~0 does NOT collapse the cap: it glides, one
+    ///      bounded step per period. The cap is not the crisis lever —
+    ///      withdrawal is — and instant cuts were a manipulation weapon.
+    function test_b_crisisCapGlidesItDoesNotCollapse() public {
         _deposit(ALICE, ATOM, 100e18);
         _deposit(BOB, ATOM, 300e18);
         _commit();
@@ -304,24 +325,146 @@ contract DiscoCapVotingTest is Test {
         voting.castVote(ATOM, 1_000_000e18);
         assertEq(voting.applyCap(ATOM), 1_000_000e18, "cap seeded at X");
 
-        // The asset depegs. Both risk-bearers swing to ~0 in the SAME epoch.
+        // The asset depegs. Both risk-bearers swing to ~0.
         vm.prank(ALICE);
         voting.castVote(ATOM, 1);
         vm.prank(BOB);
         voting.castVote(ATOM, 1);
 
-        // ONE call, no warp. Under the old symmetric ±20%/7d clamp this same
-        // move needed ~62 epochs (0.8^62 ≈ 1e-6) ≈ 434 days; even a mere 90%
-        // cut needed ~10 epochs ≈ 70 days.
-        uint256 applied = voting.applyCap(ATOM);
-        assertEq(applied, 1, "cap collapses to ~0 in a single call");
-        assertEq(cdp.capOf(ATOM), 1, "CDP sees the collapsed cap immediately");
+        // One period buys exactly -20%, no matter how far the target is.
+        skip(voting.GLIDE_PERIOD_S());
+        assertEq(voting.applyCap(ATOM), 800_000e18, "one period => at most -20%");
+        assertEq(cdp.capOf(ATOM), 800_000e18, "CDP sees the GLIDED cap, not the target");
+
+        // Reaching the target takes MANY periods: the cap tracks 0.8^n.
+        for (uint256 i = 0; i < 10; ++i) {
+            skip(voting.GLIDE_PERIOD_S());
+            voting.applyCap(ATOM);
+        }
+        // 0.8^11 = 0.08589934592.
+        assertEq(cdp.capOf(ATOM), 85_899_345_920_000_000_000_000, "cap follows 0.8^n, 11 periods in");
+        assertGt(cdp.capOf(ATOM), 1, "11 periods (77 days) still has not reached the target");
     }
 
-    /// @dev ANTI-GRIEF: a no-op `applyCap` must not touch the epoch clock.
-    ///      Otherwise anyone could spam it to keep resetting `lastApplyAt` and
-    ///      permanently block every legitimate increase.
-    function test_b_noOpApplyDoesNotMoveEpochClock() public {
+    /// @dev ACCRUAL CAP (`MAX_ACCRUAL_S`): idling does not bank allowance.
+    ///      Without this clamp an asset left un-cranked for a year would let
+    ///      ONE call move the cap by a year's worth — exactly the instant jump
+    ///      the glide exists to prevent.
+    function test_b_idlingCannotBuyABigJump() public {
+        _deposit(ALICE, ATOM, 100e18);
+        _commit();
+        cdp.seedCap(ATOM, 1000e18);
+        vm.prank(ALICE);
+        voting.castVote(ATOM, 100_000e18);
+        assertEq(voting.applyCap(ATOM), 1200e18); // clock anchored at now
+
+        // Idle a full YEAR (52 periods) without cranking.
+        skip(52 * voting.GLIDE_PERIOD_S());
+        assertEq(voting.accruedElapsed(ATOM), voting.MAX_ACCRUAL_S(), "accrual clamps at ONE period");
+        assertEq(voting.MAX_ACCRUAL_S(), voting.GLIDE_PERIOD_S(), "MAX_ACCRUAL_S is one period");
+
+        // The single call that follows still buys ONE period of movement.
+        uint256 applied = voting.applyCap(ATOM);
+        assertEq(applied, 1440e18, "a year idle => still only +20%");
+        // Unclamped this would have been 1200 + 52·20% = 13,680e18.
+        assertLt(applied, 13_680e18, "a year of idling did NOT bank a year of allowance");
+    }
+
+    /// @dev PATH INDEPENDENCE / ANTI-GRIEF. Two identical assets, identical
+    ///      votes, identical elapsed time; one is cranked 20 times across the
+    ///      period, the other exactly once at the end. They land within ~2%.
+    ///      Spamming the crank can never PREVENT movement (that was the whole
+    ///      griefing surface a cadence gate created) and never buys a
+    ///      materially bigger move either.
+    function test_b_spammedCranksArePathIndependent() public {
+        _deposit(ALICE, ATOM, 100e18);
+        _deposit(ALICE, OSMO, 100e18);
+        _commit();
+        cdp.seedCap(ATOM, 1000e18);
+        cdp.seedCap(OSMO, 1000e18);
+
+        vm.prank(ALICE);
+        voting.castVote(ATOM, 100_000e18);
+        vm.prank(ALICE);
+        voting.castVote(OSMO, 100_000e18);
+
+        // Consume the standing allowance on BOTH at the same instant so the two
+        // clocks start together.
+        assertEq(voting.applyCap(ATOM), 1200e18);
+        assertEq(voting.applyCap(OSMO), 1200e18);
+
+        uint256 start = cdp.capOf(ATOM);
+        uint256 period = voting.GLIDE_PERIOD_S();
+
+        // ATOM: 20 cranks spread evenly across one period.
+        uint256 prev = start;
+        for (uint256 i = 0; i < 20; ++i) {
+            skip(period / 20);
+            uint256 now_ = voting.applyCap(ATOM);
+            assertGt(now_, prev, "every crank still moves the cap - spam cannot freeze it");
+            prev = now_;
+        }
+        uint256 spammed = cdp.capOf(ATOM);
+
+        // OSMO: ONE crank, same wall-clock instant.
+        uint256 single = voting.applyCap(OSMO);
+        assertEq(single, 1440e18, "single call => +20% of 1200e18");
+
+        // Same period, same votes ⇒ ~the same cap. Continuous re-accrual
+        // compounds slightly (e^0.2 = 1.2214 vs 1.20), so spamming buys a
+        // little MORE, never less, and never zero. Measured here:
+        // 1464.228047937560189374e18 spammed vs 1440e18 single = +1.68%.
+        assertGe(spammed, single, "spamming never LOSES movement");
+        assertApproxEqRel(spammed, single, 3e16, "20 cranks ~= 1 crank, within 3%");
+    }
+
+    /// @dev THE HEADLINE — TRANSIENT VOTE MANIPULATION IS WORTHLESS. The
+    ///      applied cap is a TIME-INTEGRAL of the vote: swinging hard, cranking
+    ///      immediately and reverting buys only the allowance that has actually
+    ///      elapsed. Only SUSTAINED conviction moves a cap.
+    function test_b_transientVoteManipulationIsWorthless() public {
+        _deposit(ALICE, ATOM, 100e18);
+        _deposit(BOB, ATOM, 300e18); // BOB is 75% of the weight
+        _commit();
+
+        vm.prank(ALICE);
+        voting.castVote(ATOM, 1_000_000e18);
+        vm.prank(BOB);
+        voting.castVote(ATOM, 1_000_000e18);
+        assertEq(voting.applyCap(ATOM), 1_000_000e18, "cap established, clock anchored");
+
+        // One hour later BOB swings to ~0, cranks, and reverts in the same
+        // breath. Under the previous (instant-decrease) design this single
+        // sequence dragged the cap to the weighted average — a 75% cut — and
+        // then let him revote it straight back up.
+        skip(1 hours);
+        vm.prank(BOB);
+        voting.castVote(ATOM, 1);
+        uint256 moved = voting.applyCap(ATOM);
+        vm.prank(BOB);
+        voting.castVote(ATOM, 1_000_000e18); // vote reverted
+
+        uint256 movement = 1_000_000e18 - moved;
+        // Exactly one hour of allowance: 20% · 1h/7d = 0.119% of the cap.
+        assertEq(
+            movement, 1_000_000e18 * 2 / 10 * 1 hours / voting.GLIDE_PERIOD_S(), "exactly one hour of allowance"
+        );
+        assertLt(movement * 1e18 / 1_000_000e18, 12e14, "the swing bought < 0.12% of the cap");
+
+        // And it is not even sticky: with the vote reverted the cap glides
+        // straight back. (It takes marginally MORE than the hour it took to
+        // move, because the allowance is a fraction of the now-smaller live
+        // cap — manipulation is never even free to undo.)
+        skip(2 hours);
+        assertEq(voting.applyCap(ATOM), 1_000_000e18, "reverted vote => cap glides back");
+    }
+
+    /// @dev The no-op early return is still LOAD-BEARING, for a NEW reason: it
+    ///      protects ACCRUAL. Stamping `lastApplyAt` on a call that moved
+    ///      nothing would discard the glide allowance earned since the last
+    ///      real move, so anyone could FREEZE a cap by spamming zero-movement
+    ///      cranks every block.
+    function test_b_noOpApplyDoesNotMoveAccrualClock() public {
         _deposit(ALICE, ATOM, 100e18);
         _commit();
         cdp.seedCap(ATOM, 1000e18);
@@ -336,24 +479,27 @@ contract DiscoCapVotingTest is Test {
             assertEq(voting.lastApplyAt(ATOM), 0, "no-op must not stamp the clock");
         }
 
-        // A legitimate increase therefore still lands right away.
+        // A legitimate move therefore still lands with its FULL allowance.
         vm.prank(ALICE);
         voting.castVote(ATOM, 1200e18);
-        assertEq(voting.applyCap(ATOM), 1200e18, "grief attempts did not block the increase");
+        assertEq(voting.applyCap(ATOM), 1200e18, "grief attempts did not eat the accrual");
         uint256 stamped = voting.lastApplyAt(ATOM);
-        assertEq(stamped, block.timestamp, "a real move does stamp the clock");
+        assertEq(stamped, vm.getBlockTimestamp(), "a real move does stamp the clock");
 
-        // Same guard after a real apply: spamming no-ops mid-epoch neither
-        // reverts nor pushes the clock forward.
-        skip(voting.EPOCH_S());
-        for (uint256 i = 0; i < 3; ++i) {
+        // Now the load-bearing case: spam no-ops for a whole period. If they
+        // stamped, the allowance would reset every block and the cap could
+        // never move again.
+        for (uint256 i = 0; i < 7; ++i) {
+            skip(1 days);
             assertEq(voting.applyCap(ATOM), 1200e18, "still a no-op");
             assertEq(voting.lastApplyAt(ATOM), stamped, "clock unchanged by no-ops");
         }
-        // ...and the next increase is available immediately (epoch elapsed).
+        assertEq(voting.accruedElapsed(ATOM), voting.MAX_ACCRUAL_S(), "a full period survived the spam");
+
+        // ...and the full period's allowance is intact.
         vm.prank(ALICE);
         voting.castVote(ATOM, 100_000e18);
-        assertEq(voting.applyCap(ATOM), 1440e18, "+20% of 1200e18 after one epoch");
+        assertEq(voting.applyCap(ATOM), 1440e18, "+20% of 1200e18 after one un-eaten period");
     }
 
     // -----------------------------------------------------------------
@@ -460,11 +606,24 @@ contract DiscoCapVotingTest is Test {
         voting.clearVote(ATOM);
         assertEq(voting.weightedAverage(ATOM), 1000e18, "only ALICE remains");
 
-        // From prior 1750e18, target 1000e18 is a -43% move. It is a DECREASE,
-        // so it lands in full and in the SAME epoch (the old symmetric clamp
-        // stopped at -20% = 1400e18 and needed another epoch to continue).
-        uint256 applied = voting.applyCap(ATOM);
-        assertEq(applied, 1000e18, "decrease lands on the lone remaining vote immediately");
+        // From prior 1750e18, target 1000e18 is a -43% move — more than one
+        // period of glide, so it takes two. Immediately after the genesis apply
+        // nothing has accrued, so the crank is a silent no-op (no revert).
+        assertEq(voting.applyCap(ATOM), 1750e18, "no allowance accrued yet");
+
+        // One period ⇒ -20% = 1400e18, still short of the target.
+        skip(voting.GLIDE_PERIOD_S());
+        assertEq(voting.applyCap(ATOM), 1400e18, "first period glides -20%");
+        assertEq(cdp.capOf(ATOM), 1400e18);
+
+        // A second period: 1400·0.8 = 1120, still above the 1000 target, so the
+        // glide (not the target) is what binds.
+        skip(voting.GLIDE_PERIOD_S());
+        assertEq(voting.applyCap(ATOM), 1120e18, "second period glides another -20%");
+
+        // A third period finally lands on the target.
+        skip(voting.GLIDE_PERIOD_S());
+        assertEq(voting.applyCap(ATOM), 1000e18, "target reached on the third period");
         assertEq(cdp.capOf(ATOM), 1000e18);
     }
 

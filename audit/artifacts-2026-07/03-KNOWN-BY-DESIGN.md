@@ -206,35 +206,58 @@ Deposit-pro-rata supply-cap voting — **no Rust / CosmWasm analogue** (honey-po
   mirroring `LtvDisco.queryAverageLTV` and `CuratorRegistry.avoidanceRate`). Do NOT flag the extra contract,
   the CDP seam, or the off-chain-fed voter set as missing-Rust or an incomplete wire. → Source: HP-41; §A7.
 
-- **A fresh or exiting deposit confers ZERO cap-vote weight; a cap INCREASE can move only a bounded fraction
-  per epoch while a DECREASE is unbounded and un-gated; and a voted value above
-  `MembraneConstants.SUPPLY_CAP_SANITY_BOUND` is silently capped, never applied verbatim.** → The four HP-41
-  guardrails: (a) `committedWeight` counts only deposits aged ≥ `COMMITMENT_PERIOD_S` (14d) and subtracts
-  pending-unstake VT — a whale cannot deposit→vote→exit; (b) **ASYMMETRIC** rate limit —
-  `DiscoCapVoting._clampToRateLimit` brakes an INCREASE to `MAX_CAP_INCREASE_PER_EPOCH_WAD` (20%) off the
-  LIVE CDP cap and `applyCap` gates it to ≤ once per `EPOCH_S` (7d), while a DECREASE bypasses BOTH the
-  magnitude clamp and the cadence gate; (c) `SUPPLY_CAP_SANITY_BOUND` is an OVERFLOW-SANITY bound
-  (`type(uint128).max`), NOT an economic ceiling — clamped in `DiscoCapVoting` AND re-enforced in
-  `Cdp.setVotedSupplyCap` (defense in depth); (d) the HP-40 skin metric (`FrontendLens.managerSkin`) is
-  emitted in `CapVoted` and returned by `voteOf`, so a cap vote is never read without the proposer's skin.
-  `Cdp.setSupplyCapVoter` is SET-ONCE and the seam reverts `NotSupplyCapVoter` while unwired. Do NOT flag the
-  zero-weight-fresh-deposit, the unclamped decrease, the no-op early return in `applyCap`, or the per-epoch
-  cap on cap INCREASES as bugs — they are the mitigation. → Source: HP-41 (a)-(d); §A7;
-  `specs/CAPITAL_LOSS_SURFACE.md` HP-A11.
+- **A fresh or exiting deposit confers ZERO cap-vote weight; EVERY cap move — up OR down — is bounded by a
+  continuously-accruing glide allowance; and a voted value above `MembraneConstants.SUPPLY_CAP_SANITY_BOUND`
+  is silently capped, never applied verbatim.** → The four HP-41 guardrails: (a) `committedWeight` counts
+  only deposits aged ≥ `COMMITMENT_PERIOD_S` (14d) and subtracts pending-unstake VT — a whale cannot
+  deposit→vote→exit; (b) **CONTINUOUS SYMMETRIC GLIDE** — `DiscoCapVoting._glideToward` moves the live CDP
+  cap toward the voted average by at most `prior · MAX_CAP_MOVE_PER_PERIOD_WAD (20%) · elapsed /
+  GLIDE_PERIOD_S (7d)`, identically in BOTH directions, with `elapsed` clamped to `MAX_ACCRUAL_S` (one
+  period). There is NO cadence gate and NO `EpochNotElapsed` error — `applyCap` is freely callable by anyone
+  at any time and simply moves by whatever has accrued (zero elapsed ⇒ zero movement, returned quietly);
+  (c) `SUPPLY_CAP_SANITY_BOUND` is an OVERFLOW-SANITY bound (`type(uint128).max`), NOT an economic ceiling —
+  clamped in `DiscoCapVoting` AND re-enforced in `Cdp.setVotedSupplyCap` (defense in depth); (d) the HP-40
+  skin metric (`FrontendLens.managerSkin`) is emitted in `CapVoted` and returned by `voteOf`, so a cap vote
+  is never read without the proposer's skin. `Cdp.setSupplyCapVoter` is SET-ONCE and the seam reverts
+  `NotSupplyCapVoter` while unwired. Do NOT flag the zero-weight-fresh-deposit, the RATE-LIMITED DECREASE,
+  the no-op early return in `applyCap`, the absence of a cadence gate, or the `MAX_ACCRUAL_S` clamp as bugs
+  — they are the mitigation. → Source: HP-41 (a)-(d); §A7; `specs/CAPITAL_LOSS_SURFACE.md` HP-A11.
 
-- **OWNER RULING 2026-07-25 — "asymmetric clamp and drop the ceiling."** Two properties of the original
-  HP-41 build were ruled defects and changed: (1) the ±20%/7d clamp was SYMMETRIC, so it rate-limited RISK
-  REDUCTION — halving a cap took ~3 epochs (~21d) and a 90% cut ~10 epochs (~70d); if an asset depegs the
-  deposit-weighted risk-bearers could unanimously want the cap at zero and be forced to wait ten weeks. An
-  increase ADDS risk and deserves a brake; a decrease REMOVES risk and must be immediate. (2) There is NO
-  governance in this system, so the immutable economic ceiling `MAX_SUPPLY_CAP = 1e30` (only ≈1e12 whole
-  units of an 18-decimal asset) was a wall nobody could ever move; it was renamed
-  `SUPPLY_CAP_SANITY_BOUND` and raised to `type(uint128).max`, where only a bug can reach it. Residual risk
-  is bounded by the increase-only rate limit plus the deposit-weighted vote itself (the voters ARE the
-  loss-bearers). Do NOT "restore symmetry" or re-introduce an economic ceiling. Note the ANTI-GRIEF no-op
-  guard this requires: `applyCap` returns early WITHOUT stamping `lastApplyAt` when the computed cap equals
-  the live cap, otherwise anyone could spam a no-op crank to reset the epoch clock and block every future
-  increase. → Source: dated owner ruling 2026-07-25; HP-41 (b)/(c); §A7.
+- **OWNER RULING 2026-07-25 (SECOND, SUPERSEDING) — the cap is a CONTINUOUS SYMMETRIC GLIDE.** Owner,
+  verbatim: *"shouldnt it work like the LTVs that accrue overtime. I dont think we can make the decreases
+  instant, if the manager wants to exit they're gonna have to withdraw. Any instant changes make the
+  mechanism risky and having slow accrual simply means managers can't vote near the edge of risk in the
+  first place."* This REVERSES the asymmetric clamp shipped earlier the SAME DAY in `c6c7fed` (see the
+  superseded entry below). Rationale, so nobody reinstates instant decreases: (1) **the cap was never the
+  risk-EXIT tool — WITHDRAWAL is.** Cutting a cap only blocks NEW borrowing; it does not touch a single unit
+  of existing debt, so the "instant crisis response" the asymmetry bought was largely illusory. (2) **Instant
+  movement in ANY direction is a WEAPON** — vote low, fire the cut, revote high. (3) **Slow movement in BOTH
+  directions is the DISCIPLINING mechanism**: if you cannot yank a cap back, you do not vote near the edge of
+  risk in the first place. The precedent is `LtvDisco.queryAverageLTV` (`contracts/LtvDisco.sol:1700`), a
+  PURE VIEW where the LTV *is* `assetTotalMbrn / assetTotalVT` — continuous, no epoch, no apply step. Caps
+  need an EXPLICIT glide because a cap vote has a degree of freedom the LTV lacks: the WEIGHT is
+  capital-bound (14-day cooldown to exit) but the VOTED NUMBER is free, so it can flip without moving any
+  capital. The property this buys: **the applied cap is a TIME-INTEGRAL of the vote** — voting hard,
+  cranking, and reverting moves the cap by one tick of elapsed allowance (measured: a 75%-weight voter
+  swinging to ~0 and cranking one hour later moved the cap 0.119%). Only SUSTAINED conviction moves a cap.
+  Two clamps are load-bearing and must not be removed: `MAX_ACCRUAL_S = GLIDE_PERIOD_S` (idling a year must
+  not bank a year of allowance for one jump) and the `applied == prior` early return — now a CORRECTNESS
+  guard, not an anti-grief one, because stamping on a no-op would DISCARD accrued allowance and let anyone
+  freeze a cap by spamming. The ceiling ruling from the first 2026-07-25 entry STANDS and is now stronger:
+  nothing can jump in either direction. Do NOT re-introduce instant decreases, a cadence gate, or an economic
+  ceiling. → Source: dated owner ruling 2026-07-25 (second); HP-41 (b)/(c); §A7.
+
+- **SUPERSEDED (same day, 2026-07-25) — "asymmetric clamp and drop the ceiling."** Recorded for provenance
+  only; the clamp half was reversed hours later by the glide ruling above. Two properties of the ORIGINAL
+  HP-41 build were ruled defects: (1) the ±20%/7d clamp was SYMMETRIC, so it rate-limited RISK REDUCTION —
+  halving a cap took ~3 epochs (~21d) and a 90% cut ~10 epochs (~70d); the fix made decreases instant and
+  un-gated. **That half is DEAD** — see the glide ruling: the cap does not remove existing risk, so buying
+  instant cuts was not worth arming the vote-low/cut/revote-high weapon, and the resulting freely-callable
+  `applyCap` had to be defended with a cadence-gate carve-out that the glide simply does not need.
+  (2) There is NO governance in this system, so the immutable economic ceiling `MAX_SUPPLY_CAP = 1e30` (only
+  ≈1e12 whole units of an 18-decimal asset) was a wall nobody could ever move; it was renamed
+  `SUPPLY_CAP_SANITY_BOUND` and raised to `type(uint128).max`, where only a bug can reach it. **That half
+  STANDS.** → Source: dated owner ruling 2026-07-25 (first, clamp half superseded); HP-41 (b)/(c); §A7.
 
 ## Curator layer — W6 Stage 3 (PORT-ONLY; added 2026-07-22, REWORKED 2026-07-24)
 

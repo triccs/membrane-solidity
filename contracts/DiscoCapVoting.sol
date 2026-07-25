@@ -46,7 +46,7 @@ interface IFrontendLensSkin {
 /// @notice The CDP supply-cap seam. `setVotedSupplyCap` is the SET-ONCE-wired
 ///         authorized-writer entrypoint added for HP-41 (gated by
 ///         `onlySupplyCapVoter` on the CDP side); the two read getters resolve
-///         the live cap that the per-epoch rate limit bounds against.
+///         the live cap that the glide bounds against.
 interface ICdpCapSink {
     function setVotedSupplyCap(bytes32 denom, uint256 cap) external;
     function supplyCapIndex(bytes32 denom) external view returns (uint256);
@@ -81,11 +81,14 @@ interface ICdpCapSink {
 ///             deposit younger than COMMITMENT_PERIOD_S carries zero weight
 ///             (a whale cannot deposit → vote → exit), and VT reserved by a
 ///             pending unstake is excluded (stake on its way out);
-///         (b) ASYMMETRIC per-epoch rate limit on cap INCREASES ONLY — an
-///             increase moves at most MAX_CAP_INCREASE_PER_EPOCH_WAD off the
-///             live CDP cap and at most once per EPOCH_S; a DECREASE is
-///             immediate and unclamped (it removes risk — see
-///             `_clampToRateLimit`);
+///         (b) CONTINUOUS SYMMETRIC GLIDE, bounded at 20% / 7 days, with NO
+///             per-call gate — the applied cap moves toward the voted average
+///             by an allowance that ACCRUES with wall-clock time
+///             (MAX_CAP_MOVE_PER_PERIOD_WAD per GLIDE_PERIOD_S, accrual capped
+///             at one period), in BOTH directions. `applyCap` is therefore
+///             freely callable by anyone at any time; the applied cap is a
+///             TIME-INTEGRAL of the vote, so only SUSTAINED conviction moves
+///             it (see `_glideToward`);
 ///         (c) `MembraneConstants.SUPPLY_CAP_SANITY_BOUND` is an
 ///             OVERFLOW-SANITY bound, NOT an economic ceiling — the applied
 ///             cap is min(voted, bound), enforced here AND again at the CDP
@@ -117,14 +120,25 @@ contract DiscoCapVoting {
     ///         deposit→vote→exit whale is exposed ≥28 days.
     uint256 public constant COMMITMENT_PERIOD_S = 14 days;
 
-    /// @notice (b) length of a cap-change epoch. The applied cap INCREASES at
-    ///         most once per epoch. Decreases are not epoch-gated.
-    uint256 public constant EPOCH_S = 7 days;
+    /// @notice (b) the reference period over which a full glide allowance
+    ///         accrues. NOT a cadence: there is no epoch to wait for and no
+    ///         slot to consume, only a rate.
+    uint256 public constant GLIDE_PERIOD_S = 7 days;
 
-    /// @notice (b) max fraction (WAD) the applied cap may RISE off the live CDP
-    ///         cap in a single epoch. 20%. There is deliberately no matching
-    ///         downside limit — see `_clampToRateLimit`.
-    uint256 public constant MAX_CAP_INCREASE_PER_EPOCH_WAD = 2e17;
+    /// @notice (b) max fraction (WAD) of the live CDP cap the applied cap may
+    ///         move per GLIDE_PERIOD_S — 20%, SYMMETRIC (up and down alike).
+    ///         See `_glideToward` for why symmetry is load-bearing.
+    uint256 public constant MAX_CAP_MOVE_PER_PERIOD_WAD = 2e17;
+
+    /// @notice (b) ceiling on the accrual window: idle time is credited at most
+    ///         ONE period's worth of allowance.
+    ///
+    ///         LOAD-BEARING. Without it an asset left un-cranked for a year
+    ///         would bank ~52 periods of allowance and the next single call
+    ///         could move the cap ~1000% in one block — precisely the instant
+    ///         jump this design exists to prevent. Un-cranked time is not
+    ///         conviction; it is absence.
+    uint256 public constant MAX_ACCRUAL_S = GLIDE_PERIOD_S;
 
     /// @notice Overflow-safety bound on an individual proposal, re-based on the
     ///         sanity bound. Kept an order of magnitude above it so guardrail
@@ -147,7 +161,9 @@ contract DiscoCapVoting {
     mapping(bytes32 => address[]) internal _voters;
     mapping(bytes32 => mapping(address => bool)) internal _seen;
 
-    /// @notice asset ⇒ timestamp of the last applied cap (epoch anchor).
+    /// @notice asset ⇒ timestamp of the last cap MOVE. This is the glide
+    ///         ACCRUAL ANCHOR, not an epoch anchor: allowance accrues from it
+    ///         continuously and is consumed by the move that re-stamps it.
     mapping(bytes32 => uint256) public lastApplyAt;
     /// @notice asset ⇒ last applied cap (mirror of the value pushed to CDP).
     mapping(bytes32 => uint256) public appliedCap;
@@ -161,7 +177,6 @@ contract DiscoCapVoting {
     error ProposalTooLarge(uint256 cap, uint256 max);
     error NoCommittedStake(address voter, bytes32 asset);
     error NoLiveVotes(bytes32 asset);
-    error EpochNotElapsed(bytes32 asset, uint256 readyAt);
 
     event CapVoted(
         bytes32 indexed asset,
@@ -215,34 +230,30 @@ contract DiscoCapVoting {
     }
 
     /// @notice Permissionless crank: recompute the deposit-weighted cap for
-    ///         `asset` from live proposals and push it to the CDP. Enforces the
-    ///         asymmetric rate limit + epoch cadence (b) and the sanity bound
-    ///         (c). An INCREASE is braked in both magnitude and cadence; a
-    ///         DECREASE lands immediately, in full, at any time.
+    ///         `asset` from live proposals and glide the live CDP cap toward it
+    ///         by the allowance accrued since the last move (b), inside the
+    ///         sanity bound (c).
+    ///
+    ///         There is NO cadence gate and NO slot to consume, so this is
+    ///         freely callable by anyone at any time — that is deliberate, and
+    ///         it is what removes the griefing surface a cadence gate creates.
+    ///         Calling more often does not buy more movement; the allowance is
+    ///         a function of elapsed time, not of call count.
     function applyCap(bytes32 asset) external returns (uint256 applied) {
         uint256 avg = _weightedAverage(asset);
         uint256 prior = _currentCdpCap(asset);
-        applied = _clampToRateLimit(avg, prior);
+        applied = _glideToward(avg, prior, _accruedElapsed(asset));
 
-        // NO-OP GUARD — LOAD-BEARING, do not remove. Without it anyone could
-        // spam `applyCap` on an unchanged cap to keep pushing `lastApplyAt`
-        // forward and permanently grief every future increase (a free,
-        // repeatable epoch reset). A write that changes nothing must not touch
-        // the epoch clock.
+        // NO-OP GUARD — LOAD-BEARING, do not remove. Its job is CORRECTNESS,
+        // not anti-grief: stamping `lastApplyAt` on a call that moved nothing
+        // would DISCARD the glide allowance accrued since the last real move,
+        // so anyone could freeze a cap indefinitely by spamming zero-movement
+        // cranks every block. Time only resets when movement is actually paid
+        // out for it.
         if (applied == prior) return applied;
 
-        // (b) the once-per-epoch cadence gates INCREASES ONLY. Gating
-        // decreases too would re-introduce the crisis delay the asymmetry
-        // exists to remove: a depeg mid-epoch would wait up to EPOCH_S even
-        // with an unbounded decrease.
-        if (applied > prior) {
-            uint256 last = lastApplyAt[asset];
-            if (last != 0 && block.timestamp < last + EPOCH_S) revert EpochNotElapsed(asset, last + EPOCH_S);
-        }
-
-        // A decrease DOES stamp the clock, so a subsequent increase is still
-        // braked by a full epoch. That is intended: the conservative direction
-        // is free, the risk-adding direction always pays the brake.
+        // The move consumes the accrued allowance: re-anchor and start
+        // accruing again from now, in whichever direction the vote next wants.
         lastApplyAt[asset] = block.timestamp;
         appliedCap[asset] = applied;
         cdp.setVotedSupplyCap(asset, applied);
@@ -286,13 +297,20 @@ contract DiscoCapVoting {
         (skinOwnCapital, skinManagedTvl, skinRatioWad) = lens.managerSkin(address(disco), voter);
     }
 
-    /// @notice The cap `applyCap` would push right now (asymmetric rate limit +
-    ///         sanity bound applied), without mutating state or the epoch
-    ///         clock. Note this ignores the epoch cadence, which only gates
-    ///         increases — a returned value below the live cap is always
-    ///         immediately applicable.
+    /// @notice The cap `applyCap` would push right now — glide allowance as of
+    ///         this block plus the sanity bound — without mutating state or the
+    ///         accrual anchor. There is no cadence to account for, so this is
+    ///         exact: the returned value is always immediately applicable.
     function previewCap(bytes32 asset) external view returns (uint256) {
-        return _clampToRateLimit(_weightedAverage(asset), _currentCdpCap(asset));
+        return _glideToward(_weightedAverage(asset), _currentCdpCap(asset), _accruedElapsed(asset));
+    }
+
+    /// @notice (b) Seconds of glide allowance currently accrued for `asset`,
+    ///         clamped to MAX_ACCRUAL_S. `lastApplyAt == 0` (never moved) is a
+    ///         full period: the cap has had unbounded time to accrue, and the
+    ///         clamp is what keeps that from being unbounded MOVEMENT.
+    function accruedElapsed(bytes32 asset) external view returns (uint256) {
+        return _accruedElapsed(asset);
     }
 
     /// @notice The raw deposit-weighted average of live proposals (pre-clamp).
@@ -330,33 +348,77 @@ contract DiscoCapVoting {
         return num / den;
     }
 
-    /// @dev (b) ASYMMETRIC rate limit off the live CDP cap + (c) the
+    function _accruedElapsed(bytes32 asset) internal view returns (uint256) {
+        uint256 last = lastApplyAt[asset];
+        if (last == 0) return MAX_ACCRUAL_S;
+        uint256 e = block.timestamp - last;
+        return e > MAX_ACCRUAL_S ? MAX_ACCRUAL_S : e;
+    }
+
+    /// @dev (b) CONTINUOUS SYMMETRIC GLIDE off the live CDP cap + (c) the
     ///      overflow-sanity clamp.
     ///
-    ///      An INCREASE adds risk to capital that did not consent to it this
-    ///      epoch, so it is braked to +MAX_CAP_INCREASE_PER_EPOCH_WAD.
-    ///      A DECREASE removes risk and passes straight through, unclamped.
+    ///          maxMove = prior · MAX_CAP_MOVE_PER_PERIOD_WAD · elapsed
+    ///                    / (GLIDE_PERIOD_S · DECIMAL_FRACTIONAL)
+    ///          applied = target > prior ? min(target, prior + maxMove)
+    ///                                   : max(target, prior - maxMove)
     ///
-    ///      DO NOT "RESTORE SYMMETRY". The old ±20%/7-day clamp rate-limited
-    ///      RISK REDUCTION: halving a cap took ~3 epochs (~21 days) and cutting
-    ///      it 90% took ~10 epochs (~70 days). If an asset depegs or a venue
-    ///      blows up, the deposit-weighted risk-bearers could unanimously want
-    ///      the cap at zero and still be forced to wait ten weeks while the
-    ///      position they eat the losses on stays open. The voters ARE the
-    ///      loss-bearers; nothing needs protecting from them cutting their own
-    ///      exposure.
-    function _clampToRateLimit(uint256 avg, uint256 prior) internal pure returns (uint256 applied) {
-        uint256 clamped = avg;
-        // prior == 0 is the genesis seed: no prior cap to brake against.
-        if (prior != 0 && avg > prior) {
-            uint256 up = prior
-                + MembraneMath.mulRatio(prior, MAX_CAP_INCREASE_PER_EPOCH_WAD, MembraneConstants.DECIMAL_FRACTIONAL);
-            if (clamped > up) clamped = up;
+    ///      THE PROPERTY THIS BUYS: the applied cap is a TIME-INTEGRAL of the
+    ///      vote. Voting hard, cranking, and reverting the vote moves the cap
+    ///      by one tick of elapsed allowance and nothing more, so TRANSIENT
+    ///      vote manipulation is worthless — only SUSTAINED conviction moves a
+    ///      cap. This is the same shape as `LtvDisco.queryAverageLTV`, where
+    ///      the LTV is a continuous function of deposit state with no epoch and
+    ///      no apply step. A cap vote needs the explicit glide only because it
+    ///      has a degree of freedom the LTV lacks: the WEIGHT is capital-bound
+    ///      but the VOTED NUMBER is free, so it can flip without moving any
+    ///      capital.
+    ///
+    ///      DO NOT MAKE DECREASES INSTANT (owner ruling 2026-07-25, superseding
+    ///      the asymmetric clamp shipped earlier the same day). Three reasons:
+    ///      (1) the cap was never the risk-EXIT tool — WITHDRAWAL is. Cutting a
+    ///      cap only blocks NEW borrowing; it does not touch a single unit of
+    ///      existing debt, so the "instant crisis response" it appeared to buy
+    ///      was largely illusory. (2) Instant movement in ANY direction is a
+    ///      WEAPON: vote low, fire the cut, revote high. (3) Slow movement in
+    ///      BOTH directions is the DISCIPLINING mechanism — if you cannot yank
+    ///      a cap back, you do not vote near the edge of risk in the first
+    ///      place.
+    ///
+    ///      Rate note: because allowance re-accrues from each move, cranking
+    ///      continuously compounds slightly — the true bound over one period is
+    ///      e^0.2 ≈ +22.1% / −18.1% rather than exactly ±20%. That is the
+    ///      intended, deliberately loose reading of "20% per period"; what
+    ///      matters is that no single call and no burst of calls can outrun the
+    ///      clock.
+    function _glideToward(uint256 target, uint256 prior, uint256 elapsed)
+        internal
+        pure
+        returns (uint256 applied)
+    {
+        uint256 glided = target;
+        // prior == 0 is the genesis seed: no prior cap to glide off, so the
+        // first apply lands the voted value directly.
+        if (prior != 0) {
+            // maxMove ≤ prior · 20% < prior, so `prior - maxMove` cannot
+            // underflow.
+            uint256 maxMove = MembraneMath.mulRatio(
+                MembraneMath.mulRatio(prior, MAX_CAP_MOVE_PER_PERIOD_WAD, MembraneConstants.DECIMAL_FRACTIONAL),
+                elapsed,
+                GLIDE_PERIOD_S
+            );
+            if (target > prior) {
+                uint256 up = prior + maxMove;
+                if (glided > up) glided = up;
+            } else {
+                uint256 down = prior - maxMove;
+                if (glided < down) glided = down;
+            }
         }
         // (c) overflow-sanity only — this must never bind economically.
-        applied = clamped > MembraneConstants.SUPPLY_CAP_SANITY_BOUND
+        applied = glided > MembraneConstants.SUPPLY_CAP_SANITY_BOUND
             ? MembraneConstants.SUPPLY_CAP_SANITY_BOUND
-            : clamped;
+            : glided;
     }
 
     function _currentCdpCap(bytes32 asset) internal view returns (uint256) {

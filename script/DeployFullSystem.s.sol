@@ -662,7 +662,8 @@ contract DeployFullSystem is Script {
     ///      voting contract and SET-ONCE wire it as the CDP's authorized voted-
     ///      cap writer. It READS LtvDisco's deposit weights + lock state and the
     ///      HP-40 skin lens, and WRITES the guardrailed (time-committed weight /
-    ///      per-epoch rate limit / code-immutable ceiling) cap into the CDP.
+    ///      continuous symmetric 20%-per-7d glide / overflow-sanity bound) cap
+    ///      into the CDP.
     ///      LtvDisco's bytecode is unchanged — the vote ledger lives here.
     ///      docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md §A7 HP-41.
     function _wireCapVoting(Sys memory s) internal {

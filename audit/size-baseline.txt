@@ -31,7 +31,7 @@ DeploymentVaultAaveV3	21856
 DeploymentVaultFactory	7320
 DeploymentVaultUSDe	23801
 DeploymentVaultYearnV2	22418
-DiscoCapVoting	4042
+DiscoCapVoting	4138
 ECDSA	57
 ERC1967Proxy	130
 ERC1967Utils	57

@@ -79,8 +79,9 @@ library MembraneConstants {
     ///         overflowing value out of the cap slot and to keep downstream cap
     ///         arithmetic inside 256 bits; it must NEVER bind economically.
     ///         Supply-cap RISK is bounded by two live mechanisms instead:
-    ///         (1) the per-epoch rate limit on cap INCREASES
-    ///             (`DiscoCapVoting.MAX_CAP_INCREASE_PER_EPOCH_WAD`), and
+    ///         (1) the continuous SYMMETRIC glide on every cap move
+    ///             (`DiscoCapVoting.MAX_CAP_MOVE_PER_PERIOD_WAD` per
+    ///             `GLIDE_PERIOD_S`, in both directions — nothing can jump), and
     ///         (2) the deposit-weighted vote itself — the voters ARE the
     ///             loss-bearers (LtvDisco backing capital eats the losses).
     ///
