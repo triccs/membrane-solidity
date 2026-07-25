@@ -417,19 +417,23 @@ contract Hp50Handler is Test {
     ///         `asset` — per-bid pending across the escrowed slots AND both
     ///         shadow bases, plus every claimant's drained aggregate.
     function outstandingClaims(bytes32 asset) external view returns (uint256 total) {
-        uint256 vbase = q.VIRTUAL_SLOT_BASE();
-        uint256 pbase = q.PHY_SLOT_BASE();
         for (uint256 p = 0; p <= MAX_PREMIUM; ++p) {
             total += _pending(asset, p);
-            total += _pending(asset, vbase + p);
-            total += _pending(asset, pbase + p);
+            // The HP-50 leg book moved to `LqProfileRegistry` (2026-07-25). Its
+            // per-bid pending MUST still be counted here or this reader would
+            // UNDERCOUNT and `invariant_collateral_claims_are_covered` would
+            // pass vacuously.
+            total += _legPending(asset, p, false);
+            total += _legPending(asset, p, true);
         }
         address[6] memory all =
             [bidders[0], bidders[1], electors[0], electors[1], directs[0], directs[1]];
         for (uint256 i = 0; i < 6; ++i) {
             total += q.claimableCollateral(asset, all[i]);
+            total += registry.legClaimable(asset, all[i]);
         }
         total += q.claimableCollateral(asset, address(q));
+        total += registry.legClaimable(asset, address(q));
     }
 
     function _pending(bytes32 asset, uint256 premium) internal view returns (uint256 total) {
@@ -437,6 +441,15 @@ contract Hp50Handler is Test {
         for (uint256 i = 0; i < n; ++i) {
             LiqQueue.Bid memory b = q.getActiveBid(asset, premium, i);
             total += q.pendingCollateral(asset, b.id);
+        }
+    }
+
+    /// @dev Σ un-claimed collateral on the LIVE leg bids of one shadow slot.
+    function _legPending(bytes32 asset, uint256 premium, bool phy) internal view returns (uint256 total) {
+        uint256 n = registry.legBidCount(asset, premium, phy);
+        for (uint256 i = 0; i < n; ++i) {
+            (,,, uint256 pending,,) = registry.legBidAt(asset, premium, phy, i);
+            total += pending;
         }
     }
 

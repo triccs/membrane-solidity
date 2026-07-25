@@ -15,11 +15,15 @@
 #   (c) nothing else. Shrinking is always allowed (and should be baselined in).
 #
 # It WARNS when a non-allowlisted contract's margin drops under MARGIN_WARN.
-# LiqQueue is the live canary: it is held under the limit by an anti-inline
-# guard in `_move` (LiqQueue.sol) that leans on the Yul inliner never inlining a
-# recursive function. That is optimizer behaviour, NOT a language guarantee — a
-# solc bump could silently defeat it and add ~1.3 kB. This gate is what catches
-# that.
+#
+# HISTORY (2026-07-25): LiqQueue used to be the live canary at 24,362 B / 214 B
+# of headroom, held under the limit ONLY by an anti-inline guard in `_move` that
+# leaned on the Yul inliner never inlining a recursive function — optimizer
+# behaviour, NOT a language guarantee, so a solc bump could have silently
+# defeated it and added ~1.4 kB. That guard is GONE. The HP-50 leg book (7,672 B
+# measured) moved into `LqProfileRegistry`, which is where it belonged anyway,
+# and LiqQueue now sits at 21,203 B with 3,373 B of STRUCTURAL headroom that no
+# optimizer decision can take away. The gate below is what keeps it that way.
 #
 # Usage:
 #   scripts/check-sizes.sh                  # gate (CI)
@@ -79,9 +83,10 @@ while IFS=$'\t' read -r name size; do
   if [ "$is_red" -eq 0 ] && [ "$size" -gt "$LIMIT" ]; then
     over=$((size - LIMIT))
     echo "FAIL  $name  $size B  — ${over} B OVER the EIP-170 limit ($LIMIT), and it is not on the known-red allowlist."
-    if [ "$name" = "LiqQueue" ]; then
-      echo "      LiqQueue is held under the limit by the ANTI-INLINE GUARD in _move (contracts/LiqQueue.sol)."
-      echo "      A solc/Yul change that inlines it again costs ~1.3 kB. Check that guard first."
+    if [ "$name" = "LiqQueue" ] || [ "$name" = "LqProfileRegistry" ]; then
+      echo "      These two split the liquidation-queue logic: LiqQueue holds the escrowed-bid P/S"
+      echo "      machinery + orchestration, LqProfileRegistry holds the HP-50 per-user leg book."
+      echo "      If one is over, move surface across the seam rather than byte-shaving either."
     fi
     fail=1
   fi

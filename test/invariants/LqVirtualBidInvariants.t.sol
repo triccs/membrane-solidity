@@ -309,24 +309,28 @@ contract LqVirtualBidHandler is Test {
     ///         per-depositor virtual bids in the shadow slots) plus every
     ///         claimant's drained aggregate.
     function outstandingClaims() external view returns (uint256 total) {
-        uint256 vbase = q.VIRTUAL_SLOT_BASE();
         for (uint256 p = 0; p <= MAX_PREMIUM; ++p) {
             (,,,,, uint256 nb,) = q.getSlot(ATOM, p);
             for (uint256 i = 0; i < nb; ++i) {
                 LiqQueue.Bid memory b = q.getActiveBid(ATOM, p, i);
                 total += q.pendingCollateral(ATOM, b.id);
             }
-            (,,,,, uint256 vb,) = q.getSlot(ATOM, vbase + p);
+            // The leg book moved to `LqProfileRegistry` (2026-07-25); counting
+            // it here is what keeps this reader from UNDERCOUNTING and letting
+            // `invariant_collateral_claims_are_covered` pass vacuously.
+            uint256 vb = registry.legBidCount(ATOM, p, false);
             for (uint256 i = 0; i < vb; ++i) {
-                LiqQueue.Bid memory b = q.getActiveBid(ATOM, vbase + p, i);
-                total += q.pendingCollateral(ATOM, b.id);
+                (,,, uint256 pending,,) = registry.legBidAt(ATOM, p, false, i);
+                total += pending;
             }
         }
         for (uint256 i = 0; i < bidders.length; ++i) {
             total += q.claimableCollateral(ATOM, bidders[i]);
+            total += registry.legClaimable(ATOM, bidders[i]);
         }
         for (uint256 i = 0; i < electors.length; ++i) {
             total += q.claimableCollateral(ATOM, electors[i]);
+            total += registry.legClaimable(ATOM, electors[i]);
         }
         total += q.claimableCollateral(ATOM, address(q));
     }

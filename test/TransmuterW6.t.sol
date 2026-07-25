@@ -88,12 +88,14 @@ contract TransmuterW6Test is TransmuterTest {
         // THE PROPERTY: the election IS an ordinary LQ bid whose owner is ALICE.
         (uint256 bidId, uint256 amount) = q.virtualBidOf(ASSET, 1, ALICE, true, ASSET);
         assertEq(amount, 60e18, "bid seated at the elected premium");
-        LiqQueue.Bid memory b = q.getActiveBid(ASSET, q.VIRTUAL_SLOT_BASE() + 1, 0);
-        assertEq(b.user, ALICE, "Bid.user IS the depositor");
-        assertEq(b.id, bidId, "indexed by the queue's own bid id");
-        assertTrue(b.junior, "junior side recorded on the bid");
+        // The leg book moved to LqProfileRegistry (2026-07-25); the per-user Bid
+        // record — owner, id, junior side, tranche asset — is read from there.
+        (address bUser, uint256 bId,,, bool bJunior, bytes32 bTranche) = reg.legBidAt(ASSET, 1, false, 0);
+        assertEq(bUser, ALICE, "Bid.user IS the depositor");
+        assertEq(bId, bidId, "indexed by the leg book's own bid id");
+        assertTrue(bJunior, "junior side recorded on the bid");
         assertEq(tr.lqElected(ALICE, ASSET, true, ASSET, 1), 60e18, "per-tier view reads the queue");
-        assertEq(b.trancheAsset, ASSET, "tranche asset recorded on the bid (HP-50 decoupling)");
+        assertEq(bTranche, ASSET, "tranche asset recorded on the bid (HP-50 decoupling)");
 
         // HP-49 double-dip: the stake did NOT move (until a fill).
         assertEq(_juniorShares(ALICE, ASSET), shares, "stake stays in the tranche");
@@ -148,8 +150,7 @@ contract TransmuterW6Test is TransmuterTest {
 
         // PER-USER, not aggregate: two Bid records, two owners, one slot.
         assertEq(q.virtualBidCount(ASSET, 1), 2, "two distinct per-user bids");
-        (uint256 slotTotal,,,,,,) = q.getSlot(ASSET, q.VIRTUAL_SLOT_BASE() + 1);
-        assertEq(slotTotal, 75e18, "slot depth is their sum");
+        assertEq(reg.legSlotTotal(ASSET, 1, false), 75e18, "slot depth is their sum");
         (, uint256 aAmt) = q.virtualBidOf(ASSET, 1, ALICE, true, ASSET);
         (, uint256 bAmt) = q.virtualBidOf(ASSET, 1, BOB, true, ASSET);
         assertEq(aAmt, 30e18);
@@ -173,8 +174,13 @@ contract TransmuterW6Test is TransmuterTest {
         tr.toggleLqBid(ASSET, true, ASSET, 1, 60e18);
         (uint256 bidId,) = q.virtualBidOf(ASSET, 1, ALICE, true, ASSET);
 
+        // The leg book is no longer seated in the queue's own bid index at all,
+        // so `retractBid` cannot even find the id — a STRICTLY stronger form of
+        // the old `VirtualBidNotRetractable` guard, which is now unreachable and
+        // has been deleted. A leg is still retracted only through
+        // `Transmuter.untoggleLqBid` / `LiqQueue.retractLeg`.
         vm.prank(ALICE);
-        vm.expectRevert(abi.encodeWithSelector(LiqQueue.VirtualBidNotRetractable.selector, bidId));
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.BidNotFound.selector, bidId));
         q.retractBid(ASSET, bidId, 0);
     }
 

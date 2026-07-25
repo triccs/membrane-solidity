@@ -41,7 +41,7 @@ FrontendLens	4976
 Governance	12846
 GovernanceInvariants	57
 Invariants	57
-LiqQueue	24362
+LiqQueue	21163
 LiqQueueInvariants	57
 LiquidationEngine	18836
 LiquidationEngineInvariants	57
@@ -49,7 +49,7 @@ LiquidationEscrow	3070
 LowLevelCall	57
 LqBidderDeployer	13968
 LqBidderVault	10505
-LqProfileRegistry	11463
+LqProfileRegistry	20574
 LqProfileRegistryHarness	2491
 LtvDisco	48144
 LtvDiscoInvariants	57

@@ -408,7 +408,8 @@ contract W6Stage3LqVirtualBidTest is Test {
         _electAt(1);
         // 70 CDT elected, but only 56 is believable.
         assertEq(registry.seedDepthOf(WETH, 1), POT, "notional election is the full 70");
-        (uint256 wethSlotTotal,,,,,,) = q.getSlot(WETH, q.VIRTUAL_SLOT_BASE() + 1);
+        // The leg book moved to LqProfileRegistry (2026-07-25); read it there.
+        uint256 wethSlotTotal = registry.legSlotTotal(WETH, 1, false);
         assertEq(wethSlotTotal, POT, "queue-side election matches it exactly");
         assertEq(registry.potUsable(), USABLE, "never-overstate ceiling");
         assertEq(q.virtualDepthAt(WETH, 1), USABLE, "the queue believes the CLAMPED number");
@@ -526,7 +527,7 @@ contract W6Stage3LqVirtualBidTest is Test {
 
         assertLt(q.virtualDepthAt(LINK, 1), depthBBefore + 1, "B never grew");
         assertLe(q.virtualBidSupply(LINK), registry.potUsable(), "B still under the live ceiling");
-        (uint256 linkSlotTotal,,,,,,) = q.getSlot(LINK, q.VIRTUAL_SLOT_BASE() + 1);
+        uint256 linkSlotTotal = registry.legSlotTotal(LINK, 1, false);
         assertEq(linkSlotTotal, 20e18, "B's election itself is untouched (its stake is separate)");
         // The shared-pot clamp is the cross-asset seam.
         assertLe(q.virtualDepthAt(LINK, 1), registry.potUsable(), "B clamped by the shared pot");

@@ -174,12 +174,25 @@ contract Hp50SharedPrincipalTest is Test {
         _enter(BOB, WBTC, false, 500e18);
     }
 
-    /// @dev The bid id of a principal's leg, read out of the shadow slot.
-    function _legBidId(bytes32 asset, uint256 base, address u) internal view returns (uint256) {
-        (,,,,, uint256 n,) = q.getSlot(asset, base);
+    /// @dev The bid id of a principal's bid at `slotIdx`. Real premiums live in
+    ///      the queue's own slots; the two shadow bases (`VIRTUAL_SLOT_BASE` /
+    ///      `PHY_SLOT_BASE`) address the HP-50 LEG BOOK, which lives in
+    ///      `LqProfileRegistry` since the 2026-07-25 move.
+    function _legBidId(bytes32 asset, uint256 slotIdx, address u) internal view returns (uint256) {
+        if (slotIdx < q.VIRTUAL_SLOT_BASE()) {
+            (,,,,, uint256 nq,) = q.getSlot(asset, slotIdx);
+            for (uint256 i = 0; i < nq; ++i) {
+                LiqQueue.Bid memory b = q.getActiveBid(asset, slotIdx, i);
+                if (b.user == u) return b.id;
+            }
+            return 0;
+        }
+        bool phy = slotIdx >= q.PHY_SLOT_BASE();
+        uint256 premium = slotIdx - (phy ? q.PHY_SLOT_BASE() : q.VIRTUAL_SLOT_BASE());
+        uint256 n = registry.legBidCount(asset, premium, phy);
         for (uint256 i = 0; i < n; ++i) {
-            LiqQueue.Bid memory b = q.getActiveBid(asset, base, i);
-            if (b.user == u) return b.id;
+            (address user, uint256 id,,,,) = registry.legBidAt(asset, premium, phy, i);
+            if (user == u) return id;
         }
         return 0;
     }
@@ -622,7 +635,15 @@ contract Hp50SharedPrincipalTest is Test {
         LiquidationEscrow esc2 = new LiquidationEscrow(IERC20(address(cdt)), address(this));
         LiqQueue q2 = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), qcfg, address(esc2));
         esc2.setQueue(address(q2));
+        // The HP-50 leg book (both capital sources) lives in the registry, so a
+        // PHY-only queue still needs one — but NO Transmuter, which is what this
+        // test is actually about: the direct-depositor path must fill with no
+        // transmuter, no pot and no VIRT depth anywhere in sight.
+        LqProfileRegistry reg2 = new LqProfileRegistry(OWNER, GOV);
         vm.startPrank(OWNER);
+        reg2.initialize(address(0));
+        reg2.setLiquidator(address(q2));
+        q2.setLqBackstop(address(reg2), address(0));
         q2.initialize(ENGINE);
         cdt.grantRole(cdt.BURNER_ROLE(), address(q2));
         cdt.grantRole(cdt.BURNER_ROLE(), address(esc2));
