@@ -1,0 +1,170 @@
+name: mutation
+
+# Mutation testing answers the question coverage cannot: do the ~2,066 tests
+# actually ASSERT anything, or do they merely execute lines? A mutant that
+# survives is a change to production logic that no test noticed.
+#
+# Deliberately NOT run on pull_request:
+#   * a campaign takes tens of minutes per contract, far past a PR feedback loop
+#   * survivors need human judgement — some are equivalent mutants, not gaps —
+#     so a red/green gate here would be noise, and a gate people learn to ignore
+#     is worse than no gate
+# It runs on a schedule and on demand, and publishes results as artifacts.
+
+on:
+  schedule:
+    # 04:00 UTC every Monday — results are waiting at the start of the week.
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Contract to mutate (e.g. contracts/lib/CdpFixedRate.sol). Blank runs the full matrix."
+        required: false
+        type: string
+      test_match:
+        description: "Test glob for the target (e.g. test/Stream3/CdpFixedRate*.t.sol). Required if target is set."
+        required: false
+        type: string
+
+concurrency:
+  # Never run two campaigns at once; they are long and expensive.
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Scheduled sweep across the highest-risk contracts. `fail-fast: false` so one
+  # slow or failing target does not cancel the rest of the sweep.
+  campaign:
+    name: mutate ${{ matrix.name }}
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          # Ordered by blast radius: debt accounting and liquidation first.
+          - name: CdpFixedRate
+            target: contracts/lib/CdpFixedRate.sol
+            test_match: "test/**/CdpFixedRate*.t.sol"
+          - name: CdpInternal
+            target: contracts/lib/CdpInternal.sol
+            test_match: "test/**/Cdp*.t.sol"
+          - name: LiquidationEngine
+            target: contracts/LiquidationEngine.sol
+            test_match: "test/**/Liquidat*.t.sol"
+          - name: Debt
+            target: contracts/Debt.sol
+            test_match: "test/**/Debt*.t.sol"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # The sandbox script expects slither-mutate at this exact path (its
+      # SLITHER_BIN default), so install into the venv it already looks for.
+      - name: Install slither-mutate
+        run: |
+          python3 -m venv "$HOME/.venvs/slither"
+          "$HOME/.venvs/slither/bin/pip" install --quiet --upgrade pip
+          "$HOME/.venvs/slither/bin/pip" install --quiet slither-analyzer
+          "$HOME/.venvs/slither/bin/slither-mutate" --help > /dev/null
+
+      # scripts/mutation-sandbox.sh copies the tree to /tmp before mutating, so
+      # the checkout is never left in a mutated state even if this is cancelled.
+      - name: Run campaign
+        run: |
+          bash scripts/mutation-sandbox.sh \
+            "${{ matrix.target }}" \
+            "${{ matrix.test_match }}" \
+            "${{ matrix.name }}" \
+            --mutators-to-run AOR,ROR,LOR,UOR \
+            --timeout 120 -v
+
+      - name: Summarise survivors
+        if: ${{ !cancelled() }}
+        run: |
+          log="mutation_campaign/${{ matrix.name }}/campaign.log"
+          if [ ! -f "$log" ]; then
+            echo "::warning title=No campaign log::${{ matrix.name }} produced no log."
+            exit 0
+          fi
+          # Surface the headline in the job summary so survivors are visible
+          # without downloading the artifact.
+          {
+            echo "### Mutation: ${{ matrix.name }}"
+            echo '```'
+            grep -iE 'mutant|survived|killed|score' "$log" | tail -25 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload campaign results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-${{ matrix.name }}
+          path: mutation_campaign/${{ matrix.name }}/
+          retention-days: 30
+
+  # Manual single-target run, for iterating on one contract after fixing gaps.
+  manual:
+    name: mutate (manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Validate inputs
+        run: |
+          if [ -z "${{ inputs.target }}" ] || [ -z "${{ inputs.test_match }}" ]; then
+            echo "Both 'target' and 'test_match' are required for a manual run." >&2
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install slither-mutate
+        run: |
+          python3 -m venv "$HOME/.venvs/slither"
+          "$HOME/.venvs/slither/bin/pip" install --quiet --upgrade pip
+          "$HOME/.venvs/slither/bin/pip" install --quiet slither-analyzer
+
+      - name: Run campaign
+        run: |
+          name="$(basename '${{ inputs.target }}' .sol)"
+          bash scripts/mutation-sandbox.sh \
+            "${{ inputs.target }}" \
+            "${{ inputs.test_match }}" \
+            "$name" \
+            --mutators-to-run AOR,ROR,LOR,UOR \
+            --timeout 120 -v
+
+      - name: Upload campaign results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-manual
+          path: mutation_campaign/
+          retention-days: 30
