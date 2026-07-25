@@ -32,6 +32,18 @@ jobs:
 
       - name: Build
         run: forge build --sizes
+        # Exits 1 BY DESIGN — the known-red trio (Cdp, LtvDisco, Transmuter) is
+        # over EIP-170. Informational only; the REAL gate is the next step,
+        # which separates a new regression from the accepted reds.
+        continue-on-error: true
+
+      # EIP-170 regression gate (scripts/check-sizes.sh). Fails on a NEW
+      # over-limit contract, or on growth past the recorded baseline — including
+      # INSIDE the known-red trio, so Transmuter creeping further up cannot hide
+      # behind "already red". LiqQueue is the canary: ~214 B under the limit,
+      # held there by an anti-inline guard that leans on Yul optimizer behaviour.
+      - name: Contract size gate
+        run: scripts/check-sizes.sh
 
       - name: Test
         run: forge test -vvv
