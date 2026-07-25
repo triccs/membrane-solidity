@@ -4,11 +4,13 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {LiqQueue} from "../contracts/LiqQueue.sol";
+import {LiquidationEscrow} from "../contracts/LiquidationEscrow.sol";
 import {MembraneAccessControl} from "../contracts/lib/AccessControl.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 
 contract LiqQueueTest is Test {
     LiqQueue internal q;
+    LiquidationEscrow internal esc;
     MembraneToken internal cdt;
     MembraneToken internal coll;
 
@@ -35,7 +37,9 @@ contract LiqQueueTest is Test {
             minimumBid: 1_000,
             maximumWaitingBids: 4
         });
-        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg);
+        esc = new LiquidationEscrow(IERC20(address(cdt)), address(this));
+        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg, address(esc));
+        esc.setQueue(address(q));
         // Phase O Stream 3.A — fold setPositionsContract into `initialize`.
         vm.prank(OWNER);
         q.initialize(POSITIONS);
@@ -46,6 +50,8 @@ contract LiqQueueTest is Test {
         vm.startPrank(OWNER);
         cdt.grantRole(minter, OWNER);
         cdt.grantRole(burner, address(q));
+        // N4: the escrow performs the liquidate burn now.
+        cdt.grantRole(burner, address(esc));
         coll.grantRole(coll.MINTER_ROLE(), OWNER);
         vm.stopPrank();
 
@@ -59,11 +65,11 @@ contract LiqQueueTest is Test {
 
         // Approve CDT for queue spend.
         vm.prank(ALICE);
-        cdt.approve(address(q), type(uint256).max);
+        cdt.approve(address(esc), type(uint256).max);
         vm.prank(BOB);
-        cdt.approve(address(q), type(uint256).max);
+        cdt.approve(address(esc), type(uint256).max);
         vm.prank(CAROL);
-        cdt.approve(address(q), type(uint256).max);
+        cdt.approve(address(esc), type(uint256).max);
 
         // [SETUP: M1-LE-1 remediation — `liquidate` no longer pulls; the
         //         positions contract (caller) MUST pre-send `sentAmount` of
@@ -102,8 +108,9 @@ contract LiqQueueTest is Test {
             minimumBid: 1_000,
             maximumWaitingBids: 4
         });
+        LiquidationEscrow escZ = new LiquidationEscrow(IERC20(address(cdt)), address(this));
         vm.expectRevert(LiqQueue.ZeroAmount.selector);
-        new LiqQueue(OWNER, GOV, IERC20(address(0)), cfg);
+        new LiqQueue(OWNER, GOV, IERC20(address(0)), cfg, address(escZ));
     }
 
     // -----------------------------------------------------------------
@@ -119,7 +126,9 @@ contract LiqQueueTest is Test {
             minimumBid: 1_000,
             maximumWaitingBids: 4
         });
-        LiqQueue q2 = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg);
+        LiquidationEscrow esc2 = new LiquidationEscrow(IERC20(address(cdt)), address(this));
+        LiqQueue q2 = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg, address(esc2));
+        esc2.setQueue(address(q2));
         vm.prank(OWNER);
         q2.initialize(POSITIONS);
         (address p,,,,, ) = q2.config();
@@ -135,7 +144,9 @@ contract LiqQueueTest is Test {
             minimumBid: 1_000,
             maximumWaitingBids: 4
         });
-        LiqQueue q2 = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg);
+        LiquidationEscrow esc3 = new LiquidationEscrow(IERC20(address(cdt)), address(this));
+        LiqQueue q2 = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg, address(esc3));
+        esc3.setQueue(address(q2));
         vm.prank(ALICE);
         vm.expectRevert(MembraneAccessControl.NotOwner.selector);
         q2.initialize(ALICE);
@@ -205,8 +216,9 @@ contract LiqQueueTest is Test {
             minimumBid: 0,
             maximumWaitingBids: 4
         });
+        LiquidationEscrow escY = new LiquidationEscrow(IERC20(address(cdt)), address(this));
         vm.expectRevert(LiqQueue.ZeroAmount.selector);
-        new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg);
+        new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg, address(escY));
     }
 
     function test_config_H7_RejectsZeroMinimumBid() public {
@@ -981,10 +993,15 @@ contract LiqQueueTest is Test {
         vm.prank(ALICE);
         q.submitBid(ATOM2, 1, 100_000, address(0));
         // Pre-fund balance is exactly 0 — collToken.balanceOf(queue) = 0,
-        // sentAmount = 1 wei > 0, so the M1-LE-1 guard fires.
+        // sentAmount = 1 wei > 0, so the M1-LE-1 guard fires. N4: the guard is
+        // now the RELAY into `LiquidationEscrow` rather than a balance read, so
+        // it reverts inside the ERC20 instead of with `ZeroAmount` — a strictly
+        // stronger check (it can only pass if the collateral really moved).
         assertEq(coll2.balanceOf(address(q)), 0);
         vm.prank(POSITIONS);
-        vm.expectRevert(LiqQueue.ZeroAmount.selector);
+        vm.expectRevert(
+            abi.encodeWithSignature("ERC20InsufficientBalance(address,uint256,uint256)", address(q), 0, 1)
+        );
         q.liquidate(ATOM2, 100_000, 1, address(0));
     }
 
@@ -1290,7 +1307,7 @@ contract LiqQueueTest is Test {
             vm.prank(OWNER);
             cdt.mint(u, perBid * 2);
             vm.prank(u);
-            cdt.approve(address(q), type(uint256).max);
+            cdt.approve(address(esc), type(uint256).max);
             vm.prank(u);
             q.submitBid(asset, 1, perBid, address(0));
         }
@@ -1559,13 +1576,17 @@ contract LiqQueueTest is Test {
             // +4 padding to absorb in-flight transitions across promotion.
             maximumWaitingBids: iterations + 4
         });
-        LiqQueue qs = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg);
+        LiquidationEscrow escS = new LiquidationEscrow(IERC20(address(cdt)), address(this));
+        LiqQueue qs = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg, address(escS));
+        escS.setQueue(address(qs));
         vm.prank(OWNER);
         qs.initialize(POSITIONS);
         // Mint+approve CDT for the burner role of the fresh queue.
         bytes32 burnerRole = cdt.BURNER_ROLE();
         vm.prank(OWNER);
         cdt.grantRole(burnerRole, address(qs));
+        vm.prank(OWNER);
+        cdt.grantRole(burnerRole, address(escS));
         // [/STEP 1]
 
         // [STEP 2: collateral wiring. A fresh ERC20 keeps the queue's pre-fund
@@ -1602,8 +1623,11 @@ contract LiqQueueTest is Test {
         uint256 cdtNeeded = iterations * bidAmount + 1;
         vm.prank(OWNER);
         cdt.mint(ALICE, cdtNeeded);
+        // Cache the view OUTSIDE the prank — Foundry consumes the next-call
+        // prank on view reads too.
+        address qsEscrow = address(qs.escrow());
         vm.prank(ALICE);
-        cdt.approve(address(qs), type(uint256).max);
+        cdt.approve(qsEscrow, type(uint256).max);
         // [/STEP 3]
 
         // [STEP 4: the (submitBid → liquidate) loop.

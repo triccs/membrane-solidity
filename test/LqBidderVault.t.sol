@@ -6,6 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {TransmuterTest} from "./Transmuter.t.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
 import {LiqQueue} from "../contracts/LiqQueue.sol";
+import {LiquidationEscrow} from "../contracts/LiquidationEscrow.sol";
 import {LqProfileRegistry} from "../contracts/LqProfileRegistry.sol";
 import {TranchePotAdapter} from "../contracts/TranchePotAdapter.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
@@ -53,6 +54,7 @@ contract LqBidderVaultTest is TransmuterTest {
     MockLiteRegistry internal curReg;
     LqBidderVault internal vault;
     LiqQueue internal q;
+    LiquidationEscrow internal esc;
     MembraneToken internal coll;
 
     uint256 internal constant PROTOCOL_RATE = 1e17; // 10%
@@ -74,7 +76,9 @@ contract LqBidderVaultTest is TransmuterTest {
             minimumBid: 1_000,
             maximumWaitingBids: 4
         });
-        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), qcfg);
+        esc = new LiquidationEscrow(IERC20(address(cdt)), address(this));
+        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), qcfg, address(esc));
+        esc.setQueue(address(q));
 
         vm.startPrank(OWNER);
         q.initialize(address(0xF0F0));

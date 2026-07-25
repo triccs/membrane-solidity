@@ -6,6 +6,7 @@ import {Vm} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {LiqQueue} from "../../contracts/LiqQueue.sol";
+import {LiquidationEscrow} from "../../contracts/LiquidationEscrow.sol";
 import {Transmuter} from "../../contracts/Transmuter.sol";
 import {LqProfileRegistry} from "../../contracts/LqProfileRegistry.sol";
 import {TranchePotAdapter} from "../../contracts/TranchePotAdapter.sol";
@@ -97,10 +98,13 @@ contract LqVirtualBidHandler is Test {
         coll.grantRole(coll.MINTER_ROLE(), address(this));
         vm.stopPrank();
 
+        // N4: bidders approve the ESCROW, which is what pulls the CDT.
+        // Cached outside the prank — a view read consumes it.
+        address escrowAddr = address(q.escrow());
         for (uint256 i = 0; i < bidders.length; ++i) {
             cdt.mint(bidders[i], 1e27);
             vm.prank(bidders[i]);
-            cdt.approve(address(q), type(uint256).max);
+            cdt.approve(escrowAddr, type(uint256).max);
         }
     }
 
@@ -338,6 +342,7 @@ contract LqVirtualBidHandler is Test {
 ///         bids sit inside its premium slots as ordinary peers.
 contract LqVirtualBidInvariantsTest is Test {
     LiqQueue internal q;
+    LiquidationEscrow internal esc;
     Transmuter internal tr;
     LqProfileRegistry internal registry;
     TranchePotAdapter internal adapter;
@@ -388,11 +393,14 @@ contract LqVirtualBidInvariantsTest is Test {
             minimumBid: 1e18,
             maximumWaitingBids: 4
         });
-        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg);
+        esc = new LiquidationEscrow(IERC20(address(cdt)), address(this));
+        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg, address(esc));
+        esc.setQueue(address(q));
 
         vm.startPrank(OWNER);
         q.initialize(POSITIONS);
         cdt.grantRole(cdt.BURNER_ROLE(), address(q));
+        cdt.grantRole(cdt.BURNER_ROLE(), address(esc));
         cdt.grantRole(cdt.MINTER_ROLE(), OWNER);
         q.addQueue(ATOM, 3, 1_000_000e18, IERC20(address(coll)));
 
@@ -442,7 +450,10 @@ contract LqVirtualBidInvariantsTest is Test {
     function invariant_bid_conservation() public view {
         uint256 expected =
             handler.escrowedIn() - handler.retractedOut() - handler.nativeConsumedTotal();
-        assertEq(cdt.balanceOf(address(q)), expected, "LQ escrowed-CDT conservation broken");
+        // N4: custody moved to `LiquidationEscrow`; the book is unchanged.
+        assertEq(cdt.balanceOf(address(esc)), expected, "LQ escrowed-CDT conservation broken");
+        assertEq(cdt.balanceOf(address(q)), 0, "the QUEUE must custody no CDT at all");
+        esc.assertBacked();
     }
 
     /// @notice The virtual leg's contribution to every burn is backed 1:1 by CDT
@@ -480,10 +491,11 @@ contract LqVirtualBidInvariantsTest is Test {
     ///         claimants never exceeds the collateral delivered into that slot.
     function invariant_collateral_claims_are_covered() public view {
         assertGe(
-            coll.balanceOf(address(q)),
+            coll.balanceOf(address(esc)),
             handler.outstandingClaims(),
-            "attributed collateral exceeds what the queue holds"
+            "attributed collateral exceeds what the escrow holds"
         );
+        assertEq(coll.balanceOf(address(q)), 0, "the QUEUE must custody no collateral at all");
     }
 
     /// @notice Collateral conservation across the whole queue: everything
@@ -495,7 +507,11 @@ contract LqVirtualBidInvariantsTest is Test {
         uint256 out = handler.collateralRefunded() + coll.balanceOf(handler.bidders(0))
             + coll.balanceOf(handler.bidders(1)) + coll.balanceOf(handler.electors(0))
             + coll.balanceOf(handler.electors(1));
-        assertEq(handler.collateralIn(), coll.balanceOf(address(q)) + out, "collateral leaked or was minted");
+        assertEq(
+            handler.collateralIn(),
+            coll.balanceOf(address(esc)) + coll.balanceOf(address(q)) + out,
+            "collateral leaked or was minted"
+        );
     }
 
     /// @notice OWNER'S MODEL: the collateral a transmuter-backed bid wins is

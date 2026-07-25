@@ -15,6 +15,7 @@ import {Debt} from "../contracts/Debt.sol";
 import {Cdp} from "../contracts/Cdp.sol";
 import {Auction} from "../contracts/Auction.sol";
 import {LiqQueue} from "../contracts/LiqQueue.sol";
+import {LiquidationEscrow} from "../contracts/LiquidationEscrow.sol";
 import {LiquidationEngine} from "../contracts/LiquidationEngine.sol";
 import {UniswapV3SellWallRouter} from "../contracts/UniswapV3SellWallRouter.sol";
 import {SystemDiscounts} from "../contracts/SystemDiscounts.sol";
@@ -192,6 +193,7 @@ contract DeployFullSystem is Script {
         Cdp cdp;
         Auction auction;
         LiqQueue liqQueue;
+        LiquidationEscrow liqEscrow;
         LiquidationEngine engine;
         UniswapV3SellWallRouter sellWall;
         PointsSystem points;
@@ -308,7 +310,15 @@ contract DeployFullSystem is Script {
             minimumBid: LQ_MIN_BID,
             maximumWaitingBids: LQ_MAX_WAITING_BIDS
         });
-        s.liqQueue = new LiqQueue(owner, gov, IERC20(address(s.cdt)), qcfg);
+        // N4 (owner ruling 2026-07-24): token custody is a SEPARATE contract.
+        // The escrow is deployed FIRST because the queue takes it as an
+        // immutable constructor argument (custody can never be missing or
+        // re-pointed); the escrow's own SET-ONCE `setQueue` closes the loop
+        // below. `owner` is the escrow's `wirer` — it may ONLY call `setQueue`,
+        // it has no fund authority of any kind.
+        s.liqEscrow = new LiquidationEscrow(IERC20(address(s.cdt)), owner);
+        s.liqQueue = new LiqQueue(owner, gov, IERC20(address(s.cdt)), qcfg, address(s.liqEscrow));
+        s.liqEscrow.setQueue(address(s.liqQueue));
 
         s.engine = new LiquidationEngine(owner, gov, LIQ_FEE, LIQUIDATION_DELAY_S, bytes32("CDT"));
 
@@ -410,7 +420,12 @@ contract DeployFullSystem is Script {
         s.cdt.grantRole(s.cdt.MINTER_ROLE(), address(s.debt));
         s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.cdp));
         s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.debt));
+        // N4: the ESCROW performs the liquidation burn now (it holds the CDT),
+        // so the role follows custody. The queue keeps the grant because the
+        // escrow burns the VIRT draw *from the queue's* transient balance, and
+        // pre-existing tooling asserts the queue holds it.
         s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.liqQueue));
+        s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.liqEscrow));
         s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.revdist));
         // MBRN: auction sells it, acquisition emits it, staking pays rewards.
         s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.auction));
@@ -818,7 +833,17 @@ contract DeployFullSystem is Script {
         // script left open). bytes32 role from the token.
         bytes32 burner = s.cdt.BURNER_ROLE();
         require(s.cdt.hasRole(burner, address(s.liqQueue)), "DEPLOY: liqQueue needs CDT BURNER_ROLE");
+        require(s.cdt.hasRole(burner, address(s.liqEscrow)), "DEPLOY: liqEscrow needs CDT BURNER_ROLE");
         require(s.cdt.hasRole(burner, address(s.revdist)), "DEPLOY: revdist needs CDT BURNER_ROLE");
+
+        // N4 — LiqQueue <-> LiquidationEscrow conformance. Both directions must
+        // be non-zero AND mutually pointing, or the queue is a logic contract
+        // wired to nothing and every bid reverts (best case) or escrows into a
+        // stranger's contract (worst case). Both bindings are set-once.
+        require(address(s.liqEscrow) != address(0), "DEPLOY: liqEscrow not deployed");
+        require(address(s.liqQueue.escrow()) == address(s.liqEscrow), "DEPLOY: liqQueue.escrow != liqEscrow");
+        require(s.liqEscrow.queue() == address(s.liqQueue), "DEPLOY: liqEscrow.queue != liqQueue");
+        require(address(s.liqEscrow.cdt()) == address(s.cdt), "DEPLOY: liqEscrow.cdt != CDT");
 
         // Founder vest + revenue skim (PORT-ONLY) — the skim's auto-expiry
         // must land exactly 4y after the Vesting vest-start, and the skim
@@ -947,6 +972,7 @@ contract DeployFullSystem is Script {
         console2.log("CDP", address(s.cdp));
         console2.log("Auction", address(s.auction));
         console2.log("LiqQueue", address(s.liqQueue));
+        console2.log("LiquidationEscrow", address(s.liqEscrow));
         console2.log("LiquidationEngine", address(s.engine));
         console2.log("PointsSystem", address(s.points));
         console2.log("Vesting", address(s.vesting));

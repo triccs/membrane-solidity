@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {LiqQueue} from "../contracts/LiqQueue.sol";
+import {LiquidationEscrow} from "../contracts/LiquidationEscrow.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
 import {LqProfileRegistry} from "../contracts/LqProfileRegistry.sol";
 import {TranchePotAdapter} from "../contracts/TranchePotAdapter.sol";
@@ -38,6 +39,7 @@ import {MockCollateralI} from "./invariants/TransmuterInvariants.t.sol";
 ///             `withdrawBiddingPrincipal`.
 contract Hp50SharedPrincipalTest is Test {
     LiqQueue internal q;
+    LiquidationEscrow internal esc;
     Transmuter internal tr;
     LqProfileRegistry internal registry;
     TranchePotAdapter internal adapter;
@@ -104,7 +106,9 @@ contract Hp50SharedPrincipalTest is Test {
             minimumBid: 1_000,
             maximumWaitingBids: 4
         });
-        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), qcfg);
+        esc = new LiquidationEscrow(IERC20(address(cdt)), address(this));
+        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), qcfg, address(esc));
+        esc.setQueue(address(q));
 
         vm.startPrank(OWNER);
         q.initialize(ENGINE);
@@ -117,6 +121,7 @@ contract Hp50SharedPrincipalTest is Test {
 
         cdt.grantRole(cdt.MINTER_ROLE(), OWNER);
         cdt.grantRole(cdt.BURNER_ROLE(), address(q));
+        cdt.grantRole(cdt.BURNER_ROLE(), address(esc));
         cdt.grantRole(cdt.BURNER_ROLE(), address(tr));
         wethTok.grantRole(wethTok.MINTER_ROLE(), OWNER);
         wbtcTok.grantRole(wbtcTok.MINTER_ROLE(), OWNER);
@@ -153,7 +158,7 @@ contract Hp50SharedPrincipalTest is Test {
 
     function _deposit(address u, uint256 amount) internal {
         vm.startPrank(u);
-        cdt.approve(address(q), amount);
+        cdt.approve(address(esc), amount);
         q.depositForBidding(amount);
         vm.stopPrank();
     }
@@ -296,6 +301,8 @@ contract Hp50SharedPrincipalTest is Test {
         assertEq(total, P, "and it converges to exactly the principal");
         assertEq(q.biddingPrincipal(DIRECT), 0, "principal fully spent, exactly once");
         assertEq(cdt.balanceOf(address(q)), 0, "no CDT left over, none conjured");
+        assertEq(cdt.balanceOf(address(esc)), 0, "nor in the escrow that custodies for it");
+        esc.assertBacked();
     }
 
     /// @notice A leg may never be elected above the shared principal.
@@ -344,12 +351,18 @@ contract Hp50SharedPrincipalTest is Test {
         _elect(DIRECT, WETH, 1, 60e18);
         _elect(DIRECT, WBTC, 2, 60e18);
 
-        assertEq(cdt.balanceOf(address(q)), 60e18, "the LQ IS the escrow");
+        assertEq(cdt.balanceOf(address(q)), 0, "N4: the QUEUE never custodies");
+        assertEq(cdt.balanceOf(address(esc)), 60e18, "the LiquidationEscrow IS the escrow");
+        assertEq(esc.biddingEscrowTotal(), 60e18, "on the PHY ledger, not the ordinary one");
+        assertEq(esc.ordinaryEscrowTotal(), 0, "the two ledgers stayed disjoint");
+        esc.assertBacked();
 
         (uint256 sold, uint256 received) = _walk(WETH, 60e18, 12e18);
         assertEq(received, 60e18, "the whole leg filled from escrow");
         assertEq(sold, 12e18, "all the collateral was allocated");
-        assertEq(cdt.balanceOf(address(q)), 0, "the escrow was spent and BURNED with the rest");
+        assertEq(cdt.balanceOf(address(esc)), 0, "the escrow was spent and BURNED with the rest");
+        assertEq(esc.biddingEscrowTotal(), 0, "and its ledger drained in lockstep");
+        esc.assertBacked();
 
         uint256[] memory none = new uint256[](0);
         vm.prank(DIRECT);
@@ -408,7 +421,7 @@ contract Hp50SharedPrincipalTest is Test {
     function test_BiddingPrincipal_IsDisjointFromSubmitBidEscrow() public {
         // Ordinary escrowed bid at tier 1.
         vm.startPrank(NAT);
-        cdt.approve(address(q), 70e18);
+        cdt.approve(address(esc), 70e18);
         q.submitBid(WETH, 1, 70e18, address(0));
         vm.stopPrank();
 
@@ -417,17 +430,24 @@ contract Hp50SharedPrincipalTest is Test {
 
         assertEq(q.escrowedBidSupply(WETH), 70e18, "submitBid ledger");
         assertEq(q.biddingEscrowTotal(), 30e18, "bidding-principal ledger");
-        assertEq(cdt.balanceOf(address(q)), 100e18, "and the balance covers BOTH, exactly once");
-        assertGe(cdt.balanceOf(address(q)), q.escrowedBidSupply(WETH) + q.biddingEscrowTotal());
+        assertEq(esc.ordinaryEscrowTotal(), 70e18, "the escrow mirrors the submitBid ledger");
+        assertEq(esc.biddingEscrowTotal(), 30e18, "the escrow mirrors the PHY ledger");
+        assertEq(cdt.balanceOf(address(q)), 0, "N4: the QUEUE holds neither");
+        assertEq(cdt.balanceOf(address(esc)), 100e18, "and the balance covers BOTH, exactly once");
+        assertGe(cdt.balanceOf(address(esc)), esc.ordinaryEscrowTotal() + esc.biddingEscrowTotal());
+        esc.assertBacked();
 
         // Consume only part of the slot; both ledgers must move proportionally
         // and independently.
         _walk(WETH, 50e18, 10e18);
         assertEq(
-            cdt.balanceOf(address(q)),
-            q.escrowedBidSupply(WETH) + q.biddingEscrowTotal(),
+            cdt.balanceOf(address(esc)),
+            esc.ordinaryEscrowTotal() + esc.biddingEscrowTotal(),
             "the two ledgers still exactly account for the balance"
         );
+        assertEq(esc.ordinaryEscrowTotal(), q.escrowedBidSupply(WETH), "custody ledger == queue accounting");
+        assertEq(esc.biddingEscrowTotal(), q.biddingEscrowTotal(), "custody ledger == queue accounting");
+        esc.assertBacked();
     }
 
     // =================================================================
@@ -501,7 +521,7 @@ contract Hp50SharedPrincipalTest is Test {
     function test_MixedSlot_AllThreeSourcesGetTheSameProRataRate() public {
         // 1) escrowed
         vm.startPrank(NAT);
-        cdt.approve(address(q), 30e18);
+        cdt.approve(address(esc), 30e18);
         q.submitBid(ATOM, 1, 30e18, address(0));
         vm.stopPrank();
         // 2) PHY
@@ -539,7 +559,7 @@ contract Hp50SharedPrincipalTest is Test {
     ///         (no source is served first).
     function test_MixedSlot_PartialConsumptionIsProRataByDepth() public {
         vm.startPrank(NAT);
-        cdt.approve(address(q), 40e18);
+        cdt.approve(address(esc), 40e18);
         q.submitBid(ATOM, 1, 40e18, address(0));
         vm.stopPrank();
         _deposit(DIRECT, 40e18);
@@ -599,15 +619,18 @@ contract Hp50SharedPrincipalTest is Test {
             minimumBid: 1_000,
             maximumWaitingBids: 4
         });
-        LiqQueue q2 = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), qcfg);
+        LiquidationEscrow esc2 = new LiquidationEscrow(IERC20(address(cdt)), address(this));
+        LiqQueue q2 = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), qcfg, address(esc2));
+        esc2.setQueue(address(q2));
         vm.startPrank(OWNER);
         q2.initialize(ENGINE);
         cdt.grantRole(cdt.BURNER_ROLE(), address(q2));
+        cdt.grantRole(cdt.BURNER_ROLE(), address(esc2));
         q2.addQueue(ATOM, 3, 1_000_000e18, IERC20(address(atomTok)));
         vm.stopPrank();
 
         vm.startPrank(DIRECT);
-        cdt.approve(address(q2), 25e18);
+        cdt.approve(address(esc2), 25e18);
         q2.depositForBidding(25e18);
         q2.electLeg(ATOM, 1, 25e18);
         vm.stopPrank();

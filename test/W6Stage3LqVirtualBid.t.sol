@@ -6,6 +6,7 @@ import {Vm} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {LiqQueue} from "../contracts/LiqQueue.sol";
+import {LiquidationEscrow} from "../contracts/LiquidationEscrow.sol";
 import {LiquidationEngine} from "../contracts/LiquidationEngine.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
 import {LqProfileRegistry} from "../contracts/LqProfileRegistry.sol";
@@ -37,6 +38,7 @@ import {MockCollateralI} from "./invariants/TransmuterInvariants.t.sol";
 ///         depth believed only to `pot × 80%`, real CDT drawn at fill time.
 contract W6Stage3LqVirtualBidTest is Test {
     LiqQueue internal q;
+    LiquidationEscrow internal esc;
     LiquidationEngine internal engine;
     Transmuter internal tr;
     LqProfileRegistry internal registry;
@@ -106,7 +108,9 @@ contract W6Stage3LqVirtualBidTest is Test {
             minimumBid: 1_000,
             maximumWaitingBids: 4
         });
-        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), qcfg);
+        esc = new LiquidationEscrow(IERC20(address(cdt)), address(this));
+        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), qcfg, address(esc));
+        esc.setQueue(address(q));
 
         vm.startPrank(OWNER);
         q.initialize(address(engine));
@@ -134,6 +138,7 @@ contract W6Stage3LqVirtualBidTest is Test {
 
         cdt.grantRole(cdt.MINTER_ROLE(), OWNER);
         cdt.grantRole(cdt.BURNER_ROLE(), address(q));
+        cdt.grantRole(cdt.BURNER_ROLE(), address(esc));
         cdt.grantRole(cdt.BURNER_ROLE(), address(tr));
         weth.grantRole(weth.MINTER_ROLE(), OWNER);
 
@@ -180,7 +185,7 @@ contract W6Stage3LqVirtualBidTest is Test {
 
     function _nativeBid(uint256 premium, uint256 amount) internal returns (uint256 id) {
         vm.startPrank(NAT);
-        cdt.approve(address(q), amount);
+        cdt.approve(address(esc), amount);
         id = q.submitBid(WETH, premium, amount, address(0));
         vm.stopPrank();
     }
@@ -282,7 +287,11 @@ contract W6Stage3LqVirtualBidTest is Test {
         //     positions, not escrowed.
         assertEq(cdt.balanceOf(address(tr)), potBefore - f.filled, "pot drew exactly the filled amount");
         assertEq(cdt.totalSupply(), supplyBefore - want, "ALL consumed CDT burned (native + virtual)");
-        assertEq(cdt.balanceOf(address(q)), natBid - expectNative, "queue holds only the un-consumed escrow");
+        // N4: custody moved to `LiquidationEscrow`; the queue holds nothing.
+        assertEq(cdt.balanceOf(address(q)), 0, "the QUEUE custodies no CDT at all");
+        assertEq(cdt.balanceOf(address(esc)), natBid - expectNative, "escrow holds only the un-consumed escrow");
+        assertEq(esc.ordinaryEscrowTotal(), natBid - expectNative, "and its ledger says exactly that");
+        esc.assertBacked();
 
         // --- THE COLLATERAL IS THE DEPOSITORS'. Split pro-rata by their own
         //     bids (30 : 40) and claimable to THEIR addresses.
@@ -386,7 +395,8 @@ contract W6Stage3LqVirtualBidTest is Test {
         assertEq(weth.balanceOf(ALICE), aliceOwed);
         assertEq(weth.balanceOf(BOB), bobOwed);
         // Nothing was routed anywhere else: no sink, no tranche upside.
-        assertApproxEqAbs(weth.balanceOf(address(q)), sold - aliceOwed - bobOwed, 2, "no leak");
+        assertEq(weth.balanceOf(address(q)), 0, "N4: the QUEUE custodies no collateral");
+        assertApproxEqAbs(weth.balanceOf(address(esc)), sold - aliceOwed - bobOwed, 2, "no leak");
     }
 
     // =================================================================
@@ -423,6 +433,8 @@ contract W6Stage3LqVirtualBidTest is Test {
         assertEq(cdt.balanceOf(address(tr)), 2e18, "pot never went negative");
         assertEq(cdt.totalSupply(), supplyBefore - 8e18, "only the real, drawn CDT was burned");
         assertEq(cdt.balanceOf(address(q)), 0, "no phantom CDT left un-backed in the queue");
+        assertEq(cdt.balanceOf(address(esc)), 0, "nor in the escrow that custodies for it");
+        esc.assertBacked();
     }
 
     // =================================================================
@@ -563,6 +575,8 @@ contract W6Stage3LqVirtualBidTest is Test {
         assertEq(cdt.totalSupply(), supplyBefore - debtRepaid, "burn == debt decrement, exactly");
         assertEq(cdt.balanceOf(address(tr)), potBefore - f.filled, "the virtual burn came out of the pot");
         assertEq(cdt.balanceOf(address(q)), 0, "queue holds no un-burned CDT");
+        assertEq(cdt.balanceOf(address(esc)), 0, "nor does the escrow that custodies for it");
+        esc.assertBacked();
         assertLe(debtRepaid, 100e18, "never past repayTarget");
     }
 
@@ -580,10 +594,13 @@ contract W6Stage3LqVirtualBidTest is Test {
             minimumBid: 1_000,
             maximumWaitingBids: 4
         });
-        LiqQueue bare = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), qcfg);
+        LiquidationEscrow escBare = new LiquidationEscrow(IERC20(address(cdt)), address(this));
+        LiqQueue bare = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), qcfg, address(escBare));
+        escBare.setQueue(address(bare));
         vm.startPrank(OWNER);
         bare.initialize(address(engine));
         cdt.grantRole(cdt.BURNER_ROLE(), address(bare));
+        cdt.grantRole(cdt.BURNER_ROLE(), address(escBare));
         bare.addQueue(WETH, 3, 1_000_000e18, IERC20(address(weth)));
         vm.stopPrank();
 
@@ -591,7 +608,7 @@ contract W6Stage3LqVirtualBidTest is Test {
 
         assertEq(bare.virtualBidSupply(WETH), 0, "unwired: zero virtual depth");
         vm.startPrank(NAT);
-        cdt.approve(address(bare), 20e18);
+        cdt.approve(address(escBare), 20e18);
         bare.submitBid(WETH, 1, 20e18, address(0));
         vm.stopPrank();
         assertEq(bare.totalBidSupply(WETH), 20e18, "supply is escrowed-only");

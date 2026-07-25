@@ -12,6 +12,7 @@ import {SystemDiscounts} from "../contracts/SystemDiscounts.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {LiquidationEngine} from "../contracts/LiquidationEngine.sol";
 import {LiqQueue} from "../contracts/LiqQueue.sol";
+import {LiquidationEscrow} from "../contracts/LiquidationEscrow.sol";
 import {
     IRevDistReserveAbsorber,
     ILtvDiscoQueueAuction,
@@ -79,6 +80,7 @@ contract LiquidationQueueWiringTest is Test {
     SystemDiscounts internal sysd;
     LiquidationEngine internal engine;
     LiqQueue internal queue;
+    LiquidationEscrow internal esc;
     QW_Oracle internal oracle;
     QW_Disco internal disco;
     MembraneToken internal cdt;
@@ -154,13 +156,16 @@ contract LiquidationQueueWiringTest is Test {
             minimumBid: 1e18,
             maximumWaitingBids: 5000
         });
-        queue = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), qcfg);
+        esc = new LiquidationEscrow(IERC20(address(cdt)), address(this));
+        queue = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), qcfg, address(esc));
+        esc.setQueue(address(queue));
 
         vm.startPrank(OWNER);
         cdt.grantRole(cdt.MINTER_ROLE(), address(debt));
         cdt.grantRole(cdt.MINTER_ROLE(), OWNER);
         cdt.grantRole(cdt.BURNER_ROLE(), address(cdp));
         cdt.grantRole(cdt.BURNER_ROLE(), address(queue)); // queue burns consumed bids
+        cdt.grantRole(cdt.BURNER_ROLE(), address(esc)); // N4: the escrow performs the burn
         atomToken.grantRole(atomToken.MINTER_ROLE(), OWNER);
         debt.initialize(address(0), address(0xDEADBEEF));
         vm.stopPrank();
@@ -200,8 +205,10 @@ contract LiquidationQueueWiringTest is Test {
         vm.stopPrank();
         vm.prank(ALICE);
         atomToken.approve(address(cdp), type(uint256).max);
+        // Cache OUTSIDE the prank — a view read consumes it.
+        address queueEscrow = address(queue.escrow());
         vm.prank(BIDDER);
-        cdt.approve(address(queue), type(uint256).max);
+        cdt.approve(queueEscrow, type(uint256).max);
     }
 
     function _funds(bytes32 d, uint256 a) internal pure returns (CdpInternal.Fund[] memory f) {
@@ -260,16 +267,19 @@ contract LiquidationQueueWiringTest is Test {
             minimumBid: 1e18,
             maximumWaitingBids: 5000
         });
-        LiqQueue badQueue = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), bad);
+        LiquidationEscrow escBad = new LiquidationEscrow(IERC20(address(cdt)), address(this));
+        LiqQueue badQueue = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), bad, address(escBad));
+        escBad.setQueue(address(badQueue));
         vm.startPrank(OWNER);
         badQueue.initialize(address(cdp)); // WRONG: positionsContract = CDP, not engine
         badQueue.addQueue(ATOM, 10, 1e24, IERC20(address(atomToken)));
         cdt.grantRole(cdt.BURNER_ROLE(), address(badQueue));
+        cdt.grantRole(cdt.BURNER_ROLE(), address(escBad));
         vm.stopPrank();
 
         // The engine is NOT badQueue.positionsContract -> liquidate reverts.
         vm.prank(BIDDER);
-        cdt.approve(address(badQueue), type(uint256).max);
+        cdt.approve(address(escBad), type(uint256).max);
         vm.prank(BIDDER);
         badQueue.submitBid(ATOM, 0, 200e18, BIDDER);
 

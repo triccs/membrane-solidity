@@ -55,6 +55,24 @@ interface ILqTransmuterDraw {
     function userStakeCdt(address user, bytes32 asset, bool junior) external view returns (uint256);
 }
 
+/// @title  ILiquidationEscrow
+/// @notice PORT-ONLY (N4, owner ruling 2026-07-24) — the token-custody half of
+///         the queue. `LiqQueue` holds NO tokens at rest: every pull, payout and
+///         burn goes through this surface, and the escrow carries the
+///         held-balance-vs-ledger runtime tripwire the queue could not afford
+///         (HP-A13). See `contracts/LiquidationEscrow.sol`.
+/// @dev    The queue is the escrow's ONLY authorized caller (`onlyQueue`), and
+///         the binding is SET-ONCE in BOTH directions.
+interface ILiquidationEscrow {
+    /// @notice ONE money entrypoint for all seven custody operations. A single
+    ///         calldata signature on purpose — the queue calls custody from ten
+    ///         sites with 193 B of EIP-170 headroom, and seven distinct encoders
+    ///         cost far more caller bytecode than the token handling this
+    ///         refactor removed. See `LiquidationEscrow.move` for the slot table.
+    function move(uint8 op, uint256 a, uint256 b, uint256 c) external;
+    function queue() external view returns (address);
+}
+
 /// @title  LiqQueue
 /// @notice Solidity port of `specs/quint/organs/liq_queue.qnt`. Per-asset
 ///         premium-priority bid auction. Liquidations consume bids
@@ -267,6 +285,15 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         ///         the exact overstatement the HP-50 rule forbids, and the same
         ///         reason `potBudget` exists on the virtual side.
         uint256 phyBudget;
+        /// @notice N4 — running Σ of what each shadow leg actually delivered
+        ///         across the WHOLE walk. The STEP 5 burn is delegated to
+        ///         `LiquidationEscrow`, which must debit the right ledger for
+        ///         each source: the VIRT share was drawn from the Transmuter
+        ///         into THIS contract moments ago (burned from here), the PHY
+        ///         share and the escrowed remainder both sit in the escrow.
+        ///         `ordinary = cdtConsumed - virtFilled - phyFilled`.
+        uint256 virtFilled;
+        uint256 phyFilled;
     }
 
     /// @notice HP-50 — per-slot split of one liquidation across the THREE
@@ -386,6 +413,24 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     ///         `address(0)` ⇒ no virtual depth.
     ILqTransmuterDraw public lqTransmuter;
 
+    /// @notice PORT-ONLY (N4, owner ruling 2026-07-24) — the ONLY custodian of
+    ///         this queue's tokens. Every CDT pull / payout / burn and every
+    ///         collateral payout is delegated to it, so this contract holds NO
+    ///         tokens at rest and is pure logic.
+    /// @dev    IMMUTABLE, taken in the constructor rather than a post-deploy
+    ///         `setEscrow`. Two reasons, in order of importance:
+    ///           1. There is then NO window in which the queue is live and
+    ///              custody is missing or re-pointable. A settable custodian is
+    ///              a standing "move everyone's escrow" lever; a constructor
+    ///              argument is not.
+    ///           2. EIP-170. The setter, its owner gate, its set-once guard and
+    ///              the `address(0)` check at every money path measured ~200 B,
+    ///              which this contract does not have (see `_move`).
+    ///         The binding is still mutual and still set-once: the escrow's own
+    ///         `setQueue` closes the loop, and the deploy script asserts both
+    ///         directions point at each other.
+    ILiquidationEscrow public immutable escrow;
+
     // -----------------------------------------------------------------
     // HP-50 — SHARED-PRINCIPAL CROSS-ASSET BIDDING (owner ruling 2026-07-22)
     //
@@ -413,15 +458,22 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     //     drawn at fill by `drawForLiquidation`, which burns that depositor's
     //     shares for exactly the CDT that left (the C6 fix).
     //   * PHY  (`PHY_SLOT_BASE`) — the principal is CDT the depositor pushed
-    //     into THIS CONTRACT via `depositForBidding`. THE LQ IS THE ESCROW.
-    //     At fill there is no external draw: the queue spends its own escrow
-    //     and burns it exactly as it burns ordinary bidder CDT.
+    //     into the `LiquidationEscrow` via `depositForBidding` (N4 — it used to
+    //     be escrowed in the queue itself). At fill there is no external draw:
+    //     the escrow spends that principal and burns it exactly as it burns
+    //     ordinary bidder CDT.
     //
     // The PHY escrow ledger (`biddingPrincipal` / `biddingEscrowTotal`) is
     // kept STRICTLY DISJOINT from the `submitBid` escrow (which lives in the
     // real slots' `totalBidAmount`): no code path writes both, and the
-    // invariant `cdt.balanceOf(this) >= escrowedBidSupply + biddingEscrowTotal`
-    // proves they never overlap or leak.
+    // invariant
+    //   `cdt.balanceOf(escrow) >= escrow.ordinaryEscrowTotal + escrow.biddingEscrowTotal`
+    // proves they never overlap or leak. N4 (2026-07-24): the CDT itself now
+    // sits in `LiquidationEscrow`, which mirrors both ledgers and asserts that
+    // inequality ONCHAIN on every money path (HP-A13). The queue keeps the
+    // ACCOUNTING copy of `biddingEscrowTotal` because the fill walk budgets
+    // against it; the escrow's copy is the CUSTODY copy and the two move in
+    // lockstep through the calls below.
     // -----------------------------------------------------------------
 
     /// @notice Shadow premium index for the DIRECT-DEPOSITOR (PHY) leg. Far
@@ -586,9 +638,15 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     ///         later via `setPositionsContract` (Phase D wiring).
     /// @dev    `bidAsset` MUST be non-zero; CDT is the universally-pulled
     ///         token on `submitBid` and burned on `liquidate`.
-    constructor(address owner_, address governance_, IERC20 bidAsset_, Config memory cfg) {
+    /// @param  escrow_ the `LiquidationEscrow` that custodies every token this
+    ///                 queue accounts for. IMMUTABLE — see the state variable.
+    constructor(address owner_, address governance_, IERC20 bidAsset_, Config memory cfg, address escrow_) {
         _initAccessControl(owner_, governance_);
         if (address(bidAsset_) == address(0)) revert ZeroAmount();
+        // N4: custody is wired at birth and can never be moved. The escrow's
+        // own `setQueue(address(this))` closes the loop after deployment.
+        if (escrow_ == address(0)) revert ZeroAddress();
+        escrow = ILiquidationEscrow(escrow_);
         // H7: reject a zero minimum bid at genesis (dust-spam floor). Governance
         // changes go through the same guard in `_applyConfigChange`.
         if (cfg.minimumBid == 0) revert ZeroAmount();
@@ -637,6 +695,36 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         _lqBackstopWired = true;
         emit LqBackstopWired(registry_, transmuter_);
     }
+
+    /// @dev Every money path funnels through here. ONE internal helper wrapping
+    ///      the escrow's ONE signature — that is what keeps this contract under
+    ///      EIP-170 while custody moves out. No `address(0)` guard is needed:
+    ///      `escrow` is immutable and the constructor rejects zero.
+    function _move(uint8 op, uint256 a, uint256 b, uint256 c) internal {
+        // ANTI-INLINE GUARD — LOAD-BEARING, DO NOT "SIMPLIFY".
+        // Unreachable: every call site below passes an `OP_*` literal, all of
+        // which are <= OP_BURN_CONSUMED. Its only job is to make `_move`
+        // RECURSIVE, because the Yul full-inliner never inlines a recursive
+        // function. Without it solc copies this ~164 B call sequence into all
+        // TEN money paths and LiqQueue lands ~1.3 kB over EIP-170; with it there
+        // is one shared copy and ten jumps. Measured, not guessed.
+        if (op > OP_BURN_CONSUMED) {
+            _move(op - 1, a, b, c);
+            return;
+        }
+        escrow.move(op, a, b, c);
+    }
+
+    /// @dev `LiquidationEscrow.OP_*`. Duplicated as plain literals rather than
+    ///      read across the wire — they are part of the frozen ABI between the
+    ///      two halves of the queue.
+    uint8 internal constant OP_PULL_ORDINARY = 0;
+    uint8 internal constant OP_PAY_ORDINARY = 1;
+    uint8 internal constant OP_PULL_BIDDING = 2;
+    uint8 internal constant OP_PAY_BIDDING = 3;
+    uint8 internal constant OP_RECEIVE_COLLATERAL = 4;
+    uint8 internal constant OP_PAY_COLLATERAL = 5;
+    uint8 internal constant OP_BURN_CONSUMED = 6;
 
     // =================================================================
     // W6 Stage 3 — the per-depositor VIRTUAL bid write surface.
@@ -691,18 +779,20 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     }
 
     // =================================================================
-    // HP-50 — the DIRECT-DEPOSITOR (PHY) surface. THE LQ IS THE ESCROW.
+    // HP-50 — the DIRECT-DEPOSITOR (PHY) surface. `LiquidationEscrow` custodies.
     //
-    // A direct depositor pushes CDT into this contract ONCE, then elects that
-    // single principal across many `(asset, tier)` slots. Principal accounting
+    // A direct depositor pushes CDT into the escrow ONCE (N4 — it used to land
+    // in this contract), then elects that single principal across many
+    // `(asset, tier)` slots. Principal accounting
     // is IDENTICAL to the transmuter path — only the escrow location differs
     // (HP-53). No registry seed is involved: the registry is the pot-backed
     // (virtual) never-overstate seam, and PHY capital is not pot-backed — the
-    // CDT is right here, so this contract's own ledger IS the ground truth.
+    // CDT is really escrowed, so this contract's own ledger IS the ground truth.
     // =================================================================
 
-    /// @notice Escrow `amount` CDT as shared bidding principal. Pulled into THIS
-    ///         contract and tracked on a ledger that is strictly disjoint from
+    /// @notice Escrow `amount` CDT as shared bidding principal. Pulled into the
+    ///         `LiquidationEscrow` (the caller must have approved IT, not this
+    ///         contract) and tracked on a ledger that is strictly disjoint from
     ///         the `submitBid` escrow.
     function depositForBidding(uint256 amount) external nonReentrant {
         _moveBiddingPrincipal(amount, true);
@@ -724,18 +814,33 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     function _moveBiddingPrincipal(uint256 amount, bool up) internal {
         if (amount == 0) revert ZeroAmount();
         uint256 principal = biddingPrincipal[msg.sender];
+        uint256 next;
         if (up) {
-            IERC20(address(config.bidAsset)).pull(msg.sender, address(this), amount);
-            biddingPrincipal[msg.sender] = principal + amount;
+            next = principal + amount;
             biddingEscrowTotal += amount;
-            emit BiddingPrincipalDeposited(msg.sender, amount, principal + amount);
         } else {
             if (amount > principal) revert LegExceedsPrincipal(amount, principal);
             _depleteOtherLegs(_srcKey(msg.sender, bytes32(0), false, true), bytes32(0), type(uint256).max, amount, PHY_SLOT_BASE);
-            biddingPrincipal[msg.sender] = principal - amount;
+            next = principal - amount;
             biddingEscrowTotal -= amount;
-            IERC20(address(config.bidAsset)).send(msg.sender, amount);
-            emit BiddingPrincipalWithdrawn(msg.sender, amount, principal - amount);
+        }
+        biddingPrincipal[msg.sender] = next;
+        // N4: custody lives in `LiquidationEscrow`; the CDT never touches this
+        // contract. ONE call site for both directions — the queue has only a
+        // few hundred bytes of EIP-170 headroom and each escrow call site costs
+        // some of it.
+        // THE WITHDRAW ORDER IS PRESERVED AND LOAD-BEARING: on the way OUT,
+        // `_depleteOtherLegs` above has ALREADY shrunk believed depth on EVERY
+        // active leg, so the CDT only leaves the escrow once no leg believes in
+        // it. On the way IN the ledger is written before the pull, which is
+        // safe in the same way every CEI credit is: the pull reverts the whole
+        // transaction on failure, and the escrow re-asserts held >= ledgers
+        // after it lands.
+        _move(up ? OP_PULL_BIDDING : OP_PAY_BIDDING, uint256(uint160(msg.sender)), 0, amount);
+        if (up) {
+            emit BiddingPrincipalDeposited(msg.sender, amount, next);
+        } else {
+            emit BiddingPrincipalWithdrawn(msg.sender, amount, next);
         }
     }
 
@@ -1114,7 +1219,8 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     // SubmitBid (qnt:359-452)
     // =================================================================
 
-    /// @notice qnt:359-452 — Place a bid. CDT is pulled from the caller.
+    /// @notice qnt:359-452 — Place a bid. CDT is pulled from the caller into
+    ///         the `LiquidationEscrow` (the caller must approve THAT address).
     ///         `bidOwner` may be set to `address(0)` to default to the
     ///         caller (qnt:376-379). Premium must be ≤ queue's `maxPremium`.
     /// @dev    REMEDIATION (LQ-D-08 / Finding #16): bid amount MUST be
@@ -1183,8 +1289,9 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         // qnt:432-435 — current_bid_id += 1.
         q.currentBidId = bidId + 1;
 
-        // Pull CDT from caller (Tokenfactory.pull is a SafeERC20 wrapper).
-        IERC20(address(config.bidAsset)).pull(msg.sender, address(this), bidAmount);
+        // N4: pull CDT from the caller straight into `LiquidationEscrow`, which
+        // books it on the ordinary ledger and asserts held >= ledgers.
+        _move(OP_PULL_ORDINARY, uint256(uint160(msg.sender)), 0, bidAmount);
 
         emit BidSubmitted(bidFor, bidId, ownerAddr, liqPremium_, bidAmount, !fitsActive);
         _checkInvariantsForQueue(bidFor);
@@ -1264,12 +1371,12 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         //          CEI: state above already mutated; external transfers
         //          happen here.]
         if (retracted > 0) {
-            IERC20(address(config.bidAsset)).send(msg.sender, retracted);
+            _move(OP_PAY_ORDINARY, uint256(uint160(msg.sender)), 0, retracted);
         }
         if (collateralToSend > 0) {
             IERC20 token = collateralToken[bidFor];
             if (address(token) != address(0)) {
-                token.send(msg.sender, collateralToSend);
+                _move(OP_PAY_COLLATERAL, uint256(uint160(address(token))), uint256(uint160(msg.sender)), collateralToSend);
             }
         }
         // [/STEP 5]
@@ -1317,12 +1424,20 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         //          confirm the balance is here before consuming.
         IERC20 collToken = collateralToken[asset];
         if (address(collToken) != address(0)) {
-            // Defense-in-depth: balance must cover `sentAmount`. If the
-            // caller forgot to pre-send, fail fast rather than silently
-            // misaccount.
-            if (collToken.balanceOf(address(this)) < sentAmount) {
-                revert ZeroAmount();
-            }
+            // N4: the old `balanceOf(this) >= sentAmount` pre-check is GONE
+            // because the relay below strictly supersedes it: `Tokenfactory.send`
+            // reverts if the pre-send never happened, and the escrow then
+            // asserts it actually RECEIVED `sentAmount` (`_assertCollateralBacked`)
+            // — a post-condition on the real custodian, which the old balance
+            // read was only a proxy for.
+            // RELAY into `LiquidationEscrow` and book the obligation. The
+            // engine's `pullFee(..., recipient = address(this))` is FROZEN
+            // wiring, so the collateral must land here first; it is forwarded
+            // in the same call and every payout below (residue refunds,
+            // `retractBid`, `claimLiquidations`) is made BY the escrow. This
+            // contract therefore holds no collateral at rest.
+            collToken.send(address(escrow), sentAmount);
+            _move(OP_RECEIVE_COLLATERAL, uint256(uint160(address(collToken))), 0, sentAmount);
         }
         // [/STEP 2]
 
@@ -1355,15 +1470,13 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         uint256 supply = _totalBidSupply(asset, q.maxPremium) + _virtualSupply(asset, q.maxPremium, vw.potBudget)
             + _phySupply(asset, q.maxPremium, vw.phyBudget);
         uint256 wantTotal = maxAmount < supply ? maxAmount : supply;
-        if (wantTotal == 0) {
-            // Nothing to consume. Collateral was already pulled — refund
-            // it to the caller to preserve "no on-path leakage" invariant.
-            if (sentAmount > 0 && address(collToken) != address(0)) {
-                collToken.send(msg.sender, sentAmount);
-            }
-            _checkInvariantsForQueue(asset);
-            return (0, 0);
-        }
+        // N4: the "nothing to consume" case no longer has its OWN refund +
+        // early return. It falls through with `collateralAllocated == 0`, so
+        // STEP 6's residue refund (`sentAmount - 0`) IS that refund, byte for
+        // byte, and STEP 5's burn is skipped by `cdtConsumed == 0`. The
+        // `Liquidated` event stays suppressed on this path exactly as before.
+        // Collapsing the two refund paths removes one escrow call site, which
+        // this contract cannot afford to duplicate (see `_move`).
         uint256 cdtBudget = wantTotal;
         uint256 cdtConsumed;
         uint256 collateralAllocated;
@@ -1444,8 +1557,17 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         //          fully backed — and `amountReceived` (returned to the engine as
         //          `debtRepaid`) rises by exactly the same number, which is the
         //          debt decrement that backs the burn.]
+        //          N4: the burn is EXECUTED BY `LiquidationEscrow` (it holds the
+        //          CDT and the BURNER_ROLE) but happens at EXACTLY this point in
+        //          the sequence. It is split by SOURCE so the escrow can debit
+        //          the right ledger: the escrowed + PHY shares are burned out of
+        //          the escrow, and the VIRT share — which the Transmuter
+        //          delivered to THIS contract inside the slot walk above,
+        //          because `liquidationConsumer` is frozen wiring — is burned
+        //          out of this contract by the escrow. Net: the queue ends the
+        //          call holding zero CDT.
         if (cdtConsumed > 0) {
-            IERC20(address(config.bidAsset)).burn(address(this), cdtConsumed);
+            _move(OP_BURN_CONSUMED, cdtConsumed - vw.virtFilled - vw.phyFilled, vw.phyFilled, vw.virtFilled);
         }
         // [/STEP 5]
 
@@ -1463,14 +1585,16 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         //          residue must go back to the caller to preserve
         //          conservation.]
         if (collateralAllocated < sentAmount && address(collToken) != address(0)) {
-            uint256 residue = sentAmount - collateralAllocated;
-            if (residue > 0) {
-                collToken.send(msg.sender, residue);
-            }
+            _move(
+                OP_PAY_COLLATERAL,
+                uint256(uint160(address(collToken))),
+                uint256(uint160(msg.sender)),
+                sentAmount - collateralAllocated
+            );
         }
         // [/STEP 6]
 
-        emit Liquidated(asset, cdtConsumed, collateralAllocated);
+        if (wantTotal > 0) emit Liquidated(asset, cdtConsumed, collateralAllocated);
         _checkInvariantsForQueue(asset);
     }
 
@@ -1554,7 +1678,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         if (total > 0) {
             IERC20 token = collateralToken[asset];
             if (address(token) != address(0)) {
-                token.send(msg.sender, total);
+                _move(OP_PAY_COLLATERAL, uint256(uint160(address(token))), uint256(uint160(msg.sender)), total);
             }
         }
         emit LiquidationsClaimed(asset, msg.sender, total);
@@ -2264,7 +2388,9 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
                 if (got > share) got = share; // defensive: never over-credit
             } else {
                 src = _srcKey(u, bytes32(0), false, true);
-                // The LQ IS the escrow: spend our own, no external draw.
+                // PHY: the principal is already escrowed, so there is no
+                // external draw — the ledger debit here is the whole spend, and
+                // the matching custody debit happens once, in the STEP 5 burn.
                 uint256 principal = biddingPrincipal[u];
                 got = share > principal ? principal : share;
                 biddingPrincipal[u] = principal - got;
@@ -2284,8 +2410,10 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         // `filled <= granted <= depth <= the leg's global budget`.
         if (virt) {
             vw.potBudget -= filled;
+            vw.virtFilled += filled;
         } else {
             vw.phyBudget -= filled;
+            vw.phyFilled += filled;
         }
     }
 

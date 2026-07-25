@@ -12,6 +12,7 @@ import {Debt} from "../contracts/Debt.sol";
 import {Cdp} from "../contracts/Cdp.sol";
 import {Auction} from "../contracts/Auction.sol";
 import {LiqQueue} from "../contracts/LiqQueue.sol";
+import {LiquidationEscrow} from "../contracts/LiquidationEscrow.sol";
 import {LiquidationEngine} from "../contracts/LiquidationEngine.sol";
 import {UniswapV3SellWallRouter} from "../contracts/UniswapV3SellWallRouter.sol";
 
@@ -165,7 +166,14 @@ contract DeployLiquidationCore is Script {
             minimumBid: LQ_MIN_BID,
             maximumWaitingBids: LQ_MAX_WAITING_BIDS
         });
-        LiqQueue liqQueue = new LiqQueue(owner, governance, IERC20(address(cdt)), qcfg);
+        // N4: custody lives in `LiquidationEscrow`; deploy it first (the queue
+        // takes it as an immutable ctor arg) and close the loop with setQueue.
+        LiquidationEscrow liqEscrow = new LiquidationEscrow(IERC20(address(cdt)), owner);
+        LiqQueue liqQueue = new LiqQueue(owner, governance, IERC20(address(cdt)), qcfg, address(liqEscrow));
+        liqEscrow.setQueue(address(liqQueue));
+        cdt.grantRole(cdt.BURNER_ROLE(), address(liqEscrow));
+        require(address(liqQueue.escrow()) == address(liqEscrow), "DEPLOY: liqQueue.escrow != liqEscrow");
+        require(liqEscrow.queue() == address(liqQueue), "DEPLOY: liqEscrow.queue != liqQueue");
 
         // [9] LiquidationEngine.
         LiquidationEngine engine =
@@ -255,6 +263,7 @@ contract DeployLiquidationCore is Script {
         console2.log("CDP", address(cdp));
         console2.log("Auction", address(auction));
         console2.log("LiqQueue", address(liqQueue));
+        console2.log("LiquidationEscrow", address(liqEscrow));
         console2.log("LiquidationEngine", address(engine));
         console2.log("SellWallAdapter", address(sellWall));
     }

@@ -6,6 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {TransmuterTest} from "./Transmuter.t.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
 import {LiqQueue} from "../contracts/LiqQueue.sol";
+import {LiquidationEscrow} from "../contracts/LiquidationEscrow.sol";
 import {LqProfileRegistry} from "../contracts/LqProfileRegistry.sol";
 import {TranchePotAdapter} from "../contracts/TranchePotAdapter.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
@@ -22,6 +23,7 @@ contract TransmuterW6Test is TransmuterTest {
     LqProfileRegistry internal reg;
     TranchePotAdapter internal adapter;
     LiqQueue internal q;
+    LiquidationEscrow internal esc;
     MembraneToken internal coll;
 
     address internal constant POSITIONS = address(0x60D5);
@@ -40,12 +42,15 @@ contract TransmuterW6Test is TransmuterTest {
             minimumBid: 1_000,
             maximumWaitingBids: 4
         });
-        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), qcfg);
+        esc = new LiquidationEscrow(IERC20(address(cdt)), address(this));
+        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), qcfg, address(esc));
+        esc.setQueue(address(q));
 
         vm.startPrank(OWNER);
         q.initialize(POSITIONS);
         q.addQueue(ASSET, 3, 1_000_000e18, IERC20(address(coll)));
         cdt.grantRole(cdt.BURNER_ROLE(), address(q));
+        cdt.grantRole(cdt.BURNER_ROLE(), address(esc));
 
         reg.initialize(address(adapter)); // F1 external-pot over the transmuter CDT
         reg.setLiquidator(address(q));

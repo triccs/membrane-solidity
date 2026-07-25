@@ -6,6 +6,7 @@ import {Vm} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {LiqQueue} from "../../contracts/LiqQueue.sol";
+import {LiquidationEscrow} from "../../contracts/LiquidationEscrow.sol";
 import {Transmuter} from "../../contracts/Transmuter.sol";
 import {LqProfileRegistry} from "../../contracts/LqProfileRegistry.sol";
 import {TranchePotAdapter} from "../../contracts/TranchePotAdapter.sol";
@@ -113,13 +114,16 @@ contract Hp50Handler is Test {
         }
         vm.stopPrank();
 
+        // N4: bidders AND direct depositors approve the ESCROW, which is what
+        // pulls the CDT. Cached outside the prank — a view read consumes it.
+        address escrowAddr = address(q.escrow());
         for (uint256 i = 0; i < 2; ++i) {
             cdt.mint(bidders[i], 1e27);
             vm.prank(bidders[i]);
-            cdt.approve(address(q), type(uint256).max);
+            cdt.approve(escrowAddr, type(uint256).max);
             cdt.mint(directs[i], 1e27);
             vm.prank(directs[i]);
-            cdt.approve(address(q), type(uint256).max);
+            cdt.approve(escrowAddr, type(uint256).max);
         }
     }
 
@@ -493,6 +497,7 @@ contract Hp50Handler is Test {
 ///         escrow ledgers held strictly apart.
 contract Hp50SharedPrincipalInvariantsTest is Test {
     LiqQueue internal q;
+    LiquidationEscrow internal esc;
     Transmuter internal tr;
     LqProfileRegistry internal registry;
     TranchePotAdapter internal adapter;
@@ -545,11 +550,14 @@ contract Hp50SharedPrincipalInvariantsTest is Test {
             minimumBid: 1e18,
             maximumWaitingBids: 4
         });
-        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg);
+        esc = new LiquidationEscrow(IERC20(address(cdt)), address(this));
+        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg, address(esc));
+        esc.setQueue(address(q));
 
         vm.startPrank(OWNER);
         q.initialize(POSITIONS);
         cdt.grantRole(cdt.BURNER_ROLE(), address(q));
+        cdt.grantRole(cdt.BURNER_ROLE(), address(esc));
         cdt.grantRole(cdt.MINTER_ROLE(), OWNER);
         for (uint256 i = 0; i < 3; ++i) {
             q.addQueue(ASSETS[i], 3, 1_000_000e18, IERC20(address(coll[i])));
@@ -613,19 +621,35 @@ contract Hp50SharedPrincipalInvariantsTest is Test {
     // 2. THE TWO ESCROW LEDGERS ARE DISJOINT
     // =================================================================
 
-    /// @notice `LQ CDT balance >= submitBid escrow + unconsumed bidding
+    /// @notice `ESCROW CDT balance >= submitBid escrow + unconsumed bidding
     ///         principal`. The `submitBid` escrow and the HP-50 direct-depositor
     ///         escrow never overlap and neither leaks into the other.
+    /// @dev    N4: custody moved to `LiquidationEscrow`, so this now asserts
+    ///         against the ESCROW's balance and the ESCROW's own two ledgers —
+    ///         which is also exactly what the escrow's onchain `HeldLedgerMismatch`
+    ///         tripwire checks on every money path. The queue must hold NOTHING.
     function invariant_two_cdt_ledgers_never_overlap() public view {
         uint256 escrowed;
         for (uint256 i = 0; i < 3; ++i) {
             escrowed += q.escrowedBidSupply(ASSETS[i]);
         }
+        assertEq(cdt.balanceOf(address(q)), 0, "the QUEUE must custody no CDT at all");
         assertGe(
-            cdt.balanceOf(address(q)),
+            cdt.balanceOf(address(esc)),
             escrowed + q.biddingEscrowTotal(),
-            "LQ balance does not cover BOTH escrow ledgers"
+            "ESCROW balance does not cover BOTH escrow ledgers"
         );
+        // The escrow's OWN mirrored ledgers, which is what its runtime tripwire
+        // asserts against. `ordinaryEscrowTotal` also covers WAITING bids, which
+        // `escrowedBidSupply` excludes, hence `>=` there.
+        assertGe(
+            cdt.balanceOf(address(esc)),
+            esc.ordinaryEscrowTotal() + esc.biddingEscrowTotal(),
+            "the escrow's own tripwire predicate is violated"
+        );
+        esc.assertBacked();
+        assertGe(esc.ordinaryEscrowTotal(), escrowed, "custody ledger under-counts the submitBid escrow");
+        assertEq(esc.biddingEscrowTotal(), q.biddingEscrowTotal(), "custody and accounting PHY ledgers diverged");
         assertEq(
             q.biddingEscrowTotal(), handler.livePhyPrincipal(), "the bidding-principal aggregate drifted from its parts"
         );
@@ -637,7 +661,9 @@ contract Hp50SharedPrincipalInvariantsTest is Test {
     function invariant_queue_cdt_conservation() public view {
         uint256 expected = handler.escrowedIn() + handler.principalIn() - handler.retractedOut()
             - handler.principalOut() - handler.escrowedConsumedTotal() - handler.phyConsumed();
-        assertEq(cdt.balanceOf(address(q)), expected, "queue CDT conservation broken");
+        // N4: the book is unchanged; only the custodian's address moved.
+        assertEq(cdt.balanceOf(address(esc)), expected, "escrow CDT conservation broken");
+        assertEq(cdt.balanceOf(address(q)), 0, "the queue must custody no CDT at all");
     }
 
     // =================================================================
@@ -675,10 +701,11 @@ contract Hp50SharedPrincipalInvariantsTest is Test {
     function invariant_collateral_claims_are_covered() public view {
         for (uint256 i = 0; i < 3; ++i) {
             assertGe(
-                coll[i].balanceOf(address(q)),
+                coll[i].balanceOf(address(esc)),
                 handler.outstandingClaims(ASSETS[i]),
-                "attributed collateral exceeds what the queue holds"
+                "attributed collateral exceeds what the escrow holds"
             );
+            assertEq(coll[i].balanceOf(address(q)), 0, "the queue must custody no collateral at all");
         }
     }
 
