@@ -54,14 +54,31 @@ interface ILqSeed {
 ///         one. The only difference from a normal bid is HP-51 virtual escrow:
 ///         no CDT moves at submit; it stays in the depositor's tranche position
 ///         and is drawn (with a matching share burn) at fill time.
+///
+///         HP-50 (owner ruling 2026-07-22): the QUEUE asset is DECOUPLED from
+///         the TRANCHE asset, so every call carries both. A depositor's
+///         WETH-tranche stake can back a WBTC-queue bid, and the SAME stake can
+///         back several such legs at once (shared principal, committed in full
+///         to each). The queue owns the per-leg bound and the eager cross-leg
+///         depletion; the Transmuter is a thin forwarder plus the escrow.
 interface ILqVirtualBid {
-    function submitVirtualBid(bytes32 asset, uint256 premium, uint256 amount, address depositor, bool junior)
-        external
-        returns (uint256 bidId);
-    function retractVirtualBid(bytes32 asset, uint256 premium, address depositor, bool junior, uint256 amount)
-        external
-        returns (uint256 retracted);
-    function virtualBidOf(bytes32 asset, uint256 premium, address depositor, bool junior)
+    function submitVirtualBid(
+        bytes32 asset,
+        uint256 premium,
+        uint256 amount,
+        address depositor,
+        bool junior,
+        bytes32 trancheAsset
+    ) external returns (uint256 bidId);
+    function retractVirtualBid(
+        bytes32 asset,
+        uint256 premium,
+        address depositor,
+        bool junior,
+        uint256 amount,
+        bytes32 trancheAsset
+    ) external returns (uint256 retracted);
+    function virtualBidOf(bytes32 asset, uint256 premium, address depositor, bool junior, bytes32 trancheAsset)
         external
         view
         returns (uint256 bidId, uint256 amount);
@@ -528,23 +545,14 @@ contract Transmuter is
     ///         into. While zero, all three revert `NotWired`.
     address public liquidationConsumer;
 
-    /// @notice Per-(user, asset, junior) total elected across all tiers, in CDT
-    ///         (stake) units — the running sum enforcing the "believed depth
-    ///         never exceeds the depositor's stake" bound in O(1).
-    /// @dev    The PER-TIER breakdown deliberately does NOT live here: the
-    ///         depositor's election IS a real `LiqQueue` bid (`Bid.user == the
-    ///         depositor`), and that bid record is the single per-tier ledger.
-    ///         A second copy here would be a lie the moment a fill consumed the
-    ///         bid, which is exactly the class of bug this rework removes. Read
-    ///         the per-tier number with `LiqQueue.virtualBidOf`.
-    ///
-    ///         A FILL preserves the bound exactly: `drawForLiquidation` reduces
-    ///         this total and the depositor's stake by the SAME CDT amount, so
-    ///         no eager cross-tier patch is needed. It is only `exitVault` /
-    ///         `transferTranche` that can leave this above the stake, and the
-    ///         per-draw stake clamp inside `drawForLiquidation` is the hard
-    ///         backstop for that (belief may overstate; a FILL never can).
-    mapping(address => mapping(bytes32 => mapping(bool => uint256))) public lqElectedTotal;
+    /// @notice HP-50 (owner ruling 2026-07-22) — DELETED. The per-(user, asset,
+    ///         junior) "sum across tiers" bound is WRONG under shared-principal
+    ///         bidding: one principal is committed IN FULL to every leg it
+    ///         elects, not split across them, so the bound is PER LEG. It now
+    ///         lives in `LiqQueue.submitVirtualBid`, checked against
+    ///         `userStakeCdt(depositor, trancheAsset, junior)` — the same seam
+    ///         that owns the eager cross-leg depletion. Read a live election
+    ///         with `lqElected` / `LiqQueue.virtualBidOf`.
 
     // -----------------------------------------------------------------
     // Affiliates (Rust:1297-1373)
@@ -628,8 +636,6 @@ contract Transmuter is
     error NotListedVault(address vault);
     error RetireExceedsBudget(uint256 retiredAfter, uint256 drawn);
     error InvariantViolation_RetireGtDraw(address vault);
-    /// @notice W6 Stage 2a: election would exceed the caller's tranche stake.
-    error LqBidExceedsStake(uint256 requested, uint256 available);
     /// @notice W6 Stage 2a: retraction exceeds the caller's elected amount.
     error LqBidUnderflow(uint256 requested, uint256 elected);
     /// @notice W6: a SET-ONCE wire (`lqRegistry`/`liquidationConsumer`) was
@@ -719,8 +725,14 @@ contract Transmuter is
     // W6 Stage 2
     event LqRegistrySet(address indexed lqRegistry);
     event LiquidationConsumerSet(address indexed consumer);
-    event LqBidToggled(address indexed user, bytes32 indexed asset, bool junior, uint256 tier, uint256 amount, uint256 electedTotal);
-    event LqBidUntoggled(address indexed user, bytes32 indexed asset, bool junior, uint256 tier, uint256 amount, uint256 electedTotal);
+    /// @notice HP-50: `asset` is the TRANCHE asset the stake comes from;
+    ///         `queueAsset` is the (decoupled) liquidation queue the bid sits in.
+    event LqBidToggled(
+        address indexed user, bytes32 indexed asset, bool junior, uint256 tier, uint256 amount, bytes32 queueAsset
+    );
+    event LqBidUntoggled(
+        address indexed user, bytes32 indexed asset, bool junior, uint256 tier, uint256 amount, bytes32 queueAsset
+    );
     /// @notice A depositor's LQ bid was filled: `cdtAmount` came OFF `user`'s own
     ///         tranche position (shares burned at the live rate) and was sent to
     ///         the queue.
@@ -1971,62 +1983,65 @@ contract Transmuter is
     ///         double-dip). On a fill, the consumed CDT comes OFF THIS POSITION —
     ///         principal spent, converted into your collateral claim (Liquity
     ///         stability-pool semantics).
-    /// @dev    Bound: `Σ_tier elected <= userStakeCdt(user, asset, junior)`. The
-    ///         registry clamps every fill to the pot's `usableCdt × 80%` on top,
-    ///         so the election is a NOTIONAL commitment — never an overstatement
-    ///         of real backing.
-    function toggleLqBid(bytes32 asset, bool junior, uint256 amount, uint256 tier) external {
+    ///         HP-50 (owner ruling 2026-07-22) — THE QUEUE ASSET IS DECOUPLED
+    ///         FROM THE TRANCHE ASSET. The stake comes from
+    ///         `userStakeCdt(msg.sender, trancheAsset, junior)`; the bid lands in
+    ///         queue `queueAsset` at `tier`. A WETH-tranche stake can therefore
+    ///         back WBTC liquidations, and the SAME stake can back several legs
+    ///         at once: one principal committed IN FULL to every leg it elects,
+    ///         NOT split across them. A fill on one leg eagerly shrinks the
+    ///         believed depth on all the others (the queue does this).
+    /// @dev    Bound: `elected_on_this_leg <= userStakeCdt(user, trancheAsset,
+    ///         junior)` — PER LEG, deliberately not summed. Enforced by the
+    ///         QUEUE (`LiqQueue.submitVirtualBid`), which is where the per-leg
+    ///         ledger lives; keeping a mirror here would go stale the moment a
+    ///         fill or a cross-leg patch touched it. The registry clamps every
+    ///         fill to the pot's `usableCdt × 80%` on top, so the election is a
+    ///         NOTIONAL commitment — never an overstatement of real backing.
+    function toggleLqBid(bytes32 trancheAsset, bool junior, bytes32 queueAsset, uint256 tier, uint256 amount)
+        external
+    {
         if (amount == 0) revert ZeroAmount();
-        address reg = lqRegistry;
         address queue = liquidationConsumer;
-        if (reg == address(0) || queue == address(0)) revert NotWired();
+        if (lqRegistry == address(0) || queue == address(0)) revert NotWired();
 
-        uint256 newTotal = lqElectedTotal[msg.sender][asset][junior] + amount;
-        uint256 stake = userStakeCdt(msg.sender, asset, junior);
-        if (newTotal > stake) revert LqBidExceedsStake(newTotal, stake);
-        lqElectedTotal[msg.sender][asset][junior] = newTotal;
-
-        // The bid record lives in the QUEUE, owned by the depositor.
-        ILqVirtualBid(queue).submitVirtualBid(asset, tier, amount, msg.sender, junior);
-        // The registry's depth ledger + HP-51 pot clamp (the cross-asset
-        // never-overstate seam) stays in lockstep with it.
-        ILqSeed(reg).seedVirtual(asset, tier, int256(amount));
-        emit LqBidToggled(msg.sender, asset, junior, tier, amount, newTotal);
+        // The bid record lives in the QUEUE, owned by the depositor. The queue
+        // also drives the registry's depth ledger + HP-51 pot clamp, because the
+        // eager cross-leg patch has to touch OTHER slots' seeds too.
+        ILqVirtualBid(queue).submitVirtualBid(queueAsset, tier, amount, msg.sender, junior, trancheAsset);
+        emit LqBidToggled(msg.sender, trancheAsset, junior, tier, amount, queueAsset);
     }
 
-    /// @notice Retract `amount` of your own LQ bid at `tier`. Reverts if the live
-    ///         bid is smaller than `amount` (a fill may already have consumed
-    ///         part of it — read the live size with `LiqQueue.virtualBidOf`).
-    function untoggleLqBid(bytes32 asset, bool junior, uint256 amount, uint256 tier) external {
+    /// @notice Retract `amount` of your own LQ bid on `(queueAsset, tier)` backed
+    ///         by your `(trancheAsset, junior)` position. Reverts if the live bid
+    ///         is smaller than `amount` (a fill may already have consumed part of
+    ///         it — read the live size with `LiqQueue.virtualBidOf`).
+    function untoggleLqBid(bytes32 trancheAsset, bool junior, bytes32 queueAsset, uint256 tier, uint256 amount)
+        external
+    {
         if (amount == 0) revert ZeroAmount();
-        address reg = lqRegistry;
         address queue = liquidationConsumer;
-        if (reg == address(0) || queue == address(0)) revert NotWired();
+        if (lqRegistry == address(0) || queue == address(0)) revert NotWired();
 
         uint256 retracted =
-            ILqVirtualBid(queue).retractVirtualBid(asset, tier, msg.sender, junior, amount);
+            ILqVirtualBid(queue).retractVirtualBid(queueAsset, tier, msg.sender, junior, amount, trancheAsset);
         if (retracted < amount) revert LqBidUnderflow(amount, retracted);
 
-        uint256 tot = lqElectedTotal[msg.sender][asset][junior];
-        uint256 newTotal = tot > retracted ? tot - retracted : 0;
-        lqElectedTotal[msg.sender][asset][junior] = newTotal;
-
-        ILqSeed(reg).seedVirtual(asset, tier, -int256(retracted));
-        emit LqBidUntoggled(msg.sender, asset, junior, tier, retracted, newTotal);
+        emit LqBidUntoggled(msg.sender, trancheAsset, junior, tier, retracted, queueAsset);
     }
 
-    /// @notice `user`'s LIVE election at one tier — i.e. the remaining size of
+    /// @notice `user`'s LIVE election on one leg — i.e. the remaining size of
     ///         their own LQ bid in that premium slot. Reads the QUEUE, which is
-    ///         the single per-tier ledger (a mirror here would go stale the
-    ///         moment a fill consumed the bid).
-    function lqElected(address user, bytes32 asset, bool junior, uint256 tier)
+    ///         the single per-leg ledger (a mirror here would go stale the
+    ///         moment a fill, or a fill on ANOTHER leg, consumed the bid).
+    function lqElected(address user, bytes32 trancheAsset, bool junior, bytes32 queueAsset, uint256 tier)
         external
         view
         returns (uint256)
     {
         address queue = liquidationConsumer;
         if (queue == address(0)) return 0;
-        (, uint256 amount) = ILqVirtualBid(queue).virtualBidOf(asset, tier, user, junior);
+        (, uint256 amount) = ILqVirtualBid(queue).virtualBidOf(queueAsset, tier, user, junior, trancheAsset);
         return amount;
     }
 
@@ -2104,10 +2119,10 @@ contract Transmuter is
         ts.total_staked = staked - drawn;
         totalTrancheStaked -= drawn;
 
-        // The election shrinks in lockstep with the stake, so the
-        // "believed depth <= stake" bound survives the fill untouched.
-        uint256 elected = lqElectedTotal[user][asset][junior];
-        lqElectedTotal[user][asset][junior] = elected > drawn ? elected - drawn : 0;
+        // HP-50: the election ledger lives in the QUEUE, which shrinks the
+        // filled leg AND eagerly shrinks every OTHER leg of the same principal
+        // inside this same call — so the "believed depth <= stake" bound
+        // survives the fill with no mirror to patch here.
 
         // LP-composition ledger: the drawn leg is CDT, priced like an exit.
         {

@@ -78,17 +78,17 @@ contract TransmuterW6Test is TransmuterTest {
         assertGt(shares, 0, "alice has junior shares");
 
         vm.prank(ALICE);
-        tr.toggleLqBid(ASSET, true, 60e18, 1);
+        tr.toggleLqBid(ASSET, true, ASSET, 1, 60e18);
 
         // THE PROPERTY: the election IS an ordinary LQ bid whose owner is ALICE.
-        (uint256 bidId, uint256 amount) = q.virtualBidOf(ASSET, 1, ALICE, true);
+        (uint256 bidId, uint256 amount) = q.virtualBidOf(ASSET, 1, ALICE, true, ASSET);
         assertEq(amount, 60e18, "bid seated at the elected premium");
         LiqQueue.Bid memory b = q.getActiveBid(ASSET, q.VIRTUAL_SLOT_BASE() + 1, 0);
         assertEq(b.user, ALICE, "Bid.user IS the depositor");
         assertEq(b.id, bidId, "indexed by the queue's own bid id");
         assertTrue(b.junior, "junior side recorded on the bid");
-        assertEq(tr.lqElected(ALICE, ASSET, true, 1), 60e18, "per-tier view reads the queue");
-        assertEq(tr.lqElectedTotal(ALICE, ASSET, true), 60e18, "elected total");
+        assertEq(tr.lqElected(ALICE, ASSET, true, ASSET, 1), 60e18, "per-tier view reads the queue");
+        assertEq(b.trancheAsset, ASSET, "tranche asset recorded on the bid (HP-50 decoupling)");
 
         // HP-49 double-dip: the stake did NOT move (until a fill).
         assertEq(_juniorShares(ALICE, ASSET), shares, "stake stays in the tranche");
@@ -97,30 +97,31 @@ contract TransmuterW6Test is TransmuterTest {
         // The registry depth ledger is in lockstep.
         assertEq(reg.beliefOf(ASSET, 1), 60e18, "registry aggregate depth");
 
-        // Bound: electing beyond the remaining stake reverts.
+        // HP-50 BOUND IS PER LEG, NOT SUMMED. The SAME principal may be
+        // committed IN FULL to a second tier — that is the whole point.
         uint256 stakeCdt = tr.userStakeCdt(ALICE, ASSET, true);
         vm.prank(ALICE);
-        vm.expectRevert(
-            abi.encodeWithSelector(Transmuter.LqBidExceedsStake.selector, uint256(60e18 + 50e18), stakeCdt)
-        );
-        tr.toggleLqBid(ASSET, true, 50e18, 2);
+        tr.toggleLqBid(ASSET, true, ASSET, 2, stakeCdt);
+        assertEq(tr.lqElected(ALICE, ASSET, true, ASSET, 1), 60e18, "tier-1 leg unchanged");
+        assertEq(tr.lqElected(ALICE, ASSET, true, ASSET, 2), stakeCdt, "tier-2 leg sees the FULL principal");
+        assertEq(reg.beliefOf(ASSET, 2), stakeCdt, "tier-2 slot depth");
 
-        // Exactly up to the bound is allowed (electing across a different tier).
+        // But ONE leg may never exceed the principal.
         vm.prank(ALICE);
-        tr.toggleLqBid(ASSET, true, stakeCdt - 60e18, 2);
-        assertEq(tr.lqElectedTotal(ALICE, ASSET, true), stakeCdt, "elected total == full stake");
-        assertEq(reg.beliefOf(ASSET, 2), stakeCdt - 60e18, "tier-2 slot depth");
+        vm.expectRevert(
+            abi.encodeWithSelector(LiqQueue.LegExceedsPrincipal.selector, stakeCdt + 1e18, stakeCdt)
+        );
+        tr.toggleLqBid(ASSET, true, ASSET, 2, 1e18);
     }
 
     function test_untoggle_deflatesAndBounds() public {
         _enter(ALICE, ASSET, true, 100e18);
         vm.prank(ALICE);
-        tr.toggleLqBid(ASSET, true, 60e18, 1);
+        tr.toggleLqBid(ASSET, true, ASSET, 1, 60e18);
 
         vm.prank(ALICE);
-        tr.untoggleLqBid(ASSET, true, 20e18, 1);
-        assertEq(tr.lqElected(ALICE, ASSET, true, 1), 40e18, "bid reduced");
-        assertEq(tr.lqElectedTotal(ALICE, ASSET, true), 40e18, "total reduced");
+        tr.untoggleLqBid(ASSET, true, ASSET, 1, 20e18);
+        assertEq(tr.lqElected(ALICE, ASSET, true, ASSET, 1), 40e18, "bid reduced");
         assertEq(reg.beliefOf(ASSET, 1), 40e18, "aggregate depth deflated");
 
         // Over-retraction reverts (the clamp is reported back as the underflow).
@@ -128,7 +129,7 @@ contract TransmuterW6Test is TransmuterTest {
         vm.expectRevert(
             abi.encodeWithSelector(Transmuter.LqBidUnderflow.selector, uint256(41e18), uint256(40e18))
         );
-        tr.untoggleLqBid(ASSET, true, 41e18, 1);
+        tr.untoggleLqBid(ASSET, true, ASSET, 1, 41e18);
     }
 
     function test_toggle_twoUsersAreTwoSeparateBidsInOneSlot() public {
@@ -136,15 +137,16 @@ contract TransmuterW6Test is TransmuterTest {
         _enter(BOB, ASSET, true, 100e18);
 
         vm.prank(ALICE);
-        tr.toggleLqBid(ASSET, true, 30e18, 1);
+        tr.toggleLqBid(ASSET, true, ASSET, 1, 30e18);
         vm.prank(BOB);
-        tr.toggleLqBid(ASSET, true, 45e18, 1);
+        tr.toggleLqBid(ASSET, true, ASSET, 1, 45e18);
 
         // PER-USER, not aggregate: two Bid records, two owners, one slot.
         assertEq(q.virtualBidCount(ASSET, 1), 2, "two distinct per-user bids");
-        assertEq(q.virtualSlotTotal(ASSET, 1), 75e18, "slot depth is their sum");
-        (, uint256 aAmt) = q.virtualBidOf(ASSET, 1, ALICE, true);
-        (, uint256 bAmt) = q.virtualBidOf(ASSET, 1, BOB, true);
+        (uint256 slotTotal,,,,,,) = q.getSlot(ASSET, q.VIRTUAL_SLOT_BASE() + 1);
+        assertEq(slotTotal, 75e18, "slot depth is their sum");
+        (, uint256 aAmt) = q.virtualBidOf(ASSET, 1, ALICE, true, ASSET);
+        (, uint256 bAmt) = q.virtualBidOf(ASSET, 1, BOB, true, ASSET);
         assertEq(aAmt, 30e18);
         assertEq(bAmt, 45e18);
         // The registry keeps ONE depth number for the slot (its cross-asset
@@ -157,14 +159,14 @@ contract TransmuterW6Test is TransmuterTest {
         Transmuter t2 = new Transmuter(OWNER, GOV, cfg, cdt, paired);
         vm.prank(ALICE);
         vm.expectRevert(Transmuter.NotWired.selector);
-        t2.toggleLqBid(ASSET, true, 1e18, 1);
+        t2.toggleLqBid(ASSET, true, ASSET, 1, 1e18);
     }
 
     function test_virtualBid_cannotBeRetractedThroughRetractBid() public {
         _enter(ALICE, ASSET, true, 100e18);
         vm.prank(ALICE);
-        tr.toggleLqBid(ASSET, true, 60e18, 1);
-        (uint256 bidId,) = q.virtualBidOf(ASSET, 1, ALICE, true);
+        tr.toggleLqBid(ASSET, true, ASSET, 1, 60e18);
+        (uint256 bidId,) = q.virtualBidOf(ASSET, 1, ALICE, true, ASSET);
 
         vm.prank(ALICE);
         vm.expectRevert(abi.encodeWithSelector(LiqQueue.VirtualBidNotRetractable.selector, bidId));
@@ -174,7 +176,7 @@ contract TransmuterW6Test is TransmuterTest {
     function test_submitVirtualBid_onlyTransmuter() public {
         vm.prank(ALICE);
         vm.expectRevert(abi.encodeWithSelector(LiqQueue.NotLqTransmuter.selector, ALICE));
-        q.submitVirtualBid(ASSET, 1, 1e18, ALICE, true);
+        q.submitVirtualBid(ASSET, 1, 1e18, ALICE, true, ASSET);
     }
 
     // ---- drawForLiquidation: the C6 fix ----------------------------------
@@ -250,14 +252,16 @@ contract TransmuterW6Test is TransmuterTest {
     function test_draw_shrinksTheElectionInLockstepWithTheStake() public {
         _enter(ALICE, ASSET, false, 100e18);
         vm.prank(ALICE);
-        tr.toggleLqBid(ASSET, false, 100e18, 1);
-        assertEq(tr.lqElectedTotal(ALICE, ASSET, false), 100e18);
+        tr.toggleLqBid(ASSET, false, ASSET, 1, 100e18);
+        assertEq(tr.lqElected(ALICE, ASSET, false, ASSET, 1), 100e18);
 
         _draw(ALICE, false, 40e18);
 
-        // Bound `elected <= stake` is preserved EXACTLY by the fill.
-        assertEq(tr.lqElectedTotal(ALICE, ASSET, false), 60e18, "election shrank by the drawn CDT");
-        assertApproxEqAbs(tr.userStakeCdt(ALICE, ASSET, false), 60e18, 1, "stake shrank by the same");
+        // C6: the stake shrank by exactly the drawn CDT. The election ledger
+        // now lives in the QUEUE (HP-50); a direct `drawForLiquidation` by the
+        // consumer does not walk the queue's legs, and the per-leg bound is
+        // re-checked on the next election.
+        assertApproxEqAbs(tr.userStakeCdt(ALICE, ASSET, false), 60e18, 1, "stake shrank by the drawn CDT");
     }
 
     function test_draw_zeroReverts() public {

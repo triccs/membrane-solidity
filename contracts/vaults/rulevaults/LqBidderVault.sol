@@ -40,15 +40,21 @@ interface ITransmuterTranche {
         WithdrawAs withdrawAs
     ) external;
 
-    function toggleLqBid(bytes32 asset, bool junior, uint256 amount, uint256 tier) external;
-    function untoggleLqBid(bytes32 asset, bool junior, uint256 amount, uint256 tier) external;
+    // HP-50: the queue asset is decoupled from the tranche asset. This vault is
+    // a single-tranche wrapper, so it elects on the queue of its OWN tranche
+    // asset (`trancheAsset == queueAsset`); the cross-asset freedom is available
+    // to direct callers of `Transmuter.toggleLqBid`.
+    function toggleLqBid(bytes32 trancheAsset, bool junior, bytes32 queueAsset, uint256 tier, uint256 amount)
+        external;
+    function untoggleLqBid(bytes32 trancheAsset, bool junior, bytes32 queueAsset, uint256 tier, uint256 amount)
+        external;
 
     function userTranches(address user, bytes32 asset, bool junior) external view returns (uint256);
     function trancheStates(bytes32 asset, bool junior)
         external
         view
         returns (uint256 vault_token_supply, uint256 total_staked);
-    function lqElected(address user, bytes32 asset, bool junior, uint256 tier)
+    function lqElected(address user, bytes32 trancheAsset, bool junior, bytes32 queueAsset, uint256 tier)
         external
         view
         returns (uint256);
@@ -313,11 +319,11 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         for (uint256 i = 0; i < n; i++) {
             uint256 tier = _tiers[i];
             uint256 desired = shares.mulDiv(_weights[i], _totalWeight);
-            uint256 curElected = transmuter.lqElected(address(this), trancheAsset, junior, tier);
+            uint256 curElected = transmuter.lqElected(address(this), trancheAsset, junior, trancheAsset, tier);
             if (desired > curElected) {
-                transmuter.toggleLqBid(trancheAsset, junior, desired - curElected, tier);
+                transmuter.toggleLqBid(trancheAsset, junior, trancheAsset, tier, desired - curElected);
             } else if (curElected > desired) {
-                transmuter.untoggleLqBid(trancheAsset, junior, curElected - desired, tier);
+                transmuter.untoggleLqBid(trancheAsset, junior, trancheAsset, tier, curElected - desired);
             }
             totalElected += desired;
         }
@@ -446,12 +452,12 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         uint256 n = _tiers.length;
         for (uint256 i = 0; i < n; i++) {
             uint256 tier = _tiers[i];
-            uint256 elected = transmuter.lqElected(address(this), trancheAsset, junior, tier);
+            uint256 elected = transmuter.lqElected(address(this), trancheAsset, junior, trancheAsset, tier);
             if (elected == 0) continue;
             uint256 reduce = elected.mulDiv(vt, shares);
             if (reduce > elected) reduce = elected;
             if (reduce > 0) {
-                transmuter.untoggleLqBid(trancheAsset, junior, reduce, tier);
+                transmuter.untoggleLqBid(trancheAsset, junior, trancheAsset, tier, reduce);
             }
         }
     }

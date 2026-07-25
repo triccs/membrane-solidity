@@ -425,6 +425,24 @@ contract LqProfileRegistry is MembraneAccessControl {
     ///         consumption already shrank it) clamps to zero — the depth ledger
     ///         only ever understates.
     function seedVirtual(bytes32 asset, uint256 tier, int256 delta) external onlyVirtualSeeder {
+        _seedVirtual(asset, tier, delta);
+    }
+
+    /// @notice HP-50 — the SAME aggregate seed adjustment, callable by the wired
+    ///         `liquidator` (the LiquidationQueue). Needed because the queue is
+    ///         where the per-user legs live: when a fill on `(WETH, t1)` consumes
+    ///         a depositor's shared principal, the queue must EAGERLY shrink that
+    ///         depositor's believed depth on `(WBTC, t2)`, `(ATOM, t1)`, … which
+    ///         means adjusting the OTHER slots' aggregate seeds inside the same
+    ///         transaction. Same never-overstate direction as `seedVirtual`: a
+    ///         negative `delta` larger than the live principal clamps to zero.
+    /// @dev    Auth is `onlyLiquidator` rather than `onlyVirtualSeeder` on
+    ///         purpose — the queue, not the transmuter, owns the cross-leg patch.
+    function adjustSeed(bytes32 asset, uint256 tier, int256 delta) external onlyLiquidator {
+        _seedVirtual(asset, tier, delta);
+    }
+
+    function _seedVirtual(bytes32 asset, uint256 tier, int256 delta) internal {
         if (delta == 0) return;
         bytes32 slot = _slot(asset, tier);
         uint256 idp = seedIdPlus1[slot];

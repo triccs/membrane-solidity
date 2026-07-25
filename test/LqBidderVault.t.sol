@@ -157,8 +157,8 @@ contract LqBidderVaultTest is TransmuterTest {
         vault.elect(); // permissionless
 
         // 60/40 split of the pooled 1000 shares.
-        assertEq(tr.lqElected(address(vault), ASSET, false, 1), 600e18, "tier-1 = 60%");
-        assertEq(tr.lqElected(address(vault), ASSET, false, 2), 400e18, "tier-2 = 40%");
+        assertEq(tr.lqElected(address(vault), ASSET, false, ASSET, 1), 600e18, "tier-1 = 60%");
+        assertEq(tr.lqElected(address(vault), ASSET, false, ASSET, 2), 400e18, "tier-2 = 40%");
         // Aggregate virtual depth reached the LQ registry (F2).
         assertEq(reg.beliefOf(ASSET, 1), 600e18, "registry depth tier-1");
         assertEq(reg.beliefOf(ASSET, 2), 400e18, "registry depth tier-2");
@@ -166,8 +166,8 @@ contract LqBidderVaultTest is TransmuterTest {
         // A second deposit + re-elect tops the election up to the new stake.
         _deposit(ALICE, 1_000e18);
         vault.elect();
-        assertEq(tr.lqElected(address(vault), ASSET, false, 1), 1_200e18, "topped up");
-        assertEq(tr.lqElected(address(vault), ASSET, false, 2), 800e18);
+        assertEq(tr.lqElected(address(vault), ASSET, false, ASSET, 1), 1_200e18, "topped up");
+        assertEq(tr.lqElected(address(vault), ASSET, false, ASSET, 2), 800e18);
     }
 
     function test_elect_revertsWhenLqRegistryUnwired() public {
@@ -232,7 +232,7 @@ contract LqBidderVaultTest is TransmuterTest {
         assertApproxEqAbs(cdt.balanceOf(ALICE) - balBefore, 550e18, 2, "served in CDT");
         // Tranche position halved; LQ election deflated pro-rata.
         assertApproxEqAbs(vault.totalAssets(), 550e18, 3, "half remains");
-        assertLt(tr.lqElected(address(vault), ASSET, false, 1), 600e18, "election deflated");
+        assertLt(tr.lqElected(address(vault), ASSET, false, ASSET, 1), 600e18, "election deflated");
     }
 
     // ================================================================

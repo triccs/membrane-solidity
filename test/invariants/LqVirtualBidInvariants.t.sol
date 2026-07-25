@@ -153,9 +153,9 @@ contract LqVirtualBidHandler is Test {
         amount = bound(amount, 1e18, 50e18);
         vm.prank(u);
         if (up) {
-            try tr.toggleLqBid(ATOM, junior, amount, tier) {} catch {}
+            try tr.toggleLqBid(ATOM, junior, ATOM, tier, amount) {} catch {}
         } else {
-            try tr.untoggleLqBid(ATOM, junior, amount, tier) {} catch {}
+            try tr.untoggleLqBid(ATOM, junior, ATOM, tier, amount) {} catch {}
         }
     }
 
@@ -171,7 +171,7 @@ contract LqVirtualBidHandler is Test {
 
         address elector = electors[junior ? 0 : 1];
         vm.prank(elector);
-        try tr.toggleLqBid(ATOM, junior, electAmt, premium) {} catch {}
+        try tr.toggleLqBid(ATOM, junior, ATOM, premium, electAmt) {} catch {}
 
         vm.prank(bidders[0]);
         try q.submitBid(ATOM, premium, bidAmt, address(0)) returns (uint256 id) {

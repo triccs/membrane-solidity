@@ -173,9 +173,9 @@ contract W6Stage3LqVirtualBidTest is Test {
     ///      bids land in the same slot.
     function _electAt(uint256 tier) internal {
         vm.prank(ALICE);
-        tr.toggleLqBid(WETH, true, JR, tier);
+        tr.toggleLqBid(WETH, true, WETH, tier, JR);
         vm.prank(BOB);
-        tr.toggleLqBid(WETH, false, SR, tier);
+        tr.toggleLqBid(WETH, false, WETH, tier, SR);
     }
 
     function _nativeBid(uint256 premium, uint256 amount) internal returns (uint256 id) {
@@ -241,8 +241,8 @@ contract W6Stage3LqVirtualBidTest is Test {
 
         // Two SEPARATE per-user bids seated at the elected premium.
         assertEq(q.virtualBidCount(WETH, 1), 2, "one bid per depositor");
-        (uint256 aliceBidId, uint256 aliceAmt) = q.virtualBidOf(WETH, 1, ALICE, true);
-        (uint256 bobBidId, uint256 bobAmt) = q.virtualBidOf(WETH, 1, BOB, false);
+        (uint256 aliceBidId, uint256 aliceAmt) = q.virtualBidOf(WETH, 1, ALICE, true, WETH);
+        (uint256 bobBidId, uint256 bobAmt) = q.virtualBidOf(WETH, 1, BOB, false, WETH);
         assertEq(aliceAmt, JR, "alice's own bid");
         assertEq(bobAmt, SR, "bob's own bid");
 
@@ -312,7 +312,7 @@ contract W6Stage3LqVirtualBidTest is Test {
 
         // Only ALICE elects (junior tier 1).
         vm.prank(ALICE);
-        tr.toggleLqBid(WETH, true, JR, 1);
+        tr.toggleLqBid(WETH, true, WETH, 1, JR);
 
         (uint256 supBefore, uint256 stakedBefore) = tr.trancheStates(WETH, true);
         uint256 aliceSharesBefore = tr.userTranches(ALICE, WETH, true);
@@ -346,7 +346,7 @@ contract W6Stage3LqVirtualBidTest is Test {
         assertGe(cdt.balanceOf(address(tr)), tr.seniorRefillEscrow(), "C6 holds after the fill");
 
         // The election shrank in lockstep, so the bound survives.
-        assertEq(tr.lqElectedTotal(ALICE, WETH, true), JR - 10e18, "election shrank by the fill");
+        assertEq(tr.lqElected(ALICE, WETH, true, WETH, 1), JR - 10e18, "election shrank by the fill");
         assertApproxEqAbs(
             tr.userStakeCdt(ALICE, WETH, true), JR - 10e18, 1, "stake shrank by the same amount"
         );
@@ -358,8 +358,8 @@ contract W6Stage3LqVirtualBidTest is Test {
 
     function test_TwoDepositors_SamePremium_SplitProRata_ClaimToTheirOwnAddress() public {
         _electAt(2); // ALICE 30 junior, BOB 40 senior, both at premium 2
-        (uint256 aliceBidId,) = q.virtualBidOf(WETH, 2, ALICE, true);
-        (uint256 bobBidId,) = q.virtualBidOf(WETH, 2, BOB, false);
+        (uint256 aliceBidId,) = q.virtualBidOf(WETH, 2, ALICE, true, WETH);
+        (uint256 bobBidId,) = q.virtualBidOf(WETH, 2, BOB, false, WETH);
 
         uint256 want = 35e18; // < the 56 clamp, so both bids partially fill
         vm.recordLogs();
@@ -398,7 +398,8 @@ contract W6Stage3LqVirtualBidTest is Test {
         _electAt(1);
         // 70 CDT elected, but only 56 is believable.
         assertEq(registry.seedDepthOf(WETH, 1), POT, "notional election is the full 70");
-        assertEq(q.virtualSlotTotal(WETH, 1), POT, "queue-side election matches it exactly");
+        (uint256 wethSlotTotal,,,,,,) = q.getSlot(WETH, q.VIRTUAL_SLOT_BASE() + 1);
+        assertEq(wethSlotTotal, POT, "queue-side election matches it exactly");
         assertEq(registry.potUsable(), USABLE, "never-overstate ceiling");
         assertEq(q.virtualDepthAt(WETH, 1), USABLE, "the queue believes the CLAMPED number");
 
@@ -501,8 +502,8 @@ contract W6Stage3LqVirtualBidTest is Test {
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 40e18);
         tr.enterVault(ALICE, 40e18, 0, a, j, v, bytes32(0));
-        tr.toggleLqBid(WETH, true, 20e18, 1);
-        tr.toggleLqBid(LINK, true, 20e18, 1);
+        tr.toggleLqBid(WETH, true, WETH, 1, 20e18);
+        tr.toggleLqBid(LINK, true, LINK, 1, 20e18);
         vm.stopPrank();
 
         uint256 depthBBefore = q.virtualDepthAt(LINK, 1);
@@ -513,9 +514,8 @@ contract W6Stage3LqVirtualBidTest is Test {
 
         assertLt(q.virtualDepthAt(LINK, 1), depthBBefore + 1, "B never grew");
         assertLe(q.virtualBidSupply(LINK), registry.potUsable(), "B still under the live ceiling");
-        assertEq(
-            q.virtualSlotTotal(LINK, 1), 20e18, "B's election itself is untouched (its stake is separate)"
-        );
+        (uint256 linkSlotTotal,,,,,,) = q.getSlot(LINK, q.VIRTUAL_SLOT_BASE() + 1);
+        assertEq(linkSlotTotal, 20e18, "B's election itself is untouched (its stake is separate)");
         // The shared-pot clamp is the cross-asset seam.
         assertLe(q.virtualDepthAt(LINK, 1), registry.potUsable(), "B clamped by the shared pot");
     }
@@ -620,11 +620,11 @@ contract W6Stage3LqVirtualBidTest is Test {
     function test_Auth_OnlyTransmuterMayWriteVirtualBids() public {
         vm.prank(ALICE);
         vm.expectRevert(abi.encodeWithSelector(LiqQueue.NotLqTransmuter.selector, ALICE));
-        q.submitVirtualBid(WETH, 1, 1e18, ALICE, true);
+        q.submitVirtualBid(WETH, 1, 1e18, ALICE, true, WETH);
 
         vm.prank(ALICE);
         vm.expectRevert(abi.encodeWithSelector(LiqQueue.NotLqTransmuter.selector, ALICE));
-        q.retractVirtualBid(WETH, 1, ALICE, true, 1e18);
+        q.retractVirtualBid(WETH, 1, ALICE, true, 1e18, WETH);
     }
 
     function test_SetLqBackstop_IsSetOnce() public {
