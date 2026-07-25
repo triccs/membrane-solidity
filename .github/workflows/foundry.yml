@@ -9,11 +9,30 @@ concurrency:
   group: foundry-${{ github.ref }}
   cancel-in-progress: true
 
+# STRUCTURE (2026-07-25 restructure)
+# This workflow used to be ONE job whose `Test` step was `forge test -vvv` with
+# `timeout-minutes: 5`. That step did not actually gate anything: the monolithic
+# run needs more memory than a runner has (locally it SIGKILLs at ~52 and ~106
+# suites) and the invariant suites alone blow past five minutes. A step that
+# cannot finish reports nothing.
+#
+# It is now split:
+#   build-and-size   -> compile + the EIP-170 regression gate (fast, gates early)
+#   plan             -> derives the test matrix from scripts/test-chunked.sh so
+#                       the chunk list lives in exactly ONE place
+#   test             -> matrix, one runner per chunk, in parallel; the real gate
+#   test-quarantine  -> the known-OOM chunk, non-blocking but NAMED
+#   test-aggregate   -> single required check; red if ANY matrix chunk is red
+#   deploy-conformance / coverage -> unchanged gates, now their own jobs
+#
+# A matrix job cannot share steps with a non-matrix job, which is why the size
+# gate and coverage moved out rather than staying alongside the tests.
+
 jobs:
-  build-test-coverage:
-    name: build / test / coverage
+  build-and-size:
+    name: build / size gate
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -47,24 +66,169 @@ jobs:
       - name: Contract size gate
         run: scripts/check-sizes.sh
 
-      - name: Test
-        run: forge test -vvv
-        timeout-minutes: 5
+  # The matrix is DERIVED from the chunk plan, never hardcoded. Adding a chunk
+  # to scripts/test-chunked.sh and forgetting to widen a literal list here would
+  # silently stop running those tests — precisely the "gate that does not gate"
+  # failure this restructure exists to end.
+  plan:
+    name: chunk plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      blocking: ${{ steps.plan.outputs.blocking }}
+      quarantine: ${{ steps.plan.outputs.quarantine }}
+      total: ${{ steps.plan.outputs.total }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      # Deploy-conformance gate (bug-to-hardening: cross-organ auth mismatch).
-      # The unit/integration tests each wire their OWN stack, so a mis-wire in a
-      # deploy script is invisible to `forge test`. Each script ends with a
-      # require() block asserting the real cross-organ graph; `forge script`
-      # exits non-zero when one reverts, so a bad wire fails the PR here instead
-      # of mainnet. Sender is the canonical Foundry default (the CDP-address
-      # prediction is nonce-relative, so any fresh sender works).
+      - name: Derive matrix from scripts/test-chunked.sh
+        id: plan
+        run: |
+          bash scripts/test-chunked.sh --ci-matrix | tee -a "$GITHUB_OUTPUT"
+
+      - name: Show plan
+        run: bash scripts/test-chunked.sh --list
+
+  test:
+    name: test chunk ${{ matrix.chunk }}
+    needs: [plan]
+    runs-on: ubuntu-latest
+    # The whole suite is ~5 min of compute spread over the chunks, but a single
+    # chunk carrying several invariant suites can take minutes on a cold cache.
+    # 25 is generous on purpose: the old 5-minute cap is what made the invariant
+    # suites unrunnable in CI.
+    timeout-minutes: 25
+    strategy:
+      # Every chunk must report. Cancelling siblings on the first red would put
+      # us straight back to a partial result of unknown extent.
+      fail-fast: false
+      matrix:
+        chunk: ${{ fromJSON(needs.plan.outputs.blocking) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+
+      - name: Run chunk ${{ matrix.chunk }}
+        run: bash scripts/test-chunked.sh --chunk ${{ matrix.chunk }} -- -vvv
+
+      - name: Upload chunk log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunk-log-${{ matrix.chunk }}
+          path: .chunk-logs/
+          if-no-files-found: ignore
+
+  # QUARANTINE — test/invariants/CuratorRegistryInvariants.t.sol.
+  # Measured 2026-07-25: alone, single-threaded, it SIGKILLs after ~270 s at
+  # 2.75 GB max RSS / 21 GB peak footprint on an 8 GB box. It is superlinear in
+  # invariant DEPTH (depth 10 = 0.25 s / 210 MB; depth 20 = OOM), not in runs.
+  # It is the reason a monolithic `forge test` has never finished on this branch.
+  # Kept in its own non-blocking job so it is VISIBLE and gets re-measured every
+  # run (a roomier runner may well finish it) without taking the suite down.
+  # When it is fixed, delete KNOWN_OOM_CHUNKS in scripts/test-chunked.sh and this
+  # job disappears from the plan automatically.
+  test-quarantine:
+    name: test chunk ${{ matrix.chunk }} (known OOM, non-blocking)
+    needs: [plan]
+    if: needs.plan.outputs.quarantine != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: ${{ fromJSON(needs.plan.outputs.quarantine) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+
+      - name: Run quarantined chunk ${{ matrix.chunk }}
+        run: bash scripts/test-chunked.sh --chunk ${{ matrix.chunk }}
+
+  # Single required check. `needs` alone is not enough: a job that was skipped or
+  # cancelled does not make a dependent job fail, so the result is asserted
+  # explicitly. An incomplete matrix must never read as a pass.
+  test-aggregate:
+    name: test (aggregate)
+    needs: [plan, test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Assert every chunk succeeded
+        run: |
+          echo "plan:   ${{ needs.plan.result }}"
+          echo "chunks: ${{ needs.test.result }} over ${{ needs.plan.outputs.blocking }}"
+          if [ "${{ needs.plan.result }}" != "success" ]; then
+            echo "FAIL: the chunk plan job did not succeed — matrix extent unknown." >&2
+            exit 1
+          fi
+          if [ "${{ needs.test.result }}" != "success" ]; then
+            echo "FAIL: at least one test chunk was red, cancelled, or skipped." >&2
+            echo "      Open the per-chunk jobs above; each names its own chunk." >&2
+            exit 1
+          fi
+          echo "All blocking chunks completed and passed."
+
+  # Deploy-conformance gate (bug-to-hardening: cross-organ auth mismatch).
+  # The unit/integration tests each wire their OWN stack, so a mis-wire in a
+  # deploy script is invisible to `forge test`. Each script ends with a
+  # require() block asserting the real cross-organ graph; `forge script`
+  # exits non-zero when one reverts, so a bad wire fails the PR here instead
+  # of mainnet. Sender is the canonical Foundry default (the CDP-address
+  # prediction is nonce-relative, so any fresh sender works).
+  deploy-conformance:
+    name: deploy conformance (sim)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+
       - name: Deploy conformance (sim)
         run: |
           forge script script/DeployLiquidationCore.s.sol \
             --sender 0x1804c8AB1F12E6bbf3894d4083f33e07309d1f38
           forge script script/DeployFullSystem.s.sol \
             --sender 0x1804c8AB1F12E6bbf3894d4083f33e07309d1f38
-        timeout-minutes: 5
+
+  coverage:
+    name: coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
 
       - name: Coverage (summary)
         id: coverage
