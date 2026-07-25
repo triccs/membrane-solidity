@@ -2165,19 +2165,29 @@ contract CdpTest is Test {
         cdp.setVotedSupplyCap(ATOM, 1e18);
     }
 
-    function test_HP41_setVotedSupplyCap_ceilingEnforced() public {
+    /// @dev The seam re-checks the OVERFLOW-SANITY bound (defense in depth), not
+    ///      an economic ceiling — owner ruling 2026-07-25 dropped the 1e30
+    ///      ceiling, so the only value this rejects is one no legitimate vote
+    ///      can produce.
+    function test_HP41_setVotedSupplyCap_sanityBoundEnforced() public {
         vm.prank(OWNER);
         cdp.setSupplyCapVoter(address(this));
 
-        // At the ceiling: allowed.
-        cdp.setVotedSupplyCap(ATOM, MembraneConstants.MAX_SUPPLY_CAP);
-        assertEq(_capOf(ATOM), MembraneConstants.MAX_SUPPLY_CAP);
+        // At the bound: allowed.
+        cdp.setVotedSupplyCap(ATOM, MembraneConstants.SUPPLY_CAP_SANITY_BOUND);
+        assertEq(_capOf(ATOM), MembraneConstants.SUPPLY_CAP_SANITY_BOUND);
 
-        // Above the code-immutable ceiling: rejected even from the wired voter.
-        uint256 over = MembraneConstants.MAX_SUPPLY_CAP + 1;
+        // Above the sanity bound: rejected even from the wired voter.
+        uint256 over = MembraneConstants.SUPPLY_CAP_SANITY_BOUND + 1;
         vm.expectRevert(
-            abi.encodeWithSelector(Cdp.SupplyCapAboveCeiling.selector, over, MembraneConstants.MAX_SUPPLY_CAP)
+            abi.encodeWithSelector(
+                Cdp.SupplyCapAboveSanityBound.selector, over, MembraneConstants.SUPPLY_CAP_SANITY_BOUND
+            )
         );
         cdp.setVotedSupplyCap(ATOM, over);
+
+        // A cap far above the OLD 1e30 economic ceiling is now perfectly legal.
+        cdp.setVotedSupplyCap(ATOM, 1e33);
+        assertEq(_capOf(ATOM), 1e33, "the old economic ceiling no longer binds");
     }
 }

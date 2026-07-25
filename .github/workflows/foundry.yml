@@ -40,8 +40,10 @@ jobs:
       # EIP-170 regression gate (scripts/check-sizes.sh). Fails on a NEW
       # over-limit contract, or on growth past the recorded baseline — including
       # INSIDE the known-red trio, so Transmuter creeping further up cannot hide
-      # behind "already red". LiqQueue is the canary: ~214 B under the limit,
-      # held there by an anti-inline guard that leans on Yul optimizer behaviour.
+      # behind "already red". (The LiqQueue anti-inline guard this gate was first
+      # written to protect is GONE as of ed6b06a — the HP-50 leg book moved into
+      # LqProfileRegistry, so LiqQueue's headroom is now structural. The gate
+      # stays: it is what keeps it that way. See check-sizes.sh HISTORY.)
       - name: Contract size gate
         run: scripts/check-sizes.sh
 
@@ -68,7 +70,10 @@ jobs:
         id: coverage
         run: |
           set -o pipefail
-          forge coverage --ir-minimum --no-match-coverage 'test/|script/' --report summary \
+          # lcov alongside summary: the percentage gate below reads the summary
+          # table, the completeness gate reads lcov.info for its per-file records.
+          forge coverage --ir-minimum --no-match-coverage 'test/|script/' \
+            --report summary --report lcov \
             | tee coverage-summary.txt
 
       - name: Enforce coverage thresholds
@@ -118,9 +123,18 @@ jobs:
           sys.exit(1 if fail else 0)
           PY
 
+      # The percentage gate above measures only contracts that APPEAR in the
+      # report. A contract no test references is absent from it entirely, so it
+      # sits in neither the numerator nor the denominator and a 95% threshold
+      # stays green while it ships untested. This closes that hole.
+      - name: Coverage completeness (no contract missing from the report)
+        run: bash scripts/check-coverage-completeness.sh lcov.info
+
       - name: Upload coverage summary
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: coverage-summary
-          path: coverage-summary.txt
+          path: |
+            coverage-summary.txt
+            lcov.info

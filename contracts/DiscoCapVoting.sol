@@ -81,13 +81,18 @@ interface ICdpCapSink {
 ///             deposit younger than COMMITMENT_PERIOD_S carries zero weight
 ///             (a whale cannot deposit → vote → exit), and VT reserved by a
 ///             pending unstake is excluded (stake on its way out);
-///         (b) per-epoch cap-change rate limit — the applied cap moves at most
-///             MAX_CAP_CHANGE_PER_EPOCH_WAD off the live CDP cap, at most once
-///             per EPOCH_S;
-///         (c) the code-immutable global hard ceiling
-///             (`MembraneConstants.MAX_SUPPLY_CAP`) is never votable — the
-///             applied cap is min(voted, ceiling), enforced here AND again at
-///             the CDP write boundary (defense in depth);
+///         (b) ASYMMETRIC per-epoch rate limit on cap INCREASES ONLY — an
+///             increase moves at most MAX_CAP_INCREASE_PER_EPOCH_WAD off the
+///             live CDP cap and at most once per EPOCH_S; a DECREASE is
+///             immediate and unclamped (it removes risk — see
+///             `_clampToRateLimit`);
+///         (c) `MembraneConstants.SUPPLY_CAP_SANITY_BOUND` is an
+///             OVERFLOW-SANITY bound, NOT an economic ceiling — the applied
+///             cap is min(voted, bound), enforced here AND again at the CDP
+///             write boundary (defense in depth). It is set where only a bug
+///             can reach it (`type(uint128).max`) precisely so that it never
+///             becomes an unmovable economic wall in a system with no
+///             governance;
 ///         (d) the HP-40 skin metric is published alongside every vote
 ///             (emitted in `CapVoted`, and returned by `voteOf`).
 contract DiscoCapVoting {
@@ -112,18 +117,23 @@ contract DiscoCapVoting {
     ///         deposit→vote→exit whale is exposed ≥28 days.
     uint256 public constant COMMITMENT_PERIOD_S = 14 days;
 
-    /// @notice (b) length of a cap-change epoch. The applied cap changes at
-    ///         most once per epoch.
+    /// @notice (b) length of a cap-change epoch. The applied cap INCREASES at
+    ///         most once per epoch. Decreases are not epoch-gated.
     uint256 public constant EPOCH_S = 7 days;
 
-    /// @notice (b) max fraction (WAD) the applied cap may move off the live
-    ///         CDP cap in a single epoch. 20%.
-    uint256 public constant MAX_CAP_CHANGE_PER_EPOCH_WAD = 2e17;
+    /// @notice (b) max fraction (WAD) the applied cap may RISE off the live CDP
+    ///         cap in a single epoch. 20%. There is deliberately no matching
+    ///         downside limit — see `_clampToRateLimit`.
+    uint256 public constant MAX_CAP_INCREASE_PER_EPOCH_WAD = 2e17;
 
-    /// @notice Overflow-safety bound on an individual proposal. Well above the
-    ///         global ceiling so guardrail (c) can still clamp an "above
-    ///         ceiling" proposal, while keeping Σ(weight·cap) inside 256 bits.
-    uint256 public constant MAX_VOTE_PROPOSAL = MembraneConstants.MAX_SUPPLY_CAP * 10;
+    /// @notice Overflow-safety bound on an individual proposal, re-based on the
+    ///         sanity bound. Kept an order of magnitude above it so guardrail
+    ///         (c) still has a clampable band, while keeping Σ(weight·cap)
+    ///         inside 256 bits: a proposal is < 2^132, and `committedWeight` is
+    ///         a sum of LtvDisco vault-token balances (MBRN-denominated, so far
+    ///         below 2^100 for any real supply), hence each `weight·cap` term
+    ///         is < 2^232 and ~2^24 voters can be summed before wrapping.
+    uint256 public constant MAX_VOTE_PROPOSAL = MembraneConstants.SUPPLY_CAP_SANITY_BOUND * 10;
 
     // -----------------------------------------------------------------
     // Vote ledger
@@ -206,16 +216,33 @@ contract DiscoCapVoting {
 
     /// @notice Permissionless crank: recompute the deposit-weighted cap for
     ///         `asset` from live proposals and push it to the CDP. Enforces the
-    ///         per-epoch cadence + rate limit (b) and the global ceiling (c).
+    ///         asymmetric rate limit + epoch cadence (b) and the sanity bound
+    ///         (c). An INCREASE is braked in both magnitude and cadence; a
+    ///         DECREASE lands immediately, in full, at any time.
     function applyCap(bytes32 asset) external returns (uint256 applied) {
-        uint256 last = lastApplyAt[asset];
-        // (b) at most one move per epoch.
-        if (last != 0 && block.timestamp < last + EPOCH_S) revert EpochNotElapsed(asset, last + EPOCH_S);
-
         uint256 avg = _weightedAverage(asset);
         uint256 prior = _currentCdpCap(asset);
-        applied = _clampToRateAndCeiling(avg, prior);
+        applied = _clampToRateLimit(avg, prior);
 
+        // NO-OP GUARD — LOAD-BEARING, do not remove. Without it anyone could
+        // spam `applyCap` on an unchanged cap to keep pushing `lastApplyAt`
+        // forward and permanently grief every future increase (a free,
+        // repeatable epoch reset). A write that changes nothing must not touch
+        // the epoch clock.
+        if (applied == prior) return applied;
+
+        // (b) the once-per-epoch cadence gates INCREASES ONLY. Gating
+        // decreases too would re-introduce the crisis delay the asymmetry
+        // exists to remove: a depeg mid-epoch would wait up to EPOCH_S even
+        // with an unbounded decrease.
+        if (applied > prior) {
+            uint256 last = lastApplyAt[asset];
+            if (last != 0 && block.timestamp < last + EPOCH_S) revert EpochNotElapsed(asset, last + EPOCH_S);
+        }
+
+        // A decrease DOES stamp the clock, so a subsequent increase is still
+        // braked by a full epoch. That is intended: the conservative direction
+        // is free, the risk-adding direction always pays the brake.
         lastApplyAt[asset] = block.timestamp;
         appliedCap[asset] = applied;
         cdp.setVotedSupplyCap(asset, applied);
@@ -259,10 +286,13 @@ contract DiscoCapVoting {
         (skinOwnCapital, skinManagedTvl, skinRatioWad) = lens.managerSkin(address(disco), voter);
     }
 
-    /// @notice The cap `applyCap` would push right now (rate-limit + ceiling
-    ///         applied), without mutating state or the epoch clock.
+    /// @notice The cap `applyCap` would push right now (asymmetric rate limit +
+    ///         sanity bound applied), without mutating state or the epoch
+    ///         clock. Note this ignores the epoch cadence, which only gates
+    ///         increases — a returned value below the live cap is always
+    ///         immediately applicable.
     function previewCap(bytes32 asset) external view returns (uint256) {
-        return _clampToRateAndCeiling(_weightedAverage(asset), _currentCdpCap(asset));
+        return _clampToRateLimit(_weightedAverage(asset), _currentCdpCap(asset));
     }
 
     /// @notice The raw deposit-weighted average of live proposals (pre-clamp).
@@ -300,21 +330,33 @@ contract DiscoCapVoting {
         return num / den;
     }
 
-    /// @dev (b) rate limit off the live CDP cap + (c) global ceiling clamp.
-    function _clampToRateAndCeiling(uint256 avg, uint256 prior) internal pure returns (uint256 applied) {
-        uint256 clamped;
-        if (prior == 0) {
-            // Genesis seed: no prior cap to bound against.
-            clamped = avg;
-        } else {
-            uint256 delta =
-                MembraneMath.mulRatio(prior, MAX_CAP_CHANGE_PER_EPOCH_WAD, MembraneConstants.DECIMAL_FRACTIONAL);
-            uint256 up = prior + delta;
-            uint256 lo = prior > delta ? prior - delta : 0;
-            clamped = avg > up ? up : (avg < lo ? lo : avg);
+    /// @dev (b) ASYMMETRIC rate limit off the live CDP cap + (c) the
+    ///      overflow-sanity clamp.
+    ///
+    ///      An INCREASE adds risk to capital that did not consent to it this
+    ///      epoch, so it is braked to +MAX_CAP_INCREASE_PER_EPOCH_WAD.
+    ///      A DECREASE removes risk and passes straight through, unclamped.
+    ///
+    ///      DO NOT "RESTORE SYMMETRY". The old ±20%/7-day clamp rate-limited
+    ///      RISK REDUCTION: halving a cap took ~3 epochs (~21 days) and cutting
+    ///      it 90% took ~10 epochs (~70 days). If an asset depegs or a venue
+    ///      blows up, the deposit-weighted risk-bearers could unanimously want
+    ///      the cap at zero and still be forced to wait ten weeks while the
+    ///      position they eat the losses on stays open. The voters ARE the
+    ///      loss-bearers; nothing needs protecting from them cutting their own
+    ///      exposure.
+    function _clampToRateLimit(uint256 avg, uint256 prior) internal pure returns (uint256 applied) {
+        uint256 clamped = avg;
+        // prior == 0 is the genesis seed: no prior cap to brake against.
+        if (prior != 0 && avg > prior) {
+            uint256 up = prior
+                + MembraneMath.mulRatio(prior, MAX_CAP_INCREASE_PER_EPOCH_WAD, MembraneConstants.DECIMAL_FRACTIONAL);
+            if (clamped > up) clamped = up;
         }
-        // (c) the code-immutable global ceiling is never votable.
-        applied = clamped > MembraneConstants.MAX_SUPPLY_CAP ? MembraneConstants.MAX_SUPPLY_CAP : clamped;
+        // (c) overflow-sanity only — this must never bind economically.
+        applied = clamped > MembraneConstants.SUPPLY_CAP_SANITY_BOUND
+            ? MembraneConstants.SUPPLY_CAP_SANITY_BOUND
+            : clamped;
     }
 
     function _currentCdpCap(bytes32 asset) internal view returns (uint256) {

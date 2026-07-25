@@ -665,8 +665,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     error SupplyCapVoterAlreadyWired();
     /// @notice `setVotedSupplyCap` called by a non-`supplyCapVoter` (HP-41).
     error NotSupplyCapVoter(address caller);
-    /// @notice A cap write exceeded the code-immutable global ceiling (HP-41 (c)).
-    error SupplyCapAboveCeiling(uint256 cap, uint256 ceiling);
+    /// @notice A cap write exceeded the overflow-sanity bound (HP-41 (c)). Not
+    ///         an economic ceiling — reaching this means a bug or a compromised
+    ///         cap writer, never a legitimate risk decision.
+    error SupplyCapAboveSanityBound(uint256 cap, uint256 bound);
     /// @notice REMEDIATION (Stream 4 / DV-2): venue is currently under
     ///         the post-failure global ban. Try again after `untilTimestamp`.
     error VenueGloballyBanned(address venue, uint64 untilTimestamp);
@@ -1022,14 +1024,18 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     }
 
     /// @notice HP-41 — apply a deposit-weighted voted supply cap. Callable only
-    ///         by the wired `supplyCapVoter`. The global ceiling is re-enforced
-    ///         here (defense in depth: even a compromised voting contract cannot
-    ///         push a cap above `MAX_SUPPLY_CAP`). Upserts the cap without
-    ///         disturbing the live `current` / `debt_total` accounting.
+    ///         by the wired `supplyCapVoter`. The overflow-sanity bound is
+    ///         re-enforced here (defense in depth: even a compromised voting
+    ///         contract cannot push a garbage cap above
+    ///         `SUPPLY_CAP_SANITY_BOUND`). That bound is NOT an economic
+    ///         ceiling — cap risk is bounded by the voting contract's
+    ///         increase-only rate limit and by the deposit-weighted vote
+    ///         itself. Upserts the cap without disturbing the live
+    ///         `current` / `debt_total` accounting.
     function setVotedSupplyCap(bytes32 denom, uint256 cap) external {
         if (msg.sender != supplyCapVoter) revert NotSupplyCapVoter(msg.sender);
-        if (cap > MembraneConstants.MAX_SUPPLY_CAP) {
-            revert SupplyCapAboveCeiling(cap, MembraneConstants.MAX_SUPPLY_CAP);
+        if (cap > MembraneConstants.SUPPLY_CAP_SANITY_BOUND) {
+            revert SupplyCapAboveSanityBound(cap, MembraneConstants.SUPPLY_CAP_SANITY_BOUND);
         }
         _writeSupplyCap(denom, cap);
         emit VotedSupplyCapApplied(denom, cap);

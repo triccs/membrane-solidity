@@ -206,18 +206,35 @@ Deposit-pro-rata supply-cap voting — **no Rust / CosmWasm analogue** (honey-po
   mirroring `LtvDisco.queryAverageLTV` and `CuratorRegistry.avoidanceRate`). Do NOT flag the extra contract,
   the CDP seam, or the off-chain-fed voter set as missing-Rust or an incomplete wire. → Source: HP-41; §A7.
 
-- **A fresh or exiting deposit confers ZERO cap-vote weight; the applied cap can move only a bounded fraction
-  per epoch; and a voted value above `MembraneConstants.MAX_SUPPLY_CAP` is silently capped, never applied
-  verbatim.** → The four HP-41 guardrails: (a) `committedWeight` counts only deposits aged ≥
-  `COMMITMENT_PERIOD_S` (14d) and subtracts pending-unstake VT — a whale cannot deposit→vote→exit; (b)
-  `applyCap` clamps the move to `MAX_CAP_CHANGE_PER_EPOCH_WAD` (20%) off the LIVE CDP cap, ≤ once per
-  `EPOCH_S` (7d); (c) the code-immutable `MAX_SUPPLY_CAP` ceiling is never votable — clamped in
-  `DiscoCapVoting` AND re-enforced in `Cdp.setVotedSupplyCap` (defense in depth); (d) the HP-40 skin metric
-  (`FrontendLens.managerSkin`) is emitted in `CapVoted` and returned by `voteOf`, so a cap vote is never read
-  without the proposer's skin. `Cdp.setSupplyCapVoter` is SET-ONCE and the seam reverts `NotSupplyCapVoter`
-  while unwired. Do NOT flag the zero-weight-fresh-deposit, the clamp-to-ceiling, or the per-epoch cap on
-  cap moves as bugs — they are the mitigation. → Source: HP-41 (a)-(d); §A7; `specs/CAPITAL_LOSS_SURFACE.md`
-  HP-A11.
+- **A fresh or exiting deposit confers ZERO cap-vote weight; a cap INCREASE can move only a bounded fraction
+  per epoch while a DECREASE is unbounded and un-gated; and a voted value above
+  `MembraneConstants.SUPPLY_CAP_SANITY_BOUND` is silently capped, never applied verbatim.** → The four HP-41
+  guardrails: (a) `committedWeight` counts only deposits aged ≥ `COMMITMENT_PERIOD_S` (14d) and subtracts
+  pending-unstake VT — a whale cannot deposit→vote→exit; (b) **ASYMMETRIC** rate limit —
+  `DiscoCapVoting._clampToRateLimit` brakes an INCREASE to `MAX_CAP_INCREASE_PER_EPOCH_WAD` (20%) off the
+  LIVE CDP cap and `applyCap` gates it to ≤ once per `EPOCH_S` (7d), while a DECREASE bypasses BOTH the
+  magnitude clamp and the cadence gate; (c) `SUPPLY_CAP_SANITY_BOUND` is an OVERFLOW-SANITY bound
+  (`type(uint128).max`), NOT an economic ceiling — clamped in `DiscoCapVoting` AND re-enforced in
+  `Cdp.setVotedSupplyCap` (defense in depth); (d) the HP-40 skin metric (`FrontendLens.managerSkin`) is
+  emitted in `CapVoted` and returned by `voteOf`, so a cap vote is never read without the proposer's skin.
+  `Cdp.setSupplyCapVoter` is SET-ONCE and the seam reverts `NotSupplyCapVoter` while unwired. Do NOT flag the
+  zero-weight-fresh-deposit, the unclamped decrease, the no-op early return in `applyCap`, or the per-epoch
+  cap on cap INCREASES as bugs — they are the mitigation. → Source: HP-41 (a)-(d); §A7;
+  `specs/CAPITAL_LOSS_SURFACE.md` HP-A11.
+
+- **OWNER RULING 2026-07-25 — "asymmetric clamp and drop the ceiling."** Two properties of the original
+  HP-41 build were ruled defects and changed: (1) the ±20%/7d clamp was SYMMETRIC, so it rate-limited RISK
+  REDUCTION — halving a cap took ~3 epochs (~21d) and a 90% cut ~10 epochs (~70d); if an asset depegs the
+  deposit-weighted risk-bearers could unanimously want the cap at zero and be forced to wait ten weeks. An
+  increase ADDS risk and deserves a brake; a decrease REMOVES risk and must be immediate. (2) There is NO
+  governance in this system, so the immutable economic ceiling `MAX_SUPPLY_CAP = 1e30` (only ≈1e12 whole
+  units of an 18-decimal asset) was a wall nobody could ever move; it was renamed
+  `SUPPLY_CAP_SANITY_BOUND` and raised to `type(uint128).max`, where only a bug can reach it. Residual risk
+  is bounded by the increase-only rate limit plus the deposit-weighted vote itself (the voters ARE the
+  loss-bearers). Do NOT "restore symmetry" or re-introduce an economic ceiling. Note the ANTI-GRIEF no-op
+  guard this requires: `applyCap` returns early WITHOUT stamping `lastApplyAt` when the computed cap equals
+  the live cap, otherwise anyone could spam a no-op crank to reset the epoch clock and block every future
+  increase. → Source: dated owner ruling 2026-07-25; HP-41 (b)/(c); §A7.
 
 ## Curator layer — W6 Stage 3 (PORT-ONLY; added 2026-07-22, REWORKED 2026-07-24)
 
