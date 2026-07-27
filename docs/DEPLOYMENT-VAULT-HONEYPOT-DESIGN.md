@@ -420,3 +420,29 @@ HP-A11 when W8 is scoped.
 W-numbering: this is **W8 — peg rotation**. Depends on nothing in W3/W7;
 but its retrofit (four organs adopt the router) is cheapest BEFORE mainnet
 wiring is finalized, so it should land pre-launch, not post.
+
+## A14. Correction to HP-64(a) — budgets are per-ASSET, not per-instance (2026-07-22)
+
+Owner challenge: "keeping W4 sound can result in tons of issues — how are
+you going to ensure out goes back in the same way?" Correct: HP-64(a)
+("retires route to the Transmuter the position drew from") is WITHDRAWN. It
+is unenforceable (paired assets are fungible; a vault's USDC has been
+deployed, compounded, partially withdrawn and commingled — there is no
+per-instance token to send back) and it introduces a liveness trap in the
+liquidation path (`repayUserDebt` pinned to a wind-down instance can fail →
+bad-debt cascade). Replacement:
+
+| ID | Decision |
+|---|---|
+| HP-65 | **The physical constraint does the routing.** A Transmuter only accepts its own paired asset, so a vault holding USDC can only retire at a USDC-paired Transmuter — routing is determined by ASSET, never by a bookkeeping rule about instance lineage. During a quote rotation the old and new Transmuters pair *different* assets, so cross-retirement was never possible in the first place; the rule was solving a non-problem while creating real ones. |
+| HP-66 | **Budget key = (vault, pairedAsset), held in the PegRouter — not per Transmuter instance.** Durable across instance redeploys (a fresh instance would otherwise have `drawn == 0` and reject every legitimate retirement, stranding vaults). Any live Transmuter pairing that asset may serve the retirement. The anti-issuance property the budget actually protects (no CDT released beyond what was drawn) is a SYSTEM property per asset, not a per-venue one — binding it per-venue over-constrains and buys nothing. |
+| HP-67 | **Wind-down cannot complete while obligations are outstanding.** A Transmuter may not finish wind-down while `Σ(drawn − retired)` in its paired asset is nonzero unless a live successor for that asset assumes the obligation. This is the enforceable version of "out goes back in": not token tracing, but *the exit is gated on the ledger closing*. |
+| HP-68 | **Debt-retiring conversions are budget-exempt.** A paired→CDT conversion whose CDT is immediately consumed by a CDP repayment (liquidation recall `repayUserDebt`, `RepayCdp` intent fulfillment) is provably non-inflationary — the CDT is burned against debt in the same transaction. It is exempt from the budget and may execute at any live Transmuter for the asset. The budget continues to gate *buffer top-ups*, where the CDT stays in circulation — which is the only case it was ever protecting. This removes the liquidation-path liveness dependency entirely. |
+| HP-69 | **If an asset leaves the system entirely** (no live Transmuter pairs it), residual budget is written off, not honored: it can never inflate, because nothing will accept the asset. Vault escape is the secondary market. |
+
+**Implementation consequence (good news):** the W4 draw-tracker logic
+relocates from `Transmuter` to the PegRouter, which becomes the
+`ITransmuterDrawTracker` implementer. `CuratorVault` already codes against
+that interface at a settable address — **no vault-side change**, and the W4
+tests transfer with the logic. This also relieves ~5.1 KB of the Transmuter's
+EIP-170 debt that W4 added.
