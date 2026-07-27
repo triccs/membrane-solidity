@@ -400,3 +400,23 @@ trusted factory is the `RuleVaultFactory` SUPERSET (mints byte-identical
 `CuratorVault`s AND recognizes `LqBidderVault`s) so Template 2 rides the
 same listing/payment machinery without editing the frozen `CuratorRegistry`.
 See `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md` § "Curator layer — W7".
+
+## A13. Mycelium naming + peg-rotation transition (2026-07-22)
+
+| ID | Decision / finding |
+|---|---|
+| HP-60 | **Naming (owner):** **Mycelium** = the full-stack carry-trade design (zero-interest borrow → deployment vaults → curator layer → redemption/lender yield — the whole network). **Omakase selection** = curated deployment vaults that are NOT automated and have governors (the discretionary human-curator tier of HP-55). Automated rule-based vaults (HP-55..59) are the other tier; both rank on identical machinery. |
+| HP-61 | **FINDING — there is NO automatic peg-rotation transition today, and the wiring actively blocks one.** Verified 2026-07-22: the Transmuter address is baked `immutable` in three organs — `CapController.sol:59`, `TranchePotAdapter.sol:39`, `DeploymentVaultFactory.sol:44` — and is SET-ONCE with an explicit `SinkAlreadyWired` revert in `RevenueDistributor.sol:1238-1240`. One-shot-initialized elsewhere (`Cdp.sol:890-891` junior/senior absorbers, `LiquidationEngine.sol:548`, `Acquisition.sol:632`, `DeploymentVaultBase.sol:185` per-instance) with only `Cdp.setTransmuterForPeg` (`:980`) freely re-settable. Consequence: rotating the peg quote today = **redeploying CapController + TranchePotAdapter + DeploymentVaultFactory + RevenueDistributor**, and every existing paired-asset deployment vault stays permanently bound to the old Transmuter (vaults are constructor-immutable by W2 design). That is a system migration, not a rotation — a direct conflict with the adaptable/rotatable-peg thesis, which is settled strategy. Note two things that DO survive rotation untouched: CDT-denominated vaults are already peg-agnostic (`transmuter == address(0)`, `DeploymentVaultBase.sol:85,180`) and the avoidance rate is unit-agnostic by construction (HP-42). Mycelium's *economics* rotate fine; its *wiring* does not. |
+| HP-62 | **PROPOSAL — PegRouter indirection.** Introduce one permanent router address that every organ points at instead of a Transmuter; the router resolves to the active Transmuter per quote. Immutable/SET-ONCE wiring then becomes CORRECT rather than fatal (organs bind once, forever, to the router). Rotation = the router flips its active pointer; zero organ re-wiring. Retrofit cost: the four immutable/SET-ONCE organs above must be redeployed ONCE to adopt the router — do it before mainnet, not after. |
+| HP-63 | **PROPOSAL — Transmuter registry with content-addressed dedup** (directly answers "don't duplicate"): `id = keccak256(quoteDenom, pairedAsset)` → address, plus an enumerable list of every Transmuter ever deployed and its lifecycle status (`Pending`/`Active`/`WindDown`). Deployment reverts on an existing id, so a quote/paired pair can never be double-deployed. Same content-addressed pattern validated in docs/CURATOR-LAYER-MAPPING.md (Morpho Blue market ids). The registry is the router's backing store. |
+| HP-64 | **PROPOSAL — rotation rules.** (a) **Draws route to `active`; retires route to the Transmuter the position drew from** — W4 budgets (`drawnOf`/`retiredOf`) are per-Transmuter storage, so retirement MUST return to its origin or budgets desync and the anti-issuance guard breaks. (b) Old Transmuter enters **WindDown**: retirement + LP exits only, no new draws. (c) The active-pointer flip is gated: the incoming Transmuter must pass a live conformance probe AND a minimum-inventory threshold before it can go active. (d) **Automatable vs not — the honest split:** plumbing (discovery, dedup, routing switch, origin-retire routing, wind-down activation) can be fully automatic; **LP capital migration cannot** — inventory does not teleport, and the new peg's liquidity should be *earned*, not moved by decree. Designed correctly, the moment real inventory exists in the new Transmuter, the whole stack routes there with no re-wire. |
+
+N2 obligation (before any handler): the router's active-pointer flip is a
+capital-loss surface — a flip to an empty or hostile Transmuter strands
+every organ's peg liquidity. Row needs **TL + GOV + CAP** (conformance +
+min-inventory gate as the CAP). Add to specs/CAPITAL_LOSS_SURFACE.md as
+HP-A11 when W8 is scoped.
+
+W-numbering: this is **W8 — peg rotation**. Depends on nothing in W3/W7;
+but its retrofit (four organs adopt the router) is cheapest BEFORE mainnet
+wiring is finalized, so it should land pre-launch, not post.
