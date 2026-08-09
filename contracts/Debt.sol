@@ -34,6 +34,14 @@ contract Debt is MembraneAccessControl {
         uint256 base_interest_rate; // DECIMAL_FRACTIONAL/yr; ≤ MAX_INTEREST_RATE_BPS
         uint64 last_accrued; // last time AccrueInterest ran
         bool circuit_breaker; // governance trip — read by external callers
+        /// @dev Mirrors Rust `Basket.distribute_revenue`
+        ///      (membrane-core contracts/cdp/src/state.rs). When TRUE, the
+        ///      interest portion of a repayment is forwarded to the
+        ///      RevenueDistributor as REAL CDT; when FALSE it is burned
+        ///      outright (Rust `credit_burn_rev_msg`, positions.rs:3683-3812).
+        ///      Forced TRUE at construction; governance flips it through
+        ///      `_applyConfigChange(bytes32("debt.distribute_revenue"))`.
+        bool distribute_revenue;
     }
 
     struct BorrowWindow {
@@ -65,8 +73,9 @@ contract Debt is MembraneAccessControl {
     ///         to a single value.
     uint256 public immutable genesisCdtMinted;
 
-    /// @notice The Revenue Distributor address. Receives the freshly-minted
-    ///         CDT for every accrued-interest drain.
+    /// @notice The Revenue Distributor address. Wiring/reference only — this
+    ///         contract no longer mints to it (the CDP forwards the real
+    ///         repaid CDT directly; see `settleRevenue`).
     address public revenueDistributor;
 
     /// @notice REMEDIATION (A-D-09): the Auction contract — the only address
@@ -109,11 +118,17 @@ contract Debt is MembraneAccessControl {
     // Events
     // -----------------------------------------------------------------
 
-    event InterestAccrued(uint256 elapsed, uint256 delta);
+    /// @notice A per-position interest accrual has been booked into
+    ///         `basket.pending_revenue` by the CDP.
+    event InterestAccrued(uint256 amount, uint256 pendingRevenue);
+    /// @notice Revenue collected from a real repayment has been drawn down
+    ///         off `basket.pending_revenue`. `requested` may exceed `settled`
+    ///         when the ledger has already been drained (saturating).
+    event RevenueSettled(uint256 requested, uint256 settled, uint256 pendingRevenue);
     event BorrowMinted(address indexed recipient, uint256 amount);
-    event RevenueTaken(uint256 amount, address indexed recipient);
     event WindowRolled(uint64 windowStart, uint256 mintedAtWindowStart);
     event CircuitBreakerSet(bool tripped);
+    event DistributeRevenueSet(bool distribute);
     event RevenueDistributorUpdated(address previous, address current);
     event AuctionUpdated(address previous, address current);
     /// @notice REMEDIATION (A-D-09): emitted whenever the Auction forwards
@@ -163,6 +178,12 @@ contract Debt is MembraneAccessControl {
         cdt = cdt_;
         genesisCdtMinted = initial.cdt_minted;
         basket = initial;
+        // `distribute_revenue` defaults TRUE regardless of what the deployer
+        // passed in `initial` — the Rust instantiate hard-codes it on
+        // (membrane-core contracts/cdp/src/contract.rs, basket construction),
+        // and a FALSE deploy would silently burn all interest revenue.
+        // Governance can flip it afterwards via `debt.distribute_revenue`.
+        basket.distribute_revenue = true;
         borrow_limit_pct = limitPct;
         borrowWindow = BorrowWindow({
             window_start: uint64(block.timestamp),
@@ -175,18 +196,63 @@ contract Debt is MembraneAccessControl {
     // CDP-only state-changing entrypoints
     // -----------------------------------------------------------------
 
-    /// @notice Accrue interest on outstanding CDT principal.
-    /// @dev    `delta = principal * rate * elapsed / SECONDS_PER_YEAR`,
-    ///         floor-rounded. Lean theorem `InterestAccrual.accrued_additive`
-    ///         proves this is sub-additive over disjoint intervals.
+    /// @notice Book `amount` of ALREADY-COMPUTED per-position interest into
+    ///         `basket.pending_revenue`.
+    /// @dev    SINGLE-LEDGER RECONCILIATION. The prior aggregate form
+    ///         (`accrueInterest(elapsed)`, which recomputed
+    ///         `cdt_minted * base_rate * elapsed` here) was a SECOND,
+    ///         independent interest ledger: it had no relationship to the
+    ///         per-position `pending_interest` borrowers actually repay, and
+    ///         `takeRevenue` MINTED fresh CDT against it. Rust books both
+    ///         sides off the same per-position figure in one loop
+    ///         (membrane-core contracts/cdp/src/rates.rs:1280
+    ///         `total_pending += new_interest`, :1282
+    ///         `position.pending_interest += new_interest`), so the CDP now
+    ///         pushes exactly the per-position `discounted` value here and
+    ///         `pending_revenue == Σ pending_interest` holds by construction.
+    /// @dev    Zero `amount` is a NO-OP, not a revert: a position with no rate
+    ///         segments (or a fully-discounted one) accrues nothing, and the
+    ///         CDP must be able to walk it without reverting the whole accrual.
     // REENTRANCY: intra-protocol callback gated by onlyCdp; nonReentrant would deadlock the cascade
-    function accrueInterest(uint256 elapsed) external onlyCdp {
-        if (elapsed == 0) revert ZeroElapsed();
-        uint256 delta = MembraneMath.accrueInterest(basket.cdt_minted, basket.base_interest_rate, elapsed);
-        basket.pending_revenue += delta;
+    function recordAccruedInterest(uint256 amount) external onlyCdp {
+        if (amount == 0) return;
+        basket.pending_revenue += amount;
         basket.last_accrued = uint64(block.timestamp);
-        emit InterestAccrued(elapsed, delta);
-        _checkInvariants();
+        emit InterestAccrued(amount, basket.pending_revenue);
+        // NO `_checkInvariants()` here — deliberate, and not a coverage gap.
+        // The Debt invariants read `cdt_minted`, `debt_cap`, the borrow
+        // window, `base_interest_rate` and `borrow_limit_pct`; NONE of them
+        // read `pending_revenue`. This function touches only
+        // `pending_revenue` + `last_accrued`, so the check is provably
+        // incapable of firing here. It matters because the CDP calls this
+        // once PER POSITION inside `accrue(owner, ids[])` — a per-position
+        // invariant sweep would be pure gas for zero detection. Every
+        // function that does move invariant-bearing state still checks.
+    }
+
+    /// @notice Draw `amount` down off `basket.pending_revenue` — the
+    ///         "revenue collected" hook. Called by the CDP when a borrower's
+    ///         repayment actually pays the interest portion of their debt
+    ///         (the CDT is forwarded to the RevenueDistributor or burned by
+    ///         the CDP), and when bad-debt writeoff cancels `pending_interest`
+    ///         that can now never be collected.
+    /// @dev    Mirrors Rust `credit_burn_rev_msg`
+    ///         (membrane-core contracts/cdp/src/positions.rs:3683-3812,
+    ///         decrement at :3783) and the bad-debt cancellation at
+    ///         contracts/cdp/src/contract.rs:909-919. Revenue is never MINTED
+    ///         any more — it arrives at the distributor as real repaid CDT.
+    /// @dev    Saturating: a repay racing a writeoff (both draining the same
+    ///         booked interest) must not underflow.
+    /// @return settled the amount actually taken off the ledger.
+    // REENTRANCY: intra-protocol callback gated by onlyCdp; nonReentrant would deadlock the cascade
+    function settleRevenue(uint256 amount) external onlyCdp returns (uint256 settled) {
+        if (amount == 0) return 0;
+        uint256 prev = basket.pending_revenue;
+        basket.pending_revenue = CdpInternal.satSub(prev, amount);
+        settled = prev - basket.pending_revenue;
+        emit RevenueSettled(amount, settled, basket.pending_revenue);
+        // No `_checkInvariants()` — same reasoning as `recordAccruedInterest`:
+        // `pending_revenue` is not an input to any Debt invariant.
     }
 
     /// @notice Mint `amount` CDT for `recipient` against the daily quota.
@@ -222,34 +288,14 @@ contract Debt is MembraneAccessControl {
         _checkInvariants();
     }
 
-    /// @notice Drain accrued interest; mint that CDT to RevDist.
-    /// @dev    Mirrors Quint TakeRevenue. The `pending_revenue` is notional
-    ///         (interest accrual increments the bookkeeping but no CDT is
-    ///         minted at accrual time); this function realizes the mint.
-    ///
-    ///         AUTH — RevenueDistributor, NOT the CDP. The Rust source
-    ///         (contracts/cdp/src/contract.rs:411-457) validates
-    ///         `info.sender == config.revenue_distributor`; the pull side is
-    ///         the auto-pull at the top of `RevenueDistributor.distribute`
-    ///         (mirroring Rust's distribution flow, which calls
-    ///         take_revenue_from_basket internally — there is no standalone
-    ///         pull entrypoint by protocol-owner ruling 2026-07-12, no
-    ///         governing DAO). The original port shipped `onlyCdp` here,
-    ///         which — with no CDP call site — orphaned the whole
-    ///         interest-revenue path (RDP-15 escalation, fixed 2026-07-12).
-    /// @return drained amount of CDT minted to RevDist
-    // REENTRANCY: intra-protocol callback gated to the RevenueDistributor; nonReentrant would deadlock the cascade
-    function takeRevenue() external returns (uint256 drained) {
-        if (revenueDistributor == address(0)) revert RevenueDistributorNotSet();
-        if (msg.sender != revenueDistributor) revert NotRevenueDistributor();
-        drained = basket.pending_revenue;
-        basket.pending_revenue = 0;
-        if (drained > 0) {
-            Tokenfactory.mint(cdt, revenueDistributor, drained);
-        }
-        emit RevenueTaken(drained, revenueDistributor);
-        _checkInvariants();
-    }
+    // NOTE: `takeRevenue()` DELETED. It minted fresh CDT to the
+    //       RevenueDistributor against the notional `pending_revenue`
+    //       accumulator — a mint the Rust reference never performs
+    //       (`take_revenue` there is a plain `BankMsg::Send` of already-held
+    //       funds, membrane-core contracts/cdp/src/contract.rs:441-452).
+    //       Interest revenue now reaches the distributor as REAL CDT paid by
+    //       borrowers in `Cdp.repay`, and `settleRevenue` draws the ledger
+    //       down to match.
 
     /// @notice REMEDIATION (A-D-09): burn CDT forwarded by the Auction against
     ///         outstanding `cdt_minted`. The Auction calls this from
@@ -381,6 +427,14 @@ contract Debt is MembraneAccessControl {
                 revert BorrowLimitAboveCap(p, MembraneConstants.MAX_DAILY_BORROW_PCT);
             }
             borrow_limit_pct = p;
+        } else if (fieldId == bytes32("debt.distribute_revenue")) {
+            // Mirrors Rust `Basket.distribute_revenue`. FALSE makes the CDP
+            // burn the interest portion of every repayment outright instead
+            // of forwarding it to the RevenueDistributor
+            // (membrane-core contracts/cdp/src/positions.rs:3683-3812).
+            bool d = abi.decode(newValue, (bool));
+            basket.distribute_revenue = d;
+            emit DistributeRevenueSet(d);
         } else {
             revert UnknownConfigField(fieldId);
         }

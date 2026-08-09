@@ -23,26 +23,39 @@ contract CdpDebtSourceStub {
 }
 
 /// @title  RevenueFlowTest
-/// @notice End-to-end regression + class detector for the interest-revenue
-///         path (RDP-15 escalation, fixed 2026-07-12): interest accrued in
-///         `Debt.basket.pending_revenue` must be realizable into the
-///         RevenueDistributor's distribution accounting. Pre-fix, ALL
-///         interest revenue was orphaned: `Debt.takeRevenue()` had zero
-///         callers (and the wrong auth vs Rust), and even a successful mint
-///         would have stranded CDT invisible to `distribute()` because
-///         nothing bumped `epochRevenueAccumulation`.
+/// @notice Class detector for the interest-revenue path. Interest accrued
+///         into `Debt.basket.pending_revenue` must be COLLECTED from a real
+///         borrower repayment and land in the RevenueDistributor's
+///         distribution accounting under a REAL COLLATERAL DENOM.
 ///
-///         Shape (protocol-owner ruling 2026-07-12): there is NO standalone
-///         pull entrypoint (the Rust execute existed for a governing DAO
-///         that no longer exists) — `distribute(bytes32("CDT"))` auto-pulls
-///         at STEP D-0, mirroring the Rust distribution flow's internal
-///         take_revenue_from_basket call.
+///         HISTORY — two bugs of the same class, both caused by a hook whose
+///         other end did not exist:
+///           - RDP-15 (2026-07-12): `Debt.takeRevenue()` had zero callers, so
+///             all interest revenue was orphaned. Fixed by auto-pulling from
+///             `distribute(bytes32("CDT"))`.
+///           - THIS ROUND: that fix keyed everything under the canonical CDT
+///             denom, which is NOT a registered collateral. The Transmuter's
+///             `addRevenue` gates on `_requireValidCollateralAsset` so the
+///             junior+senior legs (80% of the split) could never credit it,
+///             and `LtvDisco.addExcessYield` had no validation at all so the
+///             disco leg silently booked into an unclaimable pool.
+///
+///         The model is now COLLECT-on-repay, not MINT-on-pull. Revenue is
+///         never minted: `Cdp.repay` splits the repayment, burns principal,
+///         forwards the interest slice as real CDT, and attributes it per
+///         collateral denom. `takeRevenue()` and the CDT key are both gone.
+///
+///         This suite covers the Debt<->RevDist protocol with a stub CDP.
+///         The full real-contract path (real Cdp/Transmuter/LtvDisco) lives
+///         in test/integration/RevenueDistributionIntegration.t.sol.
 ///
 ///         Rust parity anchors:
-///           - revenue-distributor/src/contract.rs:1000-1014 (distribution
-///             flow pulls internally), :931-974 (take_revenue_from_basket)
-///           - cdp/src/contract.rs:411-457 (take_revenue, auth = revenue
-///             distributor)
+///           - cdp/src/rates.rs:1280/1282 — one accrual figure books BOTH
+///             `total_pending` and `position.pending_interest`
+///           - cdp/src/positions.rs:3683-3812 — `credit_burn_rev_msg` splits
+///             a repayment into burn + revenue; decrement at :3783
+///           - cdp/src/contract.rs:441-452 — `take_revenue` SENDS held
+///             tokens; it never mints
 contract RevenueFlowTest is Test {
     Debt internal debt;
     RevenueDistributor internal rd;
@@ -54,7 +67,8 @@ contract RevenueFlowTest is Test {
     address internal constant KEEPER = address(0x6EE9);
     address internal constant BOB = address(0x2222);
 
-    bytes32 internal constant CDT_KEY = bytes32("CDT");
+    /// @dev A REAL collateral denom. The old CDT key is deliberately absent.
+    bytes32 internal constant ATOM = bytes32("atom");
 
     function _defaultSplit() internal pure returns (RevenueDistributor.RevenueSplit memory) {
         return RevenueDistributor.RevenueSplit({
@@ -82,7 +96,8 @@ contract RevenueFlowTest is Test {
             debt_cap: 100_000_000e18,
             base_interest_rate: 5e16, // 5%/yr
             last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
+            circuit_breaker: false,
+            distribute_revenue: true
         });
         debt = new Debt(OWNER, GOV, address(cdp), IERC20(address(cdt)), initial, 1e17);
         bytes32 minterRole = cdt.MINTER_ROLE();
@@ -94,110 +109,136 @@ contract RevenueFlowTest is Test {
         cdp.setDebtContract(address(debt));
     }
 
-    function _accrueOneYear() internal returns (uint256 pending) {
+    /// @dev The CDP books the per-position discounted figure it just added to
+    ///      `p.pending_interest` (Cdp.sol `_accruePosition` STEP 3).
+    function _accrue(uint256 amount) internal returns (uint256 pending) {
         vm.prank(address(cdp));
-        debt.accrueInterest(31_536_000);
-        (, pending,,,,) = debt.basket();
+        debt.recordAccruedInterest(amount);
+        (, pending,,,,,) = debt.basket();
+    }
+
+    /// @dev Simulate exactly what `Cdp.repay` does with the interest slice of
+    ///      a repayment: forward the borrower's REAL CDT to the distributor,
+    ///      attribute it to the collateral denom, and draw the ledger down.
+    ///      No mint anywhere — the CDT already exists because a borrower paid it.
+    function _collectInterest(bytes32 asset, uint256 amount) internal {
+        vm.startPrank(address(cdp));
+        cdt.transfer(address(rd), amount);
+        rd.recordRevenue(asset, amount);
+        debt.settleRevenue(amount);
+        vm.stopPrank();
+    }
+
+    /// @dev Put real CDT in the stub CDP's hands, standing in for the CDT a
+    ///      borrower hands over on repay.
+    function _fundRepayer(uint256 amount) internal {
+        // NB: hoist the role read — `vm.prank` applies to the next CALL, and
+        // an inline `cdt.MINTER_ROLE()` would consume it.
+        bytes32 minterRole = cdt.MINTER_ROLE();
+        vm.startPrank(OWNER);
+        cdt.grantRole(minterRole, OWNER);
+        cdt.mint(address(cdp), amount);
+        vm.stopPrank();
     }
 
     // ---------------------------------------------------------------
-    // Instance regression (N1 artifact 1): accrued interest reaches the
-    // distributor's DISTRIBUTION ACCOUNTING — and distributes — through a
-    // single permissionless `distribute(CDT)` call, no other trigger.
+    // Instance regression: accrued interest reaches the distributor's
+    // DISTRIBUTION ACCOUNTING via a real repayment, keyed by collateral.
     // ---------------------------------------------------------------
 
-    function test_Regression_InterestRevenueAutoPullsAndDistributes() public {
-        uint256 pending = _accrueOneYear();
-        assertEq(pending, 50_000e18, "accrual sanity: 5% of 1M principal");
+    function test_Regression_CollectedInterestReachesDistributionAccounting() public {
+        // [STEP 1: accrue — bookkeeping only, no CDT moves]
+        uint256 pending = _accrue(50_000e18);
+        assertEq(pending, 50_000e18, "ledger takes the per-position figure verbatim");
+        assertEq(cdt.balanceOf(address(rd)), 0, "accrual alone delivers no CDT");
 
+        // [STEP 2: a borrower repays; the CDP forwards the interest slice]
+        _fundRepayer(50_000e18);
+        uint256 supplyBefore = cdt.totalSupply();
+        _collectInterest(ATOM, 50_000e18);
+
+        // [STEP 3: THE assertions — real CDT, real key, ledger drawn down]
+        assertEq(cdt.totalSupply(), supplyBefore, "collection must not mint");
+        assertEq(cdt.balanceOf(address(rd)), 50_000e18, "real repaid CDT arrived");
+        assertEq(rd.epochRevenueAccumulation(ATOM), 50_000e18, "credited under COLLATERAL denom");
+        assertEq(rd.perAssetRevenueAttribution(ATOM), 50_000e18, "attribution is no longer write-only");
+
+        (, uint256 pendingAfter,,,,,) = debt.basket();
+        assertEq(pendingAfter, 0, "ledger tracks UNCOLLECTED interest only");
+
+        // [STEP 4: and it distributes]
         vm.warp(block.timestamp + MembraneConstants.REVENUE_DISPERSAL_WINDOW_S + 1);
-
-        // Single permissionless call: STEP D-0 pulls, then distributes.
         vm.prank(KEEPER);
-        uint256 distributed = rd.distribute(CDT_KEY);
-
-        assertGt(distributed, 0, "pulled revenue flows through distribute()");
-        // CDT was minted to the RevDist by Debt.takeRevenue; with the
-        // disco/transmuter sinks unset the portions remain here, so the
-        // full drained amount must be present.
-        assertEq(cdt.balanceOf(address(rd)), 50_000e18, "drained CDT minted to RevDist");
-        // THE pre-fix gap: revenue arriving without these accumulators is
-        // stranded, invisible to distribution accounting.
-        assertEq(rd.perAssetRevenueAttribution(CDT_KEY), 50_000e18, "attribution credited");
-        assertEq(rd.epochRevenueAccumulation(CDT_KEY), 0, "epoch accumulator consumed by distribute");
-        // Reserve carve (4%) accrues out of the pulled amount.
-        assertEq(rd.reserveAccumulation(), (50_000e18 * 4e16) / 1e18, "reserve carve");
-
-        (, uint256 pendingAfter,,,,) = debt.basket();
-        assertEq(pendingAfter, 0, "Debt ledger zeroed");
+        assertGt(rd.distribute(ATOM), 0, "collected revenue flows through distribute()");
     }
 
     // ---------------------------------------------------------------
-    // Fresh-system probe contract (mirrors the DeployFullSystem sim):
-    // distribute(CDT) with nothing pending must revert with EXACTLY
-    // ZeroAmount — that selector is only reachable AFTER a successful
-    // zero-drain pull through the full RevDist → CDP → Debt chain.
+    // The mint is gone. This is the assertion the old suite could not make
+    // because `takeRevenue()` minted by design.
     // ---------------------------------------------------------------
 
-    function test_FreshSystem_DistributeProbeRevertsZeroAmount() public {
+    function test_Accrual_NeverMintsCdt() public {
+        uint256 supplyBefore = cdt.totalSupply();
+        _accrue(50_000e18);
+        assertEq(cdt.totalSupply(), supplyBefore, "accrual must not mint CDT");
+        assertEq(cdt.balanceOf(address(rd)), 0, "accrual must not deliver CDT");
+    }
+
+    // ---------------------------------------------------------------
+    // Guard against reintroducing the canonical-CDT distribution key. If a
+    // future change routes revenue under bytes32("CDT") again, the tranche
+    // legs silently break (that key is not registered collateral).
+    // ---------------------------------------------------------------
+
+    function test_Regression_NoRevenueKeyedUnderCanonicalCdtDenom() public {
+        _accrue(50_000e18);
+        _fundRepayer(50_000e18);
+        _collectInterest(ATOM, 50_000e18);
+
+        assertEq(rd.epochRevenueAccumulation(bytes32("CDT")), 0, "nothing may key under the CDT denom");
+        assertEq(rd.perAssetRevenueAttribution(bytes32("CDT")), 0, "no CDT-key attribution");
+
+        // And distributing that key is simply empty — there is no auto-pull
+        // to conjure a balance for it any more.
+        vm.warp(block.timestamp + MembraneConstants.REVENUE_DISPERSAL_WINDOW_S + 1);
         vm.prank(KEEPER);
         vm.expectRevert(RevenueDistributor.ZeroAmount.selector);
-        rd.distribute(CDT_KEY);
-
-        // The zero-drain pull must not touch accounting.
-        assertEq(cdt.balanceOf(address(rd)), 0);
-        assertEq(rd.epochRevenueAccumulation(CDT_KEY), 0);
+        rd.distribute(bytes32("CDT"));
     }
 
     // ---------------------------------------------------------------
-    // Auth parity with Rust: Debt.takeRevenue is callable ONLY by the
-    // RevenueDistributor — not the CDP (the pre-fix gate), not a rando.
+    // Ledger hygiene: settling more than was booked saturates instead of
+    // underflowing (a repay can race a bad-debt writeoff).
     // ---------------------------------------------------------------
 
-    function test_TakeRevenue_DirectCallsRejected() public {
-        _accrueOneYear();
-
-        vm.prank(BOB);
-        vm.expectRevert(Debt.NotRevenueDistributor.selector);
-        debt.takeRevenue();
-
+    function test_SettleRevenue_CannotUnderflowLedger() public {
+        _accrue(10_000e18);
         vm.prank(address(cdp));
-        vm.expectRevert(Debt.NotRevenueDistributor.selector);
-        debt.takeRevenue();
+        uint256 settled = debt.settleRevenue(50_000e18);
+        assertEq(settled, 10_000e18, "settled clamps to what was booked");
 
-        // The distribution auto-pull still works after rejected attempts.
-        vm.warp(block.timestamp + MembraneConstants.REVENUE_DISPERSAL_WINDOW_S + 1);
-        vm.prank(KEEPER);
-        assertGt(rd.distribute(CDT_KEY), 0);
-        assertEq(rd.perAssetRevenueAttribution(CDT_KEY), 50_000e18);
+        (, uint256 pendingAfter,,,,,) = debt.basket();
+        assertEq(pendingAfter, 0, "ledger floors at zero");
     }
 
     // ---------------------------------------------------------------
-    // Non-CDT assets must NOT trigger the basket pull (no cross-key
-    // contamination of the CDT attribution).
+    // Per-asset isolation: revenue for one collateral must not leak into
+    // another's accounting.
     // ---------------------------------------------------------------
 
-    function test_NonCdtAsset_DoesNotPullBasket() public {
-        _accrueOneYear();
+    function test_PerAssetRevenue_DoesNotCrossContaminate() public {
+        _accrue(150e18);
+        _fundRepayer(150e18);
+        _collectInterest(ATOM, 100e18);
+        _collectInterest(bytes32("eth"), 50e18);
 
-        // Seed unrelated revenue under another key via the allowlisted path.
-        vm.prank(OWNER);
-        rd.setRevenueSource(address(this), true);
-        bytes32 minterRole = cdt.MINTER_ROLE();
-        vm.prank(OWNER);
-        cdt.grantRole(minterRole, OWNER);
-        vm.prank(OWNER);
-        cdt.mint(address(rd), 100e18);
-        rd.recordRevenue(bytes32("eth"), 100e18);
+        assertEq(rd.epochRevenueAccumulation(ATOM), 100e18, "atom keeps its own slice");
+        assertEq(rd.epochRevenueAccumulation(bytes32("eth")), 50e18, "eth keeps its own slice");
 
         vm.warp(block.timestamp + MembraneConstants.REVENUE_DISPERSAL_WINDOW_S + 1);
         vm.prank(KEEPER);
         rd.distribute(bytes32("eth"));
 
-        // Basket revenue untouched: still pending on Debt, nothing recorded
-        // under the CDT key.
-        (, uint256 pendingAfter,,,,) = debt.basket();
-        assertEq(pendingAfter, 50_000e18, "basket pending untouched by non-CDT distribute");
-        assertEq(rd.perAssetRevenueAttribution(CDT_KEY), 0);
+        assertEq(rd.epochRevenueAccumulation(ATOM), 100e18, "atom untouched by an eth distribute");
     }
 }

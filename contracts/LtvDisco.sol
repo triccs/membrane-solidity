@@ -412,6 +412,20 @@ contract LtvDisco is
     error NotOwnerOrManager();
     error InvalidConfig();
     error ZeroAmount();
+    /// @notice Revenue was offered for an asset whose pool has no vault
+    ///         tokens outstanding, so no account could ever claim it.
+    /// @dev    Guards `addRevenue` / `addExcessYield`. WHY this is fatal
+    ///         rather than merely wasteful: `revenuePoolOf` is claimed as
+    ///         `pool * userVt / totalVt - revenueClaimedOf`, and the C2
+    ///         watermark bump on deposit (see `depositOnBehalf` STEP 4b)
+    ///         raises a fresh depositor's watermark by their share of the
+    ///         CURRENT pool. So revenue booked while `assetTotalVT == 0` is
+    ///         fenced off from existing holders (there are none) AND from
+    ///         every future depositor (their watermark absorbs it). It is
+    ///         permanently unclaimable, and `revenuePoolOf` has no sweep.
+    ///         Reverting keeps the CDT with the caller, where
+    ///         RevenueDistributor's `heldDiscoFor` accounting can retry it.
+    error NoClaimantsForAsset(bytes32 asset);
     error BelowMinimumDeposit(uint256 amount, uint256 minimum);
     error DepositKeyExists(bytes32 key);
     error DepositMissing(bytes32 key);
@@ -1247,6 +1261,8 @@ contract LtvDisco is
     function addRevenue(bytes32 asset, uint256 amount) external {
         if (msg.sender != revenueDistributor) revert NotRevenueDistributor();
         if (amount == 0) revert ZeroAmount();
+        // Refuse revenue nobody can ever claim — see `NoClaimantsForAsset`.
+        if (assetTotalVT[asset] == 0) revert NoClaimantsForAsset(asset);
         cdt.safeTransferFrom(msg.sender, address(this), amount);
         revenuePoolOf[asset] += amount;
         emit RevenueAdded(asset, amount);
@@ -1414,6 +1430,11 @@ contract LtvDisco is
     function addExcessYield(bytes32 asset, uint256 amount) external nonReentrant {
         if (msg.sender != revenueDistributor) revert NotRevenueDistributor();
         if (amount == 0) revert ZeroAmount();
+        // Refuse revenue nobody can ever claim — see `NoClaimantsForAsset`.
+        // This is the guard whose absence let `distribute(BASKET_REVENUE_ASSET)`
+        // book the whole disco leg into `revenuePoolOf[bytes32("CDT")]`, a key
+        // no depositor holds VT against, silently and irrecoverably.
+        if (assetTotalVT[asset] == 0) revert NoClaimantsForAsset(asset);
         // [STEP 1: PULL CDT — symmetric with addRevenue.]
         cdt.safeTransferFrom(msg.sender, address(this), amount);
         // [STEP 2: accumulator updates.]

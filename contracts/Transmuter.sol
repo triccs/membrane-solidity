@@ -36,6 +36,54 @@ interface ICuratorRegistryMin {
     function isListed(address vault) external view returns (bool);
 }
 
+/// @title  ILqSeed (W6 Stage 2a)
+/// @notice The single call the Transmuter needs into `LqProfileRegistry`: push
+///         a signed AGGREGATE virtual-bid depth `delta` for an (asset, tier)
+///         slot. Positive on `toggleLqBid`, negative on `untoggleLqBid`. The
+///         registry maintains one protocol-owned VIRTUAL profile per slot (F2:
+///         aggregate, no per-user profiles) and clamps every fill to the
+///         external pot's `usableCdt × 80%`, so overstatement is impossible.
+interface ILqSeed {
+    function seedVirtual(bytes32 asset, uint256 tier, int256 delta) external;
+}
+
+/// @title  ILqVirtualBid (W6 Stage 3, OWNER-CORRECTED 2026-07-22)
+/// @notice The LiquidationQueue surface `toggleLqBid`/`untoggleLqBid` drive. A
+///         depositor's election is an ORDINARY PER-USER LQ BID whose `Bid.user`
+///         IS the depositor — the queue's own `Bid` machinery, not a parallel
+///         one. The only difference from a normal bid is HP-51 virtual escrow:
+///         no CDT moves at submit; it stays in the depositor's tranche position
+///         and is drawn (with a matching share burn) at fill time.
+///
+///         HP-50 (owner ruling 2026-07-22): the QUEUE asset is DECOUPLED from
+///         the TRANCHE asset, so every call carries both. A depositor's
+///         WETH-tranche stake can back a WBTC-queue bid, and the SAME stake can
+///         back several such legs at once (shared principal, committed in full
+///         to each). The queue owns the per-leg bound and the eager cross-leg
+///         depletion; the Transmuter is a thin forwarder plus the escrow.
+interface ILqVirtualBid {
+    function submitVirtualBid(
+        bytes32 asset,
+        uint256 premium,
+        uint256 amount,
+        address depositor,
+        bool junior,
+        bytes32 trancheAsset
+    ) external returns (uint256 bidId);
+    function retractVirtualBid(
+        bytes32 asset,
+        uint256 premium,
+        address depositor,
+        bool junior,
+        uint256 amount,
+        bytes32 trancheAsset
+    ) external returns (uint256 retracted);
+    function virtualBidOf(bytes32 asset, uint256 premium, address depositor, bool junior, bytes32 trancheAsset)
+        external
+        view
+        returns (uint256 bidId, uint256 amount);
+}
+
 /// @title  Transmuter
 /// @notice Solidity port of `specs/quint/organs/transmuter.qnt` (1526 LOC)
 ///         AND the surface of Rust `contracts/transmuter/src/contract.rs`
@@ -482,6 +530,30 @@ contract Transmuter is
     ///         Auto-getter satisfies `ITransmuterDrawTracker.retiredOf`.
     mapping(address => uint256) public override retiredOf;
 
+    // =================================================================
+    // W6 Stage 2 — transmuter-as-liquidator (LQ virtual bids + draw path)
+    // =================================================================
+
+    /// @notice SET-ONCE wiring to the `LqProfileRegistry` (`seedVirtual`).
+    ///         While zero, `toggleLqBid`/`untoggleLqBid` revert `NotWired`.
+    ///         Owner-set (house sink convention — re-pointing reverts).
+    address public lqRegistry;
+
+    /// @notice SET-ONCE wiring to the liquidation consumer — the `LiqQueue`.
+    ///         It is BOTH the only caller of `drawForLiquidation` AND the ledger
+    ///         `toggleLqBid`/`untoggleLqBid` write the depositor's per-tier bids
+    ///         into. While zero, all three revert `NotWired`.
+    address public liquidationConsumer;
+
+    /// @notice HP-50 (owner ruling 2026-07-22) — DELETED. The per-(user, asset,
+    ///         junior) "sum across tiers" bound is WRONG under shared-principal
+    ///         bidding: one principal is committed IN FULL to every leg it
+    ///         elects, not split across them, so the bound is PER LEG. It now
+    ///         lives in `LiqQueue.submitVirtualBid`, checked against
+    ///         `userStakeCdt(depositor, trancheAsset, junior)` — the same seam
+    ///         that owns the eager cross-leg depletion. Read a live election
+    ///         with `lqElected` / `LiqQueue.virtualBidOf`.
+
     // -----------------------------------------------------------------
     // Affiliates (Rust:1297-1373)
     // -----------------------------------------------------------------
@@ -534,6 +606,8 @@ contract Transmuter is
     error RateAssuranceFailed(bytes32 asset, bool junior);
     error InvalidSwapFunds();
     error InsufficientPairedBalance();
+    error ExitPayoutShortfall(uint256 stake, uint256 available);
+    error RepayExceedsFreeCdt(uint256 requested, uint256 free);
     error CdtToPairedRestricted();
     error UsageFeeBlocks();
     error UsageFeeZero();
@@ -564,6 +638,13 @@ contract Transmuter is
     error NotListedVault(address vault);
     error RetireExceedsBudget(uint256 retiredAfter, uint256 drawn);
     error InvariantViolation_RetireGtDraw(address vault);
+    /// @notice W6 Stage 2a: retraction exceeds the caller's elected amount.
+    error LqBidUnderflow(uint256 requested, uint256 elected);
+    /// @notice W6: a SET-ONCE wire (`lqRegistry`/`liquidationConsumer`) was
+    ///         already bound; re-pointing is refused.
+    error AlreadyWired();
+    /// @notice W6 Stage 2b: caller is not the wired liquidation consumer.
+    error NotLiquidationConsumer();
     error DepositMisaligned(uint256 newRatio, uint256 target, uint256 leeway);
     error RatioAboveOne();
 
@@ -643,6 +724,21 @@ contract Transmuter is
     event CuratorRegistrySet(address indexed curatorRegistry);
     event VaultDrawn(address indexed vault, uint256 cdtIn, uint256 usdcOut, uint256 drawnCumulative);
     event VaultRetired(address indexed vault, uint256 usdcIn, uint256 cdtOut, uint256 retiredCumulative);
+    // W6 Stage 2
+    event LqRegistrySet(address indexed lqRegistry);
+    event LiquidationConsumerSet(address indexed consumer);
+    /// @notice HP-50: `asset` is the TRANCHE asset the stake comes from;
+    ///         `queueAsset` is the (decoupled) liquidation queue the bid sits in.
+    event LqBidToggled(
+        address indexed user, bytes32 indexed asset, bool junior, uint256 tier, uint256 amount, bytes32 queueAsset
+    );
+    event LqBidUntoggled(
+        address indexed user, bytes32 indexed asset, bool junior, uint256 tier, uint256 amount, bytes32 queueAsset
+    );
+    /// @notice A depositor's LQ bid was filled: `cdtAmount` came OFF `user`'s own
+    ///         tranche position (shares burned at the live rate) and was sent to
+    ///         the queue.
+    event LiquidationDrawn(address indexed user, bytes32 indexed asset, bool junior, uint256 cdtAmount);
 
     // =================================================================
     // Modifiers
@@ -1446,26 +1542,55 @@ contract Transmuter is
             // [STEP 3b: denomination-choice payout (matches Rust calculate_withdrawal_assets).]
             // Payout uses actual contract balances, not tally ratios (which track LP composition only).
             if (stake > 0) {
+                // [F4 fix] Shares/accounting are burned UNCONDITIONALLY above,
+                // so an under-delivery here is a silent, unrecoverable loss for
+                // the exiting user. All three branches below were written
+                // assuming the escrow-free pool covers `stake` — the old
+                // PAIRED-fallback comment asserted "stake <= pairedBal +
+                // cdtFree because the escrow sits on top of the tranche pool" —
+                // but nothing enforced it. Three ways that bit:
+                //   1. PAIRED fallback capped `cdtOut` at `cdtFree` and paid
+                //      out less than `stake` WITHOUT reverting (regression test
+                //      `test_exitVault_F4_revertsOnShortfallInsteadOfSilentUnderpay`
+                //      shows the pre-fix exit burning 100 stake to deliver 40).
+                //   2. PROPORTIONAL skipped the payout ENTIRELY when
+                //      `totalBal == 0`, burning the stake for nothing.
+                //   3. PROPORTIONAL sized `cdtOut = stake * cdtFree / totalBal`,
+                //      which EXCEEDS `cdtFree` whenever `stake > totalBal` —
+                //      re-dipping into the senior-refill escrow that C6 exists
+                //      to protect, undoing that fix under exactly the stressed
+                //      conditions it was written for.
+                // Enforce the assumption instead of documenting it, and fail
+                // loudly. Same remedy as H11, where a full share burn against a
+                // partial payout was fixed by reverting rather than paying out
+                // whatever happened to be on hand.
+                uint256 cdtBal = cdt.balanceOf(address(this));
+                uint256 reserved = seniorRefillEscrow;
+                uint256 cdtFree = cdtBal > reserved ? cdtBal - reserved : 0;
+                // `paired_ == 0` is a supported config (ctor NatSpec: "zero ⇒
+                // swap disabled") and is what `script/DeployFullSystem.s.sol`
+                // deploys. A bare `pairedAsset.balanceOf` reverts on the
+                // compiler's extcodesize check there, so this hoisted read must
+                // zero-guard exactly like the four other paired reads in this
+                // file (:2919, :2949, :3021, :3048). Without it, EVERY exit
+                // branch reverts in the zero-paired deployment.
+                uint256 pairedBal =
+                    address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this));
+                uint256 available = cdtFree + pairedBal;
+                if (available < stake) revert ExitPayoutShortfall(stake, available);
+
                 if (withdrawAs == WithdrawAs.PROPORTIONAL) {
                     // Split by actual contract balance ratio, but NEVER dip into
                     // the senior-refill escrow (C6): the CDT leg is sized from
                     // the escrow-FREE balance, matching the WithdrawAs.CDT branch
-                    // below. The escrow sits ON TOP of the tranche pool (funded
-                    // by refillSeniorClaim), so netting it still leaves enough
-                    // free balance to cover any single stake claim.
-                    uint256 cdtBal = cdt.balanceOf(address(this));
-                    uint256 reserved = seniorRefillEscrow;
-                    uint256 cdtFree = cdtBal > reserved ? cdtBal - reserved : 0;
-                    uint256 pairedBal = pairedAsset.balanceOf(address(this));
-                    uint256 totalBal = cdtFree + pairedBal;
-                    if (totalBal > 0) {
-                        uint256 cdtOut = (stake * cdtFree) / totalBal;
-                        uint256 pairedOut = stake - cdtOut;
-                        // Defensive: never send more paired than held (floor dust).
-                        if (pairedOut > pairedBal) pairedOut = pairedBal;
-                        if (cdtOut > 0) Tokenfactory.send(cdt, rcpt, cdtOut);
-                        if (pairedOut > 0) Tokenfactory.send(pairedAsset, rcpt, pairedOut);
-                    }
+                    // below. The guard above gives `stake <= available`, hence
+                    // `cdtOut <= cdtFree` — the escrow stays whole.
+                    uint256 cdtOut = (stake * cdtFree) / available;
+                    uint256 pairedOut = stake - cdtOut;
+                    // Defensive: never send more paired than held (floor dust).
+                    if (pairedOut > pairedBal) pairedOut = pairedBal;
+                    if (cdtOut > 0) Tokenfactory.send(cdt, rcpt, cdtOut);
+                    if (pairedOut > 0) Tokenfactory.send(pairedAsset, rcpt, pairedOut);
                 } else if (withdrawAs == WithdrawAs.CDT) {
                     // Prefer CDT; fallback to paired if insufficient.
                     // P-19 (2026-07-02): reserve escrow ONLY — stake is a
@@ -1474,37 +1599,34 @@ contract Transmuter is
                     // deposit-alignment gate steers composition back.
                     // (`totalTrancheStaked` was already decremented by this
                     // exit's stake above.)
-                    uint256 cdtAvail = cdt.balanceOf(address(this));
-                    uint256 reserved = seniorRefillEscrow;
-                    uint256 cdtFree = cdtAvail > reserved ? cdtAvail - reserved : 0;
                     if (cdtFree >= stake) {
                         Tokenfactory.send(cdt, rcpt, stake);
-                    } else {
+                    } else if (pairedBal >= stake) {
                         // Fallback: send as paired
                         Tokenfactory.send(pairedAsset, rcpt, stake);
+                    } else {
+                        // [F4 fix] Neither leg alone covers it, but the guard
+                        // proves the pair does. Previously this sent the full
+                        // `stake` in paired regardless and reverted inside the
+                        // ERC20 on insufficient balance — blocking an exit the
+                        // pool could actually honour.
+                        Tokenfactory.send(pairedAsset, rcpt, pairedBal);
+                        Tokenfactory.send(cdt, rcpt, stake - pairedBal);
                     }
                 } else {
                     // WithdrawAs.PAIRED: prefer paired; fallback to CDT if insufficient
-                    uint256 pairedBal = pairedAsset.balanceOf(address(this));
                     if (pairedBal >= stake) {
                         Tokenfactory.send(pairedAsset, rcpt, stake);
-                    } else {
+                    } else if (cdtFree >= stake) {
                         // Fallback: send as CDT, but NEVER dip into the
-                        // senior-refill escrow (C6). Use escrow-free CDT; if that
-                        // alone can't cover, combine the available paired with
-                        // escrow-free CDT (stake <= pairedBal + cdtFree because
-                        // the escrow sits on top of the tranche pool).
-                        uint256 cdtAvail = cdt.balanceOf(address(this));
-                        uint256 reserved = seniorRefillEscrow;
-                        uint256 cdtFree = cdtAvail > reserved ? cdtAvail - reserved : 0;
-                        if (cdtFree >= stake) {
-                            Tokenfactory.send(cdt, rcpt, stake);
-                        } else {
-                            if (pairedBal > 0) Tokenfactory.send(pairedAsset, rcpt, pairedBal);
-                            uint256 remaining = stake > pairedBal ? stake - pairedBal : 0;
-                            uint256 cdtOut = remaining < cdtFree ? remaining : cdtFree;
-                            if (cdtOut > 0) Tokenfactory.send(cdt, rcpt, cdtOut);
-                        }
+                        // senior-refill escrow (C6). Use escrow-free CDT.
+                        Tokenfactory.send(cdt, rcpt, stake);
+                    } else {
+                        // Combine. The guard proves `stake - pairedBal <=
+                        // cdtFree`, so the CDT leg is no longer silently
+                        // truncated to whatever happened to be free.
+                        if (pairedBal > 0) Tokenfactory.send(pairedAsset, rcpt, pairedBal);
+                        Tokenfactory.send(cdt, rcpt, stake - pairedBal);
                     }
                 }
             }
@@ -1655,7 +1777,17 @@ contract Transmuter is
         received = effectiveOffered;
         if (cdtIn) {
             // Offer CDT, receive pairedAsset. We must have enough paired
-            // balance net of `deployedPairedAsset` to honor the swap.
+            // balance on hand to honor the swap.
+            //
+            // [L11 reconciliation] This comment previously said "net of
+            // `deployedPairedAsset`", and audit L11 flagged the missing
+            // netting as an unenforced safety property. The COMMENT was wrong,
+            // not the code: `deployedPairedAsset` counts paired that has
+            // ALREADY LEFT the contract for a deployment venue (incremented
+            // where the venue receives it, in STEP 6 below), so
+            // `balanceOf(this)` already excludes it. Subtracting it again would
+            // double-count and under-report swap capacity. Do not "fix" this by
+            // adding the netting.
             uint256 pairedBal = pairedAsset.balanceOf(address(this));
             if (pairedBal < received) revert InsufficientPairedBalance();
         } else {
@@ -1850,6 +1982,239 @@ contract Transmuter is
         }
     }
 
+    // =================================================================
+    // W6 Stage 2 — transmuter-as-liquidator supply side
+    // =================================================================
+
+    /// @notice SET-ONCE wiring to the `LqProfileRegistry` (owner-gated, house
+    ///         sink convention). While zero, `toggleLqBid`/`untoggleLqBid`
+    ///         revert `NotWired`.
+    function setLqRegistry(address registry) external onlyOwner {
+        if (registry == address(0)) revert ZeroAddress();
+        if (lqRegistry != address(0)) revert AlreadyWired();
+        lqRegistry = registry;
+        emit LqRegistrySet(registry);
+    }
+
+    /// @notice SET-ONCE wiring to the liquidation consumer (Stage 3's
+    ///         `LiquidationEngine`) — the sole `drawForLiquidation` caller.
+    ///         Owner-gated; re-pointing reverts `AlreadyWired`.
+    function setLiquidationConsumer(address consumer) external onlyOwner {
+        if (consumer == address(0)) revert ZeroAddress();
+        if (liquidationConsumer != address(0)) revert AlreadyWired();
+        liquidationConsumer = consumer;
+        emit LiquidationConsumerSet(consumer);
+    }
+
+    /// @notice HP-49: elect `amount` (CDT) of your OWN (asset, junior) tranche
+    ///         position to bid in the LiquidationQueue at premium `tier`.
+    ///
+    ///         This creates/grows an ORDINARY LQ BID WHOSE OWNER IS YOU
+    ///         (`Bid.user == msg.sender`). It is consumed pro-rata with every
+    ///         other bid at that premium — escrowed or virtual, junior or senior,
+    ///         no priority — and the collateral it wins is YOURS, claimed with
+    ///         the normal `LiqQueue.claimLiquidations`. The tranche earns nothing
+    ///         from it.
+    ///
+    ///         Until a fill, the stake is NOT moved: it keeps its tranche
+    ///         revenue-share + waterfall role AND backs the bid (HP-49
+    ///         double-dip). On a fill, the consumed CDT comes OFF THIS POSITION —
+    ///         principal spent, converted into your collateral claim (Liquity
+    ///         stability-pool semantics).
+    ///         HP-50 (owner ruling 2026-07-22) — THE QUEUE ASSET IS DECOUPLED
+    ///         FROM THE TRANCHE ASSET. The stake comes from
+    ///         `userStakeCdt(msg.sender, trancheAsset, junior)`; the bid lands in
+    ///         queue `queueAsset` at `tier`. A WETH-tranche stake can therefore
+    ///         back WBTC liquidations, and the SAME stake can back several legs
+    ///         at once: one principal committed IN FULL to every leg it elects,
+    ///         NOT split across them. A fill on one leg eagerly shrinks the
+    ///         believed depth on all the others (the queue does this).
+    /// @dev    Bound: `elected_on_this_leg <= userStakeCdt(user, trancheAsset,
+    ///         junior)` — PER LEG, deliberately not summed. Enforced by the
+    ///         QUEUE (`LiqQueue.submitVirtualBid`), which is where the per-leg
+    ///         ledger lives; keeping a mirror here would go stale the moment a
+    ///         fill or a cross-leg patch touched it. The registry clamps every
+    ///         fill to the pot's `usableCdt × 80%` on top, so the election is a
+    ///         NOTIONAL commitment — never an overstatement of real backing.
+    function toggleLqBid(bytes32 trancheAsset, bool junior, bytes32 queueAsset, uint256 tier, uint256 amount)
+        external
+    {
+        if (amount == 0) revert ZeroAmount();
+        address queue = liquidationConsumer;
+        if (lqRegistry == address(0) || queue == address(0)) revert NotWired();
+
+        // The bid record lives in the QUEUE, owned by the depositor. The queue
+        // also drives the registry's depth ledger + HP-51 pot clamp, because the
+        // eager cross-leg patch has to touch OTHER slots' seeds too.
+        ILqVirtualBid(queue).submitVirtualBid(queueAsset, tier, amount, msg.sender, junior, trancheAsset);
+        emit LqBidToggled(msg.sender, trancheAsset, junior, tier, amount, queueAsset);
+    }
+
+    /// @notice Retract `amount` of your own LQ bid on `(queueAsset, tier)` backed
+    ///         by your `(trancheAsset, junior)` position. Reverts if the live bid
+    ///         is smaller than `amount` (a fill may already have consumed part of
+    ///         it — read the live size with `LiqQueue.virtualBidOf`).
+    function untoggleLqBid(bytes32 trancheAsset, bool junior, bytes32 queueAsset, uint256 tier, uint256 amount)
+        external
+    {
+        if (amount == 0) revert ZeroAmount();
+        address queue = liquidationConsumer;
+        if (lqRegistry == address(0) || queue == address(0)) revert NotWired();
+
+        uint256 retracted =
+            ILqVirtualBid(queue).retractVirtualBid(queueAsset, tier, msg.sender, junior, amount, trancheAsset);
+        if (retracted < amount) revert LqBidUnderflow(amount, retracted);
+
+        emit LqBidUntoggled(msg.sender, trancheAsset, junior, tier, retracted, queueAsset);
+    }
+
+    /// @notice `user`'s LIVE election on one leg — i.e. the remaining size of
+    ///         their own LQ bid in that premium slot. Reads the QUEUE, which is
+    ///         the single per-leg ledger (a mirror here would go stale the
+    ///         moment a fill, or a fill on ANOTHER leg, consumed the bid).
+    function lqElected(address user, bytes32 trancheAsset, bool junior, bytes32 queueAsset, uint256 tier)
+        external
+        view
+        returns (uint256)
+    {
+        address queue = liquidationConsumer;
+        if (queue == address(0)) return 0;
+        (, uint256 amount) = ILqVirtualBid(queue).virtualBidOf(queueAsset, tier, user, junior, trancheAsset);
+        return amount;
+    }
+
+    /// @notice The CDT value of `user`'s (asset, junior) position at the live
+    ///         share rate — the same pricing `exitVault` pays out at.
+    function userStakeCdt(address user, bytes32 asset, bool junior) public view returns (uint256) {
+        TrancheState memory ts = trancheStates[asset][junior];
+        if (ts.vault_token_supply == 0) return 0;
+        return (userTranches[user][asset][junior] * ts.total_staked) / ts.vault_token_supply;
+    }
+
+    /// @notice W6 Stage 3 (OWNER-CORRECTED 2026-07-22) — the LiquidationQueue
+    ///         draws `cdtAmount` of CDT to fill `user`'s own LQ bid.
+    ///
+    ///         THE CONSUMED CDT COMES OFF `user`'s TRANCHE POSITION. This is the
+    ///         whole point of the correction: previously the CDT was transferred
+    ///         out while the tranche ledger still claimed it, so physical CDT
+    ///         left and a later `seniorRefillEscrow` reservation could be made
+    ///         against CDT that was gone (`invariant_escrow_is_backed`, C6).
+    ///
+    ///         Accounting (mirrors `exitVault`'s own pricing at
+    ///         `stake = vt * total_staked / vault_token_supply`):
+    ///           vtBurn = ceil(drawn * vault_token_supply / total_staked)
+    ///           userTranches[user][asset][junior] -= vtBurn
+    ///           vault_token_supply               -= vtBurn
+    ///           total_staked                     -= drawn
+    ///         CEIL on the share burn keeps the share rate NON-DECREASING for
+    ///         every other depositor (the drawing user eats the rounding dust),
+    ///         so `_assertRateNonDecreasing` still holds — but now HONESTLY: the
+    ///         claim on the CDT left with the CDT.
+    /// @dev    Auth: `msg.sender == liquidationConsumer` (SET-ONCE). The draw is
+    ///         CLAMPED to what `user` actually still owns and returns what it
+    ///         honoured; the queue attributes collateral off the RETURN value, so
+    ///         a depositor who exited since electing simply under-delivers
+    ///         (partial fill, never phantom).
+    /// @return drawn CDT actually sent (`<= cdtAmount`).
+    function drawForLiquidation(address user, bytes32 asset, bool junior, uint256 cdtAmount)
+        external
+        nonReentrant
+        returns (uint256 drawn)
+    {
+        if (cdtAmount == 0) revert ZeroAmount();
+        if (liquidationConsumer == address(0)) revert NotWired();
+        if (msg.sender != liquidationConsumer) revert NotLiquidationConsumer();
+
+        TrancheState storage ts = trancheStates[asset][junior];
+        _snapshotRateAssurance(asset, junior, ts);
+
+        uint256 supply = ts.vault_token_supply;
+        uint256 staked = ts.total_staked;
+        uint256 userBal = userTranches[user][asset][junior];
+        if (supply == 0 || staked == 0 || userBal == 0) return 0;
+
+        // For senior draws, materialize pending epoch snapshots BEFORE reducing
+        // the senior share (audit T-3, mirrors `exitVault`).
+        if (!junior) _materializeSeniorSnapshots(user, asset);
+        // `_materializeSeniorSnapshots` can move the user's share balance.
+        userBal = userTranches[user][asset][junior];
+        if (userBal == 0) return 0;
+
+        drawn = cdtAmount > staked ? staked : cdtAmount;
+
+        // [F5 fix] Clamp the draw to the ESCROW-FREE CDT balance. The CDT paid
+        // out at the tail of this function must never come from the
+        // senior-refill escrow: `_transmuteCore`'s paired→CDT leg already nets
+        // it (the P-19 block above `InsufficientPairedBalance`), but this path
+        // did not, so a draw against a paired-heavy pool could push
+        // `cdt.balanceOf(this)` BELOW `seniorRefillEscrow` — leaving the escrow
+        // unbacked and bricking `claimRefill` for senior claimants who have
+        // already taken a haircut. That is the harm C6 was filed for, reached
+        // through a function C6's fix and its tests do not cover.
+        //
+        // CLAMP, do not revert. Partial fill is this function's established
+        // contract (it already clamps to `staked` above and to `userBal`
+        // below, and returns 0 in three early-exit cases), and the consumer is
+        // built for it: LqProfileRegistry:1577 takes `got` from this return and
+        // credits `filled += got` where `got <= share`, under the stated
+        // invariant that "understatement is safe (bids under-fill);
+        // overstatement is queue insolvency". A revert here would propagate
+        // through `drawForLeg` -> `legConsume` -> `liquidate` and brick the
+        // whole liquidation walk for every bidder in the slot, not just the
+        // short leg.
+        {
+            uint256 cdtBalNow = cdt.balanceOf(address(this));
+            uint256 reservedNow = seniorRefillEscrow;
+            uint256 cdtFreeNow = cdtBalNow > reservedNow ? cdtBalNow - reservedNow : 0;
+            if (drawn > cdtFreeNow) drawn = cdtFreeNow;
+            if (drawn == 0) return 0;
+        }
+
+        // CEIL: burn at least the proportional shares, so the post-draw rate is
+        // >= the pre-draw rate for everyone who did NOT participate.
+        uint256 vtBurn = (drawn * supply + staked - 1) / staked;
+        if (vtBurn > userBal) {
+            // Clamp to what this depositor actually still owns; re-price the CDT
+            // DOWN (floor) so the burn still covers it.
+            vtBurn = userBal;
+            drawn = (vtBurn * staked) / supply;
+            if (drawn == 0) return 0;
+        }
+
+        userTranches[user][asset][junior] = userBal - vtBurn;
+        ts.vault_token_supply = supply - vtBurn;
+        ts.total_staked = staked - drawn;
+        totalTrancheStaked -= drawn;
+
+        // HP-50: the election ledger lives in the QUEUE, which shrinks the
+        // filled leg AND eagerly shrinks every OTHER leg of the same principal
+        // inside this same call — so the "believed depth <= stake" bound
+        // survives the fill with no mirror to patch here.
+
+        // LP-composition ledger: the drawn leg is CDT, priced like an exit.
+        {
+            uint256 prevTotal = totalTrancheStaked + drawn;
+            if (prevTotal > 0) {
+                uint256 cdtReduction = (drawn * cdtSideTotal) / prevTotal;
+                cdtSideTotal = cdtSideTotal > cdtReduction ? cdtSideTotal - cdtReduction : 0;
+                uint256 pairedReduction = drawn > cdtReduction ? drawn - cdtReduction : 0;
+                pairedSideTotal = pairedSideTotal > pairedReduction ? pairedSideTotal - pairedReduction : 0;
+            }
+            uint256 base = userPrincipalBase[user];
+            userPrincipalBase[user] = drawn > base ? 0 : base - drawn;
+        }
+
+        // Audit T-10 parity: a fully-consumed senior position re-joins fresh.
+        if (!junior && userTranches[user][asset][false] == 0) {
+            delete seniorJoinedAtEpoch[asset][user];
+        }
+
+        Tokenfactory.send(cdt, msg.sender, drawn);
+
+        _assertRateNonDecreasing(asset, junior);
+        emit LiquidationDrawn(user, asset, junior, drawn);
+    }
+
     /// @notice Permissionless: distribute accumulated `undistributedFees`
     ///         proportionally across all tranches that hold stake.
     /// @dev    Rust:771-823. Iterates the touched (asset, junior) tuples
@@ -2042,6 +2407,35 @@ contract Transmuter is
         //          a forceApprove right before the call. We snapshot the
         //          pre-call CDT balance so we can detect + forward any
         //          excess refund (M-6 over-payment branch inside CDP.repay).]
+        // [C6-family fix] The third CDT outflow sized against the pool balance,
+        // and the last one still escrow-blind. STEP 3 above burned this user's
+        // shares UNCONDITIONALLY; the `forceApprove` below then authorises the
+        // CDP to pull `cdtAmount` of POOL CDT. Nothing netted
+        // `seniorRefillEscrow`, so a permissionless repay could push
+        // `cdt.balanceOf(this)` BELOW the escrow — unbacking it and bricking
+        // `claimRefill` for senior claimants who have already taken a haircut.
+        // Same harm as C6, reached through a function neither the C6 fix, the
+        // `exitVault` fix, nor the `drawForLiquidation` fix covers.
+        //
+        // REVERT, unlike `drawForLiquidation`, which clamps. That function has
+        // a return channel the queue reads (`filled += got`) and a caller that
+        // must not be bricked mid-walk. This one returns nothing, is called
+        // DIRECTLY by the position owner, and has already burned shares against
+        // a fixed `cdtAmount` — a silent partial repay would leave the user
+        // debited for debt that was never retired. Same reasoning as
+        // `ExitPayoutShortfall`; the user simply retries with less.
+        //
+        // Bound on `cdtAmount` (the allowance ceiling) rather than on what the
+        // CDP actually pulls: the approval is what authorises CDT to leave, and
+        // the pull happens inside an external call we cannot pre-measure.
+        // Conservative in the safe direction.
+        {
+            uint256 cdtBalNow = cdt.balanceOf(address(this));
+            uint256 reservedNow = seniorRefillEscrow;
+            uint256 cdtFreeNow = cdtBalNow > reservedNow ? cdtBalNow - reservedNow : 0;
+            if (cdtFreeNow < cdtAmount) revert RepayExceedsFreeCdt(cdtAmount, cdtFreeNow);
+        }
+
         uint256 cdtPre = cdt.balanceOf(address(this));
         IERC20(address(cdt)).forceApprove(config.cdp_contract, cdtAmount);
         ICdpRepay(config.cdp_contract).repay(positionId, msg.sender, cdtAmount, asset);

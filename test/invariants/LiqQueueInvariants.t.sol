@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {LiqQueue} from "../../contracts/LiqQueue.sol";
+import {LiquidationEscrow} from "../../contracts/LiquidationEscrow.sol";
 import {LiqQueueInvariants as Lq} from "../../contracts/invariants/LiqQueueInvariants.sol";
 import {MembraneToken} from "../../contracts/lib/Tokenfactory.sol";
 
@@ -36,10 +37,13 @@ contract LiqQueueHandler is Test {
         bytes32 minter = cdt.MINTER_ROLE();
         vm.prank(owner);
         cdt.grantRole(minter, address(this));
+        // N4: bidders approve the ESCROW, which is what pulls the CDT.
+        // Cached outside the prank — a view read consumes it.
+        address escrowAddr = address(q.escrow());
         for (uint256 i = 0; i < users.length; ++i) {
             cdt.mint(users[i], 1e30);
             vm.prank(users[i]);
-            cdt.approve(address(q), type(uint256).max);
+            cdt.approve(escrowAddr, type(uint256).max);
         }
 
         // Pre-mint collateral into the queue for payouts.
@@ -101,6 +105,7 @@ contract LiqQueueHandler is Test {
 ///         the live LiqQueue contract has no `_assertRateAssurance` hook.
 contract LiqQueueInvariantsTest is Test {
     LiqQueue internal q;
+    LiquidationEscrow internal esc;
     LiqQueueHandler internal handler;
     MembraneToken internal cdt;
     MembraneToken internal coll;
@@ -124,12 +129,16 @@ contract LiqQueueInvariantsTest is Test {
             minimumBid: 1_000,
             maximumWaitingBids: 4
         });
-        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg);
+        esc = new LiquidationEscrow(IERC20(address(cdt)), address(this));
+        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg, address(esc));
+        esc.setQueue(address(q));
 
         // Grant burner role on CDT so liquidate can burn.
         bytes32 burnerRole = cdt.BURNER_ROLE();
         vm.prank(OWNER);
         cdt.grantRole(burnerRole, address(q));
+        vm.prank(OWNER);
+        cdt.grantRole(burnerRole, address(esc));
 
         // Add a queue.
         vm.prank(OWNER);

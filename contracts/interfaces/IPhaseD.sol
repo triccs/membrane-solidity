@@ -118,28 +118,28 @@ interface ITransmuterTrancheView {
     function trancheTotalStaked(bytes32 asset) external view returns (uint256 staked);
 }
 
-/// @notice Called by RevenueDistributor in `distribute()` to credit the
-///         junior tranche with its `juniorPortion` share of an asset's
-///         epoch. Mirrors Rust `Transmuter::AddRevenue{junior=true}`
-///         (`transmuter/src/contract.rs:199`).
+/// @notice Called by RevenueDistributor in `distribute()` to credit a
+///         tranche with its share of an asset's epoch — `junior=true` for
+///         the `juniorPortion`, `junior=false` for the residual
+///         `seniorPortion - seniorConsumed` left after the haircut-refill
+///         priority (BAD_DEBT_WATERFALL.md §5.2). Mirrors Rust
+///         `Transmuter::AddRevenue` (`transmuter/src/contract.rs:199`) and
+///         is implemented by `Transmuter.addRevenue`.
 /// @dev    The Transmuter pulls CDT via `safeTransferFrom(msg.sender, ...)`
 ///         on the offered `amount`; the caller must hold or pre-approve.
 ///         When the Transmuter address is `address(0)` (Phase D not yet
 ///         wired), the caller MUST emit a `TodoTransmuterUnset` event and
 ///         leave the CDT inside its own balance.
-interface ITransmuterJuniorCredit {
-    function creditJuniorRevenue(bytes32 asset, uint256 amount) external;
-}
-
-/// @notice Called by RevenueDistributor in `distribute()` to credit the
-///         senior tranche with the residual `seniorPortion - seniorConsumed`
-///         after the haircut-refill priority. Mirrors Rust
-///         `Transmuter::AddRevenue{junior=false}` per
-///         BAD_DEBT_WATERFALL.md §5.2 ("the remainder distributes normally
-///         to the new-epoch senior tranche").
-/// @dev    Same transfer semantics as `creditJuniorRevenue`.
-interface ITransmuterSeniorCredit {
-    function creditSeniorRevenue(bytes32 asset, uint256 amount) external;
+///
+///         `asset` MUST be a registered collateral denom — `addRevenue`
+///         gates on `_requireValidCollateralAsset`. It is NOT the canonical
+///         CDT denom; CDT is the *funds* token, the asset is the tranche key.
+///
+///         PORT HISTORY: replaces `ITransmuterJuniorCredit` /
+///         `ITransmuterSeniorCredit`, whose 2-arg `creditJuniorRevenue` /
+///         `creditSeniorRevenue` selectors no Transmuter ever implemented.
+interface ITransmuterAddRevenue {
+    function addRevenue(bytes32 asset, bool junior, uint256 amount) external;
 }
 
 /// @notice Read for Acquisition's rate-assurance (`_assertAcquisitionRateAssurance`).

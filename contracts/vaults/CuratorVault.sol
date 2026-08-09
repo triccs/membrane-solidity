@@ -26,6 +26,26 @@ interface ICuratorRegistryDeclaredRate {
     function declaredRate(address vault) external view returns (uint256 rateWad);
 }
 
+/// @dev Minimal seam to the Transmuter's PUBLIC transmute path (M2 residual,
+///      OWNER RULING 2026-07-21). The vault's `drawTracker` address IS the
+///      Transmuter (contracts/Transmuter.sol:1555). A non-CDT vault force-
+///      converts its deposit-asset protocol payment into CDT here before
+///      hand-off; `cdtIn=false` is the open (paired→CDT) direction and carries
+///      the HP-13 utilization fee, which reduces the received CDT — the
+///      intended "reduced margin" penalty for paying in a non-CDT asset.
+interface ITransmuteSwap {
+    function transmute(bool cdtIn, uint256 amount, address recipient)
+        external
+        returns (uint256 received, uint256 fee);
+}
+
+/// @dev The redemption engine declares the asset the lane serves (USDC). The
+///      vault reads it from the verified engine caller so redemptions always
+///      settle in USDC regardless of the vault's own deposit asset (G9).
+interface IRedemptionServedAsset {
+    function servedAsset() external view returns (address);
+}
+
 /// @title  CuratorVault
 /// @notice ERC-4626 curator vault over protocol venue wrappers (existing
 ///         DeploymentVault instances), keyed by venue ADDRESS. Reimplements
@@ -83,9 +103,10 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     ///         `rebalanceBuffer` on USDC instances. Immutable.
     ITransmuterDrawTracker public immutable drawTracker;
 
-    /// @notice Protocol-payment sink. v1 pays in the DEPOSIT asset here (see
-    ///         `settleProtocolPayment` NatSpec; CDT-conversion routing is a
-    ///         W4 integration item). Immutable.
+    /// @notice Protocol-payment sink. Payments are settled in CDT here (owner
+    ///         ruling 2026-07-21): a non-CDT instance force-converts via the
+    ///         public transmute path before hand-off (see
+    ///         `settleProtocolPayment`). Immutable.
     address public immutable revenueDistributor;
 
     /// @notice Instance timelock for venue-cap RAISES. Immutable, clamped to
@@ -100,12 +121,6 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     address public curator;
     address public guardian;
     mapping(address => bool) public isAllocator;
-
-    // =================================================================
-    // Redemption engine (SET-ONCE; zero until W3)
-    // =================================================================
-
-    address public redemptionEngine;
 
     // =================================================================
     // Queues + caps (MetaMorpho shapes over venue addresses)
@@ -157,7 +172,6 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     event CuratorSet(address indexed curator);
     event GuardianSet(address indexed guardian);
     event AllocatorSet(address indexed allocator, bool enabled);
-    event RedemptionEngineSet(address indexed engine);
     event SupplyQueueSet(address indexed caller, address[] queue);
     event WithdrawQueueSet(address indexed caller, address[] queue);
     event CapSet(address indexed venue, uint256 cap);
@@ -178,6 +192,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     error NotAllocator();
     error NotGuardianOrCurator();
     error NotRedemptionEngine();
+    error HeldLedgerMismatch(uint256 held, uint256 tracked);
     error SharesNotTransferable();
     error ReceiverMustBeSender();
     error ZeroAddress();
@@ -215,7 +230,11 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     }
 
     modifier onlyRedemptionEngine() {
-        if (msg.sender != redemptionEngine || redemptionEngine == address(0)) {
+        // G1: the engine is read from the registry (single source of truth), so
+        // every listed vault is redemption-wired by construction — no per-vault
+        // setter to forget, no way to opt out of redemption/slashing.
+        address engine = registry.redemptionEngine();
+        if (msg.sender != engine || engine == address(0)) {
             revert NotRedemptionEngine();
         }
         _;
@@ -320,6 +339,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         idleLedger += assets;
         lastSettledAssets += assets;
         _supplyToQueue(assets);
+        _checkHeldLedgers();
     }
 
     /// @dev Gathers liquidity into idle (idle first, then withdrawQueue),
@@ -337,6 +357,19 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         super._withdraw(caller, receiver, owner_, assets, shares);
         idleLedger -= assets;
         lastSettledAssets = _zeroFloorSub(lastSettledAssets, assets);
+        _checkHeldLedgers();
+    }
+
+    /// @dev Exploit tripwire (state-vs-balance, owner requirement): the vault's
+    ///      real held balances must always cover its instant-liquidity ledgers.
+    ///      A drain that bypasses a ledger trips this immediately. `>=` tolerates
+    ///      donations and venue-deployed capital (not held here). Called as the
+    ///      last line of every path that moves idle asset or the CDT buffer.
+    function _checkHeldLedgers() internal view {
+        uint256 cdtHeld = cdt.balanceOf(address(this));
+        if (cdtHeld < cdtBufferLedger) revert HeldLedgerMismatch(cdtHeld, cdtBufferLedger);
+        uint256 assetHeld = IERC20(asset()).balanceOf(address(this));
+        if (assetHeld < idleLedger) revert HeldLedgerMismatch(assetHeld, idleLedger);
     }
 
     /// @notice Bound to REAL instant liquidity (idle + venue maxWithdraw,
@@ -408,6 +441,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
             revert ReallocationNotNetZero(totalWithdrawn, totalSupplied);
         }
         emit Reallocated(msg.sender, totalWithdrawn, totalSupplied);
+        _checkHeldLedgers();
     }
 
     // =================================================================
@@ -419,12 +453,21 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     ///         `registry.recordPayment`. No-op (returns 0) on zero/negative
     ///         gain (zeroFloorSub: no charge on loss; losses still liquidate).
     ///
-    ///         v1 PAYMENT-ASSET NOTE (W4 integration): the payment must
-    ///         ultimately be CDT. For v1 we transfer the payment in the
-    ///         DEPOSIT asset to the RevenueDistributor; the CDT-conversion
-    ///         routing (deposit-asset → CDT via the transmuter/draw tracker
-    ///         before hand-off) is finalized in W4. Do NOT read a transmuter
-    ///         swap into this path here.
+    ///         PAYMENT MUST BE CDT (OWNER RULING 2026-07-21). The registry
+    ///         ledger (`recordPayment` / `reportedAum`) is CDT-value WAD, so
+    ///         the payment is denominated in CDT:
+    ///         - CDT-denominated instance (`asset()==cdt`): the gathered payment
+    ///           IS CDT — transfer + `recordPayment` directly, no conversion.
+    ///         - Non-CDT instance: force-convert the gathered deposit-asset
+    ///           payment → CDT via the Transmuter's PUBLIC `transmute` path
+    ///           (the vault's `drawTracker` address). The HP-13 utilization fee
+    ///           reduces the received CDT — INTENDED: a vault that pays in a
+    ///           non-CDT asset takes a reduced realized margin (moving it up the
+    ///           redemption queue). No try/catch: if the transmuter genuinely
+    ///           cannot convert, this PERMISSIONLESS settle simply reverts and
+    ///           is retried later; meanwhile the vault's realizedRate decays via
+    ///           the trailing-30d window (redeemed first — the intended teeth).
+    ///         Returns the CDT actually recorded.
     function settleProtocolPayment() external nonReentrant returns (uint256 paidCdt) {
         uint256 ta = totalAssets();
         uint256 gain = _zeroFloorSub(ta, lastSettledAssets);
@@ -439,18 +482,32 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         }
 
         // Gather the payment into idle (realized ⇒ withdrawable). Partial if
-        // instant liquidity is short — record only what actually transfers.
+        // instant liquidity is short — record only what actually converts.
         _pullForWithdraw(pay);
         uint256 actual = pay < idleLedger ? pay : idleLedger;
         if (actual > 0) {
             idleLedger -= actual;
-            IERC20(asset()).safeTransfer(revenueDistributor, actual);
-            registry.recordPayment(address(this), actual);
+            if (_isCdtVault()) {
+                // The gathered asset IS CDT — hand off + record directly.
+                cdt.safeTransfer(revenueDistributor, actual);
+                registry.recordPayment(address(this), actual);
+                paidCdt = actual;
+            } else {
+                // Force-convert deposit-asset → CDT (public transmute path).
+                IERC20 a = IERC20(asset());
+                a.forceApprove(address(drawTracker), actual);
+                (uint256 cdtReceived,) =
+                    ITransmuteSwap(address(drawTracker)).transmute(false, actual, address(this));
+                a.forceApprove(address(drawTracker), 0);
+                cdt.safeTransfer(revenueDistributor, cdtReceived);
+                registry.recordPayment(address(this), cdtReceived);
+                paidCdt = cdtReceived;
+            }
         }
 
         lastSettledAssets = totalAssets();
-        emit ProtocolPaymentSettled(gain, actual);
-        return actual;
+        emit ProtocolPaymentSettled(gain, paidCdt);
+        _checkHeldLedgers();
     }
 
     /// @notice VIEW ONLY, for UIs — NEVER used internally for ranking.
@@ -465,12 +522,14 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     // Redemption hook (HP-3, engine-only)
     // =================================================================
 
-    /// @notice In-place swap (position NOT closed). Pulls `cdtIn` CDT from the
-    ///         engine via `transferFrom` (the engine pre-approves), credits it
-    ///         to the buffer, and serves up to `usdcRequested` of deposit-
-    ///         asset instant liquidity to `lender`. Partial fills are safe
-    ///         (under-serving never over-states; repeated failure while low-
-    ///         ranked is the engine-adjudicated slash trigger). Auth: engine.
+    /// @notice In-place swap (position NOT closed): the vault delivers USDC to
+    ///         `lender` and keeps the matching CDT (buffer top-up, HP-3). The
+    ///         lane always settles in USDC (G9): a USDC-denominated vault serves
+    ///         from venue instant liquidity; a non-USDC vault must have
+    ///         sourced/swapped USDC (a required ruleset) and serves from its
+    ///         held USDC balance — otherwise it under-serves and the engine
+    ///         slashes it. Only the CDT matching the USDC actually served is
+    ///         pulled (G2: no leak on under-serve). Auth: registry-sourced engine.
     function serveRedemption(uint256 usdcRequested, uint256 cdtIn, address lender)
         external
         override
@@ -478,30 +537,42 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         nonReentrant
         returns (uint256 usdcServed)
     {
-        // Pull CDT from the engine (NatSpec choice: transferFrom against the
-        // engine's pre-approval) and credit the buffer.
-        if (cdtIn > 0) {
-            cdt.safeTransferFrom(msg.sender, address(this), cdtIn);
-            cdtBufferLedger += cdtIn;
-        }
+        // The engine (already verified as the caller) declares the served asset.
+        address usdc = IRedemptionServedAsset(msg.sender).servedAsset();
 
-        // Serve deposit-asset from idle + venue instant liquidity.
-        _pullForWithdraw(usdcRequested);
-        usdcServed = usdcRequested < idleLedger ? usdcRequested : idleLedger;
-        if (usdcServed > 0) {
-            idleLedger -= usdcServed;
-            IERC20(asset()).safeTransfer(lender, usdcServed);
-        }
-
-        // Keep the profit baseline neutral to the swap (received CDT minus
-        // served deposit-asset) so a redemption is not mischarged as gain/loss.
-        if (cdtIn >= usdcServed) {
-            lastSettledAssets += (cdtIn - usdcServed);
+        // G9: deliver USDC.
+        if (asset() == usdc) {
+            _pullForWithdraw(usdcRequested);
+            usdcServed = usdcRequested < idleLedger ? usdcRequested : idleLedger;
+            if (usdcServed > 0) idleLedger -= usdcServed;
         } else {
-            lastSettledAssets = _zeroFloorSub(lastSettledAssets, usdcServed - cdtIn);
+            uint256 bal = IERC20(usdc).balanceOf(address(this));
+            usdcServed = usdcRequested < bal ? usdcRequested : bal;
         }
 
-        emit RedemptionServed(lender, usdcServed, cdtIn);
+        // G2: pull ONLY the CDT matching what we served (1:1 at peg). Never the
+        // full cdtIn — that is the leak an under-serving vault used to keep.
+        uint256 cdtKeep = usdcServed < cdtIn ? usdcServed : cdtIn;
+        if (cdtKeep > 0) {
+            cdt.safeTransferFrom(msg.sender, address(this), cdtKeep);
+            cdtBufferLedger += cdtKeep;
+        }
+        if (usdcServed > 0) IERC20(usdc).safeTransfer(lender, usdcServed);
+
+        // Profit-neutral baseline only when USDC is the accounted asset (a USDC
+        // vault): CDT in (buffer) vs asset out. For a non-USDC vault both legs
+        // are non-asset tokens, so totalAssets() is untouched. cdtKeep ==
+        // usdcServed at peg ⇒ neutral either way.
+        if (asset() == usdc) {
+            if (cdtKeep >= usdcServed) {
+                lastSettledAssets += (cdtKeep - usdcServed);
+            } else {
+                lastSettledAssets = _zeroFloorSub(lastSettledAssets, usdcServed - cdtKeep);
+            }
+        }
+
+        emit RedemptionServed(lender, usdcServed, cdtKeep);
+        _checkHeldLedgers();
     }
 
     /// @notice Instantly-serveable deposit-asset (buffer-adjacent + venue
@@ -544,6 +615,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
             idleLedger += excess;
             uint256 deployed = _supplyToQueue(excess);
             emit BufferRebalanced(excess, deployed);
+            _checkHeldLedgers();
             return;
         }
 
@@ -567,6 +639,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         idleLedger += usdcOut;
         uint256 dep = _supplyToQueue(usdcOut);
         emit BufferRebalanced(excess, dep);
+        _checkHeldLedgers();
     }
 
     // =================================================================
@@ -698,13 +771,6 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         emit BufferTargetSet(newTargetWad);
     }
 
-    /// @notice SET-ONCE wiring of the redemption engine (zero until W3).
-    function setRedemptionEngine(address engine) external onlyOwner {
-        if (redemptionEngine != address(0)) revert AlreadySet();
-        if (engine == address(0)) revert ZeroAddress();
-        redemptionEngine = engine;
-        emit RedemptionEngineSet(engine);
-    }
 
     // =================================================================
     // Internal helpers

@@ -87,6 +87,17 @@ interface ICuratorRegistry {
 
     // ---------------- views ----------------
 
+    /// @notice The sole redemption engine (SET-ONCE at initialize). Vaults read
+    ///         this as the single source of truth for `serveRedemption` auth, so
+    ///         every listed vault is redemption-wired by construction — a vault
+    ///         cannot opt out of redemption/slashing (G1).
+    function redemptionEngine() external view returns (address);
+
+    /// @notice True iff the vault is redemption-exposed (deposit asset != CDT).
+    ///         The engine walks only these and requires each to deliver USDC or
+    ///         be slashed (G9); CDT-denominated vaults are never redeemed.
+    function redemptionExposed(address vault) external view returns (bool);
+
     function isListed(address vault) external view returns (bool);
     function bondOf(address vault) external view returns (uint256);
     /// @notice Reputation-clock progress in [0,1e18]: 0 = fresh/reset (20%

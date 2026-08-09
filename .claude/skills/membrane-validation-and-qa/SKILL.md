@@ -11,10 +11,19 @@ description: >-
   adding or reviewing a test (unit / invariant / regression / kill / L0
   conformance), when writing a merge message that states a test count, or when
   deciding whether an artifact (lcov.info, a stack-status count, a cached failure
-  list) is trustworthy as current-state. Trigger phrases: "is this verified",
-  "what counts as evidence", "confidence tier", "verified enough", "add a
-  regression test", "kill test", "negative control", "golden test", "is this
-  stale". Complements — does not replace — the tooling and audit skills.
+  list) is trustworthy as current-state. ALSO load it BEFORE writing any mock,
+  stub, fake or test double that stands in for a contract in contracts/ (§7.2 —
+  the mock-tautology rule: three production defects hid behind mocks that were
+  the only implementer of a phantom interface); before declaring a new `interface
+  I*` or adding a cross-contract call (it must be classified in
+  scripts/selector-conformance.json); and whenever you assert on a return value
+  or an emitted event for a function that moves value (§7.3 — assert the balance
+  delta, not the announcement). Trigger phrases: "is this verified", "what counts
+  as evidence", "confidence tier", "verified enough", "add a regression test",
+  "kill test", "negative control", "golden test", "is this stale", "write a mock",
+  "mock contract", "test double", "stub out", "does this test actually catch it",
+  "prove the test fails first", "selector conformance", "phantom selector", "new
+  interface". Complements — does not replace — the tooling and audit skills.
 ---
 
 # membrane-validation-and-qa
@@ -209,6 +218,126 @@ negative control is what makes it evidence. This applies beyond L0: any new
 "detector" (invariant, kill test, conformance check) is **incomplete** until you
 have shown it goes red on the defect it claims to catch.
 
+### 7.1 The fail-first standard applies to ORDINARY tests, not just detectors
+
+The rule above was on the books when three defects shipped anyway, because it
+read as being about L0 selector pins. It is not. **Every fix lands with proof
+its test fails on the pre-fix code**, produced mechanically:
+
+```bash
+git stash push -- contracts/<Organ>.sol     # revert ONLY production
+forge build && forge test --match-test <name>   # must be RED — capture the output
+git stash pop && forge build && forge test --match-test <name>   # must be GREEN
+```
+
+Paste the actual red output into the PR. Not "this would have failed" — the
+failure text, with numbers. A test that passes both before and after a fix is
+indistinguishable from no test, and that is the exact shape that let
+`Staking.claimRewards` ship computing a payout it never transferred.
+
+Worked example (2026-07-30, `Transmuter.distributeSwapFees`): the pre-fix run
+produced `130000000000000000000 != 110000000000000000000` — a third party
+naming one tranche received the entire fee pot. That number is what upgraded
+the finding from "griefing" to "theft". Analysis alone had called it griefing.
+
+### 7.2 Mock tautology — a mock cannot be the only implementer
+
+**If a test double stands in for an in-repo contract, some test must exercise
+that same path against the REAL contract.** Otherwise the double defines the
+interface and the assertion is circular: it proves the mock does what the mock
+does.
+
+Three shipped defects had this shape. `RevenueDistributor` called
+`creditJuniorRevenue`/`creditSeniorRevenue`; `Transmuter` implements neither
+(the real entrypoint is `addRevenue(bytes32,bool,uint256)`). Every test passed
+because every test supplied a mock implementing the phantom pair. Coverage
+could not see it — **the lines DO execute, against a fiction.** Same for
+`Vesting -> Staking`/`Governance` and `LtvDisco -> PointsSystem`.
+
+Before writing a mock for an in-repo contract:
+
+- [ ] Does the interface it implements appear in `scripts/selector-conformance.json`?
+      If not, the gate will fail — classify it (`targets` / `external` /
+      `unimplemented`). The `.claude/hooks/check-selector-conformance.sh`
+      PostToolUse hook tells you at edit time; CI runs the full ABI diff.
+- [ ] Does the real contract implement every selector the mock does? Check the
+      compiled ABI, not the source:
+      `jq -r '.abi[]|select(.type=="function")|.name' out/<X>.sol/<X>.json`
+- [ ] Is there ANY test wiring the real contract on this path? If not, that is
+      the risk, not the mock. `test/RealWiringFixture.sol` +
+      `test/RealRevenuePathWiring.t.sol` are the template — real
+      `RevenueDistributor`/`Transmuter`/`Cdp`/`Collateral`, external deps
+      (ERC20s, oracles, venues) still mocked, which is legitimate.
+
+Mocking an EXTERNAL dependency (ERC20, Chainlink, Uniswap, Aave/Yearn venue) is
+fine and expected. The rule is about standing in for `contracts/`.
+
+### 7.3 Assert the EFFECT, never the announcement
+
+A test that asserts a return value or an emitted event has verified the
+announcement, not the act. For any function whose purpose is to move value or
+mutate durable state, assert a **balance or state delta**:
+
+```solidity
+uint256 before = cdt.balanceOf(BOB);
+target.claimRewards(DENOM, BOB);
+assertEq(cdt.balanceOf(BOB) - before, expected);   // effect
+// NOT: assertEq(target.claimRewards(DENOM, BOB), expected);  // announcement
+```
+
+`Staking.claimRewards` computed `claimed`, advanced `lastIdx`, emitted
+`RewardsClaimed`, and returned — with no mint or transfer anywhere. Its tests
+asserted only the return value. There was no uncovered line to point at,
+because **the missing code was never written**; coverage is structurally blind
+to this. `Transmuter.enterVault` emitted `AffiliatePaid` on every affiliated
+deposit while transferring nothing.
+
+Cheap smell test per contract: count payout-shaped functions
+(claim/withdraw/send/pay/transfer/credit/distribute/absorb/refill/sweep/skim)
+against actual transfer/mint call sites. `Staking.sol` had one
+`Tokenfactory.send` against several payout-shaped functions;
+`LqProfileRegistry.sol` had nine and **no token reference at all**.
+
+### 7.4 An invariant is only as strong as the states its handler can REACH
+
+§7.1's fail-first standard applies to invariants too, and they fail it in a way
+unit tests cannot: an invariant can be **structurally unable to observe its own
+violation** and still report `[PASS] (runs: 256, calls: 12800)`. That output
+looks like 12,800 units of evidence. It can be zero.
+
+Worked example — `invariant_escrow_is_backed` (`test/invariants/TransmuterInvariants.t.sol`),
+the documented C6 regression net. Diagnosed 2026-08-03: it could not have caught
+C6, for **three independent, compounding reasons**, each of which had to be
+fixed before the net would bind:
+
+1. **The handler self-censored.** `liquidate_backstop` bounded its draw to
+   `pot - escrow`, so it could never *request* a draw reaching past the escrow.
+2. **The precondition never arose.** `deposit_senior` and `absorb_senior` shared
+   a `[1, 10_000e18]` cap, but deposits COMPOUND across a depth-50 sequence
+   while one absorb cannot — so `amount > total_staked` was unreachable,
+   `residual` was always 0 (`Transmuter.sol:863`), no haircut epoch ever opened,
+   and `refillSeniorClaim` consumed nothing. Escrow peaked at **1853 wei**
+   against 1e18-scale balances.
+3. **The violating shape was unconstructible.** Every deposit was CDT-funded
+   (`_enter` passes `fundsPaired = 0`), so senior `total_staked` could never
+   exceed the CDT in the pool. Since `drawForLiquidation` clamps to `staked`, a
+   draw could not outrun the escrow-free CDT *by construction*. Only a
+   paired-heavy pool (large stake, thin CDT backing) can violate C6.
+
+**The rule:** an invariant ships with a **negative control** — break the guard it
+protects, confirm the invariant FAILS, restore. If it still passes, the
+invariant is decoration, and no number of runs changes that. Cheap to do:
+`if (false && <guard>)`, re-run, revert.
+
+When auditing an existing invariant, ask in this order — (a) can the handler
+*request* the violating action, or do its `bound()` calls exclude it? (b) can the
+*precondition* arise, or do the bounds make it unreachable? (c) can the handler
+build the *state shape* the violation needs at all? Each is invisible in a green
+run. And note `fail_on_revert = false` plus handler `try/catch` makes
+`reverts: 0` unfalsifiable — measure landing rates with ghost counters read from
+`afterInvariant()` (NOT from a temp invariant, which aborts on first failure and
+reports one sequence as if it were the aggregate).
+
 ## 8. HOW TO ADD a test — checklist per kind
 
 **Unit** (`test/<Organ>.t.sol`)
@@ -274,6 +403,42 @@ Verified stale 2026-07-08:
 test count, "green") carries **a date and the command that regenerates it**, or
 it is not evidence. If you can't regenerate it this session, label it with its
 artifact date and say so.
+
+### 9.1 Never filter `forge test` output in a way that can hide `Compiling`
+
+`via_ir = true` (foundry.toml) makes even a **two-file** incremental rebuild take
+**~77 s** (measured 2026-08-03, `contracts/Transmuter.sol` + dependents). The
+common repro idiom hides that entirely:
+
+```bash
+# WRONG — swallows the "Compiling N files" banner
+for i in 1 2 3 4 5; do forge test --match-path X 2>&1 | grep -E "^\[FAIL"; done
+# RIGHT — a rebuild can no longer masquerade as a slow run
+for i in 1 2 3 4 5; do forge test --match-path X 2>&1 | grep -E "^\[FAIL|Compiling"; done
+```
+
+Consequence: if a contract is edited **while** such a loop is running, early
+iterations report the pre-edit bytecode and later ones the post-edit bytecode.
+That is indistinguishable from a flaky test, and it has already cost one full
+investigation (`test_drawForLiquidation_F5_cannotDipIntoSeniorEscrow`, reported
+2026-08-03 as "fails 2 of 5 runs"; the test was correct and deterministic).
+
+**The tell — identical gas across failures.** A non-fuzz Foundry test is fully
+deterministic: fixed `block.timestamp` (setUp uses an absolute `vm.warp`), no
+fork, no `ffi`. So *the inputs cannot vary between runs*. If a "flaky" test
+reports the **same gas number** on every failure, the thing that changed is the
+**bytecode, not the inputs** — suspect a stale or mid-flight build before you
+suspect test logic. Confirm it the cheap way: disable the guard under test,
+rebuild, and check the gas matches the reported failure exactly.
+
+Triage order for any "flaky Foundry test" claim here:
+
+| Step | Command | Reads on |
+|---|---|---|
+| 1 | `stat -f "%Sm %N" -t "%H:%M:%S" contracts/X.sol out/X.sol/X.json` | artifact older than source ⇒ stale build |
+| 2 | `ls -lt out/build-info/ \| head` | compiles clustered around the "flake" window ⇒ mid-flight edit |
+| 3 | `stat -f "%Sm" cache/test-failures` | places the failure on the build timeline (see §9 table) |
+| 4 | re-run ≥25× with `Compiling` in the grep | only now is "flaky" a real claim |
 
 ## Provenance and maintenance
 

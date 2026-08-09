@@ -1592,14 +1592,30 @@ and are slashed on failed redemptions.
 - **`CuratorRegistry`** (`contracts/CuratorRegistry.sol`) — the economic organ:
   listing (factory-gated), CDT bonds → AUM-cap curve, the trailing-realized
   payment ledger with 0.5% buckets, and bond slashing. SET-ONCE wired to the
-  RevenueDistributor + factory (+ redemption engine, zero until W3). Bond-curve /
+  RevenueDistributor + factory + redemption engine (W3). Bond-curve /
   slash-cap / bucket-width are **code constants with no setters**
-  (`specs/CAPITAL_LOSS_SURFACE.md` HP-A1/A2).
+  (`specs/CAPITAL_LOSS_SURFACE.md` HP-A1/A2). Also implements
+  `IAvoidanceRateSource` (W3, HP-35b): `avoidanceRate()` returns the stored
+  AUM-weighted `realizedRate` of the lowest non-empty bucket's
+  redemption-exposed members, seeded to a 1% genesis constant, hold-last on an
+  empty discovery set.
 - **`CuratorVault`** (`contracts/vaults/CuratorVault.sol`) — ERC-4626 over
   venue-address-keyed wrappers, non-transferable shares, decimals-offset
   inflation defense, net-zero reallocate, gains-only profit tracker, CDT buffer,
   in-place `serveRedemption`. Reimplemented from MetaMorpho SHAPE only
-  (`docs/CURATOR-LAYER-MAPPING.md`), not forked.
+  (`docs/CURATOR-LAYER-MAPPING.md`), not forked. `settleProtocolPayment`
+  force-converts the deposit-asset cut to CDT via the public `transmute()` path
+  (W3, owner ruling: payment must be CDT; the conversion fee reducing the
+  recorded amount is the redemption-rank penalty).
+- **`RedemptionEngine`** (`contracts/RedemptionEngine.sol`, W3) — fast-lane
+  lender liquidity: walks the registry buckets ascending, pro-rata by AUM per
+  0.5% bucket (HP-25), in-place `serveRedemption` swaps sized to each vault's
+  `instantLiquidity()`, slash-on-under-serve (HP-8), seniority claim queue
+  (HP-6). The sole slasher + sole `serveRedemption` caller.
+- **`LqProfileRegistry`** (`contracts/LqProfileRegistry.sol`, W3) — STANDALONE
+  LQ cross-asset profile system (HP-50/51/52/52b/53); port of
+  `specs/quint/solidity_lift/lq_profiles.qnt`, gas-gated at C=32 (HP-54). The
+  transmuter/LiqQueue consumer is W6; the `ILqPot` escrow seam is zero until then.
 
 ### 10.2 Who-calls-whom {#curator-wiring}
 
@@ -1610,14 +1626,17 @@ and are slashed on failed redemptions.
 | vault → registry | `recordPayment(self, amt)` after `settleProtocolPayment` | listed vault, self | HP-5/38c |
 | vault → registry | `declareRate` / `setAum` | listed vault, self | HP-5 |
 | vault → registry | `bondCurve` / `aumCap` reads | — (view) | HP-7/37c |
-| engine → registry | `slash(vault, failedAmount)` (W3) | redemption engine ONLY | HP-8 |
+| engine → registry | `slash(vault, failedAmount)` | redemption engine ONLY | HP-8 |
+| engine → registry | `bucketMembers` / `lowestNonEmptyBucket` walk | — (view) | HP-38c |
 | registry → revdist | `safeTransfer` + `recordRevenue("CDT", slashed)` | must be on `revenueSources` allowlist (R-1) | HP-8 |
 | vault → drawTracker | `drawForVault` buffer re-conversion (seam) | — (W4 Transmuter M3) | HP-23 |
-| engine → vault | `serveRedemption(usdc, cdtIn, lender)` (W3) | redemption engine ONLY | HP-3 |
+| cdp → registry | `avoidanceRate()` via `IAvoidanceRateSource` seam | — (view, SET-ONCE wired) | HP-35b |
+| engine → vault | `serveRedemption(usdc, cdtIn, lender)` | redemption engine ONLY | HP-3 |
 
 Deploy wiring (`script/DeployFullSystem.s.sol`): registry
-`constructor(owner, gov, cdt)`; `initialize(revdist, curatorFactory,
-address(0) /* engine, W3 */)`; then
+`constructor(owner, gov, cdt)`; the `RedemptionEngine` is deployed in
+`_wireCurator` first, then `initialize(revdist, curatorFactory, engine)`
+(SET-ONCE — no post-init setter); `cdp.setAvoidanceRateSource(registry)`; then
 `revdist.setRevenueSource(registry, true)` — **required**, or every `slash`
 reverts `NotAuthorized` on the `recordRevenue` hand-off. `_assertConformance`
 asserts the registry is initialized with the factory + revdist addresses and is

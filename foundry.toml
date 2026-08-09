@@ -7,6 +7,10 @@ solc_version = "0.8.28"
 optimizer = true
 optimizer_runs = 200
 via_ir = true
+# Compile each test file as its own unit. The 284-source monolithic unit
+# tips a borderline function over the via-IR stack limit ("Variable ... 1
+# too deep", no source location) — piecewise units compile clean.
+dynamic_test_linking = true
 # Lifted to accommodate the 10k-iteration LiqQueue stress port
 # (`test_StressUltra_10000Iters_1MBids_TightAlt`). The Solidity-port-only
 # regime executes ~2.9e9 cumulative gas across the (submitBid → liquidate)

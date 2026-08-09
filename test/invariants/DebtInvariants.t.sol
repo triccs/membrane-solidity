@@ -29,17 +29,24 @@ contract DebtHandler is Test {
         try debt.mintBorrow(recipient, amount) {} catch {}
     }
 
-    function accrueInterest(uint256 elapsed) external {
-        elapsed = bound(elapsed, 1, 365 days);
+    /// @dev The CDP pushes the per-position discounted interest figure it
+    ///      just booked onto `p.pending_interest`. There is no elapsed-based
+    ///      aggregate accrual inside Debt any more.
+    function recordAccruedInterest(uint256 amount) external {
+        amount = bound(amount, 0, 1e24);
         vm.prank(cdp);
-        try debt.accrueInterest(elapsed) {} catch {}
+        try debt.recordAccruedInterest(amount) {} catch {}
     }
 
-    function takeRevenue() external {
-        // Auth parity fix (RDP-15): the RevenueDistributor, not the CDP,
-        // is the authorized caller.
-        vm.prank(debt.revenueDistributor());
-        try debt.takeRevenue() returns (uint256) {} catch {}
+    /// @dev Collection: the CDP draws the ledger down when a repayment
+    ///      actually pays the interest, or when a writeoff cancels it.
+    ///      `onlyCdp` now — revenue is collected at the CDP, not minted to
+    ///      the distributor. Deliberately unbounded relative to the ledger so
+    ///      the fuzzer exercises the saturating path.
+    function settleRevenue(uint256 amount) external {
+        amount = bound(amount, 0, 1e24);
+        vm.prank(cdp);
+        try debt.settleRevenue(amount) returns (uint256) {} catch {}
     }
 
     function tripCircuitBreaker(bool tripped) external {
@@ -77,7 +84,8 @@ contract DebtInvariantsTest is Test {
             debt_cap: 100_000_000e18,
             base_interest_rate: 5e16,
             last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
+            circuit_breaker: false,
+            distribute_revenue: true
         });
         debt = new Debt(OWNER, GOV, CDP, IERC20(address(cdt)), initial, 1e17 /* 10%/day */ );
 
@@ -92,7 +100,7 @@ contract DebtInvariantsTest is Test {
     }
 
     function _liveBasket() internal view returns (Inv.Basket memory) {
-        (uint256 cdt_minted,, uint256 debt_cap,,,) = debt.basket();
+        (uint256 cdt_minted,, uint256 debt_cap,,,,) = debt.basket();
         (uint64 window_start,, uint256 minted_in_window) = debt.borrowWindow();
         return Inv.Basket({
             cdt_minted: cdt_minted,
@@ -105,7 +113,7 @@ contract DebtInvariantsTest is Test {
     }
 
     function _liveConfig() internal view returns (Inv.Config memory) {
-        (,,, uint256 base_interest_rate,,) = debt.basket();
+        (,,, uint256 base_interest_rate,,,) = debt.basket();
         return Inv.Config({
             owner: debt.owner(),
             governance: debt.governance(),

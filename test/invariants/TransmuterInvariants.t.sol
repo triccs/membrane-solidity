@@ -33,15 +33,25 @@ contract MockCollateralI is ICollateral {
 contract TransmuterHandler is Test {
     Transmuter internal tr;
     MembraneToken internal cdt;
+    MembraneToken internal paired;
     address internal owner;
     address internal cdp;
     address internal revdist;
     address[] internal actors;
     bytes32 internal asset;
 
-    constructor(Transmuter tr_, MembraneToken cdt_, address owner_, address cdp_, address revdist_, bytes32 asset_) {
+    constructor(
+        Transmuter tr_,
+        MembraneToken cdt_,
+        MembraneToken paired_,
+        address owner_,
+        address cdp_,
+        address revdist_,
+        bytes32 asset_
+    ) {
         tr = tr_;
         cdt = cdt_;
+        paired = paired_;
         owner = owner_;
         cdp = cdp_;
         revdist = revdist_;
@@ -78,6 +88,33 @@ contract TransmuterHandler is Test {
         _enter(_actor(actorSeed), false, amount);
     }
 
+    /// @dev PAIRED-funded senior deposit. Without this every deposit was
+    ///      CDT-funded (`_enter` passes `fundsPaired = 0`), so senior
+    ///      `total_staked` could never exceed the CDT actually sitting in the
+    ///      pool. `drawForLiquidation` clamps to `staked`, so a draw could not
+    ///      outrun the escrow-free CDT *by construction* — which is why
+    ///      `invariant_escrow_is_backed` stayed green even with the escrow
+    ///      clamp deleted. A paired-heavy pool (large stake, thin CDT backing)
+    ///      is the ONLY shape in which C6 is reachable; it is exactly the shape
+    ///      `test_drawForLiquidation_F5_clampsToEscrowFreeCdtWithoutReverting`
+    ///      builds by hand.
+    function deposit_senior_paired(uint256 actorSeed, uint256 cdtAmt, uint256 pairedAmt) external {
+        cdtAmt = bound(cdtAmt, 0, 1_000e18);
+        pairedAmt = bound(pairedAmt, 1, 20_000e18);
+        address u = _actor(actorSeed);
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = asset;
+        j[0] = false;
+        v[0] = cdtAmt + pairedAmt;
+        vm.startPrank(u);
+        cdt.approve(address(tr), cdtAmt);
+        paired.approve(address(tr), pairedAmt);
+        try tr.enterVault(u, cdtAmt, pairedAmt, a, j, v, bytes32(0)) {} catch {}
+        vm.stopPrank();
+    }
+
     function exit_senior(uint256 actorSeed, uint256 amount) external {
         amount = bound(amount, 1, 10_000e18);
         address u = _actor(actorSeed);
@@ -97,14 +134,30 @@ contract TransmuterHandler is Test {
         try tr.absorbFromJunior(asset, amount) {} catch {}
     }
 
+    /// @dev Bound RELATIVE to the live senior stake so the absorb can OVERSHOOT
+    ///      it. A fixed `[1, 10_000e18]` cap could not: `deposit_senior` uses
+    ///      the same cap and COMPOUNDS across a depth-50 sequence, so
+    ///      `amount > total_staked` was effectively unreachable, `residual` was
+    ///      always 0 (Transmuter.sol:863), no haircut epoch ever opened, and
+    ///      `refillSeniorClaim` therefore consumed nothing. Measured
+    ///      consequence: `seniorRefillEscrow` peaked at 1853 wei against
+    ///      1e18-scale balances, which left `invariant_escrow_is_backed`
+    ///      (the C6 regression net) vacuous — it can only bind when the escrow
+    ///      is a meaningful fraction of the CDT balance.
     function absorb_senior(uint256 amount) external {
-        amount = bound(amount, 1, 10_000e18);
+        (, uint256 seniorStaked) = tr.trancheStates(asset, false);
+        amount = bound(amount, 1, seniorStaked * 2 + 10_000e18);
         vm.prank(cdp);
         try tr.absorbFromSenior(asset, amount) {} catch {}
     }
 
+    /// @dev Cap raised in step with `absorb_senior`: the refill is clamped by
+    ///      the contract to the outstanding hole (Transmuter.sol:978), so a
+    ///      cap below the hole silently throttled how large the escrow could
+    ///      grow. `revdist` holds 1_000_000e18, so oversized draws simply
+    ///      revert into the catch.
     function refill(uint256 amount) external {
-        amount = bound(amount, 0, 10_000e18);
+        amount = bound(amount, 0, 50_000e18);
         vm.startPrank(revdist);
         cdt.approve(address(tr), amount);
         try tr.refillSeniorClaim(asset, amount) {} catch {}
@@ -120,6 +173,85 @@ contract TransmuterHandler is Test {
     function tick(uint256 dt) external {
         dt = bound(dt, 1, 7 days);
         vm.warp(block.timestamp + dt);
+    }
+
+    // -----------------------------------------------------------------
+    // W6 Stage 3 — per-depositor LQ bid fill (the Stage-3 gate).
+    // OWNER-CORRECTED MODEL (2026-07-22). The LIQUIDATION QUEUE fills a
+    // DEPOSITOR'S OWN bid: `drawForLiquidation(user, ...)` takes the consumed
+    // CDT OFF THAT DEPOSITOR'S POSITION — their shares are burned at the live
+    // rate, `total_staked` falls by exactly the CDT that left, and the queue
+    // burns the CDT against the liquidated debt. There is NO recycle: the won
+    // collateral belongs to the depositor, so nothing comes back to the tranche
+    // and `addRevenue` is NOT part of this cycle.
+    //
+    // The property: the fill is RATE-NEUTRAL — no NON-PARTICIPATING depositor
+    // may see their share rate fall. (Share burn is CEIL'd, so the rate is
+    // non-decreasing by construction; a rate DROP would mean the tranche ate a
+    // loss it was not supposed to.) A rate decrease is reserved for the SPEC'D
+    // bad-debt events (absorb_junior / absorb_senior), modelled by the separate
+    // absorb actions.
+    // -----------------------------------------------------------------
+
+    /// @notice Ghost: number of fills that decreased a tranche rate.
+    uint256 public backstopViolations;
+    /// @notice Ghost: Σ CDT actually drawn out of depositors' positions.
+    uint256 public drawnTotal;
+
+    function _rate(bool junior) internal view returns (uint256) {
+        (uint256 vts, uint256 stake) = tr.trancheStates(asset, junior);
+        return vts == 0 ? 0 : (stake * 1e18) / vts;
+    }
+
+    function _supply(bool junior) internal view returns (uint256 vts) {
+        (vts,) = tr.trancheStates(asset, junior);
+    }
+
+    /// @dev A tranche with NO shares outstanding has no share rate to compare —
+    ///      exactly the guard `Transmuter._assertRateNonDecreasing` itself
+    ///      applies. A fill that consumes the LAST depositor's whole position
+    ///      empties the tranche legitimately; comparing "rate 0" against the
+    ///      pre-rate would be a false positive.
+    function _rateFell(bool junior, uint256 preRate, uint256 preSupply) internal view returns (bool) {
+        if (preSupply == 0 || _supply(junior) == 0) return false;
+        return _rate(junior) < preRate;
+    }
+
+    function liquidate_backstop(uint256 actorSeed, bool junior, uint256 drawAmt) external {
+        // Production clamps a fill to `usableCdt` (TranchePotAdapter: the CDT
+        // balance ABOVE the reserved senior-refill escrow) × 80%. The handler
+        // draws directly, so bound to the FULL escrow-free headroom — a strictly
+        // harder gate than the 80% production haircut.
+        // Bound to the FULL pot, not the escrow-free headroom. Bounding to
+        // headroom made the handler self-censor: it could never REQUEST a draw
+        // that reaches past the escrow, so `invariant_escrow_is_backed` got no
+        // signal from this path at all — the fuzzer was pre-constrained to the
+        // safe region and the escrow guard below was never exercised.
+        // Over-asking is safe to attempt: `drawForLiquidation` clamps the draw
+        // to the escrow-free balance and returns a partial fill rather than
+        // reverting, which is precisely the behaviour under test.
+        uint256 pot = cdt.balanceOf(address(tr));
+        if (pot == 0) return;
+        drawAmt = bound(drawAmt, 1, pot);
+        address u = _actor(actorSeed);
+
+        // Snapshot BOTH tranche rates before the fill.
+        uint256 jBefore = _rate(true);
+        uint256 sBefore = _rate(false);
+        uint256 jSupplyBefore = _supply(true);
+        uint256 sSupplyBefore = _supply(false);
+
+        // The fill (msg.sender == this handler == the wired liquidationConsumer).
+        try tr.drawForLiquidation(u, asset, junior, drawAmt) returns (uint256 drawn) {
+            drawnTotal += drawn;
+        } catch {
+            return;
+        }
+
+        // Post-fill: neither tranche rate may have fallen.
+        if (_rateFell(true, jBefore, jSupplyBefore) || _rateFell(false, sBefore, sSupplyBefore)) {
+            backstopViolations++;
+        }
     }
 }
 
@@ -181,7 +313,31 @@ contract TransmuterInvariantsTest is Test {
         cdt.mint(REVDIST, 1_000_000e18);
         vm.stopPrank();
 
-        handler = new TransmuterHandler(tr, cdt, OWNER, CDP, REVDIST, ASSET);
+        // Fund the actors with PAIRED too, so the handler can build the
+        // paired-heavy pool shape that C6 needs (see deposit_senior_paired).
+        // NB: read the role id BEFORE the prank — `paired_.MINTER_ROLE()` is
+        // itself a call and would consume a `vm.prank`, leaving `grantRole` to
+        // run as the test contract.
+        bytes32 pairedMinter = paired_.MINTER_ROLE();
+        vm.prank(OWNER);
+        paired_.grantRole(pairedMinter, OWNER);
+        vm.startPrank(OWNER);
+        paired_.mint(address(0xA1), 1_000_000e18);
+        paired_.mint(address(0xA2), 1_000_000e18);
+        paired_.mint(address(0xA3), 1_000_000e18);
+        vm.stopPrank();
+
+        handler = new TransmuterHandler(tr, cdt, paired_, OWNER, CDP, REVDIST, ASSET);
+
+        // W6 Stage 3: the handler stands in for the LiqQueue consumer (HP-49).
+        // Wire it as the sole liquidationConsumer (SET-ONCE) so it may draw pot
+        // CDT, and fund it so it can pay auction proceeds (draw + premium) back
+        // via addRevenue.
+        vm.prank(OWNER);
+        tr.setLiquidationConsumer(address(handler));
+        vm.prank(OWNER);
+        cdt.mint(address(handler), 10_000_000e18);
+
         targetContract(address(handler));
     }
 
@@ -293,6 +449,23 @@ contract TransmuterInvariantsTest is Test {
             cdt.balanceOf(address(tr)),
             tr.seniorRefillEscrow(),
             "C6: CDT balance must cover the reserved senior-refill escrow"
+        );
+    }
+
+    /// @notice W6 Stage 3 GATE: a fuzzed per-depositor LQ bid fill
+    ///         (`drawForLiquidation(user, ...)`, which BURNS THAT DEPOSITOR'S
+    ///         SHARES for exactly the CDT that left) must NEVER decrease the
+    ///         junior/senior tranche share rate — i.e. it is rate-neutral for
+    ///         every NON-PARTICIPATING depositor. The handler snapshots both
+    ///         rates around each fill and flags any decrease; this asserts none
+    ///         occurred. Rate DECREASES are reserved for the spec'd bad-debt
+    ///         events (absorb_junior/absorb_senior), which are separate handler
+    ///         actions outside this cycle.
+    function invariant_backstop_rate_nondecreasing() public view {
+        assertEq(
+            handler.backstopViolations(),
+            0,
+            "W6-S3: liquidation-backstop cycle decreased a tranche share rate"
         );
     }
 

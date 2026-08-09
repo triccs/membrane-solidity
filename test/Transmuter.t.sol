@@ -311,9 +311,20 @@ contract TransmuterTest is Test {
 
         // The senior claimant can still be paid in full — the leak would have
         // bricked this with an insufficient-balance revert.
+        //
+        // T-FIX: this previously asserted `assertGe(cdt.balanceOf(ALICE), 0)`,
+        // which is TRUE FOR EVERY uint256 and therefore asserted nothing —
+        // it would have passed even if `claimRefill` paid out zero. Assert the
+        // EFFECT (CDT actually moved to the claimant) rather than the mere
+        // absence of a revert.
+        uint256 aliceBefore = cdt.balanceOf(ALICE);
         vm.prank(ALICE);
         tr.claimRefill(ASSET);
-        assertGe(cdt.balanceOf(ALICE), 0);
+        assertEq(
+            cdt.balanceOf(ALICE) - aliceBefore,
+            escrowBefore,
+            "C6: senior claimant received the FULL reserved escrow"
+        );
     }
 
     function test_exitVault_authRequiresSelfOrAcquisition() public {
@@ -2887,6 +2898,639 @@ contract TransmuterPhase234Tests is TransmuterTest {
         // Invariant: tallies sum to total stake
         (uint256 sStake, ) = tr.trancheStates(ASSET, false);
         assertApproxEqAbs(tr.cdtSideTotal() + tr.pairedSideTotal(), sStake, 1);
+    }
+
+    // -----------------------------------------------------------------
+    // F4 — exitVault must never burn stake without delivering it
+    //
+    // `exitVault` burns shares and decrements every tally UNCONDITIONALLY
+    // before the payout branch. The three payout branches assumed, but never
+    // enforced, that the escrow-free pool covers `stake`. These tests assert
+    // on RECIPIENT BALANCE DELTAS rather than on return values or storage —
+    // the accounting was always correct here; only the transfer was short.
+    // -----------------------------------------------------------------
+
+    /// @dev Sums both legs, since a payout may be split across CDT and paired.
+    function _combinedBalance(address who) internal view returns (uint256) {
+        return cdt.balanceOf(who) + paired.balanceOf(who);
+    }
+
+    /// @notice F4: the ordinary proportional exit delivers the full stake to
+    ///         the recipient, and the contract loses exactly what the
+    ///         recipient gains. This is the assertion that was missing — the
+    ///         pre-existing exitVault tests checked storage or revert
+    ///         behaviour, never a payee balance delta.
+    function test_exitVault_F4_proportionalPaysRecipientFullStake() public {
+        _enterMixed(ALICE, 60e18, 40e18); // stake 100
+
+        uint256 vt = _seniorShares(ALICE, ASSET);
+        assertGt(vt, 0, "precondition: ALICE holds senior shares");
+
+        uint256 rcptBefore = _combinedBalance(CAROL); // pay to a third party
+        uint256 trBefore = _combinedBalance(address(tr));
+
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = ASSET;
+        j[0] = false;
+        v[0] = vt;
+        vm.prank(ALICE);
+        tr.exitVault(ALICE, CAROL, a, j, v, Transmuter.WithdrawAs.PROPORTIONAL);
+
+        uint256 delivered = _combinedBalance(CAROL) - rcptBefore;
+        uint256 drained = trBefore - _combinedBalance(address(tr));
+
+        assertEq(delivered, 100e18, "F4: recipient receives the full stake");
+        assertEq(drained, delivered, "F4: contract loses exactly what the recipient gains");
+        assertEq(_seniorShares(ALICE, ASSET), 0, "shares fully burned");
+    }
+
+    /// @notice F4: WithdrawAs.CDT when NEITHER leg alone covers the stake but
+    ///         the pair does. Pre-fix this hit
+    ///         `Tokenfactory.send(pairedAsset, rcpt, stake)` unconditionally
+    ///         and reverted inside the ERC20 on insufficient paired balance —
+    ///         blocking an exit the pool could honour. Post-fix it combines.
+    function test_exitVault_F4_cdtBranchCombinesWhenNeitherLegCoversAlone() public {
+        // cdtFree = 60 < 110, pairedBal = 50 < 110, but 60 + 50 == 110.
+        _enterMixed(ALICE, 60e18, 50e18); // stake 110
+
+        uint256 vt = _seniorShares(ALICE, ASSET);
+        uint256 balBefore = _combinedBalance(ALICE);
+
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = ASSET;
+        j[0] = false;
+        v[0] = vt;
+        vm.prank(ALICE);
+        tr.exitVault(ALICE, ALICE, a, j, v, Transmuter.WithdrawAs.CDT);
+
+        assertEq(_combinedBalance(ALICE) - balBefore, 110e18, "F4: full stake delivered across both legs");
+    }
+
+    /// @notice F4 (core): under a genuine shortfall the exit must REVERT, not
+    ///         silently under-deliver. Pre-fix, the PAIRED fallback paid
+    ///         `pairedBal + min(remaining, cdtFree)` and returned successfully,
+    ///         burning the user's full stake for a partial payout.
+    ///
+    /// @dev    The insolvent state is synthesized by burning from the
+    ///         contract. This asserts the GUARD's behaviour; it does not
+    ///         claim a specific economic path reaches this state — see
+    ///         audit/artifacts-2026-07/07-FOLLOWUP-2026-07-30.md (F4), which
+    ///         records reachability as unproven.
+    function test_exitVault_F4_revertsOnShortfallInsteadOfSilentUnderpay() public {
+        _enterMixed(ALICE, 50e18, 50e18); // stake 100
+
+        // Drain the pool to 20 CDT + 20 paired: available (40) < stake (100).
+        vm.startPrank(OWNER);
+        cdt.grantRole(cdt.BURNER_ROLE(), OWNER);
+        paired.grantRole(paired.BURNER_ROLE(), OWNER);
+        cdt.burn(address(tr), 30e18);
+        paired.burn(address(tr), 30e18);
+        vm.stopPrank();
+
+        uint256 sharesBefore = _seniorShares(ALICE, ASSET);
+        uint256 balBefore = _combinedBalance(ALICE);
+
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = ASSET;
+        j[0] = false;
+        v[0] = sharesBefore;
+
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.ExitPayoutShortfall.selector, 100e18, 40e18));
+        tr.exitVault(ALICE, ALICE, a, j, v, Transmuter.WithdrawAs.PAIRED);
+
+        // The revert must leave the position intact — the pre-fix behaviour
+        // burned all 100 of stake and delivered only 40.
+        assertEq(_seniorShares(ALICE, ASSET), sharesBefore, "F4: shares NOT burned on a reverted exit");
+        assertEq(_combinedBalance(ALICE), balBefore, "F4: no partial payout");
+    }
+
+    /// @notice F4: a shortfall must not be met by dipping into the
+    ///         senior-refill escrow. Pre-fix, PROPORTIONAL sized
+    ///         `cdtOut = stake * cdtFree / totalBal`, which exceeds `cdtFree`
+    ///         whenever `stake > totalBal` — reopening C6 under stress.
+    function test_exitVault_F4_proportionalShortfallDoesNotDipIntoEscrow() public {
+        // Build a funded escrow exactly as the C6 regression does.
+        _enterMixed(ALICE, 10e18, 10e18);
+        vm.prank(CDP);
+        tr.absorbFromSenior(ASSET, 120e18); // residual 100 → epoch 1
+
+        vm.startPrank(REVDIST);
+        cdt.approve(address(tr), 100e18);
+        tr.refillSeniorClaim(ASSET, 100e18);
+        vm.stopPrank();
+        uint256 escrowBefore = tr.seniorRefillEscrow();
+        assertEq(escrowBefore, 100e18, "escrow funded");
+
+        // CAROL enters, then the free pool is drained beneath her stake so the
+        // only CDT left to reach for is the escrow.
+        // NB: CAROL funds 100e18 but her REDEEMABLE stake is ~83.33e18, not
+        // 100e18 — `absorbFromSenior` zeroed `total_staked` while leaving
+        // ALICE's 20e18 shares alive, so CAROL mints 1:1 and is immediately
+        // diluted 20/120. Derived below rather than asserted as a magic number.
+        _enterMixed(CAROL, 5e18, 95e18);
+        vm.startPrank(OWNER);
+        paired.grantRole(paired.BURNER_ROLE(), OWNER);
+        paired.burn(address(tr), paired.balanceOf(address(tr)));
+        vm.stopPrank();
+        assertEq(paired.balanceOf(address(tr)), 0, "paired leg drained");
+
+        uint256 vt = _seniorShares(CAROL, ASSET);
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = ASSET;
+        j[0] = false;
+        v[0] = vt;
+
+        // Pin the SELECTOR AND ARGS. A bare `vm.expectRevert()` here would stay
+        // green on an arithmetic panic, an intent-gate revert or a
+        // rate-assurance failure — in the one test whose entire thesis is
+        // *which* error fires. `available` is the escrow-free CDT because the
+        // paired leg was just burned to zero.
+        (uint256 supply, uint256 staked) = tr.trancheStates(ASSET, false);
+        uint256 stake = (vt * staked) / supply;
+        uint256 available = cdt.balanceOf(address(tr)) - escrowBefore;
+        assertLt(available, stake, "precondition: the pool cannot cover CAROL's stake");
+
+        vm.prank(CAROL);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.ExitPayoutShortfall.selector, stake, available));
+        tr.exitVault(CAROL, CAROL, a, j, v, Transmuter.WithdrawAs.PROPORTIONAL);
+
+        assertEq(_seniorShares(CAROL, ASSET), vt, "F4: shares survived the rejected exit");
+        assertGe(
+            cdt.balanceOf(address(tr)),
+            escrowBefore,
+            "F4/C6: escrow still physically backed after the rejected exit"
+        );
+        assertEq(tr.seniorRefillEscrow(), escrowBefore, "escrow counter untouched");
+    }
+
+    /// @notice F4 REGRESSION: `paired_ == address(0)` is a supported config
+    ///         (ctor NatSpec: "zero ⇒ swap disabled"). The F4 guard hoists a
+    ///         `pairedAsset.balanceOf` above all three withdrawal branches;
+    ///         unguarded, that reverts on the compiler's extcodesize check and
+    ///         bricks EVERY exit in such a deployment — deposits become
+    ///         permanently unwithdrawable.
+    ///
+    ///         HISTORY: `DeployFullSystem.s.sol` hardcoded `address(0)` here
+    ///         until PAIRED_ASSET was wired, so this was the shape every
+    ///         deployment the repo could produce. It is now an explicitly
+    ///         supported *alternative* mode rather than the default — which is
+    ///         why these tests build the zero-paired Transmuter by hand instead
+    ///         of leaning on the script.
+    ///
+    ///         Fail-first check (verified): drop the `address(pairedAsset) ==
+    ///         address(0)` ternary from the hoisted `pairedBal` read in
+    ///         `exitVault` and all three modes below fail with a bare
+    ///         `EvmError: Revert`.
+    function test_exitVault_F4_zeroPairedDeploymentCanStillExit() public {
+        _assertZeroPairedExitWorks(Transmuter.WithdrawAs.CDT);
+    }
+
+    /// @notice Same shipped config, PROPORTIONAL. With `pairedBal == 0` the
+    ///         guard gives `available == cdtFree`, so `cdtOut = stake*cdtFree /
+    ///         cdtFree == stake` and `pairedOut == 0` — the whole payout is CDT
+    ///         and the `pairedOut > 0` send is skipped.
+    function test_exitVault_F4_zeroPairedDeploymentProportional() public {
+        _assertZeroPairedExitWorks(Transmuter.WithdrawAs.PROPORTIONAL);
+    }
+
+    /// @notice Same shipped config, PAIRED. `pairedBal >= stake` is false for
+    ///         any non-zero stake, so this falls to the `cdtFree >= stake` arm
+    ///         and settles entirely in CDT.
+    function test_exitVault_F4_zeroPairedDeploymentPaired() public {
+        _assertZeroPairedExitWorks(Transmuter.WithdrawAs.PAIRED);
+    }
+
+    /// @dev Drives a full deposit→exit round trip against a `paired ==
+    ///      address(0)` Transmuter. All three `WithdrawAs` modes must settle
+    ///      100% in CDT in that config — with `pairedBal == 0` the F4 guard
+    ///      gives `available == cdtFree`, so `available >= stake` implies
+    ///      `cdtFree >= stake` and every branch takes its CDT-first arm — so
+    ///      all three are covered rather than just the sharpest.
+    function _assertZeroPairedExitWorks(Transmuter.WithdrawAs mode) internal {
+        Transmuter trZero =
+            new Transmuter(OWNER, GOV, _defaultConfig(), IERC20(address(cdt)), IERC20(address(0)));
+        // NB: read the role id BEFORE the prank — `vm.prank` targets the next
+        // CALL, and `cdt.BURNER_ROLE()` would otherwise consume it.
+        bytes32 burner = cdt.BURNER_ROLE();
+        vm.prank(OWNER);
+        cdt.grantRole(burner, address(trZero));
+
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = ASSET;
+        j[0] = false;
+        v[0] = 100e18;
+
+        vm.startPrank(ALICE);
+        cdt.approve(address(trZero), 100e18);
+        trZero.enterVault(ALICE, 100e18, 0, a, j, v, bytes32(0));
+        vm.stopPrank();
+        assertEq(cdt.balanceOf(address(trZero)), 100e18, "pool funded in CDT only");
+        assertEq(trZero.seniorRefillEscrow(), 0, "no escrow reserved");
+
+        v[0] = trZero.userTranches(ALICE, ASSET, false);
+        assertGt(v[0], 0, "ALICE holds the whole tranche");
+
+        uint256 before = cdt.balanceOf(ALICE);
+        vm.prank(ALICE);
+        trZero.exitVault(ALICE, ALICE, a, j, v, mode);
+
+        // Assert the EFFECT, not just the absence of a revert (§7.3).
+        assertEq(cdt.balanceOf(ALICE) - before, 100e18, "F4: ALICE recovered her full stake in CDT");
+        assertEq(cdt.balanceOf(address(trZero)), 0, "F4: pool fully drained to the exiting user");
+    }
+
+    // -----------------------------------------------------------------
+    // F5 — drawForLiquidation must not pay out of the senior-refill escrow
+    //
+    // `_transmuteCore`'s paired→CDT leg nets `seniorRefillEscrow` before
+    // paying; `drawForLiquidation` did not. It is the only other CDT outflow
+    // sized against pool balance, so it could push `cdt.balanceOf` below the
+    // escrow counter — unbacking it and bricking `claimRefill`.
+    // -----------------------------------------------------------------
+
+    address internal constant LIQ = address(0x7171);
+
+    /// @dev Funds an escrow of `seniorPortion` CDT and returns it, leaving the
+    ///      pool's free CDT deliberately thin relative to the escrow.
+    function _fundEscrow(uint256 seniorPortion) internal returns (uint256) {
+        vm.prank(CDP);
+        tr.absorbFromSenior(ASSET, 120e18); // residual 100 → epoch 1
+        vm.startPrank(REVDIST);
+        cdt.approve(address(tr), seniorPortion);
+        tr.refillSeniorClaim(ASSET, seniorPortion);
+        vm.stopPrank();
+        return tr.seniorRefillEscrow();
+    }
+
+    /// @notice F5: a liquidation draw that would reach past the escrow-free CDT
+    ///         is CLAMPED to what the pool may lawfully pay, leaving the escrow
+    ///         physically backed. It must NOT revert — the consumer
+    ///         (LqProfileRegistry:1577) credits `filled += got` for a partial
+    ///         `got`, and a revert would brick the whole liquidation walk for
+    ///         every bidder in the slot, not just the short leg.
+    function test_drawForLiquidation_F5_clampsToEscrowFreeCdtWithoutReverting() public {
+        // Pool funded mostly in PAIRED, so free CDT is small next to the escrow.
+        _enterMixed(ALICE, 10e18, 10e18);
+        uint256 escrow = _fundEscrow(100e18);
+        assertEq(escrow, 100e18, "escrow funded");
+
+        // CAROL's position is paired-heavy: her stake is large but the CDT
+        // backing it is not, so a CDT draw must reach for the escrow.
+        _enterMixed(CAROL, 5e18, 95e18);
+
+        vm.prank(OWNER);
+        tr.setLiquidationConsumer(LIQ);
+
+        uint256 cdtBefore = cdt.balanceOf(address(tr));
+        uint256 free = cdtBefore > escrow ? cdtBefore - escrow : 0;
+        uint256 ask = free + 1e18; // deliberately beyond the free balance
+
+        uint256 consumerBefore = cdt.balanceOf(LIQ);
+        vm.prank(LIQ);
+        uint256 drawn = tr.drawForLiquidation(CAROL, ASSET, false, ask);
+
+        // Under-fill, not revert, and not a raid on the escrow.
+        assertEq(drawn, free, "F5: draw clamped to the escrow-free CDT");
+        assertLt(drawn, ask, "F5: this is the partial-fill path");
+        assertEq(cdt.balanceOf(LIQ) - consumerBefore, drawn, "F5: consumer received exactly `drawn`");
+        assertGe(cdt.balanceOf(address(tr)), escrow, "F5: escrow still physically backed");
+        assertEq(tr.seniorRefillEscrow(), escrow, "escrow counter untouched");
+    }
+
+    /// @notice F5: the escrow guard must not break ordinary draws. A draw
+    ///         within the escrow-free CDT still pays the consumer in full —
+    ///         asserted on the CONSUMER'S BALANCE, not the return value.
+    ///
+    /// @dev    POSITIVE CONTROL, not a regression test: `free` (110e18) is an
+    ///         order of magnitude above `want` (10e18), so this passes with the
+    ///         F5 clamp removed entirely. It proves the clamp does no harm; it
+    ///         proves nothing about the clamp binding. See
+    ///         `..._F5_clampsToEscrowFreeCdtWithoutReverting` (clamp binds) and
+    ///         `..._F5_guardIgnoresRequestAndTestsClampedDraw` (over-ask is
+    ///         honoured, never refused) for the tests that pin the behaviour.
+    function test_drawForLiquidation_F5_ordinaryDrawStillPaysConsumerInFull() public {
+        // ALICE's position is consumed by the absorb that opens the haircut
+        // epoch, so the drawee must join AFTER the refill.
+        _enterMixed(ALICE, 10e18, 10e18);
+        uint256 escrow = _fundEscrow(20e18);
+        // `_fundEscrow` returns the GLOBAL counter and `refillSeniorClaim` caps
+        // at the outstanding hole. Unasserted, a fixture drift that closes the
+        // hole would make this 0, `free` would become the whole balance, and
+        // the closing `assertGe(balance, escrow)` would decay to `>= 0` —
+        // green while exercising no escrow at all.
+        assertEq(escrow, 20e18, "escrow actually funded");
+        _enterMixed(CAROL, 100e18, 0); // CDT-funded stake of 100
+
+        vm.prank(OWNER);
+        tr.setLiquidationConsumer(LIQ);
+
+        uint256 cdtBefore = cdt.balanceOf(address(tr));
+        uint256 free = cdtBefore - escrow;
+        uint256 want = 10e18; // comfortably within both CAROL's stake and `free`
+        assertGt(free, want, "precondition: escrow-free CDT covers the draw");
+
+        uint256 consumerBefore = cdt.balanceOf(LIQ);
+        vm.prank(LIQ);
+        uint256 drawn = tr.drawForLiquidation(CAROL, ASSET, false, want);
+
+        assertEq(drawn, want, "draw honoured in full");
+        assertEq(cdt.balanceOf(LIQ) - consumerBefore, drawn, "F5: consumer received exactly `drawn`");
+        assertEq(cdt.balanceOf(address(tr)), cdtBefore - drawn, "F5: pot fell by exactly `drawn`");
+        assertGe(cdt.balanceOf(address(tr)), escrow, "F5: escrow remains backed");
+    }
+
+    /// @notice F5 NEVER-REFUSE: an over-ask must be CLAMPED and honoured, never
+    ///         rejected. The consumer may lawfully request far more than the
+    ///         escrow-free CDT — it sizes requests off believed depth and relies
+    ///         on the documented partial fill (`ILqTransmuterDraw`,
+    ///         LiqQueue.sol) to under-deliver. Here every clamp in the function
+    ///         binds at once (`staked`, the escrow-free balance, then
+    ///         `userBal`), and the draw must still come back non-zero.
+    ///
+    ///         This is the regression test for the clamp-not-revert decision
+    ///         itself. Restoring the earlier `revert DrawExceedsFreeCdt` design
+    ///         fails it here (ask 511e18 against 11e18 free), which is the
+    ///         cheapest possible alarm for a change that would otherwise brick
+    ///         a whole liquidation walk in production.
+    ///
+    ///         It is NOT a regression test for the escrow clamp itself — with
+    ///         that clamp deleted, `userBal` alone keeps this draw inside the
+    ///         free balance. `..._F5_clampsToEscrowFreeCdtWithoutReverting`
+    ///         covers that.
+    ///
+    ///         Relationships are asserted, not magic numbers, so the test keeps
+    ///         its meaning if the fixture amounts are retuned.
+    function test_drawForLiquidation_F5_guardIgnoresRequestAndTestsClampedDraw() public {
+        _enterMixed(ALICE, 10e18, 10e18);
+        uint256 escrow = _fundEscrow(100e18);
+        assertEq(escrow, 100e18, "escrow funded");
+
+        // BOB joins AFTER the haircut with a deliberately tiny position, so the
+        // entitlement clamps bind hard and `drawn` lands far below `free`.
+        _enterMixed(BOB, 1e18, 0);
+
+        vm.prank(OWNER);
+        tr.setLiquidationConsumer(LIQ);
+
+        uint256 cdtBefore = cdt.balanceOf(address(tr));
+        uint256 free = cdtBefore - escrow;
+        uint256 ask = free + 500e18; // wildly over-asks, as the queue may
+
+        uint256 consumerBefore = cdt.balanceOf(LIQ);
+        vm.prank(LIQ);
+        uint256 drawn = tr.drawForLiquidation(BOB, ASSET, false, ask);
+
+        // The whole point: the ASK exceeded free CDT, yet the clamped draw did
+        // not, so the guard stayed silent instead of reverting.
+        assertGt(ask, free, "precondition: request exceeds escrow-free CDT");
+        assertGt(drawn, 0, "F5: draw was honoured, not refused");
+        assertLt(drawn, ask, "F5: entitlement clamps did bind");
+        assertLe(drawn, free, "F5: what survived the clamps fits in free CDT");
+
+        // Effects, not just the return value.
+        assertEq(cdt.balanceOf(LIQ) - consumerBefore, drawn, "F5: consumer received exactly `drawn`");
+        assertEq(cdt.balanceOf(address(tr)), cdtBefore - drawn, "F5: pot fell by exactly `drawn`");
+        assertGe(cdt.balanceOf(address(tr)), escrow, "F5: escrow still physically backed");
+        assertEq(tr.seniorRefillEscrow(), escrow, "escrow counter untouched");
+    }
+
+    /// @notice F4 PAIRED middle arm: `pairedBal < stake` but `cdtFree >= stake`
+    ///         settles the WHOLE stake in CDT. Uncovered until now — the only
+    ///         other PAIRED test reverts at the guard and never reaches the
+    ///         branch, and the pre-existing happy-path test takes the
+    ///         `pairedBal >= stake` arm.
+    ///
+    ///         Live code as of the PAIRED_ASSET wiring in
+    ///         `DeployFullSystem.s.sol`: while paired was hardcoded to
+    ///         `address(0)` this arm was unreachable, because `pairedBal == 0`
+    ///         forces `available == cdtFree` and the caller would have taken the
+    ///         first arm. Wiring USDC makes it reachable.
+    ///
+    /// @dev    COVERAGE, not a regression test (§7.1): F4 restructured this arm
+    ///         but did not change its behaviour — pre-fix it computed the same
+    ///         `cdtFree >= stake` check inside the `else`. It would pass with
+    ///         F4 reverted. It is here because the diff rewrote the arm and
+    ///         nothing exercised it, not because it pins a fixed bug.
+    function test_exitVault_F4_pairedFallsBackToCdtWhenPairedThin() public {
+        // ALICE's stake is 100 (80 CDT + 20 paired). BOB adds CDT-only depth so
+        // the pool's escrow-free CDT clears her whole stake while the paired
+        // leg stays thin — that is exactly the middle arm's condition.
+        _enterMixed(ALICE, 80e18, 20e18);
+        _enterMixed(BOB, 50e18, 0);
+        assertEq(tr.seniorRefillEscrow(), 0, "no escrow reserved");
+        assertLt(paired.balanceOf(address(tr)), 100e18, "precondition: paired leg is thin");
+        assertGe(cdt.balanceOf(address(tr)), 100e18, "precondition: CDT alone covers the stake");
+
+        uint256 vt = _seniorShares(ALICE, ASSET);
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = ASSET;
+        j[0] = false;
+        v[0] = vt;
+
+        uint256 cdtBefore = cdt.balanceOf(ALICE);
+        uint256 pairedBefore = paired.balanceOf(ALICE);
+        vm.prank(ALICE);
+        tr.exitVault(ALICE, ALICE, a, j, v, Transmuter.WithdrawAs.PAIRED);
+
+        // Entire payout in CDT, none in paired — this is the arm under test.
+        assertEq(cdt.balanceOf(ALICE) - cdtBefore, 100e18, "F4: full stake settled in CDT");
+        assertEq(paired.balanceOf(ALICE), pairedBefore, "F4: paired leg untouched");
+        assertEq(paired.balanceOf(address(tr)), 20e18, "F4: pool kept its paired");
+    }
+
+    /// @notice F4 PAIRED combined arm: neither leg alone covers the stake, so
+    ///         the payout is split — ALL available paired plus the CDT
+    ///         remainder, summing to exactly `stake`.
+    ///
+    /// @dev    COVERAGE, not a regression test (§7.1). Pre-fix this arm sized
+    ///         the CDT leg as `min(stake - pairedBal, cdtFree)`; whenever the
+    ///         new guard passes, `stake - pairedBal <= cdtFree`, so that `min`
+    ///         returns the same value and the SUCCESS path is byte-identical.
+    ///         What F4 changed is the FAILURE path — pre-fix, a shortfall was
+    ///         silently truncated here instead of reverting, and that behaviour
+    ///         is pinned by
+    ///         `test_exitVault_F4_revertsOnShortfallInsteadOfSilentUnderpay`.
+    ///         This test exists because the diff rewrote the arm and nothing
+    ///         exercised its success path.
+    function test_exitVault_F4_pairedCombinesWhenNeitherLegCoversAlone() public {
+        _enterMixed(ALICE, 60e18, 40e18); // stake 100: 60 CDT + 40 paired
+
+        // Neither leg alone covers the 100 stake; together they cover it exactly.
+        assertEq(cdt.balanceOf(address(tr)), 60e18, "CDT leg alone cannot cover 100");
+        assertEq(paired.balanceOf(address(tr)), 40e18, "paired leg alone cannot cover 100");
+
+        uint256 vt = _seniorShares(ALICE, ASSET);
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = ASSET;
+        j[0] = false;
+        v[0] = vt;
+
+        uint256 cdtBefore = cdt.balanceOf(ALICE);
+        uint256 pairedBefore = paired.balanceOf(ALICE);
+        vm.prank(ALICE);
+        tr.exitVault(ALICE, ALICE, a, j, v, Transmuter.WithdrawAs.PAIRED);
+
+        // ALL the paired, then exactly the remainder in CDT — summing to stake.
+        assertEq(paired.balanceOf(ALICE) - pairedBefore, 40e18, "F4: entire paired leg paid out");
+        assertEq(cdt.balanceOf(ALICE) - cdtBefore, 60e18, "F4: CDT covers the exact remainder");
+        assertEq(
+            (paired.balanceOf(ALICE) - pairedBefore) + (cdt.balanceOf(ALICE) - cdtBefore),
+            100e18,
+            "F4: combined payout equals the full stake, no silent truncation"
+        );
+        assertEq(paired.balanceOf(address(tr)), 0, "pool paired fully consumed");
+        assertEq(cdt.balanceOf(address(tr)), 0, "pool CDT fully consumed");
+    }
+
+    /// @notice F4 MULTI-TRANCHE: the shortfall guard lives INSIDE the
+    ///         per-tranche loop and re-reads live balances each iteration, so
+    ///         an earlier tranche's payout can starve a later one. That makes a
+    ///         multi-tranche exit ALL-OR-NOTHING and, worse, ORDER-DEPENDENT:
+    ///         the same set of tranches succeeds or reverts depending on the
+    ///         order the caller happens to pass them in.
+    ///
+    ///         This is a user-visible consequence of F4 that nothing else
+    ///         covers — every other F4 test uses length-1 arrays. Documenting
+    ///         it in a test is the point: callers that batch tranche exits need
+    ///         to know a partial batch is not on offer.
+    function test_exitVault_F4_multiTrancheExitIsAllOrNothing() public {
+        // Two senior tranches, 50 CDT each. Pool holds 100 CDT, no paired.
+        bytes32[] memory a = new bytes32[](2);
+        bool[] memory j = new bool[](2);
+        uint256[] memory v = new uint256[](2);
+        a[0] = ASSET;
+        a[1] = ASSET2;
+        j[0] = false;
+        j[1] = false;
+        v[0] = 50e18;
+        v[1] = 50e18;
+
+        vm.startPrank(ALICE);
+        cdt.approve(address(tr), 100e18);
+        tr.enterVault(ALICE, 100e18, 0, a, j, v, bytes32(0));
+        vm.stopPrank();
+        assertEq(cdt.balanceOf(address(tr)), 100e18, "pool holds both stakes");
+
+        // Drain to 55 CDT: enough for ONE 50-stake leg, not both.
+        vm.startPrank(OWNER);
+        cdt.grantRole(cdt.BURNER_ROLE(), OWNER);
+        cdt.burn(address(tr), 45e18);
+        vm.stopPrank();
+        assertEq(cdt.balanceOf(address(tr)), 55e18, "pool covers one leg only");
+
+        uint256 sharesA = _seniorShares(ALICE, ASSET);
+        uint256 sharesB = _seniorShares(ALICE, ASSET2);
+        v[0] = sharesA;
+        v[1] = sharesB;
+
+        // Both legs at once: leg 0 pays 50, leaving 5 against leg 1's stake of
+        // 50. The guard fires on the SECOND iteration and unwinds leg 0 too.
+        uint256 balBefore = _combinedBalance(ALICE);
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.ExitPayoutShortfall.selector, 50e18, 5e18));
+        tr.exitVault(ALICE, ALICE, a, j, v, Transmuter.WithdrawAs.CDT);
+
+        // Whole tx reverted: leg 0's payout was rolled back with it.
+        assertEq(_seniorShares(ALICE, ASSET), sharesA, "leg 0 shares intact after the unwind");
+        assertEq(_seniorShares(ALICE, ASSET2), sharesB, "leg 1 shares intact");
+        assertEq(_combinedBalance(ALICE), balBefore, "no partial payout survived");
+        assertEq(cdt.balanceOf(address(tr)), 55e18, "pool untouched");
+
+        // The SAME tranche, exited alone, succeeds — proving the revert is a
+        // property of the batch, not of leg 0.
+        bytes32[] memory a1 = new bytes32[](1);
+        bool[] memory j1 = new bool[](1);
+        uint256[] memory v1 = new uint256[](1);
+        a1[0] = ASSET;
+        j1[0] = false;
+        v1[0] = sharesA;
+
+        vm.prank(ALICE);
+        tr.exitVault(ALICE, ALICE, a1, j1, v1, Transmuter.WithdrawAs.CDT);
+
+        assertEq(_combinedBalance(ALICE) - balBefore, 50e18, "solo exit of leg 0 pays in full");
+        assertEq(cdt.balanceOf(address(tr)), 5e18, "pool drained to the remainder");
+        assertEq(_seniorShares(ALICE, ASSET), 0, "leg 0 fully exited");
+    }
+
+    // -----------------------------------------------------------------
+    // C6 family — `repayUserDebt` is the third CDT outflow sized against
+    // the pool balance. `exitVault` (F4) and `drawForLiquidation` (F5)
+    // both net `seniorRefillEscrow`; this one did not, and unlike the
+    // liquidation path it is permissionless and gated by no pot clamp.
+    // -----------------------------------------------------------------
+
+    /// @notice A repay may not be funded out of the senior-refill escrow.
+    ///         Shares are burned against a fixed `cdtAmount` BEFORE the CDP
+    ///         pulls, and the function has no return channel, so it reverts
+    ///         (like `exitVault`) rather than clamping (like
+    ///         `drawForLiquidation`) — a silent partial repay would debit the
+    ///         user for debt that was never retired.
+    ///
+    ///         Fail-first: drop the `RepayExceedsFreeCdt` guard and the first
+    ///         leg below succeeds, leaving `cdt.balanceOf(tr)` at 99e18 against
+    ///         a 100e18 escrow — `claimRefill` then reverts on ERC20 balance
+    ///         for claimants who have already taken a haircut.
+    ///
+    ///         Both directions are asserted: the guard must FIRE on the
+    ///         over-reach and must NOT fire on a repay that fits exactly.
+    function test_repayUserDebt_C6_cannotRepayOutOfSeniorEscrow() public {
+        _enterMixed(ALICE, 10e18, 10e18);
+        uint256 escrow = _fundEscrow(100e18);
+        assertEq(escrow, 100e18, "escrow funded");
+
+        // CAROL is paired-heavy: her stake is large but the CDT backing it is
+        // not, so a CDT-denominated repay has to reach for the escrow.
+        _enterMixed(CAROL, 5e18, 95e18);
+
+        // Wire the CDP-repay mock LAST: `_fundEscrow` pranks as the `CDP`
+        // constant, so repointing `config.cdp_contract` before it would make
+        // `absorbFromSenior` fail its `onlyCdp` auth. The 14-day timelock skip
+        // is inert here — the haircut epoch and the escrow counter are both
+        // event-driven, not time-driven.
+        MockCdpRepay mockCdp = new MockCdpRepay(address(cdt));
+        vm.prank(OWNER);
+        tr.requestConfigChange(bytes32("transmuter.cdp"), abi.encode(address(mockCdp)));
+        skip(14 days + 1);
+        tr.executeConfigChange(bytes32("transmuter.cdp"));
+
+        uint256 cdtBefore = cdt.balanceOf(address(tr));
+        uint256 free = cdtBefore - escrow;
+        uint256 ask = free + 1e18;
+
+        uint256 sharesBefore = _seniorShares(CAROL, ASSET);
+        vm.prank(CAROL);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.RepayExceedsFreeCdt.selector, ask, free));
+        tr.repayUserDebt(7, ASSET, false, ask);
+
+        assertEq(_seniorShares(CAROL, ASSET), sharesBefore, "C6: shares survived the rejected repay");
+        assertEq(cdt.balanceOf(address(tr)), cdtBefore, "C6: no CDT left the pool");
+        assertGe(cdt.balanceOf(address(tr)), escrow, "C6: escrow still physically backed");
+        assertEq(tr.seniorRefillEscrow(), escrow, "escrow counter untouched");
+
+        // NOT over-restrictive: a repay that exactly exhausts the escrow-free
+        // CDT is still honoured, landing the pool exactly on the escrow line.
+        vm.prank(CAROL);
+        tr.repayUserDebt(7, ASSET, false, free);
+
+        assertEq(cdt.balanceOf(address(mockCdp)), free, "CDP pulled the full lawful repay");
+        assertEq(cdt.balanceOf(address(tr)), escrow, "C6: pool landed exactly on the escrow line");
+        assertGe(cdt.balanceOf(address(tr)), tr.seniorRefillEscrow(), "C6: escrow remains backed");
     }
 
 }

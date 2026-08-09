@@ -59,6 +59,32 @@ interface IAuctionViews {
         returns (bytes32 auctionAssetDenom, uint256 auctionAssetAmount, uint64 auctionStartTime, bool exists);
 }
 
+/// @title  ILtvDiscoSkinViews
+/// @notice Minimal read slice of `contracts/LtvDisco.sol` for the HP-40
+///         skin-in-the-game metric (W5). `backingDeposits` is the auto-generated
+///         getter for the public `mapping(bytes32 => BackingDeposit)`
+///         (LtvDisco.sol:294); tuple order mirrors the struct at
+///         LtvDisco.sol:161-170. Reading via public getters keeps the
+///         size-constrained LtvDisco (EIP-170 trio) from carrying extra bytecode.
+interface ILtvDiscoSkinViews {
+    function managedDepositKeysLength(address manager) external view returns (uint256);
+    function managedDepositKeysAt(address manager, uint256 i) external view returns (bytes32);
+    function depositBalanceOf(bytes32 depositKey) external view returns (uint256);
+    function backingDeposits(bytes32 key)
+        external
+        view
+        returns (
+            address user,
+            address manager,
+            address depositor,
+            address revenueDestination,
+            uint256 vaultTokens,
+            uint256 lastClaimedAt,
+            uint256 startTime,
+            bool exists
+        );
+}
+
 /// @title  FrontendLens
 /// @notice PORT-ONLY read-only aggregator. Gives the membrane-app EVM frontend
 ///         a one-call surface for (1) the full collateral basket + its live
@@ -300,6 +326,36 @@ contract FrontendLens {
                 out[j++] = LiveAuction({denom: candidates[i], amount: amount, startTime: startTime});
             }
         }
+    }
+
+    /// @notice HP-40 skin-in-the-game metric (W5, pure visibility — no mechanism
+    ///         change). A Disco manager's OWN capital in the tranches it manages
+    ///         (deposits where `user == manager`), its total managed TVL, and the
+    ///         ratio (WAD). "The same capital that eats collateral losses should
+    ///         be visible" to the depositors trusting its LTV — and, per HP-41,
+    ///         its cap votes. Iterates the manager's bounded managed-deposit set
+    ///         (capped per LTV-Mn, so this stays O(bounded)). Values are
+    ///         post-slash effective MBRN via `depositBalanceOf`.
+    /// @return ownCapital   effective MBRN the manager beneficially owns.
+    /// @return managedTvl   effective MBRN across all deposits it manages.
+    /// @return skinRatioWad ownCapital / managedTvl in 1e18 WAD (0 if TVL == 0).
+    function managerSkin(address disco, address manager)
+        external
+        view
+        returns (uint256 ownCapital, uint256 managedTvl, uint256 skinRatioWad)
+    {
+        ILtvDiscoSkinViews d = ILtvDiscoSkinViews(disco);
+        uint256 n = d.managedDepositKeysLength(manager);
+        for (uint256 i = 0; i < n; ++i) {
+            bytes32 key = d.managedDepositKeysAt(manager, i);
+            (address user,,,,,,, bool exists) = d.backingDeposits(key);
+            if (!exists) continue;
+            uint256 val = d.depositBalanceOf(key);
+            managedTvl += val;
+            if (user == manager) ownCapital += val;
+        }
+        // Floor division ⇒ understatement-safe (never over-reports skin).
+        skinRatioWad = managedTvl == 0 ? 0 : (ownCapital * 1e18) / managedTvl;
     }
 
     /// @dev Linear membership test over a small bounded array.

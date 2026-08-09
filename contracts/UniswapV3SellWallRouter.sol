@@ -162,15 +162,90 @@ contract UniswapV3SellWallRouter is MembraneAccessControl, ReentrancyGuard, ISel
         nonReentrant
         returns (uint256 cdtOut)
     {
-        SwapConfig storage cfg = swapConfig[tokenIn];
-        if (!cfg.exists) revert SellWallTokenUnconfigured(tokenIn);
-
         // Swap only what we actually hold: tolerates a fee-on-transfer `tokenIn`
         // (we received < amountIn) without a hard revert that would brick the
         // sell wall, and caps at `amountIn` so a stray donation isn't swapped.
         uint256 bal = IERC20(tokenIn).balanceOf(address(this));
         if (amountIn > bal) amountIn = bal;
         if (amountIn == 0) return 0;
+
+        cdtOut = _sellHeldToCdt(tokenIn, amountIn, minCdtOut, msg.sender);
+    }
+
+    /// @notice PERMISSIONLESS collateral→CDT conversion. Pulls `amountIn` of
+    ///         `tokenIn` from the caller, swaps it under the SAME oracle floor
+    ///         as the sell wall, and returns the CDT to the caller.
+    ///
+    /// @dev    WHY THIS IS SAFE TO BE PUBLIC WHILE `sellToCdt` IS NOT.
+    ///         `sellToCdt` swaps this contract's OWN balance and pays
+    ///         `msg.sender`. That is sound only because the CDP pushes the
+    ///         collateral and calls in the SAME transaction (`Cdp.sol:3836-3837`),
+    ///         so the caller is the rightful owner by construction. Opening that
+    ///         function would let anyone sweep residual balances — fee-on-transfer
+    ///         remainders and the stray donations its own balance-cap
+    ///         contemplates — and keep the proceeds.
+    ///
+    ///         This variant deletes the custodial surface: it swaps only what the
+    ///         caller just supplied, so there is nothing to steal. It is
+    ///         therefore STRICTLY SAFER than the vault path `onlyCdp` already
+    ///         permits, whose NatSpec accepts the threat model — "worst case a
+    ///         vault dumps its OWN reward tokens at the oracle-floored price".
+    ///         Here it is provably the caller's own token.
+    ///
+    ///         The oracle floor is NOT bypassable: `effMin = max(minCdtOut,
+    ///         floor)`, so a caller passing 0 still gets full protection. That is
+    ///         what makes this callable from a permissionless crank with no
+    ///         sandwich vector and no admin-set slippage.
+    /// @param  tokenIn    token to sell (must be `setSwapConfig`-wired)
+    /// @param  amountIn   amount pulled from `msg.sender`
+    /// @param  minCdtOut  caller's own floor; can only TIGHTEN the oracle floor
+    /// @return cdtOut     CDT delivered to `msg.sender`
+    function sellToCdtFrom(address tokenIn, uint256 amountIn, uint256 minCdtOut)
+        external
+        nonReentrant
+        returns (uint256 cdtOut)
+    {
+        if (amountIn == 0) return 0;
+        // Pull FIRST, then measure what actually landed, so a fee-on-transfer
+        // token cannot let the caller swap more than they delivered.
+        uint256 pre = IERC20(tokenIn).balanceOf(address(this));
+        IERC20(tokenIn).safeTransferFrom(msg.sender, address(this), amountIn);
+        uint256 received = IERC20(tokenIn).balanceOf(address(this)) - pre;
+        if (received == 0) return 0;
+
+        cdtOut = _sellHeldToCdt(tokenIn, received, minCdtOut, msg.sender);
+    }
+
+    /// @notice Oracle-priced value of `amountIn` of `tokenIn`, in CDT units.
+    ///         The same quantity `_sellHeldToCdt` prices its floor against.
+    /// @dev    Exposed so a caller can compute its OWN `minCdtOut` without
+    ///         wiring a second oracle. A liquidation-bidding vault needs this:
+    ///         it wins collateral at a premium `P` and MUST NOT sell below
+    ///         `value/(1+P)`, or the fill destroys value. Reverts on an unsafe
+    ///         price rather than returning a stale number, so a caller cannot
+    ///         accidentally build a floor on a price this contract would itself
+    ///         refuse to trade at.
+    function expectedCdtFor(address tokenIn, uint256 amountIn) external view returns (uint256) {
+        SwapConfig storage cfg = swapConfig[tokenIn];
+        if (!cfg.exists) revert SellWallTokenUnconfigured(tokenIn);
+        if (!oracle.isPriceSafe(cfg.denom)) revert SellWallOracleUnsafe(cfg.denom);
+        if (!oracle.isPriceSafe(cdtDenom)) revert SellWallOracleUnsafe(cdtDenom);
+        (uint256 priceIn,) = oracle.getPrice(cfg.denom);
+        (uint256 priceCdt,) = oracle.getPrice(cdtDenom);
+        if (priceIn == 0 || priceCdt == 0) revert SellWallOracleUnsafe(priceIn == 0 ? cfg.denom : cdtDenom);
+        return MembraneMath.mulRatio(amountIn, priceIn, priceCdt);
+    }
+
+    /// @dev Shared body: oracle floor + V3 exactInput. `amountIn` MUST already be
+    ///      held by this contract and attributable to `recipient`. One
+    ///      implementation on purpose — duplicated slippage logic is precisely
+    ///      the kind that drifts apart between call sites.
+    function _sellHeldToCdt(address tokenIn, uint256 amountIn, uint256 minCdtOut, address recipient)
+        internal
+        returns (uint256 cdtOut)
+    {
+        SwapConfig storage cfg = swapConfig[tokenIn];
+        if (!cfg.exists) revert SellWallTokenUnconfigured(tokenIn);
 
         // Price both legs off the manipulation-resistant oracle. Refuse to dump
         // at an unknown price (reverts the sell-wall step → position falls to the
@@ -193,7 +268,7 @@ contract UniswapV3SellWallRouter is MembraneAccessControl, ReentrancyGuard, ISel
         cdtOut = ISwapRouter(swapRouter).exactInput(
             ISwapRouter.ExactInputParams({
                 path: cfg.path,
-                recipient: msg.sender, // CDT goes straight to the CDP
+                recipient: recipient,
                 deadline: block.timestamp,
                 amountIn: amountIn,
                 amountOutMinimum: effMin

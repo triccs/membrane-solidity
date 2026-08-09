@@ -6,8 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {
     RevenueDistributor,
     ITransmuterRefill,
-    ITransmuterJuniorCredit,
-    ITransmuterSeniorCredit,
+    ITransmuterAddRevenue,
     IDiscoExcessYield
 } from "../contracts/RevenueDistributor.sol";
 import {MembraneAccessControl} from "../contracts/lib/AccessControl.sol";
@@ -18,15 +17,15 @@ import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 // Test stubs for cross-organ Phase D contracts
 // =====================================================================
 
-contract MockTransmuter is ITransmuterRefill, ITransmuterJuniorCredit, ITransmuterSeniorCredit {
+contract MockTransmuter is ITransmuterRefill, ITransmuterAddRevenue {
     uint256 public outstandingClaim;
     bytes32 public lastAsset;
     uint256 public lastSeniorPortion;
     uint256 public consumeOverride;
     bool public useOverride;
 
-    // Junior + senior credit ledger — populated by `creditJuniorRevenue`
-    // / `creditSeniorRevenue` (RDP-6 / RDP-7).
+    // Junior + senior credit ledger — populated by `addRevenue`
+    // (RDP-6 / RDP-7).
     mapping(bytes32 => uint256) public juniorCredited;
     mapping(bytes32 => uint256) public seniorCredited;
     uint256 public juniorTotalReceived;
@@ -74,21 +73,18 @@ contract MockTransmuter is ITransmuterRefill, ITransmuterJuniorCredit, ITransmut
         }
     }
 
-    function creditJuniorRevenue(bytes32 asset, uint256 amount) external override {
+    function addRevenue(bytes32 asset, bool junior, uint256 amount) external override {
         // Pull the offered CDT from the caller (RevenueDistributor approves).
         if (address(_cdt) != address(0)) {
             _cdt.transferFrom(msg.sender, address(this), amount);
         }
-        juniorCredited[asset] += amount;
-        juniorTotalReceived += amount;
-    }
-
-    function creditSeniorRevenue(bytes32 asset, uint256 amount) external override {
-        if (address(_cdt) != address(0)) {
-            _cdt.transferFrom(msg.sender, address(this), amount);
+        if (junior) {
+            juniorCredited[asset] += amount;
+            juniorTotalReceived += amount;
+        } else {
+            seniorCredited[asset] += amount;
+            seniorTotalReceived += amount;
         }
-        seniorCredited[asset] += amount;
-        seniorTotalReceived += amount;
     }
 
     function refillLargestFirst(uint256) external returns (uint256) { return 0; }
@@ -1390,7 +1386,7 @@ contract RevenueDistributorTest is Test {
 /// @notice A Transmuter mock that reverts on every entry-point. Used to
 ///         prove that the `distribute()` flow tolerates Transmuter
 ///         failures and clears every allowance it grants.
-contract RevertingTransmuter is ITransmuterRefill, ITransmuterJuniorCredit, ITransmuterSeniorCredit {
+contract RevertingTransmuter is ITransmuterRefill, ITransmuterAddRevenue {
     function refillSeniorClaim(bytes32, uint256) external pure returns (uint256) {
         revert("transmuter:refill");
     }
@@ -1403,12 +1399,8 @@ contract RevertingTransmuter is ITransmuterRefill, ITransmuterJuniorCredit, ITra
         return 1;
     }
 
-    function creditJuniorRevenue(bytes32, uint256) external pure override {
-        revert("transmuter:junior");
-    }
-
-    function creditSeniorRevenue(bytes32, uint256) external pure override {
-        revert("transmuter:senior");
+    function addRevenue(bytes32, bool junior, uint256) external pure override {
+        revert(junior ? "transmuter:junior" : "transmuter:senior");
     }
 }
 
@@ -1417,8 +1409,7 @@ contract RevertingTransmuter is ITransmuterRefill, ITransmuterJuniorCredit, ITra
 ///         catch branch clears allowance independently per-call.
 contract SelectiveRevertingTransmuter is
     ITransmuterRefill,
-    ITransmuterJuniorCredit,
-    ITransmuterSeniorCredit
+    ITransmuterAddRevenue
 {
     bool public revertRefill;
     bool public revertJunior;
@@ -1460,19 +1451,13 @@ contract SelectiveRevertingTransmuter is
         return revertRefill ? 1 : 0;
     }
 
-    function creditJuniorRevenue(bytes32, uint256 amount) external override {
-        if (revertJunior) revert("transmuter:junior");
+    function addRevenue(bytes32, bool junior, uint256 amount) external override {
+        if (junior && revertJunior) revert("transmuter:junior");
+        if (!junior && revertSenior) revert("transmuter:senior");
         if (address(_cdt) != address(0)) {
             _cdt.transferFrom(msg.sender, address(this), amount);
         }
-        juniorTotalReceived += amount;
-    }
-
-    function creditSeniorRevenue(bytes32, uint256 amount) external override {
-        if (revertSenior) revert("transmuter:senior");
-        if (address(_cdt) != address(0)) {
-            _cdt.transferFrom(msg.sender, address(this), amount);
-        }
-        seniorTotalReceived += amount;
+        if (junior) juniorTotalReceived += amount;
+        else seniorTotalReceived += amount;
     }
 }

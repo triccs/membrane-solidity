@@ -132,3 +132,230 @@ extended for it (PORT-ONLY per docs/W2-SCAFFOLD.md N4). Entries below in the
   as missing-Rust, nor the unwired seam as a dead/incomplete path. → Source: HP-1/19/35b;
   `docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md` §7 + W1/W3 workstream rows; branch
   `feat/remove-redemption-pricing` removal-scope inventory.
+
+## Curator layer — W3 (PORT-ONLY; added 2026-07-21)
+
+The redemption engine, the avoidance-rate source, and the LQ cross-asset profile system — all
+**no Rust / CosmWasm analogue** (honey-pot redesign, `docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md`
+§A9/§A11). Parity audits MUST NOT flag as drift. Same *what looks wrong → why intentional → source*
+shape.
+
+- **`RedemptionEngine` has no Rust counterpart; it can `slash` vaults, and it asks every exposed vault for
+  its full AUM-pro-rata share regardless of the vault's reported liquidity.** → PORT-ONLY fast-lane lender
+  liquidity (HP-3/6/8/25/38c). It walks the registry buckets ASCENDING (lowest realized-payment first),
+  pro-rata by AUM within each 0.5% bucket, bounded (MAX_WALK=32). **G9 (required ruleset):** redemption
+  always settles in USDC; the engine walks EVERY redemption-exposed (non-CDT) vault (`registry.redemptionExposed`)
+  and asks each for its AUM-pro-rata share capped by its own AUM — NOT by self-reported liquidity, so a
+  vault cannot dodge by reporting zero. A vault that can't source/swap USDC for its share is SLASHED the
+  shortfall (or the full allocation on revert — the engine try/catches so one vault can't DoS the walk).
+  **G2:** `serveRedemption` pulls ONLY the CDT it actually serves (1:1 at peg), so an under-serving vault
+  leaks nothing; the engine decrements `remaining` by `got`, and the unserved remainder backs a claim
+  exactly. **G1:** auth is `registry.redemptionEngine()` (single source of truth) — every listed vault is
+  redemption-wired by construction, cannot opt out. **G5:** claims are strict-FIFO seniority (`fulfillClaim`
+  only fills `nextSeniorClaim`); **G3:** `cancelClaim` lets a lender reclaim locked CDT. Do NOT flag the
+  slash-on-under-serve, the AUM-not-liquidity sizing, the walk over non-USDC vaults, or the FIFO seniority
+  as bugs. → Source: HP-3/6/8/25/38c; §A9; gaps G1/G2/G3/G5/G9.
+
+- **`CuratorRegistry.avoidanceRate()` is wired and returns STORED state that never reverts; it holds-last
+  when the discovery set is empty; and a sub-3% vault is ignored.** → It implements `IAvoidanceRateSource`
+  (HP-35/35b): the AUM-weighted `realizedRate` of the redemption-EXPOSED members of the LOWEST bucket that
+  has a QUALIFYING member, where **G4** requires a member to hold ≥ `MIN_AUM_DISCOVERY_BPS` (3%) of total
+  exposed AUM — a dust-only bucket is passed over to the next meaningful one, so a dust vault can neither set
+  nor drag the borrower rate (gaming it costs ≥3% of exposed TVL in bonded capital). Seeded to a 1% genesis
+  constant (§A11); refreshed on bucket mutations via an O(1) `_minNonEmptyBucket` hint. A stored read is
+  deliberately non-reverting so Cdp's hard-revert-on-wired-broken seam is safe; CDT-denominated vaults are
+  excluded via `redemptionExposed[]` (an `asset()==cdt` probe at `list()`). Do NOT flag the non-reverting
+  view, the CDT-vault exclusion, or the 3% floor. → Source: HP-35/35b; §A11; gap G4.
+
+- **Every curator asset-holding contract asserts `heldBalance >= trackedLedger` on its money paths and
+  reverts on a mismatch.** → Owner requirement (exploit tripwire): `RedemptionEngine._assertSolvent`
+  (cdt.balanceOf ≥ `claimedCdt`), `CuratorVault._checkHeldLedgers` (cdt ≥ `cdtBufferLedger`, asset ≥
+  `idleLedger`), `CuratorRegistry` `inv_bond_conservation` (cdt ≥ `totalBonded`). `>=` (not `==`) tolerates
+  donations and venue-deployed capital. A drain that bypasses the ledger trips these immediately. Do NOT
+  flag the strict guards as over-restrictive. → Source: owner requirement (state-vs-balance).
+
+- **`CuratorVault.settleProtocolPayment` force-converts the deposit-asset payment to CDT through the public
+  `transmute()` path (paying the HP-13 utilization fee) rather than a fee-exempt vault rail.** → OWNER
+  RULING 2026-07-21: payment is not allowed in any asset but CDT; a vault must convert, and the conversion
+  cost reducing the recorded CDT IS the intended "reduced realized margin ⇒ moves up the redemption queue"
+  penalty. A CDT vault (`asset()==cdt`) records directly. Do NOT flag the fee as a leak, nor propose a
+  fee-exempt conversion rail (the fee is the mechanism). → Source: owner ruling; supersedes the M2 W4-defer
+  NatSpec note.
+
+- **`LqProfileRegistry` is a standalone, unconsumed contract with an `ILqPot` seam that may be
+  `address(0)`.** → PORT-ONLY LQ cross-asset profile infrastructure (HP-50/51/52/52b/53), a faithful port
+  of `specs/quint/solidity_lift/lq_profiles.qnt` gated by the HP-54 gas profiling (C=32 confirmed). It is
+  STANDALONE by design in W3 — the transmuter/LiqQueue consumer wiring is W6 — so the escrow-pot seam is
+  intentionally settable-but-zero. **G10:** the value-moving liquidation paths (liquidateNative/Profile,
+  liquidationEvent) are gated `onlyLiquidator` (owner-set; the W6 consumer; zero disables liquidation);
+  registration + deposits stay permissionless. Its never-overstate safety is proven by the 10 Foundry
+  invariants mirroring the Quint model. Do NOT flag the zero pot seam / zero liquidator as an incomplete
+  wire (W6 wires both). → Source: HP-50/51/52/52b/53/54; §A9/§A11; gap G10; `docs/HP54-GAS-REPORT.md`.
+
+## Curator layer — W5 (PORT-ONLY; added 2026-07-22)
+
+Deposit-pro-rata supply-cap voting — **no Rust / CosmWasm analogue** (honey-pot redesign,
+`docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md` §A7 HP-41). Parity audits MUST NOT flag as drift.
+
+- **`DiscoCapVoting` is a SEPARATE contract that READS LtvDisco (deposit weights + lock state) and WRITES
+  a computed supply cap into the CDP through a new `Cdp.setVotedSupplyCap` seam; LtvDisco's bytecode is
+  unchanged.** → PORT-ONLY HP-41. It is separate BY DESIGN, not an oversight: LtvDisco is EIP-170-red and
+  has NO on-chain per-entity proposal storage or depositor enumeration (the Rust per-slot vote vector lives
+  off-chain, port plan decision #4, `LtvDisco.sol:234-235`), so the proposal ledger + append-only voter set
+  live in `DiscoCapVoting`. The applied cap is the deposit-weighted average of live proposals (Σ w·cap / Σ w,
+  mirroring `LtvDisco.queryAverageLTV` and `CuratorRegistry.avoidanceRate`). Do NOT flag the extra contract,
+  the CDP seam, or the off-chain-fed voter set as missing-Rust or an incomplete wire. → Source: HP-41; §A7.
+
+- **A fresh or exiting deposit confers ZERO cap-vote weight; EVERY cap move — up OR down — is bounded by a
+  continuously-accruing glide allowance; and a voted value above `MembraneConstants.SUPPLY_CAP_SANITY_BOUND`
+  is silently capped, never applied verbatim.** → The four HP-41 guardrails: (a) `committedWeight` counts
+  only deposits aged ≥ `COMMITMENT_PERIOD_S` (14d) and subtracts pending-unstake VT — a whale cannot
+  deposit→vote→exit; (b) **CONTINUOUS SYMMETRIC GLIDE** — `DiscoCapVoting._glideToward` moves the live CDP
+  cap toward the voted average by at most `prior · MAX_CAP_MOVE_PER_PERIOD_WAD (20%) · elapsed /
+  GLIDE_PERIOD_S (7d)`, identically in BOTH directions, with `elapsed` clamped to `MAX_ACCRUAL_S` (one
+  period). There is NO cadence gate and NO `EpochNotElapsed` error — `applyCap` is freely callable by anyone
+  at any time and simply moves by whatever has accrued (zero elapsed ⇒ zero movement, returned quietly);
+  (c) `SUPPLY_CAP_SANITY_BOUND` is an OVERFLOW-SANITY bound (`type(uint128).max`), NOT an economic ceiling —
+  clamped in `DiscoCapVoting` AND re-enforced in `Cdp.setVotedSupplyCap` (defense in depth); (d) the HP-40
+  skin metric (`FrontendLens.managerSkin`) is emitted in `CapVoted` and returned by `voteOf`, so a cap vote
+  is never read without the proposer's skin. `Cdp.setSupplyCapVoter` is SET-ONCE and the seam reverts
+  `NotSupplyCapVoter` while unwired. Do NOT flag the zero-weight-fresh-deposit, the RATE-LIMITED DECREASE,
+  the no-op early return in `applyCap`, the absence of a cadence gate, or the `MAX_ACCRUAL_S` clamp as bugs
+  — they are the mitigation. → Source: HP-41 (a)-(d); §A7; `specs/CAPITAL_LOSS_SURFACE.md` HP-A11.
+
+- **OWNER RULING 2026-07-25 (SECOND, SUPERSEDING) — the cap is a CONTINUOUS SYMMETRIC GLIDE.** Owner,
+  verbatim: *"shouldnt it work like the LTVs that accrue overtime. I dont think we can make the decreases
+  instant, if the manager wants to exit they're gonna have to withdraw. Any instant changes make the
+  mechanism risky and having slow accrual simply means managers can't vote near the edge of risk in the
+  first place."* This REVERSES the asymmetric clamp shipped earlier the SAME DAY in `c6c7fed` (see the
+  superseded entry below). Rationale, so nobody reinstates instant decreases: (1) **the cap was never the
+  risk-EXIT tool — WITHDRAWAL is.** Cutting a cap only blocks NEW borrowing; it does not touch a single unit
+  of existing debt, so the "instant crisis response" the asymmetry bought was largely illusory. (2) **Instant
+  movement in ANY direction is a WEAPON** — vote low, fire the cut, revote high. (3) **Slow movement in BOTH
+  directions is the DISCIPLINING mechanism**: if you cannot yank a cap back, you do not vote near the edge of
+  risk in the first place. The precedent is `LtvDisco.queryAverageLTV` (`contracts/LtvDisco.sol:1700`), a
+  PURE VIEW where the LTV *is* `assetTotalMbrn / assetTotalVT` — continuous, no epoch, no apply step. Caps
+  need an EXPLICIT glide because a cap vote has a degree of freedom the LTV lacks: the WEIGHT is
+  capital-bound (14-day cooldown to exit) but the VOTED NUMBER is free, so it can flip without moving any
+  capital. The property this buys: **the applied cap is a TIME-INTEGRAL of the vote** — voting hard,
+  cranking, and reverting moves the cap by one tick of elapsed allowance (measured: a 75%-weight voter
+  swinging to ~0 and cranking one hour later moved the cap 0.119%). Only SUSTAINED conviction moves a cap.
+  Two clamps are load-bearing and must not be removed: `MAX_ACCRUAL_S = GLIDE_PERIOD_S` (idling a year must
+  not bank a year of allowance for one jump) and the `applied == prior` early return — now a CORRECTNESS
+  guard, not an anti-grief one, because stamping on a no-op would DISCARD accrued allowance and let anyone
+  freeze a cap by spamming. The ceiling ruling from the first 2026-07-25 entry STANDS and is now stronger:
+  nothing can jump in either direction. Do NOT re-introduce instant decreases, a cadence gate, or an economic
+  ceiling. → Source: dated owner ruling 2026-07-25 (second); HP-41 (b)/(c); §A7.
+
+- **SUPERSEDED (same day, 2026-07-25) — "asymmetric clamp and drop the ceiling."** Recorded for provenance
+  only; the clamp half was reversed hours later by the glide ruling above. Two properties of the ORIGINAL
+  HP-41 build were ruled defects: (1) the ±20%/7d clamp was SYMMETRIC, so it rate-limited RISK REDUCTION —
+  halving a cap took ~3 epochs (~21d) and a 90% cut ~10 epochs (~70d); the fix made decreases instant and
+  un-gated. **That half is DEAD** — see the glide ruling: the cap does not remove existing risk, so buying
+  instant cuts was not worth arming the vote-low/cut/revote-high weapon, and the resulting freely-callable
+  `applyCap` had to be defended with a cadence-gate carve-out that the glide simply does not need.
+  (2) There is NO governance in this system, so the immutable economic ceiling `MAX_SUPPLY_CAP = 1e30` (only
+  ≈1e12 whole units of an 18-decimal asset) was a wall nobody could ever move; it was renamed
+  `SUPPLY_CAP_SANITY_BOUND` and raised to `type(uint128).max`, where only a bug can reach it. **That half
+  STANDS.** → Source: dated owner ruling 2026-07-25 (first, clamp half superseded); HP-41 (b)/(c); §A7.
+
+## Curator layer — W6 Stage 3 (PORT-ONLY; added 2026-07-22, REWORKED 2026-07-24)
+
+Transmuter tranche CDT as VIRTUAL bids INSIDE the LiquidationQueue — **no Rust / CosmWasm analogue**
+(honey-pot redesign, `docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md` §A9 HP-46B/47/49/51,
+`docs/W6-TRANSMUTER-LIQUIDATOR-DESIGN.md`). Parity audits MUST NOT flag as drift.
+PORT-ONLY N4 — the `.qnt` specs are intentionally NOT extended for it.
+
+> **REVERTED, DO NOT RE-PROPOSE.** Commit `6175c3c` built HP-45: a separate cascade step
+> `LiquidationEngine._step4b_lqProfileBackstop` with an engine-side 1/5/10% premium schedule
+> (`_tierPremiumWad`), running after the whole LiqQueue step. **HP-49 supersedes HP-45**, and the
+> 2026-07-24 rework reverted the engine to byte-identical-to-pre-Stage-3
+> (`git diff 6175c3c~1 -- contracts/LiquidationEngine.sol` is EMPTY). If a review finds an engine
+> cascade step, a `_tierPremiumWad`, an `ILqProfileBackstop`/`ITransmuterBackstop` interface, an
+> `engine.setLqBackstop`, or an `LqBackstopRecycled` event, that is STALE ARTIFACT, not current design.
+
+- **`LiqQueue.totalBidSupply(asset)` now reports MORE CDT than the queue physically escrows: escrowed
+  native bids PLUS transmuter-backed VIRTUAL depth whose CDT sits in the Transmuter pot.** → This IS
+  the W6 seam (HP-49: "its liquidity simply sits in the LQ"). It is deliberately the view the
+  LiquidationEngine already uses to size the collateral it seizes (`LiquidationEngine.sol:1542-1545`),
+  which is precisely why the engine needs NO change. The virtual component is clamped live to
+  `pot × 80%` (`LqProfileRegistry.potUsable`, backed by `TranchePotAdapter.usableCdt`), so the view can
+  only ever UNDERSTATE. `escrowedBidSupply(asset)` exposes the pre-W6 number for tooling. Do NOT flag
+  "supply > CDT balance" as a solvency bug — the gap is pot-backed and pulled at fill.
+  → Source: HP-49/51; `LiqQueue.totalBidSupply` docstring.
+
+- **Inside `LiqQueue.liquidate`, a slot's consumption is split PRO-RATA between escrowed native bids and
+  the transmuter's virtual bid, and the virtual leg's collateral does NOT go through the per-bid
+  Liquity P/S attribution — it is summed and sent to ONE beneficiary (`lqRecycleSink`).** → F2: the
+  transmuter's position is AGGREGATE (pot/share-rate), so there is no per-user bid to attribute to.
+  What IS shared is the RATE: `vColl / vFilled == nColl / nFilled` in every slot (the owner's explicit
+  requirement — "transmuter held deposits should get collateral splits the same way LQ held deposits
+  do"), asserted by `invariant_same_premium_same_prorata_rate`
+  (`test/invariants/LqVirtualBidInvariants.t.sol`). The native remainder flows through the UNCHANGED
+  `_drainSlot`/`_partialDraw` P/S path. Do NOT flag the single-beneficiary routing as broken
+  attribution, nor the pro-rata split as a new priority order — the two legs are PEERS in the slot.
+  → Source: HP-44a/46B/49 F2.
+
+- **The premium is the DEPOSITOR'S ELECTION and lives nowhere in code.** → `Transmuter.toggleLqBid(
+  asset, junior, amount, tier)` writes the registry `(asset, tier)` slot, which IS the LiqQueue
+  `(asset, premium)` slot — mapped 1:1. There is no premium schedule, no owner lever, no
+  per-liquidation input; the bound is structural (`LiqQueue.MAX_PREMIUM` = 50 and the queue's per-asset
+  `maxPremium`). This satisfies HP-47 "premium fixed/bounded, not discretionary". Do NOT flag the
+  absence of a premium schedule as a missing mapping — the reverted HP-45 build was the only thing that
+  ever had one. → Source: HP-47/49.
+
+- **The virtual leg draws tranche CDT from the Transmuter pot, and the drawn CDT is "off-book" (it never
+  touches the tranche `total_staked`/`vault_token_supply` ledger); the LiqQueue then burns it alongside
+  escrowed bidder CDT in ONE burn.** → Intended HP-51 double-dip: the CDT stays in the pot backing
+  swaps/exits until a fill, then `drawForLiquidation` moves exactly the fill amount to the QUEUE (the
+  wired `liquidationConsumer`; rate-assurance-gated Transmuter-side, but vacuously — the ledger is not
+  mutated, so the share rate stays FLAT on the draw). HP-47 JUNIOR-FIRST: junior capacity
+  (`trancheStates(asset,true).total_staked`) is drained before senior. The burn is the existing
+  LiqQueue STEP-5 burn and is backed by a real debt decrement — the same number is returned as
+  `amountReceived`, becomes the engine's `totalRepaid` → `_lastResult.debtRepaid` → `Cdp`'s LIFO drain
+  (`Cdp._applyPartialLiquidation`, `contracts/Cdp.sol:2221-2240`). No new BURNER_ROLE grant: the queue
+  already held it. Do NOT flag the off-book draw as an untracked leak. → Source: HP-49/51;
+  `Transmuter.drawForLiquidation` docstring.
+
+- **`LqProfileRegistry.liquidateVirtual` can return STRICTLY LESS than asked (including 0), and the
+  queue silently shrinks that slot's consumption instead of reverting.** → By design: the fill is
+  re-clamped to the LIVE `pot × 80%`, so a pot drained by swaps/exits between advertisement and fill
+  deflates the fill (partial, NEVER phantom). Understatement is the safe direction. `liquidateVirtual`
+  returns 0 rather than reverting on every "nothing to consume" path so an empty slot cannot revert an
+  otherwise-good liquidation. Note it deliberately consumes ONLY the transmuter's aggregate seed — NOT
+  the batched `liquidationEvent`, which would also sweep the registry's permissionless `seedNative`
+  pool and `registerProfile`'d cohorts, none of which is CDT the queue can draw. Do NOT flag the
+  under-ask fill as a shortfall bug, nor the unused `liquidationEvent` as dead code (it remains the
+  standalone/model surface with its own invariants). → Source: HP-50/51.
+
+- **The won collateral is NOT auctioned synchronously; it is PUSHED to `lqRecycleSink` (the Auction) and
+  the proceeds return through the existing RevenueDistributor→`Transmuter.addRevenue` path
+  (epoch-deferred).** → HP-46 Option B, resolved F3, still deferred after the rework because the auth
+  wall is unchanged: `Auction.startAuction` auth is `owner | positionsContract | stakingContract`
+  (`contracts/Auction.sol:420-423`) and the LiqQueue is none of them, so the sink consumes the
+  pre-pushed collateral in its trusted-top-up mode. `LqVirtualFilled(...)` records the fill and its
+  collateral for the keeper. With no sink wired (or in accounting-only mode) the winnings are parked in
+  the queue's `claimableCollateral` ledger. The `RevenueDistributor`→Transmuter credit hooks being
+  Phase-D stubs is a PRE-EXISTING gap, not W6's. A same-block direct-to-tranche path is the documented
+  v2 option. Do NOT flag the deferred/keeper-mediated recycle as an incomplete wire.
+  → Source: HP-46B; `docs/W6-...-DESIGN.md` F3.
+
+- **The W3 redemption-engine periphery — `UniswapV3SellWallRouter.sellToCdtFrom` (pull-based public
+  sale path, `IPhaseD` extension), the `LqBidderVault` frozen-split claim accumulator + permissionless
+  `compound()` crank (gain-basis fee) + `claimPending` share roll, and the
+  `RuleVaultFactory`/`PassiveVenue4626`/DeploymentVault (AaveV3/USDe) periphery — has NO Rust
+  analogue.** → PORT-ONLY by protocol-owner ruling 2026-08-09: rule-vault and router periphery are
+  Solidity-side surfaces; parity audits must NOT flag any of them as drift from `membrane-core`.
+  Landed in commits `5fd90e8` (router) and `b358875` (vault). → Source: protocol-owner ruling
+  2026-08-09; commit bodies of `5fd90e8`/`b358875`.
+
+- **`CuratorRegistry.bucketOf` clamps to `MAX_BUCKET_INDEX = 2000` (rates ≥1000% annualized collapse
+  into one top bucket), so extreme realized rates are indistinguishable above the cap.** → By design:
+  the cap is the Bug08 fix — an unclamped index lets a dust-AUM vault latch `_maxSeenBucket` near
+  1e27 and permanently out-of-gas every bucket walk (registry-wide DoS). The value 2000 is a hard code
+  cap (CAP-class), ratified by protocol-owner ruling 2026-08-09. Collapsing runaway rates loses
+  nothing for rate discovery: the G4 de-minimis AUM floor already excludes such vaults from setting
+  the avoidance rate. Worst-case walk is 2000 slots ≈ 4.2M gas — bounded, within a mainnet block. Do
+  NOT flag the top-bucket collapse as precision loss, nor the 2000 constant as arbitrary.
+  → Source: `contracts/CuratorRegistry.sol` (MAX_BUCKET_INDEX docstring); `test/regression/Bug08.t.sol`;
+  commit `4746847`; protocol-owner ruling 2026-08-09.

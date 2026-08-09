@@ -63,38 +63,23 @@ interface IDiscoExcessYield {
     function addExcessYield(bytes32 asset, uint256 amount) external;
 }
 
-/// @title  ITransmuterJuniorCredit
-/// @notice Mirrors `IPhaseD.ITransmuterJuniorCredit` so the local interface
-///         imports stay stable. RevenueDistributor SAFE-TRANSFERS the
-///         `juniorPortion` CDT to the Transmuter then calls this hook so the
-///         Transmuter can ledger the credit per asset (RDP-7 fix).
-interface ITransmuterJuniorCredit {
-    function creditJuniorRevenue(bytes32 asset, uint256 amount) external;
-}
-
-/// @title  ITransmuterSeniorCredit
-/// @notice Mirrors `IPhaseD.ITransmuterSeniorCredit`. Used by
-///         RevenueDistributor to push the senior remainder after the
-///         haircut-refill priority is satisfied (RDP-6 fix).
-interface ITransmuterSeniorCredit {
-    function creditSeniorRevenue(bytes32 asset, uint256 amount) external;
-}
-
-/// @title  ICdpDebtSource
-/// @notice Minimal read of the CDP's public `debtContract` var, used by
-///         `takeRevenueFromBasket` to resolve the Debt organ through the
-///         already-trusted CDP address (no separate Debt config slot —
-///         mirrors the Rust config, which stores only `cdp_contract`).
-interface ICdpDebtSource {
-    function debtContract() external view returns (address);
-}
-
-/// @title  IDebtBasketRevenue
-/// @notice `Debt.takeRevenue()` — drains `basket.pending_revenue`, mints
-///         that CDT to this contract, returns the amount. Auth'd on this
-///         contract's address (Rust cdp/src/contract.rs:411-457).
-interface IDebtBasketRevenue {
-    function takeRevenue() external returns (uint256);
+/// @title  ITransmuterAddRevenue
+/// @notice Mirrors `IPhaseD.ITransmuterAddRevenue`. The Transmuter's single
+///         per-tranche revenue entrypoint (`Transmuter.addRevenue`, the
+///         Rust-parity port of `Transmuter::AddRevenue`). RevenueDistributor
+///         grants a scoped allowance and the Transmuter pulls via
+///         `Tokenfactory.pull` → `safeTransferFrom` (RDP-6 / RDP-7).
+/// @dev    PORT HISTORY: this replaces a `creditJuniorRevenue` /
+///         `creditSeniorRevenue` pair that was declared here and in
+///         `IPhaseD` but never implemented by any Transmuter. Every tranche
+///         credit therefore reverted on an unknown selector, was swallowed
+///         by the try/catch in `_creditTrancheRevenue`, and the CDT was
+///         parked in `heldTransmuter{Junior,Senior}For` where `flushHeld`
+///         retried the same missing selector forever. Tests missed it
+///         because each supplied its own mock implementing the dead
+///         interface — there was no test against a real Transmuter.
+interface ITransmuterAddRevenue {
+    function addRevenue(bytes32 asset, bool junior, uint256 amount) external;
 }
 
 /// @title  RevenueDistributor
@@ -130,7 +115,7 @@ interface IDebtBasketRevenue {
 ///         - R-7: `ReentrancyGuard` is inherited; `distribute()`,
 ///           `absorbFromReserve()`, `recordRevenue()` are guarded.
 ///         - RDP-6 / RDP-7: junior and senior remainders are now routed via
-///           `creditJuniorRevenue` / `creditSeniorRevenue` when the Transmuter
+///           `addRevenue(asset, junior, amount)` when the Transmuter
 ///           target is wired; otherwise TODO log + CDT remains in escrow.
 contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -454,10 +439,10 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     // Revenue intake
     // -----------------------------------------------------------------
 
-    /// @notice Record CDT revenue for `asset`. The Debt contract's
-    ///         `takeRevenue()` (or another allow-listed organ) mints CDT to
-    ///         this address; this function is the bookkeeping entrypoint
-    ///         used to attribute the deposit.
+    /// @notice Record CDT revenue for `asset`. The CDP's repay path (or
+    ///         another allow-listed organ) transfers real CDT to this
+    ///         address; this function is the bookkeeping entrypoint used to
+    ///         attribute the deposit to a collateral denom.
     /// @dev    The CDT is assumed to already be in this contract (mint-to or
     ///         pull-pattern depending on the caller); we only update the
     ///         per-asset attribution and the epoch accumulator. The actual
@@ -504,42 +489,20 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         _checkInvariants();
     }
 
-    /// @notice Attribution key for basket interest revenue auto-pulled by
-    ///         `distribute` — the canonical CDT denom key used across
-    ///         deploys (Quint `canonical_asset` in revenue_flow.qnt).
-    bytes32 public constant BASKET_REVENUE_ASSET = bytes32("CDT");
-
-    /// @notice Pull the Debt basket's accrued interest revenue into this
-    ///         contract and record it under `BASKET_REVENUE_ASSET`. Runs
-    ///         automatically at the top of `distribute(BASKET_REVENUE_ASSET)`
-    ///         — there is deliberately NO standalone external pull
-    ///         entrypoint. Protocol-owner ruling 2026-07-12: the Rust
-    ///         `take_revenue_from_basket` execute existed as a
-    ///         governance-triggered pull; with no governing DAO the port
-    ///         folds the pull into the distribution flow, which is also
-    ///         what the Rust distribution entrypoint itself does
-    ///         (revenue-distributor/src/contract.rs:1000-1014 calls
-    ///         take_revenue_from_basket internally before distributing).
-    /// @dev    Debt.takeRevenue() (auth'd to this contract; Rust
-    ///         cdp/src/contract.rs:411-457) mints `drained` CDT here and
-    ///         returns the amount — used in place of Rust's reply-handler
-    ///         balance delta. Zero-drain is a no-op so a fresh system's
-    ///         `distribute` probe reverts with exactly `ZeroAmount` (the
-    ///         deploy-conformance signal that the pull chain is wired).
-    ///         Hard-reverts on a broken chain — a silent skip here would
-    ///         recreate the orphaned-revenue bug this replaces (RDP-15).
-    function _pullBasketRevenue() internal returns (uint256 drained) {
-        if (cdpContract == address(0)) revert ZeroAddress();
-        address debtSource = ICdpDebtSource(cdpContract).debtContract();
-
-        drained = IDebtBasketRevenue(debtSource).takeRevenue();
-        if (drained == 0) return 0;
-
-        // Same accumulators `recordRevenue` writes.
-        perAssetRevenueAttribution[BASKET_REVENUE_ASSET] += drained;
-        epochRevenueAccumulation[BASKET_REVENUE_ASSET] += drained;
-        emit RevenueDeposited(BASKET_REVENUE_ASSET, drained, debtSource);
-    }
+    // NOTE (supersedes the 2026-07-12 protocol-owner ruling): there is no
+    // `BASKET_REVENUE_ASSET` key and no `_pullBasketRevenue` auto-pull any
+    // more. Both existed because `Debt.basket.pending_revenue` was a second,
+    // independently-accrued interest ledger that had to be MINTED into
+    // existence and then keyed under the canonical CDT denom — a key that is
+    // not a registered collateral, so the junior/senior legs could never
+    // credit it and the disco leg silently swallowed it.
+    //
+    // Revenue is now COLLECTED, not minted: `Cdp.repay` splits a repayment
+    // into principal (burned) and interest (forwarded here as real CDT and
+    // attributed per collateral denom via `recordRevenue`), mirroring Rust
+    // `credit_burn_rev_msg` (cdp/src/positions.rs:3683-3812). So by the time
+    // `distribute(asset)` runs, `epochRevenueAccumulation[asset]` is already
+    // populated under REAL collateral keys and needs no pull step.
 
     // -----------------------------------------------------------------
     // Distribution — quint/organs/revenue_distributor.qnt:165-194
@@ -561,8 +524,8 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     ///           4. seniorPortion → call `transmuter.refillSeniorClaim` (when
     ///              set); the consumed portion flows to the haircut claim,
     ///              the remainder distributes normally via
-    ///              `creditSeniorRevenue`.
-    ///           5. juniorPortion → `transmuter.creditJuniorRevenue`.
+    ///              `addRevenue(asset, junior=false, ...)`.
+    ///           5. juniorPortion → `transmuter.addRevenue(asset, junior=true, ...)`.
     ///           6. discoPortion (or lender-routed share) →
     ///              `discoExcessYield.addExcessYield`.
     ///         BAD_DEBT_WATERFALL.md §5 mandates step 4 BEFORE step 5+6.
@@ -575,15 +538,11 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     ///         (RDP-2 verified mathematically).
     /// @custom:cite contracts/revenue-distributor/src/contract.rs:341-465
     function distribute(bytes32 asset) external nonReentrant returns (uint256 distributedTotal) {
-        // [STEP D-0: basket-revenue auto-pull (RDP-15 fix)]
-        // Distributing the canonical CDT key first realizes any pending
-        // Debt-basket interest into the epoch accumulator, mirroring the
-        // Rust distribution flow's internal take_revenue_from_basket call.
-        if (asset == BASKET_REVENUE_ASSET) {
-            _pullBasketRevenue();
-        }
-        // [/STEP D-0]
-
+        // [STEP D-0 removed: revenue arrives pre-attributed via
+        //  `recordRevenue` from the CDP's repay path — see the note above
+        //  `distribute`'s section header. `asset` is always a real
+        //  collateral denom now, which is what the Transmuter's
+        //  `addRevenue` and LtvDisco's pools both require.]
         uint256 amount = epochRevenueAccumulation[asset];
         if (amount == 0) revert ZeroAmount();
 
@@ -715,7 +674,7 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         // [STEP D-6: senior haircut refill priority (BAD_DEBT_WATERFALL.md §5)]
         // Call BEFORE crediting the senior tranche normally. The consumed
         // portion is the haircut refill held in the Transmuter; the
-        // remainder distributes normally via `creditSeniorRevenue`.
+        // remainder distributes normally via `addRevenue(junior=false)`.
         //
         // WHY before the senior-normal credit: §5.2 specifies the
         // haircut-refill claim is FIFO-prioritized over new senior epoch
@@ -777,8 +736,8 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         // routes to the senior tranche normally. Rust source:
         // contracts/transmuter/src/contract.rs:199 (`AddRevenue {junior=false}`).
         //
-        // PORT NOTE: we approve+call the Transmuter's `creditSeniorRevenue`
-        // entrypoint (see IPhaseD.ITransmuterSeniorCredit). The Transmuter
+        // PORT NOTE: we approve+call the Transmuter's `addRevenue`
+        // entrypoint (see IPhaseD.ITransmuterAddRevenue). The Transmuter
         // pulls via `safeTransferFrom`; we approve `seniorOut` then call.
         // The held accrual `+= seniorOut` covers BOTH unset (seniorConsumed==0,
         // seniorOut==seniorPortion) AND wired-but-credit-reverted (seniorOut==
@@ -1062,7 +1021,7 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     /// @notice Approve + invoke the per-tranche credit hook on the Transmuter.
     /// @param  asset   per-collateral key.
     /// @param  amount  CDT amount to push (non-zero).
-    /// @param  junior  true → `creditJuniorRevenue`, false → `creditSeniorRevenue`.
+    /// @param  junior  true → junior tranche, false → senior tranche.
     /// @return success true on a successful credit; false if the Transmuter
     ///                  call reverted (allowance was force-cleared,
     ///                  `TrancheCreditFailed` was emitted, CDT stays here).
@@ -1085,23 +1044,13 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         // the call.
         address tm = address(transmuter);
         cdt.forceApprove(tm, amount);
-        if (junior) {
-            try ITransmuterJuniorCredit(tm).creditJuniorRevenue(asset, amount) {
-                success = true;
-            } catch {
-                // M1-RD-1: force-clear allowance on revert.
-                cdt.forceApprove(tm, 0);
-                emit TrancheCreditFailed(asset, /*junior=*/ true, amount);
-                return false;
-            }
-        } else {
-            try ITransmuterSeniorCredit(tm).creditSeniorRevenue(asset, amount) {
-                success = true;
-            } catch {
-                cdt.forceApprove(tm, 0);
-                emit TrancheCreditFailed(asset, /*junior=*/ false, amount);
-                return false;
-            }
+        try ITransmuterAddRevenue(tm).addRevenue(asset, junior, amount) {
+            success = true;
+        } catch {
+            // M1-RD-1: force-clear allowance on revert.
+            cdt.forceApprove(tm, 0);
+            emit TrancheCreditFailed(asset, junior, amount);
+            return false;
         }
         // Defense-in-depth: clear any residual allowance on success.
         if (cdt.allowance(address(this), tm) > 0) {

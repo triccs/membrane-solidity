@@ -46,6 +46,16 @@ contract MockReserveAbsorber is IRevDistReserveAbsorber {
     function absorbFromPendingRevenue(bytes32, uint256) external pure returns (uint256) { return 0; }
     function epochRevenueAccumulation(bytes32) external pure returns (uint256) { return 0; }
     function revenueSplit() external pure returns (uint256, uint256, uint256, uint256) { return (0, 0, 0, 0); }
+
+    // The CDP forwards the interest slice of a repayment here and attributes
+    // it per collateral denom. A mock missing this selector reverts `repay`
+    // itself — which is exactly how the shipped tranche-credit bug hid, so
+    // this mock ledgers it rather than no-op'ing.
+    mapping(bytes32 => uint256) public recordedRevenue;
+
+    function recordRevenue(bytes32 asset, uint256 amount) external {
+        recordedRevenue[asset] += amount;
+    }
 }
 
 contract MockDiscoQueue is ILtvDiscoQueueAuction {
@@ -407,7 +417,8 @@ contract CdpTest is Test {
             debt_cap: 1_000_000e18,
             base_interest_rate: 5e16,
             last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
+            circuit_breaker: false,
+            distribute_revenue: true
         });
 
         address predictedCdp = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1);
@@ -1696,13 +1707,12 @@ contract CdpTest is Test {
     // REMEDIATION (Stream 3.D revert): `test_Accrue_RevertWhenFrozen`
     // deleted — the persistent freeze flag is gone.
 
-    function test_AccrueGlobal_NoOp_WhenNoElapsed() public {
-        // Two back-to-back accrueGlobal calls — second is a no-op
-        // because Debt.accrueInterest reverts on elapsed == 0 but
-        // accrueGlobal short-circuits.
-        cdp.accrueGlobal();
-        cdp.accrueGlobal();
-    }
+    // REMEDIATION (revenue-collection port): `test_AccrueGlobal_NoOp_WhenNoElapsed`
+    // is deleted along with `accrueGlobal()` itself. There is no longer a
+    // global interest accumulator to tick — `Debt.basket.pending_revenue` is
+    // booked per-position from `_accruePosition`'s discounted figure, matching
+    // Rust (cdp/src/rates.rs:1280/1282). An elapsed-based global tick would
+    // double-book against the per-position accrual.
 
     // -----------------------------------------------------------------
     // SetAffiliate
@@ -1895,9 +1905,10 @@ contract CdpTest is Test {
 
     function test_View_PendingRevenue_FromDebtBasket() public {
         // Audit M-1 — `_assertCollateralRateAlignment` must read the
-        // live `Debt.basket.pending_revenue`.
-        cdp.accrueGlobal();
-        // The function ran without revert — the new reader path works.
+        // live `Debt.basket.pending_revenue`. `accrueGlobal()` is gone; an
+        // empty-id `accrue` exercises the same reader path.
+        cdp.accrue(address(this), new uint256[](0));
+        // The function ran without revert — the reader path works.
     }
 
     // -----------------------------------------------------------------
@@ -2114,5 +2125,80 @@ contract CdpTest is Test {
 
     function _callAssertNoDup(CdpInternal.Fund[] memory funds) external pure {
         CdpInternal.assertNoDuplicateFunds(funds);
+    }
+
+    // -----------------------------------------------------------------
+    // HP-41 — voted-supply-cap seam (DiscoCapVoting authorized writer)
+    // -----------------------------------------------------------------
+
+    function _capOf(bytes32 denom) internal view returns (uint256) {
+        uint256 idx = cdp.supplyCapIndex(denom);
+        if (idx == 0) return 0;
+        (, uint256 cap,,) = cdp.supplyCaps(idx - 1);
+        return cap;
+    }
+
+    function test_HP41_setSupplyCapVoter_setOnce() public {
+        address voter = address(0xF00D);
+        // Non-owner cannot wire.
+        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
+        cdp.setSupplyCapVoter(voter);
+
+        vm.startPrank(OWNER);
+        // Zero rejected.
+        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
+        cdp.setSupplyCapVoter(address(0));
+        // First wire sticks.
+        cdp.setSupplyCapVoter(voter);
+        assertEq(cdp.supplyCapVoter(), voter);
+        // Second wire rejected (SET-ONCE).
+        vm.expectRevert(Cdp.SupplyCapVoterAlreadyWired.selector);
+        cdp.setSupplyCapVoter(address(0xBEEF));
+        vm.stopPrank();
+    }
+
+    function test_HP41_setVotedSupplyCap_onlyVoter() public {
+        address voter = address(this);
+        // Unwired: seam reverts (never a silent no-op).
+        vm.expectRevert(abi.encodeWithSelector(Cdp.NotSupplyCapVoter.selector, voter));
+        cdp.setVotedSupplyCap(ATOM, 500e18);
+
+        vm.prank(OWNER);
+        cdp.setSupplyCapVoter(voter);
+
+        // Wired voter upserts the cap without disturbing accounting.
+        cdp.setVotedSupplyCap(ATOM, 777e18);
+        assertEq(_capOf(ATOM), 777e18, "voter upsert applies");
+
+        // A non-voter is rejected.
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(Cdp.NotSupplyCapVoter.selector, ALICE));
+        cdp.setVotedSupplyCap(ATOM, 1e18);
+    }
+
+    /// @dev The seam re-checks the OVERFLOW-SANITY bound (defense in depth), not
+    ///      an economic ceiling — owner ruling 2026-07-25 dropped the 1e30
+    ///      ceiling, so the only value this rejects is one no legitimate vote
+    ///      can produce.
+    function test_HP41_setVotedSupplyCap_sanityBoundEnforced() public {
+        vm.prank(OWNER);
+        cdp.setSupplyCapVoter(address(this));
+
+        // At the bound: allowed.
+        cdp.setVotedSupplyCap(ATOM, MembraneConstants.SUPPLY_CAP_SANITY_BOUND);
+        assertEq(_capOf(ATOM), MembraneConstants.SUPPLY_CAP_SANITY_BOUND);
+
+        // Above the sanity bound: rejected even from the wired voter.
+        uint256 over = MembraneConstants.SUPPLY_CAP_SANITY_BOUND + 1;
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Cdp.SupplyCapAboveSanityBound.selector, over, MembraneConstants.SUPPLY_CAP_SANITY_BOUND
+            )
+        );
+        cdp.setVotedSupplyCap(ATOM, over);
+
+        // A cap far above the OLD 1e30 economic ceiling is now perfectly legal.
+        cdp.setVotedSupplyCap(ATOM, 1e33);
+        assertEq(_capOf(ATOM), 1e33, "the old economic ceiling no longer binds");
     }
 }

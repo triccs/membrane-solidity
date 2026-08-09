@@ -23,6 +23,7 @@ import {
     ICdpAuctionShortfallHandler,
     ICdpView,
     IRevDistReserveAbsorber,
+    IRevDistRecordRevenue,
     ILtvDiscoQueueAuction,
     ITransmuterJuniorAbsorber,
     ITransmuterSeniorAbsorber,
@@ -69,9 +70,10 @@ interface ITransmuterPegSwap {
 ///
 /// @dev    Cross-organ integrations:
 ///         - Collateral.sol (Phase B): per-asset LTV + onboarding window.
-///         - Debt.sol (Phase B): `mintBorrow`, `accrueInterest`. (`takeRevenue`
-///           is NOT a CDP call — the RevenueDistributor auto-pulls it inside
-///           `distribute(bytes32("CDT"))`; RDP-15 fix 2026-07-12.)
+///         - Debt.sol (Phase B): `mintBorrow`, `recordAccruedInterest`,
+///           `settleRevenue`. (`takeRevenue` DELETED — revenue is no longer
+///           minted; the interest slice of each repayment is forwarded to the
+///           RevenueDistributor as real CDT from `repay`.)
 ///         - SystemDiscounts.sol (Phase C): `getDiscountFor` discount curve.
 ///         - RevenueDistributor.sol (Phase C): step 1 of bad-debt cascade.
 ///         - LtvDisco / Transmuter / LiquidationEngine: cross-organ surface
@@ -540,6 +542,13 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         lowest-bucket AUM-weighted rate (HP-35b).
     address public avoidanceRateSource;
 
+    /// @notice HP-41 — SET-ONCE authorized writer of deposit-voted supply
+    ///         caps (the `DiscoCapVoting` contract). While unwired
+    ///         (`address(0)`) the voted-cap seam reverts; caps are then only
+    ///         settable by the owner via `registerSupplyCap`. PORT-ONLY (N4):
+    ///         docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md §A7 HP-41.
+    address public supplyCapVoter;
+
     /// @notice REMEDIATION (Stream 4 / DV-2) — global venue ban registry.
     ///         A venue is banned protocol-wide (not per-position) when it
     ///         fails a liquidation recall: reverts in either
@@ -599,6 +608,12 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     error AffiliateFeeAboveMax(uint256 attempted, uint256 cap);
     error UnknownConfigField(bytes32 fieldId);
     error ZeroAmount();
+    /// @notice `forwardInterestRevenue` is a self-call helper, not public API.
+    error NotSelf();
+    /// @notice Interest was collected but the position has neither collateral
+    ///         nor a `borrowAsset` to attribute it to. Caught upstream, where
+    ///         the interest is burned as a last resort.
+    error NoAttributionKey();
     error UnregisteredCollateral(bytes32 denom);
     // ZeroAddress() inherited from MembraneAccessControl.
     error OracleNotSet();
@@ -654,6 +669,14 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     error VenueHasNoFunds(address venue);
     /// @notice `setAvoidanceRateSource` called after the source was wired.
     error AvoidanceRateSourceAlreadyWired();
+    /// @notice `setSupplyCapVoter` called after the voter was wired (HP-41).
+    error SupplyCapVoterAlreadyWired();
+    /// @notice `setVotedSupplyCap` called by a non-`supplyCapVoter` (HP-41).
+    error NotSupplyCapVoter(address caller);
+    /// @notice A cap write exceeded the overflow-sanity bound (HP-41 (c)). Not
+    ///         an economic ceiling — reaching this means a bug or a compromised
+    ///         cap writer, never a legitimate risk decision.
+    error SupplyCapAboveSanityBound(uint256 cap, uint256 bound);
     /// @notice REMEDIATION (Stream 4 / DV-2): venue is currently under
     ///         the post-failure global ban. Try again after `untilTimestamp`.
     error VenueGloballyBanned(address venue, uint64 untilTimestamp);
@@ -666,6 +689,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     event Withdraw(address indexed owner, uint256 indexed positionId, bytes32 asset, uint256 amount);
     event DebtIncreased(address indexed owner, uint256 indexed positionId, bytes32 asset, uint256 amount);
     event Repaid(address indexed owner, uint256 indexed positionId, uint256 amount);
+    /// @notice The revenue sink rejected a repayment's interest slice; it was
+    ///         burned instead so the repayment could still succeed. Monitor
+    ///         this — a steady stream means revenue is being destroyed.
+    event InterestRevenueForwardFailed(uint256 indexed positionId, uint256 amount);
     event PositionLiquidated(address indexed owner, uint256 indexed positionId);
     event PositionClosed(address indexed owner, uint256 indexed positionId);
     event InterestAccrued(uint256 indexed positionId, uint256 elapsed, uint256 grossInterest, uint256 discountedInterest);
@@ -696,6 +723,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     event AssetTokenUpdated(bytes32 indexed denom, address indexed previous, address indexed current);
     event RatesConfigUpdated(uint256 baseRate, uint256 maxRate, uint256 minRate);
     event AvoidanceRateSourceSet(address indexed source);
+    event SupplyCapVoterSet(address indexed voter);
+    event VotedSupplyCapApplied(bytes32 indexed denom, uint256 cap);
 
     /// @notice Emitted when an owner grants or revokes a position operator.
     /// @dev    PORT-ONLY periphery-enablement (position operators) — no Rust
@@ -991,6 +1020,42 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     // persists. There is therefore nothing to "clear".
 
     function registerSupplyCap(bytes32 denom, uint256 cap) external onlyOwner {
+        _writeSupplyCap(denom, cap);
+    }
+
+    /// @notice HP-41 — wire the SET-ONCE deposit-vote cap writer
+    ///         (`DiscoCapVoting`). Owner-only, SET-ONCE, following the
+    ///         `setAvoidanceRateSource` house style: reverts `ZeroAddress` on a
+    ///         zero arg and `SupplyCapVoterAlreadyWired` on a second set, so the
+    ///         cap-setter cannot be silently swapped under live collateral.
+    function setSupplyCapVoter(address voter) external onlyOwner {
+        if (voter == address(0)) revert ZeroAddress();
+        if (supplyCapVoter != address(0)) revert SupplyCapVoterAlreadyWired();
+        supplyCapVoter = voter;
+        emit SupplyCapVoterSet(voter);
+    }
+
+    /// @notice HP-41 — apply a deposit-weighted voted supply cap. Callable only
+    ///         by the wired `supplyCapVoter`. The overflow-sanity bound is
+    ///         re-enforced here (defense in depth: even a compromised voting
+    ///         contract cannot push a garbage cap above
+    ///         `SUPPLY_CAP_SANITY_BOUND`). That bound is NOT an economic
+    ///         ceiling — cap risk is bounded by the voting contract's
+    ///         increase-only rate limit and by the deposit-weighted vote
+    ///         itself. Upserts the cap without disturbing the live
+    ///         `current` / `debt_total` accounting.
+    function setVotedSupplyCap(bytes32 denom, uint256 cap) external {
+        if (msg.sender != supplyCapVoter) revert NotSupplyCapVoter(msg.sender);
+        if (cap > MembraneConstants.SUPPLY_CAP_SANITY_BOUND) {
+            revert SupplyCapAboveSanityBound(cap, MembraneConstants.SUPPLY_CAP_SANITY_BOUND);
+        }
+        _writeSupplyCap(denom, cap);
+        emit VotedSupplyCapApplied(denom, cap);
+    }
+
+    /// @dev Upsert a supply cap for `denom` — new caps start with zeroed
+    ///      `current`/`debt_total`; existing caps update only the `cap` field.
+    function _writeSupplyCap(bytes32 denom, uint256 cap) internal {
         if (supplyCapIndex[denom] == 0) {
             supplyCaps.push(SupplyCap({asset_denom: denom, cap: cap, current: 0, debt_total: 0}));
             supplyCapIndex[denom] = supplyCaps.length;
@@ -1860,18 +1925,36 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         if (effectiveAmount == 0) revert AmountAboveDebt(amount, currentDebt);
         // [/STEP 1]
 
-        // [STEP 2: pull CDT and burn against pending revenue]
-        // Audit C-1 fix. The caller sends `amount` (including excess);
-        // we burn `effectiveAmount` of it and refund the surplus.
+        // [STEP 2: pull CDT, split the payment interest-first, then burn the
+        //          principal and COLLECT the interest as real revenue]
+        // Audit C-1 fix. The caller sends `amount` (including excess); we
+        // consume `effectiveAmount` of it and refund the surplus.
+        //
+        // The split is computed exactly ONCE here — STEP 3's LIFO drain
+        // reuses `interestPaid` / `principalPortion` rather than recomputing
+        // the same min(), so the burn, the revenue collection, and the ledger
+        // decrements can never disagree.
+        //
+        // Rust ref: `credit_burn_rev_msg` (positions.rs:3683-3812) splits the
+        // repayment the same way — the interest slice becomes revenue, the
+        // principal slice is burned against the credit asset.
         IERC20 cdt = address(debtContract) != address(0)
             ? IERC20(address(debtContract.cdt()))
             : IERC20(address(0));
+        uint256 interestPaid = p.pending_interest >= effectiveAmount ? effectiveAmount : p.pending_interest;
+        uint256 principalPortion = effectiveAmount - interestPaid;
         if (address(cdt) != address(0)) {
-            // Pull the full amount, burn the effective portion, send the
-            // excess back. We pull first to keep CEI clean — burns and
-            // refund happen after the inbound transfer settles.
+            // Pull the full amount first to keep CEI clean — burns, the
+            // revenue forward, and the refund all happen after the inbound
+            // transfer settles.
             Tokenfactory.pull(cdt, msg.sender, address(this), amount);
-            Tokenfactory.burn(cdt, address(this), effectiveAmount);
+            // Principal is destroyed: it is the CDT the Debt organ minted.
+            if (principalPortion > 0) {
+                Tokenfactory.burn(cdt, address(this), principalPortion);
+            }
+            // NOTE: the interest slice is NOT routed here. It is protocol
+            // income and gets forwarded in STEP 3.5, AFTER the position state
+            // is drained — see the CEI note there.
             if (excess > 0) {
                 Tokenfactory.send(cdt, msg.sender, excess);
             }
@@ -1879,14 +1962,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [/STEP 2]
 
         // [STEP 3: LIFO drain — pending_interest first, then segments]
-        uint256 remaining = effectiveAmount;
-        if (p.pending_interest >= remaining) {
-            p.pending_interest -= remaining;
-            remaining = 0;
-        } else {
-            remaining -= p.pending_interest;
-            p.pending_interest = 0;
-        }
+        // `interestPaid` / `principalPortion` were fixed in STEP 2 against the
+        // same `p.pending_interest` value; reuse them verbatim so the drain
+        // and the revenue collection stay in lockstep (no double-count).
+        p.pending_interest -= interestPaid;
+        uint256 remaining = principalPortion;
         // H1: the system debt ledgers (creditMinted / totalBorrowedAgainstAsset /
         // debt_total) track PRINCIPAL only — they are incremented by principal at
         // borrow and never by accrued interest. `remaining` here (after draining
@@ -1926,6 +2006,22 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // popped early (before their natural expiry).
         _releaseFixedCaps(fx1, fx3, fx6, p);
         // [/STEP 3]
+
+        // [STEP 3.5: forward the interest slice as revenue]
+        // CEI: this is the LAST external call that touches another organ, and
+        // it runs only after every mutation to `p` above has settled — so a
+        // re-entrant view of this position sees fully-drained state, not a
+        // half-repaid one. `repay` is `nonReentrant` besides, but the ordering
+        // means correctness does not depend on that guard alone.
+        //
+        // Interest is NOT destroyed (unless revenue distribution is off): it
+        // is protocol income forwarded to the RevenueDistributor as real CDT.
+        // This replaces the deleted `Debt.takeRevenue()` mint — Rust never
+        // mints for revenue (cdp/src/contract.rs:441-452).
+        if (interestPaid > 0 && address(cdt) != address(0)) {
+            _collectInterestRevenue(p, cdt, interestPaid);
+        }
+        // [/STEP 3.5]
 
         // [STEP 4: cross-organ bookkeeping]
         _retireDebt(principalPaid);
@@ -2129,6 +2225,15 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
         delete p.rate_segments;
         delete p.peg_rate_segments; // peg-debt fix: full close must clear peg debt too
+        // WRITE-OFF PARITY: this `pending_interest` was booked into
+        // `Debt.basket.pending_revenue` at accrual time and will now NEVER be
+        // repaid, so it can never be collected either. Cancel it off the
+        // ledger before zeroing or `pending_revenue` is stranded forever (Rust
+        // cancels pending revenue against bad debt —
+        // membrane-core contracts/cdp/src/contract.rs:909-919).
+        if (p.pending_interest > 0 && address(debtContract) != address(0)) {
+            debtContract.settleRevenue(p.pending_interest);
+        }
         p.pending_interest = 0;
         _releaseFixedCaps(fx1, fx3, fx6, p); // H3: buckets now empty for this position
 
@@ -2184,12 +2289,20 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
         // [debt — LIFO drain by debtRepaid]
         uint256 remaining = debtRepaid;
+        // LEDGER PARITY: this interest slice was booked into
+        // `Debt.basket.pending_revenue` by `recordAccruedInterest`. It is
+        // being retired here by liquidation proceeds, so settle it or the basket
+        // ledger stays permanently inflated (nothing mints it any more).
+        uint256 interestDrained = p.pending_interest >= remaining ? remaining : p.pending_interest;
         if (p.pending_interest >= remaining) {
             p.pending_interest -= remaining;
             remaining = 0;
         } else {
             remaining -= p.pending_interest;
             p.pending_interest = 0;
+        }
+        if (interestDrained > 0 && address(debtContract) != address(0)) {
+            debtContract.settleRevenue(interestDrained);
         }
         // H1: ledgers track principal only — capture the principal portion
         // (debtRepaid minus the interest just drained) before the segment walk.
@@ -2312,10 +2425,18 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [/STEP 1]
 
         // [STEP 2: pull and burn CDT (audit C-5 fix)]
+        // The interest slice of `closeAmount` is COLLECTED revenue, exactly
+        // as in `repay` STEP 2 — the closer pays it in real CDT. Burning it
+        // would destroy stakers' revenue and leave `pending_revenue` stranded.
+        // Rust routes close/liquidation repayments through the same
+        // `credit_burn_rev_msg` split (cdp/src/positions.rs:3683-3812).
+        uint256 closeInterest = p.pending_interest >= closeAmount ? closeAmount : p.pending_interest;
         if (closeAmount > 0 && address(debtContract) != address(0)) {
             IERC20 cdt = IERC20(address(debtContract.cdt()));
             Tokenfactory.pull(cdt, msg.sender, address(this), closeAmount);
-            Tokenfactory.burn(cdt, address(this), closeAmount);
+            Tokenfactory.burn(cdt, address(this), closeAmount - closeInterest);
+            // The interest slice is forwarded in STEP 3.5, after the drain —
+            // see the CEI note there.
         }
         // [/STEP 2]
 
@@ -2360,6 +2481,14 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         }
         _retireDebt(principalPaid);
         // [/STEP 3]
+
+        // [STEP 3.5: forward the interest slice as revenue]
+        // CEI, matching `repay` STEP 3.5: the cross-organ call runs only after
+        // every mutation to `p` has settled.
+        if (closeInterest > 0 && address(debtContract) != address(0)) {
+            _collectInterestRevenue(p, IERC20(address(debtContract.cdt())), closeInterest);
+        }
+        // [/STEP 3.5]
 
         // [STEP 4: per-asset borrow ledger (audit M-7) — principal only (H1)]
         totalBorrowedAgainstAsset[borrowAsset] = CdpInternal.satSub(totalBorrowedAgainstAsset[borrowAsset], principalPaid);
@@ -2465,40 +2594,25 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         }
         // [/STEP 1]
 
-        // [STEP 2: global pending_revenue tick on Debt]
-        // The Debt organ holds the basket-level pending_revenue. After
-        // per-position accrual we tick the global accumulator. `elapsed`
-        // is computed server-side from `basket.last_accrued`.
-        if (address(debtContract) != address(0)) {
-            // Compute elapsed strictly inside Debt.accrueInterest — this
-            // function's only job here is to forward. Debt already reverts
-            // on `elapsed == 0` so back-to-back accrue calls are harmless.
-            // PORT NOTE: Debt.accrueInterest still accepts `elapsed` as a
-            // parameter — we feed the server-derived value to keep the
-            // interface stable. The previous caller-supplied form is dead.
-            Debt.Basket memory db = _readDebtBasket();
-            uint256 elapsed = block.timestamp - db.last_accrued;
-            if (elapsed > 0) {
-                debtContract.accrueInterest(elapsed);
-            }
-        }
-        // [/STEP 2]
+        // NOTE: the former STEP 2 ("global pending_revenue tick on Debt")
+        //       is DELETED. It called `Debt.accrueInterest(elapsed)`, which
+        //       recomputed interest from an aggregate
+        //       `cdt_minted * base_rate * elapsed` formula that bore no
+        //       relation to the per-position figures STEP 1 had just booked
+        //       — a second, unreconcilable interest ledger. `_accruePosition`
+        //       now books `basket.pending_revenue` directly with the same
+        //       `discounted` value it adds to `pending_interest`, exactly as
+        //       Rust does in one loop (rates.rs:1280-1282). There is no
+        //       global accumulator left to tick.
 
         _assertCollateralRateAlignment();
     }
 
-    /// @notice Backward-compat shim — accrue with no positions runs only
-    ///         the global Debt tick. Useful for keepers that don't track
-    ///         per-position state.
-    /// @dev    Audit C-4 — `elapsed` is derived, not caller-supplied.
-    function accrueGlobal() external nonReentrant notFrozen {
-        if (address(debtContract) != address(0)) {
-            Debt.Basket memory db = _readDebtBasket();
-            uint256 elapsed = block.timestamp - db.last_accrued;
-            if (elapsed > 0) debtContract.accrueInterest(elapsed);
-        }
-        _assertCollateralRateAlignment();
-    }
+    // NOTE: `accrueGlobal()` DELETED alongside the STEP 2 tick above. It was
+    //       a keeper shim whose only job was to drive the global accumulator
+    //       that no longer exists; with per-position booking there is nothing
+    //       to accrue without naming positions. Keepers must call
+    //       `accrue(owner, positionIds)`.
 
     // -----------------------------------------------------------------
     // Action — SetAffiliate (cdp.qnt:943-978)
@@ -2861,12 +2975,20 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [STEP 2: LIFO drain — pending_interest first, then rate segments
         //          from the tail. Mirrors `repay` Step 3.]
         uint256 remaining = toDrain;
+        // LEDGER PARITY: this interest slice was booked into
+        // `Debt.basket.pending_revenue` by `recordAccruedInterest`. It is
+        // being retired here by a venue recall, so settle it or the basket
+        // ledger stays permanently inflated (nothing mints it any more).
+        uint256 interestDrained = p.pending_interest >= remaining ? remaining : p.pending_interest;
         if (p.pending_interest >= remaining) {
             p.pending_interest -= remaining;
             remaining = 0;
         } else {
             remaining -= p.pending_interest;
             p.pending_interest = 0;
+        }
+        if (interestDrained > 0 && address(debtContract) != address(0)) {
+            debtContract.settleRevenue(interestDrained);
         }
         // H1: ledgers track principal only — capture the principal portion
         // (toDrain minus the interest just drained) before the segment walk.
@@ -3137,12 +3259,20 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         returns (uint256 principalDrained)
     {
         uint256 remaining = amount;
+        // LEDGER PARITY: this interest slice was booked into
+        // `Debt.basket.pending_revenue` by `recordAccruedInterest`. It is
+        // being retired here by a settlement drain, so settle it or the basket
+        // ledger stays permanently inflated (nothing mints it any more).
+        uint256 interestDrained = p.pending_interest >= remaining ? remaining : p.pending_interest;
         if (p.pending_interest >= remaining) {
             p.pending_interest -= remaining;
             remaining = 0;
         } else {
             remaining -= p.pending_interest;
             p.pending_interest = 0;
+        }
+        if (interestDrained > 0 && address(debtContract) != address(0)) {
+            debtContract.settleRevenue(interestDrained);
         }
         // H1: `remaining` after draining pending_interest is the principal
         // portion — the amount by which the system ledgers should decrease.
@@ -3208,6 +3338,151 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     function _retireDebt(uint256 amount) internal {
         if (amount != 0 && address(debtContract) != address(0)) {
             debtContract.decreaseOutstanding(amount);
+        }
+    }
+
+    /// @notice Collect the interest slice of a repayment as REAL revenue.
+    ///         The CDT is already sitting in this contract (pulled from the
+    ///         payer by the caller).
+    /// @dev    Mirrors Rust `credit_burn_rev_msg`
+    ///         (membrane-core contracts/cdp/src/positions.rs:3683-3812):
+    ///         when `basket.distribute_revenue` is set the interest is sent
+    ///         on to the revenue sink; when it is clear the whole repayment
+    ///         is burned. Either way the basket ledger is drawn down by
+    ///         `settleRevenue` (Rust decrements `pending_revenue` at :3783),
+    ///         so `pending_revenue` tracks UNCOLLECTED interest only.
+    /// @param  p            the position being repaid — its collateral mix
+    ///                      drives the per-asset revenue attribution.
+    /// @param  cdt          the CDT token handle.
+    /// @param  interestPaid the interest slice, > 0.
+    function _collectInterestRevenue(StoredPosition storage p, IERC20 cdt, uint256 interestPaid) internal {
+        // [STEP CIR-1: read the governance switch off the basket]
+        bool distribute = false;
+        if (address(debtContract) != address(0)) {
+            distribute = _readDebtBasket().distribute_revenue;
+        }
+        // [/STEP CIR-1]
+
+        // [STEP CIR-2: route the CDT. Interest is retained as revenue even when
+        //          the position has been stripped of ALL collateral (reachable
+        //          via `extractFrozenUsdc`, not via `liquidate` — see the note
+        //          in `_attributeRevenueByCollateral`), which falls back to the
+        //          position's `borrowAsset` for the attribution key. Burning is
+        //          the LAST resort only.]
+        if (distribute && address(revenueDistributor) != address(0)) {
+            // LIVENESS (critical): a failing revenue sink must NEVER block a
+            // repayment. A borrower who cannot repay gets liquidated, so the
+            // downside of a hard revert here is far worse than losing one
+            // epoch's revenue attribution. The send + per-asset attribution
+            // run inside a self-call so they either BOTH land or BOTH revert
+            // — otherwise a mid-loop failure would strand already-sent CDT at
+            // the distributor with only partial attribution.
+            //
+            // This mirrors how the RevenueDistributor already treats its own
+            // downstream sinks (`_creditTrancheRevenue` / `_creditDisco` both
+            // try/catch and emit a diagnostic rather than revert).
+            try this.forwardInterestRevenue(p.position_id, interestPaid) {
+                // delivered + attributed
+            } catch {
+                Tokenfactory.burn(cdt, address(this), interestPaid);
+                emit InterestRevenueForwardFailed(p.position_id, interestPaid);
+            }
+        } else {
+            // Rust's `!distribute_revenue` branch burns the full repayment.
+            Tokenfactory.burn(cdt, address(this), interestPaid);
+        }
+        // [/STEP CIR-2]
+
+        // [STEP CIR-3: draw the basket ledger down by what was collected]
+        if (address(debtContract) != address(0)) {
+            debtContract.settleRevenue(interestPaid);
+        }
+        // [/STEP CIR-3]
+    }
+
+    /// @notice Send the collected interest to the RevenueDistributor and
+    ///         attribute it per collateral denom, atomically.
+    /// @dev    EXTERNAL ONLY so `_collectInterestRevenue` can wrap it in
+    ///         try/catch and have a partial failure roll back cleanly — it is
+    ///         NOT part of the public surface. `onlySelf` is the whole auth
+    ///         model: no other caller can reach it, so it needs no further
+    ///         gating. Reverting here is caught upstream and the interest is
+    ///         burned instead; the repayment itself always succeeds.
+    function forwardInterestRevenue(uint256 positionId, uint256 amount) external {
+        if (msg.sender != address(this)) revert NotSelf();
+        StoredPosition storage p = _positions[positionId];
+        IERC20 cdt = IERC20(address(debtContract.cdt()));
+        Tokenfactory.send(cdt, address(revenueDistributor), amount);
+        _attributeRevenueByCollateral(p, amount);
+    }
+
+    /// @notice Split `amount` of collected interest revenue across the
+    ///         position's collateral assets by COLLATERAL VALUE WEIGHT and
+    ///         record each slice at the RevenueDistributor.
+    /// @dev    Weight math is identical to `_positionEffectiveRateView` —
+    ///         `weight_i = assetValue_i * 1e18 / collateralValue` — which is
+    ///         also how Rust attributes accrued interest per collateral
+    ///         (membrane-core contracts/cdp/src/rates.rs:1249-1280). The CDT
+    ///         MUST already have been transferred to the distributor.
+    ///         The LAST asset takes the remainder so the slices sum EXACTLY
+    ///         to `amount` (same dust idiom as Transmuter.sol:2184-2187).
+    function _attributeRevenueByCollateral(StoredPosition storage p, uint256 amount) internal {
+        uint256 n = p.collateral_assets.length;
+        IRevDistRecordRevenue sink = IRevDistRecordRevenue(address(revenueDistributor));
+
+        // A position can hold ZERO collateral yet still owe debt+interest.
+        // CORRECTION on how: NOT via `liquidate` — that asserts solvency on any
+        // non-frozen position it leaves open (Cdp.sol:2206), and zero collateral
+        // with residual debt is insolvent by definition, so the whole cascade
+        // would revert. The reachable path is `extractFrozenUsdc` (the USDC
+        // blacklist-auction settlement), which removes 100% of the frozen
+        // collateral and deliberately leaves the position insolvent — its own
+        // docstring says "that is intentional ... No solvency assertion here."
+        //
+        // The interest such a position owes is REAL earned revenue and must
+        // reach stakers when the owner repays; dropping it would silently
+        // destroy it. Fall back to `borrowAsset` — a registered collateral
+        // denom (gated by `Collateral.requireBorrowAllowed`) and the asset the
+        // debt was underwritten against, so it is the correct tranche.
+        //
+        // `p.borrowAsset` is never cleared (written only at Cdp.sol:1418 and
+        // :1595), so the `NoAttributionKey` revert below is unreachable in
+        // production today. Keep it: it is the backstop that lets
+        // `_collectInterestRevenue`'s try/catch guarantee a repayment can never
+        // be blocked by the revenue path.
+        if (n == 0) {
+            if (p.borrowAsset == bytes32(0)) revert NoAttributionKey();
+            sink.recordRevenue(p.borrowAsset, amount);
+            return;
+        }
+
+        uint256[] memory prices = _resolvePricesView(p);
+        uint256 cv = CdpInternal.collateralValue(_loadMemPosition(p), prices);
+        if (cv == 0) {
+            // No priced collateral to weight against — attribute the whole
+            // slice to the first asset rather than dropping it on the floor.
+            sink.recordRevenue(p.collateral_assets[0].asset_denom, amount);
+            return;
+        }
+
+        uint256 distributed = 0;
+        for (uint256 i = 0; i < n; ++i) {
+            CdpInternal.CAsset storage entry = p.collateral_assets[i];
+            uint256 portion;
+            if (i == n - 1) {
+                // Last receives the remainder to absorb rounding loss.
+                portion = CdpInternal.satSub(amount, distributed);
+            } else {
+                uint256 px = i < prices.length ? prices[i] : 0;
+                uint256 assetV =
+                    MembraneMath.mulRatio(px, entry.asset_amount, MembraneConstants.DECIMAL_FRACTIONAL);
+                uint256 weight = MembraneMath.mulRatio(assetV, MembraneConstants.DECIMAL_FRACTIONAL, cv);
+                portion = MembraneMath.mulRatio(amount, weight, MembraneConstants.DECIMAL_FRACTIONAL);
+                distributed += portion;
+            }
+            // `recordRevenue` reverts on a zero amount — skip empty slices.
+            if (portion == 0) continue;
+            sink.recordRevenue(entry.asset_denom, portion);
         }
     }
 
@@ -3331,6 +3606,14 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         (uint256 fx1, uint256 fx3, uint256 fx6) = _sumPositionFixed(p);
         delete p.rate_segments;
         delete p.peg_rate_segments;
+        // WRITE-OFF PARITY: cancel the booked-but-now-uncollectable interest
+        // off `Debt.basket.pending_revenue` before zeroing it here — the
+        // cascade absorbs this debt, nobody will ever repay the interest, and
+        // nothing mints revenue any more. Rust cancels pending revenue against
+        // bad debt (membrane-core contracts/cdp/src/contract.rs:909-919).
+        if (p.pending_interest > 0 && address(debtContract) != address(0)) {
+            debtContract.settleRevenue(p.pending_interest);
+        }
         p.pending_interest = 0;
         _reduceDebtLedgers(borrowAssetCached, principalWritten);
         _releaseFixedCaps(fx1, fx3, fx6, p); // H3
@@ -3810,8 +4093,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     // -----------------------------------------------------------------
 
     /// @dev Reads the `Debt.basket` Solidity tuple via the public getter.
-    ///      The autogen `basket()` returns a 6-tuple; we wrap it into the
-    ///      `Debt.Basket` struct used by other helpers in this file.
+    ///      The autogen `basket()` returns a 7-tuple (the 7th member is
+    ///      `distribute_revenue`, mirroring Rust `Basket.distribute_revenue`);
+    ///      we wrap it into the `Debt.Basket` struct used by other helpers in
+    ///      this file.
     function _readDebtBasket() internal view returns (Debt.Basket memory db) {
         (
             uint256 minted,
@@ -3819,7 +4104,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             uint256 debtCap,
             uint256 baseRate,
             uint64 lastAcc,
-            bool cb
+            bool cb,
+            bool distRev
         ) = debtContract.basket();
         db.cdt_minted = minted;
         db.pending_revenue = pendingRev;
@@ -3827,6 +4113,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         db.base_interest_rate = baseRate;
         db.last_accrued = lastAcc;
         db.circuit_breaker = cb;
+        db.distribute_revenue = distRev;
     }
 
     function _findStoredCassetIdx(StoredPosition storage p, bytes32 denom) internal view returns (uint256) {
@@ -3985,10 +4272,20 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         uint256 discounted = CdpInternal.applyDiscount(gross, discount);
         // [/STEP 2]
 
-        // [STEP 3: book interest on the position]
+        // [STEP 3: book interest on the position AND on the basket ledger.
+        //          Rust books both sides off the SAME figure inside one loop
+        //          (rates.rs:1280 `total_pending += new_interest`, :1282
+        //          `position.pending_interest += new_interest`). The port
+        //          previously only did the position half here and ticked the
+        //          basket with an unrelated aggregate formula from `accrue`,
+        //          which left two unreconcilable interest ledgers.
+        //          `recordAccruedInterest` is a no-op on zero.]
         if (discounted > 0) {
             p.pending_interest += discounted;
             p.total_interest_accrued += discounted;
+            if (address(debtContract) != address(0)) {
+                debtContract.recordAccruedInterest(discounted);
+            }
         }
         // [/STEP 3]
 

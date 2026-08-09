@@ -6,8 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {
     RevenueDistributor,
     ITransmuterRefill,
-    ITransmuterJuniorCredit,
-    ITransmuterSeniorCredit,
+    ITransmuterAddRevenue,
     IDiscoExcessYield
 } from "../../contracts/RevenueDistributor.sol";
 import {RevenueDistributorInvariants as Inv} from "../../contracts/invariants/RevenueDistributorInvariants.sol";
@@ -17,7 +16,7 @@ import {MembraneToken} from "../../contracts/lib/Tokenfactory.sol";
 // Mocks for cross-organ Phase D contracts (handler-side counterparts)
 // =====================================================================
 
-contract HandlerTransmuter is ITransmuterRefill, ITransmuterJuniorCredit, ITransmuterSeniorCredit {
+contract HandlerTransmuter is ITransmuterRefill, ITransmuterAddRevenue {
     uint256 public outstandingClaim;
     uint256 public initialClaim;
     uint256 public totalRefilled;
@@ -67,20 +66,13 @@ contract HandlerTransmuter is ITransmuterRefill, ITransmuterJuniorCredit, ITrans
         }
     }
 
-    function creditJuniorRevenue(bytes32, uint256 amount) external override {
+    function addRevenue(bytes32, bool junior, uint256 amount) external override {
         if (address(_cdt) != address(0)) {
             _cdt.transferFrom(msg.sender, address(this), amount);
             totalCdtHeld += amount;
         }
-        totalJuniorCredited += amount;
-    }
-
-    function creditSeniorRevenue(bytes32, uint256 amount) external override {
-        if (address(_cdt) != address(0)) {
-            _cdt.transferFrom(msg.sender, address(this), amount);
-            totalCdtHeld += amount;
-        }
-        totalSeniorCredited += amount;
+        if (junior) totalJuniorCredited += amount;
+        else totalSeniorCredited += amount;
     }
 
     function refillLargestFirst(uint256) external returns (uint256) { return 0; }

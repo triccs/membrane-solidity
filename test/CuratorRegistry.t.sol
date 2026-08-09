@@ -519,4 +519,118 @@ contract CuratorRegistryTest is Test {
         assertEq(cdt.balanceOf(address(reg)), reg.totalBonded());
         assertEq(reg.totalBonded(), 900e18);
     }
+
+    // ================================================================
+    // Avoidance rate (IAvoidanceRateSource, HP-35 / HP-35b)
+    // ================================================================
+
+    /// @dev Give a listed vault an AUM + one payment (small ⇒ realizedRate stays
+    ///      under 0.5% ⇒ bucket 0), so several such vaults co-locate in the
+    ///      lowest bucket and exercise the AUM-weighted average.
+    function _seedRate(address vault, uint256 aum, uint256 pay) internal {
+        vm.prank(vault);
+        reg.setAum(aum);
+        vm.prank(vault);
+        reg.recordPayment(vault, pay);
+    }
+
+    function test_Avoidance_GenesisSeedBeforeAnyPayment() public {
+        _init(ENGINE);
+        assertEq(reg.avoidanceRate(), reg.GENESIS_AVOIDANCE_RATE_WAD());
+        assertEq(reg.avoidanceRate(), 1e16); // 1% (§A11 pin)
+    }
+
+    function test_Avoidance_LowestBucketAumWeighted() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _listBonded(VAULT2, 0);
+        _seedRate(VAULT, 100_000e18, 10e18);
+        _seedRate(VAULT2, 200_000e18, 30e18);
+
+        uint256 r1 = reg.realizedRate(VAULT);
+        uint256 r2 = reg.realizedRate(VAULT2);
+        // both under 0.5% ⇒ both in bucket 0 (the discovery set).
+        assertEq(reg.bucketOf(VAULT), 0);
+        assertEq(reg.bucketOf(VAULT2), 0);
+        uint256 expected = (r1 * 100_000e18 + r2 * 200_000e18) / (300_000e18);
+        assertEq(reg.avoidanceRate(), expected);
+    }
+
+    function test_Avoidance_HoldsLastWhenNoExposedAum() public {
+        _init(ENGINE);
+        // A CDT-denominated vault is NOT redemption-exposed (HP-35): even listed
+        // + paying, it never enters the discovery set ⇒ rate holds genesis.
+        MockCdtVault cdtVault = new MockCdtVault(address(cdt));
+        factory.setVault(address(cdtVault), true);
+        _listBonded(address(cdtVault), 0);
+        _seedRate(address(cdtVault), 100_000e18, 10e18);
+
+        assertFalse(reg.redemptionExposed(address(cdtVault)));
+        assertEq(reg.avoidanceRate(), 1e16); // still genesis (hold-last)
+    }
+
+    // --- G4 de-minimis floor stress: 3% of total exposed AUM ---
+    //
+    // A dust vault parked in the lowest bucket (rate ≈ 0) tries to drag the
+    // borrower avoidance rate down. The 3% floor decides whether it can. These
+    // two cases bracket the pinned 3% — below it the dust is ignored (the legit
+    // vault sets the rate), at/above it the vault is a real participant. Gaming
+    // the rate therefore costs ≥ 3% of exposed TVL in bonded capital.
+
+    function test_Avoidance_DeMinimisFloor_BlocksDustBelow3pct() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0); // legit, larger
+        _listBonded(VAULT2, 0); // dust
+        _seedRate(VAULT, 97_000e18, 97e18); // ~1.2% ⇒ a higher bucket
+        _seedRate(VAULT2, 2_000e18, 1); // ~0% ⇒ bucket 0; 2% of 99k < 3% floor
+
+        assertEq(reg.bucketOf(VAULT2), 0); // dust sits in the lowest bucket
+        assertGt(reg.bucketOf(VAULT), 0); // legit is higher
+        // Dust is excluded ⇒ the LOWEST QUALIFYING bucket (the legit vault) wins,
+        // NOT the dust's ~0 in bucket 0.
+        assertEq(reg.avoidanceRate(), reg.realizedRate(VAULT));
+        assertGt(reg.avoidanceRate(), 0);
+    }
+
+    function test_Avoidance_DeMinimisFloor_AdmitsVaultAbove3pct() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _listBonded(VAULT2, 0);
+        _seedRate(VAULT, 97_000e18, 97e18); // higher bucket
+        _seedRate(VAULT2, 5_000e18, 1); // bucket 0; ~4.9% of 102k ≥ 3% floor
+
+        // Now the low-bucket vault QUALIFIES and sets the rate (its ~0), dragging
+        // the avoidance rate below the legit vault's — it is a real participant,
+        // not dust.
+        assertEq(reg.bucketOf(VAULT2), 0);
+        assertEq(reg.avoidanceRate(), reg.realizedRate(VAULT2));
+        assertLt(reg.avoidanceRate(), reg.realizedRate(VAULT));
+    }
+
+    function test_Avoidance_CdtVaultExcludedFromWeighting() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _seedRate(VAULT, 100_000e18, 10e18);
+
+        MockCdtVault cdtVault = new MockCdtVault(address(cdt));
+        factory.setVault(address(cdtVault), true);
+        _listBonded(address(cdtVault), 0);
+        _seedRate(address(cdtVault), 100_000e18, 40e18); // would drag the blend
+
+        // Only the exposed vault sets the rate; the CDT vault is skipped.
+        assertEq(reg.avoidanceRate(), reg.realizedRate(VAULT));
+    }
+}
+
+/// @dev A CDT-denominated curator vault: asset()==cdt ⇒ not redemption-exposed.
+contract MockCdtVault {
+    address private immutable _cdt;
+
+    constructor(address cdt_) {
+        _cdt = cdt_;
+    }
+
+    function asset() external view returns (address) {
+        return _cdt;
+    }
 }

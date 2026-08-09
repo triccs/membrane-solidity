@@ -70,6 +70,30 @@ library MembraneConstants {
     /// @dev    `quint/lib/access_control.qnt:79` MAX_DAILY_BORROW_PCT.
     uint256 internal constant MAX_DAILY_BORROW_PCT = 1e17;
 
+    /// @notice `type(uint128).max` (≈3.4e38) — OVERFLOW-SANITY bound on any CDP
+    ///         supply cap written through the HP-41 `setVotedSupplyCap` seam.
+    ///         PORT-ONLY (N4): no Rust analogue — deployment-vault honey-pot
+    ///         redesign, docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md §A7 HP-41.
+    ///
+    ///         THIS IS NOT A RISK PARAMETER. It exists only to keep a garbage /
+    ///         overflowing value out of the cap slot and to keep downstream cap
+    ///         arithmetic inside 256 bits; it must NEVER bind economically.
+    ///         Supply-cap RISK is bounded by two live mechanisms instead:
+    ///         (1) the continuous SYMMETRIC glide on every cap move
+    ///             (`DiscoCapVoting.MAX_CAP_MOVE_PER_PERIOD_WAD` per
+    ///             `GLIDE_PERIOD_S`, in both directions — nothing can jump), and
+    ///         (2) the deposit-weighted vote itself — the voters ARE the
+    ///             loss-bearers (LtvDisco backing capital eats the losses).
+    ///
+    ///         OWNER RULING 2026-07-25 ("drop the ceiling"): the previous value
+    ///         1e30 was an economic ceiling — only ≈1e12 whole units of an
+    ///         18-decimal asset — and this system has NO governance, so an
+    ///         immutable ceiling is a wall nobody can ever move. A protocol that
+    ///         outgrew 1e30 would have been permanently capped by a constant.
+    ///         The bound was therefore raised to a place that can only ever be
+    ///         hit by a bug: `type(uint128).max`.
+    uint256 internal constant SUPPLY_CAP_SANITY_BOUND = type(uint128).max;
+
     // -----------------------------------------------------------------
     // Time-period floors — config fields validate `>= MIN_*`.
     // -----------------------------------------------------------------

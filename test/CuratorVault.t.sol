@@ -105,6 +105,11 @@ contract MockRegistry is ICuratorRegistry {
     mapping(address => uint256) public declared;
     mapping(address => uint256) public totalRecorded;
     uint256 public recordCalls;
+    address public redemptionEngine; // G1: single source of truth for vault auth
+
+    function wireEngine(address e) external {
+        redemptionEngine = e;
+    }
 
     function setDeclaredRate(address vault, uint256 rateWad) external {
         declared[vault] = rateWad;
@@ -137,21 +142,40 @@ contract MockRegistry is ICuratorRegistry {
         return (new address[](0), new uint256[](0));
     }
     function slash(address, uint256) external pure override returns (uint256) {return 0;}
+    function redemptionExposed(address) external pure override returns (bool) {return true;}
     function isListed(address) external pure override returns (bool) {return true;}
     function bondOf(address) external pure override returns (uint256) {return 0;}
     function rampOf(address) external pure override returns (uint256) {return 0;}
 }
 
+/// @dev Stand-in redemption engine: the vault reads `servedAsset()` off its
+///      caller to know what to deliver (G9).
+contract MockEngine {
+    address public immutable servedAsset;
+
+    constructor(address u) {
+        servedAsset = u;
+    }
+}
+
 /// @dev Draw tracker seam: CDT→USDC at 1:1 (mints USDC out, pulls CDT in).
+///      Also stands in for the Transmuter's PUBLIC `transmute` path used by
+///      `settleProtocolPayment` on a non-CDT vault (USDC→CDT), with a settable
+///      HP-13 utilization fee so tests can assert the fee reduces recorded CDT.
 contract MockDrawTracker is ITransmuterDrawTracker {
     MockToken public immutable cdt;
     MockToken public immutable usdc;
     mapping(address => uint256) public drawn;
     mapping(address => uint256) public retired;
+    uint256 public feeWad; // simulated utilization fee (WAD fraction of amount)
 
     constructor(MockToken c, MockToken u) {
         cdt = c;
         usdc = u;
+    }
+
+    function setFeeWad(uint256 w) external {
+        feeWad = w;
     }
 
     function drawForVault(uint256 cdtIn) external override returns (uint256 usdcOut) {
@@ -166,6 +190,24 @@ contract MockDrawTracker is ITransmuterDrawTracker {
         cdtOut = usdcIn;
         retired[msg.sender] += usdcIn;
         cdt.mint(msg.sender, cdtOut);
+    }
+
+    /// @notice Public transmute path. `cdtIn=false` ⇒ USDC in / CDT out (the
+    ///         settle-payment conversion direction), fee applied to output.
+    function transmute(bool cdtIn, uint256 amount, address recipient)
+        external
+        returns (uint256 received, uint256 fee)
+    {
+        address rcpt = recipient == address(0) ? msg.sender : recipient;
+        fee = (amount * feeWad) / 1e18;
+        received = amount - fee;
+        if (cdtIn) {
+            cdt.transferFrom(msg.sender, address(this), amount);
+            usdc.mint(rcpt, received);
+        } else {
+            usdc.transferFrom(msg.sender, address(this), amount);
+            cdt.mint(rcpt, received);
+        }
     }
 
     function drawnOf(address v) external view override returns (uint256) {return drawn[v];}
@@ -191,7 +233,7 @@ contract CuratorVaultTest is Test {
     address internal constant CURATOR = address(0xC0FFEE);
     address internal constant ALLOCATOR = address(0xA110C);
     address internal constant GUARDIAN = address(0x6DA2D);
-    address internal constant ENGINE = address(0xE491E);
+    address internal ENGINE; // deployed MockEngine (returns servedAsset==usdc)
     address internal constant ALICE = address(0x1111);
     address internal constant BOB = address(0x2222);
     address internal constant RANDO = address(0x3333);
@@ -205,6 +247,7 @@ contract CuratorVaultTest is Test {
         usdc = new MockToken("USDC", "USDC");
         registry = new MockRegistry();
         drawTracker = new MockDrawTracker(cdt, usdc);
+        ENGINE = address(new MockEngine(address(usdc)));
 
         vault = new CuratorVault(
             CuratorVault.CoreParams({
@@ -388,14 +431,17 @@ contract CuratorVaultTest is Test {
         assertEq(vault.totalAssets(), 1100e18);
         assertEq(vault.pendingProtocolPayment(), 10e18, "10% of 100 gain");
 
-        uint256 rdBefore = usdc.balanceOf(REVDIST);
+        // Non-CDT (USDC) vault: the 10 USDC payment is force-converted to CDT
+        // (owner ruling 2026-07-21) and REVDIST is funded in CDT, not USDC.
+        uint256 rdBefore = cdt.balanceOf(REVDIST);
         // Permissionless crank by a rando.
         vm.prank(RANDO);
         uint256 paid = vault.settleProtocolPayment();
 
-        assertEq(paid, 10e18, "paid 10% of gain");
-        assertEq(usdc.balanceOf(REVDIST) - rdBefore, 10e18, "revdist funded");
-        assertEq(registry.totalRecorded(address(vault)), 10e18, "recorded");
+        assertEq(paid, 10e18, "paid 10% of gain (CDT, fee 0)");
+        assertEq(cdt.balanceOf(REVDIST) - rdBefore, 10e18, "revdist funded in CDT");
+        assertEq(usdc.balanceOf(REVDIST), 0, "no USDC handed to revdist");
+        assertEq(registry.totalRecorded(address(vault)), 10e18, "recorded CDT");
         assertEq(vault.totalAssets(), 1090e18, "assets reduced by payment");
 
         // Second call: no new gain → no-op returns 0.
@@ -450,6 +496,64 @@ contract CuratorVaultTest is Test {
         assertEq(vault.settleProtocolPayment(), 0);
     }
 
+    /// @notice Non-CDT (USDC) vault: the deposit-asset payment is force-
+    ///         converted to CDT via the public transmute path, and the HP-13
+    ///         utilization fee reduces the CDT that is recorded (owner ruling
+    ///         2026-07-21). recordPayment must receive the CDT amount, NOT the
+    ///         raw USDC `actual`.
+    function test_SettleNonCdtConvertsToCdtNetOfFee() public {
+        registry.setDeclaredRate(address(vault), 1e17); // 10%
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18); // +100 gain
+        // Simulate a 10% HP-13 utilization fee on the USDC→CDT conversion.
+        drawTracker.setFeeWad(1e17);
+
+        uint256 rdCdtBefore = cdt.balanceOf(REVDIST);
+        vm.prank(RANDO);
+        uint256 paid = vault.settleProtocolPayment();
+
+        // pay = 10% of 100 = 10 USDC; converted at a 10% fee ⇒ 9 CDT.
+        assertEq(paid, 9e18, "CDT received net of the utilization fee");
+        assertEq(cdt.balanceOf(REVDIST) - rdCdtBefore, 9e18, "revdist funded in CDT net of fee");
+        assertEq(
+            registry.totalRecorded(address(vault)), 9e18, "recorded the CDT amount, not the 10 USDC"
+        );
+        assertEq(usdc.balanceOf(REVDIST), 0, "no USDC handed to revdist");
+        // The 10 USDC left idle (converted); totalAssets drops by the full 10.
+        assertEq(vault.totalAssets(), 1090e18, "assets reduced by the gathered payment");
+    }
+
+    /// @notice CDT-denominated instance (`asset()==cdt`): the gathered payment
+    ///         IS CDT — transfer + record directly with NO transmute conversion.
+    function test_SettleCdtVaultRecordsDirectlyNoConversion() public {
+        (CuratorVault cVault, MockVenue cVenue) = _newCdtVault();
+        registry.setDeclaredRate(address(cVault), 2e17); // 20%
+
+        // Deposit 1000 CDT.
+        cdt.mint(ALICE, 1000e18);
+        vm.startPrank(ALICE);
+        cdt.approve(address(cVault), 1000e18);
+        cVault.deposit(1000e18, ALICE);
+        vm.stopPrank();
+
+        // Venue yields 100 CDT.
+        cdt.mint(address(this), 100e18);
+        cdt.approve(address(cVenue), 100e18);
+        cVenue.accrueYield(100e18);
+        assertEq(cVault.totalAssets(), 1100e18);
+
+        uint256 rdBefore = cdt.balanceOf(REVDIST);
+        uint256 drawnBefore = drawTracker.drawnOf(address(cVault));
+        vm.prank(RANDO);
+        uint256 paid = cVault.settleProtocolPayment();
+
+        assertEq(paid, 20e18, "20% of 100 CDT gain, no fee");
+        assertEq(cdt.balanceOf(REVDIST) - rdBefore, 20e18, "revdist funded directly in CDT");
+        assertEq(registry.totalRecorded(address(cVault)), 20e18, "recorded CDT");
+        // The conversion rail was NEVER touched for a CDT vault.
+        assertEq(drawTracker.drawnOf(address(cVault)), drawnBefore, "no draw/transmute for CDT vault");
+    }
+
     // ================================================================
     // serveRedemption (HP-3)
     // ================================================================
@@ -458,8 +562,9 @@ contract CuratorVaultTest is Test {
         _wireEngine();
         _deposit(ALICE, 300e18); // liquidity in venueA
 
-        // Engine requests 500 USDC (more than the 300 available) delivering
-        // 500 CDT. Expect partial fill of 300, full 500 CDT credited.
+        // Engine allocates 500 USDC / 500 CDT (more than the 300 available).
+        // Partial fill of 300; G2: ONLY the 300 CDT matching the served USDC is
+        // pulled + credited (the unserved 200 is never taken — no leak).
         uint256 bobBefore = usdc.balanceOf(BOB);
         vm.startPrank(ENGINE);
         cdt.approve(address(vault), 500e18);
@@ -468,9 +573,54 @@ contract CuratorVaultTest is Test {
 
         assertEq(served, 300e18, "partial fill = available liquidity");
         assertEq(usdc.balanceOf(BOB) - bobBefore, 300e18, "lender got USDC");
-        assertEq(vault.bufferBalance(), 500e18, "full CDT credited to buffer");
+        assertEq(vault.bufferBalance(), 300e18, "only served CDT credited (G2: no leak)");
         // Position not closed: shares intact.
         assertGt(vault.balanceOf(ALICE), 0, "position not closed");
+    }
+
+    /// @dev Exploit tripwire: a CDT drain that bypasses the buffer ledger is
+    ///      detected on the next money path (held < tracked ⇒ revert).
+    function test_Guard_TripsOnCdtBufferDrain() public {
+        _wireEngine();
+        _deposit(ALICE, 300e18);
+        vm.startPrank(ENGINE);
+        cdt.approve(address(vault), 300e18);
+        vault.serveRedemption(300e18, 300e18, BOB);
+        vm.stopPrank();
+        assertEq(vault.bufferBalance(), 300e18);
+
+        deal(address(cdt), address(vault), 100e18); // drain 200 CDT past the ledger
+        usdc.mint(ALICE, 10e18);
+        vm.startPrank(ALICE);
+        usdc.approve(address(vault), 10e18);
+        vm.expectRevert(abi.encodeWithSelector(CuratorVault.HeldLedgerMismatch.selector, 100e18, 300e18));
+        vault.deposit(10e18, ALICE);
+        vm.stopPrank();
+    }
+
+    /// @dev Symmetric tripwire for the DEPOSIT-ASSET (idle) ledger: a USDC drain
+    ///      below `idleLedger` is caught on the next money path (assetHeld <
+    ///      tracked ⇒ revert). Kills the _checkHeldLedgers asset-side ROR mutant
+    ///      (the CDT side is covered by test_Guard_TripsOnCdtBufferDrain).
+    function test_Guard_TripsOnIdleAssetDrain() public {
+        // Empty supply queue so the deposit stays as idle asset in the vault
+        // (no venue absorbs it) and assetHeld == idleLedger to start.
+        vm.prank(ALLOCATOR);
+        vault.setSupplyQueue(new address[](0));
+        _deposit(ALICE, 100e18);
+        assertEq(vault.idleLedger(), 100e18);
+        assertEq(usdc.balanceOf(address(vault)), 100e18);
+
+        // Drain 60 USDC past the ledger (idle now over-states the real balance).
+        deal(address(usdc), address(vault), 40e18);
+
+        // The next money path detects held(40+10) < tracked(100+10) and reverts.
+        usdc.mint(ALICE, 10e18);
+        vm.startPrank(ALICE);
+        usdc.approve(address(vault), 10e18);
+        vm.expectRevert(abi.encodeWithSelector(CuratorVault.HeldLedgerMismatch.selector, 50e18, 110e18));
+        vault.deposit(10e18, ALICE);
+        vm.stopPrank();
     }
 
     function test_ServeRedemptionAuth() public {
@@ -487,12 +637,18 @@ contract CuratorVaultTest is Test {
         vault.serveRedemption(1e18, 1e18, BOB);
     }
 
-    function test_SetRedemptionEngineIsSetOnce() public {
-        vm.prank(OWNER);
-        vault.setRedemptionEngine(ENGINE);
-        vm.prank(OWNER);
-        vm.expectRevert(CuratorVault.AlreadySet.selector);
-        vault.setRedemptionEngine(RANDO);
+    function test_RedemptionEngineSourcedFromRegistry() public {
+        // G1: the vault reads the engine from the registry — no per-vault setter.
+        // A non-engine caller is rejected even after the registry wires ENGINE.
+        registry.wireEngine(ENGINE);
+        vm.prank(RANDO);
+        vm.expectRevert(CuratorVault.NotRedemptionEngine.selector);
+        vault.serveRedemption(1e18, 1e18, BOB);
+        // Re-wiring the registry (single source of truth) moves auth atomically.
+        registry.wireEngine(RANDO);
+        vm.prank(ENGINE);
+        vm.expectRevert(CuratorVault.NotRedemptionEngine.selector);
+        vault.serveRedemption(1e18, 1e18, BOB);
     }
 
     // ================================================================
@@ -505,18 +661,19 @@ contract CuratorVaultTest is Test {
         vm.prank(CURATOR);
         vault.setBufferTargetWad(0); // target 0 → all buffer is excess
 
-        // Credit the buffer via a redemption (300 USDC out, 400 CDT in).
+        // Credit the buffer via a redemption. Allocated 400 CDT but only 300
+        // USDC is available ⇒ G2 pulls just the 300 CDT matching what's served.
         vm.startPrank(ENGINE);
         cdt.approve(address(vault), 400e18);
         vault.serveRedemption(300e18, 400e18, BOB);
         vm.stopPrank();
-        assertEq(vault.bufferBalance(), 400e18);
+        assertEq(vault.bufferBalance(), 300e18);
 
         uint256 taBefore = vault.totalAssets();
         vault.rebalanceBuffer(); // permissionless
 
         assertEq(vault.bufferBalance(), 0, "buffer drained to venues");
-        // 400 CDT → 400 USDC (1:1 mock) deployed into venues.
+        // 300 CDT → 300 USDC (1:1 mock) deployed into venues.
         assertEq(vault.totalAssets(), taBefore, "value neutral (1:1 draw)");
         assertGt(venueA.totalAssets() + venueB.totalAssets(), 0, "deployed to venues");
     }
@@ -687,7 +844,41 @@ contract CuratorVaultTest is Test {
     }
 
     function _wireEngine() internal {
-        vm.prank(OWNER);
-        vault.setRedemptionEngine(ENGINE);
+        registry.wireEngine(ENGINE);
+    }
+
+    /// @dev Build a CDT-denominated CuratorVault (asset()==cdt) over a single
+    ///      CDT venue, fully wired (curator/allocator/cap/supply queue).
+    function _newCdtVault() internal returns (CuratorVault cVault, MockVenue cVenue) {
+        cVault = new CuratorVault(
+            CuratorVault.CoreParams({
+                owner: OWNER,
+                asset: address(cdt),
+                name: "cvCDT",
+                symbol: "cvCDT",
+                cdt: address(cdt),
+                registry: address(registry),
+                drawTracker: address(drawTracker),
+                revenueDistributor: REVDIST,
+                timelock: TL,
+                bufferTargetWad: 0
+            })
+        );
+        cVenue = new MockVenue(IERC20(address(cdt)));
+
+        vm.startPrank(OWNER);
+        cVault.setCurator(CURATOR);
+        cVault.setIsAllocator(ALLOCATOR, true);
+        vm.stopPrank();
+
+        vm.prank(CURATOR);
+        cVault.submitCap(address(cVenue), 1_000_000e18);
+        vm.warp(block.timestamp + TL);
+        cVault.acceptCap(address(cVenue));
+
+        address[] memory q = new address[](1);
+        q[0] = address(cVenue);
+        vm.prank(ALLOCATOR);
+        cVault.setSupplyQueue(q);
     }
 }

@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {LtvDisco, IAuctionForLtvDisco} from "../contracts/LtvDisco.sol";
+import {FrontendLens} from "../contracts/lens/FrontendLens.sol";
 import {ICdpAuctionShortfallHandler} from "../contracts/interfaces/IPhaseD.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
@@ -207,6 +208,42 @@ contract LtvDiscoTest is Test {
 
         // managed_deposits index.
         assertEq(disco.managedDepositKeysLength(MANAGER), 1);
+    }
+
+    // -----------------------------------------------------------------
+    // HP-40 skin-in-the-game metric (W5)
+    // -----------------------------------------------------------------
+
+    function test_managerSkin_ownAndManagedTvlAndRatio() public {
+        // Fund MANAGER so it can stake its OWN capital under its management.
+        vm.prank(OWNER);
+        mbrn.mint(MANAGER, 1_000_000e18);
+        vm.prank(MANAGER);
+        mbrn.approve(address(disco), type(uint256).max);
+
+        // MANAGER stakes 100 of its own capital (user==manager ⇒ counts as skin).
+        vm.prank(MANAGER);
+        bytes32 ownKey = disco.submitDeposit(ATOM, 0, 100e18, address(0), MANAGER, address(0));
+        // ALICE stakes 300 under MANAGER (managed TVL, NOT the manager's skin).
+        vm.prank(ALICE);
+        bytes32 aliceKey = disco.submitDeposit(ATOM, 0, 300e18, address(0), MANAGER, address(0));
+
+        FrontendLens lens = new FrontendLens(address(0), address(0), address(0));
+        (uint256 own, uint256 tvl, uint256 skin) = lens.managerSkin(address(disco), MANAGER);
+        uint256 ownExp = disco.depositBalanceOf(ownKey);
+        uint256 tvlExp = ownExp + disco.depositBalanceOf(aliceKey);
+        assertEq(own, ownExp, "own capital = manager's own deposit");
+        assertEq(tvl, tvlExp, "managed TVL = all managed deposits");
+        assertEq(skin, (ownExp * 1e18) / tvlExp, "skin = own/managed WAD");
+        assertApproxEqAbs(skin, 25e16, 1e12, "100/400 == 25%");
+    }
+
+    function test_managerSkin_zeroWhenManagesNothing() public {
+        FrontendLens lens = new FrontendLens(address(0), address(0), address(0));
+        (uint256 own, uint256 tvl, uint256 skin) = lens.managerSkin(address(disco), BOB);
+        assertEq(own, 0);
+        assertEq(tvl, 0);
+        assertEq(skin, 0, "no managed TVL => ratio 0, not a divide-by-zero");
     }
 
     function test_submitDeposit_reverts_below_minimum() public {
@@ -673,10 +710,48 @@ contract LtvDiscoTest is Test {
     }
 
     function test_addExcessYield_credits_pool() public {
+        // A pool needs OUTSTANDING VT before it can take revenue — otherwise
+        // the credit is unclaimable (see `test_addExcessYield_reverts_no_claimants`).
+        _seed(ALICE, ATOM, 100e18);
+
         vm.prank(REVDIST);
         disco.addExcessYield(ATOM, 5e18);
         assertEq(disco.excessYieldOf(ATOM), 5e18);
         assertEq(disco.revenuePoolOf(ATOM), 5e18);
+    }
+
+    /// @notice REGRESSION: revenue offered for an asset with no vault tokens
+    ///         outstanding is REJECTED, not silently absorbed.
+    ///
+    ///         This test previously asserted the opposite — it credited a
+    ///         zero-VT pool and checked the balance landed. That encoded the
+    ///         bug: `revenuePoolOf` is claimed as
+    ///         `pool * userVt / totalVt - revenueClaimedOf`, and the C2
+    ///         watermark bump on deposit raises a fresh depositor's watermark
+    ///         by their share of the CURRENT pool. So a credit booked while
+    ///         `assetTotalVT == 0` is unreachable by existing holders (there
+    ///         are none) AND by every future depositor (their watermark
+    ///         absorbs it), with no sweep on `revenuePoolOf`.
+    ///
+    ///         In production this fired on every distribution: the whole disco
+    ///         leg was keyed under `bytes32("CDT")`, which no depositor holds
+    ///         VT against, so 20% of protocol revenue was silently destroyed.
+    ///         Reverting keeps the CDT at the RevenueDistributor, where its
+    ///         `heldDiscoFor` accounting can retry it.
+    function test_addExcessYield_reverts_no_claimants() public {
+        assertEq(disco.assetTotalVT(ATOM), 0, "precondition: nobody holds VT");
+
+        vm.prank(REVDIST);
+        vm.expectRevert(abi.encodeWithSelector(LtvDisco.NoClaimantsForAsset.selector, ATOM));
+        disco.addExcessYield(ATOM, 5e18);
+
+        assertEq(disco.revenuePoolOf(ATOM), 0, "nothing may be absorbed");
+    }
+
+    function test_addRevenue_reverts_no_claimants() public {
+        vm.prank(REVDIST);
+        vm.expectRevert(abi.encodeWithSelector(LtvDisco.NoClaimantsForAsset.selector, ATOM));
+        disco.addRevenue(ATOM, 5e18);
     }
 
     function test_addExcessYield_reverts_not_revdist() public {
