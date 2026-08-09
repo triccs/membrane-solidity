@@ -162,6 +162,7 @@ PLAN_SPEC="
 inv-a|test/invariants/Hp50SharedPrincipalInvariants.t.sol test/invariants/GovernanceInvariants.t.sol test/invariants/LqVirtualBidInvariants.t.sol test/invariants/DeploymentVaultInvariants.t.sol|
 inv-b|test/invariants/*.t.sol|test/invariants/CuratorRegistryInvariants.t.sol
 inv-lqprofile|test/LqProfile/*.t.sol|
+integration|test/integration/*.t.sol|
 dv-regr-diff|test/DeploymentVault/*.t.sol test/regression/*.t.sol test/differential/*.t.sol|
 stream-1-4|test/Stream1/*.t.sol test/Stream4/*.t.sol|
 slow-units|test/CapController.t.sol test/Stream3/*.t.sol|
@@ -225,6 +226,14 @@ for name in $CHUNK_NAMES; do
   eval "CHUNK_COUNT_$i=0"
 done
 
+# NOTE: `set -f` is load-bearing. Below, `for p in $inc` needs WORD SPLITTING
+# but must NOT pathname-expand: the `misc|*|` catch-all's include pattern is a
+# literal `*`, which the shell would otherwise expand to the repo's top-level
+# entries (contracts, script, ...), matching no test path and making the
+# catch-all silently dead. That is not hypothetical — it fired the first time a
+# file (test/integration/) missed every explicit rule. `case` pattern matching
+# is unaffected by -f, so the globs in the plan still work as intended.
+set -f
 for f in $CANDIDATES; do
   placed=0
   i=0
@@ -253,6 +262,7 @@ for f in $CANDIDATES; do
     exit 2
   fi
 done
+set +f
 
 # TOTALITY ASSERTION — the partition must cover every candidate exactly once.
 ASSIGNED=0

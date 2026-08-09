@@ -117,7 +117,7 @@ Four workflows in `.github/workflows/`. Verified against the files as of 2026-07
 
 | Workflow | Trigger | Steps that can fail a PR |
 |---|---|---|
-| **foundry.yml** | every `pull_request` + push to `main` (30-min job) | `forge build --sizes`; `forge test -vvv` (5-min step cap); deploy-conformance sims; coverage thresholds |
+| **foundry.yml** | every `pull_request` + push to `main` (30-min job) | `forge build --sizes`; EIP-170 size gate; **selector-conformance gate**; chunked test matrix; deploy-conformance sims; coverage thresholds |
 | **drift.yml** | every `pull_request` (10-min job) | `check_drift.sh` (SPEC_MAP staleness + Solidity-existence); Quint baseline-tree parity vs `membrane-core` |
 | **lean.yml** | `pull_request` **only** on path filter | `lake build` |
 | **certora.yml** | push to `main` **only** | per-spec `certoraRun` (secret-gated) |
@@ -126,6 +126,26 @@ Four workflows in `.github/workflows/`. Verified against the files as of 2026-07
 
 1. Checkout `submodules: recursive`; install Foundry `stable` (floats, not pinned).
 2. **`forge build --sizes`** (`foundry.yml:34`). **KNOWN-RED — see §3.**
+2b. **Selector-conformance gate** — `python3 scripts/check-selector-conformance.py
+   --advisory`, in the `build-and-size` job (reuses that job's `out/` artifacts;
+   ABIs only, seconds). Diffs every in-repo interface's compiled selectors against
+   the contract wired to it in `script/DeployFullSystem.s.sol`. Fails on (a) a
+   declared-but-unimplemented selector, (b) an interface used as a call target but
+   **unclassified** in `scripts/selector-conformance.json`, (c) a map entry whose
+   interface no longer exists.
+
+   Like §3's size gate it carries an accepted-red baseline — the `waivers` block,
+   which IS the defect register. Green on merge, red on anything new. **Deleting a
+   waiver is how a defect gets closed; adding one to clear a red gate without
+   checking reachability in the deploy script is routing around it (see §4).**
+
+   Exists because Solidity type-checks `IFoo(addr).bar()` against the interface,
+   never against what `addr` implements — so a call to a selector the callee lacks
+   compiles clean and either reverts hard or is swallowed by a `try/catch`. Three
+   shipped defects had that shape; the sweep that added the gate found six more.
+   A `.claude/hooks/check-selector-conformance.sh` PostToolUse hook runs the
+   build-free half at edit time so you learn before CI.
+
 3. **`forge test -vvv`** (`foundry.yml:37`), capped at `timeout-minutes: 5`.
 4. **Deploy-conformance sims** (`foundry.yml:47-53`): runs
    `forge script script/DeployLiquidationCore.s.sol` and
@@ -435,6 +455,13 @@ fail; "N/A" = not triggered.
 - [ ] Material contract edit: sync-verbose-specs run OR "Spec-sync skipped: cosmetic" stated.
 - [ ] New loss-bearing param: CAPITAL_LOSS_SURFACE row added BEFORE the handler (N2).
 - [ ] Fixed a bug: 3 artifacts shipped and wired (N1), not just the fix.
+- [ ] Fixed a bug: PASTED the pre-fix RED test output (revert only contracts/, rebuild, run).
+      "It would have failed" is not evidence; the failure text with numbers is.
+- [ ] New/changed `interface I*` or cross-contract call: classified in
+      scripts/selector-conformance.json; `python3 scripts/check-selector-conformance.py` exits 0.
+- [ ] Closed a selector defect: its `waivers` entry DELETED (that file is the defect register).
+- [ ] New mock standing in for a contracts/ type: a test drives the REAL contract on that path.
+- [ ] Value-moving function touched: a test asserts a BALANCE/STATE DELTA, not a return value or emit.
 - [ ] Audit pass: read 03-KNOWN-BY-DESIGN.md first (N3); no known-by-design item flagged.
 - [ ] .qnt edit: does not diverge from membrane-core baseline except under solidity_lift/.
 ```
