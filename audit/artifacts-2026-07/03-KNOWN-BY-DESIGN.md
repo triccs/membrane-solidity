@@ -339,3 +339,23 @@ PORT-ONLY N4 — the `.qnt` specs are intentionally NOT extended for it.
   Phase-D stubs is a PRE-EXISTING gap, not W6's. A same-block direct-to-tranche path is the documented
   v2 option. Do NOT flag the deferred/keeper-mediated recycle as an incomplete wire.
   → Source: HP-46B; `docs/W6-...-DESIGN.md` F3.
+
+- **The W3 redemption-engine periphery — `UniswapV3SellWallRouter.sellToCdtFrom` (pull-based public
+  sale path, `IPhaseD` extension), the `LqBidderVault` frozen-split claim accumulator + permissionless
+  `compound()` crank (gain-basis fee) + `claimPending` share roll, and the
+  `RuleVaultFactory`/`PassiveVenue4626`/DeploymentVault (AaveV3/USDe) periphery — has NO Rust
+  analogue.** → PORT-ONLY by protocol-owner ruling 2026-08-09: rule-vault and router periphery are
+  Solidity-side surfaces; parity audits must NOT flag any of them as drift from `membrane-core`.
+  Landed in commits `5fd90e8` (router) and `b358875` (vault). → Source: protocol-owner ruling
+  2026-08-09; commit bodies of `5fd90e8`/`b358875`.
+
+- **`CuratorRegistry.bucketOf` clamps to `MAX_BUCKET_INDEX = 2000` (rates ≥1000% annualized collapse
+  into one top bucket), so extreme realized rates are indistinguishable above the cap.** → By design:
+  the cap is the Bug08 fix — an unclamped index lets a dust-AUM vault latch `_maxSeenBucket` near
+  1e27 and permanently out-of-gas every bucket walk (registry-wide DoS). The value 2000 is a hard code
+  cap (CAP-class), ratified by protocol-owner ruling 2026-08-09. Collapsing runaway rates loses
+  nothing for rate discovery: the G4 de-minimis AUM floor already excludes such vaults from setting
+  the avoidance rate. Worst-case walk is 2000 slots ≈ 4.2M gas — bounded, within a mainnet block. Do
+  NOT flag the top-bucket collapse as precision loss, nor the 2000 constant as arbitrary.
+  → Source: `contracts/CuratorRegistry.sol` (MAX_BUCKET_INDEX docstring); `test/regression/Bug08.t.sol`;
+  commit `4746847`; protocol-owner ruling 2026-08-09.
