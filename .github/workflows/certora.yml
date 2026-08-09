@@ -2,7 +2,7 @@ name: certora
 
 on:
   push:
-    branches: [main]
+    branches: [master]
 
 concurrency:
   group: certora-${{ github.ref }}
