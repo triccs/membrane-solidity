@@ -117,6 +117,15 @@ contract CuratorRegistry is
     /// @notice Payment-rate bucket width: 0.5% in WAD (HP-25).
     uint256 public constant BUCKET_WIDTH_WAD = 5e15; // 0.5% == 0.5e16
 
+    /// @notice Top bucket index: rates at or above 1000% annualized (2000 ×
+    ///         0.5%) collapse into one bucket. Bounds `_maxSeenBucket` and
+    ///         therefore every bucket walk — without it a dust-AUM vault with
+    ///         any trailing payment maps to an index near 1e27 and permanently
+    ///         out-of-gasses the walk (Bug08). Runaway-rate vaults are already
+    ///         excluded from rate discovery by the G4 de-minimis AUM floor, so
+    ///         collapsing them together loses nothing.
+    uint256 public constant MAX_BUCKET_INDEX = 2000;
+
     /// @notice Per-incident slash cap denominator: 10% of bond (HP-8).
     uint256 public constant SLASH_DIVISOR = 10;
 
@@ -529,8 +538,12 @@ contract CuratorRegistry is
     }
 
     /// @inheritdoc ICuratorRegistry
+    /// @dev Clamped to `MAX_BUCKET_INDEX`: the index bounds every bucket walk
+    ///      via `_maxSeenBucket`, so it must not scale with `realizedRate`
+    ///      (a dust-AUM vault can push the raw rate near 1e42 — Bug08).
     function bucketOf(address vault) public view returns (uint256) {
-        return realizedRate(vault) / BUCKET_WIDTH_WAD;
+        uint256 index = realizedRate(vault) / BUCKET_WIDTH_WAD;
+        return index > MAX_BUCKET_INDEX ? MAX_BUCKET_INDEX : index;
     }
 
     /// @inheritdoc ICuratorRegistry

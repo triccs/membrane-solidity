@@ -221,8 +221,10 @@ contract CuratorRegistryInvariantsTest is Test {
     function invariant_bucket_matches_rate() public view {
         address[3] memory vs = _vaults();
         uint256 width = reg.BUCKET_WIDTH_WAD();
+        uint256 maxIndex = reg.MAX_BUCKET_INDEX();
         for (uint256 i = 0; i < 3; i++) {
-            assertEq(reg.bucketOf(vs[i]), reg.realizedRate(vs[i]) / width);
+            uint256 raw = reg.realizedRate(vs[i]) / width;
+            assertEq(reg.bucketOf(vs[i]), raw > maxIndex ? maxIndex : raw);
         }
     }
 
@@ -243,6 +245,19 @@ contract CuratorRegistryInvariantsTest is Test {
                 }
             }
             assertTrue(found);
+        }
+    }
+
+    /// @notice The bucket-walk upper bound never escapes the clamp (Bug08):
+    ///         `_maxSeenBucket` growing past `MAX_BUCKET_INDEX` means some
+    ///         path let a raw rate-derived index into `_bucketAdd`, which
+    ///         re-opens the unbounded-walk DoS. Class detector for
+    ///         "attacker-inflatable index bounds a storage walk".
+    function invariant_bucket_walk_bounded() public view {
+        assertLe(reg.highestSeenBucket(), reg.MAX_BUCKET_INDEX());
+        address[3] memory vs = _vaults();
+        for (uint256 i = 0; i < 3; i++) {
+            assertLe(reg.bucketOf(vs[i]), reg.MAX_BUCKET_INDEX());
         }
     }
 
