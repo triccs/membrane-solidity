@@ -46,6 +46,16 @@ contract MockReserveAbsorber is IRevDistReserveAbsorber {
     function absorbFromPendingRevenue(bytes32, uint256) external pure returns (uint256) { return 0; }
     function epochRevenueAccumulation(bytes32) external pure returns (uint256) { return 0; }
     function revenueSplit() external pure returns (uint256, uint256, uint256, uint256) { return (0, 0, 0, 0); }
+
+    // The CDP forwards the interest slice of a repayment here and attributes
+    // it per collateral denom. A mock missing this selector reverts `repay`
+    // itself — which is exactly how the shipped tranche-credit bug hid, so
+    // this mock ledgers it rather than no-op'ing.
+    mapping(bytes32 => uint256) public recordedRevenue;
+
+    function recordRevenue(bytes32 asset, uint256 amount) external {
+        recordedRevenue[asset] += amount;
+    }
 }
 
 contract MockDiscoQueue is ILtvDiscoQueueAuction {
@@ -407,7 +417,8 @@ contract CdpTest is Test {
             debt_cap: 1_000_000e18,
             base_interest_rate: 5e16,
             last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
+            circuit_breaker: false,
+            distribute_revenue: true
         });
 
         address predictedCdp = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1);
@@ -1696,13 +1707,12 @@ contract CdpTest is Test {
     // REMEDIATION (Stream 3.D revert): `test_Accrue_RevertWhenFrozen`
     // deleted — the persistent freeze flag is gone.
 
-    function test_AccrueGlobal_NoOp_WhenNoElapsed() public {
-        // Two back-to-back accrueGlobal calls — second is a no-op
-        // because Debt.accrueInterest reverts on elapsed == 0 but
-        // accrueGlobal short-circuits.
-        cdp.accrueGlobal();
-        cdp.accrueGlobal();
-    }
+    // REMEDIATION (revenue-collection port): `test_AccrueGlobal_NoOp_WhenNoElapsed`
+    // is deleted along with `accrueGlobal()` itself. There is no longer a
+    // global interest accumulator to tick — `Debt.basket.pending_revenue` is
+    // booked per-position from `_accruePosition`'s discounted figure, matching
+    // Rust (cdp/src/rates.rs:1280/1282). An elapsed-based global tick would
+    // double-book against the per-position accrual.
 
     // -----------------------------------------------------------------
     // SetAffiliate
@@ -1895,9 +1905,10 @@ contract CdpTest is Test {
 
     function test_View_PendingRevenue_FromDebtBasket() public {
         // Audit M-1 — `_assertCollateralRateAlignment` must read the
-        // live `Debt.basket.pending_revenue`.
-        cdp.accrueGlobal();
-        // The function ran without revert — the new reader path works.
+        // live `Debt.basket.pending_revenue`. `accrueGlobal()` is gone; an
+        // empty-id `accrue` exercises the same reader path.
+        cdp.accrue(address(this), new uint256[](0));
+        // The function ran without revert — the reader path works.
     }
 
     // -----------------------------------------------------------------

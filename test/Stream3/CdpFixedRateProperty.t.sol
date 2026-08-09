@@ -228,7 +228,8 @@ contract CdpFixedRatePropertyTest is StdInvariant, Test {
             debt_cap: 10_000_000e18,
             base_interest_rate: 5e16,
             last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
+            circuit_breaker: false,
+            distribute_revenue: true
         });
 
         address predictedCdp = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1);

@@ -116,7 +116,8 @@ contract CdpFixedRatePegDebtScript is Script {
             debt_cap: 1_000_000e18,
             base_interest_rate: 5e16,
             last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
+            circuit_breaker: false,
+            distribute_revenue: true
         });
         address predictedCdp = vm.computeCreateAddress(deployer, vm.getNonce(deployer) + 1);
         Debt debt = new Debt(deployer, governance, predictedCdp, IERC20(address(cdt)), seeded, 1e17);

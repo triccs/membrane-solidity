@@ -710,10 +710,48 @@ contract LtvDiscoTest is Test {
     }
 
     function test_addExcessYield_credits_pool() public {
+        // A pool needs OUTSTANDING VT before it can take revenue — otherwise
+        // the credit is unclaimable (see `test_addExcessYield_reverts_no_claimants`).
+        _seed(ALICE, ATOM, 100e18);
+
         vm.prank(REVDIST);
         disco.addExcessYield(ATOM, 5e18);
         assertEq(disco.excessYieldOf(ATOM), 5e18);
         assertEq(disco.revenuePoolOf(ATOM), 5e18);
+    }
+
+    /// @notice REGRESSION: revenue offered for an asset with no vault tokens
+    ///         outstanding is REJECTED, not silently absorbed.
+    ///
+    ///         This test previously asserted the opposite — it credited a
+    ///         zero-VT pool and checked the balance landed. That encoded the
+    ///         bug: `revenuePoolOf` is claimed as
+    ///         `pool * userVt / totalVt - revenueClaimedOf`, and the C2
+    ///         watermark bump on deposit raises a fresh depositor's watermark
+    ///         by their share of the CURRENT pool. So a credit booked while
+    ///         `assetTotalVT == 0` is unreachable by existing holders (there
+    ///         are none) AND by every future depositor (their watermark
+    ///         absorbs it), with no sweep on `revenuePoolOf`.
+    ///
+    ///         In production this fired on every distribution: the whole disco
+    ///         leg was keyed under `bytes32("CDT")`, which no depositor holds
+    ///         VT against, so 20% of protocol revenue was silently destroyed.
+    ///         Reverting keeps the CDT at the RevenueDistributor, where its
+    ///         `heldDiscoFor` accounting can retry it.
+    function test_addExcessYield_reverts_no_claimants() public {
+        assertEq(disco.assetTotalVT(ATOM), 0, "precondition: nobody holds VT");
+
+        vm.prank(REVDIST);
+        vm.expectRevert(abi.encodeWithSelector(LtvDisco.NoClaimantsForAsset.selector, ATOM));
+        disco.addExcessYield(ATOM, 5e18);
+
+        assertEq(disco.revenuePoolOf(ATOM), 0, "nothing may be absorbed");
+    }
+
+    function test_addRevenue_reverts_no_claimants() public {
+        vm.prank(REVDIST);
+        vm.expectRevert(abi.encodeWithSelector(LtvDisco.NoClaimantsForAsset.selector, ATOM));
+        disco.addRevenue(ATOM, 5e18);
     }
 
     function test_addExcessYield_reverts_not_revdist() public {

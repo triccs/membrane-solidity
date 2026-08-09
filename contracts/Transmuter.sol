@@ -606,6 +606,8 @@ contract Transmuter is
     error RateAssuranceFailed(bytes32 asset, bool junior);
     error InvalidSwapFunds();
     error InsufficientPairedBalance();
+    error ExitPayoutShortfall(uint256 stake, uint256 available);
+    error RepayExceedsFreeCdt(uint256 requested, uint256 free);
     error CdtToPairedRestricted();
     error UsageFeeBlocks();
     error UsageFeeZero();
@@ -1540,26 +1542,55 @@ contract Transmuter is
             // [STEP 3b: denomination-choice payout (matches Rust calculate_withdrawal_assets).]
             // Payout uses actual contract balances, not tally ratios (which track LP composition only).
             if (stake > 0) {
+                // [F4 fix] Shares/accounting are burned UNCONDITIONALLY above,
+                // so an under-delivery here is a silent, unrecoverable loss for
+                // the exiting user. All three branches below were written
+                // assuming the escrow-free pool covers `stake` — the old
+                // PAIRED-fallback comment asserted "stake <= pairedBal +
+                // cdtFree because the escrow sits on top of the tranche pool" —
+                // but nothing enforced it. Three ways that bit:
+                //   1. PAIRED fallback capped `cdtOut` at `cdtFree` and paid
+                //      out less than `stake` WITHOUT reverting (regression test
+                //      `test_exitVault_F4_revertsOnShortfallInsteadOfSilentUnderpay`
+                //      shows the pre-fix exit burning 100 stake to deliver 40).
+                //   2. PROPORTIONAL skipped the payout ENTIRELY when
+                //      `totalBal == 0`, burning the stake for nothing.
+                //   3. PROPORTIONAL sized `cdtOut = stake * cdtFree / totalBal`,
+                //      which EXCEEDS `cdtFree` whenever `stake > totalBal` —
+                //      re-dipping into the senior-refill escrow that C6 exists
+                //      to protect, undoing that fix under exactly the stressed
+                //      conditions it was written for.
+                // Enforce the assumption instead of documenting it, and fail
+                // loudly. Same remedy as H11, where a full share burn against a
+                // partial payout was fixed by reverting rather than paying out
+                // whatever happened to be on hand.
+                uint256 cdtBal = cdt.balanceOf(address(this));
+                uint256 reserved = seniorRefillEscrow;
+                uint256 cdtFree = cdtBal > reserved ? cdtBal - reserved : 0;
+                // `paired_ == 0` is a supported config (ctor NatSpec: "zero ⇒
+                // swap disabled") and is what `script/DeployFullSystem.s.sol`
+                // deploys. A bare `pairedAsset.balanceOf` reverts on the
+                // compiler's extcodesize check there, so this hoisted read must
+                // zero-guard exactly like the four other paired reads in this
+                // file (:2919, :2949, :3021, :3048). Without it, EVERY exit
+                // branch reverts in the zero-paired deployment.
+                uint256 pairedBal =
+                    address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this));
+                uint256 available = cdtFree + pairedBal;
+                if (available < stake) revert ExitPayoutShortfall(stake, available);
+
                 if (withdrawAs == WithdrawAs.PROPORTIONAL) {
                     // Split by actual contract balance ratio, but NEVER dip into
                     // the senior-refill escrow (C6): the CDT leg is sized from
                     // the escrow-FREE balance, matching the WithdrawAs.CDT branch
-                    // below. The escrow sits ON TOP of the tranche pool (funded
-                    // by refillSeniorClaim), so netting it still leaves enough
-                    // free balance to cover any single stake claim.
-                    uint256 cdtBal = cdt.balanceOf(address(this));
-                    uint256 reserved = seniorRefillEscrow;
-                    uint256 cdtFree = cdtBal > reserved ? cdtBal - reserved : 0;
-                    uint256 pairedBal = pairedAsset.balanceOf(address(this));
-                    uint256 totalBal = cdtFree + pairedBal;
-                    if (totalBal > 0) {
-                        uint256 cdtOut = (stake * cdtFree) / totalBal;
-                        uint256 pairedOut = stake - cdtOut;
-                        // Defensive: never send more paired than held (floor dust).
-                        if (pairedOut > pairedBal) pairedOut = pairedBal;
-                        if (cdtOut > 0) Tokenfactory.send(cdt, rcpt, cdtOut);
-                        if (pairedOut > 0) Tokenfactory.send(pairedAsset, rcpt, pairedOut);
-                    }
+                    // below. The guard above gives `stake <= available`, hence
+                    // `cdtOut <= cdtFree` — the escrow stays whole.
+                    uint256 cdtOut = (stake * cdtFree) / available;
+                    uint256 pairedOut = stake - cdtOut;
+                    // Defensive: never send more paired than held (floor dust).
+                    if (pairedOut > pairedBal) pairedOut = pairedBal;
+                    if (cdtOut > 0) Tokenfactory.send(cdt, rcpt, cdtOut);
+                    if (pairedOut > 0) Tokenfactory.send(pairedAsset, rcpt, pairedOut);
                 } else if (withdrawAs == WithdrawAs.CDT) {
                     // Prefer CDT; fallback to paired if insufficient.
                     // P-19 (2026-07-02): reserve escrow ONLY — stake is a
@@ -1568,37 +1599,34 @@ contract Transmuter is
                     // deposit-alignment gate steers composition back.
                     // (`totalTrancheStaked` was already decremented by this
                     // exit's stake above.)
-                    uint256 cdtAvail = cdt.balanceOf(address(this));
-                    uint256 reserved = seniorRefillEscrow;
-                    uint256 cdtFree = cdtAvail > reserved ? cdtAvail - reserved : 0;
                     if (cdtFree >= stake) {
                         Tokenfactory.send(cdt, rcpt, stake);
-                    } else {
+                    } else if (pairedBal >= stake) {
                         // Fallback: send as paired
                         Tokenfactory.send(pairedAsset, rcpt, stake);
+                    } else {
+                        // [F4 fix] Neither leg alone covers it, but the guard
+                        // proves the pair does. Previously this sent the full
+                        // `stake` in paired regardless and reverted inside the
+                        // ERC20 on insufficient balance — blocking an exit the
+                        // pool could actually honour.
+                        Tokenfactory.send(pairedAsset, rcpt, pairedBal);
+                        Tokenfactory.send(cdt, rcpt, stake - pairedBal);
                     }
                 } else {
                     // WithdrawAs.PAIRED: prefer paired; fallback to CDT if insufficient
-                    uint256 pairedBal = pairedAsset.balanceOf(address(this));
                     if (pairedBal >= stake) {
                         Tokenfactory.send(pairedAsset, rcpt, stake);
-                    } else {
+                    } else if (cdtFree >= stake) {
                         // Fallback: send as CDT, but NEVER dip into the
-                        // senior-refill escrow (C6). Use escrow-free CDT; if that
-                        // alone can't cover, combine the available paired with
-                        // escrow-free CDT (stake <= pairedBal + cdtFree because
-                        // the escrow sits on top of the tranche pool).
-                        uint256 cdtAvail = cdt.balanceOf(address(this));
-                        uint256 reserved = seniorRefillEscrow;
-                        uint256 cdtFree = cdtAvail > reserved ? cdtAvail - reserved : 0;
-                        if (cdtFree >= stake) {
-                            Tokenfactory.send(cdt, rcpt, stake);
-                        } else {
-                            if (pairedBal > 0) Tokenfactory.send(pairedAsset, rcpt, pairedBal);
-                            uint256 remaining = stake > pairedBal ? stake - pairedBal : 0;
-                            uint256 cdtOut = remaining < cdtFree ? remaining : cdtFree;
-                            if (cdtOut > 0) Tokenfactory.send(cdt, rcpt, cdtOut);
-                        }
+                        // senior-refill escrow (C6). Use escrow-free CDT.
+                        Tokenfactory.send(cdt, rcpt, stake);
+                    } else {
+                        // Combine. The guard proves `stake - pairedBal <=
+                        // cdtFree`, so the CDT leg is no longer silently
+                        // truncated to whatever happened to be free.
+                        if (pairedBal > 0) Tokenfactory.send(pairedAsset, rcpt, pairedBal);
+                        Tokenfactory.send(cdt, rcpt, stake - pairedBal);
                     }
                 }
             }
@@ -1749,7 +1777,17 @@ contract Transmuter is
         received = effectiveOffered;
         if (cdtIn) {
             // Offer CDT, receive pairedAsset. We must have enough paired
-            // balance net of `deployedPairedAsset` to honor the swap.
+            // balance on hand to honor the swap.
+            //
+            // [L11 reconciliation] This comment previously said "net of
+            // `deployedPairedAsset`", and audit L11 flagged the missing
+            // netting as an unenforced safety property. The COMMENT was wrong,
+            // not the code: `deployedPairedAsset` counts paired that has
+            // ALREADY LEFT the contract for a deployment venue (incremented
+            // where the venue receives it, in STEP 6 below), so
+            // `balanceOf(this)` already excludes it. Subtracting it again would
+            // double-count and under-report swap capacity. Do not "fix" this by
+            // adding the netting.
             uint256 pairedBal = pairedAsset.balanceOf(address(this));
             if (pairedBal < received) revert InsufficientPairedBalance();
         } else {
@@ -2103,6 +2141,35 @@ contract Transmuter is
         if (userBal == 0) return 0;
 
         drawn = cdtAmount > staked ? staked : cdtAmount;
+
+        // [F5 fix] Clamp the draw to the ESCROW-FREE CDT balance. The CDT paid
+        // out at the tail of this function must never come from the
+        // senior-refill escrow: `_transmuteCore`'s paired→CDT leg already nets
+        // it (the P-19 block above `InsufficientPairedBalance`), but this path
+        // did not, so a draw against a paired-heavy pool could push
+        // `cdt.balanceOf(this)` BELOW `seniorRefillEscrow` — leaving the escrow
+        // unbacked and bricking `claimRefill` for senior claimants who have
+        // already taken a haircut. That is the harm C6 was filed for, reached
+        // through a function C6's fix and its tests do not cover.
+        //
+        // CLAMP, do not revert. Partial fill is this function's established
+        // contract (it already clamps to `staked` above and to `userBal`
+        // below, and returns 0 in three early-exit cases), and the consumer is
+        // built for it: LqProfileRegistry:1577 takes `got` from this return and
+        // credits `filled += got` where `got <= share`, under the stated
+        // invariant that "understatement is safe (bids under-fill);
+        // overstatement is queue insolvency". A revert here would propagate
+        // through `drawForLeg` -> `legConsume` -> `liquidate` and brick the
+        // whole liquidation walk for every bidder in the slot, not just the
+        // short leg.
+        {
+            uint256 cdtBalNow = cdt.balanceOf(address(this));
+            uint256 reservedNow = seniorRefillEscrow;
+            uint256 cdtFreeNow = cdtBalNow > reservedNow ? cdtBalNow - reservedNow : 0;
+            if (drawn > cdtFreeNow) drawn = cdtFreeNow;
+            if (drawn == 0) return 0;
+        }
+
         // CEIL: burn at least the proportional shares, so the post-draw rate is
         // >= the pre-draw rate for everyone who did NOT participate.
         uint256 vtBurn = (drawn * supply + staked - 1) / staked;
@@ -2340,6 +2407,35 @@ contract Transmuter is
         //          a forceApprove right before the call. We snapshot the
         //          pre-call CDT balance so we can detect + forward any
         //          excess refund (M-6 over-payment branch inside CDP.repay).]
+        // [C6-family fix] The third CDT outflow sized against the pool balance,
+        // and the last one still escrow-blind. STEP 3 above burned this user's
+        // shares UNCONDITIONALLY; the `forceApprove` below then authorises the
+        // CDP to pull `cdtAmount` of POOL CDT. Nothing netted
+        // `seniorRefillEscrow`, so a permissionless repay could push
+        // `cdt.balanceOf(this)` BELOW the escrow — unbacking it and bricking
+        // `claimRefill` for senior claimants who have already taken a haircut.
+        // Same harm as C6, reached through a function neither the C6 fix, the
+        // `exitVault` fix, nor the `drawForLiquidation` fix covers.
+        //
+        // REVERT, unlike `drawForLiquidation`, which clamps. That function has
+        // a return channel the queue reads (`filled += got`) and a caller that
+        // must not be bricked mid-walk. This one returns nothing, is called
+        // DIRECTLY by the position owner, and has already burned shares against
+        // a fixed `cdtAmount` — a silent partial repay would leave the user
+        // debited for debt that was never retired. Same reasoning as
+        // `ExitPayoutShortfall`; the user simply retries with less.
+        //
+        // Bound on `cdtAmount` (the allowance ceiling) rather than on what the
+        // CDP actually pulls: the approval is what authorises CDT to leave, and
+        // the pull happens inside an external call we cannot pre-measure.
+        // Conservative in the safe direction.
+        {
+            uint256 cdtBalNow = cdt.balanceOf(address(this));
+            uint256 reservedNow = seniorRefillEscrow;
+            uint256 cdtFreeNow = cdtBalNow > reservedNow ? cdtBalNow - reservedNow : 0;
+            if (cdtFreeNow < cdtAmount) revert RepayExceedsFreeCdt(cdtAmount, cdtFreeNow);
+        }
+
         uint256 cdtPre = cdt.balanceOf(address(this));
         IERC20(address(cdt)).forceApprove(config.cdp_contract, cdtAmount);
         ICdpRepay(config.cdp_contract).repay(positionId, msg.sender, cdtAmount, asset);

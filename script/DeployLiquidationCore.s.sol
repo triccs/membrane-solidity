@@ -120,7 +120,8 @@ contract DeployLiquidationCore is Script {
             debt_cap: DEBT_CAP,
             base_interest_rate: BASE_INTEREST_RATE,
             last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
+            circuit_breaker: false,
+            distribute_revenue: true
         });
         Debt debt = new Debt(owner, governance, predictedCdp, IERC20(address(cdt)), basket, BORROW_LIMIT_PCT);
 

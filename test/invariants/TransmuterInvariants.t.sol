@@ -33,15 +33,25 @@ contract MockCollateralI is ICollateral {
 contract TransmuterHandler is Test {
     Transmuter internal tr;
     MembraneToken internal cdt;
+    MembraneToken internal paired;
     address internal owner;
     address internal cdp;
     address internal revdist;
     address[] internal actors;
     bytes32 internal asset;
 
-    constructor(Transmuter tr_, MembraneToken cdt_, address owner_, address cdp_, address revdist_, bytes32 asset_) {
+    constructor(
+        Transmuter tr_,
+        MembraneToken cdt_,
+        MembraneToken paired_,
+        address owner_,
+        address cdp_,
+        address revdist_,
+        bytes32 asset_
+    ) {
         tr = tr_;
         cdt = cdt_;
+        paired = paired_;
         owner = owner_;
         cdp = cdp_;
         revdist = revdist_;
@@ -78,6 +88,33 @@ contract TransmuterHandler is Test {
         _enter(_actor(actorSeed), false, amount);
     }
 
+    /// @dev PAIRED-funded senior deposit. Without this every deposit was
+    ///      CDT-funded (`_enter` passes `fundsPaired = 0`), so senior
+    ///      `total_staked` could never exceed the CDT actually sitting in the
+    ///      pool. `drawForLiquidation` clamps to `staked`, so a draw could not
+    ///      outrun the escrow-free CDT *by construction* — which is why
+    ///      `invariant_escrow_is_backed` stayed green even with the escrow
+    ///      clamp deleted. A paired-heavy pool (large stake, thin CDT backing)
+    ///      is the ONLY shape in which C6 is reachable; it is exactly the shape
+    ///      `test_drawForLiquidation_F5_clampsToEscrowFreeCdtWithoutReverting`
+    ///      builds by hand.
+    function deposit_senior_paired(uint256 actorSeed, uint256 cdtAmt, uint256 pairedAmt) external {
+        cdtAmt = bound(cdtAmt, 0, 1_000e18);
+        pairedAmt = bound(pairedAmt, 1, 20_000e18);
+        address u = _actor(actorSeed);
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = asset;
+        j[0] = false;
+        v[0] = cdtAmt + pairedAmt;
+        vm.startPrank(u);
+        cdt.approve(address(tr), cdtAmt);
+        paired.approve(address(tr), pairedAmt);
+        try tr.enterVault(u, cdtAmt, pairedAmt, a, j, v, bytes32(0)) {} catch {}
+        vm.stopPrank();
+    }
+
     function exit_senior(uint256 actorSeed, uint256 amount) external {
         amount = bound(amount, 1, 10_000e18);
         address u = _actor(actorSeed);
@@ -97,14 +134,30 @@ contract TransmuterHandler is Test {
         try tr.absorbFromJunior(asset, amount) {} catch {}
     }
 
+    /// @dev Bound RELATIVE to the live senior stake so the absorb can OVERSHOOT
+    ///      it. A fixed `[1, 10_000e18]` cap could not: `deposit_senior` uses
+    ///      the same cap and COMPOUNDS across a depth-50 sequence, so
+    ///      `amount > total_staked` was effectively unreachable, `residual` was
+    ///      always 0 (Transmuter.sol:863), no haircut epoch ever opened, and
+    ///      `refillSeniorClaim` therefore consumed nothing. Measured
+    ///      consequence: `seniorRefillEscrow` peaked at 1853 wei against
+    ///      1e18-scale balances, which left `invariant_escrow_is_backed`
+    ///      (the C6 regression net) vacuous — it can only bind when the escrow
+    ///      is a meaningful fraction of the CDT balance.
     function absorb_senior(uint256 amount) external {
-        amount = bound(amount, 1, 10_000e18);
+        (, uint256 seniorStaked) = tr.trancheStates(asset, false);
+        amount = bound(amount, 1, seniorStaked * 2 + 10_000e18);
         vm.prank(cdp);
         try tr.absorbFromSenior(asset, amount) {} catch {}
     }
 
+    /// @dev Cap raised in step with `absorb_senior`: the refill is clamped by
+    ///      the contract to the outstanding hole (Transmuter.sol:978), so a
+    ///      cap below the hole silently throttled how large the escrow could
+    ///      grow. `revdist` holds 1_000_000e18, so oversized draws simply
+    ///      revert into the catch.
     function refill(uint256 amount) external {
-        amount = bound(amount, 0, 10_000e18);
+        amount = bound(amount, 0, 50_000e18);
         vm.startPrank(revdist);
         cdt.approve(address(tr), amount);
         try tr.refillSeniorClaim(asset, amount) {} catch {}
@@ -169,11 +222,17 @@ contract TransmuterHandler is Test {
         // balance ABOVE the reserved senior-refill escrow) × 80%. The handler
         // draws directly, so bound to the FULL escrow-free headroom — a strictly
         // harder gate than the 80% production haircut.
+        // Bound to the FULL pot, not the escrow-free headroom. Bounding to
+        // headroom made the handler self-censor: it could never REQUEST a draw
+        // that reaches past the escrow, so `invariant_escrow_is_backed` got no
+        // signal from this path at all — the fuzzer was pre-constrained to the
+        // safe region and the escrow guard below was never exercised.
+        // Over-asking is safe to attempt: `drawForLiquidation` clamps the draw
+        // to the escrow-free balance and returns a partial fill rather than
+        // reverting, which is precisely the behaviour under test.
         uint256 pot = cdt.balanceOf(address(tr));
-        uint256 escrow = tr.seniorRefillEscrow();
-        uint256 headroom = pot > escrow ? pot - escrow : 0;
-        if (headroom == 0) return;
-        drawAmt = bound(drawAmt, 1, headroom);
+        if (pot == 0) return;
+        drawAmt = bound(drawAmt, 1, pot);
         address u = _actor(actorSeed);
 
         // Snapshot BOTH tranche rates before the fill.
@@ -254,7 +313,21 @@ contract TransmuterInvariantsTest is Test {
         cdt.mint(REVDIST, 1_000_000e18);
         vm.stopPrank();
 
-        handler = new TransmuterHandler(tr, cdt, OWNER, CDP, REVDIST, ASSET);
+        // Fund the actors with PAIRED too, so the handler can build the
+        // paired-heavy pool shape that C6 needs (see deposit_senior_paired).
+        // NB: read the role id BEFORE the prank — `paired_.MINTER_ROLE()` is
+        // itself a call and would consume a `vm.prank`, leaving `grantRole` to
+        // run as the test contract.
+        bytes32 pairedMinter = paired_.MINTER_ROLE();
+        vm.prank(OWNER);
+        paired_.grantRole(pairedMinter, OWNER);
+        vm.startPrank(OWNER);
+        paired_.mint(address(0xA1), 1_000_000e18);
+        paired_.mint(address(0xA2), 1_000_000e18);
+        paired_.mint(address(0xA3), 1_000_000e18);
+        vm.stopPrank();
+
+        handler = new TransmuterHandler(tr, cdt, paired_, OWNER, CDP, REVDIST, ASSET);
 
         // W6 Stage 3: the handler stands in for the LiqQueue consumer (HP-49).
         // Wire it as the sole liquidationConsumer (SET-ONCE) so it may draw pot

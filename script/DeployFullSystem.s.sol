@@ -24,7 +24,6 @@ import {Vesting} from "../contracts/Vesting.sol";
 import {Staking} from "../contracts/Staking.sol";
 import {Governance} from "../contracts/Governance.sol";
 import {LtvDisco} from "../contracts/LtvDisco.sol";
-import {Acquisition} from "../contracts/Acquisition.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
 import {CapController} from "../contracts/CapController.sol";
 import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
@@ -183,6 +182,11 @@ contract DeployFullSystem is Script {
         MembraneToken cdt;
         MembraneToken mbrn;
         MembraneToken wethToken;
+        /// @dev The Transmuter's paired asset (canonical USDC). `address(0)` is
+        ///      still a supported Transmuter mode ("swap disabled" per the ctor
+        ///      NatSpec) but is no longer what this script deploys — see the
+        ///      PAIRED_ASSET resolution in `run`.
+        address pairedAsset;
         Oracle oracle;
         TwalOracle twal;
         Collateral collateral;
@@ -201,7 +205,6 @@ contract DeployFullSystem is Script {
         Staking staking;
         Governance governance;
         LtvDisco disco;
-        Acquisition acquisition;
         Transmuter transmuter;
         CapController capController;
         CuratorRegistry curatorRegistry;
@@ -225,6 +228,21 @@ contract DeployFullSystem is Script {
         s.cdt = new MembraneToken("Membrane CDT", "CDT", owner);
         s.mbrn = new MembraneToken("Membrane MBRN", "MBRN", owner);
         s.wethToken = new MembraneToken("Wrapped Ether", "WETH", owner);
+
+        // ---------- paired asset (canonical USDC) ----------
+        // Set PAIRED_ASSET to the real mainnet USDC before launch; the mock
+        // fallback is a sim convenience, matching the collateral convention in
+        // header note A. This used to be hardcoded `address(0)`, which silently
+        // disabled the Transmuter's ENTIRE paired side: `_transmuteCore`'s swap
+        // legs, the `cdtSideTotal`/`pairedSideTotal` composition ledgers,
+        // `setCompositionTarget` and the deposit-alignment gate, plus both
+        // combined-payout arms of `exitVault`. All of that is reachable code
+        // that no deployment could reach — and the G11 conformance require
+        // below was self-exempting because of it.
+        s.pairedAsset = vm.envOr("PAIRED_ASSET", address(0));
+        if (s.pairedAsset == address(0)) {
+            s.pairedAsset = address(new MembraneToken("USD Coin", "USDC", owner));
+        }
 
         s.oracle =
             new Oracle(owner, gov, ORACLE_FALLBACK_STALENESS_S, ORACLE_MAX_DEVIATION_PCT, ORACLE_CB_TRIP_PCT);
@@ -267,7 +285,8 @@ contract DeployFullSystem is Script {
             debt_cap: DEBT_CAP,
             base_interest_rate: BASE_INTEREST_RATE,
             last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
+            circuit_breaker: false,
+            distribute_revenue: true
         });
         s.debt = new Debt(owner, gov, predictedCdp, IERC20(address(s.cdt)), basket, BORROW_LIMIT_PCT);
 
@@ -323,11 +342,17 @@ contract DeployFullSystem is Script {
         s.engine = new LiquidationEngine(owner, gov, LIQ_FEE, LIQUIDATION_DELAY_S, bytes32("CDT"));
 
         address uniSwapRouter = vm.envOr("UNISWAP_V3_SWAP_ROUTER", address(0));
-        if (uniSwapRouter != address(0)) {
-            s.sellWall = new UniswapV3SellWallRouter(
-                owner, gov, address(s.cdp), address(s.oracle), uniSwapRouter, bytes32("CDT"), address(s.cdt)
-            );
-        }
+        // ALWAYS deployed: the LqBidderVault constructor requires a non-zero
+        // sell router (its collateral→CDT sale seam), so the sell wall can no
+        // longer be conditional on the env. Without the env the V3 router is a
+        // documented sim placeholder — swaps revert, which every consumer
+        // (CDP sell wall, vault premium loop) treats as a safe no-op/hold.
+        // Set UNISWAP_V3_SWAP_ROUTER to the real deadline-bearing v1 router
+        // before mainnet (checklist item D).
+        if (uniSwapRouter == address(0)) uniSwapRouter = address(0xDEAD0517A9);
+        s.sellWall = new UniswapV3SellWallRouter(
+            owner, gov, address(s.cdp), address(s.oracle), uniSwapRouter, bytes32("CDT"), address(s.cdt)
+        );
 
         s.points = new PointsSystem(owner, gov);
         // Founder proportional vest (PORT-ONLY): FOUNDER env selects the
@@ -375,16 +400,31 @@ contract DeployFullSystem is Script {
         });
         s.disco = new LtvDisco(owner, gov, IERC20(address(s.mbrn)), IERC20(address(s.cdt)), dcfg);
 
-        s.acquisition = _deployAcquisition(owner, gov, s);
+        // ACQUISITION REMOVED (protocol-owner ruling): the Acquisition organ is
+        // no longer part of the production deployment. It is NOT deployed, NOT
+        // granted MBRN MINTER_ROLE, and every consumer is wired to address(0).
+        // Both Transmuter consumers guard on `!= address(0)`
+        // (Transmuter.sol:1278, :1450), so the acquisition-routed branches are
+        // simply inert. LtvDisco's two `msg.sender != acquisitionContract`
+        // gates (LtvDisco.sol:855, :1100) become unreachable, which is the
+        // intended outcome — `depositOnBehalf` and its sibling are acquisition-
+        // only entrypoints with no other caller.
+        //
+        // NOTE for anyone reviving this: contracts/Acquisition.sol has two
+        // known defects that must be fixed first — it never takes custody of
+        // deposit tokens (no transfer/transferFrom anywhere), and
+        // `sendAcquisitionRewardsToDisco` mints MBRN to itself without the
+        // second forwarding call that Rust performs
+        // (membrane-core cdp acquisition/src/contract.rs:1263-1274).
 
         Transmuter.TConfig memory tcfg = Transmuter.TConfig({
             discounts_contract: address(s.discounts),
             cdp_contract: address(s.cdp),
             collateral_contract: address(s.collateral),
-            acquisition_contract: address(s.acquisition),
+            acquisition_contract: address(0), // acquisition organ removed from the deployment
             revenue_distributor: address(s.revdist),
             cdt_denom: bytes32("CDT"),
-            paired_asset_denom: bytes32(0),
+            paired_asset_denom: bytes32("USDC"),
             usage_fee: 1e16,
             affiliate_fee: 1e16,
             send_swap_fee: false,
@@ -393,7 +433,7 @@ contract DeployFullSystem is Script {
             switching_period: 14 days,
             switching_execution_window: 2 days
         });
-        s.transmuter = new Transmuter(owner, gov, tcfg, IERC20(address(s.cdt)), IERC20(address(0)));
+        s.transmuter = new Transmuter(owner, gov, tcfg, IERC20(address(s.cdt)), IERC20(s.pairedAsset));
 
         s.capController = new CapController(address(s.transmuter));
 
@@ -427,79 +467,37 @@ contract DeployFullSystem is Script {
         s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.liqQueue));
         s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.liqEscrow));
         s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.revdist));
-        // MBRN: auction sells it, acquisition emits it, staking pays rewards.
+        // MBRN: auction sells it, staking pays rewards. Acquisition is no
+        // longer deployed, so it is NOT granted MINTER_ROLE — a non-deployed
+        // organ holding mint rights is the worst of both worlds.
         s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.auction));
-        s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.acquisition));
         s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.staking));
 
         // ---------- cross-organ wiring (post-deploy, no timelock) ----------
         _wire(owner, s);
 
         // ---------- deploy-conformance gate ----------
-        // Live probe of the interest-revenue pull chain (RDP-15 fix):
-        // `distribute(CDT)` auto-pulls Debt-basket revenue before anything
-        // else, so on a fresh system it must revert with EXACTLY
-        // `ZeroAmount` — that selector is only reachable AFTER a successful
-        // zero-drain pull through RevDist → Cdp.debtContract() →
-        // Debt.takeRevenue (auth on RevDist). A wiring/auth break surfaces
-        // as a different selector and fails this require. Detector for the
-        // documented-hook-with-no-caller class (pre-fix, takeRevenue was
-        // orphaned and all interest revenue silently burned).
-        (bool probeOk, bytes memory probeRet) =
-            address(s.revdist).call(abi.encodeCall(s.revdist.distribute, (bytes32("CDT"))));
-        require(!probeOk, "DEPLOY: fresh-system distribute(CDT) must revert");
-        require(
-            probeRet.length >= 4 && bytes4(probeRet) == RevenueDistributor.ZeroAmount.selector,
-            "DEPLOY: revenue pull chain broken (expected ZeroAmount)"
-        );
-
+        // REMOVED (revenue collect-on-repay port): the old gate probed
+        // `distribute(bytes32("CDT"))` and required a `ZeroAmount` revert,
+        // on the reasoning that the selector was reachable only after a
+        // successful zero-drain pull through RevDist → Cdp.debtContract() →
+        // Debt.takeRevenue. That chain no longer exists — `takeRevenue` and
+        // the basket auto-pull are both deleted — so the probe had become
+        // VACUOUS: `epochRevenueAccumulation[bytes32("CDT")]` is now
+        // permanently zero, making the revert unconditional and independent
+        // of any wiring. It would have passed on a completely mis-wired
+        // system.
+        //
+        // Its INTENT (catch a cross-organ break at deploy time rather than
+        // in production) is preserved by the two new links asserted in
+        // `_assertConformance` — see the revenue-path block there. The
+        // end-to-end behaviour is covered by
+        // test/integration/RevenueDistributionIntegration.t.sol.
         _assertConformance(s);
 
         vm.stopBroadcast();
 
         _log(s);
-    }
-
-    /// @dev Acquisition is split out to keep `run()` under the stack limit — its
-    ///      three constructor structs are large.
-    function _deployAcquisition(address owner, address gov, Sys memory s)
-        internal
-        returns (Acquisition)
-    {
-        Acquisition.ProtocolConfig memory pc = Acquisition.ProtocolConfig({
-            transmuter_contract: address(0), // zeroed in ctor; wired via initialize
-            neutron_proxy: address(0),
-            cdp_contract: address(s.cdp),
-            deposit_period_days: 90,
-            withdrawal_period_days: 90,
-            deposit_token: bytes32("USDC"),
-            minimum_deposit: 0,
-            mbrn_denom: bytes32("MBRN"),
-            staking_contract: address(s.staking),
-            ltv_disco_contract: address(0), // wired via initialize
-            discounts_contract: address(s.discounts),
-            cliff_period_seconds: 30 days
-        });
-        Acquisition.AcquisitionConfigParams memory ap = Acquisition.AcquisitionConfigParams({
-            base_acquisition_rate: 1e16,
-            initial_acquisition_amount: 1000e18,
-            max_mbrn_emission: 1_000_000e18,
-            target_utilization: 5e17,
-            bump_increment: 1e16,
-            bump_interval_seconds: 1 days,
-            reduction_speed_multiplier: 1e18,
-            efficiency_threshold: 5e17,
-            max_rate_change_per_mutation: 1e17,
-            max_bump_rate: 1e18,
-            mutation_cooldown_seconds: 1 hours,
-            accrual_ramp_seconds: 7 days,
-            accrual_ramp_start_fraction: 1e17
-        });
-        Acquisition.AcquisitionModelState memory as_;
-        as_.current_acquisition_rate = 1e16;
-        as_.last_accrual_time = uint64(block.timestamp);
-        as_.last_bump_time = uint64(block.timestamp);
-        return new Acquisition(owner, gov, pc, ap, as_, IERC20(address(s.mbrn)));
     }
 
     function _wire(address owner, Sys memory s) internal {
@@ -563,7 +561,7 @@ contract DeployFullSystem is Script {
         // LtvDisco one-shot wiring (V3/oracle peers optional → address(0)).
         address[] memory quoteTokens = new address[](0);
         s.disco.initialize(
-            address(s.acquisition),
+            address(0), // acquisition organ removed from the deployment
             address(s.auction),
             address(s.cdp),
             address(0), // collateralStream1 (V3 peer)
@@ -579,9 +577,6 @@ contract DeployFullSystem is Script {
 
         // Transmuter ↔ CapController back-wire; LtvDisco bootstrap stream.
         s.transmuter.initialize(address(s.disco), address(s.capController));
-
-        // Acquisition ↔ Transmuter / LtvDisco back-wire.
-        s.acquisition.initialize(address(s.disco), address(s.transmuter));
 
         // PointsSystem source allowlists.
         s.points.setManagementSource(address(s.cdp), true);
@@ -747,8 +742,12 @@ contract DeployFullSystem is Script {
                 trancheAsset: WETH,
                 junior: false,
                 registry: address(s.curatorRegistry),
-                revenueDistributor: address(s.revdist),
-                protocolRateWad: 1e17,
+                liqQueue: address(s.liqQueue),
+                sellRouter: address(s.sellWall),
+                crankFeeBps: 300,
+                slippageBootstrapWad: 2e16,
+                slippageAlphaWad: 2e17,
+                slippageMarginWad: 5e15,
                 name: "LQ Bidder Vault",
                 symbol: "lqbCDT",
                 tiers: tiers,
@@ -772,15 +771,16 @@ contract DeployFullSystem is Script {
     function _wireCurator(Sys memory s) internal {
         // W3: deploy the redemption engine BEFORE registry.initialize (its 3rd
         // arg wires the sole slasher; there is no post-init setter). G11: the
-        // served asset is the Transmuter's paired asset (USDC) — the single
+        // served asset IS the Transmuter's paired asset (USDC) — the single
         // canonical source, so servedAsset == pairedAsset == vault-exit asset by
-        // construction. In this sim the paired asset is denom-stubbed (zero), so
-        // fall back to a representative token (WETH/WBTC/USDC convention);
-        // production wires a real paired asset and the conformance require binds
-        // them.
-        address paired = address(s.transmuter.pairedAsset());
-        address served =
-            paired != address(0) ? paired : address(new MembraneToken("USD Coin", "USDC", msg.sender));
+        // construction. The paired asset is now always wired (see the
+        // PAIRED_ASSET resolution in `run`), so the old
+        // "denom-stubbed zero ⇒ deploy a throwaway USDC" fallback is gone: it
+        // used to mint a SECOND, unrelated USDC that nothing else in the system
+        // referenced, which is precisely the split-source-of-truth G11 exists to
+        // prevent.
+        address served = address(s.transmuter.pairedAsset());
+        require(served != address(0), "DEPLOY: transmuter.pairedAsset unwired");
         s.redemptionEngine =
             new RedemptionEngine(address(s.curatorRegistry), address(s.cdt), served);
 
@@ -821,6 +821,21 @@ contract DeployFullSystem is Script {
         // through the CDP, and Debt mints revenue only to the RevDist.
         require(address(s.cdp.debtContract()) == address(s.debt), "DEPLOY: cdp.debtContract");
         require(s.debt.revenueDistributor() == address(s.revdist), "DEPLOY: debt.revenueDistributor");
+
+        // Revenue path (collect-on-repay). Both links are load-bearing and
+        // FAIL SILENTLY if broken: `Cdp.repay` forwards the interest slice to
+        // `revenueDistributor` and calls `recordRevenue`, which authorises on
+        // `msg.sender == cdpContract`. A mis-wire on either side makes the
+        // forward revert, and the CDP's catch burns the interest instead —
+        // revenue quietly destroyed, no revert, no alarm. Assert them here.
+        require(
+            address(s.cdp.revenueDistributor()) == address(s.revdist),
+            "DEPLOY: cdp.revenueDistributor -- repay would burn interest instead of routing it"
+        );
+        require(
+            s.revdist.cdpContract() == address(s.cdp),
+            "DEPLOY: revdist.cdpContract -- recordRevenue would reject the CDP"
+        );
 
         // Transmuter ↔ CapController back-wire.
         require(s.capController.transmuter() == address(s.transmuter), "DEPLOY: capController.transmuter");
@@ -874,12 +889,14 @@ contract DeployFullSystem is Script {
             address(s.redemptionEngine.registry()) == address(s.curatorRegistry),
             "DEPLOY: redemptionEngine.registry != curatorRegistry"
         );
-        // G11: in production the served asset MUST be the transmuter's paired
-        // asset (single canonical USDC). Enforced whenever the paired asset is
-        // wired (non-zero); the sim's denom-stubbed zero paired is exempt.
+        // G11: the served asset MUST be the transmuter's paired asset (single
+        // canonical USDC). This used to carry a `pairedAsset == 0` exemption,
+        // which the script itself always satisfied — so the check never bound
+        // on any deployment it produced. Now that the paired asset is always
+        // wired, the exemption is removed and the equality is enforced
+        // unconditionally.
         require(
-            address(s.transmuter.pairedAsset()) == address(0)
-                || s.redemptionEngine.servedAsset() == address(s.transmuter.pairedAsset()),
+            s.redemptionEngine.servedAsset() == address(s.transmuter.pairedAsset()),
             "DEPLOY: engine.servedAsset != transmuter.pairedAsset"
         );
         require(
@@ -980,7 +997,6 @@ contract DeployFullSystem is Script {
         console2.log("Staking", address(s.staking));
         console2.log("Governance", address(s.governance));
         console2.log("LtvDisco", address(s.disco));
-        console2.log("Acquisition", address(s.acquisition));
         console2.log("Transmuter", address(s.transmuter));
         console2.log("CapController", address(s.capController));
         console2.log("CuratorVaultFactory", address(s.curatorFactory));

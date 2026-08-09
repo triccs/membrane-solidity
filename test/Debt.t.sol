@@ -28,7 +28,8 @@ contract DebtTest is Test {
             debt_cap: 1_000_000e18,
             base_interest_rate: 5e16, // 5%/yr
             last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
+            circuit_breaker: false,
+            distribute_revenue: true
         });
         debt = new Debt(OWNER, GOV, CDP, IERC20(address(cdt)), initial, 1e17 /* 10%/day */ );
 
@@ -88,7 +89,8 @@ contract DebtTest is Test {
             debt_cap: 1_000_000e18,
             base_interest_rate: 5e16,
             last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
+            circuit_breaker: false,
+            distribute_revenue: true
         });
         Debt seeded = new Debt(OWNER, GOV, CDP, IERC20(address(cdt)), initial, 1e17);
         bytes32 minterRole = cdt.MINTER_ROLE();
@@ -99,7 +101,7 @@ contract DebtTest is Test {
         vm.prank(CDP);
         seeded.mintBorrow(ALICE, 50e18);
         assertEq(cdt.balanceOf(ALICE), 50e18);
-        (uint256 cdt_minted,,,,,) = seeded.basket();
+        (uint256 cdt_minted,,,,,,) = seeded.basket();
         assertEq(cdt_minted, 1_050e18);
     }
 
@@ -122,7 +124,8 @@ contract DebtTest is Test {
             debt_cap: 1_000_000e18,
             base_interest_rate: 5e16,
             last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
+            circuit_breaker: false,
+            distribute_revenue: true
         });
         Debt seeded = new Debt(OWNER, GOV, CDP, IERC20(address(cdt)), initial, 1e17);
         bytes32 minterRole = cdt.MINTER_ROLE();
@@ -141,7 +144,8 @@ contract DebtTest is Test {
             debt_cap: 100e18,
             base_interest_rate: 5e16,
             last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
+            circuit_breaker: false,
+            distribute_revenue: true
         });
         // limit_pct = 10% (max). Window quota = 9.9e18. Mint 2 < 9.9 (passes
         // window check) but 99+2 > 100 (fails debt cap).
@@ -162,7 +166,8 @@ contract DebtTest is Test {
             debt_cap: 1_000_000e18,
             base_interest_rate: 5e16,
             last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
+            circuit_breaker: false,
+            distribute_revenue: true
         });
         Debt seeded = new Debt(OWNER, GOV, CDP, IERC20(address(cdt)), initial, 1e17);
         bytes32 minterRole = cdt.MINTER_ROLE();
@@ -184,7 +189,8 @@ contract DebtTest is Test {
             debt_cap: 1_000_000e18,
             base_interest_rate: 5e16,
             last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
+            circuit_breaker: false,
+            distribute_revenue: true
         });
         Debt seeded = new Debt(OWNER, GOV, CDP, IERC20(address(cdt)), initial, 1e17);
         bytes32 minterRole = cdt.MINTER_ROLE();
@@ -207,129 +213,179 @@ contract DebtTest is Test {
     }
 
     // ---------------------------------------------------------------
-    // accrueInterest
+    // recordAccruedInterest
+    //
+    // REMEDIATION (single-ledger reconciliation): `accrueInterest(elapsed)`
+    // is DELETED and replaced by `recordAccruedInterest(amount)`. The old
+    // form recomputed `cdt_minted * base_rate * elapsed` INSIDE Debt — a
+    // second, independent interest ledger with no relationship to the
+    // per-position `pending_interest` borrowers actually repay. The CDP now
+    // pushes the already-discounted per-position figure, mirroring Rust
+    // booking both sides off one number in a single loop
+    // (membrane-core contracts/cdp/src/rates.rs:1280 `total_pending +=
+    // new_interest`, :1282 `position.pending_interest += new_interest`).
+    //
+    // DELETED with the old surface, not migrated:
+    //   - `test_AccrueInterest_OneYearAtFivePercent` — asserted the deleted
+    //     aggregate `principal × rate × elapsed` formula. Debt no longer
+    //     computes interest at all; that math is now exercised where it
+    //     lives, in `test/Math.t.sol` and the CDP accrual tests.
+    //   - `test_AccrueInterest_RejectsZero` — `ZeroElapsed` is unreachable:
+    //     there is no `elapsed` parameter, and a zero `amount` is a
+    //     deliberate NO-OP (a fully-discounted position must be walkable
+    //     without reverting the whole accrual). Replaced by
+    //     `test_RecordAccruedInterest_ZeroIsNoOp`.
+    //   - `test_AccrueInterest_SubAdditive` — sub-additivity is a property
+    //     of the deleted elapsed-based formula. `MembraneMath.accrueInterest`
+    //     still owns it (`test/Math.t.sol:70`).
     // ---------------------------------------------------------------
 
-    function test_AccrueInterest_OneYearAtFivePercent() public {
-        Debt.Basket memory initial = Debt.Basket({
-            cdt_minted: 1_000e18,
-            pending_revenue: 0,
-            debt_cap: 1_000_000e18,
-            base_interest_rate: 5e16,
-            last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
-        });
-        Debt seeded = new Debt(OWNER, GOV, CDP, IERC20(address(cdt)), initial, 1e17);
-
+    function test_RecordAccruedInterest_BooksIntoPendingRevenue() public {
         vm.prank(CDP);
-        seeded.accrueInterest(31_536_000);
+        debt.recordAccruedInterest(50e18);
 
-        (, uint256 pending_revenue,,,,) = seeded.basket();
-        // 1000 * 5% = 50.
-        assertEq(pending_revenue, 50e18);
+        (, uint256 pending_revenue,,,,,) = debt.basket();
+        assertEq(pending_revenue, 50e18, "pending_revenue takes the per-position figure verbatim");
     }
 
-    function test_AccrueInterest_OnlyCdp() public {
+    /// @dev `pending_revenue == Σ pending_interest` holds by construction now,
+    ///      so repeated per-position bookings must sum, never re-derive.
+    function test_RecordAccruedInterest_Accumulates() public {
+        vm.startPrank(CDP);
+        debt.recordAccruedInterest(10e18);
+        debt.recordAccruedInterest(15e18);
+        debt.recordAccruedInterest(25e18);
+        vm.stopPrank();
+
+        (, uint256 pending_revenue,,,,,) = debt.basket();
+        assertEq(pending_revenue, 50e18, "each per-position slice adds to the ledger");
+    }
+
+    function test_RecordAccruedInterest_OnlyCdp() public {
         vm.prank(BOB);
         vm.expectRevert(Debt.NotCdp.selector);
-        debt.accrueInterest(1);
+        debt.recordAccruedInterest(1);
     }
 
-    function test_AccrueInterest_RejectsZero() public {
+    /// @dev A position with no rate segments (or a fully-discounted one)
+    ///      accrues nothing; the CDP must be able to walk it without
+    ///      reverting the whole accrual. Zero is a NO-OP, not a revert.
+    function test_RecordAccruedInterest_ZeroIsNoOp() public {
+        uint64 lastBefore;
+        (,,,, lastBefore,,) = debt.basket();
+
+        vm.warp(block.timestamp + 1 days);
         vm.prank(CDP);
-        vm.expectRevert(Debt.ZeroElapsed.selector);
-        debt.accrueInterest(0);
+        debt.recordAccruedInterest(0);
+
+        (, uint256 pending_revenue,,, uint64 lastAfter,,) = debt.basket();
+        assertEq(pending_revenue, 0, "zero books nothing");
+        assertEq(lastAfter, lastBefore, "zero does not stamp last_accrued");
     }
 
-    function test_AccrueInterest_SubAdditive() public {
-        Debt.Basket memory initial = Debt.Basket({
-            cdt_minted: 1_000e18,
-            pending_revenue: 0,
-            debt_cap: 1_000_000e18,
-            base_interest_rate: 5e16,
-            last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
-        });
-        Debt a = new Debt(OWNER, GOV, CDP, IERC20(address(cdt)), initial, 1e17);
-        Debt b = new Debt(OWNER, GOV, CDP, IERC20(address(cdt)), initial, 1e17);
-
-        // Two separate accruals (1 year split): 50% + 50% of the year.
+    /// @dev Revenue is never MINTED. `recordAccruedInterest` is pure
+    ///      bookkeeping — the CDT only ever appears when a borrower repays.
+    function test_RecordAccruedInterest_NeverMints() public {
+        uint256 supplyBefore = cdt.totalSupply();
         vm.prank(CDP);
-        a.accrueInterest(15_768_000);
-        vm.prank(CDP);
-        a.accrueInterest(15_768_000);
-
-        // Single accrual.
-        vm.prank(CDP);
-        b.accrueInterest(31_536_000);
-
-        (, uint256 pendingA,,,,) = a.basket();
-        (, uint256 pendingB,,,,) = b.basket();
-        assertLe(pendingA, pendingB);
+        debt.recordAccruedInterest(50e18);
+        assertEq(cdt.totalSupply(), supplyBefore, "accrual must not mint CDT");
     }
 
     // ---------------------------------------------------------------
-    // takeRevenue
+    // settleRevenue
+    //
+    // REMEDIATION (collect-on-repay): `takeRevenue()` is DELETED. It MINTED
+    // fresh CDT to the RevenueDistributor against the notional
+    // `pending_revenue`. Revenue is now COLLECTED: `Cdp.repay` forwards the
+    // real repaid CDT and calls `settleRevenue` to draw the ledger down
+    // (Rust `credit_burn_rev_msg`, membrane-core
+    // contracts/cdp/src/positions.rs:3683-3812, decrement at :3783).
+    //
+    // DELETED with the old surface, not migrated:
+    //   - `test_TakeRevenue_MintsToRevDist` — the mint IS the bug. Its
+    //     replacement is `test_SettleRevenue_NeverMints` plus the
+    //     supply-conservation assertion in
+    //     `test/integration/RevenueDistributionIntegration.t.sol`.
+    //   - `test_TakeRevenue_OnlyRevenueDistributor` — `NotRevenueDistributor`
+    //     is no longer reachable on this path: the CDP is now the ONLY
+    //     caller (`onlyCdp`), because the CDP is where the collection
+    //     actually happens. See `test_SettleRevenue_OnlyCdp`.
+    //   - `test_TakeRevenue_NoOpOnZeroPending` — replaced by
+    //     `test_SettleRevenue_SaturatesOnOverdraw` (zero pending is just the
+    //     degenerate case of the saturating draw).
+    //   - `test_TakeRevenue_RevertsIfRevDistUnset` — `RevenueDistributorNotSet`
+    //     was raised because the old path had to mint TO the distributor.
+    //     `settleRevenue` touches no address; the distributor wiring is now
+    //     the CDP's concern (`Cdp._collectInterestRevenue` falls back to
+    //     burning when the sink is unwired).
     // ---------------------------------------------------------------
 
-    function test_TakeRevenue_MintsToRevDist() public {
-        // Seed pending_revenue via accrueInterest.
-        Debt.Basket memory initial = Debt.Basket({
-            cdt_minted: 1_000e18,
-            pending_revenue: 0,
-            debt_cap: 1_000_000e18,
-            base_interest_rate: 5e16,
-            last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
-        });
-        Debt seeded = new Debt(OWNER, GOV, CDP, IERC20(address(cdt)), initial, 1e17);
-        bytes32 minterRole = cdt.MINTER_ROLE();
-        vm.prank(OWNER);
-        cdt.grantRole(minterRole, address(seeded));
-        vm.prank(OWNER);
-        seeded.initialize(address(0), REVDIST);
+    function test_SettleRevenue_DrawsDownPendingRevenue() public {
+        vm.startPrank(CDP);
+        debt.recordAccruedInterest(50e18);
+        uint256 settled = debt.settleRevenue(20e18);
+        vm.stopPrank();
 
+        assertEq(settled, 20e18, "settled == requested while the ledger covers it");
+        (, uint256 pending_revenue,,,,,) = debt.basket();
+        assertEq(pending_revenue, 30e18, "ledger tracks UNCOLLECTED interest only");
+    }
+
+    /// @dev Saturating by design: a repay racing a bad-debt writeoff (both
+    ///      draining the same booked interest) must not underflow.
+    function test_SettleRevenue_SaturatesOnOverdraw() public {
+        vm.startPrank(CDP);
+        debt.recordAccruedInterest(10e18);
+        uint256 settled = debt.settleRevenue(50e18);
+        vm.stopPrank();
+
+        assertEq(settled, 10e18, "settled is clamped to what the ledger held");
+        (, uint256 pending_revenue,,,,,) = debt.basket();
+        assertEq(pending_revenue, 0, "ledger floors at zero");
+
+        // Degenerate case: nothing pending at all.
         vm.prank(CDP);
-        seeded.accrueInterest(31_536_000);
-
-        vm.prank(REVDIST);
-        uint256 drained = seeded.takeRevenue();
-        assertEq(drained, 50e18);
-        assertEq(cdt.balanceOf(REVDIST), 50e18);
-
-        (, uint256 pending_revenue,,,,) = seeded.basket();
-        assertEq(pending_revenue, 0);
+        assertEq(debt.settleRevenue(1e18), 0, "empty ledger settles zero");
     }
 
-    function test_TakeRevenue_NoOpOnZeroPending() public {
-        vm.prank(REVDIST);
-        uint256 drained = debt.takeRevenue();
-        assertEq(drained, 0);
-        assertEq(cdt.balanceOf(REVDIST), 0);
+    function test_SettleRevenue_ZeroIsNoOp() public {
+        vm.startPrank(CDP);
+        debt.recordAccruedInterest(50e18);
+        assertEq(debt.settleRevenue(0), 0, "zero settles zero");
+        vm.stopPrank();
+
+        (, uint256 pending_revenue,,,,,) = debt.basket();
+        assertEq(pending_revenue, 50e18, "zero leaves the ledger untouched");
     }
 
-    /// @dev Auth parity with Rust cdp/src/contract.rs:411-457 — the ONLY
-    ///      authorized caller is the RevenueDistributor. The original port's
-    ///      `onlyCdp` gate (with no CDP call site) orphaned the revenue path
-    ///      (RDP-15); the CDP-rejection case below is the regression guard.
-    function test_TakeRevenue_OnlyRevenueDistributor() public {
+    function test_SettleRevenue_OnlyCdp() public {
         vm.prank(BOB);
-        vm.expectRevert(Debt.NotRevenueDistributor.selector);
-        debt.takeRevenue();
+        vm.expectRevert(Debt.NotCdp.selector);
+        debt.settleRevenue(1e18);
 
-        // The CDP itself is NOT authorized (pre-fix it was the only caller).
-        vm.prank(CDP);
-        vm.expectRevert(Debt.NotRevenueDistributor.selector);
-        debt.takeRevenue();
+        // The RevenueDistributor is NOT authorized any more — pre-fix it was
+        // the only caller of the deleted `takeRevenue`.
+        vm.prank(REVDIST);
+        vm.expectRevert(Debt.NotCdp.selector);
+        debt.settleRevenue(1e18);
     }
 
-    function test_TakeRevenue_RevertsIfRevDistUnset() public {
-        Debt.Basket memory initial;
-        initial.debt_cap = 1e30;
-        Debt unset = new Debt(OWNER, GOV, CDP, IERC20(address(cdt)), initial, 1e17);
+    /// @dev THE regression guard for the mint-vs-collect class. Settling the
+    ///      ledger must move ZERO tokens — the CDT reaching the distributor
+    ///      is the borrower's repayment, forwarded by `Cdp.repay`.
+    function test_SettleRevenue_NeverMints() public {
         vm.prank(CDP);
-        vm.expectRevert(Debt.RevenueDistributorNotSet.selector);
-        unset.takeRevenue();
+        debt.recordAccruedInterest(50e18);
+
+        uint256 supplyBefore = cdt.totalSupply();
+        uint256 revdistBefore = cdt.balanceOf(REVDIST);
+
+        vm.prank(CDP);
+        debt.settleRevenue(50e18);
+
+        assertEq(cdt.totalSupply(), supplyBefore, "settleRevenue must not mint CDT");
+        assertEq(cdt.balanceOf(REVDIST), revdistBefore, "settleRevenue must not move CDT");
     }
 
     // ---------------------------------------------------------------
@@ -343,7 +399,10 @@ contract DebtTest is Test {
 
         vm.prank(GOV);
         debt.tripCircuitBreaker(true);
-        (,,,,, bool tripped) = debt.basket();
+        // Basket gained a trailing `distribute_revenue` field — `circuit_breaker`
+        // is now the 6th slot, not the 7th. Reading the 7th here silently
+        // asserted `distribute_revenue` (constructor-forced true) instead.
+        (,,,,, bool tripped,) = debt.basket();
         assertTrue(tripped);
     }
 
@@ -389,7 +448,7 @@ contract DebtTest is Test {
         debt.requestConfigChange(fid, newVal);
         vm.warp(block.timestamp + MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S);
         debt.executeConfigChange(fid);
-        (,, uint256 cap,,,) = debt.basket();
+        (,, uint256 cap,,,,) = debt.basket();
         assertEq(cap, 2_000_000e18);
     }
 
@@ -430,7 +489,7 @@ contract DebtTest is Test {
         debt.requestConfigChange(fid, newVal);
         vm.warp(block.timestamp + MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S);
         debt.executeConfigChange(fid);
-        (,,, uint256 rate,,) = debt.basket();
+        (,,, uint256 rate,,,) = debt.basket();
         assertEq(rate, 8e16);
     }
 
@@ -442,7 +501,8 @@ contract DebtTest is Test {
             debt_cap: 1_000_000e18,
             base_interest_rate: 5e16,
             last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
+            circuit_breaker: false,
+            distribute_revenue: true
         });
         Debt seeded = new Debt(OWNER, GOV, CDP, IERC20(address(cdt)), initial, 1e17);
         bytes32 fid = bytes32("debt.debt_cap");
@@ -479,7 +539,7 @@ contract DebtTest is Test {
         // now reports the debt cap as the quota so the first mint can bootstrap;
         // previously the quota was 0, which bricked ALL minting forever with no
         // on-chain recovery.
-        (,, uint256 cap,,,) = debt.basket();
+        (,, uint256 cap,,,,) = debt.basket();
         assertEq(debt.windowQuota(), cap);
     }
 
@@ -503,7 +563,8 @@ contract DebtTest is Test {
             debt_cap: 1_000_000e18,
             base_interest_rate: 5e16,
             last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
+            circuit_breaker: false,
+            distribute_revenue: true
         });
         Debt seeded = new Debt(OWNER, GOV, CDP, IERC20(address(cdt)), initial, 1e17);
         bytes32 minterRole = cdt.MINTER_ROLE();
@@ -537,7 +598,7 @@ contract DebtTest is Test {
         assertEq(cdt.totalSupply(), supplyBefore - 40e18);
         // (b) T3: `cdt_minted` is UNCHANGED — the principal was already retired at
         //     absorption; this burn only reduces circulating supply.
-        (uint256 minted,,,,,) = seeded.basket();
+        (uint256 minted,,,,,,) = seeded.basket();
         assertEq(minted, 1_000e18);
     }
 
@@ -565,7 +626,7 @@ contract DebtTest is Test {
         d2.initialize(AUCTION, REVDIST);
         vm.prank(AUCTION);
         d2.burnAgainstBadDebt(0);
-        (uint256 minted,,,,,) = d2.basket();
+        (uint256 minted,,,,,,) = d2.basket();
         assertEq(minted, 0);
     }
 
@@ -582,7 +643,8 @@ contract DebtTest is Test {
             debt_cap: 1_000_000e18,
             base_interest_rate: 5e16,
             last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
+            circuit_breaker: false,
+            distribute_revenue: true
         });
         Debt seeded = new Debt(OWNER, GOV, CDP, IERC20(address(cdt)), initial, 1e17);
         bytes32 minterRole = cdt.MINTER_ROLE();
@@ -605,7 +667,7 @@ contract DebtTest is Test {
         // burn), so it stays at its seeded value regardless of burn size.
         vm.prank(AUCTION);
         seeded.burnAgainstBadDebt(50e18);
-        (uint256 minted,,,,,) = seeded.basket();
+        (uint256 minted,,,,,,) = seeded.basket();
         assertEq(minted, 10e18);
     }
 
@@ -622,7 +684,8 @@ contract DebtTest is Test {
             debt_cap: 1_000_000e18,
             base_interest_rate: 5e16,
             last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
+            circuit_breaker: false,
+            distribute_revenue: true
         });
         d = new Debt(OWNER, GOV, CDP, IERC20(address(cdt)), initial, 1e17);
         // `decreaseOutstanding` is pure bookkeeping (no mint/burn) — no roles needed.
@@ -634,7 +697,7 @@ contract DebtTest is Test {
         emit Debt.DebtRetired(400e18, 600e18);
         vm.prank(CDP);
         d.decreaseOutstanding(400e18);
-        (uint256 minted,,,,,) = d.basket();
+        (uint256 minted,,,,,,) = d.basket();
         assertEq(minted, 600e18);
     }
 
@@ -649,7 +712,7 @@ contract DebtTest is Test {
         Debt d = _seededDebt(10e18);
         vm.prank(CDP);
         d.decreaseOutstanding(50e18); // more than outstanding — clamps, no underflow
-        (uint256 minted,,,,,) = d.basket();
+        (uint256 minted,,,,,,) = d.basket();
         assertEq(minted, 0);
     }
 
@@ -657,7 +720,7 @@ contract DebtTest is Test {
         Debt d = _seededDebt(10e18);
         vm.prank(CDP);
         d.decreaseOutstanding(0);
-        (uint256 minted,,,,,) = d.basket();
+        (uint256 minted,,,,,,) = d.basket();
         assertEq(minted, 10e18);
     }
 
@@ -670,7 +733,7 @@ contract DebtTest is Test {
         d.decreaseOutstanding(250e18);
         d.decreaseOutstanding(50e18);
         vm.stopPrank();
-        (uint256 minted,,,,,) = d.basket();
+        (uint256 minted,,,,,,) = d.basket();
         assertEq(minted, 1_000e18 - 400e18); // 600e18 net outstanding
     }
 }

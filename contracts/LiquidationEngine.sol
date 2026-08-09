@@ -410,6 +410,22 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     /// @notice qnt:111 liquidation_timers[(owner, positionId)] -> timer.
     mapping(bytes32 => LiquidationTimer) internal _timers;
 
+    /// @notice SC-5 / LTVP-M-02 — unix timestamp of the most recent COMPLETED
+    ///         liquidation that seized a given collateral denom. 0 ⇒ that denom
+    ///         has never been liquidated.
+    /// @dev    Consumed by `LtvDisco.completeUnstake` (contracts/LtvDisco.sol:971-991)
+    ///         through `ILiquidationEngineLastLiq`
+    ///         (contracts/interfaces/IPhaseD.sol:289-291), which locks Disco
+    ///         depositors in that denom out of completing an unstake for
+    ///         `config.unstakingPeriod` after a liquidation, so the bad-debt
+    ///         cascade has time to land on them.
+    ///         Rust parity: `LiquidationEngine::GetLastLiquidationTimestampForAsset`
+    ///         consumed at `membrane-core/contracts/ltv_disco/src/execute.rs:751-762`.
+    ///         BEFORE THIS FIX no contract implemented the query, so the
+    ///         Disco-side `try` always hit its `catch` and the lockout was a
+    ///         permanent no-op (fail-open).
+    mapping(bytes32 => uint256) public lastLiquidationTimestampForAsset;
+
     /// @notice qnt:110 liquidation_stats. Bounded ring buffer.
     LiquidationEvent[] internal _stats;
 
@@ -460,6 +476,10 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     event LiquidationTimerStarted(uint256 indexed positionId, address indexed owner, uint64 startTime);
     event LiquidationTimerCleared(uint256 indexed positionId, address indexed owner);
     event LiquidationSavedByDelay(uint256 indexed positionId, address indexed owner);
+    /// @notice REMEDIATION (SC-5 / LTVP-M-02): emitted when a COMPLETED
+    ///         liquidation stamps `lastLiquidationTimestampForAsset` for every
+    ///         denom the position held, arming the LtvDisco unstake lockout.
+    event AssetLiquidationStamped(uint256 indexed positionId, uint256 timestamp);
     event LiqQueueWalk(uint256 indexed positionId, bytes32 indexed asset, uint256 amountSold, uint256 amountReceived);
     /// @notice REMEDIATION (Stream 4 / DV-3): emitted once per successful
     ///         venue recall (balance-delta > 0). `recalled` is the
@@ -767,6 +787,34 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         _lastResult.fullyLiquidated = _collateralValueTotal(p) <= residualDustValue;
         _lastResult.valid = true;
 
+        // [STEP 0: SC-5 — stamp the per-denom liquidation clock for LTVP-M-02.]
+        // WHY HERE: `_stashLiquidationResult` is called from exactly ONE place —
+        // the tail of `_runLiquidation`, after Steps 9→3→4→5→6→7→8 have all run.
+        // Both non-liquidating lanes short-circuit in `_step2_collateralAssess`
+        // and `return` before ever reaching here:
+        //   - `LiquidationOutcome.TimerStarted` (timer-only, qnt:539-541) —
+        //     arms the delay window, seizes nothing.
+        //   - `LiquidationOutcome.SavedByDelay` (LE-D-05) — the position
+        //     recovered to solvency, timer cleared, seizes nothing.
+        // Stamping on either of those would be grief-able: anyone could poke
+        // `liquidate()` on a healthy position to arm a timer and thereby freeze
+        // every Disco depositor in that denom for a full `unstakingPeriod`.
+        // Reaching this line means fees were extracted and the LqQueue /
+        // sell-wall cascade actually settled against `p.collateralAssets`, i.e.
+        // collateral was genuinely seized — the exact event whose bad debt the
+        // Disco lockout exists to make depositors absorb. It is deliberately
+        // the same instant as `_lastResult.valid = true`: "a real liquidation
+        // happened this call" is precisely the lockout's trigger condition.
+        // NOTE: iterate `p.collateralAssets` (the position's FULL original denom
+        // set), not the surviving `remainingDenoms` below — a denom drained to
+        // zero is the most-liquidated one and must lock out hardest.
+        uint256 na = p.collateralAssets.length;
+        for (uint256 i = 0; i < na; i++) {
+            lastLiquidationTimestampForAsset[p.collateralAssets[i]] = block.timestamp;
+        }
+        emit AssetLiquidationStamped(p.positionId, block.timestamp);
+        // [/STEP 0]
+
         delete _lastResult.remainingDenoms;
         delete _lastResult.remainingAmounts;
         uint256 n = p.collateralAssets.length;
@@ -803,6 +851,18 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             r.remainingDenoms,
             r.remainingAmounts
         );
+    }
+
+    /// @notice SC-5 / LTVP-M-02 — unix timestamp of the most recent COMPLETED
+    ///         liquidation that touched `asset`. 0 ⇒ never liquidated.
+    /// @dev    Satisfies `ILiquidationEngineLastLiq`
+    ///         (contracts/interfaces/IPhaseD.sol:290) EXACTLY, so the
+    ///         `try` in `LtvDisco.completeUnstake` (contracts/LtvDisco.sol:977)
+    ///         resolves instead of falling through its fail-open `catch`.
+    ///         Rust parity: `membrane-core/contracts/ltv_disco/src/execute.rs:751-762`.
+    /// @param  asset collateral denom (bytes32).
+    function getLastLiquidationTimestampForAsset(bytes32 asset) external view returns (uint256) {
+        return lastLiquidationTimestampForAsset[asset];
     }
 
     // =================================================================

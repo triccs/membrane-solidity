@@ -27,7 +27,9 @@ interface IRevenueDistributor {
 ///         (1) Per-MBRN-staked rate trick: revenue arrives via `depositFee`
 ///             and increments a global `accFeePerUnit[denom]` rather than
 ///             appending a `FeeEvent`. Each `StakeDeposit` snapshots
-///             `lastIdx[denom]`; `claimRewards` mints the delta. O(1) on
+///             `lastIdx[denom]`; `claimRewards` accrues the delta but does
+///             NOT pay it out (finding C1, de-scoped known-by-design — see
+///             the note on `claimRewards`). O(1) on
 ///             deposit, O(deposits * fee_denoms_seen) on claim. Quint line
 ///             cite: organs/staking.qnt:351-385 (DepositFee) +
 ///             organs/staking.qnt:319-348 (ClaimRewards).
@@ -117,7 +119,9 @@ contract Staking is MembraneAccessControl, ReentrancyGuard {
 
     /// @notice Per-deposit, per-denom snapshot of `accFeePerUnit` at last
     ///         claim (or at stake time, after ST-1 fix). The next claim
-    ///         mints the delta.
+    ///         consumes the delta (no payout — see C1 note on `claimRewards`).
+    /// @dev    H9: keyed by ARRAY INDEX, so `withdrawMatured`'s swap-and-pop
+    ///         (:304-308) leaves entries attached to the wrong deposit.
     mapping(address => mapping(uint256 => mapping(address => uint256))) public lastIdx;
 
     /// @notice Ordered list of every denom ever observed by `depositFee`.
@@ -393,12 +397,30 @@ contract Staking is MembraneAccessControl, ReentrancyGuard {
         _checkInvariants();
     }
 
-    /// @notice Claim per-deposit rewards for `denom`. Mirrors Quint
+    /// @notice Accrual-only. Computes and consumes the caller's `denom`
+    ///         entitlement WITHOUT paying it out. Mirrors Quint
     ///         `ClaimRewards` (organs/staking.qnt:319-348) under the
     ///         per-MBRN-rate trick: `reward = amount * (cur - last) / 1e18`.
+    /// @dev    KNOWN-BY-DESIGN (owner resolution 2026-07-06, see
+    ///         docs/STAKING-REWARDS-PAYOUT-GAP.md): this function performs NO
+    ///         transfer and NO mint, and `recipient` is used only in the event.
+    ///         Staking earns nothing in the port — no fee source is wired
+    ///         (`depositFee` has no production caller and RevenueDistributor
+    ///         has no staker leg), so `accFeePerUnit[denom]` never advances,
+    ///         `claimed` is always 0, and no entitlement is actually lost.
+    ///         Logged as audit finding C1; de-scoped, not a live bug.
+    /// @dev    DO NOT add a payout here in isolation. Two blockers:
+    ///         (1) the contract holds no `denom` balance — `depositFee`
+    ///         (:346) pulls no tokens, so a transfer would revert; and
+    ///         (2) finding H9 (`withdrawMatured` swap-and-pop leaves
+    ///         `lastIdx` keyed to a stale array index, :304-308) is currently
+    ///         MASKED by the missing transfer and becomes a live overpayment
+    ///         the moment a payout is added. H9 must be fixed first.
+    ///         Reviving this path also requires a `denom != address(mbrn)`
+    ///         guard, or rewards would be paid out of staked MBRN principal.
     /// @param  denom    fee-asset address; must match a denom seen by depositFee
     /// @param  sendTo   recipient (defaults to caller); may equal caller
-    /// @return claimed  total minted to `sendTo` for `denom`
+    /// @return claimed  entitlement consumed for `denom`. NOT transferred.
     function claimRewards(address denom, address sendTo) external nonReentrant returns (uint256 claimed) {
         StakeDeposit[] storage list = _deposits[msg.sender];
         if (list.length == 0) revert NoStake(msg.sender);

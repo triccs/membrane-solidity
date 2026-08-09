@@ -109,7 +109,8 @@ contract CdpInvariantsTest is Test {
             debt_cap: 1_000_000e18,
             base_interest_rate: 5e16,
             last_accrued: uint64(block.timestamp),
-            circuit_breaker: false
+            circuit_breaker: false,
+            distribute_revenue: true
         });
         address predictedCdp = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1);
         debt = new Debt(OWNER, GOV, predictedCdp, IERC20(address(cdt)), seeded, 1e17);
@@ -209,7 +210,7 @@ contract CdpInvariantsTest is Test {
     ///         holds throughout.
     function invariant_creditMinted_tracks_cdt_minted() public view {
         assertEq(cdp.creditMinted(), debt.positionDebtOutstanding());
-        (uint256 cm,,,,,) = debt.basket();
+        (uint256 cm,,,,,,) = debt.basket();
         uint256 genesis = debt.genesisCdtMinted();
         assertEq(cdp.creditMinted(), cm > genesis ? cm - genesis : 0);
     }
