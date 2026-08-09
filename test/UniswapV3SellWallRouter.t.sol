@@ -23,6 +23,35 @@ contract TestERC20 is ERC20 {
     }
 }
 
+/// @notice Fee-on-transfer ERC20: burns `feeBps` of every transfer. Used to
+///         prove `sellToCdtFrom` sells what LANDED, never the nominal amount.
+contract FeeOnTransferERC20 is ERC20 {
+    uint8 private _dec;
+    uint256 public feeBps;
+
+    constructor(string memory n, string memory s, uint8 d, uint256 feeBps_) ERC20(n, s) {
+        _dec = d;
+        feeBps = feeBps_;
+    }
+
+    function decimals() public view override returns (uint8) {
+        return _dec;
+    }
+
+    function mint(address to, uint256 a) external {
+        _mint(to, a);
+    }
+
+    function _update(address from, address to, uint256 value) internal override {
+        if (from != address(0) && to != address(0)) {
+            uint256 fee = (value * feeBps) / 10_000;
+            super._update(from, address(0), fee); // burn the fee
+            value -= fee;
+        }
+        super._update(from, to, value);
+    }
+}
+
 /// @notice Settable-output Uniswap V3 SwapRouter double. Pulls tokenIn via
 ///         transferFrom (so it verifies the adapter approved it) and mints
 ///         `output` CDT to the recipient, reverting when output < amountOutMin.
@@ -30,6 +59,7 @@ contract MockSwapRouter is ISwapRouter {
     TestERC20 public cdt;
     uint256 public output;
     uint256 public lastAmountOutMinimum;
+    uint256 public lastAmountIn;
     address public lastTokenIn;
 
     constructor(TestERC20 cdt_) {
@@ -43,6 +73,7 @@ contract MockSwapRouter is ISwapRouter {
     function exactInput(ExactInputParams calldata p) external payable returns (uint256) {
         lastTokenIn = address(bytes20(p.path[:20]));
         lastAmountOutMinimum = p.amountOutMinimum;
+        lastAmountIn = p.amountIn;
         IERC20(lastTokenIn).transferFrom(msg.sender, address(this), p.amountIn);
         require(output >= p.amountOutMinimum, "STF"); // simulate slippage revert
         cdt.mint(p.recipient, output);
@@ -258,6 +289,101 @@ contract UniswapV3SellWallRouterTest is Test {
         adapter.sellToCdt(address(atom), 100e18, 0);
         assertEq(router.lastAmountOutMinimum(), 98e18 / 10, "floor = 98 * 10% = 9.8 CDT");
         assertEq(cdt.balanceOf(CDP), 98e18);
+    }
+
+    // ---- sellToCdtFrom: permissionless, pull-based ----
+
+    /// @notice The public variant works for ANY caller and delivers the CDT to
+    ///         that caller. Asserted on BALANCES, not the return value (§7.3).
+    function test_SellToCdtFrom_IsPermissionlessAndPaysCaller() public {
+        address stranger = address(0xBEEF11);
+        atom.mint(stranger, 100e18);
+        router.setOutput(100e18);
+
+        vm.startPrank(stranger);
+        atom.approve(address(adapter), 100e18);
+        uint256 out = adapter.sellToCdtFrom(address(atom), 100e18, 0);
+        vm.stopPrank();
+
+        assertEq(out, 100e18, "returns swap output");
+        assertEq(cdt.balanceOf(stranger), 100e18, "CDT delivered to the CALLER, not the CDP");
+        assertEq(atom.balanceOf(stranger), 0, "caller's collateral was pulled");
+        assertEq(atom.allowance(address(adapter), address(router)), 0, "approval reset to 0");
+    }
+
+    /// @notice The oracle floor still binds on the public path — a caller
+    ///         passing `minCdtOut = 0` gets the SAME protection as the CDP.
+    ///         This is what makes the function callable from a permissionless
+    ///         crank without opening a sandwich vector.
+    function test_SellToCdtFrom_OracleFloorStillBinds() public {
+        address stranger = address(0xBEEF12);
+        atom.mint(stranger, 200e18);
+        router.setOutput(9e18); // below the 10 CDT floor for a 100e18 sale
+
+        vm.startPrank(stranger);
+        atom.approve(address(adapter), 200e18);
+        vm.expectRevert(); // router rejects: out < amountOutMinimum
+        adapter.sellToCdtFrom(address(atom), 100e18, 0);
+
+        router.setOutput(10e18); // exactly the floor
+        adapter.sellToCdtFrom(address(atom), 100e18, 0);
+        vm.stopPrank();
+
+        assertEq(router.lastAmountOutMinimum(), 10e18, "floor applied despite minCdtOut = 0");
+        assertEq(cdt.balanceOf(stranger), 10e18, "sale cleared only at the floor");
+    }
+
+    /// @notice NEGATIVE CONTROL for the reason `sellToCdt` stays `onlyCdp`.
+    ///         The public variant must be unable to reach tokens the adapter is
+    ///         already custodying. A residual sits in the adapter; a stranger
+    ///         may swap ONLY what they supply, and the residual must survive.
+    ///
+    ///         If this ever goes green->red, the pull-based variant has grown
+    ///         the custodial exposure that keeps `sellToCdt` permissioned.
+    function test_SellToCdtFrom_CannotReachAdapterHeldBalance() public {
+        // Residual parked in the adapter (fee-on-transfer remainder / donation).
+        atom.mint(address(adapter), 500e18);
+        assertEq(atom.balanceOf(address(adapter)), 500e18, "residual parked in the adapter");
+
+        address thief = address(0xBEEF13);
+        atom.mint(thief, 1e18);
+        router.setOutput(1e18);
+
+        vm.startPrank(thief);
+        atom.approve(address(adapter), 1e18);
+        adapter.sellToCdtFrom(address(atom), 1e18, 0);
+        vm.stopPrank();
+
+        assertEq(cdt.balanceOf(thief), 1e18, "thief received only their own proceeds");
+        assertEq(atom.balanceOf(address(adapter)), 500e18, "residual NOT swept");
+        assertEq(router.lastAmountIn(), 1e18, "adapter swapped exactly what was supplied");
+    }
+
+    /// @notice Fee-on-transfer: the caller may only sell what actually landed,
+    ///         never the nominal `amountIn`. Without the measure-after-pull this
+    ///         would swap 100 while only 98 arrived, eating the adapter's
+    ///         residual to cover the difference.
+    function test_SellToCdtFrom_MeasuresActualReceipt() public {
+        FeeOnTransferERC20 fot = new FeeOnTransferERC20("FOT", "FOT", 18, 200); // 2%
+        vm.prank(OWNER);
+        adapter.setSwapConfig(address(fot), ATOM_DENOM, _path(address(fot), 3000, address(cdt)));
+
+        // A residual MUST be present, otherwise `balanceOf` and `received` are
+        // equal and this test passes against the unsafe balance-based variant
+        // too — i.e. it would prove nothing (§7.1).
+        fot.mint(address(adapter), 500e18);
+
+        address stranger = address(0xBEEF14);
+        fot.mint(stranger, 100e18);
+        router.setOutput(98e18);
+
+        vm.startPrank(stranger);
+        fot.approve(address(adapter), 100e18);
+        adapter.sellToCdtFrom(address(fot), 100e18, 0);
+        vm.stopPrank();
+
+        assertEq(router.lastAmountIn(), 98e18, "swapped the 98 that landed, not the 100 requested");
+        assertEq(router.lastAmountOutMinimum(), 98e18 / 10, "floor priced off actual receipt");
     }
 
     function test_Sweep_RecoversStrayTokens() public {
