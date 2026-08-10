@@ -744,9 +744,16 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         // remainder). The `&&` short-circuit guards `_creditTrancheRevenue`
         // against being called with `transmuter == address(0)`.
         uint256 seniorOut = seniorPortion - seniorConsumed;
+        // SEV-4 fix: track what each leg actually DELIVERED, leg by leg.
+        // `distributedTotal` used to sum the intended portions even when a
+        // sink was unwired or reverted and the CDT was merely parked in the
+        // held* accumulators — overstating distribution to any caller that
+        // trusted the return value.
+        uint256 deliveredSenior;
         if (seniorOut > 0) {
             if (address(transmuter) != address(0) && _creditTrancheRevenue(asset, seniorOut, /*junior=*/ false)) {
                 emit SeniorCredited(asset, seniorOut);
+                deliveredSenior = seniorOut;
             } else {
                 // Unset, or the credit reverted (TrancheCreditFailed already
                 // emitted, allowance cleared). Hold the CDT for `flushHeld`.
@@ -762,9 +769,11 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         // (`AddRevenue {junior=true}`). The junior tranche absorbs first in
         // the bad-debt waterfall, so its credit is independent of the
         // haircut refill.
+        uint256 deliveredJunior;
         if (juniorPortion > 0) {
             if (address(transmuter) != address(0) && _creditTrancheRevenue(asset, juniorPortion, /*junior=*/ true)) {
                 emit JuniorCredited(asset, juniorPortion);
+                deliveredJunior = juniorPortion;
             } else {
                 // Unset, or the credit reverted. Hold for `flushHeld`.
                 heldTransmuterJuniorFor[asset] += juniorPortion;
@@ -789,9 +798,11 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         // (the mock-tautology blindspot). `_creditDisco` now approves-then-calls,
         // mirroring `_creditTrancheRevenue`. Reentrancy is blocked by the
         // contract-level `nonReentrant` on `distribute()`.
+        uint256 deliveredDisco;
         if (discoPortion > 0) {
             if (address(discoExcessYield) != address(0) && _creditDisco(asset, discoPortion)) {
                 // DiscoCredited emitted inside _creditDisco.
+                deliveredDisco = discoPortion;
             } else {
                 // Unset, or the credit reverted (allowance cleared). Hold it.
                 heldDiscoFor[asset] += discoPortion;
@@ -816,11 +827,16 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         );
 
         // The "distributed total" returned excludes the reserve (which stays
-        // in the contract awaiting auto-drain). Sum of the physically-routed
-        // components: global recap + junior credit + senior remainder + disco +
-        // senior haircut refill consumed + founder skim.
-        distributedTotal =
-            recapConsumed + juniorPortion + seniorOut + discoPortion + seniorConsumed + founderPortion;
+        // in the contract awaiting auto-drain) AND anything parked in the
+        // held* accumulators. REMEDIATION (SEV-4, distributedTotal
+        // overstatement): only legs that PHYSICALLY ROUTED count — a portion
+        // whose sink was unwired or reverted is still sitting in this
+        // contract and reporting it as distributed was a lie to every
+        // caller of the return value. recapConsumed / seniorConsumed were
+        // pulled by the Transmuter and founderPortion was pushed
+        // unconditionally, so those three are delivered by construction.
+        distributedTotal = recapConsumed + deliveredJunior + deliveredSenior + deliveredDisco
+            + seniorConsumed + founderPortion;
         // [/STEP D-10]
         _checkInvariants();
     }

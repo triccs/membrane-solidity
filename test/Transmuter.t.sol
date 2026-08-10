@@ -2,6 +2,8 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
+import {StdStorage, stdStorage} from "forge-std/StdStorage.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
@@ -51,6 +53,8 @@ contract MockCollateral is ICollateral {
 }
 
 contract TransmuterTest is Test {
+    using stdStorage for StdStorage;
+
     Transmuter internal tr;
     MembraneToken internal cdt;
     MembraneToken internal paired;
@@ -1016,8 +1020,13 @@ contract TransmuterTest is Test {
         vm.stopPrank();
     }
 
-    /// @notice Hits enterVault L655 — non-zero affiliate emits AffiliatePaid.
-    function test_enterVault_emitsAffiliatePaidWhenSet() public {
+    /// @notice enterVault STEP 8 — a non-zero affiliate emits
+    ///         `AffiliateRegistered` (the only affiliate event that reflects a
+    ///         real state change). Supersedes
+    ///         `test_enterVault_emitsAffiliatePaidWhenSet`, which despite its
+    ///         name contained no `vm.expectEmit` at all and asserted only a
+    ///         share count.
+    function test_enterVault_emitsAffiliateRegisteredWhenSet() public {
         bytes32 affiliate = bytes32(uint256(uint160(BOB)));
         bytes32[] memory a = new bytes32[](1);
         bool[] memory j = new bool[](1);
@@ -1027,11 +1036,15 @@ contract TransmuterTest is Test {
         v[0] = 100e18;
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 100e18);
-        // Just verify it does not revert and updates state — the indexed
-        // event topic matches BOB encoded into bytes32.
+        // Default config's affiliate_fee is 0 — the rate recorded at
+        // registration time.
+        vm.expectEmit(true, true, false, true, address(tr));
+        emit Transmuter.AffiliateRegistered(ALICE, BOB, 0);
         tr.enterVault(ALICE, 100e18, 0, a, j, v, affiliate);
         vm.stopPrank();
         assertEq(_juniorShares(ALICE, ASSET), 100e18);
+        assertEq(tr.affiliatesCount(ALICE), 1);
+        assertEq(cdt.balanceOf(BOB), 1_000_000e18, "no affiliate payout exists");
     }
 
     /// @notice Hits exitVault L676 — `trancheAssets.length != trancheJunior.length`.
@@ -2006,34 +2019,220 @@ contract TransmuterTest is Test {
         tr.addRevenue(ASSET, false, 0);
     }
 
-    function test_distributeSwapFees_proportional() public {
-        // Two tranches: A senior 100, B senior 200.
+    // -----------------------------------------------------------------
+    // SEV-1 regression suite: `distributeSwapFees` must never retire more
+    // of the pot than it actually hands to tranches.
+    //
+    // The superseded `test_distributeSwapFees_proportional` asserted only
+    // `undistributedFees() == 0` against an EMPTY pot — satisfied by the
+    // `undist == 0` early return, so it exercised nothing. Every test below
+    // asserts BALANCE / STATE DELTAS.
+    // -----------------------------------------------------------------
+
+    /// @notice Seed a genuinely CDT-backed swap-fee pot.
+    /// @dev    `undistributedFees` is written only by `_distributeFeeFromSwap`
+    ///         on a CDT-in swap, and every CDT-in path is fee-exempt today
+    ///         (public `transmute` gates CDT-in to self/CDP, both exempt; both
+    ///         vault paths pass `feeExempt = true`). The pot is therefore not
+    ///         reachable through any live entrypoint, so we write the slot
+    ///         directly AND mint matching CDT so the pot is really backed.
+    function _seedUndistributedFees(uint256 amount) internal {
+        _seedCdt(amount);
+        stdstore.target(address(tr)).sig(tr.undistributedFees.selector).checked_write(amount);
+        assertEq(tr.undistributedFees(), amount, "pot seed failed");
+    }
+
+    function _one(bytes32 asset, bool junior)
+        internal
+        pure
+        returns (bytes32[] memory a, bool[] memory j)
+    {
+        a = new bytes32[](1);
+        j = new bool[](1);
+        a[0] = asset;
+        j[0] = junior;
+    }
+
+    function _two(bytes32 a0, bool j0, bytes32 a1, bool j1)
+        internal
+        pure
+        returns (bytes32[] memory a, bool[] memory j)
+    {
+        a = new bytes32[](2);
+        j = new bool[](2);
+        a[0] = a0;
+        j[0] = j0;
+        a[1] = a1;
+        j[1] = j1;
+    }
+
+    /// @notice SEV-1 path 1: two EMPTY arrays satisfied the only shape check,
+    ///         skipped both early returns, ran a zero-iteration loop, and then
+    ///         hit the unconditional `undistributedFees = 0` — letting any
+    ///         address delete the whole accrued pot.
+    function test_distributeSwapFees_emptyArraysCannotAnnihilatePot() public {
+        _enter(ALICE, ASSET, false, 100e18);
+        _seedUndistributedFees(30e18);
+        (, uint256 stakeBefore) = tr.trancheStates(ASSET, false);
+        uint256 totalBefore = tr.totalTrancheStaked();
+
+        bytes32[] memory assets = new bytes32[](0);
+        bool[] memory juniors = new bool[](0);
+        vm.prank(CAROL); // arbitrary griefer, no privileges
+        vm.expectRevert(Transmuter.WindowMalformed.selector);
+        tr.distributeSwapFees(assets, juniors);
+
+        assertEq(tr.undistributedFees(), 30e18, "pot must survive an empty-list call");
+        (, uint256 stakeAfter) = tr.trancheStates(ASSET, false);
+        assertEq(stakeAfter, stakeBefore, "no tranche may move");
+        assertEq(tr.totalTrancheStaked(), totalBefore, "global stake may not move");
+    }
+
+    /// @notice SEV-1 path 2: a single zero-staked tranche is skipped by the
+    ///         loop's `continue`, so nothing is distributed — but the pot was
+    ///         zeroed anyway. This call is legal (it just distributes nothing);
+    ///         what must hold is that the pot is untouched.
+    function test_distributeSwapFees_zeroStakedTrancheCannotAnnihilatePot() public {
+        _enter(ALICE, ASSET, false, 100e18); // all real stake lives here
+        _seedUndistributedFees(30e18);
+
+        // ASSET2 was never entered ⇒ total_staked == 0.
+        (bytes32[] memory assets, bool[] memory juniors) = _one(ASSET2, true);
+        vm.prank(CAROL);
+        tr.distributeSwapFees(assets, juniors);
+
+        assertEq(tr.undistributedFees(), 30e18, "pot must survive a zero-stake list");
+        (, uint256 stakeA) = tr.trancheStates(ASSET, false);
+        assertEq(stakeA, 100e18, "funded tranche must be untouched");
+        (, uint256 stakeB) = tr.trancheStates(ASSET2, true);
+        assertEq(stakeB, 0, "empty tranche must stay empty");
+        assertEq(tr.totalTrancheStaked(), 100e18);
+    }
+
+    /// @notice SEV-1 path 3 (found while fixing): the "last entry absorbs the
+    ///         remainder" rule is only sound for a COMPLETE enumeration.
+    ///         Pre-fix, `i == assets.length - 1` is true at `i == 0`, so a
+    ///         one-element list handed 100% of the pot to that tranche —
+    ///         targeted misappropriation, not merely annihilation.
+    function test_distributeSwapFees_partialListGetsOnlyProRataShare() public {
+        _enter(ALICE, ASSET, false, 100e18); // 1/3 of stake
+        _enter(BOB, ASSET2, false, 200e18); // 2/3 of stake
+        _seedUndistributedFees(30e18);
+
+        (bytes32[] memory assets, bool[] memory juniors) = _one(ASSET, false);
+        vm.prank(CAROL);
+        tr.distributeSwapFees(assets, juniors);
+
+        (, uint256 stakeA) = tr.trancheStates(ASSET, false);
+        assertEq(stakeA, 110e18, "partial caller may take only its pro-rata 10, not the whole 30");
+        (, uint256 stakeB) = tr.trancheStates(ASSET2, false);
+        assertEq(stakeB, 200e18, "uncovered tranche untouched");
+        assertEq(tr.undistributedFees(), 20e18, "the uncovered 20 stays claimable");
+        assertEq(tr.totalTrancheStaked(), 310e18);
+    }
+
+    /// @notice The legitimate path must be preserved: a call covering EVERY
+    ///         staked tranche still distributes the pot in full, and the sum
+    ///         of the per-tranche `total_staked` deltas equals the pot.
+    function test_distributeSwapFees_fullCoverageDistributesEverything() public {
         _enter(ALICE, ASSET, false, 100e18);
         _enter(BOB, ASSET2, false, 200e18);
+        _seedUndistributedFees(30e18);
 
-        // Accumulate 30 undistributed fees (via a transmute).
-        _seedCdt(10_000e18);
-        // Set usage_fee=10% so 30 fee on 300 paired.
-        vm.prank(OWNER);
-        tr.updateOperationalConfig(1e16, 0, false, 1e17, 1e17, 14 days, 2 days);
-        // Now use 30% of paired.
-        vm.startPrank(ALICE);
-        paired.approve(address(tr), 300e18);
-        // Disable usage fee revert: set usage_fee to non-zero; verified above.
-        tr.transmute(false, 300e18, ALICE);
-        vm.stopPrank();
-        // Paired fee → pendingPairedRevenue, not undistributedFees. Use
-        // a CDP-driven CDT->paired path to deposit CDT fees instead.
-        // Simpler: directly transfer CDT to contract and call distribute.
+        uint256 totalBefore = tr.totalTrancheStaked();
+        (uint256 vtsA0, uint256 a0) = tr.trancheStates(ASSET, false);
+        (uint256 vtsB0, uint256 b0) = tr.trancheStates(ASSET2, false);
 
-        // For test simplicity, route via addRevenue and then a synthetic
-        // path. We confirm distributeSwapFees no-ops on empty pot:
-        bytes32[] memory assets = new bytes32[](2);
-        bool[] memory juniors = new bool[](2);
-        assets[0] = ASSET; juniors[0] = false;
-        assets[1] = ASSET2; juniors[1] = false;
+        (bytes32[] memory assets, bool[] memory juniors) = _two(ASSET, false, ASSET2, false);
+        vm.prank(CAROL);
         tr.distributeSwapFees(assets, juniors);
-        assertEq(tr.undistributedFees(), 0);
+
+        (uint256 vtsA1, uint256 a1) = tr.trancheStates(ASSET, false);
+        (uint256 vtsB1, uint256 b1) = tr.trancheStates(ASSET2, false);
+
+        assertEq((a1 - a0) + (b1 - b0), 30e18, "sum of stake deltas must equal the pot");
+        assertEq(a1 - a0, 10e18, "1/3 share");
+        assertEq(b1 - b0, 20e18, "2/3 share (last funded entry absorbs the remainder)");
+        assertEq(tr.undistributedFees(), 0, "full coverage empties the pot");
+        assertEq(tr.totalTrancheStaked(), totalBefore + 30e18);
+        // Distribution is a rate-rise: share supply must not move.
+        assertEq(vtsA1, vtsA0);
+        assertEq(vtsB1, vtsB0);
+    }
+
+    /// @notice Full coverage must still absorb the floor-division remainder in
+    ///         the last funded entry (Rust:799-803) — no dust may be stranded.
+    function test_distributeSwapFees_fullCoverageAbsorbsRoundingRemainder() public {
+        _enter(ALICE, ASSET, false, 100e18);
+        _enter(BOB, ASSET2, false, 200e18);
+        // wei-scale pot so the floor division actually bites: 31 * 100/300 = 10.
+        _seedUndistributedFees(31);
+
+        (bytes32[] memory assets, bool[] memory juniors) = _two(ASSET, false, ASSET2, false);
+        tr.distributeSwapFees(assets, juniors);
+
+        (, uint256 a1) = tr.trancheStates(ASSET, false);
+        (, uint256 b1) = tr.trancheStates(ASSET2, false);
+        assertEq(a1 - 100e18, 10, "floor share");
+        assertEq(b1 - 200e18, 21, "remainder absorbed by the last funded entry");
+        assertEq(tr.undistributedFees(), 0, "no dust may be stranded on full coverage");
+    }
+
+    /// @notice The `remaining` field of `SwapFeesDistributed` must be truthful.
+    ///         Pre-fix it was hard-coded to 0, asserting a complete
+    ///         distribution that never happened.
+    function test_distributeSwapFees_emitsTruthfulRemaining() public {
+        _enter(ALICE, ASSET, false, 100e18);
+        _enter(BOB, ASSET2, false, 200e18);
+        _seedUndistributedFees(30e18);
+
+        (bytes32[] memory assets, bool[] memory juniors) = _one(ASSET, false);
+        vm.expectEmit(false, false, false, true, address(tr));
+        emit Transmuter.SwapFeesDistributed(10e18, 20e18);
+        vm.prank(CAROL);
+        tr.distributeSwapFees(assets, juniors);
+    }
+
+    /// @notice A duplicated tuple would be credited twice (the second read sees
+    ///         the already-bumped stake) and would corrupt the coverage
+    ///         measurement. Reject it.
+    function test_distributeSwapFees_rejectsDuplicateTranche() public {
+        _enter(ALICE, ASSET, false, 100e18);
+        _seedUndistributedFees(30e18);
+
+        (bytes32[] memory assets, bool[] memory juniors) = _two(ASSET, false, ASSET, false);
+        vm.prank(CAROL);
+        vm.expectRevert(Transmuter.WindowMalformed.selector);
+        tr.distributeSwapFees(assets, juniors);
+
+        assertEq(tr.undistributedFees(), 30e18);
+        (, uint256 stake) = tr.trancheStates(ASSET, false);
+        assertEq(stake, 100e18);
+    }
+
+    /// @notice Repeated partial calls must converge to exactly the pot — never
+    ///         more, never less. This is the conservation property the
+    ///         unconditional `= 0` destroyed.
+    function test_distributeSwapFees_repeatedPartialCallsConserveThePot() public {
+        _enter(ALICE, ASSET, false, 100e18);
+        _enter(BOB, ASSET2, false, 200e18);
+        _seedUndistributedFees(30e18);
+        uint256 totalBefore = tr.totalTrancheStaked();
+
+        (bytes32[] memory a1, bool[] memory j1) = _one(ASSET, false);
+        tr.distributeSwapFees(a1, j1);
+        assertEq(tr.undistributedFees(), 20e18);
+
+        // ASSET's stake grew to 110, so ASSET2 alone is no longer full
+        // coverage; it takes its pro-rata slice of what is left.
+        (bytes32[] memory a2, bool[] memory j2) = _one(ASSET2, false);
+        tr.distributeSwapFees(a2, j2);
+
+        (, uint256 stakeA) = tr.trancheStates(ASSET, false);
+        (, uint256 stakeB) = tr.trancheStates(ASSET2, false);
+        uint256 handedOut = (stakeA - 100e18) + (stakeB - 200e18);
+        assertEq(handedOut + tr.undistributedFees(), 30e18, "pot is conserved across partial calls");
+        assertEq(tr.totalTrancheStaked(), totalBefore + handedOut);
     }
 
     // -----------------------------------------------------------------
@@ -2179,10 +2378,24 @@ contract TransmuterTest is Test {
         tr.setAffiliate(address(0xBAD));
     }
 
-    function test_enterVault_affiliateRegisteredAndPaid() public {
-        // Set affiliate_fee = 1% via owner config update.
+    /// @notice SEV-3 regression. The superseded
+    ///         `test_enterVault_affiliateRegisteredAndPaid` asserted only the
+    ///         `affiliatePaidCumulative` counter (`== 1e18`) and never
+    ///         `cdt.balanceOf(BOB)` — which is why a fee that was booked and
+    ///         announced but never transferred shipped unnoticed.
+    ///
+    ///         Corrected behaviour (fix (b)): `enterVault` REGISTERS the
+    ///         affiliate and does nothing else. There is no funded affiliate
+    ///         payout on this contract, so no balance moves and no payment is
+    ///         claimed. Asserted on deltas, not counters.
+    function test_enterVault_affiliateRegisteredAndNothingIsPaid() public {
+        // affiliate_fee = 1% — a non-zero rate must still move nothing.
         vm.prank(OWNER);
         tr.updateOperationalConfig(1e16, 1e16, false, 1e17, 1e17, 14 days, 2 days);
+
+        uint256 bobBefore = cdt.balanceOf(BOB);
+        uint256 aliceBefore = cdt.balanceOf(ALICE);
+        uint256 trBefore = cdt.balanceOf(address(tr));
 
         bytes32 aff = bytes32(uint256(uint160(BOB)));
         bytes32[] memory a = new bytes32[](1);
@@ -2193,9 +2406,60 @@ contract TransmuterTest is Test {
         cdt.approve(address(tr), 100e18);
         tr.enterVault(ALICE, 100e18, 0, a, j, v, aff);
         vm.stopPrank();
-        assertEq(tr.affiliatesCount(ALICE), 1);
-        // Cumulative paid = 100 * 1% = 1.
-        assertEq(tr.affiliatePaidCumulative(ALICE, BOB), 1e18);
+
+        // Registry is the real state, and it IS updated.
+        assertEq(tr.affiliatesCount(ALICE), 1, "affiliate must be registered");
+
+        // BALANCE deltas: the affiliate is not paid, and the contract keeps
+        // the entire deposit as tranche backing.
+        assertEq(cdt.balanceOf(BOB), bobBefore, "affiliate balance must not move");
+        assertEq(aliceBefore - cdt.balanceOf(ALICE), 100e18, "depositor pays exactly the deposit");
+        assertEq(
+            cdt.balanceOf(address(tr)) - trBefore, 100e18, "the full deposit stays as tranche backing"
+        );
+
+        // Conservation: the whole deposit is credited to the tranche, so
+        // nothing was ever available to pay an affiliate out of.
+        (uint256 vts, uint256 stake) = tr.trancheStates(ASSET, true);
+        assertEq(stake, 100e18, "full funds credited to stake");
+        assertEq(vts, 100e18);
+        assertEq(tr.totalTrancheStaked(), 100e18);
+        assertEq(tr.userPrincipalBase(ALICE), 100e18);
+    }
+
+    /// @notice SEV-3: the phantom `AffiliatePaid(address,uint256)` must never
+    ///         be emitted again. Pinned on the raw topic0 so the test still
+    ///         fails if the event is reintroduced under any declaration.
+    function test_enterVault_neverEmitsPhantomAffiliatePaid() public {
+        vm.prank(OWNER);
+        tr.updateOperationalConfig(1e16, 1e16, false, 1e17, 1e17, 14 days, 2 days);
+
+        bytes32 legacyTopic = keccak256("AffiliatePaid(address,uint256)");
+        bytes32 aff = bytes32(uint256(uint160(BOB)));
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = ASSET; j[0] = true; v[0] = 100e18;
+
+        vm.startPrank(ALICE);
+        cdt.approve(address(tr), 100e18);
+        vm.recordLogs();
+        tr.enterVault(ALICE, 100e18, 0, a, j, v, aff);
+        vm.stopPrank();
+
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bool sawRegistered;
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (logs[i].topics.length == 0) continue;
+            assertTrue(
+                logs[i].topics[0] != legacyTopic,
+                "enterVault announced an affiliate payment that never happened"
+            );
+            if (logs[i].topics[0] == keccak256("AffiliateRegistered(address,address,uint256)")) {
+                sawRegistered = true;
+            }
+        }
+        assertTrue(sawRegistered, "registration is the only truthful affiliate signal");
     }
 
     // -----------------------------------------------------------------

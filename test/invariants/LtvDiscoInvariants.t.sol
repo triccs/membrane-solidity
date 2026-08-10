@@ -30,6 +30,7 @@ contract LtvDiscoHandler is Test {
     address internal immutable cdp;
     address internal immutable auction;
     address internal immutable buyer;
+    address internal immutable revdist;
 
     bytes32 internal constant ATOM = bytes32("uatom");
     bytes32 internal constant OSMO = bytes32("uosmo");
@@ -37,13 +38,22 @@ contract LtvDiscoHandler is Test {
     bytes32 internal _lastDepositKey;
     bool internal _hasDepositKey;
 
-    constructor(LtvDisco disco_, MembraneToken mbrn_, address user_, address cdp_, address auction_, address buyer_) {
+    constructor(
+        LtvDisco disco_,
+        MembraneToken mbrn_,
+        address user_,
+        address cdp_,
+        address auction_,
+        address buyer_,
+        address revdist_
+    ) {
         disco = disco_;
         mbrn = mbrn_;
         user = user_;
         cdp = cdp_;
         auction = auction_;
         buyer = buyer_;
+        revdist = revdist_;
     }
 
     function submitDeposit(uint8 sel, uint256 amount) external {
@@ -88,6 +98,25 @@ contract LtvDiscoHandler is Test {
         vm.prank(user);
         try disco.requestUnstake(_lastDepositKey, amount) returns (bytes32) {} catch {}
     }
+
+    /// @notice Book CDT revenue into the pool. Real CDT is pulled from the
+    ///         revenue distributor INTO the disco (addRevenue does a
+    ///         `safeTransferFrom`), so this is what makes the CDT-backing
+    ///         invariant actually stressable — without it `revenuePoolOf`
+    ///         stays 0 forever and the invariant could never fail.
+    function addRevenue(uint8 sel, uint256 amount) external {
+        amount = bound(amount, 1, 1e21);
+        bytes32 asset = (sel % 2 == 0) ? ATOM : OSMO;
+        vm.prank(revdist);
+        try disco.addRevenue(asset, amount) {} catch {}
+    }
+
+    /// @notice Claim revenue for the depositor. Real CDT leaves the disco and
+    ///         lands on `user` (or is a no-op when there is nothing owed).
+    function claimRevenue(uint8 sel) external {
+        bytes32 asset = (sel % 2 == 0) ? ATOM : OSMO;
+        try disco.claimRevenueForUser(user, asset) returns (uint256) {} catch {}
+    }
 }
 
 /// @title LtvDiscoInvariantsTest
@@ -104,7 +133,10 @@ contract LtvDiscoInvariants is Test {
     address internal constant USER = address(uint160(uint256(keccak256("user"))));
     address internal constant CDP = address(uint160(uint256(keccak256("cdp"))));
     address internal constant BUYER = address(uint160(uint256(keccak256("buyer"))));
+    address internal constant REVDIST = address(uint160(uint256(keccak256("revenueDistributor"))));
     address internal AUCTION; // assigned to MockAuctionInv address in setUp
+
+    uint256 internal constant CDT_SUPPLY = 1e30;
 
     bytes32 internal constant ATOM = bytes32("uatom");
     bytes32 internal constant OSMO = bytes32("uosmo");
@@ -133,20 +165,31 @@ contract LtvDiscoInvariants is Test {
         vm.startPrank(OWNER);
         // Phase O Stream 3.A — fold cross-organ setters into `initialize`.
         address[] memory emptyQuotes;
+        // REVDIST is wired as the revenue distributor (10th arg) so the
+        // handler can pump real CDT revenue through `addRevenue`.
         disco.initialize(
             address(0), AUCTION, CDP, address(0), address(0), address(0),
-            address(0), address(0), emptyQuotes, address(0), address(0), address(0)
+            address(0), address(0), emptyQuotes, REVDIST, address(0), address(0)
         );
 
         bytes32 minter = mbrn.MINTER_ROLE();
         mbrn.grantRole(minter, OWNER);
-        mbrn.mint(USER, 1e30);
+        mbrn.mint(USER, CDT_SUPPLY);
+
+        // Fund the revenue distributor with CDT so `addRevenue` can pull it
+        // into the disco. CDT_SUPPLY is the entire CDT float — it lives at
+        // REVDIST until booked as revenue, then at the disco (unclaimed) or
+        // USER (claimed). No other actor ever holds CDT.
+        cdt.grantRole(cdt.MINTER_ROLE(), OWNER);
+        cdt.mint(REVDIST, CDT_SUPPLY);
         vm.stopPrank();
 
         vm.prank(USER);
         mbrn.approve(address(disco), type(uint256).max);
+        vm.prank(REVDIST);
+        cdt.approve(address(disco), type(uint256).max);
 
-        handler = new LtvDiscoHandler(disco, mbrn, USER, CDP, AUCTION, BUYER);
+        handler = new LtvDiscoHandler(disco, mbrn, USER, CDP, AUCTION, BUYER, REVDIST);
         targetContract(address(handler));
     }
 
@@ -169,6 +212,61 @@ contract LtvDiscoInvariants is Test {
     function invariant_loss_index_saturates() public view {
         assertLe(disco.depositLossIndex(ATOM), 1e18);
         assertLe(disco.depositLossIndex(OSMO), 1e18);
+    }
+
+    // -----------------------------------------------------------------
+    // PHYSICAL-BACKING invariants (T-residue item 1): assert real token
+    // custody with balanceOf, not internal accounting alone.
+    // -----------------------------------------------------------------
+
+    /// @notice The MBRN the disco physically holds must COVER the outstanding
+    ///         deposit principal it owes depositors (`assetTotalMbrn` is the
+    ///         raw MBRN booked per asset). `submitDeposit` pulls MBRN in and
+    ///         `sendMBRNForSale` pushes it out, each in lockstep with
+    ///         `assetTotalMbrn`; a divergence where the balance no longer
+    ///         covers the obligation is a backing failure.
+    function invariant_mbrn_backs_deposit_principal() public view {
+        uint256 obligations = disco.assetTotalMbrn(ATOM) + disco.assetTotalMbrn(OSMO);
+        assertGe(
+            mbrn.balanceOf(address(disco)),
+            obligations,
+            "MBRN balance must cover outstanding deposit principal"
+        );
+    }
+
+    /// @notice The CDT the disco physically holds must COVER the revenue that
+    ///         is still claimable by depositors — `revenuePoolOf` (cumulative
+    ///         booked) net of the claimant's watermark `revenueClaimedOf`.
+    ///         USER is the only depositor, so it holds all VT and its share of
+    ///         each pool equals the whole pool; claimable therefore reduces to
+    ///         `pool - claimed`. `addRevenue` funds this pool with real CDT and
+    ///         `claimRevenueForUser` pays real CDT out.
+    function invariant_cdt_backs_claimable_revenue() public view {
+        uint256 claimable = _claimable(ATOM) + _claimable(OSMO);
+        assertGe(
+            cdt.balanceOf(address(disco)),
+            claimable,
+            "CDT balance must cover claimable revenue (pool net of claims)"
+        );
+    }
+
+    /// @notice CDT is conserved across the only three addresses that ever hold
+    ///         it: REVDIST (revenue not yet booked), the disco (booked but
+    ///         unclaimed) and USER (claimed and paid out). Their sum must equal
+    ///         total supply — no CDT is minted, burned, or leaked to a fourth
+    ///         party anywhere in the reachable action set.
+    function invariant_cdt_conserved_across_holders() public view {
+        assertEq(
+            cdt.balanceOf(REVDIST) + cdt.balanceOf(address(disco)) + cdt.balanceOf(USER),
+            cdt.totalSupply(),
+            "CDT must be held only by the distributor, the disco, or the depositor"
+        );
+    }
+
+    function _claimable(bytes32 asset) internal view returns (uint256) {
+        uint256 pool = disco.revenuePoolOf(asset);
+        uint256 claimed = disco.revenueClaimedOf(USER, asset);
+        return claimed >= pool ? 0 : pool - claimed;
     }
 
     /// @notice The library predicates that depend only on config

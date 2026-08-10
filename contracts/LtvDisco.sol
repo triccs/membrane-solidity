@@ -15,12 +15,12 @@ import {
     ICdpAuctionShortfallHandler,
     IEmissionsVoting,
     ILiquidationEngineLastLiq,
-    IPointsSystem,
     ILtvDiscoMbrnYield
 } from "./interfaces/IPhaseD.sol";
 import {V3PoolSelector} from "./lib/V3PoolSelector.sol";
 import {DecimalNormalizer} from "./lib/DecimalNormalizer.sol";
 import {IOracleForDisco, ICollateralForDisco} from "./interfaces/IPhaseO.sol";
+import {IPointsAwardable} from "./PointsSystem.sol";
 
 interface IERC20DecimalsLite {
     function decimals() external view returns (uint8);
@@ -1349,7 +1349,7 @@ contract LtvDisco is
                 emit ManagerEarnedFee(mgr, asset, fee);
                 // PointsSystem credit — best-effort (Rust `reply_on_error`).
                 if (pointsSystemContract != address(0)) {
-                    try IPointsSystem(pointsSystemContract).givePointsForManagerFee(mgr, fee) {} catch {
+                    try IPointsAwardable(pointsSystemContract).awardManagerFee(mgr, fee) {} catch {
                         emit PointsCreditFailed(mgr, fee, true);
                     }
                 }
@@ -1380,7 +1380,7 @@ contract LtvDisco is
                         cdt.safeTransfer(aff, each);
                         emit AffiliateEarnedFee(aff, asset, each);
                         if (pointsSystemContract != address(0)) {
-                            try IPointsSystem(pointsSystemContract).givePointsForAffiliateFee(aff, each) {} catch {
+                            try IPointsAwardable(pointsSystemContract).awardAffiliateFee(aff, each) {} catch {
                                 emit PointsCreditFailed(aff, each, false);
                             }
                         }

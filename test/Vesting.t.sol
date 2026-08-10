@@ -4,52 +4,19 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
-import {Vesting, IStakingClaimer, IGovernanceForwarder} from "../contracts/Vesting.sol";
+import {Vesting} from "../contracts/Vesting.sol";
 import {MembraneAccessControl} from "../contracts/lib/AccessControl.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 
-/// @title MockStaking
-/// @notice Simple mock that records the last `claimRewards` recipient.
-contract MockStaking is IStakingClaimer {
-    address public lastRecipient;
-    uint256 public claimCount;
-
-    function claimRewards(address recipient) external {
-        lastRecipient = recipient;
-        claimCount += 1;
-    }
-}
-
-/// @title MockGovernance
-/// @notice Simple mock that records the last forward call.
-contract MockGovernance is IGovernanceForwarder {
-    address public lastProposer;
-    string public lastTitle;
-    string public lastDescription;
-    address public lastVoter;
-    uint256 public lastProposalId;
-
-    function submitProposalOnBehalf(address proposer, string calldata title, string calldata description) external {
-        lastProposer = proposer;
-        lastTitle = title;
-        lastDescription = description;
-    }
-
-    function castVoteOnBehalf(address voter, uint256 proposalId) external {
-        lastVoter = voter;
-        lastProposalId = proposalId;
-    }
-}
-
 contract VestingTest is Test {
     Vesting internal vesting;
     MembraneToken internal mbrn;
-    MockStaking internal staking;
-    MockGovernance internal gov;
 
-    // Local mirror for `vm.expectEmit` matching.
+    // Local mirrors for `vm.expectEmit` matching.
     event FounderUnlockedWithdrawn(address indexed founder, uint256 amount, uint256 newFounderMinted);
+    event NeutronProxyUpdated(address previous, address current);
+    event Initialized(address indexed by);
 
     address internal constant OWNER = address(0xA11CE);
     address internal constant GOV = address(0xB0B);
@@ -68,13 +35,11 @@ contract VestingTest is Test {
         vm.prank(OWNER);
         mbrn.grantRole(minterRole, address(vesting));
 
-        staking = new MockStaking();
-        gov = new MockGovernance();
-
-        // Phase O Stream 3.A — fold setNeutronProxy / setStakingContract /
-        // setGovernanceContract into a single `initialize`.
+        // Phase O Stream 3.A — fold setNeutronProxy into a single
+        // `initialize`. (The staking / governance forwarder args were
+        // deleted along with the never-reachable forwarders.)
         vm.prank(OWNER);
-        vesting.initialize(address(gov), NEUTRON, address(staking));
+        vesting.initialize(NEUTRON);
 
         // Make times non-zero so cliff comparisons against `start_time = 0`
         // do not race a freshly-warped test environment.
@@ -459,7 +424,7 @@ contract VestingTest is Test {
         // Phase O Stream 3.A — fresh Vesting with neutron-proxy slot zero.
         Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP, address(0));
         vm.prank(OWNER);
-        v2.initialize(address(gov), address(0), address(staking));
+        v2.initialize(address(0));
         vm.prank(NEUTRON);
         vm.expectRevert(Vesting.NeutronProxyNotSet.selector);
         v2.addVestedTransmutation(ALICE, 1e18, Vesting.VestingPeriod({cliff_days: 0, linear_days: 1}));
@@ -576,7 +541,7 @@ contract VestingTest is Test {
         // Phase O Stream 3.A — fresh Vesting with neutron-proxy slot zero.
         Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP, address(0));
         vm.prank(OWNER);
-        v2.initialize(address(gov), address(0), address(staking));
+        v2.initialize(address(0));
         vm.prank(ALICE);
         vm.expectRevert(Vesting.NeutronProxyNotSet.selector);
         v2.withdrawVestedUnlocked();
@@ -615,107 +580,6 @@ contract VestingTest is Test {
     }
 
     // ---------------------------------------------------------------
-    // Forwarders — staking + governance
-    // ---------------------------------------------------------------
-
-    function test_ClaimFeesForContract_HappyPath() public {
-        vesting.claimFeesForContract();
-        assertEq(staking.lastRecipient(), address(vesting));
-        assertEq(staking.claimCount(), 1);
-    }
-
-    function test_ClaimFeesForContract_StakingUnset_Reverts() public {
-        // Phase O Stream 3.A — stand up a fresh Vesting with the staking
-        // slot left zero in `initialize`.
-        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP, address(0));
-        vm.prank(OWNER);
-        v2.initialize(address(gov), NEUTRON, address(0));
-        vm.expectRevert(Vesting.StakingNotSet.selector);
-        v2.claimFeesForContract();
-    }
-
-    function test_ClaimFeesForRecipient_HappyPath() public {
-        vm.prank(OWNER);
-        vesting.addRecipient(ALICE);
-        vm.prank(ALICE);
-        vesting.claimFeesForRecipient();
-        assertEq(staking.lastRecipient(), ALICE);
-    }
-
-    function test_ClaimFeesForRecipient_NotRecipient_Reverts() public {
-        vm.prank(BOB);
-        vm.expectRevert(abi.encodeWithSelector(Vesting.RecipientNotFound.selector, BOB));
-        vesting.claimFeesForRecipient();
-    }
-
-    function test_ClaimFeesForRecipient_StakingUnset_Reverts() public {
-        // Phase O Stream 3.A — fresh Vesting with staking slot zero.
-        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP, address(0));
-        vm.prank(OWNER);
-        v2.initialize(address(gov), NEUTRON, address(0));
-        vm.prank(OWNER);
-        v2.addRecipient(ALICE);
-        vm.prank(ALICE);
-        vm.expectRevert(Vesting.StakingNotSet.selector);
-        v2.claimFeesForRecipient();
-    }
-
-    function test_SubmitProposal_HappyPath() public {
-        vm.prank(OWNER);
-        vesting.addRecipient(ALICE);
-        vm.prank(ALICE);
-        vesting.submitProposal("title", "description");
-        assertEq(gov.lastProposer(), ALICE);
-        assertEq(gov.lastTitle(), "title");
-        assertEq(gov.lastDescription(), "description");
-    }
-
-    function test_SubmitProposal_NotRecipient_Reverts() public {
-        vm.prank(BOB);
-        vm.expectRevert(abi.encodeWithSelector(Vesting.RecipientNotFound.selector, BOB));
-        vesting.submitProposal("t", "d");
-    }
-
-    function test_SubmitProposal_GovUnset_Reverts() public {
-        // Phase O Stream 3.A — fresh Vesting with governance slot zero.
-        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP, address(0));
-        vm.prank(OWNER);
-        v2.initialize(address(0), NEUTRON, address(staking));
-        vm.prank(OWNER);
-        v2.addRecipient(ALICE);
-        vm.prank(ALICE);
-        vm.expectRevert(Vesting.GovernanceForwarderNotSet.selector);
-        v2.submitProposal("t", "d");
-    }
-
-    function test_CastVote_HappyPath() public {
-        vm.prank(OWNER);
-        vesting.addRecipient(ALICE);
-        vm.prank(ALICE);
-        vesting.castVote(42);
-        assertEq(gov.lastVoter(), ALICE);
-        assertEq(gov.lastProposalId(), 42);
-    }
-
-    function test_CastVote_NotRecipient_Reverts() public {
-        vm.prank(BOB);
-        vm.expectRevert(abi.encodeWithSelector(Vesting.RecipientNotFound.selector, BOB));
-        vesting.castVote(1);
-    }
-
-    function test_CastVote_GovUnset_Reverts() public {
-        // Phase O Stream 3.A — fresh Vesting with governance slot zero.
-        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP, address(0));
-        vm.prank(OWNER);
-        v2.initialize(address(0), NEUTRON, address(staking));
-        vm.prank(OWNER);
-        v2.addRecipient(ALICE);
-        vm.prank(ALICE);
-        vm.expectRevert(Vesting.GovernanceForwarderNotSet.selector);
-        v2.castVote(1);
-    }
-
-    // ---------------------------------------------------------------
     // Admin: initialize (Phase O Stream 3.A)
     // ---------------------------------------------------------------
 
@@ -723,18 +587,42 @@ contract VestingTest is Test {
         Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP, address(0));
         vm.prank(BOB);
         vm.expectRevert(MembraneAccessControl.NotOwner.selector);
-        v2.initialize(address(gov), NEUTRON, address(staking));
+        v2.initialize(NEUTRON);
         vm.prank(OWNER);
-        v2.initialize(address(gov), NEUTRON, address(staking));
+        v2.initialize(NEUTRON);
         assertEq(v2.neutronProxy(), NEUTRON);
-        assertEq(address(v2.stakingContract()), address(staking));
-        assertEq(address(v2.governanceContract()), address(gov));
+    }
+
+    /// @notice `initialize` emits NeutronProxyUpdated(prev, current) and
+    ///         Initialized(caller). Guards the event payload after the
+    ///         staking/governance wiring args were deleted.
+    function test_Initialize_EmitsNeutronProxyUpdatedAndInitialized() public {
+        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP, address(0));
+        vm.expectEmit(false, false, false, true, address(v2));
+        emit NeutronProxyUpdated(address(0), NEUTRON);
+        vm.expectEmit(true, false, false, false, address(v2));
+        emit Initialized(OWNER);
+        vm.prank(OWNER);
+        v2.initialize(NEUTRON);
+    }
+
+    /// @notice Zero is a legal wiring value — it simply leaves the
+    ///         transmutation gate closed. Exercises the `_initialized` flip
+    ///         on the zero branch.
+    function test_Initialize_ZeroProxy_LeavesGateClosed() public {
+        Vesting v2 = new Vesting(OWNER, GOV, IERC20(address(mbrn)), CAP, address(0));
+        vm.prank(OWNER);
+        v2.initialize(address(0));
+        assertEq(v2.neutronProxy(), address(0));
+        vm.prank(NEUTRON);
+        vm.expectRevert(Vesting.NeutronProxyNotSet.selector);
+        v2.addVestedTransmutation(ALICE, 1e18, Vesting.VestingPeriod({cliff_days: 0, linear_days: 1}));
     }
 
     function test_Initialize_RevertsSecondCall() public {
         vm.prank(OWNER);
         vm.expectRevert(MembraneAccessControl.AlreadyInitialized.selector);
-        vesting.initialize(address(gov), NEUTRON, address(staking));
+        vesting.initialize(NEUTRON);
     }
 
     function test_RenounceOwnership_BlocksSetters() public {
@@ -835,23 +723,24 @@ contract VestingTest is Test {
     ///      slot 3:  pendingChanges (mapping)
     ///      slot 4:  total_allocation_cap
     ///      slot 5:  neutronProxy
-    ///      slot 6:  stakingContract
-    ///      slot 7:  governanceContract
-    ///      slot 8:  recipients (dynamic array length)
-    ///      slot 9:  isRecipient (mapping)
-    ///      slot 10: _allocations (mapping)
-    ///      slot 11: totalAllocated
-    ///      slot 12: _schedules (mapping)
-    ///      slot 13: _scheduleWeeks (mapping)
-    ///      slot 14: oldMbrnReceived
-    ///      slot 15: mintedMbrn
-    ///      slot 16: totalOldMbrn
+    ///      slot 6:  recipients (dynamic array length)
+    ///      slot 7:  isRecipient (mapping)
+    ///      slot 8:  _allocations (mapping)
+    ///      slot 9:  totalAllocated
+    ///      slot 10: _schedules (mapping)
+    ///      slot 11: _scheduleWeeks (mapping)
+    ///      slot 12: oldMbrnReceived
+    ///      slot 13: mintedMbrn
+    ///      slot 14: totalOldMbrn
+    ///
+    ///      NOTE: slots 6..14 each shifted DOWN by two when the dead
+    ///      `stakingContract` / `governanceContract` slots were deleted.
     function _mintedMbrnSlot() internal pure returns (uint256) {
-        return 15;
+        return 13;
     }
 
     function _totalOldMbrnSlot() internal pure returns (uint256) {
-        return 16;
+        return 14;
     }
 
     // ===============================================================

@@ -916,7 +916,14 @@ contract RevenueDistributorTest is Test {
     function test_SubSink_DistributeWithSinksUnset_AccruesHeld() public {
         RevenueDistributor rdU = _freshUnsetRd();
         _seedInto(rdU, ASSET, 1_000e18);
-        rdU.distribute(ASSET);
+        // SEV-4 regression (distributedTotal overstatement): this call site
+        // used to DISCARD the return value — which was the audit's tell that
+        // nothing pinned it. With every sink unset, NOTHING physically routes,
+        // so the returned total must be zero. Pre-fix it reported 960e18
+        // (senior+junior+disco portions) as "distributed" while all of it sat
+        // in the held* accumulators of this very contract.
+        uint256 reported = rdU.distribute(ASSET);
+        assertEq(reported, 0, "SEV-4: held portions must NOT count as distributed");
 
         // Held: senior 30% + junior 50% (transmuter), disco 16%.
         assertEq(rdU.heldTransmuterSeniorFor(ASSET), 300e18, "senior held");
