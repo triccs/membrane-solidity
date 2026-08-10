@@ -790,6 +790,16 @@ contract DeployFullSystem is Script {
         );
         s.revdist.setRevenueSource(address(s.curatorRegistry), true);
 
+        // G9/G11: slash revenue is attributed under the SERVED-asset denom
+        // (USDC == the Transmuter's `paired_asset_denom`), NOT a vault-derived
+        // key. Keying under the old `bytes32("CDT")` stranded ~all slash revenue
+        // permanently in the RevenueDistributor's held* ledgers (CDT can never
+        // be its own collateral). Set immediately (owner) at wiring time; post-
+        // renounce this is governance-adjustable via the
+        // "curator.served_asset_denom" timelock field. Enforced against the
+        // transmuter's paired denom in `_assertConformance`.
+        s.curatorRegistry.setServedAssetDenom(bytes32("USDC"));
+
         // W4: wire the draw tracker's vault-auth source (SET-ONCE, HP-23).
         s.transmuter.setCuratorRegistry(address(s.curatorRegistry));
 
@@ -899,6 +909,16 @@ contract DeployFullSystem is Script {
         require(
             s.redemptionEngine.servedAsset() == address(s.transmuter.pairedAsset()),
             "DEPLOY: engine.servedAsset != transmuter.pairedAsset"
+        );
+        // G9/G11: the registry must attribute slash revenue under the SAME denom
+        // the Transmuter serves the paired asset as. The transmuter exposes it
+        // via the public `config` tuple; `paired_asset_denom` is the 7th member
+        // (index 6). A mismatch would re-strand slash revenue under an
+        // undeliverable key, so bind it at deploy SIM.
+        (,,,,,, bytes32 pairedDenom,,,,,,,) = s.transmuter.config();
+        require(
+            s.curatorRegistry.servedAssetDenom() == pairedDenom,
+            "DEPLOY: curatorRegistry.servedAssetDenom != transmuter.paired_asset_denom"
         );
         require(
             s.curatorRegistry.vaultFactory() == address(s.curatorFactory),

@@ -60,15 +60,21 @@ contract CuratorRegistryTest is Test {
 
     uint256 internal constant BASE_CAP = 100_000e18;
 
+    /// @dev The served-asset denom slash revenue is attributed under (mirrors
+    ///      DeployFullSystem._wireCurator: USDC == Transmuter.paired_asset_denom).
+    bytes32 internal constant SERVED_DENOM = bytes32("USDC");
+
     function setUp() public {
         cdt = new MembraneToken("CDT", "CDT", OWNER);
         reg = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
         factory = new MockFactory();
         revdist = new MockRevDist();
 
-        // Grant OWNER mint so we can fund bonders.
+        // Grant OWNER mint so we can fund bonders, and wire the served-asset
+        // denom the way the deploy script does (slash revenue keys on it).
         vm.startPrank(OWNER);
         cdt.grantRole(cdt.MINTER_ROLE(), OWNER);
+        reg.setServedAssetDenom(SERVED_DENOM);
         vm.stopPrank();
 
         factory.setVault(VAULT, true);
@@ -480,9 +486,41 @@ contract CuratorRegistryTest is Test {
         // CDT physically moved to the distributor AND recordRevenue called.
         assertEq(cdt.balanceOf(address(revdist)), 100e18);
         assertEq(revdist.totalRecorded(), 100e18);
-        assertEq(revdist.lastAsset(), bytes32("CDT"));
+        // INVERTED: the old pin asserted `lastAsset == bytes32("CDT")` — the
+        // undeliverable canonical key that permanently stranded slash revenue in
+        // the RevenueDistributor's held* ledgers. Slash revenue now keys on the
+        // configured served-asset denom.
+        assertEq(revdist.lastAsset(), SERVED_DENOM);
         assertEq(revdist.lastAmount(), 100e18);
         assertEq(revdist.callCount(), 1);
+    }
+
+    /// @notice UNSET-denom guard (load-bearing): with `servedAssetDenom` at
+    ///         bytes32(0), a slash must STILL succeed and move the CDT (slashing
+    ///         liveness is sacred), but must SKIP `recordRevenue` (attributing
+    ///         under a zero key would be silent misfiling) and emit the
+    ///         `SlashRevenueUnattributed` diagnostic instead.
+    function test_Slash_UnsetDenom_SkipsRecordRevenue_EmitsUnattributed() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 1_000e18);
+
+        // Un-wire the denom (fresh registries start unset; this reverts to it).
+        vm.prank(OWNER);
+        reg.setServedAssetDenom(bytes32(0));
+
+        vm.expectEmit(true, false, false, true, address(reg));
+        emit CuratorRegistry.SlashRevenueUnattributed(VAULT, 100e18);
+        vm.prank(ENGINE);
+        uint256 slashed = reg.slash(VAULT, 500e18);
+
+        // The slash itself is fully live: capped amount, bond debited, CDT moved.
+        assertEq(slashed, 100e18, "slash executed at the 10% cap");
+        assertEq(reg.bondOf(VAULT), 900e18, "bond debited");
+        assertEq(cdt.balanceOf(address(revdist)), 100e18, "CDT still transferred to the distributor");
+        // But NO attribution happened — the CDT sits unattributed until the
+        // denom is configured (then a permissionless flush can deliver it).
+        assertEq(revdist.callCount(), 0, "recordRevenue skipped while the denom is unset");
+        assertEq(revdist.totalRecorded(), 0, "nothing attributed under any key");
     }
 
     function test_Slash_ResetsRampClock() public {

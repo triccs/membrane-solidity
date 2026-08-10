@@ -8,6 +8,7 @@ import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
 import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
+import {Collateral} from "../contracts/Collateral.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
 
 /// @title  RealCuratorRevenueWiring
@@ -35,6 +36,12 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
 
     address internal constant BONDER = address(0xB0FDE);
     bytes32 internal constant CDT_ASSET = bytes32("CDT");
+    /// @dev The served-asset denom the registry attributes slash revenue under
+    ///      post-fix (== the Transmuter's `paired_asset_denom`). Deliberately
+    ///      NOT yet a registered collateral in the fixture genesis (WETH-only),
+    ///      so a fresh slash PARKS under this key until USDC is onboarded — the
+    ///      strictly-better, self-healing behaviour proven below.
+    bytes32 internal constant USDC_ASSET = bytes32("USDC");
 
     function setUp() public override {
         super.setUp();
@@ -66,6 +73,9 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         vm.startPrank(OWNER);
         registry.initialize(address(revdist), address(curatorFactory), address(redemptionEngine)); // :787
         revdist.setRevenueSource(address(registry), true); // :790
+        // Mirror DeployFullSystem._wireCurator: attribute slash revenue under the
+        // served-asset denom (USDC == Transmuter.paired_asset_denom), NOT "CDT".
+        registry.setServedAssetDenom(USDC_ASSET);
         transmuter.setCuratorRegistry(address(registry)); // :793
         vm.stopPrank();
     }
@@ -94,7 +104,7 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         assertEq(cdt.balanceOf(address(registry)), bond, "bond physically escrowed in the registry");
 
         uint256 rdBefore = cdt.balanceOf(address(revdist));
-        uint256 epochBefore = revdist.epochRevenueAccumulation(CDT_ASSET);
+        uint256 epochBefore = revdist.epochRevenueAccumulation(USDC_ASSET);
 
         // Slash cap is bond / SLASH_DIVISOR (10) = 100e18.
         vm.prank(address(redemptionEngine));
@@ -108,14 +118,19 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         // INTERNAL ACCOUNTING delta on both sides.
         assertEq(registry.bondOf(address(vault)), bond - slashed, "registry bond ledger debited");
         assertEq(registry.totalBonded(), bond - slashed, "registry aggregate debited");
+        // POST-FIX: revenue is keyed under the served-asset denom (USDC), NOT
+        // the old undeliverable canonical CDT key.
         assertEq(
-            revdist.epochRevenueAccumulation(CDT_ASSET),
+            revdist.epochRevenueAccumulation(USDC_ASSET),
             epochBefore + slashed,
-            "RevDist epoch accumulator credited"
+            "RevDist epoch accumulator credited under USDC"
         );
         assertEq(
-            revdist.perAssetRevenueAttribution(CDT_ASSET), slashed, "RevDist attribution ledger credited"
+            revdist.perAssetRevenueAttribution(USDC_ASSET), slashed, "RevDist attribution ledger credited under USDC"
         );
+        // The canonical CDT key stays empty — the stranding key is dead.
+        assertEq(revdist.epochRevenueAccumulation(CDT_ASSET), 0, "nothing keyed under the dead CDT key");
+        assertEq(revdist.perAssetRevenueAttribution(CDT_ASSET), 0, "no CDT-key attribution");
     }
 
     /// @notice The real `RevenueDistributor.recordRevenue` allowlist gate
@@ -142,8 +157,13 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         });
         address v2 = curatorFactory.createCuratorVault(p, bytes32(uint256(2)));
 
-        vm.prank(OWNER);
+        vm.startPrank(OWNER);
         orphan.initialize(address(revdist), address(curatorFactory), address(redemptionEngine));
+        // Denom set so the slash REACHES recordRevenue — otherwise (unset denom)
+        // the slash would skip attribution and succeed, and this test's whole
+        // point (the allowlist gate reverting the slash) would be moot.
+        orphan.setServedAssetDenom(USDC_ASSET);
+        vm.stopPrank();
         orphan.list(v2);
         vm.prank(OWNER);
         cdt.mint(BONDER, 1_000e18);
@@ -167,35 +187,31 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
     // End-to-end: registry slash -> RevDist -> real downstream sinks.
     // =================================================================
 
-    /// @notice INVERTED (was `test_Seam2_SlashedRevenueFlowsOnThroughRealDistribute`,
-    ///         which PINNED the SC-1 held behaviour and asserted the disco leg
-    ///         credited).
+    /// @notice FULL LIFECYCLE (replaces the old
+    ///         `test_Seam2_SlashedRevenue_FounderSkimDelivers_RestParksUnderCdtKey`,
+    ///         which PINNED the bug: slash revenue hard-keyed under
+    ///         `bytes32("CDT")` — an UNDELIVERABLE key (CDT can never be its own
+    ///         collateral) — so ~all of every slash parked PERMANENTLY in the
+    ///         distributor's held* ledgers, recoverable by nothing).
     ///
-    /// SC-1 is FIXED — the RevenueDistributor now calls the real
-    /// `Transmuter.addRevenue`. But this test surfaces a SEPARATE reality of the
-    /// COLLECT-on-repay model: `CuratorRegistry.slash` HARD-KEYS its slash
-    /// revenue under `bytes32("CDT")` (CuratorRegistry.sol:630), and
-    /// `bytes32("CDT")` is NOT a registered collateral denom. So when that
-    /// revenue is `distribute()`d:
-    ///   - both tranche credits hit the real `_requireValidCollateralAsset`
-    ///     gate (`InvalidCollateralAsset`) and PARK in `heldTransmuter*For`;
-    ///   - the disco leg hits `NoClaimantsForAsset` (assetTotalVT[CDT]==0) and
-    ///     PARKS in `heldDiscoFor`;
-    ///   - ONLY the founder skim (a bare CDT push, ungated) delivers.
-    /// i.e. ~99% of every curator slash strands in the RevDist under the CDT
-    /// key. This is NOT the phantom-selector defect (that is gone); it is the
-    /// undeliverability of the canonical-CDT key to the collateral-gated sinks,
-    /// the SAME class the interest-revenue RDP fixed by keying on real
-    /// collateral. FLAGGED in the rebase report as a possible contract concern.
-    function test_Seam2_SlashedRevenue_FounderSkimDelivers_RestParksUnderCdtKey() public {
+    /// The fix keys slash revenue under the configured served-asset denom
+    /// (`USDC` == the Transmuter's `paired_asset_denom`). This test proves the
+    /// whole self-healing story end to end:
+    ///   (a) slash records under USDC, NOT CDT;
+    ///   (b) distribute(USDC) delivers the founder skim and PARKS the tranche +
+    ///       disco legs — honest current state, since USDC is not YET onboarded
+    ///       as collateral in the WETH-only genesis (the known caveat);
+    ///   (c) once USDC is onboarded (+ tranche/disco claimants exist), the
+    ///       permissionless flushHeld(USDC) DELIVERS the parked CDT — unlike the
+    ///       old CDT key, which no flush could ever drain.
+    function test_Seam2_SlashedRevenue_KeyedUnderServedDenom_SelfHealsViaFlush() public {
         _listAndBond(1_000e18);
         vm.prank(address(redemptionEngine));
         uint256 slashed = registry.slash(address(vault), 500e18);
 
-        uint256 founderBefore = cdt.balanceOf(address(founderRevenue));
-
-        skip(DISPERSAL_WINDOW + 1);
-        revdist.distribute(CDT_ASSET);
+        // ---- (a) recorded under USDC, NOT the dead CDT key ----
+        assertEq(revdist.epochRevenueAccumulation(USDC_ASSET), slashed, "slash keyed under the served denom (USDC)");
+        assertEq(revdist.epochRevenueAccumulation(CDT_ASSET), 0, "nothing keyed under the dead CDT key");
 
         // No borrow was opened, so the whole epoch is exactly the slash —
         // fully deterministic amounts.
@@ -205,18 +221,65 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         uint256 juniorPortion = (net * JUNIOR_RATIO) / 1e18;
         uint256 seniorPortion = net - discoPortion - juniorPortion;
 
-        // The founder skim is the ONLY leg that delivers under the CDT key.
-        assertEq(cdt.balanceOf(address(founderRevenue)), founderBefore + founderPortion, "founder skim delivered");
+        // ---- (b) distribute(USDC): founder delivers, the rest PARKS ----
+        uint256 founderBefore = cdt.balanceOf(address(founderRevenue));
+        skip(DISPERSAL_WINDOW + 1);
+        revdist.distribute(USDC_ASSET);
 
-        // Everything else parks: CDT is not a collateral denom / has no claimants.
-        assertEq(revdist.heldTransmuterJuniorFor(CDT_ASSET), juniorPortion, "junior parked: CDT is not a collateral denom");
-        assertEq(revdist.heldTransmuterSeniorFor(CDT_ASSET), seniorPortion, "senior parked: CDT is not a collateral denom");
-        assertEq(revdist.heldDiscoFor(CDT_ASSET), discoPortion, "disco parked: no claimants for the CDT key");
-        assertEq(disco.excessYieldOf(CDT_ASSET), 0, "disco NOT credited under the CDT key");
+        assertEq(cdt.balanceOf(address(founderRevenue)), founderBefore + founderPortion, "founder skim delivered");
+        // USDC is not yet a collateral denom / has no claimants -> everything
+        // past the founder skim parks under the USDC key (honest current state).
+        assertEq(revdist.heldTransmuterJuniorFor(USDC_ASSET), juniorPortion, "junior parked: USDC not yet onboarded");
+        assertEq(revdist.heldTransmuterSeniorFor(USDC_ASSET), seniorPortion, "senior parked: USDC not yet onboarded");
+        assertEq(revdist.heldDiscoFor(USDC_ASSET), discoPortion, "disco parked: no USDC claimants yet");
         assertEq(
             cdt.balanceOf(address(revdist)),
             juniorPortion + seniorPortion + discoPortion,
-            "the entire non-founder slice is stranded under the CDT key"
+            "the non-founder slice is held (recoverable), not stranded"
         );
+
+        // ---- (c) onboard USDC + claimants, then flushHeld DELIVERS ----
+        // Onboard USDC as real collateral (mirrors RealRevenuePathWiring's GHOST
+        // onboarding). This opens the real `_requireValidCollateralAsset` gate.
+        oracle.setPrice(USDC_ASSET, 1e18);
+        Collateral.AssetParams memory ap;
+        ap.denom = USDC_ASSET;
+        ap.temp_ltv = 5e17;
+        ap.max_threshold_to_delay = 5e16;
+        ap.oracle_source = address(oracle);
+        ap.enabled = true;
+        ap.onboarding_window_end = 0; // instantly valid
+        vm.prank(OWNER);
+        collateral.addAssetAtInstantiate(ap);
+        assertTrue(collateral.isValidCollateral(USDC_ASSET), "USDC is now real collateral");
+
+        // Live USDC tranches + a USDC disco claimant so all three sinks accept.
+        _seedTranche(BOB, USDC_ASSET, /*junior=*/ true, 10_000e18);
+        _seedTranche(BOB, USDC_ASSET, /*junior=*/ false, 10_000e18);
+        _seedDisco(BOB, USDC_ASSET, 25_000e18);
+
+        uint256 jStakedBefore = _trancheStaked(USDC_ASSET, true);
+        uint256 sStakedBefore = _trancheStaked(USDC_ASSET, false);
+        uint256 discoPoolBefore = disco.revenuePoolOf(USDC_ASSET);
+        uint256 tmCdtBefore = cdt.balanceOf(address(transmuter));
+        uint256 discoCdtBefore = cdt.balanceOf(address(disco));
+
+        // The permissionless crank now DELIVERS the whole parked epoch.
+        vm.prank(BOB);
+        uint256 flushed = revdist.flushHeld(USDC_ASSET);
+
+        assertEq(flushed, juniorPortion + seniorPortion + discoPortion, "flushHeld delivered the entire parked slice");
+        // held* back to zero — nothing strands.
+        assertEq(revdist.heldTransmuterJuniorFor(USDC_ASSET), 0, "junior held drained");
+        assertEq(revdist.heldTransmuterSeniorFor(USDC_ASSET), 0, "senior held drained");
+        assertEq(revdist.heldDiscoFor(USDC_ASSET), 0, "disco held drained");
+        // STATE deltas on the real sinks: the parked CDT actually landed.
+        assertEq(_trancheStaked(USDC_ASSET, true), jStakedBefore + juniorPortion, "junior tranche total_staked credited");
+        assertEq(_trancheStaked(USDC_ASSET, false), sStakedBefore + seniorPortion, "senior tranche total_staked credited");
+        assertEq(disco.revenuePoolOf(USDC_ASSET), discoPoolBefore + discoPortion, "disco revenuePool credited");
+        // BALANCE deltas mirror the state deltas.
+        assertEq(cdt.balanceOf(address(transmuter)), tmCdtBefore + juniorPortion + seniorPortion, "CDT crossed into the Transmuter");
+        assertEq(cdt.balanceOf(address(disco)), discoCdtBefore + discoPortion, "CDT crossed into the LtvDisco");
+        assertEq(cdt.balanceOf(address(revdist)), 0, "nothing left stranded in the RevenueDistributor");
     }
 }
