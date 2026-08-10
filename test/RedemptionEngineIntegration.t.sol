@@ -191,8 +191,13 @@ contract RedemptionEngineIntegrationTest is Test {
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
         // Engine needs the registry; registry.initialize needs the engine.
         engine = new RedemptionEngine(address(registry), address(cdt), address(usdc));
-        vm.prank(OWNER);
+        vm.startPrank(OWNER);
         registry.initialize(address(revdist), address(factory), address(engine));
+        // Wire the served-asset denom the way DeployFullSystem._wireCurator does:
+        // slash revenue keys on it (USDC == the engine's served asset), not the
+        // old undeliverable bytes32("CDT") key.
+        registry.setServedAssetDenom(bytes32("USDC"));
+        vm.stopPrank();
 
         // --- real CuratorVault (USDC) via the factory, so list() recognizes it ---
         CuratorVault.CoreParams memory p = CuratorVault.CoreParams({
@@ -364,7 +369,10 @@ contract RedemptionEngineIntegrationTest is Test {
         // Slash: shortfall = 300; slashed = min(300, bond/10) = 300 (bond=100k).
         assertEq(revdist.callCount(), 1, "slash routed once");
         assertEq(revdist.totalRecorded(), 300e18, "shortfall routed to RevenueDistributor");
-        assertEq(revdist.lastAsset(), bytes32("CDT"), "routed under the CDT key");
+        // INVERTED: the old pin asserted `bytes32("CDT")` — the undeliverable
+        // canonical key that stranded slash revenue permanently in the held*
+        // ledgers. Slash revenue now keys on the configured served-asset denom.
+        assertEq(revdist.lastAsset(), bytes32("USDC"), "routed under the served-asset denom");
         assertEq(bondBefore - registry.bondOf(address(vault)), 300e18, "bond debited by the slash");
         assertEq(cdt.balanceOf(address(revdist)), 300e18, "slashed CDT physically at the sink");
     }

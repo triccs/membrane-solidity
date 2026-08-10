@@ -168,6 +168,21 @@ contract CuratorRegistry is
     ///         (never a silent no-op).
     address public redemptionEngine;
 
+    /// @notice The bytes32 collateral denom that slashed-bond CDT is attributed
+    ///         under at the RevenueDistributor. Configured EXPLICITLY (owner
+    ///         setter for deploy wiring / governance timelock field
+    ///         "curator.served_asset_denom" thereafter) — NEVER derived from a
+    ///         vault. Rationale: the failure a slash compensates is uniformly
+    ///         "failed to deliver the SERVED asset" (RedemptionEngine.sol:70),
+    ///         and a vault's deposit `asset()` can differ from the served asset
+    ///         (G9, vaults/CuratorVault.sol:42-44) with NO address→denom reverse
+    ///         lookup anywhere, so a vault-derived key would be wrong. Mirrors
+    ///         the Transmuter's explicit `paired_asset_denom` config. Unset
+    ///         (bytes32(0)) ⇒ `slash` skips attribution and emits
+    ///         `SlashRevenueUnattributed` (it NEVER reverts — slashing liveness
+    ///         is sacred).
+    bytes32 public servedAssetDenom;
+
     // -----------------------------------------------------------------
     // Per-vault state
     // -----------------------------------------------------------------
@@ -295,6 +310,13 @@ contract CuratorRegistry is
     event AumReported(address indexed vault, uint256 aum);
     event BucketChanged(address indexed vault, uint256 previous, uint256 current);
     event Slashed(address indexed vault, uint256 failedAmount, uint256 slashed, uint256 newBond);
+    /// @notice The served-asset denom used to attribute slash revenue changed.
+    event ServedAssetDenomSet(bytes32 denom);
+    /// @notice A slash could not attribute its CDT because `servedAssetDenom`
+    ///         was unset: the CDT was transferred to the RevenueDistributor but
+    ///         NOT recorded, so it sits there unattributed until the denom is
+    ///         configured (then a permissionless flush can deliver it).
+    event SlashRevenueUnattributed(address indexed vault, uint256 slashed);
 
     // -----------------------------------------------------------------
     // Modifiers
@@ -345,6 +367,17 @@ contract CuratorRegistry is
         _initialized = true;
         emit Initialized(msg.sender);
         _checkInvariants();
+    }
+
+    /// @notice Owner sets the served-asset denom that slash revenue is
+    ///         attributed under at the RevenueDistributor (see
+    ///         `servedAssetDenom`). Immediate (owner) so it can be wired
+    ///         alongside `initialize` at deploy time; post-renounce, governance
+    ///         adjusts it through the "curator.served_asset_denom" timelock
+    ///         field. Not gated on `_initialized`.
+    function setServedAssetDenom(bytes32 denom) external onlyOwner {
+        servedAssetDenom = denom;
+        emit ServedAssetDenomSet(denom);
     }
 
     // =================================================================
@@ -607,9 +640,24 @@ contract CuratorRegistry is
     /// @inheritdoc ICuratorRegistry
     /// @dev HP-8: `slashed = min(failedAmount, bond/10)`; the CDT is
     ///      transferred to the RevenueDistributor and recorded under the
-    ///      canonical CDT key; the reputation clock resets. The below-market
-    ///      AND failure conjunction is established by the engine's ascending
-    ///      bucket walk (design memo decision #2), not adjudicated here.
+    ///      configured `servedAssetDenom`; the reputation clock resets. The
+    ///      below-market AND failure conjunction is established by the engine's
+    ///      ascending bucket walk (design memo decision #2), not adjudicated
+    ///      here.
+    ///
+    ///      ATTRIBUTION KEY (was the bug): this used to hard-key revenue under
+    ///      `bytes32("CDT")`. Under collect-on-repay that key is UNDELIVERABLE —
+    ///      CDT can never be onboarded as its own collateral, so the tranche
+    ///      legs fail `Transmuter._requireValidCollateralAsset`, the disco leg
+    ///      reverts `NoClaimantsForAsset`, and everything past the founder skim
+    ///      parks PERMANENTLY in the distributor's held* ledgers. We now key on
+    ///      the explicitly-configured SERVED-asset denom. A vault-derived key
+    ///      (e.g. `vault.asset()`) would be wrong: per G9
+    ///      (vaults/CuratorVault.sol:42-44) a vault's deposit asset can differ
+    ///      from the served asset, and no address→denom reverse lookup exists.
+    ///      If `servedAssetDenom` is unset (bytes32(0)) the slash still proceeds
+    ///      but SKIPS `recordRevenue` and emits `SlashRevenueUnattributed`
+    ///      (attributing under a zero key would be silent misfiling).
     ///      DEPLOY WIRING: the registry must be allowlisted via
     ///      `RevenueDistributor.setRevenueSource(this, true)` or `recordRevenue`
     ///      reverts `NotAuthorized`.
@@ -627,7 +675,17 @@ contract CuratorRegistry is
             bondOf[vault] = bond - slashed;
             totalBonded -= slashed;
             cdt.safeTransfer(revenueDistributor, slashed);
-            IRevDistRevenueRouter(revenueDistributor).recordRevenue(bytes32("CDT"), slashed);
+            bytes32 denom = servedAssetDenom;
+            if (denom != bytes32(0)) {
+                IRevDistRevenueRouter(revenueDistributor).recordRevenue(denom, slashed);
+            } else {
+                // Denom unset: attributing under a zero key is silent misfiling,
+                // so SKIP recordRevenue — but NEVER revert (slashing liveness is
+                // sacred). The CDT already sits at the distributor unattributed;
+                // the event surfaces it, and setting the denom + a permissionless
+                // flush recovers it.
+                emit SlashRevenueUnattributed(vault, slashed);
+            }
         }
 
         // Reset the reputation clock (HP-29: any slash resets the ramp).
@@ -818,11 +876,20 @@ contract CuratorRegistry is
     }
 
     /// @inheritdoc MembraneAccessControl
-    /// @dev No timelocked config fields — every bond-curve / slash parameter is
-    ///      a code constant (specs/CAPITAL_LOSS_SURFACE.md HP-A1/A2). Changing
-    ///      one is a contract upgrade, not a param write.
-    function _applyConfigChange(bytes32 fieldId, bytes memory) internal pure override {
-        revert UnknownConfigField(fieldId);
+    /// @dev Only ONE timelocked field: `curator.served_asset_denom`, the denom
+    ///      slash revenue is attributed under (see `servedAssetDenom`). Every
+    ///      bond-curve / slash parameter remains a code constant
+    ///      (specs/CAPITAL_LOSS_SURFACE.md HP-A1/A2) — changing one is a contract
+    ///      upgrade, not a param write.
+    function _applyConfigChange(bytes32 fieldId, bytes memory newValue) internal override {
+        if (fieldId == bytes32("curator.served_asset_denom")) {
+            bytes32 denom = abi.decode(newValue, (bytes32));
+            servedAssetDenom = denom;
+            emit ServedAssetDenomSet(denom);
+        } else {
+            revert UnknownConfigField(fieldId);
+        }
+        _checkInvariants();
     }
 
     error UnknownConfigField(bytes32 fieldId);
