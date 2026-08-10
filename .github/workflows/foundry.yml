@@ -18,6 +18,9 @@ concurrency:
 #
 # It is now split:
 #   build-and-size   -> compile + the EIP-170 regression gate (fast, gates early)
+#   build-cold-monolithic -> from-scratch compile of the FULL unit (tracked
+#                       build state removed first); catches composition-
+#                       sensitive Yul stack-shuffler failures
 #   plan             -> derives the test matrix from scripts/test-chunked.sh so
 #                       the chunk list lives in exactly ONE place
 #   test             -> matrix, one runner per chunk, in parallel; the real gate
@@ -65,6 +68,90 @@ jobs:
       # stays: it is what keeps it that way. See check-sizes.sh HISTORY.)
       - name: Contract size gate
         run: scripts/check-sizes.sh
+
+      # Interface selector-conformance gate (bug-to-hardening: the
+      # mock-tautology blindspot). Solidity type-checks `IFoo(addr).bar()`
+      # against the INTERFACE, never against what `addr` actually implements.
+      # A call to a selector the callee does not have therefore compiles clean
+      # and at runtime either reverts hard or gets swallowed by a try/catch.
+      # Every test passes because every test supplies its OWN mock implementing
+      # the phantom interface — and coverage cannot see it, because the lines DO
+      # execute, just against a fiction. Three shipped defects shared this shape;
+      # the sweep that added this gate found six more.
+      #
+      # It runs in this job rather than its own because it needs the `out/`
+      # artifacts the Build step above already produced. ABIs only — no deploy,
+      # no tests, a couple of seconds.
+      #
+      # Like check-sizes.sh it carries a recorded baseline (the `waivers` block
+      # in scripts/selector-conformance.json), so it is green on merge and red
+      # on anything NEW. It ALSO fails on an unclassified interface, which is
+      # what stops the gate from quietly rotting as interfaces are added — the
+      # exact decay that let the original defects through.
+      - name: Interface selector conformance
+        run: python3 scripts/check-selector-conformance.py --advisory
+
+  # COLD MONOLITHIC BUILD GATE (2026-08-09).
+  # out/ and cache/solidity-files-cache.json are partially TRACKED in this repo,
+  # so every "fresh" checkout — CI runner or clone alike — actually starts WARM:
+  # forge sees valid content hashes and recompiles only a subset. That is how
+  # the 2026-08-08 breakage went unseen by the Build step above: the full
+  # ~300-source unit (contracts + tests, solc 0.8.28, via_ir) died cold with
+  # `Yul exception: Variable size_13 is 1 too deep in the stack` while every
+  # warm or piecewise build stayed green. The Yul->EVM stack shuffler is
+  # composition-sensitive (argotorg/solidity#14878): inlining decisions depend
+  # on the whole unit's call graph, so only a cold build of the full unit
+  # exercises the codegen a fresh clone gets. It resolved incidentally on
+  # 2026-08-09 after unrelated contract edits; this gate exists so the PR that
+  # reintroduces it goes red here, not on the next fresh clone.
+  build-cold-monolithic:
+    name: cold monolithic build gate
+    runs-on: ubuntu-latest
+    # Measured 2026-08-09: ~29 min cold on a local M-class Mac. Standard GitHub
+    # runners are slower per-core and solc is essentially single-threaded per
+    # compilation unit, so give it real headroom — an unfinishable gate reports
+    # nothing (the 5-minute-cap lesson above). Tighten once a few runs
+    # establish the actual runner-side number.
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+
+      - name: Remove tracked build state (the checkout is warm; this makes it cold)
+        run: rm -rf out cache/solidity-files-cache.json
+
+      - name: Cold monolithic build
+        run: |
+          set -o pipefail
+          # --force is belt-and-braces on top of the rm above: the gate is
+          # vacuous if anything is served from a cache.
+          forge build --force 2>&1 | tee cold-build.log
+
+      # The gate must PROVE it was cold and monolithic, not assume it: a future
+      # change to what is tracked, or a new toolchain cache layer, could hand
+      # forge a warm start and quietly turn this into a gate that does not gate.
+      - name: Assert the build was cold and monolithic
+        run: |
+          if grep -q "No files changed, compilation skipped" cold-build.log; then
+            echo "FAIL: forge served the build from cache — the gate was vacuous." >&2
+            exit 1
+          fi
+          n=$(grep -oE "Compiling [0-9]+ files with Solc" cold-build.log | grep -oE "[0-9]+" | head -1)
+          echo "cold-compiled files: ${n:-none}"
+          # 298 sources as of 2026-08-09. The floor only guards against a
+          # near-empty compile, not the exact count, so it does not rot as
+          # files are added.
+          if [ -z "$n" ] || [ "$n" -lt 250 ]; then
+            echo "FAIL: expected the full ~300-file unit to compile cold, got '${n:-0}'." >&2
+            exit 1
+          fi
 
   # The matrix is DERIVED from the chunk plan, never hardcoded. Adding a chunk
   # to scripts/test-chunked.sh and forgetting to widen a literal list here would

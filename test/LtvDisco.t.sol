@@ -694,14 +694,36 @@ contract LtvDiscoTest is Test {
 
         // BOB deposits an EQUAL stake AFTER the revenue accrued, then claims.
         _seed(BOB, ATOM, 100e18);
+        uint256 bobCdtBefore = cdt.balanceOf(BOB);
         uint256 bobPaid = disco.claimRevenueForUser(BOB, ATOM);
         assertEq(bobPaid, 0, "C2: late depositor claims nothing from pre-existing revenue");
+        // C2: assert the physical token effect, not just the return value — a
+        // zero return must correspond to ZERO CDT actually leaving the disco.
+        assertEq(
+            cdt.balanceOf(BOB) - bobCdtBefore,
+            0,
+            "C2: no CDT may transfer to a late depositor for pre-existing revenue"
+        );
 
         // Fresh revenue added after BOB joins IS shared pro-rata (50/50).
         vm.prank(REVDIST);
         disco.addRevenue(ATOM, 4e18);
+        uint256 bobCdtBefore2 = cdt.balanceOf(BOB);
+        uint256 discoCdtBefore2 = cdt.balanceOf(address(disco));
         uint256 bobPaid2 = disco.claimRevenueForUser(BOB, ATOM);
         assertEq(bobPaid2, 2e18, "C2: late depositor shares only revenue accrued after joining");
+        // C2: the returned figure must be backed by a real CDT transfer of the
+        // same size OUT of the disco and INTO BOB.
+        assertEq(
+            cdt.balanceOf(BOB) - bobCdtBefore2,
+            2e18,
+            "C2: BOB's CDT balance must rise by exactly the claimed 2e18"
+        );
+        assertEq(
+            discoCdtBefore2 - cdt.balanceOf(address(disco)),
+            2e18,
+            "C2: disco's CDT balance must fall by exactly the paid 2e18"
+        );
     }
 
     function test_claimRevenueForUser_zero_when_no_vt() public {

@@ -167,9 +167,23 @@ contract RevenueFlowTest is Test {
         assertEq(pendingAfter, 0, "ledger tracks UNCOLLECTED interest only");
 
         // [STEP 4: and it distributes]
+        // SEV-4 rebase: distribute()'s return value now counts only DELIVERED
+        // legs. This fixture leaves both sinks unwired (address(0)), so every
+        // non-reserve wei parks in the held* accumulators and the return is
+        // legitimately 0 — asserting on it was a proxy for the old overstated
+        // accounting. Assert the STATE deltas instead: the full collected
+        // amount must land in reserve + held accumulators (nothing evaporates).
         vm.warp(block.timestamp + MembraneConstants.REVENUE_DISPERSAL_WINDOW_S + 1);
+        uint256 reserveBefore = rd.reserveAccumulation();
+        uint256 heldBefore = rd.heldTransmuterJuniorFor(ATOM) + rd.heldTransmuterSeniorFor(ATOM)
+            + rd.heldDiscoFor(ATOM);
         vm.prank(KEEPER);
-        assertGt(rd.distribute(ATOM), 0, "collected revenue flows through distribute()");
+        rd.distribute(ATOM);
+        uint256 accountedFor = (rd.reserveAccumulation() - reserveBefore)
+            + (rd.heldTransmuterJuniorFor(ATOM) + rd.heldTransmuterSeniorFor(ATOM)
+                + rd.heldDiscoFor(ATOM) - heldBefore);
+        assertEq(accountedFor, 50_000e18, "collected revenue flows through distribute() into reserve + held accounting");
+        assertEq(rd.epochRevenueAccumulation(ATOM), 0, "epoch consumed by distribute()");
     }
 
     // ---------------------------------------------------------------

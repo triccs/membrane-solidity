@@ -373,6 +373,25 @@ contract RevenueDistributionIntegrationTest is Test {
         (, pending,,,,,) = debt.basket();
     }
 
+    /// @notice Flip `debt.distribute_revenue` to false through the REAL
+    ///         governance timelock path — `requestConfigChange` (onlyOwner) ->
+    ///         warp past the request delay -> `executeConfigChange`
+    ///         (permissionless). This is the exact mechanism Debt.t.sol drives
+    ///         for other basket fields (e.g. `debt.debt_cap`), routed through
+    ///         `Debt._applyConfigChange`'s `bytes32("debt.distribute_revenue")`
+    ///         branch — NOT a constructor shortcut.
+    /// @dev    `public` and invoked as `this.flipDistributeRevenueFalse()` so
+    ///         its locals get their own call frame and do not inflate the test
+    ///         body's stack under `via_ir` (the inlining/stack idiom this file
+    ///         documents for its other helpers).
+    function flipDistributeRevenueFalse() public {
+        bytes32 fid = bytes32("debt.distribute_revenue");
+        vm.prank(OWNER);
+        debt.requestConfigChange(fid, abi.encode(false));
+        vm.warp(block.timestamp + MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S);
+        debt.executeConfigChange(fid);
+    }
+
     /// @notice Assert that NO log in `logs` carries `topic0`.
     /// @dev    ONE helper, not six copies. `vm.recordLogs` + topic0 scan is
     ///         used deliberately in place of `vm.expectEmit`: the failure
@@ -562,6 +581,82 @@ contract RevenueDistributionIntegrationTest is Test {
             "junior + senior + disco must account for 100% of the epoch revenue"
         );
         assertEq(cdt.balanceOf(address(revdist)), 0, "no CDT may be left stranded in the distributor");
+    }
+
+    // =================================================================
+    // T-residue item 4 — the `distribute_revenue == false` branch.
+    // =================================================================
+
+    /// @notice REGRESSION: when `Debt.basket.distribute_revenue == false`,
+    ///         `Cdp.repay` must BURN the interest slice instead of forwarding
+    ///         it to the RevenueDistributor — the mirror of Rust's
+    ///         `!distribute_revenue` arm of `credit_burn_rev_msg`. Every other
+    ///         fixture in the repo runs this flag TRUE (see setUp
+    ///         `distribute_revenue: true`), so the false arm had ZERO coverage.
+    ///
+    ///         Asserted against REAL token movement, never a return value:
+    ///           (1) CDT total supply falls by the FULL repayment — principal
+    ///               AND interest are both burned (contrast the headline test,
+    ///               where supply falls by `fullDebt - epochRevenue` because
+    ///               the interest is MOVED to the distributor, not burned);
+    ///           (2) `epochRevenueAccumulation` stays ZERO and the distributor
+    ///               holds no CDT — nothing was forwarded;
+    ///           (3) `Debt.basket.pending_revenue` is STILL drawn down, because
+    ///               `settleRevenue` runs after the burn-or-forward branch
+    ///               regardless of the flag.
+    function test_DistributeRevenueFalse_burnsInterestSlice() public {
+        // Flip the flag via the REAL governance timelock path.
+        this.flipDistributeRevenueFalse();
+        (,,,,,, bool distribute) = debt.basket();
+        assertFalse(distribute, "governance flip must set distribute_revenue = false");
+
+        // Open a position and accrue a year of interest.
+        vm.startPrank(ALICE);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, COLLATERAL_AMT));
+        cdp.increaseDebt(pid, ATOM, BORROW_AMT);
+        vm.stopPrank();
+
+        vm.warp(block.timestamp + ACCRUAL_PERIOD);
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = pid;
+        cdp.accrue(ALICE, ids);
+
+        uint256 pendingAfterAccrue = _pendingRevenue();
+        assertGt(pendingAfterAccrue, 0, "accrual must book interest on Debt.basket.pending_revenue");
+
+        // Full repay: principal + interest, all pulled from ALICE.
+        uint256 cdtSupplyBefore = cdt.totalSupply();
+        uint256 fullDebt = cdp.positionDebt(pid);
+        vm.prank(ALICE);
+        cdp.repay(pid, ALICE, fullDebt, ATOM);
+
+        // (1) Interest was BURNED, not forwarded: supply drops by the FULL debt
+        //     (principal portion + interest slice both burned).
+        assertEq(
+            cdtSupplyBefore - cdt.totalSupply(),
+            fullDebt,
+            "false branch: CDT supply must fall by principal+interest (both burned)"
+        );
+
+        // (2) Nothing reached the RevenueDistributor.
+        assertEq(
+            revdist.epochRevenueAccumulation(ATOM),
+            0,
+            "false branch: no interest may be forwarded to the RevenueDistributor"
+        );
+        assertEq(
+            cdt.balanceOf(address(revdist)),
+            0,
+            "false branch: the distributor must physically hold no CDT"
+        );
+
+        // (3) settleRevenue still drew the ledger down — full repay clears it.
+        assertLt(
+            _pendingRevenue(),
+            pendingAfterAccrue,
+            "false branch: pending_revenue must still be drawn down by settleRevenue"
+        );
+        assertEq(_pendingRevenue(), 0, "false branch: full repay must settle all pending_revenue");
     }
 
     // =================================================================

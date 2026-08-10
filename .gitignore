@@ -4,3 +4,6 @@
 
 # per-chunk forge logs written by scripts/test-chunked.sh
 .chunk-logs/
+
+# bytecode cache from scripts/check-selector-conformance.py
+scripts/__pycache__/

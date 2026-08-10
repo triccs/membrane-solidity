@@ -256,6 +256,47 @@ contract AuctionInvariants is Test {
     }
 
     // -----------------------------------------------------------------
+    // PHYSICAL-BACKING invariants (T-residue item 2): assert real CDT
+    // custody with balanceOf, not internal accounting alone.
+    //
+    // CDT is minted exactly once — 1e30 to BUYER in setUp. In the reachable
+    // action set the only addresses that ever hold CDT are the Auction (it
+    // pulls proceeds in via swapForFee / fulfillBadDebt / buySuppliedMBRN) and
+    // BUYER (the source of every pull and the sole refund target). No CDT is
+    // burned (debtBurnSite unwired) or swept to a third party.
+    // -----------------------------------------------------------------
+
+    uint256 internal constant CDT_SUPPLY = 1e30;
+
+    /// @notice Closed two-party CDT ledger: every CDT is held by either the
+    ///         Auction or BUYER, so their balances must sum to total supply.
+    ///         A leak to POSITIONS/STAKING/etc., or any mint/burn, breaks this.
+    function invariant_cdt_conserved_between_auction_and_buyer() public view {
+        assertEq(
+            cdt.balanceOf(address(auction)) + cdt.balanceOf(BUYER),
+            cdt.totalSupply(),
+            "CDT must be held only by the auction or the buyer"
+        );
+        // Supply itself must never move — no CDT is minted or burned here.
+        assertEq(cdt.totalSupply(), CDT_SUPPLY, "CDT supply must be conserved (no mint/burn)");
+    }
+
+    /// @notice The CDT the Auction physically holds must COVER its held-proceeds
+    ///         accounting. `heldProceeds[denom]` is the CDT retained from
+    ///         `swapForFee` (the `revenueRouter == 0` legacy-hold branch) and is
+    ///         monotonic for this harness (initialize ran the one-shot sweep
+    ///         before any swap). The balance also carries the bad-debt CDT slice
+    ///         not tracked in `heldProceeds`, so the relation is `>=`.
+    function invariant_cdt_backs_held_proceeds() public view {
+        uint256 held = auction.heldProceeds(ATOM) + auction.heldProceeds(OSMO);
+        assertGe(
+            cdt.balanceOf(address(auction)),
+            held,
+            "CDT balance must cover held-proceeds accounting"
+        );
+    }
+
+    // -----------------------------------------------------------------
     // Direct unit-test invocations of the library predicates.
     // Foundry's invariant runs do not register source coverage; these tests
     // do, ensuring 100% line + branch coverage on AuctionInvariants.sol.
