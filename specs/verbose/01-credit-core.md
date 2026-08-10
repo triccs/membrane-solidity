@@ -91,7 +91,7 @@ Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
   sweep, `audit/PHASE-N0-REENTRANCY.md`). Three intra-protocol
   callbacks are intentionally *not* `nonReentrant` because the
   bad-debt cascade re-enters them: `Cdp.recordPendingBadDebt`,
-  `Debt.accrueInterest`, `Debt.mintBorrow`, `Debt.takeRevenue`,
+  `Debt.recordAccruedInterest`, `Debt.settleRevenue`, `Debt.mintBorrow`,
   `Debt.burnAgainstBadDebt`. Each is tagged with a `// REENTRANCY:
   intra-protocol callback ... would deadlock the cascade` comment.
 
@@ -153,7 +153,7 @@ Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
 | `liquidationStatsLength` | `uint256` | `0` | Cdp.sol:227. Ring-buffered counter (Parity M-9). |
 | `debtMinimum` | `uint256` | constructor | Cdp.sol:230. Minimum non-zero per-position debt. |
 | `collateral` | `Collateral` | constructor | Cdp.sol:236. Source of `currentMaxLTV(denom)` and onboarding-window gates. |
-| `debtContract` | `Debt` | constructor | Cdp.sol:237. Sole CDT minter; consumed via `mintBorrow`, `accrueInterest`, `basket()`. |
+| `debtContract` | `Debt` | constructor | Cdp.sol:237. Sole CDT minter; consumed via `mintBorrow`, `recordAccruedInterest`, `settleRevenue`, `decreaseOutstanding`, `basket()`. |
 | `systemDiscounts` | `SystemDiscounts` | constructor | Cdp.sol:238. Per-user discount curve. |
 | `revenueDistributor` | `IRevDistReserveAbsorber` | `address(0)` | Cdp.sol:239. Reserve absorber (waterfall §1). |
 | `ltvDisco` | `ILtvDiscoQueueAuction` | `address(0)` | Cdp.sol:240. Auction queue (waterfall §2). |
@@ -202,10 +202,10 @@ Participates in invariants: `inv_credit_minted_nonneg`,
 |---|---|---|---|
 | `basket.cdt_minted` | `uint256` | constructor | Debt.sol:31. Outstanding CDT principal (system-wide, genesis-inclusive) — the SOLE debt counter (T3). Incremented ONLY in `mintBorrow`; decremented ONLY in `decreaseOutstanding` (the `onlyCdp` retirement entrypoint). `burnAgainstBadDebt` NO LONGER decrements it (retire-at-absorption ruling — see BAD_DEBT_WATERFALL §2.5). |
 | `genesisCdtMinted` | `uint256` (immutable) | `initial.cdt_minted` | REMEDIATION (T3): deploy-time `cdt_minted` baseline not backed by any live position (migration/seed). Netted out by `positionDebtOutstanding()` so the fixed-rate cap + differential `credit_minted` view stay POSITION-ONLY / Rust-parity-correct. Production seeds `0`. |
-| `basket.pending_revenue` | `uint256` | constructor | Debt.sol:32. Accrued interest, drained by `takeRevenue`. |
+| `basket.pending_revenue` | `uint256` | constructor | Debt.sol:32. Booked per-position interest (`== Σ pending_interest`), added by `recordAccruedInterest`, drawn down by `settleRevenue`. |
 | `basket.debt_cap` | `uint256` | constructor | Governance ceiling on `cdt_minted`. |
 | `basket.base_interest_rate` | `uint256` | constructor | DECIMAL_FRACTIONAL/yr; ≤ MAX_INTEREST_RATE_BPS. |
-| `basket.last_accrued` | `uint64` | `0` | Last `accrueInterest` stamp. |
+| `basket.last_accrued` | `uint64` | `0` | Last `recordAccruedInterest` stamp. |
 | `basket.circuit_breaker` | `bool` | `false` | Governance trip; blocks `mintBorrow`. |
 | `borrowWindow.window_start` | `uint64` | `block.timestamp` | Start of the 24h flow window. |
 | `borrowWindow.minted_at_window_start` | `uint256` | `initial.cdt_minted` | Snapshot at window roll. |
@@ -471,7 +471,7 @@ Participates in invariants: `inv_max_premium_within_bounds`,
 
 #### 2.A.4 `repay(uint256 positionId, address positionOwner, uint256 amount, bytes32 borrowAsset)`
 
-(Cdp.sol:885-962; cdp.qnt:689-725; Rust `positions.rs:898-916`.)
+(Cdp.sol:1904-2046; cdp.qnt:689-725; Rust `positions.rs:898-916`.)
 
 - **Auth:** anyone may repay (`positionOwner` is the target); the CDT
   is pulled from `msg.sender`. `nonReentrant`, `notFrozen`.
@@ -479,24 +479,48 @@ Participates in invariants: `inv_max_premium_within_bounds`,
 - **State writes:**
   - `_accruePosition(p)`; snapshot `currentDebt = totalDebt(mp(p))`.
   - Clamp `effectiveAmount = min(amount, currentDebt)`; `excess =
-    amount - effectiveAmount` (Parity M-6).
-  - `Tokenfactory.pull(cdt, msg.sender, this, amount)`;
-    `Tokenfactory.burn(cdt, this, effectiveAmount)`;
-    `Tokenfactory.send(cdt, msg.sender, excess)` if excess > 0.
-  - LIFO drain: `pending_interest` first, then `rate_segments` tail
-    until `remaining == 0` (pop drained segments).
-  - T3: `_retireDebt(principalPaid)` → `Debt.decreaseOutstanding` (principal only, saturating).
-  - `totalBorrowedAgainstAsset[borrowAsset] -=` and
-    `supplyCaps[idx].debt_total -=` (saturating).
+    amount - effectiveAmount` (Parity M-6). Pull `amount`; refund `excess`.
+  - **COLLECT-on-repay split (2026-08-10).** The LIFO drain
+    (`pending_interest` first, then `rate_segments`, then
+    `peg_rate_segments`, popping drained segments) partitions
+    `effectiveAmount` into `interestPaid` and `principalPaid =
+    effectiveAmount − interestPaid`. The two halves are routed
+    DIFFERENTLY: principal is **burned** (retired), the interest slice is
+    **forwarded as protocol income** — no longer both burned.
+  - **STEP 3.5 — interest forward** (`_collectInterestRevenue`,
+    Cdp.sol:3358-3401; only when `interestPaid > 0`). Runs AFTER every
+    mutation to `p` settles (CEI). If `basket.distribute_revenue == true`
+    and the RevenueDistributor is wired, the slice is delivered as REAL
+    CDT through the self-call `forwardInterestRevenue` (Cdp.sol:3411-3417,
+    `onlySelf`), which `Tokenfactory.send`s it to the distributor and
+    attributes it per collateral denom by oracle-value weight
+    (`_attributeRevenueByCollateral`, Cdp.sol:3429-3487; last asset takes
+    the rounding remainder; a zero-collateral position — reachable via
+    `extractFrozenUsdc`, NOT `liquidate` which asserts solvency — falls
+    back to `p.borrowAsset`). The send + attribution are wrapped in
+    `try/catch`: a failing sink BURNS the slice and emits
+    `InterestRevenueForwardFailed(positionId, interestPaid)` — it NEVER
+    blocks the repayment. When `distribute_revenue == false` the slice is
+    burned outright (Rust `!distribute_revenue`). Either way, STEP CIR-3
+    calls `Debt.settleRevenue(interestPaid)` to draw the booked ledger
+    down to match what was collected.
+  - T3: STEP 4 `_retireDebt(principalPaid)` → `Debt.decreaseOutstanding`
+    (principal only, saturating).
+  - `totalBorrowedAgainstAsset[borrowAsset] -= principalPaid` and
+    `supplyCaps[idx].debt_total -= principalPaid` (saturating).
 - **External calls:** `Tokenfactory.pull/burn/send` on the CDT token
-  (read via `debtContract.cdt()`).
-- **Events:** `Repaid(positionOwner, positionId, effectiveAmount)`.
+  (read via `debtContract.cdt()`); `Debt.settleRevenue`;
+  `Debt.decreaseOutstanding`; self-call `forwardInterestRevenue` →
+  `RevenueDistributor.recordRevenue` (per attributed denom).
+- **Events:** `Repaid(positionOwner, positionId, effectiveAmount)`;
+  `InterestRevenueForwardFailed` on a sink failure.
 - **Postconditions:**
   - If `remainingDebt > 0`, then `remainingDebt >= debtMinimum`
     (audit M-5, post-decrement).
 - **Failure modes:** `AmountAboveDebt(amount, currentDebt)` if
   `effectiveAmount == 0`; `DebtBelowMinimum` if a partial repay would
-  leave a dust position.
+  leave a dust position. A reverting revenue sink is caught, NOT a
+  failure mode of `repay`.
 
 #### 2.A.5 `liquidate(uint256 positionId, address positionOwner)`
 
@@ -546,28 +570,37 @@ Participates in invariants: `inv_max_premium_within_bounds`,
 
 #### 2.A.6 `closePosition(uint256 positionId, uint256 closePercentage, bytes32 borrowAsset)`
 
-(Cdp.sol:1120-1237; cdp.qnt:795-847.) `nonReentrant`, `notFrozen`,
+(Cdp.sol:2401-2565; cdp.qnt:795-847.) `nonReentrant`, `notFrozen`,
 owner-only.
 
 - **Preconditions:** `closePercentage > 0`; clamped to
   `DECIMAL_FRACTIONAL` (Parity Min-1); `borrowAsset` matches
   `p.borrowAsset` if set.
 - **State writes:** `_accruePosition`; `closeAmount = clamped *
-  totalDebt / 1e18`; pull CDT and burn; LIFO drain; decrement global
-  ledgers; for each collateral asset, payout = `entry.asset_amount *
-  clamped / 1e18`; push back via `Tokenfactory.send`; splice drained
-  entries. On full close (`clamped == 1e18`), `delete
-  _affiliations[positionId]`.
+  totalDebt / 1e18`; pull CDT; LIFO drain. Like `repay`, the drained
+  amount splits into principal (burned + `_retireDebt` →
+  `Debt.decreaseOutstanding`) and an interest slice routed through the
+  same STEP 3.5 collect path (`_collectInterestRevenue`): forwarded to
+  the RevenueDistributor as real CDT when `basket.distribute_revenue`,
+  else burned, with `Debt.settleRevenue` reconciling the ledger.
+  Decrement global ledgers; for each collateral asset, payout =
+  `entry.asset_amount * clamped / 1e18`; push back via
+  `Tokenfactory.send`; splice drained entries. On full close (`clamped
+  == 1e18`), `delete _affiliations[positionId]`.
 - **Postconditions:** `remainingDebt == 0 ∨ remainingDebt >= debtMinimum`.
 - **Events:** `PositionClosed(owner, positionId)`; per-asset
   `Withdraw` events for the payout.
 
-#### 2.A.7 `accrue(address positionOwner, uint256[] positionIds)` / `accrueGlobal()`
+#### 2.A.7 `accrue(address positionOwner, uint256[] positionIds)`
 
-(Cdp.sol:1250-1299.) `nonReentrant`, `notFrozen`. Drives
-`_accruePosition` over every id and then ticks `Debt.accrueInterest`
-with the server-derived `elapsed = now - basket.last_accrued`. Audit
-C-4: `elapsed` parameter is REMOVED from the public surface.
+(Cdp.sol:2578-2609.) `nonReentrant`, `notFrozen`. Drives
+`_accruePosition` over every id, pushing each position's discounted
+per-position interest figure into `Debt.recordAccruedInterest(amount)`.
+Audit C-4: the server-derived `elapsed` parameter is REMOVED from the
+public surface. **`accrueGlobal()` was DELETED** (Cdp.sol:2611-2615)
+alongside the aggregate `Debt.accrueInterest(elapsed)` tick it drove:
+there is no system-wide interest tick any more — interest is per-position
+and collected on repay (MINT-on-pull → COLLECT-on-repay).
 
 #### 2.A.8 `setAffiliate(uint256 positionId, address affiliate, uint256 fee, bytes32 label)`
 
@@ -607,13 +640,34 @@ wired Transmuter via `ITransmuterTrancheView.trancheTotalStaked`.
 
 ### 2.B `Debt`
 
-#### 2.B.1 `accrueInterest(uint256 elapsed)`
+> **Formal-model note (2026-08-10).** `specs/quint/organs/debt.qnt` is the
+> byte-identical membrane-core baseline mirror (CI-enforced by drift.yml's
+> quint-parity step) and still models the Rust `AccrueInterest(elapsed)` /
+> `TakeRevenue` flow — Rust retains `take_revenue`. The PORT's
+> collect-on-repay delta (`RecordAccruedInterest`, `SettleRevenue`,
+> `distribute_revenue`, the no-mint property) is modeled in
+> `specs/quint/solidity_lift/revenue_collection.qnt`; read §2.B.1/§2.B.3
+> below against that file, not the organs baseline.
 
-(Debt.sol:164-171.) `onlyCdp`. Computes `delta =
-mulRatio(basket.cdt_minted * basket.base_interest_rate * elapsed,
-…, DECIMAL_FRACTIONAL * SECONDS_PER_YEAR)`; increments
-`basket.pending_revenue`; stamps `basket.last_accrued = now`.
-Reverts on `elapsed == 0`. Calls `_checkInvariants()` at end.
+#### 2.B.1 `recordAccruedInterest(uint256 amount)`
+
+(Debt.sol:217-231.) `onlyCdp`. Books an ALREADY-COMPUTED per-position
+interest `amount` (the discounted figure the CDP pushes) into
+`basket.pending_revenue`; stamps `basket.last_accrued = now`; emits
+`InterestAccrued(amount, pending_revenue)`. `amount == 0` is a **NO-OP,
+not a revert** — the CDP calls this once per position inside
+`accrue(owner, ids[])` and a zero-rate/fully-discounted position must
+not revert the sweep. Deliberately does **not** call `_checkInvariants()`:
+no Debt invariant reads `pending_revenue`.
+
+REPLACES the deleted aggregate `accrueInterest(uint256 elapsed)`, which
+recomputed `cdt_minted * base_interest_rate * elapsed` here as a SECOND,
+independent interest ledger unrelated to the per-position `pending_interest`
+borrowers actually repay. Rust books both sides off the same per-position
+figure in one loop (membrane-core contracts/cdp/src/rates.rs:1280
+`total_pending += new_interest`, :1282 `position.pending_interest +=
+new_interest`), so with the CDP pushing exactly that figure,
+`pending_revenue == Σ pending_interest` now holds by construction.
 
 #### 2.B.2 `mintBorrow(address recipient, uint256 amount)`
 
@@ -624,17 +678,29 @@ Reverts on `elapsed == 0`. Calls `_checkInvariants()` at end.
 `basket.cdt_minted + amount <= basket.debt_cap`. Mints CDT via
 `Tokenfactory.mint(cdt, recipient, amount)`. Invariant guard at end.
 
-#### 2.B.3 `takeRevenue()`
+#### 2.B.3 `settleRevenue(uint256 amount) → uint256 settled`
 
-(Debt.sol:212-234.) Auth: **RevenueDistributor only** (`NotRevenueDistributor`),
-per Rust cdp/src/contract.rs:411-457 — NOT `onlyCdp` (the original port's
-CDP gate had zero call sites and orphaned the revenue path; RDP-15, fixed
-2026-07-12). Drains `basket.pending_revenue` and mints that amount to
-`revenueDistributor`. Reverts if RevDist is unset. Pulled by the auto-pull at the top of
-`RevenueDistributor.distribute(bytes32("CDT"))` (internal
-`_pullBasketRevenue`; no standalone pull entrypoint by protocol-owner
-ruling 2026-07-12 — no governing DAO), which also records the amount into
-the distribution accumulators (see 02-tranche-disco-revenue.md).
+(Debt.sol:248-256.) `onlyCdp`. **Saturating draw-DOWN** of
+`basket.pending_revenue` by `amount` (`CdpInternal.satSub`); returns
+`settled`, the amount actually taken off the ledger; emits
+`RevenueSettled`. Called by the CDP when a repayment's interest slice is
+actually collected — forwarded to the RevenueDistributor as REAL CDT, or
+burned when `basket.distribute_revenue == false` — and when bad-debt
+writeoff cancels `pending_interest` that can never be collected. `amount
+== 0` returns 0. Saturating because a repay racing a writeoff may both
+drain the same booked interest. No `_checkInvariants()` (pending_revenue
+is not an invariant input). Mirrors Rust `credit_burn_rev_msg`
+(membrane-core contracts/cdp/src/positions.rs:3683-3812, decrement at
+:3783) and the bad-debt cancellation at contract.rs:909-919.
+
+REPLACES the deleted `takeRevenue()`, which MINTED fresh CDT to the
+RevenueDistributor against the notional accumulator — a mint the Rust
+reference never performs (`take_revenue` there is a plain send of
+already-held funds, contract.rs:441-452). Revenue now reaches the
+distributor as real repaid CDT via the `Cdp.repay` STEP 3.5 forward;
+`settleRevenue` only reconciles the ledger. The RevenueDistributor no
+longer calls Debt at all (its old auto-pull `_pullBasketRevenue` is gone;
+see 02-tranche-disco-revenue.md §2.3).
 
 #### 2.B.4 `burnAgainstBadDebt(uint256 amount)`
 
@@ -661,7 +727,11 @@ window. `positionDebtOutstanding()` (view) returns `cdt_minted − genesisCdtMin
 
 `setRevenueDistributor`, `setAuction`, `tripCircuitBreaker`,
 `_applyConfigChange(fieldId, newValue)` with fields
-`debt.debt_cap`, `debt.base_interest_rate`, `debt.borrow_limit_pct`.
+`debt.debt_cap`, `debt.base_interest_rate`, `debt.borrow_limit_pct`,
+`debt.distribute_revenue`. The last flips `basket.distribute_revenue`
+(Debt.sol:44) — a `bool` forced TRUE at construction; when FALSE the CDP
+BURNS a repayment's interest slice instead of forwarding it to the
+RevenueDistributor (Rust `!distribute_revenue`, positions.rs:3683-3812).
 Each writes invariants at end.
 
 ### 2.C `LiquidationEngine`
@@ -1080,7 +1150,7 @@ Verification obligations (§9):
 | `inv_position_solvent_before_mint` | Pre-condition: for every position `p` after `increaseDebt`, `¬insolvent(p)` | `increaseDebt` STEP 6 reverts if `insolvent(mp(p), prices)` | structural | no-op |
 | **Invariant B** — `inv_position_solvent_post_op` | For every position `p` at the END of every state-mutating position-touching external (`deposit`, `withdraw`, `increaseDebt`, `repay`, `closePosition`, `liquidate`, `accrue`): `debt(p) × creditPrice ≤ ∑_i collateral_amount_i × oracle.getPrice(asset_i) × collateral.currentMaxLTV(asset_i)`. Re-derived from scratch with LIVE oracle + LIVE max-LTV reads (independent of cached `max_borrow_LTV` on the position). | `_assertPositionSolventPostOp(p)` reverts with `PositionUnsolventPostOp(positionId, debtUsd, backedUsd)`. Cost: O(`p.collateral_assets.length`), typically 1–3. | structural | revert |
 | `inv_credit_minted_nonneg` | `creditMinted ≥ 0` | All decrements (`repay`, `closePosition`, `liquidate`) use `satSub` | cheap | revert |
-| `inv_pending_revenue_nonneg` | `Debt.basket.pending_revenue ≥ 0` | `takeRevenue` zeroes; only mutators are `accrueInterest` (additive) | cheap | revert |
+| `inv_pending_revenue_nonneg` | `Debt.basket.pending_revenue ≥ 0` | mutators are `recordAccruedInterest` (additive) and `settleRevenue` (saturating draw-down) | cheap | revert |
 | `inv_pending_bad_debt_nonneg` | `pendingBadDebt ≥ 0` | `recordPendingBadDebt` adds then zeroes; cascade is residual-non-negative by construction | cheap | revert |
 | `inv_max_positions_per_user` | `forall u: count(userPositionIds[u]) ≤ MAX_POSITIONS_AMOUNT` | `deposit` rejects new id when count == max | ghost | log (write-site enforced) |
 | `inv_affiliate_limit` | `forall pid: |_affiliations[pid]| ≤ AFFILIATE_LIMIT_PER_POS` | `setAffiliate` rejects on cap | ghost | log |
@@ -1101,7 +1171,7 @@ Verification obligations (§9):
 
 | Name | Predicate | Proof obligation | Cost | Runtime |
 |---|---|---|---|---|
-| `inv_accrued_interest_formula` | `pending_revenue == ∑ accrueInterest(prev_cdt_minted, base_rate, Δt)` | `accrueInterest` is the only writer | expensive | log |
+| `inv_accrued_interest_formula` | `pending_revenue == Σ position.pending_interest` (booked per-position, no independent aggregate ledger) | `recordAccruedInterest` (add) / `settleRevenue` (draw-down) are the only writers | expensive | log |
 | `inv_debt_under_cap` | `basket.cdt_minted ≤ basket.debt_cap` | `mintBorrow` reverts if violated; config change rejects shrink below current | cheap | revert |
 | `inv_interest_rate_capped` | `basket.base_interest_rate ≤ MAX_INTEREST_RATE` (1e18) | constructor + config change | cheap | revert |
 | `inv_borrow_limit_pct_capped` | `borrow_limit_pct ≤ MAX_BORROW_LIMIT_PCT` (1e18) | constructor + config change | cheap | revert |
@@ -1110,8 +1180,10 @@ Verification obligations (§9):
 | `inv_no_unilateral_capital_loss_path_DBT` | composite of `inv_debt_under_cap ∧ inv_interest_rate_capped ∧ inv_borrow_limit_pct_capped` | composite | cheap | revert |
 
 Linked Lean theorem: `InterestAccrual.accrued_additive` proves that
-the discretized accrual is sub-additive over disjoint intervals, so
-`takeRevenue` can never drain more than the integrated interest.
+the discretized per-position accrual (`MembraneMath.accrueInterest`,
+still the math primitive computing each position's slice) is sub-additive
+over disjoint intervals, so `settleRevenue` can never draw down more than
+the integrated interest that was booked.
 
 #### 4.A.3 `LiquidationEngine` (LiquidationEngineInvariants.sol)
 
@@ -1276,7 +1348,7 @@ step. It carries every per-position fact the chain needs.
 - **Inputs:** `p.positionId`, `p.positionOwner`.
 - **Action:** `positionView.accrueAndReadDebt(positionId, owner)`.
   Implementations route this through `Cdp._accruePosition` and
-  `Debt.accrueInterest(elapsed)` so the read reflects up-to-date
+  `Debt.recordAccruedInterest(amount)` so the read reflects up-to-date
   accruals. Returns `(totalDebt, creditPrice, venueRecallAmount)`.
 - **State writes:** `p.totalDebt = td`, `p.creditPrice = cp`,
   `p.venueRecallAmount = vra`.
@@ -1777,17 +1849,20 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-C-22 | After any state-changing external, `_assertCollateralRateAlignment` predicates hold | every CDP external | structural |
 | V-C-23 | After `liquidate(pid, _)`, `_affiliations[pid].length == 0` | `liquidate` | trivial |
 | V-C-24 | `assertNoDuplicateFunds(funds)` reverts iff `∃ i ≠ j: funds[i].denom == funds[j].denom` | `CdpInternal.assertNoDuplicateFunds` | trivial |
-| V-C-25 | `cdt_minted` in Debt monotonically tracks CDT mint/burn calls from `mintBorrow / takeRevenue / burnAgainstBadDebt` | Debt mutators | trivial |
+| V-C-25 | `cdt_minted` in Debt tracks position debt exactly: incremented only by `mintBorrow`, decremented only by `decreaseOutstanding` (T3 sole decrementer). `settleRevenue` and `burnAgainstBadDebt` do NOT touch `cdt_minted`. | Debt mutators | trivial |
 | V-D-01 | `basket.cdt_minted ≤ basket.debt_cap` at every reachable state | `mintBorrow`, `_applyConfigChange("debt.debt_cap")` | trivial |
 | V-D-02 | `basket.base_interest_rate ≤ MAX_INTEREST_RATE` at every state | constructor, config change | trivial |
 | V-D-03 | `borrow_limit_pct ≤ MAX_DAILY_BORROW_PCT` at every state | constructor, config change | trivial |
 | V-D-04 | `borrowWindow.minted_in_window ≤ _windowQuota()` always | `mintBorrow` | structural |
 | V-D-05 | `borrowWindow.window_start ≤ borrowWindow.window_start + DAILY_WINDOW_S` (i.e. window is well-formed) | trivial | trivial |
-| V-D-06 | `accrueInterest(elapsed)` reverts iff `elapsed == 0`, and otherwise `pending_revenue` increases by exactly `mulRatio(cdt_minted * base_rate * elapsed, 1, 1e18 * SECONDS_PER_YEAR)` | `accrueInterest` | arithmetic (covered by Lean `InterestAccrual.accrued_additive`) |
-| V-D-07 | `takeRevenue` zeroes `pending_revenue` and mints exactly that amount of CDT to RevDist | `takeRevenue` | trivial |
+| V-D-06 | [deprecated 2026-08-10 — MINT-on-pull → COLLECT-on-repay: `accrueInterest(elapsed)` DELETED; the aggregate `cdt_minted*rate*elapsed` ledger no longer exists. Superseded by V-D-11.] | — | — |
+| V-D-07 | [deprecated 2026-08-10 — `takeRevenue` DELETED (it MINTED revenue). Interest now arrives as real repaid CDT; superseded by V-D-12.] | — | — |
 | V-D-08 | `burnAgainstBadDebt(amount)` pulls `amount` CDT from Auction, burns it, and saturating-subs `cdt_minted` | `burnAgainstBadDebt` | trivial |
 | V-D-09 | `mintBorrow` reverts when `basket.circuit_breaker == true` | `mintBorrow` | trivial |
 | V-D-10 | `_checkInvariants` succeeds at the END of every state-changing external | composite | structural |
+| V-D-11 | `recordAccruedInterest(amount)` is a no-op when `amount == 0`, else `pending_revenue` increases by exactly `amount` and `last_accrued = now`; it books ONLY the CDP-supplied per-position figure (no self-recomputed aggregate), so `pending_revenue == Σ position.pending_interest` holds by construction | `recordAccruedInterest` | structural |
+| V-D-12 | `settleRevenue(amount)` returns `settled == min(amount, pending_revenue_pre)` (saturating), sets `pending_revenue -= settled`, mints/burns NOTHING, and never reverts for `amount ≥ 0` | `settleRevenue` | trivial |
+| V-D-13 | `basket.distribute_revenue` is TRUE at construction; only `_applyConfigChange("debt.distribute_revenue")` mutates it. It gates ONLY the CDP-side forward-vs-burn choice for a collected interest slice — it never changes `pending_revenue` or `cdt_minted` accounting | `_applyConfigChange`, `Cdp` interest-forward path | structural |
 | V-CDP-B | **Invariant B / `_assertPositionSolventPostOp`**: at the END of every state-mutating position-touching external (`deposit`, `withdraw`, `increaseDebt`, `repay`, `closePosition`, `liquidate` if the position still exists, `accrue`), every touched position satisfies `debt × creditPrice ≤ ∑ collateral × oracle.getPrice × currentMaxLTV` measured AGAINST POST-STATE with LIVE oracle + LIVE max-LTV reads (independent of cached `max_borrow_LTV` on the position). Reverts `PositionUnsolventPostOp` otherwise. Complements the pre-mint cap formula by re-deriving solvency from a different path; catches cap-formula bugs in `increaseDebt`. | `_assertPositionSolventPostOp(p)` | structural |
 | V-CDP-RA | `_assertCollateralRateAlignment()` reverts the current transaction on rate-assurance breach. REMEDIATION (Stream 3.D revert): no persistent freeze flag; the assertion bubbles up directly to the caller and the next call is clean. | `_assertCollateralRateAlignment` | structural |
 | V-LE-01 | `liquidate(pid, owner)` always reaches Step 8 (terminal) or reverts | `liquidate` | structural |
@@ -1840,9 +1915,9 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-X-05 | Liquidation engine is the only entity that may invoke `Cdp.recordPendingBadDebt` | onlyEngine modifier | trivial |
 | V-X-06 | Auction is the only entity that may invoke `Cdp.handleAuctionShortfall` | onlyAuction modifier | trivial |
 | V-X-07 | Auction is the only entity that may invoke `Debt.burnAgainstBadDebt` | onlyAuction in Debt | trivial |
-| V-X-08 | CDP is the only entity that may invoke `Debt.mintBorrow`, `Debt.accrueInterest`; the RevenueDistributor is the only entity that may invoke `Debt.takeRevenue` (RDP-15 auth fix, 2026-07-12) | onlyCdp modifier; `NotRevenueDistributor` check | trivial |
+| V-X-08 | CDP is the only entity that may invoke `Debt.mintBorrow`, `Debt.recordAccruedInterest`, and `Debt.settleRevenue` — all `onlyCdp`. (The prior `Debt.takeRevenue`, RevenueDistributor-only per RDP-15, was DELETED with the mint-on-pull path; the RevenueDistributor no longer calls Debt.) | onlyCdp modifier | trivial |
 | V-X-09 | Positions contract (CDP) is the only entity that may invoke `LiqQueue.liquidate` | `NotPositionsContract` check | trivial |
-| V-X-10 | If `Cdp.basketFrozen == true`, all of `deposit`, `withdraw`, `increaseDebt`, `repay`, `liquidate`, `closePosition`, `accrue`, `accrueGlobal` revert with `BasketFrozen()` | `notFrozen` modifier | trivial |
+| V-X-10 | If `Cdp.basketFrozen == true`, all of `deposit`, `withdraw`, `increaseDebt`, `repay`, `liquidate`, `closePosition`, `accrue` revert with `BasketFrozen()` (`accrueGlobal` deleted) | `notFrozen` modifier | trivial |
 
 ---
 
@@ -1850,7 +1925,7 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 
 ```
 Cdp ─── Collateral             (currentMaxLTV, requireBorrowAllowed, requireWithdrawAllowed)
-    ─── Debt                   (mintBorrow, accrueInterest, takeRevenue, basket())
+    ─── Debt                   (mintBorrow, recordAccruedInterest, settleRevenue, decreaseOutstanding, basket())
     ─── SystemDiscounts        (getDiscountFor)
     ─── IOracleMin             (getPrice, isPriceSafe)
     ─── IRevDistReserveAbsorber (absorbFromReserve)
@@ -1884,10 +1959,10 @@ Debt   ─── cdt (CDT ERC20)
 | `Cdp.deposit` | Cdp.sol | 579-673 |
 | `Cdp.withdraw` | Cdp.sol | 684-763 |
 | `Cdp.increaseDebt` | Cdp.sol | 772-865 |
-| `Cdp.repay` | Cdp.sol | 885-962 |
+| `Cdp.repay` | Cdp.sol | 1904-2046 |
 | `Cdp.liquidate` | Cdp.sol | 977-1107 |
-| `Cdp.closePosition` | Cdp.sol | 1120-1237 |
-| `Cdp.accrue / accrueGlobal` | Cdp.sol | 1250-1299 |
+| `Cdp.closePosition` | Cdp.sol | 2401-2565 |
+| `Cdp.accrue` | Cdp.sol | 2578-2609 |
 | `Cdp.setAffiliate` | Cdp.sol | 1309-1333 |
 | `Cdp.recordPendingBadDebt` | Cdp.sol | 1352-1357 |
 | `Cdp._absorbBadDebt` | Cdp.sol | 1360-1400 |
@@ -1898,11 +1973,11 @@ Debt   ─── cdt (CDT ERC20)
 | `Cdp._refreshAdaptiveRate` | Cdp.sol | 1808-1881 |
 | `Cdp._creditPriceForController` | Cdp.sol | 1893-1906 |
 | `Cdp._applyConfigChange` | Cdp.sol | 2002-2055 |
-| `Debt.accrueInterest` | Debt.sol | 164-171 |
-| `Debt.mintBorrow` | Debt.sol | 177-204 |
-| `Debt.takeRevenue` | Debt.sol | 212-221 |
-| `Debt.burnAgainstBadDebt` | Debt.sol | 242-260 |
-| `Debt._checkInvariants` | Debt.sol | 328-364 |
+| `Debt.recordAccruedInterest` | Debt.sol | 217-231 |
+| `Debt.settleRevenue` | Debt.sol | 248-256 |
+| `Debt.mintBorrow` | Debt.sol | 262-289 |
+| `Debt.burnAgainstBadDebt` | Debt.sol | 319-343 |
+| `Debt._checkInvariants` | Debt.sol | 452-488 |
 | `LE.liquidate` | LiquidationEngine.sol | 541-572 |
 | `LE._step1_debtAccrue` | LiquidationEngine.sol | 589-611 |
 | `LE._step2_collateralAssess` | LiquidationEngine.sol | 626-747 |

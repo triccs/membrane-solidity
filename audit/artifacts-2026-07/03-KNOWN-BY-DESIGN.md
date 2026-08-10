@@ -359,3 +359,32 @@ PORT-ONLY N4 — the `.qnt` specs are intentionally NOT extended for it.
   NOT flag the top-bucket collapse as precision loss, nor the 2000 constant as arbitrary.
   → Source: `contracts/CuratorRegistry.sol` (MAX_BUCKET_INDEX docstring); `test/regression/Bug08.t.sol`;
   commit `4746847`; protocol-owner ruling 2026-08-09.
+
+- **`CuratorRegistry.slash` attributes slash revenue under an owner-set `servedAssetDenom`
+  (`bytes32("USDC")` at deploy) rather than deriving a key from the slashed vault, and skips
+  `recordRevenue` entirely (emitting `SlashRevenueUnattributed`) when the denom is unset.** → By
+  design, protocol-owner ruling 2026-08-10: the failure a slash compensates is always "failed to
+  deliver `RedemptionEngine.servedAsset`" — uniform across vaults — so the served-asset denom is the
+  economically correct tranche key. Vault-derived keys were rejected: per G9 a vault's deposit asset
+  can differ from the served asset, and no address→denom reverse lookup exists in the port. The prior
+  key, `bytes32("CDT")`, was undeliverable by construction (CDT is never its own collateral) and
+  permanently stranded ~99% of every slash in the RevenueDistributor's held ledgers. Until USDC is
+  onboarded as collateral, slash revenue parks under the USDC key and self-heals via the
+  permissionless `flushHeld` — do NOT flag the parking as stranding, and do NOT flag the unset-denom
+  skip as lost revenue (the CDT sits at the distributor, visible via the event, attributable once
+  configured). Slashing liveness is never blocked by revenue plumbing.
+  → Source: protocol-owner ruling 2026-08-10; commit `d798841`;
+  `test/RealCuratorRevenueWiring.t.sol` (self-heal lifecycle test).
+
+## Liquidation escrow — W3 (PORT-ONLY; added 2026-08-10, ruling 2026-07-24)
+
+- **`LiquidationEscrow` exists as a standalone token-custody contract with no Rust analogue — the
+  Rust `liquidation_queue` custodies its own funds.** → PORT-ONLY by owner ruling 2026-07-24 (quoted
+  in the contract header): "We can move the escrow out. That would leave us with the transmuter and
+  the liquidation_escrow as the 2 escrow contracts for the liquidation_queue who only handles the
+  logic." `LiqQueue` is pure logic (accounting + ordering); every token the bid auction touches lives
+  in the escrow — ordinary `submitBid` CDT in `LiquidationEscrow`, tranche CDT for the VIRT legs in
+  the `Transmuter` until `drawForLiquidation`. Parity audits must NOT flag the queue's zero-custody
+  shape, nor the escrow contract itself, as drift from `membrane-core`.
+  → Source: owner ruling 2026-07-24 (verbatim in `contracts/LiquidationEscrow.sol` header);
+  commit `59ecf90` ("refactor(lq): extract LiquidationEscrow — queue is logic, custody is external").

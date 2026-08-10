@@ -1218,9 +1218,9 @@ Per `audit/PHASE-N0-REENTRANCY.md` lines 54-69:
 | Callback | Auth gate | Rationale |
 |---|---|---|
 | `Cdp.recordPendingBadDebt` | `onlyEngine` | LiquidationEngine ⟶ CDP; cascade entry |
-| `Debt.accrueInterest` | `onlyCdp` | CDP ⟶ Debt; accrual on every state-changing CDP action |
+| `Debt.recordAccruedInterest` | `onlyCdp` | CDP ⟶ Debt; per-position interest booking on accrual |
 | `Debt.mintBorrow` | `onlyCdp` | CDP ⟶ Debt; mint flow |
-| `Debt.takeRevenue` | `onlyCdp` | CDP ⟶ Debt; revenue takedown |
+| `Debt.settleRevenue` | `onlyCdp` | CDP ⟶ Debt; ledger draw-down when a repayment's interest slice is collected/written off (replaces deleted `takeRevenue`) |
 | `LtvDisco.depositOnBehalf` | `NotAcquisition` | Acquisition ⟶ Disco |
 | `LtvDisco.addRevenue` | `NotRevenueDistributor` | RevDist ⟶ Disco |
 | `LtvDisco.addBadDebt` | `NotCdp` | CDP ⟶ Disco (cascade step 2 entry) |

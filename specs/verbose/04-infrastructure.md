@@ -1195,8 +1195,7 @@ RevDist routing, auction interplay, and read views.
 | `ITransmuterJuniorAbsorber` | 83-85 | `absorbFromJunior(asset, amount) → absorbed` | `Cdp` (cascade step 3) | `Transmuter` |
 | `ITransmuterSeniorAbsorber` | 91-95 | `absorbFromSenior(asset, amount) → (absorbed, residual)` | `Cdp` (cascade step 4) | `Transmuter` |
 | `ITransmuterRefill` | 101-103 | `refillSeniorClaim(asset, seniorPortion) → consumed` | `RevenueDistributor.distribute` | `Transmuter` |
-| `ITransmuterJuniorCredit` | 114-116 | `creditJuniorRevenue(asset, amount)` | `RevenueDistributor.distribute` | `Transmuter` |
-| `ITransmuterSeniorCredit` | 125-127 | `creditSeniorRevenue(asset, amount)` | `RevenueDistributor.distribute` | `Transmuter` |
+| `ITransmuterAddRevenue` | `RevenueDistributor.sol:81-83` | `addRevenue(asset, junior, amount)` | `RevenueDistributor.distribute` / `flushHeld` (via `_creditTrancheRevenue`) | `Transmuter` (real `addRevenue`, `Transmuter.sol:1311`) |
 | `ITransmuterAcquisitionView` | 131-133 | `acquisitionDepositTotal() → uint256` | `Acquisition._assertAcquisitionRateAssurance` | `Transmuter` |
 | `ITransmuterAssignBadDebt` | 138-140 | legacy assignment hook | `LiquidationEngine` direct path | `Transmuter` |
 | `IDebtBurnAgainstBadDebt` | 156-158 | `burnAgainstBadDebt(amount)` | `Auction.fulfillBadDebt` | `Debt` |
@@ -1208,7 +1207,7 @@ RevDist routing, auction interplay, and read views.
 | `ICdpRepay` | 223-226 | `repay(positionId, owner, amount, borrowAsset)` | `Transmuter.repayUserDebt` | `Cdp` |
 | `IEmissionsVoting` | 238-240 | `hasAnyVotes(user) → bool` | `LtvDisco.requestUnstake` | `EmissionsVoting` (separate contract) |
 | `ILiquidationEngineLastLiq` | 249-251 | `getLastLiquidationTimestampForAsset(asset) → ts` | `LtvDisco.completeUnstake` | `LiquidationEngine` |
-| `IPointsSystem` | 259-262 | `givePointsForManagerFee`, `givePointsForAffiliateFee` | `LtvDisco.claimRevenueForUser` (try/catch) | `PointsSystem` |
+| `IPointsAwardable` | `PointsSystem.sol:22-47` | `awardManagerFee(mgr, fee)`, `awardAffiliateFee(aff, fee)` | `LtvDisco.claimRevenueForUser` (try/catch, `LtvDisco.sol:1352`/`:1383`) | `PointsSystem` |
 | `ILtvDiscoMbrnYield` | 269-271 | `addDepositTokenRevenue(asset, amount)` | `Auction` (MBRN surplus path) | `LtvDisco` |
 | `ICollateral` | 278-294 | `requireWithdrawAllowed`, `requireBorrowAllowed`, `currentMaxLTV`, `isAssetInOnboarding`, `isValidCollateral` | Phase D organs | `Collateral` |
 
@@ -1218,7 +1217,11 @@ Note: the user prompt's list includes `ILiquidationEngine`,
 `IRevDistRecordRevenue`, `IRevDistRevenueRouter`, `IPointsAwardable`,
 `IStaking`, `IDiscoOracle`. Several of those names are intent labels
 from the port plan that map to `IPhaseD.sol` declarations under
-slightly different names (e.g. `IPointsAwardable` → `IPointsSystem`;
+slightly different names (e.g. the never-implemented tranche-credit labels
+`ITransmuterJuniorCredit`/`ITransmuterSeniorCredit` are now the single real
+`ITransmuterAddRevenue.addRevenue(asset, junior, amount)`; the points hook
+is the real `IPointsAwardable.awardManagerFee/awardAffiliateFee`
+(`PointsSystem.sol`), NOT the port-plan `IPointsSystem.givePointsFor*`;
 `IDebtBurnSite` ≡ `IDebtBurnAgainstBadDebt`; `IRevDistRevenueRouter` is
 folded into `IRevDistRecordRevenue` + `IRevDistReserveAbsorber`).
 `IStaking` is not in `IPhaseD.sol`; the Staking contract has no

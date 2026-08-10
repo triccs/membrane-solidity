@@ -273,7 +273,10 @@ credits `intentBudget[user][kind][asset][junior] += vt_amount`;
 **Affiliates** (`:L355-L360`):
 
 - `mapping(address => AffiliateRecord[]) affiliates` — cap `AFFILIATE_LIMIT = 10`.
-- `mapping(address => mapping(address => uint256)) affiliatePaidCumulative`.
+- `affiliatePaidCumulative` — **DELETED (SEV-3, 2026-08-10).** It tracked a
+  phantom "affiliate payment" `enterVault` never actually made; the field
+  and its `AffiliatePaid` event are gone. STEP 8 is registration-only now
+  (see 2.1.x `enterVault`).
 
 **Hard caps (port-immutable)** (`:L177-L193`):
 
@@ -691,7 +694,9 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   `Tokenfactory.pull(pairedAsset, msg.sender, this, fundsPaired)` AFTER the
   sum-match guard (T-7 CEI).
 - **Events:** `EnteredVault(sender, effRec, fundsCdt, fundsPaired, affiliate)`,
-  optional `AffiliatePaid` + `AffiliateRegistered`.
+  optional `AffiliateRegistered`. (SEV-3: the `AffiliatePaid` event was
+  DELETED — STEP 8 registers the affiliate but pays nothing, so emitting a
+  payment event was dishonest.)
 - **Postcondition:** `_assertRateNonDecreasing` per touched tranche.
 - **P-19 alignment gate (STEP 4c):** when `compositionLeeway > 0 ∧
   (totalTrancheStaked > 0 ∨ acquisitionDepositTotalValue > 0)`, the
@@ -950,12 +955,19 @@ _applyConfigChange(field, newValue) — timelocked Cat-A.
 
 #### Revenue + cross-organ
 
-- **`addRevenue(bytes32 asset, uint256 amount)`** (`:L1108`). Auth:
-  `revenueDistributor`. Pulls CDT, bumps `revenuePoolOf[asset]`.
-- **`addExcessYield(bytes32 asset, uint256 amount)`** (`:L1275`). Auth:
-  `revenueDistributor`. Pulls CDT (LTV-M-01 / LTVP-M-08 fix — legacy
-  was accumulator-only and silently drained from `addRevenue`'s
-  deposits). Bumps `excessYieldOf` + `revenuePoolOf`.
+- **`addRevenue(bytes32 asset, uint256 amount)`** (`LtvDisco.sol:1261`). Auth:
+  `revenueDistributor`. **Reverts `NoClaimantsForAsset(asset)` when
+  `assetTotalVT[asset] == 0`** (LtvDisco.sol:1265) — a zero-VT credit would
+  be permanently unclaimable (the C2 watermark bars retroactive claims), so
+  it is rejected rather than parked. Otherwise pulls CDT, bumps
+  `revenuePoolOf[asset]`. On the RevenueDistributor side this revert is
+  caught (`_creditDisco` try/catch) and the disco portion is HELD in
+  `heldDiscoFor` for a later `flushHeld` once claimants exist.
+- **`addExcessYield(bytes32 asset, uint256 amount)`** (`LtvDisco.sol:1430`). Auth:
+  `revenueDistributor`. Same **`NoClaimantsForAsset` guard when
+  `assetTotalVT[asset] == 0`** (LtvDisco.sol:1437). Pulls CDT (LTV-M-01 /
+  LTVP-M-08 fix — legacy was accumulator-only and silently drained from
+  `addRevenue`'s deposits). Bumps `excessYieldOf` + `revenuePoolOf`.
 - **`addDepositTokenRevenue(bytes32 asset, uint256 amount)`** (`:L1294`).
   Auth: `auctionContract`. Pulls MBRN, bumps `assetTotalMbrn` (rate
   goes UP).
@@ -1079,33 +1091,25 @@ Stream 1 setters:
   ```
 - **Events:** `RevenueDeposited(asset, amount, msg.sender)`.
 
-#### 2.3.1b `_pullBasketRevenue() → uint256 drained` (internal; added 2026-07-12, RDP-15 fix)
+#### 2.3.1b COLLECT-on-repay — no auto-pull (`_pullBasketRevenue` DELETED 2026-08-10)
 
-- **Trigger:** runs automatically at STEP D-0 of
-  `distribute(BASKET_REVENUE_ASSET)` — there is deliberately NO standalone
-  external pull entrypoint. Protocol-owner ruling 2026-07-12: the Rust
-  `take_revenue_from_basket` execute existed as a governance-triggered pull
-  and there is no governing DAO; the port mirrors the Rust distribution
-  flow instead, which calls the pull internally
-  (revenue-distributor/src/contract.rs:1000-1014).
-- **Flow:** resolves the Debt organ via
-  `ICdpDebtSource(cdpContract).debtContract()` (no separate Debt config
-  slot; config parity with Rust which stores only `cdp_contract`), then
-  calls `Debt.takeRevenue()` — auth'd to this contract — which mints
-  `basket.pending_revenue` CDT here and returns the amount.
-- **Zero-drain:** no-op returning 0, so a fresh system's
-  `distribute(bytes32("CDT"))` reverts with exactly `ZeroAmount` — the
-  deploy-conformance sim uses that selector as proof the pull chain is
-  wired (any wiring/auth break yields a different selector). A broken
-  chain HARD-REVERTS — a silent skip would recreate the orphaned-revenue
-  bug this replaces.
-- **State writes** (same accumulators as `recordRevenue`, under the
-  canonical key `BASKET_REVENUE_ASSET = bytes32("CDT")`):
-  ```
-  perAssetRevenueAttribution["CDT"] += drained
-  epochRevenueAccumulation["CDT"]   += drained
-  ```
-- **Events:** `RevenueDeposited("CDT", drained, debtSource)`.
+The prior `_pullBasketRevenue()` internal — which ran at a STEP D-0 of
+`distribute` and called the now-deleted `Debt.takeRevenue()` to MINT
+`basket.pending_revenue` CDT into this contract under the synthetic key
+`BASKET_REVENUE_ASSET = bytes32("CDT")` — is **GONE**, together with that
+key and STEP D-0. Revenue is no longer pulled or minted at distribute time.
+
+Under COLLECT-on-repay, interest revenue arrives as REAL CDT paid by
+borrowers: `Cdp.repay` / `closePosition` split each payment and forward the
+interest slice to this contract, calling `recordRevenue(denom, amount)`
+once per attributed collateral denom (Cdp `_attributeRevenueByCollateral`,
+oracle-value-weighted; zero-collateral positions fall back to
+`p.borrowAsset`). `epochRevenueAccumulation[denom]` is therefore populated
+by the CDP repay path and keyed by a **real collateral denom** — never the
+synthetic `bytes32("CDT")`. The Debt basket's `pending_revenue` is now a
+bookkeeping ledger only, drawn down by `Debt.settleRevenue`; the
+RevenueDistributor no longer calls Debt at all. See 01-credit-core.md
+§2.A.4 (repay STEP 3.5) and §2.B.3 (`settleRevenue`).
 
 #### 2.3.2 `distribute(bytes32 asset) → uint256 distributedTotal` (`:L395`)
 
@@ -1155,7 +1159,7 @@ Stream 1 setters:
   // STEP D-7: senior remainder credit — HELD on unset or credit-revert
   seniorOut := seniorPortion − seniorConsumed
   if seniorOut > 0:
-      if transmuter != 0 ∧ _creditTrancheRevenue(asset, seniorOut, false):  // forceApprove + creditSeniorRevenue
+      if transmuter != 0 ∧ _creditTrancheRevenue(asset, seniorOut, false):  // forceApprove + ITransmuterAddRevenue.addRevenue(asset, junior=false)
           emit SeniorCredited
       else:                                                    // sink unset OR credit reverted
           heldTransmuterSeniorFor[asset] += seniorOut          // CDT stays in contract
@@ -1184,9 +1188,19 @@ Stream 1 setters:
   unset or its credit reverts) `TodoTransmuterUnset`, `TodoDiscoUnset`,
   `TodoJuniorCreditUnset`, `TodoSeniorCreditUnset`, `DiscoCreditFailed`,
   `TrancheCreditFailed`, `SeniorRefillFailed`.
-- **Return:** `distributedTotal = juniorPortion + seniorOut + discoPortion +
-  seniorConsumed + founderPortion` (everything physically routed; reserve
-  stays in-contract).
+- **Return (SEV-4 fix, RevenueDistributor.sol:829-839):** `distributedTotal =
+  recapConsumed + deliveredJunior + deliveredSenior + deliveredDisco +
+  seniorConsumed + founderPortion` — the sum of the amounts each leg
+  **actually DELIVERED**, not the intended portions. `deliveredJunior/Senior/
+  Disco` are set ONLY on the successful-credit branch (STEP D-7/D-8/D-9); a
+  portion whose sink was unwired or whose credit reverted is parked in
+  `heldTransmuter{Junior,Senior}For` / `heldDiscoFor` and is EXCLUDED from
+  the return. `recapConsumed` / `seniorConsumed` (pulled by the Transmuter)
+  and `founderPortion` (pushed unconditionally) are delivered by
+  construction. Reserve stays in-contract and is likewise excluded. Before
+  this fix the return summed the intended `junior/senior/disco` portions even
+  when the CDT was merely held — overstating distribution to any caller that
+  trusted the value.
 
 The `forceApprove(transmuter, seniorPortion)` BEFORE
 `refillSeniorClaim` (Track 2.D fix) is load-bearing because the
@@ -1790,8 +1804,9 @@ inflation vector (`recordRevenue` allowlist).
 `distribute` STEP D-6: calls `transmuter.refillSeniorClaim(asset,
 seniorPortion)` **BEFORE** the normal senior credit. The consumed
 amount flows to the haircut claim FIFO; the remainder flows via
-`creditSeniorRevenue`. Order matters: §5.2 mandates haircut-refill is
-FIFO-prioritized over new senior epoch earnings.
+`ITransmuterAddRevenue.addRevenue(asset, junior=false)`. Order matters:
+§5.2 mandates haircut-refill is FIFO-prioritized over new senior epoch
+earnings.
 
 ### 5.6 `forceApprove` before refill / credit (Track 2.D fix)
 
@@ -1931,7 +1946,7 @@ CDP.liquidate(position)
                 → drains outstandingClaim[oldestOpenEpoch][asset] FIFO
                 → pulls CDT from RevDist (forceApprove + safeTransferFrom)
                 → seniorRefillEscrow += consumed
-            → remainder routed via creditSeniorRevenue
+            → remainder routed via ITransmuterAddRevenue.addRevenue(asset, junior=false)
         User-initiated:
         Transmuter.claimRefill(asset) → pays out (consumedSoFar × userShare / totalShares − alreadyPaid)
 ```
@@ -1987,7 +2002,7 @@ RevenueDistributor.distribute(asset):
     if seniorOut > 0:
         _creditTrancheRevenue(asset, seniorOut, false)
             → cdt.forceApprove(transmuter, seniorOut)
-            → ITransmuterSeniorCredit(transmuter).creditSeniorRevenue(asset, seniorOut)
+            → ITransmuterAddRevenue(transmuter).addRevenue(asset, junior=false, seniorOut)
             → cdt.forceApprove(transmuter, 0)
 ```
 
@@ -2128,8 +2143,8 @@ Every `REMEDIATION (X)` marker in source, mapped to audit finding + fix mechanis
 | `R-5`              | `absorbFromReserve` clamp (`:L611`)                         | Clamp absorbed to `cdt.balanceOf(this)`.                                              |
 | `R-7`              | `ReentrancyGuard` mixin                                     | Guard `distribute`, `absorbFromReserve`, `recordRevenue`.                              |
 | `R-8` / `RDP-9`    | `distribute` STEP D-2 (`:L417`)                             | Enforce dispersal window when set.                                                    |
-| `RDP-6`            | `_creditTrancheRevenue(asset, …, false)` (`:L505`)          | Push senior remainder via `creditSeniorRevenue`.                                      |
-| `RDP-7`            | `_creditTrancheRevenue(asset, …, true)` (`:L524`)            | Push junior portion via `creditJuniorRevenue`.                                        |
+| `RDP-6`            | `_creditTrancheRevenue(asset, …, false)` (`RevenueDistributor.sol:1056-1075`)          | Push senior remainder via `ITransmuterAddRevenue.addRevenue(asset, junior=false)`.                                      |
+| `RDP-7`            | `_creditTrancheRevenue(asset, …, true)` (`RevenueDistributor.sol:1056-1075`)            | Push junior portion via `ITransmuterAddRevenue.addRevenue(asset, junior=true)`.                                        |
 | `RDP-20`           | rounding-direction comment (`:L431`)                        | Senior absorbs `amount − rest` remainder.                                              |
 | Track 2.D fix      | `cdt.forceApprove(transmuter, …)` (`:L471`)                 | Approve before `refillSeniorClaim` and after-call clear.                              |
 | `M1-RD-1`          | `distribute` STEP D-6 + `_creditTrancheRevenue`             | Wrap every Transmuter call in `try/catch`; on revert force-clear the `forceApprove` allowance (defense-in-depth) and emit `SeniorRefillFailed` / `TrancheCreditFailed`; the rest of distribution proceeds. CDT for failed branches stays in RevDist. |

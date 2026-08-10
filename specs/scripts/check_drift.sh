@@ -34,7 +34,13 @@ if [[ ! -f "${SPEC_MAP}" ]]; then
 fi
 
 # Base ref for PR diff detection. Override with DRIFT_BASE=<ref>.
-BASE_REF="${DRIFT_BASE:-origin/main}"
+# Default is origin/master (this repo's default branch). The prior default
+# `origin/main` names a branch that does not exist here, so the diff in the
+# Part-1 drift gate (line 73) resolved against a missing ref and, under
+# `git diff ... | grep`, silently matched nothing — every real drift was a
+# no-op. The Solidity-existence pass (Part 2) still ran, but the Rust-drift
+# gate was effectively disabled. Override with DRIFT_BASE=<ref>.
+BASE_REF="${DRIFT_BASE:-origin/master}"
 
 drift_count=0
 

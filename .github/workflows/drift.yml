@@ -2,6 +2,12 @@ name: drift
 
 on:
   pull_request:
+  # Commits land straight on master in this repo (that is how this drift
+  # package escaped review) — so run the gate on push to master too, not
+  # only on PRs. Mirrors commit ed82877, which pointed the foundry
+  # workflow's push triggers at master.
+  push:
+    branches: [master]
 
 concurrency:
   group: drift-${{ github.ref }}
@@ -30,9 +36,30 @@ jobs:
       - name: Run SPEC_MAP drift check
         working-directory: membrane-solidity
         env:
-          DRIFT_BASE: origin/${{ github.base_ref }}
+          # PR: github.base_ref is the target branch. Push: it is empty, so we
+          # fall back to the push's previous tip. github.event.before is the SHA
+          # the ref pointed at before this push, so <before>...HEAD (three-dot,
+          # as check_drift.sh does the diff) is exactly the range this push
+          # introduced. That is the correct base for a push — HEAD~1 / master~1
+          # would miss multi-commit pushes.
+          BASE_REF: ${{ github.base_ref }}
+          EVENT_BEFORE: ${{ github.event.before }}
         run: |
-          git fetch origin "${{ github.base_ref }}":"refs/remotes/origin/${{ github.base_ref }}" || true
+          if [ -n "${BASE_REF}" ]; then
+            # pull_request event: diff against the target branch.
+            git fetch origin "${BASE_REF}":"refs/remotes/origin/${BASE_REF}" || true
+            export DRIFT_BASE="origin/${BASE_REF}"
+          else
+            # push event: diff against the previous tip of this ref. If
+            # github.event.before is the all-zeros sentinel (ref just created)
+            # or otherwise unusable, fall back to origin/master~1.
+            if [ -z "${EVENT_BEFORE}" ] || [ "${EVENT_BEFORE}" = "0000000000000000000000000000000000000000" ]; then
+              export DRIFT_BASE="origin/master~1"
+            else
+              export DRIFT_BASE="${EVENT_BEFORE}"
+            fi
+          fi
+          echo "Using DRIFT_BASE=${DRIFT_BASE}"
           bash specs/scripts/check_drift.sh
 
       - name: Quint baseline-tree parity (core ⊆ solidity)
