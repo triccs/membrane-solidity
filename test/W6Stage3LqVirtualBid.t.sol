@@ -541,21 +541,33 @@ contract W6Stage3LqVirtualBidTest is Test {
         _electAt(1);
         _nativeBid(1, 20e18);
 
-        // Position: debt 100 (CDT @ 1), 100 WETH @ 1 ⇒ LTV 1.5 ⇒ seize-all,
-        // repayTarget == 100. The engine runs in accounting-only fee mode, so we
-        // pre-fund the queue with the collateral its STEP 2 balance check wants.
+        // Position: debt 100 (CDT @ 1), 110 WETH @ 1 ⇒ LTV 1.5 ⇒ seize-all,
+        // repayTarget == min(collateralValue, debt) == 100. The engine runs in
+        // accounting-only fee mode, so we pre-fund the queue with the collateral
+        // its STEP 2 balance check wants.
+        //
+        // FEE-REBASE NOTE (2026-08-14): the new caller fee ramps to its 20% cap
+        // in this seize-all fixture and, with the 5% protocol fee, debits 25e18
+        // of collateral in Step 9 BEFORE the queue is offered anything. With the
+        // old 100 WETH the deliverable fell to 75e18 — one unit UNDER the 76e18
+        // believed depth (escrowed 20 + pot-clamped virtual 56), so the cascade
+        // repaid only 75 and left dust un-consumed in the escrow. Sizing the
+        // collateral to 110 WETH keeps 110−25 = 85e18 deliverable ≥ the believed
+        // depth, so the whole 76e18 is consumed exactly as this test intends
+        // (full escrow drain + virtual leg == USABLE). This is a fixture sizing
+        // fix, not a formula change: repayTarget is still the seize-all 100.
         view_.setDebt(100e18, 1e18, 0);
         bytes32[] memory ds = new bytes32[](1);
         uint256[] memory as_ = new uint256[](1);
         uint256[] memory rs = new uint256[](1);
         uint256[] memory ps = new uint256[](1);
         ds[0] = WETH;
-        as_[0] = 100e18;
+        as_[0] = 110e18;
         rs[0] = 1e18;
         ps[0] = 1e18;
         view_.setCollateral(ds, as_, rs, ps, 5e17, 5e17, 1e17, 15e17, false);
         view_.setSellWall(0);
-        _fundQueueCollateral(100e18);
+        _fundQueueCollateral(110e18);
 
         uint256 potBefore = cdt.balanceOf(address(tr));
         uint256 supplyBefore = cdt.totalSupply();
@@ -565,7 +577,8 @@ contract W6Stage3LqVirtualBidTest is Test {
         engine.liquidate(1, POS_OWNER);
         (VFill memory f,) = _readVirtualFill();
 
-        (,, uint256 debtRepaid,,,,) = engine.lastLiquidationResult();
+        // 8-tuple (timer-only seam fix, 2026-08-14): `timerOnly` slot after `valid`.
+        (,, uint256 debtRepaid,,,,,) = engine.lastLiquidationResult();
 
         // Escrowed 20 + virtual 56 = 76 believed; repayTarget 100 ⇒ all consumed.
         assertEq(debtRepaid, 20e18 + USABLE, "debt repaid = escrowed bid + virtual fill");

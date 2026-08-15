@@ -265,6 +265,17 @@ Still deferred until core LTV choice lands: `CDP.inv_starting_max_ltv_set_withou
 | CDP.reply.DEPLOYABLE_VENUE_REPLY_ID=8 | organs/cdp.qnt | contracts/cdp/src/positions.rs:41-50 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | |
 | CDP.reply.BAD_DEBT_REPLY_ID=999999 | organs/cdp.qnt | contracts/cdp/src/contract.rs:1064 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | No-op handler. |
 
+#### CDP — Solidity port-parity (`CDPP.port.*`)
+
+PORT-ONLY divergence, owner ruling 2026-08-12 (liquidation-parameter study).
+See KNOWN-BY-DESIGN "Liquidation fee + modes rework"
+(`audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`). The `CDP.*` rows above keep
+their existing synced SHA (no new Rust sync).
+
+| Invariant ID | Quint / origin | Solidity source (file:lines) | Last synced commit | Notes |
+|---|---|---|---|---|
+| CDPP.port.borrow_ltv_gap | port-only (Rust keeps `max_borrow_LTV == max_LTV`) | contracts/Cdp.sol:1235-1256, 4155-4158; contracts/lib/Constants.sol:30 | `<pending-init-sync>` | `max_borrow_LTV = max_LTV − MembraneConstants.BORROW_LTV_GAP` (`3e16`, floored at 0), applied at deposit, top-up, and `_refreshLtvFromCollateral`. The partial-liquidation restore hysteresis; a borrower-churn lever, NOT a bad-debt lever (study: bad-debt probability flat in the gap 0-8%). Owner-ruled 3%, deliberately NOT Disco-manager-set. No Rust analogue. |
+
 ### Liquidation Engine — 9-step reply chain
 
 | Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |
@@ -288,6 +299,22 @@ Still deferred until core LTV choice lands: `CDP.inv_starting_max_ltv_set_withou
 | LE.reply.CLAIM_UPDATE=7 | organs/liquidation_engine.qnt | state.rs:111 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | |
 | LE.reply.BAD_DEBT=8 | organs/liquidation_engine.qnt | state.rs:113 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | reply_on_error no-op. |
 | LE.reply.FEE_TRANSFER=9 | organs/liquidation_engine.qnt | state.rs:115 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | |
+
+#### Liquidation Engine — Solidity port-parity (`LEP.port.*`)
+
+PORT-ONLY divergences from Rust, ratified by owner rulings 2026-08-12..14 (the
+2026-08-12 liquidation-parameter study). See KNOWN-BY-DESIGN register section
+"Liquidation fee + modes rework" (`audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`)
+for the canonical ruling text. Parity audits MUST NOT flag these as drift from
+`membrane-core`. The `LE.*` invariant rows above keep their existing synced SHA
+(no new Rust sync); these rows track the intended divergences only.
+
+| Invariant ID | Quint / origin | Solidity source (file:lines) | Last synced commit | Notes |
+|---|---|---|---|---|
+| LEP.port.caller_fee_ramp | port-only (supersedes LE-D-06 Rust-parity formula, Rust `liquidations.rs:134-138`) | contracts/LiquidationEngine.sol:1349-1483 | `<pending-init-sync>` | `_step9_feeTransfer` STEP 2: `callerRate = min((currentLtv − refLtv)/currentLtv, FEE_RAMP_CAP=2e17)` where `refLtv` = immediate threshold (delayed) or `avgMaxLtv` (instant); Rust pays `currentLtv − avgMaxLtv`. Rebased Euler-v1 ramp, `/currentLtv` self-bounds at 100%, monotone in L (ruling 2026-08-14). THIS entry is LE-D-06's replacement ruling. |
+| LEP.port.gas_stipend | port-only | contracts/LiquidationEngine.sol:695-696, 1385-1388 | `<pending-init-sync>` | Basefee-linear gas stipend riding on `callerRate` as an equivalent rate: `stipend = STIPEND_REF_VALUE=20e18 × block.basefee / STIPEND_REF_BASEFEE=5 gwei` (credit value, no oracle; 0 at basefee 0). No Rust analogue. |
+| LEP.port.gas_indexed_chunk_floor | port-only | contracts/LiquidationEngine.sol:2078-2125 | `<pending-init-sync>` | `_getRepayQuantities` effective `dMin = max(liqDebtMinimum, CHUNK_GAS_MULT=50 × gasStipend)`. Deploy default `liqDebtMinimum` 100e18→2000e18 (`DeployFullSystem` only, script:347; constructor default unchanged). No Rust analogue. |
+| LEP.port.instant_mode | port-only | contracts/LiquidationEngine.sol:675-686, 1187-1331 | `<pending-init-sync>` | Per-position instant-liquidation opt-out `_instantMode[_timerKey(owner,pid)]`: `setInstantLiquidationMode` (owner-self-keyed, reverts `ModeChangeWhileAtRisk` while armed or `currentLtv > avgMaxLtv`); Step 2 uses `threshold = avgMaxLtv` (no window; `TimerStarted` outcome reverts `InstantModeNotLiquidatable`). Event `InstantLiquidationModeSet`; view `instantLiquidationMode`. No Cdp surface change, no Rust analogue. |
 
 ### Liq Queue — bid auction
 

@@ -1258,13 +1258,18 @@ contract LiquidationEngineTest is Test {
         view_.setCollateral(a, n, r, pr, 8e17, 8e17, 1e17, 1e18, false);
         lq.setReturn(ATOM, 60e18, 60e18);
 
-        // Expected fee amounts (see LE math above the test contract):
-        //   callerRate    = currentLtv - avgMaxLtv = 7e17 - 5e17 = 2e17
+        // Expected fee amounts under the PORT-ONLY rebased ramp (owner-ruled
+        // 2026-08-12/14; supersedes LE-D-06's `currentLtv - avgMaxLtv`):
+        //   refLtv        = avgMaxLtv * (1 + thresholdToDelay)
+        //                 = 8e17 * 1.1 = 88e16
+        //   callerRate    = (currentLtv - refLtv) / currentLtv
+        //                 = (1e18 - 88e16) / 1e18 = 12e16   (< FEE_RAMP_CAP)
+        //   (gas stipend = 0: forge default block.basefee == 0)
         //   protocolRate  = liqFee = 5e16
-        //   repayValue    = creditPrice * totalDebt / 1e18 = 60e18
-        //   callerFeeColl = (2e17 * 60e18 / 1e18) * 1e18 / 1e18 = 12e18
-        //   protoFeeColl  = (5e16  * 60e18 / 1e18) * 1e18 / 1e18 =  3e18
-        uint256 expCaller = 12e18;
+        //   repayValue    = creditPrice * repayTarget / 1e18 = 60e18
+        //   callerFeeColl = (12e16 * 60e18 / 1e18) * 1e18 / 1e18 = 7.2e18
+        //   protoFeeColl  = (5e16  * 60e18 / 1e18) * 1e18 / 1e18 =   3e18
+        uint256 expCaller = 7.2e18;
         uint256 expProto = 3e18;
 
         // Listen for the two fee events. `CallerFeePaid` topics:
@@ -1341,19 +1346,19 @@ contract LiquidationEngineTest is Test {
         vm.prank(LIQUIDATOR);
         e.liquidate(105, POS_OWNER);
 
-        // Math walk-through with price=2e18:
-        //   callerRate    = 7e17 - 5e17 = 2e17
+        // Math walk-through with price=2e18 (rebased ramp, see previous test):
+        //   callerRate    = (1e18 - 88e16) / 1e18 = 12e16
         //   protocolRate  = 5e16
         //   repayValue    = 1e18 * 60e18 / 1e18 = 60e18
         //   assetValue    = ratio * repayValue / 1e18 = 1e18 * 60e18 / 1e18 = 60e18
-        //   callerFeeVal  = 2e17 * 60e18 / 1e18 = 12e18
-        //   callerFeeColl = 12e18 * 1e18 / 2e18 = 6e18   ← KEY assertion
+        //   callerFeeVal  = 12e16 * 60e18 / 1e18 = 7.2e18
+        //   callerFeeColl = 7.2e18 * 1e18 / 2e18 = 3.6e18   ← KEY assertion
         //   protoFeeVal   = 5e16 * 60e18 / 1e18 = 3e18
         //   protoFeeColl  = 3e18  * 1e18 / 2e18 = 1.5e18 = 15e17
         //
-        // The buggy port (LE-D-08) would have passed 12e18 / 3e18 unchanged
-        // (the value-space amounts), NOT 6e18 / 1.5e18.
-        uint256 expCallerColl = 6e18;
+        // The buggy port (LE-D-08) would have passed 7.2e18 / 3e18 unchanged
+        // (the value-space amounts), NOT 3.6e18 / 1.5e18.
+        uint256 expCallerColl = 3.6e18;
         uint256 expProtoColl = 15e17;
 
         // First pullFee call is the caller leg.
@@ -1493,18 +1498,21 @@ contract LiquidationEngineTest is Test {
         vm.prank(LIQUIDATOR);
         e.liquidate(107, POS_OWNER);
 
-        // Math walk-through with price=2e18, creditPrice=1e18:
+        // Math walk-through with price=2e18, creditPrice=1e18. The caller fee
+        // now uses the rebased ramp callerRate = min((L−refLtv)/L, 2e17) with
+        // refLtv = avgMaxLtv×(1+thresholdToDelay) = 8e17×1.1 = 88e16; here
+        // currentLtv = 1e18 so callerRate = (1e18−88e16)/1e18 = 12e16 (< cap):
         //   repayValue    = creditPrice * repayTarget = 200e18 (seize-all,
         //                   collateral value 200 == debt 200)
-        //   callerFeeColl = (0.2 * 200) / price 2 = 20e18
-        //   protoFeeColl  = (0.05 * 200) / price 2 = 5e18
-        //   sentAmount    = posAmount - totalFee = 100e18 - 25e18 = 75e18
+        //   callerFeeColl = (12e16 * 200) / price 2 = 12e18
+        //   protoFeeColl  = (5e16  * 200) / price 2 =  5e18
+        //   sentAmount    = posAmount - totalFee = 100e18 - 17e18 = 83e18
         //   maxAmount     = sentAmount * cAssetPrices[i] / creditPrice
-        //                 = 75e18 * 2e18 / 1e18 = 150e18  (< repayTarget 200, so uncapped)
-        // The pre-fix bug (LE-D-02) passed maxAmount = sentAmount = 75e18.
+        //                 = 83e18 * 2e18 / 1e18 = 166e18  (< repayTarget 200, so uncapped)
+        // The pre-fix bug (LE-D-02) passed maxAmount = sentAmount = 83e18.
         // The fixed code passes maxAmount = 2 × sentAmount (CDT-equivalent).
-        uint256 expSent = 75e18;
-        uint256 expMax = 150e18; // 2 × 75e18
+        uint256 expSent = 83e18;
+        uint256 expMax = 166e18; // 2 × 83e18
 
         assertEq(lqTracker.liqArgsLength(), 1, "exactly one queue.liquidate call");
         (bytes32 asset, uint256 maxAmount, uint256 sentAmount,) = lqTracker.liqArgs(0);
@@ -1575,6 +1583,265 @@ contract LiquidationEngineTest is Test {
         }
         assertEq(queueSeized, sentAmount, "seized collateral == sentAmount");
         assertLt(queueSeized, 100e18, "C3: queue received a bounded slice, not all collateral");
+    }
+
+    // =================================================================
+    // N1 — liquidation-rework regression suite (2026-08-14)
+    //   Fee ramp cap + instant-mode fee reference + gas stipend + chunk
+    //   floor + D2 restore factor. Every literal is hand-computed; the
+    //   math walk-through sits on each test.
+    // =================================================================
+
+    uint256 internal constant FEE_RAMP_CAP = 2e17; // mirrors LiquidationEngine.FEE_RAMP_CAP
+
+    /// @dev floor mul-div, mirrors MembraneMath.mulRatio.
+    function _mr(uint256 a, uint256 b, uint256 c) internal pure returns (uint256) {
+        return (a * b) / c;
+    }
+
+    /// @dev Fresh engine wired with a recording fee-extractor so the caller /
+    ///      protocol fee legs surface as pullFee(recipient, amount) tuples.
+    ///      protocolFeeRecipient stays unset (fees pool on the engine).
+    function _engineWithExtractor() internal returns (LiquidationEngine e, MockFeeExtractor ext) {
+        ext = new MockFeeExtractor();
+        e = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
+        vm.prank(OWNER);
+        e.initialize(address(sink), address(da), address(ext), address(lq), address(view_), address(0), address(0));
+    }
+
+    /// @dev Sum every caller-fee pullFee leg (recipient == `caller_`) recorded
+    ///      on `ext`. Step 9 routes caller fees to `p.caller`; the protocol leg
+    ///      and the Step-4 seizure carry other recipients, so this isolates the
+    ///      caller fee.
+    function _sumCallerFee(MockFeeExtractor ext, address caller_) internal view returns (uint256 total) {
+        uint256 n = ext.callsLength();
+        for (uint256 i = 0; i < n; i++) {
+            (,,, uint256 amt, address rcpt) = ext.calls(i);
+            if (rcpt == caller_) total += amt;
+        }
+    }
+
+    /// @notice N1.1 — the caller-fee ramp is hard-capped at FEE_RAMP_CAP (2e17).
+    ///         refLtv = immediate threshold = avgMaxLtv + thrToDelay×avgMaxLtv
+    ///         = 5e17 + 1e17×5e17/1e18 = 5.5e17. currentLtv = 9e17 ⇒ raw ramp =
+    ///         (0.9−0.55)/0.9 = 0.3889 > 0.2 ⇒ binds. loan 60 < dMin 100 so the
+    ///         repay target floors to full debt ⇒ repayValue = 60e18, and the
+    ///         caller-fee VALUE == 2e17 × 60e18 / 1e18 = 12e18 (price 1 ⇒
+    ///         value == collateral units).
+    function test_LE_FeeRampCap_Binds() public {
+        (LiquidationEngine e, MockFeeExtractor ext) = _engineWithExtractor();
+
+        bytes32[] memory a = _arrB(ATOM);
+        uint256[] memory n = _arrU(1000e18); // large ⇒ no fee cap, feeColl < posAmount
+        uint256[] memory r = _arrU(1e18);
+        uint256[] memory pr = _arrU(1e18);
+        view_.setDebt(60e18, 1e18, 0);
+        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 9e17, false);
+        lq.setReturn(ATOM, 60e18, 60e18);
+
+        vm.prank(LIQUIDATOR);
+        e.liquidate(301, POS_OWNER);
+
+        uint256 repayValue = 60e18; // creditPrice 1 × repayTarget 60 (repay-all floor)
+        uint256 expected = _mr(FEE_RAMP_CAP, repayValue, ONE);
+        assertEq(expected, 12e18, "sanity: 2e17 * 60e18 == 12e18");
+        assertEq(_sumCallerFee(ext, LIQUIDATOR), expected, "caller fee pinned at ramp cap * repayValue");
+    }
+
+    /// @notice N1.2 — instant mode references avgMaxLtv, delayed references the
+    ///         immediate threshold, so at the SAME LTV the instant caller fee
+    ///         ramps harder. avgMaxLtv=5e17, thrToDelay=1e17 ⇒ delayed refLtv
+    ///         = 5.5e17, instant refLtv = 5e17. currentLtv = 6e17 (both ramps
+    ///         below the 2e17 cap):
+    ///           delayed rate = (0.6−0.55)/0.6 = 0.08333 ⇒ fee 4.999…e18
+    ///           instant rate = (0.6−0.50)/0.6 = 0.16666 ⇒ fee 9.999…e18
+    function test_LE_InstantMode_FeeReferencesMaxLtv() public {
+        bytes32[] memory a = _arrB(ATOM);
+        uint256[] memory n = _arrU(1000e18);
+        uint256[] memory r = _arrU(1e18);
+        uint256[] memory pr = _arrU(1e18);
+        view_.setDebt(60e18, 1e18, 0);
+
+        (LiquidationEngine eDelayed, MockFeeExtractor extD) = _engineWithExtractor();
+        (LiquidationEngine eInstant, MockFeeExtractor extI) = _engineWithExtractor();
+
+        // Flag the instant engine's position while solvent (currentLtv ≤ avgMaxLtv).
+        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 4e17, false);
+        vm.prank(POS_OWNER);
+        eInstant.setInstantLiquidationMode(302, true);
+        assertTrue(eInstant.instantLiquidationMode(POS_OWNER, 302), "instant flag set");
+
+        // Now drive both into liquidation at the SAME insolvent LTV.
+        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 6e17, false);
+        lq.setReturn(ATOM, 60e18, 60e18);
+
+        vm.prank(LIQUIDATOR);
+        eDelayed.liquidate(302, POS_OWNER);
+        vm.prank(LIQUIDATOR);
+        eInstant.liquidate(302, POS_OWNER);
+
+        uint256 repayValue = 60e18;
+        uint256 delayedRate = _mr(6e17 - 55e16, ONE, 6e17); // (L − immediate threshold)/L
+        uint256 instantRate = _mr(6e17 - 5e17, ONE, 6e17); // (L − avgMaxLtv)/L
+        uint256 expDelayed = _mr(delayedRate, repayValue, ONE);
+        uint256 expInstant = _mr(instantRate, repayValue, ONE);
+
+        uint256 feeDelayed = _sumCallerFee(extD, LIQUIDATOR);
+        uint256 feeInstant = _sumCallerFee(extI, LIQUIDATOR);
+        assertEq(feeDelayed, expDelayed, "delayed fee references the immediate threshold");
+        assertEq(feeInstant, expInstant, "instant fee references avgMaxLtv");
+        assertGt(feeInstant, feeDelayed, "instant ramps harder at the same LTV");
+        assertEq(feeDelayed, 4999999999999999980, "delayed fee literal");
+        assertEq(feeInstant, 9999999999999999960, "instant fee literal");
+    }
+
+    /// @notice N1.3 — an instant-mode position on the solvent side of avgMaxLtv
+    ///         has no timer lane: liquidate() reverts InstantModeNotLiquidatable,
+    ///         whereas the identical fixture in delayed mode arms a timer.
+    function test_LE_InstantMode_NeverArmsTimer() public {
+        bytes32[] memory a = _arrB(ATOM);
+        uint256[] memory n = _arrU(100e18);
+        uint256[] memory r = _arrU(1e18);
+        uint256[] memory pr = _arrU(1e18);
+        view_.setDebt(50e18, 1e18, 0);
+        // currentLtv (4e17) < avgMaxLtv (5e17): solvent side, no liquidation.
+        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 4e17, false);
+
+        // Delayed control: arms a timer, emits LiquidationTimerStarted.
+        (LiquidationEngine eDelayed,) = _engineWithExtractor();
+        vm.expectEmit(true, true, false, false, address(eDelayed));
+        emit LiquidationEngine.LiquidationTimerStarted(303, POS_OWNER, 0);
+        vm.prank(LIQUIDATOR);
+        eDelayed.liquidate(303, POS_OWNER);
+        assertTrue(eDelayed.isTimerActive(303, POS_OWNER), "delayed arms a timer");
+
+        // Instant: flag while solvent, then a solvent-side liquidate() has no
+        // timer lane to arm → revert.
+        (LiquidationEngine eInstant,) = _engineWithExtractor();
+        vm.prank(POS_OWNER);
+        eInstant.setInstantLiquidationMode(303, true);
+        vm.prank(LIQUIDATOR);
+        vm.expectRevert(LiquidationEngine.InstantModeNotLiquidatable.selector);
+        eInstant.liquidate(303, POS_OWNER);
+        assertFalse(eInstant.isTimerActive(303, POS_OWNER), "instant armed no timer");
+    }
+
+    /// @notice N1.4 — setInstantLiquidationMode guards: (a) refused while
+    ///         currentLtv > avgMaxLtv, (b) refused while a timer is armed,
+    ///         (c) succeeds + emits when solvent with no timer.
+    function test_LE_SetInstantMode_Guards() public {
+        bytes32[] memory a = _arrB(ATOM);
+        uint256[] memory n = _arrU(100e18);
+        uint256[] memory r = _arrU(1e18);
+        uint256[] memory pr = _arrU(1e18);
+        view_.setDebt(50e18, 1e18, 0);
+
+        // (a) currentLtv > avgMaxLtv ⇒ ModeChangeWhileAtRisk.
+        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 6e17, false);
+        vm.prank(POS_OWNER);
+        vm.expectRevert(LiquidationEngine.ModeChangeWhileAtRisk.selector);
+        engine.setInstantLiquidationMode(401, true);
+
+        // (b) armed timer ⇒ ModeChangeWhileAtRisk. Arm one via a TimerStarted
+        //     liquidate (currentLtv ≤ threshold), then attempt the mode change.
+        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 4e17, false);
+        engine.liquidate(401, POS_OWNER);
+        assertTrue(engine.isTimerActive(401, POS_OWNER), "timer armed");
+        vm.prank(POS_OWNER);
+        vm.expectRevert(LiquidationEngine.ModeChangeWhileAtRisk.selector);
+        engine.setInstantLiquidationMode(401, true);
+
+        // (c) solvent (currentLtv ≤ avgMaxLtv), no timer ⇒ succeeds + emits.
+        vm.expectEmit(true, true, false, true, address(engine));
+        emit LiquidationEngine.InstantLiquidationModeSet(402, POS_OWNER, true);
+        vm.prank(POS_OWNER);
+        engine.setInstantLiquidationMode(402, true);
+        assertTrue(engine.instantLiquidationMode(POS_OWNER, 402), "flag set");
+    }
+
+    /// @notice N1.5a — the gas stipend rides on the caller fee as an equivalent
+    ///         rate: at basefee 10 gwei stipend = 20e18 × 10gwei/5gwei = 40e18,
+    ///         adding exactly 40e18 of fee VALUE on top of the ramp. Proven as
+    ///         the delta between an identical liquidation at basefee 0 vs 10
+    ///         gwei (repayValue = 100e18 in both — repay-all floor).
+    function test_LE_GasStipend_AddsFortyToFeeValue() public {
+        bytes32[] memory a = _arrB(ATOM);
+        uint256[] memory n = _arrU(10000e18);
+        uint256[] memory r = _arrU(1e18);
+        uint256[] memory pr = _arrU(1e18);
+        view_.setDebt(100e18, 1e18, 0);
+        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 6e17, false);
+        lq.setReturn(ATOM, 100e18, 100e18);
+
+        (LiquidationEngine e0, MockFeeExtractor ext0) = _engineWithExtractor();
+        (LiquidationEngine e1, MockFeeExtractor ext1) = _engineWithExtractor();
+
+        vm.fee(0);
+        vm.prank(LIQUIDATOR);
+        e0.liquidate(501, POS_OWNER);
+        uint256 fee0 = _sumCallerFee(ext0, LIQUIDATOR);
+
+        vm.fee(10 gwei);
+        vm.prank(LIQUIDATOR);
+        e1.liquidate(501, POS_OWNER);
+        uint256 fee1 = _sumCallerFee(ext1, LIQUIDATOR);
+
+        assertEq(fee1 - fee0, 40e18, "stipend adds 40e18 (=20e18 * 10gwei/5gwei) of fee value");
+    }
+
+    /// @notice N1.5b — the chunk-to-gas floor: at basefee 10 gwei the effective
+    ///         debt minimum is max(liqDebtMinimum 100e18, CHUNK_GAS_MULT 50 ×
+    ///         stipend 40e18) = 2000e18. A fixture whose un-floored partial
+    ///         (≈192.3e18) is below that floor, with a loan (10000e18) large
+    ///         enough that leaving the minimum behind is feasible (loan − 2000
+    ///         ≥ 2000), lifts the repay target to exactly 2000e18. Observed as
+    ///         debtRepaid through the cascade.
+    function test_LE_ChunkGasFloor_LiftsRepayTarget() public {
+        assertEq(engine.liqDebtMinimum(), 100e18, "precondition: dMin == 100e18");
+
+        bytes32[] memory a = _arrB(ATOM);
+        uint256[] memory n = _arrU(100000e18);
+        uint256[] memory r = _arrU(1e18);
+        uint256[] memory pr = _arrU(1e18);
+        view_.setDebt(10000e18, 1e18, 0);
+        // avgMaxLtv 51e16 (thr 0) < currentLtv 52e16 ⇒ Immediate; borrow 51e16 so
+        // the un-floored partial (≈192.3e18) is a thin sliver, well below 2000e18.
+        view_.setCollateral(a, n, r, pr, 51e16, 51e16, 0, 52e16, false);
+        lq.setReturn(ATOM, 2000e18, 2000e18);
+
+        vm.fee(10 gwei);
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(502, POS_OWNER);
+
+        LiquidationEngine.LiquidationEvent memory e = engine.statAt(engine.statsLength() - 1);
+        assertEq(e.debtRepaid, 2000e18, "repay target floored to 50 * 40e18 stipend = 2000e18");
+    }
+
+    /// @notice N1.6 — D2 restore factor: the partial repay target is
+    ///         loan × (L−B) / (L × (1−B)), NOT the old (L−B)/L form. B=0.77,
+    ///         L=0.85, loan=1000e18:
+    ///           OLD (L−B)/L          = (0.08/0.85)×1000        ≈  94.117e18
+    ///           NEW (L−B)/(L×(1−B))  = (0.08/(0.85×0.23))×1000 ≈ 409.207e18
+    ///         Observed as debtRepaid; the queue is set to cover the full target.
+    function test_LE_D2RestoreFactor_PartialTarget() public {
+        bytes32[] memory a = _arrB(ATOM);
+        uint256[] memory n = _arrU(100000e18);
+        uint256[] memory r = _arrU(1e18);
+        uint256[] memory pr = _arrU(1e18);
+        view_.setDebt(1000e18, 1e18, 0);
+        // avgMaxLtv 8e17 (thr 0) < currentLtv 85e16 ⇒ Immediate; borrow 77e16.
+        view_.setCollateral(a, n, r, pr, 8e17, 77e16, 0, 85e16, false);
+
+        uint256 expectedNew = 409207161125319691000; // loan×(L−B)/(L×(1−B))
+        uint256 expectedOld = 94117647058823529000; //  loan×(L−B)/L (must NOT match)
+        lq.setReturn(ATOM, expectedNew, expectedNew);
+
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(601, POS_OWNER);
+
+        LiquidationEngine.LiquidationEvent memory e = engine.statAt(engine.statsLength() - 1);
+        assertEq(e.debtRepaid, expectedNew, "repay target uses the D2 restore factor");
+        assertTrue(e.debtRepaid != expectedOld, "NOT the old (L-B)/L form");
     }
 
     // -----------------------------------------------------------------

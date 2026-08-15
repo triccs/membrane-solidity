@@ -166,6 +166,12 @@ contract MockSenior is ITransmuterSeniorAbsorber {
 }
 
 contract MockLiquidationEngine is ILiquidationEngine {
+    function hasArmedTimer(address, uint256) external pure returns (bool) {
+        return false;
+    }
+
+    function clearRecoveredTimer(uint256, address) external pure {}
+
     address public cdpAddr;
     bytes32 public asset;
     uint256 public residualToRecord;
@@ -240,9 +246,13 @@ contract MockLiquidationEngine is ILiquidationEngine {
     function lastLiquidationResult()
         external
         view
-        returns (uint256, address, uint256, bool, bool, bytes32[] memory, uint256[] memory)
+        returns (uint256, address, uint256, bool, bool, bool, bytes32[] memory, uint256[] memory)
     {
-        return (_rPid, _rOwner, _rRepaid, _rFully, _resultValid, _rDenoms, _rAmounts);
+        // 8-tuple (timer-only seam fix, 2026-08-14): `timerOnly` inserted after
+        // `valid`. The mock never exercises the timer-only lane → false. A mock
+        // left on the 7-tuple would DECODE-FAIL in Cdp's try → catch → legacy
+        // full-close, silently rerouting every armed partial settlement.
+        return (_rPid, _rOwner, _rRepaid, _rFully, _resultValid, false, _rDenoms, _rAmounts);
     }
 }
 

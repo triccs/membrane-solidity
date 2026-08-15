@@ -54,13 +54,18 @@ contract PartialLiquidationRepayQuantitiesTest is Test {
         P = new uint256[](1); P[0] = px;
     }
 
-    /// rs:475-482 — repay ((current_LTV - borrow_LTV) / current_LTV) * loan_value.
-    /// 0.8 LTV, 0.6 borrow, price 1, debt 1000 → (0.2/0.8)*1000 = 250.
+    /// D2 restore factor (sensory 2026-08-14): repay = loan × (L−B) / (L × (1−B)),
+    /// NOT the old rs:475-482 form (L−B)/L × loan, which omitted the /(1−B)
+    /// restore factor and under-repaid — bricking every partial once the
+    /// post-op solvency assert landed the position back above borrow_LTV.
+    /// 0.8 LTV, 0.6 borrow, price 1, debt 1000:
+    ///   OLD (L−B)/L           = (0.2/0.8)×1000                   = 250
+    ///   NEW (L−B)/(L×(1−B))   = (0.2/(0.8×0.4))×1000 = 0.625×1000 = 625
     function test_PartialTarget_BetweenBorrowAnd100() public view {
         (bytes32[] memory A, uint256[] memory M, uint256[] memory P) = _one("atom", 2000e18, 1e18);
         (uint256 rv, uint256 cra) = h.repayQuantities(8e17, 6e17, 1e18, 1000e18, A, M, P);
-        assertEq(rv, 250e18, "repayValue");
-        assertEq(cra, 250e18, "creditRepayAmount");
+        assertEq(rv, 625e18, "repayValue");
+        assertEq(cra, 625e18, "creditRepayAmount");
     }
 
     /// rs:472-473 — LTV >= 100% repays against ALL collateral value (seize-all).
@@ -81,12 +86,17 @@ contract PartialLiquidationRepayQuantitiesTest is Test {
     }
 
     /// rs:485-494 — debt_minimum floor: a small partial (<min) lifts to the min
-    /// when the remaining loan still leaves >= min. 250 partial, min 300,
-    /// loan 1000, 1000-300=700 >= 300 → repay 300.
+    /// when the remaining loan still leaves >= min.
+    /// D2 note: under the NEW restore-factor formula the L=0.8/B=0.6 partial is
+    /// 625 (see test_PartialTarget_BetweenBorrowAnd100), which now EXCEEDS a 300
+    /// min so the floor would never engage. To keep the floor-BINDING intent we
+    /// shrink the LTV gap (L=0.65, B=0.6) so the un-floored partial is a sliver:
+    ///   un-floored = (0.05/(0.65×0.4))×1000 = 0.19230…×1000 ≈ 192.3   (< 300)
+    ///   loan − min = 1000 − 300 = 700 ≥ 300  → lift to the minimum 300.
     function test_DebtMinimumFloor_LiftsToMinimum() public {
         h.setLiqDebtMinimum(300e18);
         (bytes32[] memory A, uint256[] memory M, uint256[] memory P) = _one("atom", 2000e18, 1e18);
-        (uint256 rv, uint256 cra) = h.repayQuantities(8e17, 6e17, 1e18, 1000e18, A, M, P);
+        (uint256 rv, uint256 cra) = h.repayQuantities(65e16, 6e17, 1e18, 1000e18, A, M, P);
         assertEq(rv, 300e18, "floored to debtMinimum");
         assertEq(cra, 300e18, "creditRepayAmount");
     }
@@ -188,17 +198,19 @@ contract PartialLiquidationCascadeTest is Test {
         queue.setCanned(ATOM, 1_000_000e18); // generous; the cap is what bounds it
     }
 
-    /// True partial: LTV 0.8, borrow 0.6, debt 1000, collat 2000 → target 250.
-    /// Position is over-collateralised; only 250 should be repaid, the rest is
-    /// the borrower's residual loan → NO bad debt.
+    /// True partial: LTV 0.8, borrow 0.6, debt 1000, collat 2000.
+    /// D2 restore factor: target = loan × (L−B)/(L×(1−B)) = (0.2/(0.8×0.4))×1000
+    /// = 625 (the OLD (L−B)/L form gave 250). Position is over-collateralised;
+    /// only 625 should be repaid, the rest is the borrower's residual loan → NO
+    /// bad debt.
     function test_PartialLiquidation_RepaysOnlyTarget() public {
         _setPosition(1000e18, 2000e18, 65e16, 6e17, 8e17);
 
         engine.liquidate(1, address(0x2222));
 
-        assertEq(queue.lastMaxAmount(), 250e18, "queue request capped at partial target");
+        assertEq(queue.lastMaxAmount(), 625e18, "queue request capped at partial target");
         LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
-        assertEq(e.debtRepaid, 250e18, "repaid only the partial target");
+        assertEq(e.debtRepaid, 625e18, "repaid only the partial target");
         assertEq(sink.callCount(), 0, "residual debt is NOT bad debt");
     }
 

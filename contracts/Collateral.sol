@@ -347,6 +347,18 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
         }
     }
 
+    /// @notice The asset's liquidation-delay threshold band (fraction above
+    ///         max LTV that still starts the 8h timer instead of liquidating
+    ///         immediately). Governed per-asset in `AssetParams`.
+    /// @dev    D1 fix (sensory run 2026-08-14): `Cdp` previously hardcoded
+    ///         this to 0 in every position CAsset, leaving the registry value
+    ///         inert and the entire timer subsystem unreachable. Positions
+    ///         now inherit it here, alongside `currentMaxLTV`.
+    function currentThresholdToDelay(bytes32 asset) public view returns (uint256) {
+        if (!assetExists[asset]) revert AssetNotRegistered(asset);
+        return assets[asset].max_threshold_to_delay;
+    }
+
     // -----------------------------------------------------------------
     // §2 / §3 — Hard no-withdraw lock during onboarding window
     // -----------------------------------------------------------------

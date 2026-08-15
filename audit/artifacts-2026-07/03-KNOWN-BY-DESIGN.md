@@ -388,3 +388,62 @@ PORT-ONLY N4 — the `.qnt` specs are intentionally NOT extended for it.
   shape, nor the escrow contract itself, as drift from `membrane-core`.
   → Source: owner ruling 2026-07-24 (verbatim in `contracts/LiquidationEscrow.sol` header);
   commit `59ecf90` ("refactor(lq): extract LiquidationEscrow — queue is logic, custody is external").
+
+## Liquidation fee + modes rework (PORT-ONLY; added 2026-08-14, rulings 2026-08-12..14)
+
+The 2026-08-12 liquidation-parameter study (historical replay + Monte Carlo over 6.5y of 5-min
+ETH/BTC data; sim artifacts in the session scratchpad, findings in project memory
+`liquidation-gap-research`) drove four deliberate divergences from Rust. All are owner-ruled;
+parity audits MUST NOT flag any of them as drift from `membrane-core`.
+
+- **Caller-fee formula diverges from Rust `liquidations.rs:134-138`.** Rust pays
+  `current_ltv - avg_max_ltv`; the port pays `min((L - T)/L, FEE_RAMP_CAP)` where `T` is the LTV at
+  which the position became LIQUIDATABLE (immediate threshold in delayed mode, `avgMaxLtv` in
+  instant mode), plus a basefee-linear gas stipend riding as an equivalent rate.
+  → WHY: under the delay window the Rust formula silently mints a base rate of `window x maxLtv`
+  on every BrokeWindow fire (fee for delay, not risk), and unbounded it crosses the seize-all
+  frontier `L >= 1/(1+f)` in deep drift. The rebased ramp is the Euler-v1 shape (their
+  `baseDiscount = fee + (1 - health)`), bounded at 100% by the `/L` normalisation and hard-capped
+  at 20%. The fee MUST stay monotone in L (owner ruling 2026-08-14: a declining offer is a broken
+  Dutch auction — a keeper who declined at the peak never returns for less).
+  → `LiquidationEngine.sol` `_step9_feeTransfer` STEP 2; supersedes remediation LE-D-06's
+  Rust-parity formula. This entry IS LE-D-06's replacement ruling.
+- **`max_borrow_LTV = max_LTV - 3pp`** (`MembraneConstants.BORROW_LTV_GAP`), where Rust keeps the
+  two fields equal. The gap is the partial-liquidation restore hysteresis; the study found it is a
+  borrower-churn lever (liquidation count 3.4x lower), NOT a bad-debt lever — bad-debt probability
+  is flat in the gap across 0-8%. Owner-ruled 3% (2026-08-12), deliberately NOT Disco-manager-set:
+  the setter would not bear its cost (curator moral hazard; Aave/Euler restrict delegated stewards
+  to risk-off moves only).
+  → `Cdp.sol` deposit/top-up/`_refreshLtvFromCollateral` sites; `lib/Constants.sol`.
+- **Per-position instant-liquidation opt-out** (`LiquidationEngine.setInstantLiquidationMode`,
+  self-keyed by `_timerKey(msg.sender, positionId)` — no Cdp surface change, no Rust analogue).
+  Instant mode = no timer, no window; liquidatable at `L > avgMaxLtv`; same auction fee referenced
+  to that line; same gap; same chunk floor. Mode changes refuse while at risk (armed timer or
+  `L > avgMaxLtv`) so neither direction can be gamed mid-distress. Note: position OPERATORS cannot
+  set the mode (engine does not know Cdp's operator table) — owner-only by construction, accepted.
+- **Gas-indexed keeper economics**: stipend `= 20e18 x basefee / 5 gwei` (credit value, no oracle;
+  0 at basefee 0 so tests/anvil are unaffected) and effective chunk floor
+  `dMin = max(liqDebtMinimum, 50 x stipend)`. Deploy default `liqDebtMinimum` raised 100e18 →
+  2000e18 (DeployFullSystem only; constructor default unchanged for test compatibility).
+  → WHY: the study's crisis runs (3x vol, $400 gas) showed the auction's arrival depth is set by
+  gas/chunk — a $100 chunk floor put keeper breakeven at L~0.99 (the seize-all point, 74% of paths
+  terminal-closed); the 50x floor collapsed that to 1.3% with normal-times behavior unchanged.
+  Accepted consequence: in gas crises, positions smaller than ~50x the stipend fully close rather
+  than partially service.
+- **Terminal close is the existing F1 exhaustion path, deliberately.** When collateral cannot fund
+  `repay x (1+fee)`, the cascade runs the collateral dry and `_step7_claimUpdate` routes
+  `totalDebt - totalRepaid` to the bad-debt waterfall sink in the same call — the position closes,
+  never rots. Owner ruling 2026-08-14: "the fee will require pushing the position into bad debt
+  sometimes but we need to do that — otherwise we get more bad debt by not liquidating at all."
+  Bounded on purpose (<= f/(1+f) of the residual slice) beats unbounded by default.
+
+- **SavedByDelay reachability fix (PORT-ONLY divergence-with-justification; owner session
+  2026-08-14).** Rust's CDP gates `liquidate` on insolvency (`liquidations.rs:128-130`), making the
+  engine's SavedByDelay branch unreachable through the CDP entrypoint — a recovered position's timer
+  is stranded armed, and the NEXT band entry classifies DelayExpired (instant seizure, no fresh 8h
+  window). The port diverges: `Cdp.liquidate` STEP 2b, when SOLVENT + `engine.hasArmedTimer`, calls
+  `engine.clearRecoveredTimer` (bookkeeping-only SavedByDelay: verify recovery, clear timer, stat +
+  events — deliberately NOT full `engine.liquidate`, whose Step 1.5 venue recall would persist
+  against a healthy position in the synchronous port while Rust's reply-error rolls it back).
+  Parity audits must NOT flag `hasArmedTimer`/`clearRecoveredTimer` or the relaxed CDP gate as
+  drift. Found by the sensory suite `liquidation-timer/saved-by-delay` (its executable regression).

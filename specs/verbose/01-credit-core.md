@@ -228,6 +228,14 @@ Constants: `DEFAULT_LIQUIDATION_DELAY_S = 28800` (LiquidationEngine.sol:248),
 stricter than the protocol-wide cap), `ONE_PERCENT_RAW = 1e16` (l.259),
 `MAX_SELL_WALL_SPREAD = 9e17` (l.262).
 
+PORT-ONLY caller-fee-ramp + gas constants (liquidation fee + modes rework,
+owner rulings 2026-08-12..14; see KNOWN-BY-DESIGN "Liquidation fee + modes
+rework"): `FEE_RAMP_CAP = 2e17` (LiquidationEngine.sol:352, hard cap on the
+caller rate), `STIPEND_REF_VALUE = 20e18` (l.359, credit-value gas stipend at
+the reference basefee), `STIPEND_REF_BASEFEE = 5 gwei` (l.360),
+`CHUNK_GAS_MULT = 50` (l.366, gas-indexed chunk-floor multiplier). None have a
+Rust analogue.
+
 | Field | Type | Initial | Meaning |
 |---|---|---|---|
 | `liqQueue` | `ILiqQueueLiquidate` | `0` | Settable; default no-op. |
@@ -239,12 +247,13 @@ stricter than the protocol-wide cap), `ONE_PERCENT_RAW = 1e16` (l.259),
 | `feeExtractor` | `ICollateralFeeExtractor` | `0` | LE-D-01: pulls fee tokens from lockbox. |
 | `protocolFeeRecipient` | `address` | `0` | LE-D-01; falls back to `this` then admin sweeps. |
 | `liqFee` | `uint256` | constructor | DECIMAL_FRACTIONAL; ≤ `MAX_LIQ_FEE_LE`. |
-| `liqDebtMinimum` | `uint256` | `0` | F1: engine mirror of `Cdp.debtMinimum` (credit-value units) flooring the partial repay target in `_getRepayQuantities`. 0 = no floor. `setLiqDebtMinimum`. |
+| `liqDebtMinimum` | `uint256` | `DEBT_MINIMUM = 100e18` | F1: engine mirror of `Cdp.debtMinimum` (credit-value units) flooring the partial repay target in `_getRepayQuantities`. 0 = no floor. Constructor seeds `MembraneDeploymentDefaults.DEBT_MINIMUM = 100e18` (LiquidationEngine.sol:574, unchanged for test compatibility); `DeployFullSystem` overrides to `2000e18` post-deploy (`setLiqDebtMinimum`, script:347). The effective chunk floor is `max(liqDebtMinimum, CHUNK_GAS_MULT × gasStipend)` (see `_getRepayQuantities`). PORT-ONLY gas-indexing (rulings 2026-08-12..14). `setLiqDebtMinimum`. |
 | `residualDustValue` | `uint256` | `0` | F1: post-cascade dust threshold; a position whose remaining collateral value ≤ this is treated as fully liquidated (closed + uncovered debt → bad debt). Wires LE-D-12's "$1 residual". `setResidualDustValue`. |
 | `_lastResult` | `LiquidationResult` | empty | F1: per-call settlement result (remaining per-asset collateral, `debtRepaid`, `fullyLiquidated`, `valid`) read by CDP after `liquidate()` returns via `lastLiquidationResult()`. `valid=false` on early-exit. |
 | `creditDenom` | `bytes32` | constructor | CDT denom; `bytes32(0)` is the "default `\"cdt\"`" sentinel. |
 | `liquidationDelay` | `uint256` | constructor | Per-position delay-window seconds; > 0. |
 | `_timers` | `mapping(bytes32 ⇒ LiquidationTimer)` | empty | Key = `keccak256(owner, positionId)`. Tracks Step-2 delay-window timer. |
+| `_instantMode` | `mapping(bytes32 ⇒ bool)` | empty | PORT-ONLY (liquidation fee + modes rework, rulings 2026-08-12..14). Key = `_timerKey(owner, positionId)`. Per-position instant-liquidation opt-out: when set, Step 2 uses `threshold = avgMaxLtv` (no delay window, no timer ever arms) and the caller-fee ramp references `avgMaxLtv`. Set only by the position owner via `setInstantLiquidationMode(positionId, bool)` (self-keyed to `msg.sender`, LiquidationEngine.sol:675-686), which reverts `ModeChangeWhileAtRisk` while a timer is armed or `currentLtv > avgMaxLtv`. Read via `instantLiquidationMode(owner, positionId)`. No Cdp surface change, no Rust analogue. |
 | `_stats` | `LiquidationEvent[]` | empty | Ring buffer capped at `LIQUIDATION_STATS_CAP`. |
 | `_statsHead` | `uint256` | `0` | Wrap pointer once buffer is full. |
 
@@ -369,7 +378,13 @@ Participates in invariants: `inv_max_premium_within_bounds`,
     (or appends a fresh `CAsset` if absent — reading `max_LTV` via
     `Collateral.currentMaxLTV(denom)` per AUTONOMOUS_COLLATERAL.md §1;
     bootstrap path uses `MAX_LTV_HARD_CAP`); updates
-    `max_LTV` and `max_borrow_LTV` on existing entries.
+    `max_LTV` and `max_borrow_LTV` on existing entries. PORT-ONLY
+    (owner-ruled 2026-08-12; see KNOWN-BY-DESIGN "Liquidation fee + modes
+    rework"): `max_borrow_LTV = max_LTV − MembraneConstants.BORROW_LTV_GAP`
+    (`3e16`, floored at 0), where Rust keeps the two fields equal. The gap is
+    the partial-liquidation restore hysteresis. Applied at the deposit site
+    (Cdp.sol:1235-1256), the top-up site, and `_refreshLtvFromCollateral`
+    (Cdp.sol:4155-4158); constant at `lib/Constants.sol:30`.
   - `collateralRateAssurance[denom] += amount`.
   - If `supplyCapIndex[denom] != 0`:
     `supplyCaps[idx].current += amount`; `_enforceSupplyCap`.
@@ -1299,7 +1314,7 @@ markers visible in the four source files. Tests under `test/`.)
 | LE-D-03 / Finding #3 | LiqQueue had IOUs not actual collateral | Step 3 does `pullFee(..., recipient=address(liqQueue))` before Step 4 | `test_LE_LqQueueTransfer_PrefundsQueue` |
 | LE-D-04 / Finding #4 | Step 1 was `view`, no accrual happened | `accrueAndReadDebt` non-view path | `test_LE_DebtAccrue_MutatesAccrual` |
 | LE-D-05 | No `SavedByDelay` branch | Step 2 emits and clears the timer | `test_LE_SavedByDelay_EmittedOnRecovery` |
-| LE-D-06 / Finding #6 / LE-D-08 | static `callerRate` ignored insolvency depth + units mixed | `callerRate = max(0, currentLtv - avgMaxLtv)`; `_feeAmountForAsset` in collateral units | `test_LE_FeeAmount_ConvertsToCollateral` |
+| LE-D-06 / Finding #6 / LE-D-08 | static `callerRate` ignored insolvency depth + units mixed | ~~`callerRate = max(0, currentLtv - avgMaxLtv)`~~ **SUPERSEDED** (PORT-ONLY, rulings 2026-08-12..14, KNOWN-BY-DESIGN "Liquidation fee + modes rework") by the rebased Euler-v1 ramp `callerRate = min((currentLtv − refLtv)/currentLtv, FEE_RAMP_CAP)` + basefee-linear gas stipend — see Step 9 below. LE-D-08's `_feeAmountForAsset` collateral-unit conversion is UNCHANGED. | `test_LE_FeeAmount_ConvertsToCollateral` |
 | LE-D-07 / Finding #5 | Step 6 always stamped Immediate | Only upgrade if prior outcome was Pending | `test_Liquidate_BrokeWindow_Outcome` |
 | LE-D-10 / Finding #8 | totalDebt > 0 with creditPrice == 0 silently routed | `revert CreditPriceZero()` | `test_LE_DebtAccrue_RevertsOnZeroCreditPrice` |
 | LE-D-11 / Finding #9 | Sell-wall absorption lost per-asset provenance | Proportional split via `cAssetRatios` + dust residue | `test_Liquidate_PartialLq_ThenSellWall_Covers` |
@@ -1405,7 +1420,7 @@ Gas-griefing bound: at most
 
 ### Step 2 — CollateralAssess
 
-(LiquidationEngine.sol:626-747; Rust `reply.rs:228-266`.)
+(LiquidationEngine.sol:1187-1331; Rust `reply.rs:228-266`.)
 
 - **Inputs:** `p`, the wired `positionView`.
 - **Action:**
@@ -1414,9 +1429,12 @@ Gas-griefing bound: at most
      currentLtv, anyAssetFrozen)` via
      `positionView.positionCollateral(...)`.
   2. If `anyAssetFrozen`, revert `AssetFrozen()`.
-  3. `threshold = _immediateThreshold(avgMaxLtv,
-     avgMaxThresholdToDelay) := avgMaxLtv + mulRatio(avgMaxThresholdToDelay,
-     avgMaxLtv, 1e18)` (Quint qnt:129-132).
+  3. Read `p.instantMode = _instantMode[_timerKey(owner, pid)]` (PORT-ONLY,
+     rulings 2026-08-12..14). **Threshold**: in instant mode
+     `threshold = avgMaxLtv` (no delay window, no timer ever arms); otherwise
+     `threshold = _immediateThreshold(avgMaxLtv, avgMaxThresholdToDelay) :=
+     avgMaxLtv + mulRatio(avgMaxThresholdToDelay, avgMaxLtv, 1e18)` (Quint
+     qnt:129-132).
   4. Read the per-position timer
      `t = _timers[keccak256(owner, pid)]`.
   5. **SavedByDelay branch** (LE-D-05): if `hasTimer ∧ ¬aboveThreshold ∧
@@ -1429,19 +1447,42 @@ Gas-griefing bound: at most
      - `aboveThreshold` → `Immediate`
      - `timerExpired` → `DelayExpired`
      - else → `TimerStarted`
-  8. If `TimerStarted`, write the timer and short-circuit (return
-     `earlyExit = true`); else clear any existing timer.
+  8. **Instant-mode guard** (PORT-ONLY): if `p.instantMode ∧ outcome ==
+     TimerStarted`, revert `InstantModeNotLiquidatable()` — no timer ever
+     arms in instant mode (`threshold = avgMaxLtv`, so `L > avgMaxLtv`
+     resolves directly to `Immediate`; a `TimerStarted` classification means
+     the position is not yet liquidatable and there is no window to open).
+  9. If `TimerStarted` (delayed mode), write the timer and short-circuit
+     (return `earlyExit = true`); else clear any existing timer.
 - **State writes:** writes to `_timers`, appends to `_stats` on
   `TimerStarted` / `SavedByDelay`.
 - **Output:** `(p, earlyExit)`.
 
 ### Step 9 — FeeTransfer (run before Step 3, per Quint dispatch order)
 
-(LiquidationEngine.sol:765-871; Rust `liquidations.rs:134-138`.)
+(LiquidationEngine.sol:1349-1483; Rust `liquidations.rs:134-138`.)
+
+**PORT-ONLY caller-fee divergence** (liquidation fee + modes rework, owner
+rulings 2026-08-12..14; KNOWN-BY-DESIGN "Liquidation fee + modes rework").
+This supersedes LE-D-06's Rust-parity formula (`currentLtv − avgMaxLtv`, Rust
+`liquidations.rs:134-138`). Parity audits MUST NOT flag it as drift.
 
 - **Inputs:** `p` post-Step 2.
 - **Action:**
-  1. `callerRate = max(0, currentLtv − avgMaxLtv)` (LE-D-06).
+  1. **Caller rate (rebased Euler-v1 ramp):**
+     `refLtv = p.instantMode ? avgMaxLtv : _immediateThreshold(avgMaxLtv,
+     avgMaxThresholdToDelay)` — the LTV at which the position became
+     LIQUIDATABLE (immediate threshold in delayed mode, `avgMaxLtv` in instant
+     mode). Then `callerRate = currentLtv > refLtv ?
+     min(mulRatio(currentLtv − refLtv, 1e18, currentLtv), FEE_RAMP_CAP) : 0`
+     — normalised by `currentLtv` (self-bounds at 100%) and hard-capped at
+     `FEE_RAMP_CAP = 2e17`. Measuring from the immediate threshold (not
+     `avgMaxLtv`) prevents the delay window from minting a hidden base rate.
+     **Gas stipend** rides on top as an equivalent rate: when
+     `stipend = _gasStipendValue() = STIPEND_REF_VALUE × block.basefee /
+     STIPEND_REF_BASEFEE ≠ 0 ∧ repayValue ≠ 0`,
+     `callerRate += mulRatio(stipend, 1e18, repayValue)` (credit value, no
+     oracle; 0 at basefee 0 so tests/anvil are unaffected).
   2. `protocolRate = liqFee`.
   3. `repayValue = mulRatio(creditPrice, totalDebt, 1e18)`.
   4. `collateralValue = _collateralValueTotal(p) = Σ mulRatio(cAssetPrices[i],

@@ -41,6 +41,12 @@ contract _Senior is ITransmuterSeniorAbsorber {
     }
 }
 contract _Engine is ILiquidationEngine {
+    function hasArmedTimer(address, uint256) external pure returns (bool) {
+        return false;
+    }
+
+    function clearRecoveredTimer(uint256, address) external pure {}
+
     function liquidate(uint256 _mpid, address _mowner, address) external { this.liquidate(_mpid, _mowner); } // Min-2: 3-arg overload
     function liquidate(uint256, address) external {}
 }

@@ -340,6 +340,11 @@ contract DeployFullSystem is Script {
         s.liqEscrow.setQueue(address(s.liqQueue));
 
         s.engine = new LiquidationEngine(owner, gov, LIQ_FEE, LIQUIDATION_DELAY_S, bytes32("CDT"));
+        // 2026-08-12 liquidation-parameter study: $100 chunks are toxic at
+        // small sizes (keeper no-show -> drift past the seize-all frontier).
+        // $2,000 floor keeps every chunk worth servicing; the engine also
+        // gas-indexes this floor upward in high-basefee regimes.
+        s.engine.setLiqDebtMinimum(2000e18);
 
         address uniSwapRouter = vm.envOr("UNISWAP_V3_SWAP_ROUTER", address(0));
         // ALWAYS deployed: the LqBidderVault constructor requires a non-zero
