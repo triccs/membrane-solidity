@@ -124,6 +124,14 @@ contract MockRegistry is ICuratorRegistry {
         recordCalls++;
     }
 
+    // The vault self-reports its AUM on deposit / withdraw / settle (D3 fix).
+    // Record it so a test can assert the vault keeps the registry in sync.
+    mapping(address => uint256) public reportedAum;
+
+    function setAum(uint256 aum) external {
+        reportedAum[msg.sender] = aum;
+    }
+
     // --- unused surface (revert if hit) ---
     function list(address) external pure override {revert("na");}
     function postBond(address, uint256) external pure override {revert("na");}

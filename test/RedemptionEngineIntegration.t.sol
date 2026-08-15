@@ -37,6 +37,17 @@ contract Mintable is ERC20 {
 contract Venue is ERC20 {
     IERC20 public immutable underlying;
 
+    /// @dev Assets the venue has "lent out" (deployed): they still count toward
+    ///      `totalAssets` (so the vault's NAV / reported AUM is unchanged) but
+    ///      are NOT in the contract, so `maxWithdraw` (instant liquidity) drops.
+    ///      Models a real ERC-4626 lending market under utilization — the ONLY
+    ///      way a vault's AUM can legitimately exceed its instant USDC liquidity,
+    ///      which is precisely what the redemption slash mechanism defends
+    ///      against. Post-D3-fix `reportedAum == totalAssets`, so under-serve
+    ///      must be constructed from real illiquidity, not a decoupled setAum.
+    uint256 public lentOut;
+    address internal constant LEND_SINK = address(0x1E4D51);
+
     constructor(IERC20 u) ERC20("venue", "venue") {
         underlying = u;
     }
@@ -46,7 +57,15 @@ contract Venue is ERC20 {
     }
 
     function totalAssets() public view returns (uint256) {
-        return underlying.balanceOf(address(this));
+        return underlying.balanceOf(address(this)) + lentOut;
+    }
+
+    /// @notice Simulate venue utilization: move `amount` underlying out of the
+    ///         venue (reducing instant `maxWithdraw`) while keeping it in
+    ///         `totalAssets` via `lentOut` — NAV/AUM unchanged, liquidity drops.
+    function lend(uint256 amount) external {
+        underlying.transfer(LEND_SINK, amount);
+        lentOut += amount;
     }
 
     function convertToAssets(uint256 shares) public view returns (uint256) {
@@ -247,12 +266,6 @@ contract RedemptionEngineIntegrationTest is Test {
         vm.stopPrank();
     }
 
-    /// @dev The vault reports its own AUM (msg.sender == vault).
-    function _setAum(uint256 aum) internal {
-        vm.prank(address(vault));
-        registry.setAum(aum);
-    }
-
     /// @dev Record a real protocol payment so the vault lands in a nonzero
     ///      realized-rate bucket: declare a rate, accrue venue yield, then crank
     ///      the vault's own settleProtocolPayment (which force-converts the
@@ -288,7 +301,8 @@ contract RedemptionEngineIntegrationTest is Test {
         uint256 shares = _deposit(1_000e18);
         assertGt(shares, 0);
         assertEq(vault.balanceOf(DEPOSITOR), shares);
-        _setAum(1_000e18);
+        // AUM is self-reported on deposit (D3 fix) — no manual setAum needed.
+        assertEq(registry.reportedAum(address(vault)), 1_000e18, "AUM synced on deposit");
 
         // Land the vault in a real (nonzero) realized-payment bucket.
         _recordRealPayment(200e18, 1e17 /*10%*/);
@@ -331,15 +345,99 @@ contract RedemptionEngineIntegrationTest is Test {
     }
 
     // ================================================================
+    // D3 — INSTANCE REGRESSION (bug-to-hardening N1): a funded vault serves a
+    // real redemption WITHOUT any manual registry.setAum. The vault must report
+    // its OWN AUM on deposit. Pre-fix (CuratorVault never called setAum)
+    // reportedAum stays 0, RedemptionEngine._walk skips the vault
+    // (`if (totalAum == 0) continue;`, RedemptionEngine.sol:245) and served==0
+    // while the redeemer's CDT is still pulled into a claim — a silent no-op
+    // that takes user funds. NOTE: this deliberately does NOT call `_setAum`
+    // (the helper above pranks as the vault); pranking setAum is the
+    // mock-tautology that hid D3 from G7a. The load-bearing assertion is a REAL
+    // USDC balance delta for the redeemer, not an emit.
+    // ================================================================
+
+    function test_D3_DepositSyncsAum_RedemptionServesWithoutManualSetAum() public {
+        uint256 lenderUsdcBefore = usdc.balanceOf(LENDER);
+
+        // Fund the vault via a plain deposit — the fix makes deposit self-report
+        // AUM to the registry. No _setAum, no _recordRealPayment.
+        _deposit(1_000e18);
+
+        // The vault reported its own AUM on deposit (the D3 fix).
+        assertEq(
+            registry.reportedAum(address(vault)),
+            vault.totalAssets(),
+            "vault self-reported AUM on deposit"
+        );
+        assertGt(registry.reportedAum(address(vault)), 0, "reportedAum nonzero after funding");
+
+        // Refresh the settled bucket membership the walk reads (harmless).
+        registry.pokeRank(address(vault));
+
+        // Drive a REAL redemption of 400 CDT with minOut=0 so the tx completes
+        // even pre-fix (served==0) — the balance delta is the discriminator.
+        (uint256 served, uint256 claimId) = _redeem(400e18, 0);
+
+        assertEq(served, 400e18, "redeem served 400 USDC");
+        assertEq(
+            usdc.balanceOf(LENDER) - lenderUsdcBefore,
+            400e18,
+            "redeemer received real USDC (pre-fix this delta is 0)"
+        );
+        assertEq(claimId, engine.noClaimSentinel(), "fully served -> no claim opened");
+    }
+
+    // ================================================================
+    // D3 — CLASS DETECTOR (bug-to-hardening N1): the vault MUST keep
+    // registry.reportedAum in sync with its own totalAssets at EVERY point AUM
+    // materially changes — deposit, withdraw, settleProtocolPayment. This is the
+    // mechanical category check: it catches any money path that mutates
+    // totalAssets without reporting it, not just the one deposit occurrence.
+    // ================================================================
+
+    function test_D3_ReportedAumTracksTotalAssetsAcrossMutations() public {
+        // (1) deposit
+        _deposit(1_000e18);
+        assertEq(
+            registry.reportedAum(address(vault)),
+            vault.totalAssets(),
+            "AUM synced after deposit"
+        );
+
+        // (2) withdraw
+        vm.startPrank(DEPOSITOR);
+        vault.withdraw(300e18, DEPOSITOR, DEPOSITOR);
+        vm.stopPrank();
+        assertEq(
+            registry.reportedAum(address(vault)),
+            vault.totalAssets(),
+            "AUM synced after withdraw"
+        );
+
+        // (3) harvest / settleProtocolPayment
+        _recordRealPayment(200e18, 1e17 /*10%*/);
+        assertEq(
+            registry.reportedAum(address(vault)),
+            vault.totalAssets(),
+            "AUM synced after settleProtocolPayment"
+        );
+    }
+
+    // ================================================================
     // G7b — under-serve => slash routed to the RevenueDistributor
     // ================================================================
 
     function test_RealRedemption_UnderServeSlashesToRevenueDistributor() public {
-        // Report a large AUM (1,000) but only fund 200 USDC of instant
-        // liquidity, so the pro-rata allocation exceeds what the vault can serve.
-        _setAum(1_000e18);
-        _deposit(200e18);
-        assertEq(vault.instantLiquidity(), 200e18, "only 200 USDC serveable");
+        // REAL under-serve (post-D3-fix): the vault genuinely has 1,000 AUM
+        // (deposited, self-reported on deposit) but the venue lent out 800, so
+        // only 200 USDC is instantly serveable. reportedAum == totalAssets (the
+        // fix's invariant) — the shortfall is real illiquidity, NOT a faked AUM.
+        _deposit(1_000e18);
+        venue.lend(800e18);
+        assertEq(registry.reportedAum(address(vault)), 1_000e18, "AUM = real deposited capital");
+        assertEq(vault.totalAssets(), 1_000e18, "NAV unchanged by venue utilization");
+        assertEq(vault.instantLiquidity(), 200e18, "only 200 USDC instantly serveable");
         registry.pokeRank(address(vault));
 
         uint256 bondBefore = registry.bondOf(address(vault));
@@ -374,10 +472,12 @@ contract RedemptionEngineIntegrationTest is Test {
     // ================================================================
 
     function test_RealRedemption_SlashCappedAtTenPercentOfBond() public {
-        // Huge reported AUM, tiny instant liquidity, tiny bond => the shortfall
-        // dwarfs the 10% slash cap.
-        _setAum(1_000_000e18);
-        _deposit(1e18); // 1 USDC serveable; setUp bond=100k => cap = 10k
+        // Huge REAL AUM, tiny instant liquidity, tiny bond => the shortfall
+        // dwarfs the 10% slash cap. Deposit 1,000,000 (self-reported on deposit)
+        // then lend out all but 1 USDC of instant liquidity.
+        _deposit(1_000_000e18);
+        venue.lend(999_999e18); // 1 USDC serveable; setUp bond=100k => cap = 10k
+        assertEq(registry.reportedAum(address(vault)), 1_000_000e18, "real 1M AUM");
 
         registry.pokeRank(address(vault));
         uint256 bondBefore = registry.bondOf(address(vault));

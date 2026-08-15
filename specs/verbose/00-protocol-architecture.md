@@ -1606,7 +1606,12 @@ and are slashed on failed redemptions.
   (`docs/CURATOR-LAYER-MAPPING.md`), not forked. `settleProtocolPayment`
   force-converts the deposit-asset cut to CDT via the public `transmute()` path
   (W3, owner ruling: payment must be CDT; the conversion fee reducing the
-  recorded amount is the redemption-rank penalty).
+  recorded amount is the redemption-rank penalty). Self-reports AUM to the
+  registry (`setAum(totalAssets())` via the `ICuratorRegistrySetAum` seam,
+  guarded by `registry.isListed`) at every material `totalAssets` change —
+  `_deposit`, `_withdraw`, `settleProtocolPayment` — so `reportedAum` tracks
+  real capital (D3 fix: without it `reportedAum` stayed 0 and
+  `RedemptionEngine._walk` skipped every vault, serving nothing).
 - **`RedemptionEngine`** (`contracts/RedemptionEngine.sol`, W3) — fast-lane
   lender liquidity: walks the registry buckets ascending, pro-rata by AUM per
   0.5% bucket (HP-25), in-place `serveRedemption` swaps sized to each vault's
@@ -1624,7 +1629,8 @@ and are slashed on failed redemptions.
 | factory → vault | `new CuratorVault{salt}` (CREATE2) | permissionless | HP-52 |
 | registry → factory | `IFactoryView.isFactoryVault(vault)` on `list` | — (view gate) | — |
 | vault → registry | `recordPayment(self, amt)` after `settleProtocolPayment` | listed vault, self | HP-5/38c |
-| vault → registry | `declareRate` / `setAum` | listed vault, self | HP-5 |
+| vault → registry | `setAum(totalAssets)` on `_deposit` / `_withdraw` / `settleProtocolPayment` (`ICuratorRegistrySetAum` seam, `isListed`-guarded) | listed vault, self | HP-5 (D3) |
+| vault → registry | `declareRate` | listed vault, self | HP-5 |
 | vault → registry | `bondCurve` / `aumCap` reads | — (view) | HP-7/37c |
 | engine → registry | `slash(vault, failedAmount)` | redemption engine ONLY | HP-8 |
 | engine → registry | `bucketMembers` / `lowestNonEmptyBucket` walk | — (view) | HP-38c |

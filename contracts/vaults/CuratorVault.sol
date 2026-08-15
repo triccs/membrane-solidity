@@ -26,6 +26,21 @@ interface ICuratorRegistryDeclaredRate {
     function declaredRate(address vault) external view returns (uint256 rateWad);
 }
 
+/// @dev Local seam to the registry's self-report AUM setter. `setAum` is the
+///      listed vault's own AUM report (registry auth: `msg.sender == vault`,
+///      gated to listed vaults). It is NOT on the committed `ICuratorRegistry`
+///      surface (M1 owns that interface; this file must not edit it), so we
+///      reach it through this minimal local interface — the same self-contained
+///      seam pattern as `ICuratorRegistryDeclaredRate` above and
+///      `LqBidderVault.ICuratorRegistryLite`. The registry NatSpec
+///      (`CuratorRegistry.setAum`) prescribes this call on deposit / withdraw so
+///      the redemption ranking denominator + `bucketMembers` weights track real
+///      capital; without it `reportedAum` stays 0 and `RedemptionEngine._walk`
+///      skips the vault (serves nothing).
+interface ICuratorRegistrySetAum {
+    function setAum(uint256 aum) external;
+}
+
 /// @dev Minimal seam to the Transmuter's PUBLIC transmute path (M2 residual,
 ///      OWNER RULING 2026-07-21). The vault's `drawTracker` address IS the
 ///      Transmuter (contracts/Transmuter.sol:1555). A non-CDT vault force-
@@ -340,6 +355,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         lastSettledAssets += assets;
         _supplyToQueue(assets);
         _checkHeldLedgers();
+        _syncAum();
     }
 
     /// @dev Gathers liquidity into idle (idle first, then withdrawQueue),
@@ -358,6 +374,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         idleLedger -= assets;
         lastSettledAssets = _zeroFloorSub(lastSettledAssets, assets);
         _checkHeldLedgers();
+        _syncAum();
     }
 
     /// @dev Exploit tripwire (state-vs-balance, owner requirement): the vault's
@@ -508,6 +525,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         lastSettledAssets = totalAssets();
         emit ProtocolPaymentSettled(gain, paidCdt);
         _checkHeldLedgers();
+        _syncAum();
     }
 
     /// @notice VIEW ONLY, for UIs — NEVER used internally for ranking.
@@ -778,6 +796,22 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
 
     function _isCdtVault() internal view returns (bool) {
         return asset() == address(cdt);
+    }
+
+    /// @dev Report current AUM (CDT-value WAD = `totalAssets`) to the registry
+    ///      so the redemption ranking denominator + `bucketMembers` weights
+    ///      track real capital. Called at every point `totalAssets` materially
+    ///      changes (deposit / withdraw / settleProtocolPayment). Guarded by
+    ///      listing: `registry.setAum` reverts `NotListedError` for an unlisted
+    ///      vault, so a not-yet-listed instance's money paths must not brick —
+    ///      skip silently until listing, then self-report thereafter
+    ///      (`LqBidderVault.syncAum` precedent). The registry is trusted +
+    ///      immutable and `setAum` performs no callback into this vault, so the
+    ///      call is safe inside a `nonReentrant` money path.
+    function _syncAum() internal {
+        if (registry.isListed(address(this))) {
+            ICuratorRegistrySetAum(address(registry)).setAum(totalAssets());
+        }
     }
 
     /// @dev Walk supplyQueue depositing min(headroom, remaining) into each
