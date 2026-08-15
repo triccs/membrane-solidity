@@ -35,6 +35,19 @@ Each entry: **what looks wrong → why it's intentional → canonical source.**
   STEP D-2.5 → `FounderRevenue.sol`). These have **no Rust counterpart** and are intentional port
   additions. → Parity audits must NOT flag them as drift. Source: `project_founder_vest_port_only`.
 
+## Cdp supply-cap decimals normalization (PORT-ONLY; added 2026-08-14)
+
+- **Canonical-unit supply-cap enforcement** (`Cdp._enforceSupplyCap` + `_canonicalCapUnits` +
+  `assetDecimals` capture in `setAssetToken`) has **no Rust counterpart**: Cosmos denoms are
+  uniform-decimal, so Rust `risk_engine.rs:154-207` compares raw units safely; EVM collateral is
+  not (syrupUSDC is 6-dec). Absolute caps (`cap > 1e18`) are CANONICAL 18-dec units;
+  `SupplyCap.current` stays raw; the ratio basket total is normalized per-asset. The absolute-cap
+  mode itself was already a PORT-ONLY extension of the Rust ratio-only design. → Parity audits
+  must NOT flag the normalization (or `IERC20DecimalsMin`) as drift from the Rust raw-unit ratio.
+  Owner-directed fix 2026-08-14 (supply-cap decimals gate 2 of the LAUNCH COLLATERAL block,
+  script/DeployFullSystem.s.sol — syrupUSDC listing). Regression + class detector:
+  `test/SupplyCapDecimals.t.sol`.
+
 ## LtvDisco / Oracle route selection
 
 - Permissionless asset onboarding + stake-weighted oracle-route voting (top-5 active set) is the
