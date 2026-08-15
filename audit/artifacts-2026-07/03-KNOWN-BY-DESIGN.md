@@ -447,3 +447,14 @@ parity audits MUST NOT flag any of them as drift from `membrane-core`.
   against a healthy position in the synchronous port while Rust's reply-error rolls it back).
   Parity audits must NOT flag `hasArmedTimer`/`clearRecoveredTimer` or the relaxed CDP gate as
   drift. Found by the sensory suite `liquidation-timer/saved-by-delay` (its executable regression).
+- **Stale-timer amnesty (PORT-ONLY; owner-ruled 2026-08-15, follow-on to the above).** Because
+  solvent liquidate calls revert and carry no fee, an intervening recovery is never observed
+  on-chain — `clearRecoveredTimer` alone relies on unincentivized calls. The engine therefore
+  treats a timer aged `>= 2x liquidationDelay` as an abandoned episode: cleared in Step 2 and the
+  call reclassified fresh (in-band -> TimerStarted restart with a fresh 8h window; above the
+  window -> Immediate, so deep breaches gain no delay). The live-episode keeper window
+  `[delay, 2x delay)` still classifies DelayExpired (an expired in-band position pays the auction
+  fee, so keepers act within one further delay period). Residual unfairness (recovery AND re-entry
+  both inside the keeper window) is bounded to one delay period and covered by
+  `clearRecoveredTimer`. `LiquidationEngine._step2_collateralAssess` amnesty block; regression
+  `test_N1_StaleTimerAmnesty_RestartsWindow`.

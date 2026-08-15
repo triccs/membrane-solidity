@@ -1420,6 +1420,14 @@ Gas-griefing bound: at most
 
 ### Step 2 — CollateralAssess
 
+> **PORT-ONLY stale-timer amnesty (owner-ruled 2026-08-15).** Before the timer
+> flags are computed, a timer aged `>= 2 x liquidationDelay` is deleted
+> (`LiquidationTimerCleared`) and the call reclassifies fresh: in-band ->
+> `TimerStarted` (fresh window), above the window -> `Immediate`. Rationale:
+> solvent liquidate calls revert and pay no fee, so an intervening recovery is
+> never observed; a live expired episode is keeper-serviced within
+> `[delay, 2 x delay)`. See KNOWN-BY-DESIGN "Liquidation fee + modes rework".
+
 (LiquidationEngine.sol:1187-1331; Rust `reply.rs:228-266`.)
 
 - **Inputs:** `p`, the wired `positionView`.
@@ -1437,6 +1445,15 @@ Gas-griefing bound: at most
      qnt:129-132).
   4. Read the per-position timer
      `t = _timers[keccak256(owner, pid)]`.
+  4b. **Stale-timer amnesty** (PORT-ONLY, ruling 2026-08-15): if the timer's
+     age is `≥ 2 × liquidationDelay`, clear it (emit
+     `LiquidationTimerCleared`) and continue as if no timer existed — an
+     expired timer untouched for a further full delay period evidences an
+     unobserved intervening recovery (solvent calls revert, carry no fee).
+     In-band the call then re-arms a FRESH timer (step 7 `TimerStarted`);
+     above the window it classifies `Immediate` (deep breaches gain no
+     delay). The live keeper window `[delay, 2×delay)` still classifies
+     `DelayExpired`. Regression: `test_N1_StaleTimerAmnesty_RestartsWindow`.
   5. **SavedByDelay branch** (LE-D-05): if `hasTimer ∧ ¬aboveThreshold ∧
      currentLtv ≤ avgMaxLtv`, append a `SavedByDelay` stat, clear the
      timer, return early.

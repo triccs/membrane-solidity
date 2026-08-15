@@ -174,4 +174,48 @@ contract N1CdpThresholdToDelayTest is RealWiringFixture {
         // collateral flows through to the LiquidationEscrow / fee recipients.)
         assertLt(wethToken.balanceOf(address(cdp)), cdpWethBefore, "seized WETH physically left the CDP");
     }
+
+    /// @notice Stale-timer amnesty (owner-ruled 2026-08-15): a timer expired
+    ///         for a FURTHER full delay period (age >= 2x liquidationDelay) is
+    ///         an abandoned episode — solvent liquidate calls revert and carry
+    ///         no fee, so an intervening recovery is never observed on-chain.
+    ///         The next in-band call must RESTART the timer (fresh 8h window),
+    ///         not classify DelayExpired off the dead episode's clock.
+    ///         Within [delay, 2x delay) the episode is live (an expired in-band
+    ///         position pays the auction fee, keepers act) — covered by the
+    ///         DelayExpired seizure in the test above at 8h + 1.
+    function test_N1_StaleTimerAmnesty_RestartsWindow() public {
+        _wireRealEngine();
+        uint256 pid = _openBorrow(ALICE, 10e18, 15_000e18);
+
+        // Enter the band and arm the timer (episode 1).
+        oracle.setPrice(WETH, 1850e18);
+        uint256 debtBefore = cdp.positionDebt(pid);
+        vm.prank(KEEPER);
+        cdp.liquidate(pid, ALICE);
+        assertTrue(engine.isTimerActive(pid, ALICE), "episode-1 timer armed");
+
+        // Abandon the episode: nobody touches the position for 2x delay.
+        // (In reality: price recovered — solvent calls revert, no keeper is
+        // paid to observe it — then re-entered the band. The engine cannot
+        // see the path; age is the discriminator. ONE skip only: via_ir warp
+        // folding, RealWiringFixture.sol:462.)
+        skip(16 hours + 2);
+
+        // Amnesty: the stale timer is cleared and a FRESH one is armed in the
+        // same call — debt and collateral untouched, no DelayExpired seizure.
+        vm.expectEmit(true, true, false, false, address(engine));
+        emit LiquidationEngine.LiquidationTimerCleared(pid, ALICE);
+        vm.expectEmit(true, true, false, false, address(engine));
+        emit LiquidationEngine.LiquidationTimerStarted(pid, ALICE, uint64(block.timestamp));
+        vm.prank(KEEPER);
+        cdp.liquidate(pid, ALICE);
+
+        assertTrue(engine.isTimerActive(pid, ALICE), "fresh episode-2 timer armed");
+        // Debt may only have GROWN (16h interest accrual) — any decrease would
+        // mean a seizure repaid against it. Collateral is the exact signal.
+        assertGe(cdp.positionDebt(pid), debtBefore, "amnesty restart: no debt repaid");
+        (, uint256[] memory amts,,,,,,,) = cdp.positionCollateral(pid, ALICE);
+        assertEq(amts[0], 10e18, "amnesty restart: collateral untouched");
+    }
 }

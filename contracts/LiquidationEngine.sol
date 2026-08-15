@@ -1296,6 +1296,21 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
 
         LiquidationTimer storage t = _timers[key];
         bool hasTimer = t.active;
+        // PORT-ONLY stale-timer amnesty (owner-ruled 2026-08-15): an expired
+        // timer that nobody acted on for a FURTHER full delay period is
+        // evidence the position recovered in between — solvent liquidate
+        // calls revert and carry no fee, so no keeper observes the recovery.
+        // Without this, a dead episode's clock re-classifies the NEXT band
+        // entry as DelayExpired (instant seizure, no fresh window). Once
+        // expired, an in-band position pays the auction fee, so a live
+        // episode is acted on within [delay, 2*delay); past that, clear and
+        // reclassify fresh (in-band -> TimerStarted restart; above the
+        // window -> Immediate, so deep breaches gain no delay).
+        if (hasTimer && block.timestamp >= uint256(t.startTime) + 2 * liquidationDelay) {
+            delete _timers[key];
+            emit LiquidationTimerCleared(p.positionId, p.positionOwner);
+            hasTimer = false;
+        }
         bool timerExpired = hasTimer && block.timestamp >= uint256(t.startTime) + liquidationDelay;
         bool timerActive_ = hasTimer && block.timestamp < uint256(t.startTime) + liquidationDelay;
         if (hasTimer) {
