@@ -458,3 +458,32 @@ parity audits MUST NOT flag any of them as drift from `membrane-core`.
   both inside the keeper window) is bounded to one delay period and covered by
   `clearRecoveredTimer`. `LiquidationEngine._step2_collateralAssess` amnesty block; regression
   `test_N1_StaleTimerAmnesty_RestartsWindow`.
+
+## Credit-price source signal — D7 (SOLIDITY-ONLY; added 2026-08-15)
+
+- **`Cdp.CreditPriceSource` enum + `creditPriceSource()` view have no Rust or Quint counterpart.**
+  → Added as the remedy for D7, a Solidity-only deploy-wiring hazard with no analogue upstream:
+  `cdtDenom` is not a `ConstructorParams` field (`Cdp.sol` `ConstructorParams`) and is not set by
+  `initialize(...)`; `setCdtDenom` (`Cdp.sol:1011`) is its only writer, and NO deploy path called it
+  before this date. A zero denom does not revert — `_creditPriceForController` skips the oracle rung
+  and serves `creditPriceSnapshot` (constructor default `1e18`), which is byte-identical to a healthy
+  feed reading exactly peg. The whole system then values debt at a hardcoded 1.0 while presenting as
+  oracle-driven. The ladder is deliberately non-reverting (a broken oracle must not DoS borrow-rate
+  refresh), so the fix could not be a revert; instead `_creditPriceWithSource` reports the rung
+  (`Unconfigured` / `Oracle` / `OracleDegraded`) and the loud failure moved to deploy time. Prices are
+  UNCHANGED by tier and nothing in the protocol branches on the source — this is observability, not
+  behaviour, so it is not rate/valuation drift. `OracleDegraded` is deliberately distinct from
+  `Unconfigured` so the deploy gate does not fire on a healthy system whose feed is circuit-broken.
+  Parity audits must NOT flag the enum, `creditPriceSource()`, or `_creditPriceWithSource` as drift.
+  → Wiring: `DeployFullSystem._wire` now calls `s.cdp.setCdtDenom(bytes32("CDT"))`; gated by the two
+  `require`s in `_assertConformance` (non-vacuity verified: removing the setter call reverts the
+  deploy sim with `DEPLOY: cdp.cdtDenom unset -- credit price silently pinned to the peg`).
+  → Note the near-miss that hid this: `DeployFullSystem.s.sol:352` and `DeployLiquidationCore.s.sol:148`
+  both read `cdtDenom: bytes32("CDT")` a few lines below a `new Cdp(...)`, but both are
+  `Auction.Config`'s field, not the CDP's.
+  → No Quint parity check applies: `specs/quint/**` has no `cdtDenom` model at all, and the residual
+  `cpc_multiplier` / `cpc_margin_of_error` fields there are already adjudicated as spec-side residue,
+  not drift (`specs/SOLIDITY_PORT_GUIDE.md:273`).
+  → Spec: `specs/verbose/01-credit-core.md` §7.5.1-7.5.2. Regressions: `test_D7_CreditPrice_*` in
+  `test/Cdp.t.sol` (4). Found by the sensory loop — D7 in `tools/sensory/hypothesis/DIAGNOSES.md`,
+  surfaced because it silently made the `conversion-rate` h1/h2/h9 creditPrice levers vacuous.

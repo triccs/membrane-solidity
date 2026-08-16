@@ -494,6 +494,33 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         falls back to `creditPriceSnapshot`.
     bytes32 public cdtDenom;
 
+    /// @notice Which tier of the credit-price ladder the controller is
+    ///         actually resolving to right now.
+    /// @dev    REMEDIATION (D7, 2026-08-15). `_creditPriceForController`
+    ///         degrades silently through three tiers, so a system whose CDT
+    ///         feed was never wired returns the peg constant and is
+    ///         INDISTINGUISHABLE — on-chain and to every off-chain probe —
+    ///         from a system whose live feed happens to read exactly 1.0.
+    ///         That is the D4 defect class (an unknown state rendering as a
+    ///         confident known one). The ladder itself is deliberately
+    ///         non-reverting (a broken oracle must not DoS borrow-rate
+    ///         refresh), so the remedy is an EXPLICIT SIGNAL rather than a
+    ///         revert: `creditPriceSource()` says which tier produced the
+    ///         number, and `DeployFullSystem._assertConformance` rejects a
+    ///         deploy that leaves it `Unconfigured`.
+    enum CreditPriceSource {
+        /// @dev `cdtDenom` and/or `oracle` unset — the CDT feed was never
+        ///      wired. The returned price is NOT a market observation.
+        Unconfigured,
+        /// @dev Live, price-safe, non-zero oracle reading. The only tier
+        ///      that represents an actual market price.
+        Oracle,
+        /// @dev Feed IS configured but currently unusable (circuit-breaker
+        ///      tripped, reverting, or zero) — served from
+        ///      `creditPriceSnapshot`, or from the peg when that is zero too.
+        OracleDegraded
+    }
+
     /// @notice Fixed-rate + peg-debt caps and bucket-amount ledger.
     /// @dev    REMEDIATION (Stream 3 / fixed-rate + peg-debt port).
     ///         Rust ref: `positions.rs:2972-2988` (defaults) +
@@ -4558,19 +4585,44 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         Wrapped in try/catch so a broken oracle CANNOT DoS
     ///         borrow-rate refresh (same defense-in-depth posture as the
     ///         Disco-aggregate readers above).
-    function _creditPriceForController() internal view returns (uint256) {
+    function _creditPriceForController() internal view returns (uint256 price) {
+        (price,) = _creditPriceWithSource();
+    }
+
+    /// @notice The credit price AND the tier that produced it.
+    /// @dev    REMEDIATION (D7). Same ladder as `_creditPriceForController`
+    ///         — identical prices, identical non-reverting posture — but it
+    ///         also reports WHY. `Unconfigured` means the CDT feed was never
+    ///         wired, so `price` is a default rather than an observation.
+    ///         Nothing in the protocol branches on the source; it exists so
+    ///         the deploy gate and off-chain probes can tell a real 1.0 from
+    ///         a fallback 1.0.
+    function _creditPriceWithSource() internal view returns (uint256, CreditPriceSource) {
         bytes32 denom = cdtDenom;
-        if (address(oracle) != address(0) && denom != bytes32(0)) {
+        bool configured = address(oracle) != address(0) && denom != bytes32(0);
+        if (configured) {
             try oracle.isPriceSafe(denom) returns (bool safe) {
                 if (safe) {
                     try oracle.getPrice(denom) returns (uint256 px, uint256) {
-                        if (px > 0) return px;
+                        if (px > 0) return (px, CreditPriceSource.Oracle);
                     } catch {}
                 }
             } catch {}
         }
-        if (creditPriceSnapshot != 0) return creditPriceSnapshot;
-        return CPC_TARGET_CREDIT_PRICE;
+        uint256 fallbackPrice = creditPriceSnapshot != 0 ? creditPriceSnapshot : CPC_TARGET_CREDIT_PRICE;
+        return (fallbackPrice, configured ? CreditPriceSource.OracleDegraded : CreditPriceSource.Unconfigured);
+    }
+
+    /// @notice Public view of the credit-price ladder: which tier is live and
+    ///         what it returns.
+    /// @dev    REMEDIATION (D7). `source == Unconfigured` is the deploy-wiring
+    ///         defect this was added to surface: the CPC is running on a
+    ///         constant and no error is raised anywhere. Asserted non-
+    ///         `Unconfigured` by `DeployFullSystem._assertConformance`.
+    /// @return source Tier that produced `price` (see {CreditPriceSource}).
+    /// @return price  The credit price the controller would use right now.
+    function creditPriceSource() external view returns (CreditPriceSource source, uint256 price) {
+        (price, source) = _creditPriceWithSource();
     }
 
     // REMEDIATION (W1 Stage 3, 2026-07-21): `_discoSupplyAggregates`,

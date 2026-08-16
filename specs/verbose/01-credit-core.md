@@ -168,7 +168,7 @@ Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
 | `currentAdaptiveRate` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:275. Live per-asset adaptive rate, written by `_refreshAdaptiveRate`. |
 | `creditPriceSnapshot` | `uint256` | `1e18` (constructor) | Cdp.sol:286. Governance fallback for CPC controller. |
 | `cpcTargetCreditPrice` | `uint256` | `1e18` (constructor) | Cdp.sol:289. CPC peg target. |
-| `cdtDenom` | `bytes32` | `0` | Cdp.sol:296. Key under which CDT price is registered in `oracle`. |
+| `cdtDenom` | `bytes32` | `0` | Cdp.sol:296. Key under which CDT price is registered in `oracle`. NOT a constructor param and NOT set by `initialize` — `setCdtDenom` is the only writer and MUST be called post-deploy, or the credit price silently pins to the peg (§7.5.2, D7). Deploy-gated by `DeployFullSystem._assertConformance`. |
 | `rateLastAccruedAt` | `mapping(bytes32 ⇒ uint64)` | empty | Cdp.sol:305. Per-asset last `_refreshAdaptiveRate` timestamp. |
 | `globalVenueBannedUntil` | `mapping(address ⇒ uint64)` | empty | REMEDIATION (Stream 4 / DV-2). Global venue-ban registry. Stamped to `now + VENUE_BAN_DURATION` by `markVenueLiquidationFailed`. Read by `registerDeploymentVenue` (rejection gate) and by `LiquidationEngine._step1_5_venueRecall` (skip-on-banned). |
 | `_trancheViewExternal` | `address` | `0` | Cdp.sol:558. Optional external view for §3 borrow cap; unused in current tests. |
@@ -1651,19 +1651,55 @@ function of the CDT credit price. `_creditPriceForController` and its
 oracle/snapshot fallback (§7.5.1) survive only for debt-valuation and
 solvency reads.]
 
-#### 7.5.1 Oracle priority and snapshot fallback (Cdp.sol:1893-1906)
+#### 7.5.1 Oracle priority and snapshot fallback (`_creditPriceWithSource`)
 
 ```
-1. If oracle != 0 AND cdtDenom != 0:
+1. configured := (oracle != 0 AND cdtDenom != 0)
+   If configured:
        try oracle.isPriceSafe(cdtDenom)        // try/catch — never DoS
        if safe: try oracle.getPrice(cdtDenom) → px
-            if px > 0: return px
-2. If creditPriceSnapshot != 0: return creditPriceSnapshot
-3. return cpcTargetCreditPrice                 // no-op the controller
+            if px > 0: return (px, Oracle)
+2. fallback := creditPriceSnapshot != 0 ? creditPriceSnapshot
+                                        : CPC_TARGET_CREDIT_PRICE
+3. return (fallback, configured ? OracleDegraded : Unconfigured)
 ```
 
 Both `try` wrappers catch any revert so a broken oracle cannot block
 the borrow path.
+
+#### 7.5.2 Credit-price source signal — `creditPriceSource()` [added 2026-08-15, D7]
+
+The ladder above degrades SILENTLY: with `cdtDenom == 0` it never
+consults the oracle and returns `creditPriceSnapshot` (constructor
+default `1e18`), which is byte-identical to a healthy feed reading
+exactly peg. Nothing reverts and nothing is emitted, so a system whose
+CDT feed was never wired is indistinguishable — on-chain and to every
+off-chain probe — from one running on a live market price.
+
+`creditPriceSource()` (`external view returns (CreditPriceSource, uint256)`)
+resolves the same ladder and additionally reports WHICH RUNG produced the
+number:
+
+| Tier | Meaning |
+| --- | --- |
+| `Unconfigured` | `cdtDenom` and/or `oracle` unset — the feed was never wired. The price is a default, NOT an observation. |
+| `Oracle` | Live, price-safe, non-zero reading. The only tier that is a real market price. |
+| `OracleDegraded` | Feed IS wired but currently unusable (circuit-breaker tripped, reverting, or zero) — served from the snapshot, or the peg when that is zero too. |
+
+Prices are unchanged by tier: this is a signal, not a behaviour change,
+and nothing in the protocol branches on it. The ladder stays
+non-reverting deliberately — a broken oracle must not DoS borrow-rate
+refresh — so the loud failure is moved to DEPLOY TIME instead:
+`DeployFullSystem._assertConformance` requires both
+`cdp.cdtDenom() != 0` and `source != Unconfigured`. `OracleDegraded` is
+deliberately distinct from `Unconfigured` so the gate does not fire on a
+healthy system whose feed is merely circuit-broken.
+
+**Deploy wiring (D7).** `cdtDenom` is NOT a `ConstructorParams` field and
+is NOT set by `initialize(...)`; `setCdtDenom` is its only writer. It
+must be called explicitly post-deploy — `DeployFullSystem._wire` does so
+alongside `setAssetToken`. Regressions: `test_D7_CreditPrice_*` in
+`test/Cdp.t.sol`.
 
 ### 7.6 Exponential smoothing (Taylor approximation of exp)
 

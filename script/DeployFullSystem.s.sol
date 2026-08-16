@@ -177,6 +177,47 @@ contract DeployFullSystem is Script {
     uint256 internal constant WETH_MAX_LTV = 80e16; // placeholder; re-derive per risk model
     uint256 internal constant WETH_THRESHOLD_TO_DELAY = 4e16;
 
+    // ── LAUNCH COLLATERAL (carry-trade GTM, 2026-08) ─────────────────────────
+    // Yield-bearing dollar basket. LTVs are competitor-anchored: Membrane's
+    // effective liquidation threshold = temp_ltv * (1 + threshold_to_delay), so
+    // temp_ltv 88% + 4% buffer ≈ 91.5%, matching the Morpho Blue LLTV tier these
+    // collaterals trade at today. Measured 8h-drawdown tails (lending-scan
+    // collateral_rank.json, 2026-08): sUSDS p99.9 = 0.4%, scrvUSD = 0.9% —
+    // both support the cap; the binding constraint is competitor parity, not risk.
+    // Onboarding is via addAssetAtInstantiate (owner path, no 90-day window);
+    // each asset's tranches start empty so no existing supplier is exposed.
+    //
+    // Activation gates (BOTH must land before enabling):
+    //  1. ORACLE — no deep UniV3 pool exists for these share tokens. Requires the
+    //     ERC-4626 unwrap adapter (share price x underlying UniV3 TWAP) wired as
+    //     an Oracle consumer; adapter must enforce the liquid/no-lock rule and a
+    //     share-price growth clamp (see ORACLE-4626-ADAPTER spec).
+    //  2. SUPPLY-CAP DECIMALS — _enforceSupplyCap compares RAW token units: an
+    //     absolute cap for a 6-decimal token (syrupUSDC: 10M = 1e13 < 1e18) is
+    //     silently reinterpreted as a ratio cap, and the ratio path sums raw
+    //     units across mixed-decimal assets. Normalize cap accounting before
+    //     listing any non-18-decimal collateral. Until fixed, syrupUSDC ships
+    //     DISABLED below.
+    //
+    // Mainnet token addresses (env-overridable; address(0) ⇒ asset skipped, so
+    // sim runs are unaffected):
+    //   SUSDS_TOKEN     0xa3931d71877C0E7A3148CB7Eb4463524FEc27fbD (18 dec)
+    //   SYRUPUSDC_TOKEN 0x80ac24aA929eaF5013f6436cdA2a7ba190f5Cc0b (6 dec — see gate 2)
+    //   SCRVUSD_TOKEN   0x0655977FEb2f289A4aB78af67BAB0d17aAb84367 (18 dec)
+    bytes32 internal constant SUSDS = bytes32("sUSDS");
+    uint256 internal constant SUSDS_MAX_LTV = 88e16; // threshold ≈ 91.5%
+    uint256 internal constant SUSDS_SUPPLY_CAP = 25_000_000e18; // absolute, raw 18-dec
+
+    bytes32 internal constant SYRUPUSDC = bytes32("syrupUSDC");
+    uint256 internal constant SYRUPUSDC_MAX_LTV = 86e16; // threshold ≈ 89.4%; exit-queue haircut
+    uint256 internal constant SYRUPUSDC_SUPPLY_CAP = 0; // BLOCKED on gate 2 (6-dec cap semantics)
+
+    bytes32 internal constant SCRVUSD = bytes32("scrvUSD");
+    uint256 internal constant SCRVUSD_MAX_LTV = 86e16; // threshold ≈ 89.4%; thinner venue
+    uint256 internal constant SCRVUSD_SUPPLY_CAP = 5_000_000e18; // absolute, raw 18-dec
+
+    uint256 internal constant LAUNCH_THRESHOLD_TO_DELAY = 4e16; // uniform 4%/8h window
+
     // Addresses captured during run() for the conformance gate + logging.
     struct Sys {
         MembraneToken cdt;
@@ -531,6 +572,18 @@ contract DeployFullSystem is Script {
         s.cdp.registerSupplyCap(WETH, type(uint128).max);
         s.cdp.setAssetToken(WETH, address(s.wethToken));
         s.cdp.setSellWallRouter(address(s.sellWall));
+        // D7 (2026-08-15): register the oracle key the credit-price ladder
+        // reads. `Cdp.ConstructorParams` has NO cdtDenom field and
+        // `Cdp.initialize` does not set it — `setCdtDenom` is the ONLY writer
+        // (Cdp.sol:1011) and, until this line, NOTHING in the repo called it.
+        // Leaving it zero does not revert: `_creditPriceForController` skips
+        // the oracle and silently serves `creditPriceSnapshot` (1e18), so
+        // every credit-price-dependent path runs on a constant that is
+        // indistinguishable from a live feed reading exactly peg. Asserted in
+        // `_assertConformance`. NOTE: the `cdtDenom: bytes32("CDT")` a few
+        // lines below the `new Cdp(...)` above is `Auction.Config`'s field,
+        // not the CDP's — that adjacency is what hid this.
+        s.cdp.setCdtDenom(bytes32("CDT"));
 
         // Auction: wire its bad-debt MBRN-sale sinks.
         s.auction.initialize(
@@ -557,6 +610,15 @@ contract DeployFullSystem is Script {
         );
         s.engine.setCdtToken(IERC20(address(s.cdt)));
         s.engine.setCollateralToken(WETH, IERC20(address(s.wethToken)));
+
+        // Launch collateral (carry GTM) — each asset onboards only when its
+        // token address is provided via env, so sims skip this entirely.
+        _onboardLaunchAsset(s, SUSDS, SUSDS_MAX_LTV, SUSDS_SUPPLY_CAP,
+            vm.envOr("SUSDS_TOKEN", address(0)));
+        _onboardLaunchAsset(s, SYRUPUSDC, SYRUPUSDC_MAX_LTV, SYRUPUSDC_SUPPLY_CAP,
+            vm.envOr("SYRUPUSDC_TOKEN", address(0)));
+        _onboardLaunchAsset(s, SCRVUSD, SCRVUSD_MAX_LTV, SCRVUSD_SUPPLY_CAP,
+            vm.envOr("SCRVUSD_TOKEN", address(0)));
 
         // Staking / Vesting / Governance one-shot wiring.
         s.staking.initialize(address(s.revdist));
@@ -624,6 +686,35 @@ contract DeployFullSystem is Script {
     ///      `liquidationConsumer`, and the ledger the depositor's bids live in.
     ///      There is NO recycle sink (owner, 2026-07-22: won collateral belongs
     ///      to the depositor). The engine's bytecode is UNCHANGED.
+    /// @notice Onboard one launch-collateral asset via the owner path (no
+    ///         90-day window). Skipped when `token == address(0)` (sim runs)
+    ///         or when the asset's supply cap is 0 (blocked pending a fix —
+    ///         see the LAUNCH COLLATERAL activation gates above).
+    /// @dev    Oracle wiring is NOT done here: each asset still needs its
+    ///         price source installed per checklist §C (for these share
+    ///         tokens, the ERC-4626 unwrap adapter) before borrowing works —
+    ///         getPrice() reverts until then, which is the intended failsafe.
+    function _onboardLaunchAsset(
+        Sys memory s,
+        bytes32 denom,
+        uint256 maxLtv,
+        uint256 supplyCap,
+        address token
+    ) internal {
+        if (token == address(0) || supplyCap == 0) return;
+        Collateral.AssetParams memory p;
+        p.denom = denom;
+        p.temp_ltv = maxLtv;
+        p.max_threshold_to_delay = LAUNCH_THRESHOLD_TO_DELAY;
+        p.oracle_source = address(s.oracle);
+        p.enabled = true;
+        s.collateral.addAssetAtInstantiate(p);
+        s.cdp.registerSupplyCap(denom, supplyCap);
+        s.cdp.setAssetToken(denom, token);
+        s.liqQueue.addQueue(denom, LQ_MAX_PREMIUM, LQ_BID_THRESHOLD, IERC20(token));
+        s.engine.setCollateralToken(denom, IERC20(token));
+    }
+
     function _wireLiquidationBackstop(Sys memory s) internal {
         // Adapter reports raw usable pot CDT (cdt.balanceOf(transmuter)); the
         // registry applies the HP-47 80% haircut + never-overstate clamp.
@@ -851,6 +942,24 @@ contract DeployFullSystem is Script {
         require(
             s.revdist.cdpContract() == address(s.cdp),
             "DEPLOY: revdist.cdpContract -- recordRevenue would reject the CDP"
+        );
+
+        // Credit-price source (D7). `Cdp.cdtDenom` is written by exactly one
+        // function (`setCdtDenom`) that no deploy path called before
+        // 2026-08-15, and a zero denom FAILS SILENTLY: the ladder in
+        // `_creditPriceForController` skips the oracle and returns
+        // `creditPriceSnapshot`/peg with no event and no revert. The whole
+        // system then values debt at a hardcoded 1.0 while presenting as
+        // oracle-driven. Assert both the raw key and the resolved tier — the
+        // tier check also catches a zero `oracle`, which degrades identically.
+        require(
+            s.cdp.cdtDenom() != bytes32(0),
+            "DEPLOY: cdp.cdtDenom unset -- credit price silently pinned to the peg, no revert anywhere"
+        );
+        (Cdp.CreditPriceSource cpSource,) = s.cdp.creditPriceSource();
+        require(
+            cpSource != Cdp.CreditPriceSource.Unconfigured,
+            "DEPLOY: cdp credit-price source Unconfigured -- CDT feed never wired"
         );
 
         // Transmuter ↔ CapController back-wire.
