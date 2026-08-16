@@ -93,80 +93,112 @@ library V3PoolSelector {
     /// @param  asset        asset to onboard
     /// @param  quoteTokens  reference quote tokens (e.g. USDC, USDT, DAI)
     /// @param  weth         WETH address used for 2-hop bridging
+    /// @dev Enumeration context threaded through the append helpers below.
+    ///      WHY a struct: the monolithic enumerate function's frame
+    ///      (quoteTokens/weth/asset/q/f1/f2/n + route buffers) overflows the
+    ///      Yul stack under coverage instrumentation even with
+    ///      `--ir-minimum` ("Variable expr_*_mpos is 1 too deep"). Boxing
+    ///      the shared state into one memory pointer keeps every helper
+    ///      frame shallow; behavior is unchanged.
+    struct EnumCtx {
+        IUniswapV3Factory fac;
+        address asset;
+        address weth;
+        uint24[4] fees;
+        Route[] buf;
+        uint256 n;
+    }
+
     function enumerateCandidateRoutes(
         address factory,
         address asset,
         address[] memory quoteTokens,
         address weth
     ) internal view returns (Route[] memory routes) {
-        // [STEP CR-1: count valid routes first so we can size the array.]
+        // [STEP CR-1: size the buffer up front.]
         // WHY: solidity dynamic-memory arrays are fixed at instantiation;
-        // we count then fill in two passes to avoid an unbounded push.
-        uint24[4] memory fees = [FEE_LOWEST, FEE_LOW, FEE_MEDIUM, FEE_HIGH];
+        // we over-allocate to the max matrix then shrink in CR-4.
+        EnumCtx memory ctx;
+        ctx.fac = IUniswapV3Factory(factory);
+        ctx.asset = asset;
+        ctx.weth = weth;
+        ctx.fees = [FEE_LOWEST, FEE_LOW, FEE_MEDIUM, FEE_HIGH];
+        ctx.buf = new Route[](
+            quoteTokens.length * ctx.fees.length // 1-hop
+                + quoteTokens.length * ctx.fees.length * ctx.fees.length // 2-hop matrix
+        );
+        // [/STEP CR-1]
 
-        uint256 maxRoutes = quoteTokens.length * fees.length // 1-hop
-            + quoteTokens.length * fees.length * fees.length; // 2-hop matrix
+        _appendDirectRoutes(ctx, quoteTokens); // [STEP CR-2]
+        _appendTwoHopRoutes(ctx, quoteTokens); // [STEP CR-3]
 
-        Route[] memory buf = new Route[](maxRoutes);
-        uint256 n = 0;
+        // [STEP CR-4: shrink to actual count.]
+        routes = new Route[](ctx.n);
+        for (uint256 i = 0; i < ctx.n; i++) {
+            routes[i] = ctx.buf[i];
+        }
+        // [/STEP CR-4]
+    }
 
-        IUniswapV3Factory fac = IUniswapV3Factory(factory);
-
-        // [STEP CR-2: direct pairs.]
+    /// @dev [STEP CR-2: direct pairs] `(asset, quote)` across the 4 fee tiers.
+    function _appendDirectRoutes(EnumCtx memory ctx, address[] memory quoteTokens) private view {
         for (uint256 q = 0; q < quoteTokens.length; q++) {
             address quote = quoteTokens[q];
-            if (quote == address(0) || quote == asset) continue;
-            for (uint256 f = 0; f < fees.length; f++) {
-                address pool = fac.getPool(asset, quote, fees[f]);
+            if (quote == address(0) || quote == ctx.asset) continue;
+            for (uint256 f = 0; f < ctx.fees.length; f++) {
+                address pool = ctx.fac.getPool(ctx.asset, quote, ctx.fees[f]);
                 if (pool == address(0)) continue;
                 // WHY: per-hop zeroForOne — true iff `asset` is the token0
                 // side of the pool. The TWAP math in Oracle uses this to
                 // decide whether to invert the tick→price reading.
-                bool isAssetToken0 = IUniswapV3PoolMinimal(pool).token0() == asset;
+                bool isAssetToken0 = IUniswapV3PoolMinimal(pool).token0() == ctx.asset;
 
-                buf[n].pools = _single(pool);
-                buf[n].fees = _singleFee(fees[f]);
-                buf[n].zeroForOne = _singleBool(isAssetToken0);
-                buf[n].length = 1;
-                n++;
+                ctx.buf[ctx.n].pools = _single(pool);
+                ctx.buf[ctx.n].fees = _singleFee(ctx.fees[f]);
+                ctx.buf[ctx.n].zeroForOne = _singleBool(isAssetToken0);
+                ctx.buf[ctx.n].length = 1;
+                ctx.n++;
             }
         }
-        // [/STEP CR-2]
+    }
 
-        // [STEP CR-3: 2-hop via WETH.]
-        // WHY: 2-hop max per spec §7 / Quint `hop_count_ok`.
-        if (weth != address(0) && weth != asset) {
-            for (uint256 q = 0; q < quoteTokens.length; q++) {
-                address quote = quoteTokens[q];
-                if (quote == address(0) || quote == asset || quote == weth) continue;
+    /// @dev [STEP CR-3: 2-hop via WETH] `(asset, WETH, quote)`; 2-hop max per
+    ///      spec §7 / Quint `hop_count_ok`.
+    function _appendTwoHopRoutes(EnumCtx memory ctx, address[] memory quoteTokens) private view {
+        if (ctx.weth == address(0) || ctx.weth == ctx.asset) return;
+        for (uint256 q = 0; q < quoteTokens.length; q++) {
+            address quote = quoteTokens[q];
+            if (quote == address(0) || quote == ctx.asset || quote == ctx.weth) continue;
 
-                for (uint256 f1 = 0; f1 < fees.length; f1++) {
-                    address pool1 = fac.getPool(asset, weth, fees[f1]);
-                    if (pool1 == address(0)) continue;
-                    bool isAssetToken0 = IUniswapV3PoolMinimal(pool1).token0() == asset;
+            for (uint256 f1 = 0; f1 < ctx.fees.length; f1++) {
+                address pool1 = ctx.fac.getPool(ctx.asset, ctx.weth, ctx.fees[f1]);
+                if (pool1 == address(0)) continue;
+                bool isAssetToken0 = IUniswapV3PoolMinimal(pool1).token0() == ctx.asset;
 
-                    for (uint256 f2 = 0; f2 < fees.length; f2++) {
-                        address pool2 = fac.getPool(weth, quote, fees[f2]);
-                        if (pool2 == address(0)) continue;
-                        bool isWethToken0 = IUniswapV3PoolMinimal(pool2).token0() == weth;
-
-                        buf[n].pools = _pair(pool1, pool2);
-                        buf[n].fees = _pairFee(fees[f1], fees[f2]);
-                        buf[n].zeroForOne = _pairBool(isAssetToken0, isWethToken0);
-                        buf[n].length = 2;
-                        n++;
-                    }
-                }
+                _appendSecondHops(ctx, quote, pool1, ctx.fees[f1], isAssetToken0);
             }
         }
-        // [/STEP CR-3]
+    }
 
-        // [STEP CR-4: shrink to actual count.]
-        routes = new Route[](n);
-        for (uint256 i = 0; i < n; i++) {
-            routes[i] = buf[i];
+    /// @dev [STEP CR-3 inner] second hop `(WETH, quote)` across the 4 fee tiers.
+    function _appendSecondHops(
+        EnumCtx memory ctx,
+        address quote,
+        address pool1,
+        uint24 fee1,
+        bool isAssetToken0
+    ) private view {
+        for (uint256 f2 = 0; f2 < ctx.fees.length; f2++) {
+            address pool2 = ctx.fac.getPool(ctx.weth, quote, ctx.fees[f2]);
+            if (pool2 == address(0)) continue;
+            bool isWethToken0 = IUniswapV3PoolMinimal(pool2).token0() == ctx.weth;
+
+            ctx.buf[ctx.n].pools = _pair(pool1, pool2);
+            ctx.buf[ctx.n].fees = _pairFee(fee1, ctx.fees[f2]);
+            ctx.buf[ctx.n].zeroForOne = _pairBool(isAssetToken0, isWethToken0);
+            ctx.buf[ctx.n].length = 2;
+            ctx.n++;
         }
-        // [/STEP CR-4]
     }
 
     // -----------------------------------------------------------------

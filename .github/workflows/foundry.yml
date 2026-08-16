@@ -319,11 +319,21 @@ jobs:
 
       - name: Coverage (summary)
         id: coverage
+        env:
+          # Lets production-codegen-specific pins (Recall.t.sol gas pins,
+          # RuleVaultFactory.t.sol EIP-170 pin) skip themselves — the
+          # --ir-minimum instrumented codegen invalidates those measurements.
+          # They stay enforced in the plain test job. Mirrors scripts/coverage.sh.
+          COVERAGE: "true"
         run: |
           set -o pipefail
           # lcov alongside summary: the percentage gate below reads the summary
           # table, the completeness gate reads lcov.info for its per-file records.
+          # --skip: the two monolithic deploy scripts overflow the Yul stack
+          # under coverage instrumentation; they are report-excluded already and
+          # gated by the deploy-conformance sims step. Mirrors scripts/coverage.sh.
           forge coverage --ir-minimum --no-match-coverage 'test/|script/' \
+            --skip DeployLiquidationCore.s.sol DeployFullSystem.s.sol \
             --report summary --report lcov \
             | tee coverage-summary.txt
 

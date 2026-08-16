@@ -240,7 +240,13 @@ contract CdpFixedRatePegDebtScript is Script {
         try cdp.increaseDebt(pid2, ATOM, 500e18, false, bad) { }
         catch (bytes memory rdata) {
             bytes4 sel;
-            assembly { sel := mload(add(rdata, 32)) }
+            // memory-safe: reads the first word of an in-bounds `bytes` array.
+            // The annotation matters beyond style — an un-annotated block
+            // disables `memoryguard` for the enclosing Yul object, which
+            // blocks stack-to-memory spilling and made this function the
+            // "No memoryguard was present" stack-too-deep under
+            // `forge coverage --ir-minimum`.
+            assembly ("memory-safe") { sel := mload(add(rdata, 32)) }
             require(sel == Cdp.FixedRateCapExceeded.selector, "Scenario 5: wrong revert selector");
             reverted = true;
         }

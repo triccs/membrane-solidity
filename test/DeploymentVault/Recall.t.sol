@@ -189,6 +189,12 @@ contract DeploymentVaultRecallTest is DVFixture {
     }
 
     function test_Gas_RepayUserDebt_WorstCase() public {
+        // Gas pin is production-codegen-specific: `forge coverage --ir-minimum`
+        // (optimizer off + instrumentation) measures ~510k against the 500k
+        // Cdp.VENUE_CALL_GAS_LIMIT pin. Skip under the coverage run (COVERAGE
+        // exported by scripts/coverage.sh + the foundry.yml coverage step);
+        // the pin stays enforced in the plain `forge test` job.
+        if (vm.envOr("COVERAGE", false)) return;
         _seedTransmuterCdt(200_000e18);
         _seedTransmuterPaired(200_000e18);
         _deposit(vaultUsdc, ALICE, 100_000e18);
