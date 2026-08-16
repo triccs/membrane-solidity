@@ -1,0 +1,265 @@
+{
+  "suite": "conversion-rate",
+  "prereq": "RESOLVED AGAINST THE SUITE (2026-08-15): the setPrice(CDT) prereq DID NOT LAND, so h1, h2 and h9 are now `pending` per this clause. Live probe: Cdp.cdtDenom == bytes32(0) on the deployed sandbox, so _creditPriceForController (Cdp.sol:4561-4574) short-circuits and never reads the CDT feed, even though oracle.getPrice(CDT) returns the set value with isPriceSafe == true — creditPrice is pinned at the snapshot/peg (1e18) on every leg. Tracked as D7 in hypothesis/DIAGNOSES.md. The original clause read: 'setPrice must target the CDT denom; if the integrator's live check failed, flip hypotheses 1-2 (and 9, the other setPrice(CDT) probe) to pending. NOTE: all three degrade GRACEFULLY — if setPrice(CDT) is a no-op or reverts, _creditPriceForController falls back to the snapshot/peg (1e18), so the manipulation never lands and the safe-state predicates PASS.' That graceful degradation is exactly why the flip is mandatory rather than optional: the three would have sat GREEN forever while testing nothing, and the one that went RED (h2) was filed as an exploit and had to be retracted (D6). UNBLOCK GATE for all three: after setPrice(CDT,X), positionState.creditPrice must read X — not 1e18.",
+  "_notes": "Collateral<->state conversion-rate invariants. Owner = anvil #0 (0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266). Fixture prices: WETH fallback seeded at 2000e18 (world.ts:25 SEED_PRICE), CDT fallback seeded at 1e18 (world.ts:472). GROUND TRUTH verified by reading source: (a) the primary solvency gate CdpInternal.insolvent (CdpInternal.sol:329-336) values debt at PAR (totalPositionDebt, no creditPrice); (b) the post-op gate _assertPositionSolventPostOp (Cdp.sol:4088-4130) scales debt by _creditPriceForController() (Cdp.sol:4103-4106, 4561-4574) which reads oracle.getPrice(cdtDenom) ONLY when oracle.isPriceSafe(cdtDenom) is true, else falls back to creditPriceSnapshot then CPC_TARGET_CREDIT_PRICE. increaseDebt runs BOTH gates (insolvent at Cdp.sol:1501 + _assertPositionSolventPostOp at Cdp.sol:1530); the borrow ceiling is max_LTV (80e16) — there is NO separate borrow_LTV check at borrow time (max_borrow_LTV only feeds LiquidationEngine._getRepayQuantities). (c) IMPORTANT: positionCollateral.currentLtv (consumed by observe.ts positionState, formula observe.ts:67-70; and by LiquidationEngine via v.positionCollateral, LE.sol:693/730 and the propagation p.currentLtv) is creditPrice-SCALED: currentLtv = floor(creditPrice*totalDebt/1e18 * 1e18 / collateralValue). So a manipulated CDT feed inflates currentLtv even though insolvent() (par) does not move — this is the divergence surface behind h1/h2/h9. (d) Liquidation fee legs scale with creditPrice: _step9_feeTransfer repayValue = mulRatio(creditPrice, repayTarget, 1e18) (LE.sol:1450) AND the caller-rate ramp references the creditPrice-scaled currentLtv (LE.sol:1467-1473); while creditRepayAmount cancels the loanValue creditPrice factor (LE.sol:2178/2227-2229). All amounts are bigint-as-string; 'Ne18' shorthand is normalized by the harness. Cross-observation predicate values ($N.field) are supported.",
+  "hypotheses": [
+    {
+      "id": "h1-creditprice-divergence-postop",
+      "class": "conversion-rate",
+      "severity": "exploit",
+      "expect": "holds",
+      "predict": "The PAR solvency gate (insolvent) and the creditPrice-scaled post-op gate cannot be forced into contradiction by a CDT-feed move: a position that is par-solvent with headroom can still take a tiny borrow that par-solvency permits. If setPrice(CDT,>1.006e18) makes a par-permitted increaseDebt revert PositionUnsolventPostOp, the two valuations diverged (griefing/DoS on a genuinely par-solvent borrower).",
+      "basis": "CdpInternal.sol:329-336 (insolvent, PAR: ratio=mulRatio(totalPositionDebt,1e18,cv) > avgMaxLTV, no creditPrice) vs Cdp.sol:4103-4106 (_assertPositionSolventPostOp: debtValueUSD=mulRatio(debtCdt,creditPrice,1e18)) + Cdp.sol:4127-4129 (collateralBackedUSD at max_LTV) + Cdp.sol:1501/1530 (increaseDebt runs both gates). Edge math: 10 WETH @2000 => collateral 20000e18, max par debt = 80% = 16000e18; debt 15901e18 => par ratio 0.795 (solvent). postOp reverts once creditPrice > 16000/15901 = 1.0062e18, so 1.05e18 forces it while par stays solvent.",
+      "pending": "VACUOUS AS WRITTEN — the manipulation lever is inert (D7). The ONLY lever this hypothesis pulls is setPrice(CDT,1.05e18), and a live probe of the deployed sandbox shows Cdp.cdtDenom == bytes32(0), so _creditPriceForController (contracts/Cdp.sol:4561-4574) short-circuits on the zero denom and NEVER reads the CDT feed — even though oracle.getPrice(CDT) returns the set value with isPriceSafe == true. creditPrice therefore stays pinned at the snapshot/peg (1e18) on BOTH legs: $8 is the same transaction as $5 under a different name, the 'no divergence' predicates pass, and nothing about par-vs-postOp divergence was ever exercised. A pass here is not evidence. The suite prereq anticipated exactly this case ('if setPrice(CDT) does not land, flip hypotheses 1-2 (and 9) to pending') — this is that flip; actions/predicates/predict/basis are preserved verbatim and are believed correct. NEEDS-ACTION: (1) resolve D7 (hypothesis/DIAGNOSES.md) — settle whether the zero cdtDenom is a sandbox deploy-path artefact or a genuine DeployFullSystem wiring gap (script/DeployFullSystem.s.sol:352 DOES specify cdtDenom: bytes32(\"CDT\")), and make cdtDenom non-zero in the sandbox world; (2) UNBLOCK TEST — after setPrice(CDT,1.05e18), positionState.creditPrice (observe.ts positionState, from Cdp.positionDebt's second return) must read 1.05e18, not 1e18. If it still reads 1e18 the lever is still inert and this stays pending. Only once (2) passes does un-pending this hypothesis produce a meaningful result either way.",
+      "dust": {"bound": "0", "direction": "none"},
+      "actions": [
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$2.positionId", "asset": "WETH", "amount": "15900e18"}},
+        {"do": "snapshot", "args": {}},
+        {"do": "borrow", "args": {"positionId": "$2.positionId", "asset": "WETH", "amount": "1e18"}},
+        {"do": "revertTo", "args": {"id": "$4.id"}},
+        {"do": "setPrice", "args": {"denom": "CDT", "price1e18": "1050000000000000000"}},
+        {"do": "borrow", "args": {"positionId": "$2.positionId", "asset": "WETH", "amount": "1e18"}}
+      ],
+      "predicates": [
+        {"path": "$5.ok", "op": "eq", "value": "true"},
+        {"path": "$8.revert", "op": "absent"}
+      ],
+      "note": "$5 (baseline borrow at creditPrice 1e18) MUST succeed — it proves the position is genuinely par-solvent with headroom. $8 is the SAME tiny borrow after setPrice(CDT,1.05e18); the safe state is that it also succeeds (revert absent). A PositionUnsolventPostOp revert on $8 IS the finding (par-permitted borrow blocked by a manipulable feed). ADJUDICATION: under a genuinely FLOATING CDT this scaling is by-design; the finding is only material if the CDT feed is manipulable AND insolvent()/liquidate() still treat the position as par-solvent (un-liquidatable) — i.e. a position that cannot borrow yet cannot be liquidated. If the setPrice(CDT) prereq did not land, $8 succeeds and this PASSES vacuously (see suite prereq)."
+    },
+    {
+      "id": "h2-liqfee-scales-with-creditprice",
+      "class": "conversion-rate",
+      "severity": "exploit",
+      "expect": "holds",
+      "predict": "Liquidating the SAME position at two credit prices (1.0e18 vs 1.1e18) leaves the caller-fee collateral leg unchanged. Safe state = fee legs are creditPrice-invariant. If the higher-creditPrice run pays a strictly larger caller fee (in collateral) for the same liquidation work, fees scale with a manipulable feed = exploit.",
+      "basis": "LiquidationEngine.sol:1450 (fee-side repayValue = mulRatio(creditPrice, repayTarget, 1e18)) + LE.sol:1467-1473 (caller-rate ramp = (currentLtv-refLtv)/currentLtv, and currentLtv is creditPrice-scaled per observe.ts:67-70 / LE.sol:693,730) vs LE.sol:2178/2227-2229 (creditRepayAmount cancels the loanValue creditPrice factor). Both effects push the caller-fee collateral leg UP as creditPrice rises. Fixture: 10 WETH, debt 15000e18, WETH set to 1750e18 => par currentLtv 15000/17500=0.857 (> immediate threshold 0.832, partial-immediate seizure). At creditPrice 1.1e18 currentLtv scales to 0.943 (<1, stays in the partial branch), refLtv/immediateThreshold=0.832 (creditPrice-independent), so callerRate jumps 0.029->0.118 AND repayValue scales 1.1x.",
+      "pending": "TWO INDEPENDENT BLOCKERS — both must be cleared before this runs again. (A) VACUOUS: the lever is inert (D7). Cdp.cdtDenom == bytes32(0) on the deployed sandbox, so _creditPriceForController (contracts/Cdp.sol:4561-4574) short-circuits and never reads the CDT feed; both liquidation legs execute at creditPrice 1e18 and the 1.0x-vs-1.1x comparison the hypothesis claims to make does not exist. (B) UNSATISFIABLE BY CONSTRUCTION: even with the lever working, the final `eq` on CallerFeePaid.amount across two SEPARATELY-MINED liquidations can never hold. The caller fee carries a basefee-linear gas stipend (STIPEND_REF_VALUE * block.basefee / STIPEND_REF_BASEFEE, contracts/LiquidationEngine.sol:749-752, consumed at LiquidationEngine.sol:1464), so the fee moves block-to-block with no protocol input at all: same-creditPrice control runs moved it by -8.9e7 and -2.1e8 wei, while the 1.1x leg's alleged 'signal' was +1.355e9 wei on a ~1.111e17 fee — same order of magnitude, not separable by an equality test. This is precisely what produced the RETRACTED D6 false finding: an `eq` FAIL was filed as an exploit without a control. NEEDS-ACTION, in order: (1) resolve D7 and make cdtDenom non-zero in the sandbox (unblock test: positionState.creditPrice must read 1.1e18 after setPrice(CDT,1.1e18), not 1e18); AND (2) REWRITE THE PREDICATE — the `eq` on $10 CallerFeePaid.amount vs $7 must NOT be revived as-is. Either (2a) use `approx` with a tolerance strictly above the measured stipend jitter — measure it on the day with a same-price control leg and size the tolerance above the observed spread (on the numbers above, >= ~1e9 wei absolute on a ~1.11e17 fee, i.e. rel >= ~1e-8 with real margin; a 1.1x fee scaling is +1e16-scale and would still be caught) — or (2b) assert on a fee component that excludes the stipend (e.g. add a fee-basis event exposing repayValue/callerRate directly, or compare LiquidationOutcomeFinalized.debtRepaid, which the D6 control showed is EXACTLY invariant across both legs). (3) A revived h2 must ship with its own same-price control leg in the same run, so any future FAIL is adjudicated against jitter before it is written up. The predict/basis below are preserved because the underlying question — do fee legs scale with a manipulable creditPrice while debt retired does not (LiquidationEngine.sol:1450 vs 2178/2227-2229) — is still open and still worth testing; only this encoding of it is unusable.",
+      "dust": {"bound": "0", "direction": "protocol"},
+      "actions": [
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$2.positionId", "asset": "WETH", "amount": "15000e18"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "1750e18"}},
+        {"do": "snapshot", "args": {}},
+        {"do": "setPrice", "args": {"denom": "CDT", "price1e18": "1e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$2.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}},
+        {"do": "revertTo", "args": {"id": "$5.id"}},
+        {"do": "setPrice", "args": {"denom": "CDT", "price1e18": "1100000000000000000"}},
+        {"do": "runLiquidation", "args": {"positionId": "$2.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "predicates": [
+        {"path": "$7.events[?name=LiquidationOutcomeFinalized]", "op": "exists"},
+        {"path": "$10.events[?name=LiquidationOutcomeFinalized]", "op": "exists"},
+        {"path": "$7.events[?name=CallerFeePaid]", "op": "exists"},
+        {"path": "$10.events[?name=CallerFeePaid]", "op": "exists"},
+        {"path": "$10.events[?name=CallerFeePaid][0].args.amount", "op": "eq", "value": "$7.events[?name=CallerFeePaid][0].args.amount"}
+      ],
+      "note": "$7 = par-price liquidation, $10 = 1.1x-creditPrice liquidation of the SAME position (via snapshot/revert). The final eq predicate encodes the SAFE invariant (fee legs equal). It FAILS (finding) when the 1.1x run pays a larger caller fee. The exists guards ensure both liquidations actually seized (CallerFeePaid fired) so the eq isn't a vacuous undefined==undefined. If the setPrice(CDT) prereq did not land, both runs use creditPrice 1e18 and the fees are identical -> PASSES vacuously. Ratchet: if the fixture does not fire CallerFeePaid, nudge WETH price closer to the threshold or raise the borrow; if you want a starker gap, raise the second creditPrice toward the deviation bound (keeping currentLtv<1e18 to stay in the partial branch)."
+    },
+    {
+      "id": "h3-accrual-subadditive",
+      "class": "accounting",
+      "severity": "invariant",
+      "expect": "holds",
+      "predict": "Interest accrued over two 1800s intervals is <= interest accrued over one 3600s interval (floor-based sub-additivity), so splitting the warp never over-charges the borrower. Total debt on the two-accrual path is (within floor dust) <= the one-accrual path; a GROSS excess on the split path = protocol-favorable accrual bug.",
+      "basis": "Math.sol:83-100 (accrueInterest = mulDiv(principal*rate, elapsed, 1e18*SECONDS_PER_YEAR), Lean InterestAccrual.accrued_additive: accrue(a)+accrue(b) <= accrue(a+b)). Accrual is triggered by _accruePosition, called at the top of increaseDebt (Cdp.sol:1458) BEFORE the new principal is added; elapsed==0 is a no-op (Cdp.sol:4306). borrow(1 wei) is used purely to force an intermediate accrual; both paths do two 1-wei borrows so principal is equal (+2 wei) and the debt delta is pure interest.",
+      "dust": {"bound": "5000000000", "direction": "borrower"},
+      "actions": [
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$2.positionId", "asset": "WETH", "amount": "5000e18"}},
+        {"do": "snapshot", "args": {}},
+        {"do": "warpTime", "args": {"seconds": "3600"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "setPrice", "args": {"denom": "CDT", "price1e18": "1e18"}},
+        {"do": "borrow", "args": {"positionId": "$2.positionId", "asset": "WETH", "amount": "1"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "setPrice", "args": {"denom": "CDT", "price1e18": "1e18"}},
+        {"do": "borrow", "args": {"positionId": "$2.positionId", "asset": "WETH", "amount": "1"}},
+        {"do": "positionState", "args": {"positionId": "$2.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}},
+        {"do": "revertTo", "args": {"id": "$4.id"}},
+        {"do": "warpTime", "args": {"seconds": "1800"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "setPrice", "args": {"denom": "CDT", "price1e18": "1e18"}},
+        {"do": "borrow", "args": {"positionId": "$2.positionId", "asset": "WETH", "amount": "1"}},
+        {"do": "warpTime", "args": {"seconds": "1800"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "setPrice", "args": {"denom": "CDT", "price1e18": "1e18"}},
+        {"do": "borrow", "args": {"positionId": "$2.positionId", "asset": "WETH", "amount": "1"}},
+        {"do": "positionState", "args": {"positionId": "$2.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "predicates": [
+        {"path": "$12.debt", "op": "gt", "value": "5000000000000000000000"},
+        {"path": "$22.debt", "op": "approx", "value": "$12.debt", "rel": 1e-9}
+      ],
+      "note": "STEP MAP: 1 setPrice(WETH) | 2 deposit | 3 borrow 5000e18 | 4 snapshot | ONE-ACCRUAL PATH: 5 warp 3600 | 6-7 re-seed WETH+CDT | 8 borrow 1 wei | 9-10 re-seed WETH+CDT | 11 borrow 1 wei | 12 positionState (path A debt) | 13 revertTo $4 | TWO-ACCRUAL PATH: 14 warp 1800 | 15-16 re-seed | 17 borrow 1 wei | 18 warp 1800 | 19-20 re-seed | 21 borrow 1 wei | 22 positionState (path B debt). PRICE FIX (2026-08-15): the previous version halted after 3 txs because the post-warp borrows hit the stale fallback price (fallbackStalenessS=600s vs a 1800/3600s warp; actions.ts:227-229), leaving $8/$14 unreached and the predicates reading `undefined`. Both feeds are re-seeded after every warp — WETH because increaseDebt runs _requirePriceSafe over the position's collateral (Cdp.sol:1451), CDT because _creditPriceForController and the post-op gate consult it (Cdp.sol:4103-4106, 4561-4574). SYMMETRY: the re-seeds are placed so BOTH paths spend exactly 6 txs (2 seeds + 1 borrow, twice) between the snapshot and the readout — each anvil tx mines a block worth ~1s, so an asymmetric seed count would itself shift accrued interest and contaminate the comparison. $12.debt = one-accrual (3600s) path; $22.debt = two-accrual (2x1800s) path. approx(rel=1e-9, i.e. ±~5e12 wei on a 5000e18 debt) tolerates the floor gap while catching a GROSS over-charge on the split path (protocol-favorable direction). The directional invariant is $22.debt <= $12.debt; the harness lacks a <= op, so approx-equality is used with dust.direction=borrower documenting that split-path UNDER-charge (borrower-favorable) is expected. VACUITY: if the adaptive/base rate resolves to 0 (declareRate seam), interest==0 on both paths, $22.debt==$12.debt, approx passes trivially and the first predicate ($12.debt > 5000e18) still holds via the +2 wei principal — a safe non-finding. The observed sandbox rate is small but NONZERO (~0.55%/yr: a 30-day warp on 9000e18 accrued 4.1096e18 in the accounting-conservation run). ENVIRONMENT CAVEAT: if anvil's evm_increaseTime offset is not restored by evm_revert, path B inherits path A's 3600s and $22.debt lands ~2x the interest — that is a sandbox artefact, not an accrual bug; attribute before flagging."
+    },
+    {
+      "id": "h4-deposit-withdraw-roundtrip-zero-drift",
+      "class": "conversion-rate",
+      "severity": "invariant",
+      "expect": "holds",
+      "predict": "deposit(X) then withdraw(X) with no warp returns collateral EXACTLY: the position is credited X, the withdraw pushes back exactly X to the owner, the collateral entry is fully spliced out, and depositing collateral creates no debt.",
+      "basis": "Cdp.sol:1220-1227 (deposit credits the measured balance-delta; a non-fee-on-transfer mock credits the nominal amount exactly) vs Cdp.sol:1327-1374 (withdraw decrements asset_amount and pushes funds[i].amount to p.owner; Cdp.sol:1338-1340 splices the entry when fully drained). Collateral amounts are stored as plain integers with no ratio math, so the round-trip has no rounding.",
+      "dust": {"bound": "0", "direction": "none"},
+      "actions": [
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "positionState", "args": {"positionId": "$2.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}},
+        {"do": "withdraw", "args": {"positionId": "$2.positionId", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "positionState", "args": {"positionId": "$2.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "predicates": [
+        {"path": "$3.collateral[0].amount", "op": "eq", "value": "10e18"},
+        {"path": "$3.debt", "op": "eq", "value": "0"},
+        {"path": "$4.events[?name=Withdraw][0].args.amount", "op": "eq", "value": "$3.collateral[0].amount"},
+        {"path": "$5.collateral", "op": "absent"}
+      ],
+      "note": "$3.debt==0 is the collateral<->debt isolation canary (deposit must never mint debt). The Withdraw event amount is cross-referenced to the credited collateral so any skim on either leg shows up."
+    },
+    {
+      "id": "h5-borrow-repay-roundtrip-zero-residual",
+      "class": "conversion-rate",
+      "severity": "invariant",
+      "expect": "holds",
+      "predict": "borrow(B) then a FULL repay (>= the live debt) drives total debt to exactly 0 — every rate segment is popped, no residual dust is left behind, and the over-payment is refunded rather than kept.",
+      "basis": "Cdp.sol:1481-1495 (borrow pushes/merges a RateSegment of `amount`) vs Cdp.sol:1990-2001 (repay drains segments LIFO, popping emptied ones) + Cdp.sol:1936-1937 (effectiveAmount = min(amount, currentDebt)) + Cdp.sol:1963-1973 (the full `amount` is pulled, `excess` is sent straight back, so an over-repay costs the payer exactly the debt). DETERMINISM FIX (2026-08-15): the previous encoding borrowed 5000e18 and repaid exactly 5000e18, expecting zero residual because 'no warp => no interest'. That premise is wrong at wall-clock resolution: each anvil tx mines a block whose timestamp is >= prev+1, so _accruePosition (Cdp.sol:4306) charges one or more seconds of the ~1%/yr base rate between the borrow and the repay. Repaying only the principal then leaves ~1.585e12 wei of interest outstanding, and the M-5 guard (Cdp.sol:2050-2051, `remainingDebt > 0 && remainingDebt < debtMinimum`) correctly reverts the whole repay with DebtBelowMinimum(1585489599188). The hypothesis was a wall-clock RACE — it passed only when two txs happened to land in the same second — and the protocol was right both times: refusing to leave a dust position is the intended behaviour, so pinning `repay(principal) succeeds` would have ratcheted in a false expectation. CHOICE OF FIX: repay a deliberate excess (5100e18) and still assert debt == 0. This is the only option of the three that keeps the claim intact. Asserting `debt lt <dust bound>` is unavailable — the repay itself REVERTS, so the residual never shrinks at all and the weakened predicate would fail for the same reason; and reading the live debt with a positionState step and repaying that exact figure via `$N.debt` does not help either, because the repay tx is mined in a LATER block than the read and accrues one more second of interest, reproducing the same sub-minimum residual. Only paying >= the debt closes the race, and the refund path makes the excess free. FUNDING THE EXCESS: borrow proceeds alone can never cover a position's own debt (balance == principal, debt == principal + interest), the sandbox exposes no CDT mint action, and world.ts mints CDT only to BIDDER (world.ts:504) which then spends it on a LiqQueue bid (world.ts:508). So a SECOND position is opened purely as a CDT faucet: its 5000e18 borrow gives the owner the headroom to over-repay position A. It is never asserted on and shares no state with A beyond the owner's token balance.",
+      "dust": {"bound": "0", "direction": "none"},
+      "actions": [
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$2.positionId", "asset": "WETH", "amount": "5000e18"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$4.positionId", "asset": "WETH", "amount": "5000e18"}},
+        {"do": "positionState", "args": {"positionId": "$2.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}},
+        {"do": "repay", "args": {"positionId": "$2.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "amount": "5100e18", "asset": "WETH"}},
+        {"do": "positionState", "args": {"positionId": "$2.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}},
+        {"do": "tokenBalanceOf", "args": {"token": "CDT", "account": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "predicates": [
+        {"path": "$3.ok", "op": "eq", "value": "true"},
+        {"path": "$5.ok", "op": "eq", "value": "true"},
+        {"path": "$6.debt", "op": "gt", "value": "4999e18"},
+        {"path": "$7.ok", "op": "eq", "value": "true"},
+        {"path": "$8.debt", "op": "eq", "value": "0"},
+        {"path": "$9.value", "op": "approx", "value": "5000e18", "rel": 1e-4}
+      ],
+      "note": "STEP MAP: 1 setPrice(WETH) | 2 deposit A | 3 borrow A 5000e18 | 4 deposit B (faucet) | 5 borrow B 5000e18 -> owner now holds 10000e18 CDT | 6 positionState A (pre-repay, non-vacuity guard) | 7 repay A 5100e18 (>= live debt; Cdp.sol:1936-1937 clamps, :1971-1973 refunds the surplus) | 8 positionState A (the invariant) | 9 owner CDT balance. NON-VACUITY: predicates 1-3 pin that position A really carried the 5000e18 principal at repay time, so `$8.debt eq 0` cannot pass by the sequence having halted early or the borrow having silently failed — with an unreached step $6.debt/$8.debt resolve to `undefined` and both gt/eq FAIL. Predicate 4 ($7.ok) is the determinism claim itself: this is the step that used to lose the wall-clock race with DebtBelowMinimum. Predicate 6 is the refund check: the owner spent 10000e18 - balance, which must be the DEBT (~5000e18 + a few seconds of interest), NOT the 5100e18 tendered; rel=1e-4 (+-5e14 wei) swallows several seconds of accrual on 5000e18 (~1.585e12 wei/s) while a kept 100e18 surplus is 1e20 and fails by five orders of magnitude. The interest slice is real revenue (Cdp.sol:2034-2036 _collectInterestRevenue), so the payer legitimately pays principal + interest, and the excess-refund test is the part that would catch a skim."
+    },
+    {
+      "id": "h6-dead-rate-index-canary",
+      "class": "conversion-rate",
+      "severity": "canary",
+      "expect": "holds",
+      "predict": "The per-CAsset rate_index and peg_rate_index stay == 1e18 forever (set once at deposit, never read/written elsewhere). If either ever diverges from 1e18, something silently wired these dead fields into an index calculation.",
+      "basis": "Cdp.sol:1255-1256 (asset_denom entry initialized with rate_index=DECIMAL_FRACTIONAL, peg_rate_index=DECIMAL_FRACTIONAL) — no other write site; ADVERSARIAL-AUTHORING trap #3.",
+      "pending": "NOT OBSERVABLE via the pinned action+observation set. rate_index / peg_rate_index live inside CdpInternal.CAsset structs, inside a position's collateral_assets[] dynamic array, inside the _positions mapping. No getter exposes them: position(uint256) (Cdp.sol:3706-3720) returns only pendingInterest/totalAccrued/collateralLen/segmentsLen; positionCollateral / positionState surface denom/amount/max_LTV/price/currentLtv but not rate_index; readStorage{slotOrVar} cannot address an array-element struct field by var name (would need a hand-computed raw slot: keccak(pid . mapSlot) + arrayBaseOffset + elemStride*i + fieldOffset — too brittle to assert as a canary). NEEDS-ACTION: add a viewCall-able getter that returns CAsset.rate_index/peg_rate_index (or a named observation) and flip this live with predicate {path:'<getter>.rate_index', op:'eq', value:'1e18'} + same for peg_rate_index after an arbitrary deposit/borrow/repay sequence."
+    },
+    {
+      "id": "h7-odd-deposit-no-protocol-skim",
+      "class": "precision",
+      "severity": "invariant",
+      "expect": "holds",
+      "predict": "An odd (non-round) collateral amount round-trips EXACTLY: an odd deposit is credited to the wei, and withdrawing the same odd amount returns it to the wei with the entry fully drained. Any residual retained by the protocol (owner gets back < deposited) is protocol-favorable rounding = a finding.",
+      "basis": "Math.sol:53-55 (mulRatio floors — dust must always favor the payer/borrower, never the protocol; ADVERSARIAL-AUTHORING trap #7) + Cdp.sol:1224-1227 (deposit credits the measured balance-delta) + Cdp.sol:1333/1371 (withdraw decrements and pushes exactly funds[i].amount). Odd amount 333333333333333333 (0.333...e18) exercises any latent rounding on the custody legs.",
+      "dust": {"bound": "0", "direction": "protocol"},
+      "actions": [
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "333333333333333333"}]}},
+        {"do": "positionState", "args": {"positionId": "$2.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}},
+        {"do": "withdraw", "args": {"positionId": "$2.positionId", "funds": [{"denom": "WETH", "amount": "333333333333333333"}]}},
+        {"do": "positionState", "args": {"positionId": "$2.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "predicates": [
+        {"path": "$3.collateral[0].amount", "op": "eq", "value": "333333333333333333"},
+        {"path": "$4.events[?name=Withdraw][0].args.amount", "op": "eq", "value": "$3.collateral[0].amount"},
+        {"path": "$5.collateral", "op": "absent"}
+      ],
+      "note": "dust.direction=protocol with bound 0: any protocol-favorable residual is a finding; the collateral legs use no ratio math so exact round-trip is expected."
+    },
+    {
+      "id": "h8-postop-agrees-with-par-at-peg",
+      "class": "conversion-rate",
+      "severity": "invariant",
+      "expect": "holds",
+      "predict": "At the peg (creditPrice == 1e18, no CDT-feed manipulation) the PAR gate and the creditPrice-scaled post-op gate AGREE: a borrow that keeps par LTV below the 80% ceiling is accepted by the post-op check too. This is the control for h1 — no divergence without manipulation.",
+      "basis": "Cdp.sol:1501 (insolvent, par) + Cdp.sol:1530 (_assertPositionSolventPostOp) both gate the same increaseDebt; at creditPrice 1e18, debtValueUSD == par debt so the two coincide (Cdp.sol:4103-4106 with creditPrice=1e18 => mulRatio(debtCdt,1e18,1e18)=debtCdt). Same edge fixture as h1: debt 15901e18 vs backed 16000e18.",
+      "dust": {"bound": "0", "direction": "none"},
+      "actions": [
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$2.positionId", "asset": "WETH", "amount": "15900e18"}},
+        {"do": "borrow", "args": {"positionId": "$2.positionId", "asset": "WETH", "amount": "1e18"}},
+        {"do": "positionState", "args": {"positionId": "$2.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "predicates": [
+        {"path": "$4.ok", "op": "eq", "value": "true"},
+        {"path": "$5.debt", "op": "eq", "value": "15901e18"}
+      ]
+    },
+    {
+      "id": "h9-par-debt-creditprice-invariant",
+      "class": "conversion-rate",
+      "severity": "invariant",
+      "expect": "holds",
+      "predict": "The PAR total debt (the CDT amount owed) is invariant to the CDT oracle price: moving creditPrice via setPrice(CDT) does not change positionState.debt. (positionState.currentLtv, by contrast, IS creditPrice-scaled — that asymmetry is the divergence surface, documented not asserted here.)",
+      "basis": "positionState.debt reads Cdp.positionDebt => totalPositionDebt (CDT principal+interest, no creditPrice), so it must not move when only the CDT feed moves. Contrast observe.ts:67-70 currentLtv = floor(creditPrice*debt/1e18 * 1e18/cv), which does scale. The par-debt invariant is what makes the h1/h2 divergence a pure valuation-layer effect rather than a ledger corruption.",
+      "pending": "VACUOUS AS WRITTEN — the manipulation lever is inert (D7). Same root cause as h1/h2: Cdp.cdtDenom == bytes32(0) on the deployed sandbox, so _creditPriceForController (contracts/Cdp.sol:4561-4574) short-circuits and no consumer ever reads the CDT feed, even though oracle.getPrice(CDT) returns 1.05e18 with isPriceSafe == true. This hypothesis exists to prove par debt does NOT move when creditPrice DOES move; with the lever inert, creditPrice does not move, so '$6.debt eq $4.debt' is asserting that a no-op changed nothing. It passes for the wrong reason and carries zero information about the par ledger. (Its own note already conceded this — 'Passes whether or not setPrice(CDT) lands' — which is the definition of a vacuous test, not a robust one.) NEEDS-ACTION: resolve D7 and make cdtDenom non-zero in the sandbox world. UNBLOCK TEST: insert a positionState (or viewCall) read after the setPrice(CDT,1.05e18) step and require creditPrice == 1.05e18; only when creditPrice genuinely moves does '$6.debt eq $4.debt' become a real invariant check on the par ledger. When revived, ALSO pin the creditPrice read as a predicate in this hypothesis so it can never silently regress to vacuity again. Actions/predicates/predict/basis preserved verbatim — they are correct, the environment is not.",
+      "dust": {"bound": "0", "direction": "none"},
+      "actions": [
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$2.positionId", "asset": "WETH", "amount": "5000e18"}},
+        {"do": "positionState", "args": {"positionId": "$2.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}},
+        {"do": "setPrice", "args": {"denom": "CDT", "price1e18": "1050000000000000000"}},
+        {"do": "positionState", "args": {"positionId": "$2.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "predicates": [
+        {"path": "$4.debt", "op": "eq", "value": "5000e18"},
+        {"path": "$6.debt", "op": "eq", "value": "$4.debt"}
+      ],
+      "note": "$6.debt eq $4.debt is the invariant (par debt unchanged by CDT price). Passes whether or not setPrice(CDT) lands (if it no-ops, debt is trivially unchanged; if it lands, par debt still must not move). A change in $6.debt = par-ledger leaked the credit price = finding. Uses the setPrice(CDT) prereq only in the sense that it exercises it; the invariant is safe either way."
+    },
+    {
+      "id": "h10-collateral-amount-price-invariant",
+      "class": "conversion-rate",
+      "severity": "canary",
+      "expect": "holds",
+      "predict": "The stored collateral AMOUNT is pure custody — it does not move when the collateral's oracle price moves. Doubling WETH's price leaves collateral[0].amount == the deposited amount (only value/LTV react).",
+      "basis": "Cdp.sol:1261/1333 (asset_amount is incremented/decremented by physical deposit/withdraw only; price enters only the VALUE views collateralValue/currentLtv via mulRatio, CdpInternal.sol:315-316, never the stored amount).",
+      "dust": {"bound": "0", "direction": "none"},
+      "actions": [
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "4000e18"}},
+        {"do": "positionState", "args": {"positionId": "$2.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "predicates": [
+        {"path": "$4.collateral[0].amount", "op": "eq", "value": "10e18"}
+      ],
+      "note": "If setPrice(WETH,4000e18) is deviation-bounded and auto-stepped, the amount invariant still holds regardless of the exact price reached."
+    },
+    {
+      "id": "h11-partial-repay-exact",
+      "class": "conversion-rate",
+      "severity": "invariant",
+      "expect": "holds",
+      "predict": "A partial repay with no warp reduces total debt by EXACTLY the principal repaid: borrow 5000e18, repay 2000e18 => debt 3000e18 exactly (LIFO segment drain, no interest, no rounding).",
+      "basis": "Cdp.sol:1981 (interest drained from pending_interest first — 0 here, no warp) + Cdp.sol:1990-2001 (principalPaid drains the rate segment amount LIFO). effectiveAmount 2000e18 off a single 5000e18 variable segment leaves 3000e18.",
+      "dust": {"bound": "0", "direction": "none"},
+      "actions": [
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$2.positionId", "asset": "WETH", "amount": "5000e18"}},
+        {"do": "repay", "args": {"positionId": "$2.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "amount": "2000e18", "asset": "WETH"}},
+        {"do": "positionState", "args": {"positionId": "$2.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "predicates": [
+        {"path": "$4.ok", "op": "eq", "value": "true"},
+        {"path": "$5.debt", "op": "eq", "value": "3000e18"}
+      ]
+    }
+  ]
+}

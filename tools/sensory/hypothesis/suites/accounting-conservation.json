@@ -1,0 +1,195 @@
+{
+  "suite": "accounting-conservation",
+  "_notes": "Conservation-law adversarial suite for the debt/collateral ledgers. GROUND TRUTH verified by reading contracts (2026-08-15): (1) genesis basket cdt_minted == 0 in this deploy (DeployFullSystem.s.sol:324) so the genesis offset is 0, BUT the sandbox fixture itself mints 500000e18 CDT outside the debt system (world.ts:503-504, a standing LiqQueue bid held by BIDDER 0x3C44Cdd…; world.ts:486 also grants the sandbox swap router CDT MINTER_ROLE). The naive absolute form `cdt.totalSupply() == Debt.basket.cdt_minted` therefore ALWAYS fails here by exactly 500000e18 (observed 2026-08-15: 508004109589041095890410 vs 8004109589041095890410) and is NOT a defect. The correct invariant is the DELTA — every change in totalSupply equals the change in cdt_minted (Debt.sol:65-74 genesisCdtMinted, :283 mintBorrow +=, :360 decreaseOutstanding -=) — encoded in the hypotheses as a start pin plus an exact post-borrow lockstep, since harness.ts predicates have no arithmetic op. This is the CORRECT invariant (false-positive trap #1): NOT supply == Σ(principal+interest) — accrued interest goes to pending_revenue and is NEVER minted (Debt.sol:217-231, :248-256; Cdp.sol repay burns ONLY principalPortion at 1965-1966). (2) WETH is a POOLED denom, not custodied (Cdp.sol:443 isCustodiedDenom default false; deploy never calls setCustodiedDenom) so the pooled custody invariant `tokenBalanceOf(WETH,Cdp) == Σ position WETH collateral` applies (trap #2). Deposit pulls to the CDP's own balance (Cdp.sol:1224-1226), withdraw sends from it (Cdp.sol:1369-1372). (3) WETH supply cap = type(uint128).max ~ 3.4028e38, ABSOLUTE mode (DeployFullSystem.s.sol:572; Cdp.sol:4260-4263) — reachable by deposits of 2e38 then a second 2e38 (cumulative 4e38 > cap). No ratio-mode cap (cap<=1e18) is registered anywhere in the sandbox. ADDRESSES: owner0=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 (anvil #0), acct2=0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC (anvil #2, unlocked). tokenBalanceOf account 'Cdp' is the CDP contract name in world.json (adjust the key if the integrator named it differently). EXTERNAL-CDT NOTE: the only CDT source in the sandbox is borrow (mintBorrow); paying a position's interest permanently moves that CDT to the RevenueDistributor, so a borrower can never self-fund full closure — the full-close hypotheses (H2,H7) buffer the interest with a SEPARATE open position's CDT held by the same owner. PRICE NOTE: warpTime stales the WETH fallback price (~600s); repay resolves NO prices (trap #6) so post-warp repay is fine, but withdraw/borrow DO resolve prices and need a setPrice re-seed after a warp (H6).",
+  "hypotheses": [
+    {
+      "id": "cdt-supply-tracks-cdt_minted",
+      "class": "accounting",
+      "severity": "invariant",
+      "expect": "holds",
+      "predict": "CDT supply moves in LOCKSTEP with Debt.basket.cdt_minted, offset by the constant 500000e18 the SANDBOX mints outside the debt system (world.ts:503-504). After two borrows totalling 9000e18: supply == 500000e18 + 9000e18 and cdt_minted == 9000e18 exactly (equal deltas). After an interest-accruing warp and a partial repay both sides fall together — the interest that accrued lives in pending_revenue and was NEVER minted, so it appears in neither side.",
+      "basis": "Debt.sol:65-74 (genesisCdtMinted, ==0 here per DeployFullSystem.s.sol:324); mintBorrow increments cdt_minted by exactly the minted amount (Debt.sol:280-287); decreaseOutstanding decrements by exactly the retired principal (Debt.sol:358-363); interest is booked to pending_revenue via recordAccruedInterest and never minted (Debt.sol:217-231). CORRECT form of false-positive trap #1. SANDBOX-SEED CORRECTION (2026-08-15): the naive absolute form `totalSupply == cdt_minted` is WRONG HERE and always fails by exactly 500000e18 — world.ts:503-504 mints 500000e18 CDT to BIDDER (0x3C44Cdd…) to seed a standing LiqQueue bid, and world.ts:486 grants the sandbox swap router CDT MINTER_ROLE. That CDT is outside the debt system, so the invariant is the DELTA (ΔtotalSupply == Δcdt_minted), asserted here as start-pin + exact post-borrow lockstep + directional post-repay. PRICE: setPrice(WETH) is the FIRST action because the fixture never seeds the oracle at hypothesis start and a peer suite's warpTime can leave the fallback stale (fallbackStalenessS=600s, actions.ts:227-229); WETH and CDT are BOTH re-seeded after the warp because borrow/withdraw and the post-op solvency gate resolve prices.",
+      "dust": {"bound": "0", "direction": "none"},
+      "actions": [
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "mintCollateral", "args": {"denom": "WETH", "to": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "amount": "1000e18"}},
+        {"do": "tokenTotalSupply", "args": {"token": "CDT"}},
+        {"do": "debtBasket", "args": {}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$5.positionId", "asset": "WETH", "amount": "5000e18"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$7.positionId", "asset": "WETH", "amount": "4000e18"}},
+        {"do": "tokenTotalSupply", "args": {"token": "CDT"}},
+        {"do": "debtBasket", "args": {}},
+        {"do": "warpTime", "args": {"seconds": "2592000"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "setPrice", "args": {"denom": "CDT", "price1e18": "1e18"}},
+        {"do": "repay", "args": {"positionId": "$5.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "amount": "2000e18", "asset": "WETH"}},
+        {"do": "debtBasket", "args": {}},
+        {"do": "tokenTotalSupply", "args": {"token": "CDT"}}
+      ],
+      "predicates": [
+        {"path": "$3.value", "op": "eq", "value": "500000e18"},
+        {"path": "$4.cdt_minted", "op": "eq", "value": "0"},
+        {"path": "$9.value", "op": "eq", "value": "509000e18"},
+        {"path": "$10.cdt_minted", "op": "eq", "value": "9000e18"},
+        {"path": "$16.value", "op": "lt", "value": "$9.value"},
+        {"path": "$15.cdt_minted", "op": "lt", "value": "$10.cdt_minted"},
+        {"path": "$15.cdt_minted", "op": "gt", "value": "$4.cdt_minted"}
+      ],
+      "note": "STEP MAP: 1 setPrice(WETH) | 2 mintCollateral | 3 START supply | 4 START basket | 5 deposit P1 | 6 borrow 5000e18 | 7 deposit P2 | 8 borrow 4000e18 | 9 MID supply | 10 MID basket | 11 warp 30d | 12 setPrice(WETH) | 13 setPrice(CDT) | 14 repay 2000e18 on P1 | 15 END basket | 16 END supply. $3/$4 pin the sandbox's out-of-band CDT (500000e18 seed, cdt_minted 0). $9/$10 are the exact lockstep check: both sides moved by exactly 9000e18, which IS the conservation claim with the seed offset made explicit. $15/$16 are directional because the principal/interest split of the 2000e18 repay is not a literal. HARNESS LIMIT: a true `(end-start) == (end-start)` predicate is not expressible — harness.ts supports only exists/absent/eq/lt/gt/approx/reverts with no arithmetic, so the delta must be encoded as literal pins. NEEDS-ACTION (harness owner): add a delta/arithmetic predicate form so seed-offset invariants can be stated exactly without fixture-constant literals."
+    },
+    {
+      "id": "interest-not-minted-principal-roundtrip",
+      "class": "accounting",
+      "severity": "invariant",
+      "expect": "holds",
+      "predict": "Borrow on a test position, warp so interest accrues, then FULLY repay it (funding the interest slice from a separate buffer position's CDT held by the same owner). cdt_minted returns exactly to its pre-test-borrow value — only the principal was ever counted — and pending_revenue returns to its pre-test value because the interest was booked then settled 1:1.",
+      "basis": "Cdp.repay burns ONLY principalPortion (Cdp.sol:1957-1958 split, 1965-1966 burn) and forwards the interest slice as real revenue (Cdp.sol:2034-2036); the credit ledger is decremented by principalPaid only, never by the interest-inclusive amount (Cdp.sol:1983-1990 H1 note, 2040 _retireDebt -> Debt.decreaseOutstanding Debt.sol:358-363). pending_revenue += then -= the same per-position interest (Debt.sol:219 recordAccruedInterest, :251 settleRevenue). Encodes trap #2: the interest portion required externally-circulating CDT (the buffer).",
+      "dust": {"bound": "1e12", "direction": "borrower"},
+      "actions": [
+        {"do": "mintCollateral", "args": {"denom": "WETH", "to": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "amount": "1000e18"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$2.positionId", "asset": "WETH", "amount": "5000e18"}},
+        {"do": "debtBasket", "args": {}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$5.positionId", "asset": "WETH", "amount": "3000e18"}},
+        {"do": "warpTime", "args": {"seconds": "2592000"}},
+        {"do": "repay", "args": {"positionId": "$5.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "amount": "8000e18", "asset": "WETH"}},
+        {"do": "debtBasket", "args": {}}
+      ],
+      "predicates": [
+        {"path": "$9.cdt_minted", "op": "eq", "value": "$4.cdt_minted"},
+        {"path": "$9.pending_revenue", "op": "eq", "value": "$4.pending_revenue"}
+      ]
+    },
+    {
+      "id": "pooled-weth-custody-conservation",
+      "class": "accounting",
+      "severity": "invariant",
+      "expect": "holds",
+      "predict": "For the POOLED denom WETH, the CDP contract's own WETH balance tracks the sum of position collateral exactly: after depositing W1 into P1 and W2 into P2 (per-position collateral equals the deposits), then withdrawing both, the CDP's WETH balance returns to its pre-deposit value. No WETH is stranded in or leaked from the pool.",
+      "basis": "WETH is not custodied (Cdp.sol:443 isCustodiedDenom default false; deploy never calls setCustodiedDenom). Deposit pulls to the CDP's own balance and credits collateral_assets[].asset_amount by the balance-delta (Cdp.sol:1224-1226, 1252/1261); withdraw sends from the CDP's balance (Cdp.sol:1369-1372). positionCollateral amounts read c.asset_amount raw (Cdp.sol:3777-3807). Custodied denoms (USDC) route to a per-position clone (Cdp.sol:1221-1222, 3243-3253) — NOT tested here (trap #2).",
+      "dust": {"bound": "0", "direction": "none"},
+      "actions": [
+        {"do": "mintCollateral", "args": {"denom": "WETH", "to": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "amount": "1000e18"}},
+        {"do": "tokenBalanceOf", "args": {"token": "WETH", "account": "Cdp"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "12e18"}]}},
+        {"do": "positionState", "args": {"positionId": "$3.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "7e18"}]}},
+        {"do": "positionState", "args": {"positionId": "$5.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}},
+        {"do": "withdraw", "args": {"positionId": "$3.positionId", "funds": [{"denom": "WETH", "amount": "12e18"}]}},
+        {"do": "withdraw", "args": {"positionId": "$5.positionId", "funds": [{"denom": "WETH", "amount": "7e18"}]}},
+        {"do": "tokenBalanceOf", "args": {"token": "WETH", "account": "Cdp"}}
+      ],
+      "predicates": [
+        {"path": "$4.collateral[0].amount", "op": "eq", "value": "12e18"},
+        {"path": "$6.collateral[0].amount", "op": "eq", "value": "7e18"},
+        {"path": "$9.value", "op": "eq", "value": "$2.value"}
+      ]
+    },
+    {
+      "id": "supply-cap-absolute-crossing-reverts",
+      "class": "accounting",
+      "severity": "invariant",
+      "expect": "reverts",
+      "predict": "Two deposits that each individually pass but cumulatively exceed the absolute WETH supply cap: the first deposit of 2e38 succeeds (below the ~3.4028e38 cap), the SECOND deposit of 2e38 (cumulative ~4e38) reverts SupplyCapExceeded on the crossing deposit.",
+      "basis": "Deposit increments sc.current then enforces the cap in the same call (Cdp.sol:1270-1271); absolute-mode branch reverts SupplyCapExceeded when sc.current > sc.cap (Cdp.sol:4260-4263). WETH cap == type(uint128).max (3.4028e38), absolute mode, registered at DeployFullSystem.s.sol:572. 2e38 < cap < 4e38.",
+      "dust": {"bound": "0", "direction": "none"},
+      "actions": [
+        {"do": "mintCollateral", "args": {"denom": "WETH", "to": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "amount": "4e38"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "2e38"}]}},
+        {"do": "deposit", "args": {"positionId": "$2.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "2e38"}]}}
+      ],
+      "predicates": [
+        {"path": "$2.ok", "op": "eq", "value": "true"},
+        {"path": "$3", "op": "reverts", "value": "SupplyCapExceeded"}
+      ]
+    },
+    {
+      "id": "supply-cap-ratio-bootstrap-unenforced",
+      "class": "accounting",
+      "severity": "canary",
+      "expect": "holds",
+      "pending": true,
+      "pending_reason": "NEEDS-ACTION: ratio-mode supply cap (cap <= 1e18) is UNREACHABLE in the sandbox. Only WETH has a cap and it is type(uint128).max (absolute, DeployFullSystem.s.sol:572). The three launch assets with configured caps (sUSDS/scrvUSD) are absolute-mode and are NOT onboarded without *_TOKEN env vars (early-return at DeployFullSystem.s.sol:692). Reaching the ratio branch's total==0 bootstrap escape (Cdp.sol:4272) — where the very first deposit into a ratio-capped asset is unenforced because basketTotal is still 0 — requires governance to registerSupplyCap with cap<=1e18 for a live asset, which is not in the action set. To make this runnable: add a governance registerSupplyCap action, or seed a ratio-capped asset at deploy.",
+      "basis": "Cdp.sol:4266-4274 ratio branch; the `if (total == 0) return;` bootstrap escape at Cdp.sol:4272 skips enforcement when no capped collateral exists yet.",
+      "actions": [],
+      "predicates": []
+    },
+    {
+      "id": "no-value-creation-multiaccount",
+      "class": "accounting",
+      "severity": "invariant",
+      "expect": "holds",
+      "predict": "Across two independent accounts each running deposit/borrow, plus a partial repay and a partial withdraw, no CDT is conjured: the CDT supply DELTA equals the cdt_minted DELTA. After the two borrows (9000e18 total) supply is up by exactly 9000e18 and cdt_minted is exactly 9000e18; the partial repay pulls both down together. cdt_minted ends strictly above the pre-activity baseline, confirming real net debt was created and the check is non-vacuous.",
+      "basis": "Only mintBorrow mints CDT and it moves cdt_minted in lockstep (Debt.sol:280-287); only decreaseOutstanding burns principal from the counter (Debt.sol:358-363); interest is never minted (Debt.sol:217-231). deposit/repay are permissionless, borrow/withdraw are owner-gated (Cdp.sol:1425/1396 — trap #5), exercised here from two senders. SANDBOX-SEED CORRECTION (2026-08-15, observed run 17-56-03Z): the previous absolute form `totalSupply == cdt_minted` failed 508004109589041095890410 vs 8004109589041095890410 — a flat 500000e18 gap that is NOT a protocol defect. world.ts:503-504 mints exactly 500000e18 CDT to BIDDER (0x3C44Cdd…) to seed a standing LiqQueue bid so liquidations have a counterparty, and world.ts:486 grants the sandbox swap router CDT MINTER_ROLE. That CDT never passed through mintBorrow, so absolute equality is the WRONG invariant in this sandbox; the correct one is Δsupply == Δcdt_minted, encoded below as a start pin + an exact post-borrow lockstep + directional post-repay checks.",
+      "dust": {"bound": "0", "direction": "none"},
+      "actions": [
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "mintCollateral", "args": {"denom": "WETH", "to": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "amount": "1000e18"}},
+        {"do": "mintCollateral", "args": {"denom": "WETH", "to": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC", "amount": "1000e18"}},
+        {"do": "tokenTotalSupply", "args": {"token": "CDT"}},
+        {"do": "debtBasket", "args": {}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$6.positionId", "asset": "WETH", "amount": "5000e18"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC", "funds": [{"denom": "WETH", "amount": "10e18"}], "sender": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}},
+        {"do": "borrow", "args": {"positionId": "$8.positionId", "asset": "WETH", "amount": "4000e18", "sender": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}},
+        {"do": "tokenTotalSupply", "args": {"token": "CDT"}},
+        {"do": "debtBasket", "args": {}},
+        {"do": "warpTime", "args": {"seconds": "2592000"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "setPrice", "args": {"denom": "CDT", "price1e18": "1e18"}},
+        {"do": "repay", "args": {"positionId": "$6.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "amount": "1000e18", "asset": "WETH"}},
+        {"do": "withdraw", "args": {"positionId": "$8.positionId", "funds": [{"denom": "WETH", "amount": "2e18"}], "sender": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}},
+        {"do": "debtBasket", "args": {}},
+        {"do": "tokenTotalSupply", "args": {"token": "CDT"}}
+      ],
+      "predicates": [
+        {"path": "$4.value", "op": "eq", "value": "500000e18"},
+        {"path": "$5.cdt_minted", "op": "eq", "value": "0"},
+        {"path": "$10.value", "op": "eq", "value": "509000e18"},
+        {"path": "$11.cdt_minted", "op": "eq", "value": "9000e18"},
+        {"path": "$18.value", "op": "lt", "value": "$10.value"},
+        {"path": "$17.cdt_minted", "op": "lt", "value": "$11.cdt_minted"},
+        {"path": "$17.cdt_minted", "op": "gt", "value": "$5.cdt_minted"}
+      ],
+      "note": "STEP MAP: 1 setPrice(WETH) | 2-3 mintCollateral (both accounts) | 4 START supply | 5 START basket | 6 deposit A | 7 borrow 5000e18 (A) | 8 deposit B | 9 borrow 4000e18 (B) | 10 MID supply | 11 MID basket | 12 warp 30d | 13 setPrice(WETH) | 14 setPrice(CDT) | 15 repay 1000e18 (A) | 16 withdraw 2e18 (B) | 17 END basket | 18 END supply. $4/$5 pin the out-of-band sandbox CDT (500000e18) and the genesis offset (0). $10/$11 are the exact conservation check: two borrows across two senders moved supply and cdt_minted by the SAME 9000e18. $17/$18 are directional because the repay's principal/interest split is not a literal (observed: 1000e18 repay retired ~995.89e18 of principal, the rest was interest that was never minted). HARNESS LIMIT: harness.ts predicates have no arithmetic (exists/absent/eq/lt/gt/approx/reverts only), so `(endSupply-startSupply) == (endMinted-startMinted)` cannot be written directly; the literal pins are the closest exact encoding. NEEDS-ACTION (harness owner): add a delta predicate form."
+    },
+    {
+      "id": "repay-excess-refund-conservation",
+      "class": "accounting",
+      "severity": "canary",
+      "expect": "holds",
+      "predict": "Over-repaying a position (amount far above its debt, funded from a buffer position) retires exactly its principal and no more: the excess is refunded, not burned against cdt_minted, and cdt_minted returns exactly to the post-buffer-borrow level. The protocol never over-decrements or double-counts the surplus.",
+      "basis": "repay clamps effectiveAmount to currentDebt and computes excess (Cdp.sol:1936-1937); the full inbound amount is pulled then the surplus is refunded (Cdp.sol:1963, 1971-1973); only principalPaid decrements the ledgers (Cdp.sol:2040 _retireDebt -> Debt.decreaseOutstanding Debt.sol:358-363, saturating). Guards against the excess being burned/over-retired.",
+      "dust": {"bound": "0", "direction": "none"},
+      "actions": [
+        {"do": "mintCollateral", "args": {"denom": "WETH", "to": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "amount": "1000e18"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$2.positionId", "asset": "WETH", "amount": "5000e18"}},
+        {"do": "debtBasket", "args": {}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$5.positionId", "asset": "WETH", "amount": "3000e18"}},
+        {"do": "warpTime", "args": {"seconds": "2592000"}},
+        {"do": "repay", "args": {"positionId": "$5.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "amount": "8000e18", "asset": "WETH"}},
+        {"do": "debtBasket", "args": {}}
+      ],
+      "predicates": [
+        {"path": "$8.events[?name=Repaid]", "op": "exists"},
+        {"path": "$9.cdt_minted", "op": "eq", "value": "$4.cdt_minted"}
+      ]
+    },
+    {
+      "id": "rate-index-dead-fields-stay-fractional",
+      "class": "accounting",
+      "severity": "canary",
+      "expect": "holds",
+      "pending": true,
+      "pending_reason": "NEEDS-ACTION: not observable with the current vocabulary. rate_index / peg_rate_index on each CAsset are DEAD fields — set once to DECIMAL_FRACTIONAL (1e18) at position creation (Cdp.sol:1255-1256) and never read or written elsewhere (grep of contracts/ finds only the struct decl CdpInternal.sol:44-45 and that single write). The correct canary (false-positive trap #3) is 'they stay == 1e18 forever; if that ever changes, something silently wired them.' But no view getter exposes them: positionCollateral returns ratios[] (LTV ratios, not rate_index), and readStorage of a struct-in-dynamic-array-in-mapping slot is not reliably expressible. To make this runnable: add a viewCall target that returns collateral_assets[i].rate_index (e.g. a getter), then assert eq 1e18 after deposit/borrow/warp/repay.",
+      "basis": "Cdp.sol:1255-1256 (set to MembraneConstants.DECIMAL_FRACTIONAL at creation); CdpInternal.sol:44-45 (struct fields); no other read/write in Cdp.sol/CdpInternal.sol/LiquidationEngine.sol.",
+      "actions": [],
+      "predicates": []
+    }
+  ]
+}

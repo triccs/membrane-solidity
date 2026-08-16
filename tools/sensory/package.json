@@ -1,0 +1,12 @@
+{
+  "name": "membrane-sensory",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "regen": "node --experimental-strip-types regen.ts",
+    "serve": "node --experimental-strip-types mcp/server.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0"
+  }
+}

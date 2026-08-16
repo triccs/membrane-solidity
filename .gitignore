@@ -7,3 +7,12 @@
 
 # bytecode cache from scripts/check-selector-conformance.py
 scripts/__pycache__/
+
+# sensory system (Phase 1)
+tools/sensory/graph.db*
+tools/sensory/build/
+tools/sensory/node_modules/
+tools/sensory/.regen.log
+tools/sensory/sandbox/world.json
+tools/sensory/hypothesis/runs/
+tools/sensory/.run.lock

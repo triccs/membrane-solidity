@@ -1,0 +1,84 @@
+{
+  "suite": "invariants",
+  "_notes": "Randomized-sequence invariant hypotheses. The harness generates a deterministic mulberry32 sequence from `seed` (never Math.random), executes it, and evaluates the named invariant (path 'inv:<name>') after EVERY step ('never exceeds' => per-step, not just end-of-run). Reverted mutating actions are observations that leave state unchanged and do not violate an invariant. Owner is anvil account #0. Invariant checkers live in harness.ts keyed by name; bases below prove the protocol claims each.",
+  "hypotheses": [
+    {
+      "id": "solvency-holds-after-borrow-or-withdraw",
+      "predict": "after every SUCCESSFUL increaseDebt/withdraw, the touched position is solvent: currentLtv <= avgMaxLtv (price drops and warps may break it later, and that is not a violation)",
+      "basis": "Cdp.sol:1488 `if (CdpInternal.insolvent(...)) revert InsolventAfterAction();` (insolvent = debt*1e18/collateralValue > avgMaxLtv, CdpInternal.sol:326-336) plus the independent post-op re-check Cdp.sol:4086-4088 `if (debtValueUSD > collateralBackedUSD) revert PositionUnsolventPostOp`. Spec: specs/SPEC_MAP.md:249 CDP.inv_position_solvent_before_mint. It is a precondition on the mutating action, not an always-true system property, so the invariant is asserted only immediately after a successful borrow/withdraw.",
+      "fuzz": {
+        "seed": 1337,
+        "steps": 24,
+        "actions": [
+          {"do": "deposit", "weight": 2, "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": {"rand": ["1e18", "20e18"]}}]}},
+          {"do": "borrow", "weight": 3, "args": {"positionId": "$pos", "asset": "WETH", "amount": {"rand": ["1e18", "3000e18"]}}},
+          {"do": "repay", "weight": 2, "args": {"positionId": "$pos", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "amount": {"rand": ["1e17", "500e18"]}, "asset": "WETH"}},
+          {"do": "withdraw", "weight": 1, "args": {"positionId": "$pos", "funds": [{"denom": "WETH", "amount": {"rand": ["1e17", "2e18"]}}]}},
+          {"do": "setPrice", "weight": 1, "args": {"denom": "WETH", "price1e18": {"rand": ["1200e18", "2500e18"]}}}
+        ]
+      },
+      "predicates": [
+        {"path": "inv:solvency", "op": "eq", "value": "true"}
+      ]
+    },
+    {
+      "id": "borrow-mints-exactly-amount",
+      "predict": "every SUCCESSFUL increaseDebt of `amount` mints exactly `amount` CDT (CDT totalSupply delta == amount); interest accrual mints nothing",
+      "basis": "Debt.mintBorrow (Debt.sol:262-286) increments basket.cdt_minted (Debt.sol:283) then Tokenfactory.mint(cdt,recipient,amount) (Debt.sol:286), called only from increaseDebt (Cdp.sol:1508, 1742). Interest is booked as basket.pending_revenue with NO mint (Debt.sol:217-221 via Cdp._accruePosition Cdp.sol:4283-4288), so totalSupply tracks principal 1:1 per borrow. Do NOT assert totalSupply==Σ debt globally (interest breaks it); this delta-per-borrow identity is the exact-strict claim. specs/SPEC_MAP.md:604 inv_cdt_monetary_conservation. Requires a CDT totalSupply sensor (readStorage); the checker returns 'unobservable' (non-failing) if D does not expose it.",
+      "fuzz": {
+        "seed": 424242,
+        "steps": 20,
+        "actions": [
+          {"do": "deposit", "weight": 2, "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": {"rand": ["2e18", "20e18"]}}]}},
+          {"do": "borrow", "weight": 3, "args": {"positionId": "$pos", "asset": "WETH", "amount": {"rand": ["1e18", "1500e18"]}}},
+          {"do": "repay", "weight": 1, "args": {"positionId": "$pos", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "amount": {"rand": ["1e17", "400e18"]}, "asset": "WETH"}}
+        ]
+      },
+      "predicates": [
+        {"path": "inv:mint-parity", "op": "eq", "value": "true"}
+      ]
+    },
+    {
+      "id": "healthy-debt-implies-collateral",
+      "predict": "no HEALTHY position ever holds debt > 0 with zero collateral (bad-debt / wiped positions are unhealthy and excluded)",
+      "basis": "Follows from collateral-backed solvency Cdp.sol:4078-4086 (collateralBackedUSD = Σ amount*price/1e18*maxLtv/1e18 must cover debt for a solvent position). A wiped-out position may carry residual debt with no collateral, but is unhealthy (currentLtv > avgMaxLtv) — that is the bad-debt waterfall's domain (specs/BAD_DEBT_WATERFALL.md), so the invariant binds only healthy positions.",
+      "fuzz": {
+        "seed": 9001,
+        "steps": 26,
+        "actions": [
+          {"do": "deposit", "weight": 2, "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": {"rand": ["1e18", "15e18"]}}]}},
+          {"do": "borrow", "weight": 3, "args": {"positionId": "$pos", "asset": "WETH", "amount": {"rand": ["1e18", "2000e18"]}}},
+          {"do": "repay", "weight": 1, "args": {"positionId": "$pos", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "amount": {"rand": ["1e17", "500e18"]}, "asset": "WETH"}},
+          {"do": "setPrice", "weight": 2, "args": {"denom": "WETH", "price1e18": {"rand": ["1100e18", "2400e18"]}}},
+          {"do": "runLiquidation", "weight": 1, "args": {"positionId": "$pos", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+        ]
+      },
+      "predicates": [
+        {"path": "inv:no-debt-without-collateral", "op": "eq", "value": "true"}
+      ]
+    },
+    {
+      "id": "all-three-under-mixed-load",
+      "predict": "under a longer mixed sequence (deposit/borrow/repay/withdraw/setPrice/warp/liquidate) all three invariants hold at every step",
+      "basis": "Composite of the three bases above (Cdp.sol:1488/4086-4088 solvency; Debt.sol:283/286 mint-parity; Cdp.sol:4078-4086 healthy-debt-implies-collateral). Longer sequence with liquidation + warp exercises the post-liquidation and bad-debt transitions.",
+      "fuzz": {
+        "seed": 271828,
+        "steps": 32,
+        "actions": [
+          {"do": "deposit", "weight": 2, "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": {"rand": ["1e18", "18e18"]}}]}},
+          {"do": "borrow", "weight": 3, "args": {"positionId": "$pos", "asset": "WETH", "amount": {"rand": ["1e18", "2500e18"]}}},
+          {"do": "repay", "weight": 2, "args": {"positionId": "$pos", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "amount": {"rand": ["1e17", "600e18"]}, "asset": "WETH"}},
+          {"do": "withdraw", "weight": 1, "args": {"positionId": "$pos", "funds": [{"denom": "WETH", "amount": {"rand": ["1e17", "2e18"]}}]}},
+          {"do": "setPrice", "weight": 2, "args": {"denom": "WETH", "price1e18": {"rand": ["1100e18", "2600e18"]}}},
+          {"do": "warpTime", "weight": 1, "args": {"seconds": {"rand": ["1", "40000"]}}},
+          {"do": "runLiquidation", "weight": 1, "args": {"positionId": "$pos", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+        ]
+      },
+      "predicates": [
+        {"path": "inv:solvency", "op": "eq", "value": "true"},
+        {"path": "inv:mint-parity", "op": "eq", "value": "true"},
+        {"path": "inv:no-debt-without-collateral", "op": "eq", "value": "true"}
+      ]
+    }
+  ]
+}

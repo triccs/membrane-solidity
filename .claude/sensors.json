@@ -1,0 +1,55 @@
+{
+  "version": 1,
+
+  "up": {
+    "cmd": "cd tools/sensory && npm run regen",
+    "readiness": { "cmd": "test -f tools/sensory/graph.db", "timeoutS": 90 }
+  },
+  "down": { "cmd": "true" },
+
+  "surfaces": [
+    {
+      "id": "code-graph",
+      "kind": "mcp",
+      "server": "membrane-code-graph",
+      "notes": "Proprioception: symbol/call/storage graph over contracts/ + script/. Every response carries a stale flag vs git HEAD; a stale=true answer is an environment attribution, never evidence about code."
+    },
+    {
+      "id": "sandbox",
+      "kind": "mcp",
+      "server": "membrane-sandbox",
+      "notes": "Exteroception+actuation: local anvil (127.0.0.1:8546, chain 31337 — NEVER a fork, NEVER mainnet) + DeployFullSystem. Every action returns events + targeted state diff. initWorld runs the control-probe suite; do not trust any observation from a world whose control probe has not passed this session."
+    },
+    {
+      "id": "hypothesis-harness",
+      "kind": "cmd",
+      "cmd": "cd tools/sensory && node --experimental-strip-types hypothesis/harness.ts hypothesis/suites/<suite>.json",
+      "notes": "Layer 6: predicate-checked action sequences; one ledger-shaped record per hypothesis into hypothesis/runs/ and the hypotheses table of graph.db. Failed hypotheses rerun exactly once for reproducibility labeling — never more."
+    }
+  ],
+
+  "state": {
+    "reset": { "cmd": "cd tools/sensory && npm run regen" },
+    "fixtures": []
+  },
+
+  "determinism": {
+    "notes": "Graph is a pure function of (git HEAD, solc 0.8.28). Rebuild = identical DB modulo timestamps."
+  },
+
+  "digests": [
+    {
+      "id": "graph.control",
+      "kind": "cmd",
+      "cmd": "cd tools/sensory && node --experimental-strip-types -e \"const {DatabaseSync}=await import('node:sqlite');const d=new DatabaseSync('graph.db',{readOnly:true});console.log(JSON.stringify(Object.fromEntries(['files','symbols','edges','salience'].map(t=>[t,d.prepare('select count(*) c from '+t).get().c]))))\"",
+      "expect": "nonzero counts in all four tables — the control probe for the proprioception sensor (SKILL.md §7)"
+    }
+  ],
+
+  "budgets": { "targetedFix": 5, "featureVerification": 8, "investigation": 12, "chartered": 25 },
+
+  "safety": {
+    "forbidden": ["mainnet", "any non-31337 chain id"],
+    "notes": "Phase 2 sandbox tools must hardcode chain-id 31337 checks in every write tool."
+  }
+}

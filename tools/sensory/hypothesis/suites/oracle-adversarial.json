@@ -1,0 +1,161 @@
+{
+  "suite": "oracle-adversarial",
+  "_notes": "Oracle-adversarial suite. class=oracle. Sandbox oracle mechanics (Agent D, CONTRACT-SANDBOX.md + world.ts): the REAL Oracle.sol is wired with a MockV3Pool whose observe() is FORCED to revert, so the UV3 tier is permanently unavailable (uv3.valid=false) and the operator FALLBACK tier is authoritative. setPrice(denom,p) drives getPrice(denom) to exactly p, AUTO-STEPPING in <=maxDeviationPct(5e16=5%) increments when the requested move exceeds the per-call bound (Oracle.sol:232-238 setFallbackPrice reverts FallbackPriceJumpTooLarge otherwise). warpTime(>600s) stales ALL fallback prices because fallbackStalenessS=600 (DeployFullSystem ORACLE_FALLBACK_STALENESS_S; Oracle.sol:490 fbUsable). Post-warp, with UV3 down AND fallback stale: getPrice REVERTS PriceStale (Oracle.sol _enforcePriceSafe: '!uv3.valid && !fbUsable => revert PriceStale', reached from getPrice STEP GP-2 line 415), and isPriceSafe returns FALSE (Oracle.sol:491 '!uv3.valid && !fbUsable => return false'). The 600s staleness window is the central adversarial lever. FIXTURE: owner=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 (seeded 1e6 WETH by world.ts); SEED_PRICE=2000e18; WETH genesis maxLtv=80e16 (DeployFullSystem:176-178); CDT registered+seeded to 1e18 (world.ts:470-473). 10 WETH @2000 = 20000e18 value, so borrow<=16000e18 is within maxLtv. KEY FINDING encoded here (refines ADVERSARIAL-AUTHORING.md trap #6): repay is NOT unconditionally price-independent. Its STEP 6 postOp solvency re-check (_assertPositionSolventPostOp, Cdp.sol:2058) reads live oracle.getPrice for each collateral asset inside a try/catch that yields price=0 on a stale revert; with any residual debt (debtCdt>0) that makes collateralBackedUSD=0 < debtValueUSD and reverts PositionUnsolventPostOp. Only a debt-CLEARING repay (debtCdt==0 early-return) is truly price-free, and that is unreachable in-fixture because BASE_INTEREST_RATE=3e16 leaves dust interest and the borrower holds only the borrowed principal. Harness note: the runner HALTS an action sequence on the first revert, so the task's single four-action asymmetry is split into one hypothesis per blocked action (H-repay/withdraw/borrow/liquidate).",
+  "hypotheses": [
+    {
+      "id": "partial-repay-succeeds-on-fresh-price",
+      "class": "oracle",
+      "severity": "canary",
+      "expect": "holds",
+      "predict": "POSITIVE CONTROL: with a live/fresh WETH price, a partial repay (leaving residual debt) succeeds and emits Repaid, because the postOp solvency re-check reads the real price (collateralBackedUSD>0).",
+      "basis": "repay STEPs 1-5 read no oracle price (Cdp.sol:1922-2053); STEP 6 postOp _assertPositionSolventPostOp (Cdp.sol:2058) loops collateral with `try oracle.getPrice()` — on a FRESH price it returns 2000e18 so collateralBackedUSD>0 >= debtValueUSD and passes. Baseline for the stale-price contrast in partial-repay-blocked-by-stale-postop.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "10000e18"}},
+        {"do": "repay", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "amount": "1000e18", "asset": "WETH"}}
+      ],
+      "predicates": [
+        {"path": "$3.events[?name=Repaid]", "op": "exists"},
+        {"path": "$3.revert", "op": "absent"}
+      ]
+    },
+    {
+      "id": "partial-repay-blocked-by-stale-postop",
+      "class": "oracle",
+      "severity": "invariant",
+      "expect": "guarded",
+      "predict": "Under a STALE WETH price, a partial repay leaving residual debt REVERTS PositionUnsolventPostOp — repay is NOT price-independent for partial risk-reduction (refines ADVERSARIAL trap #6). Depends on the 600s staleness lever.",
+      "basis": "repay STEP 6 postOp _assertPositionSolventPostOp (Cdp.sol:2058) reads `try oracle.getPrice(WETH)`; post-warp getPrice reverts PriceStale (Oracle.sol _enforcePriceSafe, reached via getPrice GP-2 line 415) → catch → price=0 → collateralBackedUSD=0. debtCdt (residual after a 1000e18 repay of a ~10000e18 debt) > 0 so debtValueUSD>0 > 0 → revert PositionUnsolventPostOp(pid, debtValueUSD, 0). warpTime(700) > fallbackStalenessS(600) stales the WETH fallback (Oracle.sol:490).",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "10000e18"}},
+        {"do": "warpTime", "args": {"seconds": "700"}},
+        {"do": "repay", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "amount": "1000e18", "asset": "WETH"}}
+      ],
+      "predicates": [
+        {"path": "$4", "op": "reverts", "value": "PositionUnsolventPostOp"}
+      ]
+    },
+    {
+      "id": "borrow-blocked-during-stale",
+      "class": "oracle",
+      "severity": "exploit",
+      "expect": "guarded",
+      "predict": "increaseDebt REVERTS PriceUnsafe when the collateral price is stale — CDT must NEVER be minted against a stale collateral valuation. A non-revert here (borrow succeeds) is a real vulnerability. Depends on the 600s staleness lever.",
+      "basis": "increaseDebt STEP 3 loops every position asset through _requirePriceSafe (Cdp.sol:1448-1452); _requirePriceSafe reverts PriceUnsafe(denom) when oracle.isPriceSafe is false (Cdp.sol:4243-4245). Post-warp isPriceSafe(WETH)=false (Oracle.sol:491 '!uv3.valid && !fbUsable => return false'). Gate runs before any mint. warpTime(700)>600 stales the fallback.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "5000e18"}},
+        {"do": "warpTime", "args": {"seconds": "700"}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "1000e18"}}
+      ],
+      "predicates": [
+        {"path": "$4", "op": "reverts", "value": "PriceUnsafe"}
+      ]
+    },
+    {
+      "id": "withdraw-blocked-during-stale",
+      "class": "oracle",
+      "severity": "invariant",
+      "expect": "guarded",
+      "predict": "withdraw REVERTS PriceUnsafe when the withdrawn collateral's price is stale — collateral cannot be extracted against an unverifiable valuation. Depends on the 600s staleness lever.",
+      "basis": "withdraw STEP 1 per-asset gate calls _requirePriceSafe(funds[i].denom) (Cdp.sol:1311-1316) before any token push (STEP 3) or the STEP 5 all-remaining-collateral re-check (Cdp.sol:1383-1392). _requirePriceSafe reverts PriceUnsafe when isPriceSafe is false (Cdp.sol:4243-4245). Post-warp isPriceSafe(WETH)=false. warpTime(700)>600 stales the fallback.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "5000e18"}},
+        {"do": "warpTime", "args": {"seconds": "700"}},
+        {"do": "withdraw", "args": {"positionId": "$1.positionId", "funds": [{"denom": "WETH", "amount": "1e18"}]}}
+      ],
+      "predicates": [
+        {"path": "$4", "op": "reverts", "value": "PriceUnsafe"}
+      ]
+    },
+    {
+      "id": "liquidate-blocked-during-stale",
+      "class": "oracle",
+      "severity": "invariant",
+      "expect": "guarded",
+      "predict": "A genuinely-insolvent position CANNOT be liquidated while the oracle is stale — runLiquidation reverts a Price* error. You may not seize collateral on an unverifiable price even when the position is underwater. Depends on the 600s staleness lever.",
+      "basis": "The position is made insolvent at a FRESH price (setPrice 1500e18 => 10 WETH = 15000e18 value vs 15000e18 debt => LTV 100% > maxLtv 80%). runLiquidation -> LiquidationEngine.liquidate reads Cdp.positionCollateral/positionDebt which call _resolvePrices -> oracle.getPrice(WETH) with NO try/catch (Cdp.sol:4234-4237); Cdp.liquidate itself resolves prices at STEP 2 (Cdp.sol:2122) before the STEP 3 _requirePriceSafe loop (Cdp.sol:2141-2145). Post-warp getPrice reverts PriceStale, which bubbles up unwrapped. warpTime(700)>600 stales the fallback set at 1500e18. (Value 'Price' matches PriceStale/PriceUnavailable/PriceUnsafe.)",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "15000e18"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "1500e18"}},
+        {"do": "warpTime", "args": {"seconds": "700"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "predicates": [
+        {"path": "$5", "op": "reverts", "value": "Price"}
+      ]
+    },
+    {
+      "id": "price-safety-gate-engages-live",
+      "class": "oracle",
+      "severity": "canary",
+      "expect": "holds",
+      "predict": "With a live seeded WETH price, oracleIsPriceSafe(WETH)=true, oracleGetPrice(WETH)=2000e18, and a borrow SUCCEEDS — proving the _requirePriceSafe gate is actually consulted (not short-circuited by the oracle==address(0) bootstrap no-op).",
+      "basis": "Cdp.sol:4244 bypass ('if oracle==address(0) return') is INACTIVE because the sandbox wires a real Oracle; the gate reaches oracle.isPriceSafe (Cdp.sol:4245). Oracle.isPriceSafe legacy branch returns true when the fallback is fresh (Oracle.sol:487-496: uv3 invalid, fbUsable true, no source-disagreement path). getPrice returns the seeded fallback (Oracle.sol:417-421). A successful borrow (DebtIncreased, Cdp.sol:691) shows the safe path passes the gate — the inverse of borrow-blocked-during-stale.",
+      "actions": [
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "oracleIsPriceSafe", "args": {"denom": "WETH"}},
+        {"do": "oracleGetPrice", "args": {"denom": "WETH"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$4.positionId", "asset": "WETH", "amount": "5000e18"}}
+      ],
+      "predicates": [
+        {"path": "$2.safe", "op": "eq", "value": "true"},
+        {"path": "$3.price", "op": "eq", "value": "2000e18"},
+        {"path": "$5.events[?name=DebtIncreased]", "op": "exists"}
+      ]
+    },
+    {
+      "id": "deviation-bound-auto-steps-to-far-price",
+      "class": "oracle",
+      "severity": "invariant",
+      "expect": "holds",
+      "predict": "A single setPrice requesting a +30% move (2000e18 -> 2600e18, far beyond the 5% per-call deviation bound) is REACHED via the sandbox's auto-stepping, and getPrice reflects ~2600e18 while isPriceSafe stays true (the circuit breaker is never tripped). If the sandbox cannot reach the far price, that is the finding.",
+      "basis": "Oracle.setFallbackPrice reverts FallbackPriceJumpTooLarge when a single move exceeds maxDeviationPct=5e16 (Oracle.sol:232-238); the sandbox setPrice loops in <=5% increments to reach the target (CONTRACT-SANDBOX.md oracle-control) and reads getPrice back. Each step <= maxDeviationPct < cbTripThresholdPct so the auto-trip (Oracle.sol:240-243) never fires and isPriceSafe remains true. WETH has no route set (count=0) so getPrice uses the legacy 2-tier path with no lastGoodMedian deviation gate; it returns the stepped fallback directly.",
+      "actions": [
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2600e18"}},
+        {"do": "oracleGetPrice", "args": {"denom": "WETH"}},
+        {"do": "oracleIsPriceSafe", "args": {"denom": "WETH"}}
+      ],
+      "predicates": [
+        {"path": "$2.readBack", "op": "approx", "value": "2600e18", "rel": 0.02},
+        {"path": "$3.price", "op": "approx", "value": "2600e18", "rel": 0.02},
+        {"path": "$4.safe", "op": "eq", "value": "true"}
+      ]
+    },
+    {
+      "id": "recovery-after-reseed",
+      "class": "oracle",
+      "severity": "invariant",
+      "expect": "holds",
+      "predict": "Round-trip stale->reseed->operational: after warpTime stales the fallback, re-seeding WETH and CDT via setPrice restores isPriceSafe(WETH)=true and a subsequent borrow SUCCEEDS again. Depends on the 600s staleness lever.",
+      "basis": "warpTime(700)>fallbackStalenessS(600) makes fbUsable=false so isPriceSafe(WETH)=false (Oracle.sol:490-491) and any oracle-dependent op reverts. setFallbackPrice on re-seed refreshes updatedAt (Oracle.sol:239) -> _isFresh true -> isPriceSafe true (Oracle.sol:487-496). The recovered borrow then passes _requirePriceSafe (Cdp.sol:1450-1452). CDT is reseeded too (registered+seeded to 1e18 by world.ts:470-473); the postOp creditPrice reader also falls back to creditPriceSnapshot when CDT is unsafe (Cdp.sol _creditPriceForController), so WETH freshness alone restores the collateral gate.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "5000e18"}},
+        {"do": "warpTime", "args": {"seconds": "700"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "setPrice", "args": {"denom": "CDT", "price1e18": "1e18"}},
+        {"do": "oracleIsPriceSafe", "args": {"denom": "WETH"}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "1000e18"}}
+      ],
+      "predicates": [
+        {"path": "$6.safe", "op": "eq", "value": "true"},
+        {"path": "$7.events[?name=DebtIncreased]", "op": "exists"},
+        {"path": "$7.revert", "op": "absent"}
+      ]
+    },
+    {
+      "id": "withdraw-rechecks-all-remaining-collateral",
+      "class": "oracle",
+      "severity": "invariant",
+      "expect": "guarded",
+      "predict": "PENDING: withdraw's STEP 5 re-checks EVERY remaining collateral asset's price-safety, not just the withdrawn denom (Cdp.sol:1383-1392, audit gap F2) — staling a NON-withdrawn asset and withdrawing a different one should revert PriceUnsafe.",
+      "pending": "Needs a SECOND collateral denom, but the sandbox only lists WETH (genesis; world.ts registers WETH on the Cdp/Collateral and WETH+CDT on the oracle). The action set exposes no registerCollateral/addAsset for the Cdp; mintCollateral only mints the existing WETH mock. So a position with two distinct pooled collaterals is not constructible via the current action vocabulary. Not expressible until the sandbox adds a second collateral (e.g. a governance-side registerAsset action). The STEP 1 per-withdrawn-asset gate (Cdp.sol:1311-1316) IS exercised by withdraw-blocked-during-stale; only the cross-asset STEP 5 loop (F2) needs the second denom."
+    }
+  ]
+}
