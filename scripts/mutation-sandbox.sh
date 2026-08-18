@@ -12,9 +12,9 @@
 #
 # Example:
 #   bash scripts/mutation-sandbox.sh \
-#     contracts/lib/CdpFixedRate.sol \
-#     'test/Stream3/CdpFixedRate*.t.sol' \
-#     CdpFixedRate \
+#     contracts/lib/CdpInternal.sol \
+#     'test/Cdp.t.sol' \
+#     CdpInternal \
 #     --mutators-to-run AOR,ROR,LOR,UOR --timeout 120 -v
 #
 # After the campaign, mutation_campaign/<name>/ in the canonical tree contains
@@ -23,9 +23,9 @@
 
 set -euo pipefail
 
-TARGET="${1:?target file required, e.g. contracts/lib/CdpFixedRate.sol}"
-TEST_MATCH="${2:?test match path required, e.g. 'test/Stream3/CdpFixedRate*.t.sol'}"
-NAME="${3:?campaign name required, e.g. CdpFixedRate}"
+TARGET="${1:?target file required, e.g. contracts/lib/CdpInternal.sol}"
+TEST_MATCH="${2:?test match path required, e.g. 'test/Cdp.t.sol'}"
+NAME="${3:?campaign name required, e.g. CdpInternal}"
 shift 3
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"

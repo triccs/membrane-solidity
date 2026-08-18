@@ -201,7 +201,7 @@ Participates in invariants: `inv_credit_minted_nonneg`,
 | Field | Type | Initial | Meaning |
 |---|---|---|---|
 | `basket.cdt_minted` | `uint256` | constructor | Debt.sol:31. Outstanding CDT principal (system-wide, genesis-inclusive) — the SOLE debt counter (T3). Incremented ONLY in `mintBorrow`; decremented ONLY in `decreaseOutstanding` (the `onlyCdp` retirement entrypoint). `burnAgainstBadDebt` NO LONGER decrements it (retire-at-absorption ruling — see BAD_DEBT_WATERFALL §2.5). |
-| `genesisCdtMinted` | `uint256` (immutable) | `initial.cdt_minted` | REMEDIATION (T3): deploy-time `cdt_minted` baseline not backed by any live position (migration/seed). Netted out by `positionDebtOutstanding()` so the fixed-rate cap + differential `credit_minted` view stay POSITION-ONLY / Rust-parity-correct. Production seeds `0`. |
+| `genesisCdtMinted` | `uint256` (immutable) | `initial.cdt_minted` | REMEDIATION (T3): deploy-time `cdt_minted` baseline not backed by any live position (migration/seed). Netted out by `positionDebtOutstanding()` so the differential `credit_minted` view stays POSITION-ONLY / Rust-parity-correct. Production seeds `0`. |
 | `basket.pending_revenue` | `uint256` | constructor | Debt.sol:32. Booked per-position interest (`== Σ pending_interest`), added by `recordAccruedInterest`, drawn down by `settleRevenue`. |
 | `basket.debt_cap` | `uint256` | constructor | Governance ceiling on `cdt_minted`. |
 | `basket.base_interest_rate` | `uint256` | constructor | DECIMAL_FRACTIONAL/yr; ≤ MAX_INTEREST_RATE_BPS. |
@@ -992,8 +992,8 @@ Cdp._refreshAdaptiveRate(denom):
 The destination is the avoidance rate — the LQ lowest-bucket AUM-weighted
 rate once the redemption engine (W3) ships (HP-35b) — wired SET-ONCE via
 `setAvoidanceRateSource`. Until then the config fallback
-(`baseInterestRate`) holds. The surviving smoothing / clamp / fixed-rate
-segment machinery is unchanged.
+(`baseInterestRate`) holds. The surviving smoothing / clamp / variable
+rate-segment machinery is unchanged.
 
 ### 3.E `Cdp.liquidate` post-cascade position settlement (B-1 + F1 partial liquidation)
 
@@ -1659,120 +1659,49 @@ to `destination` (clamped to bounds).
 (CdpInternal.sol:457-463); `applyDiscount(gross, discount) = gross *
 (1e18 − discount) / 1e18` (CdpInternal.sol:469-478).
 
-### 7.8 Fixed-rate buckets + peg-debt (Stream 3 port)
+### 7.8 Peg-debt (variable-rate)
 
-Stream 3 ports `rates.rs:850-945` (fixed-rate math) and
-`positions.rs:1413-1801` (increase_debt peg branch + split path).
+> **REMOVED 2026-08-17 — fixed-rate borrowing.** The 1/3/6-month
+> fixed-rate feature (the former Stream 3 `CdpFixedRate` port:
+> `FixedRate` / `FixedRateCap` / `FixedRateCaps` / `DebtSplit` types, the
+> 1.1×/1.3×/1.7× term multipliers, the 20% aggregate cap, rollover, and
+> the `RateSegment.fixedRate` field) was pruned. Rationale + provenance:
+> `specs/SOLIDITY_PORT_GUIDE.md` (PORT ADJUDICATION) and
+> `the-mechanism-library/fixed-rate-borrowing/README.md`. All debt is now
+> variable-rate. **Peg-debt borrowing survives** and is described below.
 
-**Types** (`contracts/lib/CdpFixedRate.sol`):
+**Peg debt** (`Cdp.increaseDebt(positionId, borrowAsset, amount, pegDebt=true)`):
+the function mints CDT to itself, then calls
+`Transmuter.transmute(true, amount, owner)`, which delivers the paired
+asset (USDC) to the position owner. The peg path requires a wired
+Transmuter (`setTransmuterForPeg`); an unwired call reverts
+`TransmuterNotWired()`. The debt is booked in the position's
+`peg_rate_segments` array. `Cdp.sol:_increaseDebt` (shared by both
+`increaseDebt` overloads); Rust `positions.rs:1413-1801`.
 
-```
-FixedRate     = { rate, FixedRateEnd { endTime, rollover, durationMonths } }
-FixedRateCap  = { cap, amount, multiplier }        // cap unused in this port
-FixedRateCaps = { totalCap, oneMonth, threeMonth, sixMonth }
-DebtSplit     = { variable, oneM, threeM, sixM,
-                  pegVariable, pegOneM, pegThreeM, pegSixM,
-                  rolloverFlags: packed uint8 — bit0..2 regular, bit3..5 peg }
-```
+**Peg rates = regular rates** (Rust `rates.rs:433-447`): peg segments use
+the SAME effective adaptive rate as the regular pool. No separate rate
+path — `_accruePosition` loops both `rate_segments` and
+`peg_rate_segments` at the same rate.
 
-The existing `RateSegment` struct (`CdpInternal.sol`) gains a `fixedRate`
-field — `fixedRate.end.endTime == 0` is the variable-rate sentinel.
+#### 7.8.1 Storage
 
-**Multipliers** (Rust `positions.rs:2976-2986`, verbatim):
-- 1m: `1.1e18`
-- 3m: `1.3e18`
-- 6m: `1.7e18`
-
-**Per-segment fixed rate**: `rate = multiplier × collateralWeightedRate`,
-clamped to `MAX_INTEREST_RATE_BPS`. End-time: `currentTime + months × 30
-days` (CdpFixedRate.sol `recalculateFixedRate`; Rust `rates.rs:881-906`).
-
-**Per-segment fixed accrual**: `amount × rate × elapsed / SECONDS_PER_YEAR`,
-floor-rounded (CdpFixedRate.sol `calculateFixedRateAccrual`; Rust
-`rates.rs:856-879`). Routed through `MembraneMath.accrueInterest`.
-
-**Expiration handling** (CdpFixedRate.sol `checkAndHandleFixedRateExpiration`;
-Rust `rates.rs:910-945`): on every accrue, each fixed segment is checked:
-- if `currentTime < endTime`: pass through;
-- if `rollover == true`: recompute rate via the multiplier × new weighted
-  rate, extend end-time by `durationMonths × 30 days`;
-- if `rollover == false`: zero out the FixedRate (segment becomes
-  variable, amount preserved). A negative delta is emitted into the
-  bucket counter via `applyDeltaToCaps`.
-
-**Peg debt** (`Cdp.increaseDebt(..., pegDebt=true, split)`): the function
-mints CDT to itself, then calls
-`Transmuter.transmute(true, amount, msg.sender)` which delivers USDC to
-the borrower. Mutual exclusion (Rust `positions.rs:1430-1443`):
-`pegDebt=true` and any non-zero regular-split fraction is rejected with
-`PegDebtMutualExclusion()`; ditto for a peg-split with `pegDebt=false`.
-The peg path also requires a wired Transmuter (`setTransmuterForPeg`).
-
-**Peg rates = regular rates** (Rust `rates.rs:433-447`): peg variable
-segments use the SAME effective rate as the regular pool. No separate
-rate path. The Solidity port carries this verbatim — `_accruePosition`
-loops both segment arrays with the same `collateralWeightedRate`.
-
-#### 7.8.1 USER-LOCKED DIVERGENCE: aggregate 20% cap (NOT Rust per-bucket)
-
-**Rust baseline** (`positions.rs:2972-2988`): each of the three duration
-buckets is independently capped at `Decimal::one()` (= 100% of total
-debt). Up to 100% in each bucket means the fixed-rate share can in
-principle saturate.
-
-**Solidity divergence** (user-locked): the port replaces the per-bucket
-cap with ONE basket-wide aggregate ceiling — `totalCap = 20e16` (= 20%
-of total debt across ALL three durations AND across BOTH the regular
-and peg pools). The per-bucket `cap` field is preserved on the struct
-for ABI loose-coupling but is ignored at runtime; only `totalCap` is
-enforced.
-
-Cap predicate at `increaseDebt`:
-
-```
-existing = caps.oneMonth.amount + caps.threeMonth.amount + caps.sixMonth.amount
-incoming = sum of incoming positive fixed deltas (regular + peg)
-ok       = (existing + incoming) ≤ mulRatio(totalCap, totalDebtAfter, 1e18)
-```
-
-Failures revert with `Cdp.FixedRateCapExceeded()`. Implementation:
-`CdpFixedRate.fixedRateAggregateCapHolds` (CdpFixedRate.sol).
-
-Why diverge: a single basket-wide cap is a more conservative LP-side
-risk control under the Solidity rates model. The Rust per-bucket cap is
-intended to be tuned dynamically by governance; the Solidity port
-treats fixed-rate exposure as a single risk basket and pins the
-ceiling at a deliberately tight 20% so a parameter mistake cannot
-escalate into a bucket-saturation event. The cap pool is shared across
-peg and regular debt because they trade fungibly inside the protocol
-(peg CDT was minted at the same rate, then swapped). Future governance
-work can re-introduce per-bucket caps if the model evolves.
-
-#### 7.8.2 Storage updates
-
-- `Cdp.fixedRateCaps: CdpFixedRate.FixedRateCaps` — seeded at construction
-  via `CdpFixedRate.defaultFixedRateCaps()`.
 - `Cdp.transmuterForPeg: ITransmuterPegSwap` — owner-set via
   `setTransmuterForPeg`. Zero-address disables the peg path.
-- `StoredPosition.peg_rate_segments: RateSegment[]` — pre-existing
-  parallel array now consumed by the peg path.
-- `RateSegment.fixedRate: CdpFixedRate.FixedRate` — new field; variable
-  segments carry the zeroed sentinel.
+- `StoredPosition.peg_rate_segments: RateSegment[]` — parallel array
+  consumed by the peg path.
+- `RateSegment = { amount, rate }` — variable-rate only (the former
+  `fixedRate` field was removed with the fixed-rate feature).
 
-#### 7.8.3 Invariants
+#### 7.8.2 Invariants
 
-1. `fixedRateAggregateCapHolds` — predicate enforced at every
-   `increaseDebt`; never lapses (`Cdp.FixedRateCapExceeded` revert).
-2. `segmentAmountConservation` — `caps.oneMonth.amount` equals the sum
-   of `seg.amount` across every position's 1m-fixed segments (regular +
-   peg). Same for 3m / 6m. Maintained by `applyDeltaToCaps` on every
-   create / rollover-flip path.
-3. `pegVariableMirrorsRegularVariable` — variable-rate segments in both
-   pools accrue at the same rate (Rust:433-447 invariant).
-4. `_assertFixedRateLedgerAlignment(p)` — per-position post-op
-   alignment check: the position's contribution to each bucket can
-   never exceed the bucket's running counter. Revert:
-   `FixedRateLedgerMismatch`.
+1. `pegVariableMirrorsRegularVariable` — segments in both pools accrue at
+   the same rate (Rust:433-447 invariant).
+2. `MAX_RATE_SEGMENTS_PER_POSITION` (64, H2) — per-position segment cap,
+   enforced on the segment-push path in `_increaseDebt` so the
+   O(segments) permissionless `liquidate()` can never be pushed past the
+   block gas limit. Same-rate borrows merge into the tail segment; a
+   borrow struck at a new adaptive-rate regime pushes a fresh segment.
 
 ---
 
