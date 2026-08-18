@@ -3,7 +3,6 @@ pragma solidity ^0.8.24;
 
 import {MembraneMath} from "./Math.sol";
 import {MembraneConstants} from "./Constants.sol";
-import {CdpFixedRate} from "./CdpFixedRate.sol";
 
 /// @title  CdpInternal
 /// @notice Helper library for `Cdp.sol`. Carries the pure / structural helpers
@@ -50,16 +49,11 @@ library CdpInternal {
     /// @dev    `rate` is the snapshot of the per-position borrow rate at
     ///         segment-creation time (DECIMAL_FRACTIONAL units per year).
     ///         Used by `Rates` accrual to compute the interest added to
-    ///         `pending_interest`.
-    ///
-    ///         `fixedRate.end.endTime == 0` is the variable-segment
-    ///         sentinel (matches Rust `Option<FixedRate>` ⇒ `None`). When
-    ///         the segment is fixed, `fixedRate.rate` overrides the
-    ///         variable-path `rate` field during accrual (rates.rs:856-879).
+    ///         `pending_interest`. All segments are variable-rate (the
+    ///         1/3/6-month fixed-rate feature was removed 2026-08-17).
     struct RateSegment {
         uint256 amount;
         uint256 rate;
-        CdpFixedRate.FixedRate fixedRate;
     }
 
     /// @notice Mirrors `Position` from cdp.qnt:73-82. `deployed_to` and
@@ -367,15 +361,6 @@ library CdpInternal {
     // (below; Rust `rates.rs:60-109`). (The under-peg CPC rate-bump
     // controller was removed 2026-07-21 — peg defense is repay-remint
     // arbitrage, not a rate bump.)
-
-    /// @notice Mirrors Rust `Rates.fixed_rate_caps` aggregate (rates.rs:888).
-    ///         The Solidity port packs the three duration buckets into a
-    ///         compact struct so a `Rates` storage struct holds one record.
-    struct FixedRateCaps {
-        uint256 oneMonth;
-        uint256 threeMonth;
-        uint256 sixMonth;
-    }
 
     /// @notice Mirrors Rust `Rates` struct from `state.rs:36-43`.
     ///         Fields kept: `base_interest_rate`, `current_adaptive_rate`,
