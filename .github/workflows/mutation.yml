@@ -18,11 +18,11 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: "Contract to mutate (e.g. contracts/lib/CdpFixedRate.sol). Blank runs the full matrix."
+        description: "Contract to mutate (e.g. contracts/lib/CdpInternal.sol). Blank runs the full matrix."
         required: false
         type: string
       test_match:
-        description: "Test glob for the target (e.g. test/Stream3/CdpFixedRate*.t.sol). Required if target is set."
+        description: "Test glob for the target (e.g. test/Cdp*.t.sol). Required if target is set."
         required: false
         type: string
 
@@ -45,9 +45,6 @@ jobs:
       matrix:
         include:
           # Ordered by blast radius: debt accounting and liquidation first.
-          - name: CdpFixedRate
-            target: contracts/lib/CdpFixedRate.sol
-            test_match: "test/**/CdpFixedRate*.t.sol"
           - name: CdpInternal
             target: contracts/lib/CdpInternal.sol
             test_match: "test/**/Cdp*.t.sol"

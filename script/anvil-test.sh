@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # -----------------------------------------------------------------------------
-# anvil-test.sh — boot anvil, run the Stream 3 fixed-rate + peg-debt end-to-end
+# anvil-test.sh — boot anvil, run the CDP peg-debt end-to-end
 # scenario, assert exit-0, kill anvil.
 #
 # Self-contained: requires only `anvil` + `forge` on PATH (Foundry toolchain).
@@ -46,9 +46,9 @@ echo "==> anvil ready (pid=${ANVIL_PID})"
 
 # Run the script. Default Anvil account #0 PK.
 DEPLOYER_PK="0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
-echo "==> forge script test/anvil/CdpFixedRatePegDebt.s.sol"
+echo "==> forge script test/anvil/CdpPegDebt.s.sol"
 DEPLOYER_PK="$DEPLOYER_PK" \
-  forge script test/anvil/CdpFixedRatePegDebt.s.sol:CdpFixedRatePegDebtScript \
+  forge script test/anvil/CdpPegDebt.s.sol:CdpPegDebtScript \
     --rpc-url "${RPC_URL}" \
     --broadcast \
     --skip-simulation \
