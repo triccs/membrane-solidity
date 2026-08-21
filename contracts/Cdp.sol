@@ -3478,10 +3478,30 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                     if (cut > capLeft) cut = capLeft;
                     if (cut == 0) continue;
                     capLeft -= cut;
-                    residual -= cut;
                     address aff = affs[i].affiliate;
-                    Tokenfactory.send(cdt, aff, cut);
-                    emit AffiliateFeePaid(positionId, aff, cut);
+                    // Fee-sacrifice (owner design 2026-08-20): pay (1 - r)
+                    // of the cut; the sacrificed share is simply NOT carved
+                    // and rides the residual to the RevenueDistributor —
+                    // protocol revenue is the "boost others' yield" leg
+                    // here. Points award stays on the FULL cut; the
+                    // multiplier is applied inside the PointsSystem.
+                    uint256 payout = cut;
+                    if (ps != address(0)) {
+                        uint256 r = IPointsAwardable(ps).sacrificeRatioWad(
+                            aff, PointsSystem.Class.Borrower
+                        );
+                        if (r > 0) {
+                            payout = cut
+                                - MembraneMath.mulRatio(
+                                    cut, r, MembraneConstants.DECIMAL_FRACTIONAL
+                                );
+                        }
+                    }
+                    if (payout > 0) {
+                        residual -= payout;
+                        Tokenfactory.send(cdt, aff, payout);
+                    }
+                    emit AffiliateFeePaid(positionId, aff, payout);
                     if (ps != address(0)) {
                         try IPointsAwardable(ps).awardAffiliateFee(
                             aff, cut, PointsSystem.Class.Borrower

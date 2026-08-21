@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {LtvDisco, IAuctionForLtvDisco} from "../contracts/LtvDisco.sol";
 import {FrontendLens} from "../contracts/lens/FrontendLens.sol";
@@ -9,6 +10,7 @@ import {ICdpAuctionShortfallHandler} from "../contracts/interfaces/IPhaseD.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
 import {MembraneAccessControl} from "../contracts/lib/AccessControl.sol";
+import {PointsSystem} from "../contracts/PointsSystem.sol";
 
 /// @title MockAuction
 /// @notice Records `startMBRNSale` calls for assertions.
@@ -39,6 +41,46 @@ contract MockCdp is ICdpAuctionShortfallHandler {
         lastAsset = asset;
         lastShortfall = shortfall;
         ++callCount;
+    }
+}
+
+/// @title MockDiscoPoints
+/// @notice Points stand-in for the fee-sacrifice tests. The award hooks are
+///         best-effort try-calls in `_claimRevenue` and only need to not
+///         revert; `sacrificeRatioWad` is read via a HARD view call by the
+///         payer (`_sacrificeOf`), so the public-mapping getter must exist.
+contract MockDiscoPoints {
+    mapping(address => mapping(PointsSystem.Class => uint256)) public sacrificeRatioWad;
+
+    // Award recorders (asserting the FULL pre-sacrifice values keep flowing).
+    address public lastManager;
+    uint256 public lastManagerValue;
+    address public lastLender;
+    uint256 public lastLenderValue;
+    address public lastAffiliate;
+    uint256 public lastAffiliateValue;
+    PointsSystem.Class public lastAffiliateClass;
+
+    function setSacrifice(address user, PointsSystem.Class class_, uint256 r) external {
+        sacrificeRatioWad[user][class_] = r;
+    }
+
+    function awardManagerFee(address manager, uint256 dollarValue) external {
+        lastManager = manager;
+        lastManagerValue = dollarValue;
+    }
+
+    function awardLenderRevenue(address lender, uint256 dollarValue) external {
+        lastLender = lender;
+        lastLenderValue = dollarValue;
+    }
+
+    function awardAffiliateFee(address affiliate, uint256 dollarValue, PointsSystem.Class class_)
+        external
+    {
+        lastAffiliate = affiliate;
+        lastAffiliateValue = dollarValue;
+        lastAffiliateClass = class_;
     }
 }
 
@@ -1578,6 +1620,157 @@ contract LtvDiscoTest is Test {
         assertEq(disco.userDepositKeysLength(ALICE, ATOM), 1, "deposit key recorded");
         assertEq(disco.managedDepositKeysLength(MANAGER), 1, "manager attached");
         assertEq(disco.assetTotalMbrn(ATOM), 100e18, "MBRN booked in full");
+    }
+
+    // -----------------------------------------------------------------
+    // Fee-sacrifice on revenue claims (owner design 2026-08-20): each fee
+    // leg pays (1 - r) of its fee where r = sacrificeRatioWad(user, class)
+    // on the points contract; the forgone share is folded back into
+    // revenuePoolOf[asset] in STEP 4.5 (event RevenueSacrificed). The
+    // shared `disco` has points UNWIRED (one-shot initialize), so these
+    // tests deploy a fresh disco with a MockDiscoPoints at arg 8.
+    // -----------------------------------------------------------------
+
+    MockDiscoPoints internal pts;
+    LtvDisco internal sDisco;
+
+    function _freshDiscoWithPoints() internal {
+        pts = new MockDiscoPoints();
+        sDisco = new LtvDisco(OWNER, GOV, IERC20(address(mbrn)), IERC20(address(cdt)), _goodCfg());
+        vm.startPrank(OWNER);
+        address[] memory emptyQuotes;
+        sDisco.initialize(
+            ACQ,                  // acquisition
+            address(auction),     // auction
+            address(cdp),         // cdp
+            address(0),           // collateralStream1
+            address(0),           // emissionsVoting
+            address(0),           // liquidationEngine
+            address(0),           // oracleStream1
+            address(pts),         // pointsSystem — WIRED
+            emptyQuotes,          // quoteTokens
+            REVDIST,              // revenueDistributor
+            address(0),           // v3FactoryStream1
+            address(0)            // wethStream1
+        );
+        vm.stopPrank();
+        vm.prank(ALICE);
+        mbrn.approve(address(sDisco), type(uint256).max);
+        vm.prank(REVDIST);
+        cdt.approve(address(sDisco), type(uint256).max);
+    }
+
+    /// @dev Timelocked manager-fee increase on the fresh disco (10%).
+    function _setManagerFee10pct() internal {
+        vm.prank(MANAGER);
+        sDisco.requestManagerFeeChange(10e16);
+        vm.warp(block.timestamp + 14 days + 1);
+        sDisco.executeManagerFeeChange(MANAGER);
+    }
+
+    /// @notice Manager at r = 1e18 (full sacrifice): the manager receives 0,
+    ///         the FULL fee folds into revenuePoolOf[asset], the claimant
+    ///         still pays the full fee (does NOT capture the sacrifice), and
+    ///         the points award still passes the full fee value.
+    function test_claim_managerFullSacrifice_foldsFeeToPool() public {
+        _freshDiscoWithPoints();
+        vm.prank(ALICE);
+        sDisco.submitDeposit(ATOM, 0, 100e18, address(0), MANAGER, address(0));
+        _setManagerFee10pct();
+        pts.setSacrifice(MANAGER, PointsSystem.Class.RiskManager, 1e18);
+
+        vm.prank(REVDIST);
+        sDisco.addRevenue(ATOM, 10e18); // fee = 10% ⇒ 1e18
+
+        uint256 aliceBefore = cdt.balanceOf(ALICE);
+        vm.expectEmit(true, false, false, true, address(sDisco));
+        emit LtvDisco.RevenueSacrificed(ATOM, 1e18);
+        sDisco.claimRevenueForUser(ALICE, ATOM);
+
+        assertEq(cdt.balanceOf(MANAGER), 0, "manager receives 0 at full sacrifice");
+        // managerTaken still deducts the FULL fee from the claimant.
+        assertEq(cdt.balanceOf(ALICE) - aliceBefore, 9e18, "claimant does not capture the sacrifice");
+        // revenuePoolOf is a cumulative watermark (claims advance
+        // revenueClaimedOf, they don't decrement the pool): 10 + 1 folded.
+        assertEq(sDisco.revenuePoolOf(ATOM), 11e18, "full fee folded back into the pool");
+        assertEq(pts.lastManagerValue(), 1e18, "points still awarded on the FULL fee");
+        assertEq(pts.lastManager(), MANAGER);
+    }
+
+    /// @notice Depositor at r = 5e17: half the residual paid out, half folded
+    ///         into the pool; points still on the full residual.
+    function test_claim_depositorHalfSacrifice_splitsResidual() public {
+        _freshDiscoWithPoints();
+        vm.prank(ALICE);
+        sDisco.submitDeposit(ATOM, 0, 100e18, address(0), address(0), address(0));
+        pts.setSacrifice(ALICE, PointsSystem.Class.Lender, 5e17);
+
+        vm.prank(REVDIST);
+        sDisco.addRevenue(ATOM, 10e18);
+
+        uint256 aliceBefore = cdt.balanceOf(ALICE);
+        vm.expectEmit(true, false, false, true, address(sDisco));
+        emit LtvDisco.RevenueSacrificed(ATOM, 5e18);
+        sDisco.claimRevenueForUser(ALICE, ATOM);
+
+        assertEq(cdt.balanceOf(ALICE) - aliceBefore, 5e18, "half the residual paid");
+        assertEq(sDisco.revenuePoolOf(ATOM), 15e18, "watermark pool: 10 + 5 folded back");
+        assertEq(pts.lastLenderValue(), 10e18, "points on the FULL residual");
+        assertEq(pts.lastLender(), ALICE);
+    }
+
+    /// @notice Affiliate at r = 5e17: half of the affiliate's cut paid, half
+    ///         folded back; points in the Lender class on the full cut.
+    function test_claim_affiliateHalfSacrifice() public {
+        _freshDiscoWithPoints();
+        vm.prank(ALICE);
+        sDisco.submitDeposit(ATOM, 0, 100e18, address(0), address(0), address(0));
+        vm.prank(ALICE);
+        sDisco.setAffiliate(ALICE, AFF, bytes32("ref"));
+        pts.setSacrifice(AFF, PointsSystem.Class.Lender, 5e17);
+
+        vm.prank(REVDIST);
+        sDisco.addRevenue(ATOM, 10e18); // affPool = 1% ⇒ 1e17, single affiliate
+
+        uint256 aliceBefore = cdt.balanceOf(ALICE);
+        vm.expectEmit(true, false, false, true, address(sDisco));
+        emit LtvDisco.RevenueSacrificed(ATOM, 5e16);
+        sDisco.claimRevenueForUser(ALICE, ATOM);
+
+        assertEq(cdt.balanceOf(AFF), 5e16, "affiliate paid half their 1e17 cut");
+        assertEq(cdt.balanceOf(ALICE) - aliceBefore, 99e17, "depositor residual (10 - 0.1) unaffected");
+        assertEq(sDisco.revenuePoolOf(ATOM), 10e18 + 5e16, "watermark pool: 10 + 0.05 folded back");
+        assertEq(pts.lastAffiliateValue(), 1e17, "points on the FULL affiliate cut");
+        assertTrue(pts.lastAffiliateClass() == PointsSystem.Class.Lender, "Lender class in disco");
+    }
+
+    /// @notice r = 0 everywhere (points wired): byte-identical old behavior —
+    ///         full payouts on every leg, pool drained to zero, and NO
+    ///         RevenueSacrificed event.
+    function test_claim_zeroSacrifice_identicalOldBehavior() public {
+        _freshDiscoWithPoints();
+        vm.prank(ALICE);
+        sDisco.submitDeposit(ATOM, 0, 100e18, address(0), MANAGER, address(0));
+        _setManagerFee10pct();
+        vm.prank(ALICE);
+        sDisco.setAffiliate(ALICE, AFF, bytes32("ref"));
+
+        vm.prank(REVDIST);
+        sDisco.addRevenue(ATOM, 10e18);
+
+        uint256 aliceBefore = cdt.balanceOf(ALICE);
+        vm.recordLogs();
+        sDisco.claimRevenueForUser(ALICE, ATOM);
+
+        assertEq(cdt.balanceOf(MANAGER), 1e18, "manager fee paid in full");
+        assertEq(cdt.balanceOf(AFF), 1e17, "affiliate cut paid in full");
+        assertEq(cdt.balanceOf(ALICE) - aliceBefore, 89e17, "residual 10 - 1 - 0.1 paid in full");
+        assertEq(sDisco.revenuePoolOf(ATOM), 10e18, "watermark pool unchanged, nothing folded back");
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bytes32 sig = keccak256("RevenueSacrificed(bytes32,uint256)");
+        for (uint256 i = 0; i < logs.length; ++i) {
+            assertTrue(logs[i].topics[0] != sig, "no RevenueSacrificed at r=0");
+        }
     }
 
     /// @notice LtvDisco.sol:855-869 — clearBadDebtFreeze with cdtFulfilled

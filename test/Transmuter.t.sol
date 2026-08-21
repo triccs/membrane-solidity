@@ -18,7 +18,12 @@ import {IPointsAwardable, PointsSystem} from "../contracts/PointsSystem.sol";
 contract MockPoints is IPointsAwardable {
     mapping(address => uint256) public lenderRevenue;
     mapping(address => uint256) public affiliateLender;
+    mapping(address => mapping(PointsSystem.Class => uint256)) public sacrificeRatioWad;
     bool public reverts;
+
+    function setSacrifice(address user, PointsSystem.Class class_, uint256 r) external {
+        sacrificeRatioWad[user][class_] = r;
+    }
 
     function setReverts(bool r) external {
         reverts = r;
@@ -3986,6 +3991,244 @@ contract TransmuterPhase234Tests is TransmuterTest {
         assertEq(mp.lenderRevenue(ALICE), 0, "reverting sink recorded nothing");
         assertEq(mp.affiliateLender(AFF), 0, "reverting sink recorded nothing");
         assertEq(t.costBasis(ALICE, ASSET, false), 0, "basis still consumed");
+    }
+
+    // -----------------------------------------------------------------
+    // Continuous fee-sacrifice settlement (owner ruling 2026-08-20: the
+    // haircut lands on fee GAIN as it accrues, so other users get the
+    // boosted yield even if the sacrificer never exits)
+    // -----------------------------------------------------------------
+
+    /// @dev Standard two-staker sacrifice fixture: ALICE (r=1e18) and BOB
+    ///      each stake 1000 senior, +200 revenue. ALICE's appreciation: 100.
+    ///      ALICE registers AFF (2% fee) so tests can assert that sacrifice
+    ///      settlements award the DEPOSITOR ONLY (owner ruling 2026-08-20).
+    function _sacrificeFixture() internal returns (Transmuter t, MockPoints mp) {
+        t = _deployTrWithFee(2e16);
+        mp = new MockPoints();
+        vm.prank(OWNER);
+        t.setPointsSystem(address(mp));
+        _enterOn(t, ALICE, ASSET, false, 1_000e18, bytes32(uint256(uint160(AFF))));
+        _enterOn(t, BOB, ASSET, false, 1_000e18, bytes32(0));
+        _addRevenueOn(t, ASSET, false, 200e18); // S=2000, T=2200, price 1.1
+        mp.setSacrifice(ALICE, PointsSystem.Class.Lender, 1e18);
+    }
+
+    function test_sacrifice_settleBurnsVtAndAwardsFullRealized() public {
+        (Transmuter t, MockPoints mp) = _sacrificeFixture();
+
+        // Permissionless trigger (CAROL is a stranger to the position).
+        vm.prank(CAROL);
+        t.settleSacrifice(ALICE, ASSET, false);
+
+        // realized = 1100 - 1000 = 100; vtBurn = 100 * 2000/2200 (floor).
+        uint256 vtBurn = (uint256(100e18) * 2000e18) / 2200e18;
+        uint256 supplyAfter = 2000e18 - vtBurn;
+        (uint256 sup, uint256 st) = t.trancheStates(ASSET, false);
+        assertEq(st, 2200e18, "total_staked NEVER moves on a settlement");
+        assertEq(sup, supplyAfter, "supply fell by exactly vtBurn");
+        assertEq(t.userTranches(ALICE, ASSET, false), 1_000e18 - vtBurn, "ALICE burned vtBurn");
+        assertEq(t.userTranches(BOB, ASSET, false), 1_000e18, "BOB shares untouched");
+        assertEq(mp.lenderRevenue(ALICE), 100e18, "award passes the FULL realized value");
+        assertEq(
+            mp.affiliateLender(AFF), 0, "settlement awards the DEPOSITOR ONLY - no affiliate cut"
+        );
+
+        // Basis re-anchored at ALICE's NEW stake value (floor).
+        uint256 aliceNewVal = ((1_000e18 - vtBurn) * 2200e18) / supplyAfter;
+        assertEq(t.costBasis(ALICE, ASSET, false), aliceNewVal, "basis == new stake value");
+
+        // Sum-of-VT == supply invariant (only two stakers exist).
+        assertEq(
+            t.userTranches(ALICE, ASSET, false) + t.userTranches(BOB, ASSET, false),
+            sup,
+            "sum userTranches == vault_token_supply"
+        );
+
+        // BOB's claim rose ONLY via the share-price effect.
+        uint256 bobVal = (1_000e18 * 2200e18) / supplyAfter;
+        assertGt(bobVal, 1_100e18, "BOB's value boosted above his no-sacrifice 1100");
+    }
+
+    function test_sacrifice_zeroRatioNoOp() public {
+        (Transmuter t, MockPoints mp) = _sacrificeFixture();
+        mp.setSacrifice(ALICE, PointsSystem.Class.Lender, 0); // back to r=0
+
+        vm.prank(CAROL);
+        t.settleSacrifice(ALICE, ASSET, false); // must not revert
+
+        (uint256 sup, uint256 st) = t.trancheStates(ASSET, false);
+        assertEq(sup, 2000e18, "no burn");
+        assertEq(st, 2200e18, "no stake change");
+        assertEq(t.userTranches(ALICE, ASSET, false), 1_000e18, "shares untouched");
+        assertEq(t.costBasis(ALICE, ASSET, false), 1_000e18, "basis untouched");
+        assertEq(mp.lenderRevenue(ALICE), 0, "no award");
+    }
+
+    function test_sacrifice_settlementThenExitNoDoubleAward() public {
+        (Transmuter t, MockPoints mp) = _sacrificeFixture();
+
+        vm.prank(CAROL);
+        t.settleSacrifice(ALICE, ASSET, false);
+        assertEq(mp.lenderRevenue(ALICE), 100e18, "settlement awarded once");
+
+        // Exit everything that remains: the in-exit settlement is a no-op
+        // (basis == value) and the exit realization computes exactly 0.
+        uint256 rem = t.userTranches(ALICE, ASSET, false);
+        _exitSeniorOn(t, ALICE, ASSET, rem);
+
+        assertEq(mp.lenderRevenue(ALICE), 100e18, "exit added NO second award");
+        assertEq(t.userTranches(ALICE, ASSET, false), 0, "fully exited");
+        assertEq(t.costBasis(ALICE, ASSET, false), 0, "basis drained");
+        // Owner-accepted consequence: a sacrificer's appreciation realizes
+        // via settlements (depositor-only), so their affiliate earns nothing
+        // here — the exit realized 0 and settlements skip the bundle.
+        assertEq(mp.affiliateLender(AFF), 0, "affiliate untouched across settle+exit");
+    }
+
+    function test_sacrifice_enterVaultSettlesFirst() public {
+        Transmuter t = _deployTrWithFee(0);
+        MockPoints mp = new MockPoints();
+        vm.prank(OWNER);
+        t.setPointsSystem(address(mp));
+        mp.setSacrifice(ALICE, PointsSystem.Class.Lender, 1e18);
+
+        _enterOn(t, ALICE, ASSET, false, 1_000e18, bytes32(0));
+        _addRevenueOn(t, ASSET, false, 200e18); // sole staker: value 1200
+
+        // Second deposit fires the settlement BEFORE the new stake lands, so
+        // the realized calc (200) is undistorted by the fresh 500.
+        _enterOn(t, ALICE, ASSET, false, 500e18, bytes32(0));
+        assertEq(mp.lenderRevenue(ALICE), 200e18, "settlement fired inside enterVault");
+
+        // Everything is settled: basis == value, so a full exit adds nothing.
+        uint256 rem = t.userTranches(ALICE, ASSET, false);
+        _exitSeniorOn(t, ALICE, ASSET, rem);
+        assertEq(mp.lenderRevenue(ALICE), 200e18, "no residual appreciation at exit");
+    }
+
+    function test_sacrifice_otherUserExitCapturesBoost() public {
+        (Transmuter t,) = _sacrificeFixture();
+
+        vm.prank(CAROL);
+        t.settleSacrifice(ALICE, ASSET, false);
+
+        // BOB (r=0) exits AFTER the sacrificer's settlement and receives the
+        // boosted share price in actual CDT — the advertised-yield property.
+        uint256 vtBurn = (uint256(100e18) * 2000e18) / 2200e18;
+        uint256 supplyAfter = 2000e18 - vtBurn;
+        uint256 expected = (1_000e18 * 2200e18) / supplyAfter;
+        uint256 balBefore = cdt.balanceOf(BOB);
+        _exitSeniorOn(t, BOB, ASSET, 1_000e18);
+
+        assertEq(cdt.balanceOf(BOB) - balBefore, expected, "BOB paid at the boosted rate");
+        assertGt(expected, 1_100e18, "strictly above his pre-sacrifice 1100 value");
+    }
+
+    function test_sacrifice_previewMatchesSettlement_senior() public {
+        (Transmuter t,) = _sacrificeFixture();
+
+        (uint256 pBal, uint256 pVal, uint256 pBurn) =
+            t.previewSettledBalance(ALICE, ASSET, false);
+        uint256 expBurn = (uint256(100e18) * 2000e18) / 2200e18;
+        assertEq(pBurn, expBurn, "preview burn == settlement formula");
+        assertEq(pBal, 1_000e18 - expBurn, "preview balance == holding - burn");
+
+        (uint256 supBefore,) = t.trancheStates(ASSET, false);
+        vm.prank(CAROL);
+        t.settleSacrifice(ALICE, ASSET, false);
+        (uint256 supAfter,) = t.trancheStates(ASSET, false);
+
+        assertEq(t.userTranches(ALICE, ASSET, false), pBal, "actual balance == preview");
+        assertEq(supBefore - supAfter, pBurn, "actual burn == preview");
+        assertEq(t.costBasis(ALICE, ASSET, false), pVal, "re-anchored basis == preview value");
+    }
+
+    function test_sacrifice_previewMatchesSettlement_junior() public {
+        Transmuter t = _deployTrWithFee(0);
+        MockPoints mp = new MockPoints();
+        vm.prank(OWNER);
+        t.setPointsSystem(address(mp));
+        _enterOn(t, ALICE, ASSET, true, 1_000e18, bytes32(0));
+        _enterOn(t, BOB, ASSET, true, 1_000e18, bytes32(0));
+        _addRevenueOn(t, ASSET, true, 200e18);
+        mp.setSacrifice(ALICE, PointsSystem.Class.Lender, 1e18);
+
+        (uint256 pBal, uint256 pVal, uint256 pBurn) =
+            t.previewSettledBalance(ALICE, ASSET, true);
+        assertEq(pBurn, (uint256(100e18) * 2000e18) / 2200e18, "junior burn formula");
+
+        (uint256 supBefore,) = t.trancheStates(ASSET, true);
+        vm.prank(CAROL);
+        t.settleSacrifice(ALICE, ASSET, true);
+        (uint256 supAfter,) = t.trancheStates(ASSET, true);
+
+        assertEq(t.userTranches(ALICE, ASSET, true), pBal, "junior balance == preview");
+        assertEq(supBefore - supAfter, pBurn, "junior burn == preview");
+        assertEq(t.costBasis(ALICE, ASSET, true), pVal, "junior basis == preview value");
+    }
+
+    function test_sacrifice_previewIdentityWhenNoSacrifice() public {
+        (Transmuter t, MockPoints mp) = _sacrificeFixture();
+        mp.setSacrifice(ALICE, PointsSystem.Class.Lender, 0);
+
+        (uint256 pBal, uint256 pVal, uint256 pBurn) =
+            t.previewSettledBalance(ALICE, ASSET, false);
+        assertEq(pBal, 1_000e18, "identity balance");
+        assertEq(pVal, 1_100e18, "identity value at current rate");
+        assertEq(pBurn, 0, "no pending burn");
+    }
+
+    function test_sacrifice_previewSizedFullExitAvoidsClamp() public {
+        (Transmuter t,) = _sacrificeFixture();
+
+        // Wallet flow: size the full-exit request to the preview's vtBalance.
+        // The in-exit settlement burns exactly pendingBurnVt first, so the
+        // request equals the post-settlement balance EXACTLY — the clamp
+        // branch is never entered and the exit clears the position.
+        (uint256 pBal, uint256 pVal,) = t.previewSettledBalance(ALICE, ASSET, false);
+        uint256 balBefore = cdt.balanceOf(ALICE);
+        _exitSeniorOn(t, ALICE, ASSET, pBal);
+
+        assertEq(t.userTranches(ALICE, ASSET, false), 0, "position fully cleared");
+        assertEq(cdt.balanceOf(ALICE) - balBefore, pVal, "paid exactly the preview stakeValue");
+    }
+
+    function test_sacrifice_repeatedSettleSameBlockNoOp() public {
+        (Transmuter t, MockPoints mp) = _sacrificeFixture();
+
+        vm.prank(CAROL);
+        t.settleSacrifice(ALICE, ASSET, false);
+        (uint256 sup1,) = t.trancheStates(ASSET, false);
+        uint256 vt1 = t.userTranches(ALICE, ASSET, false);
+        uint256 basis1 = t.costBasis(ALICE, ASSET, false);
+
+        // Immediately again: basis == value now, so realized == 0 → no-op.
+        vm.prank(CAROL);
+        t.settleSacrifice(ALICE, ASSET, false);
+
+        (uint256 sup2,) = t.trancheStates(ASSET, false);
+        assertEq(sup2, sup1, "no second burn");
+        assertEq(t.userTranches(ALICE, ASSET, false), vt1, "shares unchanged");
+        assertEq(t.costBasis(ALICE, ASSET, false), basis1, "basis unchanged");
+        assertEq(mp.lenderRevenue(ALICE), 100e18, "no second award");
+    }
+
+    function test_sacrifice_fullExitRequestClampsAfterSettlement() public {
+        (Transmuter t, MockPoints mp) = _sacrificeFixture();
+
+        // ALICE exits her FULL pre-settlement balance in one tx. The in-exit
+        // settlement burns her sacrifice first; the request clamps to the
+        // remainder instead of reverting, and no value is double-counted.
+        uint256 balBefore = cdt.balanceOf(ALICE);
+        _exitSeniorOn(t, ALICE, ASSET, 1_000e18);
+
+        uint256 vtBurn = (uint256(100e18) * 2000e18) / 2200e18;
+        uint256 supplyAfter = 2000e18 - vtBurn;
+        uint256 expected = ((1_000e18 - vtBurn) * 2200e18) / supplyAfter;
+        assertEq(t.userTranches(ALICE, ASSET, false), 0, "fully exited");
+        assertEq(cdt.balanceOf(ALICE) - balBefore, expected, "paid post-sacrifice value");
+        assertEq(mp.lenderRevenue(ALICE), 100e18, "single award via the in-exit settlement");
     }
 
 }

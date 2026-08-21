@@ -44,6 +44,17 @@ interface IPointsAwardable {
     ///         listed vaults are owner-audited templates, the same trust
     ///         root the redemption walk already relies on.
     function awardCuratorFee(address curator, uint256 dollarValue) external;
+
+    /// @notice Fee-sacrifice election for (user, class): the fraction of
+    ///         their fees the user gives up for `(1 + ratio)x` points.
+    ///         Payers read this at the fee-transfer moment and redirect
+    ///         the sacrificed share into their own yield pool; the points
+    ///         multiplier is applied internally on award, so callers keep
+    ///         passing the FULL pre-sacrifice dollar value.
+    function sacrificeRatioWad(address user, PointsSystem.Class class_)
+        external
+        view
+        returns (uint256);
 }
 
 /// @notice CDP-side hook. Called on every repay/increaseDebt AFTER interest
@@ -261,6 +272,36 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
     mapping(uint256 positionId => WindowSnap) public windowSnap;
 
     // -----------------------------------------------------------------
+    // State — fee-sacrifice elections
+    // -----------------------------------------------------------------
+
+    /// @notice Fee-sacrifice election, per (user, class): give up
+    ///         `ratio` of your fees in that class to earn `(1 + ratio)x`
+    ///         points on them (owner design 2026-08-20 — r=1e18 ⇒ 2x,
+    ///         r=5e17 ⇒ 1.5x). The forgone fees stay behind and boost
+    ///         other participants' yield at each payer's own pool.
+    ///
+    ///         SELF-SERVICE AND UNGATED, deliberately: every payer reads
+    ///         this ratio in the SAME transaction that both moves the fee
+    ///         and awards the points, so the boost can never be collected
+    ///         without the fee actually being given up in that same call —
+    ///         toggling is self-consistent at every instant.
+    ///
+    ///         Scope: fee-backed awards only (`awardManagerFee`,
+    ///         `awardLenderRevenue`, `awardAffiliateFee`,
+    ///         `awardCuratorFee`). The Borrower volatility-window path is
+    ///         NOT multiplied — borrowers earn no fees, so a sacrifice
+    ///         there would be a free boost.
+    mapping(address user => mapping(Class => uint256)) public sacrificeRatioWad;
+
+    // -----------------------------------------------------------------
+    // Constants — sacrifice bounds
+    // -----------------------------------------------------------------
+
+    /// @notice WAD unit for sacrifice ratios (1e18 == give up 100%).
+    uint256 public constant SACRIFICE_WAD = 1e18;
+
+    // -----------------------------------------------------------------
     // Events
     // -----------------------------------------------------------------
 
@@ -274,6 +315,7 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
     event EmissionsClaimed(
         uint256 indexed epoch, Class indexed class_, address indexed user, uint256 amount
     );
+    event SacrificeSet(address indexed user, Class indexed class_, uint256 ratioWad);
     event Initialized(
         address cdp,
         address ltvDisco,
@@ -296,6 +338,7 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
     error ZeroAddress();
     error ZeroUser();
     error EpochStillOpen(uint256 epoch);
+    error SacrificeRatioTooHigh(uint256 ratioWad);
     error NothingToClaim();
     error NoActiveWindow(uint256 positionId);
     error StillInVolatileWindow(uint256 positionId);
@@ -347,6 +390,21 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
     }
 
     // -----------------------------------------------------------------
+    // Fee-sacrifice election
+    // -----------------------------------------------------------------
+
+    /// @notice Elect to give up `ratioWad` of your future fees in `class_`
+    ///         for `(1 + ratioWad)x` points on them. Immediate, reversible,
+    ///         per class — a curator can sacrifice RiskManager fees while
+    ///         keeping Lender revenue whole. See `sacrificeRatioWad` for
+    ///         why no gate is needed.
+    function setSacrifice(Class class_, uint256 ratioWad) external {
+        if (ratioWad > SACRIFICE_WAD) revert SacrificeRatioTooHigh(ratioWad);
+        sacrificeRatioWad[msg.sender][class_] = ratioWad;
+        emit SacrificeSet(msg.sender, class_, ratioWad);
+    }
+
+    // -----------------------------------------------------------------
     // Earn — LtvDisco hooks (Lender + RiskManager classes)
     // -----------------------------------------------------------------
 
@@ -360,7 +418,7 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
         if (msg.sender != ltvDisco) revert NotLtvDisco(msg.sender);
         if (manager == address(0)) revert ZeroUser();
         if (dollarValue == 0) return;
-        _accrue(Class.RiskManager, manager, dollarValue);
+        _accrueFee(Class.RiskManager, manager, dollarValue);
     }
 
     /// @inheritdoc IPointsAwardable
@@ -374,7 +432,7 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
         if (msg.sender != ltvDisco && msg.sender != transmuter) revert NotLtvDisco(msg.sender);
         if (lender == address(0)) revert ZeroUser();
         if (dollarValue == 0) return;
-        _accrue(Class.Lender, lender, dollarValue);
+        _accrueFee(Class.Lender, lender, dollarValue);
     }
 
     /// @inheritdoc IPointsAwardable
@@ -396,7 +454,7 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
         }
         if (affiliate == address(0)) revert ZeroUser();
         if (dollarValue == 0) return;
-        _accrue(class_, affiliate, dollarValue);
+        _accrueFee(class_, affiliate, dollarValue);
     }
 
     /// @inheritdoc IPointsAwardable
@@ -411,7 +469,7 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
         }
         if (curator == address(0)) revert ZeroUser();
         if (dollarValue == 0) return;
-        _accrue(Class.RiskManager, curator, dollarValue);
+        _accrueFee(Class.RiskManager, curator, dollarValue);
     }
 
     // -----------------------------------------------------------------
@@ -548,6 +606,19 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
     // -----------------------------------------------------------------
     // Internals
     // -----------------------------------------------------------------
+
+    /// @dev Fee-backed accrual: applies the caller's sacrifice multiplier
+    ///      `(1 + r)` for the class. The payer contract reads the same
+    ///      ratio in the same transaction to redirect the fee money, so
+    ///      multiplier and sacrifice can never diverge. `dollarValue` is
+    ///      always the FULL pre-sacrifice fee value.
+    function _accrueFee(Class class_, address user, uint256 dollarValue) private {
+        uint256 r = sacrificeRatioWad[user][class_];
+        uint256 weighted = r == 0
+            ? dollarValue
+            : MembraneMath.mulRatio(dollarValue, SACRIFICE_WAD + r, SACRIFICE_WAD);
+        _accrue(class_, user, weighted);
+    }
 
     /// @dev Weight lands in the epoch current at accrual time. A window
     ///      spanning an epoch boundary credits the epoch it settles in.

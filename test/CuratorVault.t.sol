@@ -121,6 +121,15 @@ contract MockPoints {
     PointsSystem.Class public lastAffiliateClass;
     uint256 public affiliateCalls;
 
+    // Fee-sacrifice election (the payer reads this via a HARD view call at
+    // the fee-transfer moment, so the getter must exist on every points mock
+    // even in tests that never set a ratio).
+    mapping(address => mapping(PointsSystem.Class => uint256)) public sacrificeRatioWad;
+
+    function setSacrifice(address user, PointsSystem.Class class_, uint256 r) external {
+        sacrificeRatioWad[user][class_] = r;
+    }
+
     function awardCuratorFee(address curator, uint256 dollarValue) external {
         lastCurator = curator;
         lastValue = dollarValue;
@@ -944,6 +953,77 @@ contract CuratorVaultTest is Test {
         assertTrue(
             pts.lastAffiliateClass() == PointsSystem.Class.RiskManager, "RiskManager class"
         );
+    }
+
+    // ================================================================
+    // Fee-sacrifice on the curator/affiliate legs (owner design
+    // 2026-08-20): each earner is paid (1 - r) of their leg; the
+    // sacrificed share is NOT debited from idleLedger, so it stays in
+    // totalAssets backing the share price. The end-of-settle
+    // lastSettledAssets snapshot absorbs it — no phantom gain next
+    // period. Points stay on the FULL leg values.
+    // ================================================================
+
+    function test_SettleCuratorFullSacrifice_RetainedInSharePrice() public {
+        MockPoints pts = new MockPoints();
+        registry.setPointsSystem(address(pts));
+        pts.setSacrifice(CURATOR, PointsSystem.Class.RiskManager, 1e18); // r = 100%
+        _stageCuratorLegOf10(); // deposit 1000 + yield 100, curator leg 10
+
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+
+        assertEq(usdc.balanceOf(CURATOR), 0, "curator receives 0 at full sacrifice");
+        // The 10 stays in the vault backing share price (1000 + 100 - 0 paid).
+        assertEq(vault.totalAssets(), 1100e18, "sacrificed leg retained in totalAssets");
+        // Snapshot absorbed the retained amount — no phantom gain next settle.
+        assertEq(vault.lastSettledAssets(), 1100e18, "snapshot includes the retained fee");
+        vm.prank(RANDO);
+        assertEq(vault.settleProtocolPayment(), 0, "second settle sees zero gain");
+        assertEq(usdc.balanceOf(CURATOR), 0, "nothing paid on the re-settle");
+        // Points still on the FULL leg (10, 18-dec asset ⇒ scale 1).
+        assertEq(pts.calls(), 1, "awardCuratorFee still fires");
+        assertEq(pts.lastValue(), 10e18, "points on the FULL 10 leg");
+    }
+
+    function test_SettleCuratorHalfSacrifice_SplitsLeg() public {
+        MockPoints pts = new MockPoints();
+        registry.setPointsSystem(address(pts));
+        pts.setSacrifice(CURATOR, PointsSystem.Class.RiskManager, 5e17); // r = 50%
+        _stageCuratorLegOf10();
+
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+
+        assertEq(usdc.balanceOf(CURATOR), 5e18, "curator paid half the leg");
+        assertEq(vault.totalAssets(), 1095e18, "other half retained in share price");
+        assertEq(vault.lastSettledAssets(), 1095e18, "snapshot absorbs the retained half");
+        assertEq(pts.lastValue(), 10e18, "points on the FULL leg");
+    }
+
+    function test_SettleCuratorAffiliateFullSacrifice() public {
+        MockPoints pts = new MockPoints();
+        registry.setPointsSystem(address(pts));
+        address aff = address(0xA5);
+        _stageCuratorLegOf10();
+        vm.prank(CURATOR);
+        vault.setCuratorAffiliate(aff, 3e17); // affCut 3, curatorNet 7
+        pts.setSacrifice(aff, PointsSystem.Class.RiskManager, 1e18);
+
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+
+        assertEq(usdc.balanceOf(aff), 0, "affiliate receives 0 at full sacrifice");
+        assertEq(usdc.balanceOf(CURATOR), 7e18, "curator leg unaffected");
+        // Only the curator's 7 left the vault; the affiliate's 3 stays.
+        assertEq(vault.totalAssets(), 1093e18, "affiliate cut retained in share price");
+        assertEq(vault.lastSettledAssets(), 1093e18, "snapshot absorbs it");
+        vm.prank(RANDO);
+        assertEq(vault.settleProtocolPayment(), 0, "no phantom gain on re-settle");
+        // Points still on the FULL cut, RiskManager class.
+        assertEq(pts.affiliateCalls(), 1);
+        assertEq(pts.lastAffiliateValue(), 3e18, "points on the FULL affiliate cut");
+        assertTrue(pts.lastAffiliateClass() == PointsSystem.Class.RiskManager);
     }
 
     // ================================================================

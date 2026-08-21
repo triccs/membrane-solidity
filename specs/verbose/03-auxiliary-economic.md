@@ -959,15 +959,15 @@ Cites `PointsSystem.sol:185-189`. All weight is CDT-dollar-value
 units (1e18 ≈ $1), so the three classes are commensurable with zero
 oracle calls — every feeder is already CDT-denominated at its source.
 
-| Class | Weight source | Call site | Award hook |
-|---|---|---|---|
-| `Borrower` | debt retired while a position is in a volatility window | `Cdp.sol` → `PointsSystem.onDebtAction` (see §6.3) | `_settle` → `_accrue(Borrower, owner, retired)` (`PointsSystem.sol:466-478`) |
-| `Borrower` | Cdp interest-forward affiliate carve (owner ruling 2026-08-20) | `Cdp.sol.forwardInterestRevenue` (§6.2bis) | `awardAffiliateFee(affiliate, cut, Class.Borrower)` |
-| `Lender` | LtvDisco depositor revenue residual | `LtvDisco.sol` `_claimRevenueInternal` STEP 4 (`LtvDisco.sol:1399-1426`) | `awardLenderRevenue(lender, dollarValue)` (`PointsSystem.sol:357-362`) |
-| `Lender` | Transmuter realized tranche share-price appreciation at exit (owner ruling 2026-08-20, POINTS ONLY) | `Transmuter.sol._realizeAppreciation` (§6.2bis; full spec `specs/verbose/02-tranche-disco-revenue.md` §3.3bis) | `awardLenderRevenue(depositor, realized)` + `awardAffiliateFee(affiliate, realized × fee, Class.Lender)` per registered affiliate |
-| `RiskManager` | LtvDisco manager fee | `LtvDisco.sol` `_claimRevenueInternal` STEP 2 (`LtvDisco.sol:1326-1358`) | `awardManagerFee(manager, dollarValue)` (`PointsSystem.sol:346-351`) |
-| `RiskManager` | curator fee settled by a listed `CuratorVault` | `CuratorVault.settleProtocolPayment` curator leg (§10.1 in `specs/verbose/00-protocol-architecture.md`) | `awardCuratorFee(curator, dollarValue)` (`PointsSystem.sol:382-390`) |
-| `RiskManager` | curator's OWN affiliate leg, a declared share of the curator's own fee (owner ruling 2026-08-20) | `CuratorVault.settleProtocolPayment` affiliate leg (`CuratorVault.sol:569-604`, §6.2bis) | `awardAffiliateFee(affiliate, affCut × scale, Class.RiskManager)` |
+| Class | Weight source | Call site | Award hook | Sacrifice-multiplied? (§6.4bis) |
+|---|---|---|---|---|
+| `Borrower` | debt retired while a position is in a volatility window | `Cdp.sol` → `PointsSystem.onDebtAction` (see §6.3) | `_settle` → `_accrue(Borrower, owner, retired)` (`PointsSystem.sol:466-478`) | **No** — calls `_accrue` directly, not `_accrueFee`; no fee to give up |
+| `Borrower` | Cdp interest-forward affiliate carve (owner ruling 2026-08-20) | `Cdp.sol.forwardInterestRevenue` (§6.2bis) | `awardAffiliateFee(affiliate, cut, Class.Borrower)` | Yes |
+| `Lender` | LtvDisco depositor revenue residual | `LtvDisco.sol` `_claimRevenueInternal` STEP 4 (`LtvDisco.sol:1399-1426`) | `awardLenderRevenue(lender, dollarValue)` (`PointsSystem.sol:357-362`) | Yes |
+| `Lender` | Transmuter realized tranche share-price appreciation at exit (owner ruling 2026-08-20, POINTS ONLY) | `Transmuter.sol._realizeAppreciation` (§6.2bis; full spec `specs/verbose/02-tranche-disco-revenue.md` §3.3bis) | `awardLenderRevenue(depositor, realized)` + `awardAffiliateFee(affiliate, realized × fee, Class.Lender)` per registered affiliate | Yes — plus the SEPARATE continuous sacrifice-settlement award at every touch point (`02-tranche-disco-revenue.md` §3.3ter) |
+| `RiskManager` | LtvDisco manager fee | `LtvDisco.sol` `_claimRevenueInternal` STEP 2 (`LtvDisco.sol:1326-1358`) | `awardManagerFee(manager, dollarValue)` (`PointsSystem.sol:346-351`) | Yes |
+| `RiskManager` | curator fee settled by a listed `CuratorVault` | `CuratorVault.settleProtocolPayment` curator leg (§10.1 in `specs/verbose/00-protocol-architecture.md`) | `awardCuratorFee(curator, dollarValue)` (`PointsSystem.sol:382-390`) | Yes |
+| `RiskManager` | curator's OWN affiliate leg, a declared share of the curator's own fee (owner ruling 2026-08-20) | `CuratorVault.settleProtocolPayment` affiliate leg (`CuratorVault.sol:569-604`, §6.2bis) | `awardAffiliateFee(affiliate, affCut × scale, Class.RiskManager)` | Yes |
 
 `RiskManager` now spans both LtvDisco managers and bonded curators
 (owner ruling 2026-08-19: "curator is risk management class") — the
@@ -1176,6 +1176,96 @@ Emissions are **lazily minted**: `PointsSystem` holds MBRN's
 the read-only preview of what `claim` would pay; for the still-open
 epoch this is an estimate that shrinks as other actors accrue weight
 in the same class.
+
+### 6.4bis Fee-sacrifice election (owner design 2026-08-20)
+
+Per-(user, class) election: give up a ratio `r` of your future fees in
+that class for `(1 + r)x` points on them (`r = 1e18` ⇒ 2x, `r = 5e17`
+⇒ 1.5x). Unlike every other award path in this section, sacrifice is
+**self-service and ungated** — no allowlist, no owner switch, no
+timelock — because the mechanism is atomically self-consistent by
+construction (below).
+
+**State + setter** (`PointsSystem.sol:295-405`):
+```solidity
+mapping(address user => mapping(Class => uint256)) public sacrificeRatioWad;
+uint256 public constant SACRIFICE_WAD = 1e18;
+
+function setSacrifice(Class class_, uint256 ratioWad) external {
+    if (ratioWad > SACRIFICE_WAD) revert SacrificeRatioTooHigh(ratioWad);
+    sacrificeRatioWad[msg.sender][class_] = ratioWad;
+    emit SacrificeSet(msg.sender, class_, ratioWad);
+}
+```
+Immediate, reversible, per class — a curator can sacrifice
+`RiskManager` fees while keeping `Lender` revenue whole.
+`sacrificeRatioWad` is also exposed as a `view` on `IPointsAwardable`
+(`PointsSystem.sol:54-57`) — the interface every payer contract reads
+against.
+
+**Multiplier scope — fee-backed awards ONLY.** `_accrueFee`
+(`PointsSystem.sol:615-621`) applies `(1 + r)` and is the ONLY
+internal path that reads `sacrificeRatioWad`:
+```solidity
+function _accrueFee(Class class_, address user, uint256 dollarValue) private {
+    uint256 r = sacrificeRatioWad[user][class_];
+    uint256 weighted = r == 0
+        ? dollarValue
+        : MembraneMath.mulRatio(dollarValue, SACRIFICE_WAD + r, SACRIFICE_WAD);
+    _accrue(class_, user, weighted);
+}
+```
+`awardManagerFee`, `awardLenderRevenue`, `awardAffiliateFee`, and
+`awardCuratorFee` all route through `_accrueFee` — every fee-backed
+hook in §6.2's table is in scope (see the table's new "Sacrifice-
+multiplied?" column). `onDebtAction`'s Borrower-class
+volatility-window award (§6.3) calls `_accrue` directly, bypassing
+`_accrueFee` entirely — **the borrower-exemption rationale**: that
+award is not backed by any fee the borrower paid (it is weighted on
+debt retired, a pure risk-reduction signal), so there is nothing to
+give up. Multiplying it on a sacrifice election would hand out a free
+boost with no matching sacrifice, breaking the atomic-consistency
+argument below for the one award path that has no fee leg to donate.
+
+**The atomic-consistency argument — why no gate is needed.** Every
+fee-backed award hook is called by a payer contract (LtvDisco, Cdp,
+Transmuter, or a listed CuratorVault) in the SAME transaction — often
+the SAME internal call — that both (a) moves the fee, paying the
+payee `(1 − r)` of it and redirecting the `r` share into the payee's
+own yield pool (§6.2bis above; mechanics in `02-tranche-disco-
+revenue.md` §4.2bis for LtvDisco and §3.3ter for Transmuter,
+`01-credit-core.md` §2.A.4 for Cdp, `00-protocol-architecture.md`
+§10.1 for CuratorVault), and (b) awards the FULL pre-sacrifice
+`dollarValue` to `PointsSystem`, which applies the SAME `r`
+internally via `_accrueFee`. Both reads of
+`sacrificeRatioWad[user][class_]` happen inside one transaction
+against the same storage slot, so the fee actually forgone and the
+points multiplier actually applied can never diverge: a user cannot
+collect the boost without the fee having been given up in that exact
+call, and cannot change `r` mid-flight to double-dip — each payer's
+own call reads whatever value is current at its own execution time,
+same as any other storage read. This is why `setSacrifice` needs no
+timelock, no cooldown, and no owner gate: the worst a user can do is
+elect a bad `r` for themselves.
+
+**Forgone fees boost others at the payer's OWN pool**, never a shared
+protocol account — see each organ's own spec for the mechanics:
+LtvDisco folds sacrificed CDT back into `revenuePoolOf[asset]` (STEP
+4.5); Cdp lets the sacrificed share ride the `residual` sent to the
+`RevenueDistributor`; CuratorVault simply does not debit `idleLedger`
+for the sacrificed share, so it stays in `totalAssets()` and backs the
+share price; Transmuter burns VT worth the sacrificed value without
+touching `total_staked`, raising the per-share rate for every other
+staker immediately (a CONTINUOUS settlement, not exit-only — see
+§3.3ter in `02-tranche-disco-revenue.md`). In every case the
+sacrificer is diluting non-sacrificers within a FIXED class pie (§6.4
+still caps the total per-epoch emission) — this is the intended
+trade, not a side effect. Two further, deliberate edge cases:
+sacrificers dilute even other sacrificers (there is no separate
+sub-pool per election); and a sole staker's own sacrifice
+"self-reflects" — the pro-rata boost it funds includes that staker's
+own remaining shares — which is inherent to donation-into-a-shared-
+pool semantics, not a bug.
 
 ### 6.5 Auth model — immutables, one-shot, no owner
 

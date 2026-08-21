@@ -351,6 +351,15 @@ contract MockCdpPoints {
     uint256 public debtActionCalls;
     bool public shouldRevert;
 
+    // Fee-sacrifice election (the payer reads this via a HARD view call at
+    // the fee-transfer moment, so the getter must exist on every points mock
+    // even in tests that never set a ratio).
+    mapping(address => mapping(PointsSystem.Class => uint256)) public sacrificeRatioWad;
+
+    function setSacrifice(address user, PointsSystem.Class class_, uint256 r) external {
+        sacrificeRatioWad[user][class_] = r;
+    }
+
     function setShouldRevert(bool v) external {
         shouldRevert = v;
     }
@@ -1958,6 +1967,66 @@ contract CdpTest is Test {
         assertEq(mReserve.recordedRevenue(ATOM), interest - cut, "revdist gets the close residual");
         // The position fully closed → affiliations wiped afterward.
         assertEq(cdp.affiliationsLength(pid), 0, "affiliations cleared after full close");
+    }
+
+    // -----------------------------------------------------------------
+    // Fee-sacrifice on the affiliate carve (owner design 2026-08-20):
+    // the affiliate is paid (1 - r) of their cut; the sacrificed share is
+    // simply NOT carved and rides the residual to the RevenueDistributor.
+    // Points stay on the FULL cut (multiplier applied inside PointsSystem).
+    // -----------------------------------------------------------------
+
+    function test_ForwardInterest_AffiliateFullSacrifice_ResidualToRevdist() public {
+        MockCdpPoints pts = new MockCdpPoints();
+        vm.prank(OWNER);
+        cdp.setPointsSystem(address(pts));
+        pts.setSacrifice(BOB, PointsSystem.Class.Borrower, 1e18); // r = 100%
+
+        (uint256 pid, uint256 fullDebt) = _borrowAndAccrue(100e18);
+        uint256 interest = fullDebt - 100e18;
+        vm.prank(ALICE);
+        cdp.setAffiliate(pid, BOB, 3e16, bytes32("aff"));
+
+        uint256 bobBefore = cdt.balanceOf(BOB);
+        // AffiliateFeePaid reports the actual PAYOUT — 0 at full sacrifice.
+        vm.expectEmit(true, true, false, true, address(cdp));
+        emit Cdp.AffiliateFeePaid(pid, BOB, 0);
+        vm.prank(ALICE);
+        cdp.repay(pid, ALICE, fullDebt, ATOM);
+
+        assertEq(cdt.balanceOf(BOB) - bobBefore, 0, "affiliate receives 0 CDT at full sacrifice");
+        // The uncarved share rides the residual: revdist gets the FULL slice.
+        assertEq(mReserve.recordedRevenue(ATOM), interest, "revdist attributed the full interest");
+        assertEq(cdt.balanceOf(address(mReserve)), interest, "full interest CDT delivered");
+        // Points still pass the FULL cut.
+        uint256 cut = (interest * 3e16) / 1e18;
+        assertEq(pts.affiliateCalls(), 1, "award still fires");
+        assertEq(pts.lastAffiliateValue(), cut, "points on the FULL cut, not the payout");
+        assertTrue(pts.lastAffiliateClass() == PointsSystem.Class.Borrower);
+    }
+
+    function test_ForwardInterest_AffiliateHalfSacrifice_SplitsCut() public {
+        MockCdpPoints pts = new MockCdpPoints();
+        vm.prank(OWNER);
+        cdp.setPointsSystem(address(pts));
+        pts.setSacrifice(BOB, PointsSystem.Class.Borrower, 5e17); // r = 50%
+
+        (uint256 pid, uint256 fullDebt) = _borrowAndAccrue(100e18);
+        uint256 interest = fullDebt - 100e18;
+        vm.prank(ALICE);
+        cdp.setAffiliate(pid, BOB, 3e16, bytes32("aff"));
+
+        uint256 bobBefore = cdt.balanceOf(BOB);
+        vm.prank(ALICE);
+        cdp.repay(pid, ALICE, fullDebt, ATOM);
+
+        uint256 cut = (interest * 3e16) / 1e18;
+        uint256 payout = cut - (cut * 5e17) / 1e18;
+        assertEq(cdt.balanceOf(BOB) - bobBefore, payout, "affiliate paid half the cut");
+        assertEq(
+            mReserve.recordedRevenue(ATOM), interest - payout, "residual = interest - actual payout"
+        );
+        assertEq(pts.lastAffiliateValue(), cut, "points on the FULL cut");
     }
 
     // -----------------------------------------------------------------

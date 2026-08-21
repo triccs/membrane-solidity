@@ -1240,6 +1240,7 @@ Per `audit/PHASE-N0-REENTRANCY.md` lines 54-69:
 | `PointsSystem.awardLenderRevenue` | `msg.sender ∈ {ltvDisco, transmuter}` (both immutable, one-shot) | LtvDisco ⟶ PointsSystem (depositor revenue) or Transmuter ⟶ PointsSystem (realized appreciation, POINTS ONLY); Lender-class weight |
 | `PointsSystem.awardAffiliateFee` | `NotAffiliateSource` (`msg.sender ∈ {ltvDisco, cdp, transmuter}`, immutable, one-shot) **or** `curatorRegistry.isListed(msg.sender)` | LtvDisco / CDP / Transmuter ⟶ PointsSystem (each an immutable peer), or any listed CuratorVault ⟶ PointsSystem; caller-specified class weight |
 | `PointsSystem.awardCuratorFee` | `NotListedVault` (`curatorRegistry.isListed(msg.sender)`) | CuratorVault ⟶ PointsSystem; RiskManager-class weight |
+| `PointsSystem.sacrificeRatioWad` (view, owner design 2026-08-20) | none — open read | LtvDisco / Cdp / Transmuter / any listed CuratorVault ⟶ PointsSystem; every fee-backed payer reads its payee's election in the SAME call that both moves the fee and awards points (`03-auxiliary-economic.md` §6.4bis) |
 
 Reworked 2026-08-19 (owner ruling): the prior four-allowlist auth model
 (`awardManagementPoints` / `awardAffiliateFee` / `awardManagerFee` /
@@ -1674,6 +1675,26 @@ and are slashed on failed redemptions.
   pointed `RiskManager` class via
   `PointsSystem.awardAffiliateFee(affiliate, affCut × scale, Class.RiskManager)`
   — see `specs/verbose/03-auxiliary-economic.md` §6.2bis.
+  **Fee-sacrifice (owner design 2026-08-20)**, `CuratorVault.sol:577-610`:
+  BOTH the curator's own `curatorNet` and the curator-affiliate's
+  `affCut` independently read their own `sacrificeRatioWad(·,
+  Class.RiskManager)` and pay out only `(1 − r)` of their leg
+  (`affPayout`/`curatorPayout`); the vault simply does not debit
+  `idleLedger` for the sacrificed remainder
+  (`idleLedger -= affPayout + curatorPayout`, never the gross legs), so
+  the forgone amount stays inside `totalAssets()` and backs every
+  depositor's share price. The end-of-settle
+  `lastSettledAssets = totalAssets()` snapshot absorbs the retained
+  amount, so it is never re-charged as a future period's "gain" — it is
+  recognized once, immediately. Points stay on the FULL pre-sacrifice
+  leg values (`awardCuratorFee(curator, curatorNet × scale)`,
+  `awardAffiliateFee(aff, affCut × scale, Class.RiskManager)`); the
+  `(1 + r)` multiplier applies inside `PointsSystem` off the same
+  election state, same atomic-consistency argument as every other
+  sacrifice site (`03-auxiliary-economic.md` §6.4bis). This is the
+  CuratorVault instance of the "the vault's depositors ARE the others
+  being boosted" pattern — no separate protocol-side fold-back is
+  needed because `idleLedger` under-debit already IS the fold-back.
 - **`RedemptionEngine`** (`contracts/RedemptionEngine.sol`, W3) — fast-lane
   lender liquidity: walks the registry buckets ascending, pro-rata by AUM per
   0.5% bucket (HP-25), in-place `serveRedemption` swaps sized to each vault's
@@ -1699,6 +1720,7 @@ and are slashed on failed redemptions.
 | vault → drawTracker | `drawForVault` buffer re-conversion (seam) | — (W4 Transmuter M3) | HP-23 |
 | vault → PointsSystem | `awardCuratorFee(curator, dollarValue)` — curator leg only, best-effort (`try/catch`) | `registry.isListed(msg.sender)` (checked by PointsSystem) | HP-2, `specs/verbose/03-auxiliary-economic.md` §6.2 |
 | vault → PointsSystem | `awardAffiliateFee(affiliate, affCut × scale, Class.RiskManager)` — curator's own affiliate leg only, best-effort (`try/catch`) | `registry.isListed(msg.sender)` (checked by PointsSystem) | owner ruling 2026-08-20, `specs/verbose/03-auxiliary-economic.md` §6.2bis |
+| vault → PointsSystem | `sacrificeRatioWad(curator \| affiliate, Class.RiskManager)` read, per leg — determines each leg's `(1 − r)` payout BEFORE the transfer, same call as the award above | none — open read | owner design 2026-08-20, `specs/verbose/03-auxiliary-economic.md` §6.4bis; `CuratorVault.sol:589-608` |
 | cdp → registry | `avoidanceRate()` via `IAvoidanceRateSource` seam | — (view, SET-ONCE wired) | HP-35b |
 | engine → vault | `serveRedemption(usdc, cdtIn, lender)` | redemption engine ONLY | HP-3 |
 

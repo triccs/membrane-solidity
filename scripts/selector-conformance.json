@@ -96,6 +96,9 @@
     "ICuratorRegistryDeclaredRate": [
       "CuratorRegistry"
     ],
+    "ICuratorRegistryDeclaredRateLens": [
+      "CuratorRegistry"
+    ],
     "ICuratorRegistryLite": [
       "CuratorRegistry"
     ],
@@ -103,6 +106,9 @@
       "CuratorRegistry"
     ],
     "ICuratorVault": [
+      "CuratorVault"
+    ],
+    "ICuratorVaultNetViews": [
       "CuratorVault"
     ],
     "IDebtAuctionStarter": [
@@ -181,6 +187,9 @@
       "LqProfileRegistry"
     ],
     "ILtvDiscoBootstrap": [
+      "LtvDisco"
+    ],
+    "ILtvDiscoClaimViews": [
       "LtvDisco"
     ],
     "ILtvDiscoCapViews": [

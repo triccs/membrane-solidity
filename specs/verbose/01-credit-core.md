@@ -508,12 +508,30 @@ Participates in invariants: `inv_max_premium_within_bounds`,
       (`Tokenfactory.send`, `AffiliateFeePaid(positionId, affiliate,
       amount)` emitted per row) and best-effort pointed
       `Class.Borrower` via `IPointsAwardable.awardAffiliateFee`
-      (`try/catch`, never blocks the forward). **DIVERGENCE from Rust**:
+      (`try/catch`, never blocks the forward).
+      **Fee-sacrifice (owner design 2026-08-20)**, `Cdp.sol:3489-3499`:
+      each affiliate row reads its OWN `sacrificeRatioWad(aff,
+      Class.Borrower)` and its `payout` is `(1 − r)` of `cut`; the
+      forgone `r` share is simply never carved out of `residual` — the
+      accumulator only ever subtracts `payout`, not `cut`, so an
+      un-carved share rides straight through to the RevenueDistributor
+      instead of being separately re-added. Protocol revenue is the
+      "boost others" leg here (§6.4bis in `03-auxiliary-economic.md`):
+      a sacrificing affiliate raises what every collateral denom's
+      revenue attribution receives that same call. The points award is
+      unaffected by the sacrifice: `awardAffiliateFee` is still passed
+      the FULL `cut`, and `PointsSystem` applies `(1 + r)` internally
+      off the same election state, so the fee actually forgone and the
+      points boost actually collected can never diverge (same
+      atomic-consistency argument as every other sacrifice site).
+      **DIVERGENCE from Rust**:
       Rust paid CDP affiliates through the `RevenuePromise`/distributor
       reply pipeline and never awarded them emission weight; the
       Solidity port pays inline and ALSO points — the points leg is a
       deliberate addition per the owner ruling, not a parity gap.
-    - `residual = interestPaid − Σ cuts`; `Tokenfactory.send`s it to the
+    - `residual = interestPaid − Σ payout` (payout, not cut — so any
+      sacrificed share rides the residual per the note above);
+      `Tokenfactory.send`s it to the
       distributor and attributes it per collateral denom by oracle-value
       weight (`_attributeRevenueByCollateral`, Cdp.sol:3508-onward; last
       asset takes the rounding remainder; a zero-collateral position —

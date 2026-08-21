@@ -547,6 +547,7 @@ contract LtvDisco is
     event DepositTokenRevenueAdded(bytes32 indexed asset, uint256 amount);
 
     event PointsCreditFailed(address indexed beneficiary, uint256 amount, bool isManager);
+    event RevenueSacrificed(bytes32 indexed asset, uint256 amount);
 
     // -----------------------------------------------------------------
     // Modifiers
@@ -1323,6 +1324,19 @@ contract LtvDisco is
         _assertVTRateNonDecreasing(asset);
     }
 
+    /// @dev Fee-sacrifice ratio lookup (owner design 2026-08-20). Zero when
+    ///      points are unwired — sacrifice then has no effect, matching the
+    ///      points credits themselves being skipped.
+    function _sacrificeOf(address user, PointsSystem.Class class_)
+        internal
+        view
+        returns (uint256)
+    {
+        address ps = pointsSystemContract;
+        if (ps == address(0)) return 0;
+        return IPointsAwardable(ps).sacrificeRatioWad(user, class_);
+    }
+
     /// @dev Heavy-lift claim logic, callable from `claimRevenueForUser` AND
     ///      from auto-claim hooks inside `requestUnstake`. The `maxClaim`
     ///      parameter is a top-up bound on the share (Rust uses `limit`).
@@ -1358,6 +1372,14 @@ contract LtvDisco is
         // each deposit's pro-rata share of the user's total VT.
         // Bounded by `_userDepositKeys[user][asset].length ≤
         // MAX_USER_DEPOSITS_PER_ASSET = 100` — gas-safe.
+        // Fee-sacrifice accumulator (owner design 2026-08-20): every leg
+        // pays `(1 - r)` of its fee and the forgone `r` share is folded
+        // back into `revenuePoolOf[asset]` after STEP 4, boosting every
+        // depositor of the asset. Points awards keep passing the FULL fee
+        // — the PointsSystem applies the `(1 + r)` multiplier internally
+        // off the same election state, so boost and sacrifice can never
+        // diverge within the transaction.
+        uint256 sacrificed;
         uint256 managerTaken;
         {
             bytes32[] storage dkeys = _userDepositKeys[user][asset];
@@ -1372,9 +1394,16 @@ contract LtvDisco is
                 uint256 fee = MembraneMath.mulRatio(perDepShare, feeBps, MembraneConstants.DECIMAL_FRACTIONAL);
                 if (fee == 0) continue;
                 managerTaken += fee;
+                uint256 payout = fee
+                    - MembraneMath.mulRatio(
+                        fee,
+                        _sacrificeOf(mgr, PointsSystem.Class.RiskManager),
+                        MembraneConstants.DECIMAL_FRACTIONAL
+                    );
+                sacrificed += fee - payout;
                 // CEI: write state, then external transfer, then events.
-                cdt.safeTransfer(mgr, fee);
-                emit ManagerEarnedFee(mgr, asset, fee);
+                if (payout > 0) cdt.safeTransfer(mgr, payout);
+                emit ManagerEarnedFee(mgr, asset, payout);
                 // PointsSystem credit — best-effort (Rust `reply_on_error`).
                 if (pointsSystemContract != address(0)) {
                     try IPointsAwardable(pointsSystemContract).awardManagerFee(mgr, fee) {} catch {
@@ -1405,8 +1434,15 @@ contract LtvDisco is
                         if (each == 0) break;
                         address aff = affs[i].affiliateAddress;
                         affiliateTaken += each;
-                        cdt.safeTransfer(aff, each);
-                        emit AffiliateEarnedFee(aff, asset, each);
+                        uint256 affPayout = each
+                            - MembraneMath.mulRatio(
+                                each,
+                                _sacrificeOf(aff, PointsSystem.Class.Lender),
+                                MembraneConstants.DECIMAL_FRACTIONAL
+                            );
+                        sacrificed += each - affPayout;
+                        if (affPayout > 0) cdt.safeTransfer(aff, affPayout);
+                        emit AffiliateEarnedFee(aff, asset, affPayout);
                         // Owner ruling 2026-08-19: affiliates earn weight
                         // by fee, in the CLASS of the actor whose activity
                         // generated it — this fee comes out of a
@@ -1438,7 +1474,14 @@ contract LtvDisco is
                 address dest = backingDeposits[dkeys[0]].revenueDestination;
                 if (dest != address(0)) recipient = dest;
             }
-            cdt.safeTransfer(recipient, userAmount);
+            uint256 userPayout = userAmount
+                - MembraneMath.mulRatio(
+                    userAmount,
+                    _sacrificeOf(user, PointsSystem.Class.Lender),
+                    MembraneConstants.DECIMAL_FRACTIONAL
+                );
+            sacrificed += userAmount - userPayout;
+            if (userPayout > 0) cdt.safeTransfer(recipient, userPayout);
             // Lender-class weight (owner ruling 2026-08-19: "depositors get
             // points based on revenue"). Credited to `user` — the depositor
             // whose deposits earned it — not the payout destination, which
@@ -1452,6 +1495,18 @@ contract LtvDisco is
             }
         }
         // [/STEP 4]
+
+        // [STEP 4.5: fold sacrificed fees back into the asset's revenue
+        // pool — this is the "give up fees to boost others' yield" leg.
+        // Added AFTER all of this claim's numbers were computed, so the
+        // fold-back cannot distort the in-flight split; it raises every
+        // depositor's future share pro-rata (donation semantics — the
+        // sacrificer reclaims only their own small pro-rata slice).]
+        if (sacrificed > 0) {
+            revenuePoolOf[asset] += sacrificed;
+            emit RevenueSacrificed(asset, sacrificed);
+        }
+        // [/STEP 4.5]
 
         // [STEP 5: post-actions]
         {

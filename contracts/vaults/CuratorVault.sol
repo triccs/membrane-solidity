@@ -564,8 +564,6 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
             // (HP-13 fee is the protocol leg's cost) and only the protocol
             // leg reaches the ranking ledger (HP-35b — ranking on money
             // paid to yourself is the exact hole this ordering closes).
-            idleLedger -= curatorActual;
-
             // Affiliate leg (owner ruling 2026-08-20: affiliates are paid +
             // pointed for risk management): a curator-declared share OF THE
             // CURATOR'S OWN fee. The protocol and user cuts are untouched.
@@ -573,23 +571,58 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
             address aff = curatorAffiliate;
             if (aff != address(0) && curatorAffiliateShareWad > 0) {
                 affCut = curatorActual.mulDiv(curatorAffiliateShareWad, WAD);
-                if (affCut > 0) {
-                    IERC20(asset()).safeTransfer(aff, affCut);
-                    emit CuratorAffiliateFeeSettled(aff, affCut);
-                }
             }
             uint256 curatorNet = curatorActual - affCut;
-            if (curatorNet > 0) {
-                IERC20(asset()).safeTransfer(curator, curatorNet);
-            }
-            emit CuratorFeeSettled(curator, curatorNet);
 
-            // RiskManager-class emission weight = dollar value moved to
-            // each actor, 1e18-normalized (owner rulings: curator is
-            // risk-management class; affiliates are pointed in the class
-            // their affiliate earns in). Best-effort: points being unwired
-            // or reverting must never brick this permissionless settle.
+            // Fee-sacrifice (owner design 2026-08-20): each earner is paid
+            // (1 - r) of their leg; the sacrificed share is simply NOT
+            // debited from `idleLedger`, so it stays in totalAssets and
+            // backs the share price — the vault's depositors ARE the
+            // "others" being boosted. The end-of-settle
+            // `lastSettledAssets = totalAssets()` snapshot absorbs the
+            // retained amount, so it is never re-charged as next-period
+            // gain. Points stay on the FULL leg values; the multiplier is
+            // applied inside the PointsSystem off the same election state.
             address ps = registry.pointsSystem();
+            uint256 affPayout = affCut;
+            uint256 curatorPayout = curatorNet;
+            if (ps != address(0)) {
+                if (affCut > 0) {
+                    affPayout = affCut
+                        - affCut.mulDiv(
+                            IPointsAwardable(ps).sacrificeRatioWad(
+                                aff, PointsSystem.Class.RiskManager
+                            ),
+                            WAD
+                        );
+                }
+                if (curatorNet > 0) {
+                    curatorPayout = curatorNet
+                        - curatorNet.mulDiv(
+                            IPointsAwardable(ps).sacrificeRatioWad(
+                                curator, PointsSystem.Class.RiskManager
+                            ),
+                            WAD
+                        );
+                }
+            }
+
+            idleLedger -= affPayout + curatorPayout;
+            if (affPayout > 0) {
+                IERC20(asset()).safeTransfer(aff, affPayout);
+            }
+            if (affCut > 0) emit CuratorAffiliateFeeSettled(aff, affPayout);
+            if (curatorPayout > 0) {
+                IERC20(asset()).safeTransfer(curator, curatorPayout);
+            }
+            emit CuratorFeeSettled(curator, curatorPayout);
+
+            // RiskManager-class emission weight = dollar value EARNED by
+            // each actor (gross of sacrifice), 1e18-normalized (owner
+            // rulings: curator is risk-management class; affiliates are
+            // pointed in the class their affiliate earns in). Best-effort:
+            // points being unwired or reverting must never brick this
+            // permissionless settle.
             if (ps != address(0)) {
                 uint256 scale = 10 ** (18 - ERC20(asset()).decimals());
                 if (curatorNet > 0) {

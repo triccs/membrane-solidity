@@ -747,6 +747,9 @@ contract Transmuter is
     event CompositionTargetUpdated(uint256 cdtTargetRatio, uint256 compositionLeeway);
     event CuratorRegistrySet(address indexed curatorRegistry);
     event PointsSystemSet(address indexed points);
+    event SacrificeSettled(
+        address indexed user, bytes32 indexed asset, bool junior, uint256 realized, uint256 vtBurn
+    );
     event VaultDrawn(address indexed vault, uint256 cdtIn, uint256 usdcOut, uint256 drawnCumulative);
     event VaultRetired(address indexed vault, uint256 usdcIn, uint256 cdtOut, uint256 retiredCumulative);
     // W6 Stage 2
@@ -1386,6 +1389,9 @@ contract Transmuter is
 
         // [STEP 7: credit shares per entry.]
         for (uint256 i = 0; i < trancheAssets.length; i++) {
+            // Sacrifice settlement BEFORE the new stake lands, so the realized
+            // calc is not distorted by this deposit (no-op for r == 0).
+            _settleSacrifice(effRec, trancheAssets[i], trancheJunior[i]);
             TrancheState storage ts = trancheStates[trancheAssets[i]][trancheJunior[i]];
             uint256 newShares;
             if (ts.vault_token_supply == 0 || ts.total_staked == 0) {
@@ -1534,6 +1540,12 @@ contract Transmuter is
             TrancheState storage ts = trancheStates[trancheAssets[i]][trancheJunior[i]];
             _snapshotRateAssurance(trancheAssets[i], trancheJunior[i], ts);
 
+            // Sacrifice settlement FIRST (owner ruling: continuous, not
+            // exit-only). After it, the user's remaining appreciation is 0,
+            // so the realization below never double-awards. No-op for r==0.
+            uint256 preBal = userTranches[effectiveUser][trancheAssets[i]][trancheJunior[i]];
+            _settleSacrifice(effectiveUser, trancheAssets[i], trancheJunior[i]);
+
             if (!isAcquisition && !isCdp) {
                 // Hard onboarding lock first (AUTONOMOUS_COLLATERAL §2).
                 _requireExitPermitted(
@@ -1549,7 +1561,18 @@ contract Transmuter is
             }
 
             uint256 userBal = userTranches[effectiveUser][trancheAssets[i]][trancheJunior[i]];
-            if (vtAmounts[i] > userBal) revert InsufficientShares(vtAmounts[i], userBal);
+            uint256 vtExit = vtAmounts[i];
+            if (vtExit > userBal) {
+                // The settlement may have just burned elected-sacrifice shares
+                // inside this same call. A request sized to the PRE-settlement
+                // balance means "exit everything I have left" — clamp to the
+                // remainder (their full value is still paid; no F4-style
+                // under-delivery). A request above even the pre-settlement
+                // balance is a genuine over-request and reverts exactly as
+                // before (r==0 users see bit-identical behavior).
+                if (vtExit > preBal) revert InsufficientShares(vtExit, userBal);
+                vtExit = userBal;
+            }
 
             // For senior exits, materialize pending epoch snapshots BEFORE
             // we reduce the user's senior share. Audit T-3 fix already
@@ -1563,10 +1586,10 @@ contract Transmuter is
             if (ts.vault_token_supply == 0) {
                 stake = 0;
             } else {
-                stake = (vtAmounts[i] * ts.total_staked) / ts.vault_token_supply;
+                stake = (vtExit * ts.total_staked) / ts.vault_token_supply;
             }
-            userTranches[effectiveUser][trancheAssets[i]][trancheJunior[i]] = userBal - vtAmounts[i];
-            ts.vault_token_supply -= vtAmounts[i];
+            userTranches[effectiveUser][trancheAssets[i]][trancheJunior[i]] = userBal - vtExit;
+            ts.vault_token_supply -= vtExit;
             ts.total_staked -= stake;
             totalTrancheStaked -= stake;
 
@@ -1574,7 +1597,7 @@ contract Transmuter is
             // funds; best-effort — cannot brick the exit). `userBal` is the
             // pre-burn share balance used to prorate cost basis.
             _realizeAppreciation(
-                effectiveUser, trancheAssets[i], trancheJunior[i], vtAmounts[i], userBal, stake
+                effectiveUser, trancheAssets[i], trancheJunior[i], vtExit, userBal, stake
             );
 
             // CDT-side and paired-side LP reduction (proportional to stake redeemed).
@@ -2005,6 +2028,19 @@ contract Transmuter is
         uint256 realized = stake > basisOut ? stake - basisOut : 0;
         if (realized == 0) return;
 
+        _awardRealized(pts, user, realized);
+    }
+
+    /// @dev Award bundle for a realized appreciation amount: the depositor
+    ///      gets Lender-class weight for the FULL `realized` (any sacrifice
+    ///      multiplier is internal to PointsSystem — we always pass the full
+    ///      pre-sacrifice value), and each registered affiliate gets
+    ///      `realized * affiliate_fee` (cumulative ratio capped at 100%
+    ///      defensively). Every call is best-effort (`try/catch`) so no
+    ///      caller can brick on points. EXIT-REALIZATION ONLY (owner ruling
+    ///      2026-08-20): sacrifice settlements award the depositor directly
+    ///      and never route through this affiliate bundle.
+    function _awardRealized(address pts, address user, uint256 realized) internal {
         // Depositor: Lender-class weight for the realized appreciation.
         try IPointsAwardable(pts).awardLenderRevenue(user, realized) {} catch {}
 
@@ -2029,6 +2065,163 @@ contract Transmuter is
             }
             if (ratioUsed >= MembraneConstants.DECIMAL_FRACTIONAL) break;
         }
+    }
+
+    /// @notice Permissionless sacrifice settlement for one (user, tranche).
+    ///         No-op (never reverts) when the user has no sacrifice election,
+    ///         no shares, or nothing realized. See `_settleSacrifice`.
+    function settleSacrifice(address user, bytes32 asset, bool junior)
+        external
+        nonReentrant
+    {
+        _requireValidCollateralAsset(asset);
+        TrancheState storage ts = trancheStates[asset][junior];
+        _snapshotRateAssurance(asset, junior, ts);
+        _settleSacrifice(user, asset, junior);
+        // Settlement burns supply against unchanged stake: rate can only rise.
+        _assertRateNonDecreasing(asset, junior);
+    }
+
+    /// @notice Preview the outcome of the automatic sacrifice settlement for
+    ///         `(user, asset, junior)` WITHOUT writing state.
+    /// @dev    Mirrors `_settleSacrifice`'s math EXACTLY — same floor
+    ///         rounding, same clamp to the holding, same treatment of an
+    ///         unwired or reverting points sink (r = 0). `vtBalance` is
+    ///         precisely what `exitVault` will accept as a full-exit request
+    ///         AFTER the in-exit settlement runs — wallets should size
+    ///         full-exit requests to `vtBalance`, not to the raw
+    ///         `userTranches` balance. `stakeValue` equals the value the
+    ///         settlement re-anchors `costBasis` to (post-burn balance at the
+    ///         post-burn supply; for r == 0 it is simply the current stake
+    ///         value). Senior tranches: the real settlement runs
+    ///         `_materializeSeniorSnapshots` before a senior burn, but that
+    ///         function writes epoch-snapshot bookkeeping ONLY
+    ///         (`shareAtSnapshot`/`snapshotted`/cursor) and never changes the
+    ///         user's share balance or the tranche state, so this view is
+    ///         EXACT for senior and junior tranches alike.
+    /// @return vtBalance     VT the user holds after the pending settlement.
+    /// @return stakeValue    Stake value of `vtBalance` at the post-settlement
+    ///                       rate (== the re-anchored cost basis when a burn
+    ///                       is pending; current value otherwise).
+    /// @return pendingBurnVt VT the settlement would burn right now (0 when
+    ///                       r == 0 or nothing is realized).
+    function previewSettledBalance(address user, bytes32 asset, bool junior)
+        external
+        view
+        returns (uint256 vtBalance, uint256 stakeValue, uint256 pendingBurnVt)
+    {
+        TrancheState storage ts = trancheStates[asset][junior];
+        uint256 vt = userTranches[user][asset][junior];
+        if (vt == 0 || ts.vault_token_supply == 0 || ts.total_staked == 0) {
+            return (vt, 0, 0);
+        }
+        uint256 stakeVal = (vt * ts.total_staked) / ts.vault_token_supply;
+
+        uint256 r;
+        address pts = points;
+        if (pts != address(0)) {
+            try IPointsAwardable(pts).sacrificeRatioWad(user, PointsSystem.Class.Lender)
+            returns (uint256 rr) {
+                r = rr;
+            } catch {}
+        }
+        if (r > MembraneConstants.DECIMAL_FRACTIONAL) r = MembraneConstants.DECIMAL_FRACTIONAL;
+
+        uint256 basis = costBasis[user][asset][junior];
+        if (r == 0 || stakeVal <= basis) {
+            return (vt, stakeVal, 0);
+        }
+
+        uint256 realized = stakeVal - basis;
+        uint256 sacVal =
+            MembraneMath.mulRatio(realized, r, MembraneConstants.DECIMAL_FRACTIONAL);
+        uint256 vtBurn = (sacVal * ts.vault_token_supply) / ts.total_staked;
+        if (vtBurn > vt) vtBurn = vt;
+
+        vtBalance = vt - vtBurn;
+        uint256 supplyAfter = ts.vault_token_supply - vtBurn;
+        stakeValue = supplyAfter == 0 ? 0 : (vtBalance * ts.total_staked) / supplyAfter;
+        pendingBurnVt = vtBurn;
+    }
+
+    /// @notice CONTINUOUS fee-sacrifice settlement (owner ruling 2026-08-20:
+    ///         "the haircut has to be on fee gain otherwise the other users
+    ///         don't get boosted yields if they leave first"). For a user
+    ///         with Lender-class sacrifice ratio r > 0:
+    ///           realized = current stake value − cost basis (if positive);
+    ///           burn VT worth r·realized at the CURRENT rate
+    ///             (vtBurn = r·realized · supply / stake, floor) from the
+    ///             user WITHOUT touching total_staked → the per-share rate
+    ///             rises for everyone immediately;
+    ///           award the FULL `realized` as Lender-class points (the
+    ///             (1+r) multiplier is internal to PointsSystem);
+    ///           reset cost basis to the user's NEW stake value so nothing
+    ///             is ever double-counted.
+    ///         Invariants: `total_staked`/`totalTrancheStaked` are NEVER
+    ///         touched; user shares and `vault_token_supply` fall by the
+    ///         same vtBurn (Σ userTranches == supply preserved); no user's
+    ///         claim grows except via the share-price effect. For r == 0
+    ///         users this is a guaranteed no-op — bit-identical behavior.
+    /// @dev    Best-effort against the points sink: a reverting
+    ///         `sacrificeRatioWad` read is treated as r = 0. Called from
+    ///         every credit/exit touch point plus `settleSacrifice`.
+    function _settleSacrifice(address user, bytes32 asset, bool junior) internal {
+        address pts = points;
+        if (pts == address(0)) return;
+
+        uint256 r;
+        try IPointsAwardable(pts).sacrificeRatioWad(user, PointsSystem.Class.Lender)
+        returns (uint256 rr) {
+            r = rr;
+        } catch {
+            return;
+        }
+        if (r == 0) return;
+        if (r > MembraneConstants.DECIMAL_FRACTIONAL) r = MembraneConstants.DECIMAL_FRACTIONAL;
+
+        TrancheState storage ts = trancheStates[asset][junior];
+        uint256 vt = userTranches[user][asset][junior];
+        if (vt == 0 || ts.vault_token_supply == 0 || ts.total_staked == 0) return;
+
+        uint256 stakeVal = (vt * ts.total_staked) / ts.vault_token_supply;
+        uint256 basis = costBasis[user][asset][junior];
+        if (stakeVal <= basis) return; // nothing realized (flat or depreciated)
+        uint256 realized = stakeVal - basis;
+
+        // VT worth r·realized at the current rate (floor). Clamp to the
+        // user's holding (only reachable at extreme rounding edges).
+        uint256 sacVal = MembraneMath.mulRatio(realized, r, MembraneConstants.DECIMAL_FRACTIONAL);
+        uint256 vtBurn = (sacVal * ts.vault_token_supply) / ts.total_staked;
+        if (vtBurn > vt) vtBurn = vt;
+
+        if (vtBurn > 0) {
+            // Senior-share reduction: materialize pending epoch snapshots
+            // first (audit T-3), exactly like every other senior burn.
+            if (!junior) {
+                _materializeSeniorSnapshots(user, asset);
+            }
+            userTranches[user][asset][junior] = vt - vtBurn;
+            ts.vault_token_supply -= vtBurn;
+            // total_staked UNCHANGED — the sacrificed value stays in the
+            // pool, which is the whole point: share price rises NOW.
+
+            // T-10: full senior burn resets the join-epoch (extreme edge).
+            if (!junior && userTranches[user][asset][false] == 0) {
+                delete seniorJoinedAtEpoch[asset][user];
+            }
+        }
+
+        // Award the FULL realized amount to the DEPOSITOR ONLY (owner ruling
+        // 2026-08-20: sacrifice settlements never route through the affiliate
+        // bundle — affiliate awards live exclusively in the exit-realization
+        // path). Multiplier is internal to PointsSystem; best-effort.
+        try IPointsAwardable(pts).awardLenderRevenue(user, realized) {} catch {}
+        uint256 newVt = vt - vtBurn;
+        uint256 newStakeVal = ts.vault_token_supply == 0
+            ? 0
+            : (newVt * ts.total_staked) / ts.vault_token_supply;
+        costBasis[user][asset][junior] = newStakeVal;
+        emit SacrificeSettled(user, asset, junior, realized, vtBurn);
     }
 
     /// @inheritdoc ITransmuterDrawTracker
@@ -2264,6 +2457,11 @@ contract Transmuter is
         TrancheState storage ts = trancheStates[asset][junior];
         _snapshotRateAssurance(asset, junior, ts);
 
+        // Sacrifice settlement FIRST (continuous ruling): reads below then see
+        // the post-burn supply/balance, and the realization at the tail runs
+        // on zero remaining appreciation. Existing clamps absorb the shrink.
+        _settleSacrifice(user, asset, junior);
+
         uint256 supply = ts.vault_token_supply;
         uint256 staked = ts.total_staked;
         uint256 userBal = userTranches[user][asset][junior];
@@ -2272,7 +2470,13 @@ contract Transmuter is
         // For senior draws, materialize pending epoch snapshots BEFORE reducing
         // the senior share (audit T-3, mirrors `exitVault`).
         if (!junior) _materializeSeniorSnapshots(user, asset);
-        // `_materializeSeniorSnapshots` can move the user's share balance.
+        // Defensive re-read. NOTE: in the CURRENT implementation
+        // `_materializeSeniorSnapshots` only writes snapshot bookkeeping
+        // (shareAtSnapshot/snapshotted/lastMaterializedEpoch) and never
+        // mutates `userTranches` — the earlier design where it applied
+        // balance haircuts directly is gone. The sacrifice settlement
+        // above, however, DOES burn shares, so the re-read stays correct
+        // and necessary.
         userBal = userTranches[user][asset][junior];
         if (userBal == 0) return 0;
 
@@ -2548,6 +2752,10 @@ contract Transmuter is
         //          future change keeps the invariant under check.]
         TrancheState storage ts = trancheStates[asset][junior];
         _snapshotRateAssurance(asset, junior, ts);
+        // Sacrifice settlement FIRST (continuous ruling): the share math below
+        // then runs at the post-burn rate and the tail realization sees zero
+        // remaining appreciation (no double-award). No-op for r == 0.
+        _settleSacrifice(msg.sender, asset, junior);
         // [/STEP 2]
 
         // [STEP 3: convert CDT amount to a share burn. We DO NOT exit to
@@ -2744,16 +2952,29 @@ contract Transmuter is
         // [/STEP 3]
 
         // [STEP 4: balance check + transfer.]
+        // Sacrifice settlement for BOTH parties before the move (continuous
+        // ruling): each side's appreciation is settled under its own
+        // election, so shares transfer with basis == value for r>0 users.
+        // A full-balance transfer sized before the settlement clamps to the
+        // remainder (same composition rule as `exitVault`); r==0 users see
+        // bit-identical behavior.
+        uint256 preFromBal = userTranches[fromUser][asset][junior];
+        _settleSacrifice(fromUser, asset, junior);
+        _settleSacrifice(toUser, asset, junior);
         uint256 fromBal = userTranches[fromUser][asset][junior];
-        if (vtAmount > fromBal) revert InsufficientShares(vtAmount, fromBal);
-        userTranches[fromUser][asset][junior] = fromBal - vtAmount;
-        userTranches[toUser][asset][junior] += vtAmount;
+        uint256 vtMove = vtAmount;
+        if (vtMove > fromBal) {
+            if (vtMove > preFromBal) revert InsufficientShares(vtMove, fromBal);
+            vtMove = fromBal;
+        }
+        userTranches[fromUser][asset][junior] = fromBal - vtMove;
+        userTranches[toUser][asset][junior] += vtMove;
         // Cost basis follows the transferred shares (proportional, floor) so
         // realized appreciation stays conserved across the ownership move —
         // no realization here (a transfer is not an exit). POINTS ONLY.
         {
             uint256 basisMoved =
-                fromBal == 0 ? 0 : (costBasis[fromUser][asset][junior] * vtAmount) / fromBal;
+                fromBal == 0 ? 0 : (costBasis[fromUser][asset][junior] * vtMove) / fromBal;
             costBasis[fromUser][asset][junior] -= basisMoved;
             costBasis[toUser][asset][junior] += basisMoved;
         }
@@ -2793,11 +3014,12 @@ contract Transmuter is
         }
         // [/STEP 5]
 
-        emit DepositOwnershipTransferred(fromUser, toUser, asset, junior, vtAmount);
+        emit DepositOwnershipTransferred(fromUser, toUser, asset, junior, vtMove);
 
-        // [STEP 6: rate-assurance — must be exactly-equal pre/post because
-        //          we moved ONLY user-share balances; `ts.vault_token_supply`
-        //          and `ts.total_staked` are untouched.]
+        // [STEP 6: rate-assurance — exactly-equal pre/post for the transfer
+        //          itself (only user-share balances moved); the sacrifice
+        //          settlement above may have RAISED the rate, which the
+        //          non-decreasing check admits.]
         _assertRateNonDecreasing(asset, junior);
         // [/STEP 6]
     }
@@ -2846,12 +3068,20 @@ contract Transmuter is
             _requireWithdrawAllowed(addAssets[i]);
             TrancheState storage ts = trancheStates[addAssets[i]][addJunior[i]];
             _snapshotRateAssurance(addAssets[i], addJunior[i], ts);
+            // Sacrifice settlement on every touched tranche BEFORE the reshuffle
+            // (continuous ruling). NOTE: a remove sized to a stale (pre-true-
+            // up) balance reverts InsufficientShares below — managers of r>0
+            // users should `settleSacrifice` first; clamping is not possible
+            // here because it would break the net-zero (added == removed)
+            // requirement. No-op for r == 0.
+            _settleSacrifice(user, addAssets[i], addJunior[i]);
         }
         for (uint256 i = 0; i < removeAssets.length; i++) {
             _requireValidCollateralAsset(removeAssets[i]);
             _requireWithdrawAllowed(removeAssets[i]);
             TrancheState storage ts = trancheStates[removeAssets[i]][removeJunior[i]];
             _snapshotRateAssurance(removeAssets[i], removeJunior[i], ts);
+            _settleSacrifice(user, removeAssets[i], removeJunior[i]);
         }
         // [/STEP 2]
 
