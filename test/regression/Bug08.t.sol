@@ -66,14 +66,22 @@ contract Bug08_DustAumBucketIndexBlowup is Test {
         reg.list(V2);
     }
 
+    /// @dev New atomic settlement shape: deal the vault CDT, approve, settle.
+    function _settle(address v, uint256 amount) internal {
+        deal(address(cdt), v, amount);
+        vm.prank(v);
+        cdt.approve(address(reg), amount);
+        vm.prank(v);
+        reg.settlePayment(amount);
+    }
+
     /// @dev Instance regression (fails on the bug, fast — pure view math, no
     ///      bucket walk): a zero-AUM vault with one recorded payment must not
     ///      map beyond the top bucket.
     function test_bucketOf_dustAum_clampedToMaxBucket() public {
         vm.prank(V1);
         reg.setAum(0);
-        vm.prank(V1);
-        reg.recordPayment(V1, 100_000e18);
+        _settle(V1, 100_000e18);
 
         assertLe(
             reg.bucketOf(V1),
@@ -90,14 +98,17 @@ contract Bug08_DustAumBucketIndexBlowup is Test {
     function test_registryOpsBoundedAfterDustPoisoning() public {
         vm.prank(V1);
         reg.setAum(0);
-        vm.prank(V1);
-        reg.recordPayment(V1, 100_000e18);
+        _settle(V1, 100_000e18);
 
         vm.prank(V2);
         reg.setAum(1_000_000e18);
+        // Fund + approve OUTSIDE the gas window so we only measure the settle.
+        deal(address(cdt), V2, 1_000e18);
+        vm.prank(V2);
+        cdt.approve(address(reg), 1_000e18);
         uint256 gasBefore = gasleft();
         vm.prank(V2);
-        reg.recordPayment(V2, 1_000e18);
+        reg.settlePayment(1_000e18);
         uint256 used = gasBefore - gasleft();
 
         assertLt(used, 5_000_000, "post-poisoning registry op exceeds 5M gas");

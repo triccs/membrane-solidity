@@ -175,20 +175,77 @@ Per-row TL / GOV / CAP / WIN attribution is given in [`CAPITAL_LOSS_SURFACE.md`]
 
 ### Points System (Amendment 6) — full coverage
 
+**SUPERSEDED 2026-08-19 (owner ruling), Solidity port only.** The rows
+below still document the original Quint/Rust reference module and stay
+accurate as a description of `points_system.qnt` / `points-system/src/`.
+They no longer describe `contracts/PointsSystem.sol`, which was fully
+rewritten (epoch-budgeted emissions, no owner, no reward-token ledger —
+see `specs/verbose/03-auxiliary-economic.md` §6). In particular
+`PS.inv_total_mbrn_under_cap` (the `max_mbrn_distribution` runtime cap)
+and `PS.inv_management_points_constant` (`5_000_000` flat award) are
+**not ported** — both are deliberately superseded, not missing; see the
+`PSP.port.*` table below for the Solidity-side replacements. `PS.reply.*`
+rows describe the CosmWasm SubMsg/reply pattern, which has no Solidity
+analogue (calls are synchronous) and is PORT-ONLY-exempt.
+
 | Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |
 |---|---|---|---|---|
 | PS.inv_user_stats_nonneg | shared/points_system.qnt:inv_user_stats_nonneg | contracts/points-system/src/state.rs:31 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | total / claimable points are non-negative. |
 | PS.inv_claimable_le_total | shared/points_system.qnt:inv_claimable_le_total | contracts/points-system/src/contracts.rs:836-978 (allocate_points) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | claimable_points ≤ total_points. |
-| PS.inv_total_mbrn_under_cap | shared/points_system.qnt:inv_total_mbrn_under_cap | contracts/points-system/src/contracts.rs:744-805 (ClaimMBRN) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Lifetime MBRN distribution bounded by `max_mbrn_distribution`. |
-| PS.inv_management_points_constant | shared/points_system.qnt:inv_management_points_constant | contracts/points-system/src/contracts.rs:2073 (const), 2092 (use), 1521 (reply) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Fixed 5_000_000 per action; immutable by config. |
-| PS.inv_authority_registry_enforced | shared/points_system.qnt:inv_authority_registry_enforced | contracts.rs:1748-1762 (affiliate auth), 1832 (manager auth), 2085 (CDP auth), 1678 (emissions auth) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Fee-award entries reject senders outside the configured contract registry. |
-| PS.inv_owner_governance_distinct | shared/points_system.qnt:inv_owner_governance_distinct | contracts/points-system/src/state.rs:30 (Config) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Two-role split. |
+| PS.inv_total_mbrn_under_cap | shared/points_system.qnt:inv_total_mbrn_under_cap | contracts/points-system/src/contracts.rs:744-805 (ClaimMBRN) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Lifetime MBRN distribution bounded by `max_mbrn_distribution`. **SUPERSEDED in Solidity by `PSP.port.claim_le_pro_rata` — the per-epoch pro-rata claim formula is the cap; see §6.4.** |
+| PS.inv_management_points_constant | shared/points_system.qnt:inv_management_points_constant | contracts/points-system/src/contracts.rs:2073 (const), 2092 (use), 1521 (reply) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Fixed 5_000_000 per action; immutable by config. **NOT PORTED — Solidity awards debt-retired value instead; see `PSP.port.window_state_machine`.** |
+| PS.inv_authority_registry_enforced | shared/points_system.qnt:inv_authority_registry_enforced | contracts.rs:1748-1762 (affiliate auth), 1832 (manager auth), 2085 (CDP auth), 1678 (emissions auth) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Fee-award entries reject senders outside the configured contract registry. **Solidity replaces the 4-way allowlist with 2 immutable one-shot peers; see `PSP.port.immutable_auth`.** |
+| PS.inv_owner_governance_distinct | shared/points_system.qnt:inv_owner_governance_distinct | contracts/points-system/src/state.rs:30 (Config) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Two-role split. **NOT APPLICABLE in Solidity — no owner, no governance; see `PSP.port.no_privileged_surface`.** |
 | PS.inv_no_unilateral_capital_loss_path_PS | (composite) | — | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Per-organ AC witness. |
-| PS.reply.LIQUIDATION_REPLY_ID=1 | shared/points_system.qnt:LIQUIDATION_REPLY_ID | contracts/points-system/src/contracts.rs:41,1180 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Reply ID. |
-| PS.reply.CDP_REPAY_REPLY_ID=3 | shared/points_system.qnt:CDP_REPAY_REPLY_ID | contracts/points-system/src/contracts.rs:42,1301 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Reply ID. |
-| PS.reply.DISCO_CLAIM_REPLY_ID=4 | shared/points_system.qnt:DISCO_CLAIM_REPLY_ID | contracts/points-system/src/contracts.rs:43,1365 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Reply ID. |
-| PS.reply.TRANSMUTER_TRANSMUTE_REPLY_ID=5 | shared/points_system.qnt:TRANSMUTER_TRANSMUTE_REPLY_ID | contracts/points-system/src/contracts.rs:44,1439 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Reply ID. |
-| PS.reply.CHECK_MANAGEMENT_POINTS_REPLY_ID=6 | shared/points_system.qnt:CHECK_MANAGEMENT_POINTS_REPLY_ID | contracts/points-system/src/contracts.rs:2111,1521 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Reply ID. |
+| PS.reply.LIQUIDATION_REPLY_ID=1 | shared/points_system.qnt:LIQUIDATION_REPLY_ID | contracts/points-system/src/contracts.rs:41,1180 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Reply ID. PORT-ONLY-exempt — Solidity calls are synchronous. |
+| PS.reply.CDP_REPAY_REPLY_ID=3 | shared/points_system.qnt:CDP_REPAY_REPLY_ID | contracts/points-system/src/contracts.rs:42,1301 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Reply ID. PORT-ONLY-exempt. |
+| PS.reply.DISCO_CLAIM_REPLY_ID=4 | shared/points_system.qnt:DISCO_CLAIM_REPLY_ID | contracts/points-system/src/contracts.rs:43,1365 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Reply ID. PORT-ONLY-exempt. |
+| PS.reply.TRANSMUTER_TRANSMUTE_REPLY_ID=5 | shared/points_system.qnt:TRANSMUTER_TRANSMUTE_REPLY_ID | contracts/points-system/src/contracts.rs:44,1439 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Reply ID. PORT-ONLY-exempt. |
+| PS.reply.CHECK_MANAGEMENT_POINTS_REPLY_ID=6 | shared/points_system.qnt:CHECK_MANAGEMENT_POINTS_REPLY_ID | contracts/points-system/src/contracts.rs:2111,1521 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Reply ID. Successor: permissionless `settleWindow` — see `PSP.port.settle_window`. |
+
+#### PointsSystem — Solidity port-parity (`PSP.port.*`)
+
+Design intent (owner rulings, 2026-08-19): fixed monthly MBRN emission,
+thirds-split across Borrower/Lender/RiskManager, pro-rata by CDT value
+moved, lazily minted on `claim`; no owner, no governance. Full spec:
+`specs/verbose/03-auxiliary-economic.md` §6.
+
+| Invariant ID | Quint / origin | Solidity source (file:lines) | Last synced commit | Notes |
+|---|---|---|---|---|
+| PSP.port.class_weight_eq_sum | supersedes PS.inv_claimable_le_total shape | contracts/PointsSystem.sol:461-466 | `<pending-init-sync>` | `classWeight[e][c] == Σ_u userWeight[e][c][u]`; `_accrue` writes both fields together. |
+| PSP.port.claim_le_pro_rata | supersedes PS.inv_total_mbrn_under_cap | contracts/PointsSystem.sol:420-436 | `<pending-init-sync>` | `claim` pays `floor(CLASS_BUDGET * w / total)`; sum over all claimants of one `(epoch,class)` ≤ `CLASS_BUDGET` by construction — the formula IS the cap, no separate runtime check. |
+| PSP.port.window_state_machine | ports Rust positions.rs:3895-3934 (PS.inv_management_points_constant NOT ported) | contracts/PointsSystem.sol:337-410 | `<pending-init-sync>` | Entry snapshots pre-action debt once per streak; exit clears unconditionally, awards `initialDebt - currentDebt` iff positive (strict, no high-water-mark). Award is value-moved, not the flat 5,000,000-point Rust constant. |
+| PSP.port.settle_window | supersedes PS.reply.CHECK_MANAGEMENT_POINTS_REPLY_ID=6 | contracts/PointsSystem.sol:379-393 | `<pending-init-sync>` | Permissionless `settleWindow(positionId)`; reverts `StillInVolatileWindow` while any collateral asset remains volatile after a fresh crank. |
+| PSP.port.immutable_auth | supersedes PS.inv_authority_registry_enforced | contracts/PointsSystem.sol:436 (`NotCdp`), 359/373 (`NotLtvDisco`), 390-396 (`NotAffiliateSource`), 407-411 (`NotListedVault`) | `<pending-init-sync>` | 5 wired peers (`cdp`, `ltvDisco`, `transmuter`, `volTracker`, `curatorRegistry`), each set once via `initialize` (5-arg since 2026-08-20 — `transmuter` added); no allowlist mapping. `awardAffiliateFee` additionally accepts any `curatorRegistry.isListed(msg.sender)` caller (open-ended trust-rooted set, not a 6th immutable peer). |
+| PSP.port.no_privileged_surface | supersedes PS.inv_owner_governance_distinct | contracts/PointsSystem.sol (grep-clean: no `onlyOwner`/`Ownable`/governance address) | `<pending-init-sync>` | No owner, no governance, no timelock; `deployer` is immutable and gates only the one-shot `initialize`. |
+| PSP.port.affiliate_class_weighted | supersedes PSP.port.affiliates_no_weight (2026-08-19 re-ruling); widened 2026-08-20 ("no dormant flows") | contracts/PointsSystem.sol:37-38,390-400; contracts/LtvDisco.sol:1382-1389; contracts/Cdp.sol:3455-3492 (Class.Borrower, LIVE — pays real CDT); contracts/Transmuter.sol:1990-2032 (Class.Lender, POINTS ONLY — no funds move); contracts/vaults/CuratorVault.sol:569-604 (Class.RiskManager, curator's own fee leg) | `<pending-init-sync>` | `awardAffiliateFee(affiliate, dollarValue, Class class_)` — affiliates earn weight in the class of the actor whose activity generated the fee. Auth: `ltvDisco`, `cdp`, or `transmuter` (`NotAffiliateSource`, all immutable) OR `curatorRegistry.isListed(msg.sender)`. The CDP-side call site that `PSP.port.immutable_auth`'s prior note flagged as "authorized but unused" is now live. |
+| PSP.port.curator_fee_weighted | port-only (new, owner ruling 2026-08-19: "curator is risk management class") | contracts/PointsSystem.sol:46,407-415; contracts/vaults/CuratorVault.sol:596-598 | `<pending-init-sync>` | `awardCuratorFee(curator, dollarValue)` accrues `RiskManager` weight; auth `curatorRegistry.isListed(msg.sender)`. Called from `CuratorVault.settleProtocolPayment`'s curator leg, best-effort (`try/catch`). |
+| PSP.port.transmuter_appreciation_points | port-only (new, owner ruling 2026-08-20, "no dormant flows"); no Rust analogue — Rust never paid Transmuter affiliates either (`membrane-core/contracts/transmuter/src/contract.rs:486-491` registers only) | contracts/Transmuter.sol:283-290 (`costBasis`), 1990-2032 (`_realizeAppreciation`), 1972-1977 (`setPointsSystem`) | `<pending-init-sync>` | Per-(user,asset,junior) cost basis credited on `enterVault`, prorated out + realized on every share-burning exit (`exitVault`/`drawForLiquidation`/`repayUserDebt`). Realized appreciation awards the depositor `Class.Lender` weight and each registered affiliate `realized × fee_i` weight, same class — POINTS ONLY, no CDT changes hands; the conservation argument at `Transmuter.sol:1425-1490` is unaffected. Full spec: `specs/verbose/02-tranche-disco-revenue.md` §3.3bis. |
+| PSP.port.curator_affiliate_leg | port-only (new, owner ruling 2026-08-20) | contracts/vaults/CuratorVault.sol:188-197 (`curatorAffiliate`/`curatorAffiliateShareWad`), 569-604 (settle), 645-656 (`setCuratorAffiliate`) | `<pending-init-sync>` | Curator declares an affiliate + WAD share OF THE CURATOR'S OWN fee leg (immediate, ungated — §A4 curator splits not limitable). Paid in deposit-asset `safeTransfer` at settlement; pointed `Class.RiskManager` via `awardAffiliateFee`. Protocol and user cuts untouched. |
+
+#### VolatilityTracker — Solidity port-parity (`VT.port.*`, new contract, 2026-08-19)
+
+Un-suspended per `specs/OPEN_QUESTIONS.md` §3, narrow scope: feeds
+ONLY the PointsSystem borrower-class predicate (`PSP.port.window_state_machine`
+above), NOT dynamic LTV or liquidation-threshold tuning. Sample pipeline
+(ring buffer, storage, floor/cadence gates) is a port of Rust
+`CollateralVolatility` (`membrane-core/contracts/cdp/src/state.rs:91-98`,
+update path `query.rs:402-434`). **The window PREDICATE itself is no
+longer a port** — `positions.rs:3871-3889`'s `latest > buffer mean` was
+retired 2026-08-20 by owner ruling after a cross-asset backtest (see
+`VT.port.predicate_staleness_gate_replaced_mean` below). Full spec:
+`specs/verbose/03-auxiliary-economic.md` §6bis.
+
+| Invariant ID | Quint / origin | Solidity source (file:lines) | Last synced commit | Notes |
+|---|---|---|---|---|
+| VT.port.ring_buffer_o1 | mirrors Rust query.rs:423-424,429-430 (`remove(0)` shift) | contracts/VolatilityTracker.sol:268-350 | `<pending-init-sync>` | O(1) write-index-mod-N ring + running `sum`, replacing the O(n) Rust shift. Sample SET is identical to Rust's; only eviction mechanics differ. |
+| VT.port.min_sample_move_floor | port-only (owner ruling 2026-08-19) | contracts/VolatilityTracker.sol:112,301-304 | `<pending-init-sync>` | `MIN_SAMPLE_MOVE = 1%`: a sample is saved only on a ≥1% move from the last saved price. Not present in Rust; anti-manipulation property — every saved sample is ≥1% by construction. |
+| VT.port.min_sample_interval | port-only (gas/cadence gate) | contracts/VolatilityTracker.sol:116,284-287 | `<pending-init-sync>` | `MIN_SAMPLE_INTERVAL_S = 1h`: at most one saved sample per asset per hour. |
+| VT.port.predicate_staleness_gate_replaced_mean | supersedes VT.port.predicate_strict_mean (owner re-ruling 2026-08-20, cross-asset study) | contracts/VolatilityTracker.sol:381-394 | `<pending-init-sync>` | The Rust-parity mean rule (`current * count > sum`, mirroring `positions.rs:3871-3889`) is RETIRED — it fired at 13-15% precision on every asset in a DOGE/SOL/ETH/BTC/LINK/CBETH-ETH/USDT/DAI backtest, scale-free noise not a signal. Replaced by a staleness gate (`STALENESS_GATE_S = 48h`, no save ⇒ closed) guarding two arms: absolute (`SPIKE_ABS_MOVE = 2%`, the depeg alarm) and gated EWMA ratio (`ewShort*4 > ewLong*5`, `MIN_SAMPLES_LIVE = 8`). Full numbers: `specs/verbose/03-auxiliary-economic.md` §6bis.3/§6bis.5. |
+| VT.port.ewma_pair_seeded_to_first_sample | port-only (design intent, new relative-arm state) | contracts/VolatilityTracker.sol:184-190,326-336,464-471 | `<pending-init-sync>` | `EwmaState{ewShort,ewLong}` per asset, shift-gain updated (`>>3`/`>>6` gain) once per saved sample; BOTH seeded to the first saved sample (ratio starts at 1.0) — seeding from zero would let the short EWMA converge faster and fire the ratio spuriously through a young buffer's warm-up. |
+| VT.port.any_asset_qualifies | mirrors Rust positions.rs:3875 (`.any()`) | contracts/VolatilityTracker.sol:399-405 | `<pending-init-sync>` | `anyVolatile`: a position is in-window if ANY collateral asset qualifies. |
+| VT.port.speed_list_not_ported | port-only (design intent — deliberate non-port) | — (absent from VolatilityTracker.sol; cf. Rust state.rs:91-98 `index`/`volatility_list`) | `<pending-init-sync>` | Rust's time-normalized "speed" list fed ONLY the supply-cap damping in `rates.rs:737-748`, never the window predicate. Not ported — dead weight in a points-only contract. |
+| VT.port.no_owner_immutable_oracle | port-only (design intent) | contracts/VolatilityTracker.sol:144 | `<pending-init-sync>` | `oracle` is immutable, set once at construction; no owner, no setter, no timelock. Zero-param design is the answer to the 2026-04-30 suspension rationale (see OPEN_QUESTIONS.md §3). |
 
 ### System Discounts (Amendment 6) — full coverage
 
@@ -209,14 +266,21 @@ Per-row TL / GOV / CAP / WIN attribution is given in [`CAPITAL_LOSS_SURFACE.md`]
 
 ### Flywheel composition (Amendment 6)
 
+**Rows below still describe the original Rust/Quint flywheel.** The
+first five are SUPERSEDED on the Solidity side by the 2026-08-19
+PointsSystem rewrite (see `PSP.port.*` above) — Solidity has no
+management-point mint, no affiliate award, and no emissions-voting
+contract at all; `FW.inv_disco_manager_fee_award_authority` is the one
+row whose shape survives (`PSP.port.immutable_auth`).
+
 | Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |
 |---|---|---|---|---|
-| FW.inv_cdp_award_authority | compositions/flywheel.qnt:inv_cdp_award_authority | contracts/points-system/src/contracts.rs:2085 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Only CDP mints management points. |
-| FW.inv_disco_manager_fee_award_authority | compositions/flywheel.qnt | contracts/points-system/src/contracts.rs:1832 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Only LTV Disco mints manager-fee points. |
-| FW.inv_affiliate_fee_award_authority | compositions/flywheel.qnt | contracts/points-system/src/contracts.rs:1748-1762 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Only RevDist / Transmuter / Disco mint affiliate-fee points. |
-| FW.inv_emissions_voting_authority | compositions/flywheel.qnt | contracts/points-system/src/contracts.rs:1678 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Only emissions_voting_contract may update PointsMultipliers. |
-| FW.inv_mbrn_distribution_under_cap | compositions/flywheel.qnt | (PS.inv_total_mbrn_under_cap) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Cross-cite. |
-| FW.inv_management_points_constant | compositions/flywheel.qnt | (PS.inv_management_points_constant) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Cross-cite. |
+| FW.inv_cdp_award_authority | compositions/flywheel.qnt:inv_cdp_award_authority | contracts/points-system/src/contracts.rs:2085 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Only CDP mints management points. **SUPERSEDED — Solidity CDP calls `onDebtAction` (value-moved weighting), it does not mint a flat management point; see `PSP.port.window_state_machine`.** |
+| FW.inv_disco_manager_fee_award_authority | compositions/flywheel.qnt | contracts/points-system/src/contracts.rs:1832 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Only LTV Disco mints manager-fee points. Shape survives — `PSP.port.immutable_auth` (`awardManagerFee`, `NotLtvDisco`-gated). |
+| FW.inv_affiliate_fee_award_authority | compositions/flywheel.qnt | contracts/points-system/src/contracts.rs:1748-1762 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Only RevDist / Transmuter / Disco mint affiliate-fee points. **SUPERSEDED — this stale note ("affiliates earn no emission weight at all") described a dropped 2026-08-19 draft ruling; the LANDED ruling reverses it. Solidity affiliates DO earn weight, and as of 2026-08-20 the caller set is `{ltvDisco, cdp, transmuter}` plus listed CuratorVaults; see `PSP.port.affiliate_class_weighted`.** |
+| FW.inv_emissions_voting_authority | compositions/flywheel.qnt | contracts/points-system/src/contracts.rs:1678 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Only emissions_voting_contract may update PointsMultipliers. **NOT PORTED — no `PointsMultipliers` / emissions-voting contract exists in Solidity.** |
+| FW.inv_mbrn_distribution_under_cap | compositions/flywheel.qnt | (PS.inv_total_mbrn_under_cap) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Cross-cite. **SUPERSEDED by `PSP.port.claim_le_pro_rata` — the per-epoch claim formula is the cap.** |
+| FW.inv_management_points_constant | compositions/flywheel.qnt | (PS.inv_management_points_constant) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Cross-cite. **NOT PORTED — see `PSP.port.window_state_machine`.** |
 | FW.inv_discount_priority_stack | compositions/flywheel.qnt | contracts/system_discounts/src/contracts.rs:228-247 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Timed > Static > Linear. |
 | FW.inv_discount_consumer_is_cdp | compositions/flywheel.qnt | contracts/cdp/src/rates.rs:1368 (UserDiscount query) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Only CDP/Debt currently consume the discount. |
 | FW.inv_user_boost_disabled | compositions/flywheel.qnt | contracts/system_discounts/src/contracts.rs:210 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Structural disable witness. |

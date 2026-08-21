@@ -1064,12 +1064,18 @@ max_ltv arm is governed inside hard caps and remains on the
 timelocked path.
 
 **Category D — allowlists → constructor.** Examples:
-`Transmuter.allowlist` setters, `Staking.fee-source allowlist`,
-`PointsSystem` source registry setters. Migration: list seeded once at
-construction. `LiqQueue.updateConfig` (a monolithic owner-set on
-queue config) was deleted in Phase O Stream 3.D
-(`contracts/LiqQueue.sol`); field-level updates remain available via
-the timelocked `_applyConfigChange` path.
+`Transmuter.allowlist` setters, `Staking.fee-source allowlist`.
+Migration: list seeded once at construction. `LiqQueue.updateConfig`
+(a monolithic owner-set on queue config) was deleted in Phase O
+Stream 3.D (`contracts/LiqQueue.sol`); field-level updates remain
+available via the timelocked `_applyConfigChange` path.
+`PointsSystem`'s four source-registry allowlists (owner-gated
+`setXxxSource` toggles) moved out of this category entirely per owner
+ruling 2026-08-19: the rewritten `PointsSystem.sol` has no allowlist
+and no owner at all — its two wired peers (`cdp`, `ltvDisco`) are set
+once via a deployer-gated one-shot `initialize`, i.e. the Category A
+shape (`PointsSystem.sol:274-284`; `specs/verbose/03-auxiliary-economic.md`
+§6.5).
 
 **Category E — circuit-breaker freezes → autonomous (Phase O
 Stream 3.D — COMPLETE 2026-05-12).** Examples deleted:
@@ -1229,10 +1235,41 @@ Per `audit/PHASE-N0-REENTRANCY.md` lines 54-69:
 | `LtvDisco.clearBadDebtFreeze` | `NotAuction` | Auction ⟶ Disco; termination |
 | `RevenueDistributor.toggleBadDebtFulfillment` | `onlyCdp` | CDP ⟶ RevDist |
 | `Staking.depositFee` | `NotFeeSource` allowlist | revenue producers ⟶ Staking |
-| `PointsSystem.awardManagementPoints` | allowlist | CDP-only |
-| `PointsSystem.awardAffiliateFee` | allowlist | RevDist/Transmuter/Disco |
-| `PointsSystem.awardManagerFee` | allowlist | Disco-only |
-| `PointsSystem.awardActionPoints` | allowlist | per-action source allowlist |
+| `PointsSystem.onDebtAction` | `NotCdp` (immutable, one-shot) | CDP ⟶ PointsSystem; borrower-class volatility-window hook (`repay`, both `increaseDebt` overloads) |
+| `PointsSystem.awardManagerFee` | `NotLtvDisco` (immutable, one-shot) | LtvDisco ⟶ PointsSystem; RiskManager-class weight |
+| `PointsSystem.awardLenderRevenue` | `msg.sender ∈ {ltvDisco, transmuter}` (both immutable, one-shot) | LtvDisco ⟶ PointsSystem (depositor revenue) or Transmuter ⟶ PointsSystem (realized appreciation, POINTS ONLY); Lender-class weight |
+| `PointsSystem.awardAffiliateFee` | `NotAffiliateSource` (`msg.sender ∈ {ltvDisco, cdp, transmuter}`, immutable, one-shot) **or** `curatorRegistry.isListed(msg.sender)` | LtvDisco / CDP / Transmuter ⟶ PointsSystem (each an immutable peer), or any listed CuratorVault ⟶ PointsSystem; caller-specified class weight |
+| `PointsSystem.awardCuratorFee` | `NotListedVault` (`curatorRegistry.isListed(msg.sender)`) | CuratorVault ⟶ PointsSystem; RiskManager-class weight |
+
+Reworked 2026-08-19 (owner ruling): the prior four-allowlist auth model
+(`awardManagementPoints` / `awardAffiliateFee` / `awardManagerFee` /
+`awardActionPoints`, each gated by its own `mapping(address => bool)`)
+is deleted. `awardManagementPoints` and `awardActionPoints` have no
+successor — the borrower class is now driven by `onDebtAction`, a new
+CDP⟶PointsSystem hook. **`awardAffiliateFee` DOES have a successor**
+(superseding an earlier 2026-08-19 draft ruling that dropped it
+entirely): it now takes an explicit `Class class_` parameter and
+accrues weight in the class of the actor whose activity generated the
+fee — `LtvDisco.sol` STEP 3 pays the affiliate split in CDT exactly as
+before and now also passes `Class.Lender`. A new `awardCuratorFee` hook
+was added the same day (curator layer, RiskManager class), gated on
+`curatorRegistry.isListed(msg.sender)` rather than a single immutable
+peer, since the caller set (listed vaults) is open-ended by design.
+
+**Widened again 2026-08-20** (owner ruling, "no dormant flows:
+affiliates paid & pointed for borrowing, lending and risk management"):
+the `cdp` peer in `awardAffiliateFee`'s auth check went from
+authorized-but-unused to a LIVE call site (`Cdp.forwardInterestRevenue`'s
+interest-carve, `Class.Borrower`); `transmuter` was ADDED as a fourth
+immutable peer, both for `awardLenderRevenue` (realized tranche
+appreciation, POINTS ONLY — no CDT moves on this call) and
+`awardAffiliateFee` (`Class.Lender`); and `awardAffiliateFee` gained
+the SAME `curatorRegistry.isListed` OR-branch `awardCuratorFee` already
+used, so a listed `CuratorVault` can report its own curator's affiliate
+cut (`Class.RiskManager`) without a fifth immutable peer. Every hook is
+one-shot-wired via `initialize` (now 5-arg — `transmuter` added) rather
+than a toggleable allowlist. See
+`specs/verbose/03-auxiliary-economic.md` §6.2, §6.2bis, §6.3, §9.5.
 
 Additionally, some cross-contract callbacks (e.g.,
 `Transmuter.absorbFromJunior` with `onlyCdp + nonReentrant`,
@@ -1607,6 +1644,36 @@ and are slashed on failed redemptions.
   force-converts the deposit-asset cut to CDT via the public `transmute()` path
   (W3, owner ruling: payment must be CDT; the conversion fee reducing the
   recorded amount is the redemption-rank penalty).
+  **HP-2 three-way split (2026-08-19 re-ruling)**: `settleProtocolPayment`
+  (`CuratorVault.sol:496-572`) realizes the gain, then pays TWO legs off the
+  SAME realized gain before the residual stays in the vault backing share
+  price (the user cut): the protocol leg (`declaredRate`, CDT-converted,
+  the only leg that feeds `registry.settlePayment`/ranking) and the curator
+  leg (`curatorFeeWad`, deposit asset, NEVER ranked). Protocol-first on
+  partial instant liquidity — the HP-38c ranking teeth are never shorted in
+  favor of curator comp. `curatorFeeWad` is curator-declared via
+  `declareCuratorFee`: decreases apply immediately, increases mature after
+  `CURATOR_FEE_GATE_S = 7 days` (`pendingCuratorFee`, permissionless
+  `applyCuratorFee`) — the same HP-5 gate shape as the registry's declared
+  rate. `declareProtocolRate` (`CuratorVault.sol:580-582`) is a curator-only
+  wrapper around `registry.declareRate` — without it a plain vault could
+  never call `declareRate` (registry auth is `msg.sender == vault`) and
+  `declaredRate` sat at 0 forever. The curator leg pays into
+  `PointsSystem.awardCuratorFee` (best-effort try/catch,
+  `CuratorVault.sol:596-598`) — see
+  `specs/verbose/03-auxiliary-economic.md` §6.2.
+  **Curator-affiliate leg (owner ruling 2026-08-20, "no dormant flows"):**
+  `curatorAffiliate` / `curatorAffiliateShareWad` (`CuratorVault.sol:188-197`),
+  set via `setCuratorAffiliate(affiliate, shareWad)` (immediate, no
+  gate — §A4 curator splits are deliberately not limitable, since this
+  only redistributes the curator's OWN leg, never the protocol or user
+  cuts). At settlement (`CuratorVault.sol:569-604`) the affiliate takes
+  `shareWad` OF `curatorActual` (the curator's fee, already computed;
+  protocol leg untouched) in the deposit asset, `curatorNet = curatorActual
+  − affCut` still goes to the curator, and `affCut` is best-effort
+  pointed `RiskManager` class via
+  `PointsSystem.awardAffiliateFee(affiliate, affCut × scale, Class.RiskManager)`
+  — see `specs/verbose/03-auxiliary-economic.md` §6.2bis.
 - **`RedemptionEngine`** (`contracts/RedemptionEngine.sol`, W3) — fast-lane
   lender liquidity: walks the registry buckets ascending, pro-rata by AUM per
   0.5% bucket (HP-25), in-place `serveRedemption` swaps sized to each vault's
@@ -1623,15 +1690,31 @@ and are slashed on failed redemptions.
 |---|---|---|---|
 | factory → vault | `new CuratorVault{salt}` (CREATE2) | permissionless | HP-52 |
 | registry → factory | `IFactoryView.isFactoryVault(vault)` on `list` | — (view gate) | — |
-| vault → registry | `recordPayment(self, amt)` after `settleProtocolPayment` | listed vault, self | HP-5/38c |
+| vault → registry | `settlePayment(cdtAmount)` — registry PULLS the CDT from the calling vault, records it as revenue, and writes the ranking entry, atomically | listed vault, self (vault must have approved the registry first) | HP-5/38c |
 | vault → registry | `declareRate` / `setAum` | listed vault, self | HP-5 |
 | vault → registry | `bondCurve` / `aumCap` reads | — (view) | HP-7/37c |
 | engine → registry | `slash(vault, failedAmount)` | redemption engine ONLY | HP-8 |
 | engine → registry | `bucketMembers` / `lowestNonEmptyBucket` walk | — (view) | HP-38c |
-| registry → revdist | `safeTransfer` + `recordRevenue("CDT", slashed)` | must be on `revenueSources` allowlist (R-1) | HP-8 |
+| registry → revdist | `safeTransfer` + `recordRevenue(servedAssetDenom, slashed)` — unset denom ⇒ skip attribution + `SlashRevenueUnattributed` (d798841 retired the undeliverable hard-keyed `"CDT"`) | must be on `revenueSources` allowlist (R-1) | HP-8 |
 | vault → drawTracker | `drawForVault` buffer re-conversion (seam) | — (W4 Transmuter M3) | HP-23 |
+| vault → PointsSystem | `awardCuratorFee(curator, dollarValue)` — curator leg only, best-effort (`try/catch`) | `registry.isListed(msg.sender)` (checked by PointsSystem) | HP-2, `specs/verbose/03-auxiliary-economic.md` §6.2 |
+| vault → PointsSystem | `awardAffiliateFee(affiliate, affCut × scale, Class.RiskManager)` — curator's own affiliate leg only, best-effort (`try/catch`) | `registry.isListed(msg.sender)` (checked by PointsSystem) | owner ruling 2026-08-20, `specs/verbose/03-auxiliary-economic.md` §6.2bis |
 | cdp → registry | `avoidanceRate()` via `IAvoidanceRateSource` seam | — (view, SET-ONCE wired) | HP-35b |
 | engine → vault | `serveRedemption(usdc, cdtIn, lender)` | redemption engine ONLY | HP-3 |
+
+**`recordPayment(vault, amount)` self-report is DELETED** (owner ruling
+2026-08-19: "payments are reported automatically as revenue gets
+distributed, never claimed"). `settlePayment(cdtAmount)` is its
+replacement and the only live ranking-write path: the registry pulls
+the CDT straight from `msg.sender` to the RevenueDistributor,
+attributes it (`recordRevenue(servedAssetDenom, amt)` when the denom
+is configured, else `PaymentRevenueUnattributed`), and writes the
+trailing-30d ranking slot in the same call
+(`CuratorRegistry.sol:538-567`). A vault can no longer claim a payment
+it did not actually make — the transfer and the ranking entry are one
+atomic action, closing the self-report hole entirely (also see
+`registry.pointsSystem()` — a SET-ONCE owner setter listed vaults read
+to find `PointsSystem` for `awardCuratorFee`).
 
 Deploy wiring (`script/DeployFullSystem.s.sol`): registry
 `constructor(owner, gov, cdt)`; the `RedemptionEngine` is deployed in

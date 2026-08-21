@@ -20,6 +20,7 @@ import {LiquidationEngine} from "../contracts/LiquidationEngine.sol";
 import {UniswapV3SellWallRouter} from "../contracts/UniswapV3SellWallRouter.sol";
 import {SystemDiscounts} from "../contracts/SystemDiscounts.sol";
 import {PointsSystem} from "../contracts/PointsSystem.sol";
+import {VolatilityTracker, IVolPriceSource} from "../contracts/VolatilityTracker.sol";
 import {Vesting} from "../contracts/Vesting.sol";
 import {Staking} from "../contracts/Staking.sol";
 import {Governance} from "../contracts/Governance.sol";
@@ -201,6 +202,7 @@ contract DeployFullSystem is Script {
         LiquidationEngine engine;
         UniswapV3SellWallRouter sellWall;
         PointsSystem points;
+        VolatilityTracker volTracker;
         Vesting vesting;
         Staking staking;
         Governance governance;
@@ -354,7 +356,12 @@ contract DeployFullSystem is Script {
             owner, gov, address(s.cdp), address(s.oracle), uniSwapRouter, bytes32("CDT"), address(s.cdt)
         );
 
-        s.points = new PointsSystem(owner, gov);
+        // Epoch-budgeted emissions: PointsSystem mints MBRN lazily on claim
+        // (MINTER_ROLE granted in the roles section). No owner/governance —
+        // deployer-gated one-shot initialize in _wire is the only wiring.
+        s.points = new PointsSystem(IERC20(address(s.mbrn)));
+        // Oracle-agnostic volatility tracker feeding the borrower class.
+        s.volTracker = new VolatilityTracker(IVolPriceSource(address(s.oracle)));
         // Founder proportional vest (PORT-ONLY): FOUNDER env selects the
         // founder address; defaults to a representative non-zero address so
         // the sim exercises the founder paths. Set the REAL founder wallet
@@ -472,6 +479,9 @@ contract DeployFullSystem is Script {
         // organ holding mint rights is the worst of both worlds.
         s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.auction));
         s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.staking));
+        // PointsSystem mints the 100k/month emissions on claim; the epoch
+        // pie is the supply cap (claim formula bounds each class's mint).
+        s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.points));
 
         // ---------- cross-organ wiring (post-deploy, no timelock) ----------
         _wire(owner, s);
@@ -579,14 +589,24 @@ contract DeployFullSystem is Script {
         // Transmuter ↔ CapController back-wire; LtvDisco bootstrap stream.
         s.transmuter.initialize(address(s.disco), address(s.capController));
 
-        // PointsSystem source allowlists.
-        s.points.setManagementSource(address(s.cdp), true);
-        s.points.setAffiliateSource(address(s.revdist), true);
-        s.points.setAffiliateSource(address(s.transmuter), true);
-        s.points.setAffiliateSource(address(s.disco), true);
-        s.points.setManagerSource(address(s.disco), true);
-        s.points.setActionSource(address(s.engine), true);
-        s.points.setActionSource(address(s.governance), true);
+        // PointsSystem wiring (allowlist setters retired with the owner-gated
+        // surface — auth is one-shot immutable addresses now). LtvDisco's
+        // side was already wired via its initialize above; the CDP hook is
+        // net-new one-shot wiring.
+        s.points.initialize(
+            address(s.cdp),
+            address(s.disco),
+            address(s.transmuter),
+            address(s.volTracker),
+            address(s.curatorRegistry)
+        );
+        s.cdp.setPointsSystem(address(s.points));
+        // Reverse wiring: listed vaults read the points address off the
+        // registry to award curator fees as RiskManager weight.
+        s.curatorRegistry.setPointsSystem(address(s.points));
+        // Transmuter reports realized tranche appreciation as Lender-class
+        // points for depositors and their affiliates (POINTS ONLY, no funds).
+        s.transmuter.setPointsSystem(address(s.points));
 
         // W6 Stage 3 (HP-45/46/47/49/51) transmuter-as-liquidator backstop —
         // its own frame, deliberately BEFORE the curator/HP-41 frames so it

@@ -12,6 +12,7 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 import {ICuratorVault} from "../interfaces/ICuratorVault.sol";
 import {ICuratorRegistry} from "../interfaces/ICuratorRegistry.sol";
+import {IPointsAwardable, PointsSystem} from "../PointsSystem.sol";
 import {ITransmuterDrawTracker} from "../interfaces/ITransmuterDrawTracker.sol";
 
 /// @dev Local extension seam: the vault needs the registry's *declared*
@@ -164,6 +165,37 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     ///         principal-adjusted baseline). Gains are measured against it.
     uint256 public lastSettledAssets;
 
+    /// @notice HP-2 three-way split, curator leg: the curator's declared
+    ///         share of realized gain (WAD), paid at settlement in the
+    ///         vault's deposit asset. Market-discovered per HP-36/§A4
+    ///         ("how curators split user/owner shares" is deliberately not
+    ///         limitable): the curator prices the fee, depositors price the
+    ///         curator by arriving or leaving. NEVER counted toward
+    ///         `recordPayment` — only the PROTOCOL cut may feed the
+    ///         redemption ranking and the avoidance rate (HP-35b),
+    ///         otherwise a curator could rank on money paid to itself.
+    uint256 public curatorFeeWad;
+
+    /// @notice Pending curator-fee INCREASE (HP-5 Flex precedent: rate
+    ///         declarations are gated so depositors can exit first).
+    ///         Decreases apply immediately.
+    PendingUint192 public pendingCuratorFee;
+
+    /// @notice Gate on curator-fee increases. Mirrors the registry's
+    ///         `DECLARE_GATE_S` on the protocol-rate declaration.
+    uint256 public constant CURATOR_FEE_GATE_S = 7 days;
+
+    /// @notice Curator's affiliate (owner ruling 2026-08-20: affiliates are
+    ///         paid + pointed for risk management). Takes
+    ///         `curatorAffiliateShareWad` OF THE CURATOR'S OWN fee leg at
+    ///         settlement — never out of the protocol or user cuts, so no
+    ///         depositor-protection gate is needed: the setter only
+    ///         redistributes money that was already the curator's.
+    address public curatorAffiliate;
+
+    /// @notice Share of the curator fee routed to the affiliate (WAD).
+    uint256 public curatorAffiliateShareWad;
+
     // =================================================================
     // Events
     // =================================================================
@@ -179,6 +211,11 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     event PendingCapRevoked(address indexed venue);
     event Reallocated(address indexed caller, uint256 totalWithdrawn, uint256 totalSupplied);
     event ProtocolPaymentSettled(uint256 gain, uint256 paid);
+    event CuratorFeeDeclared(uint256 feeWad, uint64 validAt);
+    event CuratorFeeSet(uint256 feeWad);
+    event CuratorFeeSettled(address indexed curator, uint256 amount);
+    event CuratorAffiliateSet(address indexed affiliate, uint256 shareWad);
+    event CuratorAffiliateFeeSettled(address indexed affiliate, uint256 amount);
     event RedemptionServed(address indexed lender, uint256 usdcServed, uint256 cdtIn);
     event BufferRebalanced(uint256 movedCdt, uint256 deployed);
     event BufferTargetSet(uint256 targetWad);
@@ -207,6 +244,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     error AlreadySet();
     error ReallocationNotNetZero(uint256 withdrawn, uint256 supplied);
     error BufferTargetTooHigh();
+    error CuratorFeeTooHigh();
 
     // =================================================================
     // Modifiers
@@ -469,28 +507,43 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     ///           the trailing-30d window (redeemed first — the intended teeth).
     ///         Returns the CDT actually recorded.
     function settleProtocolPayment() external nonReentrant returns (uint256 paidCdt) {
+        _applyPendingCuratorFee();
         uint256 ta = totalAssets();
         uint256 gain = _zeroFloorSub(ta, lastSettledAssets);
         if (gain == 0) return 0;
 
         uint256 rate = ICuratorRegistryDeclaredRate(address(registry)).declaredRate(address(this));
-        uint256 pay = gain.mulDiv(rate, WAD);
-        if (pay == 0) {
-            // Rate is zero: nothing owed, but the gain is now recognized.
+        uint256 protocolPay = gain.mulDiv(rate, WAD);
+        // HP-2 three-way split: the curator's declared cut of the SAME
+        // realized gain, capped so protocol + curator never exceed it. The
+        // residual stays in the vault backing share price — the user cut.
+        // An unset curator (address 0) earns nothing rather than bricking
+        // this permissionless settle with a transfer-to-zero revert.
+        uint256 curatorPay = curator == address(0) ? 0 : gain.mulDiv(curatorFeeWad, WAD);
+        if (curatorPay > gain - protocolPay) curatorPay = gain - protocolPay;
+        if (protocolPay == 0 && curatorPay == 0) {
+            // Nothing owed: the gain is now recognized.
             lastSettledAssets = ta;
             return 0;
         }
 
-        // Gather the payment into idle (realized ⇒ withdrawable). Partial if
-        // instant liquidity is short — record only what actually converts.
-        _pullForWithdraw(pay);
-        uint256 actual = pay < idleLedger ? pay : idleLedger;
+        // Gather both legs into idle (realized ⇒ withdrawable). Partial if
+        // instant liquidity is short — PROTOCOL FIRST: the ranking teeth
+        // (HP-38c) are never shorted in favor of curator comp.
+        _pullForWithdraw(protocolPay + curatorPay);
+        uint256 avail =
+            protocolPay + curatorPay < idleLedger ? protocolPay + curatorPay : idleLedger;
+        uint256 actual = protocolPay < avail ? protocolPay : avail;
+        uint256 curatorActual = avail - actual;
+
         if (actual > 0) {
             idleLedger -= actual;
             if (_isCdtVault()) {
-                // The gathered asset IS CDT — hand off + record directly.
-                cdt.safeTransfer(revenueDistributor, actual);
-                registry.recordPayment(address(this), actual);
+                // The gathered asset IS CDT — the registry pulls it and
+                // records exactly what moved (atomic pay+record; the old
+                // self-reported recordPayment is deleted per owner ruling).
+                cdt.forceApprove(address(registry), actual);
+                registry.settlePayment(actual);
                 paidCdt = actual;
             } else {
                 // Force-convert deposit-asset → CDT (public transmute path).
@@ -499,15 +552,117 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
                 (uint256 cdtReceived,) =
                     ITransmuteSwap(address(drawTracker)).transmute(false, actual, address(this));
                 a.forceApprove(address(drawTracker), 0);
-                cdt.safeTransfer(revenueDistributor, cdtReceived);
-                registry.recordPayment(address(this), cdtReceived);
+                cdt.forceApprove(address(registry), cdtReceived);
+                registry.settlePayment(cdtReceived);
                 paidCdt = cdtReceived;
+            }
+        }
+
+        if (curatorActual > 0) {
+            // Curator comp is paid in the DEPOSIT asset, un-converted and
+            // un-ranked: only the protocol leg above touches the transmuter
+            // (HP-13 fee is the protocol leg's cost) and only the protocol
+            // leg reaches the ranking ledger (HP-35b — ranking on money
+            // paid to yourself is the exact hole this ordering closes).
+            idleLedger -= curatorActual;
+
+            // Affiliate leg (owner ruling 2026-08-20: affiliates are paid +
+            // pointed for risk management): a curator-declared share OF THE
+            // CURATOR'S OWN fee. The protocol and user cuts are untouched.
+            uint256 affCut = 0;
+            address aff = curatorAffiliate;
+            if (aff != address(0) && curatorAffiliateShareWad > 0) {
+                affCut = curatorActual.mulDiv(curatorAffiliateShareWad, WAD);
+                if (affCut > 0) {
+                    IERC20(asset()).safeTransfer(aff, affCut);
+                    emit CuratorAffiliateFeeSettled(aff, affCut);
+                }
+            }
+            uint256 curatorNet = curatorActual - affCut;
+            if (curatorNet > 0) {
+                IERC20(asset()).safeTransfer(curator, curatorNet);
+            }
+            emit CuratorFeeSettled(curator, curatorNet);
+
+            // RiskManager-class emission weight = dollar value moved to
+            // each actor, 1e18-normalized (owner rulings: curator is
+            // risk-management class; affiliates are pointed in the class
+            // their affiliate earns in). Best-effort: points being unwired
+            // or reverting must never brick this permissionless settle.
+            address ps = registry.pointsSystem();
+            if (ps != address(0)) {
+                uint256 scale = 10 ** (18 - ERC20(asset()).decimals());
+                if (curatorNet > 0) {
+                    try IPointsAwardable(ps).awardCuratorFee(curator, curatorNet * scale) {}
+                    catch {}
+                }
+                if (affCut > 0) {
+                    try IPointsAwardable(ps).awardAffiliateFee(
+                        aff, affCut * scale, PointsSystem.Class.RiskManager
+                    ) {} catch {}
+                }
             }
         }
 
         lastSettledAssets = totalAssets();
         emit ProtocolPaymentSettled(gain, paidCdt);
         _checkHeldLedgers();
+    }
+
+    /// @notice Curator-facing wrapper for the registry's protocol-rate
+    ///         declaration. Without this a plain CuratorVault could never
+    ///         call `declareRate` (registry auth is `msg.sender == vault`),
+    ///         so `declaredRate` sat at 0 forever: the vault paid nothing,
+    ///         lived in the bottom redemption bucket, and polluted the
+    ///         avoidance rate. The registry's own 7-day gate still applies.
+    function declareProtocolRate(uint256 rateWad) external onlyCurator {
+        registry.declareRate(address(this), rateWad);
+    }
+
+    /// @notice Declare the curator fee (WAD share of realized gain).
+    ///         Decreases apply immediately; increases mature after
+    ///         `CURATOR_FEE_GATE_S` so depositors can exit first (HP-5
+    ///         precedent). Anyone can finalize a matured increase via
+    ///         `applyCuratorFee`, and settlement applies it automatically.
+    function declareCuratorFee(uint256 feeWad) external onlyCurator {
+        if (feeWad > WAD) revert CuratorFeeTooHigh();
+        if (feeWad <= curatorFeeWad) {
+            curatorFeeWad = feeWad;
+            delete pendingCuratorFee;
+            emit CuratorFeeSet(feeWad);
+        } else {
+            uint64 validAt = uint64(block.timestamp + CURATOR_FEE_GATE_S);
+            pendingCuratorFee = PendingUint192({value: uint192(feeWad), validAt: validAt});
+            emit CuratorFeeDeclared(feeWad, validAt);
+        }
+    }
+
+    /// @notice Finalize a matured curator-fee increase. Permissionless.
+    function applyCuratorFee() external {
+        _applyPendingCuratorFee();
+    }
+
+    /// @notice Declare the curator's affiliate and their share (WAD) of the
+    ///         curator fee. Immediate — no gate, because this redistributes
+    ///         only the curator's own leg; depositors and the protocol are
+    ///         unaffected (§A4: how curators split their take is
+    ///         deliberately not limitable). Zero address or zero share
+    ///         disables the affiliate leg.
+    function setCuratorAffiliate(address affiliate, uint256 shareWad) external onlyCurator {
+        if (shareWad > WAD) revert CuratorFeeTooHigh();
+        curatorAffiliate = affiliate;
+        curatorAffiliateShareWad = shareWad;
+        emit CuratorAffiliateSet(affiliate, shareWad);
+    }
+
+    /// @dev No-op unless a pending increase has matured.
+    function _applyPendingCuratorFee() internal {
+        PendingUint192 memory p = pendingCuratorFee;
+        if (p.validAt != 0 && block.timestamp >= p.validAt) {
+            curatorFeeWad = uint256(p.value);
+            delete pendingCuratorFee;
+            emit CuratorFeeSet(uint256(p.value));
+        }
     }
 
     /// @notice VIEW ONLY, for UIs — NEVER used internally for ranking.

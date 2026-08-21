@@ -2,67 +2,62 @@
 pragma solidity ^0.8.24;
 
 /// @title PointsSystemInvariants
-/// @notice Solidity lifting of `val inv_*` from
-///         `specs/quint/shared/points_system.qnt` (Quint).
-/// @dev    Per-invariant classification (COST | FAIL-MODE):
-///         - inv_balance_total_eq_sum               : ghost     | log
-///         - inv_management_points_constant         : cheap     | revert
-///         - inv_owner_governance_distinct          : cheap     | revert
-///         - inv_authority_registry_enforced        : structural (witnessed
-///           by the per-action `NotXxxSource` reverts in PointsSystem.sol)
+/// @notice Invariant predicates for the epoch-budgeted PointsSystem
+///         (2026-08-19 rework: weight-accrual pro-rata against a fixed
+///         100k-MBRN/month pie, owner-gated surface deleted).
+/// @dev    The pre-rework predicates died with the state they guarded:
+///         - inv_balance_total_eq_sum        → `balances` ledger deleted;
+///           its successor is inv_class_weight_eq_sum over epoch weights.
+///         - inv_management_points_constant  → the flat 5_000_000 award is
+///           superseded by value-moved weighting (owner ruling).
+///         - inv_owner_governance_distinct   → the contract has no owner
+///           and no governance at all.
+///         Per-invariant classification (COST | FAIL-MODE):
+///         - inv_class_weight_eq_sum   : ghost | log
+///         - inv_claimed_le_budget     : cheap | revert
+///         - inv_claim_le_pro_rata     : cheap | revert
 library PointsSystemInvariants {
-    /// @notice Per Quint `points_system.qnt:104,527` — flat 5_000_000.
-    uint256 internal constant MANAGEMENT_POINTS_PER_ACTION = 5_000_000;
+    /// @notice Mirror of `PointsSystem.CLASS_BUDGET` (100_000e18 / 3).
+    ///         Kept as a lib-level constant so a shadowed budget in the
+    ///         contract is caught by comparison, same trick as the old
+    ///         management-points-constant guard.
+    uint256 internal constant CLASS_BUDGET = uint256(100_000e18) / 3;
 
-    struct Config {
-        address owner;
-        address governance;
-    }
-
-    /// COST: ghost (sums all balances) | FAIL-MODE: log
-    /// @notice `totalPointsOutstanding == sum(balances[u])` over all users
-    ///         with non-zero balance. Caller passes the snapshot of
-    ///         per-user balances tracked by handler invariant runs.
-    /// @dev    The Solidity port collapses Quint's `total_points` /
-    ///         `claimable_points` split into a single `balances` ledger,
-    ///         so the original `inv_user_stats_nonneg` and
-    ///         `inv_claimable_le_total` predicates become vacuous (uint256
-    ///         is non-negative; only one ledger field exists).
-    function inv_balance_total_eq_sum(uint256[] memory userBalances, uint256 totalOutstanding)
+    /// COST: ghost (sums tracked users) | FAIL-MODE: log
+    /// @notice For one (epoch, class): `classWeight == sum(userWeight[u])`
+    ///         over all users the handler has seen — BEFORE any claims in
+    ///         that epoch (claims zero user weight without touching
+    ///         classWeight, deliberately, so the pro-rata denominator
+    ///         stays fixed).
+    function inv_class_weight_eq_sum(uint256[] memory trackedUserWeights, uint256 classWeightTotal)
         internal
         pure
         returns (bool)
     {
         uint256 sum;
-        for (uint256 i = 0; i < userBalances.length; ++i) {
-            sum += userBalances[i];
+        for (uint256 i = 0; i < trackedUserWeights.length; ++i) {
+            sum += trackedUserWeights[i];
         }
-        return sum == totalOutstanding;
+        return sum == classWeightTotal;
     }
 
-    /// COST: cheap (constant) | FAIL-MODE: revert
-    /// @notice `points_system.qnt:526-527` — the management-points award
-    ///         is a code-level constant, not a config field. This
-    ///         predicate compares the value the caller observes against
-    ///         the canonical `5_000_000`; mismatches indicate someone
-    ///         shadowed the constant.
-    function inv_management_points_constant(uint256 declaredValue) internal pure returns (bool) {
-        return declaredValue == MANAGEMENT_POINTS_PER_ACTION;
+    /// COST: cheap (1 SLOAD) | FAIL-MODE: revert
+    /// @notice The supply-cap invariant the old port dropped, now enforced
+    ///         structurally by the claim formula: total MBRN minted for one
+    ///         (epoch, class) can never exceed the class budget.
+    function inv_claimed_le_budget(uint256 classClaimed) internal pure returns (bool) {
+        return classClaimed <= CLASS_BUDGET;
     }
 
-    /// COST: cheap (≤2 SLOAD) | FAIL-MODE: revert
-    /// @notice `points_system.qnt:521-523` — owner != governance.
-    function inv_owner_governance_distinct(Config memory c) internal pure returns (bool) {
-        return c.owner != c.governance && c.owner != address(0) && c.governance != address(0);
-    }
-
-    /// COST: cheap (composite) | FAIL-MODE: revert
-    /// @notice `points_system.qnt:534-536` — composite "no unilateral
-    ///         capital-loss path" predicate. The Solidity port has no
-    ///         `total_mbrn_distribution / max` cap (the Rust check is
-    ///         commented out), so this collapses to the role-distinct
-    ///         predicate alone.
-    function inv_no_unilateral_capital_loss_path_PS(Config memory c) internal pure returns (bool) {
-        return inv_owner_governance_distinct(c);
+    /// COST: cheap | FAIL-MODE: revert
+    /// @notice A single claim never exceeds its exact pro-rata share:
+    ///         `amount == floor(CLASS_BUDGET * w / W)` with `w <= W`.
+    function inv_claim_le_pro_rata(uint256 amount, uint256 w, uint256 total)
+        internal
+        pure
+        returns (bool)
+    {
+        if (w > total || total == 0) return false;
+        return amount == (CLASS_BUDGET * w) / total;
     }
 }

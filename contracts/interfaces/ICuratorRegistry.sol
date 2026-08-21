@@ -46,10 +46,20 @@ interface ICuratorRegistry {
 
     // ---------------- payment ranking ----------------
 
-    /// @notice Record a settled protocol payment (CDT already transferred to
-    ///         the RevenueDistributor by the vault's settleProtocolPayment).
-    ///         Auth: listed vaults only, for themselves.
-    function recordPayment(address vault, uint256 cdtAmount) external;
+    /// @notice Settle a protocol payment atomically: the registry PULLS
+    ///         `cdtAmount` CDT from the calling vault (which must approve
+    ///         first) to the RevenueDistributor, attributes it, and records
+    ///         the ranking entry for exactly what moved. Replaces the
+    ///         deleted self-reported `recordPayment` (owner ruling
+    ///         2026-08-19: payments are reported automatically as revenue
+    ///         gets distributed, never claimed). Auth: listed vaults, for
+    ///         themselves.
+    function settlePayment(uint256 cdtAmount) external;
+
+    /// @notice PointsSystem address (zero until wired) — listed vaults read
+    ///         this to award their curator's settled fee as
+    ///         RiskManager-class emission weight.
+    function pointsSystem() external view returns (address);
 
     /// @notice Declare/update the vault's payment %. Reverts if the last
     ///         change is younger than the 7-day gate (HP-5).

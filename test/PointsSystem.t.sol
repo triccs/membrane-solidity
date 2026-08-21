@@ -2,690 +2,645 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
-import {PointsSystem, IPointsAwardable} from "../contracts/PointsSystem.sol";
+import {
+    PointsSystem,
+    IVolWindowSource,
+    ICdpPositionReader
+} from "../contracts/PointsSystem.sol";
 import {PointsSystemInvariants} from "../contracts/invariants/PointsSystemInvariants.sol";
-import {MembraneAccessControl} from "../contracts/lib/AccessControl.sol";
-import {MembraneConstants} from "../contracts/lib/Constants.sol";
+import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
-/// @notice Minimal ERC-20 mock with mintable supply for redemption tests.
-contract MockERC20 {
-    mapping(address => uint256) public balanceOf;
-    bool public failTransfer;
+/// @notice Volatility source mock: a single settable `anyVolatile` flag and a
+///         no-op `observeMany`, matching the `IVolWindowSource` surface the
+///         PointsSystem cranks.
+contract MockTracker is IVolWindowSource {
+    bool public flag;
 
-    function mint(address to, uint256 amount) external {
-        balanceOf[to] += amount;
+    function setVolatile(bool v) external {
+        flag = v;
     }
 
-    function transfer(address to, uint256 amount) external returns (bool) {
-        if (failTransfer) return false;
-        require(balanceOf[msg.sender] >= amount, "insufficient");
-        balanceOf[msg.sender] -= amount;
-        balanceOf[to] += amount;
-        return true;
+    function anyVolatile(bytes32[] calldata) external view returns (bool) {
+        return flag;
     }
 
-    function setFailTransfer(bool v) external {
-        failTransfer = v;
+    function observeMany(bytes32[] calldata) external returns (uint256) {
+        return 0;
     }
 }
 
-/// @notice ERC-20 that returns no data on transfer (USDT-style).
-contract MockNoReturnERC20 {
-    mapping(address => uint256) public balanceOf;
+/// @notice CDP read-surface mock for `settleWindow`. Owner/debt are settable
+///         per position; collateral returns a settable denom list (only the
+///         asset array is consumed by PointsSystem).
+contract MockCdp is ICdpPositionReader {
+    mapping(uint256 => address) public ownerOf;
+    mapping(uint256 => uint256) public debtOf;
+    bytes32[] internal _assets;
 
-    function mint(address to, uint256 amount) external {
-        balanceOf[to] += amount;
+    function setPosition(uint256 id, address owner_, uint256 debt) external {
+        ownerOf[id] = owner_;
+        debtOf[id] = debt;
     }
 
-    /// @dev Returns no data — must be tolerated by `_safeTransfer`.
-    function transfer(address to, uint256 amount) external {
-        require(balanceOf[msg.sender] >= amount, "insufficient");
-        balanceOf[msg.sender] -= amount;
-        balanceOf[to] += amount;
+    function setAssets(bytes32[] calldata a) external {
+        delete _assets;
+        for (uint256 i = 0; i < a.length; ++i) {
+            _assets.push(a[i]);
+        }
+    }
+
+    function position(uint256 id)
+        external
+        view
+        returns (uint256, address, uint256, uint256, uint256, uint256)
+    {
+        return (id, ownerOf[id], 0, 0, _assets.length, 0);
+    }
+
+    function positionDebt(uint256 id) external view returns (uint256) {
+        return debtOf[id];
+    }
+
+    function positionCollateral(uint256, address)
+        external
+        view
+        returns (
+            bytes32[] memory,
+            uint256[] memory,
+            uint256[] memory,
+            uint256[] memory,
+            uint256,
+            uint256,
+            uint256,
+            uint256,
+            bool
+        )
+    {
+        uint256[] memory empty;
+        return (_assets, empty, empty, empty, 0, 0, 0, 0, false);
     }
 }
 
-/// @notice ERC-20 that returns `false` on transfer.
-contract MockFalseReturnERC20 {
-    function transfer(address, uint256) external pure returns (bool) {
-        return false;
+/// @notice Curator-registry listing mock: the auth root for `awardCuratorFee`.
+///         Any address can be toggled listed/unlisted.
+contract MockCuratorRegistry {
+    mapping(address => bool) public listed;
+
+    function setListed(address vault, bool ok) external {
+        listed[vault] = ok;
+    }
+
+    function isListed(address vault) external view returns (bool) {
+        return listed[vault];
     }
 }
 
 contract PointsSystemTest is Test {
     PointsSystem internal points;
-    MockERC20 internal mbrn;
+    MembraneToken internal mbrn;
+    MockTracker internal tracker;
+    MockCdp internal cdp;
+    MockCuratorRegistry internal registry;
 
-    address internal constant OWNER = address(0xA11CE);
-    address internal constant GOV = address(0xB0B);
-    address internal constant ALICE = address(0x1111);
-    address internal constant BOB = address(0x2222);
+    address internal constant DISCO = address(0xD15C0);
+    address internal constant TRANSMUTER = address(0x7A0);
+    address internal constant MANAGER = address(0x111);
+    address internal constant LENDER = address(0x222);
+    address internal constant OWNER = address(0xB0B);
+    address internal constant USER1 = address(0xA1);
+    address internal constant USER2 = address(0xA2);
+    address internal constant USER3 = address(0xA3);
+    address internal constant STRANGER = address(0xBAD);
+    address internal constant AFFILIATE = address(0xAFF);
+    address internal constant CURATOR = address(0xC0);
+    address internal constant VAULT = address(0xF00D);
 
-    // Fake organ contract addresses (any nonzero address suffices for auth).
-    address internal constant CDP_LIKE = address(0xCDC0);
-    address internal constant TRANSMUTER_LIKE = address(0x77AA);
-    address internal constant LTV_DISCO_LIKE = address(0xD15C0);
-    address internal constant REVDIST_LIKE = address(0xCAFE);
-    address internal constant LIQ_ENGINE_LIKE = address(0x11BAD);
-
-    uint256 internal constant ONE = 1e18;
+    uint256 internal constant POS = 7;
+    uint256 internal CLASS_BUDGET;
 
     function setUp() public {
-        points = new PointsSystem(OWNER, GOV);
-        mbrn = new MockERC20();
+        mbrn = new MembraneToken("Membrane", "MBRN", address(this));
+        points = new PointsSystem(IERC20(address(mbrn)));
+        tracker = new MockTracker();
+        cdp = new MockCdp();
+        registry = new MockCuratorRegistry();
 
-        // Wire allowlists: CDP -> management, RevDist/Tm/Disco -> affiliate,
-        // Disco -> manager, LiqEngine -> generic.
-        vm.startPrank(OWNER);
-        points.setManagementSource(CDP_LIKE, true);
-        points.setAffiliateSource(REVDIST_LIKE, true);
-        points.setAffiliateSource(TRANSMUTER_LIKE, true);
-        points.setAffiliateSource(LTV_DISCO_LIKE, true);
-        points.setManagerSource(LTV_DISCO_LIKE, true);
-        points.setActionSource(LIQ_ENGINE_LIKE, true);
+        points.initialize(address(cdp), DISCO, TRANSMUTER, address(tracker), address(registry));
+        // PointsSystem must hold MINTER_ROLE to lazily mint on claim.
+        mbrn.grantRole(mbrn.MINTER_ROLE(), address(points));
 
-        points.addRewardToken(address(mbrn));
-        vm.stopPrank();
+        CLASS_BUDGET = points.CLASS_BUDGET();
 
-        // Set redemption rate via timelock: 1 point -> 1 mbrn unit (rate = 1e18).
-        _setRedemptionRate(address(mbrn), ONE);
-
-        // Seed the points contract with reward token inventory.
-        mbrn.mint(address(points), 1e30);
+        // A single collateral denom so settleWindow's tracker crank has input.
+        bytes32[] memory a = new bytes32[](1);
+        a[0] = bytes32("ATOM");
+        cdp.setAssets(a);
     }
 
-    function _setRedemptionRate(address token, uint256 rate) internal {
-        bytes32 fid = bytes32("points.redemption_rate");
-        bytes memory payload = abi.encode(token, rate);
-        vm.prank(OWNER);
-        points.requestConfigChange(fid, payload);
-        vm.warp(block.timestamp + MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
-        points.executeConfigChange(fid);
+    function _denoms() internal pure returns (bytes32[] memory a) {
+        a = new bytes32[](1);
+        a[0] = bytes32("ATOM");
     }
 
     // -----------------------------------------------------------------
-    // Constructor
+    // Constructor + initialize
     // -----------------------------------------------------------------
 
-    function test_Constructor_SetsRoles() public view {
-        assertEq(points.owner(), OWNER);
-        assertEq(points.governance(), GOV);
-        assertEq(points.MANAGEMENT_POINTS_PER_ACTION(), 5_000_000);
+    function test_Constructor_RejectsZeroToken() public {
+        vm.expectRevert(PointsSystem.ZeroAddress.selector);
+        new PointsSystem(IERC20(address(0)));
     }
 
-    // -----------------------------------------------------------------
-    // Allowlist setters
-    // -----------------------------------------------------------------
-
-    function test_SetManagementSource_OnlyOwner() public {
-        vm.prank(BOB);
-        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
-        points.setManagementSource(CDP_LIKE, false);
+    function test_Initialize_OnlyDeployer() public {
+        PointsSystem p = new PointsSystem(IERC20(address(mbrn)));
+        vm.prank(STRANGER);
+        vm.expectRevert(abi.encodeWithSelector(PointsSystem.NotDeployer.selector, STRANGER));
+        p.initialize(address(cdp), DISCO, TRANSMUTER, address(tracker), address(registry));
     }
 
-    function test_SetAffiliateSource_OnlyOwner() public {
-        vm.prank(BOB);
-        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
-        points.setAffiliateSource(TRANSMUTER_LIKE, false);
+    function test_Initialize_OnlyOnce() public {
+        vm.expectRevert(PointsSystem.AlreadyInitialized.selector);
+        points.initialize(address(cdp), DISCO, TRANSMUTER, address(tracker), address(registry));
     }
 
-    function test_SetManagerSource_OnlyOwner() public {
-        vm.prank(BOB);
-        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
-        points.setManagerSource(LTV_DISCO_LIKE, false);
+    function test_Initialize_RejectsZeroAddress() public {
+        PointsSystem p = new PointsSystem(IERC20(address(mbrn)));
+        vm.expectRevert(PointsSystem.ZeroAddress.selector);
+        p.initialize(address(0), DISCO, TRANSMUTER, address(tracker), address(registry));
+
+        vm.expectRevert(PointsSystem.ZeroAddress.selector);
+        p.initialize(address(cdp), address(0), TRANSMUTER, address(tracker), address(registry));
+
+        vm.expectRevert(PointsSystem.ZeroAddress.selector);
+        p.initialize(address(cdp), DISCO, address(0), address(tracker), address(registry));
+
+        vm.expectRevert(PointsSystem.ZeroAddress.selector);
+        p.initialize(address(cdp), DISCO, TRANSMUTER, address(0), address(registry));
+
+        vm.expectRevert(PointsSystem.ZeroAddress.selector);
+        p.initialize(address(cdp), DISCO, TRANSMUTER, address(tracker), address(0));
     }
 
-    function test_SetActionSource_OnlyOwner() public {
-        vm.prank(BOB);
-        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
-        points.setActionSource(LIQ_ENGINE_LIKE, false);
-    }
-
-    function test_SetSource_RevertsOnZeroAddress() public {
-        vm.startPrank(OWNER);
-        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
-        points.setManagementSource(address(0), true);
-
-        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
-        points.setAffiliateSource(address(0), true);
-
-        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
-        points.setManagerSource(address(0), true);
-
-        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
-        points.setActionSource(address(0), true);
-        vm.stopPrank();
-    }
-
-    function test_SetSource_RevokeRemovesAccess() public {
-        vm.prank(OWNER);
-        points.setManagementSource(CDP_LIKE, false);
-
-        vm.prank(CDP_LIKE);
-        vm.expectRevert(abi.encodeWithSelector(PointsSystem.NotManagementSource.selector, CDP_LIKE));
-        points.awardManagementPoints(ALICE);
+    function test_Initialize_WiresState() public view {
+        assertEq(points.cdp(), address(cdp));
+        assertEq(points.ltvDisco(), DISCO);
+        assertEq(points.transmuter(), TRANSMUTER);
+        assertEq(address(points.volTracker()), address(tracker));
+        assertEq(address(points.curatorRegistry()), address(registry));
+        assertEq(points.currentEpoch(), 0);
     }
 
     // -----------------------------------------------------------------
-    // awardManagementPoints
+    // awardManagerFee / awardLenderRevenue
     // -----------------------------------------------------------------
 
-    function test_AwardManagementPoints_HappyPath() public {
-        vm.prank(CDP_LIKE);
-        points.awardManagementPoints(ALICE);
-        assertEq(points.balances(ALICE), 5_000_000);
-        assertEq(points.totalPointsOutstanding(), 5_000_000);
+    function test_AwardManagerFee_OnlyLtvDisco() public {
+        vm.prank(STRANGER);
+        vm.expectRevert(abi.encodeWithSelector(PointsSystem.NotLtvDisco.selector, STRANGER));
+        points.awardManagerFee(MANAGER, 100e18);
     }
 
-    function test_AwardManagementPoints_AccumulatesOnRepeat() public {
-        vm.startPrank(CDP_LIKE);
-        points.awardManagementPoints(ALICE);
-        points.awardManagementPoints(ALICE);
-        points.awardManagementPoints(ALICE);
-        vm.stopPrank();
-        assertEq(points.balances(ALICE), 15_000_000);
-        assertEq(points.totalPointsOutstanding(), 15_000_000);
+    function test_AwardLenderRevenue_OnlyLtvDisco() public {
+        vm.prank(STRANGER);
+        vm.expectRevert(abi.encodeWithSelector(PointsSystem.NotLtvDisco.selector, STRANGER));
+        points.awardLenderRevenue(LENDER, 100e18);
     }
 
-    function test_AwardManagementPoints_RevertsForUnauthorizedCaller() public {
-        vm.prank(BOB);
-        vm.expectRevert(abi.encodeWithSelector(PointsSystem.NotManagementSource.selector, BOB));
-        points.awardManagementPoints(ALICE);
+    function test_AwardManagerFee_ZeroValueNoOp() public {
+        vm.prank(DISCO);
+        points.awardManagerFee(MANAGER, 0);
+        assertEq(points.classWeight(0, PointsSystem.Class.RiskManager), 0);
+        assertEq(points.userWeight(0, PointsSystem.Class.RiskManager, MANAGER), 0);
     }
 
-    function test_AwardManagementPoints_RevertsOnZeroUser() public {
-        vm.prank(CDP_LIKE);
-        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
-        points.awardManagementPoints(address(0));
+    function test_AwardLenderRevenue_ZeroValueNoOp() public {
+        vm.prank(DISCO);
+        points.awardLenderRevenue(LENDER, 0);
+        assertEq(points.classWeight(0, PointsSystem.Class.Lender), 0);
     }
 
-    // -----------------------------------------------------------------
-    // awardAffiliateFee
-    // -----------------------------------------------------------------
-
-    function test_AwardAffiliateFee_FromRevDist() public {
-        vm.prank(REVDIST_LIKE);
-        points.awardAffiliateFee(ALICE, 1234);
-        assertEq(points.balances(ALICE), 1234);
+    function test_AwardManagerFee_RejectsZeroUser() public {
+        vm.prank(DISCO);
+        vm.expectRevert(PointsSystem.ZeroUser.selector);
+        points.awardManagerFee(address(0), 100e18);
     }
 
-    function test_AwardAffiliateFee_FromTransmuter() public {
-        vm.prank(TRANSMUTER_LIKE);
-        points.awardAffiliateFee(ALICE, 999);
-        assertEq(points.balances(ALICE), 999);
+    function test_AwardLenderRevenue_RejectsZeroUser() public {
+        vm.prank(DISCO);
+        vm.expectRevert(PointsSystem.ZeroUser.selector);
+        points.awardLenderRevenue(address(0), 100e18);
     }
 
-    function test_AwardAffiliateFee_FromLtvDisco() public {
-        vm.prank(LTV_DISCO_LIKE);
-        points.awardAffiliateFee(ALICE, 555);
-        assertEq(points.balances(ALICE), 555);
+    function test_AwardManagerFee_LandsInCurrentEpochRiskManager() public {
+        vm.prank(DISCO);
+        points.awardManagerFee(MANAGER, 123e18);
+        assertEq(points.userWeight(0, PointsSystem.Class.RiskManager, MANAGER), 123e18);
+        assertEq(points.classWeight(0, PointsSystem.Class.RiskManager), 123e18);
+        // Not credited to any other class.
+        assertEq(points.classWeight(0, PointsSystem.Class.Lender), 0);
     }
 
-    function test_AwardAffiliateFee_RevertsForUnauthorizedCaller() public {
-        vm.prank(BOB);
-        vm.expectRevert(abi.encodeWithSelector(PointsSystem.NotAffiliateSource.selector, BOB));
-        points.awardAffiliateFee(ALICE, 1);
+    function test_AwardLenderRevenue_LandsInCurrentEpochLender() public {
+        vm.prank(DISCO);
+        points.awardLenderRevenue(LENDER, 77e18);
+        assertEq(points.userWeight(0, PointsSystem.Class.Lender, LENDER), 77e18);
+        assertEq(points.classWeight(0, PointsSystem.Class.Lender), 77e18);
     }
 
-    function test_AwardAffiliateFee_ZeroValueIsNoOp() public {
-        vm.prank(REVDIST_LIKE);
-        points.awardAffiliateFee(ALICE, 0);
-        assertEq(points.balances(ALICE), 0);
-        assertEq(points.totalPointsOutstanding(), 0);
-    }
-
-    function test_AwardAffiliateFee_RevertsOnZeroUser() public {
-        vm.prank(REVDIST_LIKE);
-        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
-        points.awardAffiliateFee(address(0), 1);
+    function test_AwardLenderRevenue_TransmuterAllowed() public {
+        // The Transmuter is a second authorized feeder (realized tranche
+        // share-price appreciation), landing Lender-class weight.
+        vm.prank(TRANSMUTER);
+        points.awardLenderRevenue(LENDER, 88e18);
+        assertEq(points.userWeight(0, PointsSystem.Class.Lender, LENDER), 88e18);
+        assertEq(points.classWeight(0, PointsSystem.Class.Lender), 88e18);
     }
 
     // -----------------------------------------------------------------
-    // awardManagerFee
+    // awardAffiliateFee — auth (ltvDisco OR cdp), class routing, guards
     // -----------------------------------------------------------------
 
-    function test_AwardManagerFee_FromDisco() public {
-        vm.prank(LTV_DISCO_LIKE);
-        points.awardManagerFee(BOB, 4242);
-        assertEq(points.balances(BOB), 4242);
+    function test_AwardAffiliateFee_LtvDiscoAllowed() public {
+        vm.prank(DISCO);
+        points.awardAffiliateFee(AFFILIATE, 50e18, PointsSystem.Class.Lender);
+        assertEq(points.userWeight(0, PointsSystem.Class.Lender, AFFILIATE), 50e18);
     }
 
-    function test_AwardManagerFee_RevertsForUnauthorizedCaller() public {
-        // RevDist is on the affiliate allowlist but NOT manager.
-        vm.prank(REVDIST_LIKE);
-        vm.expectRevert(abi.encodeWithSelector(PointsSystem.NotManagerSource.selector, REVDIST_LIKE));
-        points.awardManagerFee(ALICE, 1);
+    function test_AwardAffiliateFee_CdpAllowed() public {
+        vm.prank(address(cdp));
+        points.awardAffiliateFee(AFFILIATE, 20e18, PointsSystem.Class.Borrower);
+        assertEq(points.userWeight(0, PointsSystem.Class.Borrower, AFFILIATE), 20e18);
     }
 
-    function test_AwardManagerFee_ZeroValueIsNoOp() public {
-        vm.prank(LTV_DISCO_LIKE);
-        points.awardManagerFee(ALICE, 0);
-        assertEq(points.balances(ALICE), 0);
+    function test_AwardAffiliateFee_TransmuterAllowed() public {
+        // The Transmuter pays affiliate fees out of a depositor's realized
+        // appreciation as Lender-class weight (pointed, not paid).
+        vm.prank(TRANSMUTER);
+        points.awardAffiliateFee(AFFILIATE, 30e18, PointsSystem.Class.Lender);
+        assertEq(points.userWeight(0, PointsSystem.Class.Lender, AFFILIATE), 30e18);
     }
 
-    function test_AwardManagerFee_RevertsOnZeroUser() public {
-        vm.prank(LTV_DISCO_LIKE);
-        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
-        points.awardManagerFee(address(0), 1);
-    }
-
-    // -----------------------------------------------------------------
-    // awardActionPoints
-    // -----------------------------------------------------------------
-
-    function test_AwardActionPoints_FromLiqEngine() public {
-        vm.prank(LIQ_ENGINE_LIKE);
-        points.awardActionPoints(ALICE, 1234567);
-        assertEq(points.balances(ALICE), 1234567);
-    }
-
-    function test_AwardActionPoints_RevertsForUnauthorizedCaller() public {
-        vm.prank(BOB);
-        vm.expectRevert(abi.encodeWithSelector(PointsSystem.NotActionSource.selector, BOB));
-        points.awardActionPoints(ALICE, 1);
-    }
-
-    function test_AwardActionPoints_ZeroValueIsNoOp() public {
-        vm.prank(LIQ_ENGINE_LIKE);
-        points.awardActionPoints(ALICE, 0);
-        assertEq(points.balances(ALICE), 0);
-    }
-
-    function test_AwardActionPoints_RevertsOnZeroUser() public {
-        vm.prank(LIQ_ENGINE_LIKE);
-        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
-        points.awardActionPoints(address(0), 1);
-    }
-
-    // -----------------------------------------------------------------
-    // addRewardToken
-    // -----------------------------------------------------------------
-
-    function test_AddRewardToken_OwnerHappyPath() public {
-        MockERC20 second = new MockERC20();
-        vm.prank(OWNER);
-        points.addRewardToken(address(second));
-        assertTrue(points.rewardTokenRegistered(address(second)));
-        // mbrn was added in setUp; second is the second entry.
-        assertEq(points.rewardTokenCount(), 2);
-        assertEq(points.rewardTokens(1), address(second));
-    }
-
-    function test_AddRewardToken_RevertsOnZeroAddress() public {
-        vm.prank(OWNER);
-        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
-        points.addRewardToken(address(0));
-    }
-
-    function test_AddRewardToken_RevertsOnDuplicate() public {
-        vm.prank(OWNER);
-        vm.expectRevert(abi.encodeWithSelector(PointsSystem.TokenAlreadyRegistered.selector, address(mbrn)));
-        points.addRewardToken(address(mbrn));
-    }
-
-    function test_AddRewardToken_NonOwnerReverts() public {
-        MockERC20 second = new MockERC20();
-        vm.prank(BOB);
-        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
-        points.addRewardToken(address(second));
-    }
-
-    // -----------------------------------------------------------------
-    // Timelock — redemption rate
-    // -----------------------------------------------------------------
-
-    function test_SetRedemptionRate_TimelockHappyPath() public {
-        // setUp installed rate=1e18; flip to 2e18 via timelock.
-        _setRedemptionRate(address(mbrn), 2 * ONE);
-        assertEq(points.redemptionRates(address(mbrn)), 2 * ONE);
-    }
-
-    function test_SetRedemptionRate_RevertsForUnregisteredToken() public {
-        MockERC20 unreg = new MockERC20();
-        bytes32 fid = bytes32("points.redemption_rate");
-        bytes memory payload = abi.encode(address(unreg), uint256(ONE));
-        vm.prank(OWNER);
-        points.requestConfigChange(fid, payload);
-        vm.warp(block.timestamp + MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
-        vm.expectRevert(abi.encodeWithSelector(PointsSystem.TokenNotRegistered.selector, address(unreg)));
-        points.executeConfigChange(fid);
-    }
-
-    function test_SetRedemptionRate_TooEarlyReverts() public {
-        bytes32 fid = bytes32("points.redemption_rate");
-        bytes memory payload = abi.encode(address(mbrn), uint256(2 * ONE));
-
-        // First clear setUp's prior pending change for this field id, since
-        // _setRedemptionRate executed it. Now request fresh:
-        vm.prank(OWNER);
-        points.requestConfigChange(fid, payload);
-        // Advance only 1 day — well before the 14-day unlock.
-        vm.warp(block.timestamp + 1 days);
-        vm.expectRevert(); // TimelockNotElapsed
-        points.executeConfigChange(fid);
-    }
-
-    function test_RequestConfigChange_NonOwnerReverts() public {
-        bytes32 fid = bytes32("points.redemption_rate");
-        bytes memory payload = abi.encode(address(mbrn), uint256(ONE));
-        vm.prank(BOB);
-        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
-        points.requestConfigChange(fid, payload);
-    }
-
-    function test_ApplyConfigChange_UnknownFieldReverts() public {
-        bytes32 fid = bytes32("unknown.field");
-        vm.prank(OWNER);
-        points.requestConfigChange(fid, abi.encode(uint256(0)));
-        vm.warp(block.timestamp + MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
-        vm.expectRevert(abi.encodeWithSelector(PointsSystem.UnknownConfigField.selector, fid));
-        points.executeConfigChange(fid);
-    }
-
-    // -----------------------------------------------------------------
-    // pauseRedemptions — governance-direct
-    // -----------------------------------------------------------------
-
-    function test_PauseRedemptions_GovernanceCanPause() public {
-        vm.prank(GOV);
-        points.pauseRedemptions(true);
-        assertTrue(points.redemptionsPaused());
-    }
-
-    function test_PauseRedemptions_GovernanceCanUnpause() public {
-        vm.prank(GOV);
-        points.pauseRedemptions(true);
-        vm.prank(GOV);
-        points.pauseRedemptions(false);
-        assertFalse(points.redemptionsPaused());
-    }
-
-    function test_PauseRedemptions_NonGovernanceReverts() public {
-        vm.prank(OWNER);
-        vm.expectRevert(MembraneAccessControl.NotGovernance.selector);
-        points.pauseRedemptions(true);
-    }
-
-    function test_PauseRedemptions_ViaTimelockField() public {
-        bytes32 fid = bytes32("points.paused");
-        vm.prank(OWNER);
-        points.requestConfigChange(fid, abi.encode(true));
-        vm.warp(block.timestamp + MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
-        points.executeConfigChange(fid);
-        assertTrue(points.redemptionsPaused());
-    }
-
-    // -----------------------------------------------------------------
-    // redeem
-    // -----------------------------------------------------------------
-
-    function test_Redeem_HappyPath() public {
-        // Award 1000 points to ALICE, then redeem 600 at rate 1:1.
-        vm.prank(LIQ_ENGINE_LIKE);
-        points.awardActionPoints(ALICE, 1000);
-
-        vm.prank(ALICE);
-        points.redeem(address(mbrn), 600);
-
-        assertEq(points.balances(ALICE), 400);
-        assertEq(points.totalPointsOutstanding(), 400);
-        assertEq(mbrn.balanceOf(ALICE), 600);
-    }
-
-    function test_Redeem_FullBalance() public {
-        vm.prank(LIQ_ENGINE_LIKE);
-        points.awardActionPoints(ALICE, 777);
-        vm.prank(ALICE);
-        points.redeem(address(mbrn), 777);
-        assertEq(points.balances(ALICE), 0);
-        assertEq(mbrn.balanceOf(ALICE), 777);
-    }
-
-    function test_Redeem_NonOneToOneRate() public {
-        // Set rate = 0.5e18 -> 1 point -> 0.5 mbrn-unit (rounded down).
-        _setRedemptionRate(address(mbrn), ONE / 2);
-        vm.prank(LIQ_ENGINE_LIKE);
-        points.awardActionPoints(ALICE, 1000);
-        vm.prank(ALICE);
-        points.redeem(address(mbrn), 1000);
-        assertEq(mbrn.balanceOf(ALICE), 500);
-    }
-
-    function test_Redeem_RevertsWhenPaused() public {
-        vm.prank(LIQ_ENGINE_LIKE);
-        points.awardActionPoints(ALICE, 1000);
-        vm.prank(GOV);
-        points.pauseRedemptions(true);
-
-        vm.prank(ALICE);
-        vm.expectRevert(PointsSystem.RedemptionsArePaused.selector);
-        points.redeem(address(mbrn), 100);
-    }
-
-    function test_Redeem_RevertsForUnregisteredToken() public {
-        MockERC20 unreg = new MockERC20();
-        vm.prank(LIQ_ENGINE_LIKE);
-        points.awardActionPoints(ALICE, 1000);
-        vm.prank(ALICE);
-        vm.expectRevert(abi.encodeWithSelector(PointsSystem.TokenNotRegistered.selector, address(unreg)));
-        points.redeem(address(unreg), 100);
-    }
-
-    function test_Redeem_RevertsForZeroPoints() public {
-        vm.prank(ALICE);
-        vm.expectRevert(PointsSystem.ZeroPoints.selector);
-        points.redeem(address(mbrn), 0);
-    }
-
-    function test_Redeem_RevertsWhenInsufficientBalance() public {
-        vm.prank(LIQ_ENGINE_LIKE);
-        points.awardActionPoints(ALICE, 50);
-        vm.prank(ALICE);
-        vm.expectRevert(abi.encodeWithSelector(PointsSystem.InsufficientPoints.selector, 50, 100));
-        points.redeem(address(mbrn), 100);
-    }
-
-    function test_Redeem_RevertsWhenRateZero() public {
-        // Register a fresh token but never set rate.
-        MockERC20 fresh = new MockERC20();
-        vm.prank(OWNER);
-        points.addRewardToken(address(fresh));
-
-        vm.prank(LIQ_ENGINE_LIKE);
-        points.awardActionPoints(ALICE, 1000);
-
-        vm.prank(ALICE);
-        vm.expectRevert(PointsSystem.ZeroRate.selector);
-        points.redeem(address(fresh), 100);
-    }
-
-    function test_Redeem_RevertsOnTokenTransferFailure() public {
-        vm.prank(LIQ_ENGINE_LIKE);
-        points.awardActionPoints(ALICE, 1000);
-        mbrn.setFailTransfer(true);
-
-        vm.prank(ALICE);
+    function test_AwardAffiliateFee_RejectsForeignSource() public {
+        vm.prank(STRANGER);
         vm.expectRevert(
-            abi.encodeWithSelector(PointsSystem.TokenTransferFailed.selector, address(mbrn), ALICE, 600)
+            abi.encodeWithSelector(PointsSystem.NotAffiliateSource.selector, STRANGER)
         );
-        points.redeem(address(mbrn), 600);
+        points.awardAffiliateFee(AFFILIATE, 50e18, PointsSystem.Class.Lender);
     }
 
-    function test_Redeem_RevertsOnBoolFalseReturnTransfer() public {
-        // Register a token whose transfer returns false (no revert).
-        MockFalseReturnERC20 fr = new MockFalseReturnERC20();
-        vm.prank(OWNER);
-        points.addRewardToken(address(fr));
-        _setRedemptionRate(address(fr), ONE);
+    function test_AwardAffiliateFee_ClassRouting() public {
+        // The caller names the class; the fee lands in exactly that class.
+        vm.startPrank(DISCO);
+        points.awardAffiliateFee(AFFILIATE, 40e18, PointsSystem.Class.Lender);
+        points.awardAffiliateFee(AFFILIATE, 60e18, PointsSystem.Class.Borrower);
+        vm.stopPrank();
 
-        vm.prank(LIQ_ENGINE_LIKE);
-        points.awardActionPoints(ALICE, 100);
+        assertEq(points.classWeight(0, PointsSystem.Class.Lender), 40e18);
+        assertEq(points.userWeight(0, PointsSystem.Class.Lender, AFFILIATE), 40e18);
+        assertEq(points.classWeight(0, PointsSystem.Class.Borrower), 60e18);
+        assertEq(points.userWeight(0, PointsSystem.Class.Borrower, AFFILIATE), 60e18);
+        // Nothing leaked into the third class.
+        assertEq(points.classWeight(0, PointsSystem.Class.RiskManager), 0);
+    }
 
-        vm.prank(ALICE);
+    function test_AwardAffiliateFee_ZeroValueNoOp() public {
+        vm.prank(DISCO);
+        points.awardAffiliateFee(AFFILIATE, 0, PointsSystem.Class.Lender);
+        assertEq(points.classWeight(0, PointsSystem.Class.Lender), 0);
+    }
+
+    function test_AwardAffiliateFee_RejectsZeroUser() public {
+        vm.prank(DISCO);
+        vm.expectRevert(PointsSystem.ZeroUser.selector);
+        points.awardAffiliateFee(address(0), 50e18, PointsSystem.Class.Lender);
+    }
+
+    // -----------------------------------------------------------------
+    // awardCuratorFee — auth via registry.isListed, RiskManager routing
+    // -----------------------------------------------------------------
+
+    function test_AwardCuratorFee_ListedVaultAccruesRiskManager() public {
+        registry.setListed(VAULT, true);
+        vm.prank(VAULT);
+        points.awardCuratorFee(CURATOR, 33e18);
+        assertEq(points.userWeight(0, PointsSystem.Class.RiskManager, CURATOR), 33e18);
+        assertEq(points.classWeight(0, PointsSystem.Class.RiskManager), 33e18);
+        // Curator weight never leaks to the other classes.
+        assertEq(points.classWeight(0, PointsSystem.Class.Lender), 0);
+        assertEq(points.classWeight(0, PointsSystem.Class.Borrower), 0);
+    }
+
+    function test_AwardCuratorFee_RejectsUnlistedCaller() public {
+        // VAULT not listed on the registry.
+        vm.prank(VAULT);
+        vm.expectRevert(abi.encodeWithSelector(PointsSystem.NotListedVault.selector, VAULT));
+        points.awardCuratorFee(CURATOR, 33e18);
+    }
+
+    function test_AwardCuratorFee_ZeroValueNoOp() public {
+        registry.setListed(VAULT, true);
+        vm.prank(VAULT);
+        points.awardCuratorFee(CURATOR, 0);
+        assertEq(points.classWeight(0, PointsSystem.Class.RiskManager), 0);
+    }
+
+    function test_AwardCuratorFee_RejectsZeroUser() public {
+        registry.setListed(VAULT, true);
+        vm.prank(VAULT);
+        vm.expectRevert(PointsSystem.ZeroUser.selector);
+        points.awardCuratorFee(address(0), 33e18);
+    }
+
+    // -----------------------------------------------------------------
+    // onDebtAction — auth + volatility-window state machine
+    // -----------------------------------------------------------------
+
+    function test_OnDebtAction_OnlyCdp() public {
+        vm.prank(STRANGER);
+        vm.expectRevert(abi.encodeWithSelector(PointsSystem.NotCdp.selector, STRANGER));
+        points.onDebtAction(POS, OWNER, 100e18, _denoms());
+    }
+
+    function test_OnDebtAction_SnapshotOnceThenExitLower_Awards() public {
+        tracker.setVolatile(true);
+
+        // Enter at debt 100.
+        vm.prank(address(cdp));
+        points.onDebtAction(POS, OWNER, 100e18, _denoms());
+        (uint128 initial, bool active) = points.windowSnap(POS);
+        assertTrue(active);
+        assertEq(uint256(initial), 100e18);
+
+        // Second in-window call at debt 50 must NOT overwrite the snapshot.
+        vm.prank(address(cdp));
+        points.onDebtAction(POS, OWNER, 50e18, _denoms());
+        (initial,) = points.windowSnap(POS);
+        assertEq(uint256(initial), 100e18);
+
+        // Exit at debt 40 => award = initial(100) - current(40) = 60.
+        tracker.setVolatile(false);
+        vm.prank(address(cdp));
+        points.onDebtAction(POS, OWNER, 40e18, _denoms());
+
+        (, active) = points.windowSnap(POS);
+        assertFalse(active);
+        assertEq(points.userWeight(0, PointsSystem.Class.Borrower, OWNER), 60e18);
+        assertEq(points.classWeight(0, PointsSystem.Class.Borrower), 60e18);
+    }
+
+    function test_OnDebtAction_ExitHigher_ClearsZeroAward() public {
+        tracker.setVolatile(true);
+        vm.prank(address(cdp));
+        points.onDebtAction(POS, OWNER, 100e18, _denoms());
+
+        tracker.setVolatile(false);
+        vm.prank(address(cdp));
+        points.onDebtAction(POS, OWNER, 120e18, _denoms());
+
+        (, bool active) = points.windowSnap(POS);
+        assertFalse(active);
+        assertEq(points.userWeight(0, PointsSystem.Class.Borrower, OWNER), 0);
+    }
+
+    function test_OnDebtAction_ExitEqual_ClearsZeroAward() public {
+        tracker.setVolatile(true);
+        vm.prank(address(cdp));
+        points.onDebtAction(POS, OWNER, 100e18, _denoms());
+
+        tracker.setVolatile(false);
+        vm.prank(address(cdp));
+        points.onDebtAction(POS, OWNER, 100e18, _denoms());
+
+        assertEq(points.userWeight(0, PointsSystem.Class.Borrower, OWNER), 0);
+    }
+
+    function test_OnDebtAction_BorrowThenRepayFarm_NetsZero() public {
+        tracker.setVolatile(true);
+
+        // Enter at pre-borrow debt D. Snapshot = D.
+        uint256 D = 100e18;
+        vm.prank(address(cdp));
+        points.onDebtAction(POS, OWNER, D, _denoms());
+
+        // Borrow action: hook sees pre-action debt = D (still in window).
+        vm.prank(address(cdp));
+        points.onDebtAction(POS, OWNER, D, _denoms());
+
+        // Repay action: hook sees pre-action debt = D + X (still in window).
+        vm.prank(address(cdp));
+        points.onDebtAction(POS, OWNER, D + 40e18, _denoms());
+
+        // Exit back at D => award = D - D = 0.
+        tracker.setVolatile(false);
+        vm.prank(address(cdp));
+        points.onDebtAction(POS, OWNER, D, _denoms());
+
+        assertEq(points.userWeight(0, PointsSystem.Class.Borrower, OWNER), 0);
+        (, bool active) = points.windowSnap(POS);
+        assertFalse(active);
+    }
+
+    // -----------------------------------------------------------------
+    // settleWindow
+    // -----------------------------------------------------------------
+
+    function test_SettleWindow_NoActiveWindow_Reverts() public {
+        vm.expectRevert(abi.encodeWithSelector(PointsSystem.NoActiveWindow.selector, POS));
+        points.settleWindow(POS);
+    }
+
+    function _enterWindow(uint256 debt) internal {
+        tracker.setVolatile(true);
+        vm.prank(address(cdp));
+        points.onDebtAction(POS, OWNER, debt, _denoms());
+    }
+
+    function test_SettleWindow_StillVolatile_Reverts() public {
+        _enterWindow(100e18);
+        // tracker still volatile.
         vm.expectRevert(
-            abi.encodeWithSelector(PointsSystem.TokenTransferFailed.selector, address(fr), ALICE, 100)
+            abi.encodeWithSelector(PointsSystem.StillInVolatileWindow.selector, POS)
         );
-        points.redeem(address(fr), 100);
+        points.settleWindow(POS);
     }
 
-    function test_Redeem_AcceptsNoReturnDataERC20() public {
-        // USDT-style: transfer returns nothing. _safeTransfer must accept.
-        MockNoReturnERC20 noret = new MockNoReturnERC20();
-        vm.prank(OWNER);
-        points.addRewardToken(address(noret));
-        _setRedemptionRate(address(noret), ONE);
-        noret.mint(address(points), 1e24);
+    function test_SettleWindow_SettlesAndAwardsFromCdpViews() public {
+        _enterWindow(100e18);
+        tracker.setVolatile(false);
+        // CDP view now reports owner + current debt 40.
+        cdp.setPosition(POS, OWNER, 40e18);
 
-        vm.prank(LIQ_ENGINE_LIKE);
-        points.awardActionPoints(ALICE, 500);
+        points.settleWindow(POS);
 
-        vm.prank(ALICE);
-        points.redeem(address(noret), 500);
-        assertEq(noret.balanceOf(ALICE), 500);
-        assertEq(points.balances(ALICE), 0);
+        assertEq(points.userWeight(0, PointsSystem.Class.Borrower, OWNER), 60e18);
+        (, bool active) = points.windowSnap(POS);
+        assertFalse(active);
     }
 
-    /// @notice Finding #3 FIX: `redeem` now REVERTS ZeroRedemption when the
-    ///         math floors to zero, instead of silently burning points.
-    function test_Redeem_AmountZeroRevertsZeroRedemption() public {
-        _setRedemptionRate(address(mbrn), 1); // 1 wei per point
-        vm.prank(LIQ_ENGINE_LIKE);
-        points.awardActionPoints(ALICE, 100);
-        // 100 * 1 / 1e18 == 0 → ZeroRedemption revert protects the user.
-        vm.prank(ALICE);
-        vm.expectRevert(PointsSystem.ZeroRedemption.selector);
-        points.redeem(address(mbrn), 100);
-        // Points are intact — no silent burn.
-        assertEq(points.balances(ALICE), 100);
-    }
+    function test_SettleWindow_DeletedPosition_ClearsWithoutAward() public {
+        _enterWindow(100e18);
+        tracker.setVolatile(false);
+        // Fully-closed position: owner 0, debt 0.
+        cdp.setPosition(POS, address(0), 0);
 
-    /// @notice Finding #4 FIX: removeRewardToken pops the registry entry.
-    function test_RemoveRewardToken_OwnerHappyPath() public {
-        // Add a second token, then remove the first.
-        MockERC20 second = new MockERC20();
-        vm.prank(OWNER);
-        points.addRewardToken(address(second));
-        assertEq(points.rewardTokenCount(), 2);
-        vm.prank(OWNER);
-        points.removeRewardToken(address(mbrn));
-        assertEq(points.rewardTokenCount(), 1);
-        assertFalse(points.rewardTokenRegistered(address(mbrn)));
-        // Future redeem against removed token reverts TokenNotRegistered.
-        vm.prank(LIQ_ENGINE_LIKE);
-        points.awardActionPoints(ALICE, 1000);
-        vm.prank(ALICE);
-        vm.expectRevert(abi.encodeWithSelector(PointsSystem.TokenNotRegistered.selector, address(mbrn)));
-        points.redeem(address(mbrn), 100);
-    }
+        points.settleWindow(POS);
 
-    function test_RemoveRewardToken_OnlyOwner() public {
-        vm.prank(BOB);
-        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
-        points.removeRewardToken(address(mbrn));
-    }
-
-    function test_RemoveRewardToken_RejectsUnknown() public {
-        MockERC20 unreg = new MockERC20();
-        vm.prank(OWNER);
-        vm.expectRevert(abi.encodeWithSelector(PointsSystem.TokenNotRegistered.selector, address(unreg)));
-        points.removeRewardToken(address(unreg));
+        // retired = 100 - 0, but owner == 0 => no accrual.
+        assertEq(points.userWeight(0, PointsSystem.Class.Borrower, address(0)), 0);
+        assertEq(points.classWeight(0, PointsSystem.Class.Borrower), 0);
+        (, bool active) = points.windowSnap(POS);
+        assertFalse(active);
     }
 
     // -----------------------------------------------------------------
-    // previewRedeem
+    // claim
     // -----------------------------------------------------------------
 
-    function test_PreviewRedeem_HappyPath() public view {
-        assertEq(points.previewRedeem(address(mbrn), 1000), 1000); // rate 1:1
+    function test_Claim_EpochStillOpen_Reverts() public {
+        vm.prank(DISCO);
+        points.awardManagerFee(MANAGER, 100e18);
+        // currentEpoch() == 0, claiming epoch 0 is not allowed yet.
+        vm.prank(MANAGER);
+        vm.expectRevert(abi.encodeWithSelector(PointsSystem.EpochStillOpen.selector, uint256(0)));
+        points.claim(0, PointsSystem.Class.RiskManager);
     }
 
-    function test_PreviewRedeem_RevertsForUnregisteredToken() public {
-        MockERC20 unreg = new MockERC20();
-        vm.expectRevert(abi.encodeWithSelector(PointsSystem.TokenNotRegistered.selector, address(unreg)));
-        points.previewRedeem(address(unreg), 100);
+    function test_Claim_ProRata_TwoUsers_ExactBalances() public {
+        // 75 / 25 split in RiskManager, epoch 0.
+        vm.startPrank(DISCO);
+        points.awardManagerFee(USER1, 75e18);
+        points.awardManagerFee(USER2, 25e18);
+        vm.stopPrank();
+
+        skip(30 days); // close epoch 0
+
+        vm.prank(USER1);
+        uint256 a1 = points.claim(0, PointsSystem.Class.RiskManager);
+        vm.prank(USER2);
+        uint256 a2 = points.claim(0, PointsSystem.Class.RiskManager);
+
+        uint256 expect1 = CLASS_BUDGET * 75 / 100;
+        uint256 expect2 = CLASS_BUDGET * 25 / 100;
+        assertEq(a1, expect1);
+        assertEq(a2, expect2);
+        assertEq(mbrn.balanceOf(USER1), expect1);
+        assertEq(mbrn.balanceOf(USER2), expect2);
+
+        // Sum of all claims never exceeds the class budget.
+        assertLe(a1 + a2, CLASS_BUDGET);
     }
 
-    function test_PreviewRedeem_RevertsForZeroRate() public {
-        MockERC20 fresh = new MockERC20();
-        vm.prank(OWNER);
-        points.addRewardToken(address(fresh));
-        vm.expectRevert(PointsSystem.ZeroRate.selector);
-        points.previewRedeem(address(fresh), 100);
+    function test_Claim_SecondClaim_NothingToClaim() public {
+        vm.prank(DISCO);
+        points.awardManagerFee(USER1, 100e18);
+        skip(30 days);
+
+        vm.prank(USER1);
+        points.claim(0, PointsSystem.Class.RiskManager);
+        // Weight zeroed; a second claim reverts.
+        vm.prank(USER1);
+        vm.expectRevert(PointsSystem.NothingToClaim.selector);
+        points.claim(0, PointsSystem.Class.RiskManager);
+    }
+
+    function test_Claim_ZeroWeightUser_NothingToClaim() public {
+        vm.prank(DISCO);
+        points.awardManagerFee(USER1, 100e18);
+        skip(30 days);
+
+        vm.prank(USER3); // never accrued
+        vm.expectRevert(PointsSystem.NothingToClaim.selector);
+        points.claim(0, PointsSystem.Class.RiskManager);
+    }
+
+    function test_Claim_ClassesAreIndependentBudgets() public {
+        // Sole claimant in each of two classes, same epoch: each pays full CB.
+        vm.startPrank(DISCO);
+        points.awardManagerFee(USER1, 10e18); // RiskManager
+        points.awardLenderRevenue(USER2, 5e18); // Lender
+        vm.stopPrank();
+
+        skip(30 days);
+
+        vm.prank(USER1);
+        uint256 a1 = points.claim(0, PointsSystem.Class.RiskManager);
+        vm.prank(USER2);
+        uint256 a2 = points.claim(0, PointsSystem.Class.Lender);
+
+        assertEq(a1, CLASS_BUDGET);
+        assertEq(a2, CLASS_BUDGET);
+    }
+
+    function test_Claim_AcrossMultipleEpochs_ClaimableSeparately() public {
+        // Epoch 0 weight.
+        vm.prank(DISCO);
+        points.awardManagerFee(USER1, 100e18);
+
+        skip(30 days); // now epoch 1
+        assertEq(points.currentEpoch(), 1);
+
+        // Epoch 1 weight.
+        vm.prank(DISCO);
+        points.awardManagerFee(USER1, 40e18);
+
+        skip(30 days); // now epoch 2, epoch 1 is closed
+
+        vm.prank(USER1);
+        uint256 a0 = points.claim(0, PointsSystem.Class.RiskManager);
+        vm.prank(USER1);
+        uint256 a1 = points.claim(1, PointsSystem.Class.RiskManager);
+
+        // Sole claimant each epoch => full class budget each.
+        assertEq(a0, CLASS_BUDGET);
+        assertEq(a1, CLASS_BUDGET);
+        assertEq(mbrn.balanceOf(USER1), CLASS_BUDGET * 2);
     }
 
     // -----------------------------------------------------------------
-    // Views / invariant library
+    // pendingReward view
     // -----------------------------------------------------------------
 
-    function test_TotalPointsOutstanding_TracksMintsAndBurns() public {
-        vm.prank(CDP_LIKE);
-        points.awardManagementPoints(ALICE);
+    function test_PendingReward_TracksProRata() public {
+        vm.startPrank(DISCO);
+        points.awardManagerFee(USER1, 75e18);
+        points.awardManagerFee(USER2, 25e18);
+        vm.stopPrank();
 
-        vm.prank(LIQ_ENGINE_LIKE);
-        points.awardActionPoints(BOB, 3_000_000);
-
-        assertEq(points.totalPointsOutstanding(), 8_000_000);
-
-        vm.prank(ALICE);
-        points.redeem(address(mbrn), 5_000_000);
-        assertEq(points.totalPointsOutstanding(), 3_000_000);
-        assertEq(points.balances(ALICE), 0);
-        assertEq(points.balances(BOB), 3_000_000);
-    }
-
-    function test_Invariants_ManagementPointsConstant() public pure {
-        assertTrue(PointsSystemInvariants.inv_management_points_constant(5_000_000));
-        assertFalse(PointsSystemInvariants.inv_management_points_constant(1));
-    }
-
-    function test_Invariants_OwnerGovernanceDistinct() public pure {
-        PointsSystemInvariants.Config memory good =
-            PointsSystemInvariants.Config({owner: address(0xA), governance: address(0xB)});
-        assertTrue(PointsSystemInvariants.inv_owner_governance_distinct(good));
-
-        PointsSystemInvariants.Config memory bad =
-            PointsSystemInvariants.Config({owner: address(0xA), governance: address(0xA)});
-        assertFalse(PointsSystemInvariants.inv_owner_governance_distinct(bad));
-
-        PointsSystemInvariants.Config memory zero =
-            PointsSystemInvariants.Config({owner: address(0), governance: address(0xB)});
-        assertFalse(PointsSystemInvariants.inv_owner_governance_distinct(zero));
-    }
-
-    function test_Invariants_BalanceTotalEqSum() public pure {
-        uint256[] memory balances = new uint256[](3);
-        balances[0] = 100;
-        balances[1] = 200;
-        balances[2] = 50;
-        assertTrue(PointsSystemInvariants.inv_balance_total_eq_sum(balances, 350));
-        assertFalse(PointsSystemInvariants.inv_balance_total_eq_sum(balances, 351));
-    }
-
-    function test_Invariants_NoUnilateralCapitalLoss() public pure {
-        PointsSystemInvariants.Config memory c =
-            PointsSystemInvariants.Config({owner: address(0xA), governance: address(0xB)});
-        assertTrue(PointsSystemInvariants.inv_no_unilateral_capital_loss_path_PS(c));
+        assertEq(
+            points.pendingReward(0, PointsSystem.Class.RiskManager, USER1), CLASS_BUDGET * 75 / 100
+        );
+        assertEq(points.pendingReward(0, PointsSystem.Class.RiskManager, USER3), 0);
     }
 
     // -----------------------------------------------------------------
-    // Owner / governance transfer paths inherited from MembraneAccessControl
-    // (smoke-tested to reach the inherited code).
+    // Invariant library exercised against real claim outputs
     // -----------------------------------------------------------------
 
-    function test_OwnerTransfer_TwoStep() public {
-        vm.prank(OWNER);
-        points.proposeOwnerTransfer(ALICE);
-        assertEq(points.pendingOwner(), ALICE);
+    function test_Invariants_ClaimedLeBudget_And_ClaimLeProRata() public {
+        vm.startPrank(DISCO);
+        points.awardManagerFee(USER1, 75e18);
+        points.awardManagerFee(USER2, 25e18);
+        vm.stopPrank();
 
-        vm.prank(ALICE);
-        points.acceptOwnerTransfer();
-        assertEq(points.owner(), ALICE);
-        assertEq(points.pendingOwner(), address(0));
-    }
+        uint256 total = points.classWeight(0, PointsSystem.Class.RiskManager);
+        uint256 w1 = points.userWeight(0, PointsSystem.Class.RiskManager, USER1);
+        uint256 w2 = points.userWeight(0, PointsSystem.Class.RiskManager, USER2);
 
-    function test_GovernanceUpdate() public {
-        vm.prank(GOV);
-        points.updateGovernance(BOB);
-        assertEq(points.governance(), BOB);
+        skip(30 days);
+
+        vm.prank(USER1);
+        uint256 a1 = points.claim(0, PointsSystem.Class.RiskManager);
+        vm.prank(USER2);
+        uint256 a2 = points.claim(0, PointsSystem.Class.RiskManager);
+
+        // Each claim equals its exact floored pro-rata share.
+        assertTrue(PointsSystemInvariants.inv_claim_le_pro_rata(a1, w1, total));
+        assertTrue(PointsSystemInvariants.inv_claim_le_pro_rata(a2, w2, total));
+
+        // Total minted for the (epoch, class) never exceeds the budget.
+        uint256 claimed = points.classClaimed(0, PointsSystem.Class.RiskManager);
+        assertEq(claimed, a1 + a2);
+        assertTrue(PointsSystemInvariants.inv_claimed_le_budget(claimed));
     }
 }

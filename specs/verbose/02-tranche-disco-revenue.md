@@ -278,6 +278,22 @@ credits `intentBudget[user][kind][asset][junior] += vt_amount`;
   and its `AffiliatePaid` event are gone. STEP 8 is registration-only now
   (see 2.1.x `enterVault`).
 
+**Appreciation-points state (owner ruling 2026-08-20, "no dormant
+flows"):**
+
+- `mapping(address => mapping(bytes32 => mapping(bool => uint256))) public
+  costBasis` (`:L290`) — per-(user, asset, junior) cost basis in the same
+  value units as `TrancheState.total_staked`. Grown on every credit path,
+  prorated out (floor) on every exit path; `realized = stake − basisOut`
+  is the share-price appreciation given up at exit. See §3.3bis.
+- `address public points` (`:L538`) — SET-ONCE PointsSystem wiring via
+  `setPointsSystem` (`:L1972-1977`, owner-gated, `RegistryAlreadyWired` on
+  re-point, same house sink convention as `setCuratorRegistry`, §9.1).
+  While `points == 0`, exits skip appreciation-point awards but still
+  track `costBasis` correctly (so wiring later back-fills nothing wrong —
+  the accounting was live the whole time, only the award was dark).
+  **POINTS ONLY — this wiring never moves funds.**
+
 **Hard caps (port-immutable)** (`:L177-L193`):
 
 ```
@@ -684,6 +700,7 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   ts.vault_token_supply      += newShares
   totalTrancheStaked         += trancheAmounts[i]
   userTranches[effRec][a][j] += newShares
+  costBasis[effRec][a][j]    += trancheAmounts[i]   // §3.3bis — appreciation-points basis
   if ¬trancheJunior[i] ∧ seniorJoinedAtEpoch[a][effRec] == 0:
       seniorJoinedAtEpoch[a][effRec] := epochId[a] + 1
   ```
@@ -696,7 +713,12 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
 - **Events:** `EnteredVault(sender, effRec, fundsCdt, fundsPaired, affiliate)`,
   optional `AffiliateRegistered`. (SEV-3: the `AffiliatePaid` event was
   DELETED — STEP 8 registers the affiliate but pays nothing, so emitting a
-  payment event was dishonest.)
+  payment event was dishonest.) **Still true after 2026-08-20**: a
+  registered `enterVault` affiliate is compensated only at the
+  depositor's EXIT, and only in POINTS, via `_realizeAppreciation`
+  (§3.3bis) — `enterVault` itself moves no affiliate funds, by design
+  (see the `costBasis` credit above, which is what makes that later
+  realization possible).
 - **Postcondition:** `_assertRateNonDecreasing` per touched tranche.
 - **P-19 alignment gate (STEP 4c):** when `compositionLeeway > 0 ∧
   (totalTrancheStaked > 0 ∨ acquisitionDepositTotalValue > 0)`, the
@@ -729,6 +751,7 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   ts.vault_token_supply    -= vtAmounts[i]
   ts.total_staked          -= stake
   totalTrancheStaked       -= stake
+  _realizeAppreciation(user, a, j, vtAmounts[i], userBal, stake)            // §3.3bis, POINTS ONLY
 
   if ¬j ∧ userTranches[user][a][false] == 0:                              // T-10
       delete seniorJoinedAtEpoch[a][user]
@@ -738,6 +761,8 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   ```
 - **External calls:** `Tokenfactory.send(cdt, rcpt, stake)` per entry.
   Senior path: `_materializeSeniorSnapshots(user, asset)` first (T-3).
+  `_realizeAppreciation` best-effort calls `PointsSystem.awardLenderRevenue`
+  / `awardAffiliateFee` (§3.3bis) — never funds, never blocks the exit.
 - **Events:** `ExitedVault(sender, effectiveUser, recipient, stake)` per entry.
 - **Postcondition:** `_assertRateNonDecreasing` per tranche.
 - **Failure modes:** `WindowMalformed`, `NotIntentOwner`, `AssetInOnboarding`,
@@ -815,7 +840,10 @@ REMEDIATION (P-3). Burns the user's share-equivalent (rounded UP) of
 `cdtAmount` from `userTranches`, calls `ICdpRepay.repay(positionId,
 msg.sender, cdtAmount, asset)`, forwards any CDP refund back to the
 user. T-3 + T-10 + T-13 side-effects preserved. Bypasses the intent
-gate explicitly (Rust parity).
+gate explicitly (Rust parity). Also calls `_realizeAppreciation` on the
+burned shares (`Transmuter.sol:2591`, §3.3bis) — the repaid stake is
+treated as an exit for appreciation-points purposes, same POINTS ONLY
+best-effort rule as `exitVault`.
 
 #### 2.1.13 `transferDepositOwnership(fromUser, toUser, asset, junior, vtAmount)` (`:L1510`)
 
@@ -838,6 +866,11 @@ if userTranches[fromUser][asset][false] == 0:
 Without this rule, BAD_DEBT_WATERFALL §5.3 ("new entrants excluded")
 would be evaded by laundering shares through a fresh address.
 
+**Cost basis follows the transferred shares** (`Transmuter.sol:2751-2758`,
+proportional to `vtAmount / fromBal`, floored): `costBasis[fromUser][a][j]
+-= basisMoved; costBasis[toUser][a][j] += basisMoved`. No realization
+here — a transfer is not an exit, so no points award fires (§3.3bis).
+
 #### 2.1.14 `requestTrancheUpdate(user, addAssets[], addJunior[], addAmounts[], removeAssets[], removeJunior[], removeAmounts[])` (`:L1603`)
 
 - **Auth:** `transmuterManager[user] == msg.sender`.
@@ -857,6 +890,12 @@ would be evaded by laundering shares through a fresh address.
   if ¬addJunior[i] ∧ seniorJoinedAtEpoch[a][user] == 0:
       seniorJoinedAtEpoch[a][user] := epochId[a] + 1
   ```
+- **Cost basis reshuffle (Transmuter.sol:2870-2915, §3.3bis):** the
+  removed side prorates `costBasis` out by share weight (floor) into a
+  `movedBasis` accumulator — no realization, this is not an exit. The
+  add side redistributes `movedBasis` across the new legs proportional
+  to `addAmounts[i] / removed`; `added == removed` (net-zero) makes
+  `removed` the correct add-side denominator.
 - **Postcondition:** per-share rate preserved on every touched tranche
   (no `total_staked` change).
 
@@ -902,6 +941,10 @@ setAffiliate(affiliate)             — caller-self.
 addToRateHistory()                  — rate-limited 1 day.
 updateVolumeWindow()                — permissionless.
 _applyConfigChange(field, newValue) — timelocked Cat-A.
+setCuratorRegistry(registry)        — owner, SET-ONCE (§9.1).
+setPointsSystem(points_)            — owner, SET-ONCE (`:L1972-1977`,
+                                       `RegistryAlreadyWired` on re-point;
+                                       gates appreciation-point awards, §3.3bis).
 ```
 
 ### 2.2 LtvDisco — externals (32 callable + 9 view + 11 admin)
@@ -916,8 +959,18 @@ _applyConfigChange(field, newValue) — timelocked Cat-A.
   (LTV-C-02 fix — fresh deposits land 1:1 effective MBRN post-haircut).
   Caps: `_userDepositKeys[user][asset].length < 100`,
   `_managedDepositKeys[manager].length < 256` (Pass-B-C-2).
-- **`depositOnBehalf(asset, slot, amount, recipient, manager, _) → depositId`**
-  (`:L751`). Acquisition-only; delegates to `submitDeposit`.
+- **`depositOnBehalf(asset, slot, amount, recipient, manager, affiliate) → depositId`**
+  (`:L847`). Acquisition-only; delegates to `submitDeposit(..., address(0))`
+  — the `revenueDestination` slot is hardcoded zero, never the passed
+  `affiliate`. **Owner ruling 2026-08-20 ("no dormant flows"):** the
+  6th param was previously silently dropped (LtvDisco.sol:859-886 fix).
+  It now REGISTERS `affiliate` for `recipient` through the same list +
+  guards `setAffiliate` uses (§2.2 Manager/affiliate) — cap
+  `AFFILIATE_LIMIT`, dedupe against an already-known affiliate, skip on
+  `affiliate == recipient` (self-referral) or `affiliate == 0`. Every
+  guard is a silent SKIP, never a revert: a referral must never block
+  the deposit itself. `AffiliateSet(recipient, affiliate, bytes32(0))`
+  emitted only when a new row is actually pushed.
 - **`requestUnstake(depositKey, vtAmount) → requestKey`** (`:L777`).
   Auth: `d.user == msg.sender`. **Auto-claims** revenue (LTVP-Mn-01) before
   recording the request. Blocked if asset has active emissions vote
@@ -1457,6 +1510,67 @@ stake = vtAmount × ts.total_staked / ts.vault_token_supply       // floor
 Pays `stake` of **CDT** regardless of deposit shape (Quint:451-531).
 This is why `B-2 / P-19` matters: the CDT balance backing the
 `stake` payout obligation must not be siphoned by paired→CDT swaps.
+
+### 3.3bis Appreciation points — cost basis, POINTS ONLY (owner ruling 2026-08-20)
+
+PORT-ONLY, no Rust analogue — "no dormant flows: affiliates paid &
+pointed for borrowing, lending and risk management." The Rust reference
+(`execute_enter_vault`, `membrane-core/contracts/transmuter/src/contract.rs:486-491`)
+only ever REGISTERED a transmuter affiliate and never paid one a cent;
+the Solidity port carried that gap forward honestly (§2.1.7's SEV-3
+note). This mechanism is the resolution the owner chose: not
+funds-out-of-principal (rejected — see the `enterVault` OPEN SPEC ITEM
+comment at `Transmuter.sol:1471-1474`, which explains why a real
+fee-on-deposit would break tranche conservation or let a depositor
+rebate their own deposit), but **POINTS on realized share-price
+appreciation at exit**. No CDT ever moves for this; the conservation
+argument at `Transmuter.sol:1425-1490` (§0.4/§9.2 in this doc) is
+untouched by construction.
+
+**Cost basis** (`costBasis[user][asset][junior]`, `Transmuter.sol:283-290`)
+tracks each user's CDT-equivalent principal per tranche, in the same
+units as `TrancheState.total_staked`:
+- **Credited** on `enterVault` (§2.1.7, full `trancheAmounts[i]`).
+- **Moved** (not credited or realized) on `transferDepositOwnership`
+  (§2.1.13) and `requestTrancheUpdate` (§2.1.14), proportional to shares
+  moved, floored.
+- **Prorated out and realized** on every share-BURNING exit path:
+  `exitVault` (§2.1.8), `drawForLiquidation` (`Transmuter.sol:2328`, the
+  involuntary liquidation-walk draw — §9's `ITransmuterDrawTracker`
+  seam), and `repayUserDebt` (§2.1.12).
+
+**`_realizeAppreciation(user, asset, junior, vtExited, vtBefore, stake)`**
+(`Transmuter.sol:1990-2032`):
+
+```
+basisOut := vtBefore == 0 ? 0 : basis × vtExited / vtBefore     // floor, prorate
+costBasis[user][asset][junior] -= basisOut                       // ALWAYS, even if points unwired
+if points == address(0): return
+realized := stake > basisOut ? stake − basisOut : 0
+if realized == 0: return
+awardLenderRevenue(user, realized)                                // depositor, Lender class
+for each row in affiliates[user] (registration order, ratio capped at 100%):
+    affPts := realized × fee_i / DECIMAL_FRACTIONAL
+    awardAffiliateFee(affiliate_i, affPts, Class.Lender)           // Lender class — the
+                                                                    // fee comes out of a
+                                                                    // depositor's appreciation
+```
+
+Both award calls are `try/catch`-wrapped individually — a PointsSystem
+revert on either the depositor or one affiliate row can never brick the
+exit that triggered it (same best-effort house pattern as every other
+`IPointsAwardable` call site, §6.2 in `03-auxiliary-economic.md`). Basis
+is decremented UNCONDITIONALLY, before the `points == 0` early return, so
+post-wiring accounting is correct even for exits that happened before
+`setPointsSystem` was called.
+
+**Why `Lender` class, not a new class**: same rule as LtvDisco's
+affiliate payments (owner ruling 2026-08-19, "affiliates earn fees in
+the same vein that managers do, by fee, but in the class that their
+affiliate is earning said fee in") — the fee is skimmed from a
+depositor's Lender-class appreciation, so the affiliate earns
+Lender-class weight too. See `03-auxiliary-economic.md` §6.2's weight-
+source table.
 
 ### 3.4 Senior-haircut snapshot ledger (BAD_DEBT_WATERFALL §5)
 

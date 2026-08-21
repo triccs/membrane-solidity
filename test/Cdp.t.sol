@@ -2,9 +2,11 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {Cdp, IOracleMin} from "../contracts/Cdp.sol";
+import {PointsSystem} from "../contracts/PointsSystem.sol";
 import {CdpInternal} from "../contracts/lib/CdpInternal.sol";
 import {CdpFixedRate} from "../contracts/lib/CdpFixedRate.sol";
 import {Collateral, IDiscoOracle} from "../contracts/Collateral.sol";
@@ -330,6 +332,42 @@ contract MockOracle is IOracleMin {
 
     function isPriceSafe(bytes32 asset) external view returns (bool) {
         return !unsafe[asset];
+    }
+}
+
+/// @dev Points recorder standing in for the wired PointsSystem. Implements
+///      only the two selectors the CDP actually calls: `onDebtAction` (the
+///      volatility-window borrower hook, via `_notifyPoints`) and
+///      `awardAffiliateFee` (the borrower-affiliate carve on the interest
+///      forward). `shouldRevert` exercises the best-effort try/catch: even a
+///      reverting points system must never brick a repay or block the payout.
+contract MockCdpPoints {
+    // awardAffiliateFee recorder
+    address public lastAffiliate;
+    uint256 public lastAffiliateValue;
+    PointsSystem.Class public lastAffiliateClass;
+    uint256 public affiliateCalls;
+    // onDebtAction recorder
+    uint256 public debtActionCalls;
+    bool public shouldRevert;
+
+    function setShouldRevert(bool v) external {
+        shouldRevert = v;
+    }
+
+    function awardAffiliateFee(address affiliate, uint256 dollarValue, PointsSystem.Class class_)
+        external
+    {
+        if (shouldRevert) revert("points down");
+        lastAffiliate = affiliate;
+        lastAffiliateValue = dollarValue;
+        lastAffiliateClass = class_;
+        affiliateCalls++;
+    }
+
+    function onDebtAction(uint256, address, uint256, bytes32[] calldata) external {
+        if (shouldRevert) revert("points down");
+        debtActionCalls++;
     }
 }
 
@@ -1766,6 +1804,160 @@ contract CdpTest is Test {
         vm.prank(BOB);
         vm.expectRevert();
         cdp.setAffiliate(pid, BOB, 1e16, bytes32("a"));
+    }
+
+    // -----------------------------------------------------------------
+    // Affiliate carve on the interest-revenue forward (owner ruling
+    // 2026-08-20: borrower affiliates are PAID + POINTED out of the
+    // interest slice on repay / closePosition STEP 3.5). The distribute
+    // switch is already ON in this harness (basket.distribute_revenue).
+    // -----------------------------------------------------------------
+
+    /// @dev Open ALICE's position, borrow, and let a year of interest accrue.
+    ///      Returns the pid and ALICE's full (principal + interest) debt, and
+    ///      leaves ALICE funded + approved to repay it.
+    function _borrowAndAccrue(uint256 principal) internal returns (uint256 pid, uint256 fullDebt) {
+        pid = _depositAtom(ALICE, 1000e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, principal);
+        vm.warp(block.timestamp + 365 days);
+        cdp.accrue(ALICE, _idArr(pid));
+        fullDebt = cdp.positionDebt(pid);
+        assertGt(fullDebt, principal, "interest accrued");
+        _mintAndApprove(ALICE, fullDebt);
+    }
+
+    function test_ForwardInterest_OneAffiliate_3pct() public {
+        (uint256 pid, uint256 fullDebt) = _borrowAndAccrue(100e18);
+        uint256 interest = fullDebt - 100e18; // principal is burned, only interest forwards
+
+        vm.prank(ALICE);
+        cdp.setAffiliate(pid, BOB, 3e16, bytes32("aff")); // 3%
+
+        uint256 bobBefore = cdt.balanceOf(BOB);
+        vm.prank(ALICE);
+        cdp.repay(pid, ALICE, fullDebt, ATOM);
+
+        uint256 cut = cdt.balanceOf(BOB) - bobBefore;
+        uint256 residual = mReserve.recordedRevenue(ATOM);
+        // The interest slice splits into the affiliate cut + the revdist residual.
+        assertEq(cut + residual, interest, "affiliate cut + residual == interest slice");
+        assertEq(cut, (interest * 3e16) / 1e18, "affiliate gets 3% of the interest slice");
+        assertEq(residual, interest - cut, "revdist gets the 97% residual");
+        assertGt(cut, 0, "affiliate actually paid");
+        // The residual CDT actually landed at the RevenueDistributor mock.
+        assertEq(cdt.balanceOf(address(mReserve)), residual, "residual CDT delivered to revdist");
+    }
+
+    function test_ForwardInterest_ThreeAffiliates_TotalClampedToMax() public {
+        // affiliateFeeMax = 5e16 (set in setUp). Three affiliates each at the
+        // 5% max: the TOTAL is clamped to 5% in registration order, so the
+        // first takes the whole 5% and the rest get 0.
+        (uint256 pid, uint256 fullDebt) = _borrowAndAccrue(100e18);
+        uint256 interest = fullDebt - 100e18;
+
+        address aff2 = address(0xCA2);
+        address aff3 = address(0xDA3);
+        vm.startPrank(ALICE);
+        cdp.setAffiliate(pid, BOB, 5e16, bytes32("a1"));
+        cdp.setAffiliate(pid, aff2, 5e16, bytes32("a2"));
+        cdp.setAffiliate(pid, aff3, 5e16, bytes32("a3"));
+        vm.stopPrank();
+
+        uint256 bobBefore = cdt.balanceOf(BOB);
+        uint256 carolBefore = cdt.balanceOf(aff2);
+        uint256 daveBefore = cdt.balanceOf(aff3);
+
+        vm.prank(ALICE);
+        cdp.repay(pid, ALICE, fullDebt, ATOM);
+
+        uint256 firstCut = cdt.balanceOf(BOB) - bobBefore;
+        assertEq(firstCut, (interest * 5e16) / 1e18, "first affiliate takes the whole 5% cap");
+        assertEq(cdt.balanceOf(aff2) - carolBefore, 0, "second affiliate gets 0 (cap exhausted)");
+        assertEq(cdt.balanceOf(aff3) - daveBefore, 0, "third affiliate gets 0 (cap exhausted)");
+        assertEq(mReserve.recordedRevenue(ATOM), interest - firstCut, "revdist gets the 95% residual");
+    }
+
+    function test_ForwardInterest_NoAffiliates_FullAmountToRevdist() public {
+        (uint256 pid, uint256 fullDebt) = _borrowAndAccrue(100e18);
+        uint256 interest = fullDebt - 100e18;
+
+        vm.recordLogs();
+        vm.prank(ALICE);
+        cdp.repay(pid, ALICE, fullDebt, ATOM);
+
+        // No affiliate row → the whole interest slice goes to revdist, no
+        // AffiliateFeePaid emitted (byte-identical to the pre-carve behavior).
+        assertEq(mReserve.recordedRevenue(ATOM), interest, "full interest slice to revdist");
+        assertEq(cdt.balanceOf(address(mReserve)), interest, "full interest CDT delivered");
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bytes32 sig = keccak256("AffiliateFeePaid(uint256,address,uint256)");
+        for (uint256 i = 0; i < logs.length; ++i) {
+            assertTrue(logs[i].topics[0] != sig, "no AffiliateFeePaid without affiliates");
+        }
+    }
+
+    function test_ForwardInterest_Points_AwardsBorrowerClassCut() public {
+        MockCdpPoints pts = new MockCdpPoints();
+        vm.prank(OWNER);
+        cdp.setPointsSystem(address(pts));
+
+        (uint256 pid, uint256 fullDebt) = _borrowAndAccrue(100e18);
+        uint256 interest = fullDebt - 100e18;
+        vm.prank(ALICE);
+        cdp.setAffiliate(pid, BOB, 3e16, bytes32("aff"));
+
+        vm.prank(ALICE);
+        cdp.repay(pid, ALICE, fullDebt, ATOM);
+
+        uint256 expectedCut = (interest * 3e16) / 1e18;
+        assertEq(pts.affiliateCalls(), 1, "awardAffiliateFee called once");
+        assertEq(pts.lastAffiliate(), BOB);
+        assertEq(pts.lastAffiliateValue(), expectedCut, "points value == the affiliate cut");
+        assertTrue(
+            pts.lastAffiliateClass() == PointsSystem.Class.Borrower, "Borrower class for borrower affiliate"
+        );
+        assertGt(pts.debtActionCalls(), 0, "onDebtAction hook also fired on repay");
+    }
+
+    function test_ForwardInterest_Points_RevertingMockStillPaysAffiliate() public {
+        MockCdpPoints pts = new MockCdpPoints();
+        pts.setShouldRevert(true); // every points call reverts
+        vm.prank(OWNER);
+        cdp.setPointsSystem(address(pts));
+
+        (uint256 pid, uint256 fullDebt) = _borrowAndAccrue(100e18);
+        uint256 interest = fullDebt - 100e18;
+        vm.prank(ALICE);
+        cdp.setAffiliate(pid, BOB, 3e16, bytes32("aff"));
+
+        uint256 bobBefore = cdt.balanceOf(BOB);
+        // Best-effort points: the reverting hook must NOT brick the repay.
+        vm.prank(ALICE);
+        cdp.repay(pid, ALICE, fullDebt, ATOM);
+
+        uint256 cut = cdt.balanceOf(BOB) - bobBefore;
+        assertEq(cut, (interest * 3e16) / 1e18, "affiliate still paid despite points revert");
+        assertEq(pts.affiliateCalls(), 0, "points never recorded (it reverted)");
+    }
+
+    function test_ClosePosition_PaysAffiliatesBeforeDeletion() public {
+        (uint256 pid, uint256 fullDebt) = _borrowAndAccrue(100e18);
+        uint256 interest = fullDebt - 100e18;
+        vm.prank(ALICE);
+        cdp.setAffiliate(pid, BOB, 3e16, bytes32("aff"));
+
+        uint256 bobBefore = cdt.balanceOf(BOB);
+        // Full close (100%): the close's interest slice pays affiliates in
+        // STEP 3.5, BEFORE _affiliations is deleted at the end of the close.
+        vm.prank(ALICE);
+        cdp.closePosition(pid, 1e18, ATOM);
+
+        uint256 cut = cdt.balanceOf(BOB) - bobBefore;
+        assertEq(cut, (interest * 3e16) / 1e18, "affiliate paid from the close's interest slice");
+        assertEq(mReserve.recordedRevenue(ATOM), interest - cut, "revdist gets the close residual");
+        // The position fully closed → affiliations wiped afterward.
+        assertEq(cdp.affiliationsLength(pid), 0, "affiliations cleared after full close");
     }
 
     // -----------------------------------------------------------------

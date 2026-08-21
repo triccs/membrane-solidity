@@ -50,6 +50,7 @@ contract RevSink {
 contract CdpAvoidanceRateIntegrationTest is CdpTest {
     CuratorRegistry internal registry;
     FactoryStub internal factory;
+    Erc20Stub internal regCdt; // the registry's CDT (settlePayment PULLs it)
 
     // A bare "vault" address that self-reports AUM + payments to the registry
     // to drive the avoidance rate. Exposed by default (no code => exposed).
@@ -62,10 +63,10 @@ contract CdpAvoidanceRateIntegrationTest is CdpTest {
     ///      source. Called at the top of each test (CdpTest.setUp — which is not
     ///      virtual — has already run and built the real Cdp).
     function _wireRegistry() internal {
-        Erc20Stub cdt = new Erc20Stub();
+        regCdt = new Erc20Stub();
         factory = new FactoryStub();
         RevSink sink = new RevSink();
-        registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
+        registry = new CuratorRegistry(OWNER, GOV, IERC20(address(regCdt)));
         vm.prank(OWNER);
         registry.initialize(address(sink), address(factory), address(0xE491E));
 
@@ -86,8 +87,12 @@ contract CdpAvoidanceRateIntegrationTest is CdpTest {
             vm.prank(VAULTX);
             registry.setAum(1_000e18); // discovery denominator
         }
+        // New atomic settlement shape: deal the vault CDT, approve, settle.
+        deal(address(regCdt), VAULTX, payment);
         vm.prank(VAULTX);
-        registry.recordPayment(VAULTX, payment);
+        regCdt.approve(address(registry), payment);
+        vm.prank(VAULTX);
+        registry.settlePayment(payment);
         return registry.avoidanceRate();
     }
 

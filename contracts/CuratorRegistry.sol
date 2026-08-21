@@ -168,6 +168,12 @@ contract CuratorRegistry is
     ///         (never a silent no-op).
     address public redemptionEngine;
 
+    /// @notice PointsSystem — listed vaults read this to award their
+    ///         curator's settled fee as RiskManager-class emission weight
+    ///         (owner ruling 2026-08-19). May be zero (points unwired);
+    ///         vaults treat zero as skip-the-award.
+    address public pointsSystem;
+
     /// @notice The bytes32 collateral denom that slashed-bond CDT is attributed
     ///         under at the RevenueDistributor. Configured EXPLICITLY (owner
     ///         setter for deploy wiring / governance timelock field
@@ -312,6 +318,8 @@ contract CuratorRegistry is
     event Slashed(address indexed vault, uint256 failedAmount, uint256 slashed, uint256 newBond);
     /// @notice The served-asset denom used to attribute slash revenue changed.
     event ServedAssetDenomSet(bytes32 denom);
+    event PointsSystemSet(address pointsSystem);
+    event PaymentRevenueUnattributed(address indexed vault, uint256 amount);
     /// @notice A slash could not attribute its CDT because `servedAssetDenom`
     ///         was unset: the CDT was transferred to the RevenueDistributor but
     ///         NOT recorded, so it sits there unattributed until the denom is
@@ -375,6 +383,15 @@ contract CuratorRegistry is
     ///         alongside `initialize` at deploy time; post-renounce, governance
     ///         adjusts it through the "curator.served_asset_denom" timelock
     ///         field. Not gated on `_initialized`.
+    /// @notice Owner wires the PointsSystem address (SET-ONCE, house sink
+    ///         pattern). Launch wiring only.
+    function setPointsSystem(address pointsSystem_) external onlyOwner {
+        if (pointsSystem != address(0)) revert AlreadyInitialized();
+        if (pointsSystem_ == address(0)) revert ZeroAddress();
+        pointsSystem = pointsSystem_;
+        emit PointsSystemSet(pointsSystem_);
+    }
+
     function setServedAssetDenom(bytes32 denom) external onlyOwner {
         servedAssetDenom = denom;
         emit ServedAssetDenomSet(denom);
@@ -506,14 +523,37 @@ contract CuratorRegistry is
     // =================================================================
 
     /// @inheritdoc ICuratorRegistry
-    /// @dev Auth: the vault records its OWN settled payments
-    ///      (`msg.sender == vault && isListed`). Pure bookkeeping — the CDT was
-    ///      already transferred to the RevenueDistributor by the vault's
-    ///      `settleProtocolPayment`. Refreshes the vault's bucket.
-    function recordPayment(address vault, uint256 cdtAmount) external {
-        if (msg.sender != vault || !isListed[vault]) revert NotVault(msg.sender, vault);
+    /// @dev Owner ruling 2026-08-19: "recordPayment can not be self-reported,
+    ///      it should be reported automatically as revenue gets distributed."
+    ///      This is the replacement: the registry PULLS the CDT from the
+    ///      calling vault straight to the RevenueDistributor and records
+    ///      exactly what moved — the transfer and the ranking entry are one
+    ///      atomic action, so a vault can no longer claim a payment it did
+    ///      not make (the old `recordPayment(vault, amount)` self-report is
+    ///      deleted). Attribution mirrors `slash`: recorded as revenue under
+    ///      `servedAssetDenom` when configured (closing the previously
+    ///      unattributed-settlement gap), emitted as unattributed otherwise.
+    ///      Auth: any listed vault; the vault must have approved the
+    ///      registry for `cdtAmount` beforehand.
+    function settlePayment(uint256 cdtAmount) external {
+        address vault = msg.sender;
+        if (!isListed[vault]) revert NotVault(vault, vault);
         if (cdtAmount == 0) revert ZeroAmount();
 
+        cdt.safeTransferFrom(vault, revenueDistributor, cdtAmount);
+        bytes32 denom = servedAssetDenom;
+        if (denom != bytes32(0)) {
+            IRevDistRevenueRouter(revenueDistributor).recordRevenue(denom, cdtAmount);
+        } else {
+            emit PaymentRevenueUnattributed(vault, cdtAmount);
+        }
+
+        _recordPayment(vault, cdtAmount);
+    }
+
+    /// @dev Ranking-ledger write shared by `settlePayment` (the only live
+    ///      path). Trailing-30d slot ring + bucket refresh.
+    function _recordPayment(address vault, uint256 cdtAmount) internal {
         uint256 day = block.timestamp / SLOT_DURATION_S;
         uint256 idx = day % PAYMENT_SLOTS;
         if (_slotDay[vault][idx] != day) {

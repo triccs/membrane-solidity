@@ -1513,6 +1513,73 @@ contract LtvDiscoTest is Test {
         assertEq(disco.assetTotalMbrn(ATOM), 100e18);
     }
 
+    // -----------------------------------------------------------------
+    // depositOnBehalf affiliate registration (owner ruling 2026-08-20:
+    // no dormant flows — the affiliate param now registers a referral for
+    // the RECIPIENT, deduped, skipped silently at the limit or on
+    // self-referral; label 0; fee = config.affiliateFee; emits AffiliateSet).
+    // -----------------------------------------------------------------
+
+    address internal constant AFF = address(0xA5501);
+
+    function test_depositOnBehalf_registers_affiliate_and_emits() public {
+        vm.expectEmit(true, true, false, true, address(disco));
+        emit LtvDisco.AffiliateSet(ALICE, AFF, bytes32(0));
+        vm.prank(ACQ);
+        disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, MANAGER, AFF);
+
+        assertEq(disco.affiliateCountOf(ALICE), 1, "affiliate registered for the recipient");
+        LtvDisco.AffiliateData memory a = disco.affiliateAt(ALICE, 0);
+        assertEq(a.affiliateAddress, AFF, "affiliate address stored");
+        assertEq(a.affiliateFee, 1e16, "fee == config.affiliateFee");
+        assertEq(a.label, bytes32(0), "label is 0 on this path");
+    }
+
+    function test_depositOnBehalf_dedupes_affiliate_on_second_deposit() public {
+        vm.prank(ACQ);
+        disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, MANAGER, AFF);
+        // Same affiliate again for the same recipient ⇒ no duplicate row.
+        vm.prank(ACQ);
+        disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, MANAGER, AFF);
+        assertEq(disco.affiliateCountOf(ALICE), 1, "affiliate not duplicated");
+    }
+
+    function test_depositOnBehalf_self_referral_skipped() public {
+        // affiliate == recipient ⇒ silently skipped, deposit still succeeds.
+        vm.prank(ACQ);
+        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, MANAGER, ALICE);
+        assertGt(id, 0, "deposit succeeded");
+        assertEq(disco.affiliateCountOf(ALICE), 0, "no self-referral registered");
+    }
+
+    function test_depositOnBehalf_at_limit_skipped_without_revert() public {
+        // Fill ALICE's affiliate list to AFFILIATE_LIMIT (10) via the public
+        // setAffiliate path (auth: the user themselves for new entries).
+        uint256 limit = disco.AFFILIATE_LIMIT();
+        for (uint256 i = 0; i < limit; ++i) {
+            vm.prank(ALICE);
+            disco.setAffiliate(ALICE, address(uint160(0x9000 + i)), bytes32(0));
+        }
+        assertEq(disco.affiliateCountOf(ALICE), limit, "list filled to the limit");
+
+        // A new affiliate at the limit is skipped silently — no revert.
+        vm.prank(ACQ);
+        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, MANAGER, AFF);
+        assertGt(id, 0, "deposit still succeeded at the limit");
+        assertEq(disco.affiliateCountOf(ALICE), limit, "count unchanged, new affiliate skipped");
+    }
+
+    function test_depositOnBehalf_deposit_itself_unaffected_by_affiliate() public {
+        // The deposit accounting is identical whether or not an affiliate is
+        // passed (the referral is a pure side-registration).
+        vm.prank(ACQ);
+        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, MANAGER, AFF);
+        assertEq(id, 1);
+        assertEq(disco.userDepositKeysLength(ALICE, ATOM), 1, "deposit key recorded");
+        assertEq(disco.managedDepositKeysLength(MANAGER), 1, "manager attached");
+        assertEq(disco.assetTotalMbrn(ATOM), 100e18, "MBRN booked in full");
+    }
+
     /// @notice LtvDisco.sol:855-869 — clearBadDebtFreeze with cdtFulfilled
     ///         exceeding reservedCdt yields shortfall == 0 (the `cdtFulfilled
     ///         < reservedCdt ? ... : 0` ternary false branch).

@@ -10,6 +10,39 @@ import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
 import {ICapController} from "../contracts/interfaces/ICapController.sol";
 import {ICollateral} from "../contracts/interfaces/IPhaseD.sol";
+import {IPointsAwardable, PointsSystem} from "../contracts/PointsSystem.sol";
+
+/// @notice Records the Transmuter's best-effort appreciation-point awards so
+///         tests can assert amounts. `reverts` flips every hook to revert, to
+///         prove an exit still succeeds when the points call throws.
+contract MockPoints is IPointsAwardable {
+    mapping(address => uint256) public lenderRevenue;
+    mapping(address => uint256) public affiliateLender;
+    bool public reverts;
+
+    function setReverts(bool r) external {
+        reverts = r;
+    }
+
+    function awardManagerFee(address, uint256) external view {
+        if (reverts) revert("points down");
+    }
+
+    function awardLenderRevenue(address lender, uint256 v) external {
+        if (reverts) revert("points down");
+        lenderRevenue[lender] += v;
+    }
+
+    function awardAffiliateFee(address affiliate, uint256 v, PointsSystem.Class class_) external {
+        if (reverts) revert("points down");
+        require(class_ == PointsSystem.Class.Lender, "expected Lender class");
+        affiliateLender[affiliate] += v;
+    }
+
+    function awardCuratorFee(address, uint256) external view {
+        if (reverts) revert("points down");
+    }
+}
 
 /// @notice Mock Collateral that lets the test toggle the onboarding window.
 ///         Also tracks per-asset registration so the P-20 `isValidCollateral`
@@ -3795,6 +3828,164 @@ contract TransmuterPhase234Tests is TransmuterTest {
         assertEq(cdt.balanceOf(address(mockCdp)), free, "CDP pulled the full lawful repay");
         assertEq(cdt.balanceOf(address(tr)), escrow, "C6: pool landed exactly on the escrow line");
         assertGe(cdt.balanceOf(address(tr)), tr.seniorRefillEscrow(), "C6: escrow remains backed");
+    }
+
+    // -----------------------------------------------------------------
+    // Appreciation points (POINTS ONLY — realized share-price gain awarded
+    // as Lender-class weight to the depositor + their registered affiliates)
+    // -----------------------------------------------------------------
+
+    address internal constant AFF = address(0xAFF1);
+
+    /// @dev Deploy a fresh Transmuter carrying `affFee` (DECIMAL_FRACTIONAL)
+    ///      and grant it burn roles, reusing setUp's tokens/collateral.
+    function _deployTrWithFee(uint256 affFee) internal returns (Transmuter t) {
+        Transmuter.TConfig memory cfg = _defaultConfig();
+        cfg.affiliate_fee = affFee;
+        t = new Transmuter(OWNER, GOV, cfg, IERC20(address(cdt)), IERC20(address(paired)));
+        vm.startPrank(OWNER);
+        cdt.grantRole(cdt.BURNER_ROLE(), address(t));
+        paired.grantRole(paired.BURNER_ROLE(), address(t));
+        vm.stopPrank();
+    }
+
+    function _enterOn(
+        Transmuter t,
+        address user,
+        bytes32 asset,
+        bool junior,
+        uint256 amount,
+        bytes32 affiliate
+    ) internal {
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = asset;
+        j[0] = junior;
+        v[0] = amount;
+        vm.startPrank(user);
+        cdt.approve(address(t), amount);
+        t.enterVault(user, amount, 0, a, j, v, affiliate);
+        vm.stopPrank();
+    }
+
+    function _addRevenueOn(Transmuter t, bytes32 asset, bool junior, uint256 amount) internal {
+        vm.startPrank(REVDIST);
+        cdt.approve(address(t), amount);
+        t.addRevenue(asset, junior, amount);
+        vm.stopPrank();
+    }
+
+    function _exitSeniorOn(Transmuter t, address user, bytes32 asset, uint256 vt) internal {
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = asset;
+        j[0] = false;
+        v[0] = vt;
+        vm.prank(user);
+        t.exitVault(user, user, a, j, v, Transmuter.WithdrawAs.CDT);
+    }
+
+    function test_appreciation_depositorGetsRealizedGainAsPoints() public {
+        Transmuter t = _deployTrWithFee(0);
+        MockPoints mp = new MockPoints();
+        vm.prank(OWNER);
+        t.setPointsSystem(address(mp));
+
+        _enterOn(t, ALICE, ASSET, false, 1_000e18, bytes32(0)); // basis 1000, shares 1000
+        _addRevenueOn(t, ASSET, false, 200e18); // rate 1.2 (stake 1200 / supply 1000)
+        _exitSeniorOn(t, ALICE, ASSET, 1_000e18); // stake 1200, basisOut 1000, realized 200
+
+        assertEq(mp.lenderRevenue(ALICE), 200e18, "depositor Lender weight == appreciation");
+        assertEq(t.costBasis(ALICE, ASSET, false), 0, "basis fully consumed on full exit");
+    }
+
+    function test_appreciation_affiliateGetsFeeRatioAsPoints() public {
+        uint256 fee = 2e16; // 2%
+        Transmuter t = _deployTrWithFee(fee);
+        MockPoints mp = new MockPoints();
+        vm.prank(OWNER);
+        t.setPointsSystem(address(mp));
+
+        // Enter registers AFF as ALICE's affiliate (fee snapshotted at 2%).
+        _enterOn(t, ALICE, ASSET, false, 1_000e18, bytes32(uint256(uint160(AFF))));
+        _addRevenueOn(t, ASSET, false, 200e18);
+        _exitSeniorOn(t, ALICE, ASSET, 1_000e18);
+
+        assertEq(mp.lenderRevenue(ALICE), 200e18, "depositor gets full realized gain");
+        assertEq(mp.affiliateLender(AFF), 4e18, "affiliate gets realized * 2%");
+    }
+
+    function test_appreciation_flatPriceZeroAwardsNoRevert() public {
+        Transmuter t = _deployTrWithFee(0);
+        MockPoints mp = new MockPoints();
+        vm.prank(OWNER);
+        t.setPointsSystem(address(mp));
+
+        _enterOn(t, ALICE, ASSET, false, 1_000e18, bytes32(0));
+        // No revenue -> flat share price -> zero realized.
+        _exitSeniorOn(t, ALICE, ASSET, 1_000e18);
+
+        assertEq(mp.lenderRevenue(ALICE), 0, "no appreciation -> no award");
+        assertEq(t.costBasis(ALICE, ASSET, false), 0, "basis still zeroed on full exit");
+    }
+
+    function test_appreciation_partialExitApportionsBasis() public {
+        // One-shot: exit all 1000 shares after +200 revenue -> realized 200.
+        Transmuter tA = _deployTrWithFee(0);
+        MockPoints mpA = new MockPoints();
+        vm.prank(OWNER);
+        tA.setPointsSystem(address(mpA));
+        _enterOn(tA, ALICE, ASSET, false, 1_000e18, bytes32(0));
+        _addRevenueOn(tA, ASSET, false, 200e18);
+        _exitSeniorOn(tA, ALICE, ASSET, 1_000e18);
+
+        // Two-step: 400 then 600, same starting state.
+        Transmuter tB = _deployTrWithFee(0);
+        MockPoints mpB = new MockPoints();
+        vm.prank(OWNER);
+        tB.setPointsSystem(address(mpB));
+        _enterOn(tB, ALICE, ASSET, false, 1_000e18, bytes32(0));
+        _addRevenueOn(tB, ASSET, false, 200e18);
+        _exitSeniorOn(tB, ALICE, ASSET, 400e18); // realized 80
+        _exitSeniorOn(tB, ALICE, ASSET, 600e18); // realized 120
+
+        assertEq(mpB.lenderRevenue(ALICE), mpA.lenderRevenue(ALICE), "two-step == one-shot");
+        assertEq(mpB.lenderRevenue(ALICE), 200e18, "sum of partials == total appreciation");
+        assertEq(tB.costBasis(ALICE, ASSET, false), 0, "basis fully drained across partials");
+    }
+
+    function test_appreciation_pointsUnsetExitsUnchanged() public {
+        Transmuter t = _deployTrWithFee(0); // points never wired
+        uint256 balBefore = cdt.balanceOf(ALICE);
+
+        _enterOn(t, ALICE, ASSET, false, 1_000e18, bytes32(0));
+        _addRevenueOn(t, ASSET, false, 200e18);
+        _exitSeniorOn(t, ALICE, ASSET, 1_000e18);
+
+        // Exit works and pays out the appreciated stake; basis still tracked.
+        assertEq(cdt.balanceOf(ALICE), balBefore + 200e18, "ALICE net +200 appreciation in CDT");
+        assertEq(t.userTranches(ALICE, ASSET, false), 0, "shares burned");
+        assertEq(t.costBasis(ALICE, ASSET, false), 0, "basis drained even with no points sink");
+    }
+
+    function test_appreciation_pointsRevertExitStillSucceeds() public {
+        Transmuter t = _deployTrWithFee(2e16);
+        MockPoints mp = new MockPoints();
+        mp.setReverts(true); // every award hook throws
+        vm.prank(OWNER);
+        t.setPointsSystem(address(mp));
+
+        _enterOn(t, ALICE, ASSET, false, 1_000e18, bytes32(uint256(uint160(AFF))));
+        _addRevenueOn(t, ASSET, false, 200e18);
+        uint256 balBefore = cdt.balanceOf(ALICE);
+        _exitSeniorOn(t, ALICE, ASSET, 1_000e18); // must NOT brick despite points reverting
+
+        assertEq(cdt.balanceOf(ALICE), balBefore + 1_200e18, "exit paid out full stake");
+        assertEq(mp.lenderRevenue(ALICE), 0, "reverting sink recorded nothing");
+        assertEq(mp.affiliateLender(AFF), 0, "reverting sink recorded nothing");
+        assertEq(t.costBasis(ALICE, ASSET, false), 0, "basis still consumed");
     }
 
 }

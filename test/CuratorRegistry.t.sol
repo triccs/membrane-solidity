@@ -103,6 +103,19 @@ contract CuratorRegistryTest is Test {
         }
     }
 
+    /// @dev The new atomic settlement shape: fund the vault with CDT, approve
+    ///      the registry, and call settlePayment as the vault (the registry
+    ///      PULLS the CDT to the RevenueDistributor and records the ranking
+    ///      slot). Replaces every old self-reported `recordPayment(vault, amt)`.
+    function _settle(address vault, uint256 amount) internal {
+        vm.prank(OWNER);
+        cdt.mint(vault, amount);
+        vm.prank(vault);
+        cdt.approve(address(reg), amount);
+        vm.prank(vault);
+        reg.settlePayment(amount);
+    }
+
     // ================================================================
     // Init / SET-ONCE
     // ================================================================
@@ -142,6 +155,34 @@ contract CuratorRegistryTest is Test {
         vm.prank(OWNER);
         vm.expectRevert(MembraneAccessControl.AlreadyInitialized.selector);
         reg.initialize(address(revdist), address(factory), ENGINE);
+    }
+
+    // ================================================================
+    // setPointsSystem — SET-ONCE house sink
+    // ================================================================
+
+    function test_SetPointsSystem_SetOnceThenReverts() public {
+        address ps = address(0x9015);
+        vm.prank(OWNER);
+        reg.setPointsSystem(ps);
+        assertEq(reg.pointsSystem(), ps);
+
+        vm.prank(OWNER);
+        vm.expectRevert(MembraneAccessControl.AlreadyInitialized.selector);
+        reg.setPointsSystem(address(0x9016));
+        // First wiring stands.
+        assertEq(reg.pointsSystem(), ps);
+    }
+
+    function test_SetPointsSystem_RejectsZero() public {
+        vm.prank(OWNER);
+        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
+        reg.setPointsSystem(address(0));
+    }
+
+    function test_SetPointsSystem_OnlyOwner() public {
+        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
+        reg.setPointsSystem(address(0x9015));
     }
 
     // ================================================================
@@ -309,22 +350,72 @@ contract CuratorRegistryTest is Test {
     }
 
     // ================================================================
-    // recordPayment: auth + trailing rate + bucket assignment/membership
+    // settlePayment: auth, pull, attribution + trailing rate / bucket
     // ================================================================
 
-    function test_RecordPayment_RejectsForeignCaller() public {
+    function test_SettlePayment_RejectsUnlistedCaller() public {
         _init(ENGINE);
-        reg.list(VAULT);
-        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotVault.selector, address(this), VAULT));
-        reg.recordPayment(VAULT, 1e18);
+        // address(this) is not a listed vault ⇒ NotVault(caller, caller).
+        vm.expectRevert(
+            abi.encodeWithSelector(CuratorRegistry.NotVault.selector, address(this), address(this))
+        );
+        reg.settlePayment(1e18);
     }
 
-    function test_RecordPayment_RejectsZero() public {
+    function test_SettlePayment_RejectsZero() public {
         _init(ENGINE);
         reg.list(VAULT);
         vm.prank(VAULT);
         vm.expectRevert(CuratorRegistry.ZeroAmount.selector);
-        reg.recordPayment(VAULT, 0);
+        reg.settlePayment(0);
+    }
+
+    /// @notice The registry PULLS exactly `amt` from the calling vault to the
+    ///         RevenueDistributor (atomic pay+record) — no self-report.
+    function test_SettlePayment_PullsExactAmountToRevenueDistributor() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+        uint256 rdBefore = cdt.balanceOf(address(revdist));
+        _settle(VAULT, 1_000e18);
+        assertEq(cdt.balanceOf(address(revdist)) - rdBefore, 1_000e18, "exact amount pulled");
+        assertEq(cdt.balanceOf(VAULT), 0, "vault fully debited");
+        assertEq(reg.trailingPayments(VAULT), 1_000e18, "ranking slot recorded");
+    }
+
+    /// @notice With `servedAssetDenom` configured (setUp), settlePayment
+    ///         attributes the pulled CDT via `recordRevenue(denom, amount)`.
+    function test_SettlePayment_AttributesRevenueWhenDenomSet() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+        _settle(VAULT, 1_000e18);
+        assertEq(revdist.callCount(), 1, "recordRevenue called once");
+        assertEq(revdist.lastAsset(), SERVED_DENOM, "attributed under the served denom");
+        assertEq(revdist.lastAmount(), 1_000e18);
+        assertEq(revdist.totalRecorded(), 1_000e18);
+    }
+
+    /// @notice With the denom unset, settlePayment still pulls the CDT but
+    ///         SKIPS recordRevenue and emits PaymentRevenueUnattributed.
+    function test_SettlePayment_EmitsUnattributedWhenDenomUnset() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+        vm.prank(OWNER);
+        reg.setServedAssetDenom(bytes32(0));
+
+        vm.prank(OWNER);
+        cdt.mint(VAULT, 1_000e18);
+        vm.prank(VAULT);
+        cdt.approve(address(reg), 1_000e18);
+
+        vm.expectEmit(true, false, false, true, address(reg));
+        emit CuratorRegistry.PaymentRevenueUnattributed(VAULT, 1_000e18);
+        vm.prank(VAULT);
+        reg.settlePayment(1_000e18);
+
+        // CDT still moved; nothing attributed under any key.
+        assertEq(cdt.balanceOf(address(revdist)), 1_000e18, "CDT still transferred");
+        assertEq(revdist.callCount(), 0, "recordRevenue skipped while denom unset");
+        assertEq(reg.trailingPayments(VAULT), 1_000e18, "ranking still recorded");
     }
 
     function test_RealizedRate_TrailingAnnualized() public {
@@ -333,8 +424,7 @@ contract CuratorRegistryTest is Test {
         // AUM 1,000,000e18; pay 1,000e18 over the trailing 30-day window.
         vm.prank(VAULT);
         reg.setAum(1_000_000e18);
-        vm.prank(VAULT);
-        reg.recordPayment(VAULT, 1_000e18);
+        _settle(VAULT, 1_000e18);
 
         // annualized = 1_000e18 × YEAR / 30days ; rate = annualized × 1e18 / aum
         uint256 annualized =
@@ -352,11 +442,10 @@ contract CuratorRegistryTest is Test {
         assertEq(reg.bucketOf(VAULT), 0);
     }
 
-    function test_RecordPayment_TrailingDecaysOutOfWindow() public {
+    function test_SettlePayment_TrailingDecaysOutOfWindow() public {
         _init(ENGINE);
         reg.list(VAULT);
-        vm.prank(VAULT);
-        reg.recordPayment(VAULT, 500e18);
+        _settle(VAULT, 500e18);
         assertEq(reg.trailingPayments(VAULT), 500e18);
         // Past the 30-day window the old payment rolls off.
         vm.warp(block.timestamp + 31 days);
@@ -369,8 +458,7 @@ contract CuratorRegistryTest is Test {
         vm.prank(VAULT);
         reg.setAum(1_000_000e18);
         // Choose a payment that lands the vault in a nonzero bucket.
-        vm.prank(VAULT);
-        reg.recordPayment(VAULT, 10_000e18);
+        _settle(VAULT, 10_000e18);
 
         uint256 b = reg.bucketOf(VAULT);
         assertGt(b, 0);
@@ -390,8 +478,7 @@ contract CuratorRegistryTest is Test {
         reg.list(VAULT);
         vm.prank(VAULT);
         reg.setAum(1_000_000e18);
-        vm.prank(VAULT);
-        reg.recordPayment(VAULT, 10_000e18);
+        _settle(VAULT, 10_000e18);
         uint256 b = reg.bucketIndexOf(VAULT);
         assertGt(b, 0);
 
@@ -568,8 +655,7 @@ contract CuratorRegistryTest is Test {
     function _seedRate(address vault, uint256 aum, uint256 pay) internal {
         vm.prank(vault);
         reg.setAum(aum);
-        vm.prank(vault);
-        reg.recordPayment(vault, pay);
+        _settle(vault, pay);
     }
 
     function test_Avoidance_GenesisSeedBeforeAnyPayment() public {

@@ -20,7 +20,7 @@ import {
 import {V3PoolSelector} from "./lib/V3PoolSelector.sol";
 import {DecimalNormalizer} from "./lib/DecimalNormalizer.sol";
 import {IOracleForDisco, ICollateralForDisco} from "./interfaces/IPhaseO.sol";
-import {IPointsAwardable} from "./PointsSystem.sol";
+import {IPointsAwardable, PointsSystem} from "./PointsSystem.sol";
 
 interface IERC20DecimalsLite {
     function decimals() external view returns (uint8);
@@ -850,12 +850,40 @@ contract LtvDisco is
         uint256 amount,
         address recipient,
         address manager,
-        address /* affiliate */
+        address affiliate
     ) external returns (uint256 depositId) {
         if (msg.sender != acquisitionContract) revert NotAcquisition();
         // Acquisition is the depositor (clawback-eligible per qnt:1056-1149).
         submitDeposit(asset, slot, amount, recipient, manager, address(0));
         depositId = nextDepositId[asset];
+        // Owner ruling 2026-08-20 (no dormant flows): the affiliate param
+        // was silently dropped here (hardcoded address(0) into a slot that
+        // is actually `revenueDestination`, a different concept). Register
+        // the referral for the RECIPIENT through the same path
+        // `setAffiliate` uses, same guards, skipping only when it would
+        // revert (limit hit / self-referral) — a referral must never block
+        // the deposit itself.
+        if (affiliate != address(0) && affiliate != recipient) {
+            AffiliateData[] storage list = _affiliates[recipient];
+            bool known = false;
+            for (uint256 i = 0; i < list.length; ++i) {
+                if (list[i].affiliateAddress == affiliate) {
+                    known = true;
+                    break;
+                }
+            }
+            if (!known && list.length < AFFILIATE_LIMIT) {
+                list.push(
+                    AffiliateData({
+                        affiliateAddress: affiliate,
+                        affiliateFee: config.affiliateFee,
+                        timeAffiliated: block.timestamp,
+                        label: bytes32(0)
+                    })
+                );
+                emit AffiliateSet(recipient, affiliate, bytes32(0));
+            }
+        }
     }
 
     // -----------------------------------------------------------------
@@ -1379,8 +1407,14 @@ contract LtvDisco is
                         affiliateTaken += each;
                         cdt.safeTransfer(aff, each);
                         emit AffiliateEarnedFee(aff, asset, each);
+                        // Owner ruling 2026-08-19: affiliates earn weight
+                        // by fee, in the CLASS of the actor whose activity
+                        // generated it — this fee comes out of a
+                        // depositor's revenue claim, so Lender.
                         if (pointsSystemContract != address(0)) {
-                            try IPointsAwardable(pointsSystemContract).awardAffiliateFee(aff, each) {} catch {
+                            try IPointsAwardable(pointsSystemContract).awardAffiliateFee(
+                                aff, each, PointsSystem.Class.Lender
+                            ) {} catch {
                                 emit PointsCreditFailed(aff, each, false);
                             }
                         }
@@ -1405,6 +1439,17 @@ contract LtvDisco is
                 if (dest != address(0)) recipient = dest;
             }
             cdt.safeTransfer(recipient, userAmount);
+            // Lender-class weight (owner ruling 2026-08-19: "depositors get
+            // points based on revenue"). Credited to `user` — the depositor
+            // whose deposits earned it — not the payout destination, which
+            // may be a contract. Best-effort, same pattern as the manager
+            // credit in STEP 2.
+            if (pointsSystemContract != address(0)) {
+                try IPointsAwardable(pointsSystemContract).awardLenderRevenue(user, userAmount) {}
+                catch {
+                    emit PointsCreditFailed(user, userAmount, false);
+                }
+            }
         }
         // [/STEP 4]
 

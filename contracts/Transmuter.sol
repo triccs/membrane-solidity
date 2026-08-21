@@ -20,6 +20,7 @@ import {
     ICollateral,
     ICdpRepay
 } from "./interfaces/IPhaseD.sol";
+import {IPointsAwardable, PointsSystem} from "./PointsSystem.sol";
 
 /// @title  ILtvDiscoBootstrap (Stream 1 / Phase O)
 /// @notice Transmuter calls `bootstrapAssetIfNeeded` at the head of
@@ -279,6 +280,15 @@ contract Transmuter is
     /// @dev    Quint:157 USER_TRANCHES.
     mapping(address => mapping(bytes32 => mapping(bool => uint256))) public userTranches;
 
+    /// @notice Per-(user, asset, junior) cost basis, in the SAME value units
+    ///         as `TrancheState.total_staked` (CDT-equivalent). Written at
+    ///         every path that credits a user's tranche stake and prorated
+    ///         out at every exit path. Realized share-price appreciation
+    ///         (`stake - basisOut`) is awarded as Lender-class POINTS only —
+    ///         nothing is carved from principal (see Transmuter §appreciation
+    ///         points; `_realizeAppreciation`).
+    mapping(address => mapping(bytes32 => mapping(bool => uint256))) public costBasis;
+
     /// @notice Per-(asset, junior) tranche state. Quint:159 TRANCHE_STATES.
     mapping(bytes32 => mapping(bool => TrancheState)) public trancheStates;
 
@@ -520,6 +530,13 @@ contract Transmuter is
     ///         revert `NotWired` — never no-op (house sink convention).
     address public curatorRegistry;
 
+    /// @notice PointsSystem sink. SET-ONCE via `setPointsSystem` (owner-gated).
+    ///         While zero, appreciation-point awards at exit are skipped
+    ///         (exits behave exactly as before wiring); once set, exits report
+    ///         realized appreciation as Lender-class points (best-effort — a
+    ///         points revert never bricks an exit). POINTS ONLY, no transfers.
+    address public points;
+
     /// @notice Per-vault cumulative GROSS CDT→USDC drawn (monotone; profits
     ///         never decrease it). HP-23. Auto-getter satisfies
     ///         `ITransmuterDrawTracker.drawnOf`.
@@ -729,6 +746,7 @@ contract Transmuter is
     event CdtSideTotalsUpdated(uint256 cdtSideTotal, uint256 pairedSideTotal);
     event CompositionTargetUpdated(uint256 cdtTargetRatio, uint256 compositionLeeway);
     event CuratorRegistrySet(address indexed curatorRegistry);
+    event PointsSystemSet(address indexed points);
     event VaultDrawn(address indexed vault, uint256 cdtIn, uint256 usdcOut, uint256 drawnCumulative);
     event VaultRetired(address indexed vault, uint256 usdcIn, uint256 cdtOut, uint256 retiredCumulative);
     // W6 Stage 2
@@ -1381,6 +1399,8 @@ contract Transmuter is
             ts.vault_token_supply += newShares;
             totalTrancheStaked += trancheAmounts[i];
             userTranches[effRec][trancheAssets[i]][trancheJunior[i]] += newShares;
+            // Cost basis grows by the value staked (appreciation-points §).
+            costBasis[effRec][trancheAssets[i]][trancheJunior[i]] += trancheAmounts[i];
 
             // Track senior join-epoch for BAD_DEBT_WATERFALL §5.3.
             if (!trancheJunior[i]) {
@@ -1549,6 +1569,13 @@ contract Transmuter is
             ts.vault_token_supply -= vtAmounts[i];
             ts.total_staked -= stake;
             totalTrancheStaked -= stake;
+
+            // Realize share-price appreciation as Lender-class POINTS (never
+            // funds; best-effort — cannot brick the exit). `userBal` is the
+            // pre-burn share balance used to prorate cost basis.
+            _realizeAppreciation(
+                effectiveUser, trancheAssets[i], trancheJunior[i], vtAmounts[i], userBal, stake
+            );
 
             // CDT-side and paired-side LP reduction (proportional to stake redeemed).
             // Uses contract-wide ratio: cdtReduction = stake * cdtSideTotal / prevTotal.
@@ -1937,6 +1964,73 @@ contract Transmuter is
         emit CuratorRegistrySet(registry);
     }
 
+    /// @notice SET-ONCE PointsSystem wiring (owner-gated, house sink
+    ///         convention — re-pointing reverts `RegistryAlreadyWired`).
+    ///         While `points == 0`, exits skip appreciation-point awards and
+    ///         behave exactly as before wiring (cost basis is still tracked so
+    ///         wiring later stays correct). POINTS ONLY — no funds move.
+    function setPointsSystem(address points_) external onlyOwner {
+        if (points_ == address(0)) revert ZeroAddress();
+        if (points != address(0)) revert RegistryAlreadyWired();
+        points = points_;
+        emit PointsSystemSet(points_);
+    }
+
+    /// @notice Realize tranche share-price appreciation for a share exit and
+    ///         award it as Lender-class POINTS (never funds). Prorates the
+    ///         user's cost basis out by the fraction of shares exited (floor),
+    ///         so `realized = stake - basisOut` is the appreciation being
+    ///         given up. Awards the depositor the full realized amount and
+    ///         each registered affiliate `realized * affiliate_fee` (total
+    ///         ratio capped at 100% defensively). Every points call is
+    ///         best-effort (`try/catch`) so an exit can NEVER brick on points.
+    /// @dev    Called from EVERY share-burning exit path (`exitVault`,
+    ///         `drawForLiquidation`, `repayUserDebt`). Basis is reduced even
+    ///         when `points == 0` so post-wiring accounting stays correct.
+    function _realizeAppreciation(
+        address user,
+        bytes32 asset,
+        bool junior,
+        uint256 vtExited,
+        uint256 vtBefore,
+        uint256 stake
+    ) internal {
+        // Prorate basis out (floor). basisOut <= basis since vtExited <= vtBefore.
+        uint256 basis = costBasis[user][asset][junior];
+        uint256 basisOut = vtBefore == 0 ? 0 : (basis * vtExited) / vtBefore;
+        costBasis[user][asset][junior] = basis - basisOut;
+
+        address pts = points;
+        if (pts == address(0)) return;
+        uint256 realized = stake > basisOut ? stake - basisOut : 0;
+        if (realized == 0) return;
+
+        // Depositor: Lender-class weight for the realized appreciation.
+        try IPointsAwardable(pts).awardLenderRevenue(user, realized) {} catch {}
+
+        // Registered affiliates: Lender-class weight = realized * feeRatio,
+        // cumulative ratio capped at DECIMAL_FRACTIONAL (100%) defensively.
+        AffiliateRecord[] storage list = affiliates[user];
+        uint256 len = list.length;
+        uint256 ratioUsed;
+        for (uint256 i = 0; i < len; i++) {
+            uint256 fee = list[i].affiliate_fee;
+            uint256 remaining = MembraneConstants.DECIMAL_FRACTIONAL - ratioUsed;
+            if (fee > remaining) fee = remaining;
+            ratioUsed += fee;
+            if (fee != 0) {
+                uint256 affPts =
+                    MembraneMath.mulRatio(realized, fee, MembraneConstants.DECIMAL_FRACTIONAL);
+                if (affPts != 0) {
+                    try IPointsAwardable(pts).awardAffiliateFee(
+                        list[i].affiliate_address, affPts, PointsSystem.Class.Lender
+                    ) {} catch {}
+                }
+            }
+            if (ratioUsed >= MembraneConstants.DECIMAL_FRACTIONAL) break;
+        }
+    }
+
     /// @inheritdoc ITransmuterDrawTracker
     /// @dev    HP-12: the ONLY entrypoint through which a curator vault can
     ///         terminate the CDT→USDC (draw) direction — the public
@@ -2228,6 +2322,11 @@ contract Transmuter is
         ts.total_staked = staked - drawn;
         totalTrancheStaked -= drawn;
 
+        // Realize appreciation on the involuntarily-drawn shares as POINTS
+        // (basis MUST be prorated out here or remaining basis goes stale;
+        // best-effort award, never bricks the liquidation walk).
+        _realizeAppreciation(user, asset, junior, vtBurn, userBal, drawn);
+
         // HP-50: the election ledger lives in the QUEUE, which shrinks the
         // filled leg AND eagerly shrinks every OTHER leg of the same principal
         // inside this same call — so the "believed depth <= stake" bound
@@ -2485,6 +2584,11 @@ contract Transmuter is
         // is left on the supply side, which is favourable to the rate.
         ts.total_staked -= cdtAmount;
         totalTrancheStaked -= cdtAmount;
+
+        // Realize appreciation on the repaid shares as POINTS (basis prorated
+        // out; best-effort award, never bricks the repay). `cdtAmount` is the
+        // stake value given up.
+        _realizeAppreciation(msg.sender, asset, junior, sharesToBurn, userBal, cdtAmount);
         // [/STEP 3]
 
         // [STEP 4: T-10 — reset seniorJoinedAtEpoch on full senior exit so a
@@ -2644,6 +2748,15 @@ contract Transmuter is
         if (vtAmount > fromBal) revert InsufficientShares(vtAmount, fromBal);
         userTranches[fromUser][asset][junior] = fromBal - vtAmount;
         userTranches[toUser][asset][junior] += vtAmount;
+        // Cost basis follows the transferred shares (proportional, floor) so
+        // realized appreciation stays conserved across the ownership move —
+        // no realization here (a transfer is not an exit). POINTS ONLY.
+        {
+            uint256 basisMoved =
+                fromBal == 0 ? 0 : (costBasis[fromUser][asset][junior] * vtAmount) / fromBal;
+            costBasis[fromUser][asset][junior] -= basisMoved;
+            costBasis[toUser][asset][junior] += basisMoved;
+        }
         // [/STEP 4]
 
         // Note: cdtSideTotal and pairedSideTotal are not changed — ownership transfer
@@ -2752,6 +2865,10 @@ contract Transmuter is
         //         share balance now — the legacy port allowed mismatch.]
         uint256 added;
         uint256 removed;
+        // Cost basis moved off the remove side, redistributed onto the add
+        // side below so appreciation stays conserved across the net-zero
+        // reshuffle (no realization — this is not an exit). POINTS ONLY.
+        uint256 movedBasis;
         for (uint256 i = 0; i < removeAssets.length; i++) {
             removed += removeAmounts[i];
             TrancheState storage ts = trancheStates[removeAssets[i]][removeJunior[i]];
@@ -2762,6 +2879,13 @@ contract Transmuter is
                 _materializeSeniorSnapshots(user, removeAssets[i]);
             }
             userTranches[user][removeAssets[i]][removeJunior[i]] = userBal - removeAmounts[i];
+            {
+                uint256 rb = userBal == 0
+                    ? 0
+                    : (costBasis[user][removeAssets[i]][removeJunior[i]] * removeAmounts[i]) / userBal;
+                costBasis[user][removeAssets[i]][removeJunior[i]] -= rb;
+                movedBasis += rb;
+            }
             // Saturating subtract on supply: with the new user-mirror
             // bookkeeping we should never underflow, but keep the saturate
             // as belt-and-braces in case of pre-existing divergence.
@@ -2783,6 +2907,12 @@ contract Transmuter is
             TrancheState storage ts = trancheStates[addAssets[i]][addJunior[i]];
             userTranches[user][addAssets[i]][addJunior[i]] += addAmounts[i];
             ts.vault_token_supply += addAmounts[i];
+            // Redistribute the removed basis by share weight (net-zero
+            // enforces `added == removed`, so `removed` is the add-side total).
+            if (removed != 0) {
+                costBasis[user][addAssets[i]][addJunior[i]] +=
+                    (movedBasis * addAmounts[i]) / removed;
+            }
             if (!addJunior[i]) {
                 uint256 currentEpoch = epochId[addAssets[i]];
                 if (seniorJoinedAtEpoch[addAssets[i]][user] == 0) {

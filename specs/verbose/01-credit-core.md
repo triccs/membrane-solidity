@@ -144,7 +144,7 @@ Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
 | `currentPositionId` | `uint256` | `1` (constructor) | Cdp.sol:175. Post-increment counter. |
 | `userPositionIds` | `mapping(address ⇒ uint256[])` | empty | Cdp.sol:178. Per-user position id list. |
 | `_positions` | `mapping(uint256 ⇒ StoredPosition)` | empty | Cdp.sol:202. Position storage. |
-| `_affiliations` | `mapping(uint256 ⇒ AffiliateData[])` | empty | Cdp.sol:205. Per-position affiliate list. |
+| `_affiliations` | `mapping(uint256 ⇒ AffiliateData[])` | empty | Cdp.sol:205, struct at :246-251 (`affiliate`, `fee`, `label`, `timeAffiliated`). Per-position affiliate list; PAID + POINTED per interest-forward (owner ruling 2026-08-20 — see §2.A.4/§2.A.8), not dead bookkeeping. |
 | `repayPropagation` | `LiquidationPropagation` | zero | Cdp.sol:209. Snapshot set by `liquidate`; cleared post-cascade. |
 | `collateralRateAssurance` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:213. Per-asset accounting used by rate-assurance invariants. |
 | `affiliateFeeMax` | `uint256` | constructor | Cdp.sol:217. ≤ `MAX_AFFILIATE_FEE`. |
@@ -491,19 +491,44 @@ Participates in invariants: `inv_max_premium_within_bounds`,
     Cdp.sol:3358-3401; only when `interestPaid > 0`). Runs AFTER every
     mutation to `p` settles (CEI). If `basket.distribute_revenue == true`
     and the RevenueDistributor is wired, the slice is delivered as REAL
-    CDT through the self-call `forwardInterestRevenue` (Cdp.sol:3411-3417,
-    `onlySelf`), which `Tokenfactory.send`s it to the distributor and
-    attributes it per collateral denom by oracle-value weight
-    (`_attributeRevenueByCollateral`, Cdp.sol:3429-3487; last asset takes
-    the rounding remainder; a zero-collateral position — reachable via
-    `extractFrozenUsdc`, NOT `liquidate` which asserts solvency — falls
-    back to `p.borrowAsset`). The send + attribution are wrapped in
-    `try/catch`: a failing sink BURNS the slice and emits
-    `InterestRevenueForwardFailed(positionId, interestPaid)` — it NEVER
-    blocks the repayment. When `distribute_revenue == false` the slice is
-    burned outright (Rust `!distribute_revenue`). Either way, STEP CIR-3
-    calls `Debt.settleRevenue(interestPaid)` to draw the booked ledger
-    down to match what was collected.
+    CDT through the self-call `forwardInterestRevenue` (Cdp.sol:3450-3496,
+    `onlySelf`).
+    - **Affiliate carve (owner ruling 2026-08-20, "no dormant flows":
+      borrower affiliates are PAID + POINTED)**, Cdp.sol:3455-3492. Runs
+      FIRST, inside `forwardInterestRevenue`'s own try/catch, so a failed
+      affiliate leg falls back to the whole-slice burn path exactly like
+      any other sink failure — liveness unchanged. Each row of
+      `_affiliations[positionId]` takes its own `fee` rate of
+      `interestPaid`; the running total is clamped to `affiliateFeeMax` in
+      REGISTRATION ORDER (PORT SIMPLIFICATION of Rust's time-vintage split
+      — `split_affiliate_fee`, `positions.rs:3823-3849` — which weighted
+      by how long each affiliate had been registered; the port instead
+      pays first-registered-first, capped, matching LtvDisco's own
+      equal-priority precedent). Each cut is sent directly in CDT
+      (`Tokenfactory.send`, `AffiliateFeePaid(positionId, affiliate,
+      amount)` emitted per row) and best-effort pointed
+      `Class.Borrower` via `IPointsAwardable.awardAffiliateFee`
+      (`try/catch`, never blocks the forward). **DIVERGENCE from Rust**:
+      Rust paid CDP affiliates through the `RevenuePromise`/distributor
+      reply pipeline and never awarded them emission weight; the
+      Solidity port pays inline and ALSO points — the points leg is a
+      deliberate addition per the owner ruling, not a parity gap.
+    - `residual = interestPaid − Σ cuts`; `Tokenfactory.send`s it to the
+      distributor and attributes it per collateral denom by oracle-value
+      weight (`_attributeRevenueByCollateral`, Cdp.sol:3508-onward; last
+      asset takes the rounding remainder; a zero-collateral position —
+      reachable via `extractFrozenUsdc`, NOT `liquidate` which asserts
+      solvency — falls back to `p.borrowAsset`).
+    - The affiliate carve + send + attribution together are wrapped in
+      `try/catch` at the `_collectInterestRevenue` call site: a failing
+      sink BURNS the FULL slice (affiliates included — there is no
+      partial-forward state) and emits
+      `InterestRevenueForwardFailed(positionId, interestPaid)` — it NEVER
+      blocks the repayment. When `distribute_revenue == false` the slice is
+      burned outright (Rust `!distribute_revenue`), so affiliates earn
+      nothing that epoch — same rule as before this change. Either way,
+      STEP CIR-3 calls `Debt.settleRevenue(interestPaid)` to draw the
+      booked ledger down to match what was collected.
   - T3: STEP 4 `_retireDebt(principalPaid)` → `Debt.decreaseOutstanding`
     (principal only, saturating).
   - `totalBorrowedAgainstAsset[borrowAsset] -= principalPaid` and
@@ -511,9 +536,14 @@ Participates in invariants: `inv_max_premium_within_bounds`,
 - **External calls:** `Tokenfactory.pull/burn/send` on the CDT token
   (read via `debtContract.cdt()`); `Debt.settleRevenue`;
   `Debt.decreaseOutstanding`; self-call `forwardInterestRevenue` →
-  `RevenueDistributor.recordRevenue` (per attributed denom).
+  `RevenueDistributor.recordRevenue` (per attributed denom) and, per
+  registered affiliate, `Tokenfactory.send` + best-effort
+  `PointsSystem.awardAffiliateFee(affiliate, cut, Class.Borrower)`.
 - **Events:** `Repaid(positionOwner, positionId, effectiveAmount)`;
-  `InterestRevenueForwardFailed` on a sink failure.
+  `AffiliateFeePaid(positionId, affiliate, amount)` per affiliate row
+  paid inside `forwardInterestRevenue`; `InterestRevenueForwardFailed`
+  on a sink failure (affiliate cuts included — the whole slice burns
+  together).
 - **Postconditions:**
   - If `remainingDebt > 0`, then `remainingDebt >= debtMinimum`
     (audit M-5, post-decrement).
@@ -604,9 +634,17 @@ and collected on repay (MINT-on-pull → COLLECT-on-repay).
 
 #### 2.A.8 `setAffiliate(uint256 positionId, address affiliate, uint256 fee, bytes32 label)`
 
-(Cdp.sol:1309-1333.) `nonReentrant`, owner-only. Parity M-2/M-3:
+(Cdp.sol:2664-onward.) `nonReentrant`, position-owner-only. Parity M-2/M-3:
 `fee == 0` is allowed; existing affiliate may self-update; cap of
-`AFFILIATE_LIMIT_PER_POS`.
+`AFFILIATE_LIMIT_PER_POS`; `fee > affiliateFeeMax` reverts
+`AffiliateFeeAboveMax`. **A row registered here is now a LIVE payment
+instruction, not dead bookkeeping**: every `repay`/`closePosition`
+interest-forward runs the affiliate carve in `forwardInterestRevenue`
+(§2.A.4) that pays each row its `fee` share of the interest slice, in
+registration order, capped by `affiliateFeeMax` in total, and points
+the payee `Class.Borrower` (owner ruling 2026-08-20). Rows are cleared
+on full close (`delete _affiliations[positionId]`, Audit M-8) and on
+liquidation (Cdp.sol:553).
 
 #### 2.A.9 `recordPendingBadDebt(bytes32 asset, uint256 amount)`
 

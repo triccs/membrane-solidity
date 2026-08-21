@@ -30,16 +30,21 @@ authority over the core:
 | `Vesting`         | per-recipient + per-week vesting, transmutation mint    | yes    | none              |
 | `Acquisition`     | adaptive MBRN-sale window with Disco-routing            | yes    | none              |
 | `SystemDiscounts` | global timed-discount oracle (no per-user paths)        | no     | none              |
-| `PointsSystem`    | action-based points ledger + multi-token redemption     | no     | reward tokens     |
+| `PointsSystem`    | epoch-budgeted MBRN emissions, split 3 ways, claimed pro-rata by value moved (§6) | yes    | none              |
+| `VolatilityTracker` (new, §6bis) | per-asset volatility ring buffer feeding PointsSystem's borrower predicate only | no | none |
 
 Together they implement: who can change protocol parameters, who earns the
 revenue stream, who acquires MBRN, who gets a borrow discount, and who earns
 loyalty rewards. The credit core CALLS INTO this layer (read-only for
-`SystemDiscounts.getDiscountFor`, write-mostly for `Staking.depositFee` and
-the `PointsSystem.award*` allowlist hooks) but the layer never calls back into
-the credit core's mutating paths. The directional dependency is enforced at
-the type level by giving each cross-organ peer a settable address (default
-`address(0)`) instead of a constructor-bound coupling.
+`SystemDiscounts.getDiscountFor`, write-mostly for `Staking.depositFee`, the
+CDP's `PointsSystem.onDebtAction` hook (`Cdp.sol._notifyPoints`), and
+LtvDisco's `PointsSystem.awardManagerFee` / `awardLenderRevenue` hooks) but
+the layer never calls back into the credit core's mutating paths. The
+directional dependency is enforced at the type level by giving each
+cross-organ peer a settable address (default `address(0)`) instead of a
+constructor-bound coupling — except `PointsSystem` and `VolatilityTracker`,
+whose peers are one-shot/immutable (§6.5) rather than settable, per the
+owner's no-owner-no-governance ruling for these two contracts.
 
 ---
 
@@ -906,126 +911,576 @@ The CDP applies the discount as a reduction to the per-position interest rate. T
 
 ## 6. PointsSystem
 
-Per-user points ledger + multi-token redemption. Ports
-`specs/quint/shared/points_system.qnt` with the master-plan Phase E
-simplification (flat redemption ledger, multi-token rates).
+**REWORKED 2026-08-19 (owner rulings).** No longer a per-user points
+ledger with multi-token redemption. `PointsSystem.sol` (full rewrite)
+is now an epoch-budgeted MBRN emissions splitter: a fixed monthly
+supply, split in thirds across three actor classes, distributed
+pro-rata by CDT dollar value moved, lazily minted on `claim`. The
+contract has **no owner and no governance** — immutables + constants
+only, plus a deployer-gated one-shot `initialize`. Every owner-gated
+surface from the prior design (§6.2–§6.4 below, in the pre-2026-08-19
+version of this doc) is **DELETED**: the four per-action allowlists,
+`setXxxSource`, the reward-token registry, `addRewardToken` /
+`removeRewardToken`, the redemption ledger, and `redeem` are all gone.
+There is nothing left to timelock or pause.
 
-### 6.1 Management points constant
+Source-of-truth ports: Rust `contracts/points-system/src/contracts.rs`
+(award flows, now largely superseded) and Rust
+`contracts/cdp/src/positions.rs:3895-3934` (the volatility-window
+debt-delta state machine — moved into this contract per owner ruling:
+"CDP doesn't have to take the snapshot, the points system will").
 
-```solidity
-uint256 public constant MANAGEMENT_POINTS_PER_ACTION = 5_000_000;  // = 5 points * 1e6 decimals
-```
-Cites `PointsSystem.sol:117-120`. Mirrors Quint `MANAGEMENT_POINTS_PER_ACTION` (`points_system.qnt:104`) and Rust `contracts.rs:2073`. Exposed via the runtime invariant `inv_management_points_constant` (`PointsSystem.sol:578-580`) which guards against any future shadowing.
-
-### 6.2 Per-action allowlists (auth)
-
-Replaces the Rust singleton `Config { positions_contract, transmuter_contract, … }` registry with four per-action allowlists implemented as `mapping(address => bool)`:
-
-| Allowlist | Action | Quint registry equivalent |
-|-----------|--------|---------------------------|
-| `managementSources` | `awardManagementPoints` | `positions_contract` only |
-| `affiliateSources`  | `awardAffiliateFee`     | `RevenueDistributor ∪ Transmuter ∪ LtvDisco` |
-| `managerSources`    | `awardManagerFee`       | `LtvDisco` only |
-| `actionSources`     | `awardActionPoints`     | `LiquidationEngine ∪ Governance ∪ …` |
-
-Each toggle is owner-only via `setXxxSource(addr, allowed)` (`PointsSystem.sol:236-271`). This preserves the Rust auth semantic (specific contract addresses only) but lets the port wire multiple peers per role without baking a fixed registry into Config.
-
-### 6.3 Reward token registry
-
-`rewardTokens` is a SET (owner-add-only via `addRewardToken`, owner-remove via `removeRewardToken`). Each registered token has:
-- `rewardTokenRegistered[token]: bool`
-- `redemptionRates[token]: uint256` (DECIMAL_FRACTIONAL; "token units per point")
-
-Adding a token is immediate (owner). Setting/changing its rate goes through the 14-day timelock via `_applyConfigChange("points.redemption_rate", abi.encode(token, newRate))`. Pausing redemptions is either timelocked (`points.paused`) OR governance-direct via `pauseRedemptions(bool)` for an immediate freeze.
-
-Audit Finding #4 fix: `removeRewardToken` provides an off-ramp from the registry — previously append-only. Removing clears the rate AND swap-and-pops the iterable array.
-
-### 6.4 Redemption ledger
+### 6.1 Constants
 
 ```solidity
-mapping(address user => uint256 points) public balances;
-uint256 public totalPointsOutstanding;  // == Σ balances[u]
+uint256 public constant EMISSIONS_PER_EPOCH = 100_000e18;  // MBRN / month, owner ruling
+uint256 public constant EPOCH_DURATION_S    = 30 days;
+uint256 public constant CLASS_BUDGET        = EMISSIONS_PER_EPOCH / 3;
 ```
+Cites `PointsSystem.sol:145-153`. `EMISSIONS_PER_EPOCH` is a named
+constant deliberately, not yet governance-tunable. `CLASS_BUDGET` is
+one third of the epoch emission; the 1-wei division dust
+(`3 * CLASS_BUDGET < EMISSIONS_PER_EPOCH`) is never minted — it simply
+never gets claimed by anyone.
 
-Earning paths (each gated by its allowlist):
+Epoch 0 starts at `epochZero = block.timestamp` (deploy-time
+immutable, `PointsSystem.sol:179,268`); `currentEpoch()` is
+`(block.timestamp - epochZero) / EPOCH_DURATION_S` (`:292-294`).
 
+The old `MANAGEMENT_POINTS_PER_ACTION = 5_000_000` flat-award constant
+(Rust `contracts.rs:2073`) is **deleted** — see §6.3 divergence note.
+
+### 6.2 Actor classes and weight sources
+
+```solidity
+enum Class { Borrower, Lender, RiskManager }
 ```
-_addPoints(user, amount, source):
-    balances[user]          += amount
-    totalPointsOutstanding  += amount
-    emit PointsAwarded(user, amount, source)
+Cites `PointsSystem.sol:185-189`. All weight is CDT-dollar-value
+units (1e18 ≈ $1), so the three classes are commensurable with zero
+oracle calls — every feeder is already CDT-denominated at its source.
+
+| Class | Weight source | Call site | Award hook |
+|---|---|---|---|
+| `Borrower` | debt retired while a position is in a volatility window | `Cdp.sol` → `PointsSystem.onDebtAction` (see §6.3) | `_settle` → `_accrue(Borrower, owner, retired)` (`PointsSystem.sol:466-478`) |
+| `Borrower` | Cdp interest-forward affiliate carve (owner ruling 2026-08-20) | `Cdp.sol.forwardInterestRevenue` (§6.2bis) | `awardAffiliateFee(affiliate, cut, Class.Borrower)` |
+| `Lender` | LtvDisco depositor revenue residual | `LtvDisco.sol` `_claimRevenueInternal` STEP 4 (`LtvDisco.sol:1399-1426`) | `awardLenderRevenue(lender, dollarValue)` (`PointsSystem.sol:357-362`) |
+| `Lender` | Transmuter realized tranche share-price appreciation at exit (owner ruling 2026-08-20, POINTS ONLY) | `Transmuter.sol._realizeAppreciation` (§6.2bis; full spec `specs/verbose/02-tranche-disco-revenue.md` §3.3bis) | `awardLenderRevenue(depositor, realized)` + `awardAffiliateFee(affiliate, realized × fee, Class.Lender)` per registered affiliate |
+| `RiskManager` | LtvDisco manager fee | `LtvDisco.sol` `_claimRevenueInternal` STEP 2 (`LtvDisco.sol:1326-1358`) | `awardManagerFee(manager, dollarValue)` (`PointsSystem.sol:346-351`) |
+| `RiskManager` | curator fee settled by a listed `CuratorVault` | `CuratorVault.settleProtocolPayment` curator leg (§10.1 in `specs/verbose/00-protocol-architecture.md`) | `awardCuratorFee(curator, dollarValue)` (`PointsSystem.sol:382-390`) |
+| `RiskManager` | curator's OWN affiliate leg, a declared share of the curator's own fee (owner ruling 2026-08-20) | `CuratorVault.settleProtocolPayment` affiliate leg (`CuratorVault.sol:569-604`, §6.2bis) | `awardAffiliateFee(affiliate, affCut × scale, Class.RiskManager)` |
+
+`RiskManager` now spans both LtvDisco managers and bonded curators
+(owner ruling 2026-08-19: "curator is risk management class") — the
+prior "TBD, separate workstream" note for curators is resolved.
+
+**Affiliates earn weight by fee value, in the CLASS of the actor whose
+activity generated the fee** (owner ruling 2026-08-19: "affiliates
+should earn fees in the same vein that managers do, by fee, but in the
+class that their affiliate is earning said fee in"). This REVERSES the
+earlier "affiliates keep their CDT fee but earn no emission weight"
+position.
+```solidity
+function awardAffiliateFee(address affiliate, uint256 dollarValue, Class class_) external;
 ```
-Cites `PointsSystem.sol:402-407`.
+`awardAffiliateFee` takes an explicit `class_` parameter
+(`PointsSystem.sol:37-38, 390-400`) because only the CALLER knows
+whose activity generated the fee — the contract cannot infer it.
+**Auth widened 2026-08-20** ("no dormant flows: affiliates paid &
+pointed for borrowing, lending and risk management"): `NotAffiliateSource`
+now gates on `msg.sender ∈ {ltvDisco, cdp, transmuter}` (three immutable
+one-shot-wired peers) **OR** `curatorRegistry.isListed(msg.sender)` — the
+same audited-template trust root `awardCuratorFee` uses, since the
+curator-affiliate caller set (listed vaults) is open-ended by design
+(`PointsSystem.sol:390-396`). `LtvDisco.sol` STEP 3 (`:1360-1397`) pays
+the affiliate split in CDT exactly as before and passes
+`PointsSystem.Class.Lender` (`LtvDisco.sol:1382-1389`): the fee comes
+out of a depositor's revenue claim, so the affiliate earns Lender-class
+weight, same class as the depositor it is skimming from. The two
+formerly-hypothetical call sites are now LIVE (§6.2bis):
+`Cdp.forwardInterestRevenue`'s affiliate carve pays out of a borrower's
+interest slice and passes `Class.Borrower`; `Transmuter._realizeAppreciation`
+pays no funds at all (POINTS ONLY) but passes `Class.Lender` for a
+depositor's realized tranche appreciation. `curatorRegistry.isListed`
+covers a third, non-immutable case: a listed `CuratorVault` reporting
+its own affiliate's cut of the curator's fee, `Class.RiskManager`.
 
-Redemption (`PointsSystem.sol:431-486`):
+**`awardCuratorFee(curator, dollarValue)`** accrues `RiskManager`
+weight for a curator's settled protocol fee (`PointsSystem.sol:46,
+407-415`). Auth is `curatorRegistry.isListed(msg.sender)` — any
+`CuratorVault` the `CuratorRegistry` lists may report its own
+curator's fee, the same owner-audited-template trust root the
+redemption walk already relies on. Reverts `NotListedVault` if the
+registry is unwired (`address(0)`) or the caller is not listed. See
+§10.1 in `specs/verbose/00-protocol-architecture.md` for the
+vault-side call site (`CuratorVault.settleProtocolPayment`, HP-2
+three-way fee split).
 
+Every award hook is best-effort from the caller's side: LtvDisco hooks,
+`Cdp.forwardInterestRevenue`'s per-row affiliate award, EVERY
+`Transmuter._realizeAppreciation` award (depositor and each affiliate
+row, individually), and `CuratorVault`'s `awardCuratorFee` /
+`awardAffiliateFee` calls are all wrapped in `try/catch` and never
+revert the underlying revenue/payment flow. LtvDisco emits
+`PointsCreditFailed(user, amount, isManager)` on failure
+(`LtvDisco.sol:1352-1354, 1389-1391`); `CuratorVault` silently swallows
+the failure (`CuratorVault.sol:596-603`) since both fee legs have
+already paid regardless of whether points credit succeeds; Cdp swallows
+per-row failures inside `forwardInterestRevenue`'s own outer
+`try/catch` (a failure there burns the WHOLE slice, §2.A.4 in
+`01-credit-core.md`, not just the affiliate cut); Transmuter swallows
+per-award failures directly in `_realizeAppreciation` (basis is already
+decremented unconditionally before either award is attempted, so a
+points failure never desyncs `costBasis`).
+
+### 6.2bis Live affiliate call sites added 2026-08-20 ("no dormant flows")
+
+Owner ruling: "affiliates paid & pointed for borrowing, lending and
+risk management" — the three classes now each have a real affiliate
+payment (or points-only equivalent) mechanism, closing every affiliate
+surface that previously registered but never paid:
+
+| Organ | Mechanism | Funds? | Class | Spec |
+|---|---|---|---|---|
+| `Cdp` | `forwardInterestRevenue` affiliate carve: each `_affiliations[pid]` row takes its own fee rate of the interest slice, registration-order clamped to `affiliateFeeMax` | YES — direct CDT `Tokenfactory.send` | `Borrower` | `01-credit-core.md` §2.A.4/§2.A.8 |
+| `Transmuter` | `_realizeAppreciation`: realized tranche share-price appreciation at exit, prorated by cost basis | **NO — points only**, by design (funding it from principal was rejected, see `Transmuter.sol:1430-1474`) | `Lender` | `02-tranche-disco-revenue.md` §3.3bis |
+| `CuratorVault` | curator-declared `curatorAffiliate` takes `curatorAffiliateShareWad` OF THE CURATOR'S OWN fee leg, set via `setCuratorAffiliate` (immediate, no gate — §A4 curator splits are not limitable) | YES — deposit-asset `safeTransfer`, out of the curator's own cut, never the protocol or user cuts | `RiskManager` | `00-protocol-architecture.md` §10.1 |
+
+LtvDisco's affiliate mechanism (`_claimRevenueInternal` STEP 3, §6.2
+above) predates this ruling and is unchanged — it was already live,
+already paid, already pointed. The `Cdp`/`Transmuter`/`CuratorVault`
+rows are what the ruling closed. Also closed the same day:
+`LtvDisco.depositOnBehalf` now registers its passed `affiliate` for the
+recipient instead of silently dropping it (see
+`02-tranche-disco-revenue.md` §2.2).
+
+### 6.3 Borrower class — the volatility-window state machine
+
+PARITY target: Rust `check_volatile_window_and_update`
+(`positions.rs:3895-3934`). State moved from CDP into `PointsSystem`
+per owner ruling (§6 intro).
+
+**Snapshot state** (`PointsSystem.sol:218-227`):
+```solidity
+struct WindowSnap { uint128 initialDebt; bool active; }
+mapping(uint256 positionId => WindowSnap) public windowSnap;
 ```
-redeem(token, points):
-    require !redemptionsPaused                          else RedemptionsArePaused
-    require rewardTokenRegistered[token]                else TokenNotRegistered
-    require points > 0                                  else ZeroPoints
-    require balances[msg.sender] ≥ points               else InsufficientPoints
-    rate := redemptionRates[token]
-    require rate > 0                                    else ZeroRate
-    tokenAmount := mulRatio(points, rate, 1e18)
-    require tokenAmount > 0                             else ZeroRedemption       (Finding #3)
-    unchecked {
-        balances[msg.sender]   -= points
-        totalPointsOutstanding -= points
-    }
-    preBal  := erc20.balanceOf(msg.sender)
-    ok      := safeTransfer(token, msg.sender, tokenAmount)
-    require ok                                          else TokenTransferFailed
-    postBal := erc20.balanceOf(msg.sender)
-    received := postBal - preBal
-    require received ≥ tokenAmount                      else FeeOnTransferDetected (Finding #2)
-    emit PointsRedeemed
+`active` is the `Option` discriminant from Rust
+`Position.vol_window_initial_debt: Option<Uint128>` — debt can
+legitimately be 0, so a bare `initialDebt == 0` check cannot stand in
+for "no snapshot".
+
+**Cdp.sol call sites** — `onDebtAction` runs AFTER interest accrual
+and BEFORE the transaction's own debt mutation, matching the Rust
+insertion points (`positions.rs:701`, `:1483`):
+
+| Call site | Cdp.sol lines |
+|---|---|
+| `repay` | `_accruePosition(p)` at :1948, hook at :1950-1953, LIFO debt drain begins after |
+| `increaseDebt` (3-arg) | accrue at :1474, hook at :1475-1477, segment push after |
+| `increaseDebt` (peg overload) | accrue at :1650-1651, hook at :1652-1653, segment compose after |
+
+`_notifyPoints` (`Cdp.sol:4218-4232`) is the shared forwarder: it
+builds the position's `denoms` array (bounded by
+`MAX_COLLATERAL_ASSETS = 9`, `Cdp.sol:143`) and calls
+`IPointsDebtSource(pointsSystem).onDebtAction(...)` inside a
+`try/catch`, emitting `PointsHookFailed(positionId)` on failure — the
+same best-effort pattern as the LtvDisco hooks (§6.2), so a
+points/tracker failure can never brick a repay or a borrow.
+
+**State machine** (`PointsSystem.sol:337-410`):
+- **Entry**: if `tracker.anyVolatile(denoms)` is true and no snapshot
+  is active, snapshot the pre-action `totalDebt` once
+  (`s.active = true; s.initialDebt = totalDebt`,
+  `positions.rs:3906-3908`). Never overwritten while the streak
+  continues.
+- **Exit**: when no asset is volatile, clear the snapshot
+  unconditionally and award weight iff `initialDebt > currentDebt` — a
+  strict two-point comparison (`positions.rs:3917-3918`,
+  `contracts.rs:480-486`). Owner ruling: **no high-water-mark, no
+  repay-timing requirement** — "as long as the debt ends lower."
+- **DIVERGENCE from Rust**: the award is not the flat 5-point
+  `MANAGEMENT_POINTS_REWARD` (`contracts.rs:2073`) but the debt
+  actually retired, `initialDebt - currentDebt` (owner: "all the
+  points should be weighted on the value moved"). Under a fixed pie
+  (§6.4) the flat award was multi-position sybil bait — split one
+  position into ten and collect ten flat awards; value-moved weighting
+  is split-neutral because the sum of debt retired across N sibling
+  positions equals the debt retired by one.
+- The award lands **retroactively at window exit**: either on the
+  next CDP debt action that runs the hook, or via the permissionless
+  `settleWindow(positionId)` poke.
+
+**`onDebtAction` also cranks the tracker opportunistically**
+(`tracker.observeMany(denoms)`, `PointsSystem.sol:349`), giving the
+Rust "update on price fetch" cadence without a keeper — almost always
+a no-op per §6bis's cadence/floor gates.
+
+**`settleWindow(positionId)`** (`PointsSystem.sol:379-393`) mirrors
+Rust `CheckManagementPoints` (`contracts.rs:2115-2187`): permissionless,
+reverts `StillInVolatileWindow` while any collateral asset is still
+volatile after a fresh crank. Two notes:
+- **Stale-interest overstatement**: debt is read from the CDP's
+  `positionDebt` view, which does not fold in interest accrued since
+  the position's last touch. This can only OVERSTATE `currentDebt`
+  (never understate it), so it can only UNDERSTATE `retired` — a
+  bias against the claimant, never a value-inflation vector.
+  (`PointsSystem.sol:373-375`.)
+- **Deleted-position behavior**: a fully-closed position reads
+  `owner == address(0)` and `debt == 0` from the CDP reader. `_settle`
+  clears the snapshot without awarding (`positionOwner != address(0)`
+  guard, `:406`), matching Rust — the poke had no position to check
+  either.
+
+### 6.4 Claim — the pie IS the cap
+
+```solidity
+function claim(uint256 epoch, Class class_) external nonReentrant returns (uint256 amount) {
+    if (epoch >= currentEpoch()) revert EpochStillOpen(epoch);
+    uint256 w = userWeight[epoch][class_][msg.sender];
+    if (w == 0) revert NothingToClaim();
+    uint256 total = classWeight[epoch][class_];
+    userWeight[epoch][class_][msg.sender] = 0;               // effects before mint
+    amount = MembraneMath.mulRatio(CLASS_BUDGET, w, total);  // floor(B * w / W)
+    if (amount == 0) revert NothingToClaim();
+    classClaimed[epoch][class_] += amount;
+    Tokenfactory.mint(mbrn, msg.sender, amount);
+}
 ```
+Cites `PointsSystem.sol:420-436`. Only **closed** epochs are claimable
+(`epoch < currentEpoch()`) — an open epoch's class weight is still
+moving, so a share computed against it is not final.
 
-**Audit remediations**:
-- Finding #1: `nonReentrant` modifier — the external call to the reward token can re-enter.
-- Finding #2: pre/post `balanceOf` snapshot rejects fee-on-transfer tokens.
-- Finding #3: `tokenAmount == 0` reverts `ZeroRedemption` instead of silently burning points.
+**The pie-is-the-cap argument.** `MembraneMath.mulRatio` is
+`OZMath.mulDiv(n, num, den)` (`lib/Math.sol:53-55`), which floors.
+`_accrue` (`PointsSystem.sol:461-466`) increments `userWeight[e][c][u]`
+and `classWeight[e][c]` by the same amount in the same call, so for
+any closed `(epoch, class)`, `Σ_u userWeight[e][c][u] == classWeight[e][c]
+== W` exactly. Then:
+```
+Σ_u claim_u = Σ_u floor(CLASS_BUDGET * w_u / W) ≤ Σ_u (CLASS_BUDGET * w_u / W)
+            = CLASS_BUDGET * (Σ_u w_u) / W = CLASS_BUDGET
+```
+so the per-`(epoch, class)` sum of all claims can never exceed
+`CLASS_BUDGET`, structurally — no separate supply-cap check is needed.
+This is why the Rust `total_mbrn_distribution <= max` check
+(`contracts.rs:744-805`, `ClaimMBRN`) is **not reinstated**: it is
+superseded by the claim formula itself. Unclaimed rounding dust and
+zero-activity epochs simply never mint (`classClaimed` bookkeeping is
+informational, not enforcement — the formula is the enforcement).
 
-### 6.5 Entry points (PointsSystem)
+Emissions are **lazily minted**: `PointsSystem` holds MBRN's
+`MINTER_ROLE` (granted at deploy) and never pre-funds a balance;
+`Tokenfactory.mint` is only ever called from inside `claim`.
 
-| Entry | Auth | State writes | Reentrancy |
-|-------|------|--------------|------------|
-| `setManagementSource(c, b)` | owner | flip allowlist entry | non-reentrant (no token interaction) |
-| `setAffiliateSource(c, b)` | owner | flip | — |
-| `setManagerSource(c, b)` | owner | flip | — |
-| `setActionSource(c, b)` | owner | flip | — |
-| `addRewardToken(t)` | owner | register | — |
-| `removeRewardToken(t)` | owner | unregister + swap-and-pop array | — |
-| `awardManagementPoints(user)` | `managementSources[caller]` | `_addPoints(user, 5_000_000, "management")` | NOT `nonReentrant` (intra-protocol callback) |
-| `awardAffiliateFee(aff, $)` | `affiliateSources[caller]` | `_addPoints(aff, $, "affiliate")` if $>0 | NOT `nonReentrant` |
-| `awardManagerFee(mgr, $)` | `managerSources[caller]` | `_addPoints(mgr, $, "manager")` if $>0 | NOT `nonReentrant` |
-| `awardActionPoints(u, p)` | `actionSources[caller]` | `_addPoints(u, p, "action")` if p>0 | NOT `nonReentrant` |
-| `redeem(token, points)` | open | burn points + transfer token | `nonReentrant` |
-| `pauseRedemptions(bool)` | governance (immediate) | `redemptionsPaused := b` | — |
-| `_applyConfigChange(fieldId, abi)` | timelock | `points.redemption_rate` OR `points.paused` | — |
+`pendingReward(epoch, class_, user)` (`PointsSystem.sol:445-453`) is
+the read-only preview of what `claim` would pay; for the still-open
+epoch this is an estimate that shrinks as other actors accrue weight
+in the same class.
 
-Cites `PointsSystem.sol:236-558`.
+### 6.5 Auth model — immutables, one-shot, no owner
 
-### 6.6 Invariants (PointsSystem)
+No `owner`, no `governance`, no timelock. Five privileged relationships,
+all fixed once:
 
-⟦P1⟧ **inv_balance_total_eq_sum** `(ghost, log)` — `totalPointsOutstanding == Σ balances[u]`. Held by `_addPoints` writing both fields in one SSTORE pair, and by `redeem` decrementing both atomically inside the `unchecked` block. Library entry at `PointsSystemInvariants.sol:31-41`.
+| Field | Set | Guard |
+|---|---|---|
+| `mbrn` (immutable) | constructor | — |
+| `epochZero` (immutable) | constructor, `= block.timestamp` | — |
+| `deployer` (immutable) | constructor, `= msg.sender` | only ever used to gate `initialize` |
+| `cdp` | `initialize` | `NotDeployer` / `AlreadyInitialized` / `ZeroAddress` |
+| `ltvDisco` | `initialize` | same |
+| `transmuter` | `initialize` | same |
+| `volTracker` | `initialize` | same |
+| `curatorRegistry` | `initialize` | same |
 
-⟦P2⟧ **inv_management_points_constant** `(cheap, revert, wired)` — `MANAGEMENT_POINTS_PER_ACTION == 5_000_000`. Guards against constant shadowing.
+`initialize(cdp_, ltvDisco_, transmuter_, volTracker_, curatorRegistry_)`
+(`PointsSystem.sol:316-337`, now **5-arg** — `transmuter_` added
+2026-08-20 alongside the Lender-class appreciation-points hooks,
+§6.2bis; `curatorRegistry_` was the prior addition, alongside the
+curator-fee award hook) is deployer-gated and callable exactly once
+(`cdp != address(0)` guards re-entry into wiring). After it runs, the
+contract has **no privileged surface at all** — `onDebtAction` is
+`NotCdp`-gated, `awardManagerFee` is `NotLtvDisco`-gated,
+`awardLenderRevenue` is gated on `msg.sender ∈ {ltvDisco, transmuter}`
+(§6.2), `awardAffiliateFee` is `NotAffiliateSource`-gated on
+`{ltvDisco, cdp, transmuter}` **or** `curatorRegistry.isListed(msg.sender)`
+(§6.2/§6.2bis), `awardCuratorFee` is gated on
+`curatorRegistry.isListed(msg.sender)` (§6.2), and every other external
+(`claim`, `settleWindow`, the views) is open.
 
-⟦P3⟧ **inv_owner_governance_distinct** `(cheap, revert, wired)` — `owner ≠ governance ∧ owner ≠ 0 ∧ governance ≠ 0`.
+**Removed rails, explicitly, per owner ruling 2026-08-19**: the
+four per-action allowlists (`managementSources`, `affiliateSources`,
+`managerSources`, `actionSources`) and their `setXxxSource` toggles;
+the reward-token registry (`addRewardToken` / `removeRewardToken`,
+`redemptionRates`); the redemption ledger (`balances`,
+`totalPointsOutstanding`, `redeem`); `pauseRedemptions`; and the
+`_applyConfigChange("points.redemption_rate" | "points.paused", …)`
+timelock branches. None of these exist in the rewritten contract.
+`Cdp.setPointsSystem` (`Cdp.sol:929-934`) is the CDP-side mirror of
+the same one-shot-wiring shape: owner-gated, reverts
+`AlreadyInitialized` once set.
 
-⟦P4⟧ **inv_authority_registry_enforced** `(structural)` — witnessed by `NotManagementSource`, `NotAffiliateSource`, `NotManagerSource`, `NotActionSource` reverts in each award path.
+### 6.6 Invariants (PointsSystem) — replaces the old §6.6
 
-⟦P5⟧ **inv_no_unilateral_capital_loss_path_PS** — composite (degenerates to P3 because the Rust `total_mbrn_distribution / max` cap is dropped per port-spec).
+The old ledger invariants (P1 balance-total-eq-sum, P4
+authority-registry-enforced over four allowlists, P5's dependence on
+a dropped MBRN cap) do not carry over — there is no balance ledger
+and no allowlist registry left to protect. New library predicates:
 
-**Runtime status**: wired via `_checkInvariants()` (`PointsSystem.sol:572-592`). Tail-called after every state-changing external.
+⟦PS-inv1⟧ **inv_class_weight_eq_sum** `(ghost, log)` —
+`classWeight[e][c] == Σ_u userWeight[e][c][u]` for every `(epoch,
+class)`. Held structurally by `_accrue` writing both in one call
+(`PointsSystem.sol:461-466`) and by `claim` zeroing only the caller's
+`userWeight` entry without touching `classWeight` (the total is a
+running sum, not a live re-derivation). This is the load-bearing fact
+behind §6.4's pie-is-the-cap argument.
+
+⟦PS-inv2⟧ **inv_claimed_le_budget** `(cheap, structural)` —
+`classClaimed[e][c] ≤ CLASS_BUDGET` for every `(epoch, class)`.
+Follows from PS-inv1 plus the floor-division argument in §6.4; not
+separately enforced by a revert (there is nothing to enforce — the
+formula cannot produce a violation).
+
+⟦PS-inv3⟧ **inv_claim_le_pro_rata** `(cheap, structural)` — a single
+`claim` never pays more than `mulRatio(CLASS_BUDGET, w, total)` for
+the caller's own `w` at call time; `w` is zeroed before the mint
+(`PointsSystem.sol:429-430`), so re-entrant or repeated claims in the
+same epoch cannot double-pay. Witnessed by `nonReentrant` +
+effects-before-interaction ordering.
+
+⟦PS-inv4⟧ **inv_no_owner_no_privileged_surface** `(structural)` —
+grep-clean: no `onlyOwner`, no `Ownable`, no governance address, no
+`_applyConfigChange` call in `PointsSystem.sol`. Supersedes the old
+P3 (`inv_owner_governance_distinct`) — there is no owner/governance
+pair to keep distinct because neither role exists.
+
+**What died and why**: P1 (balance-ledger sum) — no balance ledger.
+P2 (`MANAGEMENT_POINTS_PER_ACTION` constant) — constant deleted, the
+award is now value-moved (§6.3). P3 (owner≠governance) — no owner or
+governance. P4 (allowlist-enforced auth) — replaced by PS-inv4's
+stronger claim (no privileged surface to gate). P5 (composite
+capital-loss witness tied to the dropped MBRN cap) — replaced by
+PS-inv2, which is a real structural bound rather than a runtime check
+of a since-deleted field.
+
+**Runtime status**: no `_checkInvariants()` defensive call in the
+new contract — the bounds are structural (PS-inv1/2/3 hold by
+construction of `_accrue`/`claim`, not by a post-condition revert).
+
+---
+
+## 6bis. VolatilityTracker (new)
+
+`contracts/VolatilityTracker.sol` — per-asset realized-volatility ring
+buffer and the "volatile window" predicate consumed by `PointsSystem`
+(§6.3). Un-suspended 2026-08-19 with narrow scope; see
+`specs/OPEN_QUESTIONS.md` §3 for the suspension/un-suspension history.
+It is a **separate contract**, not CDP state, for two reasons
+(`VolatilityTracker.sol:29-36`): `Cdp.sol` is already ~50,177 B against
+EIP-170's 24,576 B ceiling and cannot absorb new bytecode; and every
+CDP price-fetch helper (`_resolvePrices`, `Cdp.sol:4170`;
+`_resolvePricesView`, `Cdp.sol:4531`) is `internal view`, so it
+literally cannot host a storage write — Rust's
+"update inside the price-fetch path" cadence is unrepresentable at the
+fetch site in Solidity.
+
+PORT OF the CosmWasm tracker living inside the CDP contract: Rust
+`CollateralVolatility { index, volatility_list, raw_volatility_list }`
+(`membrane-core/contracts/cdp/src/state.rs:91-98`), `VOLATILITY` /
+`STORED_PRICES` maps (`state.rs:147-148`), update path
+(`query.rs:402-434`), `VOLATILITY_LIST_LIMIT = 48` (`query.rs:25`),
+predicate `is_in_volatile_window` (`positions.rs:3871-3889`).
+
+### 6bis.1 Storage layout
+
+```solidity
+struct VolState {
+    uint8  count;          // live samples, saturating at 48
+    uint8  head;            // next write index, mod VOLATILITY_LIST_LIMIT
+    uint48 lastSampledAt;   // timestamp of most recent sample
+    uint64 sum;              // running sum of live samples
+    uint128 storedPrice;    // last observed price (Rust STORED_PRICES)
+}
+mapping(bytes32 asset => VolState) public volStateOf;              // 1 slot/asset
+mapping(bytes32 asset => uint256[6]) private _samples;             // 6 slots/asset, 8×uint32 packed each
+
+struct EwmaState { uint128 ewShort; uint128 ewLong; }
+mapping(bytes32 asset => EwmaState) public ewmaOf;                  // 1 slot/asset — relative-arm state (§6bis.3)
+```
+Cites `VolatilityTracker.sol:158-190`. An observation costs exactly 2
+SSTOREs (one header slot + one packed sample slot) regardless of ring
+depth — the O(1) replacement for Rust's `remove(0)` shift, which would
+cost up to 48 SSTOREs per observation in Solidity
+(`VolatilityTracker.sol:40-47`) — plus one more SSTORE for the EWMA
+pair on every SAVED sample (`:326-336`). `sum` is bounded by
+`48 * type(uint32).max ≈ 2.06e11`, so `uint64` cannot overflow.
+
+### 6bis.2 The 1% floor + 1-hour cadence
+
+Two independent gates on `_observe` (`VolatilityTracker.sol:268-350`):
+
+- **`MIN_SAMPLE_MOVE = 10_000`** (1e6-scaled, i.e. 1%): a sample is
+  only SAVED when `|new - stored| / stored ≥ 1%`. Sub-1% drift
+  accumulates against the anchored `storedPrice` until it crosses the
+  floor, then records as one sample — the stored price is only
+  advanced on a save, not on every observation. Owner ruling: "if the
+  price isn't more than 1% different we don't save the sample." This
+  is the primary anti-manipulation property: every live sample is
+  ≥ 1%, so a flood-the-buffer-with-dust-moves attack (cf. the Inverse
+  Finance sampling exploit, 2022-04-02) is structurally dead — no
+  sample, and therefore no predicate arm, can ever fire on a sub-1%
+  move.
+- **`MIN_SAMPLE_INTERVAL_S = 1 hours`**: at most one sample per asset
+  per hour, so the 48 slots span ≥ 48h of real history and the CDP
+  hot path almost never pays the sample-write gas — only the first
+  qualifying touch in an hour writes.
+
+Both are `constant`; there is no owner path to change either.
+
+### 6bis.3 Predicate (REPLACED — owner re-ruling 2026-08-20)
+
+```solidity
+uint32 public constant SPIKE_ABS_MOVE   = 20_000;  // 2% — absolute arm
+uint64 public constant STALENESS_GATE_S = 48 hours; // whole-predicate staleness gate
+uint8  public constant MIN_SAMPLES_LIVE = 8;        // relative-arm warm-up floor
+
+function isVolatile(bytes32 asset) public view returns (bool) {
+    VolState memory s = volStateOf[asset];
+    if (s.count == 0) return false;
+    if (block.timestamp - uint256(s.lastSampledAt) > STALENESS_GATE_S) return false;
+
+    // Absolute arm — depeg / outsized single move.
+    uint32 latest = _sampleAt(asset, _lastIndex(s.head));
+    if (latest >= SPIKE_ABS_MOVE) return true;
+
+    // Relative arm — self-calibrating short-vs-long vol ratio.
+    if (s.count < MIN_SAMPLES_LIVE) return false;
+    EwmaState memory e = ewmaOf[asset];
+    return uint256(e.ewShort) * 4 > uint256(e.ewLong) * 5;   // ewShort/ewLong > 1.25, division-free
+}
+function anyVolatile(bytes32[] calldata assets) external view returns (bool);  // ANY qualifies
+```
+Cites `VolatilityTracker.sol:112-134` (constants), `:381-394`
+(predicate). **DELIBERATE DIVERGENCE from Rust** `is_in_volatile_window`
+(`positions.rs:3871-3889`, `latest > buffer mean`) — the mean rule was
+a straight parity port through 2026-08-19, then RETIRED after the
+cross-asset study in §6bis.5 showed it is scale-free noise (~30% of
+hours flagged at 13-15% precision on every asset regardless of how
+volatile that asset actually is). The shipped predicate is a
+**staleness gate + two independent arms**, evaluated in order:
+
+1. **Staleness gate** — `block.timestamp - lastSampledAt > 48h` closes
+   the window unconditionally before either arm runs. Bounds every
+   window's tail to 48h past the last qualifying move; kills the
+   "frozen-open" pathology where a starved buffer holds a stale flag
+   indefinitely (§6bis.5).
+2. **Absolute arm** — the most recently SAVED move is `≥ 2%`
+   (`SPIKE_ABS_MOVE`). The depeg alarm: a slow-moving collapse (DAI's
+   real 5.6% depeg, §6bis.5) does not generate enough saved samples
+   fast enough to move the relative arm, but a single `≥2%` saved move
+   is volatile for ANY asset regardless of sample history depth.
+3. **Relative arm** — `ewShort * 4 > ewLong * 5` (division-free
+   `ewShort/ewLong > 1.25`), gated on `count ≥ MIN_SAMPLES_LIVE = 8` so
+   a young buffer's short EWMA has a meaningful baseline before it can
+   fire. The self-calibrating detector: an asset's OWN short-run vol
+   elevated against its OWN long-run vol, rather than one fixed
+   cross-asset threshold.
+
+**EWMA maintenance** (`_ewmaStep`, `VolatilityTracker.sol:464-471`):
+`ew += (x - ew) >> gainShift`, signed, applied once per SAVED sample.
+`ewShort` uses `gainShift = 3` (~6-save half-life); `ewLong` uses
+`gainShift = 6` (~44-save half-life). **Seeding**: on an asset's first
+saved sample (`s.count == 0` at write time), BOTH `ewShort` and
+`ewLong` are seeded directly to that sample rather than starting from
+zero (`VolatilityTracker.sol:328-330`) — seeding from zero would let
+the short EWMA converge faster than the long one and fire the ratio
+arm spuriously through a young buffer's entire warm-up (the ratio
+would read `>1` on the way up from two different zeros, not because
+the asset is actually more volatile short-term).
+
+Sample-value semantics (raw fractional move, 1e6-scaled, saved only on
+`≥1%`, at most one per hour) are UNCHANGED from §6bis.2 — only the
+boolean predicate reading the derived ring/EWMA state changed. The
+arithmetic mean (`s.sum / s.count`) is still maintained and exposed via
+`meanVolatility` for views, but `isVolatile` no longer reads it at all.
+A position is in-window if ANY collateral asset qualifies
+(`positions.rs:3875`, `PointsSystem.sol` consumer at `:419`).
+
+### 6bis.4 Divergences from Rust (all deliberate, all documented at `VolatilityTracker.sol:38-80`)
+
+1. **O(1) ring, not shifting FIFO** — §6bis.1.
+2. **`MIN_SAMPLE_MOVE` save-floor** (owner ruling) — §6bis.2. Not
+   present in the Rust reference at all; a genuinely new safety
+   property, not a behavioral gap.
+3. **`index` / `volatility_list` (the "speed" list) not ported.** In
+   Rust these feed ONLY the supply-cap damping in `rates.rs:737-748`,
+   never the window predicate — the predicate reads
+   `raw_volatility_list` exclusively (`positions.rs:3876`,
+   `query.rs:1068`). Porting them into a points contract that has no
+   supply-cap concept would be dead weight.
+4. **Predicate replaced wholesale** (owner re-ruling 2026-08-20,
+   cross-asset study — §6bis.5). Not a Rust-parity divergence in the
+   usual sense: the earlier port (`latest > buffer mean`) WAS a
+   faithful parity port of `is_in_volatile_window`, and is now
+   understood to be structurally noisy rather than a parity target
+   worth preserving. The ring buffer, its running `sum`, and
+   `meanVolatility` all SURVIVE unchanged for views and the sample
+   pipeline (§6bis.1) — only the boolean predicate that reads them
+   changed.
+
+### 6bis.5 Empirical note — window openness and the cross-asset predicate study
+
+**2026-08-19 (BTC/ETH, motivated the re-examination).** Internal
+simulation replaying Coinbase hourly OHLC 2022-2025 for BTC and ETH
+through the then-current mean-rule predicate: the volatile window was
+open roughly **30% of hours** for both assets, and roughly **80% of
+open-time was "frozen carry"** — open with no new sample saved since
+the window opened (price drifting within the 1% floor of the last
+anchor). A scale-free rule behaving near-identically on two
+differently-volatile assets is what prompted the larger study below.
+
+**2026-08-20 (cross-asset study, owner re-ruling).** Replaying
+Coinbase hourly data 2023→2026-08 through candidate predicates across
+DOGE, SOL, ETH, BTC, LINK, CBETH-ETH, USDT, and DAI — a ~3x range of
+realized volatility from majors down to a wrapped-ETH pair and two
+stablecoins:
+- The **mean rule** (`latest > buffer mean`) fires on **~30% of
+  hours** at **13-15% precision** on EVERY asset in the set — scale-free
+  noise, not a volatility signal: precision does not improve on calmer
+  assets the way a useful detector's should.
+- A **flat absolute threshold alone** swings from **0% to 16%**
+  flagged-hours depending on the asset — no single cutoff works across
+  a DOGE-to-USDT vol range.
+- The **gated EWMA ratio** (`ewShort/ewLong > 1.25`,
+  `MIN_SAMPLES_LIVE`-gated) flags **~2% of hours** at **89-98%
+  precision** across the full 3x vol range — self-calibrating per
+  asset, unlike either rule above.
+- **DAI's real 5.6% depeg was invisible to the pure ratio arm** — a
+  slow-moving stablecoin collapse does not produce enough saved
+  samples fast enough to move the EWMA pair. This is why the
+  **absolute arm** (`SPIKE_ABS_MOVE = 2%`) exists alongside the ratio:
+  it catches the depeg the ratio structurally cannot.
+- A **starved ratio-pair buffer froze the naive flag ON for months**
+  in the backtest — an asset whose sampling starves keeps whatever
+  `isVolatile` value it last computed, indefinitely. Measured
+  **80-99% of the mean rule's "open" time was stale carry**. This is
+  why the **staleness gate** (`STALENESS_GATE_S = 48h`) sits in front
+  of both arms in §6bis.3.
+
+Net: `isVolatile` moved from a noisy, always-flagging-somewhere mean
+comparison to a ~2%-of-hours, high-precision detector with an explicit
+depeg backstop and an explicit staleness bound. 48 ring slots still
+span **roughly two weeks** of *sample* memory rather than 48 hours of
+*wall-clock* memory in a slow market (most hours produce no sample at
+all) — that framing from the 2026-08-19 note is unaffected by the
+predicate swap, since it describes the sample pipeline (§6bis.1-2),
+not the predicate that reads it.
 
 ---
 
 ## 7. State variables (consolidated table)
 
-Already enumerated per-contract in §1.6, §2.1, §3.3, §4.1, §5.3, §6.4.
+Already enumerated per-contract in §1.6, §2.1, §3.3, §4.1, §5.3, §6.1/§6.3/§6bis.1.
 This section serves as a cross-cutting index.
 
 | Contract | Slot | Type | Hot path |
@@ -1035,18 +1490,19 @@ This section serves as a cross-cutting index.
 | Vesting | `_allocations`, `_schedules`, `oldMbrnReceived`, `mintedMbrn`, `totalOldMbrn` | mapping + scalars | `addVestedTransmutation`, `withdrawVestedUnlocked` |
 | Acquisition | `_userDeposits`, `_currentAcquisitionWindow`, `_acquisitionState` | mapping + structs | `submitDeposit`, `accruePool`, `claim` |
 | SystemDiscounts | `timedPeriod` | struct | `getDiscountFor` (read) |
-| PointsSystem | `balances`, `redemptionRates`, allowlists | mapping | `_addPoints`, `redeem` |
+| PointsSystem | `classWeight`, `userWeight`, `classClaimed`, `windowSnap` | mapping | `_accrue`, `onDebtAction`, `claim` |
+| VolatilityTracker | `volStateOf`, `_samples` | mapping | `_observe` (via `observe`/`observeMany`) |
 
 ---
 
 ## 8. Entry points (consolidated table)
 
-Already enumerated per-contract in §1.7, §2.6, §3.4, §4.5, §5.4, §6.5.
+Already enumerated per-contract in §1.7, §2.6, §3.4, §4.5, §5.4, §6.4/§6.5.
 Cross-cutting predicates of interest:
 
-- **No entry mints capital it does not own**: Vesting mints MBRN under its `MINTER_ROLE`; Acquisition mints under `Tokenfactory.mint`. PointsSystem TRANSFERS reward tokens — never mints.
-- **No entry transfers user funds without unwinding precondition checks first**: the CEI ordering (`balances` decrement before `transfer`) in `PointsSystem.redeem` is the canonical example.
-- **All timelocked config goes through `_applyConfigChange`**: a single override hook per contract; the inherited `MembraneAccessControl.executeConfigChange` enforces the 14-day timelock.
+- **No entry mints capital it does not own**: Vesting mints MBRN under its `MINTER_ROLE`; Acquisition mints under `Tokenfactory.mint`. PointsSystem also mints MBRN under `MINTER_ROLE`, but only ever lazily inside `claim`, bounded per `(epoch, class)` by `CLASS_BUDGET` (§6.4's pie-is-the-cap argument) — it never pre-funds a balance and never transfers a reward token (the old multi-token `redeem` path is deleted).
+- **No entry transfers user funds without unwinding precondition checks first**: CEI ordering (`userWeight[msg.sender]` zeroed before the mint) in `PointsSystem.claim` is the current canonical example, replacing the deleted `PointsSystem.redeem`.
+- **All timelocked config goes through `_applyConfigChange`**: a single override hook per contract; the inherited `MembraneAccessControl.executeConfigChange` enforces the 14-day timelock. `PointsSystem` and `VolatilityTracker` are exceptions — neither has a timelock, an owner, or governance; both are immutables/constants plus (for PointsSystem) a deployer-gated one-shot `initialize` (§6.5).
 
 ---
 
@@ -1108,9 +1564,33 @@ interface ILtvDiscoForAcquisition {
 
 `submitDeposit` forwards into Disco synchronously when any of the three address params is non-zero. The deposit's `disco_deposit_id_set` flag is the linchpin of the clawback predicate (§4.4).
 
-### 9.5 PointsSystem ← {CDP, Transmuter, LtvDisco, RevenueDistributor, LiquidationEngine, Governance}
+### 9.5 PointsSystem ← {CDP, LtvDisco, Transmuter, listed CuratorVaults}, PointsSystem → VolatilityTracker
 
-These organs CALL INTO PointsSystem via the `IPointsAwardable` interface (`PointsSystem.sol:22-47`). The authorization is by allowlist — each role has its own mapping. The Quint spec's `claim_check` SubMsg/reply pattern is dropped (`PointsSystem.sol:102-104`): EVM contracts call `awardXxx` synchronously from within their own action; there is no two-phase block-time check.
+**REWORKED 2026-08-19, widened 2026-08-20 ("no dormant flows").** Three
+immutable one-shot peers plus one open-ended trust-rooted set call into
+`PointsSystem` now (§6.2/§6.2bis): `Cdp.sol` calls `onDebtAction`
+(`IPointsDebtSource`, `PointsSystem.sol:54-61`), `NotCdp`-gated, AND
+(new) `awardAffiliateFee` from `forwardInterestRevenue`'s affiliate
+carve, `Class.Borrower`; `LtvDisco.sol` calls `awardManagerFee` /
+`awardLenderRevenue` / `awardAffiliateFee` (`IPointsAwardable`,
+`PointsSystem.sol:21-47`), all gated on the immutable `ltvDisco` peer;
+`Transmuter.sol` (new) calls `awardLenderRevenue` / `awardAffiliateFee`
+from `_realizeAppreciation` on every share-burning exit
+(`exitVault`/`drawForLiquidation`/`repayUserDebt`), `Class.Lender`,
+POINTS ONLY (no funds move on this call site — §6.2bis); any
+`CuratorRegistry`-listed `CuratorVault` calls `awardCuratorFee` AND
+(new) `awardAffiliateFee` with `Class.RiskManager` from
+`settleProtocolPayment`'s two fee legs. Every call site is
+`try/catch`-wrapped by the caller (§6.2/§6.2bis, §6.3) so a
+PointsSystem revert can never brick a repay, a borrow, a revenue claim,
+a tranche exit, or a vault settlement. The Quint spec's `claim_check`
+SubMsg/reply pattern remains dropped: calls are synchronous, no
+two-phase block-time check.
+
+`PointsSystem` in turn calls OUT to `VolatilityTracker`
+(`IVolWindowSource.anyVolatile` / `observeMany`,
+`PointsSystem.sol:65-68,437,442,444,479-481`) — the only consumer of
+the new tracker contract (§6bis).
 
 ### 9.6 Vesting → MBRN token (mint authority)
 
@@ -1175,11 +1655,11 @@ Vesting wires forwarders for recipients to claim staking rewards on the vesting 
 | A11 | `|trTotal - wTotal| ≤ 1` rate-assurance | cheap | revert | **wired** (production runtime) |
 | D4-D5 | SystemDiscounts timed-window cap (≤ 1e18) | cheap | revert | `setDiscountPeriod` |
 | D7 | `owner ≠ governance` | cheap | revert | construction |
-| P1 | `totalPointsOutstanding == Σ balances[u]` | ghost | log | atomic-pair writes |
-| P2 | `MANAGEMENT_POINTS_PER_ACTION == 5_000_000` | cheap | revert | **wired** |
-| P3 | `owner ≠ governance ≠ 0` | cheap | revert | **wired** |
-| P4 | Per-action auth gates | structural | revert | per-entry |
-| P5 | Composite (= P3 in the port) | cheap | revert | **wired** |
+| PS-inv1 | `classWeight[e][c] == Σ_u userWeight[e][c][u]` | ghost | log | atomic-pair writes (`_accrue`) |
+| PS-inv2 | `classClaimed[e][c] ≤ CLASS_BUDGET` | cheap | structural | follows from PS-inv1 + floor-division |
+| PS-inv3 | Single `claim` pays ≤ pro-rata share; no double-pay | cheap | structural | `nonReentrant` + zero-before-mint |
+| PS-inv4 | No owner/governance address exists on `PointsSystem` or `VolatilityTracker` | structural | grep-clean | constants/immutables only |
+| (P1–P5 retired 2026-08-19 — see §6.6 "What died and why") | | | | |
 
 ---
 
@@ -1241,14 +1721,18 @@ Resolution per `specs/OPEN_QUESTIONS.md:148-158`: Solidity port uses
 `* 3600` (the docstring's intent). Parameter name `durationHours` makes
 the unit unambiguous (`SystemDiscounts.sol:186-201`).
 
-### 11.6 PointsSystem Findings #1, #2, #3, #4
+### 11.6 (superseded 2026-08-19) PointsSystem Findings #1, #2, #3, #4
 
-- **#1**: `redeem` made an external token call. Fix: `nonReentrant`.
-- **#2**: fee-on-transfer tokens shorted users. Fix: pre/post `balanceOf` snapshot rejects deliveries `< tokenAmount`.
-- **#3**: `mulRatio(points, rate, 1e18)` could floor to zero (low rate + small `points`), burning points for nothing. Fix: `ZeroRedemption` revert.
-- **#4**: `rewardTokens` was append-only. Fix: `removeRewardToken` clears the rate + swap-and-pops the iterable array.
+**SUPERSEDED.** These findings applied to the multi-token `redeem` /
+reward-token-registry design, which is deleted in the 2026-08-19
+rewrite (§6). There is no external reward-token transfer left in
+`PointsSystem` to re-enter, no fee-on-transfer surface, and no
+reward-token registry to go stale. Kept here for history only:
 
-Each finding is referenced in `PointsSystem.sol:185-194, 424-481, 290-334`.
+- **#1** (was): `redeem` made an external token call. Fix was `nonReentrant`. `claim` (the successor entry) keeps `nonReentrant` regardless — it mints MBRN via `Tokenfactory.mint`, still an external call worth guarding.
+- **#2** (was): fee-on-transfer tokens shorted users on `redeem`. Moot — `claim` mints MBRN directly, no ERC20 `transfer` involved.
+- **#3** (was): `mulRatio(points, rate, 1e18)` could floor to zero, burning points for nothing. The successor formula (`mulRatio(CLASS_BUDGET, w, total)` in `claim`) has the analogous zero-floor case still guarded by `NothingToClaim` (`PointsSystem.sol:431`).
+- **#4** (was): `rewardTokens` was append-only. Moot — no reward-token registry exists.
 
 ---
 
@@ -1288,18 +1772,20 @@ straight-line arithmetic), **moderate** (cross-organ read + inductive),
 | VO-D1 | `getDiscountFor(u) ≤ 1e18` (timed-window discount is the only nonzero path) | `getDiscountFor` | trivial |
 | VO-D3 | `setDiscountPeriod` produces `endTime = start + hours * 3600` (OQ#6) | `setDiscountPeriod` | trivial |
 | VO-D4 | `clearDiscountPeriod` requires past expiry | `clearDiscountPeriod` | trivial |
-| VO-P1 | `totalPointsOutstanding == Σ balances[u]` after every entry | `_addPoints`, `redeem` | moderate |
-| VO-P2 | `redeem` never delivers fewer than `tokenAmount` (Finding #2) | `redeem` | routine |
-| VO-P3 | `redeem` never burns points without commensurate payout (Finding #3) | `redeem` | trivial |
-| VO-P4 | `redeem` is reentry-safe (Finding #1) | `redeem` | hard |
-| VO-P5 | Each award path requires its specific allowlist | `awardManagementPoints`, `awardAffiliateFee`, `awardManagerFee`, `awardActionPoints` | trivial |
-| VO-P6 | `removeRewardToken` makes future `redeem(token)` revert `TokenNotRegistered` (Finding #4) | `removeRewardToken`, `redeem` | trivial |
+| VO-P1 | `classWeight[e][c] == Σ_u userWeight[e][c][u]` after every `_accrue` | `onDebtAction`/`_settle`, `awardManagerFee`, `awardLenderRevenue` | moderate |
+| VO-P2 | `claim` never pays more than `mulRatio(CLASS_BUDGET, w, total)`; per-`(epoch,class)` sum over all claimants ≤ `CLASS_BUDGET` | `claim` | routine |
+| VO-P3 | `claim` zeroes `userWeight` before minting (no double-claim / no reentrant double-pay) | `claim` | trivial |
+| VO-P4 | `onDebtAction` restricted to `cdp`; `awardManagerFee`/`awardLenderRevenue` restricted to `ltvDisco` | `onDebtAction`, `awardManagerFee`, `awardLenderRevenue` | trivial |
+| VO-P5 | Window entry snapshots pre-action debt exactly once per continuous in-window streak; exit clears unconditionally and awards iff `initialDebt > currentDebt` | `onDebtAction`, `settleWindow`, `_settle` | moderate |
+| VO-P6 | `initialize` is deployer-gated and callable exactly once; no privileged surface exists afterward | `initialize` | trivial |
 | VO-X1 | Cross-organ: Governance pulling `votingPowerOf` from Staking returns a stake-weighted value | `IStakingVotingPower.votingPowerOf`, `Staking.votePower` | moderate |
 | VO-X2 | (retired Phase O Stream 7) SystemDiscounts no longer pulls from Staking; the cross-organ obligation is moot. | — | — |
 | VO-X3 | Cross-organ: Acquisition's Disco-forward in `submitDeposit` cannot re-enter Acquisition's state-mutating paths | `submitDeposit`, `ILtvDiscoForAcquisition.depositOnBehalf` | hard |
 | VO-X4 | Cross-organ: Vesting forwarders cannot bypass `isRecipient` gate by reentry | `claimFeesForRecipient`, `submitProposal`, `castVote` | hard |
-| VO-X5 | Cross-organ: PointsSystem award paths do not require `nonReentrant` because the allowlist guarantees the caller is a known protocol contract — formalize that the allowlist is the proof obligation, not reentry | `awardManagementPoints`, `awardAffiliateFee`, `awardManagerFee`, `awardActionPoints` | hard |
+| VO-X5 | Cross-organ: PointsSystem award/hook paths do not require `nonReentrant` because the `NotCdp`/`NotLtvDisco` gate guarantees the caller is the one wired protocol contract — formalize that the gate is the proof obligation, not reentry. The caller (`Cdp.sol._notifyPoints`, `LtvDisco.sol` STEP 2/STEP 4) wraps the call in `try/catch` regardless, so a PointsSystem-side revert cannot propagate. | `onDebtAction`, `awardManagerFee`, `awardLenderRevenue` | hard |
 | VO-X6 | Cross-organ: Acquisition rate-assurance with the Transmuter is a one-step bisimulation: every Acquisition `submitDeposit/withdraw` is mirrored by a Transmuter `acquisitionDepositTotal` write within the same transaction | `submitDeposit`, `withdraw`, `_assertAcquisitionRateAssurance` | hard |
+| VO-X7 | Cross-organ: `PointsSystem.onDebtAction` reads `totalDebt` as the CDP's pre-mutation debt (accrue-then-hook-then-mutate ordering in `repay`/`increaseDebt`×2), so a single tx cannot inflate its own window snapshot | `Cdp.sol` repay/increaseDebt call sites, `PointsSystem.onDebtAction` | moderate |
+| VO-X8 | Cross-organ: `PointsSystem.onDebtAction`/`settleWindow` crank `VolatilityTracker.observeMany` before reading the predicate, so a stale (never-sampled) asset cannot silently gate a window closed | `onDebtAction`, `settleWindow`, `VolatilityTracker.observeMany` | routine |
 
 ---
 
@@ -1310,13 +1796,14 @@ straight-line arithmetic), **moderate** (cross-organ read + inductive),
 - `contracts/Vesting.sol` (603 LOC)
 - `contracts/Acquisition.sol` (707 LOC)
 - `contracts/SystemDiscounts.sol` (Phase O Stream 7 — MBRN-curve deletion)
-- `contracts/PointsSystem.sol` (603 LOC)
+- `contracts/PointsSystem.sol` (473 LOC — full rewrite, 2026-08-19)
+- `contracts/VolatilityTracker.sol` (383 LOC — new, 2026-08-19)
 - `contracts/invariants/GovernanceInvariants.sol` (185 LOC)
 - `contracts/invariants/StakingInvariants.sol` (131 LOC)
 - `contracts/invariants/VestingInvariants.sol` (90 LOC)
 - `contracts/invariants/AcquisitionInvariants.sol` (149 LOC)
-- `contracts/invariants/PointsSystemInvariants.sol` (68 LOC)
+- `contracts/invariants/PointsSystemInvariants.sol` (68 LOC — ORPHANED: not referenced by the rewritten `PointsSystem.sol`, which has no `_checkInvariants()` call; PS-inv1-4 (§6.6) hold structurally instead. Candidate for deletion in a follow-up cleanup.)
 - `audit/PHASE-N1-INVARIANTS.md` — runtime-invariant wiring catalogue
 - `specs/AUTONOMOUS_COLLATERAL.md` — autonomous-collateral spec (interacts with §3 borrow cap)
-- `specs/OPEN_QUESTIONS.md` — OQ#4 (SystemDiscounts curve), OQ#6 (setDiscountPeriod unit)
+- `specs/OPEN_QUESTIONS.md` — OQ#4 (SystemDiscounts curve), OQ#6 (setDiscountPeriod unit), §3 (VolatilityTracker un-suspension)
 - `specs/BAD_DEBT_WATERFALL.md` — bad-debt cascade (does not flow through this layer)

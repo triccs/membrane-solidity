@@ -9,6 +9,7 @@ import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {ICuratorRegistry} from "../contracts/interfaces/ICuratorRegistry.sol";
 import {ITransmuterDrawTracker} from "../contracts/interfaces/ITransmuterDrawTracker.sol";
+import {PointsSystem} from "../contracts/PointsSystem.sol";
 
 // =====================================================================
 // Mocks
@@ -29,6 +30,7 @@ contract MockToken is ERC20 {
 contract MockVenue is ERC20 {
     IERC20 public immutable underlying;
     uint256 public depositCap = type(uint256).max;
+    uint256 public withdrawLimit = type(uint256).max; // cap on instant withdrawable
     bool public bricked; // reverting-venue (try/catch skip) test
 
     constructor(IERC20 u) ERC20("mv", "mv") {
@@ -37,6 +39,10 @@ contract MockVenue is ERC20 {
 
     function setCap(uint256 c) external {
         depositCap = c;
+    }
+
+    function setWithdrawLimit(uint256 l) external {
+        withdrawLimit = l;
     }
 
     function setBricked(bool b) external {
@@ -67,7 +73,8 @@ contract MockVenue is ERC20 {
         if (bricked) revert("bricked");
         uint256 held = convertToAssets(balanceOf(owner));
         uint256 real = underlying.balanceOf(address(this));
-        return held < real ? held : real;
+        uint256 m = held < real ? held : real;
+        return m < withdrawLimit ? m : withdrawLimit;
     }
 
     function deposit(uint256 assets, address receiver) external returns (uint256 shares) {
@@ -99,16 +106,67 @@ contract MockVenue is ERC20 {
     }
 }
 
-/// @dev Records payments; declaredRate settable (the vault reads it through
-///      its local ICuratorRegistryDeclaredRate seam).
+/// @dev Best-effort curator-points recorder. Stands in for PointsSystem's
+///      `awardCuratorFee` hook so tests can assert the vault's try-call fired
+///      with the 1e18-normalized dollar value.
+contract MockPoints {
+    address public lastCurator;
+    uint256 public lastValue;
+    uint256 public calls;
+
+    // awardAffiliateFee recorder (owner ruling 2026-08-20: curator affiliates
+    // are paid + pointed for risk management).
+    address public lastAffiliate;
+    uint256 public lastAffiliateValue;
+    PointsSystem.Class public lastAffiliateClass;
+    uint256 public affiliateCalls;
+
+    function awardCuratorFee(address curator, uint256 dollarValue) external {
+        lastCurator = curator;
+        lastValue = dollarValue;
+        calls++;
+    }
+
+    function awardAffiliateFee(address affiliate, uint256 dollarValue, PointsSystem.Class class_)
+        external
+    {
+        lastAffiliate = affiliate;
+        lastAffiliateValue = dollarValue;
+        lastAffiliateClass = class_;
+        affiliateCalls++;
+    }
+}
+
+/// @dev Records settled payments; declaredRate settable (the vault reads it
+///      through its local ICuratorRegistryDeclaredRate seam). `settlePayment`
+///      mirrors the REAL registry: it PULLS the CDT from the calling vault to
+///      the RevenueDistributor via transferFrom (which only succeeds if the
+///      vault approved us), then books the ranking total.
 contract MockRegistry is ICuratorRegistry {
     mapping(address => uint256) public declared;
     mapping(address => uint256) public totalRecorded;
     uint256 public recordCalls;
     address public redemptionEngine; // G1: single source of truth for vault auth
+    IERC20 internal cdt;
+    address internal revdist;
+    address internal _pointsSystem;
+
+    /// @notice Wire the CDT token + RevenueDistributor the registry pulls into.
+    function wire(address cdt_, address revdist_) external {
+        cdt = IERC20(cdt_);
+        revdist = revdist_;
+    }
 
     function wireEngine(address e) external {
         redemptionEngine = e;
+    }
+
+    function setPointsSystem(address ps) external {
+        _pointsSystem = ps;
+    }
+
+    function pointsSystem() external view override returns (address) {
+        return _pointsSystem;
     }
 
     function setDeclaredRate(address vault, uint256 rateWad) external {
@@ -119,8 +177,12 @@ contract MockRegistry is ICuratorRegistry {
         return declared[vault];
     }
 
-    function recordPayment(address vault, uint256 cdtAmount) external override {
-        totalRecorded[vault] += cdtAmount;
+    function settlePayment(uint256 cdtAmount) external override {
+        // Atomic pay+record: PULL exactly cdtAmount from the calling vault to
+        // the RevenueDistributor (proves the vault approved us — reverts
+        // otherwise), then record the ranking total.
+        cdt.transferFrom(msg.sender, revdist, cdtAmount);
+        totalRecorded[msg.sender] += cdtAmount;
         recordCalls++;
     }
 
@@ -246,6 +308,7 @@ contract CuratorVaultTest is Test {
         cdt = new MockToken("CDT", "CDT");
         usdc = new MockToken("USDC", "USDC");
         registry = new MockRegistry();
+        registry.wire(address(cdt), REVDIST);
         drawTracker = new MockDrawTracker(cdt, usdc);
         ENGINE = address(new MockEngine(address(usdc)));
 
@@ -552,6 +615,335 @@ contract CuratorVaultTest is Test {
         assertEq(registry.totalRecorded(address(cVault)), 20e18, "recorded CDT");
         // The conversion rail was NEVER touched for a CDT vault.
         assertEq(drawTracker.drawnOf(address(cVault)), drawnBefore, "no draw/transmute for CDT vault");
+    }
+
+    // ================================================================
+    // HP-2 curator-fee declaration (gate) + three-way settlement split
+    // ================================================================
+
+    function test_DeclareCuratorFee_Auth() public {
+        vm.prank(RANDO);
+        vm.expectRevert(CuratorVault.NotCurator.selector);
+        vault.declareCuratorFee(1e17);
+    }
+
+    function test_DeclareCuratorFee_RejectsAboveWad() public {
+        vm.prank(CURATOR);
+        vm.expectRevert(CuratorVault.CuratorFeeTooHigh.selector);
+        vault.declareCuratorFee(1e18 + 1);
+    }
+
+    /// @notice An INCREASE is gated 7 days (depositors exit first); a settle
+    ///         before maturity pays the curator nothing, after maturity pays.
+    function test_DeclareCuratorFee_IncreaseGated() public {
+        registry.setDeclaredRate(address(vault), 0); // isolate the curator leg
+        _deposit(ALICE, 1000e18);
+
+        vm.prank(CURATOR);
+        vault.declareCuratorFee(1e17); // +10% — gated, not yet applied
+        assertEq(vault.curatorFeeWad(), 0, "increase not applied yet");
+
+        _accrueVenueYield(venueA, 100e18);
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+        assertEq(usdc.balanceOf(CURATOR), 0, "no curator pay before the gate matures");
+
+        skip(7 days);
+        vault.applyCuratorFee();
+        assertEq(vault.curatorFeeWad(), 1e17, "increase applied after the gate");
+
+        _accrueVenueYield(venueA, 100e18); // fresh gain
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+        assertEq(usdc.balanceOf(CURATOR), 10e18, "curator paid 10% of the new gain");
+    }
+
+    function test_DeclareCuratorFee_DecreaseInstant() public {
+        // Establish 20% via the gated path.
+        vm.prank(CURATOR);
+        vault.declareCuratorFee(2e17);
+        skip(7 days);
+        vault.applyCuratorFee();
+        assertEq(vault.curatorFeeWad(), 2e17);
+
+        // A DECREASE applies immediately and clears any pending change.
+        vm.prank(CURATOR);
+        vault.declareCuratorFee(5e16);
+        assertEq(vault.curatorFeeWad(), 5e16, "decrease applied immediately");
+        (uint192 val, uint64 validAt) = vault.pendingCuratorFee();
+        assertEq(val, 0);
+        assertEq(validAt, 0);
+    }
+
+    function test_ApplyCuratorFee_Standalone() public {
+        vm.prank(CURATOR);
+        vault.declareCuratorFee(1e17);
+        vault.applyCuratorFee(); // not matured ⇒ no-op
+        assertEq(vault.curatorFeeWad(), 0);
+        skip(7 days);
+        vault.applyCuratorFee();
+        assertEq(vault.curatorFeeWad(), 1e17);
+    }
+
+    /// @notice Three-way split on a gain of 100: declaredRate 20% + curatorFee
+    ///         10% ⇒ protocol 20 (converted to CDT, pulled+recorded), curator
+    ///         10 in the RAW deposit asset, residual 70 stays backing shares.
+    function test_SettleThreeWaySplit() public {
+        registry.setDeclaredRate(address(vault), 2e17); // 20%
+        vm.prank(CURATOR);
+        vault.declareCuratorFee(1e17); // 10%
+        skip(7 days);
+        vault.applyCuratorFee();
+
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18); // gain 100
+        uint256 rdBefore = cdt.balanceOf(REVDIST);
+
+        vm.prank(RANDO);
+        uint256 paid = vault.settleProtocolPayment();
+
+        // Protocol leg: 20 USDC → 20 CDT (fee 0), pulled to revdist + recorded.
+        assertEq(paid, 20e18, "protocol leg = 20% of gain");
+        assertEq(cdt.balanceOf(REVDIST) - rdBefore, 20e18, "protocol pulled to revdist in CDT");
+        assertEq(registry.totalRecorded(address(vault)), 20e18, "only the protocol leg recorded");
+        // Curator leg: 10 in the RAW deposit asset (never transmuted, never ranked).
+        assertEq(usdc.balanceOf(CURATOR), 10e18, "curator paid 10% in deposit asset");
+        assertEq(cdt.balanceOf(CURATOR), 0, "curator paid raw USDC, not CDT");
+        // Residual 70 stays with depositors.
+        assertEq(vault.totalAssets(), 1070e18, "residual 70 backs share price");
+    }
+
+    /// @notice The curator cut is capped so protocol + curator never exceed the
+    ///         gain: declaredRate 80% + curatorFee 50% ⇒ curator gets 20, not 50.
+    function test_SettleCuratorFeeCappedByProtocolCut() public {
+        registry.setDeclaredRate(address(vault), 8e17); // 80%
+        vm.prank(CURATOR);
+        vault.declareCuratorFee(5e17); // 50%
+        skip(7 days);
+        vault.applyCuratorFee();
+
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18);
+
+        vm.prank(RANDO);
+        uint256 paid = vault.settleProtocolPayment();
+        assertEq(paid, 80e18, "protocol leg = 80");
+        assertEq(usdc.balanceOf(CURATOR), 20e18, "curator capped to gain - protocol = 20");
+        assertEq(vault.totalAssets(), 1000e18, "no residual left for depositors");
+    }
+
+    /// @notice An unset curator (address 0) never bricks the permissionless
+    ///         settle with a transfer-to-zero, even with a nonzero fee set.
+    function test_SettleWithNoCurator_DoesNotRevert() public {
+        vm.prank(CURATOR);
+        vault.declareCuratorFee(1e17); // establish a 10% fee...
+        skip(7 days);
+        vault.applyCuratorFee();
+        vm.prank(OWNER);
+        vault.setCurator(address(0)); // ...then remove the curator
+
+        registry.setDeclaredRate(address(vault), 1e17); // 10%
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18);
+
+        vm.prank(RANDO);
+        uint256 paid = vault.settleProtocolPayment(); // must NOT revert
+        assertEq(paid, 10e18, "protocol leg still settles");
+        assertEq(vault.curatorFeeWad(), 1e17, "fee still set but curator leg skipped");
+    }
+
+    /// @notice Protocol-first on partial liquidity: when instant liquidity is
+    ///         short of the total owed, the protocol leg is funded in FULL and
+    ///         the curator gets only the residual (HP-38c ranking teeth).
+    function test_SettlePartialLiquidity_ProtocolFirst() public {
+        registry.setDeclaredRate(address(vault), 2e17); // 20%
+        vm.prank(CURATOR);
+        vault.declareCuratorFee(2e17); // 20%
+        skip(7 days);
+        vault.applyCuratorFee();
+
+        _deposit(ALICE, 1000e18); // all into venueA
+        _accrueVenueYield(venueA, 100e18); // gain 100 ⇒ owed 20 + 20 = 40
+        venueA.setWithdrawLimit(30e18); // instant liquidity 30 < 40 owed
+
+        uint256 rdBefore = cdt.balanceOf(REVDIST);
+        vm.prank(RANDO);
+        uint256 paid = vault.settleProtocolPayment();
+
+        assertEq(paid, 20e18, "protocol leg fully funded first");
+        assertEq(cdt.balanceOf(REVDIST) - rdBefore, 20e18, "protocol 20 pulled to revdist");
+        assertEq(registry.totalRecorded(address(vault)), 20e18, "protocol recorded in full");
+        assertEq(usdc.balanceOf(CURATOR), 10e18, "curator got only the residual liquidity");
+    }
+
+    /// @notice The curator-points try-call fires with the 1e18-normalized fee
+    ///         value when the registry has a PointsSystem wired.
+    function test_SettleAwardsCuratorPointsWhenWired() public {
+        MockPoints pts = new MockPoints();
+        registry.setPointsSystem(address(pts));
+        registry.setDeclaredRate(address(vault), 0); // isolate the curator leg
+
+        vm.prank(CURATOR);
+        vault.declareCuratorFee(1e17);
+        skip(7 days);
+        vault.applyCuratorFee();
+
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18); // curator leg = 10 USDC
+
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+
+        assertEq(pts.calls(), 1, "curator points awarded once");
+        assertEq(pts.lastCurator(), CURATOR);
+        // Mock USDC is 18-decimal ⇒ 1e18-normalized value == curatorActual.
+        assertEq(pts.lastValue(), 10e18, "dollar value normalized to 1e18");
+        assertEq(usdc.balanceOf(CURATOR), 10e18);
+    }
+
+    /// @notice With no PointsSystem wired (pointsSystem() == 0) the award is
+    ///         skipped and the settle still completes.
+    function test_SettleSkipsCuratorPointsWhenUnwired() public {
+        registry.setDeclaredRate(address(vault), 0);
+        vm.prank(CURATOR);
+        vault.declareCuratorFee(1e17);
+        skip(7 days);
+        vault.applyCuratorFee();
+
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18);
+
+        vm.prank(RANDO);
+        vault.settleProtocolPayment(); // pointsSystem unset ⇒ no award, no revert
+        assertEq(usdc.balanceOf(CURATOR), 10e18, "curator still paid");
+    }
+
+    // ================================================================
+    // Curator affiliate (owner ruling 2026-08-20: affiliates are paid +
+    // pointed for risk management). The affiliate takes a curator-declared
+    // share OF THE CURATOR'S OWN fee leg at settlement, in the deposit
+    // asset. Protocol and user cuts are untouched, so the setter is
+    // immediate (no gate).
+    // ================================================================
+
+    event CuratorAffiliateSet(address indexed affiliate, uint256 shareWad);
+    event CuratorAffiliateFeeSettled(address indexed affiliate, uint256 amount);
+    event CuratorFeeSettled(address indexed curator, uint256 amount);
+
+    /// @dev Set curatorFee = 10% via the gated path and stage a 100-gain so
+    ///      the curator leg is exactly 10 USDC. declaredRate is isolated to 0
+    ///      so only the curator/affiliate legs move (no transmute path).
+    function _stageCuratorLegOf10() internal {
+        registry.setDeclaredRate(address(vault), 0);
+        vm.prank(CURATOR);
+        vault.declareCuratorFee(1e17); // 10%
+        skip(7 days);
+        vault.applyCuratorFee();
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18); // curator leg = 10 USDC
+    }
+
+    function test_SetCuratorAffiliate_Auth() public {
+        vm.prank(RANDO);
+        vm.expectRevert(CuratorVault.NotCurator.selector);
+        vault.setCuratorAffiliate(address(0xA5), 3e17);
+    }
+
+    function test_SetCuratorAffiliate_RejectsShareAboveWad() public {
+        vm.prank(CURATOR);
+        vm.expectRevert(CuratorVault.CuratorFeeTooHigh.selector);
+        vault.setCuratorAffiliate(address(0xA5), 1e18 + 1);
+    }
+
+    function test_SetCuratorAffiliate_Immediate() public {
+        address aff = address(0xA5);
+        vm.expectEmit(true, false, false, true, address(vault));
+        emit CuratorAffiliateSet(aff, 3e17);
+        vm.prank(CURATOR);
+        vault.setCuratorAffiliate(aff, 3e17);
+        assertEq(vault.curatorAffiliate(), aff, "affiliate set immediately");
+        assertEq(vault.curatorAffiliateShareWad(), 3e17, "share set immediately");
+    }
+
+    /// @notice Fee leg 10, 30% share ⇒ affiliate 3, curator 7 (deposit asset).
+    function test_SettleCuratorAffiliate_ShareMath() public {
+        address aff = address(0xA5);
+        _stageCuratorLegOf10();
+        vm.prank(CURATOR);
+        vault.setCuratorAffiliate(aff, 3e17); // 30%
+
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+
+        assertEq(usdc.balanceOf(aff), 3e18, "affiliate gets 30% of the 10-fee leg");
+        assertEq(usdc.balanceOf(CURATOR), 7e18, "curator gets the 70% remainder");
+    }
+
+    function test_SettleCuratorAffiliate_EmitsSettlementEvents() public {
+        address aff = address(0xA5);
+        _stageCuratorLegOf10();
+        vm.prank(CURATOR);
+        vault.setCuratorAffiliate(aff, 3e17);
+
+        vm.expectEmit(true, false, false, true, address(vault));
+        emit CuratorAffiliateFeeSettled(aff, 3e18);
+        vm.expectEmit(true, false, false, true, address(vault));
+        emit CuratorFeeSettled(CURATOR, 7e18);
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+    }
+
+    /// @notice Zero-address affiliate disables the leg — the full curator fee
+    ///         goes to the curator, no affiliate transfer.
+    function test_SettleCuratorAffiliate_ZeroAddressDisables() public {
+        _stageCuratorLegOf10();
+        vm.prank(CURATOR);
+        vault.setCuratorAffiliate(address(0), 3e17); // address 0 ⇒ disabled
+
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+        assertEq(usdc.balanceOf(CURATOR), 10e18, "curator gets the full leg, affiliate leg off");
+    }
+
+    /// @notice Zero share disables the leg even with an affiliate address set.
+    function test_SettleCuratorAffiliate_ZeroShareDisables() public {
+        address aff = address(0xA5);
+        _stageCuratorLegOf10();
+        vm.prank(CURATOR);
+        vault.setCuratorAffiliate(aff, 0); // zero share ⇒ disabled
+
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+        assertEq(usdc.balanceOf(aff), 0, "affiliate gets nothing on zero share");
+        assertEq(usdc.balanceOf(CURATOR), 10e18, "curator gets the full leg");
+    }
+
+    /// @notice Points: both legs recorded — curator via awardCuratorFee, the
+    ///         affiliate via awardAffiliateFee in the RiskManager class. Mock
+    ///         USDC is 18-decimal so the 1e18-normalized values equal the raw
+    ///         amounts (scale == 1).
+    function test_SettleCuratorAffiliate_PointsRecordedRiskManagerClass() public {
+        MockPoints pts = new MockPoints();
+        registry.setPointsSystem(address(pts));
+        address aff = address(0xA5);
+        _stageCuratorLegOf10();
+        vm.prank(CURATOR);
+        vault.setCuratorAffiliate(aff, 3e17);
+
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+
+        // Curator leg.
+        assertEq(pts.calls(), 1, "awardCuratorFee called once");
+        assertEq(pts.lastCurator(), CURATOR);
+        assertEq(pts.lastValue(), 7e18, "curator points == net 7");
+        // Affiliate leg.
+        assertEq(pts.affiliateCalls(), 1, "awardAffiliateFee called once");
+        assertEq(pts.lastAffiliate(), aff);
+        assertEq(pts.lastAffiliateValue(), 3e18, "affiliate points == cut 3");
+        assertTrue(
+            pts.lastAffiliateClass() == PointsSystem.Class.RiskManager, "RiskManager class"
+        );
     }
 
     // ================================================================

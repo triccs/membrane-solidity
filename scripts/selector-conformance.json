@@ -51,6 +51,9 @@
     "ICdpDeploymentVenueView": [
       "Cdp"
     ],
+    "ICdpPositionReader": [
+      "Cdp"
+    ],
     "ICdpForRouter": [
       "Cdp"
     ],
@@ -83,6 +86,9 @@
     ],
     "ICollateralViews": [
       "Collateral"
+    ],
+    "ICuratorRegistryIsListed": [
+      "CuratorRegistry"
     ],
     "ICuratorRegistry": [
       "CuratorRegistry"
@@ -211,6 +217,9 @@
     "IPointsAwardable": [
       "PointsSystem"
     ],
+    "IPointsDebtSource": [
+      "PointsSystem"
+    ],
     "IRedemptionServedAsset": [
       "RedemptionEngine"
     ],
@@ -285,6 +294,12 @@
       "DeploymentVaultAaveV3",
       "DeploymentVaultUSDe",
       "DeploymentVaultYearnV2"
+    ],
+    "IVolPriceSource": [
+      "Oracle"
+    ],
+    "IVolWindowSource": [
+      "VolatilityTracker"
     ],
     "IVaultRegistryMin": [
       "CuratorVaultFactory"
