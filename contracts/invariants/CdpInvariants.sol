@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {MembraneConstants} from "../lib/Constants.sol";
+
 /// @title CdpInvariants
 /// @notice Solidity lifting of `val inv_*` from `specs/quint/organs/cdp.qnt`.
 ///         Each predicate is a `pure`/`view` function callable from BOTH
@@ -61,7 +63,11 @@ library CdpInvariants {
     uint256 internal constant MAX_POSITIONS_AMOUNT = 10;
     uint256 internal constant AFFILIATE_LIMIT_PER_POS = 5;
     uint256 internal constant MAX_LIQ_FEE = 5e16;          // 5%
-    uint256 internal constant MAX_LTV_HARD_CAP = 99e16;    // 99%
+    /// @dev Bound to the production constant so the ghost oracle can never be
+    ///      looser than the cap `Collateral`/`Cdp` actually enforce. Previously
+    ///      a local `99e16` literal, which left an LTV in (90%, 99%] violating
+    ///      the real cap without tripping this invariant.
+    uint256 internal constant MAX_LTV_HARD_CAP = MembraneConstants.MAX_LTV_HARD_CAP; // 90%
 
     // ---------------------------------------------------------------
     // Per-`inv_*` predicates. Names match Quint verbatim.

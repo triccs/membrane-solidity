@@ -59,8 +59,13 @@ Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
     `MAX_LIQ_FEE_LE = 5e16` (5%) — see `LiquidationEngine.sol:256`).
   - `MAX_AFFILIATE_FEE`, `MAX_INTEREST_RATE_BPS` (the hard rate cap
     consumed by the rate engine),
-    `MAX_DAILY_BORROW_PCT`, `MAX_LTV_HARD_CAP = 99e16` (in
-    `CdpInvariants`), `DAILY_WINDOW_S = 1 day`.
+    `MAX_DAILY_BORROW_PCT`, `MAX_LTV_HARD_CAP = 9e17` (90%),
+    `DAILY_WINDOW_S = 1 day`.
+  - `MAX_LTV_HARD_CAP` is the single source of truth for the max-LTV
+    ceiling. The ghost-invariant libraries (`CdpInvariants`,
+    `CollateralInvariants`) bind their local `MAX_LTV_HARD_CAP` to this
+    constant rather than restating the literal, so the safety oracle can
+    never be looser than the cap `Collateral`/`Cdp` actually enforce.
 - `MembraneMath` (`lib/Math.sol`):
   - `mulRatio(a, b, c) := floor(a * b / c)` (OZ `Math.mulDiv` default
     floor). Floor is pro-protocol everywhere.
@@ -1156,7 +1161,7 @@ Verification obligations (§9):
 | `inv_affiliate_limit` | `forall pid: |_affiliations[pid]| ≤ AFFILIATE_LIMIT_PER_POS` | `setAffiliate` rejects on cap | ghost | log |
 | `inv_affiliate_fees_capped` | `forall a in _affiliations: a.fee ≤ affiliateFeeMax` | `setAffiliate` rejects if fee > max | ghost | log |
 | `inv_liq_fee_capped` | `liqFee ≤ MAX_LIQ_FEE` (= 5e16 in invariants library) | constructor + `_applyConfigChange("cdp.liq_fee")` | cheap | revert |
-| `inv_max_ltv_capped` | `forall sc in supplyCaps: collateral.currentMaxLTV(sc.asset_denom) ≤ MAX_LTV_HARD_CAP (99e16)` | governance of `Collateral`; bootstrapped via `MAX_LTV_HARD_CAP` | expensive | revert |
+| `inv_max_ltv_capped` | `forall sc in supplyCaps: collateral.currentMaxLTV(sc.asset_denom) ≤ MAX_LTV_HARD_CAP (9e17)` | governance of `Collateral`; bound to `MembraneConstants.MAX_LTV_HARD_CAP` | expensive | revert |
 | `inv_position_debt_at_minimum_or_zero` | `forall p: totalDebt(p) == 0 ∨ totalDebt(p) ≥ debtMinimum` | enforced by `repay`, `increaseDebt`, `closePosition` | structural | no-op |
 | `inv_supply_caps_respected` | `forall sc: sc.current ≤ sc.cap` (when cap is absolute) | `_enforceSupplyCap` on every increment | expensive | circuit-breaker |
 | `inv_liquidation_stats_capped` | `liquidationStatsLength ≤ liquidationStatLimit` | ring-buffer modulo | cheap | log |

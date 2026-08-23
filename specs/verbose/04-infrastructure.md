@@ -679,11 +679,22 @@ without breaking CDP — useful in the Phase-A → Phase-D rollout.
 
 ### 3.10 Collateral invariants
 
-Sourced from `contracts/invariants/CollateralInvariants.sol`. Note that
-file uses a local `MAX_LTV_HARD_CAP = 99e16` for ghost basket modeling;
-the production contract uses `MembraneConstants.MAX_LTV_HARD_CAP = 9e17`
-(90%). The 99% constant is for proof-side margin-of-error; the runtime
-cap is 90%.
+Sourced from `contracts/invariants/CollateralInvariants.sol`. That file's
+`MAX_LTV_HARD_CAP` is bound to `MembraneConstants.MAX_LTV_HARD_CAP = 9e17`
+(90%) — the same constant `Collateral` enforces at runtime — rather than
+restating the value as a literal.
+
+> **Historical note.** This file previously carried a local
+> `MAX_LTV_HARD_CAP = 99e16`, justified as "proof-side margin-of-error."
+> That rationale does not hold for a safety oracle: a ghost predicate
+> that is *looser* than the production cap cannot witness a violation of
+> it. Concretely, any `max_LTV` in the (90%, 99%] band broke the real cap
+> enforced at `Collateral.sol:241-242` while `inv_max_ltv_hard_cap`
+> returned `true`. Margin-of-error slack is sound when you are trying to
+> *establish* a bound; it is unsound when the predicate's job is to
+> *assert* one. The constant is now bound at compile time so the two can
+> never diverge again, and the binding is pinned by
+> `test/invariants/CollateralInvariants.t.sol`.
 
 | ID | Statement | Cost | Fail mode |
 |---|---|---|---|
