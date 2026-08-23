@@ -96,7 +96,13 @@
     "ICuratorRegistryMin": [
       "CuratorRegistry"
     ],
+    "ICuratorRegistryViews": [
+      "CuratorRegistry"
+    ],
     "ICuratorVault": [
+      "CuratorVault"
+    ],
+    "ICuratorVaultViews": [
       "CuratorVault"
     ],
     "IDebtAuctionStarter": [
