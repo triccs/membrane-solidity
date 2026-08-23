@@ -14,6 +14,8 @@ import {LiquidationEngine} from "../contracts/LiquidationEngine.sol";
 import {UniswapV3SellWallRouter, ISwapRouter} from "../contracts/UniswapV3SellWallRouter.sol";
 import {PositionCustody, IPositionCustody} from "../contracts/lib/PositionCustody.sol";
 import {MockFiatToken} from "./mocks/MockFiatToken.sol";
+import {MockGhostFreezeToken} from "./mocks/MockGhostFreezeToken.sol";
+import {SeizureTransfer} from "../contracts/lib/SeizureTransfer.sol";
 import {
     IRevDistReserveAbsorber,
     ILtvDiscoQueueAuction,
@@ -124,8 +126,11 @@ contract LiquidationWiringTest is Test {
     bytes32 internal constant ATOM = bytes32("ATOM");
     bytes32 internal constant CDT_DENOM = bytes32("CDT");
 
+    MockGhostFreezeToken internal ghost;
+    bytes32 internal constant GHOST = bytes32("GHOST");
+
     function setUp() public {
-        Collateral.AssetParams[] memory genesis = new Collateral.AssetParams[](2);
+        Collateral.AssetParams[] memory genesis = new Collateral.AssetParams[](3);
         genesis[0].denom = ATOM;
         genesis[0].temp_ltv = 7e17;
         genesis[0].max_threshold_to_delay = 1e16; // small  immediate liquidation
@@ -136,22 +141,32 @@ contract LiquidationWiringTest is Test {
         genesis[1].max_threshold_to_delay = 1e16;
         genesis[1].oracle_source = address(0xFEED);
         genesis[1].enabled = true;
+        // Custodied denom whose freeze-list ABI is UNKNOWN to the protocol —
+        // the probe is blind; only the seizure transfer can reveal a freeze.
+        genesis[2].denom = GHOST;
+        genesis[2].temp_ltv = 7e17;
+        genesis[2].max_threshold_to_delay = 1e16;
+        genesis[2].oracle_source = address(0xFEED);
+        genesis[2].enabled = true;
 
         collateral = new Collateral(OWNER, GOV, genesis);
         LW_DiscoStub discoStub = new LW_DiscoStub();
         discoStub.setLtv(ATOM, 7e17);
         discoStub.setLtv(USDC, 9e17);
+        discoStub.setLtv(GHOST, 7e17);
         vm.prank(OWNER);
         collateral.initialize(address(discoStub), address(0xD15C0));
 
         cdt = new MembraneToken("Membrane CDT", "CDT", OWNER);
         atomToken = new MembraneToken("ATOM", "ATOM", OWNER);
         usdc = new MockFiatToken("USD Coin", "USDC");
+        ghost = new MockGhostFreezeToken("Ghost Freeze", "GHST");
         custodyImpl = new PositionCustody();
         sysd = new SystemDiscounts(OWNER, GOV);
         oracle = new LW_Oracle();
         oracle.setPrice(ATOM, 1e18);
         oracle.setPrice(USDC, 1e18);
+        oracle.setPrice(GHOST, 1e18);
         oracle.setPrice(CDT_DENOM, 1e18);
 
         Debt.Basket memory seeded = Debt.Basket({
@@ -213,13 +228,16 @@ contract LiquidationWiringTest is Test {
         );
         cdp.registerSupplyCap(ATOM, 10_000_000e18);
         cdp.registerSupplyCap(USDC, 10_000_000e18);
+        cdp.registerSupplyCap(GHOST, 10_000_000e18);
         cdp.setAssetToken(ATOM, address(atomToken));
         cdp.setAssetToken(USDC, address(usdc));
+        cdp.setAssetToken(GHOST, address(ghost));
         cdp.setSellWallRouter(address(adapter));
         adapter.setSwapConfig(address(atomToken), ATOM, abi.encodePacked(address(atomToken), uint24(3000), address(cdt)));
         // USDC blacklist-isolation wiring.
         cdp.setUsdcCustodyImpl(address(custodyImpl));
         cdp.setCustodiedDenom(USDC, true);
+        cdp.setCustodiedDenom(GHOST, true);
         cdp.setProtocolTreasury(TREASURY);
 
         // Wire the engine to use the CDP as BOTH position view and fee extractor.
@@ -235,12 +253,14 @@ contract LiquidationWiringTest is Test {
         engine.setCdtToken(IERC20(address(cdt)));
         engine.setCollateralToken(ATOM, IERC20(address(atomToken)));
         engine.setCollateralToken(USDC, IERC20(address(usdc)));
+        engine.setCollateralToken(GHOST, IERC20(address(ghost)));
         vm.stopPrank();
 
         vm.startPrank(OWNER);
         atomToken.mint(ALICE, 1_000_000e18);
         vm.stopPrank();
         usdc.mint(ALICE, 1_000_000e18);
+        ghost.mint(ALICE, 1_000_000e18);
         vm.prank(ALICE);
         atomToken.approve(address(cdp), type(uint256).max);
     }
@@ -315,6 +335,103 @@ contract LiquidationWiringTest is Test {
         assertLt(cdp.positionDebt(pid), debtBefore, "debt reduced by the liquidation");
         // The preserved frozen USDC is now resolvable by the blacklist auction.
         assertTrue(cdp.isUsdcCloneBlacklisted(pid), "still frozen, pending the auction");
+    }
+
+    /// @dev Opens ATOM + custodied-GHOST position and pushes it LTV-insolvent
+    ///      WITHOUT the probe seeing the freeze (ghost has no freeze-list ABI).
+    function _openGhostPosition() internal returns (uint256 pid, address clone) {
+        vm.startPrank(ALICE);
+        pid = cdp.deposit(0, ALICE, _funds(ATOM, 50e18));
+        clone = cdp.ensureUsdcCustody(pid);
+        ghost.approve(clone, type(uint256).max);
+        cdp.deposit(pid, ALICE, _funds(GHOST, 100e18));
+        cdp.increaseDebt(pid, GHOST, 80e18);
+        vm.stopPrank();
+        swapRouter.setRate(1e18);
+        // ATOM $1 -> $0.10: collateral 5 + 100 = 105, debt 80 > 105 * ~0.7.
+        oracle.setPrice(ATOM, 1e17);
+    }
+
+    function test_Liquidate_UnknownAbiFreeze_MarksObservedAndContinues() public {
+        (uint256 pid, address clone) = _openGhostPosition();
+        // Issuer freezes the clone — INVISIBLE to the AssetFreezeList probe.
+        ghost.setFrozenHolder(clone, true);
+        assertFalse(cdp.isPositionCollateralFrozen(pid), "probe is blind pre-liquidation");
+
+        uint256 debtBefore = cdp.positionDebt(pid);
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+
+        // The freeze was DISCOVERED at the seizure transfer: cascade continued
+        // on ATOM, skipped GHOST, marked it observed-frozen, preserved it.
+        assertEq(ghost.balanceOf(clone), 100e18, "frozen GHOST physically preserved in its clone");
+        assertTrue(cdp.observedFrozen(pid, GHOST), "engine-observed freeze recorded");
+        assertTrue(cdp.isPositionCollateralFrozen(pid), "position now auctionable via observed flag");
+        assertLt(cdp.positionDebt(pid), debtBefore, "cascade still repaid debt from seizable ATOM");
+        // Position stays open holding the frozen GHOST entry.
+        (,,,, uint256 clen,) = cdp.position(pid);
+        assertGe(clen, 1, "position open with the frozen entry preserved");
+        (address qClone, uint256 face,) = cdp.quoteFrozenAuction(pid);
+        assertEq(qClone, clone);
+        assertEq(face, 100e18, "lot quoted at oracle value ($1 x 100)");
+    }
+
+    function test_Liquidate_RecipientBlocked_BubblesRevert_NoFalseMark() public {
+        (uint256 pid, address clone) = _openGhostPosition();
+        // The token blocks the CDP as RECIPIENT (clone -> cdp seizure leg
+        // fails), but the clone itself is NOT frozen: the self-transfer probe
+        // succeeds, so this must bubble as a normal revert — never classify.
+        ghost.setBlockedRecipient(address(cdp), true);
+
+        vm.prank(LIQ);
+        vm.expectPartialRevert(SeizureTransfer.SeizureTransferFailed.selector);
+        cdp.liquidate(pid, ALICE);
+
+        assertFalse(cdp.observedFrozen(pid, GHOST), "recipient failure must never mark frozen");
+        assertEq(ghost.balanceOf(clone), 100e18, "nothing seized");
+    }
+
+    function test_Withdraw_ClearsObservedFrozen_AfterUnfreeze() public {
+        (uint256 pid, address clone) = _openGhostPosition();
+        ghost.setFrozenHolder(clone, true);
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+        assertTrue(cdp.observedFrozen(pid, GHOST), "marked by the failed seizure");
+
+        // Issuer un-freezes; owner repays and withdraws — the SUCCESSFUL
+        // outbound transfer is the proof-of-unfrozen that clears the flag.
+        ghost.setFrozenHolder(clone, false);
+        uint256 debtLeft = cdp.positionDebt(pid);
+        vm.startPrank(ALICE);
+        cdt.approve(address(cdp), type(uint256).max);
+        cdp.repay(pid, ALICE, debtLeft, GHOST);
+        cdp.withdraw(pid, _funds(GHOST, 1e18));
+        vm.stopPrank();
+
+        assertFalse(cdp.observedFrozen(pid, GHOST), "successful withdraw cleared the observation");
+        assertFalse(cdp.isPositionCollateralFrozen(pid), "no longer auctionable");
+    }
+
+    function test_Quote_OracleValued_AndCappedAtLiveCloneBalance() public {
+        // Custodied USDC position, frozen via the PROBE-visible path.
+        vm.startPrank(ALICE);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 50e18));
+        address clone = cdp.ensureUsdcCustody(pid);
+        usdc.approve(clone, type(uint256).max);
+        cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        vm.stopPrank();
+        usdc.blacklist(clone);
+
+        // Oracle-valued: $2 x 100 USDC = 200 CDT face (was raw units before).
+        oracle.setPrice(USDC, 2e18);
+        (, uint256 face,) = cdp.quoteFrozenAuction(pid);
+        assertEq(face, 200e18, "lot priced at oracle value, not raw units");
+
+        // Issuer destroys the frozen balance outright (destroyBlackFunds):
+        // the quote must collapse to the DELIVERABLE amount — zero.
+        deal(address(usdc), clone, 0);
+        (, face,) = cdp.quoteFrozenAuction(pid);
+        assertEq(face, 0, "destroyed clone balance quotes nothing to auction");
     }
 
     function test_PositionCollateral_PricesFrozenAssetsConsistently() public {

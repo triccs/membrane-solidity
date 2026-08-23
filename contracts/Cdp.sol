@@ -32,7 +32,8 @@ import {
 } from "./interfaces/IPhaseD.sol";
 import {IAvoidanceRateSource} from "./interfaces/IAvoidanceRateSource.sol";
 import {IDeployableVenue} from "./interfaces/IDeployableVenue.sol";
-import {AssetFreezeList} from "./lib/PositionCustody.sol";
+import {AssetFreezeList} from "./lib/AssetFreezeList.sol";
+import {SeizureTransfer} from "./lib/SeizureTransfer.sol";
 import {ISellWallRouter} from "./interfaces/ISellWallRouter.sol";
 import {IPositionCustody} from "./lib/PositionCustody.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
@@ -461,6 +462,22 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         address per position; the clone holds many tokens.
     mapping(uint256 => address) public custodyOf;
 
+    /// @notice (positionId, denom) ⇒ the seizure path OBSERVED an issuer
+    ///         freeze: the ERC20 transfer itself failed inside an engine-gated
+    ///         liquidation, with the {SeizureTransfer} guard stack ruling out
+    ///         gas games and recipient-specific failures. Complements the live
+    ///         {AssetFreezeList} probe for issuers whose freeze-list ABI is
+    ///         unknown.
+    /// @dev    SECURITY INVARIANT — WRITE SITES: set ONLY inside
+    ///         `pullFee`/`sellCollateralViaWall` (both `onlyEngine`, reachable
+    ///         only from a real liquidation of an insolvent position), and
+    ///         cleared ONLY when a real outbound transfer of the denom
+    ///         SUCCEEDS for that position (withdraw path) — clearing narrows
+    ///         auctionability, so it needs no stronger gate. This flag gates
+    ///         the PERMISSIONLESS blacklist auction; never add a write path a
+    ///         permissionless caller can reach.
+    mapping(uint256 => mapping(bytes32 => bool)) public observedFrozen;
+
     /// @notice Recipient of an UNSOLD frozen-USDC clone once a position is
     ///         routed to the bad-debt cycle. Owner-set; falls back to `owner`.
     address public protocolTreasury;
@@ -606,8 +623,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     error CustodyImplUnset();
     error CustodyConfigInvalid(bytes32 denom);
     error NoUsdcCustody(uint256 positionId);
-    error UsdcCloneNotBlacklisted(uint256 positionId);
-    error FrozenRoutingRequiresUsdcOnly(uint256 positionId);
+    error PositionNotFrozen(uint256 positionId);
+    error FrozenRoutingRequiresAllFrozen(uint256 positionId);
     error SellWallSlippage(uint256 received, uint256 minOut);
     error PositionNotFound(uint256 positionId);
     error TooManyPositions();
@@ -756,11 +773,12 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     event SellWallExecuted(uint256 indexed positionId, uint256 cdtRepaid);
     event UsdcCustodyDeployed(uint256 indexed positionId, address indexed clone);
     event FrozenCollateralSkipped(uint256 indexed positionId, bytes32 denom, uint256 amount);
-    event FrozenUsdcExtracted(
-        uint256 indexed positionId, address indexed winner, address indexed clone, uint256 usdcAmount, uint256 repaid
+    event CollateralFreezeCleared(uint256 indexed positionId, bytes32 denom);
+    event FrozenCollateralExtracted(
+        uint256 indexed positionId, address indexed winner, address indexed clone, uint256 faceAmount, uint256 repaid
     );
     event FrozenRoutedToBadDebt(
-        uint256 indexed positionId, address indexed clone, address indexed protocol, uint256 usdcAmount, uint256 badDebt
+        uint256 indexed positionId, address indexed clone, address indexed protocol, uint256 faceAmount, uint256 badDebt
     );
 
     /// @notice REMEDIATION (Stream 4 / DV-1).
@@ -1411,6 +1429,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 if (address(token) != address(0)) {
                     Tokenfactory.send(token, p.owner, funds[i].amount);
                 }
+            }
+            // SELF-HEALING: the outbound transfer just SUCCEEDED, which
+            // refutes any recorded freeze observation for this (position,
+            // denom) — e.g. the issuer un-froze after a liquidation marked
+            // it. Clearing only NARROWS blacklist-auctionability, and a
+            // genuinely frozen denom can never reach this line (its transfer
+            // reverts above), so no stronger gate is needed.
+            if (observedFrozen[positionId][funds[i].denom]) {
+                delete observedFrozen[positionId][funds[i].denom];
+                emit CollateralFreezeCleared(positionId, funds[i].denom);
             }
             emit Withdraw(p.owner, positionId, funds[i].denom, funds[i].amount);
         }
@@ -2147,7 +2175,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // real engine). If the non-frozen collateral already covers the debt
         // (solvent at 0), the protocol isn't at risk and the position is NOT
         // liquidatable.
-        (bool frozen,) = _frozenUsdcIdx(positionId);
+        (bool frozen,) = _frozenCollateralIdx(positionId);
         // [/STEP 2.5]
 
         // [STEP 2b: solvency check — frozen USDC valued at 0 when present]
@@ -3263,75 +3291,51 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         return IPositionCustody(clone);
     }
 
-    /// @notice Revert-safe, PER-ASSET freeze probe on a custody clone.
-    /// @dev    Keyed on `denom`, not on a canonical global. An asset that does
-    ///         not implement a freeze-list view reads as "not frozen" so the
-    ///         probe can never brick a caller (e.g. liquidation) — see
-    ///         {AssetFreezeList.isFrozen} for why that is a raw `staticcall`
-    ///         rather than a `try/catch`.
-    function _isCloneBlacklisted(address clone, bytes32 denom) internal view returns (bool) {
-        if (clone == address(0) || denom == bytes32(0)) return false;
-        return AssetFreezeList.isFrozen(address(assetToken[denom]), clone);
-    }
-
-    /// @notice True when `positionId`'s clone is frozen for ANY custodied denom.
-    /// @dev    The aggregate form the auction pipeline consumes. Identical to
-    ///         the old singleton behaviour whenever exactly one denom is
-    ///         custodied, which is the Phase-A configuration.
-    function _isCloneBlacklistedAny(address clone) internal view returns (bool) {
-        if (clone == address(0)) return false;
-        uint256 n = custodiedDenoms.length;
-        for (uint256 i = 0; i < n; ++i) {
-            if (_isCloneBlacklisted(clone, custodiedDenoms[i])) return true;
-        }
-        return false;
+    /// @notice Per-(position, denom) freeze verdict — the union of BOTH
+    ///         detection sources:
+    ///         1. the live {AssetFreezeList} selector probe (Circle/Tether
+    ///            ABIs) on the address actually holding the funds — the
+    ///            position's clone for a custodied denom, this contract for a
+    ///            pooled one;
+    ///         2. the recorded {observedFrozen} flag, written only when a real
+    ///            seizure transfer failed inside an engine-gated liquidation
+    ///            (covers issuers with unknown freeze-list ABIs).
+    function _isFrozenFor(uint256 positionId, bytes32 denom) internal view returns (bool) {
+        if (denom == bytes32(0)) return false;
+        if (observedFrozen[positionId][denom]) return true;
+        address holder = isCustodiedDenom[denom] ? custodyOf[positionId] : address(this);
+        return AssetFreezeList.isFrozen(address(assetToken[denom]), holder);
     }
 
     /// @notice True when `positionId`'s custody clone is frozen for `denom`.
     function isCloneBlacklisted(uint256 positionId, bytes32 denom) public view returns (bool) {
-        return _isCloneBlacklisted(custodyOf[positionId], denom);
+        return _isFrozenFor(positionId, denom);
     }
 
-    /// @notice True when `positionId`'s custody clone is frozen for any
-    ///         custodied denom. LEGACY NAME — part of the `ICdpBlacklistExtraction`
-    ///         ABI the Auction calls.
-    function isUsdcCloneBlacklisted(uint256 positionId) public view returns (bool) {
-        return _isCloneBlacklistedAny(custodyOf[positionId]);
+    /// @notice True when ANY collateral entry of `positionId` is frozen
+    ///         (live probe OR engine-observed). The aggregate gate the
+    ///         blacklist-auction pipeline consumes.
+    function isPositionCollateralFrozen(uint256 positionId) public view returns (bool) {
+        (bool f,) = _frozenCollateralIdx(positionId);
+        return f;
     }
 
-    /// @notice (frozen?, amount) — frozen when the position holds a custodied
-    ///         denom AND its clone is frozen for that denom. Used by liquidation.
-    function _frozenUsdc(uint256 positionId) internal view returns (bool frozen, uint256 amount) {
-        (bool f, uint256 idx) = _frozenUsdcIdx(positionId);
-        if (!f) return (false, 0);
-        return (true, _positions[positionId].collateral_assets[idx].asset_amount);
+    /// @notice LEGACY NAME shim for {isPositionCollateralFrozen} — kept
+    ///         because several harnesses read it; the auction now calls the
+    ///         generic name.
+    function isUsdcCloneBlacklisted(uint256 positionId) external view returns (bool) {
+        return isPositionCollateralFrozen(positionId);
     }
 
-    /// @notice (frozen?, collateral index) for the FIRST custodied denom the
-    ///         position both holds and is frozen on.
-    /// @dev    PHASE-A NOTE: returns a single index because every consumer
-    ///         today assumes at most one frozen custodied asset per position.
-    ///         With exactly one custodied denom this is bit-identical to the
-    ///         old `usdcDenom` lookup.
-    function _frozenUsdcIdx(uint256 positionId) internal view returns (bool frozen, uint256 idx) {
-        uint256 n = custodiedDenoms.length;
+    /// @notice (frozen?, collateral index) for the FIRST collateral entry the
+    ///         position holds that is frozen for it (probe or observed).
+    function _frozenCollateralIdx(uint256 positionId) internal view returns (bool frozen, uint256 idx) {
+        CdpInternal.CAsset[] storage cs = _positions[positionId].collateral_assets;
+        uint256 n = cs.length;
         for (uint256 i = 0; i < n; ++i) {
-            (bool f, uint256 j) = _frozenCustodyIdx(positionId, custodiedDenoms[i]);
-            if (f) return (true, j);
+            if (_isFrozenFor(positionId, cs[i].asset_denom)) return (true, i);
         }
         return (false, 0);
-    }
-
-    /// @notice (frozen?, collateral index) for one specific custodied `denom`.
-    function _frozenCustodyIdx(uint256 positionId, bytes32 denom)
-        internal
-        view
-        returns (bool frozen, uint256 idx)
-    {
-        if (!_isCloneBlacklisted(custodyOf[positionId], denom)) return (false, 0);
-        idx = _findStoredCassetIdx(_positions[positionId], denom);
-        if (idx == type(uint256).max) return (false, 0);
-        return (true, idx);
     }
 
     /// @notice The first denom in `p`'s collateral list that is custodied, or
@@ -3345,20 +3349,37 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         return bytes32(0);
     }
 
-    /// @notice Auction quote: the clone, the frozen USDC amount, and the owner
-    ///         (default `sendExcessTo`).
+    /// @notice Auction quote: the clone, the CDT-denominated face value of the
+    ///         auction lot, and the owner (default `sendExcessTo`).
+    /// @dev    THE LOT IS THE WHOLE CLONE: settlement detaches the clone with
+    ///         everything in it (see {extractFrozenCollateral}), so the quote
+    ///         prices EVERY custodied entry the position still holds — frozen
+    ///         or not — at oracle value, NOT just the frozen one. Each entry
+    ///         is capped at the clone's LIVE balance, so a balance the issuer
+    ///         destroyed outright (Tether `destroyBlackFunds`) quotes 0 and a
+    ///         fully-destroyed lot fails auction start with `NothingToAuction`.
+    ///         Oracle-valuing the lot also fixes the former raw-unit quote,
+    ///         which mispriced any non-18-decimal or non-$1 custodied denom.
     function quoteFrozenAuction(uint256 positionId)
         external
         view
-        returns (address clone, uint256 usdcAmount, address positionOwner)
+        returns (address clone, uint256 faceValue, address positionOwner)
     {
         StoredPosition storage p = _positions[positionId];
         clone = custodyOf[positionId];
         positionOwner = p.owner;
-        bytes32 denom = _custodiedDenomIn(p);
-        if (denom == bytes32(0)) return (clone, 0, positionOwner);
-        uint256 idx = _findStoredCassetIdx(p, denom);
-        if (idx != type(uint256).max) usdcAmount = p.collateral_assets[idx].asset_amount;
+        if (clone == address(0)) return (clone, 0, positionOwner);
+        uint256[] memory prices = _resolvePricesView(p);
+        uint256 n = p.collateral_assets.length;
+        for (uint256 i = 0; i < n && i < prices.length; ++i) {
+            CdpInternal.CAsset storage c = p.collateral_assets[i];
+            if (!isCustodiedDenom[c.asset_denom]) continue;
+            uint256 amt = c.asset_amount;
+            uint256 live = IPositionCustody(clone).balance(address(assetToken[c.asset_denom]));
+            if (live < amt) amt = live;
+            if (amt == 0) continue;
+            faceValue += MembraneMath.mulRatio(prices[i], amt, MembraneConstants.DECIMAL_FRACTIONAL);
+        }
     }
 
     /// @notice LIFO-drain `amount` of debt off `p` (pending_interest, then
@@ -3626,13 +3647,14 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
     /// @notice Settle a SOLD blacklist auction: the Auction forwards `proceeds`
     ///         CDT, which repays the position's debt (excess → `sendExcessTo`);
-    ///         the frozen USDC is removed from the position and its clone is
-    ///         detached to `winner`, who claims directly from the clone once
-    ///         Circle un-freezes it.
+    ///         every custodied entry is removed from the position and its
+    ///         clone is detached to `winner`, who claims directly from the
+    ///         clone once the issuer un-freezes it. LEGACY `extractFrozenUsdc`
+    ///         generalized to any custodied denom.
     /// @dev    `onlyAuction`. The position may be left insolvent (residual debt
-    ///         after USDC removal) — that is intentional; a subsequent
+    ///         after collateral removal) — that is intentional; a subsequent
     ///         conclude/route path handles it. No solvency assertion here.
-    function extractFrozenUsdc(uint256 positionId, address winner, uint256 proceeds, address sendExcessTo)
+    function extractFrozenCollateral(uint256 positionId, address winner, uint256 proceeds, address sendExcessTo)
         external
         nonReentrant
         onlyAuction
@@ -3641,7 +3663,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         if (!p.exists) revert PositionNotFound(positionId);
         address clone = custodyOf[positionId];
         if (clone == address(0)) revert NoUsdcCustody(positionId);
-        if (!_isCloneBlacklistedAny(clone)) revert UsdcCloneNotBlacklisted(positionId);
+        if (!isPositionCollateralFrozen(positionId)) revert PositionNotFrozen(positionId);
 
         _accruePosition(p);
         uint256 debt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
@@ -3667,56 +3689,41 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             _releaseFixedCaps(fx1, fx3, fx6, p); // H3
         }
 
-        // Remove the USDC from the position so it is never double-counted, then
-        // hand the frozen clone to the auction winner.
-        uint256 usdcAmount = _removeUsdcCollateral(p);
+        // Remove every custodied entry from the position so it is never
+        // double-counted, then hand the frozen clone to the auction winner.
+        uint256 faceAmount = _removeUsdcCollateral(p);
         IPositionCustody(clone).detach(winner);
         delete custodyOf[positionId];
 
-        emit FrozenUsdcExtracted(positionId, winner, clone, usdcAmount, repaid);
+        emit FrozenCollateralExtracted(positionId, winner, clone, faceAmount, repaid);
     }
 
-    /// @notice Route a position whose frozen USDC could NOT be sold into the
-    ///         existing bad-debt cascade, and hand the unsold clone to the
-    ///         protocol treasury (recovered later if Circle un-freezes).
+    /// @notice Route a position whose frozen collateral could NOT be sold into
+    ///         the existing bad-debt cascade, and hand the unsold clone to the
+    ///         protocol treasury (recovered later if the issuer un-freezes).
     /// @dev    `onlyAuction` — the Auction calls this after a blacklist auction
-    ///         expires unsold (it owns the expiry check). Requires the frozen
-    ///         USDC to be the position's ONLY collateral, i.e. any other
-    ///         collateral has already been liquidated normally; this is the
-    ///         "residual bad debt backed only by frozen USDC" case.
+    ///         expires unsold (it owns the expiry check). Requires EVERY
+    ///         remaining collateral entry to be custodied AND frozen for this
+    ///         position — i.e. any seizable collateral has already been
+    ///         liquidated normally; this is the "residual bad debt backed only
+    ///         by frozen collateral" case. (This replaces the former
+    ///         single-USDC-entry requirement — the PHASE-C blocker — with the
+    ///         predicate that comment prescribed: a position still holding ANY
+    ///         un-frozen or pooled entry is healthy on it, and wiping that
+    ///         here would hand the owner's good collateral away.)
     function routeFrozenToBadDebt(uint256 positionId) external nonReentrant onlyAuction {
         StoredPosition storage p = _positions[positionId];
         if (!p.exists) revert PositionNotFound(positionId);
         address clone = custodyOf[positionId];
         if (clone == address(0)) revert NoUsdcCustody(positionId);
-        if (!_isCloneBlacklistedAny(clone)) revert UsdcCloneNotBlacklisted(positionId);
-        // Auction-conclude path: only valid once the frozen collateral is the
-        // sole collateral. A position still holding other collateral is
-        // healthy on it — wiping that here would hand the owner's good
-        // collateral away. (The insolvent-mixed case is the LIQUIDATE path,
-        // which seizes other collateral first.)
-        //
-        // >>> PHASE-C BLOCKER — SINGLE-ASSET ASSUMPTION <<<
-        // `collateral_assets.length != 1` hard-requires that the position hold
-        // EXACTLY ONE collateral entry, and that it be a custodied one. That is
-        // fine while isolation is opt-in for a single flagged denom, because a
-        // position reaching this path has already had every other (pooled)
-        // asset liquidated away.
-        //
-        // It BREAKS the moment the default flips to isolate-everything: then a
-        // position's collateral is ALL custodied, `length` is routinely > 1,
-        // and this reverts on exactly the positions the route exists for. The
-        // fix is to require that every remaining entry be custodied and frozen
-        // (and to write off / return the un-frozen ones), NOT to relax the
-        // count. Deliberately left behavior-identical in Phase A: changing it
-        // is a semantic change to the bad-debt route and must be reviewed on
-        // its own. This is the gate on isolate-everything.
-        //
-        // Phase-A equivalence note: with exactly one custodied denom,
-        // `!isCustodiedDenom[d]` is the same predicate as the old
-        // `d != usdcDenom`.
-        if (p.collateral_assets.length != 1 || !isCustodiedDenom[p.collateral_assets[0].asset_denom]) {
-            revert FrozenRoutingRequiresUsdcOnly(positionId);
+        if (!isPositionCollateralFrozen(positionId)) revert PositionNotFrozen(positionId);
+        uint256 n = p.collateral_assets.length;
+        if (n == 0) revert FrozenRoutingRequiresAllFrozen(positionId);
+        for (uint256 i = 0; i < n; ++i) {
+            bytes32 d = p.collateral_assets[i].asset_denom;
+            if (!isCustodiedDenom[d] || !_isFrozenFor(positionId, d)) {
+                revert FrozenRoutingRequiresAllFrozen(positionId);
+            }
         }
         _accruePosition(p);
         _routeFrozenToBadDebtInternal(p, positionId, clone);
@@ -3735,15 +3742,25 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     function _routeFrozenToBadDebtInternal(StoredPosition storage p, uint256 positionId, address clone) internal {
         uint256 badDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
         bytes32 borrowAssetCached = p.borrowAsset;
-        // The custodied denom backing this write-off. The sole caller
-        // (`routeFrozenToBadDebt`) guarantees the position's one collateral
-        // entry is custodied, so this is non-zero on the live path.
-        bytes32 custodiedDenom = _custodiedDenomIn(p);
 
-        // Route the debt into the existing bad-debt cascade (keyed on the
-        // frozen custodied collateral).
+        // Route the debt into the existing bad-debt cascade, keyed on the
+        // frozen custodied collateral. The sole caller guarantees every
+        // remaining entry is custodied+frozen. With several frozen denoms the
+        // debt is split EQUALLY (remainder to the first): the split only
+        // drives per-denom slash attribution, and an equal split keeps this
+        // last-resort path free of any oracle dependence that could revert it.
         if (badDebt > 0 && address(ltvDisco) != address(0)) {
-            ltvDisco.queueAuction(custodiedDenom, badDebt);
+            uint256 entries = p.collateral_assets.length;
+            if (entries <= 1) {
+                ltvDisco.queueAuction(_custodiedDenomIn(p), badDebt);
+            } else {
+                uint256 share = badDebt / entries;
+                uint256 first = badDebt - share * (entries - 1);
+                for (uint256 i = 0; i < entries; ++i) {
+                    uint256 amt = i == 0 ? first : share;
+                    if (amt > 0) ltvDisco.queueAuction(p.collateral_assets[i].asset_denom, amt);
+                }
+            }
         }
 
         // Clear debt + reverse the system ledgers (now owned by the cascade).
@@ -3766,14 +3783,14 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         _reduceDebtLedgers(borrowAssetCached, principalWritten);
         _releaseFixedCaps(fx1, fx3, fx6, p); // H3
 
-        // Reverse ALL collateral accounting (frozen USDC + any non-frozen).
-        uint256 usdcAmount;
+        // Reverse ALL collateral accounting (frozen + any non-frozen).
+        uint256 faceAmount;
         uint256 n = p.collateral_assets.length;
         for (uint256 i = 0; i < n; ++i) {
             CdpInternal.CAsset storage c = p.collateral_assets[i];
             uint256 amt = c.asset_amount;
             if (amt == 0) continue;
-            if (isCustodiedDenom[c.asset_denom]) usdcAmount = amt;
+            if (isCustodiedDenom[c.asset_denom]) faceAmount += amt;
             collateralRateAssurance[c.asset_denom] = CdpInternal.satSub(collateralRateAssurance[c.asset_denom], amt);
             if (supplyCapIndex[c.asset_denom] != 0) {
                 SupplyCap storage sc = supplyCaps[supplyCapIndex[c.asset_denom] - 1];
@@ -3791,7 +3808,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             delete custodyOf[positionId];
         }
 
-        emit FrozenRoutedToBadDebt(positionId, clone, treasury, usdcAmount, badDebt);
+        emit FrozenRoutedToBadDebt(positionId, clone, treasury, faceAmount, badDebt);
     }
 
     // -----------------------------------------------------------------
@@ -3917,18 +3934,20 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         currentLtv = cv == 0 ? (debtValue > 0 ? type(uint256).max : 0) : MembraneMath.mulRatio(debtValue, frac, cv);
     }
 
-    /// @notice Prices for liquidation: oracle prices with a blacklisted custodied
-    ///         USDC forced to 0 (engine leaves it untouched).
+    /// @notice Prices for liquidation: oracle prices with every frozen
+    ///         collateral entry (live probe OR engine-observed) forced to 0 so
+    ///         the engine leaves it untouched.
     function _liquidationPrices(StoredPosition storage p, uint256 positionId)
         internal
         view
         returns (uint256[] memory prices)
     {
         prices = _resolvePricesView(p);
-        uint256 n = custodiedDenoms.length;
+        uint256 n = p.collateral_assets.length;
         for (uint256 i = 0; i < n; ++i) {
-            (bool f, uint256 idx) = _frozenCustodyIdx(positionId, custodiedDenoms[i]);
-            if (f && idx < prices.length) prices[idx] = 0;
+            if (i < prices.length && _isFrozenFor(positionId, p.collateral_assets[i].asset_denom)) {
+                prices[i] = 0;
+            }
         }
     }
 
@@ -3943,30 +3962,48 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         }
     }
 
-    /// @notice Engine steps 9 & 3 (`ICollateralFeeExtractor.pullFee`): physically
+    /// @notice Engine steps 9 & 4 (`ICollateralFeeExtractor.pullFee`): physically
     ///         move `amount` of `asset` from the position's lockbox to `recipient`
     ///         (caller/protocol fees, or the LiqQueue). PURE TRANSFER — the
     ///         position's collateral accounting is reconciled afterward by
     ///         `_applyPartialLiquidation`/`_closePositionFully` against the
     ///         engine's reported `remainingAmounts`, so this must NOT touch it.
-    /// @dev    A custodied (USDC) asset is pulled from the position's clone via
-    ///         `pushOut`; a blacklisted clone reverts (can't be seized) — but the
-    ///         engine prices a blacklisted clone at 0 in `positionCollateral`, so
-    ///         it never asks to pull frozen USDC. `onlyEngine`.
+    /// @dev    A custodied asset is pulled from the position's clone; a pooled
+    ///         one from this contract's balance. A KNOWN-frozen asset (probe)
+    ///         is priced 0 in `positionCollateral`, so the engine never asks
+    ///         for it — but an issuer with an UNKNOWN freeze ABI is only
+    ///         discoverable at the transfer itself. That transfer runs behind
+    ///         the {SeizureTransfer} guard stack: a genuine freeze returns
+    ///         `frozenSkip = true` (the engine skips the asset and continues
+    ///         the cascade; this position/denom is marked {observedFrozen} and
+    ///         becomes auctionable), while every other failure reverts as
+    ///         before. `onlyEngine` — the ONLY write path to {observedFrozen}.
     function pullFee(uint256 positionId, address, /*positionOwner*/ bytes32 asset, uint256 amount, address recipient)
         external
         onlyEngine
+        returns (bool frozenSkip)
     {
-        if (amount == 0) return;
+        if (amount == 0) return false;
+        IERC20 token = assetToken[asset];
+        if (address(token) == address(0)) return false;
         if (isCustodiedDenom[asset]) {
             address clone = custodyOf[positionId];
-            if (clone != address(0)) {
-                IPositionCustody(clone).pushOut(address(assetToken[asset]), recipient, amount);
-            }
-            return;
+            if (clone == address(0)) return false;
+            (, frozenSkip) = IPositionCustody(clone).seize(address(token), recipient, amount);
+        } else {
+            (, frozenSkip) = SeizureTransfer.attempt(token, recipient, amount);
         }
-        IERC20 token = assetToken[asset];
-        if (address(token) != address(0)) Tokenfactory.send(token, recipient, amount);
+        if (frozenSkip) _markObservedFrozen(positionId, asset, amount);
+    }
+
+    /// @notice Record an engine-observed issuer freeze for (position, denom).
+    ///         See the {observedFrozen} security invariant: callers are the
+    ///         two `onlyEngine` seizure sites ONLY.
+    function _markObservedFrozen(uint256 positionId, bytes32 denom, uint256 amount) internal {
+        if (!observedFrozen[positionId][denom]) {
+            observedFrozen[positionId][denom] = true;
+            emit FrozenCollateralSkipped(positionId, denom, amount);
+        }
     }
 
     /// @notice Engine step 5 view: a conservative upper bound on what the sell
@@ -3981,24 +4018,32 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         burn the proceeds against the position's debt, and return the CDT
     ///         repaid. Mirrors Rust `Collateral::AuthorizedSellCollateral`.
     /// @dev    `onlyEngine`. Sends collateral to the router (pooled assets from
-    ///         the CDP; custodied USDC pulled from the position's clone first),
-    ///         the router returns CDT, which is burned (matching the
+    ///         the CDP; custodied assets pulled from the position's clone
+    ///         first), the router returns CDT, which is burned (matching the
     ///         `debtRepaid` the engine reports for settlement). `minCdtOut`
     ///         bounds aggregate slippage. Returns 0 (no-op) when no router is
     ///         wired — leftover debt then falls to the bad-debt cascade. The
-    ///         engine reduces its in-memory `collateralAmounts` by `amounts`, so
+    ///         engine reduces its in-memory `collateralAmounts` by `amounts`
+    ///         for every entry NOT flagged in `frozenSkip`, so
     ///         `_applyPartialLiquidation` reconciles the accounting.
+    ///
+    ///         FREEZE DISCOVERY: the seizure transfer for each denom runs
+    ///         behind the {SeizureTransfer} guard stack. A genuine issuer
+    ///         freeze flags `frozenSkip[i]` (the denom is skipped, marked
+    ///         {observedFrozen}, and the cascade continues on the remaining
+    ///         denoms); all other transfer failures revert.
     function sellCollateralViaWall(
         uint256 positionId,
         address, /*positionOwner*/
         bytes32[] calldata denoms,
         uint256[] calldata amounts,
         uint256 minCdtOut
-    ) external onlyEngine returns (uint256 cdtRepaid) {
+    ) external onlyEngine returns (uint256 cdtRepaid, bool[] memory frozenSkip) {
+        frozenSkip = new bool[](denoms.length);
         address router = sellWallRouter;
-        if (router == address(0)) return 0;
+        if (router == address(0)) return (0, frozenSkip);
         IERC20 cdt = address(debtContract) != address(0) ? IERC20(address(debtContract.cdt())) : IERC20(address(0));
-        if (address(cdt) == address(0)) return 0;
+        if (address(cdt) == address(0)) return (0, frozenSkip);
 
         uint256 balBefore = cdt.balanceOf(address(this));
         for (uint256 i = 0; i < denoms.length; ++i) {
@@ -4006,16 +4051,38 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             if (amt == 0) continue;
             IERC20 token = assetToken[denoms[i]];
             if (address(token) == address(0)) continue;
+            if (observedFrozen[positionId][denoms[i]]) {
+                // Already marked earlier in this cascade (fee leg) or a prior
+                // liquidation — never re-attempt the transfer.
+                frozenSkip[i] = true;
+                continue;
+            }
             if (isCustodiedDenom[denoms[i]]) {
-                // Pull custodied collateral out of the position's clone first
-                // (reverts if the clone is blacklisted — but the engine prices a
-                // frozen clone at 0, so it never asks to sell it).
+                // Pull custodied collateral out of the position's clone first.
                 address clone = custodyOf[positionId];
                 if (clone == address(0)) continue;
-                IPositionCustody(clone).pushOut(address(token), address(this), amt);
+                (uint256 got, bool fz) = IPositionCustody(clone).seize(address(token), address(this), amt);
+                if (fz) {
+                    _markObservedFrozen(positionId, denoms[i], amt);
+                    frozenSkip[i] = true;
+                    continue;
+                }
+                amt = got;
+                if (amt == 0) continue;
+                // Forward to the router: a plain send — the tokens just moved
+                // OUT of the clone fine, so a failure here is a THIS-contract/
+                // router-side problem, not a position freeze.
+                Tokenfactory.send(token, router, amt);
+            } else {
+                (uint256 sent, bool fz) = SeizureTransfer.attempt(token, router, amt);
+                if (fz) {
+                    _markObservedFrozen(positionId, denoms[i], amt);
+                    frozenSkip[i] = true;
+                    continue;
+                }
+                amt = sent;
+                if (amt == 0) continue;
             }
-            // Hand the collateral to the router; it swaps and returns CDT here.
-            Tokenfactory.send(token, router, amt);
             ISellWallRouter(router).sellToCdt(address(token), amt, 0);
         }
         cdtRepaid = cdt.balanceOf(address(this)) - balBefore;

@@ -548,7 +548,7 @@ contract UsdcBlacklistAuctionTest is Test {
 
     function test_Auction_StartRevertsWhenNotBlacklisted() public {
         (uint256 pid,) = _openUsdcPosition(ALICE, 100e18, true);
-        vm.expectRevert(abi.encodeWithSelector(Auction.UsdcNotBlacklisted.selector, pid));
+        vm.expectRevert(abi.encodeWithSelector(Auction.CollateralNotFrozen.selector, pid));
         auction.startBlacklistAuction(pid);
     }
 }

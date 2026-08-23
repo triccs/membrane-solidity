@@ -3,7 +3,8 @@ pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {IFiatTokenBlacklist} from "../interfaces/IFiatTokenBlacklist.sol";
+import {AssetFreezeList} from "./AssetFreezeList.sol";
+import {SeizureTransfer} from "./SeizureTransfer.sol";
 
 /// @title  IPositionCustody
 /// @notice Interface the CDP (attached mode) and the auction winner / protocol
@@ -18,6 +19,7 @@ interface IPositionCustody {
     function initialize(address cdp_) external;
     function pullIn(address token, address from, uint256 amount) external returns (uint256 credited);
     function pushOut(address token, address to, uint256 amount) external returns (uint256 sent);
+    function seize(address token, address to, uint256 amount) external returns (uint256 sent, bool frozen);
     function balance(address token) external view returns (uint256);
     // -- hand-off (onlyCdp) --
     function detach(address newOwner) external;
@@ -30,42 +32,6 @@ interface IPositionCustody {
     function ledgerOf(address token) external view returns (uint256);
     function tokens() external view returns (address[] memory);
     function tokenCount() external view returns (uint256);
-}
-
-/// @title  AssetFreezeList
-/// @notice Per-ASSET capability probe for an issuer freeze list.
-/// @dev    PORT NOTE: net-new, no Quint parity.
-///
-///         WHY A CAPABILITY CHECK: the isolation design exists because ANY
-///         collateral asset may turn out to carry an issuer freeze, and which
-///         one cannot be known ex ante. So the probe must be asked of the
-///         asset, not assumed of USDC. An asset that does not implement the
-///         surface reports NOT frozen — it must never revert, because the
-///         probe sits on the liquidation path and a revert there bricks the
-///         position permanently.
-library AssetFreezeList {
-    /// @notice True only when `asset` implements the freeze-list view AND
-    ///         reports `account` frozen.
-    /// @dev    Deliberately a raw `staticcall` rather than `try/catch`: a
-    ///         `try` whose SUCCESS-path returndata fails to ABI-decode does
-    ///         NOT fall into `catch`, it reverts the caller. A token with a
-    ///         permissive fallback (returns 0 bytes) would therefore brick
-    ///         liquidation under `try/catch`. Requiring exactly 32 bytes back
-    ///         makes "no such method" indistinguishable from "not frozen",
-    ///         which is the documented intent of the probe.
-    ///
-    ///         EXTENSION POINT: only Circle's `isBlacklisted(address)` shape
-    ///         is recognised today. Other freeze-list ABIs (e.g. Tether's
-    ///         `isBlackListed(address)`) are additional selectors probed here;
-    ///         adding one is a capability change, so it is deliberately NOT
-    ///         bundled into this refactor.
-    function isFrozen(address asset, address account) internal view returns (bool) {
-        if (asset == address(0) || account == address(0)) return false;
-        (bool ok, bytes memory ret) =
-            asset.staticcall(abi.encodeWithSelector(IFiatTokenBlacklist.isBlacklisted.selector, account));
-        if (!ok || ret.length != 32) return false;
-        return abi.decode(ret, (bool));
-    }
 }
 
 /// @title  PositionCustody
@@ -149,6 +115,7 @@ contract PositionCustody is IPositionCustody {
     event PulledIn(address indexed token, address indexed from, uint256 credited);
     event PushedOut(address indexed token, address indexed to, uint256 sent);
     event Claimed(address indexed token, address indexed to, uint256 sent);
+    event SeizeFrozen(address indexed token, address indexed to, uint256 amount);
 
     /// @notice Attached-mode gate: only the CDP, and only before hand-off.
     modifier onlyCdp() {
@@ -205,6 +172,29 @@ contract PositionCustody is IPositionCustody {
         uint256 balBefore = t.balanceOf(address(this));
         t.safeTransfer(to, amount);
         sent = balBefore - t.balanceOf(address(this));
+        ledgerOf[token] = ledgerOf[token] > sent ? ledgerOf[token] - sent : 0;
+        emit PushedOut(token, to, sent);
+    }
+
+    /// @notice LIQUIDATION-SEIZURE variant of {pushOut}: instead of reverting
+    ///         when the issuer has frozen this clone, classifies the failure
+    ///         and returns `frozen = true` so the CDP can mark the asset
+    ///         unseizable for this position and CONTINUE the cascade. All
+    ///         non-freeze failures (recipient blacklisted, gas floor breach)
+    ///         still revert — see {SeizureTransfer} for the guard stack.
+    /// @dev    `onlyCdp`, and the CDP only calls this from its
+    ///         engine-gated seizure paths (`pullFee`/`sellCollateralViaWall`),
+    ///         so a frozen verdict can only originate inside a real
+    ///         liquidation of a real position. User-facing withdrawals keep
+    ///         using {pushOut}, where a loud revert is the correct behavior.
+    function seize(address token, address to, uint256 amount) external onlyCdp returns (uint256 sent, bool frozen) {
+        if (token == address(0)) revert ZeroAddress();
+        if (amount == 0) return (0, false);
+        (sent, frozen) = SeizureTransfer.attempt(IERC20(token), to, amount);
+        if (frozen) {
+            emit SeizeFrozen(token, to, amount);
+            return (0, true);
+        }
         ledgerOf[token] = ledgerOf[token] > sent ? ledgerOf[token] - sent : 0;
         emit PushedOut(token, to, sent);
     }

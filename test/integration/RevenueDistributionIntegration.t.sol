@@ -715,7 +715,7 @@ contract RevenueDistributionIntegrationTest is Test {
     //   insolvent — the whole liquidation would revert. The one production
     //   path that deliberately leaves an OPEN position with debt and no
     //   collateral is the USDC-blacklist auction settlement,
-    //   `Cdp.extractFrozenUsdc` (Cdp.sol:3495-3497 documents exactly this:
+    //   `Cdp.extractFrozenCollateral` (nee extractFrozenUsdc) (Cdp.sol:3495-3497 documents exactly this:
     //   "The position may be left insolvent (residual debt after USDC
     //   removal) — that is intentional"). So that is the cascade driven here.
     // =================================================================
@@ -804,7 +804,7 @@ contract RevenueDistributionIntegrationTest is Test {
         assertTrue(cdp.isUsdcCloneBlacklisted(pid), "setup: the custody clone must read as blacklisted");
 
         // [STEP S-5: the blacklist auction settles at a deep discount. The REAL
-        //  `Cdp.extractFrozenUsdc` runs: it repays what the proceeds cover,
+        //  `Cdp.extractFrozenCollateral` (nee extractFrozenUsdc) runs: it repays what the proceeds cover,
         //  removes 100% of the collateral, and deliberately leaves the position
         //  OPEN and insolvent. The caller is the fixture's auction stub — the
         //  same stubbed-counterparty idiom `setUp` already uses for the engine;
@@ -814,7 +814,7 @@ contract RevenueDistributionIntegrationTest is Test {
         vm.prank(AUCTION_STUB);
         cdt.approve(address(cdp), type(uint256).max);
         vm.prank(AUCTION_STUB);
-        cdp.extractFrozenUsdc(pid, BUYER, BLACKLIST_AUCTION_PROCEEDS, ALICE);
+        cdp.extractFrozenCollateral(pid, BUYER, BLACKLIST_AUCTION_PROCEEDS, ALICE);
 
         // [STEP S-6: the state under test — debt outstanding, NO collateral.]
         assertEq(_collateralLen(pid), 0, "the seizure must have taken 100% of the collateral");
