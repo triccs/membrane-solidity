@@ -13,6 +13,7 @@ import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {LqBidderVault} from "../contracts/vaults/rulevaults/LqBidderVault.sol";
 import {ICuratorRegistryLite} from "../contracts/vaults/rulevaults/LqBidderVault.sol";
 import {UniswapV3SellWallRouter, ISwapRouter} from "../contracts/UniswapV3SellWallRouter.sol";
+import {RuleVaultLens} from "../contracts/lens/RuleVaultLens.sol";
 
 /// @dev Minimal listed-curator-registry stand-in for the payment surface the
 ///      LqBidderVault pushes to (isListed / recordPayment / setAum / declareRate).
@@ -529,6 +530,36 @@ contract LqBidderVaultTest is TransmuterTest {
         // A higher floor tier tolerates MORE slippage before refusing.
         assertLt(pricey.saleFloorFor(1_000e18), cheap.saleFloorFor(1_000e18),
             "cheaper-tier vault demands a tighter sale price");
+    }
+
+    /// @dev Wave-1 lens parity (docs/LENS-MIGRATION-MAP.md): the lens must
+    ///      report EXACTLY what the on-vault views report — across tier
+    ///      floors and the tranche-share balance — before the on-vault views
+    ///      are retired.
+    function test_lensParity_saleFloorAndTrancheShares() public {
+        RuleVaultLens lens = new RuleVaultLens();
+
+        LqBidderVault cheap = _vaultWithBootstrap(2e15); // lowest effective tier = 1
+        assertEq(
+            lens.saleFloorFor(address(cheap), 1_000e18),
+            cheap.saleFloorFor(1_000e18),
+            "tier-1 floor parity"
+        );
+        LqBidderVault pricey = _vaultWithBootstrap(2e16); // lowest effective tier = 3
+        assertEq(
+            lens.saleFloorFor(address(pricey), 1_000e18),
+            pricey.saleFloorFor(1_000e18),
+            "tier-3 floor parity"
+        );
+
+        assertEq(
+            lens.trancheShares(address(vault)), vault.trancheShares(), "empty tranche parity"
+        );
+        _deposit(ALICE, 1_000e18);
+        assertEq(
+            lens.trancheShares(address(vault)), vault.trancheShares(), "tranche shares parity"
+        );
+        assertEq(lens.trancheShares(address(vault)), 1_000e18, "vault holds senior shares");
     }
 
 

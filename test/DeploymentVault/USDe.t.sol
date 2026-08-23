@@ -10,6 +10,7 @@ import {ERC4626Upgradeable} from
 import {DeploymentVaultBase} from "../../contracts/vaults/DeploymentVaultBase.sol";
 import {DeploymentVaultUSDe} from "../../contracts/vaults/DeploymentVaultUSDe.sol";
 import {MockStakedUsde} from "./MockStakedUsde.sol";
+import {VaultLens} from "../../contracts/lens/VaultLens.sol";
 
 /// @notice sUSDe variant battery: venue-asset conformance at init, 4626
 ///         share-rate valuation, the COOLDOWN regime (venue reads illiquid,
@@ -456,6 +457,55 @@ contract DeploymentVaultUSDeTest is DVFixture {
         sUsde.setCooldownDuration(1 days);
         (, uint256 unlockAt,) = vaultUsde.pendingUnstake();
         assertEq(unlockAt, expected, "eta must use the START snapshot");
+    }
+
+    /// @dev Wave-1 lens parity (docs/LENS-MIGRATION-MAP.md): the lens must
+    ///      report EXACTLY what the on-vault views report — idle, cooling,
+    ///      post-unlock and governance-duration-change states — before the
+    ///      on-vault views are retired.
+    function test_lensParity_pendingUnstakeAndStrandedAssets() public {
+        VaultLens lens = new VaultLens();
+
+        // Nothing cooling.
+        (uint256 a0, uint256 u0, bool c0) = vaultUsde.pendingUnstake();
+        (uint256 la0, uint256 lu0, bool lc0) = lens.pendingUnstake(address(vaultUsde));
+        assertEq(la0, a0, "idle amount parity");
+        assertEq(lu0, u0, "idle eta parity");
+        assertEq(lc0, c0, "idle claimable parity");
+
+        _deposit(vaultUsde, ALICE, 100_000e18);
+        assertEq(
+            lens.strandedAssets(address(vaultUsde)),
+            vaultUsde.strandedAssets(),
+            "stranded parity (staked)"
+        );
+
+        sUsde.setCooldownDuration(COOLDOWN);
+        vm.prank(CREATOR);
+        vaultUsde.startCooldown();
+
+        (uint256 a1, uint256 u1, bool c1) = vaultUsde.pendingUnstake();
+        (uint256 la1, uint256 lu1, bool lc1) = lens.pendingUnstake(address(vaultUsde));
+        assertEq(la1, a1, "cooling amount parity");
+        assertEq(lu1, u1, "cooling eta parity");
+        assertEq(lc1, c1, "cooling claimable parity");
+        assertEq(
+            lens.strandedAssets(address(vaultUsde)),
+            vaultUsde.strandedAssets(),
+            "stranded parity (cooling)"
+        );
+
+        // Governance shortens the live duration: both stick to the snapshot.
+        sUsde.setCooldownDuration(1 days);
+        (, uint256 u2,) = vaultUsde.pendingUnstake();
+        (, uint256 lu2,) = lens.pendingUnstake(address(vaultUsde));
+        assertEq(lu2, u2, "eta snapshot parity");
+
+        vm.warp(u1);
+        (,, bool c3) = vaultUsde.pendingUnstake();
+        (,, bool lc3) = lens.pendingUnstake(address(vaultUsde));
+        assertTrue(lc3, "claimable at unlock");
+        assertEq(lc3, c3, "unlock claimable parity");
     }
 
     function test_strandedAssets_isStakedNotCoolingAndTrendsToZero() public {

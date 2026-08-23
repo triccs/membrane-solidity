@@ -6,6 +6,7 @@ import {DeploymentVaultBase} from "../../contracts/vaults/DeploymentVaultBase.so
 import {DeploymentVault4626} from "../../contracts/vaults/DeploymentVault4626.sol";
 import {UpgradeDelay} from "../../contracts/lib/UpgradeDelay.sol";
 import {IDeploymentVault} from "../../contracts/interfaces/IDeploymentVault.sol";
+import {VaultLens} from "../../contracts/lens/VaultLens.sol";
 
 /// @notice Core 4626 semantics: non-transferable shares, ledger/donation
 ///         inertness, buffer deploy + refill-on-withdraw, rate assurance,
@@ -334,5 +335,52 @@ contract DeploymentVaultCoreTest is DVFixture {
         (uint256 s, uint256 v) = vaultUsdc.userDeposit(ALICE);
         assertEq(s, shares);
         assertApproxEqAbs(v, 12_345e18, 1e15);
+    }
+
+    // -----------------------------------------------------------------
+    // VaultLens parity (wave-1 lens extraction; docs/LENS-MIGRATION-MAP.md)
+    // -----------------------------------------------------------------
+
+    /// @dev The lens must report EXACTLY what the on-vault views report —
+    ///      empty ring, positive-yield and loss paths — before the on-vault
+    ///      views are retired.
+    function test_lensParity_realizedAprAndUserDeposit() public {
+        VaultLens lens = new VaultLens();
+
+        // Empty ring: both report (0, false).
+        (uint256 la, bool ln) = lens.realizedApr(address(vaultUsdc), 7 days);
+        (uint256 va, bool vn) = vaultUsdc.realizedApr(7 days);
+        assertEq(la, va, "empty-ring apr parity");
+        assertEq(ln, vn, "empty-ring sign parity");
+
+        // Positive-yield path (mirrors test_crankRealizedAPR_ringAndMerge).
+        uint256 start = block.timestamp;
+        _deposit(vaultUsdc, ALICE, 100_000e18);
+        vaultUsdc.crankRealizedAPR();
+        vm.prank(OWNER);
+        usdc.mint(address(venueUsdc), 5_000e18);
+        venueUsdc.accrueYield(5_000e18);
+        vm.warp(start + 2 hours);
+        vaultUsdc.crankRealizedAPR();
+        (va, vn) = vaultUsdc.realizedApr(7 days);
+        (la, ln) = lens.realizedApr(address(vaultUsdc), 7 days);
+        assertGt(va, 0, "yield produced an apr");
+        assertEq(la, va, "apr parity");
+        assertEq(ln, vn, "sign parity");
+
+        // Loss path (mirrors test_realizedApr_negativeOnLoss).
+        venueUsdc.rug(BOB, 20_000e18);
+        vm.warp(block.timestamp + 1 days);
+        (va, vn) = vaultUsdc.realizedApr(7 days);
+        (la, ln) = lens.realizedApr(address(vaultUsdc), 7 days);
+        assertTrue(vn, "loss reads negative");
+        assertEq(la, va, "loss apr parity");
+        assertEq(ln, vn, "loss sign parity");
+
+        // userDeposit parity.
+        (uint256 s0, uint256 v0) = vaultUsdc.userDeposit(ALICE);
+        (uint256 s1, uint256 v1) = lens.userDeposit(address(vaultUsdc), ALICE);
+        assertEq(s1, s0, "shares parity");
+        assertEq(v1, v0, "value parity");
     }
 }

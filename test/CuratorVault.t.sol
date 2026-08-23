@@ -9,6 +9,7 @@ import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {ICuratorRegistry} from "../contracts/interfaces/ICuratorRegistry.sol";
 import {ITransmuterDrawTracker} from "../contracts/interfaces/ITransmuterDrawTracker.sol";
+import {VaultLens} from "../contracts/lens/VaultLens.sol";
 
 // =====================================================================
 // Mocks
@@ -213,6 +214,27 @@ contract MockDrawTracker is ITransmuterDrawTracker {
     function drawnOf(address v) external view override returns (uint256) {return drawn[v];}
     function retiredOf(address v) external view override returns (uint256) {return retired[v];}
     function currentUtilizationFeeWad() external pure override returns (uint256) {return 0;}
+}
+
+/// @dev MockVenue variant exposing the sUSDe-style cooling surface: the raw
+///      `coolingAssets` field is what the VaultLens cooling probe reads
+///      (docs/LENS-MIGRATION-MAP.md — the venue-side `pendingUnstake()` view
+///      is retired in the same wave).
+contract MockCoolingVenue is MockVenue {
+    uint256 public coolingAssets;
+
+    constructor(IERC20 u) MockVenue(u) {}
+
+    function setCooling(uint256 amt) external {
+        coolingAssets = amt;
+    }
+
+    /// @dev Legacy venue-side view (same figure), kept so the parity test can
+    ///      compare the retired CuratorVault.liquidityBands probe against the
+    ///      lens's `coolingAssets` probe on one venue.
+    function pendingUnstake() external view returns (uint256, uint256, bool) {
+        return (coolingAssets, 0, false);
+    }
 }
 
 // =====================================================================
@@ -449,6 +471,61 @@ contract CuratorVaultTest is Test {
         assertEq(cooling, 0, "code-less venue must contribute 0 cooling");
         assertEq(instant, vault.instantLiquidity(), "instant band mismatch");
         assertEq(illiquid, 0, "code-less venue must not inflate the illiquid band");
+    }
+
+    /// @dev Wave-1 lens parity (docs/LENS-MIGRATION-MAP.md): the lens must
+    ///      report EXACTLY what the on-vault views report, across the plain,
+    ///      code-less-venue and cooling-venue paths, before the on-vault
+    ///      views are retired.
+    function test_lensParity_liquidityBandsAndPendingPayment() public {
+        VaultLens lens = new VaultLens();
+
+        registry.setDeclaredRate(address(vault), 1e17); // 10%
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18);
+        assertEq(
+            lens.pendingProtocolPayment(address(vault)),
+            vault.pendingProtocolPayment(),
+            "pending payment parity (gain)"
+        );
+
+        (uint256 i0, uint256 c0, uint256 il0) = vault.liquidityBands();
+        (uint256 li, uint256 lc, uint256 lil) = lens.liquidityBands(address(vault));
+        assertEq(li, i0, "instant parity");
+        assertEq(lc, c0, "cooling parity");
+        assertEq(lil, il0, "illiquid parity");
+
+        // Code-less queue entry: both sides take the pre-check path.
+        address ghost = address(0xBEEF);
+        vm.prank(CURATOR);
+        vault.submitCap(ghost, 1_000e18);
+        skip(TL);
+        vault.acceptCap(ghost);
+
+        // Cooling venue: the vault probes pendingUnstake(), the lens probes
+        // the raw coolingAssets field — same figure, band-for-band.
+        MockCoolingVenue cool = new MockCoolingVenue(IERC20(address(usdc)));
+        vm.prank(CURATOR);
+        vault.submitCap(address(cool), 1_000e18);
+        skip(TL);
+        vault.acceptCap(address(cool));
+        cool.setCooling(40e18);
+
+        (i0, c0, il0) = vault.liquidityBands();
+        (li, lc, lil) = lens.liquidityBands(address(vault));
+        assertEq(c0, 40e18, "vault sees the cooling venue");
+        assertEq(li, i0, "instant parity (mixed queue)");
+        assertEq(lc, c0, "cooling parity (mixed queue)");
+        assertEq(lil, il0, "illiquid parity (mixed queue)");
+
+        // Loss: pending payment floors at 0 on both sides.
+        venueA.takeLoss(200e18);
+        assertEq(
+            lens.pendingProtocolPayment(address(vault)),
+            vault.pendingProtocolPayment(),
+            "pending payment parity (loss)"
+        );
+        assertEq(vault.pendingProtocolPayment(), 0, "no pending on loss");
     }
 
     // ================================================================

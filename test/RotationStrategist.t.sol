@@ -6,6 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {RotationStrategist} from "../contracts/vaults/rulevaults/RotationStrategist.sol";
+import {RuleVaultLens} from "../contracts/lens/RuleVaultLens.sol";
 import {MockToken, MockVenue, MockRegistry, MockDrawTracker} from "./CuratorVault.t.sol";
 
 /// @title  RotationStrategist (W7 Template 1) — deployment-rotation rule vault
@@ -232,5 +233,37 @@ contract RotationStrategistTest is Test {
         assertEq(p.rotateCount, 1);
         assertEq(p.lastRotate, uint64(block.timestamp));
         assertGt(p.currentSharePrice, 0);
+    }
+
+    /// @dev Wave-1 lens parity (docs/LENS-MIGRATION-MAP.md): the lens must
+    ///      report EXACTLY what the on-strategist view reports — fresh state
+    ///      and after a yield-bearing rotation — before the view is retired.
+    function test_lensParity_performance() public {
+        RuleVaultLens lens = new RuleVaultLens();
+
+        // Fresh state.
+        RotationStrategist.Performance memory p0 = strat.performance();
+        RuleVaultLens.Performance memory l0 = lens.performance(address(strat));
+        assertEq(l0.netRealizedApyWad, p0.netRealizedApyWad, "fresh apy parity");
+        assertEq(l0.drawdownWad, p0.drawdownWad, "fresh drawdown parity");
+        assertEq(l0.lastRotate, p0.lastRotate, "fresh lastRotate parity");
+        assertEq(l0.rotateCount, p0.rotateCount, "fresh rotateCount parity");
+        assertEq(l0.currentSharePrice, p0.currentSharePrice, "fresh price parity");
+
+        // After a yield-bearing rotation (mirrors test_performanceView).
+        _seedBothVenues();
+        _accrue(venueA, 2e18);
+        _accrue(venueB, 20e18);
+        vm.warp(block.timestamp + CADENCE);
+        strat.rotate();
+
+        RotationStrategist.Performance memory p = strat.performance();
+        RuleVaultLens.Performance memory l = lens.performance(address(strat));
+        assertGt(p.netRealizedApyWad, 0, "positive net realized APY");
+        assertEq(l.netRealizedApyWad, p.netRealizedApyWad, "apy parity");
+        assertEq(l.drawdownWad, p.drawdownWad, "drawdown parity");
+        assertEq(l.lastRotate, p.lastRotate, "lastRotate parity");
+        assertEq(l.rotateCount, p.rotateCount, "rotateCount parity");
+        assertEq(l.currentSharePrice, p.currentSharePrice, "price parity");
     }
 }
