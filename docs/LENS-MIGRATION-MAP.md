@@ -58,6 +58,30 @@ touched).
 counts DOUBLE — LqBidderDeployer embeds `type(LqBidderVault).creationCode`
 (RuleVaultFactory.sol), so the deployer shrinks by the same amount again.
 
+**Measured results (runtime bytes, wave 1 executed 2026-08-23):**
+
+| contract | before | after | Δ |
+|---|---|---|---|
+| DeploymentVaultUSDe | 24,486 | 23,481 | **−1,005** (EIP-170 headroom 90 → 1,095) |
+| DeploymentVault4626 | 22,192 | 21,444 | −748 |
+| DeploymentVaultAaveV3 | 21,882 | 21,134 | −748 |
+| DeploymentVaultYearnV2 | 22,444 | 21,716 | −728 |
+| CuratorVault | 15,323 | 14,886 | −437 (net of the two added queue-length getters) |
+| CuratorVaultFactory | 18,551 | 18,107 | −444 (embedded CuratorVault initcode) |
+| LqBidderVault | 15,887 | 15,563 | −324 |
+| LqBidderDeployer | 19,834 | 19,489 | −345 (embedded-initcode double-count) |
+| RuleVaultFactory | 19,600 | 19,156 | −444 |
+| RotationStrategist | 4,841 | 4,268 | −573 |
+| VaultLens (new) | — | 3,727 | lens-side |
+| RuleVaultLens (new) | — | 2,370 | lens-side |
+
+Verification: full suite 3,267 passed / 0 failed (124 suites);
+selector-conformance PASS; check-sizes green for every contract above.
+Still red in check-sizes (other sessions' growth, deliberately NOT masked):
+Cdp +1,789 over baseline, CuratorRegistry +485 (W3 redemption-engine
+build-out, not lens-fixable — see skip table), LiquidationEngine +157,
+LtvDisco +40, UniswapV3SellWallRouter +1,017 (feature growth, not views).
+
 ## Wave 1 — evaluated and SKIPPED (no net-positive move)
 
 | contract | finding |
