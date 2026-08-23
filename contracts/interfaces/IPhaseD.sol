@@ -290,17 +290,6 @@ interface ILiquidationEngineLastLiq {
     function getLastLiquidationTimestampForAsset(bytes32 asset) external view returns (uint256);
 }
 
-/// @notice Optional Points-System sink for manager / affiliate fee credits.
-///         Used by `LtvDisco.claimRevenueForUser` to mirror the Rust
-///         `GivePointsForManagerFee` / `GivePointsForAffiliateFee` paths
-///         (`execute.rs:1808, 1886`). Best-effort: calls are wrapped in
-///         try/catch (the equivalent of `reply_on_error` in Rust) so a
-///         broken points sink does not revert the claim.
-interface IPointsSystem {
-    function givePointsForManagerFee(address manager, uint256 amount) external;
-    function givePointsForAffiliateFee(address affiliate, uint256 amount) external;
-}
-
 /// @notice Optional MBRN-yield routing back into LtvDisco's deposit pool.
 ///         Mirrors Rust `add_deposit_token_revenue` (execute.rs:1343-1407)
 ///         and is consumed by the Auction when it produces an MBRN surplus

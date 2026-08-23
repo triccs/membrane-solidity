@@ -9,29 +9,6 @@ import {MembraneMath} from "./lib/Math.sol";
 import {Tokenfactory} from "./lib/Tokenfactory.sol";
 import {VestingInvariants} from "./invariants/VestingInvariants.sol";
 
-/// @title  IStakingClaimer
-/// @notice Staking organ's permissionless claim-rewards entry. Wired in
-///         Phase D when `Staking.sol` lands. Until then `stakingContract`
-///         defaults to `address(0)` and the forwarders are no-ops on the
-///         staking side.
-/// @dev    Mirrors the `Msg_Reply({ id: 0, data: "claim_staking_rewards" })`
-///         queue entry from `quint/organs/vesting.qnt:395-405`.
-interface IStakingClaimer {
-    function claimRewards(address recipient) external;
-}
-
-/// @title  IGovernanceForwarder
-/// @notice Governance organ's recipient-only forwarder entries. Wired in
-///         Phase D when `Governance.sol` lands. Until then `governanceContract`
-///         defaults to `address(0)` and forwarders are local no-ops.
-/// @dev    Mirrors the `Msg_Reply({ id: 0, data: "submit_proposal" })` and
-///         `Msg_Reply({ id: 0, data: "cast_vote" })` queue entries from
-///         `quint/organs/vesting.qnt:428-457`.
-interface IGovernanceForwarder {
-    function submitProposalOnBehalf(address proposer, string calldata title, string calldata description) external;
-    function castVoteOnBehalf(address voter, uint256 proposalId) external;
-}
-
 /// @title  Vesting
 /// @notice Solidity port of `specs/quint/organs/vesting.qnt`. MBRN vesting
 ///         with three parallel mint paths kept SEPARATE for auditability:
@@ -65,10 +42,6 @@ interface IGovernanceForwarder {
 ///         `test/invariants/VestingInvariants.t.sol`. The contract's
 ///         function-local preconditions are what keep the invariants holding
 ///         at runtime.
-///
-///         Cross-organ stubs (default `address(0)`, Phase-D-wired):
-///         - `IStakingClaimer stakingContract`        — Staking organ
-///         - `IGovernanceForwarder governanceContract` — Governance organ
 contract Vesting is MembraneAccessControl, ReentrancyGuard {
     // -----------------------------------------------------------------
     // Types — quint/organs/vesting.qnt:28-65
@@ -112,12 +85,6 @@ contract Vesting is MembraneAccessControl, ReentrancyGuard {
     ///         When unset (zero), the transmutation path is closed.
     /// @dev    Mirrors `config.neutron_proxy: Option[Addr]` in Quint.
     address public neutronProxy;
-
-    /// @notice Optional: cross-organ Staking claim entry. Wired in Phase D.
-    IStakingClaimer public stakingContract;
-
-    /// @notice Optional: cross-organ Governance forwarder. Wired in Phase D.
-    IGovernanceForwarder public governanceContract;
 
     /// @notice Recipient ordered list. Mirrors `var recipients: List[Recipient]`.
     address[] public recipients;
@@ -181,8 +148,6 @@ contract Vesting is MembraneAccessControl, ReentrancyGuard {
     error NotNeutronProxy();
     error TransmutationBalanceBroken(uint256 oldReceived, uint256 minted, uint256 outstanding);
     error UnknownConfigField(bytes32 fieldId);
-    error StakingNotSet();
-    error GovernanceForwarderNotSet();
     error FounderNotSet();
     error NotFounder();
     error NotPendingFounder();
@@ -214,11 +179,6 @@ contract Vesting is MembraneAccessControl, ReentrancyGuard {
     );
     event VestedUnlockedWithdrawn(address indexed recipient, uint256 amount);
     event NeutronProxyUpdated(address previous, address current);
-    event StakingContractUpdated(address previous, address current);
-    event GovernanceContractUpdated(address previous, address current);
-    event StakingClaimForwarded(address indexed recipient);
-    event ProposalForwarded(address indexed proposer);
-    event VoteForwarded(address indexed voter, uint256 proposalId);
     event FounderUnlockedWithdrawn(address indexed founder, uint256 amount, uint256 newFounderMinted);
     event FounderTransferProposed(address indexed current, address indexed proposed);
     event FounderTransferAccepted(address indexed previous, address indexed current);
@@ -568,97 +528,28 @@ contract Vesting is MembraneAccessControl, ReentrancyGuard {
     }
 
     // -----------------------------------------------------------------
-    // ClaimFeesforContract — quint/organs/vesting.qnt:395-405
-    // -----------------------------------------------------------------
-
-    /// @notice Permissionless forwarder. Asks the Staking organ to claim
-    ///         this contract's accrued staking rewards.
-    /// @dev    Mirrors `quint/organs/vesting.qnt:395-405`. No local state
-    ///         mutation. Reverts if Staking is unwired.
-    function claimFeesForContract() external nonReentrant {
-        if (address(stakingContract) == address(0)) revert StakingNotSet();
-        stakingContract.claimRewards(address(this));
-        emit StakingClaimForwarded(address(this));
-        _checkInvariants();
-    }
-
-    // -----------------------------------------------------------------
-    // ClaimFeesforRecipient — quint/organs/vesting.qnt:407-421
-    // -----------------------------------------------------------------
-
-    /// @notice Recipient-only forwarder. Asks Staking to send the recipient's
-    ///         accrued CDT fee dividend directly to the recipient.
-    /// @dev    Mirrors `quint/organs/vesting.qnt:407-421`. Reverts if
-    ///         Staking is unwired or sender is not a registered recipient.
-    function claimFeesForRecipient() external nonReentrant {
-        if (!isRecipient[msg.sender]) revert RecipientNotFound(msg.sender);
-        if (address(stakingContract) == address(0)) revert StakingNotSet();
-        stakingContract.claimRewards(msg.sender);
-        emit StakingClaimForwarded(msg.sender);
-        _checkInvariants();
-    }
-
-    // -----------------------------------------------------------------
-    // SubmitProposal — quint/organs/vesting.qnt:428-441
-    // -----------------------------------------------------------------
-
-    /// @notice Recipient-only forwarder. Submits a Governance proposal under
-    ///         the recipient's identity.
-    /// @dev    Mirrors `quint/organs/vesting.qnt:428-441`. Reverts if
-    ///         Governance is unwired or sender is not a registered recipient.
-    function submitProposal(string calldata title, string calldata description) external nonReentrant {
-        if (!isRecipient[msg.sender]) revert RecipientNotFound(msg.sender);
-        if (address(governanceContract) == address(0)) revert GovernanceForwarderNotSet();
-        governanceContract.submitProposalOnBehalf(msg.sender, title, description);
-        emit ProposalForwarded(msg.sender);
-        _checkInvariants();
-    }
-
-    // -----------------------------------------------------------------
-    // CastVote — quint/organs/vesting.qnt:443-457
-    // -----------------------------------------------------------------
-
-    /// @notice Recipient-only forwarder. Casts a Governance vote under the
-    ///         recipient's identity.
-    /// @dev    Mirrors `quint/organs/vesting.qnt:443-457`. Reverts if
-    ///         Governance is unwired or sender is not a registered recipient.
-    function castVote(uint256 proposalId) external nonReentrant {
-        if (!isRecipient[msg.sender]) revert RecipientNotFound(msg.sender);
-        if (address(governanceContract) == address(0)) revert GovernanceForwarderNotSet();
-        governanceContract.castVoteOnBehalf(msg.sender, proposalId);
-        emit VoteForwarded(msg.sender, proposalId);
-        _checkInvariants();
-    }
-
-    // -----------------------------------------------------------------
     // Admin — wiring + timelocked config
     // -----------------------------------------------------------------
 
     /// @notice One-shot cross-organ wiring (Phase O Stream 3.A). Owner-only,
-    ///         callable exactly once. The legacy `setNeutronProxy` /
-    ///         `setStakingContract` / `setGovernanceContract` setters were
+    ///         callable exactly once. The legacy `setNeutronProxy` setter was
     ///         deleted.
-    /// @dev    Args alphabetical. All OPTIONAL — Vesting supports partial
-    ///         wiring (neutron-proxy gate disabled when zero, staking /
-    ///         governance forwarders silently skipped when zero).
-    function initialize(
-        address governanceContract_,
-        address neutronProxy_,
-        address stakingContract_
-    ) external onlyOwner {
+    /// @dev    OPTIONAL — Vesting supports partial wiring (the neutron-proxy
+    ///         gate stays closed when zero).
+    ///
+    ///         The former `governanceContract_` / `stakingContract_` params
+    ///         were dropped along with the never-reachable Staking/Governance
+    ///         forwarders they wired: those forwarders called
+    ///         `IStakingClaimer.claimRewards(address)` (0xef5cfb8c) and
+    ///         `submitProposalOnBehalf` / `castVoteOnBehalf`, none of which
+    ///         exist on the real `Staking` (`claimRewards(address,address)`,
+    ///         0xf1e42ccd) or `Governance` organs.
+    function initialize(address neutronProxy_) external onlyOwner {
         if (_initialized) revert AlreadyInitialized();
-
-        address prevGov = address(governanceContract);
-        governanceContract = IGovernanceForwarder(governanceContract_);
-        emit GovernanceContractUpdated(prevGov, governanceContract_);
 
         address prevProxy = neutronProxy;
         neutronProxy = neutronProxy_;
         emit NeutronProxyUpdated(prevProxy, neutronProxy_);
-
-        address prevStaking = address(stakingContract);
-        stakingContract = IStakingClaimer(stakingContract_);
-        emit StakingContractUpdated(prevStaking, stakingContract_);
 
         _initialized = true;
         emit Initialized(msg.sender);

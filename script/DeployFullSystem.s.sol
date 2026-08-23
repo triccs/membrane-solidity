@@ -557,7 +557,8 @@ contract DeployFullSystem is Script {
 
         // Staking / Vesting / Governance one-shot wiring.
         s.staking.initialize(address(s.revdist));
-        s.vesting.initialize(address(s.governance), address(0), address(s.staking));
+        // Vesting's only wiring arg is the neutron proxy (unset on this chain).
+        s.vesting.initialize(address(0));
         s.governance.initialize(address(s.staking));
 
         // LtvDisco one-shot wiring (V3/oracle peers optional → address(0)).

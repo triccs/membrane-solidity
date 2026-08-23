@@ -1,0 +1,329 @@
+{
+  "_README": [
+    "Classification map for scripts/check-selector-conformance.py.",
+    "",
+    "Every interface declared under contracts/ and used as a CALL TARGET TYPE must",
+    "appear in exactly one of `targets`, `external`, or `unimplemented`. The gate",
+    "fails on an unclassified interface -- that friction is the point. The three",
+    "production defects this gate exists to prevent all hid in the gap between 'an",
+    "interface was declared' and 'anything actually implements it'.",
+    "",
+    "  targets       -- backed by the named in-repo contract(s). Every selector the",
+    "                   interface declares MUST exist in each target's compiled ABI.",
+    "                   Source of truth for the wiring is script/DeployFullSystem.s.sol.",
+    "  external      -- backed by a third-party contract (Chainlink, Uniswap, Aave,",
+    "                   Yearn, Ethena, Circle USDC) or by a caller-supplied token.",
+    "                   Nothing in this repo implements it and nothing should.",
+    "  unimplemented -- deliberately has no implementer YET. Value states the reason",
+    "                   and the current deploy-time state. These are latent traps:",
+    "                   the day someone wires a real address in, the call breaks.",
+    "  waivers       -- keyed `IFace.signature(argtypes)`. A recorded, accepted",
+    "                   mismatch. This list is the DEFECT REGISTER: the gate is green",
+    "                   on merge and red on anything NEW, mirroring how",
+    "                   scripts/check-sizes.sh baselines the known-red EIP-170 trio.",
+    "                   Deleting an entry is how you close the defect."
+  ],
+  "targets": {
+    "IAuctionForLtvDisco": [
+      "Auction"
+    ],
+    "IAuctionViews": [
+      "Auction"
+    ],
+    "IAvoidanceRateSource": [
+      "CuratorRegistry"
+    ],
+    "IBucketRange": [
+      "CuratorRegistry"
+    ],
+    "ICapController": [
+      "CapController"
+    ],
+    "ICdpBadDebtSink": [
+      "Cdp"
+    ],
+    "ICdpBlacklistExtraction": [
+      "Cdp"
+    ],
+    "ICdpCapSink": [
+      "Cdp"
+    ],
+    "ICdpDebtSource": [
+      "Cdp"
+    ],
+    "ICdpDeploymentVenueView": [
+      "Cdp"
+    ],
+    "ICdpForRouter": [
+      "Cdp"
+    ],
+    "ICdpRepay": [
+      "Cdp"
+    ],
+    "ICdpRepayMin": [
+      "Cdp"
+    ],
+    "ICdpShortfallHandler": [
+      "Cdp"
+    ],
+    "ICdpView": [
+      "Cdp"
+    ],
+    "ICdpViews": [
+      "Cdp"
+    ],
+    "ICollateral": [
+      "Collateral"
+    ],
+    "ICollateralFeeExtractor": [
+      "Cdp"
+    ],
+    "ICollateralForDisco": [
+      "Collateral"
+    ],
+    "ICollateralPeerView": [
+      "Collateral"
+    ],
+    "ICollateralViews": [
+      "Collateral"
+    ],
+    "ICuratorRegistry": [
+      "CuratorRegistry"
+    ],
+    "ICuratorRegistryDeclaredRate": [
+      "CuratorRegistry"
+    ],
+    "ICuratorRegistryLite": [
+      "CuratorRegistry"
+    ],
+    "ICuratorRegistryMin": [
+      "CuratorRegistry"
+    ],
+    "ICuratorVault": [
+      "CuratorVault"
+    ],
+    "IDebtAuctionStarter": [
+      "Auction"
+    ],
+    "IDebtBasketRevenue": [
+      "Debt"
+    ],
+    "IDebtBurnAgainstBadDebt": [
+      "Debt"
+    ],
+    "IDebtBurnSite": [
+      "Debt"
+    ],
+    "IDeployableVenue": [
+      "DeploymentVault4626",
+      "DeploymentVaultAaveV3",
+      "DeploymentVaultUSDe",
+      "DeploymentVaultYearnV2"
+    ],
+    "IDeploymentVault": [
+      "DeploymentVault4626",
+      "DeploymentVaultAaveV3",
+      "DeploymentVaultUSDe",
+      "DeploymentVaultYearnV2"
+    ],
+    "IDiscoExcessYield": [
+      "LtvDisco"
+    ],
+    "IDiscoOracle": [
+      "LtvDisco"
+    ],
+    "IFactoryView": [
+      "CuratorVaultFactory"
+    ],
+    "IFrontendLensSkin": [
+      "FrontendLens"
+    ],
+    "ILiqQueueLiquidate": [
+      "LiqQueue"
+    ],
+    "ILiquidationEngine": [
+      "LiquidationEngine"
+    ],
+    "ILiquidationEngineLastLiq": [
+      "LiquidationEngine"
+    ],
+    "ILiquidationEngineResult": [
+      "LiquidationEngine"
+    ],
+    "ILiquidationEscrow": [
+      "LiquidationEscrow"
+    ],
+    "ILiquidationPositionView": [
+      "Cdp"
+    ],
+    "ILqLegDraw": [
+      "LiqQueue"
+    ],
+    "ILqLegStake": [
+      "Transmuter"
+    ],
+    "ILqPot": [
+      "TranchePotAdapter"
+    ],
+    "ILqSeed": [
+      "LqProfileRegistry"
+    ],
+    "ILqTransmuterDraw": [
+      "Transmuter"
+    ],
+    "ILqVirtualBid": [
+      "LiqQueue"
+    ],
+    "ILqVirtualDepth": [
+      "LqProfileRegistry"
+    ],
+    "ILtvDiscoBootstrap": [
+      "LtvDisco"
+    ],
+    "ILtvDiscoCapViews": [
+      "LtvDisco"
+    ],
+    "ILtvDiscoForAcquisition": [
+      "LtvDisco"
+    ],
+    "ILtvDiscoMbrnSink": [
+      "LtvDisco"
+    ],
+    "ILtvDiscoMbrnYield": [
+      "LtvDisco"
+    ],
+    "ILtvDiscoQueueAuction": [
+      "LtvDisco"
+    ],
+    "ILtvDiscoRateView": [
+      "LtvDisco"
+    ],
+    "ILtvDiscoSkinViews": [
+      "LtvDisco"
+    ],
+    "IOracleForDisco": [
+      "Oracle"
+    ],
+    "IOracleMin": [
+      "Oracle"
+    ],
+    "IOracleSource": [
+      "ChainlinkAdapter",
+      "UniswapV3Adapter"
+    ],
+    "IPointsAwardable": [
+      "PointsSystem"
+    ],
+    "IRedemptionServedAsset": [
+      "RedemptionEngine"
+    ],
+    "IRevDistRecordRevenue": [
+      "RevenueDistributor"
+    ],
+    "IRevDistReserveAbsorber": [
+      "RevenueDistributor"
+    ],
+    "IRevDistRevenueRouter": [
+      "RevenueDistributor"
+    ],
+    "IRevenueDistributor": [
+      "RevenueDistributor"
+    ],
+    "ISellWallRouter": [
+      "UniswapV3SellWallRouter"
+    ],
+    "IStakingVotingPower": [
+      "Staking"
+    ],
+    "ITransmuteSwap": [
+      "Transmuter"
+    ],
+    "ITransmuterAcquisitionView": [
+      "Transmuter"
+    ],
+    "ITransmuterAssignBadDebt": [
+      "Transmuter"
+    ],
+    "ITransmuterDrawTracker": [
+      "Transmuter"
+    ],
+    "ITransmuterJuniorAbsorber": [
+      "Transmuter"
+    ],
+    "ITransmuterJuniorCredit": [
+      "Transmuter"
+    ],
+    "ITransmuterPegSwap": [
+      "Transmuter"
+    ],
+    "ITransmuterRefill": [
+      "Transmuter"
+    ],
+    "ITransmuterReserved": [
+      "Transmuter"
+    ],
+    "ITransmuterSeniorAbsorber": [
+      "Transmuter"
+    ],
+    "ITransmuterSeniorCredit": [
+      "Transmuter"
+    ],
+    "ITransmuterTranche": [
+      "Transmuter"
+    ],
+    "ITransmuterTrancheView": [
+      "Transmuter"
+    ],
+    "ITransmuterVaultView": [
+      "Transmuter"
+    ],
+    "ITwalOracle": [
+      "TwalOracle"
+    ],
+    "IUsdcCustody": [
+      "UsdcCustody"
+    ],
+    "IVaultInit": [
+      "DeploymentVault4626",
+      "DeploymentVaultAaveV3",
+      "DeploymentVaultUSDe",
+      "DeploymentVaultYearnV2"
+    ],
+    "IVaultRegistryMin": [
+      "CuratorVaultFactory"
+    ]
+  },
+  "external": {
+    "IAaveV3PoolMinimal": "Aave V3 Pool \u2014 third-party lending venue.",
+    "IAggregatorV3": "Chainlink AggregatorV3 price feed.",
+    "IERC20DecimalsLite": "Any ERC20. Deliberately duck-typed; the target is arbitrary collateral, not an in-repo contract.",
+    "IERC20Permit": "EIP-2612 on arbitrary ERC20s (CdpRouter permit path). MembraneToken satisfies it, but the call target is user-supplied.",
+    "IExternalVenue4626": "Any third-party ERC-4626 venue a DeploymentVault deploys into.",
+    "IFiatTokenBlacklist": "Circle FiatTokenV2 (USDC) blacklist surface.",
+    "IMintableBurnableERC20": "Protocol-controlled ERC20s. MembraneToken implements it, but Tokenfactory casts arbitrary IERC20 handles.",
+    "IStakedUsdeMinimal": "Ethena sUSDe.",
+    "ISwapRouter": "Uniswap V3 SwapRouter.",
+    "IUniswapV3Factory": "Uniswap V3 factory.",
+    "IUniswapV3Pool": "Uniswap V3 pool.",
+    "IUniswapV3PoolMinimal": "Uniswap V3 pool (minimal read surface used by V3PoolSelector).",
+    "IVaultAsset": "Any ERC-4626-ish vault's asset() getter; the target is a registry-supplied address.",
+    "IYearnV2VaultMinimal": "Yearn V2 vault."
+  },
+  "unimplemented": {
+    "IEmissionsVoting": "NO IMPLEMENTER ANYWHERE. hasAnyVotes(address) is called at contracts/LtvDisco.sol:888, but script/DeployFullSystem.s.sol:569 wires emissionsVoting = address(0), so the guard at LtvDisco.sol:886 keeps it dormant. LATENT: wiring any real address makes that try/catch fail permanently and silently."
+  },
+  "waivers": {
+    "_README": [
+      "ACCEPTED-RED BASELINE / DEFECT REGISTER. Each entry is a verified selector",
+      "mismatch that predates this gate. The gate is green on merge and red on",
+      "anything NEW, exactly as scripts/check-sizes.sh baselines the known-red",
+      "EIP-170 trio. Removing an entry is how a defect gets closed."
+    ],
+    "ITransmuterJuniorCredit.creditJuniorRevenue(bytes32,uint256)": "SC-1 \u2014 Transmuter has no such function; the real entrypoint is addRevenue(bytes32,bool,uint256) at Transmuter.sol:2212. Called RevenueDistributor.sol:1089 inside try/catch, so it fails silently and parks the junior tranche's revenue share in heldTransmuterJuniorFor. Fix in flight.",
+    "ITransmuterSeniorCredit.creditSeniorRevenue(bytes32,uint256)": "SC-1 \u2014 same defect, senior leg. Called RevenueDistributor.sol:1098.",
+    "ILiquidationEngineLastLiq.getLastLiquidationTimestampForAsset(bytes32)": "SC-5 \u2014 LiquidationEngine exposes no per-asset liquidation timestamp at all; lastLiquidationResult() at LiquidationEngine.sol:783 carries no timestamp. Called LtvDisco.sol:963. FAIL-OPEN: the catch at :970 treats failure as no-recent-liquidation, so the LTVP-M-02 unstake cooldown lockout never engages. Cannot be repointed \u2014 the data does not exist yet.",
+    "IDebtAuctionStarter.startMBRNSale(bytes32,uint256)": "SC-6 \u2014 Auction implements startMBRNSale(uint256,bytes32,uint256) at Auction.sol:602; arity/order drift. Called LiquidationEngine.sol:1789 with no try/catch. Dormant today because both deploy scripts wire debtAuction = address(0) (DeployFullSystem.s.sol:548), so _step8_badDebtCheck early-returns. Wiring the real Auction would revert the whole liquidation.",
+    "IRevenueDistributor.notifyStakingFee(address,uint256)": "SC-7 \u2014 declared at Staking.sol:18; RevenueDistributor has no such function. No call site today, so inert. Kept mapped rather than deleted so the mismatch stays visible.",
+    "IStakingVotingPower.votingPowerOf(address)": "SC-7 \u2014 declared at Governance.sol:16; Staking has no votingPowerOf. No call site today."
+  }
+}

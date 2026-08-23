@@ -176,7 +176,7 @@ contract VestingInvariantsTest is Test {
         vm.prank(OWNER);
         mbrn.grantRole(minterRole, address(vesting));
         vm.prank(OWNER);
-        vesting.initialize(address(0), NEUTRON, address(0));
+        vesting.initialize(NEUTRON);
 
         handler = new VestingHandler(vesting, mbrn, OWNER, NEUTRON, FOUNDER);
 

@@ -561,8 +561,12 @@ contract Transmuter is
     /// @notice user -> affiliate registry. Capped at AFFILIATE_LIMIT.
     mapping(address => AffiliateRecord[]) public affiliates;
 
-    /// @notice user -> affiliate -> cumulative paid (CDT units).
-    mapping(address => mapping(address => uint256)) public affiliatePaidCumulative;
+    /// REMOVED (SEV-3): `affiliatePaidCumulative` — a `user -> affiliate ->
+    /// "cumulative paid"` counter that `enterVault` STEP 8 incremented while
+    /// transferring nothing, and which had ZERO readers repo-wide. Affiliate
+    /// deposits accrue no payable balance on this contract (see the STEP 8
+    /// note in `enterVault`), so a "paid" ledger is unbacked. The affiliate
+    /// REGISTRY above is the real, Rust-faithful state.
 
     // =================================================================
     // Withdrawal Denomination Choice
@@ -687,7 +691,10 @@ contract Transmuter is
     event SwitchRequested(uint256 indexed id, address indexed user, IntentKind kind, uint64 unlockTime);
     event SwitchExecuted(uint256 indexed id, address indexed user, IntentKind kind);
     event SwitchCancelled(uint256 indexed id, address indexed user);
-    event AffiliatePaid(address indexed affiliate, uint256 amount);
+    /// REMOVED (SEV-3): `AffiliatePaid(address,uint256)` — `enterVault` emitted
+    /// it on every affiliated deposit without moving a single token. No
+    /// affiliate payout exists on this contract; `AffiliateRegistered` below is
+    /// the only truthful affiliate signal.
     event AffiliateRegistered(address indexed user, address indexed affiliate, uint256 fee);
     event AssignedBadDebt(bytes32 indexed asset, uint256 jSlash, uint256 sSlash, uint256 residual);
     event RateHistoryAppended(uint64 timestamp, uint256 conversionRate);
@@ -1398,19 +1405,54 @@ contract Transmuter is
 
         emit EnteredVault(msg.sender, effRec, fundsCdt, fundsPaired, affiliate);
 
-        // [STEP 8: affiliate accounting per Rust:1342-1373 (audit P-7).]
+        // [STEP 8: affiliate REGISTRATION per Rust:1342-1373 (audit P-7).
+        //
+        // REMEDIATION (SEV-3, phantom payment): this block used to compute
+        // `affFee = funds * affiliate_fee / DECIMAL_FRACTIONAL`, add it to
+        // `affiliatePaidCumulative`, and emit `AffiliatePaid(aff, affFee)` —
+        // while transferring nothing. The PORT NOTE claimed routing happened
+        // "via a separate revenue-distributor flow"; no such flow exists
+        // (`RevenueDistributor.sol` has no affiliate surface, and
+        // `affiliatePaidCumulative` had zero readers repo-wide). The event and
+        // the counter therefore asserted a payment that never occurred.
+        //
+        // NOTE FOR READERS: this remediation does NOT start paying affiliates.
+        // Affiliate deposits still pay out nothing; what changed is that the
+        // contract no longer CLAIMS to have paid. This is honest bookkeeping,
+        // not a restored payout. The payout gap is a live, unimplemented
+        // feature — see OPEN SPEC ITEM below.
+        //
+        // The fee is not turned into a real transfer here because it is
+        // unfunded and would break tranche conservation:
+        //   * STEP 7 credits the FULL `funds` to `ts.total_staked` and
+        //     `totalTrancheStaked`, and mints vault-token shares against the
+        //     full `trancheAmounts[i]`. Nothing is withheld for an affiliate,
+        //     so any CDT sent from here comes straight out of other LPs'
+        //     backing: contract CDT would fall below the stake it collateralises
+        //     while `totalTrancheStaked` stayed at the full deposit.
+        //   * `funds == fundsCdt + fundsPaired`. A pure paired-asset deposit
+        //     would compute a fee off USDC and pay it in CDT the deposit never
+        //     supplied.
+        //   * `affiliate` is arbitrary caller input, so a depositor could name
+        //     themselves and rebate their own deposit at the LPs' expense.
+        // The working precedent in `LtvDisco` (LtvDisco.sol:1344-1374) pays out
+        // of `claimed` — a realised CDT revenue stream that is not credited
+        // anywhere else. `enterVault` has no such stream.
+        //
+        // The Rust reference agrees: `execute_enter_vault`
+        // (membrane-core/contracts/transmuter/src/contract.rs:486-491) calls
+        // ONLY `add_affiliate_from_deposit`, which registers the affiliate and
+        // returns — no fee math, no counter, no payout. The fee block was a
+        // port fabrication. Registration below is the faithful behaviour;
+        // `_addAffiliateFromDeposit` emits `AffiliateRegistered`.
+        //
+        // OPEN SPEC ITEM: if affiliates are meant to earn on deposits, the fee
+        // must be WITHHELD from `funds` before STEP 4's sum check and STEP 7's
+        // share mint (so the depositor funds it), or accrued against a real
+        // revenue stream. Both are spec changes, not bug fixes.]
         if (affiliate != bytes32(0)) {
             address aff = address(uint160(uint256(affiliate)));
             _addAffiliateFromDeposit(effRec, aff, config.affiliate_fee);
-            uint256 affFee = (funds * config.affiliate_fee) / MembraneConstants.DECIMAL_FRACTIONAL;
-            if (affFee > 0) {
-                affiliatePaidCumulative[effRec][aff] += affFee;
-                // PORT NOTE: the affiliate fee is recorded but NOT
-                // physically routed in `enterVault` (Rust also records
-                // without immediate transfer in `add_affiliate_from_deposit`).
-                // Routing happens via a separate revenue-distributor flow.
-            }
-            emit AffiliatePaid(aff, affFee);
         }
         // [/STEP 8]
 
@@ -2161,6 +2203,27 @@ contract Transmuter is
         nonReentrant
     {
         if (assets.length != juniors.length) revert WindowMalformed();
+        // REMEDIATION (SEV-1, permissionless pot annihilation): two EMPTY
+        // arrays satisfied the only shape check above, skipped BOTH early
+        // returns (`undist != 0`, `totalStaked != 0`), ran a zero-iteration
+        // distribution loop, and then fell into an UNCONDITIONAL
+        // `undistributedFees = 0`. Any address could therefore delete the
+        // entire accrued swap-fee pot: the CDT stayed in the contract but
+        // ceased to be claimable by any tranche. The same hole was reachable
+        // with a single zero-staked tranche (the `continue` below).
+        //
+        // The fix has three parts, all of which are needed:
+        //   (i)   reject the degenerate empty shape outright;
+        //   (ii)  STEP 0 measures how much of `totalTrancheStaked` the
+        //         caller-supplied list actually covers, so the
+        //         "last entry absorbs the remainder" rule — which is only
+        //         sound for a COMPLETE enumeration — applies only on full
+        //         coverage. Without this, a caller passing a single low-stake
+        //         tranche was handed 100% of the pot (`i == assets.length - 1`
+        //         is true at i == 0): targeted misappropriation, not just
+        //         annihilation;
+        //   (iii) STEP 2 retires only what was actually handed out.
+        if (assets.length == 0) revert WindowMalformed();
         uint256 undist = undistributedFees;
         if (undist == 0) {
             emit SwapFeesDistributed(0, 0);
@@ -2172,6 +2235,34 @@ contract Transmuter is
             return;
         }
 
+        // [STEP 0: coverage + duplicate analysis, BEFORE any mutation.
+        //          `coveredStaked` is summed from pre-mutation stakes.
+        //          Duplicates are rejected: a repeated tuple would be paid
+        //          twice (the second read sees the already-credited stake)
+        //          and would also corrupt the coverage measurement.
+        //          O(n^2), but `n` is the tranche count and the caller pays.]
+        uint256 coveredStaked;
+        for (uint256 i = 0; i < assets.length; i++) {
+            for (uint256 k = 0; k < i; k++) {
+                if (assets[k] == assets[i] && juniors[k] == juniors[i]) revert WindowMalformed();
+            }
+            coveredStaked += trancheStates[assets[i]][juniors[i]].total_staked;
+        }
+        // Full coverage ⇒ the supplied list enumerates every staked tranche,
+        // so the Rust remainder-to-last rule (Rust:799-803) is legitimate and
+        // the pot is emptied exactly — preserving the pre-existing behaviour
+        // for well-formed calls.
+        //
+        // `>=` rather than `==`: covering MORE than the global total means the
+        // global accumulator is desynced from the per-tranche states. Treating
+        // that as full coverage is the SAFE branch — the last entry then takes
+        // exactly `undist - distributed`, so the pot is conserved to the wei.
+        // Over-distribution remains impossible regardless: the STEP 2
+        // subtraction is checked, so any run whose shares exceed `undist`
+        // reverts the whole call rather than minting stake from nothing.
+        bool fullCoverage = coveredStaked >= totalStaked;
+        // [/STEP 0]
+
         // [STEP 1: walk each tranche; compute share via multiply_ratio.]
         uint256 distributed;
         for (uint256 i = 0; i < assets.length; i++) {
@@ -2180,8 +2271,13 @@ contract Transmuter is
             _snapshotRateAssurance(assets[i], juniors[i], ts);
 
             uint256 share;
-            if (i == assets.length - 1) {
-                // Last receives remainder to absorb rounding loss (Rust:799-803).
+            if (fullCoverage && i == assets.length - 1) {
+                // Last entry receives the remainder to absorb rounding loss
+                // (Rust:799-803). Only sound under full coverage. If the
+                // caller puts a zero-staked tranche last it is skipped by the
+                // `continue` above and the rounding dust simply STAYS in
+                // `undistributedFees` — conserved and claimable by a later
+                // call, never destroyed.
                 share = undist - distributed;
             } else {
                 share = (undist * ts.total_staked) / totalStaked;
@@ -2195,9 +2291,15 @@ contract Transmuter is
         }
         // [/STEP 1]
 
-        // [STEP 2: clear undistributed pot, assert rate didn't drop.]
-        undistributedFees = 0;
-        emit SwapFeesDistributed(distributed, 0);
+        // [STEP 2: retire ONLY what was actually distributed; anything the
+        //          supplied list did not reach stays claimable. `distributed`
+        //          can never exceed `undist`: with duplicates rejected and
+        //          `coveredStaked <= totalStaked`, the proportional shares sum
+        //          to at most `undist`, and the full-coverage remainder branch
+        //          is exactly `undist - distributed`.]
+        uint256 remaining = undist - distributed;
+        undistributedFees = remaining;
+        emit SwapFeesDistributed(distributed, remaining);
         for (uint256 i = 0; i < assets.length; i++) {
             _assertRateNonDecreasing(assets[i], juniors[i]);
         }

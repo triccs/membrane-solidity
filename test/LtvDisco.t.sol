@@ -9,6 +9,7 @@ import {ICdpAuctionShortfallHandler} from "../contracts/interfaces/IPhaseD.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
 import {MembraneAccessControl} from "../contracts/lib/AccessControl.sol";
+import {PointsSystem} from "../contracts/PointsSystem.sol";
 
 /// @title MockAuction
 /// @notice Records `startMBRNSale` calls for assertions.
@@ -707,6 +708,85 @@ contract LtvDiscoTest is Test {
     function test_claimRevenueForUser_zero_when_no_vt() public {
         uint256 paid = disco.claimRevenueForUser(ALICE, ATOM);
         assertEq(paid, 0);
+    }
+
+    /// @notice REGRESSION: `claimRevenueForUser`'s manager-fee and
+    ///         affiliate-fee paths must actually credit a REAL PointsSystem,
+    ///         not merely call *some* selector and swallow the failure via
+    ///         try/catch. This wires a real `PointsSystem` (not a mock) into
+    ///         a fresh `LtvDisco`, using the exact same
+    ///         `setAffiliateSource`/`setManagerSource` grants as
+    ///         `script/DeployFullSystem.s.sol:590-591`, then asserts the
+    ///         manager's and affiliate's points BALANCES actually increased —
+    ///         a real state delta on PointsSystem, not an event or the
+    ///         absence of `PointsCreditFailed`.
+    ///
+    ///         Pre-fix this fails because LtvDisco calls
+    ///         `IPointsSystem(pointsSystemContract).givePointsForManagerFee`/
+    ///         `givePointsForAffiliateFee` — selectors PointsSystem does not
+    ///         implement — so the try/catch always takes the `catch` branch
+    ///         and `PointsSystem.balances(...)` never moves off zero.
+    function test_claimRevenueForUser_credits_real_PointsSystem_for_manager_and_affiliate_fees() public {
+        PointsSystem realPoints = new PointsSystem(OWNER, GOV);
+
+        LtvDisco.Config memory cfg = _goodCfg();
+        LtvDisco localDisco = new LtvDisco(OWNER, GOV, IERC20(address(mbrn)), IERC20(address(cdt)), cfg);
+
+        vm.startPrank(OWNER);
+        address[] memory emptyQuotes;
+        localDisco.initialize(
+            ACQ,                  // acquisition
+            address(auction),     // auction
+            address(cdp),         // cdp
+            address(0),           // collateralStream1
+            address(0),           // emissionsVoting
+            address(0),           // liquidationEngine
+            address(0),           // oracleStream1
+            address(realPoints),  // pointsSystem
+            emptyQuotes,          // quoteTokens
+            REVDIST,              // revenueDistributor
+            address(0),           // v3FactoryStream1
+            address(0)            // wethStream1
+        );
+        // Wire exactly as script/DeployFullSystem.s.sol:590-591.
+        realPoints.setAffiliateSource(address(localDisco), true);
+        realPoints.setManagerSource(address(localDisco), true);
+        vm.stopPrank();
+
+        vm.prank(ALICE);
+        mbrn.approve(address(localDisco), type(uint256).max);
+        vm.prank(REVDIST);
+        cdt.approve(address(localDisco), type(uint256).max);
+
+        // ALICE deposits with MANAGER set — drives the manager-fee path.
+        vm.prank(ALICE);
+        localDisco.submitDeposit(ATOM, 0, 100e18, address(0), MANAGER, address(0));
+
+        // Nonzero manager fee (10%), via the timelocked increase path.
+        vm.prank(MANAGER);
+        localDisco.requestManagerFeeChange(10e16);
+        vm.warp(block.timestamp + 14 days + 1);
+        localDisco.executeManagerFeeChange(MANAGER);
+
+        // ALICE also registers an affiliate — drives the affiliate-fee path
+        // (config.affiliateFee = 1% from _goodCfg()).
+        address affiliate = address(0xAFF1);
+        vm.prank(ALICE);
+        localDisco.setAffiliate(ALICE, affiliate, bytes32("aff"));
+
+        assertEq(realPoints.balances(MANAGER), 0, "sanity: manager starts with zero points");
+        assertEq(realPoints.balances(affiliate), 0, "sanity: affiliate starts with zero points");
+
+        vm.prank(REVDIST);
+        localDisco.addRevenue(ATOM, 100e18);
+
+        localDisco.claimRevenueForUser(ALICE, ATOM);
+
+        // Manager fee = 10% of the 100e18 claim = 10e18 dollarValue, credited
+        // 1:1 as points by PointsSystem._addPoints.
+        assertEq(realPoints.balances(MANAGER), 10e18, "manager points must reflect the manager fee actually paid");
+        // Affiliate fee = 1% of the 100e18 claim = 1e18 dollarValue.
+        assertEq(realPoints.balances(affiliate), 1e18, "affiliate points must reflect the affiliate fee actually paid");
     }
 
     function test_addExcessYield_credits_pool() public {

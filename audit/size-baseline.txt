@@ -8,7 +8,7 @@ AuctionInvariants	57
 Bytes	57
 CapController	2237
 CapControllerInvariants	57
-Cdp	48388
+Cdp	48377
 CdpFixedRate	57
 CdpInternal	57
 CdpInvariants	57
@@ -82,6 +82,8 @@ Panic	57
 PassiveVenue4626	3789
 PointsSystem	7772
 PointsSystemInvariants	57
+RW_DiscoLtv	225
+RW_Oracle	390
 RedemptionEngine	5467
 RevenueDistributor	14275
 RevenueDistributorInvariants	57
@@ -99,12 +101,12 @@ SystemDiscounts	3981
 Tokenfactory	57
 TranchePotAdapter	659
 TransientSlot	57
-Transmuter	45435
+Transmuter	45437
 TransmuterInvariants	57
 TwalOracle	5515
 UniswapV3Adapter	6300
 UniswapV3SellWallRouter	7824
 UsdcCustody	2389
 V3PoolSelector	57
-Vesting	13511
+Vesting	11709
 VestingInvariants	57

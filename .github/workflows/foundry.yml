@@ -66,6 +66,28 @@ jobs:
       - name: Contract size gate
         run: scripts/check-sizes.sh
 
+      # Interface selector-conformance gate (bug-to-hardening: the
+      # mock-tautology blindspot). Solidity type-checks `IFoo(addr).bar()`
+      # against the INTERFACE, never against what `addr` actually implements.
+      # A call to a selector the callee does not have therefore compiles clean
+      # and at runtime either reverts hard or gets swallowed by a try/catch.
+      # Every test passes because every test supplies its OWN mock implementing
+      # the phantom interface — and coverage cannot see it, because the lines DO
+      # execute, just against a fiction. Three shipped defects shared this shape;
+      # the sweep that added this gate found six more.
+      #
+      # It runs in this job rather than its own because it needs the `out/`
+      # artifacts the Build step above already produced. ABIs only — no deploy,
+      # no tests, a couple of seconds.
+      #
+      # Like check-sizes.sh it carries a recorded baseline (the `waivers` block
+      # in scripts/selector-conformance.json), so it is green on merge and red
+      # on anything NEW. It ALSO fails on an unclassified interface, which is
+      # what stops the gate from quietly rotting as interfaces are added — the
+      # exact decay that let the original defects through.
+      - name: Interface selector conformance
+        run: python3 scripts/check-selector-conformance.py --advisory
+
   # The matrix is DERIVED from the chunk plan, never hardcoded. Adding a chunk
   # to scripts/test-chunked.sh and forgetting to widen a literal list here would
   # silently stop running those tests — precisely the "gate that does not gate"
