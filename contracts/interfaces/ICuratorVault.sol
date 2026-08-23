@@ -77,5 +77,11 @@ interface ICuratorVault /* is IERC4626 */ {
 
     function supplyQueue(uint256 i) external view returns (address venue);
     function withdrawQueue(uint256 i) external view returns (address venue);
+
+    /// @notice `.length` companions for the index-only queue auto-getters —
+    ///         the lens layer's enumeration handle (docs/LENS-MIGRATION-MAP.md).
+    function supplyQueueLength() external view returns (uint256);
+    function withdrawQueueLength() external view returns (uint256);
+
     function venueCap(address venue) external view returns (uint256);
 }

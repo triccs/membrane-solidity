@@ -96,10 +96,16 @@
     "ICuratorRegistryMin": [
       "CuratorRegistry"
     ],
+    "ICuratorRegistryRateViews": [
+      "CuratorRegistry"
+    ],
     "ICuratorRegistryViews": [
       "CuratorRegistry"
     ],
     "ICuratorVault": [
+      "CuratorVault"
+    ],
+    "ICuratorVaultLensViews": [
       "CuratorVault"
     ],
     "ICuratorVaultViews": [
@@ -121,6 +127,12 @@
       "DeploymentVaultYearnV2"
     ],
     "IDeploymentVault": [
+      "DeploymentVault4626",
+      "DeploymentVaultAaveV3",
+      "DeploymentVaultUSDe",
+      "DeploymentVaultYearnV2"
+    ],
+    "IDeploymentVaultLensViews": [
       "DeploymentVault4626",
       "DeploymentVaultAaveV3",
       "DeploymentVaultUSDe",
@@ -158,6 +170,9 @@
     ],
     "ILiquidationPositionView": [
       "Cdp"
+    ],
+    "ILqBidderVaultLensViews": [
+      "LqBidderVault"
     ],
     "ILqLegDraw": [
       "LiqQueue"
@@ -232,6 +247,9 @@
     "IRevenueDistributor": [
       "RevenueDistributor"
     ],
+    "IRotationStrategistLensViews": [
+      "RotationStrategist"
+    ],
     "ISellRouterLite": [
       "UniswapV3SellWallRouter"
     ],
@@ -274,6 +292,9 @@
     "ITransmuterTranche": [
       "Transmuter"
     ],
+    "ITransmuterTrancheLensViews": [
+      "Transmuter"
+    ],
     "ITransmuterTrancheView": [
       "Transmuter"
     ],
@@ -285,6 +306,9 @@
     ],
     "IUsdcCustody": [
       "UsdcCustody"
+    ],
+    "IUsdeCoolingViews": [
+      "DeploymentVaultUSDe"
     ],
     "IVaultInit": [
       "DeploymentVault4626",

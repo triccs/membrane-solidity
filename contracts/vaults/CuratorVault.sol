@@ -614,6 +614,17 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         return _instantLiquidity();
     }
 
+    /// @notice `.length` companions for the public queue arrays (whose
+    ///         auto-getters are index-only). The lens layer enumerates the
+    ///         queues through these (docs/LENS-MIGRATION-MAP.md, wave 1).
+    function supplyQueueLength() external view override returns (uint256) {
+        return supplyQueue.length;
+    }
+
+    function withdrawQueueLength() external view override returns (uint256) {
+        return withdrawQueue.length;
+    }
+
     /// @notice Withdrawal-capacity bands over the canonical position set
     ///         (HP-39 UI). Splits `totalAssets` three ways:
     ///         - `instant`: idle + CDT buffer (CDT instance) + Σ venue
