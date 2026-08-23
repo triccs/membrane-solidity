@@ -34,7 +34,10 @@ contract RotationStrategistTest is Test {
     uint64 internal constant CADENCE = 6 hours;
     uint256 internal constant MAX_SHIFT_BPS = 2000; // 20% per crank
 
+    RuleVaultLens internal rlens;
+
     function setUp() public {
+        rlens = new RuleVaultLens();
         vm.warp(30 days);
         cdt = new MockToken("CDT", "CDT");
         registry = new MockRegistry();
@@ -228,7 +231,7 @@ contract RotationStrategistTest is Test {
         vm.warp(block.timestamp + CADENCE);
         strat.rotate();
 
-        RotationStrategist.Performance memory p = strat.performance();
+        RuleVaultLens.Performance memory p = rlens.performance(address(strat));
         assertGt(p.netRealizedApyWad, 0, "positive net realized APY");
         assertEq(p.rotateCount, 1);
         assertEq(p.lastRotate, uint64(block.timestamp));
@@ -238,17 +241,19 @@ contract RotationStrategistTest is Test {
     /// @dev Wave-1 lens parity (docs/LENS-MIGRATION-MAP.md): the lens must
     ///      report EXACTLY what the on-strategist view reports — fresh state
     ///      and after a yield-bearing rotation — before the view is retired.
-    function test_lensParity_performance() public {
-        RuleVaultLens lens = new RuleVaultLens();
-
-        // Fresh state.
-        RotationStrategist.Performance memory p0 = strat.performance();
-        RuleVaultLens.Performance memory l0 = lens.performance(address(strat));
-        assertEq(l0.netRealizedApyWad, p0.netRealizedApyWad, "fresh apy parity");
-        assertEq(l0.drawdownWad, p0.drawdownWad, "fresh drawdown parity");
-        assertEq(l0.lastRotate, p0.lastRotate, "fresh lastRotate parity");
-        assertEq(l0.rotateCount, p0.rotateCount, "fresh rotateCount parity");
-        assertEq(l0.currentSharePrice, p0.currentSharePrice, "fresh price parity");
+    function test_lens_performance() public {
+        // Fresh state: no growth, no drawdown, no rotations. (Exact parity vs
+        // the retired on-strategist view was proven pre-removal.)
+        RuleVaultLens.Performance memory p0 = rlens.performance(address(strat));
+        assertEq(p0.netRealizedApyWad, 0, "fresh: no apy");
+        assertEq(p0.drawdownWad, 0, "fresh: no drawdown");
+        assertEq(p0.lastRotate, 0, "fresh: never rotated");
+        assertEq(p0.rotateCount, 0, "fresh: zero rotations");
+        assertEq(
+            p0.currentSharePrice,
+            vault.convertToAssets(1e18),
+            "price == convertToAssets(1e18)"
+        );
 
         // After a yield-bearing rotation (mirrors test_performanceView).
         _seedBothVenues();
@@ -257,13 +262,10 @@ contract RotationStrategistTest is Test {
         vm.warp(block.timestamp + CADENCE);
         strat.rotate();
 
-        RotationStrategist.Performance memory p = strat.performance();
-        RuleVaultLens.Performance memory l = lens.performance(address(strat));
+        RuleVaultLens.Performance memory p = rlens.performance(address(strat));
         assertGt(p.netRealizedApyWad, 0, "positive net realized APY");
-        assertEq(l.netRealizedApyWad, p.netRealizedApyWad, "apy parity");
-        assertEq(l.drawdownWad, p.drawdownWad, "drawdown parity");
-        assertEq(l.lastRotate, p.lastRotate, "lastRotate parity");
-        assertEq(l.rotateCount, p.rotateCount, "rotateCount parity");
-        assertEq(l.currentSharePrice, p.currentSharePrice, "price parity");
+        assertEq(p.rotateCount, 1);
+        assertEq(p.lastRotate, uint64(block.timestamp));
+        assertGt(p.currentSharePrice, 0);
     }
 }

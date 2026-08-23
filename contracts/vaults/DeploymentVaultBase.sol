@@ -407,15 +407,9 @@ abstract contract DeploymentVaultBase is
     // IDeployableVenue (§11.8.2 / §11.8.3)
     // =================================================================
 
-    /// @inheritdoc IDeploymentVault
-    function userDeposit(address user)
-        external
-        view
-        returns (uint256 shares, uint256 depositTokenValue)
-    {
-        shares = balanceOf(user);
-        depositTokenValue = convertToAssets(shares);
-    }
+    // `userDeposit(address)` retired to VaultLens (docs/LENS-MIGRATION-MAP.md,
+    // wave 1): pure `balanceOf`+`convertToAssets` composition, no on-chain
+    // consumer.
 
     /// @notice CDT deliverable for `user` right now through the FULL
     ///         conversion path. Returns 0 (the LE's legitimate-skip path,
@@ -758,32 +752,10 @@ abstract contract DeploymentVaultBase is
         emit CheckpointAppended(rate, uint64(block.timestamp));
     }
 
-    function realizedApr(uint256 window) external view returns (uint256 apr, bool negative) {
-        if (checkpointCount == 0) return (0, false);
-        uint256 nowRate = _rate();
-        uint256 cutoff = block.timestamp > window ? block.timestamp - window : 0;
-        // Walk backward to the oldest checkpoint inside the window.
-        Checkpoint memory anchor;
-        bool found = false;
-        for (uint256 i = 0; i < checkpointCount; i++) {
-            Checkpoint memory c =
-                _checkpoints[(checkpointHead + MAX_CHECKPOINTS - 1 - i) % MAX_CHECKPOINTS];
-            if (c.timestamp < cutoff) break;
-            anchor = c;
-            found = true;
-        }
-        if (!found || anchor.rate == 0 || block.timestamp == anchor.timestamp) return (0, false);
-        uint256 elapsed = block.timestamp - anchor.timestamp;
-        if (nowRate >= anchor.rate) {
-            apr = (nowRate - anchor.rate).mulDiv(365 days * 1e18, uint256(anchor.rate) * elapsed);
-            negative = false;
-        } else {
-            apr = (uint256(anchor.rate) - nowRate).mulDiv(
-                365 days * 1e18, uint256(anchor.rate) * elapsed
-            );
-            negative = true;
-        }
-    }
+    // `realizedApr(uint256)` retired to VaultLens (docs/LENS-MIGRATION-MAP.md,
+    // wave 1): the lens re-derives it from `checkpointHead`/`checkpointCount`/
+    // `checkpointAt` + `convertToAssets(1e18)` — `checkpointAt` below is the
+    // minimal ring-buffer accessor it (and any other reader) needs.
 
     function checkpointAt(uint256 i) external view returns (uint192 rate, uint64 timestamp) {
         Checkpoint memory c = _checkpoints[i % MAX_CHECKPOINTS];

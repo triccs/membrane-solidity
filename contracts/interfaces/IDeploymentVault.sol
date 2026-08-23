@@ -58,30 +58,16 @@ interface IDeploymentVault is IDeployableVenue {
     function compoundRewards() external;
 
     // =================================================================
-    // Queries (§11.8.2)
-    // =================================================================
-
-    /// @notice "What do I own": total claim in deposit-token units,
-    ///         round-down, UNCAPPED by liquidity. Distinct from
-    ///         `retrievableCdt` ("what can liquidation pull right now").
-    function userDeposit(address user)
-        external
-        view
-        returns (uint256 shares, uint256 depositTokenValue);
-
-    // =================================================================
     // Yield history (§11.8.7)
     // =================================================================
+    // `userDeposit` / `realizedApr` retired to VaultLens
+    // (docs/LENS-MIGRATION-MAP.md, wave 1) — display-only reads with no
+    // on-chain consumer; the lens re-derives both from the public
+    // checkpoint/ERC-4626 surface.
 
     /// @notice Permissionless: append a rate checkpoint to the ring buffer
     ///         (merge-same-rate; min 1h interval).
     function crankRealizedAPR() external;
-
-    /// @notice Annualized realized rate over `window` seconds of history.
-    function realizedApr(uint256 window)
-        external
-        view
-        returns (uint256 apr, bool negative);
 
     // =================================================================
     // Divest / config (§11.8.5, §11.8.4)

@@ -263,8 +263,11 @@ contract CuratorVaultTest is Test {
 
     uint256 internal constant TL = 1 days; // timelock
 
+    VaultLens internal lens;
+
     function setUp() public {
         vm.warp(30 days);
+        lens = new VaultLens();
         cdt = new MockToken("CDT", "CDT");
         usdc = new MockToken("USDC", "USDC");
         registry = new MockRegistry();
@@ -448,7 +451,7 @@ contract CuratorVaultTest is Test {
 
     function test_LiquidityBands_splitsInstantCoolingIlliquid() public {
         _deposit(ALICE, 300e18); // all to venueA (MockVenue: no cooling surface)
-        (uint256 instant, uint256 cooling, uint256 illiquid) = vault.liquidityBands();
+        (uint256 instant, uint256 cooling, uint256 illiquid) = lens.liquidityBands(address(vault));
         assertEq(cooling, 0, "MockVenue lacks pendingUnstake: 0 cooling");
         assertEq(instant, vault.instantLiquidity(), "instant band mismatch");
         assertEq(illiquid, 0, "all liquid: nothing structurally illiquid");
@@ -467,7 +470,7 @@ contract CuratorVaultTest is Test {
         _deposit(ALICE, 300e18);
 
         // Must not revert despite the code-less queue entry.
-        (uint256 instant, uint256 cooling, uint256 illiquid) = vault.liquidityBands();
+        (uint256 instant, uint256 cooling, uint256 illiquid) = lens.liquidityBands(address(vault));
         assertEq(cooling, 0, "code-less venue must contribute 0 cooling");
         assertEq(instant, vault.instantLiquidity(), "instant band mismatch");
         assertEq(illiquid, 0, "code-less venue must not inflate the illiquid band");
@@ -477,33 +480,30 @@ contract CuratorVaultTest is Test {
     ///      report EXACTLY what the on-vault views report, across the plain,
     ///      code-less-venue and cooling-venue paths, before the on-vault
     ///      views are retired.
-    function test_lensParity_liquidityBandsAndPendingPayment() public {
-        VaultLens lens = new VaultLens();
-
+    function test_lens_liquidityBandsAndPendingPayment() public {
         registry.setDeclaredRate(address(vault), 1e17); // 10%
         _deposit(ALICE, 1000e18);
         _accrueVenueYield(venueA, 100e18);
         assertEq(
             lens.pendingProtocolPayment(address(vault)),
-            vault.pendingProtocolPayment(),
-            "pending payment parity (gain)"
+            10e18,
+            "10% of the 100 gain over the snapshot"
         );
 
-        (uint256 i0, uint256 c0, uint256 il0) = vault.liquidityBands();
-        (uint256 li, uint256 lc, uint256 lil) = lens.liquidityBands(address(vault));
-        assertEq(li, i0, "instant parity");
-        assertEq(lc, c0, "cooling parity");
-        assertEq(lil, il0, "illiquid parity");
+        (uint256 i0, uint256 c0, uint256 il0) = lens.liquidityBands(address(vault));
+        assertEq(i0, vault.instantLiquidity(), "instant band == instantLiquidity");
+        assertEq(c0, 0, "MockVenue lacks a cooling surface: 0 cooling");
+        assertEq(il0, 0, "all liquid: nothing structurally illiquid");
 
-        // Code-less queue entry: both sides take the pre-check path.
+        // Code-less queue entry: the lens pre-check path contributes 0.
         address ghost = address(0xBEEF);
         vm.prank(CURATOR);
         vault.submitCap(ghost, 1_000e18);
         skip(TL);
         vault.acceptCap(ghost);
 
-        // Cooling venue: the vault probes pendingUnstake(), the lens probes
-        // the raw coolingAssets field — same figure, band-for-band.
+        // Cooling venue: the lens probes the raw coolingAssets field (the
+        // venue-side pendingUnstake() view is retired in the same wave).
         MockCoolingVenue cool = new MockCoolingVenue(IERC20(address(usdc)));
         vm.prank(CURATOR);
         vault.submitCap(address(cool), 1_000e18);
@@ -511,21 +511,15 @@ contract CuratorVaultTest is Test {
         vault.acceptCap(address(cool));
         cool.setCooling(40e18);
 
-        (i0, c0, il0) = vault.liquidityBands();
-        (li, lc, lil) = lens.liquidityBands(address(vault));
-        assertEq(c0, 40e18, "vault sees the cooling venue");
-        assertEq(li, i0, "instant parity (mixed queue)");
-        assertEq(lc, c0, "cooling parity (mixed queue)");
-        assertEq(lil, il0, "illiquid parity (mixed queue)");
+        (uint256 i1, uint256 c1, uint256 il1) = lens.liquidityBands(address(vault));
+        assertEq(c1, 40e18, "cooling band reads the cooling venue");
+        assertEq(i1, vault.instantLiquidity(), "instant band == instantLiquidity (mixed queue)");
+        // Venue-wide cooling exceeds this vault's stake in it: floored at 0.
+        assertEq(il1, 0, "illiquid band floors at 0");
 
-        // Loss: pending payment floors at 0 on both sides.
+        // Loss: pending payment floors at 0.
         venueA.takeLoss(200e18);
-        assertEq(
-            lens.pendingProtocolPayment(address(vault)),
-            vault.pendingProtocolPayment(),
-            "pending payment parity (loss)"
-        );
-        assertEq(vault.pendingProtocolPayment(), 0, "no pending on loss");
+        assertEq(lens.pendingProtocolPayment(address(vault)), 0, "no pending on loss");
     }
 
     // ================================================================
@@ -581,7 +575,7 @@ contract CuratorVaultTest is Test {
         // Venue yields 100.
         _accrueVenueYield(venueA, 100e18);
         assertEq(vault.totalAssets(), 1100e18);
-        assertEq(vault.pendingProtocolPayment(), 10e18, "10% of 100 gain");
+        assertEq(lens.pendingProtocolPayment(address(vault)), 10e18, "10% of 100 gain");
 
         // Non-CDT (USDC) vault: the 10 USDC payment is force-converted to CDT
         // (owner ruling 2026-07-21) and REVDIST is funded in CDT, not USDC.
@@ -612,7 +606,7 @@ contract CuratorVaultTest is Test {
 
         // Loss: venue drops 200 → totalAssets 880 (< snapshot 1080).
         venueA.takeLoss(200e18);
-        assertEq(vault.pendingProtocolPayment(), 0, "no pending on loss");
+        assertEq(lens.pendingProtocolPayment(address(vault)), 0, "no pending on loss");
         vm.prank(RANDO);
         uint256 onLoss = vault.settleProtocolPayment();
         assertEq(onLoss, 0, "no charge on loss");
@@ -620,7 +614,7 @@ contract CuratorVaultTest is Test {
         // Recovery back above the snapshot: yield +300 → 1180 (snapshot 1080).
         _accrueVenueYield(venueA, 300e18);
         // gain measured from snapshot floor = 1180 - 1080 = 100 → 20% = 20.
-        assertEq(vault.pendingProtocolPayment(), 20e18, "charged from snapshot floor");
+        assertEq(lens.pendingProtocolPayment(address(vault)), 20e18, "charged from snapshot floor");
         vm.prank(RANDO);
         uint256 onRecovery = vault.settleProtocolPayment();
         assertEq(onRecovery, 20e18, "recovery charged on new highs only");
@@ -635,7 +629,7 @@ contract CuratorVaultTest is Test {
         assertEq(paid, 0);
         assertEq(registry.recordCalls(), 0, "nothing recorded");
         // Snapshot advanced so a later rate change doesn't retroactively bill.
-        assertEq(vault.pendingProtocolPayment(), 0);
+        assertEq(lens.pendingProtocolPayment(address(vault)), 0);
     }
 
     function test_DepositDoesNotCountAsGain() public {
@@ -643,7 +637,7 @@ contract CuratorVaultTest is Test {
         _deposit(ALICE, 1000e18);
         // Pure principal inflow must not be billable.
         _deposit(BOB, 500e18);
-        assertEq(vault.pendingProtocolPayment(), 0, "principal is not gain");
+        assertEq(lens.pendingProtocolPayment(address(vault)), 0, "principal is not gain");
         vm.prank(RANDO);
         assertEq(vault.settleProtocolPayment(), 0);
     }

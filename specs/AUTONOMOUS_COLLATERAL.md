@@ -740,10 +740,12 @@ deploy), push them into ONE external yield venue, and satisfy
     LE Step 1.5, `positionDebt` views). The LE reads it and calls
     `repayUserDebt` in the SAME tx, so reported liquidity cannot change
     in between.
-- **`userDeposit(user) → (shares, depositTokenValue)`** — the "what do I
-  own" query: `convertToAssets(balanceOf(user))`, round-down, uncapped by
-  liquidity. Distinct from the "what can liquidation pull" query above.
-  (Port-side addition; Rust earn vaults expose only vault-token balance.)
+- **`VaultLens.userDeposit(vault, user) → (shares, depositTokenValue)`** —
+  the "what do I own" query: `convertToAssets(balanceOf(user))`, round-down,
+  uncapped by liquidity. Distinct from the "what can liquidation pull" query
+  above. (Port-side addition; Rust earn vaults expose only vault-token
+  balance. Retired from the vault contract to the lens —
+  docs/LENS-MIGRATION-MAP.md, wave 1.)
 
 #### 11.8.3 `repayUserDebt(user, amount)` — recall path
 
@@ -795,19 +797,24 @@ call, so `_beginCooldown` (and the explicit `startCooldown`, via
 (`coolingAssets != 0`) — one batch at a time; `claimUnstake` re-arms.
 This closes the griefing vector where fresh post-cooldown deposits could
 be used to keep resetting the timer for capital already waiting.
-Visibility: `pendingUnstake()` (amount / unlockAt from a start-time
-`cooldownDurationSnapshot` / claimable) and `strandedAssets()` expose the
-delayed-exit state to the 3-band withdrawal-capacity UI.
+Visibility: `VaultLens.pendingUnstake(vault)` (amount / unlockAt from a
+start-time `cooldownDurationSnapshot` / claimable) and
+`VaultLens.strandedAssets(vault)` expose the delayed-exit state to the
+3-band withdrawal-capacity UI, rebuilt lens-side from the vault's public
+`coolingAssets` / `cooldownStartedAt` / `cooldownDurationSnapshot` fields
+(docs/LENS-MIGRATION-MAP.md, wave 1).
 
 **CuratorVault below-target top-up (owner ruling, overrides the v1
 "below-target top-UP intentionally NOT done" note).** A CuratorVault
 withdrawal that leaves `idle + cdtBuffer` below `bufferTargetWad ×
 totalAssets` pulls the shortfall from `withdrawQueue` venues into idle in
 the same tx (best-effort, no crank) — which for a DeploymentVault venue
-cascades into ITS autostart path above. `liquidityBands()` aggregates the
-queue into instant / cooling-with-ETA / structurally-illiquid, reading
-each venue's `pendingUnstake()` behind a `code.length` pre-check + gasless
-try/catch (venues lacking the surface contribute 0 without reverting).
+cascades into ITS autostart path above. `VaultLens.liquidityBands(vault)`
+aggregates the queue into instant / cooling-with-ETA /
+structurally-illiquid, reading each venue's public `coolingAssets` field
+behind a `code.length` pre-check + try/catch (venues lacking the surface
+contribute 0 without reverting); the queue is enumerated via the vault's
+`withdrawQueueLength()` companion getter.
 
 #### 11.8.5 Emergency divest
 
@@ -870,7 +877,10 @@ system.**
 - Yield history: `VTClaimCheckpoint` **ring buffer** (`MAX_CHECKPOINTS =
   96`; the Rust `ClaimTracker` Vec was unbounded — do not copy),
   merge-same-rate, `MIN_CHECKPOINT_INTERVAL = 1h`, permissionless
-  `crankRealizedAPR()`, `realizedApr(window) → (apr, negative)`.
+  `crankRealizedAPR()`; `VaultLens.realizedApr(vault, window) →
+  (apr, negative)` re-derives the APR lens-side from `checkpointHead` /
+  `checkpointCount` / `checkpointAt` + `convertToAssets(1e18)`
+  (docs/LENS-MIGRATION-MAP.md, wave 1).
 - Rate-assurance: `_assertRateAssurance()` on every mutator (rate moves ≤
   rounding across deposit/withdraw; no-profit round-trip).
 
@@ -883,8 +893,9 @@ inv_empty_vault_dustless  : totalSupply == 0 ⇒ holdings ≤ dead-shares seed +
 inv_divested_no_deploy    : divested ⇒ no new venue deposits
 inv_buffer_bounds         : BUFFER_MIN_BPS ≤ bufferBps ≤ BUFFER_MAX_BPS
 ```
-Ghost/fuzz-only: `Σ userDeposit ≤ totalAssets + N·rounding`;
-`retrievableCdt(u) ≤ userDeposit(u) as CDT`; no-profit-roundtrip;
+Ghost/fuzz-only: `Σ convertToAssets(balanceOf(u)) ≤ totalAssets +
+N·rounding`; `retrievableCdt(u) ≤ convertToAssets(balanceOf(u)) as CDT`;
+no-profit-roundtrip;
 ring-buffer integrity; buffer convergence. Quint:
 `quint/solidity_lift/deployment_vault.qnt`.
 

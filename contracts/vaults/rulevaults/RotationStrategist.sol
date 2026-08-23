@@ -33,7 +33,6 @@ import {CuratorVault} from "../CuratorVault.sol";
 contract RotationStrategist {
     uint256 internal constant WAD = 1e18;
     uint256 internal constant BPS = 1e4;
-    uint256 internal constant YEAR = 365 days;
 
     // =================================================================
     // Immutable rule parameters (set once, no setters — HP-55)
@@ -228,33 +227,12 @@ contract RotationStrategist {
     }
 
     // =================================================================
-    // Performance view (HP-57) — reuses the lens/read pattern
+    // Performance (HP-57)
     // =================================================================
-
-    struct Performance {
-        uint256 netRealizedApyWad; // annualized vault share-price growth
-        uint256 drawdownWad; // decline from the share-price high-water
-        uint64 lastRotate;
-        uint64 rotateCount;
-        uint256 currentSharePrice;
-    }
-
-    function performance() external view returns (Performance memory p) {
-        uint256 sp = _vaultSharePrice();
-        p.currentSharePrice = sp;
-        p.lastRotate = lastRotate;
-        p.rotateCount = rotateCount;
-
-        uint256 elapsed = block.timestamp - inception;
-        if (elapsed > 0 && inceptionSharePrice > 0 && sp > inceptionSharePrice) {
-            uint256 growth = ((sp - inceptionSharePrice) * WAD) / inceptionSharePrice;
-            p.netRealizedApyWad = (growth * YEAR) / elapsed;
-        }
-        uint256 hw = highWaterSharePrice;
-        if (hw > 0 && sp < hw) {
-            p.drawdownWad = ((hw - sp) * WAD) / hw;
-        }
-    }
+    // `performance()` (and its Performance struct) retired to RuleVaultLens
+    // (docs/LENS-MIGRATION-MAP.md, wave 1): pure composition of the public
+    // `inception` / `inceptionSharePrice` / `highWaterSharePrice` /
+    // `lastRotate` / `rotateCount` fields + `vault.convertToAssets(1e18)`.
 
     /// @notice The immutable rotation venue set.
     function venues() external view returns (address[] memory) {

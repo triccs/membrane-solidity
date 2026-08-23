@@ -126,8 +126,11 @@ contract LqBidderVaultTest is TransmuterTest {
 
     uint256 internal constant PROTOCOL_RATE = 1e17; // 10%
 
+    RuleVaultLens internal rlens;
+
     function setUp() public override {
         super.setUp();
+        rlens = new RuleVaultLens();
 
         // Wire the transmuter's LQ registry AND the real LiqQueue the wrapper's
         // own bids live in — both are required before `toggleLqBid` works.
@@ -243,7 +246,7 @@ contract LqBidderVaultTest is TransmuterTest {
         _deposit(ALICE, 1_000e18);
 
         // The wrapper holds the tranche stake (HP-49: the wrapper IS the user).
-        assertEq(vault.trancheShares(), 1_000e18, "vault holds senior shares");
+        assertEq(rlens.trancheShares(address(vault)), 1_000e18, "vault holds senior shares");
         assertEq(tr.userTranches(address(vault), ASSET, false), 1_000e18);
         // NAV == staked value at the (1:1) share rate.
         assertApproxEqAbs(vault.totalAssets(), 1_000e18, 1, "NAV == deposit");
@@ -288,7 +291,7 @@ contract LqBidderVaultTest is TransmuterTest {
 
         // The vault's own position is untouched by who holds the 4626 shares —
         // elections size off TOTAL tranche shares, never per-holder.
-        assertEq(vault.trancheShares(), 1_000e18, "tranche position unchanged by transfers");
+        assertEq(rlens.trancheShares(address(vault)), 1_000e18, "tranche position unchanged by transfers");
         assertApproxEqAbs(vault.totalAssets(), 1_000e18, 1, "NAV unchanged by transfers");
     }
 
@@ -510,7 +513,7 @@ contract LqBidderVaultTest is TransmuterTest {
         assertEq(tr.lqElected(address(dead), ASSET, false, ASSET, 1), 0, "no tier-1 bid");
         assertEq(tr.lqElected(address(dead), ASSET, false, ASSET, 2), 0, "no tier-2 bid");
         assertEq(tr.lqElected(address(dead), ASSET, false, ASSET, 3), 0, "no tier-3 bid");
-        assertEq(dead.trancheShares(), 1_000e18, "capital still staked, just not bid");
+        assertEq(rlens.trancheShares(address(dead)), 1_000e18, "capital still staked, just not bid");
     }
 
     /// @notice The sale floor is what makes losses structurally impossible:
@@ -522,13 +525,13 @@ contract LqBidderVaultTest is TransmuterTest {
     function test_saleFloorFor_refusesBelowBreakEven() public {
         LqBidderVault cheap = _vaultWithBootstrap(2e15); // lowest effective tier = 1
         // 1000 CDT of oracle value at tier 1 -> floor 1000 * 100/101
-        assertEq(cheap.saleFloorFor(1_000e18), (uint256(1_000e18) * 100) / 101, "tier-1 floor");
+        assertEq(rlens.saleFloorFor(address(cheap), 1_000e18), (uint256(1_000e18) * 100) / 101, "tier-1 floor");
 
         LqBidderVault pricey = _vaultWithBootstrap(2e16); // lowest effective tier = 3
-        assertEq(pricey.saleFloorFor(1_000e18), (uint256(1_000e18) * 100) / 103, "tier-3 floor");
+        assertEq(rlens.saleFloorFor(address(pricey), 1_000e18), (uint256(1_000e18) * 100) / 103, "tier-3 floor");
 
         // A higher floor tier tolerates MORE slippage before refusing.
-        assertLt(pricey.saleFloorFor(1_000e18), cheap.saleFloorFor(1_000e18),
+        assertLt(rlens.saleFloorFor(address(pricey), 1_000e18), rlens.saleFloorFor(address(cheap), 1_000e18),
             "cheaper-tier vault demands a tighter sale price");
     }
 
@@ -536,30 +539,30 @@ contract LqBidderVaultTest is TransmuterTest {
     ///      report EXACTLY what the on-vault views report — across tier
     ///      floors and the tranche-share balance — before the on-vault views
     ///      are retired.
-    function test_lensParity_saleFloorAndTrancheShares() public {
-        RuleVaultLens lens = new RuleVaultLens();
-
+    function test_lens_saleFloorAndTrancheShares() public {
+        // Floors derived from the public effectiveTiers() ladder. (Exact
+        // parity vs the retired on-vault views was proven pre-removal.)
         LqBidderVault cheap = _vaultWithBootstrap(2e15); // lowest effective tier = 1
         assertEq(
-            lens.saleFloorFor(address(cheap), 1_000e18),
-            cheap.saleFloorFor(1_000e18),
-            "tier-1 floor parity"
+            rlens.saleFloorFor(address(cheap), 1_000e18),
+            (uint256(1_000e18) * 100) / 101,
+            "tier-1 floor"
         );
         LqBidderVault pricey = _vaultWithBootstrap(2e16); // lowest effective tier = 3
         assertEq(
-            lens.saleFloorFor(address(pricey), 1_000e18),
-            pricey.saleFloorFor(1_000e18),
-            "tier-3 floor parity"
+            rlens.saleFloorFor(address(pricey), 1_000e18),
+            (uint256(1_000e18) * 100) / 103,
+            "tier-3 floor"
         );
 
-        assertEq(
-            lens.trancheShares(address(vault)), vault.trancheShares(), "empty tranche parity"
-        );
+        assertEq(rlens.trancheShares(address(vault)), 0, "empty tranche");
         _deposit(ALICE, 1_000e18);
         assertEq(
-            lens.trancheShares(address(vault)), vault.trancheShares(), "tranche shares parity"
+            rlens.trancheShares(address(vault)),
+            tr.userTranches(address(vault), ASSET, false),
+            "trancheShares == Transmuter.userTranches"
         );
-        assertEq(lens.trancheShares(address(vault)), 1_000e18, "vault holds senior shares");
+        assertEq(rlens.trancheShares(address(vault)), 1_000e18, "vault holds senior shares");
     }
 
 
@@ -591,7 +594,7 @@ contract LqBidderVaultTest is TransmuterTest {
         LqBidderVaultHarness h = _harness(2e15); // floor tier 1
         _harnessDeposit(h, ALICE, 1_000e18);
         v3.setOutBps(9_950); // 0.5% slippage clears the tier-1 floor
-        uint256 stakeBefore = h.trancheShares();
+        uint256 stakeBefore = rlens.trancheShares(address(h));
         uint256 navBefore = h.totalAssets();
 
         address cranker = address(0xC7A17);
@@ -603,7 +606,7 @@ contract LqBidderVaultTest is TransmuterTest {
         assertEq(fee, wantFee, "fee = 3% of the premium share only");
         assertEq(cdt.balanceOf(cranker), wantFee, "cranker paid in CDT");
         assertEq(compounded, out - wantFee, "net proceeds compounded");
-        assertEq(h.trancheShares() - stakeBefore, out - wantFee, "net STAKED into the tranche");
+        assertEq(rlens.trancheShares(address(h)) - stakeBefore, out - wantFee, "net STAKED into the tranche");
         assertGt(h.totalAssets(), navBefore, "NAV grew - the fill round-trip closed");
         assertEq(coll.balanceOf(address(h)), 0, "collateral consumed");
     }

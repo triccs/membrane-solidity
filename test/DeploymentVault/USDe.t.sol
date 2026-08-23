@@ -25,8 +25,11 @@ contract DeploymentVaultUSDeTest is DVFixture {
     uint256 internal constant DEAD = 5_000e18; // half the seed stays forever
     uint24 internal constant COOLDOWN = 7 days;
 
+    VaultLens internal lens;
+
     function setUp() public override {
         super.setUp();
+        lens = new VaultLens();
         DeploymentVaultUSDe impl = new DeploymentVaultUSDe();
         vm.prank(OWNER);
         factory.registerImplementation(bytes32("susde"), address(impl));
@@ -427,7 +430,7 @@ contract DeploymentVaultUSDeTest is DVFixture {
         _deposit(vaultUsde, ALICE, 100_000e18);
         sUsde.setCooldownDuration(COOLDOWN);
 
-        (uint256 amt0, uint256 unlock0, bool claim0) = vaultUsde.pendingUnstake();
+        (uint256 amt0, uint256 unlock0, bool claim0) = lens.pendingUnstake(address(vaultUsde));
         assertEq(amt0, 0);
         assertEq(unlock0, 0);
         assertFalse(claim0, "nothing cooling: not claimable");
@@ -436,13 +439,13 @@ contract DeploymentVaultUSDeTest is DVFixture {
         vaultUsde.startCooldown();
         uint256 startAt = block.timestamp;
 
-        (uint256 amt1, uint256 unlock1, bool claim1) = vaultUsde.pendingUnstake();
+        (uint256 amt1, uint256 unlock1, bool claim1) = lens.pendingUnstake(address(vaultUsde));
         assertEq(amt1, vaultUsde.coolingAssets(), "amount mismatch");
         assertEq(unlock1, startAt + COOLDOWN, "eta mismatch");
         assertFalse(claim1, "not yet claimable");
 
         vm.warp(startAt + COOLDOWN);
-        (,, bool claim2) = vaultUsde.pendingUnstake();
+        (,, bool claim2) = lens.pendingUnstake(address(vaultUsde));
         assertTrue(claim2, "should be claimable at unlock");
     }
 
@@ -455,73 +458,65 @@ contract DeploymentVaultUSDeTest is DVFixture {
 
         // Ethena governance shortens the live duration AFTER we started.
         sUsde.setCooldownDuration(1 days);
-        (, uint256 unlockAt,) = vaultUsde.pendingUnstake();
+        (, uint256 unlockAt,) = lens.pendingUnstake(address(vaultUsde));
         assertEq(unlockAt, expected, "eta must use the START snapshot");
     }
 
     /// @dev Wave-1 lens parity (docs/LENS-MIGRATION-MAP.md): the lens must
-    ///      report EXACTLY what the on-vault views report — idle, cooling,
-    ///      post-unlock and governance-duration-change states — before the
-    ///      on-vault views are retired.
-    function test_lensParity_pendingUnstakeAndStrandedAssets() public {
-        VaultLens lens = new VaultLens();
-
+    ///      report what the retired on-vault views reported — idle, cooling,
+    ///      and post-unlock — against the raw cooldown fields as ground truth.
+    ///      (Exact parity vs the originals was proven pre-removal.)
+    function test_lens_pendingUnstakeAndStrandedAssets() public {
         // Nothing cooling.
-        (uint256 a0, uint256 u0, bool c0) = vaultUsde.pendingUnstake();
-        (uint256 la0, uint256 lu0, bool lc0) = lens.pendingUnstake(address(vaultUsde));
-        assertEq(la0, a0, "idle amount parity");
-        assertEq(lu0, u0, "idle eta parity");
-        assertEq(lc0, c0, "idle claimable parity");
+        (uint256 a0, uint256 u0, bool c0) = lens.pendingUnstake(address(vaultUsde));
+        assertEq(a0, 0, "idle: no amount");
+        assertEq(u0, 0, "idle: no eta");
+        assertFalse(c0, "idle: not claimable");
 
         _deposit(vaultUsde, ALICE, 100_000e18);
         assertEq(
             lens.strandedAssets(address(vaultUsde)),
-            vaultUsde.strandedAssets(),
-            "stranded parity (staked)"
+            sUsde.previewRedeem(sUsde.balanceOf(address(vaultUsde))),
+            "stranded == previewRedeem(balanceOf) while staked"
         );
 
         sUsde.setCooldownDuration(COOLDOWN);
         vm.prank(CREATOR);
         vaultUsde.startCooldown();
+        uint256 startAt = block.timestamp;
 
-        (uint256 a1, uint256 u1, bool c1) = vaultUsde.pendingUnstake();
-        (uint256 la1, uint256 lu1, bool lc1) = lens.pendingUnstake(address(vaultUsde));
-        assertEq(la1, a1, "cooling amount parity");
-        assertEq(lu1, u1, "cooling eta parity");
-        assertEq(lc1, c1, "cooling claimable parity");
+        (uint256 a1, uint256 u1, bool c1) = lens.pendingUnstake(address(vaultUsde));
+        assertEq(a1, vaultUsde.coolingAssets(), "amount == coolingAssets");
+        assertEq(u1, startAt + COOLDOWN, "eta from start-time snapshot");
+        assertFalse(c1, "not yet claimable");
         assertEq(
-            lens.strandedAssets(address(vaultUsde)),
-            vaultUsde.strandedAssets(),
-            "stranded parity (cooling)"
+            lens.strandedAssets(address(vaultUsde)), 0, "stranded excludes the cooling batch"
         );
 
-        // Governance shortens the live duration: both stick to the snapshot.
+        // Governance shortens the live duration: the eta sticks to the snapshot.
         sUsde.setCooldownDuration(1 days);
-        (, uint256 u2,) = vaultUsde.pendingUnstake();
-        (, uint256 lu2,) = lens.pendingUnstake(address(vaultUsde));
-        assertEq(lu2, u2, "eta snapshot parity");
+        (, uint256 u2,) = lens.pendingUnstake(address(vaultUsde));
+        assertEq(u2, startAt + COOLDOWN, "eta must use the START snapshot");
 
         vm.warp(u1);
-        (,, bool c3) = vaultUsde.pendingUnstake();
-        (,, bool lc3) = lens.pendingUnstake(address(vaultUsde));
-        assertTrue(lc3, "claimable at unlock");
-        assertEq(lc3, c3, "unlock claimable parity");
+        (,, bool c3) = lens.pendingUnstake(address(vaultUsde));
+        assertTrue(c3, "claimable at unlock");
     }
 
     function test_strandedAssets_isStakedNotCoolingAndTrendsToZero() public {
         _deposit(vaultUsde, ALICE, 100_000e18);
         // = the still-staked sUSDe position (previewRedeem(balanceOf)),
         //   excluding any cooling slice; exposed regardless of the regime flag.
-        uint256 staked0 = vaultUsde.strandedAssets();
+        uint256 staked0 = lens.strandedAssets(address(vaultUsde));
         assertGt(staked0, 0, "staked-not-cooling position should be exposed");
 
         sUsde.setCooldownDuration(COOLDOWN);
-        assertEq(vaultUsde.strandedAssets(), staked0, "regime flag alone must not move it");
+        assertEq(lens.strandedAssets(address(vaultUsde)), staked0, "regime flag alone must not move it");
 
         uint256 idle = vaultUsde.idleLedger();
         vm.prank(ALICE);
         vaultUsde.withdraw(idle, ALICE, ALICE); // auto-start cools the whole position
-        assertEq(vaultUsde.strandedAssets(), 0, "trends to 0 once cooling (A1)");
+        assertEq(lens.strandedAssets(address(vaultUsde)), 0, "trends to 0 once cooling (A1)");
     }
 
     // =================================================================

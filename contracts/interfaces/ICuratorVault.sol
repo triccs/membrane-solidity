@@ -39,10 +39,9 @@ interface ICuratorVault /* is IERC4626 */ {
     ///         when realized gain is zero or negative.
     function settleProtocolPayment() external returns (uint256 paidCdt);
 
-    /// @notice Pending (accrued-but-unsettled) payment — VIEW ONLY, for UIs.
-    ///         NEVER used for ranking (HP-38b withdrawn: accrued is a claim,
-    ///         settled is a fact).
-    function pendingProtocolPayment() external view returns (uint256);
+    // `pendingProtocolPayment()` retired to VaultLens
+    // (docs/LENS-MIGRATION-MAP.md, wave 1) — display-only, no on-chain
+    // consumer; never used for ranking (HP-38b withdrawn).
 
     // ---------------- redemption hook (HP-3, engine-only) ----------------
 

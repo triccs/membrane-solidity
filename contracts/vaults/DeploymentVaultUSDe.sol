@@ -163,34 +163,11 @@ contract DeploymentVaultUSDe is DeploymentVaultBase {
         }
     }
 
-    // =================================================================
-    // Visibility (additive views — the 3-band withdrawal-capacity UI)
-    // =================================================================
-
-    /// @notice The in-flight unstake, if any. `amount` is the USDe cooling,
-    ///         `unlockAt` its ETA from the START-time duration snapshot, and
-    ///         `claimable` whether `claimUnstake` would succeed now (true once
-    ///         the timer elapses OR the venue-wide cooldown regime is off).
-    function pendingUnstake()
-        external
-        view
-        returns (uint256 amount, uint256 unlockAt, bool claimable)
-    {
-        amount = coolingAssets;
-        if (amount == 0) return (0, 0, false);
-        unlockAt = uint256(cooldownStartedAt) + cooldownDurationSnapshot;
-        claimable = block.timestamp >= unlockAt || sUsde.cooldownDuration() == 0;
-    }
-
-    /// @notice sUSDe-side capital that is NOT yet cooling — the still-staked
-    ///         position (`previewRedeem(balanceOf)`), excluding `coolingAssets`.
-    ///         Under the cooldown regime this is the capital a withdrawal has
-    ///         not yet auto-started (trends to 0 given A1); with the regime off
-    ///         the same figure is liquid, read separately via `_venueLiquid`
-    ///         for the 3-band UI.
-    function strandedAssets() external view returns (uint256) {
-        return _stakedAssets();
-    }
+    // The 3-band visibility views (`pendingUnstake()` / `strandedAssets()`)
+    // are retired to VaultLens (docs/LENS-MIGRATION-MAP.md, wave 1): the lens
+    // rebuilds both from the public `coolingAssets` / `cooldownStartedAt` /
+    // `cooldownDurationSnapshot` fields and the venue's own
+    // `cooldownDuration()` / `previewRedeem(balanceOf)`.
 
     /// @dev Variant storage gap. `cooldownDurationSnapshot` packs into the
     ///      `cooldownStartedAt` slot, so the gap is unchanged.

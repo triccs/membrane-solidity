@@ -637,22 +637,11 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         }
     }
 
-    /// @notice Minimum CDT the vault will accept for a sale valued at
-    ///         `oracleValueCdt`. Priced off the LOWEST tier it bids, which is
-    ///         the conservative choice: collateral won at a higher tier is
-    ///         cheaper to us, so a floor set for the lowest tier can only
-    ///         refuse sales that were marginal, never permit a losing one.
-    ///
-    /// @dev    `claimLiquidations` returns an AGGREGATE with no tier attribution
-    ///         (LiqQueue.sol:1519), so a per-lot break-even is not recoverable
-    ///         after claiming — the blended-conservative floor is what is
-    ///         actually computable, and it is the safe direction.
-    function saleFloorFor(uint256 oracleValueCdt) public view returns (uint256) {
-        // value / (1 + P) with P in whole percent. `lowest == 0` (no profitable
-        // tier) degenerates to a zero-slippage floor; `_attemptSale` skips the
-        // sale entirely in that state rather than fight it.
-        return Math.mulDiv(oracleValueCdt, 100, 100 + _lowestEffectiveTier());
-    }
+    // `saleFloorFor(uint256)` retired to RuleVaultLens
+    // (docs/LENS-MIGRATION-MAP.md, wave 1): `_attemptSale` derives the same
+    // `value·100/(100+L)` floor inline below; the lens re-derives it from the
+    // public `effectiveTiers()`. Bytes cut here count double — the deployer
+    // embeds this contract's creation code.
 
     /// @dev Lowest non-zero rung of the effective ladder; 0 when no tier is
     ///      profitable (all-zero ladder).
@@ -782,9 +771,9 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         return _totalWeight;
     }
 
-    function trancheShares() external view returns (uint256) {
-        return transmuter.userTranches(address(this), trancheAsset, junior);
-    }
+    // `trancheShares()` retired to RuleVaultLens (docs/LENS-MIGRATION-MAP.md,
+    // wave 1): convenience wrapper over the Transmuter's public `userTranches`
+    // mapping, keyed by this vault's public immutables.
 
     // =================================================================
     // Non-standard redeem — take the composition the pool actually holds

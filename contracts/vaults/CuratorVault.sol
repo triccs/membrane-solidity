@@ -46,16 +46,6 @@ interface IRedemptionServedAsset {
     function servedAsset() external view returns (address);
 }
 
-/// @dev Optional cooling surface a DeploymentVault venue MAY expose
-///      (DeploymentVaultUSDe under an sUSDe-style cooldown). Venues without it
-///      contribute 0 to the cooling band without reverting (`liquidityBands`).
-interface IVenueCooling {
-    function pendingUnstake()
-        external
-        view
-        returns (uint256 amount, uint256 unlockAt, bool claimable);
-}
-
 /// @title  CuratorVault
 /// @notice ERC-4626 curator vault over protocol venue wrappers (existing
 ///         DeploymentVault instances), keyed by venue ADDRESS. Reimplements
@@ -543,13 +533,9 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         _checkHeldLedgers();
     }
 
-    /// @notice VIEW ONLY, for UIs — NEVER used internally for ranking.
-    function pendingProtocolPayment() external view override returns (uint256) {
-        uint256 gain = _zeroFloorSub(totalAssets(), lastSettledAssets);
-        if (gain == 0) return 0;
-        uint256 rate = ICuratorRegistryDeclaredRate(address(registry)).declaredRate(address(this));
-        return gain.mulDiv(rate, WAD);
-    }
+    // `pendingProtocolPayment()` retired to VaultLens
+    // (docs/LENS-MIGRATION-MAP.md, wave 1): display-only composition of the
+    // public `totalAssets`/`lastSettledAssets`/`registry.declaredRate` surface.
 
     // =================================================================
     // Redemption hook (HP-3, engine-only)
@@ -625,50 +611,11 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         return withdrawQueue.length;
     }
 
-    /// @notice Withdrawal-capacity bands over the canonical position set
-    ///         (HP-39 UI). Splits `totalAssets` three ways:
-    ///         - `instant`: idle + CDT buffer (CDT instance) + Σ venue
-    ///           maxWithdraw (serveable this block).
-    ///         - `coolingWithEta`: Σ venue `pendingUnstake().amount` for
-    ///           DeploymentVault venues in a timed unstake (e.g. sUSDe
-    ///           cooldown) — capital with a KNOWN unlock.
-    ///         - `structurallyIlliquid`: the remainder, with neither an
-    ///           instant nor a timed exit.
-    ///         Venues lacking the cooling surface contribute 0 to the cooling
-    ///         band without reverting.
-    /// @dev    `coolingWithEta` sums each venue's VENUE-WIDE cooling (the
-    ///         venue's own `coolingAssets`), so when this vault is one of
-    ///         several depositors it can over-count; `structurallyIlliquid`
-    ///         floors at 0 to absorb that. Informational only — never used in
-    ///         accounting.
-    function liquidityBands()
-        external
-        view
-        returns (uint256 instant, uint256 coolingWithEta, uint256 structurallyIlliquid)
-    {
-        instant = _instantLiquidity();
-        uint256 len = withdrawQueue.length;
-        for (uint256 i = 0; i < len; i++) {
-            coolingWithEta += _venuePendingCooling(withdrawQueue[i]);
-        }
-        uint256 ta = totalAssets();
-        uint256 accounted = instant + coolingWithEta;
-        structurallyIlliquid = ta > accounted ? ta - accounted : 0;
-    }
-
-    /// @dev Per-venue cooling amount, revert-free. The `code.length` pre-check
-    ///      is LOAD-BEARING: a staticcall to a code-less address returns
-    ///      success with EMPTY returndata and the ABI decode then reverts in
-    ///      THIS frame — OUTSIDE the try/catch — so try/catch alone would not
-    ///      contain it. No gas cap: a full queue walk must never false-fail.
-    function _venuePendingCooling(address venue) internal view returns (uint256) {
-        if (venue.code.length == 0) return 0;
-        try IVenueCooling(venue).pendingUnstake() returns (uint256 amount, uint256, bool) {
-            return amount;
-        } catch {
-            return 0;
-        }
-    }
+    // `liquidityBands()` (HP-39 3-band UI) retired to VaultLens
+    // (docs/LENS-MIGRATION-MAP.md, wave 1): the lens rebuilds it from
+    // `instantLiquidity()` + a per-venue `coolingAssets` probe over the
+    // withdraw queue (enumerated via `withdrawQueueLength` above) +
+    // `totalAssets()`. Informational only — never used in accounting.
 
     // =================================================================
     // Buffer (HP-11)

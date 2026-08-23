@@ -164,7 +164,7 @@ contract DeploymentVaultCoreTest is DVFixture {
         vm.warp(start + 2 hours);
         vaultUsdc.crankRealizedAPR();
         assertEq(vaultUsdc.checkpointCount(), c0 + 1);
-        (uint256 apr, bool negative) = vaultUsdc.realizedApr(7 days);
+        (uint256 apr, bool negative) = new VaultLens().realizedApr(address(vaultUsdc), 7 days);
         assertGt(apr, 0);
         assertFalse(negative);
     }
@@ -186,7 +186,7 @@ contract DeploymentVaultCoreTest is DVFixture {
         vaultUsdc.crankRealizedAPR();
         venueUsdc.rug(BOB, 20_000e18);
         vm.warp(block.timestamp + 1 days);
-        (uint256 apr, bool negative) = vaultUsdc.realizedApr(7 days);
+        (uint256 apr, bool negative) = new VaultLens().realizedApr(address(vaultUsdc), 7 days);
         assertGt(apr, 0);
         assertTrue(negative);
     }
@@ -332,26 +332,24 @@ contract DeploymentVaultCoreTest is DVFixture {
 
     function test_userDeposit_matchesClaim() public {
         uint256 shares = _deposit(vaultUsdc, ALICE, 12_345e18);
-        (uint256 s, uint256 v) = vaultUsdc.userDeposit(ALICE);
+        (uint256 s, uint256 v) = new VaultLens().userDeposit(address(vaultUsdc), ALICE);
         assertEq(s, shares);
         assertApproxEqAbs(v, 12_345e18, 1e15);
     }
 
     // -----------------------------------------------------------------
-    // VaultLens parity (wave-1 lens extraction; docs/LENS-MIGRATION-MAP.md)
+    // VaultLens (wave-1 lens extraction; docs/LENS-MIGRATION-MAP.md).
+    // Parity vs the retired on-vault views was proven in the pre-removal
+    // commit; these assert the lens against independent ground truth.
     // -----------------------------------------------------------------
 
-    /// @dev The lens must report EXACTLY what the on-vault views report —
-    ///      empty ring, positive-yield and loss paths — before the on-vault
-    ///      views are retired.
-    function test_lensParity_realizedAprAndUserDeposit() public {
+    function test_lens_realizedAprAndUserDeposit() public {
         VaultLens lens = new VaultLens();
 
-        // Empty ring: both report (0, false).
+        // Empty ring reads (0, false).
         (uint256 la, bool ln) = lens.realizedApr(address(vaultUsdc), 7 days);
-        (uint256 va, bool vn) = vaultUsdc.realizedApr(7 days);
-        assertEq(la, va, "empty-ring apr parity");
-        assertEq(ln, vn, "empty-ring sign parity");
+        assertEq(la, 0, "empty ring: zero apr");
+        assertFalse(ln, "empty ring: not negative");
 
         // Positive-yield path (mirrors test_crankRealizedAPR_ringAndMerge).
         uint256 start = block.timestamp;
@@ -362,25 +360,20 @@ contract DeploymentVaultCoreTest is DVFixture {
         venueUsdc.accrueYield(5_000e18);
         vm.warp(start + 2 hours);
         vaultUsdc.crankRealizedAPR();
-        (va, vn) = vaultUsdc.realizedApr(7 days);
         (la, ln) = lens.realizedApr(address(vaultUsdc), 7 days);
-        assertGt(va, 0, "yield produced an apr");
-        assertEq(la, va, "apr parity");
-        assertEq(ln, vn, "sign parity");
+        assertGt(la, 0, "yield produced an apr");
+        assertFalse(ln, "yield reads positive");
 
         // Loss path (mirrors test_realizedApr_negativeOnLoss).
         venueUsdc.rug(BOB, 20_000e18);
         vm.warp(block.timestamp + 1 days);
-        (va, vn) = vaultUsdc.realizedApr(7 days);
         (la, ln) = lens.realizedApr(address(vaultUsdc), 7 days);
-        assertTrue(vn, "loss reads negative");
-        assertEq(la, va, "loss apr parity");
-        assertEq(ln, vn, "loss sign parity");
+        assertGt(la, 0, "loss produced an apr magnitude");
+        assertTrue(ln, "loss reads negative");
 
-        // userDeposit parity.
-        (uint256 s0, uint256 v0) = vaultUsdc.userDeposit(ALICE);
+        // userDeposit == balanceOf + convertToAssets, exactly.
         (uint256 s1, uint256 v1) = lens.userDeposit(address(vaultUsdc), ALICE);
-        assertEq(s1, s0, "shares parity");
-        assertEq(v1, v0, "value parity");
+        assertEq(s1, vaultUsdc.balanceOf(ALICE), "shares == balanceOf");
+        assertEq(v1, vaultUsdc.convertToAssets(s1), "value == convertToAssets");
     }
 }
