@@ -755,7 +755,7 @@ contract RevenueDistributionIntegrationTest is Test {
         collateral.addAssetAtInstantiate(ap);
         cdp.registerSupplyCap(USDC, type(uint128).max);
         cdp.setAssetToken(USDC, address(usdcToken));
-        cdp.setUsdcCustodyImpl(address(usdcCustodyImpl));
+        collateral.wireCustody(address(cdp), address(usdcCustodyImpl));
         cdp.setCustodiedDenom(USDC, true);
         vm.stopPrank();
 
@@ -774,15 +774,15 @@ contract RevenueDistributionIntegrationTest is Test {
     function seizeAllCollateral() public returns (uint256 pid) {
         this.enableUsdcCollateral();
 
-        // [STEP S-1: Alice opens a USDC-ONLY position. A position must exist
-        //  before its custody clone can be minted, so it is seeded with dust
-        //  ATOM which is withdrawn again immediately — the same two-step flow
-        //  test/UsdcBlacklistAuction.t.sol:_openUsdcPosition uses.]
+        // [STEP S-1: Alice opens a USDC-ONLY position. Phase B UNIFORM flow —
+        //  approve the Cdp (not the clone); the USDC deposit lands in the pool
+        //  and is promoted into its own clone across the $5 floor. The dust ATOM
+        //  seed creates the position and is withdrawn again immediately.]
         vm.startPrank(ALICE);
         pid = cdp.deposit(0, ALICE, _funds(ATOM, 1e18));
-        address clone = cdp.ensureUsdcCustody(pid);
-        usdcToken.approve(clone, type(uint256).max);
+        usdcToken.approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, ALICE, _funds(USDC, USDC_COLLATERAL_AMT));
+        address clone = cdp.usdcCustodyOf(pid);
         cdp.withdraw(pid, _funds(ATOM, 1e18));
         // [STEP S-2: borrow AGAINST USDC — this is what sets `p.borrowAsset`,
         //  the attribution key the fix falls back to.]

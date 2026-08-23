@@ -49,4 +49,23 @@ library MembraneDeploymentDefaults {
     ///         (or set both to the same value) so the partial-liquidation floor
     ///         and the CDP's own minimum-debt enforcement agree.
     uint256 internal constant DEBT_MINIMUM = 100e18;
+
+    // -----------------------------------------------------------------
+    // Cdp — custody isolation floor
+    // -----------------------------------------------------------------
+
+    /// @notice `Cdp.CUSTODY_VALUE_FLOOR`-equivalent. A position is promoted
+    ///         into its own per-position custody clone only once the USD value
+    ///         of its collateral reaches this floor; below it the (custodied)
+    ///         collateral sits in the shared CDP pool. Demotion folds it back
+    ///         into the pool once value falls back below the same floor.
+    /// @dev    Credit-VALUE units — `CdpInternal.collateralValue` returns
+    ///         Σ price·amount / 1e18 with the oracle scaled so 1e18 == $1, the
+    ///         SAME scale as {DEBT_MINIMUM}. This default is ~$5: it is the
+    ///         owner-approved hysteresis point (evaluated identically both
+    ///         directions — see the Phase-B custody design) that keeps clone
+    ///         churn off sub-dust positions while still isolating any position
+    ///         large enough to be worth censoring. Sized well below
+    ///         {DEBT_MINIMUM} so a borrowing position is always isolated.
+    uint256 internal constant CUSTODY_VALUE_FLOOR = 5e18;
 }

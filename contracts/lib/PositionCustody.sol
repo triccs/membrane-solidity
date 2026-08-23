@@ -19,6 +19,10 @@ interface IPositionCustody {
     function pullIn(address token, address from, uint256 amount) external returns (uint256 credited);
     function pushOut(address token, address to, uint256 amount) external returns (uint256 sent);
     function balance(address token) external view returns (uint256);
+    // -- migration (onlyCdp) — Phase B promote/demote --
+    function syncIn(address token) external returns (uint256 credited);
+    function sweepTo(address to) external;
+    function isEmpty() external view returns (bool);
     // -- hand-off (onlyCdp) --
     function detach(address newOwner) external;
     // -- detached mode (onlyOwner = the auction winner or the protocol) --
@@ -101,16 +105,17 @@ library AssetFreezeList {
 ///         implementation's runtime code, so constructor logic never executes
 ///         in the clone's context) — state is set once via `initialize`.
 ///
-///         RECYCLING-FRIENDLY (Phase B, not implemented here): no field binds
-///         a clone to one position for life — the CDP owns that mapping. This
-///         matters because EIP-6780 (Cancun) makes SELFDESTRUCT unable to
-///         erase the code or storage of a contract created in an earlier
-///         transaction, so drained clones must be RECYCLED, never destroyed.
+///         RECYCLED (Phase B): no field binds a clone to one position for life
+///         — the CDP owns that mapping, and `Collateral`'s free-list re-issues
+///         drained clones (`sweepTo` + `isEmpty` below are the recycler's
+///         hooks). This matters because EIP-6780 (Cancun) makes SELFDESTRUCT
+///         unable to erase the code or storage of a contract created in an
+///         earlier transaction, so drained clones are RECYCLED, never destroyed.
 ///
 ///         The implementation is deliberately MINIMAL and UNPATCHABLE: an
-///         already-deployed clone cannot be upgraded, and changing the CDP's
-///         `usdcCustodyImpl` only affects clones minted afterwards. Keep this
-///         contract small and heavily audited.
+///         already-deployed clone cannot be upgraded, and the impl recorded by
+///         `Collateral.wireCustody` is CREATE-ONCE, so what ships is what every
+///         clone runs forever. Keep this contract small and heavily audited.
 contract PositionCustody is IPositionCustody {
     using SafeERC20 for IERC20;
 
@@ -143,6 +148,7 @@ contract PositionCustody is IPositionCustody {
     error AlreadyDetached();
     error NotDetached();
     error ZeroAddress();
+    error SweepIncomplete(address token);
 
     event Initialized(address indexed cdp);
     event Detached(address indexed newOwner);
@@ -207,6 +213,66 @@ contract PositionCustody is IPositionCustody {
         sent = balBefore - t.balanceOf(address(this));
         ledgerOf[token] = ledgerOf[token] > sent ? ledgerOf[token] - sent : 0;
         emit PushedOut(token, to, sent);
+    }
+
+    /// @notice MIGRATION-IN (Phase B promote): the CDP has already raw-transferred
+    ///         pooled funds of `token` INTO this clone; credit the balance delta
+    ///         (`balanceOf − ledgerOf`) and register the token. No transferFrom —
+    ///         the tokens arrived out-of-band, this only reconciles the ledger.
+    /// @dev    Fee-on-transfer safe by construction: only the funds that actually
+    ///         landed are credited, and a recycled clone whose ledger was zeroed
+    ///         by {sweepTo} credits its full fresh balance. The loops that make
+    ///         promote/demote work live HERE (and in {sweepTo}) rather than in the
+    ///         byte-constrained CDP.
+    function syncIn(address token) external onlyCdp returns (uint256 credited) {
+        if (token == address(0)) revert ZeroAddress();
+        uint256 bal = IERC20(token).balanceOf(address(this));
+        uint256 led = ledgerOf[token];
+        credited = bal > led ? bal - led : 0;
+        if (credited == 0) return 0;
+        if (!_seen[token]) {
+            _seen[token] = true;
+            _tokens.push(token);
+        }
+        ledgerOf[token] += credited;
+        emit PulledIn(token, msg.sender, credited);
+    }
+
+    /// @notice DEMOTE (Phase B): push every live token balance out to `to`, zero
+    ///         each ledger, and ASSERT the clone is physically empty afterward.
+    ///         Used when a position drops below the isolation floor and its
+    ///         custody folds back into the shared pool.
+    /// @dev    A frozen token would make its `safeTransfer` revert, so reaching
+    ///         the post-condition guarantees the token moved. The CDP only calls
+    ///         this on a NON-blacklisted clone (a frozen clone is left for the
+    ///         auction path), so the assert is a defence-in-depth invariant, not
+    ///         the primary guard.
+    function sweepTo(address to) external onlyCdp {
+        if (to == address(0)) revert ZeroAddress();
+        uint256 n = _tokens.length;
+        for (uint256 i = 0; i < n; ++i) {
+            address token = _tokens[i];
+            IERC20 t = IERC20(token);
+            uint256 bal = t.balanceOf(address(this));
+            if (bal > 0) t.safeTransfer(to, bal);
+            ledgerOf[token] = 0;
+            emit PushedOut(token, to, bal);
+            if (t.balanceOf(address(this)) != 0) revert SweepIncomplete(token);
+        }
+    }
+
+    /// @notice True when the clone holds zero LIVE balance of every token it has
+    ///         ever touched. The recycler's emptiness gate before re-issuing a
+    ///         drained clone to a new position.
+    /// @dev    `_tokens` is never pruned (first-touch order), so a recycled clone
+    ///         still lists past denoms — but each reads back a zero live balance
+    ///         after {sweepTo}, so this returns true.
+    function isEmpty() external view returns (bool) {
+        uint256 n = _tokens.length;
+        for (uint256 i = 0; i < n; ++i) {
+            if (IERC20(_tokens[i]).balanceOf(address(this)) != 0) return false;
+        }
+        return true;
     }
 
     /// @notice Hand custody of the frozen funds to `newOwner` (auction winner

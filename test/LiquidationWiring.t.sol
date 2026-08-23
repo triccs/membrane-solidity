@@ -217,8 +217,8 @@ contract LiquidationWiringTest is Test {
         cdp.setAssetToken(USDC, address(usdc));
         cdp.setSellWallRouter(address(adapter));
         adapter.setSwapConfig(address(atomToken), ATOM, abi.encodePacked(address(atomToken), uint24(3000), address(cdt)));
-        // USDC blacklist-isolation wiring.
-        cdp.setUsdcCustodyImpl(address(custodyImpl));
+        // USDC blacklist-isolation wiring. Phase B: clone factory on Collateral.
+        collateral.wireCustody(address(cdp), address(custodyImpl));
         cdp.setCustodiedDenom(USDC, true);
         cdp.setProtocolTreasury(TREASURY);
 
@@ -288,9 +288,9 @@ contract LiquidationWiringTest is Test {
         // Mixed position: 50 ATOM + 100 USDC (custodied) backing 80 CDT.
         vm.startPrank(ALICE);
         uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 50e18));
-        address clone = cdp.ensureUsdcCustody(pid);
-        usdc.approve(clone, type(uint256).max);
+        usdc.approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        address clone = cdp.usdcCustodyOf(pid);
         cdp.increaseDebt(pid, USDC, 80e18);
         vm.stopPrank();
         swapRouter.setRate(1e18);

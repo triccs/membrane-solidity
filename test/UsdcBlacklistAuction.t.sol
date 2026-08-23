@@ -269,8 +269,9 @@ contract UsdcBlacklistAuctionTest is Test {
         cdp.registerSupplyCap(USDC, 10_000_000e18);
         cdp.setAssetToken(ATOM, address(atomToken));
         cdp.setAssetToken(USDC, address(usdc));
-        // USDC blacklist isolation wiring.
-        cdp.setUsdcCustodyImpl(address(custodyImpl));
+        // USDC blacklist isolation wiring. Phase B: the clone factory lives on
+        // Collateral, wired once via `wireCustody` (the CDP + impl).
+        collateral.wireCustody(address(cdp), address(custodyImpl));
         cdp.setCustodiedDenom(USDC, true);
         cdp.setProtocolTreasury(TREASURY);
         vm.stopPrank();
@@ -324,9 +325,11 @@ contract UsdcBlacklistAuctionTest is Test {
     function _openUsdcPosition(address user, uint256 usdcAmt, bool usdcOnly) internal returns (uint256 pid, address clone) {
         vm.startPrank(user);
         pid = cdp.deposit(0, user, _funds(ATOM, 1e18)); // seed creates the position
-        clone = cdp.ensureUsdcCustody(pid);
-        usdc.approve(clone, type(uint256).max);
+        // Phase B UNIFORM flow: approve the Cdp (not the clone); the USDC deposit
+        // lands in the pool and is promoted into the clone across the $5 floor.
+        usdc.approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, user, _funds(USDC, usdcAmt));
+        clone = cdp.usdcCustodyOf(pid); // read the clone back post-promote
         if (usdcOnly) {
             cdp.withdraw(pid, _funds(ATOM, 1e18)); // remove the seed → USDC-only
         }
@@ -376,6 +379,166 @@ contract UsdcBlacklistAuctionTest is Test {
         cdp.withdraw(pidA, _funds(ATOM, 1e18));
         vm.prank(BOB);
         cdp.withdraw(pidB, _funds(ATOM, 1e18));
+    }
+
+    // ============================================================
+    // Phase B — $5 custody floor + clone free-list
+    // ============================================================
+    // USDC price is 1e18 (== $1), so custodied USD value == USDC amount / 1e18
+    // dollars, and the floor is CUSTODY_VALUE_FLOOR == 5e18 ($5).
+
+    function test_Custody_PromoteOnCrossing_MigratesPreExisting() public {
+        // Sub-floor USDC deposit sits POOLED (no clone minted yet).
+        vm.startPrank(ALICE);
+        usdc.approve(address(cdp), type(uint256).max);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(USDC, 4e18)); // $4 < $5
+        vm.stopPrank();
+        assertEq(cdp.usdcCustodyOf(pid), address(0), "below floor: no clone");
+        assertEq(usdc.balanceOf(address(cdp)), 4e18, "below floor: pooled at cdp");
+
+        // A second deposit crosses the floor: the position promotes and the
+        // PRE-EXISTING pooled $4 migrates into the clone with the new $2.
+        vm.prank(ALICE);
+        cdp.deposit(pid, ALICE, _funds(USDC, 2e18)); // total $6 >= $5
+        address clone = cdp.usdcCustodyOf(pid);
+        assertTrue(clone != address(0), "promoted: clone minted");
+        assertEq(usdc.balanceOf(clone), 6e18, "all custodied collateral migrated to clone");
+        assertEq(usdc.balanceOf(address(cdp)), 0, "pool drained on promote");
+    }
+
+    function test_Custody_DemoteOnCrossing_SweepsAndReleases() public {
+        vm.startPrank(ALICE);
+        usdc.approve(address(cdp), type(uint256).max);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(USDC, 10e18)); // promotes ($10)
+        vm.stopPrank();
+        address clone = cdp.usdcCustodyOf(pid);
+        assertTrue(clone != address(0), "promoted");
+        assertEq(usdc.balanceOf(clone), 10e18, "clone holds all USDC");
+        assertEq(collateral.custodyFreeListLength(), 0, "free-list empty pre-demote");
+
+        // Withdraw down to $4 (< $5): the withdrawal exits the clone, then the
+        // residual is swept back into the pool and the clone is released.
+        uint256 before = usdc.balanceOf(ALICE);
+        vm.prank(ALICE);
+        cdp.withdraw(pid, _funds(USDC, 6e18)); // remaining $4 < floor
+        assertEq(usdc.balanceOf(ALICE) - before, 6e18, "withdrew 6");
+        assertEq(cdp.usdcCustodyOf(pid), address(0), "demoted: clone detached from position");
+        assertEq(usdc.balanceOf(clone), 0, "clone fully drained by sweep");
+        assertEq(usdc.balanceOf(address(cdp)), 4e18, "residual swept back into the pool");
+        assertEq(collateral.custodyFreeListLength(), 1, "released clone on the free-list");
+    }
+
+    function test_Custody_RecyclesReleasedClone() public {
+        // Position A promotes then fully exits → its clone lands on the free-list.
+        vm.startPrank(ALICE);
+        usdc.approve(address(cdp), type(uint256).max);
+        uint256 pidA = cdp.deposit(0, ALICE, _funds(USDC, 10e18));
+        vm.stopPrank();
+        address cloneA = cdp.usdcCustodyOf(pidA);
+        vm.prank(ALICE);
+        cdp.withdraw(pidA, _funds(USDC, 10e18)); // fully out → demote + release
+        assertEq(cdp.usdcCustodyOf(pidA), address(0), "A demoted");
+        assertEq(collateral.custodyFreeListLength(), 1, "A's clone recyclable");
+
+        // Position B promotes → it REUSES A's released clone address.
+        vm.startPrank(BOB);
+        usdc.approve(address(cdp), type(uint256).max);
+        uint256 pidB = cdp.deposit(0, BOB, _funds(USDC, 10e18));
+        vm.stopPrank();
+        address cloneB = cdp.usdcCustodyOf(pidB);
+        assertEq(cloneB, cloneA, "B recycled A's released clone");
+        assertEq(collateral.custodyFreeListLength(), 0, "free-list drained by recycle");
+        assertEq(usdc.balanceOf(cloneB), 10e18, "B's USDC now in the recycled clone");
+    }
+
+    function test_Custody_DetachRemovesFromCirculation() public {
+        // Drive the SOLD blacklist-auction path: the clone is DETACHed to buyer.
+        (uint256 pid, address clone) = _openUsdcPosition(ALICE, 100e18, true);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, USDC, 50e18);
+        usdc.blacklist(clone);
+        cdp.liquidate(pid, ALICE);
+        auction.startBlacklistAuction(pid);
+        vm.prank(BUYER);
+        auction.settleBlacklistAuction(pid);
+
+        assertEq(IPositionCustody(clone).owner(), BUYER, "clone detached to buyer");
+        assertEq(cdp.usdcCustodyOf(pid), address(0), "custody mapping cleared");
+        // A DETACHED clone is NEVER released to the free-list.
+        assertEq(collateral.custodyFreeListLength(), 0, "detached clone not recyclable");
+
+        // A fresh position mints a NEW clone, never the detached one.
+        vm.startPrank(BOB);
+        usdc.approve(address(cdp), type(uint256).max);
+        uint256 pid2 = cdp.deposit(0, BOB, _funds(USDC, 10e18));
+        vm.stopPrank();
+        address clone2 = cdp.usdcCustodyOf(pid2);
+        assertTrue(clone2 != address(0), "new clone minted");
+        assertTrue(clone2 != clone, "never re-issues the detached clone");
+    }
+
+    function test_Custody_SubFloorStaysPooled_BlacklistNoOp() public {
+        vm.startPrank(ALICE);
+        usdc.approve(address(cdp), type(uint256).max);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(USDC, 3e18)); // $3 < $5
+        vm.stopPrank();
+        assertEq(cdp.usdcCustodyOf(pid), address(0), "stays pooled below floor");
+        assertEq(usdc.balanceOf(address(cdp)), 3e18, "dust in the shared pool");
+
+        // A pooled position has NO clone, so every clone-blacklist view no-ops.
+        assertFalse(cdp.isUsdcCloneBlacklisted(pid), "no clone => not frozen");
+        assertFalse(cdp.isCloneBlacklisted(pid, USDC), "no clone => not frozen (per-denom)");
+
+        // Blacklisting the shared pool does NOT make the pooled position read as
+        // frozen — the probe is keyed on the (absent) clone, not the pool.
+        usdc.blacklist(address(cdp));
+        assertFalse(cdp.isUsdcCloneBlacklisted(pid), "pool blacklist does not freeze a pooled position");
+
+        // The auction extraction entrypoints revert with the clear NoUsdcCustody
+        // error: a pooled position simply has no clone to auction.
+        vm.prank(address(auction));
+        vm.expectRevert(abi.encodeWithSelector(Cdp.NoUsdcCustody.selector, pid));
+        cdp.extractFrozenUsdc(pid, BUYER, 0, ALICE);
+
+        vm.prank(address(auction));
+        vm.expectRevert(abi.encodeWithSelector(Cdp.NoUsdcCustody.selector, pid));
+        cdp.routeFrozenToBadDebt(pid);
+    }
+
+    function test_Custody_FloorEvaluatedOnlyAtActionTime() public {
+        vm.startPrank(ALICE);
+        usdc.approve(address(cdp), type(uint256).max);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(USDC, 10e18)); // promotes ($10)
+        vm.stopPrank();
+        address clone = cdp.usdcCustodyOf(pid);
+        assertTrue(clone != address(0), "promoted");
+
+        // USDC value collapses far below the floor. With NO action taken, custody
+        // is NOT re-evaluated — the position stays isolated.
+        oracle.setPrice(USDC, 1); // ~$0 value now
+        assertEq(cdp.usdcCustodyOf(pid), clone, "no action => custody unchanged despite drift");
+        assertEq(usdc.balanceOf(clone), 10e18, "funds still in the clone");
+    }
+
+    function test_Custody_FrozenCloneDemoteSkipped() public {
+        vm.startPrank(ALICE);
+        usdc.approve(address(cdp), type(uint256).max);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(USDC, 10e18)); // promotes ($10)
+        vm.stopPrank();
+        address clone = cdp.usdcCustodyOf(pid);
+        usdc.blacklist(clone); // Circle freezes the clone
+
+        // Drop USDC value below the floor, then take an action (a tiny
+        // non-custodied ATOM deposit) that triggers reconciliation. The position
+        // now WANTS to demote, but a FROZEN clone cannot be swept — so demote is
+        // SKIPPED and the clone stays attached for the blacklist-auction path.
+        oracle.setPrice(USDC, 1); // USDC value ~ $0
+        vm.prank(ALICE);
+        cdp.deposit(pid, ALICE, _funds(ATOM, 1e18)); // total ~ $1 < $5 → would demote
+
+        assertEq(cdp.usdcCustodyOf(pid), clone, "frozen clone NOT demoted");
+        assertEq(usdc.balanceOf(clone), 10e18, "frozen USDC preserved in the clone");
+        assertEq(collateral.custodyFreeListLength(), 0, "frozen clone never released");
     }
 
     // ============================================================
@@ -465,9 +628,9 @@ contract UsdcBlacklistAuctionTest is Test {
         // USDC + residual debt — to be resolved by the auction next.
         vm.startPrank(ALICE);
         uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 10e18));
-        address clone = cdp.ensureUsdcCustody(pid);
-        usdc.approve(clone, type(uint256).max);
+        usdc.approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        address clone = cdp.usdcCustodyOf(pid);
         cdp.increaseDebt(pid, USDC, 50e18);
         vm.stopPrank();
         usdc.blacklist(clone);
@@ -491,9 +654,9 @@ contract UsdcBlacklistAuctionTest is Test {
         // Full ordering: regular liquidation → auction (unsold) → bad debt.
         vm.startPrank(ALICE);
         uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 10e18));
-        address clone = cdp.ensureUsdcCustody(pid);
-        usdc.approve(clone, type(uint256).max);
+        usdc.approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        address clone = cdp.usdcCustodyOf(pid);
         cdp.increaseDebt(pid, USDC, 50e18);
         vm.stopPrank();
         usdc.blacklist(clone);
@@ -514,9 +677,9 @@ contract UsdcBlacklistAuctionTest is Test {
     function test_Pipeline_LiquidateThenAuctionSold() public {
         vm.startPrank(ALICE);
         uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 10e18));
-        address clone = cdp.ensureUsdcCustody(pid);
-        usdc.approve(clone, type(uint256).max);
+        usdc.approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        address clone = cdp.usdcCustodyOf(pid);
         cdp.increaseDebt(pid, USDC, 50e18);
         vm.stopPrank();
         usdc.blacklist(clone);
@@ -535,9 +698,9 @@ contract UsdcBlacklistAuctionTest is Test {
         // USDC valued at 0, so the protocol isn't at risk: not liquidatable.
         vm.startPrank(ALICE);
         uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 100e18));
-        address clone = cdp.ensureUsdcCustody(pid);
-        usdc.approve(clone, type(uint256).max);
+        usdc.approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        address clone = cdp.usdcCustodyOf(pid);
         cdp.increaseDebt(pid, ATOM, 50e18);
         vm.stopPrank();
         usdc.blacklist(clone);
