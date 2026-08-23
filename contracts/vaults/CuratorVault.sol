@@ -46,6 +46,16 @@ interface IRedemptionServedAsset {
     function servedAsset() external view returns (address);
 }
 
+/// @dev Optional cooling surface a DeploymentVault venue MAY expose
+///      (DeploymentVaultUSDe under an sUSDe-style cooldown). Venues without it
+///      contribute 0 to the cooling band without reverting (`liquidityBands`).
+interface IVenueCooling {
+    function pendingUnstake()
+        external
+        view
+        returns (uint256 amount, uint256 unlockAt, bool claimable);
+}
+
 /// @title  CuratorVault
 /// @notice ERC-4626 curator vault over protocol venue wrappers (existing
 ///         DeploymentVault instances), keyed by venue ADDRESS. Reimplements
@@ -357,7 +367,30 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         super._withdraw(caller, receiver, owner_, assets, shares);
         idleLedger -= assets;
         lastSettledAssets = _zeroFloorSub(lastSettledAssets, assets);
+        // Owner ruling (overrides the v1 "below-target top-up not done" note):
+        // a withdrawal that drops instant liquidity below the buffer target
+        // replenishes it in the SAME tx — no crank. Best-effort, never reverts.
+        _refillBuffer();
         _checkHeldLedgers();
+    }
+
+    /// @dev Below-target buffer top-up. When idle + CDT buffer fell below the
+    ///      buffer target (bufferTargetWad × totalAssets), pull the shortfall
+    ///      from withdrawQueue venues into idle — head→tail, best-effort
+    ///      (each `_withdrawFromVenue` is try/catch). For a DeploymentVault
+    ///      venue this cascades into ITS auto-recall / sUSDe cooldown, waking
+    ///      illiquid capital for the next exit. No-op when bufferTargetWad==0.
+    function _refillBuffer() internal {
+        uint256 targetAbs = totalAssets().mulDiv(bufferTargetWad, WAD);
+        uint256 buffered = idleLedger + cdtBufferLedger;
+        if (buffered >= targetAbs) return;
+        uint256 need = targetAbs - buffered;
+        uint256 len = withdrawQueue.length;
+        for (uint256 i = 0; i < len && need > 0; i++) {
+            uint256 got = _withdrawFromVenue(withdrawQueue[i], need);
+            idleLedger += got;
+            need = got >= need ? 0 : need - got;
+        }
     }
 
     /// @dev Exploit tripwire (state-vs-balance, owner requirement): the vault's
@@ -579,6 +612,51 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     ///         instant liquidity) — HP-39 queryable capacity.
     function instantLiquidity() external view override returns (uint256) {
         return _instantLiquidity();
+    }
+
+    /// @notice Withdrawal-capacity bands over the canonical position set
+    ///         (HP-39 UI). Splits `totalAssets` three ways:
+    ///         - `instant`: idle + CDT buffer (CDT instance) + Σ venue
+    ///           maxWithdraw (serveable this block).
+    ///         - `coolingWithEta`: Σ venue `pendingUnstake().amount` for
+    ///           DeploymentVault venues in a timed unstake (e.g. sUSDe
+    ///           cooldown) — capital with a KNOWN unlock.
+    ///         - `structurallyIlliquid`: the remainder, with neither an
+    ///           instant nor a timed exit.
+    ///         Venues lacking the cooling surface contribute 0 to the cooling
+    ///         band without reverting.
+    /// @dev    `coolingWithEta` sums each venue's VENUE-WIDE cooling (the
+    ///         venue's own `coolingAssets`), so when this vault is one of
+    ///         several depositors it can over-count; `structurallyIlliquid`
+    ///         floors at 0 to absorb that. Informational only — never used in
+    ///         accounting.
+    function liquidityBands()
+        external
+        view
+        returns (uint256 instant, uint256 coolingWithEta, uint256 structurallyIlliquid)
+    {
+        instant = _instantLiquidity();
+        uint256 len = withdrawQueue.length;
+        for (uint256 i = 0; i < len; i++) {
+            coolingWithEta += _venuePendingCooling(withdrawQueue[i]);
+        }
+        uint256 ta = totalAssets();
+        uint256 accounted = instant + coolingWithEta;
+        structurallyIlliquid = ta > accounted ? ta - accounted : 0;
+    }
+
+    /// @dev Per-venue cooling amount, revert-free. The `code.length` pre-check
+    ///      is LOAD-BEARING: a staticcall to a code-less address returns
+    ///      success with EMPTY returndata and the ABI decode then reverts in
+    ///      THIS frame — OUTSIDE the try/catch — so try/catch alone would not
+    ///      contain it. No gas cap: a full queue walk must never false-fail.
+    function _venuePendingCooling(address venue) internal view returns (uint256) {
+        if (venue.code.length == 0) return 0;
+        try IVenueCooling(venue).pendingUnstake() returns (uint256 amount, uint256, bool) {
+            return amount;
+        } catch {
+            return 0;
+        }
     }
 
     // =================================================================
@@ -815,8 +893,15 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     }
 
     /// @dev Position value in `venue`, deposit-asset units. Conservative 0 on
-    ///      a reverting wrapper view.
+    ///      a reverting wrapper view. The `code.length` pre-check is
+    ///      LOAD-BEARING: under solc 0.8.28/via_ir a staticcall to a code-less
+    ///      address returns success with empty returndata and the compiler's
+    ///      "non-contract" guard then reverts OUTSIDE this try/catch — so a
+    ///      code-less queue entry would otherwise brick `totalAssets` (and
+    ///      thus every deposit/withdraw). No gas cap: the walk must not
+    ///      false-fail.
     function _venueAssets(address venue) internal view returns (uint256) {
+        if (venue.code.length == 0) return 0;
         try IERC4626(venue).balanceOf(address(this)) returns (uint256 bal) {
             if (bal == 0) return 0;
             try IERC4626(venue).convertToAssets(bal) returns (uint256 v) {
@@ -830,6 +915,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     }
 
     function _venueMaxWithdraw(address venue) internal view returns (uint256) {
+        if (venue.code.length == 0) return 0; // see _venueAssets (non-contract guard)
         try IERC4626(venue).maxWithdraw(address(this)) returns (uint256 v) {
             return v;
         } catch {
@@ -842,6 +928,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     ///      ledger). Returns the amount actually deployed.
     function _supplyToVenue(address venue, uint256 amount) internal returns (uint256 supplied) {
         if (amount == 0) return 0;
+        if (venue.code.length == 0) return 0; // non-contract guard (see _venueAssets)
         IERC20 a = IERC20(asset());
         uint256 pre = a.balanceOf(address(this));
         a.forceApprove(venue, amount);

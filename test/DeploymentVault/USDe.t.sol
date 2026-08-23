@@ -321,6 +321,160 @@ contract DeploymentVaultUSDeTest is DVFixture {
     }
 
     // =================================================================
+    // AUTOSTART: a shortfall withdrawal starts the cooldown in-tx (A1)
+    // =================================================================
+
+    function test_autostart_shortfallWithdrawalStartsCooldown() public {
+        _deposit(vaultUsde, ALICE, 100_000e18);
+        sUsde.setCooldownDuration(COOLDOWN);
+        uint256 idle = vaultUsde.idleLedger();
+        assertGt(sUsde.balanceOf(address(vaultUsde)), 0, "precondition: staked");
+        assertEq(vaultUsde.coolingAssets(), 0, "precondition: nothing cooling");
+
+        // Withdraw the whole buffer: the refill can't be met by the (illiquid)
+        // venue, so the same tx auto-starts the cooldown on the position.
+        vm.prank(ALICE);
+        vaultUsde.withdraw(idle, ALICE, ALICE);
+
+        assertGt(vaultUsde.coolingAssets(), 0, "cooldown did not auto-start");
+        assertEq(sUsde.balanceOf(address(vaultUsde)), 0, "position not fully cooled");
+        assertEq(vaultUsde.cooldownStartedAt(), uint64(block.timestamp), "start ts unset");
+        assertEq(vaultUsde.cooldownDurationSnapshot(), COOLDOWN, "duration not snapshotted");
+    }
+
+    function test_autostart_isNoOpWhenVenueIsLiquid() public {
+        _deposit(vaultUsde, ALICE, 100_000e18);
+        // Cooldown OFF ⇒ venue liquid ⇒ refill served from venue, no cooldown.
+        uint256 idle = vaultUsde.idleLedger();
+        vm.prank(ALICE);
+        vaultUsde.withdraw(idle, ALICE, ALICE);
+        assertEq(vaultUsde.coolingAssets(), 0, "must not cool while venue is liquid");
+    }
+
+    /// @dev THE GRIEFING CASE. Ethena resets the unlock for the WHOLE cooling
+    ///      amount on every `cooldownShares`. A second shortfall withdrawal —
+    ///      even with fresh sUSDe staked after the first cooldown — must NOT
+    ///      call `cooldownShares` again, so the clock never moves.
+    function test_autostart_secondWithdrawalDoesNotResetTheClock() public {
+        _deposit(vaultUsde, ALICE, 100_000e18);
+        sUsde.setCooldownDuration(COOLDOWN);
+
+        uint256 idleA = vaultUsde.idleLedger();
+        vm.prank(ALICE);
+        vaultUsde.withdraw(idleA, ALICE, ALICE); // auto-start #1
+        uint64 startedAt = vaultUsde.cooldownStartedAt();
+        uint256 cooling0 = vaultUsde.coolingAssets();
+        assertGt(cooling0, 0, "cooldown #1 did not start");
+
+        // Fresh deposit RESTAKES into sUSDe (deposit works under cooldown), so
+        // there IS a non-zero balance a naive re-start would cool + reset.
+        _deposit(vaultUsde, BOB, 50_000e18);
+        assertGt(sUsde.balanceOf(address(vaultUsde)), 0, "fresh stake expected");
+
+        // Time passes, then BOB withdraws his buffer → shortfall again.
+        vm.warp(block.timestamp + 1 days);
+        uint256 idleB = vaultUsde.idleLedger();
+        vm.prank(BOB);
+        vaultUsde.withdraw(idleB, BOB, BOB);
+
+        // The in-flight batch's clock is UNTOUCHED and the fresh stake is NOT
+        // pulled into it (no second cooldownShares call).
+        assertEq(vaultUsde.cooldownStartedAt(), startedAt, "clock was reset (griefing)");
+        assertEq(vaultUsde.coolingAssets(), cooling0, "fresh stake wrongly folded in");
+        assertGt(sUsde.balanceOf(address(vaultUsde)), 0, "fresh stake wrongly cooled");
+    }
+
+    function test_startCooldown_revertsAlreadyCoolingWithFreshBalance() public {
+        _deposit(vaultUsde, ALICE, 100_000e18);
+        sUsde.setCooldownDuration(COOLDOWN);
+        vm.prank(CREATOR);
+        vaultUsde.startCooldown();
+        // Fresh stake while a batch cools.
+        _deposit(vaultUsde, BOB, 50_000e18);
+        assertGt(sUsde.balanceOf(address(vaultUsde)), 0);
+
+        vm.prank(CREATOR);
+        vm.expectRevert(DeploymentVaultUSDe.AlreadyCooling.selector);
+        vaultUsde.startCooldown();
+    }
+
+    function test_autostart_thenClaimUnstakeCreditsIdle() public {
+        _deposit(vaultUsde, ALICE, 100_000e18);
+        sUsde.setCooldownDuration(COOLDOWN);
+
+        uint256 idle = vaultUsde.idleLedger();
+        vm.prank(ALICE);
+        vaultUsde.withdraw(idle, ALICE, ALICE); // auto-start
+        uint256 cooling = vaultUsde.coolingAssets();
+        uint256 preIdle = vaultUsde.idleLedger();
+        assertGt(cooling, 0);
+
+        vm.warp(block.timestamp + COOLDOWN);
+        vm.prank(KEEPER);
+        vaultUsde.claimUnstake();
+
+        assertEq(vaultUsde.coolingAssets(), 0, "cooling not cleared");
+        assertEq(vaultUsde.idleLedger(), preIdle + cooling, "idle not credited");
+        assertLe(vaultUsde.idleLedger(), cdt.balanceOf(address(vaultUsde)));
+    }
+
+    // =================================================================
+    // Visibility views (B3)
+    // =================================================================
+
+    function test_pendingUnstake_reportsAmountEtaAndClaimability() public {
+        _deposit(vaultUsde, ALICE, 100_000e18);
+        sUsde.setCooldownDuration(COOLDOWN);
+
+        (uint256 amt0, uint256 unlock0, bool claim0) = vaultUsde.pendingUnstake();
+        assertEq(amt0, 0);
+        assertEq(unlock0, 0);
+        assertFalse(claim0, "nothing cooling: not claimable");
+
+        vm.prank(CREATOR);
+        vaultUsde.startCooldown();
+        uint256 startAt = block.timestamp;
+
+        (uint256 amt1, uint256 unlock1, bool claim1) = vaultUsde.pendingUnstake();
+        assertEq(amt1, vaultUsde.coolingAssets(), "amount mismatch");
+        assertEq(unlock1, startAt + COOLDOWN, "eta mismatch");
+        assertFalse(claim1, "not yet claimable");
+
+        vm.warp(startAt + COOLDOWN);
+        (,, bool claim2) = vaultUsde.pendingUnstake();
+        assertTrue(claim2, "should be claimable at unlock");
+    }
+
+    function test_pendingUnstake_etaSurvivesGovernanceDurationChange() public {
+        _deposit(vaultUsde, ALICE, 100_000e18);
+        sUsde.setCooldownDuration(COOLDOWN);
+        vm.prank(CREATOR);
+        vaultUsde.startCooldown();
+        uint256 expected = block.timestamp + COOLDOWN;
+
+        // Ethena governance shortens the live duration AFTER we started.
+        sUsde.setCooldownDuration(1 days);
+        (, uint256 unlockAt,) = vaultUsde.pendingUnstake();
+        assertEq(unlockAt, expected, "eta must use the START snapshot");
+    }
+
+    function test_strandedAssets_isStakedNotCoolingAndTrendsToZero() public {
+        _deposit(vaultUsde, ALICE, 100_000e18);
+        // = the still-staked sUSDe position (previewRedeem(balanceOf)),
+        //   excluding any cooling slice; exposed regardless of the regime flag.
+        uint256 staked0 = vaultUsde.strandedAssets();
+        assertGt(staked0, 0, "staked-not-cooling position should be exposed");
+
+        sUsde.setCooldownDuration(COOLDOWN);
+        assertEq(vaultUsde.strandedAssets(), staked0, "regime flag alone must not move it");
+
+        uint256 idle = vaultUsde.idleLedger();
+        vm.prank(ALICE);
+        vaultUsde.withdraw(idle, ALICE, ALICE); // auto-start cools the whole position
+        assertEq(vaultUsde.strandedAssets(), 0, "trends to 0 once cooling (A1)");
+    }
+
+    // =================================================================
     // Deposit capacity
     // =================================================================
 

@@ -288,6 +288,9 @@
     ],
     "IVaultRegistryMin": [
       "CuratorVaultFactory"
+    ],
+    "IVenueCooling": [
+      "DeploymentVaultUSDe"
     ]
   },
   "external": {

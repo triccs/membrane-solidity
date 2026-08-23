@@ -377,6 +377,81 @@ contract CuratorVaultTest is Test {
     }
 
     // ================================================================
+    // Below-target buffer top-up on withdrawal (A2, owner ruling)
+    // ================================================================
+
+    function test_WithdrawTopsUpBufferBelowTarget() public {
+        vm.prank(CURATOR);
+        vault.setBufferTargetWad(0.1e18); // 10%
+        _deposit(ALICE, 300e18); // all deployed to venueA, idle 0
+        assertEq(vault.idleLedger(), 0, "precondition: nothing idle");
+
+        uint256 balBefore = usdc.balanceOf(ALICE);
+        vm.prank(ALICE);
+        vault.withdraw(120e18, ALICE, ALICE);
+
+        assertEq(usdc.balanceOf(ALICE) - balBefore, 120e18, "served in full");
+        // TA now 180; 10% target = 18 auto-pulled from the venue into idle.
+        assertEq(vault.totalAssets(), 180e18, "totalAssets drift");
+        assertEq(vault.idleLedger(), 18e18, "buffer not topped up to target");
+        assertEq(venueA.totalAssets(), 162e18, "venue not tapped for top-up");
+    }
+
+    function test_WithdrawNoTopUpWhenBufferTargetZero() public {
+        _deposit(ALICE, 300e18); // default bufferTargetWad == 0
+        vm.prank(ALICE);
+        vault.withdraw(120e18, ALICE, ALICE);
+        // No target ⇒ no reserve pulled; idle returns to 0 after the exit.
+        assertEq(vault.idleLedger(), 0, "unexpected top-up with zero target");
+        assertEq(venueA.totalAssets(), 180e18, "venue over-tapped");
+    }
+
+    function test_WithdrawTopUpIsBestEffortWhenShort() public {
+        vm.prank(CURATOR);
+        vault.setBufferTargetWad(0.5e18); // 50% target, cannot be fully met
+        _deposit(ALICE, 300e18);
+        // Withdraw most of it; the top-up wants 50% of the remaining TA but the
+        // venue only holds what's left — must not revert, best-effort.
+        uint256 balBefore = usdc.balanceOf(ALICE);
+        vm.prank(ALICE);
+        vault.withdraw(200e18, ALICE, ALICE);
+        assertEq(usdc.balanceOf(ALICE) - balBefore, 200e18, "served in full");
+        // TA=100, target=50, venue had 100 after the 200 pull path → tops up 50.
+        assertEq(vault.idleLedger(), 50e18, "top-up should take what it can");
+    }
+
+    // ================================================================
+    // Liquidity bands view (B4)
+    // ================================================================
+
+    function test_LiquidityBands_splitsInstantCoolingIlliquid() public {
+        _deposit(ALICE, 300e18); // all to venueA (MockVenue: no cooling surface)
+        (uint256 instant, uint256 cooling, uint256 illiquid) = vault.liquidityBands();
+        assertEq(cooling, 0, "MockVenue lacks pendingUnstake: 0 cooling");
+        assertEq(instant, vault.instantLiquidity(), "instant band mismatch");
+        assertEq(illiquid, 0, "all liquid: nothing structurally illiquid");
+        assertApproxEqAbs(instant, 300e18, 1, "instant should cover the position");
+    }
+
+    /// @dev The `code.length` pre-check path: a code-less address in the
+    ///      withdrawQueue must contribute 0 to every band WITHOUT reverting.
+    function test_LiquidityBands_codelessVenueContributesZeroNoRevert() public {
+        address ghost = address(0xBEEF);
+        assertEq(ghost.code.length, 0, "ghost must be code-less");
+        vm.prank(CURATOR);
+        vault.submitCap(ghost, 1_000e18);
+        vm.warp(block.timestamp + TL);
+        vault.acceptCap(ghost); // now in withdrawQueue
+        _deposit(ALICE, 300e18);
+
+        // Must not revert despite the code-less queue entry.
+        (uint256 instant, uint256 cooling, uint256 illiquid) = vault.liquidityBands();
+        assertEq(cooling, 0, "code-less venue must contribute 0 cooling");
+        assertEq(instant, vault.instantLiquidity(), "instant band mismatch");
+        assertEq(illiquid, 0, "code-less venue must not inflate the illiquid band");
+    }
+
+    // ================================================================
     // Reallocate net-zero
     // ================================================================
 

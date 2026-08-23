@@ -713,7 +713,7 @@ deploy), push them into ONE external yield venue, and satisfy
   | `bytes32("erc4626")` | `DeploymentVault4626` | any external ERC-4626 — **including Yearn V3** |
   | `bytes32("yearn-v2")` | `DeploymentVaultYearnV2` | Yearn V2 (Vyper API: share-denominated `withdraw`, `pricePerShare` valuation; `_venueLiquid` = yVault IDLE funds only — beyond idle forces strategy unwinds) |
   | `bytes32("aave-v3")` | `DeploymentVaultAaveV3` | Aave V3 Pool (`_venueLiquid = min(aTokenBal, reserve available liquidity)`) |
-  | `bytes32("susde")` | `DeploymentVaultUSDe` | Ethena sUSDe (cooldown ⇒ `_venueLiquid = 0` while cooling — buffer-only recall, no special-casing) |
+  | `bytes32("susde")` | `DeploymentVaultUSDe` | Ethena sUSDe (cooldown ⇒ `_venueLiquid = 0` while cooling — buffer-only recall, no special-casing; a shortfall withdrawal AUTO-starts the cooldown via `_onBufferShortfall`, §11.8.4) |
 - **Non-transferable shares**: mint/burn only, `deposit/mint` require
   `receiver == msg.sender`, no approvals, `withdraw/redeem` owner-of-shares
   only. Rationale: transferable shares let a borrower move shares away
@@ -779,6 +779,35 @@ hedge for the 500k envelope. Refill: every user withdrawal that leaves
 `idle < target` pulls `withdrawn + shortfall` from the venue (capped by
 `_venueLiquid()`); deposits top the buffer before deploying excess;
 cranks refill opportunistically.
+
+**Autostart delayed-exit (owner ruling — no crank).** When the refill's
+liquid pull cannot cover the shortfall (`pull < shortfall`),
+`_refillBuffer` hands the unmet amount to the variant hook
+`_onBufferShortfall(unmet)` in the SAME tx. Synchronous-recall variants
+(4626/Aave/Yearn) default to a no-op (their liquid pull already served
+it). `DeploymentVaultUSDe` overrides it to auto-start the sUSDe cooldown
+(`_beginCooldown`), so lender withdrawals themselves begin unstaking
+illiquid capital — no operator crank required. Best-effort: the hook
+never reverts the withdrawal. **Clock-reset guard:** Ethena resets the
+unlock for the WHOLE accumulated cooling amount on every `cooldownShares`
+call, so `_beginCooldown` (and the explicit `startCooldown`, via
+`AlreadyCooling`) is a NO-OP while a batch is already cooling
+(`coolingAssets != 0`) — one batch at a time; `claimUnstake` re-arms.
+This closes the griefing vector where fresh post-cooldown deposits could
+be used to keep resetting the timer for capital already waiting.
+Visibility: `pendingUnstake()` (amount / unlockAt from a start-time
+`cooldownDurationSnapshot` / claimable) and `strandedAssets()` expose the
+delayed-exit state to the 3-band withdrawal-capacity UI.
+
+**CuratorVault below-target top-up (owner ruling, overrides the v1
+"below-target top-UP intentionally NOT done" note).** A CuratorVault
+withdrawal that leaves `idle + cdtBuffer` below `bufferTargetWad ×
+totalAssets` pulls the shortfall from `withdrawQueue` venues into idle in
+the same tx (best-effort, no crank) — which for a DeploymentVault venue
+cascades into ITS autostart path above. `liquidityBands()` aggregates the
+queue into instant / cooling-with-ETA / structurally-illiquid, reading
+each venue's `pendingUnstake()` behind a `code.length` pre-check + gasless
+try/catch (venues lacking the surface contribute 0 without reverting).
 
 #### 11.8.5 Emergency divest
 

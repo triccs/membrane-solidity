@@ -219,6 +219,15 @@ abstract contract DeploymentVaultBase is
         return type(uint256).max;
     }
 
+    /// @dev Variant hook (owner ruling: autostart unstake). Called from
+    ///      `_refillBuffer` with the buffer shortfall the LIQUID venue could
+    ///      NOT satisfy, so a variant with a delayed-exit regime (e.g. sUSDe
+    ///      cooldown) can kick off its unstake in the same tx. Default no-op:
+    ///      synchronous-recall venues (Aave / Yearn / plain 4626) are already
+    ///      served by the pull above. Implementations MUST be best-effort and
+    ///      MUST NOT revert the user's withdrawal.
+    function _onBufferShortfall(uint256 unmet) internal virtual {}
+
     // =================================================================
     // Safe (gas-capped, revert-free) venue views
     // =================================================================
@@ -573,15 +582,22 @@ abstract contract DeploymentVaultBase is
         if (buffered >= target) return;
         uint256 shortfall = target - buffered;
         uint256 liquid = _venueLiquidSafe();
-        if (shortfall > liquid) shortfall = liquid;
-        if (shortfall == 0) return;
-        // Non-reverting: a bricked venue must not block user withdrawals.
-        try this.extRecallVenueWithdraw{gas: gasleft() > REPAY_RESERVE_GAS ? gasleft() - REPAY_RESERVE_GAS : 0}(
-            shortfall
-        ) {} catch {
-            _noteProbeFailure();
+        uint256 pull = shortfall > liquid ? liquid : shortfall;
+        if (pull > 0) {
+            // Non-reverting: a bricked venue must not block user withdrawals.
+            try this.extRecallVenueWithdraw{gas: gasleft() > REPAY_RESERVE_GAS ? gasleft() - REPAY_RESERVE_GAS : 0}(
+                pull
+            ) {} catch {
+                _noteProbeFailure();
+            }
+            _syncVenueCache();
         }
-        _syncVenueCache();
+        // AUTOSTART (owner ruling): any shortfall the LIQUID venue could not
+        // satisfy hands off to the variant's delayed-exit path (e.g. sUSDe
+        // cooldown). Best-effort — the hook MUST NOT revert this withdrawal.
+        if (pull < shortfall) {
+            _onBufferShortfall(shortfall - pull);
+        }
     }
 
     /// @notice Permissionless crank: top up the pre-converted CDT slice of
