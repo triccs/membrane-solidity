@@ -312,6 +312,9 @@
     ],
     "IVaultRegistryMin": [
       "CuratorVaultFactory"
+    ],
+    "ISacrificeLedger": [
+      "SacrificeLedger"
     ]
   },
   "external": {

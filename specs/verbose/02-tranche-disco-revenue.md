@@ -745,18 +745,19 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   ```
 - **State writes (per `i`):**
   ```
-  preBal := userTranches[user][a][j]
-  _settleSacrifice(user, a, j)                                            // §3.3ter, BEFORE this exit's own burn
-  userBal := userTranches[user][a][j]                                     // POST-settlement, may be < preBal
-  vtExit  := vtAmounts[i] > userBal
-             ? (vtAmounts[i] > preBal ? revert InsufficientShares : userBal)  // full-exit clamp, §3.3ter
-             : vtAmounts[i]
-  stake   := vtExit × ts.total_staked / ts.vault_token_supply             // round down
-  userTranches[user][a][j] := userBal − vtExit
-  ts.vault_token_supply    -= vtExit
+  userBal := userTranches[user][a][j]
+  vtAmounts[i] > userBal ⇒ revert InsufficientShares                      // no burns exist; raw balance is authoritative
+  // Tithe-ledger quote (§3.3ter): rho = (T + D)/S; sacrificers are
+  // debited their outstanding tithe d pro-rata. Ledger unwired ⇒ the
+  // legacy gross-rate branch below, bit-identical.
+  (stake, ptsFlush, wasSac) := ledger.onExit(user, a, j, vtAmounts[i], T, S)
+                               // wired: stake = vt·(T+D)/S − ceil(d·part), capped ≤ T
+  stake   := vtAmounts[i] × ts.total_staked / ts.vault_token_supply       // UNWIRED legacy branch (round down)
+  userTranches[user][a][j] := userBal − vtAmounts[i]
+  ts.vault_token_supply    -= vtAmounts[i]
   ts.total_staked          -= stake
   totalTrancheStaked       -= stake
-  _realizeAppreciation(user, a, j, vtExit, userBal, stake)                  // §3.3bis, POINTS ONLY
+  _realizeAppreciation(user, a, j, vtAmounts[i], userBal, stake, wasSac)    // §3.3bis, POINTS ONLY; award skipped for active sacrificers
 
   if ¬j ∧ userTranches[user][a][false] == 0:                              // T-10
       delete seniorJoinedAtEpoch[a][user]
@@ -841,18 +842,19 @@ which **raises** the per-share rate. Requires `_requireValidCollateralAsset`
 
 #### 2.1.12 `repayUserDebt(uint256 positionId, bytes32 asset, bool junior, uint256 cdtAmount)` (`:L1365`)
 
-REMEDIATION (P-3). Calls `_settleSacrifice(msg.sender, asset, junior)`
-FIRST (`Transmuter.sol:2690`, §3.3ter) so the share math below runs at
-the post-settlement rate and the tail appreciation realization sees
-zero remaining sacrifice-eligible value (no double-award). Then burns
-the user's share-equivalent (rounded UP) of `cdtAmount` from
+REMEDIATION (P-3). With the tithe ledger wired, the share burn is sized
+by `ledger.onDrawShares` (§3.3ter): `sharesToBurn = ceil(cdtAmount /
+rho_net)` where `rho_net` is the caller's per-share claim net of their
+tithe debt; a `cdtAmount` above the net claim reverts
+`RepayExceedsUserStake(cdtAmount, netClaim)`. Unwired ⇒ legacy
+`ceil(cdtAmount·S/T)`, bit-identical. Then burns the shares from
 `userTranches`, calls `ICdpRepay.repay(positionId, msg.sender,
 cdtAmount, asset)`, forwards any CDP refund back to the user. T-3 +
 T-10 + T-13 side-effects preserved. Bypasses the intent gate explicitly
 (Rust parity). Also calls `_realizeAppreciation` on the burned shares
-(`Transmuter.sol:2591`, §3.3bis) — the repaid stake is treated as an
-exit for appreciation-points purposes, same POINTS ONLY best-effort
-rule as `exitVault`.
+(§3.3bis) — the repaid stake is treated as an exit for
+appreciation-points purposes, same POINTS ONLY best-effort rule as
+`exitVault` (award skipped for active sacrificers, §3.3ter dedup).
 
 #### 2.1.13 `transferDepositOwnership(fromUser, toUser, asset, junior, vtAmount)` (`:L1510`)
 
@@ -875,10 +877,14 @@ if userTranches[fromUser][asset][false] == 0:
 Without this rule, BAD_DEBT_WATERFALL §5.3 ("new entrants excluded")
 would be evaded by laundering shares through a fresh address.
 
-**Cost basis follows the transferred shares** (`Transmuter.sol:2751-2758`,
-proportional to `vtAmount / fromBal`, floored): `costBasis[fromUser][a][j]
--= basisMoved; costBasis[toUser][a][j] += basisMoved`. No realization
+**Cost basis follows the transferred shares** (proportional to
+`vtAmount / fromBal`, floored): `costBasis[fromUser][a][j] -=
+basisMoved; costBasis[toUser][a][j] += basisMoved`. No realization
 here — a transfer is not an exit, so no points award fires (§3.3bis).
+**Tithe debt ALSO follows the shares** (§3.3ter): `ledger.onTransfer`
+touches both parties (materialize + points flush) and moves
+`d·vtAmount/fromBal` (floored — the sender retains the dust) to the
+receiver; `D` and rho are untouched by the transfer.
 
 #### 2.1.14 `requestTrancheUpdate(user, addAssets[], addJunior[], addAmounts[], removeAssets[], removeJunior[], removeAmounts[])` (`:L1603`)
 
@@ -887,15 +893,15 @@ here — a transfer is not an exit, so no points award fires (§3.3bis).
 - **T-1 fix:** mutates **both** `userTranches[user][a][j]` and
   `ts.vault_token_supply` by the same delta (legacy mutated only the
   supply, enabling rate manipulation).
-- **Sacrifice settlement, NO clamp (§3.3ter):** `_settleSacrifice(user,
-  a, j)` runs on every touched tranche — add side (`Transmuter.sol:3009`)
-  and remove side (`:3016`) — BEFORE the reshuffle. Unlike `exitVault`,
-  a remove sized to a now-stale (pre-settlement) balance is NOT
-  clamped: clamping would break the `Σ add == Σ remove` net-zero
-  requirement without a way to know how to shrink the add side too.
-  It reverts `InsufficientShares` instead; the manager should call the
-  permissionless `settleSacrifice` first for an `r > 0` user, then
-  resubmit against the true-up'd balance.
+- **Tithe-ledger touch + debt gate (§3.3ter):** every touched tranche
+  is touched (materialize + points flush) BEFORE the reshuffle; a
+  REMOVE on a position with outstanding tithe debt `d > 0` reverts
+  `SacrificeDebtOutstanding` — debt can neither cross tranche ledgers
+  (each tranche has its own Y/π accumulators) nor be left behind on a
+  shrunken position without resurrecting the negative-claim clamp.
+  Managers of sacrificers route through exit + re-enter (which settles
+  the debt) instead. After the reshuffle, `ledger.onVtSet` re-syncs the
+  ledger's share mirror for every touched tranche.
 - **State writes:**
   ```
   // remove side (asset gated by P-20 + onboarding via _requireWithdrawAllowed):
@@ -1559,12 +1565,13 @@ units as `TrancheState.total_staked`:
   `exitVault` (§2.1.8), `drawForLiquidation` (`Transmuter.sol:2328`, the
   involuntary liquidation-walk draw — §9's `ITransmuterDrawTracker`
   seam), and `repayUserDebt` (§2.1.12).
-- **Re-anchored to the user's new stake value** by `_settleSacrifice`
-  (owner design 2026-08-20, §3.3ter) on every one of the six touch
-  points listed there, INCLUDING `enterVault`/`transferDepositOwnership`/
-  `requestTrancheUpdate` which never realize appreciation on their own
-  — sacrifice settlement is a separate, continuous mechanism layered on
-  top of the same `costBasis` ledger, not a variant of exit-realization.
+- **Independent of the sacrifice tithe** (§3.3ter): the tithe ledger
+  (SacrificeLedger satellite) runs its own Y-accumulator debt
+  accounting and never reads or writes `costBasis` — the two ledgers
+  are layered, not merged. `costBasis` continues to serve the r = 0
+  population's exit-realization awards; active sacrificers' exit
+  awards are skipped (their points flow through the ledger flush) but
+  their basis bookkeeping still runs so r-flips stay correct.
 
 **`_realizeAppreciation(user, asset, junior, vtExited, vtBefore, stake)`**
 (`Transmuter.sol:1990-2032`):
@@ -1599,110 +1606,83 @@ depositor's Lender-class appreciation, so the affiliate earns
 Lender-class weight too. See `03-auxiliary-economic.md` §6.2's weight-
 source table.
 
-### 3.3ter Sacrifice settlement — CONTINUOUS, not exit-only (owner design 2026-08-20)
+### 3.3ter Sacrifice tithe ledger — keeper-free, O(1) (owner rulings 2026-08-20 → 2026-08-23)
 
-Full spec of the election itself is `03-auxiliary-economic.md` §6.4bis.
-This is the Transmuter-specific mechanism, and it is deliberately
-**continuous** rather than settled only at exit: owner ruling, "the
-haircut has to be on fee gain otherwise the other users don't get
-boosted yields if they leave first" — an exit-only design would let
-early exiters dodge ever funding the boost.
+Full derivation, the five identities with proofs, worked examples to
+the wei, the loss-corner ruling, and the rounding table live in
+`docs/SACRIFICE-TITHE-LEDGER.md`; the reference model is
+`specs/models/sacrifice_tithe_model.py` (3000 random interleavings +
+1500 order permutations, all green). This section is the wiring map.
 
-**`_settleSacrifice(user, asset, junior)`** (`Transmuter.sol:2106-2163`,
-`internal`, best-effort against the points sink — a reverting
-`sacrificeRatioWad` read is treated as `r = 0`):
+**History:** the 2026-08-20 continuous settlement-burn design
+(per-user `_settleSacrifice` cranks) and its aggregate pending-burn
+successor were BOTH retired on 2026-08-23 — the first scales O(active
+sacrificers) in cranks, the second failed its own acceptance test
+(adjusted-rate exits deflate the pledge: the T-9 exit assert fires,
+and non-sacrificer payouts were order-dependent at ~1% for ≥3 users).
+The replacement is a DEBT ledger, not a burn ledger.
+
+**Mechanism** (state lives in the `SacrificeLedger` satellite —
+`contracts/SacrificeLedger.sol`, Transmuter-only mutation auth,
+SET-ONCE wiring both directions):
 
 ```
-r := sacrificeRatioWad(user, Class.Lender)             // try/catch, r=0 on revert
-if r == 0: return                                        // guaranteed no-op
-
-stakeVal := vt × ts.total_staked / ts.vault_token_supply
-basis    := costBasis[user][asset][junior]
-if stakeVal <= basis: return                             // nothing realized
-
-realized := stakeVal − basis
-sacVal   := mulRatio(realized, r, 1e18)
-vtBurn   := min(vt, sacVal × ts.vault_token_supply / ts.total_staked)   // floor
-
-userTranches[user][asset][junior] -= vtBurn
-ts.vault_token_supply             -= vtBurn
-// ts.total_staked is UNCHANGED — this is the whole mechanism: the
-// sacrificed value stays in the pool, so the per-share rate rises
-// for every remaining staker IMMEDIATELY, in this same call.
-
-awardLenderRevenue(user, realized)                       // FULL realized, best-effort
-costBasis[user][asset][junior] := newVt × ts.total_staked / ts.vault_token_supply
-emit SacrificeSettled(user, asset, junior, realized, vtBurn)
+Y      : per-tranche cumulative yield-per-share, += R/S at every yield
+         event (addRevenue, distributeSwapFees; NEVER on losses)
+d_u    : per-sacrificer tithe debt, accrues r_u·vt_u·ΔY between touches
+         (linear: r and vt are constant between touches); stored in
+         raw² units so materialization is EXACTLY D-preserving
+D      : Σ pending+stored tithes, O(1) via ΣrVt and Σ(rVt·Y_entry)
+rho    : (T + D)/S — THE one quoted rate everywhere
+claim  : vt·rho − d (zero-floored; the clamp provably never binds
+         outside the MIN_PI regime)
+π      : loss index (RULED Option B, pari passu): on loss L,
+         π ·= (T−L)/T so every claim component scales uniformly;
+         MIN_PI = 1e6 floor; full wipe ⇒ epoch bump (state folds to 0)
 ```
 
-**Depositor-only award — no affiliate leg** (owner ruling 2026-08-20:
-"sacrifice settlements never route through the affiliate bundle").
-This is a deliberate divergence from `_realizeAppreciation`'s exit-path
-award (§3.3bis), which DOES pay registered affiliates: a sacrificer's
-realized appreciation is burned down toward zero by this same
-mechanism between settlements, so by the time an affiliate-bearing
-exit runs, there is little-to-nothing left for the affiliate cut to be
-computed against — affiliates earn only on exit realization, which is
-~0 for a consistently-sacrificing user. Routing sacrifice settlements
-through the affiliate bundle anyway would not meaningfully pay
-affiliates; it would just add a second failure surface for no benefit.
+NO burns anywhere; exits DEBIT. Owner rationale for pari passu
+(recorded 2026-08-23): "protecting base with E is false because yield
+becomes the base as soon as it's earned."
 
-**Six touch points** call `_settleSacrifice` BEFORE their own state
-mutation, so the realized-value calc is never distorted by the very
-action that triggered it, and any burn from a self-triggered call
-lands before the caller's own balance read:
+**Identities** (asserted in `test_tithe_*` + `testFuzz_tithe_identities`):
+1. exit at rho leaves rho invariant (T-9 harness redefined to rho);
+2. mint at rho leaves rho invariant — `enterVault`'s mint denominator
+   is `(T + D)`, or new depositors would scoop the pending boost;
+3. yield events only raise rho;
+4. Σ claims == T at all times (never-overstate; structural
+   `min(claim, T)` payment cap at exits);
+5. non-sacrificer payouts order-independent to ≤1 wei per prior exit.
 
-| Touch point | `Transmuter.sol` | Ordering note |
-|---|---|---|
-| `enterVault` | `:1394` | before the new stake is credited (no-op for r=0) |
-| `exitVault` | `:1547` | before the exit's own share burn — see the full-exit clamp below |
-| `drawForLiquidation` | `:2401` | before the involuntary liquidation draw |
-| `repayUserDebt` | `:2690` | before the repay's own share burn |
-| `transferDepositOwnership` | `:2894-2895` | on BOTH `fromUser` and `toUser` — a transfer is not itself a realization, but either side's outstanding appreciation is settled first |
-| `requestTrancheUpdate` | `:3009` (add side), `:3016` (remove side) | on every touched `(asset, junior)`, add and remove sides both, before the net-zero reshuffle |
+**Hook map (Transmuter → ledger; every hook skipped while unwired —
+bit-identical legacy behavior):**
 
-Plus the permissionless **`settleSacrifice(user, asset, junior)`**
-entrypoint (`Transmuter.sol:2073-2083`) — anyone can poke a settlement
-for anyone, at any time; it wraps `_settleSacrifice` in the same
-`_snapshotRateAssurance` / `_assertRateNonDecreasing` harness every
-other tranche mutator uses (burning VT against unchanged `total_staked`
-can only raise the rate, so the assertion is structurally satisfied,
-not just hoped for).
+| Hook | Sites |
+|---|---|
+| `onYield(a, j, R, S)` | `addRevenue`, `distributeSwapFees` (before the T bump) |
+| `onLoss(a, j, L, T_before)` | `absorbFromJunior`, `absorbFromSenior`, `assignBadDebt` (both tranches) |
+| `onTouch` + `onVtSet` | `enterVault` (touch → mint at T+D → mirror sync), `requestTrancheUpdate` (touch + debt gate → mirror sync) |
+| `onExit(user, a, j, vt, T, S)` | `exitVault` — returns the rho-quoted payment net of the debt debit |
+| `onDrawShares(user, a, j, cdt, T, S)` | `drawForLiquidation` (net-claim clamp), `repayUserDebt` (revert on shortfall) |
+| `onTransfer(from, to, a, j, vt)` | `transferDepositOwnership` — debt moves pro-rata with shares |
+| `currentD` / `claimOf` | mint denominator, T-9 harness, `previewSettledBalance`, `userStakeCdt` (LQ election bound quotes the NET claim — overstatement is queue insolvency) |
 
-**Full-exit clamp** (`exitVault`, `Transmuter.sol:1563-1575`): because
-`_settleSacrifice` runs first and may burn some of the caller's shares
-inside the SAME call, a `vtExit` request sized to the user's
-PRE-settlement balance (`preBal`) can now exceed the POST-settlement
-balance (`userBal`). That is read as "exit everything I have left,"
-not an error: the request is clamped down to `userBal` and the user is
-paid their full remaining value (no F4-style under-delivery). A
-request that exceeds even `preBal` is a genuine over-request and
-reverts `InsufficientShares` exactly as it always did — `r == 0` users
-see bit-identical behavior, since `_settleSacrifice` is a no-op for
-them and `preBal == userBal`.
+**Points**: the ledger accrues each sacrificer's FULL yield share
+(`vt·ΔY`, un-tithed) against the same Y accumulator while their cached
+r > 0, and returns it from each touch; the Transmuter awards it
+best-effort via `awardLenderRevenue` (depositor-only per the standing
+ruling; the (1+r) multiplier stays internal to PointsSystem). Dedup:
+while cached r > 0 the exit-realization AWARD (§3.3bis) is skipped for
+that (user, tranche); basis bookkeeping always runs.
 
-**`requestTrancheUpdate` has NO equivalent clamp** — deliberately
-(`Transmuter.sol:3003-3009`). The function enforces net-zero
-(`Σ addAmounts == Σ removeAmounts`) on the caller-supplied amounts; if
-`_settleSacrifice` shrinks a remove-side balance below what the
-manager requested, silently clamping the remove would break the
-net-zero invariant against the add side (or require re-deriving the
-add side too, which the manager did not ask for). Instead, a
-stale-balance remove simply reverts `InsufficientShares`, and the
-comment at the call site documents the workaround: managers of `r > 0`
-users should call `settleSacrifice` first, then submit the reshuffle
-against the now-current balance.
-
-**Invariants** (all restated from the mechanism above, not separately
-enforced by a runtime check — they hold by construction of
-`_settleSacrifice`'s own writes):
-```
-inv_sacrifice_total_staked_unchanged : _settleSacrifice never writes ts.total_staked
-inv_sacrifice_vt_conservation        : ts.vault_token_supply and userTranches[user][a][j]
-                                        fall by the SAME vtBurn (Σ_u userTranches == supply preserved)
-inv_sacrifice_principal_untouched    : no CDT moves; only VT is burned and costBasis is re-anchored
-```
-See §8.1's `T-INV-12` for the formal cross-reference.
+**Election semantics**: r is CACHED per (user, tranche) and re-synced
+from `PointsSystem.sacrificeRatioWad` at every touch. Tithe already
+accrued at the old r is honored (it is priced into every quote others
+have received); raising r only accrues forward. Retired surfaces:
+`settleSacrifice` (no cranks exist to poke), `SacrificeSettled`, the
+full-exit clamp (no burns ⇒ raw balances are authoritative again), and
+`previewSettledBalance`'s burn fields (`pendingBurnVt` is now always 0;
+`stakeValue` returns `claim = vt·rho − d`).
 
 ### 3.4 Senior-haircut snapshot ledger (BAD_DEBT_WATERFALL §5)
 
@@ -2331,7 +2311,7 @@ Format: `INV-ID | predicate | enforcement site(s) | runtime/handler`.
 | ID                                   | Predicate                                                                 | Site                                | Mode    |
 |--------------------------------------|---------------------------------------------------------------------------|-------------------------------------|---------|
 | `T-INV-1` tranche-stake conservation | `Σ over (a, j) of ts.total_staked == totalTrancheStaked`                  | every mutator                       | handler |
-| `T-INV-2` VT-rate monotone           | post-action `r(a, j) ≥ r_pre(a, j)` (slash exempt; T-9)                   | `_assertRateNonDecreasing`          | runtime |
+| `T-INV-2` VT-rate monotone           | post-action `rho(a, j) ≥ rho_pre(a, j)` where `rho = (T + D)/S` with the tithe ledger wired (D = 0 unwired — legacy `T/S`); slash exempt (T-9) | `_assertRateNonDecreasing`          | runtime |
 | `T-INV-3` rate-history monotone-time | `rateHistory[i].timestamp + RATE_HISTORY_MIN_INTERVAL_S ≤ rateHistory[i+1].timestamp` | `addToRateHistory` guard  | runtime |
 | `T-INV-4` haircut conservation       | `Σ_e outstandingClaim[e][a] + Σ_(u) claimRefilled[u][a] = Σ_e _initialResidualAt[e][a]` | refill paths     | handler |
 | `T-INV-5` join-epoch monotone        | `seniorJoinedAtEpoch[a][u] ∈ {0} ∪ {epochId[a]_at_first_entry + 1}`        | enterVault / requestTrancheUpdate / transferDepositOwnership | handler |
@@ -2341,7 +2321,8 @@ Format: `INV-ID | predicate | enforcement site(s) | runtime/handler`.
 | `T-INV-9` swap-availability          | `cdt.balanceOf(this) ≥ seniorRefillEscrow + totalTrancheStaked` (after swap) | `transmute` STEP 4               | runtime |
 | `T-INV-10` affiliate-cap             | `affiliates[u].length ≤ AFFILIATE_LIMIT`                                  | `_addAffiliateFromDeposit`          | runtime |
 | `T-INV-11` history-cap               | `transmuteHistory.length ≤ TRANSMUTE_HISTORY_CAP`                         | `_appendTransmuteSnapshot`          | runtime |
-| `T-INV-12` sacrifice-settlement conservation | `_settleSacrifice` never writes `ts.total_staked`; `ts.vault_token_supply` and `userTranches[u][a][j]` fall by the same `vtBurn`; no CDT moves | `_settleSacrifice` (§3.3ter)        | structural |
+| `T-INV-12` tithe-ledger conservation | `Σ claims == T` at all times (`claim_u = vt_u·rho − d_u`, rho = `(T+D)/S`); exits/mints leave rho invariant; losses scale rho by exactly `(T−L)/T`; ledger touches are D-preserving (raw² materialization) | `SacrificeLedger` + `testFuzz_tithe_identities` (§3.3ter) | fuzz+model |
+| `T-INV-13` tithe never-overstate | every exit payment ≤ remaining `T` (structural `min(claim, T)` cap); full drain in ANY order conserves value exactly with pool-favoring terminal dust | `onExit`/`onDrawShares` caps (§3.3ter) | runtime+fuzz |
 
 ### 8.2 LtvDisco
 

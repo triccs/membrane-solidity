@@ -26,6 +26,7 @@ import {Staking} from "../contracts/Staking.sol";
 import {Governance} from "../contracts/Governance.sol";
 import {LtvDisco} from "../contracts/LtvDisco.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
+import {SacrificeLedger} from "../contracts/SacrificeLedger.sol";
 import {CapController} from "../contracts/CapController.sol";
 import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
 import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
@@ -208,6 +209,7 @@ contract DeployFullSystem is Script {
         Governance governance;
         LtvDisco disco;
         Transmuter transmuter;
+        SacrificeLedger sacrificeLedger;
         CapController capController;
         CuratorRegistry curatorRegistry;
         CuratorVaultFactory curatorFactory;
@@ -607,6 +609,11 @@ contract DeployFullSystem is Script {
         // Transmuter reports realized tranche appreciation as Lender-class
         // points for depositors and their affiliates (POINTS ONLY, no funds).
         s.transmuter.setPointsSystem(address(s.points));
+        // SacrificeLedger satellite (docs/SACRIFICE-TITHE-LEDGER.md):
+        // keeper-free fee-sacrifice tithe ledger. SET-ONCE both directions.
+        s.sacrificeLedger = new SacrificeLedger();
+        s.sacrificeLedger.initialize(address(s.transmuter), address(s.points));
+        s.transmuter.setSacrificeLedger(address(s.sacrificeLedger));
 
         // W6 Stage 3 (HP-45/46/47/49/51) transmuter-as-liquidator backstop —
         // its own frame, deliberately BEFORE the curator/HP-41 frames so it
