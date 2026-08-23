@@ -211,6 +211,9 @@
     "IPointsAwardable": [
       "PointsSystem"
     ],
+    "IPositionCustody": [
+      "PositionCustody"
+    ],
     "IRedemptionServedAsset": [
       "RedemptionEngine"
     ],
@@ -276,9 +279,6 @@
     ],
     "ITwalOracle": [
       "TwalOracle"
-    ],
-    "IUsdcCustody": [
-      "UsdcCustody"
     ],
     "IVaultInit": [
       "DeploymentVault4626",

@@ -12,7 +12,7 @@ import {SystemDiscounts} from "../contracts/SystemDiscounts.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {LiquidationEngine} from "../contracts/LiquidationEngine.sol";
 import {UniswapV3SellWallRouter, ISwapRouter} from "../contracts/UniswapV3SellWallRouter.sol";
-import {UsdcCustody, IUsdcCustody} from "../contracts/lib/UsdcCustody.sol";
+import {PositionCustody, IPositionCustody} from "../contracts/lib/PositionCustody.sol";
 import {MockFiatToken} from "./mocks/MockFiatToken.sol";
 import {
     IRevDistReserveAbsorber,
@@ -110,7 +110,7 @@ contract LiquidationWiringTest is Test {
     UniswapV3SellWallRouter internal adapter;
     LW_SwapRouter internal swapRouter;
     MockFiatToken internal usdc;
-    UsdcCustody internal custodyImpl;
+    PositionCustody internal custodyImpl;
 
     bytes32 internal constant USDC = bytes32("USDC");
     address internal constant TREASURY = address(0x7778);
@@ -147,7 +147,7 @@ contract LiquidationWiringTest is Test {
         cdt = new MembraneToken("Membrane CDT", "CDT", OWNER);
         atomToken = new MembraneToken("ATOM", "ATOM", OWNER);
         usdc = new MockFiatToken("USD Coin", "USDC");
-        custodyImpl = new UsdcCustody();
+        custodyImpl = new PositionCustody();
         sysd = new SystemDiscounts(OWNER, GOV);
         oracle = new LW_Oracle();
         oracle.setPrice(ATOM, 1e18);

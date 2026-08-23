@@ -15,7 +15,7 @@ import {SystemDiscounts} from "../../contracts/SystemDiscounts.sol";
 import {Transmuter} from "../../contracts/Transmuter.sol";
 import {MembraneConstants} from "../../contracts/lib/Constants.sol";
 import {MembraneToken} from "../../contracts/lib/Tokenfactory.sol";
-import {UsdcCustody} from "../../contracts/lib/UsdcCustody.sol";
+import {PositionCustody} from "../../contracts/lib/PositionCustody.sol";
 import {MockFiatToken} from "../mocks/MockFiatToken.sol";
 
 // =====================================================================
@@ -122,7 +122,7 @@ contract RevenueDistributionIntegrationTest is Test {
 
     /// @dev Set by `_enableUsdcCollateral()`.
     MockFiatToken internal usdcToken;
-    UsdcCustody internal usdcCustodyImpl;
+    PositionCustody internal usdcCustodyImpl;
 
     uint256 internal constant USDC_COLLATERAL_AMT = 1_000e18;
     uint256 internal constant USDC_BORROW_AMT = 500e18;
@@ -724,7 +724,7 @@ contract RevenueDistributionIntegrationTest is Test {
     ///      in bounds (`via_ir` is on repo-wide).
     function _deployUsdcDoubles() internal {
         usdcToken = new MockFiatToken("USD Coin", "USDC");
-        usdcCustodyImpl = new UsdcCustody();
+        usdcCustodyImpl = new PositionCustody();
     }
 
     /// @notice Onboard USDC as a REAL registered collateral + custodied denom.
