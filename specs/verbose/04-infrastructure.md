@@ -83,6 +83,8 @@ Resolution drops Chainlink per port directive
 | `sources` | `mapping(bytes32 => OracleSource)` | `Oracle.sol:74` | Per-asset source config. `uniswapPool == 0` ⇔ unconfigured. |
 | `fallbackPrices` | `mapping(bytes32 => PriceTuple)` | `Oracle.sol:75` | Operator-published `(price, updatedAt, valid)`. |
 | `circuitBreaker` | `mapping(bytes32 => bool)` | `Oracle.sol:76` | Per-asset trip flag. `true` ⇒ `whenPriceSafe` reverts. |
+| `oracleFactory` | `address` | `Oracle.sol:86` | PORT-ONLY (autonomous adapter-wiring, AAW-A1). The canonical `OracleTemplateFactory`; `setAdapterSource` accepts ONLY adapters this factory minted (`isAdapter`). Owner-set, launch-window only (dies at renounce). See §1.11 and `specs/AUTONOMOUS_COLLATERAL.md` §12. |
+| `adapterSource` | `mapping(bytes32 => address)` | `Oracle.sol:91` | PORT-ONLY (AAW-A2). Per-asset AUTHORITATIVE adapter price source (share-wrapped 4626 collateral). When set, `getPrice`/`isPriceSafe` delegate to it and DO NOT fall through to routes/legacy — fail-closed (memo R2). |
 | `fallbackStalenessS` | `uint256` | `Oracle.sol:82` | Window after which the fallback is unusable. |
 | `maxDeviationPct` | `uint256` | `Oracle.sol:83` | Max allowed cross-tier disagreement before `OracleSourcesDisagree`. |
 | `cbTripThresholdPct` | `uint256` | `Oracle.sol:84` | Threshold above `maxDeviationPct` at which the circuit breaker auto-trips. |
@@ -124,11 +126,13 @@ struct PriceTuple {
 | `forceClearFallback(asset)` | external | `onlyGovernance` | OR-6 escape — wipes `fallbackPrices[asset]`. |
 | `setRouteOracle(asset, Route[5] active)` | external | `onlyLtvDisco` | **Stream 1.** Stores top-5 V3 routes for autonomously-onboarded assets. Re-validates `twapSecs ≥ MIN_TWAP_SECS` per route. (`Oracle.sol:687`.) |
 | `setLtvDisco(addr)` | external | `onlyOwner` | **Stream 1.** Wires the `onlyLtvDisco` caller for `setRouteOracle`. |
+| `setOracleFactory(factory)` | external | `onlyOwner` | **PORT-ONLY (AAW-A1, `Oracle.sol:249`).** Wires the canonical adapter factory. Reverts `ZeroAddress`. Launch-window only. |
+| `setAdapterSource(asset, adapter)` | external | `onlyOwner` | **PORT-ONLY (AAW-A2, `Oracle.sol:259`).** Wires a factory-minted adapter as the AUTHORITATIVE source for `asset`. Reverts `FactoryNotSet` if no factory, `NotFactoryAdapter(adapter)` if `!factory.isAdapter(adapter)`. Launch-window only. |
 | `_applyConfigChange(fieldId, bytes)` | internal override | `executeConfigChange` flow | Three fields: `oracle.fallback_staleness_s`, `oracle.max_deviation_pct`, `oracle.cb_trip_threshold_pct`. |
-| `getPrice(asset)` | external view | `whenPriceSafe` | Returns `(price, freshestTimestamp)`. Dispatches to `getMedianRoutePrice` for assets registered via `setRouteOracle`. |
+| `getPrice(asset)` | external view | `whenPriceSafe` | Returns `(price, freshestTimestamp)`. **STEP GP-0.5 (`Oracle.sol:427-437`):** if `adapterSource[asset] != 0`, delegate to `IOracleSource(adapter).readPrice`; `ok == false` ⇒ `revert PriceUnavailable` (fail-closed, NO fallthrough). Else dispatches to `getMedianRoutePrice` (routes) then the legacy tier. |
 | `getMedianRoutePrice(asset)` | public view | none | **Stream 1.** Median TWAP across the 5 active routes for `asset`. (`Oracle.sol:730`.) |
 | `getRawPrices(asset)` | external view | none | Returns `(uv3PriceTuple, fbPriceTuple)`. |
-| `isPriceSafe(asset)` | external view | none | The non-revert version of `whenPriceSafe`. |
+| `isPriceSafe(asset)` | external view | none | The non-revert version of `whenPriceSafe`. **STEP IPS-0.5 (`Oracle.sol:526-533`):** if `adapterSource[asset] != 0`, return the adapter's `ok` bool directly (no fallthrough). |
 
 The `whenPriceSafe(asset)` modifier (`Oracle.sol:181-184`) is the
 load-bearing safety surface. It dispatches to `_enforcePriceSafe`
@@ -369,6 +373,49 @@ Sourced from `contracts/invariants/OracleInvariants.sol`.
 All four are configuration-level invariants — they are preserved by
 construction at every owner/governance write that touches the relevant
 field. No runtime check is needed inside `getPrice`.
+
+### 1.11 Autonomous oracle-adapter stack (AAW — PORT-ONLY)
+
+**PORT-ONLY.** No Rust counterpart. Design memo of record:
+`docs/AUTONOMOUS-ADAPTER-WIRING-DESIGN.md` (2026-08-23); canonical spec
+`specs/AUTONOMOUS_COLLATERAL.md` §12; registered in
+`audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`. This stack prices yield-bearing
+"unwrap" collateral (sUSDS / syrupUSDC / scrvUSD) that has NO deep UniV3 pool of
+its own, as `share-rate × underlying-USD-price` — the underlying leg is routed
+through the EXISTING Oracle path (§1.9), only the share exchange-rate is read
+from the venue.
+
+**Contracts** (`contracts/oracle/`):
+
+| Contract | Role |
+|---|---|
+| `Adapter4626Base` (abstract, `IOracleSource`) | The pricing primitive. Two abstract venue hooks (`_readRawRateWad`, `_probeRealizable`); everything else — growth clamp, anchor, underlying-price assembly — lives here. `readPrice(asset)` is `view` (consumers staticcall `Oracle.getPrice`); permissionless `poke()` heartbeat advances the clamp anchor and emits. `sourceKind() == 3` (4626 share-unwrap). |
+| `Erc4626UnwrapAdapter` (concrete) | Standard ERC-4626 vault. Rate = `convertToAssets(1 share)` normalised to 1e18; realizability probe compares vs `previewRedeem(1 share)` within `redeemDivergenceToleranceWad`. All params immutable; `_initAnchor()` is the last constructor line. |
+| `OracleTemplateFactory` (`IOracleTemplateFactory`) | Mints adapters from a template set sealed by a one-way `freezeRegistration()` latch. **REGISTERING** a template kind is owner launch-wiring (dies at freeze); **DEPLOYING** through a registered template (`deployErc4626Unwrap`) is PERMISSIONLESS and takes DATA-only params — the factory injects the canonical `oracle`. Every mint is recorded in `isAdapter`, the gate `Oracle.setAdapterSource` consults. Owner is a single immutable admin whose only powers all precede the freeze. `PtLinearDiscount` is a RESERVED, non-deployable template slot. |
+
+**Interfaces** (`contracts/interfaces/`): `IOracleTemplateFactory` (the
+`isAdapter` gate), `IOracleView` (the read-only `getPrice`/`isPriceSafe` slice
+adapters consult for the underlying leg), `IERC4626Rate` (hand-declared 4626
+read surface — an L0 UNVERIFIED-ASSUMPTION boundary, every read try/catch'd).
+
+**Safety model** (mirrors the Oracle median-anchor pattern): (1) GROWTH CLAMP —
+the share rate may rise no faster than `lastAcceptedRate × (1 +
+maxYieldPerSecondWad × elapsed)`; a donation/inflation spike is clamped to the
+ceiling (never reverts); DOWNWARD moves pass instantly (under-pricing is the
+safe direction, liquidation-safe). (2) REALIZABILITY PROBE — `previewRedeem`
+must track `convertToAssets` within `redeemDivergenceToleranceWad`, else
+`readPrice` returns `ok = false` (the same skip-never-zero contract
+`IOracleSource` defines). (3) VIEW/HEARTBEAT SPLIT — the view path clamps LIVE
+against the stored anchor; `poke()` advances it (and won't advance while the
+probe is failing).
+
+**Trust model (memo R1).** Factory MINTING is permissionless; adapter WIRING
+(`Oracle.setAdapterSource` / `setOracleFactory`) is owner launch-gated and dies
+at renounce. A wired adapter is authoritative and fail-closed (memo R2, STEP
+GP-0.5/IPS-0.5, §1.3). This reconciles `DISCO-FAMILY-KEYING-DESIGN.md` DFK-17:
+caller-supplied clamp params are owner-reviewed at wire time precisely because
+wiring is owner-gated; DFK-17 binds the FUTURE permissionless `setAdapterSource`
+of the family-keying workstream, not this launch build.
 
 ---
 
@@ -1307,6 +1354,8 @@ checkpoint. No organ may read a price out-of-band of this gate.
 sources                : mapping(bytes32 => OracleSource)      // line 74
 fallbackPrices         : mapping(bytes32 => PriceTuple)         // line 75
 circuitBreaker         : mapping(bytes32 => bool)               // line 76
+oracleFactory          : address                               // line 86  (PORT-ONLY AAW-A1)
+adapterSource          : mapping(bytes32 => address)           // line 91  (PORT-ONLY AAW-A2)
 fallbackStalenessS     : uint256                                // line 82
 maxDeviationPct        : uint256                                // line 83
 cbTripThresholdPct     : uint256                                // line 84
@@ -1358,6 +1407,8 @@ discoOracle   : IDiscoOracle                                    // line 64
 | `tripCircuitBreaker` | permissionless | `circuitBreaker[asset]` |
 | `resetCircuitBreaker` | `onlyGovernance` | `circuitBreaker[asset]` |
 | `forceClearFallback` | `onlyGovernance` | `fallbackPrices[asset] := zero` |
+| `setOracleFactory` | `onlyOwner` (PORT-ONLY AAW-A1) | `oracleFactory` |
+| `setAdapterSource` | `onlyOwner` (PORT-ONLY AAW-A2) | `adapterSource[asset]` |
 | `requestConfigChange` | `onlyOwner` (inherited) | `pendingChanges[fieldId]` |
 | `cancelConfigChange` | `onlyOwner` (inherited) | `pendingChanges[fieldId]` |
 | `executeConfigChange` | permissionless (inherited) | one of `fallbackStalenessS`, `maxDeviationPct`, `cbTripThresholdPct` |
@@ -1524,6 +1575,11 @@ execution OR an invariant lemma).
 | ORC-14 | `_readUniswap` returns `valid = false` on `pool == 0` or `twapSecs == 0` (defense-in-depth) | `_readUniswap` | T |
 | ORC-15 | `_readUniswap` swallows `observe()` revert ⇒ `valid = false` | `_readUniswap` | E |
 | ORC-16 | `_deviationPct` returns 0 when either input is 0 (no spurious deviation against an unset price) | `_deviationPct` | T |
+| ORC-17 | [PORT-ONLY, AAW-A2] `setAdapterSource(asset, adapter)` reverts `FactoryNotSet` when `oracleFactory == 0` and `NotFactoryAdapter(adapter)` when `!IOracleTemplateFactory(oracleFactory).isAdapter(adapter)`; only a factory-minted adapter can become a source | `setAdapterSource` | E |
+| ORC-18 | [PORT-ONLY, AAW — memo R2] When `adapterSource[asset] != 0`, `getPrice` (STEP GP-0.5) returns the adapter price and REVERTS `PriceUnavailable` on `ok == false` — NO fallthrough to routes/legacy; `isPriceSafe` (STEP IPS-0.5) returns the adapter's `ok` directly | `getPrice`, `isPriceSafe` | M |
+| ORC-19 | [PORT-ONLY, AAW-A1] `setOracleFactory`/`setAdapterSource` are `onlyOwner` (launch-window); post-renounce `oracleFactory` and every `adapterSource[asset]` are frozen | `setOracleFactory`, `setAdapterSource` | T |
+| ADP-1 | [PORT-ONLY, AAW] `Adapter4626Base.readPrice` returns `ok = false` (never a nonzero price) whenever the venue rate is unavailable, the realizability probe fails, or the underlying leg is unsafe/absent per `IOracleView.isPriceSafe`; upward rate moves are clamped to `lastAcceptedRate·(1 + maxYieldPerSecondWad·elapsed)`, downward moves pass instantly | `readPrice`, `_clamp`, `_probeRealizable` | M |
+| ADP-2 | [PORT-ONLY, AAW] `OracleTemplateFactory`: `registerTemplate`/`unregisterTemplate` revert `RegistrationFrozenError` after `freezeRegistration()` (one-way latch); `isAdapter[a]` is true only for adapters minted by `deployErc4626Unwrap`; the injected `oracle` is the factory's immutable canonical Oracle (never caller-supplied) | `registerTemplate`, `freezeRegistration`, `deployErc4626Unwrap` | M |
 
 ### TwalOracle
 
@@ -1666,6 +1722,12 @@ provides `temp_ltv` and oracle hint, subject to the hard cap.
 | File | Purpose |
 |---|---|
 | `contracts/Oracle.sol` | UV3-TWAP + operator-fallback oracle |
+| `contracts/oracle/Adapter4626Base.sol` | PORT-ONLY (AAW). Abstract 4626-unwrap price adapter (`IOracleSource`); growth-clamp + realizability probe |
+| `contracts/oracle/Erc4626UnwrapAdapter.sol` | PORT-ONLY (AAW). Concrete ERC-4626 unwrap adapter (sUSDS/syrupUSDC/scrvUSD) |
+| `contracts/oracle/OracleTemplateFactory.sol` | PORT-ONLY (AAW). Template-frozen adapter factory; `isAdapter` gate + `freezeRegistration` latch |
+| `contracts/interfaces/IOracleTemplateFactory.sol` | PORT-ONLY (AAW). `isAdapter` surface the Oracle gates on |
+| `contracts/interfaces/IOracleView.sol` | PORT-ONLY (AAW). Read-only `getPrice`/`isPriceSafe` slice adapters consult |
+| `contracts/interfaces/IERC4626Rate.sol` | PORT-ONLY (AAW). Hand-declared 4626 read surface (L0 boundary) |
 | `contracts/TwalOracle.sol` | Time-weighted average liquidity ring |
 | `contracts/Collateral.sol` | Asset registry; onboarding-window gate |
 | `contracts/lib/AccessControl.sol` | Two-role + 14d+2d timelock |

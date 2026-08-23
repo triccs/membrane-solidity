@@ -1401,17 +1401,36 @@ contract CdpTest is Test {
     /// F4: a fee-on-transfer token credits the RECEIVED amount (98), not the
     /// nominal amount (100) — so position collateral matches the vault balance.
     function test_F4_Deposit_CreditsReceivedNotNominal() public {
+        // `setAssetToken` is now create-once (AAW-R3), so instead of overwriting
+        // ATOM (wired in setUp) we register the fee token on a FRESH denom —
+        // onboarded on the REAL Collateral exactly like NEWASSET (setUp:411).
+        // Deposit is not affected by the onboarding window (only withdraw is).
+        bytes32 feeDenom = bytes32("FEEASSET");
         MockFeeToken ft = new MockFeeToken();
-        vm.prank(OWNER);
-        cdp.setAssetToken(ATOM, address(ft)); // ATOM is Collateral-registered (genesis)
+
+        V3PoolSelector.Route memory route;
+        route.pools = new address[](1);
+        route.fees = new uint24[](1);
+        route.zeroForOne = new bool[](1);
+        route.length = 1;
+        uint64 we = uint64(block.timestamp + collateral.ONBOARDING_WINDOW_DURATION());
+        vm.prank(collateral.ltvDiscoContract());
+        collateral.maybeOnboard(feeDenom, route, 4e17, we);
+        mockOracle.setPrice(feeDenom, 1e18);
+
+        vm.startPrank(OWNER);
+        cdp.registerSupplyCap(feeDenom, 1_000_000e18);
+        cdp.setAssetToken(feeDenom, address(ft));
+        vm.stopPrank();
+
         ft.mint(ALICE, 100e18);
         vm.prank(ALICE);
         ft.approve(address(cdp), type(uint256).max);
 
         vm.prank(ALICE);
-        uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 100e18));
+        uint256 pid = cdp.deposit(0, ALICE, _funds(feeDenom, 100e18));
 
-        // 2% fee → 98 received. ATOM price 1 → collateral value 98, not 100.
+        // 2% fee → 98 received. price 1 → collateral value 98, not 100.
         assertEq(cdp.positionCollateralValue(pid), 98e18, "credits received (98), not nominal (100)");
     }
 

@@ -487,3 +487,52 @@ parity audits MUST NOT flag any of them as drift from `membrane-core`.
   → Spec: `specs/verbose/01-credit-core.md` §7.5.1-7.5.2. Regressions: `test_D7_CreditPrice_*` in
   `test/Cdp.t.sol` (4). Found by the sensory loop — D7 in `tools/sensory/hypothesis/DIAGNOSES.md`,
   surfaced because it silently made the `conversion-rate` h1/h2/h9 creditPrice levers vacuous.
+
+## Autonomous adapter-wiring (PORT-ONLY; added 2026-08-23)
+
+The end-to-end autonomous-onboarding self-wire — the oracle-adapter stack
+(`contracts/oracle/Adapter4626Base.sol`, `Erc4626UnwrapAdapter.sol`,
+`OracleTemplateFactory.sol` + interfaces `IOracleTemplateFactory`/`IOracleView`/`IERC4626Rate`),
+the `Oracle.setOracleFactory`/`setAdapterSource` gate, the STEP BA-7 three-organ self-wire in
+`LtvDisco._bootstrapAsset`, and the three identity setters (`LtvDisco.setLiqQueueContract`,
+`LiqQueue.setLtvDiscoContract`, `LiquidationEngine.setLtvDiscoContract`) — has **no Rust /
+CosmWasm analogue** (`membrane-core` onboarding is governance-driven). Design memo of record,
+rulings R1–R5: `docs/AUTONOMOUS-ADAPTER-WIRING-DESIGN.md` (2026-08-23). Parity audits MUST NOT flag
+any of it as drift. `.qnt` specs are intentionally NOT extended for it (PORT-ONLY). Entries below in
+the *what looks wrong → why intentional → source* shape.
+
+- **Adapter WIRING is owner-launch-gated while factory MINTING is permissionless — the two look
+  inconsistent, and `deployErc4626Unwrap` accepts caller-supplied clamp params.** → By design (memo
+  R1). `OracleTemplateFactory.deployErc4626Unwrap` is permissionless and takes DATA-only params (the
+  factory injects the canonical `oracle`), but `Oracle.setAdapterSource`/`setOracleFactory` are
+  `onlyOwner` and die at renounce. The caller-supplied `maxYieldPerSecondWad` /
+  `redeemDivergenceToleranceWad` are owner-REVIEWED at *wire* time precisely because wiring is
+  owner-gated — which RECONCILES the apparent tension with `DISCO-FAMILY-KEYING-DESIGN.md` DFK-17
+  ("clamp params must be template-fixed before ANY autonomous wiring ships"): DFK-17 binds the FUTURE
+  permissionless `setAdapterSource` shipping with the family-keying workstream, NOT this launch-gated
+  build. `AOR-OQ-1..5` in `AUTONOMOUS-ORACLE-RISK-REGISTER.md` stay open against that future work, not
+  this. A wired adapter is authoritative + fail-closed (memo R2 — GP-0.5/IPS-0.5, no fallthrough). Do
+  NOT flag the mint/wire asymmetry, the caller-supplied clamp params, or the fail-closed no-fallback as
+  bugs. → Source: memo R1/R2; DFK-17.
+- **`Cdp.setAssetToken` and `LiquidationEngine.setCollateralToken` lost their overwrite-ability and now
+  revert on a second write (`AssetTokenAlreadyWired` / `CollateralTokenAlreadyWired`), and both gained
+  a non-owner (`ltvDisco`) caller.** → By design (memo R3). For an autonomous asset `denom ==
+  bytes32(uint160(token))`, so the denom IS the token — first-wire-wins is safe and re-wire is
+  meaningless. Auth becomes *owner OR the wired LtvDisco identity* (granted by the three owner launch
+  setters, which die at renounce — consistent with the settled renounce-freezes-config model).
+  `DeployFullSystem.s.sol` wires each denom exactly once, so genesis is unaffected. Do NOT flag the
+  removed overwrite path or the disco caller as a regression / missing-Rust. → Source: memo R3;
+  `specs/AUTONOMOUS_COLLATERAL.md` §12.
+- **`_bootstrapAsset`'s atomic oracle push (Bug09 fix) only reverts `BootstrapOracleRouteFailed` when
+  `v3Factory != address(0)` — a `v3Factory == 0` bootstrap can still onboard with no oracle route,
+  which looks like the Bug09 half-onboard surviving.** → By design (memo R4, deviation accepted
+  2026-08-23). Voting-based deployments deliberately run `v3Factory == 0` and supply routes
+  out-of-band via route voting (`_syncRouteToOracle` graceful path — see `test/Stream1/RouteVoting.t.sol`);
+  gating the revert on route *enumeration being active* fixes the silent half-onboard exactly where it
+  could occur while keeping the two-phase voting workflow alive. The bug class ("cross-organ call in a
+  swallow-all `catch {}` half-completing a state transition") is mechanically gated by
+  `scripts/check-swallowed-catch.sh` (CI step `Swallowed-catch gate`); its
+  `scripts/swallowed-catch-allowlist.txt` names the reviewed-intentional swallow sites — do NOT flag
+  an allowlisted `catch {}` as the Bug09 class, and do NOT flag the `v3Factory == 0` permissive path
+  as a residual half-onboard. → Source: memo R4; `test/regression/Bug09.t.sol` (RED-on-old-code
+  evidence in its header); `specs/AUTONOMOUS_COLLATERAL.md` §12.2.

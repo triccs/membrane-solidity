@@ -328,9 +328,10 @@ FEE_CHANGE_WINDOW_S                 =  2 days
 - `address acquisitionContract`    — sole caller of `acquisitionUnstake`, `depositOnBehalf`.
 - `address revenueDistributor`     — sole caller of `addRevenue`, `addExcessYield`.
 - `address emissionsVotingContract`   — optional oracle (LTVP-M-01).
-- `address liquidationEngineContract` — optional oracle (LTVP-M-02).
+- `address liquidationEngineContract` — optional oracle (LTVP-M-02); also the STEP BA-7 `setCollateralToken` self-wire target.
 - `address pointsSystemContract`      — optional sink.
 - `address collateralContract`        — sole caller of `markAssetsBootstrapped`.
+- `address public liqQueueContract` — PORT-ONLY (autonomous adapter-wiring, AAW-R3; `LtvDisco.sol:422`). The LiqQueue this disco self-wires during autonomous onboarding (STEP BA-7 `addQueue` leg). Owner-set via `setLiqQueueContract` (`onlyOwner`, launch-window only — dies at renounce); zero ⇒ the queue leg of BA-7 is skipped. The LiqQueue must grant this disco reciprocally via `LiqQueue.setLtvDiscoContract`. See `specs/AUTONOMOUS_COLLATERAL.md` §12.
 
 **Cross-organ — Phase O.1.B genesis-asset votability flip:**
 
@@ -386,8 +387,10 @@ FEE_CHANGE_WINDOW_S                 =  2 days
 | `mapping(bytes32 => mapping(uint256 => uint256)) totalVotesByRoute`          | Aggregate votes per (asset, routeIdx) |
 | `mapping(bytes32 => uint256[5]) activeRouteIndices`                          | Top-5 route indices by vote weight; recomputed on every vote |
 | `mapping(bytes32 => uint8) _decimalsCache`                                   | Per-asset cached `decimals()` for `DecimalNormalizer` |
-| `address public v3Factory`                                                   | Uniswap V3 factory address (set via `setStream1V3Factory`) |
+| `address public v3Factory`                                                   | Uniswap V3 factory address (set via `setStream1V3Factory`). Also arms the R4 atomic-oracle-push gate: production bootstrap iff `v3Factory != 0 ∧ oracleContract != 0`. |
 | `address[] public quoteTokens`                                               | USDC/USDT/WETH candidate set for route enumeration |
+| `uint256 public constant LQ_DEFAULT_MAX_PREMIUM = 30`                         | PORT-ONLY (AAW-R3; `LtvDisco.sol:2285`). STEP BA-7 default LiqQueue premium band — matches `DeployFullSystem.s.sol` `LQ_MAX_PREMIUM`. |
+| `uint256 public constant LQ_DEFAULT_BID_THRESHOLD = 1e24`                     | PORT-ONLY (AAW-R3; `LtvDisco.sol:2286`). STEP BA-7 default LiqQueue bid threshold — matches `DeployFullSystem.s.sol` `LQ_BID_THRESHOLD`. |
 
 ### 1.3 RevenueDistributor
 
@@ -904,7 +907,7 @@ updateVolumeWindow()                — permissionless.
 _applyConfigChange(field, newValue) — timelocked Cat-A.
 ```
 
-### 2.2 LtvDisco — externals (32 callable + 9 view + 11 admin)
+### 2.2 LtvDisco — externals (32 callable + 9 view + 12 admin)
 
 #### Deposit lifecycle
 
@@ -1058,24 +1061,51 @@ Mirrors `quint/solidity_lift/onboarding_oracle_voting.qnt`. Spec ref:
   the view), and `volInverse = max(0, 1e18 − routeVolProxy)`. Returns
   0 when `v3Factory == 0`, the route enumeration returns empty, every
   pool fails its probe, or the volatility proxy saturates at 1e18.
-- **`bootstrapAssetIfNeeded(bytes32 asset) external`** (`:L2410`).
+- **`bootstrapAssetIfNeeded(bytes32 asset) external`** (`LtvDisco.sol:3145`).
   Permissionless entry. No-op if `asset` is already registered;
   otherwise calls `_bootstrapAsset`.
-- **`_bootstrapAsset(bytes32 asset) internal`** (`:L2423`).
-  - Fee-on-transfer probe: balance-delta check on a 0-amount transfer;
-    reverts `FeeOnTransferTokenRejected` if detected.
-  - Caches `decimals()` via `DecimalNormalizer`.
-  - Enumerates V3 routes via `V3PoolSelector.enumerateCandidateRoutes`.
-  - Picks the highest-averaged-TVL initial active route (the spec's
-    "default until votes populate").
-  - Computes `startingLtv = projectedStartingLtv(asset)`.
-  - Calls `Collateral.maybeOnboard(asset, route, startingLtv, windowEnd)`.
+- **`_bootstrapAsset(bytes32 asset) internal`** (`LtvDisco.sol:3158`).
+  Runs seven labelled steps (source comments STEP BA-1 … BA-7):
+  - **BA-1..BA-5** — cache `decimals()` via `DecimalNormalizer`;
+    fee-on-transfer probe (reverts `FeeOnTransferTokenRejected` /
+    `FeeOnTransferAsset` if a 0-amount transfer moves a balance); enumerate
+    V3 routes (`V3PoolSelector.enumerateCandidateRoutes`); pick the
+    highest-averaged-TVL initial active route; cap
+    `startingLtv = projectedStartingLtv(asset)`; register on Collateral via
+    `maybeOnboard(asset, route, startingLtv, windowEnd)`.
+  - **BA-6 — R4 atomic oracle push** (`:3247-3275`). Seeds the allowed-quote
+    set with the route's terminal quote, then: in a **production** bootstrap —
+    `oracleContract != 0 ∧ v3Factory != 0` — a selectable route MUST exist and
+    the `Oracle.setRouteOracle` push MUST succeed, else the whole onboard
+    reverts `BootstrapOracleRouteFailed(asset)` (`:2494`). This REPLACES the old
+    swallow-all `try/catch` that left an asset `assetBootstrapped = true` with no
+    price route and no retry path (the half-onboard bug). When `v3Factory == 0`
+    routes arrive out-of-band via route voting (`_syncRouteToOracle`, the
+    graceful `oracleSyncDiverged` path) so a route-less bootstrap is the normal
+    two-phase onboard — permissive; `oracleContract == 0` (harness) likewise
+    permissive.
+  - **BA-7 — three-organ self-wire** (`:3277-3298`, PORT-ONLY AAW-R3). Iff the
+    denom is the token-address trust anchor
+    (`bytes32(uint256(uint160(token))) == asset`), performs three create-once
+    cross-organ registrations in the SAME tx, each gated on its wired address
+    and with NO `try/catch` (any organ revert aborts the whole bootstrap):
+    `Cdp.setAssetToken(asset, token)` (if `cdpContract != 0`);
+    `LiqQueue.addQueue(asset, LQ_DEFAULT_MAX_PREMIUM, LQ_DEFAULT_BID_THRESHOLD,
+    token)` (if `liqQueueContract != 0`);
+    `LiquidationEngine.setCollateralToken(asset, token)` (if
+    `liquidationEngineContract != 0`). Legacy `bytes32`-label denoms (genesis
+    WETH, …) do NOT round-trip and skip BA-7 — they stay owner-launch-wired. See
+    `specs/AUTONOMOUS_COLLATERAL.md` §12.
 
 Stream 1 setters:
 
 - `setStream1V3Factory(address factory) onlyOwner` — Uniswap V3 factory.
 - `setStream1QuoteTokens(address[] tokens) onlyOwner` — USDC/USDT/WETH.
 - `setStream1Oracle(address oracle) onlyOwner` — Oracle for setRouteOracle pushes.
+- `setLiqQueueContract(address liqQueue_) onlyOwner` — PORT-ONLY (AAW-R3;
+  `LtvDisco.sol:684`). Wires the LiqQueue the disco self-wires at STEP BA-7.
+  Launch-window only (dies at renounce); event `LiqQueueContractUpdated`. The
+  LiqQueue must grant this disco reciprocally via `LiqQueue.setLtvDiscoContract`.
 
 ### 2.3 RevenueDistributor — externals (6 callable + 10 admin + 1 view)
 
@@ -2278,6 +2308,9 @@ Flat list — `ID | statement | affected | difficulty`.
 | VO-38 | `Auction.removeAuction` lifts every active freeze before wipe (try/catch tolerant)                    | `_clearMBRNSale`                                                        | medium    |
 | VO-39 | `Auction.fulfillBadDebt` burns applied CDT against `Debt.cdt_minted` (when `debtBurnSite` wired)      | `fulfillBadDebt` STEP 4 + `Debt.burnAgainstBadDebt`                     | medium    |
 | VO-40 | `Auction.startMBRNSale` accumulates `mbrnAllocated` + `cdtBadDebt` on repeat allocation               | `startMBRNSale`                                                          | trivial   |
+| VO-46 | [PORT-ONLY, AAW-R3/R4] A production `_bootstrapAsset` (`oracleContract != 0 ∧ v3Factory != 0`) either lands a price route atomically or reverts `BootstrapOracleRouteFailed(asset)` — it NEVER leaves an asset registered on Collateral with no route (no swallowed `setRouteOracle` catch) | `_bootstrapAsset` STEP BA-6 | medium |
+| VO-47 | [PORT-ONLY, AAW-R3] STEP BA-7 self-wire fires iff `bytes32(uint160(token)) == asset`; when it fires it calls `Cdp.setAssetToken`, `LiqQueue.addQueue`, `LiquidationEngine.setCollateralToken` (each gated on its wired address) with NO `try/catch`, so any organ revert aborts the whole bootstrap | `_bootstrapAsset` STEP BA-7 | medium |
+| VO-48 | [PORT-ONLY, AAW-R3] `setLiqQueueContract` is `onlyOwner` (launch-window); post-renounce `liqQueueContract` is frozen | `setLiqQueueContract` | trivial |
 
 **Difficulty key:** trivial = `assert` once on the line; easy = single-function reasoning; medium = invariant across loop iterations or multiple sites; hard = stateful, cross-contract, or requires ghost variables.
 

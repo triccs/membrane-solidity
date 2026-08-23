@@ -28,6 +28,21 @@ interface IERC20DecimalsLite {
     function transfer(address to, uint256 amount) external returns (bool);
 }
 
+/// @title  STEP BA-7 self-wire surfaces (AAW-R3)
+/// @notice The three create-once cross-organ registrations the disco performs
+///         for an autonomous asset. Each organ authorises this disco identity.
+interface ICdpSelfWire {
+    function setAssetToken(bytes32 denom, address token) external;
+}
+
+interface ILiqQueueSelfWire {
+    function addQueue(bytes32 bidFor, uint256 maxPremium, uint256 bidThreshold, IERC20 collateral) external;
+}
+
+interface IEngineSelfWire {
+    function setCollateralToken(bytes32 asset, IERC20 token) external;
+}
+
 /// @title  IAuctionForLtvDisco
 /// @notice Auction queue API consumed by LtvDisco at cascade-time. Mirrors
 ///         `Auction.startMBRNSale(maxCdt, asset, mbrnAllocation)`.
@@ -401,6 +416,11 @@ contract LtvDisco is
     address public liquidationEngineContract;
     address public pointsSystemContract;
 
+    /// @notice The LiqQueue this disco self-wires during autonomous onboarding
+    ///         (STEP BA-7). Owner-set via `setLiqQueueContract`, launch-window
+    ///         only (dies at renounce). Zero ⇒ the queue leg of BA-7 is skipped.
+    address public liqQueueContract;
+
     // -----------------------------------------------------------------
     // Errors — typed per style rule 2
     // -----------------------------------------------------------------
@@ -525,6 +545,7 @@ contract LtvDisco is
     event RevenueDistributorUpdated(address previous, address current);
     event EmissionsVotingContractUpdated(address previous, address current);
     event LiquidationEngineContractUpdated(address previous, address current);
+    event LiqQueueContractUpdated(address previous, address current);
     event PointsSystemContractUpdated(address previous, address current);
     // Audit-remediation events:
     event AssetQueueCreated(bytes32 indexed asset, uint256 minLTV, uint256 maxLTV);
@@ -654,6 +675,15 @@ contract LtvDisco is
     function setAssetLtvSupplyFloor(bytes32 asset, uint256 floorValue) external onlyOwner {
         assetLtvSupplyFloor[asset] = floorValue;
         emit AssetLtvSupplyFloorUpdated(asset, floorValue);
+    }
+
+    /// @notice Wire the LiqQueue this disco self-wires during autonomous
+    ///         onboarding (STEP BA-7). Owner-only, launch-window only (dies at
+    ///         renounce). AAW-R3. LiqQueue must grant this disco reciprocally
+    ///         via `LiqQueue.setLtvDiscoContract`.
+    function setLiqQueueContract(address liqQueue_) external onlyOwner {
+        emit LiqQueueContractUpdated(liqQueueContract, liqQueue_);
+        liqQueueContract = liqQueue_;
     }
 
     // -----------------------------------------------------------------
@@ -2248,6 +2278,13 @@ contract LtvDisco is
     ///         protocol-level constant.
     uint32 public constant ROUTE_TWAP_SECS = 3600;
 
+    /// @notice STEP BA-7 default LiqQueue band for an autonomously-onboarded
+    ///         asset. Matches `DeployFullSystem.s.sol` LQ_MAX_PREMIUM (30) /
+    ///         LQ_BID_THRESHOLD (1e24) — the launch-configured defaults every
+    ///         genesis collateral is wired with.
+    uint256 public constant LQ_DEFAULT_MAX_PREMIUM = 30;
+    uint256 public constant LQ_DEFAULT_BID_THRESHOLD = 1e24;
+
     /// @notice Minimum `observationCardinality` a pool must carry to enter the
     ///         active set — a non-forgeable lower bound on distinct-block
     ///         observation history (specs/ORACLE_ROUTE_HEALTH.md §5). Cardinality
@@ -2450,6 +2487,11 @@ contract LtvDisco is
     error VoteUnderflow(uint256 attempted, uint256 current);
     error FeeOnTransferAsset(bytes32 asset);
     error NoBootstrapInfrastructure();
+    /// @notice R4 — a production bootstrap (oracle wired) had no selectable
+    ///         price route, or the `setRouteOracle` push reverted. The whole
+    ///         onboard aborts atomically; the asset retries via the
+    ///         permissionless entry once a route exists.
+    error BootstrapOracleRouteFailed(bytes32 asset);
     /// @notice REMEDIATION (Phase O.1.B): non-Collateral caller of the
     ///         genesis-asset bootstrap-flip entry. Mirrors `NotLtvDisco`
     ///         on Collateral / Oracle.
@@ -3210,13 +3252,50 @@ contract LtvDisco is
             // §14.2: seed the asset's allowed-quote set with the bootstrap
             // route's terminal quote (the genesis pricing denomination).
             _seedAllowedQuote(asset, V3PoolSelector.routeTerminalQuote(pickedRoute));
-            if (oracleContract != address(0)) {
-                V3PoolSelector.Route[] memory pushed = new V3PoolSelector.Route[](1);
-                pushed[0] = pickedRoute;
-                try IOracleForDisco(oracleContract).setRouteOracle(asset, pushed, ROUTE_TWAP_SECS) {} catch {}
+        }
+        // R4 (atomic oracle push): a PRODUCTION bootstrap — one where route
+        // ENUMERATION is active (`v3Factory != 0`) and an oracle is wired — MUST
+        // land a price route atomically; NO swallow-all. If enumeration found no
+        // selectable route, OR the push reverts, the whole onboard aborts
+        // (`BootstrapOracleRouteFailed`) and the asset retries via the
+        // permissionless entry once a pool exists. When `v3Factory == 0` routes
+        // are supplied out-of-band by route VOTING (`_syncRouteToOracle`, the
+        // graceful `oracleSyncDiverged` path), so a route-less bootstrap is the
+        // normal two-phase onboard — permissive. `oracleContract == 0` (pure
+        // harness, e.g. the ACW fixture) is likewise permissive.
+        if (oracleContract != address(0) && v3Factory != address(0)) {
+            if (pickedRoute.length == 0) revert BootstrapOracleRouteFailed(asset);
+            V3PoolSelector.Route[] memory pushed = new V3PoolSelector.Route[](1);
+            pushed[0] = pickedRoute;
+            try IOracleForDisco(oracleContract).setRouteOracle(asset, pushed, ROUTE_TWAP_SECS) {}
+            catch {
+                revert BootstrapOracleRouteFailed(asset);
             }
         }
         // [/STEP BA-6]
+
+        // [STEP BA-7: autonomous cross-organ self-wire (create-once, AAW-R3).]
+        // WHY: for an autonomous asset the denom IS the token address (the trust
+        // anchor), so `denom == bytes32(uint160(token))` round-trips. Legacy
+        // bytes32-label denoms (genesis WETH/…) DON'T round-trip and skip this —
+        // they are launch-wired by the owner. Each leg is gated on its wired
+        // address; NO try/catch — any organ revert (e.g. a create-once collision
+        // with a launch-wired denom) aborts the whole bootstrap.
+        address token = tokenAddr;
+        if (bytes32(uint256(uint160(token))) == asset) {
+            if (cdpContract != address(0)) {
+                ICdpSelfWire(cdpContract).setAssetToken(asset, token);
+            }
+            if (liqQueueContract != address(0)) {
+                ILiqQueueSelfWire(liqQueueContract).addQueue(
+                    asset, LQ_DEFAULT_MAX_PREMIUM, LQ_DEFAULT_BID_THRESHOLD, IERC20(token)
+                );
+            }
+            if (liquidationEngineContract != address(0)) {
+                IEngineSelfWire(liquidationEngineContract).setCollateralToken(asset, IERC20(token));
+            }
+        }
+        // [/STEP BA-7]
 
         emit AssetBootstrapped(asset, startingLtv, dec);
     }
