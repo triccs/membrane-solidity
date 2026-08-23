@@ -28,6 +28,15 @@ contract AccessControlHarness is MembraneAccessControl {
     function onlyOwnerOrGovernanceProbe() external onlyOwnerOrGovernance returns (bool) {
         return true;
     }
+
+    /// @dev Stand-in for the organs' one-shot `initialize(...)`. Flips the
+    ///      `_initialized` flag so `renounceOwnership` (which is
+    ///      `whenInitialized`-gated) becomes reachable in tests.
+    function wire() external onlyOwner {
+        if (_initialized) revert AlreadyInitialized();
+        _initialized = true;
+        emit Initialized(msg.sender);
+    }
 }
 
 contract MembraneAccessControlTest is Test {
@@ -308,5 +317,134 @@ contract MembraneAccessControlTest is Test {
         );
         vm.prank(BOB);
         assertFalse(ac.exposeGovOrTimelock(FIELD));
+    }
+
+    // ---------------------------------------------------------------
+    // Post-renounce freeze — the timelock dies with the owner.
+    //
+    // These lock in the INTENDED end-state: owner is renounced to
+    // address(0) at launch (never transferred to governance), which
+    // permanently closes `requestConfigChange`/`cancelConfigChange` and
+    // freezes every `_applyConfigChange`-only field for the life of the
+    // deployment. See AccessControl.sol renounceOwnership NatSpec and
+    // specs/verbose/04-infrastructure.md §4.3.3.
+    //
+    // If a future change makes any of these pass by *widening* the gate
+    // (e.g. onlyOwnerOrGovernance on requestConfigChange), that is a
+    // violation of the "nothing owner-gated outside launch" rule, not a
+    // fix — it would mint a permanent admin parameter path.
+    // ---------------------------------------------------------------
+
+    function _renounced() internal {
+        vm.prank(OWNER);
+        ac.wire();
+        vm.prank(OWNER);
+        ac.renounceOwnership();
+        assertEq(ac.owner(), address(0));
+    }
+
+    /// @dev renounce is gated on wiring: it cannot fire before `initialize`.
+    function test_Renounce_RequiresInitialized() public {
+        vm.prank(OWNER);
+        vm.expectRevert(MembraneAccessControl.NotInitialized.selector);
+        ac.renounceOwnership();
+    }
+
+    /// @dev THE CORE FREEZE: no new timelocked change can ever be opened.
+    function test_PostRenounce_RequestConfigChange_PermanentlyClosed() public {
+        _renounced();
+
+        // The ex-owner cannot re-open the path...
+        vm.prank(OWNER);
+        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
+        ac.requestConfigChange(FIELD, abi.encode(uint256(1e16)));
+
+        // ...and neither can governance. Governance is NOT an escape hatch
+        // for timelocked fields; its powers are circuit breakers only.
+        vm.prank(GOV);
+        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
+        ac.requestConfigChange(FIELD, abi.encode(uint256(1e16)));
+
+        // Nor anyone else.
+        vm.prank(BOB);
+        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
+        ac.requestConfigChange(FIELD, abi.encode(uint256(1e16)));
+    }
+
+    function test_PostRenounce_CancelConfigChange_PermanentlyClosed() public {
+        _renounced();
+
+        vm.prank(GOV);
+        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
+        ac.cancelConfigChange(FIELD);
+    }
+
+    /// @dev A field never tuned before renounce keeps its deploy value forever:
+    ///      `_applyConfigChange` can no longer be reached by any caller.
+    function test_PostRenounce_FieldFrozenAtDeployValue() public {
+        _renounced();
+
+        // No pending request exists and none can be created, so the only
+        // remaining entry point reverts too.
+        vm.prank(BOB);
+        vm.expectRevert(abi.encodeWithSelector(MembraneAccessControl.NoPendingChange.selector, FIELD));
+        ac.executeConfigChange(FIELD);
+
+        // The harness log is untouched — nothing was ever applied.
+        assertEq(ac.lastFieldId(), bytes32(0));
+    }
+
+    /// @dev Ownership cannot be resurrected: no transfer, no re-init.
+    function test_PostRenounce_OwnerCannotBeRestored() public {
+        _renounced();
+
+        vm.prank(OWNER);
+        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
+        ac.proposeOwnerTransfer(ALICE);
+
+        // pendingOwner was cleared by renounce, so nothing is claimable.
+        assertEq(ac.pendingOwner(), address(0));
+        vm.prank(ALICE);
+        vm.expectRevert(MembraneAccessControl.NotPendingOwner.selector);
+        ac.acceptOwnerTransfer();
+    }
+
+    /// @dev RUNBOOK HAZARD: a request pending at renounce SURVIVES it, stays
+    ///      landable by anyone in its 2-day window, and can no longer be
+    ///      cancelled. The deploy runbook must drain the pending set before
+    ///      renouncing (script/DeployFullSystem.s.sol item G).
+    function test_PostRenounce_PendingRequestSurvivesAndIsUncancellable() public {
+        vm.prank(OWNER);
+        ac.requestConfigChange(FIELD, abi.encode(uint256(7e16)));
+
+        _renounced();
+
+        // Cancellation is gone — the request cannot be stopped.
+        vm.prank(GOV);
+        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
+        ac.cancelConfigChange(FIELD);
+
+        // And it still lands, permissionlessly, once unlocked.
+        vm.warp(block.timestamp + MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S);
+        vm.prank(BOB);
+        ac.executeConfigChange(FIELD);
+        assertEq(ac.lastFieldId(), FIELD);
+        assertEq(ac.lastValue(), abi.encode(uint256(7e16)));
+    }
+
+    /// @dev Governance survives renounce and can still rotate itself — the
+    ///      one privileged role with a life after launch.
+    function test_PostRenounce_GovernanceSurvivesAndRotates() public {
+        _renounced();
+
+        vm.prank(GOV);
+        ac.updateGovernance(ALICE);
+        assertEq(ac.governance(), ALICE);
+
+        // The owner-collision guard is vacuous post-renounce (owner is 0),
+        // but zero-address rejection still holds.
+        vm.prank(ALICE);
+        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
+        ac.updateGovernance(address(0));
     }
 }
