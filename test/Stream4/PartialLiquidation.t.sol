@@ -63,17 +63,31 @@ contract PartialLiquidationRepayQuantitiesTest is Test {
         assertEq(cra, 250e18, "creditRepayAmount");
     }
 
-    /// rs:472-473 — LTV >= 100% repays against ALL collateral value (seize-all).
-    /// collateral 500 @ price 1 → repayValue 500, debt 1000.
-    function test_SeizeAll_WhenLtvAbove100() public view {
+    /// LTV >= 100% targets the FULL debt (intentional divergence from Rust
+    /// rs:472-473, which caps at collateral value — see the divergence note in
+    /// `_getRepayQuantities`). Venue recall can recover deployed capital beyond
+    /// collateral value, so the target must not be collateral-capped; collateral
+    /// SALES stay holdings-bounded downstream.
+    /// collateral 500 @ price 1, debt 1000 → repayValue 1000, target 1000.
+    function test_TargetsFullDebt_WhenLtvAbove100() public view {
         (bytes32[] memory A, uint256[] memory M, uint256[] memory P) = _one("atom", 500e18, 1e18);
         (uint256 rv, uint256 cra) = h.repayQuantities(11e17, 6e17, 1e18, 1000e18, A, M, P);
-        assertEq(rv, 500e18, "repayValue = collateral total");
-        assertEq(cra, 500e18, "creditRepayAmount");
+        assertEq(rv, 1000e18, "repayValue = full loan value, not collateral total");
+        assertEq(cra, 1000e18, "creditRepayAmount = total debt");
     }
 
-    /// rs:504-508 — credit_repay_amount clamps to total debt.
-    /// seize-all would repay 500 but debt is only 300 → clamp 300.
+    /// The debt-minimum floor is a no-op at insolvency (repayValue == loanValue
+    /// by construction) — the full-debt target survives a configured minimum.
+    function test_FullDebtTarget_UnaffectedByDebtMinimum() public {
+        h.setLiqDebtMinimum(300e18);
+        (bytes32[] memory A, uint256[] memory M, uint256[] memory P) = _one("atom", 500e18, 1e18);
+        (uint256 rv, uint256 cra) = h.repayQuantities(11e17, 6e17, 1e18, 1000e18, A, M, P);
+        assertEq(rv, 1000e18, "repayValue = full loan value");
+        assertEq(cra, 1000e18, "creditRepayAmount = total debt");
+    }
+
+    /// rs:504-508 — credit_repay_amount never exceeds total debt. At insolvency
+    /// the target IS the total debt (300), regardless of richer collateral (500).
     function test_ClampsToTotalDebt() public view {
         (bytes32[] memory A, uint256[] memory M, uint256[] memory P) = _one("atom", 500e18, 1e18);
         (, uint256 cra) = h.repayQuantities(11e17, 6e17, 1e18, 300e18, A, M, P);
@@ -216,6 +230,25 @@ contract PartialLiquidationCascadeTest is Test {
         assertLt(e.debtRepaid, 1000e18, "seize-all cannot cover full debt");
         assertEq(sink.callCount(), 1, "uncovered debt routed as bad debt (full close)");
         assertEq(sink.lastAmount(), 1000e18 - e.debtRepaid, "bad debt == totalDebt - repaid");
+    }
+
+    /// Insolvency targets the FULL debt, exact-value pin. LTV 1.1, debt 1000,
+    /// collat 400. With repayTarget = 1000 (not 400):
+    /// - fee cap fires (0.65 * 1000 > 400) → caller fee capped at 1% of
+    ///   repayValue = 10 collateral, protocol 0 → 390 collateral survives fees.
+    ///   (Old collateral-value target never tripped the cap: fees ate 260.)
+    /// - the queue ask is bounded by HOLDINGS (390), not by a collateral-value
+    ///   target — every seizable unit goes toward debt.
+    /// - repaid 390, residual 610 books as bad debt.
+    function test_SeizeAll_TargetsFullDebt_MaximizesRecovery() public {
+        _setPosition(1000e18, 400e18, 5e17, 5e17, 11e17);
+
+        engine.liquidate(2, address(0x2222));
+
+        assertEq(queue.lastMaxAmount(), 390e18, "queue asked for holdings-bounded remainder, not collateral-value target");
+        LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
+        assertEq(e.debtRepaid, 390e18, "all post-fee collateral converted to debt repayment");
+        assertEq(sink.lastAmount(), 610e18, "residual bad debt = 1000 - 390");
     }
 
     /// Partial that runs collateral dry without clearing the target → the

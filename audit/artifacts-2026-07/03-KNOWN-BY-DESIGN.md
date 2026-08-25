@@ -388,3 +388,28 @@ PORT-ONLY N4 — the `.qnt` specs are intentionally NOT extended for it.
   shape, nor the escrow contract itself, as drift from `membrane-core`.
   → Source: owner ruling 2026-07-24 (verbatim in `contracts/LiquidationEscrow.sol` header);
   commit `59ecf90` ("refactor(lq): extract LiquidationEscrow — queue is logic, custody is external").
+
+## Liquidation insolvency repay target (added 2026-08-24, ruling 2026-08-24)
+
+- **At LTV >= 100%, `LiquidationEngine._getRepayQuantities` targets the FULL debt
+  (`repayValue = loanValue`, `creditRepayAmount = totalDebt`) while Rust
+  `cdp/src/liquidations.rs:472-473` caps `repay_value` at collateral value.** → Intentional
+  divergence, protocol-owner ruling 2026-08-24: the collateral-value cap is correct for a classic
+  sell-collateral liquidation, but the port's Step 1.5 venue recall recovers deployed capital that
+  is NOT bounded by collateral value, and the port threads every recovery source (recall, LiqQueue,
+  sell wall) through a single `repayTarget`. Capping that target at collateral value stranded
+  recallable venue capital: recalled CDT counted toward the smaller target and stopped the cascade
+  early on insolvent positions, leaving residual debt dangling. The Rust liquidation-engine needs
+  NO matching change — its cap only sizes the queue walk + fee base; its venue recall and
+  leftover/sell-wall math already work from `total_debt`
+  (`liquidation-engine/src/reply.rs:148, 1112-1115, 1166-1172`), so full-debt targeting restores
+  the Rust engine's *effective* behavior. Collateral SALES remain holdings-bounded (queue clamps
+  `sentColl`, sell wall clamps `collToSell`) and fees remain capped at collateral value via
+  `_applyFeeCap`. Parity audits must NOT flag the Solidity full-debt target at insolvency as drift
+  from `rs:472-473`.
+  → Source: protocol-owner directive 2026-08-24; divergence note in `_getRepayQuantities`
+  (`contracts/LiquidationEngine.sol`); `specs/SOLIDITY_PORT_GUIDE.md` §CDP/LE Phase B;
+  pinned by `test/Stream4/PartialLiquidation.t.sol` (`test_TargetsFullDebt_WhenLtvAbove100`,
+  `test_SeizeAll_TargetsFullDebt_MaximizesRecovery`) and `test/Stream4/VenueRecall.t.sol`
+  (`test_Insolvent_RecallAloneClosesDebtLargerThanCollateral`,
+  `test_Insolvent_PartialRecall_CascadeContinuesToFullDebt`).
