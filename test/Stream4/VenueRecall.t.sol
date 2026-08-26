@@ -5,6 +5,7 @@ import {Stream4LEFixture} from "./Stream4LEFixture.t.sol";
 import {HonestVenue} from "./Stream4Fixture.t.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {MembraneToken} from "../../contracts/lib/Tokenfactory.sol";
+import {LiquidationEngine} from "../../contracts/LiquidationEngine.sol";
 
 /// @notice REMEDIATION (Stream 4 / DV-3): happy-path venue recall.
 contract VenueRecallTest is Stream4LEFixture {
@@ -109,5 +110,54 @@ contract VenueRecallTest is Stream4LEFixture {
 
         assertEq(view_.recallHistoryLength(), 0, "no recall without CDT wired");
         assertEq(view_.failHistoryLength(), 0, "no failure either");
+    }
+
+    /// Insolvency (LTV >= 100%): venue recall alone fully closes a debt LARGER
+    /// than the position's collateral value. Debt 1000, collateral value 100,
+    /// venue holds 1000 recallable CDT. The repay target is the FULL debt (not
+    /// collateral value — see `_getRepayQuantities` divergence note), recall
+    /// answers all of it, and no residual is stranded: debtRepaid == totalDebt,
+    /// so bad debt is zero by construction, while the leftover collateral keeps
+    /// the position out of the collateral-exhausted close path.
+    function test_Insolvent_RecallAloneClosesDebtLargerThanCollateral() public {
+        view_.setDebt(1000e18, 1e18, 0);
+        view_.pushVenue(1, address(venue), 1000e18);
+        _stageInsolventCollateral(100e18); // collateral value 100 << debt 1000
+
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(1, POS_OWNER);
+
+        assertEq(view_.recallHistoryLength(), 1, "one full recall");
+        (, , uint256 amt) = view_.recallHistory(0);
+        assertEq(amt, 1000e18, "recall covers the FULL debt, beyond collateral value");
+        assertEq(cdt.balanceOf(address(view_)), 1000e18, "all recalled CDT forwarded to the CDP");
+        LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
+        assertEq(e.debtRepaid, 1000e18, "entire debt repaid via recall - nothing stranded");
+        assertEq(view_.failHistoryLength(), 0, "no venue failures");
+    }
+
+    /// Insolvency, partial recall: the cascade keeps working toward the FULL
+    /// debt after recall. Debt 1000, collateral value 100, venue holds only
+    /// 700. Under the old collateral-value target (100) the recalled 700
+    /// already exceeded the target and the cascade stopped — leaving 300 debt
+    /// dangling on an insolvent position. Now the sell wall is asked for the
+    /// true remainder (1000 - 700 = 300) and the debt closes in one pass.
+    function test_Insolvent_PartialRecall_CascadeContinuesToFullDebt() public {
+        HonestVenue small = new HonestVenue(IERC20(address(cdt)));
+        _mintCdt(address(small), 700e18);
+        small.fund(POS_OWNER, 700e18);
+
+        view_.setDebt(1000e18, 1e18, 0);
+        view_.pushVenue(1, address(small), 700e18);
+        _stageInsolventCollateral(100e18);
+        view_.setSellWall(type(uint128).max); // notional absorb — engine must cap at remainder
+
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(1, POS_OWNER);
+
+        (, , uint256 amt) = view_.recallHistory(0);
+        assertEq(amt, 700e18, "recall drained the venue");
+        LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
+        assertEq(e.debtRepaid, 1000e18, "sell wall covered the post-recall remainder up to FULL debt");
     }
 }

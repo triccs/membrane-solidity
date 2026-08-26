@@ -1228,9 +1228,12 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // known and we've committed to liquidating (no timer short-circuit),
         // narrow the target to the partial repay amount (Rust get_repay_quantities).
         // A zero result means "solvent" — leave repayTarget at totalDebt rather
-        // than no-op'ing a real liquidation. Whether the position ends up FULLY
-        // liquidated (and any uncovered debt becomes bad debt) is decided AFTER
-        // the cascade from the collateral actually left, not from LTV here.
+        // than no-op'ing a real liquidation. At insolvency (LTV >= 100%) the
+        // helper returns the FULL debt, so repayTarget stays totalDebt and the
+        // Step 1.5 venue recall + collateral cascade both work toward closing
+        // the whole debt. Whether the position ends up FULLY liquidated (and
+        // any uncovered debt becomes bad debt) is decided AFTER the cascade
+        // from the collateral actually left, not from LTV here.
         {
             (, uint256 tgt) = _getRepayQuantities(p);
             if (tgt > 0) p.repayTarget = tgt;
@@ -1954,6 +1957,10 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         is the foundation of partial-liquidation parity (F1) — the live
     ///         cascade currently targets `p.totalDebt` (full liquidation); this
     ///         helper produces the smaller target that later steps will thread.
+    ///         At insolvency (LTV >= 100%) the target is the FULL debt — see the
+    ///         intentional-divergence note in the body: venue recall can recover
+    ///         deployed capital beyond collateral value, so capping the target at
+    ///         collateral value would strand recallable debt as bad debt.
     /// @dev    Decimal ops in DECIMAL_FRACTIONAL units:
     ///         - decimal_division(a,b) = mulRatio(a, DECIMAL, b)
     ///         - decimal_multiplication(a,b) = mulRatio(a, b, DECIMAL)
@@ -1972,8 +1979,20 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         uint256 loanValue = MembraneMath.mulRatio(p.creditPrice, p.totalDebt, D);
 
         if (p.currentLtv >= D) {
-            // LTV >= 100% → repay against ALL collateral value (rs:472-473).
-            repayValue = _collateralValueTotal(p);
+            // LTV >= 100% → target the FULL debt, not collateral value.
+            // INTENTIONAL DIVERGENCE from Rust cdp rs:472-473 (repay_value =
+            // collateral_value): the Rust cap only sizes its queue walk + fee
+            // base — its venue recall and leftover/sell-wall math work from
+            // total_debt (liquidation-engine reply.rs:148, 1112-1115,
+            // 1166-1172). This port threads EVERYTHING (incl. Step 1.5 venue
+            // recall) through `repayTarget`, so a collateral-value cap here
+            // strands recallable venue capital as bad debt at insolvency.
+            // Collateral consumers stay holdings-bounded downstream (queue
+            // clamps `sentColl` at collAmount; sell wall clamps `collToSell`
+            // at collateralAmounts[i]); fees stay capped at collateral value
+            // via `_applyFeeCap`. The debt-minimum floor below is a provable
+            // no-op when repayValue == loanValue, so return directly.
+            return (loanValue, p.totalDebt);
         } else {
             // repay_value = ((current_LTV - borrow_LTV) / current_LTV) * loan_value
             // (rs:475-482). Clamp the numerator at 0 for the just-above-borrow case.
