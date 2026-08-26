@@ -4,7 +4,6 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {LtvDisco, IAuctionForLtvDisco} from "../contracts/LtvDisco.sol";
-import {FrontendLens} from "../contracts/lens/FrontendLens.sol";
 import {ICdpAuctionShortfallHandler} from "../contracts/interfaces/IPhaseD.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
@@ -74,7 +73,6 @@ contract MockCapCdp {
 
 contract DiscoCapVotingTest is Test {
     LtvDisco internal disco;
-    FrontendLens internal lens;
     MockCapCdp internal cdp;
     DiscoCapVoting internal voting;
     MembraneToken internal mbrn;
@@ -134,29 +132,18 @@ contract DiscoCapVotingTest is Test {
         vm.prank(CARL);
         mbrn.approve(address(disco), type(uint256).max);
 
-        lens = new FrontendLens(address(0), address(0), address(0));
         cdp = new MockCapCdp();
-        voting = new DiscoCapVoting(address(disco), address(cdp), address(lens));
+        voting = new DiscoCapVoting(address(disco), address(cdp));
         cdp.wireVoter(address(voting));
     }
 
     // ----- helpers -----
 
-    /// @dev `user` deposits `amount` of MBRN into `asset`, self-managed
-    ///      (user == manager so the deposit both confers voting weight to
-    ///      `user` and counts as that manager's skin).
+    /// @dev `user` deposits `amount` of MBRN into `asset`; the deposit confers
+    ///      voting weight to `user` (owner defaults to msg.sender).
     function _deposit(address user, bytes32 asset, uint256 amount) internal returns (bytes32 key) {
         vm.prank(user);
-        key = disco.submitDeposit(asset, 0, amount, address(0), user, address(0));
-    }
-
-    /// @dev deposit managed by `manager` on behalf of owner `user`.
-    function _depositManaged(address user, address manager, bytes32 asset, uint256 amount)
-        internal
-        returns (bytes32 key)
-    {
-        vm.prank(user);
-        key = disco.submitDeposit(asset, 0, amount, address(0), manager, address(0));
+        key = disco.submitDeposit(asset, 0, amount, address(0), address(0));
     }
 
     function _commit() internal {
@@ -182,7 +169,7 @@ contract DiscoCapVotingTest is Test {
         assertEq(voting.committedWeight(ALICE, ATOM), 100e18, "committed weight = raw VT");
         vm.prank(ALICE);
         voting.castVote(ATOM, 1000e18);
-        (uint256 cap,,,,) = voting.voteOf(ATOM, ALICE);
+        (uint256 cap,) = voting.voteOf(ATOM, ALICE);
         assertEq(cap, 1000e18);
     }
 
@@ -542,30 +529,6 @@ contract DiscoCapVotingTest is Test {
     }
 
     // -----------------------------------------------------------------
-    // Guardrail (d): HP-40 skin metric retrievable alongside the vote.
-    // -----------------------------------------------------------------
-
-    function test_d_skinPublishedAlongsideVote() public {
-        // ALICE stakes 100 of her own capital and manages 300 of BOB's.
-        _deposit(ALICE, ATOM, 100e18); // user==manager==ALICE (skin)
-        _depositManaged(BOB, ALICE, ATOM, 300e18); // managed by ALICE, owned by BOB
-        _commit();
-
-        vm.prank(ALICE);
-        voting.castVote(ATOM, 1000e18);
-
-        (uint256 cap, uint256 weight, uint256 own, uint256 tvl, uint256 ratio) = voting.voteOf(ATOM, ALICE);
-        assertEq(cap, 1000e18, "proposal readable");
-        assertEq(weight, 100e18, "weight = ALICE's own committed VT");
-        // Skin mirrors FrontendLens.managerSkin: own=100, managed TVL=400.
-        (uint256 lensOwn, uint256 lensTvl, uint256 lensRatio) = lens.managerSkin(address(disco), ALICE);
-        assertEq(own, lensOwn, "skin own matches lens");
-        assertEq(tvl, lensTvl, "skin tvl matches lens");
-        assertEq(ratio, lensRatio, "skin ratio matches lens");
-        assertApproxEqAbs(ratio, 25e16, 1e12, "100/400 = 25% skin");
-    }
-
-    // -----------------------------------------------------------------
     // Happy path: deposit-weighted average (mirrors LTV averaging).
     // -----------------------------------------------------------------
 
@@ -634,10 +597,8 @@ contract DiscoCapVotingTest is Test {
 
     function test_constructor_rejectsZeroWiring() public {
         vm.expectRevert(DiscoCapVoting.ZeroAddress.selector);
-        new DiscoCapVoting(address(0), address(cdp), address(lens));
+        new DiscoCapVoting(address(0), address(cdp));
         vm.expectRevert(DiscoCapVoting.ZeroAddress.selector);
-        new DiscoCapVoting(address(disco), address(0), address(lens));
-        vm.expectRevert(DiscoCapVoting.ZeroAddress.selector);
-        new DiscoCapVoting(address(disco), address(cdp), address(0));
+        new DiscoCapVoting(address(disco), address(0));
     }
 }

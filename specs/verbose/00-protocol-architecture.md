@@ -1236,7 +1236,7 @@ Per `audit/PHASE-N0-REENTRANCY.md` lines 54-69:
 | `RevenueDistributor.toggleBadDebtFulfillment` | `onlyCdp` | CDP ⟶ RevDist |
 | `Staking.depositFee` | `NotFeeSource` allowlist | revenue producers ⟶ Staking |
 | `PointsSystem.onDebtAction` | `NotCdp` (immutable, one-shot) | CDP ⟶ PointsSystem; borrower-class volatility-window hook (`repay`, both `increaseDebt` overloads) |
-| `PointsSystem.awardManagerFee` | `NotLtvDisco` (immutable, one-shot) | LtvDisco ⟶ PointsSystem; RiskManager-class weight |
+| ~~`PointsSystem.awardManagerFee`~~ | **DELETED** — removed from the contract AND `IPointsAwardable` (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 — per-user manager machinery removed from the base organs; RiskManager class now accrues only via `awardCuratorFee` + RiskManager-class affiliate legs) | — |
 | `PointsSystem.awardLenderRevenue` | `msg.sender ∈ {ltvDisco, transmuter}` (both immutable, one-shot) | LtvDisco ⟶ PointsSystem (depositor revenue) or Transmuter ⟶ PointsSystem (realized appreciation, POINTS ONLY); Lender-class weight |
 | `PointsSystem.awardAffiliateFee` | `NotAffiliateSource` (`msg.sender ∈ {ltvDisco, cdp, transmuter}`, immutable, one-shot) **or** `curatorRegistry.isListed(msg.sender)` | LtvDisco / CDP / Transmuter ⟶ PointsSystem (each an immutable peer), or any listed CuratorVault ⟶ PointsSystem; caller-specified class weight |
 | `PointsSystem.awardCuratorFee` | `NotListedVault` (`curatorRegistry.isListed(msg.sender)`) | CuratorVault ⟶ PointsSystem; RiskManager-class weight |

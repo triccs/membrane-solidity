@@ -20,7 +20,6 @@ interface ILtvDiscoCapViews {
         view
         returns (
             address user,
-            address manager,
             address depositor,
             address revenueDestination,
             uint256 vaultTokens,
@@ -29,17 +28,6 @@ interface ILtvDiscoCapViews {
             bool exists
         );
     function pendingUnstakeVt(address user, bytes32 asset) external view returns (uint256);
-}
-
-/// @title  IFrontendLensSkin
-/// @notice The HP-40 skin-in-the-game metric (`FrontendLens.managerSkin`,
-///         contracts/lens/FrontendLens.sol:342). Published alongside every
-///         cap vote per HP-41 guardrail (d).
-interface IFrontendLensSkin {
-    function managerSkin(address disco, address manager)
-        external
-        view
-        returns (uint256 ownCapital, uint256 managedTvl, uint256 skinRatioWad);
 }
 
 /// @title  ICdpCapSink
@@ -95,9 +83,11 @@ interface ICdpCapSink {
 ///             write boundary (defense in depth). It is set where only a bug
 ///             can reach it (`type(uint128).max`) precisely so that it never
 ///             becomes an unmovable economic wall in a system with no
-///             governance;
-///         (d) the HP-40 skin metric is published alongside every vote
-///             (emitted in `CapVoted`, and returned by `voteOf`).
+///             governance.
+///
+///         (§6 RULED 2026-08-23: the former HP-40 manager-skin metric, once
+///         published alongside every vote, is DELETED — the manager role is
+///         gone; management moves to wrapper-vault families.)
 contract DiscoCapVoting {
     // -----------------------------------------------------------------
     // Immutable wiring
@@ -107,8 +97,6 @@ contract DiscoCapVoting {
     ILtvDiscoCapViews public immutable disco;
     /// @notice The CDP that consumes the applied supply cap.
     ICdpCapSink public immutable cdp;
-    /// @notice The HP-40 skin-metric lens (`FrontendLens`).
-    IFrontendLensSkin public immutable lens;
 
     // -----------------------------------------------------------------
     // Guardrail parameters (code constants — none votable)
@@ -178,14 +166,7 @@ contract DiscoCapVoting {
     error NoCommittedStake(address voter, bytes32 asset);
     error NoLiveVotes(bytes32 asset);
 
-    event CapVoted(
-        bytes32 indexed asset,
-        address indexed voter,
-        uint256 proposedCap,
-        uint256 skinOwnCapital,
-        uint256 skinManagedTvl,
-        uint256 skinRatioWad
-    );
+    event CapVoted(bytes32 indexed asset, address indexed voter, uint256 proposedCap);
     event VoteCleared(bytes32 indexed asset, address indexed voter);
     event CapApplied(bytes32 indexed asset, uint256 applied, uint256 weightedAverage, uint256 priorCap);
 
@@ -193,11 +174,10 @@ contract DiscoCapVoting {
     // Construction
     // -----------------------------------------------------------------
 
-    constructor(address disco_, address cdp_, address lens_) {
-        if (disco_ == address(0) || cdp_ == address(0) || lens_ == address(0)) revert ZeroAddress();
+    constructor(address disco_, address cdp_) {
+        if (disco_ == address(0) || cdp_ == address(0)) revert ZeroAddress();
         disco = ILtvDiscoCapViews(disco_);
         cdp = ICdpCapSink(cdp_);
-        lens = IFrontendLensSkin(lens_);
     }
 
     // -----------------------------------------------------------------
@@ -206,8 +186,7 @@ contract DiscoCapVoting {
 
     /// @notice Cast (or overwrite) a supply-cap proposal for `asset`. Requires
     ///         the caller to hold committed weight (guardrail a) — a just-
-    ///         deposited or exiting voter is rejected. The HP-40 skin metric
-    ///         is emitted alongside (guardrail d).
+    ///         deposited or exiting voter is rejected.
     function castVote(bytes32 asset, uint256 cap) external {
         if (cap == 0) revert ZeroCap();
         if (cap > MAX_VOTE_PROPOSAL) revert ProposalTooLarge(cap, MAX_VOTE_PROPOSAL);
@@ -219,8 +198,7 @@ contract DiscoCapVoting {
         }
         proposedCap[asset][msg.sender] = cap;
 
-        (uint256 own, uint256 tvl, uint256 ratio) = lens.managerSkin(address(disco), msg.sender);
-        emit CapVoted(asset, msg.sender, cap, own, tvl, ratio);
+        emit CapVoted(asset, msg.sender, cap);
     }
 
     /// @notice Withdraw the caller's live proposal for `asset`.
@@ -274,7 +252,7 @@ contract DiscoCapVoting {
         uint256 n = disco.userDepositKeysLength(voter, asset);
         for (uint256 i = 0; i < n; ++i) {
             bytes32 key = disco.userDepositKeysAt(voter, asset, i);
-            (,,,, uint256 vt,, uint256 startTime, bool exists) = disco.backingDeposits(key);
+            (,,, uint256 vt,, uint256 startTime, bool exists) = disco.backingDeposits(key);
             if (!exists) continue;
             // (a) fresh deposits carry no weight.
             if (startTime + COMMITMENT_PERIOD_S > block.timestamp) continue;
@@ -284,17 +262,14 @@ contract DiscoCapVoting {
         w = w > pend ? w - pend : 0;
     }
 
-    /// @notice (d) The vote surface for a voter — proposal, live weight, and
-    ///         the HP-40 skin metric, so a cap vote is never read without the
-    ///         proposer's skin.
+    /// @notice The vote surface for a voter — proposal and live committed weight.
     function voteOf(bytes32 asset, address voter)
         external
         view
-        returns (uint256 cap, uint256 weight, uint256 skinOwnCapital, uint256 skinManagedTvl, uint256 skinRatioWad)
+        returns (uint256 cap, uint256 weight)
     {
         cap = proposedCap[asset][voter];
         weight = committedWeight(voter, asset);
-        (skinOwnCapital, skinManagedTvl, skinRatioWad) = lens.managerSkin(address(disco), voter);
     }
 
     /// @notice The cap `applyCap` would push right now — glide allowance as of

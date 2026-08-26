@@ -297,7 +297,6 @@ contract LensDiscoPoints {
         sacrificeRatioWad[user][class_] = r;
     }
 
-    function awardManagerFee(address, uint256) external {}
     function awardLenderRevenue(address, uint256) external {}
     function awardAffiliateFee(address, uint256, PointsSystem.Class) external {}
 }
@@ -305,10 +304,10 @@ contract LensDiscoPoints {
 /// @title  FrontendLensClaimPreviewTest
 /// @notice GAP 1 — `previewClaimRevenue` is a byte-faithful dry-run of the real
 ///         `LtvDisco.claimRevenueForUser`. The decisive assertions stand up a
-///         real LtvDisco + points, accrue revenue, set manager/affiliate/
-///         depositor fee-sacrifice ratios, PREVIEW, then execute the REAL claim
-///         and assert every returned component equals the actual transfer /
-///         pool delta to the wei (rich scenario + the r=0 identity path).
+///         real LtvDisco + points, accrue revenue, set affiliate/depositor
+///         fee-sacrifice ratios, PREVIEW, then execute the REAL claim and assert
+///         every returned component equals the actual transfer / pool delta to
+///         the wei (rich scenario + the r=0 identity path).
 contract FrontendLensClaimPreviewTest is Test {
     FrontendLens internal lens;
     LtvDisco internal disco;
@@ -379,53 +378,40 @@ contract FrontendLensClaimPreviewTest is Test {
         lens = new FrontendLens(address(0), address(0), address(0));
     }
 
-    /// @dev Timelocked manager-fee increase to 10%.
-    function _setManagerFee10pct() internal {
-        vm.prank(MANAGER);
-        disco.requestManagerFeeChange(10e16);
-        vm.warp(block.timestamp + 14 days + 1);
-        disco.executeManagerFeeChange(MANAGER);
-    }
-
-    /// @notice Rich scenario: manager 30% sacrifice, affiliate 50%, depositor
-    ///         20% — preview matches the real claim's transfers + pool delta to
-    ///         the wei, and satisfies the conservation identity.
+    /// @notice Rich scenario: affiliate 50% sacrifice, depositor 20% — preview
+    ///         matches the real claim's transfers + pool delta to the wei, and
+    ///         satisfies the conservation identity.
     function test_previewClaimRevenue_matchesRealClaim_allSacrifices() public {
         vm.prank(ALICE);
-        disco.submitDeposit(ATOM, 0, 100e18, address(0), MANAGER, address(0));
-        _setManagerFee10pct();
+        disco.submitDeposit(ATOM, 0, 100e18, address(0), address(0));
         vm.prank(ALICE);
         disco.setAffiliate(ALICE, AFF, bytes32("ref"));
 
-        points.setSacrifice(MANAGER, PointsSystem.Class.RiskManager, 3e17); // 30%
         points.setSacrifice(AFF, PointsSystem.Class.Lender, 5e17); // 50%
         points.setSacrifice(ALICE, PointsSystem.Class.Lender, 2e17); // 20%
 
         vm.prank(REVDIST);
         disco.addRevenue(ATOM, 10e18);
 
-        (uint256 grossShare, uint256 mgrFees, uint256 affFees, uint256 userPayout, uint256 sacrificed) =
+        (uint256 grossShare, uint256 affFees, uint256 userPayout, uint256 sacrificed) =
             lens.previewClaimRevenue(address(disco), ALICE, ATOM);
 
         // Conservation: every wei of the gross share is paid or sacrificed.
-        assertEq(grossShare, mgrFees + affFees + userPayout + sacrificed, "conservation identity");
+        assertEq(grossShare, affFees + userPayout + sacrificed, "conservation identity");
         assertEq(grossShare, 10e18, "grossShare == full pool for the sole depositor");
 
         // Hand-computed pins.
-        assertEq(mgrFees, 7e17, "mgr: 1.0 fee - 0.3 sacrifice = 0.7");
         assertEq(affFees, 5e16, "aff: 0.1 cut - 0.05 sacrifice = 0.05");
-        assertEq(userPayout, 712e16, "user: residual 8.9 - 20% = 7.12");
-        assertEq(sacrificed, 213e16, "sacrificed: 0.3 + 0.05 + 1.78 = 2.13");
+        assertEq(userPayout, 792e16, "user: residual 9.9 - 20% = 7.92");
+        assertEq(sacrificed, 203e16, "sacrificed: 0.05 + 1.98 = 2.03");
 
         // Now execute the REAL claim and match every component to the wei.
-        uint256 mgrBefore = cdt.balanceOf(MANAGER);
         uint256 affBefore = cdt.balanceOf(AFF);
         uint256 aliceBefore = cdt.balanceOf(ALICE);
         uint256 poolBefore = disco.revenuePoolOf(ATOM);
 
         disco.claimRevenueForUser(ALICE, ATOM);
 
-        assertEq(cdt.balanceOf(MANAGER) - mgrBefore, mgrFees, "manager transfer == managerFees");
         assertEq(cdt.balanceOf(AFF) - affBefore, affFees, "affiliate transfer == affiliateFees");
         assertEq(cdt.balanceOf(ALICE) - aliceBefore, userPayout, "user transfer == userPayout");
         assertEq(disco.revenuePoolOf(ATOM) - poolBefore, sacrificed, "pool delta == sacrificedTotal");
@@ -435,31 +421,27 @@ contract FrontendLensClaimPreviewTest is Test {
     ///         byte-identical to the legacy claim.
     function test_previewClaimRevenue_zeroSacrifice_matchesRealClaim() public {
         vm.prank(ALICE);
-        disco.submitDeposit(ATOM, 0, 100e18, address(0), MANAGER, address(0));
-        _setManagerFee10pct();
+        disco.submitDeposit(ATOM, 0, 100e18, address(0), address(0));
         vm.prank(ALICE);
         disco.setAffiliate(ALICE, AFF, bytes32("ref"));
 
         vm.prank(REVDIST);
         disco.addRevenue(ATOM, 10e18);
 
-        (uint256 grossShare, uint256 mgrFees, uint256 affFees, uint256 userPayout, uint256 sacrificed) =
+        (uint256 grossShare, uint256 affFees, uint256 userPayout, uint256 sacrificed) =
             lens.previewClaimRevenue(address(disco), ALICE, ATOM);
 
         assertEq(grossShare, 10e18);
-        assertEq(mgrFees, 1e18, "full manager fee");
         assertEq(affFees, 1e17, "full affiliate cut");
-        assertEq(userPayout, 89e17, "full residual 10 - 1 - 0.1");
+        assertEq(userPayout, 99e17, "full residual 10 - 0.1");
         assertEq(sacrificed, 0, "nothing sacrificed at r=0");
 
-        uint256 mgrBefore = cdt.balanceOf(MANAGER);
         uint256 affBefore = cdt.balanceOf(AFF);
         uint256 aliceBefore = cdt.balanceOf(ALICE);
         uint256 poolBefore = disco.revenuePoolOf(ATOM);
 
         disco.claimRevenueForUser(ALICE, ATOM);
 
-        assertEq(cdt.balanceOf(MANAGER) - mgrBefore, mgrFees);
         assertEq(cdt.balanceOf(AFF) - affBefore, affFees);
         assertEq(cdt.balanceOf(ALICE) - aliceBefore, userPayout);
         assertEq(disco.revenuePoolOf(ATOM) - poolBefore, sacrificed);
@@ -467,10 +449,9 @@ contract FrontendLensClaimPreviewTest is Test {
 
     /// @notice No deposit ⇒ all-zeros (STEP 1 early-out).
     function test_previewClaimRevenue_noDeposit_returnsZeros() public view {
-        (uint256 g, uint256 m, uint256 a, uint256 u, uint256 s) =
+        (uint256 g, uint256 a, uint256 u, uint256 s) =
             lens.previewClaimRevenue(address(disco), ALICE, ATOM);
         assertEq(g, 0);
-        assertEq(m, 0);
         assertEq(a, 0);
         assertEq(u, 0);
         assertEq(s, 0);

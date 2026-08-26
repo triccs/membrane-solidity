@@ -38,7 +38,9 @@ revenue stream, who acquires MBRN, who gets a borrow discount, and who earns
 loyalty rewards. The credit core CALLS INTO this layer (read-only for
 `SystemDiscounts.getDiscountFor`, write-mostly for `Staking.depositFee`, the
 CDP's `PointsSystem.onDebtAction` hook (`Cdp.sol._notifyPoints`), and
-LtvDisco's `PointsSystem.awardManagerFee` / `awardLenderRevenue` hooks) but
+LtvDisco's `PointsSystem.awardLenderRevenue` / `awardAffiliateFee` hooks —
+`awardManagerFee` DELETED per docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED
+2026-08-23) but
 the layer never calls back into the credit core's mutating paths. The
 directional dependency is enforced at the type level by giving each
 cross-organ peer a settable address (default `address(0)`) instead of a
@@ -751,23 +753,27 @@ Cites `Acquisition.sol:343-370`.
 
 This guarantees `inv_first_deposit_starts_timers`: `window_timers_started ⇒ first_deposit_time_set`.
 
-### 4.3 Three explicit address params on submitDeposit → Disco
+### 4.3 Two explicit address params on submitDeposit → Disco
 
-Port-decision #2 (`Acquisition.sol:25-37`): `submitDeposit` exposes three
-`address` params — `recipient`, `manager`, `affiliate`. Each is either a
-non-zero address or `address(0)` ("None"). The Quint spec used
-`Option[(Addr, Addr)]` tuple-of-options; flattening to three params is more
+Port-decision #2 (`Acquisition.sol:25-37`): `submitDeposit` exposes two
+`address` params — `recipient`, `affiliate`. Each is either a
+non-zero address or `address(0)` ("None"). The former `manager` param is
+DELETED (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 — per-user
+manager machinery removed from the base organs; all per-user management
+consolidates into wrapper-vault families). The Quint spec used
+`Option[(Addr, Addr)]` tuple-of-options; flattening to explicit params is more
 EVM-natural and removes ambiguity at the call site.
 
-The forward to Disco fires iff any of the three is non-zero:
+The forward to Disco fires iff either of the two is non-zero:
 
 ```
-if recipient != 0 || manager != 0 || affiliate != 0:
+if recipient != 0 || affiliate != 0:
     require pc.ltv_disco_contract != 0           else revert NoDiscoConfigured
     ILtvDiscoForAcquisition(pc.ltv_disco_contract).depositOnBehalf(
-        pc.deposit_token, slot=0, amount, recipient, manager, affiliate)
+        pc.deposit_token, slot=0, amount, recipient, affiliate)
 ```
-Cites `Acquisition.sol:395-404`.
+Cites `Acquisition.sol:395-404`. `DepositSubmitted` likewise dropped its
+`manager` arg.
 
 ### 4.4 Clawback semantics
 
@@ -791,7 +797,7 @@ implied burn amount is zero.
 | Entry | Auth | Preconditions | State writes | Postconditions |
 |-------|------|---------------|--------------|----------------|
 | `startAcquisitionWindow()` | owner | — | `currentWindowId += 1`; reset window struct + per-window state; lazy timers off | `inv_window_id_monotone`, `inv_first_deposit_starts_timers` |
-| `submitDeposit(amount, intents, recipient, manager, affiliate)` | open | `amount ≥ minimum_deposit`; if intents nonempty: ratio sum ∈ `[999e15, 1001e15]`; if not first deposit: `now ≤ depEnd` | mutate window total, state, deposit record; optionally forward to Disco | `inv_intent_ratios_well_formed`, `inv_first_deposit_starts_timers` |
+| `submitDeposit(amount, intents, recipient, affiliate)` | open | `amount ≥ minimum_deposit`; if intents nonempty: ratio sum ∈ `[999e15, 1001e15]`; if not first deposit: `now ≤ depEnd` | mutate window total, state, deposit record; optionally forward to Disco | `inv_intent_ratios_well_formed`, `inv_first_deposit_starts_timers` |
 | `withdraw(amount)` | owner of deposit | deposit exists; `amount ≤ d.amount` | shrink window total; shrink or delete deposit; emit clawback flag | `inv_total_deposits_nonneg` |
 | `accruePool(newAccrued, newRate, newBumpRate, poolMaxed)` | open (keeper) | `newRate ≤ max_bump_rate ∨ newRate ≤ current_acquisition_rate`; `newBumpRate ≤ max_bump_rate` | update model state; `acquisitionHistoryLen += 1` (capped at 365) | wired tail: `_assertCheapInvariants()` + `_assertAcquisitionRateAssurance()` |
 | `claim(windowId, userOverride)` | open (or user) | deposit exists; `now ≥ d.vested_at` | delete deposit; `Tokenfactory.mint(mbrn, user, claimAmount)` if > 0 | wired tail |
@@ -963,15 +969,18 @@ oracle calls — every feeder is already CDT-denominated at its source.
 |---|---|---|---|---|
 | `Borrower` | debt retired while a position is in a volatility window | `Cdp.sol` → `PointsSystem.onDebtAction` (see §6.3) | `_settle` → `_accrue(Borrower, owner, retired)` (`PointsSystem.sol:466-478`) | **No** — calls `_accrue` directly, not `_accrueFee`; no fee to give up |
 | `Borrower` | Cdp interest-forward affiliate carve (owner ruling 2026-08-20) | `Cdp.sol.forwardInterestRevenue` (§6.2bis) | `awardAffiliateFee(affiliate, cut, Class.Borrower)` | Yes |
-| `Lender` | LtvDisco depositor revenue residual | `LtvDisco.sol` `_claimRevenueInternal` STEP 4 (`LtvDisco.sol:1399-1426`) | `awardLenderRevenue(lender, dollarValue)` (`PointsSystem.sol:357-362`) | Yes |
+| `Lender` | LtvDisco depositor revenue residual | `LtvDisco.sol` `_claimRevenueInternal` STEP 3 (`LtvDisco.sol:1399-1426`) | `awardLenderRevenue(lender, dollarValue)` (`PointsSystem.sol:357-362`) | Yes |
 | `Lender` | Transmuter realized tranche share-price appreciation at exit (owner ruling 2026-08-20, POINTS ONLY) | `Transmuter.sol._realizeAppreciation` (§6.2bis; full spec `specs/verbose/02-tranche-disco-revenue.md` §3.3bis) | `awardLenderRevenue(depositor, realized)` + `awardAffiliateFee(affiliate, realized × fee, Class.Lender)` per registered affiliate | Yes — plus the SEPARATE continuous sacrifice-settlement award at every touch point (`02-tranche-disco-revenue.md` §3.3ter) |
-| `RiskManager` | LtvDisco manager fee | `LtvDisco.sol` `_claimRevenueInternal` STEP 2 (`LtvDisco.sol:1326-1358`) | `awardManagerFee(manager, dollarValue)` (`PointsSystem.sol:346-351`) | Yes |
+| ~~`RiskManager`~~ | ~~LtvDisco manager fee~~ | **DELETED** — `awardManagerFee` removed from PointsSystem AND `IPointsAwardable` (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 — per-user manager machinery removed from the base organs) | ~~`awardManagerFee`~~ | — |
 | `RiskManager` | curator fee settled by a listed `CuratorVault` | `CuratorVault.settleProtocolPayment` curator leg (§10.1 in `specs/verbose/00-protocol-architecture.md`) | `awardCuratorFee(curator, dollarValue)` (`PointsSystem.sol:382-390`) | Yes |
 | `RiskManager` | curator's OWN affiliate leg, a declared share of the curator's own fee (owner ruling 2026-08-20) | `CuratorVault.settleProtocolPayment` affiliate leg (`CuratorVault.sol:569-604`, §6.2bis) | `awardAffiliateFee(affiliate, affCut × scale, Class.RiskManager)` | Yes |
 
-`RiskManager` now spans both LtvDisco managers and bonded curators
-(owner ruling 2026-08-19: "curator is risk management class") — the
-prior "TBD, separate workstream" note for curators is resolved.
+`RiskManager` now accrues ONLY via `awardCuratorFee` (bonded curators)
+plus RiskManager-class affiliate legs (owner ruling 2026-08-19: "curator
+is risk management class") — the prior "TBD, separate workstream" note for
+curators is resolved. The former LtvDisco per-user manager-fee leg is
+DELETED (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 —
+per-user manager machinery removed from the base organs).
 
 **Affiliates earn weight by fee value, in the CLASS of the actor whose
 activity generated the fee** (owner ruling 2026-08-19: "affiliates
@@ -991,8 +1000,8 @@ now gates on `msg.sender ∈ {ltvDisco, cdp, transmuter}` (three immutable
 one-shot-wired peers) **OR** `curatorRegistry.isListed(msg.sender)` — the
 same audited-template trust root `awardCuratorFee` uses, since the
 curator-affiliate caller set (listed vaults) is open-ended by design
-(`PointsSystem.sol:390-396`). `LtvDisco.sol` STEP 3 (`:1360-1397`) pays
-the affiliate split in CDT exactly as before and passes
+(`PointsSystem.sol:390-396`). `LtvDisco.sol`'s affiliate-split STEP
+(`:1360-1397`) pays the affiliate split in CDT exactly as before and passes
 `PointsSystem.Class.Lender` (`LtvDisco.sol:1382-1389`): the fee comes
 out of a depositor's revenue claim, so the affiliate earns Lender-class
 weight, same class as the depositor it is skimming from. The two
@@ -1022,7 +1031,10 @@ row, individually), and `CuratorVault`'s `awardCuratorFee` /
 `awardAffiliateFee` calls are all wrapped in `try/catch` and never
 revert the underlying revenue/payment flow. LtvDisco emits
 `PointsCreditFailed(user, amount, isManager)` on failure
-(`LtvDisco.sol:1352-1354, 1389-1391`); `CuratorVault` silently swallows
+(`LtvDisco.sol:1352-1354, 1389-1391`) — the event is retained but
+`isManager` is now ALWAYS `false` (the manager leg is DELETED per
+docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23); `CuratorVault`
+silently swallows
 the failure (`CuratorVault.sol:596-603`) since both fee legs have
 already paid regardless of whether points credit succeeds; Cdp swallows
 per-row failures inside `forwardInterestRevenue`'s own outer
@@ -1215,9 +1227,10 @@ function _accrueFee(Class class_, address user, uint256 dollarValue) private {
     _accrue(class_, user, weighted);
 }
 ```
-`awardManagerFee`, `awardLenderRevenue`, `awardAffiliateFee`, and
+`awardLenderRevenue`, `awardAffiliateFee`, and
 `awardCuratorFee` all route through `_accrueFee` — every fee-backed
-hook in §6.2's table is in scope (see the table's new "Sacrifice-
+hook in §6.2's table is in scope (`awardManagerFee` DELETED per
+docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23) (see the table's new "Sacrifice-
 multiplied?" column). `onDebtAction`'s Borrower-class
 volatility-window award (§6.3) calls `_accrue` directly, bypassing
 `_accrueFee` entirely — **the borrower-exemption rationale**: that
@@ -1251,7 +1264,7 @@ elect a bad `r` for themselves.
 **Forgone fees boost others at the payer's OWN pool**, never a shared
 protocol account — see each organ's own spec for the mechanics:
 LtvDisco folds sacrificed CDT back into `revenuePoolOf[asset]` (STEP
-4.5); Cdp lets the sacrificed share ride the `residual` sent to the
+3.5); Cdp lets the sacrificed share ride the `residual` sent to the
 `RevenueDistributor`; CuratorVault simply does not debit `idleLedger`
 for the sacrificed share, so it stays in `totalAssets()` and backs the
 share price; Transmuter burns VT worth the sacrificed value without
@@ -1290,7 +1303,8 @@ all fixed once:
 curator-fee award hook) is deployer-gated and callable exactly once
 (`cdp != address(0)` guards re-entry into wiring). After it runs, the
 contract has **no privileged surface at all** — `onDebtAction` is
-`NotCdp`-gated, `awardManagerFee` is `NotLtvDisco`-gated,
+`NotCdp`-gated (`awardManagerFee` DELETED per docs/CURATOR-INCENTIVE-ALIGNMENT.md
+§6, RULED 2026-08-23),
 `awardLenderRevenue` is gated on `msg.sender ∈ {ltvDisco, transmuter}`
 (§6.2), `awardAffiliateFee` is `NotAffiliateSource`-gated on
 `{ltvDisco, cdp, transmuter}` **or** `curatorRegistry.isListed(msg.sender)`
@@ -1646,13 +1660,14 @@ interface ILtvDiscoForAcquisition {
         uint256 slot,
         uint256 amount,
         address recipient,
-        address manager,
         address affiliate
     ) external returns (uint256 depositId);
 }
 ```
+The `manager` param is DELETED (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED
+2026-08-23 — per-user manager machinery removed from the base organs).
 
-`submitDeposit` forwards into Disco synchronously when any of the three address params is non-zero. The deposit's `disco_deposit_id_set` flag is the linchpin of the clawback predicate (§4.4).
+`submitDeposit` forwards into Disco synchronously when either of the two address params is non-zero. The deposit's `disco_deposit_id_set` flag is the linchpin of the clawback predicate (§4.4).
 
 ### 9.5 PointsSystem ← {CDP, LtvDisco, Transmuter, listed CuratorVaults}, PointsSystem → VolatilityTracker
 
@@ -1661,9 +1676,11 @@ immutable one-shot peers plus one open-ended trust-rooted set call into
 `PointsSystem` now (§6.2/§6.2bis): `Cdp.sol` calls `onDebtAction`
 (`IPointsDebtSource`, `PointsSystem.sol:54-61`), `NotCdp`-gated, AND
 (new) `awardAffiliateFee` from `forwardInterestRevenue`'s affiliate
-carve, `Class.Borrower`; `LtvDisco.sol` calls `awardManagerFee` /
+carve, `Class.Borrower`; `LtvDisco.sol` calls
 `awardLenderRevenue` / `awardAffiliateFee` (`IPointsAwardable`,
-`PointsSystem.sol:21-47`), all gated on the immutable `ltvDisco` peer;
+`PointsSystem.sol:21-47`), all gated on the immutable `ltvDisco` peer
+(`awardManagerFee` DELETED from the contract AND `IPointsAwardable` per
+docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23);
 `Transmuter.sol` (new) calls `awardLenderRevenue` / `awardAffiliateFee`
 from `_realizeAppreciation` on every share-burning exit
 (`exitVault`/`drawForLiquidation`/`repayUserDebt`), `Class.Lender`,
@@ -1862,17 +1879,17 @@ straight-line arithmetic), **moderate** (cross-organ read + inductive),
 | VO-D1 | `getDiscountFor(u) ≤ 1e18` (timed-window discount is the only nonzero path) | `getDiscountFor` | trivial |
 | VO-D3 | `setDiscountPeriod` produces `endTime = start + hours * 3600` (OQ#6) | `setDiscountPeriod` | trivial |
 | VO-D4 | `clearDiscountPeriod` requires past expiry | `clearDiscountPeriod` | trivial |
-| VO-P1 | `classWeight[e][c] == Σ_u userWeight[e][c][u]` after every `_accrue` | `onDebtAction`/`_settle`, `awardManagerFee`, `awardLenderRevenue` | moderate |
+| VO-P1 | `classWeight[e][c] == Σ_u userWeight[e][c][u]` after every `_accrue` | `onDebtAction`/`_settle`, `awardLenderRevenue` (`awardManagerFee` DELETED — §6, RULED 2026-08-23) | moderate |
 | VO-P2 | `claim` never pays more than `mulRatio(CLASS_BUDGET, w, total)`; per-`(epoch,class)` sum over all claimants ≤ `CLASS_BUDGET` | `claim` | routine |
 | VO-P3 | `claim` zeroes `userWeight` before minting (no double-claim / no reentrant double-pay) | `claim` | trivial |
-| VO-P4 | `onDebtAction` restricted to `cdp`; `awardManagerFee`/`awardLenderRevenue` restricted to `ltvDisco` | `onDebtAction`, `awardManagerFee`, `awardLenderRevenue` | trivial |
+| VO-P4 | `onDebtAction` restricted to `cdp`; `awardLenderRevenue` restricted to `ltvDisco` (`awardManagerFee` DELETED — §6, RULED 2026-08-23) | `onDebtAction`, `awardLenderRevenue` | trivial |
 | VO-P5 | Window entry snapshots pre-action debt exactly once per continuous in-window streak; exit clears unconditionally and awards iff `initialDebt > currentDebt` | `onDebtAction`, `settleWindow`, `_settle` | moderate |
 | VO-P6 | `initialize` is deployer-gated and callable exactly once; no privileged surface exists afterward | `initialize` | trivial |
 | VO-X1 | Cross-organ: Governance pulling `votingPowerOf` from Staking returns a stake-weighted value | `IStakingVotingPower.votingPowerOf`, `Staking.votePower` | moderate |
 | VO-X2 | (retired Phase O Stream 7) SystemDiscounts no longer pulls from Staking; the cross-organ obligation is moot. | — | — |
 | VO-X3 | Cross-organ: Acquisition's Disco-forward in `submitDeposit` cannot re-enter Acquisition's state-mutating paths | `submitDeposit`, `ILtvDiscoForAcquisition.depositOnBehalf` | hard |
 | VO-X4 | Cross-organ: Vesting forwarders cannot bypass `isRecipient` gate by reentry | `claimFeesForRecipient`, `submitProposal`, `castVote` | hard |
-| VO-X5 | Cross-organ: PointsSystem award/hook paths do not require `nonReentrant` because the `NotCdp`/`NotLtvDisco` gate guarantees the caller is the one wired protocol contract — formalize that the gate is the proof obligation, not reentry. The caller (`Cdp.sol._notifyPoints`, `LtvDisco.sol` STEP 2/STEP 4) wraps the call in `try/catch` regardless, so a PointsSystem-side revert cannot propagate. | `onDebtAction`, `awardManagerFee`, `awardLenderRevenue` | hard |
+| VO-X5 | Cross-organ: PointsSystem award/hook paths do not require `nonReentrant` because the `NotCdp`/`NotLtvDisco` gate guarantees the caller is the one wired protocol contract — formalize that the gate is the proof obligation, not reentry. The caller (`Cdp.sol._notifyPoints`, `LtvDisco.sol` STEP 2/STEP 3) wraps the call in `try/catch` regardless, so a PointsSystem-side revert cannot propagate. (`awardManagerFee` DELETED — §6, RULED 2026-08-23.) | `onDebtAction`, `awardLenderRevenue` | hard |
 | VO-X6 | Cross-organ: Acquisition rate-assurance with the Transmuter is a one-step bisimulation: every Acquisition `submitDeposit/withdraw` is mirrored by a Transmuter `acquisitionDepositTotal` write within the same transaction | `submitDeposit`, `withdraw`, `_assertAcquisitionRateAssurance` | hard |
 | VO-X7 | Cross-organ: `PointsSystem.onDebtAction` reads `totalDebt` as the CDP's pre-mutation debt (accrue-then-hook-then-mutate ordering in `repay`/`increaseDebt`×2), so a single tx cannot inflate its own window snapshot | `Cdp.sol` repay/increaseDebt call sites, `PointsSystem.onDebtAction` | moderate |
 | VO-X8 | Cross-organ: `PointsSystem.onDebtAction`/`settleWindow` crank `VolatilityTracker.observeMany` before reading the predicate, so a stale (never-sampled) asset cannot silently gate a window closed | `onDebtAction`, `settleWindow`, `VolatilityTracker.observeMany` | routine |

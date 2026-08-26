@@ -53,8 +53,6 @@ contract MockDiscoPoints {
     mapping(address => mapping(PointsSystem.Class => uint256)) public sacrificeRatioWad;
 
     // Award recorders (asserting the FULL pre-sacrifice values keep flowing).
-    address public lastManager;
-    uint256 public lastManagerValue;
     address public lastLender;
     uint256 public lastLenderValue;
     address public lastAffiliate;
@@ -63,11 +61,6 @@ contract MockDiscoPoints {
 
     function setSacrifice(address user, PointsSystem.Class class_, uint256 r) external {
         sacrificeRatioWad[user][class_] = r;
-    }
-
-    function awardManagerFee(address manager, uint256 dollarValue) external {
-        lastManager = manager;
-        lastManagerValue = dollarValue;
     }
 
     function awardLenderRevenue(address lender, uint256 dollarValue) external {
@@ -95,7 +88,6 @@ contract LtvDiscoTest is Test {
     address internal constant GOV = address(0xB0B);
     address internal constant ALICE = address(0xA1);
     address internal constant BOB = address(0xB2);
-    address internal constant MANAGER = address(0xCAFE);
     address internal constant ACQ = address(0xACC);
     address internal constant REVDIST = address(0xDEC);
     address internal constant BUYER = address(0xBEEF);
@@ -237,7 +229,7 @@ contract LtvDiscoTest is Test {
 
     function test_submitDeposit_creates_deposit_and_indexes() public {
         vm.prank(ALICE);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, address(0), MANAGER, address(0));
+        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, address(0), address(0));
 
         assertEq(disco.assetTotalMbrn(ATOM), 100e18);
         assertEq(disco.assetTotalVT(ATOM), 100e18);
@@ -247,57 +239,18 @@ contract LtvDiscoTest is Test {
         // user_deposits index.
         assertEq(disco.userDepositKeysLength(ALICE, ATOM), 1);
         assertEq(disco.userDepositKeysAt(ALICE, ATOM, 0), key);
-
-        // managed_deposits index.
-        assertEq(disco.managedDepositKeysLength(MANAGER), 1);
-    }
-
-    // -----------------------------------------------------------------
-    // HP-40 skin-in-the-game metric (W5)
-    // -----------------------------------------------------------------
-
-    function test_managerSkin_ownAndManagedTvlAndRatio() public {
-        // Fund MANAGER so it can stake its OWN capital under its management.
-        vm.prank(OWNER);
-        mbrn.mint(MANAGER, 1_000_000e18);
-        vm.prank(MANAGER);
-        mbrn.approve(address(disco), type(uint256).max);
-
-        // MANAGER stakes 100 of its own capital (user==manager ⇒ counts as skin).
-        vm.prank(MANAGER);
-        bytes32 ownKey = disco.submitDeposit(ATOM, 0, 100e18, address(0), MANAGER, address(0));
-        // ALICE stakes 300 under MANAGER (managed TVL, NOT the manager's skin).
-        vm.prank(ALICE);
-        bytes32 aliceKey = disco.submitDeposit(ATOM, 0, 300e18, address(0), MANAGER, address(0));
-
-        FrontendLens lens = new FrontendLens(address(0), address(0), address(0));
-        (uint256 own, uint256 tvl, uint256 skin) = lens.managerSkin(address(disco), MANAGER);
-        uint256 ownExp = disco.depositBalanceOf(ownKey);
-        uint256 tvlExp = ownExp + disco.depositBalanceOf(aliceKey);
-        assertEq(own, ownExp, "own capital = manager's own deposit");
-        assertEq(tvl, tvlExp, "managed TVL = all managed deposits");
-        assertEq(skin, (ownExp * 1e18) / tvlExp, "skin = own/managed WAD");
-        assertApproxEqAbs(skin, 25e16, 1e12, "100/400 == 25%");
-    }
-
-    function test_managerSkin_zeroWhenManagesNothing() public {
-        FrontendLens lens = new FrontendLens(address(0), address(0), address(0));
-        (uint256 own, uint256 tvl, uint256 skin) = lens.managerSkin(address(disco), BOB);
-        assertEq(own, 0);
-        assertEq(tvl, 0);
-        assertEq(skin, 0, "no managed TVL => ratio 0, not a divide-by-zero");
     }
 
     function test_submitDeposit_reverts_below_minimum() public {
         vm.prank(ALICE);
         vm.expectRevert(abi.encodeWithSelector(LtvDisco.BelowMinimumDeposit.selector, 1e17, 1e18));
-        disco.submitDeposit(ATOM, 0, 1e17, address(0), address(0), address(0));
+        disco.submitDeposit(ATOM, 0, 1e17, address(0), address(0));
     }
 
     function test_submitDeposit_reverts_zero_amount() public {
         vm.prank(ALICE);
         vm.expectRevert(LtvDisco.ZeroAmount.selector);
-        disco.submitDeposit(ATOM, 0, 0, address(0), address(0), address(0));
+        disco.submitDeposit(ATOM, 0, 0, address(0), address(0));
     }
 
     function test_submitDeposit_reverts_when_asset_frozen() public {
@@ -306,16 +259,16 @@ contract LtvDiscoTest is Test {
         disco.queueAuction(ATOM, 50e18);
         vm.prank(ALICE);
         vm.expectRevert(abi.encodeWithSelector(LtvDisco.AssetFrozenForAuction.selector, ATOM));
-        disco.submitDeposit(ATOM, 0, 100e18, address(0), address(0), address(0));
+        disco.submitDeposit(ATOM, 0, 100e18, address(0), address(0));
     }
 
     function test_submitDeposit_user_param_owns_deposit() public {
         vm.prank(ALICE);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, BOB, address(0), address(0));
-        // 8-tuple after audit LTV-Mn-03 removed the unused `compoundClaims`
-        // slot. Order: user, manager, depositor, revenueDestination,
-        // vaultTokens, lastClaimedAt, startTime, exists.
-        (address user,,,, uint256 vt,,, bool exists) = disco.backingDeposits(key);
+        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, BOB, address(0));
+        // 7-tuple after the manager role was removed. Order: user,
+        // depositor, revenueDestination, vaultTokens, lastClaimedAt,
+        // startTime, exists.
+        (address user,,, uint256 vt,,, bool exists) = disco.backingDeposits(key);
         assertEq(user, BOB);
         assertEq(vt, 100e18);
         assertTrue(exists);
@@ -397,9 +350,9 @@ contract LtvDiscoTest is Test {
         bytes32 reqKey = disco.requestUnstake(key, 100e18);
         vm.warp(block.timestamp + 14 days + 1);
         disco.completeUnstake(reqKey);
-        // 8-tuple after audit LTV-Mn-03 removed `compoundClaims`. The
-        // `exists` field is now at position 8 (zero-indexed: 7).
-        (,,,,,,, bool exists) = disco.backingDeposits(key);
+        // 7-tuple after the manager role was removed. The `exists` field
+        // is now at position 7 (zero-indexed: 6).
+        (,,,,,, bool exists) = disco.backingDeposits(key);
         assertFalse(exists);
         assertEq(disco.userDepositKeysLength(ALICE, ATOM), 0);
     }
@@ -468,7 +421,7 @@ contract LtvDiscoTest is Test {
     function test_acquisitionUnstake_bypasses_cooldown() public {
         // Acquisition deposits on behalf of ALICE.
         vm.prank(ACQ);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0), address(0));
+        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0));
 
         uint256 prevBal = mbrn.balanceOf(ACQ);
         vm.prank(ACQ);
@@ -478,7 +431,7 @@ contract LtvDiscoTest is Test {
 
     function test_acquisitionUnstake_reverts_when_not_acquisition() public {
         vm.prank(ACQ);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0), address(0));
+        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0));
         vm.prank(ALICE);
         vm.expectRevert(LtvDisco.NotAcquisition.selector);
         disco.acquisitionUnstake(key, 100e18);
@@ -486,7 +439,7 @@ contract LtvDiscoTest is Test {
 
     function test_acquisitionUnstake_reverts_when_frozen() public {
         vm.prank(ACQ);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0), address(0));
+        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0));
         vm.prank(address(cdp));
         disco.queueAuction(ATOM, 50e18);
         vm.prank(ACQ);
@@ -496,7 +449,7 @@ contract LtvDiscoTest is Test {
 
     function test_acquisitionUnstake_reverts_zero() public {
         vm.prank(ACQ);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0), address(0));
+        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0));
         vm.prank(ACQ);
         vm.expectRevert(LtvDisco.ZeroAmount.selector);
         disco.acquisitionUnstake(key, 0);
@@ -519,12 +472,12 @@ contract LtvDiscoTest is Test {
     function test_depositOnBehalf_reverts_when_not_acquisition() public {
         vm.prank(ALICE);
         vm.expectRevert(LtvDisco.NotAcquisition.selector);
-        disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, address(0), address(0));
+        disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, address(0));
     }
 
     function test_depositOnBehalf_routes_through_submit() public {
         vm.prank(ACQ);
-        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, MANAGER, address(0));
+        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, address(0));
         assertGt(id, 0);
         assertEq(disco.userDepositKeysLength(ALICE, ATOM), 1);
         assertEq(disco.assetTotalMbrn(ATOM), 100e18);
@@ -616,73 +569,6 @@ contract LtvDiscoTest is Test {
     function test_requestLowerLTVMove_reverts_unknown_deposit() public {
         vm.expectRevert(abi.encodeWithSelector(LtvDisco.DepositMissing.selector, bytes32("nope")));
         disco.requestLowerLTVMove(bytes32("nope"), ATOM, 0, 1, 50e18);
-    }
-
-    // -----------------------------------------------------------------
-    // Manager fee
-    // -----------------------------------------------------------------
-
-    function test_manager_fee_decrease_instant() public {
-        vm.prank(MANAGER);
-        disco.requestManagerFeeChange(0); // already 0; no-op decrease
-        assertEq(disco.managerFee(MANAGER), 0);
-
-        // Set up a > 0 baseline by going through the timelock path first.
-        vm.prank(MANAGER);
-        disco.requestManagerFeeChange(10e16);
-        vm.warp(block.timestamp + 14 days + 1);
-        disco.executeManagerFeeChange(MANAGER);
-        assertEq(disco.managerFee(MANAGER), 10e16);
-
-        // Decrease applies instantly.
-        vm.prank(MANAGER);
-        disco.requestManagerFeeChange(5e16);
-        assertEq(disco.managerFee(MANAGER), 5e16);
-    }
-
-    function test_manager_fee_increase_timelocked() public {
-        vm.prank(MANAGER);
-        disco.requestManagerFeeChange(10e16);
-        // Not yet applied.
-        assertEq(disco.managerFee(MANAGER), 0);
-        // Cannot replay request.
-        vm.prank(MANAGER);
-        vm.expectRevert(abi.encodeWithSelector(LtvDisco.PendingFeeChangeExists.selector, MANAGER));
-        disco.requestManagerFeeChange(15e16);
-    }
-
-    function test_manager_fee_change_above_cap_reverts() public {
-        vm.prank(MANAGER);
-        vm.expectRevert(abi.encodeWithSelector(LtvDisco.FeeAboveCap.selector, 30e16, 25e16));
-        disco.requestManagerFeeChange(30e16);
-    }
-
-    function test_executeManagerFeeChange_reverts_no_pending() public {
-        vm.expectRevert(abi.encodeWithSelector(LtvDisco.PendingFeeChangeMissing.selector, MANAGER));
-        disco.executeManagerFeeChange(MANAGER);
-    }
-
-    function test_executeManagerFeeChange_reverts_before_window() public {
-        vm.prank(MANAGER);
-        disco.requestManagerFeeChange(10e16);
-        vm.expectRevert();
-        disco.executeManagerFeeChange(MANAGER);
-    }
-
-    function test_cancelManagerFeeChange_clears() public {
-        vm.prank(MANAGER);
-        disco.requestManagerFeeChange(10e16);
-        vm.prank(MANAGER);
-        disco.cancelManagerFeeChange();
-        // Re-request now succeeds.
-        vm.prank(MANAGER);
-        disco.requestManagerFeeChange(10e16);
-    }
-
-    function test_cancelManagerFeeChange_reverts_no_pending() public {
-        vm.prank(MANAGER);
-        vm.expectRevert(abi.encodeWithSelector(LtvDisco.PendingFeeChangeMissing.selector, MANAGER));
-        disco.cancelManagerFeeChange();
     }
 
     // -----------------------------------------------------------------
@@ -1062,7 +948,7 @@ contract LtvDiscoTest is Test {
 
     function test_freeze_blocks_acquisitionUnstake() public {
         vm.prank(ACQ);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0), address(0));
+        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0));
         vm.prank(address(cdp));
         disco.queueAuction(ATOM, 50e18);
         vm.prank(ACQ);
@@ -1076,7 +962,7 @@ contract LtvDiscoTest is Test {
         disco.queueAuction(ATOM, 50e18);
         vm.prank(ALICE);
         vm.expectRevert(abi.encodeWithSelector(LtvDisco.AssetFrozenForAuction.selector, ATOM));
-        disco.submitDeposit(ATOM, 0, 100e18, address(0), address(0), address(0));
+        disco.submitDeposit(ATOM, 0, 100e18, address(0), address(0));
     }
 
     function test_freeze_other_assets_remain_liquid() public {
@@ -1377,48 +1263,6 @@ contract LtvDiscoTest is Test {
         assertEq(disco.userBalanceOf(ALICE, ATOM), 0);
     }
 
-    /// @notice LtvDisco.sol:973-979 — `_attachManager` array indexing path
-    ///         AND LtvDisco.sol:982-996/1016 — `_detachManager` array-removal
-    ///         loop. Both are exercised end-to-end by depositing with a
-    ///         non-zero MANAGER and then completely unstaking the deposit
-    ///         (which routes through `_removeDeposit` → `_detachManager`).
-    function test_managed_deposit_attach_and_detach_lifecycle() public {
-        // Submit with MANAGER set ⇒ _attachManager invoked (line 974 false +
-        // 975 true branches).
-        vm.prank(ALICE);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, address(0), MANAGER, address(0));
-        assertEq(disco.managedDepositKeysLength(MANAGER), 1);
-        assertEq(disco.managedDepositKeysAt(MANAGER, 0), key);
-
-        // Drain it ⇒ _removeDeposit ⇒ mgr != 0 path (line 1016 true) ⇒
-        // _detachManager strips MANAGER's array entry (line 990 true).
-        vm.prank(ALICE);
-        bytes32 reqKey = disco.requestUnstake(key, 100e18);
-        skip(14 days + 1);
-        disco.completeUnstake(reqKey);
-        assertEq(disco.managedDepositKeysLength(MANAGER), 0);
-    }
-
-    /// @notice LtvDisco.sol:990 — `_detachManager` walks the manager's
-    ///         deposit array and swap-pops the matching key. Multi-deposit
-    ///         scenario forces the inner-loop hit beyond index 0.
-    function test_detachManager_removes_middle_entry_in_array() public {
-        vm.prank(ALICE);
-        bytes32 keyA = disco.submitDeposit(ATOM, 0, 100e18, address(0), MANAGER, address(0));
-        vm.prank(ALICE);
-        bytes32 keyB = disco.submitDeposit(OSMO, 0, 100e18, address(0), MANAGER, address(0));
-        assertEq(disco.managedDepositKeysLength(MANAGER), 2);
-
-        // Drain the first one ⇒ swap-pop in _detachManager.
-        vm.prank(ALICE);
-        bytes32 reqKey = disco.requestUnstake(keyA, 100e18);
-        skip(14 days + 1);
-        disco.completeUnstake(reqKey);
-
-        assertEq(disco.managedDepositKeysLength(MANAGER), 1);
-        assertEq(disco.managedDepositKeysAt(MANAGER, 0), keyB);
-    }
-
     /// @notice LtvDisco.sol:833 — happy path of the `mbrnAmount <=
     ///         assetTotalMbrn` true branch is already exercised by the
     ///         existing slash test; this test pins the equality boundary
@@ -1433,20 +1277,6 @@ contract LtvDiscoTest is Test {
         vm.prank(address(auction));
         disco.sendMBRNForSale(ATOM, 50e18, BUYER);
         assertEq(disco.assetTotalMbrn(ATOM), 0);
-    }
-
-    /// @notice LtvDisco.sol:982 / 974 — guard: passing address(0) into the
-    ///         attach/detach helpers is a no-op. The internal helpers are
-    ///         private, so we can only reach the `manager == address(0)`
-    ///         branch by going through `submitDeposit(... manager=0 ...)`,
-    ///         which bypasses _attachManager via line 456. We pin the
-    ///         externally observable consequence: no managed-key entry is
-    ///         created and the `_managedDepositKeys[address(0)]` array
-    ///         remains empty.
-    function test_submitDeposit_with_zero_manager_skips_attach() public {
-        vm.prank(ALICE);
-        disco.submitDeposit(ATOM, 0, 100e18, address(0), address(0), address(0));
-        assertEq(disco.managedDepositKeysLength(address(0)), 0);
     }
 
     /// @notice LtvDisco.sol:1566-1595 — `clearBadDebtFreeze` is independent
@@ -1543,15 +1373,13 @@ contract LtvDiscoTest is Test {
     }
 
     /// @notice LtvDisco.sol:475-487 — `depositOnBehalf` happy path with
-    ///         non-zero recipient AND non-zero manager AND non-zero
-    ///         affiliate (every parameter populated, mirrors the Some/Some
-    ///         /Some Quint variant).
-    function test_depositOnBehalf_with_recipient_manager_and_affiliate() public {
+    ///         non-zero recipient AND non-zero affiliate (every parameter
+    ///         populated, mirrors the Some/Some Quint variant).
+    function test_depositOnBehalf_with_recipient_and_affiliate() public {
         vm.prank(ACQ);
-        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, BOB, MANAGER, address(0xCAFE));
+        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, BOB, address(0xCAFE));
         assertEq(id, 1);
         assertEq(disco.userDepositKeysLength(BOB, ATOM), 1);
-        assertEq(disco.managedDepositKeysLength(MANAGER), 1);
         assertEq(disco.assetTotalMbrn(ATOM), 100e18);
     }
 
@@ -1568,7 +1396,7 @@ contract LtvDiscoTest is Test {
         vm.expectEmit(true, true, false, true, address(disco));
         emit LtvDisco.AffiliateSet(ALICE, AFF, bytes32(0));
         vm.prank(ACQ);
-        disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, MANAGER, AFF);
+        disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, AFF);
 
         assertEq(disco.affiliateCountOf(ALICE), 1, "affiliate registered for the recipient");
         LtvDisco.AffiliateData memory a = disco.affiliateAt(ALICE, 0);
@@ -1579,17 +1407,17 @@ contract LtvDiscoTest is Test {
 
     function test_depositOnBehalf_dedupes_affiliate_on_second_deposit() public {
         vm.prank(ACQ);
-        disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, MANAGER, AFF);
+        disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, AFF);
         // Same affiliate again for the same recipient ⇒ no duplicate row.
         vm.prank(ACQ);
-        disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, MANAGER, AFF);
+        disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, AFF);
         assertEq(disco.affiliateCountOf(ALICE), 1, "affiliate not duplicated");
     }
 
     function test_depositOnBehalf_self_referral_skipped() public {
         // affiliate == recipient ⇒ silently skipped, deposit still succeeds.
         vm.prank(ACQ);
-        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, MANAGER, ALICE);
+        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, ALICE);
         assertGt(id, 0, "deposit succeeded");
         assertEq(disco.affiliateCountOf(ALICE), 0, "no self-referral registered");
     }
@@ -1606,7 +1434,7 @@ contract LtvDiscoTest is Test {
 
         // A new affiliate at the limit is skipped silently — no revert.
         vm.prank(ACQ);
-        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, MANAGER, AFF);
+        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, AFF);
         assertGt(id, 0, "deposit still succeeded at the limit");
         assertEq(disco.affiliateCountOf(ALICE), limit, "count unchanged, new affiliate skipped");
     }
@@ -1615,10 +1443,9 @@ contract LtvDiscoTest is Test {
         // The deposit accounting is identical whether or not an affiliate is
         // passed (the referral is a pure side-registration).
         vm.prank(ACQ);
-        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, MANAGER, AFF);
+        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, AFF);
         assertEq(id, 1);
         assertEq(disco.userDepositKeysLength(ALICE, ATOM), 1, "deposit key recorded");
-        assertEq(disco.managedDepositKeysLength(MANAGER), 1, "manager attached");
         assertEq(disco.assetTotalMbrn(ATOM), 100e18, "MBRN booked in full");
     }
 
@@ -1660,49 +1487,12 @@ contract LtvDiscoTest is Test {
         cdt.approve(address(sDisco), type(uint256).max);
     }
 
-    /// @dev Timelocked manager-fee increase on the fresh disco (10%).
-    function _setManagerFee10pct() internal {
-        vm.prank(MANAGER);
-        sDisco.requestManagerFeeChange(10e16);
-        vm.warp(block.timestamp + 14 days + 1);
-        sDisco.executeManagerFeeChange(MANAGER);
-    }
-
-    /// @notice Manager at r = 1e18 (full sacrifice): the manager receives 0,
-    ///         the FULL fee folds into revenuePoolOf[asset], the claimant
-    ///         still pays the full fee (does NOT capture the sacrifice), and
-    ///         the points award still passes the full fee value.
-    function test_claim_managerFullSacrifice_foldsFeeToPool() public {
-        _freshDiscoWithPoints();
-        vm.prank(ALICE);
-        sDisco.submitDeposit(ATOM, 0, 100e18, address(0), MANAGER, address(0));
-        _setManagerFee10pct();
-        pts.setSacrifice(MANAGER, PointsSystem.Class.RiskManager, 1e18);
-
-        vm.prank(REVDIST);
-        sDisco.addRevenue(ATOM, 10e18); // fee = 10% ⇒ 1e18
-
-        uint256 aliceBefore = cdt.balanceOf(ALICE);
-        vm.expectEmit(true, false, false, true, address(sDisco));
-        emit LtvDisco.RevenueSacrificed(ATOM, 1e18);
-        sDisco.claimRevenueForUser(ALICE, ATOM);
-
-        assertEq(cdt.balanceOf(MANAGER), 0, "manager receives 0 at full sacrifice");
-        // managerTaken still deducts the FULL fee from the claimant.
-        assertEq(cdt.balanceOf(ALICE) - aliceBefore, 9e18, "claimant does not capture the sacrifice");
-        // revenuePoolOf is a cumulative watermark (claims advance
-        // revenueClaimedOf, they don't decrement the pool): 10 + 1 folded.
-        assertEq(sDisco.revenuePoolOf(ATOM), 11e18, "full fee folded back into the pool");
-        assertEq(pts.lastManagerValue(), 1e18, "points still awarded on the FULL fee");
-        assertEq(pts.lastManager(), MANAGER);
-    }
-
     /// @notice Depositor at r = 5e17: half the residual paid out, half folded
     ///         into the pool; points still on the full residual.
     function test_claim_depositorHalfSacrifice_splitsResidual() public {
         _freshDiscoWithPoints();
         vm.prank(ALICE);
-        sDisco.submitDeposit(ATOM, 0, 100e18, address(0), address(0), address(0));
+        sDisco.submitDeposit(ATOM, 0, 100e18, address(0), address(0));
         pts.setSacrifice(ALICE, PointsSystem.Class.Lender, 5e17);
 
         vm.prank(REVDIST);
@@ -1724,7 +1514,7 @@ contract LtvDiscoTest is Test {
     function test_claim_affiliateHalfSacrifice() public {
         _freshDiscoWithPoints();
         vm.prank(ALICE);
-        sDisco.submitDeposit(ATOM, 0, 100e18, address(0), address(0), address(0));
+        sDisco.submitDeposit(ATOM, 0, 100e18, address(0), address(0));
         vm.prank(ALICE);
         sDisco.setAffiliate(ALICE, AFF, bytes32("ref"));
         pts.setSacrifice(AFF, PointsSystem.Class.Lender, 5e17);
@@ -1750,8 +1540,7 @@ contract LtvDiscoTest is Test {
     function test_claim_zeroSacrifice_identicalOldBehavior() public {
         _freshDiscoWithPoints();
         vm.prank(ALICE);
-        sDisco.submitDeposit(ATOM, 0, 100e18, address(0), MANAGER, address(0));
-        _setManagerFee10pct();
+        sDisco.submitDeposit(ATOM, 0, 100e18, address(0), address(0));
         vm.prank(ALICE);
         sDisco.setAffiliate(ALICE, AFF, bytes32("ref"));
 
@@ -1762,9 +1551,8 @@ contract LtvDiscoTest is Test {
         vm.recordLogs();
         sDisco.claimRevenueForUser(ALICE, ATOM);
 
-        assertEq(cdt.balanceOf(MANAGER), 1e18, "manager fee paid in full");
         assertEq(cdt.balanceOf(AFF), 1e17, "affiliate cut paid in full");
-        assertEq(cdt.balanceOf(ALICE) - aliceBefore, 89e17, "residual 10 - 1 - 0.1 paid in full");
+        assertEq(cdt.balanceOf(ALICE) - aliceBefore, 99e17, "residual 10 - 0.1 paid in full");
         assertEq(sDisco.revenuePoolOf(ATOM), 10e18, "watermark pool unchanged, nothing folded back");
         Vm.Log[] memory logs = vm.getRecordedLogs();
         bytes32 sig = keccak256("RevenueSacrificed(bytes32,uint256)");
@@ -1784,23 +1572,6 @@ contract LtvDiscoTest is Test {
         disco.clearBadDebtFreeze(ATOM, 1000e18); // dramatically over
         assertEq(cdp.callCount(), 0);
         assertFalse(disco.isAssetFrozen(ATOM));
-    }
-
-    /// @notice LtvDisco.sol:457 / 974-979 — `_attachManager` is idempotent
-    ///         when the same `(manager, depositKey)` pair is re-submitted
-    ///         (line 975 false branch — `_managedDepositPresent` already
-    ///         set). Reachable via the unique-key invariant: rather than
-    ///         resubmitting an existing key (impossible by line 432-433),
-    ///         we observe that two distinct deposits under the same MANAGER
-    ///         each push exactly one entry, confirming the present-flag
-    ///         branch returns false on a fresh entry (true branches of 974
-    ///         false + 975 false were already covered).
-    function test_attachManager_distinct_keys_increment_array() public {
-        vm.prank(ALICE);
-        disco.submitDeposit(ATOM, 0, 100e18, address(0), MANAGER, address(0));
-        vm.prank(ALICE);
-        disco.submitDeposit(ATOM, 0, 200e18, address(0), MANAGER, address(0));
-        assertEq(disco.managedDepositKeysLength(MANAGER), 2);
     }
 
     /// @notice LtvDisco.sol:816 — hard-cap defensive revert. We already
@@ -1865,71 +1636,6 @@ contract LtvDiscoTest is Test {
         disco.setAffiliate(ALICE, BOB, bytes32("partner"));
         assertEq(disco.affiliateCountOf(ALICE), 1);
         assertEq(disco.affiliateAt(ALICE, 0).affiliateAddress, BOB);
-    }
-
-    /// @notice REMEDIATION (Pass-B-C-2) regression — `_attachManager`
-    ///         enforces `MAX_MANAGED_DEPOSITS_PER_MANAGER`. Without the
-    ///         cap, a single manager's `_managedDepositKeys` array could
-    ///         grow unboundedly, DoSing the linear scan in
-    ///         `_detachManager` (called from `updateDeposit` /
-    ///         `_removeDeposit`).
-    function test_managedDeposits_RespectCap() public {
-        // The full cap exercise (256 deposits) requires spreading across
-        // multiple users because `MAX_USER_DEPOSITS_PER_ASSET = 100`
-        // bounds the per-(user, asset) count. We use three synthetic
-        // users + a single asset to keep the scenario simple.
-        uint256 cap = disco.MAX_MANAGED_DEPOSITS_PER_MANAGER();
-        assertEq(cap, 256, "cap must match documented bound");
-
-        // Three users × 100 deposits = 300 candidate deposits, plenty
-        // to exhaust the manager cap at 256.
-        address[3] memory users = [address(0xD1), address(0xD2), address(0xD3)];
-        uint256 perUserMax = disco.MAX_USER_DEPOSITS_PER_ASSET(); // 100
-
-        vm.startPrank(OWNER);
-        for (uint256 u = 0; u < users.length; ++u) {
-            mbrn.mint(users[u], perUserMax * 1e18 * 2);
-        }
-        vm.stopPrank();
-
-        for (uint256 u = 0; u < users.length; ++u) {
-            vm.prank(users[u]);
-            mbrn.approve(address(disco), type(uint256).max);
-        }
-
-        // Submit deposits round-robin across the three users until the
-        // manager cap is exactly reached.
-        uint256 filled;
-        uint256 u_;
-        while (filled < cap) {
-            address who = users[u_ % users.length];
-            vm.prank(who);
-            disco.submitDeposit(ATOM, 0, 1e18, who, MANAGER, address(0));
-            ++filled;
-            ++u_;
-        }
-        assertEq(disco.managedDepositKeysLength(MANAGER), cap);
-
-        // One more submission to MANAGER must revert with the cap error,
-        // regardless of which user owns the deposit. Pick a user whose
-        // per-asset count is still below `MAX_USER_DEPOSITS_PER_ASSET`
-        // so the manager-cap revert dominates.
-        // After 256 round-robin distributions across 3 users, counts
-        // are (86, 85, 85). user[1] has 85 ≤ 100 deposits ⇒ safe to add.
-        address overflowUser = users[1];
-        vm.prank(overflowUser);
-        vm.expectRevert(
-            abi.encodeWithSelector(LtvDisco.ManagedDepositLimitExceeded.selector, MANAGER, cap)
-        );
-        disco.submitDeposit(ATOM, 0, 1e18, overflowUser, MANAGER, address(0));
-
-        // A submission with manager=address(0) (unmanaged) is unaffected
-        // by the cap, confirming the gate is per-manager not global.
-        vm.prank(overflowUser);
-        bytes32 unmanagedKey = disco.submitDeposit(ATOM, 0, 1e18, overflowUser, address(0), address(0));
-        assertTrue(unmanagedKey != bytes32(0));
-        // Cap untouched.
-        assertEq(disco.managedDepositKeysLength(MANAGER), cap);
     }
 
     /// @notice REMEDIATION (Pass-B-C-3) regression — the
@@ -1997,6 +1703,6 @@ contract LtvDiscoTest is Test {
 
     function _seed(address from, bytes32 asset, uint256 amount) internal returns (bytes32 key) {
         vm.prank(from);
-        key = disco.submitDeposit(asset, 0, amount, address(0), address(0), address(0));
+        key = disco.submitDeposit(asset, 0, amount, address(0), address(0));
     }
 }

@@ -60,7 +60,7 @@ contract LtvDiscoHandler is Test {
         amount = bound(amount, 1e18, 1e22);
         bytes32 asset = (sel % 2 == 0) ? ATOM : OSMO;
         vm.prank(user);
-        try disco.submitDeposit(asset, 0, amount, address(0), address(0), address(0)) returns (bytes32 k) {
+        try disco.submitDeposit(asset, 0, amount, address(0), address(0)) returns (bytes32 k) {
             _lastDepositKey = k;
             _hasDepositKey = true;
         } catch {}

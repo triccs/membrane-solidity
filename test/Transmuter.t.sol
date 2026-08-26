@@ -30,10 +30,6 @@ contract MockPoints is IPointsAwardable {
         reverts = r;
     }
 
-    function awardManagerFee(address, uint256) external view {
-        if (reverts) revert("points down");
-    }
-
     function awardLenderRevenue(address lender, uint256 v) external {
         if (reverts) revert("points down");
         lenderRevenue[lender] += v;
@@ -107,7 +103,6 @@ contract TransmuterTest is Test {
     address internal constant ALICE = address(0x1111);
     address internal constant BOB = address(0x2222);
     address internal constant CAROL = address(0x3333);
-    address internal constant MGR = address(0x4444);
 
     bytes32 internal constant ASSET = bytes32("eth");
     bytes32 internal constant ASSET2 = bytes32("btc");
@@ -626,8 +621,6 @@ contract TransmuterTest is Test {
 
     function test_requestTrancheUpdate_netZeroOk() public {
         _enter(ALICE, ASSET, false, 100e18);
-        vm.prank(ALICE);
-        tr.setTransmuterManager(MGR);
 
         bytes32[] memory addA = new bytes32[](1);
         bool[] memory addJ = new bool[](1);
@@ -643,14 +636,12 @@ contract TransmuterTest is Test {
         remJ[0] = false;
         remV[0] = 50e18;
 
-        vm.prank(MGR);
+        vm.prank(ALICE);
         tr.requestTrancheUpdate(ALICE, addA, addJ, addV, remA, remJ, remV);
     }
 
     function test_requestTrancheUpdate_revertsOnboarding() public {
         _enter(ALICE, ASSET, false, 100e18);
-        vm.prank(ALICE);
-        tr.setTransmuterManager(MGR);
         collateral.setOnboarding(ASSET, true);
 
         bytes32[] memory addA = new bytes32[](1);
@@ -667,12 +658,14 @@ contract TransmuterTest is Test {
         remJ[0] = false;
         remV[0] = 50e18;
 
-        vm.prank(MGR);
+        vm.prank(ALICE);
         vm.expectRevert();
         tr.requestTrancheUpdate(ALICE, addA, addJ, addV, remA, remJ, remV);
     }
 
-    function test_requestTrancheUpdate_revertsNotManager() public {
+    /// @notice Post-refactor, `requestTrancheUpdate` is user-only: a caller
+    ///         that is not the target `user` reverts `NotIntentOwner`.
+    function test_requestTrancheUpdate_revertsNotOwner() public {
         _enter(ALICE, ASSET, false, 100e18);
         bytes32[] memory addA = new bytes32[](1);
         bool[] memory addJ = new bool[](1);
@@ -681,14 +674,12 @@ contract TransmuterTest is Test {
         bool[] memory remJ = new bool[](1);
         uint256[] memory remV = new uint256[](1);
         vm.prank(BOB);
-        vm.expectRevert();
+        vm.expectRevert(Transmuter.NotIntentOwner.selector);
         tr.requestTrancheUpdate(ALICE, addA, addJ, addV, remA, remJ, remV);
     }
 
     function test_requestTrancheUpdate_revertsNetZero() public {
         _enter(ALICE, ASSET, false, 100e18);
-        vm.prank(ALICE);
-        tr.setTransmuterManager(MGR);
 
         bytes32[] memory addA = new bytes32[](1);
         bool[] memory addJ = new bool[](1);
@@ -704,102 +695,9 @@ contract TransmuterTest is Test {
         remJ[0] = false;
         remV[0] = 30e18; // mismatch
 
-        vm.prank(MGR);
+        vm.prank(ALICE);
         vm.expectRevert();
         tr.requestTrancheUpdate(ALICE, addA, addJ, addV, remA, remJ, remV);
-    }
-
-    // -----------------------------------------------------------------
-    // Manager-fee flow
-    // -----------------------------------------------------------------
-
-    function _bootstrapManagerFee(address mgr, address user, uint256 fee) internal {
-        vm.prank(user);
-        tr.setTransmuterManager(mgr);
-        // Open + execute increase from 0 -> fee.
-        vm.prank(mgr);
-        tr.requestManagerFeeChange(fee);
-        vm.warp(block.timestamp + 14 days + 1);
-        tr.executeManagerFeeChange(mgr);
-    }
-
-    function test_managerFee_decreaseInstant() public {
-        _bootstrapManagerFee(MGR, ALICE, 5e16);
-        assertEq(tr.transmuterManagerFee(MGR), 5e16);
-
-        // Decrease applies instantly.
-        vm.prank(MGR);
-        tr.requestManagerFeeChange(2e16);
-        assertEq(tr.transmuterManagerFee(MGR), 2e16);
-    }
-
-    function test_managerFee_increaseRequiresWindow() public {
-        _bootstrapManagerFee(MGR, ALICE, 2e16);
-
-        // Increase: enters pending state.
-        vm.prank(MGR);
-        tr.requestManagerFeeChange(5e16);
-        assertEq(tr.transmuterManagerFee(MGR), 2e16); // unchanged
-
-        // Cannot execute before unlock.
-        vm.expectRevert();
-        tr.executeManagerFeeChange(MGR);
-
-        // Warp past unlock.
-        vm.warp(block.timestamp + 14 days + 1);
-        tr.executeManagerFeeChange(MGR);
-        assertEq(tr.transmuterManagerFee(MGR), 5e16);
-    }
-
-    function test_managerFee_cancelClearsPending() public {
-        _bootstrapManagerFee(MGR, ALICE, 2e16);
-        vm.prank(MGR);
-        tr.requestManagerFeeChange(5e16);
-        vm.prank(MGR);
-        tr.cancelManagerFeeChange();
-        // After cancel, executing reverts.
-        vm.warp(block.timestamp + 14 days + 1);
-        vm.expectRevert();
-        tr.executeManagerFeeChange(MGR);
-    }
-
-    function test_managerFee_revertsAboveCap() public {
-        vm.prank(ALICE);
-        tr.setTransmuterManager(MGR);
-        vm.prank(MGR);
-        vm.expectRevert();
-        tr.requestManagerFeeChange(2e17); // > max_management_fee (1e17)
-    }
-
-    function test_managerFee_revertsNoUsers() public {
-        vm.prank(MGR);
-        vm.expectRevert();
-        tr.requestManagerFeeChange(1e16);
-    }
-
-    function test_managerFee_revertsExpired() public {
-        _bootstrapManagerFee(MGR, ALICE, 2e16);
-        vm.prank(MGR);
-        tr.requestManagerFeeChange(5e16);
-        // Warp past expire window.
-        vm.warp(block.timestamp + 14 days + 3 days);
-        vm.expectRevert();
-        tr.executeManagerFeeChange(MGR);
-    }
-
-    function test_clearManagerFee_revertsHasUsers() public {
-        vm.prank(ALICE);
-        tr.setTransmuterManager(MGR);
-        vm.expectRevert();
-        tr.clearTransmuterManagerFee(MGR);
-    }
-
-    function test_clearManagerFee_clearsAfterUsersGone() public {
-        _bootstrapManagerFee(MGR, ALICE, 5e16);
-        vm.prank(ALICE);
-        tr.setTransmuterManager(address(0));
-        tr.clearTransmuterManagerFee(MGR);
-        assertEq(tr.transmuterManagerFee(MGR), 0);
     }
 
     // -----------------------------------------------------------------
@@ -932,26 +830,6 @@ contract TransmuterTest is Test {
         Transmuter.TConfig memory cfg = _defaultConfig();
         vm.expectRevert();
         new Transmuter(OWNER, GOV, cfg, IERC20(address(0)), IERC20(address(paired)));
-    }
-
-    function test_setTransmuterManager_swapsBookkeeping() public {
-        vm.prank(ALICE);
-        tr.setTransmuterManager(MGR);
-        assertEq(tr.transmuterManager(ALICE), MGR);
-        assertEq(tr.managedUserCount(MGR), 1);
-
-        // Swap to a different manager.
-        address MGR2 = address(0x5555);
-        vm.prank(ALICE);
-        tr.setTransmuterManager(MGR2);
-        assertEq(tr.managedUserCount(MGR), 0);
-        assertEq(tr.managedUserCount(MGR2), 1);
-
-        // Clear.
-        vm.prank(ALICE);
-        tr.setTransmuterManager(address(0));
-        assertEq(tr.transmuterManager(ALICE), address(0));
-        assertEq(tr.managedUserCount(MGR2), 0);
     }
 
     // -----------------------------------------------------------------
@@ -1115,38 +993,14 @@ contract TransmuterTest is Test {
         tr.exitVault(ALICE, ALICE, a, j, v, Transmuter.WithdrawAs.PROPORTIONAL);
     }
 
-    /// @notice Hits exitVault L688 — manager-binding guard: when an
-    ///         authorized non-self caller (here the CDP, which is also the
-    ///         user's manager) targets a managed user, the manager-as-CDP
-    ///         path is rejected.
-    function test_exitVault_revertsManagerCannotExitForUser() public {
-        _enter(ALICE, ASSET, false, 100e18);
-        // Set ALICE's manager to the CDP address so the auth-OK path is
-        // satisfied (isCdp=true) but the L688 mgr==msg.sender guard fires.
-        vm.prank(ALICE);
-        tr.setTransmuterManager(CDP);
-
-        bytes32[] memory a = new bytes32[](1);
-        bool[] memory j = new bool[](1);
-        uint256[] memory v = new uint256[](1);
-        a[0] = ASSET;
-        j[0] = false;
-        v[0] = 50e18;
-        vm.prank(CDP);
-        vm.expectRevert(Transmuter.NotIntentOwner.selector);
-        tr.exitVault(ALICE, ALICE, a, j, v, Transmuter.WithdrawAs.PROPORTIONAL);
-    }
-
     /// @notice T-1 fix: a net-zero senior→junior reshuffle moves the
     ///         USER's share balance too. The senior tranche correctly
     ///         drains supply because the user's senior balance was 100 and
     ///         is now 0; per-tranche supply matches the user balance.
     function test_exitVault_supplyZeroPath() public {
         _enter(ALICE, ASSET, false, 100e18);
-        vm.prank(ALICE);
-        tr.setTransmuterManager(MGR);
 
-        // Manager removes 100 senior + adds 100 junior → senior supply = 0,
+        // ALICE removes 100 senior + adds 100 junior → senior supply = 0,
         // ALICE senior bal = 0, junior bal = 100.
         bytes32[] memory addA = new bytes32[](1);
         bool[] memory addJ = new bool[](1);
@@ -1161,7 +1015,7 @@ contract TransmuterTest is Test {
         remA[0] = ASSET;
         remJ[0] = false;
         remV[0] = 100e18;
-        vm.prank(MGR);
+        vm.prank(ALICE);
         tr.requestTrancheUpdate(ALICE, addA, addJ, addV, remA, remJ, remV);
 
         (uint256 vts,) = tr.trancheStates(ASSET, false);
@@ -1190,13 +1044,10 @@ contract TransmuterTest is Test {
 
         // BOB deposits 100 senior so the tranche has shared backing.
         _enter(BOB, ASSET, false, 100e18);
-        // BOB sets manager. The manager runs a partial net-zero (50 senior
-        // → 50 junior) so the senior supply drops to 150 while staked stays
-        // at 200 → rate up to 1.33. Supply stays > ACQ's exit amount of 100
-        // so the exit doesn't underflow.
-        vm.prank(BOB);
-        tr.setTransmuterManager(MGR);
-
+        // BOB runs a partial net-zero (50 senior → 50 junior) on his own
+        // position so the senior supply drops to 150 while staked stays at
+        // 200 → rate up to 1.33. Supply stays > ACQ's exit amount of 100 so
+        // the exit doesn't underflow.
         bytes32[] memory addA = new bytes32[](1);
         bool[] memory addJ = new bool[](1);
         uint256[] memory addV = new uint256[](1);
@@ -1210,7 +1061,7 @@ contract TransmuterTest is Test {
         remA[0] = ASSET;
         remJ[0] = false;
         remV[0] = 50e18;
-        vm.prank(MGR);
+        vm.prank(BOB);
         tr.requestTrancheUpdate(BOB, addA, addJ, addV, remA, remJ, remV);
 
         // ACQ exits its 100 shares: stake = 100 * 200 / 150 = 133 > 100
@@ -1223,9 +1074,6 @@ contract TransmuterTest is Test {
     /// @notice Hits requestTrancheUpdate L762 — addAssets/addJunior length
     ///         mismatch.
     function test_requestTrancheUpdate_revertsAddLengthMismatch() public {
-        vm.prank(ALICE);
-        tr.setTransmuterManager(MGR);
-
         bytes32[] memory addA = new bytes32[](2);
         bool[] memory addJ = new bool[](1);
         uint256[] memory addV = new uint256[](2);
@@ -1239,7 +1087,7 @@ contract TransmuterTest is Test {
         bool[] memory remJ = new bool[](0);
         uint256[] memory remV = new uint256[](0);
 
-        vm.prank(MGR);
+        vm.prank(ALICE);
         vm.expectRevert(Transmuter.WindowMalformed.selector);
         tr.requestTrancheUpdate(ALICE, addA, addJ, addV, remA, remJ, remV);
     }
@@ -1247,9 +1095,6 @@ contract TransmuterTest is Test {
     /// @notice Hits requestTrancheUpdate L763 — removeAssets/removeJunior
     ///         length mismatch.
     function test_requestTrancheUpdate_revertsRemoveLengthMismatch() public {
-        vm.prank(ALICE);
-        tr.setTransmuterManager(MGR);
-
         bytes32[] memory addA = new bytes32[](0);
         bool[] memory addJ = new bool[](0);
         uint256[] memory addV = new uint256[](0);
@@ -1263,7 +1108,7 @@ contract TransmuterTest is Test {
         remV[0] = 1;
         remV[1] = 1;
 
-        vm.prank(MGR);
+        vm.prank(ALICE);
         vm.expectRevert(Transmuter.WindowMalformed.selector);
         tr.requestTrancheUpdate(ALICE, addA, addJ, addV, remA, remJ, remV);
     }
@@ -1276,8 +1121,6 @@ contract TransmuterTest is Test {
         // with InsufficientShares (the prior saturating-supply behaviour
         // allowed silent supply manipulation against other holders).
         _enter(ALICE, ASSET, false, 50e18);
-        vm.prank(ALICE);
-        tr.setTransmuterManager(MGR);
 
         bytes32[] memory addA = new bytes32[](1);
         bool[] memory addJ = new bool[](1);
@@ -1293,33 +1136,13 @@ contract TransmuterTest is Test {
         remJ[0] = false;
         remV[0] = 80e18;
 
-        vm.prank(MGR);
+        vm.prank(ALICE);
         vm.expectRevert(); // InsufficientShares(80e18, 50e18)
         tr.requestTrancheUpdate(ALICE, addA, addJ, addV, remA, remJ, remV);
 
         // Original supply preserved (no partial state).
         (uint256 vtsSenior,) = tr.trancheStates(ASSET, false);
         assertEq(vtsSenior, 50e18);
-    }
-
-    /// @notice Hits requestManagerFeeChange L847 — `pendingFeeChange.active`
-    ///         already set → revert when re-requesting an increase.
-    function test_managerFee_revertsPendingAlreadyActive() public {
-        _bootstrapManagerFee(MGR, ALICE, 2e16);
-        // Open an increase request.
-        vm.prank(MGR);
-        tr.requestManagerFeeChange(5e16);
-        // Second increase while the first is pending must revert.
-        vm.prank(MGR);
-        vm.expectRevert(Transmuter.PendingFeeChangeAlreadyActive.selector);
-        tr.requestManagerFeeChange(7e16);
-    }
-
-    /// @notice Hits cancelManagerFeeChange L881 — `!r.active` revert path.
-    function test_cancelManagerFee_revertsWhenNoneActive() public {
-        vm.prank(MGR);
-        vm.expectRevert(Transmuter.NoPendingFeeChange.selector);
-        tr.cancelManagerFeeChange();
     }
 
     /// @notice Hits executeSwitch L924 — IntentNotFound when intent never
@@ -1462,11 +1285,9 @@ contract TransmuterTest is Test {
         _enter(ALICE, ASSET, false, 100e18);
         // Bootstrap a junior tranche so we can shuffle supply across.
         _enter(ALICE, ASSET, true, 100e18);
-        vm.prank(ALICE);
-        tr.setTransmuterManager(MGR);
 
-        // Manager net-zero: remove 50 from junior supply, add 50 to senior
-        // supply. Senior pre-rate = 1 (100/100); post-rate = 100/150 < 1.
+        // Net-zero: remove 50 from junior supply, add 50 to senior supply.
+        // Senior pre-rate = 1 (100/100); post-rate = 100/150 < 1.
         bytes32[] memory addA = new bytes32[](1);
         bool[] memory addJ = new bool[](1);
         uint256[] memory addV = new uint256[](1);
@@ -1481,7 +1302,7 @@ contract TransmuterTest is Test {
         remJ[0] = true;
         remV[0] = 50e18;
 
-        vm.prank(MGR);
+        vm.prank(ALICE);
         vm.expectRevert(
             abi.encodeWithSelector(Transmuter.RateAssuranceFailed.selector, ASSET, false)
         );

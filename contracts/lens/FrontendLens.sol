@@ -63,32 +63,6 @@ interface IAuctionViews {
         returns (bytes32 auctionAssetDenom, uint256 auctionAssetAmount, uint64 auctionStartTime, bool exists);
 }
 
-/// @title  ILtvDiscoSkinViews
-/// @notice Minimal read slice of `contracts/LtvDisco.sol` for the HP-40
-///         skin-in-the-game metric (W5). `backingDeposits` is the auto-generated
-///         getter for the public `mapping(bytes32 => BackingDeposit)`
-///         (LtvDisco.sol:294); tuple order mirrors the struct at
-///         LtvDisco.sol:161-170. Reading via public getters keeps the
-///         size-constrained LtvDisco (EIP-170 trio) from carrying extra bytecode.
-interface ILtvDiscoSkinViews {
-    function managedDepositKeysLength(address manager) external view returns (uint256);
-    function managedDepositKeysAt(address manager, uint256 i) external view returns (bytes32);
-    function depositBalanceOf(bytes32 depositKey) external view returns (uint256);
-    function backingDeposits(bytes32 key)
-        external
-        view
-        returns (
-            address user,
-            address manager,
-            address depositor,
-            address revenueDestination,
-            uint256 vaultTokens,
-            uint256 lastClaimedAt,
-            uint256 startTime,
-            bool exists
-        );
-}
-
 /// @title  ILtvDiscoClaimViews
 /// @notice Minimal read slice of `contracts/LtvDisco.sol` needed to mirror
 ///         `_claimRevenueInternal` STEP 1-4.5 (LtvDisco.sol:1343-1521) as a
@@ -99,18 +73,17 @@ interface ILtvDiscoClaimViews {
     function assetTotalVT(bytes32 asset) external view returns (uint256); // LtvDisco.sol:349
     function revenuePoolOf(bytes32 asset) external view returns (uint256); // :341
     function revenueClaimedOf(address user, bytes32 asset) external view returns (uint256); // :345
-    function managerFee(address manager) external view returns (uint256); // :306
     function pointsSystemContract() external view returns (address); // :402
     function userDepositKeysLength(address user, bytes32 asset) external view returns (uint256); // :1871
     function userDepositKeysAt(address user, bytes32 asset, uint256 i) external view returns (bytes32); // :1867
     /// @dev auto-getter for `mapping(bytes32 => BackingDeposit)` (:294); tuple
-    ///      order mirrors the struct at LtvDisco.sol:161-170.
+    ///      order mirrors the struct at LtvDisco.sol (the `manager` field is
+    ///      DELETED per §6 RULED 2026-08-23).
     function backingDeposits(bytes32 key)
         external
         view
         returns (
             address user,
-            address manager,
             address depositor,
             address revenueDestination,
             uint256 vaultTokens,
@@ -407,45 +380,16 @@ contract FrontendLens {
         }
     }
 
-    /// @notice HP-40 skin-in-the-game metric (W5, pure visibility — no mechanism
-    ///         change). A Disco manager's OWN capital in the tranches it manages
-    ///         (deposits where `user == manager`), its total managed TVL, and the
-    ///         ratio (WAD). "The same capital that eats collateral losses should
-    ///         be visible" to the depositors trusting its LTV — and, per HP-41,
-    ///         its cap votes. Iterates the manager's bounded managed-deposit set
-    ///         (capped per LTV-Mn, so this stays O(bounded)). Values are
-    ///         post-slash effective MBRN via `depositBalanceOf`.
-    /// @return ownCapital   effective MBRN the manager beneficially owns.
-    /// @return managedTvl   effective MBRN across all deposits it manages.
-    /// @return skinRatioWad ownCapital / managedTvl in 1e18 WAD (0 if TVL == 0).
-    function managerSkin(address disco, address manager)
-        external
-        view
-        returns (uint256 ownCapital, uint256 managedTvl, uint256 skinRatioWad)
-    {
-        ILtvDiscoSkinViews d = ILtvDiscoSkinViews(disco);
-        uint256 n = d.managedDepositKeysLength(manager);
-        for (uint256 i = 0; i < n; ++i) {
-            bytes32 key = d.managedDepositKeysAt(manager, i);
-            (address user,,,,,,, bool exists) = d.backingDeposits(key);
-            if (!exists) continue;
-            uint256 val = d.depositBalanceOf(key);
-            managedTvl += val;
-            if (user == manager) ownCapital += val;
-        }
-        // Floor division ⇒ understatement-safe (never over-reports skin).
-        skinRatioWad = managedTvl == 0 ? 0 : (ownCapital * 1e18) / managedTvl;
-    }
-
     // -----------------------------------------------------------------
     // LtvDisco claim preview (total APR incl. the fee-sacrifice boost)
     // -----------------------------------------------------------------
 
     /// @notice Exact dry-run of `LtvDisco.claimRevenueForUser(user, asset)`:
-    ///         what `user` would receive right now, split into the manager,
-    ///         affiliate, and depositor legs, plus the total fee sacrificed
-    ///         back into the asset's revenue pool (the "give up fees to boost
-    ///         others' yield" leg — the boost half of the frontend APR).
+    ///         what `user` would receive right now, split into the affiliate
+    ///         and depositor legs, plus the total fee sacrificed back into the
+    ///         asset's revenue pool (the "give up fees to boost others' yield"
+    ///         leg — the boost half of the frontend APR). The per-deposit
+    ///         manager leg is DELETED (§6 RULED 2026-08-23).
     /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded
     ///         from parity audits. This is a byte-faithful mirror of
     ///         `_claimRevenueInternal` STEP 1-4.5 (LtvDisco.sol:1343-1521) with
@@ -465,19 +409,17 @@ contract FrontendLens {
     ///             from `pointsSystemContract` exactly like `_sacrificeOf`
     ///             (:1330-1338); 0 when points is unwired.
     /// @return grossShare      claimable pool slice = pool·userVt/totalVT − claimed.
-    /// @return managerFees     Σ manager PAYOUTS (post-RiskManager-sacrifice).
     /// @return affiliateFees   Σ affiliate PAYOUTS (post-Lender-sacrifice).
     /// @return userPayout      depositor residual PAYOUT (post-Lender-sacrifice).
-    /// @return sacrificedTotal Σ forgone across all three legs (folded into
-    ///                         `revenuePoolOf[asset]` by the real claim's STEP 4.5).
-    ///                         Invariant: grossShare == managerFees + affiliateFees
+    /// @return sacrificedTotal Σ forgone across both legs (folded into
+    ///                         `revenuePoolOf[asset]` by the real claim's STEP 3.5).
+    ///                         Invariant: grossShare == affiliateFees
     ///                         + userPayout + sacrificedTotal.
     function previewClaimRevenue(address disco, address user, bytes32 asset)
         external
         view
         returns (
             uint256 grossShare,
-            uint256 managerFees,
             uint256 affiliateFees,
             uint256 userPayout,
             uint256 sacrificedTotal
@@ -487,47 +429,28 @@ contract FrontendLens {
 
         // [STEP 1] user share (LtvDisco.sol:1347-1366; maxClaim unbounded).
         uint256 totalVt = d.assetTotalVT(asset);
-        if (totalVt == 0) return (0, 0, 0, 0, 0);
+        if (totalVt == 0) return (0, 0, 0, 0);
 
         uint256 nKeys = d.userDepositKeysLength(user, asset);
         uint256 userVt;
         for (uint256 i = 0; i < nKeys; ++i) {
-            (,,,, uint256 vt,,,) = d.backingDeposits(d.userDepositKeysAt(user, asset, i));
+            (,,, uint256 vt,,,) = d.backingDeposits(d.userDepositKeysAt(user, asset, i));
             userVt += vt;
         }
-        if (userVt == 0) return (0, 0, 0, 0, 0);
+        if (userVt == 0) return (0, 0, 0, 0);
 
         uint256 claimed;
         {
             uint256 share = MembraneMath.mulRatio(d.revenuePoolOf(asset), userVt, totalVt);
             uint256 already = d.revenueClaimedOf(user, asset);
-            if (share <= already) return (0, 0, 0, 0, 0);
+            if (share <= already) return (0, 0, 0, 0);
             claimed = share - already; // maxClaim unbounded ⇒ no cap
         }
         grossShare = claimed;
 
         address ps = d.pointsSystemContract();
 
-        // [STEP 2] per-deposit manager fee; payout reduced by RiskManager sacrifice.
-        uint256 managerTaken;
-        for (uint256 i = 0; i < nKeys; ++i) {
-            (, address mgr,,, uint256 vt,,,) = d.backingDeposits(d.userDepositKeysAt(user, asset, i));
-            if (mgr == address(0)) continue;
-            uint256 feeBps = d.managerFee(mgr);
-            if (feeBps == 0) continue;
-            uint256 perDepShare = MembraneMath.mulRatio(claimed, vt, userVt);
-            uint256 fee = MembraneMath.mulRatio(perDepShare, feeBps, MembraneConstants.DECIMAL_FRACTIONAL);
-            if (fee == 0) continue;
-            managerTaken += fee;
-            uint256 payout = fee
-                - MembraneMath.mulRatio(
-                    fee, _discoSacrifice(ps, mgr, PointsSystem.Class.RiskManager), MembraneConstants.DECIMAL_FRACTIONAL
-                );
-            managerFees += payout;
-            sacrificedTotal += fee - payout;
-        }
-
-        // [STEP 3] affiliate equal-split; per-affiliate Lender sacrifice.
+        // [STEP 2] affiliate equal-split; per-affiliate Lender sacrifice.
         uint256 affiliateTaken;
         {
             uint256 m = d.affiliateCountOf(user);
@@ -551,15 +474,15 @@ contract FrontendLens {
             }
         }
 
-        // [STEP 4] residual to user; reduced by the user's Lender sacrifice.
+        // [STEP 3] residual to user; reduced by the user's Lender sacrifice.
         uint256 userAmount =
-            claimed > managerTaken + affiliateTaken ? claimed - managerTaken - affiliateTaken : 0;
+            claimed > affiliateTaken ? claimed - affiliateTaken : 0;
         userPayout = userAmount
             - MembraneMath.mulRatio(
                 userAmount, _discoSacrifice(ps, user, PointsSystem.Class.Lender), MembraneConstants.DECIMAL_FRACTIONAL
             );
         sacrificedTotal += userAmount - userPayout;
-        // [STEP 4.5] the real claim folds `sacrificedTotal` into
+        // [STEP 3.5] the real claim folds `sacrificedTotal` into
         // `revenuePoolOf[asset]`; that mutation does not alter this split.
     }
 

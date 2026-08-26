@@ -143,6 +143,15 @@ contract PointsSystemTest is Test {
         a[0] = bytes32("ATOM");
     }
 
+    /// @dev Seed RiskManager-class weight for `user` via the surviving
+    ///      `awardCuratorFee` entrypoint (auth: a registry-listed vault),
+    ///      replacing the deleted `awardManagerFee` seeding path.
+    function _seedRiskManager(address user, uint256 v) internal {
+        registry.setListed(VAULT, true);
+        vm.prank(VAULT);
+        points.awardCuratorFee(user, v);
+    }
+
     // -----------------------------------------------------------------
     // Constructor + initialize
     // -----------------------------------------------------------------
@@ -192,26 +201,13 @@ contract PointsSystemTest is Test {
     }
 
     // -----------------------------------------------------------------
-    // awardManagerFee / awardLenderRevenue
+    // awardLenderRevenue
     // -----------------------------------------------------------------
-
-    function test_AwardManagerFee_OnlyLtvDisco() public {
-        vm.prank(STRANGER);
-        vm.expectRevert(abi.encodeWithSelector(PointsSystem.NotLtvDisco.selector, STRANGER));
-        points.awardManagerFee(MANAGER, 100e18);
-    }
 
     function test_AwardLenderRevenue_OnlyLtvDisco() public {
         vm.prank(STRANGER);
         vm.expectRevert(abi.encodeWithSelector(PointsSystem.NotLtvDisco.selector, STRANGER));
         points.awardLenderRevenue(LENDER, 100e18);
-    }
-
-    function test_AwardManagerFee_ZeroValueNoOp() public {
-        vm.prank(DISCO);
-        points.awardManagerFee(MANAGER, 0);
-        assertEq(points.classWeight(0, PointsSystem.Class.RiskManager), 0);
-        assertEq(points.userWeight(0, PointsSystem.Class.RiskManager, MANAGER), 0);
     }
 
     function test_AwardLenderRevenue_ZeroValueNoOp() public {
@@ -220,25 +216,10 @@ contract PointsSystemTest is Test {
         assertEq(points.classWeight(0, PointsSystem.Class.Lender), 0);
     }
 
-    function test_AwardManagerFee_RejectsZeroUser() public {
-        vm.prank(DISCO);
-        vm.expectRevert(PointsSystem.ZeroUser.selector);
-        points.awardManagerFee(address(0), 100e18);
-    }
-
     function test_AwardLenderRevenue_RejectsZeroUser() public {
         vm.prank(DISCO);
         vm.expectRevert(PointsSystem.ZeroUser.selector);
         points.awardLenderRevenue(address(0), 100e18);
-    }
-
-    function test_AwardManagerFee_LandsInCurrentEpochRiskManager() public {
-        vm.prank(DISCO);
-        points.awardManagerFee(MANAGER, 123e18);
-        assertEq(points.userWeight(0, PointsSystem.Class.RiskManager, MANAGER), 123e18);
-        assertEq(points.classWeight(0, PointsSystem.Class.RiskManager), 123e18);
-        // Not credited to any other class.
-        assertEq(points.classWeight(0, PointsSystem.Class.Lender), 0);
     }
 
     function test_AwardLenderRevenue_LandsInCurrentEpochLender() public {
@@ -498,8 +479,7 @@ contract PointsSystemTest is Test {
     // -----------------------------------------------------------------
 
     function test_Claim_EpochStillOpen_Reverts() public {
-        vm.prank(DISCO);
-        points.awardManagerFee(MANAGER, 100e18);
+        _seedRiskManager(MANAGER, 100e18);
         // currentEpoch() == 0, claiming epoch 0 is not allowed yet.
         vm.prank(MANAGER);
         vm.expectRevert(abi.encodeWithSelector(PointsSystem.EpochStillOpen.selector, uint256(0)));
@@ -508,10 +488,8 @@ contract PointsSystemTest is Test {
 
     function test_Claim_ProRata_TwoUsers_ExactBalances() public {
         // 75 / 25 split in RiskManager, epoch 0.
-        vm.startPrank(DISCO);
-        points.awardManagerFee(USER1, 75e18);
-        points.awardManagerFee(USER2, 25e18);
-        vm.stopPrank();
+        _seedRiskManager(USER1, 75e18);
+        _seedRiskManager(USER2, 25e18);
 
         skip(30 days); // close epoch 0
 
@@ -532,8 +510,7 @@ contract PointsSystemTest is Test {
     }
 
     function test_Claim_SecondClaim_NothingToClaim() public {
-        vm.prank(DISCO);
-        points.awardManagerFee(USER1, 100e18);
+        _seedRiskManager(USER1, 100e18);
         skip(30 days);
 
         vm.prank(USER1);
@@ -545,8 +522,7 @@ contract PointsSystemTest is Test {
     }
 
     function test_Claim_ZeroWeightUser_NothingToClaim() public {
-        vm.prank(DISCO);
-        points.awardManagerFee(USER1, 100e18);
+        _seedRiskManager(USER1, 100e18);
         skip(30 days);
 
         vm.prank(USER3); // never accrued
@@ -556,10 +532,9 @@ contract PointsSystemTest is Test {
 
     function test_Claim_ClassesAreIndependentBudgets() public {
         // Sole claimant in each of two classes, same epoch: each pays full CB.
-        vm.startPrank(DISCO);
-        points.awardManagerFee(USER1, 10e18); // RiskManager
+        _seedRiskManager(USER1, 10e18); // RiskManager
+        vm.prank(DISCO);
         points.awardLenderRevenue(USER2, 5e18); // Lender
-        vm.stopPrank();
 
         skip(30 days);
 
@@ -574,15 +549,13 @@ contract PointsSystemTest is Test {
 
     function test_Claim_AcrossMultipleEpochs_ClaimableSeparately() public {
         // Epoch 0 weight.
-        vm.prank(DISCO);
-        points.awardManagerFee(USER1, 100e18);
+        _seedRiskManager(USER1, 100e18);
 
         skip(30 days); // now epoch 1
         assertEq(points.currentEpoch(), 1);
 
         // Epoch 1 weight.
-        vm.prank(DISCO);
-        points.awardManagerFee(USER1, 40e18);
+        _seedRiskManager(USER1, 40e18);
 
         skip(30 days); // now epoch 2, epoch 1 is closed
 
@@ -602,10 +575,8 @@ contract PointsSystemTest is Test {
     // -----------------------------------------------------------------
 
     function test_PendingReward_TracksProRata() public {
-        vm.startPrank(DISCO);
-        points.awardManagerFee(USER1, 75e18);
-        points.awardManagerFee(USER2, 25e18);
-        vm.stopPrank();
+        _seedRiskManager(USER1, 75e18);
+        _seedRiskManager(USER2, 25e18);
 
         assertEq(
             points.pendingReward(0, PointsSystem.Class.RiskManager, USER1), CLASS_BUDGET * 75 / 100
@@ -618,10 +589,8 @@ contract PointsSystemTest is Test {
     // -----------------------------------------------------------------
 
     function test_Invariants_ClaimedLeBudget_And_ClaimLeProRata() public {
-        vm.startPrank(DISCO);
-        points.awardManagerFee(USER1, 75e18);
-        points.awardManagerFee(USER2, 25e18);
-        vm.stopPrank();
+        _seedRiskManager(USER1, 75e18);
+        _seedRiskManager(USER2, 25e18);
 
         uint256 total = points.classWeight(0, PointsSystem.Class.RiskManager);
         uint256 w1 = points.userWeight(0, PointsSystem.Class.RiskManager, USER1);

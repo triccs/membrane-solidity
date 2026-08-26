@@ -136,8 +136,6 @@ interface ILqVirtualBid {
 ///           • The 1:1 CDT↔paired swap with `usage_fee` (Rust:937-1094).
 ///           • `addRevenue` rate-rise mechanism (Rust:724-767).
 ///           • `distributeSwapFees` proportional fee distribution (Rust:771-823).
-///           • The manager subsystem with 14d+2d fee-change window
-///             (Quint:748-1051).
 ///           • Switching-intent flow gated on `exitVault` per Quint
 ///             `tranche_entry_covered` predicate (Quint:291-321).
 ///           • The Phase-D senior haircut snapshot ledger and FIFO refill
@@ -154,7 +152,6 @@ interface ILqVirtualBid {
 ///           3. `enterVault` / `exitVault` — STEP 1-N, intent gate at STEP 2 of exit.
 ///           4. Senior haircut ledger: `absorbFromSenior` / `claimRefill` /
 ///              `refillSeniorClaim`.
-///           5. Manager subsystem.
 ///
 ///         PORT NOTE: where the Quint spec and Rust source diverge, this
 ///         contract follows Quint per `SOLIDITY_PORT_GUIDE.md`. The Rust
@@ -213,16 +210,6 @@ contract Transmuter is
         uint64 expire_time;
     }
 
-    /// @notice Pending manager-fee change (increase only). Quint:144-150.
-    struct FeeChangeRequest {
-        address manager;
-        uint256 new_fee;
-        uint64 created_at;
-        uint64 unlock_time;
-        uint64 expire_time;
-        bool active;
-    }
-
     /// @notice Operational config. Quint:72-106.
     /// @dev    Cat-A fields (cross-organ contract addresses + token denoms)
     ///         are gated through `_applyConfigChange` (14d+2d timelock).
@@ -238,6 +225,9 @@ contract Transmuter is
         uint256 affiliate_fee;
         bool send_swap_fee;
         uint256 revenue_distributor_fee_percentage;
+        // Inert since §6 (RULED 2026-08-23): the manager fee it capped is
+        // DELETED. Retained as a config field (constructed across tests/deploy
+        // + validated by `_validateConfig`) — never read by any live flow.
         uint256 max_management_fee;
         uint64 switching_period;
         uint64 switching_execution_window;
@@ -343,15 +333,9 @@ contract Transmuter is
     ///         `_assertAcquisitionRateAssurance`.
     uint256 public acquisitionDepositTotalValue;
 
-    /// @notice Manager subsystem. Quint:178-180.
-    mapping(address => address) public transmuterManager; // user -> manager
-    mapping(address => uint256) public transmuterManagerFee; // manager -> fee
-    mapping(address => mapping(address => bool)) public managedUsers; // mgr -> user -> bool
-    mapping(address => uint256) public managedUserCount; // mgr -> count
+    /// @notice Per-user deposited-principal base, kept in sync with active
+    ///         stake on entry/exit/draw (audit T-13).
     mapping(address => uint256) public userPrincipalBase;
-
-    /// @notice Pending manager-fee changes (one per manager).
-    mapping(address => FeeChangeRequest) public pendingFeeChange;
 
     /// @notice Switching intents and per-user index.
     mapping(uint256 => SwitchingIntent) public switchingIntents;
@@ -650,7 +634,6 @@ contract Transmuter is
     error NotCdp();
     error NotRevenueDistributor();
     error NotAcquisition();
-    error NotManager();
     error NotIntentOwner();
     error ZeroAmount();
     error UsageFeeAboveCap();
@@ -666,12 +649,6 @@ contract Transmuter is
     error UnknownIntentKind();
     error InsufficientShares(uint256 requested, uint256 have);
     error NetZeroViolation(uint256 added, uint256 removed);
-    error FeeAboveMax(uint256 fee, uint256 max);
-    error NoPendingFeeChange();
-    error PendingFeeChangeAlreadyActive();
-    error FeeDecreasesApplyInstantly();
-    error NoManagedUsers();
-    error ManagerStillHasUsers();
     error RateAssuranceFailed(bytes32 asset, bool junior);
     error InvalidSwapFunds();
     error InsufficientPairedBalance();
@@ -752,10 +729,7 @@ contract Transmuter is
     /// @notice `refillLargestFirst` hit its per-call claim cap with holes still
     ///         open; the remainder heals on the next distribution.
     event RecapClaimCapHit(uint256 openClaimsRemaining, uint256 unfilledAmount);
-    event TrancheUpdateApplied(address indexed manager, address indexed user, uint256 added, uint256 removed);
-    event ManagerFeeChangeRequested(address indexed manager, uint256 newFee, uint64 unlockTime, uint64 expireTime);
-    event ManagerFeeChanged(address indexed manager, uint256 oldFee, uint256 newFee, bool instant);
-    event ManagerFeeChangeCancelled(address indexed manager);
+    event TrancheUpdateApplied(address indexed user, uint256 added, uint256 removed);
     event SwitchRequested(uint256 indexed id, address indexed user, IntentKind kind, uint64 unlockTime);
     event SwitchExecuted(uint256 indexed id, address indexed user, IntentKind kind);
     event SwitchCancelled(uint256 indexed id, address indexed user);
@@ -1614,17 +1588,7 @@ contract Transmuter is
         if (!authOk) revert NotIntentOwner();
         // [/STEP 1]
 
-        // [STEP 2: manager-binding guard. A manager of `effectiveUser`
-        //          cannot directly exit their balance — they must defer to
-        //          the user themselves. Even if the manager is also an
-        //          auth-OK channel (e.g., the CDP itself), this rejects.]
-        address mgr = transmuterManager[effectiveUser];
-        if (mgr != address(0) && mgr == msg.sender && effectiveUser != msg.sender) {
-            revert NotIntentOwner();
-        }
-        // [/STEP 2]
-
-        // [STEP 3: per-tranche state mutation, with the intent gate before
+        // [STEP 2: per-tranche state mutation, with the intent gate before
         //          burning shares. The intent gate (audit T-4 / P-2) is the
         //          on-chain port of the Quint `tranche_entry_covered`
         //          predicate. Acquisition and CDP routes bypass the gate
@@ -3123,8 +3087,10 @@ contract Transmuter is
     // RequestTrancheUpdate — Quint:958-1020, audit T-1 fix
     // =================================================================
 
-    /// @notice Manager-driven net-zero share reshuffle for `user`. The user
-    ///         must have authorized `msg.sender` as their manager.
+    /// @notice Net-zero share reshuffle for the caller's own position. Per §6
+    ///         (RULED 2026-08-23) the manager-delegate path is DELETED — only
+    ///         the user themselves may reshuffle (`msg.sender == user`);
+    ///         wrapper vaults act AS the depositor so they need no delegate role.
     /// @dev    AUDIT T-1 FIX: the function now updates BOTH the per-user
     ///         share map (`userTranches`) AND the per-tranche supply
     ///         (`trancheStates.vault_token_supply`) by the SAME deltas so
@@ -3142,10 +3108,8 @@ contract Transmuter is
         bool[] calldata removeJunior,
         uint256[] calldata removeAmounts
     ) external nonReentrant {
-        // [STEP 1: manager-auth.]
-        if (transmuterManager[user] == address(0) || transmuterManager[user] != msg.sender) {
-            revert NotManager();
-        }
+        // [STEP 1: caller-auth — user acts on their own position only.]
+        if (msg.sender != user) revert NotIntentOwner();
         if (addAssets.length != addJunior.length || addAssets.length != addAmounts.length) {
             revert WindowMalformed();
         }
@@ -3265,7 +3229,7 @@ contract Transmuter is
         }
         // [/STEP 3]
 
-        emit TrancheUpdateApplied(msg.sender, user, added, removed);
+        emit TrancheUpdateApplied(user, added, removed);
 
         // [STEP 4: rate-assurance post-condition. With the T-1 fix, the
         //          per-share rate of EVERY touched tranche is preserved
@@ -3280,79 +3244,6 @@ contract Transmuter is
             _assertRateNonDecreasing(removeAssets[i], removeJunior[i]);
         }
         // [/STEP 4]
-    }
-
-    // =================================================================
-    // Manager subsystem — Quint:748-1051
-    // =================================================================
-
-    function setTransmuterManager(address newManager) external nonReentrant {
-        address prev = transmuterManager[msg.sender];
-        if (prev != address(0)) {
-            if (managedUsers[prev][msg.sender]) {
-                managedUsers[prev][msg.sender] = false;
-                managedUserCount[prev] -= 1;
-            }
-        }
-        if (newManager == address(0)) {
-            delete transmuterManager[msg.sender];
-        } else {
-            transmuterManager[msg.sender] = newManager;
-            if (!managedUsers[newManager][msg.sender]) {
-                managedUsers[newManager][msg.sender] = true;
-                managedUserCount[newManager] += 1;
-            }
-        }
-    }
-
-    function requestManagerFeeChange(uint256 newFee) external nonReentrant {
-        if (managedUserCount[msg.sender] == 0) revert NoManagedUsers();
-        if (newFee > config.max_management_fee) revert FeeAboveMax(newFee, config.max_management_fee);
-
-        uint256 currentFee = transmuterManagerFee[msg.sender];
-        if (newFee <= currentFee) {
-            transmuterManagerFee[msg.sender] = newFee;
-            emit ManagerFeeChanged(msg.sender, currentFee, newFee, true);
-            return;
-        }
-
-        if (pendingFeeChange[msg.sender].active) revert PendingFeeChangeAlreadyActive();
-        uint64 nowTs = uint64(block.timestamp);
-        uint64 unlock = nowTs + config.switching_period;
-        uint64 expire = unlock + config.switching_execution_window;
-        pendingFeeChange[msg.sender] = FeeChangeRequest({
-            manager: msg.sender,
-            new_fee: newFee,
-            created_at: nowTs,
-            unlock_time: unlock,
-            expire_time: expire,
-            active: true
-        });
-        emit ManagerFeeChangeRequested(msg.sender, newFee, unlock, expire);
-    }
-
-    function executeManagerFeeChange(address manager) external nonReentrant {
-        FeeChangeRequest memory r = pendingFeeChange[manager];
-        if (!r.active) revert NoPendingFeeChange();
-        uint64 nowTs = uint64(block.timestamp);
-        if (nowTs < r.unlock_time) revert IntentNotReady();
-        if (nowTs > r.expire_time) revert IntentExpired();
-        uint256 oldFee = transmuterManagerFee[manager];
-        transmuterManagerFee[manager] = r.new_fee;
-        delete pendingFeeChange[manager];
-        emit ManagerFeeChanged(manager, oldFee, r.new_fee, false);
-    }
-
-    function cancelManagerFeeChange() external nonReentrant {
-        FeeChangeRequest memory r = pendingFeeChange[msg.sender];
-        if (!r.active) revert NoPendingFeeChange();
-        delete pendingFeeChange[msg.sender];
-        emit ManagerFeeChangeCancelled(msg.sender);
-    }
-
-    function clearTransmuterManagerFee(address manager) external {
-        if (managedUserCount[manager] != 0) revert ManagerStillHasUsers();
-        delete transmuterManagerFee[manager];
     }
 
     // =================================================================

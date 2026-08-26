@@ -141,9 +141,6 @@
     "IFactoryView": [
       "CuratorVaultFactory"
     ],
-    "IFrontendLensSkin": [
-      "FrontendLens"
-    ],
     "ILiqQueueLiquidate": [
       "LiqQueue"
     ],
@@ -208,9 +205,6 @@
       "LtvDisco"
     ],
     "ILtvDiscoRateView": [
-      "LtvDisco"
-    ],
-    "ILtvDiscoSkinViews": [
       "LtvDisco"
     ],
     "IOracleForDisco": [

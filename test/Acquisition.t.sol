@@ -44,7 +44,6 @@ contract MockDisco is ILtvDiscoForAcquisition {
     uint256 public lastSlot;
     uint256 public lastAmount;
     address public lastRecipient;
-    address public lastManager;
     address public lastAffiliate;
     uint256 public callCount;
     uint256 public nextDepositId = 42;
@@ -54,14 +53,12 @@ contract MockDisco is ILtvDiscoForAcquisition {
         uint256 slot,
         uint256 amount,
         address recipient,
-        address manager,
         address affiliate
     ) external returns (uint256 depositId) {
         lastAsset = asset;
         lastSlot = slot;
         lastAmount = amount;
         lastRecipient = recipient;
-        lastManager = manager;
         lastAffiliate = affiliate;
         callCount += 1;
         depositId = nextDepositId;
@@ -202,59 +199,51 @@ contract AcquisitionTest is Test {
     }
 
     // ---------------------------------------------------------------
-    // submitDeposit — variant matrix on (recipient, manager, affiliate)
+    // submitDeposit — variant matrix on (recipient, affiliate)
     // ---------------------------------------------------------------
 
-    function test_SubmitDeposit_None_None_None() public {
+    function test_SubmitDeposit_None_None() public {
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         assertTrue(aq.depositExists(ALICE, aq.currentWindowId()));
         assertEq(disco.callCount(), 0);
     }
 
-    function test_SubmitDeposit_Some_None_None() public {
+    function test_SubmitDeposit_Some_None() public {
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), CAROL, address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), CAROL, address(0));
         assertEq(disco.lastRecipient(), CAROL);
-        assertEq(disco.lastManager(), address(0));
         assertEq(disco.lastAffiliate(), address(0));
         assertEq(disco.lastAmount(), 1_000);
         assertEq(disco.callCount(), 1);
     }
 
-    function test_SubmitDeposit_None_Some_None() public {
+    function test_SubmitDeposit_None_Some() public {
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), CAROL, address(0));
-        assertEq(disco.lastManager(), CAROL);
-    }
-
-    function test_SubmitDeposit_None_None_Some() public {
-        vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), CAROL);
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), CAROL);
         assertEq(disco.lastAffiliate(), CAROL);
     }
 
-    function test_SubmitDeposit_Some_Some_Some() public {
+    function test_SubmitDeposit_Some_Some() public {
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), CAROL, BOB, ALICE);
+        aq.submitDeposit(1_000, _emptyIntents(), CAROL, ALICE);
         assertEq(disco.lastRecipient(), CAROL);
-        assertEq(disco.lastManager(), BOB);
         assertEq(disco.lastAffiliate(), ALICE);
     }
 
     function test_SubmitDeposit_RevertsBelowMinimum() public {
         vm.prank(ALICE);
         vm.expectRevert(abi.encodeWithSelector(Acquisition.DepositTooSmall.selector, uint256(1), uint256(100)));
-        aq.submitDeposit(1, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1, _emptyIntents(), address(0), address(0));
     }
 
     function test_SubmitDeposit_RevertsAfterDepositPeriod() public {
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         vm.warp(block.timestamp + 8 days);
         vm.prank(BOB);
         vm.expectRevert();
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
     }
 
     function test_SubmitDeposit_NoDiscoConfigured_Reverts() public {
@@ -275,7 +264,7 @@ contract AcquisitionTest is Test {
 
         vm.prank(ALICE);
         vm.expectRevert(Acquisition.NoDiscoConfigured.selector);
-        aq2.submitDeposit(1_000, _emptyIntents(), CAROL, address(0), address(0));
+        aq2.submitDeposit(1_000, _emptyIntents(), CAROL, address(0));
     }
 
     function test_SubmitDeposit_BadIntents_Reverts() public {
@@ -291,7 +280,7 @@ contract AcquisitionTest is Test {
         });
         vm.prank(ALICE);
         vm.expectRevert(abi.encodeWithSelector(Acquisition.IntentRatiosNotOne.selector, uint256(5e17)));
-        aq.submitDeposit(1_000, ints, address(0), address(0), address(0));
+        aq.submitDeposit(1_000, ints, address(0), address(0));
     }
 
     function test_SubmitDeposit_GoodIntents_Persisted() public {
@@ -315,7 +304,7 @@ contract AcquisitionTest is Test {
             lockDurationDays: 0
         });
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, ints, address(0), address(0), address(0));
+        aq.submitDeposit(1_000, ints, address(0), address(0));
         assertEq(aq.intentsRatioSum(ALICE), 1e18);
         assertTrue(aq.userIntentsSet(ALICE));
         Acquisition.MbrnIntentOption[] memory back = aq.getIntents(ALICE);
@@ -334,7 +323,7 @@ contract AcquisitionTest is Test {
         uint64 tBefore = uint64(block.timestamp);
 
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
 
         AqInv.AcquisitionState memory s = aq.liveStateSnapshot();
         assertTrue(s.window_timers_started);
@@ -348,16 +337,16 @@ contract AcquisitionTest is Test {
         vm.warp(uint256(tBefore) + 8 days);
         vm.prank(BOB);
         vm.expectRevert();
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
     }
 
     function test_LazyTimer_SecondDepositKeepsTimers() public {
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         AqInv.AcquisitionState memory s1 = aq.liveStateSnapshot();
         vm.warp(block.timestamp + 1 days);
         vm.prank(BOB);
-        aq.submitDeposit(2_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(2_000, _emptyIntents(), address(0), address(0));
         AqInv.AcquisitionState memory s2 = aq.liveStateSnapshot();
         assertEq(s1.first_deposit_time_set ? 1 : 0, s2.first_deposit_time_set ? 1 : 0);
         AqInv.AcquisitionWindow memory w = aq.liveWindowSnapshot();
@@ -370,7 +359,7 @@ contract AcquisitionTest is Test {
 
     function test_Withdraw_Partial() public {
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         vm.prank(ALICE);
         aq.withdraw(400);
         Acquisition.AcquisitionDeposit memory d = aq.getDeposit(ALICE, aq.currentWindowId());
@@ -382,9 +371,9 @@ contract AcquisitionTest is Test {
     function test_Withdraw_PartialWithMultipleDepositors() public {
         // Bob also deposits — Alice's full withdraw is < window total.
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         vm.prank(BOB);
-        aq.submitDeposit(500, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(500, _emptyIntents(), address(0), address(0));
         // Alice withdraws her full 1000 — window goes from 1500 to 500.
         vm.prank(ALICE);
         aq.withdraw(1_000);
@@ -396,7 +385,7 @@ contract AcquisitionTest is Test {
 
     function test_Withdraw_Full_Deletes() public {
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         vm.prank(ALICE);
         aq.withdraw(1_000);
         assertFalse(aq.depositExists(ALICE, aq.currentWindowId()));
@@ -404,7 +393,7 @@ contract AcquisitionTest is Test {
 
     function test_Withdraw_RejectsExceeding() public {
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         vm.prank(ALICE);
         vm.expectRevert();
         aq.withdraw(2_000);
@@ -420,7 +409,7 @@ contract AcquisitionTest is Test {
         // hasDisco=true, isAfterWithdrawal=true, beforeCliff=false → no clawback.
         uint256 wid = aq.currentWindowId();
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         tr.setTotal(1_000);
         vm.warp(block.timestamp + 11 days);
         vm.prank(ALICE);
@@ -445,7 +434,7 @@ contract AcquisitionTest is Test {
     function test_Withdraw_TriggersClawback() public {
         uint256 wid = aq.currentWindowId();
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         tr.setTotal(1_000);
 
         vm.warp(block.timestamp + 11 days);
@@ -530,14 +519,14 @@ contract AcquisitionTest is Test {
 
     function test_AccruePool_RateAssurance_Holds() public {
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         tr.setTotal(1_000);
         aq.accruePool(0, 1e16, 1e15, false);
     }
 
     function test_AccruePool_RateAssurance_FailsOnDrift() public {
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         tr.setTotal(500);
         vm.expectRevert();
         aq.accruePool(0, 1e16, 1e15, false);
@@ -597,7 +586,7 @@ contract AcquisitionTest is Test {
     function test_Claim_PreCliff_Reverts() public {
         uint256 wid = aq.currentWindowId();
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         tr.setTotal(1_000);
         vm.prank(ALICE);
         vm.expectRevert();
@@ -607,7 +596,7 @@ contract AcquisitionTest is Test {
     function test_Claim_PostCliff_HappyPath() public {
         uint256 wid = aq.currentWindowId();
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         tr.setTotal(1_000);
         vm.warp(block.timestamp + 31 days);
         vm.prank(ALICE);
@@ -624,7 +613,7 @@ contract AcquisitionTest is Test {
     function test_Claim_PostCliff_ZeroMintWithoutClaimSetter() public {
         uint256 wid = aq.currentWindowId();
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         tr.setTotal(1_000);
         vm.warp(block.timestamp + 31 days);
         uint256 preBal = mbrn.balanceOf(ALICE);
@@ -645,7 +634,7 @@ contract AcquisitionTest is Test {
     function test_Claim_Override_OnlyClaimsForUser() public {
         uint256 wid = aq.currentWindowId();
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         tr.setTotal(1_000);
         vm.warp(block.timestamp + 31 days);
         vm.prank(BOB);
@@ -660,7 +649,7 @@ contract AcquisitionTest is Test {
     function test_SendDisco_BeforeWithdrawalEnd_Reverts() public {
         uint256 wid = aq.currentWindowId();
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         tr.setTotal(1_000);
         vm.prank(ALICE);
         vm.expectRevert();
@@ -675,7 +664,7 @@ contract AcquisitionTest is Test {
     function test_SendDisco_PostWithdrawal_HappyPath() public {
         uint256 wid = aq.currentWindowId();
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         tr.setTotal(1_000);
         vm.warp(block.timestamp + 11 days);
         vm.prank(ALICE);
@@ -696,7 +685,7 @@ contract AcquisitionTest is Test {
     function test_SendDisco_C5_SecondCallReverts() public {
         uint256 wid = aq.currentWindowId();
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         tr.setTotal(1_000);
         vm.warp(block.timestamp + 11 days);
         vm.prank(ALICE);
@@ -718,7 +707,7 @@ contract AcquisitionTest is Test {
     function test_SendDisco_ZeroBoost_NoMint() public {
         uint256 wid = aq.currentWindowId();
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         tr.setTotal(1_000);
         vm.warp(block.timestamp + 11 days);
         vm.prank(ALICE);
@@ -822,7 +811,7 @@ contract AcquisitionTest is Test {
 
     function test_LiveSnapshots_ReturnConsistentState() public {
         vm.prank(ALICE);
-        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0), address(0));
+        aq.submitDeposit(1_000, _emptyIntents(), address(0), address(0));
         AqInv.AcquisitionState memory s = aq.liveStateSnapshot();
         assertTrue(s.window_timers_started);
         AqInv.AcquisitionWindow memory w = aq.liveWindowSnapshot();

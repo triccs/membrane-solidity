@@ -690,9 +690,11 @@ contract DeployFullSystem is Script {
     ///      LtvDisco's bytecode is unchanged — the vote ledger lives here.
     ///      docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md §A7 HP-41.
     function _wireCapVoting(Sys memory s) internal {
-        // The HP-40 skin lens (guardrail d) — published alongside every vote.
+        // FrontendLens is still deployed for its other read surfaces; the
+        // manager-skin metric it once fed to the voting contract is DELETED
+        // (§6 RULED 2026-08-23), so DiscoCapVoting no longer takes the lens.
         s.frontendLens = new FrontendLens(address(s.collateral), address(s.cdp), address(s.auction));
-        s.capVoting = new DiscoCapVoting(address(s.disco), address(s.cdp), address(s.frontendLens));
+        s.capVoting = new DiscoCapVoting(address(s.disco), address(s.cdp));
         // SET-ONCE: the voting contract becomes the sole voted-cap writer.
         s.cdp.setSupplyCapVoter(address(s.capVoting));
     }
@@ -973,16 +975,14 @@ contract DeployFullSystem is Script {
 
         // W5 (HP-41): the deposit-vote cap writer must be SET-ONCE wired as the
         // CDP's authorized voted-cap setter, and the voting contract must read
-        // the live disco + skin lens, or cap votes cannot reach the CDP.
+        // the live disco, or cap votes cannot reach the CDP. (The manager-skin
+        // lens wiring is DELETED per §6 RULED 2026-08-23.)
         require(
             s.cdp.supplyCapVoter() == address(s.capVoting),
             "DEPLOY: cdp.supplyCapVoter != capVoting"
         );
         require(address(s.capVoting.disco()) == address(s.disco), "DEPLOY: capVoting.disco != disco");
         require(address(s.capVoting.cdp()) == address(s.cdp), "DEPLOY: capVoting.cdp != cdp");
-        require(
-            address(s.capVoting.lens()) == address(s.frontendLens), "DEPLOY: capVoting.lens != frontendLens"
-        );
 
         // W6 Stage 3 (HP-46B/47/49/51): the transmuter's VIRTUAL bids must be
         // wired both directions THROUGH THE QUEUE, or the queue's slot walk sees

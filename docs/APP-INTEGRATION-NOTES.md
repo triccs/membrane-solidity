@@ -44,7 +44,28 @@ to `FrontendLens`:
 Decide once the App's display needs are concrete — the lens has no size
 pressure (8.7 KB), so adding views is cheap.
 
-## 3. App lens guide (to write)
+## 3. Curated-vault risk disclosure (owner, 2026-08-23)
+
+Curated (discretionary) vaults carry an unsolved principal-agent problem:
+the curator earns a share of realized gains with bounded downside (bond
+slash only on payment+redemption failure), a convex payoff that predicts
+**risk profiles ratcheting higher over time** to grow the fee base. The
+App must say this plainly:
+
+- Label discretionary vaults with a standing disclosure: "curated vaults
+  tend to push their risk profile higher over time to earn more."
+- Show each vault's STRATEGY-CHANGE HISTORY (reallocation events, venue
+  cap raises, queue reorderings — all on-chain events) so drift is
+  visible, not just current allocation.
+- Contrast with AUTOMATED rule-based vaults (W7/HP-55 templates: the
+  rule IS the curator, audited once, cannot ratchet) as the
+  lower-agency-risk tier — surface the automated/discretionary
+  distinction prominently in vault lists.
+- Points-based incentive fixes (skin-ratio multipliers, deferred/
+  forfeitable weight, stability rewards) are under protocol research;
+  UI hooks may follow.
+
+## 4. App lens guide (to write)
 
 A short integrator guide (`docs/APP-LENS-GUIDE.md`) covering:
 

@@ -41,21 +41,26 @@ not ported. See `audit/M1-Cdp-Transmuter-reaudit.md` B-2/B-11 DISPOSITION.
 | TRP.port.sacrifice_settlement | port-only, no Rust analogue (owner design 2026-08-20) | contracts/Transmuter.sol:2073-2163 (`settleSacrifice`/`_settleSacrifice`), touch points at :1394, :1547, :2401, :2690, :2894-2895, :3009/:3016 | `<pending-init-sync>` | CONTINUOUS fee-sacrifice settlement (not exit-only — owner: "the haircut has to be on fee gain otherwise the other users don't get boosted yields if they leave first"). Burns VT worth `r · realized` at the current rate WITHOUT touching `total_staked`, so the per-share rate rises immediately for every remaining staker; awards the FULL `realized` as `Lender`-class points to the depositor ONLY (no affiliate leg — sacrifice settlements never route through `_awardRealized`'s affiliate bundle); re-anchors `costBasis` to the post-burn stake value. Runs at 6 touch points (`enterVault`, `exitVault`, `drawForLiquidation`, `repayUserDebt`, `transferDepositOwnership` both sides, `requestTrancheUpdate` both sides) plus the permissionless `settleSacrifice(user,asset,junior)` poke. Full spec: `specs/verbose/02-tranche-disco-revenue.md` §3.3ter; election spec: `specs/verbose/03-auxiliary-economic.md` §6.4bis. |
 | TRP.port.sacrifice_full_exit_clamp | port-only (owner design 2026-08-20) | contracts/Transmuter.sol:1563-1575 | `<pending-init-sync>` | `exitVault`: a `vtExit` request sized to the PRE-settlement balance that now exceeds the POST-settlement balance (because `_settleSacrifice` burned shares earlier in the same call) is clamped to the remainder rather than reverted — "exit everything I have left." A request above even the pre-settlement balance still reverts `InsufficientShares`; `r == 0` users see bit-identical behavior. `requestTrancheUpdate` deliberately has NO equivalent clamp (`:3003-3009`) — clamping a stale remove-side amount would break the net-zero `Σ add == Σ remove` check, so it reverts instead and documents `settleSacrifice` as the workaround. |
 
-### Transmuter manager subsystem (new in this proposal)
+### Transmuter manager subsystem — DELETED (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23)
 
-| Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |
-|---|---|---|---|---|
-| TR.inv_manager_fee_bounded | organs/transmuter.qnt:inv_manager_fee_bounded | contracts/transmuter/src/state.rs:NEW (TRANSMUTER_MANAGER_FEE); packages/membrane/src/transmuter.rs:NEW (Config.max_management_fee) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Modeled on ltv_disco execute.rs:2156-2165. |
-| TR.inv_manager_cannot_exit | organs/transmuter.qnt:inv_manager_cannot_exit | contracts/transmuter/src/contract.rs:525-528,550 (existing), new SetTransmuterManager grants no exit rights | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Structural — no manager-aware branch in ExitVault/RepayUserDebt/TransferDepositOwnership. |
-| TR.inv_manager_update_is_net_zero | organs/transmuter.qnt:inv_manager_update_is_net_zero | contracts/transmuter/src/contract.rs:NEW (RequestTrancheUpdate handler) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Σ added base value == Σ removed base value (± one ulp). |
-| TR.inv_manager_fee_only_from_yield | organs/transmuter.qnt:inv_manager_fee_only_from_yield | contracts/transmuter/src/contract.rs:NEW (ExitVault yield branch) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Fee = `rate * max(0, realized_yield)`. Zero on losses, zero on principal. |
-| TR.inv_manager_reassign_requires_user | organs/transmuter.qnt:inv_manager_reassign_requires_user | contracts/transmuter/src/contract.rs:NEW (SetTransmuterManager handler) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Only `info.sender == user` can transition TRANSMUTER_MANAGER[u]. |
-| TR.inv_managed_users_consistency | organs/transmuter.qnt:inv_managed_users_consistency | contracts/transmuter/src/state.rs:NEW (MANAGED_USERS helpers) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | MANAGED_USERS[m] == `{u : TRANSMUTER_MANAGER[u] == Some(m)}`. |
-| TR.inv_fee_cleanup_requires_empty | organs/transmuter.qnt:inv_fee_cleanup_requires_empty | contracts/transmuter/src/contract.rs:NEW (ClearTransmuterManagerFee handler) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Mirrors ltv_disco execute.rs:2179-2203 (`CleanManagerFee`). |
+**DELETED** — all per-user management consolidates into wrapper-vault
+families; the per-user manager machinery is DELETED from the base organs.
+The entire invariant group below is void: `TR.inv_manager_fee_bounded`,
+`TR.inv_manager_cannot_exit`, `TR.inv_manager_update_is_net_zero`,
+`TR.inv_manager_fee_only_from_yield`, `TR.inv_manager_reassign_requires_user`,
+`TR.inv_managed_users_consistency`, `TR.inv_fee_cleanup_requires_empty`.
+The `transmuterManager` / `transmuterManagerFee` / `managedUsers` /
+`managedUserCount` state and the `setTransmuterManager` /
+`ClearTransmuterManagerFee` handlers no longer exist. **No-dormant-flows
+resolution:** `transmuterManagerFee` was a DEAD fee (declared but NEVER
+charged), so its removal also resolves the standing no-dormant-flows
+violation. `requestTrancheUpdate` is now user-only (`NotIntentOwner`).
+The `Config.max_management_fee` field is retained but inert (no live reader)
+post-§6.
 
 ### Transmuter switching-period (NEW)
 
-14-day request + 2-day permissionless execution window pattern for junior exits, junior→senior moves, removing assets, and manager-fee changes. Grounded in NEW Rust handlers (to be added).
+14-day request + 2-day permissionless execution window pattern for junior exits, junior→senior moves, and removing assets. (The former "and manager-fee changes" clause is DELETED — per-user manager machinery removed per docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23.) Grounded in NEW Rust handlers (to be added).
 
 | Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |
 |---|---|---|---|---|
@@ -67,8 +72,8 @@ not ported. See `audit/M1-Cdp-Transmuter-reaudit.md` B-2/B-11 DISPOSITION.
 | TR.inv_senior_free_withdraw_structural | organs/transmuter.qnt:inv_senior_free_withdraw_structural | contracts/transmuter/src/contract.rs:NEW (ExitVault senior branch) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Senior-only `tranche_withdrawals` bypass the intent gate. |
 | TR.inv_permissionless_execution | organs/transmuter.qnt:ExecuteSwitch (any sender; window-gated) | contracts/transmuter/src/contract.rs:NEW (ExecuteSwitch) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | No auth check on sender; only `intent_is_ready` guard. |
 | TR.inv_intents_expire_after_window | organs/transmuter.qnt:PruneExpiredIntents | contracts/transmuter/src/contract.rs:NEW (PruneExpiredIntents) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Intents past expire_time yield no execution; GC is safe. |
-| TR.inv_pending_fee_bounded | organs/transmuter.qnt:inv_pending_fee_bounded | contracts/transmuter/src/contract.rs:NEW (RequestManagerFeeChange) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Pending new_fee ∈ [0, max_management_fee] ∩ [0, 1]. |
-| TR.inv_fee_change_window_wellformed | organs/transmuter.qnt:inv_fee_change_window_wellformed | contracts/transmuter/src/contract.rs:NEW (RequestManagerFeeChange / ExecuteManagerFeeChange) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Same 14d + 2d window; permissionless execution. |
+| ~~TR.inv_pending_fee_bounded~~ | ~~inv_pending_fee_bounded~~ | ~~RequestManagerFeeChange~~ | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | **DELETED** — manager-fee-change flow removed (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23). |
+| ~~TR.inv_fee_change_window_wellformed~~ | ~~inv_fee_change_window_wellformed~~ | ~~RequestManagerFeeChange / ExecuteManagerFeeChange~~ | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | **DELETED** — manager-fee-change flow removed (§6, RULED 2026-08-23). |
 
 ## LTV Disco (`quint/organs/ltv_disco.qnt`)
 
@@ -79,18 +84,18 @@ not ported. See `audit/M1-Cdp-Transmuter-reaudit.md` B-2/B-11 DISPOSITION.
 | DI.inv_bad_debt_slashing_order | organs/ltv_disco.qnt:inv_bad_debt_slashing_order | contracts/ltv_disco/src/execute.rs (SendMBRNForSale) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Slots iterated descending by LTV; highest slashed first. |
 | DI.inv_bad_debt_freezes_withdrawals | organs/ltv_disco.qnt:inv_bad_debt_freezes_withdrawals | contracts/ltv_disco/src/state.rs:35 (PENDING_BAD_DEBT); execute.rs (RequestUnstake check) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | RequestUnstake reverts if `PENDING_BAD_DEBT[asset] > 0`. |
 | DI.inv_unstake_cooldown_elapsed | organs/ltv_disco.qnt:inv_unstake_cooldown_elapsed | contracts/ltv_disco/src/execute.rs (CompleteUnstake) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | `block_time >= request.unlock_time` required. |
-| DI.inv_manager_fee_bounded | organs/ltv_disco.qnt:inv_manager_fee_bounded | contracts/ltv_disco/src/execute.rs:2156-2165 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | `fee <= config.max_management_fee` and `<= 1`. |
-| DI.inv_manager_cannot_withdraw | organs/ltv_disco.qnt:inv_manager_cannot_withdraw | contracts/ltv_disco/src/execute.rs (RequestUnstake/CompleteUnstake auth — owner only) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Neither unstake entry admits `manager` sender. |
-| DI.inv_managed_deposits_consistency | organs/ltv_disco.qnt:inv_managed_deposits_consistency | contracts/ltv_disco/src/state.rs:84-130 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | MANAGED_DEPOSITS[m] == `{key : BackingDeposit[key].manager == Some(m)}`. |
+| ~~DI.inv_manager_fee_bounded~~ | ~~inv_manager_fee_bounded~~ | ~~execute.rs:2156-2165~~ | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | **DELETED** — per-user manager machinery removed (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23). `maxManagementFee` config retained but inert. |
+| ~~DI.inv_manager_cannot_withdraw~~ | ~~inv_manager_cannot_withdraw~~ | ~~(RequestUnstake/CompleteUnstake auth)~~ | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | **DELETED** — no `manager` sender concept remains (§6, RULED 2026-08-23). |
+| ~~DI.inv_managed_deposits_consistency~~ | ~~inv_managed_deposits_consistency~~ | ~~state.rs:84-130~~ | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | **DELETED** — `_managedDepositKeys` / `BackingDeposit.manager` removed (§6, RULED 2026-08-23). |
 | DI.inv_rate_assurance_per_slot | organs/ltv_disco.qnt:inv_rate_assurance_per_slot | contracts/ltv_disco/src/state.rs:33; execute.rs (RateAssurance) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | `base_tokens_per_trillion_vt` never decreases during a single operation. |
 | DI.inv_revenue_event_ordering | organs/ltv_disco.qnt:inv_revenue_event_ordering | contracts/ltv_disco/src/execute.rs (claim_revenue_for_deposit loop filters `timestamp > deposit.last_claimed`) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Revenue events consumed strictly in order. |
 | DI.inv_compound_reply_routed | organs/ltv_disco.qnt:inv_compound_reply_routed | contracts/ltv_disco/src/reply.rs (COMPOUND_SWAP_REPLY_ID=3) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Reply payload deposit_contributions sums preserved across swap. |
 | DI.inv_affiliate_limit | organs/ltv_disco.qnt:inv_affiliate_limit | contracts/ltv_disco/src/state.rs:67-68 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | `AFFILIATE_LIMIT = 10`. |
-| DI.inv_all_caps_respected | organs/ltv_disco.qnt:inv_all_caps_respected | contracts/ltv_disco/src/state.rs:30,43,52,55,77-78 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Revenue tracking (100), lifetime revenue (100), TVL (100), deposits (100), manager performance (100). |
+| DI.inv_all_caps_respected | organs/ltv_disco.qnt:inv_all_caps_respected | contracts/ltv_disco/src/state.rs:30,43,52,55,77-78 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Revenue tracking (100), lifetime revenue (100), TVL (100), deposits (100). (The former "manager performance (100)" cap is DELETED — per-user manager machinery removed per docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23.) |
 
 ### LTV Disco switching-period / unstaking (NEW)
 
-14-day unstaking + 2-day permissionless-execute window. Lower-LTV moves require a separate 14-day intent the querier honors for bad-debt waterfall calculations. Manager-fee changes go through the same 14d + 2d window.
+14-day unstaking + 2-day permissionless-execute window. Lower-LTV moves require a separate 14-day intent the querier honors for bad-debt waterfall calculations. (The former "Manager-fee changes go through the same 14d + 2d window" clause is DELETED — per-user manager machinery removed per docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23.)
 
 | Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |
 |---|---|---|---|---|
@@ -102,24 +107,25 @@ not ported. See `audit/M1-Cdp-Transmuter-reaudit.md` B-2/B-11 DISPOSITION.
 | DI.inv_lower_ltv_intent_wellformed | organs/ltv_disco.qnt:inv_lower_ltv_intent_wellformed | contracts/ltv_disco/src/state.rs:NEW (LOWER_LTV_INTENTS) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Windows derived from config. |
 | DI.inv_deposit_ltv_intent_consistency | organs/ltv_disco.qnt:inv_deposit_ltv_intent_consistency | contracts/ltv_disco/src/state.rs:NEW (DEPOSIT_LTV_INTENT index) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Bidirectional deposit_key ↔ intent id. |
 | DI.inv_querier_uses_pre_intent_slot | organs/ltv_disco.qnt:querier_current_ltv (pure helper) | contracts/ltv_disco/src/query.rs:NEW (QueueAverageLTV reads pre-intent slot); contracts/cdp/src/ consumes | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Bad-debt waterfall stays at original (higher) slot until ExecuteLowerLTVMove fires. |
-| DI.inv_pending_fee_change_bounded | organs/ltv_disco.qnt:inv_pending_fee_change_bounded | contracts/ltv_disco/src/execute.rs:NEW (RequestManagerFeeChange) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Pending new_fee bounded; windows derived. |
-| DI.inv_fee_change_period_is_14d | organs/ltv_disco.qnt:inv_fee_change_period_is_14d | packages/membrane/src/ltv_disco.rs:Config.manager_fee_change_period:NEW | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Replaces direct SetManagerFee. |
-| DI.inv_fee_change_window_is_2d | organs/ltv_disco.qnt:inv_fee_change_window_is_2d | packages/membrane/src/ltv_disco.rs:Config.manager_fee_change_execution_window:NEW | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Permissionless ExecuteManagerFeeChange. |
+| ~~DI.inv_pending_fee_change_bounded~~ | ~~inv_pending_fee_change_bounded~~ | ~~RequestManagerFeeChange~~ | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | **DELETED** — manager-fee-change flow removed (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23). |
+| DI.inv_fee_change_period_is_14d | organs/ltv_disco.qnt:inv_fee_change_period_is_14d | packages/membrane/src/ltv_disco.rs:Config.manager_fee_change_period | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | **Config field `managerFeeChangePeriod` retained but inert (no live reader) post-§6** — the direct SetManagerFee it replaced, and the fee-change flow that read it, are DELETED (§6, RULED 2026-08-23). |
+| DI.inv_fee_change_window_is_2d | organs/ltv_disco.qnt:inv_fee_change_window_is_2d | packages/membrane/src/ltv_disco.rs:Config.manager_fee_change_execution_window | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | **Config field `managerFeeChangeExecutionWindow` retained but inert (no live reader) post-§6** — the ExecuteManagerFeeChange flow is DELETED (§6, RULED 2026-08-23). |
 
-### Manager P&L event schema (NEW) — off-chain, storage-free
+### Manager P&L event schema — DELETED (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23)
 
-Every row below corresponds to a CosmWasm `Event` (type + attributes) the contracts MUST emit. Indexers are the authoritative reader of manager P&L history; the contracts store none of it. See `specs/quint/lib/types.qnt::Event` for the Quint shape and `specs/OPEN_QUESTIONS.md#2`.
+**DELETED** — all per-user management consolidates into wrapper-vault
+families; the per-user manager machinery is DELETED from the base organs.
+The manager P&L event schema (`MGR.inv_no_storage_of_manager_pnl`,
+`MGR.inv_pending_fee_is_increase_only`, `MGR.ev_ManagerBadDebtAbsorbed`,
+`MGR.ev_ManagerFeeEarned`, `MGR.ev_ManagerUserAdded/Removed`,
+`MGR.ev_ManagerFeeRequestCreated/Changed/Cancelled`) is void — there is no
+manager binding, manager fee, or manager-fee-change flow to emit for.
+The switching-intent audit-trail row below SURVIVES (it is not manager-scoped):
 
 | Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |
 |---|---|---|---|---|
-| MGR.inv_no_storage_of_manager_pnl | organs/{transmuter,ltv_disco}.qnt:inv_no_storage_of_manager_pnl | contracts/transmuter/src/state.rs (absence); contracts/ltv_disco/src/state.rs:77-78 (remove MANAGER_PERFORMANCE) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | No on-chain mirror of manager P&L. Legacy `MANAGER_PERFORMANCE` map in Disco SHOULD be removed; decision pending. |
-| MGR.inv_events_monotone | organs/{transmuter,ltv_disco}.qnt:inv_events_monotone | — | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Model-level invariant: events list is append-only. |
-| MGR.inv_pending_fee_is_increase_only | organs/{transmuter,ltv_disco}.qnt:inv_pending_fee_is_increase_only | contracts/{transmuter,ltv_disco}/src/contract.rs:NEW (RequestManagerFeeChange) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Decrease path applies instantly; pending records hold strictly higher fees only. |
-| MGR.ev_ManagerBadDebtAbsorbed | types.qnt::Ev_ManagerBadDebtAbsorbed | contracts/transmuter/src/contract.rs:827-894 (AssignBadDebt branch for managed users); contracts/ltv_disco/src/execute.rs (SendMBRNForSale branch for managed deposits) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Attrs: `action=manager_bad_debt_absorbed`, `manager`, `user`, `organ`, `asset`, `loss_amount`, `ts`. |
-| MGR.ev_ManagerFeeEarned | types.qnt::Ev_ManagerFeeEarned | contracts/transmuter/src/contract.rs:NEW (ExitVault yield-branch payout); contracts/ltv_disco/src/execute.rs (ClaimRevenueForUser manager-fee branch) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Attrs: `action=manager_fee_earned`, `manager`, `user`, `organ`, `asset`, `fee_amount`, `yield_base`, `ts`. |
-| MGR.ev_ManagerUserAdded / Removed | types.qnt::Ev_ManagerUserAdded / Ev_ManagerUserRemoved | contracts/transmuter/src/contract.rs:NEW (SetTransmuterManager); contracts/ltv_disco/src/execute.rs:1161-1244 (UpdateDeposit manager-transition branch) + 971-1156 (MoveDeposit full-move cleanup) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Emitted whenever a manager↔user binding transitions. |
+| MGR.inv_events_monotone | organs/{transmuter,ltv_disco}.qnt:inv_events_monotone | — | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Model-level invariant: events list is append-only (applies to the surviving switch-intent events). |
 | MGR.ev_SwitchIntentCreated / Executed / Cancelled / Expired | types.qnt::Ev_SwitchIntent* | contracts/{transmuter,ltv_disco}/src/contract.rs:NEW (Request/Execute/Cancel/Prune for switching intents, lower-LTV intents, unstake requests) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Full audit trail for the 14d+2d intent flows. |
-| MGR.ev_ManagerFeeRequestCreated / Changed / Cancelled | types.qnt::Ev_ManagerFee* | contracts/{transmuter,ltv_disco}/src/contract.rs:NEW (Request/Execute/Cancel ManagerFeeChange) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Changed events carry `instant: bool` to distinguish decrease-instant vs. hike-after-wait. |
 
 ### Acquisition bypass (NEW)
 
@@ -224,7 +230,7 @@ moved, lazily minted on `claim`; no owner, no governance. Full spec:
 | PSP.port.curator_fee_weighted | port-only (new, owner ruling 2026-08-19: "curator is risk management class") | contracts/PointsSystem.sol:46,407-415; contracts/vaults/CuratorVault.sol:596-598 | `<pending-init-sync>` | `awardCuratorFee(curator, dollarValue)` accrues `RiskManager` weight; auth `curatorRegistry.isListed(msg.sender)`. Called from `CuratorVault.settleProtocolPayment`'s curator leg, best-effort (`try/catch`). |
 | PSP.port.transmuter_appreciation_points | port-only (new, owner ruling 2026-08-20, "no dormant flows"); no Rust analogue — Rust never paid Transmuter affiliates either (`membrane-core/contracts/transmuter/src/contract.rs:486-491` registers only) | contracts/Transmuter.sol:283-290 (`costBasis`), 1990-2032 (`_realizeAppreciation`), 1972-1977 (`setPointsSystem`) | `<pending-init-sync>` | Per-(user,asset,junior) cost basis credited on `enterVault`, prorated out + realized on every share-burning exit (`exitVault`/`drawForLiquidation`/`repayUserDebt`). Realized appreciation awards the depositor `Class.Lender` weight and each registered affiliate `realized × fee_i` weight, same class — POINTS ONLY, no CDT changes hands; the conservation argument at `Transmuter.sol:1425-1490` is unaffected. Full spec: `specs/verbose/02-tranche-disco-revenue.md` §3.3bis. |
 | PSP.port.curator_affiliate_leg | port-only (new, owner ruling 2026-08-20) | contracts/vaults/CuratorVault.sol:188-197 (`curatorAffiliate`/`curatorAffiliateShareWad`), 569-604 (settle), 645-656 (`setCuratorAffiliate`) | `<pending-init-sync>` | Curator declares an affiliate + WAD share OF THE CURATOR'S OWN fee leg (immediate, ungated — §A4 curator splits not limitable). Paid in deposit-asset `safeTransfer` at settlement; pointed `Class.RiskManager` via `awardAffiliateFee`. Protocol and user cuts untouched. |
-| PSP.port.fee_sacrifice_election | port-only, no Rust analogue (owner design 2026-08-20) | contracts/PointsSystem.sol:295 (`sacrificeRatioWad` mapping), 302 (`SACRIFICE_WAD`), 401-405 (`setSacrifice`), 615-621 (`_accrueFee`), 54-57 (`IPointsAwardable.sacrificeRatioWad` view) | `<pending-init-sync>` | Per-(user,class) election: give up ratio `r` of future fees in a class for `(1+r)x` points on them. Self-service and UNGATED — no allowlist, timelock, or owner switch — because every fee-backed payer (LtvDisco/Cdp/Transmuter/listed CuratorVault) reads the SAME election in the SAME call that both moves the fee (paying `(1−r)`) and awards the FULL pre-sacrifice value to `PointsSystem`, which applies `(1+r)` internally via `_accrueFee`; boost and sacrifice can never diverge. Scope is fee-backed awards ONLY (`awardManagerFee`/`awardLenderRevenue`/`awardAffiliateFee`/`awardCuratorFee`, all route through `_accrueFee`) — `onDebtAction`'s Borrower-class debt-retired award calls `_accrue` directly and is NOT multiplied (no fee to give up). Full spec: `specs/verbose/03-auxiliary-economic.md` §6.4bis. Payer-side mechanics: LtvDisco STEP 4.5 fold-back (`specs/verbose/02-tranche-disco-revenue.md` §4.2bis), Cdp `forwardInterestRevenue` (`specs/verbose/01-credit-core.md` §2.A.4), CuratorVault `settleProtocolPayment` (`specs/verbose/00-protocol-architecture.md` §10.1), Transmuter's CONTINUOUS settlement variant (a separate mechanism, not just a multiplier hookup — see `TRP.port.sacrifice_settlement` above). |
+| PSP.port.fee_sacrifice_election | port-only, no Rust analogue (owner design 2026-08-20) | contracts/PointsSystem.sol:295 (`sacrificeRatioWad` mapping), 302 (`SACRIFICE_WAD`), 401-405 (`setSacrifice`), 615-621 (`_accrueFee`), 54-57 (`IPointsAwardable.sacrificeRatioWad` view) | `<pending-init-sync>` | Per-(user,class) election: give up ratio `r` of future fees in a class for `(1+r)x` points on them. Self-service and UNGATED — no allowlist, timelock, or owner switch — because every fee-backed payer (LtvDisco/Cdp/Transmuter/listed CuratorVault) reads the SAME election in the SAME call that both moves the fee (paying `(1−r)`) and awards the FULL pre-sacrifice value to `PointsSystem`, which applies `(1+r)` internally via `_accrueFee`; boost and sacrifice can never diverge. Scope is fee-backed awards ONLY (`awardLenderRevenue`/`awardAffiliateFee`/`awardCuratorFee`, all route through `_accrueFee`; `awardManagerFee` DELETED per docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23) — `onDebtAction`'s Borrower-class debt-retired award calls `_accrue` directly and is NOT multiplied (no fee to give up). Full spec: `specs/verbose/03-auxiliary-economic.md` §6.4bis. Payer-side mechanics: LtvDisco STEP 3.5 fold-back (`specs/verbose/02-tranche-disco-revenue.md` §4.2bis), Cdp `forwardInterestRevenue` (`specs/verbose/01-credit-core.md` §2.A.4), CuratorVault `settleProtocolPayment` (`specs/verbose/00-protocol-architecture.md` §10.1), Transmuter's CONTINUOUS settlement variant (a separate mechanism, not just a multiplier hookup — see `TRP.port.sacrifice_settlement` above). |
 
 #### VolatilityTracker — Solidity port-parity (`VT.port.*`, new contract, 2026-08-19)
 
@@ -273,13 +279,14 @@ retired 2026-08-20 by owner ruling after a cross-asset backtest (see
 first five are SUPERSEDED on the Solidity side by the 2026-08-19
 PointsSystem rewrite (see `PSP.port.*` above) — Solidity has no
 management-point mint, no affiliate award, and no emissions-voting
-contract at all; `FW.inv_disco_manager_fee_award_authority` is the one
-row whose shape survives (`PSP.port.immutable_auth`).
+contract at all. `FW.inv_disco_manager_fee_award_authority` is now
+**DELETED** too (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 —
+`awardManagerFee` removed with the per-user manager machinery).
 
 | Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |
 |---|---|---|---|---|
 | FW.inv_cdp_award_authority | compositions/flywheel.qnt:inv_cdp_award_authority | contracts/points-system/src/contracts.rs:2085 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Only CDP mints management points. **SUPERSEDED — Solidity CDP calls `onDebtAction` (value-moved weighting), it does not mint a flat management point; see `PSP.port.window_state_machine`.** |
-| FW.inv_disco_manager_fee_award_authority | compositions/flywheel.qnt | contracts/points-system/src/contracts.rs:1832 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Only LTV Disco mints manager-fee points. Shape survives — `PSP.port.immutable_auth` (`awardManagerFee`, `NotLtvDisco`-gated). |
+| ~~FW.inv_disco_manager_fee_award_authority~~ | ~~compositions/flywheel.qnt~~ | ~~contracts.rs:1832~~ | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | **DELETED** — `awardManagerFee` removed from PointsSystem AND `IPointsAwardable` with the per-user manager machinery (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23). RiskManager class now accrues via `awardCuratorFee` + RiskManager-class affiliate legs. |
 | FW.inv_affiliate_fee_award_authority | compositions/flywheel.qnt | contracts/points-system/src/contracts.rs:1748-1762 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Only RevDist / Transmuter / Disco mint affiliate-fee points. **SUPERSEDED — this stale note ("affiliates earn no emission weight at all") described a dropped 2026-08-19 draft ruling; the LANDED ruling reverses it. Solidity affiliates DO earn weight, and as of 2026-08-20 the caller set is `{ltvDisco, cdp, transmuter}` plus listed CuratorVaults; see `PSP.port.affiliate_class_weighted`.** |
 | FW.inv_emissions_voting_authority | compositions/flywheel.qnt | contracts/points-system/src/contracts.rs:1678 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Only emissions_voting_contract may update PointsMultipliers. **NOT PORTED — no `PointsMultipliers` / emissions-voting contract exists in Solidity.** |
 | FW.inv_mbrn_distribution_under_cap | compositions/flywheel.qnt | (PS.inv_total_mbrn_under_cap) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Cross-cite. **SUPERSEDED by `PSP.port.claim_le_pro_rata` — the per-epoch claim formula is the cap.** |
@@ -289,7 +296,7 @@ row whose shape survives (`PSP.port.immutable_auth`).
 | FW.inv_user_boost_disabled | compositions/flywheel.qnt | contracts/system_discounts/src/contracts.rs:210 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Structural disable witness. |
 | FW.inv_intent_boosts_disabled | compositions/flywheel.qnt | contracts/system_discounts/src/contracts.rs:211 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Structural disable witness. |
 | FW.tp_every_management_point_event_is_repay | (temporal, deferred) | contracts/cdp/src/positions.rs:3923 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Apalache property; awaits cdp.qnt thickening. |
-| FW.tp_manager_fee_pairing | (temporal, deferred) | contracts/ltv_disco/src/execute.rs:1808,1885 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Apalache property. |
+| ~~FW.tp_manager_fee_pairing~~ | ~~(temporal, deferred)~~ | ~~execute.rs:1808,1885~~ | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | **DELETED** — manager-fee pairing gone with the per-user manager machinery (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23). |
 | FW.tp_revenue_eventually_yields_points | (temporal, deferred) | contracts/revenue-distributor/src/reply.rs:64 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Apalache property. |
 
 ### Collateral onboarding — PARTIAL (see specs/OPEN_QUESTIONS.md#1)
@@ -631,7 +638,7 @@ overstatement that conservation accounting alone cannot see.
 | X.inv_timer_consistency | compositions/liquidation_flow.qnt | liquidation-engine state.rs:92 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Timer state ↔ TimerStarted outcome. |
 | X.inv_bad_debt_recorded_when_unpaid | compositions/liquidation_flow.qnt | liquidation-engine reply.rs:932-941 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Step 7 records residual bad debt. |
 | X.inv_acquisition_disco_owner_is_contract | compositions/acquisition_to_disco_flow.qnt | contracts/acquisition/src/contract.rs:1267 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | deposit_owner = acquisition_contract. |
-| X.inv_acquisition_disco_manager_is_user | compositions/acquisition_to_disco_flow.qnt | contracts/acquisition/src/contract.rs:1269 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | manager = user. |
+| ~~X.inv_acquisition_disco_manager_is_user~~ | ~~compositions/acquisition_to_disco_flow.qnt~~ | ~~contract.rs:1269~~ | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | **DELETED** — `depositOnBehalf` dropped its `manager` param; acquisition no longer passes a manager (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23). |
 | X.inv_acquisition_disco_revenue_dest_is_user | compositions/acquisition_to_disco_flow.qnt | contracts/acquisition/src/contract.rs:1271 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | revenue_destination = user. |
 | X.inv_clawback_emits_disco_unstake_and_burn | compositions/acquisition_to_disco_flow.qnt | acquisition contract.rs:487-507 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Pre-cliff withdrawal triggers Disco RequestUnstake + Burn. |
 | X.inv_claim_after_cliff_transfers_ownership | compositions/acquisition_to_disco_flow.qnt | acquisition contract.rs:1015-1046 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Cliff passed → UpdateDeposit deposit_owner = user. |
@@ -642,7 +649,7 @@ overstatement that conservation accounting alone cannot see.
 | Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |
 |---|---|---|---|---|
 | AQ.inv_emission_window_bounds | organs/acquisition.qnt:inv_emission_window_bounds | contracts/acquisition/src/ | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Adaptive emission bounded by config min/max per block. |
-| AQ.inv_disco_clawback_ownership | organs/acquisition.qnt:inv_disco_clawback_ownership | contracts/acquisition/src/ (SubmitDeposit call); docs/organs/ltv-disco/README.md (acquisition section) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Acquisition-originated Disco deposits have `deposit_owner = acquisition_contract`, `manager = user`. |
+| AQ.inv_disco_clawback_ownership | organs/acquisition.qnt:inv_disco_clawback_ownership | contracts/acquisition/src/ (SubmitDeposit call); docs/organs/ltv-disco/README.md (acquisition section) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Acquisition-originated Disco deposits have `deposit_owner = acquisition_contract`. (The former `manager = user` clause is DELETED — `depositOnBehalf` dropped its `manager` param per docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23.) |
 | AQ.inv_intent_boost_bounded | organs/acquisition.qnt:inv_intent_boost_bounded | docs/README.md:139-144; contracts/acquisition/src/ | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | `boost = min(lock/ceiling, 1) * max_boost`. UserBoost currently zero. |
 | ST.inv_unbond_period_elapsed | organs/staking.qnt:inv_unbond_period_elapsed | contracts/staking/src/ | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Unbonding queue FIFO; withdraw blocked until period elapsed. |
 | GV.inv_vote_power_sourced | organs/governance.qnt:inv_vote_power_sourced | contracts/governance/src/; docs/organs/governance/ | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Vote weight = Staking + Disco deposits at proposal snapshot. |
@@ -670,7 +677,7 @@ overstatement that conservation accounting alone cannot see.
 | X.inv_revenue_conserved | compositions/revenue_flow.qnt:inv_revenue_conserved | contracts/cdp/src/revenue.rs; contracts/revenue-distributor/src/; contracts/staking/src/; contracts/ltv_disco/src/execute.rs | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | CDP `take_revenue` sums equal RevDist distributed sums equal Staking+Disco receipts. |
 | X.inv_cdt_monetary_conservation | compositions/membrane.qnt:inv_cdt_monetary_conservation | contracts/osmosis-proxy/src/; contracts/neutron-proxy/src/; CDP mint paths | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Total CDT minted by CDP equals held balances + burned. |
 | X.inv_liquidation_reply_chain_complete | compositions/liquidation_flow.qnt:inv_liquidation_reply_chain_complete | docs/cross-organ/liquidation-flow.md; contracts/liquidation-engine/src/; contracts/liq-queue/src/ | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | 9-step reply chain always reaches a terminal state. |
-| X.inv_acquisition_to_disco_binding | compositions/acquisition_to_disco_flow.qnt:inv_acquisition_to_disco_binding | contracts/acquisition/src/; docs/organs/ltv-disco/README.md (acquisition section) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Deposits routed via acquisition carry `deposit_owner = acquisition_contract`, `manager = user`. |
+| X.inv_acquisition_to_disco_binding | compositions/acquisition_to_disco_flow.qnt:inv_acquisition_to_disco_binding | contracts/acquisition/src/; docs/organs/ltv-disco/README.md (acquisition section) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Deposits routed via acquisition carry `deposit_owner = acquisition_contract`. (The former `manager = user` clause is DELETED — `depositOnBehalf` dropped its `manager` param per docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23.) |
 
 ## Lean arithmetic carve-out (Phase F / Amendment 11) — FULLY PROVED
 

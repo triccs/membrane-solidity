@@ -19,10 +19,6 @@ import {Tokenfactory} from "./lib/Tokenfactory.sol";
 ///         superseded by value-moved borrower weighting via `onDebtAction`,
 ///         and no action source ever called `awardActionPoints`.
 interface IPointsAwardable {
-    /// @notice Manager fee earned in LtvDisco — accrues RiskManager-class
-    ///         weight equal to the CDT fee value. (LtvDisco only.)
-    function awardManagerFee(address manager, uint256 dollarValue) external;
-
     /// @notice Depositor revenue paid in LtvDisco — accrues Lender-class
     ///         weight equal to the CDT revenue value. (LtvDisco only.)
     function awardLenderRevenue(address lender, uint256 dollarValue) external;
@@ -189,10 +185,11 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
     // Actor classes
     // -----------------------------------------------------------------
 
-    /// @notice The three emission classes (owner ruling). RiskManager =
-    ///         LtvDisco managers today; bonded curators join once curator
-    ///         revenue is real (fee split — separate workstream, class
-    ///         assignment explicitly TBD per owner).
+    /// @notice The three emission classes (owner ruling). RiskManager accrues
+    ///         via `awardCuratorFee` (listed curator vaults) plus any
+    ///         RiskManager-class affiliate legs — the LtvDisco per-deposit
+    ///         manager fee that once fed this class is DELETED (§6 RULED
+    ///         2026-08-23; management moves to wrapper-vault families).
     enum Class {
         Borrower,
         Lender,
@@ -287,9 +284,9 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
     ///         without the fee actually being given up in that same call —
     ///         toggling is self-consistent at every instant.
     ///
-    ///         Scope: fee-backed awards only (`awardManagerFee`,
-    ///         `awardLenderRevenue`, `awardAffiliateFee`,
-    ///         `awardCuratorFee`). The Borrower volatility-window path is
+    ///         Scope: fee-backed awards only (`awardLenderRevenue`,
+    ///         `awardAffiliateFee`, `awardCuratorFee`). The Borrower
+    ///         volatility-window path is
     ///         NOT multiplied — borrowers earn no fees, so a sacrifice
     ///         there would be a free boost.
     mapping(address user => mapping(Class => uint256)) public sacrificeRatioWad;
@@ -407,19 +404,6 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
     // -----------------------------------------------------------------
     // Earn — LtvDisco hooks (Lender + RiskManager classes)
     // -----------------------------------------------------------------
-
-    /// @inheritdoc IPointsAwardable
-    /// @dev    Successor of Rust `give_points_for_manager_fee`
-    ///         (`contracts.rs:1822-1891`): fee-value-proportional, credited
-    ///         to the manager — same semantics, now bounded by the epoch
-    ///         pie instead of `points_per_dollar`. Zero value is a no-op
-    ///         (caller loops may produce zeros).
-    function awardManagerFee(address manager, uint256 dollarValue) external {
-        if (msg.sender != ltvDisco) revert NotLtvDisco(msg.sender);
-        if (manager == address(0)) revert ZeroUser();
-        if (dollarValue == 0) return;
-        _accrueFee(Class.RiskManager, manager, dollarValue);
-    }
 
     /// @inheritdoc IPointsAwardable
     /// @dev    Owner ruling: "depositors get points based on revenue".

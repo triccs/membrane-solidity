@@ -26,17 +26,16 @@ interface ITransmuterAcquisitionView {
 /// @notice Settable Disco interface called from `submitDeposit` when the
 ///         caller routes deposit MBRN through Disco at acquisition time.
 ///         Mirrors the spec's `Some(LtvDiscoMsg)` reply queue branch.
-/// @dev    Per the port-specific decision: three explicit address params
-///         (`recipient`, `manager`, `affiliate`) replace Quint's
-///         `Option[(Addr, Addr)]` tuple-of-options. `address(0)` means
-///         "None".
+/// @dev    Per the port-specific decision: two explicit address params
+///         (`recipient`, `affiliate`) replace Quint's `Option[(Addr, Addr)]`
+///         tuple-of-options. `address(0)` means "None". (The Disco `manager`
+///         routing param is DELETED per §6 RULED 2026-08-23.)
 interface ILtvDiscoForAcquisition {
     function depositOnBehalf(
         bytes32 asset,
         uint256 slot,
         uint256 amount,
         address recipient,
-        address manager,
         address affiliate
     ) external returns (uint256 depositId);
 }
@@ -49,8 +48,8 @@ interface ILtvDiscoForAcquisition {
 /// @dev    Style decisions per the port plan:
 ///           1. Lazy-timer flag: `window_timers_started` is a `bool` set by
 ///              the first deposit; replaces the Rust MAX-sentinel pattern.
-///           2. `submitDeposit` exposes `(recipient, manager, affiliate)` as
-///              three explicit `address` params — `address(0)` means "None".
+///           2. `submitDeposit` exposes `(recipient, affiliate)` as two
+///              explicit `address` params — `address(0)` means "None".
 ///           3. Rate-assurance is the only production runtime invariant:
 ///              `_assertAcquisitionRateAssurance()` runs at the tail of
 ///              `accruePool`, `claim`, and `sendAcquisitionRewardsToDisco`.
@@ -249,7 +248,6 @@ contract Acquisition is MembraneAccessControl, ReentrancyGuard {
         uint256 amount,
         bool firstInWindow,
         address recipient,
-        address manager,
         address affiliate
     );
     event DepositWithdrawn(
@@ -339,7 +337,6 @@ contract Acquisition is MembraneAccessControl, ReentrancyGuard {
     /// @param  amount    cAsset amount being deposited
     /// @param  intents   per-user intent split. Empty array means "no intents".
     /// @param  recipient Disco-routing recipient (None = address(0))
-    /// @param  manager   Disco-routing manager (None = address(0))
     /// @param  affiliate Disco-routing affiliate (None = address(0))
     /// @dev    Mirrors Quint:299-349. Lazy-timer activation: if the timers
     ///         have not started, sets them on the *first* deposit.
@@ -347,7 +344,6 @@ contract Acquisition is MembraneAccessControl, ReentrancyGuard {
         uint256 amount,
         MbrnIntentOption[] calldata intents,
         address recipient,
-        address manager,
         address affiliate
     ) external nonReentrant {
         ProtocolConfig memory pc = _protocolConfig;
@@ -419,15 +415,15 @@ contract Acquisition is MembraneAccessControl, ReentrancyGuard {
         // Cross-organ: forward to Disco if any of the three address params
         // are non-zero. The Quint spec packages this as a reply-queue
         // message; the EVM port routes it as a synchronous external call.
-        if (recipient != address(0) || manager != address(0) || affiliate != address(0)) {
+        if (recipient != address(0) || affiliate != address(0)) {
             address discoAddr = pc.ltv_disco_contract;
             if (discoAddr == address(0)) revert NoDiscoConfigured();
             ILtvDiscoForAcquisition(discoAddr).depositOnBehalf(
-                pc.deposit_token, 0, amount, recipient, manager, affiliate
+                pc.deposit_token, 0, amount, recipient, affiliate
             );
         }
 
-        emit DepositSubmitted(msg.sender, currentWindowId, amount, first, recipient, manager, affiliate);
+        emit DepositSubmitted(msg.sender, currentWindowId, amount, first, recipient, affiliate);
     }
 
     /// @notice Withdraw `amount` from the caller's deposit in the current window.
