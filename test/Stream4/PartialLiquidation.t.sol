@@ -246,21 +246,23 @@ contract PartialLiquidationCascadeTest is Test {
 
     /// Insolvency targets the FULL debt, exact-value pin. LTV 1.1, debt 1000,
     /// collat 400. With repayTarget = 1000 (not 400):
-    /// - fee cap fires (0.65 * 1000 > 400) → caller fee capped at 1% of
-    ///   repayValue = 10 collateral, protocol 0 → 390 collateral survives fees.
-    ///   (Old collateral-value target never tripped the cap: fees ate 260.)
-    /// - the queue ask is bounded by HOLDINGS (390), not by a collateral-value
-    ///   target — every seizable unit goes toward debt.
-    /// - repaid 390, residual 610 books as bad debt.
+    /// - FEE base stays collateral-capped (Rust rs:472-473 semantics): base
+    ///   min(1000, 400) = 400; ramp callerRate = min((1.1-0.5)/1.1, 20%) = 20%,
+    ///   protocol 5% → fees 0.25 * 400 = 100 → 300 collateral survives fees.
+    /// - the queue ask is the post-fee HOLDINGS (300), not the old
+    ///   collateral-value-target remainder (400 - fees) — under the old target
+    ///   the recalled/queued sum stopped at collateral value; now every
+    ///   seizable unit goes toward the full debt.
+    /// - repaid 300, residual 700 books as bad debt.
     function test_SeizeAll_TargetsFullDebt_MaximizesRecovery() public {
         _setPosition(1000e18, 400e18, 5e17, 5e17, 11e17);
 
         engine.liquidate(2, address(0x2222));
 
-        assertEq(queue.lastMaxAmount(), 390e18, "queue asked for holdings-bounded remainder, not collateral-value target");
+        assertEq(queue.lastMaxAmount(), 300e18, "queue asked for full post-fee holdings");
         LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
-        assertEq(e.debtRepaid, 390e18, "all post-fee collateral converted to debt repayment");
-        assertEq(sink.lastAmount(), 610e18, "residual bad debt = 1000 - 390");
+        assertEq(e.debtRepaid, 300e18, "all post-fee collateral converted to debt repayment");
+        assertEq(sink.lastAmount(), 700e18, "residual bad debt = 1000 - 300");
     }
 
     /// Partial that runs collateral dry without clearing the target → the

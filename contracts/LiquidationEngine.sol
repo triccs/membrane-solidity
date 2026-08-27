@@ -1452,6 +1452,15 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // full debt. When the flag is off repayTarget == totalDebt → unchanged.
         uint256 repayValue = MembraneMath.mulRatio(p.creditPrice, p.repayTarget, MembraneConstants.DECIMAL_FRACTIONAL);
         uint256 collateralValue = _collateralValueTotal(p);
+        // At insolvency (LTV >= 100%) the cascade `repayTarget` is the FULL
+        // debt (venue recall can close debt beyond collateral value), but the
+        // FEE base stays at the Rust semantics — `repay_value` capped at
+        // collateral value (rs:472-473) — because fees are paid FROM the
+        // collateral for the seizure actually performable against it. Without
+        // this cap, full-debt targeting would compose with the fee ramp to
+        // scale fees by debt rather than by what the collateral can answer.
+        // Sub-100% LTV this is a no-op (repayValue <= loanValue < collValue).
+        if (repayValue > collateralValue) repayValue = collateralValue;
         // [/STEP 1]
 
         // [STEP 2: derive caller + protocol rates.
@@ -2195,8 +2204,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             // strands recallable venue capital as bad debt at insolvency.
             // Collateral consumers stay holdings-bounded downstream (queue
             // clamps `sentColl` at collAmount; sell wall clamps `collToSell`
-            // at collateralAmounts[i]); fees stay capped at collateral value
-            // via `_applyFeeCap`. The debt-minimum floor below is a provable
+            // at collateralAmounts[i]); fees stay BASED on collateral value (fee base capped in Step 9,
+            // Rust rs:472-473 fee semantics; `_applyFeeCap` backstops).
+            // The debt-minimum floor below is a provable
             // no-op when repayValue == loanValue, so return directly.
             return (loanValue, p.totalDebt);
         } else {
