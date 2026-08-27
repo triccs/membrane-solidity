@@ -34,12 +34,48 @@ interface IPointsAwardable {
         external;
 
     /// @notice Curator fee settled by a listed CuratorVault — accrues
-    ///         RiskManager-class weight equal to the fee's dollar value
-    ///         (owner ruling 2026-08-19: "curator is risk management
-    ///         class"). Auth: `curatorRegistry.isListed(msg.sender)` —
-    ///         listed vaults are owner-audited templates, the same trust
-    ///         root the redemption walk already relies on.
-    function awardCuratorFee(address curator, uint256 dollarValue) external;
+    ///         RiskManager-class weight for the fee's dollar value, shaped
+    ///         by the L1 skin multiplier and the L3 realized-loss discount
+    ///         (docs/CURATOR-INCENTIVE-ALIGNMENT.md §L1/§L3). Auth:
+    ///         `curatorRegistry.isListed(msg.sender)` — listed vaults are
+    ///         owner-audited templates, the same trust root the redemption
+    ///         walk already relies on.
+    /// @param  curator      the risk-management actor being credited
+    /// @param  dollarValue  full pre-sacrifice fee value (1e18 ≈ $1)
+    /// @param  skinRatioWad curator skin ÷ managed TVL (WAD), where skin =
+    ///                      registry bond + time-weighted value of the
+    ///                      curator's own vault shares (OWNER RULING
+    ///                      2026-08-26: bond and own-shares are
+    ///                      interchangeable capital — no separate bond
+    ///                      eligibility gate; bond==0 && shares==0 falls
+    ///                      below the floor on its own). Below
+    ///                      `OWNER_TBD_SKIN_FLOOR_WAD` the award is ZERO
+    ///                      (L1 floor-to-earn); the caller (audited
+    ///                      template) measures it.
+    /// @param  gainRatioWad the epoch's realized gain ÷ managed TVL (WAD),
+    ///                      applied as L3 loss-score earn-back before the
+    ///                      discount is read.
+    function awardCuratorFee(
+        address curator,
+        uint256 dollarValue,
+        uint256 skinRatioWad,
+        uint256 gainRatioWad
+    ) external;
+
+    /// @notice Realized-loss report from a listed CuratorVault (L2 + L3).
+    ///         FORFEITS the curator's unvested RiskManager weight for every
+    ///         epoch still inside the vesting window at report time (coarse,
+    ///         curator-keyed) AND feeds the L3 decaying loss score. Auth:
+    ///         same `curatorRegistry.isListed(msg.sender)` trust root as
+    ///         `awardCuratorFee`. TODO(S3): per the 2026-08-26
+    ///         bond-counts-toward-skin ruling, the S3 caller wiring must
+    ///         ALSO slash the registry bond pro-rata on loss reports —
+    ///         bond counts as skin only because it is at risk.
+    /// @param  curator      the risk-management actor whose loss is reported
+    /// @param  lossRatioWad realized principal loss ÷ managed TVL (WAD);
+    ///                      may be 0 for a pure forfeiture (e.g. a slash
+    ///                      signal) — the forfeiture marker is set either way
+    function reportCuratorLoss(address curator, uint256 lossRatioWad) external;
 
     /// @notice Fee-sacrifice election for (user, class): the fraction of
     ///         their fees the user gives up for `(1 + ratio)x` points.
@@ -299,6 +335,111 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
     uint256 public constant SACRIFICE_WAD = 1e18;
 
     // -----------------------------------------------------------------
+    // Constants — curator alignment (L1/L2/L3), ALL OWNER-TBD
+    // -----------------------------------------------------------------
+    //
+    // docs/CURATOR-INCENTIVE-ALIGNMENT.md §5 — the owner has NOT ruled
+    // these numbers ("build with clearly marked placeholder constants and
+    // ask before launch"). Every OWNER_TBD_* constant below is a PROPOSED
+    // value awaiting the owner's ruling:
+    //
+    //   OWNER_TBD_VESTING_EPOCHS     = 3     L2: RiskManager claims vest
+    //                                        K epochs (~90d); forfeiture
+    //                                        window is the same K.
+    //   OWNER_TBD_SKIN_FLOOR_WAD     = 1e16  L1: 1% skin floor-to-earn;
+    //                                        below it the fee still pays
+    //                                        but RiskManager weight is 0.
+    //   OWNER_TBD_SKIN_TARGET_WAD    = 1e17  L1: 10% skin saturates the
+    //                                        sqrt multiplier.
+    //   OWNER_TBD_SKIN_MULT_CAP_WAD  = 2e18  L1: 2x multiplier cap.
+    //   OWNER_TBD_DISCOUNT_CAP_WAD   = 75e16 L3: discount never exceeds
+    //                                        75% (0.25x floor — the
+    //                                        anti-underwater-gambling
+    //                                        guard).
+    //   OWNER_TBD_LOSS_DECAY_WAD     = 5e17  L3: 50% loss-score decay per
+    //                                        clean epoch (~full recovery
+    //                                        in 3-4 clean epochs).
+    //   OWNER_TBD_LOSS_SLOPE_WAD     = 5e18  L3: 5x slope — 1% realized
+    //                                        loss ⇒ 5% discount; with the
+    //                                        cap, 15% loss saturates.
+
+    /// @notice L2 vesting window: `claim(epoch, RiskManager)` requires
+    ///         `currentEpoch >= epoch + K`. OWNER-TBD placeholder.
+    uint256 public constant OWNER_TBD_VESTING_EPOCHS = 3;
+
+    /// @notice L1 skin floor-to-earn (WAD ratio of managed TVL). Below it
+    ///         the skin multiplier is 0 — no RiskManager weight at all.
+    ///         OWNER-TBD placeholder.
+    uint256 public constant OWNER_TBD_SKIN_FLOOR_WAD = 1e16;
+
+    /// @notice L1 skin ratio at which the sqrt multiplier saturates.
+    ///         OWNER-TBD placeholder.
+    uint256 public constant OWNER_TBD_SKIN_TARGET_WAD = 1e17;
+
+    /// @notice L1 multiplier cap (WAD; 2e18 == 2x). OWNER-TBD placeholder.
+    uint256 public constant OWNER_TBD_SKIN_MULT_CAP_WAD = 2e18;
+
+    /// @notice L3 discount cap (WAD; 75e16 == max 75% discount).
+    ///         OWNER-TBD placeholder.
+    uint256 public constant OWNER_TBD_DISCOUNT_CAP_WAD = 75e16;
+
+    /// @notice L3 per-epoch loss-score decay (WAD; 5e17 == score halves
+    ///         each clean epoch). OWNER-TBD placeholder.
+    uint256 public constant OWNER_TBD_LOSS_DECAY_WAD = 5e17;
+
+    /// @notice L3 discount slope (WAD multiplier on the loss score).
+    ///         OWNER-TBD placeholder.
+    uint256 public constant OWNER_TBD_LOSS_SLOPE_WAD = 5e18;
+
+    /// @notice Cap on lazy loss-decay iterations. With any DECAY >= ~20%
+    ///         the residual after 32 applications is below every economic
+    ///         threshold (0.5^32 ≈ 2.3e-10 of the score at the proposed
+    ///         50%), so longer clean gaps apply exactly 32 steps instead
+    ///         of looping unboundedly. NOT owner-tunable — a numerical
+    ///         bound, not a policy knob.
+    uint256 public constant LOSS_DECAY_MAX_ITER = 32;
+
+    // -----------------------------------------------------------------
+    // State — curator alignment (L2 forfeiture + L3 loss score)
+    // -----------------------------------------------------------------
+
+    /// @notice L2 forfeiture marker: the epoch of the curator's most
+    ///         recent loss report. `claim(epoch, RiskManager)` reverts
+    ///         while the marker falls in `[epoch, epoch + K]` — coarse
+    ///         and CURATOR-KEYED (doc §L2: one bad vault forfeits the
+    ///         operator's whole class accrual for the window; the
+    ///         coarseness is a feature, it prices operating a bad vault
+    ///         against everything else the curator does).
+    ///
+    ///         The single marker alone cannot make OLD forfeitures
+    ///         permanent (a later report overwrites it), so
+    ///         `reportCuratorLoss` ALSO eagerly zeroes the killed epochs'
+    ///         `userWeight` — a bounded K+1 loop. The live marker then
+    ///         only needs to cover weight accrued to the report epoch
+    ///         AFTER the report landed. Forfeited weight is never
+    ///         claimable and never minted; `classWeight` is deliberately
+    ///         NOT reduced, so everyone else's pro-rata denominator stays
+    ///         fixed and the forfeited share simply never mints — the
+    ///         same semantics as rounding dust, and `classClaimed <=
+    ///         CLASS_BUDGET` still holds structurally.
+    struct ForfeitMarker {
+        uint64 epoch;
+        bool set;
+    }
+
+    /// @notice Per-curator L2 forfeiture marker (see struct doc).
+    mapping(address curator => ForfeitMarker) public forfeitMarker;
+
+    /// @notice L3 decaying loss score (WAD), stored at its value as of
+    ///         `lastLossEpoch`. Read `currentLossScore` for the
+    ///         lazily-decayed live value.
+    mapping(address curator => uint256) public lossScoreWad;
+
+    /// @notice Epoch at which `lossScoreWad` was last materialized; lazy
+    ///         decay applies once per epoch elapsed since.
+    mapping(address curator => uint256) public lastLossEpoch;
+
+    // -----------------------------------------------------------------
     // Events
     // -----------------------------------------------------------------
 
@@ -313,6 +454,12 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
         uint256 indexed epoch, Class indexed class_, address indexed user, uint256 amount
     );
     event SacrificeSet(address indexed user, Class indexed class_, uint256 ratioWad);
+    event CuratorLossReported(
+        address indexed curator,
+        uint256 lossRatioWad,
+        uint256 lossScoreAfter,
+        uint256 indexed forfeitEpoch
+    );
     event Initialized(
         address cdp,
         address ltvDisco,
@@ -339,6 +486,8 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
     error NothingToClaim();
     error NoActiveWindow(uint256 positionId);
     error StillInVolatileWindow(uint256 positionId);
+    error RewardStillVesting(uint256 epoch, uint256 vestedAtEpoch);
+    error RewardForfeited(uint256 epoch, uint256 forfeitEpoch);
 
     // -----------------------------------------------------------------
     // Constructor + one-shot wiring
@@ -446,14 +595,117 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
     ///         owner-audited-template trust root the redemption walk uses.
     ///         Called by `CuratorVault.settleProtocolPayment` with the
     ///         curator leg's dollar value (1e18-normalized by the vault).
-    function awardCuratorFee(address curator, uint256 dollarValue) external {
+    ///
+    ///         Shaping order (docs/CURATOR-INCENTIVE-ALIGNMENT.md):
+    ///           base fee → L1 skin multiplier → L3 loss discount →
+    ///           sacrifice `(1 + r)` inside `_accrueFee`.
+    ///         `weight = dollarValue * f(skin)/1e18 * (1e18 - g)/1e18`
+    ///         where `g = min(DISCOUNT_CAP, SLOPE * lossScore / 1e18)`
+    ///         and `f` is 0 below the skin floor, else
+    ///         `1e18 + sqrtWad(min(skin, TARGET)/TARGET)` capped at 2x.
+    ///
+    ///         The L3 earn-back (`lossScore -= gainRatioWad`, floored at
+    ///         0) is applied FIRST and unconditionally — realized gains
+    ///         repair the score even when the fee rounds to 0 or skin is
+    ///         below the floor, because the gain is real either way.
+    ///         The caller (audited template — the same trust root as the
+    ///         award itself) measures both ratios; S3 wires the real
+    ///         family-template measurements.
+    function awardCuratorFee(
+        address curator,
+        uint256 dollarValue,
+        uint256 skinRatioWad,
+        uint256 gainRatioWad
+    ) external {
         ICuratorRegistryIsListed registry = curatorRegistry;
         if (address(registry) == address(0) || !registry.isListed(msg.sender)) {
             revert NotListedVault(msg.sender);
         }
         if (curator == address(0)) revert ZeroUser();
+
+        // L3 earn-back on the lazily-decayed score, materialized now.
+        uint256 e = currentEpoch();
+        uint256 score = _decayedLossScore(curator, e);
+        if (gainRatioWad != 0) {
+            score = score > gainRatioWad ? score - gainRatioWad : 0;
+        }
+        lossScoreWad[curator] = score;
+        lastLossEpoch[curator] = e;
+
         if (dollarValue == 0) return;
-        _accrueFee(Class.RiskManager, curator, dollarValue);
+
+        // L1: floor-to-earn — below the floor the fee still pays out at
+        // the vault, but RiskManager weight is zero.
+        uint256 mult = _skinMultiplier(skinRatioWad);
+        if (mult == 0) return;
+
+        // L3: discount, capped so the curator always keeps marginal
+        // upside (the large-loss deterrent is L2's forfeiture, not g).
+        uint256 discount = MembraneMath.mulRatio(score, OWNER_TBD_LOSS_SLOPE_WAD, 1e18);
+        if (discount > OWNER_TBD_DISCOUNT_CAP_WAD) discount = OWNER_TBD_DISCOUNT_CAP_WAD;
+
+        uint256 shaped = MembraneMath.mulRatio(dollarValue, mult, 1e18);
+        shaped = MembraneMath.mulRatio(shaped, 1e18 - discount, 1e18);
+        if (shaped == 0) return;
+        _accrueFee(Class.RiskManager, curator, shaped);
+    }
+
+    /// @inheritdoc IPointsAwardable
+    /// @dev    L2 forfeiture + L3 loss accrual. Auth: same listed-vault
+    ///         trust root as `awardCuratorFee`.
+    ///
+    ///         Forfeiture is coarse and curator-keyed: the report kills
+    ///         the curator's RiskManager weight for every epoch still
+    ///         inside the vesting window at report time — `[e - K, e]`
+    ///         clamped at 0, where `e` is the report epoch. Epoch `e - K`
+    ///         became claimable at the START of epoch `e`, so a report in
+    ///         that same epoch still kills whatever was not yet claimed
+    ///         (claim-vs-report race inside the boundary epoch is
+    ///         deliberate — vested means A FULL EPOCH past the window).
+    ///         Older epochs are untouched. Weight accrued to epoch `e`
+    ///         AFTER this report is caught by the marker check in `claim`;
+    ///         a later report permanentizes that kill by re-zeroing the
+    ///         old marker epoch before overwriting the marker.
+    ///
+    ///         Sacrificed RiskManager fees ride the same `userWeight`
+    ///         entries, so they vest and forfeit identically — the
+    ///         sacrifice toggle is a survival signal, not a price (doc
+    ///         §L2). RiskManager-class AFFILIATE weight also vests (the
+    ///         claim gate is class-wide) but only forfeits on a report
+    ///         against the affiliate's own address — forfeiture keys to
+    ///         the reported curator address, nothing else.
+    ///
+    ///         `lossRatioWad` may be 0: a pure forfeiture signal (e.g. a
+    ///         registry slash with no measured principal loss) still sets
+    ///         the marker and zeroes the window.
+    function reportCuratorLoss(address curator, uint256 lossRatioWad) external {
+        ICuratorRegistryIsListed registry = curatorRegistry;
+        if (address(registry) == address(0) || !registry.isListed(msg.sender)) {
+            revert NotListedVault(msg.sender);
+        }
+        if (curator == address(0)) revert ZeroUser();
+
+        uint256 e = currentEpoch();
+
+        // L3: decay-then-add on the same lazy schedule as awards.
+        uint256 score = _decayedLossScore(curator, e) + lossRatioWad;
+        lossScoreWad[curator] = score;
+        lastLossEpoch[curator] = e;
+
+        // L2: permanentize the previous marker's kill of its own report
+        // epoch (the only epoch that can accrue weight after its report),
+        // then eagerly zero this report's window and move the marker.
+        ForfeitMarker memory m = forfeitMarker[curator];
+        if (m.set && uint256(m.epoch) < e) {
+            userWeight[uint256(m.epoch)][Class.RiskManager][curator] = 0;
+        }
+        uint256 from = e > OWNER_TBD_VESTING_EPOCHS ? e - OWNER_TBD_VESTING_EPOCHS : 0;
+        for (uint256 k = from; k <= e; ++k) {
+            userWeight[k][Class.RiskManager][curator] = 0;
+        }
+        forfeitMarker[curator] = ForfeitMarker({epoch: uint64(e), set: true});
+
+        emit CuratorLossReported(curator, lossRatioWad, score, e);
     }
 
     // -----------------------------------------------------------------
@@ -552,8 +804,24 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
     ///         `CLASS_BUDGET * userWeight / classWeight`, minted lazily.
     ///         Only closed epochs are claimable — an open epoch's class
     ///         weight is still moving, so shares are not final.
+    ///
+    ///         RiskManager class additionally VESTS (L2): claimable only
+    ///         once `currentEpoch >= epoch + OWNER_TBD_VESTING_EPOCHS`,
+    ///         and only if no forfeiture marker for the caller falls in
+    ///         `[epoch, epoch + K]`. Borrower and Lender claims are
+    ///         unchanged. This gates EVERYTHING riding RiskManager weight
+    ///         — curator fees, sacrificed curator fees, and
+    ///         RiskManager-class affiliate legs alike.
     function claim(uint256 epoch, Class class_) external nonReentrant returns (uint256 amount) {
         if (epoch >= currentEpoch()) revert EpochStillOpen(epoch);
+        if (class_ == Class.RiskManager) {
+            uint256 vestedAt = epoch + OWNER_TBD_VESTING_EPOCHS;
+            if (currentEpoch() < vestedAt) revert RewardStillVesting(epoch, vestedAt);
+            ForfeitMarker memory m = forfeitMarker[msg.sender];
+            if (m.set && uint256(m.epoch) >= epoch && uint256(m.epoch) <= vestedAt) {
+                revert RewardForfeited(epoch, uint256(m.epoch));
+            }
+        }
         uint256 w = userWeight[epoch][class_][msg.sender];
         if (w == 0) revert NothingToClaim();
         uint256 total = classWeight[epoch][class_];
@@ -587,6 +855,13 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
         return MembraneMath.mulRatio(CLASS_BUDGET, w, classWeight[epoch][class_]);
     }
 
+    /// @notice The lazily-decayed live L3 loss score for `curator` —
+    ///         `lossScoreWad` decayed once per epoch elapsed since
+    ///         `lastLossEpoch`, without materializing the write.
+    function currentLossScore(address curator) external view returns (uint256) {
+        return _decayedLossScore(curator, currentEpoch());
+    }
+
     // -----------------------------------------------------------------
     // Internals
     // -----------------------------------------------------------------
@@ -611,6 +886,50 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
         userWeight[e][class_][user] += amount;
         classWeight[e][class_] += amount;
         emit WeightAccrued(e, class_, user, amount);
+    }
+
+    /// @dev L1 skin multiplier `f` (WAD):
+    ///        skin <  FLOOR                → 0 (floor-to-earn)
+    ///        skin >= FLOOR                → 1e18 + sqrtWad(min(skin, TARGET) / TARGET)
+    ///      capped at OWNER_TBD_SKIN_MULT_CAP_WAD. `sqrtWad(x)` for a WAD
+    ///      ratio `x <= 1e18` is `isqrt(x * 1e18)` (exact at both ends:
+    ///      sqrtWad(1e18) = 1e18). Concave by construction — marginal skin
+    ///      always helps but cannot be farmed (doc §L1). NOTE: at the
+    ///      floor exactly, f = 1e18 + sqrt(FLOOR/TARGET)·1e18 ≈ 1.316e18
+    ///      with the proposed numbers — the doc's prose "1x at the floor"
+    ///      is approximate; its own formula (implemented here verbatim)
+    ///      gives ~1.32x. Flagged for the owner's parameter ruling.
+    function _skinMultiplier(uint256 skinRatioWad) private pure returns (uint256) {
+        if (skinRatioWad < OWNER_TBD_SKIN_FLOOR_WAD) return 0;
+        uint256 s = skinRatioWad > OWNER_TBD_SKIN_TARGET_WAD
+            ? OWNER_TBD_SKIN_TARGET_WAD
+            : skinRatioWad;
+        uint256 ratio = MembraneMath.mulRatio(s, 1e18, OWNER_TBD_SKIN_TARGET_WAD);
+        uint256 mult = 1e18 + MembraneMath.isqrt(ratio * 1e18);
+        return mult > OWNER_TBD_SKIN_MULT_CAP_WAD ? OWNER_TBD_SKIN_MULT_CAP_WAD : mult;
+    }
+
+    /// @dev L3 lazy decay: `score * ((1e18 - DECAY)/1e18)^elapsed`, one
+    ///      step per epoch elapsed since `lastLossEpoch`, loop capped at
+    ///      `LOSS_DECAY_MAX_ITER` (see the constant's doc for why the
+    ///      residual past 32 steps is sub-economic). Elapsed is small in
+    ///      practice — any award or report materializes the score and
+    ///      resets the clock.
+    function _decayedLossScore(address curator, uint256 nowEpoch)
+        private
+        view
+        returns (uint256 score)
+    {
+        score = lossScoreWad[curator];
+        if (score == 0) return 0;
+        uint256 elapsed = nowEpoch - lastLossEpoch[curator];
+        if (elapsed == 0) return score;
+        if (elapsed > LOSS_DECAY_MAX_ITER) elapsed = LOSS_DECAY_MAX_ITER;
+        uint256 keep = 1e18 - OWNER_TBD_LOSS_DECAY_WAD;
+        for (uint256 i; i < elapsed; ++i) {
+            score = MembraneMath.mulRatio(score, keep, 1e18);
+            if (score == 0) break;
+        }
     }
 
     /// @dev Saturating narrow. CDT debt above 3.4e20 whole tokens is not a

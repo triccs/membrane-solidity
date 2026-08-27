@@ -41,7 +41,11 @@ contract MockPoints is IPointsAwardable {
         affiliateLender[affiliate] += v;
     }
 
-    function awardCuratorFee(address, uint256) external view {
+    function awardCuratorFee(address, uint256, uint256, uint256) external view {
+        if (reverts) revert("points down");
+    }
+
+    function reportCuratorLoss(address, uint256) external view {
         if (reverts) revert("points down");
     }
 }

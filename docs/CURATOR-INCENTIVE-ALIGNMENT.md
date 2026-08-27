@@ -114,7 +114,17 @@ no discretion), LtvDisco route/cap voting (self-stake-weighted only).
 **P1 — CuratorVault curators (build first, full stack).**
 New: `curatorSkin` accumulator (time-weighted own-share balance; same
 vesting window applied to the skin measurement so wash-skin buys
-nothing); loss events emitted at settle when `totalAssets <
+nothing). OWNER RULING 2026-08-26: the registry bond COUNTS toward skin —
+`skin = (bondOf(vault) + curatorShareValue) / managedTVL` — bond and
+own-shares are interchangeable uses of capital (curators are likelier to
+bond than to deposit into their own vault). Interchangeability condition
+(S3, load-bearing): `reportCuratorLoss(lossRatio)` must also slash the
+registry bond pro-rata, so bonded capital bleeds on allocation losses
+exactly as share capital does; without that bridge the bond is only
+misconduct-exposed, not allocation-exposed, and the sum would overstate
+skin. "No bond, no points" falls out of the floor: bond==0 and shares==0
+→ skin below `OWNER_TBD_SKIN_FLOOR_WAD` → zero RiskManager weight. Loss
+events emitted at settle when `totalAssets <
 lastSettledAssets` materializes a realized delta AND on registry slash;
 `feeBuffer` (G) in the vault; PointsSystem RiskManager vesting (L2) and
 the multiplier/discount applied at award time (L1/L3 factors computed by
@@ -154,15 +164,24 @@ no-dormant-flows ruling on its own. Options:
 
 ## 5. Parameters requiring owner numbers
 
-| Param | Proposed | Notes |
-|---|---|---|
-| K (vesting + buffer epochs) | 3 (90d) | longer = stronger deterrent, worse curator cash flow |
-| Skin floor to earn RiskManager weight | 1% of managed TVL | below floor: fee still paid, points = 0 |
-| Skin multiplier cap / target | 2x at ≥10% skin, sqrt curve | concave so marginal skin always helps but can't be farmed |
-| Drawdown discount cap (L3 floor) | max 75% discount | anti-underwater-gambling guard |
-| L3 loss-score DECAY per epoch | 50% | clean-epoch half-life: full recovery in ~3-4 clean epochs |
-| L3 SLOPE | 5x (1% realized loss ⇒ 5% discount) | with cap, 15% loss saturates the discount |
-| Fee-buffer scope (G) | curator leg only | alternative: include affiliate leg |
+**STATUS 2026-08-26: S2 (PointsSystem alignment layer, L1+L2+L3) is
+IMPLEMENTED-with-placeholders** — every proposed number below ships as
+an `OWNER_TBD_*` constant in `contracts/PointsSystem.sol` (header
+block lists them all) and NONE is a ruling yet; the owner rules before
+launch. G (fee-first-loss buffer) and the real skin/gain measurements
+are S3+ (family templates) — `CuratorVault` currently passes compat
+placeholders `(skin = floor, gain = 0)` with a `TODO(S3)`. Full spec:
+`specs/verbose/03-auxiliary-economic.md` §6.4ter.
+
+| Param | Proposed | Implemented as (S2) | Notes |
+|---|---|---|---|
+| K (vesting + buffer epochs) | 3 (90d) | `OWNER_TBD_VESTING_EPOCHS = 3` | longer = stronger deterrent, worse curator cash flow |
+| Skin floor to earn RiskManager weight | 1% of managed TVL | `OWNER_TBD_SKIN_FLOOR_WAD = 1e16` | below floor: fee still paid, points = 0 |
+| Skin multiplier cap / target | 2x at ≥10% skin, sqrt curve | `OWNER_TBD_SKIN_TARGET_WAD = 1e17`, `OWNER_TBD_SKIN_MULT_CAP_WAD = 2e18` | concave so marginal skin always helps but can't be farmed. NOTE for the ruling: the formula gives ~1.32x AT the floor (§2's prose "1x at the floor" is approximate — the formula, implemented verbatim, is what ships) |
+| Drawdown discount cap (L3 floor) | max 75% discount | `OWNER_TBD_DISCOUNT_CAP_WAD = 75e16` | anti-underwater-gambling guard |
+| L3 loss-score DECAY per epoch | 50% | `OWNER_TBD_LOSS_DECAY_WAD = 5e17` (lazy; loop capped at 32 epochs, residual sub-economic) | clean-epoch half-life: full recovery in ~3-4 clean epochs |
+| L3 SLOPE | 5x (1% realized loss ⇒ 5% discount) | `OWNER_TBD_LOSS_SLOPE_WAD = 5e18` | with cap, 15% loss saturates the discount |
+| Fee-buffer scope (G) | curator leg only | NOT in S2 — S3 (family templates, money layer) | alternative: include affiliate leg |
 
 ## 6. System boundary and the equilibrium strategy (owner framing 2026-08-23)
 

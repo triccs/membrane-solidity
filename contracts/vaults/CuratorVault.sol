@@ -89,6 +89,14 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
 
     uint256 internal constant WAD = 1e18;
 
+    /// @dev TODO(S3): compat placeholder passed as `skinRatioWad` to
+    ///      `PointsSystem.awardCuratorFee` until the family templates add
+    ///      the time-weighted curatorSkin accumulator. MUST mirror
+    ///      `PointsSystem.OWNER_TBD_SKIN_FLOOR_WAD` (mirror locked by
+    ///      `test_AwardCuratorFee_*` value assertions in PointsSystem.t.sol
+    ///      and the vault-side settle test).
+    uint256 internal constant TODO_S3_SKIN_FLOOR_WAD = 1e16;
+
     // =================================================================
     // Immutable wiring
     // =================================================================
@@ -626,8 +634,20 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
             if (ps != address(0)) {
                 uint256 scale = 10 ** (18 - ERC20(asset()).decimals());
                 if (curatorNet > 0) {
-                    try IPointsAwardable(ps).awardCuratorFee(curator, curatorNet * scale) {}
-                    catch {}
+                    // TODO(S3): this vault has no skin measurement yet —
+                    // the family templates (S3+) add the time-weighted
+                    // curatorSkin accumulator and the realized gain ratio.
+                    // Until then: pass the skin FLOOR (every curator gets
+                    // the same floor multiplier, so pro-rata shares among
+                    // curators are unchanged — neutral-ish) and 0 gain
+                    // ratio (no L3 earn-back through this path). L2
+                    // vesting applies regardless.
+                    try IPointsAwardable(ps).awardCuratorFee(
+                        curator,
+                        curatorNet * scale,
+                        TODO_S3_SKIN_FLOOR_WAD,
+                        0
+                    ) {} catch {}
                 }
                 if (affCut > 0) {
                     try IPointsAwardable(ps).awardAffiliateFee(

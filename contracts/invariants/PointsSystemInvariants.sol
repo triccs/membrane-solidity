@@ -60,4 +60,48 @@ library PointsSystemInvariants {
         if (w > total || total == 0) return false;
         return amount == (CLASS_BUDGET * w) / total;
     }
+
+    // -----------------------------------------------------------------
+    // S2 curator-alignment predicates (L1/L2/L3, 2026-08-26)
+    // -----------------------------------------------------------------
+
+    /// @notice Mirror of `PointsSystem.OWNER_TBD_VESTING_EPOCHS` (L2 K).
+    ///         Lib-level mirror on the same catch-a-shadowed-constant
+    ///         trick as CLASS_BUDGET above; OWNER-TBD placeholder.
+    uint256 internal constant VESTING_EPOCHS = 3;
+
+    /// @notice Mirror of `PointsSystem.OWNER_TBD_SKIN_MULT_CAP_WAD`.
+    uint256 internal constant SKIN_MULT_CAP_WAD = 2e18;
+
+    /// COST: cheap | FAIL-MODE: revert
+    /// @notice L2 vesting gate: a RiskManager-class claim for `epoch` is
+    ///         only valid once `nowEpoch >= epoch + K`.
+    function inv_rm_claim_vested(uint256 epoch, uint256 nowEpoch) internal pure returns (bool) {
+        return nowEpoch >= epoch + VESTING_EPOCHS;
+    }
+
+    /// COST: cheap | FAIL-MODE: revert
+    /// @notice L2 forfeiture window: a claim for `epoch` must revert
+    ///         exactly when a live marker falls in `[epoch, epoch + K]`.
+    ///         (Historic markers are enforced by eager weight zeroing at
+    ///         report time — see `PointsSystem.ForfeitMarker` docs.)
+    function inv_forfeit_window_blocks(uint256 epoch, uint256 markerEpoch)
+        internal
+        pure
+        returns (bool blocked)
+    {
+        return markerEpoch >= epoch && markerEpoch <= epoch + VESTING_EPOCHS;
+    }
+
+    /// COST: cheap | FAIL-MODE: log
+    /// @notice L1+L3 shaping bound: pre-sacrifice RiskManager weight for a
+    ///         fee never exceeds `dollarValue * SKIN_MULT_CAP` — the skin
+    ///         multiplier is capped and the loss discount only lowers.
+    function inv_shaped_weight_bounded(uint256 shaped, uint256 dollarValue)
+        internal
+        pure
+        returns (bool)
+    {
+        return shaped <= (dollarValue * SKIN_MULT_CAP_WAD) / 1e18;
+    }
 }

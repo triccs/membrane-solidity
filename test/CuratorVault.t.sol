@@ -130,9 +130,22 @@ contract MockPoints {
         sacrificeRatioWad[user][class_] = r;
     }
 
-    function awardCuratorFee(address curator, uint256 dollarValue) external {
+    // S2 signature: the vault also passes its curator's skin ratio and the
+    // epoch's realized gain ratio (compat placeholders until S3 measures
+    // real skin — the vault passes (FLOOR, 0) with a TODO(S3)).
+    uint256 public lastSkinRatioWad;
+    uint256 public lastGainRatioWad;
+
+    function awardCuratorFee(
+        address curator,
+        uint256 dollarValue,
+        uint256 skinRatioWad,
+        uint256 gainRatioWad
+    ) external {
         lastCurator = curator;
         lastValue = dollarValue;
+        lastSkinRatioWad = skinRatioWad;
+        lastGainRatioWad = gainRatioWad;
         calls++;
     }
 
@@ -946,6 +959,11 @@ contract CuratorVaultTest is Test {
         assertEq(pts.calls(), 1, "awardCuratorFee called once");
         assertEq(pts.lastCurator(), CURATOR);
         assertEq(pts.lastValue(), 7e18, "curator points == net 7");
+        // S2 compat placeholders until S3 measures real skin: the vault
+        // passes TODO_S3_SKIN_FLOOR_WAD (MUST mirror the PointsSystem
+        // OWNER_TBD_SKIN_FLOOR_WAD = 1e16) and a zero gain ratio.
+        assertEq(pts.lastSkinRatioWad(), 1e16, "skin placeholder == floor");
+        assertEq(pts.lastGainRatioWad(), 0, "gain placeholder == 0");
         // Affiliate leg.
         assertEq(pts.affiliateCalls(), 1, "awardAffiliateFee called once");
         assertEq(pts.lastAffiliate(), aff);

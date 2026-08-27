@@ -972,7 +972,7 @@ oracle calls — every feeder is already CDT-denominated at its source.
 | `Lender` | LtvDisco depositor revenue residual | `LtvDisco.sol` `_claimRevenueInternal` STEP 3 (`LtvDisco.sol:1399-1426`) | `awardLenderRevenue(lender, dollarValue)` (`PointsSystem.sol:357-362`) | Yes |
 | `Lender` | Transmuter realized tranche share-price appreciation at exit (owner ruling 2026-08-20, POINTS ONLY) | `Transmuter.sol._realizeAppreciation` (§6.2bis; full spec `specs/verbose/02-tranche-disco-revenue.md` §3.3bis) | `awardLenderRevenue(depositor, realized)` + `awardAffiliateFee(affiliate, realized × fee, Class.Lender)` per registered affiliate | Yes — plus the SEPARATE continuous sacrifice-settlement award at every touch point (`02-tranche-disco-revenue.md` §3.3ter) |
 | ~~`RiskManager`~~ | ~~LtvDisco manager fee~~ | **DELETED** — `awardManagerFee` removed from PointsSystem AND `IPointsAwardable` (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 — per-user manager machinery removed from the base organs) | ~~`awardManagerFee`~~ | — |
-| `RiskManager` | curator fee settled by a listed `CuratorVault` | `CuratorVault.settleProtocolPayment` curator leg (§10.1 in `specs/verbose/00-protocol-architecture.md`) | `awardCuratorFee(curator, dollarValue)` (`PointsSystem.sol:382-390`) | Yes |
+| `RiskManager` | curator fee settled by a listed `CuratorVault`, shaped by the S2 alignment layer (§6.4ter) | `CuratorVault.settleProtocolPayment` curator leg (§10.1 in `specs/verbose/00-protocol-architecture.md`) | `awardCuratorFee(curator, dollarValue, skinRatioWad, gainRatioWad)` — 4-arg since 2026-08-26 (S2) | Yes — applied AFTER the L1 skin multiplier and L3 loss discount |
 | `RiskManager` | curator's OWN affiliate leg, a declared share of the curator's own fee (owner ruling 2026-08-20) | `CuratorVault.settleProtocolPayment` affiliate leg (`CuratorVault.sol:569-604`, §6.2bis) | `awardAffiliateFee(affiliate, affCut × scale, Class.RiskManager)` | Yes |
 
 `RiskManager` now accrues ONLY via `awardCuratorFee` (bonded curators)
@@ -1013,16 +1013,22 @@ depositor's realized tranche appreciation. `curatorRegistry.isListed`
 covers a third, non-immutable case: a listed `CuratorVault` reporting
 its own affiliate's cut of the curator's fee, `Class.RiskManager`.
 
-**`awardCuratorFee(curator, dollarValue)`** accrues `RiskManager`
-weight for a curator's settled protocol fee (`PointsSystem.sol:46,
-407-415`). Auth is `curatorRegistry.isListed(msg.sender)` — any
-`CuratorVault` the `CuratorRegistry` lists may report its own
-curator's fee, the same owner-audited-template trust root the
-redemption walk already relies on. Reverts `NotListedVault` if the
-registry is unwired (`address(0)`) or the caller is not listed. See
-§10.1 in `specs/verbose/00-protocol-architecture.md` for the
-vault-side call site (`CuratorVault.settleProtocolPayment`, HP-2
-three-way fee split).
+**`awardCuratorFee(curator, dollarValue, skinRatioWad, gainRatioWad)`**
+(**4-arg since 2026-08-26**, the S2 curator-alignment layer) accrues
+`RiskManager` weight for a curator's settled protocol fee, shaped by
+the L1 skin multiplier and the L3 realized-loss discount before the
+sacrifice multiplier — full mechanics in §6.4ter. Auth is
+`curatorRegistry.isListed(msg.sender)` — any `CuratorVault` the
+`CuratorRegistry` lists may report its own curator's fee, the same
+owner-audited-template trust root the redemption walk already relies
+on. Reverts `NotListedVault` if the registry is unwired
+(`address(0)`) or the caller is not listed. The same trust root
+gates the new **`reportCuratorLoss(curator, lossRatioWad)`** (L2
+forfeiture + L3 loss accrual, §6.4ter). See §10.1 in
+`specs/verbose/00-protocol-architecture.md` for the vault-side call
+site (`CuratorVault.settleProtocolPayment`, HP-2 three-way fee split)
+— which passes compat placeholders `(skin = SKIN_FLOOR, gain = 0)`
+with a `TODO(S3)` until the family templates measure real skin.
 
 Every award hook is best-effort from the caller's side: LtvDisco hooks,
 `Cdp.forwardInterestRevenue`'s per-row affiliate award, EVERY
@@ -1148,6 +1154,14 @@ volatile after a fresh crank. Two notes:
 ```solidity
 function claim(uint256 epoch, Class class_) external nonReentrant returns (uint256 amount) {
     if (epoch >= currentEpoch()) revert EpochStillOpen(epoch);
+    if (class_ == Class.RiskManager) {                       // S2: L2 vesting gate
+        uint256 vestedAt = epoch + OWNER_TBD_VESTING_EPOCHS;
+        if (currentEpoch() < vestedAt) revert RewardStillVesting(epoch, vestedAt);
+        ForfeitMarker memory m = forfeitMarker[msg.sender];
+        if (m.set && m.epoch >= epoch && m.epoch <= vestedAt) {
+            revert RewardForfeited(epoch, m.epoch);
+        }
+    }
     uint256 w = userWeight[epoch][class_][msg.sender];
     if (w == 0) revert NothingToClaim();
     uint256 total = classWeight[epoch][class_];
@@ -1158,9 +1172,12 @@ function claim(uint256 epoch, Class class_) external nonReentrant returns (uint2
     Tokenfactory.mint(mbrn, msg.sender, amount);
 }
 ```
-Cites `PointsSystem.sol:420-436`. Only **closed** epochs are claimable
-(`epoch < currentEpoch()`) — an open epoch's class weight is still
-moving, so a share computed against it is not final.
+Only **closed** epochs are claimable (`epoch < currentEpoch()`) — an
+open epoch's class weight is still moving, so a share computed against
+it is not final. **RiskManager claims additionally VEST** (S2,
+2026-08-26): `currentEpoch >= epoch + K` and no forfeiture marker in
+`[epoch, epoch + K]` — mechanics and rationale in §6.4ter. Borrower
+and Lender claims are unchanged.
 
 **The pie-is-the-cap argument.** `MembraneMath.mulRatio` is
 `OZMath.mulDiv(n, num, den)` (`lib/Math.sol:53-55`), which floors.
@@ -1280,6 +1297,84 @@ sub-pool per election); and a sole staker's own sacrifice
 own remaining shares — which is inherent to donation-into-a-shared-
 pool semantics, not a bug.
 
+### 6.4ter Curator alignment — L1 skin, L2 vesting+forfeiture, L3 loss discount (S2, 2026-08-26)
+
+Implements the PointsSystem stage (S2) of
+`docs/CURATOR-INCENTIVE-ALIGNMENT.md` (owner rulings 2026-08-23) for
+the **RiskManager class only** — Borrower and Lender are untouched.
+**Every parameter is an `OWNER_TBD_*` placeholder constant** (doc §5:
+"build with clearly marked placeholder constants and ask before
+launch"): `VESTING_EPOCHS = 3`, `SKIN_FLOOR_WAD = 1e16`,
+`SKIN_TARGET_WAD = 1e17`, `SKIN_MULT_CAP_WAD = 2e18`,
+`DISCOUNT_CAP_WAD = 75e16`, `LOSS_DECAY_WAD = 5e17`,
+`LOSS_SLOPE_WAD = 5e18`, plus the non-tunable numerical bound
+`LOSS_DECAY_MAX_ITER = 32`.
+
+**L1 — skin multiplier (`_skinMultiplier`).** `awardCuratorFee` takes
+`skinRatioWad` = curator skin ÷ managed TVL, where **skin = registry
+bond + time-weighted value of the curator's own vault shares** (OWNER
+RULING 2026-08-26, recorded at doc §4 P1: bond and own-shares are
+interchangeable capital; NO separate bond-eligibility gate — bond==0
+&& shares==0 falls below the floor by itself; condition: the S3 wiring
+must also slash the registry bond pro-rata on `reportCuratorLoss`,
+since bond counts as skin only because it is at risk). Measured by the
+calling audited template — the same trust root as the award itself.
+Below `SKIN_FLOOR_WAD` the multiplier is **0**: the fee
+still pays at the vault, the points are zero (floor-to-earn). At or
+above the floor, `f = 1e18 + sqrtWad(min(skin, TARGET)/TARGET)` capped
+at `SKIN_MULT_CAP_WAD`, with `sqrtWad(x) = MembraneMath.isqrt(x * 1e18)`
+— exactly 2x at the target, concave so marginal skin always helps but
+cannot be farmed. NOTE: at the floor exactly, f ≈ 1.316x — the doc's
+prose "1x at the floor" is approximate; its own formula (implemented
+verbatim) gives sqrt(FLOOR/TARGET) above 1x. Flagged for the owner's
+parameter ruling.
+
+**L2 — vesting + forfeiture.** RiskManager claims vest `K` epochs
+(§6.4's gate). `reportCuratorLoss(curator, lossRatioWad)` (auth:
+`curatorRegistry.isListed(msg.sender)`, same as `awardCuratorFee`)
+forfeits the curator's unvested RiskManager weight for every epoch
+still inside the vesting window at report time — `[e − K, e]` clamped
+at 0. Implementation is marker + eager zeroing: the report zeroes
+`userWeight` for the killed window (bounded K+1 loop) and stores a
+per-curator `ForfeitMarker{epoch, set}`; `claim` reverts
+`RewardForfeited` while the live marker falls in `[epoch, epoch + K]`
+(this covers weight accrued to the report epoch AFTER the report; a
+later report re-zeroes the old marker epoch before overwriting, so old
+kills stay permanent). Coarse and CURATOR-KEYED by design (doc §L2).
+Forfeited weight is never claimable and never mints; `classWeight` is
+NOT reduced — pro-rata denominators stay fixed and the forfeited share
+behaves like rounding dust, so ⟦PS-inv2⟧ still holds structurally.
+`lossRatioWad` may be 0: a pure forfeiture signal (e.g. a registry
+slash with no measured principal loss). Sacrificed RiskManager fees
+ride the same `userWeight` entries, so they vest and forfeit
+identically (the sacrifice toggle is a survival signal, doc §L2);
+RiskManager-class AFFILIATE weight also vests (the gate is class-wide)
+but only forfeits on a report against the affiliate's own address.
+
+**L3 — decaying loss score.** Per-curator `lossScoreWad` +
+`lastLossEpoch`, lazily decayed by `(1e18 − LOSS_DECAY_WAD)/1e18` per
+epoch elapsed (loop capped at `LOSS_DECAY_MAX_ITER = 32`; the residual
+past 32 halvings is sub-wei-economic). `reportCuratorLoss` adds
+`lossRatioWad` after decay; `awardCuratorFee`'s `gainRatioWad` (epoch
+realized gain ÷ TVL) is the earn-back — subtracted after decay,
+floored at 0, applied UNCONDITIONALLY (even when the fee is 0 or skin
+is below the floor: the gain is real either way). Discount at award
+time: `g = min(DISCOUNT_CAP_WAD, LOSS_SLOPE_WAD × score / 1e18)` —
+capped at 75% so a discounted curator always keeps marginal upside
+(the anti-underwater-gambling guard; the big-loss deterrent is L2).
+Live value view: `currentLossScore(curator)`.
+
+**Shaping order** (award path): base fee → L1 `× f(skin)/1e18` → L3
+`× (1e18 − g)/1e18` → sacrifice `× (1 + r)` inside `_accrueFee`. The
+pre-sacrifice shaped weight never exceeds `dollarValue × 2` (⟦PS-inv7⟧).
+
+**Call-site status (S2):** `CuratorVault.settleProtocolPayment` passes
+`(curatorNet × scale, TODO_S3_SKIN_FLOOR_WAD = 1e16, 0)` — every
+curator gets the same floor multiplier (~1.316x), so pro-rata shares
+among curators are unchanged (neutral-ish), no L3 earn-back flows
+through this path yet, and L2 vesting applies in full. The family
+templates (S3+) wire real time-weighted skin and realized gain ratios.
+
 ### 6.5 Auth model — immutables, one-shot, no owner
 
 No `owner`, no `governance`, no timelock. Five privileged relationships,
@@ -1308,9 +1403,9 @@ contract has **no privileged surface at all** — `onDebtAction` is
 `awardLenderRevenue` is gated on `msg.sender ∈ {ltvDisco, transmuter}`
 (§6.2), `awardAffiliateFee` is `NotAffiliateSource`-gated on
 `{ltvDisco, cdp, transmuter}` **or** `curatorRegistry.isListed(msg.sender)`
-(§6.2/§6.2bis), `awardCuratorFee` is gated on
-`curatorRegistry.isListed(msg.sender)` (§6.2), and every other external
-(`claim`, `settleWindow`, the views) is open.
+(§6.2/§6.2bis), `awardCuratorFee` **and `reportCuratorLoss`** are gated
+on `curatorRegistry.isListed(msg.sender)` (§6.2/§6.4ter), and every
+other external (`claim`, `settleWindow`, the views) is open.
 
 **Removed rails, explicitly, per owner ruling 2026-08-19**: the
 four per-action allowlists (`managementSources`, `affiliateSources`,
@@ -1357,6 +1452,27 @@ grep-clean: no `onlyOwner`, no `Ownable`, no governance address, no
 `_applyConfigChange` call in `PointsSystem.sol`. Supersedes the old
 P3 (`inv_owner_governance_distinct`) — there is no owner/governance
 pair to keep distinct because neither role exists.
+
+⟦PS-inv5⟧ **inv_rm_claim_vested** `(cheap, revert)` — S2, 2026-08-26:
+a RiskManager-class claim for `epoch` only succeeds once
+`currentEpoch >= epoch + OWNER_TBD_VESTING_EPOCHS`. Enforced by the
+`RewardStillVesting` revert in `claim` (§6.4/§6.4ter). Borrower and
+Lender claims are exempt by construction (the gate is class-scoped).
+
+⟦PS-inv6⟧ **inv_forfeit_window_blocks** `(cheap, revert)` — a
+RiskManager claim must revert (`RewardForfeited`) exactly when the
+caller's live `ForfeitMarker` falls in `[epoch, epoch + K]`; historic
+kills are enforced permanently by the eager `userWeight` zeroing at
+report time (which lands the claim in `NothingToClaim` instead).
+Forfeiture never reduces `classWeight`, so PS-inv1's equality becomes
+`>=` for (epoch, class) cells touched by a forfeiture — same direction
+as post-claim state, and PS-inv2 is unaffected (the pie only ever
+under-mints).
+
+⟦PS-inv7⟧ **inv_shaped_weight_bounded** `(cheap, log)` — the
+pre-sacrifice shaped RiskManager weight for one fee never exceeds
+`dollarValue * OWNER_TBD_SKIN_MULT_CAP_WAD / 1e18` (the skin
+multiplier is capped at 2x and the L3 discount only lowers).
 
 **What died and why**: P1 (balance-ledger sum) — no balance ledger.
 P2 (`MANAGEMENT_POINTS_PER_ACTION` constant) — constant deleted, the
