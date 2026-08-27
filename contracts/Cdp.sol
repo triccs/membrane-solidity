@@ -128,6 +128,16 @@ interface ILiquidationEngineResult {
         );
 }
 
+/// @notice The one call CDP makes INTO the Auction organ for the blacklist
+///         pipeline, so a discovered freeze hands itself off in the same
+///         transaction instead of waiting for a keeper that has no reason to
+///         show up. Deliberately a one-method view of `Auction` rather than the
+///         full ABI — CDP must not grow a general auction-driving surface.
+/// @dev    PORT NOTE: net-new, no Quint parity.
+interface IBlacklistAuctionStarter {
+    function startBlacklistAuction(uint256 positionId) external;
+}
+
 contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHandler, ICdpView {
 
     // -----------------------------------------------------------------
@@ -651,6 +661,13 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     error CustodyImplUnset();
     error CustodyConfigInvalid(bytes32 denom);
     error NoUsdcCustody(uint256 positionId);
+    /// @notice {probeFrozen} was asked about a denom the position does not hold.
+    ///         The lever only ever speaks about real collateral of a real
+    ///         position — never an arbitrary (position, denom) pair.
+    error DenomNotPositionCollateral(uint256 positionId, bytes32 denom);
+    /// @notice {probeFrozen} found no address holding the denom for this
+    ///         position (custodied denom, but the position owns no clone).
+    error NoProbeHolder(uint256 positionId, bytes32 denom);
     error PositionNotFrozen(uint256 positionId);
     error FrozenRoutingRequiresAllFrozen(uint256 positionId);
     error SellWallSlippage(uint256 received, uint256 minOut);
@@ -2275,6 +2292,30 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             _recalledDebtThisLiq = 0;
             liquidationEngine.liquidate(positionId, positionOwner, msg.sender);
 
+            // [STEP 4.4: MID-CASCADE FREEZE RE-READ.
+            //  `frozen` was snapshotted at STEP 2.5 BEFORE the engine ran, so
+            //  it cannot see a freeze the engine only just discovered at the
+            //  seizure transfer itself (the unknown-freeze-ABI case, which is
+            //  the entire reason `observedFrozen` exists). Every consumer of
+            //  `frozen` below is downstream of the engine, so all three read a
+            //  stale `false` without this refresh:
+            //    :fully  -> `_closePositionFully` WIPES the position's
+            //               collateral accounting and sets exists = false,
+            //               orphaning a clone that still physically holds the
+            //               frozen funds and leaving `quoteFrozenAuction` with
+            //               an empty collateral list — the lot becomes
+            //               unauctionable forever.
+            //    :!settled fallback -> same wipe on the legacy/mock path.
+            //    :STEP 6 -> `_assertPositionSolventPostOp` values the frozen
+            //               entry at LIVE oracle price (it ignores
+            //               `observedFrozen`), so a frozen-heavy position left
+            //               above maxLtv reverts the whole tx and ROLLS BACK
+            //               the `observedFrozen` write that was just earned.
+            //  Only ever promotes false -> true; a position frozen at entry
+            //  stays frozen.]
+            if (!frozen) (frozen,) = _frozenCollateralIdx(positionId);
+            // [/STEP 4.4]
+
             // [STEP 4.5: F1 — settle from the engine's reported result.
             //  The engine ran the cascade and stashed (debtRepaid, the
             //  REMAINING per-asset collateral, and whether the collateral was
@@ -2363,6 +2404,38 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         if (p.exists && !frozen && !timerOnlyLane) {
             _assertPositionSolventPostOp(p);
         }
+
+        // [STEP 7: AUTO-HANDOFF to the blacklist auction (owner ruling
+        //  2026-08-27).] The cascade has done all it can; whatever is frozen is
+        //  still sitting in the position. Open the auction NOW, in the same
+        //  transaction that discovered the freeze.
+        //
+        //  WHY NOT LEAVE IT PERMISSIONLESS-ONLY: `startBlacklistAuction` had no
+        //  deadline and no incentive, and nothing in the codebase called it.
+        //  Worse, the keeper who would have to call it earns NOTHING on an
+        //  all-frozen position — collateral value is 0, so the gas-indexed
+        //  stipend caps to 0 in `_applyFeeCap`. Bots chase profitable work, so
+        //  a fee-less second call is a step that never happens (the same
+        //  reasoning that retired the `hasGoneThroughUSDCAuction` flag in
+        //  `5ff6517`; the fix there was to make the flow SHORTER, which is what
+        //  folding the start into `liquidate` does).
+        //
+        //  TRY/CATCH IS LOAD-BEARING: `liquidate` must never revert because the
+        //  auction organ is unwired, mid-upgrade, or already holds a live
+        //  auction for this position. A failure here costs the auction one
+        //  block, not the liquidation. The permissionless entrypoint stays as
+        //  the retry path.
+        //  CODE-SIZE CHECK IS PART OF THE TRY/CATCH, not a redundant nicety:
+        //  Solidity emits an `extcodesize` guard BEFORE a high-level external
+        //  call, and that guard reverts in THIS frame — `catch` never sees it.
+        //  So a non-contract `auctionContract` (an EOA, an unwired stub, a
+        //  test harness placeholder) would bring down the whole liquidation
+        //  despite the try/catch. `!= address(0)` does not cover it.
+        if (frozen && p.exists && auctionContract.code.length != 0) {
+            try IBlacklistAuctionStarter(auctionContract).startBlacklistAuction(positionId) {}
+            catch {}
+        }
+        // [/STEP 7]
     }
 
     /// @notice F1 — full close of a liquidated position (collateral exhausted, or
@@ -3388,6 +3461,92 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         return _isFrozenFor(positionId, denom);
     }
 
+    /// @notice KEEPER LEVER (owner ruling 2026-08-27) — permissionlessly run a
+    ///         blacklist check against `positionId`'s holding of `denom` and
+    ///         RECORD the verdict, so a position whose funds the issuer has
+    ///         valued at zero can be liquidated EARLY instead of waiting for a
+    ///         liquidation that can never start.
+    /// @dev    WHAT WAS ACTUALLY BROKEN: valuation, not detection — {_isFrozenFor}
+    ///         already zeroes a frozen entry's price ({_liquidationPrices}),
+    ///         which makes the position instantly insolvent, so for a
+    ///         Circle/Tether-ABI asset the LIVE probe already enabled early
+    ///         liquidation with no prior seizure. The hole was UNKNOWN-ABI
+    ///         tokens: `observedFrozen` could only be planted by a seizure
+    ///         inside `LiquidationEngine`, reachable only through
+    ///         {liquidate}, which first demands insolvency at FULL oracle
+    ///         price. Chicken-and-egg — the position could never be liquidated
+    ///         early, so the freeze could never be recorded, so it could never
+    ///         be liquidated early. This breaks the cycle at the DETECTION end.
+    ///
+    ///         DELIBERATELY NOT A LIQUIDATION-GATE BYPASS. The `insolvent`
+    ///         precondition in {liquidate} is untouched. All this does is write
+    ///         the flag; the existing zeroed-price path then makes the position
+    ///         insolvent on its own. Widening the liquidation gate would have
+    ///         been the larger and far more dangerous change.
+    ///
+    ///         THEFT MODEL — see {SeizureTransfer.probeSelf} for the guard
+    ///         stack this inherits (no recipient argument at all, gas floor
+    ///         before and after, non-zero balance required, 1-wei self-transfer
+    ///         that moves nothing). The gates added HERE are the ones the
+    ///         library cannot see:
+    ///           - the position must EXIST and must actually hold `denom`, so
+    ///             the lever cannot be aimed at an arbitrary pair;
+    ///           - the probe runs against the real holder for that denom — the
+    ///             position's own clone when custodied, this contract when
+    ///             pooled — never an address the caller supplies;
+    ///           - the write goes through {_markObservedFrozen}, the same
+    ///             single writer the engine uses, so the flag's meaning is
+    ///             identical however it was earned.
+    ///
+    ///         SYMMETRIC BY DESIGN: a probe that SUCCEEDS clears a stale
+    ///         `observedFrozen`. Clearing only ever narrows auctionability, so
+    ///         it needs no gate, and it gives a mistakenly-frozen position a
+    ///         recovery that is cheaper than the withdraw-path self-heal — the
+    ///         owner can then cancel the auction via
+    ///         `Auction.cancelBlacklistAuction`.
+    ///
+    ///         GAS: the Circle/Tether leg is a plain staticcall. Only the
+    ///         unknown-ABI leg inherits `SEIZE_GAS_FLOOR` (400k, checked before
+    ///         AND after), so a "cheap check" stays cheap for every asset that
+    ///         publishes a freeze list, and the expensive path is exactly the
+    ///         one where the transfer attempt IS the only available evidence.
+    function probeFrozen(uint256 positionId, bytes32 denom) external nonReentrant returns (bool frozen) {
+        StoredPosition storage p = _positions[positionId];
+        if (!p.exists) revert PositionNotFound(positionId);
+
+        bool holdsDenom = false;
+        uint256 n = p.collateral_assets.length;
+        for (uint256 i = 0; i < n; ++i) {
+            if (p.collateral_assets[i].asset_denom == denom) {
+                holdsDenom = true;
+                break;
+            }
+        }
+        if (!holdsDenom) revert DenomNotPositionCollateral(positionId, denom);
+
+        IERC20 token = assetToken[denom];
+        if (address(token) == address(0)) revert DenomNotPositionCollateral(positionId, denom);
+
+        if (isCustodiedDenom[denom]) {
+            address clone = custodyOf[positionId];
+            if (clone == address(0)) revert NoProbeHolder(positionId, denom);
+            frozen = IPositionCustody(clone).probeSelfFrozen(address(token));
+        } else {
+            // Pooled denom: the holder IS this contract, so the probe runs
+            // inline. Owner ruling 2026-08-27 — below CUSTODY_VALUE_FLOOR the
+            // collateral never left the shared pool; those positions are the
+            // spam-tier minimum and may be frozen and auctioned like any other.
+            frozen = SeizureTransfer.probeSelf(token);
+        }
+
+        if (frozen) {
+            _markObservedFrozen(positionId, denom, 0);
+        } else if (observedFrozen[positionId][denom]) {
+            delete observedFrozen[positionId][denom];
+            emit CollateralFreezeCleared(positionId, denom);
+        }
+    }
+
     /// @notice True when ANY collateral entry of `positionId` is frozen
     ///         (live probe OR engine-observed). The aggregate gate the
     ///         blacklist-auction pipeline consumes.
@@ -3790,14 +3949,31 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     function routeFrozenToBadDebt(uint256 positionId) external nonReentrant onlyAuction {
         StoredPosition storage p = _positions[positionId];
         if (!p.exists) revert PositionNotFound(positionId);
+        // ZERO-FACE-VALUE ESCAPE (owner ruling 2026-08-27). A clone is NO
+        // LONGER required. Two real cases reach here with nothing to detach:
+        //   - DESTROYED balance (Tether `destroyBlackFunds`): the clone exists
+        //     but holds 0, so the lot quotes 0 and could never be sold.
+        //   - POOLED sub-floor position: below CUSTODY_VALUE_FLOOR the
+        //     collateral never left the shared pool, so there is no clone at
+        //     all and the frozen amount is not individually sellable.
+        // Previously both reverted `NoUsdcCustody` here, and because
+        // `concludeUnsoldBlacklistAuction` is the ONLY caller (`onlyAuction`)
+        // the residual debt had no write-off path whatsoever. The bad-debt
+        // cascade is the terminal for both; `_routeFrozenToBadDebtInternal`
+        // already no-ops the detach when `clone == address(0)`.
         address clone = custodyOf[positionId];
-        if (clone == address(0)) revert NoUsdcCustody(positionId);
         if (!isPositionCollateralFrozen(positionId)) revert PositionNotFrozen(positionId);
         uint256 n = p.collateral_assets.length;
         if (n == 0) revert FrozenRoutingRequiresAllFrozen(positionId);
         for (uint256 i = 0; i < n; ++i) {
             bytes32 d = p.collateral_assets[i].asset_denom;
-            if (!isCustodiedDenom[d] || !_isFrozenFor(positionId, d)) {
+            // EVERY remaining entry must be frozen — custodied or pooled. The
+            // custodied-only predicate was the PHASE-C blocker: it wedged any
+            // position whose freeze landed on a pooled denom. The invariant
+            // that actually matters is unchanged: a position still holding one
+            // SEIZABLE entry is healthy on it, and wiping that here would hand
+            // the owner's good collateral to the cascade.
+            if (!_isFrozenFor(positionId, d)) {
                 revert FrozenRoutingRequiresAllFrozen(positionId);
             }
         }

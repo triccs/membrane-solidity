@@ -1,5 +1,1 @@
-<<<<<<< HEAD
-test_SeizeAll_TargetsFullDebt_MaximizesRecovery|test_FullDebtTarget_UnaffectedByDebtMinimum|test_TargetsFullDebt_WhenLtvAbove100|test_Insolvent_PartialRecall_CascadeContinuesToFullDebt
-=======
-test_Liquidate_RecipientBlocked_BubblesRevert_NoFalseMark
->>>>>>> claude/practical-moser-5f497d
+test_ProbeFrozen_CircleAbi_AnsweredByStaticcallLegNoTransfer

@@ -1473,6 +1473,18 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // full debt. When the flag is off repayTarget == totalDebt → unchanged.
         uint256 repayValue = MembraneMath.mulRatio(p.creditPrice, p.repayTarget, MembraneConstants.DECIMAL_FRACTIONAL);
         uint256 collateralValue = _collateralValueTotal(p);
+        // FEE-BASE CAP (owner ruling 2026-08-27). `repayTarget` is the FULL debt
+        // at insolvency (`baa080a` — so venue recall and the cascade chase the
+        // whole hole), but the Euler ramp below is a percentage of the amount
+        // ACTUALLY LIQUIDATED, and at insolvency that is bounded by the seizable
+        // collateral. Billing the ramp against full debt made the insolvency
+        // caller fee 20% of debt = 50% of collateral and cut recovery in half.
+        // Clamping the FEE BASE only — `p.repayTarget` is untouched — keeps
+        // master's full-debt target and the Euler semantics simultaneously.
+        // Before `fe7c4908` the two coincided because `_applyFeeCap` always
+        // fired at insolvency; the Euler rebase dropped the rate below
+        // `collateralValue/repayValue` and silently switched that cap off.
+        if (repayValue > collateralValue) repayValue = collateralValue;
         // [/STEP 1]
 
         // [STEP 2: derive caller + protocol rates.

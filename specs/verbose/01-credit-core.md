@@ -45,7 +45,11 @@ Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
 `ITransmuterJuniorAbsorber`, `ITransmuterSeniorAbsorber`,
 `ILiquidationEngine`, `ICdpBadDebtSink`, `ILiqQueueLiquidate`,
 `ITransmuterAssignBadDebt`, `IDebtAuctionStarter`,
-`ICollateralFeeExtractor`, `ILiquidationPositionView`.
+`ICollateralFeeExtractor`, `ILiquidationPositionView`. As of the STEP 7
+auto-handoff (owner ruling 2026-08-27, §3.E), `Cdp.liquidate` also calls
+`IBlacklistAuctionStarter.startBlacklistAuction` — declared locally at the
+top of `Cdp.sol` (not `IPhaseD.sol`) since it is the single-method Auction
+boundary for the PORT-ONLY custody subsystem (`specs/FROZEN_COLLATERAL.md`).
 
 ### 0.2 Assumptions and global constants
 
@@ -539,7 +543,13 @@ Participates in invariants: `inv_max_premium_within_bounds`,
 
 #### 2.A.5 `liquidate(uint256 positionId, address positionOwner)`
 
-(Cdp.sol:977-1107; cdp.qnt:727-772; Rust `liquidations.rs:73-82`.)
+(Cdp.sol:2200-2439; cdp.qnt:727-772; Rust `liquidations.rs:73-82`.)
+
+> **NOTE:** this entry predates the F1 partial-liquidation settlement and the
+> Phase B custody/freeze pipeline; §3.E is the current, accurate account of
+> post-cascade settlement (including frozen-position handling) and
+> supersedes the bullet list below wherever they conflict. `specs/FROZEN_COLLATERAL.md`
+> is the canonical design doc for everything frozen-related.
 
 - **Auth:** any caller (a permissionless keeper path); `nonReentrant`,
   `notFrozen`.
@@ -547,7 +557,10 @@ Participates in invariants: `inv_max_premium_within_bounds`,
   - Position exists; owner matches.
   - Post-unfreeze grace: if `freezeTimer.endTime != 0` and `now <
     freezeTimer.endTime + 1h`, revert `LiquidationGraceActive`.
-  - `_accruePosition(p)`; `CdpInternal.insolvent(mp(p), prices)`
+  - `_accruePosition(p)`; `(bool frozen,) = _frozenCollateralIdx(positionId)`
+    (STEP 2.5) snapshots the freeze verdict BEFORE the engine runs — used to
+    pick `_liquidationPrices` (frozen entries priced 0) vs `_resolvePrices`,
+    and threaded through the whole call as the `frozen` local. `CdpInternal.insolvent(mp(p), prices)`
     (else `InsolventAfterAction()`).
   - For each position asset: `_requirePriceSafe(denom)` (Parity C-5).
 - **State writes (B-1 fix; Track 1.C):**
@@ -570,18 +583,45 @@ Participates in invariants: `inv_max_premium_within_bounds`,
   4. `liquidationStatsLength = (liquidationStatsLength + 1) %
      (liquidationStatLimit + 1)` (ring-buffer; M-9).
   5. `repayPropagation.active = false`.
+  - **STEP 4.4 (mid-cascade freeze re-read, 2026-08-27):** immediately after
+    the engine call returns, `if (!frozen) (frozen,) = _frozenCollateralIdx(positionId)`.
+    The STEP 2.5 snapshot cannot see a freeze the engine only discovers AT the
+    seizure transfer itself (the unknown-freeze-ABI case `observedFrozen`
+    exists for); without the refresh, the STEP 4.5 `fully && !frozen` /
+    `!settled && !frozen` branches and the STEP 6 solvency assert all read a
+    stale `false`. Only ever promotes `false → true`. See §3.E.
+  - **STEP 6 (skip-for-frozen):** `_assertPositionSolventPostOp` runs only
+    when `p.exists && !frozen && !timerOnlyLane` — a frozen position is left
+    open above `maxLtv` on purpose (the frozen entry is unseizable and priced
+    0), so asserting live-price solvency there would revert the very call
+    that made progress.
+  - **STEP 7 (auto-handoff, owner ruling 2026-08-27):** `if (frozen && p.exists
+    && auctionContract.code.length != 0)`, `try IBlacklistAuctionStarter(auctionContract).startBlacklistAuction(positionId) {} catch {}`.
+    Opens the blacklist auction in the SAME transaction that discovered (or
+    already knew of) the freeze, rather than depending on a second
+    permissionless call that no keeper is incentivized to make (an all-frozen
+    position prices collateral at 0, so the gas-indexed caller stipend caps
+    to 0 too). `try/catch` — and the `code.length` check ahead of it, since
+    Solidity's `extcodesize` guard on a high-level call to a non-contract
+    address reverts BEFORE `catch` can see it — are both load-bearing:
+    `liquidate` must never revert because the auction organ is unwired,
+    mid-upgrade, or already holds a live auction for this position. The
+    permissionless `Auction.startBlacklistAuction` entrypoint remains the
+    retry path on failure.
 - **External calls:** `ILiquidationEngine.liquidate` (which in turn
-  drives every Phase-D organ — see §3.B).
+  drives every Phase-D organ — see §3.B); `IBlacklistAuctionStarter.startBlacklistAuction`
+  (STEP 7, try/catch, only when frozen).
 - **Events:** `PositionLiquidated(owner, positionId)`.
 - **Postconditions:**
-  - `!_positions[positionId].exists`.
+  - `!_positions[positionId].exists` UNLESS the position is left open by a
+    partial liquidation or a frozen residual (§3.E).
   - `_assertCollateralRateAlignment()` holds.
   - Any unabsorbed bad debt is routed through `_absorbBadDebt` via
     `LE → Cdp.recordPendingBadDebt`.
-- **Failure modes:** Post-cascade state-wipe is unconditional; the
-  engine must absorb whatever it can, and the residual feeds the
-  waterfall. Replay liquidations on the same id revert at
-  `PositionNotFound` (because `exists=false`).
+- **Failure modes:** Replay liquidations on a fully-closed id revert at
+  `PositionNotFound` (because `exists=false`). A frozen position is NEVER
+  fully closed regardless of what the engine reports (§3.E) — the entry must
+  survive for the blacklist auction.
 
 #### 2.A.6 `closePosition(uint256 positionId, uint256 closePercentage, bytes32 borrowAsset)`
 
@@ -652,6 +692,68 @@ target is the compile-time constant
 `Cdp.CPC_TARGET_CREDIT_PRICE = MembraneConstants.DECIMAL_FRACTIONAL`;
 and the per-asset "lent into tranche" figure is read live from the
 wired Transmuter via `ITransmuterTrancheView.trancheTotalStaked`.
+
+#### 2.A.12 `probeFrozen(uint256 positionId, bytes32 denom) → bool frozen`
+
+(Cdp.sol:3513-3548.) PORT-ONLY (owner ruling 2026-08-27, custody subsystem —
+`specs/FROZEN_COLLATERAL.md`). `nonReentrant`; PERMISSIONLESS.
+
+- **Auth:** any caller (a permissionless keeper lever) — safe by
+  CONSTRUCTION, not by an access check; see the guard stack below.
+- **Preconditions:**
+  - Position exists (`PositionNotFound`).
+  - `denom` is one of `p.collateral_assets[i].asset_denom` (`DenomNotPositionCollateral`).
+  - `assetToken[denom] != address(0)` (`DenomNotPositionCollateral`).
+  - If `isCustodiedDenom[denom]`: `custodyOf[positionId] != address(0)`
+    (`NoProbeHolder`).
+- **State writes:**
+  - Custodied denom: `frozen = IPositionCustody(custodyOf[positionId]).probeSelfFrozen(token)`
+    → `PositionCustody.probeSelfFrozen` (`onlyCdp`) → `SeizureTransfer.probeSelf(token)`.
+  - Pooled denom (below `CUSTODY_VALUE_FLOOR`): `frozen = SeizureTransfer.probeSelf(token)`
+    runs inline against `address(this)` (owner ruling 2026-08-27 — sub-floor
+    positions never left the shared pool and are treated adversarially like
+    any other).
+  - `frozen == true`: `_markObservedFrozen(positionId, denom, 0)` — the SAME
+    single writer the engine's seizure path uses, so the flag means the same
+    thing however it was earned.
+  - `frozen == false` and `observedFrozen[positionId][denom]` was set:
+    SYMMETRIC clear — `delete observedFrozen[positionId][denom]`, emit
+    `CollateralFreezeCleared`. Narrows auctionability only, so it needs no
+    gate.
+- **What this breaks:** the chicken-and-egg where `observedFrozen` could
+  previously ONLY be planted by a real seizure inside `LiquidationEngine`,
+  reachable only through `liquidate`, which first demands insolvency at FULL
+  oracle price — so an unknown-freeze-ABI position could never be liquidated
+  early, because the freeze could never be recorded early. `probeFrozen`
+  breaks the cycle at the DETECTION end only. **Deliberately NOT a
+  liquidation-gate bypass**: `insolvent` in `liquidate` is untouched; this
+  only writes the flag, and the pre-existing zeroed-price path
+  (`_liquidationPrices`) makes the position insolvent on its own.
+- **Theft-safety guard stack** (`SeizureTransfer.probeSelf`, inherited in
+  full since the destination is fixed at `address(this)`): (a) NO RECIPIENT
+  ARGUMENT exists by construction — there is nowhere to put one, deleting the
+  recipient-discrimination attack class rather than checking for it; (b) gas
+  floor `SEIZE_GAS_FLOOR = 400_000`, checked BEFORE the call and re-checked
+  (`floor/64`, EIP-150) AFTER a failed call, so underfunding the outer call
+  cannot manufacture an inner OOG read as a freeze; (c) non-zero balance
+  REQUIRED (`ProbeRequiresBalance` otherwise) and the probe moves EXACTLY 1
+  wei to itself — a zero-balance or zero-value probe would false-positive on
+  every honest token, so the probe fails toward NOT-FROZEN in every
+  ambiguous case; (d) position must exist and must actually hold `denom`
+  (gates E and F above); (e) the holder is DERIVED from state
+  (`custodyOf[positionId]` or `this`), never caller-supplied.
+- **Residual, accepted:** a token that forbids `to == msg.sender` reads as
+  frozen. Not new surface — `SeizureTransfer.attempt`'s self-transfer retry
+  leg already classifies such a token identically — so the prober inherits
+  the subsystem's existing self-transfer assumption. `observedFrozen` stays
+  recoverable (a later successful probe, or a successful withdraw of the
+  denom), never terminal.
+- **Cross-reference:** `specs/CAPITAL_LOSS_SURFACE.md` row CU-4 (full
+  adversarial writeup); `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`
+  "Custody / issuer-freeze / blacklist auction".
+- **Failure modes:** `PositionNotFound`, `DenomNotPositionCollateral`,
+  `NoProbeHolder`, `ProbeRequiresBalance` (unknown-ABI leg only),
+  `InsufficientSeizureGas` (bubbled, never classified as frozen).
 
 ### 2.B `Debt`
 
@@ -870,25 +972,39 @@ drained (zeroed + added to `total`). Sends `total` collateral via
 ```
 caller ─keeper──▶ Cdp.liquidate(positionId, owner)
        │
-       │  [STEP 1] post-unfreeze grace check + accrue + insolvency check
-       │  [STEP 2] _requirePriceSafe per asset
-       │  [STEP 3] repayPropagation = (owner, pid, caller, 0, true)
+       │  [STEP 1] post-unfreeze grace check + accrue
+       │  [STEP 2.5] frozen = _frozenCollateralIdx(pid)   // PRE-cascade snapshot
+       │  [STEP 2]   insolvency check (frozen-aware prices)
+       │  [STEP 3]   _requirePriceSafe per asset
+       │  [STEP 4]   repayPropagation = (owner, pid, caller, 0, true)
        │
-       └────────▶ LiquidationEngine.liquidate(pid, owner)
+       └────────▶ LiquidationEngine.liquidate(pid, owner, caller)
                         │
                         │  Build memory propagation `p`.
-                        │  Step 1 → 2 → (early-exit?) → 9 → 3 → 4 → 5 → 6 → 7 → 8
+                        │  Step 1 → 1.5 → 2 → (early-exit?) → 9 → 3 → 4 → 5 → 6 → 7 → 8
                         ▼
-                  (see §6 full step-by-step)
+                  (see §6 full step-by-step; a seizure that hits a real
+                  freeze mid-cascade writes Cdp.observedFrozen and masks
+                  the asset — never reverts the cascade)
 
        ◀────── returns
        │
-       │  [STEP 4.5 — B-1 fix] zero p.rate_segments, pending_interest,
-       │                   collateral_assets, affiliations;
-       │                   decrement creditMinted, totalBorrowedAgainstAsset,
-       │                   supplyCaps; flip p.exists = false.
+       │  [STEP 4.4] if (!frozen) frozen = _frozenCollateralIdx(pid)  // RE-READ,
+       │             only promotes false→true — catches a freeze the engine
+       │             discovered mid-cascade that STEP 2.5 could not see.
+       │  [STEP 4.5 — F1 + B-1] read engine's LiquidationResult:
+       │             fully && !frozen  -> _closePositionFully (replay guard)
+       │             valid && !fully   -> _applyPartialLiquidation (stays open)
+       │             !settled && !frozen -> legacy/mock fallback full-close
+       │             (a FROZEN position is NEVER fully closed — the frozen
+       │              entry must survive for the blacklist auction)
        │  [STEP 5] liquidationStatsLength ring-buffer
-       │  [STEP 6] _assertCollateralRateAlignment
+       │  [STEP 6] _assertCollateralRateAlignment, then
+       │           _assertPositionSolventPostOp IFF p.exists && !frozen && !timerOnlyLane
+       │  [STEP 7] AUTO-HANDOFF (owner ruling 2026-08-27): if frozen && p.exists
+       │           && auctionContract is a contract, try/catch
+       │           IBlacklistAuctionStarter.startBlacklistAuction(pid) — never
+       │           reverts the liquidation on failure.
        │  repayPropagation.active = false
        ▼
    PositionLiquidated event.
@@ -1044,6 +1160,67 @@ liquidated on a blip keeps its residual instead of being zeroed.
 Min-2: `Cdp` calls the 3-arg `engine.liquidate(positionId, owner, msg.sender)`,
 forwarding the real liquidator so the caller/keeper fee routes to them rather
 than to the CDP.
+
+**Frozen-position interaction (PORT-ONLY, `specs/FROZEN_COLLATERAL.md`, owner
+rulings 2026-08-25 / 2026-08-27).** `liquidate` tracks a local `frozen` flag
+threaded through the whole call:
+
+- **STEP 2.5** snapshots it BEFORE the engine runs, via
+  `_frozenCollateralIdx(positionId)` — the union of the live issuer-freeze
+  probe and the recorded `observedFrozen` flag. A known-frozen entry is
+  priced 0 for the pre-cascade solvency check, so the engine never asks to
+  seize it either (`positionCollateral` prices it 0 too): the cascade
+  liquidates the SEIZABLE remainder and leaves the frozen entry physically
+  in place.
+- **STEP 4.4 (2026-08-27 fix)** re-reads the flag immediately after the
+  engine returns: `if (!frozen) (frozen,) = _frozenCollateralIdx(positionId)`.
+  This closes a gap the STEP 2.5 snapshot cannot: a freeze the engine only
+  discovers AT the seizure transfer itself (`SeizureTransfer.attempt` failing
+  on an unknown-freeze-ABI token, which is the entire reason
+  `Cdp.observedFrozen` exists). Before this fix, all three downstream
+  consumers of `frozen` read the STEP-2.5-stale `false`:
+  - the STEP 4.5 `fully && !frozen` branch would run `_closePositionFully`,
+    WIPING the position's collateral accounting and orphaning a custody
+    clone that still physically held the frozen funds — the auction's
+    `quoteFrozenAuction` would then see an empty collateral list and the lot
+    would be unauctionable forever;
+  - the `!settled && !frozen` legacy-fallback branch wiped the same way;
+  - the STEP 6 `_assertPositionSolventPostOp` — which ALWAYS values every
+    entry at LIVE oracle price, ignoring `observedFrozen` — would revert the
+    whole transaction, rolling back the `observedFrozen` write the seizure
+    path had just earned.
+  The re-read only ever promotes `false → true`; a position frozen at STEP
+  2.5 stays frozen. See `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`
+  "Custody / issuer-freeze / blacklist auction" for the by-design framing
+  (do not "optimize away" the double read).
+- **STEP 4.5** additionally gates on the refreshed `frozen`: `fully &&
+  !frozen` is required for `_closePositionFully`, and `!settled && !frozen`
+  for the legacy fallback — a FROZEN position is NEVER fully closed
+  regardless of what the engine reports, because the frozen entry must
+  survive (open position, residual debt) for the blacklist auction.
+- **STEP 6** skips `_assertPositionSolventPostOp` when `frozen` (in addition
+  to the pre-existing `!p.exists` and `timerOnlyLane` skips) — the frozen
+  entry is intentionally left backing residual debt above `maxLtv` at live
+  price pending the auction; asserting solvency there would revert progress
+  the cascade already made.
+- **STEP 7 (auto-handoff, owner ruling 2026-08-27):** `if (frozen && p.exists
+  && auctionContract.code.length != 0)`, `try IBlacklistAuctionStarter(auctionContract).startBlacklistAuction(positionId) {} catch {}`.
+  Before this, `Auction.startBlacklistAuction` had no deadline and no caller
+  incentive and nothing in the codebase invoked it — the keeper who would
+  have to call it separately earns NOTHING on an all-frozen position, since
+  collateral value is 0 and the gas-indexed caller stipend (§6 Step 9) caps
+  to 0 with it. A fee-less second transaction is a step that, empirically,
+  never happens (the same class of problem the retired
+  `hasGoneThroughUSDCAuction` flag had — the fix is always to make the flow
+  SHORTER). Folding the start into the SAME transaction that ran the cascade
+  closes that gap. `try/catch`, PLUS the `auctionContract.code.length != 0`
+  guard ahead of it, are both load-bearing: Solidity emits an `extcodesize`
+  check before a high-level external call that reverts in the CALLER's frame
+  (a bare `!= address(0)` check does not cover a non-contract address), and
+  a failure inside the call itself (unwired organ, an already-live auction
+  for this position) must cost the auction one block, never the liquidation.
+  The permissionless `Auction.startBlacklistAuction(positionId)` entrypoint
+  remains the retry path.
 
 ### 3.F Deployment-vault venue recall (Stream 4)
 
@@ -1297,6 +1474,10 @@ markers visible in the four source files. Tests under `test/`.)
 | F3 | `deposit` credited unregistered denoms with no token movement (phantom collateral) | `deposit` reverts `UnregisteredCollateral(denom)` when `assetToken[denom] == 0` | `test_F3_Deposit_RevertsOnUnregisteredCollateral` |
 | F4 | `deposit` credited nominal `f.amount`, not the received amount (fee-on-transfer over-credit) | `deposit` credits the `balanceOf` delta across the pull | `test_F4_Deposit_CreditsReceivedNotNominal` |
 | Peg-debt (Critical) | `peg_rate_segments` was minted but NEVER drained → peg debt unrepayable, counted forever | LIFO drain extended to `peg_rate_segments` (Rust default order) in repay / closePosition / applyVenueRecall / `_applyPartialLiquidation`; deleted in `_closePositionFully` | `test_PegDebt_CanBeRepaid` |
+| STEP 4.4 (custody, 2026-08-27) | mid-cascade freeze discovery read a STEP-2.5-stale `frozen == false`: `_closePositionFully` wiped the collateral accounting and orphaned a still-funded custody clone (unauctionable forever), and STEP 6's live-price solvency assert reverted the tx and rolled back the just-earned `observedFrozen` write | `liquidate` STEP 4.4 re-reads `_frozenCollateralIdx(positionId)` after the engine returns whenever the STEP 2.5 snapshot was `false`; only ever promotes `false → true` (Cdp.sol:2316) | pending — `test/UsdcBlacklistAuction.t.sol`, `test/Stream4/PartialLiquidation.t.sol` (not yet landed at last read) |
+| STEP 7 auto-handoff (owner ruling 2026-08-27) | `Auction.startBlacklistAuction` had no deadline and no caller incentive — nothing in the codebase ever called it, so a frozen residual could sit unauctioned indefinitely | `liquidate` STEP 7 try/catches `IBlacklistAuctionStarter(auctionContract).startBlacklistAuction(positionId)` when `frozen && p.exists && auctionContract.code.length != 0` (Cdp.sol:2434) | pending — same files as above |
+| `routeFrozenToBadDebt` clone relaxation (owner ruling 2026-08-27, "zero-face-value escape") | requiring a custody clone left two real states with NO write-off path: an issuer-DESTROYED balance (clone exists, holds 0) and a POOLED sub-floor position (no clone at all) — `routeFrozenToBadDebt` is `onlyAuction` and the only caller (`concludeUnsoldBlacklistAuction`) requires an existing auction, so both cases were permanently stranded | clone optional (`_routeFrozenToBadDebtInternal` already no-ops the detach at `clone == address(0)`); per-entry predicate loosened from "custodied AND frozen" to "FROZEN" (custodied or pooled) — `FrozenRoutingRequiresAllFrozen` still reverts if any entry is un-frozen/seizable (Cdp.sol:3958-3973) | pending — same files as above |
+| `probeFrozen` early-detection lever (owner ruling 2026-08-27) | an unknown-freeze-ABI position could never be liquidated early: `observedFrozen` could only be planted by a seizure inside a real liquidation, which first demands insolvency at FULL oracle price — chicken-and-egg | new permissionless `Cdp.probeFrozen(positionId, denom)` (§2.A.12) runs the same probe outside a liquidation and writes the same flag through the same `_markObservedFrozen` setter; NOT a bypass of the `insolvent` precondition | pending — adversarial griefer tests E4-E8 planned for `test/UsdcBlacklistAuction.t.sol` per `specs/CAPITAL_LOSS_SURFACE.md` row CU-4 |
 
 ### Debt.sol
 
@@ -1325,6 +1506,7 @@ markers visible in the four source files. Tests under `test/`.)
 | Finding #12 | `statAt` used `require("...")` | Typed `StatOutOfBounds(idx, len)` | `test_StatAt_OutOfBoundsReverts` |
 | M1-LE-1 (Track 1) | LE Step 3 + LiqQueue.liquidate double-pulled collateral | LiqQueue removes its `pull`, adds balance-check instead | `test_LE_LqQueueTransfer_PrefundsQueue` (asserts queue balance delta == post-fee collateral; `vm.expectCall` proves the pre-funded Step-3 transfer) |
 | M1-LE-2 (Track 1) | Step 9 → Step 3 ordering inverted | Step 9 debits the in-memory `collateralAmounts[i]` by the fee, Step 3 reads post-fee | `test_LE_LqQueueTransfer_PrefundsQueue` (prefund amount asserted equal to `collateralAmount - (callerFee + protoFee)`) |
+| Fee-base cap (owner ruling 2026-08-27) | `baa080a` made `p.repayTarget` the FULL debt at insolvency; `fe7c4908`'s Euler-v1 caller-fee ramp (rulings 2026-08-12..14) then billed its percentage against that full-debt `repayValue`, and once the ramp rate fell below `collateralValue/repayValue` the pre-existing `_applyFeeCap` (which used to fire unconditionally at insolvency) silently stopped compensating — insolvency caller fee reached 20% of debt = 50% of collateral. On the pinned `PartialLiquidation.t.sol` fixture (debt 1000, collateral 400, LTV 1.1) recovery silently fell 390 → 150 | `_step9_feeTransfer` clamps the FEE BASE only: `if (repayValue > collateralValue) repayValue = collateralValue` (LiquidationEngine.sol:1487); `p.repayTarget` stays untouched at full debt, so venue recall and the cascade still chase the whole hole | `test_SeizeAll_TargetsFullDebt_MaximizesRecovery` (retuned, 390→300), `test_InsolvencyFees_NeverExceedSeizableCollateral` (new N1 class detector) — both `PartialLiquidation.t.sol` |
 
 ### LiqQueue.sol
 
@@ -1477,7 +1659,7 @@ Gas-griefing bound: at most
 
 ### Step 9 — FeeTransfer (run before Step 3, per Quint dispatch order)
 
-(LiquidationEngine.sol:1349-1483; Rust `liquidations.rs:134-138`.)
+(LiquidationEngine.sol:1465-1637; Rust `liquidations.rs:134-138`.)
 
 **PORT-ONLY caller-fee divergence** (liquidation fee + modes rework, owner
 rulings 2026-08-12..14; KNOWN-BY-DESIGN "Liquidation fee + modes rework").
@@ -1501,11 +1683,27 @@ This supersedes LE-D-06's Rust-parity formula (`currentLtv − avgMaxLtv`, Rust
      `callerRate += mulRatio(stipend, 1e18, repayValue)` (credit value, no
      oracle; 0 at basefee 0 so tests/anvil are unaffected).
   2. `protocolRate = liqFee`.
-  3. `repayValue = mulRatio(creditPrice, totalDebt, 1e18)`.
+  3. `repayValue = mulRatio(creditPrice, p.repayTarget, 1e18)` — F1 threads
+     `repayTarget` (the FULL debt at insolvency, `baa080a`) through the fee
+     base, not raw `totalDebt`.
   4. `collateralValue = _collateralValueTotal(p) = Σ mulRatio(cAssetPrices[i],
      collateralAmounts[i], 1e18)`.
+  4.5. **FEE-BASE CAP (owner ruling 2026-08-27, LiquidationEngine.sol:1487):**
+     `if (repayValue > collateralValue) repayValue = collateralValue` — only
+     the local `repayValue` used for THIS step's fee math is clamped;
+     `p.repayTarget` itself is untouched, so venue recall and the cascade
+     still target the full debt. Without this clamp the Euler-v1 ramp (item
+     1) bills its percentage against full debt at insolvency (up to 2× the
+     seizable collateral), and once the ramp rate falls below
+     `collateralValue/repayValue`, step 5's `_applyFeeCap` — which fired
+     unconditionally in the pre-Euler world — no longer trips to compensate.
+     On the pinned `PartialLiquidation.t.sol` fixture (debt 1000, collateral
+     400, LTV 1.1) recovery had silently fallen 390 → 150; the cap restores
+     it to 300 (`test_SeizeAll_TargetsFullDebt_MaximizesRecovery`, retuned;
+     `test_InsolvencyFees_NeverExceedSeizableCollateral`, new N1 class
+     detector sweeping 4 insolvent LTV bands).
   5. Apply `_applyFeeCap(callerRate, protocolRate, repayValue,
-     collateralValue)`: when
+     collateralValue)` (using the now-capped `repayValue`): when
      `(callerRate + protocolRate) * repayValue > collateralValue`,
      collapse to `(min(1%, collateralValue/repayValue), 0)` (qnt:140-151).
   6. For each asset i:
@@ -1944,6 +2142,10 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-C-23 | After `liquidate(pid, _)`, `_affiliations[pid].length == 0` | `liquidate` | trivial |
 | V-C-24 | `assertNoDuplicateFunds(funds)` reverts iff `∃ i ≠ j: funds[i].denom == funds[j].denom` | `CdpInternal.assertNoDuplicateFunds` | trivial |
 | V-C-25 | `cdt_minted` in Debt tracks position debt exactly: incremented only by `mintBorrow`, decremented only by `decreaseOutstanding` (T3 sole decrementer). `settleRevenue` and `burnAgainstBadDebt` do NOT touch `cdt_minted`. | Debt mutators | trivial |
+| V-C-26 | STEP 4.4's mid-cascade freeze re-read only ever promotes `frozen: false → true` within one `liquidate` call — never `true → false` | `liquidate` (STEP 4.4) | trivial |
+| V-C-27 | STEP 7's auto-handoff to `IBlacklistAuctionStarter.startBlacklistAuction` NEVER reverts `liquidate`, regardless of `auctionContract` being unwired, a non-contract address, or already holding a live auction for the position | `liquidate` (STEP 7) | structural (try/catch + code-size guard) |
+| V-C-28 | `routeFrozenToBadDebt` succeeds only when EVERY remaining `p.collateral_assets[i]` is frozen (custodied or pooled, per `_isFrozenFor`); reverts `FrozenRoutingRequiresAllFrozen` if any entry is seizable. Does NOT require `custodyOf[positionId] != address(0)` | `routeFrozenToBadDebt` | structural |
+| V-C-29 | `probeFrozen` writes `observedFrozen[positionId][denom]` ONLY through `_markObservedFrozen`, and only for a `denom` the position actually holds; a `false` verdict clears a previously-set flag (symmetric) | `probeFrozen` | trivial |
 | V-D-01 | `basket.cdt_minted ≤ basket.debt_cap` at every reachable state | `mintBorrow`, `_applyConfigChange("debt.debt_cap")` | trivial |
 | V-D-02 | `basket.base_interest_rate ≤ MAX_INTEREST_RATE` at every state | constructor, config change | trivial |
 | V-D-03 | `borrow_limit_pct ≤ MAX_DAILY_BORROW_PCT` at every state | constructor, config change | trivial |
@@ -1977,6 +2179,7 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-LE-16 | `_timerKey(owner, pid)` is injective on `(owner, pid)` | `_timerKey` | trivial (keccak collision-resistance) |
 | V-LE-17 | Only one in-flight liquidation per position (Step 2 reverts `TimerActive`) | `_step2_collateralAssess` | structural |
 | V-LE-18 | `SavedByDelay` branch fires iff `hasTimer ∧ ¬aboveThreshold ∧ currentLtv ≤ avgMaxLtv` | `_step2_collateralAssess` | trivial |
+| V-LE-19 | Step 9's fee-base clamp never widens the fee: the CAPPED `repayValue' = min(mulRatio(creditPrice, repayTarget, 1e18), collateralValue)` feeds `_applyFeeCap`/`_feeAmountForAsset`, while `p.repayTarget` (read by Steps 3-8) is left at the FULL debt | `_step9_feeTransfer` | arithmetic |
 | V-LQ-01 | `submitBid(amount, …)` reverts if `amount < config.minimumBid` | `submitBid` | trivial |
 | V-LQ-02 | `submitBid` increases `q.currentBidId` by exactly 1 | `submitBid` | trivial |
 | V-LQ-03 | After `submitBid`, `bidIndex[asset][bidId]` is consistent with the bid's storage location | `submitBid` | structural |
@@ -2054,7 +2257,9 @@ Debt   ─── cdt (CDT ERC20)
 | `Cdp.withdraw` | Cdp.sol | 684-763 |
 | `Cdp.increaseDebt` | Cdp.sol | 772-865 |
 | `Cdp.repay` | Cdp.sol | 1904-2046 |
-| `Cdp.liquidate` | Cdp.sol | 977-1107 |
+| `Cdp.liquidate` | Cdp.sol | 2200-2439 |
+| `Cdp.probeFrozen` | Cdp.sol | 3513-3548 |
+| `Cdp.routeFrozenToBadDebt` | Cdp.sol | 3949-3982 |
 | `Cdp.closePosition` | Cdp.sol | 2401-2565 |
 | `Cdp.accrue` | Cdp.sol | 2578-2609 |
 | `Cdp.setAffiliate` | Cdp.sol | 1309-1333 |
@@ -2075,7 +2280,7 @@ Debt   ─── cdt (CDT ERC20)
 | `LE.liquidate` | LiquidationEngine.sol | 541-572 |
 | `LE._step1_debtAccrue` | LiquidationEngine.sol | 589-611 |
 | `LE._step2_collateralAssess` | LiquidationEngine.sol | 626-747 |
-| `LE._step9_feeTransfer` | LiquidationEngine.sol | 765-871 |
+| `LE._step9_feeTransfer` | LiquidationEngine.sol | 1465-1637 |
 | `LE._step3_lqQueueTransfer` | LiquidationEngine.sol | 887-913 |
 | `LE._step4_lqQueue` | LiquidationEngine.sol | 929-995 |
 | `LE._step5_sellWall` | LiquidationEngine.sol | 1010-1085 |

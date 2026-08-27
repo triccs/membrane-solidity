@@ -512,3 +512,58 @@ parity audits MUST NOT flag any of them as drift from `membrane-core`.
   → Spec: `specs/verbose/01-credit-core.md` §7.5.1-7.5.2. Regressions: `test_D7_CreditPrice_*` in
   `test/Cdp.t.sol` (4). Found by the sensory loop — D7 in `tools/sensory/hypothesis/DIAGNOSES.md`,
   surfaced because it silently made the `conversion-rate` h1/h2/h9 creditPrice levers vacuous.
+
+## Custody / issuer-freeze / blacklist auction (PORT-ONLY — exists only in membrane-solidity; owner ruling 2026-08-25, implemented 2026-08-27)
+
+- **The entire subsystem has no Rust or Quint counterpart.** `contracts/lib/PositionCustody.sol`,
+  `contracts/lib/SeizureTransfer.sol`, `contracts/lib/AssetFreezeList.sol`, `Cdp.observedFrozen` +
+  `custodyOf` + `isCustodiedDenom` + `probeFrozen`, and the `Auction` blacklist-auction lifecycle
+  (`startBlacklistAuction` / `settleBlacklistAuction` / `cancelBlacklistAuction` /
+  `concludeUnsoldBlacklistAuction` / `routeFrozenToBadDebt`) are net-new port additions. `membrane-core`
+  models no issuer that can freeze a holder's balance, so there is nothing to be in parity WITH.
+  → **Parity audits must NOT flag any of it as drift.** Source: owner ruling 2026-08-25; merge
+  `da7a760b`. Spec: `specs/FROZEN_COLLATERAL.md`, `specs/verbose/01-credit-core.md`.
+
+- **A liquidation deliberately does NOT close a frozen position, and deliberately skips the post-op
+  solvency assert on it.** Looks like a missing full-close and a disabled invariant. It is neither:
+  the frozen collateral physically cannot be seized, so the cascade takes the seizable collateral and
+  leaves the position OPEN holding [frozen entry + residual debt] for the blacklist auction to resolve.
+  Asserting solvency there would value the frozen entry at live oracle price and revert the very
+  liquidation that made progress. → Do not "fix" `Cdp.liquidate`'s `!frozen` gates.
+
+- **`liquidate` reads the freeze verdict TWICE** (STEP 2.5 and again at STEP 4.4, after the engine
+  returns). Looks redundant. It is load-bearing: the STEP 2.5 snapshot predates the cascade and cannot
+  see a freeze that the engine only discovers AT the seizure transfer (the unknown-freeze-ABI case,
+  which is the entire reason `observedFrozen` exists). Without the refresh, a mid-cascade discovery
+  read a stale `false` and `_closePositionFully` WIPED the position's collateral accounting — orphaning
+  a clone that still physically held the funds and leaving the lot permanently unauctionable.
+  → The re-read only ever promotes `false -> true`. Do not "optimize" it away.
+
+- **A blacklist auction may open on a lot worth ZERO, and that auction can never be settled.** Looks
+  like a pointless auction and a contradiction. It is the only write-off path for two real states —
+  a balance the issuer DESTROYED outright (Tether `destroyBlackFunds`) and a POOLED sub-floor position
+  that owns no clone. `routeFrozenToBadDebt` is `onlyAuction` and `concludeUnsoldBlacklistAuction`
+  requires an EXISTING auction, so rejecting the zero-value start (the pre-2026-08-27 behaviour)
+  severed the last exit and left residual debt with NO write-off path at all. The window exists purely
+  to expire into the bad-debt cascade; `settleBlacklistAuction` refusing a zero-face lot is what keeps
+  it from becoming a free-clone giveaway. Source: owner ruling 2026-08-27.
+
+- **Sub-floor (below `CUSTODY_VALUE_FLOOR`, $5) positions stay POOLED and may be frozen and auctioned
+  like any other.** Looks like an unprotected class of user. Owner ruling 2026-08-27: "The minimum is
+  a spam detector which means handling it adversarially isn't bad, we can freeze AND Auction, these
+  will never be real users." → Do not file findings that sub-floor pooled positions receive weaker
+  freeze handling than custodied ones.
+
+- **`Cdp.probeFrozen` is PERMISSIONLESS and writes state.** Looks like an unguarded write to the flag
+  that gates a 99%-off Dutch auction. It is guarded, but by CONSTRUCTION rather than by an access
+  check — see `specs/CAPITAL_LOSS_SURFACE.md` row CU-4 for the full stack. The short version: the
+  probe has no recipient argument to abuse, enforces the 400k gas floor before AND after so an OOG
+  cannot be read as a freeze, requires a non-zero balance and moves 1 wei to ITSELF so it cannot
+  false-positive on an honest token, and fails toward "not frozen" in every ambiguous case. It is also
+  symmetric — a successful probe CLEARS a stale flag. → Before filing a finding here, read the
+  adversarial tests E4-E8 in `test/UsdcBlacklistAuction.t.sol`; they already encode the griefer.
+
+- **`LiquidationEngine`'s `if (anyAssetFrozen) revert AssetFrozen();` is the ORACLE CIRCUIT-BREAKER,
+  not a blacklist guard.** `anyAssetFrozen` is set from `!_isPriceSafeView` — a stale/degraded price
+  feed — and has nothing to do with issuer blacklists. The name collides with the custody subsystem's
+  vocabulary and reads as a blacklist hard-stop. → Flagged as misleading, not as a defect.

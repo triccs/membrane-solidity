@@ -97,6 +97,71 @@ library SeizureTransfer {
         return (0, true);
     }
 
+    /// @notice The freeze-list probe was asked of a token whose balance here is
+    ///         zero, so an "unknown-ABI" transfer probe could not distinguish a
+    ///         freeze from insufficient funds. Never classified.
+    error ProbeRequiresBalance(address token);
+
+    /// @notice STATE-WRITING freeze probe for the KEEPER LEVER: does the issuer
+    ///         currently refuse to let `address(this)` move `token`? Same
+    ///         verdict semantics as {attempt}, with NO seizure and NO recipient.
+    /// @dev    THEFT MODEL — this is the sharp edge of the whole subsystem. A
+    ///         `true` here is enough to price the asset at 0, make the position
+    ///         insolvent, and open a permissionless Dutch auction that decays
+    ///         to 99% off. It is reachable by ANY caller, so every guard that
+    ///         makes {attempt}'s verdict unforgeable must hold here too, and
+    ///         one more besides:
+    ///
+    ///         1. NO RECIPIENT ARGUMENT — not "the caller shouldn't pass one",
+    ///            but there is nowhere to put one. The destination is
+    ///            `address(this)`, fixed in code. {attempt} needs recipient
+    ///            discrimination precisely because its `to` is attacker-
+    ///            influenced; here the whole class is deleted by construction.
+    ///
+    ///         2. GAS FLOOR, BEFORE AND AFTER — inherited from {_guardedCall},
+    ///            so a caller cannot underfund the outer call (EIP-150 63/64)
+    ///            to force an inner OOG and read it as a freeze.
+    ///
+    ///         3. NON-ZERO BALANCE REQUIRED, and the probe moves EXACTLY 1 wei
+    ///            to ourselves. This is the guard {attempt} does not need and
+    ///            the prober cannot live without:
+    ///              - a 1-wei probe against a ZERO balance fails as
+    ///                insufficient-funds on every honest token — a free false
+    ///                "frozen" on any healthy, fully-withdrawn position. Hence
+    ///                the explicit revert rather than a verdict.
+    ///              - a ZERO-VALUE probe would dodge the balance problem but
+    ///                trades it for a worse one: tokens that `require(amount >
+    ///                0)` would report frozen while perfectly healthy. Between
+    ///                a false NEGATIVE (asset stays seizable, no loss) and a
+    ///                false POSITIVE (auction at 99% off), the probe must fail
+    ///                toward the negative every time.
+    ///            A self-transfer of 1 wei is a no-op on net balance, so a
+    ///            griefer calling this in a loop moves no value.
+    ///
+    ///         RESIDUAL, ACCEPTED: a token that explicitly forbids
+    ///         `to == msg.sender` reads as frozen. That is not new surface —
+    ///         {attempt}'s suspenders leg at the self-transfer retry already
+    ///         classifies such a token identically — so the prober inherits
+    ///         the subsystem's existing self-transfer assumption rather than
+    ///         adding a new one. `observedFrozen` is clearable (a deposit of
+    ///         the denom, or a later successful probe), so the state is
+    ///         recoverable rather than terminal.
+    function probeSelf(IERC20 token) internal returns (bool frozen) {
+        address self = address(this);
+        if (address(token).code.length == 0) {
+            revert SeizureTransferFailed(address(token), self, "no code");
+        }
+        // Known issuer ABI (Circle/Tether): a pure staticcall settles it with
+        // no transfer at all, so this leg costs no gas floor. This is the leg
+        // that answers the "keepers should be able to run a blacklist check"
+        // ask cheaply for the assets that actually matter today.
+        if (AssetFreezeList.isFrozen(address(token), self)) return true;
+        // Unknown ABI: the transfer itself is the only signal that exists.
+        if (token.balanceOf(self) == 0) revert ProbeRequiresBalance(address(token));
+        (bool ok,) = _guardedCall(address(token), self, 1);
+        return !ok;
+    }
+
     /// @dev Raw `transfer(to, amount)` with the gas floors and bounded
     ///      returndata described above. `ok` accounts for ERC20 false-return
     ///      tokens: call success with a >=32-byte zero first word is a failure.

@@ -246,21 +246,64 @@ contract PartialLiquidationCascadeTest is Test {
 
     /// Insolvency targets the FULL debt, exact-value pin. LTV 1.1, debt 1000,
     /// collat 400. With repayTarget = 1000 (not 400):
-    /// - fee cap fires (0.65 * 1000 > 400) → caller fee capped at 1% of
-    ///   repayValue = 10 collateral, protocol 0 → 390 collateral survives fees.
-    ///   (Old collateral-value target never tripped the cap: fees ate 260.)
-    /// - the queue ask is bounded by HOLDINGS (390), not by a collateral-value
+    /// - the FEE BASE is capped at seizable collateral (400), so the Euler ramp
+    ///   bills a percentage of what is actually liquidated: caller
+    ///   min((1.1-0.5)/1.1, FEE_RAMP_CAP) = 20%, protocol liqFee = 5%, i.e.
+    ///   0.25 * 400 = 100 collateral in fees → 300 survives.
+    /// - the queue ask is bounded by HOLDINGS (300), not by a collateral-value
     ///   target — every seizable unit goes toward debt.
-    /// - repaid 390, residual 610 books as bad debt.
+    /// - repaid 300, residual 700 books as bad debt.
+    ///
+    /// RETUNED 2026-08-27 (owner ruling, fee-base cap). Was 390/390/610, from
+    /// the pre-Euler world where `_applyFeeCap` always fired at insolvency and
+    /// clamped the caller to 1%. `fe7c4908`'s Euler rebase dropped the rate
+    /// below `collateralValue/repayValue`, silently switching that cap OFF and
+    /// billing 20% of FULL DEBT (= 50% of collateral) — recovery fell to 150
+    /// and this test went red on master. `fe7c4908` retuned three sibling tests
+    /// in this file for the same rebase and missed this one. The fix caps the
+    /// fee BASE at collateral value while leaving `p.repayTarget` at full debt,
+    /// so the full-debt target and the Euler ramp both survive. 300 is the
+    /// post-fix number: strictly better than the broken 150, and lower than the
+    /// old 390 because the caller now earns a real ramp fee instead of 1%.
     function test_SeizeAll_TargetsFullDebt_MaximizesRecovery() public {
         _setPosition(1000e18, 400e18, 5e17, 5e17, 11e17);
 
         engine.liquidate(2, address(0x2222));
 
-        assertEq(queue.lastMaxAmount(), 390e18, "queue asked for holdings-bounded remainder, not collateral-value target");
+        assertEq(queue.lastMaxAmount(), 300e18, "queue asked for holdings-bounded remainder, not collateral-value target");
         LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
-        assertEq(e.debtRepaid, 390e18, "all post-fee collateral converted to debt repayment");
-        assertEq(sink.lastAmount(), 610e18, "residual bad debt = 1000 - 390");
+        assertEq(e.debtRepaid, 300e18, "all post-fee collateral converted to debt repayment");
+        assertEq(sink.lastAmount(), 700e18, "residual bad debt = 1000 - 300");
+    }
+
+    /// N1 CLASS DETECTOR for the fee-base defect above. The instance test pins
+    /// one arithmetic point and could go green again on a coincidence; this
+    /// pins the INVARIANT, so any future fee-curve change that re-detaches the
+    /// fee base from seizable collateral fails here regardless of the numbers.
+    function test_InsolvencyFees_NeverExceedSeizableCollateral() public {
+        // Sweep the insolvent band. Every case has debt > collateral, so
+        // `repayTarget` is the full debt and the fee base must clamp.
+        uint256[4] memory collats = [uint256(400e18), 250e18, 100e18, 900e18];
+        uint256[4] memory ltvs = [uint256(11e17), 15e17, 25e17, 105e16];
+        for (uint256 i = 0; i < collats.length; ++i) {
+            _setPosition(1000e18, collats[i], 5e17, 5e17, ltvs[i]);
+            engine.liquidate(2, address(0x2222));
+            // statAt(i), not statAt(0): each `liquidate` APPENDS a stat, so the
+            // zero index would re-assert iteration 1 forever.
+            LiquidationEngine.LiquidationEvent memory e = engine.statAt(i);
+            // Fees are debited from collateral before the queue ask, so the ask
+            // is `collateral - fees`. A fee base detached from collateral eats
+            // an unbounded share of the lot as the LTV climbs.
+            assertLe(
+                queue.lastMaxAmount(),
+                collats[i],
+                "queue ask exceeds the collateral backing it -- fee base detached from collateral"
+            );
+            assertGt(
+                queue.lastMaxAmount(), 0, "fees consumed the entire lot -- fee base is billing against full debt again"
+            );
+            assertLe(e.debtRepaid, collats[i], "repaid more than the collateral could ever cover");
+        }
     }
 
     /// Partial that runs collateral dry without clearing the target → the

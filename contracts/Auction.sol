@@ -1020,7 +1020,17 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
 
         (address clone, uint256 faceValue, address positionOwner) =
             cdpBlacklistExtraction.quoteFrozenAuction(positionId);
-        if (faceValue == 0 || clone == address(0)) revert NothingToAuction(positionId);
+        // ZERO-FACE-VALUE ESCAPE (owner ruling 2026-08-27). A worthless lot may
+        // now OPEN, and this is the only reason the frozen position ever
+        // reaches a write-off: `routeFrozenToBadDebt` is `onlyAuction` and
+        // `concludeUnsoldBlacklistAuction` requires an EXISTING auction, so
+        // rejecting the start here severed the last exit. Two real lots quote
+        // 0 — a balance the issuer DESTROYED outright (Tether
+        // `destroyBlackFunds`) and a POOLED sub-floor position that owns no
+        // clone. Both are unsellable by construction, so the window exists
+        // purely to expire into the bad-debt cascade; {settleBlacklistAuction}
+        // refuses a zero-face lot outright, which is what keeps this from
+        // becoming a free-clone giveaway.
 
         uint64 endTime = uint64(block.timestamp) + blacklistAuctionDuration;
         blacklistAuctions[positionId] = BlacklistAuction({
@@ -1066,6 +1076,12 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
         BlacklistAuction memory a = blacklistAuctions[positionId];
         if (!a.exists) revert BlacklistAuctionNotFound(positionId);
         if (block.timestamp > a.auctionEndTime) revert BlacklistAuctionExpired(positionId);
+        // A zero-face lot has nothing to deliver: it was opened only so the
+        // position can expire into the bad-debt cascade (see
+        // {startBlacklistAuction}). Settling it would price at 0 and hand the
+        // custody clone away for free while the position keeps its residual
+        // debt AND loses its collateral accounting — a strand, not a sale.
+        if (a.frozenFaceValue == 0) revert NothingToAuction(positionId);
 
         price = _blacklistPrice(a);
 

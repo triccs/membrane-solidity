@@ -21,6 +21,7 @@ interface IPositionCustody {
     function pushOut(address token, address to, uint256 amount) external returns (uint256 sent);
     function seize(address token, address to, uint256 amount) external returns (uint256 sent, bool frozen);
     function balance(address token) external view returns (uint256);
+    function probeSelfFrozen(address token) external returns (bool frozen);
     // -- hand-off (onlyCdp) --
     function detach(address newOwner) external;
     // -- detached mode (onlyOwner = the auction winner or the protocol) --
@@ -197,6 +198,22 @@ contract PositionCustody is IPositionCustody {
         }
         ledgerOf[token] = ledgerOf[token] > sent ? ledgerOf[token] - sent : 0;
         emit PushedOut(token, to, sent);
+    }
+
+    /// @notice Ask the issuer, from THIS clone's own address, whether it may
+    ///         still move `token`. Seizes nothing and sends nothing anywhere:
+    ///         the only destination {SeizureTransfer.probeSelf} can use is this
+    ///         contract, and it moves 1 wei to itself.
+    /// @dev    The freeze is a property of the HOLDER, so the probe has to
+    ///         execute in the holder's context — the CDP cannot ask on the
+    ///         clone's behalf. `onlyCdp` keeps the entrypoint behind
+    ///         `Cdp.probeFrozen`, which is where the position/denom validation
+    ///         and the `observedFrozen` write live; the clone itself stays a
+    ///         dumb vault with no policy in it.
+    function probeSelfFrozen(address token) external onlyCdp returns (bool frozen) {
+        if (token == address(0)) revert ZeroAddress();
+        frozen = SeizureTransfer.probeSelf(IERC20(token));
+        if (frozen) emit SeizeFrozen(token, address(this), 0);
     }
 
     /// @notice Hand custody of the frozen funds to `newOwner` (auction winner

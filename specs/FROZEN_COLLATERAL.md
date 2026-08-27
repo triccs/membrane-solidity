@@ -1,10 +1,35 @@
 # Frozen-Collateral Isolation & Blacklist Auction (Phase B — any-denom)
 
 > Canonical spec for the issuer-freeze pipeline. PORT-ONLY subsystem — no Rust
-> or Quint counterpart (see `specs/SOLIDITY_PORT_GUIDE.md` PORT-ONLY register).
+> or Quint counterpart (see `specs/SOLIDITY_PORT_GUIDE.md` PORT-ONLY register,
+> and `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md` §"Custody / issuer-freeze
+> / blacklist auction" for the by-design framing parity audits must respect).
 > Phase A (one `PositionCustody` clone per position, all custodied denoms)
-> landed in commit `92a31ef`; this phase adds mid-cascade freeze DISCOVERY and
-> generalizes the auction from USDC to any collateral denom.
+> landed in commit `92a31ef`; Phase B adds mid-cascade freeze DISCOVERY and
+> generalizes the auction from USDC to any collateral denom. Cross-organ
+> mechanics (the `Cdp.liquidate` STEP 2.5/4.4/6/7 threading) are also specified
+> in `specs/verbose/01-credit-core.md` §2.A.5/§2.A.12/§3.E — that document is
+> canonical for the `Cdp`/`LiquidationEngine` side; this one is canonical for
+> subsystem design intent, the auction lifecycle, and the security model.
+
+## Provenance (dated)
+
+- **2026-08-25 — custody design ruling.** Reactive-discovery custody
+  (per-position clone on first custodied deposit) chosen over a Circle-probe
+  design; sub-`CUSTODY_VALUE_FLOOR` ($5) positions stay pooled rather than
+  cloned ("graft phase-b $5 floor + clone free-list"); every blacklisted
+  asset, not just USDC, gets an auction; a keeper manual-probe lever was
+  called for. The last of those four items is `probeFrozen`, below.
+- **2026-08-27 — four rulings, implemented same day.** (1) STEP 7 auto-handoff
+  — `Cdp.liquidate` opens the blacklist auction itself instead of depending on
+  an unincentivized second call. (2) Zero-face-value auction escape —
+  `Auction.startBlacklistAuction` accepts a worthless lot so
+  `routeFrozenToBadDebt` (relaxed to no longer require a custody clone)
+  remains reachable for a destroyed or pooled sub-floor balance. (3)
+  `Cdp.probeFrozen` — the permissionless early-detection lever called for on
+  2026-08-25. (4) `LiquidationEngine` fee-base cap — the insolvency caller-fee
+  ramp is billed against seizable collateral, not full debt. Each is detailed
+  in its own section below and in `specs/verbose/01-credit-core.md`.
 
 ## Problem
 
@@ -25,9 +50,15 @@ uses. It is the union of:
    `isBlackListed(address)` (0xe47d6060), against the position's custody
    clone (custodied denom) or the CDP itself (pooled denom). Unknown ABI ⇒
    "not frozen"; the probe never reverts.
-2. **Engine observation** — `Cdp.observedFrozen[positionId][denom]`, written
-   ONLY when a real seizure transfer failed inside an engine-gated
-   liquidation. This covers issuers whose freeze ABI the probe cannot read.
+2. **Recorded verdict** — `Cdp.observedFrozen[positionId][denom]`, written
+   ONLY through the single internal setter `_markObservedFrozen`. Two paths
+   reach it, covering issuers whose freeze ABI the live probe cannot read:
+   - **Engine observation** — a real seizure transfer failed inside an
+     engine-gated liquidation (the original Phase B path).
+   - **Keeper probe** (owner ruling 2026-08-27) — the PERMISSIONLESS
+     `Cdp.probeFrozen(positionId, denom)` runs the same self-transfer test
+     OUTSIDE a liquidation and writes the same flag through the same setter.
+     See "Permissionless early-detection lever" below.
 
 ```text
 liquidate(pid)                                  # permissionless
@@ -68,11 +99,72 @@ discount, so a false "frozen" classification is a theft primitive. Guards in
 - ERC20 false-return (no-revert failure) counts as a failed transfer and
   goes through the same classification.
 
-Write-site invariant: `observedFrozen` is set ONLY in `Cdp.pullFee` /
-`Cdp.sellCollateralViaWall` (both `onlyEngine`), and cleared ONLY when a real
-outbound transfer of that denom SUCCEEDS for that position (withdraw path —
-clearing narrows auctionability, and a genuinely frozen denom can never reach
-the clear because its transfer reverts first). Never add another write path.
+Write-site invariant: `observedFrozen` is written ONLY through the single
+internal setter `_markObservedFrozen`. As of the 2026-08-27 keeper-probe
+ruling there are THREE call sites, each carrying its own unforgeability
+guard stack: `Cdp.pullFee` / `Cdp.sellCollateralViaWall` (both `onlyEngine`,
+guarded by `SeizureTransfer.attempt`'s gas-floor + recipient-discrimination
+stack above), and the PERMISSIONLESS `Cdp.probeFrozen` (guarded by
+`SeizureTransfer.probeSelf`'s no-recipient-argument + gas-floor +
+non-zero-balance stack — see "Permissionless early-detection lever" below).
+Clearing happens on a real outbound transfer of that denom SUCCEEDING for
+that position (withdraw path) OR on a `probeFrozen` call whose verdict comes
+back not-frozen (symmetric self-heal) — either way clearing only narrows
+auctionability, and a genuinely frozen denom can never reach either clear
+because its transfer/self-transfer fails first. Do not add a write path that
+bypasses `_markObservedFrozen` or lacks an equivalent unforgeability guard.
+
+## Permissionless early-detection lever — `probeFrozen`
+
+`Cdp.probeFrozen(uint256 positionId, bytes32 denom) → bool frozen`
+(`Cdp.sol:3513-3548`, owner ruling 2026-08-27 — the fourth item called for in
+the 2026-08-25 custody-design ruling) permissionlessly runs a blacklist check
+against `positionId`'s holding of `denom` and RECORDS the verdict, so a
+position whose funds the issuer has frozen can be liquidated EARLY instead of
+waiting on a liquidation that can never start.
+
+**The chicken-and-egg it breaks.** What was actually broken was DETECTION,
+not valuation: `_isFrozenFor` already zeroes a frozen entry's price
+(`_liquidationPrices`), which makes the position instantly insolvent, so for
+a Circle/Tether-ABI asset the LIVE probe already enabled early liquidation
+with no prior seizure. The hole was UNKNOWN-ABI tokens: `observedFrozen`
+could previously ONLY be planted by a seizure inside `LiquidationEngine`,
+reachable only through `liquidate`, which first demands insolvency at FULL
+oracle price. The position could never be liquidated early, so the freeze
+could never be recorded, so it could never be liquidated early. `probeFrozen`
+breaks the cycle at the detection end.
+
+**Deliberately NOT a liquidation-gate bypass.** The `insolvent` precondition
+in `liquidate` is untouched. All `probeFrozen` does is write the flag; the
+existing zeroed-price path then makes the position insolvent on its own.
+Widening the liquidation gate directly would have been the larger and far
+more dangerous change.
+
+**Theft model — guard stack inherited from `SeizureTransfer.probeSelf`, plus
+the gates only `Cdp.probeFrozen` itself can add:**
+
+| Guard | Source | Purpose |
+|---|---|---|
+| No recipient argument at all | `probeSelf` (destination fixed at `address(this)`) | Deletes the recipient-discrimination attack class by construction, not by check — there is nowhere to put an attacker-supplied recipient. |
+| Gas floor before AND after (`SEIZE_GAS_FLOOR = 400k`, EIP-150 63/64 retained-floor recheck) | `probeSelf` → `_guardedCall` | A caller cannot underfund the outer call to force an inner OOG and have it read as a freeze. |
+| Non-zero balance required; probe moves EXACTLY 1 wei to itself | `probeSelf` | A zero-balance or zero-value probe would false-positive "frozen" on every honest / `require(amount>0)` token; the probe reverts (`ProbeRequiresBalance`) rather than guessing, so it fails toward the SAFE (not-frozen) side on every ambiguity. A 1-wei self-transfer moves no net value, so looping the call cannot grief. |
+| Position must exist and must actually hold `denom` | `Cdp.probeFrozen` | The lever cannot be aimed at an arbitrary `(position, denom)` pair. |
+| Holder derived from state, never caller-supplied | `Cdp.probeFrozen` | The probe runs against the position's own custody clone (custodied) or this contract (pooled) — never an address the caller passes in. |
+| Single writer | `_markObservedFrozen` | Same setter the engine uses, so the flag means the same thing however it was earned. |
+| Symmetric clear | `Cdp.probeFrozen` | A verdict that comes back `false` clears a stale `observedFrozen` with no gate needed (narrows auctionability only) — cheaper recovery than the withdraw-path self-heal, after which the owner can `Auction.cancelBlacklistAuction`. |
+
+**Residual, accepted:** a token that explicitly forbids `to == msg.sender`
+reads as frozen. That is not new surface — `SeizureTransfer.attempt`'s
+suspenders leg at the self-transfer retry already classifies such a token
+identically — so the prober inherits the subsystem's pre-existing
+self-transfer discrimination assumption rather than adding a new one. The
+state stays recoverable (a later successful probe, or a successful withdraw)
+rather than terminal.
+
+Full adversarial writeup: `specs/CAPITAL_LOSS_SURFACE.md` row CU-4. By-design
+framing: `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md` "Custody /
+issuer-freeze / blacklist auction". Cross-organ threading (STEP 2.5/4.4/6/7 in
+`Cdp.liquidate`): `specs/verbose/01-credit-core.md` §2.A.12, §3.E.
 
 ## Liquidation semantics with a frozen entry
 
@@ -83,32 +175,71 @@ the clear because its transfer reverts first). Never add another write path.
   remaining steps; its ledger entry is never debited, so the engine reports
   it at full amount in `remainingAmounts` and `_applyPartialLiquidation`
   preserves the entry. A frozen position is NEVER fully closed
-  (`Cdp.liquidate` step 4.5 guard) — the entry must survive for the auction.
+  (`Cdp.liquidate` STEP 4.5 guard) — the entry must survive for the auction.
+- **Mid-cascade re-read (STEP 4.4, fixed 2026-08-27).** `Cdp.liquidate`
+  snapshots the freeze verdict BEFORE the engine runs (STEP 2.5) so it can
+  select frozen-aware prices — but that snapshot cannot see a freeze the
+  engine only discovers AT the seizure transfer itself (the unknown-ABI
+  case). `liquidate` re-reads the verdict immediately after the engine
+  returns and ONLY promotes `false → true`. Without the re-read, a
+  mid-cascade discovery fell through as a stale `false` and
+  `_closePositionFully` wiped the position's collateral accounting —
+  orphaning a clone that still physically held the frozen funds and leaving
+  `quoteFrozenAuction` with an empty collateral list (the lot became
+  unauctionable forever) — or, on a heavily-frozen position, the post-op
+  solvency assert reverted the whole transaction and rolled back the
+  `observedFrozen` write that had just been earned. See
+  `specs/verbose/01-credit-core.md` §3.E for the full step-by-step.
 - Pipeline: regular liquidation FIRST (seizes everything seizable), THEN the
-  blacklist auction on the frozen remainder, THEN `routeFrozenToBadDebt` for
-  what the auction cannot sell.
+  blacklist auction on the frozen remainder — as of the STEP 7 auto-handoff
+  (owner ruling 2026-08-27) `Cdp.liquidate` opens that auction itself, in the
+  SAME transaction, via a try/catch call to
+  `IBlacklistAuctionStarter.startBlacklistAuction`; the permissionless
+  `Auction.startBlacklistAuction` entrypoint remains available as a manual
+  retry if the auto-handoff failed (unwired organ, already-live auction) —
+  THEN `routeFrozenToBadDebt` for what the auction cannot sell.
 
 ## Blacklist auction (Auction.sol) — any-denom lot
 
 - Gate: `Cdp.isPositionCollateralFrozen(pid)` (any collateral entry frozen —
-  probe OR observed). Start is permissionless; see unforgeability above.
+  probe OR observed). Start is permissionless (called automatically by STEP 7
+  of `Cdp.liquidate`, owner ruling 2026-08-27, and remains callable directly
+  as a retry); see unforgeability above.
 - **The lot is the whole clone**: settlement detaches the clone with
   everything in it, so `quoteFrozenAuction` prices EVERY custodied entry the
   position still holds at ORACLE value (`price × amount / 1e18`, same
   numeraire as debt) — this also fixed the old raw-unit quote that mispriced
   non-18-decimal/non-$1 denoms. Each entry is capped at the clone's LIVE
-  balance, so a balance the issuer destroyed outright (Tether
-  `destroyBlackFunds`) quotes 0 ⇒ `NothingToAuction`.
+  balance.
+- **Zero-face-value escape (owner ruling 2026-08-27).** `startBlacklistAuction`
+  no longer rejects a `faceValue == 0` or clone-less quote — it OPENS. Two
+  real states quote 0: a balance the issuer DESTROYED outright (Tether
+  `destroyBlackFunds` — clone exists, holds nothing) and a POOLED sub-floor
+  position (below `CUSTODY_VALUE_FLOOR`, no clone at all). Both are
+  unsellable by construction, so the window that opens exists PURELY to
+  expire into the bad-debt cascade below; `settleBlacklistAuction` refuses a
+  zero-face lot outright (`NothingToAuction`), which is what keeps this from
+  becoming a free-clone giveaway. Before this ruling the start-time rejection
+  severed the only write-off path for these two states, since
+  `routeFrozenToBadDebt` is `onlyAuction` and its sole caller
+  (`concludeUnsoldBlacklistAuction`) requires an existing auction.
 - The face value is a snapshot at start; the deliverable is whatever the
   clone holds at settlement. Buyers must check live clone balances (the
   auction never reverts on a drained clone).
 - Sold: `extractFrozenCollateral` — proceeds repay debt (excess → owner),
   every custodied entry removed, clone detached to winner.
 - Unsold/expired: `routeFrozenToBadDebt` — requires EVERY remaining entry to
-  be custodied AND frozen (replaces the Phase-A single-USDC-entry PHASE-C
-  blocker with the predicate that comment prescribed). Bad debt keyed to the
-  frozen denom; with several, split equally (keeps the last-resort path free
-  of oracle-revert risk). Clone → protocol treasury.
+  be FROZEN, custodied OR pooled (owner ruling 2026-08-27 relaxed the prior
+  "custodied AND frozen" predicate — the Phase-A single-USDC-entry PHASE-C
+  blocker — since a pooled-only frozen position has no custodied entry to
+  satisfy it and was permanently stranded). A custody clone is no longer
+  required at all: `_routeFrozenToBadDebtInternal` no-ops the detach when
+  `clone == address(0)`. The invariant that still matters is unchanged: a
+  position holding even one SEIZABLE (un-frozen) entry reverts
+  `FrozenRoutingRequiresAllFrozen` — wiping that here would hand the owner's
+  good collateral to the cascade. Bad debt keyed to the frozen denom; with
+  several, split equally (keeps the last-resort path free of oracle-revert
+  risk). Clone (if any) → protocol treasury.
 - Un-freeze recovery: probe clears live; an observation clears on the next
   successful withdraw of the denom (`CollateralFreezeCleared`), after which
   `cancelBlacklistAuction` passes.
@@ -116,16 +247,34 @@ the clear because its transfer reverts first). Never add another write path.
 ## Known limitations (accepted)
 
 - A POOLED denom frozen at the CDP address is a protocol-wide crisis; it is
-  detected (probe on `address(this)` + observation) and skipped by cascades,
-  but the auction cannot extract pooled balances (`quoteFrozenAuction` counts
-  custodied entries only) — such a position ends via the bad-debt waterfall
-  once its debt is written off, and any later-unfrozen pooled balance stays
-  as unattributed surplus in the pool.
-- A frozen entry worth ≤ `residualDustValue` at discovery can still be
-  full-closed (dust floor); the dust rides the orphaned clone.
+  detected (probe on `address(this)` + observation) and skipped by cascades.
+  The auction still cannot SELL pooled balances (`quoteFrozenAuction` counts
+  custodied entries only) — that part is unchanged. What changed 2026-08-27:
+  the write-off path is now actually reachable. Before the zero-face-value /
+  clone relaxation, `routeFrozenToBadDebt`'s "custodied AND frozen" predicate
+  reverted `FrozenRoutingRequiresAllFrozen` for a pooled-only position (no
+  custodied entry could ever satisfy it), so such a position was permanently
+  stranded despite this document's earlier (aspirational, pre-fix) claim that
+  it "ends via the bad-debt waterfall". It now genuinely does: any
+  later-unfrozen pooled balance stays as unattributed surplus in the pool.
 - Fee-provenance arrays (`callerFee*`/`protocolFee*`) exclude an asset whose
   freeze was discovered on its caller-fee leg; if discovered on the protocol
   leg, the already-moved caller leg is recorded and debited.
+- A token that explicitly forbids `to == msg.sender` reads as frozen under
+  `probeFrozen` / `SeizureTransfer.probeSelf`. Not new surface —
+  `SeizureTransfer.attempt`'s self-transfer retry leg already classifies such
+  a token identically during a real seizure — so the probe inherits the
+  subsystem's pre-existing self-transfer discrimination assumption rather
+  than adding one. Recoverable (a later successful probe, or a successful
+  withdraw), never terminal.
+
+**FIXED, no longer a limitation (2026-08-27):** a frozen entry discovered only
+at the seizure transfer itself (mid-cascade, unknown-ABI case) used to be
+full-closeable under a STEP-2.5-stale `frozen == false` — wiping the
+position's collateral accounting and orphaning a still-funded clone. STEP
+4.4's mid-cascade re-read in `Cdp.liquidate` closes this; see "Liquidation
+semantics with a frozen entry" above and
+`specs/verbose/01-credit-core.md` §3.E.
 
 ## Test anchors
 
@@ -136,7 +285,26 @@ the clear because its transfer reverts first). Never add another write path.
   oracle-valued balance-capped quote
   (`test_Quote_OracleValued_AndCappedAtLiveCloneBalance`), probe-visible
   preservation (`test_Liquidate_FrozenUsdc_RealEngine_PreservesUsdc`).
-- `test/UsdcBlacklistAuction.t.sol` — full pipeline (liquidate → auction →
-  sold / bad-debt) on the probe-visible USDC path.
+- `test/UsdcBlacklistAuction.t.sol` — full pipeline on the probe-visible USDC
+  path: custody isolation (`test_Custody_BlacklistIsolatesOnePosition`),
+  sold / unsold-to-bad-debt (`test_Auction_SoldPath`,
+  `test_Auction_UnsoldRoutesToBadDebtAndProtocol`), regular-liquidation-first
+  (`test_Liquidate_RegularFirst_LeavesFrozenResidualForAuction`), the full
+  liquidate→auction→{sold,bad-debt} pipelines
+  (`test_Pipeline_LiquidateThenAuctionThenBadDebt`,
+  `test_Pipeline_LiquidateThenAuctionSold`), solvent-at-zero
+  non-liquidatability (`test_Liquidate_SolventAtZero_NotLiquidatable`).
+- `test/Stream4/PartialLiquidation.t.sol` — fee-base cap (owner ruling
+  2026-08-27): `test_SeizeAll_TargetsFullDebt_MaximizesRecovery` (pinned
+  instance, retuned 390→300 collateral recovered on debt 1000 / collateral
+  400 / LTV 1.1) and `test_InsolvencyFees_NeverExceedSeizableCollateral`
+  (new N1 class detector sweeping 4 insolvent LTV bands).
 - `test/mocks/MockGhostFreezeToken.sol` — freezable ERC20 with NO freeze-list
   ABI (the probe-blind case).
+- **Pending at last read** (being added alongside this spec sync, not yet
+  landed in the working tree): adversarial `probeFrozen` griefer tests E4-E8
+  in `test/UsdcBlacklistAuction.t.sol`, referenced by
+  `specs/CAPITAL_LOSS_SURFACE.md` row CU-4 and
+  `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`; and dedicated regression
+  coverage for the STEP 4.4 mid-cascade freeze re-read and the STEP 7
+  auto-handoff in `Cdp.liquidate`.

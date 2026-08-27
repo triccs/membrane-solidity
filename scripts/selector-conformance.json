@@ -235,6 +235,9 @@
     "IPositionCustody": [
       "PositionCustody"
     ],
+    "IBlacklistAuctionStarter": [
+      "Auction"
+    ],
     "IRedemptionServedAsset": [
       "RedemptionEngine"
     ],
