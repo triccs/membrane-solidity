@@ -163,6 +163,35 @@ For any `recover`, `ecrecover`, `permit`, `verifySignature`:
 - Is the signer recovered with `ecrecover` (vulnerable to malleability) or `OZ ECDSA.recover` (rejects high-s)?
 - Is there replay-protection across forks (chainid in domain separator)?
 
+**Scan I — Formula direction & boundary fire**
+
+```
+grep -nE "feeRate|premium|bonus|Fee\b|repay.*mulDiv|targetLtv|delta" <contract>.sol
+```
+
+For every fee/premium/rate/sizing formula:
+- Re-derive it from its one-line defining identity or target condition ("post-liq LTV ≤ borrow LTV", "f = L/M − 1") before sign-off — a plausible ratio of the right two variables passes monotonicity tests with the direction inverted (find #42).
+- If a post-condition guards the action, an under-sized formula converts to a liveness DoS (revert loop), not a wrong balance (find #40).
+- Verify every cap/clamp in the formula is REACHABLE at the boundary — a cap that cannot fire is untested by construction (find #46).
+
+**Scan J — Zero-default & never-wired sweep**
+
+```
+grep -nE "function set[A-Z][a-zA-Z]*\(" <contract>.sol
+```
+
+- For every settable address/denom/param: trace each read site with the value still unset/zero. Revert-or-explicit-flag is fine; a *plausible economic default* (peg price, silent skip, 0 fee) is a finding (finds #43, #41).
+- For every `onlyX`-gated setter: grep X's code for the call. A permission with zero production callers is a liveness bug wearing an access-control costume (find #41).
+- For every struct construction/merge site: a literal `0`/default where a registry or config governs that field is a dead-subsystem candidate (find #39).
+
+**Scan K — No-op invariant stubs**
+
+```
+grep -nrE "return true;.*(STRUCTURAL|structural|enforced at)" test/ contracts/
+```
+
+- Each stubbed invariant is an audit TARGET, not an assurance: enumerate every writer of the protected state — user actions AND liquidation/keeper/admin paths — and demand a post-condition on each; any writer without one is the gap the stub is hiding (find #38).
+
 ### Step 3: Read and trace
 
 For each Step-2 hit:
@@ -185,6 +214,7 @@ Method: **map the seams, then interrogate each for the four blindspot classes.**
 3. **Bad-debt / reserve ordering** — the absorption cascade across organs. Can a depositor front-run the cascade (exit before the loss reaches their tranche)? Do multiple sinks double-count one shortfall? Do refill epochs collide / invert seniority? Is the reserve a *shared balance* three flows draw on?
 4. **Reward / vote reflexivity** — is stake-for-voting the *same* weight as stake-for-revenue? Does a distribution revert-strand all sinks or isolate each? Can the same revenue be claimed through two front doors?
 5. **Shared-inventory contention** — enumerate every balance/bound with ≥2 authorized callers (swap inventory, sell-wall router, mint quota, conversion cap). Under stress, do housekeeping flows starve the critical flow (peg defense, liquidation)?
+6. **Single-target / multi-source sizing** — one budget/target/quota consumed by several flows (a repay target fed by venue recall + collateral sale + sell wall; a mint quota drawn by several minters). Check the target's cap formula against EACH source's own capacity bound — a cap derived from one source's economics (collateral value) silently strands the others (recallable venue capital, find #46). Porting note: parity with a source-of-truth is not safety if the port unified plumbing the source kept separate.
 
 **The four blindspot classes to test each seam against:**
 - **Reflexive loop** — output feeds an input that amplifies it. Ask: does it close on the *same address/block*, or is it only delayed by a TWAP/window? A delay is not a fix.
@@ -378,6 +408,46 @@ The per-contract passes (#28–32) were clean on their own contracts but blind t
 
 37. **Shared-inventory contention: housekeeping starves the critical flow.** Vault buffer refills (`rebalanceBuffer`/`repayUserDebt` → `transmute(false,…)`) and external peg-defense arb draw on the *same* global monotonic bound (`cumulativePairedSwappedIn ≤ cumulativePairedDeposited`, and `cdtBal − seniorRefillEscrow`, `Transmuter.sol:1563-1618`). Under stress, permissionless vault cranks can exhaust the bound; vault callers try/catch and degrade, but an external arb `transmute` reverts outright — routine housekeeping wins over peg defense. (Owner ruling: shared inventory is the intended PSM reality; logged as accepted, not a bug.)
     - Lesson: for each shared bound with ≥2 authorized callers, ask which caller is wrapped in try/catch and which isn't — the unwrapped one eats the revert when the wrapped one exhausts the bound first.
+
+### 2026-08-17 — minimum-debt remainder gap (liquidation-path dust stranding)
+
+38. **"Structural" invariant stubs shield the exact gap they claim closed.** The rule "no open position has `0 < debt < debtMinimum`" was enforced on every USER path (`Cdp.sol:1553` borrow post-check; `:2098`/`:2601` repay/close post-decrement, M-5) — so the invariant `CDP_position_debt_at_minimum_or_zero` was stubbed `return true` as "STRUCTURAL: enforced at action precondition". But the LIQUIDATION path's floor logic (`_getRepayQuantities`, Rust rs:485-499 parity) only guarded the remainder when bumping a small chunk UP to the floor; a computed partial already ≥ the floor could strand a sub-minimum remainder (repay 700 of 1000 with min 400 → 300 dust). Fixed by the remainder guard (LEP.port.remainder_guard, escalates to full liquidation); the invariant is now a REAL check (Foundry `invariant_position_debt_min_or_zero` + sensory `inv:no-dust-debt`).
+    - Lesson: a "structural, enforced at precondition" no-op invariant is an audit TARGET, not an assurance — enumerate every mutation path of the guarded variable (user actions AND liquidation/keeper/admin paths) and demand a post-condition on each. If any path lacks one, the stub is hiding a gap.
+    - Detector: grep invariants libraries for `return true;` with a STRUCTURAL/no-op comment; for each, list writers of the protected state and check which have a matching revert/clamp. (Now Scan K.)
+
+### 2026-08-14 — sensory closed-loop run #1 (anvil sandbox; `tools/sensory/hypothesis/DIAGNOSES.md`)
+
+Three production defects found by OBSERVATION — real deploy, real position/venue state — that no unit test could see because none drove real state into the affected paths. Keep a runnable sandbox in the audit loop; it is a detection channel scanning cannot replace.
+
+39. **Registry-governed field hardcoded to a literal at the struct-merge site — entire subsystem silently dead.** `Collateral` governs `max_threshold_to_delay` per asset, but the per-position `CAsset` build/merge path hardcoded the field to `0` on deposit and the merge never touched it (pre-fix `Cdp.sol:1230-1251`, `DIAGNOSES.md:171-190`) — `LiquidationTimerStarted` could never fire at ANY LTV; the whole 8h-delay subsystem was dead in production while unit tests mocked the position struct directly. Fixed in `6039d8c` (inherit from Collateral); pinned by `test/N1CdpThresholdToDelay.t.sol` + sensory suite `liquidation-timer.json`.
+    - Lesson: at every struct construction/merge, diff the field list against each field's registry/config source — a `0` literal where a governed value exists is a dead-subsystem candidate. (Now in Scan J.)
+
+40. **Sizing formula under-repays → post-condition bricks the whole band (DoS, not wrong balance).** The partial-liquidation repay `((L−T)/L)·loan` omitted the `1/(1−T)` factor (5x under-repay at T=0.8; pre-fix `LiquidationEngine.sol:1978-1984`, `DIAGNOSES.md:208-238`), leaving the position above maxLTV — so `_assertPositionSolventPostOp` (`Cdp.sol:4039`) reverted EVERY partial liquidation in the 80–100% band. Fixed in `6039d8c`; pinned by `test/Stream4/PartialLiquidation.t.sol`.
+    - Lesson: when a post-condition guards an action, an upstream sizing error surfaces as liveness failure of the action itself, and the revert hides the wrong number. Re-derive sizing formulas from the target condition and test the band edges. (Now in Scan I.)
+
+41. **Gated self-report that production never files (+ the fixture prank that hid it).** `CuratorRegistry.setAum` was `msg.sender == vault`-gated (`CuratorRegistry.sol:533-534`) but `CuratorVault` never called it, so `reportedAum` stayed 0 and `RedemptionEngine._walk` skipped every vault (`RedemptionEngine.sol:245`) — redemptions served 0. Invisible because the integration fixture's `_setAum` helper `vm.prank(vault)`'d the exact call production never makes: a mock-tautology smuggled into a REAL-contract test through the fixture door. Fixed on `fix/curator-aum-reporting`: `_syncAum()` (`CuratorVault.sol:811`) self-reports `totalAssets()` at every NAV mutation (`_deposit:358`, `_withdraw:377`, `settleProtocolPayment:528`); helper deleted; `test_D3_DepositSyncsAum_RedemptionServesWithoutManualSetAum` forces AUM to come only from real deposits.
+    - Lesson: for every `onlyX`-gated setter, grep X's code for the call — a permission with zero callers is a liveness bug wearing an access-control costume. And audit fixtures for pranks that perform writes no production line performs. (Now in Scan J.)
+
+### 2026-08-16 — auction fee rebase branch (D1/D2 remediation + cdtDenom)
+
+42. **Fee formula inverted vs its defining identity.** The liquidation fee is Euler-exact — `f = L/M − 1`, measured from the liquidation LTV against the max-borrow LTV on every path, and the window-path fee IS the window width — but the handoff implementation ran the ratio backwards. Tests asserting only monotonicity/positivity passed either direction. Fixed in `6039d8c` (fee rebase, gas-indexed floors, instant mode).
+    - Lesson: every fee/premium/rate formula gets re-derived from its one-line defining identity before sign-off; check who pays and which way the ratio runs at both band edges. (Now Scan I.)
+
+43. **Settable denom left at zero silently pins an economic quantity to a plausible default.** `cdtDenom` was never wired at deploy; the credit-price read path treated the unset denom as "no market" and returned the peg — credit price silently pinned to 1.00 regardless of market state (fixed in `677da09`). Same class as #41's AUM=0 skip: an unset value decayed to a sane-looking number instead of reverting.
+    - Lesson: for every settable address/denom/param, trace each read site with the value still zero; revert-or-explicit-flag is acceptable, a plausible economic default is a finding. (Now Scan J; repo policy: membrane-config-and-flags settable-but-zero.)
+
+### 2026-08-23 — session-branch finds awaiting merge (CapController, supply caps)
+
+44. **Controller elapsed-time always 0: state written before the law reads it.** `CapController.updateOnSwap` ran `_writeObservation` (sets `lastUpdateTimestamp = nowTs`) BEFORE `_evaluateControlLaw` computed `elapsed = nowTs − lastUpdateTimestamp` → elapsed always 0, capDelta always 0, cap frozen at its floor forever. Fix (branch `claude/friendly-shaw-ca2a07`): capture `prevUpdateTs` before the write and thread it into the law (`CapController.sol:135-141`, `:221`, `:249-250`). Tests missed it because `vm.warp(block.timestamp + 1 hours)` inside via_ir loops CSE-folds the timestamp read — repeated warps silently no-op; the fix's tests use a monotonic accumulator and pin liveness with `test_capActivates_StrictlyPositive` + fuzz.
+    - Lesson: in any controller/accumulator, order-audit every read of `lastX` against every write of `lastX` in the same call path. And never trust a warp-in-loop test under via_ir — use `skip()`/monotonic timestamps (repo memory: foundry-warp-cse-stale-timestamp).
+
+45. **Cap accumulators in native token decimals compared against 18-dec cap values.** `Cdp.SupplyCap.current` accumulates raw native units, but absolute caps and ratio-basket sums assumed 18-dec — for a 6-dec collateral the cap is off by 1e12 (effectively unenforceable), and mixed-decimal basket sums were meaningless. Fix (branch `claude/frosty-lehmann-20131a`): capture `decimals()` per denom at `setAssetToken` and normalize at enforcement only (`_canonicalCapUnits`, `Cdp.sol:4255-4281`). Invisible while every test token was 18-dec.
+    - Lesson: at every accumulator-vs-threshold comparison, name the UNIT of both sides; keep one non-18-dec token as a standing fixture in the suite (`test/SupplyCapDecimals.t.sol` pattern).
+
+### 2026-08-24 — insolvency repay target (single-target/multi-source sizing)
+
+46. **One target variable, several recovery sources: a cap sized for one source strands the rest.** At LTV ≥ 100% `_getRepayQuantities` capped the repay target at collateral VALUE (faithful to Rust `rs:472-473`) — correct for a sell-collateral-only engine, wrong in the port where Step 1.5 venue recall (NOT collateral-bounded) draws on the same `repayTarget`: recalled CDT counted toward the smaller target and stopped the cascade early, leaving insolvent positions open with recallable capital stranded. Fixed in `baa080a` (target = full debt; KNOWN-BY-DESIGN entry pins the intentional Rust divergence); RED evidence 500≠1000 / 700≠1000 in `test/Stream4/PartialLiquidation.t.sol` + `test/Stream4/VenueRecall.t.sol`. Bonus: the collateral-value fee cap in `_applyFeeCap` was unreachable pre-fix — the fee cap only started firing once the target exceeded collateral value.
+    - Lesson: when several recovery/filling flows consume one budget/target/quota, check its cap formula against EACH source's capacity bound; source-of-truth parity is not safety when the port unified plumbing the source kept separate. Verify every cap actually FIRES at the boundary. (Now Scan I bullet 3 + Step 3.5 seam 6.)
 
 ## Efficiency guidelines
 
