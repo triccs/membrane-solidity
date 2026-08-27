@@ -1,0 +1,18 @@
+{
+  "suite": "redemption",
+  "_notes": "Both hypotheses are PENDING. Research (RedemptionEngine.sol read in full) shows the task's premise — 'what redemption does to a target [borrow] position' — does not match this contract: RedemptionEngine has zero relationship to CDP borrow positions. It redeems CDT 1:1 for the served asset (USDC) against CuratorVaults. It is also undrivable through the pinned sandbox action library. Precise reasons below; a corrected, runnable redemption suite becomes possible only once (a) D exposes a redeem action and (b) a vault reports nonzero AUM.",
+  "hypotheses": [
+    {
+      "id": "redeem-selects-target-and-reduces-position-debt",
+      "predict": "redeem(cdtAmount,minServedOut,maxVaults) selects a target and reduces that position's debt while paying the redeemer its collateral",
+      "pending": "Premise mismatch AND no entrypoint. (1) RedemptionEngine.redeem does NOT touch any CDP borrow position: it burns CDT 1:1 for the served asset (USDC) against CuratorVaults and the vault KEEPS the CDT as a buffer top-up — no borrower debt or collateral is reduced anywhere. (2) The pinned sandbox action library (CONTRACT-SANDBOX.md action list) exposes no `redeem` action, so redemption cannot be driven through this harness at all.",
+      "basis": "RedemptionEngine.sol:142-146 redeem(uint256 cdtAmount,uint256 minServedOut,uint256 maxVaults) returns (uint256 served,uint256 claimId). Selection walks CuratorRegistry buckets by realized-payment rate (RedemptionEngine.sol:220-292), pro-rata by AUM. Receipt is servedAsset 1:1 at peg (RedemptionEngine.sol:271-273 -> CuratorVault.serveRedemption, CuratorVault.sol:543-560; 'swap is exactly 1:1 at peg' RedemptionEngine.sol:48). Target vault is NOT closed/reduced; it books cdtBufferLedger += cdtKeep (CuratorVault.sol:558, HP-3 note RedemptionEngine.sol:23-24). No import of any Transmuter/Position/debt/collateral type exists in the file."
+    },
+    {
+      "id": "redeem-serves-nonzero-usdc-on-fresh-deploy",
+      "predict": "redeem burns CDT and delivers a nonzero served amount of USDC to the caller from the redemption-exposed vault",
+      "pending": "Structural zero-serve on a fresh DeployFullSystem deploy: the only redemption-exposed listed vault has reportedAum==0, so RedemptionEngine._walk skips it (`if (totalAum==0) continue;`, RedemptionEngine.sol:245) and served=0. reportedAum is settable only via CuratorRegistry.setAum(uint256) gated to msg.sender==vault (CuratorRegistry.sol:533-534), and CuratorVault.sol contains NO call to setAum (verified impl/doc mismatch vs the CuratorRegistry.sol:530-531 NatSpec), nor does DeployFullSystem seed it. Producing nonzero `served` requires a code fix wiring CuratorVault->setAum or a test-only vm.store on reportedAum — neither reachable via deposit/borrow/setPrice/warp/liquidate. NB: redeem(cdt, minServedOut=0, maxVaults) is itself non-reverting — it pulls the caller's CDT and opens a full-amount claim (Redeemed served=0 + ClaimOpened, RedemptionEngine.sol:153-163) — but serves nothing, so there is no nonzero receipt to assert.",
+      "basis": "RedemptionEngine.sol:142-163 (redeem body, SlippageExceeded at :153 if minServedOut>0, Redeemed at :163, ClaimOpened at :160); RedemptionEngine.sol:243-245 (zero-AUM skip); CuratorRegistry.sol:533-534 (setAum gate); DeployFullSystem.s.sol:725 lists a CuratorVault, DeployFullSystem.s.sol:761 lists a CDT-denominated vault that is excluded as not redemption-exposed (CuratorRegistry.sol:840-847)."
+    }
+  ]
+}

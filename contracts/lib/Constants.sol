@@ -22,6 +22,13 @@ library MembraneConstants {
     /// @dev    `quint/lib/access_control.qnt:51` MAX_LTV_HARD_CAP.
     uint256 internal constant MAX_LTV_HARD_CAP = 9e17;
 
+    /// @notice 3pp — fixed gap between an asset's max (liquidation) LTV and
+    ///         its borrow LTV: `max_borrow_LTV = max_LTV - BORROW_LTV_GAP`.
+    ///         The gap is the partial-liquidation restore hysteresis; sized by
+    ///         the 2026-08-12 liquidation-parameter study (owner-ruled 3%).
+    ///         PORT-ONLY: Rust keeps the two fields equal; no Rust analogue.
+    uint256 internal constant BORROW_LTV_GAP = 3e16;
+
     /// @notice 5% — Transmuter usage-fee ceiling (per swap).
     /// @dev    `quint/lib/access_control.qnt:52` MAX_USAGE_FEE.
     uint256 internal constant MAX_USAGE_FEE = 5e16;

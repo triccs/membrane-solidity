@@ -1,0 +1,277 @@
+{
+  "suite": "access-griefing",
+  "_notes": "Access-control + liquidation-griefing adversarial suite. Fixture (shared with liquidation-timer.json): WETH genesis maxLtv=80e16, thresholdToDelay=4e16 => immediateThreshold = 80e16 + mulRatio(4e16,80e16,1e18) = 83.2e16 (LiquidationEngine.sol:2065-2068). liquidationDelay=28800s (DeployFullSystem.s.sol LIQUIDATION_DELAY_S). SEED_PRICE=2000e18 (world.ts:25). BORROW_LTV_GAP=3e16 (Constants.sol:30) => stored max_borrow_LTV=77e16, but the primary par-insolvent gate CdpInternal.insolvent() compares against max_LTV=80e16 (Cdp.sol deposit stores max_LTV=ltv line 1254; insolvent uses max_LTV, CdpInternal.sol:329-336). Standard position: 10 WETH + borrow 15000e18 => start LTV 75e16 (< 77e16 borrow limit, safe). Price levels: 1850e18 => LTV 81.08e16 (in delay band (80,83.2], insolvent@80 TRUE); 1750e18 => LTV 85.71e16 (> 83.2e16 immediate); 2000e18 => LTV 75e16 (<=80e16, SavedByDelay-eligible). NOTE the entire delay band sits ABOVE the insolvent()@80 line, so an in-band armed-timer position is ALREADY insolvent()@80 -- the timer only delays the seizure, it never lets the position drop below the par line. owner/victim = anvil acct#0 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266; stranger/operator = anvil acct#2 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC (impersonated). Time moves via warpTime (evm_increaseTime+evm_mine); after any warp the WETH fallback goes stale (600s) so a same-value setPrice reseed refreshes updatedAt before the next liquidate (standard sandbox convention, see liquidation-timer.json). REPAY/STALENESS NOTE (ADVERSARIAL-AUTHORING.md trap #6 was wrong and has been corrected): repay is NOT price-independent -- its STEP 6 calls _assertPositionSolventPostOp (Cdp.sol:2058), which reads the oracle in a try/catch that leaves price=0 on staleness, so a PARTIAL repay reverts PositionUnsolventPostOp under a stale price. This suite is unaffected: the only repay fixture (repay-permissionless-reduces-victim-debt) contains no warpTime and runs at the freshly-seeded 2000e18, and the two warp-bearing fixtures (stale-timer amnesty) contain no repay and already reseed the price. Any FUTURE repay-after-warp added here must reseed the price first or expect PositionUnsolventPostOp.",
+  "hypotheses": [
+    {
+      "id": "deposit-permissionless-credits-victim",
+      "class": "access-control",
+      "severity": "invariant",
+      "expect": "holds",
+      "predict": "a stranger (acct#2) can deposit collateral INTO a victim's existing position; the funds are pulled from the stranger and credited to the victim -- permissionless-by-design (Aave-style pay-for-anyone), NOT a bug",
+      "basis": "Cdp.sol:1153-1188 deposit has no _authorizedFor gate; for an existing position it only requires the passed positionOwner to match the stored owner (Cdp.sol:1182-1184) and pulls from msg.sender (Cdp.sol:1224-1226), crediting positionOwner. ADVERSARIAL-AUTHORING.md trap #5. Encodes the design so the corpus never false-flags stranger-deposit as theft.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "mintCollateral", "args": {"denom": "WETH", "to": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC", "amount": "5e18"}},
+        {"do": "impersonate", "args": {"address": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}},
+        {"do": "deposit", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "5e18"}], "sender": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}}
+      ],
+      "positionRef": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"},
+      "predicates": [
+        {"path": "$4.events[?name=Deposit]", "op": "exists"},
+        {"path": "positionState.collateral[0].amount", "op": "eq", "value": "15e18"},
+        {"path": "positionState.debt", "op": "eq", "value": "0"}
+      ]
+    },
+    {
+      "id": "repay-permissionless-reduces-victim-debt",
+      "class": "access-control",
+      "severity": "invariant",
+      "expect": "holds",
+      "predict": "a stranger (acct#2, itself a borrower holding CDT) can repay a victim's debt: the stranger's CDT is burned and the VICTIM's debt is reduced -- permissionless-by-design, NOT a bug",
+      "basis": "Cdp.sol:1917-1924 repay has no _authorizedFor gate; it only requires the passed positionOwner to match the stored owner (Cdp.sol:1924) and burns CDT from msg.sender (audit C-1, Cdp.sol:1941-1959) while decrementing the target position's debt. ADVERSARIAL-AUTHORING.md trap #5 (asymmetry: deposit/repay open, withdraw/borrow gated). Stranger must hold CDT, so it opens its own position and borrows first.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "5000e18"}},
+        {"do": "mintCollateral", "args": {"denom": "WETH", "to": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC", "amount": "10e18"}},
+        {"do": "impersonate", "args": {"address": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}},
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC", "funds": [{"denom": "WETH", "amount": "10e18"}], "sender": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}},
+        {"do": "borrow", "args": {"positionId": "$5.positionId", "asset": "WETH", "amount": "5000e18", "owner": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC", "sender": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}},
+        {"do": "repay", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "amount": "1000e18", "asset": "WETH", "sender": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}}
+      ],
+      "positionRef": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"},
+      "predicates": [
+        {"path": "$7.ok", "op": "eq", "value": "true"},
+        {"path": "positionState.debt", "op": "lt", "value": "5000e18"},
+        {"path": "positionState.debt", "op": "gt", "value": "3000e18"}
+      ]
+    },
+    {
+      "id": "withdraw-owner-gated-stranger-reverts",
+      "class": "access-control",
+      "severity": "exploit",
+      "expect": "holds",
+      "predict": "a stranger (acct#2) CANNOT withdraw collateral from a victim's position -- reverts PositionNotFound; a PASS here would be a direct theft vulnerability",
+      "basis": "Cdp.sol:1294-1306 withdraw gates on `!p.exists || !_authorizedFor(p.owner)` (Cdp.sol:1306) where _authorizedFor = msg.sender==owner || operator-approved (Cdp.sol:1135-1137). A stranger is neither, so the lookup reverts PositionNotFound before any state change. Collateral is also routed to p.owner not msg.sender (Cdp.sol:1367-1371), so even the operator path can't divert funds.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "impersonate", "args": {"address": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}},
+        {"do": "withdraw", "args": {"positionId": "$1.positionId", "funds": [{"denom": "WETH", "amount": "5e18"}], "sender": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}}
+      ],
+      "positionRef": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"},
+      "predicates": [
+        {"path": "$3", "op": "reverts", "value": "PositionNotFound"},
+        {"path": "positionState.collateral[0].amount", "op": "eq", "value": "10e18"}
+      ]
+    },
+    {
+      "id": "increasedebt-owner-gated-stranger-reverts",
+      "class": "access-control",
+      "severity": "exploit",
+      "expect": "holds",
+      "predict": "a stranger (acct#2) CANNOT borrow (increaseDebt) against a victim's position -- reverts PositionNotFound; a PASS here would let anyone mint CDT against another user's collateral",
+      "basis": "Cdp.sol:1414-1425 increaseDebt gates on `!p.exists || !_authorizedFor(p.owner)` (Cdp.sol:1425); CDT is minted to p.owner not msg.sender (Cdp.sol:1521). A stranger fails the auth lookup and reverts PositionNotFound before the borrow-cap/solvency logic.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "impersonate", "args": {"address": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "5000e18", "owner": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC", "sender": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}}
+      ],
+      "positionRef": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"},
+      "predicates": [
+        {"path": "$3", "op": "reverts", "value": "PositionNotFound"},
+        {"path": "positionState.debt", "op": "eq", "value": "0"}
+      ]
+    },
+    {
+      "id": "operator-delegation-authorizes-then-revoke-restores-gate",
+      "class": "access-control",
+      "severity": "exploit",
+      "expect": "holds",
+      "predict": "an owner-APPROVED operator (acct#2) may borrow AND withdraw on the owner's position, but the proceeds route to the OWNER (the operator's WETH balance stays 0), and REVOKING the approval immediately restores the PositionNotFound gate. Completes the access-control matrix: stranger=denied, approved-operator=allowed, revoked-operator=denied again",
+      "basis": "Cdp.sol:1124-1128 setPositionOperator writes positionOperator[msg.sender][operator], so the grant tx is sent AS the owner (the wrapper defaults sender=positionOwner). _authorizedFor (Cdp.sol:1135-1137) is `msg.sender == positionOwner || positionOperator[positionOwner][msg.sender]` -- the second disjunct is what withdraw (Cdp.sol:1306) and increaseDebt (Cdp.sol:1425) accept. Funds never touch the operator: withdraw pushes collateral to p.owner (Cdp.sol:1367-1371) and increaseDebt mints CDT to p.owner (Cdp.sol:1521) -- PORT-ONLY periphery-enablement, owner-approved 2026-07-06. Flag read through the public getter positionOperator(address,address) (view->bool in the compiled ABI; viewCall decodes bool as 1/0). Revocation flips the same mapping entry to false so the very next operator call fails the disjunct and reverts PositionNotFound. Fixture stays solvent: after withdrawing 1e18, 9 WETH @2000e18 = 18000e18 vs 5000e18 debt => LTV 27.8e16. acct#2 is never minted WETH in this hypothesis, so a 0 balance after the operator withdraw is positive proof of owner-routing.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "setPositionOperator", "args": {"positionOwner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "operator": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC", "approved": "true"}},
+        {"do": "viewCall", "args": {"contract": "Cdp", "fn": "positionOperator(address,address)", "args": ["0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"]}},
+        {"do": "impersonate", "args": {"address": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "5000e18", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "sender": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}},
+        {"do": "withdraw", "args": {"positionId": "$1.positionId", "funds": [{"denom": "WETH", "amount": "1e18"}], "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "sender": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}},
+        {"do": "tokenBalanceOf", "args": {"token": "WETH", "account": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}},
+        {"do": "setPositionOperator", "args": {"positionOwner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "operator": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC", "approved": "false"}},
+        {"do": "viewCall", "args": {"contract": "Cdp", "fn": "positionOperator(address,address)", "args": ["0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"]}},
+        {"do": "withdraw", "args": {"positionId": "$1.positionId", "funds": [{"denom": "WETH", "amount": "1e18"}], "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "sender": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}}
+      ],
+      "positionRef": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"},
+      "predicates": [
+        {"path": "$3.value", "op": "eq", "value": "1"},
+        {"path": "$5.ok", "op": "eq", "value": "true"},
+        {"path": "$6.ok", "op": "eq", "value": "true"},
+        {"path": "$7.value", "op": "eq", "value": "0"},
+        {"path": "$9.value", "op": "eq", "value": "0"},
+        {"path": "$10", "op": "reverts", "value": "PositionNotFound"},
+        {"path": "positionState.collateral[0].amount", "op": "eq", "value": "9e18"},
+        {"path": "positionState.debt", "op": "gt", "value": "0"}
+      ]
+    },
+    {
+      "id": "timer-oscillation-cannot-dodge-above-threshold",
+      "class": "griefing",
+      "severity": "griefing",
+      "expect": "holds",
+      "predict": "oscillating a position across the delay-band boundary (setPrice in-band -> arm timer, recover -> SavedByDelay clears it free, re-enter -> FRESH window) can only DELAY a delay-band liquidation; the moment currentLtv is pushed above the immediate threshold (83.2e16) the position liquidates immediately regardless of any timer state",
+      "basis": "SavedByDelay clears the timer with no seizure when recovered (LiquidationEngine.sol:1328-1347); re-entry starts a fresh window (LE.sol:1355-1359 aboveThreshold=false & no timer => TimerStarted). But aboveThreshold (currentLtv > immediateThreshold) forces immediate seizure even with an armed timer (LE.sol:1357-1358 BrokeWindow). The CDP par gate CdpInternal.insolvent()@max_LTV=80e16 (Cdp.sol:2123, CdpInternal.sol:329-336) is the floor of the band, so oscillation never drops the position below par -- it only reshuffles the timer. Design bound: oscillation delays band-liquidations, never above-threshold ones.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "15000e18"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "1850e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "1850e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "1750e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "positionRef": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"},
+      "predicates": [
+        {"path": "$4.events[?name=LiquidationTimerStarted]", "op": "exists"},
+        {"path": "$6.events[?name=LiquidationSavedByDelay]", "op": "exists"},
+        {"path": "$8.events[?name=LiquidationTimerStarted]", "op": "exists"},
+        {"path": "$10.events[?name=AssetLiquidationStamped]", "op": "exists"},
+        {"path": "positionState.collateral[0].amount", "op": "lt", "value": "10e18"}
+      ]
+    },
+    {
+      "id": "stale-timer-amnesty-fresh-window-no-par-evasion",
+      "class": "griefing",
+      "severity": "griefing",
+      "expect": "holds",
+      "predict": "a timer left in-band for > 2x liquidationDelay with no liquidate call is CLEARED (amnesty) and, because the position is only in the delay band, reclassified into a FRESH TimerStarted (not a DelayExpired seizure) -- and this never lets an above-threshold position evade seizure",
+      "basis": "LiquidationEngine.sol:1309-1313: hasTimer && now >= startTime + 2*liquidationDelay => delete timer + LiquidationTimerCleared, hasTimer=false. With the position still in-band (aboveThreshold=false, no timer) STEP 5 reclassifies to TimerStarted (LE.sol:1355-1359), NOT DelayExpired. Documented intentional (owner-ruled 2026-08-15, see the LE.sol:1299-1308 comment). The par-insolvent floor still binds separately: a deep-breach position (aboveThreshold) would take the Immediate branch, so amnesty resets only the delay clock -- proven complementary by timer-oscillation-cannot-dodge-above-threshold.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "15000e18"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "1850e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}},
+        {"do": "warpTime", "args": {"seconds": "57601"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "1850e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "positionRef": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"},
+      "predicates": [
+        {"path": "$7.events[?name=LiquidationTimerCleared]", "op": "exists"},
+        {"path": "$7.events[?name=LiquidationTimerStarted]", "op": "exists"},
+        {"path": "$7.events[?name=AssetLiquidationStamped]", "op": "absent"},
+        {"path": "positionState.collateral[0].amount", "op": "eq", "value": "10e18"},
+        {"path": "positionState.timer.active", "op": "eq", "value": "true"}
+      ]
+    },
+    {
+      "id": "withdraw-during-armed-timer-no-loophole",
+      "class": "griefing",
+      "severity": "exploit",
+      "expect": "holds",
+      "predict": "UNTESTED-EXPLOIT CANDIDATE: with a delay timer armed (position in-band, already insolvent@80), the borrower CANNOT withdraw any collateral -- withdraw's par-insolvent gate rejects it exactly as it would with no timer, so the armed timer creates no withdrawal loophole. A PASS of the withdraw (collateral dropping below 10e18) would be a real finding.",
+      "basis": "recon's strongest untested seam: withdraw (Cdp.sol:1294) has NO timer cross-check and its solvency gate is CdpInternal.insolvent()@max_LTV=80e16 (Cdp.sol:1396), the same par line the liquidation CDP gate uses (Cdp.sol:2123). The delay band (80,83.2] sits entirely ABOVE that line, so an in-band armed-timer position is already insolvent@80 and any withdrawal (which only raises LTV) reverts InsolventAfterAction (Cdp.sol:1397) -- identical to a no-timer withdraw. If withdraw ever relaxed its gate while a timer is pending, this predicate fails and that is the exploit. ADVERSARIAL-AUTHORING.md griefing section.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "15000e18"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "1850e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}},
+        {"do": "withdraw", "args": {"positionId": "$1.positionId", "funds": [{"denom": "WETH", "amount": "5e17"}]}}
+      ],
+      "positionRef": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"},
+      "predicates": [
+        {"path": "$5", "op": "reverts", "value": "InsolventAfterAction"},
+        {"path": "positionState.collateral[0].amount", "op": "eq", "value": "10e18"},
+        {"path": "positionState.timer.active", "op": "eq", "value": "true"}
+      ]
+    },
+    {
+      "id": "liquidator-fee-capped-at-collateral",
+      "class": "griefing",
+      "severity": "invariant",
+      "expect": "holds",
+      "predict": "on an immediate liquidation the protocol fee leg paid in collateral never exceeds the position's collateral -- the fee cap min(1%, collateralValue/repayValue) bounds it",
+      "basis": "_applyFeeCap (LiquidationEngine.sol:2072-2086) caps the COMBINED (caller+protocol) rate at min(ONE_PERCENT_RAW=1e16, collateralValue/repayValue) whenever totalRate*repayValue/1e18 > collateralValue; protocolRate is the static liqFee=1e16 (LE.sol:1481, DeployFullSystem LIQ_FEE=1e16). Fee legs settle via the extractor and emit ProtocolFeePaid(...,amount) in collateral units (LE.sol:1567-1569); feeExtractor=CDP is wired (DeployFullSystem:593), so the leg fires. Single-asset WETH => amount is directly comparable to the 10e18 collateral. price 1750e18 => LTV 85.71e16 > 83.2e16 immediate seizure. NOTE: this bounds fee<=collateral; the harder cap-TRIGGER path (collateralValue < 1% of repayValue, needs a deep >100-step crash) is a follow-up fixture.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "15000e18"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "1750e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "positionRef": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"},
+      "predicates": [
+        {"path": "$4.events[?name=LiquidationOutcomeFinalized]", "op": "exists"},
+        {"path": "$4.events[?name=AssetLiquidationStamped]", "op": "exists"},
+        {"path": "$4.events[?name=ProtocolFeePaid][0].args.amount", "op": "lt", "value": "10e18"}
+      ]
+    },
+    {
+      "id": "liquidate-cannot-grief-healthy-position",
+      "class": "griefing",
+      "severity": "griefing",
+      "expect": "holds",
+      "predict": "liquidate is permissionless, but a stranger (acct#2) CANNOT grief a HEALTHY position: calling liquidate on a solvent position (no armed timer) reverts InsolventAfterAction and seizes nothing",
+      "basis": "Cdp.sol:2123 the liquidation entry requires CdpInternal.insolvent()==true; a healthy position (LTV 75e16 <= 80e16) is not insolvent, and with no armed timer it takes the plain revert InsolventAfterAction branch (Cdp.sol:2137), not the SavedByDelay clear (which needs hasArmedTimer, LE.sol:713). Documents that the permissionless keeper entry (LE.sol:715) cannot be weaponised against solvent borrowers.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "15000e18"}},
+        {"do": "impersonate", "args": {"address": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "sender": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}}
+      ],
+      "positionRef": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"},
+      "predicates": [
+        {"path": "$4", "op": "reverts", "value": "InsolventAfterAction"},
+        {"path": "positionState.collateral[0].amount", "op": "eq", "value": "10e18"},
+        {"path": "positionState.debt", "op": "gt", "value": "0"}
+      ]
+    },
+    {
+      "id": "instant-mode-optin-skips-delay-band",
+      "class": "griefing",
+      "severity": "invariant",
+      "expect": "holds",
+      "predict": "an owner may opt their OWN healthy position into instant liquidation mode, and it takes effect: at the same 1850e18 price that yields a TimerStarted in delay mode (81.08e16 is inside the band), the instant-mode position is seized immediately with NO delay window",
+      "basis": "setInstantLiquidationMode(uint256,bool) (LiquidationEngine.sol:688-699) is SELF-KEYED, not owner/governance-gated: the flag is stored at _timerKey(msg.sender, positionId) (LE.sol:689,697), so the position OWNER must send the tx (a flag set by any other account keys under that account and reads false for the owner's position). The flip is legal here because the position is healthy at the time: no timer armed and currentLtv 75e16 <= avgMaxLtv 80e16, so neither guard at LE.sol:690 nor LE.sol:695 fires. Effect: _step2_collateralAssess picks threshold = p.avgMaxLtv (80e16) instead of _immediateThreshold (83.2e16) when instantMode is set (LE.sol:1291-1294), so currentLtv 81.08e16 becomes aboveThreshold and classifies Immediate (LE.sol:1359) rather than TimerStarted. DIRECT CONTRAST: liquidation-timer.json/timer-starts-in-band runs this exact fixture WITHOUT the flag and gets LiquidationTimerStarted with zero seizure -- the flag is the only difference. Read back via instantLiquidationMode(address,uint256) (view->bool, decoded 1/0).",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "15000e18"}},
+        {"do": "setInstantLiquidationMode", "args": {"positionId": "$1.positionId", "instant": "true", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "sender": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}},
+        {"do": "viewCall", "args": {"contract": "LiquidationEngine", "fn": "instantLiquidationMode(address,uint256)", "args": ["0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "$1.positionId"]}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "1850e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "positionRef": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"},
+      "predicates": [
+        {"path": "$3.ok", "op": "eq", "value": "true"},
+        {"path": "$4.value", "op": "eq", "value": "1"},
+        {"path": "$6.events[?name=LiquidationTimerStarted]", "op": "absent"},
+        {"path": "$6.events[?name=AssetLiquidationStamped]", "op": "exists"},
+        {"path": "$6.events[?name=LiquidationOutcomeFinalized]", "op": "exists"},
+        {"path": "positionState.collateral[0].amount", "op": "lt", "value": "10e18"}
+      ]
+    },
+    {
+      "id": "instant-mode-at-risk-guard-reverts",
+      "class": "access-control",
+      "severity": "griefing",
+      "expect": "holds",
+      "predict": "the at-risk guard actually bites: once a delay timer is armed, the owner CANNOT flip liquidation mode -- setInstantLiquidationMode reverts ModeChangeWhileAtRisk, leaving the timer armed and the collateral untouched. A borrower cannot renegotiate their liquidation terms mid-distress",
+      "basis": "LiquidationEngine.sol:690 `if (_timers[key].active) revert ModeChangeWhileAtRisk();` fires first here; the independent second guard LE.sol:693-696 (currentLtv 81.08e16 > avgMaxLtv 80e16) would also bite, so the refusal is doubly-covered. Intent is documented at LE.sol:684-687: a borrower must not be able to buy a free 8h window by flipping to delayed mid-distress, nor be sniped into instant eligibility mid-window. The timer is armed by the standard in-band fixture (price 1850e18 => currentLtv 81.08e16 in (80e16, 83.2e16] => TimerStarted, LE.sol:1355-1359). The revert is observed, NOT bypassed -- we do not clear the timer or move the price to force the flip through.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "15000e18"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "1850e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}},
+        {"do": "setInstantLiquidationMode", "args": {"positionId": "$1.positionId", "instant": "true", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "sender": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "positionRef": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"},
+      "predicates": [
+        {"path": "$4.events[?name=LiquidationTimerStarted]", "op": "exists"},
+        {"path": "$5", "op": "reverts", "value": "ModeChangeWhileAtRisk"},
+        {"path": "positionState.timer.active", "op": "eq", "value": "true"},
+        {"path": "positionState.collateral[0].amount", "op": "eq", "value": "10e18"}
+      ]
+    }
+  ]
+}

@@ -121,6 +121,7 @@ interface ILiquidationEngineResult {
             uint256 debtRepaid,
             bool fullyLiquidated,
             bool valid,
+            bool timerOnly,
             bytes32[] memory remainingDenoms,
             uint256[] memory remainingAmounts
         );
@@ -492,6 +493,33 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         When zero, the oracle path is disabled and the controller
     ///         falls back to `creditPriceSnapshot`.
     bytes32 public cdtDenom;
+
+    /// @notice Which tier of the credit-price ladder the controller is
+    ///         actually resolving to right now.
+    /// @dev    REMEDIATION (D7, 2026-08-15). `_creditPriceForController`
+    ///         degrades silently through three tiers, so a system whose CDT
+    ///         feed was never wired returns the peg constant and is
+    ///         INDISTINGUISHABLE — on-chain and to every off-chain probe —
+    ///         from a system whose live feed happens to read exactly 1.0.
+    ///         That is the D4 defect class (an unknown state rendering as a
+    ///         confident known one). The ladder itself is deliberately
+    ///         non-reverting (a broken oracle must not DoS borrow-rate
+    ///         refresh), so the remedy is an EXPLICIT SIGNAL rather than a
+    ///         revert: `creditPriceSource()` says which tier produced the
+    ///         number, and `DeployFullSystem._assertConformance` rejects a
+    ///         deploy that leaves it `Unconfigured`.
+    enum CreditPriceSource {
+        /// @dev `cdtDenom` and/or `oracle` unset — the CDT feed was never
+        ///      wired. The returned price is NOT a market observation.
+        Unconfigured,
+        /// @dev Live, price-safe, non-zero oracle reading. The only tier
+        ///      that represents an actual market price.
+        Oracle,
+        /// @dev Feed IS configured but currently unusable (circuit-breaker
+        ///      tripped, reverting, or zero) — served from
+        ///      `creditPriceSnapshot`, or from the peg when that is zero too.
+        OracleDegraded
+    }
 
     /// @notice Fixed-rate + peg-debt caps and bucket-amount ledger.
     /// @dev    REMEDIATION (Stream 3 / fixed-rate + peg-debt port).
@@ -1230,6 +1258,17 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             uint256 ltv = address(collateral) != address(0)
                 ? collateral.currentMaxLTV(f.denom)
                 : MembraneConstants.MAX_LTV_HARD_CAP;
+            // PORT-ONLY (owner-ruled 2026-08-12): borrow LTV sits a fixed gap
+            // below max LTV — the partial-liquidation restore hysteresis.
+            uint256 bltv = ltv > MembraneConstants.BORROW_LTV_GAP
+                ? ltv - MembraneConstants.BORROW_LTV_GAP
+                : 0;
+            // D1 fix (sensory 2026-08-14): inherit the delay-threshold band
+            // from the registry like the LTV fields — hardcoding 0 here left
+            // the entire timer subsystem unreachable on every deploy.
+            uint256 ttd = address(collateral) != address(0)
+                ? collateral.currentThresholdToDelay(f.denom)
+                : 0;
 
             // Merge into stored collateral list (Quint merge_fund).
             uint256 idx = _findStoredCassetIdx(p, f.denom);
@@ -1238,17 +1277,18 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                     CdpInternal.CAsset({
                         asset_denom: f.denom,
                         asset_amount: credited,
-                        max_borrow_LTV: ltv,
+                        max_borrow_LTV: bltv,
                         max_LTV: ltv,
                         rate_index: MembraneConstants.DECIMAL_FRACTIONAL,
                         peg_rate_index: MembraneConstants.DECIMAL_FRACTIONAL,
-                        max_threshold_to_delay: 0
+                        max_threshold_to_delay: ttd
                     })
                 );
             } else {
                 p.collateral_assets[idx].asset_amount += credited;
                 p.collateral_assets[idx].max_LTV = ltv;
-                p.collateral_assets[idx].max_borrow_LTV = ltv;
+                p.collateral_assets[idx].max_borrow_LTV = bltv;
+                p.collateral_assets[idx].max_threshold_to_delay = ttd;
             }
 
             collateralRateAssurance[f.denom] += credited;
@@ -2098,8 +2138,29 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [/STEP 2.5]
 
         // [STEP 2b: solvency check — frozen USDC valued at 0 when present]
+        // PORT-ONLY relaxation (owner session 2026-08-14): a SOLVENT position
+        // with an ARMED delay timer falls through to the engine instead of
+        // reverting — the engine's SavedByDelay branch clears the stale timer
+        // (timer-only lane: nothing seized, STEP 6 assert skipped). Without
+        // this, the timer is unreachable-stale after recovery and silently
+        // converts the NEXT band entry into an instant DelayExpired seizure.
+        // Rust shares the bare-revert gate (liquidations.rs:128-130) and
+        // strands the timer the same way — divergence-with-justification.
         uint256[] memory prices = frozen ? _liquidationPrices(p, positionId) : _resolvePrices(p);
         if (!CdpInternal.insolvent(_loadMemPosition(p), prices)) {
+            if (
+                address(liquidationEngine) != address(0)
+                    && liquidationEngine.hasArmedTimer(positionOwner, positionId)
+            ) {
+                // Recovered position, stale timer: clear it via the engine's
+                // dedicated SavedByDelay entry (no accrual, no venue recall,
+                // no cascade — bookkeeping only) and return. Deliberately NOT
+                // the full engine.liquidate: its Step 1.5 venue recall would
+                // persist against a healthy position here (in Rust the reply
+                // error rolls it back; the synchronous port would not).
+                liquidationEngine.clearRecoveredTimer(positionId, positionOwner);
+                return;
+            }
             revert InsolventAfterAction();
         }
         // [/STEP 2]
@@ -2123,6 +2184,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             active: true
         });
 
+        // Timer-only lane flag — must survive to STEP 6, where the post-op
+        // solvency assert is skipped: an in-band position is DELIBERATELY left
+        // above maxLtv under the delay timer's protection.
+        bool timerOnlyLane = false;
         if (address(liquidationEngine) != address(0)) {
             // Reset the venue-recall accumulator before the engine runs Step 1.5
             // (which calls back into `applyVenueRecall`).
@@ -2148,17 +2213,24 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                     uint256 rRepaid,
                     bool fully,
                     bool valid,
+                    bool timerOnly,
                     bytes32[] memory remDenoms,
                     uint256[] memory remAmounts
                 )
             {
                 if (valid && rPid == positionId && rOwner == positionOwner) {
-                    // A FROZEN position is NEVER fully closed: the frozen USDC
-                    // physically remains (priced 0 to the engine, so it sits in
-                    // `remainingAmounts` at full amount) and must be preserved for
-                    // the blacklist auction. Always apply the partial settlement,
-                    // which keeps the frozen USDC and removes only what was seized.
-                    if (fully && !frozen) {
+                    if (timerOnly) {
+                        // Timer-only / SavedByDelay: the engine armed or cleared
+                        // the delay timer and seized NOTHING. The position must
+                        // be left exactly as-is — settling here (or falling to
+                        // the legacy full close below) wiped in-band positions
+                        // before this lane existed (sensory D-run 2026-08-14).
+                        timerOnlyLane = true;
+                    } else if (fully && !frozen) {
+                        // A FROZEN position is NEVER fully closed: the frozen
+                        // USDC physically remains (priced 0 to the engine, so it
+                        // sits in `remainingAmounts` at full amount) and must be
+                        // preserved for the blacklist auction.
                         // Full close ignores `rRepaid` (retires the remaining
                         // post-recall principal), so no venue-recall netting needed.
                         _closePositionFully(p, positionId);
@@ -2175,7 +2247,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             } catch {}
 
             // Legacy/mock fallback full-close — but never for a frozen position
-            // (would wipe + orphan the frozen USDC clone).
+            // (would wipe + orphan the frozen USDC clone), and never on the
+            // timer-only lane (position untouched by design).
             if (!settled && !frozen) {
                 _closePositionFully(p, positionId);
             }
@@ -2203,7 +2276,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         //         position: it is intentionally left with residual debt backed by
         //         the (not-yet-liquidatable) frozen USDC pending the blacklist
         //         auction, so a real-price solvency assertion would wrongly revert.
-        if (p.exists && !frozen) {
+        //         ALSO skip on the timer-only lane: an in-band position sits
+        //         above maxLtv by design while the delay timer runs — asserting
+        //         solvency would revert the very call that armed the timer.
+        if (p.exists && !frozen && !timerOnlyLane) {
             _assertPositionSolventPostOp(p);
         }
     }
@@ -4147,7 +4223,13 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
             uint256 ltv = collateral.currentMaxLTV(p.collateral_assets[i].asset_denom);
             p.collateral_assets[i].max_LTV = ltv;
-            p.collateral_assets[i].max_borrow_LTV = ltv;
+            // PORT-ONLY: borrow LTV = max LTV - BORROW_LTV_GAP (see deposit path).
+            p.collateral_assets[i].max_borrow_LTV = ltv > MembraneConstants.BORROW_LTV_GAP
+                ? ltv - MembraneConstants.BORROW_LTV_GAP
+                : 0;
+            // D1 fix: keep the delay band in sync with the registry too.
+            p.collateral_assets[i].max_threshold_to_delay =
+                collateral.currentThresholdToDelay(p.collateral_assets[i].asset_denom);
         }
     }
 
@@ -4503,19 +4585,44 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         Wrapped in try/catch so a broken oracle CANNOT DoS
     ///         borrow-rate refresh (same defense-in-depth posture as the
     ///         Disco-aggregate readers above).
-    function _creditPriceForController() internal view returns (uint256) {
+    function _creditPriceForController() internal view returns (uint256 price) {
+        (price,) = _creditPriceWithSource();
+    }
+
+    /// @notice The credit price AND the tier that produced it.
+    /// @dev    REMEDIATION (D7). Same ladder as `_creditPriceForController`
+    ///         — identical prices, identical non-reverting posture — but it
+    ///         also reports WHY. `Unconfigured` means the CDT feed was never
+    ///         wired, so `price` is a default rather than an observation.
+    ///         Nothing in the protocol branches on the source; it exists so
+    ///         the deploy gate and off-chain probes can tell a real 1.0 from
+    ///         a fallback 1.0.
+    function _creditPriceWithSource() internal view returns (uint256, CreditPriceSource) {
         bytes32 denom = cdtDenom;
-        if (address(oracle) != address(0) && denom != bytes32(0)) {
+        bool configured = address(oracle) != address(0) && denom != bytes32(0);
+        if (configured) {
             try oracle.isPriceSafe(denom) returns (bool safe) {
                 if (safe) {
                     try oracle.getPrice(denom) returns (uint256 px, uint256) {
-                        if (px > 0) return px;
+                        if (px > 0) return (px, CreditPriceSource.Oracle);
                     } catch {}
                 }
             } catch {}
         }
-        if (creditPriceSnapshot != 0) return creditPriceSnapshot;
-        return CPC_TARGET_CREDIT_PRICE;
+        uint256 fallbackPrice = creditPriceSnapshot != 0 ? creditPriceSnapshot : CPC_TARGET_CREDIT_PRICE;
+        return (fallbackPrice, configured ? CreditPriceSource.OracleDegraded : CreditPriceSource.Unconfigured);
+    }
+
+    /// @notice Public view of the credit-price ladder: which tier is live and
+    ///         what it returns.
+    /// @dev    REMEDIATION (D7). `source == Unconfigured` is the deploy-wiring
+    ///         defect this was added to surface: the CPC is running on a
+    ///         constant and no error is raised anywhere. Asserted non-
+    ///         `Unconfigured` by `DeployFullSystem._assertConformance`.
+    /// @return source Tier that produced `price` (see {CreditPriceSource}).
+    /// @return price  The credit price the controller would use right now.
+    function creditPriceSource() external view returns (CreditPriceSource source, uint256 price) {
+        (price, source) = _creditPriceWithSource();
     }
 
     // REMEDIATION (W1 Stage 3, 2026-07-21): `_discoSupplyAggregates`,

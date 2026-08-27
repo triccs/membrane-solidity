@@ -265,6 +265,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         uint64 timerStartedAt;
         bool timerStartedAtSet;
         bool timerStartOnly;
+        bool instantMode;
         LiquidationOutcome outcome;
     }
 
@@ -278,7 +279,15 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         address owner;
         uint256 debtRepaid;
         bool fullyLiquidated;   // collateral exhausted → CDP closes the position
-        bool valid;             // a real liquidation happened this call
+        bool valid;             // the engine ran and stashed a result this call
+        // Timer-only / SavedByDelay: the engine armed (or cleared) the delay
+        // timer and touched NOTHING — the CDP must neither settle nor fall
+        // back to the legacy full close. Before this flag, `valid == false`
+        // was overloaded to mean both "legacy engine → full-close" and
+        // "timer-only → don't touch", and the CDP's fallback full-closed
+        // positions inside the delay band (sensory D-run 2026-08-14; latent
+        // while D1 kept the band empty).
+        bool timerOnly;
         bytes32[] remainingDenoms;
         uint256[] remainingAmounts;
     }
@@ -335,6 +344,34 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
 
     /// @notice qnt:40 MAX_SELL_WALL_SPREAD = 0.9.
     uint256 internal constant MAX_SELL_WALL_SPREAD = 9e17;
+
+    // -----------------------------------------------------------------
+    // PORT-ONLY (owner-ruled 2026-08-12/14): auction-fee rebase + gas
+    // indexing. Diverges from Rust liquidations.rs:134-138, which pays
+    // `current_ltv - avg_max_ltv` — under the delay window that formula
+    // guarantees a hidden base rate of `window * maxLtv` at BrokeWindow.
+    // The port instead ramps from the LIQUIDATABILITY threshold and is
+    // bounded: fee = min((L - T)/L, FEE_RAMP_CAP), Euler-v1-shaped.
+    // -----------------------------------------------------------------
+
+    /// @notice 20% — hard cap on the caller-fee ramp. Real Euler-v2 vault
+    ///         caps cluster at 10-15%; 20% is strictly interior to the
+    ///         seize-all bound for every LTV below ~0.83.
+    uint256 internal constant FEE_RAMP_CAP = 2e17;
+
+    /// @notice Gas stipend reference: credit-VALUE paid per liquidation at
+    ///         `STIPEND_REF_BASEFEE`, scaled linearly by `block.basefee`.
+    ///         20e18 (~$20) at 5 gwei; 0 when basefee is 0 (tests/anvil).
+    ///         No oracle: calibration assumes a rough gas-token price; the
+    ///         50x chunk floor (below) bounds the error's blast radius.
+    uint256 internal constant STIPEND_REF_VALUE = 20e18;
+    uint256 internal constant STIPEND_REF_BASEFEE = 5 gwei;
+
+    /// @notice Chunk-to-gas floor: the effective liq-debt minimum is at
+    ///         least 50x the gas stipend, so a liquidation's fixed cost is
+    ///         <= 2% of its size. This is what keeps the auction clearing
+    ///         in gas crises (2026-08-12 study: crisis waterfall 74%->1.3%).
+    uint256 internal constant CHUNK_GAS_MULT = 50;
 
     // -----------------------------------------------------------------
     // State (mirrors qnt:108-111)
@@ -410,6 +447,16 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     /// @notice qnt:111 liquidation_timers[(owner, positionId)] -> timer.
     mapping(bytes32 => LiquidationTimer) internal _timers;
 
+    /// @notice PORT-ONLY — per-position instant-liquidation opt-out (owner-ruled
+    ///         2026-08-14). Keyed by `_timerKey(owner, positionId)`: the setter
+    ///         derives the key from `msg.sender`, so a caller can only ever
+    ///         flag positions under their own address (self-keyed auth — no
+    ///         Cdp interface change). In instant mode the position skips the
+    ///         delay timer AND the threshold window: liquidatable the moment
+    ///         `currentLtv > avgMaxLtv`, and the fee ramp references
+    ///         `avgMaxLtv` instead of the immediate threshold.
+    mapping(bytes32 => bool) internal _instantMode;
+
     /// @notice SC-5 / LTVP-M-02 — unix timestamp of the most recent COMPLETED
     ///         liquidation that seized a given collateral denom. 0 ⇒ that denom
     ///         has never been liquidated.
@@ -441,6 +488,16 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     error LiquidationDelayZero();
     error AssetFrozen();
     error TimerActive();
+    /// @notice Instant-mode position called for liquidation while still at or
+    ///         below its max LTV — instant mode has no timer to arm.
+    error InstantModeNotLiquidatable();
+    /// @notice Liquidation-mode change refused: timer armed or LTV above max.
+    error ModeChangeWhileAtRisk();
+    /// @notice `clearRecoveredTimer` called with no armed timer.
+    error TimerNotArmed();
+    /// @notice `clearRecoveredTimer` called while the position is still past
+    ///         its max LTV — recovery has not happened.
+    error PositionNotRecovered();
     error InvalidPositionView();
     error UnknownConfigField(bytes32 fieldId);
     /// @notice REMEDIATION (Finding #12): typed error replacing
@@ -465,6 +522,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     event ProtocolFeeRecipientUpdated(address indexed previous, address indexed current);
     event LiqFeeUpdated(uint256 previous, uint256 current);
     event LiqDebtMinimumUpdated(uint256 previous, uint256 current);
+    event InstantLiquidationModeSet(uint256 indexed positionId, address indexed owner, bool instant);
     event ResidualDustValueUpdated(uint256 previous, uint256 current);
     event CreditDenomUpdated(bytes32 previous, bytes32 current);
     event LiquidationDelayUpdated(uint256 previous, uint256 current);
@@ -616,6 +674,84 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         emit LiqDebtMinimumUpdated(prev, value);
     }
 
+    /// @notice PORT-ONLY (owner-ruled 2026-08-14) — opt this caller's position
+    ///         in/out of instant liquidation ("how everyone else liquidates":
+    ///         no 8h timer, no threshold window; liquidatable the moment
+    ///         `currentLtv > avgMaxLtv`, same auction fee referenced to that
+    ///         line). Self-keyed: the flag is stored under
+    ///         `_timerKey(msg.sender, positionId)`, so it can only ever apply
+    ///         to positions owned by the caller.
+    /// @dev    Mode changes are refused while the position is at risk —
+    ///         an armed timer or `currentLtv > avgMaxLtv` — so a borrower
+    ///         cannot buy a free 8h window by flipping delayed mid-distress,
+    ///         and cannot be sniped into instant eligibility mid-window.
+    function setInstantLiquidationMode(uint256 positionId, bool instant) external {
+        bytes32 key = _timerKey(msg.sender, positionId);
+        if (_timers[key].active) revert ModeChangeWhileAtRisk();
+        ILiquidationPositionView v = positionView;
+        if (address(v) != address(0)) {
+            (,,,, uint256 avgMaxLtv,,, uint256 currentLtv,) =
+                v.positionCollateral(positionId, msg.sender);
+            if (currentLtv > avgMaxLtv) revert ModeChangeWhileAtRisk();
+        }
+        _instantMode[key] = instant;
+        emit InstantLiquidationModeSet(positionId, msg.sender, instant);
+    }
+
+    /// @notice Read a position's liquidation mode (true = instant, no delay).
+    function instantLiquidationMode(address owner, uint256 positionId) external view returns (bool) {
+        return _instantMode[_timerKey(owner, positionId)];
+    }
+
+    /// @notice Whether a delay timer is currently armed for (owner, position).
+    /// @dev    PORT-ONLY (SavedByDelay reachability): consumed by the CDP's
+    ///         solvency gate so a RECOVERED position's liquidate call can be
+    ///         forwarded here — the SavedByDelay branch then clears the stale
+    ///         timer instead of it silently consuming the next episode's
+    ///         delay window (Rust strands the timer identically; divergence
+    ///         ruled in the 2026-08-14 session, see KNOWN-BY-DESIGN).
+    function hasArmedTimer(address owner, uint256 positionId) external view returns (bool) {
+        return _timers[_timerKey(owner, positionId)].active;
+    }
+
+    /// @notice PORT-ONLY — SavedByDelay bookkeeping for a RECOVERED position:
+    ///         requires an armed timer and `currentLtv <= avgMaxLtv`, then
+    ///         clears the timer and records the SavedByDelay stat. No accrual,
+    ///         no venue recall, no cascade — deliberately side-effect-minimal
+    ///         so it is safe to expose permissionlessly (clearing a stale
+    ///         timer only ever helps the borrower: it restores the fresh 8h
+    ///         window on the next band entry).
+    function clearRecoveredTimer(uint256 positionId, address owner_) external {
+        bytes32 key = _timerKey(owner_, positionId);
+        LiquidationTimer storage t = _timers[key];
+        if (!t.active) revert TimerNotArmed();
+        ILiquidationPositionView v = positionView;
+        if (address(v) != address(0)) {
+            (,,,, uint256 avgMaxLtv,,, uint256 currentLtv,) = v.positionCollateral(positionId, owner_);
+            if (currentLtv > avgMaxLtv) revert PositionNotRecovered();
+        }
+        uint64 startWas = t.startTime;
+        delete _timers[key];
+        _appendStat(
+            LiquidationEvent({
+                blockTime: uint64(block.timestamp),
+                positionId: positionId,
+                positionOwner: owner_,
+                outcome: LiquidationOutcome.SavedByDelay,
+                debtRepaid: 0,
+                timerStartedAt: startWas
+            })
+        );
+        emit LiquidationSavedByDelay(positionId, owner_);
+        emit LiquidationTimerCleared(positionId, owner_);
+    }
+
+    /// @notice Gas stipend in credit-VALUE units: linear in `block.basefee`,
+    ///         `STIPEND_REF_VALUE` at `STIPEND_REF_BASEFEE`. 0 at basefee 0.
+    function _gasStipendValue() internal view returns (uint256) {
+        return STIPEND_REF_VALUE * block.basefee / STIPEND_REF_BASEFEE;
+    }
+
     /// @notice Set the residual-collateral dust threshold (credit-VALUE units)
     ///         used to decide, post-cascade, whether a position is fully
     ///         liquidated. 0 = exact.
@@ -760,6 +896,19 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             // qnt:539-541 timer-only path clears propagation & ends the chain.
             // Step 8's no-op still fires for parity with the Rust spec
             // (reply_on_error: even errored chain-tails run BadDebtCheck).
+            // Stash an EXPLICIT timer-only result (valid + timerOnly, nothing
+            // seized) so the CDP recognises "position untouched" instead of
+            // hitting its legacy full-close fallback. Deliberately does NOT
+            // stamp `lastLiquidationTimestampForAsset` (see SC-5 note in
+            // `_stashLiquidationResult`: timer-only stamping is grief-able).
+            _lastResult.positionId = p.positionId;
+            _lastResult.owner = p.positionOwner;
+            _lastResult.debtRepaid = 0;
+            _lastResult.fullyLiquidated = false;
+            _lastResult.timerOnly = true;
+            _lastResult.valid = true;
+            delete _lastResult.remainingDenoms;
+            delete _lastResult.remainingAmounts;
             _step8_badDebtCheck(p);
             return;
         }
@@ -785,6 +934,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         _lastResult.owner = p.positionOwner;
         _lastResult.debtRepaid = p.totalRepaid;
         _lastResult.fullyLiquidated = _collateralValueTotal(p) <= residualDustValue;
+        _lastResult.timerOnly = false;
         _lastResult.valid = true;
 
         // [STEP 0: SC-5 — stamp the per-denom liquidation clock for LTVP-M-02.]
@@ -827,7 +977,12 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     }
 
     /// @notice F1 — the most recent liquidation's settlement result, read by CDP
-    ///         after `liquidate()` returns. `valid` is false on early-exit paths.
+    ///         after `liquidate()` returns. `timerOnly` marks the delay-band
+    ///         lanes (TimerStarted / SavedByDelay): the position is untouched
+    ///         and the CDP must not settle OR fall back to a full close.
+    /// @dev    Legacy 7-tuple consumers abi-decode-fail on the widened tuple
+    ///         and land in the CDP's `catch` → legacy fallback, which is the
+    ///         designed compatibility lane for legacy/mock engines.
     function lastLiquidationResult()
         external
         view
@@ -837,6 +992,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             uint256 debtRepaid,
             bool fullyLiquidated,
             bool valid,
+            bool timerOnly,
             bytes32[] memory remainingDenoms,
             uint256[] memory remainingAmounts
         )
@@ -848,6 +1004,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             r.debtRepaid,
             r.fullyLiquidated,
             r.valid,
+            r.timerOnly,
             r.remainingDenoms,
             r.remainingAmounts
         );
@@ -1128,12 +1285,32 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // [/STEP 1]
 
         // [STEP 2: compute thresholds + timer state.]
-        uint256 threshold = _immediateThreshold(p.avgMaxLtv, p.avgMaxThresholdToDelay);
+        bytes32 key = _timerKey(p.positionOwner, p.positionId);
+        // PORT-ONLY instant mode: no window, no timer — the threshold IS the
+        // max LTV, and the position must already be past it to liquidate.
+        p.instantMode = _instantMode[key];
+        uint256 threshold = p.instantMode
+            ? p.avgMaxLtv
+            : _immediateThreshold(p.avgMaxLtv, p.avgMaxThresholdToDelay);
         bool aboveThreshold = p.currentLtv > threshold;
 
-        bytes32 key = _timerKey(p.positionOwner, p.positionId);
         LiquidationTimer storage t = _timers[key];
         bool hasTimer = t.active;
+        // PORT-ONLY stale-timer amnesty (owner-ruled 2026-08-15): an expired
+        // timer that nobody acted on for a FURTHER full delay period is
+        // evidence the position recovered in between — solvent liquidate
+        // calls revert and carry no fee, so no keeper observes the recovery.
+        // Without this, a dead episode's clock re-classifies the NEXT band
+        // entry as DelayExpired (instant seizure, no fresh window). Once
+        // expired, an in-band position pays the auction fee, so a live
+        // episode is acted on within [delay, 2*delay); past that, clear and
+        // reclassify fresh (in-band -> TimerStarted restart; above the
+        // window -> Immediate, so deep breaches gain no delay).
+        if (hasTimer && block.timestamp >= uint256(t.startTime) + 2 * liquidationDelay) {
+            delete _timers[key];
+            emit LiquidationTimerCleared(p.positionId, p.positionOwner);
+            hasTimer = false;
+        }
         bool timerExpired = hasTimer && block.timestamp >= uint256(t.startTime) + liquidationDelay;
         bool timerActive_ = hasTimer && block.timestamp < uint256(t.startTime) + liquidationDelay;
         if (hasTimer) {
@@ -1187,6 +1364,12 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             outcome = LiquidationOutcome.TimerStarted;
         }
         // [/STEP 5]
+
+        // PORT-ONLY instant mode: a solvent-side call must not arm a timer —
+        // the mode's contract is "liquidatable at the line, never delayed".
+        if (p.instantMode && outcome == LiquidationOutcome.TimerStarted) {
+            revert InstantModeNotLiquidatable();
+        }
 
         bool timerStartOnly = (outcome == LiquidationOutcome.TimerStarted);
 
@@ -1259,14 +1442,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///      avgMaxLtv)` per Rust `liquidations.rs:134-138`. The `protocol
     ///      rate` remains the static `liqFee` config.
     function _step9_feeTransfer(LiquidationPropagation memory p) internal returns (LiquidationPropagation memory) {
-        // [STEP 1: derive caller + protocol rates.
-        //          callerRate scales with insolvency depth (Rust dynamic).
-        //          protocolRate = static liqFee.]
-        uint256 callerRate = p.currentLtv > p.avgMaxLtv ? (p.currentLtv - p.avgMaxLtv) : 0;
-        uint256 protocolRate = liqFee;
-        // [/STEP 1]
-
-        // [STEP 2: compute aggregate values for the cap (qnt:329-330).
+        // [STEP 1: compute aggregate values (qnt:329-330).
         //          repayValue is in (DECIMAL × debt) units;
         //          collateralValue is in (DECIMAL × ?) units. Rust collapses
         //          to a single Decimal numeraire; the port assumes both
@@ -1276,6 +1452,36 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // full debt. When the flag is off repayTarget == totalDebt → unchanged.
         uint256 repayValue = MembraneMath.mulRatio(p.creditPrice, p.repayTarget, MembraneConstants.DECIMAL_FRACTIONAL);
         uint256 collateralValue = _collateralValueTotal(p);
+        // [/STEP 1]
+
+        // [STEP 2: derive caller + protocol rates.
+        //          PORT-ONLY (owner-ruled 2026-08-12/14; supersedes LE-D-06's
+        //          Rust-parity formula `currentLtv - avgMaxLtv`, rs:134-138):
+        //          the caller fee is a Dutch-auction ramp measured from the
+        //          LTV at which the position became LIQUIDATABLE — the
+        //          immediate threshold in delayed mode, avgMaxLtv in instant
+        //          mode — normalised by current LTV (Euler-v1 shape, bounded
+        //          at 100%) and hard-capped at FEE_RAMP_CAP. Measuring from
+        //          avgMaxLtv would let the delay window mint a hidden base
+        //          rate of `window×maxLtv` on every BrokeWindow fire.
+        //          A gas stipend (credit value, basefee-linear) rides on top
+        //          as an equivalent rate so the fee-cap machinery sees the
+        //          true total. protocolRate = static liqFee.]
+        uint256 refLtv = p.instantMode
+            ? p.avgMaxLtv
+            : _immediateThreshold(p.avgMaxLtv, p.avgMaxThresholdToDelay);
+        uint256 callerRate = 0;
+        if (p.currentLtv > refLtv) {
+            callerRate = MembraneMath.mulRatio(
+                p.currentLtv - refLtv, MembraneConstants.DECIMAL_FRACTIONAL, p.currentLtv
+            );
+            if (callerRate > FEE_RAMP_CAP) callerRate = FEE_RAMP_CAP;
+        }
+        uint256 stipend = _gasStipendValue();
+        if (stipend != 0 && repayValue != 0) {
+            callerRate += MembraneMath.mulRatio(stipend, MembraneConstants.DECIMAL_FRACTIONAL, repayValue);
+        }
+        uint256 protocolRate = liqFee;
 
         uint256 requestedCallerRate = callerRate;
         (callerRate, protocolRate) = _applyFeeCap(callerRate, protocolRate, repayValue, collateralValue);
@@ -1994,17 +2200,37 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             // no-op when repayValue == loanValue, so return directly.
             return (loanValue, p.totalDebt);
         } else {
-            // repay_value = ((current_LTV - borrow_LTV) / current_LTV) * loan_value
-            // (rs:475-482). Clamp the numerator at 0 for the just-above-borrow case.
+            // Restore-to-B partial: repay enough that post-liquidation LTV
+            // lands at borrow_LTV, ACCOUNTING for the collateral that leaves
+            // with the repay:
+            //   repay = loan × (L − B) / (L × (1 − B))
+            // D2 fix (sensory 2026-08-14) — diverges from Rust rs:475-482,
+            // which omits the /(1−B) factor and under-repays 5× at B=0.8.
+            // In CosmWasm that self-heals over repeated keeper calls; here
+            // `_assertPositionSolventPostOp` turns it into a hard revert, so
+            // the faithful port bricked every partial in (maxLtv, 100%).
+            // The fraction is ≤ 1 for all L < 1 by construction (equality at
+            // L = 1). Fee legs remove slightly more collateral on top, so the
+            // position lands marginally above B — inside the BORROW_LTV_GAP
+            // hysteresis, still below maxLtv.
             uint256 ltvGap = p.currentLtv > p.avgMaxBorrowLtv
                 ? (p.currentLtv - p.avgMaxBorrowLtv)
                 : 0;
-            uint256 frac = MembraneMath.mulRatio(ltvGap, D, p.currentLtv); // decimal_division
+            uint256 frac = MembraneMath.mulRatio(ltvGap, D, p.currentLtv); // (L-B)/L
+            uint256 denomB = p.avgMaxBorrowLtv < D ? D - p.avgMaxBorrowLtv : 1;
+            frac = MembraneMath.mulRatio(frac, D, denomB);                 // /(1-B)
+            if (frac > D) frac = D;
             repayValue = MembraneMath.mulRatio(frac, loanValue, D);        // decimal_multiplication
         }
 
         // debt_minimum floor (rs:485-499). `liqDebtMinimum == 0` disables it.
+        // PORT-ONLY: the floor is additionally gas-indexed — a chunk must be
+        // at least CHUNK_GAS_MULT × the current gas stipend so its fixed cost
+        // stays <= ~2% of its size. In gas crises this scales chunks up
+        // instead of letting the auction starve (2026-08-12 study).
         uint256 dMin = liqDebtMinimum;
+        uint256 gasFloor = _gasStipendValue() * CHUNK_GAS_MULT;
+        if (gasFloor > dMin) dMin = gasFloor;
         if (dMin != 0 && repayValue < dMin) {
             if (loanValue < dMin) {
                 repayValue = loanValue;                       // repay all (rs:491-492)

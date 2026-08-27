@@ -1,0 +1,39 @@
+{
+  "suite": "partial-liquidation",
+  "_notes": "Same 10 WETH / 15000e18 debt fixture as liquidation-timer. Partial-liquidation target math lives in LiquidationEngine._getRepayQuantities (LE.sol:1964-2005), NOT in Cdp._applyPartialLiquidation (Cdp.sol:2279-2375), which is a pure settlement step applying the engine's precomputed debtRepaid/remaining amounts. OBSERVABILITY (wipeout-at-100pct-ltv): a full wipeout CLOSES the position, so Cdp.positionCollateral returns an EMPTY array — positionState.collateral == [] and collateral[0].amount is undefined, not '0'. The seizure genuinely happens (AssetLiquidationStamped fires, debt->0, currentLtv->0); the predicate asserts the collateral array is empty (op:absent) rather than a zero-amount entry. Sandbox pre-req: the owner is seeded with WETH in world.ts postDeploySetup step (a2) so the deposit fixture does not revert ERC20InsufficientBalance.",
+  "hypotheses": [
+    {
+      "id": "partial-survives-toward-borrow-ltv",
+      "predict": "a moderate immediate breach (currentLtv 85.71e16) is partially liquidated: collateral is seized but the position survives with reduced debt and an improved LTV headed toward the borrowable LTV (80e16), not wiped out",
+      "basis": "LiquidationEngine.sol:1978-1984: ltvGap=currentLtv-avgMaxBorrowLtv; frac=mulRatio(ltvGap,1e18,currentLtv); repayValue=mulRatio(frac,loanValue,1e18) -> targets avgMaxBorrowLtv (=80e16; equals avgMaxLtv because every Cdp write site sets max_borrow_LTV==max_LTV, Cdp.sol:1241-1242/1250-1251/4148-4150). NOTE: the exact post-liquidation LTV is NOT code-guaranteed to land on 80e16 (algebra gives borrowLtv/(1+borrowLtv-currentLtv), and Step 9 caller/protocol fees LE.sol:1258-1325 seize extra) — the robust, code-backed claim is survival + debt reduction + LTV improvement, which the integrator can ratchet to an exact figure once observed. price=1750e18 => pre-liq currentLtv=15000/17500=857142857142857142 (85.71e16), above the 83.2e16 immediate threshold so seizure runs this call.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "15000e18"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "1750e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "predicates": [
+        {"path": "$4.events[?name=AssetLiquidationStamped]", "op": "exists"},
+        {"path": "positionState.collateral[0].amount", "op": "gt", "value": "0"},
+        {"path": "positionState.collateral[0].amount", "op": "lt", "value": "10e18"},
+        {"path": "positionState.debt", "op": "lt", "value": "15000e18"},
+        {"path": "positionState.currentLtv", "op": "lt", "value": "857142857142857142"}
+      ]
+    },
+    {
+      "id": "wipeout-at-100pct-ltv",
+      "predict": "the full-seizure (wipeout) boundary is currentLtv >= 1e18 (100% LTV) — at price 1400e18 (currentLtv 107.14e16) the repay target is the entire collateral value and all collateral is seized",
+      "basis": "LiquidationEngine.sol:1974-1976: `if (currentLtv >= DECIMAL_FRACTIONAL /*1e18*/) repayValue = _collateralValueTotal(p);` i.e. repay against ALL collateral value. IMPORTANT PREMISE CORRECTION: there is NO sqrt(M)/target-B wipeout logic anywhere in LiquidationEngine.sol or Cdp.sol (grep-verified absent for sqrt/wipeout/targetB); the coded full-seizure trigger is the discrete 100%-LTV branch, and 'fullyLiquidated' is otherwise decided post-cascade by residualDustValue (LE.sol:787), not by a precomputed boundary constant. price=1400e18 => collateralValue=14000e18 < debt 15000e18 => currentLtv=15000/14000=1071428571428571428 (107.14e16) >= 1e18.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "15000e18"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "1400e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "predicates": [
+        {"path": "$4.events[?name=AssetLiquidationStamped]", "op": "exists"},
+        {"path": "positionState.collateral", "op": "absent"}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "suite": "liquidation-timer",
+  "_notes": "WETH genesis params (DeployFullSystem.s.sol:176-178): maxLtv=80e16, thresholdToDelay=4e16 => immediate threshold = 80e16 + mulRatio(4e16,80e16,1e18) = 80e16 + 3.2e16 = 83.2e16 (LiquidationEngine.sol:1859-1862). liquidationDelay=8h=28800s (DeployFullSystem.s.sol:164). Fixture: 10 WETH @ price0=2000e18 => collateralValue 20000e18; borrow 15000e18 => start LTV 75e16 (safe, < 80e16). Price levels chosen to place currentLtv = 15000e18*1e18 / (10e18*price/1e18) precisely in each band.",
+  "hypotheses": [
+    {
+      "id": "timer-starts-in-band",
+      "predict": "currentLtv pushed into (80e16, 83.2e16] arms the 8h timer and seizes zero collateral",
+      "basis": "LiquidationEngine.sol:1131-1202 (_step2_collateralAssess): threshold=_immediateThreshold(avgMaxLtv,avgMaxThresholdToDelay)=83.2e16 (LE.sol:1859-1862); when !aboveThreshold and no prior timer -> emit LiquidationTimerStarted (LE.sol:1202), earlyExit with no seizure (_runLiquidation LE.sol:759-765). price=1850e18 => collateralValue=18500e18 => currentLtv=15000/18500=81.08e16 in-band.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "15000e18"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "1850e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "predicates": [
+        {"path": "$4.events[?name=LiquidationTimerStarted]", "op": "exists"},
+        {"path": "$4.events[?name=AssetLiquidationStamped]", "op": "absent"},
+        {"path": "positionState.collateral[0].amount", "op": "eq", "value": "10e18"},
+        {"path": "positionState.timer.active", "op": "eq", "value": "true"}
+      ]
+    },
+    {
+      "id": "timer-expiry-seizes",
+      "predict": "with the timer armed, warping past 28800s then re-calling liquidate finalizes the outcome and reduces collateral",
+      "basis": "LiquidationEngine.sol:1136 timerExpired = block.timestamp >= startTime + liquidationDelay(28800); expired in-band branch runs the seizure cascade and finalizes (AssetLiquidationStamped LE.sol:815, LiquidationOutcomeFinalized LE.sol:1782). Time advances via evm_increaseTime+evm_mine (warpTime), not vm.warp.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "15000e18"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "1850e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}},
+        {"do": "warpTime", "args": {"seconds": "28801"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "1850e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "_reseed_note": "warpTime(28801s) stales the WETH fallback price (fallbackStalenessS=600s), so getPrice reverts PriceStale and the liquidate tx reverts before reaching the engine. Re-seed the same 1850e18 to refresh updatedAt (standard sandbox convention, see DIAGNOSES.md env note). Price is unchanged; LTV stays in-band at 81.08e16 and the timer is expired => DelayExpired seizure.",
+      "predicates": [
+        {"path": "$7.events[?name=AssetLiquidationStamped]", "op": "exists"},
+        {"path": "$7.events[?name=LiquidationOutcomeFinalized]", "op": "exists"},
+        {"path": "positionState.collateral[0].amount", "op": "lt", "value": "10e18"}
+      ]
+    },
+    {
+      "id": "breach-by-timer-window",
+      "predict": "while the timer is active, pushing currentLtv above 83.2e16 breaks the window and liquidates immediately (BrokeWindow), clearing the timer and seizing collateral",
+      "basis": "LiquidationEngine.sol:1180-1181: aboveThreshold && hasTimer => outcome=LiquidationOutcome.BrokeWindow (an ENUM value carried in LiquidationOutcomeFinalized, NOT its own event); timer cleared at LE.sol:1203-1206 (LiquidationTimerCleared) and real seizure stamps AssetLiquidationStamped (LE.sol:815). price=1750e18 => currentLtv=15000/17500=85.71e16 > 83.2e16.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "15000e18"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "1850e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "1750e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "predicates": [
+        {"path": "$6.events[?name=AssetLiquidationStamped]", "op": "exists"},
+        {"path": "$6.events[?name=LiquidationTimerCleared]", "op": "exists"},
+        {"path": "positionState.collateral[0].amount", "op": "lt", "value": "10e18"}
+      ]
+    },
+    {
+      "id": "saved-by-delay",
+      "predict": "with the timer active, if price recovers so currentLtv <= 80e16 a liquidate call is a no-seizure SavedByDelay that clears the timer",
+      "basis": "LiquidationEngine.sol:1151-1169: hasTimer && !aboveThreshold && currentLtv <= avgMaxLtv => emit LiquidationSavedByDelay + LiquidationTimerCleared, early-return with NO seizure (AssetLiquidationStamped never fires, LE.sol:790-807). Recovery must reach <= maxLtv (0.80), not merely below the 83.2e16 threshold. price=2000e18 => currentLtv=75e16.",
+      "actions": [
+        {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},
+        {"do": "borrow", "args": {"positionId": "$1.positionId", "asset": "WETH", "amount": "15000e18"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "1850e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}},
+        {"do": "setPrice", "args": {"denom": "WETH", "price1e18": "2000e18"}},
+        {"do": "runLiquidation", "args": {"positionId": "$1.positionId", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}
+      ],
+      "predicates": [
+        {"path": "$6.events[?name=LiquidationSavedByDelay]", "op": "exists"},
+        {"path": "$6.events[?name=LiquidationTimerCleared]", "op": "exists"},
+        {"path": "$6.events[?name=AssetLiquidationStamped]", "op": "absent"},
+        {"path": "positionState.collateral[0].amount", "op": "eq", "value": "10e18"},
+        {"path": "positionState.timer", "op": "absent"}
+      ]
+    }
+  ]
+}

@@ -166,6 +166,12 @@ contract MockSenior is ITransmuterSeniorAbsorber {
 }
 
 contract MockLiquidationEngine is ILiquidationEngine {
+    function hasArmedTimer(address, uint256) external pure returns (bool) {
+        return false;
+    }
+
+    function clearRecoveredTimer(uint256, address) external pure {}
+
     address public cdpAddr;
     bytes32 public asset;
     uint256 public residualToRecord;
@@ -240,9 +246,13 @@ contract MockLiquidationEngine is ILiquidationEngine {
     function lastLiquidationResult()
         external
         view
-        returns (uint256, address, uint256, bool, bool, bytes32[] memory, uint256[] memory)
+        returns (uint256, address, uint256, bool, bool, bool, bytes32[] memory, uint256[] memory)
     {
-        return (_rPid, _rOwner, _rRepaid, _rFully, _resultValid, _rDenoms, _rAmounts);
+        // 8-tuple (timer-only seam fix, 2026-08-14): `timerOnly` inserted after
+        // `valid`. The mock never exercises the timer-only lane → false. A mock
+        // left on the 7-tuple would DECODE-FAIL in Cdp's try → catch → legacy
+        // full-close, silently rerouting every armed partial settlement.
+        return (_rPid, _rOwner, _rRepaid, _rFully, _resultValid, false, _rDenoms, _rAmounts);
     }
 }
 
@@ -888,6 +898,112 @@ contract CdpTest is Test {
         // _creditPriceForController must NOT revert when cdtDenom is
         // unset and only the snapshot is wired.
         assertTrue(cdp.currentAdaptiveRate(ATOM) > 0);
+    }
+
+    // -----------------------------------------------------------------
+    // D7 — credit-price source: configured vs unconfigured
+    // -----------------------------------------------------------------
+    // `Cdp.ConstructorParams` has no cdtDenom field and `initialize` does not
+    // set it; `setCdtDenom` is the only writer, and no deploy path called it
+    // until 2026-08-15. A zero denom does not revert — the ladder skips the
+    // oracle and serves `creditPriceSnapshot`. These tests pin BOTH halves:
+    // the silent-degradation shape (so it stays visible) and the explicit
+    // source signal that now distinguishes it from a live peg reading.
+
+    /// @dev The D7 state itself. cdtDenom unset ⇒ the CDT feed is ignored
+    ///      ENTIRELY, and the price returned is a constant that is
+    ///      byte-identical to a healthy oracle reading exactly peg. Only
+    ///      `creditPriceSource()` tells the two apart.
+    function test_D7_CreditPrice_UnconfiguredIgnoresLiveOracle() public {
+        bytes32 CDT_DENOM = bytes32("CDT");
+        // A live, price-safe, clearly off-peg CDT feed.
+        mockOracle.setPrice(CDT_DENOM, 105e16); // 1.05
+
+        // ...which the CDP does not consult, because nobody wired the key.
+        assertEq(cdp.cdtDenom(), bytes32(0), "precondition: denom unset");
+        (Cdp.CreditPriceSource src, uint256 price) = cdp.creditPriceSource();
+        assertEq(uint256(src), uint256(Cdp.CreditPriceSource.Unconfigured), "source must be Unconfigured");
+        // 1e18 — the constructor snapshot — NOT the 1.05 on the feed.
+        assertEq(price, 1e18, "unconfigured price must be the snapshot constant");
+
+        // And the degradation is invisible on the consumer path: a debt read
+        // reports the same peg constant while the market says 1.05.
+        uint256 pid = _depositAtom(ALICE, 1_000e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 10e18);
+        (, uint256 consumerPrice,) = cdp.positionDebt(pid, ALICE);
+        assertEq(consumerPrice, 1e18, "consumer path also runs on the constant");
+    }
+
+    /// @dev With the key wired, the same feed is honoured — the fix.
+    function test_D7_CreditPrice_ConfiguredConsultsOracle() public {
+        bytes32 CDT_DENOM = bytes32("CDT");
+        mockOracle.setPrice(CDT_DENOM, 105e16);
+        vm.prank(OWNER);
+        cdp.setCdtDenom(CDT_DENOM);
+
+        (Cdp.CreditPriceSource src, uint256 price) = cdp.creditPriceSource();
+        assertEq(uint256(src), uint256(Cdp.CreditPriceSource.Oracle), "source must be Oracle");
+        assertEq(price, 105e16, "configured price must be the live feed");
+
+        // The consumer path moves with the feed — the manipulation the
+        // sandbox hypotheses assumed was possible all along.
+        uint256 pid = _depositAtom(ALICE, 1_000e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 10e18);
+        (, uint256 consumerPrice,) = cdp.positionDebt(pid, ALICE);
+        assertEq(consumerPrice, 105e16, "consumer path tracks the live feed");
+
+        // Moving the feed moves the read — the lever is genuinely live.
+        mockOracle.setPrice(CDT_DENOM, 90e16);
+        (, uint256 movedPrice) = cdp.creditPriceSource();
+        assertEq(movedPrice, 90e16, "feed moves must propagate");
+    }
+
+    /// @dev CONFIGURED but unusable is a THIRD state, distinct from never
+    ///      wired. It must still not revert (a broken oracle may not DoS
+    ///      borrow-rate refresh) — but it must not read as Unconfigured
+    ///      either, or the deploy gate would fire on a healthy system whose
+    ///      feed is merely circuit-broken.
+    function test_D7_CreditPrice_DegradedWhenFeedUnsafe() public {
+        bytes32 CDT_DENOM = bytes32("CDT");
+        mockOracle.setPrice(CDT_DENOM, 105e16);
+        vm.startPrank(OWNER);
+        cdp.setCdtDenom(CDT_DENOM);
+        cdp.setCreditPrice(95e16);
+        vm.stopPrank();
+
+        mockOracle.setUnsafe(CDT_DENOM, true);
+        (Cdp.CreditPriceSource src, uint256 price) = cdp.creditPriceSource();
+        assertEq(uint256(src), uint256(Cdp.CreditPriceSource.OracleDegraded), "unsafe feed => OracleDegraded");
+        assertEq(price, 95e16, "degraded price falls back to the snapshot");
+
+        // A zero price on a safe feed degrades identically (the `px > 0` guard).
+        mockOracle.setUnsafe(CDT_DENOM, false);
+        mockOracle.setPrice(CDT_DENOM, 0);
+        (Cdp.CreditPriceSource src2, uint256 price2) = cdp.creditPriceSource();
+        assertEq(uint256(src2), uint256(Cdp.CreditPriceSource.OracleDegraded), "zero px => OracleDegraded");
+        assertEq(price2, 95e16, "zero px falls back to the snapshot");
+
+        // Still no revert on the live borrow path.
+        uint256 pid = _depositAtom(ALICE, 1_000e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 10e18);
+        assertTrue(cdp.currentAdaptiveRate(ATOM) > 0);
+    }
+
+    /// @dev The ladder's last rung: configured, feed dead, AND no snapshot.
+    ///      Returns the peg constant rather than reverting or returning 0.
+    function test_D7_CreditPrice_PegWhenSnapshotAlsoZero() public {
+        bytes32 CDT_DENOM = bytes32("CDT");
+        vm.startPrank(OWNER);
+        cdp.setCdtDenom(CDT_DENOM);
+        cdp.setCreditPrice(0);
+        vm.stopPrank();
+        // Feed registered but priced at 0 => oracle rung fails.
+        (Cdp.CreditPriceSource src, uint256 price) = cdp.creditPriceSource();
+        assertEq(uint256(src), uint256(Cdp.CreditPriceSource.OracleDegraded));
+        assertEq(price, 1e18, "peg constant is the terminal rung");
     }
 
     // -----------------------------------------------------------------

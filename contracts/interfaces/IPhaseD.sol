@@ -239,6 +239,15 @@ interface ILiquidationEngine {
     /// @notice Min-2: liquidate routing the caller fee to `caller` (the CDP
     ///         forwards the real liquidator so the keeper fee reaches them).
     function liquidate(uint256 positionId, address owner, address caller) external;
+    /// @notice PORT-ONLY (SavedByDelay reachability, owner session 2026-08-14):
+    ///         whether a delay timer is currently armed for (owner, position).
+    ///         Lets the CDP forward a SOLVENT liquidate call so the engine can
+    ///         clear the stale timer (SavedByDelay) instead of stranding it.
+    function hasArmedTimer(address owner, uint256 positionId) external view returns (bool);
+    /// @notice PORT-ONLY — SavedByDelay bookkeeping only: verify recovery
+    ///         (currentLtv <= avgMaxLtv), clear the timer, emit the stat.
+    ///         No accrual, no venue recall, no cascade.
+    function clearRecoveredTimer(uint256 positionId, address owner) external;
 }
 
 // ---------------------------------------------------------------------

@@ -62,6 +62,12 @@ contract BL_Senior is ITransmuterSeniorAbsorber {
 }
 
 contract BL_Engine is ILiquidationEngine {
+    function hasArmedTimer(address, uint256) external pure returns (bool) {
+        return false;
+    }
+
+    function clearRecoveredTimer(uint256, address) external pure {}
+
     bool public liquidateCalled;
     uint256 public lastLiquidatedPid;
 
@@ -104,9 +110,11 @@ contract BL_Engine is ILiquidationEngine {
     function lastLiquidationResult()
         external
         view
-        returns (uint256, address, uint256, bool, bool, bytes32[] memory, uint256[] memory)
+        returns (uint256, address, uint256, bool, bool, bool, bytes32[] memory, uint256[] memory)
     {
-        return (_rPid, _rOwner, _rRepaid, _rFully, _valid, _rDenoms, _rAmounts);
+        // 8-tuple (timer-only seam fix, 2026-08-14): `timerOnly` inserted after
+        // `valid`, always false here — this mock never arms a timer-only result.
+        return (_rPid, _rOwner, _rRepaid, _rFully, _valid, false, _rDenoms, _rAmounts);
     }
 }
 
