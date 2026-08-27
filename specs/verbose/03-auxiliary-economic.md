@@ -1527,6 +1527,94 @@ it; vaults without the probe keep the `asset() != cdt` rule (behaviour
 unchanged). Deploy sim (`script/DeployFullSystem.s.sol`) creates + lists a
 flagship and asserts approval, listing, non-exposure, and wiring.
 
+### 6.4sexies TrancheVault — the tranche family template (S6, FINAL, 2026-08-27)
+
+Stage 6 — the FINAL stage of the wrapped-family consolidation
+(`docs/CURATOR-INCENTIVE-ALIGNMENT.md` §6): `contracts/vaults/TrancheVault.sol`
+(`is AlignedVaultBase`) pools user CDT into an ERC-4626 vault whose CURATOR
+manages the vault's junior/senior allocation in a single Transmuter tranche —
+the aligned replacement for the native `transmuterManagerFee` that was
+DECLARED-BUT-DEAD and DELETED in Stage 1 (doc §3 row 4 / §4 P4). It GENERALIZES
+`LqBidderVault` ("the wrapper IS the depositing tranche user") by adding the
+L1-3+G alignment stack the zero-discretion LqBidderVault deliberately omits;
+LqBidderVault is untouched (its 31-test suite stays green — S6 is a NEW template
+alongside, not a refactor). PORT-ONLY. Factory:
+`contracts/TrancheVaultFactory.sol` (the `DiscoVaultFactory` CREATE2 shape,
+`isFactoryVault` alias); tests: `test/TrancheVault.t.sol` (26 template + 2
+factory/registry tests). Sizes: TrancheVault 16,536 B, TrancheVaultFactory
+19,769 B; Transmuter + SacrificeLedger UNCHANGED (delta 0).
+
+**Single-token economics (why the BASE gain flow is reused, not forked).**
+Unlike DiscoVault's two tokens, the Transmuter tranche is single-token:
+`asset() == CDT ==` deposit asset AND appreciation currency. A position is a
+rebasing share `stakeValue = vt × total_staked / vault_token_supply`, read
+ρ-quoted through the tithe ledger by `Transmuter.previewSettledBalance`
+(net of any sacrifice tithe). `total_staked` rises on `addRevenue` /
+`distributeSwapFees` (gain) and is haircut in place by the CDP waterfall
+(`absorbFromJunior`/`absorbFromSenior`) (loss). So realized appreciation IS a
+CDT gain that lands in the vault on exit — the base's `_settleCuratorLeg` GAIN
+path is used DIRECTLY (the VenueVault shape), and the base CDT fee-first-loss
+buffer (G) genuinely first-loss absorbs because loss denom == buffer denom ==
+CDT (contrast DiscoVault's vest-only CDT twin, §6.4quinquies).
+
+**Managed TVL + position book.** `totalAssets = idleLedger +
+_sidePosition(senior) + _sidePosition(junior)`, each side = the ρ/tithe-quoted
+`previewSettledBalance(vault, trancheAsset, junior).stakeValue`. Deposits enter
+SENIOR (`_enterTranche(false, assets)` → `enterVault(vault, assets, 0, …)`) —
+post-onboarding senior is freely exitable, the instant-liquidity leg — and are
+principal-neutral (baseline lifts). Withdrawals GATHER by exiting senior
+(`_gatherCdt`: `vt = ceil(want × vtBal / stakeValue)`, `exitVault(…, WithdrawAs.CDT)`,
+credit the measured CDT delta), which also realizes the vault's Lender points.
+`maxWithdraw` bounds to `idle + senior stakeValue` ONLY (junior rides the
+switching-intent cooldown and is not instant). A CDT-thin pool may settle part
+of an exit in the paired leg, landing as an untracked balance (donation-inert;
+a future composition-redeem forwards it — the LqBidderVault `redeemAsComposition`
+shape is the extractable candidate flagged for a later stage, NOT built here).
+
+**Curator management lever.** `moveToJunior(vt)` / `moveToSenior(vt)` reshuffle
+between the two sides via a net-zero `requestTrancheUpdate(vault, add, remove)`
+(auth `msg.sender == user == vault`, Transmuter.sol:3112) — no realization, no
+principal moved, TVL-neutral. The Transmuter reverts the REMOVE side on any
+outstanding sacrifice tithe debt (`d > 0`); the curator settles it (exit +
+re-enter) first — a rare, documented constraint. `setVaultSacrifice(r)` elects
+the vault-as-depositor's continuous Class.Lender ratio via
+`PointsSystem.setSacrifice` (the tithe knob `SacrificeLedger._liveRatio` reads):
+the vault gives up r× of its tranche yield (it stays in the pool, boosting
+co-depositors) for (1+r)× Lender points that flow through the pass-through.
+This is DISTINCT from the curator's OWN Class.RiskManager fee-sacrifice toggle
+the base reads at settle — different actor, different class, no interaction.
+
+**Realized-appreciation settle (`settle()`, permissionless).** Loss branch
+(`ta < refAssets`): the inherited bridge (buffer first-loss → `reportCuratorLoss`
+L2/L3 → pro-rata `slashOnLoss`), gated by `lossFloorAssets` so the same depth
+never re-reports. Gain branch: `curatorPay = curatorFeeWad × (ta −
+lastSettledAssets)`; the fee is gathered into idle by exiting senior shares
+(best-effort — the leg never bricks the permissionless settle) and paid through
+the base `_settleCuratorLeg` (affiliate leg immediate, curator net into the CDT
+G buffer with `_afterSacrifice` fold-back, honest-skin+gain `awardCuratorFee`).
+The depositor remainder simply stays in backing (share price). Recovery above
+the HWM retires the floor.
+
+**Lender-points pass-through (template obligation, doc §6).** The Transmuter's
+`awardLenderRevenue` credits the DEPOSITOR — the vault — on exit-realized
+appreciation and via the sacrifice-ledger flush. PointsSystem is UNCHANGED
+(delta 0): the vault calls `PointsSystem.claim(epoch, Class.Lender)` itself in
+`claimLenderPoints(epochs[])` (permissionless, best-effort per epoch,
+`NoShares`-guarded) and folds the minted MBRN into `accMbrnPerShare`; users
+`collect()`. Accruals settle in `_update` BEFORE any balance change → wash-proof
++ exit-safe. SAME-TOKEN DISCIPLINE is CLEANER here than DiscoVault: emissions
+(MBRN) and the asset (CDT) are DIFFERENT tokens, so the pass-through pot
+(`undistributedLenderMbrn`, MBRN) is structurally separate from the CDT share
+price; `_checkBacking` tripwires both (`cdt ≥ idle + feeBuffer`, `mbrn ≥ pot`).
+
+**Listing (multi-factory registry).** `TrancheVaultFactory` is a THIRD approved
+extra factory (`CuratorRegistry.addFactory`, same launch-window semantics as
+§6.4quinquies). `redemptionCapable()` answers `false` (CDT-denominated — the
+`asset() == cdt` fallback reaches the same verdict, this makes intent explicit),
+so the RedemptionEngine bucket walk skips it. Deploy sim
+(`script/DeployFullSystem.s.sol`) creates + lists a flagship over the WETH
+senior tranche and asserts approval, listing, non-exposure, and wiring.
+
 ### 6.5 Auth model — immutables, one-shot, no owner
 
 No `owner`, no `governance`, no timelock. Five privileged relationships,

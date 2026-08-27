@@ -37,6 +37,9 @@ import {VenueVault} from "../contracts/vaults/VenueVault.sol";
 // S5 wrapped-family consolidation (doc §6): the pooled-disco template family.
 import {DiscoVaultFactory} from "../contracts/DiscoVaultFactory.sol";
 import {DiscoVault} from "../contracts/vaults/DiscoVault.sol";
+// S6 wrapped-family consolidation (doc §6, FINAL): the tranche template family.
+import {TrancheVaultFactory} from "../contracts/TrancheVaultFactory.sol";
+import {TrancheVault} from "../contracts/vaults/TrancheVault.sol";
 import {FrontendLens} from "../contracts/lens/FrontendLens.sol";
 import {DiscoCapVoting} from "../contracts/DiscoCapVoting.sol";
 // W7 rule vaults (PORT-ONLY, §A12): automated rule-based curator templates.
@@ -218,6 +221,8 @@ contract DeployFullSystem is Script {
         VenueVaultFactory curatorFactory;
         DiscoVaultFactory discoFactory;
         DiscoVault discoVault;
+        TrancheVaultFactory trancheFactory;
+        TrancheVault trancheVault;
         RedemptionEngine redemptionEngine;
         FrontendLens frontendLens;
         DiscoCapVoting capVoting;
@@ -858,6 +863,31 @@ contract DeployFullSystem is Script {
         );
         s.curatorRegistry.list(address(s.discoVault));
 
+        // S6 (wrapped-family consolidation, doc §6, FINAL): the tranche template
+        // family — the THIRD approved listing factory. Generalizes LqBidderVault
+        // as an aligned (L1-3+G) curator-managed vault over a Transmuter tranche
+        // (asset = CDT). Flagship instance created + listed over the WETH senior
+        // tranche; it self-classifies redemption-INCAPABLE (CDT-denominated ⇒ the
+        // engine walk skips it), replacing the DEAD `transmuterManagerFee` (§4 P4).
+        s.trancheFactory = new TrancheVaultFactory();
+        s.curatorRegistry.addFactory(address(s.trancheFactory));
+        s.trancheVault = TrancheVault(
+            s.trancheFactory.createTrancheVault(
+                TrancheVault.CoreParams({
+                    owner: msg.sender,
+                    cdt: address(s.cdt),
+                    name: "Tranche Vault CDT",
+                    symbol: "tvCDT",
+                    registry: address(s.curatorRegistry),
+                    transmuter: address(s.transmuter),
+                    mbrn: address(s.mbrn),
+                    trancheAsset: WETH
+                }),
+                keccak256("S6.tranche.flagship")
+            )
+        );
+        s.curatorRegistry.list(address(s.trancheVault));
+
         // W4: wire the draw tracker's vault-auth source (SET-ONCE, HP-23).
         s.transmuter.setCuratorRegistry(address(s.curatorRegistry));
 
@@ -1002,6 +1032,31 @@ contract DeployFullSystem is Script {
         require(s.discoVault.asset() == address(s.mbrn), "DEPLOY: discoVault.asset != MBRN");
         require(address(s.discoVault.disco()) == address(s.disco), "DEPLOY: discoVault.disco");
         require(address(s.discoVault.cdt()) == address(s.cdt), "DEPLOY: discoVault.cdt");
+        // S6: the tranche-family factory is a THIRD approved listing factory and
+        // its flagship is listed but redemption-INCAPABLE (CDT-denominated — the
+        // engine walk must skip it).
+        require(
+            s.curatorRegistry.approvedFactory(address(s.trancheFactory)),
+            "DEPLOY: trancheFactory not approved on curatorRegistry"
+        );
+        require(
+            s.trancheFactory.isFactoryVault(address(s.trancheVault)),
+            "DEPLOY: trancheVault not factory-recognized"
+        );
+        require(
+            s.curatorRegistry.isListed(address(s.trancheVault)), "DEPLOY: trancheVault not listed"
+        );
+        require(
+            !s.curatorRegistry.redemptionExposed(address(s.trancheVault)),
+            "DEPLOY: trancheVault must be redemption-incapable"
+        );
+        require(s.trancheVault.asset() == address(s.cdt), "DEPLOY: trancheVault.asset != CDT");
+        require(
+            address(s.trancheVault.transmuter()) == address(s.transmuter),
+            "DEPLOY: trancheVault.transmuter"
+        );
+        require(address(s.trancheVault.mbrn()) == address(s.mbrn), "DEPLOY: trancheVault.mbrn");
+        require(s.trancheVault.trancheAsset() == WETH, "DEPLOY: trancheVault.trancheAsset != WETH");
         require(
             s.transmuter.curatorRegistry() == address(s.curatorRegistry),
             "DEPLOY: transmuter.curatorRegistry"
@@ -1100,5 +1155,7 @@ contract DeployFullSystem is Script {
         console2.log("CuratorRegistry", address(s.curatorRegistry));
         console2.log("DiscoVaultFactory", address(s.discoFactory));
         console2.log("DiscoVault (flagship)", address(s.discoVault));
+        console2.log("TrancheVaultFactory", address(s.trancheFactory));
+        console2.log("TrancheVault (flagship)", address(s.trancheVault));
     }
 }

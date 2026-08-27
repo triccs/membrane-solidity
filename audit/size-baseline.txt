@@ -105,6 +105,8 @@ Strings	57
 SystemDiscounts	3981
 Tokenfactory	57
 TranchePotAdapter	659
+TrancheVault	16536
+TrancheVaultFactory	19769
 TransientSlot	57
 Transmuter	50789
 TransmuterInvariants	57

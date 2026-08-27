@@ -103,8 +103,8 @@ The curator's FEE stream itself becomes the first loss tranche:
 | VenueVault curator | curatorFeeWad on realized gain (settle) | NONE (gap — add curatorSkin: time-weighted balanceOf(curator) of vault shares, lens + on-chain accumulator) | implicit HWM (gain==0 early-return; lastSettledAssets never lowered) + registry slash (vault-keyed bond, payer not necessarily curator) | RiskManager (fee value) |
 | DiscoVault curator (P2; was "LtvDisco manager" — the per-user manager was DELETED in Stage 1 and this population now lives in the pooled `DiscoVault` template, S5) | `curatorFeeWad` on claimed CDT revenue (`processRevenue`; the historic "managerFee bps on claimed revenue", CDT-denominated by construction) | base L1 accumulator: (registry bond + time-weighted own shares) ÷ managed MBRN TVL | `depositLossIndex` haircuts on the vault's pooled book — genuine principal loss → `settleLoss` → base loss bridge (forfeiture + pro-rata bond slash) | RiskManager (fee value); Lender-class accrues to the VAULT and passes through to end depositors (`claimLenderPoints`/`collect`) |
 | DeploymentVault operator | NONE (keeper fee only, to arbitrary keepers) | none | none | none |
-| Transmuter native manager | transmuterManagerFee DECLARED BUT DEAD (never charged — dormant flow) | none | none (generic waterfall only) | none |
-| Rule vaults (LqBidder etc.) | via CuratorRegistry listing | = VenueVault population | = VenueVault population | = VenueVault population |
+| Transmuter tranche manager (native `transmuterManagerFee` was DECLARED BUT DEAD — DELETED in Stage 1; population now lives in the pooled `TrancheVault` template, S6) | `curatorFeeWad` on REALIZED CDT appreciation at settle (the depositor economics — `total_staked` rebases up via `addRevenue`; base `_settleCuratorLeg` used DIRECTLY since asset==gain token==CDT) | base L1 accumulator: (registry bond + time-weighted own shares) ÷ managed CDT TVL | waterfall haircut on `total_staked` (in place) surfaces as the ρ-quoted `previewSettledBalance` delta → `settle()` → base loss bridge (forfeiture + pro-rata bond slash); base CDT G buffer first-loss absorbs (loss denom == buffer denom) | RiskManager (fee value); Lender-class accrues to the VAULT (`awardLenderRevenue` on exit-realized appreciation) and passes through to end depositors (`claimLenderPoints`/`collect`) |
+| Rule vaults (LqBidder etc.) | via CuratorRegistry listing | = VenueVault population | = VenueVault population | = VenueVault population — NOTE: the ALIGNED generalization of the LqBidder tranche model is `TrancheVault` (S6, full L1-3+G); the zero-discretion LqBidderVault stays as-is beside it (no owner, no fee, no curator — nothing to align) |
 
 Checked and NOT curator-like: RevenueDistributor sinks (set-once wiring,
 no discretion), LtvDisco route/cap voting (self-stake-weighted only).
@@ -157,17 +157,24 @@ attaches to the curator layer above). Options:
       feeless-wrapper decision; only justified if wrapper operators are
       expected to exercise real allocation discretion later.
 
-**P4 — Transmuter native managers — FORK for owner ruling.**
-The declared-but-never-charged `transmuterManagerFee` violates the
-no-dormant-flows ruling on its own. Options:
-  (a) DELETE the dead fee field + setters (the rule-vault layer is the
-      real tranche-manager population and is already covered via P1).
-      RECOMMENDED unless native human tranche-managers are a product
-      goal.
-  (b) WIRE it — charge the fee on managed users' realized appreciation at
-      their touches (the tithe-ledger machinery shows the shape), then
-      apply the full stack. Real build; only worth it if the native
-      manager role is meant to carry AUM.
+**P4 — Transmuter native managers → TrancheVault curators (DONE, S6 2026-08-27).**
+RESOLVED via option (a)+family-template: the dead `transmuterManagerFee`
+field + setters were DELETED in Stage 1, and the tranche-manager
+population now lives in the pooled `TrancheVault` template
+(`contracts/vaults/TrancheVault.sol`, `is AlignedVaultBase`, asset =
+CDT). It generalizes LqBidderVault ("the wrapper IS the depositing
+tranche user") with the full L1-3+G stack: the base L1 accumulator
+replaces any managerSkin lens; waterfall haircuts on `total_staked`
+surface through the ρ-quoted `previewSettledBalance` into `settle()`'s
+loss branch → base bridge (L2 forfeiture + L3 score + `slashOnLoss`);
+the base CDT G buffer genuinely first-loss absorbs (single-token: loss
+denom == buffer denom == CDT). CHOSEN (flagged, and CLEANER than the
+S5 fork): the base GAIN path (`_settleCuratorLeg`) is used DIRECTLY —
+realized CDT appreciation IS the gain — so no parallel revenue leg is
+needed (contrast DiscoVault, whose MBRN principal forced the fork).
+The historic option (b) "wire the native fee on native human managers"
+was NOT taken: native tranche-managers are not a product goal; the
+family template is the whole population.
 
 ## 5. Parameters requiring owner numbers
 
@@ -195,7 +202,7 @@ per-epoch numbers stay OWNER-TBD. Full spec:
 | Drawdown discount cap (L3 floor) | max 75% discount | `OWNER_TBD_DISCOUNT_CAP_WAD = 75e16` | anti-underwater-gambling guard |
 | L3 loss-score DECAY per epoch | 50% | `OWNER_TBD_LOSS_DECAY_WAD = 5e17` (lazy; loop capped at 32 epochs, residual sub-economic) | clean-epoch half-life: full recovery in ~3-4 clean epochs |
 | L3 SLOPE | 5x (1% realized loss ⇒ 5% discount) | `OWNER_TBD_LOSS_SLOPE_WAD = 5e18` | with cap, 15% loss saturates the discount |
-| Fee-buffer scope (G) | curator leg only | SHIPPED in `VenueVault` (S3): curator leg buffered, FIFO epoch buckets, `withdrawBufferedFees` after `VESTING_EPOCHS`; affiliate leg still pays immediately. `DiscoVault` (S5) carries a CDT-denominated twin (`withdrawBufferedCdtFees`, same clock) that VESTS ONLY — no first-loss draw (losses are MBRN, no conversion venue) | alternative: include affiliate leg |
+| Fee-buffer scope (G) | curator leg only | SHIPPED in `VenueVault` (S3): curator leg buffered, FIFO epoch buckets, `withdrawBufferedFees` after `VESTING_EPOCHS`; affiliate leg still pays immediately. `DiscoVault` (S5) carries a CDT-denominated twin (`withdrawBufferedCdtFees`, same clock) that VESTS ONLY — no first-loss draw (losses are MBRN, no conversion venue). `TrancheVault` (S6) uses the base CDT buffer DIRECTLY and it genuinely FIRST-LOSS ABSORBS — loss denom == buffer denom == CDT (the single-token case the base was designed for) | alternative: include affiliate leg |
 
 ## 6. System boundary and the equilibrium strategy (owner framing 2026-08-23)
 
@@ -287,8 +294,49 @@ STAGE STATUS (2026-08-27):
   redemption-INCAPABLE (`redemptionCapable() == false`) so the engine
   walk skips the MBRN-denominated vault it could never serve. Full spec:
   `specs/verbose/03-auxiliary-economic.md` §6.4quinquies; SPEC_MAP rows
-  `DVT.port.*`, `CRG.port.multi_factory_listing`. TrancheVault (S6) is
-  the remaining stage.
+  `DVT.port.*`, `CRG.port.multi_factory_listing`.
+- Stage 6 (TrancheVault, the tranche family template — FINAL): DONE
+  2026-08-27 — `contracts/vaults/TrancheVault.sol` (`is
+  AlignedVaultBase`, asset = CDT, the Transmuter deposit asset):
+  GENERALIZES the zero-discretion LqBidderVault ("the wrapper IS the
+  depositing tranche user") into an ALIGNED curator-managed vault, and
+  is the aligned replacement for the DEAD `transmuterManagerFee` (§4 P4).
+  SINGLE-TOKEN: `asset()==CDT==` deposit AND appreciation currency, so
+  the base GAIN path (`_settleCuratorLeg`) and the CDT G buffer are used
+  DIRECTLY (the buffer genuinely first-loss absorbs — the case the base
+  was designed for; contrast S5's vest-only fork). `_managedTVL` =
+  idle + Σ_side ρ-quoted `previewSettledBalance` (tithe-respecting);
+  waterfall haircuts on `total_staked` surface through `settle()`'s loss
+  branch → inherited bridge; realized CDT appreciation feeds the gain
+  branch. Curator lever: `moveToJunior`/`moveToSenior` (net-zero
+  `requestTrancheUpdate`, vault-is-user auth) + `setVaultSacrifice`
+  (vault-as-depositor Class.Lender r — the tithe knob, distinct from the
+  curator's own RiskManager fee-sacrifice). Lender pass-through:
+  `claimLenderPoints`/`collect` over MBRN (distinct from the CDT asset —
+  cleanest same-token separation of the three families); PointsSystem +
+  Transmuter + SacrificeLedger all UNCHANGED (delta 0). `TrancheVaultFactory`
+  (DiscoVaultFactory shape) lists via a THIRD `addFactory` approval;
+  redemption-INCAPABLE (CDT-denominated). Full spec:
+  `specs/verbose/03-auxiliary-economic.md` §6.4sexies; SPEC_MAP rows
+  `TVT.port.*`.
+
+CONSOLIDATION COMPLETE (2026-08-27). All three named wrapper families
+are live from audited templates, each inheriting the SAME `AlignedVaultBase`
+L1-3+G surface and each carrying the Lender-points PASS-THROUGH obligation:
+- **VenueVault** (S3) — protocol venue wrappers; asset = CDT/USDC; gains
+  realize in the deposit asset; base gain flow + declaredRate protocol split.
+- **DiscoVault** (S5) — pooled LtvDisco backing; asset = MBRN, revenue = CDT
+  (TWO tokens) → parallel CDT revenue leg, CDT buffer VEST-ONLY.
+- **TrancheVault** (S6) — Transmuter tranche management; asset = CDT (SINGLE
+  token) → base gain flow direct, CDT buffer first-loss absorbs.
+Per-user management is DELETED from the base organs: the LtvDisco manager
+field + fees (Stage 1) and the Transmuter `transmuterManager` + its dead fee
+(Stage 1). L1-3+G apply once, uniformly, at the family layer. STILL OPEN (the
+only remaining thread): the §5 per-epoch parameters (K, skin floor/cap,
+discount cap, loss decay/slope) ship as `OWNER_TBD_*` placeholders in
+`contracts/PointsSystem.sol` and remain OWNER-TBD — the owner rules the numbers
+before launch. Nothing in the family layer blocks on them (they are read live
+from PointsSystem, not baked into the templates).
 
 ## 7. Explicitly out of scope (structural, not incentive)
 

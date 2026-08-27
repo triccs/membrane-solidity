@@ -232,6 +232,9 @@
     "IPointsEpochClaim": [
       "PointsSystem"
     ],
+    "IPointsDepositor": [
+      "PointsSystem"
+    ],
     "IRedemptionServedAsset": [
       "RedemptionEngine"
     ],
@@ -320,7 +323,8 @@
       "VenueVaultFactory"
     ],
     "IVaultRedemptionCapable": [
-      "DiscoVault"
+      "DiscoVault",
+      "TrancheVault"
     ],
     "ISacrificeLedger": [
       "SacrificeLedger"
