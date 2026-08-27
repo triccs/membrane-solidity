@@ -105,11 +105,11 @@
     "ICuratorRegistryMin": [
       "CuratorRegistry"
     ],
-    "ICuratorVault": [
-      "CuratorVault"
+    "IVenueVault": [
+      "VenueVault"
     ],
-    "ICuratorVaultNetViews": [
-      "CuratorVault"
+    "IVenueVaultNetViews": [
+      "VenueVault"
     ],
     "IDebtAuctionStarter": [
       "Auction"
@@ -139,7 +139,7 @@
       "LtvDisco"
     ],
     "IFactoryView": [
-      "CuratorVaultFactory"
+      "VenueVaultFactory"
     ],
     "ILiqQueueLiquidate": [
       "LiqQueue"
@@ -223,6 +223,9 @@
     "IPointsDebtSource": [
       "PointsSystem"
     ],
+    "IPointsLossReport": [
+      "PointsSystem"
+    ],
     "IRedemptionServedAsset": [
       "RedemptionEngine"
     ],
@@ -292,6 +295,9 @@
     "IUsdcCustody": [
       "UsdcCustody"
     ],
+    "IVaultCurator": [
+      "VenueVault"
+    ],
     "IVaultInit": [
       "DeploymentVault4626",
       "DeploymentVaultAaveV3",
@@ -305,7 +311,7 @@
       "VolatilityTracker"
     ],
     "IVaultRegistryMin": [
-      "CuratorVaultFactory"
+      "VenueVaultFactory"
     ],
     "ISacrificeLedger": [
       "SacrificeLedger"

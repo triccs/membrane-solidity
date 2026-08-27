@@ -3,13 +3,13 @@ pragma solidity ^0.8.24;
 
 import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
 
-import {CuratorVault} from "../CuratorVault.sol";
+import {VenueVault} from "../VenueVault.sol";
 
 /// @title  RotationStrategist  (W7 Template 1 — deployment-rotation rule vault)
-/// @notice A zero-discretion ALLOCATOR for a standard `CuratorVault`. Wired as
+/// @notice A zero-discretion ALLOCATOR for a standard `VenueVault`. Wired as
 ///         the vault's allocator (`setIsAllocator`), it turns the vault into a
 ///         rule-based venue-rotation vault WITHOUT any change to the frozen
-///         `CuratorVault` core — the automation lives entirely here (HP-58(1),
+///         `VenueVault` core — the automation lives entirely here (HP-58(1),
 ///         `docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md` §A12). PORT-ONLY (N4).
 ///
 ///         ── ZERO-DISCRETION RULE (HP-55/56) ──
@@ -24,7 +24,7 @@ import {CuratorVault} from "../CuratorVault.sol";
 ///         (`convertToAssets(1e18)`), computes the TRAILING REALIZED yield of
 ///         each venue since the last snapshot, and shifts capital from the
 ///         WORST-performing venue toward the BEST-performing one via
-///         `CuratorVault.reallocate(...)` — always within the vault's per-venue
+///         `VenueVault.reallocate(...)` — always within the vault's per-venue
 ///         caps and never exceeding the source venue's instant liquidity, so
 ///         the vault's net-zero reallocation invariant always holds. The move
 ///         is bounded to `maxShiftBps` of total deployed capital per crank and
@@ -39,8 +39,8 @@ contract RotationStrategist {
     // Immutable rule parameters (set once, no setters — HP-55)
     // =================================================================
 
-    /// @notice The CuratorVault this strategist allocates for. Immutable.
-    CuratorVault public immutable vault;
+    /// @notice The VenueVault this strategist allocates for. Immutable.
+    VenueVault public immutable vault;
 
     /// @notice Rebalance cadence — minimum seconds between `rotate()` calls.
     uint64 public immutable cadence;
@@ -97,7 +97,7 @@ contract RotationStrategist {
     // Constructor — the ONLY place rule parameters are set
     // =================================================================
 
-    constructor(CuratorVault vault_, address[] memory venues_, uint64 cadence_, uint256 maxShiftBps_) {
+    constructor(VenueVault vault_, address[] memory venues_, uint64 cadence_, uint256 maxShiftBps_) {
         if (venues_.length < 2) revert NoVenues();
         require(address(vault_) != address(0), "vault=0");
         require(cadence_ > 0, "cadence=0");
@@ -186,9 +186,9 @@ contract RotationStrategist {
         if (amount == 0) revert NoProfitableShift();
 
         // [4] Reallocate: worst DOWN by `amount`, best UP by `amount`.
-        CuratorVault.Reallocation[] memory rz = new CuratorVault.Reallocation[](2);
-        rz[0] = CuratorVault.Reallocation({venue: worst, targetAssets: _venuePos(worst) - amount});
-        rz[1] = CuratorVault.Reallocation({venue: best, targetAssets: _venuePos(best) + amount});
+        VenueVault.Reallocation[] memory rz = new VenueVault.Reallocation[](2);
+        rz[0] = VenueVault.Reallocation({venue: worst, targetAssets: _venuePos(worst) - amount});
+        rz[1] = VenueVault.Reallocation({venue: best, targetAssets: _venuePos(best) + amount});
         vault.reallocate(rz);
 
         // [5] Commit: re-baseline snapshots, advance the cadence clock + record.

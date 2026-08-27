@@ -6,15 +6,15 @@ import {Test} from "forge-std/Test.sol";
 import {RuleVaultFactory, LqBidderDeployer} from
     "../contracts/vaults/rulevaults/RuleVaultFactory.sol";
 import {LqBidderVault} from "../contracts/vaults/rulevaults/LqBidderVault.sol";
-import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
-import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
-import {MockToken} from "./CuratorVault.t.sol";
+import {VenueVaultFactory} from "../contracts/VenueVaultFactory.sol";
+import {VenueVault} from "../contracts/vaults/VenueVault.sol";
+import {MockToken} from "./VenueVault.t.sol";
 
 /// @title  RuleVaultFactory (W7 — factory recognition for rule vaults)
 /// @notice The factory is a BEHAVIOR-PRESERVING SUPERSET of
-///         `CuratorVaultFactory`. Tests: the split `LqBidderDeployer` wiring
+///         `VenueVaultFactory`. Tests: the split `LqBidderDeployer` wiring
 ///         and its CREATE2 prediction, LqBidder minting + the SHARED
-///         `isCuratorVault` / `isFactoryVault` recognition set that
+///         `isVenueVault` / `isFactoryVault` recognition set that
 ///         `CuratorRegistry.list()` gates on, dual enumeration
 ///         (`allVaults` vs `allLqBidderVaults`), the inherited curator-vault
 ///         path staying byte-identical, and param/salt rejection.
@@ -79,8 +79,8 @@ contract RuleVaultFactoryTest is Test {
         });
     }
 
-    function _curatorParams() internal view returns (CuratorVault.CoreParams memory) {
-        return CuratorVault.CoreParams({
+    function _curatorParams() internal view returns (VenueVault.CoreParams memory) {
+        return VenueVault.CoreParams({
             owner: OWNER,
             asset: address(cdt),
             name: "Curator CDT Vault",
@@ -123,7 +123,7 @@ contract RuleVaultFactoryTest is Test {
         assertGt(vault.code.length, 0, "no template code deployed");
 
         // SHARED recognition set — this is the whole point of the superset.
-        assertTrue(factory.isCuratorVault(vault), "not in the recognition set");
+        assertTrue(factory.isVenueVault(vault), "not in the recognition set");
         assertTrue(factory.isFactoryVault(vault), "CuratorRegistry gate would reject it");
 
         // Dual enumeration: the shared list AND the LqBidder-specific list.
@@ -174,7 +174,7 @@ contract RuleVaultFactoryTest is Test {
         address v2 = factory.createLqBidderVault(_lqParams(), bytes32(uint256(2)));
 
         assertTrue(v1 != v2, "salt did not change the address");
-        assertTrue(factory.isCuratorVault(v1) && factory.isCuratorVault(v2));
+        assertTrue(factory.isVenueVault(v1) && factory.isVenueVault(v2));
         assertEq(factory.allLqBidderVaultsLength(), 2);
         assertEq(factory.allLqBidderVaults(0), v1);
         assertEq(factory.allLqBidderVaults(1), v2);
@@ -184,7 +184,7 @@ contract RuleVaultFactoryTest is Test {
     function test_Recognition_UnmintedAddressIsNotRecognized() public {
         // A LqBidderVault deployed OUTSIDE the factory must not be listable.
         LqBidderVault rogue = new LqBidderVault(_lqParams());
-        assertFalse(factory.isCuratorVault(address(rogue)), "rogue vault recognized");
+        assertFalse(factory.isVenueVault(address(rogue)), "rogue vault recognized");
         assertFalse(factory.isFactoryVault(address(rogue)));
         assertFalse(factory.isFactoryVault(address(0xBEEF)));
         assertEq(factory.allVaultsLength(), 0);
@@ -291,9 +291,9 @@ contract RuleVaultFactoryTest is Test {
 
     function test_InheritedCuratorPath_StillMintsAndRecognizes() public {
         vm.prank(CREATOR);
-        address cv = factory.createCuratorVault(_curatorParams(), bytes32(uint256(5)));
+        address cv = factory.createVenueVault(_curatorParams(), bytes32(uint256(5)));
 
-        assertTrue(factory.isCuratorVault(cv));
+        assertTrue(factory.isVenueVault(cv));
         assertTrue(factory.isFactoryVault(cv));
         assertEq(factory.allVaultsLength(), 1);
         assertEq(factory.allVaults(0), cv);
@@ -301,7 +301,7 @@ contract RuleVaultFactoryTest is Test {
         assertEq(factory.allLqBidderVaultsLength(), 0, "curator vault leaked into LQ list");
 
         // Constructor wiring landed on the audited template unchanged.
-        CuratorVault v = CuratorVault(cv);
+        VenueVault v = VenueVault(cv);
         assertEq(v.owner(), OWNER);
         assertEq(v.asset(), address(cdt));
         assertEq(address(v.registry()), REGISTRY);
@@ -310,32 +310,32 @@ contract RuleVaultFactoryTest is Test {
         assertEq(v.bufferTargetWad(), 1e17);
     }
 
-    /// @dev BYTE-IDENTICAL: the superset must mint the same `CuratorVault`
+    /// @dev BYTE-IDENTICAL: the superset must mint the same `VenueVault`
     ///      runtime code (and at the same CREATE2 address) as the base factory
     ///      would — the "zero behavior change" claim in the contract NatSpec.
     function test_InheritedCuratorPath_IsByteIdenticalToTheBaseFactory() public {
-        CuratorVaultFactory base = new CuratorVaultFactory();
+        VenueVaultFactory base = new VenueVaultFactory();
         bytes32 salt = keccak256("same-salt");
 
-        address viaBase = base.createCuratorVault(_curatorParams(), salt);
-        address viaSuperset = factory.createCuratorVault(_curatorParams(), salt);
+        address viaBase = base.createVenueVault(_curatorParams(), salt);
+        address viaSuperset = factory.createVenueVault(_curatorParams(), salt);
 
         assertEq(
             keccak256(viaSuperset.code), keccak256(viaBase.code), "template code diverged"
         );
         // Same init-code hash + same salt ⇒ both factories predict identically.
         assertEq(
-            factory.predictCuratorVault(_curatorParams(), salt),
+            factory.predictVenueVault(_curatorParams(), salt),
             viaSuperset,
             "superset prediction diverged"
         );
-        assertEq(base.predictCuratorVault(_curatorParams(), salt), viaBase);
+        assertEq(base.predictVenueVault(_curatorParams(), salt), viaBase);
     }
 
     function test_MixedMinting_SharesOneRecognitionSetButTwoEnumerations() public {
-        address cv = factory.createCuratorVault(_curatorParams(), bytes32(uint256(1)));
+        address cv = factory.createVenueVault(_curatorParams(), bytes32(uint256(1)));
         address lq = factory.createLqBidderVault(_lqParams(), bytes32(uint256(2)));
-        address cv2 = factory.createCuratorVault(_curatorParams(), bytes32(uint256(3)));
+        address cv2 = factory.createVenueVault(_curatorParams(), bytes32(uint256(3)));
 
         assertEq(factory.allVaultsLength(), 3, "shared enumeration wrong");
         assertEq(factory.allVaults(0), cv);

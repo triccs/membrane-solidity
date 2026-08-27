@@ -972,8 +972,8 @@ oracle calls — every feeder is already CDT-denominated at its source.
 | `Lender` | LtvDisco depositor revenue residual | `LtvDisco.sol` `_claimRevenueInternal` STEP 3 (`LtvDisco.sol:1399-1426`) | `awardLenderRevenue(lender, dollarValue)` (`PointsSystem.sol:357-362`) | Yes |
 | `Lender` | Transmuter realized tranche share-price appreciation at exit (owner ruling 2026-08-20, POINTS ONLY) | `Transmuter.sol._realizeAppreciation` (§6.2bis; full spec `specs/verbose/02-tranche-disco-revenue.md` §3.3bis) | `awardLenderRevenue(depositor, realized)` + `awardAffiliateFee(affiliate, realized × fee, Class.Lender)` per registered affiliate | Yes — plus the SEPARATE continuous sacrifice-settlement award at every touch point (`02-tranche-disco-revenue.md` §3.3ter) |
 | ~~`RiskManager`~~ | ~~LtvDisco manager fee~~ | **DELETED** — `awardManagerFee` removed from PointsSystem AND `IPointsAwardable` (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 — per-user manager machinery removed from the base organs) | ~~`awardManagerFee`~~ | — |
-| `RiskManager` | curator fee settled by a listed `CuratorVault`, shaped by the S2 alignment layer (§6.4ter) | `CuratorVault.settleProtocolPayment` curator leg (§10.1 in `specs/verbose/00-protocol-architecture.md`) | `awardCuratorFee(curator, dollarValue, skinRatioWad, gainRatioWad)` — 4-arg since 2026-08-26 (S2) | Yes — applied AFTER the L1 skin multiplier and L3 loss discount |
-| `RiskManager` | curator's OWN affiliate leg, a declared share of the curator's own fee (owner ruling 2026-08-20) | `CuratorVault.settleProtocolPayment` affiliate leg (`CuratorVault.sol:569-604`, §6.2bis) | `awardAffiliateFee(affiliate, affCut × scale, Class.RiskManager)` | Yes |
+| `RiskManager` | curator fee settled by a listed `VenueVault`, shaped by the S2 alignment layer (§6.4ter) | `VenueVault.settleProtocolPayment` curator leg (§10.1 in `specs/verbose/00-protocol-architecture.md`) | `awardCuratorFee(curator, dollarValue, skinRatioWad, gainRatioWad)` — 4-arg since 2026-08-26 (S2) | Yes — applied AFTER the L1 skin multiplier and L3 loss discount |
+| `RiskManager` | curator's OWN affiliate leg, a declared share of the curator's own fee (owner ruling 2026-08-20) | `VenueVault.settleProtocolPayment` affiliate leg (`VenueVault.sol:569-604`, §6.2bis) | `awardAffiliateFee(affiliate, affCut × scale, Class.RiskManager)` | Yes |
 
 `RiskManager` now accrues ONLY via `awardCuratorFee` (bonded curators)
 plus RiskManager-class affiliate legs (owner ruling 2026-08-19: "curator
@@ -1010,7 +1010,7 @@ formerly-hypothetical call sites are now LIVE (§6.2bis):
 interest slice and passes `Class.Borrower`; `Transmuter._realizeAppreciation`
 pays no funds at all (POINTS ONLY) but passes `Class.Lender` for a
 depositor's realized tranche appreciation. `curatorRegistry.isListed`
-covers a third, non-immutable case: a listed `CuratorVault` reporting
+covers a third, non-immutable case: a listed `VenueVault` reporting
 its own affiliate's cut of the curator's fee, `Class.RiskManager`.
 
 **`awardCuratorFee(curator, dollarValue, skinRatioWad, gainRatioWad)`**
@@ -1018,31 +1018,34 @@ its own affiliate's cut of the curator's fee, `Class.RiskManager`.
 `RiskManager` weight for a curator's settled protocol fee, shaped by
 the L1 skin multiplier and the L3 realized-loss discount before the
 sacrifice multiplier — full mechanics in §6.4ter. Auth is
-`curatorRegistry.isListed(msg.sender)` — any `CuratorVault` the
+`curatorRegistry.isListed(msg.sender)` — any `VenueVault` the
 `CuratorRegistry` lists may report its own curator's fee, the same
 owner-audited-template trust root the redemption walk already relies
 on. Reverts `NotListedVault` if the registry is unwired
-(`address(0)`) or the caller is not listed. The same trust root
-gates the new **`reportCuratorLoss(curator, lossRatioWad)`** (L2
-forfeiture + L3 loss accrual, §6.4ter). See §10.1 in
-`specs/verbose/00-protocol-architecture.md` for the vault-side call
-site (`CuratorVault.settleProtocolPayment`, HP-2 three-way fee split)
-— which passes compat placeholders `(skin = SKIN_FLOOR, gain = 0)`
-with a `TODO(S3)` until the family templates measure real skin.
+(`address(0)`) or the caller is not listed. **`reportCuratorLoss(curator,
+lossRatioWad)`** (L2 forfeiture + L3 loss accrual, §6.4ter) is gated by
+the same listed-vault trust root PLUS the `curatorRegistry` itself
+(so the redemption-incident `slash()` path can forfeit points). See
+§10.1 in `specs/verbose/00-protocol-architecture.md` for the vault-side
+call site (`VenueVault.settleProtocolPayment`, HP-2 three-way fee
+split) — which as of S3 (2026-08-27) passes the HONEST
+`(skinRatioWad, gainRatioWad)` (time-weighted own-share + bond over
+managed TVL; realized gain over managed TVL), the `TODO(S3)`
+placeholder deleted.
 
 Every award hook is best-effort from the caller's side: LtvDisco hooks,
 `Cdp.forwardInterestRevenue`'s per-row affiliate award, EVERY
 `Transmuter._realizeAppreciation` award (depositor and each affiliate
-row, individually), and `CuratorVault`'s `awardCuratorFee` /
+row, individually), and `VenueVault`'s `awardCuratorFee` /
 `awardAffiliateFee` calls are all wrapped in `try/catch` and never
 revert the underlying revenue/payment flow. LtvDisco emits
 `PointsCreditFailed(user, amount, isManager)` on failure
 (`LtvDisco.sol:1352-1354, 1389-1391`) — the event is retained but
 `isManager` is now ALWAYS `false` (the manager leg is DELETED per
-docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23); `CuratorVault`
-silently swallows
-the failure (`CuratorVault.sol:596-603`) since both fee legs have
-already paid regardless of whether points credit succeeds; Cdp swallows
+docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23); `VenueVault`
+silently swallows the failure since the affiliate leg has already paid
+and the curator leg has already been buffered (G) regardless of whether
+points credit succeeds; Cdp swallows
 per-row failures inside `forwardInterestRevenue`'s own outer
 `try/catch` (a failure there burns the WHOLE slice, §2.A.4 in
 `01-credit-core.md`, not just the affiliate cut); Transmuter swallows
@@ -1061,11 +1064,11 @@ surface that previously registered but never paid:
 |---|---|---|---|---|
 | `Cdp` | `forwardInterestRevenue` affiliate carve: each `_affiliations[pid]` row takes its own fee rate of the interest slice, registration-order clamped to `affiliateFeeMax` | YES — direct CDT `Tokenfactory.send` | `Borrower` | `01-credit-core.md` §2.A.4/§2.A.8 |
 | `Transmuter` | `_realizeAppreciation`: realized tranche share-price appreciation at exit, prorated by cost basis | **NO — points only**, by design (funding it from principal was rejected, see `Transmuter.sol:1430-1474`) | `Lender` | `02-tranche-disco-revenue.md` §3.3bis |
-| `CuratorVault` | curator-declared `curatorAffiliate` takes `curatorAffiliateShareWad` OF THE CURATOR'S OWN fee leg, set via `setCuratorAffiliate` (immediate, no gate — §A4 curator splits are not limitable) | YES — deposit-asset `safeTransfer`, out of the curator's own cut, never the protocol or user cuts | `RiskManager` | `00-protocol-architecture.md` §10.1 |
+| `VenueVault` | curator-declared `curatorAffiliate` takes `curatorAffiliateShareWad` OF THE CURATOR'S OWN fee leg, set via `setCuratorAffiliate` (immediate, no gate — §A4 curator splits are not limitable) | YES — deposit-asset `safeTransfer`, out of the curator's own cut, never the protocol or user cuts | `RiskManager` | `00-protocol-architecture.md` §10.1 |
 
 LtvDisco's affiliate mechanism (`_claimRevenueInternal` STEP 3, §6.2
 above) predates this ruling and is unchanged — it was already live,
-already paid, already pointed. The `Cdp`/`Transmuter`/`CuratorVault`
+already paid, already pointed. The `Cdp`/`Transmuter`/`VenueVault`
 rows are what the ruling closed. Also closed the same day:
 `LtvDisco.depositOnBehalf` now registers its passed `affiliate` for the
 recipient instead of silently dropping it (see
@@ -1259,13 +1262,13 @@ argument below for the one award path that has no fee leg to donate.
 
 **The atomic-consistency argument — why no gate is needed.** Every
 fee-backed award hook is called by a payer contract (LtvDisco, Cdp,
-Transmuter, or a listed CuratorVault) in the SAME transaction — often
+Transmuter, or a listed VenueVault) in the SAME transaction — often
 the SAME internal call — that both (a) moves the fee, paying the
 payee `(1 − r)` of it and redirecting the `r` share into the payee's
 own yield pool (§6.2bis above; mechanics in `02-tranche-disco-
 revenue.md` §4.2bis for LtvDisco and §3.3ter for Transmuter,
 `01-credit-core.md` §2.A.4 for Cdp, `00-protocol-architecture.md`
-§10.1 for CuratorVault), and (b) awards the FULL pre-sacrifice
+§10.1 for VenueVault), and (b) awards the FULL pre-sacrifice
 `dollarValue` to `PointsSystem`, which applies the SAME `r`
 internally via `_accrueFee`. Both reads of
 `sacrificeRatioWad[user][class_]` happen inside one transaction
@@ -1282,7 +1285,7 @@ elect a bad `r` for themselves.
 protocol account — see each organ's own spec for the mechanics:
 LtvDisco folds sacrificed CDT back into `revenuePoolOf[asset]` (STEP
 3.5); Cdp lets the sacrificed share ride the `residual` sent to the
-`RevenueDistributor`; CuratorVault simply does not debit `idleLedger`
+`RevenueDistributor`; VenueVault simply does not debit `idleLedger`
 for the sacrificed share, so it stays in `totalAssets()` and backs the
 share price; Transmuter burns VT worth the sacrificed value without
 touching `total_staked`, raising the per-share rate for every other
@@ -1368,12 +1371,24 @@ Live value view: `currentLossScore(curator)`.
 `× (1e18 − g)/1e18` → sacrifice `× (1 + r)` inside `_accrueFee`. The
 pre-sacrifice shaped weight never exceeds `dollarValue × 2` (⟦PS-inv7⟧).
 
-**Call-site status (S2):** `CuratorVault.settleProtocolPayment` passes
-`(curatorNet × scale, TODO_S3_SKIN_FLOOR_WAD = 1e16, 0)` — every
-curator gets the same floor multiplier (~1.316x), so pro-rata shares
-among curators are unchanged (neutral-ish), no L3 earn-back flows
-through this path yet, and L2 vesting applies in full. The family
-templates (S3+) wire real time-weighted skin and realized gain ratios.
+**Call-site status (S3, 2026-08-27):** `VenueVault.settleProtocolPayment`
+now passes the HONEST measurements — `(curatorNet × scale,
+skinRatioWad, gainRatioWad)`. `skinRatioWad =
+(CuratorRegistry.bondOf(vault) + time-weighted own-share value) ÷
+managed TVL`, normalized to 1e18 (owner ruling 2026-08-26: bond and
+own-shares are interchangeable capital); the own-share value comes from
+an O(1) sliding-window (`SKIN_WINDOW_S = 90d`) time-weighted-average
+accumulator checkpointed on every mint/burn touching the curator, so a
+wash deposit just before settle counts for ~nothing. `gainRatioWad =
+realized gain ÷ managed TVL` (the L3 earn-back). The `TODO_S3` floor
+placeholder is DELETED. L2 vesting still applies in full. The loss
+side is wired too: a realized settle-loss (`totalAssets <
+lastSettledAssets`) calls `PointsSystem.reportCuratorLoss(curator,
+lossRatio)` and `CuratorRegistry.slashOnLoss(vault, lossRatio)` (bond
+bleeds pro-rata), after the fee-first-loss buffer (G) absorbs the loss
+ahead of user principal. Both cross-organ calls are best-effort
+(try/catch) so a permissionless settle never bricks. DiscoVault and
+TrancheVault inherit this call-site next.
 
 ### 6.5 Auth model — immutables, one-shot, no owner
 
@@ -1785,7 +1800,7 @@ The `manager` param is DELETED (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED
 
 `submitDeposit` forwards into Disco synchronously when either of the two address params is non-zero. The deposit's `disco_deposit_id_set` flag is the linchpin of the clawback predicate (§4.4).
 
-### 9.5 PointsSystem ← {CDP, LtvDisco, Transmuter, listed CuratorVaults}, PointsSystem → VolatilityTracker
+### 9.5 PointsSystem ← {CDP, LtvDisco, Transmuter, listed VenueVaults}, PointsSystem → VolatilityTracker
 
 **REWORKED 2026-08-19, widened 2026-08-20 ("no dormant flows").** Three
 immutable one-shot peers plus one open-ended trust-rooted set call into
@@ -1801,7 +1816,7 @@ docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23);
 from `_realizeAppreciation` on every share-burning exit
 (`exitVault`/`drawForLiquidation`/`repayUserDebt`), `Class.Lender`,
 POINTS ONLY (no funds move on this call site — §6.2bis); any
-`CuratorRegistry`-listed `CuratorVault` calls `awardCuratorFee` AND
+`CuratorRegistry`-listed `VenueVault` calls `awardCuratorFee` AND
 (new) `awardAffiliateFee` with `Class.RiskManager` from
 `settleProtocolPayment`'s two fee legs. Every call site is
 `try/catch`-wrapped by the caller (§6.2/§6.2bis, §6.3) so a

@@ -2589,8 +2589,8 @@ Flat list — `ID | statement | affected | difficulty`.
 (`contracts/interfaces/ITransmuterDrawTracker.sol`) — the W2/W4 seam for the
 deployment-vault honey-pot model (`docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md`
 HP-12/13/14/23/51). PORT-ONLY: no Rust analogue. Tests:
-`test/TransmuterDrawTracker.t.sol` (16). Consumer: `CuratorVault.rebalanceBuffer`
-(`contracts/vaults/CuratorVault.sol:553`).
+`test/TransmuterDrawTracker.t.sol` (16). Consumer: `VenueVault.rebalanceBuffer`
+(`contracts/vaults/VenueVault.sol:553`).
 
 ### 9.1 State
 

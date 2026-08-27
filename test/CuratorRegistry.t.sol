@@ -633,6 +633,102 @@ contract CuratorRegistryTest is Test {
     }
 
     // ================================================================
+    // slashOnLoss (S3 allocation-loss bridge) + slash() points forfeiture
+    // ================================================================
+
+    function test_SlashOnLoss_OnlyTheVaultItself() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 1_000e18);
+        vm.prank(address(0xBAD));
+        vm.expectRevert(
+            abi.encodeWithSelector(CuratorRegistry.NotVault.selector, address(0xBAD), VAULT)
+        );
+        reg.slashOnLoss(VAULT, 1e17);
+    }
+
+    function test_SlashOnLoss_RejectsUnlisted() public {
+        _init(ENGINE);
+        vm.prank(VAULT); // factory-recognized but never listed
+        vm.expectRevert(
+            abi.encodeWithSelector(CuratorRegistry.NotListedError.selector, VAULT)
+        );
+        reg.slashOnLoss(VAULT, 1e17);
+    }
+
+    /// @notice Pro-rata: slashed = bond x lossRatio (no 10% incident cap —
+    ///         allocation losses bleed the bond exactly as share capital).
+    function test_SlashOnLoss_ProRataRoutesAndResetsRamp() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 1_000e18);
+        vm.warp(block.timestamp + 90 days);
+        assertEq(reg.rampOf(VAULT), 1e18);
+
+        vm.prank(VAULT);
+        uint256 slashed = reg.slashOnLoss(VAULT, 2e17); // 20% loss
+        assertEq(slashed, 200e18, "bond x ratio");
+        assertEq(reg.bondOf(VAULT), 800e18);
+        assertEq(reg.totalBonded(), 800e18);
+        assertEq(cdt.balanceOf(address(revdist)), 200e18, "CDT routed to revdist");
+        assertEq(revdist.lastAsset(), SERVED_DENOM, "attributed under the served denom");
+        assertEq(reg.rampOf(VAULT), 0, "any slash resets the ramp");
+        assertEq(cdt.balanceOf(address(reg)), reg.totalBonded(), "bond conservation");
+    }
+
+    function test_SlashOnLoss_RatioClampedAtWad() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 100e18);
+        vm.prank(VAULT);
+        uint256 slashed = reg.slashOnLoss(VAULT, 3e18); // >100% clamps to all
+        assertEq(slashed, 100e18);
+        assertEq(reg.bondOf(VAULT), 0);
+    }
+
+    function test_SlashOnLoss_ZeroBondNoRevert() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+        vm.prank(VAULT);
+        assertEq(reg.slashOnLoss(VAULT, 5e17), 0);
+        assertEq(revdist.callCount(), 0);
+    }
+
+    /// @notice The redemption-incident slash() forfeits the curator's points:
+    ///         it resolves vault -> curator and reports lossRatio 0 (pure
+    ///         forfeiture) to the wired PointsSystem.
+    function test_Slash_FiresPointsForfeiture() public {
+        _init(ENGINE);
+        MockPointsSink pts = new MockPointsSink();
+        vm.prank(OWNER);
+        reg.setPointsSystem(address(pts));
+
+        // A vault with a curator() getter (the IVaultCurator probe target).
+        MockCuratorVaultShell shell = new MockCuratorVaultShell(address(0xC0));
+        factory.setVault(address(shell), true);
+        _listBonded(address(shell), 1_000e18);
+
+        vm.prank(ENGINE);
+        reg.slash(address(shell), 10e18);
+
+        assertEq(pts.calls(), 1, "reportCuratorLoss fired");
+        assertEq(pts.lastCurator(), address(0xC0), "resolved via curator()");
+        assertEq(pts.lastRatio(), 0, "pure forfeiture signal");
+    }
+
+    /// @notice A bare-address vault (no curator() code) skips the points
+    ///         report but the slash itself is untouched — liveness is sacred.
+    function test_Slash_PointsProbeFailureNeverBricksSlash() public {
+        _init(ENGINE);
+        MockPointsSink pts = new MockPointsSink();
+        vm.prank(OWNER);
+        reg.setPointsSystem(address(pts));
+        _listBonded(VAULT, 1_000e18); // bare address, no curator() to probe
+
+        vm.prank(ENGINE);
+        uint256 slashed = reg.slash(VAULT, 10e18);
+        assertEq(slashed, 10e18, "slash proceeds");
+        assertEq(pts.calls(), 0, "probe failed silently, no report");
+    }
+
+    // ================================================================
     // Bond conservation invariant across a slash
     // ================================================================
 
@@ -743,6 +839,28 @@ contract CuratorRegistryTest is Test {
 
         // Only the exposed vault sets the rate; the CDT vault is skipped.
         assertEq(reg.avoidanceRate(), reg.realizedRate(VAULT));
+    }
+}
+
+/// @dev PointsSystem loss-report sink for the slash forfeiture wiring.
+contract MockPointsSink {
+    address public lastCurator;
+    uint256 public lastRatio;
+    uint256 public calls;
+
+    function reportCuratorLoss(address curator, uint256 lossRatioWad) external {
+        lastCurator = curator;
+        lastRatio = lossRatioWad;
+        calls++;
+    }
+}
+
+/// @dev Minimal vault shell exposing curator() for the IVaultCurator probe.
+contract MockCuratorVaultShell {
+    address public immutable curator;
+
+    constructor(address c) {
+        curator = c;
     }
 }
 

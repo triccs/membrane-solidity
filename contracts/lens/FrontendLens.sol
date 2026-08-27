@@ -116,14 +116,14 @@ interface ILtvDiscoClaimViews {
         );
 }
 
-/// @title  ICuratorVaultNetViews
-/// @notice Minimal read slice of `contracts/vaults/CuratorVault.sol` needed to
+/// @title  IVenueVaultNetViews
+/// @notice Minimal read slice of `contracts/vaults/VenueVault.sol` needed to
 ///         mirror `settleProtocolPayment` (:509-643) as a pure view. All public
 ///         getters; line refs inline.
-interface ICuratorVaultNetViews {
+interface IVenueVaultNetViews {
     function previewRedeem(uint256 shares) external view returns (uint256); // OZ ERC4626
     function totalSupply() external view returns (uint256); // OZ ERC20
-    function totalAssets() external view returns (uint256); // CuratorVault.sol:355
+    function totalAssets() external view returns (uint256); // VenueVault.sol:355
     function lastSettledAssets() external view returns (uint256); // :166
     function curator() external view returns (address); // :122
     function curatorFeeWad() external view returns (uint256); // :177
@@ -131,8 +131,8 @@ interface ICuratorVaultNetViews {
 }
 
 /// @title  ICuratorRegistryDeclaredRateLens
-/// @notice The registry's declared protocol-rate seam, exactly as CuratorVault
-///         reads it (CuratorVault.sol:26-27, :515).
+/// @notice The registry's declared protocol-rate seam, exactly as VenueVault
+///         reads it (VenueVault.sol:26-27, :515).
 interface ICuratorRegistryDeclaredRateLens {
     function declaredRate(address vault) external view returns (uint256 rateWad);
 }
@@ -498,7 +498,7 @@ contract FrontendLens {
     }
 
     // -----------------------------------------------------------------
-    // CuratorVault net-of-pending redeem preview (withdrawable amount)
+    // VenueVault net-of-pending redeem preview (withdrawable amount)
     // -----------------------------------------------------------------
 
     /// @notice `previewRedeem(shares)` net of the protocol+curator fee legs that
@@ -508,7 +508,7 @@ contract FrontendLens {
     ///         price at settle time; this nets both unsettled legs.
     /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded
     ///         from parity audits. `pendingProtocolCut` mirrors the cut math in
-    ///         `settleProtocolPayment` (CuratorVault.sol:511-523) EXACTLY —
+    ///         `settleProtocolPayment` (VenueVault.sol:511-523) EXACTLY —
     ///         `gain = zeroFloorSub(totalAssets, lastSettledAssets)`,
     ///         `protocolPay = gain·declaredRate/WAD`,
     ///         `curatorPay = curator==0 ? 0 : gain·curatorFeeWad/WAD` capped at
@@ -547,18 +547,18 @@ contract FrontendLens {
     /// @return pendingProtocolCut shares' pro-rata slice of the unsettled
     ///                            protocol+curator legs (floor).
     /// @return netAssets         `grossAssets − pendingProtocolCut` (zero-floored).
-    function curatorVaultNetRedeem(address vault, uint256 shares)
+    function venueVaultNetRedeem(address vault, uint256 shares)
         external
         view
         returns (uint256 grossAssets, uint256 pendingProtocolCut, uint256 netAssets)
     {
-        ICuratorVaultNetViews v = ICuratorVaultNetViews(vault);
+        IVenueVaultNetViews v = IVenueVaultNetViews(vault);
         grossAssets = v.previewRedeem(shares);
 
         uint256 ts = v.totalSupply();
         if (ts == 0) return (grossAssets, 0, grossAssets);
 
-        // Mirror settleProtocolPayment's cut math (CuratorVault.sol:511-523).
+        // Mirror settleProtocolPayment's cut math (VenueVault.sol:511-523).
         uint256 totalCut;
         {
             uint256 ta = v.totalAssets();

@@ -422,6 +422,16 @@ contract PointsSystemTest is Test {
         points.reportCuratorLoss(address(0), 1e16);
     }
 
+    /// @notice S3: the CuratorRegistry ITSELF may report (the redemption
+    ///         `slash()` forfeiture path) — it IS the auth trust root.
+    function test_ReportCuratorLoss_AcceptsRegistryCaller() public {
+        vm.prank(address(registry));
+        points.reportCuratorLoss(CURATOR, 0); // pure forfeiture signal
+        (uint64 e, bool set) = points.forfeitMarker(CURATOR);
+        assertTrue(set, "marker set by the registry path");
+        assertEq(e, 0, "marker at the report epoch");
+    }
+
     function test_LossScore_AccruesAndDiscountsAward() public {
         // 4% realized loss reported at epoch 0, award in epoch 1: the score
         // decays once (4% -> 2%), discount = SLOPE * 2% = 10%.
@@ -789,7 +799,7 @@ contract PointsSystemTest is Test {
 
     function test_AlignmentConstants_PlaceholderValuesLocked() public view {
         // Locked so cross-contract mirrors cannot drift silently:
-        // CuratorVault.TODO_S3_SKIN_FLOOR_WAD and the
+        // VenueVault.TODO_S3_SKIN_FLOOR_WAD and the
         // PointsSystemInvariants lib mirrors must move WITH these.
         assertEq(points.OWNER_TBD_VESTING_EPOCHS(), 3);
         assertEq(points.OWNER_TBD_SKIN_FLOOR_WAD(), 1e16);

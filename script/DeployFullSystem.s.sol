@@ -32,8 +32,8 @@ import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
 import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
 import {LqProfileRegistry} from "../contracts/LqProfileRegistry.sol";
 import {TranchePotAdapter} from "../contracts/TranchePotAdapter.sol";
-import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
-import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+import {VenueVaultFactory} from "../contracts/VenueVaultFactory.sol";
+import {VenueVault} from "../contracts/vaults/VenueVault.sol";
 import {FrontendLens} from "../contracts/lens/FrontendLens.sol";
 import {DiscoCapVoting} from "../contracts/DiscoCapVoting.sol";
 // W7 rule vaults (PORT-ONLY, §A12): automated rule-based curator templates.
@@ -212,7 +212,7 @@ contract DeployFullSystem is Script {
         SacrificeLedger sacrificeLedger;
         CapController capController;
         CuratorRegistry curatorRegistry;
-        CuratorVaultFactory curatorFactory;
+        VenueVaultFactory curatorFactory;
         RedemptionEngine redemptionEngine;
         FrontendLens frontendLens;
         DiscoCapVoting capVoting;
@@ -450,14 +450,14 @@ contract DeployFullSystem is Script {
         // the constructor-based curator-vault factory + the economic registry.
         // The factory is the registry's IFactoryView listing gate (curator
         // vaults are constructor-immutable, so the clone/UUPS DeploymentVault
-        // factory doesn't fit — see CuratorVaultFactory NatSpec).
+        // factory doesn't fit — see VenueVaultFactory NatSpec).
         // W7 (§A12): the registry's single trusted factory is the
         // behavior-preserving RuleVaultFactory SUPERSET — it mints byte-identical
-        // CuratorVaults for every existing path AND recognizes rule-based
+        // VenueVaults for every existing path AND recognizes rule-based
         // LqBidderVaults, so those ride the same listing/payment machinery
-        // without touching the frozen CuratorRegistry/CuratorVault. The
+        // without touching the frozen CuratorRegistry/VenueVault. The
         // conformance require `vaultFactory() == curatorFactory` is preserved
-        // (a RuleVaultFactory IS-A CuratorVaultFactory).
+        // (a RuleVaultFactory IS-A VenueVaultFactory).
         s.curatorFactory = new RuleVaultFactory(new LqBidderDeployer());
         s.curatorRegistry = new CuratorRegistry(owner, gov, IERC20(address(s.cdt)));
 
@@ -713,7 +713,7 @@ contract DeployFullSystem is Script {
     function _wireRuleVaults(Sys memory s) internal {
         RuleVaultFactory f = RuleVaultFactory(address(s.curatorFactory));
 
-        // ── Template 1: RotationStrategist over a standard CuratorVault ──
+        // ── Template 1: RotationStrategist over a standard VenueVault ──
         // Two passive CDT venues are the rotation set; the strategist is the
         // vault's SOLE allocator (zero-discretion rule crank).
         PassiveVenue4626 venueA =
@@ -721,9 +721,9 @@ contract DeployFullSystem is Script {
         PassiveVenue4626 venueB =
             new PassiveVenue4626(IERC20(address(s.cdt)), "Rotation Venue B", "rvB");
 
-        CuratorVault cv = CuratorVault(
-            f.createCuratorVault(
-                CuratorVault.CoreParams({
+        VenueVault cv = VenueVault(
+            f.createVenueVault(
+                VenueVault.CoreParams({
                     owner: msg.sender,
                     asset: address(s.cdt),
                     name: "Rotation Strategist Vault",
@@ -1047,7 +1047,7 @@ contract DeployFullSystem is Script {
         console2.log("LtvDisco", address(s.disco));
         console2.log("Transmuter", address(s.transmuter));
         console2.log("CapController", address(s.capController));
-        console2.log("CuratorVaultFactory", address(s.curatorFactory));
+        console2.log("VenueVaultFactory", address(s.curatorFactory));
         console2.log("CuratorRegistry", address(s.curatorRegistry));
     }
 }

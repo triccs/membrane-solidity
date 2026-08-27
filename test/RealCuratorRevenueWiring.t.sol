@@ -5,8 +5,8 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {RealWiringFixture} from "./RealWiringFixture.sol";
 import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
-import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
-import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+import {VenueVaultFactory} from "../contracts/VenueVaultFactory.sol";
+import {VenueVault} from "../contracts/vaults/VenueVault.sol";
 import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
 import {Collateral} from "../contracts/Collateral.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
@@ -30,9 +30,9 @@ import {MembraneConstants} from "../contracts/lib/Constants.sol";
 ///           transmuter.setCuratorRegistry(curatorRegistry)
 contract RealCuratorRevenueWiringTest is RealWiringFixture {
     CuratorRegistry internal registry;
-    CuratorVaultFactory internal curatorFactory;
+    VenueVaultFactory internal curatorFactory;
     RedemptionEngine internal redemptionEngine;
-    CuratorVault internal vault;
+    VenueVault internal vault;
 
     address internal constant BONDER = address(0xB0FDE);
     bytes32 internal constant CDT_ASSET = bytes32("CDT");
@@ -46,13 +46,13 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
     function setUp() public override {
         super.setUp();
 
-        // Real factory + a REAL CuratorVault instance (not a bare address) so
+        // Real factory + a REAL VenueVault instance (not a bare address) so
         // the registry's factory-recognition + redemption-exposure classifier
         // run against real bytecode.
-        curatorFactory = new CuratorVaultFactory();
+        curatorFactory = new VenueVaultFactory();
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
 
-        CuratorVault.CoreParams memory p = CuratorVault.CoreParams({
+        VenueVault.CoreParams memory p = VenueVault.CoreParams({
             owner: OWNER,
             asset: address(usdc),
             name: "Curator USDC Vault",
@@ -64,7 +64,7 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
             timelock: 1 days,
             bufferTargetWad: 1e17
         });
-        vault = CuratorVault(payable(curatorFactory.createCuratorVault(p, bytes32(uint256(1)))));
+        vault = VenueVault(payable(curatorFactory.createVenueVault(p, bytes32(uint256(1)))));
 
         // Real RedemptionEngine (DeployFullSystem.s.sol:785 uses the
         // Transmuter's paired asset as the served asset).
@@ -143,7 +143,7 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
     function test_Seam2_WithoutAllowlist_SlashRevertsAndBondIsIntact() public {
         // Fresh registry that is NOT allowlisted on the real RevDist.
         CuratorRegistry orphan = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
-        CuratorVault.CoreParams memory p = CuratorVault.CoreParams({
+        VenueVault.CoreParams memory p = VenueVault.CoreParams({
             owner: OWNER,
             asset: address(usdc),
             name: "Curator USDC Vault 2",
@@ -155,7 +155,7 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
             timelock: 1 days,
             bufferTargetWad: 1e17
         });
-        address v2 = curatorFactory.createCuratorVault(p, bytes32(uint256(2)));
+        address v2 = curatorFactory.createVenueVault(p, bytes32(uint256(2)));
 
         vm.startPrank(OWNER);
         orphan.initialize(address(revdist), address(curatorFactory), address(redemptionEngine));

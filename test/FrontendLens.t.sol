@@ -8,11 +8,11 @@ import {Collateral} from "../contracts/Collateral.sol";
 import {Auction} from "../contracts/Auction.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {LtvDisco} from "../contracts/LtvDisco.sol";
-import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+import {VenueVault} from "../contracts/vaults/VenueVault.sol";
 import {PointsSystem} from "../contracts/PointsSystem.sol";
-// Reuse the CuratorVault suite's mocks verbatim (named imports only — no
+// Reuse the VenueVault suite's mocks verbatim (named imports only — no
 // namespace collision with this file's local MockCdp).
-import {MockToken, MockRegistry, MockDrawTracker, MockVenue, MockEngine} from "./CuratorVault.t.sol";
+import {MockToken, MockRegistry, MockDrawTracker, MockVenue, MockEngine} from "./VenueVault.t.sol";
 
 /// @title  MockCdp
 /// @notice Minimal stand-in for `contracts/Cdp.sol`, replicating ONLY the
@@ -459,19 +459,19 @@ contract FrontendLensClaimPreviewTest is Test {
 }
 
 /// @title  FrontendLensCuratorNetRedeemTest
-/// @notice GAP 2 — `curatorVaultNetRedeem` nets the unsettled protocol+curator
+/// @notice GAP 2 — `venueVaultNetRedeem` nets the unsettled protocol+curator
 ///         legs off `previewRedeem`. Decisive assertion: `netAssets` equals what
 ///         a redeem AFTER `settleProtocolPayment` actually pays, within the
 ///         ERC4626 virtual-offset rounding the NatSpec documents (points
 ///         unwired ⇒ no fee-sacrifice retention; full liquidity ⇒ no partial
-///         settle). Harness mirrors test/CuratorVault.t.sol's setUp.
+///         settle). Harness mirrors test/VenueVault.t.sol's setUp.
 contract FrontendLensCuratorNetRedeemTest is Test {
     FrontendLens internal lens;
     MockToken internal cdt;
     MockToken internal usdc;
     MockRegistry internal registry;
     MockDrawTracker internal drawTracker;
-    CuratorVault internal vault;
+    VenueVault internal vault;
     MockVenue internal venueA;
     MockVenue internal venueB;
     address internal ENGINE;
@@ -495,8 +495,8 @@ contract FrontendLensCuratorNetRedeemTest is Test {
         drawTracker = new MockDrawTracker(cdt, usdc);
         ENGINE = address(new MockEngine(address(usdc)));
 
-        vault = new CuratorVault(
-            CuratorVault.CoreParams({
+        vault = new VenueVault(
+            VenueVault.CoreParams({
                 owner: OWNER,
                 asset: address(usdc),
                 name: "cvUSDC",
@@ -564,10 +564,10 @@ contract FrontendLensCuratorNetRedeemTest is Test {
 
     /// @notice Full-share redeem: net matches a post-settle redeem to within the
     ///         documented rounding bound, and never over-states it.
-    function test_curatorVaultNetRedeem_matchesPostSettleRedeem_full() public {
+    function test_venueVaultNetRedeem_matchesPostSettleRedeem_full() public {
         uint256 shares = _stage();
 
-        (uint256 gross, uint256 cut, uint256 net) = lens.curatorVaultNetRedeem(address(vault), shares);
+        (uint256 gross, uint256 cut, uint256 net) = lens.venueVaultNetRedeem(address(vault), shares);
 
         // Internal definitional identities (wei-exact).
         assertEq(gross, vault.previewRedeem(shares), "gross == previewRedeem");
@@ -587,11 +587,11 @@ contract FrontendLensCuratorNetRedeemTest is Test {
     }
 
     /// @notice Partial-share redeem exercises the pro-rata floor slice.
-    function test_curatorVaultNetRedeem_partialShares() public {
+    function test_venueVaultNetRedeem_partialShares() public {
         uint256 shares = _stage();
         uint256 half = shares / 2;
 
-        (uint256 gross, uint256 cut, uint256 net) = lens.curatorVaultNetRedeem(address(vault), half);
+        (uint256 gross, uint256 cut, uint256 net) = lens.venueVaultNetRedeem(address(vault), half);
 
         assertEq(gross, vault.previewRedeem(half), "gross == previewRedeem(half)");
         assertEq(cut, (30e18 * half) / shares, "pro-rata slice = 15e18");
@@ -608,10 +608,10 @@ contract FrontendLensCuratorNetRedeemTest is Test {
 
     /// @notice No realized gain ⇒ cut is 0 and net == gross (previewRedeem is
     ///         already correct when nothing is pending).
-    function test_curatorVaultNetRedeem_noGain_netEqualsGross() public {
+    function test_venueVaultNetRedeem_noGain_netEqualsGross() public {
         uint256 shares = _deposit(ALICE, 1000e18); // deposit syncs lastSettledAssets
 
-        (uint256 gross, uint256 cut, uint256 net) = lens.curatorVaultNetRedeem(address(vault), shares);
+        (uint256 gross, uint256 cut, uint256 net) = lens.venueVaultNetRedeem(address(vault), shares);
         assertEq(cut, 0, "no pending cut without a gain");
         assertEq(net, gross, "net == gross");
         assertEq(gross, vault.previewRedeem(shares));

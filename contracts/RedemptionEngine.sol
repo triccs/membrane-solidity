@@ -5,7 +5,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {ICuratorRegistry} from "./interfaces/ICuratorRegistry.sol";
-import {ICuratorVault} from "./interfaces/ICuratorVault.sol";
+import {IVenueVault} from "./interfaces/IVenueVault.sol";
 
 /// @dev Bucket-range views the engine needs to walk the queue ascending. These
 ///      are read from the CuratorRegistry (added alongside this engine).
@@ -20,7 +20,7 @@ interface IBucketRange {
 ///         docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md). A CDT holder redeems
 ///         CDT → served-asset (USDC) by walking curator vaults ASCENDING by
 ///         realized-payment bucket — the lowest payers are redeemed FIRST
-///         (HP-38c) — swapping in place via `CuratorVault.serveRedemption`
+///         (HP-38c) — swapping in place via `VenueVault.serveRedemption`
 ///         (HP-3: the position is NOT closed; the vault ends up holding CDT =
 ///         automatic buffer top-up). Within a 0.5% bucket the redemption is
 ///         distributed PRO-RATA by AUM (HP-25). The walk is bounded (HP-6);
@@ -270,7 +270,7 @@ contract RedemptionEngine is ReentrancyGuard {
 
                 cdt.forceApprove(vault, take);
                 // G1: a reverting vault is slashed, never allowed to DoS the walk.
-                try ICuratorVault(vault).serveRedemption(take, take, lender) returns (uint256 got) {
+                try IVenueVault(vault).serveRedemption(take, take, lender) returns (uint256 got) {
                     cdt.forceApprove(vault, 0);
                     if (got > take) got = take; // defensive
                     served += got;

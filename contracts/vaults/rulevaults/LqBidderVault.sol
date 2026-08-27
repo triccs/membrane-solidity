@@ -358,7 +358,7 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     }
 
     /// @dev Shares ARE transferable (standard ERC20/4626 behaviour). The prior
-    ///      block was a house rule inherited from the CuratorVault precedent,
+    ///      block was a house rule inherited from the VenueVault precedent,
     ///      not a safety invariant — nothing in this vault keys off share
     ///      ownership. Checked before lifting it:
     ///        * inflation attack — defended by `DECIMALS_OFFSET` virtual shares,

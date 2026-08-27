@@ -8,7 +8,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC20Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 
 import {PassiveVenue4626} from "../contracts/vaults/rulevaults/PassiveVenue4626.sol";
-import {MockToken} from "./CuratorVault.t.sol";
+import {MockToken} from "./VenueVault.t.sol";
 
 /// @dev Six-decimal asset — the decimals-mirroring check below.
 contract MockToken6 is ERC20 {
@@ -263,7 +263,7 @@ contract PassiveVenue4626Test is Test {
         assertEq(venue.allowance(ALICE, BOB), 0, "allowance not consumed");
     }
 
-    /// @dev Unlike `CuratorVault` / `DeploymentVaultBase` (which revert on any
+    /// @dev Unlike `VenueVault` / `DeploymentVaultBase` (which revert on any
     ///      holder-to-holder move), this venue's shares are ordinary,
     ///      TRANSFERABLE ERC-20 — it is a plain wrapper by design.
     function test_Shares_AreFreelyTransferable() public {

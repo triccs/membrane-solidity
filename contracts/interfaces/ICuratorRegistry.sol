@@ -95,6 +95,19 @@ interface ICuratorRegistry {
     ///         engine only reaches a vault via the ascending bucket walk.
     function slash(address vault, uint256 failedAmount) external returns (uint256 slashed);
 
+    /// @notice Slash `vault`'s bond PRO-RATA to a realized allocation loss
+    ///         (`lossRatioWad` = realized principal loss ÷ managed TVL, WAD,
+    ///         clamped to 1e18): `slashed = bond × lossRatioWad`. Auth: the
+    ///         listed vault ITSELF (`msg.sender == vault`) — the same trust
+    ///         root as `settlePayment`/`beginUnbond`. Slashed CDT follows the
+    ///         same RevenueDistributor destination as `slash`, and the
+    ///         reputation clock resets. The S3 interchangeability bridge (owner
+    ///         ruling 2026-08-26): bond counts toward curator skin ONLY because
+    ///         it bleeds on allocation loss exactly like own-share capital. The
+    ///         calling vault reports its own curator's loss to PointsSystem in
+    ///         the same tx, so this does NOT re-report.
+    function slashOnLoss(address vault, uint256 lossRatioWad) external returns (uint256 slashed);
+
     // ---------------- views ----------------
 
     /// @notice The sole redemption engine (SET-ONCE at initialize). Vaults read

@@ -33,7 +33,7 @@ interface IPointsAwardable {
     function awardAffiliateFee(address affiliate, uint256 dollarValue, PointsSystem.Class class_)
         external;
 
-    /// @notice Curator fee settled by a listed CuratorVault — accrues
+    /// @notice Curator fee settled by a listed VenueVault — accrues
     ///         RiskManager-class weight for the fee's dollar value, shaped
     ///         by the L1 skin multiplier and the L3 realized-loss discount
     ///         (docs/CURATOR-INCENTIVE-ALIGNMENT.md §L1/§L3). Auth:
@@ -62,15 +62,18 @@ interface IPointsAwardable {
         uint256 gainRatioWad
     ) external;
 
-    /// @notice Realized-loss report from a listed CuratorVault (L2 + L3).
+    /// @notice Realized-loss report from a listed VenueVault (L2 + L3).
     ///         FORFEITS the curator's unvested RiskManager weight for every
     ///         epoch still inside the vesting window at report time (coarse,
-    ///         curator-keyed) AND feeds the L3 decaying loss score. Auth:
-    ///         same `curatorRegistry.isListed(msg.sender)` trust root as
-    ///         `awardCuratorFee`. TODO(S3): per the 2026-08-26
-    ///         bond-counts-toward-skin ruling, the S3 caller wiring must
-    ///         ALSO slash the registry bond pro-rata on loss reports —
-    ///         bond counts as skin only because it is at risk.
+    ///         curator-keyed) AND feeds the L3 decaying loss score. Auth: a
+    ///         listed vault (`curatorRegistry.isListed(msg.sender)`, the
+    ///         settle-loss path) OR the `curatorRegistry` itself (the
+    ///         redemption-incident slash path). S3 WIRED (2026-08-27): per the
+    ///         2026-08-26 bond-counts-toward-skin ruling, the caller
+    ///         (`VenueVault._handleRealizedLoss`) ALSO calls
+    ///         `CuratorRegistry.slashOnLoss(vault, lossRatio)` in the same tx,
+    ///         so the registry bond bleeds pro-rata on loss — bond counts as
+    ///         skin only because it is at risk.
     /// @param  curator      the risk-management actor whose loss is reported
     /// @param  lossRatioWad realized principal loss ÷ managed TVL (WAD);
     ///                      may be 0 for a pure forfeiture (e.g. a slash
@@ -593,7 +596,7 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
     /// @inheritdoc IPointsAwardable
     /// @dev    Auth: any vault the CuratorRegistry lists — the same
     ///         owner-audited-template trust root the redemption walk uses.
-    ///         Called by `CuratorVault.settleProtocolPayment` with the
+    ///         Called by `VenueVault.settleProtocolPayment` with the
     ///         curator leg's dollar value (1e18-normalized by the vault).
     ///
     ///         Shaping order (docs/CURATOR-INCENTIVE-ALIGNMENT.md):
@@ -680,7 +683,14 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
     ///         the marker and zeroes the window.
     function reportCuratorLoss(address curator, uint256 lossRatioWad) external {
         ICuratorRegistryIsListed registry = curatorRegistry;
-        if (address(registry) == address(0) || !registry.isListed(msg.sender)) {
+        // Auth: a listed vault (settle-loss path) OR the registry itself (the
+        // redemption-incident slash path, contracts/CuratorRegistry.sol
+        // slash()) — the registry IS the auth trust root, more trusted than
+        // any single listed vault it lists.
+        if (
+            address(registry) == address(0)
+                || (msg.sender != address(registry) && !registry.isListed(msg.sender))
+        ) {
             revert NotListedVault(msg.sender);
         }
         if (curator == address(0)) revert ZeroUser();

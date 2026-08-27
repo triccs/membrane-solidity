@@ -48,9 +48,28 @@ interface IRevDistRevenueRouter {
 ///         rate. The probe is defensive — an address with no `asset()` signal
 ///         (e.g. a non-4626 address) defaults to redemption-EXPOSED (included),
 ///         which is safe because production listings are factory-gated to real
-///         CuratorVault (ERC-4626) instances that always answer `asset()`.
+///         VenueVault (ERC-4626) instances that always answer `asset()`.
 interface IVaultAsset {
     function asset() external view returns (address);
+}
+
+/// @title  IVaultCurator
+/// @notice Minimal read of a listed vault's curator role, used ONLY to resolve
+///         the reported-loss subject when a slash path fires
+///         `points.reportCuratorLoss`. Probed defensively (try/catch): a
+///         non-standard listed vault that does not expose `curator()` simply
+///         skips the points report — the bond slash itself never depends on it.
+interface IVaultCurator {
+    function curator() external view returns (address);
+}
+
+/// @title  IPointsLossReport
+/// @notice The PointsSystem loss hook. Wired so the registry's slash paths can
+///         forfeit a curator's unvested RiskManager weight (L2) and feed the
+///         L3 loss score. PointsSystem accepts the registry as a caller (the
+///         auth trust root itself), alongside listed vaults.
+interface IPointsLossReport {
+    function reportCuratorLoss(address curator, uint256 lossRatioWad) external;
 }
 
 /// @title  CuratorRegistry
@@ -181,7 +200,7 @@ contract CuratorRegistry is
     ///         vault. Rationale: the failure a slash compensates is uniformly
     ///         "failed to deliver the SERVED asset" (RedemptionEngine.sol:70),
     ///         and a vault's deposit `asset()` can differ from the served asset
-    ///         (G9, vaults/CuratorVault.sol:42-44) with NO address→denom reverse
+    ///         (G9, vaults/VenueVault.sol:42-44) with NO address→denom reverse
     ///         lookup anywhere, so a vault-derived key would be wrong. Mirrors
     ///         the Transmuter's explicit `paired_asset_denom` config. Unset
     ///         (bytes32(0)) ⇒ `slash` skips attribution and emits
@@ -210,7 +229,7 @@ contract CuratorRegistry is
     mapping(address => uint64) public lastDeclareTime;
 
     /// @notice Vault-reported AUM (CDT-value WAD). Reported by the listed vault
-    ///         itself via `setAum`; M2's CuratorVault reports on deposit /
+    ///         itself via `setAum`; M2's VenueVault reports on deposit /
     ///         withdraw. Ranking denominator + `bucketMembers` weight.
     mapping(address => uint256) public reportedAum;
 
@@ -316,6 +335,9 @@ contract CuratorRegistry is
     event AumReported(address indexed vault, uint256 aum);
     event BucketChanged(address indexed vault, uint256 previous, uint256 current);
     event Slashed(address indexed vault, uint256 failedAmount, uint256 slashed, uint256 newBond);
+    /// @notice A pro-rata allocation-loss slash (`slashOnLoss`), distinct from
+    ///         the redemption-incident `slash`.
+    event SlashedOnLoss(address indexed vault, uint256 lossRatioWad, uint256 slashed, uint256 newBond);
     /// @notice The served-asset denom used to attribute slash revenue changed.
     event ServedAssetDenomSet(bytes32 denom);
     event PointsSystemSet(address pointsSystem);
@@ -567,7 +589,7 @@ contract CuratorRegistry is
     }
 
     /// @notice The listed vault reports its current AUM (CDT-value WAD).
-    /// @dev Auth: the vault itself. M2's CuratorVault calls this on deposit /
+    /// @dev Auth: the vault itself. M2's VenueVault calls this on deposit /
     ///      withdraw so the ranking denominator + `bucketMembers` weights track
     ///      real capital. Refreshes the vault's bucket (rate moves with AUM).
     function setAum(uint256 aum) external {
@@ -693,7 +715,7 @@ contract CuratorRegistry is
     ///      parks PERMANENTLY in the distributor's held* ledgers. We now key on
     ///      the explicitly-configured SERVED-asset denom. A vault-derived key
     ///      (e.g. `vault.asset()`) would be wrong: per G9
-    ///      (vaults/CuratorVault.sol:42-44) a vault's deposit asset can differ
+    ///      (vaults/VenueVault.sol:42-44) a vault's deposit asset can differ
     ///      from the served asset, and no address→denom reverse lookup exists.
     ///      If `servedAssetDenom` is unset (bytes32(0)) the slash still proceeds
     ///      but SKIPS `recordRevenue` and emits `SlashRevenueUnattributed`
@@ -731,9 +753,77 @@ contract CuratorRegistry is
         // Reset the reputation clock (HP-29: any slash resets the ramp).
         lastRampReset[vault] = uint64(block.timestamp);
 
+        // A redemption-incident slash is a forfeiture SIGNAL: forfeit the
+        // curator's unvested RiskManager points (L2). A redemption failure is
+        // misconduct, not a measured principal loss, so the L3 loss score is
+        // fed lossRatio 0 (pure forfeiture, per PointsSystem's slash-signal
+        // contract). Best-effort: the points hook must never brick a slash.
+        _reportLossToPoints(vault, 0);
+
         _assertVaultBounds(vault);
         emit Slashed(vault, failedAmount, slashed, bondOf[vault]);
         _checkInvariants();
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    /// @dev The S3 allocation-loss bridge (owner ruling 2026-08-26): the
+    ///      listed vault reports a realized settle-loss and its bond is slashed
+    ///      PRO-RATA to `lossRatioWad`, so bonded capital bleeds on allocation
+    ///      losses exactly as own-share capital does — the precondition that
+    ///      lets the bond count toward curator skin. Slashed CDT follows the
+    ///      same RevenueDistributor path as `slash`; the reputation clock
+    ///      resets. Does NOT itself call `points.reportCuratorLoss`: the vault
+    ///      reports its own curator's loss in the same tx (auth as a listed
+    ///      vault), so re-reporting here would double-forfeit.
+    function slashOnLoss(address vault, uint256 lossRatioWad)
+        external
+        nonReentrant
+        returns (uint256 slashed)
+    {
+        if (msg.sender != vault) revert NotVault(msg.sender, vault);
+        if (!isListed[vault]) revert NotListedError(vault);
+
+        uint256 bond = bondOf[vault];
+        uint256 ratio = lossRatioWad > MembraneConstants.DECIMAL_FRACTIONAL
+            ? MembraneConstants.DECIMAL_FRACTIONAL
+            : lossRatioWad;
+        slashed = MembraneMath.mulRatio(bond, ratio, MembraneConstants.DECIMAL_FRACTIONAL);
+
+        if (slashed > 0) {
+            bondOf[vault] = bond - slashed;
+            totalBonded -= slashed;
+            cdt.safeTransfer(revenueDistributor, slashed);
+            bytes32 denom = servedAssetDenom;
+            if (denom != bytes32(0)) {
+                IRevDistRevenueRouter(revenueDistributor).recordRevenue(denom, slashed);
+            } else {
+                emit SlashRevenueUnattributed(vault, slashed);
+            }
+        }
+
+        // Any slash resets the reputation clock (HP-29).
+        lastRampReset[vault] = uint64(block.timestamp);
+
+        _assertVaultBounds(vault);
+        emit SlashedOnLoss(vault, lossRatioWad, slashed, bondOf[vault]);
+        _checkInvariants();
+    }
+
+    /// @dev Best-effort points loss report shared by the slash paths. Resolves
+    ///      the vault's curator (defensive probe) and calls
+    ///      `points.reportCuratorLoss`; never reverts the slash on failure.
+    function _reportLossToPoints(address vault, uint256 lossRatioWad) internal {
+        address ps = pointsSystem;
+        if (ps == address(0)) return;
+        // Codeless-vault guard: try/catch does NOT catch the caller-side
+        // extcodesize check, which would revert the slash itself. Same
+        // defensive pattern as `_isRedemptionExposed`.
+        if (vault.code.length == 0) return;
+        try IVaultCurator(vault).curator() returns (address c) {
+            if (c != address(0)) {
+                try IPointsLossReport(ps).reportCuratorLoss(c, lossRatioWad) {} catch {}
+            }
+        } catch {}
     }
 
     // =================================================================
@@ -873,7 +963,7 @@ contract CuratorRegistry is
         // No bucket has a qualifying member ⇒ hold-last.
     }
 
-    /// @dev Redemption-exposure probe (HP-35). A CuratorVault answers `asset()`;
+    /// @dev Redemption-exposure probe (HP-35). A VenueVault answers `asset()`;
     ///      asset()==cdt ⇒ CDT-denominated (NOT exposed). No `asset()` signal
     ///      (non-4626 address, e.g. a bare test address) defaults to EXPOSED —
     ///      safe because production listings are factory-gated to real vaults.

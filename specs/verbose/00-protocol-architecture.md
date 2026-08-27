@@ -1238,9 +1238,9 @@ Per `audit/PHASE-N0-REENTRANCY.md` lines 54-69:
 | `PointsSystem.onDebtAction` | `NotCdp` (immutable, one-shot) | CDP ⟶ PointsSystem; borrower-class volatility-window hook (`repay`, both `increaseDebt` overloads) |
 | ~~`PointsSystem.awardManagerFee`~~ | **DELETED** — removed from the contract AND `IPointsAwardable` (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 — per-user manager machinery removed from the base organs; RiskManager class now accrues only via `awardCuratorFee` + RiskManager-class affiliate legs) | — |
 | `PointsSystem.awardLenderRevenue` | `msg.sender ∈ {ltvDisco, transmuter}` (both immutable, one-shot) | LtvDisco ⟶ PointsSystem (depositor revenue) or Transmuter ⟶ PointsSystem (realized appreciation, POINTS ONLY); Lender-class weight |
-| `PointsSystem.awardAffiliateFee` | `NotAffiliateSource` (`msg.sender ∈ {ltvDisco, cdp, transmuter}`, immutable, one-shot) **or** `curatorRegistry.isListed(msg.sender)` | LtvDisco / CDP / Transmuter ⟶ PointsSystem (each an immutable peer), or any listed CuratorVault ⟶ PointsSystem; caller-specified class weight |
-| `PointsSystem.awardCuratorFee` | `NotListedVault` (`curatorRegistry.isListed(msg.sender)`) | CuratorVault ⟶ PointsSystem; RiskManager-class weight |
-| `PointsSystem.sacrificeRatioWad` (view, owner design 2026-08-20) | none — open read | LtvDisco / Cdp / Transmuter / any listed CuratorVault ⟶ PointsSystem; every fee-backed payer reads its payee's election in the SAME call that both moves the fee and awards points (`03-auxiliary-economic.md` §6.4bis) |
+| `PointsSystem.awardAffiliateFee` | `NotAffiliateSource` (`msg.sender ∈ {ltvDisco, cdp, transmuter}`, immutable, one-shot) **or** `curatorRegistry.isListed(msg.sender)` | LtvDisco / CDP / Transmuter ⟶ PointsSystem (each an immutable peer), or any listed VenueVault ⟶ PointsSystem; caller-specified class weight |
+| `PointsSystem.awardCuratorFee` | `NotListedVault` (`curatorRegistry.isListed(msg.sender)`) | VenueVault ⟶ PointsSystem; RiskManager-class weight |
+| `PointsSystem.sacrificeRatioWad` (view, owner design 2026-08-20) | none — open read | LtvDisco / Cdp / Transmuter / any listed VenueVault ⟶ PointsSystem; every fee-backed payer reads its payee's election in the SAME call that both moves the fee and awards points (`03-auxiliary-economic.md` §6.4bis) |
 
 Reworked 2026-08-19 (owner ruling): the prior four-allowlist auth model
 (`awardManagementPoints` / `awardAffiliateFee` / `awardManagerFee` /
@@ -1266,7 +1266,7 @@ immutable peer, both for `awardLenderRevenue` (realized tranche
 appreciation, POINTS ONLY — no CDT moves on this call) and
 `awardAffiliateFee` (`Class.Lender`); and `awardAffiliateFee` gained
 the SAME `curatorRegistry.isListed` OR-branch `awardCuratorFee` already
-used, so a listed `CuratorVault` can report its own curator's affiliate
+used, so a listed `VenueVault` can report its own curator's affiliate
 cut (`Class.RiskManager`) without a fifth immutable peer. Every hook is
 one-shot-wired via `initialize` (now 5-arg — `transmuter` added) rather
 than a toggleable allowlist. See
@@ -1618,13 +1618,13 @@ and are slashed on failed redemptions.
 
 ### 10.1 Organs {#curator-organs}
 
-- **`CuratorVaultFactory`** (`contracts/CuratorVaultFactory.sol`) — trivial
-  CREATE2 factory. `createCuratorVault(params, salt)` deploys
-  `new CuratorVault{salt}` and records `isCuratorVault[addr]=true`.
-  `isFactoryVault` is an ALIAS of `isCuratorVault` so the registry's committed
+- **`VenueVaultFactory`** (`contracts/VenueVaultFactory.sol`) — trivial
+  CREATE2 factory. `createVenueVault(params, salt)` deploys
+  `new VenueVault{salt}` and records `isVenueVault[addr]=true`.
+  `isFactoryVault` is an ALIAS of `isVenueVault` so the registry's committed
   `IFactoryView` listing gate consumes this factory unchanged. Constructor-based,
   so — unlike the clone/UUPS `DeploymentVaultFactory` — there is **no funded
-  conformance probe**: `CuratorVault` is fully immutable (no proxy, no upgrade
+  conformance probe**: `VenueVault` is fully immutable (no proxy, no upgrade
   path), CREATE2 fixes the creation bytecode, and the template audit covers each
   byte-identical instance (HP-52).
 - **`CuratorRegistry`** (`contracts/CuratorRegistry.sol`) — the economic organ:
@@ -1637,7 +1637,7 @@ and are slashed on failed redemptions.
   AUM-weighted `realizedRate` of the lowest non-empty bucket's
   redemption-exposed members, seeded to a 1% genesis constant, hold-last on an
   empty discovery set.
-- **`CuratorVault`** (`contracts/vaults/CuratorVault.sol`) — ERC-4626 over
+- **`VenueVault`** (`contracts/vaults/VenueVault.sol`) — ERC-4626 over
   venue-address-keyed wrappers, non-transferable shares, decimals-offset
   inflation defense, net-zero reallocate, gains-only profit tracker, CDT buffer,
   in-place `serveRedemption`. Reimplemented from MetaMorpho SHAPE only
@@ -1646,7 +1646,7 @@ and are slashed on failed redemptions.
   (W3, owner ruling: payment must be CDT; the conversion fee reducing the
   recorded amount is the redemption-rank penalty).
   **HP-2 three-way split (2026-08-19 re-ruling)**: `settleProtocolPayment`
-  (`CuratorVault.sol:496-572`) realizes the gain, then pays TWO legs off the
+  (`VenueVault.sol:496-572`) realizes the gain, then pays TWO legs off the
   SAME realized gain before the residual stays in the vault backing share
   price (the user cut): the protocol leg (`declaredRate`, CDT-converted,
   the only leg that feeds `registry.settlePayment`/ranking) and the curator
@@ -1656,26 +1656,26 @@ and are slashed on failed redemptions.
   `declareCuratorFee`: decreases apply immediately, increases mature after
   `CURATOR_FEE_GATE_S = 7 days` (`pendingCuratorFee`, permissionless
   `applyCuratorFee`) — the same HP-5 gate shape as the registry's declared
-  rate. `declareProtocolRate` (`CuratorVault.sol:580-582`) is a curator-only
+  rate. `declareProtocolRate` (`VenueVault.sol:580-582`) is a curator-only
   wrapper around `registry.declareRate` — without it a plain vault could
   never call `declareRate` (registry auth is `msg.sender == vault`) and
   `declaredRate` sat at 0 forever. The curator leg pays into
   `PointsSystem.awardCuratorFee` (best-effort try/catch,
-  `CuratorVault.sol:596-598`) — see
+  `VenueVault.sol:596-598`) — see
   `specs/verbose/03-auxiliary-economic.md` §6.2.
   **Curator-affiliate leg (owner ruling 2026-08-20, "no dormant flows"):**
-  `curatorAffiliate` / `curatorAffiliateShareWad` (`CuratorVault.sol:188-197`),
+  `curatorAffiliate` / `curatorAffiliateShareWad` (`VenueVault.sol:188-197`),
   set via `setCuratorAffiliate(affiliate, shareWad)` (immediate, no
   gate — §A4 curator splits are deliberately not limitable, since this
   only redistributes the curator's OWN leg, never the protocol or user
-  cuts). At settlement (`CuratorVault.sol:569-604`) the affiliate takes
+  cuts). At settlement (`VenueVault.sol:569-604`) the affiliate takes
   `shareWad` OF `curatorActual` (the curator's fee, already computed;
   protocol leg untouched) in the deposit asset, `curatorNet = curatorActual
   − affCut` still goes to the curator, and `affCut` is best-effort
   pointed `RiskManager` class via
   `PointsSystem.awardAffiliateFee(affiliate, affCut × scale, Class.RiskManager)`
   — see `specs/verbose/03-auxiliary-economic.md` §6.2bis.
-  **Fee-sacrifice (owner design 2026-08-20)**, `CuratorVault.sol:577-610`:
+  **Fee-sacrifice (owner design 2026-08-20)**, `VenueVault.sol:577-610`:
   BOTH the curator's own `curatorNet` and the curator-affiliate's
   `affCut` independently read their own `sacrificeRatioWad(·,
   Class.RiskManager)` and pay out only `(1 − r)` of their leg
@@ -1692,7 +1692,7 @@ and are slashed on failed redemptions.
   `(1 + r)` multiplier applies inside `PointsSystem` off the same
   election state, same atomic-consistency argument as every other
   sacrifice site (`03-auxiliary-economic.md` §6.4bis). This is the
-  CuratorVault instance of the "the vault's depositors ARE the others
+  VenueVault instance of the "the vault's depositors ARE the others
   being boosted" pattern — no separate protocol-side fold-back is
   needed because `idleLedger` under-debit already IS the fold-back.
 - **`RedemptionEngine`** (`contracts/RedemptionEngine.sol`, W3) — fast-lane
@@ -1709,7 +1709,7 @@ and are slashed on failed redemptions.
 
 | Edge | Call | Auth | Anchor |
 |---|---|---|---|
-| factory → vault | `new CuratorVault{salt}` (CREATE2) | permissionless | HP-52 |
+| factory → vault | `new VenueVault{salt}` (CREATE2) | permissionless | HP-52 |
 | registry → factory | `IFactoryView.isFactoryVault(vault)` on `list` | — (view gate) | — |
 | vault → registry | `settlePayment(cdtAmount)` — registry PULLS the CDT from the calling vault, records it as revenue, and writes the ranking entry, atomically | listed vault, self (vault must have approved the registry first) | HP-5/38c |
 | vault → registry | `declareRate` / `setAum` | listed vault, self | HP-5 |
@@ -1720,7 +1720,7 @@ and are slashed on failed redemptions.
 | vault → drawTracker | `drawForVault` buffer re-conversion (seam) | — (W4 Transmuter M3) | HP-23 |
 | vault → PointsSystem | `awardCuratorFee(curator, dollarValue)` — curator leg only, best-effort (`try/catch`) | `registry.isListed(msg.sender)` (checked by PointsSystem) | HP-2, `specs/verbose/03-auxiliary-economic.md` §6.2 |
 | vault → PointsSystem | `awardAffiliateFee(affiliate, affCut × scale, Class.RiskManager)` — curator's own affiliate leg only, best-effort (`try/catch`) | `registry.isListed(msg.sender)` (checked by PointsSystem) | owner ruling 2026-08-20, `specs/verbose/03-auxiliary-economic.md` §6.2bis |
-| vault → PointsSystem | `sacrificeRatioWad(curator \| affiliate, Class.RiskManager)` read, per leg — determines each leg's `(1 − r)` payout BEFORE the transfer, same call as the award above | none — open read | owner design 2026-08-20, `specs/verbose/03-auxiliary-economic.md` §6.4bis; `CuratorVault.sol:589-608` |
+| vault → PointsSystem | `sacrificeRatioWad(curator \| affiliate, Class.RiskManager)` read, per leg — determines each leg's `(1 − r)` payout BEFORE the transfer, same call as the award above | none — open read | owner design 2026-08-20, `specs/verbose/03-auxiliary-economic.md` §6.4bis; `VenueVault.sol:589-608` |
 | cdp → registry | `avoidanceRate()` via `IAvoidanceRateSource` seam | — (view, SET-ONCE wired) | HP-35b |
 | engine → vault | `serveRedemption(usdc, cdtIn, lender)` | redemption engine ONLY | HP-3 |
 

@@ -4,12 +4,12 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
-import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+import {VenueVault} from "../contracts/vaults/VenueVault.sol";
 import {RotationStrategist} from "../contracts/vaults/rulevaults/RotationStrategist.sol";
-import {MockToken, MockVenue, MockRegistry, MockDrawTracker} from "./CuratorVault.t.sol";
+import {MockToken, MockVenue, MockRegistry, MockDrawTracker} from "./VenueVault.t.sol";
 
 /// @title  RotationStrategist (W7 Template 1) — deployment-rotation rule vault
-/// @notice The strategist is the CuratorVault's ALLOCATOR; the CuratorVault core
+/// @notice The strategist is the VenueVault's ALLOCATOR; the VenueVault core
 ///         is UNCHANGED. Tests: rotate shifts toward the higher realized-yield
 ///         venue within caps; cadence guard; permissionless crank; zero
 ///         discretion (no owner/setter); performance view.
@@ -18,7 +18,7 @@ contract RotationStrategistTest is Test {
     MockRegistry internal registry;
     MockDrawTracker internal drawTracker;
 
-    CuratorVault internal vault; // CDT-denominated instance
+    VenueVault internal vault; // CDT-denominated instance
     MockVenue internal venueA;
     MockVenue internal venueB;
     RotationStrategist internal strat;
@@ -39,8 +39,8 @@ contract RotationStrategistTest is Test {
         registry = new MockRegistry();
         drawTracker = new MockDrawTracker(cdt, new MockToken("USDC", "USDC"));
 
-        vault = new CuratorVault(
-            CuratorVault.CoreParams({
+        vault = new VenueVault(
+            VenueVault.CoreParams({
                 owner: OWNER,
                 asset: address(cdt),
                 name: "cvCDT",

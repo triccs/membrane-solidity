@@ -100,18 +100,18 @@ The curator's FEE stream itself becomes the first loss tranche:
 
 | Role | Fee | Skin signal | Realized-loss signal | Points today |
 |---|---|---|---|---|
-| CuratorVault curator | curatorFeeWad on realized gain (settle) | NONE (gap — add curatorSkin: time-weighted balanceOf(curator) of vault shares, lens + on-chain accumulator) | implicit HWM (gain==0 early-return; lastSettledAssets never lowered) + registry slash (vault-keyed bond, payer not necessarily curator) | RiskManager (fee value) |
+| VenueVault curator | curatorFeeWad on realized gain (settle) | NONE (gap — add curatorSkin: time-weighted balanceOf(curator) of vault shares, lens + on-chain accumulator) | implicit HWM (gain==0 early-return; lastSettledAssets never lowered) + registry slash (vault-keyed bond, payer not necessarily curator) | RiskManager (fee value) |
 | LtvDisco manager | managerFee bps on claimed revenue | managerSkin lens EXISTS (own deposits ÷ managed TVL, loss-adjusted via depositLossIndex) | depositLossIndex haircuts — genuine principal loss | RiskManager (fee value) |
 | DeploymentVault operator | NONE (keeper fee only, to arbitrary keepers) | none | none | none |
 | Transmuter native manager | transmuterManagerFee DECLARED BUT DEAD (never charged — dormant flow) | none | none (generic waterfall only) | none |
-| Rule vaults (LqBidder etc.) | via CuratorRegistry listing | = CuratorVault population | = CuratorVault population | = CuratorVault population |
+| Rule vaults (LqBidder etc.) | via CuratorRegistry listing | = VenueVault population | = VenueVault population | = VenueVault population |
 
 Checked and NOT curator-like: RevenueDistributor sinks (set-once wiring,
 no discretion), LtvDisco route/cap voting (self-stake-weighted only).
 
 ## 4. Per-population application
 
-**P1 — CuratorVault curators (build first, full stack).**
+**P1 — VenueVault curators (build first, full stack).**
 New: `curatorSkin` accumulator (time-weighted own-share balance; same
 vesting window applied to the skin measurement so wash-skin buys
 nothing). OWNER RULING 2026-08-26: the registry bond COUNTS toward skin —
@@ -164,13 +164,20 @@ no-dormant-flows ruling on its own. Options:
 
 ## 5. Parameters requiring owner numbers
 
-**STATUS 2026-08-26: S2 (PointsSystem alignment layer, L1+L2+L3) is
+**STATUS 2026-08-27: S2 (PointsSystem alignment layer, L1+L2+L3) is
 IMPLEMENTED-with-placeholders** — every proposed number below ships as
 an `OWNER_TBD_*` constant in `contracts/PointsSystem.sol` (header
 block lists them all) and NONE is a ruling yet; the owner rules before
-launch. G (fee-first-loss buffer) and the real skin/gain measurements
-are S3+ (family templates) — `CuratorVault` currently passes compat
-placeholders `(skin = floor, gain = 0)` with a `TODO(S3)`. Full spec:
+launch. **S3 (family-template money layer) is now DONE for the first
+aligned template, `VenueVault` (was `CuratorVault`):** the compat
+placeholders are GONE — it passes the honest time-weighted skin ratio
+`(bond + own-share value) / managed TVL` (L1) and the realized gain
+ratio (L3 earn-back); the loss bridge is wired (settle-loss →
+`reportCuratorLoss` + `CuratorRegistry.slashOnLoss` pro-rata bond slash,
+plus the redemption-incident `slash()` now also forfeits points); and
+the fee-first-loss buffer (G, curator leg only) defers the curator fee
+`VESTING_EPOCHS` epochs, absorbing losses before user principal. The
+per-epoch numbers stay OWNER-TBD. Full spec:
 `specs/verbose/03-auxiliary-economic.md` §6.4ter.
 
 | Param | Proposed | Implemented as (S2) | Notes |
@@ -181,7 +188,7 @@ placeholders `(skin = floor, gain = 0)` with a `TODO(S3)`. Full spec:
 | Drawdown discount cap (L3 floor) | max 75% discount | `OWNER_TBD_DISCOUNT_CAP_WAD = 75e16` | anti-underwater-gambling guard |
 | L3 loss-score DECAY per epoch | 50% | `OWNER_TBD_LOSS_DECAY_WAD = 5e17` (lazy; loop capped at 32 epochs, residual sub-economic) | clean-epoch half-life: full recovery in ~3-4 clean epochs |
 | L3 SLOPE | 5x (1% realized loss ⇒ 5% discount) | `OWNER_TBD_LOSS_SLOPE_WAD = 5e18` | with cap, 15% loss saturates the discount |
-| Fee-buffer scope (G) | curator leg only | NOT in S2 — S3 (family templates, money layer) | alternative: include affiliate leg |
+| Fee-buffer scope (G) | curator leg only | SHIPPED in `VenueVault` (S3): curator leg buffered, FIFO epoch buckets, `withdrawBufferedFees` after `VESTING_EPOCHS`; affiliate leg still pays immediately | alternative: include affiliate leg |
 
 ## 6. System boundary and the equilibrium strategy (owner framing 2026-08-23)
 
@@ -214,8 +221,8 @@ individually rational for depositors, so the market enforces alignment:
   equilibrium; it does not carry it.
 
 RULED (owner, 2026-08-23): consolidate all management into THREE named
-wrapper families from audited templates — VenueVault (today's
-CuratorVault, renamed), DiscoVault (pools LtvDisco deposits; manager
+wrapper families from audited templates — VenueVault (was CuratorVault,
+renamed), DiscoVault (pools LtvDisco deposits; manager
 acts once on the pool — fixes the per-user-state gas problem),
 TrancheVault (generalizes LqBidderVault) — and DELETE per-user
 management from the base organs (LtvDisco manager field + fees;
@@ -225,6 +232,17 @@ obligation is also RULED (same date): family templates claim their
 Lender-class MBRN and distribute it pro-rata to their end depositors in
 template code. §5 parameters remain OWNER-TBD — build with clearly
 marked placeholder constants and ask before launch.
+
+STAGE STATUS (2026-08-27):
+- Stage 1 (consolidation prep): DONE — per-user management deleted from
+  LtvDisco + Transmuter (commit a215615, "wrapped-family consolidation
+  stage 1").
+- Stage 3 (VenueVault as the first ALIGNED family template): DONE — the
+  `CuratorVault` → `VenueVault` rename plus honest skin (L1), the loss
+  bridge (L2/L3 `reportCuratorLoss` + `CuratorRegistry.slashOnLoss`
+  pro-rata bond slash; the redemption `slash()` path also forfeits
+  points), and the Gearbox fee-first-loss buffer (G). DiscoVault +
+  TrancheVault inherit the same L1-3+G surface next.
 
 ## 7. Explicitly out of scope (structural, not incentive)
 

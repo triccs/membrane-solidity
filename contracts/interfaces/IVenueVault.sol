@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-/// @title  ICuratorVault
+/// @title  IVenueVault
+// was ICuratorVault — renamed in the wrapped-family consolidation (S3).
 /// @notice The curator layer's vault surface (honey-pot memo; MetaMorpho-
 ///         shaped per docs/CURATOR-LAYER-MAPPING.md — reimplemented, not
 ///         forked; no GPL code). An ERC-4626 vault whose "markets" are
@@ -30,7 +31,7 @@ pragma solidity ^0.8.24;
 ///           closed — received CDT tops up the buffer and re-converts to
 ///           venue USDC when transmuter inventory recovers (vault-permitted
 ///           direction).
-interface ICuratorVault /* is IERC4626 */ {
+interface IVenueVault /* is IERC4626 */ {
     // ---------------- protocol payment (HP-30/34/38c) ----------------
 
     /// @notice Realize gains since the last settlement snapshot and transfer

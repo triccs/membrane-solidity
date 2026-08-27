@@ -6,7 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
 
-import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+import {VenueVault} from "../contracts/vaults/VenueVault.sol";
 import {ICuratorRegistry} from "../contracts/interfaces/ICuratorRegistry.sol";
 import {ITransmuterDrawTracker} from "../contracts/interfaces/ITransmuterDrawTracker.sol";
 import {PointsSystem} from "../contracts/PointsSystem.sol";
@@ -26,7 +26,7 @@ contract MockToken is ERC20 {
 
 /// @dev Minimal ERC-4626 venue wrapper with settable yield/loss. Honest
 ///      preview/convert; `accrueYield` donates underlying + books it,
-///      `takeLoss` removes both. Used as the CuratorVault's "market".
+///      `takeLoss` removes both. Used as the VenueVault's "market".
 contract MockVenue is ERC20 {
     IERC20 public immutable underlying;
     uint256 public depositCap = type(uint256).max;
@@ -157,6 +157,17 @@ contract MockPoints {
         lastAffiliateClass = class_;
         affiliateCalls++;
     }
+
+    // S3 loss-bridge recorder: the vault calls this on a realized settle-loss.
+    address public lastLossCurator;
+    uint256 public lastLossRatioWad;
+    uint256 public lossCalls;
+
+    function reportCuratorLoss(address curator, uint256 lossRatioWad) external {
+        lastLossCurator = curator;
+        lastLossRatioWad = lossRatioWad;
+        lossCalls++;
+    }
 }
 
 /// @dev Records settled payments; declaredRate settable (the vault reads it
@@ -208,6 +219,34 @@ contract MockRegistry is ICuratorRegistry {
         recordCalls++;
     }
 
+    // --- S3 skin + loss-bridge surface (stateful, so tests can drive it) ---
+    mapping(address => uint256) public bond;
+    uint256 public lastSlashRatioWad;
+    uint256 public slashOnLossCalls;
+
+    function setBond(address vault, uint256 b) external {
+        bond[vault] = b;
+    }
+
+    function bondOf(address vault) external view override returns (uint256) {
+        return bond[vault];
+    }
+
+    /// @notice Mirrors the real registry: slash the bond pro-rata to the loss
+    ///         ratio (capped at 1e18). Records the call for assertions.
+    function slashOnLoss(address vault, uint256 lossRatioWad)
+        external
+        override
+        returns (uint256 slashed)
+    {
+        require(msg.sender == vault, "not vault");
+        uint256 ratio = lossRatioWad > 1e18 ? 1e18 : lossRatioWad;
+        slashed = (bond[vault] * ratio) / 1e18;
+        bond[vault] -= slashed;
+        lastSlashRatioWad = lossRatioWad;
+        slashOnLossCalls++;
+    }
+
     // --- unused surface (revert if hit) ---
     function list(address) external pure override {revert("na");}
     function postBond(address, uint256) external pure override {revert("na");}
@@ -228,7 +267,6 @@ contract MockRegistry is ICuratorRegistry {
     function slash(address, uint256) external pure override returns (uint256) {return 0;}
     function redemptionExposed(address) external pure override returns (bool) {return true;}
     function isListed(address) external pure override returns (bool) {return true;}
-    function bondOf(address) external pure override returns (uint256) {return 0;}
     function rampOf(address) external pure override returns (uint256) {return 0;}
 }
 
@@ -303,13 +341,13 @@ contract MockDrawTracker is ITransmuterDrawTracker {
 // Test
 // =====================================================================
 
-contract CuratorVaultTest is Test {
+contract VenueVaultTest is Test {
     MockToken internal cdt;
     MockToken internal usdc;
     MockRegistry internal registry;
     MockDrawTracker internal drawTracker;
 
-    CuratorVault internal vault; // USDC-deposit instance
+    VenueVault internal vault; // USDC-deposit instance
     MockVenue internal venueA;
     MockVenue internal venueB;
 
@@ -334,8 +372,8 @@ contract CuratorVaultTest is Test {
         drawTracker = new MockDrawTracker(cdt, usdc);
         ENGINE = address(new MockEngine(address(usdc)));
 
-        vault = new CuratorVault(
-            CuratorVault.CoreParams({
+        vault = new VenueVault(
+            VenueVault.CoreParams({
                 owner: OWNER,
                 asset: address(usdc),
                 name: "cvUSDC",
@@ -470,9 +508,9 @@ contract CuratorVaultTest is Test {
         assertEq(venueA.totalAssets(), 300e18);
         assertEq(venueB.totalAssets(), 0);
 
-        CuratorVault.Reallocation[] memory r = new CuratorVault.Reallocation[](2);
-        r[0] = CuratorVault.Reallocation({venue: address(venueA), targetAssets: 200e18}); // -100
-        r[1] = CuratorVault.Reallocation({venue: address(venueB), targetAssets: 100e18}); // +100
+        VenueVault.Reallocation[] memory r = new VenueVault.Reallocation[](2);
+        r[0] = VenueVault.Reallocation({venue: address(venueA), targetAssets: 200e18}); // -100
+        r[1] = VenueVault.Reallocation({venue: address(venueB), targetAssets: 100e18}); // +100
 
         vm.prank(ALLOCATOR);
         vault.reallocate(r);
@@ -486,20 +524,20 @@ contract CuratorVaultTest is Test {
     function test_ReallocateRevertsOnNetDrift() public {
         _deposit(ALICE, 300e18);
         // Only withdraw, no matching supply → net drift.
-        CuratorVault.Reallocation[] memory r = new CuratorVault.Reallocation[](1);
-        r[0] = CuratorVault.Reallocation({venue: address(venueA), targetAssets: 100e18}); // -200
+        VenueVault.Reallocation[] memory r = new VenueVault.Reallocation[](1);
+        r[0] = VenueVault.Reallocation({venue: address(venueA), targetAssets: 100e18}); // -200
 
         vm.prank(ALLOCATOR);
         vm.expectRevert(
-            abi.encodeWithSelector(CuratorVault.ReallocationNotNetZero.selector, 200e18, 0)
+            abi.encodeWithSelector(VenueVault.ReallocationNotNetZero.selector, 200e18, 0)
         );
         vault.reallocate(r);
     }
 
     function test_ReallocateAuth() public {
-        CuratorVault.Reallocation[] memory r = new CuratorVault.Reallocation[](0);
+        VenueVault.Reallocation[] memory r = new VenueVault.Reallocation[](0);
         vm.prank(RANDO);
-        vm.expectRevert(CuratorVault.NotAllocator.selector);
+        vm.expectRevert(VenueVault.NotAllocator.selector);
         vault.reallocate(r);
     }
 
@@ -611,7 +649,7 @@ contract CuratorVaultTest is Test {
     /// @notice CDT-denominated instance (`asset()==cdt`): the gathered payment
     ///         IS CDT — transfer + record directly with NO transmute conversion.
     function test_SettleCdtVaultRecordsDirectlyNoConversion() public {
-        (CuratorVault cVault, MockVenue cVenue) = _newCdtVault();
+        (VenueVault cVault, MockVenue cVenue) = _newCdtVault();
         registry.setDeclaredRate(address(cVault), 2e17); // 20%
 
         // Deposit 1000 CDT.
@@ -645,13 +683,13 @@ contract CuratorVaultTest is Test {
 
     function test_DeclareCuratorFee_Auth() public {
         vm.prank(RANDO);
-        vm.expectRevert(CuratorVault.NotCurator.selector);
+        vm.expectRevert(VenueVault.NotCurator.selector);
         vault.declareCuratorFee(1e17);
     }
 
     function test_DeclareCuratorFee_RejectsAboveWad() public {
         vm.prank(CURATOR);
-        vm.expectRevert(CuratorVault.CuratorFeeTooHigh.selector);
+        vm.expectRevert(VenueVault.CuratorFeeTooHigh.selector);
         vault.declareCuratorFee(1e18 + 1);
     }
 
@@ -677,7 +715,8 @@ contract CuratorVaultTest is Test {
         _accrueVenueYield(venueA, 100e18); // fresh gain
         vm.prank(RANDO);
         vault.settleProtocolPayment();
-        assertEq(usdc.balanceOf(CURATOR), 10e18, "curator paid 10% of the new gain");
+        assertEq(usdc.balanceOf(CURATOR), 0, "curator leg buffered, not paid at settle");
+        assertEq(vault.feeBufferLedger(), 10e18, "curator leg 10 buffered (G)");
     }
 
     function test_DeclareCuratorFee_DecreaseInstant() public {
@@ -729,8 +768,9 @@ contract CuratorVaultTest is Test {
         assertEq(cdt.balanceOf(REVDIST) - rdBefore, 20e18, "protocol pulled to revdist in CDT");
         assertEq(registry.totalRecorded(address(vault)), 20e18, "only the protocol leg recorded");
         // Curator leg: 10 in the RAW deposit asset (never transmuted, never ranked).
-        assertEq(usdc.balanceOf(CURATOR), 10e18, "curator paid 10% in deposit asset");
-        assertEq(cdt.balanceOf(CURATOR), 0, "curator paid raw USDC, not CDT");
+        assertEq(vault.feeBufferLedger(), 10e18, "curator leg 10 buffered in deposit asset (G)");
+        assertEq(usdc.balanceOf(CURATOR), 0, "curator not paid at settle (buffered)");
+        assertEq(cdt.balanceOf(CURATOR), 0, "curator leg is raw USDC, not CDT");
         // Residual 70 stays with depositors.
         assertEq(vault.totalAssets(), 1070e18, "residual 70 backs share price");
     }
@@ -750,7 +790,7 @@ contract CuratorVaultTest is Test {
         vm.prank(RANDO);
         uint256 paid = vault.settleProtocolPayment();
         assertEq(paid, 80e18, "protocol leg = 80");
-        assertEq(usdc.balanceOf(CURATOR), 20e18, "curator capped to gain - protocol = 20");
+        assertEq(vault.feeBufferLedger(), 20e18, "curator capped to gain - protocol = 20 (buffered)");
         assertEq(vault.totalAssets(), 1000e18, "no residual left for depositors");
     }
 
@@ -795,7 +835,7 @@ contract CuratorVaultTest is Test {
         assertEq(paid, 20e18, "protocol leg fully funded first");
         assertEq(cdt.balanceOf(REVDIST) - rdBefore, 20e18, "protocol 20 pulled to revdist");
         assertEq(registry.totalRecorded(address(vault)), 20e18, "protocol recorded in full");
-        assertEq(usdc.balanceOf(CURATOR), 10e18, "curator got only the residual liquidity");
+        assertEq(vault.feeBufferLedger(), 10e18, "curator buffered only the residual liquidity");
     }
 
     /// @notice The curator-points try-call fires with the 1e18-normalized fee
@@ -820,7 +860,7 @@ contract CuratorVaultTest is Test {
         assertEq(pts.lastCurator(), CURATOR);
         // Mock USDC is 18-decimal ⇒ 1e18-normalized value == curatorActual.
         assertEq(pts.lastValue(), 10e18, "dollar value normalized to 1e18");
-        assertEq(usdc.balanceOf(CURATOR), 10e18);
+        assertEq(vault.feeBufferLedger(), 10e18, "curator leg buffered (G)");
     }
 
     /// @notice With no PointsSystem wired (pointsSystem() == 0) the award is
@@ -837,7 +877,7 @@ contract CuratorVaultTest is Test {
 
         vm.prank(RANDO);
         vault.settleProtocolPayment(); // pointsSystem unset ⇒ no award, no revert
-        assertEq(usdc.balanceOf(CURATOR), 10e18, "curator still paid");
+        assertEq(vault.feeBufferLedger(), 10e18, "curator leg still buffered without points");
     }
 
     // ================================================================
@@ -867,13 +907,13 @@ contract CuratorVaultTest is Test {
 
     function test_SetCuratorAffiliate_Auth() public {
         vm.prank(RANDO);
-        vm.expectRevert(CuratorVault.NotCurator.selector);
+        vm.expectRevert(VenueVault.NotCurator.selector);
         vault.setCuratorAffiliate(address(0xA5), 3e17);
     }
 
     function test_SetCuratorAffiliate_RejectsShareAboveWad() public {
         vm.prank(CURATOR);
-        vm.expectRevert(CuratorVault.CuratorFeeTooHigh.selector);
+        vm.expectRevert(VenueVault.CuratorFeeTooHigh.selector);
         vault.setCuratorAffiliate(address(0xA5), 1e18 + 1);
     }
 
@@ -897,8 +937,9 @@ contract CuratorVaultTest is Test {
         vm.prank(RANDO);
         vault.settleProtocolPayment();
 
-        assertEq(usdc.balanceOf(aff), 3e18, "affiliate gets 30% of the 10-fee leg");
-        assertEq(usdc.balanceOf(CURATOR), 7e18, "curator gets the 70% remainder");
+        assertEq(usdc.balanceOf(aff), 3e18, "affiliate gets 30% of the 10-fee leg (immediate)");
+        assertEq(vault.feeBufferLedger(), 7e18, "curator 70% remainder buffered (G)");
+        assertEq(usdc.balanceOf(CURATOR), 0, "curator not paid at settle");
     }
 
     function test_SettleCuratorAffiliate_EmitsSettlementEvents() public {
@@ -924,7 +965,7 @@ contract CuratorVaultTest is Test {
 
         vm.prank(RANDO);
         vault.settleProtocolPayment();
-        assertEq(usdc.balanceOf(CURATOR), 10e18, "curator gets the full leg, affiliate leg off");
+        assertEq(vault.feeBufferLedger(), 10e18, "curator buffers the full leg, affiliate leg off");
     }
 
     /// @notice Zero share disables the leg even with an affiliate address set.
@@ -937,7 +978,7 @@ contract CuratorVaultTest is Test {
         vm.prank(RANDO);
         vault.settleProtocolPayment();
         assertEq(usdc.balanceOf(aff), 0, "affiliate gets nothing on zero share");
-        assertEq(usdc.balanceOf(CURATOR), 10e18, "curator gets the full leg");
+        assertEq(vault.feeBufferLedger(), 10e18, "curator buffers the full leg");
     }
 
     /// @notice Points: both legs recorded — curator via awardCuratorFee, the
@@ -959,11 +1000,12 @@ contract CuratorVaultTest is Test {
         assertEq(pts.calls(), 1, "awardCuratorFee called once");
         assertEq(pts.lastCurator(), CURATOR);
         assertEq(pts.lastValue(), 7e18, "curator points == net 7");
-        // S2 compat placeholders until S3 measures real skin: the vault
-        // passes TODO_S3_SKIN_FLOOR_WAD (MUST mirror the PointsSystem
-        // OWNER_TBD_SKIN_FLOOR_WAD = 1e16) and a zero gain ratio.
-        assertEq(pts.lastSkinRatioWad(), 1e16, "skin placeholder == floor");
-        assertEq(pts.lastGainRatioWad(), 0, "gain placeholder == 0");
+        // S3 HONEST measurement: this curator holds no shares and the mock
+        // registry reports no bond, so the skin ratio is 0 (floor-to-earn
+        // would zero the weight in the real PointsSystem). The realized gain
+        // ratio is positive (gain 100 / managed TVL) — a real earn-back.
+        assertEq(pts.lastSkinRatioWad(), 0, "honest skin == 0 (no bond, no own shares)");
+        assertGt(pts.lastGainRatioWad(), 0, "honest gain ratio > 0");
         // Affiliate leg.
         assertEq(pts.affiliateCalls(), 1, "awardAffiliateFee called once");
         assertEq(pts.lastAffiliate(), aff);
@@ -1013,7 +1055,8 @@ contract CuratorVaultTest is Test {
         vm.prank(RANDO);
         vault.settleProtocolPayment();
 
-        assertEq(usdc.balanceOf(CURATOR), 5e18, "curator paid half the leg");
+        assertEq(vault.feeBufferLedger(), 5e18, "curator half-leg buffered (G)");
+        assertEq(usdc.balanceOf(CURATOR), 0, "curator not paid at settle");
         assertEq(vault.totalAssets(), 1095e18, "other half retained in share price");
         assertEq(vault.lastSettledAssets(), 1095e18, "snapshot absorbs the retained half");
         assertEq(pts.lastValue(), 10e18, "points on the FULL leg");
@@ -1032,8 +1075,10 @@ contract CuratorVaultTest is Test {
         vault.settleProtocolPayment();
 
         assertEq(usdc.balanceOf(aff), 0, "affiliate receives 0 at full sacrifice");
-        assertEq(usdc.balanceOf(CURATOR), 7e18, "curator leg unaffected");
-        // Only the curator's 7 left the vault; the affiliate's 3 stays.
+        assertEq(vault.feeBufferLedger(), 7e18, "curator leg unaffected (buffered)");
+        assertEq(usdc.balanceOf(CURATOR), 0, "curator not paid at settle");
+        // The curator's 7 is buffered (in-vault, excluded from totalAssets);
+        // the affiliate's sacrificed 3 stays backing the share price.
         assertEq(vault.totalAssets(), 1093e18, "affiliate cut retained in share price");
         assertEq(vault.lastSettledAssets(), 1093e18, "snapshot absorbs it");
         vm.prank(RANDO);
@@ -1083,7 +1128,7 @@ contract CuratorVaultTest is Test {
         usdc.mint(ALICE, 10e18);
         vm.startPrank(ALICE);
         usdc.approve(address(vault), 10e18);
-        vm.expectRevert(abi.encodeWithSelector(CuratorVault.HeldLedgerMismatch.selector, 100e18, 300e18));
+        vm.expectRevert(abi.encodeWithSelector(VenueVault.HeldLedgerMismatch.selector, 100e18, 300e18));
         vault.deposit(10e18, ALICE);
         vm.stopPrank();
     }
@@ -1108,7 +1153,7 @@ contract CuratorVaultTest is Test {
         usdc.mint(ALICE, 10e18);
         vm.startPrank(ALICE);
         usdc.approve(address(vault), 10e18);
-        vm.expectRevert(abi.encodeWithSelector(CuratorVault.HeldLedgerMismatch.selector, 50e18, 110e18));
+        vm.expectRevert(abi.encodeWithSelector(VenueVault.HeldLedgerMismatch.selector, 50e18, 110e18));
         vault.deposit(10e18, ALICE);
         vm.stopPrank();
     }
@@ -1116,14 +1161,14 @@ contract CuratorVaultTest is Test {
     function test_ServeRedemptionAuth() public {
         _wireEngine();
         vm.prank(RANDO);
-        vm.expectRevert(CuratorVault.NotRedemptionEngine.selector);
+        vm.expectRevert(VenueVault.NotRedemptionEngine.selector);
         vault.serveRedemption(1e18, 1e18, BOB);
     }
 
     function test_ServeRedemptionRevertsBeforeWired() public {
         // redemptionEngine still zero → any caller rejected.
         vm.prank(RANDO);
-        vm.expectRevert(CuratorVault.NotRedemptionEngine.selector);
+        vm.expectRevert(VenueVault.NotRedemptionEngine.selector);
         vault.serveRedemption(1e18, 1e18, BOB);
     }
 
@@ -1132,12 +1177,12 @@ contract CuratorVaultTest is Test {
         // A non-engine caller is rejected even after the registry wires ENGINE.
         registry.wireEngine(ENGINE);
         vm.prank(RANDO);
-        vm.expectRevert(CuratorVault.NotRedemptionEngine.selector);
+        vm.expectRevert(VenueVault.NotRedemptionEngine.selector);
         vault.serveRedemption(1e18, 1e18, BOB);
         // Re-wiring the registry (single source of truth) moves auth atomically.
         registry.wireEngine(RANDO);
         vm.prank(ENGINE);
-        vm.expectRevert(CuratorVault.NotRedemptionEngine.selector);
+        vm.expectRevert(VenueVault.NotRedemptionEngine.selector);
         vault.serveRedemption(1e18, 1e18, BOB);
     }
 
@@ -1175,15 +1220,15 @@ contract CuratorVaultTest is Test {
     function test_SharesNonTransferable() public {
         _deposit(ALICE, 100e18);
         vm.prank(ALICE);
-        vm.expectRevert(CuratorVault.SharesNotTransferable.selector);
+        vm.expectRevert(VenueVault.SharesNotTransferable.selector);
         vault.transfer(BOB, 1e18);
 
         vm.prank(ALICE);
-        vm.expectRevert(CuratorVault.SharesNotTransferable.selector);
+        vm.expectRevert(VenueVault.SharesNotTransferable.selector);
         vault.approve(BOB, 1e18);
 
         vm.prank(ALICE);
-        vm.expectRevert(CuratorVault.SharesNotTransferable.selector);
+        vm.expectRevert(VenueVault.SharesNotTransferable.selector);
         vault.transferFrom(ALICE, BOB, 1e18);
     }
 
@@ -1203,7 +1248,7 @@ contract CuratorVaultTest is Test {
         assertEq(vault.venueCap(address(venueA)), 10e18, "raise still pending");
 
         // Too early → reverts.
-        vm.expectRevert(CuratorVault.TimelockNotElapsed.selector);
+        vm.expectRevert(VenueVault.TimelockNotElapsed.selector);
         vault.acceptCap(address(venueA));
 
         vm.warp(block.timestamp + TL);
@@ -1230,7 +1275,7 @@ contract CuratorVaultTest is Test {
 
         // After revoke there is nothing to accept.
         vm.warp(block.timestamp + TL);
-        vm.expectRevert(abi.encodeWithSelector(CuratorVault.NoPendingCap.selector, address(venueA)));
+        vm.expectRevert(abi.encodeWithSelector(VenueVault.NoPendingCap.selector, address(venueA)));
         vault.acceptCap(address(venueA));
     }
 
@@ -1243,7 +1288,7 @@ contract CuratorVaultTest is Test {
         address[] memory q = new address[](1);
         q[0] = address(venueC); // never capped ⇒ cap 0
         vm.prank(ALLOCATOR);
-        vm.expectRevert(abi.encodeWithSelector(CuratorVault.ZeroCapVenue.selector, address(venueC)));
+        vm.expectRevert(abi.encodeWithSelector(VenueVault.ZeroCapVenue.selector, address(venueC)));
         vault.setSupplyQueue(q);
     }
 
@@ -1253,7 +1298,7 @@ contract CuratorVaultTest is Test {
         uint256[] memory idx = new uint256[](1);
         idx[0] = 1; // keep only venueB, drop venueA
         vm.prank(ALLOCATOR);
-        vm.expectRevert(abi.encodeWithSelector(CuratorVault.MissingVenue.selector, address(venueA)));
+        vm.expectRevert(abi.encodeWithSelector(VenueVault.MissingVenue.selector, address(venueA)));
         vault.updateWithdrawQueue(idx);
     }
 
@@ -1275,7 +1320,7 @@ contract CuratorVaultTest is Test {
         idx[0] = 0;
         idx[1] = 0; // duplicate
         vm.prank(ALLOCATOR);
-        vm.expectRevert(abi.encodeWithSelector(CuratorVault.DuplicateVenue.selector, address(venueA)));
+        vm.expectRevert(abi.encodeWithSelector(VenueVault.DuplicateVenue.selector, address(venueA)));
         vault.updateWithdrawQueue(idx);
     }
 
@@ -1286,30 +1331,30 @@ contract CuratorVaultTest is Test {
     function test_RoleAuths() public {
         // Only owner sets roles.
         vm.prank(RANDO);
-        vm.expectRevert(CuratorVault.NotOwner.selector);
+        vm.expectRevert(VenueVault.NotOwner.selector);
         vault.setCurator(RANDO);
 
         // Only curator submits caps.
         vm.prank(RANDO);
-        vm.expectRevert(CuratorVault.NotCurator.selector);
+        vm.expectRevert(VenueVault.NotCurator.selector);
         vault.submitCap(address(venueA), 1e18);
 
         // Only allocator sets queues.
         address[] memory q = new address[](0);
         vm.prank(RANDO);
-        vm.expectRevert(CuratorVault.NotAllocator.selector);
+        vm.expectRevert(VenueVault.NotAllocator.selector);
         vault.setSupplyQueue(q);
 
         // Guardian cannot raise caps (revoke-only): submitCap by guardian fails.
         vm.prank(GUARDIAN);
-        vm.expectRevert(CuratorVault.NotCurator.selector);
+        vm.expectRevert(VenueVault.NotCurator.selector);
         vault.submitCap(address(venueA), 1e18);
     }
 
     function test_ConstructorRejectsBadTimelock() public {
-        vm.expectRevert(CuratorVault.TimelockOutOfBounds.selector);
-        new CuratorVault(
-            CuratorVault.CoreParams({
+        vm.expectRevert(VenueVault.TimelockOutOfBounds.selector);
+        new VenueVault(
+            VenueVault.CoreParams({
                 owner: OWNER,
                 asset: address(usdc),
                 name: "x",
@@ -1326,6 +1371,226 @@ contract CuratorVaultTest is Test {
 
     // ---------------- internal helpers ----------------
 
+    // ================================================================
+    // S3 — honest skin accumulator (L1), loss bridge (L2/L3), and the
+    // fee-first-loss buffer (G). docs/CURATOR-INCENTIVE-ALIGNMENT.md §4 P1.
+    // ================================================================
+
+    /// @dev Curator deposits into their OWN vault (receiver==caller). Gives the
+    ///      curator vault shares so the skin accumulator has something to track.
+    function _curatorDeposit(uint256 amount) internal {
+        usdc.mint(CURATOR, amount);
+        vm.startPrank(CURATOR);
+        usdc.approve(address(vault), amount);
+        vault.deposit(amount, CURATOR);
+        vm.stopPrank();
+    }
+
+    /// @dev Set curatorFee = 10% (gated path) and wire a points mock. Returns it.
+    function _wirePointsAndFee() internal returns (MockPoints pts) {
+        pts = new MockPoints();
+        registry.setPointsSystem(address(pts));
+        registry.setDeclaredRate(address(vault), 0); // isolate the curator leg
+        vm.prank(CURATOR);
+        vault.declareCuratorFee(1e17); // 10%
+        skip(7 days);
+        vault.applyCuratorFee();
+    }
+
+    /// @notice L1 wash-skin: shares deposited in the SAME block as settle carry
+    ///         ~zero time-weight, so the honest skin ratio is 0 (floor-to-earn
+    ///         would then zero the RiskManager weight in PointsSystem).
+    function test_Skin_WashDepositCountsAsZero() public {
+        MockPoints pts = _wirePointsAndFee();
+        _deposit(ALICE, 1000e18); // TVL provider
+        _accrueVenueYield(venueA, 100e18); // gain 100
+        _curatorDeposit(100e18); // WASH: curator buys shares right before settle
+
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+
+        assertEq(pts.calls(), 1, "curator fee awarded");
+        assertEq(pts.lastSkinRatioWad(), 0, "wash skin time-weights to ~0");
+    }
+
+    /// @notice L1 aged skin: shares held across the full VESTING window carry
+    ///         full weight, so the honest skin ratio ~= own-share value / TVL.
+    function test_Skin_AgedSharesCountFully() public {
+        MockPoints pts = _wirePointsAndFee();
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18); // gain 100
+        _curatorDeposit(100e18); // curator's own skin
+        skip(90 days); // >= SKIN_WINDOW ⇒ full time-weight
+
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+
+        uint256 skin = pts.lastSkinRatioWad();
+        // curator owns ~100 of a ~1200 managed TVL ⇒ ~8.3% skin, well above the
+        // 1% floor and far above the wash case (0).
+        assertGt(skin, 5e16, "aged skin is materially positive");
+        assertLt(skin, 1.1e17, "aged skin ~= own-share value / TVL");
+    }
+
+    /// @notice Interchangeability (owner ruling 2026-08-26): the registry bond
+    ///         counts toward skin exactly as own-shares do. With no shares, the
+    ///         honest skin ratio is precisely bond ÷ managed TVL.
+    function test_Skin_BondCountsTowardSkin() public {
+        MockPoints pts = _wirePointsAndFee();
+        registry.setBond(address(vault), 50e18); // bond only, no curator shares
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18); // gain 100 ⇒ managed TVL 1100 at settle
+
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+
+        // 18-dec asset ⇒ scale 1; skin = bond * 1e18 / TVL.
+        assertEq(pts.lastSkinRatioWad(), uint256(50e18) * 1e18 / 1100e18, "skin == bond / TVL");
+    }
+
+    /// @notice Honest L3 gain ratio = realized gain ÷ managed TVL (the earn-back
+    ///         the PointsSystem applies before the discount).
+    function test_Skin_HonestGainRatio() public {
+        MockPoints pts = _wirePointsAndFee();
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18); // gain 100, TVL 1100
+
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+
+        assertEq(pts.lastGainRatioWad(), uint256(100e18) * 1e18 / 1100e18, "gain / TVL");
+    }
+
+    /// @notice The loss bridge end-to-end: a realized settle-loss forfeits the
+    ///         curator's points (reportCuratorLoss), slashes the bond pro-rata
+    ///         (slashOnLoss), and the fee buffer absorbs the loss first.
+    function test_LossBridge_ReportsSlashesAndAbsorbs() public {
+        MockPoints pts = _wirePointsAndFee();
+        registry.setBond(address(vault), 100e18);
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18); // gain 100
+
+        vm.prank(RANDO);
+        vault.settleProtocolPayment(); // curator leg 10 buffered; baseline 1090
+        assertEq(vault.feeBufferLedger(), 10e18, "10 buffered");
+        uint256 baseline = vault.lastSettledAssets();
+        assertEq(baseline, 1090e18, "baseline after gain settle");
+
+        // Realize a 200 loss in the venue.
+        venueA.takeLoss(200e18);
+        assertEq(vault.totalAssets(), 890e18, "TVL dropped by the loss");
+
+        vm.prank(RANDO);
+        assertEq(vault.settleProtocolPayment(), 0, "loss settle pays nothing");
+
+        // Loss ratio = grossLoss / baseline; buffer (10) absorbed first.
+        uint256 ratio = uint256(200e18) * 1e18 / baseline;
+        assertEq(pts.lossCalls(), 1, "reportCuratorLoss fired once");
+        assertEq(pts.lastLossCurator(), CURATOR, "reported against the curator");
+        assertEq(pts.lastLossRatioWad(), ratio, "honest loss ratio");
+
+        assertEq(registry.slashOnLossCalls(), 1, "bond slashed once");
+        uint256 slashed = uint256(100e18) * ratio / 1e18;
+        assertEq(registry.bond(address(vault)), 100e18 - slashed, "bond slashed pro-rata");
+
+        assertEq(vault.feeBufferLedger(), 0, "buffer fully absorbed first");
+        // HWM KEPT (doc §2 G): the baseline is NOT lowered — fee accrual stays
+        // gated until full recovery. The recognized depth lands in the floor.
+        assertEq(vault.lastSettledAssets(), baseline, "HWM baseline never lowered");
+        assertEq(vault.lossFloorAssets(), 900e18, "loss floor = TVL after absorption");
+    }
+
+    /// @notice Anti-griefing: a second permissionless settle at the same depth
+    ///         must NOT re-report the loss or re-slash the bond; only a DEEPER
+    ///         drop reports the increment.
+    function test_LossBridge_NoDoubleReportOnRepeatSettle() public {
+        MockPoints pts = _wirePointsAndFee();
+        registry.setBond(address(vault), 100e18);
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18);
+        vm.prank(RANDO);
+        vault.settleProtocolPayment(); // baseline 1090, buffer 10
+
+        venueA.takeLoss(200e18);
+        vm.prank(RANDO);
+        vault.settleProtocolPayment(); // reports 200/1090, floor 900
+        assertEq(pts.lossCalls(), 1);
+        uint256 bondAfterFirst = registry.bond(address(vault));
+
+        // Same depth: repeat settles are no-ops on the bridge.
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+        assertEq(pts.lossCalls(), 1, "no re-report at the same depth");
+        assertEq(registry.slashOnLossCalls(), 1, "no re-slash at the same depth");
+        assertEq(registry.bond(address(vault)), bondAfterFirst, "bond untouched");
+
+        // A deeper drop reports only the INCREMENT (50 below the 900 floor).
+        venueA.takeLoss(50e18);
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+        assertEq(pts.lossCalls(), 2, "increment reported");
+        assertEq(pts.lastLossRatioWad(), uint256(50e18) * 1e18 / 900e18, "ratio vs the floor");
+        assertEq(vault.lossFloorAssets(), 850e18, "floor tracks the new depth");
+
+        // Recovery above the HWM: gain settle charges only ABOVE the old
+        // baseline and clears the floor.
+        _accrueVenueYield(venueA, 260e18); // 850 -> 1110 > 1090 baseline
+        vm.prank(RANDO);
+        vault.settleProtocolPayment(); // gain vs HWM = 20 => curator leg 2
+        assertEq(vault.lossFloorAssets(), 0, "floor cleared on recovery");
+        assertEq(vault.feeBufferLedger(), 2e18, "fee charged only above the HWM");
+    }
+
+    /// @notice First-loss ORDERING: a loss smaller than the buffer is fully
+    ///         absorbed, leaving USER principal (share price) intact — the
+    ///         curator still takes the points/bond hit on the gross loss.
+    function test_LossBridge_BufferAbsorbsBeforePrincipal() public {
+        MockPoints pts = _wirePointsAndFee();
+        registry.setBond(address(vault), 100e18);
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 200e18); // gain 200 ⇒ curator leg 20 buffered
+
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+        assertEq(vault.feeBufferLedger(), 20e18, "20 buffered");
+        uint256 baseline = vault.lastSettledAssets(); // 1180
+
+        // A 10 loss — smaller than the 20 buffer.
+        venueA.takeLoss(10e18);
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+
+        assertEq(vault.feeBufferLedger(), 10e18, "buffer drew down by the 10 loss");
+        assertEq(vault.lastSettledAssets(), baseline, "user principal fully protected");
+        assertEq(pts.lossCalls(), 1, "curator still takes the points hit on gross loss");
+    }
+
+    /// @notice Fee-buffer vesting gate: buffered fees are NOT withdrawable until
+    ///         VESTING_EPOCHS after the epoch earned (mirrors the L2 window).
+    function test_FeeBuffer_VestingGate() public {
+        _wirePointsAndFee();
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18);
+        vm.prank(RANDO);
+        vault.settleProtocolPayment(); // buffers 10 at epoch 0
+
+        // Before vesting: nothing withdrawable.
+        vm.prank(CURATOR);
+        assertEq(vault.withdrawBufferedFees(type(uint256).max), 0, "nothing vested yet");
+        assertEq(usdc.balanceOf(CURATOR), 0, "curator unpaid pre-vest");
+        assertEq(vault.feeBufferLedger(), 10e18, "buffer intact");
+
+        // After VESTING_EPOCHS (3 * 30d): the epoch-0 bucket releases.
+        skip(90 days);
+        vm.prank(CURATOR);
+        uint256 paid = vault.withdrawBufferedFees(type(uint256).max);
+        assertEq(paid, 10e18, "vested bucket withdrawn");
+        assertEq(usdc.balanceOf(CURATOR), 10e18, "curator paid after vesting");
+        assertEq(vault.feeBufferLedger(), 0, "buffer emptied");
+    }
+
     function _accrueVenueYield(MockVenue venue, uint256 amount) internal {
         // Mint to this test, approve, and donate into the venue as yield.
         usdc.mint(address(this), amount);
@@ -1337,11 +1602,11 @@ contract CuratorVaultTest is Test {
         registry.wireEngine(ENGINE);
     }
 
-    /// @dev Build a CDT-denominated CuratorVault (asset()==cdt) over a single
+    /// @dev Build a CDT-denominated VenueVault (asset()==cdt) over a single
     ///      CDT venue, fully wired (curator/allocator/cap/supply queue).
-    function _newCdtVault() internal returns (CuratorVault cVault, MockVenue cVenue) {
-        cVault = new CuratorVault(
-            CuratorVault.CoreParams({
+    function _newCdtVault() internal returns (VenueVault cVault, MockVenue cVenue) {
+        cVault = new VenueVault(
+            VenueVault.CoreParams({
                 owner: OWNER,
                 asset: address(cdt),
                 name: "cvCDT",

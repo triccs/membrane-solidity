@@ -7,8 +7,8 @@ import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 
 import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
 import {CuratorRegistry, IRevDistRevenueRouter} from "../contracts/CuratorRegistry.sol";
-import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
-import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
+import {VenueVault} from "../contracts/vaults/VenueVault.sol";
+import {VenueVaultFactory} from "../contracts/VenueVaultFactory.sol";
 import {ITransmuterDrawTracker} from "../contracts/interfaces/ITransmuterDrawTracker.sol";
 
 // =====================================================================
@@ -16,8 +16,8 @@ import {ITransmuterDrawTracker} from "../contracts/interfaces/ITransmuterDrawTra
 // mocks). The only stand-ins are the EXTERNAL seams a redemption never
 // touches on the USDC-serve path: the ERC20 tokens, the ERC-4626 venue
 // "market", the Transmuter draw/transmute seam, and the RevenueDistributor
-// slash sink. The RedemptionEngine, CuratorRegistry, CuratorVaultFactory and
-// CuratorVault are the REAL production contracts, wired exactly as
+// slash sink. The RedemptionEngine, CuratorRegistry, VenueVaultFactory and
+// VenueVault are the REAL production contracts, wired exactly as
 // script/DeployFullSystem.s.sol `_wireCurator` does.
 // =====================================================================
 
@@ -31,7 +31,7 @@ contract Mintable is ERC20 {
 }
 
 /// @dev Minimal honest ERC-4626 venue wrapper (the vault's external "market").
-///      Copied in shape from test/CuratorVault.t.sol's MockVenue. This is the
+///      Copied in shape from test/VenueVault.t.sol's MockVenue. This is the
 ///      protocol-external DeploymentVault seam, NOT one of the contracts under
 ///      test — the real serveRedemption pulls from it via _pullForWithdraw.
 contract Venue is ERC20 {
@@ -158,8 +158,8 @@ contract RedemptionEngineIntegrationTest is Test {
     // ---- real contracts under test ----
     CuratorRegistry internal registry;
     RedemptionEngine internal engine;
-    CuratorVaultFactory internal factory;
-    CuratorVault internal vault;
+    VenueVaultFactory internal factory;
+    VenueVault internal vault;
 
     // ---- external seams ----
     Mintable internal cdt;
@@ -187,7 +187,7 @@ contract RedemptionEngineIntegrationTest is Test {
         draw = new DrawSeam(cdt, usdc);
 
         // --- _wireCurator ordering (script/DeployFullSystem.s.sol:571-599) ---
-        factory = new CuratorVaultFactory();
+        factory = new VenueVaultFactory();
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
         // Engine needs the registry; registry.initialize needs the engine.
         engine = new RedemptionEngine(address(registry), address(cdt), address(usdc));
@@ -199,8 +199,8 @@ contract RedemptionEngineIntegrationTest is Test {
         registry.setServedAssetDenom(bytes32("USDC"));
         vm.stopPrank();
 
-        // --- real CuratorVault (USDC) via the factory, so list() recognizes it ---
-        CuratorVault.CoreParams memory p = CuratorVault.CoreParams({
+        // --- real VenueVault (USDC) via the factory, so list() recognizes it ---
+        VenueVault.CoreParams memory p = VenueVault.CoreParams({
             owner: OWNER,
             asset: address(usdc),
             name: "cvUSDC",
@@ -212,7 +212,7 @@ contract RedemptionEngineIntegrationTest is Test {
             timelock: TL,
             bufferTargetWad: 0
         });
-        vault = CuratorVault(factory.createCuratorVault(p, bytes32("cv1")));
+        vault = VenueVault(factory.createVenueVault(p, bytes32("cv1")));
 
         // Vault roles + one enabled venue with a routed supply queue.
         venue = new Venue(IERC20(address(usdc)));
@@ -305,6 +305,10 @@ contract RedemptionEngineIntegrationTest is Test {
         uint256 bufBefore = vault.cdtBufferLedger();
         uint256 totalSupplyBefore = vault.totalSupply();
         uint256 lenderUsdcBefore = usdc.balanceOf(LENDER);
+        // The settle above already routed ONE recordRevenue (a07f8a8: protocol
+        // payments are attributed at the distributor, same sink as slashes).
+        // Snapshot it so the no-slash assertion below measures the REDEMPTION.
+        uint256 revdistCallsBefore = revdist.callCount();
 
         // Drive a REAL redemption of 400 CDT.
         (uint256 served, uint256 claimId) = _redeem(400e18, 400e18);
@@ -331,8 +335,9 @@ contract RedemptionEngineIntegrationTest is Test {
         // fresh deposit still passes it, proving ledgers stayed consistent.
         _deposit(10e18);
 
-        // No slash on a full serve.
-        assertEq(revdist.callCount(), 0, "no slash routed on a full serve");
+        // No slash on a full serve (the redemption itself routed nothing; the
+        // pre-redemption settle's payment attribution is snapshotted out).
+        assertEq(revdist.callCount(), revdistCallsBefore, "no slash routed on a full serve");
     }
 
     // ================================================================

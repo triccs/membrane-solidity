@@ -10,7 +10,7 @@ import {ReentrancyGuardTransient} from
     "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
-import {ICuratorVault} from "../interfaces/ICuratorVault.sol";
+import {IVenueVault} from "../interfaces/IVenueVault.sol";
 import {ICuratorRegistry} from "../interfaces/ICuratorRegistry.sol";
 import {IPointsAwardable, PointsSystem} from "../PointsSystem.sol";
 import {ITransmuterDrawTracker} from "../interfaces/ITransmuterDrawTracker.sol";
@@ -47,13 +47,17 @@ interface IRedemptionServedAsset {
     function servedAsset() external view returns (address);
 }
 
-/// @title  CuratorVault
+/// @title  VenueVault
+// was CuratorVault — renamed in the wrapped-family consolidation (S3, doc §6);
+// the first ALIGNED family template: honest time-weighted skin measurement,
+// the L3 realized-loss bridge (points + bond slash), and the Gearbox
+// fee-first-loss buffer (G) all attach here.
 /// @notice ERC-4626 curator vault over protocol venue wrappers (existing
 ///         DeploymentVault instances), keyed by venue ADDRESS. Reimplements
 ///         the adopted MetaMorpho shapes (docs/CURATOR-LAYER-MAPPING.md) from
 ///         their SHAPE descriptions only — no GPL code copied. PORT-ONLY.
 ///
-///         Implements ICuratorVault. Design anchors (honey-pot memo IDs):
+///         Implements IVenueVault. Design anchors (honey-pot memo IDs):
 ///         - HP-11: CDT buffer (instance target fraction), serves CDT-side
 ///           obligations; redemption output tops it up.
 ///         - HP-30/34: standardized on-chain profit tracker — realized-gain
@@ -66,7 +70,7 @@ interface IRedemptionServedAsset {
 ///         (no dead-deposit bootstrap step). Split-direction rounding: the
 ///         inherited OZ ERC-4626 conversions round against the caller on every
 ///         money path (deposit → shares floor, withdraw → shares ceil, etc.).
-contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
+contract VenueVault is ERC4626, ReentrancyGuardTransient, IVenueVault {
     using SafeERC20 for IERC20;
     using Math for uint256;
 
@@ -89,13 +93,21 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
 
     uint256 internal constant WAD = 1e18;
 
-    /// @dev TODO(S3): compat placeholder passed as `skinRatioWad` to
-    ///      `PointsSystem.awardCuratorFee` until the family templates add
-    ///      the time-weighted curatorSkin accumulator. MUST mirror
-    ///      `PointsSystem.OWNER_TBD_SKIN_FLOOR_WAD` (mirror locked by
-    ///      `test_AwardCuratorFee_*` value assertions in PointsSystem.t.sol
-    ///      and the vault-side settle test).
-    uint256 internal constant TODO_S3_SKIN_FLOOR_WAD = 1e16;
+    /// @dev Fee-buffer epoch length. Mirrors `PointsSystem.EPOCH_DURATION_S`
+    ///      so the buffer's vesting deferral aligns with the L2 points window.
+    uint256 internal constant EPOCH_DURATION_S = 30 days;
+
+    /// @dev Vesting horizon in epochs (G buffer + skin window). Mirrors
+    ///      `PointsSystem.OWNER_TBD_VESTING_EPOCHS`: buffered curator fees
+    ///      release VESTING_EPOCHS after the epoch earned, and skin bought
+    ///      inside this window is time-weighted toward ~nothing.
+    uint256 internal constant VESTING_EPOCHS = 3;
+
+    /// @dev Skin time-weighting window (VESTING_EPOCHS × EPOCH_DURATION_S =
+    ///      90d). Own-share balance is averaged over this trailing window so
+    ///      wash-skin deposited just before settle counts for ~nothing (L1,
+    ///      doc §2 "TIME-WEIGHTED … defeats deposit-before-snapshot wash skin").
+    uint256 internal constant SKIN_WINDOW_S = VESTING_EPOCHS * EPOCH_DURATION_S;
 
     // =================================================================
     // Immutable wiring
@@ -121,6 +133,10 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     /// @notice Instance timelock for venue-cap RAISES. Immutable, clamped to
     ///         [MIN_TIMELOCK, MAX_TIMELOCK].
     uint256 public immutable timelock;
+
+    /// @notice Fee-buffer epoch clock origin (deploy time). Buffered curator
+    ///         fees are keyed by `currentFeeEpoch()` measured from here.
+    uint64 public immutable feeEpochZero;
 
     // =================================================================
     // Role square (owner / curator / allocator / guardian)
@@ -205,6 +221,47 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     uint256 public curatorAffiliateShareWad;
 
     // =================================================================
+    // L1 skin accumulator (time-weighted own-share tracking)
+    // =================================================================
+
+    /// @notice Time-weighted curator share balance (share units), a sliding
+    ///         `SKIN_WINDOW_S`-window average maintained O(1). Checkpointed on
+    ///         every mint/burn touching the curator address and aged at settle.
+    ///         Converted to value at the current share price when the honest
+    ///         skin ratio is computed (L1, doc §2).
+    uint256 public curatorSkinTwShares;
+    /// @notice Timestamp of the last skin checkpoint (0 ⇒ uninitialized).
+    uint64 public curatorSkinLastTs;
+
+    // =================================================================
+    // Fee-first-loss buffer (G, Gearbox pattern, doc §2 "G")
+    // =================================================================
+
+    /// @notice Total buffered curator fees (deposit-asset units). Physically
+    ///         held IN the vault but EXCLUDED from `totalAssets` — it is the
+    ///         curator's deferred comp, not user backing, UNTIL a loss draws it
+    ///         into `idleLedger` (first-loss) or it vests out to the curator.
+    uint256 public feeBufferLedger;
+    /// @notice Per-epoch buffered curator fee (FIFO buckets keyed by the epoch
+    ///         earned). Drained oldest-first on loss absorption and withdrawal.
+    mapping(uint256 epoch => uint256 amount) public feeBufferByEpoch;
+    /// @dev FIFO cursor: the oldest epoch that may still hold a live bucket.
+    ///      Epoch walks are bounded by epochs elapsed since deploy (30d each).
+    uint256 internal feeBufferHeadEpoch;
+
+    /// @notice Loss low-water mark (deposit-asset units; 0 ⇒ no unrecovered
+    ///         recognized loss). The HP-30/34 implicit HWM is KEPT (doc §2 G:
+    ///         `lastSettledAssets` is NEVER lowered on loss — fee accrual
+    ///         stays gated until full recovery); this floor tracks how far
+    ///         below the HWM has ALREADY been reported/slashed, so repeated
+    ///         permissionless settles while underwater cannot re-report the
+    ///         same loss (a bond-slash griefing vector otherwise). Only a
+    ///         deeper drop reports the increment. Cleared on the next gain
+    ///         settle; principal moves (deposit/withdraw/redemption/buffer
+    ///         conversion) shift it in lockstep with the baseline.
+    uint256 public lossFloorAssets;
+
+    // =================================================================
     // Events
     // =================================================================
 
@@ -227,6 +284,9 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     event RedemptionServed(address indexed lender, uint256 usdcServed, uint256 cdtIn);
     event BufferRebalanced(uint256 movedCdt, uint256 deployed);
     event BufferTargetSet(uint256 targetWad);
+    event CuratorFeeBuffered(uint256 indexed epoch, uint256 amount, uint256 bufferTotal);
+    event BufferedFeesWithdrawn(address indexed curator, uint256 amount, uint256 throughEpoch);
+    event RealizedLoss(uint256 newLoss, uint256 lossRatioWad, uint256 absorbedFromBuffer);
 
     // =================================================================
     // Errors
@@ -320,6 +380,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         revenueDistributor = p.revenueDistributor;
         timelock = p.timelock;
         bufferTargetWad = p.bufferTargetWad;
+        feeEpochZero = uint64(block.timestamp);
 
         emit OwnerSet(p.owner);
         emit BufferTargetSet(p.bufferTargetWad);
@@ -333,9 +394,16 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         return DECIMALS_OFFSET;
     }
 
-    /// @dev Mint/burn only — shares are non-transferable (house rule).
+    /// @dev Mint/burn only — shares are non-transferable (house rule). When the
+    ///      mint/burn touches the curator address, checkpoint the skin
+    ///      accumulator FIRST (with the balance held over the elapsed interval,
+    ///      i.e. the OLD balance) before the balance moves.
     function _update(address from, address to, uint256 value) internal override {
         if (from != address(0) && to != address(0)) revert SharesNotTransferable();
+        address c = curator;
+        if (c != address(0) && (from == c || to == c)) {
+            _ageCuratorSkin(balanceOf(c));
+        }
         super._update(from, to, value);
     }
 
@@ -383,7 +451,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         if (receiver != caller) revert ReceiverMustBeSender();
         super._deposit(caller, receiver, assets, shares);
         idleLedger += assets;
-        lastSettledAssets += assets;
+        _baselineAdd(assets);
         _supplyToQueue(assets);
         _checkHeldLedgers();
     }
@@ -402,7 +470,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         _pullForWithdraw(assets);
         super._withdraw(caller, receiver, owner_, assets, shares);
         idleLedger -= assets;
-        lastSettledAssets = _zeroFloorSub(lastSettledAssets, assets);
+        _baselineSub(assets);
         _checkHeldLedgers();
     }
 
@@ -517,7 +585,21 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     function settleProtocolPayment() external nonReentrant returns (uint256 paidCdt) {
         _applyPendingCuratorFee();
         uint256 ta = totalAssets();
-        uint256 gain = _zeroFloorSub(ta, lastSettledAssets);
+        // Realized principal loss materializes when the settle snapshot falls
+        // below the refAssets — the loss floor while underwater, else the
+        // HP-30/34 baseline (which is NEVER lowered: the implicit HWM stays,
+        // gating fee accrual until full recovery — doc §2 G). Only loss BELOW
+        // the floor is new; already-reported loss never re-reports/re-slashes.
+        // The loss bridge (S3, doc §4 P1): buffer-first-loss absorption, then
+        // the L2/L3 points forfeiture and the pro-rata bond slash.
+        if (ta < lastSettledAssets) {
+            uint256 floor_ = lossFloorAssets;
+            uint256 refAssets =
+                floor_ != 0 && floor_ < lastSettledAssets ? floor_ : lastSettledAssets;
+            if (ta < refAssets) _handleRealizedLoss(ta, refAssets);
+            return 0;
+        }
+        uint256 gain = ta - lastSettledAssets;
         if (gain == 0) return 0;
 
         uint256 rate = ICuratorRegistryDeclaredRate(address(registry)).declaredRate(address(this));
@@ -530,8 +612,10 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         uint256 curatorPay = curator == address(0) ? 0 : gain.mulDiv(curatorFeeWad, WAD);
         if (curatorPay > gain - protocolPay) curatorPay = gain - protocolPay;
         if (protocolPay == 0 && curatorPay == 0) {
-            // Nothing owed: the gain is now recognized.
+            // Nothing owed: the gain is now recognized. Recovery above the
+            // HWM also retires any recognized-loss floor.
             lastSettledAssets = ta;
+            delete lossFloorAssets;
             return 0;
         }
 
@@ -615,13 +699,18 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
                 }
             }
 
+            // Both legs leave user-backing idle. The affiliate leg pays out
+            // immediately (buffer scope is the curator leg only, doc §5). The
+            // curator leg goes into the fee-first-loss buffer (G): the asset
+            // STAYS in the vault (feeBufferLedger, outside totalAssets) and
+            // releases to the curator only VESTING_EPOCHS after this epoch.
             idleLedger -= affPayout + curatorPayout;
             if (affPayout > 0) {
                 IERC20(asset()).safeTransfer(aff, affPayout);
             }
             if (affCut > 0) emit CuratorAffiliateFeeSettled(aff, affPayout);
             if (curatorPayout > 0) {
-                IERC20(asset()).safeTransfer(curator, curatorPayout);
+                _bufferCuratorFee(curatorPayout);
             }
             emit CuratorFeeSettled(curator, curatorPayout);
 
@@ -634,19 +723,19 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
             if (ps != address(0)) {
                 uint256 scale = 10 ** (18 - ERC20(asset()).decimals());
                 if (curatorNet > 0) {
-                    // TODO(S3): this vault has no skin measurement yet —
-                    // the family templates (S3+) add the time-weighted
-                    // curatorSkin accumulator and the realized gain ratio.
-                    // Until then: pass the skin FLOOR (every curator gets
-                    // the same floor multiplier, so pro-rata shares among
-                    // curators are unchanged — neutral-ish) and 0 gain
-                    // ratio (no L3 earn-back through this path). L2
-                    // vesting applies regardless.
+                    // HONEST measurement (S3): the L1 skin ratio =
+                    // (registry bond + time-weighted own-share value) ÷
+                    // managed TVL (owner ruling 2026-08-26 — bond and shares
+                    // interchangeable), and the L3 gain ratio = realized gain
+                    // ÷ managed TVL (the earn-back). Both computed by THIS
+                    // audited template, the same trust root as the award.
+                    uint256 skinRatioWad = _curatorSkinRatioWad(ta);
+                    uint256 gainRatioWad = ta == 0 ? 0 : gain.mulDiv(WAD, ta);
                     try IPointsAwardable(ps).awardCuratorFee(
                         curator,
                         curatorNet * scale,
-                        TODO_S3_SKIN_FLOOR_WAD,
-                        0
+                        skinRatioWad,
+                        gainRatioWad
                     ) {} catch {}
                 }
                 if (affCut > 0) {
@@ -658,12 +747,13 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         }
 
         lastSettledAssets = totalAssets();
+        delete lossFloorAssets; // gain settle == recovered above the HWM
         emit ProtocolPaymentSettled(gain, paidCdt);
         _checkHeldLedgers();
     }
 
     /// @notice Curator-facing wrapper for the registry's protocol-rate
-    ///         declaration. Without this a plain CuratorVault could never
+    ///         declaration. Without this a plain VenueVault could never
     ///         call `declareRate` (registry auth is `msg.sender == vault`),
     ///         so `declaredRate` sat at 0 forever: the vault paid nothing,
     ///         lived in the bottom redemption bucket, and polluted the
@@ -773,9 +863,9 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         // usdcServed at peg ⇒ neutral either way.
         if (asset() == usdc) {
             if (cdtKeep >= usdcServed) {
-                lastSettledAssets += (cdtKeep - usdcServed);
+                _baselineAdd(cdtKeep - usdcServed);
             } else {
-                lastSettledAssets = _zeroFloorSub(lastSettledAssets, usdcServed - cdtKeep);
+                _baselineSub(usdcServed - cdtKeep);
             }
         }
 
@@ -840,9 +930,9 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         // The swap's book delta (usdcOut vs excess CDT at 1:1) shifts the
         // baseline so the conversion is not mischarged as gain/loss.
         if (usdcOut >= excess) {
-            lastSettledAssets += (usdcOut - excess);
+            _baselineAdd(usdcOut - excess);
         } else {
-            lastSettledAssets = _zeroFloorSub(lastSettledAssets, excess - usdcOut);
+            _baselineSub(excess - usdcOut);
         }
         idleLedger += usdcOut;
         uint256 dep = _supplyToQueue(usdcOut);
@@ -953,7 +1043,11 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     // =================================================================
 
     function setCurator(address newCurator) external onlyOwner {
+        // Reset the time-weighted skin accumulator to the new curator's live
+        // balance: the old curator's accrued own-share time no longer applies.
         curator = newCurator;
+        curatorSkinTwShares = newCurator == address(0) ? 0 : balanceOf(newCurator);
+        curatorSkinLastTs = uint64(block.timestamp);
         emit CuratorSet(newCurator);
     }
 
@@ -979,6 +1073,48 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         emit BufferTargetSet(newTargetWad);
     }
 
+    // =================================================================
+    // Fee-first-loss buffer (G) — vesting withdrawal + views
+    // =================================================================
+
+    /// @notice The current fee-buffer epoch (deploy-relative, 30-day epochs).
+    function currentFeeEpoch() public view returns (uint256) {
+        return (block.timestamp - uint256(feeEpochZero)) / EPOCH_DURATION_S;
+    }
+
+    /// @notice Withdraw all VESTED buffered curator fees up through
+    ///         `throughEpoch` (clamped to the highest vested epoch), FIFO. A
+    ///         bucket for epoch E vests once `currentFeeEpoch >= E +
+    ///         VESTING_EPOCHS` — mirrors the L2 points window so the money leg
+    ///         and the points leg defer in lockstep. Buckets already drawn down
+    ///         by a loss absorption pay only their residual. Curator/owner only.
+    function withdrawBufferedFees(uint256 throughEpoch)
+        external
+        onlyCurator
+        nonReentrant
+        returns (uint256 paid)
+    {
+        uint256 cur = currentFeeEpoch();
+        if (cur < VESTING_EPOCHS) return 0; // nothing vested yet
+        uint256 vestedThrough = cur - VESTING_EPOCHS;
+        if (throughEpoch > vestedThrough) throughEpoch = vestedThrough;
+
+        for (uint256 e = feeBufferHeadEpoch; e <= throughEpoch; e++) {
+            uint256 bucket = feeBufferByEpoch[e];
+            if (bucket > 0) {
+                feeBufferByEpoch[e] = 0;
+                paid += bucket;
+            }
+        }
+        if (feeBufferHeadEpoch <= throughEpoch) feeBufferHeadEpoch = throughEpoch + 1;
+
+        if (paid > 0) {
+            feeBufferLedger -= paid;
+            IERC20(asset()).safeTransfer(curator, paid);
+            emit BufferedFeesWithdrawn(curator, paid, throughEpoch);
+        }
+        _checkHeldLedgers();
+    }
 
     // =================================================================
     // Internal helpers
@@ -986,6 +1122,123 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
 
     function _isCdtVault() internal view returns (bool) {
         return asset() == address(cdt);
+    }
+
+    /// @dev O(1) sliding-window TWA of the curator's own share balance. Called
+    ///      with the balance HELD over the elapsed interval (the pre-change
+    ///      balance on a mint/burn; the current balance at a settle read). A
+    ///      just-arrived wash deposit contributes ~nothing because its dt is
+    ///      tiny relative to `SKIN_WINDOW_S`.
+    function _ageCuratorSkin(uint256 heldShares) internal {
+        uint256 last = uint256(curatorSkinLastTs);
+        if (last == 0) {
+            curatorSkinLastTs = uint64(block.timestamp);
+            curatorSkinTwShares = heldShares;
+            return;
+        }
+        uint256 dt = block.timestamp - last;
+        if (dt == 0) return;
+        uint256 w = SKIN_WINDOW_S;
+        if (dt >= w) {
+            curatorSkinTwShares = heldShares;
+        } else {
+            curatorSkinTwShares = (curatorSkinTwShares * (w - dt) + heldShares * dt) / w;
+        }
+        curatorSkinLastTs = uint64(block.timestamp);
+    }
+
+    /// @dev Honest L1 skin ratio (WAD) = (registry bond + time-weighted
+    ///      own-share value) ÷ managed TVL, all normalized to 1e18 ≈ $1. Ages
+    ///      the accumulator to `now` first. Bond is already CDT-value WAD;
+    ///      deposit-asset amounts are scaled up by `10^(18-decimals)`.
+    function _curatorSkinRatioWad(uint256 managedTVL) internal returns (uint256) {
+        if (managedTVL == 0) return 0;
+        address c = curator;
+        _ageCuratorSkin(c == address(0) ? 0 : balanceOf(c));
+        uint256 twShares = curatorSkinTwShares;
+        uint256 shareValue = twShares == 0 ? 0 : convertToAssets(twShares);
+        uint256 scale = 10 ** (18 - ERC20(asset()).decimals());
+        uint256 numeratorWad = registry.bondOf(address(this)) + shareValue * scale;
+        uint256 managedWad = managedTVL * scale;
+        return numeratorWad.mulDiv(WAD, managedWad);
+    }
+
+    /// @dev Shift the profit baseline AND the recognized-loss floor (when
+    ///      active) by a principal move — deposits, withdrawals, redemption
+    ///      swaps, and buffer conversions are neither gains nor losses.
+    function _baselineAdd(uint256 d) internal {
+        lastSettledAssets += d;
+        if (lossFloorAssets != 0) lossFloorAssets += d;
+    }
+
+    function _baselineSub(uint256 d) internal {
+        lastSettledAssets = _zeroFloorSub(lastSettledAssets, d);
+        uint256 f = lossFloorAssets;
+        if (f != 0) lossFloorAssets = _zeroFloorSub(f, d);
+    }
+
+    /// @dev Buffer a curator-fee leg into the current epoch's FIFO bucket. The
+    ///      asset is already in the vault; only the ledgers move.
+    function _bufferCuratorFee(uint256 amount) internal {
+        uint256 e = currentFeeEpoch();
+        feeBufferByEpoch[e] += amount;
+        feeBufferLedger += amount;
+        emit CuratorFeeBuffered(e, amount, feeBufferLedger);
+    }
+
+    /// @dev First-loss absorption: draw up to `loss` from the buffer, oldest
+    ///      epoch bucket first, moving it into `idleLedger` so it backs the
+    ///      share price BEFORE user principal is touched (G, doc §2). Asset
+    ///      stays in the vault — only the classification changes. The head
+    ///      cursor is left as-is (emptied buckets are skipped cheaply by later
+    ///      walks; epoch count since deploy bounds every walk).
+    function _absorbLossFromBuffer(uint256 loss) internal returns (uint256 absorbed) {
+        uint256 buf = feeBufferLedger;
+        if (loss == 0 || buf == 0) return 0;
+        absorbed = loss < buf ? loss : buf;
+        uint256 remaining = absorbed;
+        uint256 last = currentFeeEpoch();
+        for (uint256 e = feeBufferHeadEpoch; remaining > 0 && e <= last; e++) {
+            uint256 bucket = feeBufferByEpoch[e];
+            if (bucket == 0) continue;
+            uint256 take = remaining < bucket ? remaining : bucket;
+            feeBufferByEpoch[e] = bucket - take;
+            remaining -= take;
+        }
+        feeBufferLedger = buf - absorbed;
+        idleLedger += absorbed;
+    }
+
+    /// @dev The S3 loss bridge (doc §4 P1, load-bearing). Called only when
+    ///      `ta < refAssets` (refAssets = loss floor while underwater, else
+    ///      the HWM baseline — already-reported loss never re-fires). Steps:
+    ///      (1) the curator's buffered fees absorb the NEW loss FIRST; (2) the
+    ///      honest loss ratio (new loss ÷ refAssets) forfeits the curator's
+    ///      unvested RiskManager points and feeds the L3 decaying loss score
+    ///      (`reportCuratorLoss`); (3) the registry slashes the vault's bond
+    ///      pro-rata (`slashOnLoss`) so bonded capital bleeds on allocation
+    ///      losses exactly as own-share capital does (2026-08-26
+    ///      interchangeability ruling). `lastSettledAssets` is NOT lowered —
+    ///      the implicit HWM keeps gating fee accrual until full recovery.
+    ///      Both cross-organ calls are best-effort: a revert there must never
+    ///      brick this permissionless settle.
+    function _handleRealizedLoss(uint256 ta, uint256 refAssets) internal {
+        uint256 newLoss = refAssets - ta; // refAssets > ta guaranteed by caller
+        uint256 absorbed = _absorbLossFromBuffer(newLoss);
+
+        uint256 lossRatioWad = newLoss.mulDiv(WAD, refAssets);
+
+        address ps = registry.pointsSystem();
+        address c = curator;
+        if (ps != address(0) && c != address(0)) {
+            try IPointsAwardable(ps).reportCuratorLoss(c, lossRatioWad) {} catch {}
+        }
+        try registry.slashOnLoss(address(this), lossRatioWad) {} catch {}
+
+        // Mark this depth as recognized (absorption raised ta by `absorbed`).
+        lossFloorAssets = totalAssets();
+        emit RealizedLoss(newLoss, lossRatioWad, absorbed);
+        _checkHeldLedgers();
     }
 
     /// @dev Walk supplyQueue depositing min(headroom, remaining) into each

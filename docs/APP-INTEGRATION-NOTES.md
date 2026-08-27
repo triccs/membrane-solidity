@@ -73,7 +73,7 @@ A short integrator guide (`docs/APP-LENS-GUIDE.md`) covering:
   correct way to show LtvDisco claimable amounts (gross → manager fees →
   affiliate fees → user payout → sacrificed total; wei-exact vs the real
   claim). Never re-implement the split client-side.
-- `FrontendLens.curatorVaultNetRedeem(vault, shares)` — withdrawable net
+- `FrontendLens.venueVaultNetRedeem(vault, shares)` — withdrawable net
   of unsettled protocol+curator legs; read its four documented
   conservative divergences before displaying.
 - `Transmuter.previewSettledBalance(user, asset, junior)` — size full
