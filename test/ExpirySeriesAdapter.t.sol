@@ -290,28 +290,34 @@ contract ExpirySeriesAdapterTest is Test {
         assertEq(p, 0);
     }
 
-    // (5a) Floor underflow: max*t >= ONE => floor 0 => deep rates pass.
-    function test_band_floorUnderflow_deepRatesPass() public {
-        // t = 2e8 : max*t = 1e10*2e8 = 2e18 >= ONE => floor 0 ; baseline*t = 4e17 => ceiling 0.6e18.
-        ptMock.setUint(SEL_EXPIRY, START + 200_000_000);
-        pOracle.setRate(5e17); // 0.5 inside [0, 0.6] for the anchor init
-        ExpirySeriesAdapter a = _construct();
+    // (5) Band-edge underflow is UNREACHABLE by construction: the tenor guard
+    //     rejects `max·t >= ONE` at deploy, and since baseline < max that bounds
+    //     BOTH edges for the adapter's whole life (t only shrinks). The old
+    //     floor-underflow/ceiling-underflow behaviors are now the guard revert;
+    //     the defensive `>= ONE => 0` branches in _readRawRateWad stay as dead
+    //     code by design.
 
-        pOracle.setRate(1e16); // 0.01 — far below any positive floor; floor is 0 here
-        (uint256 p, bool ok) = a.readPrice(bytes32(0));
-        assertTrue(ok, "deep rate passes when floor underflows to 0");
-        assertEq(p, 1e16);
+    // (5a) Long tenor at the deploy band => TenorExceedsBandRange, not a live
+    //      adapter with a dead floor. t = 2e8s (~6.3y): max*t = 1e10*2e8 = 2e18 >= ONE.
+    function test_ctor_tenorExceedsBandRange_reverts() public {
+        ptMock.setUint(SEL_EXPIRY, START + 200_000_000);
+        pOracle.setRate(5e17);
+        vm.expectRevert(ExpirySeriesAdapter.TenorExceedsBandRange.selector);
+        _construct();
     }
 
-    // (5b) Ceiling underflow: baseline*t >= ONE => ceiling 0 => everything fails.
-    //      Reachable only at construction (ceiling only GROWS as t shrinks), so it
-    //      manifests as the anchor-init fail-closed (InitRateUnavailable).
-    function test_band_ceilingUnderflow_everythingFailsClosedAtInit() public {
-        // t = 6e8 : baseline*t = 2e9*6e8 = 1.2e18 >= ONE => ceiling 0 => any r>0 breaches.
-        ptMock.setUint(SEL_EXPIRY, START + 600_000_000);
-        pOracle.setRate(5e17);
-        vm.expectRevert(Adapter4626Base.InitRateUnavailable.selector);
-        _construct();
+    // (5b) Boundary: the longest admissible tenor constructs, and its floor is
+    //      tiny but STRICTLY positive on day one — the guard's whole point.
+    //      max*t = 1e10*(1e8-1) = ONE-1e10 < ONE => floor = 1e10 > 0.
+    function test_ctor_tenorBoundary_constructsWithPositiveFloor() public {
+        ptMock.setUint(SEL_EXPIRY, START + 100_000_000 - 1);
+        pOracle.setRate(5e17); // inside [1e10, ONE - 2e9*(1e8-1) = 0.8e18]
+        ExpirySeriesAdapter a = _construct();
+
+        pOracle.setRate(1e9); // below the 1e10 floor — must FAIL, floor is alive
+        (uint256 p, bool ok) = a.readPrice(bytes32(0));
+        assertFalse(ok, "sub-floor rate fails: floor never underflows to 0");
+        assertEq(p, 0);
     }
 
     // ============================================================ EXPIRY (R3)
@@ -654,5 +660,123 @@ contract ExpirySeriesAdapterTest is Test {
         pOracle.setRate(99e16); // above ceiling 0.98 at t=T0
         vm.expectRevert(Adapter4626Base.InitRateUnavailable.selector);
         _construct();
+    }
+
+    // ================================================ N1: BASELINE FLOOR (ESA-A1)
+    //
+    // DEFECT (fixed): `setSeriesBandConfig` validated `baseline < max` but had NO
+    // lower bound on `baselineRatePerSecWad`. Since the adapter's ceiling is
+    // `ONE − baseline·t`, a curated `baseline == 0` parks the ceiling at exactly
+    // ONE (par) — so a PT manipulated all the way UP to par still passes the
+    // band, leaving the TWAP-inflation / overvalued-PT (bad-debt) direction
+    // entirely undefended. Fix: `MIN_BASELINE_RATE_PER_SEC_WAD` (~0.5%/yr).
+
+    // (23) INSTANCE REGRESSION — the floor is enforced, and it is enforced with
+    //      the boundary INCLUSIVE (`<`, not `<=`: exactly MIN must be accepted).
+    function test_factory_setSeriesBandConfig_baselineFloor_rejectsDegenerate() public {
+        OracleTemplateFactory f = _factory();
+        uint256 minBaseline = f.MIN_BASELINE_RATE_PER_SEC_WAD();
+        assertGt(minBaseline, 0, "floor constant must itself be nonzero");
+
+        // baseline == 0 — the degenerate no-op that puts the ceiling AT par.
+        OracleTemplateFactory.SeriesBandConfig memory c = _cfg();
+        c.baselineRatePerSecWad = 0;
+        vm.expectRevert(OracleTemplateFactory.BandConfigInvalid.selector);
+        f.setSeriesBandConfig(SY_DUMMY, c);
+
+        // baseline == MIN - 1 — one wei under the floor.
+        c = _cfg();
+        c.baselineRatePerSecWad = minBaseline - 1;
+        vm.expectRevert(OracleTemplateFactory.BandConfigInvalid.selector);
+        f.setSeriesBandConfig(SY_DUMMY, c);
+
+        // baseline == MIN exactly — ACCEPTED (guard must not be off by one).
+        c = _cfg();
+        c.baselineRatePerSecWad = minBaseline;
+        f.setSeriesBandConfig(SY_DUMMY, c);
+        (,, uint256 storedBaseline,) = f.seriesBandConfig(SY_DUMMY);
+        assertEq(storedBaseline, minBaseline, "baseline == MIN is accepted and stored");
+
+        // Sanity: this suite's own happy-path fixture sits at/above the floor, so
+        // the shipped `_cfg()` still deploys.
+        assertGe(BASELINE, minBaseline, "suite fixture BASELINE must clear the floor");
+    }
+
+    /// @dev Discovers the SMALLEST `baselineRatePerSecWad` the factory will
+    ///      actually accept, by binary search over `try/catch` — deliberately NOT
+    ///      by reading `MIN_BASELINE_RATE_PER_SEC_WAD`. This is what makes (24) a
+    ///      CLASS detector: it re-derives the real curated edge from behaviour, so
+    ///      it holds for any floor constant (including a future one) and fails for
+    ///      ANY band edge that can be curated to a degenerate no-op.
+    ///      `accepted(baseline)` is monotone on `[0, max_-1]`, and `max_-1` is
+    ///      known-accepted, so lower-bound bisection is well defined.
+    function _minAcceptedBaseline(OracleTemplateFactory f, uint256 max_) internal returns (uint256) {
+        uint256 lo = 0;
+        uint256 hi = max_ - 1;
+        while (lo < hi) {
+            uint256 mid = lo + (hi - lo) / 2;
+            OracleTemplateFactory.SeriesBandConfig memory c = _cfg();
+            c.baselineRatePerSecWad = mid;
+            c.maxImpliedRatePerSecWad = max_;
+            try f.setSeriesBandConfig(SY_DUMMY, c) {
+                hi = mid;
+            } catch {
+                lo = mid + 1;
+            }
+        }
+        return lo;
+    }
+
+    // (24) CLASS DETECTOR — "a band/clamp edge that can be curated to a
+    //      degenerate no-op value". SEMANTIC property, no constant asserted:
+    //      under the MOST PERMISSIVE ceiling the factory will accept, the
+    //      pre-expiry ceiling must still be STRICTLY BELOW par, i.e. a PT
+    //      manipulated to ONE must fail closed. Pre-fix, `_minAcceptedBaseline`
+    //      resolves to 0, the ceiling lands exactly at ONE, `r == ONE` passes the
+    //      band and is served (growth-clamped to the anchor) — this asserts false.
+    function test_band_tightestAcceptedConfig_ceilingStrictlyBelowPar() public {
+        MockPendleOracle po = _etchPendleOracle(); // rate = ANCHOR, buffer ready
+        MockFactory fac = _etchFactory(FACTORY_V6);
+        fac.setPT(address(ptMock), true);
+
+        OracleTemplateFactory f = _factory();
+        f.registerTemplate(OracleTemplateFactory.TemplateKind.ExpirySeries);
+
+        // Widest legal deep edge => widest legal band => the WORST case for the
+        // shallow edge, since it lets `baseline` sit as close to par as allowed.
+        uint256 maxR = f.MAX_IMPLIED_RATE_PER_SEC_WAD_CAP();
+        uint256 minBaseline = _minAcceptedBaseline(f, maxR);
+
+        OracleTemplateFactory.SeriesBandConfig memory c = _cfg();
+        c.baselineRatePerSecWad = minBaseline;
+        c.maxImpliedRatePerSecWad = maxR;
+        f.setSeriesBandConfig(SY_DUMMY, c);
+
+        ExpirySeriesAdapter a = ExpirySeriesAdapter(f.deployExpirySeries(address(market)));
+
+        // (a) The observable consequence: a PT manipulated up to par fails closed.
+        po.setRate(ONE);
+        (uint256 pPar, bool okPar) = a.readPrice(bytes32(0));
+        assertFalse(okPar, "rate at par must breach the ceiling => fail closed");
+        assertEq(pPar, 0, "fail-closed returns 0");
+
+        // (b) ...and one wei under par too — the ceiling is not merely `< ONE` by
+        //     an unusable margin.
+        po.setRate(ONE - 1);
+        (, bool okNearPar) = a.readPrice(bytes32(0));
+        assertFalse(okNearPar, "rate one wei under par must still breach the ceiling");
+
+        // (c) The same property stated on the ceiling arithmetic itself.
+        uint256 t = a.ptExpiry() - block.timestamp;
+        assertGt(t, 0, "must be pre-expiry for the band to apply");
+        uint256 ceilDrop = a.baselineRatePerSecWad() * t;
+        assertGt(ceilDrop, 0, "shallow edge must actually drop the ceiling off par");
+        assertLt(ONE - ceilDrop, ONE, "ceiling must be STRICTLY below par");
+
+        // (d) Control: the band is not vacuous — the anchor rate still prices.
+        po.setRate(ANCHOR);
+        (uint256 pIn, bool okIn) = a.readPrice(bytes32(0));
+        assertTrue(okIn, "in-band rate still served under the tightest config");
+        assertEq(pIn, ANCHOR, "in-band rate x $1 underlying");
     }
 }

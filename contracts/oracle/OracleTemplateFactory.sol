@@ -86,6 +86,31 @@ contract OracleTemplateFactory is IOracleTemplateFactory {
     ///         thin-pool crush direction of ESA-A1).
     uint256 public constant MAX_IMPLIED_RATE_PER_SEC_WAD_CAP = 15_854_895_991;
 
+    /// @notice Hard FLOOR on `baselineRatePerSecWad` — the shallowest discount a
+    ///         band may declare. Set to a ~0.5%/yr implied rate per-second WAD:
+    ///           0.005e18 / (365 days) = 5e15 / 31_536_000
+    ///                                 = 158_548_959 (floor) ≈ 1.585e8.
+    /// @dev    WHY THIS EXISTS (ESA-A1 completeness). The adapter's ceiling is
+    ///         `ONE − baselineRatePerSecWad·t`. A curated `baseline == 0` sets
+    ///         that ceiling to exactly ONE — par — so a PT manipulated all the
+    ///         way UP to par would still pass the band, and the TWAP-inflation /
+    ///         overvalued-PT direction (the Sherlock 2025-06 Notional-Exponent
+    ///         bad-debt shape) would be entirely undefended. `baseline < max`
+    ///         alone does NOT prevent that. Without this floor the CAPITAL_LOSS
+    ///         row's claimed "hard min/max on band edges" mitigation is false.
+    ///         TRADEOFF (accepted): a PT genuinely trading richer than ~0.5%/yr
+    ///         implied prices UNSAFE and fails closed rather than being served —
+    ///         the deliberate direction for this adapter family.
+    ///
+    ///         SCOPE — this floor is a DEGENERATE-VALUE BACKSTOP, not the real
+    ///         inflation defense. At `baseline == MIN` a 10%/yr-implied PT can
+    ///         still be inflated to ~0.5%/yr implied (≈4.7% of price at t=6mo)
+    ///         inside the band. The real ceiling protection is the per-family
+    ///         CURATED `baselineRatePerSecWad` being set near that family's
+    ///         realistic minimum implied yield; the constant only guarantees the
+    ///         ceiling cannot be switched off entirely.
+    uint256 public constant MIN_BASELINE_RATE_PER_SEC_WAD = 158_548_959;
+
     /// @notice Curated per-family (per-SY) band + window params for the
     ///         ExpirySeries template. These are the ESA-A1 SAFETY parameters: a
     ///         permissionless `deployExpirySeries` caller can NEVER supply them
@@ -226,6 +251,7 @@ contract OracleTemplateFactory is IOracleTemplateFactory {
         if (registrationFrozen) revert RegistrationFrozenError();
         if (
             sy == address(0) || cfg.underlyingDenom == bytes32(0) || cfg.twapDuration < MIN_TWAP_SECS
+                || cfg.baselineRatePerSecWad < MIN_BASELINE_RATE_PER_SEC_WAD
                 || cfg.baselineRatePerSecWad >= cfg.maxImpliedRatePerSecWad
                 || cfg.maxImpliedRatePerSecWad == 0
                 || cfg.maxImpliedRatePerSecWad > MAX_IMPLIED_RATE_PER_SEC_WAD_CAP

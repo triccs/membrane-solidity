@@ -124,6 +124,18 @@ contract ExpirySeriesAdapter is Adapter4626Base {
     ///         live series at deploy).
     error PtAlreadyExpired();
 
+    /// @notice The series' time-to-expiry is so long that the deep band edge
+    ///         underflows: `maxImpliedRatePerSecWad · t ≥ ONE` would put
+    ///         `floorWad` at 0 for the adapter's early life, leaving the
+    ///         implied-rate-crush direction (the Morpho PT-reUSD shape)
+    ///         undefended until `t` decays. Bounding it at construction
+    ///         guarantees BOTH band edges are non-degenerate for the entire
+    ///         tenor (since `baseline < max`, the ceiling is bounded too). At
+    ///         the factory cap (~50%/yr) this admits tenors up to ~2 years —
+    ///         beyond every live Pendle maturity; a longer series needs a
+    ///         shallower curated `max`, which is the correct trade.
+    error TenorExceedsBandRange();
+
     constructor(
         address oracle_,
         bytes32 underlyingDenom_,
@@ -144,6 +156,11 @@ contract ExpirySeriesAdapter is Adapter4626Base {
 
         uint256 expiry_ = IPPrincipalTokenMinimal(pt_).expiry();
         if (expiry_ <= block.timestamp) revert PtAlreadyExpired();
+        // Non-degenerate band over the FULL tenor: floorDrop is maximal at
+        // construction (t only shrinks), so bounding it here bounds it forever.
+        if (maxImpliedRatePerSecWad_ * (expiry_ - block.timestamp) >= ONE) {
+            revert TenorExceedsBandRange();
+        }
 
         market = market_;
         pt = pt_;
