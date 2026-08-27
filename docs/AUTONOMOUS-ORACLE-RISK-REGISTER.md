@@ -117,6 +117,39 @@ stand alone (`IOracleSource.sol:8-11, 24-27`) — a policy the factory inherits.
   `onlyOwner` call on a live contract. This gives the same "no malicious code"
   guarantee with no standing admin power — the freeze is the autonomous
   substitute for "onlyOwner forever."
+  **AMENDED AGAIN 2026-08-25 (owner ruling) — supersedes, IN INTENT, the
+  "template set sealed FOREVER by shape 2" resting state above.** Oracle adapter
+  TEMPLATES stay evolvable post-launch: the owner registers new templates directly
+  with **NO vote** (pre-renounce, unchanged), and **MBRN voting from the LtvDisco
+  stake** becomes the durable **post-renounce** path. The resting state is now
+  **vote-gated**, not **frozen** — which also NARROWS the 2026-08-16 autonomy
+  ruling that produced the text above, because an MBRN-staked vote is not a
+  standing admin power and so is an allowed resting state where previously only
+  the freeze was. **⚠ NOT BUILT: `TemplateVote` is a dated design ruling with a
+  memo, not code — there is no `TemplateVote.sol`.** Everything above stays LIVE
+  CURRENT BEHAVIOUR until it ships: the latch is real, one-way and permanent in
+  the deployed `OracleTemplateFactory`, and this bound must still be cited as a
+  live control on exactly that basis. Note the immutability correction the ruling
+  rests on: `registerTemplate` only flips an enable-bit for kinds already compiled
+  into the immutable factory, so it can NEVER add new adapter *code* — the real
+  lever is making **`Oracle.setOracleFactory`** vote-executable (adopt a NEW
+  factory carrying the new template code), with **`setAdapterSource`**
+  vote-executable too, or new templates would be registerable yet un-attachable to
+  any denom. Follow-ons: **TV-R1** vote weight = the LtvDisco capital-at-risk
+  accumulator (MBRN staked behind live assets and slashable; idle wallet MBRN
+  carries **zero** weight — deliberately keeping the one lever that can install new
+  pricing code with the parties who lose money when it misprices); **TV-R2** that
+  weight is block-number checkpointed and snapshotted at proposal creation;
+  **TV-R3** the whole stack is a **LAUNCH BLOCKER**, needing LtvDisco and Oracle
+  code changes that cannot be installed after `renounceOwnership()`. The AOR-1
+  residual is **unchanged in shape but re-scoped**: "~Zero for code substitution"
+  will continue to hold only because the vote payload is deliberately narrow
+  (`registerTemplate` / `setAdapterSource` / `setOracleFactory` only, never an
+  arbitrary batch) and a voter still cannot supply code directly — only adopt a
+  factory whose templates a 33%-quorum / 66%-threshold stake vote approved. Sizing
+  the new residual (what a captured supermajority can install) is work this
+  register does not yet cover. → **Canonical source:
+  `docs/TEMPLATE-VOTE-DESIGN.md`** (rulings §7, build order §8).
 
 ### AOR-2 — Thin or attacker-created UniV3 pool feeding an honest TWAP
 
@@ -315,7 +348,7 @@ stand alone (`IOracleSource.sol:8-11, 24-27`) — a policy the factory inherits.
 
 | ID | Vector | Bound (control) | Residual after bound | Severity of residual |
 |---|---|---|---|---|
-| AOR-1 | Malicious oracle *code* | Launch-only owner add (dies at renounce); autonomous path is data-not-code; template set held immutable by a one-way `freezeRegistration()` latch (shape 2, not perpetual `onlyOwner`) | ~Zero; adding a template family = new factory redeploy, not a live admin call | **Closed** |
+| AOR-1 | Malicious oracle *code* | Launch-only owner add (dies at renounce); autonomous path is data-not-code; template set held immutable by a one-way `freezeRegistration()` latch (shape 2, not perpetual `onlyOwner`) — ⊘ **amended in intent 2026-08-25**: the seal is no longer meant to be permanent; a Disco-MBRN vote will re-point `setOracleFactory`. **NOT BUILT** — the latch is live and permanent in deployed code today, so the bound as written stays citable | ~Zero; adding a template family = new factory redeploy, not a live admin call. ⊘ Post-TemplateVote the redeploy becomes a governed 33%/66% stake vote over a narrow payload (`registerTemplate` / `setAdapterSource` / `setOracleFactory`); the "captured supermajority" residual is **not yet sized** | **Closed** — ⊘ re-opens for re-assessment when TemplateVote ships (see AOR-1 residual, AOR-OQ-6) |
 | AOR-2 | Thin/attacker UniV3 pool → honest TWAP | 1h TWAP floor + ≤5-route median; zero-routes dropped | No min-liquidity floor; whole-survivor-set seeding; large-liq self-impact | **Medium** — parameter risk |
 | AOR-3 | 4626 vault lies in `convertToAssets` | [PLANNED] growth clamp + independent underlying TWAP leg + 40% LTV + borrow≤stake + 90d lock | Patient ratchet at `maxRate` over the 90d window | **Medium** — bounded by `maxRate` calibration |
 | AOR-4 | Donation / first-depositor share inflation | [PLANNED] growth clamp + `previewRedeem`/`maxWithdraw` realizability probe + min realizable filter | Withdrawable-donation case; cold-start seed must come from underlying TWAP | **Low–Medium** |
@@ -339,7 +372,7 @@ AOR-2 (no min-liquidity floor on autonomous routes).
 | AOR-OQ-3 | **What is `maxRate` (the 4626 growth-clamp slope), and what seeds the first mark?** | `maxRate` sets the AOR-3/AOR-5 tradeoff: too low freezes honest yield (grief-prone), too high lets a patient ratchet through. Cold-start mark must come from the underlying TWAP leg, never the vault's own first `convertToAssets` (AOR-4). |
 | AOR-OQ-4 | **How does the clamp distinguish an adversarial donation from a genuine yield spike?** | AOR-5 has no free setting. Candidates: hysteresis band, `totalAssets`-delta-without-strategy-report heuristic, or a deliberately generous `maxRate`. Each trades AOR-3 tightness for AOR-5 liveness. |
 | AOR-OQ-5 | **How are per-family (issuer/maturity/strategy) caps sized against correlated default?** | The only bound on AOR-7 and the tail of AOR-6. Caps live outside the oracle; must be modeled against plausible correlated-credit scenarios (the RLP-class event), not per-asset in isolation. |
-| AOR-OQ-6 | ~~**Does template-registration stay `onlyOwner` forever?**~~ **RESOLVED 2026-08-16 (autonomy ruling) — "onlyOwner forever" is rejected as an invalid resting state.** | The template set is sealed by **shape 2**, not a perpetual gate: `OracleTemplateFactory.registerTemplate` is launch-wiring, closed by a **one-way `freezeRegistration()` latch** (shipped in `contracts/oracle/OracleTemplateFactory.sol` + tests). After the freeze the set is immutable for the factory's life; a new template family requires a new factory deployment (versioning event) + re-pointing `Oracle.oracleFactory`. A lister still only *instantiates* templates with params, never registers code. This closes AOR-1 without any standing owner power. |
+| AOR-OQ-6 | ~~**Does template-registration stay `onlyOwner` forever?**~~ ~~**RESOLVED 2026-08-16 (autonomy ruling) — "onlyOwner forever" is rejected as an invalid resting state.**~~ ⊘ **RE-RESOLVED 2026-08-25 (owner ruling) — the resting state is VOTE-GATED, not FROZEN. This is the direct record of the 2026-08-16 autonomy ruling being NARROWED.** | **2026-08-16 (superseded in intent, kept for provenance):** the template set is sealed by **shape 2**, not a perpetual gate: `OracleTemplateFactory.registerTemplate` is launch-wiring, closed by a **one-way `freezeRegistration()` latch** (shipped in `contracts/oracle/OracleTemplateFactory.sol` + tests). After the freeze the set is immutable for the factory's life; a new template family requires a new factory deployment (versioning event) + re-pointing `Oracle.oracleFactory`. A lister still only *instantiates* templates with params, never registers code. **2026-08-25 (current ruling):** templates stay **evolvable** — the owner registers directly with **NO vote** pre-renounce (unchanged), and **MBRN voting off the LtvDisco stake** is the durable post-renounce path. What 2026-08-16 got right and keeps: "onlyOwner forever" is still rejected, and a voter still cannot supply code directly. What it got too strong: *frozen* is no longer the only autonomy-compatible resting state — an MBRN-staked vote is not standing admin power. The lever is `setOracleFactory` (+ `setAdapterSource`), never `registerTemplate` alone, which can only enable kinds already compiled into an immutable factory. Weight = Disco capital-at-risk, checkpointed (**TV-R1/TV-R2**); the stack is a **LAUNCH BLOCKER** (**TV-R3**) because it needs LtvDisco + Oracle code changes that `renounceOwnership()` makes impossible. **⚠ NOT BUILT — memo only, no `TemplateVote.sol`; the freeze latch is still permanent in the code that exists today.** → `docs/TEMPLATE-VOTE-DESIGN.md`. |
 
 ---
 

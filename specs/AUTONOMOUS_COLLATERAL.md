@@ -958,6 +958,37 @@ BA-7 wiring.
 
 ### §12.3 — The oracle-adapter half is launch-wired (memo R1)
 
+> ## ⊘ Revision 2026-08-25 — owner ruling: adapter templates stay EVOLVABLE (vote-gated, not frozen; superseded text is struck, not deleted)
+>
+> **OWNER RULING 2026-08-25.** Oracle adapter TEMPLATES stay evolvable post-launch.
+> The owner registers new templates **directly, with NO vote** (pre-renounce,
+> unchanged); **MBRN voting from the LtvDisco stake** becomes the durable
+> **post-renounce** path. This **supersedes in intent** the design that the template
+> set is **permanently** sealed by the one-way `freezeRegistration()` latch with
+> "new factory + re-point `Oracle.oracleFactory`" as the only escape, and it
+> **narrows** the 2026-08-16 autonomy ruling ("nothing owner-gated outside launch"):
+> the resting state is now **vote-gated**, not **frozen**.
+>
+> **⚠ NOT BUILT — this is a dated design ruling with a memo; there is no
+> `TemplateVote.sol`.** Both bullets and the closing paragraph of §12.3 below
+> describe **LIVE CURRENT BEHAVIOUR** and stay accurate until TemplateVote ships:
+> the freeze latch is permanent in the deployed code, and `setAdapterSource` /
+> `setOracleFactory` are `onlyOwner` and die at renounce. The two ⊘ marks below
+> flag intent, not fact.
+>
+> The lever is **`Oracle.setOracleFactory`**, not `registerTemplate` —
+> `registerTemplate` only flips an enable-bit for kinds already compiled into the
+> immutable factory, so it can never add new adapter *code*. `setAdapterSource`
+> must be vote-executable too, or new templates are registerable but un-attachable
+> to any denom. Follow-ons: **TV-R1** weight = the LtvDisco capital-at-risk
+> accumulator (staked, slashable MBRN; idle wallet MBRN has zero weight);
+> **TV-R2** weight is block-number checkpointed, snapshotted at proposal creation;
+> **TV-R3** the stack is a **LAUNCH BLOCKER** — it needs LtvDisco and Oracle code
+> changes that cannot be installed after `renounceOwnership()`.
+>
+> **Canonical source: `docs/TEMPLATE-VOTE-DESIGN.md`** (rulings §7, build order §8).
+> Consistent with the Revision banner in `docs/AUTONOMOUS-ADAPTER-WIRING-DESIGN.md`.
+
 **Rule (memo R1).** The price-source half onboards yield-bearing collateral
 (sUSDS / syrupUSDC / scrvUSD — the yield-dollar carry beachhead) that has no
 deep pool of its own, by pricing `share-rate × underlying-USD`. Its two-part
@@ -968,6 +999,13 @@ trust model:
   itself; the template set is sealed by a one-way `freezeRegistration()` latch,
   after which adding an adapter FAMILY is a protocol redeploy (new factory +
   re-point `Oracle.oracleFactory`).
+  ⊘ **AMENDED 2026-08-25 — see the Revision banner.** The latch, its one-way
+  semantics, and the new-factory-plus-re-point escape are UNCHANGED IN CODE and
+  remain live behaviour; what is superseded **in intent** is the ~~permanence~~ —
+  the re-point is no longer owner-only-forever-or-never. Post-TemplateVote a
+  Disco-MBRN vote executes `setOracleFactory` to adopt the new factory, making
+  that "protocol redeploy" a governed, repeatable versioning event rather than a
+  dead end. NOT BUILT: today the only caller is the owner, pre-renounce.
 - **Adapter WIRING is owner launch-gated.** `Oracle.setAdapterSource`
   (`Oracle.sol:259`, code tag AAW-A2) and `Oracle.setOracleFactory`
   (`Oracle.sol:249`, code tag AAW-A1) are `onlyOwner` and die at renounce. A
@@ -977,6 +1015,18 @@ trust model:
   `PriceUnavailable` / return `false` — NO fallthrough to routes or the legacy
   tier. `setAdapterSource` rejects any adapter the factory did not mint
   (`NotFactoryAdapter`, gated on `IOracleTemplateFactory.isAdapter`).
+
+⊘ **AMENDED 2026-08-25 — see the Revision banner. Scope note: this paragraph is
+about the WIRING gate (`setAdapterSource`, adapter→denom), not about template
+registration; the two are distinct gates.** The sentence
+~~"Post-renounce, no new adapter can be wired"~~ is superseded **in intent**:
+TemplateVote makes `setAdapterSource` vote-executable, so post-renounce a
+Disco-MBRN vote CAN wire a new adapter. It is **not** superseded in fact —
+`setAdapterSource` is `onlyOwner` in the deployed code and TemplateVote is NOT
+BUILT, so the rest of this paragraph (the UniV3-route fallback, the owner-REVIEWED
+clamp params, the DFK-17 reconciliation) is live current behaviour and stays
+accurate. When the vote path ships, DFK-17's precondition binds it exactly as
+written here.
 
 Post-renounce, no new adapter can be wired; post-renounce collateral additions
 use the existing autonomous UniV3-route path (§7, `setRouteOracle`). This

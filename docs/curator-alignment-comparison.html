@@ -1,0 +1,803 @@
+<title>Who Eats the Loss? Curator Alignment in Morpho and Membrane</title>
+
+<style>
+  :root {
+    --bg:          #fbfbfa;
+    --surface:     #ffffff;
+    --surface-2:   #f4f4f2;
+    --ink:         #1a1a19;
+    --ink-2:       #5c5c58;
+    --ink-3:       #8a8a84;
+    --rule:        #e2e2dd;
+    --rule-strong: #c9c9c2;
+
+    --morpho:      #b45309;
+    --morpho-bg:   #fdf4e7;
+    --morpho-edge: #e8c89a;
+
+    --memb:        #0f766e;
+    --memb-bg:     #eaf5f3;
+    --memb-edge:   #9fcdc6;
+
+    --loss:        #a33a3a;
+    --loss-bg:     #fbeeee;
+
+    --shipped:     #15803d;
+    --shipped-bg:  #ecf6ef;
+    --designed:    #7c6512;
+    --designed-bg: #fbf5e3;
+
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:          #161614;
+      --surface:     #1e1e1b;
+      --surface-2:   #262622;
+      --ink:         #eceae4;
+      --ink-2:       #a8a69e;
+      --ink-3:       #7b7972;
+      --rule:        #34342f;
+      --rule-strong: #4a4a43;
+
+      --morpho:      #e0a458;
+      --morpho-bg:   #2b2318;
+      --morpho-edge: #5c4826;
+
+      --memb:        #5cc4b4;
+      --memb-bg:     #142b28;
+      --memb-edge:   #2c5a53;
+
+      --loss:        #e08585;
+      --loss-bg:     #2e1c1c;
+
+      --shipped:     #6ec98a;
+      --shipped-bg:  #16281c;
+      --designed:    #d8bb5e;
+      --designed-bg: #2a2415;
+    }
+  }
+
+  :root[data-theme="light"] {
+    --bg:#fbfbfa; --surface:#ffffff; --surface-2:#f4f4f2;
+    --ink:#1a1a19; --ink-2:#5c5c58; --ink-3:#8a8a84;
+    --rule:#e2e2dd; --rule-strong:#c9c9c2;
+    --morpho:#b45309; --morpho-bg:#fdf4e7; --morpho-edge:#e8c89a;
+    --memb:#0f766e; --memb-bg:#eaf5f3; --memb-edge:#9fcdc6;
+    --loss:#a33a3a; --loss-bg:#fbeeee;
+    --shipped:#15803d; --shipped-bg:#ecf6ef;
+    --designed:#7c6512; --designed-bg:#fbf5e3;
+  }
+
+  :root[data-theme="dark"] {
+    --bg:#161614; --surface:#1e1e1b; --surface-2:#262622;
+    --ink:#eceae4; --ink-2:#a8a69e; --ink-3:#7b7972;
+    --rule:#34342f; --rule-strong:#4a4a43;
+    --morpho:#e0a458; --morpho-bg:#2b2318; --morpho-edge:#5c4826;
+    --memb:#5cc4b4; --memb-bg:#142b28; --memb-edge:#2c5a53;
+    --loss:#e08585; --loss-bg:#2e1c1c;
+    --shipped:#6ec98a; --shipped-bg:#16281c;
+    --designed:#d8bb5e; --designed-bg:#2a2415;
+  }
+
+  * { box-sizing: border-box; }
+
+  body, .page {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.62;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  .page {
+    max-width: 60rem;
+    margin: 0 auto;
+    padding: 2.5rem 1.25rem 5rem;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3 { line-height: 1.22; letter-spacing: -0.015em; margin: 0; }
+  h1 { font-size: clamp(1.75rem, 4.6vw, 2.65rem); font-weight: 660; }
+  h2 { font-size: clamp(1.2rem, 2.7vw, 1.5rem); font-weight: 620; margin-top: 3.25rem; }
+  h3 { font-size: 1.02rem; font-weight: 640; margin-top: 1.75rem; }
+  p  { margin: 0.85rem 0; }
+
+  a { color: inherit; text-decoration-color: var(--rule-strong); text-underline-offset: 2px; }
+  a:hover { text-decoration-color: currentColor; }
+
+  .eyebrow {
+    font: 600 0.7rem/1 var(--mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin-bottom: 1rem;
+  }
+
+  .standfirst {
+    font-size: clamp(1.02rem, 2.1vw, 1.16rem);
+    color: var(--ink-2);
+    margin: 1.1rem 0 0;
+    max-width: 46rem;
+  }
+
+  .meta {
+    margin-top: 1.5rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--rule);
+    font: 400 0.78rem/1.6 var(--mono);
+    color: var(--ink-3);
+  }
+
+  .lede-rule { border: 0; border-top: 2px solid var(--ink); margin: 2.5rem 0 0; opacity: 0.85; }
+
+  /* ---------- central comparison ---------- */
+
+  .compare {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1rem;
+    margin: 1.75rem 0 0;
+  }
+  @media (min-width: 46rem) {
+    .compare { grid-template-columns: 1fr 1fr; gap: 1.25rem; }
+  }
+
+  .col {
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    background: var(--surface);
+    padding: 1.15rem 1.1rem 1.25rem;
+    min-width: 0;
+  }
+  .col.m  { border-top: 3px solid var(--morpho); }
+  .col.mb { border-top: 3px solid var(--memb); }
+
+  .col-name { font: 620 0.95rem/1.3 var(--sans); letter-spacing: -0.01em; }
+  .col.m  .col-name { color: var(--morpho); }
+  .col.mb .col-name { color: var(--memb); }
+  .col-sub { font-size: 0.8rem; color: var(--ink-3); margin: 0.2rem 0 1rem; }
+
+  .decider {
+    border: 1px dashed var(--rule-strong);
+    border-radius: 7px;
+    padding: 0.6rem 0.7rem;
+    font-size: 0.82rem;
+    color: var(--ink-2);
+    background: var(--surface-2);
+  }
+  .decider b { color: var(--ink); font-weight: 620; }
+
+  .arrow {
+    text-align: center;
+    font: 400 0.95rem/1 var(--mono);
+    color: var(--ink-3);
+    margin: 0.5rem 0 0.55rem;
+  }
+  .arrow span { display: block; font-size: 0.68rem; letter-spacing: 0.1em; text-transform: uppercase; margin-top: 0.25rem; }
+
+  .fall { display: flex; flex-direction: column; gap: 0.3rem; }
+
+  .step {
+    display: flex;
+    align-items: baseline;
+    gap: 0.55rem;
+    padding: 0.5rem 0.65rem;
+    border-radius: 6px;
+    font-size: 0.82rem;
+    background: var(--surface-2);
+    border: 1px solid var(--rule);
+    min-width: 0;
+  }
+  .step .n {
+    font: 600 0.68rem/1.4 var(--mono);
+    color: var(--ink-3);
+    flex: 0 0 auto;
+    min-width: 1.1rem;
+  }
+  .step .t { min-width: 0; }
+  .step .t em { font-style: normal; color: var(--ink-3); font-size: 0.76rem; display: block; }
+
+  .step.curator {
+    background: var(--memb-bg);
+    border-color: var(--memb-edge);
+    box-shadow: inset 3px 0 0 var(--memb);
+  }
+  .step.curator .t strong { color: var(--memb); }
+
+  .step.absent {
+    background: transparent;
+    border: 1px dashed var(--rule-strong);
+    color: var(--ink-3);
+  }
+  .step.absent .t strong { color: var(--ink-3); font-weight: 600; }
+
+  .step.dep {
+    background: var(--loss-bg);
+    border-color: var(--loss);
+    box-shadow: inset 3px 0 0 var(--loss);
+  }
+  .step.dep .t strong { color: var(--loss); }
+
+  .verdict {
+    margin-top: 0.9rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--rule);
+    font-size: 0.8rem;
+    color: var(--ink-2);
+  }
+  .verdict b { color: var(--ink); }
+
+  /* ---------- generic bits ---------- */
+
+  .callout {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-left: 3px solid var(--ink-3);
+    border-radius: 0 8px 8px 0;
+    padding: 1rem 1.1rem;
+    margin: 1.5rem 0;
+    font-size: 0.9rem;
+  }
+  .callout.key { border-left-color: var(--memb); }
+  .callout p:first-child { margin-top: 0; }
+  .callout p:last-child { margin-bottom: 0; }
+
+  .tw { overflow-x: auto; margin: 1.25rem 0; border: 1px solid var(--rule); border-radius: 9px; background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; font-size: 0.84rem; min-width: 34rem; }
+  th, td { text-align: left; padding: 0.6rem 0.75rem; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  thead th { font: 600 0.7rem/1.3 var(--mono); letter-spacing: 0.07em; text-transform: uppercase; color: var(--ink-3); background: var(--surface-2); white-space: nowrap; }
+  tbody tr:last-child td { border-bottom: 0; }
+  td code, .src { font: 400 0.76rem/1.5 var(--mono); color: var(--ink-2); word-break: break-word; }
+
+  .badge {
+    display: inline-block;
+    font: 600 0.63rem/1.5 var(--mono);
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    padding: 0.05rem 0.42rem;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+  .b-live { color: var(--shipped); background: var(--shipped-bg); border: 1px solid var(--shipped); }
+  .b-des  { color: var(--designed); background: var(--designed-bg); border: 1px solid var(--designed); }
+  .b-proc { color: var(--ink-2); background: var(--surface-2); border: 1px dashed var(--rule-strong); }
+
+  .designed-note {
+    background: repeating-linear-gradient(-45deg, var(--designed-bg), var(--designed-bg) 7px, transparent 7px, transparent 14px);
+    border: 1px dashed var(--designed);
+    border-radius: 8px;
+    padding: 0.85rem 1rem;
+    margin: 1.25rem 0;
+    font-size: 0.85rem;
+  }
+  .designed-note b { color: var(--designed); }
+
+  /* evidence row */
+  .ev { display: grid; grid-template-columns: 1fr; gap: 1rem; margin: 1.5rem 0; }
+  @media (min-width: 46rem) { .ev { grid-template-columns: 1fr 1fr; } }
+  .ev-card {
+    border: 1px solid var(--rule); border-radius: 9px; background: var(--surface);
+    padding: 1rem 1.05rem; font-size: 0.85rem; min-width: 0;
+  }
+  .ev-date { font: 600 0.68rem/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); }
+  .ev-title { font-weight: 640; margin: 0.4rem 0 0.6rem; font-size: 0.95rem; }
+  .ev dl { display: grid; grid-template-columns: auto 1fr; gap: 0.2rem 0.7rem; margin: 0 0 0.7rem; font-size: 0.8rem; }
+  .ev dt { color: var(--ink-3); white-space: nowrap; }
+  .ev dd { margin: 0; font-family: var(--mono); font-size: 0.78rem; }
+  .ev-take { border-top: 1px solid var(--rule); padding-top: 0.6rem; color: var(--ink-2); font-size: 0.82rem; }
+
+  .axis-name { font-weight: 620; }
+
+  ul.tight { margin: 0.7rem 0; padding-left: 1.15rem; }
+  ul.tight li { margin: 0.35rem 0; font-size: 0.9rem; }
+
+  sup.fn { font-size: 0.66rem; font-weight: 600; color: var(--ink-3); padding-left: 0.08rem; }
+
+  ol.notes { font-size: 0.78rem; color: var(--ink-2); padding-left: 1.4rem; margin: 1rem 0 0; line-height: 1.55; }
+  ol.notes li { margin: 0.45rem 0; }
+  ol.notes a { word-break: break-all; font-family: var(--mono); font-size: 0.72rem; color: var(--ink-3); }
+
+  .foot { margin-top: 3.5rem; padding-top: 1.25rem; border-top: 1px solid var(--rule); font-size: 0.78rem; color: var(--ink-3); }
+</style>
+
+<div class="page">
+
+  <div class="eyebrow">Principal–agent analysis · lending-market risk curation</div>
+
+  <h1>Who chooses the risk, and who eats the loss?</h1>
+
+  <p class="standfirst">
+    In curated lending, a curator picks the collateral, the oracle, the LTV and the caps —
+    using depositors' money. If the judgment is wrong, the depositors absorb it and the
+    curator keeps the fee. This page compares what Morpho does about that gap with what
+    Membrane proposes to do, separating what is live on-chain from what is only designed.
+  </p>
+
+  <div class="meta">
+    Compiled 2026-08-26 · Morpho claims sourced to docs, contracts and post-mortems (footnotes) ·
+    Membrane claims cited to <code>file:line</code> on branch <code>feat/expiry-series-adapter</code>
+  </div>
+
+  <hr class="lede-rule">
+
+  <h2>The structural asymmetry</h2>
+
+  <p>
+    Both protocols answer the same question — <em>where does a loss land?</em> — and the
+    answer is legible in each one's loss waterfall. The test is simple: <strong>does the
+    party who set the parameter appear anywhere in the waterfall above the depositor?</strong>
+  </p>
+
+  <div class="compare">
+
+    <div class="col m">
+      <div class="col-name">Morpho Vaults</div>
+      <div class="col-sub">Live, ~$9B TVL across curators</div>
+
+      <div class="decider">
+        <b>Curator</b> sets collateral, oracle, LLTV and supply caps.
+        Appointed by a one-line owner write; posts nothing.<sup class="fn">1</sup>
+      </div>
+
+      <div class="arrow">↓<span>bad debt arises</span></div>
+
+      <div class="fall">
+        <div class="step absent">
+          <span class="n">—</span>
+          <span class="t"><strong>Curator stake</strong>
+            <em>No bond, no slashing path. Not a step in the waterfall.</em></span>
+        </div>
+        <div class="step absent">
+          <span class="n">—</span>
+          <span class="t"><strong>Protocol backstop</strong>
+            <em>None. Bad debt is never socialized by the DAO.</em></span>
+        </div>
+        <div class="step dep">
+          <span class="n">1</span>
+          <span class="t"><strong>Depositors in that market</strong>
+            <em>Share price is marked down. First and only loss-bearing layer.</em><sup class="fn">2</sup></span>
+        </div>
+      </div>
+
+      <div class="verdict">
+        The curator's exposure is <b>forgone future performance fee</b> — capped at 50% of
+        interest, and in Vaults V2 a management fee of up to 5%/yr keeps accruing through a
+        markdown.<sup class="fn">3</sup> Downside is reputational, not financial.
+      </div>
+    </div>
+
+    <div class="col mb">
+      <div class="col-name">Membrane</div>
+      <div class="col-sub">Pre-launch · no live curators</div>
+
+      <div class="decider">
+        <b>MBRN stakers</b> vote the per-asset supply cap. A vote requires committed
+        stake in <em>that asset</em>.<sup class="fn">4</sup>
+      </div>
+
+      <div class="arrow">↓<span>bad debt arises</span></div>
+
+      <div class="fall">
+        <div class="step">
+          <span class="n">1</span>
+          <span class="t">Protocol reserve<em>Drained first.</em></span>
+        </div>
+        <div class="step">
+          <span class="n">2</span>
+          <span class="t">Disco revenue stop<em>Stakers' yield halts before their capital.</em></span>
+        </div>
+        <div class="step curator">
+          <span class="n">3</span>
+          <span class="t"><strong>Disco MBRN stake — auctioned</strong>
+            <em>The risk-setters' own capital. MBRN physically leaves the pool.</em><sup class="fn">5</sup></span>
+        </div>
+        <div class="step"><span class="n">4</span><span class="t">Junior revenue stop</span></div>
+        <div class="step"><span class="n">5</span><span class="t">Junior tranche capital</span></div>
+        <div class="step"><span class="n">6</span><span class="t">Senior revenue stop</span></div>
+        <div class="step dep">
+          <span class="n">7</span>
+          <span class="t"><strong>Senior tranche, then haircut</strong>
+            <em>Passive depositors are last, not first.</em></span>
+        </div>
+      </div>
+
+      <div class="verdict">
+        The parameter-setter is <b>step 3 of 7</b>, ahead of every passive layer. A slash also
+        permanently raises the asset's loss index, which lowers that asset's future LTV —
+        the mistake is priced into its terms going forward.<sup class="fn">6</sup>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="callout key">
+    <p>
+      <strong>The claim being made is narrow.</strong> It is not that Morpho curators are careless
+      or that Membrane's design is proven. It is that in one system the risk-setter is structurally
+      absent from the loss waterfall, and in the other the risk-setter is at the top of it. Everything
+      below is an attempt to test that claim against evidence and to say where it breaks down.
+    </p>
+  </div>
+
+  <h2>Morpho's model, stated at its strongest</h2>
+
+  <p>
+    Morpho's architecture is a deliberate position, not an oversight. Morpho Blue markets are
+    immutable and isolated: a market's collateral, oracle, IRM and LLTV are fixed at creation and
+    bad debt cannot cross between markets. The protocol <em>externalizes</em> risk management on
+    purpose, on the argument that no single DAO risk committee can underwrite thousands of assets,
+    and that centralizing that judgment is precisely what made legacy pooled lenders fragile.<sup class="fn">7</sup>
+    Depositors then choose among competing curators with public, on-chain track records.
+  </p>
+
+  <p>What protects depositors under that model is real, and it is not nothing:</p>
+
+  <ul class="tight">
+    <li><b>Timelocks.</b> Cap increases, timelock reductions and guardian changes wait 1 day to 2 weeks (V1) or a per-function delay up to 3 weeks (V2). Cap <em>decreases</em> are instant.<sup class="fn">8</sup></li>
+    <li><b>Guardian / Sentinel veto.</b> A revoke-only role that can cancel any pending risk increase but can never move funds or raise risk.</li>
+    <li><b>Supply caps</b> per market, and <b>immutable markets</b> — a curator cannot retroactively change an oracle or an LLTV, only stop allocating to it.</li>
+    <li><b>Risk isolation.</b> A blow-up in one market cannot socialize into another. In the November 2025 Stream Finance collapse, Morpho reported 319 of ~320 vaults with zero exposure.</li>
+    <li><b>V2 <code>abdicate()</code>.</b> A curator can permanently and irreversibly renounce a power — a genuine trust-hardening primitive with no analogue in most competitors.</li>
+  </ul>
+
+  <h3>What the curator does not post</h3>
+
+  <p>
+    Against that, the crux is a definite negative rather than an absence of evidence.
+    <strong>A Morpho curator posts no capital.</strong> <code>setCurator</code> is a bare
+    owner-set address write in both MetaMorpho V1 and Vaults V2; neither codebase contains a
+    bond, stake, escrow, slash or seize path, and neither has a single <code>payable</code>
+    function. Vault deployment is permissionless — anyone can deploy a vault and name themselves
+    its curator; the only gate is discretionary listing on Morpho's own front end, which the
+    policy is emphatic is not an endorsement or a guarantee.<sup class="fn">1</sup>
+    MORPHO is a pure governance token with no staking or slashing role in curation.
+  </p>
+
+  <p>
+    This was proposed and not adopted. An October 2024 forum RFC floated requiring top-tier
+    curators to stake MORPHO; the response was that vault creation is permissionless and the DAO
+    has no ability to impose such a limit. The listing policy that emerged contains no bonding
+    requirement.<sup class="fn">9</sup>
+  </p>
+
+  <div class="callout">
+    <p>
+      One near-miss worth killing explicitly: Morpho's "properly seeded" vault requirement is the
+      ERC-4626 <b>dead deposit</b> — roughly $1–10 of shares burned to <code>0xdead</code> to block
+      an inflation attack. It is burned, not at risk, and it protects depositors from an attacker,
+      not from the curator.<sup class="fn">10</sup>
+    </p>
+  </div>
+
+  <h3>Does reputation do the work instead?</h3>
+
+  <p>
+    The strongest defence of the model is that reputation <em>is</em> the bond: a curator who
+    blows up loses AUM, and AUM is fee revenue. The evidence says this is partly true and
+    badly calibrated.
+  </p>
+
+  <p>
+    It bites hardest on the vault and on small firms. After the November 2025 Stream Finance
+    collapse, a constant-composition cohort of Stream-exposed curators fell about 90% in curated
+    TVL while unexposed curators grew about 37% — in a market where total DeFi TVL roughly halved,
+    so this is not market beta. MEV Capital went from roughly $1.37B to about $11M, lost most of
+    its staff and was absorbed by another firm.<sup class="fn">11</sup>
+  </p>
+
+  <p>
+    But the punishment does not scale with the harm. TelosC had the single largest Stream exposure
+    of any curator — roughly $124M, about four times MEV Capital's — and took the smallest
+    drawdown of the exposed set. And the discipline lands on the vault, not the firm: after the
+    March 2026 Resolv incident, Gauntlet's Ethereum book fell by more than half on price-independent
+    token counts, yet it lost no mandates and closed a $125M Series C three months later.<sup class="fn">12</sup>
+  </p>
+
+  <p>
+    The decisive number is the ratio. Morpho curator fee revenue industry-wide runs on the order of
+    ten million dollars a year. A single curator's exposure in one incident reached roughly $124M.
+    Even total, permanent forfeiture of all future fee income is one to two orders of magnitude
+    smaller than the loss a curator can cause in an afternoon. A bond that small is not an alignment
+    mechanism. Reputation is a post-mortem, not a bond.
+  </p>
+
+  <h2>The evidence: two incidents, five months apart</h2>
+
+  <div class="ev">
+
+    <div class="ev-card">
+      <div class="ev-date">2026-03-22 · Resolv / USR</div>
+      <div class="ev-title">A stale oracle priced collateral at $1.13 while it traded at $0.63</div>
+      <dl>
+        <dt>Origin</dt><dd>Key compromise at Resolv; 80M unbacked USR minted</dd>
+        <dt>Morpho loss</dt><dd>~$6.2M supplied into the compromised market</dd>
+        <dt>Concentration</dt><dd>~96% from Gauntlet-curated vaults</dd>
+        <dt>Who paid</dt><dd>Vault depositors. Borrowers walked.</dd>
+      </dl>
+      <div class="ev-take">
+        Morpho Blue behaved exactly as specified — the hardcoded oracle was a curator's
+        allocation choice, in an immutable market. Exposure grew through automated supply and,
+        after caps went to zero, through a donation attack that supplied on the vault's behalf
+        from outside its own logic. Gauntlet later opened a ~$4.38M claim, roughly half of
+        original deposits; the funder is unstated in every source checked.<sup class="fn">13</sup>
+      </div>
+    </div>
+
+    <div class="ev-card">
+      <div class="ev-date">2026-08-25 · Pendle PT-reUSD</div>
+      <div class="ev-title">A ~$320K trade moved a 15-minute TWAP on a ~$9M pool</div>
+      <dl>
+        <dt>Liquidated</dt><dd>$36.14M across 33 events in 13m36s</dd>
+        <dt>Mismatch</dt><dd>~$52M borrows priced off an ~$8.97M pool</dd>
+        <dt>LLTV</dt><dd>91.5%, borrowers at HF ≈ 1.03</dd>
+        <dt>Bad debt</dt><dd>Zero — lenders untouched</dd>
+        <dt>Warned</dt><dd>8 days earlier, on the Morpho forum</dd>
+      </dl>
+      <div class="ev-take">
+        The oracle was a <em>lower-of</em>: a 15-min TWAP and a fixed maturity discount curve.
+        The curve normally binds; a 2.8% TWAP push made the TWAP bind instead. That
+        lower-of shape is why there was no bad debt — the failure was window width against
+        pool depth, not the construction. Borrowers bore roughly $0.95M in liquidation
+        penalty; lenders bore nothing.<sup class="fn">14</sup>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="callout">
+    <p>
+      <b>Both of these deserve care.</b> Neither was a Morpho protocol exploit — the contracts
+      did what they say. In the August event no depositor lost money at all, and most of the
+      affected supply was direct, not curated-vault capital. Anyone citing these as "Morpho
+      failures" is overstating; they are <em>curation</em> failures, which is exactly the layer
+      under discussion.
+    </p>
+  </div>
+
+  <h2>Why this is structural, not personal</h2>
+
+  <p>
+    The weakest version of this argument is "some curators are bad." The evidence does not
+    support it. Steakhouse Financial is among the most conscientious operators in the set: it is
+    the curator that navigated the March 2026 Resolv incident with zero loss — by its own account
+    catching a 1.61% USR deviation at 02:21 UTC and exiting every vault by 03:02 UTC, a
+    41-minute discretionary response, having also declined to list Resolv's RLP at all.<sup class="fn">15</sup>
+    It has publicly argued that the answer to curator trust is veto rights and timelocks, and it
+    voluntarily put its own capital into one of its vaults after the Stream collapse.
+  </p>
+
+  <p>
+    The markets that cascaded on 25 August sat under a vault co-curated by <b>Pendle and
+    Armitage</b>, Wintermute's curation arm — professional operators, not amateurs. And
+    Steakhouse's own market documentation rates those same PT-reUSD markets, at the same
+    91.5% LLTV, an acceptable grade&nbsp;"B".<sup class="fn">16</sup>
+  </p>
+
+  <p>
+    This is the point. The professional curation layer — including its most careful member,
+    with an unusually good crisis record and real voluntary capital already at risk elsewhere —
+    collectively treated a configuration where a 15-minute window priced $52M of borrows off a
+    $9M pool as acceptable, after a forum user had flagged the size mismatch eight days earlier.
+    If good judgment and good faith were sufficient, that consensus would not have formed. The
+    gap is not in any one operator. It is in what no operator's capital was attached to: that
+    specific call, on that specific asset. Steakhouse's $2.5M sat in an unrelated USDC vault,
+    pari passu and withdrawable at will — bonding the PT-reUSD rating by exactly nothing.
+  </p>
+
+  <h3>Voluntary, vault-scoped capital vs. enforced, asset-scoped stake</h3>
+
+  <p>
+    Voluntary self-seeding is the obvious counter to "curators post nothing," and it deserves a
+    direct answer rather than a dismissal. The answer is that the two things differ on four axes,
+    and every one of them matters at the moment a specific parameter goes wrong:
+  </p>
+
+  <div class="tw">
+    <table>
+      <thead>
+        <tr>
+          <th>Axis</th>
+          <th>Voluntary curator self-seeding</th>
+          <th>Protocol-enforced per-asset stake</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="axis-name">Scope</td>
+          <td>Attached to <em>a vault</em>. Capital in vault A does not stand behind a parameter chosen in market B.</td>
+          <td>Attached to <em>the asset</em>. The loss index is keyed per-denom, so the stake behind the mispriced asset is the stake that is hit.</td>
+        </tr>
+        <tr>
+          <td class="axis-name">Origin</td>
+          <td>Discretionary. Posted when the curator chooses, in the amount it chooses, and only some curators do it at all.</td>
+          <td>A precondition of the action. A supply-cap vote reverts without committed stake in that asset.</td>
+        </tr>
+        <tr>
+          <td class="axis-name">Seniority</td>
+          <td>Pari passu. The curator's deposit is marked down at the same rate as everyone else's — it dilutes the loss, it does not absorb it.</td>
+          <td>Subordinated. Slashed at step 3, ahead of the junior tranche, the senior tranche and the haircut.</td>
+        </tr>
+        <tr>
+          <td class="axis-name">Exit</td>
+          <td>Withdrawable at will. Nothing prevents redeeming before or during the event that would have consumed it.</td>
+          <td>14-day unstake cooldown, hard freeze while an auction is active, and a post-liquidation lockout for the full unstaking period.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>
+    Pari passu is the load-bearing one. A curator that puts $2.5M alongside $100M of depositor
+    money in the same vault has not bonded anything: in a 10% loss it loses 10%, exactly like the
+    depositors it is supposed to be underwriting. Subordination is what converts capital into a
+    bond, and scope is what points it at the decision that actually went wrong.
+  </p>
+
+  <h2>What Membrane actually has, and what it does not</h2>
+
+  <p>
+    The following is the honest inventory, verified against the branch rather than the design
+    documents. Roughly a third of the intended alignment surface is not built.
+  </p>
+
+  <div class="tw">
+    <table>
+      <thead>
+        <tr><th>Lever</th><th>Status</th><th>Evidence</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b>Per-asset MBRN stake is slashable</b><br><span class="src">Value physically leaves the pool to the auction buyer; the loss index saturates at full slash.</span></td>
+          <td><span class="badge b-live">Live</span></td>
+          <td><code>LtvDisco.sol:1608</code> <code>:1654</code> <code>:1682</code></td>
+        </tr>
+        <tr>
+          <td><b>Risk-setter is first capital in the waterfall</b><br><span class="src">Disco MBRN is step 3 of 8, ahead of junior and senior tranches. Every sink is try/catch-wrapped so a reverting layer absorbs zero rather than bricking liquidation.</span></td>
+          <td><span class="badge b-live">Live</span></td>
+          <td><code>Cdp.sol:2766–2860</code> (disco <code>:2814</code>, junior <code>:2831</code>, senior <code>:2849</code>)</td>
+        </tr>
+        <tr>
+          <td><b>Stake is required to vote a supply cap</b><br><span class="src">A just-deposited or exiting voter is rejected; the vote reverts without committed weight.</span></td>
+          <td><span class="badge b-live">Live</span></td>
+          <td><code>DiscoCapVoting.sol:214</code></td>
+        </tr>
+        <tr>
+          <td><b>Stake cannot exit ahead of the loss</b><br><span class="src">14-day cooldown, per-asset freeze during any auction, and a lockout for the unstaking period after a liquidation.</span></td>
+          <td><span class="badge b-live">Live</span></td>
+          <td><code>LtvDisco.sol:143</code> <code>:998</code> <code>:1006–1013</code></td>
+        </tr>
+        <tr>
+          <td><b>A slash permanently tightens that asset's terms</b><br><span class="src">Payout is <code>vt × (1 − lossIndex)</code>; the same ratio feeds the asset's queried LTV, so a realized loss lowers future borrow capacity for that collateral.</span></td>
+          <td><span class="badge b-live">Live</span></td>
+          <td><code>LtvDisco.sol:1026</code> <code>:1751–1764</code></td>
+        </tr>
+        <tr>
+          <td><b>Curators supply data, never code</b> (DFK-17)<br><span class="src">Deploying an oracle adapter is permissionless, but the caller supplies <em>only</em> the market address. Band edges and TWAP window are read from owner-set, freeze-latched storage, with a 1-hour TWAP floor.</span></td>
+          <td><span class="badge b-live">Live</span></td>
+          <td><code>OracleTemplateFactory.sol:225</code> <code>:252</code> <code>:257</code></td>
+        </tr>
+        <tr>
+          <td><b>Fail-closed oracle band</b><br><span class="src">A rate outside the band returns <code>(0, false)</code> — the asset becomes unpriceable and both borrows and liquidations halt. No clamped or stale price is ever served.</span></td>
+          <td><span class="badge b-live">Live</span></td>
+          <td><code>ExpirySeriesAdapter.sol:207</code> → <code>Oracle.sol:433</code></td>
+        </tr>
+        <tr>
+          <td><b>Onboarding window + tranche-capped borrow</b><br><span class="src">90-day window on new collateral, no withdrawals during it, borrows capped by tranche deposits.</span></td>
+          <td><span class="badge b-live">Live</span></td>
+          <td><code>Collateral.sol:396–421</code>, <code>Cdp.sol:1472–1479</code></td>
+        </tr>
+        <tr>
+          <td><b>Curator bond with slashing</b> (redemption-serving vaults)<br><span class="src">A CDT bond, slashable up to 10% per incident by the redemption engine, routed to revenue by served-asset denom. Note: the bond does <em>not</em> gate capacity — <code>aumCap</code> is defined but no deposit path reads it.</span></td>
+          <td><span class="badge b-live">Live</span><br><span class="badge b-des">cap inert</span></td>
+          <td><code>CuratorRegistry.sol:416</code> <code>:664–680</code>; <code>aumCap</code> unenforced at <code>:479</code></td>
+        </tr>
+        <tr>
+          <td><b>Curated-binding rule</b> (R7) — the proposer must deposit into its own pool, above the asset's supply floor, locked through the window<br><span class="src">This is the lever that would make onboarding itself require the proposer to hold the bag. It exists as an owner ruling only.</span></td>
+          <td><span class="badge b-des">Designed, not live</span></td>
+          <td>Ruling at <code>docs/DISCO-FAMILY-KEYING-DESIGN.md:40</code>. <code>proposeFamilyBinding</code>, <code>joinFamily</code>, <code>familyOf</code> return no matches in <code>contracts/</code>.</td>
+        </tr>
+        <tr>
+          <td><b>Risk isolation across a family</b> — family keying is onboarding-bootstrap only, never pooled slashable stake<br><span class="src">The ruling is explicit that pooled stake is a contagion channel. Today this is true only vacuously: family membership has no runtime effect at all.</span></td>
+          <td><span class="badge b-des">Designed, not live</span></td>
+          <td>Ruling R1 at <code>docs/DISCO-FAMILY-KEYING-DESIGN.md:34</code>; <code>isMember</code> is a pure view with one deploy-time caller.</td>
+        </tr>
+        <tr>
+          <td><b>Time-extended containment</b> (R4-am / DP-7)<br><span class="src">The shipped borrow gate still early-returns at window end — the defect the amendment names. Consequential: ruling R7-am makes "no separate bond" explicitly contingent on this being live.</span></td>
+          <td><span class="badge b-des">Designed, not live</span></td>
+          <td><code>Collateral.sol:416</code>; R4-am / R7-am in the same design doc</td>
+        </tr>
+        <tr>
+          <td><b>Capital-loss surface register</b> — 63 rows enumerating every admin action that can cost users money, each assigned a mitigation, written before the handler<br><span class="src">A real pre-code discipline that caught the band-parameter risk in advance. But no CI job and no PR checklist references it.</span></td>
+          <td><span class="badge b-proc">Human process</span></td>
+          <td><code>specs/CAPITAL_LOSS_SURFACE.md</code> (63 entries); zero references in <code>.github/</code> or <code>specs/scripts/</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="designed-note">
+    <p style="margin:0">
+      <b>On the "designed, not live" rows.</b> These are owner rulings in committed design
+      documents with no enforcing code on this branch. They are included because omitting them
+      would misrepresent the architecture's intent — but nothing in them constrains anyone today,
+      and one of them (R4-am containment) is a stated precondition for a decision that has
+      <em>already</em> been taken in the design: dropping the separate binding bond.
+    </p>
+  </div>
+
+  <h3>One concrete comparison, on the same failure</h3>
+
+  <p>
+    The August cascade turned on a safety parameter — a 15-minute TWAP window — being appropriate
+    for a pool that was too thin for it. In Membrane's expiry-series adapter that class of
+    parameter is not caller-supplied: the deployer passes only the market address, and the band
+    edges and window come from owner-set storage behind a freeze latch, with a one-hour minimum
+    window. A rate outside the band makes the asset <em>unpriceable</em> rather than mispriced,
+    halting borrows and liquidations together.
+  </p>
+
+  <p>
+    Two honest qualifications. First, Morpho's PT oracle also had a defensive shape — the
+    lower-of discount curve — and it is the reason that incident produced no bad debt at all; the
+    difference is a matter of which parameters are locked, not the presence or absence of care.
+    Second, Membrane's own band validation currently enforces a maximum edge but no minimum on
+    the baseline rate, which leaves the ceiling at par — a divergence from what its own loss-surface
+    register claims. That is an open gap, not a solved one.
+  </p>
+
+  <h2>Where Membrane is not better, or not yet anything</h2>
+
+  <ul class="tight">
+    <li><b>It is unlaunched.</b> There are no live curators, no staked MBRN at risk, and no incident record. Every claim above is a claim about code, not about behaviour under stress. Morpho's model has been tested by roughly $9B and several real crises; Membrane's has been tested by none.</li>
+    <li><b>The staking economics are untested at scale.</b> The mechanism assumes enough MBRN is staked per asset for the first-loss layer to be meaningful. If stake is thin, step 3 of the waterfall absorbs a rounding error and the tranches take the loss anyway — the same ratio problem that defeats reputation.</li>
+    <li><b>Onboarding itself does not require stake.</b> Bootstrapping an asset is permissionless and checks decimals, transfer behaviour and routes — never stake. The requirement that a proposer post into its own pool is the R7 ruling, and R7 is not built.</li>
+    <li><b>More gates means slower listing.</b> A 90-day onboarding window, owner-curated band configs behind a freeze latch, and a pre-code loss-surface row for every parameter are real friction. Morpho can list an asset in a day. That is a genuine product advantage for them and a genuine cost for us, and the choice only pays off if the losses avoided exceed the volume forgone.</li>
+    <li><b>Some of the strongest-sounding levers are inert.</b> The curator bond exists and can be slashed, but the AUM cap it is supposed to scale is read by no deposit path. Family risk isolation is currently true only because the family layer does not exist.</li>
+  </ul>
+
+  <div class="callout">
+    <p>
+      <b>The fair summary.</b> Morpho made a defensible trade: permissionless, immutable, isolated
+      markets with risk judgment pushed to a competitive curator layer, and no protocol backstop
+      by design. That trade scales, and it has confined every blow-up so far. What it does not do
+      is give the curator a financial reason to be right — and the evidence from three incidents
+      is that skill and good faith at the curator layer, even at their observed best, are not
+      sufficient substitutes. Membrane's answer is to put the parameter-setter's own capital at
+      the top of the waterfall, scoped to the asset and locked against exit. Whether that answer
+      works is an empirical question that has not been asked yet.
+    </p>
+  </div>
+
+  <h2 id="sources">Sources</h2>
+
+  <ol class="notes">
+    <li>Role structure and curator appointment: Morpho curator roles documentation, <a href="https://docs.morpho.org/curate/concepts/roles/">docs.morpho.org/curate/concepts/roles/</a>; <code>setCurator</code> in <a href="https://github.com/morpho-org/metamorpho/blob/main/src/MetaMorpho.sol">MetaMorpho.sol</a> and <a href="https://github.com/morpho-org/vault-v2/blob/main/src/VaultV2.sol">VaultV2.sol</a>. Permissionless deployment and the non-endorsement of listing: <a href="https://docs.morpho.org/get-started/resources/interface-listing-policy/">Interface Listing Policy</a>. A keyword sweep of both <code>src/</code> trees for stake/bond/escrow/slash/seize returned no matches, and neither contains a <code>payable</code> function.</li>
+    <li>Bad-debt socialization among a market's lenders is inherent to Morpho Blue's design; the DAO has never extended a treasury backstop. See <a href="https://morpho.org/blog/risk-isolation-is-how-we-scale-defi-safely/">Risk isolation is how we scale DeFi safely</a>.</li>
+    <li><code>MAX_FEE = 0.5e18</code> in <a href="https://github.com/morpho-org/metamorpho/blob/main/src/libraries/ConstantsLib.sol">ConstantsLib.sol</a>. V2 dual fee model and the 5%/yr management fee cap: <a href="https://docs.morpho.org/curate/concepts/fee/">docs.morpho.org/curate/concepts/fee/</a>.</li>
+    <li><code>castVote</code> reverts <code>NoCommittedStake</code> — <code>contracts/DiscoCapVoting.sol:214</code>, branch <code>feat/expiry-series-adapter</code>.</li>
+    <li><code>sendMBRNForSale</code> raises <code>depositLossIndex</code> and transfers MBRN out to the auction buyer — <code>contracts/LtvDisco.sol:1608, 1654, 1682</code>. Triggered from <code>Cdp.sol:2814</code> via <code>queueAuction</code>.</li>
+    <li>Effective balance <code>vt × (1 − lossIndex)</code> at <code>LtvDisco.sol:1026</code>; the same ratio drives <code>queryAverageLTV</code> at <code>:1751–1764</code>.</li>
+    <li>Morpho Blue whitepaper and <a href="https://morpho.org/blog/risk-isolation-is-how-we-scale-defi-safely/">morpho.org/blog/risk-isolation-is-how-we-scale-defi-safely</a>; Paul Frambot's post-Stream statement of the same position, November 2025.</li>
+    <li><code>MIN_TIMELOCK = 1 days</code>, <code>MAX_TIMELOCK = 2 weeks</code> in ConstantsLib.sol; per-function timelocks up to 3 weeks in V2, <a href="https://docs.morpho.org/curate/concepts/timelock/">docs.morpho.org/curate/concepts/timelock/</a>.</li>
+    <li><a href="https://forum.morpho.org/t/rfc-curator-onboarding-framework/929">RFC: Curator Onboarding Framework</a>, forum.morpho.org, October 2024 — MORPHO staking for curators proposed and declined as outside the DAO's power.</li>
+    <li><a href="https://docs.morpho.org/curate/tutorials-v2/dead-deposit">Dead deposit</a>, docs.morpho.org.</li>
+    <li>Curator TVL cohort figures derived from DefiLlama protocol series for curator entities, sampled 2026-08-26. MEV Capital: <a href="https://www.theblock.co/post/391443/mev-capital-aum-collapses-80-four-months-belem-absorbs-team">The Block</a>. Note that no historical curator-level TVL series is published anywhere; DefiLlama entity series aggregate across chains and are contaminated by co-curator attribution changes, so treat direction as reliable and precision as not.</li>
+    <li>Gauntlet Series C: <a href="https://fortune.com/2026/07/09/gauntlet-defi-vault-risk-curation-tarun-chitra-sbi-holdings-fundraise/">Fortune</a>, July 2026.</li>
+    <li>Resolv post-mortem: <a href="https://resolv.xyz/blog/resolv-postmortem-march-22-2026-incident">resolv.xyz</a>; curator analysis: <a href="https://oakresearch.io/en/analyses/investigations/the-resolv-usr-hack-curators-face-their-responsibilities">OAK Research</a> (which published a correction reframing the vector from Public Allocator to donation attack); <a href="https://rekt.news/resolv-labs-rekt">Rekt</a>; the $1.13-vs-$0.63 figures trace to Omer Goldberg of Chaos Labs, quoted in <a href="https://thedefiant.io/news/hacks/defi-has-seen-resolv-s-usd25m-usr-exploit-many-times-before">The Defiant</a>.</li>
+    <li><a href="https://thedefiant.io/news/defi/pendle-oracle-move-liquidates-usd36-million">The Defiant</a>, 25 August 2026. The forum warning is user SrAugust, 17 August 2026, in <a href="https://forum.morpho.org/t/rfc-a-user-centric-defi-collateral-transparency-framework-phase-1/2301">this thread</a>. The ~$0.95M penalty figure is derived from Morpho Blue's published liquidation-incentive formula at LLTV 0.915 applied to $36.14M repaid, not reported by any outlet. Borrower counts vary across sources (12 to 20) against 33 liquidation events.</li>
+    <li>Steakhouse's own account of the March 2026 response: <a href="https://kitchen.steakhouse.financial/p/defi-markets-update">kitchen.steakhouse.financial</a>. A widely repeated secondary claim attributes their zero loss to zero Public Allocator flow caps; that causal attribution is a single analyst's inference and is not what Steakhouse itself reports, so the discretionary-exit account is used here instead. Steakhouse on veto rights and timelocks as the answer to curator trust: <a href="https://forum.morpho.org/t/launching-supervisor-v2-and-migration-plan/2189">Supervisor v2</a>.</li>
+    <li>Vault attribution: the cascade centred on the Pendle Ecosystem USDC vault (<code>0x55C1…6f05</code>, ~99.7% allocated to PT-reUSD/USDC), co-curated by Pendle and Armitage, per Morpho's vault registry. Steakhouse's PT-reUSD market ratings (six markets, 91.5% LLTV, grade B): <a href="https://www.steakhouse.financial/docs/markets/readme/morpho-v1">steakhouse.financial/docs/markets</a>. The $2.5M self-seed is the Steakhouse High Yield USDC vault (<code>bbqUSDC</code>, <code>0xbeeff2C5…a757</code>), announced by co-founder Sébastien Derivaux on 12 November 2025 as "double skin in the game" — an ordinary pari-passu ERC-4626 deposit with no lockup; whether it remains deposited is not publicly verifiable. Secondary: <a href="https://protos.com/high-yields-to-haircuts-has-defi-learned-anything-from-yield-vault-collapse/">Protos</a>.</li>
+  </ol>
+
+  <div class="foot">
+    Membrane citations are to branch <code>feat/expiry-series-adapter</code> and were read directly
+    from source; they describe code, not deployed behaviour. Morpho figures reflect public sources
+    as of 2026-08-26 and the August incident was one day old at the time of writing, so its
+    aftermath is necessarily incomplete.
+  </div>
+
+</div>
