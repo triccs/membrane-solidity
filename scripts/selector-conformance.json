@@ -207,6 +207,9 @@
     "ILtvDiscoRateView": [
       "LtvDisco"
     ],
+    "ILtvDiscoBacking": [
+      "LtvDisco"
+    ],
     "IOracleForDisco": [
       "Oracle"
     ],
@@ -224,6 +227,9 @@
       "PointsSystem"
     ],
     "IPointsLossReport": [
+      "PointsSystem"
+    ],
+    "IPointsEpochClaim": [
       "PointsSystem"
     ],
     "IRedemptionServedAsset": [
@@ -312,6 +318,9 @@
     ],
     "IVaultRegistryMin": [
       "VenueVaultFactory"
+    ],
+    "IVaultRedemptionCapable": [
+      "DiscoVault"
     ],
     "ISacrificeLedger": [
       "SacrificeLedger"

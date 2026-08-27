@@ -34,6 +34,9 @@ import {LqProfileRegistry} from "../contracts/LqProfileRegistry.sol";
 import {TranchePotAdapter} from "../contracts/TranchePotAdapter.sol";
 import {VenueVaultFactory} from "../contracts/VenueVaultFactory.sol";
 import {VenueVault} from "../contracts/vaults/VenueVault.sol";
+// S5 wrapped-family consolidation (doc §6): the pooled-disco template family.
+import {DiscoVaultFactory} from "../contracts/DiscoVaultFactory.sol";
+import {DiscoVault} from "../contracts/vaults/DiscoVault.sol";
 import {FrontendLens} from "../contracts/lens/FrontendLens.sol";
 import {DiscoCapVoting} from "../contracts/DiscoCapVoting.sol";
 // W7 rule vaults (PORT-ONLY, §A12): automated rule-based curator templates.
@@ -213,6 +216,8 @@ contract DeployFullSystem is Script {
         CapController capController;
         CuratorRegistry curatorRegistry;
         VenueVaultFactory curatorFactory;
+        DiscoVaultFactory discoFactory;
+        DiscoVault discoVault;
         RedemptionEngine redemptionEngine;
         FrontendLens frontendLens;
         DiscoCapVoting capVoting;
@@ -829,6 +834,30 @@ contract DeployFullSystem is Script {
         // transmuter's paired denom in `_assertConformance`.
         s.curatorRegistry.setServedAssetDenom(bytes32("USDC"));
 
+        // S5 (wrapped-family consolidation, doc §6): the pooled-disco template
+        // family. The DiscoVaultFactory is a SECOND approved listing factory
+        // (multi-factory registry — RuleVaultFactory is 140 B from EIP-170 and
+        // cannot absorb another embedded init code). Flagship instance created
+        // + listed so the sim exercises the whole flow; it self-classifies
+        // redemption-INCAPABLE (MBRN-denominated ⇒ the engine walk skips it).
+        s.discoFactory = new DiscoVaultFactory();
+        s.curatorRegistry.addFactory(address(s.discoFactory));
+        s.discoVault = DiscoVault(
+            s.discoFactory.createDiscoVault(
+                DiscoVault.CoreParams({
+                    owner: msg.sender,
+                    mbrn: address(s.mbrn),
+                    name: "Disco Vault MBRN",
+                    symbol: "dvMBRN",
+                    registry: address(s.curatorRegistry),
+                    disco: address(s.disco),
+                    cdt: address(s.cdt)
+                }),
+                keccak256("S5.disco.flagship")
+            )
+        );
+        s.curatorRegistry.list(address(s.discoVault));
+
         // W4: wire the draw tracker's vault-auth source (SET-ONCE, HP-23).
         s.transmuter.setCuratorRegistry(address(s.curatorRegistry));
 
@@ -953,6 +982,26 @@ contract DeployFullSystem is Script {
             s.curatorRegistry.vaultFactory() == address(s.curatorFactory),
             "DEPLOY: curatorRegistry.vaultFactory != factory"
         );
+        // S5: the disco-family factory is an APPROVED extra listing factory and
+        // its flagship is listed but redemption-INCAPABLE (MBRN-denominated —
+        // the engine walk must skip it or it would be slashed for USDC it
+        // structurally cannot serve).
+        require(
+            s.curatorRegistry.approvedFactory(address(s.discoFactory)),
+            "DEPLOY: discoFactory not approved on curatorRegistry"
+        );
+        require(
+            s.discoFactory.isFactoryVault(address(s.discoVault)),
+            "DEPLOY: discoVault not factory-recognized"
+        );
+        require(s.curatorRegistry.isListed(address(s.discoVault)), "DEPLOY: discoVault not listed");
+        require(
+            !s.curatorRegistry.redemptionExposed(address(s.discoVault)),
+            "DEPLOY: discoVault must be redemption-incapable"
+        );
+        require(s.discoVault.asset() == address(s.mbrn), "DEPLOY: discoVault.asset != MBRN");
+        require(address(s.discoVault.disco()) == address(s.disco), "DEPLOY: discoVault.disco");
+        require(address(s.discoVault.cdt()) == address(s.cdt), "DEPLOY: discoVault.cdt");
         require(
             s.transmuter.curatorRegistry() == address(s.curatorRegistry),
             "DEPLOY: transmuter.curatorRegistry"
@@ -1049,5 +1098,7 @@ contract DeployFullSystem is Script {
         console2.log("CapController", address(s.capController));
         console2.log("VenueVaultFactory", address(s.curatorFactory));
         console2.log("CuratorRegistry", address(s.curatorRegistry));
+        console2.log("DiscoVaultFactory", address(s.discoFactory));
+        console2.log("DiscoVault (flagship)", address(s.discoVault));
     }
 }

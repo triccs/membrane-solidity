@@ -1443,6 +1443,90 @@ own-shares over `SKIN_WINDOW_S` so a wash deposit in the settle block counts for
 ~0. A `MockAlignedVault` fixture (`test/AlignedVaultBase.t.sol`, 11 tests)
 exercises the base in isolation — the proven root DiscoVault/TrancheVault inherit.
 
+### 6.4quinquies DiscoVault — the pooled-disco family template (S5, 2026-08-27)
+
+Stage 5 of the wrapped-family consolidation (`docs/CURATOR-INCENTIVE-ALIGNMENT.md`
+§6): `contracts/vaults/DiscoVault.sol` (`is AlignedVaultBase`) pools user MBRN
+into an ERC-4626 vault whose CURATOR manages a single LtvDisco backing-deposit
+book — the replacement for the per-user LtvDisco manager machinery deleted in
+Stage 1 (commit a215615). PORT-ONLY. Factory: `contracts/DiscoVaultFactory.sol`
+(the `VenueVaultFactory` CREATE2 shape, `isFactoryVault` alias); tests:
+`test/DiscoVault.t.sol` (31 template + 4 factory/registry tests).
+
+**Two-token economics (load-bearing).** LtvDisco principal is MBRN (the vault
+asset) and NEVER gains — it only bleeds via `depositLossIndex` haircuts; revenue
+arrives as CDT. The base therefore carries the LOSS side over MBRN while the
+template adds a parallel CDT revenue leg; the base's MBRN-denominated
+`_settleCuratorLeg`/fee-buffer machinery is intentionally unused (the MBRN
+buffer is empty by construction, so `_absorbLossFromBuffer` draws 0).
+
+**MBRN backing book.** `totalAssets = idleLedger + Σ_denom
+disco.userBalanceOf(vault, denom) + Σ pending-unstake value`. `openBacking`
+moves idle MBRN into `disco.submitDeposit(denom, slot, amount, 0, vault)`
+(1:1 entry mint ⇒ TVL-neutral; ≤ `MAX_BACKED_DENOMS = 10` denoms). Exit is
+LtvDisco's two-step unstake: `requestBackingWithdraw` (one pending request per
+deposit key, ≤ `MAX_PENDING_UNSTAKES = 10`) → cooldown → `syncBackingWithdraw`
+(permissionless). Because `completeUnstake` is PERMISSIONLESS on LtvDisco, a
+third party can complete the vault's request and land MBRN untracked; the
+pending record keeps valuing those proceeds (at the CURRENT loss index —
+conservative, the index is monotone) so a griefer cannot manufacture a phantom
+loss → bond slash. Disambiguation for a dead request row: LtvDisco's
+`pruneExpiredUnstakes` deletes expired rows WITHOUT payout, so `sync`
+discriminates completed-vs-pruned by the deposit's VT delta (only completion
+burns VT; every `submitDeposit` mints a fresh key) and credits idle only for a
+real completion, clamped to the measurable untracked surplus.
+`cancelBackingWithdraw` rides `restake` (works past the window). Slot placement
+(`moveBackingSlot`, `requestBackingSlotLower`/`cancelBackingSlotLower`) wraps
+LtvDisco's event-only slot moves with curator auth.
+
+**Loss surfacing (P2's L3 signal).** `settleLoss()` (permissionless) compares
+`totalAssets` to the base baseline/floor and routes any NEW shortfall —
+`depositLossIndex` haircuts on the pooled book — through the inherited bridge:
+`reportCuratorLoss` (L2 forfeiture + L3 score) + `slashOnLoss` (pro-rata bond
+slash), no-double-report via `lossFloorAssets`; principal moves shift baseline
+and floor in lockstep.
+
+**CDT revenue leg.** `claimRevenue(denoms)` pulls
+`disco.claimRevenueForUser(vault, denom)`; `processRevenue()` (permissionless)
+treats every CDT held beyond the two tracked CDT pots as newly arrived (robust
+to third-party disco claims and `requestUnstake`'s auto-claim). Split:
+`curatorFeeWad` × arrived → curator leg (affiliate cut paid immediately;
+curator net BUFFERED in CDT FIFO epoch buckets, `withdrawBufferedCdtFees`
+after `VESTING_EPOCHS` — the G twin, **VEST-ONLY**: losses are MBRN so the CDT
+buffer never first-loss draws); sacrifice (`_afterSacrifice`, RiskManager
+class) folds back to depositors; remainder streams via the `accCdtPerShare`
+MasterChef accumulator. Points ride the gross legs: 4-arg `awardCuratorFee`
+with dollarValue = CDT fee (CDT ≈ $1 ambient convention), honest
+`skinRatioWad` from the base accumulator, `gainRatioWad` = arrived CDT ÷
+managed MBRN TVL (RATIO-shaping convention — 1 MBRN ≈ 1 CDT — flagged in the
+contract NatSpec; no funds move on it). No protocol/`settlePayment` leg: disco
+revenue was already protocol-split upstream, and the vault does not rank for
+redemption protection.
+
+**Lender-points pass-through (template obligation, doc §6).** LtvDisco's
+`awardLenderRevenue` credits the DEPOSITOR — the vault address. PointsSystem is
+UNCHANGED (delta 0): the vault calls `PointsSystem.claim(epoch, Class.Lender)`
+itself via `claimLenderPoints(epochs[])` (permissionless, best-effort per
+epoch, `NoShares`-guarded) and folds the minted MBRN into `accMbrnPerShare`;
+users `collect()` both accumulators. Accruals settle in `_update` BEFORE any
+balance change → wash-proof (a post-claim depositor collects 0 of it) and
+exit-safe (a full redeem settles into `pending` first). SAME-TOKEN DISCIPLINE:
+the pass-through pot (`undistributedLenderMbrn`) is excluded from
+`totalAssets`, `idleLedger`, and the share price; `_checkBacking` tripwires
+both tokens (`mbrn ≥ idle + pot + base buffer`, `cdt ≥ cdtBuffer + dividends`).
+
+**Listing (multi-factory registry).** `CuratorRegistry.addFactory(factory)` —
+launch-window `onlyOwner`, add-only, ≤ `MAX_EXTRA_FACTORIES = 8`, renounce
+freezes (house semantics) — approves `DiscoVaultFactory` beside the primary
+`vaultFactory`; `list()` recognizes a vault from ANY approved factory
+(`_factoryRecognized` bounded walk). New optional probe
+`IVaultRedemptionCapable.redemptionCapable()`: DiscoVault answers `false`
+(MBRN-denominated — no USDC to serve), so `_isRedemptionExposed` classifies it
+un-exposed and the RedemptionEngine's bucket walk skips it instead of slashing
+it; vaults without the probe keep the `asset() != cdt` rule (behaviour
+unchanged). Deploy sim (`script/DeployFullSystem.s.sol`) creates + lists a
+flagship and asserts approval, listing, non-exposure, and wiring.
+
 ### 6.5 Auth model — immutables, one-shot, no owner
 
 No `owner`, no `governance`, no timelock. Five privileged relationships,

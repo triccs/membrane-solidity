@@ -53,6 +53,18 @@ interface IVaultAsset {
     function asset() external view returns (address);
 }
 
+/// @title  IVaultRedemptionCapable
+/// @notice OPTIONAL self-classification probe (S5 multi-template): a template
+///         whose deposit asset is neither CDT nor USD-side capital (e.g. the
+///         MBRN-denominated `DiscoVault`) declares itself redemption-INCAPABLE
+///         so the engine's bucket walk skips it instead of slashing a vault
+///         that has no USDC to serve. Safe to trust: listings are factory-
+///         gated to audited templates that hard-code the truthful answer;
+///         vaults without the probe fall back to the `asset() != cdt` rule.
+interface IVaultRedemptionCapable {
+    function redemptionCapable() external view returns (bool);
+}
+
 /// @title  IVaultCurator
 /// @notice Minimal read of a listed vault's curator role, used ONLY to resolve
 ///         the reported-loss subject when a slash path fires
@@ -154,6 +166,10 @@ contract CuratorRegistry is
     ///         discovered from the lowest 0.5% bucket (HP-35b) or held-last.
     uint256 public constant GENESIS_AVOIDANCE_RATE_WAD = 1e16;
 
+    /// @notice Bound on the approved extra-factory set (S5 multi-factory) —
+    ///         `list()` walks it once per listing.
+    uint256 public constant MAX_EXTRA_FACTORIES = 8;
+
     /// @notice De-minimis floor for the avoidance-rate discovery set (HP-35 /
     ///         G4): a member must hold at least this fraction of TOTAL
     ///         redemption-exposed AUM to help set the borrower rate, so a dust
@@ -182,6 +198,17 @@ contract CuratorRegistry is
     address public revenueDistributor;
     /// @notice DeploymentVaultFactory — `list()` gate. Required.
     address public vaultFactory;
+
+    /// @notice Additional approved template factories (S5 multi-factory,
+    ///         doc §6): the wrapped-family templates each ship their own
+    ///         CREATE2 factory (`RuleVaultFactory` is 140 B from EIP-170 and
+    ///         cannot absorb another embedded init code), so `list()` accepts
+    ///         a vault recognized by the primary `vaultFactory` OR any factory
+    ///         approved here. Launch-window wiring (`onlyOwner`, add-only) —
+    ///         renounce freezes the set, matching the house SET-ONCE
+    ///         semantics of `vaultFactory` itself.
+    mapping(address => bool) public approvedFactory;
+    address[] public extraFactories;
     /// @notice Redemption engine (W3) — the SOLE slasher. May be zero until W3
     ///         ships; while zero, `slash` reverts `NotRedemptionEngine`
     ///         (never a silent no-op).
@@ -306,6 +333,8 @@ contract CuratorRegistry is
 
     error NotFactoryVault(address vault);
     error AlreadyListed(address vault);
+    error FactoryAlreadyApproved(address factory);
+    error TooManyFactories();
     error NotListedError(address vault);
     error NotVault(address caller, address vault);
     error ZeroAmount();
@@ -341,6 +370,7 @@ contract CuratorRegistry is
     /// @notice The served-asset denom used to attribute slash revenue changed.
     event ServedAssetDenomSet(bytes32 denom);
     event PointsSystemSet(address pointsSystem);
+    event FactoryApproved(address factory);
     event PaymentRevenueUnattributed(address indexed vault, uint256 amount);
     /// @notice A slash could not attribute its CDT because `servedAssetDenom`
     ///         was unset: the CDT was transferred to the RevenueDistributor but
@@ -419,16 +449,49 @@ contract CuratorRegistry is
         emit ServedAssetDenomSet(denom);
     }
 
+    /// @notice Approve an additional template factory for `list()` (S5
+    ///         multi-factory). Launch-window wiring, mirroring
+    ///         `setPointsSystem`: `onlyOwner`, add-only (no removal), bounded
+    ///         so `list()`'s recognition walk stays O(few). Post-renounce the
+    ///         factory set is frozen — intended (house renounce-freezes
+    ///         semantics).
+    function addFactory(address factory_) external onlyOwner {
+        if (factory_ == address(0)) revert ZeroAddress();
+        if (approvedFactory[factory_] || factory_ == vaultFactory) {
+            revert FactoryAlreadyApproved(factory_);
+        }
+        if (extraFactories.length >= MAX_EXTRA_FACTORIES) revert TooManyFactories();
+        approvedFactory[factory_] = true;
+        extraFactories.push(factory_);
+        emit FactoryApproved(factory_);
+    }
+
+    function extraFactoriesLength() external view returns (uint256) {
+        return extraFactories.length;
+    }
+
     // =================================================================
     // Listing + bond
     // =================================================================
+
+    /// @dev A vault is listable when the primary `vaultFactory` OR any
+    ///      approved extra factory (S5 multi-factory) recognizes it. Bounded
+    ///      walk (`MAX_EXTRA_FACTORIES`).
+    function _factoryRecognized(address vault) internal view returns (bool) {
+        if (IFactoryView(vaultFactory).isFactoryVault(vault)) return true;
+        uint256 n = extraFactories.length;
+        for (uint256 i = 0; i < n; i++) {
+            if (IFactoryView(extraFactories[i]).isFactoryVault(vault)) return true;
+        }
+        return false;
+    }
 
     /// @inheritdoc ICuratorRegistry
     /// @dev Permissionless, but `vault` must be a factory-recognized instance
     ///      and not already listed. Grants the bond-free base cap and starts
     ///      the reputation clock.
     function list(address vault) external whenInitialized nonReentrant {
-        if (!IFactoryView(vaultFactory).isFactoryVault(vault)) revert NotFactoryVault(vault);
+        if (!_factoryRecognized(vault)) revert NotFactoryVault(vault);
         if (isListed[vault]) revert AlreadyListed(vault);
 
         isListed[vault] = true;
@@ -969,6 +1032,12 @@ contract CuratorRegistry is
     ///      safe because production listings are factory-gated to real vaults.
     function _isRedemptionExposed(address vault) internal view returns (bool) {
         if (vault.code.length == 0) return true; // no code ⇒ default exposed
+        // Optional template self-classification first (S5): an audited
+        // non-USD template (MBRN-denominated DiscoVault) opts out of the
+        // engine walk it structurally cannot serve.
+        try IVaultRedemptionCapable(vault).redemptionCapable() returns (bool capable) {
+            return capable;
+        } catch {}
         try IVaultAsset(vault).asset() returns (address a) {
             return a != address(cdt);
         } catch {

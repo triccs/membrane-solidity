@@ -101,7 +101,7 @@ The curator's FEE stream itself becomes the first loss tranche:
 | Role | Fee | Skin signal | Realized-loss signal | Points today |
 |---|---|---|---|---|
 | VenueVault curator | curatorFeeWad on realized gain (settle) | NONE (gap — add curatorSkin: time-weighted balanceOf(curator) of vault shares, lens + on-chain accumulator) | implicit HWM (gain==0 early-return; lastSettledAssets never lowered) + registry slash (vault-keyed bond, payer not necessarily curator) | RiskManager (fee value) |
-| LtvDisco manager | managerFee bps on claimed revenue | managerSkin lens EXISTS (own deposits ÷ managed TVL, loss-adjusted via depositLossIndex) | depositLossIndex haircuts — genuine principal loss | RiskManager (fee value) |
+| DiscoVault curator (P2; was "LtvDisco manager" — the per-user manager was DELETED in Stage 1 and this population now lives in the pooled `DiscoVault` template, S5) | `curatorFeeWad` on claimed CDT revenue (`processRevenue`; the historic "managerFee bps on claimed revenue", CDT-denominated by construction) | base L1 accumulator: (registry bond + time-weighted own shares) ÷ managed MBRN TVL | `depositLossIndex` haircuts on the vault's pooled book — genuine principal loss → `settleLoss` → base loss bridge (forfeiture + pro-rata bond slash) | RiskManager (fee value); Lender-class accrues to the VAULT and passes through to end depositors (`claimLenderPoints`/`collect`) |
 | DeploymentVault operator | NONE (keeper fee only, to arbitrary keepers) | none | none | none |
 | Transmuter native manager | transmuterManagerFee DECLARED BUT DEAD (never charged — dormant flow) | none | none (generic waterfall only) | none |
 | Rule vaults (LqBidder etc.) | via CuratorRegistry listing | = VenueVault population | = VenueVault population | = VenueVault population |
@@ -131,10 +131,17 @@ the multiplier/discount applied at award time (L1/L3 factors computed by
 the vault, passed with the award — the vault is the audited template, the
 same trust root as the award itself).
 
-**P2 — LtvDisco managers (template population, cheapest).**
-All surfaces exist. Wire managerSkin into the award (L1), depositLossIndex
-deltas into discount+forfeiture (L3/L2). G applies to the manager-fee leg
-at claim time (buffer held in the disco revenue pool).
+**P2 — LtvDisco managers → DiscoVault curators (DONE, S5 2026-08-27).**
+The population now lives in the pooled `DiscoVault` template
+(`contracts/vaults/DiscoVault.sol`, `is AlignedVaultBase`): the base L1
+accumulator replaces the managerSkin lens; `depositLossIndex` shortfalls
+surface through `settleLoss` into the base loss bridge (L2 forfeiture +
+L3 score + `slashOnLoss` pro-rata bond slash); G applies to the
+curator-fee leg at claim time as a CDT-denominated FIFO buffer with the
+same `VESTING_EPOCHS` clock. CHOSEN (flagged): the CDT buffer VESTS ONLY
+— it does not first-loss absorb, because vault losses are
+MBRN-denominated and no CDT→MBRN conversion venue exists (the base's
+MBRN buffer stays empty by construction, so its first-loss draw is 0).
 
 **P3 — DeploymentVault operators — FORK for owner ruling.**
 Full-stack gap: no fee, no skin, no loss signal, no points. Their
@@ -188,7 +195,7 @@ per-epoch numbers stay OWNER-TBD. Full spec:
 | Drawdown discount cap (L3 floor) | max 75% discount | `OWNER_TBD_DISCOUNT_CAP_WAD = 75e16` | anti-underwater-gambling guard |
 | L3 loss-score DECAY per epoch | 50% | `OWNER_TBD_LOSS_DECAY_WAD = 5e17` (lazy; loop capped at 32 epochs, residual sub-economic) | clean-epoch half-life: full recovery in ~3-4 clean epochs |
 | L3 SLOPE | 5x (1% realized loss ⇒ 5% discount) | `OWNER_TBD_LOSS_SLOPE_WAD = 5e18` | with cap, 15% loss saturates the discount |
-| Fee-buffer scope (G) | curator leg only | SHIPPED in `VenueVault` (S3): curator leg buffered, FIFO epoch buckets, `withdrawBufferedFees` after `VESTING_EPOCHS`; affiliate leg still pays immediately | alternative: include affiliate leg |
+| Fee-buffer scope (G) | curator leg only | SHIPPED in `VenueVault` (S3): curator leg buffered, FIFO epoch buckets, `withdrawBufferedFees` after `VESTING_EPOCHS`; affiliate leg still pays immediately. `DiscoVault` (S5) carries a CDT-denominated twin (`withdrawBufferedCdtFees`, same clock) that VESTS ONLY — no first-loss draw (losses are MBRN, no conversion venue) | alternative: include affiliate leg |
 
 ## 6. System boundary and the equilibrium strategy (owner framing 2026-08-23)
 
@@ -261,6 +268,27 @@ STAGE STATUS (2026-08-27):
   DiscoVault (S5) + TrancheVault (S6) inherit a proven root. Full spec:
   `specs/verbose/03-auxiliary-economic.md` §6.4quater; SPEC_MAP row
   `VVT.port.aligned_vault_base`.
+- Stage 5 (DiscoVault, the pooled-disco family template): DONE 2026-08-27
+  — `contracts/vaults/DiscoVault.sol` (`is AlignedVaultBase`, asset =
+  MBRN, the LtvDisco deposit token): curator books pooled backing
+  deposits (`openBacking`/two-step `requestBackingWithdraw`+
+  `syncBackingWithdraw`, LTV-band slot wrappers); `depositLossIndex`
+  haircuts surface via `settleLoss` into the inherited loss bridge; the
+  CDT revenue stream carries the curator fee (CDT FIFO buffer, VEST-ONLY
+  — see §4 P2) with the affiliate leg + sacrifice fold-back, and the
+  depositor remainder streams as CDT dividends (MasterChef accumulator).
+  The Lender-points PASS-THROUGH template obligation is live:
+  `claimLenderPoints(epochs)` claims the vault's own Lender-class MBRN
+  (PointsSystem UNCHANGED — the vault calls `claim` itself) and
+  `collect()` pays users pro-rata, settle-on-mint/burn wash-proof.
+  `DiscoVaultFactory` (VenueVaultFactory shape) is the listing gate via
+  the new `CuratorRegistry.addFactory` multi-factory extension
+  (launch-window owner op, renounce freezes); DiscoVault self-classifies
+  redemption-INCAPABLE (`redemptionCapable() == false`) so the engine
+  walk skips the MBRN-denominated vault it could never serve. Full spec:
+  `specs/verbose/03-auxiliary-economic.md` §6.4quinquies; SPEC_MAP rows
+  `DVT.port.*`, `CRG.port.multi_factory_listing`. TrancheVault (S6) is
+  the remaining stage.
 
 ## 7. Explicitly out of scope (structural, not incentive)
 
