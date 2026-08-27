@@ -188,3 +188,23 @@ above are realized in `Oracle.setOracleFactory`/`setAdapterSource` (+ the
 owner-only identity setters gating `Cdp.setAssetToken` /
 `LiquidationEngine.setCollateralToken` / `LiqQueue.addQueue` create-once
 self-wire (`LtvDisco._bootstrapAsset` STEP BA-7). PORT-ONLY N4.
+
+## ESA. ExpirySeriesAdapter surfaces (pre-code rows, added 2026-08-25)
+
+N2 gate rows for the `ExpirySeriesAdapter` template (DFK-D1 option C rulings,
+`docs/DFK-D1-DECISION-BRIEF.md` + `docs/DISCO-FAMILY-KEYING-DESIGN.md` R7–R10,
+DFK-17). Written BEFORE the handler, per the row-before-handler rule.
+PORT-ONLY (N4) — no `membrane-core` counterpart prices principal tokens.
+Incident context anchoring the band-param row: Morpho PT-reUSD cascade
+2026-08-25 (thin-pool 15-min TWAP push → $36M liquidations; no bad debt only
+because the discount-curve leg held) and the inverse TWAP-inflation shape
+(Sherlock 2025-06 Notional-Exponent finding, bad debt via overvalued PT).
+
+| # | Organ / Contract | Action / Param | Loss mechanism | Required mitigation | Design anchor |
+|---|---|---|---|---|---|
+| ESA-A1 | `ExpirySeriesAdapter` rate-band + window params (`baselineRateWad`, `maxImpliedRateWad`, `twapDuration`) | Mis-set band edges convert the oracle into an attack lever: `maxImpliedRateWad` too high ⇒ price floor ≈ 0 ⇒ a thin-pool implied-rate push liquidates loopers (PT-reUSD shape); `baselineRateWad` too low ⇒ price ceiling ≈ par ⇒ TWAP inflation borrows against overvalued PT ⇒ bad debt (Notional shape); band mis-ordered or `twapDuration` short ⇒ manipulation passes through un-damped | **CAP** (template code hard-bounds: `MIN_TWAP_SECS`-floor on `twapDuration`, hard min/max on band edges, `baseline < max` ordering enforced at deploy) + **WIN** (params are template-fixed or curated-registry entries riding the family binding's onboarding window — DFK-17: NEVER caller-supplied at wire time) + fail-closed (implied rate outside band ⇒ `ok=false` ⇒ asset unpriceable, borrows AND liquidations halt — the Adapter4626Base realizability idiom, not a silently-served clamp) | DFK-17, R9/R9-am; `ExpirySeriesAdapter._readRawRateWad` |
+| ESA-A2 | Curated SY binding + vendor-selector data consumed by `isMember(denom, familyId)` | A wrong or malicious SY binding points the adapter's underlying leg at the wrong denom (PT priced against an asset it does not redeem into), or curated selectors returning malformed data are trusted ⇒ family LTV inheritance stamps a mispriced member ⇒ borrows against phantom value | **CAP** (machinery gate is template-fixed code: `isPT` ∧ deploy-verified factory allowlist — the binding can only ever select among genuine Pendle-minted PTs; R10(i) min-only aggregation; R10(ii) first-member-inherits-nothing) + **WIN** (binding is proposer-staked through the member's own pool ≥ `assetLtvSupplyFloor`, locked through the onboarding window — R7) + strict low-level staticcall discipline with returndata-length checks on every curated selector, no fallback tolerance (R10(iii)) | R7, R8, R9-am, R10; `ExpirySeriesAdapter.isMember` |
+
+Rows ESA-A1–A2 are PRE-CODE (2026-08-25): the handler does not exist yet; the
+mitigations above are the build obligations for the adapter + its factory
+deploy method (`deployExpirySeries`), to be checked off at implementation.

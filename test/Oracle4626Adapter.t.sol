@@ -256,15 +256,15 @@ contract Oracle4626AdapterTest is Test {
         f.registerTemplate(OracleTemplateFactory.TemplateKind.Erc4626Unwrap);
     }
 
-    function test_factory_ptTemplate_notDeployable() public {
+    function test_factory_expirySeriesTemplate_registerable() public {
+        // Enum member `PtLinearDiscount` was renamed `ExpirySeries` and the
+        // reserved-slot revert was removed: the family is now deployable, so
+        // registering it simply enables it (no revert).
         OracleTemplateFactory f = new OracleTemplateFactory(address(uOracle), address(this));
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                OracleTemplateFactory.TemplateNotDeployable.selector,
-                OracleTemplateFactory.TemplateKind.PtLinearDiscount
-            )
+        f.registerTemplate(OracleTemplateFactory.TemplateKind.ExpirySeries);
+        assertTrue(
+            f.templateEnabled(OracleTemplateFactory.TemplateKind.ExpirySeries), "ExpirySeries enabled"
         );
-        f.registerTemplate(OracleTemplateFactory.TemplateKind.PtLinearDiscount);
     }
 
     function test_factory_freezeSealsTemplateSet() public {

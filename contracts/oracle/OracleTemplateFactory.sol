@@ -3,6 +3,8 @@ pragma solidity ^0.8.24;
 
 import {IOracleTemplateFactory} from "../interfaces/IOracleTemplateFactory.sol";
 import {Erc4626UnwrapAdapter} from "./Erc4626UnwrapAdapter.sol";
+import {ExpirySeriesAdapter} from "./ExpirySeriesAdapter.sol";
+import {IPMarketMinimal} from "../interfaces/pendle/IPMarketMinimal.sol";
 
 /// @title  OracleTemplateFactory
 /// @notice Deploys oracle price-source adapters from a template set that is
@@ -32,13 +34,14 @@ import {Erc4626UnwrapAdapter} from "./Erc4626UnwrapAdapter.sol";
 ///         ongoing surface at all. The factory holds NO funds and no protocol
 ///         state.
 contract OracleTemplateFactory is IOracleTemplateFactory {
-    /// @notice Template families. `PtLinearDiscount` is a RESERVED SLOT — the
-    ///         principal-token family is NOT in scope yet (family-keying design
-    ///         pending); no deploy entry point exists for it. Adding it later is
-    ///         a new `deployPt...` method + a `registerTemplate(PtLinearDiscount)`.
+    /// @notice Template families. `ExpirySeries` is the Pendle principal-token
+    ///         expiry-series family (the linear-discount shape named
+    ///         `ExpirySeriesAdapter` in docs/DFK-D1-DECISION-BRIEF.md); it is now
+    ///         DEPLOYABLE via `deployExpirySeries`, gated by a per-SY curated
+    ///         band config the owner sets pre-freeze (DFK-17).
     enum TemplateKind {
         Erc4626Unwrap, // 0 — ERC-4626 share × underlying-TWAP
-        PtLinearDiscount // 1 — RESERVED (not implemented; see docstring)
+        ExpirySeries // 1 — Pendle PT expiry-series discount (see ExpirySeriesAdapter)
     }
 
     /// @notice The canonical collateral Oracle injected into every adapter.
@@ -52,6 +55,52 @@ contract OracleTemplateFactory is IOracleTemplateFactory {
 
     /// @notice Adapters this factory minted. THE gate `Oracle` consults.
     mapping(address => bool) public isAdapter;
+
+    // -----------------------------------------------------------------
+    // ExpirySeries (Pendle PT) template-fixed + curated config
+    // -----------------------------------------------------------------
+
+    /// @notice Pendle `PendlePYLpOracle`. TEMPLATE-FIXED CODE (not curated
+    ///         data): Pendle deploys this at the SAME deterministic address on
+    ///         every chain, so it is pinned as a constant and injected into every
+    ///         `ExpirySeriesAdapter` — a permissionless deployer can never point
+    ///         an adapter at a rogue rate oracle.
+    /// @dev    Verified 2026-08-25 (pendle-core-v2-public deterministic deploy).
+    address public constant PENDLE_PY_LP_ORACLE = 0x5542be50420E88dd7D5B4a3D488FA6ED82F6DAc2;
+
+    /// @notice TWAP-window floor for a series band, seconds. Mirrors the
+    ///         collateral `Oracle.MIN_TWAP_SECS` (3600 = 1h); kept as a local
+    ///         constant to avoid importing the full Oracle here. The ESA-A1
+    ///         short-window manipulation guard.
+    uint32 public constant MIN_TWAP_SECS = 3600;
+
+    /// @notice Hard sanity ceiling on `maxImpliedRatePerSecWad` — the widest
+    ///         per-second pull-to-par slope a band edge may declare. Set to a
+    ///         ~50%/yr implied rate expressed per-second WAD:
+    ///           0.5e18 / (365 days) = 5e17 / 31_536_000
+    ///                               = 15_854_895_991 (floor) ≈ 1.585e10.
+    ///         (Literal-division would be a non-integer rational const, so the
+    ///         floored value is inlined; the arithmetic is shown above.)
+    ///         A curated band whose deep edge exceeds this is rejected — it would
+    ///         collapse the price floor toward 0 far too fast (the PT-reUSD
+    ///         thin-pool crush direction of ESA-A1).
+    uint256 public constant MAX_IMPLIED_RATE_PER_SEC_WAD_CAP = 15_854_895_991;
+
+    /// @notice Curated per-family (per-SY) band + window params for the
+    ///         ExpirySeries template. These are the ESA-A1 SAFETY parameters: a
+    ///         permissionless `deployExpirySeries` caller can NEVER supply them
+    ///         (DFK-17) — the owner seeds them pre-freeze and they ride the family
+    ///         binding's onboarding window.
+    struct SeriesBandConfig {
+        bytes32 underlyingDenom; // Oracle-keyed denom of the PT's redemption asset
+        uint32 twapDuration; // TWAP window, seconds (≥ MIN_TWAP_SECS)
+        uint256 baselineRatePerSecWad; // shallow-discount edge slope
+        uint256 maxImpliedRatePerSecWad; // deep-discount edge slope (> baseline, ≤ cap)
+    }
+
+    /// @notice SY ⇒ curated band config. Keyed by the market's SY so every PT in
+    ///         one Pendle family (same SY, different maturities) shares one band.
+    mapping(address => SeriesBandConfig) public seriesBandConfig;
 
     /// @notice One-way launch latch. While false, the owner may register/
     ///         unregister template kinds (launch wiring). Once
@@ -67,12 +116,23 @@ contract OracleTemplateFactory is IOracleTemplateFactory {
     /// @notice `registerTemplate`/`unregisterTemplate` called after the
     ///         one-way `freezeRegistration()` latch closed the template set.
     error RegistrationFrozenError();
+    /// @notice `deployExpirySeries` for a market whose SY has no curated band
+    ///         config — the ESA-A1 params are never caller-supplied (DFK-17).
+    error NoBandConfig(address sy);
+    /// @notice `setSeriesBandConfig` given a malformed band (zero SY/denom,
+    ///         short window, mis-ordered/zero/over-cap edges).
+    error BandConfigInvalid();
+    /// @notice The freshly-deployed adapter's own machinery predicate rejected
+    ///         the market's resolved PT (fake/non-allowlisted PT via a rogue market).
+    error MachineryCheckFailed(address pt);
 
     event TemplateRegistered(TemplateKind indexed kind);
     event TemplateUnregistered(TemplateKind indexed kind);
     event AdapterDeployed(TemplateKind indexed kind, address indexed adapter, address indexed vault);
     /// @notice The one-way freeze latch closed — template set now immutable.
     event RegistrationFrozenEvent();
+    /// @notice Owner seeded/updated a curated ExpirySeries band config for `sy`.
+    event SeriesBandConfigSet(address indexed sy, bytes32 underlyingDenom, uint32 twapDuration);
 
     modifier onlyOwner() {
         if (msg.sender != owner) revert NotOwner();
@@ -91,10 +151,10 @@ contract OracleTemplateFactory is IOracleTemplateFactory {
 
     /// @notice Enable a template kind for permissionless deployment. LAUNCH
     ///         WIRING: reverts once `freezeRegistration()` has sealed the set.
-    /// @dev    Reverts on `PtLinearDiscount` — reserved, not deployable yet.
+    /// @dev    Both genesis families (`Erc4626Unwrap`, `ExpirySeries`) are now
+    ///         deployable; there is no reserved slot to block.
     function registerTemplate(TemplateKind kind) external onlyOwner {
         if (registrationFrozen) revert RegistrationFrozenError();
-        if (kind == TemplateKind.PtLinearDiscount) revert TemplateNotDeployable(kind);
         templateEnabled[kind] = true;
         emit TemplateRegistered(kind);
     }
@@ -146,5 +206,83 @@ contract OracleTemplateFactory is IOracleTemplateFactory {
         );
         isAdapter[adapter] = true;
         emit AdapterDeployed(TemplateKind.Erc4626Unwrap, adapter, vault);
+    }
+
+    // -----------------------------------------------------------------
+    // Owner: ExpirySeries curated band config (LAUNCH-WIRING ONLY)
+    // -----------------------------------------------------------------
+
+    /// @notice Seed/update the curated band config for a Pendle family (keyed by
+    ///         its SY). LAUNCH WIRING under the SAME latch as `registerTemplate`:
+    ///         reverts once `freezeRegistration()` has sealed the set. DFK-17:
+    ///         these are the ESA-A1 curated SAFETY params — a permissionless
+    ///         `deployExpirySeries` caller can NEVER supply them; they exist only
+    ///         because the owner set them here pre-freeze.
+    /// @dev    Validates: nonzero SY + underlyingDenom; `twapDuration ≥
+    ///         MIN_TWAP_SECS`; `baseline < max`; `max` nonzero and
+    ///         `≤ MAX_IMPLIED_RATE_PER_SEC_WAD_CAP`. Enforces the same
+    ///         band ordering the adapter constructor re-checks (defence in depth).
+    function setSeriesBandConfig(address sy, SeriesBandConfig calldata cfg) external onlyOwner {
+        if (registrationFrozen) revert RegistrationFrozenError();
+        if (
+            sy == address(0) || cfg.underlyingDenom == bytes32(0) || cfg.twapDuration < MIN_TWAP_SECS
+                || cfg.baselineRatePerSecWad >= cfg.maxImpliedRatePerSecWad
+                || cfg.maxImpliedRatePerSecWad == 0
+                || cfg.maxImpliedRatePerSecWad > MAX_IMPLIED_RATE_PER_SEC_WAD_CAP
+        ) revert BandConfigInvalid();
+        seriesBandConfig[sy] = cfg;
+        emit SeriesBandConfigSet(sy, cfg.underlyingDenom, cfg.twapDuration);
+    }
+
+    // -----------------------------------------------------------------
+    // Permissionless: deploy an ExpirySeries (Pendle PT) adapter
+    // -----------------------------------------------------------------
+
+    /// @notice Deploy an `ExpirySeriesAdapter` for a Pendle `market`.
+    ///         Permissionless once the `ExpirySeries` template is registered. The
+    ///         caller supplies ONLY the market address; EVERYTHING else is
+    ///         machinery-derived (the SY/PT resolved from the market, the
+    ///         template-fixed `PENDLE_PY_LP_ORACLE`, the injected `oracle`) or
+    ///         CURATED (the per-SY band config the owner seeded pre-freeze). No
+    ///         safety parameter is caller-supplied — the ESA-A1/ESA-A2 / DFK-17
+    ///         compliance surface.
+    /// @dev    Reverts `NoBandConfig` if the market's SY has no curated band —
+    ///         a family must be curated before any of its maturities can list.
+    /// @return adapter the freshly deployed, registered adapter.
+    function deployExpirySeries(address market) external returns (address adapter) {
+        if (!templateEnabled[TemplateKind.ExpirySeries]) {
+            revert TemplateNotEnabled(TemplateKind.ExpirySeries);
+        }
+        (address sy,,) = IPMarketMinimal(market).readTokens();
+        SeriesBandConfig memory cfg = seriesBandConfig[sy];
+        if (cfg.underlyingDenom == bytes32(0)) revert NoBandConfig(sy);
+
+        adapter = address(
+            new ExpirySeriesAdapter(
+                oracle,
+                cfg.underlyingDenom,
+                market,
+                PENDLE_PY_LP_ORACLE,
+                cfg.twapDuration,
+                cfg.baselineRatePerSecWad,
+                cfg.maxImpliedRatePerSecWad
+            )
+        );
+
+        // Machinery self-check (ESA-A2): the resolved PT must pass the adapter's
+        // own R10(iii) predicate — Pendle-factory-allowlist minted, `isPT`-vouched,
+        // and redeeming into the band-config SY. Kills a caller-supplied fake
+        // market whose `readTokens()` names a fake PT. RESIDUAL (documented in
+        // docs/EXPIRY-SERIES-ADAPTER-DESIGN.md): a fake market naming a REAL PT
+        // still deploys — its rate reads are attacker-controlled within the band —
+        // so wiring stays owner-reviewed (AAW-A2 WIN); permissionless wiring must
+        // add a market-validity gate (marketFactory.isValidMarket) first.
+        address pt_ = ExpirySeriesAdapter(adapter).pt();
+        if (!ExpirySeriesAdapter(adapter).isMember(bytes32(uint256(uint160(pt_))), sy)) {
+            revert MachineryCheckFailed(pt_);
+        }
+
+        isAdapter[adapter] = true;
+        emit AdapterDeployed(TemplateKind.ExpirySeries, adapter, market);
     }
 }

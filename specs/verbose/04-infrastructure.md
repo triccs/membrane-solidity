@@ -391,12 +391,85 @@ from the venue.
 |---|---|
 | `Adapter4626Base` (abstract, `IOracleSource`) | The pricing primitive. Two abstract venue hooks (`_readRawRateWad`, `_probeRealizable`); everything else — growth clamp, anchor, underlying-price assembly — lives here. `readPrice(asset)` is `view` (consumers staticcall `Oracle.getPrice`); permissionless `poke()` heartbeat advances the clamp anchor and emits. `sourceKind() == 3` (4626 share-unwrap). |
 | `Erc4626UnwrapAdapter` (concrete) | Standard ERC-4626 vault. Rate = `convertToAssets(1 share)` normalised to 1e18; realizability probe compares vs `previewRedeem(1 share)` within `redeemDivergenceToleranceWad`. All params immutable; `_initAnchor()` is the last constructor line. |
-| `OracleTemplateFactory` (`IOracleTemplateFactory`) | Mints adapters from a template set sealed by a one-way `freezeRegistration()` latch. **REGISTERING** a template kind is owner launch-wiring (dies at freeze); **DEPLOYING** through a registered template (`deployErc4626Unwrap`) is PERMISSIONLESS and takes DATA-only params — the factory injects the canonical `oracle`. Every mint is recorded in `isAdapter`, the gate `Oracle.setAdapterSource` consults. Owner is a single immutable admin whose only powers all precede the freeze. `PtLinearDiscount` is a RESERVED, non-deployable template slot. |
+| `ExpirySeriesAdapter` (concrete, ESA) | Prices ONE Pendle PT as `ptToAssetRate(market, twapDuration) × Oracle.getPrice(underlyingDenom)`. Pre-expiry the rate must sit inside the linear-discount band `[ONE − maxImpliedRatePerSecWad·t, ONE − baselineRatePerSecWad·t]` (`t` = seconds to `ptExpiry`); a read outside the band is `(0, false)` — FAIL CLOSED, never clamped-and-served (ESA-A1, ESA-R1/R2 — kills both the Notional-Exponent overvalued-PT direction and the Morpho PT-reUSD implied-rate-crush direction). Post-expiry the band is OFF — `getPtToAssetRate` is Pendle's own syIndex-adjusted redemption accounting (ESA-R3). Base-class identification: `maxYieldPerSecondWad := maxImpliedRatePerSecWad` (the pull-to-par slope, ESA-R6); `redeemDivergenceToleranceWad := 0` (unused — realizability is `getOracleState` cardinality/readiness, ESA-R6). `isMember(denom, boundSy)` is the R10(iii) curated family-membership predicate (raw staticcall, `returndata.length == 32` gated, decode only after — ESA-A2, ESA-R5). `sourceKind() == 4`; `canBePrimary() == true`. |
+| `OracleTemplateFactory` (`IOracleTemplateFactory`) | Mints adapters from a template set sealed by a one-way `freezeRegistration()` latch. **REGISTERING** a template kind is owner launch-wiring (dies at freeze); **DEPLOYING** through a registered template is PERMISSIONLESS. `deployErc4626Unwrap` takes DATA-only params. `deployExpirySeries(market)` (ESA-R4/R7) takes ONLY the market address: the SY/PT are machinery-resolved off `market.readTokens()`, `PENDLE_PY_LP_ORACLE` / `MIN_TWAP_SECS` / `MAX_IMPLIED_RATE_PER_SEC_WAD_CAP` are template-fixed constants, and the band `{underlyingDenom, twapDuration, baselineRatePerSecWad, maxImpliedRatePerSecWad}` is CURATED per-SY via the freeze-gated, owner-only `setSeriesBandConfig` (reverts `NoBandConfig(sy)` if the SY has no curated entry) — DFK-17: no ESA-A1 safety parameter is ever caller-supplied. Deploy then runs the freshly minted adapter's OWN `isMember` on the resolved PT and reverts `MachineryCheckFailed(pt)` on failure (ESA-R7 deploy-time self-check; documented residual: a fake market naming a REAL PT still deploys, contained today by owner-reviewed `Oracle.setAdapterSource` wiring, AAW-A2 WIN). Every mint is recorded in `isAdapter`, the gate `Oracle.setAdapterSource` consults. Owner is a single immutable admin whose only powers all precede the freeze. `ExpirySeries` (`TemplateKind` value 1) is the renamed, now-deployable former `PtLinearDiscount` reserved slot. |
 
 **Interfaces** (`contracts/interfaces/`): `IOracleTemplateFactory` (the
 `isAdapter` gate), `IOracleView` (the read-only `getPrice`/`isPriceSafe` slice
 adapters consult for the underlying leg), `IERC4626Rate` (hand-declared 4626
 read surface — an L0 UNVERIFIED-ASSUMPTION boundary, every read try/catch'd).
+`contracts/interfaces/pendle/`: `IPPYLpOracle` (`getPtToAssetRate`,
+`getOracleState` — typed try/catch, TRUSTED deploy-verified infra per
+ESA-R4), `IPMarketMinimal` (`readTokens`), `IPPrincipalTokenMinimal`
+(`expiry`, `isExpired`) — the last two are also consulted raw-staticcall-only
+inside `isMember` per ESA-R5/R10(iii) (§1.11.1).
+
+### 1.11.1 `ExpirySeriesAdapter` — band model, trust tiers, deploy self-check (ESA)
+
+Design record: `docs/EXPIRY-SERIES-ADAPTER-DESIGN.md` (ESA-R1..R7, 2026-08-25).
+Loss rows: `specs/CAPITAL_LOSS_SURFACE.md` §ESA (ESA-A1 band/window params,
+ESA-A2 curated SY binding + vendor-selector data). Parent rulings:
+`docs/DFK-D1-DECISION-BRIEF.md` (option C), `docs/DISCO-FAMILY-KEYING-DESIGN.md`
+R7–R10 + DFK-17.
+
+**Band (ESA-R1/R2).** `price = ptToAssetRate(market, twapDuration) ×
+Oracle.getPrice(underlyingDenom)`. Pre-expiry, `ptToAssetRate` must lie in
+`[floorWad, ceilingWad]` where `ceilingWad = ONE − baselineRatePerSecWad·t`,
+`floorWad = ONE − maxImpliedRatePerSecWad·t`, `t = ptExpiry − block.timestamp`
+(edges saturate to 0 on underflow, not revert). A breach returns `(0, false)`
+— for an adapter-sourced asset `Oracle.getPrice`/`isPriceSafe` have no
+fallthrough (STEP GP-0.5/IPS-0.5, §1.9), so both borrows AND liquidations
+halt until the band clears. Serving a clamped price was explicitly rejected
+(ESA-R2): a floored price still exceeds what a liquidator could realize, and
+a ceiling-clamped price still accepts an overvalued PT for new debt.
+
+**Post-expiry (ESA-R3).** Band is OFF; `getPtToAssetRate` is redemption
+accounting (stored `pyIndex`, syIndex-adjusted) and is served as-is, since the
+t=0 floor of `ONE` would wrongly force a syIndex-degraded SY to par. Member
+retirement off `isExpired()` (probe failure ⇒ reports expired, fail toward
+retired) is core-side (DFK-11).
+
+**Trust tiers (ESA-R4, R9-am).** TEMPLATE-FIXED CODE: the 5-address Pendle
+yield-contract factory allowlist (`FACTORY_LEGACY`/`V3`–`V6`,
+`ExpirySeriesAdapter.sol:116-120`, verified against
+`pendle-core-v2-public deployments/1-core.json` 2026-08-25) and
+`PENDLE_PY_LP_ORACLE` (deterministic cross-chain address, factory constant).
+CURATED DATA: `seriesBandConfig[sy]` — owner-seeded pre-freeze via
+`setSeriesBandConfig`, never caller-supplied at `deployExpirySeries` time.
+
+**`isMember` under R10(iii) (ESA-R5, ESA-A2).** `isMember(denom, boundSy)`
+checks `token.SY() == boundSy` ∧ `token.factory() ∈ allowlist` ∧
+`factory.isPT(token)`, EVERY probe a raw `staticcall` with an explicit
+`returndata.length == 32` gate, decoded only after — NOT typed try/catch,
+which would not catch a returndata-decode failure from a malicious fallback.
+A malformed 32-byte payload reverts the whole predicate (fail-closed: the
+binding simply cannot complete). Min-only aggregation (R10(i)) and
+first-member-inherits-nothing (R10(ii)) are registry/core-side, not this
+adapter.
+
+**Deploy self-check + residual (ESA-R7).** `deployExpirySeries` runs the
+fresh adapter's own `isMember` against the market-resolved PT before setting
+`isAdapter[adapter] = true`; a caller-supplied fake market naming a fake PT
+reverts `MachineryCheckFailed(pt)`. RESIDUAL (documented, not fixed this
+branch): a fake market naming a REAL PT still deploys with attacker-steered
+(band-bounded) rate reads — contained by owner-reviewed `setAdapterSource`
+wiring (AAW-A2 WIN) until permissionless wiring adds a
+`marketFactory.isValidMarket` gate.
+
+**Invariants.**
+- Band breach (pre-expiry) ⇒ `_readRawRateWad` returns `(0, false)`; never a
+  clamped/served price outside `[floorWad, ceilingWad]`.
+- `isMember` returns `false` (never reverts on ordinary bad input) except on
+  a malformed-but-length-32 decode failure, which reverts by design.
+- `setSeriesBandConfig` and `registerTemplate(ExpirySeries)` both die at
+  `freezeRegistration()` — no curated safety parameter or template kind can
+  be introduced post-freeze.
+- `deployExpirySeries` never sets `isAdapter[adapter] = true` unless the
+  adapter's own `isMember` accepted the resolved PT.
+
+Cross-references: §1.9 (adapter fail-closed consumption), §1.11 (adapter
+family table), §12 `ADP-3`..`ADP-6` (verification obligations), Appendix B
+(file index).
 
 **Safety model** (mirrors the Oracle median-anchor pattern): (1) GROWTH CLAMP —
 the share rate may rise no faster than `lastAcceptedRate × (1 +
@@ -1579,7 +1652,11 @@ execution OR an invariant lemma).
 | ORC-18 | [PORT-ONLY, AAW — memo R2] When `adapterSource[asset] != 0`, `getPrice` (STEP GP-0.5) returns the adapter price and REVERTS `PriceUnavailable` on `ok == false` — NO fallthrough to routes/legacy; `isPriceSafe` (STEP IPS-0.5) returns the adapter's `ok` directly | `getPrice`, `isPriceSafe` | M |
 | ORC-19 | [PORT-ONLY, AAW-A1] `setOracleFactory`/`setAdapterSource` are `onlyOwner` (launch-window); post-renounce `oracleFactory` and every `adapterSource[asset]` are frozen | `setOracleFactory`, `setAdapterSource` | T |
 | ADP-1 | [PORT-ONLY, AAW] `Adapter4626Base.readPrice` returns `ok = false` (never a nonzero price) whenever the venue rate is unavailable, the realizability probe fails, or the underlying leg is unsafe/absent per `IOracleView.isPriceSafe`; upward rate moves are clamped to `lastAcceptedRate·(1 + maxYieldPerSecondWad·elapsed)`, downward moves pass instantly | `readPrice`, `_clamp`, `_probeRealizable` | M |
-| ADP-2 | [PORT-ONLY, AAW] `OracleTemplateFactory`: `registerTemplate`/`unregisterTemplate` revert `RegistrationFrozenError` after `freezeRegistration()` (one-way latch); `isAdapter[a]` is true only for adapters minted by `deployErc4626Unwrap`; the injected `oracle` is the factory's immutable canonical Oracle (never caller-supplied) | `registerTemplate`, `freezeRegistration`, `deployErc4626Unwrap` | M |
+| ADP-2 | [PORT-ONLY, AAW] `OracleTemplateFactory`: `registerTemplate`/`unregisterTemplate` revert `RegistrationFrozenError` after `freezeRegistration()` (one-way latch); `isAdapter[a]` is true only for adapters minted by `deployErc4626Unwrap` or `deployExpirySeries`; the injected `oracle` is the factory's immutable canonical Oracle (never caller-supplied) | `registerTemplate`, `freezeRegistration`, `deployErc4626Unwrap`, `deployExpirySeries` | M |
+| ADP-3 | [PORT-ONLY, ESA-A1/R1/R2] `ExpirySeriesAdapter._readRawRateWad` returns `(0, false)` whenever, pre-expiry, `ptToAssetRate` falls outside `[ONE − maxImpliedRatePerSecWad·t, ONE − baselineRatePerSecWad·t]` (`t = ptExpiry − block.timestamp`); post-expiry the band check is skipped and the raw rate is served | `_readRawRateWad` | M |
+| ADP-4 | [PORT-ONLY, ESA-A2/R5] `isMember(denom, boundSy)` returns `false` (never reverts) when any of `token.SY() == boundSy`, `token.factory() ∈ {FACTORY_LEGACY,...,V6}`, `factory.isPT(token)` fails or returns unexpected data; every probe is a raw `staticcall` gated on `returndata.length == 32`, decoded only after the gate | `isMember`, `_staticAddr`, `_staticBool` | E |
+| ADP-5 | [PORT-ONLY, ESA-A1/DFK-17] `OracleTemplateFactory.setSeriesBandConfig` reverts `RegistrationFrozenError` after `freezeRegistration()`, and `BandConfigInvalid` on zero `sy`/`underlyingDenom`, `twapDuration < MIN_TWAP_SECS`, `baselineRatePerSecWad >= maxImpliedRatePerSecWad`, `maxImpliedRatePerSecWad == 0`, or `maxImpliedRatePerSecWad > MAX_IMPLIED_RATE_PER_SEC_WAD_CAP` | `setSeriesBandConfig` | T |
+| ADP-6 | [PORT-ONLY, ESA-R7] `deployExpirySeries` reverts `TemplateNotEnabled(ExpirySeries)` when unregistered, `NoBandConfig(sy)` when `seriesBandConfig[sy].underlyingDenom == 0`, and `MachineryCheckFailed(pt)` when the freshly minted adapter's own `isMember(pt, sy)` returns false; `isAdapter[adapter]` is set only after that check passes | `deployExpirySeries` | M |
 
 ### TwalOracle
 
@@ -1724,10 +1801,15 @@ provides `temp_ltv` and oracle hint, subject to the hard cap.
 | `contracts/Oracle.sol` | UV3-TWAP + operator-fallback oracle |
 | `contracts/oracle/Adapter4626Base.sol` | PORT-ONLY (AAW). Abstract 4626-unwrap price adapter (`IOracleSource`); growth-clamp + realizability probe |
 | `contracts/oracle/Erc4626UnwrapAdapter.sol` | PORT-ONLY (AAW). Concrete ERC-4626 unwrap adapter (sUSDS/syrupUSDC/scrvUSD) |
-| `contracts/oracle/OracleTemplateFactory.sol` | PORT-ONLY (AAW). Template-frozen adapter factory; `isAdapter` gate + `freezeRegistration` latch |
+| `contracts/oracle/ExpirySeriesAdapter.sol` | PORT-ONLY (ESA). Pendle PT expiry-series adapter; linear-discount band, R10(iii) `isMember` |
+| `contracts/oracle/OracleTemplateFactory.sol` | PORT-ONLY (AAW/ESA). Template-frozen adapter factory; `isAdapter` gate + `freezeRegistration` latch; curated `seriesBandConfig` + `deployExpirySeries` |
 | `contracts/interfaces/IOracleTemplateFactory.sol` | PORT-ONLY (AAW). `isAdapter` surface the Oracle gates on |
 | `contracts/interfaces/IOracleView.sol` | PORT-ONLY (AAW). Read-only `getPrice`/`isPriceSafe` slice adapters consult |
 | `contracts/interfaces/IERC4626Rate.sol` | PORT-ONLY (AAW). Hand-declared 4626 read surface (L0 boundary) |
+| `contracts/interfaces/pendle/IPPYLpOracle.sol` | PORT-ONLY (ESA). `getPtToAssetRate`/`getOracleState` — trusted deploy-verified infra |
+| `contracts/interfaces/pendle/IPMarketMinimal.sol` | PORT-ONLY (ESA). `readTokens()` — SY/PT/YT resolution |
+| `contracts/interfaces/pendle/IPPrincipalTokenMinimal.sol` | PORT-ONLY (ESA). `expiry`, `isExpired`, `SY`, `factory` |
+| `docs/EXPIRY-SERIES-ADAPTER-DESIGN.md` | ESA-R1..R7 design rulings (band shape, trust tiers, deploy self-check) |
 | `contracts/TwalOracle.sol` | Time-weighted average liquidity ring |
 | `contracts/Collateral.sol` | Asset registry; onboarding-window gate |
 | `contracts/lib/AccessControl.sol` | Two-role + 14d+2d timelock |
