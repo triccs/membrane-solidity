@@ -22,6 +22,10 @@ interface IPositionCustody {
     function seize(address token, address to, uint256 amount) external returns (uint256 sent, bool frozen);
     function balance(address token) external view returns (uint256);
     function probeSelfFrozen(address token) external returns (bool frozen);
+    // -- migration (onlyCdp) — the CUSTODY_VALUE_FLOOR promote/demote pair --
+    function syncIn(address token) external returns (uint256 credited);
+    function sweepTo(address to) external;
+    function isEmpty() external view returns (bool);
     // -- hand-off (onlyCdp) --
     function detach(address newOwner) external;
     // -- detached mode (onlyOwner = the auction winner or the protocol) --
@@ -68,11 +72,15 @@ interface IPositionCustody {
 ///         implementation's runtime code, so constructor logic never executes
 ///         in the clone's context) — state is set once via `initialize`.
 ///
-///         RECYCLING-FRIENDLY (Phase B, not implemented here): no field binds
-///         a clone to one position for life — the CDP owns that mapping. This
-///         matters because EIP-6780 (Cancun) makes SELFDESTRUCT unable to
-///         erase the code or storage of a contract created in an earlier
-///         transaction, so drained clones must be RECYCLED, never destroyed.
+///         RECYCLED (Phase B): no field binds a clone to one position for life
+///         — the CDP owns that mapping, and `Collateral`'s free-list
+///         (contracts/Collateral.sol `acquireClone`/`releaseClone`) re-issues
+///         drained clones to new positions. {sweepTo} and {isEmpty} below are
+///         the recycler's drain and emptiness hooks. This matters because
+///         EIP-6780 (Cancun) makes SELFDESTRUCT unable to erase the code or
+///         storage of a contract created in an earlier transaction, so drained
+///         clones are RECYCLED, never destroyed — otherwise every closed
+///         position would leak a permanently un-reclaimable contract.
 ///
 ///         The implementation is deliberately MINIMAL and UNPATCHABLE: an
 ///         already-deployed clone cannot be upgraded, and changing the CDP's
@@ -110,6 +118,7 @@ contract PositionCustody is IPositionCustody {
     error AlreadyDetached();
     error NotDetached();
     error ZeroAddress();
+    error SweepIncomplete(address token);
 
     event Initialized(address indexed cdp);
     event Detached(address indexed newOwner);
@@ -214,6 +223,89 @@ contract PositionCustody is IPositionCustody {
         if (token == address(0)) revert ZeroAddress();
         frozen = SeizureTransfer.probeSelf(IERC20(token));
         if (frozen) emit SeizeFrozen(token, address(this), 0);
+    }
+
+    /// @notice MIGRATION-IN (PROMOTE across `CUSTODY_VALUE_FLOOR`): the CDP has
+    ///         ALREADY raw-transferred pooled funds of `token` into this clone;
+    ///         credit the balance delta (`balanceOf − ledgerOf`) and register the
+    ///         token. Deliberately NOT a `transferFrom` — the tokens arrived
+    ///         out-of-band from the CDP's own shared pool, where no allowance
+    ///         exists and none should be required; this only reconciles the
+    ///         ledger to physical reality.
+    /// @dev    Fee-on-transfer safe by construction: only what actually LANDED is
+    ///         credited, so a token that skims on transfer can never inflate this
+    ///         clone's ledger above its real balance (which would later make
+    ///         {sweepTo}'s post-condition unreachable). A RECYCLED clone whose
+    ///         ledger was zeroed by {sweepTo} credits its full fresh balance,
+    ///         because `ledgerOf == 0` makes the delta the whole balance.
+    ///
+    ///         Returns 0 (and registers nothing) when the balance did not grow,
+    ///         so a stray double-call is a no-op rather than a double-credit.
+    ///
+    ///         The migration LOOPS live here and in {sweepTo} rather than in the
+    ///         CDP on purpose: `Cdp` is already far over EIP-170, and this
+    ///         implementation has room.
+    function syncIn(address token) external onlyCdp returns (uint256 credited) {
+        if (token == address(0)) revert ZeroAddress();
+        uint256 bal = IERC20(token).balanceOf(address(this));
+        uint256 led = ledgerOf[token];
+        credited = bal > led ? bal - led : 0;
+        if (credited == 0) return 0;
+        if (!_seen[token]) {
+            _seen[token] = true;
+            _tokens.push(token);
+        }
+        ledgerOf[token] += credited;
+        emit PulledIn(token, msg.sender, credited);
+    }
+
+    /// @notice DEMOTE below `CUSTODY_VALUE_FLOOR`: push every live token balance
+    ///         out to `to` (the CDP's shared pool), zero each ledger, and ASSERT
+    ///         the clone is physically empty afterward. Used when a position
+    ///         falls under the isolation floor and its custody folds back into
+    ///         the pool so the clone can be recycled.
+    /// @dev    THE POST-CONDITION IS THE POINT: `releaseClone` puts this clone on
+    ///         a free-list where a LATER, UNRELATED position may inherit it. If a
+    ///         sweep silently left dust behind, that dust would become the next
+    ///         position's phantom collateral — a cross-position fund leak. A
+    ///         frozen token makes its own `safeTransfer` revert, so reaching the
+    ///         check already proves the token moved; `SweepIncomplete` catches the
+    ///         residual case a plain revert cannot (a token that returns success
+    ///         while transferring less than asked).
+    ///
+    ///         The CDP only calls this on a NON-frozen clone — `_reconcileCustody`
+    ///         skips the demote entirely when the clone is blacklisted for any
+    ///         custodied denom, leaving it for the blacklist-auction path — so
+    ///         this assert is defence-in-depth, not the primary guard.
+    function sweepTo(address to) external onlyCdp {
+        if (to == address(0)) revert ZeroAddress();
+        uint256 n = _tokens.length;
+        for (uint256 i = 0; i < n; ++i) {
+            address token = _tokens[i];
+            IERC20 t = IERC20(token);
+            uint256 bal = t.balanceOf(address(this));
+            if (bal > 0) t.safeTransfer(to, bal);
+            ledgerOf[token] = 0;
+            emit PushedOut(token, to, bal);
+            if (t.balanceOf(address(this)) != 0) revert SweepIncomplete(token);
+        }
+    }
+
+    /// @notice True when this clone holds zero LIVE balance of every token it has
+    ///         ever touched. The recycler's emptiness gate before re-issuing a
+    ///         drained clone to a new position.
+    /// @dev    Reads `balanceOf`, NOT `ledgerOf`: a direct donation to a clone
+    ///         sitting on the free-list moves the balance without touching the
+    ///         ledger, and handing that donated balance to the next position
+    ///         would be exactly the cross-position leak {sweepTo} guards against.
+    ///         `_tokens` is never pruned (first-touch order), so a recycled clone
+    ///         still lists past denoms — each simply reads back zero.
+    function isEmpty() external view returns (bool) {
+        uint256 n = _tokens.length;
+        for (uint256 i = 0; i < n; ++i) {
+            if (IERC20(_tokens[i]).balanceOf(address(this)) != 0) return false;
+        }
+        return true;
     }
 
     /// @notice Hand custody of the frozen funds to `newOwner` (auction winner

@@ -2,9 +2,11 @@
 pragma solidity ^0.8.24;
 
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {MembraneAccessControl} from "./lib/AccessControl.sol";
 import {MembraneConstants} from "./lib/Constants.sol";
 import {V3PoolSelector} from "./lib/V3PoolSelector.sol";
+import {IPositionCustody} from "./lib/PositionCustody.sol";
 
 /// @title  IDiscoOracle
 /// @notice The Disco-driven LTV/rate oracle interface. Implementation lands in
@@ -85,6 +87,35 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
     address public ltvDiscoContract;
 
     // -----------------------------------------------------------------
+    // Per-position custody clone factory + free-list (net-new; Phase B)
+    // -----------------------------------------------------------------
+    // The clone factory lives HERE, not on the CDP: `Cdp` is already far over
+    // EIP-170, and keeping `Clones.clone` + the recycler off it avoids growing
+    // that overage while `Collateral` has ample headroom. Custody POLICY is
+    // still a CDP concern (which position is isolated, when it promotes or
+    // demotes) — this contract only mints and recycles the physical clones the
+    // CDP asks for, and never inspects a position.
+
+    /// @notice The CDP authorized to acquire/release custody clones. Set once
+    ///         via {wireCustody}. `address(0)` ⇒ the factory is dormant and the
+    ///         CDP falls back to minting clones itself (see `Cdp._custodyFor`).
+    address public custodyCdp;
+
+    /// @notice EIP-1167 implementation every custody clone delegatecalls into
+    ///         (a `PositionCustody`). Set once via {wireCustody}.
+    address public custodyImpl;
+
+    /// @notice Drained, recyclable clones ready to be re-issued to a new
+    ///         position. EIP-6780 (Cancun) makes SELFDESTRUCT unable to erase a
+    ///         contract created in an earlier transaction, so drained clones are
+    ///         RECYCLED here, never destroyed — otherwise every closed position
+    ///         would leak a permanently un-reclaimable contract and clone count
+    ///         would ratchet with cumulative positions instead of with the
+    ///         high-water mark of concurrently-isolated ones. DETACHED clones
+    ///         (handed to an auction winner) are NEVER pushed here.
+    address[] private _custodyFreeList;
+
+    // -----------------------------------------------------------------
     // Errors
     // -----------------------------------------------------------------
 
@@ -101,6 +132,10 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
     error NotLtvDisco();
     error StartingLtvAboveCap(uint256 attempted, uint256 cap);
     error WindowEndMismatch(uint64 attempted, uint64 expected);
+    // Phase B — custody clone factory:
+    error CustodyAlreadyWired();
+    error CustodyNotWired();
+    error NotCustodyCdp();
 
     // -----------------------------------------------------------------
     // Events
@@ -112,6 +147,10 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
     event AssetUpdated(bytes32 indexed denom);
     event DiscoOracleUpdated(address previous, address current);
     event LtvDiscoContractUpdated(address previous, address current);
+    // Phase B — custody clone factory:
+    event CustodyWired(address indexed cdp, address indexed impl);
+    event CustodyCloneAcquired(uint256 indexed positionId, address indexed clone, bool recycled);
+    event CustodyCloneReleased(uint256 indexed positionId, address indexed clone);
 
     // -----------------------------------------------------------------
     // Constructor
@@ -418,6 +457,101 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
         if (totalAfter > lentIntoTranche) {
             revert BorrowExceedsTrancheCap(asset, totalAfter, lentIntoTranche);
         }
+    }
+
+    // -----------------------------------------------------------------
+    // Per-position custody clone factory + free-list (Phase B)
+    // -----------------------------------------------------------------
+
+    /// @notice Attached-mode gate: only the wired CDP may acquire/release clones.
+    modifier onlyCustodyCdp() {
+        if (msg.sender != custodyCdp) revert NotCustodyCdp();
+        _;
+    }
+
+    /// @notice One-shot genesis wiring of the custody clone factory. Records the
+    ///         CDP allowed to acquire/release clones and the EIP-1167
+    ///         implementation to mint.
+    /// @dev    CREATE-ONCE: reverts `CustodyAlreadyWired` if either slot is
+    ///         already set, mirroring the set-once discipline used elsewhere in
+    ///         the system — the CDP and the clone implementation can never be
+    ///         silently repointed. Repointing would be a live-funds hazard: the
+    ///         free-list holds clones initialized to the OLD CDP, and
+    ///         {acquireClone}'s `cdp()` check would silently discard all of them
+    ///         while a hostile new `custodyCdp` could call {releaseClone}.
+    ///
+    ///         Owner-only, and necessarily POST-DEPLOY: the CDP does not exist
+    ///         yet at Collateral construction (the CDP takes Collateral's
+    ///         address as a constructor arg), so this cannot fold into the
+    ///         constructor.
+    function wireCustody(address cdp_, address impl_) external onlyOwner {
+        if (custodyCdp != address(0) || custodyImpl != address(0)) revert CustodyAlreadyWired();
+        if (cdp_ == address(0) || impl_ == address(0)) revert InvalidParams();
+        custodyCdp = cdp_;
+        custodyImpl = impl_;
+        emit CustodyWired(cdp_, impl_);
+    }
+
+    /// @notice Hand the CDP a custody clone for `positionId`. Pops a recyclable
+    ///         clone off the free-list when one is available AND passes every
+    ///         safety check; otherwise deploys a fresh EIP-1167 clone.
+    /// @dev    A failed check on a popped clone SKIPS it and tries the next
+    ///         (ultimately falling through to a fresh deploy) rather than
+    ///         reverting — a single poisoned free-list entry must never be able
+    ///         to brick every user's deposit. The popped candidate is discarded
+    ///         either way, so a bad entry cannot be retried forever.
+    ///
+    ///         The four checks and the failure each one prevents:
+    ///           - non-zero: a zero entry would hand back address(0), which the
+    ///             CDP would record as "not isolated" while believing it is;
+    ///           - `!detached()`: a detached clone's funds belong to an auction
+    ///             winner — re-issuing it would give a new position an address
+    ///             someone else can drain, and the CDP could no longer move it;
+    ///           - `cdp() == custodyCdp`: a clone initialized to a different CDP
+    ///             would reject every `onlyCdp` call, bricking the position;
+    ///           - `isEmpty()`: residual dust would become the next position's
+    ///             phantom collateral — a cross-position fund leak.
+    ///
+    ///         `onlyCustodyCdp`.
+    function acquireClone(uint256 positionId) external onlyCustodyCdp returns (address clone) {
+        if (custodyImpl == address(0)) revert CustodyNotWired();
+        while (_custodyFreeList.length > 0) {
+            address candidate = _custodyFreeList[_custodyFreeList.length - 1];
+            _custodyFreeList.pop();
+            if (candidate == address(0)) continue;
+            if (IPositionCustody(candidate).detached()) continue;
+            if (IPositionCustody(candidate).cdp() != custodyCdp) continue;
+            if (!IPositionCustody(candidate).isEmpty()) continue;
+            emit CustodyCloneAcquired(positionId, candidate, true);
+            return candidate;
+        }
+        clone = Clones.clone(custodyImpl);
+        IPositionCustody(clone).initialize(custodyCdp);
+        emit CustodyCloneAcquired(positionId, clone, false);
+    }
+
+    /// @notice Return a drained clone to the recyclable free-list. The CDP calls
+    ///         this after a position closes or demotes below the custody floor.
+    /// @dev    A DETACHED clone (handed to an auction winner) is NEVER released
+    ///         here — the CDP's blacklist paths `detach()` + `delete custodyOf`
+    ///         instead. {acquireClone}'s `detached()` re-check enforces that
+    ///         defensively in case a future caller gets it wrong.
+    ///
+    ///         Deliberately does NOT verify emptiness: the CDP drains via
+    ///         `PositionCustody.sweepTo`, which already asserts the clone is
+    ///         physically empty, and re-checking here would only move the revert
+    ///         earlier at the cost of duplicating the loop. Emptiness IS
+    ///         re-checked at acquire time, which is the moment it matters.
+    ///         `onlyCustodyCdp`.
+    function releaseClone(uint256 positionId, address clone) external onlyCustodyCdp {
+        if (clone == address(0)) revert InvalidParams();
+        _custodyFreeList.push(clone);
+        emit CustodyCloneReleased(positionId, clone);
+    }
+
+    /// @notice Number of drained, recyclable clones currently on the free-list.
+    function custodyFreeListLength() external view returns (uint256) {
+        return _custodyFreeList.length;
     }
 
     // -----------------------------------------------------------------

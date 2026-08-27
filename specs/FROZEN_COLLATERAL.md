@@ -30,6 +30,15 @@
   2026-08-25. (4) `LiquidationEngine` fee-base cap — the insolvency caller-fee
   ramp is billed against seizable collateral, not full debt. Each is detailed
   in its own section below and in `specs/verbose/01-credit-core.md`.
+- **2026-08-27 — custody value floor + clone recycling, grafted from
+  `feat/custody-phase-b`** (owner-approved same day). Implements the
+  "sub-`CUSTODY_VALUE_FLOOR` ($5) positions stay pooled" + "clone free-list"
+  half of the 2026-08-25 ruling above, which the first batch above had
+  deferred. Automatic promote/demote (`Cdp._reconcileCustody`), a
+  recycle-not-destroy free-list on `Collateral`, a `PositionCustody`
+  migration trio (`syncIn`/`sweepTo`/`isEmpty`), and a `closePosition`
+  custody-routing fix the automatic floor made default-reachable. See
+  "Custody value floor + clone recycling" below.
 
 ## Problem
 
@@ -276,6 +285,172 @@ position's collateral accounting and orphaning a still-funded clone. STEP
 semantics with a frozen entry" above and
 `specs/verbose/01-credit-core.md` §3.E.
 
+## Custody value floor + clone recycling (2026-08-27, grafted from `feat/custody-phase-b`)
+
+Phase A cloned a `PositionCustody` for every position holding a custodied
+denom, unconditionally. This batch adds a value floor below which a position
+stays in the shared pool, plus a free-list so a clone a position outgrows
+gets reused rather than abandoned.
+
+### The floor
+
+`MembraneDeploymentDefaults.CUSTODY_VALUE_FLOOR = 5e18`
+(`contracts/lib/DeploymentDefaults.sol:81`) — 1e18-scaled USD, the same
+credit-value units as `DEBT_MINIMUM = 100e18`
+(`contracts/lib/DeploymentDefaults.sol:51`). A position is promoted into its
+own clone only once `CdpInternal.collateralValue(...)` reaches the floor;
+below it, custodied collateral sits in the shared CDP pool like any other
+denom. The floor is deliberately far below `DEBT_MINIMUM`
+(`DeploymentDefaults.sol:77-80`) so any position carrying real debt is
+always isolated — only never-borrowed dust is ever left pooled. **Why a
+floor at all**: without one, every dust deposit of a custodied denom mints a
+permanent EIP-1167 clone, and EIP-6780 (Cancun) makes `SELFDESTRUCT` unable
+to erase the code or storage of a contract created in an earlier
+transaction — clone count would ratchet up forever with no reclaim path.
+
+### `Cdp._reconcileCustody(positionId, p)` (`contracts/Cdp.sol:3611-3664`)
+
+Runs at three action-time call sites — never on price drift alone:
+
+| Site | Where | Direction |
+|---|---|---|
+| `deposit` STEP 2.5 | `Cdp.sol:1423-1428` | promote across the floor |
+| `withdraw` STEP 3.5 | `Cdp.sol:1546-1551` | demote below the floor |
+| `closePosition` STEP 6.5 | `Cdp.sol:2844-2851` | demote (a close only ever shrinks value) |
+
+- **Threshold, no hysteresis** (`Cdp.sol:3626`): `wantIsolated = cv >=
+  CUSTODY_VALUE_FLOOR`, the SAME `>=` comparison evaluated for both promote
+  and demote. Flapping is bounded in practice by the action-time rule: each
+  flip costs the actor a full deposit/withdraw/close.
+- **PROMOTE** (`wantIsolated && !isolated`, `Cdp.sol:3629-3654`): acquires a
+  clone via `_mintOrRecycleClone` (recycled off `Collateral`'s free-list when
+  wired, else freshly minted), sets `custodyOf[positionId]`, then for every
+  custodied denom the position already holds (`isCustodiedDenom[d]`) does a
+  raw `Tokenfactory.send(tok, cloneAddr, amt)` followed by `c.syncIn(tok)`
+  (`Cdp.sol:3652-3653`) — `syncIn`, not `pullIn`, because the funds move out
+  of THIS contract's own pool, where no ERC20 allowance exists; `syncIn`
+  credits exactly the balance delta that landed (fee-on-transfer safe, same
+  shortfall shape as the pre-existing pooled path). Migrating the
+  PRE-EXISTING pooled balance — not just future deposits — is the point:
+  those are exactly the funds that accumulated below the floor and now need
+  isolating.
+- **DEMOTE** (`!wantIsolated && isolated`, `Cdp.sol:3655-3663`):
+  `IPositionCustody(clone).sweepTo(address(this))`, `delete
+  custodyOf[positionId]`, `_releaseClone(positionId, clone)` (returns the
+  clone to `Collateral`'s free-list).
+- **Demote is SKIPPED when the clone is frozen for any custodied denom**
+  (`Cdp.sol:3659`, `_isCloneFrozenAnyCustodied`): a blacklisted clone cannot
+  be swept (every `safeTransfer` out of it reverts), so attempting the demote
+  would revert the user's whole withdraw/close and wedge the position. Such a
+  clone is left in place for the blacklist-auction path — the mechanism
+  designed to resolve it — instead.
+- **Oracle-unset bailout, a deliberate divergence from `feat/custody-phase-b`**
+  (`Cdp.sol:3617-3623`):
+  ```solidity
+  if (holdsCustodied) {
+      if (address(oracle) == address(0)) return;
+      ...
+  }
+  ```
+  `_resolvePricesView` is revert-safe and returns all-zero prices when the
+  oracle is unset, which would otherwise read as "worth $0" and DEMOTE every
+  isolated position on its next action. `feat/custody-phase-b` would demote
+  in this case; this port bails out entirely and leaves custody as-is —
+  the fail-safe direction, since the worst case becomes "custody doesn't
+  move" rather than "de-isolated on phantom price data."
+
+### Clone recycling free-list (`contracts/Collateral.sol`)
+
+Why recycle instead of destroy: EIP-6780 (Cancun) makes `SELFDESTRUCT`
+unable to erase the code or storage of a contract created in an earlier
+transaction, so a closed position's clone can never be reclaimed by
+destruction. `Collateral` owns a free-list instead:
+
+| Function | Signature / guard | Behavior |
+|---|---|---|
+| `wireCustody` | `Collateral.sol:487`, `onlyOwner`, one-shot | `if (custodyCdp != address(0) \|\| custodyImpl != address(0)) revert CustodyAlreadyWired();` (`:488`, error declared `:136`) — no post-launch repoint, ever. |
+| `acquireClone` | `Collateral.sol:516`, `onlyCustodyCdp` | Pops from the tail of `_custodyFreeList` (`address[] private`, `:116`); re-validates each candidate — non-zero, `!detached()`, `cdp() == custodyCdp`, `!isEmpty()` (`:521-524`) — and SKIPS a failing candidate (`continue`) rather than reverting, so one poisoned free-list entry can never block acquisition. Mints fresh via `Clones.clone(custodyImpl)` + `initialize(custodyCdp)` (`:528-529`) only once the list is exhausted. |
+| `releaseClone` | `Collateral.sol:546`, `onlyCustodyCdp` | `_custodyFreeList.push(clone)` (`:548`). |
+| `custodyFreeListLength` | `Collateral.sol:553-555` | View of `_custodyFreeList.length`. |
+
+### `PositionCustody` migration trio (`contracts/lib/PositionCustody.sol`)
+
+| Member | Location | Behavior |
+|---|---|---|
+| `syncIn(address token)` | `:248`, `onlyCdp` | Credits the balance delta that actually landed since the last sync (used by promote, after a raw pool→clone transfer). |
+| `sweepTo(address to)` | `:280`, `onlyCdp` | Sweeps every held token to `to`; `SweepIncomplete(token)` (declared `:121`, reverted `:290`) if a post-transfer balance check finds any residue — never leaves a partial sweep silently short. |
+| `isEmpty()` | `:303`, view | Reads LIVE `balanceOf`, not an internal ledger — deliberate, so a direct/foreign-donated balance can't fool the free-list re-validation in `acquireClone`. |
+
+### Hybrid deposit/withdraw/close routing
+
+Two custody-entry paths now coexist by design:
+
+- **`ensureUsdcCustody(positionId)`** (`Cdp.sol:1093-1096`) remains an EAGER,
+  explicit, immediate force-isolate opt-in — "approve the clone" — unchanged
+  in shape from Phase A. A force-isolated position that later falls below
+  the floor is demoted like any other on its next deposit/withdraw/close; it
+  is not permanently pinned.
+- **The automatic floor path** moves funds INTERNALLY inside the CDP
+  ("approve the CDP") via `_reconcileCustody`'s raw `Tokenfactory.send` +
+  `syncIn`, with no user-facing call required.
+- `feat/custody-phase-b`'s reconcile-only `ensureUsdcCustody` (folding the
+  floor logic directly into that entrypoint, dropping the standalone eager
+  opt-in) was **deliberately NOT ported**: it would break 33 existing test
+  functions across 3 files that call `ensureUsdcCustody` expecting the
+  Phase-A eager-opt-in shape. Both entrypoints stay, side by side.
+
+### `closePosition` custody-routing fix
+
+`withdraw` has always branched on `isCustodiedDenom[denom]` to route payout
+through `IPositionCustody(clone).pushOut(...)` instead of the shared pool
+(`Cdp.sol:1523-1531`). `closePosition`'s STEP 6 payout loop did NOT — it paid
+out via unconditional `Tokenfactory.send` from the shared pool
+(`Cdp.sol:2790-2841`), so closing an ISOLATED position either reverted (pool
+short) or paid the closer out of OTHER USERS' pooled funds. This was
+invisible under Phase A because custody required the explicit
+`ensureUsdcCustody` opt-in; the automatic `$5` promotion makes isolation
+default-reachable, turning a latent hole into one any depositor can hit.
+
+Fixed (`Cdp.sol:2823-2831`):
+
+```solidity
+address custodyClone = custodyOf[positionId];
+if (isCustodiedDenom[entry.asset_denom] && custodyClone != address(0)) {
+    IPositionCustody(custodyClone).pushOut(address(token), msg.sender, payout);
+} else {
+    Tokenfactory.send(token, msg.sender, payout);
+}
+```
+
+Same shape as `withdraw`'s existing branch. Regression test:
+`test_Custody_ClosePosition_PaysFromCloneNotSharedPool`
+(`test/CustodyFloorRecycling.t.sol:298`). Captured pre-fix RED:
+`ERC20InsufficientBalance(cdp, 4e18, 6e18)`.
+
+### Two sources of truth for the clone implementation (deliberate)
+
+`Cdp.usdcCustodyImpl` (`Cdp.sol:457`, legacy name kept for ABI stability,
+denom-agnostic now — the authoritative setter) and `Collateral.custodyImpl`
+(`Collateral.sol:106`, the recycler's own copy) are independent storage
+slots. The CDP mints a clone locally when `Collateral` is unwired, and
+routes through the recycler when wired — so the two must agree once
+`Collateral` is wired, but nothing on-chain enforces that after deploy. The
+hazard is converted into a deploy-time gate instead:
+`script/DeployFullSystem.s.sol:1002-1005`
+(`_assertConformance`, defined `:974`) —
+
+```solidity
+require(
+    s.collateral.custodyImpl() == s.cdp.usdcCustodyImpl(),
+    "DEPLOY: collateral.custodyImpl must match cdp.usdcCustodyImpl"
+);
+```
+
+Cross-reference: `specs/CAPITAL_LOSS_SURFACE.md` row CU-5
+(`Collateral.wireCustody`); `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`
+"Custody value floor + clone recycling"; cross-organ threading (the STEP
+2.5/3.5/6.5 call sites): `specs/verbose/01-credit-core.md` §2.A.1/§2.A.2/§2.A.6.
+
 ## Test anchors
 
 - `test/LiquidationWiring.t.sol` — unknown-ABI discovery + continue
@@ -285,15 +460,38 @@ semantics with a frozen entry" above and
   oracle-valued balance-capped quote
   (`test_Quote_OracleValued_AndCappedAtLiveCloneBalance`), probe-visible
   preservation (`test_Liquidate_FrozenUsdc_RealEngine_PreservesUsdc`).
-- `test/UsdcBlacklistAuction.t.sol` — full pipeline on the probe-visible USDC
-  path: custody isolation (`test_Custody_BlacklistIsolatesOnePosition`),
+- `test/UsdcBlacklistAuction.t.sol` (26 tests total) — full pipeline on the
+  probe-visible USDC path: custody isolation
+  (`test_Custody_BlacklistIsolatesOnePosition`,
+  `test_Custody_DepositRoutesToClone`, `test_Custody_WithdrawPullsFromClone`),
   sold / unsold-to-bad-debt (`test_Auction_SoldPath`,
   `test_Auction_UnsoldRoutesToBadDebtAndProtocol`), regular-liquidation-first
   (`test_Liquidate_RegularFirst_LeavesFrozenResidualForAuction`), the full
   liquidate→auction→{sold,bad-debt} pipelines
   (`test_Pipeline_LiquidateThenAuctionThenBadDebt`,
   `test_Pipeline_LiquidateThenAuctionSold`), solvent-at-zero
-  non-liquidatability (`test_Liquidate_SolventAtZero_NotLiquidatable`).
+  non-liquidatability (`test_Liquidate_SolventAtZero_NotLiquidatable`),
+  zero-face-value escape
+  (`test_Auction_DestroyedBalance_StartsUnsettleableAndRoutesToBadDebt`,
+  `test_Auction_ZeroFaceValue_CanNeverBeSettled`), pooled-frozen routing
+  (`test_RouteFrozenToBadDebt_PooledPositionWithNoClone`,
+  `test_RouteFrozenToBadDebt_RevertsWhileAnySeizableEntryRemains`).
+  **Landed** (previously "pending at last read" below, confirmed present in
+  this spec sync): the STEP 4.4 mid-cascade freeze re-read
+  (`test_Liquidate_MidCascadeFreeze_FullyReport_DoesNotWipePosition`,
+  `test_Liquidate_MidCascadeFreeze_PartialAboveMaxLtv_DoesNotRevert`), the
+  STEP 7 auto-handoff (`test_Liquidate_AutoStartsBlacklistAuction`,
+  `test_Liquidate_SucceedsWhenAutoStartReverts`), and the `probeFrozen`
+  suite — 3 positive (`test_ProbeFrozen_UnknownAbi_EnablesEarlyLiquidation`,
+  `test_ProbeFrozen_CircleAbi_AnsweredByStaticcallLegNoTransfer`,
+  `test_ProbeFrozen_ClearsStaleVerdictAfterUnfreeze`) plus 5 adversarial
+  (informally "E4-E8" per `specs/CAPITAL_LOSS_SURFACE.md` row CU-4; the
+  literal "E4"-"E8" labels do not appear in the source, only in that row's
+  prose — `test_ProbeFrozen_GasGrief_RevertsRatherThanClassify`,
+  `test_ProbeFrozen_ZeroBalance_RevertsProbeRequiresBalance`,
+  `test_ProbeFrozen_WrongDenomOrPosition_Reverts`,
+  `test_ProbeFrozen_RecipientDiscrimination_NotClassifiedAsFrozen`,
+  `test_ProbeFrozen_HealthyPosition_CannotBeAuctioned`).
 - `test/Stream4/PartialLiquidation.t.sol` — fee-base cap (owner ruling
   2026-08-27): `test_SeizeAll_TargetsFullDebt_MaximizesRecovery` (pinned
   instance, retuned 390→300 collateral recovered on debt 1000 / collateral
@@ -301,10 +499,12 @@ semantics with a frozen entry" above and
   (new N1 class detector sweeping 4 insolvent LTV bands).
 - `test/mocks/MockGhostFreezeToken.sol` — freezable ERC20 with NO freeze-list
   ABI (the probe-blind case).
-- **Pending at last read** (being added alongside this spec sync, not yet
-  landed in the working tree): adversarial `probeFrozen` griefer tests E4-E8
-  in `test/UsdcBlacklistAuction.t.sol`, referenced by
-  `specs/CAPITAL_LOSS_SURFACE.md` row CU-4 and
-  `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`; and dedicated regression
-  coverage for the STEP 4.4 mid-cascade freeze re-read and the STEP 7
-  auto-handoff in `Cdp.liquidate`.
+- `test/CustodyFloorRecycling.t.sol` (4 tests, custody value floor + clone
+  recycling, 2026-08-27) — promote migrates the pre-existing pooled balance
+  (`test_Custody_PromoteOnCrossing_MigratesPreExisting`), a released clone is
+  reused off the free-list (`test_Custody_RecyclesReleasedClone`), a
+  sub-floor position stays pooled and is unaffected by a blacklist check
+  against the pool address
+  (`test_Custody_SubFloorStaysPooled_BlacklistNoOp`), and the STEP 6
+  payout-routing fix (`test_Custody_ClosePosition_PaysFromCloneNotSharedPool`,
+  captured pre-fix RED: `ERC20InsufficientBalance(cdp, 4e18, 6e18)`).

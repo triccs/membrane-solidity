@@ -2,7 +2,15 @@
 pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {AssetFreezeList} from "./PositionCustody.sol";
+// Imported from its OWN file, not re-exported through PositionCustody.sol.
+// PositionCustody.sol imports BOTH this library and AssetFreezeList, so
+// reaching AssetFreezeList back through it made the two files mutually
+// importing. Solidity resolves a symbol re-exported across an import CYCLE
+// only for some traversal orders, so adding any new importer of
+// PositionCustody.sol (Collateral.sol, for the custody clone factory) broke
+// the build with `Declaration "AssetFreezeList" not found`. Importing from the
+// real home file removes the cycle instead of re-ordering around it.
+import {AssetFreezeList} from "./AssetFreezeList.sol";
 
 /// @title  SeizureTransfer
 /// @notice Guarded ERC20 transfer for LIQUIDATION SEIZURE sites only: attempts

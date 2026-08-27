@@ -1071,6 +1071,25 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @dev    LEGACY NAME kept for the published ABI. ONE clone serves the
     ///         position for EVERY custodied denom, so this is called at most
     ///         once per position regardless of how many denoms are custodied.
+    ///
+    ///         DELIBERATE OVERRIDE OF `CUSTODY_VALUE_FLOOR`. This is the
+    ///         EXPLICIT opt-in: the caller is ASKING to be isolated, so it
+    ///         force-promotes and does NOT consult the floor. Two reasons it is
+    ///         not a plain `_reconcileCustody` trigger:
+    ///           - the published two-step UX depends on getting a real clone
+    ///             address back BEFORE any custodied collateral exists, i.e.
+    ///             while the position is necessarily under the floor. A
+    ///             floor-respecting version returns address(0) there and the
+    ///             caller approves the zero address;
+    ///           - isolation is the SAFE direction. The floor exists to stop
+    ///             dust from minting clones automatically, not to forbid a user
+    ///             who wants isolation from having it.
+    ///         The automatic, floor-driven promote/demote runs on the
+    ///         deposit / withdraw / close paths — see {_reconcileCustody}.
+    ///
+    ///         A force-isolated position that later falls below the floor IS
+    ///         demoted by the next deposit/withdraw/close, so this cannot be
+    ///         used to permanently pin a dust clone in circulation.
     function ensureUsdcCustody(uint256 positionId) external returns (address clone) {
         if (!_positions[positionId].exists) revert PositionNotFound(positionId);
         return address(_custodyFor(positionId));
@@ -1333,9 +1352,20 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             // The clone reports its own balance-delta; downstream accounting
             // (CAsset amount, rate-assurance, supply cap) is identical to the
             // pooled path — only physical custody differs.
+            //
+            // HYBRID ROUTING (custody floor): the clone is used only when the
+            // position is ALREADY isolated — the depositor approved that clone,
+            // so `pullIn` works. A custodied denom on a NOT-yet-isolated
+            // position (first deposit, or one still under CUSTODY_VALUE_FLOOR)
+            // pulls into the shared pool under the ordinary "approve the Cdp"
+            // flow. Minting a clone here instead would defeat the floor: every
+            // dust deposit would create a permanent, EIP-6780-undestroyable
+            // clone. STEP 2.5 below promotes and migrates the pooled funds once
+            // the position is actually worth isolating.
             uint256 credited;
-            if (isCustodiedDenom[f.denom]) {
-                credited = _custodyFor(finalPositionId).pullIn(address(token), msg.sender, f.amount);
+            address existingClone = isCustodiedDenom[f.denom] ? custodyOf[finalPositionId] : address(0);
+            if (existingClone != address(0)) {
+                credited = IPositionCustody(existingClone).pullIn(address(token), msg.sender, f.amount);
             } else {
                 uint256 balBefore = token.balanceOf(address(this));
                 Tokenfactory.pull(token, msg.sender, address(this), f.amount);
@@ -1389,6 +1419,13 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             emit Deposit(positionOwner, finalPositionId, f.denom, credited);
         }
         // [/STEP 2]
+
+        // [STEP 2.5: custody reconciliation — promote across the floor.]
+        // Physical-only (see {_reconcileCustody}): moves tokens between the
+        // shared pool and the position's clone without touching any accounting,
+        // so it is safe to run before the alignment and solvency asserts below.
+        _reconcileCustody(finalPositionId, p);
+        // [/STEP 2.5]
 
         // [STEP 3: rate-assurance]
         _assertCollateralRateAlignment();
@@ -1477,10 +1514,15 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             // (msg.sender == p.owner); for operator calls collateral goes
             // straight to the owner so an operator never custodies it. No Rust
             // counterpart; excluded from parity audits. Owner-approved 2026-07-06.
-            if (isCustodiedDenom[funds[i].denom]) {
-                address clone = custodyOf[positionId];
-                if (clone == address(0)) revert NoUsdcCustody(positionId);
-                IPositionCustody(clone).pushOut(address(assetToken[funds[i].denom]), p.owner, funds[i].amount);
+            // HYBRID ROUTING (custody floor): a custodied denom exits the
+            // position's clone when it HAS one, and the shared pool otherwise.
+            // The no-clone case is no longer an error: below
+            // CUSTODY_VALUE_FLOOR the collateral never left the pool, and
+            // reverting `NoUsdcCustody` here would make a sub-floor position's
+            // own deposit permanently un-withdrawable.
+            address wClone = isCustodiedDenom[funds[i].denom] ? custodyOf[positionId] : address(0);
+            if (wClone != address(0)) {
+                IPositionCustody(wClone).pushOut(address(assetToken[funds[i].denom]), p.owner, funds[i].amount);
             } else {
                 IERC20 token = assetToken[funds[i].denom];
                 if (address(token) != address(0)) {
@@ -1500,6 +1542,13 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             emit Withdraw(p.owner, positionId, funds[i].denom, funds[i].amount);
         }
         // [/STEP 3]
+
+        // [STEP 3.5: custody reconciliation — demote below the floor.]
+        // A withdrawal can drop a position under CUSTODY_VALUE_FLOOR; fold its
+        // clone back into the shared pool and recycle it. A frozen clone is
+        // left in place for the blacklist-auction path.
+        _reconcileCustody(positionId, p);
+        // [/STEP 3.5]
 
         // [STEP 4: refresh LTV from Collateral on remaining entries]
         _refreshLtvFromCollateral(p);
@@ -2761,9 +2810,24 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                     sc.current = CdpInternal.satSub(sc.current, payout);
                 }
 
+                // CUSTODY ROUTING — must mirror `withdraw` STEP 3. An isolated
+                // position's collateral physically lives in its clone, NOT in
+                // this contract's pooled balance, so an unconditional
+                // `Tokenfactory.send` from the pool either reverts (pool short)
+                // or PAYS THE CLOSER OUT OF OTHER USERS' POOLED FUNDS. `withdraw`
+                // has always branched here; `closePosition` did not, and no test
+                // covered it because custody used to require the explicit
+                // `ensureUsdcCustody` opt-in. The CUSTODY_VALUE_FLOOR promotion
+                // makes isolation AUTOMATIC at $5, which turns a latent hole into
+                // a default-reachable one — hence the fix ships with the floor.
                 IERC20 token = assetToken[entry.asset_denom];
                 if (address(token) != address(0)) {
-                    Tokenfactory.send(token, msg.sender, payout);
+                    address custodyClone = custodyOf[positionId];
+                    if (isCustodiedDenom[entry.asset_denom] && custodyClone != address(0)) {
+                        IPositionCustody(custodyClone).pushOut(address(token), msg.sender, payout);
+                    } else {
+                        Tokenfactory.send(token, msg.sender, payout);
+                    }
                 }
                 emit Withdraw(msg.sender, positionId, entry.asset_denom, payout);
             }
@@ -2776,6 +2840,15 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             }
         }
         // [/STEP 6]
+
+        // [STEP 6.5: custody reconciliation.] A close drops the position's
+        // collateral value; below CUSTODY_VALUE_FLOOR — including a 100% close,
+        // which empties the basket entirely — the clone is swept back into the
+        // pool and returned to the free-list, so a closed position never strands
+        // a clone that EIP-6780 makes impossible to reclaim. A frozen clone is
+        // left for the blacklist-auction path.
+        _reconcileCustody(positionId, p);
+        // [/STEP 6.5]
 
         // Audit M-8 — clear affiliations once the position fully closes.
         if (clamped == MembraneConstants.DECIMAL_FRACTIONAL) {
@@ -3428,16 +3501,166 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         against it. That is what removes the old single-token binding
     ///         (`initialize(cdp, usdc)`), which was the reason only one asset
     ///         could ever be isolated system-wide.
+    ///
+    ///         RECYCLER-FIRST: when `Collateral` has been wired as the clone
+    ///         factory (`Collateral.wireCustody`, asserted at deploy) this
+    ///         delegates to {Collateral.acquireClone}, which re-issues a drained
+    ///         clone off the free-list before minting a fresh one. EIP-6780
+    ///         makes a clone impossible to destroy, so recycling is the only way
+    ///         to stop closed positions from ratcheting contract count forever.
+    ///
+    ///         LOCAL-MINT FALLBACK: when the factory is NOT wired the old
+    ///         `Clones.clone(usdcCustodyImpl)` path still runs. That keeps every
+    ///         deployment and fixture that only ever called `setUsdcCustodyImpl`
+    ///         working unchanged — custody must never depend on a second wiring
+    ///         step that an existing deployment never performed.
     function _custodyFor(uint256 positionId) internal returns (IPositionCustody) {
         address clone = custodyOf[positionId];
         if (clone == address(0)) {
-            if (usdcCustodyImpl == address(0)) revert CustodyImplUnset();
-            clone = Clones.clone(usdcCustodyImpl);
-            IPositionCustody(clone).initialize(address(this));
+            clone = _mintOrRecycleClone(positionId);
             custodyOf[positionId] = clone;
             emit UsdcCustodyDeployed(positionId, clone);
         }
         return IPositionCustody(clone);
+    }
+
+    /// @notice Obtain a clone for `positionId` — recycled off `Collateral`'s
+    ///         free-list when the factory is wired, freshly minted otherwise.
+    ///         Does NOT touch `custodyOf`; the caller records the binding.
+    /// @dev    The wiring probe is `collateral.custodyCdp() == address(this)`
+    ///         rather than a stored flag so there is exactly ONE source of truth
+    ///         (Collateral's own create-once wiring) and no way for the two
+    ///         organs to disagree about who may acquire clones.
+    function _mintOrRecycleClone(uint256 positionId) internal returns (address clone) {
+        if (address(collateral) != address(0) && collateral.custodyCdp() == address(this)) {
+            return collateral.acquireClone(positionId);
+        }
+        if (usdcCustodyImpl == address(0)) revert CustodyImplUnset();
+        clone = Clones.clone(usdcCustodyImpl);
+        IPositionCustody(clone).initialize(address(this));
+    }
+
+    /// @notice Return `positionId`'s drained clone to `Collateral`'s free-list,
+    ///         if the factory is wired. No-op otherwise (a locally-minted clone
+    ///         simply goes out of circulation — there is no list to hold it).
+    /// @dev    NEVER called on a DETACHED clone: detach hands the clone to an
+    ///         auction winner, and re-issuing it would give a future position an
+    ///         address whose funds someone else owns. The blacklist paths
+    ///         `detach()` + `delete custodyOf` instead of releasing.
+    function _releaseClone(uint256 positionId, address clone) internal {
+        if (clone == address(0)) return;
+        if (address(collateral) != address(0) && collateral.custodyCdp() == address(this)) {
+            collateral.releaseClone(positionId, clone);
+        }
+    }
+
+    /// @notice True when ANY CUSTODIED denom the position holds reads as frozen
+    ///         for it. The demote gate.
+    /// @dev    Narrower than {isPositionCollateralFrozen} ON PURPOSE: that one
+    ///         also reports a freeze on a POOLED denom, whose holder is this
+    ///         contract. A frozen shared pool is a system-wide event and must
+    ///         not, by itself, pin one position's clone in place — the only
+    ///         thing that blocks a demote is a freeze on the CLONE, because
+    ///         that is what makes {PositionCustody.sweepTo} impossible.
+    function _isCloneFrozenAnyCustodied(uint256 positionId) internal view returns (bool) {
+        CdpInternal.CAsset[] storage cs = _positions[positionId].collateral_assets;
+        uint256 n = cs.length;
+        for (uint256 i = 0; i < n; ++i) {
+            bytes32 d = cs[i].asset_denom;
+            if (isCustodiedDenom[d] && _isFrozenFor(positionId, d)) return true;
+        }
+        return false;
+    }
+
+    /// @notice Reconcile a position's PHYSICAL custody against the isolation
+    ///         floor. PROMOTES a pooled position into its own clone — migrating
+    ///         every custodied denom it already holds — once its collateral
+    ///         value reaches `CUSTODY_VALUE_FLOOR`; DEMOTES it back into the
+    ///         shared pool once value falls below that same floor.
+    /// @dev    PHYSICAL-ONLY: no position accounting changes here — not
+    ///         `collateral_assets`, not `collateralRateAssurance`, not supply
+    ///         caps. Only WHERE the tokens sit changes. That is what makes it
+    ///         safe to run mid-flow, before the rate-alignment and solvency
+    ///         asserts.
+    ///
+    ///         ACTION-TIME ONLY: called from deposit / withdraw / close / the
+    ///         `ensureUsdcCustody` trigger. Pure PRICE DRIFT never moves
+    ///         custody — there is no keeper who can force a promote or demote
+    ///         by waiting for the oracle to tick, so custody can never be
+    ///         shuffled underneath a position that is not being touched.
+    ///
+    ///         NO HYSTERESIS BAND (owner-approved): the threshold is exactly
+    ///         `CUSTODY_VALUE_FLOOR` in BOTH directions. A band would be the
+    ///         usual anti-churn device, but churn is already bounded — each
+    ///         flip costs the actor a full deposit/withdraw, and the free-list
+    ///         makes a re-promote reuse the same clone rather than mint.
+    ///
+    ///         DEMOTE IS SKIPPED WHEN THE CLONE IS FROZEN: a blacklisted clone
+    ///         cannot be swept (every `safeTransfer` out of it reverts), so a
+    ///         demote attempt would revert the user's whole withdraw/close and
+    ///         wedge the position. Such a clone is left in place for the
+    ///         blacklist-auction path, which is the mechanism designed to
+    ///         resolve it.
+    ///
+    ///         FEE-ON-TRANSFER CAVEAT (inherited from the pooled path): the
+    ///         promote migrates the RECORDED amount, and `syncIn` credits only
+    ///         what lands, so a skimming token leaves the clone holding
+    ///         fractionally less than the position's recorded collateral. The
+    ///         pooled path has the same shortfall for the same reason; the
+    ///         floor does not introduce it.
+    function _reconcileCustody(uint256 positionId, StoredPosition storage p) internal {
+        address clone = custodyOf[positionId];
+        bool isolated = clone != address(0);
+        bool holdsCustodied = _custodiedDenomIn(p) != bytes32(0);
+
+        bool wantIsolated;
+        if (holdsCustodied) {
+            // VALUATION REQUIRES A LIVE ORACLE. `_resolvePricesView` is
+            // revert-safe and yields all-zero prices when the oracle is unset,
+            // which would read as "worth $0" and DEMOTE every isolated
+            // position on its next action. Custody must never move because a
+            // price feed is missing, so bail out and leave custody as-is.
+            if (address(oracle) == address(0)) return;
+            uint256[] memory prices = _resolvePricesView(p);
+            uint256 cv = CdpInternal.collateralValue(_loadMemPosition(p), prices);
+            wantIsolated = cv >= MembraneDeploymentDefaults.CUSTODY_VALUE_FLOOR;
+        }
+
+        if (wantIsolated && !isolated) {
+            // PROMOTE. Acquire a clone (recycled off `Collateral`'s free-list
+            // when wired, else freshly minted) and migrate EVERY custodied
+            // denom the position already holds out of the shared pool into it.
+            // Migrating the PRE-EXISTING balance is the whole point: the funds
+            // that accumulated below the floor are exactly what now needs
+            // isolating, and leaving them pooled would defeat the design.
+            //
+            // Raw-transfer then `syncIn` (rather than `pullIn`) because the
+            // funds move from THIS contract's own pool, where no allowance
+            // exists; `syncIn` credits the balance delta that actually landed.
+            address cloneAddr = _mintOrRecycleClone(positionId);
+            custodyOf[positionId] = cloneAddr;
+            emit UsdcCustodyDeployed(positionId, cloneAddr);
+            IPositionCustody c = IPositionCustody(cloneAddr);
+            uint256 n = p.collateral_assets.length;
+            for (uint256 i = 0; i < n; ++i) {
+                bytes32 d = p.collateral_assets[i].asset_denom;
+                if (!isCustodiedDenom[d]) continue;
+                uint256 amt = p.collateral_assets[i].asset_amount;
+                if (amt == 0) continue;
+                IERC20 tok = assetToken[d];
+                if (address(tok) == address(0)) continue;
+                Tokenfactory.send(tok, cloneAddr, amt);
+                c.syncIn(address(tok));
+            }
+        } else if (!wantIsolated && isolated) {
+            // DEMOTE. Fold the clone's balances back into the shared pool and
+            // return it to the free-list. Skipped outright for a frozen clone
+            // (see the dev note above).
+            if (_isCloneFrozenAnyCustodied(positionId)) return;
+            IPositionCustody(clone).sweepTo(address(this));
+            delete custodyOf[positionId];
+            _releaseClone(positionId, clone);
+        }
     }
 
     /// @notice Per-(position, denom) freeze verdict — the union of BOTH

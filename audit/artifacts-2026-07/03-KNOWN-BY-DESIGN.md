@@ -567,3 +567,53 @@ parity audits MUST NOT flag any of them as drift from `membrane-core`.
   not a blacklist guard.** `anyAssetFrozen` is set from `!_isPriceSafeView` — a stale/degraded price
   feed — and has nothing to do with issuer blacklists. The name collides with the custody subsystem's
   vocabulary and reads as a blacklist hard-stop. → Flagged as misleading, not as a defect.
+
+## Custody value floor + clone recycling (PORT-ONLY; owner ruling 2026-08-27, grafted from `feat/custody-phase-b`)
+
+- **Sub-floor positions deliberately do NOT get a custody clone.** A position is promoted into its
+  own `PositionCustody` clone only once its collateral crosses `CUSTODY_VALUE_FLOOR`
+  (`contracts/lib/DeploymentDefaults.sol`, $5); below it the collateral sits in the shared CDP pool.
+  Looks like an isolation gap. It is the deliberate spam-tier boundary — see the owner ruling in the
+  section above ("the minimum is a spam detector … these will never be real users"). → Do not file
+  "sub-floor positions are not isolated" as a finding.
+
+- **Custody is evaluated ONLY at action time** (deposit / withdraw / close / the explicit
+  `ensureUsdcCustody` trigger), never on price drift. A position that crosses the floor purely because
+  the oracle moved does NOT promote or demote until it is next touched. Looks like a missed update; it
+  is what keeps custody movement out of the price path, where it would be both unbounded-gas and
+  front-runnable.
+
+- **No hysteresis band** — promote and demote compare against the SAME threshold. Looks like a
+  flap-inducing oversight. Bounded in practice by the action-time rule above: flapping costs the
+  flapper a deposit/withdraw each time.
+
+- **Demotion is SKIPPED when the clone is frozen.** A frozen clone cannot be swept back into the pool
+  (that is the whole point of the freeze), so a sub-floor frozen position keeps its clone and is left
+  to the blacklist-auction path instead. Looks like the floor failing to apply; it is the freeze
+  taking precedence over the economics.
+
+- **`_reconcileCustody` BAILS OUT ENTIRELY when the oracle is unset** (divergence from
+  `feat/custody-phase-b`, which would demote). `_resolvePricesView` is revert-safe and returns
+  all-zero prices, so a missing feed reads as "$0" and would sweep EVERY isolated position back into
+  the pool on its next action. Refusing to move custody on absent price data is the fail-safe
+  direction: the worst case becomes "stays where it is", not "de-isolated on phantom data".
+
+- **Drained clones are RECYCLED, never destroyed.** EIP-6780 (Cancun) makes `SELFDESTRUCT` unable to
+  erase the code or storage of a contract created in an earlier transaction, so a closed position's
+  clone can never be reclaimed by destruction. `Collateral`'s free-list re-issues it. The candidate
+  loop deliberately SKIPS a failing candidate rather than reverting — a poisoned entry must never be
+  able to block clone acquisition for everyone.
+
+- **Two sources of truth for the clone implementation, on purpose.** `Cdp.usdcCustodyImpl` (setter,
+  authoritative) and `Collateral.custodyImpl` (recycler). The CDP mints locally when `Collateral` is
+  unwired and routes through the recycler when it is wired. The hazard is real and is converted into a
+  DEPLOY-TIME gate: `_assertConformance` pins `collateral.custodyImpl() == cdp.usdcCustodyImpl()`.
+  → Do not "simplify" by deleting one without moving that require.
+
+- **`closePosition` pays an isolated position from its CLONE, not the pool** (fixed 2026-08-27).
+  Recorded because the ASYMMETRY is what looks wrong: `withdraw` and `closePosition` both branch on
+  `isCustodiedDenom` now, and they must stay in lockstep. Before the fix `closePosition` sent
+  unconditionally from the pooled balance, which either reverted or paid the closer out of OTHER
+  USERS' pooled funds. It was invisible because custody used to require an explicit opt-in; the
+  automatic $5 promotion is what made it default-reachable. Regression:
+  `test_Custody_ClosePosition_PaysFromCloneNotSharedPool`.

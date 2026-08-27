@@ -697,6 +697,18 @@ contract DeployFullSystem is Script {
         s.positionCustodyImpl = new PositionCustody();
         s.cdp.setUsdcCustodyImpl(address(s.positionCustodyImpl));
 
+        // The clone FACTORY + recycler live on Collateral (Cdp is far over
+        // EIP-170, Collateral has headroom). Without this call the CDP falls
+        // back to minting clones locally and `releaseClone` is a no-op, so
+        // every closed or demoted position strands a clone that EIP-6780 makes
+        // impossible to reclaim — clone count would ratchet with CUMULATIVE
+        // positions instead of with concurrently-isolated ones. Wiring is
+        // CREATE-ONCE on Collateral's side, hence exactly one call, here.
+        // MUST pass the SAME impl as the CDP's slot above: `_assertConformance`
+        // pins them together, because a split between the two would mean the
+        // fallback path and the recycler mint different implementations.
+        s.collateral.wireCustody(address(s.cdp), address(s.positionCustodyImpl));
+
         // The Auction -> CDP seam the blacklist pipeline calls back through
         // (`isPositionCollateralFrozen` / `quoteFrozenAuction` /
         // `extractFrozenCollateral` / `routeFrozenToBadDebt`). Without it
@@ -706,12 +718,21 @@ contract DeployFullSystem is Script {
         s.auction.setCdpBlacklistExtraction(address(s.cdp));
 
         // NOTE — no `setCustodiedDenom` call here, deliberately. Registering a
-        // denom flips its deposit path to "user approves the CLONE, not the
-        // CDP", which is an integration-breaking change for the app. The
-        // CUSTODY_VALUE_FLOOR promote/demote work migrates pooled balances
-        // internally (the CDP moves the funds; users keep approving the CDP),
-        // so denom registration lands with THAT change, not this one. Until
-        // then the subsystem is wired and inert rather than wired and broken.
+        // denom is what ACTIVATES isolation for it; until then the subsystem is
+        // wired and inert rather than wired and broken.
+        //
+        // The CUSTODY_VALUE_FLOOR work has since landed, so the old blocker is
+        // gone: a first deposit of a custodied denom now pulls into the shared
+        // pool under the ordinary "approve the CDP" flow and the CDP migrates
+        // the funds itself on promote (Cdp `_reconcileCustody`). The
+        // approve-the-CLONE path only applies to a position that is ALREADY
+        // isolated, or that opted in via `ensureUsdcCustody`.
+        //
+        // Registration still stays out of this script: which assets carry an
+        // issuer freeze is a risk judgement, not deploy wiring, and flipping a
+        // denom on is a governance action with an app-integration story
+        // attached. It is a `setCustodiedDenom` call away whenever that call is
+        // made.
     }
 
     /// @dev W6 Stage 3 (PORT-ONLY N4, docs/W6-TRANSMUTER-LIQUIDATOR-DESIGN.md):
@@ -966,6 +987,21 @@ contract DeployFullSystem is Script {
         require(
             s.cdp.usdcCustodyImpl() == address(s.positionCustodyImpl),
             "DEPLOY: cdp.usdcCustodyImpl must be the deployed PositionCustody"
+        );
+        // The clone factory/recycler on Collateral. Unwired, the CDP silently
+        // falls back to local minting and never recycles, so every closed or
+        // demoted position strands a permanently un-reclaimable clone.
+        require(
+            s.collateral.custodyCdp() == address(s.cdp),
+            "DEPLOY: collateral.custodyCdp unset -- custody clones are never recycled"
+        );
+        // Pinned to the SAME implementation as the CDP's own slot: a split
+        // would have the recycler and the fallback path mint different
+        // PositionCustody code, so a position's behavior would depend on which
+        // path happened to serve it.
+        require(
+            s.collateral.custodyImpl() == s.cdp.usdcCustodyImpl(),
+            "DEPLOY: collateral.custodyImpl must match cdp.usdcCustodyImpl"
         );
         require(
             address(s.auction.cdpBlacklistExtraction()) == address(s.cdp),
