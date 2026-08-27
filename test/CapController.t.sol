@@ -85,7 +85,9 @@ contract CapControllerTest is Test {
         uint256 externalCdt = 100_000e18;  // 10% external
         uint256 cdtInTx = totalSupply - externalCdt;
 
-        // Simulate 30 days of hourly observations
+        // Simulate 30 days of hourly observations.
+        // Accumulator warp: `vm.warp(block.timestamp + N)` in a loop is CSE-folded
+        // under via_ir and only advances once (see foundry-warp-cse-stale-timestamp).
         for (uint256 i = 0; i < 30 * 24; i++) {
             skip(1 hours);
             vm.prank(transmuter);
@@ -113,7 +115,8 @@ contract CapControllerTest is Test {
         uint256 externalCdt = 100_000e18;
         uint256 cdtInTx = totalSupply - externalCdt;
 
-        // Fill baseline window (4320 hours = 180 days)
+        // Fill baseline window (4320 hours = 180 days). Accumulator warp — a
+        // loop of `vm.warp(block.timestamp + N)` is CSE-folded under via_ir.
         for (uint256 i = 0; i < 4320; i++) {
             skip(1 hours);
             vm.prank(transmuter);
@@ -150,7 +153,8 @@ contract CapControllerTest is Test {
         uint256 totalSupply = 1_000_000e18;
         uint256 cdtInTx = 1_000_000e18;  // 100% external (unrealistic but for testing)
 
-        // Fill baseline
+        // Fill baseline. Accumulator warp — a loop of
+        // `vm.warp(block.timestamp + N)` is CSE-folded under via_ir.
         for (uint256 i = 0; i < 4320; i++) {
             skip(1 hours);
             vm.prank(transmuter);
@@ -221,7 +225,8 @@ contract CapControllerTest is Test {
         externalRatios[1] = 100_000e18; // 10% external
         externalRatios[2] = 80_000e18;  // 8% external (lower than before)
 
-        // Fill baseline first
+        // Fill baseline first. Accumulator warp — a loop of
+        // `vm.warp(block.timestamp + N)` is CSE-folded under via_ir.
         uint256 initialExternal = 50_000e18;
         for (uint256 i = 0; i < 4320; i++) {
             skip(1 hours);
@@ -245,19 +250,91 @@ contract CapControllerTest is Test {
         }
     }
 
+    /// @notice test_capActivates_StrictlyPositive
+    /// REGRESSION (2026-07-22): the PD control law was permanently inert because
+    /// _writeObservation sets `lastUpdateTimestamp = nowTs` *before* _evaluateControlLaw
+    /// reads it to compute `elapsed`. Within a single updateOnSwap call `elapsed`
+    /// was therefore always 0, `capDelta` always 0, and the cap frozen at 0 forever.
+    /// After activation with a sustained external ratio at/above MIN_EXTERNAL_THRESHOLD
+    /// the cap MUST ratchet strictly above 0. Fails on the pre-fix contract.
+    function test_capActivates_StrictlyPositive() public {
+        vm.warp(block.timestamp + 180 days + 1);
+
+        uint256 totalSupply = 1_000_000e18;
+        uint256 externalCdt = 200_000e18;        // 20% external, comfortably > 10% threshold
+        uint256 cdtInTx = totalSupply - externalCdt;
+
+        // Fill the full baseline window (4320 hourly observations = 180 days).
+        // NOTE: warp to an explicit monotonic accumulator, NOT `block.timestamp + 1h`.
+        // Under via_ir the compiler folds repeated `block.timestamp` reads (CSE), so
+        // `vm.warp(block.timestamp + 1h)` in a loop silently warps to the same target
+        // every iteration — every call after the first is same-bucket-dedup'd and the
+        // baseline window never fills. See memory: foundry-warp-cse-stale-timestamp.
+        uint256 ts = block.timestamp;
+        for (uint256 i = 0; i < 4320; i++) {
+            ts += 1 hours;
+            vm.warp(ts);
+            vm.prank(transmuter);
+            cc.updateOnSwap(cdtInTx, totalSupply);
+        }
+
+        // One more post-activation observation drives the control law.
+        ts += 1 hours;
+        vm.warp(ts);
+        vm.prank(transmuter);
+        cc.updateOnSwap(cdtInTx, totalSupply);
+
+        assertGt(cc.currentCap(), 0, "cap must ratchet strictly above 0 after activation");
+    }
+
     // =====================================================================
     // Fuzz Tests
     // =====================================================================
 
+    /// @notice testFuzz_capActivates_livenessAboveThreshold
+    /// CLASS DETECTOR for the "inert control law" bug class: for ANY sustained
+    /// external ratio at or above MIN_EXTERNAL_THRESHOLD (10%), an activated
+    /// controller MUST ratchet the cap strictly above 0. Generalizes the single
+    /// instance above across the whole ratio range, so it also kills regressions
+    /// that freeze the controller for a different reason (a zeroed control term,
+    /// an off-by-one on the activation gate, another self-referential timestamp).
+    /// forge-config: default.fuzz.runs = 32
+    function testFuzz_capActivates_livenessAboveThreshold(uint256 externalBps) public {
+        externalBps = bound(externalBps, 1000, 10000);   // [10%, 100%] of supply
+        uint256 totalSupply = 1_000_000e18;
+        uint256 externalCdt = (totalSupply * externalBps) / 10000;
+        uint256 cdtInTx = totalSupply - externalCdt;
+
+        vm.warp(block.timestamp + 180 days + 1);
+        // Monotonic accumulator warp — see the CSE note in test_capActivates_StrictlyPositive.
+        uint256 ts = block.timestamp;
+        for (uint256 i = 0; i < 4320; i++) {
+            ts += 1 hours;
+            vm.warp(ts);
+            vm.prank(transmuter);
+            cc.updateOnSwap(cdtInTx, totalSupply);
+        }
+        ts += 1 hours;
+        vm.warp(ts);
+        vm.prank(transmuter);
+        cc.updateOnSwap(cdtInTx, totalSupply);
+
+        assertGt(cc.currentCap(), 0, "activated controller must ratchet cap > 0 for any ratio >= threshold");
+    }
+
     /// @notice testFuzz_CapMonotone
     /// Property: across any sequence of external ratio updates, cap is always monotone.
+    /// Runs capped: each run does a full 4320-obs baseline fill, so keep the fuzz
+    /// budget modest to stay under the CI test-time cap.
+    /// forge-config: default.fuzz.runs = 16
     function testFuzz_CapMonotone(uint256 seed) public {
         skip(180 days + 1);
 
         uint256 totalSupply = 1_000_000e18;
         uint256 initialExternal = totalSupply / 2;
 
-        // Fill baseline with a "baseline" external ratio
+        // Fill baseline with a "baseline" external ratio. Accumulator warp —
+        // a loop of `vm.warp(block.timestamp + N)` is CSE-folded under via_ir.
         for (uint256 i = 0; i < 4320; i++) {
             skip(1 hours);
             vm.prank(transmuter);
@@ -287,13 +364,16 @@ contract CapControllerTest is Test {
 
     /// @notice testFuzz_CapBounded
     /// Property: cap never exceeds 1e18.
+    /// Runs capped: each run does a full 4320-obs baseline fill.
+    /// forge-config: default.fuzz.runs = 16
     function testFuzz_CapBounded(uint256 seed) public {
         skip(180 days + 1);
 
         uint256 totalSupply = 1_000_000e18;
         uint256 initialExternal = totalSupply / 2;
 
-        // Fill baseline
+        // Fill baseline. Accumulator warp — a loop of
+        // `vm.warp(block.timestamp + N)` is CSE-folded under via_ir.
         for (uint256 i = 0; i < 4320; i++) {
             skip(1 hours);
             vm.prank(transmuter);
@@ -317,12 +397,16 @@ contract CapControllerTest is Test {
 
     /// @notice testFuzz_CountBounded
     /// Property: count never exceeds RING_SIZE.
+    /// Runs capped: with a real (non-folded) warp, numUpdates can reach 10000.
+    /// forge-config: default.fuzz.runs = 16
     function testFuzz_CountBounded(uint256 numUpdates) public {
         uint256 totalSupply = 1_000_000e18;
         uint256 externalCdt = totalSupply / 2;
 
         numUpdates = bound(numUpdates, 1, 10000);
 
+        // Accumulator warp — a loop of `vm.warp(block.timestamp + N)` is
+        // CSE-folded under via_ir and would leave count at 1.
         for (uint256 i = 0; i < numUpdates; i++) {
             skip(1 hours);
             vm.prank(transmuter);
@@ -339,6 +423,8 @@ contract CapControllerTest is Test {
     /// @notice testFuzz_UpdateOnSwapResilience_OofGas
     /// Property: CapController remains in consistent state even if updateOnSwap
     /// is called many times in sequence (testing gas resilience).
+    /// Runs capped: with a real (non-folded) warp, numCalls can reach 5000.
+    /// forge-config: default.fuzz.runs = 16
     function testFuzz_UpdateOnSwapResilience_OofGas(uint256 numCalls) public {
         skip(180 days + 1);
 
@@ -347,6 +433,8 @@ contract CapControllerTest is Test {
 
         numCalls = bound(numCalls, 1, 5000);
 
+        // Accumulator warp — a loop of `vm.warp(block.timestamp + N)` is
+        // CSE-folded under via_ir.
         for (uint256 i = 0; i < numCalls; i++) {
             skip(1 hours);
             vm.prank(transmuter);
@@ -370,6 +458,8 @@ contract CapControllerTest is Test {
         externalRatios[2] = 100_000e18; // 10%
         externalRatios[3] = 200_000e18; // 20%
 
+        // Accumulator warp — a loop of `vm.warp(block.timestamp + N)` is
+        // CSE-folded under via_ir and would leave count at 1.
         for (uint256 i = 0; i < 1000; i++) {
             skip(1 hours);
             uint256 externalCdt = externalRatios[i % 4];
