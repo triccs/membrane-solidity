@@ -404,8 +404,10 @@ PORT-ONLY N4 — the `.qnt` specs are intentionally NOT extended for it.
   leftover/sell-wall math already work from `total_debt`
   (`liquidation-engine/src/reply.rs:148, 1112-1115, 1166-1172`), so full-debt targeting restores
   the Rust engine's *effective* behavior. Collateral SALES remain holdings-bounded (queue clamps
-  `sentColl`, sell wall clamps `collToSell`) and fees remain capped at collateral value via
-  `_applyFeeCap`. Parity audits must NOT flag the Solidity full-debt target at insolvency as drift
+  `sentColl`, sell wall clamps `collToSell`) and the FEE base remains capped at collateral
+  value (Step 9 caps `repayValue` to `collateralValue` before rate application — preserving the
+  Rust rs:472-473 fee semantics under the 2026-08-14 fee-ramp rework — with `_applyFeeCap` as the
+  backstop). Parity audits must NOT flag the Solidity full-debt target at insolvency as drift
   from `rs:472-473`.
   → Source: protocol-owner directive 2026-08-24; divergence note in `_getRepayQuantities`
   (`contracts/LiquidationEngine.sol`); `specs/SOLIDITY_PORT_GUIDE.md` §CDP/LE Phase B;
