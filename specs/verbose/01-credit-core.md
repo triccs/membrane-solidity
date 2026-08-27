@@ -511,7 +511,7 @@ Participates in invariants: `inv_max_premium_within_bounds`,
     attributes it per collateral denom by oracle-value weight
     (`_attributeRevenueByCollateral`, Cdp.sol:3429-3487; last asset takes
     the rounding remainder; a zero-collateral position — reachable via
-    `extractFrozenUsdc`, NOT `liquidate` which asserts solvency — falls
+    `extractFrozenCollateral` (né `extractFrozenCollateral`; any-denom since Phase B — see specs/FROZEN_COLLATERAL.md), NOT `liquidate` which asserts solvency — falls
     back to `p.borrowAsset`). The send + attribution are wrapped in
     `try/catch`: a failing sink BURNS the slice and emits
     `InterestRevenueForwardFailed(positionId, interestPaid)` — it NEVER
@@ -733,7 +733,7 @@ See BAD_DEBT_WATERFALL §2.5.
 emits `DebtRetired(amount, cdt_minted)`; invariant guard at end. The ONLY
 decrementer of the debt counter — Cdp calls it (via `_retireDebt`) for every
 debt reduction it orchestrates: `repay`, `closePosition`, `applyVenueRecall`,
-`extractFrozenUsdc`, liquidation settlement (`_applyPartialLiquidation` /
+`extractFrozenCollateral`, liquidation settlement (`_applyPartialLiquidation` /
 `_closePositionFully`), and bad-debt writeoff. Does NOT touch the daily mint
 window. `positionDebtOutstanding()` (view) returns `cdt_minted − genesisCdtMinted`
 (position-only == Rust `total_all_debt()`); `Cdp.creditMinted()` is a view over it.

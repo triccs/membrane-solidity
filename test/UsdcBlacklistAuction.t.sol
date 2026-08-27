@@ -10,7 +10,7 @@ import {Collateral, IDiscoOracle} from "../contracts/Collateral.sol";
 import {Debt} from "../contracts/Debt.sol";
 import {SystemDiscounts} from "../contracts/SystemDiscounts.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
-import {UsdcCustody, IUsdcCustody} from "../contracts/lib/UsdcCustody.sol";
+import {PositionCustody, IPositionCustody} from "../contracts/lib/PositionCustody.sol";
 import {Auction} from "../contracts/Auction.sol";
 import {MockFiatToken} from "./mocks/MockFiatToken.sol";
 import {
@@ -159,7 +159,7 @@ contract UsdcBlacklistAuctionTest is Test {
     MembraneToken internal cdt;
     MembraneToken internal atomToken;
     MockFiatToken internal usdc;
-    UsdcCustody internal custodyImpl;
+    PositionCustody internal custodyImpl;
 
     address internal constant OWNER = address(0xA11CE);
     address internal constant GOV = address(0xB0B);
@@ -197,7 +197,7 @@ contract UsdcBlacklistAuctionTest is Test {
         cdt = new MembraneToken("Membrane CDT", "CDT", OWNER);
         atomToken = new MembraneToken("ATOM", "ATOM", OWNER);
         usdc = new MockFiatToken("USD Coin", "USDC");
-        custodyImpl = new UsdcCustody();
+        custodyImpl = new PositionCustody();
 
         sysd = new SystemDiscounts(OWNER, GOV);
         oracle = new BL_Oracle();
@@ -350,7 +350,7 @@ contract UsdcBlacklistAuctionTest is Test {
         assertEq(usdc.balanceOf(clone), 100e18, "usdc in clone");
         assertEq(usdc.balanceOf(address(cdp)), 0, "no usdc at cdp");
         assertEq(cdp.usdcCustodyOf(pid), clone, "registry set");
-        assertEq(IUsdcCustody(clone).cdp(), address(cdp), "clone cdp");
+        assertEq(IPositionCustody(clone).cdp(), address(cdp), "clone cdp");
     }
 
     function test_Custody_WithdrawPullsFromClone() public {
@@ -413,16 +413,16 @@ contract UsdcBlacklistAuctionTest is Test {
         assertEq(cdt.balanceOf(ALICE) - aliceCdtBefore, 47e18, "excess to owner");
         assertEq(creditBefore - cdp.creditMinted(), 50e18, "creditMinted reduced by repaid");
         assertEq(cdp.usdcCustodyOf(pid), address(0), "registry cleared");
-        assertEq(IUsdcCustody(clone).owner(), BUYER, "clone owned by buyer");
-        assertTrue(IUsdcCustody(clone).detached(), "clone detached");
+        assertEq(IPositionCustody(clone).owner(), BUYER, "clone owned by buyer");
+        assertTrue(IPositionCustody(clone).detached(), "clone detached");
 
         // Buyer can claim once Circle un-freezes.
         vm.prank(BUYER);
         vm.expectRevert();
-        IUsdcCustody(clone).claim(BUYER, 100e18); // still frozen
+        IPositionCustody(clone).claim(address(usdc), BUYER, 100e18); // still frozen
         usdc.unBlacklist(clone);
         vm.prank(BUYER);
-        IUsdcCustody(clone).claim(BUYER, 100e18);
+        IPositionCustody(clone).claim(address(usdc), BUYER, 100e18);
         assertEq(usdc.balanceOf(BUYER), 100e18, "buyer got frozen usdc");
     }
 
@@ -450,7 +450,7 @@ contract UsdcBlacklistAuctionTest is Test {
         assertGe(queued, 50e18, "debt (principal+interest) queued to cascade");
         assertApproxEqRel(queued, 50e18, 0.02e18, "queued within 2% of principal");
         assertEq(cdp.usdcCustodyOf(pid), address(0), "registry cleared");
-        assertEq(IUsdcCustody(clone).owner(), TREASURY, "clone to protocol");
+        assertEq(IPositionCustody(clone).owner(), TREASURY, "clone to protocol");
         (,, uint256 pi,, uint256 clen,) = cdp.position(pid);
         assertEq(clen, 0, "collateral removed");
         assertEq(pi, 0, "no pending interest");
@@ -458,7 +458,7 @@ contract UsdcBlacklistAuctionTest is Test {
         // Protocol recovers the USDC once un-frozen.
         usdc.unBlacklist(clone);
         vm.prank(TREASURY);
-        IUsdcCustody(clone).claim(TREASURY, 100e18);
+        IPositionCustody(clone).claim(address(usdc), TREASURY, 100e18);
         assertEq(usdc.balanceOf(TREASURY), 100e18, "protocol recovered usdc");
     }
 
@@ -516,7 +516,7 @@ contract UsdcBlacklistAuctionTest is Test {
         uint256 reservedBefore = disco.reservedTotal();
         auction.concludeUnsoldBlacklistAuction(pid);
         assertGt(disco.reservedTotal() - reservedBefore, 0, "residual debt routed to cascade");
-        assertEq(IUsdcCustody(clone).owner(), TREASURY, "frozen USDC to protocol");
+        assertEq(IPositionCustody(clone).owner(), TREASURY, "frozen USDC to protocol");
     }
 
     function test_Pipeline_LiquidateThenAuctionSold() public {
@@ -535,7 +535,7 @@ contract UsdcBlacklistAuctionTest is Test {
         vm.prank(BUYER);
         auction.settleBlacklistAuction(pid); // buyer pays, repays residual debt
         assertEq(cdp.positionDebt(pid), 0, "residual debt repaid by auction proceeds");
-        assertEq(IUsdcCustody(clone).owner(), BUYER, "frozen USDC to buyer");
+        assertEq(IPositionCustody(clone).owner(), BUYER, "frozen USDC to buyer");
     }
 
     function test_Liquidate_SolventAtZero_NotLiquidatable() public {
@@ -556,7 +556,7 @@ contract UsdcBlacklistAuctionTest is Test {
 
     function test_Auction_StartRevertsWhenNotBlacklisted() public {
         (uint256 pid,) = _openUsdcPosition(ALICE, 100e18, true);
-        vm.expectRevert(abi.encodeWithSelector(Auction.UsdcNotBlacklisted.selector, pid));
+        vm.expectRevert(abi.encodeWithSelector(Auction.CollateralNotFrozen.selector, pid));
         auction.startBlacklistAuction(pid);
     }
 }
