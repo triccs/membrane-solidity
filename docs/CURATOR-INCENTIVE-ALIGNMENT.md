@@ -243,6 +243,24 @@ STAGE STATUS (2026-08-27):
   pro-rata bond slash; the redemption `slash()` path also forfeits
   points), and the Gearbox fee-first-loss buffer (G). DiscoVault +
   TrancheVault inherit the same L1-3+G surface next.
+- Stage 4 (extract the alignment machinery into an abstract base): DONE —
+  `contracts/vaults/AlignedVaultBase.sol` (`is ERC4626`) now holds the
+  family-generic L1-3+G surface (owner/curator roles + fee-declare flow +
+  affiliate leg; the time-weighted skin accumulator; the realized-loss
+  bridge `reportCuratorLoss` + `slashOnLoss`; the fee-first-loss buffer G;
+  the settle-time 4-arg `awardCuratorFee`), and `VenueVault` is now `is
+  AlignedVaultBase` carrying venue-specifics ONLY (venue whitelist/rotation,
+  the `declaredRate` protocol split, redemption plumbing, CDT buffer,
+  `idleLedger`), filling the base's virtual seams (`_managedTVL`,
+  `_creditBacking`/`_debitBacking`/`_checkBacking`, `_guardTransfer`,
+  `_requireFeeWithinCap`, `onlyOwner`/`onlyCurator`). BEHAVIOUR-IDENTICAL:
+  the 60-test VenueVault suite is unmodified and green; every contract
+  shrank (VenueVault runtime 20,224→20,128 B; RuleVaultFactory 24,567→24,436
+  B, back off the 9-B EIP-170 margin). A `MockAlignedVault` fixture
+  (`test/AlignedVaultBase.t.sol`, 11 tests) proves the base in isolation so
+  DiscoVault (S5) + TrancheVault (S6) inherit a proven root. Full spec:
+  `specs/verbose/03-auxiliary-economic.md` §6.4quater; SPEC_MAP row
+  `VVT.port.aligned_vault_base`.
 
 ## 7. Explicitly out of scope (structural, not incentive)
 

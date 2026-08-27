@@ -1390,6 +1390,59 @@ ahead of user principal. Both cross-organ calls are best-effort
 (try/catch) so a permissionless settle never bricks. DiscoVault and
 TrancheVault inherit this call-site next.
 
+### 6.4quater AlignedVaultBase — the family-generic alignment base (S4, 2026-08-27)
+
+Stage 4 of the wrapped-family consolidation (`docs/CURATOR-INCENTIVE-ALIGNMENT.md`
+§6) lifts the alignment machinery out of `VenueVault` (the S3 template) into an
+abstract `contracts/vaults/AlignedVaultBase.sol` (`is ERC4626,
+ReentrancyGuardTransient`) so the two remaining family templates — DiscoVault
+(S5) and TrancheVault (S6) — inherit a single audited L1-3+G surface instead of
+re-implementing it. The extraction is **behaviour-identical**: the 60-test
+`VenueVault` suite is unmodified and green, and every contract SHRINKS
+(`VenueVault` runtime 20,224→20,128 B, `VenueVaultFactory` 23,459→23,328 B,
+`RuleVaultFactory` 24,567→24,436 B — the last matters because both factories
+embed `type(VenueVault).creationCode`, and `RuleVaultFactory` sat 9 B under
+EIP-170; it now has 140 B of head-room).
+
+**State variables (base).** `owner`, `curator`; `registry` (immutable),
+`feeEpochZero` (immutable); the profit tracker `lastSettledAssets` +
+`lossFloorAssets`; the curator-fee split `curatorFeeWad`/`pendingCuratorFee` +
+affiliate `curatorAffiliate`/`curatorAffiliateShareWad`; the L1 skin accumulator
+`curatorSkinTwShares`/`curatorSkinLastTs`; the G buffer `feeBufferLedger` /
+`feeBufferByEpoch` / `feeBufferHeadEpoch`; and the `PendingUint192` shape (reused
+by the template's own caps). Constants `WAD`, `EPOCH_DURATION_S`,
+`VESTING_EPOCHS`, `SKIN_WINDOW_S`, `CURATOR_FEE_GATE_S`, `DECIMALS_OFFSET`.
+
+**Entry points / internals (base).** `setCurator`/`transferOwnership`;
+`declareCuratorFee`/`applyCuratorFee`/`setCuratorAffiliate`; `currentFeeEpoch`;
+`withdrawBufferedFees`; the non-transferable `_update` (skin checkpoint) +
+`_decimalsOffset`; and the internals `_ageCuratorSkin`, `_curatorSkinRatioWad`,
+`_baselineAdd`/`_baselineSub`/`_zeroFloorSub`, `_bufferCuratorFee`,
+`_absorbLossFromBuffer`, `_handleRealizedLoss`, `_settleCuratorLeg` (the 4-arg
+`awardCuratorFee` with honest skin+gain), and `_afterSacrifice`.
+
+**Template seam (virtual hooks the concrete vault supplies).** `_managedTVL()`
+(the skin/gain-ratio denominator — VenueVault: `totalAssets()`);
+`_creditBacking`/`_debitBacking` (move value into / out of user backing —
+VenueVault: `idleLedger`); `_checkBacking()` (state-vs-balance tripwire);
+`_guardTransfer` (non-transferability) and `_requireFeeWithinCap` (the WAD
+fee-cap); and the abstract `onlyOwner`/`onlyCurator` modifiers. The role/transfer/
+fee errors (`NotOwner`, `NotCurator`, `SharesNotTransferable`,
+`CuratorFeeTooHigh`) are declared in the **concrete template** — Solidity
+resolves a custom error by name+params, so the template owning the declaration
+keeps `VenueVault.<Error>.selector` resolving (member lookup does not see
+inherited errors) while the base still drives the revert through the seam.
+
+**Invariants (unchanged from S3, now enforced in the base).** Realized-gains-only
+accrual (implicit HWM: `lastSettledAssets` never lowered on loss); the
+recognized-loss floor prevents a permissionless settle from re-reporting the same
+loss depth twice (`test_LossBridge_BufferFirst_NoDoubleReport`); buffered curator
+fees are excluded from `totalAssets()` until they vest or absorb a loss;
+first-loss absorption precedes user principal; the skin ratio time-weights
+own-shares over `SKIN_WINDOW_S` so a wash deposit in the settle block counts for
+~0. A `MockAlignedVault` fixture (`test/AlignedVaultBase.t.sol`, 11 tests)
+exercises the base in isolation — the proven root DiscoVault/TrancheVault inherit.
+
 ### 6.5 Auth model — immutables, one-shot, no owner
 
 No `owner`, no `governance`, no timelock. Five privileged relationships,
