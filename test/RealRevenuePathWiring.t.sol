@@ -8,7 +8,6 @@ import {MembraneConstants} from "../contracts/lib/Constants.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
 import {RevenueDistributor} from "../contracts/RevenueDistributor.sol";
 import {Collateral} from "../contracts/Collateral.sol";
-import {CdpFixedRate} from "../contracts/lib/CdpFixedRate.sol";
 
 /// @title  RealRevenuePathWiring
 /// @notice The structural gap this file closes: NOTHING in the suite wired the
@@ -408,11 +407,8 @@ contract RealRevenuePathWiringTest is RealWiringFixture {
         uint256 tmCdtBefore = cdt.balanceOf(address(transmuter));
         uint256 tmUsdcBefore = usdc.balanceOf(address(transmuter));
 
-        CdpFixedRate.DebtSplit memory split;
-        split.pegVariable = MembraneConstants.DECIMAL_FRACTIONAL;
-
         vm.prank(ALICE);
-        cdp.increaseDebt(pid, WETH, borrow, /*pegDebt=*/ true, split);
+        cdp.increaseDebt(pid, WETH, borrow, /*pegDebt=*/ true);
 
         // The CDP minted CDT to ITSELF and swapped it through the REAL
         // Transmuter; the borrower is paid in the paired asset.

@@ -7,7 +7,6 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {Cdp, IOracleMin, ITransmuterPegSwap} from "../../contracts/Cdp.sol";
 import {CdpInternal} from "../../contracts/lib/CdpInternal.sol";
-import {CdpFixedRate} from "../../contracts/lib/CdpFixedRate.sol";
 import {Collateral, IDiscoOracle} from "../../contracts/Collateral.sol";
 import {Debt} from "../../contracts/Debt.sol";
 import {SystemDiscounts} from "../../contracts/SystemDiscounts.sol";
@@ -71,11 +70,14 @@ contract MockPegSwap is ITransmuterPegSwap {
     }
 }
 
-/// @notice Anvil end-to-end driver for the Stream 3 fixed-rate + peg-debt
-///         port. Deploys mocks + the CDP, then runs the six scenarios from
-///         the brief. Exits 0 on success, reverts on the first failed
-///         assertion (`require`).
-contract CdpFixedRatePegDebtScript is Script {
+/// @notice Anvil end-to-end driver for the CDP peg-debt port. Deploys mocks
+///         + the CDP, then runs the variable-borrow / accrual / peg-debt /
+///         repay round-trip scenarios. Exits 0 on success, reverts on the
+///         first failed assertion (`require`).
+///
+/// @dev    The 1/3/6-month fixed-rate borrowing feature was removed
+///         2026-08-17; this smoke covers the surviving variable + peg paths.
+contract CdpPegDebtScript is Script {
     bytes32 constant ATOM = bytes32("ATOM");
 
     function run() external {
@@ -87,7 +89,7 @@ contract CdpFixedRatePegDebtScript is Script {
         address governance = address(0xB0B);
         // The single broadcast wraps every deploy + tx so anvil sees one
         // session. Inside we manipulate block timestamp via vm.warp for
-        // the accrual scenarios — anvil is OK with that during script
+        // the accrual scenario — anvil is OK with that during script
         // execution (we don't broadcast vm.warp).
         vm.startBroadcast(pk);
 
@@ -184,15 +186,10 @@ contract CdpFixedRatePegDebtScript is Script {
         require(pid != 0, "Scenario 1: deposit returned zero pid");
         console2.log("Scenario 1 passed: deposit pid =", pid);
 
-        // [STEP 12] Scenario 2: increaseDebt 500 with 250 variable / 250 1m fixed split
-        //            (50/50 ⇒ 50% fixed, way over the 20% cap). We use 80/20
-        //            so the cap holds at the 20% boundary.
-        CdpFixedRate.DebtSplit memory split;
-        split.variable = 8e17;
-        split.oneM = 2e17;
-        cdp.increaseDebt(pid, ATOM, 500e18, false, split);
+        // [STEP 12] Scenario 2: variable borrow of 500 CDT.
+        cdp.increaseDebt(pid, ATOM, 500e18);
         require(cdp.creditMinted() == 500e18, "Scenario 2: creditMinted mismatch");
-        console2.log("Scenario 2 passed: 500 CDT minted with 80/20 split");
+        console2.log("Scenario 2 passed: 500 CDT minted (variable)");
 
         // [STEP 13] Scenario 3: time-jump 15 days + accrue. Assert pending interest > 0.
         //
@@ -204,8 +201,6 @@ contract CdpFixedRatePegDebtScript is Script {
         // Stop broadcasting for the RPC sequence so anvil sees the warp
         // before the next broadcast TX.
         vm.stopBroadcast();
-        string[] memory params = new string[](1);
-        params[0] = vm.toString(nextTs);
         vm.rpc("anvil_setNextBlockTimestamp", string(abi.encodePacked("[", vm.toString(nextTs), "]")));
         // Re-open broadcast so the accrue tx ships.
         vm.startBroadcast(pk);
@@ -217,53 +212,26 @@ contract CdpFixedRatePegDebtScript is Script {
         require(pi > 0, "Scenario 3: no interest accrued");
         console2.log("Scenario 3 passed: accrued interest =", pi);
 
-        // [STEP 14] Scenario 4: peg-debt borrow. Mint 100 CDT → swap to USDC → assert USDC.
+        // [STEP 14] Scenario 4: peg-debt borrow. Mint 100 CDT -> swap to USDC -> assert USDC.
         uint256 usdcBefore = usdc.balanceOf(deployer);
         uint256 cdtBefore = cdt.balanceOf(deployer);
-        CdpFixedRate.DebtSplit memory pegSplit;
-        pegSplit.pegVariable = MembraneConstants.DECIMAL_FRACTIONAL;
-        cdp.increaseDebt(pid, ATOM, 100e18, true, pegSplit);
+        cdp.increaseDebt(pid, ATOM, 100e18, true);
         require(cdt.balanceOf(deployer) == cdtBefore, "Scenario 4: CDT balance changed");
         require(usdc.balanceOf(deployer) == usdcBefore + 100e18, "Scenario 4: USDC not credited");
         require(cdp.pegRateSegmentsLength(pid) == 1, "Scenario 4: peg segment missing");
-        (uint256 pegAmt, , , , ) = cdp.pegRateSegmentAt(pid, 0);
+        (uint256 pegAmt,) = cdp.pegRateSegmentAt(pid, 0);
         require(pegAmt == 100e18, "Scenario 4: peg seg amount wrong");
         console2.log("Scenario 4 passed: peg-debt routed to USDC");
 
-        // [STEP 15] Scenario 5: cap breach. We exit the broadcast block
-        // so this revert is observed in the in-memory script context only
-        // (forge's --slow broadcast path treats an on-chain revert as a
-        // failed tx and aborts the run, even if the script's try/catch
-        // would otherwise mask it). The probing call is performed against
-        // the same CDP instance with `vm.prank` so the owner check passes.
-        funds[0].amount = 1_000e18;
-        uint256 pid2 = cdp.deposit(0, deployer, funds);
-        vm.stopBroadcast();
-        CdpFixedRate.DebtSplit memory bad;
-        bad.oneM = MembraneConstants.DECIMAL_FRACTIONAL;
-        bool reverted = false;
-        vm.prank(deployer);
-        try cdp.increaseDebt(pid2, ATOM, 500e18, false, bad) { }
-        catch (bytes memory rdata) {
-            bytes4 sel;
-            // memory-safe: reads the first word of an in-bounds `bytes` array.
-            // The annotation matters beyond style — an un-annotated block
-            // disables `memoryguard` for the enclosing Yul object, which
-            // blocks stack-to-memory spilling and made this function the
-            // "No memoryguard was present" stack-too-deep under
-            // `forge coverage --ir-minimum`.
-            assembly ("memory-safe") { sel := mload(add(rdata, 32)) }
-            require(sel == Cdp.FixedRateCapExceeded.selector, "Scenario 5: wrong revert selector");
-            reverted = true;
-        }
-        require(reverted, "Scenario 5: cap breach did not revert");
-        vm.startBroadcast(pk);
-        console2.log("Scenario 5 passed: cap breach reverted with FixedRateCapExceeded");
-
-        // [STEP 16] Scenario 6: assert fixedRateCaps bucket equals position-level fixed sum.
-        CdpFixedRate.FixedRateCaps memory caps = cdp.fixedRateCapsView();
-        require(caps.oneMonth.amount == 100e18, "Scenario 6: bucket counter drift");
-        console2.log("Scenario 6 passed: bucket counter = 100e18");
+        // [STEP 15] Scenario 5: repay the peg debt in full and prove the peg
+        // pool drains (peg debt is repayable — the regression the peg-drain
+        // fix guards). We repay the whole position debt so both the variable
+        // and peg segments clear.
+        uint256 debtNow = cdp.positionDebt(pid);
+        cdp.repay(pid, deployer, debtNow, ATOM);
+        require(cdp.pegRateSegmentsLength(pid) == 0, "Scenario 5: peg segments not drained");
+        require(cdp.positionDebt(pid) == 0, "Scenario 5: position debt not cleared");
+        console2.log("Scenario 5 passed: peg debt repaid, peg pool drained");
 
         vm.stopBroadcast();
         console2.log("All anvil scenarios passed.");

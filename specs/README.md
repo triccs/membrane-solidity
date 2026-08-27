@@ -295,7 +295,7 @@ The CDP / Liquidation Engine / Liq Queue trio is now fully spec'd against the Ru
 **CDP / Positions** ([`organs/cdp.qnt`](quint/organs/cdp.qnt))
 - 19 ExecuteMsg variants modeled (Deposit, IncreaseDebt, Withdraw, Repay, Liquidate, Accrue, ClosePosition, EditcAsset, EditBasket, SetAffiliate, SetUserIntents, FulfillIntents, SetDeploymentVenue, FulfillBadDebt, TakeRevenue, CheckAndClearDebtDelta, SetAcquisitionBumpRate, CollateralRateAssurance, UpdateConfig).
 - All 7 reply IDs as Quint constants (LIQ_QUEUE=1, WITHDRAW=4, REVENUE=5, CLOSE_POSITION=6, SELL_COLLATERAL=7, DEPLOYABLE_VENUE=8, BAD_DEBT=999999).
-- `Position` struct includes `rate_segments` + `peg_rate_segments` (variable + fixed-rate debt) + `vol_window_initial_debt` (the field that gates management-points awards).
+- `Position` struct includes `rate_segments` + `peg_rate_segments` (regular + peg variable-rate debt) + `vol_window_initial_debt` (the field that gates management-points awards).
 - `insolvent`, `total_position_debt`, `collateral_value`, `avg_max_ltv` helpers grounded in `query.rs:881-914`.
 - `MAX_POSITIONS_AMOUNT = 9`, `AFFILIATE_LIMIT_PER_POS = 3`, `BAD_DEBT_CALLER_FEE = 1%`.
 

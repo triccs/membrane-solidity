@@ -42,3 +42,4 @@ One directory per mechanism, containing a `README.md` with:
 | Mechanism | Subtitle | Status |
 | --- | --- | --- |
 | [Acquisition window](acquisition-window/README.md) | A pinpoint incentive program for lending TVL | Retired by ruling (HP-22, 2026-07-21); code + spec intact, unwired |
+| [Fixed-rate borrowing](fixed-rate-borrowing/README.md) | Term-locked debt at a rate premium — borrow certainty as a product | Retired by ruling (2026-08-17); code deleted, in git history |
