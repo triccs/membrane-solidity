@@ -99,6 +99,9 @@
     "ICuratorRegistryRateViews": [
       "CuratorRegistry"
     ],
+    "ICuratorRegistrySetAum": [
+      "CuratorRegistry"
+    ],
     "ICuratorRegistryViews": [
       "CuratorRegistry"
     ],
