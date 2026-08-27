@@ -375,7 +375,9 @@ contract CdpTest is Test {
     bytes32 internal constant ATOM = bytes32("ATOM");
     bytes32 internal constant NEWASSET = bytes32("NEW");
 
-    function setUp() public {
+    // `virtual` so decimals-aware suites (SupplyCapDecimals.t.sol) can extend
+    // the fixture with non-18-decimal collateral.
+    function setUp() public virtual {
         // Genesis collateral (no onboarding window).
         Collateral.AssetParams[] memory genesis = new Collateral.AssetParams[](1);
         genesis[0].denom = ATOM;

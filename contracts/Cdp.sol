@@ -12,6 +12,7 @@ import {CdpInternal} from "./lib/CdpInternal.sol";
 import {CdpFixedRate} from "./lib/CdpFixedRate.sol";
 import {CdpInvariants} from "./invariants/CdpInvariants.sol";
 import {Tokenfactory, IMintableBurnableERC20} from "./lib/Tokenfactory.sol";
+import {DecimalNormalizer} from "./lib/DecimalNormalizer.sol";
 
 import {Collateral} from "./Collateral.sol";
 import {Debt} from "./Debt.sol";
@@ -36,6 +37,15 @@ import {IFiatTokenBlacklist} from "./interfaces/IFiatTokenBlacklist.sol";
 import {ISellWallRouter} from "./interfaces/ISellWallRouter.sol";
 import {IUsdcCustody} from "./lib/UsdcCustody.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
+
+/// @title  IERC20DecimalsMin
+/// @notice Minimal `decimals()` probe for supply-cap unit normalization.
+///         Duck-typed against arbitrary collateral ERC20s (same shape as
+///         LtvDisco's `IERC20DecimalsLite`; classified `external` in
+///         scripts/selector-conformance.json).
+interface IERC20DecimalsMin {
+    function decimals() external view returns (uint8);
+}
 
 /// @title  IOracleMin
 /// @notice Minimal Oracle surface CDP consumes. Lets tests inject a mock
@@ -228,7 +238,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         Rust `risk_engine.rs:154-207` enforces `current / basketTotal <=
     ///         supply_cap_ratio`. To preserve UX with the existing test surface
     ///         we additionally accept a `cap` value > 1e18 as an "absolute"
-    ///         supply ceiling (see `_enforceSupplyCap`).
+    ///         supply ceiling, expressed in CANONICAL 18-dec units regardless
+    ///         of the asset's native decimals (see `_enforceSupplyCap`).
+    ///         `current`/`debt_total` remain RAW native-unit accumulators.
     struct SupplyCap {
         bytes32 asset_denom;
         uint256 cap;
@@ -421,6 +433,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         pair via `setAssetToken`. `deposit`, `withdraw`, `repay`,
     ///         and `closePosition` use this to move actual tokens.
     mapping(bytes32 => IERC20) public assetToken;
+
+    /// @notice Native ERC20 decimals per denom, captured in `setAssetToken`
+    ///         (default 18 when the token doesn't answer `decimals()`).
+    ///         `0` = never captured ⇒ treated as 18 (identity normalization),
+    ///         so denoms without a wired ERC20 keep pre-existing behavior.
+    ///         Consumed only by supply-cap accounting: `_enforceSupplyCap`
+    ///         compares/aggregates in CANONICAL 18-dec units so absolute caps
+    ///         are expressible for 6-dec tokens and the ratio basket total is
+    ///         not distorted by mixed-decimal raw sums.
+    mapping(bytes32 => uint8) public assetDecimals;
 
     // -----------------------------------------------------------------
     // USDC blacklist isolation (net-new; PORT NOTE: no Quint parity)
@@ -943,6 +965,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     function setAssetToken(bytes32 denom, address token) external onlyOwner {
         address prev = address(assetToken[denom]);
         assetToken[denom] = IERC20(token);
+        // Capture native decimals for supply-cap unit normalization (mirrors
+        // LtvDisco STEP BA-1). Try/catch: `decimals()` is OPTIONAL in ERC20;
+        // a non-answering token defaults to 18 (identity).
+        uint8 dec = 18;
+        if (token.code.length > 0) {
+            try IERC20DecimalsMin(token).decimals() returns (uint8 d) {
+                dec = d;
+            } catch {}
+        }
+        assetDecimals[denom] = dec;
         emit AssetTokenUpdated(denom, prev, token);
     }
 
@@ -1047,6 +1079,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     // are deleted. Invariant breaches now revert the current tx; nothing
     // persists. There is therefore nothing to "clear".
 
+    /// @notice Owner-only cap upsert. `cap <= 1e18` is a WAD basket-share
+    ///         ratio; `cap > 1e18` is an absolute ceiling in CANONICAL
+    ///         18-dec units (e.g. 10M of a 6-dec token = `10_000_000e18`,
+    ///         NOT `10_000_000e6` — see `_enforceSupplyCap`).
     function registerSupplyCap(bytes32 denom, uint256 cap) external onlyOwner {
         _writeSupplyCap(denom, cap);
     }
@@ -1071,7 +1107,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         ceiling — cap risk is bounded by the voting contract's
     ///         increase-only rate limit and by the deposit-weighted vote
     ///         itself. Upserts the cap without disturbing the live
-    ///         `current` / `debt_total` accounting.
+    ///         `current` / `debt_total` accounting. Unit convention matches
+    ///         `registerSupplyCap`: `cap > 1e18` is an absolute ceiling in
+    ///         CANONICAL 18-dec units (decimals-normalized), `cap <= 1e18`
+    ///         a WAD basket-share ratio. `DiscoCapVoting`'s relative glide
+    ///         (±20%/period of the prior cap) is unit-agnostic.
     function setVotedSupplyCap(bytes32 denom, uint256 cap) external {
         if (msg.sender != supplyCapVoter) revert NotSupplyCapVoter(msg.sender);
         if (cap > MembraneConstants.SUPPLY_CAP_SANITY_BOUND) {
@@ -4276,29 +4316,51 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @dev    Two cap shapes are accepted to avoid breaking the existing
     ///         test surface:
     ///         (a) `cap <= DECIMAL_FRACTIONAL` (ratio): the cap is the
-    ///             max share of the basket TOTAL `current` for this asset.
+    ///             max share of the basket TOTAL `current` for this asset,
+    ///             as a WAD fraction (decimals-independent).
     ///         (b) `cap > DECIMAL_FRACTIONAL` (absolute): the cap is an
-    ///             absolute token amount.
+    ///             absolute token amount in CANONICAL 18-dec units
+    ///             (`DecimalNormalizer.toCanonical` of the native amount).
     ///         Mode (a) mirrors Rust `risk_engine.rs:154-207` exactly;
     ///         mode (b) preserves the registerSupplyCap(1_000_000e18)
     ///         pattern used in the existing test rig.
+    ///
+    ///         PORT-ONLY decimals normalization (Cosmos denoms are uniform;
+    ///         EVM collateral is not): `sc.current` stays RAW at every write
+    ///         site — normalization happens only here, at enforcement.
+    ///         Rationale: comparing raw units made (b) inexpressible below
+    ///         1e18 raw (a 10M cap on a 6-dec token = 1e13 raw would be
+    ///         silently reinterpreted as a ratio), and made (a)'s basket
+    ///         total meaningless across mixed-decimal assets (1e13 raw
+    ///         6-dec + 1e25 raw 18-dec). For 18-dec assets `toCanonical`
+    ///         is the identity, so pre-existing behavior is unchanged.
     function _enforceSupplyCap(SupplyCap storage sc) internal view {
         if (sc.cap == 0) return;
+        uint256 cur = _canonicalCapUnits(sc.asset_denom, sc.current);
         if (sc.cap > MembraneConstants.DECIMAL_FRACTIONAL) {
-            // Absolute cap.
-            if (sc.current > sc.cap) revert SupplyCapExceeded(sc.asset_denom, sc.current, sc.cap);
+            // Absolute cap — canonical 18-dec units on both sides.
+            if (cur > sc.cap) revert SupplyCapExceeded(sc.asset_denom, cur, sc.cap);
             return;
         }
         // Ratio cap — current / basketTotal <= sc.cap. We approximate
-        // basketTotal as the sum of every supplyCap[].current. Cheap to
-        // iterate because `supplyCaps.length` is governance-bounded.
+        // basketTotal as the sum of every supplyCap[].current, each
+        // normalized to canonical units so mixed-decimal baskets compare
+        // like-for-like. Cheap to iterate because `supplyCaps.length` is
+        // governance-bounded.
         uint256 total = 0;
         for (uint256 i = 0; i < supplyCaps.length; ++i) {
-            total += supplyCaps[i].current;
+            total += _canonicalCapUnits(supplyCaps[i].asset_denom, supplyCaps[i].current);
         }
         if (total == 0) return; // bootstrap
-        uint256 ratio = MembraneMath.mulRatio(sc.current, MembraneConstants.DECIMAL_FRACTIONAL, total);
+        uint256 ratio = MembraneMath.mulRatio(cur, MembraneConstants.DECIMAL_FRACTIONAL, total);
         if (ratio > sc.cap) revert SupplyCapExceeded(sc.asset_denom, ratio, sc.cap);
+    }
+
+    /// @dev Supply-cap unit normalization: raw native amount → canonical
+    ///      18-dec. `assetDecimals` 0-sentinel (never captured) ⇒ 18.
+    function _canonicalCapUnits(bytes32 denom, uint256 amount) internal view returns (uint256) {
+        uint8 dec = assetDecimals[denom];
+        return DecimalNormalizer.toCanonical(amount, dec == 0 ? 18 : dec);
     }
 
     // -----------------------------------------------------------------

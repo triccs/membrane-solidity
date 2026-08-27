@@ -139,8 +139,9 @@ Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
 | `pendingBadDebt` | `uint256` | `0` | Cdp.sol:163. Accumulator for residual unabsorbed bad debt. Incremented and immediately drained inside `recordPendingBadDebt`. |
 | `_recalledDebtThisLiq` | `uint256` (private) | `0` | REMEDIATION (T3 venue-recall double-retire): per-`liquidate` accumulator of CDT recalled via the engine's Step-1.5 `applyVenueRecall`. Reset before the engine call; accumulated in `applyVenueRecall`; netted out of the partial-settlement `rRepaid` so the recalled principal is retired exactly once. `nonReentrant` guards against cross-liquidation contamination. |
 | `totalBorrowedAgainstAsset` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:167. Drives §3 borrow cap. Incremented in `increaseDebt`; decremented in `repay`, `closePosition`, `liquidate` post-cascade. |
-| `supplyCaps` | `SupplyCap[]` | empty | Cdp.sol:171. One entry per asset (denom, cap, current, debt_total). |
+| `supplyCaps` | `SupplyCap[]` | empty | Cdp.sol:171. One entry per asset (denom, cap, current, debt_total). `current`/`debt_total` accumulate RAW native units; an absolute `cap` (> 1e18) is CANONICAL 18-dec units (2026-08-14 decimals fix). |
 | `supplyCapIndex` | `mapping(bytes32 ⇒ uint256)` | empty | 1-based index; 0 == absent. |
+| `assetDecimals` | `mapping(bytes32 ⇒ uint8)` | empty | Per-denom native ERC20 decimals, captured in `setAssetToken` via duck-typed `IERC20DecimalsMin.decimals()` try/catch (default 18). `0` = never captured ⇒ treated as 18. Consumed only by `_enforceSupplyCap` / `_canonicalCapUnits` (PORT-ONLY: Cosmos denoms are uniform-decimal). |
 | `currentPositionId` | `uint256` | `1` (constructor) | Cdp.sol:175. Post-increment counter. |
 | `userPositionIds` | `mapping(address ⇒ uint256[])` | empty | Cdp.sol:178. Per-user position id list. |
 | `_positions` | `mapping(uint256 ⇒ StoredPosition)` | empty | Cdp.sol:202. Position storage. |
@@ -387,7 +388,13 @@ Participates in invariants: `inv_max_premium_within_bounds`,
     (Cdp.sol:4155-4158); constant at `lib/Constants.sol:30`.
   - `collateralRateAssurance[denom] += amount`.
   - If `supplyCapIndex[denom] != 0`:
-    `supplyCaps[idx].current += amount`; `_enforceSupplyCap`.
+    `supplyCaps[idx].current += amount` (raw native units);
+    `_enforceSupplyCap` — comparisons in canonical 18-dec units via
+    `_canonicalCapUnits(denom, amount)` =
+    `DecimalNormalizer.toCanonical(amount, assetDecimals[denom] or 18)`.
+    Absolute caps (`cap > 1e18`) are canonical-unit ceilings; ratio caps
+    (`cap ≤ 1e18`) compare the canonical current against the
+    canonical-normalized basket total (mixed-decimal safe).
 - **External calls:**
   - `Tokenfactory.pull(assetToken[f.denom], msg.sender, this, f.amount)`
     iff `assetToken[denom] != address(0)`.
@@ -639,7 +646,13 @@ step 3 (junior → senior → haircut) — BAD_DEBT_WATERFALL §2.3.
 #### 2.A.11 Owner-only setters (post Phase O Stream 3.D)
 
 `setAssetToken`, `setCreditPrice`, `setCdtDenom`, `registerSupplyCap`.
-Constraints: `onlyOwner`. The Stream 3.A cross-organ setters
+Constraints: `onlyOwner`. `setAssetToken` additionally captures the
+token's native decimals into `assetDecimals[denom]` (duck-typed
+`decimals()` try/catch, default 18) for supply-cap unit normalization.
+`registerSupplyCap` absolute caps (`cap > 1e18`) are expressed in
+CANONICAL 18-dec units regardless of native decimals (10M of a 6-dec
+token = `10_000_000e18`); the same convention applies to
+`setVotedSupplyCap` targets voted through `DiscoCapVoting`. The Stream 3.A cross-organ setters
 (`setOracle`, `setLiquidationEngine`, `setAuctionContract`,
 `setRevenueDistributor`, `setLtvDisco`, `setTransmuter`) were folded
 into a single one-shot `initialize(...)` and are no longer
@@ -1173,7 +1186,7 @@ Verification obligations (§9):
 | `inv_liq_fee_capped` | `liqFee ≤ MAX_LIQ_FEE` (= 5e16 in invariants library) | constructor + `_applyConfigChange("cdp.liq_fee")` | cheap | revert |
 | `inv_max_ltv_capped` | `forall sc in supplyCaps: collateral.currentMaxLTV(sc.asset_denom) ≤ MAX_LTV_HARD_CAP (99e16)` | governance of `Collateral`; bootstrapped via `MAX_LTV_HARD_CAP` | expensive | revert |
 | `inv_position_debt_at_minimum_or_zero` | `forall p: totalDebt(p) == 0 ∨ totalDebt(p) ≥ debtMinimum` | enforced by `repay`, `increaseDebt`, `closePosition` | structural | no-op |
-| `inv_supply_caps_respected` | `forall sc: sc.current ≤ sc.cap` (when cap is absolute) | `_enforceSupplyCap` on every increment | expensive | circuit-breaker |
+| `inv_supply_caps_respected` | `forall sc: toCanonical(sc.current, decimals) ≤ sc.cap` (when cap is absolute) | `_enforceSupplyCap` on every increment (canonical 18-dec units) | expensive | circuit-breaker |
 | `inv_liquidation_stats_capped` | `liquidationStatsLength ≤ liquidationStatLimit` | ring-buffer modulo | cheap | log |
 | `inv_owner_governance_distinct` | `owner ≠ governance` | `AccessControl._initAccessControl` rejects equality | cheap | revert |
 | `inv_no_unilateral_capital_loss_path_CDP` | `inv_liq_fee_capped ∧ inv_max_ltv_capped ∧ inv_owner_governance_distinct` | composite | cheap | revert |
@@ -1275,7 +1288,7 @@ markers visible in the four source files. Tests under `test/`.)
 | Parity C-2/C-3 | `repay` and `accrue` missed `notFrozen` | Modifier applied (Cdp.sol:887, 1253) | `test_Repay_RejectedWhenFrozen` |
 | Parity C-4 | post-unfreeze 1h grace not enforced | `freezeTimer.endTime + 1h` guard in `liquidate` | `test_Liquidate_RespectsPostUnfreezeGrace` |
 | Parity C-5 | per-asset `oracle.isPriceSafe` check missing | `_requirePriceSafe` in withdraw / increaseDebt / liquidate | `test_Withdraw_RevertsOnUnsafePrice` |
-| Parity C-6 | supply-cap not enforced post-mutation | `_enforceSupplyCap` after every increment | `test_Deposit_RespectsSupplyCap` |
+| Parity C-6 | supply-cap not enforced post-mutation | `_enforceSupplyCap` after every increment (canonical 18-dec units since the 2026-08-14 decimals fix) | `test_SupplyCap_Absolute18Dec_OverCapReverts`, `test_SupplyCap_Absolute6Dec_OverCapReverts`, `test_SupplyCap_MixedDecimals_RatioEnforced` (SupplyCapDecimals.t.sol) |
 | Parity D | `rates.rs` rate engine not ported | Live `_refreshAdaptiveRate` + `_accruePosition` + smoothing | `test_AdaptiveRate_RespondsToDiscoLenderTally` |
 | Audit M-1 | `_assertCollateralRateAlignment` read dead `pendingRevenue` storage | Reads `Debt.basket().pending_revenue` via `_readDebtBasket` | invariant assertion in handler |
 | Audit M-3 | `recordPendingBadDebt` callable by `address(this)` self-call | Tightened to `onlyEngine` | `test_RecordPendingBadDebt_RejectsCdp` |
@@ -1927,8 +1940,9 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-C-06 | If `liquidate(pid, owner)` returns successfully, `_positions[pid].exists == false` | `liquidate` | structural (B-1 fix) |
 | V-C-07 | `liquidationStatsLength ≤ liquidationStatLimit` is invariant | `liquidate`, `_applyConfigChange` | trivial |
 | V-C-08 | For every position p, `totalDebt(p) == 0 ∨ totalDebt(p) ≥ debtMinimum` | `repay`, `closePosition`, `increaseDebt` | structural |
-| V-C-09 | For every supply cap entry sc, `sc.current ≤ sc.cap` when cap is absolute (`cap > 1e18`) | `deposit`, `withdraw`, `setSupplyCap` | structural |
-| V-C-10 | For every supply cap entry sc with ratio cap (`cap ≤ 1e18`), `sc.current / basketTotal ≤ sc.cap` | `_enforceSupplyCap` | arithmetic |
+| V-C-09 | [changed 2026-08-14 — decimals fix] For every supply cap entry sc with absolute cap (`cap > 1e18`, canonical 18-dec units), `toCanonical(sc.current, assetDecimals[sc.asset_denom] or 18) ≤ sc.cap` | `deposit`, `withdraw`, `setSupplyCap` | structural |
+| V-C-10 | [changed 2026-08-14 — decimals fix] For every supply cap entry sc with ratio cap (`cap ≤ 1e18`, WAD fraction), `toCanonical(sc.current) / Σᵢ toCanonical(supplyCaps[i].current) ≤ sc.cap` — basket total normalized per-asset so mixed-decimal baskets compare like-for-like | `_enforceSupplyCap` | arithmetic |
+| V-C-26 | [new 2026-08-14] Supply-cap enforcement is decimals-invariant: for any native decimals d ∈ [6, 24] and canonical cap C, a deposit stream trips `SupplyCapExceeded` at the same whole-token boundary as an 18-dec asset with cap C (`testFuzz_SupplyCap_CanonicalCapDecimalsInvariance`) | `_enforceSupplyCap`, `setAssetToken` | arithmetic |
 | V-C-11 | The 5-step waterfall preserves `pending_bad_debt_input == reserveAbsorbed + discoReserved + juniorAbsorbed + seniorAbsorbed + haircut` | `_absorbBadDebt`, `handleAuctionShortfall` | cross-organ |
 | V-C-12 | [changed 2026-07-21 — HP-35] When `avoidanceRateSource == 0` the destination is `baseInterestRate` and `_refreshAdaptiveRate(denom)` cannot revert. When a source IS wired, a reverting `avoidanceRate()` HARD-REVERTS the refresh (revert-vs-no-op: a wired-but-broken source must be visible). | `_refreshAdaptiveRate` | structural |
 | V-C-13 | `adaptiveSmoothRate(curr, dest, dt, lo, hi, speed) ∈ [lo, hi]` for all inputs | `CdpInternal.adaptiveSmoothRate` | arithmetic |

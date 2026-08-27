@@ -107,6 +107,11 @@ contract RuleVaultFactoryTest is Test {
     /// @dev The split exists purely for EIP-170: the factory must NOT embed a
     ///      second template's init code and must stay under the code cap.
     function test_Constructor_FactoryStaysUnderEip170() public view {
+        // Size pin is production-codegen-specific: coverage instrumentation
+        // (--ir-minimum, optimizer off) inflates the factory to ~35k. Skip
+        // under the coverage run (COVERAGE exported by scripts/coverage.sh +
+        // the foundry.yml coverage step); enforced in plain `forge test`.
+        if (vm.envOr("COVERAGE", false)) return;
         assertLt(address(factory).code.length, 24_576, "factory exceeds EIP-170");
         assertGt(address(deployer).code.length, 0, "deployer has no code");
     }
