@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {MembraneConstants} from "../lib/Constants.sol";
+
 /// @title CollateralInvariants
 /// @notice Solidity lifting of `val inv_*` from `specs/quint/organs/collateral.qnt`.
 /// @dev    Per-invariant classification (COST | FAIL-MODE):
@@ -27,7 +29,11 @@ library CollateralInvariants {
         uint256 max_ltv_cap;
     }
 
-    uint256 internal constant MAX_LTV_HARD_CAP = 99e16; // 99%
+    /// @dev Bound to the production constant so the ghost oracle can never be
+    ///      looser than the cap `Collateral.currentMaxLTV` actually enforces.
+    ///      Previously a local `99e16` literal, which left an LTV in (90%, 99%]
+    ///      violating the real cap without tripping this invariant.
+    uint256 internal constant MAX_LTV_HARD_CAP = MembraneConstants.MAX_LTV_HARD_CAP; // 90%
 
     /// COST: expensive (≥5 SLOAD) | FAIL-MODE: revert
     function inv_max_ltv_bounded(Basket memory b, Config memory c) internal pure returns (bool) {
