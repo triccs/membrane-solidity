@@ -129,15 +129,34 @@ import {PassiveVenue4626} from "../contracts/vaults/rulevaults/PassiveVenue4626.
 //    wanted, redeploy Auction with stakingContract set (predict Staking's
 //    address) and sendToStakers=true; document the address-prediction.
 //
-// F. OWNERSHIP HANDOFF — transfer owner from the deployer EOA to the governance
-//    timelock/multisig for every organ, and revoke the deployer's token
-//    MINTER/BURNER admin once the protocol roles above are granted.
+// F. OWNERSHIP RENOUNCE — call `renounceOwnership()` on every organ, and revoke
+//    the deployer's token MINTER/BURNER admin once the protocol roles above are
+//    granted. Owner is a LAUNCH-ONLY role: it is renounced to address(0), NOT
+//    transferred to governance or a multisig. `renounceOwnership` is
+//    `whenInitialized`-gated, so each organ's `initialize(...)` must land first.
+//    See INV-6 (frozen core) in specs/verbose/00-protocol-architecture.md.
 //
-// G. TIMELOCKED CONFIG — post-launch tuning of splits, rates, windows, and any
-//    Transmuter/Staking/etc. cross-organ field reachable only via
-//    `_applyConfigChange` goes through requestConfigChange → 14d + 2d →
-//    executeConfigChange. (The deploy-time cross-organ links are all set at
-//    construction or via the immediate setters used above.)
+// G. TIMELOCKED CONFIG — LAUNCH-WINDOW ONLY, AND IT MUST FULLY DRAIN BEFORE F.
+//    `requestConfigChange`/`cancelConfigChange` are `onlyOwner`, so step F
+//    permanently closes them: after renounce no new timelocked change can ever
+//    be opened, and every field reachable only via `_applyConfigChange` is
+//    frozen for the life of the deployment. Any value that must differ from its
+//    constructor default has to complete the full requestConfigChange → 14d +
+//    2d → executeConfigChange cycle BEFORE step F fires. Budget ≥16 days
+//    between wiring and renounce if any such field is in play, and verify no
+//    request is left pending — a pending request survives renounce and stays
+//    executable by anyone in its 2-day window, with no way left to cancel it.
+//    Post-launch parameter movement is capital-aware (LtvDisco, adaptive rates,
+//    cap controllers), never admin-set.
+//
+// G2. GOVERNANCE AFTER RENOUNCE — the only surviving privileged surface is the
+//    hand-written `onlyGovernance` functions: Oracle setFallbackPrice /
+//    resetCircuitBreaker / forceClearFallback / setMinQuoteLiqUsd,
+//    Debt.tripCircuitBreaker, LtvDisco.setRouteHealthGate,
+//    PointsSystem.pauseRedemptions, Cdp.setCreditPrice (owner|gov), and
+//    updateGovernance. These are circuit breakers, not parameter setters.
+//    Set the GOVERNANCE env var to the real multisig — it is load-bearing
+//    forever and cannot be changed by anyone except itself.
 //
 // H. ECONOMIC PARAMETERS — RE-EVALUATE every constant (LTVs, liq fee, interest,
 //    dispersal window, acquisition rates, governance quorum/threshold) against

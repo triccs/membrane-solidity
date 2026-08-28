@@ -1001,6 +1001,59 @@ if pendingChanges[fieldId].createdAt != 0
 
 prevents a malicious owner from racing two values for the same field.
 
+**Lifetime: the timelock is launch-window-only.** Both entry points to
+this flow — `requestConfigChange` and `cancelConfigChange` — are
+`onlyOwner`. Owner is a launch-only role that is **renounced to
+`address(0)`, never transferred to governance** (INV-6, frozen core).
+So the diagram above describes a mechanism that is reachable only
+between `initialize(...)` and `renounceOwnership()`:
+
+```
+   initialize()        ─── owner alive ───        renounceOwnership()
+        │         requestConfigChange ✓                  │
+        │         cancelConfigChange  ✓                  │
+        │         executeConfigChange ✓ (permissionless) │
+        ▼                                                ▼
+   ┌─────────────────── LAUNCH WINDOW ────────────────────┬── FOREVER ──┐
+   │  timelocked fields are tunable (≥16d per change)     │  FROZEN     │
+   └──────────────────────────────────────────────────────┴─────────────┘
+                                                    requestConfigChange → NotOwner
+                                                    cancelConfigChange  → NotOwner
+                                                    executeConfigChange → still open,
+                                                      but only for a request that was
+                                                      already pending, and now
+                                                      uncancellable
+```
+
+After renounce, **every field reachable only via `_applyConfigChange` is
+permanently frozen at its renounce-time value** on every one of the 21
+inheriting contracts. This is intended, not a defect: the owner gate is
+what guarantees the path cannot outlive launch, satisfying the rule that
+no ongoing path may be owner-gated. Parameters that must keep moving
+post-launch are capital-aware (LtvDisco, adaptive rates, cap
+controllers), not admin-set. Widening these gates to
+`onlyOwnerOrGovernance` would break the rule, not fix a bug.
+
+Two runbook obligations follow (see `script/DeployFullSystem.s.sol`
+items F/G):
+
+- Any field whose intended launch value differs from its constructor
+  default must complete a full 14d+2d cycle **before** renounce.
+- The pending set must be empty at renounce. A pending request survives —
+  `executeConfigChange` is permissionless and `cancelConfigChange` is
+  gone — so it remains landable by anyone inside its 2-day window with no
+  way to stop it.
+
+**Governance has no generic bypass.** `_govOrTimelock`
+(`AccessControl.sol`, the `gov_or_timelock_satisfied` mirror) would grant
+governance an immediate Category-A bypass, but it has **zero callsites in
+`contracts/`** — the Category-A setters it was written for were folded
+into one-shot `initialize(...)` during the frozen-core pivot. It is kept
+only for Quint parity. Governance's real post-renounce surface is the
+hand-written `onlyGovernance` functions listed in
+`00-protocol-architecture.md` §4.1, all of which are circuit breakers
+rather than parameter setters.
+
 #### 4.3.4 `_applyConfigChange(fieldId, newValue)` — the per-contract hook
 
 Pure abstract (`AccessControl.sol:208`). Each inheriting contract
