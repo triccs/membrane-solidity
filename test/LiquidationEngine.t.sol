@@ -157,10 +157,28 @@ contract MockBadDebtSink is ICdpBadDebtSink {
     uint256 public lastAmount;
     uint256 public callCount;
 
+    /// @dev LE-D-16: a multi-collateral position splits its shortfall across
+    ///      its own denoms, so the sink is invoked once PER ASSET. `last*`
+    ///      alone cannot express that; these record every leg.
+    bytes32[] public seenAssets;
+    uint256[] public seenAmounts;
+
     function recordPendingBadDebt(bytes32 asset, uint256 amount) external {
         lastAsset = asset;
         lastAmount = amount;
         callCount++;
+        seenAssets.push(asset);
+        seenAmounts.push(amount);
+    }
+
+    function seenCount() external view returns (uint256) {
+        return seenAssets.length;
+    }
+
+    function totalSeen() external view returns (uint256 t) {
+        for (uint256 i; i < seenAmounts.length; ++i) {
+            t += seenAmounts[i];
+        }
     }
 }
 
@@ -701,7 +719,13 @@ contract LiquidationEngineTest is Test {
         // M2: with the primary sink wired, the shortfall routes ONLY to the
         // sink; the last-resort debt auction must NOT also fire (no double-book).
         assertEq(sink.callCount(), 1);
-        assertEq(sink.lastAsset(), CDT);
+        // LE-D-16 (BadDebtDenomMiskey): the sink is keyed by the position's
+        // COLLATERAL denom, not the credit denom. This assertion previously
+        // read `CDT` — it was asserting the defect. Every per-asset step of
+        // `Cdp._absorbBadDebt` looks up state that only ever holds registered
+        // collateral denoms (IPhaseD.sol:134-136), so a `cdt`-keyed cascade
+        // absorbed nothing. See test/regression/BadDebtDenomMiskey.t.sol.
+        assertEq(sink.lastAsset(), ATOM);
         assertEq(sink.lastAmount(), 30e18);
 
         assertEq(da.callCount(), 0, "M2: auction skipped when primary sink handles bad debt");
@@ -712,6 +736,64 @@ contract LiquidationEngineTest is Test {
         // finalize_outcome only upgrades to Immediate when fully covered.
         assertEq(uint256(e.outcome), uint256(LiquidationEngine.LiquidationOutcome.Immediate));
         assertEq(e.debtRepaid, 70e18);
+    }
+
+    /// @notice LE-D-16 — a MULTI-collateral position splits its shortfall
+    ///         across its own denoms, weighted by `cAssetRatios` (the same
+    ///         weight `_step5_sellWall` uses for per-asset provenance), and the
+    ///         split must sum to EXACTLY the shortfall — no wei created or lost.
+    function test_Liquidate_BadDebt_SplitsAcrossCollateralDenomsProRata() public {
+        bytes32[] memory a = new bytes32[](2);
+        a[0] = ATOM;
+        a[1] = OSMO;
+        uint256[] memory n = new uint256[](2);
+        n[0] = 60e18;
+        n[1] = 40e18;
+        uint256[] memory r = new uint256[](2); // 60% / 40% of position value
+        r[0] = 6e17;
+        r[1] = 4e17;
+        // Prices at 1 wei => total collateral value ~100 wei, far under
+        // `residualDustValue`, so the position is exhausted and the WHOLE debt
+        // becomes bad debt (LiquidationEngine.sol:1767-1770). No queue or
+        // sell-wall recovery, so the shortfall is exactly `totalDebt`.
+        uint256[] memory pr = new uint256[](2);
+        pr[0] = 1;
+        pr[1] = 1;
+
+        view_.setDebt(100e18, 1e18, 0);
+        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 15e17, false);
+
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(3, POS_OWNER);
+
+        // 100e18 shortfall, split 60/40 — and NEVER under the credit denom.
+        assertEq(sink.seenCount(), 2, "one sink call per collateral denom");
+        assertEq(sink.seenAssets(0), ATOM);
+        assertEq(sink.seenAmounts(0), 60e18);
+        assertEq(sink.seenAssets(1), OSMO);
+        assertEq(sink.seenAmounts(1), 40e18);
+        assertEq(sink.totalSeen(), 100e18, "split must be value-conserving");
+    }
+
+    /// @notice LE-D-16 — degraded/partial graph: when the position view returns
+    ///         no collateral snapshot there is no collateral denom to attribute
+    ///         to, so the credit-denom fallback still applies and `liquidate`
+    ///         must not brick.
+    function test_Liquidate_BadDebt_FallsBackToCreditDenomWhenNoCollateralSnapshot() public {
+        bytes32[] memory a = new bytes32[](0);
+        uint256[] memory n = new uint256[](0);
+        uint256[] memory r = new uint256[](0);
+        uint256[] memory pr = new uint256[](0);
+
+        view_.setDebt(100e18, 1e18, 0);
+        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 15e17, false);
+
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(3, POS_OWNER);
+
+        assertEq(sink.seenCount(), 1, "single fallback leg");
+        assertEq(sink.lastAsset(), CDT, "no collateral snapshot -> credit denom fallback");
+        assertEq(sink.lastAmount(), 100e18);
     }
 
     // -----------------------------------------------------------------

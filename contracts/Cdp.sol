@@ -3593,9 +3593,25 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         uint256 badDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
         bytes32 borrowAssetCached = p.borrowAsset;
 
-        // Route the debt into the existing bad-debt cascade (keyed on USDC).
-        if (badDebt > 0 && address(ltvDisco) != address(0)) {
-            ltvDisco.queueAuction(usdcDenom, badDebt);
+        // Route the debt into the existing bad-debt cascade, keyed on the
+        // position's OWN collateral denom.
+        //
+        // LE-D-16 (BadDebtDenomMiskey): `queueAuction` keys `assetTotalMbrn[asset]`
+        // / `assetAuction[asset]` (LtvDisco.sol:1512,1526) — a COLLATERAL key
+        // space, never a funds denom. The global `usdcDenom` was passed here
+        // regardless of what the position actually held. Today's ONLY caller
+        // (`routeFrozenToBadDebt`) proves the two coincide, because it reverts
+        // unless the frozen USDC is the sole collateral (Cdp.sol:3575-3577) —
+        // so this is not currently a misattribution. But this internal is
+        // documented (see the @dev above) as the future home of the mixed
+        // insolvent case, where they would NOT coincide. Reading the denom off
+        // the position makes it correct by construction instead of correct by
+        // a guard that lives in a different function.
+        // No collateral rows => no asset to key the reservation on, and nothing
+        // for the disco auction to sell MBRN against. Skip rather than fall back
+        // to a funds denom (which would re-open exactly this defect class).
+        if (badDebt > 0 && address(ltvDisco) != address(0) && p.collateral_assets.length > 0) {
+            ltvDisco.queueAuction(p.collateral_assets[0].asset_denom, badDebt);
         }
 
         // Clear debt + reverse the system ledgers (now owned by the cascade).
