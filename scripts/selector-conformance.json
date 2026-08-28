@@ -235,6 +235,12 @@
     "IPointsAwardable": [
       "PointsSystem"
     ],
+    "IPositionCustody": [
+      "PositionCustody"
+    ],
+    "IBlacklistAuctionStarter": [
+      "Auction"
+    ],
     "IRedemptionServedAsset": [
       "RedemptionEngine"
     ],
@@ -306,9 +312,6 @@
     ],
     "ITwalOracle": [
       "TwalOracle"
-    ],
-    "IUsdcCustody": [
-      "UsdcCustody"
     ],
     "IUsdeCoolingViews": [
       "DeploymentVaultUSDe"
