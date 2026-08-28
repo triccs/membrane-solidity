@@ -27,6 +27,45 @@ auto-resume once `totalOutstandingHole == 0`. See "Global recap" below.
 
 ---
 
+## NORMATIVE — the `asset` key is a COLLATERAL denom
+
+Every `asset` in this document is the **collateral denom that produced the bad
+debt**, never the credit/funds denom (`CDT`) and never the Transmuter's paired
+asset (`USDC`). The whole cascade is per-collateral-asset first-loss; only the
+step-8b refill socializes across assets, and that is called out as a PORT
+DIVERGENCE precisely because it is the single exception.
+
+This is not a stylistic preference — it is the key space of the underlying
+state, and passing the wrong denom is silent:
+
+| Step | State keyed by `asset` | Written only under a collateral denom because… |
+|---|---|---|
+| 2/4/6 | `epochRevenueAccumulation[asset]` | revenue is attributed on repay under the position's collateral denom |
+| 3 | `assetTotalMbrn[asset]`, `assetAuction[asset]` | Disco deposits are made per collateral asset |
+| 5/7 | `trancheStates[asset][junior]` | `Transmuter.enterVault` gates on `_requireValidCollateralAsset` (`Transmuter.sol:3291-3299`) |
+
+The contract is stated in `contracts/interfaces/IPhaseD.sol:134-136`: the key
+"MUST be a registered collateral denom … It is NOT the canonical CDT denom;
+CDT is the *funds* token, the asset is the tranche key."
+
+**Failure mode if violated.** Nothing reverts. `absorbFromJunior` /
+`absorbFromSenior` clamp `absorbed = min(amount, total_staked)` with no validity
+gate, and every step of `_absorbBadDebt` is `try/catch`-wrapped by design (H5,
+so one sick organ cannot brick `liquidate()`). A wrong key therefore reads an
+empty slot, absorbs **zero**, and is indistinguishable from "there was nothing
+to absorb". The entire loss silently falls through to the step-8 haircut — a
+hole opened under an asset that has no tranche depositors to ever refill it.
+
+> **Instance (LE-D-16, 2026-08-26).** `LiquidationEngine._step7_claimUpdate`
+> routed residual bad debt under `creditDenom` — `bytes32("CDT")` in both deploy
+> scripts — so steps 2-7 absorbed zero on EVERY insolvency. A multi-collateral
+> position now splits its shortfall across its own denoms weighted by
+> `cAssetRatios`, the same weight `_step5_sellWall` uses for per-asset
+> provenance. Regression: `test/regression/BadDebtDenomMiskey.t.sol`. Class
+> detector: `scripts/check-denom-key-conformance.py`, wired in `foundry.yml`.
+
+---
+
 ## Order of absorption
 
 When `CDP.pending_bad_debt[asset]` becomes non-zero, the CDP routes the amount
@@ -520,9 +559,26 @@ The conservation invariants are wired into each contract's
 
 Confirmed by stakeholder 2026-05-07. Encoded in:
 
-- `quint/solidity_lift/bad_debt_waterfall.qnt` (Phase A.5; pending)
-- `contracts/RevenueDistributor.sol` (Phase C; pending)
-- `contracts/LtvDisco.sol` (Phase D; pending)
-- `contracts/Transmuter.sol` (Phase D; pending)
-- `contracts/Auction.sol` (Phase C; pending — preserve MBRNSale path per Rust spec)
-- `contracts/Cdp.sol` (Phase D; pending — `_absorbBadDebt` router)
+- `specs/quint/solidity_lift/bad_debt_waterfall.qnt` — **PRESENT** (435 lines).
+  Note its boundary: the model starts at `TriggerCascade(asset, …)` and keys
+  every absorber off that same `asset` that `SeedJunior`/`SeedSenior`/
+  `SeedPendingRevenue` seeded. It therefore proves the cascade is correct
+  *given* the right denom, and **cannot** catch a caller that supplies the
+  wrong one — which is exactly where LE-D-16 lived. Extending the lift to
+  model the LiquidationEngine's denom selection is open work (L6).
+- `contracts/RevenueDistributor.sol` — **IMPLEMENTED** (`absorbFromReserve`,
+  `absorbFromPendingRevenue`, global largest-first recap in `distribute()`)
+- `contracts/LtvDisco.sol` — **IMPLEMENTED** (`queueAuction` :1483, hard-cap
+  dual bound in `sendMBRNForSale`)
+- `contracts/Transmuter.sol` — **IMPLEMENTED** (`absorbFromJunior` :810,
+  `absorbFromSenior` :848, legacy `assignBadDebt` :914)
+- `contracts/Auction.sol` — **IMPLEMENTED** (MBRNSale path preserved per Rust spec)
+- `contracts/Cdp.sol` — **IMPLEMENTED** (`_absorbBadDebt` router :2682,
+  `handleAuctionShortfall` re-entry)
+
+> **Status-block correction 2026-08-26.** Every contract row above read
+> "(Phase C/D; pending)" while the code had been implemented for months. That
+> staleness is not cosmetic: it invites a reader to assume the waterfall is
+> unbuilt and therefore untested, which is part of how LE-D-16 (see the
+> normative denom section above) survived. Rows now state what is actually in
+> the tree; re-verify with the cited line numbers before trusting them again.

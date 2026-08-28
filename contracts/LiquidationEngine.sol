@@ -2003,12 +2003,30 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             // M2: route the shortfall to EXACTLY ONE sink (priority: primary
             // sink > legacy direct-slash hook). Previously both fired when both
             // were wired, double-booking the same bad debt across organs.
+            //
+            // LE-D-16 (BadDebtDenomMiskey): the sink argument is a COLLATERAL
+            // denom, NOT `cd`. Both sinks key per-asset state that only ever
+            // holds registered collateral denoms — `trancheStates[asset][..]`
+            // (Transmuter:817,854,915), `assetTotalMbrn[asset]` (LtvDisco:1526),
+            // `epochRevenueAccumulation[asset]` (Cdp:2712). `IPhaseD.sol:134-136`
+            // states the contract outright: the key "MUST be a registered
+            // collateral denom ... It is NOT the canonical CDT denom." Passing
+            // `cd` made waterfall steps 2-7 read structurally-empty slots and
+            // absorb zero, dumping 100% of every loss on the step-8 haircut.
             ICdpBadDebtSink sink = badDebtSink;
-            if (address(sink) != address(0)) {
-                sink.recordPendingBadDebt(cd, badDebt);
-                emit ResidualBadDebtRouted(p.positionId, cd, badDebt);
-            } else if (address(transmuterAssign) != address(0)) {
-                transmuterAssign.assignBadDebt(cd, badDebt);
+            bool haveSink = address(sink) != address(0);
+            bool haveAssign = address(transmuterAssign) != address(0);
+            if (haveSink || haveAssign) {
+                (bytes32[] memory bdDenoms, uint256[] memory bdAmounts) = _badDebtAttribution(p, badDebt, cd);
+                for (uint256 i; i < bdDenoms.length; ++i) {
+                    if (bdAmounts[i] == 0) continue;
+                    if (haveSink) {
+                        sink.recordPendingBadDebt(bdDenoms[i], bdAmounts[i]);
+                        emit ResidualBadDebtRouted(p.positionId, bdDenoms[i], bdAmounts[i]);
+                    } else {
+                        transmuterAssign.assignBadDebt(bdDenoms[i], bdAmounts[i]);
+                    }
+                }
             }
         }
 
@@ -2064,13 +2082,83 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // now requires the collateral to be exhausted (<= residualDustValue), so
         // positions retaining collateral above the dust floor are already
         // skipped — the Rust "skip when residual collateral >= $1" behavior.
-        da.startMBRNSale(cd, badDebt);
-        emit MBRNSaleStarted(p.positionId, cd, badDebt);
+        // LE-D-16: same denom contract as the Step-7 sinks — the MBRN sale is
+        // opened against the collateral whose shortfall it is covering, not the
+        // credit denom. (`debtAuction` is `address(0)` in both deploy scripts,
+        // so this is the legacy/partial-graph path; fixed for consistency so the
+        // class detector below sees one rule, not two.)
+        (bytes32[] memory saleDenoms, uint256[] memory saleAmounts) = _badDebtAttribution(p, badDebt, cd);
+        for (uint256 i; i < saleDenoms.length; ++i) {
+            if (saleAmounts[i] == 0) continue;
+            da.startMBRNSale(saleDenoms[i], saleAmounts[i]);
+            emit MBRNSaleStarted(p.positionId, saleDenoms[i], saleAmounts[i]);
+        }
     }
 
     // =================================================================
     // Pure helpers (qnt:128-156)
     // =================================================================
+
+    /// @notice LE-D-16 — split residual bad debt across the position's OWN
+    ///         collateral denoms, weighted by `cAssetRatios`.
+    /// @dev    The bad-debt sinks (`ICdpBadDebtSink`, `ITransmuterAssignBadDebt`,
+    ///         `IDebtAuctionStarter`) all key per-asset state that is populated
+    ///         exclusively under registered collateral denoms — see
+    ///         `IPhaseD.sol:134-136` and the `_requireValidCollateralAsset` gate
+    ///         at `Transmuter.sol:3291`. Routing under the credit denom made
+    ///         every per-asset step a silent no-op.
+    ///
+    ///         `cAssetRatios` is the same value-weight the engine already uses
+    ///         to preserve per-asset provenance in the sell-wall expansion
+    ///         (LE-D-11, `_step5_sellWall`), so a multi-collateral position
+    ///         apportions its loss the same way it apportions everything else.
+    ///         Rounding dust lands on the last weighted asset, so the split sums
+    ///         to EXACTLY `badDebt` — no wei is created or destroyed.
+    ///
+    ///         Falls back to `fallbackDenom` (the credit denom) only when the
+    ///         position view returned no usable collateral snapshot; that keeps
+    ///         partial test graphs and degraded views from bricking `liquidate`.
+    function _badDebtAttribution(LiquidationPropagation memory p, uint256 badDebt, bytes32 fallbackDenom)
+        internal
+        pure
+        returns (bytes32[] memory denoms, uint256[] memory amounts)
+    {
+        uint256 n = p.collateralAssets.length;
+        if (n == 0 || p.cAssetRatios.length != n) {
+            denoms = new bytes32[](1);
+            amounts = new uint256[](1);
+            denoms[0] = fallbackDenom;
+            amounts[0] = badDebt;
+            return (denoms, amounts);
+        }
+
+        denoms = new bytes32[](n);
+        amounts = new uint256[](n);
+
+        // Highest-indexed asset carrying weight — it absorbs the remainder so
+        // the split is exact regardless of how the ratios round.
+        uint256 last = type(uint256).max;
+        for (uint256 i; i < n; ++i) {
+            denoms[i] = p.collateralAssets[i];
+            if (p.cAssetRatios[i] != 0) last = i;
+        }
+        if (last == type(uint256).max) {
+            // No weight anywhere (all-zero ratios): attribute to the first
+            // asset rather than silently dropping the loss.
+            amounts[0] = badDebt;
+            return (denoms, amounts);
+        }
+
+        uint256 remaining = badDebt;
+        for (uint256 i; i < last; ++i) {
+            if (p.cAssetRatios[i] == 0) continue;
+            uint256 share = MembraneMath.mulRatio(badDebt, p.cAssetRatios[i], MembraneConstants.DECIMAL_FRACTIONAL);
+            if (share > remaining) share = remaining;
+            amounts[i] = share;
+            remaining -= share;
+        }
+        amounts[last] = remaining;
+    }
 
     /// @notice qnt:129-132 immediate_threshold(avgMaxLtv, avgMaxThresholdToDelay).
     /// @dev `avgMaxLtv + avgMaxThresholdToDelay * avgMaxLtv / 1e18`.

@@ -944,7 +944,10 @@ LiqQueue.liquidate(asset, maxAmount, sentAmount, _owner):
 LE._step7_claimUpdate(p):
     badDebt = totalRepaid >= totalDebt ? 0 : totalDebt - totalRepaid
     if badDebt > 0:
-        badDebtSink.recordPendingBadDebt(creditDenom, badDebt)
+        # LE-D-16: keyed by the position's OWN collateral denoms, split by
+        # cAssetRatios. NOT creditDenom — the sink keys collateral-denom state.
+        for (denom, share) in _badDebtAttribution(p, badDebt):
+            badDebtSink.recordPendingBadDebt(denom, share)
         ─────────────────────────▶ Cdp.recordPendingBadDebt(asset, amount)
                                           (onlyEngine; not nonReentrant)
                                           │
@@ -1593,14 +1596,33 @@ This supersedes LE-D-06's Rust-parity formula (`currentLtv − avgMaxLtv`, Rust
 - **Inputs:** `p` after Step 6.
 - **Action:**
   1. `badDebt = p.totalRepaid >= p.totalDebt ? 0 : p.totalDebt − p.totalRepaid`.
-  2. `cd = creditDenom == 0 ? bytes32("cdt") : creditDenom`.
+  2. `cd = creditDenom == 0 ? bytes32("cdt") : creditDenom` — retained ONLY as
+     the degraded-graph fallback (see 5).
   3. `_appendStat(LiquidationEvent{blockTime, pid, owner, outcome,
      debtRepaid = totalRepaid, timerStartedAt})`.
   4. Emit `LiquidationOutcomeFinalized`.
-  5. If `badDebt > 0`, call `badDebtSink.recordPendingBadDebt(cd,
-     badDebt)` (CDP enters the waterfall). Also `transmuterAssign.assignBadDebt`
-     if wired (legacy direct-slash hook).
+  5. If `badDebt > 0`, split it across the position's OWN collateral denoms via
+     `_badDebtAttribution(p, badDebt, cd)` — weighted by `p.cAssetRatios`, with
+     rounding dust on the last weighted asset so the split sums to EXACTLY
+     `badDebt` — and call `badDebtSink.recordPendingBadDebt(denom, share)` once
+     per denom (CDP enters the waterfall). Falls back to a single `cd`-keyed
+     call only when the position view returned no collateral snapshot. Routes to
+     `transmuterAssign.assignBadDebt` instead when no primary sink is wired (M2:
+     exactly one sink, never both).
 - **Cross-organ:** triggers the §3.C waterfall on the CDP side.
+
+> **LE-D-16 (2026-08-26) — denom mis-key.** This step previously passed `cd` (the
+> CREDIT denom, `bytes32("CDT")` in both deploy scripts) as the sink's `asset`.
+> That argument keys collateral-denom state — `trancheStates[asset][junior]`,
+> `assetTotalMbrn[asset]`, `epochRevenueAccumulation[asset]` — and
+> `Transmuter.enterVault` gates on `_requireValidCollateralAsset`
+> (`Transmuter.sol:3291-3299`), so those slots are provably empty under `"CDT"`.
+> Waterfall steps 2-7 therefore absorbed ZERO on every insolvency and the full
+> loss fell to the step-8 haircut. Nothing reverted: the absorbers clamp to
+> `min(amount, total_staked)` and every step is `try/catch`-wrapped (H5).
+> Regression `test/regression/BadDebtDenomMiskey.t.sol`; class detector
+> `scripts/check-denom-key-conformance.py` (CI, `foundry.yml`). Denom contract:
+> `contracts/interfaces/IPhaseD.sol:134-136`.
 
 ### Step 8 — BadDebtCheck (terminal)
 
