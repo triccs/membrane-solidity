@@ -1715,10 +1715,28 @@ async function waitPastBlock(target) {
     await new Promise(r => setTimeout(r, 700));
   }
 }
+// GhostRearmed(address indexed player, uint64 targetBlock) — topic0 precomputed
+// with `cast keccak` (no in-browser keccak, same convention as the SEL map).
+const GHOST_REARMED_TOPIC = '0x7b5b0a5aef9cf00d9127a76c6cac57f032ee7dfb203407339fb3b5b15d0d6137';
+// Pull the re-arm event out of a settleGhost receipt: returns the NEW
+// targetBlock, or null when the tx actually settled (or the backend's receipt
+// carries no logs — the caller then falls back to polling the commit).
+function decodeGhostRearmed(rec, player) {
+  if (!rec || !Array.isArray(rec.logs)) return null;
+  for (const lg of rec.logs) {
+    if (!lg || !lg.topics || lg.topics[0] !== GHOST_REARMED_TOPIC) continue;
+    const who = String(lg.topics[1] || '').slice(-40).toLowerCase();
+    if (who && player && who !== String(player).slice(-40).toLowerCase()) continue;
+    const bn = parseInt(lg.data, 16);
+    if (Number.isFinite(bn)) return bn;
+  }
+  return null;
+}
 // Settle the caller's pending ghost commit (permissionless on-chain) and show
 // the result the way the old single-tx flow did. If the seed block aged out of
 // the 256-block blockhash window the contract RE-ARMS (commit stays pending,
-// new targetBlock) — poll and settle again. tierIdx/multPct may be passed from
+// new targetBlock) — the settle receipt says so via GhostRearmed, so wait past
+// the event's exact block and settle again. tierIdx/multPct may be passed from
 // the commit we just made; otherwise they are read from the live commit.
 async function settleGhostNow(tierIdx, multPct) {
   let c = GHOST_COMMIT && GHOST_COMMIT.pending ? GHOST_COMMIT : await chGhostCommit();
@@ -1728,9 +1746,16 @@ async function settleGhostNow(tierIdx, multPct) {
   const winsBefore = GHOST ? GHOST.wins : 0;
   for (let round = 0; round < 4 && c && c.pending; round++) {
     await waitPastBlock(c.targetBlock);
-    try { await sendTx('settleGhost', SEL.settleGhost, ['address'], [RPC.from]); }
+    let rec = null;
+    try { rec = await sendTx('settleGhost', SEL.settleGhost, ['address'], [RPC.from]); }
     catch (e) { return; }
-    c = await chGhostCommit();
+    const rearmedTo = decodeGhostRearmed(rec, RPC.from);
+    if (rearmedTo != null) {
+      c = { ...c, pending: true, targetBlock: rearmedTo };
+      toast(`⏱ Seed block expired — re-armed, settling at block ${rearmedTo}…`, 2600);
+      continue;
+    }
+    c = await chGhostCommit();   // no logs on this backend — poll pending instead
     if (c && c.pending)   // re-armed: seed aged past the blockhash window
       toast(`⏱ Seed block aged out — re-armed to block ${c.targetBlock}. Settling again…`, 2600);
   }
