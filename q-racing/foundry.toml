@@ -12,3 +12,13 @@ fs_permissions = [{ access = "read-write", path = "./" }]
 via_ir = true
 remappings = ["forge-std/=../lib/forge-std/src/", "@openzeppelin/contracts/=../lib/openzeppelin-contracts/contracts/"]
 gas_limit = "18446744073709551615"
+# Research-sim harnesses (every test/*Sim.t.sol header says "research harness,
+# not a regression test") burn multi-billion gas per test and starve the
+# parallel run — excluded so the default `forge test` is the deterministic
+# regression suite. Run the sims explicitly:  FOUNDRY_PROFILE=sims forge test
+no_match_path = "test/*Sim.t.sol"
+
+# The research sims, and only them. Inherits everything else from default.
+[profile.sims]
+match_path = "test/*Sim.t.sol"
+no_match_path = "test/__nothing__"
