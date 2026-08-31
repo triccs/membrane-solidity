@@ -1,0 +1,890 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {QRaceEngine} from "./QRaceEngine.sol";
+import {TrackManager} from "./TrackManager.sol";
+import {Bytes} from "./Bytes.sol";
+import {PetNFT} from "./PetNFT.sol";
+import {DailyMaze} from "./DailyMaze.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {Standings} from "./Standings.sol";
+import {GhostPack} from "./GhostPack.sol";
+
+/// Breeding registry read surface (src/Breeding.sol). Retirement state lives
+/// THERE — single source of truth; PocketGP only READS it at its two gates
+/// (healthOfToken grade, league-race entry). No mirror bit, so the two can
+/// never diverge.
+interface IBreedingReg {
+    function retired(uint256 tokenId) external view returns (bool);
+}
+
+/// @title PocketGP — the Tamagotchi shell, fully on-chain.
+/// @notice The player never steers; races run hands-off inside QRaceEngine.
+///         The care loop is hunger/mood only — there is NO energy meter and
+///         nothing ever gates training (energy was cut as a gacha mechanic
+///         with bad incentives). Feeding keeps the runner calm on race day
+///         (mood maps to the engine's "race nerves" epsilon); Bytes is the
+///         internal reward balance (byte-minter's role, simplified).
+contract PocketGP {
+    uint64 internal constant BASE_SATIATION = 25 minutes;
+    // START_BYTES is GONE (owner ruling): a hatch-time BYTES grant turned the
+    // CDT pet purchase into an arb vector. Users train with gas, so the game
+    // is otherwise free to enter; every BYTES in supply is now race-earned.
+    /// A pet costs CDT to hatch — a SPAM DETERRENT, not a revenue play.
+    /// Without a cost, BYTES is farmable by script: spin up fresh addresses,
+    /// take the first-win purses, repeat. Identity is free on-chain, so the
+    /// mint has to cost something real.
+    /// The fee is forwarded to the protocol's RevenueDistributor — it joins
+    /// Membrane's ordinary revenue flow rather than accruing to the game.
+    /// CDT is a plain 18-decimal ERC20 (contracts/lib/Tokenfactory.sol
+    /// MembraneToken) with no fee-on-transfer or rebasing, so a straight
+    /// transferFrom is safe.
+    IERC20 public immutable cdt;
+    address public revDistributor;
+    uint256 public petPrice = 3e18;   // ~$3 at CDT's peg
+    uint256 internal constant PAINT_PRICE = 25;
+    uint8 internal constant NUM_PAINTS = 8;
+
+    // snack tiers: pricier snacks keep the runner full for longer
+    uint64[3] internal SATIATION = [uint64(25 minutes), 60 minutes, 150 minutes];
+    uint256[3] internal SNACK_PRICE = [uint256(10), 15, 25];
+    uint256[2] internal SNACK_UPG_COST = [uint256(80), 250];
+    uint32[4] internal FOCUS_MULT_PCT = [uint32(100), 70, 50, 30];
+    uint256[3] internal FOCUS_COST = [uint256(70), 200, 500];
+    uint32[4] internal ALPHA_PPM = [uint32(100_000), 130_000, 160_000, 200_000];
+    uint256[3] internal TUTOR_COST = [uint256(100), 300, 700];
+
+    struct Pet {
+        bool exists;
+        string name;
+        uint8 paint;
+        uint16 paintsOwned;   // bitmask
+        uint64 fedTs;
+        uint16 streak;
+        uint8[3] upgrades;    // snack, focus, tutor
+        uint32 trainRaces;
+        uint32 races;
+        uint32 wins;
+        uint32 seedBase;   // per-pet training seed origin (see train())
+        bool bred;         // born of Breeding.breed -> trains on the COOLED
+                           // schedule (see _trainEpsPct); packs into the slot.
+    }
+
+    struct Tier {
+        uint256 trackId;
+        uint16 par;          // filled from the track at setTier
+        uint32 entry;
+        uint32[4] purse;
+        uint8 rivalEpsPct;
+        uint256[3] rivalIds;
+        uint8 contentionMode; // D14: 0 = legacy RPS on every conflict; 1 =
+                              // merit-priority (earned lead converts, RPS only
+                              // on exact dead heats). Tier races only — the
+                              // 2-car money venues (ghost wager, daily) stay
+                              // legacy pending an owner ruling.
+    }
+
+    // ---- THE GHOST -------------------------------------------------------
+    // A single GLOBAL brain that trains alongside everyone: every player
+    // training race also trains the Ghost on that same track, so it grows with
+    // the whole community rather than sitting frozen like the league field.
+    // Players stake BYTES to race it head-to-head. This is what makes an
+    // opponent worth having — the league rivals are the ladder, the Ghost is
+    // the thing that gets better while you sleep.
+    uint256 public constant GHOST_ID = 0x6057;
+    uint32 public ghostRaces;
+    /// You STAKE BYTES on the Ghost — win more, lose more. Retry as often as
+    /// you like; the stake is burned on every loss, and the payout lands once a
+    /// day on your first win.
+    ///
+    /// The multiplier DECAYS with each attempt that day (180% → 160% → …,
+    /// floored at 100%), which is what stops "retry until you win" from being
+    /// a money printer. With a flat 1.8x, grinding retries is +EV for anything
+    /// above a ~36% win rate; with the decay, each extra attempt is worth less
+    /// than the last while still costing a full stake, so the grind pays for
+    /// itself and no further.
+    uint256 public constant MAX_STAKE = 500;
+    uint16 public constant GHOST_MULT_START_PCT = 180;
+    uint16 public constant GHOST_MULT_STEP_PCT = 20;
+    uint16 public constant GHOST_MULT_FLOOR_PCT = 100;
+    mapping(uint32 => mapping(address => bool)) public ghostPaidToday;
+    mapping(uint32 => mapping(address => uint16)) public ghostTriesToday;
+
+    /// The decaying win-multiplier as a function of attempts today: 180% - 20%
+    /// per try, floored at 100%. Shared by the Ghost and the daily wager.
+    function _decayMult(uint256 tries) internal pure returns (uint16) {
+        uint256 dec = tries * GHOST_MULT_STEP_PCT;
+        return dec + GHOST_MULT_FLOOR_PCT >= GHOST_MULT_START_PCT
+            ? GHOST_MULT_FLOOR_PCT
+            : uint16(GHOST_MULT_START_PCT - dec);
+    }
+
+    /// What a win would pay right now, per unit staked (percent).
+    function ghostMultPct(address who) public view returns (uint16) {
+        return _decayMult(ghostTriesToday[today()][who]);
+    }
+
+    // ---- DAILY MAZE ------------------------------------------------------
+    uint32 public constant DAY = 1 days;
+    mapping(uint32 => mapping(address => bool)) public dailyClaimed;   // paid, not attempted
+    uint256 public constant DAILY_REWARD = 40;
+    // ---- RACE-DAY WEATHER ------------------------------------------------
+    // Shared conditions rolled per day. Measured on the Pro circuit: a trained
+    // pet wins 83% in calm but only 51% at 6% and 40% at 15%, while an
+    // under-trained pet stays pinned at 7-11% — so weather makes outcomes
+    // genuinely uncertain WITHOUT erasing skill. At 22% the gap collapses to 23
+    // points and skill stops mattering, which is why the band is capped at 15.
+    // Costs the brain nothing to learn: it is applied to every car equally at
+    // race time and never enters the state hash.
+    uint8 public constant WEATHER_MAX_PCT = 15;
+
+    /// deterministic per day, same for everyone
+    function weatherPct() public view returns (uint8) {
+        uint256 r = uint256(keccak256(abi.encodePacked("weather", today()))) % 100;
+        if (r < 40) return 0;         // 40% calm
+        if (r < 75) return 4;         // 35% breezy
+        if (r < 95) return 9;         // 20% wet
+        return WEATHER_MAX_PCT;       //  5% squall
+    }
+
+    // ---- CONSUMABLES ------------------------------------------------------
+    // Design rule learned from the boost experiments: a consumable may modify
+    // the RACE, never the BRAIN. Anything that changes what the pet must learn
+    // (new tiles, new senses) degrades convergence; anything that nudges a
+    // single race is free. Both of these are pure race-time modifiers.
+    uint256 public constant TONIC_PRICE = 30;   // steadies the paws for one race
+    uint256 public constant TREAD_PRICE = 45;   // cancels the weather for one race
+    // Consumables are the pet's, so they ride with the token: keyed by tokenId.
+    mapping(uint256 => uint16) public tonics;
+    mapping(uint256 => uint16) public treads;
+
+    function buyTonic(uint256 id, uint16 n) external { _own(id); token.burn(msg.sender, TONIC_PRICE * n); tonics[id] += n; }
+    function buyTread(uint256 id, uint16 n) external { _own(id); token.burn(msg.sender, TREAD_PRICE * n); treads[id] += n; }
+
+    /// Race epsilon actually used: mood, plus weather, minus whatever the
+    /// player spent to counteract it. Keyed by the racing pet's tokenId.
+    function _epsWithConditions(uint256 id, bool useTonic, bool useTread) internal returns (uint8) {
+        Pet storage p = pets[id];
+        uint256 eps = _raceEpsPct(p);
+        uint8 w = weatherPct();
+        if (useTread && treads[id] > 0) { treads[id]--; w = 0; }
+        eps += w;
+        if (useTonic && tonics[id] > 0) { tonics[id]--; eps = eps > 3 ? eps - 3 : 0; }
+        return uint8(eps > 25 ? 25 : eps);
+    }
+
+
+
+    error NotOwner();
+    error BadTier();
+    error BadCount();
+    error BadStake();
+    error TierLocked();
+    error GhostPending();     // one ghost commit at a time; settle it first (settleGhost is permissionless)
+    error NoGhostCommit();
+    error SeedNotReady();     // the seed block has not been mined yet
+    error PetRetired();       // retired-to-stud: brain-mutating action or wager barred
+
+    // ---- FINISH-RELIABILITY HEALTH BADGE ---------------------------------
+    // Research proved engine skill is BIMODAL (research/photo-finish-live.md
+    // appendix): healthy-vs-healthy is ~a coin flip, healthy-vs-dud is 100-0,
+    // and there are NO intermediate speed classes. So a pet has a reliability
+    // STATE, not a speed class. We keep a rolling window of the pet's last
+    // up-to-16 REAL (non-training) finishes as a bitfield and grade it in
+    // healthOfToken(); wager entry gates on HEALTHY so a dud — a guaranteed
+    // 100-0 loss, the worst possible experience — can never be fielded.
+    // The finish window is the PET's record, so it rides with the token:
+    // keyed by tokenId, like every other read on this surface.
+    mapping(uint256 => uint16) public recentFinishBits;  // 1 = finished, bit0 = most recent
+    mapping(uint256 => uint8) public recentCount;         // saturates at 16
+
+    /// Push one real-race outcome into the rolling 16-race window: shift the
+    /// bits left (dropping the 17th-oldest, since the field is uint16), set
+    /// bit0 on a finish, and grow the count up to a cap of 16.
+    function _recordFinish(uint256 id, bool finished) internal {
+        recentFinishBits[id] = (recentFinishBits[id] << 1) | (finished ? uint16(1) : uint16(0));
+        if (recentCount[id] < 16) recentCount[id]++;
+    }
+
+    function _popcount16(uint16 x) internal pure returns (uint8 c) {
+        unchecked { for (uint16 v = x; v != 0; v &= (v - 1)) c++; }
+    }
+
+    /// Finish-reliability grade: 0 UNRATED, 1 DUD, 2 MARGINAL, 3 HEALTHY.
+    /// The window is exactly 16 bits and unused high bits are always 0, so a
+    /// full-word popcount equals "finishes among the last n races".
+    /// Thresholds follow the measured bimodality (see the note above and
+    /// research/photo-finish-live.md appendix):
+    ///   - HEALTHY needs >=4 recent races AND >=75% finished. A converged brain
+    ///     finishes ~100%, so it clears this within a handful of races; nothing
+    ///     else does.
+    ///   - DUD is the measured "more training won't fix it" state: a
+    ///     well-trained pet (>=60 train races) that keeps racing yet has NOT
+    ///     finished a single one of its last >=6. This is exactly the car that
+    ///     loses 100-0, so it must be kept out of wagers.
+    ///   - MARGINAL: it has finished at least once but hasn't proven HEALTHY.
+    ///   - UNRATED: not enough signal yet (or not a pet).
+    /// tokenId-native health grade: 0 UNRATED, 1 DUD, 2 MARGINAL, 3 HEALTHY,
+    /// 4 RETIRED (has bred — barred from racing entries; the wager/tournament
+    /// gates require exactly HEALTHY, so RETIRED is rejected there for free.
+    /// UI: treats unknown grades as unrated, acceptable this stage).
+    function healthOfToken(uint256 id) public view returns (uint8) {
+        Pet storage p = pets[id];
+        if (!p.exists) return 0;                               // not a pet
+        if (_isRetired(id)) return 4;                          // RETIRED
+        uint8 n = recentCount[id];
+        uint8 f = _popcount16(recentFinishBits[id]);          // finishes in window
+        if (n >= 4 && uint256(f) * 4 >= uint256(n) * 3) return 3;                 // HEALTHY: >=75%
+        if (n >= 6 && f == 0 && p.trainRaces >= 60) return 1;                     // DUD
+        if (f > 0) return 2;                                                       // MARGINAL
+        return 0;                                                                  // UNRATED
+    }
+
+    // ---- CORE STATE ------------------------------------------------------
+    address public owner;
+    QRaceEngine public immutable engine;
+    TrackManager public immutable tracks;
+
+    // ---- PET IDENTITY (ERC-721, fully token-keyed) -----------------------
+    // Pets are NFTs; ALL pet state AND every gameplay entrypoint key off the
+    // tokenId, so a wallet plays ANY pet it owns with no switching tx — the
+    // old activePet register + setActivePet + the address-taking wrapper layer
+    // were deleted (owner ruling: "switching becomes a tx each time + dormant
+    // pets can't be raced"). Which pet the player is "on" is a pure client
+    // choice. Every state-mutating entrypoint guards with _own(id); the
+    // commitment venues (Wagers open/accept, Tournament register, ghost
+    // commit) still SNAPSHOT the tokenId at the commitment moment, unchanged.
+    PetNFT public petNFT;
+    function setPetNFT(PetNFT n) external onlyOwner { petNFT = n; }
+
+    /// THE ownership guard: the caller must own the pet it plays. ownerOf
+    /// reverts NotMinted for a never-hatched id, and both mint paths set
+    /// pets[id].exists, so a passing check also proves the pet is real.
+    function _own(uint256 id) internal view {
+        if (petNFT.ownerOf(id) != msg.sender) revert NotOwner();
+    }
+
+    mapping(uint256 => Pet) internal pets;
+    mapping(uint8 => Tier) internal tiers;
+    uint8 public tierCount;
+    mapping(uint256 => uint16[8]) internal trophies;
+    mapping(uint256 => uint16[8]) internal bestSteps;
+    /// bitmask of tiers whose purse this pet has already collected — a
+    /// circuit is a milestone, not an income stream (keyed by tokenId)
+    mapping(uint256 => uint8) public pursePaid;
+
+    /// One win unlocks the next circuit — winning IS the milestone. Difficulty
+    /// lives in the races themselves (rival sharpness per tier), not in
+    /// stacking extra requirements on the gate.
+    uint16 public constant WINS_TO_ADVANCE = 1;
+
+    event GhostChallenge(address indexed player, uint8 tier, uint256 stake, uint16 multPct, bool won, bool paidToday);
+    event GhostCommitted(address indexed player, uint8 tier, uint256 stake, uint16 multPct, uint64 targetBlock);
+    event GhostRearmed(address indexed player, uint64 targetBlock);
+    event DailyRun(address indexed player, uint32 day, bool finished, uint8 rank);
+
+    constructor(QRaceEngine e, TrackManager tm, IERC20 cdt_) {
+        owner = msg.sender; engine = e; tracks = tm; cdt = cdt_; revDistributor = msg.sender; // replace via setRevDistributor at deploy
+    }
+
+    function today() public view returns (uint32) { return uint32(block.timestamp / 1 days); }
+
+    // ---- ADMIN -----------------------------------------------------------
+    function setPetPrice(uint256 p) external onlyOwner { petPrice = p; }
+    function setRevDistributor(address to) external onlyOwner { revDistributor = to; }
+    /// let another game contract (e.g. Wagers escrow) mint/burn BYTES
+    function setTokenMinter(address m, bool ok) external onlyOwner { token.setMinter(m, ok); }
+
+    function setTier(uint8 idx, Tier calldata t) external onlyOwner {
+        tiers[idx] = t;
+        (,, uint16 par,,,) = tracks.getTrack(t.trackId);
+        tiers[idx].par = par;
+        if (idx + 1 > tierCount) tierCount = idx + 1;
+    }
+
+    /// On-chain rival training: batched training races so rivals learn through
+    /// the exact same engine path the player uses (no cross-engine drift).
+    function trainRival(uint8 tierIdx, uint8 rivalSlot, uint16 count, uint32 seedBase, uint8 epsPct) external onlyOwner {
+        Tier storage t = tiers[tierIdx];
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = t.rivalIds[rivalSlot];
+        for (uint16 r; r < count; r++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.training = true;
+            cfg.epsPct = epsPct;
+            cfg.decay = true;
+            cfg.raceEps = new uint8[](0);
+            unchecked { cfg.seed = seedBase + uint32(r) * 137; }
+            cfg.alphaPpm = 100_000;
+            cfg.tierTag = tierIdx;
+            engine.runRace(address(uint160(ids[0])), ids, t.trackId, cfg);
+        }
+    }
+
+    // ---- PET -------------------------------------------------------------
+    /// Caller must approve `petPrice` of CDT to this contract first. Mints a
+    /// fresh pet NFT (tokenId from 1). A wallet may hold a whole stable —
+    /// each createPet mints one more token, all playable directly by id.
+    /// NO BYTES grant on hatch (owner ruling — see the START_BYTES note up
+    /// top): the pet earns its first BYTES on the track.
+    function createPet(string calldata name) external returns (uint256 id) {
+        if (petPrice > 0) require(cdt.transferFrom(msg.sender, revDistributor, petPrice), "cdt");
+        id = petNFT.mint(msg.sender);
+        Pet storage p = pets[id];
+        p.exists = true;
+        p.name = name;
+        p.paintsOwned = 1;
+        p.fedTs = uint64(block.timestamp);
+        p.seedBase = mix(uint32(id), 0xC0FFEE);
+    }
+
+    // ---- BREEDING (stage 3; src/Breeding.sol owns all breeding state) -----
+    /// The Breeding contract: sole caller of initBredPet, and the single source
+    /// of truth for retirement (read via IBreedingReg at the two gates).
+    address public breeding;
+    function setBreeding(address b) external onlyOwner { breeding = b; }
+
+    /// True if the token has bred at least once — retired from RACING entries
+    /// (league/wagers/tournaments) but still breedable/scoutable forever.
+    function _isRetired(uint256 id) internal view returns (bool) {
+        return breeding != address(0) && IBreedingReg(breeding).retired(id);
+    }
+
+    /// Hatch a BRED child — Breeding.breed's mint hook. Mirrors createPet minus
+    /// the CDT fee (Breeding charges its own, routed to the revDistributor)
+    /// and minus the name (EIP-170 squeeze — the child is born unnamed; the
+    /// owner names it via rename()). PocketGP is the PetNFT's root minter, so
+    /// minting HERE spares a whole setPetMinter admin surface. The child is
+    /// flagged `bred`, which switches it to the cooled training schedule.
+    /// With gameplay token-keyed there is no "becomes active" concept anymore:
+    /// the child is simply owned, playable by its id like any other pet.
+    function initBredPet(address owner_) external returns (uint256 id) {
+        if (msg.sender != breeding) revert NotOwner();
+        id = petNFT.mint(owner_);
+        Pet storage p = pets[id];
+        p.exists = true;
+        p.paintsOwned = 1;
+        p.fedTs = uint64(block.timestamp);
+        p.seedBase = mix(uint32(id), 0xB4ED);
+        p.bred = true;
+    }
+
+    function rename(uint256 id, string calldata name) external { _own(id); pets[id].name = name; }
+
+    /// Feeding refreshes satiation. Never required to play — a hungry runner
+    /// just drives with shakier paws (higher race epsilon).
+    function feed(uint256 id) external {
+        _own(id);
+        Pet storage p = pets[id];
+        token.burn(msg.sender, SNACK_PRICE[p.upgrades[0]]);
+        p.fedTs = uint64(block.timestamp);
+    }
+
+    /// kind: 0 snack (satiation), 1 focus, 2 tutor
+    function buyUpgrade(uint256 id, uint8 kind) external {
+        _own(id);
+        Pet storage p = pets[id];
+        uint8 lvl = p.upgrades[kind];
+        uint256 cost;
+        if (kind == 0) { if (lvl >= 2) revert BadCount(); cost = SNACK_UPG_COST[lvl]; }
+        else if (kind == 1) { if (lvl >= 3) revert BadCount(); cost = FOCUS_COST[lvl]; }
+        else { if (lvl >= 3) revert BadCount(); cost = TUTOR_COST[lvl]; }
+        token.burn(msg.sender, cost);
+        p.upgrades[kind] = lvl + 1;
+    }
+
+    function buyPaint(uint256 id, uint8 idx) external {
+        _own(id);
+        if (idx >= NUM_PAINTS) revert BadCount();
+        Pet storage p = pets[id];
+        if (p.paintsOwned & (uint16(1) << idx) == 0) {
+            token.burn(msg.sender, PAINT_PRICE);
+            p.paintsOwned |= uint16(1) << idx;
+        }
+        p.paint = idx;
+    }
+
+    // ---- MOOD ------------------------------------------------------------
+    /// mood level 1..4: grumpy (starving), peckish, happy, pumped.
+    /// Purely hunger + streak; nothing here ever gates an action.
+    function _moodLevel(Pet storage p) internal view returns (uint8 lvl) {
+        uint64 satiation = SATIATION[p.upgrades[0]];
+        uint64 since = uint64(block.timestamp) - p.fedTs;
+        if (since < satiation) lvl = p.streak >= 2 ? 4 : 3;
+        else if (since < 2 * satiation) lvl = 2;
+        else lvl = 1;
+    }
+    /// race-day nerves: mood epsilon x focus chip; a starving engine coughs
+    function _raceEpsPct(Pet storage p) internal view returns (uint8) {
+        uint8 lvl = _moodLevel(p);
+        uint32 base = lvl == 4 ? 2 : lvl == 3 ? 3 : lvl == 2 ? 7 : 12;
+        uint32 eps = base * FOCUS_MULT_PCT[p.upgrades[1]] / 100;
+        if (lvl == 1) eps += 4;
+        if (eps > 20) eps = 20;
+        return uint8(eps);
+    }
+    /// A BRED pet trains at this flat epsilon instead of the fresh ramp.
+    /// MEASURED (docs/BREEDING-DESIGN.md): an inherited brain is CORRUPTED by
+    /// the 90% restart (100%-inheritance children fell from 88% race-ready to
+    /// 0-25% after "training"), while the cooled regime is non-corrupting
+    /// (molt.js Q1: 0/3 converged brains broke at eps=15%). The design band is
+    /// 15-20%; 20 takes the top of it so the child still explores enough to
+    /// fill the 60% of rows the young-brain discount dropped.
+    uint8 internal constant BRED_TRAIN_EPS = 20;
+
+    /// training epsilon schedule: 90% cooling to 15% as lifetime runs accrue.
+    /// Bred pets skip the ramp entirely — they start COOLED (see above).
+    function _trainEpsPct(Pet storage p) internal view returns (uint8) {
+        if (p.bred) return BRED_TRAIN_EPS;
+        uint256 drop = uint256(p.trainRaces) * 4 / 10;
+        return uint8(drop >= 75 ? 15 : 90 - drop);
+    }
+
+    // ---- TRAINING --------------------------------------------------------
+    uint16 public constant MAX_TRAIN_BATCH = 20;
+
+    /// Bulk practice: run `count` training races in ONE transaction, rotating
+    /// over every unlocked circuit up to `tierIdx`. Rotation matters — drilling
+    /// a single track makes a pet FORGET the earlier ones.
+    function trainBatch(uint256 id, uint8 tierIdx, uint16 count) external returns (uint16 finishes) {
+        _own(id); _notCommitted(id);
+        // A retired stud's brain is FROZEN forever (see clearHead): training
+        // exists only to mutate the Q-table, so on a frozen brain it is a pure
+        // gas-burning no-op. Revert loudly instead of silently doing nothing.
+        if (_isRetired(id)) revert PetRetired();
+        if (tierIdx >= tierCount) revert BadTier();
+        if (count == 0 || count > MAX_TRAIN_BATCH) revert BadCount();
+        if (!_tierUnlocked(id, tierIdx)) revert TierLocked();
+        uint8 n;
+        uint8[] memory rot = new uint8[](uint256(tierIdx) + 1);
+        for (uint8 i; i <= tierIdx; i++) if (_tierUnlocked(id, i)) rot[n++] = i;
+        for (uint16 k; k < count; k++) {
+            (, bool fin,) = _trainOnce(id, rot[k % n]);
+            if (fin) finishes++;
+        }
+    }
+
+    /// One hands-off training race. Unlimited — practice is never paywalled.
+    function train(uint256 id, uint8 tierIdx) external {
+        _own(id); _notCommitted(id);
+        if (_isRetired(id)) revert PetRetired();   // frozen brain — see trainBatch
+        if (tierIdx >= tierCount) revert BadTier();
+        if (!_tierUnlocked(id, tierIdx)) revert TierLocked();
+        _trainOnce(id, tierIdx);
+    }
+
+    function _trainOnce(uint256 id, uint8 tierIdx) internal returns (uint8 rank, bool finished, uint16 steps) {
+        Pet storage p = pets[id];
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;   // engine brain is keyed by tokenId — training writes this pet's Q-table
+        QRaceEngine.RaceCfg memory cfg;
+        cfg.training = true;
+        cfg.epsPct = _trainEpsPct(p);
+        cfg.decay = true;
+        cfg.raceEps = new uint8[](0);
+        unchecked { cfg.seed = p.seedBase + p.trainRaces * 137; }
+        cfg.alphaPpm = ALPHA_PPM[p.upgrades[2]];
+        cfg.tierTag = tierIdx;
+        (rank, finished, steps) = engine.runRace(msg.sender, ids, tiers[tierIdx].trackId, cfg);
+        p.trainRaces++;
+        _trainGhost(tiers[tierIdx].trackId, tierIdx);
+    }
+
+    /// The Ghost learns from every training race anyone runs.
+    /// The evolving-boss pack. When set, every community training race feeds a
+    /// pack member (round-robin) instead of the single legacy ghost, and
+    /// challenges fight the pack's current CHAMPION. Molting (cull worst,
+    /// breed from the two best, probation-test the child) is permissionless in
+    /// GhostPack once its cadence is reached.
+    GhostPack public ghostPack;
+    function setGhostPack(GhostPack gp) external onlyOwner { ghostPack = gp; }
+
+    /// The brain a challenger actually fights: pack champion when the pack is
+    /// live, else the legacy single ghost.
+    function ghostOpponent() public view returns (uint256) {
+        return address(ghostPack) == address(0) ? GHOST_ID : ghostPack.championId();
+    }
+
+    function _trainGhost(uint256 trackId, uint8 tierIdx) internal {
+        if (address(ghostPack) != address(0)) {
+            ghostPack.absorb(trackId, tierIdx);
+            ghostRaces++;
+            return;
+        }
+        uint256[] memory gids = new uint256[](1);
+        gids[0] = GHOST_ID;
+        QRaceEngine.RaceCfg memory gcfg;
+        gcfg.training = true;
+        gcfg.epsPct = ghostRaces > 200 ? 20 : 60;
+        gcfg.decay = true;
+        gcfg.raceEps = new uint8[](0);
+        unchecked { gcfg.seed = uint32(0x60570000) + ghostRaces * 137; }
+        gcfg.alphaPpm = 100_000;
+        gcfg.tierTag = tierIdx;
+        engine.runRace(address(uint160(GHOST_ID)), gids, trackId, gcfg);
+        ghostRaces++;
+    }
+
+    // ---- THE GHOST -------------------------------------------------------
+    /// Ghost challenges are TWO transactions (commit, then settle) because the
+    /// engine is deterministic given a seed and every brain is public state: a
+    /// single-tx challenge seeded from mix() could be simulated off-chain and
+    /// submitted only on winning seeds. That turns the first-win-of-day payout
+    /// into a guaranteed daily faucet (stake * 180% on demand) and the decay
+    /// multiplier never bites, because losing tries are simply never sent.
+    /// Committing burns the stake and fixes a FUTURE block whose hash seeds the
+    /// race — the outcome is unknowable while the stake goes at risk. Same
+    /// scheme Wagers already uses for PvP.
+    struct GhostCommit {
+        uint256 stake;
+        uint256 opponentId;   // champion snapshotted at commit — a mid-flight molt must not swap the matchup
+        uint64 targetBlock;   // blockhash(targetBlock) seeds the race
+        uint16 multPct;       // payout rate locked at commit: the burn IS the try
+        uint8 tierIdx;
+        bool pending;
+        // The PLAYER's brain, snapshotted at commit: the explicit tokenId the
+        // player committed with. Settle races THIS id, never anything resolved
+        // at settle time, so what raced is what was committed — a multi-pet
+        // wallet cannot swap in a different owned brain once the seed is known.
+        uint256 playerId;
+    }
+    uint256 public constant GHOST_SETTLE_DELAY = 4;   // blocks between commit and seed
+    mapping(address => GhostCommit) public ghostCommits;
+
+    /// Commit phase. Burns the stake, fixes the seed block, does NOT race.
+    /// One commit at a time per player wallet: settleGhost is permissionless,
+    /// so a pending commit can always be cleared by anyone. The committed PET
+    /// is frozen (see _notCommitted) but the wallet's OTHER pets play freely.
+    function challengeGhost(uint256 id, uint8 tierIdx, uint256 stake) external {
+        _own(id);
+        if (tierIdx >= tierCount) revert BadTier();
+        if (!_tierUnlocked(id, tierIdx)) revert TierLocked();
+        if (stake == 0 || stake > MAX_STAKE) revert BadStake();
+        if (ghostCommits[msg.sender].pending) revert GhostPending();
+        uint16 multPct = ghostMultPct(msg.sender);
+        ghostTriesToday[today()][msg.sender]++;
+        // Retired pets keep ghost access as a FUN exhibition (race your stud vs
+        // the champion) but are economically INERT: no stake at risk and no
+        // payout at settle. A wager needs a payout path — with none, we don't
+        // let them stake (same principle as the blocked wagered daily).
+        if (!_isRetired(id)) token.burn(msg.sender, stake);   // the stake is at risk every attempt
+        uint64 target = uint64(block.number + GHOST_SETTLE_DELAY);
+        ghostCommits[msg.sender] = GhostCommit({
+            stake: stake,
+            opponentId: ghostOpponent(),   // the pack champion once the pack is live
+            targetBlock: target,
+            multPct: multPct,
+            tierIdx: tierIdx,
+            pending: true,
+            playerId: id   // _own just proved this is the caller's real pet
+        });
+        brainCommitted[id] = true;   // freeze THIS brain until settle
+        emit GhostCommitted(msg.sender, tierIdx, stake, multPct, target);
+    }
+
+    /// Reveal phase. Permissionless so a player who sees a losing seed cannot
+    /// stall the result away. If the seed block has aged out of the EVM's
+    /// 256-block blockhash window (blockhash() returns 0 — a constant, farmable
+    /// seed), re-arm to a fresh future block instead of racing on zero or
+    /// bricking the commit.
+    function settleGhost(address player) external returns (bool settled, bool won) {
+        GhostCommit storage c = ghostCommits[player];
+        if (!c.pending) revert NoGhostCommit();
+        if (block.number <= c.targetBlock) revert SeedNotReady();
+        bytes32 bh = blockhash(c.targetBlock);
+        if (bh == bytes32(0)) {
+            c.targetBlock = uint64(block.number + GHOST_SETTLE_DELAY);
+            emit GhostRearmed(player, c.targetBlock);
+            return (false, false);
+        }
+
+        // Race the tokenId SNAPSHOTTED AT COMMIT — the raced brain was fixed at
+        // the commitment moment, and brainCommitted[] froze its Q-table (from
+        // ANY wallet, so even a mid-flight transfer cannot mutate it) until now.
+        uint256 pid = c.playerId;
+        uint256[] memory ids = new uint256[](2);
+        ids[0] = pid;
+        ids[1] = c.opponentId;
+        uint8[] memory eps = new uint8[](2);
+        eps[0] = _epsWithConditions(pid, false, false);
+        eps[1] = 3 + weatherPct();
+
+        QRaceEngine.RaceCfg memory cfg;
+        cfg.training = false;
+        cfg.raceEps = eps;
+        // keccak, not mix(): mix() folds in same-block values the tx sender can
+        // grind. Here every input was fixed at commit except bh; the player
+        // address decorrelates two settles sharing a target block.
+        cfg.seed = uint32(uint256(keccak256(abi.encodePacked(bh, player))));
+        cfg.tierTag = c.tierIdx;
+        cfg.duelGame = 1; // D17 Lane Blotto
+        // A retired pet's brain is FROZEN: training==false already pins its
+        // movement Q-table; bit 0 (the subject, ids[0]==pid) freezes the duel
+        // (Blotto) brain too, so a venue run never mutates the stud product.
+        if (_isRetired(pid)) cfg.noLearnMask = 1;
+        (uint8 rank,,) = engine.runRace(player, ids, tiers[c.tierIdx].trackId, cfg);
+        settled = true;
+        won = rank == 0;
+
+        uint32 d = today();
+        uint256 stake = c.stake;
+        uint16 multPct = c.multPct;
+        uint8 tierIdx = c.tierIdx;
+        delete brainCommitted[pid];   // the commit resolved — thaw the brain
+        delete ghostCommits[player];
+
+        if (won) {
+            ghostWins[player]++;
+            // Retired pets earn ZERO. Do NOT mint and do NOT consume the
+            // wallet's once-a-day payout slot: a real (non-retired) pet in the
+            // same wallet must still be able to collect it later.
+            if (!_isRetired(pid) && !ghostPaidToday[d][player]) {
+                ghostPaidToday[d][player] = true;
+                token.mint(player, stake * multPct / 100);
+            }
+        } else ghostLosses[player]++;
+        emit GhostChallenge(player, tierIdx, stake, multPct, won, ghostPaidToday[d][player]);
+    }
+
+    modifier onlyOwner() { if (msg.sender != owner) revert NotOwner(); _; }
+    /// The race outcome is deterministic in (seed, both brains). Once the seed
+    /// block is mined its hash is public, so if the player could still mutate
+    /// the COMMITTED Q-table before settlement they could re-simulate after
+    /// every perturbation (train/clearHead), and settle only when the known
+    /// seed wins — restoring exactly the exploit the commit removed. So THAT
+    /// pet's brain is frozen while its ghost commit is pending — keyed by
+    /// tokenId, so it holds across transfers, while the wallet's other pets
+    /// play freely. Settlement is permissionless and at most
+    /// GHOST_SETTLE_DELAY+1 blocks away, so the freeze is momentary.
+    mapping(uint256 => bool) public brainCommitted;
+    function _notCommitted(uint256 id) internal view {
+        if (brainCommitted[id]) revert GhostPending();
+    }
+
+    Bytes public token;
+    function setToken(Bytes t) external onlyOwner { token = t; }
+
+    DailyMaze public daily;
+    function setDaily(DailyMaze d_) external onlyOwner { daily = d_; }
+    // dailyTrackOf stays for the UI; the other DailyMaze passthroughs
+    // (rollDailyMaze/lastDailyAlias/MAX_*) were dropped for EIP-170 headroom —
+    // call them on `daily` directly (its whole surface is public).
+    function dailyTrackOf(uint32 d) external view returns (uint256) { return daily.dailyTrackOf(d); }
+
+    /// Optional wager on the daily, ON TOP of the flat reward. Stake is burned;
+    /// finishing pays it back at the same decaying rate the Ghost uses, so the
+    /// static earning and the gamble are independent choices.
+    mapping(uint32 => mapping(address => uint16)) public dailyTriesToday;
+    function dailyMultPct(address who) public view returns (uint16) {
+        return _decayMult(dailyTriesToday[today()][who]);
+    }
+
+    function runDailyWagered(uint256 id, uint256 stake) external returns (bool finished, uint16 steps) {
+        _own(id);
+        // Retired pets are barred from the WAGERED daily outright: a wager needs
+        // a payout path and retirees earn nothing, so we don't let them stake
+        // (the FREE runDaily stays open as their exhibition run).
+        if (_isRetired(id)) revert PetRetired();
+        if (stake == 0 || stake > MAX_STAKE) revert BadStake();
+        uint32 d = today();
+        uint16 multPct = dailyMultPct(msg.sender);
+        dailyTriesToday[d][msg.sender]++;
+        token.burn(msg.sender, stake);
+        (finished, steps) = _runDaily(id);
+        if (finished) token.mint(msg.sender, stake * multPct / 100);
+    }
+
+    function runDaily(uint256 id) external returns (bool finished, uint16 steps) { _own(id); return _runDaily(id); }
+    function _runDaily(uint256 id) internal returns (bool finished, uint16 steps) {
+        uint32 d = today();
+        uint256 trackId = daily.rollDailyMaze();
+
+        uint256[] memory ids = new uint256[](2);
+        ids[0] = id;
+        ids[1] = ghostOpponent();   // the pack champion once the pack is live
+        uint8[] memory eps = new uint8[](2);
+        eps[0] = _epsWithConditions(id, false, false);
+        eps[1] = 3 + weatherPct();
+
+        QRaceEngine.RaceCfg memory cfg;
+        cfg.training = false;
+        cfg.raceEps = eps;
+        cfg.seed = mix(uint32(d), uint32(uint256(uint160(msg.sender))));
+        cfg.tierTag = 200; // daily marker for the UI
+        cfg.duelGame = 1; // D17 Lane Blotto
+        bool ret = _isRetired(id);
+        if (ret) cfg.noLearnMask = 1;   // freeze the retiree's duel brain (movement Q already frozen by training==false)
+        (uint8 rank, bool fin, uint16 st) = engine.runRace(msg.sender, ids, trackId, cfg);
+        finished = fin; steps = st;
+        // Real, non-training race PocketGP ran for the player -> feed the
+        // finish-reliability window (training explores on purpose and never
+        // counts). See healthOfToken() and the wager gate.
+        _recordFinish(id, fin);
+        // Attempt as often as you like; the reward lands once a day, on the
+        // first finish. Beating the Ghost on it pays double. Retired pets earn
+        // ZERO and do NOT consume the wallet's once-a-day slot (a real pet in
+        // the same wallet must still be able to claim it).
+        if (fin && !ret && !dailyClaimed[d][msg.sender]) {
+            dailyClaimed[d][msg.sender] = true;
+            token.mint(msg.sender, rank == 0 ? DAILY_REWARD * 2 : DAILY_REWARD);
+        }
+        emit DailyRun(msg.sender, d, fin, rank);
+    }
+
+    /// Roughly 1 brain in 5 converges to a confident WRONG policy (a stable
+    /// loop) that more training cannot escape — measured, see README. Rather
+    /// than leave a player with a permanently broken pet, this wipes the
+    /// Q-table and restarts the exploration schedule. Free: the player already
+    /// paid for the training that failed.
+    function clearHead(uint256 id) external {
+        _own(id); _notCommitted(id);
+        // NEVER wipe a retired stud's brain. A stud is a purchasable PRODUCT and
+        // its brain IS the bloodline (breedBrains inherits the Q-table): wiping
+        // it would rug buyers who valued the lineage on that brain. Same brain-
+        // freeze invariant as the ghost commit-reveal, extended permanently.
+        if (_isRetired(id)) revert PetRetired();
+        Pet storage p = pets[id];
+        engine.resetBrain(id);
+        p.trainRaces = 0;
+        // A fresh start also wipes the finish record: the reliability badge
+        // described the OLD brain, which no longer exists.
+        recentFinishBits[id] = 0;
+        recentCount[id] = 0;
+        // The cooled schedule exists to protect an INHERITED brain; after a
+        // wipe there is nothing left to protect, so the pet returns to the
+        // fresh 90% ramp (a flat 20% on an empty Q-table would never converge).
+        p.bred = false;
+        unchecked { p.seedBase = mix(p.seedBase, 0x5EED); }
+    }
+
+    // ------------------------------------------------------------ racing
+    function _tierUnlocked(uint256 id, uint8 tierIdx) internal view returns (bool) {
+        if (tierIdx == 0) return true;
+        return trophies[id][tierIdx - 1] >= WINS_TO_ADVANCE;
+    }
+
+    // unlockProgress (the "what is still missing" UI helper) moved to
+    // PetLens.sol for EIP-170 headroom — it re-derives from getProgress/getTier.
+
+    function race(uint256 id, uint8 tierIdx, uint32 seed) external { _own(id); _race(id, tierIdx, seed, false, false); }
+    function raceWithItems(uint256 id, uint8 tierIdx, uint32 seed, bool useTonic, bool useTread) external { _own(id); _race(id, tierIdx, seed, useTonic, useTread); }
+    function _race(uint256 id, uint8 tierIdx, uint32 seed, bool useTonic, bool useTread) internal {
+        if (tierIdx >= tierCount) revert BadTier();
+        // Retire-to-breed (stage 3): a parent leaves the LEAGUE on first breed.
+        // Wagers/Tournament are gated by healthOfToken == HEALTHY (RETIRED != 3).
+        if (_isRetired(id)) revert TierLocked();
+        if (!_tierUnlocked(id, tierIdx)) revert TierLocked();
+        Tier storage t = tiers[tierIdx];
+        Pet storage p = pets[id];
+        if (t.entry > 0) token.burn(msg.sender, uint256(t.entry));
+
+        uint256[] memory ids = new uint256[](4);
+        ids[0] = id;   // this pet's tokenId-keyed brain races
+        ids[1] = t.rivalIds[0]; ids[2] = t.rivalIds[1]; ids[3] = t.rivalIds[2];
+        uint8 w = weatherPct();
+        uint8[] memory eps = new uint8[](4);
+        eps[0] = _epsWithConditions(id, useTonic, useTread);
+        eps[1] = t.rivalEpsPct + w; eps[2] = t.rivalEpsPct + w; eps[3] = t.rivalEpsPct + w;
+
+        QRaceEngine.RaceCfg memory cfg;
+        cfg.training = false;
+        cfg.raceEps = eps;
+        cfg.seed = mix(seed, uint32(p.races) | 0x8000_0000);
+        cfg.tierTag = tierIdx;
+        cfg.contentionMode = t.contentionMode; // D14
+        cfg.duelGame = 1; // D17 Lane Blotto: every game duel is Blotto, first to 3 lanes
+        (uint8 rank, bool finished, uint16 steps) = engine.runRace(msg.sender, ids, t.trackId, cfg);
+
+        // Real, non-training race PocketGP ran for the player -> feed the
+        // finish-reliability window (training never counts). See healthOfToken().
+        _recordFinish(id, finished);
+
+        // A circuit pays for WINNING it, once. Placing 2nd pays nothing — and
+        // critically, a loss must not CONSUME the payout: paying out on any
+        // finish meant a player whose first race came 3rd collected 5 BYTES and
+        // could never earn the 25 for actually winning.
+        uint8 mask = uint8(1) << tierIdx;
+        if (rank == 0 && pursePaid[id] & mask == 0) {
+            pursePaid[id] |= mask;
+            token.mint(msg.sender, uint256(t.purse[0]));
+        }
+        p.races++;
+        if (rank == 0) {
+            p.wins++;
+            p.streak++;
+            trophies[id][tierIdx]++;
+        } else {
+            p.streak = 0;
+        }
+        if (finished && (bestSteps[id][tierIdx] == 0 || steps < bestSteps[id][tierIdx])) {
+            bestSteps[id][tierIdx] = steps;
+        }
+        // Standings leaderboard stays wallet-addressed this stage.
+        if (finished && address(standings) != address(0)) standings.submit(tierIdx, msg.sender, steps);
+    }
+
+    function mix(uint32 a, uint32 b) internal view returns (uint32 x) {
+        unchecked {
+            x = a ^ b ^ uint32(uint256(blockhash(block.number - 1))) ^ uint32(block.timestamp);
+            x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16;
+        }
+    }
+
+    /// Best-time boards live in their own contract for EIP-170 headroom.
+    Standings public standings;
+    function setStandings(Standings s_) external onlyOwner { standings = s_; }
+
+    mapping(address => uint32) public ghostWins;
+    mapping(address => uint32) public ghostLosses;
+
+    // ------------------------------------------------------------ views
+    /// tokenId-native raw pet record. Rides with the token, so a buyer reads
+    /// the pet they now own directly by id. Derived fields (mood/eps/
+    /// satiation) are served by PetLens.getPetCard — the rich card was moved
+    /// OUT of here (with the whole address-keyed view layer) for EIP-170
+    /// headroom. Returning the struct keeps PocketGP small (a flat 16-tuple
+    /// both blows the via_ir stack and the code-size limit).
+    function getPetByToken(uint256 id) external view returns (Pet memory) {
+        return pets[id];
+    }
+
+    // NOTE: ownerOfToken / raceEpsOfToken / scoutableToken / getPetCard /
+    // unlockProgress live in PetLens.sol (EIP-170 headroom — each is a pure
+    // re-derivation from getPetByToken + the scoutingOptOut mapping + petNFT).
+    // Wagers/Tournament/Workshop and the UI read them there.
+
+    // ---- SCOUTING CONSENT ------------------------------------------------
+    // Car fielding (Wagers/Tournament) lets a scout race someone else's brain
+    // for a revenue split. Fielding a brain in a NON-training race never writes
+    // its Q-table, so it cannot be damaged — but an owner may still want to
+    // opt out of being scouted. We store the INVERSE so the default (a fresh
+    // pet, never having called setScoutable) is scoutable with no action.
+    mapping(uint256 => bool) public scoutingOptOut;
+    /// Opt one of the caller's pets in/out of being scouted (keyed by tokenId).
+    function setScoutable(uint256 id, bool allowed) external { _own(id); scoutingOptOut[id] = !allowed; }
+
+    /// exposed for Wagers, so a PvP match races the same track as the tier
+    function tierTrack(uint8 tierIdx) external view returns (uint256) { return tiers[tierIdx].trackId; }
+
+    /// The dedicated 2-car duel track for PvP wagers. The tier tracks are 4-car
+    /// (single/quad start); a head-to-head wager wants a purpose-built 2-start
+    /// twin track (TWINFORK — 65.9% faster-brain wins vs 59.7% on the shipped
+    /// TWINSTART, research/track-authoring-rules.md). Unset (max) => Wagers
+    /// falls back to the tier track, so nothing changes until the deploy wires
+    /// it. Track id 0 is a valid track, hence the max sentinel rather than 0.
+    uint256 private _duelTrack = type(uint256).max;
+    function duelTrack() external view returns (uint256) { return _duelTrack; }
+    function setDuelTrack(uint256 id) external onlyOwner { _duelTrack = id; }
+
+    function getProgress(uint256 id) external view returns (uint16[8] memory tro, uint16[8] memory best) {
+        return (trophies[id], bestSteps[id]);
+    }
+
+    function getTier(uint8 idx)
+        external view
+        returns (uint256 trackId, uint32 entry, uint32[4] memory purse, uint8 rivalEpsPct, uint256[3] memory rivalIds)
+    {
+        Tier storage t = tiers[idx];
+        return (t.trackId, t.entry, t.purse, t.rivalEpsPct, t.rivalIds);
+    }
+}
