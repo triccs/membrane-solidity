@@ -102,6 +102,7 @@ const RPC = (() => {
   const DAILY_REWARD = 40;
   const MAX_STAKE = 500;
   const GHOST_MULT_START_PCT = 180, GHOST_MULT_STEP_PCT = 20, GHOST_MULT_FLOOR_PCT = 100;
+  const GHOST_SETTLE_DELAY = 4;   // mirrors PocketGP.GHOST_SETTLE_DELAY (re-arm stride)
   const PET_PRICE_CDT = 3;
   const DEMO_ADDR = '0xDEC0DE0000000000000000000000000000000001';
   const ZERO_ADDR = '0x' + '0'.repeat(40);
@@ -1263,6 +1264,18 @@ const RPC = (() => {
     }
   }
 
+  // GhostRearmed(address indexed player, uint64 targetBlock) — same topic0 a
+  // real node emits (cast keccak "GhostRearmed(address,uint64)"), so ui/app.js
+  // decodes demo and live settle receipts with one code path.
+  const GHOST_REARMED_TOPIC = '0x7b5b0a5aef9cf00d9127a76c6cac57f032ee7dfb203407339fb3b5b15d0d6137';
+  function ghostRearmedReceipt(targetBlock) {
+    const pad = (v) => BigInt(v).toString(16).padStart(64, '0');
+    return {
+      status: '0x1',
+      logs: [{ address: ADDR.game, topics: [GHOST_REARMED_TOPIC, '0x' + pad(DEMO_ADDR)], data: '0x' + pad(targetBlock) }],
+    };
+  }
+
   function send(to, selector, types, args) {
     switch (selector) {
       case SEL.createPet:
@@ -1354,6 +1367,17 @@ const RPC = (() => {
       case SEL.settleGhost: {
         const c = S.ghostCommit;
         if (!c || !c.pending) throw new Error('no ghost commit');
+        // Aged-out seed. The demo has no real blocks, so expiry is injected
+        // (RPC._demo.expireGhostSeed()); the branch mirrors PocketGP.settleGhost
+        // — commit stays pending on a NEW targetBlock — INCLUDING the
+        // GhostRearmed receipt log a real node would carry, so ui/app.js runs
+        // the identical decode path in demo and live modes.
+        if (c.seedExpired) {
+          c.seedExpired = false;
+          c.targetBlock = (c.targetBlock || 0) + GHOST_SETTLE_DELAY;
+          save();
+          return ghostRearmedReceipt(c.targetBlock);
+        }
         // the COMMITTED pet races — even if the client played another pet since
         if (c.petToken && Number(c.petToken) !== Number(S.activeToken)) swapActive(Number(c.petToken));
         const d = dayIndex();
@@ -1732,6 +1756,12 @@ const RPC = (() => {
         const res = ENGINE.simulateRace(TRACKS[tierIdx], entrants, { training: false, raceEpsilons: eps, seed: rnd32() });
         S.lastRace = encodeRace(res, tierIdx, false, ids);   // in-memory only; never persisted
         return true;
+      },
+      // Mark the pending ghost commit's seed as aged-out so the NEXT settle
+      // re-arms (with its GhostRearmed receipt log) instead of racing — the
+      // only way to exercise the re-arm UX on a backend with no blocks.
+      expireGhostSeed() {
+        if (S.ghostCommit && S.ghostCommit.pending) { S.ghostCommit.seedExpired = true; save(); }
       },
     },
   };
