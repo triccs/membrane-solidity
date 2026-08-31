@@ -488,9 +488,20 @@ goal compass does not pay off as a state feature *or* as a reward potential.
 ## Tests
 
 ```sh
-forge test                              # parity, BFS, learning, game flow, play-by-play invariants
+forge test                              # regression suite: parity, BFS, learning, game flow, play-by-play invariants
+FOUNDRY_PROFILE=sims forge test         # research-sim harnesses (test/*Sim.t.sol) — run explicitly when doing research
 python3 scripts/check-demo-parity.py    # demo JS mirror still matches PocketGP.sol constants
 ```
+
+The `test/*Sim.t.sol` files are research harnesses, not regression tests (their
+headers say so): multi-billion-gas measurement runs (FairnessSim ~14.6B,
+LineSpreadVenturi ~9.4B) that answer design questions and assert only loose
+sanity bounds. They are excluded from the default `forge test` via
+`no_match_path` in `foundry.toml` so the regression run stays fast and
+deterministic — the combined parallel run occasionally failed LineSpread
+setUp with `BadTrack("no start")` (never reproducible in isolation; resource
+pressure from the sims is the suspected cause). The `sims` profile
+re-includes exactly those files.
 
 The demo hand-mirrors the game constants, so nothing stops it drifting from the
 contracts. `check-demo-parity.py` compares the two and carries a `--self-test`
