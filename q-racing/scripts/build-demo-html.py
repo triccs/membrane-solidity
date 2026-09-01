@@ -26,6 +26,12 @@ TOOLBAR_CSS = """  #demoBar { position: fixed; bottom: 0; left: 0; right: 0; bac
   #app { padding-bottom: 70px; }
 </style>"""
 
+BANNER_HTML = """</header>
+
+  <div id="demoBanner" style="background:#241f10;border-bottom:1px solid #2a3768;color:#ffc94d;font:700 11px/1.7 ui-monospace,monospace;letter-spacing:.18em;text-transform:uppercase;text-align:center;padding:5px 10px;border-radius:8px;margin-bottom:10px">
+    Demo — this world runs in your browser. Bytes and pets here are practice values; the real game mints them on-chain.
+  </div>"""
+
 TOOLBAR_HTML = """<div id="demoBar">
   <span class="lbl">Demo tools</span>
   <button id="dWarp">⏩ +30 min (get hungry)</button>
@@ -58,6 +64,7 @@ def main():
     h = h.replace("POCKET GP · on-chain", "POCKET GP · demo")
     h = h.replace("connecting to anvil", "booting local engine")
     h = h.replace("</style>", TOOLBAR_CSS, 1)
+    h = h.replace("</header>", BANNER_HTML, 1)
     h = h.replace("</body>", TOOLBAR_HTML)
 
     DST.write_text(h)
