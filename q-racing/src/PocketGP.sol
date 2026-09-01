@@ -770,10 +770,15 @@ contract PocketGP {
         address player = _own(id);
         return _runDaily(id, player);
     }
-    // `player` is the resolved OWNER. Every identity/limit/reward here keys off
-    // it, not msg.sender — including the RACE SEED, which is now derived from the
-    // owner address, so a burner cannot grind fresh daily seeds by rotating
-    // burner keys; the daily outcome is fixed per (day, owner) exactly as before.
+    // `player` is the resolved OWNER; every identity/limit/reward keys off it,
+    // not msg.sender. The RACE SEED, by contrast, is deliberately OWNER-FREE: a
+    // pure function of (day, the day's maze id) — see previewDailySeed — so ONE
+    // shared daily seed feeds EVERY player's race. Same maze, same dice for all;
+    // the only differentiator is each pet's trained brain (plus mood/item
+    // inputs, and the engine's own tokenId-keyed exploration). Because the seed
+    // omits blockhash/timestamp, retrying the same day reproduces the identical
+    // race — the outcome is decided by the brain, not by an independent random
+    // roll each attempt (the ~10% finish rate the folded-in mix() used to give).
     function _runDaily(uint256 id, address player) internal returns (bool finished, uint16 steps) {
         uint32 d = today();
         uint256 trackId = daily.rollDailyMaze();
@@ -788,7 +793,7 @@ contract PocketGP {
         QRaceEngine.RaceCfg memory cfg;
         cfg.training = false;
         cfg.raceEps = eps;
-        cfg.seed = mix(uint32(d), uint32(uint256(uint160(player))));
+        cfg.seed = previewDailySeed(d, trackId);   // shared, owner-free, block-stable
         cfg.tierTag = 200; // daily marker for the UI
         cfg.duelGame = 1; // D17 Lane Blotto
         bool ret = _isRetired(id);
@@ -808,6 +813,18 @@ contract PocketGP {
             token.mint(player, rank == 0 ? DAILY_REWARD * 2 : DAILY_REWARD);
         }
         emit DailyRun(player, d, fin, rank);
+    }
+
+    /// The ONE shared daily race seed for `day`, given that day's maze id.
+    /// keccak of (day, maze id) ONLY — no owner, no msg.sender, no
+    /// blockhash/timestamp: every player on a given day races the exact same
+    /// dice, and re-running the same day reproduces the identical race. The maze
+    /// id (DailyMaze stores one track per day, stable once rolled) rotates the
+    /// seed day to day. Pure + public so the UI can reproduce the seed off-chain.
+    /// NB: this is NOT the grind-resistant per-race mix() — the daily seed is
+    /// public and fixed on purpose; the pet's trained brain is the differentiator.
+    function previewDailySeed(uint32 day, uint256 trackId) public pure returns (uint32) {
+        return uint32(uint256(keccak256(abi.encode(day, trackId))));
     }
 
     /// Roughly 1 brain in 5 converges to a confident WRONG policy (a stable
