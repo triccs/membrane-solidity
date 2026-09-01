@@ -812,7 +812,7 @@ function confirmRace(i) {
       ${tonicRow}
       ${treadRow}
       <div class="rewardLine" style="border-top:1px solid var(--line);margin-top:2px;padding-top:8px">
-        <span>Race nerves (ε)</span><b id="epsLine">${racePreviewEps(false, false)}%</b></div>
+        <span>Race nerves (ε) <span title="Randomness" style="cursor:help;opacity:.55">ⓘ</span></span><b id="epsLine">${racePreviewEps(false, false)}%</b></div>
     </div>
     <div class="modalBtns">
       <button class="btn ghost" id="mCancel">Back</button>
@@ -2550,7 +2550,13 @@ function renderRacePanel() {
     SND.click();
   });
   $('skipBtn').onclick = () => { if (R && !R.done) { R.t = R.lr.ticks; R.skipped = true; } };
-  $('overlayBtn').onclick = () => { R.overlay = !R.overlay; $('overlayBtn').classList.toggle('on', R.overlay); SND.click(); };
+  $('overlayBtn').onclick = () => {
+    R.overlay = !R.overlay; $('overlayBtn').classList.toggle('on', R.overlay);
+    // Tutorial: the coach mark says "the green arrows are what it just learned" —
+    // pulse them on reveal so the eye lands on the right thing.
+    if (R.overlay && window.TUT && TUT.active) R.overlayPulse = performance.now();
+    SND.click();
+  };
   const meta = TIER_META[R.tierIdx];
   $('raceTitle').textContent = R.community ? '🔧 Community Circuit' : R.daily ? '📅 Daily Maze'
     : R.pvp ? '⚔️ PvP Duel'
@@ -2742,8 +2748,17 @@ function drawRace() {
 }
 function drawPolicyOverlay(ctx, ts) {
   const arrows = ['↑', '↓', '←', '→'];
-  ctx.font = `700 ${Math.round(ts * 0.42)}px sans-serif`;
+  // Tutorial reveal: for ~2.2s after the 🧠 policy tap the arrows breathe —
+  // three brightness/size swells that decay to the normal overlay.
+  let pulse = 0;
+  if (R.overlayPulse) {
+    const t = (performance.now() - R.overlayPulse) / 2200;
+    if (t >= 1) R.overlayPulse = 0;
+    else pulse = Math.abs(Math.sin(t * Math.PI * 3)) * (1 - t);
+  }
+  ctx.font = `700 ${Math.round(ts * (0.42 + pulse * 0.16))}px sans-serif`;
   ctx.textAlign = 'center';
+  if (pulse) { ctx.shadowColor = 'rgba(78,240,178,0.9)'; ctx.shadowBlur = Math.round(12 * pulse); }
   for (let y = 0; y < R.track.h; y++) for (let x = 0; x < R.track.w; x++) {
     if (R.track.grid[y][x].wall) continue;
     const q = BRAIN.get(stateHashJS(R.track, x, y, 1));
@@ -2751,9 +2766,10 @@ function drawPolicyOverlay(ctx, ts) {
     let best = 0;
     for (let k = 1; k < 4; k++) if (q[k] > q[best]) best = k;
     const conf = Math.max(0, Math.min(1, q[best] / 127));
-    ctx.fillStyle = `rgba(78,240,178,${0.25 + conf * 0.65})`;
+    ctx.fillStyle = `rgba(78,240,178,${Math.min(1, 0.25 + conf * 0.65 + pulse * 0.5)})`;
     ctx.fillText(arrows[best], (x + 0.5) * ts, (y + 0.68) * ts);
   }
+  ctx.shadowBlur = 0;
   ctx.textAlign = 'left';
 }
 function spawnConfetti() {
@@ -2783,7 +2799,10 @@ function showRaceResults() {
   const won = rank === 0;
   tutEvent('raced', { won });
   const finished = R.lr.finishedFlags[0] === 1;
-  const payout = t.purse[Math.min(rank, 3)];
+  // What was ACTUALLY credited: the purse pays purse[0], on a win, once per tier
+  // (mirrors PocketGP pursePaid). trophies[tier] === 1 right after a win means
+  // this was the first. purse[1..3] exist in config but nothing ever pays them.
+  const creditedPurse = won && PROG.trophies[R.tierIdx] === 1 ? t.purse[0] : 0;
   const firstLegendWin = won && R.tierIdx === 4 && PROG.trophies[4] === 1;
   if (won) SND.fanfare(); else if (rank >= 2) SND.sad();
   const podium = [1, 0, 2].map(p => {
@@ -2813,7 +2832,11 @@ function showRaceResults() {
     <h2>${won ? '🏆 ' : ''}${headline}</h2>
     <div class="podium">${podium}</div>
     <div class="rewardLine"><span>Finish</span><b>P${rank + 1}${finished ? ` · ${R.lr.steps[0]} steps` : ' · DNF'}</b></div>
-    <div class="rewardLine"><span>Purse</span><b>+${payout} 🪙</b></div>
+    <div class="rewardLine"><span>Purse</span><b>${
+      creditedPurse ? `+${creditedPurse} 🪙`
+      : won ? `collected on your first ${meta.name} win — pays once`
+      : `+0 🪙 · P1 takes the ${t.purse[0]} 🪙 purse`
+    }</b></div>
     ${t.entry ? `<div class="rewardLine"><span>Entry fee</span><b>−${t.entry} 🪙</b></div>` : ''}
     ${won ? `<div class="rewardLine"><span>Trophy</span><b>🏆 ${meta.name}</b></div>` : ''}
     ${PET.streak >= 2 ? `<div class="rewardLine"><span>Win streak</span><b>🔥 ${PET.streak}</b></div>` : ''}
@@ -3402,10 +3425,10 @@ const STORY = {
   t2full: `A snack steadies a <b>hungry</b> runner's paws before a race. Yours is full and broke right now — snacks cost BYTES, which you win racing, so you'll feed after your first purse.`,
   t3: `Training <b>rewires the brain</b> — run one session on Rookie.`,
   t3overlay: `Tap <b>🧠 policy</b>: the green arrows are what it just learned.`,
-  t4: `Rival crews, five circuits, BYTES for winners. <b>Enter your first race.</b>`,
+  t4: `<div style="text-align:center"><b>Enter your first race.</b></div>`,
   t4open: `Your BYTES are earned on the track. <b>Open LEAGUE</b> and enter a race.`,
   t4win: `🏁 <b>BYTES earned — winners eat.</b> `,
-  t4lose: `Rivals trained longer. Train more, or race again — <b>losing costs nothing but pride.</b> `,
+  t4lose: `Rivals trained longer. Train more, or race again — <b>on Rookie, losing costs nothing but pride.</b> `,
   t5: `<b>Spend your BYTES</b> here — a snack tier or a paint job.`,
 
   // moodline reactions during T1 (the pet comments on its own progress)
@@ -3422,7 +3445,7 @@ const STORY = {
   demoWatch: `🎬 Watch a race first`,
   feeOnChain: `Hatching costs <b>3 CDT</b> — a spam deterrent. Wallets are free to make, so a free mint would let bots farm BYTES with throwaway pets. The fee goes to Membrane's <b>revenue distributor</b>, not the game.`,
   feeDemo: `<b>Free here.</b> On-chain it costs 3 CDT — a spam deterrent, paid to Membrane's revenue distributor, not the game.`,
-  exitCta: `Play it on-chain → <code>./run.sh</code>`,
+  exitCta: `🔗 <b>This was the sandbox.</b> The real circuit runs on-chain — same game, real wallet, BYTES with teeth.`,
   skip: `Skip tour`,
 };
 
@@ -3517,9 +3540,12 @@ function tutRefresh() {
   }
   if (s === 'T3') return tutShow('#trainBtn', STORY.t3, {});
   if (s === 'T4') {
+    // A replay on TRACK means the race is already happening — re-showing the
+    // "Open LEAGUE" mark mid-race reads as a rewind. Stay quiet till it ends.
+    if (R && $('tabBtn-race').classList.contains('active')) return tutHide();
     const onLeague = $('tabBtn-league').classList.contains('active');
     const raceBtn = document.querySelector('[data-race="0"]');
-    if (onLeague && raceBtn) return tutShow(raceBtn, STORY.s3 + '<br><br>' + STORY.t4, {});
+    if (onLeague && raceBtn) return tutShow(raceBtn, STORY.s3 + '<div style="margin-top:10px">' + STORY.t4 + '</div>', {});
     return tutShow('#tabBtn-league', STORY.t4open, {});
   }
   if (s === 'T5') {
