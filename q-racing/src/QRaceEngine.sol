@@ -1,0 +1,1174 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {TrackManager} from "./TrackManager.sol";
+
+/// @title QRaceEngine — Solidity port of membrane-core/contracts/race-engine
+/// @notice On-chain Q-learning race simulation. Cars sense only their 4
+///         speed-offset neighbors (a 16-bit state hash), pick actions via
+///         Best / epsilon-greedy / epsilon-decay over a per-car Q-table
+///         (int8[4] per state), and — when training — apply a reverse-pass
+///         TD(0) update after the race. All math mirrors the Rust:
+///           ALPHA=0.1 (upgradable via alphaPpm), GAMMA=0.9, Q in [-128,127].
+///
+/// Documented divergences from the Rust source (race-engine/src/contract.rs):
+///   D1: the Rust simulate_tick misaligns its new_positions array when a
+///       stuck/finished car precedes an active one; this port keys every
+///       per-tick array by car index.
+///   D2: finished cars are excluded from collision detection.
+///   D3: RPS collision resolution is inlined instead of a cross-contract
+///       query to rps-engine. NOTE: the inline is a SINGLE throw (a drawn
+///       throw settles the duel by seeded coin), not the best-of-3 the docs
+///       long claimed — a true first-to-2 exists behind cfg.bo3Duels (D16).
+///   D4: alpha is a parameter (game upgrade); the Rust hardcodes 0.1.
+///   D5: non-training races may carry a small per-car epsilon ("race nerves")
+///       through the same EpsilonGreedy path; the Rust only exposes epsilon
+///       under training_mode.
+///   P1 (parity quirk kept): calculate_action_reward reads the car's FINAL
+///       hit_wall flag for every history step, because the Rust history tuple
+///       stores no per-step wall flag (contract.rs:2136). Kept as-is.
+///   F1: fixed-point 1e6 arithmetic replaces the Rust f32 in the Q-update,
+///       with half-away-from-zero rounding matching f32::round.
+///   D7: backward moves are charged the progress of the tile LEFT, not the tile
+///       arrived at. The Rust charges arrival, so a forward+back oscillation
+///       nets +1 — a positive-reward cycle brains lock onto, which made MORE
+///       training produce WORSE racing. Measured; see README.
+///   D8: dead heats are broken by seeded PRNG. The Rust's stable sort awards
+///       them to the lower car index, i.e. always the player.
+///   D12: the observation alphabet is extended past the Rust's 5 TileFlags,
+///       backward-compatibly (nibble values 5/6 never occur under legacy
+///       inputs, so every trained brain keeps its rows and merely encounters
+///       new states):
+///       - Paint (flag 6): tile byte with a ZERO speed nibble (0x00-0x0F,
+///         canonically 0x00) — physics identical to road (tileSpeed treats
+///         speed 0 as 1), visible-only. Lets track authors texture-distinguish
+///         lanes/corridors without goo penalties or boost physics; no current
+///         track uses a zero speed nibble.
+///       - Opponent (flag 5): a live unfinished car on the looked-at cell,
+///         gated by cfg.opponentSense (default false = exact legacy hashes).
+///         Only learnable if training includes multi-car episodes.
+///       Max states 7^4 = 2401 (from 625); storage still grows only with
+///       states actually visited.
+///   D13: TRAINING START ROTATION, gated on equidistant starts. Solo
+///       training previously always started at starts[0] (the D10 shuffle is
+///       the identity for n=1), while races shuffle starts — so brains raced
+///       from corridors they never trained (measured: the untrained corridor
+///       turns multi-start races into a ~54% lottery; rotation restores 70%
+///       skill-tracking — research/line-spread-tracks.md). Training episodes
+///       on tracks where EVERY start is exactly par (TrackManager
+///       .equidistantStarts) now round-robin the start via seed % numStarts.
+///       Legacy tracks with unequal clustered starts (e.g. ROOKIE, 10/11/12/
+///       11) are exempt: their searched budgets assume fastest-line training,
+///       and rotating them at budget measurably breeds duds
+///       (test/D13Probe.t.sol). Non-training races are byte-identical.
+///   D14: MERIT-PRIORITY CONTENTION, gated on cfg.contentionMode=1 (default 0
+///       = legacy). A contested tile goes to the car whose CURRENT cell has
+///       strictly higher BFS progress (closer to the finish); the seeded RPS
+///       duel resolves only exact dead heats. Rationale: on quad-start tracks
+///       ~97% of 4-car races ended in a finish-adjacent RPS duel, so a lead
+///       earned over the whole race was voided by dice at the last tile
+///       (research/terminal-contention.md). Merit-resolved contentions skip
+///       the RPS bandit entirely — no throws, no learning, no win/loss
+///       counters. The loser still stays in place and eats the step, exactly
+///       as under RPS, so the RankTick step-pricing invariant is unchanged.
+///   D15: FINISH-ZONE NO-CONTACT, gated on cfg.noContactTiles=N (default 0).
+///       A conflict whose CONTESTED tile lies within N tiles of the finish
+///       (fastest - progress < N; exact for par <= 255 tracks) is not
+///       resolved at all: both cars move, may overlap, no duel, no rps event.
+///       Contention elsewhere on the track is unchanged. Note overlap can
+///       produce same-step finishes, which rankCars breaks by seeded PRNG
+///       (D8) — the lottery may reappear there; measured in the research doc.
+///   D16: BEST-OF-3 DUELS, gated on cfg.bo3Duels (default false = legacy).
+///       The D3 inline was in fact SINGLE-throw, with a drawn throw settling
+///       the whole duel by seeded coin — ~1/3 of duels were literal coin
+///       flips. Bo3 plays first-to-2 DECISIVE rounds; drawn rounds re-throw
+///       (both brains still learn from them); 7-round cap then seeded coin
+///       (practically unreached). Amplifies any learned RPS edge (p ->
+///       p^2(3-2p)) and removes the draw-coin path; per-round learning and
+///       win/loss/draw counters tick per throw, so records grow faster.
+///       NOTE (2026-08-30): bo3Duels is NO LONGER wired at any venue — Lane
+///       Blotto (D17) is the shipped duel game. bo3Duels stays a default-off
+///       engine flag for the pinned RPS tests (DuelSkill.t.sol) and research.
+///       It only affects the RPS path; Blotto has its own first-to-3 structure.
+///   D17: PLUGGABLE DUEL GAME, gated on cfg.duelGame (default 0 = RPS,
+///       byte-exact legacy). duelGame=1 is LANE BLOTTO: each pet picks one
+///       of 8 preset splits of 6 power across 3 lanes; strictly-more points
+///       takes a lane, more lanes taken wins the round, equal is a drawn
+///       round (re-thrown); first to 3 decisive rounds, 15-round cap then
+///       seeded coin (~30% of converged-vs-converged duels — mirrored splits
+///       draw — vs 35.5% EXPLICIT coin in single-throw RPS whose remaining
+///       64.5% was also equilibrium 50/50). Rationale: RPS's equilibrium is uniform,
+///       so a random opponent is UNEXPLOITABLE — trained-vs-random is 50/50
+///       by game theory no matter how good the brain is. The Blotto menu
+///       contains dominated splits that random play wastes mass on, so
+///       pruning mistakes IS an edge (measured ~88% trained-vs-random, no
+///       fixed pure split beats the learner, monotone frozen-policy ladder —
+///       research/duel-game-search.md). Brain: 9 states (opponent's last
+///       split index, 8 = first round — reusing Car.rpsLastOpp) x 8 actions,
+///       int8, alpha 0.25, 15% explore. Same rpsDuel entry point, same
+///       boolean result, same 3-byte rps event stream; win/loss/draw
+///       counters are shared with RPS as the car's duel record. duelOnce is
+///       a measurement-only harness (callers-gated) driving one duel outside
+///       any race, with per-side random/freeze/force knobs that stay zero on
+///       the race path. WIRED (2026-08-30): duelGame=1 is hardwired at every
+///       non-training multi-car venue — PocketGP tier race / ghost settle /
+///       daily, Wagers pvp settle, Workshop race — replacing the D16 bo3
+///       writes. GhostPack sites are solo/training (no duels) and untouched.
+contract QRaceEngine {
+    // --- constants (contract.rs:60-92) ---
+    int256 internal constant GAMMA_PPM = 900_000; // 0.9
+    uint32 internal constant DEFAULT_ALPHA_PPM = 100_000; // 0.1
+    int256 internal constant MAX_Q = 127;
+    int256 internal constant MIN_Q = -128;
+    uint8 internal constant DEFAULT_BOOST_SPEED = 3;
+    uint16 public constant MAX_TICKS = 100;            // default & product race length
+    /// Hard ceiling on the tick budget any caller can request. MEASURED basis
+    /// (test/GasCeiling.t.sol): the worst-case cold 4-car race on the largest
+    /// admissible track (TrackManager.MAX_TRACK_CELLS) stays under the 24M
+    /// practical block budget at this tick count; the dominant cost is ~linear
+    /// in ticks, so 200 ticks roughly doubles it and blows the budget. Every
+    /// production venue leaves cfg.maxTicks == 0 and thus runs MAX_TICKS; this
+    /// bound only caps a caller that explicitly over-requests. Equal to
+    /// MAX_TICKS today, so race behavior is unchanged.
+    uint16 public constant MAX_RACE_TICKS_BOUND = 100;
+
+    uint8 internal constant F_WALL = 1;
+    uint8 internal constant F_STICKY = 2;
+    uint8 internal constant F_FINISH = 4;
+
+    // --- storage ---
+    address public owner;
+    mapping(address => bool) public callers;   // may runRace (game, workshop)
+    TrackManager public immutable trackManager;
+
+    /// Lever 2: qTable stores a PACKED word per (carId, stateHash) instead of a
+    /// bare int8[4]. Bytes 0..3 hold the 4 int8 Q-values (little-endian, two's
+    /// complement); bit 32 (Q_SEEN_BIT) is the "seen" sentinel that used to live
+    /// in a SEPARATE `qSeen` map. Folding it here removes one cold SLOAD per
+    /// state read in chooseAction/applyQUpdates (the qSeen probe and the qTable
+    /// read were two distinct slots). Q-values and action choices are bit-for-bit
+    /// unchanged — see _packQ/_unpackQ; the differential tests are the referee.
+    mapping(uint256 => mapping(uint32 => uint256)) internal qTable;
+    uint256 internal constant Q_SEEN_BIT = 1 << 32;
+
+    function _packQ(int8[4] memory q) internal pure returns (uint256 w) {
+        w = Q_SEEN_BIT
+            | uint256(uint8(q[0]))
+            | (uint256(uint8(q[1])) << 8)
+            | (uint256(uint8(q[2])) << 16)
+            | (uint256(uint8(q[3])) << 24);
+    }
+    function _unpackQ(uint256 w) internal pure returns (int8[4] memory q) {
+        q[0] = int8(uint8(w));
+        q[1] = int8(uint8(w >> 8));
+        q[2] = int8(uint8(w >> 16));
+        q[3] = int8(uint8(w >> 24));
+    }
+
+    /// --- RPS brain (port of membrane-core's rps-engine) -------------------
+    /// Corner duels used to be a pure coin flip: the winner fell out of a
+    /// seeded hash, so there was nothing to learn and nothing to show a player.
+    /// Now each car carries a tiny bandit over throws, keyed by what the
+    /// opponent threw last time it met one (state 3 = "never duelled").
+    ///   state:  0..2 = opponent's previous throw, 3 = no history
+    ///   action: 0 rock, 1 paper, 2 scissors
+    mapping(uint256 => mapping(uint8 => int8[3])) internal rpsQ;
+    mapping(uint256 => uint32) public rpsWins;
+    mapping(uint256 => uint32) public rpsLosses;
+    mapping(uint256 => uint32) public rpsDraws;
+    int256 internal constant RPS_ALPHA_PPM = 250_000;   // 0.25 — few samples, learn fast
+
+    /// --- D17: Lane Blotto duel brain ----------------------------------
+    /// 8 preset splits of 6 power across lanes L0/L1/L2, packed 3 nibbles
+    /// per action (L0 | L1<<4 | L2<<8), action k at bit k*12:
+    ///   0:(0,6,0) 1:(1,4,1) 2:(1,5,0) 3:(2,0,4)
+    ///   4:(2,4,0) 5:(3,1,2) 6:(4,2,0) 7:(6,0,0)
+    /// Menu found by exhaustive search over all C(28,8) split menus: max
+    /// best-response edge vs uniform (+0.625/round) subject to NO action
+    /// that never loses (the first hand menu had one — meta collapse) and
+    /// >=2 dominated "trap" splits for random play to waste.
+    uint96 internal constant BLOT_SPLITS = 0x006024213042402051141060;
+    /// state 0..7 = opponent's last split, 8 = first round of a duel
+    mapping(uint256 => mapping(uint8 => int8[8])) internal blotQ;
+
+    mapping(uint256 => uint32[]) internal qStates;
+
+    struct LastRace {
+        uint8 tierTag;
+        bool training;
+        uint16 ticks;
+        uint8 numCars;
+        uint8 subjectRank;   // rank of car index 0
+        bytes32 replayHash;  // Lever 1: keccak256(abi.encode(pbp, rps)) — a
+                             // tamper-evident commitment to the replay that is
+                             // now delivered by the RaceReplay event, not SSTORE'd
+        bytes rankIdx;       // car indexes in finishing order
+        uint16[] steps;
+        bytes finishedFlags; // 1 byte per car
+    }
+    mapping(address => LastRace) internal lastRace;
+
+    /// Lever 1: the tick-by-tick replay used to be SSTORE'd (1–2 KB) into
+    /// lastRace[player].pbp/.rps on every race — the single largest storage cost
+    /// in runRace. It is now emitted here and only committed to on-chain (the
+    /// keccak in LastRace.replayHash). Off-chain viewers reconstruct animation by
+    /// filtering this log by `player` (the tx receipt pins the exact race) and
+    /// decoding pbp/rps with the identical 3-byte layout as before:
+    ///   pbp: (ticks+1) x numCars x 3 bytes {x, y, flags}
+    ///   rps: 3-byte entries {tick, winnerCarIdx, loserCarIdx}
+    event RaceReplay(address indexed player, uint16 ticks, uint8 numCars, bytes pbp, bytes rps);
+
+    error NotAuthorized();
+
+    constructor(TrackManager tm) { owner = msg.sender; trackManager = tm; }
+    function setCaller(address c, bool ok) external { if (msg.sender != owner) revert NotAuthorized(); callers[c] = ok; }
+    function setGame(address g) external { if (msg.sender != owner) revert NotAuthorized(); callers[g] = true; }
+
+    // ------------------------------------------------------------------ RNG
+    /// contract.rs:105-121, exact u32 wrapping semantics
+    function pseudoRandom(uint32 seed, uint32 modulus) internal pure returns (uint32) {
+        unchecked { return (1103515245 * seed + 12345) % modulus; }
+    }
+    function mixSeed(uint32 a, uint32 b) internal pure returns (uint32 x) {
+        unchecked {
+            x = a ^ b;
+            x ^= x >> 16;
+            x *= 0x7feb352d;
+            x ^= x >> 15;
+            x *= 0x846ca68b;
+            x ^= x >> 16;
+        }
+    }
+
+    // ------------------------------------------------------------- track mem
+    struct Trk { uint8 w; uint8 h; uint16 fastest; bytes tiles; bytes progress; bytes starts; }
+
+    function dirDelta(uint256 k) internal pure returns (int32 dx, int32 dy) {
+        // DIRS: U D L R (contract.rs:1298)
+        if (k == 0) return (0, -1);
+        if (k == 1) return (0, 1);
+        if (k == 2) return (-1, 0);
+        return (1, 0);
+    }
+    function tileByte(Trk memory t, int32 x, int32 y) internal pure returns (uint8) {
+        return uint8(t.tiles[uint256(int256(y)) * t.w + uint256(int256(x))]);
+    }
+    function progressAt(Trk memory t, int32 x, int32 y) internal pure returns (uint8) {
+        return uint8(t.progress[uint256(int256(y)) * t.w + uint256(int256(x))]);
+    }
+    function inBounds(Trk memory t, int32 x, int32 y) internal pure returns (bool) {
+        return x >= 0 && y >= 0 && x < int32(uint32(t.w)) && y < int32(uint32(t.h));
+    }
+    function tileSpeed(uint8 b) internal pure returns (uint8 s) {
+        s = b >> 4;
+        if (s == 0) s = 1;
+    }
+
+    /// contract.rs:1309-1348 — 4 dirs x 4-bit TileFlag, lookahead scaled by
+    /// current speed, OOB counts as Wall.
+    /// TileFlag: Wall=0 Sticky=1 Boost=2 Finish=3 Normal=4 Paint=6 (D12;
+    /// Opponent=5 is overlaid by raceStateHash, not here — this pure view
+    /// stays position-only for UI/tooling).
+    /// D9: the Rust compares speed_modifier > DEFAULT_BOOST_SPEED, so a
+    /// standard boost(3) pad hashed as plain Normal and pets could not learn to
+    /// seek one. Measured both ways: on maps where pads sit OFF the racing line
+    /// visibility is a wash or worse, but on maps where pads sit ON it,
+    /// convergence rose on 3 of 4 maps (60%->90%, 80%->100%) and one map's laps
+    /// got 22% faster (12.0 -> 9.3 steps). Pads are now visible, and the track
+    /// authors place them on the racing line so the signal is worth having.
+    function stateHash(Trk memory t, int32 x, int32 y, uint8 speed) public pure returns (uint32 key) {
+        for (uint256 i; i < 4; i++) {
+            (int32 dx, int32 dy) = dirDelta(i);
+            int32 tx = x + dx * int32(uint32(speed));
+            int32 ty = y + dy * int32(uint32(speed));
+            uint32 flag;
+            if (!inBounds(t, tx, ty)) flag = 0;
+            else {
+                uint8 b = tileByte(t, tx, ty);
+                if (b & F_WALL != 0) flag = 0;
+                else if (b & F_STICKY != 0) flag = 1;
+                else if (tileSpeed(b) >= DEFAULT_BOOST_SPEED) flag = 2;
+                else if (b & F_FINISH != 0) flag = 3;
+                else if (b >> 4 == 0) flag = 6; // paint (D12): road physics, distinct look
+                else flag = 4;
+            }
+            key |= flag << (i * 4);
+        }
+    }
+
+    // ------------------------------------------------------------- race state
+    struct Car {
+        uint256 id;
+        int32 x; int32 y;
+        bool stuck; bool finished; bool hitWall;
+        uint16 steps;
+        uint8 lastAction;
+        uint8 speed;
+        uint16 histLen;
+        uint32[] histHash;
+        uint8[] histAct;
+        uint16[] histTile;   // pre-move tile index (the Rust stores the tile struct)
+        uint16 cacheLen;
+        uint32[] cacheHash;
+        int8[4][] cacheQ;
+        uint8 rpsLastOpp;   // 0..2 = what the last opponent threw, 3 = none
+    }
+
+    struct RaceCfg {
+        bool training;
+        uint8 epsPct;     // training initial epsilon, percent
+        bool decay;
+        uint8[] raceEps;  // per-car nerves, percent (non-training; D5)
+        uint16 maxTicks;
+        uint32 seed;
+        uint32 alphaPpm;
+        uint8 tierTag;
+        bool opponentSense; // D12: live cars appear as flag 5 in observations
+        uint8 contentionMode; // D14: 0 = legacy seeded RPS; 1 = merit-priority
+        uint8 noContactTiles; // D15: >0 disables contention within N tiles of finish
+        bool bo3Duels;        // D16: duels are first-to-2 rounds, draws re-throw
+        uint8 duelGame;       // D17: 0 = RPS (legacy), 1 = Lane Blotto
+        bool meritTrace; // diagnostics only: when a contention's cars differed in
+                         // progress, winner event byte |= 0x80; and if the
+                         // higher-progress car won, loser byte |= 0x80. Default
+                         // off = legacy byte-exact rps stream.
+        uint8 noLearnMask; // bit k: car index k plays its policy (explore kept)
+                           // but does NOT write its duel (RPS/Blotto) brain.
+                           // Used on the race path to freeze a RETIRED pet's
+                           // brain: its movement Q-table is already frozen by
+                           // training==false, and this closes the last write
+                           // path (the duel minigame). Default 0 = everyone
+                           // learns, byte-exact legacy race behavior.
+    }
+
+    struct Sim {
+        Trk trk;
+        Car[] cars;
+        RaceCfg cfg;
+        bytes pbp; uint256 pbpLen;
+        bytes rps; uint256 rpsLen;
+        uint16 tick;
+        // D17 measurement-only knobs, set exclusively by duelOnce — always
+        // zero on the race path, so race behavior is byte-exact legacy.
+        uint8 duelRandomMask;  // bit k: car index k plays uniform-random, no learning
+        uint8 duelFreezeMask;  // bit k: car index k plays pure argmax (no explore), no learning
+        uint8 duelNoLearnMask; // bit k: car index k plays its policy (explore kept), no learning
+        uint8[8] duelForce;    // 0 = none; else forced action+1 for car index k, no learning
+    }
+
+    /// D12: the in-race observation — stateHash plus, when cfg.opponentSense,
+    /// live unfinished cars overriding their cell's flag with 5. Wall/OOB dirs
+    /// (flag 0) can't be occupied and are skipped.
+    function raceStateHash(Sim memory s, uint256 carIdx) internal pure returns (uint32 key) {
+        Car memory car = s.cars[carIdx];
+        key = stateHash(s.trk, car.x, car.y, car.speed);
+        if (!s.cfg.opponentSense) return key;
+        for (uint256 i; i < 4; i++) {
+            if ((key >> (i * 4)) & 0xF == 0) continue;
+            (int32 dx, int32 dy) = dirDelta(i);
+            int32 tx = car.x + dx * int32(uint32(car.speed));
+            int32 ty = car.y + dy * int32(uint32(car.speed));
+            for (uint256 j; j < s.cars.length; j++) {
+                if (j == carIdx || s.cars[j].finished) continue;
+                if (s.cars[j].x == tx && s.cars[j].y == ty) {
+                    key = (key & ~(uint32(0xF) << uint32(i * 4))) | (uint32(5) << uint32(i * 4));
+                    break;
+                }
+            }
+        }
+    }
+
+    // --------------------------------------------------------- action choice
+    function cacheFind(Car memory car, uint32 hash) internal pure returns (uint256) {
+        for (uint256 i; i < car.cacheLen; i++) if (car.cacheHash[i] == hash) return i;
+        return type(uint256).max;
+    }
+
+    /// contract.rs:1127-1286
+    function chooseAction(Sim memory s, uint256 carIdx) internal view returns (uint8) {
+        Car memory car = s.cars[carIdx];
+        uint32 carIdU32;
+        unchecked { carIdU32 = uint32(car.id % 0xFFFFFFFF); } // Rust: car_id % u32::MAX
+        uint32 baseSeed;
+        unchecked { baseSeed = s.cfg.seed * (carIdU32 + uint32(s.tick)); }
+        uint32 hash = raceStateHash(s, carIdx);
+        uint32 seed = mixSeed(baseSeed, hash);
+
+        int8[4] memory q;
+        uint256 ci = cacheFind(car, hash);
+        if (ci != type(uint256).max) {
+            q = car.cacheQ[ci];
+        } else {
+            uint256 w = qTable[car.id][hash]; // Lever 2: one SLOAD carries value + seen bit
+            if (w & Q_SEEN_BIT != 0) q = _unpackQ(w);
+            else {
+                // unseen state: small random init instead of zeros (contract.rs:1152-1162)
+                unchecked {
+                    q[0] = int8(uint8(pseudoRandom(seed, 5)));
+                    q[1] = int8(uint8(pseudoRandom(seed + 1, 5)));
+                    q[2] = int8(uint8(pseudoRandom(seed + 2, 5)));
+                    q[3] = int8(uint8(pseudoRandom(seed + 3, 5)));
+                }
+            }
+            car.cacheHash[car.cacheLen] = hash;
+            car.cacheQ[car.cacheLen] = q;
+            car.cacheLen++;
+            s.cars[carIdx].cacheLen = car.cacheLen;
+        }
+
+        // resolve strategy (contract.rs:141-173 + D5)
+        if (s.cfg.training) {
+            if (s.cfg.epsPct == 0) return bestTie(q, seed);
+            if (s.cfg.decay && s.tick > 0 && s.cfg.maxTicks > 0) {
+                // eps = init - (init - 1%) * tick/total (contract.rs:1228-1233; final 1%)
+                uint32 cur = uint32(s.cfg.epsPct) - (uint32(s.cfg.epsPct - 1) * uint32(s.tick)) / uint32(s.cfg.maxTicks);
+                return epsPick(q, seed, cur, 3);
+            }
+            return epsPick(q, seed, s.cfg.epsPct, 2);
+        }
+        uint8 eps = carIdx < s.cfg.raceEps.length ? s.cfg.raceEps[carIdx] : 0;
+        if (eps > 0) return epsPick(q, seed, eps, 2);
+        return bestTie(q, seed);
+    }
+
+    /// epsilon-greedy branch shared by EpsilonGreedy and EpsilonDecay,
+    /// preserving each strategy's distinct tie-break seed offset
+    function epsPick(int8[4] memory q, uint32 seed, uint32 threshold, uint32 tieOff) internal pure returns (uint8) {
+        unchecked {
+            if (pseudoRandom(seed, 100) < threshold) return uint8(pseudoRandom(seed + 1, 4));
+            return bestTie(q, seed + tieOff);
+        }
+    }
+
+    /// best action with seeded random tie-break (contract.rs:1177-1195)
+    function bestTie(int8[4] memory q, uint32 seed) internal pure returns (uint8) {
+        uint8[4] memory ties;
+        uint256 count = 1;
+        int8 best = q[0];
+        for (uint256 i = 1; i < 4; i++) {
+            if (q[i] > best) { best = q[i]; ties[0] = uint8(i); count = 1; }
+            else if (q[i] == best) ties[count++] = uint8(i);
+        }
+        if (count == 1) return ties[0];
+        return ties[pseudoRandom(seed, uint32(count))];
+    }
+
+    // ------------------------------------------------------------- movement
+    /// contract.rs:1353-1410 — OOB clamps to the edge, wall tiles bounce back
+    function calcNewPos(Trk memory t, int32 x, int32 y, uint8 action, uint8 moved)
+        internal pure returns (int32 nx, int32 ny, bool hitWall)
+    {
+        (int32 dx, int32 dy) = dirDelta(action);
+        nx = x + dx * int32(uint32(moved));
+        ny = y + dy * int32(uint32(moved));
+        if (!inBounds(t, nx, ny)) {
+            hitWall = true;
+            if (action == 0) ny = 0;
+            else if (action == 1) ny = int32(uint32(t.h)) - 1;
+            else if (action == 2) nx = 0;
+            else nx = int32(uint32(t.w)) - 1;
+            if (nx < 0) nx = 0; if (ny < 0) ny = 0;
+            if (nx >= int32(uint32(t.w))) nx = int32(uint32(t.w)) - 1;
+            if (ny >= int32(uint32(t.h))) ny = int32(uint32(t.h)) - 1;
+            if (tileByte(t, nx, ny) & F_WALL != 0) { nx = x; ny = y; }
+        } else if (tileByte(t, nx, ny) & F_WALL != 0) {
+            hitWall = true; nx = x; ny = y;
+        }
+    }
+
+    /// contract.rs:1413-1475 (damage tiles inert, matching the Rust TODO)
+    function applyTileEffects(Car memory car, Trk memory t, int32 nx, int32 ny) internal pure {
+        uint8 b = tileByte(t, nx, ny);
+        car.x = nx; car.y = ny;
+        car.steps++;
+        car.speed = tileSpeed(b);
+        if (b & F_FINISH != 0) car.finished = true;
+        if (b & F_STICKY != 0) car.stuck = true;
+    }
+
+    // ------------------------------------------------------------- collisions
+    /// Pick a throw for `carId` in `state`, epsilon-greedy over its RPS brain.
+    function rpsThrow(uint256 carId, uint8 state, uint32 seed) internal view returns (uint8) {
+        // explore 20% of the time so a brain cannot get stuck always throwing rock
+        if (pseudoRandom(seed, 100) < 20) return uint8(pseudoRandom(seed + 1, 3));
+        return rpsBest(carId, state, seed);
+    }
+
+    /// argmax over the RPS row with seeded tie-break (same seed offsets as
+    /// the pre-D17 inline, so legacy throws are byte-identical)
+    function rpsBest(uint256 carId, uint8 state, uint32 seed) internal view returns (uint8) {
+        int8[3] memory q = rpsQ[carId][state];
+        uint8 best;
+        for (uint8 i = 1; i < 3; i++) if (q[i] > q[best]) best = i;
+        // tie -> seeded pick among the joint-best, else it degenerates to rock
+        uint8 n; uint8[3] memory ties;
+        for (uint8 i; i < 3; i++) if (q[i] == q[best]) ties[n++] = i;
+        return n == 1 ? best : ties[pseudoRandom(seed + 2, n)];
+    }
+
+    /// D17 harness-aware throw for car index `idx`. On the race path every
+    /// knob is zero and this is exactly rpsThrow.
+    function _rpsPick(Sim memory s, uint256 idx, uint256 carId, uint8 state, uint32 seed)
+        internal view returns (uint8)
+    {
+        if (s.duelForce[idx] != 0) return s.duelForce[idx] - 1;
+        if ((s.duelRandomMask >> idx) & 1 == 1) return uint8(pseudoRandom(seed + 1, 3));
+        if ((s.duelFreezeMask >> idx) & 1 == 1) return rpsBest(carId, state, seed);
+        return rpsThrow(carId, state, seed);
+    }
+
+    /// D17: a side under any harness knob plays but does not learn
+    function _learns(Sim memory s, uint256 idx) internal pure returns (bool) {
+        return s.duelForce[idx] == 0
+            && ((s.duelRandomMask | s.duelFreezeMask | s.duelNoLearnMask) >> idx) & 1 == 0;
+    }
+
+    function rpsLearn(uint256 carId, uint8 state, uint8 action, int256 reward) internal {
+        int8[3] memory q = rpsQ[carId][state];
+        int256 old = q[action];
+        int256 v = old + (RPS_ALPHA_PPM * (reward * 100 - old)) / 1e6;
+        if (v > MAX_Q) v = MAX_Q;
+        if (v < MIN_Q) v = MIN_Q;
+        q[action] = int8(v);
+        rpsQ[carId][state] = q;
+    }
+
+    /// One RPS round: both throw, both learn, both remember the other's throw.
+    /// Returns 1 if A took the round, 2 if B did, 0 on a draw.
+    function rpsRound(Sim memory s, uint256 i, uint256 j, uint32 seed) internal returns (uint8 outcome) {
+        Car memory A = s.cars[i];
+        Car memory B = s.cars[j];
+        uint8 ta = _rpsPick(s, i, A.id, A.rpsLastOpp, seed);
+        uint8 tb = _rpsPick(s, j, B.id, B.rpsLastOpp, mixSeed(seed, 0x9e37));
+
+        int256 ra; int256 rb;
+        if (ta == tb) { ra = 0; rb = 0; rpsDraws[A.id]++; rpsDraws[B.id]++; }
+        else if ((ta + 3 - tb) % 3 == 1) { ra = 1; rb = -1; outcome = 1; rpsWins[A.id]++; rpsLosses[B.id]++; }
+        else { ra = -1; rb = 1; outcome = 2; rpsWins[B.id]++; rpsLosses[A.id]++; }
+
+        if (_learns(s, i)) rpsLearn(A.id, A.rpsLastOpp, ta, ra);
+        if (_learns(s, j)) rpsLearn(B.id, B.rpsLastOpp, tb, rb);
+        // each remembers what the other just threw
+        s.cars[i].rpsLastOpp = tb;
+        s.cars[j].rpsLastOpp = ta;
+    }
+
+    // --------------------------------------------------- D17: Lane Blotto
+    /// points action `a` puts on lane `l` (0..2)
+    function blotLane(uint8 a, uint8 l) internal pure returns (uint8) {
+        return uint8((BLOT_SPLITS >> (uint256(a) * 12 + uint256(l) * 4)) & 0xF);
+    }
+
+    /// argmax over the Blotto row with seeded tie-break
+    function blotBest(uint256 carId, uint8 state, uint32 seed) internal view returns (uint8) {
+        int8[8] memory q = blotQ[carId][state];
+        uint8 best;
+        for (uint8 i = 1; i < 8; i++) if (q[i] > q[best]) best = i;
+        uint8 n; uint8[8] memory ties;
+        for (uint8 i; i < 8; i++) if (q[i] == q[best]) ties[n++] = i;
+        return n == 1 ? best : ties[pseudoRandom(seed + 2, n)];
+    }
+
+    /// epsilon-greedy split pick: 15% explore (sim-tuned; 20% overpays the
+    /// explore tax with 8 actions), else argmax
+    function blotThrow(uint256 carId, uint8 state, uint32 seed) internal view returns (uint8) {
+        if (pseudoRandom(seed, 100) < 15) return uint8(pseudoRandom(seed + 1, 8));
+        return blotBest(carId, state, seed);
+    }
+
+    function _blotPick(Sim memory s, uint256 idx, uint256 carId, uint8 state, uint32 seed)
+        internal view returns (uint8)
+    {
+        if (s.duelForce[idx] != 0) return s.duelForce[idx] - 1;
+        if ((s.duelRandomMask >> idx) & 1 == 1) return uint8(pseudoRandom(seed + 1, 8));
+        if ((s.duelFreezeMask >> idx) & 1 == 1) return blotBest(carId, state, seed);
+        return blotThrow(carId, state, seed);
+    }
+
+    /// same TD rule as rpsLearn, on the 8-wide Blotto row
+    function blotLearn(uint256 carId, uint8 state, uint8 action, int256 reward) internal {
+        int8[8] memory q = blotQ[carId][state];
+        int256 old = q[action];
+        int256 v = old + (RPS_ALPHA_PPM * (reward * 100 - old)) / 1e6;
+        if (v > MAX_Q) v = MAX_Q;
+        if (v < MIN_Q) v = MIN_Q;
+        q[action] = int8(v);
+        blotQ[carId][state] = q;
+    }
+
+    /// One Blotto round: both split, strictly-more points takes a lane, more
+    /// lanes taken wins. 1 = A took the round, 2 = B, 0 = drawn round.
+    /// Counters and rpsLastOpp mirror rpsRound (the duel record is shared).
+    function blotRound(Sim memory s, uint256 i, uint256 j, uint32 seed) internal returns (uint8 outcome) {
+        Car memory A = s.cars[i];
+        Car memory B = s.cars[j];
+        uint8 ta = _blotPick(s, i, A.id, A.rpsLastOpp, seed);
+        uint8 tb = _blotPick(s, j, B.id, B.rpsLastOpp, mixSeed(seed, 0x9e37));
+
+        uint8 wa; uint8 wb;
+        for (uint8 l; l < 3; l++) {
+            uint8 la = blotLane(ta, l);
+            uint8 lb = blotLane(tb, l);
+            if (la > lb) wa++;
+            else if (lb > la) wb++;
+        }
+        int256 ra;
+        if (wa > wb) { ra = 1; outcome = 1; rpsWins[A.id]++; rpsLosses[B.id]++; }
+        else if (wb > wa) { ra = -1; outcome = 2; rpsWins[B.id]++; rpsLosses[A.id]++; }
+        else { rpsDraws[A.id]++; rpsDraws[B.id]++; }
+
+        if (_learns(s, i)) blotLearn(A.id, A.rpsLastOpp, ta, ra);
+        if (_learns(s, j)) blotLearn(B.id, B.rpsLastOpp, tb, -ra);
+        s.cars[i].rpsLastOpp = tb;
+        s.cars[j].rpsLastOpp = ta;
+    }
+
+    /// Lane Blotto duel: first to 3 decisive rounds, drawn rounds re-throw,
+    /// 15-round cap then seeded coin. Owner raised the cap from 12 on
+    /// 2026-08-30: at 12, ~30% of converged-vs-converged duels hit the cap
+    /// coin (far less for mixed-experience pairs); 15 halves that per sim at
+    /// ~3 extra rounds' worst-case gas. Beyond 15 is diminishing returns —
+    /// surviving duels are genuinely dead even, which is what the coin is for.
+    function blotDuel(Sim memory s, uint256 i, uint256 j, uint32 seed) internal returns (bool aWins) {
+        uint8 wa; uint8 wb;
+        for (uint8 rnd; rnd < 15 && wa < 3 && wb < 3; rnd++) {
+            uint8 o = blotRound(s, i, j, mixSeed(seed, uint32(rnd) * 0x51ed + 1));
+            if (o == 1) wa++;
+            else if (o == 2) wb++;
+        }
+        return wa == wb ? pseudoRandom(seed, 2) == 0 : wa > wb;
+    }
+
+    /// A duel both cars can actually get better at. Returns true if A wins.
+    /// Legacy: one round, a drawn throw settles the duel by seeded coin.
+    /// D16 (cfg.bo3Duels): first to 2 decisive rounds, draws re-throw.
+    /// D17 (cfg.duelGame=1): Lane Blotto, first to 3 decisive rounds.
+    function rpsDuel(Sim memory s, uint256 i, uint256 j, uint32 seed) internal returns (bool aWins) {
+        if (s.cfg.duelGame == 1) return blotDuel(s, i, j, seed);
+        if (!s.cfg.bo3Duels) {
+            uint8 o = rpsRound(s, i, j, seed);
+            return o == 0 ? pseudoRandom(seed, 2) == 0 : o == 1;
+        }
+        uint8 wa; uint8 wb;
+        for (uint8 rnd; rnd < 7 && wa < 2 && wb < 2; rnd++) {
+            uint8 o = rpsRound(s, i, j, mixSeed(seed, uint32(rnd) * 0x51ed + 1));
+            if (o == 1) wa++;
+            else if (o == 2) wb++;
+        }
+        return wa == wb ? pseudoRandom(seed, 2) == 0 : wa > wb;
+    }
+
+    /// Read a car's RPS brain for the UI: 4 states x 3 throws, plus its record.
+    function getRpsBrain(uint256 carId)
+        external view
+        returns (int8[3][4] memory table, uint32 wins, uint32 losses, uint32 draws)
+    {
+        for (uint8 st; st < 4; st++) table[st] = rpsQ[carId][st];
+        return (table, rpsWins[carId], rpsLosses[carId], rpsDraws[carId]);
+    }
+
+    /// D17: read a car's Lane Blotto brain: 9 states x 8 splits, plus the
+    /// shared duel record.
+    function getBlotBrain(uint256 carId)
+        external view
+        returns (int8[8][9] memory table, uint32 wins, uint32 losses, uint32 draws)
+    {
+        for (uint8 st; st < 9; st++) table[st] = blotQ[carId][st];
+        return (table, rpsWins[carId], rpsLosses[carId], rpsDraws[carId]);
+    }
+
+    /// D17 measurement harness: drive ONE duel outside any race so skill
+    /// bars are measurable under controlled pairings (test/DuelGame.t.sol).
+    /// Never called on the race path; callers-gated like runRace.
+    /// mask bit 0 = side A, bit 1 = side B (random = uniform play; freeze =
+    /// pure argmax; noLearn = normal epsilon-greedy play, learning off);
+    /// forceA/forceB: 0 = none, else action+1 is always played. Knobbed
+    /// sides do not learn.
+    function duelOnce(
+        uint256 idA, uint256 idB, uint32 seed, uint8 duelGame, bool bo3,
+        uint8 randomMask, uint8 freezeMask, uint8 noLearnMask, uint8 forceA, uint8 forceB
+    ) external returns (bool aWins) {
+        if (!callers[msg.sender]) revert NotAuthorized();
+        Sim memory s;
+        s.cfg.duelGame = duelGame;
+        s.cfg.bo3Duels = bo3;
+        s.duelRandomMask = randomMask;
+        s.duelFreezeMask = freezeMask;
+        s.duelNoLearnMask = noLearnMask;
+        s.duelForce[0] = forceA;
+        s.duelForce[1] = forceB;
+        s.cars = new Car[](2);
+        s.cars[0].id = idA;
+        s.cars[1].id = idB;
+        uint8 init = duelGame == 1 ? 8 : 3; // "no duel history yet"
+        s.cars[0].rpsLastOpp = init;
+        s.cars[1].rpsLastOpp = init;
+        return rpsDuel(s, 0, 1, seed);
+    }
+
+    // ------------------------------------------------------------------ tick
+    /// contract.rs:954-1122 with the D1 index fix
+    function simulateTick(Sim memory s) internal {
+        uint256 n = s.cars.length;
+        bool[] memory wasStuck = new bool[](n);
+        uint8[] memory actions = new uint8[](n);
+        int32[] memory nxA = new int32[](n);
+        int32[] memory nyA = new int32[](n);
+        bool[] memory hwA = new bool[](n);
+        // D12: observations are snapshotted BEFORE anyone moves, so the
+        // training history stores the exact state each action was chosen from
+        // (the third loop below runs after earlier-indexed cars have moved).
+        uint32[] memory obsA = new uint32[](n);
+
+        for (uint256 i; i < n; i++) {
+            Car memory car = s.cars[i];
+            car.hitWall = false; // reset_car_state_for_tick
+            wasStuck[i] = car.stuck;
+            if (car.finished) { nxA[i] = car.x; nyA[i] = car.y; continue; }
+            obsA[i] = raceStateHash(s, i);
+            if (car.stuck) { nxA[i] = car.x; nyA[i] = car.y; continue; }
+            actions[i] = chooseAction(s, i);
+            car.lastAction = actions[i];
+            (nxA[i], nyA[i], hwA[i]) = calcNewPos(s.trk, car.x, car.y, actions[i], car.speed);
+        }
+
+        // collisions among unfinished cars (D2); RPS loser stays in place
+        bool[] memory resolved = new bool[](n);
+        for (uint256 i; i < n; i++) {
+            if (s.cars[i].finished || resolved[i]) continue;
+            for (uint256 j = i + 1; j < n; j++) {
+                if (s.cars[j].finished || resolved[j]) continue;
+                if (nxA[i] == nxA[j] && nyA[i] == nyA[j]) {
+                    // D15: contested tile inside the finish no-contact zone —
+                    // both cars proceed (overlap allowed), no duel, no event.
+                    if (s.cfg.noContactTiles != 0
+                        && uint256(s.trk.fastest) - uint256(progressAt(s.trk, nxA[i], nyA[i]))
+                            < s.cfg.noContactTiles) continue;
+                    uint8 pi = progressAt(s.trk, s.cars[i].x, s.cars[i].y);
+                    uint8 pj = progressAt(s.trk, s.cars[j].x, s.cars[j].y);
+                    bool firstWins;
+                    if (s.cfg.contentionMode == 1 && pi != pj) {
+                        firstWins = pi > pj; // D14: the earned lead converts
+                    } else {
+                        uint32 duelSeed;
+                        unchecked { duelSeed = mixSeed(s.cfg.seed, uint32(uint256(s.tick) * 131 + i * 17 + j)); }
+                        firstWins = rpsDuel(s, i, j, duelSeed);
+                    }
+                    uint256 loser = firstWins ? j : i;
+                    nxA[loser] = s.cars[loser].x; nyA[loser] = s.cars[loser].y;
+                    resolved[i] = true; resolved[j] = true;
+                    uint8 wByte = uint8(firstWins ? i : j);
+                    uint8 lByte = uint8(loser);
+                    if (s.cfg.meritTrace && pi != pj) {
+                        wByte |= 0x80;
+                        if (firstWins == (pi > pj)) lByte |= 0x80;
+                    }
+                    s.rps[s.rpsLen++] = bytes1(uint8(s.tick));
+                    s.rps[s.rpsLen++] = bytes1(wByte);
+                    s.rps[s.rpsLen++] = bytes1(lByte);
+                }
+            }
+        }
+
+        for (uint256 i; i < n; i++) {
+            Car memory car = s.cars[i];
+            if (car.finished) continue;
+            bool hitWall = !wasStuck[i] && hwA[i];
+            if (s.cfg.training) {
+                car.histHash[car.histLen] = obsA[i];
+                car.histAct[car.histLen] = car.lastAction;
+                car.histTile[car.histLen] = uint16(uint256(int256(car.y)) * s.trk.w + uint256(int256(car.x)));
+                car.histLen++;
+            }
+            car.hitWall = hitWall;
+            applyTileEffects(car, s.trk, nxA[i], nyA[i]);
+            if (wasStuck[i]) car.stuck = false; // skip exactly one turn
+        }
+    }
+
+    // --------------------------------------------------------------- ranking
+    /// contract.rs:1592-1640: finished by steps asc, then unfinished by progress desc.
+    /// INVARIANT (measured, test/RankTick.t.sol): steps == ticks-alive for a
+    /// finished car — applyTileEffects runs steps++ every tick it is unfinished,
+    /// including wall bounces, sticky skip-turns, and RPS collision losses that
+    /// leave it in place. So steps-ranking already prices every delay; ranking
+    /// by finish tick would be identical. Do not "fix" this again.
+    /// D8 (fairness fix): the Rust's stable sort silently awards a dead heat to
+    /// the lower car index, and the player is always index 0 — on tracks where
+    /// every car converges to near-optimal that is ~99% of wins. Ties are broken
+    /// with the same seeded PRNG the engine uses for RPS duels.
+    function rankCars(Sim memory s) internal pure returns (uint8[] memory order) {
+        uint256 n = s.cars.length;
+        order = new uint8[](n);
+        uint32[] memory tie = new uint32[](n);
+        for (uint256 i; i < n; i++) {
+            tie[i] = pseudoRandom(mixSeed(s.cfg.seed, uint32(s.cars[i].id)), 1024);
+        }
+        uint256 filled;
+        // finished: steps asc, then tie asc
+        for (uint256 i; i < n; i++) {
+            if (!s.cars[i].finished) continue;
+            uint256 p = filled;
+            while (p > 0) {
+                uint256 q = order[p - 1];
+                bool goesAfter = s.cars[q].steps > s.cars[i].steps
+                    || (s.cars[q].steps == s.cars[i].steps && tie[q] > tie[i]);
+                if (!goesAfter) break;
+                order[p] = order[p - 1];
+                p--;
+            }
+            order[p] = uint8(i);
+            filled++;
+        }
+        uint256 finCount = filled;
+        // unfinished: progress desc, then tie asc
+        for (uint256 i; i < n; i++) {
+            if (s.cars[i].finished) continue;
+            uint8 pi = progressAt(s.trk, s.cars[i].x, s.cars[i].y);
+            uint256 p = filled;
+            while (p > finCount) {
+                uint256 q = order[p - 1];
+                uint8 pq = progressAt(s.trk, s.cars[q].x, s.cars[q].y);
+                bool goesAfter = pq < pi || (pq == pi && tie[q] > tie[i]);
+                if (!goesAfter) break;
+                order[p] = order[p - 1];
+                p--;
+            }
+            order[p] = uint8(i);
+            filled++;
+        }
+    }
+
+    // ------------------------------------------------------------- Q-update
+    /// contract.rs:2095-2165. P1: uses the car's FINAL hitWall for every step.
+    function actionReward(
+        Sim memory s, Car memory car, uint256 rank,
+        uint16 lastTileIdx, uint16 tileIdx, uint256 actionIndex, uint256 totalActions
+    ) internal pure returns (int256 reward) {
+        if (car.finished && actionIndex + 1 == totalActions) {
+            if (rank == 0) reward += 100;
+            else if (rank == 1) reward += 50;
+            else if (rank == 2) reward += 25;
+            reward += int256((100 * uint256(s.trk.fastest)) / totalActions);
+        }
+        if (car.hitWall) reward += -8;              // P1
+        uint8 tb = uint8(s.trk.tiles[tileIdx]);
+        if (tb & F_STICKY != 0) reward += -5;
+        int256 delta = int256(uint256(uint8(s.trk.progress[tileIdx]))) - int256(uint256(uint8(s.trk.progress[lastTileIdx])));
+        if (delta == 0) reward += -1;
+        else if (delta < 0) {
+            // D7: charge the progress of the tile we LEFT. The Rust charges the
+            // ARRIVAL tile, which makes a forward+back oscillation net +1 — a
+            // positive-reward cycle that brains provably lock onto (training
+            // more made them worse). Measured: this restores monotonic
+            // "train more -> race better", which the whole game loop rests on.
+            int256 p = int256(uint256(uint8(s.trk.progress[lastTileIdx])));
+            if (p < 1) p = 1;
+            reward += -1 * p;
+        } else {
+            reward += int256(uint256(uint8(s.trk.progress[tileIdx]))); // distance * progress
+        }
+    }
+
+    /// contract.rs:1988-2092 — reverse pass, storage-first old value,
+    /// storage-then-cache bootstrap, F1 fixed-point + half-away rounding
+    function applyQUpdates(Sim memory s, uint8[] memory order) internal {
+        uint256 n = s.cars.length;
+        for (uint256 c; c < n; c++) {
+            Car memory car = s.cars[c];
+            uint256 rank;
+            for (uint256 r; r < n; r++) if (order[r] == uint8(c)) { rank = r; break; }
+            uint256 len = car.histLen;
+            for (uint256 ii = len; ii > 0; ii--) {
+                uint256 i = ii - 1;
+                uint32 hash = car.histHash[i];
+                uint8 action = car.histAct[i];
+                uint16 lastTileIdx = i == 0
+                    ? uint16(uint256(int256(car.y)) * s.trk.w + uint256(int256(car.x))) // mirrors contract.rs:2010-2013 (final tile)
+                    : car.histTile[i - 1];
+                int256 reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], i, len);
+
+                uint256 wcur = qTable[car.id][hash]; // Lever 2: single SLOAD (value + seen)
+                int8[4] memory q = (wcur & Q_SEEN_BIT != 0) ? _unpackQ(wcur) : emptyQ(); // storage-first (contract.rs:2022)
+                int256 oldValue = q[action];
+                int256 nextMax = 0;
+                if (i + 1 < len) {
+                    uint32 nh = car.histHash[i + 1];
+                    int8[4] memory nq;
+                    uint256 wn = qTable[car.id][nh];
+                    if (wn & Q_SEEN_BIT != 0) nq = _unpackQ(wn);
+                    else {
+                        uint256 ci = cacheFind(car, nh);
+                        if (ci != type(uint256).max) nq = car.cacheQ[ci];
+                    }
+                    nextMax = nq[0];
+                    for (uint256 k = 1; k < 4; k++) if (nq[k] > nextMax) nextMax = nq[k];
+                }
+                // Q(s,a) <- Q + alpha * (r + gamma*maxQ' - Q), rounded half-away
+                int256 new1e6 = oldValue * 1e6
+                    + (int256(uint256(s.cfg.alphaPpm)) * (reward * 1e6 + GAMMA_PPM * nextMax - oldValue * 1e6)) / 1e6;
+                int256 rounded = (new1e6 + (new1e6 >= 0 ? int256(500_000) : int256(-500_000))) / 1e6;
+                if (rounded > MAX_Q) rounded = MAX_Q;
+                if (rounded < MIN_Q) rounded = MIN_Q;
+                q[action] = int8(rounded);
+
+                if (wcur & Q_SEEN_BIT == 0) qStates[car.id].push(hash); // first sight of this state
+                qTable[car.id][hash] = _packQ(q);
+                // keep the cache consistent for subsequent bootstrap reads
+                uint256 ci2 = cacheFind(car, hash);
+                if (ci2 != type(uint256).max) car.cacheQ[ci2] = q;
+                else { car.cacheHash[car.cacheLen] = hash; car.cacheQ[car.cacheLen] = q; car.cacheLen++; }
+            }
+        }
+    }
+    function emptyQ() internal pure returns (int8[4] memory q) {}
+
+    // ------------------------------------------------------------- full race
+    /// carIds[0] is the subject whose LastRace is stored under `player`.
+    function runRace(address player, uint256[] calldata carIds, uint256 trackId, RaceCfg calldata cfgIn)
+        external returns (uint8 subjectRank, bool subjectFinished, uint16 subjectSteps)
+    {
+        if (!callers[msg.sender]) revert NotAuthorized();
+        Sim memory s;
+        s.cfg = cfgIn;
+        // Propagate the race-path duel brain-freeze (retired pets). Movement Q is
+        // gated by cfg.training below; this is the ONLY other write path.
+        s.duelNoLearnMask = cfgIn.noLearnMask;
+        if (s.cfg.maxTicks == 0) s.cfg.maxTicks = MAX_TICKS;
+        else if (s.cfg.maxTicks > MAX_RACE_TICKS_BOUND) s.cfg.maxTicks = MAX_RACE_TICKS_BOUND;
+        if (s.cfg.alphaPpm == 0) s.cfg.alphaPpm = DEFAULT_ALPHA_PPM;
+        (s.trk.w, s.trk.h, s.trk.fastest, s.trk.tiles, s.trk.progress, s.trk.starts) = trackManager.getTrack(trackId);
+
+        uint256 n = carIds.length;
+        require(n >= 1 && n <= 8, "cars");
+        s.cars = new Car[](n);
+        uint256 numStarts = s.trk.starts.length / 2;
+        // cache/history bounded by one entry per tick
+        // D10: SEEDED START-SLOT SHUFFLE. With fixed assignment, start geometry
+        // decides multi-car races outright — measured with 4 equal brains:
+        // one slot won 90-100% on 2 of 3 tier tracks, and even with all starts
+        // EXACTLY equidistant one slot still took 100% (merge order + corner
+        // RPS dominate, not BFS distance). Entrant order previously mapped
+        // straight onto slots, and the player is always entrant 0. A seed-
+        // derived Fisher-Yates permutation makes the slot draw fair per race
+        // while staying deterministic for replays. Solo races are unaffected.
+        uint8[] memory perm = new uint8[](n);
+        for (uint256 i; i < n; i++) perm[i] = uint8(i);
+        for (uint256 i = n - 1; i > 0; i--) {
+            uint256 j = pseudoRandom(mixSeed(s.cfg.seed, uint32(0x51075) + uint32(i)), uint32(i + 1));
+            (perm[i], perm[j]) = (perm[j], perm[i]);
+        }
+        // D13: training episodes rotate the start assignment so every start
+        // cell's corridor gets trained — but ONLY on tracks whose starts are
+        // all exactly par (designed multi-start tracks). Legacy tracks with
+        // unequal clustered starts keep fastest-line training: their searched
+        // budgets assume it, and rotating them measurably breeds duds at
+        // budget (test/D13Probe.t.sol). seed % numStarts (not a hash): the
+        // production trainer walks seeds arithmetically (seedBase + n*137),
+        // so this cycles round-robin with perfect balance.
+        uint256 startOff;
+        if (s.cfg.training && numStarts > 1 && trackManager.equidistantStarts(trackId)) {
+            startOff = uint256(s.cfg.seed) % numStarts;
+        }
+        for (uint256 i; i < n; i++) {
+            Car memory car = s.cars[i];
+            car.id = carIds[i];
+            uint256 si = (perm[i] + startOff) % numStarts;
+            car.x = int32(uint32(uint8(s.trk.starts[si * 2])));
+            car.y = int32(uint32(uint8(s.trk.starts[si * 2 + 1])));
+            car.speed = tileSpeed(tileByte(s.trk, car.x, car.y));
+            car.histHash = new uint32[](s.cfg.maxTicks);
+            car.histAct = new uint8[](s.cfg.maxTicks);
+            car.histTile = new uint16[](s.cfg.maxTicks);
+            car.cacheHash = new uint32[](s.cfg.maxTicks * 2);
+            car.cacheQ = new int8[4][](s.cfg.maxTicks * 2);
+            car.rpsLastOpp = s.cfg.duelGame == 1 ? 8 : 3;   // no duel history yet (D17: Blotto start state is 8)
+        }
+
+        s.pbp = new bytes((uint256(s.cfg.maxTicks) + 1) * n * 3);
+        // rps event buffer: 3 bytes per logged contention. The old sizing
+        // (maxTicks * 3 * 2) assumed at most 2 duels/tick and overflowed with
+        // panic 0x32 when >2 cars pile onto one tile — the collision loop marks
+        // resolved[j] but NOT resolved[i], so the lowest-index car in a pile can
+        // duel every OTHER car in the same tick. The true worst case is thus
+        // n-1 contentions/tick (each consumes a distinct never-again inner car).
+        // Size for that so a 4-clone livelock cannot revert the race.
+        s.rps = new bytes(uint256(s.cfg.maxTicks) * 3 * (n < 2 ? 1 : n - 1));
+        writeSnapshot(s);
+
+        while (s.tick < s.cfg.maxTicks) {
+            bool allDone = true;
+            for (uint256 i; i < n; i++) if (!s.cars[i].finished) { allDone = false; break; }
+            if (allDone) break;
+            simulateTick(s);
+            s.tick++;
+            writeSnapshot(s);
+        }
+
+        uint8[] memory order = rankCars(s);
+        if (s.cfg.training) applyQUpdates(s, order);
+
+        // shrink dynamic byte buffers to their filled length
+        bytes memory pbp = s.pbp; uint256 pl = s.pbpLen;
+        bytes memory rps = s.rps; uint256 rl = s.rpsLen;
+        assembly ("memory-safe") { mstore(pbp, pl) mstore(rps, rl) }
+
+        for (uint256 r; r < n; r++) if (order[r] == 0) { subjectRank = uint8(r); break; }
+        subjectFinished = s.cars[0].finished;
+        subjectSteps = s.cars[0].steps;
+
+        LastRace storage lr = lastRace[player];
+        lr.tierTag = s.cfg.tierTag;
+        lr.training = s.cfg.training;
+        lr.ticks = s.tick;
+        lr.numCars = uint8(n);
+        lr.subjectRank = subjectRank;
+        // Lever 1: commit to the replay on-chain, emit the bytes off-chain.
+        lr.replayHash = keccak256(abi.encode(pbp, rps));
+        emit RaceReplay(player, s.tick, uint8(n), pbp, rps);
+        bytes memory rank = new bytes(n);
+        bytes memory fin = new bytes(n);
+        uint16[] memory stepsArr = new uint16[](n);
+        for (uint256 i; i < n; i++) {
+            rank[i] = bytes1(order[i]);
+            fin[i] = bytes1(s.cars[i].finished ? 1 : 0);
+            stepsArr[i] = s.cars[i].steps;
+        }
+        lr.rankIdx = rank;
+        lr.finishedFlags = fin;
+        lr.steps = stepsArr;
+    }
+
+    function writeSnapshot(Sim memory s) internal pure {
+        for (uint256 i; i < s.cars.length; i++) {
+            Car memory car = s.cars[i];
+            uint8 flags = (car.finished ? 1 : 0) | (car.stuck ? 2 : 0) | (car.hitWall ? 4 : 0) | (car.lastAction << 4);
+            s.pbp[s.pbpLen++] = bytes1(uint8(uint32(car.x)));
+            s.pbp[s.pbpLen++] = bytes1(uint8(uint32(car.y)));
+            s.pbp[s.pbpLen++] = bytes1(flags);
+        }
+    }
+
+    // ---------------------------------------------------------------- views
+    /// Lever 1: `pbp`/`rps` are no longer returned here (they are event-only).
+    /// `replayHash` is the on-chain commitment; retrieve the replay bytes from
+    /// the RaceReplay event (filter by `player`) and verify against this hash.
+    function getLastRace(address player)
+        external view
+        returns (uint8 tierTag, bool training, uint16 ticks, uint8 numCars, uint8 subjectRank,
+                 bytes32 replayHash, bytes memory rankIdx, uint16[] memory steps, bytes memory finishedFlags)
+    {
+        LastRace storage lr = lastRace[player];
+        return (lr.tierTag, lr.training, lr.ticks, lr.numCars, lr.subjectRank, lr.replayHash, lr.rankIdx, lr.steps, lr.finishedFlags);
+    }
+
+    /// Port of the Rust `ResetQ { car_id }` handler (contract.rs:282-296):
+    /// wipe a car's learned Q-table. Bounded by MAX_POSSIBLE_STATES (625).
+    function resetBrain(uint256 carId) external {
+        if (!callers[msg.sender]) revert NotAuthorized();
+        uint32[] storage st = qStates[carId];
+        for (uint256 i; i < st.length; i++) {
+            delete qTable[carId][st[i]]; // clears value + seen bit (Lever 2)
+        }
+        delete qStates[carId];
+    }
+
+    /// Breed a child brain from two parents — the Ghost-pack "molt" primitive,
+    /// later reusable for player pet breeding. Crossover: for every state either
+    /// parent knows, the child takes one parent's Q-row (seeded coin flip; rows
+    /// known to only one parent are inherited from that parent). Mutation: 15%
+    /// of rows get one action nudged by up to ±10 (mutatePct=15 normally;
+    /// 0 = exact clone, used when a probation-failed child falls back to a
+    /// copy of the champion).
+    /// Constants are MEASURED, not guessed (demo/analysis/breed.js + molt.js):
+    /// 28/28 children of converged parents stayed converged at 15% mutation,
+    /// but 17-25% of children in the evolving-pack setting are broken — so
+    /// callers MUST probation-test the child before fielding it.
+    /// The child's previous brain is wiped first.
+    /// @param inheritPct fraction of eligible rows the child KEEPS, in percent
+    ///        (100 = inherit every row = legacy behavior; e.g. 40 = each row is
+    ///        kept with p=0.4). The keep-roll is seeded per row exactly like the
+    ///        mutation roll, so breeding stays deterministic in (parents, seed).
+    ///        A partial inheritance is the "young-brain discount": the child
+    ///        starts from a THINNER version of the parents' union and must train
+    ///        the gaps in (see Breeding.sol / docs/BREEDING-DESIGN.md).
+    function breedBrains(uint256 parentA, uint256 parentB, uint256 childId, uint32 seed, uint8 mutatePct, uint8 inheritPct) external {
+        if (!callers[msg.sender]) revert NotAuthorized();
+        // wipe the child
+        uint32[] storage cst = qStates[childId];
+        for (uint256 i; i < cst.length; i++) {
+            delete qTable[childId][cst[i]]; // clears value + seen bit (Lever 2)
+        }
+        delete qStates[childId];
+
+        _inheritRows(parentA, parentB, childId, seed, true, mutatePct, inheritPct);   // A's states (coin-flip vs B)
+        _inheritRows(parentB, parentA, childId, seed, false, mutatePct, inheritPct);  // B-only states
+    }
+
+    /// pass 1 (flipVsOther=true): iterate `from`'s states, coin-flip against
+    /// `other` where both know the state. pass 2: only states `other` lacks.
+    function _inheritRows(uint256 from, uint256 other, uint256 childId, uint32 seed, bool flipVsOther, uint8 mutatePct, uint8 inheritPct) internal {
+        uint32[] storage st = qStates[from];
+        for (uint256 i; i < st.length; i++) {
+            uint32 h = st[i];
+            if (!flipVsOther) {
+                if (qTable[other][h] & Q_SEEN_BIT != 0) continue;  // already handled in pass 1
+            }
+            // young-brain discount: keep this row with p = inheritPct/100. The
+            // roll is deterministic per (seed, h), a distinct salt from the
+            // mutation roll below, so a dropped row is dropped reproducibly.
+            if (inheritPct < 100 && pseudoRandom(mixSeed(seed ^ 0xA11CE, h), 100) >= inheritPct) continue;
+            int8[4] memory q;
+            if (flipVsOther && (qTable[other][h] & Q_SEEN_BIT != 0)) {
+                q = pseudoRandom(mixSeed(seed, h), 2) == 0 ? _unpackQ(qTable[from][h]) : _unpackQ(qTable[other][h]);
+            } else {
+                q = _unpackQ(qTable[from][h]);
+            }
+            // mutation: 15% of rows, one action nudged ±10
+            uint32 ms = mixSeed(seed ^ 0xBEEF, h);
+            if (mutatePct > 0 && pseudoRandom(ms, 100) < mutatePct) {
+                uint256 a = pseudoRandom(ms >> 8, 4);
+                unchecked {
+                    int256 v = int256(q[a]) + int256(uint256(pseudoRandom(ms >> 16, 21))) - 10;
+                    if (v > 127) v = 127;
+                    if (v < -128) v = -128;
+                    q[a] = int8(v);
+                }
+            }
+            qStates[childId].push(h);
+            qTable[childId][h] = _packQ(q);
+        }
+    }
+
+    /// Full brain dump for UI policy overlays. Q packed little-endian:
+    /// byte k of word = two's-complement q[k].
+    function getBrain(uint256 carId) external view returns (uint32[] memory hashes, uint32[] memory packedQ) {
+        uint32[] storage st = qStates[carId];
+        hashes = new uint32[](st.length);
+        packedQ = new uint32[](st.length);
+        for (uint256 i; i < st.length; i++) {
+            uint32 h = st[i];
+            hashes[i] = h;
+            int8[4] memory q = _unpackQ(qTable[carId][h]);
+            packedQ[i] = uint32(uint8(q[0])) | (uint32(uint8(q[1])) << 8) | (uint32(uint8(q[2])) << 16) | (uint32(uint8(q[3])) << 24);
+        }
+    }
+
+    /// contract.rs:1530-1591 — states seen, avg confidence, wall-preferring states
+    function brainStats(uint256 carId) external view returns (uint32 statesSeen, uint32 avgConfPct, uint32 wallStates) {
+        uint32[] storage st = qStates[carId];
+        statesSeen = uint32(st.length);
+        if (statesSeen == 0) return (0, 0, 0);
+        uint256 confSum;
+        for (uint256 i; i < st.length; i++) {
+            uint32 h = st[i];
+            int8[4] memory q = _unpackQ(qTable[carId][h]);
+            uint256 best;
+            int8 bv = q[0];
+            for (uint256 k = 1; k < 4; k++) if (q[k] > bv) { bv = q[k]; best = k; }
+            if (bv > 0) confSum += uint256(uint8(bv)) * 100 / 127;
+            if ((h >> (best * 4)) & 0xF == 0) wallStates++;
+        }
+        avgConfPct = uint32(confSum / statesSeen);
+    }
+}

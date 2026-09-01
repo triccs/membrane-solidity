@@ -339,10 +339,13 @@ contract PocketGP {
     /// stacking extra requirements on the gate.
     uint16 public constant WINS_TO_ADVANCE = 1;
 
-    event GhostChallenge(address indexed player, uint8 tier, uint256 stake, uint16 multPct, bool won, bool paidToday);
+    event GhostChallenge(address indexed player, uint8 tier, uint256 stake, uint16 multPct, bool won, bool paidToday, uint256 petId);
     event GhostCommitted(address indexed player, uint8 tier, uint256 stake, uint16 multPct, uint64 targetBlock);
     event GhostRearmed(address indexed player, uint64 targetBlock);
-    event DailyRun(address indexed player, uint32 day, bool finished, uint8 rank);
+    /// steps = the pet's tick count this run (finisher's time when `finished`);
+    /// petId identifies the racer so the app can show a pet name on the "fastest
+    /// daily" board/ticker (indexer request).
+    event DailyRun(address indexed player, uint32 day, bool finished, uint8 rank, uint16 steps, uint256 petId);
 
     constructor(QRaceEngine e, TrackManager tm, IERC20 cdt_) {
         owner = msg.sender; engine = e; tracks = tm; cdt = cdt_; revDistributor = msg.sender; // replace via setRevDistributor at deploy
@@ -715,7 +718,7 @@ contract PocketGP {
                 token.mint(player, stake * multPct / 100);
             }
         } else ghostLosses[player]++;
-        emit GhostChallenge(player, tierIdx, stake, multPct, won, ghostPaidToday[d][player]);
+        emit GhostChallenge(player, tierIdx, stake, multPct, won, ghostPaidToday[d][player], pid);
     }
 
     modifier onlyOwner() { if (msg.sender != owner) revert NotOwner(); _; }
@@ -812,7 +815,7 @@ contract PocketGP {
             dailyClaimed[d][player] = true;
             token.mint(player, rank == 0 ? DAILY_REWARD * 2 : DAILY_REWARD);
         }
-        emit DailyRun(player, d, fin, rank);
+        emit DailyRun(player, d, fin, rank, st, id);
     }
 
     /// The ONE shared daily race seed for `day`, given that day's maze id.
@@ -919,7 +922,7 @@ contract PocketGP {
         }
         // Standings leaderboard is owner-addressed: a burner's result is the
         // owner's result, so it lands under the owner on the board.
-        if (finished && address(standings) != address(0)) standings.submit(tierIdx, player, steps);
+        if (finished && address(standings) != address(0)) standings.submit(tierIdx, player, steps, id);
     }
 
     function mix(uint32 a, uint32 b) internal view returns (uint32 x) {
