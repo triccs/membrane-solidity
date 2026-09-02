@@ -1,4 +1,16 @@
-# NOTE — replay retrieval changed (2026-09-01): ui/ replay animator is BROKEN pending migration
+# NOTE — replay retrieval changed (2026-09-01): MIGRATED 2026-09-02, both builds verified
+
+**Status: DONE.** `chGetLastRace` (ui/app.js) now decodes the 9-tuple
+(`replayHash` at slot 5, metadata shifted down one) and fetches `pbp`/`rps`
+via `eth_getLogs` on the `RaceReplay` topic filtered by player
+(`chGetReplayBytes`; topic0 verified with `cast keccak`). `demo/net-local.js`
+mirrors the same surface: 9-tuple from `lastRaceTuple()`, replay bytes served
+as a synthesized `RaceReplay` log with pre-decoded `pbp`/`rps` fields (the
+no-`RPC.decode` branch, same convention as the stud logs). Verified live on
+anvil (fresh deploy, training replay animates from event bytes) and in the
+demo build, 2026-09-02. Hash verification against `replayHash` is still
+skipped in-browser (no keccak by design) — the commitment is for off-chain
+auditors. Original migration notes kept below for context.
 
 `QRaceEngine.getLastRace` no longer returns the tick-by-tick replay bytes.
 The 10-tuple `(..., bytes pbp, bytes rps, bytes rankIdx, ...)` became a

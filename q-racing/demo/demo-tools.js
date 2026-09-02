@@ -13,6 +13,10 @@
     if (msg) toast(msg);
   }
 
+  // The built demo/index.html appends #demoBar at </body>, AFTER this script
+  // tag, so the buttons don't exist yet at execute time — wire on DOM ready.
+  function wire() {
+
   byId('dWarp').onclick = async () => {
     D.warp(30 * 60);
     await after('⏩ 30 minutes pass… check the mood.');
@@ -50,4 +54,12 @@
       D.reset();
     }
   };
+
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', wire);
+  } else {
+    wire();
+  }
 })();

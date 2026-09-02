@@ -138,11 +138,34 @@ async function chGetTrack(id) {
   }
   return { w, h, fastest, grid };
 }
+// keccak256("RaceReplay(address,uint16,uint8,bytes,bytes)") — verified with cast
+const RACE_REPLAY_TOPIC = '0xea4d1c3ab79df1d4a24087b4dbd141dfb3e8ff944e9abc3115bf08d597d24a91';
+
+/// Replay bytes moved out of storage (2026-09-01): getLastRace carries only a
+/// keccak commitment (replayHash); the tick-by-tick pbp/rps arrive per race via
+/// the RaceReplay event. Fetch the player's latest event; the demo backend
+/// synthesizes the same log shape with the bytes already decoded (no RPC.decode
+/// there, same convention as chStudInfo).
+async function chGetReplayBytes(player) {
+  const none = { pbp: new Uint8Array(0), rps: new Uint8Array(0) };
+  let logs;
+  try {
+    logs = await RPC.rpc('eth_getLogs', [{ address: ENGINE_A(), fromBlock: '0x0', toBlock: 'latest',
+      topics: [RACE_REPLAY_TOPIC, '0x' + player.slice(2).toLowerCase().padStart(64, '0')] }]);
+  } catch (e) { return none; }
+  if (!logs || !logs.length) return none;
+  const last = logs[logs.length - 1];
+  if (!RPC.decode) return { pbp: Uint8Array.from(last.pbp), rps: Uint8Array.from(last.rps) };
+  const d = RPC.decode(['uint', 'uint', 'bytes', 'bytes'], last.data);
+  return { pbp: d[2], rps: d[3] };
+}
 async function chGetLastRace(who) {
-  const r = await RPC.call(ENGINE_A(), SEL.getLastRace, ['address'], [who || RPC.from],
-    ['uint', 'bool', 'uint', 'uint', 'uint', 'bytes', 'bytes', 'bytes', 'uint16[]', 'bytes']);
+  const player = who || RPC.from;
+  const r = await RPC.call(ENGINE_A(), SEL.getLastRace, ['address'], [player],
+    ['uint', 'bool', 'uint', 'uint', 'uint', 'uint256big', 'bytes', 'uint16[]', 'bytes']);
+  const { pbp, rps } = await chGetReplayBytes(player);
   return { tierTag: r[0], training: r[1], ticks: r[2], numCars: r[3], subjectRank: r[4],
-           pbp: r[5], rps: r[6], rankIdx: r[7], steps: r[8], finishedFlags: r[9] };
+           replayHash: r[5], pbp, rps, rankIdx: r[6], steps: r[7], finishedFlags: r[8] };
 }
 async function chGetBrain() {
   const carId = BigInt(SELECTED || 0);   // brains are keyed by pet tokenId
@@ -274,7 +297,7 @@ const NAME_IDEAS = ['Bit', 'Widget', 'Turbo', 'Pixel', 'Gadget', 'Scooter', 'Nib
 const MOOD_INFO = {
   4: { key: 'pumped', face: '😼', line: 'Streaking and stuffed. Engine purring.' },
   3: { key: 'happy', face: '😺', line: 'Fed and ready to zoom.' },
-  2: { key: 'peckish', face: '🥺', line: 'Tummy rumbling — a snack would steady the paws.' },
+  2: { key: 'peckish', face: '🥺', line: 'Tummy rumbling. A snack would steady the paws.' },
   1: { key: 'grumpy', face: '😾', line: 'STARVING. The engine coughs and sulks.' },
 };
 
@@ -408,12 +431,12 @@ async function sendTx(label, selector, types = [], args = [], to = null) {
     // chain surfaces a generic revert, so the arena pre-flight below catches it
     // before the tx — this is the backstop for the demo path.
     if (/race[- ]?ready/i.test(e.message))
-      toast("🔴 That car isn't race-ready — duds lose 100-0. Build its record in league races first.");
+      toast("🔴 That car isn't race-ready. Duds lose 100-0, so build its record in league races first.");
     // GhostPending() freeze (train/trainBatch/clearHead while a commit is live).
     // The demo throws Error('ghost challenge pending — settle it first'); on
     // chain the disabled buttons pre-flight it, so this is the demo backstop.
     else if (/ghost.*pending|settle it first/i.test(e.message))
-      toast('🕯 Ghost challenge in flight — settle it first.');
+      toast('🕯 Ghost challenge in flight. Settle it first.');
     else
       toast('⚠️ ' + label + ' failed: ' + e.message.slice(0, 80));
     throw e;
@@ -462,7 +485,9 @@ async function refreshPet() {
 async function refreshBrain() { BRAIN = await chGetBrain(); }
 
 // ------------------------------------------------------------ pet card
-function petColor() { return PAINTS[PET?.paint || 0]; }
+// Scanned livery wins over stock paint; both feed the pet panel AND the race
+// car (carMeta reads petColor for car 0), so one override recolors everything.
+function petColor() { const l = LIVERY.get(); return (l && l.body) || PAINTS[PET?.paint || 0]; }
 let petAnimT = 0, feedBurst = 0;
 function shade(hex, amt) {
   const n = parseInt(hex.slice(1), 16);
@@ -486,6 +511,14 @@ function drawPet() {
   grad.addColorStop(0, petColor()); grad.addColorStop(1, shade(petColor(), -35));
   ctx.fillStyle = grad;
   ctx.beginPath(); ctx.roundRect(cx - 130, cy - 45, 260, 115, 34); ctx.fill();
+  // player-made wrap over the body (visor/eyes draw on top — it stays a critter)
+  const pskin = liverySkinImg(LIVERY.get());
+  if (pskin) {
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(cx - 130, cy - 45, 260, 115, 34); ctx.clip();
+    ctx.drawImage(pskin, cx - 130, cy - 45, 260, 115);
+    ctx.restore();
+  }
   ctx.fillStyle = shade(petColor(), -15);
   ctx.beginPath(); ctx.roundRect(cx - 80, cy - 85, 160, 70, 26); ctx.fill();
   ctx.fillStyle = '#0d1430';
@@ -534,30 +567,112 @@ function drawPet() {
 
 }
 
-function drawBrainLattice() {
-  const cv = $('brainCanvas');
+// ---- Maze-IQ visuals: brain-fill gauge + per-session line chart.
+// Ported from membrane-app's Racing components (IQProgressChart/TrackIQMetric).
+// The metric is TRACK KNOWLEDGE: the share of distinct situations reachable on
+// the circuits you have UNLOCKED that the brain has actually learned. Dividing
+// by all 625 theoretical states buried real progress (learning the whole
+// Rookie maze read as 2%); dividing by what the pet can currently meet makes
+// the line move when the player feels it should. Unlocking a new tier grows
+// the denominator, so the line dips: honestly, there is new track to learn.
+let _covCache = null;   // { sig, set } — rebuilt when the unlock set changes
+function reachableStateSet() {
+  const sig = TRACKS.map((t, i) => tierUnlocked(i) ? 1 : 0).join('');
+  if (_covCache && _covCache.sig === sig) return _covCache.set;
+  const set = new Set();
+  for (let i = 0; i < TRACKS.length; i++) {
+    if (!tierUnlocked(i)) continue;
+    const t = TRACKS[i];
+    for (let y = 0; y < t.h; y++) for (let x = 0; x < t.w; x++)
+      if (!t.grid[y][x].wall) set.add(stateHashJS(t, x, y, 1));
+  }
+  _covCache = { sig, set };
+  return set;
+}
+function trackCoveragePct() {
+  const set = reachableStateSet();
+  if (!set.size) return 0;
+  let seen = 0;
+  for (const h of set) if (BRAIN.has(h)) seen++;
+  return seen / set.size * 100;
+}
+function iqHistKey() {
+  return `pgp-iqhist3:${window.NET_LABEL ? 'demo' : 'chain'}:${Number(SELECTED || 0)}`;
+}
+function iqHistLoad() {
+  try { return JSON.parse(localStorage.getItem(iqHistKey())) || []; } catch (e) { return []; }
+}
+function recordIqPoint(bp) {
+  const h = iqHistLoad();
+  h.push({ st: bp.statesSeen, cov: Math.round(trackCoveragePct() * 10) / 10, conf: bp.avgConfidence });
+  while (h.length > 60) h.shift();   // keep the chart readable and the save small
+  try { localStorage.setItem(iqHistKey(), JSON.stringify(h)); } catch (e) {}
+}
+
+// Two lenses on the same brain. During a training session the question is
+// "did we learn THIS track", so gauge + chart show coverage of the unlocked
+// circuits. Everywhere else the question is lifetime scale, so they show
+// progress against all 625 situations a brain can ever meet.
+function iqTrainingLens() {
+  const raceTab = $('tabBtn-race');
+  return !!(R && R.training && raceTab && raceTab.classList.contains('active'));
+}
+
+function renderIqVisuals() {
+  const training = iqTrainingLens();
+  const bp = brainSummary(BRAIN);
+  const pct = training ? trackCoveragePct() : bp.statesSeen / 625 * 100;
+  const fg = document.querySelector('#brainGauge .fg');
+  if (fg) fg.style.clipPath = `inset(${Math.max(0, 100 - pct)}% 0 0 0)`;
+  const pv = $('iqPctVal');
+  if (pv) pv.textContent = training ? Math.round(pct) + '%' : `${bp.statesSeen}/625`;
+  const gauge = $('brainGauge');
+  if (gauge) gauge.title = training
+    ? 'Track knowledge: the share of situations on your unlocked circuits the brain has learned this far. Unlocking a new circuit adds fresh dark territory.'
+    : 'Maze IQ: situations learned out of the 625 a brain can ever meet across every maze in the game. A situation is the pattern of walls, goo and boosts the car sees around it. The brain lights up as it learns.';
+
+  const cv = $('iqChart');
   if (!cv) return;
   const ctx = cv.getContext('2d');
-  const W = cv.width, H = cv.height;
+  const W = cv.width, H = cv.height, padL = 4, padR = 4, padT = 8, padB = 6;
   ctx.clearRect(0, 0, W, H);
-  // 625 possible states (5 tile flags ^ 4 directions) laid out as 25x25
-  const cols = 25, rows = 25;
-  const cw = W / cols, ch = H / rows;
-  const seen = new Map();
-  for (const [hash, q] of BRAIN.entries()) {
-    // pack the 4 nibbles into an index within 0..624
-    let idx = 0, mul = 1;
-    for (let i = 0; i < 4; i++) { idx += Math.min(4, (hash >>> (i * 4)) & 0xF) * mul; mul *= 5; }
-    const conf = Math.max(0, Math.min(1, Math.max(...q) / 127));
-    seen.set(idx % 625, Math.max(seen.get(idx % 625) || 0, conf));
+  // faint horizontal gridlines at 25/50/75%
+  ctx.strokeStyle = 'rgba(42,55,104,.6)'; ctx.lineWidth = 1;
+  for (const g of [0.25, 0.5, 0.75]) {
+    const y = padT + (H - padT - padB) * (1 - g);
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
   }
-  for (let i = 0; i < 625; i++) {
-    const x = (i % cols) * cw, y = Math.floor(i / cols) * ch;
-    const c = seen.get(i);
-    if (c === undefined) { ctx.fillStyle = 'rgba(42,55,104,.45)'; }
-    else { ctx.fillStyle = `rgba(180,139,255,${0.35 + c * 0.65})`; }
-    ctx.fillRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
+  // series: virtual 0-origin, then one point per recorded session
+  const hist = iqHistLoad();
+  const pts = [{ st: 0, cov: 0, conf: 0 }, ...hist];
+  if (hist.length === 0) {
+    ctx.fillStyle = 'rgba(154,167,214,.75)';
+    ctx.font = '600 12px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('train to chart progress', W / 2, H / 2 + 4);
+    ctx.textAlign = 'left';
+    return;
   }
+  const ptIq = training ? (p) => p.cov || 0 : (p) => (p.st || 0) / 625 * 100;
+  const yMax = Math.max(10, ...pts.map(ptIq), ...pts.map(p => p.conf || 0)) * 1.08;
+  const X = (i) => padL + (W - padL - padR) * (pts.length === 1 ? 0 : i / (pts.length - 1));
+  const Y = (v) => padT + (H - padT - padB) * (1 - v / yMax);
+  const line = (val, color, width) => {
+    ctx.strokeStyle = color; ctx.lineWidth = width;
+    ctx.beginPath();
+    pts.forEach((p, i) => { const y = Y(val(p)); i ? ctx.lineTo(X(i), y) : ctx.moveTo(X(i), y); });
+    ctx.stroke();
+  };
+  line((p) => p.conf || 0, 'rgba(180,139,255,.55)', 1.25);   // confidence, quiet
+  line(ptIq, 'rgba(78,240,178,.95)', 2);                     // knowledge, the story
+  // end-point dot on the knowledge line
+  const lx = X(pts.length - 1), ly = Y(ptIq(pts[pts.length - 1]));
+  ctx.fillStyle = '#4ef0b2'; ctx.beginPath(); ctx.arc(lx, ly, 3, 0, 7); ctx.fill();
+  // legend, top-right: name the two lines so nobody has to guess
+  ctx.font = '600 10.5px sans-serif'; ctx.textAlign = 'right';
+  const label = training ? 'track knowledge' : 'maze IQ';
+  ctx.fillStyle = '#4ef0b2'; ctx.fillText(label, W - 8, padT + 8);
+  ctx.fillStyle = 'rgba(180,139,255,.85)'; ctx.fillText('confidence', W - 8, padT + 20);
+  ctx.textAlign = 'left';
 }
 
 /// FINISH-RELIABILITY, not speed class. Research (research/photo-finish-live.md
@@ -578,15 +693,15 @@ function drawBrainLattice() {
 /// The code is authoritative from PocketGP.healthOf(); PET.health caches it.
 const BADGES = {
   4: { key: 'retired',  icon: '🐎', label: 'Retired to stud',
-       tip: 'Has bred — barred from league, wagers and tournaments, but still scoutable and breeds forever. Racing days are behind it; its bloodline carries on.' },
+       tip: 'Has bred. Barred from league, wagers and tournaments, but still scoutable and breeds forever. Its racing days are done; the bloodline carries on.' },
   3: { key: 'ready',    icon: '🟢', label: 'Race-ready',
-       tip: 'Finishes reliably. Every duel against another healthy runner is a genuine coin flip.' },
+       tip: 'This badge tracks one thing: does it finish races. This one does, reliably. Healthy runners all find the same racing line, so any duel between two of them is a true coin flip.' },
   2: { key: 'training', icon: '🟡', label: 'In training',
-       tip: 'Still building a finish record — keep running league races and training sessions to earn a rating.' },
+       tip: 'The badge tracks finish reliability, and this runner has no real record yet. About 4 league finishes earn a rating. Training sharpens the brain but does not count toward the record.' },
   1: { key: 'dud',      icon: '🔴', label: 'Needs a fresh start',
-       tip: 'Trained hard and raced, but never finishes — a confident wrong loop. Send it back to school in the Garage.' },
+       tip: 'Trained hard, raced plenty, never finishes. It drives a confident wrong loop that more training cannot fix. Send it back to school in the Garage for a clean slate.' },
   0: { key: 'unrated',  icon: '⚪', label: 'Unrated',
-       tip: 'No race record yet. Train it, then run a few league races to earn a rating.' },
+       tip: 'No race record yet. The badge rates finish reliability, and only league races build the record. Train it, then race it.' },
 };
 /// Map the healthOf code (+ training) to a badge. UNRATED splits by life stage:
 /// a pet that has trained is "in training" (🟡); one that has not is "unrated"
@@ -610,7 +725,7 @@ function localHealthHeuristic() {
 function renderPetPanel() {
   if (!PET) return;
   const bp = brainSummary(BRAIN);
-  drawBrainLattice();
+  renderIqVisuals();
   const m = moodNow();
   $('petNameEl').textContent = PET.name || '—';
   // The tutorial (T1) borrows the moodline to make the pet "react"; leave it be.
@@ -636,16 +751,16 @@ function renderPetPanel() {
   // and clearHead revert on-chain). Disable Train with that framing; the ghost
   // in-flight freeze takes precedence when both apply.
   $('trainBtn').disabled = frozen || retired;
-  $('trainBtn').title = frozen ? '🕯 Ghost challenge in flight for this pet — settle it first.'
-    : retired ? "A stud's instincts are sealed — its brain is the bloodline product." : '';
+  $('trainBtn').title = frozen ? '🕯 Ghost challenge in flight for this pet. Settle it first.'
+    : retired ? "A stud's instincts are sealed. Its brain is the bloodline product." : '';
   const gpb = $('ghostPendingBanner');
   if (gpb) {
     if (ghostPending) {
       gpb.style.display = '';
-      gpb.innerHTML = `<div><b>🕯 Ghost challenge in flight — settle it first.</b>
+      gpb.innerHTML = `<div><b>🕯 Ghost challenge in flight. Settle it first.</b>
         <div class="rec" style="margin-top:2px">Stake ${GHOST_COMMIT.stake} BYTES at
         <b>${(GHOST_COMMIT.multPct / 100).toFixed(2)}×</b>${GHOST_COMMIT.targetBlock > 0
-          ? ` · seed locks at block <b>${GHOST_COMMIT.targetBlock}</b>` : ''}.
+          ? ` · dice lock at block <b>${GHOST_COMMIT.targetBlock}</b>` : ''}.
         Training for the committed pet is frozen until it settles (anyone may
         settle); your other pets keep playing.</div></div>
         <button class="btn amber small" id="settleNowBtn">Settle now</button>`;
@@ -658,15 +773,15 @@ function renderPetPanel() {
   const be = $('petBadge');
   if (be) { be.textContent = `${badge.icon} ${badge.label}`; be.title = badge.tip; be.className = 'petBadge b-' + badge.key; }
   let hint;
-  if (!bp.statesSeen) hint = `${esc(PET.name)} has never seen a maze. Hit <b>Train</b> — every session rewires the little on-chain brain.`;
-  else if (PET.health === 1) hint = `<b style="color:var(--coral)">${esc(PET.name)} has picked up habits school can't fix.</b> Plenty of practice, races entered — yet it never finishes. About 1 brain in 5 wires itself into a confident wrong loop; more training will not help. <b>Send it back to school</b> (Garage → Send it back to school) for a clean slate.`;
-  else if (m <= 2) hint = `A snack before racing steadies the paws — hungry runners take random wrong turns.`;
-  else if (PET.health === 3) hint = `<b style="color:var(--mint)">${esc(PET.name)} is race-ready.</b> It finishes reliably — every duel against another healthy runner is a real coin flip. Field it in the Arena.`;
-  else hint = `${esc(PET.name)} is still building its record. Run more <b>training</b> sessions and enter <b>league races</b> — a rating needs a handful of finishes.`;
+  if (!bp.statesSeen) hint = `${esc(PET.name)} has never seen a maze. Hit <b>Train</b>. Every session rewires the little on-chain brain.`;
+  else if (PET.health === 1) hint = `<b style="color:var(--coral)">${esc(PET.name)} has picked up habits school can't fix.</b> Plenty of practice, races entered, yet it never finishes. About 1 brain in 5 wires itself into a confident wrong loop; more training will not help. <b>Send it back to school</b> (Garage → Send it back to school) for a clean slate.`;
+  else if (m <= 2) hint = `A snack before racing steadies the paws. Hungry runners take random wrong turns.`;
+  else if (PET.health === 3) hint = `<b style="color:var(--mint)">${esc(PET.name)} is race-ready.</b> It finishes reliably, and every duel against another healthy runner is a real coin flip. Field it in the Arena.`;
+  else hint = `${esc(PET.name)} is earning its <b>reliability badge</b>: about <b>4 league finishes</b> to get rated. Training sharpens the brain, but only <b>league races</b> build the record. Hover the badge for what it means.`;
   // Lineage chip: a bred pet shows its generation + the cooled-schedule note.
   let lineageNote = '';
   if (PET.generation > 0)
-    lineageNote = `<div class="rec" style="color:var(--ink-dim);margin-bottom:4px">🧬 <b>${genLabel(PET.generation)}</b>${PET.trainEpsPct === 20 ? ' · <span title="Inherited instincts: trains gently at 20% exploration — a full reset would erase what it was born knowing.">trains on the cooled schedule</span>' : ''}</div>`;
+    lineageNote = `<div class="rec" style="color:var(--ink-dim);margin-bottom:4px">🧬 <b>${genLabel(PET.generation)}</b>${PET.trainEpsPct === 20 ? ' · <span title="Inherited instincts: trains gently, guessing on only 20% of its moves, since a full reset would erase what it was born knowing.">trains on the cooled schedule</span>' : ''}</div>`;
   $('petHint').innerHTML = lineageNote + hint;
   $('bytesVal').textContent = PET.bytes;
   $('trophyVal').textContent = PROG ? PROG.trophies.reduce((a, b) => a + b, 0) : 0;
@@ -684,8 +799,8 @@ function renderLeague() {
   // no BYTES earnings and a frozen brain. League tiers are barred outright
   // (the on-chain race() reverts for retired pets).
   const retired = !!(PET && PET.health === 4);
-  const exhibitionNote = `<div class="rec" style="color:var(--amber);margin-top:4px">🎪 <b>Exhibition</b> — retired to stud: no earnings, brain frozen. Run it for the show.</div>`;
-  if ((PROG.trophies[4] || 0) >= 1) gWrap.appendChild(el(`<div class="champ">👑 MAZE MASTER — ${esc(PET.name)} has conquered the Labyrinth 👑</div>`));
+  const exhibitionNote = `<div class="rec" style="color:var(--amber);margin-top:4px">🎪 <b>Exhibition</b>: retired to stud, so no earnings and a frozen brain. Run it for the show.</div>`;
+  if ((PROG.trophies[4] || 0) >= 1) gWrap.appendChild(el(`<div class="champ">👑 MAZE MASTER: ${esc(PET.name)} has conquered the Labyrinth 👑</div>`));
   // The Ghost: a single global brain that trains on every training race any
   // player runs, so it improves while the world plays. One battle per day —
   // unbounded challenges at a 1.8x payout are an expected-value money printer.
@@ -695,7 +810,7 @@ function renderLeague() {
       <div class="medal" style="width:54px;height:54px;border-radius:14px;display:grid;place-items:center;font-size:26px;background:var(--card2);border:1px solid var(--line)">👻</div>
       <div style="flex:1">
         <h3 style="font-size:16px;letter-spacing:.5px">The Ghost <span style="color:var(--ink-dim);font-weight:600;font-size:11.5px">· evolving pack</span></h3>
-        <div class="rec">A pack of 4 brains that learns from <b>every</b> practice run anyone takes${PACK_INFO ? ` — <b>Gen ${PACK_INFO.generation}</b>, ${PACK_INFO.total} absorbed` : ` — <b>${g.races}</b> races learned`}.
+        <div class="rec">A pack of 4 brains that learns from <b>every</b> practice run anyone takes${PACK_INFO ? ` · <b>Gen ${PACK_INFO.generation}</b>, ${PACK_INFO.total} runs absorbed` : ` · <b>${g.races}</b> races learned`}.
         You fight the reigning <b>champion</b>. Your record: <b>${g.wins}W / ${g.losses}L</b></div>
         ${retired ? exhibitionNote : ''}
       </div>
@@ -711,7 +826,7 @@ function renderLeague() {
       <div style="flex:1">
         <h3 style="font-size:16px;letter-spacing:.5px">Daily Maze</h3>
         <div class="rec">A fresh maze generated on-chain, same for everyone, once a day.
-        Finish it for <b>40 BYTES</b> — beat the Ghost on it for <b>double</b>. Never gates the ladder.</div>
+        Finish it for <b>40 BYTES</b>, beat the Ghost on it for <b>double</b>. Win or lose, your League progress is never touched.</div>
         ${retired ? exhibitionNote : ''}
       </div>
       <button class="btn ${retired ? 'ghost' : (g.claimed ? 'ghost' : 'cyan')} small" id="dailyBtn" ${(g.claimed && !retired) ? 'disabled' : ''}>
@@ -735,7 +850,7 @@ function renderLeague() {
           ${best ? ` · your best: <b>${best} steps</b>` : ''}</div>
       </div>
       <div class="right">
-        ${retired ? `<div class="sub" title="Retired to stud — barred from league, wagers and tournaments. Its bloodline races on.">🐎 retired</div>`
+        ${retired ? `<div class="sub" title="Retired to stud: barred from league, wagers and tournaments. Its bloodline races on.">🐎 retired</div>`
                   : unlocked ? `<button class="btn mint small" data-race="${i}">🏎 RACE</button>`
                    : `<div class="sub">🔒 Win ${TIER_META[i - 1].name}</div>`}
       </div>
@@ -780,7 +895,7 @@ function confirmRace(i) {
   // item (+4 race-eps back), worth more than a Tonic and it costs no BYTES burn.
   const feedRow = hungry
     ? `<div class="rewardLine" style="background:rgba(255,201,77,.08);border-radius:8px;padding:8px 10px;align-items:center">
-         <span>🍩 <b>Feed first — free and worth more than a Tonic</b><br>
+         <span>🍩 <b>Feed first. Free, and worth more than a Tonic.</b><br>
          <span class="sub" style="margin:0">${esc(PET.name)} is ${MOOD_INFO[m].key}; a snack drops race-nerves before you spend anything.</span></span>
          <button class="btn amber small" id="mFeed" ${PET.bytes < SNACK_PRICE[PET.upgrades[0]] ? 'disabled' : ''}>🍩 Feed (${SNACK_PRICE[PET.upgrades[0]]}🪙)</button>
        </div>` : '';
@@ -791,15 +906,15 @@ function confirmRace(i) {
       <span><input type="checkbox" id="useTonic" ${haveTonic ? '' : 'disabled'} style="width:17px;height:17px;vertical-align:-3px;accent-color:var(--cyan);margin-right:8px">
       🧪 <b>Tonic</b> · −3 nerves</span><b>own ${PET.tonics || 0}</b></label>`;
   const treadDisabled = calm || !haveTread;
-  const treadWhy = calm ? 'calm skies — nothing to cancel' : (!haveTread ? 'none owned' : `cancels ${wi.name}`);
+  const treadWhy = calm ? 'calm skies, nothing to cancel' : (!haveTread ? 'none owned' : `cancels ${wi.name}`);
   const treadRow = `<label class="rewardLine" style="cursor:${treadDisabled ? 'not-allowed' : 'pointer'};align-items:center;${treadDisabled ? 'opacity:.5' : ''}">
       <span><input type="checkbox" id="useTread" ${treadDisabled ? 'disabled' : ''} style="width:17px;height:17px;vertical-align:-3px;accent-color:var(--cyan);margin-right:8px">
       👟 <b>Tread</b> · ${treadWhy}</span><b>own ${PET.treads || 0}</b></label>`;
 
   showModal(`
     <h2>${meta.icon} ${meta.name}</h2>
-    <div class="sub">Hands off the wheel — ${esc(PET.name)} drives with what it has learned
-    (${bp.statesSeen} states, ${bp.avgConfidence}% confident). Mood: <b>${MOOD_INFO[m].key}</b>.
+    <div class="sub">Hands off the wheel: ${esc(PET.name)} drives with what it has learned
+    (${bp.statesSeen} situations memorized, ${bp.avgConfidence}% sure of its moves). Mood: <b>${MOOD_INFO[m].key}</b>.
     Today's weather: <b>${wi.chip}</b>.</div>
     <div style="margin-top:14px">
       ${meta.rivals.map(r => `<div class="rewardLine"><span><span style="display:inline-block;width:11px;height:11px;border-radius:4px;background:${r.color};margin-right:7px"></span>${r.name}</span><b>rival</b></div>`).join('')}
@@ -812,7 +927,7 @@ function confirmRace(i) {
       ${tonicRow}
       ${treadRow}
       <div class="rewardLine" style="border-top:1px solid var(--line);margin-top:2px;padding-top:8px">
-        <span>Race nerves (ε) <span title="Randomness" style="cursor:help;opacity:.55">ⓘ</span></span><b id="epsLine">${racePreviewEps(false, false)}%</b></div>
+        <span>Race nerves <span title="How often your runner ignores what it learned and guesses at a turn. Lower is better: feeding, Tonics and Treads all push it down." style="cursor:help;opacity:.55">ⓘ</span></span><b id="epsLine">${racePreviewEps(false, false)}%</b></div>
     </div>
     <div class="modalBtns">
       <button class="btn ghost" id="mCancel">Back</button>
@@ -849,7 +964,7 @@ function confirmRace(i) {
     const useTonic = !!(uT && uT.checked && haveTonic);
     const useTread = !!(uD && uD.checked && haveTread);
     closeModal();
-    toast('📡 Race tx in flight…', 1500);
+    toast('📡 Race heading on-chain…', 1500);
     try {
       const balBefore = PET.bytes;
       if (useTonic || useTread) {
@@ -863,7 +978,7 @@ function confirmRace(i) {
       await refreshBrain(); // e.g. training done from another client
       await refreshBoards();
       const spent = [useTonic ? '🧪 Tonic' : null, useTread ? '👟 Tread' : null].filter(Boolean);
-      if (spent.length) toast(`${spent.join(' + ')} spent — one race only.`, 2600);
+      if (spent.length) toast(`${spent.join(' + ')} spent. Good for this race only.`, 2600);
       playReplay(lr, i, { balBefore });
     } catch (e) { /* toast shown */ }
   };
@@ -1052,35 +1167,35 @@ function evaluateRules(a) {
   const F = (o) => flags.push(o);
 
   // H5 — solvable & every start reaches a finish (chain-enforced; a real revert)
-  if (!finishes.length) F({ id: 'H5', group: 'gate', level: 'fail', label: 'Reachable', message: 'No finish tile — paint a checkered finish.' });
-  else if (!starts.length) F({ id: 'H5', group: 'gate', level: 'fail', label: 'Reachable', message: 'No start tile — paint at least one start.' });
+  if (!finishes.length) F({ id: 'H5', group: 'gate', level: 'fail', label: 'Reachable', message: 'No finish tile. Paint a checkered finish.' });
+  else if (!starts.length) F({ id: 'H5', group: 'gate', level: 'fail', label: 'Reachable', message: 'No start tile. Paint at least one start.' });
   else {
     const unreach = starts.filter(s => dist[s] === Infinity);
-    if (unreach.length) F({ id: 'H5', group: 'gate', level: 'fail', label: 'Reachable', message: `${unreach.length} start${unreach.length > 1 ? 's' : ''} can't reach a finish — the chain rejects this.`, cells: unreach });
+    if (unreach.length) F({ id: 'H5', group: 'gate', level: 'fail', label: 'Reachable', message: `${unreach.length} start${unreach.length > 1 ? 's' : ''} can't reach a finish, so publishing is blocked.`, cells: unreach });
     else F({ id: 'H5', group: 'gate', level: 'pass', label: 'Reachable', message: 'Every start reaches a finish.' });
   }
   const solvable = finishes.length && starts.length && par !== Infinity;
 
   // H6 — par 8..24 (protects the author's daily publish slot)
   if (solvable) {
-    if (par < 8) F({ id: 'H6', group: 'gate', level: 'fail', label: 'Par 8–24', message: `Par ${par} is too short — the race ends before skill can show. Spread start and finish apart.` });
-    else if (par > 24) F({ id: 'H6', group: 'gate', level: 'fail', label: 'Par 8–24', message: `Par ${par} is too long — past ~⅓ of the 100-tick budget, pets DNF instead of learning.` });
-    else F({ id: 'H6', group: 'gate', level: 'pass', label: 'Par 8–24', message: `Par ${par} steps — inside the learnable band.` });
+    if (par < 8) F({ id: 'H6', group: 'gate', level: 'fail', label: 'Par 8-24', message: `Par ${par} is too short: the race ends before skill can show. Spread start and finish apart.` });
+    else if (par > 24) F({ id: 'H6', group: 'gate', level: 'fail', label: 'Par 8-24', message: `Par ${par} is too long. Races cap at 100 moves, and past about a third of that pets time out instead of learning.` });
+    else F({ id: 'H6', group: 'gate', level: 'pass', label: 'Par 8-24', message: `Par ${par} steps, inside the learnable band.` });
   }
 
   // H2 — multi-start fields must be equidistant (unequal starts INVERT skill)
   if (starts.length >= 2 && solvable) {
     const off = starts.filter(s => dist[s] !== par);
-    if (off.length) F({ id: 'H2', group: 'gate', level: 'fail', label: 'Equidistant starts', message: `Starts sit at unequal distances (par ${par}, off by up to ${Math.max(...off.map(s => dist[s])) - par}). Unequal starts INVERT skill — the near lane wins regardless. Make every start exactly par.`, cells: off });
-    else F({ id: 'H2', group: 'gate', level: 'pass', label: 'Equidistant starts', message: `All ${starts.length} starts are exactly par — a fair grid.` });
+    if (off.length) F({ id: 'H2', group: 'gate', level: 'fail', label: 'Equidistant starts', message: `Starts sit at unequal distances (par ${par}, off by up to ${Math.max(...off.map(s => dist[s])) - par}). Unequal starts INVERT skill: the near lane wins regardless. Make every start exactly par.`, cells: off });
+    else F({ id: 'H2', group: 'gate', level: 'pass', label: 'Equidistant starts', message: `All ${starts.length} starts are exactly par. A fair grid.` });
   }
   if (starts.length && ![1, 2, 4].includes(starts.length))
-    F({ id: 'H2b', group: 'gate', level: 'warn', label: 'Start count', message: `${starts.length} starts — venues field 1, 2 or 4 cars. Starts beyond the field size never get trained.` });
+    F({ id: 'H2b', group: 'gate', level: 'warn', label: 'Start count', message: `${starts.length} starts, but venues field 1, 2 or 4 cars. Starts beyond the field size never get trained.` });
 
   // H1 — direction-parity / learnability (heuristic; THE on-chain publish gate)
   if (solvable) {
-    if (alias > cap) F({ id: 'H1', group: 'gate', level: 'fail', label: 'Learnable', heuristic: true, message: `${alias}% of corners look identical but demand opposite moves (cap ${cap}%). Pets can't tell them apart — the chain rejects this.`, hint: 'Break the symmetry, or Paint the leftward/upward corridors and leave rightward/downward as plain Road so each direction owns its look.', cells: [...conflictCells] });
-    else F({ id: 'H1', group: 'gate', level: 'pass', label: 'Learnable', heuristic: true, message: `${alias}% conflicting corners (cap ${cap}%) — pets can learn it.` });
+    if (alias > cap) F({ id: 'H1', group: 'gate', level: 'fail', label: 'Learnable', heuristic: true, message: `${alias}% of corners look identical but demand opposite moves (cap ${cap}%). Pets can't tell them apart, so publishing is blocked.`, hint: 'Break the symmetry, or Paint the leftward/upward corridors and leave rightward/downward as plain Road so each direction owns its look.', cells: [...conflictCells] });
+    else F({ id: 'H1', group: 'gate', level: 'pass', label: 'Learnable', heuristic: true, message: `${alias}% conflicting corners (cap ${cap}%). Pets can learn it.` });
   }
 
   if (!solvable) return flags;
@@ -1089,16 +1204,16 @@ function evaluateRules(a) {
   // S1 / H3 — texture-distinct near-equal ALTERNATE lines (the #1 fun lever)
   const forks = [...line].filter(i => optMask[i] && (optMask[i] & (optMask[i] - 1)) !== 0);
   if (!forks.length)
-    F({ id: 'S1', group: 'fun', level: 'warn', label: 'Alternate lines', message: 'One racing line — every clean run ties, so wins come down to a coin flip.', hint: 'Add a near-equal alternate line (±1–2 steps) textured differently (Paint / a Boost / Goo). The #1 fun lever.' });
+    F({ id: 'S1', group: 'fun', level: 'warn', label: 'Alternate lines', message: 'One racing line: every clean run ties, so wins come down to a coin flip.', hint: 'Add a near-equal alternate line (1 or 2 steps longer at most) textured differently (Paint / a Boost / Goo). The #1 fun lever.' });
   else
-    F({ id: 'S1', group: 'fun', level: 'pass', label: 'Alternate lines', message: `${forks.length} branch point${forks.length > 1 ? 's' : ''} — navigation quality can show up as finishing time.`, cells: forks });
+    F({ id: 'S1', group: 'fun', level: 'pass', label: 'Alternate lines', message: `${forks.length} branch point${forks.length > 1 ? 's' : ''}. Navigation quality can show up as finishing time.`, cells: forks });
 
   // S2 — boost pads belong ON the racing line
   const boosts = [];
   for (let i = 0; i < a.n; i++) if (!(tiles[i] & T_WALL) && (tiles[i] >> 4) >= 3) boosts.push(i);
   if (boosts.length) {
     const off = boosts.filter(i => !line.has(i));
-    if (off.length) F({ id: 'S2', group: 'fun', level: 'warn', label: 'Boost placement', message: `${off.length} boost pad${off.length > 1 ? 's' : ''} off the racing line — a wash. Pads reward speed only when they sit on the line.`, cells: off });
+    if (off.length) F({ id: 'S2', group: 'fun', level: 'warn', label: 'Boost placement', message: `${off.length} boost pad${off.length > 1 ? 's' : ''} off the racing line: a wash. Pads reward speed only when they sit on the line.`, cells: off });
     else F({ id: 'S2', group: 'fun', level: 'pass', label: 'Boost placement', message: 'Boost pads sit on the racing line.', cells: boosts });
   }
 
@@ -1108,7 +1223,7 @@ function evaluateRules(a) {
   if (goos.length) {
     const on = goos.filter(i => line.has(i));
     if (on.length) F({ id: 'S3', group: 'fun', level: 'warn', label: 'Goo placement', message: `${on.length} goo tile${on.length > 1 ? 's' : ''} on the racing line is a forced toll. Goo works best BESIDE the line as free texture.`, cells: on });
-    else F({ id: 'S3', group: 'fun', level: 'pass', label: 'Goo placement', message: 'Goo sits beside the line — free texture.', cells: goos });
+    else F({ id: 'S3', group: 'fun', level: 'pass', label: 'Goo placement', message: 'Goo sits beside the line: free texture.', cells: goos });
   }
 
   // S4 / H4 — terminal co-passage: one finish, single-width final approach
@@ -1124,11 +1239,11 @@ function evaluateRules(a) {
   }
   if (finishes.length > 1 || approaches.size > 1)
     F({ id: 'H4', group: 'fun', level: 'warn', label: 'Terminal contention', message: finishes.length > 1
-      ? `${finishes.length} finish tiles — two cars can co-finish on one tick and the winner falls to a hidden coin flip. Keep ONE finish tile.`
+      ? `${finishes.length} finish tiles: two cars can finish on the same beat, and the winner falls to a hidden coin flip. Keep ONE finish tile.`
       : `${approaches.size} parallel final approaches let cars co-finish (a hidden coin flip). Narrow the final tile to single-width; merge earlier.`,
       cells: finishes.concat([...approaches]) });
   else
-    F({ id: 'H4', group: 'fun', level: 'pass', label: 'Terminal contention', message: 'Single-width finish — always contested at cost.', cells: finishes });
+    F({ id: 'H4', group: 'fun', level: 'pass', label: 'Terminal contention', message: 'Single-width finish: rivals must fight for the final tile instead of tying into a hidden coin flip.', cells: finishes });
 
   // S5 — width-1 is the default; widen only with distinct texture
   const wideCells = new Set();
@@ -1139,7 +1254,7 @@ function evaluateRules(a) {
     if (openLane(t0) && tiles[i1] === t0 && tiles[i2] === t0 && tiles[i3] === t0) { wideCells.add(i0); wideCells.add(i1); wideCells.add(i2); wideCells.add(i3); }
   }
   if (wideCells.size >= 12)   // a couple of stray 2x2 pockets are fine; a hall is not
-    F({ id: 'S5', group: 'fun', level: 'warn', label: 'Corridor width', message: 'Wide same-texture lanes let cars run side-by-side (co-passage) and alias into one state. Paint one lane so each column owns its look.', cells: [...wideCells] });
+    F({ id: 'S5', group: 'fun', level: 'warn', label: 'Corridor width', message: 'Wide same-texture lanes let cars run side-by-side and look identical to the brain, so it cannot tell the lanes apart. Paint one lane so each column owns its look.', cells: [...wideCells] });
 
   return flags;
 }
@@ -1157,8 +1272,8 @@ function validateBuild(b) {
   };
 }
 
-const PUBLISH_HINT_OK = 'Publishing costs no BYTES. This layout clears every fairness gate — the same bar the daily maze holds itself to.';
-const PUBLISH_HINT_BAD = 'Fix the red ✗ flags to publish — they gate the button so an unfair or unlearnable track never burns your daily slot. Amber ● flags are advice, not blocks.';
+const PUBLISH_HINT_OK = 'Publishing costs no BYTES. This layout clears every fairness gate, the same bar the daily maze holds itself to.';
+const PUBLISH_HINT_BAD = 'Fix the red ✗ flags to publish. They gate the button so an unfair or unlearnable track never burns your daily slot. Amber ● flags are advice, not blocks.';
 
 function flagIco(level) { return level === 'pass' ? '✓' : level === 'warn' ? '●' : '✗'; }
 
@@ -1169,7 +1284,7 @@ function renderFlagRail(flags) {
   if (!rail) return;
   const item = (f, i) => `<div class="flag ${f.level} ${f.cells && f.cells.length ? 'hl' : ''}" data-fi="${i}">
       <span class="ico">${flagIco(f.level)}</span>
-      <span class="body"><span class="lbl">${esc(f.label)}${f.heuristic ? ' <span class="heur">(heuristic)</span>' : ''}</span><span class="msg"> — ${esc(f.message)}</span>${f.hint && f.level !== 'pass' ? `<span class="hintline">↳ ${esc(f.hint)}</span>` : ''}</span></div>`;
+      <span class="body"><span class="lbl">${esc(f.label)}${f.heuristic ? ' <span class="heur">(estimate)</span>' : ''}</span><span class="msg">: ${esc(f.message)}</span>${f.hint && f.level !== 'pass' ? `<span class="hintline">↳ ${esc(f.hint)}</span>` : ''}</span></div>`;
   const gate = flags.filter(f => f.group === 'gate');
   const fun = flags.filter(f => f.group === 'fun');
   let html = '';
@@ -1337,7 +1452,7 @@ async function publishBuild() {
     await sendTx('publish', SEL.wsPublish, ['uint8', 'uint8', 'bytes', 'bytes32'],
       [b.w, b.h, '0x' + hex, nameHex], WORKSHOP());
     SND.chime();
-    toast(`📤 "${esc(name)}" published — free, and it passed the learnability bar.`);
+    toast(`📤 "${esc(name)}" published. Free, and it cleared every fairness gate.`);
     await refreshWorkshop();
     renderBuild();
   } catch (e) {}
@@ -1380,7 +1495,7 @@ const WS_COLS = [
   { k: 'rate', t: 'Finish %' },
   { k: 'best', t: 'Best' },
   { k: 'par', t: 'Par' },
-  { k: 'alias', t: 'Alias %' },
+  { k: 'alias', t: 'Look-alike %' },
   { k: 'earned', t: '🪙 Earned' },
 ];
 function renderChart() {
@@ -1394,7 +1509,7 @@ function renderChart() {
     return WS.desc ? -c : c;
   });
   if (!WS.rows.length) {
-    el2.innerHTML = `<div class="hint">No community circuits yet — build one above and publish it.</div>`;
+    el2.innerHTML = `<div class="hint">No community circuits yet. Build one above and publish it.</div>`;
     return;
   }
   el2.innerHTML = `<table class="chart"><thead><tr>
@@ -1439,19 +1554,20 @@ function renderBoards() {
     : esc(a);
   const isYou = (a) => (typeof a === 'string' && a.startsWith('0x'))
     ? a.toLowerCase() === RPC.from.toLowerCase() : a === 'you';
-  let html = bossCardHTML() + `<div class="shopGrid">`;
+  fetchBoardWraps();   // async; re-renders once when rivals' wraps arrive
+  let html = bossCardHTML() + questBoardHTML() + `<div class="shopGrid">`;
   TIERS.forEach((t, i) => {
     const rows = (BOARDS[i] || []);
     html += `<div class="card board"><h4>${TIER_META[i].icon} ${TIER_META[i].name}
       <span style="color:var(--ink-dim);font-weight:600;font-size:11.5px">· par ${TRACKS[i].fastest}</span></h4>`;
-    if (!rows.length) html += `<div class="rec" style="color:var(--ink-dim);font-size:12.5px">No times yet — finish a race here.</div>`;
+    if (!rows.length) html += `<div class="rec" style="color:var(--ink-dim);font-size:12.5px">No times yet. Finish a race here.</div>`;
     rows.forEach((r, k) => {
       const canScout = !isYou(r.who) && typeof r.who === 'string' && r.who.startsWith('0x');
       const scoutBtn = canScout
         ? ` <button class="btn ghost small" style="padding:2px 8px;font-size:11px" data-scout="${r.who}" title="Read this brain & field it">🔭 Scout</button>` : '';
       html += `<div class="lbRow ${isYou(r.who) ? 'you' : ''}">
         <span class="pos">${['🥇','🥈','🥉'][k] || (k + 1)}</span>
-        <span>${short(r.who)}</span><span class="t">${r.steps} steps${scoutBtn}</span></div>`;
+        <span>${wrapChip(r.who)}${short(r.who)}</span><span class="t">${r.steps} steps${scoutBtn}</span></div>`;
     });
     html += `</div>`;
   });
@@ -1482,13 +1598,13 @@ function bossCardHTML() {
     const label = i === 0 ? 'Member 0 · legacy Ghost' : 'Member ' + i;
     return `<div class="bossSlot${champ ? ' champ' : ''}">
       <div class="bossSlotHd"><b>${label}</b>${champ ? '<span class="champTag">👑 CHAMPION</span>' : ''}</div>
-      <div class="bossSlotStat">Last eval <b>${Number(p.finishes[i])}/6</b> · <b>${Number(p.absorbed[i])}</b> absorbed</div>
+      <div class="bossSlotStat">Last race-off <b>${Number(p.finishes[i])}/6</b> · <b>${Number(p.absorbed[i])}</b> runs absorbed</div>
     </div>`;
   }).join('');
   const pct = Math.min(100, Math.round(p.sinceMolt * 100 / CADENCE));
   const moltBtn = p.ready
-    ? `<div class="rec" style="font-size:11.5px">Anyone may trigger the boss's evolution — the eval is
-         objective (a solo race-off; the weakest brain is culled and re-bred from the two best).</div>
+    ? `<div class="rec" style="font-size:11.5px">Anyone may trigger the boss's evolution. The verdict is
+         objective: a solo race-off culls the weakest brain and re-breeds it from the two best.</div>
        <button class="btn amber" id="moltBtn" style="width:100%">🧬 The pack is ready to molt</button>`
     : `<div class="bossMoltbar"><div class="bossMoltfill" style="width:${pct}%"></div></div>
        <div class="rec" style="font-size:11.5px">${p.sinceMolt}/${CADENCE} practice runs until the next molt.</div>`;
@@ -1496,9 +1612,9 @@ function bossCardHTML() {
     <div class="bossHd">
       <div class="medal bossMedal">🧬</div>
       <div style="flex:1">
-        <h3 style="font-size:16px;letter-spacing:.4px">The Ghost — Generation ${p.generation}</h3>
+        <h3 style="font-size:16px;letter-spacing:.4px">The Ghost · Generation ${p.generation}</h3>
         <div class="rec">The pack learns from <b>every</b> practice run anyone takes
-        (<b>${p.total}</b> absorbed) — you fight the reigning <b>champion</b>.
+        (<b>${p.total}</b> runs absorbed). You fight the reigning <b>champion</b>.
         Your record: <b>${g.wins}W / ${g.losses}L</b>.</div>
       </div>
     </div>
@@ -1511,7 +1627,7 @@ function bossCardHTML() {
 // objective solo race-off on the chosen track, so there is no discretion to game.
 async function doMolt() {
   SND.click();
-  toast('🧬 Racing the pack off — culling the weakest brain…', 1800);
+  toast('🧬 Pack race-off: culling the weakest brain…', 1800);
   try {
     await sendTx('molt', SEL.gpMolt, ['uint256'], [highestUnlocked()], PACK());
     await refreshBoards();
@@ -1520,7 +1636,7 @@ async function doMolt() {
     if (p) {
       SND.chime();
       const champ = p.championSlot === 0 ? 'the legacy Ghost' : 'Member ' + p.championSlot;
-      toast(`🧬 The pack molted — now Generation ${p.generation}. Champion: ${champ}.`, 3400);
+      toast(`🧬 The pack molted into Generation ${p.generation}. Champion: ${champ}.`, 3400);
     }
   } catch (e) { /* sendTx already toasts the revert reason */ }
 }
@@ -1570,13 +1686,13 @@ async function openScoutModal(addr) {
   const notReady = !healthy
     ? `<div class="sub" style="margin-top:12px;border-left:3px solid var(--coral);padding-left:10px">
          <b style="color:var(--coral)">Not race-ready.</b> Duds lose 100-0, so only 🟢 race-ready cars can be
-         fielded — they rebuild their record in league races.</div>` : '';
+         fielded. A dud rebuilds its record in league races.</div>` : '';
   showModal(`
     <h2>🔭 ${esc(name || shortAddr)}</h2>
     <div class="sub" style="font-family:monospace;font-size:11.5px;word-break:break-all">${esc(addr)}${scoutToken ? ` · pet #${scoutToken}` : ''}</div>
     <div style="margin-top:12px">
       <div class="rewardLine"><span>Finish rating</span><b title="${esc(badge.tip)}">${badge.icon} ${badge.label}</b></div>
-      <div class="rewardLine"><span>States seen (Maze IQ)</span><b>${stats.statesSeen}</b></div>
+      <div class="rewardLine"><span>Maze IQ (situations learned)</span><b>${stats.statesSeen}</b></div>
       <div class="rewardLine"><span>Confidence</span><b>${stats.avgConfidence}%</b></div>
       <div class="rewardLine"><span>Wall-loving habits</span><b>${stats.wallStates}</b></div>
       <div class="rewardLine"><span>Consent</span>${consent}</div>
@@ -1592,15 +1708,15 @@ async function openScoutModal(addr) {
     <div class="modalBtns">
       <button class="btn ghost" id="mCancel">Close</button>
       <button class="btn cyan" id="mTourney" ${canField && registering ? '' : 'disabled'}
-        title="${!healthy ? 'Not race-ready — duds lose 100-0' : registering ? '' : 'Only while a tournament is Registering'}">🏆 Enter in tournament</button>
+        title="${!healthy ? 'Not race-ready: duds lose 100-0' : registering ? '' : 'Only while a tournament is Registering'}">🏆 Enter in tournament</button>
       <button class="btn mint" id="mField" ${canField ? '' : 'disabled'}
-        title="${!healthy ? 'Not race-ready — duds lose 100-0' : ''}">⚔️ Field in a duel</button>
+        title="${!healthy ? 'Not race-ready: duds lose 100-0' : ''}">⚔️ Field in a duel</button>
     </div>`);
   $('mCancel').onclick = () => { SND.click(); closeModal(); };
   $('mField').onclick = () => {
     fieldingCar = { token: scoutToken, name: name || `pet #${scoutToken}` };
     SND.chime(); closeModal();
-    toast(`Fielding ${esc(fieldingCar.name)} — open or accept a duel in the Arena.`);
+    toast(`Fielding ${esc(fieldingCar.name)}. Open or accept a duel in the Arena.`);
     switchTab('arena');
   };
   const tb = $('mTourney');
@@ -1628,7 +1744,7 @@ function confirmGhost() {
   SND.click();
   // One commit at a time — a pending challenge must settle before a new stake.
   if (GHOST_COMMIT && GHOST_COMMIT.pending) {
-    toast('🕯 Ghost challenge in flight — settling it…');
+    toast('🕯 Ghost challenge in flight. Settling it…');
     settleGhostNow();
     return;
   }
@@ -1641,8 +1757,8 @@ function confirmGhost() {
   if (retired) {
     showModal(`
       <h2>👻 Exhibition vs the Ghost</h2>
-      <div class="sub">🎪 ${esc(PET.name)} is retired to stud — race the reigning <b>champion</b> for the
-      show. <b>Nothing is staked and nothing is won</b>, and its brain stays frozen. Pure exhibition.</div>
+      <div class="sub">🎪 ${esc(PET.name)} is retired to stud, so this is a show race against the
+      reigning <b>champion</b>. <b>Nothing is staked and nothing is won</b>, and its brain stays frozen. Pure exhibition.</div>
       <div class="modalBtns">
         <button class="btn ghost" id="mCancel">Back</button>
         <button class="btn amber" id="mGo">🎪 Race it</button>
@@ -1666,14 +1782,14 @@ function confirmGhost() {
   const mult = GHOST_MULT ?? 180;
   showModal(`
     <h2>👻 Challenge the Ghost</h2>
-    <div class="sub">You face the pack's reigning <b>champion</b> — an evolving pack of 4 brains that
+    <div class="sub">You face the pack's reigning <b>champion</b>. The Ghost is an evolving pack of 4 brains that
     learns from every practice run anyone takes${PACK_INFO ? ` (Gen ${PACK_INFO.generation})` : ''}. Head-to-head, no rivals.<br><br>
     Your stake is <b>burned on every attempt</b>, the moment you commit. A win pays
-    <b>${(mult / 100).toFixed(2)}×</b> — and that rate <b>drops each time you try today</b>
+    <b>${(mult / 100).toFixed(2)}×</b>, and that rate <b>drops each time you try today</b>
     (${mult}% now, floor 100%), so retrying until you win is allowed but stops paying.
     The payout itself lands once a day.<br><br>
-    The race settles a few blocks later on a seed that <b>doesn't exist yet</b> when you
-    stake — nobody can peek at the outcome first. Training is frozen until it settles.</div>
+    The race settles a few blocks later on dice that <b>don't exist yet</b> when you
+    stake, so nobody can peek at the outcome first. Training is frozen until it settles.</div>
     <div style="margin-top:14px"><input type="text" id="stakeInput" value="${suggested}"></div>
     <div class="sub" style="margin-top:6px">You hold ${PET.bytes} BYTES · max stake 500</div>
     <div class="modalBtns">
@@ -1693,7 +1809,7 @@ function confirmGhost() {
     } catch (e) { return; }
     await refreshPet(); renderPetPanel();   // pending banner + frozen Train, immediately
     const c = GHOST_COMMIT;
-    if (c && c.pending) toast(`⏳ Seed locks at block ${c.targetBlock} — settling…`, 2200);
+    if (c && c.pending) toast(`⏳ The dice lock at block ${c.targetBlock}. Settling…`, 2200);
     await settleGhostNow(c ? c.tierIdx : highestUnlocked(), c ? c.multPct : mult);
   };
 }
@@ -1734,12 +1850,12 @@ async function settleGhostNow(tierIdx, multPct) {
     catch (e) { return; }
     c = await chGhostCommit();
     if (c && c.pending)   // re-armed: seed aged past the blockhash window
-      toast(`⏱ Seed block aged out — re-armed to block ${c.targetBlock}. Settling again…`, 2600);
+      toast(`⏱ The dice block expired unused. Re-armed to block ${c.targetBlock}, settling again…`, 2600);
   }
   await refreshPet(); await refreshBrain(); await refreshBoards();
   GHOST_COMMIT = c;
   renderPetPanel(); renderLeague();
-  if (c && c.pending) { toast('⏳ Still pending — hit "Settle now" once more blocks land.'); return; }
+  if (c && c.pending) { toast('⏳ Still pending. Hit "Settle now" once more blocks land.'); return; }
   if (GHOST && GHOST.wins > winsBefore)
     toast(`👻 Win paid at the committed ${(multPct / 100).toFixed(2)}× rate.`, 2600);
   try {
@@ -1774,7 +1890,7 @@ async function runDaily() {
 async function runDailyWagered(stake) {
   SND.click();
   closeModal();
-  toast(`📅 Wagered daily — staking ${stake} BYTES…`, 1600);
+  toast(`📅 Daily wager on: staking ${stake} BYTES…`, 1600);
   try {
     await sendTx('runDailyWagered', SEL.runDailyWagered, ['uint256', 'uint256'], [SELECTED, stake]);
     const lr = await chGetLastRace();
@@ -1794,7 +1910,7 @@ async function showDailyModal() {
   // (a wager needs a payout path), so we don't offer it.
   if (retired) {
     showModal(`
-      <h2>📅 Daily Maze — exhibition</h2>
+      <h2>📅 Daily Maze: exhibition</h2>
       <div class="sub">🎪 ${esc(PET.name)} is retired to stud. It can still run today's maze for the
       show, but earns <b>nothing</b> and its brain stays <b>frozen</b>. The wager is closed to retirees.</div>
       <div class="modalBtns"><button class="btn cyan" id="mPlain">🎪 Run for fun</button>
@@ -1809,15 +1925,15 @@ async function showDailyModal() {
   showModal(`
     <h2>📅 Daily Maze</h2>
     <div class="sub">A fresh maze generated on-chain, the same for everyone today.
-    Finish the plain run for a flat <b>40 BYTES</b> — it never gates the ladder.</div>
+    Finish the plain run for a flat <b>40 BYTES</b>. Win or lose, your League progress is never touched.</div>
     <div class="modalBtns"><button class="btn cyan" id="mPlain">📅 Run daily (free)</button></div>
     <div class="sectionTitle" style="margin:18px 0 8px">Or wager it</div>
     <div class="sub">Stake BYTES on your finish. ${mult != null
-      ? `A finish pays <b>${(mult / 100).toFixed(1)}×</b> your stake — and that rate drops each retry today.`
+      ? `A finish pays <b>${(mult / 100).toFixed(1)}×</b> your stake, and that rate drops each retry today.`
       : 'A finish pays a multiple of your stake that drops each retry today.'}</div>
     <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
       <input type="text" id="dwStake" value="${suggested}" style="width:150px">
-      <button class="btn amber" id="mWager" style="flex:1">Race it — wagered</button>
+      <button class="btn amber" id="mWager" style="flex:1">Race it (wagered)</button>
     </div>
     <div class="modalBtns"><button class="btn ghost" id="mCancel">Not now</button></div>`);
   $('mCancel').onclick = () => { SND.click(); closeModal(); };
@@ -1926,8 +2042,8 @@ function renderArena() {
   if (!p) return;
   if (!ARENA) {
     p.innerHTML = `<div class="card racePlaceholder"><div class="big">⚔️</div>
-      <b>The Arena isn't wired on this backend yet.</b><br>
-      PvP duels, tournaments and betting appear here once the Wagers contract is deployed.</div>`;
+      <b>The Arena isn't open here yet.</b><br>
+      PvP duels, tournaments and betting appear here once wagering goes live on this chain.</div>`;
     return;
   }
   const A = ARENA, wx = weatherInfo(A.weather), you = RPC.from.toLowerCase();
@@ -1941,8 +2057,8 @@ function renderArena() {
     <div style="display:flex;align-items:center;gap:12px">
       <div class="medal" style="width:54px;height:54px;border-radius:14px;display:grid;place-items:center;font-size:26px;background:var(--card2);border:1px solid var(--line)">${wx.icon}</div>
       <div style="flex:1">
-        <h3 style="font-size:16px;letter-spacing:.5px">Today's weather · ${esc(wx.name)} <span style="color:var(--ink-dim);font-weight:600">· ε +${A.weather}</span></h3>
-        <div class="rec">Applied to <b>every</b> car equally, and announced in advance — bet accordingly.</div>
+        <h3 style="font-size:16px;letter-spacing:.5px">Today's weather · ${esc(wx.name)} <span style="color:var(--ink-dim);font-weight:600">· nerves +${A.weather}</span></h3>
+        <div class="rec">Applied to <b>every</b> car equally, and announced in advance. Bet accordingly.</div>
       </div>
     </div></div>`;
 
@@ -1961,10 +2077,10 @@ function renderArena() {
       <button class="btn mint small" id="chOpen">${fieldingCar ? '🔭 Field challenge' : '⚔️ Open challenge'}</button>
     </div>
     <div class="hint" style="margin-top:8px">${fieldingCar
-      ? `You pay the stake and race <b>${esc(fieldingCar.name)}</b>'s brain — winnings split 70% you / 30% them. Scout a different car in BOARDS, or ✕ to field your own.`
+      ? `You pay the stake and race <b>${esc(fieldingCar.name)}</b>'s brain. Winnings split 70% you / 30% them. Scout a different car in BOARDS, or ✕ to field your own.`
       : 'Post a stake and a tier. Anyone can accept with a matching stake, then spectators bet on the winner. Scout a rival in BOARDS to field their car instead.'}</div>
   </div>`;
-  if (!A.matches.length) html += `<div class="hint" style="margin-bottom:14px">No duels yet — open the first one above.</div>`;
+  if (!A.matches.length) html += `<div class="hint" style="margin-bottom:14px">No duels yet. Open the first one above.</div>`;
   html += A.matches.map(m => renderMatchCard(m, you, short)).join('');
 
   // (c) tournament
@@ -1997,8 +2113,8 @@ function renderMatchCard(m, you, short) {
     // Locked with a fresh future settleBlock — betting reopens; never voided.
     const seedNote = ARENA.blockNow != null && m.settleBlock > ARENA.blockNow
       ? `<div class="rec" style="font-size:11.5px;color:var(--amber)">⏱ ${REARMED[m.id] === m.settleBlock
-          ? `re-armed — settles at block ${m.settleBlock} (betting reopened)`
-          : `seed locks at block ${m.settleBlock} — bets close then`}</div>` : '';
+          ? `re-armed: settles at block ${m.settleBlock} (betting reopened)`
+          : `dice lock at block ${m.settleBlock}, bets close then`}</div>` : '';
     body = `<div class="rec">${short(m.a)} vs ${short(m.b)} · ${meta.icon} ${esc(meta.name)} · stake ${m.stake}</div>
       ${seedNote}
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px">
@@ -2065,7 +2181,7 @@ function renderTournamentCard(t, short, unlocked) {
         : '<div class="rec" style="margin-top:8px">No pending matches this round.</div>'}
       <div class="modalBtns" style="margin-top:10px"><button class="btn cyan small" id="tvAdvance">Advance round</button></div>`;
   } else {                                               // Complete
-    body = `<div class="champ" style="margin:10px 0 0">👑 Champion: ${short(t.champion)} — pool ${t.pool} BYTES paid</div>`;
+    body = `<div class="champ" style="margin:10px 0 0">👑 Champion: ${short(t.champion)} · pool ${t.pool} BYTES paid</div>`;
   }
   return `<div class="card ghostCard">
     <div style="display:flex;align-items:center;justify-content:space-between">
@@ -2112,7 +2228,7 @@ function wireArena() {
     // one if queued, else your SELECTED pet.
     const car = fieldingCar ? fieldingCar.token : SELECTED;
     const carName = fieldingCar ? fieldingCar.name : PET.name;
-    if (!await raceReady(car)) { toast(`🔴 ${esc(carName)} isn't race-ready — duds lose 100-0. Build its record in league races.`); return; }
+    if (!await raceReady(car)) { toast(`🔴 ${esc(carName)} isn't race-ready. Duds lose 100-0, so build its record in league races.`); return; }
     await arenaTx(fieldingCar ? 'fieldChallenge' : 'openChallenge',
       SEL.wOpenFor, ['uint8', 'uint256', 'uint256'], [tier, stake, car], WAGERS());
   };
@@ -2123,7 +2239,7 @@ function wireArena() {
   q('[data-accept]').forEach(b => b.onclick = async () => {
     const car = fieldingCar ? fieldingCar.token : SELECTED;
     const carName = fieldingCar ? fieldingCar.name : PET.name;
-    if (!await raceReady(car)) { toast(`🔴 ${esc(carName)} isn't race-ready — duds lose 100-0. Build its record in league races.`); return; }
+    if (!await raceReady(car)) { toast(`🔴 ${esc(carName)} isn't race-ready. Duds lose 100-0, so build its record in league races.`); return; }
     return arenaTx(fieldingCar ? 'fieldAccept' : 'accept',
       SEL.wAcceptFor, ['uint256', 'uint256'], [+b.dataset.accept, car], WAGERS());
   });
@@ -2137,7 +2253,7 @@ function wireArena() {
     const m2 = ARENA && ARENA.matches && ARENA.matches.find(x => x.id === id);
     if (m2 && m2.status === 1) {
       REARMED[id] = m2.settleBlock;
-      toast(`⏱ Seed block aged out — duel #${id} re-armed, settles at block ${m2.settleBlock}. Betting stays open.`, 3400);
+      toast(`⏱ The dice block expired, so duel #${id} re-armed. It settles at block ${m2.settleBlock}, and betting stays open.`, 3400);
       renderArena();
     }
   });
@@ -2175,16 +2291,16 @@ function renderGarage() {
     <div class="stat"><span class="k">Races</span><span class="v">${PET.races}</span></div>
     <div class="stat"><span class="k">Wins</span><span class="v">${PET.wins}</span></div>
     <div class="stat"><span class="k">Training runs</span><span class="v">${PET.trainRaces}</span></div>
-    <div class="stat"><span class="k">States learned</span><span class="v">${bp.statesSeen}</span></div>
-    <div class="stat"><span class="k">Suspect habits</span><span class="v" title="Learned states whose favorite move points at a wall">${bp.wallStates}</span></div>
-    <div class="stat"><span class="k">Learning rate</span><span class="v">α ${ALPHAS[PET.upgrades[2]]}</span></div>`;
+    <div class="stat"><span class="k">Situations learned</span><span class="v">${bp.statesSeen}</span></div>
+    <div class="stat"><span class="k">Suspect habits</span><span class="v" title="Situations where the brain's favorite move points straight at a wall">${bp.wallStates}</span></div>
+    <div class="stat"><span class="k">Learning rate</span><span class="v">${ALPHAS[PET.upgrades[2]]}</span></div>`;
   const items = [
     { k: 0, name: '🍩 Gourmet Snacks', lvls: 2, costs: SNACK_UPG_COST,
       desc: `Meals keep ${esc(PET.name)} full for ${SATIATION_MIN[PET.upgrades[0]]} → ${SATIATION_MIN[Math.min(2, PET.upgrades[0] + 1)]} minutes.` },
     { k: 1, name: '🎧 Focus Chip', lvls: 3, costs: FOCUS_COST,
-      desc: `Calms race-day nerves (current ε ${PET.raceEpsPct}%). Fewer random wobbles.` },
+      desc: `Calms race-day nerves (now ${PET.raceEpsPct}%). Fewer random wobbles.` },
     { k: 2, name: '📚 Tutor Chip', lvls: 3, costs: TUTOR_COST,
-      desc: `Learning rate α ${ALPHAS[PET.upgrades[2]]} → ${ALPHAS[Math.min(3, PET.upgrades[2] + 1)]}. Training sinks in faster.` },
+      desc: `Learning rate ${ALPHAS[PET.upgrades[2]]} → ${ALPHAS[Math.min(3, PET.upgrades[2] + 1)]}. Training sinks in faster.` },
   ];
   $('shopGrid').innerHTML = '';
   for (const it of items) {
@@ -2214,19 +2330,19 @@ function renderGarage() {
   $('shopGrid').appendChild(el(`<div class="card shopItem">
     <div class="rowline"><h4>🎒 Send it back to school</h4></div>
     <div class="desc">${retiredPet
-      ? `<b style="color:var(--amber)">${esc(PET.name)} is retired to stud.</b> Its brain is the bloodline product buyers pay for — wiping it would rug them, so a stud's slate is sealed for good.`
+      ? `<b style="color:var(--amber)">${esc(PET.name)} is retired to stud.</b> Its brain is the bloodline product buyers pay for. Wiping it would cheat them, so a stud's slate is sealed for good.`
       : stuck
-      ? `<b style="color:var(--amber)">${esc(PET.name)} has habits school can't fix</b> — plenty of practice, races entered, never a finish. About 1 brain in 5 wires itself into a confident wrong loop; a clean slate is the cure, not more drills.`
-      : 'Wipe what it learned and restart the exploration schedule. Free — for the rare pet that wires itself into a loop more training cannot fix.'}</div>
+      ? `<b style="color:var(--amber)">${esc(PET.name)} has habits school can't fix</b>: plenty of practice, races entered, never a finish. About 1 brain in 5 wires itself into a confident wrong loop. A clean slate is the cure, not more drills.`
+      : 'Wipe what it learned and start the learning schedule over. Free, and only for the rare pet that wires itself into a loop more training cannot fix.'}</div>
     <button class="btn ${stuck ? 'amber' : 'ghost'} small" id="clearHeadBtn"
-      ${retiredPet ? 'disabled title="A stud\'s instincts are sealed — its brain is the bloodline product."'
-        : PET.frozen ? 'disabled title="🕯 Ghost challenge in flight for this pet — settle it first."' : ''}>${stuck ? '🎒 Fresh start' : 'Clear its head'}</button>
+      ${retiredPet ? 'disabled title="A stud\'s instincts are sealed. Its brain is the bloodline product."'
+        : PET.frozen ? 'disabled title="🕯 Ghost challenge in flight for this pet. Settle it first."' : ''}>${stuck ? '🎒 Fresh start' : 'Clear its head'}</button>
   </div>`));
   $('clearHeadBtn').onclick = async () => {
-    if (PET.health === 4) { toast("A stud's instincts are sealed — its brain is the bloodline product."); return; }
+    if (PET.health === 4) { toast("A stud's instincts are sealed. Its brain is the bloodline product."); return; }
     // clearHead reverts GhostPending() while THIS pet's commit is live (the
     // frozen brain is the anti-regrind property) — pre-flight it.
-    if (PET.frozen) { toast('🕯 Ghost challenge in flight for this pet — settle it first.'); return; }
+    if (PET.frozen) { toast('🕯 Ghost challenge in flight for this pet. Settle it first.'); return; }
     if (!confirm(`Wipe everything ${PET.name} has learned?`)) return;
     try {
       await sendTx('clearHead', SEL.clearHead, ['uint256'], [SELECTED]);
@@ -2247,11 +2363,53 @@ function renderGarage() {
       if (!owned && PET.bytes < PAINT_PRICE) { toast('Not enough Bytes for that paint.'); return; }
       try {
         await sendTx('paint', SEL.buyPaint, ['uint256', 'uint8'], [SELECTED, i]);
+        LIVERY.clear();   // equipping stock paint resprays over a scanned livery
         await refreshPet(); SND.chime(); renderAll(); tutEvent('spent');
+        if (!owned) questEvent('painted');   // a purchase, not a re-equip
       } catch (e) {}
     };
     $('paintRow').appendChild(sw);
   });
+
+  // Paint Booth + Mod Bay live under the swatches. JS-injected into the Paint
+  // Bay card so ui/index.html stays untouched and both builds inherit it.
+  let booth = $('boothRow');
+  if (!booth) { booth = el('<div id="boothRow"></div>'); $('paintRow').insertAdjacentElement('afterend', booth); }
+  const liv = LIVERY.get();
+  booth.innerHTML = `
+    <div style="display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap">
+      <button class="btn ghost small" id="boothBtn">📸 Upload a picture → wear it</button>
+      ${liv ? `<span class="rec" style="color:var(--ink-dim)">wearing a wrap
+        <span style="display:inline-block;width:12px;height:12px;border-radius:4px;background:${liv.body};vertical-align:-2px;border:1px solid var(--line)"></span>
+        <a id="boothClear" style="cursor:pointer;text-decoration:underline">respray stock</a></span>` : ''}
+      ${!window.NET_LABEL && liv && liv.skin ? (liv.synced
+        ? `<span class="rec" style="color:var(--mint)">🛰 published</span>`
+        : `<button class="btn ghost small" id="wrapPubBtn" title="Store it in the wrap vault. Rivals see it on the boards.">🛰 Show it off</button>`) : ''}
+    </div>
+    <div class="rec" style="color:var(--ink-dim);margin-top:4px">Made it with your favorite AI? Drew it yourself? The Workshop wraps your runner in it, all on-device. Your picture never leaves the garage.</div>
+    <div style="margin-top:12px"><b style="font-size:12.5px">🔩 MOD BAY</b>
+      <span class="rec" style="color:var(--ink-dim)"> · earned on the Signpost (BOARDS), never sold</span></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+      ${MODS.map(mm => {
+        const un = MODST.unlocked(mm.id), on = MODST.on(mm.id);
+        const lockHint = QUESTS.find(q => q.mod === mm.id);
+        return `<button class="btn small ${on ? 'mint' : 'ghost'}" data-mod="${mm.id}" ${un ? '' : 'disabled'}
+          title="${un ? mm.desc + (on ? ' · ON' : ' · off') : 'locked: ' + (lockHint ? lockHint.hint : 'see the Signpost')}"
+          style="${un ? '' : 'opacity:.4'}">${mm.icon} ${mm.name}</button>`;
+      }).join('')}
+    </div>`;
+  $('boothBtn').onclick = () => { SND.click(); openPaintBooth(); };
+  const wpb = $('wrapPubBtn');
+  if (wpb) wpb.onclick = () => { SND.click(); publishWrap(); };
+  const bclr = $('boothClear');
+  if (bclr) bclr.onclick = () => {
+    SND.click();
+    const wasSynced = !!(LIVERY.get() && LIVERY.get().synced);
+    LIVERY.clear(); renderAll(); toast('Stock coat back on.');
+    if (wasSynced) unpublishWrap();   // pull it from the vault too, same signature gate
+  };
+  booth.querySelectorAll('[data-mod]').forEach(btn =>
+    btn.onclick = () => { SND.click(); MODST.toggle(btn.dataset.mod); renderGarage(); });
 
   // Scouting consent — others may field your car for a 70/30 split. Stored as an
   // opt-out on-chain, so a fresh pet is scoutable by default.
@@ -2269,7 +2427,7 @@ function renderGarage() {
       try {
         await sendTx('setScoutable', SEL.setScoutable, ['uint256', 'bool'], [SELECTED, allow]);
         MY_SCOUTABLE = allow; SND.chime();
-        toast(allow ? 'Others can now field your car (you keep 30%).' : 'Opted out — only you can field your car.');
+        toast(allow ? 'Others can now field your car (you keep 30%).' : 'Opted out. Only you can field your car.');
       } catch (err) { e.target.checked = !allow; }   // sendTx toasts the failure
     };
   }
@@ -2293,9 +2451,9 @@ function renderPitLocker() {
   const tonicCard = el(`<div class="card shopItem">
     <div class="rowline"><h4>🧪 Steady-Paw Tonic</h4>
       <span class="troph" title="How many you own">own ${tonics}</span></div>
-    <div class="desc" title="−3 race-nerves for a single ladder race — about +6 to +9 percentage points of win chance. A real but modest edge; it does NOT pay for itself (a tier-0 purse is 25 BYTES, paid once).">
-      −3 race-nerves for one race. <b>Steadies the paws — a real but modest edge</b>
-      (≈ +6–9pp win chance). Not a money-maker; buy it for a race you care about.</div>
+    <div class="desc" title="−3 race nerves for a single ladder race, about +6 to +9 percentage points of win chance. A real but modest edge. It does NOT pay for itself (a tier-0 purse is 25 BYTES, paid once).">
+      −3 race nerves for one race. <b>Steadies the paws: a real but modest edge</b>
+      (about +6 to +9 points of win chance). Not a money-maker. Buy it for a race you care about.</div>
     <button class="btn cyan small" ${PET.bytes < TONIC_PRICE ? 'disabled' : ''} id="buyTonicBtn">
       Buy · ${TONIC_PRICE}🪙</button>
   </div>`);
@@ -2308,15 +2466,15 @@ function renderPitLocker() {
   const treadCard = el(`<div class="card shopItem"${calm ? ' style="opacity:.6"' : ''}>
     <div class="rowline"><h4>👟 All-Weather Treads</h4>
       <span class="troph" title="How many you own">own ${treads}</span></div>
-    <div class="desc" title="Cancels today's shared weather for a single ladder race. Weather hits every car equally; on wet/squall days a Tread is the strongest item (~+20–35pp). On calm days it cancels nothing.">
+    <div class="desc" title="Cancels today's shared weather for a single ladder race. Weather hits every car equally. On wet or squall days a Tread is the strongest item (about +20 to +35 points of win chance). On calm days it cancels nothing.">
       Cancels today's weather for one race.
       Today: <span class="troph">${wi.chip}</span>
       ${calm
-        ? `<br><b>Calm skies — save your Treads.</b> Nothing to cancel today.`
-        : `<br><b>Strongest on rough days</b> (~+20–35pp on wet/squall).`}</div>
+        ? `<br><b>Calm skies. Save your Treads.</b> Nothing to cancel today.`
+        : `<br><b>Strongest on rough days</b> (about +20 to +35 points of win chance in wet or squall).`}</div>
     <button class="btn cyan small" ${calm || PET.bytes < TREAD_PRICE ? 'disabled' : ''} id="buyTreadBtn"
-      ${calm ? 'title="Calm skies — a Tread would cancel nothing today"' : ''}>
-      ${calm ? 'Calm — save your Treads' : `Buy · ${TREAD_PRICE}🪙`}</button>
+      ${calm ? 'title="Calm skies. A Tread would cancel nothing today."' : ''}>
+      ${calm ? 'Calm: save your Treads' : `Buy · ${TREAD_PRICE}🪙`}</button>
   </div>`);
   grid.appendChild(treadCard);
 
@@ -2330,7 +2488,7 @@ function renderPitLocker() {
   };
   const tr = $('buyTreadBtn');
   if (tr) tr.onclick = async () => {
-    if (calm) { toast('☀️ Calm skies — save your Treads.'); return; }
+    if (calm) { toast('☀️ Calm skies. Save your Treads.'); return; }
     if (PET.bytes < TREAD_PRICE) { toast(`Need ${TREAD_PRICE}🪙 for a Tread.`); return; }
     try {
       await sendTx('buyTread', SEL.buyTread, ['uint256', 'uint16'], [SELECTED, 1]);
@@ -2346,8 +2504,8 @@ function openTrainModal() {
   showModal(`
     <h2>🧠 Training session</h2>
     <div class="sub">${TRAIN_BATCH} practice runs in a <b>single transaction</b>, each a real
-    on-chain race that rewires ${esc(PET.name)}'s Q-table. Exploration ε starts at
-    ${PET.trainEpsPct}% and anneals within each run. Practice is free — always.
+    on-chain race that rewires ${esc(PET.name)}'s brain. Runs start loose (guessing on
+    ${PET.trainEpsPct}% of moves) and steady as they go. Practice is free, always.
     A session <b>rotates over every circuit you've unlocked</b> up to the one you pick:
     hammering a single track makes a runner forget the earlier ones.</div>
     <div style="margin-top:14px;display:grid;gap:8px">
@@ -2360,6 +2518,7 @@ function openTrainModal() {
 }
 
 let lastTrainingReplay = null;
+let lastTrainSession = null;   // { before, after, dStates, dConf, note, tierIdx, newIdx }
 const TRAIN_BATCH = 20;   // matches PocketGP.MAX_TRAIN_BATCH
 
 async function runTraining(tierIdx) {
@@ -2398,40 +2557,46 @@ async function runTraining(tierIdx) {
   if (dStates > 0 && dConf < 0) {
     note = `<b>Confidence dipped, and that is good.</b> ${esc(PET.name)} met
       <b>${dStates}</b> new situation${dStates === 1 ? '' : 's'} it had never seen. A brand-new
-      state starts with no opinion, which drags the average down — the pet knows
+      state starts with no opinion, which drags the average down. The pet knows
       <i>more</i>, it is just less sure about the new parts. Keep training and it climbs back higher.`;
   } else if (dStates === 0 && dConf > 0) {
-    note = `No new situations this time — ${esc(PET.name)} spent the session getting
+    note = `No new situations this time. ${esc(PET.name)} spent the session getting
       <b>surer</b> about what it already knew. That is what turns knowledge into fast laps.`;
   } else if (dStates === 0 && dConf <= 0) {
     note = `${esc(PET.name)} is covering old ground on this circuit. Try training on a
       harder one to meet new situations.`;
   } else {
-    note = `${esc(PET.name)} learned <b>${dStates}</b> new situation${dStates === 1 ? '' : 's'} and got surer overall — a clean session.`;
+    note = `${esc(PET.name)} learned <b>${dStates}</b> new situation${dStates === 1 ? '' : 's'} and got surer overall. A clean session.`;
   }
 
-  showModal(`
-    <h2>📈 Session complete</h2>
-    <div class="sub">${TRAIN_BATCH} practice runs, rotating over every circuit you have unlocked.</div>
-    <div style="margin-top:12px">
-      <div class="deltaRow"><span>Situations learned (Maze IQ)</span><span>${before.statesSeen} → <b>${after.statesSeen}</b> ${fmt(dStates)}</span></div>
-      <div class="deltaRow"><span>Confidence</span><span>${before.avgConfidence}% → <b>${after.avgConfidence}%</b> ${fmt(dConf)}</span></div>
-      <div class="deltaRow"><span>Wall-loving habits</span><span>${before.wallStates} → <b>${after.wallStates}</b></span></div>
-    </div>
-    <div class="sub" style="margin-top:12px;border-left:3px solid var(--violet);padding-left:10px">${note}</div>
-    <div class="modalBtns">
-      <button class="btn ghost" id="mDone">Done</button>
-      <button class="btn mint" id="mWatch">🎬 Watch last run</button>
-    </div>`);
-  $('mDone').onclick = () => { SND.click(); closeModal(); };
-  $('mWatch').onclick = () => { closeModal(); playReplay(lastTrainingReplay.lr, lastTrainingReplay.tierIdx, { training: true }); };
-  // auto-show the last run so a session always ENDS in something to watch
-  setTimeout(() => {
-    if ($('modalOverlay').classList.contains('show') && $('mWatch')) {
-      closeModal();
-      playReplay(lastTrainingReplay.lr, lastTrainingReplay.tierIdx, { training: true });
-    }
-  }, 4200);
+  lastTrainSession = { before, after, dStates, dConf, note, tierIdx };
+  recordIqPoint(after);
+
+  // No "view or skip" ask — every session ends ON the track, with the brain
+  // progress panel live under the pet card and Train again one tap away.
+  closeModal();
+  renderTrainProg();
+  renderIqVisuals();
+  playReplay(lastTrainingReplay.lr, lastTrainingReplay.tierIdx, { training: true });
+}
+
+// The brain-progress panel under the pet card: last session's deltas, the
+// coach's note, and a rerun button. The IQ chart below plots the same story
+// over time — one point per session.
+function renderTrainProg() {
+  const tp = $('trainProg');
+  if (!tp) return;
+  const s = lastTrainSession;
+  if (!s) { tp.style.display = 'none'; return; }
+  const fmt = (n) => n > 0 ? `<span class="d">+${n}</span>` : n < 0 ? `<span style="color:var(--amber)">${n}</span>` : `<span style="color:var(--ink-dim)">±0</span>`;
+  tp.innerHTML = `
+    <div class="tpHead">🧠 Brain progress <span style="letter-spacing:0;text-transform:none;font-weight:600">· last session</span></div>
+    <div class="deltaRow"><span>Maze IQ</span><span>${s.before.statesSeen} → <b>${s.after.statesSeen}</b> ${fmt(s.dStates)}</span></div>
+    <div class="deltaRow"><span>Confidence</span><span>${s.before.avgConfidence}% → <b>${s.after.avgConfidence}%</b> ${fmt(s.dConf)}</span></div>
+    <div class="hint" style="margin-top:4px">${s.note}</div>
+    <button class="btn cyan small" id="tpAgain" style="margin-top:10px;width:100%">🏋️ Train again</button>`;
+  $('tpAgain').onclick = () => { SND.click(); runTraining(s.tierIdx); };
+  tp.style.display = '';
 }
 
 // ------------------------------------------------------------ replay engine
@@ -2495,31 +2660,35 @@ function playReplay(lr, tierIdx, opts = {}) {
     exhibition: !!opts.exhibition,
     snapshots, rpsByTick, meta: carMeta(tierIdx, !!opts.training || lr.training, opts),
     t: -2.2, tickMs: SPEEDS[0][1], speedIdx: 0, playing: true, done: false,
-    processed: 0, overlay: false, confetti: [], countdown: 3, lastFrame: performance.now(),
+    processed: 0, overlay: false, confetti: [], fx: [], trail: [], countdown: 3, lastFrame: performance.now(),
     finishAnnounced: new Set(), resultShown: false,
   };
   renderRacePanel();
   switchTab('race');
+  // brain-progress panel rides training replays only; league/ghost races clear it
+  const tp = $('trainProg');
+  if (tp) tp.style.display = (R.training && lastTrainSession) ? '' : 'none';
+  renderIqVisuals();   // the gauge/chart lens follows the replay type
   // green-arrow coach mark rides the FIRST real training replay (never the demo exhibition)
   if (opts.training && !opts.exhibition) tutTrainCallout();
   const meta = TIER_META[tierIdx];
   if (R.exhibition) {
-    feedLine(`🎬 <b>Exhibition</b> — ${b(0)} vs ${b(1)} on the ${meta.name}. No stakes, just two rookies figuring out the maze.`, 'hot');
+    feedLine(`🎬 <b>Exhibition</b>: ${b(0)} vs ${b(1)} on the ${meta.name}. No stakes, just two rookies figuring out the maze.`, 'hot');
     scheduleRaceFrame();
     return;
   }
   if (R.ghost || R.daily || R.pvp) {
     feedLine(R.pvp
-      ? `⚔️ <b>PvP Duel</b> — ${b(0)} vs ${b(1)}, winner takes the stake.`
+      ? `⚔️ <b>PvP Duel</b>: ${b(0)} vs ${b(1)}, winner takes the stake.`
       : R.daily
-      ? `📅 <b>Daily Maze</b> — a fresh on-chain maze, same for everyone today. ${b(0)} vs ${b(1)}.`
-      : `👻 <b>Ghost challenge</b> — ${b(0)} vs ${b(1)}, head to head, stake on the line.`, 'hot');
+      ? `📅 <b>Daily Maze</b>: a fresh on-chain maze, same for everyone today. ${b(0)} vs ${b(1)}.`
+      : `👻 <b>Ghost challenge</b>: ${b(0)} vs ${b(1)}, head to head, stake on the line.`, 'hot');
     scheduleRaceFrame();
     return;
   }
   feedLine(R.training
-    ? `Practice replay — ${b(0)} vs the ${meta.name} maze. No pressure, just learning.`
-    : `Lights out at the <b>${meta.name}</b>! ${b(0)} races ${meta.rivals.map((r, j) => b(1 + j)).join(', ')} — hands off the wheel!`, 'hot');
+    ? `Practice replay: ${b(0)} vs the ${meta.name} maze. No pressure, just learning.`
+    : `Lights out at the <b>${meta.name}</b>! ${b(0)} races ${meta.rivals.map((r, j) => b(1 + j)).join(', ')}. Hands off the wheel!`, 'hot');
   scheduleRaceFrame();
 }
 function b(idx) { const m = R.meta[idx]; return `<b style="color:${m.color}">${esc(m.name)}</b>`; }
@@ -2532,7 +2701,7 @@ function renderRacePanel() {
           <span class="title" id="raceTitle"></span>
           <span class="tickinfo" id="tickInfo"></span>
           <div class="speedBtns">
-            <button class="overlayToggle" id="overlayBtn" title="Show what the brain would do on every tile">🧠 policy</button>
+            <button class="overlayToggle" id="overlayBtn" title="Show what the brain would do on every tile">🧠 instincts</button>
             ${SPEEDS.map((s, i) => `<button data-sp="${i}" class="${i === 0 ? 'on' : ''}">${s[0]}×</button>`).join('')}
             <button id="skipBtn">⏭ skip</button>
           </div>
@@ -2606,26 +2775,30 @@ function processTickEvents(i) {
     const p = prev[c], nx = next[c];
     if (p.finished) continue;
     if (nx.hitWall && !condensed) {
-      if (Math.random() < 0.5) feedLine(pick([`${b(c)} BONKS the wall! 💥`, `${b(c)} kisses the barrier — ouch.`, `${b(c)}'s bumper files a complaint.`]));
+      if (Math.random() < 0.5) feedLine(pick([`${b(c)} BONKS the wall! 💥`, `${b(c)} kisses the barrier. Ouch.`, `${b(c)}'s bumper files a complaint.`]));
       SND.bonk();
     }
     if (nx.stuck && !p.stuck) { feedLine(pick([`${b(c)} squelches into the goo… 🟣 one beat lost.`, `${b(c)} found the sticky stuff. Gross.`])); if (!condensed) SND.goo(); }
-    if (nx.speedTile > 1 && (nx.x !== p.x || nx.y !== p.y)) { feedLine(pick([`${b(c)} hits the boost pad — ZOOM! ⚡`, `${b(c)} goes turbo down the straight!`])); if (!condensed) SND.boost(); }
+    if (nx.speedTile > 1 && (nx.x !== p.x || nx.y !== p.y)) {
+      feedLine(pick([`${b(c)} hits the boost pad. ZOOM! ⚡`, `${b(c)} goes turbo down the straight!`])); if (!condensed) SND.boost();
+      if (c === 0 && !R.exhibition && MODST.on('sparks')) spawnSparks(nx.x, nx.y);
+    }
     if (nx.finished && !p.finished && !R.finishAnnounced.has(c)) {
       R.finishAnnounced.add(c);
       feedLine(`${b(c)} crosses the line in <b>${R.lr.steps[c]}</b> steps! 🏁`, c === 0 ? 'win' : 'hot');
       if (!condensed) SND.finish();
       if (c === 0 && !R.training) spawnConfetti();
+      else if (!R.training) spawnFinishPuff(nx);   // rivals get a little send-off too
     }
   }
   for (const duel of (R.rpsByTick[i] || [])) {
-    feedLine(`Traffic jam! ${b(duel.winner)} and ${b(duel.loser)} throw hands for the corner — ${b(duel.winner)} wins! ✊✋✌️`, 'hot');
+    feedLine(`Traffic jam! ${b(duel.winner)} and ${b(duel.loser)} throw hands for the corner, and ${b(duel.winner)} wins! ✊✋✌️`, 'hot');
     if (!condensed) SND.rps();
   }
   if (!R.training && i > 0) {
     const rank = (snap) => rankOrder(snap).indexOf(0) + 1;
     const prevR = rank(R.snapshots[i]), curR = rank(R.snapshots[i + 1]);
-    if (curR < prevR) feedLine(`${b(0)} slices through — up to <b>P${curR}</b>! 😼`, 'hot');
+    if (curR < prevR) feedLine(`${b(0)} slices through, up to <b>P${curR}</b>! 😼`, 'hot');
     else if (curR > prevR && !R.skipped) feedLine(`${b(0)} drops to P${curR}…`);
   }
 }
@@ -2706,23 +2879,130 @@ function drawRace() {
       px += d[0] * sh; py += d[1] * sh;
     }
     const cx = (px + 0.5) * ts, cy = (py + 0.5) * ts;
-    ctx.save();
-    if (c0.finished && c1.finished) ctx.globalAlpha = 0.45;
-    if (c1.stuck) { ctx.translate(cx, cy); ctx.rotate(Math.sin(R.t * 9) * 0.2); ctx.translate(-cx, -cy); }
+    const dir = DIRS[c1.lastAction] || [1, 0];
     const r = ts * 0.36;
+    const moving = c0.x !== c1.x || c0.y !== c1.y;
+    const isPlayer = ci === 0 && !R.exhibition;
+    const liv = isPlayer ? LIVERY.get() : null;
+    const live = R.t > 0 && !(c0.finished && c1.finished);
+    // baseline polish: every live car kicks a little maze dust
+    if (moving && live && Math.random() < 0.2) fxPush({ kind: 'dust',
+      x: cx - dir[0] * r, y: cy + r * 0.5, vx: -dir[0] * 0.4 + (Math.random() - 0.5) * 0.3,
+      vy: -0.2 * Math.random(), size: 1.5 + Math.random() * 2, life: 0.5 });
+    // earned hardware — emitters (player car only)
+    if (isPlayer && live) {
+      if ((MODST.on('trail') || MODST.on('phantom')) && moving) {
+        R.trail.push({ x: cx, y: cy, life: 1 });
+        if (R.trail.length > 30) R.trail.shift();
+      }
+      if (MODST.on('flames') && moving && Math.random() < 0.75) {
+        fxPush({ kind: 'flame', hot: MODST.on('afterburner'),
+          x: cx - dir[0] * r * 1.15, y: cy - dir[1] * r * 1.15,
+          vx: -dir[0] * (0.8 + Math.random()) + (Math.random() - 0.5) * 0.4,
+          vy: -dir[1] * (0.8 + Math.random()) - 0.25 - Math.random() * 0.4,
+          size: r * (0.16 + Math.random() * 0.2), life: 0.55 + Math.random() * 0.2 });
+      }
+    }
+    ctx.save();
+    const baseAlpha = (c0.finished && c1.finished) ? 0.45 : 1;
+    ctx.globalAlpha = baseAlpha;
+    if (c1.stuck) { ctx.translate(cx, cy); ctx.rotate(Math.sin(R.t * 9) * 0.2); ctx.translate(-cx, -cy); }
+    // earned hardware — under-car layers
+    if (isPlayer) {
+      for (const tp of R.trail) tp.life -= 0.022;
+      R.trail = R.trail.filter(tp => tp.life > 0);
+      if (MODST.on('trail')) {
+        ctx.fillStyle = (liv && liv.accent) || m.color;
+        for (const tp of R.trail) {
+          ctx.globalAlpha = tp.life * 0.3 * baseAlpha;
+          ctx.beginPath(); ctx.arc(tp.x, tp.y, r * 0.3 * tp.life + 1.5, 0, 7); ctx.fill();
+        }
+      }
+      if (MODST.on('phantom')) {
+        ctx.fillStyle = '#cfd6ff';
+        for (const [back, alp] of [[7, 0.2], [14, 0.09]]) {
+          const tp = R.trail[R.trail.length - 1 - back];
+          if (!tp) continue;
+          ctx.globalAlpha = alp * baseAlpha;
+          ctx.beginPath(); ctx.roundRect(tp.x - r, tp.y - r * 0.85, r * 2, r * 1.7, r * 0.55); ctx.fill();
+        }
+      }
+      if (MODST.on('glow')) {
+        ctx.globalAlpha = (0.45 + Math.sin(performance.now() / 280) * 0.18) * baseAlpha;
+        ctx.fillStyle = (liv && liv.glow) || '#b48bff';
+        ctx.beginPath(); ctx.ellipse(cx, cy + r * 0.8, r * 1.3, r * 0.5, 0, 0, 7); ctx.fill();
+      }
+      ctx.globalAlpha = baseAlpha;
+    }
     ctx.fillStyle = 'rgba(0,0,0,.4)';
     ctx.beginPath(); ctx.ellipse(cx, cy + r * 0.75, r * 0.9, r * 0.32, 0, 0, 7); ctx.fill();
+    if (isPlayer && MODST.on('aura')) { ctx.shadowColor = 'rgba(255,201,77,0.9)'; ctx.shadowBlur = r * 0.9; }
     ctx.fillStyle = m.color;
     ctx.beginPath(); ctx.roundRect(cx - r, cy - r * 0.85, r * 2, r * 1.7, r * 0.55); ctx.fill();
-    const dir = DIRS[c1.lastAction] || [1, 0];
+    ctx.shadowBlur = 0;
+    // player-made wrap: their uploaded picture, clipped to the body
+    const skin = isPlayer ? liverySkinImg(liv) : null;
+    if (skin) {
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(cx - r, cy - r * 0.85, r * 2, r * 1.7, r * 0.55); ctx.clip();
+      ctx.drawImage(skin, cx - r, cy - r * 0.85, r * 2, r * 1.7);
+      ctx.restore();
+    }
+    // earned hardware — body decals
+    if (isPlayer && MODST.on('stripes')) {
+      const sw = r * 0.22;
+      ctx.fillStyle = (liv && liv.accent) || '#f8fafc';
+      ctx.globalAlpha = 0.85 * baseAlpha;
+      ctx.fillRect(cx - sw * 1.5, cy - r * 0.8, sw, r * 1.6);
+      ctx.fillRect(cx + sw * 0.5, cy - r * 0.8, sw, r * 1.6);
+      ctx.globalAlpha = baseAlpha;
+    }
+    if (isPlayer && MODST.on('wax')) {
+      ctx.globalAlpha = 0.35 * baseAlpha;
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.roundRect(cx - r * 0.72, cy - r * 0.7, r * 0.5, r * 0.32, r * 0.16); ctx.fill();
+      ctx.globalAlpha = baseAlpha;
+    }
     const ox = dir[0] * r * 0.18, oy = dir[1] * r * 0.18;
     ctx.fillStyle = '#fff';
     for (const exo of [-0.38, 0.38]) { ctx.beginPath(); ctx.arc(cx + exo * r + ox, cy - r * 0.15 + oy, r * 0.26, 0, 7); ctx.fill(); }
     ctx.fillStyle = '#0b1020';
     for (const exo of [-0.38, 0.38]) { ctx.beginPath(); ctx.arc(cx + exo * r + ox * 1.7, cy - r * 0.15 + oy * 1.7, r * 0.12, 0, 7); ctx.fill(); }
+    if (isPlayer && MODST.on('shine') && !c0.finished) {
+      const tphase = performance.now() / 900;
+      if (Math.floor(tphase) % 2 === 0) {
+        ctx.globalAlpha = Math.abs(Math.sin(tphase * Math.PI)) * baseAlpha;
+        ctx.fillStyle = '#fff'; ctx.font = `${Math.round(ts * 0.3)}px sans-serif`;
+        ctx.fillText('✦', cx + Math.sin(tphase * 2.1) * r * 0.55, cy - r * 0.25);
+      }
+      ctx.globalAlpha = baseAlpha;
+    }
     if (c1.stuck) { ctx.font = `${Math.round(ts * 0.4)}px sans-serif`; ctx.fillText('💫', cx + r * 0.4, cy - r); }
     if (c0.finished) { ctx.font = `${Math.round(ts * 0.4)}px sans-serif`; ctx.fillText('🏁', cx - r * 0.3, cy - r * 1.05); }
     ctx.restore();
+  }
+  // FX pool: integrate, draw, prune (flames rise & shrink, sparks streak, dust drifts)
+  if (R.fx && R.fx.length) {
+    for (const p of R.fx) {
+      p.x += p.vx; p.y += p.vy; p.life -= 0.03;
+      if (p.kind === 'flame') {
+        p.vy -= 0.02; p.size *= 0.94;
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.fillStyle = p.hot ? (p.life > 0.3 ? '#59d5ff' : '#b7e6ff') : (p.life > 0.3 ? '#ffc94d' : '#ff6b3a');
+        ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(0.5, p.size), 0, 7); ctx.fill();
+      } else if (p.kind === 'spark') {
+        p.vy += 0.05;
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.strokeStyle = '#eaf6ff'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 2.5, p.y - p.vy * 2.5); ctx.stroke();
+      } else {
+        ctx.globalAlpha = Math.max(0, p.life) * 0.45;
+        ctx.fillStyle = '#c8cde6';
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, 7); ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+    R.fx = R.fx.filter(p => p.life > 0);
   }
   if (R.t < 0) {
     ctx.fillStyle = 'rgba(5,8,20,.55)'; ctx.fillRect(0, 0, cv.width, cv.height);
@@ -2798,6 +3078,7 @@ function showRaceResults() {
   const rank = R.lr.subjectRank;
   const won = rank === 0;
   tutEvent('raced', { won });
+  questSweep();   // PROG is fresh post-tx — trophy-predicate quests settle here
   const finished = R.lr.finishedFlags[0] === 1;
   // What was ACTUALLY credited: the purse pays purse[0], on a win, once per tier
   // (mirrors PocketGP pursePaid). trophies[tier] === 1 right after a win means
@@ -2819,22 +3100,22 @@ function showRaceResults() {
   }).join('');
   const headline = won
     ? pick([`${esc(PET.name)} WINS THE ${meta.name.toUpperCase()}!`, `P1! ${esc(PET.name)} is unstoppable!`])
-    : rank === 1 ? 'So close — P2!' : rank === 2 ? 'Podium! P3.' : finished ? `P${rank + 1}. We go again.` : `${esc(PET.name)} got lost in the maze… (DNF)`;
+    : rank === 1 ? 'So close! P2!' : rank === 2 ? 'Podium! P3.' : finished ? `P${rank + 1}. We go again.` : `${esc(PET.name)} got lost in the maze… (DNF)`;
   const nextIdx = R.tierIdx + 1;
   const justUnlocked = won && nextIdx < 5 && PROG.trophies[R.tierIdx] === 1;
   const tip = won
     ? (justUnlocked ? `🔓 ${TIER_META[nextIdx].name} is now open!`
       : nextIdx < 5 ? 'Another one on the board.' : 'Champion stuff.')
-    : pick(['Tip: races pay Bytes but don\'t teach — run a training session to sharpen the brain.',
+    : pick(['Tip: races pay Bytes but don\'t teach. Run a training session to sharpen the brain.',
             'Tip: a well-fed runner drives with steadier paws.',
-            'Tip: toggle 🧠 policy during a race to see what the brain believes.']);
+            'Tip: toggle 🧠 instincts during a race to see what the brain believes.']);
   showModal(`
     <h2>${won ? '🏆 ' : ''}${headline}</h2>
     <div class="podium">${podium}</div>
     <div class="rewardLine"><span>Finish</span><b>P${rank + 1}${finished ? ` · ${R.lr.steps[0]} steps` : ' · DNF'}</b></div>
     <div class="rewardLine"><span>Purse</span><b>${
       creditedPurse ? `+${creditedPurse} 🪙`
-      : won ? `collected on your first ${meta.name} win — pays once`
+      : won ? `collected on your first ${meta.name} win (pays once)`
       : `+0 🪙 · P1 takes the ${t.purse[0]} 🪙 purse`
     }</b></div>
     ${t.entry ? `<div class="rewardLine"><span>Entry fee</span><b>−${t.entry} 🪙</b></div>` : ''}
@@ -2852,24 +3133,31 @@ function showRaceResults() {
 function showHeadToHeadResult() {
   const won = R.lr.subjectRank === 0;
   const finished = R.lr.finishedFlags[0] === 1;
+  // Two separate completions: clearing the Daily = finishing its maze (the
+  // title below says "cleared"), while out-racing the Ghost — in the Daily or
+  // an Arena challenge — is its own quest.
+  if (R.daily && finished) questEvent('dailyCleared');
+  if ((R.ghost || R.daily) && won) questEvent('ghostBeaten');
+  if (R.pvp && won) questEvent('duelWon');
+  if (R.community && finished) questEvent('communityCleared');
   if (won) SND.fanfare(); else SND.sad();
   const title = R.community
     ? (won ? '🔧 Cleared the community circuit!' : finished ? '🔧 Finished the community circuit' : '🔧 Lost in a player-built maze')
     : R.pvp
-    ? (won ? '⚔️ You won the duel!' : finished ? '⚔️ You lost the duel' : '⚔️ Lost in the maze — the duel goes to your rival')
+    ? (won ? '⚔️ You won the duel!' : finished ? '⚔️ You lost the duel' : '⚔️ Lost in the maze, so the duel goes to your rival')
     : R.daily
-    ? (finished ? (won ? '📅 Daily cleared — and you beat the Ghost!' : '📅 Daily cleared') : '📅 Lost in today\'s maze')
+    ? (finished ? (won ? '📅 Daily cleared, and you beat the Ghost!' : '📅 Daily cleared') : '📅 Lost in today\'s maze')
     : (won ? '👻 You beat the Ghost!' : 'The Ghost takes it.');
   showModal(`
     <h2>${title}</h2>
     <div class="sub">${R.community
-      ? 'A track someone else built. Your attempt is recorded on it — attempts, finishers and best time are what push a circuit up the community chart.'
+      ? 'A track someone else built. Your attempt is recorded on it: attempts, finishers and best time are what push a circuit up the community chart.'
       : R.pvp
       ? (won ? 'Head to head, your runner had the line. The stake and the bettors\' pool settle on-chain.'
              : 'Your rival took this one. Backers of the winning side split the pool.')
       : R.daily
       ? (finished ? 'Today\'s maze is generated on-chain and is the same for every player.'
-                  : 'Today\'s maze got the better of your runner. It never blocks the ladder — come back tomorrow.')
+                  : 'Today\'s maze got the better of your runner. It never touches your League progress. Come back tomorrow.')
       : (won ? 'It has trained on every practice run anyone has taken, and you still had the line.'
              : 'It learns from everyone. Train more and come back tomorrow.')}</div>
     <div style="margin-top:12px">
@@ -2887,8 +3175,8 @@ function showChampion() {
     <h2 style="text-align:center">👑</h2>
     <h2 style="text-align:center">MAZE MASTER</h2>
     <div class="sub" style="text-align:center;margin-top:8px">${esc(PET.name)} out-thought The Minotaur itself.<br>
-    Raised from a wall-bonking hatchling to a Labyrinth champion — and that brain lives on-chain:
-    every state it knows, you taught it, one training tx at a time.<br><br>
+    Raised from a wall-bonking hatchling to a Labyrinth champion. That brain lives on-chain,
+    and everything it knows, you taught it, one training run at a time.<br><br>
     The league stays open. Legends defend their crowns.</div>
     <div class="modalBtns"><button class="btn amber" id="mOk">Forever zoom 🏎</button></div>`);
   $('mOk').onclick = () => { SND.click(); closeModal(); };
@@ -3059,10 +3347,10 @@ async function renderParlor() {
       <div class="rewardLine"><span>Finish rating</span><b title="${esc(badge.tip)}">${badge.icon} ${badge.label}</b></div>
       <div class="rewardLine"><span>Record</span><b>${c.pet.wins}W · ${c.pet.races} raced</b></div>
       ${c.gen > 0 ? `<div class="rewardLine"><span title="How many generations of breeding stand behind this pet.">Lineage</span><b>${genLabel(c.gen)}</b></div>` : ''}
-      ${c.kids > 0 ? `<div class="rewardLine"><span title="Foals sired or borne. A retired stud's bloodline is its value — open the pedigree to meet them.">Progeny</span><b>🐎 ${c.kids} ${c.kids === 1 ? 'foal' : 'foals'}</b></div>` : ''}
-      ${c.health === 4 ? `<div class="sub" style="margin-top:8px;border-left:3px solid var(--amber);padding-left:10px"><b>🐎 Retired to stud.</b> Racing days are behind it — venues stay open as <b>exhibitions</b> (no earnings, brain frozen). Its bloodline races on.</div>` : ''}
+      ${c.kids > 0 ? `<div class="rewardLine"><span title="Foals sired or borne. A retired stud's bloodline is its value. Open the pedigree to meet them.">Progeny</span><b>🐎 ${c.kids} ${c.kids === 1 ? 'foal' : 'foals'}</b></div>` : ''}
+      ${c.health === 4 ? `<div class="sub" style="margin-top:8px;border-left:3px solid var(--amber);padding-left:10px"><b>🐎 Retired to stud.</b> Racing days are behind it, but venues stay open as <b>exhibitions</b> (no earnings, brain frozen). Its bloodline races on.</div>` : ''}
       ${newborn ? `<div class="sub" style="margin-top:8px;border-left:3px solid var(--amber);padding-left:10px">
-        <b>Newborn.</b> Born unnamed and on the <b title="Inherited instincts: a bred foal trains gently at 20% exploration — a full 90% reset would erase what it was born knowing.">cooled schedule (20% exploration)</b>. Give it a name and start its ~80-race arc.</div>` : ''}
+        <b>Newborn.</b> Born unnamed and on the <b title="Inherited instincts: a bred foal trains gently, guessing on only 20% of its moves, since a full reset would erase what it was born knowing.">cooled schedule (guesses on only 20% of moves)</b>. Give it a name and start its ~80-race arc.</div>` : ''}
       <div class="modalBtns" style="margin-top:10px;justify-content:flex-start;flex-wrap:wrap;gap:6px">
         ${!isActive ? `<button class="btn ghost small" data-act="active" data-id="${c.id}">Select</button>` : ''}
         ${newborn ? `<button class="btn mint small" data-act="name" data-id="${c.id}">✏️ Name it</button>` : ''}
@@ -3085,7 +3373,7 @@ async function renderParlor() {
         <b style="font-size:15px">${esc(nm)}</b>
         <span class="rec" style="color:var(--ink-dim)">#${c.id} · ${genLabel(c.gen)}</span>
       </div>
-      <div class="rewardLine"><span title="Paid in BYTES to the stud's owner — strong bloodlines earn passively.">Stud fee</span><b>${fmtBytes(c.fee)} 🪙${mineOwned ? ' · <span style="color:var(--ink-dim)">yours (free)</span>' : ''}</b></div>
+      <div class="rewardLine"><span title="Paid in BYTES to the stud's owner. Strong bloodlines earn passively.">Stud fee</span><b>${fmtBytes(c.fee)} 🪙${mineOwned ? ' · <span style="color:var(--ink-dim)">yours (free)</span>' : ''}</b></div>
       <div class="rewardLine"><span>Owner</span><b style="font-family:monospace;font-size:11px">${mineOwned ? 'you' : c.owner.slice(0, 6) + '…' + c.owner.slice(-4)}</b></div>
       <div class="rewardLine"><span>Finish rating</span><b>${badge.icon} ${badge.label}</b></div>
       <div class="rewardLine"><span>Record</span><b>${c.pet.wins}W · ${c.pet.races} raced</b></div>
@@ -3101,7 +3389,7 @@ async function renderParlor() {
     <div class="sub" style="border-left:3px solid var(--amber);padding-left:10px;margin-bottom:12px">
       🐎 <b>Breeding Parlor.</b> Every pet is an NFT you own. Stand a strong runner at stud to earn BYTES,
       or breed a foal that inherits its parents' instincts. <b>The first breeding permanently retires
-      both parents from racing</b> — their bloodline races on instead.</div>
+      both parents from racing</b>. Their bloodline races on instead.</div>
     <div class="sectionTitle">Your stable</div>
     ${stableHtml}
     <div class="sectionTitle" style="margin-top:16px">Standing at stud</div>
@@ -3129,13 +3417,13 @@ async function doSetActive(id, thenName) {
   setSelectedId(id);
   await refreshPet(); await refreshBrain(); renderAll();
   try { renderParlor(); } catch (e) {}
-  if (thenName) showRename(); else toast(`Now playing pet #${id} — no switching tx needed.`);
+  if (thenName) showRename(); else toast(`Now playing pet #${id}. No transaction needed to switch.`);
 }
 function openListStud(id) {
   showModal(`
     <h2>📢 List pet #${id} at stud</h2>
-    <div class="sub">Set your asking fee in <b>BYTES</b> (0 is allowed). Requesters pay it straight to you —
-    a strong bloodline earns while you sleep. Listing does <b>not</b> retire the pet; only an actual breeding does.</div>
+    <div class="sub">Set your asking fee in <b>BYTES</b> (0 is allowed). Requesters pay it straight to you.
+    A strong bloodline earns while you sleep. Listing does <b>not</b> retire the pet; only an actual breeding does.</div>
     <div style="margin-top:12px"><input type="number" id="feeInput" min="0" value="10" style="width:100%"></div>
     <div class="modalBtns">
       <button class="btn ghost" id="mCancel">Cancel</button>
@@ -3182,7 +3470,7 @@ async function openBreedModal(preset) {
   const studOpts = studIds.map(id => {
     const isMine = mine.includes(id);
     const feeTxt = isMine ? 'yours · free' : `${fmtBytes(studFees[id] || 0n)} 🪙`;
-    return `<option value="${id}" ${id === studDefault ? 'selected' : ''}>${esc(names[id] || 'Pet #' + id)} (#${id}) — ${feeTxt}</option>`;
+    return `<option value="${id}" ${id === studDefault ? 'selected' : ''}>${esc(names[id] || 'Pet #' + id)} (#${id}) · ${feeTxt}</option>`;
   }).join('');
   showModal(`
     <h2>🧬 Breed a foal</h2>
@@ -3197,7 +3485,7 @@ async function openBreedModal(preset) {
     </div>
     <div class="rewardLine"><span>Stud fee</span><b id="feeLine">—</b></div>
     <div class="rewardLine"><span title="Flat anti-spam charge routed to Membrane's revenue distributor, exactly like the hatch fee.">Breeding fee</span><b>${cdtLabel} CDT</b></div>
-    <div class="sub" style="margin-top:6px">The foal inherits its parents' instincts at 40% and is born <b>unnamed</b> on the cooled training schedule — 0% race-ready at birth by design.</div>
+    <div class="sub" style="margin-top:6px">The foal inherits its parents' instincts at 40% and is born <b>unnamed</b> on the cooled training schedule: 0% race-ready at birth, by design.</div>
     <div class="modalBtns">
       <button class="btn ghost" id="mCancel">Cancel</button>
       <button class="btn mint" id="mBreed">Breed</button>
@@ -3205,7 +3493,7 @@ async function openBreedModal(preset) {
   const updateFee = () => {
     const stud = Number($('studSel').value), dam = Number($('damSel').value);
     const isMine = mine.includes(stud);
-    $('feeLine').textContent = stud === dam ? '— pick two different pets' : (isMine ? '0 (your own stud)' : `${fmtBytes(studFees[stud] || 0n)} 🪙`);
+    $('feeLine').textContent = stud === dam ? 'pick two different pets' : (isMine ? '0 (your own stud)' : `${fmtBytes(studFees[stud] || 0n)} 🪙`);
     $('mBreed').disabled = stud === dam;
   };
   $('damSel').onchange = updateFee; $('studSel').onchange = updateFee; updateFee();
@@ -3218,6 +3506,7 @@ async function openBreedModal(preset) {
       await ensureCdtAllowance(BREEDING(), breedCdt);   // BYTES stud fee needs no approval (burn+mint)
       await sendTx('breed', SEL.breed, ['uint256', 'uint256'], [stud, dam], BREEDING());
       SND.chime();
+      questEvent('bred');
       // the foal is simply the newest token you own — select it client-side
       const child = await selectNewestOwned();
       await refreshPet(); await refreshBrain(); renderAll();
@@ -3232,7 +3521,7 @@ function promptNameNewborn(childId) {
     <h2>🍼 Your foal is born!</h2>
     <div class="sub">Pet <b>#${childId}</b> inherited its parents' instincts and is now selected in your stable.
     It's born <b>unnamed</b> and trains on the
-    <b title="Inherited instincts: a bred foal trains gently at 20% exploration — a full 90% reset would corrupt what it was born knowing.">cooled schedule (20% exploration)</b>.
+    <b title="Inherited instincts: a bred foal trains gently, guessing on only 20% of its moves, since a full reset would corrupt what it was born knowing.">cooled schedule (guesses on only 20% of moves)</b>.
     Name it, then start its training arc.</div>
     <div style="margin-top:14px"><input type="text" id="nameInput" maxlength="14" placeholder="Name your foal…" value="${suggested}"></div>
     <div class="modalBtns">
@@ -3244,7 +3533,7 @@ function promptNameNewborn(childId) {
     const n = ($('nameInput').value.trim() || suggested).slice(0, 14);
     try { await sendTx('rename', SEL.rename, ['uint256', 'string'], [childId, n]); await refreshPet(); } catch (e) {}
     SND.chime(); closeModal(); renderAll();
-    toast(`${esc(n)} joins your stable — trained gently, born knowing. 🧬`);
+    toast(`${esc(n)} joins your stable: trained gently, born knowing. 🧬`);
   };
 }
 
@@ -3255,7 +3544,7 @@ async function openTokenScout(id) {
   const badge = BADGES[c.health] || BADGES[0];
   const nm = c.pet.name || `Pet #${id}`;
   // one generation of pedigree — parents (and their generation if bred)
-  let pedigree = `<div class="rec" style="color:var(--ink-dim)">Founder — no recorded parents.</div>`;
+  let pedigree = `<div class="rec" style="color:var(--ink-dim)">Founder. No recorded parents.</div>`;
   if (c.gen > 0 && (c.lineage.stud || c.lineage.dam)) {
     const sName = await parentLabel(c.lineage.stud);
     const dName = await parentLabel(c.lineage.dam);
@@ -3273,7 +3562,7 @@ async function openTokenScout(id) {
       return `<div class="rewardLine"><span>${esc(knm)} <span class="rec" style="color:var(--ink-dim)">#${k.id} · ${genLabel(k.gen)}</span></span>
         <b>${k.wins}W · ${k.races} raced <span title="${esc(kb.tip)}">${kb.icon}</span></b></div>`;
     }).join('');
-    progHtml = `<div class="rec" style="color:var(--ink-dim);margin-bottom:4px">🐎 <b>${prog.count}</b> ${prog.count === 1 ? 'foal' : 'foals'}${prog.winning > 0 ? ` · <b style="color:var(--mint)">${prog.winning} winning</b>` : ''} — a proven bloodline is what lifts the stud fee.</div>${rows}`;
+    progHtml = `<div class="rec" style="color:var(--ink-dim);margin-bottom:4px">🐎 <b>${prog.count}</b> ${prog.count === 1 ? 'foal' : 'foals'}${prog.winning > 0 ? ` · <b style="color:var(--mint)">${prog.winning} winning</b>` : ''}. A proven bloodline is what lifts the stud fee.</div>${rows}`;
   }
   showModal(`
     <h2>🔭 ${esc(nm)}</h2>
@@ -3305,8 +3594,9 @@ function switchTab(name) {
     $('tabBtn-' + t).classList.toggle('active', t === name);
   }
   // pull fresh arena state whenever the tab is opened; never let it throw
-  if (name === 'arena') refreshArena().then(renderArena).catch(() => {});
+  if (name === 'arena') { refreshArena().then(renderArena).catch(() => {}); questEvent('arenaPeek'); }
   if (name === 'parlor') renderParlor().catch(() => {});
+  renderIqVisuals();        // gauge/chart lens depends on which tab is active
   tutOneLiner(name);        // first-visit diegetic one-liner (once per tab)
   tutRefreshSoon();         // reposition/repaint any active coach mark for the new tab
 }
@@ -3314,7 +3604,7 @@ function renderRaceTabPlaceholder() {
   if (R) return;
   $('racePanel').innerHTML = `<div class="card racePlaceholder">
     <div class="big">🏟</div>
-    <b>No race running.</b><br>Enter a League event or watch a training replay — <br>the grandstand view lives here.</div>`;
+    <b>No race running.</b><br>Enter a League event or watch a training replay.<br>The grandstand view lives here.</div>`;
 }
 async function feedPet() {
   if (PET.bytes < SNACK_PRICE[PET.upgrades[0]]) return;
@@ -3406,46 +3696,45 @@ function showRename() {
 // ============================================================================
 const STORY = {
   // --- Five beats (S1–S5). Diegetic, never a lore wall. ---
-  s1: `Feral little race-cars hatch from stray eggs of code, somewhere in the machine. They can't drive. At all — they'll bonk every wall in the county.`,
-  s2: `<b>You never steer.</b> You feed, train and tune. A tiny on-chain Q-brain does the driving — every training run literally rewires it.`,
-  s3: `Five circuits — <b>Rookie to Legend</b> — run by rival crews. Winners eat BYTES.`,
-  s4: `An old pack of four brains that never stopped evolving. It absorbs whatever beats it — the end-game boss.`,
-  s5: `Great runners retire to breed. Instinct passes down — your story is a lineage, not one pet.`,
+  s1: `Feral little race-cars hatch from stray eggs of code, somewhere in the machine. They can't drive. At all. They'll bonk every wall in the county.`,
+  s2: `<b>You never steer.</b> You feed, train and tune. A tiny on-chain brain does the driving, and every training run literally rewires it.`,
+  s3: `Five circuits, <b>Rookie to Legend</b>, run by rival crews. Winners eat BYTES.`,
+  s4: `An old pack of four brains that never stopped evolving. It learns from every practice run anyone takes. The end-game boss.`,
+  s5: `Great runners retire to breed. Instinct passes down. Your story is a lineage, not one pet.`,
 
   // --- First-visit one-liners (fire once each, stored as flags) ---
-  parlorLine: `🧬 The Bloodline — great runners retire to stud, and their instinct passes down. Your story is a lineage, not one pet.`,
-  arenaLine: `👻 The Ghost is in here. It remembers every runner that beat it.`,
-  buildLine: `🔧 Fairness gate stays red until the maze is provably fair. Fun levers are amber — they never block.`,
+  parlorLine: `🧬 The Bloodline: great runners retire to stud, and their instinct passes down. Your story is a lineage, not one pet.`,
+  arenaLine: `👻 The Ghost is in here. It learns from every practice run anyone takes.`,
+  buildLine: `🔧 The fairness gate stays red until the maze is provably fair. Fun levers are amber, and they never block.`,
 
   // --- Tutorial coach marks (T1–T6) ---
   t1mood: `Your runner's <b>mood</b>. Feed it and it purrs; starve it and the engine coughs and sulks.`,
-  t1full: `<b>FULLNESS.</b> A hungry runner drives with shaky paws — more random wrong turns on race day.`,
+  t1full: `<b>FULLNESS.</b> A hungry runner drives with shaky paws: more random wrong turns on race day.`,
   t1iq: `<b>MAZE IQ</b> is how much of the maze it recognises. <b>CONFID.</b> is how sure it is. Dips are learning, not damage.`,
   t2: `Hungry runners drive with shaky paws. <b>Feed it.</b>`,
-  t2full: `A snack steadies a <b>hungry</b> runner's paws before a race. Yours is full and broke right now — snacks cost BYTES, which you win racing, so you'll feed after your first purse.`,
-  t3: `Training <b>rewires the brain</b> — run one session on Rookie.`,
-  t3overlay: `Tap <b>🧠 policy</b>: the green arrows are what it just learned.`,
+  t2full: `A snack steadies a <b>hungry</b> runner's paws before a race. Yours is full and broke right now. Snacks cost BYTES, which you win racing, so you'll feed after your first purse.`,
+  t3: `Training <b>rewires the brain</b>. Run one session on Rookie.`,
+  t3overlay: `Tap <b>🧠 instincts</b>: the green arrows are what it just learned.`,
   t4: `<div style="text-align:center"><b>Enter your first race.</b></div>`,
   t4open: `Your BYTES are earned on the track. <b>Open LEAGUE</b> and enter a race.`,
-  t4win: `🏁 <b>BYTES earned — winners eat.</b> `,
-  t4lose: `Rivals trained longer. Train more, or race again — <b>on Rookie, losing costs nothing but pride.</b> `,
-  t5: `<b>Spend your BYTES</b> here — a snack tier or a paint job.`,
+  t4win: `🏁 <b>BYTES earned. Winners eat.</b> `,
+  t4lose: `Rivals trained longer. Train more, or race again. <b>On Rookie, losing costs nothing but pride.</b> `,
+  t5: `<b>Spend your BYTES</b> here: a snack tier or a paint job.`,
 
   // moodline reactions during T1 (the pet comments on its own progress)
-  react1: `😺 <b>Look at me.</b> Can't drive yet — but the vibes are immaculate.`,
+  react1: `😺 <b>Look at me.</b> Can't drive yet, but the vibes are immaculate.`,
   react2: `🥺 <b>I bonked 14 walls.</b> I am proud of every one.`,
   react3: `😼 <b>Rewire me.</b> A confidence dip just means I met something new.`,
 
-  // T6 signpost (goals board)
+  // T6 signpost (goals board) — the goal lines themselves live in QUESTS now.
   t6title: `🏁 You're a handler now`,
   t6body: `That's the loop: feed, train, race, spend, repeat. The rest you learn by doing.`,
-  t6goals: [`⭑ Reach <b>Street Sprint</b>`, `⭑ Beat the <b>Daily</b> maze`, `⭑ Peek at the <b>Ghost</b> in the Arena`],
 
   // Demo-only bits
   demoWatch: `🎬 Watch a race first`,
-  feeOnChain: `Hatching costs <b>3 CDT</b> — a spam deterrent. Wallets are free to make, so a free mint would let bots farm BYTES with throwaway pets. The fee goes to Membrane's <b>revenue distributor</b>, not the game.`,
-  feeDemo: `<b>Free here.</b> On-chain it costs 3 CDT — a spam deterrent, paid to Membrane's revenue distributor, not the game.`,
-  exitCta: `🔗 <b>This was the sandbox.</b> The real circuit runs on-chain — same game, real wallet, BYTES with teeth.`,
+  feeOnChain: `Hatching costs <b>3 CDT</b> (Membrane's dollar token), a small spam deterrent. Wallets are free to make, so free hatching would let bots farm BYTES with throwaway pets. The fee goes to Membrane's <b>revenue distributor</b>, not the game.`,
+  feeDemo: `<b>Free here.</b> On-chain it costs 3 CDT (Membrane's dollar token), a spam deterrent paid to Membrane's revenue distributor, not the game.`,
+  exitCta: `🔗 <b>This is the sandbox.</b> The real circuit runs on-chain: same game, real wallet, BYTES with teeth.`,
   skip: `Skip tour`,
 };
 
@@ -3626,17 +3915,37 @@ function tutReposition() {
 }
 
 // T6 signpost — the goals board that closes the tour (a modal, not a coach mark).
+// The three goals are live quests: they render with their current done-state
+// here and keep tracking on the Signpost card in BOARDS after the tour ends.
 function tutSignpost() {
   const demo = !!window.NET_LABEL;
   showModal(`
     <h2>${STORY.t6title}</h2>
     <div class="sub">${STORY.t6body}</div>
     <div style="margin-top:14px;display:grid;gap:0">
-      ${STORY.t6goals.map(g => `<div class="rewardLine"><span>${g}</span></div>`).join('')}
+      ${QUESTS.map(q => questLineHTML(q)).join('')}
     </div>
+    <div class="sub" style="margin-top:10px">The Signpost on <b>BOARDS</b> keeps score. Each goal earns a crest.</div>
     ${demo ? `<div class="sub" style="margin-top:14px;border-left:3px solid var(--amber);padding-left:10px">${STORY.exitCta}</div>` : ''}
-    <div class="modalBtns"><button class="btn mint" id="tutDone">Let's go 🏁</button></div>`, false);
+    <div class="modalBtns">
+      ${demo ? `<button class="btn ghost" id="tutGoChain">⛓ Go on-chain</button>` : ''}
+      <button class="btn mint" id="tutDone">Let's go 🏁</button></div>`, false);
+  const gc = $('tutGoChain');
+  if (gc) gc.onclick = () => { SND.click(); TUT.end(); goOnChainModal(); };
   $('tutDone').onclick = () => { SND.click(); TUT.end(); closeModal(); };
+}
+
+// Demo-only hand-off to the real build (the DEMO header pill opens this).
+function goOnChainModal() {
+  showModal(`
+    <h2>⛓ Go on-chain</h2>
+    <div class="sub">${STORY.exitCta}</div>
+    <div class="modalBtns">
+      <button class="btn ghost" id="mStayDemo">Keep sandboxing</button>
+      <button class="btn mint" id="mGoChain">Take me there ⛓</button>
+    </div>`);
+  $('mStayDemo').onclick = () => { SND.click(); closeModal(); };
+  $('mGoChain').onclick = () => { SND.click(); location.href = '../ui/'; };
 }
 
 function tutInjectCss() {
@@ -3661,13 +3970,391 @@ function tutInjectCss() {
   document.head.appendChild(s);
 }
 
+// ============================================================================
+// QUESTS — the T6 signpost goals, grown into a live system.
+//   One registry, one storage key, one event channel (the tutEvent pattern):
+//   • Add a quest HERE, then either give it `ev` and fire questEvent('<ev>')
+//     at the real action site (cheap, fire-and-forget, safe to call always),
+//     or give it `sweep` — a predicate over live state (PROG etc.), re-checked
+//     at boot and after ladder races, so on-chain progress earns retroactive
+//     credit on any device.
+//   • Rewards are cosmetic CRESTS only. The UI layer can't mint BYTES in the
+//     on-chain build (every BYTES move is a contract tx) and a demo-only purse
+//     would fork the two builds — sinks stay sinks, crests are bragging rights.
+// localStorage 'pgp-quests' = { done: { id: ts } } — same shape family as
+// 'pgp-tut'; /ui/ and /demo/ share the origin, so crests carry across builds.
+// ============================================================================
+const QUESTS = [
+  { id: 'street', title: `Reach <b>Street Sprint</b>`, hint: `win the Rookie Cup`,
+    badge: '🛣️', badgeName: 'Street Legal', mod: 'flames',
+    sweep: () => PROG && (PROG.trophies[0] || 0) >= 1 },
+  { id: 'daily',  title: `Beat the <b>Daily</b> maze`, hint: `same maze for everyone`,
+    badge: '🗓️', badgeName: 'Maze du Jour', mod: 'trail',
+    ev: 'dailyCleared' },
+  { id: 'ghost',  title: `Peek at the <b>Ghost</b> in the Arena`, hint: `it learns from everyone`,
+    badge: '👁️', badgeName: 'Ghost Spotter', mod: 'glow',
+    ev: 'arenaPeek' },
+  { id: 'ghostWin', title: `Beat the <b>Ghost</b>`, hint: `outrace the champion brain`,
+    badge: '👻', badgeName: 'Ghost Writer', mod: 'phantom',
+    ev: 'ghostBeaten' },
+  { id: 'paint', title: `Buy a <b>paint job</b>`, hint: `the Paint Bay takes BYTES`,
+    badge: '🎨', badgeName: 'Fresh Coat', mod: 'wax',
+    ev: 'painted' },
+  { id: 'duelist', title: `Win a <b>duel</b>`, hint: `head to head, winner takes the stake`,
+    badge: '⚔️', badgeName: 'Duelist', mod: 'sparks',
+    ev: 'duelWon' },
+  { id: 'community', title: `Clear a <b>community circuit</b>`, hint: `someone built that maze`,
+    badge: '🔧', badgeName: 'Road Tripper', mod: 'stripes',
+    ev: 'communityCleared' },
+  { id: 'breeder', title: `Breed a <b>new runner</b>`, hint: `instinct passes down`,
+    badge: '🧬', badgeName: 'Bloodline Keeper', mod: 'shine',
+    ev: 'bred' },
+  { id: 'streak', title: `Take a <b>3-win streak</b>`, hint: `keep the fire lit`,
+    badge: '🔥', badgeName: 'Hot Streak', mod: 'afterburner',
+    sweep: () => PET && (PET.streak || 0) >= 3 },
+  { id: 'legend', title: `Win the <b>Legend Cup</b>`, hint: `the Labyrinth waits`,
+    badge: '👑', badgeName: 'Maze Master', mod: 'aura',
+    sweep: () => PROG && (PROG.trophies[4] || 0) >= 1 },
+];
+
+const QST = {
+  done: {},
+  load() { try { this.done = (JSON.parse(localStorage.getItem('pgp-quests')) || {}).done || {}; } catch (e) { this.done = {}; } },
+  save() { try { localStorage.setItem('pgp-quests', JSON.stringify({ done: this.done })); } catch (e) {} },
+  isDone(id) { return !!this.done[id]; },
+  complete(q) {
+    if (this.done[q.id]) return;
+    this.done[q.id] = Date.now(); this.save();
+    SND.fanfare();
+    const m = q.mod && MODS.find(x => x.id === q.mod);
+    toast(m
+      ? `⭑ <b>${q.badgeName}</b> crest earned. <b>${m.icon} ${m.name}</b> bolted on. Tune it in the Mod Bay (GARAGE).`
+      : `⭑ <b>${q.badgeName}</b> crest earned. The Signpost on BOARDS remembers.`, 6200);
+    try { renderBoards(); renderGarage(); } catch (e) {}
+  },
+};
+QST.load();
+
+// The single advance channel — a no-op unless some quest listens for `name`.
+function questEvent(name) {
+  for (const q of QUESTS) if (q.ev === name && !QST.isDone(q.id)) QST.complete(q);
+}
+// State-predicate quests (on-chain truth like PROG.trophies) checked here.
+function questSweep() {
+  for (const q of QUESTS) {
+    if (!q.sweep || QST.isDone(q.id)) continue;
+    try { if (q.sweep()) QST.complete(q); } catch (e) {}
+  }
+}
+
+// One goal line — shared by the T6 signpost modal and the BOARDS card.
+function questLineHTML(q) {
+  const d = QST.isDone(q.id);
+  return `<div class="rewardLine"${d ? ' style="opacity:.8"' : ''}>
+    <span style="${d ? 'color:var(--mint)' : ''}">${d ? '✓' : '⭑'} ${q.title}</span>
+    <b style="color:${d ? 'var(--mint)' : 'var(--ink-dim)'};font-weight:${d ? 800 : 600}">${d ? `${q.badge} ${q.badgeName}` : q.hint}</b></div>`;
+}
+// The Signpost card at the top of BOARDS.
+function questBoardHTML() {
+  const doneN = QUESTS.filter(q => QST.isDone(q.id)).length;
+  const foot = doneN === QUESTS.length
+    ? `<div class="rec" style="color:var(--amber);margin-top:8px">👑 <b>Handler's Crest</b>: every goal on the board, cleared.</div>`
+    : `<div class="rec" style="color:var(--ink-dim);margin-top:8px">${doneN}/${QUESTS.length} cleared · every crest bolts real hardware onto your runner. The 🔩 Mod Bay in GARAGE holds it.</div>`;
+  return `<div class="card"><h4>🪧 The Signpost</h4>${QUESTS.map(q => questLineHTML(q)).join('')}${foot}</div>`;
+}
+
+// ============================================================================
+// MOD BAY & PAINT BOOTH — earned race-day hardware + the photo-livery scanner.
+//   Mods are CLIENT-SIDE cosmetics: each is unlocked by its quest's crest
+//   (QST is the single source of truth, so unlocks are retroactive), toggled
+//   in the GARAGE Mod Bay, and rendered as FX in drawRace()/processTickEvents.
+//   Only explicit OFFs are stored ('pgp-mods'), so new unlocks light up.
+//   The Scanner distills an uploaded picture into a one-off livery ON-DEVICE
+//   (canvas pixel pass — nothing leaves the browser, no API, no key) and
+//   stores it per-pet in 'pgp-livery'. Neither system touches BYTES or the
+//   on-chain paintsOwned bitmask — the UI can't mint, so it doesn't pretend to.
+// ============================================================================
+const MODS = [
+  { id: 'flames',      icon: '🔥', name: 'Exhaust Flares',  desc: 'open headers, amber pops' },
+  { id: 'trail',       icon: '🌈', name: 'Neon Trail',      desc: 'paints the line it drives' },
+  { id: 'glow',        icon: '💜', name: 'Underglow',       desc: 'parking-lot royalty' },
+  { id: 'phantom',     icon: '👻', name: 'Phantom Trim',    desc: 'spectral afterimages' },
+  { id: 'wax',         icon: '✨', name: 'Show Wax',        desc: 'that fresh-coat gleam' },
+  { id: 'sparks',      icon: '⚡', name: 'Boost Sparks',    desc: 'boost pads throw fire' },
+  { id: 'stripes',     icon: '🏁', name: 'Rally Stripes',   desc: 'twin stripes, instant pedigree' },
+  { id: 'shine',       icon: '🧬', name: 'Heirloom Shine',  desc: 'the bloodline glint' },
+  { id: 'afterburner', icon: '💙', name: 'Afterburner',     desc: 'flares burn blue-hot' },
+  { id: 'aura',        icon: '👑', name: "Champion's Aura", desc: 'gold bleeds off the body' },
+];
+const MODST = {
+  off: {},
+  load() { try { this.off = (JSON.parse(localStorage.getItem('pgp-mods')) || {}).off || {}; } catch (e) { this.off = {}; } },
+  save() { try { localStorage.setItem('pgp-mods', JSON.stringify({ off: this.off })); } catch (e) {} },
+  unlocked(id) { const q = QUESTS.find(x => x.mod === id); return !!q && QST.isDone(q.id); },
+  on(id) { return this.unlocked(id) && !this.off[id]; },
+  toggle(id) { if (!this.unlocked(id)) return; if (this.off[id]) delete this.off[id]; else this.off[id] = 1; this.save(); },
+};
+MODST.load();
+
+// ---- scanned livery, keyed per pet token ('pet' pre-token deployments)
+const LIVERY = {
+  all: {},
+  load() { try { this.all = JSON.parse(localStorage.getItem('pgp-livery')) || {}; } catch (e) { this.all = {}; } },
+  save() { try { localStorage.setItem('pgp-livery', JSON.stringify(this.all)); } catch (e) {} },
+  key() { return String((typeof SELECTED !== 'undefined' && SELECTED != null) ? SELECTED : 'pet'); },
+  get() { return this.all[this.key()] || null; },
+  set(l) { this.all[this.key()] = l; this.save(); },
+  clear() { if (this.all[this.key()]) { delete this.all[this.key()]; this.save(); } },
+};
+LIVERY.load();
+
+// Decoded-wrap cache (one active skin at a time, keyed by its dataURL). Returns
+// null until the Image has decoded — renderers fall back to the body color for
+// a frame or two, which reads as the wrap "being applied".
+const SKIN_CACHE = { url: null, img: null };
+function liverySkinImg(liv) {
+  if (!liv || !liv.skin) return null;
+  if (SKIN_CACHE.url !== liv.skin) {
+    SKIN_CACHE.url = liv.skin;
+    SKIN_CACHE.img = new Image();
+    SKIN_CACHE.img.src = liv.skin;
+  }
+  const im = SKIN_CACHE.img;
+  return (im.complete && im.naturalWidth) ? im : null;
+}
+
+// ---- hosted wrap sync — membrane-app /api/game/wrap (Neon) -----------------
+// On-chain build only for writes: publishing personal_signs a server-rebuilt
+// message (token id + sha256(skin) + timestamp) with the anvil account, so the
+// vault only accepts wraps from the pet's real key. Reads are public — that's
+// the point: rivals see your wrap. Demo build never publishes (no wallet) and
+// only fetches when real 0x addresses appear on the boards (i.e. never).
+const WRAP_API = window.WRAP_API || 'http://localhost:3005/api/game/wrap';   // membrane-app dev port
+const JPEG_URL = 'data:image/jpeg;base64,';
+async function sha256hex(s) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+// Signs and POSTs a wrap payload (skin === '' unpublishes). Fire-and-forget
+// friendly: every failure is a toast, never a throw.
+async function wrapSignedPost(skin, colors) {
+  if (window.NET_LABEL || !SELECTED || typeof RPC.rpc !== 'function') return false;
+  try {
+    const cid = parseInt(await RPC.rpc('eth_chainId', []), 16);
+    const ts = Date.now();
+    const hash = await sha256hex(skin);
+    // Must match buildWrapMessage() in membrane-app pages/api/game/wrap.ts.
+    const message = `Pocket GP wrap for pet #${SELECTED} on chain ${cid}: ${hash} @ ${ts}`;
+    const hexMsg = '0x' + [...new TextEncoder().encode(message)].map(b => b.toString(16).padStart(2, '0')).join('');
+    const signature = await RPC.rpc('personal_sign', [hexMsg, RPC.from]);
+    const r = await fetch(WRAP_API, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ address: RPC.from, tokenId: String(SELECTED), skin, ts, signature, ...colors }),
+    });
+    const j = await r.json();
+    if (j.published || j.removed) return true;
+    toast(`The wrap vault balked: ${esc(j.error || 'unknown')}.`);
+    return false;
+  } catch (e) {
+    toast('No uplink to the wrap vault. Is the app server running?');
+    return false;
+  }
+}
+async function publishWrap() {
+  const liv = LIVERY.get();
+  if (!liv || !liv.skin) return;
+  if (await wrapSignedPost(liv.skin, { body: liv.body, accent: liv.accent, glow: liv.glow })) {
+    LIVERY.set({ ...liv, synced: true });
+    toast('🛰 Wrap published. Rivals will see it on the boards.');
+    try { renderGarage(); } catch (e) {}
+  }
+}
+function unpublishWrap() { wrapSignedPost('', {}); }
+// Cross-device restore: a pet whose wrap lives in the vault gets dressed on
+// any fresh browser at boot.
+async function restoreWrapFromCloud() {
+  if (window.NET_LABEL || !SELECTED || LIVERY.get()) return;
+  try {
+    // no-store: the boards GET is cached (max-age + s-w-r), but restore must
+    // never see a stale pre-publish empty from the same URL
+    const r = await fetch(`${WRAP_API}?tokens=${SELECTED}`, { cache: 'no-store' });
+    const j = await r.json();
+    const w = (j.wraps || []).find(x => x.tokenId === String(SELECTED));
+    if (w && typeof w.skin === 'string' && w.skin.startsWith(JPEG_URL)) {
+      LIVERY.set({ body: w.body, accent: w.accent, glow: w.glow, skin: w.skin, synced: true });
+      toast('🛰 Wrap restored from the vault.');
+      try { renderAll(); } catch (e) {}
+    }
+  } catch (e) { /* vault offline — localStorage still rules */ }
+}
+// BOARDS: rivals' published wraps as tiny chips next to their names.
+const WRAP_CACHE = { map: {}, pending: false, fetched: '' };
+function wrapChip(addr) {
+  if (typeof addr !== 'string' || !addr.startsWith('0x')) return '';
+  const s = WRAP_CACHE.map[addr.toLowerCase()];
+  return s ? `<img src="${s}" style="width:18px;height:9px;border-radius:3px;margin-right:3px" title="their wrap">` : '';
+}
+function fetchBoardWraps() {
+  const addrs = [...new Set(
+    (BOARDS || []).flat().map(r => r && r.who).filter(a => typeof a === 'string' && a.startsWith('0x')).map(a => a.toLowerCase())
+  )].slice(0, 24);
+  const key = addrs.join(',');
+  if (!key || key === WRAP_CACHE.fetched || WRAP_CACHE.pending) return;
+  WRAP_CACHE.pending = true;
+  fetch(`${WRAP_API}?owners=${key}`).then(r => r.json()).then(j => {
+    WRAP_CACHE.pending = false; WRAP_CACHE.fetched = key;
+    let fresh = 0;
+    for (const w of (j.wraps || [])) {
+      if (typeof w.skin === 'string' && w.skin.startsWith(JPEG_URL)) { WRAP_CACHE.map[w.ownerAddress] = w.skin; fresh++; }
+    }
+    if (fresh) { try { renderBoards(); } catch (e) {} }   // re-render loop guarded by `fetched`
+  }).catch(() => { WRAP_CACHE.pending = false; WRAP_CACHE.fetched = key; });
+}
+
+// The Scanner: downscale to 48×48, let vivid pixels vote in 15° hue buckets.
+// body = the heaviest hue, accent = the strongest distant hue, glow = the
+// brightest saturated pixel. Deterministic, instant, fully on-device.
+function scanImageToLivery(img) {
+  const c = document.createElement('canvas'); c.width = c.height = 48;
+  const x = c.getContext('2d');
+  x.drawImage(img, 0, 0, 48, 48);
+  const d = x.getImageData(0, 0, 48, 48).data;
+  const bins = new Map();
+  let bright = { v: -1, r: 0, g: 0, b: 0 };
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], g = d[i + 1], b = d[i + 2];
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), v = mx / 255, s = mx ? (mx - mn) / mx : 0;
+    if (s > 0.25 && v > bright.v) bright = { v, r, g, b };
+    if (s < 0.18 || v < 0.15) continue;                    // grays and shadows don't vote
+    let h;
+    if (mx === mn) h = 0;
+    else if (mx === r) h = ((g - b) / (mx - mn) + 6) % 6;
+    else if (mx === g) h = (b - r) / (mx - mn) + 2;
+    else h = (r - g) / (mx - mn) + 4;
+    const bin = Math.floor(h * 4) % 24;
+    const w = s * v;
+    const e = bins.get(bin) || { w: 0, r: 0, g: 0, b: 0 };
+    e.w += w; e.r += r * w; e.g += g * w; e.b += b * w;
+    bins.set(bin, e);
+  }
+  const ranked = [...bins.entries()].sort((a, z) => z[1].w - a[1].w);
+  const hx = (e) => '#' + [e.r / e.w, e.g / e.w, e.b / e.w].map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+  let body, accent;
+  if (ranked.length) {
+    body = hx(ranked[0][1]);
+    const far = ranked.find(([bin]) => { const dd = Math.abs(bin - ranked[0][0]); return Math.min(dd, 24 - dd) >= 4; });
+    accent = far ? hx(far[1]) : shade(body, 70);
+  } else {
+    // an all-gray picture still makes a wrap — average the pixels for the trim
+    let ar = 0, ag = 0, ab = 0; const n = d.length / 4;
+    for (let i = 0; i < d.length; i += 4) { ar += d[i]; ag += d[i + 1]; ab += d[i + 2]; }
+    body = '#' + [ar / n, ag / n, ab / n].map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+    accent = shade(body, 60);
+  }
+  const glow = bright.v >= 0
+    ? '#' + [bright.r, bright.g, bright.b].map(v => v.toString(16).padStart(2, '0')).join('')
+    : accent;
+  // The WRAP: the picture itself, cover-cropped to the car's aspect and kept
+  // tiny (96×48 JPEG ≈ 2-4KB) so localStorage carries it comfortably.
+  const sc = document.createElement('canvas'); sc.width = 96; sc.height = 48;
+  const sx2 = sc.getContext('2d');
+  const iw = img.width || img.naturalWidth, ih = img.height || img.naturalHeight;
+  const scale = Math.max(96 / iw, 48 / ih);
+  sx2.drawImage(img, (96 - iw * scale) / 2, (48 - ih * scale) / 2, iw * scale, ih * scale);
+  const skin = sc.toDataURL('image/jpeg', 0.85);
+  return { body, accent, glow, skin };
+}
+
+function openPaintBooth() {
+  const inp = el(`<input type="file" accept="image/*" style="display:none">`);
+  inp.onchange = () => {
+    const f = inp.files && inp.files[0]; if (!f) return;
+    const url = URL.createObjectURL(f);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      previewLivery(scanImageToLivery(img));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); toast(`The Scanner can't read that one.`); };
+    img.src = url;
+  };
+  document.body.appendChild(inp); inp.click();
+  setTimeout(() => inp.remove(), 120000);
+}
+
+function previewLivery(liv) {
+  showModal(`
+    <h2>📸 Wrap cut</h2>
+    <div class="sub">The Workshop cut your picture into a full-body wrap and distilled its colors for the glow kit. Flares and trims stay earned. Those never come from a picture.</div>
+    <div style="display:flex;gap:10px;justify-content:center;margin:14px 0">
+      ${['body', 'accent', 'glow'].map(k => `<div style="text-align:center">
+        <div style="width:54px;height:54px;border-radius:12px;background:${liv[k]};border:1px solid var(--line)"></div>
+        <div class="rec" style="color:var(--ink-dim)">${k}</div></div>`).join('')}
+    </div>
+    <canvas id="livPrev" width="180" height="92" style="display:block;margin:0 auto"></canvas>
+    <div class="modalBtns">
+      <button class="btn ghost" id="mLivNo">Keep current coat</button>
+      <button class="btn mint" id="mLivGo">Bolt it on 🎨</button></div>`);
+  const cv = $('livPrev'), ctx = cv.getContext('2d');
+  const face = () => {
+    ctx.fillStyle = '#fff';
+    for (const ex of [60, 120]) { ctx.beginPath(); ctx.arc(ex, 40, 11, 0, 7); ctx.fill(); }
+    ctx.fillStyle = '#0b1020';
+    for (const ex of [63, 123]) { ctx.beginPath(); ctx.arc(ex, 40, 5, 0, 7); ctx.fill(); }
+  };
+  ctx.globalAlpha = 0.35; ctx.fillStyle = liv.glow;
+  ctx.beginPath(); ctx.ellipse(90, 78, 62, 9, 0, 0, 7); ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = liv.body; ctx.beginPath(); ctx.roundRect(30, 22, 120, 48, 18); ctx.fill();
+  face();
+  if (liv.skin) {
+    const si = new Image();
+    si.onload = () => {
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(30, 22, 120, 48, 18); ctx.clip();
+      ctx.drawImage(si, 30, 22, 120, 48);
+      ctx.restore();
+      face();   // the runner's eyes stay on top — it wears the wrap, not the other way round
+    };
+    si.src = liv.skin;
+  }
+  $('mLivNo').onclick = () => { SND.click(); closeModal(); };
+  $('mLivGo').onclick = () => {
+    LIVERY.set(liv); SND.chime(); closeModal();
+    toast('🎨 One-off livery bolted on. The Paint Bay can always respray stock.');
+    renderAll();
+  };
+}
+
+// ---- race FX pool (drawRace integrates & prunes; hard cap keeps frames cheap)
+const FX_CAP = 260;
+function fxPush(p) { if (R && R.fx && R.fx.length < FX_CAP) R.fx.push(p); }
+function spawnSparks(cellX, cellY) {
+  const cv = $('raceCanvas'); if (!cv || !R) return;
+  const ts = +cv.dataset.ts, cx = (cellX + 0.5) * ts, cy = (cellY + 0.5) * ts;
+  for (let i = 0; i < 14; i++) fxPush({ kind: 'spark', x: cx, y: cy,
+    vx: (Math.random() - 0.5) * 5, vy: -Math.random() * 3.2, size: 1, life: 0.5 + Math.random() * 0.3 });
+}
+function spawnFinishPuff(snap) {
+  const cv = $('raceCanvas'); if (!cv || !R) return;
+  const ts = +cv.dataset.ts, cx = (snap.x + 0.5) * ts, cy = (snap.y + 0.5) * ts;
+  for (let i = 0; i < 10; i++) fxPush({ kind: 'dust', x: cx, y: cy,
+    vx: (Math.random() - 0.5) * 2.4, vy: -Math.random() * 2 - 0.3, size: 2 + Math.random() * 2, life: 0.7 });
+}
+
 // ------------------------------------------------------------ boot
 function renderAll() { renderPetPanel(); renderLeague(); renderGarage(); renderBoards(); renderBuild(); renderArena(); }
 async function boot() {
   try {
-    $('bootStatus').textContent = 'connecting to anvil…';
+    $('bootStatus').textContent = 'connecting to the chain…';
     const { addr, from } = await RPC.init();
     $('chainPill').innerHTML = window.NET_LABEL || `⛓ anvil · <b>${from.slice(0, 6)}…${from.slice(-4)}</b>`;
+    // In the demo the pill doubles as the door to the real build.
+    if (window.NET_LABEL) {
+      const cp = $('chainPill');
+      cp.style.cursor = 'pointer'; cp.title = 'Go on-chain';
+      cp.onclick = () => { SND.click(); goOnChainModal(); };
+    }
     $('bootStatus').textContent = 'reading tiers & tracks…';
     const n = (await RPC.call(GAME(), SEL.tierCount, [], [], ['uint']))[0];
     for (let i = 0; i < n; i++) {
@@ -3684,6 +4371,8 @@ async function boot() {
     $('bootScreen').style.display = 'none';
     $('mainCols').style.display = '';
     renderAll();
+    questSweep();   // retroactive credit: on-chain trophies earned anywhere count here
+    restoreWrapFromCloud();   // fire-and-forget: dress the pet from the vault on a fresh device
     renderRaceTabPlaceholder();
     document.querySelectorAll('.tab').forEach(btn => btn.onclick = () => {
       SND.click();
@@ -3702,7 +4391,7 @@ async function boot() {
     if (!PET.exists) showOnboarding();  // T0 hatch/intro — starts the tour on hatch
 
   } catch (e) {
-    $('bootStatus').innerHTML = `⚠️ ${esc(e.message)}<br><br>Is anvil running? Start the stack with <code>./run.sh</code>`;
+    $('bootStatus').innerHTML = `⚠️ ${esc(e.message)}<br><br>Couldn't reach the chain. Start the local stack with <code>./run.sh</code> and reload.`;
   }
 }
 boot();

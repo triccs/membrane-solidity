@@ -43,7 +43,7 @@
 
   #petCard { padding: 18px; position: sticky; top: 14px; }
   @media (max-width: 880px) { #petCard { position: static; } }
-  #brainCanvas { width: 100%; height: 44px; display: block; margin-top: 12px; border-radius: 8px;
+  #iqChart { height: 56px; display: block; border-radius: 8px;
     background: #0d1430; border: 1px solid var(--line); }
   #petCanvas { width: 100%; height: 170px; display: block; border-radius: 12px;
     background: linear-gradient(180deg, #0d1430, #0f1a3f); border: 1px solid var(--line); }
@@ -164,6 +164,20 @@
   .trainbar .fill { height: 100%; background: linear-gradient(90deg, #7a5cff, var(--violet)); width: 0%; transition: width .25s ease; }
   .deltaRow { display: flex; justify-content: space-between; font-size: 13.5px; padding: 7px 2px; }
   .deltaRow .d { color: var(--mint); font-weight: 800; }
+  #iqPanel { display: flex; gap: 12px; align-items: center; margin-top: 12px; }
+  #brainGauge { position: relative; width: 46px; flex: none; text-align: center; }
+  #brainGauge svg { width: 44px; height: 44px; display: block; margin: 0 auto; }
+  #brainGauge .bg { display: block; color: #2a3768; }
+  #brainGauge .fg { position: absolute; left: 0; top: 0; width: 100%; color: var(--mint);
+    clip-path: inset(100% 0 0 0); transition: clip-path .7s ease;
+    filter: drop-shadow(0 0 5px rgba(78,240,178,.55)); }
+  #brainGauge b { display: block; font-size: 10.5px; color: var(--mint); margin-top: 1px; }
+  #iqChart { flex: 1; min-width: 0; }
+  #trainProg { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+  #trainProg .tpHead { font-size: 11.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--ink-dim); display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+  #trainProg .tpHead b { color: var(--mint); }
+  #trainProg .deltaRow { font-size: 12.5px; padding: 5px 2px; }
   .champ { background: linear-gradient(90deg, #3a2c00, #6b5200); border: 1px solid var(--amber); color: var(--amber);
     border-radius: 12px; padding: 10px 14px; font-weight: 800; text-align: center; margin-bottom: 12px; letter-spacing: 1px; }
   .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--card2);
@@ -253,12 +267,12 @@
     <div class="logo">Maze <b>Runners</b><small>Pocket GP · on-chain</small></div>
     <div class="spacer"></div>
     <div class="pill chain" id="chainPill">⛓ connecting…</div>
-    <div class="pill" title="Bytes — race winnings">🪙 <span id="bytesVal">–</span> <span class="u">BYTES</span></div>
+    <div class="pill" title="BYTES: the game's coin. Win races to earn it, spend it in the Garage.">🪙 <span id="bytesVal">–</span> <span class="u">BYTES</span></div>
     <div class="pill" title="Trophies">🏆 <span id="trophyVal">–</span></div>
     <button class="iconbtn" id="muteBtn" title="Sound on/off">🔊</button>
   </header>
 
-  <div id="bootScreen"><div class="big">🏎</div>Starting engines…<br><span id="bootStatus">connecting to anvil</span></div>
+  <div id="bootScreen"><div class="big">🏎</div>Starting engines…<br><span id="bootStatus">connecting to the chain</span></div>
 
   <div class="cols" id="mainCols" style="display:none">
     <aside class="card" id="petCard">
@@ -266,11 +280,19 @@
       <div class="petName"><h2 id="petNameEl">—</h2><span id="petBadge" class="petBadge b-unrated" title="Finish-reliability rating"></span><button id="renameBtn" title="Rename">✏️</button></div>
       <div class="moodline" id="moodLine">…</div>
       <div class="bars">
-        <div class="bar" title="How recently you fed your runner. A hungry pet drives with shakier paws — its race-day exploration rises, so it takes more random wrong turns."><span class="lbl">FULLNESS</span><div class="track"><div class="fill belly" id="bellyFill"></div></div><span class="val" id="bellyVal">–</span></div>
-        <div class="bar" title="How many distinct situations the brain has learned. The car only sees its 4 neighbouring tiles, so a ‘state’ is one pattern of walls/goo/boost around it. More states = more of the maze it recognises."><span class="lbl">MAZE IQ</span><div class="track"><div class="fill brain" id="brainFill"></div></div><span class="val" id="brainVal">–</span></div>
-        <div class="bar" title="How strongly the brain prefers its favourite move in each state it knows. It DIPS when your pet meets new situations it has not judged yet — that is learning, not damage."><span class="lbl">CONFID.</span><div class="track"><div class="fill conf" id="confFill"></div></div><span class="val" id="confVal">–</span></div>
+        <div class="bar" title="How recently you fed your runner. A hungry pet drives with shakier paws: it guesses more on race day and takes more random wrong turns."><span class="lbl">FULLNESS</span><div class="track"><div class="fill belly" id="bellyFill"></div></div><span class="val" id="bellyVal">–</span></div>
+        <div class="bar" title="How many distinct situations the brain has learned. The car only sees its 4 neighbouring tiles, so a situation is one pattern of walls, goo and boosts around it. The more it knows, the more of the maze it recognises."><span class="lbl">MAZE IQ</span><div class="track"><div class="fill brain" id="brainFill"></div></div><span class="val" id="brainVal">–</span></div>
+        <div class="bar" title="How strongly the brain prefers its favourite move in each situation it knows. It DIPS when your pet meets new situations it has not judged yet. That is learning, not damage."><span class="lbl">CONFID.</span><div class="track"><div class="fill conf" id="confFill"></div></div><span class="val" id="confVal">–</span></div>
       </div>
-      <canvas id="brainCanvas" width="560" height="88" title="Every cell is one of the 625 situations the brain can encounter. Lit cells are states your pet has learned; brighter = more confident."></canvas>
+      <div id="trainProg" style="display:none"></div>
+      <div id="iqPanel">
+        <div id="brainGauge" title="Track knowledge: the share of situations on your unlocked circuits the brain has learned. The brain lights up as it learns; unlocking a new circuit adds fresh dark territory.">
+          <span class="bg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 1.98-3A2.5 2.5 0 0 1 9.5 2Z"/><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 14.5 2Z"/><path d="M6.2 8.6h2.6M8.8 8.6v3.2M15.2 15.4h2.6M15.2 15.4v-3.2"/><circle cx="8.8" cy="13" r="1"/><circle cx="15.2" cy="11" r="1"/><circle cx="5" cy="8.6" r="1"/><circle cx="19" cy="15.4" r="1"/></svg></span>
+          <span class="fg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 1.98-3A2.5 2.5 0 0 1 9.5 2Z"/><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 14.5 2Z"/><path d="M6.2 8.6h2.6M8.8 8.6v3.2M15.2 15.4h2.6M15.2 15.4v-3.2"/><circle cx="8.8" cy="13" r="1"/><circle cx="15.2" cy="11" r="1"/><circle cx="5" cy="8.6" r="1"/><circle cx="19" cy="15.4" r="1"/></svg></span>
+          <b id="iqPctVal">–</b>
+        </div>
+        <canvas id="iqChart" width="464" height="112" title="Track knowledge across training sessions. Mint line is knowledge, violet is confidence."></canvas>
+      </div>
       <div id="ghostPendingBanner" class="pendingBanner" style="display:none"></div>
       <div class="petBtns">
         <button class="btn amber" id="feedBtn">🍩 Feed</button>

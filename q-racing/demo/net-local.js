@@ -489,12 +489,14 @@ const RPC = (() => {
       finishedFlags: Array.from(finishedFlags),
     };
   }
+  // Mirrors the 2026-09-01 QRaceEngine surface: replay bytes moved out of the
+  // tuple into the RaceReplay event; slot 5 is now the replayHash commitment
+  // (the demo has no keccak — 0 stands in; the UI never verifies it locally).
   function lastRaceTuple() {
     const lr = S.lastRace;
-    if (!lr) return [0, false, 0, 0, 0, new Uint8Array(0), new Uint8Array(0), new Uint8Array(0), [], new Uint8Array(0)];
-    return [lr.tierTag, lr.training, lr.ticks, lr.numCars, lr.subjectRank,
-            Uint8Array.from(lr.pbp), Uint8Array.from(lr.rps), Uint8Array.from(lr.rankIdx),
-            lr.steps, Uint8Array.from(lr.finishedFlags)];
+    if (!lr) return [0, false, 0, 0, 0, 0n, new Uint8Array(0), [], new Uint8Array(0)];
+    return [lr.tierTag, lr.training, lr.ticks, lr.numCars, lr.subjectRank, 0n,
+            Uint8Array.from(lr.rankIdx), lr.steps, Uint8Array.from(lr.finishedFlags)];
   }
 
   // While a ghost commit is pending, THAT pet's brain is FROZEN (PocketGP
@@ -1665,10 +1667,20 @@ const RPC = (() => {
   const STUD_LISTED_TOPIC = '0x091a341c318fde8d329cc1912817f3011aed7b7395c6b3253514b322b822987c';
   // Bred(child, stud, dam, generation, studFeePaid): topics[1..3] = child/stud/dam.
   const BRED_TOPIC = '0x1d39e96174146c9fdae7bf16d5f218ec28e21c96490b720d88d0a26252e34877';
+  // RaceReplay(player, ticks, numCars, pbp, rps) — the demo log carries the
+  // replay bytes PRE-DECODED (pbp/rps fields, no ABI data hex); app.js takes
+  // that branch when RPC.decode is absent, same convention as the stud logs.
+  const RACE_REPLAY_TOPIC = '0xea4d1c3ab79df1d4a24087b4dbd141dfb3e8ff944e9abc3115bf08d597d24a91';
   async function rpc(method, params) {
     if (method === 'eth_getLogs') {
       const topic = (n) => '0x' + BigInt(n).toString(16).padStart(64, '0');
       const want = (params && params[0] && params[0].topics && params[0].topics[0]) || STUD_LISTED_TOPIC;
+      if (want === RACE_REPLAY_TOPIC) {
+        const lr = S.lastRace;
+        if (!lr) return [];
+        return [{ topics: [RACE_REPLAY_TOPIC, topic(BigInt(DEMO_ADDR))],
+                  pbp: Array.from(lr.pbp), rps: Array.from(lr.rps) }];
+      }
       if (want === BRED_TOPIC) {
         // Synthesize a Bred log per lineage entry (player-bred children AND the
         // seeded bot foals) so the parlor's progeny scan works on the demo.
