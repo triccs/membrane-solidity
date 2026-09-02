@@ -96,6 +96,29 @@ produce a stable LTV. The `temp_ltv` provides a stakeholder-set bootstrap
 value. After the window ends, the dynamic Disco-derived value takes over
 permanently and `temp_ltv` becomes inert.
 
+**Wiring (load-bearing):** the dynamic path is live only if
+`Collateral.discoOracle` is the deployed `LtvDisco` (it implements
+`IDiscoOracle.queryAverageLTV`). If `discoOracle == address(0)`,
+`currentMaxLTV` short-circuits to `temp_ltv` for EVERY asset and the Disco
+read is unreachable — dynamic LTV is silently dead. `Collateral.initialize`
+wires BOTH `discoOracle_` (the read source) and `ltvDiscoContract_` (the
+authorized `lowerLTV`/`maybeOnboard` caller) to the same LtvDisco instance;
+it is one-shot + onlyOwner and the owner renounces, so a null oracle is
+unfixable post-launch. `DeployFullSystem._assertConformance` asserts
+`collateral.discoOracle() == disco`.
+
+**Supply floor (dust-saturation guard, LTV-M-03 / LTVP-M-09):** a fresh
+(unslashed) Disco pool reports `assetTotalMbrn / assetTotalVT == 1e18`, which
+`queryAverageLTV` caps at `MAX_LTV_HARD_CAP` (90%). Without a floor, a 1-wei
+MBRN deposit into a post-window asset would peg it to 90% LTV. `queryAverageLTV`
+therefore returns 0 (→ Collateral falls back to `temp_ltv`) while the backing
+supply is below `max(assetLtvSupplyFloor[asset], MIN_DISCO_LTV_SUPPLY)`. The
+`MIN_DISCO_LTV_SUPPLY` **code constant** (1,000 MBRN, `Constants.sol`) is the
+renounce-proof floor: the per-asset `assetLtvSupplyFloor` setter is onlyOwner
+and dies at renounce, so it can only RAISE the constant, never lower it. Being
+below the floor only forces the SAFE `temp_ltv` fallback, so the floor is
+fail-safe.
+
 ---
 
 ## §2 — 90-day onboarding window — hard no-withdraw lock (enhancements #2 + #3)
