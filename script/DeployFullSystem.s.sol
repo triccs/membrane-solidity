@@ -862,9 +862,10 @@ contract DeployFullSystem is Script {
                 liqQueue: address(s.liqQueue),
                 sellRouter: address(s.sellWall),
                 crankFeeBps: 300,
-                slippageBootstrapWad: 2e16,
-                slippageAlphaWad: 2e17,
-                slippageMarginWad: 5e15,
+                // Auction leg (HP-A15): kick at 1.3x oracle, decay to the
+                // sale floor over 1 day.
+                auctionStartMultWad: 13e17,
+                auctionDuration: 1 days,
                 name: "LQ Bidder Vault",
                 symbol: "lqbCDT",
                 tiers: tiers,

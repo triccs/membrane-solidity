@@ -88,13 +88,37 @@ interface ILiqQueueView {
     /// @dev HP-50/M1-LQ-1: an EMPTY `bidIds` array claims the caller's whole
     ///      drained aggregate (incl. registry legs). Reverts when nothing owed.
     function claimLiquidations(bytes32 asset, uint256[] calldata bidIds) external returns (uint256 total);
+    // ---- read surface for `pendingCollateralValue` (NAV-dip fix): the
+    //      vault's unclaimed winnings, all view-safe and O(1) each ----
+    /// @dev Drained-slot aggregate (public mapping, LiqQueue.sol).
+    function claimableCollateral(bytes32 asset, address user) external view returns (uint256);
+    /// @dev The vault's live VIRT leg at `(asset, premium)`; (0,0) = none.
+    function virtualBidOf(bytes32 asset, uint256 premium, address depositor, bool junior, bytes32 trancheAsset)
+        external
+        view
+        returns (uint256 bidId, uint256 amount);
+    /// @dev Accrued-but-unclaimed collateral of one bid, computed on read
+    ///      (falls through to the registry's `legPending` for leg ids).
+    function pendingCollateral(bytes32 asset, uint256 bidId) external view returns (uint256);
+    /// @dev The QUEUE's leg registry (SET-ONCE via `setLqBackstop`). The leg
+    ///      reads below are gated on THIS being wired — `virtualBidOf`
+    ///      staticcalls it, and a queue with no registry would return empty
+    ///      returndata that reverts the decode in our frame.
+    function lqRegistry() external view returns (address);
+}
+
+/// @dev Minimal read seam to `contracts/LqProfileRegistry.sol`: the
+///      closed-leg claim aggregate (public mapping). Address discovered via
+///      `transmuter.lqRegistry()` at read time — it is a SET-ONCE sink there.
+interface ILqRegistryViewLite {
+    function legClaimable(bytes32 asset, address user) external view returns (uint256);
 }
 
 /// @dev Minimal seam to `contracts/UniswapV3SellWallRouter.sol` — the two
 ///      PERMISSIONLESS surfaces added for rule vaults: an oracle quote and the
 ///      pull-based, oracle-floored collateral→CDT sale. Both revert when the
-///      oracle is unsafe, which this vault treats as "no information" (neither
-///      a sale nor a slippage observation).
+///      oracle is unsafe, which this vault treats as "no information" — no
+///      sale happens and no state moves.
 interface ISellRouterLite {
     function expectedCdtFor(address tokenIn, uint256 amountIn) external view returns (uint256);
     function sellToCdtFrom(address tokenIn, uint256 amountIn, uint256 minCdtOut) external returns (uint256);
@@ -151,28 +175,16 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     using Math for uint256;
 
     uint256 internal constant WAD = 1e18;
-    /// @dev Mirror of `LiqQueue.MIN_PREMIUM` / `MAX_PREMIUM` (integer percent).
-    ///      Bids outside this band are rejected by the queue.
+    /// @dev Mirror of `LiqQueue.MIN_PREMIUM` (integer percent). The upper bound
+    ///      is the queue's own per-asset `maxPremium`, read live at
+    ///      construction — see the ladder check in the constructor.
     uint256 internal constant MIN_PREMIUM = 1;
-    uint256 internal constant MAX_PREMIUM = 50;
-    /// @dev Minimum gas required before attempting a collateral sale. Guards
-    ///      the failure-ratchet against gas-shaping: without it, a caller could
-    ///      give the crank just enough gas that the inner swap OOGs (caught by
-    ///      the try/catch with the 1/64 remainder) while the outer call
-    ///      completes, forging a "slippage failure" out of thin air.
-    uint256 internal constant MIN_SALE_GAS = 500_000;
-    /// @dev Sales whose oracle value is below this NEVER touch the premium
-    ///      loop: no EMA observation, no ratchet release. Without it a 1-wei
-    ///      collateral donation is a PERMANENT kill: `expected = 1` makes the
-    ///      sale floor round to 0, the V3 swap outputs 0, `0 >= 0` "succeeds",
-    ///      and `_observeSlippage` records 100% slippage — spiking the EMA past
-    ///      the queue ceiling. The vault then holds no bids, wins no collateral,
-    ///      and with nothing left to sell there is NO future observation to pull
-    ///      the EMA back down. No owner, no setter ⇒ bricked forever, for one
-    ///      wei. CDT is fixed at 18 decimals protocol-wide, so an absolute
-    ///      constant (0.001 CDT) is safe: dust to any real claim, enormous to
-    ///      any donation grief.
-    uint256 internal constant MIN_EMA_SAMPLE = 1e15;
+    /// @dev Minimum oracle value (CDT-wad) of a lot before `kickAuction` will
+    ///      open an auction. A donated wei must not be able to spin the
+    ///      auction machinery (kick → 1h..3d escrow → in-kind eligibility);
+    ///      CDT is fixed at 18 decimals protocol-wide, so an absolute constant
+    ///      (0.001 CDT) is dust to any real claim and enormous to any grief.
+    uint256 internal constant MIN_KICK_VALUE = 1e15;
     uint8 internal constant DECIMALS_OFFSET = 6; // virtual-shares inflation defense
 
     // =================================================================
@@ -190,22 +202,38 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     /// @notice Curator registry (listing + payment ranking). May be `address(0)`
     ///         (unlisted deployments still auto-compound; they just don't rank).
     address public immutable registry;
-    /// @notice EMA weight per observation (WAD) and the safety margin (WAD)
-    ///         added before the tier floor is derived. Both immutable.
-    uint256 public immutable slippageAlphaWad;
-    uint256 public immutable slippageMarginWad;
     /// @notice The queue this vault bids into (read-only seam).
     ILiqQueueView public immutable liqQueue;
     /// @notice The oracle-floored sale route for won collateral.
     ISellRouterLite public immutable sellRouter;
-    /// @notice Crank fee (bps of estimated gain). Immutable rule.
+    /// @notice Crank fee (bps of estimated gain). Immutable rule. Shared by
+    ///         both cranks: the swap cranker's fee and the auction KICKER's
+    ///         fee use the same basis (no second fee axis — HP-A15).
     uint256 public immutable crankFeeBps;
+    /// @notice Dutch-auction exit leg (owner ruling 2026-09-02, HP-A15):
+    ///         kick price = `auctionStartMultWad` × the TAKE-TIME oracle
+    ///         value, decaying linearly over `auctionDuration` to the same
+    ///         `100/(100+lowestTier)` floor the swap leg enforces. Both ends
+    ///         ride the live oracle, so a falling market cannot open a
+    ///         below-floor window mid-auction.
+    uint256 public immutable auctionStartMultWad;
+    uint256 public immutable auctionDuration;
 
     /// @dev Immutable tier ladder + weights (WADs summing need not be 1e18;
-    ///      normalized by `_totalWeight`). Stored once in the constructor.
+    ///      normalized by `_totalWeight`). Stored once in the constructor and
+    ///      used AS-AUTHORED — there is no adaptive floor lifting it (owner
+    ///      ruling 2026-09-02, docs/LQBIDDER-STATIC-TIER-DUAL-CRANK-DESIGN.md:
+    ///      the slippage-EMA/ratchet floor was frozen-within-crisis at real
+    ///      fill rates and the failure ratchet was a grief-to-inert surface;
+    ///      queue competition is the CURATORS' concern — deploy a
+    ///      differently-laddered vault). Per-collateral tiers are derived
+    ///      off-chain and baked here.
     uint256[] private _tiers;
     uint256[] private _weights;
     uint256 private immutable _totalWeight;
+    /// @notice Lowest rung of the ladder — the premium the sale floor is
+    ///         anchored on: no venue may sell below `value·100/(100+lowestTier)`.
+    uint256 public immutable lowestTier;
 
     // =================================================================
     // Ledgers
@@ -214,23 +242,6 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     /// @notice Idle CDT held by the vault (dust between enter and exit).
     ///         Never `balanceOf` (donation-inert).
     uint256 public idleLedger;
-    /// @notice Exponential moving average of REALIZED sale slippage (WAD),
-    ///         measured as `1 - cdtOut / oracleValue` on every successful
-    ///         compound. One slot, O(1) update — a TWAP observation array is
-    ///         unnecessary and, at Liquity-like fill rates (~1 fill/month for a
-    ///         25%-share vault), would not have enough samples to justify itself
-    ///         anyway. This steers THROUGHPUT (which tier to bid), never
-    ///         solvency — losses are prevented by the sale floor, not by this
-    ///         estimate being right.
-    uint256 public slippageEmaWad;
-    /// @notice Hard tier floor learned from FAILED sales. A sale priced at tier
-    ///         L's break-even that reverts PROVES the minimum profitable tier is
-    ///         at least L+1 — an exact implication, not an estimate, which is
-    ///         why it bypasses the EMA. Held only until the next successful
-    ///         sale (0 = released): its sole job is escaping the bootstrap
-    ///         deadlock where a too-optimistic initial estimate makes every
-    ///         sale fail and (previously) nothing ever updated the estimate.
-    uint256 public tierFloorRatchet;
 
     // ---- frozen-split claim accumulator: collateral the vault could not
     //      compound, earmarked for the holders of record AT ACCRUAL ----
@@ -241,8 +252,20 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     /// @notice Settled, unclaimed collateral per holder.
     mapping(address => uint256) public pendingClaim;
     /// @notice Total earmarked collateral. The crank may only sell
-    ///         `balanceOf(this) - totalPendingCollateral`.
+    ///         `balanceOf(this) - totalPendingCollateral - auctionAmount`.
     uint256 public totalPendingCollateral;
+
+    // ---- Dutch-auction leg state (one auction at a time) ----
+    /// @notice Collateral escrowed in the current auction. Non-zero after a
+    ///         kick until fully taken, swept, or distributed in kind. The
+    ///         tokens never leave the vault — every OTHER balance reader
+    ///         subtracts this (the yBOLD-#146 sibling trap: a crank that
+    ///         ignores auction-held balance double-sells it).
+    uint256 public auctionAmount;
+    /// @notice Timestamp the current auction was kicked (0 = never).
+    uint64 public auctionStart;
+    /// @notice Who kicked — receives the crank fee on each take.
+    address public auctionKicker;
     // `lastSettledAssets` removed with `settleProtocolPayment`: it was purely
     // the fee's high-water baseline and had no other reader.
 
@@ -252,9 +275,10 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
 
     event Elected(uint256 totalShares, uint256 totalElected);
     event AumSynced(uint256 aum);
-    event SlippageObserved(uint256 observedWad, uint256 emaWad, uint256 tierFloor);
-    event SaleFailedTierRatchet(uint256 lowestTierTried, uint256 ratchetTo, uint256 tierFloor);
     event CollateralSold(uint256 amountIn, uint256 cdtOut, uint256 saleFloor);
+    event AuctionKicked(address indexed kicker, uint256 amount);
+    event AuctionTaken(address indexed taker, uint256 amount, uint256 cost, uint256 feeCdt);
+    event AuctionExpired(uint256 remainder);
     event Compounded(uint256 cdtIn, uint256 feeCdt, address indexed cranker);
     event CollateralAccrued(uint256 amount, uint256 feeColl, uint256 accPerShareWad, address indexed cranker);
     event PendingClaimed(address indexed holder, uint256 collateral, uint256 sharesMinted, bool asShares);
@@ -273,9 +297,12 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     error ZeroAddress();
     error BadLadder();
     error LqRegistryNotWired();
-    error InsufficientGasForSale();
     error NothingToClaim();
     error ClaimSwapFailed();
+    error AuctionActive();
+    error AuctionInactive();
+    error AuctionBadTake();
+    error NothingToAuction();
 
     // =================================================================
     // Constructor — the ONLY place rule parameters are set
@@ -294,14 +321,11 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         ///      gross-basis 3% fee exceeds the entire gain (fee on turnover).
         ///      Hard cap 500 (5%).
         uint256 crankFeeBps;
-        /// @dev Bootstrap slippage estimate (WAD) before any fill is observed,
-        ///      and the EMA weight for each new observation. Per-instance: a
-        ///      thin-liquidity collateral wants a higher bootstrap and a slower
-        ///      alpha than a deep one. Immutable ⇒ still zero-discretion.
-        uint256 slippageBootstrapWad;
-        uint256 slippageAlphaWad;
-        /// @dev Safety margin added on top of the EMA before choosing a tier.
-        uint256 slippageMarginWad;
+        /// @dev Auction leg curve (HP-A15, CAP-bounded in the constructor):
+        ///      kick multiplier over the take-time oracle value
+        ///      (WAD < m <= 2·WAD) and decay window (1h..3d).
+        uint256 auctionStartMultWad;
+        uint256 auctionDuration;
         string name;
         string symbol;
         uint256[] tiers;
@@ -320,30 +344,40 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         if (p.liqQueue == address(0) || p.sellRouter == address(0)) revert ZeroAddress();
         liqQueue = ILiqQueueView(p.liqQueue);
         sellRouter = ISellRouterLite(p.sellRouter);
-        if (p.slippageAlphaWad == 0 || p.slippageAlphaWad > WAD) revert BadLadder();
-        // The margin is doing THREE jobs and the minimum reflects the
-        // strictest: (1) it is the MINIMUM PROFIT PER FILL — the lowest rung
-        // bids at `ceil(breakEven + margin)`, so profit-per-fill >= margin, and
-        // a dust margin makes the cheapest bids near-free liquidations for the
-        // borrower's counterparty; (2) it guarantees the failure ratchet makes
-        // strict progress past WAD flooring; (3) it damps the EMA/tier-boundary
-        // oscillation. 1e15 = 0.1% minimum profit per fill.
-        if (p.slippageMarginWad < 1e15) revert BadLadder();
         if (p.crankFeeBps > 500) revert BadLadder();
         crankFeeBps = p.crankFeeBps;
-        if (p.slippageBootstrapWad >= WAD || p.slippageMarginWad >= WAD) revert BadLadder();
-        slippageAlphaWad = p.slippageAlphaWad;
-        slippageMarginWad = p.slippageMarginWad;
-        slippageEmaWad = p.slippageBootstrapWad;
+        // HP-A15 CAPs: the vault has no owner, so these code bounds are the
+        // ENTIRE mitigation. Start must be strictly above oracle (a <=1×
+        // start fills instantly at zero premium) and bounded so a mis-set
+        // curve cannot stall price discovery; the window must be long enough
+        // for takers to act and short enough not to lock collateral away
+        // from the swap crank through a whole stress episode.
+        if (p.auctionStartMultWad <= WAD || p.auctionStartMultWad > 2 * WAD) revert BadLadder();
+        if (p.auctionDuration < 1 hours || p.auctionDuration > 3 days) revert BadLadder();
+        auctionStartMultWad = p.auctionStartMultWad;
+        auctionDuration = p.auctionDuration;
 
+        // The ladder is used AS-AUTHORED, so a rung the queue would reject
+        // must fail HERE, at deploy — with no adaptive clamp, a rung above the
+        // queue's per-asset ceiling would just be silently refused by the
+        // queue forever. Requires the queue to exist first (the canonical
+        // deploy adds queues before vaults; the deploy-conformance sim gates
+        // ordering regressions).
+        ILiqQueueView.Queue memory q = liqQueue.getQueue(p.trancheAsset);
+        if (!q.exists) revert BadLadder();
         uint256 tw;
+        uint256 low;
         for (uint256 i = 0; i < p.tiers.length; i++) {
+            uint256 t = p.tiers[i];
             if (p.weights[i] == 0) revert BadLadder();
-            _tiers.push(p.tiers[i]);
+            if (t < MIN_PREMIUM || t > q.maxPremium) revert BadLadder();
+            if (low == 0 || t < low) low = t;
+            _tiers.push(t);
             _weights.push(p.weights[i]);
             tw += p.weights[i];
         }
         _totalWeight = tw;
+        lowestTier = low;
 
         // The vault pulls its own CDT into the tranche on every deposit.
         IERC20(p.cdt).forceApprove(p.transmuter, type(uint256).max);
@@ -417,7 +451,52 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     }
 
     function totalAssets() public view override returns (uint256) {
-        return idleLedger + tranchePosition();
+        return idleLedger + tranchePosition() + pendingCollateralValue();
+    }
+
+    /// @notice NAV-dip fix (H-2 analogue, docs/LQBIDDER-STATIC-TIER-DUAL-CRANK-
+    ///         DESIGN.md §3): a fill debits the tranche position and credits
+    ///         collateral in one of three places — (a) unclaimed on the
+    ///         queue/registry, (b) vault-held awaiting sale, (c) auction
+    ///         escrow. Excluding them made NAV dip by the fill and jump back
+    ///         (+premium) on conversion, extractable by depositing into the
+    ///         dip (PoC: test/LqBidderVaultNavDip.t.sol). All three are
+    ///         valued here at the live oracle price discounted to the sale
+    ///         floor `100/(100+lowestTier)` — the guaranteed-realizable mark
+    ///         (the price both cranks are bound to beat), never optimistic.
+    ///
+    /// @dev    Holder-earmarked collateral (`totalPendingCollateral`) is
+    ///         deliberately excluded: it belongs to specific holders of
+    ///         record, not share NAV. Oracle-unsafe quote ⇒ 0 — the old
+    ///         conservative dip, never a revert (a reverting `totalAssets`
+    ///         would brick every deposit/withdraw exactly under stress).
+    function pendingCollateralValue() public view returns (uint256) {
+        address ct = liqQueue.collateralToken(trancheAsset);
+        // (b) + (c): tokens in the vault, minus the holder earmark. Auction
+        // escrow never leaves the vault, so one term covers both.
+        uint256 amt = IERC20(ct).balanceOf(address(this)) - totalPendingCollateral;
+        // (a): drained aggregate + closed-leg aggregate + open-leg pendings
+        // (one bounded read per ladder rung).
+        amt += liqQueue.claimableCollateral(trancheAsset, address(this));
+        // The QUEUE's registry, not the transmuter's: `virtualBidOf` reads
+        // through it, and this vault's legs are booked wherever ITS queue
+        // credits them.
+        address lqReg = liqQueue.lqRegistry();
+        if (lqReg != address(0)) {
+            amt += ILqRegistryViewLite(lqReg).legClaimable(trancheAsset, address(this));
+            uint256 n = _tiers.length;
+            for (uint256 i = 0; i < n; i++) {
+                (uint256 bidId,) =
+                    liqQueue.virtualBidOf(trancheAsset, _tiers[i], address(this), junior, trancheAsset);
+                if (bidId != 0) amt += liqQueue.pendingCollateral(trancheAsset, bidId);
+            }
+        }
+        if (amt == 0) return 0;
+        try sellRouter.expectedCdtFor(ct, amt) returns (uint256 v) {
+            return Math.mulDiv(v, 100, 100 + lowestTier);
+        } catch {
+            return 0;
+        }
     }
 
     // =================================================================
@@ -499,15 +578,13 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     function elect() external nonReentrant {
         if (transmuter.lqRegistry() == address(0)) revert LqRegistryNotWired();
         uint256 shares = transmuter.userTranches(address(this), trancheAsset, junior);
-        // Bid the EFFECTIVE ladder: the immutable shape lifted to the current
-        // profitable floor. Bidding `_tiers` raw would keep quoting premiums
-        // that no longer clear execution cost.
-        uint256[] memory eff = effectiveTiers();
-        uint256 n = eff.length;
+        // Bid the ladder AS-AUTHORED. Every rung is constructor-checked into
+        // [MIN_PREMIUM, queue.maxPremium], so there is no zero/unprofitable
+        // band to skip and no clamp to apply.
+        uint256 n = _tiers.length;
         uint256 totalElected;
         for (uint256 i = 0; i < n; i++) {
-            uint256 tier = eff[i];
-            if (tier == 0) continue; // unprofitable band — hold no bid here
+            uint256 tier = _tiers[i];
             uint256 desired = shares.mulDiv(_weights[i], _totalWeight);
             uint256 curElected = transmuter.lqElected(address(this), trancheAsset, junior, trancheAsset, tier);
             if (desired > curElected) {
@@ -556,173 +633,33 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     }
 
     // =================================================================
-    // Views
+    // Sale floor — static, oracle-anchored
     // =================================================================
 
-    // =================================================================
-    // Premium management — adaptive floor, immutable shape
-    // =================================================================
+    // The adaptive premium loop (slippage EMA + failure ratchet +
+    // `effectiveTiers` lift) was DELETED by owner ruling 2026-09-02
+    // (docs/LQBIDDER-STATIC-TIER-DUAL-CRANK-DESIGN.md §1): at real fill rates
+    // it was frozen-within-crisis, and the ratchet was a grief-to-inert
+    // surface. Do not reintroduce it — a mispriced ladder is corrected by
+    // deploying a differently-laddered vault, not by on-chain estimation.
+    //
+    // `saleFloorFor(uint256)` remains retired to RuleVaultLens
+    // (docs/LENS-MIGRATION-MAP.md, wave 1): `_attemptSale` derives the
+    // `value·100/(100+lowestTier)` floor inline below; the lens re-derives it
+    // from the public `lowestTier` immutable. Bytes cut here count double —
+    // the deployer embeds this contract's creation code.
 
-    /// @notice Smallest integer premium tier that still profits at `slippageWad`.
-    ///
-    /// @dev    A fill spends `C` and returns collateral worth `C*(1+P)`, sold for
-    ///         `C*(1+P)*(1-S)`. Break-even is `(1+P)*(1-S) = 1`, i.e.
-    ///
-    ///             P >= S / (1 - S)
-    ///
-    ///         Bidding below that loses money on EVERY fill — a tier-1 bid into
-    ///         2% slippage burns ~1.02% of principal per fill, more than the
-    ///         premium earns. Rounds UP to the next whole percent, since the
-    ///         queue only accepts integer tiers, and clamps into
-    ///         `[MIN_PREMIUM, MAX_PREMIUM]`.
-    /// @param  slippageWad expected round-trip sale slippage, WAD
-    function minProfitableTier(uint256 slippageWad) public pure returns (uint256) {
-        if (slippageWad >= WAD) return MAX_PREMIUM;
-        // pWad = S / (1 - S)
-        uint256 pWad = Math.mulDiv(slippageWad, WAD, WAD - slippageWad);
-        // ceil to whole percent
-        uint256 tier = Math.mulDiv(pWad, 100, WAD, Math.Rounding.Ceil);
-        if (tier < MIN_PREMIUM) return MIN_PREMIUM;
-        if (tier > MAX_PREMIUM) return MAX_PREMIUM;
-        return tier;
-    }
-
-    /// @notice The tier the vault currently refuses to bid below: the profitable
-    ///         tier for `slippageEma + margin`.
-    function currentTierFloor() public view returns (uint256) {
-        uint256 s = slippageEmaWad + slippageMarginWad;
-        if (s >= WAD) s = WAD - 1;
-        uint256 t = minProfitableTier(s);
-        uint256 r = tierFloorRatchet;
-        return r > t ? r : t;
-    }
-
-    /// @notice True when NO tier the queue accepts is profitable at current
-    ///         expected slippage, i.e. the profitable floor exceeds the queue's
-    ///         `maxPremium`.
-    ///
-    /// @dev    The correct response is to bid NOTHING, not to bid unprofitably
-    ///         and not to revert. Reverting would brick `elect()` — a
-    ///         permissionless crank — for as long as execution stayed expensive,
-    ///         which is precisely when the vault most needs to be able to
-    ///         withdraw its bids.
-    function noProfitableTier() public view returns (bool) {
-        uint256 maxPremium = liqQueue.getQueue(trancheAsset).maxPremium;
-        return currentTierFloor() > maxPremium;
-    }
-
-    /// @notice The ladder actually bid: the immutable SHAPE lifted to the
-    ///         current profitable floor. Weights never change; only the floor
-    ///         moves, and only as a pure function of observed slippage. So the
-    ///         vault re-prices itself with no owner and no setter — the ladder
-    ///         is still "zero discretion", it is just discretion-free ADAPTIVE
-    ///         rather than discretion-free STATIC.
-    ///
-    ///         A static ladder cannot be correct for every collateral: the tier
-    ///         must clear execution cost, and execution cost differs per asset
-    ///         and over time. This is what makes one template instantiable
-    ///         across tranches.
-    function effectiveTiers() public view returns (uint256[] memory out) {
-        uint256 floorTier = currentTierFloor();
-        uint256 maxPremium = liqQueue.getQueue(trancheAsset).maxPremium;
-        uint256 n = _tiers.length;
-        out = new uint256[](n);
-        // Floor above the queue ceiling ⇒ nothing is profitable; return an
-        // all-zero ladder, which `elect` reads as "hold no bids".
-        if (floorTier > maxPremium) return out;
-        for (uint256 i = 0; i < n; i++) {
-            uint256 t = _tiers[i];
-            uint256 e = t < floorTier ? floorTier : t;
-            out[i] = e > maxPremium ? maxPremium : e;
-        }
-    }
-
-    // `saleFloorFor(uint256)` retired to RuleVaultLens
-    // (docs/LENS-MIGRATION-MAP.md, wave 1): `_attemptSale` derives the same
-    // `value·100/(100+L)` floor inline below; the lens re-derives it from the
-    // public `effectiveTiers()`. Bytes cut here count double — the deployer
-    // embeds this contract's creation code.
-
-    /// @dev Lowest non-zero rung of the effective ladder; 0 when no tier is
-    ///      profitable (all-zero ladder).
-    function _lowestEffectiveTier() internal view returns (uint256 lowest) {
-        uint256[] memory eff = effectiveTiers();
-        for (uint256 i = 0; i < eff.length; i++) {
-            if (eff[i] != 0 && (lowest == 0 || eff[i] < lowest)) lowest = eff[i];
-        }
-    }
-
-    /// @dev Fold one realized observation into the EMA:
-    ///      `ema = ema*(1-alpha) + observed*alpha`. Called after a successful
-    ///      sale with the oracle-expected and actually-received CDT.
-    ///      Over-performance (actual >= expected) records ZERO slippage rather
-    ///      than a negative, so a favourable fill cannot drag the floor below
-    ///      what execution really costs.
-    function _observeSlippage(uint256 expectedCdt, uint256 actualCdt) internal {
-        if (expectedCdt == 0) return;
-        uint256 observed = actualCdt >= expectedCdt
-            ? 0
-            : Math.mulDiv(expectedCdt - actualCdt, WAD, expectedCdt);
-        slippageEmaWad =
-            Math.mulDiv(slippageEmaWad, WAD - slippageAlphaWad, WAD) + Math.mulDiv(observed, slippageAlphaWad, WAD);
-        emit SlippageObserved(observed, slippageEmaWad, currentTierFloor());
-    }
-
-    /// @dev Record a sale that FAILED at the floor of tier `lowestTier`. The
-    ///      revert proves `actual < value·100/(100+L)`: selling at L's
-    ///      break-even did not clear, so tier L is unprofitable under current
-    ///      conditions and the minimum profitable tier is ≥ L+1. That is an
-    ///      exact implication of the revert — no oracle, no estimate — so it
-    ///      ratchets the TIER directly instead of nudging the EMA.
-    ///
-    ///      This closes the bootstrap deadlock: previously the EMA only learned
-    ///      from SUCCESSFUL sales, but the sale floor is derived from the EMA,
-    ///      so a too-optimistic bootstrap made every sale fail and the estimate
-    ///      never moved — permanently, in a contract with no owner. Each
-    ///      failure now lifts the floor one tier; each success releases the
-    ///      ratchet and hands control back to the EMA.
-    function _recordFailedSale(uint256 lowestTier) internal {
-        uint256 next = lowestTier + 1;
-        // Cap one past MAX_PREMIUM: that value reads as "nothing profitable"
-        // (`noProfitableTier`), and capping stops an unbounded climb.
-        if (next > MAX_PREMIUM + 1) next = MAX_PREMIUM + 1;
-        if (next > tierFloorRatchet) tierFloorRatchet = next;
-        emit SaleFailedTierRatchet(lowestTier, tierFloorRatchet, currentTierFloor());
-    }
-
-    /// @dev Attempt to sell `amount` of won collateral for CDT under the
-    ///      profitable-sale floor. Returns CDT received (0 ⇒ not sold; the
-    ///      collateral stays held — never sold at a loss).
-    ///
-    ///      Three outcomes, each feeding the premium loop differently:
-    ///        * quote reverts (oracle unsafe / token unconfigured): says NOTHING
-    ///          about slippage — no sale, no observation, no ratchet;
-    ///        * swap reverts below the floor: proves the lowest tier bid is
-    ///          unprofitable — ratchet the tier floor (`_recordFailedSale`);
-    ///        * swap clears: record REALIZED slippage in the EMA and release
-    ///          the ratchet.
+    /// @dev Attempt to sell `amount` of won collateral for CDT under the sale
+    ///      floor `oracleValue·100/(100+lowestTier)` — the solvency guard: the
+    ///      collateral was won at >= lowestTier premium, so recovering the
+    ///      floor keeps every fill non-negative for depositors. Returns CDT
+    ///      received (0 ⇒ not sold; the collateral stays held — never sold at
+    ///      a loss). A quote revert (oracle unsafe / token unconfigured) or a
+    ///      below-floor swap revert both leave state untouched: with no
+    ///      estimator to feed, a failed sale is simply "retry later" (or let
+    ///      the auction leg clear it).
     function _attemptSale(uint256 amount) internal returns (uint256 cdtOut) {
         if (amount == 0) return 0;
-        // A caller shaping gas so the inner swap OOGs while the outer frame
-        // survives would forge a "slippage failure" and grief the ratchet
-        // upward. Refuse to attempt without enough gas for any plausible swap.
-        if (gasleft() < MIN_SALE_GAS) revert InsufficientGasForSale();
-
-        uint256 lowest = _lowestEffectiveTier();
-        // No profitable tier (ratchet or EMA past the queue ceiling): hold NO
-        // BIDS, but keep attempting the sale of ALREADY-HELD collateral at the
-        // ceiling tier's break-even. Two reasons, both load-bearing:
-        //   1. the held collateral was paid for at <= maxPremium, so the
-        //      ceiling break-even is the correct recovery floor for it;
-        //   2. release-on-success is the ONLY exit from the parked state — a
-        //      parked vault that also stopped SELLING could never observe the
-        //      success that releases it, recreating one level up exactly the
-        //      bootstrap deadlock the ratchet exists to break. (Caught by
-        //      `test_premiumLoop_ratchetCapsAtQueueCeilingAndHolds`.)
-        if (lowest == 0) {
-            lowest = liqQueue.getQueue(trancheAsset).maxPremium;
-            if (lowest == 0) return 0; // no queue at all — nothing to price against
-        }
 
         address ct = liqQueue.collateralToken(trancheAsset);
         uint256 expected;
@@ -733,29 +670,13 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         }
         if (expected == 0) return 0;
 
-        uint256 saleFloor = Math.mulDiv(expected, 100, 100 + lowest);
+        uint256 saleFloor = Math.mulDiv(expected, 100, 100 + lowestTier);
         IERC20(ct).forceApprove(address(sellRouter), amount);
         try sellRouter.sellToCdtFrom(ct, amount, saleFloor) returns (uint256 out) {
-            // DUST sales complete (the wei of collateral is disposed of) but
-            // are NOT premium-loop evidence: below MIN_EMA_SAMPLE the floor
-            // rounds to nothing and the "observed slippage" is arithmetic
-            // noise, not information. They neither feed the EMA nor release
-            // the ratchet — so a donated wei can neither poison the estimate
-            // in either direction nor un-park a legitimately parked vault.
-            if (expected >= MIN_EMA_SAMPLE) {
-                tierFloorRatchet = 0; // success hands control back to the EMA
-                _observeSlippage(expected, out);
-            }
             emit CollateralSold(amount, out, saleFloor);
             cdtOut = out;
         } catch {
             IERC20(ct).forceApprove(address(sellRouter), 0);
-            // Same evidence bar for failures: a dust sale reverting proves
-            // nothing about execution cost. (Non-slippage reverts — paused
-            // pool, missing balance — DO ratchet; accepted: the direction is
-            // conservative (refuse to bid), and one clearing sale heals it.
-            // The production caller MUST hold the reentrancy guard.)
-            if (expected >= MIN_EMA_SAMPLE) _recordFailedSale(lowest);
         }
     }
 
@@ -842,37 +763,34 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
 
     /// @notice PERMISSIONLESS. Claim this vault's liquidation winnings from the
     ///         queue and convert them: on a clearing sale the CDT (net of the
-    ///         crank fee) compounds straight back into the tranche; when even
-    ///         the queue's ceiling tier cannot clear execution cost (parked),
-    ///         the collateral accrues to the CURRENT holders at a frozen
-    ///         per-share split instead. In between (profitable tiers exist but
-    ///         this sale failed) it simply holds — the failure already lifted
-    ///         the tier floor, so a following crank retries higher.
+    ///         crank fee) compounds straight back into the tranche; on a failed
+    ///         sale it simply holds — retry later, or let the auction leg
+    ///         clear it. The in-kind accrual (`accClaimPerShareWad`) is now
+    ///         triggered by an EXPIRED-UNFILLED auction (`distributeInKind`),
+    ///         revealed-price evidence that even the floor doesn't clear —
+    ///         not by an on-chain estimate.
     ///
-    ///         FEE: `crankFeeBps` of the ESTIMATED GAIN — `moved·P/(100+P)`,
-    ///         the premium share of the value moved, priced at the LOWEST tier
-    ///         bid (underestimates for higher-tier lots ⇒ errs against the
-    ///         cranker). Paid in CDT when compounding, in collateral when
-    ///         accruing ("pay even if it fails" — accrual is real state
-    ///         advance), and NOT AT ALL on a no-op retry: paying on bare
-    ///         failure would let a bot bleed the vault by spam-cranking
-    ///         through a bad-liquidity window.
+    ///         FEE: `crankFeeBps` of the ESTIMATED GAIN — `moved·L/(100+L)`,
+    ///         the premium share of the value moved, priced at the LOWEST
+    ///         ladder rung (underestimates for higher-tier lots ⇒ errs against
+    ///         the cranker). Paid in CDT when compounding, and NOT AT ALL on a
+    ///         no-op retry: paying on bare failure would let a bot bleed the
+    ///         vault by spam-cranking through a bad-liquidity window.
     function compound() external nonReentrant returns (uint256 compounded, uint256 feePaid) {
         // Claim whatever the queue owes; swallow "nothing owed".
         try liqQueue.claimLiquidations(trancheAsset, new uint256[](0)) {} catch {}
+        _sweepExpiredAuction();
 
         IERC20 ct = IERC20(liqQueue.collateralToken(trancheAsset));
-        uint256 freeBal = ct.balanceOf(address(this)) - totalPendingCollateral;
+        // Auction-escrowed collateral is NOT free (yBOLD-#146 sibling): the
+        // tokens sit in this vault's balance while a take may land any block.
+        uint256 freeBal = ct.balanceOf(address(this)) - totalPendingCollateral - auctionAmount;
         if (freeBal == 0) return (0, 0);
-
-        // Premium estimate for the fee basis, captured BEFORE the sale mutates
-        // the ratchet/EMA. Parked ⇒ ceiling tier (same as the sale floor).
-        uint256 pTier = _lowestEffectiveTier();
-        if (pTier == 0) pTier = liqQueue.getQueue(trancheAsset).maxPremium;
 
         uint256 cdtOut = _attemptSale(freeBal);
         if (cdtOut > 0) {
-            uint256 fee = Math.mulDiv(Math.mulDiv(cdtOut, pTier, 100 + pTier), crankFeeBps, 10_000);
+            uint256 fee =
+                Math.mulDiv(Math.mulDiv(cdtOut, lowestTier, 100 + lowestTier), crankFeeBps, 10_000);
             if (fee > 0) cdt.safeTransfer(msg.sender, fee);
             uint256 net = cdtOut - fee;
             idleLedger += net;
@@ -880,20 +798,7 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
             emit Compounded(net, fee, msg.sender);
             return (net, fee);
         }
-
-        if (noProfitableTier() && totalSupply() > 0) {
-            // Hopeless at current conditions: freeze the split for the holders
-            // of record so the value is not hostage to a market that will not
-            // clear. Their claims convert individually later (`claimPending`).
-            uint256 fee = Math.mulDiv(Math.mulDiv(freeBal, pTier, 100 + pTier), crankFeeBps, 10_000);
-            if (fee > 0) ct.safeTransfer(msg.sender, fee);
-            uint256 amt = freeBal - fee;
-            accClaimPerShareWad += Math.mulDiv(amt, WAD, totalSupply());
-            totalPendingCollateral += amt;
-            emit CollateralAccrued(amt, fee, accClaimPerShareWad, msg.sender);
-            return (0, fee);
-        }
-        // else: held — the ratchet advanced inside `_attemptSale`; no fee.
+        // else: held — no state advance, no fee.
     }
 
     /// @notice Take your frozen-split entitlement. `asShares = false` transfers
@@ -930,6 +835,141 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         _enterTranche(cdtOut);
         _mint(msg.sender, shares);
         emit PendingClaimed(msg.sender, collateral, shares, true);
+    }
+
+    // =================================================================
+    // Crank leg 2: Dutch auction (owner ruling 2026-09-02, HP-A15)
+    // =================================================================
+    //
+    // The swap crank assumes an incentivized cranker but is most likely
+    // altruistic and may not fire under stress; auction TAKERS are
+    // self-incentivized (their profit is the fill). Dual-crank = calm
+    // execution from the router + stress liveness from the auction
+    // (docs/LQBIDDER-STATIC-TIER-DUAL-CRANK-DESIGN.md §2,
+    // docs/RESEARCH-LIQ-EXIT-MODEL-SIM.md). One auction at a time.
+
+    /// @notice True while the current auction can still be taken.
+    function auctionActive() public view returns (bool) {
+        return auctionAmount > 0 && block.timestamp < auctionStart + auctionDuration;
+    }
+
+    /// @dev Price multiplier over the take-time oracle value: linear decay
+    ///      from `auctionStartMultWad` to the sale floor `100/(100+lowestTier)`
+    ///      over `auctionDuration`. Both ends ride the LIVE oracle — a
+    ///      falling market cannot open a below-floor window mid-auction, and
+    ///      at expiry the terminal price IS the swap leg's solvency floor.
+    function auctionPriceMultWad() public view returns (uint256) {
+        uint256 floorMult = Math.mulDiv(WAD, 100, 100 + lowestTier);
+        uint256 elapsed = block.timestamp - auctionStart;
+        if (elapsed >= auctionDuration) return floorMult;
+        return floorMult
+            + Math.mulDiv(auctionStartMultWad - floorMult, auctionDuration - elapsed, auctionDuration);
+    }
+
+    /// @notice PERMISSIONLESS. Open an auction over all free won collateral.
+    ///         Claims from the queue first (same poke as `compound`), sweeps
+    ///         an expired auction, and reverts while one is still live. The
+    ///         kicker is recorded and earns the crank fee on every take —
+    ///         kicking itself pays nothing (no state advance until a take
+    ///         lands, so kick-spam earns nothing; same "no fee on no-op" rule
+    ///         as `compound`).
+    function kickAuction() external nonReentrant {
+        try liqQueue.claimLiquidations(trancheAsset, new uint256[](0)) {} catch {}
+        _sweepExpiredAuction();
+        if (auctionAmount > 0) revert AuctionActive();
+
+        IERC20 ct = IERC20(liqQueue.collateralToken(trancheAsset));
+        uint256 freeBal = ct.balanceOf(address(this)) - totalPendingCollateral;
+        if (freeBal == 0) revert NothingToAuction();
+        // Oracle must be safe to kick (takes would revert anyway — kicking
+        // blind would only lock the lot away from the swap crank), and the
+        // lot must clear the dust gate (donation-grief guard).
+        uint256 value = sellRouter.expectedCdtFor(address(ct), freeBal);
+        if (value < MIN_KICK_VALUE) revert NothingToAuction();
+
+        auctionAmount = freeBal;
+        auctionStart = uint64(block.timestamp);
+        auctionKicker = msg.sender;
+        emit AuctionKicked(msg.sender, freeBal);
+    }
+
+    /// @notice CDT cost to take `amount` of the live auction right now.
+    function auctionQuote(uint256 amount) public view returns (uint256) {
+        uint256 value =
+            sellRouter.expectedCdtFor(liqQueue.collateralToken(trancheAsset), amount);
+        return Math.mulDiv(value, auctionPriceMultWad(), WAD, Math.Rounding.Ceil);
+    }
+
+    /// @notice PERMISSIONLESS (searcher). Buy `amount` of the live auction at
+    ///         the current decayed price; `maxCost` is the taker's own
+    ///         slippage guard. Proceeds (net of the kicker fee) compound
+    ///         straight back into the tranche.
+    function takeAuction(uint256 amount, uint256 maxCost)
+        external
+        nonReentrant
+        returns (uint256 cost)
+    {
+        if (!auctionActive()) revert AuctionInactive();
+        if (amount == 0 || amount > auctionAmount) revert AuctionBadTake();
+
+        cost = auctionQuote(amount); // reverts when the oracle is unsafe
+        if (cost == 0 || cost > maxCost) revert AuctionBadTake();
+
+        cdt.safeTransferFrom(msg.sender, address(this), cost);
+        auctionAmount -= amount;
+
+        // Same estimated-gain fee basis as the swap crank, paid to the KICKER
+        // (the taker needs no fee — their profit is the fill).
+        uint256 fee =
+            Math.mulDiv(Math.mulDiv(cost, lowestTier, 100 + lowestTier), crankFeeBps, 10_000);
+        if (fee > 0) cdt.safeTransfer(auctionKicker, fee);
+        uint256 net = cost - fee;
+        idleLedger += net;
+        _enterTranche(net); // compound!
+
+        IERC20(liqQueue.collateralToken(trancheAsset)).safeTransfer(msg.sender, amount);
+        emit AuctionTaken(msg.sender, amount, cost, fee);
+    }
+
+    /// @notice PERMISSIONLESS. Hand the remainder of an EXPIRED auction to the
+    ///         holders of record at a frozen per-share split. The gate is the
+    ///         point: the price walked every level from `startMult×oracle`
+    ///         down to the solvency floor and nobody took — revealed-price
+    ///         evidence that even the floor doesn't clear (strictly better
+    ///         than the deleted EMA estimate). Fresh winnings can never be
+    ///         forced in-kind: a full auction must run and fail first.
+    ///         Competes permissionlessly with `compound()` (re-sell) and
+    ///         `kickAuction()` (re-auction) for the same lot; whichever fires
+    ///         first wins, and each advances state honestly.
+    function distributeInKind() external nonReentrant returns (uint256 amt, uint256 feePaid) {
+        if (auctionAmount == 0) revert AuctionInactive();
+        if (auctionActive()) revert AuctionActive();
+        if (totalSupply() == 0) revert NothingToClaim();
+
+        uint256 rem = auctionAmount;
+        auctionAmount = 0;
+        emit AuctionExpired(rem);
+
+        IERC20 ct = IERC20(liqQueue.collateralToken(trancheAsset));
+        // Accrual is real state advance ⇒ the cranker is paid (in collateral),
+        // same basis as every other fee here.
+        feePaid = Math.mulDiv(Math.mulDiv(rem, lowestTier, 100 + lowestTier), crankFeeBps, 10_000);
+        if (feePaid > 0) ct.safeTransfer(msg.sender, feePaid);
+        amt = rem - feePaid;
+        accClaimPerShareWad += Math.mulDiv(amt, WAD, totalSupply());
+        totalPendingCollateral += amt;
+        emit CollateralAccrued(amt, feePaid, accClaimPerShareWad, msg.sender);
+    }
+
+    /// @dev An expired auction's remainder returns to the free pool the next
+    ///      time a crank touches it (compound resells it; kick re-auctions
+    ///      it). Zeroing here is what makes `distributeInKind` lose the race
+    ///      once another crank has already claimed the lot.
+    function _sweepExpiredAuction() internal {
+        if (auctionAmount > 0 && !auctionActive()) {
+            emit AuctionExpired(auctionAmount);
+            auctionAmount = 0;
+        }
     }
 
     // =================================================================

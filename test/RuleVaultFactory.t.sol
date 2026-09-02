@@ -2,12 +2,15 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {RuleVaultFactory, LqBidderDeployer} from
     "../contracts/vaults/rulevaults/RuleVaultFactory.sol";
 import {LqBidderVault} from "../contracts/vaults/rulevaults/LqBidderVault.sol";
 import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+import {LiqQueue} from "../contracts/LiqQueue.sol";
+import {LiquidationEscrow} from "../contracts/LiquidationEscrow.sol";
 import {MockToken} from "./CuratorVault.t.sol";
 
 /// @title  RuleVaultFactory (W7 — factory recognition for rule vaults)
@@ -22,14 +25,24 @@ contract RuleVaultFactoryTest is Test {
     LqBidderDeployer internal deployer;
     RuleVaultFactory internal factory;
     MockToken internal cdt;
+    /// @dev The template constructor now reads `liqQueue.getQueue(trancheAsset)`
+    ///      (static-ladder deploy check — owner ruling 2026-09-02,
+    ///      docs/LQBIDDER-STATIC-TIER-DUAL-CRANK-DESIGN.md §1: every rung must
+    ///      satisfy `1 <= tier <= maxPremium` and the queue must EXIST). A dummy
+    ///      `liqQueue` address would revert every construction, so the factory
+    ///      fixture wires a REAL LiqQueue (mirrors the LqBidderVault.t.sol setUp).
+    MockToken internal coll;
+    LiqQueue internal liq;
+    LiquidationEscrow internal esc;
+    address internal liqQueueAddr;
 
     address internal constant OWNER = address(0xA11CE);
+    address internal constant GOV = address(0xB0B);
     address internal constant TRANSMUTER = address(0x7A417);
     address internal constant REGISTRY = address(0x5E6157);
     address internal constant REVDIST = address(0xDDDD);
     address internal constant DRAW = address(0xD4A9);
     address internal constant CREATOR = address(0xC7EA704);
-    address internal constant LIQQUEUE = address(0x1190E);
     address internal constant SELLROUTER = address(0x5E11);
 
     bytes32 internal constant ASSET = bytes32("eth");
@@ -43,6 +56,27 @@ contract RuleVaultFactoryTest is Test {
         cdt = new MockToken("CDT", "CDT");
         deployer = new LqBidderDeployer();
         factory = new RuleVaultFactory(deployer);
+
+        // Real LiqQueue so the template's constructor ladder check (rungs within
+        // [1, maxPremium], queue must exist) has something to read. Ladder is
+        // {1,5,10}, so the queue's maxPremium must be >= 10.
+        coll = new MockToken("ETHC", "ETHC");
+        LiqQueue.Config memory qcfg = LiqQueue.Config({
+            positionsContract: address(0),
+            osmosisProxyContract: address(0),
+            waitingPeriod: 1 days,
+            bidAsset: IERC20(address(0)),
+            minimumBid: 1_000,
+            maximumWaitingBids: 4
+        });
+        esc = new LiquidationEscrow(IERC20(address(cdt)), address(this));
+        liq = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), qcfg, address(esc));
+        esc.setQueue(address(liq));
+        vm.startPrank(OWNER);
+        liq.initialize(address(0xF0F0));
+        liq.addQueue(ASSET, 10, 1_000_000e18, IERC20(address(coll)));
+        vm.stopPrank();
+        liqQueueAddr = address(liq);
     }
 
     function _tiers() internal pure returns (uint256[] memory t) {
@@ -66,12 +100,13 @@ contract RuleVaultFactoryTest is Test {
             trancheAsset: ASSET,
             junior: false,
             registry: REGISTRY,
-            liqQueue: LIQQUEUE,
+            liqQueue: liqQueueAddr,
             sellRouter: SELLROUTER,
             crankFeeBps: 300,
-            slippageBootstrapWad: 2e16,
-            slippageAlphaWad: 2e17,
-            slippageMarginWad: 5e15,
+            // Static-ladder + dual-crank params (owner ruling 2026-09-02):
+            // kick multiplier 1.3x oracle, 1-day linear decay to the sale floor.
+            auctionStartMultWad: 13e17,
+            auctionDuration: 1 days,
             name: "LQ Bidder CDT",
             symbol: "lqbCDT",
             tiers: _tiers(),
