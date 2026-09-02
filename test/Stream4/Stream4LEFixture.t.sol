@@ -82,6 +82,7 @@ contract MockPositionAndVenueView is ILiquidationPositionView, ICdpDeploymentVen
                 _avgMaxLtv, _avgMaxBorrowLtv, _avgMaxThresholdToDelay, _currentLtv, _anyAssetFrozen);
     }
     function sellWallAbsorb(uint256, address) external view returns (uint256) { return _sellWall; }
+    function setSellWall(uint256 v) external { _sellWall = v; }
 
     // --- ICdpDeploymentVenueView impl ---
     function getDeployedTo(uint256 positionId) external view returns (DeploymentVenue[] memory list) {
@@ -164,6 +165,26 @@ abstract contract Stream4LEFixture is Test {
             7e17,     // avgMaxBorrowLtv
             95e16,    // avgMaxThresholdToDelay
             0,        // currentLtv
+            false
+        );
+    }
+
+    function _stageInsolventCollateral(uint256 collateralAmount) internal {
+        // Insolvent snapshot: currentLtv 200% clears the immediate threshold
+        // (0.7 * 1.95 = 1.365e18) so Step 2 classifies `Immediate` and the
+        // full cascade runs. The mock's currentLtv is canned — decoupled from
+        // the amounts — so `collateralAmount` can be set below the debt to
+        // model a genuinely under-collateralised position.
+        bytes32[] memory assets = new bytes32[](1); assets[0] = ATOM;
+        uint256[] memory amounts = new uint256[](1); amounts[0] = collateralAmount;
+        uint256[] memory ratios = new uint256[](1); ratios[0] = 1e18;
+        uint256[] memory prices = new uint256[](1); prices[0] = 1e18;
+        view_.setCollateral(
+            assets, amounts, ratios, prices,
+            7e17,     // avgMaxLtv
+            7e17,     // avgMaxBorrowLtv
+            95e16,    // avgMaxThresholdToDelay
+            2e18,     // currentLtv — 200%, deep insolvency
             false
         );
     }

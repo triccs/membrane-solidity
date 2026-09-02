@@ -96,7 +96,22 @@
     "ICuratorRegistryMin": [
       "CuratorRegistry"
     ],
+    "ICuratorRegistryRateViews": [
+      "CuratorRegistry"
+    ],
+    "ICuratorRegistrySetAum": [
+      "CuratorRegistry"
+    ],
+    "ICuratorRegistryViews": [
+      "CuratorRegistry"
+    ],
     "ICuratorVault": [
+      "CuratorVault"
+    ],
+    "ICuratorVaultLensViews": [
+      "CuratorVault"
+    ],
+    "ICuratorVaultViews": [
       "CuratorVault"
     ],
     "IDebtAuctionStarter": [
@@ -120,6 +135,12 @@
       "DeploymentVaultUSDe",
       "DeploymentVaultYearnV2"
     ],
+    "IDeploymentVaultLensViews": [
+      "DeploymentVault4626",
+      "DeploymentVaultAaveV3",
+      "DeploymentVaultUSDe",
+      "DeploymentVaultYearnV2"
+    ],
     "IDiscoExcessYield": [
       "LtvDisco"
     ],
@@ -138,6 +159,9 @@
     "ILiqQueueView": [
       "LiqQueue"
     ],
+    "ILqRegistryViewLite": [
+      "LqProfileRegistry"
+    ],
     "ILiquidationEngine": [
       "LiquidationEngine"
     ],
@@ -152,6 +176,9 @@
     ],
     "ILiquidationPositionView": [
       "Cdp"
+    ],
+    "ILqBidderVaultLensViews": [
+      "LqBidderVault"
     ],
     "ILqLegDraw": [
       "LiqQueue"
@@ -226,6 +253,9 @@
     "IRevenueDistributor": [
       "RevenueDistributor"
     ],
+    "IRotationStrategistLensViews": [
+      "RotationStrategist"
+    ],
     "ISellRouterLite": [
       "UniswapV3SellWallRouter"
     ],
@@ -268,6 +298,9 @@
     "ITransmuterTranche": [
       "Transmuter"
     ],
+    "ITransmuterTrancheLensViews": [
+      "Transmuter"
+    ],
     "ITransmuterTrancheView": [
       "Transmuter"
     ],
@@ -279,6 +312,9 @@
     ],
     "IUsdcCustody": [
       "UsdcCustody"
+    ],
+    "IUsdeCoolingViews": [
+      "DeploymentVaultUSDe"
     ],
     "IVaultInit": [
       "DeploymentVault4626",
@@ -294,6 +330,7 @@
     "IAaveV3PoolMinimal": "Aave V3 Pool \u2014 third-party lending venue.",
     "IAggregatorV3": "Chainlink AggregatorV3 price feed.",
     "IERC20DecimalsLite": "Any ERC20. Deliberately duck-typed; the target is arbitrary collateral, not an in-repo contract.",
+    "IERC20DecimalsMin": "Any ERC20. Cdp supply-cap decimals probe (setAssetToken); same duck-typed shape as IERC20DecimalsLite, distinct name to avoid an import collision with LtvDisco's file-level declaration.",
     "IERC20Permit": "EIP-2612 on arbitrary ERC20s (CdpRouter permit path). MembraneToken satisfies it, but the call target is user-supplied.",
     "IExternalVenue4626": "Any third-party ERC-4626 venue a DeploymentVault deploys into.",
     "IFiatTokenBlacklist": "Circle FiatTokenV2 (USDC) blacklist surface.",

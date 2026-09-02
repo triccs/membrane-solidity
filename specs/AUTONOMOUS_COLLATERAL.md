@@ -96,6 +96,29 @@ produce a stable LTV. The `temp_ltv` provides a stakeholder-set bootstrap
 value. After the window ends, the dynamic Disco-derived value takes over
 permanently and `temp_ltv` becomes inert.
 
+**Wiring (load-bearing):** the dynamic path is live only if
+`Collateral.discoOracle` is the deployed `LtvDisco` (it implements
+`IDiscoOracle.queryAverageLTV`). If `discoOracle == address(0)`,
+`currentMaxLTV` short-circuits to `temp_ltv` for EVERY asset and the Disco
+read is unreachable — dynamic LTV is silently dead. `Collateral.initialize`
+wires BOTH `discoOracle_` (the read source) and `ltvDiscoContract_` (the
+authorized `lowerLTV`/`maybeOnboard` caller) to the same LtvDisco instance;
+it is one-shot + onlyOwner and the owner renounces, so a null oracle is
+unfixable post-launch. `DeployFullSystem._assertConformance` asserts
+`collateral.discoOracle() == disco`.
+
+**Supply floor (dust-saturation guard, LTV-M-03 / LTVP-M-09):** a fresh
+(unslashed) Disco pool reports `assetTotalMbrn / assetTotalVT == 1e18`, which
+`queryAverageLTV` caps at `MAX_LTV_HARD_CAP` (90%). Without a floor, a 1-wei
+MBRN deposit into a post-window asset would peg it to 90% LTV. `queryAverageLTV`
+therefore returns 0 (→ Collateral falls back to `temp_ltv`) while the backing
+supply is below `max(assetLtvSupplyFloor[asset], MIN_DISCO_LTV_SUPPLY)`. The
+`MIN_DISCO_LTV_SUPPLY` **code constant** (1,000 MBRN, `Constants.sol`) is the
+renounce-proof floor: the per-asset `assetLtvSupplyFloor` setter is onlyOwner
+and dies at renounce, so it can only RAISE the constant, never lower it. Being
+below the floor only forces the SAFE `temp_ltv` fallback, so the floor is
+fail-safe.
+
 ---
 
 ## §2 — 90-day onboarding window — hard no-withdraw lock (enhancements #2 + #3)
@@ -713,7 +736,7 @@ deploy), push them into ONE external yield venue, and satisfy
   | `bytes32("erc4626")` | `DeploymentVault4626` | any external ERC-4626 — **including Yearn V3** |
   | `bytes32("yearn-v2")` | `DeploymentVaultYearnV2` | Yearn V2 (Vyper API: share-denominated `withdraw`, `pricePerShare` valuation; `_venueLiquid` = yVault IDLE funds only — beyond idle forces strategy unwinds) |
   | `bytes32("aave-v3")` | `DeploymentVaultAaveV3` | Aave V3 Pool (`_venueLiquid = min(aTokenBal, reserve available liquidity)`) |
-  | `bytes32("susde")` | `DeploymentVaultUSDe` | Ethena sUSDe (cooldown ⇒ `_venueLiquid = 0` while cooling — buffer-only recall, no special-casing) |
+  | `bytes32("susde")` | `DeploymentVaultUSDe` | Ethena sUSDe (cooldown ⇒ `_venueLiquid = 0` while cooling — buffer-only recall, no special-casing; a shortfall withdrawal AUTO-starts the cooldown via `_onBufferShortfall`, §11.8.4) |
 - **Non-transferable shares**: mint/burn only, `deposit/mint` require
   `receiver == msg.sender`, no approvals, `withdraw/redeem` owner-of-shares
   only. Rationale: transferable shares let a borrower move shares away
@@ -740,10 +763,12 @@ deploy), push them into ONE external yield venue, and satisfy
     LE Step 1.5, `positionDebt` views). The LE reads it and calls
     `repayUserDebt` in the SAME tx, so reported liquidity cannot change
     in between.
-- **`userDeposit(user) → (shares, depositTokenValue)`** — the "what do I
-  own" query: `convertToAssets(balanceOf(user))`, round-down, uncapped by
-  liquidity. Distinct from the "what can liquidation pull" query above.
-  (Port-side addition; Rust earn vaults expose only vault-token balance.)
+- **`VaultLens.userDeposit(vault, user) → (shares, depositTokenValue)`** —
+  the "what do I own" query: `convertToAssets(balanceOf(user))`, round-down,
+  uncapped by liquidity. Distinct from the "what can liquidation pull" query
+  above. (Port-side addition; Rust earn vaults expose only vault-token
+  balance. Retired from the vault contract to the lens —
+  docs/LENS-MIGRATION-MAP.md, wave 1.)
 
 #### 11.8.3 `repayUserDebt(user, amount)` — recall path
 
@@ -779,6 +804,40 @@ hedge for the 500k envelope. Refill: every user withdrawal that leaves
 `idle < target` pulls `withdrawn + shortfall` from the venue (capped by
 `_venueLiquid()`); deposits top the buffer before deploying excess;
 cranks refill opportunistically.
+
+**Autostart delayed-exit (owner ruling — no crank).** When the refill's
+liquid pull cannot cover the shortfall (`pull < shortfall`),
+`_refillBuffer` hands the unmet amount to the variant hook
+`_onBufferShortfall(unmet)` in the SAME tx. Synchronous-recall variants
+(4626/Aave/Yearn) default to a no-op (their liquid pull already served
+it). `DeploymentVaultUSDe` overrides it to auto-start the sUSDe cooldown
+(`_beginCooldown`), so lender withdrawals themselves begin unstaking
+illiquid capital — no operator crank required. Best-effort: the hook
+never reverts the withdrawal. **Clock-reset guard:** Ethena resets the
+unlock for the WHOLE accumulated cooling amount on every `cooldownShares`
+call, so `_beginCooldown` (and the explicit `startCooldown`, via
+`AlreadyCooling`) is a NO-OP while a batch is already cooling
+(`coolingAssets != 0`) — one batch at a time; `claimUnstake` re-arms.
+This closes the griefing vector where fresh post-cooldown deposits could
+be used to keep resetting the timer for capital already waiting.
+Visibility: `VaultLens.pendingUnstake(vault)` (amount / unlockAt from a
+start-time `cooldownDurationSnapshot` / claimable) and
+`VaultLens.strandedAssets(vault)` expose the delayed-exit state to the
+3-band withdrawal-capacity UI, rebuilt lens-side from the vault's public
+`coolingAssets` / `cooldownStartedAt` / `cooldownDurationSnapshot` fields
+(docs/LENS-MIGRATION-MAP.md, wave 1).
+
+**CuratorVault below-target top-up (owner ruling, overrides the v1
+"below-target top-UP intentionally NOT done" note).** A CuratorVault
+withdrawal that leaves `idle + cdtBuffer` below `bufferTargetWad ×
+totalAssets` pulls the shortfall from `withdrawQueue` venues into idle in
+the same tx (best-effort, no crank) — which for a DeploymentVault venue
+cascades into ITS autostart path above. `VaultLens.liquidityBands(vault)`
+aggregates the queue into instant / cooling-with-ETA /
+structurally-illiquid, reading each venue's public `coolingAssets` field
+behind a `code.length` pre-check + try/catch (venues lacking the surface
+contribute 0 without reverting); the queue is enumerated via the vault's
+`withdrawQueueLength()` companion getter.
 
 #### 11.8.5 Emergency divest
 
@@ -841,7 +900,10 @@ system.**
 - Yield history: `VTClaimCheckpoint` **ring buffer** (`MAX_CHECKPOINTS =
   96`; the Rust `ClaimTracker` Vec was unbounded — do not copy),
   merge-same-rate, `MIN_CHECKPOINT_INTERVAL = 1h`, permissionless
-  `crankRealizedAPR()`, `realizedApr(window) → (apr, negative)`.
+  `crankRealizedAPR()`; `VaultLens.realizedApr(vault, window) →
+  (apr, negative)` re-derives the APR lens-side from `checkpointHead` /
+  `checkpointCount` / `checkpointAt` + `convertToAssets(1e18)`
+  (docs/LENS-MIGRATION-MAP.md, wave 1).
 - Rate-assurance: `_assertRateAssurance()` on every mutator (rate moves ≤
   rounding across deposit/withdraw; no-profit round-trip).
 
@@ -854,8 +916,9 @@ inv_empty_vault_dustless  : totalSupply == 0 ⇒ holdings ≤ dead-shares seed +
 inv_divested_no_deploy    : divested ⇒ no new venue deposits
 inv_buffer_bounds         : BUFFER_MIN_BPS ≤ bufferBps ≤ BUFFER_MAX_BPS
 ```
-Ghost/fuzz-only: `Σ userDeposit ≤ totalAssets + N·rounding`;
-`retrievableCdt(u) ≤ userDeposit(u) as CDT`; no-profit-roundtrip;
+Ghost/fuzz-only: `Σ convertToAssets(balanceOf(u)) ≤ totalAssets +
+N·rounding`; `retrievableCdt(u) ≤ convertToAssets(balanceOf(u)) as CDT`;
+no-profit-roundtrip;
 ring-buffer integrity; buffer convergence. Quint:
 `quint/solidity_lift/deployment_vault.qnt`.
 

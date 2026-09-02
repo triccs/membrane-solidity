@@ -12,6 +12,7 @@ import {TranchePotAdapter} from "../contracts/TranchePotAdapter.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {LqBidderVault} from "../contracts/vaults/rulevaults/LqBidderVault.sol";
 import {ICuratorRegistryLite} from "../contracts/vaults/rulevaults/LqBidderVault.sol";
+import {RuleVaultLens} from "../contracts/lens/RuleVaultLens.sol";
 import {UniswapV3SellWallRouter, ISwapRouter} from "../contracts/UniswapV3SellWallRouter.sol";
 
 /// @dev Minimal listed-curator-registry stand-in for the payment surface the
@@ -91,9 +92,9 @@ contract MockV3Swap {
     }
 }
 
-/// @dev Exposes `_attemptSale` so the premium loop can be driven directly,
-///      against the REAL vault + REAL UniswapV3SellWallRouter (§7.2) — only the
-///      V3 pool and the oracle are doubles, both external dependencies.
+/// @dev Exposes `_attemptSale` so the sale floor can be driven directly, against
+///      the REAL vault + REAL UniswapV3SellWallRouter (§7.2) — only the V3 pool
+///      and the oracle are doubles, both external dependencies.
 contract LqBidderVaultHarness is LqBidderVault {
     constructor(LqBidderVault.Params memory p) LqBidderVault(p) {}
 
@@ -106,7 +107,9 @@ contract LqBidderVaultHarness is LqBidderVault {
 /// @notice Rides the FROZEN Transmuter: the wrapper IS the depositing user
 ///         (HP-49). Tests: deposit → enterVault; elect toggles the rule tier
 ///         ladder; addRevenue share-rate appreciation flows to depositor NAV;
-///         withdraw exits pro-rata; protocol % paid + recorded.
+///         withdraw exits pro-rata; the STATIC tier ladder + DUAL-CRANK exit
+///         (swap ∥ Dutch auction) shipped by owner ruling 2026-09-02
+///         (docs/LQBIDDER-STATIC-TIER-DUAL-CRANK-DESIGN.md).
 contract LqBidderVaultTest is TransmuterTest {
     LqProfileRegistry internal reg;
     TranchePotAdapter internal adapter;
@@ -118,14 +121,15 @@ contract LqBidderVaultTest is TransmuterTest {
     MockOracleMin internal orc;
     MockV3Swap internal v3;
     UniswapV3SellWallRouter internal sellRouter;
+    RuleVaultLens internal rlens;
     /// @dev Second queue with a HIGHER premium ceiling (10 vs the fixture's 3)
-    ///      so ratchet-escape walks have room to climb past tier 3.
+    ///      so harnessed ladders have room above tier 3.
     LiqQueue internal q2;
     LiquidationEscrow internal esc2;
 
     uint256 internal constant PROTOCOL_RATE = 1e17; // 10%
 
-    function setUp() public override {
+    function setUp() public virtual override {
         super.setUp();
 
         // Wire the transmuter's LQ registry AND the real LiqQueue the wrapper's
@@ -159,7 +163,7 @@ contract LqBidderVaultTest is TransmuterTest {
 
         curReg = new MockLiteRegistry();
 
-        // --- premium-loop rig: oracle + V3 doubles behind the REAL router ---
+        // --- sale rig: oracle + V3 doubles behind the REAL router ---
         orc = new MockOracleMin();
         orc.set(ASSET, 1e18);
         orc.set(bytes32("CDT"), 1e18); // 1:1 → expectedCdt == collateral amount
@@ -187,7 +191,10 @@ contract LqBidderVaultTest is TransmuterTest {
         sellRouter.setSwapConfig(address(coll), ASSET, abi.encodePacked(address(coll), uint24(3000), address(cdt)));
         vm.stopPrank();
 
-        // Tier ladder: 60% tier-1, 40% tier-2 (immutable at construction).
+        rlens = new RuleVaultLens();
+
+        // Tier ladder: 60% tier-1, 40% tier-2 (immutable at construction). Both
+        // rungs sit within queue `q`'s maxPremium (3); lowest rung == 1.
         uint256[] memory tiers = new uint256[](2);
         uint256[] memory weights = new uint256[](2);
         tiers[0] = 1;
@@ -205,9 +212,10 @@ contract LqBidderVaultTest is TransmuterTest {
                 liqQueue: address(q),
                 sellRouter: address(sellRouter),
                 crankFeeBps: 300,
-                slippageBootstrapWad: 2e15,
-                slippageAlphaWad: 2e17,
-                slippageMarginWad: 5e15,
+                // Dutch-auction exit leg (owner ruling 2026-09-02): kick at
+                // 1.3x the take-time oracle, decaying over 1 day to the sale floor.
+                auctionStartMultWad: 13e17,
+                auctionDuration: 1 days,
                 name: "lqbCDT",
                 symbol: "lqbCDT",
                 tiers: tiers,
@@ -234,6 +242,12 @@ contract LqBidderVaultTest is TransmuterTest {
         tr.addRevenue(ASSET, false, amount);
     }
 
+    /// @dev Mint fresh CDT to `who` (OWNER holds MembraneToken minter role).
+    function _fundCdt(address who, uint256 amount) internal {
+        vm.prank(OWNER);
+        cdt.mint(who, amount);
+    }
+
     // ================================================================
     // deposit → enterVault
     // ================================================================
@@ -242,8 +256,7 @@ contract LqBidderVaultTest is TransmuterTest {
         _deposit(ALICE, 1_000e18);
 
         // The wrapper holds the tranche stake (HP-49: the wrapper IS the user).
-        assertEq(vault.trancheShares(), 1_000e18, "vault holds senior shares");
-        assertEq(tr.userTranches(address(vault), ASSET, false), 1_000e18);
+        assertEq(tr.userTranches(address(vault), ASSET, false), 1_000e18, "vault holds senior shares");
         // NAV == staked value at the (1:1) share rate.
         assertApproxEqAbs(vault.totalAssets(), 1_000e18, 1, "NAV == deposit");
         assertGt(vault.balanceOf(ALICE), 0, "depositor got shares");
@@ -287,7 +300,7 @@ contract LqBidderVaultTest is TransmuterTest {
 
         // The vault's own position is untouched by who holds the 4626 shares —
         // elections size off TOTAL tranche shares, never per-holder.
-        assertEq(vault.trancheShares(), 1_000e18, "tranche position unchanged by transfers");
+        assertEq(tr.userTranches(address(vault), ASSET, false), 1_000e18, "tranche position unchanged by transfers");
         assertApproxEqAbs(vault.totalAssets(), 1_000e18, 1, "NAV unchanged by transfers");
     }
 
@@ -404,541 +417,35 @@ contract LqBidderVaultTest is TransmuterTest {
     }
 
     // ================================================================
-    // Premium management — the tier must clear execution cost
+    // Static ladder — lens sale floor from the immutable lowest rung
     // ================================================================
 
-    /// @dev Build a vault with a custom slippage bootstrap, everything else
-    ///      identical to the fixture. Real Transmuter + real LiqQueue (§7.2).
-    function _vaultWithBootstrap(uint256 bootstrapWad) internal returns (LqBidderVault v) {
-        uint256[] memory t = new uint256[](2);
-        uint256[] memory w = new uint256[](2);
-        t[0] = 1;
-        t[1] = 2;
-        w[0] = 6e17;
-        w[1] = 4e17;
-        v = new LqBidderVault(
-            LqBidderVault.Params({
-                transmuter: address(tr),
-                cdt: address(cdt),
-                trancheAsset: ASSET,
-                junior: false,
-                registry: address(0),
-                liqQueue: address(q),
-                sellRouter: address(sellRouter),
-                crankFeeBps: 300,
-                slippageBootstrapWad: bootstrapWad,
-                slippageAlphaWad: 2e17,
-                slippageMarginWad: 5e15,
-                name: "x",
-                symbol: "x",
-                tiers: t,
-                weights: w
-            })
+    /// @notice The adaptive premium loop (EMA / ratchet / `effectiveTiers`) was
+    ///         DELETED (owner ruling 2026-09-02, §1). The sale floor is now the
+    ///         static `value·100/(100+lowestTier)` — re-served by the lens off
+    ///         the vault's immutable `lowestTier` (the on-chain `_attemptSale`
+    ///         re-derives the same formula inline). Fixture lowest rung == 1.
+    function test_lens_saleFloorAndTrancheShares() public {
+        _deposit(ALICE, 1_000e18);
+
+        assertEq(vault.lowestTier(), 1, "lowest rung is tier 1");
+        assertEq(
+            rlens.saleFloorFor(address(vault), 1_000e18),
+            (uint256(1_000e18) * 100) / 101,
+            "static tier-1 sale floor via the lens"
         );
-    }
-
-    /// @notice Break-even math. A fill spends C and returns collateral worth
-    ///         C*(1+P), sold for C*(1+P)*(1-S). Break-even is P >= S/(1-S), and
-    ///         the queue only takes integer percents, so round UP.
-    ///
-    ///         This is the assertion that stops the vault bidding a tier that
-    ///         loses money on every single fill: at 2% slippage a tier-1 bid
-    ///         burns ~1.02% of principal per fill, more than the premium earns.
-    function test_minProfitableTier_breakEvenMath() public view {
-        assertEq(vault.minProfitableTier(0), 1, "clamped to MIN_PREMIUM");
-        assertEq(vault.minProfitableTier(5e15), 1, "0.5% -> tier 1 (0.503 -> ceil 1)");
-        assertEq(vault.minProfitableTier(1e16), 2, "1.0% -> tier 2 (1.010 -> ceil 2)");
-        assertEq(vault.minProfitableTier(2e16), 3, "2.0% -> tier 3 (2.041 -> ceil 3)");
-        assertEq(vault.minProfitableTier(5e16), 6, "5.0% -> tier 6 (5.263 -> ceil 6)");
-        assertEq(vault.minProfitableTier(9e17), 50, "90% -> clamped to MAX_PREMIUM");
-
-        // The returned tier must actually be profitable: (1+P)(1-S) > 1.
-        uint256[3] memory sl = [uint256(5e15), 1e16, 2e16];
-        for (uint256 i = 0; i < sl.length; i++) {
-            uint256 P = vault.minProfitableTier(sl[i]);
-            // (1+P/100) * (1-S) in WAD
-            uint256 lhs = ((100 + P) * (1e18 - sl[i])) / 100;
-            assertGt(lhs, 1e18, "chosen tier must clear break-even");
-        }
-    }
-
-    /// @notice The ladder's SHAPE is immutable but its FLOOR moves: a vault that
-    ///         expects 2% slippage refuses to bid tiers 1-2 and lifts both rungs
-    ///         to the first profitable tier. This is what lets ONE template be
-    ///         instantiated across collaterals with different execution costs.
-    function test_effectiveTiers_liftsLadderToProfitableFloor() public {
-        // Cheap execution: ladder untouched.
-        LqBidderVault cheap = _vaultWithBootstrap(2e15); // 0.2% + 0.5% margin
-        uint256[] memory e1 = cheap.effectiveTiers();
-        assertEq(e1[0], 1, "cheap: rung 0 stays at 1");
-        assertEq(e1[1], 2, "cheap: rung 1 stays at 2");
-        assertEq(cheap.currentTierFloor(), 1, "cheap: floor is tier 1");
-
-        // Expensive execution: both rungs lift to the profitable floor.
-        LqBidderVault pricey = _vaultWithBootstrap(2e16); // 2% + 0.5% margin = 2.5%
-        assertEq(pricey.currentTierFloor(), 3, "pricey: floor is tier 3");
-        uint256[] memory e2 = pricey.effectiveTiers();
-        assertEq(e2[0], 3, "pricey: rung 0 lifted 1 -> 3");
-        assertEq(e2[1], 3, "pricey: rung 1 lifted 2 -> 3");
-    }
-
-    /// @notice When NO tier the queue accepts is profitable, the vault holds no
-    ///         bids — it does not bid unprofitably, and crucially it does not
-    ///         REVERT. `elect` is a permissionless crank; bricking it while
-    ///         execution is expensive would trap the vault's bids exactly when
-    ///         it most needs to withdraw them.
-    ///
-    ///         The fixture queue caps `maxPremium` at 3, so a 10% slippage
-    ///         expectation (floor tier 12) has nowhere profitable to sit.
-    function test_noProfitableTier_holdsNoBidsAndDoesNotRevert() public {
-        LqBidderVault dead = _vaultWithBootstrap(1e17); // 10% + margin -> tier 12
-        assertEq(dead.currentTierFloor(), 12, "floor above the queue ceiling");
-        assertTrue(dead.noProfitableTier(), "flagged as unprofitable");
-
-        uint256[] memory e = dead.effectiveTiers();
-        assertEq(e[0], 0, "rung 0 disabled");
-        assertEq(e[1], 0, "rung 1 disabled");
-
-        vm.startPrank(ALICE);
-        cdt.approve(address(dead), 1_000e18);
-        dead.deposit(1_000e18, ALICE);
-        vm.stopPrank();
-
-        dead.elect(); // must NOT revert
-
-        assertEq(tr.lqElected(address(dead), ASSET, false, ASSET, 1), 0, "no tier-1 bid");
-        assertEq(tr.lqElected(address(dead), ASSET, false, ASSET, 2), 0, "no tier-2 bid");
-        assertEq(tr.lqElected(address(dead), ASSET, false, ASSET, 3), 0, "no tier-3 bid");
-        assertEq(dead.trancheShares(), 1_000e18, "capital still staked, just not bid");
-    }
-
-    /// @notice The sale floor is what makes losses structurally impossible:
-    ///         the vault refuses to sell won collateral below `value/(1+P)` for
-    ///         the LOWEST tier it bids. Priced off the lowest tier because
-    ///         `claimLiquidations` returns an AGGREGATE with no tier attribution,
-    ///         so a per-lot break-even is not recoverable — and erring low can
-    ///         only refuse a marginal sale, never permit a losing one.
-    function test_saleFloorFor_refusesBelowBreakEven() public {
-        LqBidderVault cheap = _vaultWithBootstrap(2e15); // lowest effective tier = 1
-        // 1000 CDT of oracle value at tier 1 -> floor 1000 * 100/101
-        assertEq(cheap.saleFloorFor(1_000e18), (uint256(1_000e18) * 100) / 101, "tier-1 floor");
-
-        LqBidderVault pricey = _vaultWithBootstrap(2e16); // lowest effective tier = 3
-        assertEq(pricey.saleFloorFor(1_000e18), (uint256(1_000e18) * 100) / 103, "tier-3 floor");
-
-        // A higher floor tier tolerates MORE slippage before refusing.
-        assertLt(pricey.saleFloorFor(1_000e18), cheap.saleFloorFor(1_000e18),
-            "cheaper-tier vault demands a tighter sale price");
-    }
-
-
-
-    // ================================================================
-    // Frozen-split accumulator + compound crank + claim roll
-    // ================================================================
-
-    function _harnessDeposit(LqBidderVaultHarness h, address u, uint256 amt) internal {
-        vm.startPrank(u);
-        cdt.approve(address(h), amt);
-        h.deposit(amt, u);
-        vm.stopPrank();
-    }
-
-    /// @dev Park the harness (floor > q2 ceiling) with unsellable execution,
-    ///      then crank once: the free collateral accrues at a frozen split.
-    function _parkAndAccrue(LqBidderVaultHarness h) internal {
-        v3.setOutBps(8_000); // 20% slippage: even tier 10 (90.9% floor) fails
-        h.compound();
-    }
-
-    /// @notice Crank SUCCESS: proceeds net of the gain-basis fee compound into
-    ///         the tranche. Fee = out·P/(100+P)·bps — of the PREMIUM SHARE,
-    ///         never gross: at low tiers a gross-basis fee exceeds the entire
-    ///         gain (fee on turnover), which the simulation showed turns the
-    ///         vault NAV-negative.
-    function test_compound_sellsAndCompoundsWithGainBasisFee() public {
-        LqBidderVaultHarness h = _harness(2e15); // floor tier 1
-        _harnessDeposit(h, ALICE, 1_000e18);
-        v3.setOutBps(9_950); // 0.5% slippage clears the tier-1 floor
-        uint256 stakeBefore = h.trancheShares();
-        uint256 navBefore = h.totalAssets();
-
-        address cranker = address(0xC7A17);
-        vm.prank(cranker);
-        (uint256 compounded, uint256 fee) = h.compound();
-
-        uint256 out = 995e18; // 1000 collateral at 0.5% slippage, 1:1 oracle
-        uint256 wantFee = ((out * 1) / 101) * 300 / 10_000; // gain-basis, tier 1
-        assertEq(fee, wantFee, "fee = 3% of the premium share only");
-        assertEq(cdt.balanceOf(cranker), wantFee, "cranker paid in CDT");
-        assertEq(compounded, out - wantFee, "net proceeds compounded");
-        assertEq(h.trancheShares() - stakeBefore, out - wantFee, "net STAKED into the tranche");
-        assertGt(h.totalAssets(), navBefore, "NAV grew - the fill round-trip closed");
-        assertEq(coll.balanceOf(address(h)), 0, "collateral consumed");
-    }
-
-    /// @notice Crank PARKED: nothing profitable at any queue tier, so the
-    ///         collateral accrues to holders of record; cranker is paid in
-    ///         collateral ("pay even if it fails" - accrual is real work).
-    function test_compound_accruesAtFrozenSplitWhenParked() public {
-        LqBidderVaultHarness h = _harness(1e17); // 10%+margin -> floor 12 > ceiling 10
-        _harnessDeposit(h, ALICE, 1_000e18);
-        assertTrue(h.noProfitableTier(), "parked from bootstrap");
-
-        address cranker = address(0xC7A18);
-        v3.setOutBps(8_000);
-        vm.prank(cranker);
-        (, uint256 fee) = h.compound();
-
-        uint256 wantFee = ((uint256(1_000e18) * 10) / 110) * 300 / 10_000; // ceiling-tier gain basis
-        assertEq(fee, wantFee, "collateral fee on accrual");
-        assertEq(coll.balanceOf(cranker), wantFee, "cranker paid in COLLATERAL");
-        uint256 amt = 1_000e18 - wantFee;
-        assertEq(h.totalPendingCollateral(), amt, "earmarked for holders");
-        assertEq(h.accClaimPerShareWad(), (amt * 1e18) / h.totalSupply(), "frozen per-share split");
-    }
-
-    /// @notice Crank HELD (failure but profitable tiers remain): NO fee — else
-    ///         a bot spam-cranks through a bad-liquidity window bleeding the
-    ///         vault — and the ratchet does the adapting.
-    function test_compound_holdsWithoutFeeWhileTiersRemain() public {
-        LqBidderVaultHarness h = _harness(2e15);
-        _harnessDeposit(h, ALICE, 1_000e18);
-        v3.setOutBps(9_700); // fails tier-1 floor, but tiers 2..10 remain
-
-        address cranker = address(0xC7A19);
-        vm.prank(cranker);
-        (uint256 compounded, uint256 fee) = h.compound();
-        assertEq(compounded + fee, 0, "no value moved, no fee");
-        assertEq(h.tierFloorRatchet(), 2, "failure still taught the ratchet");
-        assertEq(h.totalPendingCollateral(), 0, "nothing accrued");
-        // Spam: repeat cranks stay free.
-        vm.prank(cranker);
-        (, uint256 fee2) = h.compound();
-        assertEq(fee2, 0, "spam cranking earns nothing");
-    }
-
-    /// @notice OVERCLAIM GUARD: a depositor arriving AFTER an accrual gets
-    ///         none of it; the holder of record gets all of it. This is the
-    ///         property the whole accumulator exists for.
-    function test_claims_newDepositorCannotClaimPriorAccrual() public {
-        LqBidderVaultHarness h = _harness(1e17);
-        _harnessDeposit(h, ALICE, 1_000e18);
-        _parkAndAccrue(h); // accrues to ALICE alone
-        uint256 amt = h.totalPendingCollateral();
-
-        _harnessDeposit(h, BOB, 1_000e18); // BOB arrives AFTER
-
-        vm.prank(BOB);
-        vm.expectRevert(LqBidderVault.NothingToClaim.selector);
-        h.claimPending(false);
-
-        vm.prank(ALICE);
-        (uint256 got,) = h.claimPending(false);
-        // Settlement floors at 1e9-wei granularity (supply 1e27 vs WAD scaling);
-        // dust stays earmarked forever — never overpaid.
-        assertLe(got, amt, "never overpays");
-        assertApproxEqAbs(got, amt, 1e9 + 1, "holder of record takes the whole accrual");
-        assertEq(coll.balanceOf(ALICE), got, "raw collateral delivered");
-    }
-
-    /// @notice TRANSFER-SAFETY: settling inside `_update` means entitlement
-    ///         follows whoever held at accrual — a transfer moves FUTURE
-    ///         accrual to the receiver but never the past.
-    function test_claims_transferDoesNotMoveEarnedAccrual() public {
-        LqBidderVaultHarness h = _harness(1e17);
-        _harnessDeposit(h, ALICE, 1_000e18);
-        _parkAndAccrue(h);
-        uint256 epoch1 = h.totalPendingCollateral();
-
-        // NB: cache the balance BEFORE the prank — `h.balanceOf` in the arg
-        // list is itself a call and would consume the prank.
-        uint256 aliceBal = h.balanceOf(ALICE);
-        vm.prank(ALICE);
-        h.transfer(BOB, aliceBal); // settles BOTH sides first
-
-        vm.prank(OWNER);
-        coll.mint(address(h), 1_000e18); // second lot arrives
-        _parkAndAccrue(h);
-        uint256 epoch2 = h.totalPendingCollateral() - epoch1;
-
-        vm.prank(ALICE);
-        (uint256 aGot,) = h.claimPending(false);
-        vm.prank(BOB);
-        (uint256 bGot,) = h.claimPending(false);
-        assertApproxEqAbs(aGot, epoch1, 1e9 + 1, "ALICE keeps what accrued while SHE held");
-        assertApproxEqAbs(bGot, epoch2, 1e9 + 1, "BOB gets only what accrued after the transfer");
-        assertLe(aGot + bGot, epoch1 + epoch2, "conservation: floor dust never overpays");
-    }
-
-    /// @notice CLAIM-AS-SHARES: the claimant's slice sells through the floored
-    ///         path and mints shares at the PRE-deposit rate — compounding
-    ///         recovered for them personally, zero dilution for anyone else.
-    function test_claims_rollIntoSharesWithoutDilutingOthers() public {
-        LqBidderVaultHarness h = _harness(1e17);
-        _harnessDeposit(h, ALICE, 1_000e18);
-        _harnessDeposit(h, BOB, 1_000e18);
-        _parkAndAccrue(h);
-
-        // Conditions recover; BOB rolls his half into shares.
-        v3.setOutBps(9_950);
-        uint256 bobSharesBefore = h.balanceOf(BOB);
-        uint256 aliceValueBefore = h.previewRedeem(h.balanceOf(ALICE));
-        vm.prank(BOB);
-        (, uint256 minted) = h.claimPending(true);
-        assertGt(minted, 0, "shares minted for the claimant");
-        assertEq(h.balanceOf(BOB) - bobSharesBefore, minted, "minted to BOB");
-        assertGe(h.previewRedeem(h.balanceOf(ALICE)), aliceValueBefore, "ALICE not diluted");
-
-        // While parked-bad, a swap-roll REVERTS whole rather than part-filling.
-        v3.setOutBps(8_000);
-        vm.prank(ALICE);
-        vm.expectRevert(LqBidderVault.ClaimSwapFailed.selector);
-        h.claimPending(true);
-        vm.prank(ALICE);
-        h.claimPending(false); // escape hatch always works
-    }
-
-    // ================================================================
-    // Premium loop CLOSED — failures ratchet the tier, successes teach
-    // ================================================================
-
-    /// @dev Harness on q2 (maxPremium 10) with a chosen bootstrap; ladder {1,2}.
-    function _harness(uint256 bootstrapWad) internal returns (LqBidderVaultHarness h) {
-        uint256[] memory t = new uint256[](2);
-        uint256[] memory w = new uint256[](2);
-        t[0] = 1;
-        t[1] = 2;
-        w[0] = 6e17;
-        w[1] = 4e17;
-        h = new LqBidderVaultHarness(
-            LqBidderVault.Params({
-                transmuter: address(tr),
-                cdt: address(cdt),
-                trancheAsset: ASSET,
-                junior: false,
-                registry: address(0),
-                liqQueue: address(q2),
-                sellRouter: address(sellRouter),
-                crankFeeBps: 300,
-                slippageBootstrapWad: bootstrapWad,
-                slippageAlphaWad: 2e17,
-                slippageMarginWad: 5e15,
-                name: "h",
-                symbol: "h",
-                tiers: t,
-                weights: w
-            })
+        // The lens re-serves the retired `trancheShares` view off the public
+        // Transmuter mapping keyed by the vault's immutables.
+        assertEq(
+            rlens.trancheShares(address(vault)),
+            tr.userTranches(address(vault), ASSET, false),
+            "lens re-serves the tranche share balance"
         );
-        vm.prank(OWNER);
-        coll.mint(address(h), 1_000e18);
-    }
-
-    /// @notice DEADLOCK REGRESSION — the reason the failure path exists.
-    ///
-    ///         Before it, the EMA learned only from SUCCESSFUL sales while the
-    ///         sale floor was derived from the EMA: bootstrap too optimistic ⇒
-    ///         every sale reverts at the floor ⇒ no success ⇒ the estimate
-    ///         never moves ⇒ locked forever, in a contract with NO owner and NO
-    ///         setter. The vault never lost money — it just never compounded
-    ///         again.
-    ///
-    ///         A failed sale is an exact fact, not a noisy estimate: reverting
-    ///         at tier L's break-even PROVES the minimum profitable tier is
-    ///         ≥ L+1. So each failure lifts the floor one tier until a sale
-    ///         clears, then the ratchet releases and realized observations
-    ///         drive the EMA.
-    ///
-    ///         Walk (bootstrap 0.2%, margin 0.5% ⇒ floor tier 1; true
-    ///         slippage 3% ⇒ V3 returns 97%):
-    ///           t1: floor 100/101 = 99.01% > 97% → fail → ratchet 2
-    ///           t2: floor 100/102 = 98.04% > 97% → fail → ratchet 3
-    ///           t3: floor 100/103 = 97.09% > 97% → fail → ratchet 4
-    ///           t4: floor 100/104 = 96.15% ≤ 97% → SUCCESS
-    function test_premiumLoop_ratchetEscapesBootstrapDeadlock() public {
-        LqBidderVaultHarness h = _harness(2e15);
-        v3.setOutBps(9_700); // true slippage 3%
-        assertEq(h.currentTierFloor(), 1, "bootstrap floor is tier 1");
-
-        // Three failures, each ratcheting exactly one tier.
-        for (uint256 want = 2; want <= 4; want++) {
-            uint256 out = h.attemptSale(1_000e18);
-            assertEq(out, 0, "unprofitable sale refused");
-            assertEq(h.tierFloorRatchet(), want, "ratchet stepped one tier");
-            assertEq(coll.balanceOf(address(h)), 1_000e18, "collateral held, not dumped");
-            assertEq(coll.allowance(address(h), address(sellRouter)), 0, "no approve residue");
-        }
-        assertEq(cdt.balanceOf(address(h)), 0, "no CDT yet");
-
-        // Fourth attempt clears at tier 4's floor.
-        uint256 sold = h.attemptSale(1_000e18);
-        assertEq(sold, 970e18, "sold at the real 3% slippage");
-        assertEq(cdt.balanceOf(address(h)), 970e18, "CDT actually received");
-        assertEq(coll.balanceOf(address(h)), 0, "collateral consumed");
-        assertEq(h.tierFloorRatchet(), 0, "ratchet released on success");
-        // EMA absorbed the realized 3%: 0.002*0.8 + 0.03*0.2 = 0.0076.
-        assertEq(h.slippageEmaWad(), 76e14, "EMA fed by the REAL observation");
-        assertEq(h.currentTierFloor(), 2, "floor now EMA-driven (1.26% -> tier 2)");
-    }
-
-    /// @notice The loop CONVERGES: after enough sales the EMA reaches the true
-    ///         cost and the floor stabilises at the correct tier — later
-    ///         attempts succeed first try, no oscillation left.
-    function test_premiumLoop_convergesToTrueSlippage() public {
-        LqBidderVaultHarness h = _harness(2e15);
-        v3.setOutBps(9_700); // true slippage 3% -> correct floor is tier 4
-
-        uint256 successes;
-        uint256 lateFailures;
-        for (uint256 round = 0; round < 30; round++) {
-            if (coll.balanceOf(address(h)) == 0) {
-                vm.prank(OWNER);
-                coll.mint(address(h), 1_000e18);
-            }
-            uint256 out = h.attemptSale(1_000e18);
-            if (out > 0) successes++;
-            if (round >= 25 && out == 0) lateFailures++;
-        }
-        assertGt(successes, 15, "loop is productive, not thrashing");
-        assertEq(lateFailures, 0, "converged: late attempts all clear");
-        assertEq(h.currentTierFloor(), 4, "settled at the correct tier for 3%");
-        assertApproxEqAbs(h.slippageEmaWad(), 3e16, 5e15, "EMA near the true 3%");
-    }
-
-    /// @notice An oracle-unsafe quote says NOTHING about slippage: no sale, no
-    ///         ratchet, no EMA movement. Treating it as a slippage failure
-    ///         would let a stale oracle walk the tier to the ceiling.
-    function test_premiumLoop_oracleUnsafeIsNotASlippageObservation() public {
-        LqBidderVaultHarness h = _harness(2e15);
-        orc.setUnsafe(ASSET, true);
-
-        uint256 out = h.attemptSale(1_000e18);
-        assertEq(out, 0, "no sale at an unknown price");
-        assertEq(h.tierFloorRatchet(), 0, "ratchet untouched");
-        assertEq(h.slippageEmaWad(), 2e15, "EMA untouched");
-        assertEq(coll.balanceOf(address(h)), 1_000e18, "collateral held");
-    }
-
-    /// @notice When even the queue's top tier cannot clear execution cost, the
-    ///         ratchet parks one past the ceiling and the vault HOLDS — no
-    ///         further ratcheting, no dumping, no revert. Self-heals because a
-    ///         later successful sale (conditions improved) releases the ratchet.
-    function test_premiumLoop_ratchetCapsAtQueueCeilingAndHolds() public {
-        LqBidderVaultHarness h = _harness(2e15);
-        v3.setOutBps(0); // catastrophic: every sale fails
-
-        // Ratchet climbs 2..11 (one past q2's maxPremium 10), then parks.
-        for (uint256 i = 0; i < 10; i++) h.attemptSale(1_000e18);
-        assertEq(h.tierFloorRatchet(), 11, "parked one past the ceiling");
-        assertTrue(h.noProfitableTier(), "correctly reads as nothing-profitable");
-
-        uint256 before = h.tierFloorRatchet();
-        assertEq(h.attemptSale(1_000e18), 0, "held, not sold");
-        assertEq(h.tierFloorRatchet(), before, "park is a fixed point, not a climb");
-        assertEq(coll.balanceOf(address(h)), 1_000e18, "collateral retained throughout");
-
-        // Conditions improve -> a sale clears at the (clamped) ceiling floor
-        // and the ratchet releases: the parked state is not a dead end.
-        v3.setOutBps(9_950);
-        uint256 out = h.attemptSale(1_000e18);
-        assertEq(out, 995e18, "recovered sale clears");
-        assertEq(h.tierFloorRatchet(), 0, "ratchet released - self-healed");
-    }
-
-
-    /// @notice DUST-DONATION KILL REGRESSION. `expected = 1 wei` makes the sale
-    ///         floor round to 0, the V3 swap output 0, and `0 >= 0` "succeed" —
-    ///         so without a floor on observation size, `_observeSlippage`
-    ///         records 100% slippage, the EMA spikes past the queue ceiling,
-    ///         the vault stops bidding, wins nothing, and — with nothing left
-    ///         to sell — has NO future observation to ever recover. One donated
-    ///         wei would brick an ownerless vault FOREVER.
-    ///
-    ///         Below `MIN_EMA_SAMPLE` a sale still disposes of the wei but is
-    ///         premium-loop-inert: no EMA update, no ratchet release.
-    function test_premiumLoop_dustDonationCannotPoisonTheLoop() public {
-        LqBidderVaultHarness h = _harness(2e15);
-        v3.setOutBps(9_700);
-
-        // Burn the fixture's collateral so ONLY the donated dust is held.
-        vm.startPrank(OWNER);
-        coll.grantRole(coll.BURNER_ROLE(), OWNER);
-        coll.burn(address(h), 1_000e18);
-        coll.mint(address(h), 1); // the attack: one donated wei
-        vm.stopPrank();
-
-        uint256 emaBefore = h.slippageEmaWad();
-        h.attemptSale(1);
-        assertEq(h.slippageEmaWad(), emaBefore, "dust sale observed NOTHING");
-        assertEq(h.currentTierFloor(), 1, "floor unmoved - vault still bids");
-
-        // Dust FAILURES are equally inert: a sub-sample lot reverting below
-        // its floor is not evidence about execution cost, so it must not
-        // ratchet. Without this, an attacker donates 1e14-wei lots during a
-        // bad-liquidity window and walks the ratchet up for near-zero cost.
-        v3.setOutBps(0);
-        h.attemptSale(1e14); // dust lot, swap reverts below floor
-        assertEq(h.tierFloorRatchet(), 0, "dust failure cannot ratchet");
-        v3.setOutBps(9_700);
-
-        // And the mirror image: dust cannot RELEASE a legitimate ratchet either
-        // (else a wei donation un-parks a vault that parked for good reason).
-        vm.prank(OWNER);
-        coll.mint(address(h), 1_000e18);
-        v3.setOutBps(0);
-        h.attemptSale(1_000e18); // real failure -> ratchet 2
-        assertEq(h.tierFloorRatchet(), 2, "legitimate ratchet in place");
-        v3.setOutBps(10_000);
-        h.attemptSale(1); // dust "success"
-        assertEq(h.tierFloorRatchet(), 2, "dust cannot release the ratchet");
-    }
-
-    /// @notice Gas-shaping guard: an attempt without enough gas for any
-    ///         plausible swap must revert OUTRIGHT, not run — otherwise a
-    ///         caller could make the inner swap OOG (swallowed by try/catch)
-    ///         while the outer frame survives, forging a fake "slippage
-    ///         failure" and ratcheting the tier for free.
-    function test_premiumLoop_gasShapingCannotForgeFailures() public {
-        LqBidderVaultHarness h = _harness(2e15);
-        vm.expectRevert(LqBidderVault.InsufficientGasForSale.selector);
-        h.attemptSale{gas: 450_000}(1_000e18);
-        assertEq(h.tierFloorRatchet(), 0, "no forged ratchet");
-    }
-
-    /// @notice A sub-0.1% slippage margin is rejected at construction. The
-    ///         margin is the vault's MINIMUM PROFIT PER FILL (the lowest rung
-    ///         bids ceil(breakEven+margin)), the guarantee that the failure
-    ///         ratchet makes strict progress, and the damper on tier-boundary
-    ///         oscillation — a dust value defeats all three, permanently, in a
-    ///         contract with no owner.
-    function test_constructor_rejectsDustMargin() public {
-        uint256[] memory t = new uint256[](1);
-        uint256[] memory w = new uint256[](1);
-        t[0] = 1;
-        w[0] = 1e18;
-        LqBidderVault.Params memory p = LqBidderVault.Params({
-            transmuter: address(tr),
-            cdt: address(cdt),
-            trancheAsset: ASSET,
-            junior: false,
-            registry: address(0),
-            liqQueue: address(q2),
-            sellRouter: address(sellRouter),
-            crankFeeBps: 300,
-            slippageBootstrapWad: 2e15,
-            slippageAlphaWad: 2e17,
-            slippageMarginWad: 9e14, // below the 1e15 floor
-            name: "x",
-            symbol: "x",
-            tiers: t,
-            weights: w
-        });
-        vm.expectRevert(LqBidderVault.BadLadder.selector);
-        new LqBidderVault(p);
+        assertEq(rlens.trancheShares(address(vault)), 1_000e18, "== the pooled stake");
     }
 
     // ================================================================
-    // elect toggles the rule tier ladder
+    // elect toggles the rule tier ladder (used AS-AUTHORED, no lift)
     // ================================================================
 
     function test_elect_togglesRuleLadder() public {
@@ -977,9 +484,8 @@ contract LqBidderVaultTest is TransmuterTest {
                 liqQueue: address(q),
                 sellRouter: address(sellRouter),
                 crankFeeBps: 300,
-                slippageBootstrapWad: 2e16,
-                slippageAlphaWad: 2e17,
-                slippageMarginWad: 5e15,
+                auctionStartMultWad: 13e17,
+                auctionDuration: 1 days,
                 name: "x",
                 symbol: "x",
                 tiers: tiers,
@@ -988,6 +494,93 @@ contract LqBidderVaultTest is TransmuterTest {
         );
         vm.expectRevert(LqBidderVault.LqRegistryNotWired.selector);
         v2.elect();
+    }
+
+    // ================================================================
+    // Constructor rejections — static-ladder deploy check (§1)
+    // ================================================================
+
+    /// @dev A valid Params literal for construction tests: queue `q` (maxPremium
+    ///      3), ladder {1,2}, lowest rung 1, auction curve 1.3x over 1 day.
+    function _baseParams() internal view returns (LqBidderVault.Params memory p) {
+        uint256[] memory t = new uint256[](2);
+        uint256[] memory w = new uint256[](2);
+        t[0] = 1;
+        t[1] = 2;
+        w[0] = 6e17;
+        w[1] = 4e17;
+        p = LqBidderVault.Params({
+            transmuter: address(tr),
+            cdt: address(cdt),
+            trancheAsset: ASSET,
+            junior: false,
+            registry: address(0),
+            liqQueue: address(q),
+            sellRouter: address(sellRouter),
+            crankFeeBps: 300,
+            auctionStartMultWad: 13e17,
+            auctionDuration: 1 days,
+            name: "x",
+            symbol: "x",
+            tiers: t,
+            weights: w
+        });
+    }
+
+    /// @notice A rung above the queue's per-asset `maxPremium` must fail at
+    ///         DEPLOY. With no adaptive clamp the queue would silently reject it
+    ///         forever, so the check moves to construction (§1 new check).
+    function test_constructor_rejectsRungAboveQueueCeiling() public {
+        LqBidderVault.Params memory p = _baseParams();
+        p.tiers[1] = 4; // queue `q` caps maxPremium at 3
+        vm.expectRevert(LqBidderVault.BadLadder.selector);
+        new LqBidderVault(p);
+    }
+
+    /// @notice A rung below MIN_PREMIUM (1) — tier 0 — is rejected at deploy.
+    function test_constructor_rejectsZeroRung() public {
+        LqBidderVault.Params memory p = _baseParams();
+        p.tiers[0] = 0;
+        vm.expectRevert(LqBidderVault.BadLadder.selector);
+        new LqBidderVault(p);
+    }
+
+    /// @notice The queue must EXIST for the trancheAsset: an unregistered asset
+    ///         has no `maxPremium` to bound the ladder against.
+    function test_constructor_rejectsNonexistentQueue() public {
+        LqBidderVault.Params memory p = _baseParams();
+        p.trancheAsset = bytes32("no-queue-here");
+        vm.expectRevert(LqBidderVault.BadLadder.selector);
+        new LqBidderVault(p);
+    }
+
+    /// @notice `auctionStartMultWad` is CAP-bounded (WAD < m <= 2·WAD): a <=1x
+    ///         start fills instantly at zero premium; too high stalls discovery.
+    function test_constructor_rejectsBadAuctionStartMult() public {
+        LqBidderVault.Params memory pLow = _baseParams();
+        pLow.auctionStartMultWad = 1e18; // == WAD, not strictly above
+        vm.expectRevert(LqBidderVault.BadLadder.selector);
+        new LqBidderVault(pLow);
+
+        LqBidderVault.Params memory pHigh = _baseParams();
+        pHigh.auctionStartMultWad = 2e18 + 1; // above 2·WAD
+        vm.expectRevert(LqBidderVault.BadLadder.selector);
+        new LqBidderVault(pHigh);
+    }
+
+    /// @notice `auctionDuration` is CAP-bounded to [1 hours, 3 days]: too short
+    ///         routes everything in-kind; too long locks collateral out of the
+    ///         swap crank for a whole stress episode.
+    function test_constructor_rejectsBadAuctionDuration() public {
+        LqBidderVault.Params memory pShort = _baseParams();
+        pShort.auctionDuration = 1 hours - 1;
+        vm.expectRevert(LqBidderVault.BadLadder.selector);
+        new LqBidderVault(pShort);
+
+        LqBidderVault.Params memory pLong = _baseParams();
+        pLong.auctionDuration = 3 days + 1;
+        vm.expectRevert(LqBidderVault.BadLadder.selector);
+        new LqBidderVault(pLong);
     }
 
     // ================================================================
@@ -1030,7 +623,7 @@ contract LqBidderVaultTest is TransmuterTest {
     }
 
     // ================================================================
-    // protocol % paid + recorded on realized gain
+    // protocol % paid + recorded on realized gain — there is NONE
     // ================================================================
 
     /// @notice An LQ bidder takes NO protocol fee — `settleProtocolPayment` was
@@ -1066,7 +659,484 @@ contract LqBidderVaultTest is TransmuterTest {
         assertEq(vault.trancheAsset(), ASSET);
         assertEq(vault.junior(), false);
         assertEq(vault.totalWeight(), 1e18);
-        // No owner/guardian/setter exists — the ladder and tranche are fixed
-        // for the life of the contract.
+        // The static ladder + auction curve are fixed for the life of the
+        // contract — no owner/guardian/setter exists to move them.
+        assertEq(vault.lowestTier(), 1, "lowest rung anchors the sale floor");
+        assertEq(vault.auctionStartMultWad(), 13e17, "kick multiplier immutable");
+        assertEq(vault.auctionDuration(), 1 days, "decay window immutable");
+    }
+
+    // ================================================================
+    // Swap crank (compound) + frozen-split claim roll
+    // ================================================================
+
+    /// @dev Harness on q2 (maxPremium 10) with ladder {1,2}; lowest rung 1. The
+    ///      constructor seeds it with 1000e18 of "won" collateral to sell/auction.
+    function _harness() internal returns (LqBidderVaultHarness h) {
+        uint256[] memory t = new uint256[](2);
+        uint256[] memory w = new uint256[](2);
+        t[0] = 1;
+        t[1] = 2;
+        w[0] = 6e17;
+        w[1] = 4e17;
+        h = new LqBidderVaultHarness(
+            LqBidderVault.Params({
+                transmuter: address(tr),
+                cdt: address(cdt),
+                trancheAsset: ASSET,
+                junior: false,
+                registry: address(0),
+                liqQueue: address(q2),
+                sellRouter: address(sellRouter),
+                crankFeeBps: 300,
+                auctionStartMultWad: 13e17,
+                auctionDuration: 1 days,
+                name: "h",
+                symbol: "h",
+                tiers: t,
+                weights: w
+            })
+        );
+        vm.prank(OWNER);
+        coll.mint(address(h), 1_000e18);
+    }
+
+    function _harnessDeposit(LqBidderVaultHarness h, address u, uint256 amt) internal {
+        vm.startPrank(u);
+        cdt.approve(address(h), amt);
+        h.deposit(amt, u);
+        vm.stopPrank();
+    }
+
+    /// @dev Accrue the harness's free collateral to holders of record via the
+    ///      NEW in-kind path: kick an auction into an unsellable market, let it
+    ///      run its whole window unfilled, then hand the remainder to holders.
+    ///      This replaces the deleted `noProfitableTier()`-triggered accrual.
+    function _parkAndAccrue(LqBidderVaultHarness h) internal {
+        v3.setOutBps(8_000); // 20% slippage: nobody clears the floor, no take lands
+        h.kickAuction();
+        skip(h.auctionDuration() + 1); // price walked start→floor with no fill
+        h.distributeInKind();
+    }
+
+    /// @notice Swap crank SUCCESS: proceeds net of the gain-basis fee compound
+    ///         into the tranche. Fee = out·L/(100+L)·bps — of the PREMIUM SHARE
+    ///         at the LOWEST rung, never gross: at low tiers a gross-basis fee
+    ///         exceeds the entire gain (fee on turnover), which the simulation
+    ///         showed turns the vault NAV-negative.
+    function test_compound_sellsAndCompoundsWithGainBasisFee() public {
+        LqBidderVaultHarness h = _harness();
+        _harnessDeposit(h, ALICE, 1_000e18);
+        v3.setOutBps(9_950); // 0.5% slippage clears the tier-1 floor (100/101)
+        uint256 stakeBefore = tr.userTranches(address(h), ASSET, false);
+        uint256 navBefore = h.totalAssets();
+
+        address cranker = address(0xC7A17);
+        vm.prank(cranker);
+        (uint256 compounded, uint256 fee) = h.compound();
+
+        uint256 out = 995e18; // 1000 collateral at 0.5% slippage, 1:1 oracle
+        uint256 wantFee = ((out * 1) / 101) * 300 / 10_000; // gain-basis, lowest rung 1
+        assertEq(fee, wantFee, "fee = 3% of the premium share only");
+        assertEq(cdt.balanceOf(cranker), wantFee, "cranker paid in CDT");
+        assertEq(compounded, out - wantFee, "net proceeds compounded");
+        assertEq(tr.userTranches(address(h), ASSET, false) - stakeBefore, out - wantFee, "net STAKED into the tranche");
+        assertGt(h.totalAssets(), navBefore, "NAV grew - the fill round-trip closed");
+        assertEq(coll.balanceOf(address(h)), 0, "collateral consumed");
+    }
+
+    /// @notice Swap crank HELD (sale fails below the floor): NO fee — else a bot
+    ///         spam-cranks through a bad-liquidity window bleeding the vault —
+    ///         and nothing accrues. With the ratchet deleted a failed sale has
+    ///         ZERO state effect: the collateral is simply held for a later retry
+    ///         (or the auction leg).
+    function test_compound_holdsWithoutFeeOnFailedSale() public {
+        LqBidderVaultHarness h = _harness();
+        _harnessDeposit(h, ALICE, 1_000e18);
+        v3.setOutBps(9_700); // 3% slippage < the tier-1 floor (100/101) → refused
+
+        address cranker = address(0xC7A19);
+        vm.prank(cranker);
+        (uint256 compounded, uint256 fee) = h.compound();
+        assertEq(compounded + fee, 0, "no value moved, no fee");
+        assertEq(h.totalPendingCollateral(), 0, "nothing accrued on a bare failure");
+        assertEq(coll.balanceOf(address(h)), 1_000e18, "collateral held, not dumped");
+        assertEq(cdt.balanceOf(cranker), 0, "cranker earned nothing");
+        // Spam: repeat cranks stay free.
+        vm.prank(cranker);
+        (, uint256 fee2) = h.compound();
+        assertEq(fee2, 0, "spam cranking earns nothing");
+    }
+
+    /// @notice The yBOLD-#146 SIBLING REGRESSION. Auction-escrowed collateral
+    ///         sits in the vault's balance while a take may land any block, so
+    ///         `compound()` must NEVER re-sell it (double-sell). It sells ONLY
+    ///         the free lot — `balanceOf − totalPendingCollateral − auctionAmount`.
+    function test_compound_doesNotSellAuctionEscrowedCollateral_ybold146() public {
+        _deposit(ALICE, 1_000e18); // establishes a tranche to compound into
+        // Won lot X escrowed by a kick.
+        vm.prank(OWNER);
+        coll.mint(address(vault), 1_000e18);
+        vault.kickAuction();
+        assertEq(vault.auctionAmount(), 1_000e18, "X escrowed");
+
+        // A second lot Y arrives AFTER the kick and is freely sellable.
+        vm.prank(OWNER);
+        coll.mint(address(vault), 400e18);
+        uint256 balBefore = coll.balanceOf(address(vault)); // X + Y
+        v3.setOutBps(9_950);
+
+        vault.compound();
+
+        assertEq(vault.auctionAmount(), 1_000e18, "auction escrow untouched (never double-sold)");
+        assertEq(balBefore - coll.balanceOf(address(vault)), 400e18, "compound sold ONLY the free lot Y");
+    }
+
+    // ================================================================
+    // Dutch-auction crank leg (owner ruling 2026-09-02, HP-A15)
+    // ================================================================
+
+    /// @notice KICK → TAKE happy path. Mint won collateral, kick, take the full
+    ///         lot at mid-decay: the taker pays the quoted cost in CDT and gets
+    ///         the collateral, the KICKER earns the crank fee in CDT, and the net
+    ///         compounds straight into the tranche.
+    function test_auction_kickTakeFullLotCompoundsNet() public {
+        _deposit(ALICE, 1_000e18);
+        vm.prank(OWNER);
+        coll.mint(address(vault), 1_000e18);
+
+        uint256 stakeBefore = tr.userTranches(address(vault), ASSET, false);
+        address KICKER = address(0xC1C4);
+        vm.prank(KICKER);
+        vault.kickAuction();
+        assertEq(vault.auctionAmount(), 1_000e18, "escrowed the full lot");
+        assertEq(vault.auctionKicker(), KICKER, "kicker recorded");
+        assertTrue(vault.auctionActive(), "auction is live");
+
+        skip(12 hours); // mid-decay (duration 1 day)
+        uint256 amount = 1_000e18;
+        uint256 quote = vault.auctionQuote(amount);
+        assertGt(quote, 0, "positive quote at mid-decay");
+        uint256 kickerBefore = cdt.balanceOf(KICKER);
+
+        address TAKER = address(0x7A4E);
+        _fundCdt(TAKER, quote);
+        vm.startPrank(TAKER);
+        cdt.approve(address(vault), quote);
+        uint256 cost = vault.takeAuction(amount, quote);
+        vm.stopPrank();
+
+        assertEq(cost, quote, "charged exactly the quoted price (oracle 1:1: value == amount)");
+        assertEq(coll.balanceOf(TAKER), amount, "taker got the collateral");
+        assertEq(cdt.balanceOf(TAKER), 0, "taker spent exactly the cost");
+
+        uint256 wantFee = ((cost * 1) / 101) * 300 / 10_000; // lowest rung basis
+        assertEq(cdt.balanceOf(KICKER) - kickerBefore, wantFee, "kicker earned the fee in CDT");
+        assertEq(vault.auctionAmount(), 0, "lot fully taken");
+        assertEq(
+            tr.userTranches(address(vault), ASSET, false) - stakeBefore,
+            cost - wantFee,
+            "net entered the tranche"
+        );
+    }
+
+    /// @notice PRICE DECAY. At t=0 the multiplier equals `auctionStartMultWad`;
+    ///         it decays monotonically to the floor `100·WAD/(100+lowestTier)`
+    ///         — the SAME solvency floor the swap leg enforces — reached at
+    ///         expiry.
+    function test_auction_priceDecaysFromStartToFloor() public {
+        vm.prank(OWNER);
+        coll.mint(address(vault), 1_000e18);
+        vault.kickAuction();
+
+        uint256 floorMult = (uint256(1e18) * 100) / (100 + vault.lowestTier());
+        assertEq(vault.auctionPriceMultWad(), vault.auctionStartMultWad(), "t=0 starts at startMult");
+
+        skip(6 hours);
+        uint256 m1 = vault.auctionPriceMultWad();
+        skip(6 hours);
+        uint256 m2 = vault.auctionPriceMultWad();
+        assertLt(m1, vault.auctionStartMultWad(), "decayed below the start");
+        assertLt(m2, m1, "monotone decreasing between two sampled points");
+        assertGt(m2, floorMult, "still above the floor before expiry");
+
+        skip(vault.auctionDuration()); // now past expiry
+        assertEq(vault.auctionPriceMultWad(), floorMult, "at/after expiry the price IS the sale floor");
+        assertEq(floorMult, (uint256(100e18)) / 101, "floor == 100*WAD/(100+lowestTier)");
+    }
+
+    /// @notice TAKE reverts: inactive before a kick, bad amounts, cost>maxCost,
+    ///         and inactive again after expiry.
+    function test_auction_takeReverts() public {
+        address TAKER = address(0x7A4E);
+        _fundCdt(TAKER, 10_000e18);
+        vm.prank(TAKER);
+        cdt.approve(address(vault), type(uint256).max);
+
+        // Before any kick.
+        vm.prank(TAKER);
+        vm.expectRevert(LqBidderVault.AuctionInactive.selector);
+        vault.takeAuction(1e18, type(uint256).max);
+
+        vm.prank(OWNER);
+        coll.mint(address(vault), 1_000e18);
+        vault.kickAuction();
+
+        // amount 0, and amount > auctionAmount.
+        vm.prank(TAKER);
+        vm.expectRevert(LqBidderVault.AuctionBadTake.selector);
+        vault.takeAuction(0, type(uint256).max);
+        vm.prank(TAKER);
+        vm.expectRevert(LqBidderVault.AuctionBadTake.selector);
+        vault.takeAuction(1_000e18 + 1, type(uint256).max);
+
+        // cost > maxCost.
+        uint256 quote = vault.auctionQuote(1_000e18);
+        vm.prank(TAKER);
+        vm.expectRevert(LqBidderVault.AuctionBadTake.selector);
+        vault.takeAuction(1_000e18, quote - 1);
+
+        // After expiry the auction is inactive.
+        skip(vault.auctionDuration() + 1);
+        vm.prank(TAKER);
+        vm.expectRevert(LqBidderVault.AuctionInactive.selector);
+        vault.takeAuction(1_000e18, type(uint256).max);
+    }
+
+    /// @notice KICK reverts: nothing free, a dust lot below the oracle-value
+    ///         gate, and while an auction is already active.
+    function test_auction_kickReverts() public {
+        // No free collateral.
+        vm.expectRevert(LqBidderVault.NothingToAuction.selector);
+        vault.kickAuction();
+
+        // Dust lot: 1e14 oracle value < MIN_KICK_VALUE (1e15).
+        vm.prank(OWNER);
+        coll.mint(address(vault), 1e14);
+        vm.expectRevert(LqBidderVault.NothingToAuction.selector);
+        vault.kickAuction();
+
+        // A real lot kicks; a second kick while active reverts.
+        vm.prank(OWNER);
+        coll.mint(address(vault), 1_000e18);
+        vault.kickAuction();
+        vm.expectRevert(LqBidderVault.AuctionActive.selector);
+        vault.kickAuction();
+    }
+
+    /// @notice The take fee goes to the KICKER, never the taker or caller (the
+    ///         taker's profit is the fill itself — they need no incentive).
+    function test_auction_feeGoesToKickerNotTaker() public {
+        _deposit(ALICE, 1_000e18);
+        vm.prank(OWNER);
+        coll.mint(address(vault), 1_000e18);
+
+        address KICKER = address(0xC1C4);
+        vm.prank(KICKER);
+        vault.kickAuction();
+
+        skip(3 hours);
+        uint256 amount = 1_000e18;
+        uint256 quote = vault.auctionQuote(amount);
+
+        address TAKER = address(0x7A4E);
+        _fundCdt(TAKER, quote);
+        uint256 takerBefore = cdt.balanceOf(TAKER);
+        vm.startPrank(TAKER);
+        cdt.approve(address(vault), quote);
+        uint256 cost = vault.takeAuction(amount, quote);
+        vm.stopPrank();
+
+        uint256 wantFee = ((cost * 1) / 101) * 300 / 10_000;
+        assertEq(cdt.balanceOf(KICKER), wantFee, "kicker (not taker) earns the crank fee");
+        assertEq(takerBefore - cdt.balanceOf(TAKER), cost, "taker paid exactly cost, earned no fee");
+    }
+
+    /// @notice An EXPIRED, unfilled auction's lot returns to the free pool the
+    ///         next time a crank touches it: `compound()` re-sells it. Once that
+    ///         has swept the lot, `distributeInKind()` LOSES THE RACE (the lot is
+    ///         gone) and reverts — the three post-expiry options compete honestly.
+    function test_auction_expiredLotResoldByCompoundThenDistributeLosesRace() public {
+        _deposit(ALICE, 1_000e18);
+        vm.prank(OWNER);
+        coll.mint(address(vault), 1_000e18);
+        vault.kickAuction();
+        skip(vault.auctionDuration() + 1); // expires unfilled
+
+        v3.setOutBps(9_950); // now sellable
+        uint256 stakeBefore = tr.userTranches(address(vault), ASSET, false);
+        vault.compound(); // sweeps the expired lot to free, then sells + compounds it
+        assertEq(vault.auctionAmount(), 0, "expired lot swept out of the auction");
+        assertGt(tr.userTranches(address(vault), ASSET, false), stakeBefore, "resold + compounded");
+
+        // The lot is gone: distributeInKind now reverts (lost the race).
+        vm.expectRevert(LqBidderVault.AuctionInactive.selector);
+        vault.distributeInKind();
+    }
+
+    /// @notice `distributeInKind` reverts while the auction is ACTIVE, and when
+    ///         there is no auction at all (`auctionAmount == 0`). Fresh winnings
+    ///         can never be forced in-kind — a full auction must run and fail.
+    function test_distributeInKind_reverts() public {
+        _deposit(ALICE, 1_000e18);
+
+        // No auction at all.
+        vm.expectRevert(LqBidderVault.AuctionInactive.selector);
+        vault.distributeInKind();
+
+        // Active auction.
+        vm.prank(OWNER);
+        coll.mint(address(vault), 1_000e18);
+        vault.kickAuction();
+        vm.expectRevert(LqBidderVault.AuctionActive.selector);
+        vault.distributeInKind();
+    }
+
+    /// @notice PARTIAL take, then expiry, then `distributeInKind` of the leftover
+    ///         accrues the remainder to holders of record at the frozen split;
+    ///         the fee is paid to the caller in collateral on the LOWEST-rung
+    ///         basis.
+    function test_auction_partialTakeThenExpiryDistributesRemainder() public {
+        _deposit(ALICE, 1_000e18);
+        vm.prank(OWNER);
+        coll.mint(address(vault), 1_000e18);
+        vault.kickAuction();
+
+        skip(6 hours);
+        uint256 half = 500e18;
+        uint256 quote = vault.auctionQuote(half);
+        address TAKER = address(0x7A4E);
+        _fundCdt(TAKER, quote);
+        vm.startPrank(TAKER);
+        cdt.approve(address(vault), quote);
+        vault.takeAuction(half, quote);
+        vm.stopPrank();
+        assertEq(vault.auctionAmount(), 500e18, "half of the lot remains");
+
+        skip(vault.auctionDuration()); // safely past expiry
+        uint256 supply = vault.totalSupply();
+        (uint256 amt, uint256 feePaid) = vault.distributeInKind();
+
+        uint256 wantFee = ((uint256(500e18) * 1) / 101) * 300 / 10_000; // lowest rung basis
+        assertEq(feePaid, wantFee, "fee on the remainder at the lowestTier basis");
+        assertEq(amt, 500e18 - wantFee, "remainder accrued to holders");
+        assertEq(vault.totalPendingCollateral(), amt, "earmarked for holders of record");
+        assertEq(vault.accClaimPerShareWad(), (amt * 1e18) / supply, "frozen per-share split");
+        assertEq(vault.auctionAmount(), 0, "auction closed");
+    }
+
+    /// @notice In-kind accrual on an EXPIRED-UNFILLED auction: the price walked
+    ///         start→floor and nobody took (revealed-price evidence that even the
+    ///         floor doesn't clear), so `distributeInKind()` hands the remainder
+    ///         to the holders of record at a frozen split — cranker paid in
+    ///         COLLATERAL, same gain basis. Replaces the deleted
+    ///         `noProfitableTier()`-triggered accrual.
+    function test_distributeInKind_accruesExpiredAuctionAtFrozenSplit() public {
+        LqBidderVaultHarness h = _harness();
+        _harnessDeposit(h, ALICE, 1_000e18);
+
+        v3.setOutBps(8_000); // market can't clear the floor; the auction runs unfilled
+        address cranker = address(0xC7A18);
+        h.kickAuction();
+        skip(h.auctionDuration() + 1);
+
+        vm.prank(cranker);
+        (uint256 amt, uint256 fee) = h.distributeInKind();
+
+        // lowest rung == 1: fee = rem·L/(100+L) · crankFeeBps/10_000 = rem·1/101·300/10_000
+        uint256 wantFee = ((uint256(1_000e18) * 1) / 101) * 300 / 10_000;
+        assertEq(fee, wantFee, "collateral fee on accrual (lowestTier basis)");
+        assertEq(coll.balanceOf(cranker), wantFee, "cranker paid in COLLATERAL");
+        uint256 wantAmt = 1_000e18 - wantFee;
+        assertEq(amt, wantAmt, "remainder accrued");
+        assertEq(h.totalPendingCollateral(), wantAmt, "earmarked for holders");
+        assertEq(h.accClaimPerShareWad(), (wantAmt * 1e18) / h.totalSupply(), "frozen per-share split");
+        assertEq(h.auctionAmount(), 0, "auction closed");
+    }
+
+    // ================================================================
+    // Frozen-split claim roll (accrual now sourced from the auction leg)
+    // ================================================================
+
+    /// @notice OVERCLAIM GUARD: a depositor arriving AFTER an accrual gets none
+    ///         of it; the holder of record gets all of it. This is the property
+    ///         the whole accumulator exists for.
+    function test_claims_newDepositorCannotClaimPriorAccrual() public {
+        LqBidderVaultHarness h = _harness();
+        _harnessDeposit(h, ALICE, 1_000e18);
+        _parkAndAccrue(h); // accrues to ALICE alone
+        uint256 amt = h.totalPendingCollateral();
+
+        _harnessDeposit(h, BOB, 1_000e18); // BOB arrives AFTER
+
+        vm.prank(BOB);
+        vm.expectRevert(LqBidderVault.NothingToClaim.selector);
+        h.claimPending(false);
+
+        vm.prank(ALICE);
+        (uint256 got,) = h.claimPending(false);
+        // Settlement floors at 1e9-wei granularity (supply 1e27 vs WAD scaling);
+        // dust stays earmarked forever — never overpaid.
+        assertLe(got, amt, "never overpays");
+        assertApproxEqAbs(got, amt, 1e9 + 1, "holder of record takes the whole accrual");
+        assertEq(coll.balanceOf(ALICE), got, "raw collateral delivered");
+    }
+
+    /// @notice TRANSFER-SAFETY: settling inside `_update` means entitlement
+    ///         follows whoever held at accrual — a transfer moves FUTURE accrual
+    ///         to the receiver but never the past.
+    function test_claims_transferDoesNotMoveEarnedAccrual() public {
+        LqBidderVaultHarness h = _harness();
+        _harnessDeposit(h, ALICE, 1_000e18);
+        _parkAndAccrue(h);
+        uint256 epoch1 = h.totalPendingCollateral();
+
+        // NB: cache the balance BEFORE the prank — `h.balanceOf` in the arg
+        // list is itself a call and would consume the prank.
+        uint256 aliceBal = h.balanceOf(ALICE);
+        vm.prank(ALICE);
+        h.transfer(BOB, aliceBal); // settles BOTH sides first
+
+        vm.prank(OWNER);
+        coll.mint(address(h), 1_000e18); // second lot arrives
+        _parkAndAccrue(h);
+        uint256 epoch2 = h.totalPendingCollateral() - epoch1;
+
+        vm.prank(ALICE);
+        (uint256 aGot,) = h.claimPending(false);
+        vm.prank(BOB);
+        (uint256 bGot,) = h.claimPending(false);
+        assertApproxEqAbs(aGot, epoch1, 1e9 + 1, "ALICE keeps what accrued while SHE held");
+        assertApproxEqAbs(bGot, epoch2, 1e9 + 1, "BOB gets only what accrued after the transfer");
+        assertLe(aGot + bGot, epoch1 + epoch2, "conservation: floor dust never overpays");
+    }
+
+    /// @notice CLAIM-AS-SHARES: the claimant's slice sells through the floored
+    ///         path and mints shares at the PRE-deposit rate — compounding
+    ///         recovered for them personally, zero dilution for anyone else.
+    function test_claims_rollIntoSharesWithoutDilutingOthers() public {
+        LqBidderVaultHarness h = _harness();
+        _harnessDeposit(h, ALICE, 1_000e18);
+        _harnessDeposit(h, BOB, 1_000e18);
+        _parkAndAccrue(h);
+
+        // Conditions recover; BOB rolls his half into shares.
+        v3.setOutBps(9_950);
+        uint256 bobSharesBefore = h.balanceOf(BOB);
+        uint256 aliceValueBefore = h.previewRedeem(h.balanceOf(ALICE));
+        vm.prank(BOB);
+        (, uint256 minted) = h.claimPending(true);
+        assertGt(minted, 0, "shares minted for the claimant");
+        assertEq(h.balanceOf(BOB) - bobSharesBefore, minted, "minted to BOB");
+        assertGe(h.previewRedeem(h.balanceOf(ALICE)), aliceValueBefore, "ALICE not diluted");
+
+        // While the market is bad again, a swap-roll REVERTS whole rather than
+        // part-filling.
+        v3.setOutBps(8_000);
+        vm.prank(ALICE);
+        vm.expectRevert(LqBidderVault.ClaimSwapFailed.selector);
+        h.claimPending(true);
+        vm.prank(ALICE);
+        h.claimPending(false); // escape hatch always works
     }
 }

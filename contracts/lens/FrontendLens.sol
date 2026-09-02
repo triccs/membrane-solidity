@@ -59,6 +59,34 @@ interface IAuctionViews {
         returns (bytes32 auctionAssetDenom, uint256 auctionAssetAmount, uint64 auctionStartTime, bool exists);
 }
 
+/// @title  ICuratorRegistryViews
+/// @notice Minimal read slice of `contracts/CuratorRegistry.sol`. `allVaults`
+///         is the auto-generated getter for the public `address[]`
+///         (CuratorRegistry.sol:226) that `list()` appends to
+///         (CuratorRegistry.sol:364); `allVaultsLength`
+///         (CuratorRegistry.sol:650-652) is its length view. There is NO
+///         de-list path in the registry, so the pair is the canonical
+///         enumeration of every vault ever listed.
+interface ICuratorRegistryViews {
+    function allVaults(uint256 index) external view returns (address);
+    function allVaultsLength() external view returns (uint256);
+}
+
+/// @title  ICuratorVaultViews
+/// @notice Minimal read slice of `contracts/vaults/CuratorVault.sol` for the
+///         lender withdrawal-capacity panel. `totalAssets`
+///         (CuratorVault.sol:317, ERC-4626) is the full claim base;
+///         `instantLiquidity` (CuratorVault.sol:580) is idle + CDT buffer +
+///         Σ `_venueMaxWithdraw(venue)` over the withdraw queue
+///         (CuratorVault.sol:880-888) — i.e. what a lender can pull THIS
+///         block; `bufferBalance` (CuratorVault.sol:588) is the CDT buffer
+///         component alone.
+interface ICuratorVaultViews {
+    function totalAssets() external view returns (uint256);
+    function instantLiquidity() external view returns (uint256);
+    function bufferBalance() external view returns (uint256);
+}
+
 /// @title  ILtvDiscoSkinViews
 /// @notice Minimal read slice of `contracts/LtvDisco.sol` for the HP-40
 ///         skin-in-the-game metric (W5). `backingDeposits` is the auto-generated
@@ -107,6 +135,9 @@ interface ILtvDiscoSkinViews {
 ///           - supply cap/live  Cdp.supplyCaps[idx]               (Cdp.sol:214-219)
 ///           - onboarding ..... Collateral.isAssetInOnboarding    (Collateral.sol:323)
 ///           - fee auctions ... Auction.feeAuctions(denom)        (Auction.sol:215)
+///           - borrowed ....... Cdp.supplyCaps[idx].debt_total    (Cdp.sol:214-219)
+///           - vault set ...... CuratorRegistry.allVaults[]       (CuratorRegistry.sol:226, 650)
+///           - vault liquidity  CuratorVault.instantLiquidity()   (CuratorVault.sol:580)
 contract FrontendLens {
     // -----------------------------------------------------------------
     // Immutables — the contracts this lens reads
@@ -158,6 +189,37 @@ contract FrontendLens {
         bytes32 denom;
         uint256 amount;
         uint64 startTime;
+    }
+
+    /// @notice Raw per-collateral borrow-utilization INPUTS. Additive companion
+    ///         to `CollateralParams`, which surfaces `supplyCap`/`currentSupply`
+    ///         but omits `debt_total` — the numerator the frontend needs.
+    /// @dev    Deliberately NO ratio field: the repo convention (see
+    ///         Transmuter.sol:3085, "Utilization is computed by the caller") is
+    ///         to return numerator and denominator and let the client divide, so
+    ///         no rounding mode is baked into the read surface. The two ratios
+    ///         the frontend builds from this row are
+    ///         `debtTotal / currentSupply` (borrow utilization of the deposited
+    ///         base) and `currentSupply / supplyCap` (cap headroom).
+    struct CollateralUtilization {
+        bytes32 denom;
+        uint256 currentSupply; // Cdp.supplyCaps[idx].current — deposited collateral
+        uint256 debtTotal; // Cdp.supplyCaps[idx].debt_total — principal borrowed against it
+        uint256 supplyCap; // Cdp.supplyCaps[idx].cap — the ceiling
+        bool supplyCapRegistered; // false ⇒ the three amounts above are all 0 by absence
+    }
+
+    /// @notice Lender withdrawal capacity for one CuratorVault.
+    /// @dev    `ok == false` ⇒ at least one of the three reads reverted and ALL
+    ///         three amounts are left at 0. A single sick vault must not poison
+    ///         the whole dashboard call, so the amounts are conservative-zero
+    ///         rather than partial (never over-states serveable liquidity).
+    struct VaultLiquidity {
+        address vault;
+        uint256 totalAssets; // ERC-4626 total claim base (CuratorVault.sol:317)
+        uint256 instantLiquidity; // serveable THIS block (CuratorVault.sol:580)
+        uint256 bufferBalance; // CDT buffer component (CuratorVault.sol:588)
+        bool ok; // all three reads succeeded
     }
 
     // -----------------------------------------------------------------
@@ -242,6 +304,76 @@ contract FrontendLens {
             p.supplyCapRegistered = true;
             p.supplyCap = cap;
             p.currentSupply = current;
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Borrow utilization
+    // -----------------------------------------------------------------
+
+    /// @notice Raw borrow-utilization inputs for every registered asset in
+    ///         `Collateral.assetList()`: deposited base, principal borrowed
+    ///         against it, and the cap. One call to rebuild the frontend's
+    ///         per-collateral utilization bars.
+    /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded
+    ///         from parity audits.
+    ///
+    ///         ADDITIVE: `getAllCollateralParams` is unchanged. It surfaces
+    ///         `supplyCap`/`currentSupply` but NOT `debt_total`, which is why
+    ///         the app could not compute borrow utilization; this view adds the
+    ///         missing numerator without touching the existing ABI.
+    ///
+    ///         Utilization is computed by the CALLER (Transmuter.sol:3085
+    ///         convention) — nothing is divided on-chain.
+    ///
+    ///         GAS: O(N) with 2 external `view` hops per asset. `assetList` is
+    ///         bounded to ≈50 assets (Collateral.sol:72-74); use
+    ///         `getCollateralUtilizationRange` to page at large N.
+    function getCollateralUtilization() external view returns (CollateralUtilization[] memory out) {
+        bytes32[] memory denoms = collateral.assetList();
+        out = new CollateralUtilization[](denoms.length);
+        for (uint256 i = 0; i < denoms.length; i++) {
+            out[i] = _utilizationFor(denoms[i]);
+        }
+    }
+
+    /// @notice Paginated variant of `getCollateralUtilization`. Reads
+    ///         `[start, start + count)` clamped to `assetList().length`.
+    /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded
+    ///         from parity audits. Same pagination idiom as
+    ///         `getCollateralParamsRange`: `start >= n` ⇒ empty array, an
+    ///         overrunning `count` clamps to the end (never reverts).
+    function getCollateralUtilizationRange(uint256 start, uint256 count)
+        external
+        view
+        returns (CollateralUtilization[] memory out)
+    {
+        bytes32[] memory denoms = collateral.assetList();
+        uint256 n = denoms.length;
+        if (start >= n) return new CollateralUtilization[](0);
+        uint256 end = start + count;
+        if (end > n) end = n;
+        out = new CollateralUtilization[](end - start);
+        for (uint256 i = start; i < end; i++) {
+            out[i - start] = _utilizationFor(denoms[i]);
+        }
+    }
+
+    /// @dev Assemble the utilization row for one already-registered `denom`.
+    ///      An unregistered supply cap (`supplyCapIndex == 0`) leaves all three
+    ///      amounts at 0 with `supplyCapRegistered == false`, so the client can
+    ///      tell "no cap row" from "cap row reading zero".
+    function _utilizationFor(bytes32 denom) internal view returns (CollateralUtilization memory u) {
+        u.denom = denom;
+
+        // Supply cap: `supplyCapIndex` is 1-based (0 ⇒ unregistered).
+        uint256 idx = cdp.supplyCapIndex(denom);
+        if (idx != 0) {
+            (, uint256 cap, uint256 current, uint256 debtTotal) = cdp.supplyCaps(idx - 1);
+            u.supplyCapRegistered = true;
+            u.currentSupply = current;
+            u.debtTotal = debtTotal;
+            u.supplyCap = cap;
         }
     }
 
@@ -356,6 +488,110 @@ contract FrontendLens {
         }
         // Floor division ⇒ understatement-safe (never over-reports skin).
         skinRatioWad = managedTvl == 0 ? 0 : (ownCapital * 1e18) / managedTvl;
+    }
+
+    // -----------------------------------------------------------------
+    // Lender withdrawal capacity (CuratorVault)
+    // -----------------------------------------------------------------
+
+    /// @notice Withdrawal capacity for every vault the CuratorRegistry has
+    ///         listed: total claim base, instantly-serveable liquidity, and the
+    ///         CDT buffer inside it. One call to rebuild the frontend's lender
+    ///         "can I exit?" panel.
+    /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded
+    ///         from parity audits.
+    ///
+    ///         `registry` is passed per-call rather than wired as a fourth
+    ///         immutable — same convention as `managerSkin(disco, manager)`
+    ///         above. This keeps the 3-arg constructor (and therefore the
+    ///         deployed ABI / `script/DeployFullSystem.s.sol:667`) untouched.
+    ///
+    ///         Enumeration source: `CuratorRegistry.allVaults` /
+    ///         `allVaultsLength` (CuratorRegistry.sol:226, 650-652). `list()`
+    ///         appends (CuratorRegistry.sol:364) and the registry has NO
+    ///         de-list path, so the array is the complete listed set — entries
+    ///         are never reordered or removed, which makes the pagination
+    ///         indices below stable.
+    ///
+    ///         GAS: O(V) with 3 external `view` hops per vault, and
+    ///         `totalAssets`/`instantLiquidity` each walk the vault's withdraw
+    ///         queue. Use `getVaultLiquidityRange` to page.
+    function getVaultLiquidity(address registry) external view returns (VaultLiquidity[] memory out) {
+        ICuratorRegistryViews r = ICuratorRegistryViews(registry);
+        uint256 n = r.allVaultsLength();
+        out = new VaultLiquidity[](n);
+        for (uint256 i = 0; i < n; i++) {
+            out[i] = _vaultLiquidityFor(r.allVaults(i));
+        }
+    }
+
+    /// @notice Paginated variant of `getVaultLiquidity`. Reads
+    ///         `[start, start + count)` clamped to `allVaultsLength()`.
+    /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded
+    ///         from parity audits. Same pagination idiom as
+    ///         `getCollateralParamsRange`: `start >= n` ⇒ empty array, an
+    ///         overrunning `count` clamps to the end (never reverts).
+    function getVaultLiquidityRange(address registry, uint256 start, uint256 count)
+        external
+        view
+        returns (VaultLiquidity[] memory out)
+    {
+        ICuratorRegistryViews r = ICuratorRegistryViews(registry);
+        uint256 n = r.allVaultsLength();
+        if (start >= n) return new VaultLiquidity[](0);
+        uint256 end = start + count;
+        if (end > n) end = n;
+        out = new VaultLiquidity[](end - start);
+        for (uint256 i = start; i < end; i++) {
+            out[i - start] = _vaultLiquidityFor(r.allVaults(i));
+        }
+    }
+
+    /// @notice Withdrawal capacity for an explicit vault set — for clients that
+    ///         already know the addresses (or want a subset) and would rather
+    ///         not pay for the registry walk.
+    /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded
+    ///         from parity audits. No registry membership check is performed:
+    ///         a non-vault address simply comes back with `ok == false`.
+    function getVaultLiquidityFor(address[] calldata vaults) external view returns (VaultLiquidity[] memory out) {
+        out = new VaultLiquidity[](vaults.length);
+        for (uint256 i = 0; i < vaults.length; i++) {
+            out[i] = _vaultLiquidityFor(vaults[i]);
+        }
+    }
+
+    /// @dev Read one vault's capacity triple, guarded. Follows the house
+    ///      try/catch convention for foreign-contract view reads
+    ///      (CuratorVault.sol:819-838, CuratorRegistry.sol:782-789): revert ⇒
+    ///      conservative 0, never a bubbled failure. All three reads are
+    ///      all-or-nothing so a partial row can never be mistaken for a real
+    ///      one — `ok == false` means "unreadable", not "empty vault".
+    ///
+    ///      NOT gas-capped: unlike `DeploymentVaultBase.EXT_VIEW_GAS` (40k,
+    ///      sized for a single wrapper read) these views walk the vault's
+    ///      whole withdraw queue, so a cap would misreport healthy vaults as
+    ///      `ok == false`. This is an off-chain `eth_call` surface — no
+    ///      on-chain caller depends on it, so griefing has no target.
+    ///
+    ///      The code-length pre-check is NOT redundant with the try/catch: a
+    ///      call to a code-less address succeeds with empty returndata, and the
+    ///      ABI decode of that empty data reverts in THIS frame, outside the
+    ///      catch. Registry-sourced addresses are always contracts, but
+    ///      `getVaultLiquidityFor` takes caller-supplied ones.
+    function _vaultLiquidityFor(address vault) internal view returns (VaultLiquidity memory v) {
+        v.vault = vault;
+        if (vault.code.length == 0) return v; // ok stays false
+        ICuratorVaultViews cv = ICuratorVaultViews(vault);
+        try cv.totalAssets() returns (uint256 ta) {
+            try cv.instantLiquidity() returns (uint256 il) {
+                try cv.bufferBalance() returns (uint256 bb) {
+                    v.totalAssets = ta;
+                    v.instantLiquidity = il;
+                    v.bufferBalance = bb;
+                    v.ok = true;
+                } catch {}
+            } catch {}
+        } catch {}
     }
 
     /// @dev Linear membership test over a small bounded array.

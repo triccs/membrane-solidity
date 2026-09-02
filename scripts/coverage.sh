@@ -14,4 +14,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 forge clean
-exec forge coverage --ir-minimum --no-match-coverage 'test/|script/' "$@"
+# COVERAGE=true lets production-codegen-specific pins (gas pins in
+# test/DeploymentVault/Recall.t.sol, the factory EIP-170 pin in
+# test/RuleVaultFactory.t.sol) skip themselves — --ir-minimum's optimizer-off
+# instrumented codegen invalidates those measurements. They stay enforced in
+# the plain `forge test` job.
+export COVERAGE=true
+# --skip: the two monolithic deploy scripts overflow the Yul stack under
+# coverage instrumentation ("stack too deep" even with --ir-minimum). They are
+# already excluded from the REPORT by --no-match-coverage and are gated by
+# their own CI step (the deploy-conformance sims), so skipping their
+# COMPILATION here weakens nothing. Keep in sync with the foundry.yml
+# coverage step.
+exec forge coverage --ir-minimum --no-match-coverage 'test/|script/' \
+  --skip DeployLiquidationCore.s.sol DeployFullSystem.s.sol "$@"

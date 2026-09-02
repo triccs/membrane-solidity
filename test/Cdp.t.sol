@@ -6,7 +6,6 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {Cdp, IOracleMin} from "../contracts/Cdp.sol";
 import {CdpInternal} from "../contracts/lib/CdpInternal.sol";
-import {CdpFixedRate} from "../contracts/lib/CdpFixedRate.sol";
 import {Collateral, IDiscoOracle} from "../contracts/Collateral.sol";
 import {V3PoolSelector} from "../contracts/lib/V3PoolSelector.sol";
 import {Debt} from "../contracts/Debt.sol";
@@ -375,7 +374,9 @@ contract CdpTest is Test {
     bytes32 internal constant ATOM = bytes32("ATOM");
     bytes32 internal constant NEWASSET = bytes32("NEW");
 
-    function setUp() public {
+    // `virtual` so decimals-aware suites (SupplyCapDecimals.t.sol) can extend
+    // the fixture with non-18-decimal collateral.
+    function setUp() public virtual {
         // Genesis collateral (no onboarding window).
         Collateral.AssetParams[] memory genesis = new Collateral.AssetParams[](1);
         genesis[0].denom = ATOM;
@@ -1444,11 +1445,8 @@ contract CdpTest is Test {
 
         uint256 pid = _depositAtom(ALICE, 1_000e18);
 
-        CdpFixedRate.DebtSplit memory split;
-        split.pegVariable = 1e18; // 100% into the peg variable pool
-
         vm.prank(ALICE);
-        cdp.increaseDebt(pid, ATOM, 50e18, true, split);
+        cdp.increaseDebt(pid, ATOM, 50e18, true); // 100% into the peg variable pool
 
         assertEq(cdp.positionDebt(pid), 50e18, "peg debt counts toward total");
         assertGt(cdp.pegRateSegmentsLength(pid), 0, "peg segment created");
@@ -1460,124 +1458,6 @@ contract CdpTest is Test {
 
         assertEq(cdp.positionDebt(pid), 0, "peg debt fully repaid (impossible before fix)");
         assertEq(cdp.pegRateSegmentsLength(pid), 0, "peg segments drained");
-    }
-
-    /// @notice REGRESSION (H2): a position's rate-segment list is hard-capped so
-    ///         `liquidate()` (O(segments)) can never be pushed past the block
-    ///         gas limit into un-liquidatability. Fixed segments never merge, so
-    ///         pre-fix an owner could stack unbounded segments. Here we flood the
-    ///         peg fixed list up to the cap and prove the next borrow reverts.
-    function test_FixedSegments_H2_CappedPerPosition() public {
-        MockTransmuterPegSwap pegTm = new MockTransmuterPegSwap();
-        vm.prank(OWNER);
-        cdp.setTransmuterForPeg(address(pegTm));
-
-        uint256 pid = _depositAtom(ALICE, 10_000e18);
-
-        // Sizeable peg VARIABLE borrow: grows the denominator for the 20%
-        // fixed-rate aggregate cap AND lands as a single (merging) peg-variable
-        // segment. 400e18 variable ⇒ 20% cap ≥ ~92e18, well above the ~63e18 of
-        // tiny fixed segments stacked below.
-        CdpFixedRate.DebtSplit memory vsplit;
-        vsplit.pegVariable = 1e18;
-        vm.prank(ALICE);
-        cdp.increaseDebt(pid, ATOM, 400e18, true, vsplit);
-
-        uint256 max = cdp.MAX_RATE_SEGMENTS_PER_POSITION();
-
-        // Tiny peg 1-month FIXED borrows, each appends one non-merging segment.
-        // 1 variable segment already exists, so (max - 1) fixed borrows reach the
-        // cap exactly; total fixed (~63e18) stays far under the 20%-of-debt cap.
-        CdpFixedRate.DebtSplit memory fsplit;
-        fsplit.pegOneM = 1e18;
-        for (uint256 i = 0; i < max - 1; i++) {
-            vm.prank(ALICE);
-            cdp.increaseDebt(pid, ATOM, 1e18, true, fsplit);
-        }
-        assertEq(cdp.pegRateSegmentsLength(pid), max, "at the per-position segment cap");
-
-        // One more fixed borrow would exceed the cap → revert (no unbounded growth).
-        vm.prank(ALICE);
-        vm.expectRevert(abi.encodeWithSelector(Cdp.TooManyRateSegments.selector, max + 1, max));
-        cdp.increaseDebt(pid, ATOM, 1e18, true, fsplit);
-    }
-
-    /// @notice REGRESSION (H3): the global fixed-rate cap buckets must be
-    ///         RELEASED when a fixed segment is repaid early (before its natural
-    ///         expiry). Pre-fix the bucket only ratcheted up — the segment was
-    ///         popped from the position but the bucket never shrank — so phantom
-    ///         fixed debt accumulated until `fixedRateAggregateCapHolds`
-    ///         permanently blocked all fixed/peg-debt borrows.
-    function test_FixedSegment_H3_EarlyRepayReleasesCap() public {
-        MockTransmuterPegSwap pegTm = new MockTransmuterPegSwap();
-        vm.prank(OWNER);
-        cdp.setTransmuterForPeg(address(pegTm));
-
-        uint256 pid = _depositAtom(ALICE, 10_000e18);
-
-        // Variable borrow (denominator so the 20% fixed cap admits the fixed piece).
-        CdpFixedRate.DebtSplit memory vsplit;
-        vsplit.pegVariable = 1e18;
-        vm.prank(ALICE);
-        cdp.increaseDebt(pid, ATOM, 400e18, true, vsplit);
-
-        // Peg 1-month FIXED borrow → oneMonth bucket grows by 50e18.
-        CdpFixedRate.DebtSplit memory fsplit;
-        fsplit.pegOneM = 1e18;
-        vm.prank(ALICE);
-        cdp.increaseDebt(pid, ATOM, 50e18, true, fsplit);
-
-        (, CdpFixedRate.FixedRateCap memory capBefore,,) = cdp.fixedRateCaps();
-        assertEq(capBefore.amount, 50e18, "fixed bucket booked at borrow");
-
-        // Repay the whole position EARLY (before the segment's natural expiry).
-        uint256 debt = cdp.positionDebt(pid);
-        _mintAndApprove(ALICE, debt);
-        vm.prank(ALICE);
-        cdp.repay(pid, ALICE, debt, ATOM);
-
-        // H3: the bucket is released back to 0. Pre-fix it stayed at 50e18.
-        (, CdpFixedRate.FixedRateCap memory capAfter,,) = cdp.fixedRateCaps();
-        assertEq(capAfter.amount, 0, "H3: fixed cap released on early repay");
-    }
-
-    /// @notice REGRESSION (H4): the aggregate fixed-rate cap must be enforced
-    ///         against BASKET-WIDE debt, not the calling position's debt. The
-    ///         numerator (`fixedRateCaps.*.amount`) is basket-wide, so a
-    ///         per-position denominator wrongly blocks a small position while
-    ///         the largest position gates the shared pool. Rust checks
-    ///         `combined_breakdown(basket) ≤ 20% × basket.total_all_debt()`.
-    function test_FixedCap_H4_EnforcedBasketWideNotPerPosition() public {
-        MockTransmuterPegSwap pegTm = new MockTransmuterPegSwap();
-        vm.prank(OWNER);
-        cdp.setTransmuterForPeg(address(pegTm));
-
-        // Position A: 900 variable + 100 fixed (10% of its 1000 debt → under cap).
-        uint256 pidA = _depositAtom(ALICE, 10_000e18);
-        CdpFixedRate.DebtSplit memory vsplit;
-        vsplit.pegVariable = 1e18;
-        vm.prank(ALICE);
-        cdp.increaseDebt(pidA, ATOM, 900e18, true, vsplit);
-        CdpFixedRate.DebtSplit memory fsplit;
-        fsplit.pegOneM = 1e18;
-        vm.prank(ALICE);
-        cdp.increaseDebt(pidA, ATOM, 100e18, true, fsplit);
-
-        (, CdpFixedRate.FixedRateCap memory capA,,) = cdp.fixedRateCaps();
-        assertEq(capA.amount, 100e18, "global fixed booked from A");
-
-        // Position B: small debt. A 10e18 fixed slice is fine basket-wide
-        // (~110e18 of ~1110e18 total ≈ 10%) but exceeds 20% of B's OWN ~110e18
-        // debt — pre-fix this reverted FixedRateCapExceeded.
-        uint256 pidB = _depositAtom(BOB, 10_000e18);
-        vm.prank(BOB);
-        cdp.increaseDebt(pidB, ATOM, 100e18, true, vsplit); // peg-variable
-
-        vm.prank(BOB);
-        cdp.increaseDebt(pidB, ATOM, 10e18, true, fsplit); // must SUCCEED post-H4
-
-        (, CdpFixedRate.FixedRateCap memory capAfter,,) = cdp.fixedRateCaps();
-        assertEq(capAfter.amount, 110e18, "H4: B's fixed borrow admitted under the basket-wide cap");
     }
 
     // -----------------------------------------------------------------

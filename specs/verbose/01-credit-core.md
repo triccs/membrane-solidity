@@ -139,8 +139,9 @@ Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
 | `pendingBadDebt` | `uint256` | `0` | Cdp.sol:163. Accumulator for residual unabsorbed bad debt. Incremented and immediately drained inside `recordPendingBadDebt`. |
 | `_recalledDebtThisLiq` | `uint256` (private) | `0` | REMEDIATION (T3 venue-recall double-retire): per-`liquidate` accumulator of CDT recalled via the engine's Step-1.5 `applyVenueRecall`. Reset before the engine call; accumulated in `applyVenueRecall`; netted out of the partial-settlement `rRepaid` so the recalled principal is retired exactly once. `nonReentrant` guards against cross-liquidation contamination. |
 | `totalBorrowedAgainstAsset` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:167. Drives §3 borrow cap. Incremented in `increaseDebt`; decremented in `repay`, `closePosition`, `liquidate` post-cascade. |
-| `supplyCaps` | `SupplyCap[]` | empty | Cdp.sol:171. One entry per asset (denom, cap, current, debt_total). |
+| `supplyCaps` | `SupplyCap[]` | empty | Cdp.sol:171. One entry per asset (denom, cap, current, debt_total). `current`/`debt_total` accumulate RAW native units; an absolute `cap` (> 1e18) is CANONICAL 18-dec units (2026-08-14 decimals fix). |
 | `supplyCapIndex` | `mapping(bytes32 ⇒ uint256)` | empty | 1-based index; 0 == absent. |
+| `assetDecimals` | `mapping(bytes32 ⇒ uint8)` | empty | Per-denom native ERC20 decimals, captured in `setAssetToken` via duck-typed `IERC20DecimalsMin.decimals()` try/catch (default 18). `0` = never captured ⇒ treated as 18. Consumed only by `_enforceSupplyCap` / `_canonicalCapUnits` (PORT-ONLY: Cosmos denoms are uniform-decimal). |
 | `currentPositionId` | `uint256` | `1` (constructor) | Cdp.sol:175. Post-increment counter. |
 | `userPositionIds` | `mapping(address ⇒ uint256[])` | empty | Cdp.sol:178. Per-user position id list. |
 | `_positions` | `mapping(uint256 ⇒ StoredPosition)` | empty | Cdp.sol:202. Position storage. |
@@ -201,7 +202,7 @@ Participates in invariants: `inv_credit_minted_nonneg`,
 | Field | Type | Initial | Meaning |
 |---|---|---|---|
 | `basket.cdt_minted` | `uint256` | constructor | Debt.sol:31. Outstanding CDT principal (system-wide, genesis-inclusive) — the SOLE debt counter (T3). Incremented ONLY in `mintBorrow`; decremented ONLY in `decreaseOutstanding` (the `onlyCdp` retirement entrypoint). `burnAgainstBadDebt` NO LONGER decrements it (retire-at-absorption ruling — see BAD_DEBT_WATERFALL §2.5). |
-| `genesisCdtMinted` | `uint256` (immutable) | `initial.cdt_minted` | REMEDIATION (T3): deploy-time `cdt_minted` baseline not backed by any live position (migration/seed). Netted out by `positionDebtOutstanding()` so the fixed-rate cap + differential `credit_minted` view stay POSITION-ONLY / Rust-parity-correct. Production seeds `0`. |
+| `genesisCdtMinted` | `uint256` (immutable) | `initial.cdt_minted` | REMEDIATION (T3): deploy-time `cdt_minted` baseline not backed by any live position (migration/seed). Netted out by `positionDebtOutstanding()` so the differential `credit_minted` view stays POSITION-ONLY / Rust-parity-correct. Production seeds `0`. |
 | `basket.pending_revenue` | `uint256` | constructor | Debt.sol:32. Booked per-position interest (`== Σ pending_interest`), added by `recordAccruedInterest`, drawn down by `settleRevenue`. |
 | `basket.debt_cap` | `uint256` | constructor | Governance ceiling on `cdt_minted`. |
 | `basket.base_interest_rate` | `uint256` | constructor | DECIMAL_FRACTIONAL/yr; ≤ MAX_INTEREST_RATE_BPS. |
@@ -387,7 +388,13 @@ Participates in invariants: `inv_max_premium_within_bounds`,
     (Cdp.sol:4155-4158); constant at `lib/Constants.sol:30`.
   - `collateralRateAssurance[denom] += amount`.
   - If `supplyCapIndex[denom] != 0`:
-    `supplyCaps[idx].current += amount`; `_enforceSupplyCap`.
+    `supplyCaps[idx].current += amount` (raw native units);
+    `_enforceSupplyCap` — comparisons in canonical 18-dec units via
+    `_canonicalCapUnits(denom, amount)` =
+    `DecimalNormalizer.toCanonical(amount, assetDecimals[denom] or 18)`.
+    Absolute caps (`cap > 1e18`) are canonical-unit ceilings; ratio caps
+    (`cap ≤ 1e18`) compare the canonical current against the
+    canonical-normalized basket total (mixed-decimal safe).
 - **External calls:**
   - `Tokenfactory.pull(assetToken[f.denom], msg.sender, this, f.amount)`
     iff `assetToken[denom] != address(0)`.
@@ -639,7 +646,13 @@ step 3 (junior → senior → haircut) — BAD_DEBT_WATERFALL §2.3.
 #### 2.A.11 Owner-only setters (post Phase O Stream 3.D)
 
 `setAssetToken`, `setCreditPrice`, `setCdtDenom`, `registerSupplyCap`.
-Constraints: `onlyOwner`. The Stream 3.A cross-organ setters
+Constraints: `onlyOwner`. `setAssetToken` additionally captures the
+token's native decimals into `assetDecimals[denom]` (duck-typed
+`decimals()` try/catch, default 18) for supply-cap unit normalization.
+`registerSupplyCap` absolute caps (`cap > 1e18`) are expressed in
+CANONICAL 18-dec units regardless of native decimals (10M of a 6-dec
+token = `10_000_000e18`); the same convention applies to
+`setVotedSupplyCap` targets voted through `DiscoCapVoting`. The Stream 3.A cross-organ setters
 (`setOracle`, `setLiquidationEngine`, `setAuctionContract`,
 `setRevenueDistributor`, `setLtvDisco`, `setTransmuter`) were folded
 into a single one-shot `initialize(...)` and are no longer
@@ -931,7 +944,10 @@ LiqQueue.liquidate(asset, maxAmount, sentAmount, _owner):
 LE._step7_claimUpdate(p):
     badDebt = totalRepaid >= totalDebt ? 0 : totalDebt - totalRepaid
     if badDebt > 0:
-        badDebtSink.recordPendingBadDebt(creditDenom, badDebt)
+        # LE-D-16: keyed by the position's OWN collateral denoms, split by
+        # cAssetRatios. NOT creditDenom — the sink keys collateral-denom state.
+        for (denom, share) in _badDebtAttribution(p, badDebt):
+            badDebtSink.recordPendingBadDebt(denom, share)
         ─────────────────────────▶ Cdp.recordPendingBadDebt(asset, amount)
                                           (onlyEngine; not nonReentrant)
                                           │
@@ -1007,8 +1023,8 @@ Cdp._refreshAdaptiveRate(denom):
 The destination is the avoidance rate — the LQ lowest-bucket AUM-weighted
 rate once the redemption engine (W3) ships (HP-35b) — wired SET-ONCE via
 `setAvoidanceRateSource`. Until then the config fallback
-(`baseInterestRate`) holds. The surviving smoothing / clamp / fixed-rate
-segment machinery is unchanged.
+(`baseInterestRate`) holds. The surviving smoothing / clamp / variable
+rate-segment machinery is unchanged.
 
 ### 3.E `Cdp.liquidate` post-cascade position settlement (B-1 + F1 partial liquidation)
 
@@ -1173,7 +1189,7 @@ Verification obligations (§9):
 | `inv_liq_fee_capped` | `liqFee ≤ MAX_LIQ_FEE` (= 5e16 in invariants library) | constructor + `_applyConfigChange("cdp.liq_fee")` | cheap | revert |
 | `inv_max_ltv_capped` | `forall sc in supplyCaps: collateral.currentMaxLTV(sc.asset_denom) ≤ MAX_LTV_HARD_CAP (99e16)` | governance of `Collateral`; bootstrapped via `MAX_LTV_HARD_CAP` | expensive | revert |
 | `inv_position_debt_at_minimum_or_zero` | `forall p: totalDebt(p) == 0 ∨ totalDebt(p) ≥ debtMinimum` | enforced by `repay`, `increaseDebt`, `closePosition` | structural | no-op |
-| `inv_supply_caps_respected` | `forall sc: sc.current ≤ sc.cap` (when cap is absolute) | `_enforceSupplyCap` on every increment | expensive | circuit-breaker |
+| `inv_supply_caps_respected` | `forall sc: toCanonical(sc.current, decimals) ≤ sc.cap` (when cap is absolute) | `_enforceSupplyCap` on every increment (canonical 18-dec units) | expensive | circuit-breaker |
 | `inv_liquidation_stats_capped` | `liquidationStatsLength ≤ liquidationStatLimit` | ring-buffer modulo | cheap | log |
 | `inv_owner_governance_distinct` | `owner ≠ governance` | `AccessControl._initAccessControl` rejects equality | cheap | revert |
 | `inv_no_unilateral_capital_loss_path_CDP` | `inv_liq_fee_capped ∧ inv_max_ltv_capped ∧ inv_owner_governance_distinct` | composite | cheap | revert |
@@ -1275,7 +1291,7 @@ markers visible in the four source files. Tests under `test/`.)
 | Parity C-2/C-3 | `repay` and `accrue` missed `notFrozen` | Modifier applied (Cdp.sol:887, 1253) | `test_Repay_RejectedWhenFrozen` |
 | Parity C-4 | post-unfreeze 1h grace not enforced | `freezeTimer.endTime + 1h` guard in `liquidate` | `test_Liquidate_RespectsPostUnfreezeGrace` |
 | Parity C-5 | per-asset `oracle.isPriceSafe` check missing | `_requirePriceSafe` in withdraw / increaseDebt / liquidate | `test_Withdraw_RevertsOnUnsafePrice` |
-| Parity C-6 | supply-cap not enforced post-mutation | `_enforceSupplyCap` after every increment | `test_Deposit_RespectsSupplyCap` |
+| Parity C-6 | supply-cap not enforced post-mutation | `_enforceSupplyCap` after every increment (canonical 18-dec units since the 2026-08-14 decimals fix) | `test_SupplyCap_Absolute18Dec_OverCapReverts`, `test_SupplyCap_Absolute6Dec_OverCapReverts`, `test_SupplyCap_MixedDecimals_RatioEnforced` (SupplyCapDecimals.t.sol) |
 | Parity D | `rates.rs` rate engine not ported | Live `_refreshAdaptiveRate` + `_accruePosition` + smoothing | `test_AdaptiveRate_RespondsToDiscoLenderTally` |
 | Audit M-1 | `_assertCollateralRateAlignment` read dead `pendingRevenue` storage | Reads `Debt.basket().pending_revenue` via `_readDebtBasket` | invariant assertion in handler |
 | Audit M-3 | `recordPendingBadDebt` callable by `address(this)` self-call | Tightened to `onlyEngine` | `test_RecordPendingBadDebt_RejectsCdp` |
@@ -1319,7 +1335,7 @@ markers visible in the four source files. Tests under `test/`.)
 | LE-D-10 / Finding #8 | totalDebt > 0 with creditPrice == 0 silently routed | `revert CreditPriceZero()` | `test_LE_DebtAccrue_RevertsOnZeroCreditPrice` |
 | LE-D-11 / Finding #9 | Sell-wall absorption lost per-asset provenance | Proportional split via `cAssetRatios` + dust residue | `test_Liquidate_PartialLq_ThenSellWall_Covers` |
 | LE-D-12 / Finding #8 (addressed via F1) | `< $1 residual` threshold not wired | Bad debt is non-zero only when collateral is exhausted (remaining value ≤ `residualDustValue`); positions retaining collateral above the dust floor settle as partials and never reach the MBRN sale | `PartialLiquidation.t.sol` |
-| F1 (engine) | engine liquidated the FULL debt and reported nothing back to CDP | Ported `get_repay_quantities` (`_getRepayQuantities`); threaded `repayTarget` through the cascade (capped each source); post-cascade `collateralExhausted` bad-debt; `_stashLiquidationResult` exposes remaining collateral + debtRepaid + fullyLiquidated to CDP | `PartialLiquidation.t.sol` (8) |
+| F1 (engine) | engine liquidated the FULL debt and reported nothing back to CDP | Ported `get_repay_quantities` (`_getRepayQuantities`); threaded `repayTarget` through the cascade (capped each source); post-cascade `collateralExhausted` bad-debt; `_stashLiquidationResult` exposes remaining collateral + debtRepaid + fullyLiquidated to CDP. At LTV ≥ 100% the target is the FULL debt, not collateral value — intentional divergence from Rust rs:472-473 (venue recall recovers deployed capital beyond collateral value; a collateral-value cap stranded it as bad debt). See SOLIDITY_PORT_GUIDE §CDP/LE Phase B | `PartialLiquidation.t.sol`, `VenueRecall.t.sol` (`test_Insolvent_*`) |
 | Min-2 (engine) | caller fee bound to `msg.sender` (= the CDP) | 3-arg `liquidate(positionId, owner, caller)` overload sets `p.caller = caller` (the forwarded liquidator) | `test_LE_Min2_CallerFeeRoutesToPassedCaller` |
 | LE-D-14 / Finding #4 | reentrancy via collateral hooks | `nonReentrant` on `liquidate` | covered by Phase N-0 |
 | Finding #12 | `statAt` used `require("...")` | Typed `StatOutOfBounds(idx, len)` | `test_StatAt_OutOfBoundsReverts` |
@@ -1580,14 +1596,33 @@ This supersedes LE-D-06's Rust-parity formula (`currentLtv − avgMaxLtv`, Rust
 - **Inputs:** `p` after Step 6.
 - **Action:**
   1. `badDebt = p.totalRepaid >= p.totalDebt ? 0 : p.totalDebt − p.totalRepaid`.
-  2. `cd = creditDenom == 0 ? bytes32("cdt") : creditDenom`.
+  2. `cd = creditDenom == 0 ? bytes32("cdt") : creditDenom` — retained ONLY as
+     the degraded-graph fallback (see 5).
   3. `_appendStat(LiquidationEvent{blockTime, pid, owner, outcome,
      debtRepaid = totalRepaid, timerStartedAt})`.
   4. Emit `LiquidationOutcomeFinalized`.
-  5. If `badDebt > 0`, call `badDebtSink.recordPendingBadDebt(cd,
-     badDebt)` (CDP enters the waterfall). Also `transmuterAssign.assignBadDebt`
-     if wired (legacy direct-slash hook).
+  5. If `badDebt > 0`, split it across the position's OWN collateral denoms via
+     `_badDebtAttribution(p, badDebt, cd)` — weighted by `p.cAssetRatios`, with
+     rounding dust on the last weighted asset so the split sums to EXACTLY
+     `badDebt` — and call `badDebtSink.recordPendingBadDebt(denom, share)` once
+     per denom (CDP enters the waterfall). Falls back to a single `cd`-keyed
+     call only when the position view returned no collateral snapshot. Routes to
+     `transmuterAssign.assignBadDebt` instead when no primary sink is wired (M2:
+     exactly one sink, never both).
 - **Cross-organ:** triggers the §3.C waterfall on the CDP side.
+
+> **LE-D-16 (2026-08-26) — denom mis-key.** This step previously passed `cd` (the
+> CREDIT denom, `bytes32("CDT")` in both deploy scripts) as the sink's `asset`.
+> That argument keys collateral-denom state — `trancheStates[asset][junior]`,
+> `assetTotalMbrn[asset]`, `epochRevenueAccumulation[asset]` — and
+> `Transmuter.enterVault` gates on `_requireValidCollateralAsset`
+> (`Transmuter.sol:3291-3299`), so those slots are provably empty under `"CDT"`.
+> Waterfall steps 2-7 therefore absorbed ZERO on every insolvency and the full
+> loss fell to the step-8 haircut. Nothing reverted: the absorbers clamp to
+> `min(amount, total_staked)` and every step is `try/catch`-wrapped (H5).
+> Regression `test/regression/BadDebtDenomMiskey.t.sol`; class detector
+> `scripts/check-denom-key-conformance.py` (CI, `foundry.yml`). Denom contract:
+> `contracts/interfaces/IPhaseD.sol:134-136`.
 
 ### Step 8 — BadDebtCheck (terminal)
 
@@ -1753,120 +1788,49 @@ to `destination` (clamped to bounds).
 (CdpInternal.sol:457-463); `applyDiscount(gross, discount) = gross *
 (1e18 − discount) / 1e18` (CdpInternal.sol:469-478).
 
-### 7.8 Fixed-rate buckets + peg-debt (Stream 3 port)
+### 7.8 Peg-debt (variable-rate)
 
-Stream 3 ports `rates.rs:850-945` (fixed-rate math) and
-`positions.rs:1413-1801` (increase_debt peg branch + split path).
+> **REMOVED 2026-08-17 — fixed-rate borrowing.** The 1/3/6-month
+> fixed-rate feature (the former Stream 3 `CdpFixedRate` port:
+> `FixedRate` / `FixedRateCap` / `FixedRateCaps` / `DebtSplit` types, the
+> 1.1×/1.3×/1.7× term multipliers, the 20% aggregate cap, rollover, and
+> the `RateSegment.fixedRate` field) was pruned. Rationale + provenance:
+> `specs/SOLIDITY_PORT_GUIDE.md` (PORT ADJUDICATION) and
+> `the-mechanism-library/fixed-rate-borrowing/README.md`. All debt is now
+> variable-rate. **Peg-debt borrowing survives** and is described below.
 
-**Types** (`contracts/lib/CdpFixedRate.sol`):
+**Peg debt** (`Cdp.increaseDebt(positionId, borrowAsset, amount, pegDebt=true)`):
+the function mints CDT to itself, then calls
+`Transmuter.transmute(true, amount, owner)`, which delivers the paired
+asset (USDC) to the position owner. The peg path requires a wired
+Transmuter (`setTransmuterForPeg`); an unwired call reverts
+`TransmuterNotWired()`. The debt is booked in the position's
+`peg_rate_segments` array. `Cdp.sol:_increaseDebt` (shared by both
+`increaseDebt` overloads); Rust `positions.rs:1413-1801`.
 
-```
-FixedRate     = { rate, FixedRateEnd { endTime, rollover, durationMonths } }
-FixedRateCap  = { cap, amount, multiplier }        // cap unused in this port
-FixedRateCaps = { totalCap, oneMonth, threeMonth, sixMonth }
-DebtSplit     = { variable, oneM, threeM, sixM,
-                  pegVariable, pegOneM, pegThreeM, pegSixM,
-                  rolloverFlags: packed uint8 — bit0..2 regular, bit3..5 peg }
-```
+**Peg rates = regular rates** (Rust `rates.rs:433-447`): peg segments use
+the SAME effective adaptive rate as the regular pool. No separate rate
+path — `_accruePosition` loops both `rate_segments` and
+`peg_rate_segments` at the same rate.
 
-The existing `RateSegment` struct (`CdpInternal.sol`) gains a `fixedRate`
-field — `fixedRate.end.endTime == 0` is the variable-rate sentinel.
+#### 7.8.1 Storage
 
-**Multipliers** (Rust `positions.rs:2976-2986`, verbatim):
-- 1m: `1.1e18`
-- 3m: `1.3e18`
-- 6m: `1.7e18`
-
-**Per-segment fixed rate**: `rate = multiplier × collateralWeightedRate`,
-clamped to `MAX_INTEREST_RATE_BPS`. End-time: `currentTime + months × 30
-days` (CdpFixedRate.sol `recalculateFixedRate`; Rust `rates.rs:881-906`).
-
-**Per-segment fixed accrual**: `amount × rate × elapsed / SECONDS_PER_YEAR`,
-floor-rounded (CdpFixedRate.sol `calculateFixedRateAccrual`; Rust
-`rates.rs:856-879`). Routed through `MembraneMath.accrueInterest`.
-
-**Expiration handling** (CdpFixedRate.sol `checkAndHandleFixedRateExpiration`;
-Rust `rates.rs:910-945`): on every accrue, each fixed segment is checked:
-- if `currentTime < endTime`: pass through;
-- if `rollover == true`: recompute rate via the multiplier × new weighted
-  rate, extend end-time by `durationMonths × 30 days`;
-- if `rollover == false`: zero out the FixedRate (segment becomes
-  variable, amount preserved). A negative delta is emitted into the
-  bucket counter via `applyDeltaToCaps`.
-
-**Peg debt** (`Cdp.increaseDebt(..., pegDebt=true, split)`): the function
-mints CDT to itself, then calls
-`Transmuter.transmute(true, amount, msg.sender)` which delivers USDC to
-the borrower. Mutual exclusion (Rust `positions.rs:1430-1443`):
-`pegDebt=true` and any non-zero regular-split fraction is rejected with
-`PegDebtMutualExclusion()`; ditto for a peg-split with `pegDebt=false`.
-The peg path also requires a wired Transmuter (`setTransmuterForPeg`).
-
-**Peg rates = regular rates** (Rust `rates.rs:433-447`): peg variable
-segments use the SAME effective rate as the regular pool. No separate
-rate path. The Solidity port carries this verbatim — `_accruePosition`
-loops both segment arrays with the same `collateralWeightedRate`.
-
-#### 7.8.1 USER-LOCKED DIVERGENCE: aggregate 20% cap (NOT Rust per-bucket)
-
-**Rust baseline** (`positions.rs:2972-2988`): each of the three duration
-buckets is independently capped at `Decimal::one()` (= 100% of total
-debt). Up to 100% in each bucket means the fixed-rate share can in
-principle saturate.
-
-**Solidity divergence** (user-locked): the port replaces the per-bucket
-cap with ONE basket-wide aggregate ceiling — `totalCap = 20e16` (= 20%
-of total debt across ALL three durations AND across BOTH the regular
-and peg pools). The per-bucket `cap` field is preserved on the struct
-for ABI loose-coupling but is ignored at runtime; only `totalCap` is
-enforced.
-
-Cap predicate at `increaseDebt`:
-
-```
-existing = caps.oneMonth.amount + caps.threeMonth.amount + caps.sixMonth.amount
-incoming = sum of incoming positive fixed deltas (regular + peg)
-ok       = (existing + incoming) ≤ mulRatio(totalCap, totalDebtAfter, 1e18)
-```
-
-Failures revert with `Cdp.FixedRateCapExceeded()`. Implementation:
-`CdpFixedRate.fixedRateAggregateCapHolds` (CdpFixedRate.sol).
-
-Why diverge: a single basket-wide cap is a more conservative LP-side
-risk control under the Solidity rates model. The Rust per-bucket cap is
-intended to be tuned dynamically by governance; the Solidity port
-treats fixed-rate exposure as a single risk basket and pins the
-ceiling at a deliberately tight 20% so a parameter mistake cannot
-escalate into a bucket-saturation event. The cap pool is shared across
-peg and regular debt because they trade fungibly inside the protocol
-(peg CDT was minted at the same rate, then swapped). Future governance
-work can re-introduce per-bucket caps if the model evolves.
-
-#### 7.8.2 Storage updates
-
-- `Cdp.fixedRateCaps: CdpFixedRate.FixedRateCaps` — seeded at construction
-  via `CdpFixedRate.defaultFixedRateCaps()`.
 - `Cdp.transmuterForPeg: ITransmuterPegSwap` — owner-set via
   `setTransmuterForPeg`. Zero-address disables the peg path.
-- `StoredPosition.peg_rate_segments: RateSegment[]` — pre-existing
-  parallel array now consumed by the peg path.
-- `RateSegment.fixedRate: CdpFixedRate.FixedRate` — new field; variable
-  segments carry the zeroed sentinel.
+- `StoredPosition.peg_rate_segments: RateSegment[]` — parallel array
+  consumed by the peg path.
+- `RateSegment = { amount, rate }` — variable-rate only (the former
+  `fixedRate` field was removed with the fixed-rate feature).
 
-#### 7.8.3 Invariants
+#### 7.8.2 Invariants
 
-1. `fixedRateAggregateCapHolds` — predicate enforced at every
-   `increaseDebt`; never lapses (`Cdp.FixedRateCapExceeded` revert).
-2. `segmentAmountConservation` — `caps.oneMonth.amount` equals the sum
-   of `seg.amount` across every position's 1m-fixed segments (regular +
-   peg). Same for 3m / 6m. Maintained by `applyDeltaToCaps` on every
-   create / rollover-flip path.
-3. `pegVariableMirrorsRegularVariable` — variable-rate segments in both
-   pools accrue at the same rate (Rust:433-447 invariant).
-4. `_assertFixedRateLedgerAlignment(p)` — per-position post-op
-   alignment check: the position's contribution to each bucket can
-   never exceed the bucket's running counter. Revert:
-   `FixedRateLedgerMismatch`.
+1. `pegVariableMirrorsRegularVariable` — segments in both pools accrue at
+   the same rate (Rust:433-447 invariant).
+2. `MAX_RATE_SEGMENTS_PER_POSITION` (64, H2) — per-position segment cap,
+   enforced on the segment-push path in `_increaseDebt` so the
+   O(segments) permissionless `liquidate()` can never be pushed past the
+   block gas limit. Same-rate borrows merge into the tail segment; a
+   borrow struck at a new adaptive-rate regime pushes a fresh segment.
 
 ---
 
@@ -1927,8 +1891,9 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-C-06 | If `liquidate(pid, owner)` returns successfully, `_positions[pid].exists == false` | `liquidate` | structural (B-1 fix) |
 | V-C-07 | `liquidationStatsLength ≤ liquidationStatLimit` is invariant | `liquidate`, `_applyConfigChange` | trivial |
 | V-C-08 | For every position p, `totalDebt(p) == 0 ∨ totalDebt(p) ≥ debtMinimum` | `repay`, `closePosition`, `increaseDebt` | structural |
-| V-C-09 | For every supply cap entry sc, `sc.current ≤ sc.cap` when cap is absolute (`cap > 1e18`) | `deposit`, `withdraw`, `setSupplyCap` | structural |
-| V-C-10 | For every supply cap entry sc with ratio cap (`cap ≤ 1e18`), `sc.current / basketTotal ≤ sc.cap` | `_enforceSupplyCap` | arithmetic |
+| V-C-09 | [changed 2026-08-14 — decimals fix] For every supply cap entry sc with absolute cap (`cap > 1e18`, canonical 18-dec units), `toCanonical(sc.current, assetDecimals[sc.asset_denom] or 18) ≤ sc.cap` | `deposit`, `withdraw`, `setSupplyCap` | structural |
+| V-C-10 | [changed 2026-08-14 — decimals fix] For every supply cap entry sc with ratio cap (`cap ≤ 1e18`, WAD fraction), `toCanonical(sc.current) / Σᵢ toCanonical(supplyCaps[i].current) ≤ sc.cap` — basket total normalized per-asset so mixed-decimal baskets compare like-for-like | `_enforceSupplyCap` | arithmetic |
+| V-C-26 | [new 2026-08-14] Supply-cap enforcement is decimals-invariant: for any native decimals d ∈ [6, 24] and canonical cap C, a deposit stream trips `SupplyCapExceeded` at the same whole-token boundary as an 18-dec asset with cap C (`testFuzz_SupplyCap_CanonicalCapDecimalsInvariance`) | `_enforceSupplyCap`, `setAssetToken` | arithmetic |
 | V-C-11 | The 5-step waterfall preserves `pending_bad_debt_input == reserveAbsorbed + discoReserved + juniorAbsorbed + seniorAbsorbed + haircut` | `_absorbBadDebt`, `handleAuctionShortfall` | cross-organ |
 | V-C-12 | [changed 2026-07-21 — HP-35] When `avoidanceRateSource == 0` the destination is `baseInterestRate` and `_refreshAdaptiveRate(denom)` cannot revert. When a source IS wired, a reverting `avoidanceRate()` HARD-REVERTS the refresh (revert-vs-no-op: a wired-but-broken source must be visible). | `_refreshAdaptiveRate` | structural |
 | V-C-13 | `adaptiveSmoothRate(curr, dest, dt, lo, hi, speed) ∈ [lo, hi]` for all inputs | `CdpInternal.adaptiveSmoothRate` | arithmetic |

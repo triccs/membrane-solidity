@@ -1411,9 +1411,12 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // known and we've committed to liquidating (no timer short-circuit),
         // narrow the target to the partial repay amount (Rust get_repay_quantities).
         // A zero result means "solvent" — leave repayTarget at totalDebt rather
-        // than no-op'ing a real liquidation. Whether the position ends up FULLY
-        // liquidated (and any uncovered debt becomes bad debt) is decided AFTER
-        // the cascade from the collateral actually left, not from LTV here.
+        // than no-op'ing a real liquidation. At insolvency (LTV >= 100%) the
+        // helper returns the FULL debt, so repayTarget stays totalDebt and the
+        // Step 1.5 venue recall + collateral cascade both work toward closing
+        // the whole debt. Whether the position ends up FULLY liquidated (and
+        // any uncovered debt becomes bad debt) is decided AFTER the cascade
+        // from the collateral actually left, not from LTV here.
         {
             (, uint256 tgt) = _getRepayQuantities(p);
             if (tgt > 0) p.repayTarget = tgt;
@@ -1449,6 +1452,15 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // full debt. When the flag is off repayTarget == totalDebt → unchanged.
         uint256 repayValue = MembraneMath.mulRatio(p.creditPrice, p.repayTarget, MembraneConstants.DECIMAL_FRACTIONAL);
         uint256 collateralValue = _collateralValueTotal(p);
+        // At insolvency (LTV >= 100%) the cascade `repayTarget` is the FULL
+        // debt (venue recall can close debt beyond collateral value), but the
+        // FEE base stays at the Rust semantics — `repay_value` capped at
+        // collateral value (rs:472-473) — because fees are paid FROM the
+        // collateral for the seizure actually performable against it. Without
+        // this cap, full-debt targeting would compose with the fee ramp to
+        // scale fees by debt rather than by what the collateral can answer.
+        // Sub-100% LTV this is a no-op (repayValue <= loanValue < collValue).
+        if (repayValue > collateralValue) repayValue = collateralValue;
         // [/STEP 1]
 
         // [STEP 2: derive caller + protocol rates.
@@ -1991,12 +2003,30 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             // M2: route the shortfall to EXACTLY ONE sink (priority: primary
             // sink > legacy direct-slash hook). Previously both fired when both
             // were wired, double-booking the same bad debt across organs.
+            //
+            // LE-D-16 (BadDebtDenomMiskey): the sink argument is a COLLATERAL
+            // denom, NOT `cd`. Both sinks key per-asset state that only ever
+            // holds registered collateral denoms — `trancheStates[asset][..]`
+            // (Transmuter:817,854,915), `assetTotalMbrn[asset]` (LtvDisco:1526),
+            // `epochRevenueAccumulation[asset]` (Cdp:2712). `IPhaseD.sol:134-136`
+            // states the contract outright: the key "MUST be a registered
+            // collateral denom ... It is NOT the canonical CDT denom." Passing
+            // `cd` made waterfall steps 2-7 read structurally-empty slots and
+            // absorb zero, dumping 100% of every loss on the step-8 haircut.
             ICdpBadDebtSink sink = badDebtSink;
-            if (address(sink) != address(0)) {
-                sink.recordPendingBadDebt(cd, badDebt);
-                emit ResidualBadDebtRouted(p.positionId, cd, badDebt);
-            } else if (address(transmuterAssign) != address(0)) {
-                transmuterAssign.assignBadDebt(cd, badDebt);
+            bool haveSink = address(sink) != address(0);
+            bool haveAssign = address(transmuterAssign) != address(0);
+            if (haveSink || haveAssign) {
+                (bytes32[] memory bdDenoms, uint256[] memory bdAmounts) = _badDebtAttribution(p, badDebt, cd);
+                for (uint256 i; i < bdDenoms.length; ++i) {
+                    if (bdAmounts[i] == 0) continue;
+                    if (haveSink) {
+                        sink.recordPendingBadDebt(bdDenoms[i], bdAmounts[i]);
+                        emit ResidualBadDebtRouted(p.positionId, bdDenoms[i], bdAmounts[i]);
+                    } else {
+                        transmuterAssign.assignBadDebt(bdDenoms[i], bdAmounts[i]);
+                    }
+                }
             }
         }
 
@@ -2052,13 +2082,83 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // now requires the collateral to be exhausted (<= residualDustValue), so
         // positions retaining collateral above the dust floor are already
         // skipped — the Rust "skip when residual collateral >= $1" behavior.
-        da.startMBRNSale(cd, badDebt);
-        emit MBRNSaleStarted(p.positionId, cd, badDebt);
+        // LE-D-16: same denom contract as the Step-7 sinks — the MBRN sale is
+        // opened against the collateral whose shortfall it is covering, not the
+        // credit denom. (`debtAuction` is `address(0)` in both deploy scripts,
+        // so this is the legacy/partial-graph path; fixed for consistency so the
+        // class detector below sees one rule, not two.)
+        (bytes32[] memory saleDenoms, uint256[] memory saleAmounts) = _badDebtAttribution(p, badDebt, cd);
+        for (uint256 i; i < saleDenoms.length; ++i) {
+            if (saleAmounts[i] == 0) continue;
+            da.startMBRNSale(saleDenoms[i], saleAmounts[i]);
+            emit MBRNSaleStarted(p.positionId, saleDenoms[i], saleAmounts[i]);
+        }
     }
 
     // =================================================================
     // Pure helpers (qnt:128-156)
     // =================================================================
+
+    /// @notice LE-D-16 — split residual bad debt across the position's OWN
+    ///         collateral denoms, weighted by `cAssetRatios`.
+    /// @dev    The bad-debt sinks (`ICdpBadDebtSink`, `ITransmuterAssignBadDebt`,
+    ///         `IDebtAuctionStarter`) all key per-asset state that is populated
+    ///         exclusively under registered collateral denoms — see
+    ///         `IPhaseD.sol:134-136` and the `_requireValidCollateralAsset` gate
+    ///         at `Transmuter.sol:3291`. Routing under the credit denom made
+    ///         every per-asset step a silent no-op.
+    ///
+    ///         `cAssetRatios` is the same value-weight the engine already uses
+    ///         to preserve per-asset provenance in the sell-wall expansion
+    ///         (LE-D-11, `_step5_sellWall`), so a multi-collateral position
+    ///         apportions its loss the same way it apportions everything else.
+    ///         Rounding dust lands on the last weighted asset, so the split sums
+    ///         to EXACTLY `badDebt` — no wei is created or destroyed.
+    ///
+    ///         Falls back to `fallbackDenom` (the credit denom) only when the
+    ///         position view returned no usable collateral snapshot; that keeps
+    ///         partial test graphs and degraded views from bricking `liquidate`.
+    function _badDebtAttribution(LiquidationPropagation memory p, uint256 badDebt, bytes32 fallbackDenom)
+        internal
+        pure
+        returns (bytes32[] memory denoms, uint256[] memory amounts)
+    {
+        uint256 n = p.collateralAssets.length;
+        if (n == 0 || p.cAssetRatios.length != n) {
+            denoms = new bytes32[](1);
+            amounts = new uint256[](1);
+            denoms[0] = fallbackDenom;
+            amounts[0] = badDebt;
+            return (denoms, amounts);
+        }
+
+        denoms = new bytes32[](n);
+        amounts = new uint256[](n);
+
+        // Highest-indexed asset carrying weight — it absorbs the remainder so
+        // the split is exact regardless of how the ratios round.
+        uint256 last = type(uint256).max;
+        for (uint256 i; i < n; ++i) {
+            denoms[i] = p.collateralAssets[i];
+            if (p.cAssetRatios[i] != 0) last = i;
+        }
+        if (last == type(uint256).max) {
+            // No weight anywhere (all-zero ratios): attribute to the first
+            // asset rather than silently dropping the loss.
+            amounts[0] = badDebt;
+            return (denoms, amounts);
+        }
+
+        uint256 remaining = badDebt;
+        for (uint256 i; i < last; ++i) {
+            if (p.cAssetRatios[i] == 0) continue;
+            uint256 share = MembraneMath.mulRatio(badDebt, p.cAssetRatios[i], MembraneConstants.DECIMAL_FRACTIONAL);
+            if (share > remaining) share = remaining;
+            amounts[i] = share;
+            remaining -= share;
+        }
+        amounts[last] = remaining;
+    }
 
     /// @notice qnt:129-132 immediate_threshold(avgMaxLtv, avgMaxThresholdToDelay).
     /// @dev `avgMaxLtv + avgMaxThresholdToDelay * avgMaxLtv / 1e18`.
@@ -2160,6 +2260,10 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         is the foundation of partial-liquidation parity (F1) — the live
     ///         cascade currently targets `p.totalDebt` (full liquidation); this
     ///         helper produces the smaller target that later steps will thread.
+    ///         At insolvency (LTV >= 100%) the target is the FULL debt — see the
+    ///         intentional-divergence note in the body: venue recall can recover
+    ///         deployed capital beyond collateral value, so capping the target at
+    ///         collateral value would strand recallable debt as bad debt.
     /// @dev    Decimal ops in DECIMAL_FRACTIONAL units:
     ///         - decimal_division(a,b) = mulRatio(a, DECIMAL, b)
     ///         - decimal_multiplication(a,b) = mulRatio(a, b, DECIMAL)
@@ -2178,8 +2282,21 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         uint256 loanValue = MembraneMath.mulRatio(p.creditPrice, p.totalDebt, D);
 
         if (p.currentLtv >= D) {
-            // LTV >= 100% → repay against ALL collateral value (rs:472-473).
-            repayValue = _collateralValueTotal(p);
+            // LTV >= 100% → target the FULL debt, not collateral value.
+            // INTENTIONAL DIVERGENCE from Rust cdp rs:472-473 (repay_value =
+            // collateral_value): the Rust cap only sizes its queue walk + fee
+            // base — its venue recall and leftover/sell-wall math work from
+            // total_debt (liquidation-engine reply.rs:148, 1112-1115,
+            // 1166-1172). This port threads EVERYTHING (incl. Step 1.5 venue
+            // recall) through `repayTarget`, so a collateral-value cap here
+            // strands recallable venue capital as bad debt at insolvency.
+            // Collateral consumers stay holdings-bounded downstream (queue
+            // clamps `sentColl` at collAmount; sell wall clamps `collToSell`
+            // at collateralAmounts[i]); fees stay BASED on collateral value (fee base capped in Step 9,
+            // Rust rs:472-473 fee semantics; `_applyFeeCap` backstops).
+            // The debt-minimum floor below is a provable
+            // no-op when repayValue == loanValue, so return directly.
+            return (loanValue, p.totalDebt);
         } else {
             // Restore-to-B partial: repay enough that post-liquidation LTV
             // lands at borrow_LTV, ACCOUNTING for the collateral that leaves

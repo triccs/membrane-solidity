@@ -619,6 +619,17 @@ currentMaxLTV(asset) =
 The hard cap is the post-Disco failsafe. Even if Disco's averaged LTV
 goes wild, the protocol consumes ≤ 90%.
 
+> **Deploy-wiring note (2026-09-02).** The `discoOracle == address(0)` branch was
+> LIVE in production deploys until 2026-09-02: `DeployFullSystem` passed
+> `initialize(address(0), disco)`, so every asset was permanently pinned to
+> `temp_ltv` (dynamic LTV dead, unfixable post-renounce). Fixed to
+> `initialize(disco, disco)` and now asserted in `_assertConformance` — the
+> branch is henceforth reachable only in partial deployments
+> (`DeployLiquidationCore`, which deliberately has no LtvDisco). Paired with the
+> `MIN_DISCO_LTV_SUPPLY` floor in LtvDisco (see `02-tranche-disco-revenue.md`
+> LTV-M-03) because wiring the oracle without a supply floor would let a 1-wei
+> MBRN deposit peg a fresh asset to the 90% hard cap.
+
 ### 3.6 `isValidCollateral(asset)` — the P-20 view
 
 `Collateral.sol:205-210`. Track 2.B remediation: the Transmuter's

@@ -1,0 +1,143 @@
+{
+  "_README": [
+    "Classification map for scripts/check-denom-key-conformance.py.",
+    "",
+    "THE CLASS: an organ passes a CREDIT-denom-valued expression into a",
+    "cross-organ parameter that keys COLLATERAL-denom state. Solidity cannot",
+    "catch this -- every denom is a bare `bytes32`, so the two key spaces are",
+    "type-identical. The callee does not revert either: it looks up an empty",
+    "slot and returns zero, and the caller's `try/catch` records that zero as a",
+    "legitimate 'absorbed nothing'. The value silently goes nowhere.",
+    "",
+    "INSTANCE THAT CREATED THIS GATE (LE-D-16, 2026-08-26):",
+    "  LiquidationEngine._step7_claimUpdate passed `creditDenom` (bytes32(\"CDT\")",
+    "  in both deploy scripts) to ICdpBadDebtSink.recordPendingBadDebt. Every",
+    "  per-asset step of Cdp._absorbBadDebt (waterfall steps 2-7) then read",
+    "  state that only ever holds registered collateral denoms, absorbed ZERO,",
+    "  and dumped 100% of every insolvency on the step-8 haircut. See",
+    "  test/regression/BadDebtDenomMiskey.t.sol and specs/BAD_DEBT_WATERFALL.md.",
+    "",
+    "  The denom contract is stated in contracts/interfaces/IPhaseD.sol:134-136:",
+    "  the key 'MUST be a registered collateral denom ... It is NOT the",
+    "  canonical CDT denom; CDT is the *funds* token, the asset is the tranche",
+    "  key.' The gate mechanises that sentence.",
+    "",
+    "STRUCTURE",
+    "  sinks           -- (name, arity) -> which argument is a collateral key.",
+    "  creditDenomTokens -- identifiers/literals that hold a NON-collateral denom.",
+    "  collateralDenomTokens -- identifiers known to be collateral keys; used only",
+    "                     to suppress noise on obviously-correct call sites.",
+    "  waivers         -- ACCEPTED-RED BASELINE / DEFECT REGISTER. Each entry is a",
+    "                     verified, reviewed mis-key that is knowingly tolerated.",
+    "                     The gate is green on merge and red on anything NEW.",
+    "                     DELETING a waiver is how a defect gets closed. Adding",
+    "                     one to clear a red gate without establishing that the",
+    "                     key space genuinely matches is routing around the gate."
+  ],
+
+  "sinks": [
+    {
+      "name": "recordPendingBadDebt",
+      "arity": 2,
+      "denomArg": 0,
+      "keySpace": "collateral",
+      "why": "Cdp._absorbBadDebt keys epochRevenueAccumulation/assetTotalMbrn/trancheStates by this value.",
+      "cite": "contracts/Cdp.sol:2682-2793, contracts/interfaces/IPhaseD.sol:24-26"
+    },
+    {
+      "name": "assignBadDebt",
+      "arity": 2,
+      "denomArg": 0,
+      "keySpace": "collateral",
+      "why": "Slashes trancheStates[asset][true|false] directly.",
+      "cite": "contracts/Transmuter.sol:914-935"
+    },
+    {
+      "name": "absorbFromJunior",
+      "arity": 2,
+      "denomArg": 0,
+      "keySpace": "collateral",
+      "why": "Slashes trancheStates[asset][true].total_staked.",
+      "cite": "contracts/Transmuter.sol:810-842"
+    },
+    {
+      "name": "absorbFromSenior",
+      "arity": 2,
+      "denomArg": 0,
+      "keySpace": "collateral",
+      "why": "Slashes trancheStates[asset][false].total_staked; residual opens a haircut hole.",
+      "cite": "contracts/Transmuter.sol:848-880"
+    },
+    {
+      "name": "queueAuction",
+      "arity": 2,
+      "denomArg": 0,
+      "keySpace": "collateral",
+      "why": "Snapshots assetTotalMbrn[asset] and freezes assetAuction[asset].",
+      "cite": "contracts/LtvDisco.sol:1483-1545"
+    },
+    {
+      "name": "handleAuctionShortfall",
+      "arity": 2,
+      "denomArg": 0,
+      "keySpace": "collateral",
+      "why": "Re-enters the bad-debt cascade at step 3 under this key.",
+      "cite": "contracts/interfaces/IPhaseD.sol:14-19"
+    },
+    {
+      "name": "addRevenue",
+      "arity": 3,
+      "denomArg": 0,
+      "keySpace": "collateral",
+      "why": "Gated on _requireValidCollateralAsset; credits trancheStates[asset][junior].",
+      "cite": "contracts/interfaces/IPhaseD.sol:134-143"
+    },
+    {
+      "name": "absorbFromPendingRevenue",
+      "arity": 2,
+      "denomArg": 0,
+      "keySpace": "collateral",
+      "why": "Drains epochRevenueAccumulation[asset], which is written per collateral denom.",
+      "cite": "contracts/RevenueDistributor.sol"
+    },
+    {
+      "name": "startMBRNSale",
+      "arity": 2,
+      "denomArg": 0,
+      "keySpace": "collateral",
+      "why": "IDebtAuctionStarter leg of the residual-bad-debt route.",
+      "cite": "contracts/LiquidationEngine.sol (_step8_badDebtCheck)"
+    }
+  ],
+
+  "creditDenomTokens": [
+    "creditDenom",
+    "cdtDenom",
+    "cdt_denom",
+    "CDT_DENOM",
+    "usdcDenom",
+    "bytes32(\"CDT\")",
+    "bytes32(\"cdt\")",
+    "bytes32(\"USDC\")",
+    "bytes32(\"usdc\")"
+  ],
+
+  "collateralDenomTokens": [
+    "asset",
+    "assetDenom",
+    "asset_denom",
+    "collateralAssets",
+    "collateralDenom",
+    "denoms",
+    "bdDenoms",
+    "saleDenoms"
+  ],
+
+  "waivers": {
+    "_README": [
+      "ACCEPTED-RED BASELINE / DEFECT REGISTER. Empty is the goal state.",
+      "Key format: <file>::<enclosing function>::<callee>",
+      "Each entry MUST state why the mis-key is tolerated and what closes it."
+    ]
+  }
+}

@@ -374,7 +374,7 @@ FEE_CHANGE_WINDOW_S                 =  2 days
 | `mapping(bytes32 => bytes32) assetOfDeposit`                                | depositKey → asset                                       |
 | `mapping(bytes32 => AssetQueue) assetQueues`                                | LTVP-Major onboarding row                                |
 | `mapping(address => AffiliateData[]) _affiliates`                           | cap = 10 per user                                        |
-| `mapping(bytes32 => uint256) assetLtvSupplyFloor`                           | LTV-M-03 floor                                           |
+| `mapping(bytes32 => uint256) assetLtvSupplyFloor`                           | LTV-M-03 floor (raises `MIN_DISCO_LTV_SUPPLY`, never lowers) |
 | `mapping(address => mapping(bytes32 => uint256)) _userVtTotal`              | LTV-Mn-01 cached aggregate                               |
 
 **Stream 1 / Phase O additions** (`LtvDisco.sol` near L2100-L2210):
@@ -991,7 +991,11 @@ _applyConfigChange(field, newValue) — timelocked Cat-A.
 #### Views (`:L1561-L1621`)
 
 - `queryAverageLTV(asset) → uint256` — Disco's reading consumed by
-  Collateral.currentMaxLTV. `raw < assetLtvSupplyFloor ⇒ 0` (LTV-M-03).
+  Collateral.currentMaxLTV. `raw < max(assetLtvSupplyFloor, MIN_DISCO_LTV_SUPPLY) ⇒ 0`
+  (LTV-M-03, reopened→closed 2026-09-02: the per-asset floor defaulted to 0 and was
+  never set by any deploy script, so the gate never fired; the 1,000-MBRN code
+  constant in `lib/Constants.sol` is the renounce-proof hard floor the governance
+  floor may only raise).
 - `comparativeSupply(asset)`.
 - `userBalanceOf(user, asset)`.
 - `depositBalanceOf(depositKey)`.
@@ -2122,7 +2126,7 @@ Every `REMEDIATION (X)` marker in source, mapped to audit finding + fix mechanis
 | `LTV-C-01` / `LTVP-C-01` | `clearBadDebtFreeze` (`:L1519`)                       | LIFT-ONLY; CDP shortfall owned by Auction.                                            |
 | `LTV-C-02` / `LTVP-C-02` | `submitDeposit` STEP 2 (`:L646`)                       | Mint VT with `(1−λ)` scaling so fresh deposit lands 1:1 effective.                    |
 | `LTV-M-01` / `LTVP-M-08` | `addExcessYield` (`:L1275`)                            | Pull CDT (no longer accumulator-only).                                                |
-| `LTV-M-03` / `LTVP-M-09` | `queryAverageLTV` floor (`:L1566`)                     | `raw < assetLtvSupplyFloor ⇒ 0`.                                                     |
+| `LTV-M-03` / `LTVP-M-09` | `queryAverageLTV` floor (`:L1566`)                     | `raw < max(assetLtvSupplyFloor, MIN_DISCO_LTV_SUPPLY=1000e18) ⇒ 0` (hard constant 2026-09-02; per-asset floor may only raise it). |
 | `LTV-M-04`         | `_assertVTRateNonDecreasing` auction exempt                 | Re-baseline during auction (slash legitimately drops rate).                            |
 | `LTV-Mn-01`        | `_userVtTotal` cache                                       | Eliminate O(n) user-VT loop.                                                          |
 | `LTV-Mn-03`        | `compoundClaims` slot removed                              | Storage slot was set but never read; eliminate.                                       |

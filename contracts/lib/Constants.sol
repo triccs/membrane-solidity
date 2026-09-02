@@ -174,6 +174,31 @@ library MembraneConstants {
     ///         the global `MAX_LTV_HARD_CAP`.
     uint256 internal constant MAX_STARTING_LTV = 4e17;
 
+    /// @notice 1,000 MBRN (raw 18-dec) — the minimum trusted Disco backing
+    ///         supply below which `LtvDisco.queryAverageLTV` returns 0 so
+    ///         `Collateral.currentMaxLTV` falls back to the conservative
+    ///         `temp_ltv` instead of believing an asset has real Disco
+    ///         coverage. Kills the LTV-M-03 / LTVP-M-09 dust-saturation
+    ///         attack: a fresh (unslashed) pool reports `assetTotalMbrn /
+    ///         assetTotalVT == 1e18`, which the read caps at
+    ///         `MAX_LTV_HARD_CAP` (90%), so a 1-wei MBRN deposit would
+    ///         otherwise peg a post-window asset to 90% LTV.
+    /// @dev    This is a HARD floor — `queryAverageLTV` uses
+    ///         `max(assetLtvSupplyFloor[asset], MIN_DISCO_LTV_SUPPLY)`. It is
+    ///         load-bearing precisely BECAUSE the per-asset
+    ///         `assetLtvSupplyFloor` setter is `onlyOwner` and the owner
+    ///         renounces post-launch: a config-only floor would rot to 0 and
+    ///         be unfixable. A code constant cannot.
+    ///         WHY 1,000: the deposited MBRN is itself first-loss slashable
+    ///         backing for the asset's bad debt, so requiring a 1,000-MBRN
+    ///         pool makes pegging an asset's LTV a real, non-dust capital
+    ///         commitment (~21 orders of magnitude above the 1-wei attack)
+    ///         rather than free griefing. Being below the floor only forces
+    ///         the SAFE `temp_ltv` fallback, so over-setting is fail-safe;
+    ///         per-asset `assetLtvSupplyFloor` can raise it further to
+    ///         risk-match a high-supply-cap asset once MBRN price is known.
+    uint256 internal constant MIN_DISCO_LTV_SUPPLY = 1000e18;
+
     // -----------------------------------------------------------------
     // Founder vest + revenue share (PORT-ONLY: no Rust analogue).
     // MBRN has no hard max supply (the debt auction may mint past the

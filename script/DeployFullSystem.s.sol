@@ -434,7 +434,12 @@ contract DeployFullSystem is Script {
         s.governance = new Governance(owner, gov, gcfg);
 
         LtvDisco.Config memory dcfg = LtvDisco.Config({
-            minimumDeposit: 0,
+            // Defense-in-depth vs the LTV-M-03 dust-saturation attack: block
+            // dust MBRN deposits at the door (1 MBRN floor). The load-bearing
+            // fix is the renounce-proof `MIN_DISCO_LTV_SUPPLY` code constant in
+            // `queryAverageLTV`; this config layer is set pre-renounce as a
+            // second gate. Zero here would let a 1-wei deposit through.
+            minimumDeposit: 1e18,
             unstakingPeriod: 7 days,
             unstakeExecutionWindow: 2 days,
             ltvSwitchingPeriod: 7 days,
@@ -547,8 +552,15 @@ contract DeployFullSystem is Script {
     }
 
     function _wire(address owner, Sys memory s) internal {
-        // Collateral: wire LtvDisco (discoOracle optional).
-        s.collateral.initialize(address(0), address(s.disco));
+        // Collateral: wire LtvDisco as BOTH the disco oracle (queryAverageLTV
+        // source for `currentMaxLTV`) AND the ltvDisco contract (authorized
+        // `lowerLTV` caller). They are the same LtvDisco instance. Passing
+        // `address(0)` for the oracle here was the LTV-wiring defect: it made
+        // `currentMaxLTV` short-circuit to `temp_ltv` forever, killing dynamic
+        // LTV for every autonomous asset. `initialize` is one-shot + onlyOwner
+        // and the owner renounces post-launch, so a null here is unfixable.
+        // Asserted in `_assertConformance`.
+        s.collateral.initialize(address(s.disco), address(s.disco));
 
         // Debt: auction + revdist.
         s.debt.initialize(address(s.auction), address(s.revdist));
@@ -642,6 +654,14 @@ contract DeployFullSystem is Script {
             address(0), // v3Factory
             address(0) // weth
         );
+
+        // LTV-M-03 defense-in-depth: set an explicit, auditable per-asset Disco
+        // supply floor for the genesis collateral while the onlyOwner setter is
+        // still live (pre-renounce). The renounce-proof `MIN_DISCO_LTV_SUPPLY`
+        // code constant already floors every asset; this makes the WETH floor
+        // visible at the deploy layer and can be raised per the risk model once
+        // MBRN price is known. Asserted nonzero in `_assertConformance`.
+        s.disco.setAssetLtvSupplyFloor(WETH, MembraneConstants.MIN_DISCO_LTV_SUPPLY);
 
         // Transmuter ↔ CapController back-wire; LtvDisco bootstrap stream.
         s.transmuter.initialize(address(s.disco), address(s.capController));
@@ -842,9 +862,10 @@ contract DeployFullSystem is Script {
                 liqQueue: address(s.liqQueue),
                 sellRouter: address(s.sellWall),
                 crankFeeBps: 300,
-                slippageBootstrapWad: 2e16,
-                slippageAlphaWad: 2e17,
-                slippageMarginWad: 5e15,
+                // Auction leg (HP-A15): kick at 1.3x oracle, decay to the
+                // sale floor over 1 day.
+                auctionStartMultWad: 13e17,
+                auctionDuration: 1 days,
                 name: "LQ Bidder Vault",
                 symbol: "lqbCDT",
                 tiers: tiers,
@@ -922,6 +943,35 @@ contract DeployFullSystem is Script {
         require(address(s.revdist.transmuter()) == address(s.transmuter), "DEPLOY: revdist.transmuter");
         require(
             address(s.revdist.discoExcessYield()) == address(s.disco), "DEPLOY: revdist.discoExcessYield"
+        );
+
+        // Dynamic-LTV wiring (LTV-wiring defect). `Collateral.currentMaxLTV`
+        // short-circuits to `temp_ltv` and NEVER reads Disco when `discoOracle`
+        // is address(0) — dynamic LTV silently dead for every autonomous asset,
+        // no revert anywhere. `initialize` is one-shot + onlyOwner and the owner
+        // renounces, so a null here is unfixable post-launch. Both the oracle
+        // (queryAverageLTV source) and the ltvDisco contract (lowerLTV caller)
+        // must be the LtvDisco instance.
+        require(
+            address(s.collateral.discoOracle()) == address(s.disco),
+            "DEPLOY: collateral.discoOracle != disco -- dynamic LTV dead, every autonomous asset pinned to temp_ltv"
+        );
+        require(
+            s.collateral.ltvDiscoContract() == address(s.disco),
+            "DEPLOY: collateral.ltvDiscoContract != disco -- lowerLTV would revert NotLtvDisco"
+        );
+        // LTV-M-03 supply floor must be nonzero, or a 1-wei MBRN deposit pegs a
+        // post-window asset to MAX_LTV_HARD_CAP (90%). The renounce-proof code
+        // constant is the load-bearing floor; assert it is non-zero (guards a
+        // future edit that zeroes it) AND that the deploy-layer per-asset floor
+        // for the genesis asset was set pre-renounce.
+        require(
+            MembraneConstants.MIN_DISCO_LTV_SUPPLY != 0,
+            "DEPLOY: MIN_DISCO_LTV_SUPPLY zeroed -- dust deposit could peg asset to 90% LTV"
+        );
+        require(
+            s.disco.assetLtvSupplyFloor(WETH) != 0,
+            "DEPLOY: disco WETH supply floor unset -- dust deposit could peg WETH to 90% LTV"
         );
 
         // Interest-revenue pull chain (RDP-15 fix): RevDist resolves Debt

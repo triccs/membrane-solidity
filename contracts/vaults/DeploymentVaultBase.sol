@@ -219,6 +219,15 @@ abstract contract DeploymentVaultBase is
         return type(uint256).max;
     }
 
+    /// @dev Variant hook (owner ruling: autostart unstake). Called from
+    ///      `_refillBuffer` with the buffer shortfall the LIQUID venue could
+    ///      NOT satisfy, so a variant with a delayed-exit regime (e.g. sUSDe
+    ///      cooldown) can kick off its unstake in the same tx. Default no-op:
+    ///      synchronous-recall venues (Aave / Yearn / plain 4626) are already
+    ///      served by the pull above. Implementations MUST be best-effort and
+    ///      MUST NOT revert the user's withdrawal.
+    function _onBufferShortfall(uint256 unmet) internal virtual {}
+
     // =================================================================
     // Safe (gas-capped, revert-free) venue views
     // =================================================================
@@ -398,15 +407,9 @@ abstract contract DeploymentVaultBase is
     // IDeployableVenue (§11.8.2 / §11.8.3)
     // =================================================================
 
-    /// @inheritdoc IDeploymentVault
-    function userDeposit(address user)
-        external
-        view
-        returns (uint256 shares, uint256 depositTokenValue)
-    {
-        shares = balanceOf(user);
-        depositTokenValue = convertToAssets(shares);
-    }
+    // `userDeposit(address)` retired to VaultLens (docs/LENS-MIGRATION-MAP.md,
+    // wave 1): pure `balanceOf`+`convertToAssets` composition, no on-chain
+    // consumer.
 
     /// @notice CDT deliverable for `user` right now through the FULL
     ///         conversion path. Returns 0 (the LE's legitimate-skip path,
@@ -573,15 +576,22 @@ abstract contract DeploymentVaultBase is
         if (buffered >= target) return;
         uint256 shortfall = target - buffered;
         uint256 liquid = _venueLiquidSafe();
-        if (shortfall > liquid) shortfall = liquid;
-        if (shortfall == 0) return;
-        // Non-reverting: a bricked venue must not block user withdrawals.
-        try this.extRecallVenueWithdraw{gas: gasleft() > REPAY_RESERVE_GAS ? gasleft() - REPAY_RESERVE_GAS : 0}(
-            shortfall
-        ) {} catch {
-            _noteProbeFailure();
+        uint256 pull = shortfall > liquid ? liquid : shortfall;
+        if (pull > 0) {
+            // Non-reverting: a bricked venue must not block user withdrawals.
+            try this.extRecallVenueWithdraw{gas: gasleft() > REPAY_RESERVE_GAS ? gasleft() - REPAY_RESERVE_GAS : 0}(
+                pull
+            ) {} catch {
+                _noteProbeFailure();
+            }
+            _syncVenueCache();
         }
-        _syncVenueCache();
+        // AUTOSTART (owner ruling): any shortfall the LIQUID venue could not
+        // satisfy hands off to the variant's delayed-exit path (e.g. sUSDe
+        // cooldown). Best-effort — the hook MUST NOT revert this withdrawal.
+        if (pull < shortfall) {
+            _onBufferShortfall(shortfall - pull);
+        }
     }
 
     /// @notice Permissionless crank: top up the pre-converted CDT slice of
@@ -742,32 +752,10 @@ abstract contract DeploymentVaultBase is
         emit CheckpointAppended(rate, uint64(block.timestamp));
     }
 
-    function realizedApr(uint256 window) external view returns (uint256 apr, bool negative) {
-        if (checkpointCount == 0) return (0, false);
-        uint256 nowRate = _rate();
-        uint256 cutoff = block.timestamp > window ? block.timestamp - window : 0;
-        // Walk backward to the oldest checkpoint inside the window.
-        Checkpoint memory anchor;
-        bool found = false;
-        for (uint256 i = 0; i < checkpointCount; i++) {
-            Checkpoint memory c =
-                _checkpoints[(checkpointHead + MAX_CHECKPOINTS - 1 - i) % MAX_CHECKPOINTS];
-            if (c.timestamp < cutoff) break;
-            anchor = c;
-            found = true;
-        }
-        if (!found || anchor.rate == 0 || block.timestamp == anchor.timestamp) return (0, false);
-        uint256 elapsed = block.timestamp - anchor.timestamp;
-        if (nowRate >= anchor.rate) {
-            apr = (nowRate - anchor.rate).mulDiv(365 days * 1e18, uint256(anchor.rate) * elapsed);
-            negative = false;
-        } else {
-            apr = (uint256(anchor.rate) - nowRate).mulDiv(
-                365 days * 1e18, uint256(anchor.rate) * elapsed
-            );
-            negative = true;
-        }
-    }
+    // `realizedApr(uint256)` retired to VaultLens (docs/LENS-MIGRATION-MAP.md,
+    // wave 1): the lens re-derives it from `checkpointHead`/`checkpointCount`/
+    // `checkpointAt` + `convertToAssets(1e18)` — `checkpointAt` below is the
+    // minimal ring-buffer accessor it (and any other reader) needs.
 
     function checkpointAt(uint256 i) external view returns (uint192 rate, uint64 timestamp) {
         Checkpoint memory c = _checkpoints[i % MAX_CHECKPOINTS];

@@ -9,6 +9,7 @@ import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {ICuratorRegistry} from "../contracts/interfaces/ICuratorRegistry.sol";
 import {ITransmuterDrawTracker} from "../contracts/interfaces/ITransmuterDrawTracker.sol";
+import {VaultLens} from "../contracts/lens/VaultLens.sol";
 
 // =====================================================================
 // Mocks
@@ -124,6 +125,14 @@ contract MockRegistry is ICuratorRegistry {
         recordCalls++;
     }
 
+    // The vault self-reports its AUM on deposit / withdraw / settle (D3 fix).
+    // Record it so a test can assert the vault keeps the registry in sync.
+    mapping(address => uint256) public reportedAum;
+
+    function setAum(uint256 aum) external {
+        reportedAum[msg.sender] = aum;
+    }
+
     // --- unused surface (revert if hit) ---
     function list(address) external pure override {revert("na");}
     function postBond(address, uint256) external pure override {revert("na");}
@@ -215,6 +224,27 @@ contract MockDrawTracker is ITransmuterDrawTracker {
     function currentUtilizationFeeWad() external pure override returns (uint256) {return 0;}
 }
 
+/// @dev MockVenue variant exposing the sUSDe-style cooling surface: the raw
+///      `coolingAssets` field is what the VaultLens cooling probe reads
+///      (docs/LENS-MIGRATION-MAP.md — the venue-side `pendingUnstake()` view
+///      is retired in the same wave).
+contract MockCoolingVenue is MockVenue {
+    uint256 public coolingAssets;
+
+    constructor(IERC20 u) MockVenue(u) {}
+
+    function setCooling(uint256 amt) external {
+        coolingAssets = amt;
+    }
+
+    /// @dev Legacy venue-side view (same figure), kept so the parity test can
+    ///      compare the retired CuratorVault.liquidityBands probe against the
+    ///      lens's `coolingAssets` probe on one venue.
+    function pendingUnstake() external view returns (uint256, uint256, bool) {
+        return (coolingAssets, 0, false);
+    }
+}
+
 // =====================================================================
 // Test
 // =====================================================================
@@ -241,8 +271,11 @@ contract CuratorVaultTest is Test {
 
     uint256 internal constant TL = 1 days; // timelock
 
+    VaultLens internal lens;
+
     function setUp() public {
         vm.warp(30 days);
+        lens = new VaultLens();
         cdt = new MockToken("CDT", "CDT");
         usdc = new MockToken("USDC", "USDC");
         registry = new MockRegistry();
@@ -377,6 +410,127 @@ contract CuratorVaultTest is Test {
     }
 
     // ================================================================
+    // Below-target buffer top-up on withdrawal (A2, owner ruling)
+    // ================================================================
+
+    function test_WithdrawTopsUpBufferBelowTarget() public {
+        vm.prank(CURATOR);
+        vault.setBufferTargetWad(0.1e18); // 10%
+        _deposit(ALICE, 300e18); // all deployed to venueA, idle 0
+        assertEq(vault.idleLedger(), 0, "precondition: nothing idle");
+
+        uint256 balBefore = usdc.balanceOf(ALICE);
+        vm.prank(ALICE);
+        vault.withdraw(120e18, ALICE, ALICE);
+
+        assertEq(usdc.balanceOf(ALICE) - balBefore, 120e18, "served in full");
+        // TA now 180; 10% target = 18 auto-pulled from the venue into idle.
+        assertEq(vault.totalAssets(), 180e18, "totalAssets drift");
+        assertEq(vault.idleLedger(), 18e18, "buffer not topped up to target");
+        assertEq(venueA.totalAssets(), 162e18, "venue not tapped for top-up");
+    }
+
+    function test_WithdrawNoTopUpWhenBufferTargetZero() public {
+        _deposit(ALICE, 300e18); // default bufferTargetWad == 0
+        vm.prank(ALICE);
+        vault.withdraw(120e18, ALICE, ALICE);
+        // No target ⇒ no reserve pulled; idle returns to 0 after the exit.
+        assertEq(vault.idleLedger(), 0, "unexpected top-up with zero target");
+        assertEq(venueA.totalAssets(), 180e18, "venue over-tapped");
+    }
+
+    function test_WithdrawTopUpIsBestEffortWhenShort() public {
+        vm.prank(CURATOR);
+        vault.setBufferTargetWad(0.5e18); // 50% target, cannot be fully met
+        _deposit(ALICE, 300e18);
+        // Withdraw most of it; the top-up wants 50% of the remaining TA but the
+        // venue only holds what's left — must not revert, best-effort.
+        uint256 balBefore = usdc.balanceOf(ALICE);
+        vm.prank(ALICE);
+        vault.withdraw(200e18, ALICE, ALICE);
+        assertEq(usdc.balanceOf(ALICE) - balBefore, 200e18, "served in full");
+        // TA=100, target=50, venue had 100 after the 200 pull path → tops up 50.
+        assertEq(vault.idleLedger(), 50e18, "top-up should take what it can");
+    }
+
+    // ================================================================
+    // Liquidity bands view (B4)
+    // ================================================================
+
+    function test_LiquidityBands_splitsInstantCoolingIlliquid() public {
+        _deposit(ALICE, 300e18); // all to venueA (MockVenue: no cooling surface)
+        (uint256 instant, uint256 cooling, uint256 illiquid) = lens.liquidityBands(address(vault));
+        assertEq(cooling, 0, "MockVenue lacks pendingUnstake: 0 cooling");
+        assertEq(instant, vault.instantLiquidity(), "instant band mismatch");
+        assertEq(illiquid, 0, "all liquid: nothing structurally illiquid");
+        assertApproxEqAbs(instant, 300e18, 1, "instant should cover the position");
+    }
+
+    /// @dev The `code.length` pre-check path: a code-less address in the
+    ///      withdrawQueue must contribute 0 to every band WITHOUT reverting.
+    function test_LiquidityBands_codelessVenueContributesZeroNoRevert() public {
+        address ghost = address(0xBEEF);
+        assertEq(ghost.code.length, 0, "ghost must be code-less");
+        vm.prank(CURATOR);
+        vault.submitCap(ghost, 1_000e18);
+        vm.warp(block.timestamp + TL);
+        vault.acceptCap(ghost); // now in withdrawQueue
+        _deposit(ALICE, 300e18);
+
+        // Must not revert despite the code-less queue entry.
+        (uint256 instant, uint256 cooling, uint256 illiquid) = lens.liquidityBands(address(vault));
+        assertEq(cooling, 0, "code-less venue must contribute 0 cooling");
+        assertEq(instant, vault.instantLiquidity(), "instant band mismatch");
+        assertEq(illiquid, 0, "code-less venue must not inflate the illiquid band");
+    }
+
+    /// @dev Wave-1 lens parity (docs/LENS-MIGRATION-MAP.md): the lens must
+    ///      report EXACTLY what the on-vault views report, across the plain,
+    ///      code-less-venue and cooling-venue paths, before the on-vault
+    ///      views are retired.
+    function test_lens_liquidityBandsAndPendingPayment() public {
+        registry.setDeclaredRate(address(vault), 1e17); // 10%
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18);
+        assertEq(
+            lens.pendingProtocolPayment(address(vault)),
+            10e18,
+            "10% of the 100 gain over the snapshot"
+        );
+
+        (uint256 i0, uint256 c0, uint256 il0) = lens.liquidityBands(address(vault));
+        assertEq(i0, vault.instantLiquidity(), "instant band == instantLiquidity");
+        assertEq(c0, 0, "MockVenue lacks a cooling surface: 0 cooling");
+        assertEq(il0, 0, "all liquid: nothing structurally illiquid");
+
+        // Code-less queue entry: the lens pre-check path contributes 0.
+        address ghost = address(0xBEEF);
+        vm.prank(CURATOR);
+        vault.submitCap(ghost, 1_000e18);
+        skip(TL);
+        vault.acceptCap(ghost);
+
+        // Cooling venue: the lens probes the raw coolingAssets field (the
+        // venue-side pendingUnstake() view is retired in the same wave).
+        MockCoolingVenue cool = new MockCoolingVenue(IERC20(address(usdc)));
+        vm.prank(CURATOR);
+        vault.submitCap(address(cool), 1_000e18);
+        skip(TL);
+        vault.acceptCap(address(cool));
+        cool.setCooling(40e18);
+
+        (uint256 i1, uint256 c1, uint256 il1) = lens.liquidityBands(address(vault));
+        assertEq(c1, 40e18, "cooling band reads the cooling venue");
+        assertEq(i1, vault.instantLiquidity(), "instant band == instantLiquidity (mixed queue)");
+        // Venue-wide cooling exceeds this vault's stake in it: floored at 0.
+        assertEq(il1, 0, "illiquid band floors at 0");
+
+        // Loss: pending payment floors at 0.
+        venueA.takeLoss(200e18);
+        assertEq(lens.pendingProtocolPayment(address(vault)), 0, "no pending on loss");
+    }
+
+    // ================================================================
     // Reallocate net-zero
     // ================================================================
 
@@ -429,7 +583,7 @@ contract CuratorVaultTest is Test {
         // Venue yields 100.
         _accrueVenueYield(venueA, 100e18);
         assertEq(vault.totalAssets(), 1100e18);
-        assertEq(vault.pendingProtocolPayment(), 10e18, "10% of 100 gain");
+        assertEq(lens.pendingProtocolPayment(address(vault)), 10e18, "10% of 100 gain");
 
         // Non-CDT (USDC) vault: the 10 USDC payment is force-converted to CDT
         // (owner ruling 2026-07-21) and REVDIST is funded in CDT, not USDC.
@@ -460,7 +614,7 @@ contract CuratorVaultTest is Test {
 
         // Loss: venue drops 200 → totalAssets 880 (< snapshot 1080).
         venueA.takeLoss(200e18);
-        assertEq(vault.pendingProtocolPayment(), 0, "no pending on loss");
+        assertEq(lens.pendingProtocolPayment(address(vault)), 0, "no pending on loss");
         vm.prank(RANDO);
         uint256 onLoss = vault.settleProtocolPayment();
         assertEq(onLoss, 0, "no charge on loss");
@@ -468,7 +622,7 @@ contract CuratorVaultTest is Test {
         // Recovery back above the snapshot: yield +300 → 1180 (snapshot 1080).
         _accrueVenueYield(venueA, 300e18);
         // gain measured from snapshot floor = 1180 - 1080 = 100 → 20% = 20.
-        assertEq(vault.pendingProtocolPayment(), 20e18, "charged from snapshot floor");
+        assertEq(lens.pendingProtocolPayment(address(vault)), 20e18, "charged from snapshot floor");
         vm.prank(RANDO);
         uint256 onRecovery = vault.settleProtocolPayment();
         assertEq(onRecovery, 20e18, "recovery charged on new highs only");
@@ -483,7 +637,7 @@ contract CuratorVaultTest is Test {
         assertEq(paid, 0);
         assertEq(registry.recordCalls(), 0, "nothing recorded");
         // Snapshot advanced so a later rate change doesn't retroactively bill.
-        assertEq(vault.pendingProtocolPayment(), 0);
+        assertEq(lens.pendingProtocolPayment(address(vault)), 0);
     }
 
     function test_DepositDoesNotCountAsGain() public {
@@ -491,7 +645,7 @@ contract CuratorVaultTest is Test {
         _deposit(ALICE, 1000e18);
         // Pure principal inflow must not be billable.
         _deposit(BOB, 500e18);
-        assertEq(vault.pendingProtocolPayment(), 0, "principal is not gain");
+        assertEq(lens.pendingProtocolPayment(address(vault)), 0, "principal is not gain");
         vm.prank(RANDO);
         assertEq(vault.settleProtocolPayment(), 0);
     }

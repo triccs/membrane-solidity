@@ -26,6 +26,21 @@ interface ICuratorRegistryDeclaredRate {
     function declaredRate(address vault) external view returns (uint256 rateWad);
 }
 
+/// @dev Local seam to the registry's self-report AUM setter. `setAum` is the
+///      listed vault's own AUM report (registry auth: `msg.sender == vault`,
+///      gated to listed vaults). It is NOT on the committed `ICuratorRegistry`
+///      surface (M1 owns that interface; this file must not edit it), so we
+///      reach it through this minimal local interface — the same self-contained
+///      seam pattern as `ICuratorRegistryDeclaredRate` above and
+///      `LqBidderVault.ICuratorRegistryLite`. The registry NatSpec
+///      (`CuratorRegistry.setAum`) prescribes this call on deposit / withdraw so
+///      the redemption ranking denominator + `bucketMembers` weights track real
+///      capital; without it `reportedAum` stays 0 and `RedemptionEngine._walk`
+///      skips the vault (serves nothing).
+interface ICuratorRegistrySetAum {
+    function setAum(uint256 aum) external;
+}
+
 /// @dev Minimal seam to the Transmuter's PUBLIC transmute path (M2 residual,
 ///      OWNER RULING 2026-07-21). The vault's `drawTracker` address IS the
 ///      Transmuter (contracts/Transmuter.sol:1555). A non-CDT vault force-
@@ -340,6 +355,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         lastSettledAssets += assets;
         _supplyToQueue(assets);
         _checkHeldLedgers();
+        _syncAum();
     }
 
     /// @dev Gathers liquidity into idle (idle first, then withdrawQueue),
@@ -357,7 +373,31 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         super._withdraw(caller, receiver, owner_, assets, shares);
         idleLedger -= assets;
         lastSettledAssets = _zeroFloorSub(lastSettledAssets, assets);
+        // Owner ruling (overrides the v1 "below-target top-up not done" note):
+        // a withdrawal that drops instant liquidity below the buffer target
+        // replenishes it in the SAME tx — no crank. Best-effort, never reverts.
+        _refillBuffer();
         _checkHeldLedgers();
+        _syncAum();
+    }
+
+    /// @dev Below-target buffer top-up. When idle + CDT buffer fell below the
+    ///      buffer target (bufferTargetWad × totalAssets), pull the shortfall
+    ///      from withdrawQueue venues into idle — head→tail, best-effort
+    ///      (each `_withdrawFromVenue` is try/catch). For a DeploymentVault
+    ///      venue this cascades into ITS auto-recall / sUSDe cooldown, waking
+    ///      illiquid capital for the next exit. No-op when bufferTargetWad==0.
+    function _refillBuffer() internal {
+        uint256 targetAbs = totalAssets().mulDiv(bufferTargetWad, WAD);
+        uint256 buffered = idleLedger + cdtBufferLedger;
+        if (buffered >= targetAbs) return;
+        uint256 need = targetAbs - buffered;
+        uint256 len = withdrawQueue.length;
+        for (uint256 i = 0; i < len && need > 0; i++) {
+            uint256 got = _withdrawFromVenue(withdrawQueue[i], need);
+            idleLedger += got;
+            need = got >= need ? 0 : need - got;
+        }
     }
 
     /// @dev Exploit tripwire (state-vs-balance, owner requirement): the vault's
@@ -508,15 +548,12 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         lastSettledAssets = totalAssets();
         emit ProtocolPaymentSettled(gain, paidCdt);
         _checkHeldLedgers();
+        _syncAum();
     }
 
-    /// @notice VIEW ONLY, for UIs — NEVER used internally for ranking.
-    function pendingProtocolPayment() external view override returns (uint256) {
-        uint256 gain = _zeroFloorSub(totalAssets(), lastSettledAssets);
-        if (gain == 0) return 0;
-        uint256 rate = ICuratorRegistryDeclaredRate(address(registry)).declaredRate(address(this));
-        return gain.mulDiv(rate, WAD);
-    }
+    // `pendingProtocolPayment()` retired to VaultLens
+    // (docs/LENS-MIGRATION-MAP.md, wave 1): display-only composition of the
+    // public `totalAssets`/`lastSettledAssets`/`registry.declaredRate` surface.
 
     // =================================================================
     // Redemption hook (HP-3, engine-only)
@@ -580,6 +617,23 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     function instantLiquidity() external view override returns (uint256) {
         return _instantLiquidity();
     }
+
+    /// @notice `.length` companions for the public queue arrays (whose
+    ///         auto-getters are index-only). The lens layer enumerates the
+    ///         queues through these (docs/LENS-MIGRATION-MAP.md, wave 1).
+    function supplyQueueLength() external view override returns (uint256) {
+        return supplyQueue.length;
+    }
+
+    function withdrawQueueLength() external view override returns (uint256) {
+        return withdrawQueue.length;
+    }
+
+    // `liquidityBands()` (HP-39 3-band UI) retired to VaultLens
+    // (docs/LENS-MIGRATION-MAP.md, wave 1): the lens rebuilds it from
+    // `instantLiquidity()` + a per-venue `coolingAssets` probe over the
+    // withdraw queue (enumerated via `withdrawQueueLength` above) +
+    // `totalAssets()`. Informational only — never used in accounting.
 
     // =================================================================
     // Buffer (HP-11)
@@ -780,6 +834,22 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         return asset() == address(cdt);
     }
 
+    /// @dev Report current AUM (CDT-value WAD = `totalAssets`) to the registry
+    ///      so the redemption ranking denominator + `bucketMembers` weights
+    ///      track real capital. Called at every point `totalAssets` materially
+    ///      changes (deposit / withdraw / settleProtocolPayment). Guarded by
+    ///      listing: `registry.setAum` reverts `NotListedError` for an unlisted
+    ///      vault, so a not-yet-listed instance's money paths must not brick —
+    ///      skip silently until listing, then self-report thereafter
+    ///      (`LqBidderVault.syncAum` precedent). The registry is trusted +
+    ///      immutable and `setAum` performs no callback into this vault, so the
+    ///      call is safe inside a `nonReentrant` money path.
+    function _syncAum() internal {
+        if (registry.isListed(address(this))) {
+            ICuratorRegistrySetAum(address(registry)).setAum(totalAssets());
+        }
+    }
+
     /// @dev Walk supplyQueue depositing min(headroom, remaining) into each
     ///      venue; try/catch skip a reverting/banned venue. Returns the total
     ///      deployed (idle is debited by exactly this).
@@ -815,8 +885,15 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     }
 
     /// @dev Position value in `venue`, deposit-asset units. Conservative 0 on
-    ///      a reverting wrapper view.
+    ///      a reverting wrapper view. The `code.length` pre-check is
+    ///      LOAD-BEARING: under solc 0.8.28/via_ir a staticcall to a code-less
+    ///      address returns success with empty returndata and the compiler's
+    ///      "non-contract" guard then reverts OUTSIDE this try/catch — so a
+    ///      code-less queue entry would otherwise brick `totalAssets` (and
+    ///      thus every deposit/withdraw). No gas cap: the walk must not
+    ///      false-fail.
     function _venueAssets(address venue) internal view returns (uint256) {
+        if (venue.code.length == 0) return 0;
         try IERC4626(venue).balanceOf(address(this)) returns (uint256 bal) {
             if (bal == 0) return 0;
             try IERC4626(venue).convertToAssets(bal) returns (uint256 v) {
@@ -830,6 +907,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     }
 
     function _venueMaxWithdraw(address venue) internal view returns (uint256) {
+        if (venue.code.length == 0) return 0; // see _venueAssets (non-contract guard)
         try IERC4626(venue).maxWithdraw(address(this)) returns (uint256 v) {
             return v;
         } catch {
@@ -842,6 +920,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     ///      ledger). Returns the amount actually deployed.
     function _supplyToVenue(address venue, uint256 amount) internal returns (uint256 supplied) {
         if (amount == 0) return 0;
+        if (venue.code.length == 0) return 0; // non-contract guard (see _venueAssets)
         IERC20 a = IERC20(asset());
         uint256 pre = a.balanceOf(address(this));
         a.forceApprove(venue, amount);

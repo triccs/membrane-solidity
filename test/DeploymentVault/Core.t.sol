@@ -6,6 +6,7 @@ import {DeploymentVaultBase} from "../../contracts/vaults/DeploymentVaultBase.so
 import {DeploymentVault4626} from "../../contracts/vaults/DeploymentVault4626.sol";
 import {UpgradeDelay} from "../../contracts/lib/UpgradeDelay.sol";
 import {IDeploymentVault} from "../../contracts/interfaces/IDeploymentVault.sol";
+import {VaultLens} from "../../contracts/lens/VaultLens.sol";
 
 /// @notice Core 4626 semantics: non-transferable shares, ledger/donation
 ///         inertness, buffer deploy + refill-on-withdraw, rate assurance,
@@ -163,7 +164,7 @@ contract DeploymentVaultCoreTest is DVFixture {
         vm.warp(start + 2 hours);
         vaultUsdc.crankRealizedAPR();
         assertEq(vaultUsdc.checkpointCount(), c0 + 1);
-        (uint256 apr, bool negative) = vaultUsdc.realizedApr(7 days);
+        (uint256 apr, bool negative) = new VaultLens().realizedApr(address(vaultUsdc), 7 days);
         assertGt(apr, 0);
         assertFalse(negative);
     }
@@ -185,7 +186,7 @@ contract DeploymentVaultCoreTest is DVFixture {
         vaultUsdc.crankRealizedAPR();
         venueUsdc.rug(BOB, 20_000e18);
         vm.warp(block.timestamp + 1 days);
-        (uint256 apr, bool negative) = vaultUsdc.realizedApr(7 days);
+        (uint256 apr, bool negative) = new VaultLens().realizedApr(address(vaultUsdc), 7 days);
         assertGt(apr, 0);
         assertTrue(negative);
     }
@@ -331,8 +332,48 @@ contract DeploymentVaultCoreTest is DVFixture {
 
     function test_userDeposit_matchesClaim() public {
         uint256 shares = _deposit(vaultUsdc, ALICE, 12_345e18);
-        (uint256 s, uint256 v) = vaultUsdc.userDeposit(ALICE);
+        (uint256 s, uint256 v) = new VaultLens().userDeposit(address(vaultUsdc), ALICE);
         assertEq(s, shares);
         assertApproxEqAbs(v, 12_345e18, 1e15);
+    }
+
+    // -----------------------------------------------------------------
+    // VaultLens (wave-1 lens extraction; docs/LENS-MIGRATION-MAP.md).
+    // Parity vs the retired on-vault views was proven in the pre-removal
+    // commit; these assert the lens against independent ground truth.
+    // -----------------------------------------------------------------
+
+    function test_lens_realizedAprAndUserDeposit() public {
+        VaultLens lens = new VaultLens();
+
+        // Empty ring reads (0, false).
+        (uint256 la, bool ln) = lens.realizedApr(address(vaultUsdc), 7 days);
+        assertEq(la, 0, "empty ring: zero apr");
+        assertFalse(ln, "empty ring: not negative");
+
+        // Positive-yield path (mirrors test_crankRealizedAPR_ringAndMerge).
+        uint256 start = block.timestamp;
+        _deposit(vaultUsdc, ALICE, 100_000e18);
+        vaultUsdc.crankRealizedAPR();
+        vm.prank(OWNER);
+        usdc.mint(address(venueUsdc), 5_000e18);
+        venueUsdc.accrueYield(5_000e18);
+        vm.warp(start + 2 hours);
+        vaultUsdc.crankRealizedAPR();
+        (la, ln) = lens.realizedApr(address(vaultUsdc), 7 days);
+        assertGt(la, 0, "yield produced an apr");
+        assertFalse(ln, "yield reads positive");
+
+        // Loss path (mirrors test_realizedApr_negativeOnLoss).
+        venueUsdc.rug(BOB, 20_000e18);
+        vm.warp(block.timestamp + 1 days);
+        (la, ln) = lens.realizedApr(address(vaultUsdc), 7 days);
+        assertGt(la, 0, "loss produced an apr magnitude");
+        assertTrue(ln, "loss reads negative");
+
+        // userDeposit == balanceOf + convertToAssets, exactly.
+        (uint256 s1, uint256 v1) = lens.userDeposit(address(vaultUsdc), ALICE);
+        assertEq(s1, vaultUsdc.balanceOf(ALICE), "shares == balanceOf");
+        assertEq(v1, vaultUsdc.convertToAssets(s1), "value == convertToAssets");
     }
 }

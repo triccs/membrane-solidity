@@ -91,6 +91,40 @@ jobs:
       - name: Interface selector conformance
         run: python3 scripts/check-selector-conformance.py --advisory
 
+      # Denom-key conformance gate (bug-to-hardening N1 for LE-D-16: the
+      # entrypoint-tautology blindspot). Sibling of the selector gate above and
+      # the same failure family — Solidity cannot distinguish two key spaces
+      # that share one type. Every denom here is a bare `bytes32`, but
+      # COLLATERAL denoms ("WETH") and FUNDS denoms ("CDT"/"USDC") are disjoint:
+      # only the former key trancheStates / assetTotalMbrn / assetAuction /
+      # epochRevenueAccumulation.
+      #
+      # Pass a funds denom into a collateral-key parameter and nothing reverts.
+      # The callee reads an empty slot and returns zero, and the caller's
+      # deliberate try/catch (so one sick organ cannot brick liquidation)
+      # records that zero as a legitimate "absorbed nothing". Value silently
+      # goes nowhere with the whole suite green.
+      #
+      # LE-D-16 was exactly that: LiquidationEngine routed residual bad debt
+      # under `creditDenom`, so bad-debt waterfall steps 2-7 absorbed ZERO on
+      # every insolvency and the entire loss fell to the step-8 haircut. The
+      # suite missed it because every bad-debt test called the absorption
+      # entrypoint DIRECTLY with a hand-picked collateral denom, so the engine's
+      # denom choice was never exercised. Coverage cannot see this: the lines DO
+      # execute. See test/regression/BadDebtDenomMiskey.t.sol.
+      #
+      # Source-only (no `out/` artifacts needed), runs in about a second. The
+      # `waivers` block in scripts/denom-key-conformance.json is the defect
+      # register — currently EMPTY; green on merge, red on anything new. The
+      # --self-test step is what stops the gate rotting into a no-op: it asserts
+      # the detector still trips on a checked-in reproduction of the original
+      # defect shape.
+      - name: Denom-key conformance (self-test)
+        run: python3 scripts/check-denom-key-conformance.py --self-test
+
+      - name: Denom-key conformance
+        run: python3 scripts/check-denom-key-conformance.py
+
   # COLD MONOLITHIC BUILD GATE (2026-08-09).
   # out/ and cache/solidity-files-cache.json are partially TRACKED in this repo,
   # so every "fresh" checkout — CI runner or clone alike — actually starts WARM:
@@ -319,11 +353,21 @@ jobs:
 
       - name: Coverage (summary)
         id: coverage
+        env:
+          # Lets production-codegen-specific pins (Recall.t.sol gas pins,
+          # RuleVaultFactory.t.sol EIP-170 pin) skip themselves — the
+          # --ir-minimum instrumented codegen invalidates those measurements.
+          # They stay enforced in the plain test job. Mirrors scripts/coverage.sh.
+          COVERAGE: "true"
         run: |
           set -o pipefail
           # lcov alongside summary: the percentage gate below reads the summary
           # table, the completeness gate reads lcov.info for its per-file records.
+          # --skip: the two monolithic deploy scripts overflow the Yul stack
+          # under coverage instrumentation; they are report-excluded already and
+          # gated by the deploy-conformance sims step. Mirrors scripts/coverage.sh.
           forge coverage --ir-minimum --no-match-coverage 'test/|script/' \
+            --skip DeployLiquidationCore.s.sol DeployFullSystem.s.sol \
             --report summary --report lcov \
             | tee coverage-summary.txt
 

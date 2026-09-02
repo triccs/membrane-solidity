@@ -1606,7 +1606,12 @@ and are slashed on failed redemptions.
   (`docs/CURATOR-LAYER-MAPPING.md`), not forked. `settleProtocolPayment`
   force-converts the deposit-asset cut to CDT via the public `transmute()` path
   (W3, owner ruling: payment must be CDT; the conversion fee reducing the
-  recorded amount is the redemption-rank penalty).
+  recorded amount is the redemption-rank penalty). Self-reports AUM to the
+  registry (`setAum(totalAssets())` via the `ICuratorRegistrySetAum` seam,
+  guarded by `registry.isListed`) at every material `totalAssets` change —
+  `_deposit`, `_withdraw`, `settleProtocolPayment` — so `reportedAum` tracks
+  real capital (D3 fix: without it `reportedAum` stayed 0 and
+  `RedemptionEngine._walk` skipped every vault, serving nothing).
 - **`RedemptionEngine`** (`contracts/RedemptionEngine.sol`, W3) — fast-lane
   lender liquidity: walks the registry buckets ascending, pro-rata by AUM per
   0.5% bucket (HP-25), in-place `serveRedemption` swaps sized to each vault's
@@ -1624,7 +1629,8 @@ and are slashed on failed redemptions.
 | factory → vault | `new CuratorVault{salt}` (CREATE2) | permissionless | HP-52 |
 | registry → factory | `IFactoryView.isFactoryVault(vault)` on `list` | — (view gate) | — |
 | vault → registry | `recordPayment(self, amt)` after `settleProtocolPayment` | listed vault, self | HP-5/38c |
-| vault → registry | `declareRate` / `setAum` | listed vault, self | HP-5 |
+| vault → registry | `setAum(totalAssets)` on `_deposit` / `_withdraw` / `settleProtocolPayment` (`ICuratorRegistrySetAum` seam, `isListed`-guarded) | listed vault, self | HP-5 (D3) |
+| vault → registry | `declareRate` | listed vault, self | HP-5 |
 | vault → registry | `bondCurve` / `aumCap` reads | — (view) | HP-7/37c |
 | engine → registry | `slash(vault, failedAmount)` | redemption engine ONLY | HP-8 |
 | engine → registry | `bucketMembers` / `lowestNonEmptyBucket` walk | — (view) | HP-38c |
@@ -1682,6 +1688,58 @@ liquidity *timing* only. `Cdp.avoidanceRateSource` / `IAvoidanceRateSource` is
 the intentional config-fallback seam that the **W3** redemption engine's
 lowest-bucket AUM-weighted avoidance rate (HP-35b) feeds; unwired
 (`address(0)`) until then by design.
+
+### 10.6 Rule vaults — LqBidderVault (W7 Template 2) {#rule-vaults-lqbidder}
+
+Updated 2026-09-02 (static tiers + dual crank + NAV-dip fix; design of record
+`docs/LQBIDDER-STATIC-TIER-DUAL-CRANK-DESIGN.md`, loss rows
+`specs/CAPITAL_LOSS_SURFACE.md` HP-A15). PORT-ONLY (N4). A zero-discretion
+ERC-4626 vault (asset = CDT, `contracts/vaults/rulevaults/LqBidderVault.sol`)
+that pools depositor CDT into ONE Transmuter tranche and elects LQ premium
+tiers by rule on its own stake ("the wrapper IS the depositing user", HP-49).
+No owner, no setter; deployed CREATE2 via `RuleVaultFactory`/`LqBidderDeployer`
+(bytes in this contract count DOUBLE — the deployer embeds its creation code).
+
+- **Static tier ladder** (owner ruling 2026-09-02): `_tiers`/`_weights` are
+  immutable and bid AS-AUTHORED by `elect()`. The former adaptive floor
+  (slippage EMA + failure ratchet + `effectiveTiers` lift) is DELETED — it was
+  frozen-within-crisis at real fill rates and the ratchet was a grief-to-inert
+  surface. Constructor precondition: the queue must exist and every rung
+  ∈ `[MIN_PREMIUM, queue.maxPremium]`, else `BadLadder` (a rung the queue
+  would silently refuse must fail at deploy). `lowestTier` (public immutable)
+  anchors every floor below.
+- **Dual-crank exit** (owner ruling 2026-09-02): two permissionless venues
+  compete to convert won collateral, both bound by the SAME solvency floor
+  `oracleValue·100/(100+lowestTier)`:
+  1. `compound()` — the 2026-08-05 router ruling's swap leg
+     (`UniswapV3SellWallRouter.sellToCdtFrom`, oracle-floored). Failed sale =
+     hold, no fee, no state.
+  2. `kickAuction()`/`takeAuction()` — vault-embedded Dutch auction (the
+     existing `Auction.sol` decays the WRONG way and has no oracle input —
+     verified 2026-09-02). Price = live-oracle value × a multiplier decaying
+     linearly from `auctionStartMultWad` (CAP: (1,2]·WAD) to the floor over
+     `auctionDuration` (CAP: 1h..3d). Oracle-anchored at BOTH ends ⇒ no
+     below-floor window in a falling market. Kicker (not taker) earns the
+     `crankFeeBps` estimated-gain fee per take.
+- **In-kind fallback trigger**: `distributeInKind()` accrues an
+  EXPIRED-UNFILLED auction remainder to holders of record
+  (`accClaimPerShareWad`) — revealed-price evidence the floor doesn't clear,
+  replacing the deleted `noProfitableTier()` estimate. Fresh winnings can
+  never be forced in-kind.
+- **NAV completeness** (H-2 analogue fix): `totalAssets() = idleLedger +
+  tranchePosition() + pendingCollateralValue()`, the last term floor-marking
+  pending collateral in all three locations — vault-held + auction escrow
+  (one balance term), the queue's drained aggregate, the registry's
+  closed-leg aggregate, and per-rung open-leg pendings via
+  `virtualBidOf`/`pendingCollateral`. Oracle-unsafe ⇒ 0, never a revert.
+  Holder-earmarked `totalPendingCollateral` is excluded (it is personal
+  claim, not share NAV). Regression + fuzz class detector:
+  `test/LqBidderVaultNavDip.t.sol`.
+- **Invariants (tested, not yet formalized):** collateral conservation
+  `balanceOf ≥ totalPendingCollateral + auctionAmount`; no crank sells
+  auction escrow (yBOLD-#146 sibling,
+  `test_compound_doesNotSellAuctionEscrowedCollateral_ybold146`); share-price
+  fill-conversion invariance (`testFuzz_navDip_roundTripCannotExtract`).
 
 ---
 

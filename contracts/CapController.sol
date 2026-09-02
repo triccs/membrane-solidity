@@ -129,11 +129,16 @@ contract CapController is ICapController {
             }
         }
 
+        // Capture the previous update timestamp BEFORE _writeObservation runs:
+        // it sets `lastUpdateTimestamp = nowTs`, so reading it afterward inside
+        // _evaluateControlLaw would make `elapsed` always 0 and freeze the cap at 0.
+        uint256 prevUpdateTs = lastUpdateTimestamp;
+
         // Advance to next observation slot
         _writeObservation(externalRatio, nowTs);
 
-        // Evaluate control law
-        _evaluateControlLaw(nowTs);
+        // Evaluate control law over the interval since the prior observation
+        _evaluateControlLaw(nowTs, prevUpdateTs);
     }
 
     /// @notice Returns current cap (0-1e18 scale).
@@ -213,7 +218,7 @@ contract CapController is ICapController {
     }
 
     /// @notice Evaluate the PD control law and update the cap.
-    function _evaluateControlLaw(uint64 nowTs) internal {
+    function _evaluateControlLaw(uint64 nowTs, uint256 prevUpdateTs) internal {
         // Activation gate: protocol must be at least MIN_PROTOCOL_AGE old
         if (uint256(nowTs) < deployTimestamp + MIN_PROTOCOL_AGE) return;
 
@@ -237,9 +242,12 @@ contract CapController is ICapController {
             : 0;
         uint256 rateOfChange = levelTerm + derivTerm;
 
-        // Time elapsed (bounded to prevent manipulation)
-        uint256 elapsed = uint256(nowTs) > lastUpdateTimestamp
-            ? uint256(nowTs) - lastUpdateTimestamp
+        // Time elapsed since the prior observation (bounded to prevent manipulation).
+        // Uses the pre-write timestamp captured in updateOnSwap; reading the live
+        // `lastUpdateTimestamp` here would always equal nowTs (just set by
+        // _writeObservation) and force elapsed == 0, freezing the cap.
+        uint256 elapsed = uint256(nowTs) > prevUpdateTs
+            ? uint256(nowTs) - prevUpdateTs
             : 0;
         if (elapsed > MAX_TIME_ELAPSED) elapsed = MAX_TIME_ELAPSED;
 
