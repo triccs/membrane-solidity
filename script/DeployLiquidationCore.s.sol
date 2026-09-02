@@ -199,7 +199,16 @@ contract DeployLiquidationCore is Script {
         cdt.grantRole(cdt.BURNER_ROLE(), address(debt));
 
         // ---- one-shot cross-organ wiring (Phase O Stream 3.A) ----
-        collateral.initialize(address(0), address(0)); // discoOracle / ltvDisco optional
+        // DELIBERATE null: this liquidation-only core deploy does NOT deploy
+        // LtvDisco (see the organ list at the top of this file — LtvDisco is
+        // among the "remaining organs" a later phase adds). With no Disco to
+        // wire, both `discoOracle_` and `ltvDiscoContract_` are address(0), so
+        // `Collateral.currentMaxLTV` falls back to `temp_ltv` — correct for a
+        // partial deployment with no autonomous-collateral coverage yet. The
+        // FULL deploy (DeployFullSystem) wires the real LtvDisco into BOTH
+        // params and asserts it in `_assertConformance`; do NOT copy this null
+        // into a full deployment.
+        collateral.initialize(address(0), address(0));
         debt.initialize(address(auction), address(revdist));
         // The Transmuter + Disco sinks are deferred (deployed in a later phase).
         // They are wired post-deploy via the SET-ONCE `revdist.setTransmuter` /

@@ -1057,17 +1057,20 @@ contract LtvDiscoTest is Test {
     // -----------------------------------------------------------------
 
     function test_queryAverageLTV_reflects_slash() public {
-        _seed(ALICE, ATOM, 200e18);
-        // Pre-slash: rate = 200/200 = 1.0 → capped at MAX_LTV_HARD_CAP = 90%.
+        // Pool sized above MIN_DISCO_LTV_SUPPLY (1,000 MBRN) so the supply-floor
+        // gate does not fire; the ratio math below is scale-invariant.
+        _seed(ALICE, ATOM, 4000e18);
+        // Pre-slash: rate = 4000/4000 = 1.0 → capped at MAX_LTV_HARD_CAP = 90%.
         uint256 ltv = disco.queryAverageLTV(ATOM);
         assertEq(ltv, MembraneConstants.MAX_LTV_HARD_CAP);
 
         vm.prank(address(cdp));
-        disco.queueAuction(ATOM, 100e18);
+        disco.queueAuction(ATOM, 2000e18);
         vm.prank(address(auction));
-        disco.sendMBRNForSale(ATOM, 100e18, BUYER);
+        disco.sendMBRNForSale(ATOM, 2000e18, BUYER);
 
-        // Post-slash: assetTotalMbrn = 100, totalVT = 200, ratio = 50% (below cap).
+        // Post-slash: assetTotalMbrn = 2000, totalVT = 4000, ratio = 50% (below
+        // cap; 2000 MBRN is still above the supply floor).
         ltv = disco.queryAverageLTV(ATOM);
         assertEq(ltv, 5e17);
     }
@@ -1568,16 +1571,104 @@ contract LtvDiscoTest is Test {
     /// @notice LtvDisco.sol:888-890 — non-saturating LTV calculation falls
     ///         through the `ltv > MAX_LTV_HARD_CAP` false branch.
     function test_queryAverageLTV_below_cap_passthrough() public {
-        // Deposit 100 then immediately slash 50% so M/V = 0.5 (below 90%).
-        _seed(ALICE, ATOM, 100e18);
+        // Deposit 4000 (above the 1,000-MBRN supply floor) then immediately
+        // slash 50% so M/V = 0.5 (below 90%). Scale-invariant vs the floor.
+        _seed(ALICE, ATOM, 4000e18);
         vm.prank(address(cdp));
-        disco.queueAuction(ATOM, 50e18);
+        disco.queueAuction(ATOM, 2000e18);
         vm.prank(address(auction));
-        disco.sendMBRNForSale(ATOM, 50e18, BUYER);
+        disco.sendMBRNForSale(ATOM, 2000e18, BUYER);
 
         uint256 ltv = disco.queryAverageLTV(ATOM);
         assertEq(ltv, 5e17);
         assertLt(ltv, MembraneConstants.MAX_LTV_HARD_CAP);
+    }
+
+    // -----------------------------------------------------------------
+    // LTV-M-03 / LTVP-M-09 supply-floor regression (dust-saturation).
+    // Reproduces the 1-wei/dust attack: a fresh (unslashed) pool reports
+    // assetTotalMbrn/assetTotalVT == 1e18 → capped at MAX_LTV_HARD_CAP (90%).
+    // Without the MIN_DISCO_LTV_SUPPLY code constant, a sub-floor deposit
+    // would peg the asset to 90% LTV. These fail on the pre-fix code and
+    // pass after the constant is wired into queryAverageLTV.
+    // -----------------------------------------------------------------
+
+    /// @notice A sub-floor deposit (below MIN_DISCO_LTV_SUPPLY) does NOT peg
+    ///         the asset to MAX_LTV_HARD_CAP — queryAverageLTV returns 0 so
+    ///         Collateral falls back to the conservative temp_ltv.
+    function test_queryAverageLTV_dust_below_floor_returns_zero() public {
+        // 1 MBRN — the smallest deposit the standard config allows, far below
+        // the 1,000-MBRN supply floor.
+        _seed(ALICE, ATOM, 1e18);
+        assertEq(disco.queryAverageLTV(ATOM), 0, "dust pool must NOT be trusted (would peg to 90%)");
+
+        // Just below the floor: still 0.
+        _seed(ALICE, ATOM, MembraneConstants.MIN_DISCO_LTV_SUPPLY - 2e18);
+        assertLt(disco.assetTotalMbrn(ATOM), MembraneConstants.MIN_DISCO_LTV_SUPPLY);
+        assertEq(disco.queryAverageLTV(ATOM), 0, "pool just below floor must NOT be trusted");
+    }
+
+    /// @notice At/above the floor the dynamic read is trusted again (90% for a
+    ///         fresh unslashed pool), proving the gate only suppresses dust.
+    function test_queryAverageLTV_at_floor_is_trusted() public {
+        _seed(ALICE, ATOM, MembraneConstants.MIN_DISCO_LTV_SUPPLY);
+        assertEq(
+            disco.queryAverageLTV(ATOM),
+            MembraneConstants.MAX_LTV_HARD_CAP,
+            "pool at the floor is a real backer pool and IS trusted"
+        );
+    }
+
+    /// @notice A literal 1-wei deposit cannot peg the asset even when the
+    ///         config minimumDeposit is 0 (renounce-proof: the code constant,
+    ///         not the config, holds the line). Uses a fresh disco with
+    ///         minimumDeposit == 1 so the 1-wei deposit is accepted at the door.
+    function test_queryAverageLTV_one_wei_cannot_peg_renounce_proof() public {
+        LtvDisco d = _freshDiscoMinDeposit1();
+        vm.prank(ALICE);
+        mbrn.approve(address(d), type(uint256).max);
+        vm.prank(ALICE);
+        d.submitDeposit(ATOM, 0, 1, address(0), address(0), address(0)); // 1 wei
+        assertEq(d.assetTotalMbrn(ATOM), 1);
+        assertEq(d.queryAverageLTV(ATOM), 0, "1-wei deposit must NOT peg to 90% even with minDeposit==1");
+    }
+
+    /// @notice The per-asset governance floor can only RAISE the constant, never
+    ///         lower it — a pool above the constant but below a higher per-asset
+    ///         floor is still suppressed.
+    function test_queryAverageLTV_perAsset_floor_raises_constant() public {
+        // Above the constant (1,000) so the constant alone would trust it.
+        _seed(ALICE, ATOM, 2000e18);
+        assertEq(disco.queryAverageLTV(ATOM), MembraneConstants.MAX_LTV_HARD_CAP);
+        // Raise the per-asset floor above the current pool → suppressed.
+        vm.prank(OWNER);
+        disco.setAssetLtvSupplyFloor(ATOM, 5000e18);
+        assertEq(disco.queryAverageLTV(ATOM), 0, "per-asset floor must be able to raise the constant");
+    }
+
+    /// @dev Build a fresh LtvDisco whose config.minimumDeposit == 1 so a literal
+    ///      1-wei deposit is accepted, isolating the queryAverageLTV supply-floor
+    ///      gate from the minimumDeposit gate.
+    function _freshDiscoMinDeposit1() internal returns (LtvDisco d) {
+        LtvDisco.Config memory cfg = LtvDisco.Config({
+            minimumDeposit: 1,
+            unstakingPeriod: 14 days,
+            unstakeExecutionWindow: 2 days,
+            ltvSwitchingPeriod: 14 days,
+            ltvSwitchingExecutionWindow: 2 days,
+            managerFeeChangePeriod: 14 days,
+            managerFeeChangeExecutionWindow: 2 days,
+            affiliateFee: 1e16,
+            maxManagementFee: 25e16
+        });
+        d = new LtvDisco(OWNER, GOV, IERC20(address(mbrn)), IERC20(address(cdt)), cfg);
+        vm.startPrank(OWNER);
+        address[] memory emptyQuotes;
+        d.initialize(
+            ACQ, address(auction), address(cdp), address(0), address(0), address(0),
+            address(0), address(0), emptyQuotes, REVDIST, address(0), address(0)
+        );
+        vm.stopPrank();
     }
 
     // -----------------------------------------------------------------

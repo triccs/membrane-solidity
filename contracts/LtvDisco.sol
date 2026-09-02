@@ -1715,16 +1715,26 @@ contract LtvDisco is
     /// @dev    Returns 0 when the asset has no Disco coverage. The Collateral
     ///         contract treats 0 as "fall back to temp_ltv".
     ///         Audit LTV-M-03 / LTVP-M-09 fix: if `assetTotalMbrn` is below
-    ///         the per-asset supply floor `assetLtvSupplyFloor[asset]`, we
-    ///         return 0 so a 1-wei dust deposit cannot peg the asset's LTV
-    ///         to the ceiling. Default floor is 0 (back-compat).
+    ///         the effective supply floor, we return 0 so a 1-wei dust
+    ///         deposit cannot peg the asset's LTV to the ceiling. The
+    ///         effective floor is `max(assetLtvSupplyFloor[asset],
+    ///         MIN_DISCO_LTV_SUPPLY)`: the per-asset governance floor can
+    ///         only RAISE the hard-coded `MIN_DISCO_LTV_SUPPLY` code
+    ///         constant, never lower it below it. A code constant is
+    ///         load-bearing because the per-asset setter is `onlyOwner` and
+    ///         the owner renounces post-launch — an unset (0) per-asset floor
+    ///         would otherwise re-open the dust attack permanently.
     function queryAverageLTV(bytes32 asset) external view returns (uint256) {
         // Effective deposit balance ratio (deposit-loss-index aware).
         uint256 raw = assetTotalMbrn[asset];
         if (raw == 0) return 0;
-        // Audit LTV-M-03 supply-floor gate.
+        // Audit LTV-M-03 supply-floor gate: hard code-constant floor, which
+        // the per-asset governance floor may only raise.
         uint256 floorValue = assetLtvSupplyFloor[asset];
-        if (floorValue > 0 && raw < floorValue) return 0;
+        if (floorValue < MembraneConstants.MIN_DISCO_LTV_SUPPLY) {
+            floorValue = MembraneConstants.MIN_DISCO_LTV_SUPPLY;
+        }
+        if (raw < floorValue) return 0;
         uint256 totalVt = assetTotalVT[asset];
         if (totalVt == 0) return 0;
         // Map post-slash effective ratio into LTV scale.
