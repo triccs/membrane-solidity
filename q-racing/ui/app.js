@@ -1870,7 +1870,7 @@ async function settleGhostNow(tierIdx, multPct) {
     const rearmedTo = decodeGhostRearmed(rec, RPC.from);
     if (rearmedTo != null) {
       c = { ...c, pending: true, targetBlock: rearmedTo };
-      toast(`⏱ Seed block expired — re-armed, settling at block ${rearmedTo}…`, 2600);
+      toast(`⏱ The dice block expired. Re-armed, settling at block ${rearmedTo}…`, 2600);
       continue;
     }
     c = await chGhostCommit();   // no logs on this backend — poll pending instead
