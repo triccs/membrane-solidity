@@ -159,6 +159,9 @@
     "ILiqQueueView": [
       "LiqQueue"
     ],
+    "ILqRegistryViewLite": [
+      "LqProfileRegistry"
+    ],
     "ILiquidationEngine": [
       "LiquidationEngine"
     ],

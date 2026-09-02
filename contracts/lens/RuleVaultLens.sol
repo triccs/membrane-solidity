@@ -6,12 +6,13 @@ import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
 
 /// @title  ILqBidderVaultLensViews
 /// @notice Minimal read slice of
-///         `contracts/vaults/rulevaults/LqBidderVault.sol`. `effectiveTiers`
-///         (self-used by the `elect()` crank, so it stays on-chain) is the
-///         adaptive ladder this lens derives the sale floor from; the three
+///         `contracts/vaults/rulevaults/LqBidderVault.sol`. `lowestTier` is
+///         the STATIC floor anchor (the adaptive `effectiveTiers` ladder was
+///         deleted — owner ruling 2026-09-02,
+///         docs/LQBIDDER-STATIC-TIER-DUAL-CRANK-DESIGN.md §1); the three
 ///         immutables are the tranche key `trancheShares` re-serves.
 interface ILqBidderVaultLensViews {
-    function effectiveTiers() external view returns (uint256[] memory);
+    function lowestTier() external view returns (uint256);
     function transmuter() external view returns (address);
     function trancheAsset() external view returns (bytes32);
     function junior() external view returns (bool);
@@ -59,17 +60,13 @@ contract RuleVaultLens {
     // -----------------------------------------------------------------
 
     /// @notice Minimum CDT `vault` will accept for a sale valued at
-    ///         `oracleValueCdt`: `value · 100 / (100 + L)` with `L` the lowest
-    ///         non-zero rung of the effective ladder. Re-serve of the retired
+    ///         `oracleValueCdt`: `value · 100 / (100 + L)` with `L` the
+    ///         vault's immutable `lowestTier` (static ladder — constructor
+    ///         guarantees `L >= 1`). Re-serve of the retired
     ///         `LqBidderVault.saleFloorFor` (`_attemptSale` re-derives the
-    ///         same formula inline on-chain). `L == 0` (no profitable tier)
-    ///         degenerates to a zero-slippage floor, exactly as before.
+    ///         same formula inline on-chain).
     function saleFloorFor(address vault, uint256 oracleValueCdt) external view returns (uint256) {
-        uint256[] memory eff = ILqBidderVaultLensViews(vault).effectiveTiers();
-        uint256 lowest = 0;
-        for (uint256 i = 0; i < eff.length; i++) {
-            if (eff[i] != 0 && (lowest == 0 || eff[i] < lowest)) lowest = eff[i];
-        }
+        uint256 lowest = ILqBidderVaultLensViews(vault).lowestTier();
         return Math.mulDiv(oracleValueCdt, 100, 100 + lowest);
     }
 

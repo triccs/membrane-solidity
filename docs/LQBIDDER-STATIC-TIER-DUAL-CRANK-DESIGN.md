@@ -194,8 +194,11 @@ auction-escrowed collateral).
 Baseline at HEAD `3769aa3f` (`forge build --sizes`): LqBidderVault **15,563 B runtime / 18,412 B
 initcode** — under EIP-170, but bytes count DOUBLE here: `LqBidderDeployer` embeds the full creation
 code (`RuleVaultFactory.sol:18,27`), which is why the lens wave moved views out
-(`RuleVaultLens.sol:46-48`). §1's deletion should more than pay for §2's auction leg; the delta is
-recorded in the refactor commit. Gates per membrane-change-control §6: full suite + deploy-conformance
+(`RuleVaultLens.sol:46-48`). **Measured after landing (2026-09-02): 17,577 B runtime / 20,710 B
+initcode — +2,014 B / +2,298 B.** The §1 deletion did NOT pay for §2+§3: the auction leg + the
+`pendingCollateralValue` aggregation cost more than the adaptive floor saved. Accepted — margins
+remain comfortable (vault 6,999 B; `LqBidderDeployer` 2,801 B runtime margin is the binding one to
+watch on future growth), and no new contract breaches EIP-170 (the known-red trio is unchanged). Gates per membrane-change-control §6: full suite + deploy-conformance
 sims (Params struct changes ⇒ `DeployFullSystem.s.sol:845-847` drops three fields), spec-sync to
 `specs/verbose/00-protocol-architecture.md` (hook catch-all — LqBidderVault has no dedicated row),
 selector-conformance re-run (the `ILqBidderVaultLensViews.effectiveTiers` seam changes), N2 rows
