@@ -56,8 +56,10 @@ entry/purse/wager stake ──bucket──►  RaceCfg.stakeBucket ──►  en
 3. **Bucket scale:** log-scale 0-7 proposed (0 = free, 7 = max wager cap);
    exact breakpoints need the live CDT stake distribution once venues run.
 
-## Verdict sought
+## Verdict
 
-APPROVE (implement behind the input-layout v3 bump, NN-only, trainer-side
-bucket randomization) / DEFER (revisit after v1 brains are fielded) /
-REJECT (stakes must never influence racing behavior).
+**Owner ruling 2026-09-03: DEFERRED** — explicitly because the NNs
+themselves are not yet optimized; economy senses wait until the NN-first
+direction (see research/neural-brain-v1.md, post-ship rulings) has proven
+out. Revisit alongside the capability-gap milestone, with live venue stake
+distributions for the bucket scale.

@@ -144,6 +144,238 @@ contract NNParitySim is Test {
         assertGt(sumMx10, 0, "apparatus: no races ran");
     }
 
+    /// Wide-pool dud-rate gate (NN-first promotion gate #2,
+    /// research/neural-brain-v1.md): 20 seeds per kind at the reference
+    /// budget 560. Run ONE kind per invocation (heavy — ~30 min each):
+    ///   FOUNDRY_PROFILE=sims forge test --match-test test_pool_tabular -vv
+    ///   FOUNDRY_PROFILE=sims forge test --match-test test_pool_mlp -vv
+    function test_pool_tabular() public {
+        _runPool(0);
+    }
+
+    function test_pool_mlp() public {
+        _runPool(2);
+    }
+
+    function _runPool(uint8 kind) internal {
+        uint8 duds;
+        uint32 sumMx10;
+        for (uint8 s = 0; s < 20; s++) {
+            uint256 id = 50_000 + uint256(kind) * 1000 + s;
+            uint32 seedBase = 11_000 + uint32(s) * 7919; // seeds 0-3 = earlier cohort
+            if (kind != 0) engine.setBrainKind(id, kind, seedBase);
+            this.trainBrainN(id, seedBase, 560);
+            (uint32 mx10, uint16 ming,) = this.measure(id);
+            sumMx10 += mx10;
+            if (ming == 999) duds++;
+            console2.log(string.concat("POOL kind=", vm.toString(kind), " seed=", vm.toString(s)));
+            console2.log("  mx10/ming", mx10, ming);
+        }
+        console2.log(string.concat("POOL SUMMARY kind=", vm.toString(kind)));
+        console2.log("  duds of 20", duds);
+        console2.log("  avg mx10", sumMx10 / 20);
+        assertGt(sumMx10, 0, "apparatus: no races ran");
+    }
+
+    // ---- optimization round (gate #2 retry ladder, neural-brain-v1.md) ----
+    // OPT A: mint-time init screening — rookie probation (60 races) with up
+    //        to 2 re-imprints on greedy-DNF, then the full LEGEND budget.
+    //        Note this is accidentally also curriculum (rookie -> LEGEND).
+    // OPT B: decaying alpha 25_000 -> 6_250 across the budget (hot early to
+    //        restructure layer 1, cold late for stability).
+    // OPT C: NN-tuned exploration — eps flat 90 for 200 races, then linear
+    //        down to 15 at 560 (the tabular walk reaches 15 by race ~94).
+    // Run in parallel, one process each:
+    //   FOUNDRY_PROFILE=sims forge test --match-test test_opt_a_screenedInit -vv
+    //   FOUNDRY_PROFILE=sims forge test --match-test test_opt_b_alphaDecay -vv
+    //   FOUNDRY_PROFILE=sims forge test --match-test test_opt_c_longExplore -vv
+
+    function test_opt_a_screenedInit() public {
+        (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE();
+        uint256 rookie = tm.addTrack(w, h, tiles);
+        uint8 duds;
+        uint32 sum;
+        uint32 rerolls;
+        for (uint8 s = 0; s < 20; s++) {
+            uint32 base = 11_000 + uint32(s) * 7919;
+            uint256 id = 60_000 + s;
+            uint8 roll;
+            for (roll = 0; roll < 3; roll++) {
+                engine.setBrainKind(id, 2, base + uint32(roll) * 101); // re-imprint
+                this.trainOn(id, rookie, base, 60, 0);
+                if (this.greedyFinishes(id, rookie)) break;
+            }
+            rerolls += roll;
+            this.trainBrainN(id, base, 560);
+            (uint32 mx10, uint16 ming,) = this.measure(id);
+            sum += mx10;
+            if (ming == 999) duds++;
+            console2.log("OPTA seed", s);
+            console2.log("  mx10/ming/rolls", mx10, ming, roll);
+        }
+        console2.log("OPTA SUMMARY duds/20", duds);
+        console2.log("  avg mx10", sum / 20);
+        console2.log("  total rerolls", rerolls);
+    }
+
+    function test_opt_b_alphaDecay() public {
+        _runOptPool(1, 61_000, "OPTB");
+    }
+
+    function test_opt_c_longExplore() public {
+        _runOptPool(2, 62_000, "OPTC");
+    }
+
+    // OPT E/F: the budget axis (ladder diagnosis: int8 shared-weight TD
+    // learns ~4-8x slower than tabular; 560 is a tabular-sized budget).
+    //   FOUNDRY_PROFILE=sims forge test --match-test test_opt_e_budget2000 -vv
+    //   FOUNDRY_PROFILE=sims forge test --match-test test_opt_f_budget2000decay -vv
+    function test_opt_e_budget2000() public {
+        _runOptPoolB(0, 63_000, "OPTE", 2000);
+    }
+
+    function test_opt_f_budget2000decay() public {
+        _runOptPoolB(1, 64_000, "OPTF", 2000);
+    }
+
+    function _runOptPool(uint8 mode, uint256 idBase, string memory tag) internal {
+        _runOptPoolB(mode, idBase, tag, 560);
+    }
+
+    function _runOptPoolB(uint8 mode, uint256 idBase, string memory tag, uint16 budget) internal {
+        uint8 duds;
+        uint32 sum;
+        for (uint8 s = 0; s < 20; s++) {
+            uint32 base = 11_000 + uint32(s) * 7919;
+            uint256 id = idBase + s;
+            engine.setBrainKind(id, 2, base);
+            this.trainOn(id, track, base, budget, mode);
+            (uint32 mx10, uint16 ming,) = this.measure(id);
+            sum += mx10;
+            if (ming == 999) duds++;
+            console2.log(string.concat(tag, " seed=", vm.toString(s)));
+            console2.log("  mx10/ming", mx10, ming);
+        }
+        console2.log(string.concat(tag, " SUMMARY duds/20"), duds);
+        console2.log("  avg mx10", sum / 20);
+        assertGt(sum, 0, "apparatus");
+    }
+
+    /// Tabular at MAX tutor (alpha 200_000 — PocketGP ALPHA_PPM top level):
+    /// the true gate bar is best-conditions tabular, not untutored tabular.
+    ///   FOUNDRY_PROFILE=sims forge test --match-test test_pool_tabular_tutored -vv
+    function test_pool_tabular_tutored() public {
+        uint8 duds;
+        uint32 sum;
+        for (uint8 s = 0; s < 20; s++) {
+            uint32 base = 11_000 + uint32(s) * 7919;
+            uint256 id = 65_000 + s; // kind 0 (tabular) by default
+            this.trainOn(id, track, base, 560, 3);
+            (uint32 mx10, uint16 ming,) = this.measure(id);
+            sum += mx10;
+            if (ming == 999) duds++;
+            console2.log("TUTOR seed", s);
+            console2.log("  mx10/ming", mx10, ming);
+        }
+        console2.log("TUTOR SUMMARY duds/20", duds);
+        console2.log("  avg mx10", sum / 20);
+        assertGt(sum, 0, "apparatus");
+    }
+
+    /// OPT G: early stopping — OPT E proved continued training DESTROYS a
+    /// converged NN brain (seed 7: converged at 560, dud by 2000, identical
+    /// prefix). So: train in 40-race chunks, probe greedy finish after each,
+    /// STOP on pass (cap 2000). Measures P(ever good) instead of P(good at
+    /// exactly race N) — the checkpoint mechanic as a training protocol.
+    ///   FOUNDRY_PROFILE=sims forge test --match-test test_opt_g_earlyStop -vv
+    function test_opt_g_earlyStop() public {
+        uint8 duds;
+        uint32 sum;
+        uint32 stopSum;
+        for (uint8 s = 0; s < 20; s++) {
+            uint32 base = 11_000 + uint32(s) * 7919;
+            uint256 id = 66_000 + s;
+            engine.setBrainKind(id, 2, base);
+            uint16 stopped = 2000;
+            for (uint16 c = 0; c < 50; c++) {
+                this.trainChunk(id, base, c * 40, 40);
+                if (this.greedyFinishes(id, track)) {
+                    stopped = (c + 1) * 40;
+                    break;
+                }
+            }
+            (uint32 mx10, uint16 ming,) = this.measure(id);
+            sum += mx10;
+            stopSum += stopped;
+            if (ming == 999) duds++;
+            console2.log("OPTG seed", s);
+            console2.log("  mx10/ming/stopped", mx10, ming, stopped);
+        }
+        console2.log("OPTG SUMMARY duds/20", duds);
+        console2.log("  avg mx10", sum / 20);
+        console2.log("  avg stop race", stopSum / 20);
+        assertGt(sum, 0, "apparatus");
+    }
+
+    /// Chunk trainer continuing the same walk/schedule from race offset s0.
+    function trainChunk(uint256 id, uint32 seedBase, uint32 s0, uint32 n) external {
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        for (uint32 s = s0; s < s0 + n; s++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.training = true;
+            uint256 drop = uint256(s) * 8 / 10;
+            cfg.epsPct = uint8(drop >= 75 ? 15 : 90 - drop);
+            cfg.decay = true;
+            cfg.raceEps = new uint8[](0);
+            cfg.seed = seedBase + s * 137;
+            cfg.alphaPpm = 12_500;
+            engine.runRace(address(this), ids, track, cfg);
+        }
+    }
+
+    /// Generalized trainer: any track, schedule mode 0 = reference,
+    /// 1 = alpha decay, 2 = long-explore eps, 3 = tabular max tutor.
+    function trainOn(uint256 id, uint256 trk, uint32 seedBase, uint16 budget, uint8 mode) external {
+        uint32 alpha0 = engine.brainKind(id) == 0 ? 100_000 : 12_500;
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        for (uint32 s = 0; s < budget; s++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.training = true;
+            if (mode == 2) {
+                cfg.epsPct = s < 200 ? 90 : uint8(90 - (uint256(s) - 200) * 75 / 360);
+            } else {
+                uint256 drop = uint256(s) * 8 / 10;
+                cfg.epsPct = uint8(drop >= 75 ? 15 : 90 - drop);
+            }
+            cfg.decay = true;
+            cfg.raceEps = new uint8[](0);
+            cfg.seed = seedBase + s * 137;
+            if (mode == 1) {
+                cfg.alphaPpm = uint32(25_000 - (uint256(s) * (25_000 - 6_250)) / budget);
+            } else if (mode == 3) {
+                cfg.alphaPpm = 200_000; // ALPHA_PPM[3], maxed tutor
+            } else {
+                cfg.alphaPpm = alpha0;
+            }
+            engine.runRace(address(this), ids, trk, cfg);
+        }
+    }
+
+    /// Screening probe: does greedy finish this track within 3 seeds?
+    function greedyFinishes(uint256 id, uint256 trk) external returns (bool ok) {
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        for (uint32 r = 0; r < 3; r++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.raceEps = new uint8[](1);
+            cfg.seed = 70_000 + r * 977;
+            (, bool fin,) = engine.runRace(address(this), ids, trk, cfg);
+            if (fin) return true;
+        }
+    }
+
     /// Diagnostic: does MLP training move weights, and in the right direction?
     function test_diag_mlp() public {
         uint256 id = 9001;
