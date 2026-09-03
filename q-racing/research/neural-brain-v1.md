@@ -220,9 +220,61 @@ tick loop.
    protocol's job is to catch it there. REQUIREMENT this creates: NN
    training in PocketGP (trainBatch) MUST ship with the probe-and-freeze
    loop — chunked training with a greedy-probe stop rule, never an open
-   training tap. That wiring (+ per-kind tutor redesign: tutors can sell
-   probe frequency) is the next implementation item before NN pets reach
-   venues. Gate #3 (capability gap) is now unblocked.
+   training tap. That wiring is the next implementation item before NN
+   pets reach venues. Gate #3 (capability gap) is now unblocked.
+
+   **Proposed ruling — retire alpha-selling tutors (2026-09-03, awaiting
+   owner):** the measured record shows the ALPHA_PPM tutor sells a PLACEBO
+   to tabular (dud rate + skill alpha-invariant: 7/20 / ming 20 at 100K
+   and 200K alike) and POISON to NN (any tutor level diverges the brain).
+   Principle: training reliability is the core experience and must never
+   be the paid tier — probe-and-freeze ships free and default in
+   trainBatch so every pet is guaranteed to graduate. Upgrades sell pace
+   and texture, never outcome: (a) convenience — larger chunks per tx,
+   higher probe cadence (real gas/time savings, zero skill delta); (b)
+   content — specialist curricula, harder tracks (realms/platformer axis);
+   (c) ceremony — graduation moments, brain-viewer cosmetics, lineage.
+   Supersedes the earlier "per-kind alpha table" framing: there is no
+   alpha knob worth selling for either kind.
+
+   **Gate #3 campaign log (2026-09-03):** v1 speed-ladder metric FLAWED
+   (min-over-probes rewarded the seeded tie-break lottery; fixed to
+   mean-of-8). v2 speed-ladder track LEAKS: tabular hit perfect 25.0 12/12
+   with no speed sense — finding: own-speed is indirectly observable
+   through D9's speed-scaled lookahead (different geometry sampled at
+   speed 2), and calcNewPos wall-checks only the DESTINATION, so speed>=2
+   cars jump 1-cell walls (latent P3 JUMP mechanic, noted in
+   platformer-direction.md). Consequence: NO speed texture can isolate a
+   sense — speed entangles with dynamics; on speed tracks tabular BEAT the
+   NN (250 flat 12/12 vs 250 on 6/12). v3 signpost-ladder (physics-inert
+   realm channel marks the correct side of aliased junctions, wrong side
+   +2 ticks): BOTH kinds sat at the identical 350 fixed-turn ceiling — the
+   NN never used the channel. Training-dynamics finding #8: **int8 TD has
+   a minimum learnable reward differential**; a 2-tick advantage
+   quantizes to no gradient at QSCALE 16. v4 dead-end: **0/12 BOTH kinds**
+   — reward too sparse to learn from at all; finding #8 revised to a
+   TWO-SIDED window (differential > int8 floor AND environment completable
+   under exploration). v6 sticky (+4-5t, hidden one cell deep, dense):
+   tabular 37.7 avg (sticky is CANONICAL — it probes one cell and backs
+   out for ~2t, compressing the channel's exclusive value under the floor
+   again); NN 1/12 converge, the one at 39.0 — no gap. G5 8-junction
+   varied speed ladder (owner scaling hypothesis): tabular 45.0 FLAT
+   12/12; NN 1/12 (460) — the generalization advantage is GATED BEHIND
+   convergence on long/corridor tracks, untestable until that's solved.
+   QSCALE 64 probe (worktree): v3 1/12 (worse than stock 5/12), v6 1/12 —
+   the documented saturation cliff; the scale knob trades resolution for
+   range and stock 16 is near-optimal. **GATE #3 VERDICT: NOT CLOSED —
+   blocked on training dynamics, not representation.** Corridor-ladder
+   discriminator geometry is convergence-hostile for the flag-MLP (nearly
+   all cells alias, shared weights absorb contradictory targets far beyond
+   LEGEND's maze distribution), and every design that survives tabular's
+   canonical-sense mitigation leaves <=2-4 ticks of exclusive advantage —
+   under the structural int8 floor. Ranked next frontier: (1) CURRICULUM
+   training (short->long; carry LEGEND-class convergence onto ladders);
+   (2) a finer update path (int16 accumulators / eligibility traces
+   instead of raw QSCALE); (3) discriminators on OPEN maze geometry where
+   the MLP demonstrably converges — e.g., LEGEND with channel-marked
+   shortcut doors — instead of corridor ladders.
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)
