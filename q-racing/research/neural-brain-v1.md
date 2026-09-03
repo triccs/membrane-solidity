@@ -283,6 +283,19 @@ tick loop.
    instead of raw QSCALE); (3) discriminators on OPEN maze geometry where
    the MLP demonstrably converges — e.g., LEGEND with channel-marked
    shortcut doors — instead of corridor ladders.
+
+   **Frontier #1 MEASURED (2026-09-03, CurriculumSim): positive but
+   insufficient — finding #10.** Rookie(200) -> 3-junction mini(600) ->
+   full G5 ladder(1200), same seeds/budget/metric as the direct baseline:
+   **3/12 converge vs 1/12 direct**, and the two solid finishers (460,
+   475) converged EARLY in phase 3 (races 880/1080, right after transfer)
+   — the transfer effect is real, tripling convergence, but corridor
+   convergence remains majority-blocked. Curriculum stays in the eventual
+   recipe (nearly free: PocketGP trainBatch's tier rotation IS a built-in
+   curriculum), but the int16-accumulator / eligibility-trace update path
+   is PROMOTED to frontier #1: the arithmetic, not the schedule, is
+   starving credit assignment on long corridors.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)
