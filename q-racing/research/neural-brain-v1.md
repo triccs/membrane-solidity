@@ -223,8 +223,16 @@ tick loop.
    training tap. That wiring is the next implementation item before NN
    pets reach venues. Gate #3 (capability gap) is now unblocked.
 
-   **Proposed ruling — retire alpha-selling tutors (2026-09-03, awaiting
-   owner):** the measured record shows the ALPHA_PPM tutor sells a PLACEBO
+   **OWNER RULING 2026-09-03: CONFIRMED — alpha-selling tutors retired.**
+   Implemented same day in PocketGP: per-kind fixed alpha (tabular 100K /
+   NN 12_500), probe-and-freeze graduation wired into trainBatch (greedy
+   probe of the target tier every PROBE_EVERY[tutor] races; Graduated
+   event; train/trainBatch revert PetGraduated afterward), resumeTraining
+   as the informed opt-out, tutor upgrade repurposed to probe cadence
+   [10,8,6,4]. Original proposal follows for provenance:
+
+   **Proposed ruling — retire alpha-selling tutors (2026-09-03, confirmed
+   above):** the measured record shows the ALPHA_PPM tutor sells a PLACEBO
    to tabular (dud rate + skill alpha-invariant: 7/20 / ming 20 at 100K
    and 200K alike) and POISON to NN (any tutor level diverges the brain).
    Principle: training reliability is the core experience and must never

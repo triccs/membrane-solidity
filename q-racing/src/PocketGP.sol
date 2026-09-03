@@ -51,7 +51,27 @@ contract PocketGP {
     uint256[2] internal SNACK_UPG_COST = [uint256(80), 250];
     uint32[4] internal FOCUS_MULT_PCT = [uint32(100), 70, 50, 30];
     uint256[3] internal FOCUS_COST = [uint256(70), 200, 500];
-    uint32[4] internal ALPHA_PPM = [uint32(100_000), 130_000, 160_000, 200_000];
+    /// Owner ruling 2026-09-03: alpha-selling tutors RETIRED — measured
+    /// PLACEBO for tabular (dud rate and converged skill are alpha-invariant
+    /// from 100K to 200K) and POISON for NN brains (any hot alpha diverges
+    /// shared weights). Alpha is per-kind fixed at the measured optima; the
+    /// tutor upgrade now sells PROBE CADENCE — how often trainBatch checks
+    /// whether an NN pet's brain has converged (pace and gas, never outcome:
+    /// the frozen policy's quality is protocol-determined; a better tutor
+    /// just catches the peak in fewer wasted races).
+    uint32 internal constant TABULAR_ALPHA_PPM = 100_000;
+    uint32 internal constant NN_ALPHA_PPM = 12_500;
+    uint8[4] internal PROBE_EVERY = [uint8(10), 8, 6, 4];
+
+    /// Probe-and-freeze graduation (research/neural-brain-v1.md finding #7:
+    /// NN training must never be an open tap — continued training past
+    /// convergence measurably destroys the brain). Free and default for
+    /// every NN pet; resumeTraining is the informed opt-out.
+    mapping(uint256 => bool) public graduated;
+
+    event Graduated(uint256 indexed id, uint32 trainRaces);
+
+    error PetGraduated();
     uint256[3] internal TUTOR_COST = [uint256(100), 300, 700];
 
     struct Pet {
@@ -519,19 +539,50 @@ contract PocketGP {
         if (tierIdx >= tierCount) revert BadTier();
         if (count == 0 || count > MAX_TRAIN_BATCH) revert BadCount();
         if (!_tierUnlocked(id, tierIdx)) revert TierLocked();
+        uint8 pk = engine.brainKind(id);
+        if (pk != 0 && graduated[id]) revert PetGraduated();
         uint8 n;
         uint8[] memory rot = new uint8[](uint256(tierIdx) + 1);
         for (uint8 i; i <= tierIdx; i++) if (_tierUnlocked(id, i)) rot[n++] = i;
+        uint8 probeEvery = PROBE_EVERY[pets[id].upgrades[2]];
         for (uint16 k; k < count; k++) {
             (, bool fin,) = _trainOnce(id, rot[k % n], player);
             if (fin) finishes++;
+            // probe-and-freeze: greedy-probe the TARGET tier every
+            // probeEvery races; freeze the brain the moment it's good
+            if (pk != 0 && (k + 1) % probeEvery == 0 && _greedyProbe(id, tierIdx, player)) {
+                graduated[id] = true;
+                emit Graduated(id, pets[id].trainRaces);
+                break;
+            }
         }
+    }
+
+    /// One greedy solo race on the target tier's track — the graduation
+    /// probe. Measurement only: no trainRaces increment, no ghost feed.
+    function _greedyProbe(uint256 id, uint8 tierIdx, address player) internal returns (bool fin) {
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        QRaceEngine.RaceCfg memory cfg;
+        cfg.raceEps = new uint8[](1); // eps 0 = pure best-action
+        unchecked { cfg.seed = pets[id].seedBase + pets[id].trainRaces * 977; }
+        cfg.tierTag = tierIdx;
+        (, fin,) = engine.runRace(player, ids, tiers[tierIdx].trackId, cfg);
+    }
+
+    /// Informed opt-out of graduation: continued training past convergence
+    /// measurably DESTROYS an NN brain (OPT E, research/neural-brain-v1.md)
+    /// — resuming re-opens the tap at the player's own risk.
+    function resumeTraining(uint256 id) external {
+        _own(id);
+        delete graduated[id];
     }
 
     /// One hands-off training race. Unlimited — practice is never paywalled.
     function train(uint256 id, uint8 tierIdx) external {
         address player = _own(id); _notCommitted(id);
         if (_isRetired(id)) revert PetRetired();   // frozen brain — see trainBatch
+        if (engine.brainKind(id) != 0 && graduated[id]) revert PetGraduated();
         if (tierIdx >= tierCount) revert BadTier();
         if (!_tierUnlocked(id, tierIdx)) revert TierLocked();
         _trainOnce(id, tierIdx, player);
@@ -550,7 +601,7 @@ contract PocketGP {
         cfg.decay = true;
         cfg.raceEps = new uint8[](0);
         unchecked { cfg.seed = p.seedBase + p.trainRaces * 137; }
-        cfg.alphaPpm = ALPHA_PPM[p.upgrades[2]];
+        cfg.alphaPpm = engine.brainKind(id) == 0 ? TABULAR_ALPHA_PPM : NN_ALPHA_PPM;
         cfg.tierTag = tierIdx;
         (rank, finished, steps) = engine.runRace(player, ids, tiers[tierIdx].trackId, cfg);
         p.trainRaces++;
