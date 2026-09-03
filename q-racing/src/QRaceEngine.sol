@@ -2,6 +2,7 @@
 pragma solidity ^0.8.26;
 
 import {TrackManager} from "./TrackManager.sol";
+import {QBrainLib} from "./QBrainLib.sol";
 
 /// @title QRaceEngine — Solidity port of membrane-core/contracts/race-engine
 /// @notice On-chain Q-learning race simulation. Cars sense only their 4
@@ -193,6 +194,18 @@ contract QRaceEngine {
 
     mapping(uint256 => uint32[]) internal qStates;
 
+    /// --- v1 neural brains (research/neural-brain-spike.md staging) --------
+    /// 0 = tabular (legacy, default), 1 = linear head, 2 = MLP 36->16->4.
+    /// NN cars keep the SAME observation (raceStateHash nibbles), the same
+    /// action-selection machinery (int8[4] rows through bestTie/epsPick, same
+    /// in-race cache), and the same reward function; only the Q-function
+    /// representation changes. Weights are int8 packed 32/word (QBrainLib);
+    /// a whole MLP brain is 21 words — flat weight I/O per training race
+    /// instead of one SSTORE per newly-seen state.
+    mapping(uint256 => uint8) public brainKind;
+    mapping(uint256 => uint256[]) internal nnW;
+    mapping(uint256 => uint32) internal nnSeed; // init seed, reused by resetBrain
+
     struct LastRace {
         uint8 tierTag;
         bool training;
@@ -241,7 +254,7 @@ contract QRaceEngine {
     }
 
     // ------------------------------------------------------------- track mem
-    struct Trk { uint8 w; uint8 h; uint16 fastest; bytes tiles; bytes progress; bytes starts; }
+    struct Trk { uint8 w; uint8 h; uint16 fastest; bytes tiles; bytes progress; bytes starts; bytes ext; }
 
     function dirDelta(uint256 k) internal pure returns (int32 dx, int32 dy) {
         // DIRS: U D L R (contract.rs:1298)
@@ -312,6 +325,10 @@ contract QRaceEngine {
         uint32[] cacheHash;
         int8[4][] cacheQ;
         uint8 rpsLastOpp;   // 0..2 = what the last opponent threw, 3 = none
+        uint8 kind;         // brainKind snapshot for this race (0 = tabular)
+        int256[] model;     // unpacked NN params, loaded once per race (kind != 0)
+        uint32[] histExt;   // NN cars: ext observation per history entry
+        uint32[] cacheExt;  // NN cars: ext key beside cacheHash (no aliasing)
     }
 
     struct RaceCfg {
@@ -339,6 +356,10 @@ contract QRaceEngine {
                            // training==false, and this closes the last write
                            // path (the duel minigame). Default 0 = everyone
                            // learns, byte-exact legacy race behavior.
+        bool nnExtInputs;  // Tier A/C senses for NN cars (sensor-abi-v1.md):
+                           // tile-speed + own-speed columns, plus opponent-
+                           // speed columns when opponentSense is also on.
+                           // No effect on tabular cars. Default off.
     }
 
     struct Sim {
@@ -378,9 +399,79 @@ contract QRaceEngine {
         }
     }
 
+    /// NN extended observation word (research/sensor-abi-v1.md). Zero when no
+    /// extended sense applies — QBrainLib.activeFrom(hash, 0) is then the
+    /// v1 flags-only observation, bit-exact.
+    function nnObserve(Sim memory s, uint256 carIdx) internal pure returns (uint32 ext) {
+        Car memory car = s.cars[carIdx];
+        bool tierA = s.cfg.nnExtInputs;
+        bool tierC = s.cfg.nnExtInputs && s.cfg.opponentSense;
+        bool world = s.trk.ext.length != 0;
+        if (!tierA && !tierC && !world) return 0;
+        unchecked {
+            for (uint256 i; i < 4; i++) {
+                (int32 dx, int32 dy) = dirDelta(i);
+                int32 sx = car.x + dx * int32(uint32(car.speed));
+                int32 sy = car.y + dy * int32(uint32(car.speed));
+                if (!inBounds(s.trk, sx, sy)) continue;
+                uint256 cell = uint256(int256(sy)) * s.trk.w + uint256(int256(sx));
+                if (tierA) {
+                    uint8 b = uint8(s.trk.tiles[cell]);
+                    if (b & F_WALL == 0) {
+                        uint32 sp = tileSpeed(b); // 1..15
+                        ext |= (sp >= 4 ? 3 : sp - 1) << uint32(i * 2);
+                    }
+                }
+                if (world) {
+                    if (s.trk.ext[cell * 2] != 0) ext |= uint32(1) << uint32(10 + i * 2);
+                    if (s.trk.ext[cell * 2 + 1] != 0) ext |= uint32(1) << uint32(11 + i * 2);
+                }
+                if (tierC) {
+                    for (uint256 j; j < s.cars.length; j++) {
+                        if (j == carIdx || s.cars[j].finished) continue;
+                        if (s.cars[j].x == sx && s.cars[j].y == sy) {
+                            uint32 osp = s.cars[j].speed;
+                            ext |= (osp >= 4 ? 3 : osp - 1) << uint32(18 + i * 2);
+                            break;
+                        }
+                    }
+                }
+            }
+            if (tierA) {
+                uint32 mysp = car.speed;
+                ext |= (mysp >= 4 ? 3 : mysp - 1) << 8;
+                ext |= uint32(1) << 26; // EXT_TIERA
+            }
+            if (tierC) ext |= uint32(1) << 27; // EXT_TIERC
+        }
+    }
+
     // --------------------------------------------------------- action choice
-    function cacheFind(Car memory car, uint32 hash) internal pure returns (uint256) {
-        for (uint256 i; i < car.cacheLen; i++) if (car.cacheHash[i] == hash) return i;
+    /// Linear scan in assembly (same semantics as the obvious loop). This is
+    /// the hottest growing per-tick cost at the race-budget worst case: the
+    /// cache reaches ~2x maxTicks entries and every car scans it every tick.
+    /// Car memory-struct word offsets (see struct Car): cacheLen = word 13
+    /// (0x1a0), cacheHash = word 14 (0x1c0).
+    function cacheFind(Car memory car, uint32 hash) internal pure returns (uint256 idx) {
+        assembly ("memory-safe") {
+            idx := not(0)
+            let len := mload(add(car, 0x1a0)) // cacheLen
+            let data := add(mload(add(car, 0x1c0)), 0x20) // cacheHash data
+            for { let i := 0 } lt(i, len) { i := add(i, 1) } {
+                if eq(mload(add(data, shl(5, i))), hash) {
+                    idx := i
+                    break
+                }
+            }
+        }
+    }
+
+    /// NN cars key the cache on (hash, ext) so states sharing flags but
+    /// differing in extended senses never alias.
+    function cacheFindNN(Car memory car, uint32 hash, uint32 ext) internal pure returns (uint256) {
+        for (uint256 i; i < car.cacheLen; i++) {
+            if (car.cacheHash[i] == hash && car.cacheExt[i] == ext) return i;
+        }
         return type(uint256).max;
     }
 
@@ -395,19 +486,35 @@ contract QRaceEngine {
         uint32 seed = mixSeed(baseSeed, hash);
 
         int8[4] memory q;
-        uint256 ci = cacheFind(car, hash);
+        uint32 ext = car.kind != 0 ? nnObserve(s, carIdx) : 0;
+        uint256 ci = car.kind != 0 ? cacheFindNN(car, hash, ext) : cacheFind(car, hash);
         if (ci != type(uint256).max) {
             q = car.cacheQ[ci];
         } else {
-            uint256 w = qTable[car.id][hash]; // Lever 2: one SLOAD carries value + seen bit
-            if (w & Q_SEEN_BIT != 0) q = _unpackQ(w);
-            else {
-                // unseen state: small random init instead of zeros (contract.rs:1152-1162)
-                unchecked {
-                    q[0] = int8(uint8(pseudoRandom(seed, 5)));
-                    q[1] = int8(uint8(pseudoRandom(seed + 1, 5)));
-                    q[2] = int8(uint8(pseudoRandom(seed + 2, 5)));
-                    q[3] = int8(uint8(pseudoRandom(seed + 3, 5)));
+            if (car.kind != 0) {
+                // NN brain: forward pass on the race-loaded model. No unseen
+                // branch — the net has an opinion everywhere (that's the point).
+                uint256[] memory active = QBrainLib.activeFrom(hash, ext);
+                int256[4] memory qu;
+                if (car.kind == 1) {
+                    qu = QBrainLib.forwardLinear(car.model, active);
+                } else {
+                    int256[16] memory hh;
+                    QBrainLib.forwardMLP(car.model, active, qu, hh);
+                }
+                q = QBrainLib.toQRow(qu, car.kind);
+                car.cacheExt[car.cacheLen] = ext;
+            } else {
+                uint256 w = qTable[car.id][hash]; // Lever 2: one SLOAD carries value + seen bit
+                if (w & Q_SEEN_BIT != 0) q = _unpackQ(w);
+                else {
+                    // unseen state: small random init instead of zeros (contract.rs:1152-1162)
+                    unchecked {
+                        q[0] = int8(uint8(pseudoRandom(seed, 5)));
+                        q[1] = int8(uint8(pseudoRandom(seed + 1, 5)));
+                        q[2] = int8(uint8(pseudoRandom(seed + 2, 5)));
+                        q[3] = int8(uint8(pseudoRandom(seed + 3, 5)));
+                    }
                 }
             }
             car.cacheHash[car.cacheLen] = hash;
@@ -719,6 +826,7 @@ contract QRaceEngine {
         // training history stores the exact state each action was chosen from
         // (the third loop below runs after earlier-indexed cars have moved).
         uint32[] memory obsA = new uint32[](n);
+        uint32[] memory extA = new uint32[](n); // NN cars' ext observation
 
         for (uint256 i; i < n; i++) {
             Car memory car = s.cars[i];
@@ -726,6 +834,7 @@ contract QRaceEngine {
             wasStuck[i] = car.stuck;
             if (car.finished) { nxA[i] = car.x; nyA[i] = car.y; continue; }
             obsA[i] = raceStateHash(s, i);
+            if (car.kind != 0) extA[i] = nnObserve(s, i);
             if (car.stuck) { nxA[i] = car.x; nyA[i] = car.y; continue; }
             actions[i] = chooseAction(s, i);
             car.lastAction = actions[i];
@@ -776,6 +885,7 @@ contract QRaceEngine {
             bool hitWall = !wasStuck[i] && hwA[i];
             if (s.cfg.training) {
                 car.histHash[car.histLen] = obsA[i];
+                if (car.kind != 0) car.histExt[car.histLen] = extA[i];
                 car.histAct[car.histLen] = car.lastAction;
                 car.histTile[car.histLen] = uint16(uint256(int256(car.y)) * s.trk.w + uint256(int256(car.x)));
                 car.histLen++;
@@ -879,6 +989,32 @@ contract QRaceEngine {
             uint256 rank;
             for (uint256 r; r < n; r++) if (order[r] == uint8(c)) { rank = r; break; }
             uint256 len = car.histLen;
+            if (car.kind != 0) {
+                // NN brain: same reverse walk, same rewards, TD steps applied
+                // to the in-memory model, then one flat flush (vs one SSTORE
+                // per newly-seen state on the tabular path).
+                int256[4] memory qs;
+                int256[16] memory hs;
+                uint256[] memory noNext;
+                for (uint256 ii = len; ii > 0; ii--) {
+                    uint256 i = ii - 1;
+                    uint16 lastTileIdx = i == 0
+                        ? uint16(uint256(int256(car.y)) * s.trk.w + uint256(int256(car.x)))
+                        : car.histTile[i - 1];
+                    int256 reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], i, len);
+                    bool terminal = i + 1 >= len;
+                    uint256[] memory active = QBrainLib.activeFrom(car.histHash[i], car.histExt[i]);
+                    uint256[] memory nextActive =
+                        terminal ? noNext : QBrainLib.activeFrom(car.histHash[i + 1], car.histExt[i + 1]);
+                    if (car.kind == 1) {
+                        QBrainLib.trainStepLinear(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm);
+                    } else {
+                        QBrainLib.trainStepMLP(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm, qs, hs);
+                    }
+                }
+                QBrainLib.flush(nnW[car.id], car.model, car.kind);
+                continue;
+            }
             for (uint256 ii = len; ii > 0; ii--) {
                 uint256 i = ii - 1;
                 uint32 hash = car.histHash[i];
@@ -938,6 +1074,7 @@ contract QRaceEngine {
         else if (s.cfg.maxTicks > MAX_RACE_TICKS_BOUND) s.cfg.maxTicks = MAX_RACE_TICKS_BOUND;
         if (s.cfg.alphaPpm == 0) s.cfg.alphaPpm = DEFAULT_ALPHA_PPM;
         (s.trk.w, s.trk.h, s.trk.fastest, s.trk.tiles, s.trk.progress, s.trk.starts) = trackManager.getTrack(trackId);
+        s.trk.ext = trackManager.trackExt(trackId); // empty for canonical tracks
 
         uint256 n = carIds.length;
         require(n >= 1 && n <= 8, "cars");
@@ -983,6 +1120,12 @@ contract QRaceEngine {
             car.cacheHash = new uint32[](s.cfg.maxTicks * 2);
             car.cacheQ = new int8[4][](s.cfg.maxTicks * 2);
             car.rpsLastOpp = s.cfg.duelGame == 1 ? 8 : 3;   // no duel history yet (D17: Blotto start state is 8)
+            car.kind = brainKind[car.id];
+            if (car.kind != 0) {
+                car.model = QBrainLib.load(nnW[car.id], car.kind);
+                car.histExt = new uint32[](s.cfg.maxTicks);
+                car.cacheExt = new uint32[](s.cfg.maxTicks * 2);
+            }
         }
 
         s.pbp = new bytes((uint256(s.cfg.maxTicks) + 1) * n * 3);
@@ -1039,14 +1182,32 @@ contract QRaceEngine {
         lr.steps = stepsArr;
     }
 
+    /// Byte-exact assembly of the obvious loop (3 bounds-checked bytes1
+    /// stores per car per tick, twice per tick incl. the post-move snapshot).
+    /// Car memory-struct word offsets: x=0x20 y=0x40 stuck=0x60
+    /// finished=0x80 hitWall=0xa0 lastAction=0xe0.
     function writeSnapshot(Sim memory s) internal pure {
-        for (uint256 i; i < s.cars.length; i++) {
-            Car memory car = s.cars[i];
-            uint8 flags = (car.finished ? 1 : 0) | (car.stuck ? 2 : 0) | (car.hitWall ? 4 : 0) | (car.lastAction << 4);
-            s.pbp[s.pbpLen++] = bytes1(uint8(uint32(car.x)));
-            s.pbp[s.pbpLen++] = bytes1(uint8(uint32(car.y)));
-            s.pbp[s.pbpLen++] = bytes1(flags);
+        bytes memory pbp = s.pbp;
+        uint256 p = s.pbpLen;
+        Car[] memory cars = s.cars;
+        assembly ("memory-safe") {
+            let dst := add(add(pbp, 0x20), p)
+            let n := mload(cars)
+            let base := add(cars, 0x20)
+            for { let i := 0 } lt(i, n) { i := add(i, 1) } {
+                let car := mload(add(base, shl(5, i)))
+                mstore8(dst, mload(add(car, 0x20))) // x (in-bounds, low byte)
+                mstore8(add(dst, 1), mload(add(car, 0x40))) // y
+                let f := mload(add(car, 0x80)) // finished -> bit 0
+                if mload(add(car, 0x60)) { f := or(f, 2) } // stuck
+                if mload(add(car, 0xa0)) { f := or(f, 4) } // hitWall
+                f := or(f, shl(4, mload(add(car, 0xe0)))) // lastAction << 4
+                mstore8(add(dst, 2), f)
+                dst := add(dst, 3)
+            }
+            p := add(p, mul(n, 3))
         }
+        s.pbpLen = p;
     }
 
     // ---------------------------------------------------------------- views
@@ -1066,11 +1227,62 @@ contract QRaceEngine {
     /// wipe a car's learned Q-table. Bounded by MAX_POSSIBLE_STATES (625).
     function resetBrain(uint256 carId) external {
         if (!callers[msg.sender]) revert NotAuthorized();
+        if (brainKind[carId] != 0) {
+            // NN brain: reset = deterministic re-init from the stored seed
+            QBrainLib.initModel(nnW[carId], brainKind[carId], nnSeed[carId]);
+            return;
+        }
         uint32[] storage st = qStates[carId];
         for (uint256 i; i < st.length; i++) {
             delete qTable[carId][st[i]]; // clears value + seen bit (Lever 2)
         }
         delete qStates[carId];
+    }
+
+    /// v1 NN brains: switch a car's Q-function representation. Any change
+    /// wipes learned state — tabular rows are cleared, and entering kind 1/2
+    /// initializes fresh small-random weights from `seed` (stored so
+    /// resetBrain can re-derive them deterministically).
+    function setBrainKind(uint256 carId, uint8 kind, uint32 seed) external {
+        if (!callers[msg.sender]) revert NotAuthorized();
+        require(kind <= 2, "kind");
+        uint32[] storage st = qStates[carId];
+        for (uint256 i; i < st.length; i++) {
+            delete qTable[carId][st[i]];
+        }
+        delete qStates[carId];
+        brainKind[carId] = kind;
+        if (kind == 0) {
+            delete nnW[carId];
+            delete nnSeed[carId];
+            return;
+        }
+        nnSeed[carId] = seed;
+        QBrainLib.initModel(nnW[carId], kind, seed);
+    }
+
+    /// NN twin of getBrain: packed weight words for UI policy rendering
+    /// (client runs the forward pass per cell to draw a heatmap).
+    function getNNBrain(uint256 carId) external view returns (uint8 kind, uint256[] memory words) {
+        kind = brainKind[carId];
+        words = nnW[carId];
+    }
+
+    /// On-chain forward pass for one observation — the NN brain-viewer read
+    /// path (policy heatmaps) and the research harness's probe.
+    function nnQRow(uint256 carId, uint32 hash) external view returns (int8[4] memory) {
+        uint8 kind = brainKind[carId];
+        require(kind != 0, "not nn");
+        int256[] memory m = QBrainLib.load(nnW[carId], kind);
+        uint256[] memory active = QBrainLib.activeFromHash(hash);
+        int256[4] memory qu;
+        if (kind == 1) {
+            qu = QBrainLib.forwardLinear(m, active);
+        } else {
+            int256[16] memory hh;
+            QBrainLib.forwardMLP(m, active, qu, hh);
+        }
+        return QBrainLib.toQRow(qu, kind);
     }
 
     /// Breed a child brain from two parents — the Ghost-pack "molt" primitive,
@@ -1094,6 +1306,23 @@ contract QRaceEngine {
     ///        the gaps in (see Breeding.sol / docs/BREEDING-DESIGN.md).
     function breedBrains(uint256 parentA, uint256 parentB, uint256 childId, uint32 seed, uint8 mutatePct, uint8 inheritPct) external {
         if (!callers[msg.sender]) revert NotAuthorized();
+        {
+            // NN brains breed unit-granular (whole hidden neurons / input
+            // columns), never by Q-row — weight-space row crossover is
+            // meaningless under permutation symmetry. All three cars must
+            // share one kind; inheritPct (young-brain row discount) has no
+            // weight analogue and is ignored for NN kinds in v1.
+            uint8 ka = brainKind[parentA];
+            if (ka != 0 || brainKind[parentB] != 0) {
+                require(ka == brainKind[parentB] && ka == brainKind[childId], "brain kind mismatch");
+                int256[] memory child = QBrainLib.breed(
+                    QBrainLib.load(nnW[parentA], ka), QBrainLib.load(nnW[parentB], ka), ka, seed, mutatePct
+                );
+                QBrainLib.flush(nnW[childId], child, ka);
+                return;
+            }
+            require(brainKind[childId] == 0, "brain kind mismatch");
+        }
         // wipe the child
         uint32[] storage cst = qStates[childId];
         for (uint256 i; i < cst.length; i++) {

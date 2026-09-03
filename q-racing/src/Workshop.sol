@@ -143,6 +143,45 @@ contract Workshop {
         emit Published(idx, msg.sender, trackId, uint8(a), par);
     }
 
+    /// Publish a REALM track: a canonical track plus a 2-byte-per-cell
+    /// extension plane feeding NN world-channel senses (data-only worlds —
+    /// physics stays engine-owned; see TrackManager.addRealmTrack). Same
+    /// daily limit, size ceiling and structural gates as publish(); the alias
+    /// gate uses the painted cap since world channels are texture-like signal
+    /// that de-aliases geometry the same way paint does. Realm tracks never
+    /// enter money venues (TrackManager.isRealm is the venue-config check).
+    function publishRealm(uint8 w, uint8 h, bytes calldata tiles, bytes calldata extPlane, bytes32 name)
+        external
+        returns (uint256 idx)
+    {
+        uint32 d = today();
+        if (publishedOnDay[msg.sender][d] >= MAX_PUBLISH_PER_DAY) revert DailyPublishLimit();
+        publishedOnDay[msg.sender][d]++;
+
+        uint256 cells = uint256(w) * uint256(h);
+        uint256 maxCells = tracks.MAX_TRACK_CELLS();
+        if (cells > maxCells) revert TrackTooLarge(cells, maxCells);
+
+        uint256 a = Learnability.aliasPct(tiles, w, h);
+        if (a > 40) revert TooAliased(a, 40); // painted-tier cap
+
+        uint256 trackId = tracks.addRealmTrack(w, h, tiles, extPlane);
+        (,, uint16 par,,, bytes memory starts) = tracks.getTrack(trackId);
+        if (par < MIN_PAR || par > MAX_PAR) revert BadPar(par);
+        uint256 startCount = starts.length / 2;
+        if (startCount != 1 && startCount != 2 && startCount != 4) revert BadStartCount(startCount);
+        if (_countFinish(tiles) != 1) revert BadFinishCount(_countFinish(tiles));
+        if (startCount >= 4 && !tracks.equidistantStarts(trackId)) revert StartsNotEquidistant();
+
+        idx = entries.length;
+        entries.push(Entry({
+            author: msg.sender, trackId: trackId, createdAt: uint64(block.timestamp),
+            attempts: 0, finishes: 0, bestSteps: 0, bestBy: address(0),
+            aliasPct: uint8(a), par: par, w: w, h: h, name: name, earned: 0
+        }));
+        emit Published(idx, msg.sender, trackId, uint8(a), par);
+    }
+
     /// Race a community track head-to-head against the Ghost, running the
     /// caller's pet `petId` (any pet the wallet owns — gameplay is token-keyed,
     /// no active-pet switch). Records the statistics the curation chart sorts

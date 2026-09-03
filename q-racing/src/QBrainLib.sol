@@ -1,0 +1,529 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+/// NEURAL BRAIN KERNELS (v1) — shared by QRaceEngine (production brains) and
+/// research harnesses. The Stage-0 spike (QBrainNet.sol) is a FROZEN
+/// measurement artifact at the old 28-column layout; this library is the
+/// production version and the only one the engine links.
+///
+/// INPUT LAYOUT v2 (N_IN = 56 columns) — the sensor ABI. The kernels are
+/// column-modular: the encoder hands them a LIST OF ACTIVE COLUMNS and each
+/// active column contributes its weight row. New senses (and realm world
+/// channels) plug in by activating more columns — kernels never change.
+///
+///   cols  0..27  canonical flags: dir*7 + flag one-hot, dirs U D L R
+///                (dirDelta order), flags Wall=0 Sticky=1 Boost=2 Finish=3
+///                Normal=4 Opponent=5 Paint=6. Decoded from the engine's
+///                4-nibble state hash; exactly 4 active. ACTIVE IN v1.
+///   cols 28..35  world channels: dir*2 + k, k in {0,1}. Realm-owned
+///                (on-chain realms feed them from the track extension
+///                plane). INACTIVE until the realms task defines encoding.
+///   cols 36..51  Tier A tile speed: dir*4 + bucket({1},{2},{3},{>=4}) of the
+///                raw tile speed nibble per direction. INACTIVE until Tier A.
+///   cols 52..55  Tier A own speed: same 4 buckets. INACTIVE until Tier A.
+///   cols 56..71  Tier C opponent speed: dir*4 + bucket of the sensed
+///                opponent's speed (only meaningful when that dir's flag is
+///                Opponent=5). INACTIVE until the Tier C experiment.
+///
+/// BRAIN KINDS:
+///   1 = linear head:  Q(s,a) = b[a] + sum_active W[c][a]   (292 params,  10 words)
+///   2 = MLP:          72 -> 16 hidden (ReLU) -> 4          (1236 params, 39 words)
+///
+/// ARITHMETIC: weights int8 [-128,127] packed 32/word; activations int256 in
+/// memory. Q lives in "q units" = engine reward units * QSCALE; QSCALE keeps
+/// integer layer-1 gradient steps >= 1 (Stage-0 measured stall below reward
+/// magnitude ~1000 at alpha 0.1). Action selection sees qUnits/QSCALE clamped
+/// to the engine's int8 Q-row convention. TD(0) mirrors applyQUpdates
+/// semantics (alphaPpm, GAMMA_PPM), updates clamped to the int8 envelope.
+library QBrainLib {
+    uint256 internal constant N_IN = 72;
+    uint256 internal constant HID = 16;
+    uint256 internal constant OUT = 4;
+
+    // column-group bases (the sensor ABI — research/sensor-abi-v1.md)
+    uint256 internal constant COL_FLAGS = 0; // 28: dir*7 + flag
+    uint256 internal constant COL_WORLD = 28; // 8: dir*2 + k (realm channels)
+    uint256 internal constant COL_TILESPD = 36; // 16: dir*4 + speed bucket
+    uint256 internal constant COL_OWNSPD = 52; // 4: own speed bucket
+    uint256 internal constant COL_OPPSPD = 56; // 16: dir*4 + opponent speed bucket
+
+    // linear layout: W[col c][action a] -> c*4 + a, then b[a] at OFF_LB + a.
+    uint256 internal constant LIN_PARAMS = 292; // 72*4 + 4
+    uint256 internal constant LIN_WORDS = 10;
+    uint256 internal constant OFF_LB = 288;
+
+    // mlp layout: W1[col c][hidden j] -> c*16 + j; b1; W2[j][a] -> j*4 + a; b2.
+    uint256 internal constant MLP_PARAMS = 1236; // 72*16 + 16 + 16*4 + 4
+    uint256 internal constant MLP_WORDS = 39;
+    uint256 internal constant OFF_B1 = 1152;
+    uint256 internal constant OFF_W2 = 1168;
+    uint256 internal constant OFF_B2 = 1232;
+
+    int256 internal constant GAMMA_PPM = 900_000; // matches QRaceEngine
+    /// Max per-param move per TD step. Must be SMALL relative to the int8
+    /// range: the reverse pass applies ~100 correlated sequential updates per
+    /// training race to SHARED weights (unlike tabular's independent cells),
+    /// and at clamp 32 each race could drag any weight across a quarter of
+    /// its range — measured outcome was trajectory-dominance collapse to a
+    /// constant action (NNParitySim b560, 2026-09-03). At 4, a 560-race
+    /// budget still allows ~50 full range traversals, but no single episode
+    /// can overwrite the policy.
+    int256 internal constant STEP_CLAMP = 4;
+    /// Q-units per engine reward unit, PER KIND. The MLP needs the x16 blowup
+    /// so layer-1 gradient steps (attenuated by w2 >> 7) stay >= 1 integer
+    /// (Stage-0 stall finding); its W2.h term keeps the representable range
+    /// at ~±640 reward units despite the scale. The linear head has unit
+    /// gradients (no stall) and only 5 clamped int8 terms of range (±635
+    /// q-units) — scaling it x16 crushed that to ±40 reward units and every
+    /// seed saturated into a random walk (measured: 4/4 duds, NNParitySim
+    /// 2026-09-03). Linear therefore trains in RAW reward units.
+    int256 internal constant QSCALE_LIN = 1;
+    int256 internal constant QSCALE_MLP = 16;
+
+    function qscaleOf(uint8 kind) internal pure returns (int256) {
+        return kind == 1 ? QSCALE_LIN : QSCALE_MLP;
+    }
+
+    // ------------------------------------------------------------------
+    // weight I/O
+    // ------------------------------------------------------------------
+
+    function paramsOf(uint8 kind) internal pure returns (uint256 nParams, uint256 nWords) {
+        if (kind == 1) return (LIN_PARAMS, LIN_WORDS);
+        if (kind == 2) return (MLP_PARAMS, MLP_WORDS);
+        revert("kind");
+    }
+
+    /// (Re)initialize a packed brain with small random weights in [-8,7].
+    function initModel(uint256[] storage w, uint8 kind, uint32 seed) internal {
+        (, uint256 nWords) = paramsOf(kind);
+        while (w.length > nWords) w.pop();
+        while (w.length < nWords) w.push(0);
+        unchecked {
+            for (uint256 i; i < nWords; ++i) {
+                uint256 r = uint256(keccak256(abi.encodePacked(seed, kind, i)));
+                uint256 word;
+                for (uint256 k; k < 32; ++k) {
+                    int8 v = int8(uint8((r >> (k * 8)) & 0x0F)) - 8;
+                    word |= uint256(uint8(v)) << (k * 8);
+                }
+                w[i] = word;
+            }
+        }
+        // Biases are FROZEN AT ZERO, permanently. With exactly-4-hot one-hot
+        // inputs a bias adds no representational power (any constant is
+        // absorbable into a direction's 7 columns), but a trainable bias
+        // receives a gradient on EVERY step while a weight column only
+        // updates when its flag is active (~18x rarer) — measured outcome
+        // was a bias-dominated net that ignored its inputs and played one
+        // constant action (NNParitySim b560, 2026-09-03).
+        if (kind == 1) {
+            _zeroRange(w, OFF_LB, LIN_PARAMS);
+        } else {
+            _zeroRange(w, OFF_B1, OFF_W2);
+            _zeroRange(w, OFF_B2, MLP_PARAMS);
+        }
+    }
+
+    function _zeroRange(uint256[] storage w, uint256 from, uint256 to) private {
+        for (uint256 p = from; p < to; ++p) {
+            w[p / 32] &= ~(uint256(0xFF) << ((p % 32) * 8));
+        }
+    }
+
+    /// Unpack a packed brain into one memory array of int256 params.
+    function load(uint256[] storage w, uint8 kind) internal view returns (int256[] memory m) {
+        (uint256 nParams, uint256 nWords) = paramsOf(kind);
+        require(w.length == nWords, "brain uninit");
+        m = new int256[](nParams);
+        assembly ("memory-safe") {
+            let p := add(m, 0x20)
+            let remaining := nParams
+            mstore(0x00, w.slot)
+            let dataSlot := keccak256(0x00, 0x20) // dynamic-array data location
+            for { let i := 0 } lt(i, nWords) { i := add(i, 1) } {
+                let word := sload(add(dataSlot, i))
+                let n := 32
+                if lt(remaining, 32) { n := remaining }
+                remaining := sub(remaining, n)
+                for { let k := 0 } lt(k, n) { k := add(k, 1) } {
+                    mstore(p, signextend(0, word))
+                    word := shr(8, word)
+                    p := add(p, 0x20)
+                }
+            }
+        }
+    }
+
+    /// Clamp to int8 and repack into storage.
+    function flush(uint256[] storage w, int256[] memory m, uint8 kind) internal {
+        (uint256 nParams, uint256 nWords) = paramsOf(kind);
+        require(w.length == nWords, "brain uninit");
+        assembly ("memory-safe") {
+            let p := add(m, 0x20)
+            let remaining := nParams
+            mstore(0x00, w.slot)
+            let dataSlot := keccak256(0x00, 0x20)
+            for { let i := 0 } lt(i, nWords) { i := add(i, 1) } {
+                let word := 0
+                let shift := 0
+                let n := 32
+                if lt(remaining, 32) { n := remaining }
+                remaining := sub(remaining, n)
+                for { let k := 0 } lt(k, n) { k := add(k, 1) } {
+                    let v := mload(p)
+                    if sgt(v, 127) { v := 127 }
+                    if slt(v, sub(0, 128)) { v := sub(0, 128) }
+                    word := or(word, shl(shift, and(v, 0xff)))
+                    shift := add(shift, 8)
+                    p := add(p, 0x20)
+                }
+                sstore(add(dataSlot, i), word)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // observation encoders — each returns the active-column list. The
+    // array is allocated at the max width a caller might extend it to;
+    // length prefix carries the live count.
+    // ------------------------------------------------------------------
+
+    /// v1 encoder: the engine's 4-nibble state hash IS the observation —
+    /// one 7-value flag per direction, one active column each.
+    /// (raceStateHash overlays Opponent=5 before hashing, so NN brains see
+    /// exactly what tabular brains see.)
+    function activeFromHash(uint32 hash) internal pure returns (uint256[] memory active) {
+        active = new uint256[](4);
+        unchecked {
+            active[0] = COL_FLAGS + (hash & 0xF);
+            active[1] = COL_FLAGS + 7 + ((hash >> 4) & 0xF);
+            active[2] = COL_FLAGS + 14 + ((hash >> 8) & 0xF);
+            active[3] = COL_FLAGS + 21 + ((hash >> 12) & 0xF);
+        }
+    }
+
+    // ext observation word layout (research/sensor-abi-v1.md):
+    //   bits 0-7   Tier A tile-speed buckets (2b x 4 dirs)
+    //   bits 8-9   Tier A own-speed bucket
+    //   bits 10-17 world channel active bits (dir*2 + k)
+    //   bits 18-25 Tier C opponent-speed buckets (2b x 4 dirs)
+    //   bit 26     Tier A present   bit 27  Tier C present
+    uint32 internal constant EXT_TIERA = uint32(1) << 26;
+    uint32 internal constant EXT_TIERC = uint32(1) << 27;
+
+    /// Full decoder: canonical flag columns always; extended columns per the
+    /// ext word. ext == 0 is bit-exact the v1 flags-only observation.
+    function activeFrom(uint32 hash, uint32 ext) internal pure returns (uint256[] memory active) {
+        if (ext == 0) return activeFromHash(hash);
+        active = new uint256[](21); // 4 flags + 4 tilespd + 1 ownspd + 8 world + 4 oppspd
+        uint256 n;
+        unchecked {
+            for (uint256 d; d < 4; ++d) {
+                uint256 flag = (hash >> (d * 4)) & 0xF;
+                active[n++] = COL_FLAGS + d * 7 + flag;
+                if (ext & EXT_TIERA != 0 && flag != 0) {
+                    active[n++] = COL_TILESPD + d * 4 + ((ext >> (d * 2)) & 3);
+                }
+                if (ext & (uint32(1) << (10 + d * 2)) != 0) active[n++] = COL_WORLD + d * 2;
+                if (ext & (uint32(1) << (11 + d * 2)) != 0) active[n++] = COL_WORLD + d * 2 + 1;
+                if (ext & EXT_TIERC != 0 && flag == 5) {
+                    active[n++] = COL_OPPSPD + d * 4 + ((ext >> (18 + d * 2)) & 3);
+                }
+            }
+            if (ext & EXT_TIERA != 0) active[n++] = COL_OWNSPD + ((ext >> 8) & 3);
+        }
+        assembly ("memory-safe") {
+            mstore(active, n)
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // forward kernels (column-modular)
+    // ------------------------------------------------------------------
+
+    /// Linear head: q[a] = b[a] + sum over active columns of W[c][a].
+    function forwardLinear(int256[] memory m, uint256[] memory active)
+        internal
+        pure
+        returns (int256[4] memory q)
+    {
+        unchecked {
+            for (uint256 a; a < OUT; ++a) {
+                q[a] = m[OFF_LB + a];
+            }
+            for (uint256 i; i < active.length; ++i) {
+                uint256 r = active[i] * 4;
+                q[0] += m[r];
+                q[1] += m[r + 1];
+                q[2] += m[r + 2];
+                q[3] += m[r + 3];
+            }
+        }
+    }
+
+    /// MLP forward, assembly kernel: h = ReLU(b1 + sum of active W1 rows),
+    /// q = b2 + (W2 . h) >> 7. Operands are int8-envelope-bounded so modular
+    /// add/mul cannot wrap (|active| <= ~10 rows). Byte offsets are param
+    /// offsets * 32; W1 row stride = HID*32 = 512.
+    function forwardMLP(
+        int256[] memory m,
+        uint256[] memory active,
+        int256[4] memory q,
+        int256[16] memory h
+    ) internal pure {
+        assembly ("memory-safe") {
+            let mData := add(m, 0x20)
+            let b1p := add(mData, 36864) // OFF_B1*32
+
+            // h := b1
+            for { let off := 0 } lt(off, 512) { off := add(off, 0x20) } {
+                mstore(add(h, off), mload(add(b1p, off)))
+            }
+            // h += each active column's W1 row
+            let nA := mload(active)
+            let aData := add(active, 0x20)
+            for { let i := 0 } lt(i, nA) { i := add(i, 1) } {
+                let rp := add(mData, mul(mload(add(aData, shl(5, i))), 512))
+                for { let off := 0 } lt(off, 512) { off := add(off, 0x20) } {
+                    mstore(add(h, off), add(mload(add(h, off)), mload(add(rp, off))))
+                }
+            }
+            // Leaky ReLU (negative slope 1/8). A hard ReLU let early
+            // negative TD sweeps (LEGEND's leave-tile charges) kill every
+            // hidden unit permanently — the net collapsed to its output bias
+            // (measured: flat q-rows, NNParitySim diag 2026-09-03).
+            for { let off := 0 } lt(off, 512) { off := add(off, 0x20) } {
+                let v := mload(add(h, off))
+                if slt(v, 0) { mstore(add(h, off), sdiv(v, 8)) }
+            }
+
+            let w2p := add(mData, 37376) // OFF_W2*32
+            let b2p := add(mData, 39424) // OFF_B2*32
+            for { let a := 0 } lt(a, 4) { a := add(a, 1) } {
+                let wp := add(w2p, shl(5, a))
+                let acc := 0
+                for { let off := 0 } lt(off, 512) { off := add(off, 0x20) } {
+                    acc := add(acc, mul(mload(add(wp, shl(2, off))), mload(add(h, off))))
+                }
+                mstore(add(q, shl(5, a)), add(sar(7, acc), mload(add(b2p, shl(5, a)))))
+            }
+        }
+    }
+
+    /// Collapse q-units into the engine's int8 Q-row convention (cache,
+    /// bestTie/epsPick) — RELATIVE and rank-preserving: best action pins to
+    /// 127, others sit (qmax - q)/scale below it. An absolute clamp is wrong
+    /// here: trained values exceed 127 display units precisely at the states
+    /// the brain knows best, so multiple good actions would saturate equal
+    /// and the seeded tie-break would coin-flip the learned policy
+    /// (measured: contributed to 4/4 greedy duds, NNParitySim 2026-09-03).
+    /// Action choice only ever uses relative order, so this is lossless for
+    /// argmax up to scale-resolution ties.
+    /// Quantization is ADAPTIVE per row: the row's actual span maps onto the
+    /// int8 range (step = ceil(span/255), min 1), because trained action
+    /// preferences can be just a few q-units apart — a fixed qscale step
+    /// rendered every row flat 127x4 and bestTie coin-flipped the whole
+    /// policy (measured, NNParitySim diag 2026-09-03).
+    function toQRow(int256[4] memory qu, uint8) internal pure returns (int8[4] memory q) {
+        int256 mx = qu[0];
+        int256 mn = qu[0];
+        for (uint256 a = 1; a < 4; ++a) {
+            if (qu[a] > mx) mx = qu[a];
+            else if (qu[a] < mn) mn = qu[a];
+        }
+        int256 span = mx - mn;
+        int256 step = span > 255 ? (span + 254) / 255 : int256(1);
+        unchecked {
+            for (uint256 a; a < 4; ++a) {
+                int256 d = (mx - qu[a]) / step; // 0..255
+                q[a] = int8(int256(127) - (d > 255 ? int256(255) : d));
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // TD(0) kernels — reward arrives in ENGINE units; scaled here
+    // ------------------------------------------------------------------
+
+    /// Linear TD step. dQ/dW = 1 on the active columns + bias.
+    function trainStepLinear(
+        int256[] memory m,
+        uint256[] memory active,
+        uint8 action,
+        int256 reward,
+        bool terminal,
+        uint256[] memory nextActive,
+        uint32 alphaPpm
+    ) internal pure {
+        int256 target = reward * QSCALE_LIN;
+        if (!terminal) {
+            int256[4] memory qn = forwardLinear(m, nextActive);
+            int256 mx = qn[0];
+            for (uint256 a = 1; a < 4; ++a) {
+                if (qn[a] > mx) mx = qn[a];
+            }
+            target += (GAMMA_PPM * mx) / 1e6;
+        }
+        int256[4] memory q = forwardLinear(m, active);
+        unchecked {
+            int256 upd = (int256(uint256(alphaPpm)) * (target - q[uint256(action)])) / 1e6;
+            // bias frozen at 0 (see initModel)
+            for (uint256 i; i < active.length; ++i) {
+                _bump(m, active[i] * 4 + uint256(action), upd);
+            }
+        }
+    }
+
+    /// MLP TD step. q/h are caller scratch.
+    function trainStepMLP(
+        int256[] memory m,
+        uint256[] memory active,
+        uint8 action,
+        int256 reward,
+        bool terminal,
+        uint256[] memory nextActive,
+        uint32 alphaPpm,
+        int256[4] memory q,
+        int256[16] memory h
+    ) internal pure {
+        int256 target = reward * QSCALE_MLP;
+        if (!terminal) {
+            forwardMLP(m, nextActive, q, h); // scratch reused for bootstrap pass
+            int256 mx = q[0];
+            for (uint256 a = 1; a < 4; ++a) {
+                if (q[a] > mx) mx = q[a];
+            }
+            target += (GAMMA_PPM * mx) / 1e6;
+        }
+        forwardMLP(m, active, q, h);
+
+        unchecked {
+            int256 delta = target - q[uint256(action)];
+            int256 upd = (int256(uint256(alphaPpm)) * delta) / 1e6;
+
+            // b2 frozen at 0 (see initModel)
+            for (uint256 j; j < HID; ++j) {
+                uint256 w2Idx = OFF_W2 + j * OUT + uint256(action);
+                int256 w2 = m[w2Idx]; // pre-update value for the hidden grad
+                _bump(m, w2Idx, (upd * h[j]) >> 7);
+                // Hidden grad is (delta * w2) >> 7 by calculus (q = (W2.h)>>7),
+                // but at engine reward scale that rounds to 0 and freezes W1
+                // (measured: 14/39 weight words changed after 25k TD steps,
+                // NNParitySim diag 2026-09-03 — the Stage-0 "reward >= ~1000"
+                // stall in production form). >>3 = a 16x per-layer learning
+                // rate on layer 1, the standard remedy; STEP_CLAMP bounds it.
+                // Leaky-ReLU derivative: full grad in the positive region,
+                // 1/8 in the negative region (keeps dead units recoverable).
+                int256 hupd = (int256(uint256(alphaPpm)) * ((delta * w2) >> 3)) / 1e6;
+                if (h[j] <= 0) hupd /= 8;
+                if (hupd == 0) continue;
+                // b1 frozen at 0 (see initModel)
+                for (uint256 i; i < active.length; ++i) {
+                    _bump(m, active[i] * HID + j, hupd);
+                }
+            }
+        }
+    }
+
+    /// Clamped in-place update keeping params inside the int8 envelope.
+    function _bump(int256[] memory m, uint256 idx, int256 step) private pure {
+        if (step > STEP_CLAMP) step = STEP_CLAMP;
+        else if (step < -STEP_CLAMP) step = -STEP_CLAMP;
+        int256 v = m[idx] + step;
+        if (v > 127) v = 127;
+        else if (v < -128) v = -128;
+        m[idx] = v;
+    }
+
+    // ------------------------------------------------------------------
+    // breeding — weight-space crossover is meaningless (permutation
+    // symmetry), so NN breeding is UNIT-GRANULAR: the child takes whole
+    // hidden neurons (MLP) or whole input columns (linear) from one parent
+    // or the other, then mutates. Deterministic in (parents, seed), same
+    // spirit as the tabular row crossover.
+    // ------------------------------------------------------------------
+
+    function breed(
+        int256[] memory a,
+        int256[] memory b,
+        uint8 kind,
+        uint32 seed,
+        uint8 mutatePct
+    ) internal pure returns (int256[] memory child) {
+        if (kind == 1) return _breedLinear(a, b, seed, mutatePct);
+        return _breedMLP(a, b, seed, mutatePct);
+    }
+
+    function _breedLinear(int256[] memory a, int256[] memory b, uint32 seed, uint8 mutatePct)
+        private
+        pure
+        returns (int256[] memory child)
+    {
+        child = new int256[](LIN_PARAMS);
+        unchecked {
+            for (uint256 i; i < N_IN; ++i) {
+                int256[] memory src = _roll(seed, uint32(i), 2) == 0 ? a : b;
+                for (uint256 k; k < 4; ++k) {
+                    child[i * 4 + k] = src[i * 4 + k];
+                }
+                _maybeMutate(child, i * 4, 4, seed, uint32(i), mutatePct);
+            }
+            for (uint256 k; k < 4; ++k) {
+                child[OFF_LB + k] = (_roll(seed, uint32(1000 + k), 2) == 0 ? a : b)[OFF_LB + k];
+            }
+        }
+    }
+
+    function _breedMLP(int256[] memory a, int256[] memory b, uint32 seed, uint8 mutatePct)
+        private
+        pure
+        returns (int256[] memory child)
+    {
+        child = new int256[](MLP_PARAMS);
+        unchecked {
+            for (uint256 j; j < HID; ++j) {
+                // whole hidden unit j: its W1 column, b1[j], its W2 row
+                int256[] memory src = _roll(seed, uint32(j), 2) == 0 ? a : b;
+                for (uint256 i; i < N_IN; ++i) {
+                    child[i * HID + j] = src[i * HID + j];
+                }
+                child[OFF_B1 + j] = src[OFF_B1 + j];
+                for (uint256 k; k < 4; ++k) {
+                    child[OFF_W2 + j * 4 + k] = src[OFF_W2 + j * 4 + k];
+                }
+                // mutation: with p=mutatePct%, nudge one of this unit's W2
+                // outputs by +-10 (behavior-adjacent, like the tabular
+                // one-action nudge)
+                _maybeMutate(child, OFF_W2 + j * 4, 4, seed, uint32(100 + j), mutatePct);
+            }
+            for (uint256 k; k < 4; ++k) {
+                child[OFF_B2 + k] = (_roll(seed, uint32(2000 + k), 2) == 0 ? a : b)[OFF_B2 + k];
+            }
+        }
+    }
+
+    function _maybeMutate(
+        int256[] memory m,
+        uint256 base,
+        uint256 span,
+        uint32 seed,
+        uint32 salt,
+        uint8 mutatePct
+    ) private pure {
+        unchecked {
+            if (mutatePct == 0) return;
+            uint32 ms = uint32(uint256(keccak256(abi.encodePacked(seed ^ 0xBEEF, salt))));
+            if (ms % 100 >= mutatePct) return;
+            uint256 idx = base + ((ms >> 8) % span);
+            int256 v = m[idx] + int256(uint256((ms >> 16) % 21)) - 10;
+            if (v > 127) v = 127;
+            else if (v < -128) v = -128;
+            m[idx] = v;
+        }
+    }
+
+    function _roll(uint32 seed, uint32 salt, uint32 n) private pure returns (uint32) {
+        return uint32(uint256(keccak256(abi.encodePacked(seed, salt)))) % n;
+    }
+}

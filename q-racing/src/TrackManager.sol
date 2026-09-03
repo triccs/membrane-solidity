@@ -144,4 +144,33 @@ contract TrackManager {
         require(t.exists, "no track");
         return (t.width, t.height, t.fastestTickTime, t.tiles, t.progress, t.starts);
     }
+
+    // ---------------------------------------------------------- realm tracks
+    /// On-chain realms (research/sensor-abi-v1.md): a realm track is a
+    /// CANONICAL track (same tile physics, same BFS/gates via addTrack) plus
+    /// a 2-byte-per-cell EXTENSION PLANE — pure author-defined signal that NN
+    /// brains sense through the reserved world-channel input columns. Worlds
+    /// are data, never code; physics stays engine-owned. Money venues are
+    /// owner-configured on canonical tracks only (owner ruling 2026-09-03) —
+    /// `isRealm` is the belt-and-braces flag venue config can check.
+    mapping(uint256 => bytes) internal extPlanes;
+    mapping(uint256 => bool) public isRealm;
+
+    function addRealmTrack(uint8 w, uint8 h, bytes memory tiles, bytes memory extPlane)
+        external
+        onlyAuthoring
+        returns (uint256 id)
+    {
+        uint256 n = uint256(w) * uint256(h);
+        if (extPlane.length != n * 2) revert BadTrack("ext plane dims");
+        id = addTrack(w, h, tiles);
+        extPlanes[id] = extPlane;
+        isRealm[id] = true;
+    }
+
+    /// Empty bytes for canonical tracks — the engine treats that as
+    /// "no world channels".
+    function trackExt(uint256 id) external view returns (bytes memory) {
+        return extPlanes[id];
+    }
 }
