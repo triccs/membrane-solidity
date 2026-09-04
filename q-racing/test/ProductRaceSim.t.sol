@@ -589,6 +589,161 @@ contract ProductRaceSim is Test {
         assertGt(uint256(SEEDS), 0, "apparatus");
     }
 
+    /// LIFELONG CURRICULUM (owner 2026-09-04: training is core to the
+    /// game loop — don't love freezing). Hypothesis: what bricks brains
+    /// is POST-CONVERGENCE DWELL, not continued training per se — the
+    /// curriculum itself is continued training on a converged brain and
+    /// it WORKS because trainUntil advances the instant a rung gates.
+    /// Test: continue the certified star's curriculum onto 3 new worlds
+    /// as gated rungs (advance on allFinish, zero dwell), transfer
+    /// re-probed after each world. If transfer survives, dailies/worlds
+    /// can escalate forever and freeze is only "between sessions".
+    function test_genesis_lifelong() public {
+        uint256[] memory pool = _buildPool6();
+        bool okA = _replaySeed(3, 90_003, pool, true);
+        console2.log("LIFE star recreated", okA);
+        _evalUnseen("LIFE baseline unseen", 90_003);
+        uint256[3] memory world =
+            [_buildLadder(7, 0x99), _buildLadder(6, 0xBB), _buildLadder(8, 0xDD)];
+        uint32 r = 1000; // deep in the eps schedule: floor 15, no restart
+        for (uint256 w; w < 3; w++) {
+            r = this.trainUntil(90_003, world[w], 55_555, r, 800);
+            console2.log("LIFE world rung done", w, r, this.allFinish(90_003, world[w]));
+            _evalUnseen("  LIFE unseen after rung", 90_003);
+            for (uint256 v; v <= w; v++) {
+                console2.log("  LIFE world retention", v, this.meanX10(90_003, world[v]));
+            }
+        }
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
+    /// REHEARSAL CONTINUATION: lifelong single-track rungs destroyed the
+    /// star; but the star was MADE by 6-track rotation. Classic continual
+    /// learning: interleave old material. World rungs trained 50/50 —
+    /// alternate blocks of the new world and rotating old-pool rehearsal;
+    /// gate = new world AND two pool spot-checks. Transfer re-probed
+    /// after each world.
+    function test_genesis_rehearsal() public {
+        uint256[] memory pool = _buildPool6();
+        bool okA = _replaySeed(3, 90_003, pool, true);
+        console2.log("REH star recreated", okA);
+        _evalUnseen("REH baseline unseen", 90_003);
+        uint256[3] memory world =
+            [_buildLadder(7, 0x99), _buildLadder(6, 0xBB), _buildLadder(8, 0xDD)];
+        uint32 r = 1000;
+        for (uint256 w; w < 3; w++) {
+            uint32 end = r + 1200;
+            bool ok;
+            while (r < end) {
+                uint256 blk = r / 40;
+                uint256 trk = blk % 2 == 0 ? world[w] : pool[(blk / 2) % 6];
+                this.trainOn(90_003, trk, 55_555, r, 40);
+                r += 40;
+                if (
+                    this.allFinish(90_003, world[w]) && this.allFinish(90_003, pool[0])
+                        && this.allFinish(90_003, pool[3])
+                ) {
+                    ok = true;
+                    break;
+                }
+            }
+            console2.log("REH world rung done", w, r, ok);
+            _evalUnseen("  REH unseen after rung", 90_003);
+            for (uint256 v; v <= w; v++) {
+                console2.log("  REH world retention", v, this.meanX10(90_003, world[v]));
+            }
+        }
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
+    function trainHead(uint256 id, uint256 trk, uint32 seedBase, uint32 s0, uint32 n) external {
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        for (uint32 s = s0; s < s0 + n; s++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.training = true;
+            uint256 drop = uint256(s) * 8 / 10;
+            cfg.epsPct = uint8(drop >= 75 ? 15 : 90 - drop);
+            cfg.decay = true;
+            cfg.raceEps = new uint8[](0);
+            cfg.seed = seedBase + s * 137;
+            cfg.alphaPpm = 6_250;
+            cfg.nnExtInputs = true;
+            cfg.nnHeadOnly = true;
+            engine.runRace(address(this), ids, trk, cfg);
+        }
+    }
+
+    /// HEAD-ONLY CONTINUATION: every full-network TD regime destroys a
+    /// converged star (open/gentle/rehearsal/no-dwell — finding #19).
+    /// With W1 frozen, TD is linear on a fixed basis: the head can adapt
+    /// (or at worst mangle recoverably) but features cannot be
+    /// cannibalized. Same star, same 3 worlds, gated rungs, harshest
+    /// (single-track, no rehearsal) protocol.
+    function test_genesis_headonly() public {
+        uint256[] memory pool = _buildPool6();
+        bool okA = _replaySeed(3, 90_003, pool, true);
+        console2.log("HEAD star recreated", okA);
+        _evalUnseen("HEAD baseline unseen", 90_003);
+        uint256[3] memory world =
+            [_buildLadder(7, 0x99), _buildLadder(6, 0xBB), _buildLadder(8, 0xDD)];
+        uint32 r = 1000;
+        for (uint256 w; w < 3; w++) {
+            uint32 end = r + 800;
+            bool ok;
+            while (r < end) {
+                this.trainHead(90_003, world[w], 55_555, r, 40);
+                r += 40;
+                if (this.allFinish(90_003, world[w])) {
+                    ok = true;
+                    break;
+                }
+            }
+            console2.log("HEAD world rung done", w, r, ok);
+            _evalUnseen("  HEAD unseen after rung", 90_003);
+            for (uint256 v; v <= w; v++) {
+                console2.log("  HEAD world retention", v, this.meanX10(90_003, world[v]));
+            }
+        }
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
+    /// GENERATIONAL LOOP: individuals can't retrain post-convergence
+    /// (findings #19: six regimes, six kills) — so the lineage learns
+    /// instead. Bred newborns (inherited weights) are RAISED through the
+    /// full youth curriculum (real training, eps-90 rookie onward, one
+    /// life each, no re-imprint) and evaluated frozen on the 5 unseen.
+    /// Bar: certified-strong at >> the ~1-3%/imprint fresh-init lottery.
+    function test_genesis_generational() public {
+        uint256[] memory pool = _buildPool6();
+        bool okA = _replaySeed(3, 90_003, pool, true);
+        bool okB = _replaySeed(18, 92_018, pool, false);
+        console2.log("GEN parents recreated", okA, okB);
+        for (uint256 c; c < 4; c++) {
+            uint256 id = 83_000 + c;
+            engine.setBrainKind(id, 2, uint32(700 + c));
+            engine.breedBrains(90_003, 92_018, id, uint32(61_000 + c * 991), 15, 100);
+            // raise: full curriculum, one life
+            uint32 walk = 77_000 + uint32(c) * 7919;
+            uint32 r = this.trainUntil(id, rookie, walk, 0, 240);
+            r = this.trainUntil(id, uno, walk, r, 240);
+            r = this.trainUntil(id, mini, walk, r, 800);
+            uint32 end = r + 2400;
+            bool ok;
+            while (r < end) {
+                this.trainOn(id, pool[(r / 40) % 6], walk, r, 40);
+                r += 40;
+                if (_allPool(id, pool)) {
+                    ok = true;
+                    break;
+                }
+            }
+            console2.log("GEN newborn raised: child/races/graduated", c, r, ok);
+            _evalUnseen("  GEN newborn unseen", id);
+        }
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
     function test_recipe_a() public {
         _recipeRun(5, 40, 89_000);
         assertGt(uint256(SEEDS), 0, "apparatus");

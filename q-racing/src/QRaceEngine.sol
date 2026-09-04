@@ -360,6 +360,12 @@ contract QRaceEngine {
                            // tile-speed + own-speed columns, plus opponent-
                            // speed columns when opponentSense is also on.
                            // No effect on tabular cars. Default off.
+        bool nnHeadOnly;   // NN cars: TD updates touch W2 (the Q-head) only,
+                           // W1 features stay frozen. Linear-TD-on-fixed-
+                           // basis regime for post-graduation training —
+                           // full-network TD provably destroys converged
+                           // brains (research finding #19). No effect on
+                           // tabular cars. Default off (legacy full TD).
     }
 
     struct Sim {
@@ -1009,7 +1015,7 @@ contract QRaceEngine {
                     if (car.kind == 1) {
                         QBrainLib.trainStepLinear(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm);
                     } else {
-                        QBrainLib.trainStepMLP(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm, qs, hs);
+                        QBrainLib.trainStepMLP(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm, qs, hs, s.cfg.nnHeadOnly);
                     }
                 }
                 QBrainLib.flush(nnW[car.id], car.model, car.kind);

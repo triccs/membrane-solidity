@@ -464,6 +464,41 @@ tick loop.
    it yourself through different worlds" survives as selection pressure,
    not gradient descent.
 
+   **THE PLASTICITY LAW (2026-09-04, finding #19, owner pushback:
+   "training is one of the core of the game loop — I don't love
+   freezing").** Seven continued-training regimes on deterministically
+   replayed certified stars, ALL destructive (ProductRaceSim
+   test_genesis_retrain/gentle/lifelong/rehearsal/headonly/generational):
+   - open tap (eps-90 restart): all transfer dead in 80 races;
+   - probe-freeze guardrail: froze at 520, still degraded 348->870;
+   - gentle eps-15 at alpha 6250 AND 1562: dead in 80 races, and by 800
+     races cannot finish even the worlds being trained on;
+   - gated no-dwell rungs (the lifelong-curriculum shape): dead after
+     one world rung — refutes the post-convergence-DWELL hypothesis;
+   - 50/50 old-pool rehearsal interleave: dead after one rung;
+   - HEAD-ONLY (new nnHeadOnly kernel flag, W1 frozen, linear TD on a
+     fixed basis): partial hold one rung (628-917) then dead — 16
+     shared hidden features leave no capacity for locality, even head
+     updates interfere globally;
+   - raising bred newborns (full youth curriculum on inherited weights):
+     all 4 graduate FAST (160/400/560/1120 races vs ~1500-3000 fresh —
+     bloodlines learn 3-10x faster) but inherited generalization is
+     destroyed (776-976 unseen).
+   THE LAW: on this 72->16->4 substrate, TD training MASTERS the content
+   it trains on (reliably, cheaply, faster with bred weights) but CANNOT
+   retain generalization through further updates — there is no stable
+   attractor at a generalizing policy (finding #7's churn, now closed);
+   BREEDING transmits generalization (4/12 frozen) but only if the child
+   is never TD-trained afterward. Two operators, two conserved
+   quantities. GAME SHAPE: two pet archetypes — RAISED pets (the core
+   training loop, intact: curriculum/dailies/Ghost bosses produce
+   content-masters, 90%+ on trained tracks) and BORN pets (frozen
+   prodigies from lineage, the generalizers, certified by racing a Ghost
+   they never trained on). Training stays core for mastery + speed
+   (bloodline acceleration); generalization is bred and certified, never
+   gradient-trained. nnHeadOnly ships default-off (legacy byte-exact);
+   kept as the P3 substrate lever (new action heads on frozen features).
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)

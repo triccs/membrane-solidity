@@ -435,7 +435,8 @@ library QBrainLib {
         uint256[] memory nextActive,
         uint32 alphaPpm,
         int256[4] memory q,
-        int256[16] memory h
+        int256[16] memory h,
+        bool headOnly
     ) internal pure {
         // Q8.8: q from forwardMLP is q-units x SUB, so the target joins at
         // the same scale. Delta (and thus every update) carries the extra
@@ -463,6 +464,11 @@ library QBrainLib {
                 // dq/dW2 = h >> 15 in Q8.8 (q = (W2.h)>>15); upd is xSUB and
                 // h is xSUB, so >>15 (= 7+8) leaves the W2 step xSUB. ✓
                 _bump16(m, w2Idx, (upd * h[j]) >> 15);
+                // headOnly: W1 features are frozen — TD reduces to linear
+                // updates on a fixed basis, the regime that cannot destroy
+                // learned representations (finding #19: every full-network
+                // regime bricks a converged brain).
+                if (headOnly) continue;
                 // Hidden grad (delta * w2) with both xSUB: >>11 (= the >>3
                 // per-layer LR boost + 8) leaves hupd xSUB for W1 steps.
                 // Leaky-ReLU derivative: 1/8 in the negative region.
