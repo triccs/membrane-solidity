@@ -62,6 +62,13 @@ contract WorldCampaign {
         uint256 trialTrack;   // NEVER in rungTracks — certification is transfer
         bool rootable;        // true: players may root buds from owned PetNFT pets
         bool live;
+        // per-world Trial protocol: the 750/100 defaults are calibrated
+        // for 6-8 junction tracks (finding #21); longer worlds need a
+        // bigger tick budget and a DNF sentinel above their finish-step
+        // count, or finishing would score worse than a DNF.
+        uint32 trialBarX10;
+        uint16 trialDnf;
+        uint16 trialMaxTicks; // 0 = engine default
     }
 
     uint32 public worldCount;
@@ -108,11 +115,38 @@ contract WorldCampaign {
     // ---------------------------------------------------------------- worlds
     /// The trial track must not appear among the rungs — certification is
     /// TRANSFER to never-trained content by construction.
+    /// Convenience registration with the finding-#21 defaults (6-8J worlds).
     function registerWorld(uint256[] calldata rungTracks, uint256 trialTrack, bool rootable)
         external
         onlyOwner
         returns (uint32 worldId)
     {
+        return _register(rungTracks, trialTrack, rootable, TRIAL_BAR_X10, 100, 0);
+    }
+
+    /// Full registration: per-world Trial bar, DNF sentinel, and tick
+    /// budget (trialDnf must exceed the track's finish-step count or
+    /// finishing scores worse than a DNF).
+    function registerWorldFull(
+        uint256[] calldata rungTracks,
+        uint256 trialTrack,
+        bool rootable,
+        uint32 trialBarX10,
+        uint16 trialDnf,
+        uint16 trialMaxTicks
+    ) external onlyOwner returns (uint32 worldId) {
+        return _register(rungTracks, trialTrack, rootable, trialBarX10, trialDnf, trialMaxTicks);
+    }
+
+    function _register(
+        uint256[] calldata rungTracks,
+        uint256 trialTrack,
+        bool rootable,
+        uint32 trialBarX10,
+        uint16 trialDnf,
+        uint16 trialMaxTicks
+    ) internal returns (uint32 worldId) {
+        if (trialDnf == 0 || trialBarX10 == 0) revert BadWorld();
         for (uint256 i; i < rungTracks.length; i++) {
             if (rungTracks[i] == trialTrack) revert BadWorld();
         }
@@ -122,6 +156,9 @@ contract WorldCampaign {
         w.trialTrack = trialTrack;
         w.rootable = rootable;
         w.live = true;
+        w.trialBarX10 = trialBarX10;
+        w.trialDnf = trialDnf;
+        w.trialMaxTicks = trialMaxTicks;
         emit WorldRegistered(worldId, rungTracks.length, trialTrack, rootable);
     }
 
@@ -252,16 +289,17 @@ contract WorldCampaign {
             QRaceEngine.RaceCfg memory cfg;
             cfg.raceEps = new uint8[](1);
             cfg.raceEps[0] = TRIAL_EPS;
+            cfg.maxTicks = w.trialMaxTicks;
             cfg.nnExtInputs = kind != 0;
             unchecked {
                 cfg.seed = seedBase + uint32(r * 977);
             }
             (, bool fin, uint16 steps) = engine.runRace(msg.sender, ids, w.trialTrack, cfg);
-            total += fin ? steps : 100; // DNF sentinel matches the finding-#21 calibration
+            total += fin ? steps : w.trialDnf;
         }
         meanX10 = total * 10 / uint32(TRIAL_RACES);
         b.trials++;
-        certified = meanX10 <= TRIAL_BAR_X10;
+        certified = meanX10 <= w.trialBarX10;
         if (certified) b.certified = true;
         emit Trial(msg.sender, worldId, slot, meanX10, certified);
     }
@@ -270,10 +308,18 @@ contract WorldCampaign {
     function worldInfo(uint32 worldId)
         external
         view
-        returns (uint256[] memory rungTracks, uint256 trialTrack, bool rootable, bool live)
+        returns (
+            uint256[] memory rungTracks,
+            uint256 trialTrack,
+            bool rootable,
+            bool live,
+            uint32 trialBarX10,
+            uint16 trialDnf,
+            uint16 trialMaxTicks
+        )
     {
         World storage w = worlds[worldId];
-        return (w.rungTracks, w.trialTrack, w.rootable, w.live);
+        return (w.rungTracks, w.trialTrack, w.rootable, w.live, w.trialBarX10, w.trialDnf, w.trialMaxTicks);
     }
 
     function budInfo(address player, uint32 worldId, uint8 slot)
