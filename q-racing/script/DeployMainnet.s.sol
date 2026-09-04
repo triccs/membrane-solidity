@@ -44,6 +44,7 @@ import {QRaceEngine} from "../src/QRaceEngine.sol";
 import {PocketGP} from "../src/PocketGP.sol";
 import {Bytes} from "../src/Bytes.sol";
 import {PetNFT} from "../src/PetNFT.sol";
+import {WorldCampaign, IPetNFTView} from "../src/WorldCampaign.sol";
 import {Standings} from "../src/Standings.sol";
 import {DailyMaze} from "../src/DailyMaze.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -117,6 +118,11 @@ contract DeployMainnet is Script {
         PetNFT petNFT = new PetNFT(address(game));
         console.log("petNFT         ", address(petNFT));
         game.setPetNFT(petNFT);
+        // The evolution tree (stake, bud, raise, Trial) — worlds registered
+        // later via worldCampaign.registerWorld(...), not here.
+        WorldCampaign worldCampaign = new WorldCampaign(engine, IPetNFTView(address(petNFT)));
+        console.log("worldCampaign  ", address(worldCampaign));
+        engine.setCaller(address(worldCampaign), true);
         // tokenId-native read helpers split out of PocketGP for EIP-170 headroom.
         PetLens lens = new PetLens(game, petNFT);
         console.log("petLens        ", address(lens));
@@ -227,6 +233,7 @@ contract DeployMainnet is Script {
         _assertOwner("engine", engine.owner(), owner);
         _assertOwner("game", game.owner(), owner);
         _assertOwner("ghostPack", pack.owner(), owner);
+        _assertOwner("worldCampaign", worldCampaign.owner(), owner);
         _assertOwner("tournament", cup.owner(), owner);
         _assertOwner("standings", standings.owner(), owner);
         _assertOwner("wagers", wagers.owner(), owner);
@@ -239,6 +246,7 @@ contract DeployMainnet is Script {
         vm.serializeAddress(json, "token", address(token));
         vm.serializeAddress(json, "petNFT", address(petNFT));
         vm.serializeAddress(json, "petLens", address(lens));
+        vm.serializeAddress(json, "worldCampaign", address(worldCampaign));
         vm.serializeAddress(json, "breeding", address(breeding));
         vm.serializeAddress(json, "workshop", address(workshop));
         vm.serializeAddress(json, "cdt", cdtAddr);

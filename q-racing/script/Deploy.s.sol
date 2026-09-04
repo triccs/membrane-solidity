@@ -8,6 +8,7 @@ import {PocketGP} from "../src/PocketGP.sol";
 import {Bytes} from "../src/Bytes.sol";
 import {PetNFT} from "../src/PetNFT.sol";
 import {MockCDT} from "../src/MockCDT.sol";
+import {WorldCampaign, IPetNFTView} from "../src/WorldCampaign.sol";
 import {Standings} from "../src/Standings.sol";
 import {DailyMaze} from "../src/DailyMaze.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -38,6 +39,10 @@ contract Deploy is Script {
         // Pets are ERC-721s minted by the game on createPet; brains key by tokenId.
         PetNFT petNFT = new PetNFT(address(game));
         game.setPetNFT(petNFT);
+        // The evolution tree (stake, bud, raise, Trial) — worlds registered
+        // later via worldCampaign.registerWorld(...), not here.
+        WorldCampaign worldCampaign = new WorldCampaign(engine, IPetNFTView(address(petNFT)));
+        engine.setCaller(address(worldCampaign), true);
         // tokenId-native read helpers split out of PocketGP for EIP-170 headroom.
         PetLens lens = new PetLens(game, petNFT);
         // The CDT hatch fee (spam deterrent) joins protocol revenue. On a
@@ -156,6 +161,7 @@ contract Deploy is Script {
         vm.serializeAddress(json, "token", address(token));
         vm.serializeAddress(json, "petNFT", address(petNFT));
         vm.serializeAddress(json, "petLens", address(lens));
+        vm.serializeAddress(json, "worldCampaign", address(worldCampaign));
         vm.serializeAddress(json, "breeding", address(breeding));
         vm.serializeAddress(json, "workshop", address(workshop));
         vm.serializeAddress(json, "cdt", address(cdt));
