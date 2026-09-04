@@ -383,6 +383,49 @@ tick loop.
    imprints. v2 path is precise: trio-card rotation (next seam class),
    arising-rate work, THEN the wall. eps-4 throughout.
 
+   **NN-FIRST TRANSFER CAMPAIGN (2026-09-04, finding #17, owner ruling:
+   "I rather perfect the NN" — do not fall back to tabular).**
+   First: on tracks BOTH brains master, they TIE exactly (finding #13's
+   convergence identity, mx10 211/ming 20) — tabular never beats a
+   converged NN; its only edge is unseen-content degradation. So the
+   NN-first gap is transfer, and it was attacked as a training-coverage
+   problem across 8 dose points (ProductRaceSim pool/recipe/infinite
+   tests, 5-20 seeds each, eps-4, same 5 unseen 6-8J eval tracks):
+   - Pool breadth: P=3 0/5 transfer; P=6 1/5 FULL (first frozen NN ever
+     to finish all 5 unseen: 345-768); P=12 0/5 but the floor RISES
+     (762-990, no hard DNF walls) — breadth spreads competence thinner
+     but wider.
+   - Budget 2x at P=12: no change — the budget is never spent; the
+     sentinel gate (3-of-P) freezes brains first. The GATE, not the
+     budget, decides trained-ness at freeze.
+   - Strict all-pool gate (P=6): 1/5 strong, and the star is TABULAR-BAND
+     (336-561 across all 5 unseen) — the best frozen NN transfer ever.
+   - Arising rate at 20 seeds: 2/20 strong per-seed; per-IMPRINT the
+     strong rate is ~1-3% (77 recipe imprints -> 1 acceptance).
+   - PROBE-CERTIFIED GRADUATION WORKS: gating acceptance on 2 held-out
+     never-trained tracks (<=650) accepted 1/10 pets (imprint 5) whose
+     unseen means (446/526/572/752/872) confirm real transfer — ZERO
+     false accepts in 77 imprints. Selection is solved; creation is not.
+   - INFINITE-TRACK training (fresh generated track every 40-race block,
+     memorization impossible, gate = 3 never-trained probes): all 5
+     graduate the weak gate, 0/5 strong (817-1000) — same uniform-
+     moderate floor as P=12. Variety does NOT create stars.
+   INTERPRETATION: strong generalization on this 72->16->4 substrate is
+   an INIT property (~1-3% of imprints), modestly amplified by strict
+   gates, UNMOVED by pool breadth, budget, or memorization-proof track
+   regeneration. The product recipe (probe-certified freeze + re-imprint)
+   is mechanically proven but needs ~30-80 imprints per certified pet —
+   viable as a rare "prodigy" event, not the default path. NEXT (ranked):
+   (1) BREED FROM CERTIFIED — breedBrains crossover of two certified
+   generalizers; if transfer inherits even partially, the game's own
+   breeding loop becomes the arising-rate amplifier (game-native, zero
+   new mechanism); (2) init-family search — measure arising rate per
+   structured-init variant (the one lever finding #12 already proved
+   moves lottery odds); (3) architecture (wider hidden now that Q8.8
+   removed saturation; eligibility traces). Harness: ProductRaceSim
+   test_product_pool6/pool12, test_pool12_budget, test_pool6_gateall,
+   test_pool6_arising, test_recipe_a/b, test_pool_infinite.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)

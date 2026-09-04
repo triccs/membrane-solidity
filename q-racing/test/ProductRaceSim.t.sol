@@ -218,6 +218,213 @@ contract ProductRaceSim is Test {
         assertGt(uint256(SEEDS), 0, "apparatus");
     }
 
+    /// Dose-response on training-distribution breadth (owner NN-first
+    /// 2026-09-04): the 3-track rotation failed transfer; finding #16 says
+    /// coverage is a monotone trendline. Same protocol as
+    /// test_product_diverse, only the final-rung pool grows: P generated
+    /// complex tracks, rotate one per 40-race block, gate on 3 sentinels
+    /// (first/middle/last), frozen eval on the SAME 5 unseen tracks.
+    /// Points: P=3 (measured, 0-transfer) -> P=6 -> P=12.
+    function _poolRun(uint8 P, uint256 idBase) internal {
+        _poolRunX(P, idBase, SEEDS, 2400, false);
+    }
+
+    /// Parameterized pool run: nSeeds independent pets, final-rung budget,
+    /// and gate strictness (3 sentinels vs ALL pool tracks). The strict
+    /// gate tests whether sentinel graduation freezes under-trained brains.
+    function _poolRunX(uint8 P, uint256 idBase, uint8 nSeeds, uint32 budget, bool gateAll)
+        internal
+    {
+        uint256[] memory pool = new uint256[](P);
+        for (uint256 i; i < P; i++) {
+            pool[i] = _buildLadder(uint8(6 + (i % 3)), uint8(0x60 + i * 7));
+        }
+        for (uint8 s = 0; s < nSeeds; s++) {
+            uint32 base = 11_000 + uint32(s) * 7919;
+            uint256 id = idBase + s;
+            bool ok;
+            for (uint8 im; im < 4 && !ok; im++) {
+                engine.setBrainKind(id, 2, base + uint32(im) * 101);
+                uint32 walk = base + uint32(im) * 1_000_003;
+                uint32 r = this.trainUntil(id, rookie, walk, 0, 240);
+                r = this.trainUntil(id, uno, walk, r, 240);
+                if (r > 440 || !this.allFinish(id, uno)) continue;
+                r = this.trainUntil(id, mini, walk, r, 800);
+                if (!this.allFinish(id, mini)) continue;
+                uint32 end = r + budget;
+                while (r < end) {
+                    this.trainOn(id, pool[(r / 40) % P], walk, r, 40);
+                    r += 40;
+                    if (gateAll ? _allPool(id, pool) : _sentinels(id, pool, P)) {
+                        ok = true;
+                        break;
+                    }
+                }
+            }
+            console2.log("POOL seed graduated", s, ok);
+            for (uint256 u; u < 5; u++) {
+                uint32 mn = ok ? this.meanX10(id, unseen[u]) : 1000;
+                console2.log("  POOL unseen track nn", u, mn);
+            }
+        }
+    }
+
+    function _sentinels(uint256 id, uint256[] memory pool, uint8 P) internal returns (bool) {
+        return this.allFinish(id, pool[0]) && this.allFinish(id, pool[P / 2])
+            && this.allFinish(id, pool[P - 1]);
+    }
+
+    function _allPool(uint256 id, uint256[] memory pool) internal returns (bool) {
+        for (uint256 i; i < pool.length; i++) {
+            if (!this.allFinish(id, pool[i])) return false;
+        }
+        return true;
+    }
+
+    function test_product_pool6() public {
+        _poolRun(6, 94_000);
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
+    function test_product_pool12() public {
+        _poolRun(12, 93_000);
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
+    /// Arising rate at P=6: 20 seeds, same protocol as pool6.
+    function test_pool6_arising() public {
+        _poolRunX(6, 92_000, 20, 2400, false);
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
+    /// P=12 with budget scaled to match P=6 per-track exposure (400/track).
+    function test_pool12_budget() public {
+        _poolRunX(12, 91_000, 5, 4800, false);
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
+    /// P=6 strict gate: freeze only when ALL SIX pool tracks finish.
+    function test_pool6_gateall() public {
+        _poolRunX(6, 90_000, 5, 2400, true);
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
+    /// THE PRODUCT RECIPE (owner NN-first): generalization-gated
+    /// graduation. Strong transfer arises ~10-20%/imprint (measured:
+    /// arising 2/20, gateall 1/5); make it selectable — after the all-pool
+    /// gate, PROBE on two held-out generated tracks the pet never trained
+    /// on; accept only in the strong band (mean <= 650), else re-imprint.
+    /// Readout: pets accepted, imprints used, frozen means on the 5 unseen.
+    function _recipeRun(uint8 nPets, uint32 seedOff, uint256 idBase) internal {
+        uint8 P = 6;
+        uint256[] memory pool = new uint256[](P);
+        for (uint256 i; i < P; i++) {
+            pool[i] = _buildLadder(uint8(6 + (i % 3)), uint8(0x60 + i * 7));
+        }
+        uint256 p1 = _buildLadder(7, 0xF0);
+        uint256 p2 = _buildLadder(8, 0xF7);
+        for (uint8 s = 0; s < nPets; s++) {
+            uint32 base = 11_000 + (seedOff + uint32(s)) * 7919;
+            uint256 id = idBase + s;
+            bool accepted;
+            uint8 used;
+            for (uint8 im; im < 8 && !accepted; im++) {
+                used = im + 1;
+                engine.setBrainKind(id, 2, base + uint32(im) * 101);
+                uint32 walk = base + uint32(im) * 1_000_003;
+                uint32 r = this.trainUntil(id, rookie, walk, 0, 240);
+                r = this.trainUntil(id, uno, walk, r, 240);
+                if (r > 440 || !this.allFinish(id, uno)) continue;
+                r = this.trainUntil(id, mini, walk, r, 800);
+                if (!this.allFinish(id, mini)) continue;
+                uint32 end = r + 2400;
+                bool ok;
+                while (r < end) {
+                    this.trainOn(id, pool[(r / 40) % P], walk, r, 40);
+                    r += 40;
+                    if (_allPool(id, pool)) {
+                        ok = true;
+                        break;
+                    }
+                }
+                if (!ok) continue;
+                // transfer probe: held-out tracks, strong band only
+                accepted = this.meanX10(id, p1) <= 650 && this.meanX10(id, p2) <= 650;
+            }
+            console2.log("RECIPE pet accepted/imprints", s, accepted, used);
+            for (uint256 u; u < 5; u++) {
+                uint32 mn = accepted ? this.meanX10(id, unseen[u]) : 1000;
+                console2.log("  RECIPE unseen track nn", u, mn);
+            }
+        }
+    }
+
+    /// Salt for on-the-fly training tracks, skipping every (nJ,salt) pair
+    /// used by eval/probe/rung tracks so training never sees them.
+    function _freshSalt(uint256 k) internal pure returns (uint8 s) {
+        s = uint8((k * 7 + 3) % 256);
+        while (
+            s == 0x11 || s == 0x22 || s == 0x33 || s == 0x44 || s == 0x55 || s == 0xA1
+                || s == 0xB2 || s == 0xC3 || s == 0xF0 || s == 0xF7 || s == 0xEA
+        ) {
+            s++;
+        }
+    }
+
+    /// INFINITE-TRACK training: a FRESH generated track every 40-race
+    /// block — nothing repeats, so memorization is impossible and only an
+    /// abstract junction-reading policy survives. The graduation gate IS
+    /// the generalization probe: allFinish on 3 fixed never-trained
+    /// tracks. Frozen eval on the same 5 unseen.
+    function test_pool_infinite() public {
+        uint256[3] memory probe =
+            [_buildLadder(6, 0xEA), _buildLadder(7, 0xF0), _buildLadder(8, 0xF7)];
+        for (uint8 s = 0; s < SEEDS; s++) {
+            uint32 base = 11_000 + (60 + uint32(s)) * 7919;
+            uint256 id = 87_000 + s;
+            bool ok;
+            for (uint8 im; im < 4 && !ok; im++) {
+                engine.setBrainKind(id, 2, base + uint32(im) * 101);
+                uint32 walk = base + uint32(im) * 1_000_003;
+                uint32 r = this.trainUntil(id, rookie, walk, 0, 240);
+                r = this.trainUntil(id, uno, walk, r, 240);
+                if (r > 440 || !this.allFinish(id, uno)) continue;
+                r = this.trainUntil(id, mini, walk, r, 800);
+                if (!this.allFinish(id, mini)) continue;
+                uint32 end = r + 3200;
+                while (r < end) {
+                    uint256 k = uint256(im) * 1000 + r / 40;
+                    uint256 trk = _buildLadder(uint8(6 + (k % 3)), _freshSalt(k));
+                    this.trainOn(id, trk, walk, r, 40);
+                    r += 40;
+                    if (
+                        this.allFinish(id, probe[0]) && this.allFinish(id, probe[1])
+                            && this.allFinish(id, probe[2])
+                    ) {
+                        ok = true;
+                        break;
+                    }
+                }
+            }
+            console2.log("INF seed graduated", s, ok);
+            for (uint256 u; u < 5; u++) {
+                uint32 mn = ok ? this.meanX10(id, unseen[u]) : 1000;
+                console2.log("  INF unseen track nn", u, mn);
+            }
+        }
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
+    function test_recipe_a() public {
+        _recipeRun(5, 40, 89_000);
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
+    function test_recipe_b() public {
+        _recipeRun(5, 45, 88_000);
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
     // ---- the product test --------------------------------------------------
 
     function test_product_autonomy() public {
