@@ -527,6 +527,27 @@ tick loop.
    storage, open-world worldId registry), movement-curriculum.md
    (M0-M7 + Ghost).
 
+   **LIMIT TEST 1 + GHOST BAR (2026-09-04, finding #21, both
+   decision-free parallel runs).**
+   - MAP CEILING (test_limit_maps, frozen certified star vs frozen
+     tabular star, meanLong DNF=400): the certification INVERTS finding
+     #15's tabular edge — the generalizer beats tabular on extended and
+     out-of-distribution maps: 10J 612-vs-957, 8J wild-strides(11/13,
+     never trained past 9) 521-vs-993, 12J-wild 922-vs-1681; 12J
+     borderline (1091-vs-816); 16J breaks both (3621/2038). Campaign
+     rule: dailies can escalate to ~10-12 junctions AND beyond the
+     training stride distribution (the abstraction covers OOD strides);
+     16J+ is endgame content needing its own rung, not free
+     extrapolation. Finding #15's "tabular wins on unseen" was about
+     MEMORIZER NNs — certified generalizers win.
+   - GHOST BAR (test_ghost_bar): 6 generalizer branches vs 3 memorizer
+     NNs (raised single-track), each on 6 fresh never-trained ghost
+     draws: generalizers 327-700 (worst 700), memorizers 890-1000 (best
+     890) — a 190-wide clean gap, zero overlap in 54 evals. BUILD
+     CONSTANT: Ghost certification = mean-of-8 at eps-4 <= 750 on a
+     fresh draw (2 draws for anti-luck robustness). K=9 saved branches
+     per world RULED (owner, ~1.6M gas per elective save).
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)

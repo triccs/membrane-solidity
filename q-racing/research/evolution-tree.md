@@ -5,7 +5,7 @@ grind (2 full pets per skill, no skill, no fun). Replace progression
 breeding with EVOLUTIONARY BRANCHING: your pet, when it encounters a
 new world, branches — pops out new versions of itself that can learn
 the new world's skills. Branch as many times as you want; storage-limit
-the SAVED branches (e.g. keep 3 per world). All within the campaign;
+the SAVED branches (owner ruled 2026-09-04: keep up to 9 per world). All within the campaign;
 the open/permissionless version comes after.
 
 ## Mechanics (all shipped or measured)
@@ -28,10 +28,10 @@ the open/permissionless version comes after.
   not "carried through training" (impossible, the plasticity law) —
   it is re-expressed as learning SPEED and re-earned at the new
   world's Ghost.
-- **Storage limits**: player elects up to K (proposed 3) saved branches
-  per world; unsaved branches are discarded (their races still
-  happened; only weights are pruned). On-chain cost per NN brain is 78
-  words — 3/world is cheap and forces a real choice.
+- **Storage limits**: player elects up to K=9 saved branches per world
+  (owner ruled 2026-09-04: cheap enough — a saved NN brain is 78 words,
+  ~1.6M gas mainnet per elective save, player-paid); unsaved branches are discarded (their races still
+  happened; only weights are pruned).
 - **Gate experiments MEASURED 2026-09-04 (finding #20)**: (a) frozen
   self-branch inheritance ~LOSSLESS — 28/28 in the parent's strong band
   across mutatePct 0/15/30 (vs 2-parent 4/12); (b) raise speed flows
@@ -68,8 +68,7 @@ branch is a world-specialist adult.
 1. mutatePct for branching: 15 measured well 2-parent; sweep 0/15/30
    for self-branch (0 = pure clone likely wrong for divergence — the
    point of a branch is variation).
-2. K saved branches per world: 3 proposed; validate against realistic
-   storage/gas budgets at Workshop scale.
+2. K saved branches per world: RULED 9 (2026-09-04).
 3. Does branch-of-branch (generation 3+) preserve the learning-speed
    advantage, or does it decay down the tree? Needs a depth-3 run.
 4. World-2 skills with new ACTIONS (shooting): raise branches with

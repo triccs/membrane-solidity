@@ -66,37 +66,14 @@ contract ProductRaceSim is Test {
     /// layout of the same complexity idioms).
     function _buildLadder(uint8 nJ, uint8 salt) internal returns (uint256 id) {
         uint256 rnd = uint256(keccak256(abi.encodePacked("track", salt)));
-        uint8 w = 7;
-        uint256 hSum = 4;
         uint8[] memory strides = new uint8[](nJ);
+        uint256 hSum = 4;
         for (uint256 j; j < nJ; j++) {
             uint8[3] memory opts = [uint8(5), 7, 9]; // odd = speed-2 parity
             strides[j] = opts[(rnd >> (j * 4)) % 3];
             hSum += strides[j];
         }
-        uint8 h = uint8(hSum);
-        bytes memory t = new bytes(uint256(w) * uint256(h));
-        for (uint256 i; i < t.length; i++) {
-            t[i] = bytes1(uint8(0x01));
-        }
-        _set(t, w, 3, 1, 0x18);
-        uint256 R = 2;
-        for (uint256 j; j < nJ; j++) {
-            uint256 S = strides[j];
-            _set(t, w, 3, R, 0x10);
-            bool fastLeft = (rnd >> (100 + j)) & 1 == 1;
-            (uint256 fx, uint256 sx) = fastLeft ? (uint256(2), uint256(4)) : (uint256(4), uint256(2));
-            for (uint256 r = R; r <= R + S - 2; r++) {
-                _set(t, w, fx, r, 0x20); // fast lane (sub-boost speed 2)
-                _set(t, w, sx, r, 0x10);
-            }
-            _set(t, w, 2, R + S - 1, 0x10);
-            _set(t, w, 4, R + S - 1, 0x10);
-            _set(t, w, 3, R + S - 1, 0x10);
-            R += S;
-        }
-        _set(t, w, 3, R, 0x14);
-        id = tm.addTrack(w, h, t);
+        id = _paint(strides, uint8(hSum), rnd);
     }
 
     // ---- training / eval ---------------------------------------------------
@@ -846,6 +823,131 @@ contract ProductRaceSim is Test {
         bool gf = this.allFinish(80_002, wB[0]) && this.allFinish(80_002, wB[1])
             && this.allFinish(80_002, wB[2]);
         console2.log("DEPTH fresh races/conquered-B", rf, gf);
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
+    /// Long-map eval: bigger tick budget, DNF sentinel scaled so a slow
+    /// finish always beats a DNF on 100+ row tracks.
+    function meanLong(uint256 id, uint256 trk) external returns (uint32 mx10) {
+        uint32 total;
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        for (uint32 r = 0; r < 8; r++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.raceEps = new uint8[](1);
+            cfg.raceEps[0] = 4;
+            cfg.maxTicks = 400;
+            cfg.seed = 70_000 + r * 977;
+            cfg.nnExtInputs = true;
+            (, bool fin, uint16 steps) = engine.runRace(address(this), ids, trk, cfg);
+            total += fin ? steps : 400;
+        }
+        mx10 = total * 10 / 8;
+    }
+
+    /// Wild-stride ladder: strides drawn from {5,7,9,11,13} — 11/13 are
+    /// OUT OF DISTRIBUTION (training used only 5/7/9).
+    function _buildWild(uint8 nJ, uint8 salt) internal returns (uint256 id) {
+        uint256 rnd = uint256(keccak256(abi.encodePacked("wild", salt)));
+        uint8[] memory strides = new uint8[](nJ);
+        uint256 hSum = 4;
+        for (uint256 j; j < nJ; j++) {
+            uint8[5] memory opts = [uint8(5), 7, 9, 11, 13];
+            strides[j] = opts[(rnd >> (j * 4)) % 5];
+            hSum += strides[j];
+        }
+        id = _paint(strides, uint8(hSum), rnd);
+    }
+
+    function _paint(uint8[] memory strides, uint8 h, uint256 rnd) internal returns (uint256 id) {
+        uint8 w = 7;
+        bytes memory t = new bytes(uint256(w) * uint256(h));
+        for (uint256 i; i < t.length; i++) {
+            t[i] = bytes1(uint8(0x01));
+        }
+        _set(t, w, 3, 1, 0x18);
+        uint256 R = 2;
+        for (uint256 j; j < strides.length; j++) {
+            uint256 S = strides[j];
+            _set(t, w, 3, R, 0x10);
+            bool fastLeft = (rnd >> (100 + j)) & 1 == 1;
+            (uint256 fx, uint256 sx) = fastLeft ? (uint256(2), uint256(4)) : (uint256(4), uint256(2));
+            for (uint256 r = R; r <= R + S - 2; r++) {
+                _set(t, w, fx, r, 0x20);
+                _set(t, w, sx, r, 0x10);
+            }
+            _set(t, w, 2, R + S - 1, 0x10);
+            _set(t, w, 4, R + S - 1, 0x10);
+            _set(t, w, 3, R + S - 1, 0x10);
+            R += S;
+        }
+        _set(t, w, 3, R, 0x14);
+        id = tm.addTrack(w, h, t);
+    }
+
+    /// LIMIT TEST 1 — MAP COMPLEXITY CEILING (task #13): where does a
+    /// certified generalizer break? Escalate junction count far past
+    /// training (10/12/16J) and go out-of-distribution on strides
+    /// (11/13). Tabular star on the same maps = the graceful-degradation
+    /// baseline. All frozen, meanLong eval.
+    function test_limit_maps() public {
+        uint256[] memory pool = _buildPool6();
+        bool okA = _replaySeed(3, 90_003, pool, true);
+        bool tabOk = this.tabRecipe(79_000, 11_000);
+        console2.log("LIMIT stars nn/tab", okA, tabOk);
+        uint256[5] memory maps = [
+            _buildLadder(10, 0x21),
+            _buildLadder(12, 0x2A),
+            _buildLadder(16, 0x35),
+            _buildWild(8, 0x3F),
+            _buildWild(12, 0x49)
+        ];
+        string[5] memory tags = ["10J", "12J", "16J", "8J-wild", "12J-wild"];
+        for (uint256 m; m < 5; m++) {
+            console2.log("LIMIT map", tags[m]);
+            console2.log("  LIMIT nn vs tab", this.meanLong(90_003, maps[m]), this.meanLong(79_000, maps[m]));
+        }
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
+    /// GHOST BAR CALIBRATION (decision-free build input): generalizers
+    /// (6 branches of the star) vs memorizers (3 fresh NN pets raised on
+    /// ONE complex track) each race 6 FRESH ghost draws. The bar that
+    /// separates the groups = the world Ghost's certification band.
+    function test_ghost_bar() public {
+        uint256[] memory pool = _buildPool6();
+        bool okA = _replaySeed(3, 90_003, pool, true);
+        console2.log("GHOSTBAR star recreated", okA);
+        uint256[6] memory ghosts = [
+            _buildLadder(6, 0x21),
+            _buildLadder(7, 0x2A),
+            _buildLadder(8, 0x35),
+            _buildLadder(6, 0x3F),
+            _buildLadder(7, 0x49),
+            _buildLadder(8, 0x52)
+        ];
+        for (uint256 c; c < 6; c++) {
+            uint256 id = 78_000 + c;
+            engine.setBrainKind(id, 2, uint32(950 + c));
+            engine.breedBrains(90_003, 90_003, id, uint32(67_000 + c * 991), 15, 100);
+            console2.log("GHOSTBAR generalizer", c);
+            for (uint256 g; g < 6; g++) {
+                console2.log("  GHOSTBAR ghost mean", g, this.meanX10(id, ghosts[g]));
+            }
+        }
+        for (uint256 k; k < 3; k++) {
+            uint256 id = 78_100 + k;
+            engine.setBrainKind(id, 2, uint32(960 + k));
+            uint32 walk = 96_000 + uint32(k) * 7919;
+            uint32 r = this.trainUntil(id, rookie, walk, 0, 240);
+            r = this.trainUntil(id, uno, walk, r, 240);
+            r = this.trainUntil(id, mini, walk, r, 800);
+            r = this.trainUntil(id, trainT, walk, r, 1600);
+            console2.log("GHOSTBAR memorizer trained", k, this.allFinish(id, trainT));
+            for (uint256 g; g < 6; g++) {
+                console2.log("  GHOSTBAR ghost mean", g, this.meanX10(id, ghosts[g]));
+            }
+        }
         assertGt(uint256(SEEDS), 0, "apparatus");
     }
 
