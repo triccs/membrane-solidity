@@ -230,6 +230,72 @@ contract WorldCampaignSim is Test {
         assertGt(uint256(1), 0, "apparatus");
     }
 
+    /// WORLD 2 — the new-family premise (long-haul world, 10-14J maps):
+    /// frozen movement-certified buds should FAIL the long Trial (the
+    /// star measured 1091 on 12J vs finishing ~900); raising through
+    /// wc.train on long rungs must RE-EARN it. Exercises budFromBud +
+    /// registerWorldFull (per-world trial protocol) end-to-end.
+    function test_campaign_world2() public {
+        bool rootOk = _raiseRoot();
+        console2.log("W2 root raised", rootOk);
+        if (!rootOk) return;
+        // certify a W1 bud (frozen — the known genesis path)
+        wc.budFromPet(w1, 0, petId, 4000);
+        (, bool certA) = wc.trial(w1, 0);
+        console2.log("W2 w1-bud certified", certA);
+        if (!certA) return;
+        // register the long-haul world: 10J/12J/14J rungs, 12J trial
+        uint256[] memory rungs = new uint256[](3);
+        rungs[0] = _buildLadder(10, 0x91);
+        rungs[1] = _buildLadder(12, 0x9A);
+        rungs[2] = _buildLadder(14, 0xA3);
+        uint256 longTrial = _buildLadder(12, 0xAC);
+        uint32 w2 = wc.registerWorldFull(rungs, longTrial, false, 1000, 400, 400);
+        // branch the certified W1 bud into world 2
+        wc.budFromBud(w2, 0, w1, 0, 8800);
+        (uint32 mnF, bool certF) = wc.trial(w2, 0);
+        console2.log("W2 frozen bud trial mean/cert", mnF, certF);
+        // MEASURED 2026-09-04: certF = TRUE at mean 608 — long maps are
+        // NOT a new family; the movement abstraction covers them (the
+        // finding-#21 OOD inversion through the shipped Trial). Long
+        // worlds are bonus content for certified lines. A true World-2
+        // needs a genuinely different family (line-spread/realm/P2-P3).
+        // The raise arm only applies when the frozen bud fails:
+        if (!certF) {
+            uint256 car = wc.budCarId(address(this), w2, 0);
+            for (uint256 rung; rung < 3; rung++) {
+                uint32 spent;
+                while (spent < 800) {
+                    wc.train(w2, 0, rung, 16);
+                    spent += 16;
+                    if (spent % 96 == 0 && this.meanLong(car, rungs[rung]) < 3000) break;
+                }
+                console2.log("W2 rung raised spent/mean", rung, spent, this.meanLong(car, rungs[rung]));
+            }
+            (uint32 mnR, bool certR) = wc.trial(w2, 0);
+            console2.log("W2 raised bud trial mean/cert", mnR, certR);
+        }
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
+    /// Long-map eval: 8 races, maxTicks 400, DNF sentinel 400.
+    function meanLong(uint256 id, uint256 trk) external returns (uint32 mx10) {
+        uint32 total;
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        for (uint32 r = 0; r < 8; r++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.raceEps = new uint8[](1);
+            cfg.raceEps[0] = 4;
+            cfg.maxTicks = 400;
+            cfg.seed = 70_000 + r * 977;
+            cfg.nnExtInputs = true;
+            (, bool fin, uint16 steps) = engine.runRace(address(this), ids, trk, cfg);
+            total += fin ? steps : 400;
+        }
+        mx10 = total * 10 / 8;
+    }
+
     /// Raise a bud through the world's rung ladder via the shipped
     /// wc.train path: gated per rung, all-pool gate over rungs 3..8.
     function _raiseBud(uint8 slot) internal returns (bool ok) {
