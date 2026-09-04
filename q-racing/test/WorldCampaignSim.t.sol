@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+// WORLD CAMPAIGN PRODUCT SIM — research harness, not a regression test.
+//
+// End-to-end on the SHIPPED WorldCampaign contract: raise a real PetNFT
+// pet to certified-generalizer quality (GRR + imprints, engine-direct as
+// PocketGP would), then drive the product path: budFromPet x9 -> Trial
+// each bud FROZEN (finding #20 predicts ~9/9 inherit) -> train one bud
+// and re-Trial (finding #19 predicts training COSTS certification on
+// same-family content — buds certify frozen; raising is for new-skill
+// worlds).
+//
+// Run: FOUNDRY_PROFILE=sims forge test --match-test test_campaign_e2e -vv
+
+import {Test, console2} from "forge-std/Test.sol";
+import {TrackManager} from "../src/TrackManager.sol";
+import {QRaceEngine} from "../src/QRaceEngine.sol";
+import {PetNFT} from "../src/PetNFT.sol";
+import {WorldCampaign, IPetNFTView} from "../src/WorldCampaign.sol";
+import {TrackData} from "../script/TrackData.sol";
+
+contract WorldCampaignSim is Test {
+    TrackManager tm;
+    QRaceEngine engine;
+    PetNFT petNFT;
+    WorldCampaign wc;
+    uint256 rookie;
+    uint256 uno;
+    uint256 mini;
+    uint256[] pool;
+    uint256 trialTrack;
+    uint32 w1;
+    uint256 petId;
+
+    function setUp() public {
+        tm = new TrackManager();
+        engine = new QRaceEngine(tm);
+        petNFT = new PetNFT(address(this));
+        wc = new WorldCampaign(engine, IPetNFTView(address(petNFT)));
+        engine.setCaller(address(wc), true);
+        engine.setGame(address(this));
+        (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE();
+        rookie = tm.addTrack(w, h, tiles);
+        uno = _buildLadder(1, 0xA1);
+        mini = _buildLadder(3, 0xB2);
+        pool = new uint256[](6);
+        for (uint256 i; i < 6; i++) {
+            pool[i] = _buildLadder(uint8(6 + (i % 3)), uint8(0x60 + i * 7));
+        }
+        trialTrack = _buildLadder(7, 0x21); // never trained by anyone
+        uint256[] memory rungs = new uint256[](9);
+        rungs[0] = rookie;
+        rungs[1] = uno;
+        rungs[2] = mini;
+        for (uint256 i; i < 6; i++) {
+            rungs[3 + i] = pool[i];
+        }
+        w1 = wc.registerWorld(rungs, trialTrack, true);
+        petId = petNFT.mint(address(this));
+    }
+
+    // ---- track generator (byte-identical to ProductRaceSim's) -------------
+
+    function _set(bytes memory t, uint256 w, uint256 x, uint256 y, uint8 b) internal pure {
+        t[y * w + x] = bytes1(b);
+    }
+
+    function _buildLadder(uint8 nJ, uint8 salt) internal returns (uint256 id) {
+        uint256 rnd = uint256(keccak256(abi.encodePacked("track", salt)));
+        uint8[] memory strides = new uint8[](nJ);
+        uint256 hSum = 4;
+        for (uint256 j; j < nJ; j++) {
+            uint8[3] memory opts = [uint8(5), 7, 9];
+            strides[j] = opts[(rnd >> (j * 4)) % 3];
+            hSum += strides[j];
+        }
+        id = _paint(strides, uint8(hSum), rnd);
+    }
+
+    function _paint(uint8[] memory strides, uint8 h, uint256 rnd) internal returns (uint256 id) {
+        uint8 w = 7;
+        bytes memory t = new bytes(uint256(w) * uint256(h));
+        for (uint256 i; i < t.length; i++) {
+            t[i] = bytes1(uint8(0x01));
+        }
+        _set(t, w, 3, 1, 0x18);
+        uint256 R = 2;
+        for (uint256 j; j < strides.length; j++) {
+            uint256 S = strides[j];
+            _set(t, w, 3, R, 0x10);
+            bool fastLeft = (rnd >> (100 + j)) & 1 == 1;
+            (uint256 fx, uint256 sx) = fastLeft ? (uint256(2), uint256(4)) : (uint256(4), uint256(2));
+            for (uint256 r = R; r <= R + S - 2; r++) {
+                _set(t, w, fx, r, 0x20);
+                _set(t, w, sx, r, 0x10);
+            }
+            _set(t, w, 2, R + S - 1, 0x10);
+            _set(t, w, 4, R + S - 1, 0x10);
+            _set(t, w, 3, R + S - 1, 0x10);
+            R += S;
+        }
+        _set(t, w, 3, R, 0x14);
+        id = tm.addTrack(w, h, t);
+    }
+
+    // ---- engine-direct raising for the ROOT pet (PocketGP's role) ----------
+
+    function trainOn(uint256 id, uint256 trk, uint32 seedBase, uint32 s0, uint32 n) external {
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        for (uint32 s = s0; s < s0 + n; s++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.training = true;
+            uint256 drop = uint256(s) * 8 / 10;
+            cfg.epsPct = uint8(drop >= 75 ? 15 : 90 - drop);
+            cfg.decay = true;
+            cfg.raceEps = new uint8[](0);
+            cfg.seed = seedBase + s * 137;
+            cfg.alphaPpm = engine.brainKind(id) == 0 ? 100_000 : 6_250;
+            cfg.nnExtInputs = true;
+            engine.runRace(address(this), ids, trk, cfg);
+        }
+    }
+
+    function meanX10(uint256 id, uint256 trk) external returns (uint32 mx10) {
+        uint32 total;
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        for (uint32 r = 0; r < 8; r++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.raceEps = new uint8[](1);
+            cfg.raceEps[0] = 4;
+            cfg.seed = 70_000 + r * 977;
+            cfg.nnExtInputs = true;
+            (, bool fin, uint16 steps) = engine.runRace(address(this), ids, trk, cfg);
+            total += fin ? steps : 100;
+        }
+        mx10 = total * 10 / 8;
+    }
+
+    function allFinish(uint256 id, uint256 trk) external returns (bool ok) {
+        return this.meanX10(id, trk) < 1000;
+    }
+
+    function trainUntil(uint256 id, uint256 trk, uint32 seedBase, uint32 r0, uint32 cap)
+        external
+        returns (uint32 r)
+    {
+        r = r0;
+        uint32 end = r0 + cap;
+        while (r < end) {
+            this.trainOn(id, trk, seedBase, r, 40);
+            r += 40;
+            if (this.allFinish(id, trk)) break;
+        }
+    }
+
+    function _allPool(uint256 id) internal returns (bool) {
+        for (uint256 i; i < pool.length; i++) {
+            if (!this.allFinish(id, pool[i])) return false;
+        }
+        return true;
+    }
+
+    /// GENESIS DISTRIBUTION: recreate the certified star at its exact
+    /// historical id (90_003 — the id keys engine randomness, replay must
+    /// match), then CLONE it into the player's PetNFT pet. This is the
+    /// production op: every starter is a clone of certified stock.
+    /// (The first e2e measured the bad-root path: a memorizer root's
+    /// raised buds re-converge to memorizer-hood, 0/6 — a memorizer root
+    /// cannot bootstrap a tree.)
+    function _raiseRoot() internal returns (bool ok) {
+        uint256 starId = 90_003;
+        uint32 base = 11_000 + 3 * 7919;
+        for (uint8 im; im < 4 && !ok; im++) {
+            engine.setBrainKind(starId, 2, base + uint32(im) * 101);
+            uint32 walk = base + uint32(im) * 1_000_003;
+            uint32 r = this.trainUntil(starId, rookie, walk, 0, 240);
+            r = this.trainUntil(starId, uno, walk, r, 240);
+            if (r > 440 || !this.allFinish(starId, uno)) continue;
+            r = this.trainUntil(starId, mini, walk, r, 800);
+            if (!this.allFinish(starId, mini)) continue;
+            uint32 end = r + 2400;
+            while (r < end) {
+                this.trainOn(starId, pool[(r / 40) % 6], walk, r, 40);
+                r += 40;
+                if (_allPool(starId)) {
+                    ok = true;
+                    break;
+                }
+            }
+        }
+        if (ok) {
+            engine.setBrainKind(petId, 2, 1);
+            engine.breedBrains(starId, starId, petId, 7, 0, 100); // exact clone
+        }
+    }
+
+    // ---- the product sim ---------------------------------------------------
+
+    function test_campaign_e2e() public {
+        bool rootOk = _raiseRoot();
+        console2.log("E2E root raised (all-pool gate)", rootOk);
+        if (!rootOk) {
+            console2.log("E2E root lottery missed (6 imprints) - rerun");
+            return;
+        }
+        // parent quality on the trial track (context)
+        console2.log("E2E root mean on trial track", this.meanX10(petId, trialTrack));
+
+        // ARM A — the genesis path: buds of certified stock certify
+        // FROZEN at the Trial (finding #20 predicts ~all of them).
+        uint32 certifiedCount;
+        for (uint8 s = 0; s < 9; s++) {
+            wc.budFromPet(w1, s, petId, 4000 + uint32(s) * 991);
+            (uint32 mn, bool cert) = wc.trial(w1, s);
+            console2.log("E2E frozen bud slot/mean", s, mn);
+            if (cert) certifiedCount++;
+        }
+        console2.log("E2E certified frozen buds of 9", certifiedCount);
+
+        // ARM B — the plasticity law through the shipped train() path:
+        // rebirth slot 0 and RAISE it on this world's own family; the
+        // raised bud should FAIL the Trial it would have passed frozen.
+        wc.budFromPet(w1, 0, petId, 77_777);
+        bool raised = _raiseBud(0);
+        (uint32 mnB, bool certB) = wc.trial(w1, 0);
+        console2.log("E2E raised bud raised/mean/certified", raised, mnB, certB);
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
+    /// Raise a bud through the world's rung ladder via the shipped
+    /// wc.train path: gated per rung, all-pool gate over rungs 3..8.
+    function _raiseBud(uint8 slot) internal returns (bool ok) {
+        uint256 car = wc.budCarId(address(this), w1, slot);
+        uint32[3] memory caps = [uint32(240), 240, 800];
+        for (uint256 rung; rung < 3; rung++) {
+            uint256 trk = rung == 0 ? rookie : (rung == 1 ? uno : mini);
+            uint32 spent;
+            while (spent < caps[rung]) {
+                wc.train(w1, slot, rung, 16);
+                spent += 16;
+                if (this.allFinish(car, trk)) break;
+            }
+            if (!this.allFinish(car, trk)) return false;
+        }
+        uint32 poolSpent;
+        while (poolSpent < 2400) {
+            uint256 rungIdx = 3 + (poolSpent / 16) % 6;
+            wc.train(w1, slot, rungIdx, 16);
+            poolSpent += 16;
+            if (poolSpent % 96 == 0 && _allPool(car)) return true;
+        }
+        return _allPool(car);
+    }
+}

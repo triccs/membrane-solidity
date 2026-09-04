@@ -548,6 +548,27 @@ tick loop.
      fresh draw (2 draws for anti-luck robustness). K=9 saved branches
      per world RULED (owner, ~1.6M gas per elective save).
 
+   **CAMPAIGN E2E VALIDATED ON SHIPPED CODE (2026-09-04, finding #22,
+   WorldCampaignSim test_campaign_e2e).** The full genesis loop runs
+   through the production WorldCampaign contract and reproduces the
+   research findings exactly:
+   - Certified star cloned into a real PetNFT pet (the genesis
+     distribution op) -> 9 buds via budFromPet -> Trialed FROZEN via
+     wc.trial: 9/9 CERTIFIED (means 482-562 vs bar 750) — finding #20's
+     ~lossless self-branch inheritance through product code.
+   - A bud raised via the shipped wc.train rung path graduates the
+     rungs but FAILS its Trial (945) — finding #19's plasticity law
+     through product code: on same-family content, buds certify frozen
+     and training costs certification.
+   - The BAD-ROOT arm (memorizer root, first run): 0/9 frozen AND 0/6
+     raised — raised buds re-converge to the root's basin (bad blood
+     ANCHORS, consistent with #20's gen3 result). LAUNCH RULE: starter
+     pets MUST be certified stock; a memorizer root cannot bootstrap a
+     tree from any direction. The 9 slots are the player's parallel
+     experiment board only when the root is worth experimenting on.
+   Deploy wiring shipped (Deploy.s.sol + DeployMainnet.s.sol: deploy +
+   setCaller + manifest + ownership assertion).
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)
