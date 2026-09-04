@@ -319,6 +319,31 @@ contract CurriculumM4Sim is Test {
         );
     }
 
+    /// M4b dose-response: 4 venturi tracks in the youth pool (vs arm B's
+    /// 2). Same seed bases as arms A/B for paired comparison. Question:
+    /// does the strong line-spread rate climb from 2/6, and does ladder
+    /// generality start paying for it?
+    function _buildPool10() internal returns (uint256[] memory pool) {
+        pool = new uint256[](10);
+        for (uint256 i; i < 6; i++) {
+            pool[i] = _buildLadder(uint8(6 + (i % 3)), uint8(0x60 + i * 7));
+        }
+        pool[6] = _buildVenturi(0x0A);
+        pool[7] = _buildVenturi(0x0B);
+        pool[8] = _buildVenturi(0x0F);
+        pool[9] = _buildVenturi(0x1A);
+    }
+
+    function test_curriculum_m4b() public {
+        for (uint8 s = 30; s <= 35; s++) {
+            uint256[] memory poolC = _buildPool10();
+            uint256 idC = 74_000 + s;
+            (bool okC, uint32 rC, uint8 imC) = _runArm(s, idC, poolC);
+            _logArm("C", s, idC, okC, rC, imC);
+        }
+        assertGt(uint256(6), 0, "apparatus");
+    }
+
     function test_curriculum_m4() public {
         for (uint8 s = 30; s <= 35; s++) {
             // Arm A: baseline 6-ladder pool

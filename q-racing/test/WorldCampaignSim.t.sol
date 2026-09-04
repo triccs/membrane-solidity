@@ -319,6 +319,53 @@ contract WorldCampaignSim is Test {
         assertGt(uint256(1), 0, "apparatus");
     }
 
+    /// WORLD 2 TUNED RAISE (v2 of the finding-#23 crude arm): proper
+    /// rung gating (allFinish per rung, checked every 3 blocks) and the
+    /// GRR escape hatch — REBIRTH on stall, up to 4 lives per slot. The
+    /// question finding #23 left open: is the venturi world conquerable
+    /// through wc.train at all, given a real curriculum discipline?
+    function test_campaign_world2ls_v2() public {
+        bool rootOk = _raiseRoot();
+        console2.log("W2V2 root raised", rootOk);
+        if (!rootOk) return;
+        wc.budFromPet(w1, 0, petId, 4000);
+        (, bool certA) = wc.trial(w1, 0);
+        console2.log("W2V2 w1-bud certified", certA);
+        if (!certA) return;
+        uint256[] memory rungs = new uint256[](3);
+        rungs[0] = _buildVenturi(0x0A);
+        rungs[1] = _buildVenturi(0x0B);
+        rungs[2] = _buildVenturi(0x0E);
+        uint256 lsTrial = _buildVenturi(0x0C);
+        uint32 w2 = wc.registerWorldFull(rungs, lsTrial, false, 600, 100, 0);
+        uint256 car = wc.budCarId(address(this), w2, 0);
+        bool certified;
+        for (uint8 life; life < 4 && !certified; life++) {
+            wc.budFromBud(w2, 0, w1, 0, 8800 + uint32(life) * 991); // (re)birth
+            bool arcOk = true;
+            for (uint256 rung; rung < 3 && arcOk; rung++) {
+                uint32 spent;
+                bool gated;
+                while (spent < 960) {
+                    wc.train(w2, 0, rung, 16);
+                    spent += 16;
+                    if (spent % 48 == 0 && this.allFinish(car, rungs[rung])) {
+                        gated = true;
+                        break;
+                    }
+                }
+                arcOk = gated;
+                console2.log("W2V2 life/rung/spent", life, rung, spent);
+            }
+            if (!arcOk) continue;
+            (uint32 mn, bool cert) = wc.trial(w2, 0);
+            console2.log("W2V2 life trial mean/cert", life, mn, cert);
+            certified = cert;
+        }
+        console2.log("W2V2 CONQUERED", certified);
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
     /// Salt-varied venturi ring (line-spread family) — ported verbatim
     /// from CurriculumM4Sim._buildVenturi.
     function _buildVenturi(uint8 salt) internal returns (uint256 id) {

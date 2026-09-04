@@ -608,6 +608,20 @@ tick loop.
    narrowly and branch into family worlds later; both are real paths
    and they trade races for slots.
 
+   **WORLD 2 CONQUERED (2026-09-04, finding #25, test_campaign_world2ls_v2
+   on shipped code): the branch-and-raise path WORKS.** Finding #23's
+   crude-raise failure was recipe, not substrate: with tight rung gates
+   (allFinish checked every 3 blocks) and the GRR rebirth escape hatch
+   (4 lives/slot), a movement-certified bud branched into the venturi
+   world conquered it on life 2 — rungs in 192/144/192 races, Trial
+   ACED at 201 vs bar 600 (mastery; ~20-step finishes). Life-by-life:
+   1000 -> 902 -> 201, and rung speed predicted the winning life again
+   (finding #12, third confirmation). The full two-act campaign is now
+   beaten end-to-end through WorldCampaign: act 1 genesis (9/9 frozen
+   certify) + act 2 new-family conquest (rebirth discipline + free
+   Trials). Both player paths to multi-family generalizers are now
+   proven: breadth-first youth (#24) and branch-and-raise (#25).
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)
