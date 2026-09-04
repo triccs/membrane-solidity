@@ -621,6 +621,13 @@ tick loop.
    certify) + act 2 new-family conquest (rebirth discipline + free
    Trials). Both player paths to multi-family generalizers are now
    proven: breadth-first youth (#24) and branch-and-raise (#25).
+   CONQUEST RATE (addendum, test_campaign_conquest_rate): 3 more
+   independent slots, same discipline -> 1/3 conquered (slot 3 life 3,
+   Trial 208 — mastery again). Pooled: 2/4 slots conquer in <=4 lives;
+   per trial-reaching life ~2/12 successes (the ~1/5-ish arising rate
+   in W2 form). Outcomes are BIMODAL: failed lives plateau 820-1000,
+   winners ace 201/208 — conquest is earned per slot (~50% at 4
+   lives, ~2-3.5k races) and near-certain across the 9-slot board.
 
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training

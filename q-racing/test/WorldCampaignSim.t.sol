@@ -366,6 +366,58 @@ contract WorldCampaignSim is Test {
         assertGt(uint256(1), 0, "apparatus");
     }
 
+    /// CONQUEST RATE: finding #25's conquest was n=1. Three independent
+    /// slots (separate bud seeds/walks), same tuned discipline — the
+    /// product numbers for World-2 economics: conquest rate and lives
+    /// distribution per slot.
+    function test_campaign_conquest_rate() public {
+        bool rootOk = _raiseRoot();
+        console2.log("RATE root raised", rootOk);
+        if (!rootOk) return;
+        wc.budFromPet(w1, 0, petId, 4000);
+        (, bool certA) = wc.trial(w1, 0);
+        console2.log("RATE w1-bud certified", certA);
+        if (!certA) return;
+        uint256[] memory rungs = new uint256[](3);
+        rungs[0] = _buildVenturi(0x0A);
+        rungs[1] = _buildVenturi(0x0B);
+        rungs[2] = _buildVenturi(0x0E);
+        uint256 lsTrial = _buildVenturi(0x0C);
+        uint32 w2 = wc.registerWorldFull(rungs, lsTrial, false, 600, 100, 0);
+        uint8 conquered;
+        for (uint8 slot = 1; slot < 4; slot++) {
+            uint256 car = wc.budCarId(address(this), w2, slot);
+            bool cert;
+            uint8 livesUsed;
+            for (uint8 life; life < 4 && !cert; life++) {
+                livesUsed = life + 1;
+                wc.budFromBud(w2, slot, w1, 0, 20_000 + uint32(slot) * 7919 + uint32(life) * 991);
+                bool arcOk = true;
+                for (uint256 rung; rung < 3 && arcOk; rung++) {
+                    uint32 spent;
+                    bool gated;
+                    while (spent < 960) {
+                        wc.train(w2, slot, rung, 16);
+                        spent += 16;
+                        if (spent % 48 == 0 && this.allFinish(car, rungs[rung])) {
+                            gated = true;
+                            break;
+                        }
+                    }
+                    arcOk = gated;
+                }
+                if (!arcOk) continue;
+                (uint32 mn, bool c) = wc.trial(w2, slot);
+                console2.log("RATE slot/life trial mean", slot, life, mn);
+                cert = c;
+            }
+            console2.log("RATE slot conquered/lives", slot, cert, livesUsed);
+            if (cert) conquered++;
+        }
+        console2.log("RATE conquered of 3", conquered);
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
     /// Salt-varied venturi ring (line-spread family) — ported verbatim
     /// from CurriculumM4Sim._buildVenturi.
     function _buildVenturi(uint8 salt) internal returns (uint256 id) {
