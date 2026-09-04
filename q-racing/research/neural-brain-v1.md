@@ -363,6 +363,26 @@ tick loop.
    hidden layer now that Q8.8 removed the saturation cliff. The atomic
    capability is banked; robust composition is the open frontier.
 
+   **PRODUCT AUTONOMY + COMPOSITION TRENDLINE (2026-09-04, findings
+   #15-#16, owner product-first directive).**
+   #15 — REPRESENTATION TRADE-OFF, measured (ProductRaceSim): frozen pets
+   on 5 UNSEEN 6-8-junction complex speed tracks: TABULAR finishes 25/25
+   at competent means (340-630) — the "autonomous on new content" product
+   claim is TRUE TODAY on tabular; NN loses all 25 pairs (many DNFs).
+   Mechanism: tabular degrades gracefully on unseen local patterns
+   (neutral init row -> wander -> recover) while shared NN weights
+   extrapolate CONFIDENT WRONG answers -> loops. Diversity-training the
+   final rung (3-track rotation) softens but does not fix (870-1000).
+   Complex races SHIP NOW on tabular pets; the NN is the CONCEPT brain.
+   #16 — SEAM COVERAGE MONOTONICALLY BUYS COMPOSITION (Gate3FinalSim
+   test_g3seams): frozen 8-junction exam scores by training coverage:
+   mirror-only 973 -> lucky-seam draw 878 -> seam-trained duo cards 713
+   (wall 695, perfect ~590). The abstraction (finding #14's 102/102) is
+   intact; composition improves stepwise with each connective-tissue class
+   in training. Not yet across the wall: duo-gate arising ~1/12 x 4
+   imprints. v2 path is precise: trio-card rotation (next seam class),
+   arising-rate work, THEN the wall. eps-4 throughout.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)

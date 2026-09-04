@@ -266,6 +266,65 @@ contract Gate3FinalSim is Test {
         assertGt(uint256(SEEDS), 0, "apparatus");
     }
 
+    /// SEAM-AWARE flash cards (owner direction 2026-09-04: the sign is the
+    /// abstraction test — keep it). Composition-failure suspect: 1-junction
+    /// cards contain NO inter-junction seams ("rejoin with junction below"
+    /// never exists), so frozen readers meet untrained state classes
+    /// between signs and random-walk there — the abstraction may be intact
+    /// while the driving between signs is init noise. 2-junction mirrored
+    /// cards (LL/LR/RL/RR) put seams in training; the channel remains the
+    /// only cross-variant predictor. Gate: all four variants near-perfect,
+    /// then FROZEN 8-junction exam.
+    function test_g3seams() public {
+        uint256[4] memory duos;
+        uint8[2][4] memory pats = [[1, 1], [1, 0], [0, 1], [0, 0]];
+        for (uint256 v; v < 4; v++) {
+            uint8[] memory p = new uint8[](2);
+            p[0] = pats[v][0];
+            p[1] = pats[v][1];
+            duos[v] = _buildSignposts(2, p);
+        }
+        // perfect duo mean: 1 start + 2*(8+1) segments + finish ~ 19-20
+        // ticks -> gate each variant <= 215 at eps-4 (blind fixed-turn
+        // costs +2 on ~half the junctions across variants: >= ~225 on its
+        // bad variants).
+        uint8 passed;
+        for (uint8 s = 0; s < SEEDS; s++) {
+            uint32 base = 11_000 + uint32(s) * 7919;
+            uint256 id = 99_000 + s;
+            uint32 finalScore = 1000;
+            uint8 im;
+            for (im = 0; im < 4 && finalScore == 1000; im++) {
+                engine.setBrainKind(id, 2, base + uint32(im) * 101);
+                uint32 walk = base + uint32(im) * 1_000_003;
+                uint32 r = this.trainUntilT(id, rookie, walk, 0, 240);
+                uint32 end = r + 2400;
+                while (r < end) {
+                    // rotate the four duo variants, 8 races each
+                    this.trainOnT(id, duos[(r / 8) % 4], walk, r, 8);
+                    r += 8;
+                    if (r % 80 != 0) continue;
+                    bool all = true;
+                    for (uint256 v; v < 4; v++) {
+                        if (this.meanX10(id, duos[v]) > 215) {
+                            all = false;
+                            break;
+                        }
+                    }
+                    if (all) {
+                        // reader with seam skill: frozen exam
+                        finalScore = this.meanX10(id, finalT);
+                        break;
+                    }
+                }
+            }
+            if (finalScore < 680) passed++;
+            console2.log("SEAM seed/imprints/final", s, im, finalScore);
+        }
+        console2.log("SEAM SUMMARY passed/12 (bar 680, blind 695)", passed);
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
     /// NN full recipe, SHARDED for parallel wall-time (seeds independent).
     function test_g3nn_a() public {
         _nnRange(0, 4);
