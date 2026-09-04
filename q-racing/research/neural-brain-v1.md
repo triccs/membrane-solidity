@@ -499,6 +499,34 @@ tick loop.
    gradient-trained. nnHeadOnly ships default-off (legacy byte-exact);
    kept as the P3 substrate lever (new action heads on frozen features).
 
+   **EVOLUTION BRANCHING GATED (2026-09-04, finding #20, owner ruling:
+   replace two-parent progression breeding — an exponential capital
+   grind — with tree branching: stake a pet in a world, it pops out
+   versions you train; keep ~3 per world; campaign-scoped).** Measured
+   (ProductRaceSim test_evolution_branch/mut/depth, star replayed):
+   - SELF-BRANCH INHERITANCE IS ~LOSSLESS: 28/28 branches across
+     mutatePct 0/15/30 land in the parent's strong band frozen (342-708
+     vs parent 336-561; two grazes at ~707 @ mut30). Compare 2-parent
+     crossover 4/12 — pairing mixes two weight-basins destructively;
+     budding keeps one coherent brain + variation. The owner's asexual
+     model is ~3x more reliable than pairing AND needs one pet.
+     mutatePct up to 30 is safe -> generous sibling variation.
+   - RAISE SPEED comes from the PARENT'S GENERALITY, not from lineage
+     per se: branch-of-certified-star conquered a 3-world set in 480
+     races (fresh baseline 1520); but branch-of-that-conqueror (gen3)
+     took 1760 on the next set — no advantage (the conqueror had traded
+     its transfer for world mastery, finding #19, so its branches carry
+     nothing general). Also: raising branches through a SHORTENED arc
+     (rookie -> worlds, no mid rungs) was unreliable for everyone
+     (branches 1/3, fresh 2/3, n=3) — curriculum structure dominates.
+   DESIGN RULES: (1) EVOLUTION FLOWS THROUGH GHOSTS — branch only from
+   Ghost-certified (generalizing) nodes; world-conquerors are leaves.
+   (2) Every world needs its full rung ladder (movement-curriculum.md
+   pattern); shortcut arcs fail even good blood. (3) Branch mutatePct
+   default 15, safe to 30. Memos: evolution-tree.md (staking flow, K=3
+   storage, open-world worldId registry), movement-curriculum.md
+   (M0-M7 + Ghost).
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)

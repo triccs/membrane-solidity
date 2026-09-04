@@ -744,6 +744,111 @@ contract ProductRaceSim is Test {
         assertGt(uint256(SEEDS), 0, "apparatus");
     }
 
+    /// EVOLUTION BRANCHING (owner 2026-09-04): asexual budding replaces
+    /// two-parent pairing — "stake" a pet in a world, it pops out
+    /// versions you train to conquer it. Mechanically self-breed:
+    /// breedBrains(A, A, child, seed, 15, 100). Gates: (a) do
+    /// self-branches inherit generalization frozen (2-parent rate was
+    /// 4/12)? (b) do raised branches keep the bloodline 3-10x learning
+    /// speed vs fresh inits on a NEW world curriculum?
+    function test_evolution_branch() public {
+        uint256[] memory pool = _buildPool6();
+        bool okA = _replaySeed(3, 90_003, pool, true);
+        console2.log("EVO star recreated", okA);
+        // (a) 12 frozen branches — inheritance rate
+        for (uint256 c; c < 12; c++) {
+            uint256 id = 82_000 + c;
+            engine.setBrainKind(id, 2, uint32(800 + c));
+            engine.breedBrains(90_003, 90_003, id, uint32(63_000 + c * 991), 15, 100);
+            console2.log("EVO branch", c);
+            _evalUnseen("  EVO branch unseen", id);
+        }
+        // (b) raise 3 branches vs 3 fresh through a new-world curriculum
+        uint256[3] memory world =
+            [_buildLadder(7, 0x99), _buildLadder(6, 0xBB), _buildLadder(8, 0xDD)];
+        for (uint256 k; k < 6; k++) {
+            uint256 id = 82_100 + k;
+            bool branch = k < 3;
+            engine.setBrainKind(id, 2, uint32(900 + k));
+            if (branch) {
+                engine.breedBrains(90_003, 90_003, id, uint32(64_000 + k * 991), 15, 100);
+            }
+            uint32 walk = 88_000 + uint32(k) * 7919;
+            uint32 r = this.trainUntil(id, rookie, walk, 0, 240);
+            r = this.trainUntil(id, world[0], walk, r, 800);
+            r = this.trainUntil(id, world[1], walk, r, 800);
+            r = this.trainUntil(id, world[2], walk, r, 800);
+            bool done = this.allFinish(id, world[0]) && this.allFinish(id, world[1])
+                && this.allFinish(id, world[2]);
+            console2.log("EVO raised branch?/races/conquered", branch, r, done);
+        }
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
+    /// Branch mutatePct sweep (evolution-tree open question 1): frozen
+    /// inheritance rate at mut 0 and 30 (mut 15 measured by
+    /// test_evolution_branch's 12 branches). mut 0 = pure clone family
+    /// (no divergence); 30 = heavy variation.
+    function test_evolution_mut() public {
+        uint256[] memory pool = _buildPool6();
+        bool okA = _replaySeed(3, 90_003, pool, true);
+        console2.log("MUT star recreated", okA);
+        uint8[2] memory muts = [uint8(0), 30];
+        for (uint256 m; m < 2; m++) {
+            for (uint256 c; c < 8; c++) {
+                uint256 id = 81_000 + m * 100 + c;
+                engine.setBrainKind(id, 2, uint32(810 + c));
+                engine.breedBrains(90_003, 90_003, id, uint32(65_000 + c * 991), muts[m], 100);
+                console2.log("MUT branch mut/c", muts[m], c);
+                _evalUnseen("  MUT branch unseen", id);
+            }
+        }
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
+    /// Depth-3 lineage (evolution-tree open question 3): does the
+    /// bloodline raise-speed advantage persist branch-of-branch?
+    /// gen1 star -> branch -> raise on world set A (conquer) -> branch
+    /// THAT adult -> raise gen3 on world set B. Compare races-to-conquer
+    /// gen2 vs gen3 vs a fresh init on set B.
+    function test_evolution_depth() public {
+        uint256[] memory pool = _buildPool6();
+        bool okA = _replaySeed(3, 90_003, pool, true);
+        console2.log("DEPTH star recreated", okA);
+        uint256[3] memory wA = [_buildLadder(7, 0x99), _buildLadder(6, 0xBB), _buildLadder(8, 0xDD)];
+        uint256[3] memory wB = [_buildLadder(6, 0xC5), _buildLadder(8, 0xD7), _buildLadder(7, 0xE1)];
+        // gen2: branch of star, raised on set A
+        engine.setBrainKind(80_000, 2, 901);
+        engine.breedBrains(90_003, 90_003, 80_000, 66_001, 15, 100);
+        uint32 r = this.trainUntil(80_000, rookie, 91_000, 0, 240);
+        r = this.trainUntil(80_000, wA[0], 91_000, r, 800);
+        r = this.trainUntil(80_000, wA[1], 91_000, r, 800);
+        r = this.trainUntil(80_000, wA[2], 91_000, r, 800);
+        bool g2 = this.allFinish(80_000, wA[0]) && this.allFinish(80_000, wA[1])
+            && this.allFinish(80_000, wA[2]);
+        console2.log("DEPTH gen2 races/conquered-A", r, g2);
+        // gen3: branch of gen2 adult, raised on set B
+        engine.setBrainKind(80_001, 2, 902);
+        engine.breedBrains(80_000, 80_000, 80_001, 66_002, 15, 100);
+        uint32 r3 = this.trainUntil(80_001, rookie, 92_000, 0, 240);
+        r3 = this.trainUntil(80_001, wB[0], 92_000, r3, 800);
+        r3 = this.trainUntil(80_001, wB[1], 92_000, r3, 800);
+        r3 = this.trainUntil(80_001, wB[2], 92_000, r3, 800);
+        bool g3 = this.allFinish(80_001, wB[0]) && this.allFinish(80_001, wB[1])
+            && this.allFinish(80_001, wB[2]);
+        console2.log("DEPTH gen3 races/conquered-B", r3, g3);
+        // fresh baseline on set B
+        engine.setBrainKind(80_002, 2, 903);
+        uint32 rf = this.trainUntil(80_002, rookie, 93_000, 0, 240);
+        rf = this.trainUntil(80_002, wB[0], 93_000, rf, 800);
+        rf = this.trainUntil(80_002, wB[1], 93_000, rf, 800);
+        rf = this.trainUntil(80_002, wB[2], 93_000, rf, 800);
+        bool gf = this.allFinish(80_002, wB[0]) && this.allFinish(80_002, wB[1])
+            && this.allFinish(80_002, wB[2]);
+        console2.log("DEPTH fresh races/conquered-B", rf, gf);
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
     function test_recipe_a() public {
         _recipeRun(5, 40, 89_000);
         assertGt(uint256(SEEDS), 0, "apparatus");

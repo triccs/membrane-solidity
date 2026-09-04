@@ -1,0 +1,78 @@
+# The Movement Curriculum — youth arc v1 (draft, 2026-09-04)
+
+Owner direction: training maps must teach VALUABLE GENERALIZED skills, as
+a full curriculum in movement of all forms; dailies escalate over time;
+the Ghost is the final movement boss. Per-skill worlds follow (World 2 =
+shooting, etc.), each with its own daily + Ghost.
+
+Design constraints from the measured record (neural-brain-v1.md):
+
+- **One continuous arc.** A pet's curriculum is a single youth arc; the
+  Ghost sits at its END. Post-certification TD always destroys
+  generalization (finding #19, seven regimes) — new worlds are new arcs
+  raised by branches of the line (evolution-tree.md).
+- **Gated rungs, never dwell.** Advance the moment a rung's probe
+  passes (the GRR recipe, finding #13 — "the recipe IS the game loop").
+- **Coverage pays forward monotonically** (finding #16): every movement
+  idiom covered in training closes part of the unseen-content gap.
+  The curriculum's breadth IS the pet's future generality.
+- **Variety within a rung** comes free: tracks are keccak-generated
+  families; a daily is a fresh draw from the current rung's family.
+- **The Ghost = the transfer probe made diegetic** (finding #17: zero
+  false accepts): a generated track the pet has NEVER trained on.
+  Beating it certifies the skill actually generalized.
+
+## The movement forms (rung ladder)
+
+Each rung is a track FAMILY (generator + parameter ranges), a
+graduation probe (allFinish on a fresh draw), and a daily (fresh draw,
+escalating params). All families exist in the engine today; no new
+mechanics are required for M0-M7.
+
+| Rung | Form | Family / generator | Teaches |
+|------|------|--------------------|---------|
+| M0 | Corridor driving | ROOKIE + straight corridors | forward progress, wall avoidance, finish-seeking |
+| M1 | The junction | 1-junction speed ladder | reading tile-speed, choosing the fast side |
+| M2 | Composition | 3-junction ladders, mixed strides | junction SEQUENCES, re-orienting after a choice |
+| M3 | Stride & pattern variety | 6-8J pool, randomized strides + fast-side patterns (the P=6 rotation, finding #17) | junctions as an ABSTRACTION, not layouts |
+| M4 | Alternate lines | line-spread tracks, texture-distinct near-equal lines (line-spread memory) | route preference, committing to a line |
+| M5 | Signs & mirrors | mirror pairs + author signposts via the realm channel (finding #14: 102/102, impossible for tabular) | reading the WORLD'S language — the concept rung |
+| M6 | Traffic | opponent-present runs (D12 flag), no duels | moving through occupied space |
+| M7 | Starts & symmetry | multi-start rotation (equidistant starts, D13 gate) | position-independent competence |
+| **GHOST** | **The movement boss** | generated 6-8J complex track, NEVER trained, production nerves (eps-4), strong band bar | **certification: movement generalized** |
+
+Rung order rationale: M0-M3 is the measured GRR spine (rookie -> 1J ->
+3J -> pool) that produced every certified star to date — it ships
+as-is. M4-M7 extend coverage along the axes the line-spread, gate-3,
+D12, and multi-start campaigns each measured in isolation; per finding
+#16 each added class should further close the unseen gap (verify with
+the standard 5-unseen eval as each rung lands).
+
+## Dailies
+
+- The daily is a fresh generator draw from the pet's CURRENT rung
+  family; params escalate within the family as the rung ages
+  (junction count, stride spread, pattern entropy).
+- Rung graduation is probe-gated (a fresh draw must pass), so a pet
+  can't out-level its actual skill; the daily never repeats a layout,
+  so memorization is worthless by construction.
+- The Ghost is attemptable at any time from M3 onward — early attempts
+  are the "am I a prodigy yet?" beat, and they cost nothing (eval races
+  are read-only; probing never mutates weights).
+
+## Anti-brick rules (hard, from finding #19)
+
+1. Training races only while the pet is IN its arc (pre-Ghost).
+2. Rungs advance on probe pass — the tutor never parks a converged pet
+   in training (probe cadence [10,8,6,4] is what the tutor sells).
+3. Beating the Ghost (or the owner electing to retire) FREEZES the pet:
+   adult life is racing, branching, and staking — all read-only.
+4. Re-imprint (fresh weights) remains the escape hatch for a stalled
+   arc — it restarts the arc; it is not "more training".
+
+## Bloodline hook
+
+Branch newborns raise 3-10x faster (finding #19: 160-1120 races vs
+1500-3000 fresh). The curriculum is therefore not a fixed grind: deep
+lines clear the same rungs faster — lineage quality is FELT in the
+core loop, not just in frozen stats.
