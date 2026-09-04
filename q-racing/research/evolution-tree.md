@@ -28,10 +28,16 @@ the open/permissionless version comes after.
   not "carried through training" (impossible, the plasticity law) —
   it is re-expressed as learning SPEED and re-earned at the new
   world's Ghost.
-- **Storage limits**: player elects up to K=9 saved branches per world
-  (owner ruled 2026-09-04: cheap enough — a saved NN brain is 78 words,
-  ~1.6M gas mainnet per elective save, player-paid); unsaved branches are discarded (their races still
-  happened; only weights are pruned).
+- **Storage limits**: 9 SAVED SLOTS per world (owner ruled 2026-09-04),
+  delete-and-rebirth: a slot can be freed and a fresh bud minted from the
+  parent any time — the sphere never runs dry; budding is unlimited,
+  SAVING is the scarce act (a saved NN brain is 78 words, ~1.6M gas
+  mainnet, player-paid). Unsaved/deleted branches are discarded (their
+  races still happened; only weights are pruned).
+- **Art direction (owner 2026-09-04)**: budding = a water droplet
+  dripping from a universal sphere of energy, landing as a puddle that
+  forms into the pet. (The sphere IS the parent's frozen weights —
+  every droplet the same water, mutation is the splash.)
 - **Gate experiments MEASURED 2026-09-04 (finding #20)**: (a) frozen
   self-branch inheritance ~LOSSLESS — 28/28 in the parent's strong band
   across mutatePct 0/15/30 (vs 2-parent 4/12); (b) raise speed flows
@@ -57,6 +63,14 @@ branch is a world-specialist adult.
   curriculum manifest of rung probes, a Ghost spec). Registration gives
   it a worldId; staking a pet against a worldId is the branch trigger.
   Permissionless creation rides the existing Workshop publish gates.
+- **INVERTED GHOST challenges (owner 2026-09-04 — "we are still
+  discovering the fun")**: the platform posts a crazy Ghost; the
+  competition is BUILDING A WORLD (curriculum) that trains a pet to
+  beat it. Curriculum design becomes endgame PvP — players compete as
+  teachers, not just trainers. Scoring is objective and on-chain: first
+  lineage to certify against the posted Ghost, or fewest total training
+  races. (This is exactly the research loop that produced findings
+  #11-#21, productized.)
 - Competitions: more pets per instance, same engine — 8-pet races
   (fields exist), 8-pet deathmatch (P3 ladder), co-op modes scored by
   world-state (e.g. team farming via mutable extension-plane tiles —
