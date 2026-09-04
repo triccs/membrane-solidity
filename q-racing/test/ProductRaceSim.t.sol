@@ -415,6 +415,180 @@ contract ProductRaceSim is Test {
         assertGt(uint256(SEEDS), 0, "apparatus");
     }
 
+    // ---- genesis-brain experiments (owner ruling 2026-09-04: run the ----
+    // ---- init lottery in the FACTORY, give every player a certified  ----
+    // ---- generalizer clone, let them train it in their own worlds)   ----
+
+    /// Deterministic single-seed replay of the _poolRunX protocol —
+    /// recreates a historical certified generalizer exactly (same id,
+    /// same base/walk, same track build order).
+    function _replaySeed(uint8 s, uint256 id, uint256[] memory pool, bool gateAll)
+        internal
+        returns (bool ok)
+    {
+        uint8 P = uint8(pool.length);
+        uint32 base = 11_000 + uint32(s) * 7919;
+        for (uint8 im; im < 4 && !ok; im++) {
+            engine.setBrainKind(id, 2, base + uint32(im) * 101);
+            uint32 walk = base + uint32(im) * 1_000_003;
+            uint32 r = this.trainUntil(id, rookie, walk, 0, 240);
+            r = this.trainUntil(id, uno, walk, r, 240);
+            if (r > 440 || !this.allFinish(id, uno)) continue;
+            r = this.trainUntil(id, mini, walk, r, 800);
+            if (!this.allFinish(id, mini)) continue;
+            uint32 end = r + 2400;
+            while (r < end) {
+                this.trainOn(id, pool[(r / 40) % P], walk, r, 40);
+                r += 40;
+                if (gateAll ? _allPool(id, pool) : _sentinels(id, pool, P)) {
+                    ok = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    function _buildPool6() internal returns (uint256[] memory pool) {
+        pool = new uint256[](6);
+        for (uint256 i; i < 6; i++) {
+            pool[i] = _buildLadder(uint8(6 + (i % 3)), uint8(0x60 + i * 7));
+        }
+    }
+
+    function _evalUnseen(string memory tag, uint256 id) internal {
+        for (uint256 u; u < 5; u++) {
+            console2.log(tag, u, this.meanX10(id, unseen[u]));
+        }
+    }
+
+    /// BREED-FROM-CERTIFIED: cross the two known certified generalizers
+    /// (gateall star s3 x arising star s18); 12 children — 6 pure
+    /// crossover, 6 with 15% mutation — each FROZEN on the 5 unseen.
+    /// Baseline to beat: ~1-3% strong per fresh imprint.
+    function test_genesis_breed() public {
+        uint256[] memory pool = _buildPool6();
+        bool okA = _replaySeed(3, 90_003, pool, true);
+        bool okB = _replaySeed(18, 92_018, pool, false);
+        console2.log("BREED parents recreated", okA, okB);
+        _evalUnseen("  BREED parentA unseen", 90_003);
+        _evalUnseen("  BREED parentB unseen", 92_018);
+        for (uint256 c; c < 12; c++) {
+            uint256 childId = 86_000 + c;
+            uint8 mut = c < 6 ? 0 : 15;
+            engine.setBrainKind(childId, 2, uint32(500 + c));
+            engine.breedBrains(90_003, 92_018, childId, uint32(42_000 + c * 577), mut, 100);
+            console2.log("BREED child/mutatePct", c, mut);
+            _evalUnseen("  BREED child unseen", childId);
+        }
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
+    /// RETRAIN-SURVIVAL: does a certified clone KEEP generalizing after
+    /// its owner trains it on new content (finding #14 churn risk)?
+    /// Arm 1: open training tap on 3 new world tracks, transfer re-probed
+    /// at 80/320/800 cumulative races. Arm 2: probe-freeze guardrail
+    /// (stop the moment all 3 worlds pass) — the trainBatch default.
+    function test_genesis_retrain() public {
+        uint256[] memory pool = _buildPool6();
+        bool okA = _replaySeed(3, 90_003, pool, true);
+        console2.log("RETRAIN parent recreated", okA);
+        uint256[3] memory world =
+            [_buildLadder(7, 0x99), _buildLadder(6, 0xBB), _buildLadder(8, 0xDD)];
+        // arm 1: open tap
+        engine.setBrainKind(85_000, 2, 1);
+        engine.breedBrains(90_003, 90_003, 85_000, 7, 0, 100); // exact clone
+        _evalUnseen("RETRAIN clone baseline unseen", 85_000);
+        uint32 r;
+        uint32[3] memory marks = [uint32(80), 320, 800];
+        for (uint256 m; m < 3; m++) {
+            while (r < marks[m]) {
+                this.trainOn(85_000, world[(r / 40) % 3], 55_555, r, 40);
+                r += 40;
+            }
+            console2.log("RETRAIN open-tap races", r);
+            _evalUnseen("  RETRAIN open-tap unseen", 85_000);
+            for (uint256 w; w < 3; w++) {
+                console2.log("  RETRAIN open-tap world", w, this.meanX10(85_000, world[w]));
+            }
+        }
+        // arm 2: probe-freeze guardrail
+        engine.setBrainKind(85_001, 2, 1);
+        engine.breedBrains(90_003, 90_003, 85_001, 7, 0, 100);
+        uint32 r2;
+        bool froze;
+        while (r2 < 800) {
+            this.trainOn(85_001, world[(r2 / 40) % 3], 55_555, r2, 40);
+            r2 += 40;
+            if (
+                this.allFinish(85_001, world[0]) && this.allFinish(85_001, world[1])
+                    && this.allFinish(85_001, world[2])
+            ) {
+                froze = true;
+                break;
+            }
+        }
+        console2.log("RETRAIN guardrail froze at races", r2, froze);
+        _evalUnseen("  RETRAIN guardrail unseen", 85_001);
+        for (uint256 w; w < 3; w++) {
+            console2.log("  RETRAIN guardrail world", w, this.meanX10(85_001, world[w]));
+        }
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
+    /// Gentle fine-tune: fixed low exploration (no 90% restart), caller
+    /// alpha — the regime a sane tutor would sell for an adopted brain.
+    function trainGentle(uint256 id, uint256 trk, uint32 seedBase, uint32 s0, uint32 n, uint32 alpha)
+        external
+    {
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        for (uint32 s = s0; s < s0 + n; s++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.training = true;
+            cfg.epsPct = 15;
+            cfg.raceEps = new uint8[](0);
+            cfg.seed = seedBase + s * 137;
+            cfg.alphaPpm = alpha;
+            cfg.nnExtInputs = true;
+            engine.runRace(address(this), ids, trk, cfg);
+        }
+    }
+
+    /// RETRAIN-SURVIVAL round 2: the open tap (eps-90 restart) destroyed a
+    /// certified clone in 80 races. Does a GENTLE regime (eps 15 fixed)
+    /// let a player improve on new worlds WITHOUT losing generalization?
+    /// Arm A: gentle @ alpha 6250 (shipped NN alpha). Arm B: gentle @
+    /// alpha 1562 (quarter). Checkpoints 80/320/800 cumulative races.
+    function test_genesis_gentle() public {
+        uint256[] memory pool = _buildPool6();
+        bool okA = _replaySeed(3, 90_003, pool, true);
+        console2.log("GENTLE parent recreated", okA);
+        uint256[3] memory world =
+            [_buildLadder(7, 0x99), _buildLadder(6, 0xBB), _buildLadder(8, 0xDD)];
+        uint32[2] memory alphas = [uint32(6250), 1562];
+        for (uint256 a; a < 2; a++) {
+            uint256 id = 84_000 + a;
+            engine.setBrainKind(id, 2, 1);
+            engine.breedBrains(90_003, 90_003, id, 7, 0, 100);
+            console2.log("GENTLE arm alpha", alphas[a]);
+            _evalUnseen("  GENTLE baseline unseen", id);
+            uint32 r;
+            uint32[3] memory marks = [uint32(80), 320, 800];
+            for (uint256 m; m < 3; m++) {
+                while (r < marks[m]) {
+                    this.trainGentle(id, world[(r / 40) % 3], 55_555, r, 40, alphas[a]);
+                    r += 40;
+                }
+                console2.log("  GENTLE races", r);
+                _evalUnseen("    GENTLE unseen", id);
+                for (uint256 w; w < 3; w++) {
+                    console2.log("    GENTLE world", w, this.meanX10(id, world[w]));
+                }
+            }
+        }
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
     function test_recipe_a() public {
         _recipeRun(5, 40, 89_000);
         assertGt(uint256(SEEDS), 0, "apparatus");

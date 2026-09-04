@@ -426,6 +426,44 @@ tick loop.
    test_product_pool6/pool12, test_pool12_budget, test_pool6_gateall,
    test_pool6_arising, test_recipe_a/b, test_pool_infinite.
 
+   **GENESIS-BRAIN GATES (2026-09-04, finding #18, owner ruling: run the
+   init lottery in the FACTORY; every player starts from a certified
+   generalizer clone and trains it themselves).** Three gate experiments
+   (ProductRaceSim test_genesis_breed/retrain/gentle; parents are
+   deterministic single-seed replays of the two known certified stars —
+   replay verified bit-for-bit, parent means reproduce exactly):
+   - CLONE: breedBrains(A, A, child, seed, 0, 100) is an exact copy —
+     the distribution op exists today, zero new engine code. (Eval means
+     shift slightly across ids because car id keys race randomness; the
+     policy is identical.)
+   - BREED-FROM-CERTIFIED: TRANSFER INHERITS. 12 children of the two
+     certified stars, evaluated FROZEN with zero post-breed training:
+     4/12 in/near the strong band (child 11, 15% mutation: 367-600 on
+     ALL five unseen — parent-grade), 1 dud, rest moderate. That is
+     ~10-30x the ~1-3% fresh-imprint arising rate at zero training cost.
+     Factory loop: 2 certified parents -> 12 frozen children -> transfer
+     probe -> ~3-4 newly certified, seconds of compute, fully game-native.
+   - RETRAIN-SURVIVAL: FAILS IN EVERY REGIME. Gradient training of an
+     adopted certified clone on 3 new world tracks: open tap (rookie
+     eps-90 schedule) destroys ALL transfer in 80 races and never
+     recovers by 800; probe-freeze guardrail still degrades 348-660 ->
+     826-947; GENTLE regimes (eps 15 fixed, alpha 6250 AND 1562) also
+     destroy everything within 80 races — after 800 races the clone
+     cannot finish even the worlds it is training ON (worse than
+     scratch). Mechanism is a shared-weights catch-22: high eps churns
+     the learned structure (finding #7/#14); low eps reinforces
+     confidently-wrong priors on unfamiliar content with no exploration
+     signal. TD fine-tuning of adopted brains is DEAD on this substrate.
+   VERDICT: the genesis model ships with "training" = SELECTION. Brains
+   are read-only in play (aligns with the realms read-only ruling);
+   weight changes happen ONLY via (a) factory scratch-training
+   (curriculum + probe certification) and (b) breeding + probe. The
+   player loop: race your lineage in worlds (races are the fitness
+   probe), breed the winners, certify — evolution as gameplay. Worlds
+   and regimes differentiate WHICH traits the probe selects, so "train
+   it yourself through different worlds" survives as selection pressure,
+   not gradient descent.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)
