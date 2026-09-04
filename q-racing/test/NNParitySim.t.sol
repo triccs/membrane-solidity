@@ -317,6 +317,67 @@ contract NNParitySim is Test {
         assertGt(sum, 0, "apparatus");
     }
 
+    // OPT H/I: Q8.8 + LOWERED ALPHA (finding #11: raw Q8.8 regressed OPT-G
+    // 0/20 -> 8/20 duds — the int8 zero-floor was a load-bearing noise gate;
+    // unfrozen micro-updates random-walk the weights. At Q8.8, alpha can
+    // finally drop below the old floor without zeroing learning; SGD SNR
+    // improves as alpha falls, at the price of a longer clock (cap raised
+    // proportionally for OPT I).
+    //   FOUNDRY_PROFILE=sims forge test --match-test test_opt_h_a6250 -vv
+    //   FOUNDRY_PROFILE=sims forge test --match-test test_opt_i_a3125 -vv
+    function test_opt_h_a6250() public {
+        _earlyStopPool(6_250, 2000, 67_000, "OPTH");
+    }
+
+    function test_opt_i_a3125() public {
+        _earlyStopPool(3_125, 4000, 68_000, "OPTI");
+    }
+
+    function _earlyStopPool(uint32 alpha, uint16 cap, uint256 idBase, string memory tag) internal {
+        uint8 duds;
+        uint32 sum;
+        uint32 stopSum;
+        for (uint8 s = 0; s < 20; s++) {
+            uint32 base = 11_000 + uint32(s) * 7919;
+            uint256 id = idBase + s;
+            engine.setBrainKind(id, 2, base);
+            uint16 stopped = cap;
+            for (uint16 c = 0; c < cap / 40; c++) {
+                this.trainChunkA(id, base, uint32(c) * 40, 40, alpha);
+                if (this.greedyFinishes(id, track)) {
+                    stopped = (c + 1) * 40;
+                    break;
+                }
+            }
+            (uint32 mx10, uint16 ming,) = this.measure(id);
+            sum += mx10;
+            stopSum += stopped;
+            if (ming == 999) duds++;
+            console2.log(string.concat(tag, " seed=", vm.toString(s)));
+            console2.log("  mx10/ming/stopped", mx10, ming, stopped);
+        }
+        console2.log(string.concat(tag, " SUMMARY duds/20"), duds);
+        console2.log("  avg mx10", sum / 20);
+        console2.log("  avg stop race", stopSum / 20);
+        assertGt(sum, 0, "apparatus");
+    }
+
+    function trainChunkA(uint256 id, uint32 seedBase, uint32 s0, uint32 n, uint32 alpha) external {
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        for (uint32 s = s0; s < s0 + n; s++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.training = true;
+            uint256 drop = uint256(s) * 8 / 10;
+            cfg.epsPct = uint8(drop >= 75 ? 15 : 90 - drop);
+            cfg.decay = true;
+            cfg.raceEps = new uint8[](0);
+            cfg.seed = seedBase + s * 137;
+            cfg.alphaPpm = alpha;
+            engine.runRace(address(this), ids, track, cfg);
+        }
+    }
+
     /// Chunk trainer continuing the same walk/schedule from race offset s0.
     function trainChunk(uint256 id, uint32 seedBase, uint32 s0, uint32 n) external {
         uint256[] memory ids = new uint256[](1);

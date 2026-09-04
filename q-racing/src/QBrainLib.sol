@@ -53,11 +53,17 @@ library QBrainLib {
     uint256 internal constant OFF_LB = 288;
 
     // mlp layout: W1[col c][hidden j] -> c*16 + j; b1; W2[j][a] -> j*4 + a; b2.
+    // MLP params are Q8.8 FIXED POINT (int16 = int8-equivalent x SUB): same
+    // representational envelope as int8 (so no QSCALE-64-style saturation),
+    // but updates accumulate at 1/256 resolution — finding #10's verdict was
+    // that int8 step-flooring starves credit assignment on long corridors;
+    // this drops the learnable-differential floor 256x. Packed 16 per word.
     uint256 internal constant MLP_PARAMS = 1236; // 72*16 + 16 + 16*4 + 4
-    uint256 internal constant MLP_WORDS = 39;
+    uint256 internal constant MLP_WORDS = 78; // ceil(1236/16), int16 lanes
     uint256 internal constant OFF_B1 = 1152;
     uint256 internal constant OFF_W2 = 1168;
     uint256 internal constant OFF_B2 = 1232;
+    int256 internal constant SUB = 256; // Q8.8 sub-resolution factor
 
     int256 internal constant GAMMA_PPM = 900_000; // matches QRaceEngine
     /// Max per-param move per TD step. Must be SMALL relative to the int8
@@ -94,7 +100,8 @@ library QBrainLib {
         revert("kind");
     }
 
-    /// (Re)initialize a packed brain with small random weights in [-8,7].
+    /// (Re)initialize a packed brain with small random weights in [-8,7]
+    /// (int8-equivalent units; MLP stores them x SUB in int16 lanes).
     function initModel(uint256[] storage w, uint8 kind, uint32 seed) internal {
         (, uint256 nWords) = paramsOf(kind);
         while (w.length > nWords) w.pop();
@@ -103,9 +110,16 @@ library QBrainLib {
             for (uint256 i; i < nWords; ++i) {
                 uint256 r = uint256(keccak256(abi.encodePacked(seed, kind, i)));
                 uint256 word;
-                for (uint256 k; k < 32; ++k) {
-                    int8 v = int8(uint8((r >> (k * 8)) & 0x0F)) - 8;
-                    word |= uint256(uint8(v)) << (k * 8);
+                if (kind == 1) {
+                    for (uint256 k; k < 32; ++k) {
+                        int8 v = int8(uint8((r >> (k * 8)) & 0x0F)) - 8;
+                        word |= uint256(uint8(v)) << (k * 8);
+                    }
+                } else {
+                    for (uint256 k; k < 16; ++k) {
+                        int16 v = (int16(int8(uint8((r >> (k * 8)) & 0x0F))) - 8) * int16(int256(SUB));
+                        word |= uint256(uint16(v)) << (k * 16);
+                    }
                 }
                 w[i] = word;
             }
@@ -120,8 +134,26 @@ library QBrainLib {
         if (kind == 1) {
             _zeroRange(w, OFF_LB, LIN_PARAMS);
         } else {
-            _zeroRange(w, OFF_B1, OFF_W2);
-            _zeroRange(w, OFF_B2, MLP_PARAMS);
+            _zeroRange16(w, OFF_B1, OFF_W2);
+            _zeroRange16(w, OFF_B2, MLP_PARAMS);
+            // Structured diversity (GRR finding: random init yields only a
+            // ~20% viable-imprint rate — most brains are born without usable
+            // directional features). Unit j is born ATTENDING to direction
+            // j%4: its 7 flag columns for that direction get double-range
+            // weights, so diverse direction-reading features exist from race
+            // one instead of having to emerge from noise.
+            unchecked {
+                for (uint256 j; j < HID; ++j) {
+                    uint256 dir = j % 4;
+                    uint256 rr = uint256(keccak256(abi.encodePacked(seed, kind, uint8(0xD1), j)));
+                    for (uint256 f; f < 7; ++f) {
+                        uint256 p = (dir * 7 + f) * HID + j;
+                        int256 v = ((int256(uint256(uint8(rr >> (f * 8)))) % 32) - 16) * SUB;
+                        w[p / 16] = (w[p / 16] & ~(uint256(0xFFFF) << ((p % 16) * 16)))
+                            | (uint256(uint16(int16(v))) << ((p % 16) * 16));
+                    }
+                }
+            }
         }
     }
 
@@ -131,51 +163,67 @@ library QBrainLib {
         }
     }
 
+    function _zeroRange16(uint256[] storage w, uint256 from, uint256 to) private {
+        for (uint256 p = from; p < to; ++p) {
+            w[p / 16] &= ~(uint256(0xFFFF) << ((p % 16) * 16));
+        }
+    }
+
     /// Unpack a packed brain into one memory array of int256 params.
+    /// Linear = int8 byte lanes; MLP = int16 Q8.8 lanes.
     function load(uint256[] storage w, uint8 kind) internal view returns (int256[] memory m) {
         (uint256 nParams, uint256 nWords) = paramsOf(kind);
         require(w.length == nWords, "brain uninit");
         m = new int256[](nParams);
+        uint256 lanes = kind == 1 ? 32 : 16;
         assembly ("memory-safe") {
             let p := add(m, 0x20)
             let remaining := nParams
+            let laneBits := div(256, lanes)
+            let extByte := sub(div(laneBits, 8), 1) // signextend arg: 0 for int8, 1 for int16
             mstore(0x00, w.slot)
             let dataSlot := keccak256(0x00, 0x20) // dynamic-array data location
             for { let i := 0 } lt(i, nWords) { i := add(i, 1) } {
                 let word := sload(add(dataSlot, i))
-                let n := 32
-                if lt(remaining, 32) { n := remaining }
+                let n := lanes
+                if lt(remaining, lanes) { n := remaining }
                 remaining := sub(remaining, n)
                 for { let k := 0 } lt(k, n) { k := add(k, 1) } {
-                    mstore(p, signextend(0, word))
-                    word := shr(8, word)
+                    mstore(p, signextend(extByte, word))
+                    word := shr(laneBits, word)
                     p := add(p, 0x20)
                 }
             }
         }
     }
 
-    /// Clamp to int8 and repack into storage.
+    /// Clamp to the lane envelope and repack into storage.
+    /// Linear = int8 byte lanes; MLP = int16 Q8.8 lanes.
     function flush(uint256[] storage w, int256[] memory m, uint8 kind) internal {
         (uint256 nParams, uint256 nWords) = paramsOf(kind);
         require(w.length == nWords, "brain uninit");
+        uint256 lanes = kind == 1 ? 32 : 16;
         assembly ("memory-safe") {
             let p := add(m, 0x20)
             let remaining := nParams
+            let laneBits := div(256, lanes)
+            let hi := sub(shl(sub(laneBits, 1), 1), 1) // 127 / 32767
+            let lo := sub(0, shl(sub(laneBits, 1), 1)) // -128 / -32768
+            let mask := sub(shl(laneBits, 1), 1)
             mstore(0x00, w.slot)
             let dataSlot := keccak256(0x00, 0x20)
             for { let i := 0 } lt(i, nWords) { i := add(i, 1) } {
                 let word := 0
                 let shift := 0
-                let n := 32
-                if lt(remaining, 32) { n := remaining }
+                let n := lanes
+                if lt(remaining, lanes) { n := remaining }
                 remaining := sub(remaining, n)
                 for { let k := 0 } lt(k, n) { k := add(k, 1) } {
                     let v := mload(p)
-                    if sgt(v, 127) { v := 127 }
-                    if slt(v, sub(0, 128)) { v := sub(0, 128) }
-                    word := or(word, shl(shift, and(v, 0xff)))
-                    shift := add(shift, 8)
+                    if sgt(v, hi) { v := hi }
+                    if slt(v, lo) { v := lo }
+                    word := or(word, shl(shift, and(v, mask)))
+                    shift := add(shift, laneBits)
                     p := add(p, 0x20)
                 }
                 sstore(add(dataSlot, i), word)
@@ -306,7 +354,9 @@ library QBrainLib {
                 for { let off := 0 } lt(off, 512) { off := add(off, 0x20) } {
                     acc := add(acc, mul(mload(add(wp, shl(2, off))), mload(add(h, off))))
                 }
-                mstore(add(q, shl(5, a)), add(sar(7, acc), mload(add(b2p, shl(5, a)))))
+                // Q8.8: w2 and h are both xSUB, so acc is xSUB^2; sar 15
+                // (= 7 + 8) keeps q in q-units x SUB alongside b2 (xSUB)
+                mstore(add(q, shl(5, a)), add(sar(15, acc), mload(add(b2p, shl(5, a)))))
             }
         }
     }
@@ -387,7 +437,11 @@ library QBrainLib {
         int256[4] memory q,
         int256[16] memory h
     ) internal pure {
-        int256 target = reward * QSCALE_MLP;
+        // Q8.8: q from forwardMLP is q-units x SUB, so the target joins at
+        // the same scale. Delta (and thus every update) carries the extra
+        // xSUB — that is the whole point: credit that used to floor to zero
+        // now accumulates in the residual byte.
+        int256 target = reward * QSCALE_MLP * SUB;
         if (!terminal) {
             forwardMLP(m, nextActive, q, h); // scratch reused for bootstrap pass
             int256 mx = q[0];
@@ -406,33 +460,44 @@ library QBrainLib {
             for (uint256 j; j < HID; ++j) {
                 uint256 w2Idx = OFF_W2 + j * OUT + uint256(action);
                 int256 w2 = m[w2Idx]; // pre-update value for the hidden grad
-                _bump(m, w2Idx, (upd * h[j]) >> 7);
-                // Hidden grad is (delta * w2) >> 7 by calculus (q = (W2.h)>>7),
-                // but at engine reward scale that rounds to 0 and freezes W1
-                // (measured: 14/39 weight words changed after 25k TD steps,
-                // NNParitySim diag 2026-09-03 — the Stage-0 "reward >= ~1000"
-                // stall in production form). >>3 = a 16x per-layer learning
-                // rate on layer 1, the standard remedy; STEP_CLAMP bounds it.
-                // Leaky-ReLU derivative: full grad in the positive region,
-                // 1/8 in the negative region (keeps dead units recoverable).
-                int256 hupd = (int256(uint256(alphaPpm)) * ((delta * w2) >> 3)) / 1e6;
+                // dq/dW2 = h >> 15 in Q8.8 (q = (W2.h)>>15); upd is xSUB and
+                // h is xSUB, so >>15 (= 7+8) leaves the W2 step xSUB. ✓
+                _bump16(m, w2Idx, (upd * h[j]) >> 15);
+                // Hidden grad (delta * w2) with both xSUB: >>11 (= the >>3
+                // per-layer LR boost + 8) leaves hupd xSUB for W1 steps.
+                // Leaky-ReLU derivative: 1/8 in the negative region.
+                int256 hupd = (int256(uint256(alphaPpm)) * ((delta * w2) >> 11)) / 1e6;
                 if (h[j] <= 0) hupd /= 8;
                 if (hupd == 0) continue;
                 // b1 frozen at 0 (see initModel)
                 for (uint256 i; i < active.length; ++i) {
-                    _bump(m, active[i] * HID + j, hupd);
+                    _bump16(m, active[i] * HID + j, hupd);
                 }
             }
         }
     }
 
-    /// Clamped in-place update keeping params inside the int8 envelope.
+    /// Clamped in-place update keeping params inside the int8 envelope
+    /// (linear head lanes).
     function _bump(int256[] memory m, uint256 idx, int256 step) private pure {
         if (step > STEP_CLAMP) step = STEP_CLAMP;
         else if (step < -STEP_CLAMP) step = -STEP_CLAMP;
         int256 v = m[idx] + step;
         if (v > 127) v = 127;
         else if (v < -128) v = -128;
+        m[idx] = v;
+    }
+
+    /// Q8.8 variant: same REAL clamp bounds as _bump (STEP_CLAMP and the
+    /// int8 envelope, both x SUB) — finer resolution, identical dynamics
+    /// envelope, so the churn/trajectory-dominance findings still hold.
+    function _bump16(int256[] memory m, uint256 idx, int256 step) private pure {
+        int256 sc = STEP_CLAMP * SUB;
+        if (step > sc) step = sc;
+        else if (step < -sc) step = -sc;
+        int256 v = m[idx] + step;
+        if (v > 32767) v = 32767;
+        else if (v < -32768) v = -32768;
         m[idx] = v;
     }
 
@@ -493,9 +558,8 @@ library QBrainLib {
                     child[OFF_W2 + j * 4 + k] = src[OFF_W2 + j * 4 + k];
                 }
                 // mutation: with p=mutatePct%, nudge one of this unit's W2
-                // outputs by +-10 (behavior-adjacent, like the tabular
-                // one-action nudge)
-                _maybeMutate(child, OFF_W2 + j * 4, 4, seed, uint32(100 + j), mutatePct);
+                // outputs by +-10 int8-equivalents (x SUB in Q8.8 lanes)
+                _maybeMutate16(child, OFF_W2 + j * 4, 4, seed, uint32(100 + j), mutatePct);
             }
             for (uint256 k; k < 4; ++k) {
                 child[OFF_B2 + k] = (_roll(seed, uint32(2000 + k), 2) == 0 ? a : b)[OFF_B2 + k];
@@ -519,6 +583,26 @@ library QBrainLib {
             int256 v = m[idx] + int256(uint256((ms >> 16) % 21)) - 10;
             if (v > 127) v = 127;
             else if (v < -128) v = -128;
+            m[idx] = v;
+        }
+    }
+
+    function _maybeMutate16(
+        int256[] memory m,
+        uint256 base,
+        uint256 span,
+        uint32 seed,
+        uint32 salt,
+        uint8 mutatePct
+    ) private pure {
+        unchecked {
+            if (mutatePct == 0) return;
+            uint32 ms = uint32(uint256(keccak256(abi.encodePacked(seed ^ 0xBEEF, salt))));
+            if (ms % 100 >= mutatePct) return;
+            uint256 idx = base + ((ms >> 8) % span);
+            int256 v = m[idx] + (int256(uint256((ms >> 16) % 21)) - 10) * SUB;
+            if (v > 32767) v = 32767;
+            else if (v < -32768) v = -32768;
             m[idx] = v;
         }
     }

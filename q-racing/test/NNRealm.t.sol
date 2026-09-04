@@ -85,7 +85,7 @@ contract NNRealmTest is Test {
         engine.setBrainKind(1, 2, 11);
         (uint8 k, uint256[] memory w1) = engine.getNNBrain(1);
         assertEq(k, 2);
-        assertEq(w1.length, 39);
+        assertEq(w1.length, 78); // Q8.8 int16 lanes (finding #10 fix)
 
         engine.resetBrain(1);
         (, uint256[] memory w2) = engine.getNNBrain(1);

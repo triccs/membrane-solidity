@@ -60,7 +60,10 @@ contract PocketGP {
     /// the frozen policy's quality is protocol-determined; a better tutor
     /// just catches the peak in fewer wasted races).
     uint32 internal constant TABULAR_ALPHA_PPM = 100_000;
-    uint32 internal constant NN_ALPHA_PPM = 12_500;
+    /// 6_250 with the Q8.8 kernel (finding #11: at sub-resolution the old
+    /// 12_500 is the churn-dominant rate — measured 8/20 LEGEND duds vs
+    /// 1/20 at the calm clock).
+    uint32 internal constant NN_ALPHA_PPM = 6_250;
     uint8[4] internal PROBE_EVERY = [uint8(10), 8, 6, 4];
 
     /// Probe-and-freeze graduation (research/neural-brain-v1.md finding #7:

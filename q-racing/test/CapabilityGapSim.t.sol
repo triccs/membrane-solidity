@@ -285,6 +285,101 @@ contract CapabilityGapSim is Test {
         _runGate3(2, 77_000, "G5NN");
     }
 
+    // ---- signposts at the CALM kernel (Q8.8 + alpha 6250) ------------------
+    // Raw Q8.8 flooded these with variance noise; the calm kernel is what
+    // the 256x-finer floor was FOR. Does channel-reading appear now?
+    function test_gate3v3_mlp_a6250() public {
+        track = _buildSignpostLadder();
+        _runGate3A(72_500, "V3A");
+    }
+
+    function test_gate3v6_mlp_a6250() public {
+        track = _buildStickyLadder();
+        _runGate3A(73_500, "V6A");
+    }
+
+    function _runGate3A(uint256 idBase, string memory tag) internal {
+        uint32 sumBest;
+        uint8 finishers;
+        for (uint8 s = 0; s < SEEDS; s++) {
+            uint32 base = 11_000 + uint32(s) * 7919;
+            uint256 id = idBase + s;
+            engine.setBrainKind(id, 2, base);
+            uint32 best = 1000;
+            uint16 bestAt;
+            for (uint16 c = 0; c < CAP / CHUNK; c++) {
+                this.trainChunkA(id, base, uint32(c) * CHUNK, CHUNK, 6_250);
+                uint32 m = this.greedyMeanX10(id, true);
+                if (m < best) {
+                    best = m;
+                    bestAt = (c + 1) * CHUNK;
+                }
+            }
+            if (best < 1000) {
+                sumBest += best;
+                finishers++;
+            }
+            console2.log(string.concat(tag, " seed=", vm.toString(s)));
+            console2.log("  bestMeanX10/atRace", best, bestAt);
+        }
+        console2.log(string.concat(tag, " SUMMARY finishers/12"), finishers);
+        if (finishers > 0) {
+            console2.log("  avg bestMeanX10", sumBest / finishers);
+        }
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
+    // ---- Q8.8 + lowered alpha (finding #11 iteration) ----------------------
+    //   FOUNDRY_PROFILE=sims forge test --match-test test_gate3v5_mlp_a6250 -vv
+    function test_gate3v5_mlp_a6250() public {
+        track = _buildVariedSpeedLadder();
+        uint32 sumBest;
+        uint8 finishers;
+        for (uint8 s = 0; s < SEEDS; s++) {
+            uint32 base = 11_000 + uint32(s) * 7919;
+            uint256 id = 81_000 + s;
+            engine.setBrainKind(id, 2, base);
+            uint32 best = 1000;
+            uint16 bestAt;
+            for (uint16 c = 0; c < CAP / CHUNK; c++) {
+                this.trainChunkA(id, base, uint32(c) * CHUNK, CHUNK, 6_250);
+                uint32 m = this.greedyMeanX10(id, true);
+                if (m < best) {
+                    best = m;
+                    bestAt = (c + 1) * CHUNK;
+                }
+            }
+            if (best < 1000) {
+                sumBest += best;
+                finishers++;
+            }
+            console2.log("G5A seed=", s);
+            console2.log("  bestMeanX10/atRace", best, bestAt);
+        }
+        console2.log("G5A SUMMARY finishers/12", finishers);
+        if (finishers > 0) {
+            console2.log("  avg bestMeanX10", sumBest / finishers);
+        }
+        assertGt(uint256(SEEDS), 0, "apparatus");
+    }
+
+    function trainChunkA(uint256 id, uint32 seedBase, uint32 s0, uint32 n, uint32 alpha) external {
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        for (uint32 s = s0; s < s0 + n; s++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.training = true;
+            uint256 drop = uint256(s) * 8 / 10;
+            cfg.epsPct = uint8(drop >= 75 ? 15 : 90 - drop);
+            cfg.decay = true;
+            cfg.raceEps = new uint8[](0);
+            cfg.seed = seedBase + s * 137;
+            cfg.alphaPpm = alpha;
+            cfg.nnExtInputs = true;
+            engine.runRace(address(this), ids, track, cfg);
+        }
+    }
+
     // ---- training / probing ------------------------------------------------
 
     function trainChunk(uint256 id, uint32 seedBase, uint32 s0, uint32 n, bool ext) external {

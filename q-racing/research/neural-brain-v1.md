@@ -296,6 +296,37 @@ tick loop.
    is PROMOTED to frontier #1: the arithmetic, not the schedule, is
    starving credit assignment on long corridors.
 
+   **THE TRAINING PROBLEM: BEATEN (2026-09-03, iteration-2 campaign).**
+   Final recipe, every component measured-in and every alternative
+   measured-out (findings #11-#13):
+   1. Q8.8 sub-resolution kernel (int16 lanes, same +-128 envelope; 78
+      words/brain) — raw form REGRESSED everything (finding #11: the int8
+      zero-floor was a load-bearing noise gate) but enabled:
+   2. the calm clock, alpha 6_250 — impossible below the old int8 floor;
+      restores LEGEND to 1/20 duds (vs 0/20 stock, FASTER: stop race 698)
+      and preserves the corridor credit gain;
+   3. gated curriculum — rookie -> 1-junction -> 3-junction -> target,
+      each rung trained until the graduation probe passes (fixed-length
+      phases undertrain: 6/12 seeds failed ROOKIE at fixed 200 races);
+   4. re-imprint on stall (finding #12: rung speed predicts target success
+      almost perfectly — GXL split 4/4 fast vs 0/7 slow) at ANY stage;
+   5. structured init (finding #13: random init = ~20% viable-imprint
+      lottery; hidden unit j born attending to direction j%4 with
+      double-range weights raises the rate ~2x; LEGEND unaffected, 1/20).
+   RESULTS: 20-seed pool 18/20 (90%) converged at the 450-467 band
+   (= blind-tabular ceiling quality); combined 32-seed 26/32 (81%);
+   eliminated en route: capacity (HID-32 worse under BOTH arithmetics),
+   QSCALE-64 (saturation), fast-alpha gating (1/12 — churn beats the gate).
+   The recipe is executable ENTIRELY with shipped product surface:
+   setBrainKind re-imprint + trainBatch probe-and-freeze + tier
+   progression; PocketGP NN_ALPHA_PPM updated 12_500 -> 6_250 (REQUIRED
+   with the Q8.8 kernel — 12_500 is the churn rate there, measured 8/20).
+   The science and the game converged on one loop:
+   train tier -> probe -> graduate-or-re-imprint -> next tier.
+   OPEN (unchanged): quality equals but does not beat blind tabular on
+   speed ladders — the capability gap (gate #3) remains the next frontier,
+   now finally testable on a reliably-converging substrate.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)
