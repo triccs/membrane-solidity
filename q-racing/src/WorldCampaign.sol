@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {QRaceEngine} from "./QRaceEngine.sol";
+
+interface IPetNFTView {
+    function ownerOf(uint256 tokenId) external view returns (address);
+}
+
+/// @title WorldCampaign — the evolution tree (stake, bud, raise, Trial)
+/// @notice The campaign's branching-lineage mechanism (owner rulings
+///         2026-09-04, research/evolution-tree.md): a player stakes a pet
+///         against a world and buds up to 9 versions of it — asexual
+///         self-cross via breedBrains(parent, parent, ...) — then raises
+///         each bud through that world's rung curriculum and certifies it
+///         at the world's TRIAL: 8 eval races on a never-trained track.
+///         Certified buds are growth nodes (they can root buds in further
+///         worlds); uncertified conquerors are leaves. Slots support
+///         delete-and-rebirth: budding is unlimited, SAVING is scarce.
+///
+/// "Trial", not "Ghost": the game fiction calls this the world's Ghost
+/// boss, but "Ghost" is already two unrelated systems in this codebase
+/// (PocketGP.GHOST_ID wager opponent; GhostPack the molting boss), so the
+/// certification check uses a distinct code name.
+///
+/// EVERY CONSTANT HERE IS MEASURED, not guessed (research/
+/// neural-brain-v1.md findings #17-#21, ProductRaceSim.t.sol):
+///   - MUTATE_PCT 15: self-branch inheritance is ~lossless across
+///     mutatePct 0..30 (28/28 branches in the parent's strong band,
+///     finding #20). inheritPct 100 — the GhostPack clone pattern, not
+///     Breeding.sol's 40: a bud must not start handicapped.
+///   - TRIAL: 8 races at eps 4 (production nerves), mean*10 <= 750.
+///     Calibrated with zero overlap in 54 evals: generalizers 327-700,
+///     memorizers 890-1000 (finding #21). Trials are eval-only — they
+///     NEVER mutate weights, so attempts are free beyond gas.
+///   - Certified buds can never train again: every post-certification
+///     TD regime destroys the certified property (finding #19, seven
+///     regimes measured). Training is youth-only, per bud.
+///   - NN alpha 6_250 (finding #12: 12_500 is churn-dominant at Q8.8);
+///     tabular keeps the engine-default 100_000.
+///   - SLOTS 9 (owner ruling): rebirth into an occupied slot overwrites
+///     it — the sphere never runs dry.
+contract WorldCampaign {
+    // --- measured constants -------------------------------------------------
+    uint8 public constant MUTATE_PCT = 15;
+    uint256 public constant TRIAL_RACES = 8;
+    uint8 public constant TRIAL_EPS = 4;
+    uint32 public constant TRIAL_BAR_X10 = 750;
+    uint256 public constant SLOTS = 9;
+    uint32 public constant NN_ALPHA_PPM = 6_250;
+    uint32 public constant TABULAR_ALPHA_PPM = 100_000;
+    uint32 public constant TRAIN_CAP_PER_TX = 16;
+
+    // --- wiring / auth ------------------------------------------------------
+    QRaceEngine public immutable engine;
+    IPetNFTView public immutable petNFT;
+    address public owner;
+
+    // --- worlds --------------------------------------------------------------
+    struct World {
+        uint256[] rungTracks; // ordered curriculum rungs (the trained content)
+        uint256 trialTrack;   // NEVER in rungTracks — certification is transfer
+        bool rootable;        // true: players may root buds from owned PetNFT pets
+        bool live;
+    }
+
+    uint32 public worldCount;
+    mapping(uint32 => World) internal worlds;
+
+    // --- buds ----------------------------------------------------------------
+    struct Bud {
+        bool exists;
+        bool certified; // beat the Trial — frozen forever, a growth node
+        uint32 races;   // lifetime training races (drives the cooled eps arc)
+        uint32 trials;  // Trial attempts (rotates eval seeds per attempt)
+        uint32 walk;    // per-bud training seed base
+    }
+
+    // player => worldId => slot => bud. Nested-by-bucket idiom per PocketGP.
+    mapping(address => mapping(uint32 => Bud[SLOTS])) internal buds;
+
+    error NotOwner();
+    error BadWorld();
+    error BadSlot();
+    error NotYourPet();
+    error NoBud();
+    error SourceNotCertified();
+    error BudIsCertified(); // the plasticity law: certified = frozen
+    error TooManyRaces();
+
+    event WorldRegistered(uint32 indexed worldId, uint256 rungs, uint256 trialTrack, bool rootable);
+    event Budded(address indexed player, uint32 indexed worldId, uint8 slot, uint256 carId, uint256 parentCarId, bool rebirth);
+    event Deleted(address indexed player, uint32 indexed worldId, uint8 slot);
+    event Trained(address indexed player, uint32 indexed worldId, uint8 slot, uint256 rungTrack, uint32 races, uint32 lifetime);
+    event Trial(address indexed player, uint32 indexed worldId, uint8 slot, uint32 meanX10, bool certified);
+
+    modifier onlyOwner() {
+        if (msg.sender != owner) revert NotOwner();
+        _;
+    }
+
+    constructor(QRaceEngine _engine, IPetNFTView _petNFT) {
+        engine = _engine;
+        petNFT = _petNFT;
+        owner = msg.sender;
+    }
+
+    // ---------------------------------------------------------------- worlds
+    /// The trial track must not appear among the rungs — certification is
+    /// TRANSFER to never-trained content by construction.
+    function registerWorld(uint256[] calldata rungTracks, uint256 trialTrack, bool rootable)
+        external
+        onlyOwner
+        returns (uint32 worldId)
+    {
+        for (uint256 i; i < rungTracks.length; i++) {
+            if (rungTracks[i] == trialTrack) revert BadWorld();
+        }
+        worldId = ++worldCount;
+        World storage w = worlds[worldId];
+        w.rungTracks = rungTracks;
+        w.trialTrack = trialTrack;
+        w.rootable = rootable;
+        w.live = true;
+        emit WorldRegistered(worldId, rungTracks.length, trialTrack, rootable);
+    }
+
+    // ------------------------------------------------------------------ buds
+    /// Synthetic engine carId for a bud: keccak-derived, disjoint by
+    /// construction (2^-224) from PetNFT's sequential token ids, the
+    /// GHOST_BASE family, and tier rival ids — the engine brain space is
+    /// one global namespace shared by every caller contract.
+    function budCarId(address player, uint32 worldId, uint8 slot) public pure returns (uint256) {
+        return uint256(keccak256(abi.encodePacked("WC.bud", player, worldId, slot)));
+    }
+
+    /// Root a bud from an owned PetNFT pet (rootable worlds only — the
+    /// campaign's entry world). Budding into an occupied slot is REBIRTH:
+    /// the old bud is overwritten wholesale.
+    function budFromPet(uint32 worldId, uint8 slot, uint256 petId, uint32 seed) external {
+        if (petNFT.ownerOf(petId) != msg.sender) revert NotYourPet();
+        World storage w = worlds[worldId];
+        if (!w.live || !w.rootable) revert BadWorld();
+        _bud(worldId, slot, petId, seed);
+    }
+
+    /// Branch the tree: bud from one of YOUR certified buds (any world).
+    /// This is the "evolution flows through Trials" rule — uncertified
+    /// conquerors are leaves and cannot bear children (finding #20: gen3
+    /// from a mere conqueror has no bloodline advantage).
+    function budFromBud(uint32 worldId, uint8 slot, uint32 srcWorldId, uint8 srcSlot, uint32 seed)
+        external
+    {
+        if (!worlds[worldId].live) revert BadWorld();
+        if (srcSlot >= SLOTS) revert BadSlot();
+        Bud storage src = buds[msg.sender][srcWorldId][srcSlot];
+        if (!src.exists) revert NoBud();
+        if (!src.certified) revert SourceNotCertified();
+        _bud(worldId, slot, budCarId(msg.sender, srcWorldId, srcSlot), seed);
+    }
+
+    function _bud(uint32 worldId, uint8 slot, uint256 parentCarId, uint32 seed) internal {
+        if (slot >= SLOTS) revert BadSlot();
+        uint256 childId = budCarId(msg.sender, worldId, slot);
+        uint8 kind = engine.brainKind(parentCarId);
+        // align the child's kind with the parent (breedBrains requires it;
+        // rebirth may flip kind if the new parent differs from the old one)
+        engine.setBrainKind(childId, kind, seed);
+        // asexual bud: self-cross + mutation, full inheritance
+        engine.breedBrains(parentCarId, parentCarId, childId, seed, MUTATE_PCT, 100);
+        Bud storage b = buds[msg.sender][worldId][slot];
+        bool rebirth = b.exists;
+        b.exists = true;
+        b.certified = false;
+        b.races = 0;
+        b.trials = 0;
+        b.walk = seed;
+        emit Budded(msg.sender, worldId, slot, childId, parentCarId, rebirth);
+    }
+
+    /// Free a slot without rebirthing. The engine-side weights are simply
+    /// abandoned (the next rebirth into this slot overwrites them).
+    function deleteBud(uint32 worldId, uint8 slot) external {
+        if (slot >= SLOTS) revert BadSlot();
+        Bud storage b = buds[msg.sender][worldId][slot];
+        if (!b.exists) revert NoBud();
+        delete buds[msg.sender][worldId][slot];
+        emit Deleted(msg.sender, worldId, slot);
+    }
+
+    // -------------------------------------------------------------- training
+    /// Raise a bud: n training races on one of the world's rung tracks —
+    /// the player chooses WHICH rung and WHEN to move on (the curriculum
+    /// lever, research/training-levers.md). Epsilon follows the measured
+    /// GRR cooling arc from the bud's lifetime races (90% -> 15% floor);
+    /// alpha is per-kind. Certified buds can never train (finding #19).
+    function train(uint32 worldId, uint8 slot, uint256 rungIdx, uint32 n) external {
+        if (n == 0 || n > TRAIN_CAP_PER_TX) revert TooManyRaces();
+        if (slot >= SLOTS) revert BadSlot();
+        Bud storage b = buds[msg.sender][worldId][slot];
+        if (!b.exists) revert NoBud();
+        if (b.certified) revert BudIsCertified();
+        World storage w = worlds[worldId];
+        if (rungIdx >= w.rungTracks.length) revert BadWorld();
+        uint256 trk = w.rungTracks[rungIdx];
+
+        uint256 id = budCarId(msg.sender, worldId, slot);
+        uint8 kind = engine.brainKind(id);
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        for (uint32 s; s < n; s++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.training = true;
+            // GRR cooling: drop = races*8/10, floor 15 (the measured arc)
+            uint256 drop = uint256(b.races + s) * 8 / 10;
+            cfg.epsPct = uint8(drop >= 75 ? 15 : 90 - drop);
+            cfg.decay = true;
+            cfg.raceEps = new uint8[](0);
+            cfg.alphaPpm = kind == 0 ? TABULAR_ALPHA_PPM : NN_ALPHA_PPM;
+            cfg.nnExtInputs = kind != 0;
+            unchecked {
+                cfg.seed = b.walk + (b.races + s) * 137;
+            }
+            engine.runRace(msg.sender, ids, trk, cfg);
+        }
+        b.races += n;
+        emit Trained(msg.sender, worldId, slot, trk, n, b.races);
+    }
+
+    // ----------------------------------------------------------------- trial
+    /// The world's certification: TRIAL_RACES eval races (never training —
+    /// weights are untouched) on the world's never-trained trial track at
+    /// production nerves. mean*10 <= 750 certifies the bud forever.
+    /// Seeds rotate per attempt so each Trial is a fresh draw.
+    function trial(uint32 worldId, uint8 slot) external returns (uint32 meanX10, bool certified) {
+        if (slot >= SLOTS) revert BadSlot();
+        Bud storage b = buds[msg.sender][worldId][slot];
+        if (!b.exists) revert NoBud();
+        World storage w = worlds[worldId];
+        if (!w.live) revert BadWorld();
+
+        uint256 id = budCarId(msg.sender, worldId, slot);
+        uint8 kind = engine.brainKind(id);
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        uint32 total;
+        uint32 seedBase;
+        unchecked {
+            seedBase = uint32(uint256(keccak256(abi.encodePacked("WC.trial", msg.sender, worldId, slot, b.trials))));
+        }
+        for (uint256 r; r < TRIAL_RACES; r++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.raceEps = new uint8[](1);
+            cfg.raceEps[0] = TRIAL_EPS;
+            cfg.nnExtInputs = kind != 0;
+            unchecked {
+                cfg.seed = seedBase + uint32(r * 977);
+            }
+            (, bool fin, uint16 steps) = engine.runRace(msg.sender, ids, w.trialTrack, cfg);
+            total += fin ? steps : 100; // DNF sentinel matches the finding-#21 calibration
+        }
+        meanX10 = total * 10 / uint32(TRIAL_RACES);
+        b.trials++;
+        certified = meanX10 <= TRIAL_BAR_X10;
+        if (certified) b.certified = true;
+        emit Trial(msg.sender, worldId, slot, meanX10, certified);
+    }
+
+    // ----------------------------------------------------------------- views
+    function worldInfo(uint32 worldId)
+        external
+        view
+        returns (uint256[] memory rungTracks, uint256 trialTrack, bool rootable, bool live)
+    {
+        World storage w = worlds[worldId];
+        return (w.rungTracks, w.trialTrack, w.rootable, w.live);
+    }
+
+    function budInfo(address player, uint32 worldId, uint8 slot)
+        external
+        view
+        returns (bool exists, bool certified, uint32 races, uint32 trials, uint256 carId)
+    {
+        Bud storage b = buds[player][worldId][slot];
+        return (b.exists, b.certified, b.races, b.trials, budCarId(player, worldId, slot));
+    }
+}
