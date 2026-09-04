@@ -629,6 +629,25 @@ tick loop.
    winners ace 201/208 — conquest is earned per slot (~50% at 4
    lives, ~2-3.5k races) and near-certain across the 9-slot board.
 
+   **M5 NEGATIVE — CONCEPT RUNGS NEED QUALITY GATES (2026-09-04,
+   finding #26, CurriculumM5Sim, 6 paired seeds).** Adding 2
+   mirror/signpost realm tracks to the youth pool (the M4 recipe)
+   creates ZERO signpost reading: 0/6 arm-B seeds show both-mirror
+   competence on unseen pairs (all 622-1000 near-DNF, with classic
+   blind fixed-turn asymmetries), though all graduate the all-8 gate
+   and ladder generality is unharmed (B ladder means ~774 vs A ~899).
+   MECHANISM: the all-finish gate is BLIND-PASSABLE — the wrong-side
+   detour still finishes (+2 ticks/junction), so pool membership never
+   forces binding to the realm channel; finding #14's 102/102 readers
+   required the flash-card protocol (alternating true mirrors under a
+   QUALITY gate, both <=115, re-imprint on non-readers). CURRICULUM
+   LAW: rung mechanics differ by skill type — navigation families
+   work as pool membership (M4, #24); CONCEPT families need
+   discrimination gates where the blind strategy FAILS (time-scored
+   dailies, quality bars). M5 becomes a dedicated flash-card stage,
+   not pool tracks; in product terms the mirror rung's daily is scored
+   on TIME, not finishing.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)
