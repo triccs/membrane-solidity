@@ -590,6 +590,24 @@ tick loop.
      venturi arc data is the input for designing World 2's real
      curriculum.
 
+   **M4 VALIDATED — COVERAGE CROSSES FAMILIES (2026-09-04, finding #24,
+   CurriculumM4Sim, 6 seeds/arm).** Arm A (M0-M3 ladders only): 6/6
+   graduate in 160-760 races but line-spread transfer is 0/6 (flat
+   1000s) — venturi is fully out-of-family for ladder-trained pets.
+   Arm B (same arc + 2 venturi tracks in the youth pool, all-8 gate):
+   5/6 graduate at 2-3x the races (640-1920, 1-3 imprints; 1 seed
+   capped), and line-spread unseen transfer appears: 2 strong (262,
+   303) + 3 moderate (847-898), with ladder generality UNCHANGED
+   (711-976 vs 693-1000). Finding #16's coverage law extends ACROSS
+   FAMILIES: putting a family in the youth pool buys its generality at
+   no cost to the others, paid for in training races and a slightly
+   harder graduation. Curriculum consequence: M4 earns its rung
+   (movement-curriculum.md), and breadth-first youth ("prodigy
+   curricula") is the alternative to second-act raising for
+   multi-family generalizers — raise breadth in youth, or raise
+   narrowly and branch into family worlds later; both are real paths
+   and they trade races for slots.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)

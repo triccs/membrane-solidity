@@ -1,0 +1,63 @@
+# Q-Racing Dev Notes — running log
+
+Living file (owner directive 2026-09-04): UI suggestions, art direction,
+product nudges, and implementation notes that arise during research/build
+sessions get APPENDED here, dated, so they survive the session. Not a
+spec — a queue. Graduate items into real specs/issues when they get built.
+
+## UI / UX queue
+
+- **Birth (budding) animation** (owner 2026-09-04): a water droplet
+  drips down from a universal sphere of energy, hits the ground as a
+  puddle, and forms into the pet. Literalism available to the artist:
+  the sphere IS the parent's frozen weights — every droplet the same
+  water; the mutation is the splash. (evolution-tree.md)
+- **Lever readouts as first-class UI** (training-levers.md, owner:
+  training must be experiments with levers, not grind):
+  - Rung-speed meter: races-to-gate on the current rung — the signal
+    that near-perfectly predicts imprint quality (finding #12). "Fast
+    rung = keeper, slow rung = re-imprint" should be READABLE at a
+    glance, e.g. a growth-rate sparkline per bud.
+  - Probe/Trial score history per bud (free to attempt, rotating
+    seeds) — the "am I a prodigy yet?" button, prominent from mid-arc.
+  - Sibling spread view: the 9 slots side-by-side with their probe
+    scores/styles so choosing which to keep is a real comparison.
+  - Teaching-style PRESETS (calm/bold/etc. bundling alpha+eps+cadence)
+    as starter UX before exposing full manual levers.
+- **Slot board**: 9 slots per world, delete-and-rebirth affordance
+  ("the sphere never runs dry" — budding unlimited, SAVING is the
+  scarce act). Rebirth should feel cheap and fast; save should feel
+  ceremonial (it's the 1.6M-gas commitment).
+- **Tree view**: the player's lineage as an actual tree; growth nodes
+  (Trial-certified, can branch) visually distinct from leaves
+  (world-conquerors — valuable racers, but the line ends there).
+  Certification state must be visible wherever budFromBud is offered.
+- **"Ghost" in fiction, "Trial" in code**: the world's certification
+  boss is presented as the Ghost in UI/story; contracts say Trial
+  (name double-booked by PocketGP GHOST_ID + GhostPack).
+- **NN policy heatmap**: `nnQRow`/`getNNBrain` are the read paths for
+  rendering a bud's policy as a per-cell heatmap (client runs the
+  forward pass per cell). Replaces the tabular Q-table viewer.
+
+## Product notes
+
+- Long-haul (10-14J) worlds certify frozen movement-certified buds
+  (finding #23) — position them as BONUS/prestige content for
+  certified lines, not as skill worlds.
+- New-family worlds (venturi/line-spread, realms, P2/P3) are the real
+  second act: frozen buds fail their Trials, and raising needs a
+  family-tuned curriculum — this difficulty is the game, and the
+  inverted-Ghost mode (post a boss, compete on curriculum design) is
+  its competitive form.
+- Genesis/launch rule: starter pets MUST be certified stock (a
+  memorizer root cannot bootstrap a tree — 0/9 frozen, 0/6 raised,
+  finding #22).
+- Trial protocol is per-world (v1.1): bar/DNF-sentinel/tick-budget set
+  at registerWorldFull; DNF sentinel must exceed the track's
+  finish-step count.
+
+## How to use this file
+
+Append under the dated section headers above; keep provenance (owner
+ruling vs suggestion vs measured finding) on every line. When an item
+ships, strike it here with a pointer to the commit/spec.
