@@ -569,6 +569,27 @@ tick loop.
    Deploy wiring shipped (Deploy.s.sol + DeployMainnet.s.sol: deploy +
    setCaller + manifest + ownership assertion).
 
+   **THE SECOND ACT IS REAL (2026-09-04, finding #23, WorldCampaignSim
+   test_campaign_world2 / test_campaign_world2ls, both on shipped code
+   incl. registerWorldFull's per-world Trial protocol):**
+   - Long-haul worlds (10-14J ladders, 12J trial, 400-tick budget) are
+     IN-FAMILY: a frozen movement-certified bud certifies outright
+     (608 vs bar 1000, finishing 12J in ~61 steps) — the #21 OOD
+     inversion through the shipped Trial. Long maps = bonus content
+     for certified lines, not skill worlds. (The v1 trial() hardcoding
+     bar 750/DNF 100 made long worlds mathematically uncertifiable —
+     fixed in v1.1: per-world bar/DNF/maxTicks.)
+   - Line-spread venturi worlds ARE out-of-family: frozen movement
+     buds fail the venturi Trial (1000/1000, bar 600) — the Trial
+     discriminates families correctly. And raising is genuinely HARD:
+     a crude 3-rung raise via wc.train mastered the middle rung
+     (212-316) but wobbled elsewhere (828-966) and failed re-Trial
+     (896-1000). Conquering a new family needs a family-tuned
+     curriculum — the second act is real gameplay (and exactly the
+     skill the inverted-Ghost mode competes on). M4's from-scratch
+     venturi arc data is the input for designing World 2's real
+     curriculum.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)

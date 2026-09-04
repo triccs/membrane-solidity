@@ -278,6 +278,84 @@ contract WorldCampaignSim is Test {
         assertGt(uint256(1), 0, "apparatus");
     }
 
+    /// THE TRUE WORLD 2 — a genuinely different family (line-spread /
+    /// venturi rings, ported from CurriculumM4Sim): frozen movement buds
+    /// should FAIL this Trial (ring topology + goo texture is out of
+    /// family), and raising through wc.train on venturi rungs should
+    /// re-earn it. This is the campaign's second-act gameplay premise.
+    function test_campaign_world2ls() public {
+        bool rootOk = _raiseRoot();
+        console2.log("W2LS root raised", rootOk);
+        if (!rootOk) return;
+        wc.budFromPet(w1, 0, petId, 4000);
+        (, bool certA) = wc.trial(w1, 0);
+        console2.log("W2LS w1-bud certified", certA);
+        if (!certA) return;
+        uint256[] memory rungs = new uint256[](3);
+        rungs[0] = _buildVenturi(0x0A);
+        rungs[1] = _buildVenturi(0x0B);
+        rungs[2] = _buildVenturi(0x0E);
+        uint256 lsTrial = _buildVenturi(0x0C);
+        uint32 w2 = wc.registerWorldFull(rungs, lsTrial, false, 600, 100, 0);
+        // two independent branch attempts (slots 0 and 1)
+        for (uint8 s; s < 2; s++) {
+            wc.budFromBud(w2, s, w1, 0, 8800 + uint32(s) * 991);
+            (uint32 mnF, bool certF) = wc.trial(w2, s);
+            console2.log("W2LS frozen bud slot/mean/cert", s, mnF, certF);
+            if (certF) continue;
+            uint256 car = wc.budCarId(address(this), w2, s);
+            for (uint256 rung; rung < 3; rung++) {
+                uint32 spent;
+                while (spent < 800) {
+                    wc.train(w2, s, rung, 16);
+                    spent += 16;
+                    if (spent % 96 == 0 && this.allFinish(car, rungs[rung])) break;
+                }
+                console2.log("  W2LS rung spent/mean", rung, spent, this.meanX10(car, rungs[rung]));
+            }
+            (uint32 mnR, bool certR) = wc.trial(w2, s);
+            console2.log("W2LS raised bud slot/mean/cert", s, mnR, certR);
+        }
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
+    /// Salt-varied venturi ring (line-spread family) — ported verbatim
+    /// from CurriculumM4Sim._buildVenturi.
+    function _buildVenturi(uint8 salt) internal returns (uint256 id) {
+        uint256 rnd = uint256(keccak256(abi.encodePacked("venturi", salt)));
+        uint8 W = 13;
+        uint8 H = 13;
+        bytes memory t = new bytes(uint256(W) * uint256(H));
+        for (uint256 i; i < t.length; i++) {
+            t[i] = bytes1(uint8(0x11));
+        }
+        for (uint256 x = 1; x <= 11; x++) {
+            _set(t, W, x, 1, 0x10);
+            _set(t, W, x, 11, 0x10);
+        }
+        for (uint256 y = 1; y <= 11; y++) {
+            _set(t, W, 1, y, 0x10);
+            _set(t, W, 11, y, 0x10);
+        }
+        for (uint256 y = 2; y <= 10; y++) {
+            _set(t, W, 2, y, 0x12);
+        }
+        bool gooTop = (rnd & 1) == 1;
+        if (gooTop) {
+            for (uint256 y = 2; y <= 5; y++) {
+                _set(t, W, 10, y, 0x12);
+            }
+        } else {
+            for (uint256 y = 7; y <= 10; y++) {
+                _set(t, W, 10, y, 0x12);
+            }
+        }
+        uint256 sy = 5 + (rnd >> 1) % 3;
+        _set(t, W, 1, sy, 0x18);
+        _set(t, W, 11, 6, 0x14);
+        id = tm.addTrack(W, H, t);
+    }
+
     /// Long-map eval: 8 races, maxTicks 400, DNF sentinel 400.
     function meanLong(uint256 id, uint256 trk) external returns (uint32 mx10) {
         uint32 total;
