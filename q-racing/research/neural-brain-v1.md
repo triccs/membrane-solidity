@@ -327,6 +327,42 @@ tick loop.
    speed ladders — the capability gap (gate #3) remains the next frontier,
    now finally testable on a reliably-converging substrate.
 
+   **GATE #3 VERDICT ON THE BEATEN SUBSTRATE (2026-09-04, finding #14):
+   capability DEMONSTRATED at single-junction; does NOT compose.** The
+   physics-inert signpost family (realm channel 0 marks the correct side;
+   wrong side +2-tick detour; junctions flag-aliased) on the Q8.8/gated
+   substrate:
+   - THE PURE RESULT: mirror-pair flash cards (correct-LEFT vs correct-
+     RIGHT 1-junction, identical except channel) — certified NN readers
+     score 102/102 at production nerves (eps 4). A blind/tabular brain
+     CANNOT pass both: the fixed-turn policy scores ~102 on its favored
+     mirror and ~120 (the +2 detour) on the other. Reading the author's
+     channel is the ONLY way to ace both -> this is a capability tabular
+     provably lacks. Reproduced across independent draws.
+   - THE BOUNDARY: it does not compose. The exact certified 102/102 reader
+     (id 95_004), FROZEN, scores 878 on 3 junctions and 973 on 8 (blind
+     wall 695) — worse than blind. Frozen transfer is draw-dependent: one
+     probe draw hit tri 280 (perfect), but the full 12-seed x 6-imprint
+     dual-lottery pipeline (fresh weights AND walk per imprint) landed
+     0/12 under the <680 bar. Continued training past the mirror gate also
+     destroys the reading (churn, finding #6 again). So the channel-reading
+     basin is BRITTLE in two directions at once: it neither survives more
+     training nor generalizes zero-shot to junction sequences.
+   - eps-0 eval was a confound (flattered the never-looping tabular
+     baseline vs loop-prone frozen readers); all gate-3 numbers above are
+     eps-4 production nerves. Blind wall re-measured 695 (686-703).
+   INTERPRETATION: gate #3's claim — "NN brains read senses tabular cannot"
+   — is TRUE and measured at the atomic scale (the mirror pair). The
+   stronger claim — "a single frozen brain out-races blind tabular on a
+   full sense-exploiting track" — is NOT achieved on this v1 int8/Q8.8
+   substrate; the reading is real but too brittle to carry 8 junctions.
+   NEXT (not run, ranked): (1) per-junction value bootstrapping — train the
+   tri rung WITH channel + probe-freeze the moment tri gates, accepting the
+   churn risk the mirror-only recipe avoided; (2) eligibility traces to
+   propagate the channel signal across the junction sequence; (3) a wider
+   hidden layer now that Q8.8 removed the saturation cliff. The atomic
+   capability is banked; robust composition is the open frontier.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)
