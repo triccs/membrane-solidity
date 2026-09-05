@@ -70,6 +70,16 @@ spec — a queue. Graduate items into real specs/issues when they get built.
 - **HURDLE = COVER (owner 2026-09-05)**: shots do NOT pass over
   hurdles (current implementation kept) — you can hide behind them.
   This is a deathmatch design seed: hurdles are the cover system.
+- **DEATHMATCH RULED (owner 2026-09-05)**: DAMAGE model — shots deal
+  damage, shots-to-kill (TTK) is an experimental dial (harder-to-hit
+  => higher TTK tolerable, and vice versa; calibrate by measurement
+  like everything else). Dodge/parry is a candidate SECOND verb with a
+  mandatory tradeoff (e.g. 1-turn stun on use). Composes with hurdle
+  = cover. Design/measure sequence: hit-rate measurement first, then
+  TTK sweep, then dodge tradeoff experiment.
+- **CO-OP FARMING (owner 2026-09-05)**: delegated — design proceeds
+  without further ruling (mutable extension tiles + team scoring),
+  owner reviews the memo.
 - **JUMP-VENUE GATING (owner 2026-09-05)**: capability-flag derived
   from certification — kind<3 provably cannot jump (no jump action);
   kind-3 pets prove jumping by beating the jump world's Trial. The
