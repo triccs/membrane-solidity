@@ -50,13 +50,14 @@ library QBrainLib {
     uint256 internal constant COL_FLAGS = 0; // 28: dir*7 + flag
     uint256 internal constant COL_WORLD = 28; // 8: dir*2 + k (realm channels)
 
-    // S2.2 (2026-09-05): on CANONICAL tracks the engine feeds kind-3 cone-crate
-    // senses into world-channel columns 28-30 (nearest intact cone crate at
-    // range 1/2/3 — QRaceEngine.nnObserve); realms keep owning 28-35 via the
-    // ext plane. These are the ONLY W1 rows that train under a nonzero
-    // nnTrainMask (see trainStepMLP9).
+    // S2.2/S2.3 (2026-09-05): on CANONICAL tracks the engine feeds kind-3 verb
+    // senses into world-channel columns 28-32 — cone-crate target range 1/2/3
+    // in 28-30 and the hurdle-ahead senses in 31 (range 1 = the jump-legality
+    // intermediate) and 32 (range 2, approach) — see QRaceEngine.nnObserve;
+    // realms keep owning 28-35 via the ext plane. These are the ONLY W1 rows
+    // that train under a nonzero nnTrainMask (see trainStepMLP9).
     uint256 internal constant W1_VERB_LO = 28;
-    uint256 internal constant W1_VERB_HI = 30;
+    uint256 internal constant W1_VERB_HI = 32;
     uint256 internal constant COL_TILESPD = 36; // 16: dir*4 + speed bucket
     uint256 internal constant COL_OWNSPD = 52; // 4: own speed bucket
     uint256 internal constant COL_OPPSPD = 56; // 16: dir*4 + opponent speed bucket

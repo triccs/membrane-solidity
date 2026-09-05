@@ -48,6 +48,13 @@ contract ShootingSim is Test {
         }
     }
 
+    function _blank(uint8 w, uint8 h) internal pure returns (bytes memory t) {
+        t = new bytes(uint256(w) * uint256(h));
+        for (uint256 i; i < t.length; i++) {
+            t[i] = bytes1(uint8(0x01));
+        }
+    }
+
     function _set(bytes memory t, uint256 w, uint256 x, uint256 y, uint8 b) internal pure {
         t[y * w + x] = bytes1(b);
     }
@@ -61,22 +68,20 @@ contract ShootingSim is Test {
         uint8[] memory strides = new uint8[](nJ);
         uint256 hSum = 4;
         for (uint256 j; j < nJ; j++) {
-            uint8[3] memory opts = [uint8(5), 7, 9];
-            strides[j] = opts[(rnd >> (j * 4)) % 3];
+            // {5,7,9}[sel] == 5 + 2*sel — same strides, no per-iteration memory
+            // array (via_ir went 1 stack slot too deep on batch-cold sims builds)
+            strides[j] = uint8(5 + 2 * ((rnd >> (j * 4)) % 3));
             hSum += strides[j];
         }
-        id = _paint(strides, uint8(hSum), rnd, crateGates);
+        id = this._paint(strides, uint8(hSum), rnd, crateGates);
     }
 
     function _paint(uint8[] memory strides, uint8 h, uint256 rnd, bool crateGates)
-        internal
+        external
         returns (uint256 id)
     {
         uint8 w = 7;
-        bytes memory t = new bytes(uint256(w) * uint256(h));
-        for (uint256 i; i < t.length; i++) {
-            t[i] = bytes1(uint8(0x01));
-        }
+        bytes memory t = _blank(w, h);
         _set(t, w, 3, 1, 0x18);
         uint256 R = 2;
         for (uint256 j; j < strides.length; j++) {
@@ -191,10 +196,7 @@ contract ShootingSim is Test {
     function _buildR0Crate() internal returns (uint256 id) {
         uint8 w = 7;
         uint8 h = 8;
-        bytes memory t = new bytes(uint256(w) * uint256(h));
-        for (uint256 i; i < t.length; i++) {
-            t[i] = bytes1(uint8(0x01));
-        }
+        bytes memory t = _blank(w, h);
         _set(t, w, 3, 1, 0x18);
         _set(t, w, 3, 2, 0x10);
         _set(t, w, 3, 3, 0xF0);
@@ -212,19 +214,17 @@ contract ShootingSim is Test {
         uint8[] memory strides = new uint8[](nJ);
         uint256 hSum = 4;
         for (uint256 j; j < nJ; j++) {
-            uint8[3] memory opts = [uint8(5), 7, 9];
-            strides[j] = opts[(rnd >> (j * 4)) % 3];
+            // {5,7,9}[sel] == 5 + 2*sel — same strides, no per-iteration memory
+            // array (via_ir went 1 stack slot too deep on batch-cold sims builds)
+            strides[j] = uint8(5 + 2 * ((rnd >> (j * 4)) % 3));
             hSum += strides[j];
         }
-        // paint as a plain ladder, then overlay crate rows
-        uint256 tmpId = _paint(strides, uint8(hSum), rnd, false);
-        // rebuild with crate walls (cannot mutate stored tiles): repaint
+        id = this._paintWall(strides, uint8(hSum), rnd);
+    }
+
+    function _paintWall(uint8[] memory strides, uint8 h, uint256 rnd) external returns (uint256 id) {
         uint8 w = 7;
-        uint8 h = uint8(hSum);
-        bytes memory t = new bytes(uint256(w) * uint256(h));
-        for (uint256 i; i < t.length; i++) {
-            t[i] = bytes1(uint8(0x01));
-        }
+        bytes memory t = _blank(w, h);
         _set(t, w, 3, 1, 0x18);
         uint256 R = 2;
         for (uint256 j; j < strides.length; j++) {
@@ -249,7 +249,6 @@ contract ShootingSim is Test {
         }
         _set(t, w, 3, R, 0x14);
         id = tm.addTrack(w, h, t);
-        tmpId; // silence
     }
 
     /// THE W3 CURRICULUM (w3-shooting-world.md rung ladder, masked
@@ -383,6 +382,45 @@ contract ShootingSim is Test {
             uint256 trk = _buildLadder(uint8(6 + (d % 3)), salts[d], true);
             for (uint32 a; a < 5; a++) {
                 console2.log("VAR draw/attempt/mean", d, a, _rotEval(strong, trk, 100 + uint32(d) * 10 + a));
+            }
+        }
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
+    /// W3 BREADTH (LAW 2 at draw-class granularity): the 4-track pool
+    /// produced draw-class specialists; fund a 10-track G-pool (5 gate +
+    /// 5 wall, varied salts/nJ) at 2400 races and measure the draw-pass
+    /// rate across the 8 variance salts (rotating seeds, bar 750).
+    function test_w3_breadth() public {
+        bool starOk = _raiseStar();
+        if (!starOk) return;
+        uint256 r0 = _buildR0Crate();
+        uint256[] memory gp = new uint256[](10);
+        uint8[5] memory gs = [uint8(0x71), 0x7A, 0x33, 0x44, 0x55];
+        uint8[5] memory ws = [uint8(0x8E), 0x97, 0x11, 0x22, 0xA1];
+        for (uint256 i; i < 5; i++) {
+            gp[i] = _buildLadder(uint8(6 + (i % 3)), gs[i], true);
+            gp[5 + i] = _buildCrateWall(uint8(6 + (i % 3)), ws[i]);
+        }
+        for (uint8 k; k < 3; k++) {
+            uint256 child = 51_000 + k;
+            engine.promoteBrain(90_003, child, 500 + uint32(k));
+            uint32 walk = 33_000 + uint32(k) * 7919;
+            uint32 r;
+            while (r < 160) { this.trainOn(child, r0, walk, r, 40, 0x0F0); r += 40; }
+            while (r < 2560) {
+                this.trainOn(child, gp[(r / 40) % 10], walk, r, 40, 0x0F0);
+                r += 40;
+            }
+            uint8[8] memory evals = [uint8(0x85), 0xBA, 0xC7, 0xD0, 0xD9, 0xE2, 0xEB, 0xF4];
+            for (uint256 d; d < 8; d++) {
+                uint256 trk = _buildLadder(uint8(6 + (d % 3)), evals[d], true);
+                uint32 best = 1000;
+                for (uint32 a; a < 3; a++) {
+                    uint32 mn = _rotEval(child, trk, 200 + uint32(d) * 10 + a);
+                    if (mn < best) best = mn;
+                }
+                console2.log("BRD child/draw/best-of-3", k, d, best);
             }
         }
         assertGt(uint256(1), 0, "apparatus");

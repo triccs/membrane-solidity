@@ -564,9 +564,34 @@ contract QRaceEngine {
             // disagree. No cache-aliasing concern: kind-3 recomputes its
             // forward pass every decision (no int8 row cache), and the history
             // stores this ext word per step, so training sees what the pet saw.
-            if (tierA && !world && car.kind == 3 && s.crateIntact.length != 0) {
-                (bool cFound,, uint32 cRng) = coneTarget(s, car.x, car.y, car.heading);
-                if (cFound) ext |= uint32(1) << (9 + cRng); // rng 1/2/3 -> bit 10/11/12
+            if (tierA && !world && car.kind == 3) {
+                if (s.crateIntact.length != 0) {
+                    (bool cFound,, uint32 cRng) = coneTarget(s, car.x, car.y, car.heading);
+                    if (cFound) ext |= uint32(1) << (9 + cRng); // rng 1/2/3 -> bit 10/11/12
+                }
+                // S2.3 HURDLE-AHEAD SENSE (2026-09-05): jump had fire's old
+                // blindness — hurdles observe as generic WALL and wall-ahead
+                // textures are everywhere on ladders, so the jump column could
+                // not identify the jumpable state (jump_arising flat at ~950-
+                // 1000 while R0, where the hurdle is unavoidable, trained to
+                // 42). Col 31 (ext bit 13) = the cell at range 1 along the
+                // PRE-move heading is a HURDLE — exactly the jump-legality
+                // intermediate condition, so sense and legality cannot
+                // disagree. Col 32 (bit 14) = hurdle at range 2, the approach
+                // warning. Canonical tracks only (realms own cols 28-35).
+                (int32 hdx, int32 hdy) = dirDelta(car.heading);
+                int32 h1x = car.x + hdx;
+                int32 h1y = car.y + hdy;
+                if (inBounds(s.trk, h1x, h1y)
+                    && isHurdle(uint8(s.trk.tiles[uint256(int256(h1y)) * s.trk.w + uint256(int256(h1x))]))) {
+                    ext |= uint32(1) << 13; // col 31: hurdle ahead (jumpable now)
+                }
+                int32 h2x = car.x + hdx * 2;
+                int32 h2y = car.y + hdy * 2;
+                if (inBounds(s.trk, h2x, h2y)
+                    && isHurdle(uint8(s.trk.tiles[uint256(int256(h2y)) * s.trk.w + uint256(int256(h2x))]))) {
+                    ext |= uint32(1) << 14; // col 32: hurdle at range 2 (approach)
+                }
             }
         }
     }

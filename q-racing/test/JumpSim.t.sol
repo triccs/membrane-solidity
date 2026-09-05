@@ -58,8 +58,11 @@ contract JumpSim is Test {
         uint8[] memory strides = new uint8[](nJ);
         uint256 hSum = 4;
         for (uint256 j; j < nJ; j++) {
-            uint8[3] memory opts = [uint8(5), 7, 9];
-            strides[j] = opts[(rnd >> (j * 4)) % 3];
+            // {5,7,9}[sel] == 5 + 2*sel — arithmetic instead of a per-iteration
+            // memory array literal: byte-identical strides, one live memory
+            // pointer fewer (via_ir went exactly 1 stack slot too deep here on
+            // a cold sims build after the autopsy helpers grew the contract).
+            strides[j] = uint8(5 + 2 * ((rnd >> (j * 4)) % 3));
             hSum += strides[j];
         }
         id = _paint(strides, uint8(hSum), rnd, hurdles);

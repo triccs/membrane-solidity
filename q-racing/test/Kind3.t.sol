@@ -661,8 +661,12 @@ contract Kind3Test is Test {
 
     // ------------------------------------------------- (f3) cone-crate senses
 
-    /// helper: one greedy masked training race with cone senses on
+    /// helper: one greedy masked training race with verb senses on
     function trainOnce(uint256 id, uint256 trk, uint32 seed) internal {
+        trainOnceMask(id, trk, seed, 0x0F0);
+    }
+
+    function trainOnceMask(uint256 id, uint256 trk, uint32 seed, uint16 mask) internal {
         uint256[] memory ids = new uint256[](1);
         ids[0] = id;
         QRaceEngine.RaceCfg memory cfg;
@@ -670,8 +674,8 @@ contract Kind3Test is Test {
         cfg.epsPct = 0;
         cfg.raceEps = new uint8[](0);
         cfg.seed = seed;
-        cfg.nnExtInputs = true; // cone-crate senses gate on this
-        cfg.nnTrainMask = 0x0F0;
+        cfg.nnExtInputs = true; // verb senses gate on this
+        cfg.nnTrainMask = mask;
         engine.runRace(address(this), ids, trk, cfg);
     }
 
@@ -771,6 +775,86 @@ contract Kind3Test is Test {
             }
         }
         assertTrue(fireChanged, "fire still trains on realms (senses just differ)");
+    }
+
+    // ------------------------------------------------ (f4) hurdle-ahead sense
+
+    /// S2.3 (2026-09-05): jump had fire's old blindness — hurdles observe as
+    /// generic WALL, so the jump column could not identify the jumpable state.
+    /// Col 31 = hurdle at range 1 along heading (the jump-legality intermediate
+    /// condition), col 32 = hurdle at range 2 (approach warning). A masked-0x100
+    /// greedy jump race trains EXACTLY the col-31 W1 row + the jump W2 column.
+    function test_hurdle_sense_row_trains_on_jump() public {
+        // S(1,1) / H(1,2) / F(1,3): jump at tick 1 with col 31 active
+        uint256 trk = tm.addTrack(3, 6, build(["###", "#S#", "#H#", "#F#", "###", "###"]));
+        uint256 id = uint256(keccak256("hurdle-sense"));
+        installConstBrain(id, 8); // jump whenever legal
+        (, uint256[] memory before) = engine.getNNBrain(id);
+        trainOnceMask(id, trk, 3300, 0x100);
+        (, uint256[] memory afterW) = engine.getNNBrain(id);
+        assertTrue(w1RowChanged(before, afterW, 31), "hurdle-ahead row (col 31) must train");
+        for (uint256 c; c < 72; c++) {
+            if (c == 31) continue;
+            assertFalse(w1RowChanged(before, afterW, c), "only the col-31 row may change");
+        }
+        // W2: only the jump column moved; b1 frozen
+        assertEq(before[72], afterW[72], "b1 frozen");
+        bool jumpChanged;
+        for (uint256 j; j < HID; j++) {
+            for (uint256 a; a < OUT9; a++) {
+                uint256 p = OFF9_W2 + j * OUT9 + a;
+                if (a == 8) {
+                    if (lane(before, p) != lane(afterW, p)) jumpChanged = true;
+                } else {
+                    assertEq(lane(before, p), lane(afterW, p), "non-jump W2 column frozen");
+                }
+            }
+        }
+        assertTrue(jumpChanged, "the jump column trained");
+    }
+
+    /// The range-2 approach sense (col 32): a masked FIRE step taken where a
+    /// crate sits at range 1 (col 28) and a hurdle at range 2 (col 32) trains
+    /// both of those rows and no other W1 row.
+    function test_hurdle_sense_range2_approach() public {
+        // S(1,1) / C(1,2) / H(1,3) / F(1,4): at S the cone target is the crate
+        // (range 1) and the hurdle sits at range 2. Validates via the BFS jump
+        // edge over (1,3).
+        uint256 trk = tm.addTrack(3, 6, build(["###", "#S#", "#C#", "#H#", "#F#", "###"]));
+        uint256 id = uint256(keccak256("hurdle-approach"));
+        installConstBrain(id, 5); // fire+down whenever fire is legal
+        (, uint256[] memory before) = engine.getNNBrain(id);
+        trainOnceMask(id, trk, 3400, 0x0F0);
+        (, uint256[] memory afterW) = engine.getNNBrain(id);
+        assertTrue(w1RowChanged(before, afterW, 28), "crate-range-1 row trains");
+        assertTrue(w1RowChanged(before, afterW, 32), "hurdle-range-2 row trains");
+        for (uint256 c; c < 72; c++) {
+            if (c == 28 || c == 32) continue;
+            assertFalse(w1RowChanged(before, afterW, c), "all other W1 rows frozen");
+        }
+    }
+
+    /// Realms stay unowned by the hurdle sense too: same hurdle-gate geometry
+    /// as a zero-plane realm — jump still works (legality reads tiles, not
+    /// senses) and trains its W2 column, but W1 is byte-identical.
+    function test_hurdle_sense_realm_tracks_unowned() public {
+        bytes memory tiles = build(["###", "#S#", "#H#", "#F#", "###", "###"]);
+        uint256 realm = tm.addRealmTrack(3, 6, tiles, new bytes(36));
+        uint256 id = uint256(keccak256("hurdle-realm"));
+        installConstBrain(id, 8);
+        (, uint256[] memory before) = engine.getNNBrain(id);
+        trainOnceMask(id, realm, 3500, 0x100);
+        (, uint256[] memory afterW) = engine.getNNBrain(id);
+        for (uint256 w; w < 73; w++) {
+            assertEq(before[w], afterW[w], "realm: no hurdle-sense injection into W1");
+        }
+        bool jumpChanged;
+        for (uint256 j; j < HID; j++) {
+            if (lane(before, OFF9_W2 + j * OUT9 + 8) != lane(afterW, OFF9_W2 + j * OUT9 + 8)) {
+                jumpChanged = true;
+            }
+        }
+        assertTrue(jumpChanged, "jump still trains on realms (senses just differ)");
     }
 
     // -------------------------------------------------------- (g) integration
