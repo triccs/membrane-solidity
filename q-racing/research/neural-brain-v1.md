@@ -662,6 +662,21 @@ tick loop.
    the inverted-Ghost meta inherits it (breadth allocation IS the
    strategy).
 
+   **M6 NEGATIVE (weak-companion form) — NO OCCUPIED-SPACE GAP EXISTS
+   (2026-09-04, finding #28, CurriculumM6Sim, 6 paired seeds).** A
+   solo-trained pet already handles a wandering untrained companion at
+   ZERO penalty (arm A: traffic 893.0 vs solo 892.4 mean over the 5
+   unseen ladders) — a weak body on a 7-wide ladder never blocks the
+   fast line, so there is nothing for traffic training to buy. Training
+   WITH the companion + opponentSense (arm T) bought nothing and cost a
+   small noisy generality tax (+19.5 solo / +25.2 traffic, seed-mixed)
+   — D12's "sense without rivalry is state bloat" reconfirmed in
+   curriculum form. M6 as a pool-era traffic rung is NOT earned against
+   weak companions; the open discriminator is T2 (pre-trained BLOCKING
+   companion — does a real gap appear, and does traffic training close
+   it?). Until T2 says otherwise, the curriculum keeps opponentSense
+   OFF in youth and M6 pends.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)
