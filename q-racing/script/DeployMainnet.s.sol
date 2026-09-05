@@ -55,6 +55,9 @@ import {Tournament, IWagers, ITierSource} from "../src/Tournament.sol";
 import {PetLens, IPetLens} from "../src/PetLens.sol";
 import {Breeding} from "../src/Breeding.sol";
 import {Genesis} from "../src/Genesis.sol";
+import {MirrorChapter} from "../src/MirrorChapter.sol";
+import {GhostChallenge, IWorldCampaignView, ITrackCount} from "../src/GhostChallenge.sol";
+import {WorldRegistry} from "../src/WorldRegistry.sol";
 import {TrackData} from "./TrackData.sol";
 
 /// Minimal decimals() probe — OZ IERC20 does not declare decimals(), so we use
@@ -127,6 +130,26 @@ contract DeployMainnet is Script {
             new WorldCampaign(engine, IPetNFTView(address(petNFT)), IERC20(cdtAddr), revDistributor);
         console.log("worldCampaign  ", address(worldCampaign));
         engine.setCaller(address(worldCampaign), true);
+        // MirrorChapter: the M5 "signs & mirrors" chapter trainer — it raises
+        // the SAME WorldCampaign bud via flash-card alternating mirrors, so it
+        // needs engine-caller rights exactly like worldCampaign.
+        MirrorChapter mirrorChapter = new MirrorChapter(engine, worldCampaign);
+        console.log("mirrorChapter  ", address(mirrorChapter));
+        engine.setCaller(address(mirrorChapter), true);
+        // GhostChallenge: the inverted-Ghost endgame (post a boss Ghost, players
+        // build the curriculum). Reads WorldCampaign buds (IWorldCampaignView),
+        // PetNFT ownership, and TrackManager.trackCount; buds cost 1 CDT routed
+        // to the real RevenueDistributor exactly like WorldCampaign/Genesis/Breeding.
+        GhostChallenge ghostChallenge = new GhostChallenge(
+            engine,
+            IPetNFTView(address(petNFT)),
+            IWorldCampaignView(address(worldCampaign)),
+            ITrackCount(address(tm)),
+            IERC20(cdtAddr),
+            revDistributor
+        );
+        console.log("ghostChallenge ", address(ghostChallenge));
+        engine.setCaller(address(ghostChallenge), true);
         // tokenId-native read helpers split out of PocketGP for EIP-170 headroom.
         PetLens lens = new PetLens(game, petNFT);
         console.log("petLens        ", address(lens));
@@ -146,6 +169,12 @@ contract DeployMainnet is Script {
         tm.setAuthor(address(workshop), true);   // may register player-built tracks
         engine.setCaller(address(workshop), true);
         game.setTokenMinter(address(workshop), true);   // burns race fee, mints author royalty
+        // WorldRegistry: permissionless community worlds built from the
+        // registrant's own Workshop-published tracks. Registry only — it never
+        // touches the engine, so no engine.setCaller is needed. No owner() either
+        // (it has no owner-gated functions), so no ownership assertion below.
+        WorldRegistry worldRegistry = new WorldRegistry(workshop, IERC20(cdtAddr), revDistributor);
+        console.log("worldRegistry  ", address(worldRegistry));
         Wagers wagers = new Wagers(engine, token, IGame(address(game)), IPetLens(address(lens)));
         console.log("wagers         ", address(wagers));
         engine.setCaller(address(wagers), true);
@@ -247,6 +276,8 @@ contract DeployMainnet is Script {
         _assertOwner("game", game.owner(), owner);
         _assertOwner("ghostPack", pack.owner(), owner);
         _assertOwner("worldCampaign", worldCampaign.owner(), owner);
+        _assertOwner("mirrorChapter", mirrorChapter.owner(), owner);
+        _assertOwner("ghostChallenge", ghostChallenge.owner(), owner);
         _assertOwner("genesis", genesis.owner(), owner);
         _assertOwner("tournament", cup.owner(), owner);
         _assertOwner("standings", standings.owner(), owner);
@@ -261,6 +292,9 @@ contract DeployMainnet is Script {
         vm.serializeAddress(json, "petNFT", address(petNFT));
         vm.serializeAddress(json, "petLens", address(lens));
         vm.serializeAddress(json, "worldCampaign", address(worldCampaign));
+        vm.serializeAddress(json, "mirrorChapter", address(mirrorChapter));
+        vm.serializeAddress(json, "ghostChallenge", address(ghostChallenge));
+        vm.serializeAddress(json, "worldRegistry", address(worldRegistry));
         vm.serializeAddress(json, "breeding", address(breeding));
         vm.serializeAddress(json, "genesis", address(genesis));
         vm.serializeAddress(json, "workshop", address(workshop));
