@@ -1,0 +1,68 @@
+# Co-op Farming — design memo v1 (2026-09-05, owner-delegated)
+
+Owner: "sounds like this doesn't need me" — design proceeds, owner
+reviews. Everything below is built from shipped substrate; the one
+genuinely new mechanism is flagged.
+
+## The mode
+
+Two teams (up to 4 pets each — the measured 8-car cap) on a FIELD
+world; the team with the most harvested crops at the tick limit wins.
+
+- **Plots**: extension-plane-marked cells with a race-local state
+  machine (the crate-overlay pattern, shipped): untended -> tended ->
+  ripe -> harvested. Tending and harvesting are CONTACT verbs (the P2
+  pattern — drive onto the plot; no new actions needed for v1).
+- **Timing skill**: a tended plot ripens k ticks later — the pet must
+  route AWAY and come BACK. This is a memory/routing problem on the
+  frozen movement substrate plus plot-state senses.
+- **Senses**: plot-state-ahead flags ride the world channels (the
+  verb-sense pattern, thrice-shipped: cone-crate 28-30, hurdle 31-32;
+  plots take the remaining reserved channels or realm ext bytes).
+- **Teams**: team assignment at race start; contention between
+  teammates uses the existing collision system (D14 merit or D15
+  no-contact for friendly pass-through — measure which feels right).
+
+## The genuinely new mechanism: cooperative credit
+
+Everything above reuses shipped machinery. The new thing is REWARD:
+today rewards are per-car progress-based; farming needs
+harvest-linked TEAM credit. Engine change: a race-scoped reward hook
+(plot events pay the acting car, or the whole team, or split).
+
+THE RESEARCH QUESTION (unmeasured anywhere in our record): does TD
+under team reward learn DIVISION OF LABOR (you tend north, I tend
+south), or do pets pile onto the same plots? The measured record says
+specialization is scale-free for CONTENT — whether it emerges for
+ROLES is genuinely open and is the most scientifically interesting
+question left in the game.
+
+## The gating experiment (run before any build)
+
+FarmSim (needs the plot overlay + reward hook as a sims-only engine
+branch first — the ONE build prerequisite):
+- Arm A: 2 pets, INDIVIDUAL credit (harvester gets the reward).
+- Arm B: 2 pets, TEAM credit (both get it).
+- Field: 2-lane plot rows (a natural split exists).
+- Measure: total harvests + a division-of-labor index (fraction of
+  harvests per lane per pet — 0.5/0.5 split by lane = perfect roles).
+- Prediction from the record: individual credit -> contention on the
+  nearest plots; team credit -> free-riding risk but possibly
+  emergent splitting via collision avoidance. Nobody knows — that's
+  the point.
+
+## v1 scope decision (proposed)
+
+Ship farming as a REALM/mode after the verb worlds: plots overlay +
+contact verbs + individual-credit scoring first (no engine reward
+surgery — score by counting each car's harvest events from the replay,
+computable off-chain/UI for casual play; on-chain team purses need
+the reward hook). The cooperative-credit experiment runs in sims
+meanwhile and informs the competitive version.
+
+## Deathmatch adjacency (owner ruling recorded)
+
+Damage model, TTK experimental, dodge/parry candidate with tradeoff
+(1-turn stun), hurdles = cover. Farming and deathmatch share the
+"race-scoped event scoring" need (harvests / hits) — one scoring
+mechanism serves both modes; design them together at build time.
