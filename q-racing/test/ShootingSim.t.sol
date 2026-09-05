@@ -351,6 +351,43 @@ contract ShootingSim is Test {
         mx10 = total * 10 / 8;
     }
 
+    /// PER-DRAW DIFFICULTY VARIANCE: the calibration child (611-class
+    /// on holdouts) collapsed to 942+ on fresh draw 0xBA — is the
+    /// crate-gate family wildly draw-variant (Trial needs multi-draw or
+    /// par normalization), or did fixed-seed evals flatter? One strong
+    /// child, 8 distinct fresh draws, rotating seeds, 5 attempts each.
+    function test_w3_draw_variance() public {
+        bool starOk = _raiseStar();
+        if (!starOk) return;
+        uint256 r0 = _buildR0Crate();
+        uint256 g1a = _buildLadder(6, 0x71, true);
+        uint256 g1b = _buildLadder(7, 0x7A, true);
+        uint256 g2a = _buildCrateWall(6, 0x8E);
+        uint256 g2b = _buildCrateWall(7, 0x97);
+        uint256 strong = 52_000;
+        engine.promoteBrain(90_003, strong, 603);
+        uint32 walk = 32_000 + 3 * 7919;
+        uint32 r;
+        while (r < 160) { this.trainOn(strong, r0, walk, r, 40, 0x0F0); r += 40; }
+        while (r < 560) {
+            this.trainOn(strong, (r / 40) % 2 == 0 ? g1a : g1b, walk, r, 40, 0x0F0);
+            r += 40;
+        }
+        while (r < 1360) {
+            uint256 i4 = (r / 40) % 4;
+            this.trainOn(strong, i4 == 0 ? g1a : (i4 == 1 ? g2a : (i4 == 2 ? g1b : g2b)), walk, r, 40, 0x0F0);
+            r += 40;
+        }
+        uint8[8] memory salts = [uint8(0x85), 0xBA, 0xC7, 0xD0, 0xD9, 0xE2, 0xEB, 0xF4];
+        for (uint256 d; d < 8; d++) {
+            uint256 trk = _buildLadder(uint8(6 + (d % 3)), salts[d], true);
+            for (uint32 a; a < 5; a++) {
+                console2.log("VAR draw/attempt/mean", d, a, _rotEval(strong, trk, 100 + uint32(d) * 10 + a));
+            }
+        }
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
     // ---- the measurement ---------------------------------------------------
 
     function test_shoot_arising() public {

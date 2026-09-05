@@ -818,6 +818,30 @@ tick loop.
    slow, hop-over fast). The measure-before-content discipline caught
    both before any W3/W4 content was authored.
 
+   **W3 DIAGNOSIS — THE PET IS BLIND TO ITS TARGETS (2026-09-05
+   overnight, finding #35, ShootingSim curriculum/calibration/variance
+   runs).** The composite-verb substrate works (fire arising 4/4,
+   movement preservation byte-exact — the S2.1 validation), and the
+   W3 rung ladder trains SOMETHING — but production-protocol evals
+   expose it: (1) fixed-seed holdout evals FLATTERED (0x85: 611 fixed
+   vs 888-965 rotating — the #32 lesson now applied to research
+   evals; all W3 evals must rotate seeds from here on); (2) per-draw
+   variance is real and bimodal by draw CLASS (0xEB consistently
+   mastered at 500-630 rotating; 0xBA consistently failed 957-1000);
+   (3) ROOT CAUSE: cone targets are NOT in the input — stateHash
+   observes adjacent/lookahead cells only, so a crate 2-3 out in the
+   cone is invisible; the legality mask offers the verb but the brain
+   cannot see why; it learns per-texture fire statistics, hence
+   draw-class dependence. FIX (S2.2, dispatched): feed engine-computed
+   cone-crate-at-range flags into the RESERVED world-channel input
+   columns 28-30 (the sensor ABI's designed extension point) for
+   kind-3 on canonical tracks; extend nnTrainMask to also train the
+   W1 rows of those columns during masked verb training — the star
+   never trained with cols 28-35 active (canonical tracks only), so
+   their W1 rows are frozen INIT noise, movement-irrelevant: training
+   them cannot move movement behavior anywhere. Then rerun the W3
+   ladder. Jump remains blocked on its own bug hunt (in flight).
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)
