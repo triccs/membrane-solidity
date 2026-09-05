@@ -152,9 +152,24 @@ contract QRaceEngine {
     uint8 internal constant CRATE = 0xF0;
     function isCrate(uint8 b) internal pure returns (bool) { return b == CRATE; }
 
-    /// P3 SHOOT (research/p3-staging.md S2): the nearest INTACT crate within
-    /// this many cells along the shooter's heading is destroyed; a wall blocks
-    /// the shot. v1 has no ammo/cooldown — a spent tick is the only cost.
+    /// P3 hurdle (research/p3-staging.md S2, owner 2026-09-05): JUMP's own tile,
+    /// as crates are FIRE's. Byte 0xE0 — all flag bits clear, high nibble 0xE
+    /// unused as a speed by any authored track; full-byte check BEFORE any
+    /// nibble interpretation, exactly like isCrate, so it cannot collide with
+    /// canonical tiles. Hurdles are NON-ENTERABLE for movement (wall-like
+    /// bounce), observe as WALL canonically, are NOT smashable/shootable (crates
+    /// own that; a hurdle blocks the fire scan like a wall), and are the ONLY
+    /// intermediate a JUMP may cross — walls stay absolute, authors can trust
+    /// containment forever. See TrackManager.HURDLE for the BFS jump edges.
+    uint8 internal constant HURDLE = 0xE0;
+    function isHurdle(uint8 b) internal pure returns (bool) { return b == HURDLE; }
+
+    /// P3 FIRE (research/p3-staging.md S2, owner 2026-09-05 FINAL): auto-aim
+    /// WITHIN THE VISIBILITY CONE. Fire destroys the nearest intact crate within
+    /// this many cells across the PRE-move heading axis plus both perpendiculars
+    /// — BACKWARD EXCLUDED (facing stays meaningful). Per-axis outward scan:
+    /// walls (and hurdles) block, smashed crates pass; nearest-by-range wins,
+    /// ties heading-first then left then right. v1 has no ammo/cooldown.
     uint8 internal constant SHOOT_RANGE = 3;
 
     // --- storage ---
@@ -333,6 +348,9 @@ contract QRaceEngine {
                                           // always shows the intact appearance;
                                           // raceStateHash flips SMASHED crates to
                                           // road below.
+                else if (isHurdle(b)) flag = 0; // P3: a hurdle observes as a WALL
+                                                // (non-enterable, never smashed —
+                                                // no overlay flip ever applies)
                 else if (b & F_WALL != 0) flag = 0;
                 else if (b & F_STICKY != 0) flag = 1;
                 else if (tileSpeed(b) >= DEFAULT_BOOST_SPEED) flag = 2;
@@ -505,7 +523,9 @@ contract QRaceEngine {
                     // P2: a crate emits column 0 either way (intact = wall = skip;
                     // smashed = speed-1 road = sp-1 = 0), so skip it. Crate-
                     // specific NN sense columns are S2 scope, not added here.
-                    if (!isCrate(b) && b & F_WALL == 0) {
+                    // P3: a hurdle is wall-like — skip it too (its 0xE speed
+                    // nibble must never leak into a tile-speed bucket).
+                    if (!isCrate(b) && !isHurdle(b) && b & F_WALL == 0) {
                         uint32 sp = tileSpeed(b); // 1..15
                         ext |= (sp >= 4 ? 3 : sp - 1) << uint32(i * 2);
                     }
@@ -579,25 +599,28 @@ contract QRaceEngine {
             // cache is 4-wide and does not fit a 9-wide row; correctness over the
             // gas micro-opt, per the S2 build spec. No unseen branch (the net has
             // an opinion everywhere). Selection mirrors the kind-1/2 path with
-            // 9-wide tie-break/explore. Only kind-3 cars can ever return 4..8.
+            // 9-wide tie-break/explore, RESTRICTED to the per-decision legal set
+            // (legalMask9): quantization span, greedy scan, and explore draw all
+            // ignore illegal verbs. Only kind-3 cars can ever return 4..8.
+            uint16 legal = legalMask9(s, carIdx);
             uint32 ext9 = nnObserve(s, carIdx);
             uint256[] memory active9 = QBrainLib.activeFrom(hash, ext9);
             int256[9] memory qu9;
             int256[16] memory hh9;
             QBrainLib.forwardMLP9(car.model, active9, qu9, hh9);
-            int8[9] memory q9 = QBrainLib.toQRow9(qu9);
+            int8[9] memory q9 = QBrainLib.toQRow9(qu9, legal);
             if (s.cfg.training) {
-                if (s.cfg.epsPct == 0) return bestTie9(q9, seed);
+                if (s.cfg.epsPct == 0) return bestTie9(q9, seed, legal);
                 if (s.cfg.decay && s.tick > 0 && s.cfg.maxTicks > 0) {
                     uint32 cur = uint32(s.cfg.epsPct)
                         - (uint32(s.cfg.epsPct - 1) * uint32(s.tick)) / uint32(s.cfg.maxTicks);
-                    return epsPick9(q9, seed, cur, 3);
+                    return epsPick9(q9, seed, cur, 3, legal);
                 }
-                return epsPick9(q9, seed, s.cfg.epsPct, 2);
+                return epsPick9(q9, seed, s.cfg.epsPct, 2, legal);
             }
             uint8 eps9 = carIdx < s.cfg.raceEps.length ? s.cfg.raceEps[carIdx] : 0;
-            if (eps9 > 0) return epsPick9(q9, seed, eps9, 2);
-            return bestTie9(q9, seed);
+            if (eps9 > 0) return epsPick9(q9, seed, eps9, 2, legal);
+            return bestTie9(q9, seed, legal);
         }
 
         int8[4] memory q;
@@ -675,21 +698,134 @@ contract QRaceEngine {
         return ties[pseudoRandom(seed, uint32(count))];
     }
 
-    /// kind-3 (9-action) twins of epsPick/bestTie. Explore draws over 9 actions
-    /// so strafe-fire (4-7) and JUMP (8) are reachable; tie-break is identical.
-    function epsPick9(int8[9] memory q, uint32 seed, uint32 threshold, uint32 tieOff) internal pure returns (uint8) {
-        unchecked {
-            if (pseudoRandom(seed, 100) < threshold) return uint8(pseudoRandom(seed + 1, 9));
-            return bestTie9(q, seed + tieOff);
+    /// The car-frame perpendiculars of a heading (dirDelta order U D L R).
+    /// With screen y growing DOWN: facing U -> left is L; facing D -> left is R;
+    /// facing L -> left is D; facing R -> left is U. rightOf mirrors it.
+    function leftOf(uint8 heading) internal pure returns (uint8) {
+        if (heading == 0) return 2; // facing U -> left is L
+        if (heading == 1) return 3; // facing D -> left is R
+        if (heading == 2) return 1; // facing L -> left is D
+        return 0;                   // facing R -> left is U
+    }
+    function rightOf(uint8 heading) internal pure returns (uint8) {
+        if (heading == 0) return 3; // facing U -> right is R
+        if (heading == 1) return 2; // facing D -> right is L
+        if (heading == 2) return 0; // facing L -> right is U
+        return 1;                   // facing R -> right is D
+    }
+
+    /// P3 FIRE auto-aim (owner 2026-09-05 FINAL): the cone target — the nearest
+    /// intact crate within SHOOT_RANGE across the PRE-move heading axis and both
+    /// perpendiculars (BACKWARD EXCLUDED). Per-axis outward scan: walls and
+    /// hurdles block, smashed crates pass. Nearest-by-range wins; ties break
+    /// heading-first then left then right (the axis loop order). Shared verbatim
+    /// by fire LEGALITY (found == fire legal) and fire RESOLUTION (cell = the
+    /// crate destroyed), so a legal fire always lands. No-op scan (found=false)
+    /// on crate-free tracks — crateIntact is empty and every cell fails the
+    /// intact check.
+    function coneTarget(Sim memory s, int32 x, int32 y, uint8 heading)
+        internal pure returns (bool found, uint256 cell)
+    {
+        if (s.crateIntact.length == 0) return (false, 0);
+        uint8[3] memory axes = [heading, leftOf(heading), rightOf(heading)];
+        uint32 bestRng = type(uint32).max;
+        for (uint256 a; a < 3; a++) {
+            (int32 dx, int32 dy) = dirDelta(axes[a]);
+            for (uint32 rng = 1; rng <= SHOOT_RANGE && rng < bestRng; rng++) {
+                int32 tx = x + dx * int32(rng);
+                int32 ty = y + dy * int32(rng);
+                if (!inBounds(s.trk, tx, ty)) break;
+                uint256 c = uint256(int256(ty)) * s.trk.w + uint256(int256(tx));
+                uint8 b = uint8(s.trk.tiles[c]);
+                if (isCrate(b)) {
+                    if (uint8(s.crateIntact[c]) != 0) {
+                        // strictly-nearer wins; an equal range keeps the earlier
+                        // (higher-priority) axis via the rng < bestRng loop bound
+                        found = true; cell = c; bestRng = rng;
+                        break;
+                    }
+                    // smashed crate = road; the shot passes through
+                } else if (b & F_WALL != 0 || isHurdle(b)) {
+                    break; // walls and hurdles block the shot
+                }
+            }
         }
     }
 
-    function bestTie9(int8[9] memory q, uint32 seed) internal pure returns (uint8) {
+    /// LEGAL-ACTION MASK for a kind-3 decision (ShootingSim fix, 2026-09-05).
+    /// Measured failure without it: after masked fire-column training (0x0F0),
+    /// promoted children degraded 343-657 -> 896-911 on plain unseen ladders —
+    /// strafe-fire columns carry their own move direction, so once trained in
+    /// crate contexts they COMPETE in the 9-wide argmax on crate-free tracks and
+    /// misroute the pet (freezing columns 0-3 protects weights, not behavior).
+    /// And fire never learned its task (eval ~1000): exploration was diluted
+    /// across always-legal-but-usually-pointless fires.
+    /// Legality, computed per decision (<= 3 axis scans + 1 landing check, the
+    /// same scans the tick-loop resolution runs):
+    ///   bits 0-3  movement: ALWAYS legal.
+    ///   bits 4-7  fire verbs: legal iff the VISIBILITY CONE holds an intact
+    ///             crate in range (coneTarget found) — auto-aim, so the fire
+    ///             decision is binary and a legal fire always lands.
+    ///   bit 8     JUMP: legal iff the intermediate cell along heading is a
+    ///             HURDLE and the 2-cell landing is in-bounds and not
+    ///             wall/intact-crate/hurdle. Jump is the HURDLE verb (owner
+    ///             2026-09-05): each verb owns a tile — FIRE<->crates,
+    ///             JUMP<->hurdles — and the mask reads off the tile.
+    /// Consequence: on plain lines (no crate in cone, no hurdle ahead) the legal
+    /// set is exactly movement, so a promoted pet's behavior IS its movement
+    /// policy; on gauntlet tracks, fire/jump exploration concentrates where the
+    /// verbs actually apply.
+    function legalMask9(Sim memory s, uint256 carIdx) internal pure returns (uint16 mask) {
+        Car memory car = s.cars[carIdx];
+        mask = 0x000F; // movement always legal
+        (bool fireable,) = coneTarget(s, car.x, car.y, car.heading);
+        if (fireable) mask |= 0x00F0;
+        // JUMP 8: hurdle intermediate + valid landing
+        (int32 dx, int32 dy) = dirDelta(car.heading);
+        int32 jx = car.x + dx * 2;
+        int32 jy = car.y + dy * 2;
+        if (inBounds(s.trk, jx, jy)) {
+            // landing in-bounds on a straight line => the intermediate is too
+            uint256 icell = uint256(int256(car.y + dy)) * s.trk.w + uint256(int256(car.x + dx));
+            if (isHurdle(uint8(s.trk.tiles[icell]))) {
+                uint256 jcell = uint256(int256(jy)) * s.trk.w + uint256(int256(jx));
+                uint8 jb = uint8(s.trk.tiles[jcell]);
+                bool intactCrate =
+                    isCrate(jb) && s.crateIntact.length != 0 && uint8(s.crateIntact[jcell]) != 0;
+                if (jb & F_WALL == 0 && !isHurdle(jb) && !intactCrate) mask |= 0x0100;
+            }
+        }
+    }
+
+    /// kind-3 (9-action) twins of epsPick/bestTie, restricted to the LEGAL set:
+    /// greedy scans only legal columns, and the explore draw is UNIFORM OVER THE
+    /// LEGAL SET (not over 9), so exploration mass never leaks into un-takeable
+    /// verbs. Movement is always legal, so the set is never empty.
+    function epsPick9(int8[9] memory q, uint32 seed, uint32 threshold, uint32 tieOff, uint16 legal)
+        internal pure returns (uint8)
+    {
+        unchecked {
+            if (pseudoRandom(seed, 100) < threshold) {
+                uint256 n;
+                for (uint256 i; i < 9; i++) if (legal & (uint16(1) << i) != 0) n++;
+                uint256 r = pseudoRandom(seed + 1, uint32(n));
+                for (uint256 i; i < 9; i++) {
+                    if (legal & (uint16(1) << i) == 0) continue;
+                    if (r == 0) return uint8(i);
+                    r--;
+                }
+            }
+            return bestTie9(q, seed + tieOff, legal);
+        }
+    }
+
+    function bestTie9(int8[9] memory q, uint32 seed, uint16 legal) internal pure returns (uint8) {
         uint8[9] memory ties;
-        uint256 count = 1;
-        int8 best = q[0];
-        for (uint256 i = 1; i < 9; i++) {
-            if (q[i] > best) { best = q[i]; ties[0] = uint8(i); count = 1; }
+        uint256 count;
+        int8 best;
+        for (uint256 i; i < 9; i++) {
+            if (legal & (uint16(1) << i) == 0) continue;
+            if (count == 0 || q[i] > best) { best = q[i]; ties[0] = uint8(i); count = 1; }
             else if (q[i] == best) ties[count++] = uint8(i);
         }
         if (count == 1) return ties[0];
@@ -717,9 +853,16 @@ contract QRaceEngine {
             if (nx < 0) nx = 0; if (ny < 0) ny = 0;
             if (nx >= int32(uint32(t.w))) nx = int32(uint32(t.w)) - 1;
             if (ny >= int32(uint32(t.h))) ny = int32(uint32(t.h)) - 1;
-            if (tileByte(t, nx, ny) & F_WALL != 0) { nx = x; ny = y; }
-        } else if (tileByte(t, nx, ny) & F_WALL != 0) {
-            hitWall = true; nx = x; ny = y;
+            uint8 cb = tileByte(t, nx, ny);
+            if (cb & F_WALL != 0 || isHurdle(cb)) { nx = x; ny = y; }
+        } else {
+            uint8 db = tileByte(t, nx, ny);
+            // P3: a hurdle is NON-ENTERABLE for movement — wall-like bounce
+            // (only JUMP crosses it, and only as the intermediate cell). No
+            // existing track contains 0xE0, so legacy movement is byte-exact.
+            if (db & F_WALL != 0 || isHurdle(db)) {
+                hitWall = true; nx = x; ny = y;
+            }
         }
     }
 
@@ -992,50 +1135,48 @@ contract QRaceEngine {
             actions[i] = act;
             car.lastAction = act;
             if (act == 8) {
-                // P3 JUMP (kind-3 only): hop EXACTLY 2 cells along heading (speed
-                // does not scale it; heading is NOT changed — jump is exclusive).
-                // The INTERMEDIATE cell is ignored (may be wall/crate — hop
-                // over). The DESTINATION must be in-bounds and not wall/intact-
-                // crate, else the jump bounces (hitWall semantics, no move).
+                // P3 JUMP (kind-3 only, the HURDLE verb): hop EXACTLY 2 cells
+                // along heading (speed does not scale it; heading unchanged —
+                // jump is exclusive). The INTERMEDIATE cell must be a HURDLE to
+                // cross — walls stay absolute, a wall intermediate bounces
+                // (hitWall). The DESTINATION must be in-bounds and not wall/
+                // intact-crate/hurdle, else the jump bounces. Selection can only
+                // pick a legal jump (legalMask9 checks the same conditions), so
+                // the bounce path is defense-in-depth.
                 nxA[i] = car.x; nyA[i] = car.y;
                 (int32 hdx, int32 hdy) = dirDelta(car.heading);
                 int32 jx = car.x + hdx * 2;
                 int32 jy = car.y + hdy * 2;
                 bool ok = inBounds(s.trk, jx, jy);
                 if (ok) {
+                    uint256 icell =
+                        uint256(int256(car.y + hdy)) * s.trk.w + uint256(int256(car.x + hdx));
+                    if (!isHurdle(uint8(s.trk.tiles[icell]))) ok = false; // hurdle-or-bounce
+                }
+                if (ok) {
                     uint256 cell = uint256(int256(jy)) * s.trk.w + uint256(int256(jx));
                     uint8 b = uint8(s.trk.tiles[cell]);
                     bool intactCrate =
                         isCrate(b) && s.crateIntact.length != 0 && uint8(s.crateIntact[cell]) != 0;
-                    if (b & F_WALL != 0 || intactCrate) ok = false;
+                    if (b & F_WALL != 0 || isHurdle(b) || intactCrate) ok = false;
                 }
                 if (ok) { nxA[i] = jx; nyA[i] = jy; }
                 else { hwA[i] = true; } // bounce
             } else {
-                // Movement (0-3) OR strafe-fire (4-7): a COMPOSITE verb. For
-                // strafe-fire, the FIRE resolves FIRST along the PRE-move heading
-                // (destroy the nearest intact crate within SHOOT_RANGE; a wall
-                // stops the shot; shooter gets the crateSmash bit; smash lands
-                // next tick via the deferred smashCells path). Firing is never a
-                // lost tick — the move still happens even if the fire is wasted.
+                // Movement (0-3) OR move-and-fire (4-7): a COMPOSITE verb. For
+                // 4-7, the FIRE resolves FIRST via cone auto-aim on the PRE-move
+                // heading (coneTarget: nearest intact crate across heading +
+                // perpendiculars, backward excluded; walls/hurdles block; ties
+                // heading-first then left then right). The shooter gets the
+                // crateSmash bit and the smash lands next tick via the deferred
+                // smashCells path. Firing is never a lost tick — the move still
+                // happens (selection only offers fire when a target exists, so a
+                // fire always lands; the found-check is defense-in-depth).
                 if (act >= 4) {
-                    (int32 fdx, int32 fdy) = dirDelta(car.heading); // PRE-move heading
-                    for (uint32 rng = 1; rng <= SHOOT_RANGE; rng++) {
-                        int32 tx = car.x + fdx * int32(rng);
-                        int32 ty = car.y + fdy * int32(rng);
-                        if (!inBounds(s.trk, tx, ty)) break;
-                        uint256 fcell = uint256(int256(ty)) * s.trk.w + uint256(int256(tx));
-                        uint8 fb = uint8(s.trk.tiles[fcell]);
-                        if (isCrate(fb)) {
-                            if (s.crateIntact.length != 0 && uint8(s.crateIntact[fcell]) != 0) {
-                                car.crateSmash = true;
-                                smashCells[smashLen++] = fcell;
-                                break; // nearest intact crate consumed the shot
-                            }
-                            // else: smashed crate == road, shot continues
-                        } else if (fb & F_WALL != 0) {
-                            break; // wall blocks the shot
-                        }
+                    (bool fireHit, uint256 fcell) = coneTarget(s, car.x, car.y, car.heading);
+                    if (fireHit) {
+                        car.crateSmash = true;
+                        smashCells[smashLen++] = fcell;
                     }
                 }
                 // THEN move d (d == act for movement; act-4 for strafe-fire). The
@@ -1575,6 +1716,9 @@ contract QRaceEngine {
 
     /// kind-3 twin of nnQRow: the 9-action Q row (movement + strafe-fire + JUMP)
     /// for one observation — brain-viewer read path and the S2 kernel probe.
+    /// A pure REPRESENTATION view: quantized over all 9 columns (full legal
+    /// mask). In-race selection additionally applies legalMask9, which this
+    /// position-free view cannot compute.
     function nnQRow9(uint256 carId, uint32 hash) external view returns (int8[9] memory) {
         require(brainKind[carId] == 3, "not kind3");
         int256[] memory m = QBrainLib.load(nnW[carId], 3);
@@ -1582,7 +1726,7 @@ contract QRaceEngine {
         int256[9] memory qu;
         int256[16] memory hh;
         QBrainLib.forwardMLP9(m, active, qu, hh);
-        return QBrainLib.toQRow9(qu);
+        return QBrainLib.toQRow9(qu, 0x1FF);
     }
 
     /// Breed a child brain from two parents — the Ghost-pack "molt" primitive,

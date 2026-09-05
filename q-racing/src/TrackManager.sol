@@ -27,6 +27,21 @@ contract TrackManager {
     /// which is what it becomes once smashed at race time.
     uint8 internal constant CRATE = 0xF0;
 
+    /// P3 hurdle (research/p3-staging.md S2, owner 2026-09-05): the JUMPABLE
+    /// obstacle — JUMP's own tile, as crates are SHOOT's. Byte 0xE0: all four
+    /// flag bits clear (so no flag-driven path fires on it) and high nibble 0xE,
+    /// a speed value no authored track uses — it cannot collide with any
+    /// canonical tile (wall/goo/finish/start all set a low-nibble bit; boost is
+    /// tileSpeed>=3 but isHurdle is a FULL-BYTE check tested before any nibble
+    /// interpretation, exactly like isCrate/0xF0). Hurdle cells are
+    /// NON-ENTERABLE for movement (wall-like bounce) and observe as WALL, but
+    /// the BFS below gains JUMP EDGES over them (A -> over H -> B, collinear),
+    /// so a jump-required track VALIDATES and its progress map routes through
+    /// the hurdle line. No existing track contains 0xE0, so every existing
+    /// track's validation/par/progress bytes are unchanged automatically.
+    uint8 internal constant HURDLE = 0xE0;
+    function isHurdle(uint8 b) internal pure returns (bool) { return b == HURDLE; }
+
     /// Hard ceiling on a track's cell count (w*h). MEASURED basis
     /// (script/GasProbe.s.sol, test/GasCeiling.t.sol): track size is dominated
     /// NOT by the race (a realistic cold 4-car race is ~13M and stays roughly
@@ -94,11 +109,29 @@ contract TrackManager {
             uint16 nd = dist[cur] + 1;
             // U D L R, same DIRS order as the engine
             for (uint256 k; k < 4; k++) {
-                int256 nx = int256(cx); int256 ny = int256(cy);
-                if (k == 0) ny--; else if (k == 1) ny++; else if (k == 2) nx--; else nx++;
+                int256 dx; int256 dy;
+                if (k == 0) dy = -1; else if (k == 1) dy = 1; else if (k == 2) dx = -1; else dx = 1;
+                int256 nx = int256(cx) + dx; int256 ny = int256(cy) + dy;
                 if (nx < 0 || ny < 0 || nx >= int256(uint256(w)) || ny >= int256(uint256(h))) continue;
                 uint256 ni = uint256(ny) * w + uint256(nx);
-                if (uint8(tiles[ni]) & F_WALL != 0 || dist[ni] != type(uint16).max) continue;
+                uint8 nb = uint8(tiles[ni]);
+                // P3: a HURDLE is non-enterable (wall-like) for stepping, but a
+                // JUMP EDGE crosses it — the collinear cell 2 out is reachable in
+                // one tick if it is in-bounds and itself passable. A jump is
+                // symmetric over the hurdle, so the reverse traversal this
+                // finish-rooted BFS performs is exact. Hurdle-free tracks take
+                // neither branch and their dist/progress bytes are unchanged.
+                if (isHurdle(nb)) {
+                    int256 jx = int256(cx) + dx * 2; int256 jy = int256(cy) + dy * 2;
+                    if (jx < 0 || jy < 0 || jx >= int256(uint256(w)) || jy >= int256(uint256(h))) continue;
+                    uint256 ji = uint256(jy) * w + uint256(jx);
+                    uint8 jb = uint8(tiles[ji]);
+                    if (jb & F_WALL != 0 || isHurdle(jb) || dist[ji] != type(uint16).max) continue;
+                    dist[ji] = nd;
+                    queue[tail++] = uint16(ji);
+                    continue;
+                }
+                if (nb & F_WALL != 0 || dist[ni] != type(uint16).max) continue;
                 dist[ni] = nd;
                 queue[tail++] = uint16(ni);
             }

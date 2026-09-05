@@ -9,17 +9,23 @@ import {TrackData} from "../script/TrackData.sol";
 import {ReplayLog} from "./ReplayLog.sol";
 
 /// P3 STAGE 2 (research/p3-staging.md S2): brain kind 3 — an OUT=9 COMPOSITE-verb
-/// MLP (actions 0-3 move d; 4-7 STRAFE-FIRE = fire along the pre-move heading THEN
-/// move d=a-4; 8 = JUMP along heading), the PROMOTE op, and the per-action-column
-/// nnTrainMask. Covers, in order:
+/// MLP (actions 0-3 move d; 4-7 move-and-FIRE with cone auto-aim on the pre-move
+/// heading, then move d=a-4; 8 = JUMP over a HURDLE along heading), the PROMOTE
+/// op, the per-action-column nnTrainMask, and per-decision LEGAL-ACTION masking.
+/// Covers, in order:
 ///   (a) forwardMLP9 kernel parity on a hand-set weight pattern;
 ///   (b) PROMOTE preserves movement q (hence argmax) EXACTLY, new columns zero;
 ///   (c) nnTrainMask 0x0F0 trains only fire columns, W1/movement/JUMP frozen;
 ///   (d) STRAFE-FIRE resolves along the PRE-move heading while moving perpendicular
-///       (fire down + move left), blocked by walls, and wasted (but not lost) when
-///       empty;
-///   (e) JUMP hops a blocker to a road destination and bounces on a wall;
-///   (f) a fresh kind-3 pet completes a training race on a crate track.
+///       (fire down + move left); fire is ILLEGAL — never chosen — when a wall
+///       blocks the scan or no crate is in range (legal-action masking, the
+///       ShootingSim fix 2026-09-05);
+///   (e) JUMP hops a blocker to a road destination; a wall landing makes JUMP
+///       illegal (never chosen, so it can never bounce);
+///   (f) LEGALITY LOCK: a promoted child's greedy trajectory on a plain track
+///       equals its kind-2 parent's, and masked fire-column training cannot
+///       change plain-track behavior (byte-identical replay);
+///   (g) a fresh kind-3 pet completes a training race on a crate track.
 contract Kind3Test is Test {
     TrackManager tm;
     QRaceEngine engine;
@@ -45,10 +51,13 @@ contract Kind3Test is Test {
 
     // ---------------------------------------------------------------- helpers
 
+    uint8 constant HURDLE = 0xE0;
+
     function ch(bytes1 c) internal pure returns (uint8 v) {
         if (c == "#") v = 0x11; else if (c == ".") v = 0x10;
         else if (c == "S") v = 0x18; else if (c == "F") v = 0x14;
         else if (c == "C") v = CRATE;
+        else if (c == "H") v = HURDLE;
         else v = 0x00;
     }
 
@@ -94,6 +103,20 @@ contract Kind3Test is Test {
         for (uint256 j; j < HID; j++) {
             poke(w, OFF9_B1 + j, 1 * SUB); // b1[j] = 1.0 -> h[j] = 1.0 (leaky ReLU passes)
             poke(w, OFF9_W2 + j * OUT9 + col, 8 * SUB); // dominant column
+        }
+        engine.setNNBrainWeights(id, w);
+    }
+
+    /// Variant with a deterministic FALLBACK: primary column dominates whenever
+    /// legal; when the legality mask excludes it, the strictly-second `fallback`
+    /// column wins (no coin-flip wandering in legality tests).
+    function installBrainWithFallback(uint256 id, uint8 primary, uint8 backup) internal {
+        engine.setBrainKind(id, 3, 1);
+        uint256[] memory w = new uint256[](MLP9_WORDS);
+        for (uint256 j; j < HID; j++) {
+            poke(w, OFF9_B1 + j, 1 * SUB);
+            poke(w, OFF9_W2 + j * OUT9 + primary, 8 * SUB);
+            poke(w, OFF9_W2 + j * OUT9 + backup, 4 * SUB);
         }
         engine.setNNBrainWeights(id, w);
     }
@@ -217,10 +240,13 @@ contract Kind3Test is Test {
 
     /// Training a kind-3 brain with mask 0x0F0 (strafe-fire columns 4-7) trains
     /// ONLY a fire column: W1, b1, the movement columns (0-3), and the JUMP
-    /// column (8) stay byte-identical, while the fired column changes.
+    /// column (8) stay byte-identical, while the fired column changes. Uses the
+    /// DESCENDING crate corridor: the crate lies along the initial down heading,
+    /// so fire is LEGAL at the start line (the ascending corridor's crate is
+    /// behind a wall from the start heading and fire would never be selectable).
     function test_nnTrainMask_fire_only_freezes_the_rest() public {
         uint256 id = uint256(keccak256("mask-car"));
-        uint256 trk = crateCorridor();
+        uint256 trk = crateCorridorDown();
         installConstBrain(id, 5); // always action 5 = fire (down) + move down
 
         (, uint256[] memory before) = engine.getNNBrain(id);
@@ -230,7 +256,7 @@ contract Kind3Test is Test {
         for (uint32 s; s < 5; s++) {
             QRaceEngine.RaceCfg memory cfg;
             cfg.training = true;
-            cfg.epsPct = 0; // pure greedy -> every action is 5 (a strafe-fire verb)
+            cfg.epsPct = 0; // pure greedy -> action 5 whenever fire is legal
             cfg.raceEps = new uint8[](0);
             cfg.seed = 700 + s;
             cfg.nnTrainMask = 0x0F0; // the four strafe-fire columns only
@@ -301,68 +327,282 @@ contract Kind3Test is Test {
         assertEq(smashCount(pbp), 1, "exactly one crate destroyed");
     }
 
-    function test_strafe_fire_blocked_by_wall() public {
+    /// LEGALITY: a wall blocks the fire scan, so every fire verb is ILLEGAL and
+    /// never chosen — even by a brain whose argmax WANTS to fire. The crate
+    /// behind the wall survives and only movement actions appear in the replay.
+    function test_fire_illegal_when_wall_blocks_scan() public {
         uint256 id = uint256(keccak256("strafe-wall"));
         installConstBrain(id, 6);
         bytes memory pbp = race(strafeWallTrack(), id, 22);
         assertEq(smashCount(pbp), 0, "a wall blocks the shot; the crate survives");
+        for (uint256 t = 1; t < pbp.length / 3; t++) {
+            assertLt(uint8(pbp[t * 3 + 2]) >> 4, 4, "illegal fire must never be chosen");
+        }
     }
 
-    function test_strafe_fire_wasted_but_move_still_happens() public {
+    /// LEGALITY: no crate in range = fire illegal — exploration/argmax never
+    /// waste a tick on a pointless fire (the ShootingSim explore-dilution fix).
+    function test_fire_illegal_without_crate_in_range() public {
         uint256 id = uint256(keccak256("strafe-empty"));
         installConstBrain(id, 6);
         bytes memory pbp = race(strafeEmptyTrack(), id, 33);
-        assertEq(smashCount(pbp), 0, "no crate in range -> nothing smashed");
-        // the move still happened (firing is never a lost tick): car strafed left
-        assertEq(uint8(pbp[1 * 3 + 2]) >> 4, 6, "tick 1 action is strafe-fire-left");
-        assertEq(uint8(pbp[1 * 3]), 0, "wasted fire still moves the car left");
+        assertEq(smashCount(pbp), 0, "nothing to smash");
+        for (uint256 t = 1; t < pbp.length / 3; t++) {
+            assertLt(uint8(pbp[t * 3 + 2]) >> 4, 4, "fire must be illegal on a crate-free line");
+        }
+    }
+
+    // ------------------------------------------------ (d2) CONE-FIRE auto-aim
+
+    /// CONE: a crate PERPENDICULAR to the heading is auto-aimed. Car faces down,
+    /// the crate sits to the WEST at range 1; the fire verb (fire + move down)
+    /// destroys it while the car moves down — the cone covers both
+    /// perpendiculars, not just the heading axis.
+    function test_cone_fire_hits_perpendicular_crate() public {
+        uint256 id = uint256(keccak256("cone-perp"));
+        installBrainWithFallback(id, 5, 1); // fire+down when legal, else down
+        // C(0,1) S(1,1); corridor down (1,2),(1,3); F(1,4)
+        uint256 trk = tm.addTrack(3, 6, build(["###", "CS#", "#.#", "#.#", "#F#", "###"]));
+        bytes memory pbp = race(trk, id, 66);
+        assertEq(uint8(pbp[1 * 3 + 2]) >> 4, 5, "tick 1 fires (perpendicular target)");
+        assertEq(uint8(pbp[1 * 3 + 2]) & 8, 8, "perpendicular crate smashed");
+        assertEq(uint8(pbp[1 * 3 + 1]), 2, "car moved down concurrently");
+        assertEq(smashCount(pbp), 1, "exactly one smash");
+    }
+
+    /// CONE: BACKWARD IS EXCLUDED. The only crate sits directly BEHIND the
+    /// heading (car faces down, crate above) — fire is illegal every tick, the
+    /// car just drives to the finish and the crate survives.
+    function test_cone_fire_excludes_backward() public {
+        uint256 id = uint256(keccak256("cone-back"));
+        installBrainWithFallback(id, 5, 1); // would fire if it ever became legal
+        // C(1,1) above S(1,2); corridor down; F(1,4)
+        uint256 trk = tm.addTrack(3, 6, build(["###", "#C#", "#S#", "#.#", "#F#", "###"]));
+        bytes memory pbp = race(trk, id, 77);
+        assertEq(smashCount(pbp), 0, "the crate behind must survive");
+        for (uint256 t = 1; t < pbp.length / 3; t++) {
+            assertLt(uint8(pbp[t * 3 + 2]) >> 4, 4, "fire illegal: only target is backward");
+        }
+        // the car still finished (deterministic down fallback)
+        assertEq(uint8(pbp[(pbp.length / 3 - 1) * 3 + 2]) & 1, 1, "finished");
+    }
+
+    /// CONE tie-break: heading axis wins over a perpendicular at equal range.
+    /// Two crates at range 1 — (1,2) on the heading axis (down), (0,1)
+    /// perpendicular. Tick 1 must destroy the HEADING crate: the move-down is
+    /// then blocked by that same (still-intact-this-tick) crate cell, which
+    /// contact-smashes the SAME cell — so on tick 2 the perpendicular crate is
+    /// STILL there and fire is legal again (nibble 5). Had the tie gone to the
+    /// perpendicular crate, tick 1 would have cleared BOTH cells (fire kills
+    /// (0,1), the blocked move contact-smashes (1,2)) and tick 2 would be a
+    /// plain move (nibble 1) with only one smash flag in the replay.
+    function test_cone_fire_tie_prefers_heading_axis() public {
+        uint256 id = uint256(keccak256("cone-tie"));
+        installBrainWithFallback(id, 5, 1);
+        // C(0,1) S(1,1) / C(1,2) / F(1,3)
+        uint256 trk = tm.addTrack(3, 6, build(["###", "CS#", "#C#", "#F#", "###", "###"]));
+        bytes memory pbp = race(trk, id, 88);
+        assertEq(uint8(pbp[1 * 3 + 2]) >> 4, 5, "tick 1 fires");
+        assertEq(uint8(pbp[1 * 3 + 2]) & 8, 8, "tick 1 smashes (heading crate + blocked move)");
+        assertEq(uint8(pbp[1 * 3]), 1, "move blocked by the heading crate cell");
+        assertEq(uint8(pbp[1 * 3 + 1]), 1, "still at the start after tick 1");
+        assertEq(uint8(pbp[2 * 3 + 2]) >> 4, 5, "tick 2 fires again: perpendicular crate remains");
+        assertEq(smashCount(pbp), 2, "both crates die across two fire ticks, not one");
     }
 
     // --------------------------------------------------------------- (e) JUMP
 
-    /// crate blocker at the intermediate cell, road at the 2-cell destination
+    /// HURDLE at the intermediate cell, the FINISH at the 2-cell landing
+    /// (landing on F ends the race at once, keeping the physics assertion clean
+    /// of the post-jump ticks). Owner 2026-09-05: jump crosses HURDLES ONLY.
     function jumpHopTrack() internal returns (uint256) {
-        // S(1,1) -> over C(1,2) -> land (1,3) road, F(1,4)
-        return tm.addTrack(3, 6, build(["###", "#S#", "#C#", "#.#", "#F#", "###"]));
+        // S(1,1) -> over H(1,2) -> land F(1,3). Validates ONLY via the BFS jump
+        // edge (the hurdle is non-enterable), so addTrack succeeding here also
+        // covers the jump-edge reachability path.
+        return tm.addTrack(3, 6, build(["###", "#S#", "#H#", "#F#", "#.#", "###"]));
     }
 
-    /// wall at the 2-cell destination -> the jump bounces
+    /// wall at the 2-cell destination -> the jump is illegal
     function jumpWallTrack() internal returns (uint256) {
-        // S(1,1), F(2,1); dest (1,3) is a wall
+        // S(1,1), F(2,1); intermediate (1,2) is road and dest (1,3) is a wall;
+        // no hurdle anywhere => jump illegal at every cell
         return tm.addTrack(3, 6, build(["###", "#SF", "#.#", "###", "###", "###"]));
     }
 
-    function test_jump_hops_blocker_to_road_destination() public {
+    function test_jump_hops_hurdle_to_road_destination() public {
         uint256 id = uint256(keccak256("jump-hop"));
         installConstBrain(id, 8); // always JUMP, heading down (jump never turns)
         bytes memory pbp = race(jumpHopTrack(), id, 44);
         assertEq(uint8(pbp[1 * 3 + 2]) >> 4, 8, "tick 1 action is JUMP");
         assertEq(uint8(pbp[1 * 3]), 1, "landed x");
-        assertEq(uint8(pbp[1 * 3 + 1]), 3, "hopped 2 cells to y=3");
-        assertEq(uint8(pbp[1 * 3 + 2]) & 8, 0, "hopped crate is not smashed");
+        assertEq(uint8(pbp[1 * 3 + 1]), 3, "hopped 2 cells to y=3 (the finish)");
+        assertEq(uint8(pbp[1 * 3 + 2]) & 1, 1, "landing on F finishes");
         assertEq(uint8(pbp[1 * 3 + 2]) & 4, 0, "a successful hop is not a wall bounce");
         for (uint256 t; t < pbp.length / 3; t++) {
-            assertFalse(uint8(pbp[t * 3]) == 1 && uint8(pbp[t * 3 + 1]) == 2, "never on the hopped cell");
-            assertEq(uint8(pbp[t * 3 + 2]) & 8, 0, "no crate ever smashed by a jump");
+            assertFalse(uint8(pbp[t * 3]) == 1 && uint8(pbp[t * 3 + 1]) == 2, "never on the hurdle cell");
+            assertEq(uint8(pbp[t * 3 + 2]) & 8, 0, "a jump never smashes anything");
         }
     }
 
-    function test_jump_bounces_on_wall_destination() public {
+    /// LEGALITY: jump is the HURDLE verb. A road intermediate with a wall
+    /// landing (track 1) and a CRATE intermediate (track 2 — the pre-ruling
+    /// hop-over-crate is now out) are both illegal: never chosen.
+    function test_jump_legal_only_over_hurdles() public {
         uint256 id = uint256(keccak256("jump-wall"));
         installConstBrain(id, 8);
         bytes memory pbp = race(jumpWallTrack(), id, 55);
-        assertEq(uint8(pbp[1 * 3 + 2]) >> 4, 8, "tick 1 action is JUMP");
-        assertEq(uint8(pbp[1 * 3]), 1, "x unchanged (bounce)");
-        assertEq(uint8(pbp[1 * 3 + 1]), 1, "y unchanged (bounce)");
-        assertEq(uint8(pbp[1 * 3 + 2]) & 4, 4, "a wall-destination jump bounces (hitWall)");
+        for (uint256 t = 1; t < pbp.length / 3; t++) {
+            assertTrue(uint8(pbp[t * 3 + 2]) >> 4 != 8, "no-hurdle jump must never be chosen");
+        }
+        // crate intermediate: the car must contact-smash through, never jump
+        uint256 id2 = uint256(keccak256("jump-crate"));
+        installBrainWithFallback(id2, 8, 1); // jump if ever legal, else move down
+        uint256 trk2 = tm.addTrack(3, 6, build(["###", "#S#", "#C#", "#F#", "#.#", "###"]));
+        bytes memory pbp2 = race(trk2, id2, 56);
+        bool smashed;
+        for (uint256 t = 1; t < pbp2.length / 3; t++) {
+            assertTrue(uint8(pbp2[t * 3 + 2]) >> 4 != 8, "crate intermediate: jump illegal");
+            if (uint8(pbp2[t * 3 + 2]) & 8 != 0) smashed = true;
+        }
+        assertTrue(smashed, "the car got through by contact-smash, not by jumping");
     }
 
-    // -------------------------------------------------------- (f) integration
+    /// A JUMP-REQUIRED track (the only route crosses a hurdle line) VALIDATES —
+    /// that's the point of the BFS jump edges — and a kind-3 pet with a trained
+    /// jump column finishes it, while a movement-only tabular pet cannot (the
+    /// hurdle bounces every approach; it never reaches the finish).
+    function test_jump_required_track_validates_kind3_passes_tabular_cannot() public {
+        // S(1,1) / H(1,2) / F(1,3): no walkable route at all
+        uint256 trk = tm.addTrack(3, 6, build(["###", "#S#", "#H#", "#F#", "###", "###"]));
+        (,, uint16 fastest,,,) = tm.getTrack(trk);
+        assertEq(fastest, 1, "par 1: a single jump crosses the hurdle");
+
+        // kind-3 pet with a (hand-)trained jump column: one jump, done
+        uint256 jumper = uint256(keccak256("hurdle-jumper"));
+        installConstBrain(jumper, 8);
+        bytes memory pbp = race(trk, jumper, 91);
+        assertEq(uint8(pbp[1 * 3 + 2]) >> 4, 8, "jumps the hurdle");
+        assertEq(uint8(pbp[1 * 3 + 2]) & 1, 1, "finishes at once");
+
+        // movement-only tabular pet: bounces forever, never finishes
+        uint256 walker = uint256(keccak256("hurdle-walker"));
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = walker;
+        QRaceEngine.RaceCfg memory cfg;
+        cfg.seed = 92;
+        cfg.raceEps = new uint8[](1);
+        cfg.raceEps[0] = 50; // even heavy exploration cannot cross a hurdle
+        (, bool finished,) = engine.runRace(address(this), ids, trk, cfg);
+        assertFalse(finished, "a movement-only pet cannot cross a jump-required track");
+    }
+
+    /// REGRESSION PIN: a hurdle-free track's BFS output (par + full progress
+    /// map) is byte-identical to the pre-hurdle values — the jump-edge branch
+    /// keys strictly off the 0xE0 byte, which no existing track contains. The
+    /// expected bytes are the hand-derived pre-change values for this corridor.
+    function test_hurdle_free_progress_map_unchanged() public {
+        // ["###","#F#","#.#","#.#","#S#","###"]: F(1,1) d0, (1,2) d1, (1,3) d2,
+        // S(1,4) d3 => par 3; progress = par - d on the corridor, 0 elsewhere.
+        uint256 trk = tm.addTrack(3, 6, build(["###", "#F#", "#.#", "#.#", "#S#", "###"]));
+        (,, uint16 fastest,, bytes memory prog,) = tm.getTrack(trk);
+        assertEq(fastest, 3, "par unchanged");
+        bytes memory expected = new bytes(18);
+        expected[4] = bytes1(uint8(3));  // F(1,1)
+        expected[7] = bytes1(uint8(2));  // (1,2)
+        expected[10] = bytes1(uint8(1)); // (1,3)
+        // S(1,4) progress 0; walls 0
+        assertEq(keccak256(prog), keccak256(expected), "progress map byte-identical");
+    }
+
+    /// A hurdle observes as a WALL (flag 0) in the canonical stateHash, exactly
+    /// like an intact crate; road baseline reads Normal (4).
+    function test_hurdle_observes_as_wall() public {
+        uint256 ht = tm.addTrack(3, 6, build(["###", "#S#", "#H#", "#F#", "###", "###"]));
+        (uint8 w, uint8 h,, bytes memory tiles,,) = tm.getTrack(ht);
+        QRaceEngine.Trk memory a =
+            QRaceEngine.Trk(w, h, 0, tiles, new bytes(0), new bytes(0), new bytes(0));
+        uint32 key = engine.stateHash(a, 1, 1, 1); // observer on S, dir 1 = down
+        assertEq((key >> 4) & 0xF, 0, "hurdle below must read as wall");
+    }
+
+    // ------------------------------------------------------ (f) legality lock
+
+    /// THE ShootingSim REGRESSION BAR (2026-09-05): on a crate-free track a
+    /// kind-3 pet's behavior IS its movement policy.
+    ///   part 1: a freshly promoted child's greedy trajectory on ROOKIE is
+    ///           identical to its kind-2 parent's (fire illegal everywhere on a
+    ///           crate-free track; jump/fire columns zero);
+    ///   part 2: after masked fire-column training (0x0F0) on a crate track, the
+    ///           child's ROOKIE replay is BYTE-IDENTICAL to before — trained
+    ///           fire columns are excluded from both the argmax and the
+    ///           quantization span, so they cannot misroute plain-track racing.
+    function test_promoted_child_plain_track_behavior_locked() public {
+        uint256 pet = uint256(keccak256("lock-pet"));
+        uint256 rk = addRookie();
+        uint256 crates = crateCorridorDown();
+
+        engine.setBrainKind(pet, 2, 777);
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = pet;
+        for (uint32 s; s < 80; s++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.training = true;
+            cfg.epsPct = 60;
+            cfg.decay = true;
+            cfg.raceEps = new uint8[](0);
+            cfg.seed = 8000 + s * 137;
+            engine.runRace(address(this), ids, rk, cfg);
+        }
+
+        // parent trajectory, then PROMOTE THE SAME ID (kind 2 -> kind 3 in
+        // place). Same id => same per-tick tie-break seed stream, so the
+        // comparison isolates the design guarantee (identical argmax sets)
+        // from car-id seed noise.
+        bytes memory pPbp = race(rk, pet, 2026);
+        engine.promoteBrain(pet, pet, 31337);
+        (uint8 k3,) = engine.getNNBrain(pet);
+        assertEq(k3, 3, "pet promoted in place to kind 3");
+
+        // part 1: the promoted pet's greedy trajectory coincides with its own
+        // kind-2 run (positions per tick + race length)
+        bytes memory cPbp = race(rk, pet, 2026);
+        assertEq(cPbp.length, pPbp.length, "same race length");
+        for (uint256 t; t < pPbp.length / 3; t++) {
+            assertEq(uint8(cPbp[t * 3]), uint8(pPbp[t * 3]), "x matches parent");
+            assertEq(uint8(cPbp[t * 3 + 1]), uint8(pPbp[t * 3 + 1]), "y matches parent");
+        }
+
+        // part 2: masked fire training on crates must not touch plain behavior
+        for (uint32 s; s < 20; s++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.training = true;
+            cfg.epsPct = 30; // explore: fire draws concentrate where crates are legal
+            cfg.decay = true;
+            cfg.raceEps = new uint8[](0);
+            cfg.seed = 60_000 + s * 137;
+            cfg.nnTrainMask = 0x0F0;
+            engine.runRace(address(this), ids, crates, cfg);
+        }
+        bytes memory cPbp2 = race(rk, pet, 2026);
+        assertEq(
+            keccak256(cPbp2), keccak256(cPbp),
+            "fire-column training must not change plain-track behavior (byte-identical replay)"
+        );
+    }
+
+    // -------------------------------------------------------- (g) integration
 
     /// 1-wide corridor whose only route runs UP through a crate (mirrors
     /// Crates.t.sol crateCorridor): forces a real learning path.
     function crateCorridor() internal returns (uint256) {
         return tm.addTrack(3, 6, build(["###", "#F#", "#.#", "#C#", "#S#", "###"]));
+    }
+
+    /// DESCENDING variant: the crate lies along the initial down heading with a
+    /// clear cell between, so fire is LEGAL from the start line (used by the
+    /// mask test and the legality-lock fire-training phase).
+    function crateCorridorDown() internal returns (uint256) {
+        return tm.addTrack(3, 6, build(["###", "#S#", "#.#", "#C#", "#F#", "###"]));
     }
 
     /// A fresh kind-3 pet (movement random, fire/JUMP columns zero) trains on a

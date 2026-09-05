@@ -29,10 +29,11 @@ pragma solidity ^0.8.26;
 ///   1 = linear head:  Q(s,a) = b[a] + sum_active W[c][a]   (292 params,  10 words)
 ///   2 = MLP:          72 -> 16 hidden (ReLU) -> 4          (1236 params, 39 words)
 ///   3 = MLP (OUT=9):  72 -> 16 hidden (ReLU) -> 9          (1321 params, 83 words)
-///                     COMPOSITE verbs: movement 0..3, STRAFE-FIRE 4..7 (fire
-///                     along heading THEN move a-4), JUMP 8; the P3 skill-
-///                     stacking substrate (research/p3-staging.md S2). W1
-///                     identical to kind 2 so kind-2 brains PROMOTE losslessly.
+///                     COMPOSITE verbs: movement 0..3, move-and-FIRE 4..7 (cone
+///                     auto-aim on the pre-move heading, THEN move a-4), JUMP 8
+///                     (hurdle hop along heading); the P3 skill-stacking
+///                     substrate (research/p3-staging.md S2). W1 identical to
+///                     kind 2 so kind-2 brains PROMOTE losslessly.
 ///
 /// ARITHMETIC: weights int8 [-128,127] packed 32/word; activations int256 in
 /// memory. Q lives in "q units" = engine reward units * QSCALE; QSCALE keeps
@@ -74,8 +75,9 @@ library QBrainLib {
     // verbs can't make a shooter — fire must be CONCURRENT with movement). W1
     // IDENTICAL to kind 2 (72x16=1152), b1 16, W2 16x9=144, b2 9 -> 1321 params,
     // 83 int16 words. Action columns: 0..3 movement d (as kind 2); 4..7
-    // STRAFE-FIRE (fire along the pre-move heading, THEN move d = a-4); 8 = JUMP
-    // along heading (research/p3-staging.md S2). Same Q8.8 math and lane packing
+    // move-and-FIRE (cone auto-aim on the pre-move heading, THEN move d = a-4);
+    // 8 = JUMP over a hurdle along heading (research/p3-staging.md S2, owner
+    // rulings 2026-09-05). Same Q8.8 math and lane packing
     // as kind 2; only OUT widens. W2[j][a] -> OFF9_W2 + j*OUT9 + a (row-major).
     uint256 internal constant OUT9 = 9;
     uint256 internal constant MLP9_PARAMS = 1321; // 72*16 + 16 + 16*9 + 9
@@ -468,18 +470,30 @@ library QBrainLib {
         }
     }
 
-    /// kind-3 (OUT=9) twin of toQRow — same adaptive relative quantization.
-    function toQRow9(int256[9] memory qu) internal pure returns (int8[9] memory q) {
-        int256 mx = qu[0];
-        int256 mn = qu[0];
-        for (uint256 a = 1; a < 9; ++a) {
+    /// kind-3 (OUT=9) twin of toQRow — same adaptive relative quantization,
+    /// restricted to the LEGAL action set (bit a of `legal` => action a is
+    /// selectable this decision; see QRaceEngine.legalMask9). The span/step are
+    /// computed over legal columns ONLY and illegal columns pin to -128. This is
+    /// load-bearing for the S2 stacking guarantee, not cosmetics: if an illegal
+    /// column's q entered the span, fire-column training would shift the
+    /// quantization step on crate-free tracks and could re-merge/split movement
+    /// ties — changing plain-track behavior without the column ever being
+    /// selectable (the ShootingSim degradation channel). With the span
+    /// legality-scoped, columns outside the legal set are provably inert to
+    /// selection.
+    function toQRow9(int256[9] memory qu, uint16 legal) internal pure returns (int8[9] memory q) {
+        int256 mx = type(int256).min;
+        int256 mn = type(int256).max;
+        for (uint256 a; a < 9; ++a) {
+            if (legal & (uint16(1) << a) == 0) continue;
             if (qu[a] > mx) mx = qu[a];
-            else if (qu[a] < mn) mn = qu[a];
+            if (qu[a] < mn) mn = qu[a];
         }
         int256 span = mx - mn;
         int256 step = span > 255 ? (span + 254) / 255 : int256(1);
         unchecked {
             for (uint256 a; a < 9; ++a) {
+                if (legal & (uint16(1) << a) == 0) { q[a] = -128; continue; }
                 int256 d = (mx - qu[a]) / step; // 0..255
                 q[a] = int8(int256(127) - (d > 255 ? int256(255) : d));
             }
@@ -595,6 +609,20 @@ library QBrainLib {
     /// same math and identical nnTrainMask semantics, widened to 9 columns.
     /// W3 raising uses mask 0x0F0 (the four strafe-fire columns); W4 uses 0x100
     /// (JUMP). Movement columns 0-3 sit at bits 0-3 and are frozen under both.
+    ///
+    /// BOOTSTRAP NOTE (legal-action masking, 2026-09-05): action SELECTION is
+    /// legality-masked in the engine (QRaceEngine.legalMask9), but the TD
+    /// target's bootstrap max below runs over ALL 9 columns. Legality at the
+    /// next history state is NOT reconstructible here: the training history
+    /// stores (hash, ext, action, tile) — not position, heading, or the tick's
+    /// crate-overlay state, which the legality scan needs. Bootstrapping over
+    /// all 9 is acceptable because (a) it is the standard optimistic Q target —
+    /// an upper bound on the legal max, biasing values at most mildly upward;
+    /// (b) under masked training (mask != 0, the only shipped kind-3 regime)
+    /// every unmasked column is FROZEN, so any overestimate perturbs only the
+    /// masked columns' targets, never the protected skills; and (c) a fresh /
+    /// promoted brain's new columns are zero, so the early max is dominated by
+    /// the trained movement columns anyway.
     function trainStepMLP9(
         int256[] memory m,
         uint256[] memory active,
