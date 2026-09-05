@@ -907,6 +907,12 @@ tick loop.
    efficiently; mixed gauntlets are ENDGAME content (like 16J maps) —
    playable, hard, plateau-scored — until a capstone recipe or wider
    basis moves the plateau. Movement stayed preserved in every arm.
+   FUNDED-JUMP ADDENDUM: doubling the ladder phase (240+1600 races,
+   3-track rotation) converts jump's mastered class to TRIAL-GRADE —
+   410-477 (was 760-855) — while the unfavorable class stays 851-931.
+   The per-draw-class split is UNIFORM ACROSS VERBS: funding converts
+   reachable classes; class COVERAGE (content authored per the
+   driving-line law + budget) is the shared frontier for W3 and W4.
 
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
