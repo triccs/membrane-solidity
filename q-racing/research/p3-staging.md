@@ -123,23 +123,25 @@ Two mechanisms, matched to skill type by the measured laws:
   SHOOT/JUMP act along heading. lastAction still records the raw
   action (replay nibble carries 4/5 fine; crateSmash is bit3, actions
   are bits 4-7 — no collision).
-- **FIRE (within actions 4-7) — REVISED (owner 2026-09-05:
-  omnidirectional via AUTO-AIM)**: fire destroys the NEAREST intact
-  crate within SHOOT_RANGE=3 cells along ANY of the 4 axes (scan each
-  axis outward; walls block per axis; smashed crates pass the shot
-  through; nearest-by-range wins, ties broken by axis order U D L R).
-  Fire is direction-FREE: the combo actions 4-7 are move-d + fire,
-  heading plays no role in firing (heading belongs to JUMP alone).
-  Rationale (finding #34): the scarce resource is credit assignment —
-  auto-aim gives omnidirectional EFFECT at zero action-space cost;
-  the brain learns WHEN to fire and WHERE to stand (positioning is
-  the skill; a 4x4 directional-column design is the deathmatch-era
-  upgrade path if target CHOICE ever matters). Fire resolves BEFORE
-  the move of the same tick; smash lands next tick (deferred-clear,
-  shooter gets the crateSmash replay bit). LEGALITY: fire actions
-  4-7 legal iff ANY axis has an intact crate in range — otherwise
-  masked out (exploration concentrates; crate-free tracks reduce
-  kind-3 to its exact movement policy).
+- **FIRE (within actions 4-7) — FINAL (owner 2026-09-05: not omni —
+  auto-aim WITHIN THE VISIBILITY CONE)**: fire destroys the NEAREST
+  intact crate within SHOOT_RANGE=3 cells across the FORWARD CONE
+  relative to the PRE-move heading: the heading axis plus the two
+  perpendicular axes — BACKWARD IS EXCLUDED (you cannot clear what is
+  behind you; turning around is a real decision, facing stays
+  meaningful). Per-axis scan outward: walls block, smashed crates
+  pass the shot through; nearest-by-range wins across the cone, ties
+  broken heading-first then left then right. The combo actions 4-7
+  are move-d + cone-fire; the cone is computed on the PRE-move
+  heading, then the move happens and heading updates to d.
+  Rationale: full omni removes facing from the game and 4x4
+  directional columns dilute exploration (finding #34) — cone
+  auto-aim keeps the fire decision binary and learnable while
+  positioning AND facing remain the skills. Fire resolves BEFORE the
+  move; smash lands next tick (deferred-clear, shooter gets the
+  crateSmash replay bit). LEGALITY: fire actions 4-7 legal iff any
+  CONE axis has an intact crate in range — otherwise masked out
+  (crate-free tracks reduce kind-3 to its exact movement policy).
 - **JUMP (action 8) — REVISED (owner 2026-09-05: walls stay absolute;
   a distinct jumpable tile scopes everything)**: move exactly 2 cells
   along heading, crossing the intermediate cell ONLY if it is a HURDLE
