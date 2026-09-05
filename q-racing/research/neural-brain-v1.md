@@ -735,6 +735,25 @@ tick loop.
    cap and D15 noContactTiles as gas backstops. Venue-track candidate
    authoring underway.
 
+   **8-CAR VENUE CANDIDATES AUTHORED (2026-09-04, finding #31,
+   EightPetVenueSim, 3 tracks, all bars passed).** A GOOWEAVE (17x15,
+   goo-trench dodge, full finish row) and B BOOSTGLIDE (boost-pad
+   speed-ladder idiom, pad lands exactly on the finish row) promote
+   AS-IS: worst-case 8-car gas 2.6-3.2M trained / 12.6-14.1M all-dud
+   grind, learnable in <=100 races, champ 12/12 firsts under rotation.
+   C PAIRMERGE v2 (staggered pairwise merges into 3-wide goo-slalom
+   boxes, per-pair finishes) is the ELITE TIER, gated on venue
+   maxTicks=60 (14.0M grind): the only candidate whose finish order
+   discriminates AMONG trained brains (champ-600 vs semi-100 field:
+   5/12 firsts, avg rank 1.41 vs ~3.5 lottery on A/B, which any
+   100-race brain saturates). Iteration recorded: v1's 1-wide merges
+   were a dud-grind gas bomb (27.5M) and a skill lottery; 3-wide boxes
+   fixed both. SYSTEMIC: 8-car gas hazard is exclusively shared-space
+   dud contention (lane-isolated geometry self-bounds ~14M; any shared
+   box needs a tick cap). Engine facts exploited: finish detected on
+   LANDING tile only, boost teleports intermediates unchecked
+   (engine:571-601) — the pad-to-finish-row trick.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)

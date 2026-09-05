@@ -63,7 +63,11 @@ spec — a queue. Graduate items into real specs/issues when they get built.
   contention (staggered merges/finish rows — never 8-way single-tile
   convergence), skill preserved under rotation (champ 42% first vs
   12.5% random). Mode design levers on file: ~90-tick cap, D15
-  noContactTiles. 8-start venue-track candidates being authored.
+  noContactTiles. VENUE CANDIDATES AUTHORED (finding #31,
+  EightPetVenueSim): GOOWEAVE + BOOSTGLIDE promote as standard 8-car
+  venues; PAIRMERGE v2 = elite tier @ maxTicks=60 (only track that
+  discriminates among trained brains, 5/12 firsts for the deeper
+  champ). Law: shared-space dud contention is the only gas hazard.
 - Deathmatch rides P3 (owner-gated); co-op farming rides mutable
   extension tiles (P2 generalization, owner-gated).
 
