@@ -21,6 +21,7 @@ import {Breeding} from "../src/Breeding.sol";
 import {Genesis} from "../src/Genesis.sol";
 import {MirrorChapter} from "../src/MirrorChapter.sol";
 import {GhostChallenge, IWorldCampaignView, ITrackCount} from "../src/GhostChallenge.sol";
+import {WorldLoops, IWorldCampaignView as IWorldLoopsCampaignView} from "../src/WorldLoops.sol";
 import {WorldRegistry} from "../src/WorldRegistry.sol";
 import {TrackData} from "./TrackData.sol";
 
@@ -68,6 +69,18 @@ contract Deploy is Script {
             vm.envOr("REV_DISTRIBUTOR", msg.sender)
         );
         engine.setCaller(address(ghostChallenge), true);
+        // WorldLoops: the per-world DAILY + wagerable GHOST unification layer
+        // (owner ruling 2026-09-05, "ONE GAME — UNIFICATION RULING"). It holds
+        // no bud state — it reads buds via WorldCampaign.budInfo/worldInfo and
+        // races them on the engine — so it needs both WorldCampaign (already
+        // deployed above) and the engine's caller rights (setBrainKind /
+        // breedBrains / runRace, WorldLoops.sol's commit-freeze path). BYTES
+        // minting/burning (daily reward, ghost wager burn+payout) is gated by
+        // PocketGP as the token's root `game` authority, exactly like
+        // Workshop/Wagers/Tournament/Breeding above.
+        WorldLoops worldLoops = new WorldLoops(engine, IWorldLoopsCampaignView(address(worldCampaign)), token);
+        engine.setCaller(address(worldLoops), true);
+        game.setTokenMinter(address(worldLoops), true);   // mints daily/ghost payouts, burns ghost wagers
         // tokenId-native read helpers split out of PocketGP for EIP-170 headroom.
         PetLens lens = new PetLens(game, petNFT);
         // The CDT hatch fee (spam deterrent) joins protocol revenue. On a
@@ -203,6 +216,7 @@ contract Deploy is Script {
         vm.serializeAddress(json, "worldCampaign", address(worldCampaign));
         vm.serializeAddress(json, "mirrorChapter", address(mirrorChapter));
         vm.serializeAddress(json, "ghostChallenge", address(ghostChallenge));
+        vm.serializeAddress(json, "worldLoops", address(worldLoops));
         vm.serializeAddress(json, "worldRegistry", address(worldRegistry));
         vm.serializeAddress(json, "breeding", address(breeding));
         vm.serializeAddress(json, "genesis", address(genesis));

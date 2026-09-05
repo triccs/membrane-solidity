@@ -57,6 +57,7 @@ import {Breeding} from "../src/Breeding.sol";
 import {Genesis} from "../src/Genesis.sol";
 import {MirrorChapter} from "../src/MirrorChapter.sol";
 import {GhostChallenge, IWorldCampaignView, ITrackCount} from "../src/GhostChallenge.sol";
+import {WorldLoops, IWorldCampaignView as IWorldLoopsCampaignView} from "../src/WorldLoops.sol";
 import {WorldRegistry} from "../src/WorldRegistry.sol";
 import {TrackData} from "./TrackData.sol";
 
@@ -150,6 +151,19 @@ contract DeployMainnet is Script {
         );
         console.log("ghostChallenge ", address(ghostChallenge));
         engine.setCaller(address(ghostChallenge), true);
+        // WorldLoops: the per-world DAILY + wagerable GHOST unification layer
+        // (owner ruling 2026-09-05, "ONE GAME — UNIFICATION RULING"). It holds
+        // no bud state — it reads buds via WorldCampaign.budInfo/worldInfo and
+        // races them on the engine — so it needs both WorldCampaign (already
+        // deployed above) and the engine's caller rights (setBrainKind /
+        // breedBrains / runRace, WorldLoops.sol's commit-freeze path). BYTES
+        // minting/burning (daily reward, ghost wager burn+payout) is gated by
+        // PocketGP as the token's root `game` authority, exactly like
+        // Workshop/Wagers/Tournament/Breeding above.
+        WorldLoops worldLoops = new WorldLoops(engine, IWorldLoopsCampaignView(address(worldCampaign)), token);
+        console.log("worldLoops     ", address(worldLoops));
+        engine.setCaller(address(worldLoops), true);
+        game.setTokenMinter(address(worldLoops), true);   // mints daily/ghost payouts, burns ghost wagers
         // tokenId-native read helpers split out of PocketGP for EIP-170 headroom.
         PetLens lens = new PetLens(game, petNFT);
         console.log("petLens        ", address(lens));
@@ -278,6 +292,7 @@ contract DeployMainnet is Script {
         _assertOwner("worldCampaign", worldCampaign.owner(), owner);
         _assertOwner("mirrorChapter", mirrorChapter.owner(), owner);
         _assertOwner("ghostChallenge", ghostChallenge.owner(), owner);
+        _assertOwner("worldLoops", worldLoops.owner(), owner);
         _assertOwner("genesis", genesis.owner(), owner);
         _assertOwner("tournament", cup.owner(), owner);
         _assertOwner("standings", standings.owner(), owner);
@@ -294,6 +309,7 @@ contract DeployMainnet is Script {
         vm.serializeAddress(json, "worldCampaign", address(worldCampaign));
         vm.serializeAddress(json, "mirrorChapter", address(mirrorChapter));
         vm.serializeAddress(json, "ghostChallenge", address(ghostChallenge));
+        vm.serializeAddress(json, "worldLoops", address(worldLoops));
         vm.serializeAddress(json, "worldRegistry", address(worldRegistry));
         vm.serializeAddress(json, "breeding", address(breeding));
         vm.serializeAddress(json, "genesis", address(genesis));

@@ -150,4 +150,41 @@ contract RegisterWorlds is Script {
         console.log("  world3 (Jumping)  id", r.world3Id);
         console.log("  world4 (Shooting) id", r.world4Id);
     }
+
+    /*//////////////////////////////////////////////////////////////////////
+        FOLLOW-ON (NOT executed by this script): WorldLoops per-world ops
+
+        Deploy.s.sol / DeployMainnet.s.sol now also deploy WorldLoops (the
+        per-world DAILY + wagerable GHOST unification layer, src/WorldLoops.sol)
+        and wire engine.setCaller + game.setTokenMinter for it, but — same
+        reasoning as "worlds registered later, not here" above — they register
+        NO per-world dailies or ghosts. That is deliberately a SEPARATE,
+        owner-run op, same shape as this file, run AFTER both RegisterWorlds
+        (worlds must be `live` — registerDaily/registerWorldGhost both revert
+        BadWorld() otherwise) and the owner minting + training a certified
+        ghost-stock brain per world (the same "certified stock the owner mints
+        and trains off this contract" op Genesis starter lines / GhostPack
+        members already use — see WorldLoops.sol's registerWorldGhost comment).
+
+        Per world (Movement / Venturi / Jumping / Shooting), the owner would
+        run, from the WorldLoops address (WORLD_LOOPS env var, owner key):
+
+            worldLoops.registerDaily(worldId, rewardBytes, true);
+                // rewardBytes: flat BYTES paid once/day/(player,world) on a
+                // finished eval race over that world's rungs (see claimDaily).
+
+            worldLoops.registerWorldGhost(worldId, ghostCarId, true);
+                // ghostCarId: a certified stock brain minted+trained by the
+                // owner OFF this contract (engine.setBrainKind/breedBrains,
+                // same op as Genesis lines / GhostPack members), then
+                // referenced here — WorldLoops never trains it, only races it
+                // via runRace(cfg.duelGame = 1, D17 Lane Blotto) at settle.
+
+        This is deliberately left as documentation, not code: unlike track
+        registration (deterministic from WorldBuilder's salts), the per-world
+        rewardBytes economics and the certified ghostCarId per world are owner
+        judgment calls made post-deploy, after watching each world's live
+        curriculum — exactly the class of op RegisterWorlds itself is NOT
+        (RegisterWorlds is deterministic content, this is tuned economics).
+    //////////////////////////////////////////////////////////////////////*/
 }
