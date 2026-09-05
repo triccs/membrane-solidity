@@ -53,6 +53,29 @@ per race). Build:
   the replay stream (the replay-hash suites prove it); default suite
   stays green.
 
+## SKILL STACKING (owner ruling 2026-09-04: the idea is a brain that
+STACKS skills — W3 pets should carry W1+W2)
+
+Two mechanisms, matched to skill type by the measured laws:
+1. **Same-verb skills stack in ONE BROAD YOUTH** (M4c: ladders +
+   venturi in one arc = both generalities in one brain, priced in
+   races). Sequential world-raising does NOT stack — the plasticity
+   law predicts the W2 raise cannibalizes W1 movement (retention
+   measurement in WorldCampaignSim test_w2_retention). Campaign
+   consequence: offer the BROAD-YOUTH path — a W1+W2 combined arc
+   with DUAL-Trial certification — as the route to a stacked
+   movement+venturi brain; sequential conquest makes specialist
+   NODES, not stacked brains. Both paths stay valid gameplay.
+2. **New-verb skills stack ADDITIVELY via kind-3 promotion**: the
+   PROMOTE op freezes the old brain wholesale (features + all 4
+   movement columns) and only the new action columns ever train.
+   Immutable-by-construction beats the plasticity law. S2 design
+   change: not a bool nnHeadOnly but a PER-ACTION-COLUMN TRAIN MASK
+   (cfg.nnTrainMask, uint8 bitmask) — W3 trains only SHOOT's column,
+   W4 trains only JUMP's (shoot column frozen too by then). One
+   kind-3 brain ends the campaign with movement + venturi (youth) +
+   shoot (W3) + jump (W4), each protected by construction.
+
 ## Stages
 
 - S1: P2 crates (above) + the two latent bug fixes. No action-space
@@ -61,9 +84,11 @@ per race). Build:
   derived constants: MLP6_PARAMS/WORDS etc.), engine kind-3 branches,
   setBrainKind kind<=3, SHOOT/JUMP dispatch in calcNewPos/dirDelta,
   breeding kind-3 unit granularity, PROMOTE op (kind-2 parent ->
-  kind-3 bud: copy W1 + 4 head columns, fresh SHOOT/JUMP columns —
-  the nnHeadOnly anticipation; needed because breedBrains requires
-  kind equality).
+  kind-3 bud: copy W1 + 4 head columns, fresh SHOOT/JUMP columns),
+  and the PER-ACTION-COLUMN TRAIN MASK (cfg.nnTrainMask replaces the
+  nnHeadOnly bool as its generalization: bit a => column a trains;
+  W1-features frozen whenever mask != full) — the skill-stacking
+  substrate.
 - S3: W3 shooting world content (crate gauntlets; curriculum per the
   measured laws — likely a QUALITY-gated rung for shoot-vs-route
   choice, it is a concept-flavored skill) + W4 jumping world (hop
