@@ -41,6 +41,23 @@ spec — a queue. Graduate items into real specs/issues when they get built.
 
 ## Product notes
 
+- **TRIAL-BAR PHILOSOPHY RULED (owner 2026-09-05)**: bars sit at the
+  STRICT edge of the measured gap. Rationale (measured): branching
+  copies true parent quality (~lossless), the 3x bloodline raise-speed
+  comes only from strong parents, and lenient bars are grindable under
+  free retries (#32) — leniency compounds weakness down the whole
+  tree; strictness costs only youth re-imprints (9 slots absorb it).
+- **M5 = CHAPTER within the movement arc (owner 2026-09-05)**, with an
+  in-fiction note ("some worlds speak — teach your pet to listen") and
+  the payoff delivered later by an author-taught bonus realm. The
+  permissionless pitch: signs are the only channel authors have to
+  TEACH brains — literate lineages learn authored worlds faster
+  (danger signs, honest-sign mazes, author-painted racing lines; later
+  farming/deathmatch signage composing with hurdle-cover).
+- **STARTERS = MAJORS (owner direction)**: the three Pokemon-style
+  starters are three measured playstyles — junction sprinter
+  (ladder-major), flow racer (ring-major, the 211-class), balanced
+  line — each fastest in different venues, propagated by branching.
 - **CAMPAIGN ORDER RULED (owner 2026-09-05)**: all movement worlds
   first (W1 ladders, W2 venturi, long-haul bonuses), then JUMPING
   (3rd), then SHOOTING (4th), mixed-skill gauntlet worlds LAST
