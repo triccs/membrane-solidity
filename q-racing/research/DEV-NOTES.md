@@ -70,6 +70,19 @@ spec — a queue. Graduate items into real specs/issues when they get built.
 - **HURDLE = COVER (owner 2026-09-05)**: shots do NOT pass over
   hurdles (current implementation kept) — you can hide behind them.
   This is a deathmatch design seed: hurdles are the cover system.
+- **ONE GAME — UNIFICATION RULING (owner 2026-09-05, architectural)**:
+  the campaign is an EVOLUTION of the old model, not a parallel game.
+  Each World is a COMPLETE SYSTEM: curriculum rungs + its own DAILY
+  (fresh generator draw, earnable) + its own GHOST (wagerable — the
+  challengeGhost pattern, per-world) + its Trial. Venues are
+  individual races. PocketGP is, in retrospect, the original world —
+  its loops are what every world now has. Build consequence: per-world
+  daily + wagerable ghost land in the world layer (WorldCampaign
+  companion); no PocketGP "bridge" needed — one citizenship.
+- **VENUE ECONOMY RULED (owner 2026-09-05)**: entry fees in BYTES,
+  SET BY THE VENUE CREATOR (unless an in-story tourney); purse split
+  1st/2nd/3rd; reuse the existing wager/venue system unless something
+  genuinely needs new plumbing.
 - **DEATHMATCH RULED (owner 2026-09-05)**: DAMAGE model — shots deal
   damage, shots-to-kill (TTK) is an experimental dial (harder-to-hit
   => higher TTK tolerable, and vice versa; calibrate by measurement
