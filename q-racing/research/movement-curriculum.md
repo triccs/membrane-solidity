@@ -16,6 +16,16 @@ Design constraints from the measured record (neural-brain-v1.md):
 - **Coverage pays forward monotonically** (finding #16): every movement
   idiom covered in training closes part of the unseen-content gap.
   The curriculum's breadth IS the pet's future generality.
+- **Breadth is priced in RACES, not capped by capacity** (findings
+  #27 + M4c): a 10-track two-family pool collapses at the standard
+  2400-race gate era but graduates 3/3 at 4800 — each family added to
+  the youth pool costs its share of gate-era races. Curriculum design
+  = allocating a races budget across families.
+- **Gate types must match skill types** (findings #24/#26/#28):
+  navigation families work as pool membership under all-finish gates;
+  CONCEPT families need quality gates where the blind strategy fails
+  (M5 flash cards, time-scored); interaction rungs must first prove a
+  gap exists (M6 cut — occupied-space is free on ladder geometry).
 - **Variety within a rung** comes free: tracks are keccak-generated
   families; a daily is a fresh draw from the current rung's family.
 - **The Ghost = the transfer probe made diegetic** (finding #17: zero

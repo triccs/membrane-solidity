@@ -660,7 +660,14 @@ tick loop.
    consequence either way: family additions to a youth pool are a
    PRECIOUS resource — the curriculum designer's real currency — and
    the inverted-Ghost meta inherits it (breadth allocation IS the
-   strategy).
+   strategy). M4c DISCRIMINATOR: BUDGET-BOUND, NOT CAPACITY-BOUND —
+   at doubled gate-era budget (4800) the same 10-track pool graduates
+   3/3 (1560/280/1960 races, 1-4 imprints), with among the BEST
+   transfer numbers of any curriculum run (s30 ladders 348/367/422;
+   s31 linespread 307/305) and per-seed family specialization. The
+   substrate holds broad multi-family youth; each added family costs
+   its share of gate-era RACES. Breadth currency = training races,
+   linear-ish, not a capacity wall.
 
    **M6 NEGATIVE (weak-companion form) — NO OCCUPIED-SPACE GAP EXISTS
    (2026-09-04, finding #28, CurriculumM6Sim, 6 paired seeds).** A
