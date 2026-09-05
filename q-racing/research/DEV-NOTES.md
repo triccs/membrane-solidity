@@ -56,6 +56,17 @@ spec — a queue. Graduate items into real specs/issues when they get built.
   at registerWorldFull; DNF sentinel must exceed the track's
   finish-step count.
 
+## Modes groundwork (measured)
+
+- **8-pet races: feasible today** (finding #30): engine cap is already
+  n<=8, gas fits (12.6M realistic worst case vs 24M) IF tracks resolve
+  contention (staggered merges/finish rows — never 8-way single-tile
+  convergence), skill preserved under rotation (champ 42% first vs
+  12.5% random). Mode design levers on file: ~90-tick cap, D15
+  noContactTiles. 8-start venue-track candidates being authored.
+- Deathmatch rides P3 (owner-gated); co-op farming rides mutable
+  extension tiles (P2 generalization, owner-gated).
+
 ## Economic notes
 
 - **Permissionless-world royalties** (owner 2026-09-04): open worlds

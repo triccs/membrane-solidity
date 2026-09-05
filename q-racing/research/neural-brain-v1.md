@@ -718,6 +718,23 @@ tick loop.
    earned — the validation sweep paid for itself in avoided dead
    content.
 
+   **8-PET RACES FEASIBLE (2026-09-04, finding #30, EightPetSim
+   probe).** The engine's hard cap is ALREADY exactly 8
+   (QRaceEngine.sol:1086 require n<=8); the 2026-08-30 contention
+   buffer (n-1 conflicts/tick, :1145) scales correctly; no per-field
+   fixed arrays. Two authored 8-start equidistant tracks accepted by
+   TrackManager (DIAMOND 11x11, OPEN8 13x15). GAS: realistic resolving
+   8-car worst case 12.58M (fits 24M with +11.4M headroom, 2.4x the
+   4-car cost — super-linear via contention); pathological single-tile
+   8-way convergence 24.36M (OVER budget) — the hazard is contention
+   shape, not car count. SKILL PRESERVED at n=8 under D13 rotation:
+   trained champ finishes first 42% vs 12.5% random, avg rank 2.7/8 —
+   field-position-invert does NOT recur. DESIGN LAW: 8-pet money
+   venues need purpose-built resolving tracks (staggered merges,
+   finish rows, no 8-way single-tile convergence) + optional ~90-tick
+   cap and D15 noContactTiles as gas backstops. Venue-track candidate
+   authoring underway.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)
