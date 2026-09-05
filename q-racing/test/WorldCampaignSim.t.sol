@@ -615,7 +615,11 @@ contract WorldCampaignSim is Test {
                 while (r < end) {
                     this.trainOn(id, bigPool[(r / 40) % 8], walk, r, 40);
                     r += 40;
-                    if (r % 240 == 0) {
+                    // probe cadence 80 NOT 240: finding #7 wander — sparse
+                    // probes miss the convergence windows (v1 harness flaw:
+                    // 240-cadence graduated 1/3 memorizer-band vs M4c's 3/3
+                    // at cadence 40 on a BIGGER pool)
+                    if (r % 80 == 0) {
                         bool all = true;
                         for (uint256 i; i < 8 && all; i++) {
                             all = this.allFinish(id, bigPool[i]);

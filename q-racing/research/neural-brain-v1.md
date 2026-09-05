@@ -778,6 +778,22 @@ tick loop.
    produce specialists. The dual-youth positive arm (one 8-track
    LAW-2-funded arc -> both Trials) is #33b.
 
+   **DUAL-YOUTH: SPECIALIZATION, NOT DUAL MASTERY — OPEN (2026-09-04,
+   finding #33b, test_dual_youth v2 + M4c pooled).** With the probe
+   cadence fixed to 80 (v1's 240-cadence was a harness flaw — the
+   wander law struck a THIRD time; 1/3 memorizer-band vs 3/3 after the
+   fix), broad 8-track youth graduates reliably — but NO seed passed
+   BOTH Trials: one aced venturi (211) at 900-movement; pooled with
+   M4c that is 0/6 dual-certified. At HID=16 broad youth yields ONE
+   strong family + moderate other — per-seed SPECIALIZATION (already
+   seen in M4c) is the mode. The stacked same-verb brain has not
+   arisen in 6 attempts; untried levers: seed count (rate hunt),
+   bigger gate budgets, HID width (eliminated for single-family
+   convergence, but breadth may need capacity). Same-verb stacking
+   stays OPEN; the specialist tree (proven) remains the shipping path,
+   and NEW-VERB stacking via frozen additive columns (S2) is
+   unaffected — it is construction, not lottery.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)
