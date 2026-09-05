@@ -478,6 +478,183 @@ contract ShootingSim is Test {
         assertGt(uint256(1), 0, "apparatus");
     }
 
+    /// GENESIS STARS (launch ops step 1): produce the three starter
+    /// majors via the measured recipes and EXPORT their weights —
+    /// ladder-major (the star), ring-major (venturi-heavy youth),
+    /// balanced (broad M4c-style youth). Weights logged word-by-word
+    /// for the on-chain import (setNNBrainWeights -> setStarterLine).
+    function test_genesis_stars() public {
+        // 1) LADDER-MAJOR: the measured star (gateall seed 3)
+        bool ok1 = _raiseStar();
+        console2.log("GSTAR ladder-major raised", ok1);
+        if (ok1) _dumpBrain("GSTAR LADDER", 90_003);
+        // 2) RING-MAJOR: venturi-heavy youth (rookie -> uno -> venturi pool)
+        uint256 ringId = 89_000;
+        bool ok2;
+        {
+            uint256[] memory vpool = new uint256[](4);
+            vpool[0] = _buildVenturi(0x0A);
+            vpool[1] = _buildVenturi(0x0B);
+            vpool[2] = _buildVenturi(0x0E);
+            vpool[3] = _buildVenturi(0x2D);
+            uint32 base = 21_000;
+            for (uint8 im; im < 4 && !ok2; im++) {
+                engine.setBrainKind(ringId, 2, base + uint32(im) * 101);
+                uint32 walk = base + uint32(im) * 1_000_003;
+                uint32 r = this.trainUntil(ringId, rookie, walk, 0, 240);
+                r = this.trainUntil(ringId, uno, walk, r, 240);
+                if (r > 440 || !this.allFinish(ringId, uno)) continue;
+                uint32 end = r + 3200;
+                while (r < end) {
+                    this.trainOn(ringId, vpool[(r / 40) % 4], walk, r, 40, 0);
+                    r += 40;
+                    if (r % 240 == 0) {
+                        bool all = true;
+                        for (uint256 i; i < 4 && all; i++) {
+                            all = this.allFinish(ringId, vpool[i]);
+                        }
+                        if (all) { ok2 = true; break; }
+                    }
+                }
+            }
+            console2.log("GSTAR ring-major raised", ok2);
+            if (ok2) {
+                console2.log("GSTAR ring venturi-eval", this.meanX10(ringId, _buildVenturi(0x0C)));
+                _dumpBrain("GSTAR RING", ringId);
+            }
+        }
+        // 3) BALANCED: broad youth (6 ladders + 2 venturi, LAW-2 funded)
+        uint256 balId = 88_000;
+        bool ok3;
+        if (false) {
+            uint256[] memory bpool = new uint256[](8);
+            for (uint256 i; i < 6; i++) {
+                bpool[i] = pool[i];
+            }
+            bpool[6] = _buildVenturi(0x0A);
+            bpool[7] = _buildVenturi(0x0B);
+            uint32 base = 22_000;
+            for (uint8 im; im < 4 && !ok3; im++) {
+                engine.setBrainKind(balId, 2, base + uint32(im) * 101);
+                uint32 walk = base + uint32(im) * 1_000_003;
+                uint32 r = this.trainUntil(balId, rookie, walk, 0, 240);
+                r = this.trainUntil(balId, uno, walk, r, 240);
+                if (r > 440 || !this.allFinish(balId, uno)) continue;
+                r = this.trainUntil(balId, mini, walk, r, 800);
+                if (!this.allFinish(balId, mini)) continue;
+                uint32 end = r + 4800;
+                while (r < end) {
+                    this.trainOn(balId, bpool[(r / 40) % 8], walk, r, 40, 0);
+                    r += 40;
+                    if (r % 240 == 0) {
+                        bool all = true;
+                        for (uint256 i; i < 8 && all; i++) {
+                            all = this.allFinish(balId, bpool[i]);
+                        }
+                        if (all) { ok3 = true; break; }
+                    }
+                }
+            }
+            console2.log("GSTAR balanced raised", ok3);
+            if (ok3) _dumpBrain("GSTAR BALANCED", balId);
+        }
+        // Trial-style verification for each on unseen ladders
+        for (uint256 u; u < 2; u++) {
+            if (ok1) console2.log("GSTAR ladder unseen", u, this.meanX10(90_003, unseen[u]));
+            if (ok2) console2.log("GSTAR ring unseen-ladder", u, this.meanX10(ringId, unseen[u]));
+            if (ok3) console2.log("GSTAR balanced unseen", u, this.meanX10(balId, unseen[u]));
+        }
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
+    /// Balanced-line hunt: the M4c broad-youth recipe at 8 imprints
+    /// (the first 4-imprint attempt missed — #33b territory).
+    function test_balanced_hunt() public {
+        uint256 balId = 88_000;
+        bool ok3;
+        uint256[] memory bpool = new uint256[](8);
+        for (uint256 i; i < 6; i++) {
+            bpool[i] = pool[i];
+        }
+        bpool[6] = _buildVenturi(0x0A);
+        bpool[7] = _buildVenturi(0x0B);
+        uint32 base = 23_000;
+        for (uint8 im; im < 8 && !ok3; im++) {
+            engine.setBrainKind(balId, 2, base + uint32(im) * 101);
+            uint32 walk = base + uint32(im) * 1_000_003;
+            uint32 r = this.trainUntil(balId, rookie, walk, 0, 240);
+            r = this.trainUntil(balId, uno, walk, r, 240);
+            if (r > 440 || !this.allFinish(balId, uno)) continue;
+            r = this.trainUntil(balId, mini, walk, r, 800);
+            if (!this.allFinish(balId, mini)) continue;
+            uint32 end = r + 4800;
+            while (r < end) {
+                this.trainOn(balId, bpool[(r / 40) % 8], walk, r, 40, 0);
+                r += 40;
+                if (r % 240 == 0) {
+                    bool all = true;
+                    for (uint256 i; i < 8 && all; i++) {
+                        all = this.allFinish(balId, bpool[i]);
+                    }
+                    if (all) { ok3 = true; break; }
+                }
+            }
+        }
+        console2.log("BAL raised", ok3);
+        if (ok3) {
+            console2.log("BAL venturi-eval", this.meanX10(balId, _buildVenturi(0x0C)));
+            for (uint256 u; u < 3; u++) {
+                console2.log("BAL unseen ladder", u, this.meanX10(balId, unseen[u]));
+            }
+            _dumpBrain("BAL", balId);
+        }
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
+    function _dumpBrain(string memory tag, uint256 id) internal view {
+        (uint8 kind, uint256[] memory words) = engine.getNNBrain(id);
+        console2.log(tag, "kind/words", kind, words.length);
+        for (uint256 i; i < words.length; i++) {
+            console2.log(tag, i, words[i]);
+        }
+    }
+
+    /// Venturi builder (ported): salt-varied ring, goo texture.
+    function _buildVenturi(uint8 salt) internal returns (uint256 id) {
+        uint256 rnd = uint256(keccak256(abi.encodePacked("venturi", salt)));
+        uint8 W = 13;
+        uint8 H = 13;
+        bytes memory t = new bytes(uint256(W) * uint256(H));
+        for (uint256 i; i < t.length; i++) {
+            t[i] = bytes1(uint8(0x11));
+        }
+        for (uint256 x = 1; x <= 11; x++) {
+            _set(t, W, x, 1, 0x10);
+            _set(t, W, x, 11, 0x10);
+        }
+        for (uint256 y = 1; y <= 11; y++) {
+            _set(t, W, 1, y, 0x10);
+            _set(t, W, 11, y, 0x10);
+        }
+        for (uint256 y = 2; y <= 10; y++) {
+            _set(t, W, 2, y, 0x12);
+        }
+        bool gooTop = (rnd & 1) == 1;
+        if (gooTop) {
+            for (uint256 y = 2; y <= 5; y++) {
+                _set(t, W, 10, y, 0x12);
+            }
+        } else {
+            for (uint256 y = 7; y <= 10; y++) {
+                _set(t, W, 10, y, 0x12);
+            }
+        }
+        uint256 sy = 5 + (rnd >> 1) % 3;
+        _set(t, W, 1, sy, 0x18);
+        _set(t, W, 11, 6, 0x14);
+        id = tm.addTrack(W, H, t);
+    }
+
     // ---- the measurement ---------------------------------------------------
 
     function test_shoot_arising() public {
