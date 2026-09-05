@@ -71,6 +71,17 @@ hides behind walls you must shoot through. Beating it certifies the
 shoot decision generalized — and the certified node carries movement
 + (if broad-youth) venturi + shooting.
 
+## Measured (2026-09-05 overnight)
+
+- Curriculum measurement (ShootingSim test_w3_curriculum, 6 promoted
+  children, masked 0x0F0, R0 -> gates -> mixed pool, 1360 races): all
+  6 improve; best band 522-680 on held-out G-draws, weak tail
+  855-958. The shoot-certified band separates at roughly <=700-750;
+  Trial calibration (rotating-seed strong-vs-untrained arms) running —
+  bar DRAFT pending its gap. Movement preservation exact throughout
+  (the legality-mask lock). Raw-vs-curriculum: the rung ladder buys
+  the best cases (522-611) over flat training's 673-820 tops.
+
 ## Open before build
 
 - S2 lands (kind 3 + SHOOT + mask) — building now.
