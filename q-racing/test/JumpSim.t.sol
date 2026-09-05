@@ -272,6 +272,107 @@ contract JumpSim is Test {
         }
     }
 
+    /// MIXED content: ladder where alternating strides carry an in-lane
+    /// crate (fast lane, mid-stride — the finding-#37 content law) or a
+    /// full hurdle row — both verbs on one track.
+    function _buildMixed(uint8 nJ, uint8 salt) internal returns (uint256 id) {
+        uint256 rnd = uint256(keccak256(abi.encodePacked("track", salt)));
+        uint8[] memory strides = new uint8[](nJ);
+        uint256 hSum = 4;
+        for (uint256 j; j < nJ; j++) {
+            strides[j] = uint8(5 + 2 * ((rnd >> (j * 4)) % 3));
+            hSum += strides[j];
+        }
+        id = this._paintMix(strides, uint8(hSum), rnd);
+    }
+
+    function _paintMix(uint8[] memory strides, uint8 h, uint256 rnd) external returns (uint256 id) {
+        uint8 w = 7;
+        bytes memory t = new bytes(uint256(w) * uint256(h));
+        for (uint256 i; i < t.length; i++) {
+            t[i] = bytes1(uint8(0x01));
+        }
+        _set(t, w, 3, 1, 0x18);
+        uint256 R = 2;
+        for (uint256 j; j < strides.length; j++) {
+            uint256 S = strides[j];
+            _set(t, w, 3, R, 0x10);
+            bool fastLeft = (rnd >> (100 + j)) & 1 == 1;
+            (uint256 fx, uint256 sx) = fastLeft ? (uint256(2), uint256(4)) : (uint256(4), uint256(2));
+            for (uint256 r = R; r <= R + S - 2; r++) {
+                _set(t, w, fx, r, 0x20);
+                _set(t, w, sx, r, 0x10);
+            }
+            if (S >= 5) {
+                if (j % 2 == 0) {
+                    _set(t, w, fx, R + S / 2, 0xF0); // in-lane crate stride
+                } else {
+                    uint256 hr = R + S / 2; // full hurdle row stride
+                    _set(t, w, 2, hr, 0xE0);
+                    _set(t, w, 3, hr, 0xE0);
+                    _set(t, w, 4, hr, 0xE0);
+                }
+            }
+            _set(t, w, 2, R + S - 1, 0x10);
+            _set(t, w, 4, R + S - 1, 0x10);
+            _set(t, w, 3, R + S - 1, 0x10);
+            R += S;
+        }
+        _set(t, w, 3, R, 0x14);
+        id = tm.addTrack(w, h, t);
+    }
+
+    function _buildR0Crate() internal returns (uint256 id) {
+        uint8 w = 7;
+        uint8 h = 8;
+        bytes memory t = new bytes(uint256(w) * uint256(h));
+        for (uint256 i; i < t.length; i++) {
+            t[i] = bytes1(uint8(0x01));
+        }
+        _set(t, w, 3, 1, 0x18);
+        _set(t, w, 3, 2, 0x10);
+        _set(t, w, 3, 3, 0xF0);
+        _set(t, w, 3, 4, 0x10);
+        _set(t, w, 3, 5, 0x10);
+        _set(t, w, 3, 6, 0x14);
+        id = tm.addTrack(w, h, t);
+    }
+
+    /// ONE WORLD, ALL VERBS (owner question 2026-09-05): train fire AND
+    /// jump together (mask 0x1F0) on mixed content — compare against the
+    /// solo-trained bands (fire 508-717, jump 760-855) on pure-family
+    /// evals plus mixed evals. Movement check as always.
+    function test_combined_verbs() public {
+        bool starOk = _raiseStar();
+        console2.log("CMB star raised", starOk);
+        if (!starOk) return;
+        uint256 r0c = _buildR0Crate();
+        uint256 r0h = _buildR0();
+        uint256 mixA = _buildMixed(6, 0x71);
+        uint256 mixB = _buildMixed(7, 0x7A);
+        uint256 evC = _buildMixed(8, 0xC7); // crate-heavy? mixed evals:
+        uint256 evH = _buildLadder(7, 0x85, true); // hurdle-only ladder
+        uint256 evM = _buildMixed(7, 0xD0);
+        for (uint8 k; k < 3; k++) {
+            uint256 child = 50_000 + k;
+            engine.promoteBrain(90_003, child, 400 + uint32(k));
+            uint32 walk = 34_000 + uint32(k) * 7919;
+            uint32 r;
+            while (r < 120) { this.trainOn(child, r0c, walk, r, 40, 0x1F0); r += 40; }
+            while (r < 240) { this.trainOn(child, r0h, walk, r, 40, 0x1F0); r += 40; }
+            while (r < 1840) {
+                this.trainOn(child, (r / 40) % 2 == 0 ? mixA : mixB, walk, r, 40, 0x1F0);
+                r += 40;
+            }
+            console2.log("CMB child", k);
+            console2.log("  CMB mixed-eval C", this.meanX10(child, evC));
+            console2.log("  CMB hurdle-eval H", this.meanX10(child, evH));
+            console2.log("  CMB mixed-eval M", this.meanX10(child, evM));
+            console2.log("  CMB movement", this.meanX10(child, unseen[k]));
+        }
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
     /// DEBUG: does mask-0x100 training change the jump column AT ALL?
     /// v2 and v3 evals were identical to the digit across different
     /// training walks — suspicion: column 8 never receives credit.

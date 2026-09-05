@@ -41,6 +41,22 @@ spec — a queue. Graduate items into real specs/issues when they get built.
 
 ## Product notes
 
+- **Render-scale customization (owner Q 2026-09-05)**: keep the LOGIC
+  grid 1-cell (collision/senses/replays/all findings are
+  cell-granular; logical growth rewrites physics for zero brain
+  benefit) and scale the RENDER layer freely — cells drawn 32-64px+,
+  pets as detailed sprites with gear/paint/animation; appearance-map +
+  paint systems are the existing customization hooks. Roguelike/
+  tactics precedent: rich characters on coarse logic cells.
+- **Verb-stacking clarity (owner Q 2026-09-05)**: NEW-verb stacking
+  works by construction (one brain drives byte-locked + shoots 5/6 +
+  jumps, verbs in separate frozen-able columns; sequential verb worlds
+  lose NOTHING). Same-verb stacking (two movement families) is the
+  open "majors" question. Combined-verbs experiment (one world teaches
+  fire+jump together, mask 0x1F0) running — decides whether the
+  campaign offers a combined Tools World or sequential W3/W4 (both end
+  at the same stacked brain).
+
 - Long-haul (10-14J) worlds certify frozen movement-certified buds
   (finding #23) — position them as BONUS/prestige content for
   certified lines, not as skill worlds.
