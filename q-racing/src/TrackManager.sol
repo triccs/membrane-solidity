@@ -16,6 +16,17 @@ contract TrackManager {
     uint8 internal constant F_FINISH = 4;
     uint8 internal constant F_START = 8;
 
+    /// P2 crate (research/p3-staging.md S1): a smashable obstacle, tile byte
+    /// 0xF0 (see QRaceEngine.CRATE for the full rationale — all four flag bits
+    /// clear, high nibble 0xF). addTrack needs NO special case: crates are
+    /// allowed anywhere road is (no tile-value whitelist exists), and because
+    /// bit0 (F_WALL) is clear the reachability BFS below already treats a crate
+    /// as PASSABLE. That is the intended semantics — a crate is SMASHABLE, so it
+    /// must not block start->finish reachability at authoring time (smashable =>
+    /// reachable). Distances/progress therefore count a crate cell as road,
+    /// which is what it becomes once smashed at race time.
+    uint8 internal constant CRATE = 0xF0;
+
     /// Hard ceiling on a track's cell count (w*h). MEASURED basis
     /// (script/GasProbe.s.sol, test/GasCeiling.t.sol): track size is dominated
     /// NOT by the race (a realistic cold 4-car race is ~13M and stays roughly

@@ -2639,7 +2639,8 @@ function decodeReplay(lr, track) {
       const x = lr.pbp[o], y = lr.pbp[o + 1];
       snap.push({
         x, y, finished: !!(flags & 1), stuck: !!(flags & 2), hitWall: !!(flags & 4),
-        lastAction: (flags >> 4) & 3, progress: track.grid[y][x].progress,
+        crateSmash: !!(flags & 8),
+        lastAction: (flags >> 4) & 0xF, progress: track.grid[y][x].progress,
         sticky: track.grid[y][x].sticky, speedTile: track.grid[y][x].speed,
       });
     }

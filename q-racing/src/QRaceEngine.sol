@@ -137,6 +137,21 @@ contract QRaceEngine {
     uint8 internal constant F_STICKY = 2;
     uint8 internal constant F_FINISH = 4;
 
+    /// P2 crate (research/p3-staging.md S1): a SMASHABLE obstacle, the SHOOT-
+    /// world prerequisite. Encoded as the single byte 0xF0 — every flag bit
+    /// (WALL=bit0, STICKY=bit1, FINISH=bit2, START=bit3) is CLEAR, so no
+    /// existing flag-driven path fires on it, and the high nibble is 0xF, a
+    /// speed value no authored track uses (max shipped tile is 0x2_). It cannot
+    /// collide with any canonical tile: wall/goo/finish/start all set a low-
+    /// nibble bit 0xF0 lacks; boost is tileSpeed>=3 but isCrate() is checked
+    /// BEFORE tileSpeed everywhere the byte is interpreted; paint is nibble 0
+    /// (0x00). An INTACT crate OBSERVES as a wall (observation-level only — the
+    /// tile grid in storage is NEVER mutated); once smashed it behaves and
+    /// observes as speed-1 road. The intact/smashed state lives in a race-local
+    /// overlay (Sim.crateIntact), reset every race.
+    uint8 internal constant CRATE = 0xF0;
+    function isCrate(uint8 b) internal pure returns (bool) { return b == CRATE; }
+
     // --- storage ---
     address public owner;
     mapping(address => bool) public callers;   // may runRace (game, workshop)
@@ -257,11 +272,18 @@ contract QRaceEngine {
     struct Trk { uint8 w; uint8 h; uint16 fastest; bytes tiles; bytes progress; bytes starts; bytes ext; }
 
     function dirDelta(uint256 k) internal pure returns (int32 dx, int32 dy) {
-        // DIRS: U D L R (contract.rs:1298)
+        // DIRS: U D L R (contract.rs:1298). Explicit per-action dispatch: any
+        // unknown action (k >= 4) is a NO-OP move (car stays put), NOT an alias
+        // to RIGHT. Only actions 0-3 are ever generated today (chooseAction and
+        // its pseudoRandom(...,4) draws, plus the fixed i<4 direction scans), so
+        // this is behaviourally inert now; it is the latent-aliasing fix that
+        // must land before the P3 action space grows past 4 (research/p3-
+        // staging.md decision 3).
         if (k == 0) return (0, -1);
         if (k == 1) return (0, 1);
         if (k == 2) return (-1, 0);
-        return (1, 0);
+        if (k == 3) return (1, 0);
+        return (0, 0);
     }
     function tileByte(Trk memory t, int32 x, int32 y) internal pure returns (uint8) {
         return uint8(t.tiles[uint256(int256(y)) * t.w + uint256(int256(x))]);
@@ -298,7 +320,13 @@ contract QRaceEngine {
             if (!inBounds(t, tx, ty)) flag = 0;
             else {
                 uint8 b = tileByte(t, tx, ty);
-                if (b & F_WALL != 0) flag = 0;
+                if (isCrate(b)) flag = 0; // P2: a crate observes as a WALL in the
+                                          // canonical/position-only sense. This
+                                          // pure view has no race overlay, so it
+                                          // always shows the intact appearance;
+                                          // raceStateHash flips SMASHED crates to
+                                          // road below.
+                else if (b & F_WALL != 0) flag = 0;
                 else if (b & F_STICKY != 0) flag = 1;
                 else if (tileSpeed(b) >= DEFAULT_BOOST_SPEED) flag = 2;
                 else if (b & F_FINISH != 0) flag = 3;
@@ -329,6 +357,12 @@ contract QRaceEngine {
         int256[] model;     // unpacked NN params, loaded once per race (kind != 0)
         uint32[] histExt;   // NN cars: ext observation per history entry
         uint32[] cacheExt;  // NN cars: ext key beside cacheHash (no aliasing)
+        bool crateSmash;    // P2: this tick the car smashed an intact crate
+                            // (move blocked, car stayed put). Replay flag bit3.
+                            // Reset each tick beside hitWall. Appended LAST so
+                            // the writeSnapshot memory offsets (0x20*fieldIndex)
+                            // of every earlier field are unchanged; this one is
+                            // field index 21 -> offset 0x2a0.
     }
 
     struct RaceCfg {
@@ -381,6 +415,13 @@ contract QRaceEngine {
         uint8 duelFreezeMask;  // bit k: car index k plays pure argmax (no explore), no learning
         uint8 duelNoLearnMask; // bit k: car index k plays its policy (explore kept), no learning
         uint8[8] duelForce;    // 0 = none; else forced action+1 for car index k, no learning
+        // P2 crates: race-local intact-crate overlay, one byte per cell
+        // (1 = intact crate here, 0 = none/smashed). Seeded by a single tile
+        // scan in runRace and cleared per smash; the storage tile grid is NEVER
+        // mutated. EMPTY (length 0) for crate-free tracks, which makes every
+        // crate code path a no-op and keeps those replays byte-exact. Fresh per
+        // runRace call (Sim is memory), so crates reset between races.
+        bytes crateIntact;
     }
 
     /// D12: the in-race observation — stateHash plus, when cfg.opponentSense,
@@ -389,6 +430,22 @@ contract QRaceEngine {
     function raceStateHash(Sim memory s, uint256 carIdx) internal pure returns (uint32 key) {
         Car memory car = s.cars[carIdx];
         key = stateHash(s.trk, car.x, car.y, car.speed);
+        // P2: stateHash showed every crate as a wall (flag 0). A crate the race
+        // has already SMASHED is now road, so flip its flag to 4 (Normal). Runs
+        // for every observer, independent of opponentSense. No-op (and skipped
+        // entirely) on crate-free tracks — crateIntact is empty there.
+        if (s.crateIntact.length != 0) {
+            for (uint256 i; i < 4; i++) {
+                (int32 dx, int32 dy) = dirDelta(i);
+                int32 tx = car.x + dx * int32(uint32(car.speed));
+                int32 ty = car.y + dy * int32(uint32(car.speed));
+                if (!inBounds(s.trk, tx, ty)) continue;
+                uint256 cell = uint256(int256(ty)) * s.trk.w + uint256(int256(tx));
+                if (isCrate(uint8(s.trk.tiles[cell])) && uint8(s.crateIntact[cell]) == 0) {
+                    key = (key & ~(uint32(0xF) << uint32(i * 4))) | (uint32(4) << uint32(i * 4));
+                }
+            }
+        }
         if (!s.cfg.opponentSense) return key;
         for (uint256 i; i < 4; i++) {
             if ((key >> (i * 4)) & 0xF == 0) continue;
@@ -423,7 +480,10 @@ contract QRaceEngine {
                 uint256 cell = uint256(int256(sy)) * s.trk.w + uint256(int256(sx));
                 if (tierA) {
                     uint8 b = uint8(s.trk.tiles[cell]);
-                    if (b & F_WALL == 0) {
+                    // P2: a crate emits column 0 either way (intact = wall = skip;
+                    // smashed = speed-1 road = sp-1 = 0), so skip it. Crate-
+                    // specific NN sense columns are S2 scope, not added here.
+                    if (!isCrate(b) && b & F_WALL == 0) {
                         uint32 sp = tileSpeed(b); // 1..15
                         ext |= (sp >= 4 ? 3 : sp - 1) << uint32(i * 2);
                     }
@@ -576,10 +636,14 @@ contract QRaceEngine {
         ny = y + dy * int32(uint32(moved));
         if (!inBounds(t, nx, ny)) {
             hitWall = true;
+            // Explicit per-action clamp (latent-aliasing fix, mirrors dirDelta):
+            // action 3 clamps RIGHT; an unknown action (>= 4) does NOT clamp.
+            // Unreachable today — dirDelta(>=4) returns (0,0), so nx/ny stay in
+            // bounds and this branch is never taken for action >= 4.
             if (action == 0) ny = 0;
             else if (action == 1) ny = int32(uint32(t.h)) - 1;
             else if (action == 2) nx = 0;
-            else nx = int32(uint32(t.w)) - 1;
+            else if (action == 3) nx = int32(uint32(t.w)) - 1;
             if (nx < 0) nx = 0; if (ny < 0) ny = 0;
             if (nx >= int32(uint32(t.w))) nx = int32(uint32(t.w)) - 1;
             if (ny >= int32(uint32(t.h))) ny = int32(uint32(t.h)) - 1;
@@ -594,7 +658,10 @@ contract QRaceEngine {
         uint8 b = tileByte(t, nx, ny);
         car.x = nx; car.y = ny;
         car.steps++;
-        car.speed = tileSpeed(b);
+        // P2: a car only ever lands on a crate cell AFTER it is smashed (intact
+        // crates block entry, see simulateTick). A smashed crate is speed-1 road
+        // with no finish/sticky bits.
+        car.speed = isCrate(b) ? 1 : tileSpeed(b);
         if (b & F_FINISH != 0) car.finished = true;
         if (b & F_STICKY != 0) car.stuck = true;
     }
@@ -833,10 +900,17 @@ contract QRaceEngine {
         // (the third loop below runs after earlier-indexed cars have moved).
         uint32[] memory obsA = new uint32[](n);
         uint32[] memory extA = new uint32[](n); // NN cars' ext observation
+        // P2: crate cells to smash AFTER this loop. Deferring the overlay clear
+        // keeps loop1 order-independent (every car observes the tick-start crate
+        // state) and makes the smash take effect "next tick", as spec'd. Empty
+        // path on crate-free tracks.
+        uint256[] memory smashCells = new uint256[](n);
+        uint256 smashLen;
 
         for (uint256 i; i < n; i++) {
             Car memory car = s.cars[i];
             car.hitWall = false; // reset_car_state_for_tick
+            car.crateSmash = false;
             wasStuck[i] = car.stuck;
             if (car.finished) { nxA[i] = car.x; nyA[i] = car.y; continue; }
             obsA[i] = raceStateHash(s, i);
@@ -845,7 +919,26 @@ contract QRaceEngine {
             actions[i] = chooseAction(s, i);
             car.lastAction = actions[i];
             (nxA[i], nyA[i], hwA[i]) = calcNewPos(s.trk, car.x, car.y, actions[i], car.speed);
+            // P2: moving INTO an intact crate cell smashes it (recorded, cleared
+            // after this loop) and blocks the move this tick — the car stays put,
+            // like a wall bounce but flagged distinctly (crateSmash, replay bit3;
+            // NO hitWall, so no -8 training penalty). calcNewPos only checks the
+            // destination, so a speed>=2 hop never smashes an INTERMEDIATE crate
+            // — that latent behaviour is preserved exactly. No-op on crate-free
+            // tracks (empty overlay).
+            if (s.crateIntact.length != 0 && (nxA[i] != car.x || nyA[i] != car.y)) {
+                uint256 dcell = uint256(int256(nyA[i])) * s.trk.w + uint256(int256(nxA[i]));
+                if (isCrate(uint8(s.trk.tiles[dcell])) && uint8(s.crateIntact[dcell]) != 0) {
+                    nxA[i] = car.x; nyA[i] = car.y; // move blocked
+                    hwA[i] = false;                 // a crate smash, not a wall bounce
+                    car.crateSmash = true;
+                    smashCells[smashLen++] = dcell;
+                }
+            }
         }
+        // Apply the deferred smashes now that every car has observed and chosen
+        // against the tick-start crate state.
+        for (uint256 k; k < smashLen; k++) s.crateIntact[smashCells[k]] = 0;
 
         // collisions among unfinished cars (D2); RPS loser stays in place
         bool[] memory resolved = new bool[](n);
@@ -1082,6 +1175,23 @@ contract QRaceEngine {
         (s.trk.w, s.trk.h, s.trk.fastest, s.trk.tiles, s.trk.progress, s.trk.starts) = trackManager.getTrack(trackId);
         s.trk.ext = trackManager.trackExt(trackId); // empty for canonical tracks
 
+        // P2 crates: seed the race-local intact-crate overlay from ONE tile scan
+        // (bounded by MAX_TRACK_CELLS). Only allocate when the track actually
+        // has a crate, so crate-free races pay one O(cells) scan and nothing
+        // else — every crate path keys off crateIntact.length and no-ops. The
+        // overlay is Sim-memory, so crates reset every race.
+        {
+            bytes memory tiles = s.trk.tiles;
+            uint256 tn = tiles.length;
+            bool hasCrate;
+            for (uint256 i; i < tn; i++) { if (isCrate(uint8(tiles[i]))) { hasCrate = true; break; } }
+            if (hasCrate) {
+                bytes memory ov = new bytes(tn);
+                for (uint256 i; i < tn; i++) { if (isCrate(uint8(tiles[i]))) ov[i] = 0x01; }
+                s.crateIntact = ov;
+            }
+        }
+
         uint256 n = carIds.length;
         require(n >= 1 && n <= 8, "cars");
         s.cars = new Car[](n);
@@ -1191,7 +1301,10 @@ contract QRaceEngine {
     /// Byte-exact assembly of the obvious loop (3 bounds-checked bytes1
     /// stores per car per tick, twice per tick incl. the post-move snapshot).
     /// Car memory-struct word offsets: x=0x20 y=0x40 stuck=0x60
-    /// finished=0x80 hitWall=0xa0 lastAction=0xe0.
+    /// finished=0x80 hitWall=0xa0 lastAction=0xe0 crateSmash=0x2a0.
+    /// Flags byte: bit0 finished, bit1 stuck, bit2 hitWall, bit3 crateSmash
+    /// (P2 — always 0 for crate-free tracks, so those replays are byte-exact),
+    /// bits4-7 lastAction.
     function writeSnapshot(Sim memory s) internal pure {
         bytes memory pbp = s.pbp;
         uint256 p = s.pbpLen;
@@ -1207,6 +1320,7 @@ contract QRaceEngine {
                 let f := mload(add(car, 0x80)) // finished -> bit 0
                 if mload(add(car, 0x60)) { f := or(f, 2) } // stuck
                 if mload(add(car, 0xa0)) { f := or(f, 4) } // hitWall
+                if mload(add(car, 0x2a0)) { f := or(f, 8) } // crateSmash -> bit3
                 f := or(f, shl(4, mload(add(car, 0xe0)))) // lastAction << 4
                 mstore8(add(dst, 2), f)
                 dst := add(dst, 3)
