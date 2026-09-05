@@ -11,7 +11,7 @@ pragma solidity ^0.8.26;
 // 600), sharing the 0x0A/0x0B venturi tracks, with neither world's Trial
 // track appearing in its own rung list. test_build_registers_verb_worlds
 // covers the two new-VERB worlds: World 3 "Jumping" (4 rungs, not rootable,
-// bar 600 MEASURED) and World 4 "Shooting" (5 rungs, not rootable, bar 650
+// bar 600 MEASURED) and World 4 "Shooting" (5 rungs, not rootable, bar 700
 // DRAFT), all-new tracks, verb-tile spot-checks (0xE0 hurdle / 0xF0 crate).
 
 import {Test} from "forge-std/Test.sol";
@@ -56,7 +56,7 @@ contract RegisterWorldsTest is Test {
         assertTrue(rootable1, "world1 rootable");
         assertTrue(live1, "world1 live");
         // registerWorld's DEFAULT protocol tracks WorldCampaign's live
-        // TRIAL_BAR_X10 constant (650 as of finding #32's grind-hardening,
+        // TRIAL_BAR_X10 constant (700 as of finding #32's grind-hardening,
         // not a value this script/test hardcodes) so it can never drift.
         assertEq(trialBarX10_1, wc.TRIAL_BAR_X10(), "world1 trial bar (default, tracks the live constant)");
         assertEq(trialDnf1, 100, "world1 trial dnf (default)");
@@ -148,7 +148,7 @@ contract RegisterWorldsTest is Test {
         assertEq(rungs3[2], r.hurdle7A);
         assertEq(rungs3[3], r.hurdle33);
 
-        // ---- World 4 "Shooting": 5 rungs, not rootable, bar 650 DRAFT -----
+        // ---- World 4 "Shooting": 5 rungs, not rootable, bar 700 DRAFT -----
         (
             uint256[] memory rungs4,
             uint256 trialTrack4,
@@ -161,7 +161,7 @@ contract RegisterWorldsTest is Test {
         assertEq(rungs4.length, 5, "world4 rung count");
         assertFalse(rootable4, "world4 not rootable");
         assertTrue(live4, "world4 live");
-        assertEq(trialBarX10_4, 650, "world4 trial bar (650 DRAFT)");
+        assertEq(trialBarX10_4, 700, "world4 trial bar (700 DRAFT)");
         assertEq(trialDnf4, 100, "world4 trial dnf");
         assertEq(trialMaxTicks4, 0, "world4 trial maxTicks (engine default)");
         assertEq(trialTrack4, r.shootTrial, "world4 trial track id");

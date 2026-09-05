@@ -433,6 +433,51 @@ contract ShootingSim is Test {
         assertGt(uint256(1), 0, "apparatus");
     }
 
+    /// W4 SHOOT TRIAL CALIBRATION (#32 protocol, mirrors the jump one):
+    /// breadth-trained shooter vs movement-only promoted pet, 40 rotating
+    /// attempts each on the 0xE2 trial track (the mastered-class draw) —
+    /// converts the 650 DRAFT bar into a measured one.
+    function test_shoot_trial_calibration() public {
+        bool starOk = _raiseStar();
+        if (!starOk) return;
+        uint256 r0 = _buildR0Crate();
+        uint256 g1a = _buildLadder(6, 0x71, true);
+        uint256 g1b = _buildLadder(7, 0x7A, true);
+        uint256 g2a = _buildCrateWall(6, 0x8E);
+        uint256 g2b = _buildCrateWall(7, 0x97);
+        uint256 trial = _buildLadder(8, 0xE2, true);
+        // the BREADTH recipe (10-track pool, walk 33_000) — the children
+        // measured mastering 0xE2 at 516-591 best-of-3 rotating
+        uint256[] memory gp = new uint256[](10);
+        {
+            uint8[5] memory gs = [uint8(0x71), 0x7A, 0x33, 0x44, 0x55];
+            uint8[5] memory ws2 = [uint8(0x8E), 0x97, 0x11, 0x22, 0xA1];
+            for (uint256 i; i < 5; i++) {
+                gp[i] = _buildLadder(uint8(6 + (i % 3)), gs[i], true);
+                gp[5 + i] = _buildCrateWall(uint8(6 + (i % 3)), ws2[i]);
+            }
+        }
+        g1a; g1b; g2a; g2b; // built above, part of gp via same salts
+        uint256 strong = 51_000; // the breadth run's child-0 id + recipe
+        engine.promoteBrain(90_003, strong, 500);
+        uint32 walk = 33_000;
+        uint32 r;
+        while (r < 160) { this.trainOn(strong, r0, walk, r, 40, 0x0F0); r += 40; }
+        while (r < 2560) {
+            this.trainOn(strong, gp[(r / 40) % 10], walk, r, 40, 0x0F0);
+            r += 40;
+        }
+        uint256 weak = 45_001;
+        engine.promoteBrain(90_003, weak, 604); // movement-only
+        for (uint32 a; a < 40; a++) {
+            console2.log("SCAL strong attempt/mean", a, _rotEval(strong, trial, a));
+        }
+        for (uint32 a; a < 40; a++) {
+            console2.log("SCAL weak attempt/mean", a, _rotEval(weak, trial, a));
+        }
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
     // ---- the measurement ---------------------------------------------------
 
     function test_shoot_arising() public {

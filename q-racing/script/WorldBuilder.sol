@@ -70,7 +70,7 @@ library WorldBuilder {
         uint256 wall8E; // crate wall nJ=6 salt 0x8E
         uint256 wall97; // crate wall nJ=7 salt 0x97
         uint256 shootTrial; // in-lane crate ladder nJ=8 salt 0xE2 — Trial, not a rung
-        uint32 world4Id; // "Shooting" — not rootable, Trial bar 650 DRAFT/100/0
+        uint32 world4Id; // "Shooting" — not rootable, Trial bar 700 MEASURED (breadth shooter 520-686 x40 rotating vs movement-only 773-1000; 40/40 vs 0/40 at 700)
     }
 
     // ------------------------------------------------------- track builders
@@ -460,6 +460,6 @@ library WorldBuilder {
         rungs4[2] = r.crate7A;
         rungs4[3] = r.wall8E;
         rungs4[4] = r.wall97;
-        r.world4Id = wc.registerWorldFull(rungs4, r.shootTrial, false, 650, 100, 0);
+        r.world4Id = wc.registerWorldFull(rungs4, r.shootTrial, false, 700, 100, 0);
     }
 }
