@@ -1,5 +1,15 @@
 # Open Questions — owner decisions stashed (2026-09-05 overnight run)
 
+RULINGS RECEIVED 2026-09-05 (morning): #1 campaign order = ALL movement
+worlds first, JUMPING 3rd, SHOOTING 4th, mixed-skill worlds LAST
+(sequential solo training confirmed). #3 genesis = OWNER-MINTED, THREE
+starters Pokemon-style (3 distinct certified lines = 3 styles). #5
+fees: initial mint 3 CDT, budding 1 CDT. #13 hurdles KEEP blocking
+shots — hiding behind hurdles is intended (hurdle = cover; seeds
+deathmatch design). #14 jump-required venues: capability-flag, derived
+from CERTIFICATION (W-jump-certified = proven jumper; kind<3 = provably
+cannot jump). #2/#4/#12 = explanations owed, see conversation.
+
 Everything that needs YOUR input, collected from all memos so the
 overnight run could proceed without it. Ordered roughly by how soon
 each blocks something.

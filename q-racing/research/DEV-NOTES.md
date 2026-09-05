@@ -41,6 +41,24 @@ spec — a queue. Graduate items into real specs/issues when they get built.
 
 ## Product notes
 
+- **CAMPAIGN ORDER RULED (owner 2026-09-05)**: all movement worlds
+  first (W1 ladders, W2 venturi, long-haul bonuses), then JUMPING
+  (3rd), then SHOOTING (4th), mixed-skill gauntlet worlds LAST
+  (endgame, plateau-scored per finding #38). Sequential solo verb
+  training confirmed as the shipping structure.
+- **GENESIS RULED (owner 2026-09-05)**: owner mints starters; THREE
+  starter lines Pokemon-style — three distinct certified stars with
+  measurably different racing styles (the sibling-spread findings
+  make each line genuinely different).
+- **HURDLE = COVER (owner 2026-09-05)**: shots do NOT pass over
+  hurdles (current implementation kept) — you can hide behind them.
+  This is a deathmatch design seed: hurdles are the cover system.
+- **JUMP-VENUE GATING (owner 2026-09-05)**: capability-flag derived
+  from certification — kind<3 provably cannot jump (no jump action);
+  kind-3 pets prove jumping by beating the jump world's Trial. The
+  Trial IS the capability proof; venues gate on certification state,
+  no DNF discovery needed.
+
 - **Render-scale customization (owner Q 2026-09-05)**: keep the LOGIC
   grid 1-cell (collision/senses/replays/all findings are
   cell-granular; logical growth rewrites physics for zero brain
@@ -96,6 +114,9 @@ spec — a queue. Graduate items into real specs/issues when they get built.
   (owner-gated).
 
 ## Economic notes
+
+- **FEES RULED (owner 2026-09-05)**: initial pet mint = 3 CDT; every
+  budding = 1 CDT. Trials stay free.
 
 - **Permissionless-world royalties** (owner 2026-09-04): open worlds
   likely need a track-royalty-style flow so world upkeep/development is
