@@ -890,6 +890,24 @@ tick loop.
    robustness; pathological draws (e.g. 0xBA) become tagged
    elite/boss content.
 
+   **VERB-WORLD STRUCTURE — THE FOUR-ARM MATRIX (2026-09-05, finding
+   #38, JumpSim combined/sequential/capstone runs).** At matched
+   budgets (~1840-2640 races): (1) combined-from-scratch training
+   (0x1F0 on mixed content) STARVES both verbs (742-970 vs solo bands
+   508-717 fire / 760-855 jump); (2) sequential solo phases are the
+   efficient path and stack losslessly by construction (frozen
+   columns); (3) zero-shot composition on mixed gauntlets does NOT
+   emerge (843-983 — mixed content is a THIRD context whose compound
+   observations the solo columns never saw); (4) an 800-race mixed
+   POLISH after sequential phases barely converts (777-790 ->
+   761-790). MIXED-CONTENT PLATEAU: ~700-900 under every structure —
+   solo families reach 400-600; compound contexts are the current
+   frontier of the 16-unit frozen basis. CAMPAIGN CONSEQUENCE:
+   sequential verb worlds (W3 fire -> W4 jump) ship the stacked brain
+   efficiently; mixed gauntlets are ENDGAME content (like 16J maps) —
+   playable, hard, plateau-scored — until a capstone recipe or wider
+   basis moves the plateau. Movement stayed preserved in every arm.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)

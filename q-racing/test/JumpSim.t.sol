@@ -65,11 +65,11 @@ contract JumpSim is Test {
             strides[j] = uint8(5 + 2 * ((rnd >> (j * 4)) % 3));
             hSum += strides[j];
         }
-        id = _paint(strides, uint8(hSum), rnd, hurdles);
+        id = this._paint(strides, uint8(hSum), rnd, hurdles);
     }
 
     function _paint(uint8[] memory strides, uint8 h, uint256 rnd, bool hurdles)
-        internal
+        external
         returns (uint256 id)
     {
         uint8 w = 7;
@@ -371,6 +371,169 @@ contract JumpSim is Test {
             console2.log("  CMB movement", this.meanX10(child, unseen[k]));
         }
         assertGt(uint256(1), 0, "apparatus");
+    }
+
+    /// SEQUENTIAL-THEN-COMPOSE (the structure question): train fire
+    /// solo (0x0F0, crate content) THEN jump solo (0x100, hurdle
+    /// content) on the same brain — frozen columns mean neither step can
+    /// touch the other — then eval on MIXED gauntlets zero-shot. If the
+    /// verbs compose, the campaign is sequential worlds + a mixed
+    /// capstone Trial.
+    function test_sequential_compose() public {
+        bool starOk = _raiseStar();
+        console2.log("SEQ star raised", starOk);
+        if (!starOk) return;
+        uint256 r0c = _buildR0Crate();
+        uint256 r0h = _buildR0();
+        uint256 crA = _buildLadder(6, 0x71, false); // plain? need crate ladders:
+        crA = _buildCrateLadder(6, 0x71);
+        uint256 crB = _buildCrateLadder(7, 0x7A);
+        uint256 huA = _buildLadder(6, 0x33, true);
+        uint256 huB = _buildLadder(7, 0x44, true);
+        uint256 evC = _buildMixed(8, 0xC7);
+        uint256 evM = _buildMixed(7, 0xD0);
+        uint256 evM2 = _buildMixed(6, 0xD9);
+        for (uint8 k; k < 3; k++) {
+            uint256 child = 49_000 + k;
+            engine.promoteBrain(90_003, child, 300 + uint32(k));
+            uint32 walk = 35_000 + uint32(k) * 7919;
+            // phase 1: fire solo
+            uint32 r;
+            while (r < 120) { this.trainOn(child, r0c, walk, r, 40, 0x0F0); r += 40; }
+            while (r < 920) {
+                this.trainOn(child, (r / 40) % 2 == 0 ? crA : crB, walk, r, 40, 0x0F0);
+                r += 40;
+            }
+            // phase 2: jump solo (fire columns now frozen too)
+            while (r < 1040) { this.trainOn(child, r0h, walk, r, 40, 0x100); r += 40; }
+            while (r < 1840) {
+                this.trainOn(child, (r / 40) % 2 == 0 ? huA : huB, walk, r, 40, 0x100);
+                r += 40;
+            }
+            console2.log("SEQ child", k);
+            console2.log("  SEQ mixed C/M/M2", this.meanX10(child, evC), this.meanX10(child, evM), this.meanX10(child, evM2));
+            console2.log("  SEQ movement", this.meanX10(child, unseen[k]));
+        }
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
+    /// W4 FUNDED: the jump curriculum at doubled ladder budget (LAW 2)
+    /// — R0 240 races then 1600 hurdle-ladder races (was 800). Does
+    /// funding convert 760-855 into a Trial-grade band?
+    function test_jump_funded() public {
+        bool starOk = _raiseStar();
+        console2.log("JF star raised", starOk);
+        if (!starOk) return;
+        uint256 r0 = _buildR0();
+        uint256 h1a = _buildLadder(6, 0x71, true);
+        uint256 h1b = _buildLadder(7, 0x7A, true);
+        uint256 h1c = _buildLadder(8, 0x33, true);
+        uint256 h1eval = _buildLadder(7, 0x85, true);
+        uint256 h1eval2 = _buildLadder(6, 0xBA, true);
+        for (uint8 k; k < 3; k++) {
+            uint256 child = 47_000 + k;
+            engine.promoteBrain(90_003, child, 100 + uint32(k));
+            uint32 walk = 37_000 + uint32(k) * 7919;
+            uint32 r;
+            while (r < 240) { this.trainOn(child, r0, walk, r, 40, 0x100); r += 40; }
+            while (r < 1840) {
+                uint256 i3 = (r / 40) % 3;
+                this.trainOn(child, i3 == 0 ? h1a : (i3 == 1 ? h1b : h1c), walk, r, 40, 0x100);
+                r += 40;
+            }
+            console2.log("JF child evals", k, this.meanX10(child, h1eval), this.meanX10(child, h1eval2));
+            console2.log("  JF movement", this.meanX10(child, unseen[k]));
+        }
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
+    /// CAPSTONE POLISH: sequential solo phases (as test_sequential_
+    /// compose) THEN a funded mixed-polish phase (0x1F0, both columns
+    /// start competent) — does polish convert mixed-gauntlet competence?
+    function test_capstone_polish() public {
+        bool starOk = _raiseStar();
+        console2.log("CAP star raised", starOk);
+        if (!starOk) return;
+        uint256 r0c = _buildR0Crate();
+        uint256 r0h = _buildR0();
+        uint256 crA = _buildCrateLadder(6, 0x71);
+        uint256 crB = _buildCrateLadder(7, 0x7A);
+        uint256 huA = _buildLadder(6, 0x33, true);
+        uint256 huB = _buildLadder(7, 0x44, true);
+        uint256 mixA = _buildMixed(6, 0x8E);
+        uint256 mixB = _buildMixed(7, 0x97);
+        uint256 evC = _buildMixed(8, 0xC7);
+        uint256 evM = _buildMixed(7, 0xD0);
+        uint256 evM2 = _buildMixed(6, 0xD9);
+        for (uint8 k; k < 3; k++) {
+            uint256 child = 48_000 + k;
+            engine.promoteBrain(90_003, child, 200 + uint32(k));
+            uint32 walk = 36_000 + uint32(k) * 7919;
+            uint32 r;
+            while (r < 120) { this.trainOn(child, r0c, walk, r, 40, 0x0F0); r += 40; }
+            while (r < 920) {
+                this.trainOn(child, (r / 40) % 2 == 0 ? crA : crB, walk, r, 40, 0x0F0);
+                r += 40;
+            }
+            while (r < 1040) { this.trainOn(child, r0h, walk, r, 40, 0x100); r += 40; }
+            while (r < 1840) {
+                this.trainOn(child, (r / 40) % 2 == 0 ? huA : huB, walk, r, 40, 0x100);
+                r += 40;
+            }
+            // pre-polish mixed baseline
+            uint32 pre = this.meanX10(child, evM2);
+            // CAPSTONE: mixed polish, both verb columns + senses train
+            while (r < 2640) {
+                this.trainOn(child, (r / 40) % 2 == 0 ? mixA : mixB, walk, r, 40, 0x1F0);
+                r += 40;
+            }
+            console2.log("CAP child pre-polish evM2", k, pre);
+            console2.log("  CAP post C/M/M2", this.meanX10(child, evC), this.meanX10(child, evM), this.meanX10(child, evM2));
+            console2.log("  CAP movement", this.meanX10(child, unseen[k]));
+        }
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
+    /// In-lane crate ladder (the finding-#37 content law): crate
+    /// mid-stride in the fast lane.
+    function _buildCrateLadder(uint8 nJ, uint8 salt) internal returns (uint256 id) {
+        uint256 rnd = uint256(keccak256(abi.encodePacked("track", salt)));
+        uint8[] memory strides = new uint8[](nJ);
+        uint256 hSum = 4;
+        for (uint256 j; j < nJ; j++) {
+            strides[j] = uint8(5 + 2 * ((rnd >> (j * 4)) % 3));
+            hSum += strides[j];
+        }
+        id = this._paintCrate(strides, uint8(hSum), rnd);
+    }
+
+    function _paintCrate(uint8[] memory strides, uint8 h, uint256 rnd) external returns (uint256 id) {
+        uint8 w = 7;
+        bytes memory t = new bytes(uint256(w) * uint256(h));
+        for (uint256 i; i < t.length; i++) {
+            t[i] = bytes1(uint8(0x01));
+        }
+        _set(t, w, 3, 1, 0x18);
+        uint256 R = 2;
+        for (uint256 j; j < strides.length; j++) {
+            uint256 S = strides[j];
+            _set(t, w, 3, R, 0x10);
+            bool fastLeft = (rnd >> (100 + j)) & 1 == 1;
+            (uint256 fx, uint256 sx) = fastLeft ? (uint256(2), uint256(4)) : (uint256(4), uint256(2));
+            for (uint256 r = R; r <= R + S - 2; r++) {
+                _set(t, w, fx, r, 0x20);
+                _set(t, w, sx, r, 0x10);
+            }
+            if (S >= 5) {
+                _set(t, w, fx, R + S / 2, 0xF0);
+            }
+            _set(t, w, 2, R + S - 1, 0x10);
+            _set(t, w, 4, R + S - 1, 0x10);
+            _set(t, w, 3, R + S - 1, 0x10);
+            R += S;
+        }
+        _set(t, w, 3, R, 0x14);
+        id = tm.addTrack(w, h, t);
     }
 
     /// DEBUG: does mask-0x100 training change the jump column AT ALL?
