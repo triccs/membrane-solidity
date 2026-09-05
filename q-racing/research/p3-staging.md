@@ -131,11 +131,28 @@ Two mechanisms, matched to skill type by the measured laws:
   crate in range = the fire component is wasted but the move still
   happens — firing is never a lost tick, which is what makes the
   fire columns learnable as "free when relevant".
-- **JUMP (action 8)**: move exactly 2 cells along heading; the
-  INTERMEDIATE cell is ignored (may be wall/crate — hop over); the
-  DESTINATION must be in-bounds and not wall/intact-crate, else the
-  jump bounces (no move, hitWall semantics). Speed does not multiply
-  a jump (always 2 cells).
+- **JUMP (action 8) — REVISED (owner 2026-09-05: walls stay absolute;
+  a distinct jumpable tile scopes everything)**: move exactly 2 cells
+  along heading, crossing the intermediate cell ONLY if it is a HURDLE
+  tile (new canonical tile, 0xE0 family — flag bits clear like crates,
+  isHurdle full-byte check); a WALL intermediate bounces (walls are
+  never jumpable — authors can trust containment forever). Destination
+  checked as before (in-bounds, not wall/intact-crate/hurdle). JUMP is
+  LEGAL (legality mask) only when the intermediate is a HURDLE — jump
+  is the hurdle verb, not a general dash (no racing-balance leak, no
+  exploration dilution). Each verb owns a tile: SHOOT<->crates,
+  JUMP<->hurdles; the mask reads off the tile and IS the brain's
+  signal. Speed does not multiply a jump (always 2 cells).
+  TRACK SYSTEM: hurdle cells are non-enterable (wall-like) for
+  movement/observation, but TrackManager's BFS + progress map gain
+  jump EDGES over hurdle tiles (A -> over H -> B, collinear). No
+  existing track contains the hurdle byte, so all existing
+  BFS/par/progress/replays are untouched automatically — the tile is
+  the scope, no per-track flag. Jump-required gauntlets become
+  authorable (W4's signature content + Trial); crate rows remain the
+  early jump-ADVANTAGED rungs. NOTE this supersedes the earlier
+  hop-over-anything intermediate semantics implemented in S2 — the S2
+  jump path must be tightened to hurdle-or-bounce.
 - **PROMOTE op**: engine.promoteBrain(parentId, childId, seed) —
   parent must be kind 2; child becomes kind 3 with W1 copied verbatim,
   old 4 W2 columns copied into the kind-3 column layout, SHOOT/JUMP
