@@ -94,7 +94,14 @@ contract ShootingSim is Test {
                 _set(t, w, sx, r, 0x10);
             }
             if (crateGates) {
-                _set(t, w, fx, R, 0xF0); // crate gates the FAST side's mouth
+                // IN-LANE gate (G1' discriminator): the crate sits mid-stride
+                // in the FAST lane — met head-on by a fast-line driver, cone-
+                // ahead visible on approach. (The original junction-mouth
+                // placement was off the driving line: a detour puzzle, not a
+                // shoot puzzle — the class-split hypothesis.)
+                if (S >= 5) {
+                    _set(t, w, fx, R + S / 2, 0xF0);
+                }
             }
             _set(t, w, 2, R + S - 1, 0x10);
             _set(t, w, 4, R + S - 1, 0x10);

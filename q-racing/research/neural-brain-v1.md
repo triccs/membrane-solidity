@@ -870,6 +870,26 @@ tick loop.
    (legality), FOCUSED EXPLORE, OWN-TRANSITION CREDIT, and a
    FROZEN-BASIS RATE. Every piece was found by a measured failure.
 
+   **W3 CONTENT LAW — CRATES MUST SIT ON THE DRIVING LINE (2026-09-05
+   overnight, finding #37, ShootingSim breadth + G1' discriminator).**
+   Breadth funding (10-track pool, 2400 races) did NOT break the
+   draw-class split: every child mastered the same 2/8 classes and
+   failed the same 6 — the split is intrinsic to GATE GEOMETRY, not
+   coverage. Junction-mouth crates sit off the driving line and never
+   enter the cone on approach: they are detour puzzles, not shoot
+   puzzles (the wall-family's in-lane crates trained well all along).
+   G1' (same generator, crate moved to mid-stride IN the fast lane):
+   strong children jump to 4/8 classes at bar 750 best-of-3 (388-591
+   on passers). LAW: the shoot skill engages only where targets are
+   cone-approachable on the driving line — a GENERATOR parameter, not
+   a training problem. Remaining classes = S3 curriculum/content
+   iteration with a known direction. Jump analog (S2.3): senses took
+   hurdle-ladder arising to 4/4 improving (760-855); full convergence
+   = W4 curriculum scope. W3/W4 Trial protocol per these numbers:
+   multi-draw (2-of-3 fresh draws) once content reaches cross-class
+   robustness; pathological draws (e.g. 0xBA) become tagged
+   elite/boss content.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)
