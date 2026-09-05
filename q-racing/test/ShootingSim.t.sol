@@ -294,6 +294,63 @@ contract ShootingSim is Test {
         assertGt(uint256(1), 0, "apparatus");
     }
 
+    /// W3 TRIAL CALIBRATION (the #21/#32 protocol): raise one strong
+    /// curriculum child and one RAW child (no curriculum, flat 800), then
+    /// 40 ROTATING-seed evals each on a fresh G1 draw — the band gap +
+    /// grind tail sizes the W3 Trial bar.
+    function test_w3_trial_calibration() public {
+        bool starOk = _raiseStar();
+        if (!starOk) return;
+        uint256 r0 = _buildR0Crate();
+        uint256 g1a = _buildLadder(6, 0x71, true);
+        uint256 g1b = _buildLadder(7, 0x7A, true);
+        uint256 g2a = _buildCrateWall(6, 0x8E);
+        uint256 g2b = _buildCrateWall(7, 0x97);
+        uint256 trial = _buildLadder(7, 0xBA, true); // fresh, never trained
+        // strong: full curriculum (child-3 recipe, walk 32_000+3*7919)
+        uint256 strong = 53_000;
+        engine.promoteBrain(90_003, strong, 603);
+        uint32 walk = 32_000 + 3 * 7919;
+        uint32 r;
+        while (r < 160) { this.trainOn(strong, r0, walk, r, 40, 0x0F0); r += 40; }
+        while (r < 560) {
+            this.trainOn(strong, (r / 40) % 2 == 0 ? g1a : g1b, walk, r, 40, 0x0F0);
+            r += 40;
+        }
+        while (r < 1360) {
+            uint256 i4 = (r / 40) % 4;
+            this.trainOn(strong, i4 == 0 ? g1a : (i4 == 1 ? g2a : (i4 == 2 ? g1b : g2b)), walk, r, 40, 0x0F0);
+            r += 40;
+        }
+        // weak: promoted, NO fire training at all (movement-only baseline)
+        uint256 weak = 53_001;
+        engine.promoteBrain(90_003, weak, 604);
+        for (uint32 a; a < 40; a++) {
+            console2.log("CAL strong attempt/mean", a, _rotEval(strong, trial, a));
+        }
+        for (uint32 a; a < 40; a++) {
+            console2.log("CAL weak attempt/mean", a, _rotEval(weak, trial, a));
+        }
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
+    function _rotEval(uint256 id, uint256 trk, uint32 attempt) internal returns (uint32 mx10) {
+        uint32 total;
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        uint32 seedBase = uint32(uint256(keccak256(abi.encodePacked("w3trial", id, attempt))));
+        for (uint32 rr = 0; rr < 8; rr++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.raceEps = new uint8[](1);
+            cfg.raceEps[0] = 4;
+            cfg.seed = seedBase + rr * 977;
+            cfg.nnExtInputs = true;
+            (, bool fin, uint16 steps) = engine.runRace(address(this), ids, trk, cfg);
+            total += fin ? steps : 100;
+        }
+        mx10 = total * 10 / 8;
+    }
+
     // ---- the measurement ---------------------------------------------------
 
     function test_shoot_arising() public {
