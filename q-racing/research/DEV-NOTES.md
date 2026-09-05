@@ -54,6 +54,12 @@ spec — a queue. Graduate items into real specs/issues when they get built.
   TEACH brains — literate lineages learn authored worlds faster
   (danger signs, honest-sign mazes, author-painted racing lines; later
   farming/deathmatch signage composing with hurdle-cover).
+- **THREE FOUNDERS BORN (2026-09-05, script/data/genesis-stars.json)**:
+  ladder-major (junction sprinter, 336-427 unseen), ring-major (flow
+  ace 205 venturi / 976+ ladders — a TRUE specialist), balanced
+  (moderate-everywhere 813-896 — honest versatility-over-mastery, the
+  measured profile of non-specialized broad youth; owner may bless or
+  swap this framing). Ceremony: RegisterStarters.s.sol, re-runnable.
 - **STARTERS = MAJORS (owner direction)**: the three Pokemon-style
   starters are three measured playstyles — junction sprinter
   (ladder-major), flow racer (ring-major, the 211-class), balanced
