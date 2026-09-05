@@ -171,6 +171,12 @@ spec — a queue. Graduate items into real specs/issues when they get built.
   re-roll, ~50%/slot conquest at 4 lives — the mint fee prices the
   re-roll without touching free Trials.)
 
+## Known flakes
+
+- WorldLoops.t.sol showed 6 blockhash/seed-timing-shaped failures once
+  under a full parallel suite run (2026-09-05); passes standalone and
+  on re-run. If it recurs, deflake by pinning roll targets per test.
+
 ## How to use this file
 
 Append under the dated section headers above; keep provenance (owner
