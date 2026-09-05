@@ -89,6 +89,52 @@ Two mechanisms, matched to skill type by the measured laws:
   nnHeadOnly bool as its generalization: bit a => column a trains;
   W1-features frozen whenever mask != full) — the skill-stacking
   substrate.
+### S2 implementation decisions (2026-09-04, build spec)
+
+- **Kind-3 layout** (N_IN=72, HID=16, OUT=6, Q8.8 int16 lanes): W1
+  72x16=1152 (identical to kind 2), b1 16 (frozen 0), W2 16x6=96, b2 6
+  (frozen 0) -> MLP6_PARAMS=1270, MLP6_WORDS=80, OFF6_B1=1152,
+  OFF6_W2=1168, OFF6_B2=1264.
+- **Solidity reference kernels first**: forwardMLP6/trainStepMLP6 in
+  plain Solidity (the kind-2 assembly's byte-literal offsets don't
+  transfer; correctness + testability first, assembly gas pass later
+  once W3 content proves out). Same math as kind 2: leaky ReLU 1/8,
+  >>15 Q8.8 forward scaling, >>11 hidden grad, STEP_CLAMP*SUB.
+- **nnTrainMask (uint8) replaces nnHeadOnly** in RaceCfg and
+  trainStepMLP*: 0 = legacy full TD (default, byte-compatible);
+  nonzero = ONLY columns with set bits train AND W1/features are
+  frozen. headOnly equivalent = 0x0F (kind 2) / 0x3F (kind 3); W3
+  raising uses 0x10 (SHOOT only), W4 uses 0x20 (JUMP only).
+- **Heading state**: new car field `heading` (0-3), updated ONLY by
+  movement actions (0-3), initialized to 1 (down — ladders descend).
+  SHOOT/JUMP act along heading. lastAction still records the raw
+  action (replay nibble carries 4/5 fine; crateSmash is bit3, actions
+  are bits 4-7 — no collision).
+- **SHOOT (action 4)**: destroys the NEAREST intact crate within
+  SHOOT_RANGE=3 cells along heading (first crate hit; walls block the
+  shot — scan stops at a wall). Costs the tick, no move. No crate in
+  range = wasted tick. Replay: action nibble 4 (+ the smashed cell's
+  crate clears next tick like contact-smash — reuse the deferred
+  smashCells path with a distinct crateSmash flag NOT set on the
+  shooter... decide: shooter gets crateSmash bit set, consistent
+  "this car removed a crate this tick").
+- **JUMP (action 5)**: move exactly 2 cells along heading; the
+  INTERMEDIATE cell is ignored (may be wall/crate — hop over); the
+  DESTINATION must be in-bounds and not wall/intact-crate, else the
+  jump bounces (no move, hitWall semantics). Speed does not multiply
+  a jump (always 2 cells).
+- **PROMOTE op**: engine.promoteBrain(parentId, childId, seed) —
+  parent must be kind 2; child becomes kind 3 with W1 copied verbatim,
+  old 4 W2 columns copied into the kind-3 column layout, SHOOT/JUMP
+  columns zero-initialized, biases 0. Caller-gated like breedBrains.
+  Movement argmax must be EXACTLY preserved (test bar). breedBrains
+  gains the kind-3 unit-granular path (same neuron granularity).
+- **Kind 0/1 untouched**: tabular stays 4-action (movement-only
+  brains never emit 4/5); kind-3 is the only 6-action brain.
+- **Regression bar**: default suite green INCLUDING replay-hash
+  suites (no kind-3/no-crate content = byte-exact), Crates.t.sol
+  green, sims profile builds.
+
 - S3: W3 shooting world content (crate gauntlets; curriculum per the
   measured laws — likely a QUALITY-gated rung for shoot-vs-route
   choice, it is a concept-flavored skill) + W4 jumping world (hop
