@@ -83,15 +83,16 @@ contract JumpSim is Test {
                 _set(t, w, sx, r, 0x10);
             }
             if (hurdles && S >= 5) {
-                // FULL CRATE row (not wall): TrackManager's BFS cannot jump,
-                // so jump-REQUIRED geometry is unbuildable ("start
-                // unreachable") — hurdles must be jump-ADVANTAGED: crates
-                // are BFS-passable (smashable => reachable); movement pets
-                // grind through (a tick per crate), jumpers hop over.
+                // FULL HURDLE row (0xE0, owner ruling 2026-09-05): jump-
+                // required geometry — only a jump crosses a hurdle; walls
+                // stay absolute. Requires S2.1 (jump-aware BFS/progress
+                // edges over hurdle tiles) to validate and to give the
+                // reward gradient past the hurdle. Movement-only pets
+                // CANNOT finish -> the eval discriminates hard.
                 uint256 hr = R + S / 2;
-                _set(t, w, 2, hr, 0xF0);
-                _set(t, w, 3, hr, 0xF0);
-                _set(t, w, 4, hr, 0xF0);
+                _set(t, w, 2, hr, 0xE0);
+                _set(t, w, 3, hr, 0xE0);
+                _set(t, w, 4, hr, 0xE0);
             }
             _set(t, w, 2, R + S - 1, 0x10);
             _set(t, w, 4, R + S - 1, 0x10);
