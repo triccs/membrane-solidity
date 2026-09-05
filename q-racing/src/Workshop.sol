@@ -273,6 +273,37 @@ contract Workshop {
         admissible = aliasPct <= Learnability.aliasCap(tiles);
     }
 
+    /// Provenance reader for the permissionless WorldRegistry integrity gate
+    /// (src/WorldRegistry.sol): given a canonical trackId, return the address
+    /// that published it through this Workshop, when it was published, and
+    /// whether such a record exists.
+    ///
+    /// LEAST-INVASIVE by design. Publisher provenance is ALREADY recorded —
+    /// `Entry.author` is set on every publish()/publishRealm(); what was missing
+    /// was only a trackId->author *reader*. This is a pure additive VIEW: it
+    /// mutates no state, adds no storage, and does not touch the hot publish
+    /// path (no new SSTORE per publish, no migration). trackIds are unique per
+    /// TrackManager.addTrack (trackCount is monotonic and never deduped), so the
+    /// first matching entry is authoritative. Cost is O(entries) SLOADs, which
+    /// is acceptable for the registry's flat-fee-gated, infrequent registration
+    /// call. If the registry ever registers at high frequency, the v2
+    /// optimization is a `mapping(uint256 trackId => uint256 entryIdxPlus1)`
+    /// populated in publish for O(1) lookup — deferred here precisely because it
+    /// would add an SSTORE to every publish (the storage surgery this view
+    /// avoids). `createdAt` doubles as the trial-freshness signal the registry
+    /// exposes (WorldRegistry.creatorAdvantageWarning).
+    function publisherOf(uint256 trackId)
+        external
+        view
+        returns (address author, uint64 publishedAt, bool found)
+    {
+        for (uint256 i; i < entries.length; i++) {
+            Entry storage e = entries[i];
+            if (e.trackId == trackId) return (e.author, e.createdAt, true);
+        }
+        return (address(0), 0, false);
+    }
+
     function _countFinish(bytes calldata tiles) internal pure returns (uint256 c) {
         for (uint256 i; i < tiles.length; i++) if (uint8(tiles[i]) & 4 != 0) c++; // F_FINISH
     }
