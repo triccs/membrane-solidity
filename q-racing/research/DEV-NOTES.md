@@ -68,6 +68,10 @@ spec — a queue. Graduate items into real specs/issues when they get built.
   venues; PAIRMERGE v2 = elite tier @ maxTicks=60 (only track that
   discriminates among trained brains, 5/12 firsts for the deeper
   champ). Law: shared-space dud contention is the only gas hazard.
+- **HURDLE tile ruling (owner 2026-09-05)**: walls stay absolute
+  (never jumpable); jumping crosses a DISTINCT hurdle tile (0xE0) —
+  the tile scopes the BFS/progress jump edges so no existing track
+  recalculates. Verb-tile pairing: SHOOT<->crates, JUMP<->hurdles.
 - **P3 GREENLIT (owner 2026-09-04)**: action-space expansion begins.
   Campaign roadmap: MORE than 2 worlds — World 3 = SHOOTING, World 4 =
   JUMPING are next. Deathmatch rides the shooting action; jump has a
