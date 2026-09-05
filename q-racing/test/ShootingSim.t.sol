@@ -186,6 +186,114 @@ contract ShootingSim is Test {
         }
     }
 
+    /// R0: tiny corridor, single crate dead ahead at range 2 — fire is
+    /// the obviously-best move every race; the column seeds fast.
+    function _buildR0Crate() internal returns (uint256 id) {
+        uint8 w = 7;
+        uint8 h = 8;
+        bytes memory t = new bytes(uint256(w) * uint256(h));
+        for (uint256 i; i < t.length; i++) {
+            t[i] = bytes1(uint8(0x01));
+        }
+        _set(t, w, 3, 1, 0x18);
+        _set(t, w, 3, 2, 0x10);
+        _set(t, w, 3, 3, 0xF0);
+        _set(t, w, 3, 4, 0x10);
+        _set(t, w, 3, 5, 0x10);
+        _set(t, w, 3, 6, 0x14);
+        id = tm.addTrack(w, h, t);
+    }
+
+    /// Crate WALLS: full-width 0xF0 rows at stride midpoints (the G2
+    /// family) — smash serially (slow), or shoot the line ahead while
+    /// approaching (fast).
+    function _buildCrateWall(uint8 nJ, uint8 salt) internal returns (uint256 id) {
+        uint256 rnd = uint256(keccak256(abi.encodePacked("track", salt)));
+        uint8[] memory strides = new uint8[](nJ);
+        uint256 hSum = 4;
+        for (uint256 j; j < nJ; j++) {
+            uint8[3] memory opts = [uint8(5), 7, 9];
+            strides[j] = opts[(rnd >> (j * 4)) % 3];
+            hSum += strides[j];
+        }
+        // paint as a plain ladder, then overlay crate rows
+        uint256 tmpId = _paint(strides, uint8(hSum), rnd, false);
+        // rebuild with crate walls (cannot mutate stored tiles): repaint
+        uint8 w = 7;
+        uint8 h = uint8(hSum);
+        bytes memory t = new bytes(uint256(w) * uint256(h));
+        for (uint256 i; i < t.length; i++) {
+            t[i] = bytes1(uint8(0x01));
+        }
+        _set(t, w, 3, 1, 0x18);
+        uint256 R = 2;
+        for (uint256 j; j < strides.length; j++) {
+            uint256 S = strides[j];
+            _set(t, w, 3, R, 0x10);
+            bool fastLeft = (rnd >> (100 + j)) & 1 == 1;
+            (uint256 fx, uint256 sx) = fastLeft ? (uint256(2), uint256(4)) : (uint256(4), uint256(2));
+            for (uint256 r = R; r <= R + S - 2; r++) {
+                _set(t, w, fx, r, 0x20);
+                _set(t, w, sx, r, 0x10);
+            }
+            if (S >= 5) {
+                uint256 cw = R + S / 2;
+                _set(t, w, 2, cw, 0xF0);
+                _set(t, w, 3, cw, 0xF0);
+                _set(t, w, 4, cw, 0xF0);
+            }
+            _set(t, w, 2, R + S - 1, 0x10);
+            _set(t, w, 4, R + S - 1, 0x10);
+            _set(t, w, 3, R + S - 1, 0x10);
+            R += S;
+        }
+        _set(t, w, 3, R, 0x14);
+        id = tm.addTrack(w, h, t);
+        tmpId; // silence
+    }
+
+    /// THE W3 CURRICULUM (w3-shooting-world.md rung ladder, masked
+    /// 0x0F0 throughout): R0 point-blank -> gates -> mixed pool; eval
+    /// on held-out G-family draws = the Trial-calibration band.
+    function test_w3_curriculum() public {
+        bool starOk = _raiseStar();
+        console2.log("W3C star raised", starOk);
+        if (!starOk) return;
+        uint256 r0 = _buildR0Crate();
+        uint256 g1a = _buildLadder(6, 0x71, true);
+        uint256 g1b = _buildLadder(7, 0x7A, true);
+        uint256 g2a = _buildCrateWall(6, 0x8E);
+        uint256 g2b = _buildCrateWall(7, 0x97);
+        uint256[3] memory holdout =
+            [_buildLadder(7, 0x85, true), _buildCrateWall(7, 0xA8), _buildLadder(8, 0xB1, true)];
+        for (uint8 k; k < 6; k++) {
+            uint256 child = 54_000 + k;
+            engine.promoteBrain(90_003, child, 600 + uint32(k));
+            uint32 walk = 32_000 + uint32(k) * 7919;
+            uint32 r;
+            while (r < 160) {
+                this.trainOn(child, r0, walk, r, 40, 0x0F0);
+                r += 40;
+            }
+            while (r < 560) {
+                uint256 trk = (r / 40) % 2 == 0 ? g1a : g1b;
+                this.trainOn(child, trk, walk, r, 40, 0x0F0);
+                r += 40;
+            }
+            while (r < 1360) {
+                uint256 i4 = (r / 40) % 4;
+                uint256 trk = i4 == 0 ? g1a : (i4 == 1 ? g2a : (i4 == 2 ? g1b : g2b));
+                this.trainOn(child, trk, walk, r, 40, 0x0F0);
+                r += 40;
+            }
+            console2.log("W3C child", k);
+            for (uint256 u; u < 3; u++) {
+                console2.log("  W3C holdout mean", u, this.meanX10(child, holdout[u]));
+            }
+        }
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
     // ---- the measurement ---------------------------------------------------
 
     function test_shoot_arising() public {

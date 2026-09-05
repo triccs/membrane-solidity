@@ -191,11 +191,64 @@ contract JumpSim is Test {
 
     // ---- the measurement ---------------------------------------------------
 
+    /// R0: a tiny corridor with ONE full hurdle row two cells from the
+    /// start — the hurdle is unavoidable, jump exploration is constant,
+    /// and the column seeds in a handful of races.
+    function _buildR0() internal returns (uint256 id) {
+        uint8 w = 7;
+        uint8 h = 8;
+        bytes memory t = new bytes(uint256(w) * uint256(h));
+        for (uint256 i; i < t.length; i++) {
+            t[i] = bytes1(uint8(0x01));
+        }
+        _set(t, w, 3, 1, 0x18);
+        _set(t, w, 3, 2, 0x10);
+        _set(t, w, 2, 3, 0xE0);
+        _set(t, w, 3, 3, 0xE0);
+        _set(t, w, 4, 3, 0xE0);
+        _set(t, w, 3, 4, 0x10);
+        _set(t, w, 3, 5, 0x10);
+        _set(t, w, 3, 6, 0x14);
+        id = tm.addTrack(w, h, t);
+    }
+
+    /// DEBUG: does mask-0x100 training change the jump column AT ALL?
+    /// v2 and v3 evals were identical to the digit across different
+    /// training walks — suspicion: column 8 never receives credit.
+    function test_jump_column_debug() public {
+        bool starOk = _raiseStar();
+        if (!starOk) return;
+        uint256 r0 = _buildR0();
+        uint256 child = 55_000;
+        engine.promoteBrain(90_003, child, 999);
+        (, uint256[] memory before) = engine.getNNBrain(child);
+        this.trainOn(child, r0, 40_000, 0, 120, 0x100);
+        (, uint256[] memory afterW) = engine.getNNBrain(child);
+        uint256 diffs;
+        for (uint256 i; i < before.length; i++) {
+            if (before[i] != afterW[i]) diffs++;
+        }
+        console2.log("DBG words changed of", diffs, before.length);
+        // also: can the child finish R0 at all right now?
+        console2.log("DBG r0 mean after 120 R0 races", this.meanX10(child, r0));
+        // DISCRIMINATOR: same training but CALM exploration from the
+        // start (s0 offset puts eps at the 15 floor immediately). If the
+        // column goes positive now, eps-90 was poisoning the jump value
+        // through chaotic post-jump trajectories (relocating verbs
+        // bootstrap through what follows them).
+        uint256 child2 = 55_001;
+        engine.promoteBrain(90_003, child2, 998);
+        this.trainOn(child2, r0, 41_000, 200, 120, 0x100);
+        console2.log("DBG calm-eps r0 mean after 120", this.meanX10(child2, r0));
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
     function test_jump_arising() public {
         bool starOk = _raiseStar();
         console2.log("JUMP star raised", starOk);
         if (!starOk) return;
         // hurdle content: 2 training rungs + 1 held-out eval
+        uint256 r0 = _buildR0();
         uint256 h1a = _buildLadder(6, 0x71, true);
         uint256 h1b = _buildLadder(7, 0x7A, true);
         uint256 h1eval = _buildLadder(7, 0x85, true);
@@ -206,10 +259,18 @@ contract JumpSim is Test {
             // cross a full hurdle row -> expect DNF-heavy)
             uint32 base0 = this.meanX10(child, h1eval);
             uint32 mv0 = this.meanX10(child, unseen[k]);
-            // raise ONLY the JUMP column on the hurdle rungs
+            // raise ONLY the JUMP column: R0 single-hurdle rung FIRST
+            // (w4-jumping-world.md — jump-required progress is
+            // all-or-nothing, so the column must be seeded where the
+            // hurdle is unavoidable and exploration constant), THEN the
+            // hurdle-ladder rungs.
             uint32 walk = 31_000 + uint32(k) * 7919;
             uint32 r;
-            while (r < 800) {
+            while (r < 240) {
+                this.trainOn(child, r0, walk, r, 40, 0x100);
+                r += 40;
+            }
+            while (r < 1040) {
                 uint256 trk = (r / 40) % 2 == 0 ? h1a : h1b;
                 this.trainOn(child, trk, walk, r, 40, 0x100);
                 r += 40;
