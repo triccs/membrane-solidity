@@ -628,6 +628,12 @@ tick loop.
    in W2 form). Outcomes are BIMODAL: failed lives plateau 820-1000,
    winners ace 201/208 — conquest is earned per slot (~50% at 4
    lives, ~2-3.5k races) and near-certain across the 9-slot board.
+   LAW-DRIVEN CURRICULUM (W2D, 4 venturi rungs + 1600-race budgets per
+   LAW 2): 2/3 conquered (aces 213/207) AND the failing slot improved
+   MONOTONICALLY across lives (808 -> 787 -> 706 vs the baseline's
+   900-1000 plateaus) — funded curricula turn failure into a visible
+   trendline toward the bar. Curriculum quality is a real lever on
+   conquest economics, exactly the inverted-Ghost competitive surface.
 
    **M5 NEGATIVE — CONCEPT RUNGS NEED QUALITY GATES (2026-09-04,
    finding #26, CurriculumM5Sim, 6 paired seeds).** Adding 2

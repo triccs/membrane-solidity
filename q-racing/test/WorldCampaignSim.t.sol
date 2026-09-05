@@ -418,6 +418,60 @@ contract WorldCampaignSim is Test {
         assertGt(uint256(1), 0, "apparatus");
     }
 
+    /// W2 CURRICULUM v2 — apply the measured laws to the venturi world:
+    /// LAW 2 (breadth is priced in races): deeper rung ladder (4 tracks)
+    /// AND bigger per-rung budget (1600 vs 960). Baseline conquest was
+    /// ~50%/slot at 4 lives (finding #25 addendum). Does the law-driven
+    /// curriculum raise it?
+    function test_campaign_w2_deep() public {
+        bool rootOk = _raiseRoot();
+        console2.log("W2D root raised", rootOk);
+        if (!rootOk) return;
+        wc.budFromPet(w1, 0, petId, 4000);
+        (, bool certA) = wc.trial(w1, 0);
+        console2.log("W2D w1-bud certified", certA);
+        if (!certA) return;
+        uint256[] memory rungs = new uint256[](4);
+        rungs[0] = _buildVenturi(0x0A);
+        rungs[1] = _buildVenturi(0x0B);
+        rungs[2] = _buildVenturi(0x0E);
+        rungs[3] = _buildVenturi(0x2D);
+        uint256 lsTrial = _buildVenturi(0x0C);
+        uint32 w2 = wc.registerWorldFull(rungs, lsTrial, false, 600, 100, 0);
+        uint8 conquered;
+        for (uint8 slot = 1; slot < 4; slot++) {
+            uint256 car = wc.budCarId(address(this), w2, slot);
+            bool cert;
+            uint8 livesUsed;
+            for (uint8 life; life < 4 && !cert; life++) {
+                livesUsed = life + 1;
+                wc.budFromBud(w2, slot, w1, 0, 30_000 + uint32(slot) * 7919 + uint32(life) * 991);
+                bool arcOk = true;
+                for (uint256 rung; rung < 4 && arcOk; rung++) {
+                    uint32 spent;
+                    bool gated;
+                    while (spent < 1600) {
+                        wc.train(w2, slot, rung, 16);
+                        spent += 16;
+                        if (spent % 48 == 0 && this.allFinish(car, rungs[rung])) {
+                            gated = true;
+                            break;
+                        }
+                    }
+                    arcOk = gated;
+                }
+                if (!arcOk) continue;
+                (uint32 mn, bool c) = wc.trial(w2, slot);
+                console2.log("W2D slot/life trial mean", slot, life, mn);
+                cert = c;
+            }
+            console2.log("W2D slot conquered/lives", slot, cert, livesUsed);
+            if (cert) conquered++;
+        }
+        console2.log("W2D conquered of 3 (baseline ~50%)", conquered);
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
     /// Salt-varied venturi ring (line-spread family) — ported verbatim
     /// from CurriculumM4Sim._buildVenturi.
     function _buildVenturi(uint8 salt) internal returns (uint256 id) {
