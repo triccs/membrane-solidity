@@ -29,10 +29,14 @@ interface IPetNFTView {
 ///     mutatePct 0..30 (28/28 branches in the parent's strong band,
 ///     finding #20). inheritPct 100 — the GhostPack clone pattern, not
 ///     Breeding.sol's 40: a bud must not start handicapped.
-///   - TRIAL: 8 races at eps 4 (production nerves), mean*10 <= 750.
-///     Calibrated with zero overlap in 54 evals: generalizers 327-700,
-///     memorizers 890-1000 (finding #21). Trials are eval-only — they
-///     NEVER mutate weights, so attempts are free beyond gas.
+///   - TRIAL: 8 races at eps 4 (production nerves), mean*10 <= 650.
+///     First calibrated at 750 on fixed seeds (finding #21); the
+///     GRIND measurement (finding #32, 40 rotating-seed attempts)
+///     found a luck tail — memorizers pass 750 4/40 but 650 0/40
+///     while generalizers stay 40/40 (ceiling 620, memorizer floor
+///     695). 650 restores zero overlap under adversarial grinding.
+///     Trials are eval-only (never mutate weights); attempts are free
+///     beyond gas, so the bar must be grind-proof.
 ///   - Certified buds can never train again: every post-certification
 ///     TD regime destroys the certified property (finding #19, seven
 ///     regimes measured). Training is youth-only, per bud.
@@ -45,7 +49,7 @@ contract WorldCampaign {
     uint8 public constant MUTATE_PCT = 15;
     uint256 public constant TRIAL_RACES = 8;
     uint8 public constant TRIAL_EPS = 4;
-    uint32 public constant TRIAL_BAR_X10 = 750;
+    uint32 public constant TRIAL_BAR_X10 = 650;
     uint256 public constant SLOTS = 9;
     uint32 public constant NN_ALPHA_PPM = 6_250;
     uint32 public constant TABULAR_ALPHA_PPM = 100_000;

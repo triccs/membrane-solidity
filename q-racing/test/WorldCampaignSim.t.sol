@@ -472,6 +472,69 @@ contract WorldCampaignSim is Test {
         assertGt(uint256(1), 0, "apparatus");
     }
 
+    /// TRIAL GRIND RESISTANCE: trial seeds rotate deterministically per
+    /// attempt and certification gates branching — so a memorizer
+    /// grinding free Trials for a lucky draw must be measurably futile.
+    /// 40 attempts each for a memorizer bud (expect ~0 passes; the
+    /// finding-#21 gap is 190 wide) and a certified-line bud (expect
+    /// ~all passes) — the bar must be robust in BOTH directions.
+    function test_trial_grind() public {
+        // memorizer root: single-track trained NN pet
+        engine.setBrainKind(petId, 2, 5);
+        uint32 r = this.trainUntil(petId, rookie, 44_000, 0, 240);
+        r = this.trainUntil(petId, uno, 44_000, r, 240);
+        r = this.trainUntil(petId, mini, 44_000, r, 800);
+        this.trainUntil(petId, pool[2], 44_000, r, 1600);
+        wc.budFromPet(w1, 0, petId, 9_001); // memorizer bud
+        uint32 memPasses;
+        for (uint32 a; a < 40; a++) {
+            (, bool c) = wc.trial(w1, 0);
+            if (c) memPasses++;
+        }
+        console2.log("GRIND memorizer passes of 40", memPasses);
+        // certified-line bud: star clone root
+        bool ok = _raiseRoot();
+        console2.log("GRIND star raised", ok);
+        if (ok) {
+            wc.budFromPet(w1, 1, petId, 9_002);
+            uint32 genPasses;
+            for (uint32 a; a < 40; a++) {
+                (uint32 mn, bool c) = wc.trial(w1, 1);
+                if (c) genPasses++;
+                if (a == 0) console2.log("GRIND generalizer first mean", mn);
+            }
+            console2.log("GRIND generalizer passes of 40", genPasses);
+        }
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
+    /// GRIND FIX SIZING: log the full 40-attempt mean distribution for
+    /// memorizer and generalizer buds so candidate anti-grind rules can
+    /// be evaluated offline (stricter bar / 2-consecutive / wider
+    /// trial). The 4/40 memorizer tail must go to ~0 without touching
+    /// the generalizer's 40/40.
+    function test_trial_grind_dist() public {
+        engine.setBrainKind(petId, 2, 5);
+        uint32 r = this.trainUntil(petId, rookie, 44_000, 0, 240);
+        r = this.trainUntil(petId, uno, 44_000, r, 240);
+        r = this.trainUntil(petId, mini, 44_000, r, 800);
+        this.trainUntil(petId, pool[2], 44_000, r, 1600);
+        wc.budFromPet(w1, 0, petId, 9_001);
+        for (uint32 a; a < 40; a++) {
+            (uint32 mn,) = wc.trial(w1, 0);
+            console2.log("DIST mem attempt/mean", a, mn);
+        }
+        bool ok = _raiseRoot();
+        if (ok) {
+            wc.budFromPet(w1, 1, petId, 9_002);
+            for (uint32 a; a < 40; a++) {
+                (uint32 mn,) = wc.trial(w1, 1);
+                console2.log("DIST gen attempt/mean", a, mn);
+            }
+        }
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
     /// Salt-varied venturi ring (line-spread family) — ported verbatim
     /// from CurriculumM4Sim._buildVenturi.
     function _buildVenturi(uint8 salt) internal returns (uint256 id) {

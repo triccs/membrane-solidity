@@ -754,6 +754,19 @@ tick loop.
    LANDING tile only, boost teleports intermediates unchecked
    (engine:571-601) — the pad-to-finish-row trick.
 
+   **TRIAL GRIND HARDENING (2026-09-04, finding #32, WorldCampaignSim
+   test_trial_grind/_dist).** Trial seeds rotate per attempt and
+   attempts are free — so the bar must be grind-proof. Measured over 40
+   rotating-seed attempts each: a memorizer bud passed the 750 bar 4/40
+   (luck tail; #21's calibration used FIXED seeds and missed it) while
+   a generalizer bud passed 40/40. Full distributions: memorizer floor
+   695, generalizer ceiling 620 — bar 650 gives 0/40 vs 40/40, perfect
+   separation restored under adversarial grinding (2-consecutive@750
+   also worked, 0/39 vs 39/39, but the constant is simpler). SHIPPED:
+   TRIAL_BAR_X10 750 -> 650 (WorldCampaign). Unit suite green. Note
+   the venturi world's explicit 600 bar already sat below its winners'
+   ~200-213 aces — unaffected.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)
