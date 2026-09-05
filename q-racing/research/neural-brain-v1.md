@@ -842,6 +842,34 @@ tick loop.
    them cannot move movement behavior anywhere. Then rerun the W3
    ladder. Jump remains blocked on its own bug hunt (in flight).
 
+   **THE MASKED-VERB STACK COMPLETE — W3 PROVEN (2026-09-05 overnight,
+   finding #36).** Jump's weight-level autopsy found THREE compounding
+   starvations in masked verb training, all fixed kind-3-scoped
+   (ed1ab045): (1) CREDIT — the ported reward pairing paid step i for
+   step i-1's move, so a masked verb's own +progress landed on
+   masked-out steps and was DISCARDED, while P1's final-tick hitWall
+   stamped -8 onto every jump sample of a DNF race; kind-3 now pays
+   each action for its own transition with true per-step hitWall.
+   (2) EXPLORATION — epsPick9 under a mask now draws from mask-int-
+   legal (non-masked explores train nothing). (3) RATE — a
+   1-sample/race column at full-network alpha 6250 crawls ~300
+   qu/sample toward a 177k target and never crosses the ~55k frozen
+   argmax; masked training now runs frozen-basis LMS at x8 alpha,
+   clamp 16 (2x under the measured collapse clamp). R0 jump: 1000 ->
+   42. PLUS S2.2 senses: every verb needs its SENSE — cone-crate
+   flags feed reserved world-channel cols 28-30 (the same coneTarget
+   scan as legality/resolution, so sense and verb cannot disagree),
+   and masked training also trains those W1 rows (init-noise rows the
+   star never activated — movement untouchable, still byte-locked).
+   W3 RESULT with the full stack: 5/6 children at 508-717 across ALL
+   THREE holdouts incl. the formerly-hardest crate-wall draw
+   (previously 855-958 tails) — cross-draw shoot generality achieved.
+   Jump's hurdle-ahead sense (col 31, same pattern) in flight — jump
+   on ladders was still blind (hurdles observe as generic WALL).
+   THE LAW OF VERBS: a learnable verb needs SEE (its sense), OFFER
+   (legality), FOCUSED EXPLORE, OWN-TRANSITION CREDIT, and a
+   FROZEN-BASIS RATE. Every piece was found by a measured failure.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)
