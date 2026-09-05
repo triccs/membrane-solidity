@@ -4,22 +4,26 @@ Every gate recorded across the session's memos, in execution order.
 Update as items close; this is the one list to check before the
 campaign goes live.
 
-## Deploy sequence (operational, needs the live deploy key)
+## Deploy sequence (operational, needs the live deploy key) — UPDATED 2026-09-05
 
-1. Deploy.s.sol / DeployMainnet.s.sol — WorldCampaign deploys + is
-   engine-caller-registered automatically (committed wiring; mainnet
-   script asserts ownership post-deploy).
-2. RegisterWorlds.s.sol — `WORLD_CAMPAIGN=<addr> TRACK_MANAGER=<addr>
-   forge script script/RegisterWorlds.s.sol:RegisterWorlds --rpc-url
-   <rpc> --broadcast` FROM THE DEPLOY KEY (addTrack is
-   authoring-gated, registerWorld owner-gated, both fixed at
-   construction — no transfer functions exist). Registers W1 Movement
-   (11 rungs, rootable, live 650 bar) + W2 Venturi (4 rungs, 600 bar).
-3. Genesis stock: mint starter pets as CLONES OF CERTIFIED STOCK ONLY
-   (finding #22: a memorizer root cannot bootstrap a tree — 0/9
-   frozen, 0/6 raised). The genesis ceremony needs at least one
-   certified star brain written on-chain and budded per player.
-   OPEN: which contract mints starters + runs the clone op at scale.
+1. Deploy.s.sol / DeployMainnet.s.sol — deploys + wires ALL TEN
+   contracts (engine, TrackManager, PocketGP, PetNFT, WorldCampaign
+   [CDT fees], Genesis, MirrorChapter, GhostChallenge, WorldRegistry,
+   WorldLoops) with caller/minter registrations, manifest, mainnet
+   ownership assertions.
+2. RegisterWorlds.s.sol — registers W1 Movement (bar 650), W2 Venturi
+   (600), W3 Jumping (600 MEASURED, ungrindable), W4 Shooting (700
+   MEASURED). From the deploy key.
+3. RegisterStarters.s.sol — imports the three founders from
+   script/data/genesis-stars.json (ladder sprinter / ring ace /
+   balanced) via setNNBrainWeights -> Genesis.setStarterLine. NOTE:
+   the engine owner must SELF-REGISTER as an engine caller inside the
+   broadcast (owner != caller). Re-runnable.
+4. WorldLoops follow-ons (documented in RegisterWorlds.s.sol tail):
+   registerDaily(worldId, rewardBytes) + registerWorldGhost(worldId,
+   certifiedGhostCarId) per world — economics + ghost stock are owner
+   judgment (ghost brains minted like starter lines).
+5. mintStarter opens (3 CDT; every budding 1 CDT; Trials free).
 
 ## Hard invariants (enforced in code, verify in prod once)
 
