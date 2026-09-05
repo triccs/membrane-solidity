@@ -28,8 +28,37 @@ pragma solidity ^0.8.26;
         trial  = a venturi track (salt 0x0C), never a rung
         protocol = bar 600, dnf 100, maxTicks engine-default (finding #25)
 
+    World 3 "Jumping" (NOT rootable — the first new-VERB world; buds branch
+    in from a certified movement bud and raise only the jump column). Content
+    is research/w4-jumping-world.md (the memo's "w4" naming predates the
+    2026-09-05 campaign-order ruling — movement worlds first, JUMPING 3rd,
+    SHOOTING 4th — so it is this THIRD world):
+        rungs  = R0 single-hurdle corridor, then the funded 3-track hurdle-
+                 ladder rotation (JumpSim.test_jump_funded salts 0x71/0x7A/0x33,
+                 nJ 6/7/8)
+        trial  = hurdle ladder salt 0xBA (nJ=6, the funded run's mastered-class
+                 eval), never a rung
+        protocol = bar 600 MEASURED (2026-09-05, #32 grind protocol: funded
+                   jumper 395-552 passes 40/40 at 600; a movement-only promoted
+                   pet is flat 1000 x40 — jump-required geometry is physically
+                   ungrindable, so the 552-vs-1000 gap is total), dnf 100,
+                   maxTicks engine-default
+
+    World 4 "Shooting" (NOT rootable — the SHOOT-verb world; same branch-in-
+    and-raise path masking the fire columns). Content is
+    research/w3-shooting-world.md ("w3" = this FOURTH world under the ruling):
+        rungs  = R0 single-crate corridor, two in-lane crate ladders (salts
+                 0x71/0x7A, nJ 6/7 — DIFFERENT tracks from W3's same-salt hurdle
+                 ladders, different builder), two crate walls (salts 0x8E/0x97)
+        trial  = in-lane crate ladder salt 0xE2 (nJ=8, the measured mastered-
+                 class draw), never a rung
+        protocol = bar 650 DRAFT, dnf 100, maxTicks engine-default (strong band
+                   508-717 rotating)
+
     World 1 and World 2 SHARE the 0x0A/0x0B venturi tracks: WorldBuilder
     builds each ONCE and both worlds' rung lists reference the same trackId.
+    Worlds 3 and 4 introduce only NEW tracks (no sharing with W1/W2, and even
+    their shared 0x71/0x7A salts yield distinct trackIds via distinct builders).
 
     All track-generation math (keccak("track", salt) ladders,
     keccak("venturi", salt) rings) lives in script/WorldBuilder.sol, ported
@@ -100,8 +129,25 @@ contract RegisterWorlds is Script {
         console.log("  trial1 7J 0x21  ", r.trial1);
         console.log("  trial2 venturi 0x0C", r.trial2);
 
+        console.log("== world 3 (Jumping) tracks ==");
+        console.log("  R0 hurdle          ", r.jumpR0);
+        console.log("  hurdle ladder 0x71 ", r.hurdle71);
+        console.log("  hurdle ladder 0x7A ", r.hurdle7A);
+        console.log("  hurdle ladder 0x33 ", r.hurdle33);
+        console.log("  jump trial 0xBA    ", r.jumpTrial);
+
+        console.log("== world 4 (Shooting) tracks ==");
+        console.log("  R0 crate           ", r.crateR0);
+        console.log("  crate ladder 0x71  ", r.crate71);
+        console.log("  crate ladder 0x7A  ", r.crate7A);
+        console.log("  crate wall 0x8E    ", r.wall8E);
+        console.log("  crate wall 0x97    ", r.wall97);
+        console.log("  shoot trial 0xE2   ", r.shootTrial);
+
         console.log("== worlds registered ==");
         console.log("  world1 (Movement) id", r.world1Id);
         console.log("  world2 (Venturi)  id", r.world2Id);
+        console.log("  world3 (Jumping)  id", r.world3Id);
+        console.log("  world4 (Shooting) id", r.world4Id);
     }
 }

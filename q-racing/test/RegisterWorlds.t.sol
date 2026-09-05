@@ -9,13 +9,18 @@ pragma solidity ^0.8.26;
 // world shape matches the spec: World 1 "Movement" (11 rungs, rootable,
 // Trial bar 750) and World 2 "Venturi" (4 rungs, not rootable, Trial bar
 // 600), sharing the 0x0A/0x0B venturi tracks, with neither world's Trial
-// track appearing in its own rung list.
+// track appearing in its own rung list. test_build_registers_verb_worlds
+// covers the two new-VERB worlds: World 3 "Jumping" (4 rungs, not rootable,
+// bar 600 MEASURED) and World 4 "Shooting" (5 rungs, not rootable, bar 650
+// DRAFT), all-new tracks, verb-tile spot-checks (0xE0 hurdle / 0xF0 crate).
 
 import {Test} from "forge-std/Test.sol";
 import {TrackManager} from "../src/TrackManager.sol";
 import {QRaceEngine} from "../src/QRaceEngine.sol";
 import {PetNFT} from "../src/PetNFT.sol";
 import {WorldCampaign, IPetNFTView} from "../src/WorldCampaign.sol";
+import {MockCDT} from "../src/MockCDT.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {WorldBuilder} from "../script/WorldBuilder.sol";
 
 contract RegisterWorldsTest is Test {
@@ -23,12 +28,14 @@ contract RegisterWorldsTest is Test {
     QRaceEngine engine;
     PetNFT petNFT;
     WorldCampaign wc;
+    MockCDT cdt;
 
     function setUp() public {
         tm = new TrackManager();
         engine = new QRaceEngine(tm);
         petNFT = new PetNFT(address(this));
-        wc = new WorldCampaign(engine, IPetNFTView(address(petNFT)));
+        cdt = new MockCDT();
+        wc = new WorldCampaign(engine, IPetNFTView(address(petNFT)), IERC20(address(cdt)), address(0xD15));
         engine.setCaller(address(wc), true);
     }
 
@@ -103,5 +110,97 @@ contract RegisterWorldsTest is Test {
 
         // world ids are distinct
         assertTrue(r.world1Id != r.world2Id, "distinct world ids");
+    }
+
+    /// True if track `id`'s tiles contain at least one byte equal to `b`.
+    function _tilesContain(uint256 id, uint8 b) internal view returns (bool) {
+        (,,, bytes memory tiles,,) = tm.getTrack(id);
+        for (uint256 i; i < tiles.length; i++) {
+            if (uint8(tiles[i]) == b) return true;
+        }
+        return false;
+    }
+
+    function test_build_registers_verb_worlds() public {
+        WorldBuilder.BuildResult memory r = WorldBuilder.build(tm, wc);
+
+        // ---- World 3 "Jumping": 4 rungs, not rootable, bar 600 MEASURED ---
+        (
+            uint256[] memory rungs3,
+            uint256 trialTrack3,
+            bool rootable3,
+            bool live3,
+            uint32 trialBarX10_3,
+            uint16 trialDnf3,
+            uint16 trialMaxTicks3
+        ) = wc.worldInfo(r.world3Id);
+        assertEq(rungs3.length, 4, "world3 rung count");
+        assertFalse(rootable3, "world3 not rootable");
+        assertTrue(live3, "world3 live");
+        assertEq(trialBarX10_3, 600, "world3 trial bar (600 MEASURED: funded 395-552 pass 40/40, promoted flat 1000)");
+        assertEq(trialDnf3, 100, "world3 trial dnf");
+        assertEq(trialMaxTicks3, 0, "world3 trial maxTicks (engine default)");
+        assertEq(trialTrack3, r.jumpTrial, "world3 trial track id");
+
+        // exact rung order: R0 hurdle, then the 3-track hurdle-ladder rotation
+        assertEq(rungs3[0], r.jumpR0);
+        assertEq(rungs3[1], r.hurdle71);
+        assertEq(rungs3[2], r.hurdle7A);
+        assertEq(rungs3[3], r.hurdle33);
+
+        // ---- World 4 "Shooting": 5 rungs, not rootable, bar 650 DRAFT -----
+        (
+            uint256[] memory rungs4,
+            uint256 trialTrack4,
+            bool rootable4,
+            bool live4,
+            uint32 trialBarX10_4,
+            uint16 trialDnf4,
+            uint16 trialMaxTicks4
+        ) = wc.worldInfo(r.world4Id);
+        assertEq(rungs4.length, 5, "world4 rung count");
+        assertFalse(rootable4, "world4 not rootable");
+        assertTrue(live4, "world4 live");
+        assertEq(trialBarX10_4, 650, "world4 trial bar (650 DRAFT)");
+        assertEq(trialDnf4, 100, "world4 trial dnf");
+        assertEq(trialMaxTicks4, 0, "world4 trial maxTicks (engine default)");
+        assertEq(trialTrack4, r.shootTrial, "world4 trial track id");
+
+        // exact rung order: R0 crate, 2 in-lane crate ladders, 2 crate walls
+        assertEq(rungs4[0], r.crateR0);
+        assertEq(rungs4[1], r.crate71);
+        assertEq(rungs4[2], r.crate7A);
+        assertEq(rungs4[3], r.wall8E);
+        assertEq(rungs4[4], r.wall97);
+
+        // ---- trial tracks are never members of their own world's rungs ---
+        for (uint256 i; i < rungs3.length; i++) {
+            assertTrue(rungs3[i] != trialTrack3, "world3 trial must not be a rung");
+        }
+        for (uint256 i; i < rungs4.length; i++) {
+            assertTrue(rungs4[i] != trialTrack4, "world4 trial must not be a rung");
+        }
+
+        // ---- W3/W4 tracks are all NEW: no sharing with W1/W2 or each other,
+        //      and the same-salt (0x71/0x7A) ladders are distinct trackIds ----
+        (uint256[] memory rungs1,,,,,,) = wc.worldInfo(r.world1Id);
+        (uint256[] memory rungs2,,,,,,) = wc.worldInfo(r.world2Id);
+        for (uint256 a; a < rungs3.length; a++) {
+            for (uint256 b; b < rungs1.length; b++) assertTrue(rungs3[a] != rungs1[b], "W3 vs W1");
+            for (uint256 b; b < rungs2.length; b++) assertTrue(rungs3[a] != rungs2[b], "W3 vs W2");
+            for (uint256 b; b < rungs4.length; b++) assertTrue(rungs3[a] != rungs4[b], "W3 vs W4");
+        }
+        assertTrue(r.hurdle71 != r.crate71, "0x71 hurdle vs crate distinct");
+        assertTrue(r.hurdle7A != r.crate7A, "0x7A hurdle vs crate distinct");
+
+        // ---- tile spot-checks: a W3 rung carries the hurdle byte 0xE0,
+        //      a W4 rung carries the crate byte 0xF0 --------------------------
+        assertTrue(_tilesContain(rungs3[1], 0xE0), "W3 hurdle rung has 0xE0");
+        assertTrue(_tilesContain(rungs4[1], 0xF0), "W4 crate rung has 0xF0");
+        // and the R0 corridors carry their verb tiles
+        assertTrue(_tilesContain(rungs3[0], 0xE0), "W3 R0 has 0xE0");
+        assertTrue(_tilesContain(rungs4[0], 0xF0), "W4 R0 has 0xF0");
+
+        assertTrue(r.world3Id != r.world4Id, "distinct verb world ids");
     }
 }

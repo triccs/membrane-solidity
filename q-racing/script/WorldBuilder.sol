@@ -45,6 +45,32 @@ library WorldBuilder {
         uint256 trial2; // venturi salt 0x0C — world 2's Trial, never a rung
         uint32 world1Id; // "Movement" — rootable, default Trial protocol
         uint32 world2Id; // "Venturi" — not rootable, Trial bar 600/100/0
+        // ---- World 3 "Jumping" (rootable=false) — the JUMP verb world -------
+        // Content is research/w4-jumping-world.md's curriculum: the memo
+        // naming predates the 2026-09-05 campaign-order ruling (movement worlds
+        // first, JUMPING 3rd, SHOOTING 4th), so "w4" is this THIRD world.
+        // Every track is a byte-identical port of test/JumpSim.t.sol's measured
+        // funded recipe (test_jump_funded) — same keccak("track", salt) strides
+        // and full-hurdle-row geometry, so registered tracks match the measured.
+        uint256 jumpR0; // R0 single-hurdle corridor (port of JumpSim._buildR0)
+        uint256 hurdle71; // hurdle ladder nJ=6 salt 0x71
+        uint256 hurdle7A; // hurdle ladder nJ=7 salt 0x7A
+        uint256 hurdle33; // hurdle ladder nJ=8 salt 0x33
+        uint256 jumpTrial; // hurdle ladder nJ=6 salt 0xBA — Trial, never a rung
+        uint32 world3Id; // "Jumping" — not rootable, Trial bar 600 MEASURED/100/0
+        // ---- World 4 "Shooting" (rootable=false) — the SHOOT verb world -----
+        // Content is research/w3-shooting-world.md's curriculum (memo "w3" =
+        // this FOURTH world under the order ruling). Byte-identical ports of
+        // test/ShootingSim.t.sol: in-lane crate ladders sit the crate on the
+        // driving line (finding #37's content law) and crate walls span all
+        // three lanes.
+        uint256 crateR0; // R0 single-crate corridor (port of _buildR0Crate)
+        uint256 crate71; // in-lane crate ladder nJ=6 salt 0x71
+        uint256 crate7A; // in-lane crate ladder nJ=7 salt 0x7A
+        uint256 wall8E; // crate wall nJ=6 salt 0x8E
+        uint256 wall97; // crate wall nJ=7 salt 0x97
+        uint256 shootTrial; // in-lane crate ladder nJ=8 salt 0xE2 — Trial, not a rung
+        uint32 world4Id; // "Shooting" — not rootable, Trial bar 650 DRAFT/100/0
     }
 
     // ------------------------------------------------------- track builders
@@ -141,6 +167,197 @@ library WorldBuilder {
         id = tm.addTrack(W, H, t);
     }
 
+    // ---------------------------------------------- verb-world track builders
+    // Byte-for-byte ports of test/JumpSim.t.sol / test/ShootingSim.t.sol. The
+    // sims call their painters `this._paint*(...)` (an external self-call) only
+    // to shed a via_ir stack slot once the autopsy helpers had grown those test
+    // contracts; here the painters are plain library `internal` functions —
+    // each compiles in isolation, so the stack pressure the sims hit does not
+    // apply. Strides use the de-arrayed form 5 + 2*sel (== {5,7,9}[sel]), the
+    // exact arithmetic the sims settled on; keccak("track", salt) is preserved
+    // so every ladder is track-identical to the measured recipe.
+
+    /// R0 single-hurdle corridor — port of JumpSim._buildR0. One full hurdle
+    /// row (0xE0) two cells from the start; jump is unavoidable.
+    function _buildR0Hurdle(TrackManager tm) internal returns (uint256 id) {
+        uint8 w = 7;
+        uint8 h = 8;
+        bytes memory t = new bytes(uint256(w) * uint256(h));
+        for (uint256 i; i < t.length; i++) {
+            t[i] = bytes1(uint8(0x01));
+        }
+        _set(t, w, 3, 1, 0x18);
+        _set(t, w, 3, 2, 0x10);
+        _set(t, w, 2, 3, 0xE0);
+        _set(t, w, 3, 3, 0xE0);
+        _set(t, w, 4, 3, 0xE0);
+        _set(t, w, 3, 4, 0x10);
+        _set(t, w, 3, 5, 0x10);
+        _set(t, w, 3, 6, 0x14);
+        id = tm.addTrack(w, h, t);
+    }
+
+    /// R0 single-crate corridor — port of ShootingSim._buildR0Crate. One crate
+    /// (0xF0) dead ahead at range 2.
+    function _buildR0Crate(TrackManager tm) internal returns (uint256 id) {
+        uint8 w = 7;
+        uint8 h = 8;
+        bytes memory t = new bytes(uint256(w) * uint256(h));
+        for (uint256 i; i < t.length; i++) {
+            t[i] = bytes1(uint8(0x01));
+        }
+        _set(t, w, 3, 1, 0x18);
+        _set(t, w, 3, 2, 0x10);
+        _set(t, w, 3, 3, 0xF0);
+        _set(t, w, 3, 4, 0x10);
+        _set(t, w, 3, 5, 0x10);
+        _set(t, w, 3, 6, 0x14);
+        id = tm.addTrack(w, h, t);
+    }
+
+    /// Hurdle ladder (the H-family) — port of JumpSim._buildLadder(nJ, salt,
+    /// true) + _paint(hurdles=true): a full 3-lane hurdle row (0xE0) at each
+    /// stride midpoint, crossable ONLY by a 2-cell jump.
+    function _buildHurdleLadder(TrackManager tm, uint8 nJ, uint8 salt) internal returns (uint256 id) {
+        uint256 rnd = uint256(keccak256(abi.encodePacked("track", salt)));
+        uint8[] memory strides = new uint8[](nJ);
+        uint256 hSum = 4;
+        for (uint256 j; j < nJ; j++) {
+            strides[j] = uint8(5 + 2 * ((rnd >> (j * 4)) % 3));
+            hSum += strides[j];
+        }
+        id = _paintHurdle(tm, strides, uint8(hSum), rnd);
+    }
+
+    function _paintHurdle(TrackManager tm, uint8[] memory strides, uint8 h, uint256 rnd)
+        internal
+        returns (uint256 id)
+    {
+        uint8 w = 7;
+        bytes memory t = new bytes(uint256(w) * uint256(h));
+        for (uint256 i; i < t.length; i++) {
+            t[i] = bytes1(uint8(0x01));
+        }
+        _set(t, w, 3, 1, 0x18);
+        uint256 R = 2;
+        for (uint256 j; j < strides.length; j++) {
+            uint256 S = strides[j];
+            _set(t, w, 3, R, 0x10);
+            bool fastLeft = (rnd >> (100 + j)) & 1 == 1;
+            (uint256 fx, uint256 sx) = fastLeft ? (uint256(2), uint256(4)) : (uint256(4), uint256(2));
+            for (uint256 r = R; r <= R + S - 2; r++) {
+                _set(t, w, fx, r, 0x20);
+                _set(t, w, sx, r, 0x10);
+            }
+            if (S >= 5) {
+                uint256 hr = R + S / 2;
+                _set(t, w, 2, hr, 0xE0);
+                _set(t, w, 3, hr, 0xE0);
+                _set(t, w, 4, hr, 0xE0);
+            }
+            _set(t, w, 2, R + S - 1, 0x10);
+            _set(t, w, 4, R + S - 1, 0x10);
+            _set(t, w, 3, R + S - 1, 0x10);
+            R += S;
+        }
+        _set(t, w, 3, R, 0x14);
+        id = tm.addTrack(w, h, t);
+    }
+
+    /// In-lane crate ladder (the G1' family, finding #37's driving-line law) —
+    /// port of ShootingSim._buildLadder(nJ, salt, true) / JumpSim.
+    /// _buildCrateLadder: one crate (0xF0) mid-stride in the FAST lane.
+    function _buildCrateLadder(TrackManager tm, uint8 nJ, uint8 salt) internal returns (uint256 id) {
+        uint256 rnd = uint256(keccak256(abi.encodePacked("track", salt)));
+        uint8[] memory strides = new uint8[](nJ);
+        uint256 hSum = 4;
+        for (uint256 j; j < nJ; j++) {
+            strides[j] = uint8(5 + 2 * ((rnd >> (j * 4)) % 3));
+            hSum += strides[j];
+        }
+        id = _paintCrate(tm, strides, uint8(hSum), rnd);
+    }
+
+    function _paintCrate(TrackManager tm, uint8[] memory strides, uint8 h, uint256 rnd)
+        internal
+        returns (uint256 id)
+    {
+        uint8 w = 7;
+        bytes memory t = new bytes(uint256(w) * uint256(h));
+        for (uint256 i; i < t.length; i++) {
+            t[i] = bytes1(uint8(0x01));
+        }
+        _set(t, w, 3, 1, 0x18);
+        uint256 R = 2;
+        for (uint256 j; j < strides.length; j++) {
+            uint256 S = strides[j];
+            _set(t, w, 3, R, 0x10);
+            bool fastLeft = (rnd >> (100 + j)) & 1 == 1;
+            (uint256 fx, uint256 sx) = fastLeft ? (uint256(2), uint256(4)) : (uint256(4), uint256(2));
+            for (uint256 r = R; r <= R + S - 2; r++) {
+                _set(t, w, fx, r, 0x20);
+                _set(t, w, sx, r, 0x10);
+            }
+            if (S >= 5) {
+                _set(t, w, fx, R + S / 2, 0xF0);
+            }
+            _set(t, w, 2, R + S - 1, 0x10);
+            _set(t, w, 4, R + S - 1, 0x10);
+            _set(t, w, 3, R + S - 1, 0x10);
+            R += S;
+        }
+        _set(t, w, 3, R, 0x14);
+        id = tm.addTrack(w, h, t);
+    }
+
+    /// Crate wall (the G2 family) — port of ShootingSim._buildCrateWall +
+    /// _paintWall: a full 3-lane crate row (0xF0) at each stride midpoint.
+    function _buildCrateWall(TrackManager tm, uint8 nJ, uint8 salt) internal returns (uint256 id) {
+        uint256 rnd = uint256(keccak256(abi.encodePacked("track", salt)));
+        uint8[] memory strides = new uint8[](nJ);
+        uint256 hSum = 4;
+        for (uint256 j; j < nJ; j++) {
+            strides[j] = uint8(5 + 2 * ((rnd >> (j * 4)) % 3));
+            hSum += strides[j];
+        }
+        id = _paintWall(tm, strides, uint8(hSum), rnd);
+    }
+
+    function _paintWall(TrackManager tm, uint8[] memory strides, uint8 h, uint256 rnd)
+        internal
+        returns (uint256 id)
+    {
+        uint8 w = 7;
+        bytes memory t = new bytes(uint256(w) * uint256(h));
+        for (uint256 i; i < t.length; i++) {
+            t[i] = bytes1(uint8(0x01));
+        }
+        _set(t, w, 3, 1, 0x18);
+        uint256 R = 2;
+        for (uint256 j; j < strides.length; j++) {
+            uint256 S = strides[j];
+            _set(t, w, 3, R, 0x10);
+            bool fastLeft = (rnd >> (100 + j)) & 1 == 1;
+            (uint256 fx, uint256 sx) = fastLeft ? (uint256(2), uint256(4)) : (uint256(4), uint256(2));
+            for (uint256 r = R; r <= R + S - 2; r++) {
+                _set(t, w, fx, r, 0x20);
+                _set(t, w, sx, r, 0x10);
+            }
+            if (S >= 5) {
+                uint256 cw = R + S / 2;
+                _set(t, w, 2, cw, 0xF0);
+                _set(t, w, 3, cw, 0xF0);
+                _set(t, w, 4, cw, 0xF0);
+            }
+            _set(t, w, 2, R + S - 1, 0x10);
+            _set(t, w, 4, R + S - 1, 0x10);
+            _set(t, w, 3, R + S - 1, 0x10);
+            R += S;
+        }
+        _set(t, w, 3, R, 0x14);
+        id = tm.addTrack(w, h, t);
+    }
+
     // --------------------------------------------------------- build + wire
     /// Builds every track and registers both worlds. Call ONCE per fresh
     /// TrackManager/WorldCampaign pair (each call mints fresh trackIds and
@@ -195,5 +412,54 @@ library WorldBuilder {
         rungs2[2] = r.venturiE;
         rungs2[3] = r.venturi2D;
         r.world2Id = wc.registerWorldFull(rungs2, r.trial2, false, 600, 100, 0);
+
+        // ---- World 3 "Jumping" ------------------------------------------
+        // NOT rootable (a JUMP-verb world — buds are promoted kind-3 brains
+        // that branch in from a certified movement bud, raising only the jump
+        // column). Rungs = R0 single-hurdle corridor then the funded recipe's
+        // 3-track hurdle-ladder rotation (JumpSim.test_jump_funded salts 0x71/
+        // 0x7A/0x33, nJ 6/7/8). Trial = a fresh hurdle-ladder draw (salt 0xBA,
+        // nJ=6 — the funded run's mastered-class eval h1eval2), never a rung.
+        // Bar 600 is MEASURED (2026-09-05, #32 grind protocol: 40 rotating-seed
+        // attempts each on the 0xBA trial track). A funded jumper scores 395-552
+        // and passes 40/40 at 600, while a movement-only PROMOTED pet is flat
+        // 1000 x40 (jump-required geometry is physically ungrindable). The gap
+        // (552 vs 1000) is total; 600 sits well inside it. The prior 550 DRAFT
+        // would have falsely clipped 2/40 funded runs — 600 restores 40/40.
+        // All W3 tracks are NEW — none is shared with W1/W2.
+        r.jumpR0 = _buildR0Hurdle(tm);
+        r.hurdle71 = _buildHurdleLadder(tm, 6, 0x71);
+        r.hurdle7A = _buildHurdleLadder(tm, 7, 0x7A);
+        r.hurdle33 = _buildHurdleLadder(tm, 8, 0x33);
+        r.jumpTrial = _buildHurdleLadder(tm, 6, 0xBA);
+        uint256[] memory rungs3 = new uint256[](4);
+        rungs3[0] = r.jumpR0;
+        rungs3[1] = r.hurdle71;
+        rungs3[2] = r.hurdle7A;
+        rungs3[3] = r.hurdle33;
+        r.world3Id = wc.registerWorldFull(rungs3, r.jumpTrial, false, 600, 100, 0);
+
+        // ---- World 4 "Shooting" -----------------------------------------
+        // NOT rootable (a SHOOT-verb world; same branch-in-and-raise path,
+        // masking the fire columns). Rungs = R0 single-crate corridor, the two
+        // in-lane crate ladders (ShootingSim salts 0x71/0x7A, nJ 6/7 — DIFFERENT
+        // tracks from W3's same-salt hurdle ladders: different builder), then
+        // two crate walls (salts 0x8E/0x97, nJ 6/7). Trial = a fresh in-lane
+        // crate-ladder draw (salt 0xE2, nJ=8 — the measured mastered-class draw
+        // from test_w3_draw_variance), never a rung. Bar 650 is DRAFT (strong
+        // band 508-717 rotating). All W4 tracks are NEW.
+        r.crateR0 = _buildR0Crate(tm);
+        r.crate71 = _buildCrateLadder(tm, 6, 0x71);
+        r.crate7A = _buildCrateLadder(tm, 7, 0x7A);
+        r.wall8E = _buildCrateWall(tm, 6, 0x8E);
+        r.wall97 = _buildCrateWall(tm, 7, 0x97);
+        r.shootTrial = _buildCrateLadder(tm, 8, 0xE2);
+        uint256[] memory rungs4 = new uint256[](5);
+        rungs4[0] = r.crateR0;
+        rungs4[1] = r.crate71;
+        rungs4[2] = r.crate7A;
+        rungs4[3] = r.wall8E;
+        rungs4[4] = r.wall97;
+        r.world4Id = wc.registerWorldFull(rungs4, r.shootTrial, false, 650, 100, 0);
     }
 }
