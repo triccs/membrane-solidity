@@ -6,6 +6,8 @@ import {TrackManager} from "../src/TrackManager.sol";
 import {QRaceEngine} from "../src/QRaceEngine.sol";
 import {PetNFT} from "../src/PetNFT.sol";
 import {WorldCampaign, IPetNFTView} from "../src/WorldCampaign.sol";
+import {MockCDT} from "../src/MockCDT.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {TrackData} from "../script/TrackData.sol";
 
 contract WorldCampaignTest is Test {
@@ -13,6 +15,8 @@ contract WorldCampaignTest is Test {
     QRaceEngine engine;
     PetNFT petNFT;
     WorldCampaign wc;
+    MockCDT cdt;
+    address constant REV = address(0xD15); // revenue distributor sink
     uint256 rung; // rookie track, the world's single curriculum rung
     uint256 trialTrack; // same layout re-added under a new id: never-trained BY ID,
         // easy enough that a raised tabular bud certifies (the pass path)
@@ -24,7 +28,8 @@ contract WorldCampaignTest is Test {
         tm = new TrackManager();
         engine = new QRaceEngine(tm);
         petNFT = new PetNFT(address(this));
-        wc = new WorldCampaign(engine, IPetNFTView(address(petNFT)));
+        cdt = new MockCDT();
+        wc = new WorldCampaign(engine, IPetNFTView(address(petNFT)), IERC20(address(cdt)), REV);
         engine.setCaller(address(wc), true);
         (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE();
         rung = tm.addTrack(w, h, tiles);
@@ -34,6 +39,10 @@ contract WorldCampaignTest is Test {
         w1 = wc.registerWorld(rungs, trialTrack, true);
         w2 = wc.registerWorld(rungs, trialTrack, false);
         petId = petNFT.mint(address(this));
+        // Fund + approve the test contract for the 1-CDT-per-budding fee (every
+        // _bud path collects it). Plenty for all buds across the existing tests.
+        cdt.mint(address(this), 1000e18);
+        cdt.approve(address(wc), type(uint256).max);
     }
 
     function _raise(uint32 world, uint8 slot, uint32 races) internal {
@@ -116,5 +125,44 @@ contract WorldCampaignTest is Test {
         wc.budFromPet(w1, 1, petId, 5);
         vm.expectRevert(WorldCampaign.TooManyRaces.selector);
         wc.train(w1, 1, 0, 17);
+    }
+
+    // ---- ruled budding fee (1 CDT per budding, owner ruling 2026-09-05) -----
+
+    /// A bud collects exactly BUD_CDT_FEE (1 CDT), routed to the RevenueDistributor.
+    function test_bud_collects_cdt() public {
+        assertEq(cdt.balanceOf(REV), 0);
+        wc.budFromPet(w1, 0, petId, 4242);
+        assertEq(cdt.balanceOf(REV), wc.BUD_CDT_FEE(), "one budding = 1 CDT");
+    }
+
+    /// Rebirth IS a budding — it re-enters _bud, so it pays the fee AGAIN.
+    function test_rebirth_collects_again() public {
+        wc.budFromPet(w1, 0, petId, 4242);
+        wc.budFromPet(w1, 0, petId, 4243); // rebirth into the occupied slot
+        assertEq(cdt.balanceOf(REV), 2 * wc.BUD_CDT_FEE(), "rebirth pays the fee too");
+    }
+
+    /// budFromBud also pays — every _bud path is charged. Certify first, then
+    /// branch and check a THIRD fee landed (root + branch = 2 across the flow).
+    function test_budFromBud_collects_cdt() public {
+        wc.budFromPet(w1, 0, petId, 4242);   // fee #1
+        _raise(w1, 0, 240);
+        wc.trial(w1, 0);                      // Trials are FREE — no fee
+        (, bool certified,,,) = wc.budInfo(address(this), w1, 0);
+        assertTrue(certified);
+        assertEq(cdt.balanceOf(REV), wc.BUD_CDT_FEE(), "trial charged nothing");
+        wc.budFromBud(w2, 3, w1, 0, 9001);   // fee #2
+        assertEq(cdt.balanceOf(REV), 2 * wc.BUD_CDT_FEE(), "budFromBud pays the fee");
+    }
+
+    /// Without CDT approval the budding reverts (no free buds).
+    function test_bud_no_approval_reverts() public {
+        address alice = address(0xA11CE);
+        uint256 alicePet = petNFT.mint(alice);
+        cdt.mint(alice, 100e18);   // alice HAS CDT but never approves wc
+        vm.prank(alice);
+        vm.expectRevert();         // MockCDT InsufficientAllowance
+        wc.budFromPet(w1, 0, alicePet, 1);
     }
 }

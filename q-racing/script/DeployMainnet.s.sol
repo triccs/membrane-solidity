@@ -54,6 +54,7 @@ import {GhostPack} from "../src/GhostPack.sol";
 import {Tournament, IWagers, ITierSource} from "../src/Tournament.sol";
 import {PetLens, IPetLens} from "../src/PetLens.sol";
 import {Breeding} from "../src/Breeding.sol";
+import {Genesis} from "../src/Genesis.sol";
 import {TrackData} from "./TrackData.sol";
 
 /// Minimal decimals() probe — OZ IERC20 does not declare decimals(), so we use
@@ -120,7 +121,10 @@ contract DeployMainnet is Script {
         game.setPetNFT(petNFT);
         // The evolution tree (stake, bud, raise, Trial) — worlds registered
         // later via worldCampaign.registerWorld(...), not here.
-        WorldCampaign worldCampaign = new WorldCampaign(engine, IPetNFTView(address(petNFT)));
+        // Every budding costs 1 CDT routed to the real RevenueDistributor
+        // (owner ruling 2026-09-05).
+        WorldCampaign worldCampaign =
+            new WorldCampaign(engine, IPetNFTView(address(petNFT)), IERC20(cdtAddr), revDistributor);
         console.log("worldCampaign  ", address(worldCampaign));
         engine.setCaller(address(worldCampaign), true);
         // tokenId-native read helpers split out of PocketGP for EIP-170 headroom.
@@ -163,6 +167,15 @@ contract DeployMainnet is Script {
         game.setBreeding(address(breeding));             // initBredPet hook + retirement reads
         engine.setCaller(address(breeding), true);       // may run breedBrains
         game.setTokenMinter(address(breeding), true);    // moves the BYTES stud fee (burn+mint)
+
+        // Genesis: the starter ceremony. Players mint a starter for 3 CDT
+        // (routed to the real RevenueDistributor), receiving a mutated bud of a
+        // certified line. Starter lines are registered post-deploy via
+        // genesis.setStarterLine(slot, certifiedCarId) from the OWNER key.
+        Genesis genesis = new Genesis(engine, petNFT, IERC20(cdtAddr), revDistributor);
+        console.log("genesis        ", address(genesis));
+        engine.setCaller(address(genesis), true);        // may run setBrainKind + breedBrains
+        game.setPetMinter(address(genesis), true);       // may mint starter PetNFTs
 
         // ---- Track lineup — IDENTICAL to Deploy.s.sol (data from TrackData) ---
         // Tier lineup (2026-08-30, owner-blessed): all four racing tiers run
@@ -234,6 +247,7 @@ contract DeployMainnet is Script {
         _assertOwner("game", game.owner(), owner);
         _assertOwner("ghostPack", pack.owner(), owner);
         _assertOwner("worldCampaign", worldCampaign.owner(), owner);
+        _assertOwner("genesis", genesis.owner(), owner);
         _assertOwner("tournament", cup.owner(), owner);
         _assertOwner("standings", standings.owner(), owner);
         _assertOwner("wagers", wagers.owner(), owner);
@@ -248,6 +262,7 @@ contract DeployMainnet is Script {
         vm.serializeAddress(json, "petLens", address(lens));
         vm.serializeAddress(json, "worldCampaign", address(worldCampaign));
         vm.serializeAddress(json, "breeding", address(breeding));
+        vm.serializeAddress(json, "genesis", address(genesis));
         vm.serializeAddress(json, "workshop", address(workshop));
         vm.serializeAddress(json, "cdt", cdtAddr);
         vm.serializeAddress(json, "wagers", address(wagers));

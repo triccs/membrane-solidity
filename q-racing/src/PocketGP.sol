@@ -282,6 +282,12 @@ contract PocketGP {
     // commit) still SNAPSHOT the tokenId at the commitment moment, unchanged.
     PetNFT public petNFT;
     function setPetNFT(PetNFT n) external onlyOwner { petNFT = n; }
+    /// Grant/revoke another contract the right to mint PetNFTs. PocketGP is the
+    /// PetNFT's root `game` (only it may call petNFT.setMinter), so this is the
+    /// sole admin surface for adding minters — e.g. Genesis, which mints starter
+    /// pets directly (Breeding, by contrast, mints via initBredPet and needs no
+    /// minter grant).
+    function setPetMinter(address m, bool ok) external onlyOwner { petNFT.setMinter(m, ok); }
 
     /// THE ownership guard, now SESSION-AWARE and returning the resolved OWNER.
     /// The caller passes if it either (a) owns the pet, or (b) holds the owner's

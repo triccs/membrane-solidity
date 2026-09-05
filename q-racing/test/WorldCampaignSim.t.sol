@@ -18,6 +18,8 @@ import {TrackManager} from "../src/TrackManager.sol";
 import {QRaceEngine} from "../src/QRaceEngine.sol";
 import {PetNFT} from "../src/PetNFT.sol";
 import {WorldCampaign, IPetNFTView} from "../src/WorldCampaign.sol";
+import {MockCDT} from "../src/MockCDT.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {TrackData} from "../script/TrackData.sol";
 
 contract WorldCampaignSim is Test {
@@ -25,6 +27,7 @@ contract WorldCampaignSim is Test {
     QRaceEngine engine;
     PetNFT petNFT;
     WorldCampaign wc;
+    MockCDT cdt;
     uint256 rookie;
     uint256 uno;
     uint256 mini;
@@ -37,8 +40,12 @@ contract WorldCampaignSim is Test {
         tm = new TrackManager();
         engine = new QRaceEngine(tm);
         petNFT = new PetNFT(address(this));
-        wc = new WorldCampaign(engine, IPetNFTView(address(petNFT)));
+        cdt = new MockCDT();
+        wc = new WorldCampaign(engine, IPetNFTView(address(petNFT)), IERC20(address(cdt)), address(0xD15));
         engine.setCaller(address(wc), true);
+        // Fund + approve for the 1-CDT-per-budding fee (this sim buds x9+).
+        cdt.mint(address(this), 1000e18);
+        cdt.approve(address(wc), type(uint256).max);
         engine.setGame(address(this));
         (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE();
         rookie = tm.addTrack(w, h, tiles);

@@ -18,6 +18,7 @@ import {GhostPack} from "../src/GhostPack.sol";
 import {Tournament, IWagers, ITierSource} from "../src/Tournament.sol";
 import {PetLens, IPetLens} from "../src/PetLens.sol";
 import {Breeding} from "../src/Breeding.sol";
+import {Genesis} from "../src/Genesis.sol";
 import {TrackData} from "./TrackData.sol";
 
 /// Deploys the full Pocket GP stack to anvil, adds the 5 searched tier tracks,
@@ -40,8 +41,11 @@ contract Deploy is Script {
         PetNFT petNFT = new PetNFT(address(game));
         game.setPetNFT(petNFT);
         // The evolution tree (stake, bud, raise, Trial) — worlds registered
-        // later via worldCampaign.registerWorld(...), not here.
-        WorldCampaign worldCampaign = new WorldCampaign(engine, IPetNFTView(address(petNFT)));
+        // later via worldCampaign.registerWorld(...), not here. Every budding
+        // costs 1 CDT routed to the RevenueDistributor (owner ruling 2026-09-05).
+        WorldCampaign worldCampaign = new WorldCampaign(
+            engine, IPetNFTView(address(petNFT)), IERC20(address(cdt)), vm.envOr("REV_DISTRIBUTOR", msg.sender)
+        );
         engine.setCaller(address(worldCampaign), true);
         // tokenId-native read helpers split out of PocketGP for EIP-170 headroom.
         PetLens lens = new PetLens(game, petNFT);
@@ -77,6 +81,15 @@ contract Deploy is Script {
         game.setBreeding(address(breeding));             // initBredPet hook + retirement reads
         engine.setCaller(address(breeding), true);       // may run breedBrains
         game.setTokenMinter(address(breeding), true);    // moves the BYTES stud fee (burn+mint)
+
+        // Genesis: the starter ceremony (owner mints 3 Pokemon-style lines;
+        // players mint a starter for 3 CDT, receiving a mutated bud of a
+        // certified line). Needs engine-caller rights (setBrainKind/breedBrains)
+        // and PetNFT-minter rights (mints the starter token). Starter lines are
+        // registered post-deploy via genesis.setStarterLine(slot, certifiedCarId).
+        Genesis genesis = new Genesis(engine, petNFT, IERC20(address(cdt)), vm.envOr("REV_DISTRIBUTOR", msg.sender));
+        engine.setCaller(address(genesis), true);        // may run setBrainKind + breedBrains
+        game.setPetMinter(address(genesis), true);       // may mint starter PetNFTs
 
         // Tier lineup (2026-08-30, owner-blessed): ALL FOUR racing tiers now run
         // 4-equidistant-start tracks — tier races are 4-car, and on single-start
@@ -163,6 +176,7 @@ contract Deploy is Script {
         vm.serializeAddress(json, "petLens", address(lens));
         vm.serializeAddress(json, "worldCampaign", address(worldCampaign));
         vm.serializeAddress(json, "breeding", address(breeding));
+        vm.serializeAddress(json, "genesis", address(genesis));
         vm.serializeAddress(json, "workshop", address(workshop));
         vm.serializeAddress(json, "cdt", address(cdt));
         vm.serializeAddress(json, "wagers", address(wagers));

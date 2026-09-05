@@ -2,6 +2,7 @@
 pragma solidity ^0.8.26;
 
 import {QRaceEngine} from "./QRaceEngine.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 interface IPetNFTView {
     function ownerOf(uint256 tokenId) external view returns (address);
@@ -55,9 +56,21 @@ contract WorldCampaign {
     uint32 public constant TABULAR_ALPHA_PPM = 100_000;
     uint32 public constant TRAIN_CAP_PER_TX = 16;
 
+    /// Every BUDDING costs 1 CDT (owner ruling 2026-09-05): mirror of the
+    /// PocketGP hatch fee — a straight transferFrom of CDT to the protocol's
+    /// RevenueDistributor (PocketGP.createPet PocketGP.sol:418; Genesis 3 CDT;
+    /// Breeding 2 CDT Breeding.sol:150). Anti-spam + protocol revenue, collected
+    /// on EVERY _bud path: budFromPet, budFromBud, AND rebirth (rebirth IS a
+    /// budding — same mint-fee rationale). Trials stay FREE (eval only, never a
+    /// mint), and training / delete are free too. CDT is a plain 18-decimal
+    /// ERC20 (no fee-on-transfer / rebasing) so a straight transferFrom is safe.
+    uint256 public constant BUD_CDT_FEE = 1e18;
+
     // --- wiring / auth ------------------------------------------------------
     QRaceEngine public immutable engine;
     IPetNFTView public immutable petNFT;
+    IERC20 public immutable cdt;
+    address public immutable revDistributor;
     address public owner;
 
     // --- worlds --------------------------------------------------------------
@@ -110,9 +123,11 @@ contract WorldCampaign {
         _;
     }
 
-    constructor(QRaceEngine _engine, IPetNFTView _petNFT) {
+    constructor(QRaceEngine _engine, IPetNFTView _petNFT, IERC20 _cdt, address _revDistributor) {
         engine = _engine;
         petNFT = _petNFT;
+        cdt = _cdt;
+        revDistributor = _revDistributor;
         owner = msg.sender;
     }
 
@@ -202,6 +217,11 @@ contract WorldCampaign {
 
     function _bud(uint32 worldId, uint8 slot, uint256 parentCarId, uint32 seed) internal {
         if (slot >= SLOTS) revert BadSlot();
+        // Every budding costs 1 CDT (see BUD_CDT_FEE). Collected here so ALL
+        // three paths pay it: budFromPet, budFromBud, and rebirth (a bud into an
+        // occupied slot re-enters _bud). The slot-bounds check runs FIRST so a
+        // BadSlot revert never depends on the buyer's CDT allowance.
+        require(cdt.transferFrom(msg.sender, revDistributor, BUD_CDT_FEE), "cdt");
         uint256 childId = budCarId(msg.sender, worldId, slot);
         uint8 kind = engine.brainKind(parentCarId);
         // align the child's kind with the parent (breedBrains requires it;
