@@ -551,6 +551,23 @@ contract QRaceEngine {
                 ext |= uint32(1) << 26; // EXT_TIERA
             }
             if (tierC) ext |= uint32(1) << 27; // EXT_TIERC
+            // S2.2 CONE-CRATE SENSES (2026-09-05): W3's fire learning was
+            // per-texture statistics — the cone target was NOT in the pet's
+            // input (stateHash sees adjacent/lookahead only), so fire value was
+            // draw-class-dependent. For kind-3 cars on CANONICAL tracks (realms
+            // keep owning cols 28-35 via the ext plane above), when nnExtInputs
+            // is set, the engine feeds the cone-fire target range into the
+            // reserved world-channel columns: col 28 = nearest intact cone
+            // crate at range 1 (ext bit 10), col 29 = range 2 (bit 11), col 30
+            // = range 3 (bit 12). Exactly the coneTarget scan that fire
+            // legality/resolution uses, so the sense and the verb can never
+            // disagree. No cache-aliasing concern: kind-3 recomputes its
+            // forward pass every decision (no int8 row cache), and the history
+            // stores this ext word per step, so training sees what the pet saw.
+            if (tierA && !world && car.kind == 3 && s.crateIntact.length != 0) {
+                (bool cFound,, uint32 cRng) = coneTarget(s, car.x, car.y, car.heading);
+                if (cFound) ext |= uint32(1) << (9 + cRng); // rng 1/2/3 -> bit 10/11/12
+            }
         }
     }
 
@@ -610,16 +627,19 @@ contract QRaceEngine {
             QBrainLib.forwardMLP9(car.model, active9, qu9, hh9);
             int8[9] memory q9 = QBrainLib.toQRow9(qu9, legal);
             if (s.cfg.training) {
+                // masked-explore focus: practice the columns being raised where
+                // they are legal (see epsPick9; 0 when mask is 0 or none legal)
+                uint16 focus = s.cfg.nnTrainMask & legal;
                 if (s.cfg.epsPct == 0) return bestTie9(q9, seed, legal);
                 if (s.cfg.decay && s.tick > 0 && s.cfg.maxTicks > 0) {
                     uint32 cur = uint32(s.cfg.epsPct)
                         - (uint32(s.cfg.epsPct - 1) * uint32(s.tick)) / uint32(s.cfg.maxTicks);
-                    return epsPick9(q9, seed, cur, 3, legal);
+                    return epsPick9(q9, seed, cur, 3, legal, focus);
                 }
-                return epsPick9(q9, seed, s.cfg.epsPct, 2, legal);
+                return epsPick9(q9, seed, s.cfg.epsPct, 2, legal, focus);
             }
             uint8 eps9 = carIdx < s.cfg.raceEps.length ? s.cfg.raceEps[carIdx] : 0;
-            if (eps9 > 0) return epsPick9(q9, seed, eps9, 2, legal);
+            if (eps9 > 0) return epsPick9(q9, seed, eps9, 2, legal, 0);
             return bestTie9(q9, seed, legal);
         }
 
@@ -724,9 +744,9 @@ contract QRaceEngine {
     /// on crate-free tracks — crateIntact is empty and every cell fails the
     /// intact check.
     function coneTarget(Sim memory s, int32 x, int32 y, uint8 heading)
-        internal pure returns (bool found, uint256 cell)
+        internal pure returns (bool found, uint256 cell, uint32 range)
     {
-        if (s.crateIntact.length == 0) return (false, 0);
+        if (s.crateIntact.length == 0) return (false, 0, 0);
         uint8[3] memory axes = [heading, leftOf(heading), rightOf(heading)];
         uint32 bestRng = type(uint32).max;
         for (uint256 a; a < 3; a++) {
@@ -750,6 +770,7 @@ contract QRaceEngine {
                 }
             }
         }
+        if (found) range = bestRng;
     }
 
     /// LEGAL-ACTION MASK for a kind-3 decision (ShootingSim fix, 2026-09-05).
@@ -778,7 +799,7 @@ contract QRaceEngine {
     function legalMask9(Sim memory s, uint256 carIdx) internal pure returns (uint16 mask) {
         Car memory car = s.cars[carIdx];
         mask = 0x000F; // movement always legal
-        (bool fireable,) = coneTarget(s, car.x, car.y, car.heading);
+        (bool fireable,,) = coneTarget(s, car.x, car.y, car.heading);
         if (fireable) mask |= 0x00F0;
         // JUMP 8: hurdle intermediate + valid landing
         (int32 dx, int32 dy) = dirDelta(car.heading);
@@ -801,16 +822,35 @@ contract QRaceEngine {
     /// greedy scans only legal columns, and the explore draw is UNIFORM OVER THE
     /// LEGAL SET (not over 9), so exploration mass never leaks into un-takeable
     /// verbs. Movement is always legal, so the set is never empty.
-    function epsPick9(int8[9] memory q, uint32 seed, uint32 threshold, uint32 tieOff, uint16 legal)
+    ///
+    /// `focus` (MASKED-EXPLORE FOCUS, JumpSim fix 2026-09-05): the trainable
+    /// subset (cfg.nnTrainMask & legal) during masked training, 0 otherwise.
+    /// When nonzero, the explore draw comes from the focus set instead of the
+    /// whole legal set. Rationale (measured): under mask 0x100 the jump verb is
+    /// legal at only 1-2 states per track and a successful jump ends the race
+    /// shortly after, so uniform-legal explore yields ~1-3 samples/race at high
+    /// eps and ~0 at calm eps (probe: 0 jumps in 100 ticks at eps 15) — the
+    /// column starves. And under a mask, a non-masked explore trains NOTHING
+    /// (its step is skipped by trainStepMLP9), so it is pure trajectory noise —
+    /// every explore might as well be a sample of the verb being raised.
+    /// focus == 0 (mask 0, non-training, no legal masked verb) is bit-identical
+    /// to the plain draw.
+    function epsPick9(int8[9] memory q, uint32 seed, uint32 threshold, uint32 tieOff, uint16 legal, uint16 focus)
         internal pure returns (uint8)
     {
         unchecked {
             if (pseudoRandom(seed, 100) < threshold) {
+                uint16 pool9 = legal;
+                uint32 drawSeed = seed + 1;
+                if (focus != 0) {
+                    pool9 = focus;
+                    drawSeed = seed + 5;
+                }
                 uint256 n;
-                for (uint256 i; i < 9; i++) if (legal & (uint16(1) << i) != 0) n++;
-                uint256 r = pseudoRandom(seed + 1, uint32(n));
+                for (uint256 i; i < 9; i++) if (pool9 & (uint16(1) << i) != 0) n++;
+                uint256 r = pseudoRandom(drawSeed, uint32(n));
                 for (uint256 i; i < 9; i++) {
-                    if (legal & (uint16(1) << i) == 0) continue;
+                    if (pool9 & (uint16(1) << i) == 0) continue;
                     if (r == 0) return uint8(i);
                     r--;
                 }
@@ -1173,7 +1213,7 @@ contract QRaceEngine {
                 // happens (selection only offers fire when a target exists, so a
                 // fire always lands; the found-check is defense-in-depth).
                 if (act >= 4) {
-                    (bool fireHit, uint256 fcell) = coneTarget(s, car.x, car.y, car.heading);
+                    (bool fireHit, uint256 fcell,) = coneTarget(s, car.x, car.y, car.heading);
                     if (fireHit) {
                         car.crateSmash = true;
                         smashCells[smashLen++] = fcell;
@@ -1251,7 +1291,13 @@ contract QRaceEngine {
             if (s.cfg.training) {
                 car.histHash[car.histLen] = obsA[i];
                 if (car.kind != 0) car.histExt[car.histLen] = extA[i];
-                car.histAct[car.histLen] = car.lastAction;
+                // Kind-3 folds the TRUE per-step hitWall into histAct bit 7
+                // (actions use only the low nibble): the aligned kind-3 reward
+                // needs it, and the history stores nothing else per-step. The
+                // P1 final-flag quirk stays for kinds 0/1/2 (parity-locked).
+                // Stripped with & 0x0F / read with & 0x80 in applyQUpdates.
+                car.histAct[car.histLen] =
+                    car.kind == 3 ? car.lastAction | (hitWall ? 0x80 : 0) : car.lastAction;
                 car.histTile[car.histLen] = uint16(uint256(int256(car.y)) * s.trk.w + uint256(int256(car.x)));
                 car.histLen++;
             }
@@ -1316,9 +1362,17 @@ contract QRaceEngine {
 
     // ------------------------------------------------------------- Q-update
     /// contract.rs:2095-2165. P1: uses the car's FINAL hitWall for every step.
+    /// `hitWall` param: kind-0/1/2 call sites pass car.hitWall — the P1 parity
+    /// quirk (the FINAL tick's flag stamped on every step), byte-exact legacy.
+    /// Kind-3 passes the TRUE per-step flag (histAct bit 7): on jump-required
+    /// tracks a DNF race almost always ends on a bounce (the frozen argmax at a
+    /// hurdle state is a wall bump), so P1 stamped -8 onto every step —
+    /// including the jump steps that are the ONLY ones training under mask
+    /// 0x100 — understating the jump target race after race (JumpSim autopsy,
+    /// 2026-09-05).
     function actionReward(
         Sim memory s, Car memory car, uint256 rank,
-        uint16 lastTileIdx, uint16 tileIdx, uint256 actionIndex, uint256 totalActions
+        uint16 lastTileIdx, uint16 tileIdx, bool hitWall, uint256 actionIndex, uint256 totalActions
     ) internal pure returns (int256 reward) {
         if (car.finished && actionIndex + 1 == totalActions) {
             if (rank == 0) reward += 100;
@@ -1326,7 +1380,7 @@ contract QRaceEngine {
             else if (rank == 2) reward += 25;
             reward += int256((100 * uint256(s.trk.fastest)) / totalActions);
         }
-        if (car.hitWall) reward += -8;              // P1
+        if (hitWall) reward += -8;              // P1 (kinds 0/1/2); per-step (kind 3)
         uint8 tb = uint8(s.trk.tiles[tileIdx]);
         if (tb & F_STICKY != 0) reward += -5;
         int256 delta = int256(uint256(uint8(s.trk.progress[tileIdx]))) - int256(uint256(uint8(s.trk.progress[lastTileIdx])));
@@ -1364,11 +1418,38 @@ contract QRaceEngine {
                 uint256[] memory noNext;
                 for (uint256 ii = len; ii > 0; ii--) {
                     uint256 i = ii - 1;
-                    uint16 lastTileIdx = i == 0
-                        ? uint16(uint256(int256(car.y)) * s.trk.w + uint256(int256(car.x)))
-                        : car.histTile[i - 1];
-                    int256 reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], i, len);
                     bool terminal = i + 1 >= len;
+                    int256 reward;
+                    if (car.kind == 3) {
+                        // ALIGNED CREDIT (JumpSim root-cause fix, 2026-09-05):
+                        // kinds 0/1/2 pay step i for step i-1's move (the ported
+                        // Rust pairing — histTile is the PRE-move tile, so the
+                        // (histTile[i-1] -> histTile[i]) delta is the PREVIOUS
+                        // action's move). With every column training, the
+                        // reverse-pass bootstrap washes that shift out; under a
+                        // COLUMN MASK it becomes a credit hole for a relocating
+                        // exclusive verb: JUMP's own +progress lands on the NEXT
+                        // (masked-out) step and is discarded, while the jump
+                        // step itself is paid for the preceding walk/bounce.
+                        // Kind-3 therefore pays each action for its OWN
+                        // transition (histTile[i] -> histTile[i+1], final
+                        // position for the last step) with its TRUE per-step
+                        // hitWall (histAct bit 7) instead of P1's final-flag
+                        // stamp. Kind-3 is PORT-ONLY surface; kinds 0/1/2 stay
+                        // byte-exact.
+                        uint16 toTile = terminal
+                            ? uint16(uint256(int256(car.y)) * s.trk.w + uint256(int256(car.x)))
+                            : car.histTile[i + 1];
+                        reward = actionReward(
+                            s, car, rank, car.histTile[i], toTile,
+                            car.histAct[i] & 0x80 != 0, i, len
+                        );
+                    } else {
+                        uint16 lastTileIdx = i == 0
+                            ? uint16(uint256(int256(car.y)) * s.trk.w + uint256(int256(car.x)))
+                            : car.histTile[i - 1];
+                        reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall, i, len);
+                    }
                     uint256[] memory active = QBrainLib.activeFrom(car.histHash[i], car.histExt[i]);
                     uint256[] memory nextActive =
                         terminal ? noNext : QBrainLib.activeFrom(car.histHash[i + 1], car.histExt[i + 1]);
@@ -1377,7 +1458,7 @@ contract QRaceEngine {
                     } else if (car.kind == 2) {
                         QBrainLib.trainStepMLP(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm, qs, hs, s.cfg.nnTrainMask);
                     } else {
-                        QBrainLib.trainStepMLP9(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm, qs9, hs, s.cfg.nnTrainMask);
+                        QBrainLib.trainStepMLP9(car.model, active, car.histAct[i] & 0x0F, reward, terminal, nextActive, s.cfg.alphaPpm, qs9, hs, s.cfg.nnTrainMask);
                     }
                 }
                 QBrainLib.flush(nnW[car.id], car.model, car.kind);
@@ -1390,7 +1471,7 @@ contract QRaceEngine {
                 uint16 lastTileIdx = i == 0
                     ? uint16(uint256(int256(car.y)) * s.trk.w + uint256(int256(car.x))) // mirrors contract.rs:2010-2013 (final tile)
                     : car.histTile[i - 1];
-                int256 reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], i, len);
+                int256 reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall, i, len);
 
                 uint256 wcur = qTable[car.id][hash]; // Lever 2: single SLOAD (value + seen)
                 int8[4] memory q = (wcur & Q_SEEN_BIT != 0) ? _unpackQ(wcur) : emptyQ(); // storage-first (contract.rs:2022)

@@ -69,6 +69,14 @@ contract Kind3Test is Test {
         }
     }
 
+    function build7(string[7] memory rows) internal pure returns (bytes memory t) {
+        t = new bytes(21);
+        for (uint256 y; y < 7; y++) {
+            bytes memory b = bytes(rows[y]);
+            for (uint256 x; x < 3; x++) t[y * 3 + x] = bytes1(ch(b[x]));
+        }
+    }
+
     function addRookie() internal returns (uint256 id) {
         (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE();
         return tm.addTrack(w, h, tiles);
@@ -588,6 +596,181 @@ contract Kind3Test is Test {
             keccak256(cPbp2), keccak256(cPbp),
             "fire-column training must not change plain-track behavior (byte-identical replay)"
         );
+    }
+
+    // ---------------------------------------------- (f2) jump credit regression
+
+    /// REGRESSION (JumpSim root cause, 2026-09-05): masked training must credit
+    /// a JUMP for ITS OWN transition. Kinds 0/1/2 pay step i for step i-1's
+    /// move (ported Rust pairing; histTile is the PRE-move tile) and stamp the
+    /// FINAL tick's hitWall on every step (P1). Under a column mask that
+    /// starves/poisons a relocating verb: the jump's own +progress lands on the
+    /// NEXT (masked-out) step and is discarded.
+    /// Deterministic repro: a pet whose greedy policy jumps the hurdle at STEP
+    /// 0 (S sits directly above it) and finishes in 2 steps. Under the OLD
+    /// pairing the jump step's reward used the i==0 final-tile quirk — a
+    /// NEGATIVE progress delta (start tile vs finish tile) — so mask-0x100
+    /// training drove the jump column DOWN until the pet stopped jumping and
+    /// DNF'd. With aligned credit the jump earns its own positive delta and the
+    /// value grows instead.
+    function test_masked_jump_training_credits_the_jump_itself() public {
+        // S(1,1) / H(1,2) / (1,3) road / F(1,4): greedy = jump at tick 1 (over
+        // the hurdle), then down onto F. Par 2 via the BFS jump edge.
+        uint256 trk = tm.addTrack(3, 6, build(["###", "#S#", "#H#", "#.#", "#F#", "###"]));
+        uint256 id = uint256(keccak256("jump-credit"));
+        engine.setBrainKind(id, 3, 1);
+        // Hand brain: state-independent (W1=0), b1=8.0 so h=2048/unit; jump
+        // column dominant (qu[8]=2048), movement-down backup (qu[1]=1024).
+        uint256[] memory w = new uint256[](MLP9_WORDS);
+        for (uint256 j; j < HID; j++) {
+            poke(w, OFF9_B1 + j, 8 * SUB);
+            poke(w, OFF9_W2 + j * OUT9 + 8, 8 * SUB);
+            poke(w, OFF9_W2 + j * OUT9 + 1, 4 * SUB);
+        }
+        engine.setNNBrainWeights(id, w);
+
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        for (uint32 s; s < 12; s++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.training = true;
+            cfg.epsPct = 0; // pure greedy: the trajectory is fully scripted
+            cfg.raceEps = new uint8[](0);
+            cfg.seed = 500 + s;
+            cfg.alphaPpm = 1_000_000;
+            cfg.nnTrainMask = 0x100; // jump column only
+            engine.runRace(address(this), ids, trk, cfg);
+        }
+
+        // the jump value must have GROWN (old pairing: driven negative)
+        (, uint256[] memory tw) = engine.getNNBrain(id);
+        int256 quJump;
+        for (uint256 j; j < HID; j++) {
+            quJump += lane(tw, OFF9_W2 + j * OUT9 + 8) * lane(tw, OFF9_B1 + j);
+        }
+        quJump = quJump >> 15;
+        assertGt(quJump, 3000, "aligned credit must grow the jump value (old pairing drove it negative)");
+
+        QRaceEngine.RaceCfg memory ev;
+        ev.seed = 999;
+        ev.raceEps = new uint8[](0);
+        (, bool finished, uint16 steps) = engine.runRace(address(this), ids, trk, ev);
+        assertTrue(finished, "the pet must still jump greedily after masked training");
+        assertEq(steps, 2, "jump + one down = par");
+    }
+
+    // ------------------------------------------------- (f3) cone-crate senses
+
+    /// helper: one greedy masked training race with cone senses on
+    function trainOnce(uint256 id, uint256 trk, uint32 seed) internal {
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        QRaceEngine.RaceCfg memory cfg;
+        cfg.training = true;
+        cfg.epsPct = 0;
+        cfg.raceEps = new uint8[](0);
+        cfg.seed = seed;
+        cfg.nnExtInputs = true; // cone-crate senses gate on this
+        cfg.nnTrainMask = 0x0F0;
+        engine.runRace(address(this), ids, trk, cfg);
+    }
+
+    /// which W1 rows changed, restricted to a column range [lo,hi]; also count
+    /// changed params anywhere in W1 OUTSIDE [28,30]
+    function w1RowChanged(uint256[] memory a, uint256[] memory b, uint256 col)
+        internal pure returns (bool changed)
+    {
+        for (uint256 j; j < HID; j++) {
+            if (lane(a, col * HID + j) != lane(b, col * HID + j)) return true;
+        }
+    }
+
+    /// S2.2 (2026-09-05): the cone-fire target RANGE is in the pet's input —
+    /// masked training changes EXACTLY the W1 row of the column matching the
+    /// range of the crate it fired at (col 28 = range 1, 29 = 2, 30 = 3), the
+    /// masked fire W2 column, and NOTHING else. Range discrimination per track.
+    function test_cone_sense_range_discrimination() public {
+        // range 1: crate adjacent below S
+        uint256 t1 = tm.addTrack(3, 6, build(["###", "#S#", "#C#", "#F#", "###", "###"]));
+        // range 2: one road cell between (crateCorridorDown)
+        uint256 t2 = crateCorridorDown();
+        // range 3: two road cells between
+        uint256 t3 = tm.addTrack(3, 7, build7(["###", "#S#", "#.#", "#.#", "#C#", "#F#", "###"]));
+        uint256[3] memory trks = [t1, t2, t3];
+        for (uint256 r; r < 3; r++) {
+            uint256 id = uint256(keccak256(abi.encodePacked("cone-sense", r)));
+            installConstBrain(id, 5); // fire+down whenever fire is legal
+            (, uint256[] memory before) = engine.getNNBrain(id);
+            trainOnce(id, trks[r], uint32(3000 + r));
+            (, uint256[] memory afterW) = engine.getNNBrain(id);
+            for (uint256 c = 28; c <= 30; c++) {
+                bool expectChange = (c - 28) == r; // col 28+r for range r+1
+                assertEq(
+                    w1RowChanged(before, afterW, c), expectChange,
+                    "exactly the range-matched sense row must train"
+                );
+            }
+            // every other W1 column row byte-identical (incl. all flag cols)
+            for (uint256 c; c < 72; c++) {
+                if (c >= 28 && c <= 30) continue;
+                assertFalse(w1RowChanged(before, afterW, c), "non-verb W1 row frozen");
+            }
+            // W2: only the fired column (5) moved; b1/b2 frozen
+            assertEq(before[72], afterW[72], "b1 frozen");
+            bool fireChanged;
+            for (uint256 j; j < HID; j++) {
+                for (uint256 a; a < OUT9; a++) {
+                    uint256 p = OFF9_W2 + j * OUT9 + a;
+                    if (a == 5) {
+                        if (lane(before, p) != lane(afterW, p)) fireChanged = true;
+                    } else {
+                        assertEq(lane(before, p), lane(afterW, p), "non-fired W2 column frozen");
+                    }
+                }
+            }
+            assertTrue(fireChanged, "the fired column trained");
+        }
+    }
+
+    /// A wall between shooter and crate: no cone target -> the sense columns
+    /// never activate, fire is illegal, no masked step ever happens — the brain
+    /// is BYTE-IDENTICAL after a masked training race.
+    function test_cone_sense_wall_blocked_no_training() public {
+        uint256 id = uint256(keccak256("cone-wall"));
+        installConstBrain(id, 5);
+        (, uint256[] memory before) = engine.getNNBrain(id);
+        trainOnce(id, strafeWallTrack(), 3100);
+        (, uint256[] memory afterW) = engine.getNNBrain(id);
+        for (uint256 i; i < before.length; i++) {
+            assertEq(before[i], afterW[i], "wall-blocked cone: nothing may train");
+        }
+    }
+
+    /// REALM tracks: the ext plane keeps owning columns 28-35 — the engine must
+    /// NOT inject cone-crate senses there. Same crate geometry as the range-2
+    /// canonical track, but registered as a realm with an all-zero ext plane:
+    /// the fire verb still works (legality/resolution are sense-independent),
+    /// so its W2 column trains, but NO W1 row changes (cols 28-30 stay inert —
+    /// the zero plane never activates them).
+    function test_cone_sense_realm_tracks_unowned() public {
+        bytes memory tiles = build(["###", "#S#", "#.#", "#C#", "#F#", "###"]);
+        uint256 realm = tm.addRealmTrack(3, 6, tiles, new bytes(36));
+        uint256 id = uint256(keccak256("cone-realm"));
+        installConstBrain(id, 5);
+        (, uint256[] memory before) = engine.getNNBrain(id);
+        trainOnce(id, realm, 3200);
+        (, uint256[] memory afterW) = engine.getNNBrain(id);
+        // whole W1 (words 0..71) + b1 (word 72) byte-identical
+        for (uint256 w; w < 73; w++) {
+            assertEq(before[w], afterW[w], "realm: no engine sense injection into W1");
+        }
+        bool fireChanged;
+        for (uint256 j; j < HID; j++) {
+            if (lane(before, OFF9_W2 + j * OUT9 + 5) != lane(afterW, OFF9_W2 + j * OUT9 + 5)) {
+                fireChanged = true;
+            }
+        }
+        assertTrue(fireChanged, "fire still trains on realms (senses just differ)");
     }
 
     // -------------------------------------------------------- (g) integration

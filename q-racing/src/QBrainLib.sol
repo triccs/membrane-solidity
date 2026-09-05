@@ -49,6 +49,14 @@ library QBrainLib {
     // column-group bases (the sensor ABI — research/sensor-abi-v1.md)
     uint256 internal constant COL_FLAGS = 0; // 28: dir*7 + flag
     uint256 internal constant COL_WORLD = 28; // 8: dir*2 + k (realm channels)
+
+    // S2.2 (2026-09-05): on CANONICAL tracks the engine feeds kind-3 cone-crate
+    // senses into world-channel columns 28-30 (nearest intact cone crate at
+    // range 1/2/3 — QRaceEngine.nnObserve); realms keep owning 28-35 via the
+    // ext plane. These are the ONLY W1 rows that train under a nonzero
+    // nnTrainMask (see trainStepMLP9).
+    uint256 internal constant W1_VERB_LO = 28;
+    uint256 internal constant W1_VERB_HI = 30;
     uint256 internal constant COL_TILESPD = 36; // 16: dir*4 + speed bucket
     uint256 internal constant COL_OWNSPD = 52; // 4: own speed bucket
     uint256 internal constant COL_OPPSPD = 56; // 16: dir*4 + opponent speed bucket
@@ -651,12 +659,64 @@ library QBrainLib {
             bool featuresFrozen = mask != 0;
             int256 delta = target - q[uint256(action)];
             int256 upd = (int256(uint256(alphaPpm)) * delta) / 1e6;
+            // MASKED-ALPHA x8 (JumpSim fix, 2026-09-05). The protocol alpha
+            // (6,250 ppm) was tuned for FULL-network stability, where W1 churn
+            // is the risk and movement columns collect ~100 samples per race.
+            // A masked rare-verb column collects 1-3 (the verb is legal at 1-2
+            // states and a successful use ends the race soon after), so its
+            // per-race learning budget is ~50x smaller — measured: the jump
+            // column crawled to 38k over 120 calm R0 races against a ~55k
+            // frozen argmax bar, never converting. On a FROZEN basis this is
+            // plain LMS: x8 keeps the per-sample move at ~delta/80 (far under
+            // the 2*delta stability bound) and restores a usable rate. Full TD
+            // (mask==0) is untouched.
+            if (featuresFrozen) upd *= 8;
+
+            // MASKED-STEP CLAMP x4 (JumpSim fix, 2026-09-05). STEP_CLAMP=4 was
+            // calibrated against full-network TD collapse: ~100 correlated
+            // updates/race dragging SHARED weights (trajectory dominance,
+            // NNParitySim b560). Masked kind-3 training is the opposite regime:
+            // a single column on a FROZEN basis, sampled only 1-3 times per
+            // race (rare-verb states end races quickly), competing in the
+            // argmax against frozen movement values. At clamp 4 the column
+            // crawls ~300 qu/sample toward a ~170k target and cannot cross the
+            // ~55k frozen competition within a curriculum budget (measured:
+            // 27k after 120 calm R0 races, JumpSim). x4 restores a usable
+            // rate; the collapse mechanism (shared-weight churn) cannot
+            // operate on a single-column fixed-basis update, and 16 stays 2x
+            // below the measured collapse clamp (32). mask==0 full TD keeps
+            // the legacy clamp everywhere.
+            int256 clampQ = (featuresFrozen ? int256(4) * STEP_CLAMP : STEP_CLAMP) * SUB;
 
             for (uint256 j; j < HID; ++j) {
                 uint256 w2Idx = OFF9_W2 + j * OUT9 + uint256(action);
                 int256 w2 = m[w2Idx];
-                _bump16(m, w2Idx, (upd * h[j]) >> 15);
-                if (featuresFrozen) continue;
+                _bump16c(m, w2Idx, (upd * h[j]) >> 15, clampQ);
+                if (featuresFrozen) {
+                    // S2.2 (2026-09-05): under a mask, the W1 ROWS of the
+                    // cone-crate sense columns (W1_VERB_LO..W1_VERB_HI = input
+                    // cols 28-30) DO train, alongside the masked head columns —
+                    // and only those rows. This is safe by the record: the
+                    // movement star was raised exclusively on canonical tracks,
+                    // where cols 28-35 were never active, so these rows are
+                    // frozen init noise with ZERO influence on any movement
+                    // behavior; and they only ever activate when a crate is in
+                    // the cone, so training them cannot move movement anywhere.
+                    // It is also necessary: with W1 fully frozen, fire value is
+                    // a per-texture statistic — the pet cannot represent "how
+                    // far the cone target is" no matter how long the fire
+                    // column trains. Same masked alpha x8 / clamp x4 regime.
+                    int256 vupd = 8 * (int256(uint256(alphaPpm)) * ((delta * w2) >> 11)) / 1e6;
+                    if (h[j] <= 0) vupd /= 8;
+                    if (vupd == 0) continue;
+                    for (uint256 i; i < active.length; ++i) {
+                        uint256 c = active[i];
+                        if (c >= W1_VERB_LO && c <= W1_VERB_HI) {
+                            _bump16c(m, c * HID + j, vupd, clampQ);
+                        }
+                    }
+                    continue;
+                }
                 int256 hupd = (int256(uint256(alphaPpm)) * ((delta * w2) >> 11)) / 1e6;
                 if (h[j] <= 0) hupd /= 8;
                 if (hupd == 0) continue;
@@ -665,6 +725,17 @@ library QBrainLib {
                 }
             }
         }
+    }
+
+    /// _bump16 with an explicit per-step clamp (Q8.8 lanes) — the masked
+    /// kind-3 path's wider envelope; identical int16 saturation.
+    function _bump16c(int256[] memory m, uint256 idx, int256 step, int256 clampQ) private pure {
+        if (step > clampQ) step = clampQ;
+        else if (step < -clampQ) step = -clampQ;
+        int256 v = m[idx] + step;
+        if (v > 32767) v = 32767;
+        else if (v < -32768) v = -32768;
+        m[idx] = v;
     }
 
     /// Clamped in-place update keeping params inside the int8 envelope

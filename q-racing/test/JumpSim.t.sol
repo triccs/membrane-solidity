@@ -12,7 +12,10 @@ pragma solidity ^0.8.26;
 import {Test, console2} from "forge-std/Test.sol";
 import {TrackManager} from "../src/TrackManager.sol";
 import {QRaceEngine} from "../src/QRaceEngine.sol";
+import {QBrainLib} from "../src/QBrainLib.sol";
 import {TrackData} from "../script/TrackData.sol";
+import {ReplayLog} from "./ReplayLog.sol";
+import {Vm} from "forge-std/Vm.sol";
 
 contract JumpSim is Test {
     TrackManager tm;
@@ -212,6 +215,60 @@ contract JumpSim is Test {
         id = tm.addTrack(w, h, t);
     }
 
+    // ---- autopsy helpers ---------------------------------------------------
+
+    uint256 constant OFF9_W2 = 1168;
+    uint256 constant OUT9 = 9;
+    uint256 constant MLP9_PARAMS = 1321;
+
+    function _lane(uint256[] memory w, uint256 idx) internal pure returns (int256) {
+        return int256(int16(uint16(w[idx / 16] >> ((idx % 16) * 16))));
+    }
+
+    function _unpack(uint256[] memory w) internal pure returns (int256[] memory m) {
+        m = new int256[](MLP9_PARAMS);
+        for (uint256 i; i < MLP9_PARAMS; i++) m[i] = _lane(w, i);
+    }
+
+    /// forward the child's model at an exact (hash, ext) observation
+    function _qu9At(uint256 id, uint32 hash, uint32 ext) internal view returns (int256[9] memory qu) {
+        (, uint256[] memory w) = engine.getNNBrain(id);
+        int256[] memory m = _unpack(w);
+        uint256[] memory active = QBrainLib.activeFrom(hash, ext);
+        int256[16] memory h;
+        QBrainLib.forwardMLP9(m, active, qu, h);
+    }
+
+    function _printQu(string memory tag, int256[9] memory qu) internal view {
+        console2.log(tag);
+        for (uint256 a; a < 9; a++) {
+            console2.log(string.concat("  qu[", vm.toString(a), "] = ", vm.toString(qu[a])));
+        }
+    }
+
+    /// count act==8 nibbles in one recorded training race at fixed eps
+    function probeJumpCount(uint256 id, uint256 trk, uint8 eps, uint32 seed)
+        external returns (uint256 jumps, uint256 ticks)
+    {
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        QRaceEngine.RaceCfg memory cfg;
+        cfg.training = true;
+        cfg.epsPct = eps;
+        cfg.raceEps = new uint8[](0);
+        cfg.seed = seed;
+        cfg.alphaPpm = 6_250;
+        cfg.nnExtInputs = true;
+        cfg.nnTrainMask = 0x100;
+        vm.recordLogs();
+        engine.runRace(address(this), ids, trk, cfg);
+        (,, bytes memory pbp,) = ReplayLog.last(vm.getRecordedLogs());
+        ticks = pbp.length / 3 - 1;
+        for (uint256 t = 1; t <= ticks; t++) {
+            if (uint8(pbp[t * 3 + 2]) >> 4 == 8) jumps++;
+        }
+    }
+
     /// DEBUG: does mask-0x100 training change the jump column AT ALL?
     /// v2 and v3 evals were identical to the digit across different
     /// training walks — suspicion: column 8 never receives credit.
@@ -229,6 +286,39 @@ contract JumpSim is Test {
             if (before[i] != afterW[i]) diffs++;
         }
         console2.log("DBG words changed of", diffs, before.length);
+
+        // AUTOPSY 1: which PARAMS changed — are they all column 8?
+        uint256 nonJumpChanged;
+        for (uint256 p; p < MLP9_PARAMS; p++) {
+            if (_lane(before, p) != _lane(afterW, p)) {
+                bool isJumpCol = p >= OFF9_W2 && p < OFF9_W2 + 144 && (p - OFF9_W2) % OUT9 == 8;
+                if (!isJumpCol) {
+                    nonJumpChanged++;
+                    console2.log("DBG NON-JUMP param changed", p);
+                }
+            }
+        }
+        console2.log("DBG non-jump params changed", nonJumpChanged);
+        // jump-column lanes before/after
+        for (uint256 j; j < 16; j++) {
+            uint256 p = OFF9_W2 + j * OUT9 + 8;
+            console2.log(string.concat("DBG jumpW2 j", vm.toString(j), " ",
+                vm.toString(_lane(before, p)), " -> ", vm.toString(_lane(afterW, p))));
+        }
+
+        // AUTOPSY 2: qu at the HURDLE DECISION obs (3,2): hash U=Normal(4),
+        // D=wall(hurdle), L/R wall -> 0x0004; ext = TierA present, all buckets 0.
+        uint32 extA = uint32(1) << 26;
+        _printQu("DBG qu at (3,2) pre-hurdle obs (hash 0x0004):", _qu9At(child, 0x0004, extA));
+        // and the POST-jump obs (3,4): U=wall(hurdle), D=road -> 0x0040
+        _printQu("DBG qu at (3,4) post-jump obs (hash 0x0040):", _qu9At(child, 0x0040, extA));
+
+        // AUTOPSY 3: is jump actually taken while training? (eps 90 probe)
+        (uint256 j90, uint256 t90) = this.probeJumpCount(child, r0, 90, 123_456);
+        console2.log("DBG probe eps90 jumps/ticks", j90, t90);
+        (uint256 j15, uint256 t15) = this.probeJumpCount(child, r0, 15, 123_457);
+        console2.log("DBG probe eps15 jumps/ticks", j15, t15);
+
         // also: can the child finish R0 at all right now?
         console2.log("DBG r0 mean after 120 R0 races", this.meanX10(child, r0));
         // DISCRIMINATOR: same training but CALM exploration from the
@@ -240,6 +330,12 @@ contract JumpSim is Test {
         engine.promoteBrain(90_003, child2, 998);
         this.trainOn(child2, r0, 41_000, 200, 120, 0x100);
         console2.log("DBG calm-eps r0 mean after 120", this.meanX10(child2, r0));
+        (, uint256[] memory w2) = engine.getNNBrain(child2);
+        for (uint256 j; j < 16; j++) {
+            uint256 p = OFF9_W2 + j * OUT9 + 8;
+            console2.log(string.concat("DBG calm jumpW2 j", vm.toString(j), " = ", vm.toString(_lane(w2, p))));
+        }
+        _printQu("DBG calm qu at (3,2):", _qu9At(child2, 0x0004, extA));
         assertGt(uint256(1), 0, "apparatus");
     }
 
