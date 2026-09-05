@@ -767,6 +767,17 @@ tick loop.
    the venturi world's explicit 600 bar already sat below its winners'
    ~200-213 aces — unaffected.
 
+   **SEQUENTIAL RAISING IS A SKILL SWAP — TOTAL (2026-09-04, finding
+   #33a, WorldCampaignSim test_w2_retention).** A movement-certified
+   bud branched into the venturi world and raised to CONQUEST (venturi
+   Trial passed) scores FLAT 1000 — all-DNF — on all 5 unseen ladders
+   AND the W1 Trial: the W2 raise erased W1 movement completely, not
+   partially. The plasticity law's harshest form, measured through the
+   shipped product path. Confirms stacking path 1 (p3-staging.md):
+   same-verb skills stack ONLY in one broad youth; sequential worlds
+   produce specialists. The dual-youth positive arm (one 8-track
+   LAW-2-funded arc -> both Trials) is #33b.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)

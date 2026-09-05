@@ -535,6 +535,122 @@ contract WorldCampaignSim is Test {
         assertGt(uint256(1), 0, "apparatus");
     }
 
+    /// SKILL RETENTION ACROSS WORLDS (owner: brains should STACK
+    /// skills): does a W2 venturi conqueror retain its W1 movement
+    /// generality? Plasticity law predicts NO (its raise re-earned
+    /// venturi by cannibalizing movement) — which is why stacking
+    /// same-verb skills must happen in ONE broad youth (M4c), and
+    /// new-verb skills must be additive columns (S2 mask design).
+    function test_w2_retention() public {
+        bool rootOk = _raiseRoot();
+        console2.log("RET root raised", rootOk);
+        if (!rootOk) return;
+        wc.budFromPet(w1, 0, petId, 4000);
+        (, bool certA) = wc.trial(w1, 0);
+        if (!certA) return;
+        uint256[] memory rungs = new uint256[](3);
+        rungs[0] = _buildVenturi(0x0A);
+        rungs[1] = _buildVenturi(0x0B);
+        rungs[2] = _buildVenturi(0x0E);
+        uint256 lsTrial = _buildVenturi(0x0C);
+        uint32 w2 = wc.registerWorldFull(rungs, lsTrial, false, 600, 100, 0);
+        uint256 car = wc.budCarId(address(this), w2, 0);
+        bool conquered;
+        for (uint8 life; life < 4 && !conquered; life++) {
+            wc.budFromBud(w2, 0, w1, 0, 8800 + uint32(life) * 991);
+            bool arcOk = true;
+            for (uint256 rung; rung < 3 && arcOk; rung++) {
+                uint32 spent;
+                bool gated;
+                while (spent < 960) {
+                    wc.train(w2, 0, rung, 16);
+                    spent += 16;
+                    if (spent % 48 == 0 && this.allFinish(car, rungs[rung])) {
+                        gated = true;
+                        break;
+                    }
+                }
+                arcOk = gated;
+            }
+            if (!arcOk) continue;
+            (, bool c) = wc.trial(w2, 0);
+            conquered = c;
+        }
+        console2.log("RET W2 conquered", conquered);
+        if (!conquered) return;
+        // the question: does the W2 conqueror still have W1 movement?
+        for (uint256 u; u < 5; u++) {
+            console2.log("RET conqueror unseen-ladder mean", u, this.meanX10(car, unseenLadder(u)));
+        }
+        console2.log("RET conqueror W1-trial mean", this.meanX10(car, trialTrack));
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
+    /// BROAD-YOUTH DUAL CERTIFICATION (stacking path 1, p3-staging.md):
+    /// one youth arc covering BOTH families (6 ladders + 2 venturi, the
+    /// M4c-funded pool) should produce a brain that passes BOTH worlds'
+    /// Trials — the stacked movement+venturi pet. 3 attempts (fresh
+    /// walks), 4800-race gate era per LAW 2.
+    function test_dual_youth() public {
+        uint256[] memory bigPool = new uint256[](8);
+        for (uint256 i; i < 6; i++) {
+            bigPool[i] = pool[i];
+        }
+        bigPool[6] = _buildVenturi(0x0A);
+        bigPool[7] = _buildVenturi(0x0B);
+        uint256 lsTrial = _buildVenturi(0x0C);
+        for (uint8 s; s < 3; s++) {
+            uint256 id = 58_000 + s;
+            uint32 base = 11_000 + (70 + uint32(s)) * 7919;
+            bool ok;
+            for (uint8 im; im < 4 && !ok; im++) {
+                engine.setBrainKind(id, 2, base + uint32(im) * 101);
+                uint32 walk = base + uint32(im) * 1_000_003;
+                uint32 r = this.trainUntil(id, rookie, walk, 0, 240);
+                r = this.trainUntil(id, uno, walk, r, 240);
+                if (r > 440 || !this.allFinish(id, uno)) continue;
+                r = this.trainUntil(id, mini, walk, r, 800);
+                if (!this.allFinish(id, mini)) continue;
+                uint32 end = r + 4800; // LAW 2: funded for 8 tracks
+                while (r < end) {
+                    this.trainOn(id, bigPool[(r / 40) % 8], walk, r, 40);
+                    r += 40;
+                    if (r % 240 == 0) {
+                        bool all = true;
+                        for (uint256 i; i < 8 && all; i++) {
+                            all = this.allFinish(id, bigPool[i]);
+                        }
+                        if (all) {
+                            ok = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            console2.log("DUAL seed graduated", s, ok);
+            if (!ok) continue;
+            // dual Trials: W1 movement (ladder, bar 650 protocol) and
+            // venturi (bar 600), both never-trained
+            console2.log("  DUAL W1-trial mean", this.meanX10(id, trialTrack));
+            console2.log("  DUAL venturi-trial mean", this.meanX10(id, lsTrial));
+            for (uint256 u; u < 5; u++) {
+                console2.log("  DUAL unseen ladder mean", u, this.meanX10(id, unseenLadder(u)));
+            }
+        }
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
+    uint256[5] internal _unseenCache;
+
+    function unseenLadder(uint256 u) internal returns (uint256) {
+        if (_unseenCache[u] == 0) {
+            uint8[5] memory nJ = [uint8(6), 7, 8, 8, 7];
+            uint8[5] memory salts = [uint8(0x11), 0x22, 0x33, 0x44, 0x55];
+            _unseenCache[u] = _buildLadder(nJ[u], salts[u]);
+        }
+        return _unseenCache[u];
+    }
+
     /// Salt-varied venturi ring (line-spread family) — ported verbatim
     /// from CurriculumM4Sim._buildVenturi.
     function _buildVenturi(uint8 salt) internal returns (uint256 id) {
