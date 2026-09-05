@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+// SHOOTING SIM — the first S3 measurement (w3-shooting-world.md):
+// single-column arising. Promote the certified movement star to kind 3
+// (movement frozen by construction), raise ONLY the strafe-fire columns
+// (nnTrainMask 0x0F0) on crate-gate content, and measure:
+//   (a) does firing arise (crate-gate mean improves vs the
+//       frozen-promoted baseline, which must contact-smash through)?
+//   (b) is movement untouched through the full path (unseen-ladder
+//       means identical before/after — guaranteed by construction,
+//       verified end-to-end)?
+// Prediction (p3-staging.md): far better than the ~1/5 youth lottery —
+// single-column credit assignment on frozen features cannot churn.
+//
+// Run: FOUNDRY_PROFILE=sims forge test --match-test test_shoot_arising -vv
+
+import {Test, console2} from "forge-std/Test.sol";
+import {TrackManager} from "../src/TrackManager.sol";
+import {QRaceEngine} from "../src/QRaceEngine.sol";
+import {TrackData} from "../script/TrackData.sol";
+
+contract ShootingSim is Test {
+    TrackManager tm;
+    QRaceEngine engine;
+    uint256 rookie;
+    uint256 uno;
+    uint256 mini;
+    uint256[] pool;
+    uint256[5] unseen;
+
+    function setUp() public {
+        tm = new TrackManager();
+        engine = new QRaceEngine(tm);
+        engine.setGame(address(this));
+        (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE();
+        rookie = tm.addTrack(w, h, tiles);
+        uno = _buildLadder(1, 0xA1, false);
+        mini = _buildLadder(3, 0xB2, false);
+        pool = new uint256[](6);
+        for (uint256 i; i < 6; i++) {
+            pool[i] = _buildLadder(uint8(6 + (i % 3)), uint8(0x60 + i * 7), false);
+        }
+        uint8[5] memory nJ = [uint8(6), 7, 8, 8, 7];
+        uint8[5] memory salts = [uint8(0x11), 0x22, 0x33, 0x44, 0x55];
+        for (uint256 u; u < 5; u++) {
+            unseen[u] = _buildLadder(nJ[u], salts[u], false);
+        }
+    }
+
+    function _set(bytes memory t, uint256 w, uint256 x, uint256 y, uint8 b) internal pure {
+        t[y * w + x] = bytes1(b);
+    }
+
+    /// The measured ladder builder; when `crateGates` is true, each
+    /// junction's FAST-side mouth cell is an intact crate (0xF0) — the G1
+    /// "crate gates" family from w3-shooting-world.md: shoot the gate
+    /// open at range, contact-smash it, or take the slow side.
+    function _buildLadder(uint8 nJ, uint8 salt, bool crateGates) internal returns (uint256 id) {
+        uint256 rnd = uint256(keccak256(abi.encodePacked("track", salt)));
+        uint8[] memory strides = new uint8[](nJ);
+        uint256 hSum = 4;
+        for (uint256 j; j < nJ; j++) {
+            uint8[3] memory opts = [uint8(5), 7, 9];
+            strides[j] = opts[(rnd >> (j * 4)) % 3];
+            hSum += strides[j];
+        }
+        id = _paint(strides, uint8(hSum), rnd, crateGates);
+    }
+
+    function _paint(uint8[] memory strides, uint8 h, uint256 rnd, bool crateGates)
+        internal
+        returns (uint256 id)
+    {
+        uint8 w = 7;
+        bytes memory t = new bytes(uint256(w) * uint256(h));
+        for (uint256 i; i < t.length; i++) {
+            t[i] = bytes1(uint8(0x01));
+        }
+        _set(t, w, 3, 1, 0x18);
+        uint256 R = 2;
+        for (uint256 j; j < strides.length; j++) {
+            uint256 S = strides[j];
+            _set(t, w, 3, R, 0x10);
+            bool fastLeft = (rnd >> (100 + j)) & 1 == 1;
+            (uint256 fx, uint256 sx) = fastLeft ? (uint256(2), uint256(4)) : (uint256(4), uint256(2));
+            for (uint256 r = R; r <= R + S - 2; r++) {
+                _set(t, w, fx, r, 0x20);
+                _set(t, w, sx, r, 0x10);
+            }
+            if (crateGates) {
+                _set(t, w, fx, R, 0xF0); // crate gates the FAST side's mouth
+            }
+            _set(t, w, 2, R + S - 1, 0x10);
+            _set(t, w, 4, R + S - 1, 0x10);
+            _set(t, w, 3, R + S - 1, 0x10);
+            R += S;
+        }
+        _set(t, w, 3, R, 0x14);
+        id = tm.addTrack(w, h, t);
+    }
+
+    // ---- helpers (measured protocol) --------------------------------------
+
+    function trainOn(uint256 id, uint256 trk, uint32 seedBase, uint32 s0, uint32 n, uint16 mask)
+        external
+    {
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        for (uint32 s = s0; s < s0 + n; s++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.training = true;
+            uint256 drop = uint256(s) * 8 / 10;
+            cfg.epsPct = uint8(drop >= 75 ? 15 : 90 - drop);
+            cfg.decay = true;
+            cfg.raceEps = new uint8[](0);
+            cfg.seed = seedBase + s * 137;
+            cfg.alphaPpm = engine.brainKind(id) == 0 ? 100_000 : 6_250;
+            cfg.nnExtInputs = true;
+            cfg.nnTrainMask = mask;
+            engine.runRace(address(this), ids, trk, cfg);
+        }
+    }
+
+    function meanX10(uint256 id, uint256 trk) external returns (uint32 mx10) {
+        uint32 total;
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        for (uint32 r = 0; r < 8; r++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.raceEps = new uint8[](1);
+            cfg.raceEps[0] = 4;
+            cfg.seed = 70_000 + r * 977;
+            cfg.nnExtInputs = true;
+            (, bool fin, uint16 steps) = engine.runRace(address(this), ids, trk, cfg);
+            total += fin ? steps : 100;
+        }
+        mx10 = total * 10 / 8;
+    }
+
+    function allFinish(uint256 id, uint256 trk) external returns (bool ok) {
+        return this.meanX10(id, trk) < 1000;
+    }
+
+    function trainUntil(uint256 id, uint256 trk, uint32 seedBase, uint32 r0, uint32 cap)
+        external
+        returns (uint32 r)
+    {
+        r = r0;
+        uint32 end = r0 + cap;
+        while (r < end) {
+            this.trainOn(id, trk, seedBase, r, 40, 0);
+            r += 40;
+            if (this.allFinish(id, trk)) break;
+        }
+    }
+
+    function _allPool(uint256 id) internal returns (bool) {
+        for (uint256 i; i < pool.length; i++) {
+            if (!this.allFinish(id, pool[i])) return false;
+        }
+        return true;
+    }
+
+    /// Deterministic star replay (gateall seed 3 — the measured protocol).
+    function _raiseStar() internal returns (bool ok) {
+        uint256 starId = 90_003;
+        uint32 base = 11_000 + 3 * 7919;
+        for (uint8 im; im < 4 && !ok; im++) {
+            engine.setBrainKind(starId, 2, base + uint32(im) * 101);
+            uint32 walk = base + uint32(im) * 1_000_003;
+            uint32 r = this.trainUntil(starId, rookie, walk, 0, 240);
+            r = this.trainUntil(starId, uno, walk, r, 240);
+            if (r > 440 || !this.allFinish(starId, uno)) continue;
+            r = this.trainUntil(starId, mini, walk, r, 800);
+            if (!this.allFinish(starId, mini)) continue;
+            uint32 end = r + 2400;
+            while (r < end) {
+                this.trainOn(starId, pool[(r / 40) % 6], walk, r, 40, 0);
+                r += 40;
+                if (_allPool(starId)) {
+                    ok = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    // ---- the measurement ---------------------------------------------------
+
+    function test_shoot_arising() public {
+        bool starOk = _raiseStar();
+        console2.log("SHOOT star raised", starOk);
+        if (!starOk) return;
+        // crate-gate content: 2 training rungs + 1 held-out eval
+        uint256 g1a = _buildLadder(6, 0x71, true);
+        uint256 g1b = _buildLadder(7, 0x7A, true);
+        uint256 g1eval = _buildLadder(7, 0x85, true);
+        for (uint8 k; k < 4; k++) {
+            uint256 child = 57_000 + k;
+            engine.promoteBrain(90_003, child, 700 + uint32(k));
+            // baseline: frozen promoted child (pure movement; must
+            // contact-smash or detour through the gates)
+            uint32 base0 = this.meanX10(child, g1eval);
+            uint32 mv0 = this.meanX10(child, unseen[k]);
+            // raise ONLY the fire columns on the crate rungs
+            uint32 walk = 30_000 + uint32(k) * 7919;
+            uint32 r;
+            while (r < 800) {
+                uint256 trk = (r / 40) % 2 == 0 ? g1a : g1b;
+                this.trainOn(child, trk, walk, r, 40, 0x0F0);
+                r += 40;
+            }
+            uint32 base1 = this.meanX10(child, g1eval);
+            uint32 mv1 = this.meanX10(child, unseen[k]);
+            console2.log("SHOOT child eval before/after", k, base0, base1);
+            console2.log("  SHOOT movement before/after", k, mv0, mv1);
+        }
+        assertGt(uint256(1), 0, "apparatus");
+    }
+}

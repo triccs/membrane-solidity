@@ -794,6 +794,30 @@ tick loop.
    and NEW-VERB stacking via frozen additive columns (S2) is
    unaffected — it is construction, not lottery.
 
+   **COMPOSITE COLUMNS COMPETE — LEGALITY MASKING REQUIRED (2026-09-05,
+   finding #34, ShootingSim + JumpSim first runs).** The S2 composite-
+   verb design's "additive by construction" claim FAILED its first
+   measurement: after masked fire-column training (0x0F0, movement
+   columns + features frozen), movement on plain unseen ladders
+   degraded 343-657 -> 896-911. Mechanism: strafe-fire columns carry
+   their own MOVE direction; once trained in crate contexts they
+   COMPETE in the 9-wide argmax on crate-free tracks and misroute the
+   pet — weight freezing does not protect BEHAVIOR when new columns
+   embed old verbs. Fire also failed to learn (eval ~1000; exploration
+   diluted over always-legal pointless fires; plus the frozen star
+   DNFs crate-gate tracks outright — crates observe as walls, and
+   walls where its texture memory says road make it loop). FIX (in
+   build): LEGAL-ACTION MASKING at kind-3 chooseAction — fire legal
+   only with an intact crate in range along heading, jump legal only
+   with a valid landing; argmax and exploration restricted to legal
+   actions. Restores movement-preservation by construction on
+   crate-free tracks and concentrates exploration where the verb
+   matters. ALSO: TrackManager's BFS cannot jump — jump-REQUIRED
+   geometry is unbuildable ("start unreachable"); hurdle content must
+   be jump-ADVANTAGED (full CRATE rows: BFS-passable, grind-through
+   slow, hop-over fast). The measure-before-content discipline caught
+   both before any W3/W4 content was authored.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)
