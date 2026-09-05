@@ -417,6 +417,56 @@ contract JumpSim is Test {
         assertGt(uint256(1), 0, "apparatus");
     }
 
+    /// JUMP TRIAL CALIBRATION (the #32 grind protocol): funded strong
+    /// jumper vs movement-only promoted pet, 40 rotating-seed attempts
+    /// each on the 0xBA trial track (the mastered-class eval) — sizes
+    /// the W-jump bar (draft 550).
+    function test_jump_trial_calibration() public {
+        bool starOk = _raiseStar();
+        if (!starOk) return;
+        uint256 r0 = _buildR0();
+        uint256 h1a = _buildLadder(6, 0x71, true);
+        uint256 h1b = _buildLadder(7, 0x7A, true);
+        uint256 h1c = _buildLadder(8, 0x33, true);
+        uint256 trial = _buildLadder(6, 0xBA, true);
+        uint256 strong = 46_000;
+        engine.promoteBrain(90_003, strong, 100);
+        uint32 walk = 37_000;
+        uint32 r;
+        while (r < 240) { this.trainOn(strong, r0, walk, r, 40, 0x100); r += 40; }
+        while (r < 1840) {
+            uint256 i3 = (r / 40) % 3;
+            this.trainOn(strong, i3 == 0 ? h1a : (i3 == 1 ? h1b : h1c), walk, r, 40, 0x100);
+            r += 40;
+        }
+        uint256 weak = 46_001;
+        engine.promoteBrain(90_003, weak, 101); // movement-only, never jump-trained
+        for (uint32 a; a < 40; a++) {
+            console2.log("JCAL strong attempt/mean", a, _rotEvalJ(strong, trial, a));
+        }
+        for (uint32 a; a < 40; a++) {
+            console2.log("JCAL weak attempt/mean", a, _rotEvalJ(weak, trial, a));
+        }
+        assertGt(uint256(1), 0, "apparatus");
+    }
+
+    function _rotEvalJ(uint256 id, uint256 trk, uint32 attempt) internal returns (uint32 mx10) {
+        uint32 total;
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        uint32 seedBase = uint32(uint256(keccak256(abi.encodePacked("jtrial", id, attempt))));
+        for (uint32 rr = 0; rr < 8; rr++) {
+            QRaceEngine.RaceCfg memory cfg;
+            cfg.raceEps = new uint8[](1);
+            cfg.raceEps[0] = 4;
+            cfg.seed = seedBase + rr * 977;
+            cfg.nnExtInputs = true;
+            (, bool fin, uint16 steps) = engine.runRace(address(this), ids, trk, cfg);
+            total += fin ? steps : 100;
+        }
+        mx10 = total * 10 / 8;
+    }
+
     /// W4 FUNDED: the jump curriculum at doubled ladder budget (LAW 2)
     /// — R0 240 races then 1600 hurdle-ladder races (was 800). Does
     /// funding convert 760-855 into a Trial-grade band?

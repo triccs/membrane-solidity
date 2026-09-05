@@ -914,6 +914,17 @@ tick loop.
    reachable classes; class COVERAGE (content authored per the
    driving-line law + budget) is the shared frontier for W3 and W4.
 
+   **W-JUMP TRIAL BAR MEASURED — 600, THE CLEANEST GATE IN THE GAME
+   (2026-09-05, finding #39, JumpSim test_jump_trial_calibration, #32
+   protocol).** Funded jumper: 395-552 across 40 rotating-seed
+   attempts on the 0xBA trial track (40/40 at bar 600; 550 would
+   falsely clip 2). Movement-only promoted pet: flat 1000 x40 —
+   jump-required geometry is PHYSICALLY ungrindable (no luck tail, a
+   wall: a non-jumper cannot finish, ever). Gap width 448 — the
+   widest certification margin measured. Bar 600 shipped to the W3
+   registration. Composes with the capability-gating ruling: the
+   Trial IS the capability proof.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)
