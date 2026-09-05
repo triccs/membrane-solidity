@@ -675,7 +675,17 @@ tick loop.
    weak companions; the open discriminator is T2 (pre-trained BLOCKING
    companion — does a real gap appear, and does traffic training close
    it?). Until T2 says otherwise, the curriculum keeps opponentSense
-   OFF in youth and M6 pends.
+   OFF in youth and M6 pends. T2 ADDENDUM (pre-trained pool-certified
+   companion, 3 paired seeds): the PREMISE is refuted, not just the
+   treatment — arm A's traffic-vs-solo gap is +3.6 x10-steps (~0.4%,
+   sign-flipping): even a competent companion never blocks on ladder
+   geometry (7-wide + speed-2: separate immediately or resolve in one
+   contention tick), so there is nothing to train. T2 training bought
+   nothing (+6.1 noise) and reproduced the sense-tax (seed 32 solo
+   843->965). M6 IS CUT from curriculum v1; to ever earn a slot the
+   gap must first be demonstrated via forced-contention geometry
+   (1-wide chokepoints, merit-priority blocking leaders) — which is
+   duel/venue content, not ladder racing.
 
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training

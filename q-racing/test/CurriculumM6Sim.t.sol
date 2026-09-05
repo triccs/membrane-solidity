@@ -378,6 +378,164 @@ contract CurriculumM6Sim is Test {
         }
     }
 
+    // ---- T2 follow-up: COMPETENT (pre-trained) companion --------------------
+    //
+    // The M6 v1 result: an UNTRAINED companion creates NO occupied-space gap
+    // (arm A traffic == solo to within noise) — a wandering body on a 7-wide
+    // ladder never blocks the fast line, so traffic training had nothing to
+    // buy and cost ~2-3% solo generality (opponentSense state bloat, echoing
+    // D12). T2 asks the follow-up: does a COMPETENT companion — one that
+    // certifiably finishes the pool, i.e. drives the same fast line the
+    // subject wants — create a REAL occupied-space gap (arm A traffic >>
+    // solo), and does traffic-training against it (arm T2) close that gap?
+    //
+    // Companion (id 62_000+s): tabular, pre-trained ONCE per seed with the
+    // tabRecipe idiom (ProductRaceSim.tabRecipe: probe-and-freeze, no
+    // curriculum) rotated over the SAME 6-ladder pool, gate = all-6 finish,
+    // cap 2000 races. It is NEVER reset afterwards. Sequencing per seed:
+    //   pretrain companion -> run arm A (solo arc; companion untouched) ->
+    //   run arm T2 (traffic era vs the companion) -> eval BOTH arms.
+    // CAVEAT (documented, accepted): cfg.training=true trains every car in
+    // the race, so the companion keeps co-learning during arm T2's traffic
+    // era (at the subject-keyed alphaPpm 6_250, 1/16th of its pre-train
+    // alpha — slow drift). Evals for BOTH arms run only after arm T2 is
+    // done, so both arms face the IDENTICAL final companion brain and the
+    // comparison stays clean.
+    //
+    // 3 seeds (30-32). Arm A ids 63_000+s (re-run fresh — engine state does
+    // not persist across forge tests), arm T2 ids 61_000+s. Log prefix M6T2.
+
+    /// tabRecipe-style companion pre-training: probe-and-freeze rotating the
+    /// 6-ladder pool, all-6 gate, cap 2000 races. Fresh tabular brain first.
+    function _pretrainCompanion(uint256 companion, uint256[] memory pool, uint32 base)
+        internal
+        returns (bool ok, uint32 r)
+    {
+        engine.setBrainKind(companion, 0, 0); // fresh empty tabular
+        uint8 P = uint8(pool.length);
+        while (r < 2000) {
+            this.trainOn(companion, pool[(r / 40) % P], base, r, 40);
+            r += 40;
+            if (_allPool(companion, pool)) {
+                ok = true;
+                break;
+            }
+        }
+    }
+
+    /// TRAFFIC arc vs the PRE-TRAINED companion — identical to _runArmTraffic
+    /// EXCEPT the companion is NOT reset per imprint (it keeps its pre-trained
+    /// brain, and keeps slowly co-learning during traffic races; see caveat).
+    function _runArmTraffic2(uint8 s, uint256 id, uint256 companion, uint256[] memory pool)
+        internal
+        returns (bool ok, uint32 races, uint8 imprints)
+    {
+        uint8 P = uint8(pool.length);
+        uint32 base = 11_000 + uint32(s) * 7919;
+        uint32 r;
+        for (uint8 im; im < 4 && !ok; im++) {
+            imprints = im + 1;
+            engine.setBrainKind(id, 2, base + uint32(im) * 101);
+            uint32 walk = base + uint32(im) * 1_000_003;
+            r = this.trainUntil(id, rookie, walk, 0, 240); // SOLO
+            r = this.trainUntil(id, uno, walk, r, 240);    // SOLO
+            if (r > 440 || !this.allFinish(id, uno)) continue;
+            r = this.trainUntil(id, mini, walk, r, 800);   // SOLO
+            if (!this.allFinish(id, mini)) continue;
+            uint32 end = r + 2400;
+            while (r < end) {
+                this.trainOnTraffic(id, companion, pool[(r / 40) % P], walk, r, 40); // TRAFFIC
+                r += 40;
+                if (_allPoolTraffic(id, companion, pool)) {
+                    ok = true;
+                    break;
+                }
+            }
+        }
+        races = r;
+    }
+
+    /// T2 logging: SOLO + TRAFFIC eval vs the pre-trained companion, which is
+    /// deliberately NOT reset (both arms are logged after arm T2 finished, so
+    /// they face the identical companion brain).
+    function _logArmT2(
+        string memory arm,
+        uint8 s,
+        uint256 id,
+        uint256 companion,
+        bool ok,
+        uint32 races,
+        uint8 imprints
+    ) internal {
+        console2.log(
+            string.concat(
+                "M6T2 arm=", arm,
+                " seed=", vm.toString(uint256(s)),
+                " graduated=", vm.toString(ok),
+                " races=", vm.toString(races),
+                " imprints=", vm.toString(uint256(imprints))
+            )
+        );
+        for (uint256 u; u < 5; u++) {
+            uint32 mn = ok ? this.meanX10(id, unseen[u]) : 1000;
+            console2.log(
+                string.concat(
+                    "M6T2 arm=", arm,
+                    " seed=", vm.toString(uint256(s)),
+                    " kind=solo u=", vm.toString(u),
+                    " mean=", vm.toString(mn)
+                )
+            );
+        }
+        for (uint256 u; u < 5; u++) {
+            uint32 mn = ok ? this.meanX10Traffic(id, companion, unseen[u]) : 1000;
+            console2.log(
+                string.concat(
+                    "M6T2 arm=", arm,
+                    " seed=", vm.toString(uint256(s)),
+                    " kind=traffic u=", vm.toString(u),
+                    " mean=", vm.toString(mn),
+                    " companion=", vm.toString(companion)
+                )
+            );
+        }
+    }
+
+    function test_curriculum_m6t2() public {
+        for (uint8 s = 30; s <= 32; s++) {
+            uint256 companion = 62_000 + s;
+            uint32 base = 11_000 + uint32(s) * 7919;
+            uint256[] memory pool = _buildPool6();
+
+            // (1) Pre-train the companion ONCE (seed base offset 500_009 keeps
+            // its training walk disjoint from every arc walk).
+            (bool okC, uint32 rC) = _pretrainCompanion(companion, pool, base + 500_009);
+            console2.log(
+                string.concat(
+                    "M6T2 companion seed=", vm.toString(uint256(s)),
+                    " certified=", vm.toString(okC),
+                    " races=", vm.toString(rC),
+                    " id=", vm.toString(companion)
+                )
+            );
+
+            // (2) Arm A: baseline SOLO arc (fresh — state does not persist
+            // across forge tests). Companion untouched here.
+            uint256 idA = 63_000 + s;
+            (bool okA, uint32 rA, uint8 imA) = _runArm(s, idA, pool);
+
+            // (3) Arm T2: traffic era vs the pre-trained companion.
+            uint256 idT = 61_000 + s;
+            (bool okT, uint32 rT, uint8 imT) = _runArmTraffic2(s, idT, companion, pool);
+
+            // (4) Evals AFTER both arcs: both arms face the identical final
+            // companion brain (pre-trained + T2 co-learning drift).
+            _logArmT2("A", s, idA, companion, okA, rA, imA);
+            _logArmT2("T2", s, idT, companion, okT, rT, imT);
+        }
+        assertGt(uint256(3), 0, "apparatus");
+    }
+
     function test_curriculum_m6() public {
         for (uint8 s = 30; s <= 35; s++) {
             uint256 companion = 62_000 + s;

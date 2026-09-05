@@ -37,7 +37,7 @@ mechanics are required for M0-M7.
 | M3 | Stride & pattern variety | 6-8J pool, randomized strides + fast-side patterns (the P=6 rotation, finding #17) | junctions as an ABSTRACTION, not layouts |
 | M4 | Alternate lines | line-spread tracks, texture-distinct near-equal lines (line-spread memory) | route preference, committing to a line |
 | M5 | Signs & mirrors | mirror FLASH-CARD stage (finding #26: pool membership does NOT teach reading — blind-passable gates): alternating true mirrors under a QUALITY gate (both <=115, time-scored), re-imprint on non-readers; per finding #14 readers arise ~8-25%/walk | reading the WORLD'S language — the concept rung, with its OWN rung mechanics |
-| M6 | Traffic | opponent-present runs (D12 flag), no duels | moving through occupied space |
+| M6 | ~~Traffic~~ CUT (finding #28+T2: no occupied-space gap exists on ladder geometry even vs competent companions; sense-in-youth is a generality tax) | would need forced-contention geometry (1-wide chokepoints) to demonstrate a gap first — duel/venue content, not youth curriculum | — |
 | M7 | Starts & symmetry | multi-start rotation (equidistant starts, D13 gate) | position-independent competence |
 | **GHOST** | **The movement boss** | generated 6-8J complex track, NEVER trained, production nerves (eps-4), strong band bar | **certification: movement generalized** |
 
