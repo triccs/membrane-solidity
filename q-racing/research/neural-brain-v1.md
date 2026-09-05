@@ -694,6 +694,24 @@ tick loop.
    (1-wide chokepoints, merit-priority blocking leaders) — which is
    duel/venue content, not ladder racing.
 
+   **M7 CUT — POSITION INDEPENDENCE IS ARCHITECTURALLY FREE
+   (2026-09-04, finding #29, CurriculumM7Sim, 6 paired seeds).**
+   stateHash carries no absolute coordinates (QRaceEngine.sol:292-309:
+   four neighbour flags at lookahead=speed), so a shifted start is just
+   a different opening texture: the fixed-start baseline finished ALL
+   60 novel-shifted evals (0 DNF) and was ~13% FASTER on them than the
+   start-variety arm (pooled 763 vs 864); variety youth was mildly
+   counterproductive on standard starts too (+63) — pure training
+   dilution. Solo eval start never varies (startOff only under
+   training && multi-start && equidistant, engine:1112-1121). M7 cut
+   from the solo curriculum; the skill it targeted lives in MULTI-CAR
+   fielding (D13 rotation, multi-start-lineup research), not in the
+   youth arc. CURRICULUM v1 IS NOW FULLY MEASURED: M0-M3 spine + M4
+   (+2 family tracks, races-budgeted) + M5 flash-card stage + Ghost;
+   M6/M7 cut with mechanisms. Two rungs cut, one respecified, one
+   earned — the validation sweep paid for itself in avoided dead
+   content.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)

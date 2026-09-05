@@ -48,15 +48,17 @@ mechanics are required for M0-M7.
 | M4 | Alternate lines | line-spread tracks, texture-distinct near-equal lines (line-spread memory) | route preference, committing to a line |
 | M5 | Signs & mirrors | mirror FLASH-CARD stage (finding #26: pool membership does NOT teach reading — blind-passable gates): alternating true mirrors under a QUALITY gate (both <=115, time-scored), re-imprint on non-readers; per finding #14 readers arise ~8-25%/walk | reading the WORLD'S language — the concept rung, with its OWN rung mechanics |
 | M6 | ~~Traffic~~ CUT (finding #28+T2: no occupied-space gap exists on ladder geometry even vs competent companions; sense-in-youth is a generality tax) | would need forced-contention geometry (1-wide chokepoints) to demonstrate a gap first — duel/venue content, not youth curriculum | — |
-| M7 | Starts & symmetry | multi-start rotation (equidistant starts, D13 gate) | position-independent competence |
+| M7 | ~~Starts & symmetry~~ CUT (finding #29: position independence is architecturally FREE — stateHash has no coordinates; start-variety youth is pure dilution, baseline beat it ~13% on novel starts) | multi-car start fairness lives in D13 rotation/fielding, not the youth arc | — |
 | **GHOST** | **The movement boss** | generated 6-8J complex track, NEVER trained, production nerves (eps-4), strong band bar | **certification: movement generalized** |
 
-Rung order rationale: M0-M3 is the measured GRR spine (rookie -> 1J ->
-3J -> pool) that produced every certified star to date — it ships
-as-is. M4-M7 extend coverage along the axes the line-spread, gate-3,
-D12, and multi-start campaigns each measured in isolation; per finding
-#16 each added class should further close the unseen gap (verify with
-the standard 5-unseen eval as each rung lands).
+CURRICULUM v1 FINAL (all rungs measured 2026-09-04, findings
+#24-#29): the shipping arc is M0-M3 spine -> M4 (+2 line-spread
+tracks in the pool, gate-era budget raised per LAW 2) -> M5 flash-card
+stage (quality-gated) -> GHOST. M6 and M7 are CUT with measured
+mechanisms (occupied-space and position-independence are both free on
+this substrate); their skills belong to venue/fielding content. Two
+rungs cut, one respecified, one earned — validation-before-content
+paid for itself.
 
 ## Dailies
 
