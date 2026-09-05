@@ -925,6 +925,26 @@ tick loop.
    registration. Composes with the capability-gating ruling: the
    Trial IS the capability proof.
 
+   **TEAM CREDIT TEACHES ROLES (2026-09-05, finding #41, FarmSim — the
+   cooperative-credit gating experiment).** Race-scoped event-reward
+   hook shipped (RaceCfg.crateReward + crateRewardTeam; kind-agnostic
+   seam in applyQUpdates via per-step histCrate / per-tick
+   smashPerTick; crateReward=0 allocates nothing = byte-exact legacy;
+   deathmatch hit-rewards reuse the identical shape). Experiment
+   (11x10 twin-lane crate field, 2 co-trained tabular pets, 800
+   races/arm, 2 seed replications): TEAM credit converged to PERFECT
+   lane-splitting in both reps — each pet owns a lane, 5/5 crates
+   each, 100% field productivity, zero free-riding. INDIVIDUAL credit
+   was the fragile arm (rep 0: pile-up, both pets one lane, half the
+   field unharvested). MECHANISM: team credit internalizes the
+   partner's externality — following through a cleared lane generates
+   no smash events, so the pet's own credit stream is maximized by
+   working the other lane; role-splitting is REWARD-ALIGNED, not
+   fought for. Content law echoed a third time: v1 open-center field
+   got 0 smashes (optional side-work loses to racing reward) — crops,
+   like crates and hurdles, must sit ON the route. VERDICT: build
+   co-op farming on TEAM credit.
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)

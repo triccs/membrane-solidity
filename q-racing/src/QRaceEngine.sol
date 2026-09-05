@@ -399,6 +399,16 @@ contract QRaceEngine {
                             // offset 0x2c0) so all prior memory offsets used by
                             // writeSnapshot/cacheFind stay valid; heading itself
                             // is not written to the replay stream.
+        uint8[] histCrate;  // INDIVIDUAL crate credit only: per training-step
+                            // flag, 1 = this car smashed a crate that tick.
+                            // Recorded beside histAct in simulateTick, read in
+                            // applyQUpdates to fold cfg.crateReward into the
+                            // smashing step's reward. Empty (length 0) unless
+                            // cfg.crateReward != 0, so the legacy path allocates
+                            // nothing and every crate replay stays byte-exact.
+                            // Appended LAST (field index 23 -> offset 0x2e0) so
+                            // every writeSnapshot/cacheFind assembly offset
+                            // (all <= 0x2c0) stays valid.
     }
 
     struct RaceCfg {
@@ -440,6 +450,20 @@ contract QRaceEngine {
                            // strafe-fire columns 4-7), W4 uses 0x100 (JUMP,
                            // column 8) — movement columns 0-3 stay frozen under
                            // both. No effect on tabular cars.
+        // RACE-SCOPED EVENT REWARD (research/coop-farming.md). When a car
+        // SMASHES a crate (contact or fire) during a TRAINING race, the smash
+        // contributes `crateReward` to a step reward in applyQUpdates. Default
+        // 0 = byte-exact legacy (no reward folded, no per-step smash recorded,
+        // no per-tick counter allocated — every crate replay stays byte-exact).
+        // crateRewardTeam == false: only the SMASHING car is paid (individual
+        // credit, via Car.histCrate). crateRewardTeam == true: EVERY car in the
+        // race is paid `crateReward` for EACH smash that tick (team credit, via
+        // Sim.smashPerTick) — team total reward equals the individual total,
+        // just redistributed to all cars. The deathmatch hit-reward will reuse
+        // this exact shape. Kind-agnostic: folded at the reward layer, so it
+        // applies to tabular and NN brains identically.
+        int16 crateReward;
+        bool crateRewardTeam;
     }
 
     struct Sim {
@@ -462,6 +486,14 @@ contract QRaceEngine {
         // crate code path a no-op and keeps those replays byte-exact. Fresh per
         // runRace call (Sim is memory), so crates reset between races.
         bytes crateIntact;
+        // TEAM crate credit only: smashPerTick[tick] = number of crate smashes
+        // by ANY car that tick (== smashLen in simulateTick). Empty (length 0)
+        // unless cfg.crateReward != 0 && cfg.crateRewardTeam, so the legacy and
+        // individual-credit paths allocate nothing and stay byte-exact. Step
+        // index i in applyQUpdates equals tick i for every still-racing car
+        // (each unfinished car records exactly one history entry per tick), so
+        // smashPerTick[i] is the team credit basis for each car's step i.
+        uint16[] smashPerTick;
     }
 
     /// D12: the in-race observation — stateHash plus, when cfg.opponentSense,
@@ -1270,6 +1302,10 @@ contract QRaceEngine {
         // Apply the deferred smashes now that every car has observed and chosen
         // against the tick-start crate state.
         for (uint256 k; k < smashLen; k++) s.crateIntact[smashCells[k]] = 0;
+        // TEAM crate credit: record the tick's total smash count so every car's
+        // step-i reward can be paid for all smashes at tick i. smashPerTick is
+        // only allocated when team credit is active, so this no-ops otherwise.
+        if (s.smashPerTick.length != 0) s.smashPerTick[s.tick] = uint16(smashLen);
 
         // collisions among unfinished cars (D2); RPS loser stays in place
         bool[] memory resolved = new bool[](n);
@@ -1324,6 +1360,10 @@ contract QRaceEngine {
                 car.histAct[car.histLen] =
                     car.kind == 3 ? car.lastAction | (hitWall ? 0x80 : 0) : car.lastAction;
                 car.histTile[car.histLen] = uint16(uint256(int256(car.y)) * s.trk.w + uint256(int256(car.x)));
+                // INDIVIDUAL crate credit: record whether THIS car smashed this
+                // tick. histCrate is only allocated when cfg.crateReward != 0,
+                // so this no-ops on the legacy/byte-exact path.
+                if (car.histCrate.length != 0) car.histCrate[car.histLen] = car.crateSmash ? 1 : 0;
                 car.histLen++;
             }
             car.hitWall = hitWall;
@@ -1424,6 +1464,23 @@ contract QRaceEngine {
         }
     }
 
+    /// RACE-SCOPED EVENT REWARD (research/coop-farming.md): the crate-smash
+    /// credit folded into step i's reward. Zero (early-out) when the hook is
+    /// disarmed (cfg.crateReward == 0), which is what keeps every legacy replay
+    /// byte-exact. INDIVIDUAL credit pays only the smashing car (Car.histCrate).
+    /// TEAM credit pays every car cfg.crateReward for EACH of the tick's smashes
+    /// (Sim.smashPerTick[i]); step i == tick i for every still-racing car, so
+    /// the index aligns. Kind-agnostic — the tabular and NN reward paths both
+    /// add it. The deathmatch hit-reward will reuse this seam unchanged.
+    function smashCredit(Sim memory s, Car memory car, uint256 i) internal pure returns (int256) {
+        int256 cr = int256(s.cfg.crateReward);
+        if (cr == 0) return 0;
+        if (s.cfg.crateRewardTeam) {
+            return i < s.smashPerTick.length ? cr * int256(uint256(s.smashPerTick[i])) : int256(0);
+        }
+        return (i < car.histCrate.length && car.histCrate[i] != 0) ? cr : int256(0);
+    }
+
     /// contract.rs:1988-2092 — reverse pass, storage-first old value,
     /// storage-then-cache bootstrap, F1 fixed-point + half-away rounding
     function applyQUpdates(Sim memory s, uint8[] memory order) internal {
@@ -1475,6 +1532,7 @@ contract QRaceEngine {
                             : car.histTile[i - 1];
                         reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall, i, len);
                     }
+                    reward += smashCredit(s, car, i); // race-scoped crate credit
                     uint256[] memory active = QBrainLib.activeFrom(car.histHash[i], car.histExt[i]);
                     uint256[] memory nextActive =
                         terminal ? noNext : QBrainLib.activeFrom(car.histHash[i + 1], car.histExt[i + 1]);
@@ -1497,6 +1555,7 @@ contract QRaceEngine {
                     ? uint16(uint256(int256(car.y)) * s.trk.w + uint256(int256(car.x))) // mirrors contract.rs:2010-2013 (final tile)
                     : car.histTile[i - 1];
                 int256 reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall, i, len);
+                reward += smashCredit(s, car, i); // race-scoped crate credit
 
                 uint256 wcur = qTable[car.id][hash]; // Lever 2: single SLOAD (value + seen)
                 int8[4] memory q = (wcur & Q_SEEN_BIT != 0) ? _unpackQ(wcur) : emptyQ(); // storage-first (contract.rs:2022)
@@ -1608,6 +1667,9 @@ contract QRaceEngine {
             car.histHash = new uint32[](s.cfg.maxTicks);
             car.histAct = new uint8[](s.cfg.maxTicks);
             car.histTile = new uint16[](s.cfg.maxTicks);
+            // INDIVIDUAL crate credit history (see Car.histCrate): only when the
+            // reward hook is armed, so the legacy path allocates nothing.
+            if (s.cfg.crateReward != 0) car.histCrate = new uint8[](s.cfg.maxTicks);
             car.cacheHash = new uint32[](s.cfg.maxTicks * 2);
             car.cacheQ = new int8[4][](s.cfg.maxTicks * 2);
             car.rpsLastOpp = s.cfg.duelGame == 1 ? 8 : 3;   // no duel history yet (D17: Blotto start state is 8)
@@ -1630,6 +1692,12 @@ contract QRaceEngine {
         // n-1 contentions/tick (each consumes a distinct never-again inner car).
         // Size for that so a 4-clone livelock cannot revert the race.
         s.rps = new bytes(uint256(s.cfg.maxTicks) * 3 * (n < 2 ? 1 : n - 1));
+        // TEAM crate credit per-tick counter (see Sim.smashPerTick): only when
+        // the reward hook is armed AND team credit is on. maxTicks+1 covers the
+        // final tick index; the legacy/individual paths allocate nothing.
+        if (s.cfg.crateReward != 0 && s.cfg.crateRewardTeam) {
+            s.smashPerTick = new uint16[](uint256(s.cfg.maxTicks) + 1);
+        }
         writeSnapshot(s);
 
         while (s.tick < s.cfg.maxTicks) {

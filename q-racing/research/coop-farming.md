@@ -51,6 +51,14 @@ branch first — the ONE build prerequisite):
   emergent splitting via collision avoidance. Nobody knows — that's
   the point.
 
+## MEASURED (2026-09-05, finding #41): the gating question is ANSWERED
+
+Team credit -> PERFECT division of labor (both reps: lane ownership,
+100% productivity, zero free-riding); individual credit is the
+fragile arm (pile-up risk). The event-reward hook shipped
+(crateReward/crateRewardTeam). BUILD ON TEAM CREDIT. Content law:
+crops must sit on the route (open-center fields harvest nothing).
+
 ## v1 scope decision (proposed)
 
 Ship farming as a REALM/mode after the verb worlds: plots overlay +
