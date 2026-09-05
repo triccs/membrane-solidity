@@ -56,6 +56,21 @@ spec — a queue. Graduate items into real specs/issues when they get built.
   at registerWorldFull; DNF sentinel must exceed the track's
   finish-step count.
 
+## Economic notes
+
+- **Permissionless-world royalties** (owner 2026-09-04): open worlds
+  likely need a track-royalty-style flow so world upkeep/development is
+  incentivized — with the explicit caveat that if building worlds is
+  fun enough, the incentive may be unnecessary. Decide when the open
+  environment ships; the Workshop publish path is the natural hook.
+- **Mint fee on ALL pet generation** (owner 2026-09-04): every bud
+  mint carries the fee. Rationale: even though a daily is beaten once,
+  beating the World faster means you START earning its Daily sooner —
+  so speed-through-generation has real value and generation is worth
+  pricing. (Composes with the measured lever economics: rebirth is the
+  re-roll, ~50%/slot conquest at 4 lives — the mint fee prices the
+  re-roll without touching free Trials.)
+
 ## How to use this file
 
 Append under the dated section headers above; keep provenance (owner
