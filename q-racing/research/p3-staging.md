@@ -91,34 +91,47 @@ Two mechanisms, matched to skill type by the measured laws:
   substrate.
 ### S2 implementation decisions (2026-09-04, build spec)
 
-- **Kind-3 layout** (N_IN=72, HID=16, OUT=6, Q8.8 int16 lanes): W1
-  72x16=1152 (identical to kind 2), b1 16 (frozen 0), W2 16x6=96, b2 6
-  (frozen 0) -> MLP6_PARAMS=1270, MLP6_WORDS=80, OFF6_B1=1152,
-  OFF6_W2=1168, OFF6_B2=1264.
+- **Kind-3 layout REVISED (owner 2026-09-04: exclusive verbs can't
+  make a shooter — fire must be CONCURRENT with movement)**: OUT=9
+  COMPOSITE verbs, single head (argmax/TD/breed/mask machinery
+  unchanged): actions 0-3 move d (as today); 4-7 STRAFE-FIRE — fire
+  along the PRE-move heading, THEN move d (heading updates to d
+  after; d==heading = run-and-gun, d!=heading = true strafing); 8 =
+  JUMP along heading (exclusive — jump IS movement). N_IN=72, HID=16,
+  OUT9=9, Q8.8 int16 lanes: W1 72x16=1152 (identical to kind 2), b1
+  16 (frozen 0), W2 16x9=144, b2 9 (frozen 0) -> MLP9_PARAMS=1321,
+  MLP9_WORDS=83 (ceil 1321/16), OFF9_B1=1152, OFF9_W2=1168,
+  OFF9_B2=1312. Fire resolution = the SHOOT semantics below (nearest
+  intact crate <=3 cells along the firing heading, wall-blocked),
+  applied BEFORE the move; the move then proceeds normally (blocked
+  by intact crates as usual — you can shoot the crate you're driving
+  at and still be blocked this tick if it was the destination: the
+  smash lands next tick, deferred-clear as shipped).
 - **Solidity reference kernels first**: forwardMLP6/trainStepMLP6 in
   plain Solidity (the kind-2 assembly's byte-literal offsets don't
   transfer; correctness + testability first, assembly gas pass later
   once W3 content proves out). Same math as kind 2: leaky ReLU 1/8,
   >>15 Q8.8 forward scaling, >>11 hidden grad, STEP_CLAMP*SUB.
-- **nnTrainMask (uint8) replaces nnHeadOnly** in RaceCfg and
+- **nnTrainMask (uint16) replaces nnHeadOnly** in RaceCfg and
   trainStepMLP*: 0 = legacy full TD (default, byte-compatible);
   nonzero = ONLY columns with set bits train AND W1/features are
-  frozen. headOnly equivalent = 0x0F (kind 2) / 0x3F (kind 3); W3
-  raising uses 0x10 (SHOOT only), W4 uses 0x20 (JUMP only).
+  frozen. W3 raising uses 0x1F0 (the four strafe-fire columns + jump
+  stays frozen: 0x0F0 if jump is W4-only — W3 mask = 0x0F0, W4 mask
+  = 0x100). Movement columns 0-3 frozen in both.
 - **Heading state**: new car field `heading` (0-3), updated ONLY by
   movement actions (0-3), initialized to 1 (down — ladders descend).
   SHOOT/JUMP act along heading. lastAction still records the raw
   action (replay nibble carries 4/5 fine; crateSmash is bit3, actions
   are bits 4-7 — no collision).
-- **SHOOT (action 4)**: destroys the NEAREST intact crate within
-  SHOOT_RANGE=3 cells along heading (first crate hit; walls block the
-  shot — scan stops at a wall). Costs the tick, no move. No crate in
-  range = wasted tick. Replay: action nibble 4 (+ the smashed cell's
-  crate clears next tick like contact-smash — reuse the deferred
-  smashCells path with a distinct crateSmash flag NOT set on the
-  shooter... decide: shooter gets crateSmash bit set, consistent
-  "this car removed a crate this tick").
-- **JUMP (action 5)**: move exactly 2 cells along heading; the
+- **FIRE (within actions 4-7)**: destroys the NEAREST intact crate
+  within SHOOT_RANGE=3 cells along the PRE-move heading (first crate
+  hit; walls block the shot — scan stops at a wall). Fire resolves
+  BEFORE the move of the same tick; the smash lands next tick
+  (deferred-clear path, shooter gets the crateSmash replay bit). No
+  crate in range = the fire component is wasted but the move still
+  happens — firing is never a lost tick, which is what makes the
+  fire columns learnable as "free when relevant".
+- **JUMP (action 8)**: move exactly 2 cells along heading; the
   INTERMEDIATE cell is ignored (may be wall/crate — hop over); the
   DESTINATION must be in-bounds and not wall/intact-crate, else the
   jump bounces (no move, hitWall semantics). Speed does not multiply
