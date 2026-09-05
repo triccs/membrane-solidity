@@ -646,7 +646,7 @@ contract ProductRaceSim is Test {
             cfg.seed = seedBase + s * 137;
             cfg.alphaPpm = 6_250;
             cfg.nnExtInputs = true;
-            cfg.nnHeadOnly = true;
+            cfg.nnTrainMask = 0x0F; // head-only (S2): the four movement columns
             engine.runRace(address(this), ids, trk, cfg);
         }
     }

@@ -28,6 +28,11 @@ pragma solidity ^0.8.26;
 /// BRAIN KINDS:
 ///   1 = linear head:  Q(s,a) = b[a] + sum_active W[c][a]   (292 params,  10 words)
 ///   2 = MLP:          72 -> 16 hidden (ReLU) -> 4          (1236 params, 39 words)
+///   3 = MLP (OUT=9):  72 -> 16 hidden (ReLU) -> 9          (1321 params, 83 words)
+///                     COMPOSITE verbs: movement 0..3, STRAFE-FIRE 4..7 (fire
+///                     along heading THEN move a-4), JUMP 8; the P3 skill-
+///                     stacking substrate (research/p3-staging.md S2). W1
+///                     identical to kind 2 so kind-2 brains PROMOTE losslessly.
 ///
 /// ARITHMETIC: weights int8 [-128,127] packed 32/word; activations int256 in
 /// memory. Q lives in "q units" = engine reward units * QSCALE; QSCALE keeps
@@ -65,6 +70,20 @@ library QBrainLib {
     uint256 internal constant OFF_B2 = 1232;
     int256 internal constant SUB = 256; // Q8.8 sub-resolution factor
 
+    // kind-3 MLP layout (OUT=9 COMPOSITE verbs, owner 2026-09-04: exclusive
+    // verbs can't make a shooter — fire must be CONCURRENT with movement). W1
+    // IDENTICAL to kind 2 (72x16=1152), b1 16, W2 16x9=144, b2 9 -> 1321 params,
+    // 83 int16 words. Action columns: 0..3 movement d (as kind 2); 4..7
+    // STRAFE-FIRE (fire along the pre-move heading, THEN move d = a-4); 8 = JUMP
+    // along heading (research/p3-staging.md S2). Same Q8.8 math and lane packing
+    // as kind 2; only OUT widens. W2[j][a] -> OFF9_W2 + j*OUT9 + a (row-major).
+    uint256 internal constant OUT9 = 9;
+    uint256 internal constant MLP9_PARAMS = 1321; // 72*16 + 16 + 16*9 + 9
+    uint256 internal constant MLP9_WORDS = 83; // ceil(1321/16), int16 lanes
+    uint256 internal constant OFF9_B1 = 1152;
+    uint256 internal constant OFF9_W2 = 1168;
+    uint256 internal constant OFF9_B2 = 1312;
+
     int256 internal constant GAMMA_PPM = 900_000; // matches QRaceEngine
     /// Max per-param move per TD step. Must be SMALL relative to the int8
     /// range: the reverse pass applies ~100 correlated sequential updates per
@@ -97,6 +116,7 @@ library QBrainLib {
     function paramsOf(uint8 kind) internal pure returns (uint256 nParams, uint256 nWords) {
         if (kind == 1) return (LIN_PARAMS, LIN_WORDS);
         if (kind == 2) return (MLP_PARAMS, MLP_WORDS);
+        if (kind == 3) return (MLP9_PARAMS, MLP9_WORDS);
         revert("kind");
     }
 
@@ -133,28 +153,51 @@ library QBrainLib {
         // constant action (NNParitySim b560, 2026-09-03).
         if (kind == 1) {
             _zeroRange(w, OFF_LB, LIN_PARAMS);
-        } else {
+        } else if (kind == 2) {
             _zeroRange16(w, OFF_B1, OFF_W2);
             _zeroRange16(w, OFF_B2, MLP_PARAMS);
-            // Structured diversity (GRR finding: random init yields only a
-            // ~20% viable-imprint rate — most brains are born without usable
-            // directional features). Unit j is born ATTENDING to direction
-            // j%4: its 7 flag columns for that direction get double-range
-            // weights, so diverse direction-reading features exist from race
-            // one instead of having to emerge from noise.
+            _structuredW1(w, seed, kind);
+        } else {
+            // kind 3 (OUT=9): identical W1 structured init and frozen biases;
+            // the FIVE NEW action columns (strafe-fire 4..7, JUMP 8) are born at
+            // ZERO. Additive skill-stacking: new verbs are learned from a clean
+            // slate and never inherit movement's noise (research/p3-staging.md
+            // S2). The movement columns 0..3 keep their small-random init.
+            _zeroRange16(w, OFF9_B1, OFF9_W2);
+            _zeroRange16(w, OFF9_B2, MLP9_PARAMS);
+            _structuredW1(w, seed, kind);
             unchecked {
                 for (uint256 j; j < HID; ++j) {
-                    uint256 dir = j % 4;
-                    uint256 rr = uint256(keccak256(abi.encodePacked(seed, kind, uint8(0xD1), j)));
-                    for (uint256 f; f < 7; ++f) {
-                        uint256 p = (dir * 7 + f) * HID + j;
-                        int256 v = ((int256(uint256(uint8(rr >> (f * 8)))) % 32) - 16) * SUB;
-                        w[p / 16] = (w[p / 16] & ~(uint256(0xFFFF) << ((p % 16) * 16)))
-                            | (uint256(uint16(int16(v))) << ((p % 16) * 16));
-                    }
+                    for (uint256 a = 4; a < OUT9; ++a) _zero16(w, OFF9_W2 + j * OUT9 + a);
                 }
             }
         }
+    }
+
+    /// Structured diversity (GRR finding: random init yields only a ~20%
+    /// viable-imprint rate — most brains are born without usable directional
+    /// features). Unit j is born ATTENDING to direction j%4: its 7 flag columns
+    /// for that direction get double-range weights, so diverse direction-reading
+    /// features exist from race one instead of having to emerge from noise.
+    /// Shared verbatim by kind 2 and kind 3 (identical W1 layout); `kind` enters
+    /// the keccak so a fresh kind-3 brain's features differ from a kind-2 one.
+    function _structuredW1(uint256[] storage w, uint32 seed, uint8 kind) private {
+        unchecked {
+            for (uint256 j; j < HID; ++j) {
+                uint256 dir = j % 4;
+                uint256 rr = uint256(keccak256(abi.encodePacked(seed, kind, uint8(0xD1), j)));
+                for (uint256 f; f < 7; ++f) {
+                    uint256 p = (dir * 7 + f) * HID + j;
+                    int256 v = ((int256(uint256(uint8(rr >> (f * 8)))) % 32) - 16) * SUB;
+                    w[p / 16] = (w[p / 16] & ~(uint256(0xFFFF) << ((p % 16) * 16)))
+                        | (uint256(uint16(int16(v))) << ((p % 16) * 16));
+                }
+            }
+        }
+    }
+
+    function _zero16(uint256[] storage w, uint256 p) private {
+        w[p / 16] &= ~(uint256(0xFFFF) << ((p % 16) * 16));
     }
 
     function _zeroRange(uint256[] storage w, uint256 from, uint256 to) private {
@@ -361,6 +404,39 @@ library QBrainLib {
         }
     }
 
+    /// kind-3 MLP forward (OUT=9), PLAIN SOLIDITY reference kernel. Identical
+    /// Q8.8 math to forwardMLP — b1 add, active-column W1 rows, leaky ReLU 1/8
+    /// (integer div toward zero, matching the assembly sdiv), then per-action
+    /// q = b2 + (W2col . h) >> 15 — just widened to 9 outputs and the kind-3
+    /// offsets/stride. The kind-2 assembly's byte-literal offsets don't
+    /// transfer; correctness + testability first, an assembly gas pass is a
+    /// later optimization once W3 content proves out (research/p3-staging.md S2).
+    function forwardMLP9(
+        int256[] memory m,
+        uint256[] memory active,
+        int256[9] memory q,
+        int256[16] memory h
+    ) internal pure {
+        unchecked {
+            for (uint256 j; j < HID; ++j) h[j] = m[OFF9_B1 + j]; // b1 (frozen 0)
+            for (uint256 i; i < active.length; ++i) {
+                uint256 r = active[i] * HID;
+                for (uint256 j; j < HID; ++j) h[j] += m[r + j];
+            }
+            // Leaky ReLU (negative slope 1/8); `/ 8` truncates toward zero, the
+            // exact semantics of the kind-2 kernel's sdiv.
+            for (uint256 j; j < HID; ++j) if (h[j] < 0) h[j] = h[j] / 8;
+            for (uint256 a; a < OUT9; ++a) {
+                int256 acc;
+                for (uint256 j; j < HID; ++j) acc += m[OFF9_W2 + j * OUT9 + a] * h[j];
+                // Q8.8: W2 and h both xSUB, so acc is xSUB^2; >>15 (= 7 + 8)
+                // keeps q at q-units x SUB alongside b2 (xSUB). >> on int256 is
+                // arithmetic (SAR), matching the kind-2 assembly.
+                q[a] = (acc >> 15) + m[OFF9_B2 + a];
+            }
+        }
+    }
+
     /// Collapse q-units into the engine's int8 Q-row convention (cache,
     /// bestTie/epsPick) — RELATIVE and rank-preserving: best action pins to
     /// 127, others sit (qmax - q)/scale below it. An absolute clamp is wrong
@@ -386,6 +462,24 @@ library QBrainLib {
         int256 step = span > 255 ? (span + 254) / 255 : int256(1);
         unchecked {
             for (uint256 a; a < 4; ++a) {
+                int256 d = (mx - qu[a]) / step; // 0..255
+                q[a] = int8(int256(127) - (d > 255 ? int256(255) : d));
+            }
+        }
+    }
+
+    /// kind-3 (OUT=9) twin of toQRow — same adaptive relative quantization.
+    function toQRow9(int256[9] memory qu) internal pure returns (int8[9] memory q) {
+        int256 mx = qu[0];
+        int256 mn = qu[0];
+        for (uint256 a = 1; a < 9; ++a) {
+            if (qu[a] > mx) mx = qu[a];
+            else if (qu[a] < mn) mn = qu[a];
+        }
+        int256 span = mx - mn;
+        int256 step = span > 255 ? (span + 254) / 255 : int256(1);
+        unchecked {
+            for (uint256 a; a < 9; ++a) {
                 int256 d = (mx - qu[a]) / step; // 0..255
                 q[a] = int8(int256(127) - (d > 255 ? int256(255) : d));
             }
@@ -426,6 +520,17 @@ library QBrainLib {
     }
 
     /// MLP TD step. q/h are caller scratch.
+    ///
+    /// nnTrainMask (S2, research/p3-staging.md) generalizes the old nnHeadOnly
+    /// bool per ACTION COLUMN:
+    ///   mask == 0   : legacy FULL TD — this action's W2 column trains AND W1
+    ///                 features train. Byte-identical to the pre-S2 default.
+    ///   mask != 0   : W1/features are FROZEN, and ONLY an action whose bit is
+    ///                 set trains its W2 column (others are a no-op step). The
+    ///                 headOnly=true equivalent is 0x0F (all four movement bits).
+    /// Immutable-by-construction beats the plasticity law: frozen features +
+    /// frozen non-target columns cannot cannibalize a converged brain. uint16 so
+    /// kind 3's 9 columns (up to bit 8, JUMP) all address a bit.
     function trainStepMLP(
         int256[] memory m,
         uint256[] memory active,
@@ -436,7 +541,7 @@ library QBrainLib {
         uint32 alphaPpm,
         int256[4] memory q,
         int256[16] memory h,
-        bool headOnly
+        uint16 mask
     ) internal pure {
         // Q8.8: q from forwardMLP is q-units x SUB, so the target joins at
         // the same scale. Delta (and thus every update) carries the extra
@@ -454,6 +559,9 @@ library QBrainLib {
         forwardMLP(m, active, q, h);
 
         unchecked {
+            // masked-out column: nothing trains this step (W1 also frozen)
+            if (mask != 0 && (mask & (uint16(1) << action)) == 0) return;
+            bool featuresFrozen = mask != 0;
             int256 delta = target - q[uint256(action)];
             int256 upd = (int256(uint256(alphaPpm)) * delta) / 1e6;
 
@@ -464,11 +572,11 @@ library QBrainLib {
                 // dq/dW2 = h >> 15 in Q8.8 (q = (W2.h)>>15); upd is xSUB and
                 // h is xSUB, so >>15 (= 7+8) leaves the W2 step xSUB. ✓
                 _bump16(m, w2Idx, (upd * h[j]) >> 15);
-                // headOnly: W1 features are frozen — TD reduces to linear
-                // updates on a fixed basis, the regime that cannot destroy
-                // learned representations (finding #19: every full-network
-                // regime bricks a converged brain).
-                if (headOnly) continue;
+                // features frozen — TD reduces to linear updates on a fixed
+                // basis, the regime that cannot destroy learned representations
+                // (finding #19: every full-network regime bricks a converged
+                // brain).
+                if (featuresFrozen) continue;
                 // Hidden grad (delta * w2) with both xSUB: >>11 (= the >>3
                 // per-layer LR boost + 8) leaves hupd xSUB for W1 steps.
                 // Leaky-ReLU derivative: 1/8 in the negative region.
@@ -476,6 +584,54 @@ library QBrainLib {
                 if (h[j] <= 0) hupd /= 8;
                 if (hupd == 0) continue;
                 // b1 frozen at 0 (see initModel)
+                for (uint256 i; i < active.length; ++i) {
+                    _bump16(m, active[i] * HID + j, hupd);
+                }
+            }
+        }
+    }
+
+    /// kind-3 (OUT=9) TD step — plain Solidity twin of trainStepMLP with the
+    /// same math and identical nnTrainMask semantics, widened to 9 columns.
+    /// W3 raising uses mask 0x0F0 (the four strafe-fire columns); W4 uses 0x100
+    /// (JUMP). Movement columns 0-3 sit at bits 0-3 and are frozen under both.
+    function trainStepMLP9(
+        int256[] memory m,
+        uint256[] memory active,
+        uint8 action,
+        int256 reward,
+        bool terminal,
+        uint256[] memory nextActive,
+        uint32 alphaPpm,
+        int256[9] memory q,
+        int256[16] memory h,
+        uint16 mask
+    ) internal pure {
+        int256 target = reward * QSCALE_MLP * SUB;
+        if (!terminal) {
+            forwardMLP9(m, nextActive, q, h);
+            int256 mx = q[0];
+            for (uint256 a = 1; a < 9; ++a) {
+                if (q[a] > mx) mx = q[a];
+            }
+            target += (GAMMA_PPM * mx) / 1e6;
+        }
+        forwardMLP9(m, active, q, h);
+
+        unchecked {
+            if (mask != 0 && (mask & (uint16(1) << action)) == 0) return;
+            bool featuresFrozen = mask != 0;
+            int256 delta = target - q[uint256(action)];
+            int256 upd = (int256(uint256(alphaPpm)) * delta) / 1e6;
+
+            for (uint256 j; j < HID; ++j) {
+                uint256 w2Idx = OFF9_W2 + j * OUT9 + uint256(action);
+                int256 w2 = m[w2Idx];
+                _bump16(m, w2Idx, (upd * h[j]) >> 15);
+                if (featuresFrozen) continue;
+                int256 hupd = (int256(uint256(alphaPpm)) * ((delta * w2) >> 11)) / 1e6;
+                if (h[j] <= 0) hupd /= 8;
+                if (hupd == 0) continue;
                 for (uint256 i; i < active.length; ++i) {
                     _bump16(m, active[i] * HID + j, hupd);
                 }
@@ -523,7 +679,29 @@ library QBrainLib {
         uint8 mutatePct
     ) internal pure returns (int256[] memory child) {
         if (kind == 1) return _breedLinear(a, b, seed, mutatePct);
-        return _breedMLP(a, b, seed, mutatePct);
+        if (kind == 2) return _breedMLP(a, b, seed, mutatePct);
+        return _breedMLP9(a, b, seed, mutatePct);
+    }
+
+    /// PROMOTE (research/p3-staging.md S2): grow a converged kind-2 movement
+    /// brain into a kind-3 (strafe-fire/JUMP) bud. W1 copied VERBATIM, the four
+    /// movement W2 columns copied into the 9-wide layout, the five new columns
+    /// (strafe-fire 4..7, JUMP 8) and every bias ZERO. Movement argmax is
+    /// preserved EXACTLY: for a<4, q[a] = (W2col_a . h)>>15 + 0 is byte-identical
+    /// to the kind-2 forward pass (same W1 => same h; same movement columns; b2
+    /// zero on both). Only the new columns are added, at 0.
+    function promote(int256[] memory src2) internal pure returns (int256[] memory dst) {
+        dst = new int256[](MLP9_PARAMS);
+        unchecked {
+            for (uint256 i; i < OFF_B1; ++i) dst[i] = src2[i]; // W1 (0..1151)
+            for (uint256 j; j < HID; ++j) {
+                for (uint256 a; a < 4; ++a) {
+                    dst[OFF9_W2 + j * OUT9 + a] = src2[OFF_W2 + j * OUT + a];
+                }
+                // columns 4..8 (strafe-fire, JUMP) stay 0
+            }
+            // b1, b2 stay 0
+        }
     }
 
     function _breedLinear(int256[] memory a, int256[] memory b, uint32 seed, uint8 mutatePct)
@@ -569,6 +747,34 @@ library QBrainLib {
             }
             for (uint256 k; k < 4; ++k) {
                 child[OFF_B2 + k] = (_roll(seed, uint32(2000 + k), 2) == 0 ? a : b)[OFF_B2 + k];
+            }
+        }
+    }
+
+    /// kind-3 (OUT=9) breeding — same unit-granular crossover as _breedMLP:
+    /// each child hidden unit is taken WHOLE (its W1 column, b1, and full 9-wide
+    /// W2 row) from one parent, then one of the 9 W2 outputs may mutate. All
+    /// action columns (movement + strafe-fire + JUMP) travel together per neuron.
+    function _breedMLP9(int256[] memory a, int256[] memory b, uint32 seed, uint8 mutatePct)
+        private
+        pure
+        returns (int256[] memory child)
+    {
+        child = new int256[](MLP9_PARAMS);
+        unchecked {
+            for (uint256 j; j < HID; ++j) {
+                int256[] memory src = _roll(seed, uint32(j), 2) == 0 ? a : b;
+                for (uint256 i; i < N_IN; ++i) {
+                    child[i * HID + j] = src[i * HID + j];
+                }
+                child[OFF9_B1 + j] = src[OFF9_B1 + j];
+                for (uint256 k; k < OUT9; ++k) {
+                    child[OFF9_W2 + j * OUT9 + k] = src[OFF9_W2 + j * OUT9 + k];
+                }
+                _maybeMutate16(child, OFF9_W2 + j * OUT9, OUT9, seed, uint32(100 + j), mutatePct);
+            }
+            for (uint256 k; k < OUT9; ++k) {
+                child[OFF9_B2 + k] = (_roll(seed, uint32(2000 + k), 2) == 0 ? a : b)[OFF9_B2 + k];
             }
         }
     }

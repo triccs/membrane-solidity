@@ -152,6 +152,11 @@ contract QRaceEngine {
     uint8 internal constant CRATE = 0xF0;
     function isCrate(uint8 b) internal pure returns (bool) { return b == CRATE; }
 
+    /// P3 SHOOT (research/p3-staging.md S2): the nearest INTACT crate within
+    /// this many cells along the shooter's heading is destroyed; a wall blocks
+    /// the shot. v1 has no ammo/cooldown — a spent tick is the only cost.
+    uint8 internal constant SHOOT_RANGE = 3;
+
     // --- storage ---
     address public owner;
     mapping(address => bool) public callers;   // may runRace (game, workshop)
@@ -210,7 +215,9 @@ contract QRaceEngine {
     mapping(uint256 => uint32[]) internal qStates;
 
     /// --- v1 neural brains (research/neural-brain-spike.md staging) --------
-    /// 0 = tabular (legacy, default), 1 = linear head, 2 = MLP 36->16->4.
+    /// 0 = tabular (legacy, default), 1 = linear head, 2 = MLP 72->16->4,
+    /// 3 = MLP 72->16->9 (movement + strafe-fire + JUMP; P3 skill-stacking, only
+    /// kind that emits actions 4..8). See QBrainLib and research/p3-staging.md S2.
     /// NN cars keep the SAME observation (raceStateHash nibbles), the same
     /// action-selection machinery (int8[4] rows through bestTie/epsPick, same
     /// in-race cache), and the same reward function; only the Q-function
@@ -357,12 +364,23 @@ contract QRaceEngine {
         int256[] model;     // unpacked NN params, loaded once per race (kind != 0)
         uint32[] histExt;   // NN cars: ext observation per history entry
         uint32[] cacheExt;  // NN cars: ext key beside cacheHash (no aliasing)
-        bool crateSmash;    // P2: this tick the car smashed an intact crate
-                            // (move blocked, car stayed put). Replay flag bit3.
-                            // Reset each tick beside hitWall. Appended LAST so
-                            // the writeSnapshot memory offsets (0x20*fieldIndex)
-                            // of every earlier field are unchanged; this one is
-                            // field index 21 -> offset 0x2a0.
+        bool crateSmash;    // P2: this tick the car removed a crate — a contact
+                            // smash (move blocked, car stayed put) OR a P3 SHOOT
+                            // hit. Replay flag bit3. Reset each tick beside
+                            // hitWall. Field index 21 -> offset 0x2a0; the later
+                            // `heading` append leaves this offset (and every
+                            // earlier field's) unchanged, so writeSnapshot's
+                            // 0x2a0 read still lands here.
+        uint8 heading;      // P3 (research/p3-staging.md S2): current facing
+                            // 0-3 in dirDelta order (U/D/L/R). Set to the move
+                            // direction d by movement (0-3, d=act) and strafe-
+                            // fire (4-7, d=act-4, AFTER the fire resolves along
+                            // the OLD heading); JUMP (8) acts along heading and
+                            // leaves it unchanged. Initialized to 1 (down —
+                            // ladders descend). Appended LAST (field index 22 ->
+                            // offset 0x2c0) so all prior memory offsets used by
+                            // writeSnapshot/cacheFind stay valid; heading itself
+                            // is not written to the replay stream.
     }
 
     struct RaceCfg {
@@ -394,12 +412,16 @@ contract QRaceEngine {
                            // tile-speed + own-speed columns, plus opponent-
                            // speed columns when opponentSense is also on.
                            // No effect on tabular cars. Default off.
-        bool nnHeadOnly;   // NN cars: TD updates touch W2 (the Q-head) only,
-                           // W1 features stay frozen. Linear-TD-on-fixed-
-                           // basis regime for post-graduation training —
-                           // full-network TD provably destroys converged
-                           // brains (research finding #19). No effect on
-                           // tabular cars. Default off (legacy full TD).
+        uint16 nnTrainMask; // NN cars: PER-ACTION-COLUMN TD train mask (S2,
+                           // research/p3-staging.md). 0 = legacy FULL TD
+                           // (default, byte-compatible). Nonzero = W1/features
+                           // FROZEN and ONLY columns whose bit is set train:
+                           // the head-only regime that provably cannot destroy
+                           // a converged brain (finding #19). headOnly == 0x0F
+                           // (kind 2); kind 3 W3 raising uses 0x0F0 (the four
+                           // strafe-fire columns 4-7), W4 uses 0x100 (JUMP,
+                           // column 8) — movement columns 0-3 stay frozen under
+                           // both. No effect on tabular cars.
     }
 
     struct Sim {
@@ -551,6 +573,33 @@ contract QRaceEngine {
         uint32 hash = raceStateHash(s, carIdx);
         uint32 seed = mixSeed(baseSeed, hash);
 
+        if (car.kind == 3) {
+            // 9-action composite MLP (movement + strafe-fire + JUMP). Reference
+            // path recomputes the forward pass each tick — the int8[4] in-race
+            // cache is 4-wide and does not fit a 9-wide row; correctness over the
+            // gas micro-opt, per the S2 build spec. No unseen branch (the net has
+            // an opinion everywhere). Selection mirrors the kind-1/2 path with
+            // 9-wide tie-break/explore. Only kind-3 cars can ever return 4..8.
+            uint32 ext9 = nnObserve(s, carIdx);
+            uint256[] memory active9 = QBrainLib.activeFrom(hash, ext9);
+            int256[9] memory qu9;
+            int256[16] memory hh9;
+            QBrainLib.forwardMLP9(car.model, active9, qu9, hh9);
+            int8[9] memory q9 = QBrainLib.toQRow9(qu9);
+            if (s.cfg.training) {
+                if (s.cfg.epsPct == 0) return bestTie9(q9, seed);
+                if (s.cfg.decay && s.tick > 0 && s.cfg.maxTicks > 0) {
+                    uint32 cur = uint32(s.cfg.epsPct)
+                        - (uint32(s.cfg.epsPct - 1) * uint32(s.tick)) / uint32(s.cfg.maxTicks);
+                    return epsPick9(q9, seed, cur, 3);
+                }
+                return epsPick9(q9, seed, s.cfg.epsPct, 2);
+            }
+            uint8 eps9 = carIdx < s.cfg.raceEps.length ? s.cfg.raceEps[carIdx] : 0;
+            if (eps9 > 0) return epsPick9(q9, seed, eps9, 2);
+            return bestTie9(q9, seed);
+        }
+
         int8[4] memory q;
         uint32 ext = car.kind != 0 ? nnObserve(s, carIdx) : 0;
         uint256 ci = car.kind != 0 ? cacheFindNN(car, hash, ext) : cacheFind(car, hash);
@@ -619,6 +668,27 @@ contract QRaceEngine {
         uint256 count = 1;
         int8 best = q[0];
         for (uint256 i = 1; i < 4; i++) {
+            if (q[i] > best) { best = q[i]; ties[0] = uint8(i); count = 1; }
+            else if (q[i] == best) ties[count++] = uint8(i);
+        }
+        if (count == 1) return ties[0];
+        return ties[pseudoRandom(seed, uint32(count))];
+    }
+
+    /// kind-3 (9-action) twins of epsPick/bestTie. Explore draws over 9 actions
+    /// so strafe-fire (4-7) and JUMP (8) are reachable; tie-break is identical.
+    function epsPick9(int8[9] memory q, uint32 seed, uint32 threshold, uint32 tieOff) internal pure returns (uint8) {
+        unchecked {
+            if (pseudoRandom(seed, 100) < threshold) return uint8(pseudoRandom(seed + 1, 9));
+            return bestTie9(q, seed + tieOff);
+        }
+    }
+
+    function bestTie9(int8[9] memory q, uint32 seed) internal pure returns (uint8) {
+        uint8[9] memory ties;
+        uint256 count = 1;
+        int8 best = q[0];
+        for (uint256 i = 1; i < 9; i++) {
             if (q[i] > best) { best = q[i]; ties[0] = uint8(i); count = 1; }
             else if (q[i] == best) ties[count++] = uint8(i);
         }
@@ -903,8 +973,10 @@ contract QRaceEngine {
         // P2: crate cells to smash AFTER this loop. Deferring the overlay clear
         // keeps loop1 order-independent (every car observes the tick-start crate
         // state) and makes the smash take effect "next tick", as spec'd. Empty
-        // path on crate-free tracks.
-        uint256[] memory smashCells = new uint256[](n);
+        // path on crate-free tracks. Sized 2*n: a P3 strafe-fire car can record
+        // up to TWO smashes in one tick (the fired crate along heading AND a
+        // distinct contact-smash at its move destination).
+        uint256[] memory smashCells = new uint256[](2 * n);
         uint256 smashLen;
 
         for (uint256 i; i < n; i++) {
@@ -916,23 +988,76 @@ contract QRaceEngine {
             obsA[i] = raceStateHash(s, i);
             if (car.kind != 0) extA[i] = nnObserve(s, i);
             if (car.stuck) { nxA[i] = car.x; nyA[i] = car.y; continue; }
-            actions[i] = chooseAction(s, i);
-            car.lastAction = actions[i];
-            (nxA[i], nyA[i], hwA[i]) = calcNewPos(s.trk, car.x, car.y, actions[i], car.speed);
-            // P2: moving INTO an intact crate cell smashes it (recorded, cleared
-            // after this loop) and blocks the move this tick — the car stays put,
-            // like a wall bounce but flagged distinctly (crateSmash, replay bit3;
-            // NO hitWall, so no -8 training penalty). calcNewPos only checks the
-            // destination, so a speed>=2 hop never smashes an INTERMEDIATE crate
-            // — that latent behaviour is preserved exactly. No-op on crate-free
-            // tracks (empty overlay).
-            if (s.crateIntact.length != 0 && (nxA[i] != car.x || nyA[i] != car.y)) {
-                uint256 dcell = uint256(int256(nyA[i])) * s.trk.w + uint256(int256(nxA[i]));
-                if (isCrate(uint8(s.trk.tiles[dcell])) && uint8(s.crateIntact[dcell]) != 0) {
-                    nxA[i] = car.x; nyA[i] = car.y; // move blocked
-                    hwA[i] = false;                 // a crate smash, not a wall bounce
-                    car.crateSmash = true;
-                    smashCells[smashLen++] = dcell;
+            uint8 act = chooseAction(s, i);
+            actions[i] = act;
+            car.lastAction = act;
+            if (act == 8) {
+                // P3 JUMP (kind-3 only): hop EXACTLY 2 cells along heading (speed
+                // does not scale it; heading is NOT changed — jump is exclusive).
+                // The INTERMEDIATE cell is ignored (may be wall/crate — hop
+                // over). The DESTINATION must be in-bounds and not wall/intact-
+                // crate, else the jump bounces (hitWall semantics, no move).
+                nxA[i] = car.x; nyA[i] = car.y;
+                (int32 hdx, int32 hdy) = dirDelta(car.heading);
+                int32 jx = car.x + hdx * 2;
+                int32 jy = car.y + hdy * 2;
+                bool ok = inBounds(s.trk, jx, jy);
+                if (ok) {
+                    uint256 cell = uint256(int256(jy)) * s.trk.w + uint256(int256(jx));
+                    uint8 b = uint8(s.trk.tiles[cell]);
+                    bool intactCrate =
+                        isCrate(b) && s.crateIntact.length != 0 && uint8(s.crateIntact[cell]) != 0;
+                    if (b & F_WALL != 0 || intactCrate) ok = false;
+                }
+                if (ok) { nxA[i] = jx; nyA[i] = jy; }
+                else { hwA[i] = true; } // bounce
+            } else {
+                // Movement (0-3) OR strafe-fire (4-7): a COMPOSITE verb. For
+                // strafe-fire, the FIRE resolves FIRST along the PRE-move heading
+                // (destroy the nearest intact crate within SHOOT_RANGE; a wall
+                // stops the shot; shooter gets the crateSmash bit; smash lands
+                // next tick via the deferred smashCells path). Firing is never a
+                // lost tick — the move still happens even if the fire is wasted.
+                if (act >= 4) {
+                    (int32 fdx, int32 fdy) = dirDelta(car.heading); // PRE-move heading
+                    for (uint32 rng = 1; rng <= SHOOT_RANGE; rng++) {
+                        int32 tx = car.x + fdx * int32(rng);
+                        int32 ty = car.y + fdy * int32(rng);
+                        if (!inBounds(s.trk, tx, ty)) break;
+                        uint256 fcell = uint256(int256(ty)) * s.trk.w + uint256(int256(tx));
+                        uint8 fb = uint8(s.trk.tiles[fcell]);
+                        if (isCrate(fb)) {
+                            if (s.crateIntact.length != 0 && uint8(s.crateIntact[fcell]) != 0) {
+                                car.crateSmash = true;
+                                smashCells[smashLen++] = fcell;
+                                break; // nearest intact crate consumed the shot
+                            }
+                            // else: smashed crate == road, shot continues
+                        } else if (fb & F_WALL != 0) {
+                            break; // wall blocks the shot
+                        }
+                    }
+                }
+                // THEN move d (d == act for movement; act-4 for strafe-fire). The
+                // heading updates to d AFTER firing (so a strafe fires along the
+                // OLD heading and turns to face the new one).
+                uint8 d = act < 4 ? act : act - 4;
+                car.heading = d;
+                (nxA[i], nyA[i], hwA[i]) = calcNewPos(s.trk, car.x, car.y, d, car.speed);
+                // P2 contact-smash: moving INTO an intact crate cell smashes it
+                // (recorded, cleared after this loop) and blocks the move this
+                // tick — the car stays put, flagged distinctly (crateSmash,
+                // replay bit3; NO hitWall, so no -8 training penalty). calcNewPos
+                // only checks the destination, so a speed>=2 hop never smashes an
+                // INTERMEDIATE crate — that latent behaviour is preserved.
+                if (s.crateIntact.length != 0 && (nxA[i] != car.x || nyA[i] != car.y)) {
+                    uint256 dcell = uint256(int256(nyA[i])) * s.trk.w + uint256(int256(nxA[i]));
+                    if (isCrate(uint8(s.trk.tiles[dcell])) && uint8(s.crateIntact[dcell]) != 0) {
+                        nxA[i] = car.x; nyA[i] = car.y; // move blocked
+                        hwA[i] = false;                 // a crate smash, not a wall bounce
+                        car.crateSmash = true;
+                        smashCells[smashLen++] = dcell;
+                    }
                 }
             }
         }
@@ -1093,6 +1218,7 @@ contract QRaceEngine {
                 // to the in-memory model, then one flat flush (vs one SSTORE
                 // per newly-seen state on the tabular path).
                 int256[4] memory qs;
+                int256[9] memory qs9;
                 int256[16] memory hs;
                 uint256[] memory noNext;
                 for (uint256 ii = len; ii > 0; ii--) {
@@ -1107,8 +1233,10 @@ contract QRaceEngine {
                         terminal ? noNext : QBrainLib.activeFrom(car.histHash[i + 1], car.histExt[i + 1]);
                     if (car.kind == 1) {
                         QBrainLib.trainStepLinear(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm);
+                    } else if (car.kind == 2) {
+                        QBrainLib.trainStepMLP(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm, qs, hs, s.cfg.nnTrainMask);
                     } else {
-                        QBrainLib.trainStepMLP(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm, qs, hs, s.cfg.nnHeadOnly);
+                        QBrainLib.trainStepMLP9(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm, qs9, hs, s.cfg.nnTrainMask);
                     }
                 }
                 QBrainLib.flush(nnW[car.id], car.model, car.kind);
@@ -1236,6 +1364,8 @@ contract QRaceEngine {
             car.cacheHash = new uint32[](s.cfg.maxTicks * 2);
             car.cacheQ = new int8[4][](s.cfg.maxTicks * 2);
             car.rpsLastOpp = s.cfg.duelGame == 1 ? 8 : 3;   // no duel history yet (D17: Blotto start state is 8)
+            car.heading = 1; // P3: face DOWN at the line (ladders descend); only
+                             // movement actions change it. Inert for kind 0/1/2.
             car.kind = brainKind[car.id];
             if (car.kind != 0) {
                 car.model = QBrainLib.load(nnW[car.id], car.kind);
@@ -1365,7 +1495,7 @@ contract QRaceEngine {
     /// resetBrain can re-derive them deterministically).
     function setBrainKind(uint256 carId, uint8 kind, uint32 seed) external {
         if (!callers[msg.sender]) revert NotAuthorized();
-        require(kind <= 2, "kind");
+        require(kind <= 3, "kind");
         uint32[] storage st = qStates[carId];
         for (uint256 i; i < st.length; i++) {
             delete qTable[carId][st[i]];
@@ -1388,11 +1518,49 @@ contract QRaceEngine {
         words = nnW[carId];
     }
 
+    /// Import packed weight words into an NN brain (brain tooling + tests).
+    /// The car must already be its target kind (call setBrainKind first) and
+    /// `words` must be exactly that kind's packed length. Mirrors getNNBrain on
+    /// the write side; never touched by the race path.
+    function setNNBrainWeights(uint256 carId, uint256[] calldata words) external {
+        if (!callers[msg.sender]) revert NotAuthorized();
+        uint8 kind = brainKind[carId];
+        require(kind != 0, "not nn");
+        (, uint256 nWords) = QBrainLib.paramsOf(kind);
+        require(words.length == nWords, "len");
+        uint256[] storage w = nnW[carId];
+        while (w.length > nWords) w.pop();
+        while (w.length < nWords) w.push(0);
+        for (uint256 i; i < nWords; i++) w[i] = words[i];
+    }
+
+    /// PROMOTE (research/p3-staging.md S2): grow a converged kind-2 movement
+    /// brain into a kind-3 (strafe-fire/JUMP) bud. The parent's features (W1) and
+    /// all four movement columns are frozen into the child BY CONSTRUCTION — only
+    /// the five new action columns ever train, gated by cfg.nnTrainMask (0x0F0
+    /// for the W3 strafe-fire columns 4-7, 0x100 for W4 JUMP column 8). Movement
+    /// argmax is preserved EXACTLY.
+    /// Parent must be kind 2; caller-gated like breedBrains. The child's prior
+    /// brain (tabular or NN) is wiped. `seed` is stored for resetBrain re-init.
+    function promoteBrain(uint256 parentId, uint256 childId, uint32 seed) external {
+        if (!callers[msg.sender]) revert NotAuthorized();
+        require(brainKind[parentId] == 2, "parent kind");
+        int256[] memory dst = QBrainLib.promote(QBrainLib.load(nnW[parentId], 2));
+        // wipe the child's prior tabular rows, if any
+        uint32[] storage cst = qStates[childId];
+        for (uint256 i; i < cst.length; i++) delete qTable[childId][cst[i]];
+        delete qStates[childId];
+        brainKind[childId] = 3;
+        nnSeed[childId] = seed;
+        QBrainLib.initModel(nnW[childId], 3, seed); // size the storage array to 80 words
+        QBrainLib.flush(nnW[childId], dst, 3);      // overwrite with the promoted weights
+    }
+
     /// On-chain forward pass for one observation — the NN brain-viewer read
     /// path (policy heatmaps) and the research harness's probe.
     function nnQRow(uint256 carId, uint32 hash) external view returns (int8[4] memory) {
         uint8 kind = brainKind[carId];
-        require(kind != 0, "not nn");
+        require(kind == 1 || kind == 2, "use nnQRow9"); // kind 3 has a 9-wide row
         int256[] memory m = QBrainLib.load(nnW[carId], kind);
         uint256[] memory active = QBrainLib.activeFromHash(hash);
         int256[4] memory qu;
@@ -1403,6 +1571,18 @@ contract QRaceEngine {
             QBrainLib.forwardMLP(m, active, qu, hh);
         }
         return QBrainLib.toQRow(qu, kind);
+    }
+
+    /// kind-3 twin of nnQRow: the 9-action Q row (movement + strafe-fire + JUMP)
+    /// for one observation — brain-viewer read path and the S2 kernel probe.
+    function nnQRow9(uint256 carId, uint32 hash) external view returns (int8[9] memory) {
+        require(brainKind[carId] == 3, "not kind3");
+        int256[] memory m = QBrainLib.load(nnW[carId], 3);
+        uint256[] memory active = QBrainLib.activeFromHash(hash);
+        int256[9] memory qu;
+        int256[16] memory hh;
+        QBrainLib.forwardMLP9(m, active, qu, hh);
+        return QBrainLib.toQRow9(qu);
     }
 
     /// Breed a child brain from two parents — the Ghost-pack "molt" primitive,
