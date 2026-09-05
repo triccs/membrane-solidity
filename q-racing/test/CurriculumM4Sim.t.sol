@@ -334,6 +334,48 @@ contract CurriculumM4Sim is Test {
         pool[9] = _buildVenturi(0x1A);
     }
 
+    /// M4c: capacity-vs-budget discriminator for the M4b collapse. Same
+    /// 10-track pool, final-era budget DOUBLED to 4800. If seeds now
+    /// graduate, M4b was budget-bound; if still 0/x, it's capacity.
+    function _runArmBudget(uint8 s, uint256 id, uint256[] memory pool, uint32 budget)
+        internal
+        returns (bool ok, uint32 races, uint8 imprints)
+    {
+        uint8 P = uint8(pool.length);
+        uint32 base = 11_000 + uint32(s) * 7919;
+        uint32 r;
+        for (uint8 im; im < 4 && !ok; im++) {
+            imprints = im + 1;
+            engine.setBrainKind(id, 2, base + uint32(im) * 101);
+            uint32 walk = base + uint32(im) * 1_000_003;
+            r = this.trainUntil(id, rookie, walk, 0, 240);
+            r = this.trainUntil(id, uno, walk, r, 240);
+            if (r > 440 || !this.allFinish(id, uno)) continue;
+            r = this.trainUntil(id, mini, walk, r, 800);
+            if (!this.allFinish(id, mini)) continue;
+            uint32 end = r + budget;
+            while (r < end) {
+                this.trainOn(id, pool[(r / 40) % P], walk, r, 40);
+                r += 40;
+                if (_allPool(id, pool)) {
+                    ok = true;
+                    break;
+                }
+            }
+        }
+        races = r;
+    }
+
+    function test_curriculum_m4c() public {
+        for (uint8 s = 30; s <= 32; s++) {
+            uint256[] memory poolC = _buildPool10();
+            uint256 idC = 73_000 + s;
+            (bool okC, uint32 rC, uint8 imC) = _runArmBudget(s, idC, poolC, 4800);
+            _logArm("Cx2", s, idC, okC, rC, imC);
+        }
+        assertGt(uint256(3), 0, "apparatus");
+    }
+
     function test_curriculum_m4b() public {
         for (uint8 s = 30; s <= 35; s++) {
             uint256[] memory poolC = _buildPool10();

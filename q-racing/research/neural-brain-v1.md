@@ -648,6 +648,20 @@ tick loop.
    not pool tracks; in product terms the mirror rung's daily is scored
    on TIME, not finishing.
 
+   **M4b — YOUTH BREADTH HAS A BUDGET (2026-09-04, finding #27,
+   CurriculumM4Sim arm C, paired seeds).** The venturi dose-response is
+   NONMONOTONE: 6 ladders + 2 venturi graduates 5/6 (finding #24);
+   6 + 4 venturi COLLAPSES to 0/6 — every seed exhausts all 4 imprints
+   (~2600-2900 races) without ever holding all 10 tracks
+   simultaneously, and frozen evals are flat 1000 everywhere. Two
+   extra-family youth tracks is the measured sweet spot at this
+   substrate (72->16->4). Open discriminator: capacity vs gate-budget
+   (M4c runs the same pool at doubled final-era budget). Curriculum
+   consequence either way: family additions to a youth pool are a
+   PRECIOUS resource — the curriculum designer's real currency — and
+   the inverted-Ghost meta inherits it (breadth allocation IS the
+   strategy).
+
    Economics note if the budget direction wins: NN training cost becomes
    ~3.5x races x ~2.6x gas/race over tabular's reference — mainnet training
    economics (what the tutor sells, how training amortizes over daily play)
