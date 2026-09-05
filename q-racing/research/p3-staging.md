@@ -123,14 +123,23 @@ Two mechanisms, matched to skill type by the measured laws:
   SHOOT/JUMP act along heading. lastAction still records the raw
   action (replay nibble carries 4/5 fine; crateSmash is bit3, actions
   are bits 4-7 — no collision).
-- **FIRE (within actions 4-7)**: destroys the NEAREST intact crate
-  within SHOOT_RANGE=3 cells along the PRE-move heading (first crate
-  hit; walls block the shot — scan stops at a wall). Fire resolves
-  BEFORE the move of the same tick; the smash lands next tick
-  (deferred-clear path, shooter gets the crateSmash replay bit). No
-  crate in range = the fire component is wasted but the move still
-  happens — firing is never a lost tick, which is what makes the
-  fire columns learnable as "free when relevant".
+- **FIRE (within actions 4-7) — REVISED (owner 2026-09-05:
+  omnidirectional via AUTO-AIM)**: fire destroys the NEAREST intact
+  crate within SHOOT_RANGE=3 cells along ANY of the 4 axes (scan each
+  axis outward; walls block per axis; smashed crates pass the shot
+  through; nearest-by-range wins, ties broken by axis order U D L R).
+  Fire is direction-FREE: the combo actions 4-7 are move-d + fire,
+  heading plays no role in firing (heading belongs to JUMP alone).
+  Rationale (finding #34): the scarce resource is credit assignment —
+  auto-aim gives omnidirectional EFFECT at zero action-space cost;
+  the brain learns WHEN to fire and WHERE to stand (positioning is
+  the skill; a 4x4 directional-column design is the deathmatch-era
+  upgrade path if target CHOICE ever matters). Fire resolves BEFORE
+  the move of the same tick; smash lands next tick (deferred-clear,
+  shooter gets the crateSmash replay bit). LEGALITY: fire actions
+  4-7 legal iff ANY axis has an intact crate in range — otherwise
+  masked out (exploration concentrates; crate-free tracks reduce
+  kind-3 to its exact movement policy).
 - **JUMP (action 8) — REVISED (owner 2026-09-05: walls stay absolute;
   a distinct jumpable tile scopes everything)**: move exactly 2 cells
   along heading, crossing the intermediate cell ONLY if it is a HURDLE
