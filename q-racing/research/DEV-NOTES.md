@@ -68,8 +68,12 @@ spec — a queue. Graduate items into real specs/issues when they get built.
   venues; PAIRMERGE v2 = elite tier @ maxTicks=60 (only track that
   discriminates among trained brains, 5/12 firsts for the deeper
   champ). Law: shared-space dud contention is the only gas hazard.
-- Deathmatch rides P3 (owner-gated); co-op farming rides mutable
-  extension tiles (P2 generalization, owner-gated).
+- **P3 GREENLIT (owner 2026-09-04)**: action-space expansion begins.
+  Campaign roadmap: MORE than 2 worlds — World 3 = SHOOTING, World 4 =
+  JUMPING are next. Deathmatch rides the shooting action; jump has a
+  latent mechanic already measured (speed>=2 wall-jumps, gate-3 v2
+  finding). Co-op farming still rides mutable extension tiles
+  (owner-gated).
 
 ## Economic notes
 
