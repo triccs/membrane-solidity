@@ -1,5 +1,22 @@
 'use strict';
 /* ============================================================================
+   SCOPE NOTE (2026-09-05): this twin does NOT model the P2/P3 engine additions
+   — CRATE tiles (0xF0, contact/fire-smashable, race-local intact overlay),
+   HURDLE tiles (0xE0, jumpable barrier), kind-3 brains (9-action MLP:
+   move 0-3 / strafe-fire 4-7 / jump 8), heading, cone auto-aim, legalMask9,
+   or the crateSmash replay bit (net-local.js encodes only bits 0-2 +
+   lastAction&3). That is SAFE today because the demo generates its own
+   content: Tile{} has no crate/hurdle constructor and generateMaze never
+   emits 0xF0/0xE0, so no demo race can produce P2/P3 replay data. Runtime
+   status: LIVE for the local demo only (demo/index.html loads it as the
+   no-wallet backend behind net-local.js; ui/index.html does not) — it is the
+   demo physics, not a dead dev artifact. TECH DEBT: a full P2/P3 physics port
+   is deliberately deferred; do NOT hand this engine a track containing 0xF0
+   or 0xE0 bytes without porting QRaceEngine.sol's crate/hurdle/kind-3
+   semantics first (see src/QRaceEngine.sol CRATE/HURDLE constants,
+   coneTarget, legalMask9, and the simulateTick jump/fire/contact-smash
+   paths).
+   ============================================================================
    Q-RACING ENGINE (DEMO MIRROR of QRaceEngine.sol — no chain) — faithful JS port of membrane-core race-engine (Rust/CosmWasm)
    Source of truth: membrane-core/contracts/race-engine/src/contract.rs
                     membrane-core/contracts/track-manager/src/contract.rs

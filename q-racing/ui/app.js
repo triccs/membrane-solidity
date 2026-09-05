@@ -131,8 +131,14 @@ async function chGetTrack(id) {
     const row = [];
     for (let x = 0; x < w; x++) {
       const b = tiles[y * w + x];
+      // P2/P3: CRATE (0xF0) and HURDLE (0xE0) are EXACT-BYTE tiles (TrackManager.sol
+      // / QRaceEngine.sol) — every flag bit clear, distinguished only by the high
+      // nibble (0xF vs 0xE). They must be matched before the generic bit-flag decode
+      // below, else they'd fall through as super-fast (speed 14/15) boost pads.
+      const crate = b === 0xF0, hurdle = b === 0xE0;
       row.push({ wall: !!(b & 1), sticky: !!(b & 2), finish: !!(b & 4), start: !!(b & 8),
-                 speed: Math.max(1, b >> 4), progress: progress[y * w + x] });
+                 speed: (crate || hurdle) ? 1 : Math.max(1, b >> 4), progress: progress[y * w + x],
+                 crate, hurdle });
     }
     grid.push(row);
   }
@@ -244,6 +250,11 @@ async function chLeaderboard(tier) {
 
 // pure helpers mirroring the engine (display only; chain is authoritative)
 const DIRS = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+// P3 (QRaceEngine.sol leftOf/rightOf): the car-frame perpendiculars of a
+// heading, indexed U D L R — used only by the replay's best-effort cone-fire
+// reconstruction (coneTargetJS below).
+const CONE_LEFT = [2, 3, 1, 0];
+const CONE_RIGHT = [3, 2, 0, 1];
 function stateHashJS(track, x, y, speed) {
   let key = 0;
   for (let i = 0; i < 4; i++) {
@@ -2631,16 +2642,31 @@ const SPEEDS = [[1, 420], [2, 210], [4, 105]];
 function decodeReplay(lr, track) {
   const n = lr.numCars;
   const snapshots = [];
+  // P3 kind-3 heading reconstruction (QRaceEngine.sol:1676,1283): cars face
+  // DOWN (1) at the line; a movement (0-3) or strafe-fire (4-7) action turns
+  // the car to face the acted direction AFTER it resolves; JUMP (8) leaves
+  // heading unchanged. The replay only carries the raw action nibble, so this
+  // is a straightforward forward-pass reconstruction — needed both to orient
+  // the car sprite correctly for actions 4-8 (DIRS[lastAction] is meaningless
+  // past index 3) and to know which axis a strafe-fire shot along (fireHeading
+  // = the heading BEFORE this tick's turn, i.e. the PRE-move heading fire
+  // resolves against).
+  const heading = new Array(n).fill(1);
   for (let t = 0; t <= lr.ticks; t++) {
     const snap = [];
     for (let c = 0; c < n; c++) {
       const o = (t * n + c) * 3;
       const flags = lr.pbp[o + 2];
       const x = lr.pbp[o], y = lr.pbp[o + 1];
+      const lastAction = (flags >> 4) & 0xF;
+      // t=0 is the starting snapshot (no action taken yet) — don't let a
+      // spurious lastAction=0 there corrupt the default facing.
+      const fireHeading = (t > 0 && lastAction >= 4 && lastAction <= 7) ? heading[c] : null;
+      if (t > 0 && lastAction <= 7) heading[c] = lastAction & 3; // jump (8) doesn't turn
       snap.push({
         x, y, finished: !!(flags & 1), stuck: !!(flags & 2), hitWall: !!(flags & 4),
         crateSmash: !!(flags & 8),
-        lastAction: (flags >> 4) & 0xF, progress: track.grid[y][x].progress,
+        lastAction, heading: heading[c], fireHeading, progress: track.grid[y][x].progress,
         sticky: track.grid[y][x].sticky, speedTile: track.grid[y][x].speed,
       });
     }
@@ -2651,6 +2677,68 @@ function decodeReplay(lr, track) {
     (rpsByTick[lr.rps[i]] = rpsByTick[lr.rps[i]] || []).push({ winner: lr.rps[i + 1], loser: lr.rps[i + 2] });
   }
   return { snapshots, rpsByTick };
+}
+
+/// P3 FIRE auto-aim, replay-side mirror of QRaceEngine.sol coneTarget: the
+/// nearest intact crate within range 3 across `heading`, then its left, then
+/// its right perpendicular (backward excluded), walls/hurdles block a shot,
+/// an already-smashed crate lets it pass through. Ties (equal range across
+/// axes) favor the earlier axis via the `rng < bestRng` bound, exactly as the
+/// contract's loop does. Returns the smashed cell index or null.
+function coneTargetJS(track, crateAlive, x, y, heading) {
+  const axes = [heading, CONE_LEFT[heading], CONE_RIGHT[heading]];
+  let bestRng = Infinity, bestCell = -1;
+  for (const h of axes) {
+    const d = DIRS[h];
+    for (let rng = 1; rng <= 3 && rng < bestRng; rng++) {
+      const tx = x + d[0] * rng, ty = y + d[1] * rng;
+      if (tx < 0 || ty < 0 || tx >= track.w || ty >= track.h) break;
+      const t = track.grid[ty][tx];
+      if (t.crate) {
+        if (crateAlive.has(ty * track.w + tx)) { bestCell = ty * track.w + tx; bestRng = rng; break; }
+        // smashed crate: the shot passes through, keep scanning this axis
+      } else if (t.wall || t.hurdle) {
+        break; // walls and hurdles block the shot
+      }
+    }
+  }
+  return bestCell >= 0 ? bestCell : null;
+}
+
+/// Rendering-only reconstruction of WHICH crate cell(s) a kind-3 car's
+/// crateSmash bit refers to. The replay format carries one bit per car per
+/// tick (QRaceEngine.sol:1750 flags byte), not the smashed cell, so this
+/// mirrors the engine's two smash paths from what IS available:
+///   - CONTACT (any move/strafe-fire action, act<=7): the car tried to step
+///     onto an intact crate and was blocked — position unchanged, no wall
+///     bounce. Destination = pre-move position + direction*speed.
+///   - FIRE (act 4-7): coneTarget's nearest-intact-crate scan along the
+///     PRE-move heading (fireHeading), resolved BEFORE the move.
+/// A kind-3 car can smash up to two crates in one tick (fire + contact); the
+/// single bit can't distinguish 1 from 2, so both paths are checked and both
+/// apply if they resolve. If crateSmash is set but neither path resolves
+/// (e.g. two cars contest the same crate the same tick — a genuine ordering
+/// case the engine's deferred-clear loop handles that this two-path replay
+/// heuristic does not), the smash is silently skipped visually: cosmetic
+/// only, no gameplay state depends on the render.
+function resolveCrateSmashCells(track, crateAlive, p, nx) {
+  const cells = [];
+  const act = nx.lastAction;
+  if (act >= 4 && act <= 7 && nx.fireHeading != null) {
+    const hit = coneTargetJS(track, crateAlive, p.x, p.y, nx.fireHeading);
+    if (hit != null) cells.push(hit);
+  }
+  if (act <= 7 && !nx.hitWall && nx.x === p.x && nx.y === p.y) {
+    const dir = act <= 3 ? act : act - 4;
+    const speed = Math.max(1, p.speedTile || 1);
+    const d = DIRS[dir];
+    const tx = p.x + d[0] * speed, ty = p.y + d[1] * speed;
+    if (tx >= 0 && ty >= 0 && tx < track.w && ty < track.h) {
+      const cell = ty * track.w + tx;
+      if (track.grid[ty][tx].crate && crateAlive.has(cell) && !cells.includes(cell)) cells.push(cell);
+    }
+  }
+  return cells;
 }
 
 function carMeta(tierIdx, training, opts = {}) {
@@ -2677,6 +2765,17 @@ function scheduleRaceFrame() {
 // a plain interval keeps the replay moving at ~22fps regardless.
 setInterval(() => { if (R && performance.now() - R.lastFrame > 90) raceFrame(performance.now()); }, 45);
 
+// P2 crate overlay, replay side (QRaceEngine.Sim.crateIntact mirror): every
+// CRATE cell starts intact, race-local, reset per replay. processTickEvents
+// deletes cells as smashes resolve; drawRace consults this set to decide
+// whether a crate tile still renders as a box or has collapsed to road.
+function buildCrateAliveSet(track) {
+  const s = new Set();
+  for (let y = 0; y < track.h; y++) for (let x = 0; x < track.w; x++)
+    if (track.grid[y][x].crate) s.add(y * track.w + x);
+  return s;
+}
+
 function playReplay(lr, tierIdx, opts = {}) {
   const track = opts.track || TRACKS[tierIdx];
   const { snapshots, rpsByTick } = decodeReplay(lr, track);
@@ -2685,6 +2784,7 @@ function playReplay(lr, tierIdx, opts = {}) {
     ghost: !!opts.ghost, daily: !!opts.daily, community: !!opts.community, pvp: !!opts.pvp,
     exhibition: !!opts.exhibition,
     snapshots, rpsByTick, meta: carMeta(tierIdx, !!opts.training || lr.training, opts),
+    crateAlive: buildCrateAliveSet(track),
     t: -2.2, tickMs: SPEEDS[0][1], speedIdx: 0, playing: true, done: false,
     processed: 0, overlay: false, confetti: [], fx: [], trail: [], countdown: 3, lastFrame: performance.now(),
     finishAnnounced: new Set(), resultShown: false,
@@ -2809,6 +2909,23 @@ function processTickEvents(i) {
       feedLine(pick([`${b(c)} hits the boost pad. ZOOM! ⚡`, `${b(c)} goes turbo down the straight!`])); if (!condensed) SND.boost();
       if (c === 0 && !R.exhibition && MODST.on('sparks')) spawnSparks(nx.x, nx.y);
     }
+    // P2/P3: crate smash (bit3) resolved against the live crate-alive overlay —
+    // see resolveCrateSmashCells for why this is best-effort (the replay
+    // carries one bit, not the smashed cell). Fires right as the tick's
+    // animation completes (this handler runs once R.t crosses tick i+1).
+    if (nx.crateSmash) {
+      const cells = resolveCrateSmashCells(R.track, R.crateAlive, p, nx);
+      for (const cell of cells) {
+        if (R.crateAlive.delete(cell)) spawnCrateSmash(cell % R.track.w, Math.floor(cell / R.track.w));
+      }
+      if (cells.length) {
+        feedLine(pick([`${b(c)} smashes a crate! 📦💥`, `${b(c)} busts a crate to splinters.`]));
+        if (!condensed) SND.bonk();
+      }
+    }
+    if (nx.lastAction === 8 && (nx.x !== p.x || nx.y !== p.y) && !condensed) {
+      feedLine(pick([`${b(c)} hops the hurdle! 🦘`, `${b(c)} clears the barrier clean.`]));
+    }
     if (nx.finished && !p.finished && !R.finishAnnounced.has(c)) {
       R.finishAnnounced.add(c);
       feedLine(`${b(c)} crosses the line in <b>${R.lr.steps[c]}</b> steps! 🏁`, c === 0 ? 'win' : 'hot');
@@ -2859,6 +2976,35 @@ function drawRace() {
     if (tile.wall) {
       ctx.fillStyle = '#232e5c'; ctx.fillRect(px, py, ts, ts);
       ctx.fillStyle = '#2c3a70'; ctx.fillRect(px + 2, py + 2, ts - 4, ts - 8);
+    } else if (tile.crate && R.crateAlive.has(y * R.track.w + x)) {
+      // P2 CRATE (0xF0), intact: a brown slatted box on road. Smashed crates
+      // fall through to the road branch below (the overlay cell was deleted),
+      // mirroring the engine's crateIntact semantics — smashed crate = road.
+      ctx.fillStyle = (x + y) % 2 ? '#0e1633' : '#101a3a';
+      ctx.fillRect(px, py, ts, ts);
+      const m = ts * 0.14;
+      ctx.fillStyle = '#8a5a2b'; ctx.fillRect(px + m, py + m, ts - 2 * m, ts - 2 * m);
+      ctx.strokeStyle = '#5f3d1c'; ctx.lineWidth = Math.max(1.5, ts * 0.05);
+      ctx.strokeRect(px + m, py + m, ts - 2 * m, ts - 2 * m);
+      ctx.beginPath(); // cross planks
+      ctx.moveTo(px + m, py + m); ctx.lineTo(px + ts - m, py + ts - m);
+      ctx.moveTo(px + ts - m, py + m); ctx.lineTo(px + m, py + ts - m);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,220,160,.25)'; // top-edge highlight
+      ctx.fillRect(px + m, py + m, ts - 2 * m, Math.max(1.5, ts * 0.07));
+    } else if (tile.hurdle) {
+      // P3 HURDLE (0xE0): a low bar/fence on road — visibly jumpable, unlike a
+      // full wall block. Road base + two posts + a crossbar at mid height.
+      ctx.fillStyle = (x + y) % 2 ? '#0e1633' : '#101a3a';
+      ctx.fillRect(px, py, ts, ts);
+      const pw = Math.max(2, ts * 0.09);
+      ctx.fillStyle = '#c9a24d';
+      ctx.fillRect(px + ts * 0.16, py + ts * 0.34, pw, ts * 0.42);            // left post
+      ctx.fillRect(px + ts * 0.84 - pw, py + ts * 0.34, pw, ts * 0.42);      // right post
+      ctx.fillStyle = '#e6c268';
+      ctx.fillRect(px + ts * 0.12, py + ts * 0.38, ts * 0.76, Math.max(2, ts * 0.11)); // crossbar
+      ctx.fillStyle = 'rgba(230,194,104,.28)';                               // second, lower rail
+      ctx.fillRect(px + ts * 0.12, py + ts * 0.6, ts * 0.76, Math.max(1.5, ts * 0.07));
     } else {
       ctx.fillStyle = (x + y) % 2 ? '#0e1633' : '#101a3a';
       ctx.fillRect(px, py, ts, ts);
@@ -2899,14 +3045,22 @@ function drawRace() {
     const ease = frac < 0.5 ? 2 * frac * frac : 1 - Math.pow(-2 * frac + 2, 2) / 2;
     let px = c0.x + (c1.x - c0.x) * ease;
     let py = c0.y + (c1.y - c0.y) * ease;
+    // P3: DIRS[lastAction] is only a direction for actions 0-3; strafe-fire
+    // (4-7) and JUMP (8) would index past it. `heading` is the reconstructed
+    // facing (decodeReplay) and is always 0-3 — use it for every orientation.
     if (c1.hitWall && c0.x === c1.x && c0.y === c1.y) {
-      const d = DIRS[c1.lastAction] || [0, 0];
+      const d = DIRS[c1.heading] || [0, 0];
       const sh = Math.sin(frac * Math.PI) * 0.22;
       px += d[0] * sh; py += d[1] * sh;
     }
-    const cx = (px + 0.5) * ts, cy = (py + 0.5) * ts;
-    const dir = DIRS[c1.lastAction] || [1, 0];
-    const r = ts * 0.36;
+    // P3 JUMP (action 8): a 2-cell hop over the hurdle — arc the sprite up
+    // (screen-space lift + a slight scale swell) across the tween instead of
+    // sliding flat through the barrier.
+    const jumping = c1.lastAction === 8 && (c0.x !== c1.x || c0.y !== c1.y);
+    const hop = jumping ? Math.sin(Math.min(1, Math.max(0, frac)) * Math.PI) : 0;
+    const cx = (px + 0.5) * ts, cy = (py + 0.5) * ts - hop * ts * 0.45;
+    const dir = DIRS[c1.heading] || [1, 0];
+    const r = ts * 0.36 * (1 + hop * 0.22);
     const moving = c0.x !== c1.x || c0.y !== c1.y;
     const isPlayer = ci === 0 && !R.exhibition;
     const liv = isPlayer ? LIVERY.get() : null;
@@ -2928,6 +3082,29 @@ function drawRace() {
           vy: -dir[1] * (0.8 + Math.random()) - 0.25 - Math.random() * 0.4,
           size: r * (0.16 + Math.random() * 0.2), life: 0.55 + Math.random() * 0.2 });
       }
+    }
+    // P3 strafe-fire (actions 4-7): the engine resolves the shot from the
+    // PRE-move cell along the PRE-move heading (fireHeading, reconstructed in
+    // decodeReplay) BEFORE the car turns and strafes — so the beam anchors at
+    // c0's cell, not the tweened sprite. Rendered for the first half of the
+    // tick tween, fading out; a muzzle flash rides the beam root. Beam length
+    // is cosmetic (SHOOT_RANGE is 3 but the smashed crate flashes separately
+    // via spawnCrateSmash, so the beam doesn't need to measure the hit).
+    if (c1.fireHeading != null && frac < 0.5 && R.t > 0) {
+      const fd = DIRS[c1.fireHeading];
+      const fx0 = (c0.x + 0.5) * ts, fy0 = (c0.y + 0.5) * ts;
+      const fade = 1 - frac * 2;
+      ctx.save();
+      ctx.globalAlpha = 0.85 * fade;
+      ctx.strokeStyle = '#ffc94d'; ctx.lineWidth = Math.max(2, ts * 0.09); ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(fx0 + fd[0] * r * 0.9, fy0 + fd[1] * r * 0.9);
+      ctx.lineTo(fx0 + fd[0] * ts * 2.4, fy0 + fd[1] * ts * 2.4);
+      ctx.stroke();
+      ctx.globalAlpha = fade;
+      ctx.fillStyle = '#fff2c9';
+      ctx.beginPath(); ctx.arc(fx0 + fd[0] * r, fy0 + fd[1] * r, ts * 0.1 + frac * ts * 0.12, 0, 7); ctx.fill();
+      ctx.restore();
     }
     ctx.save();
     const baseAlpha = (c0.finished && c1.finished) ? 0.45 : 1;
@@ -2960,8 +3137,11 @@ function drawRace() {
       }
       ctx.globalAlpha = baseAlpha;
     }
+    // drop shadow stays on the GROUND during a jump (gy = un-lifted center),
+    // shrinking as the car rises — that's what sells the hop as height.
+    const gy = cy + hop * ts * 0.45;
     ctx.fillStyle = 'rgba(0,0,0,.4)';
-    ctx.beginPath(); ctx.ellipse(cx, cy + r * 0.75, r * 0.9, r * 0.32, 0, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(cx, gy + r * 0.75, r * 0.9 * (1 - hop * 0.35), r * 0.32 * (1 - hop * 0.35), 0, 0, 7); ctx.fill();
     if (isPlayer && MODST.on('aura')) { ctx.shadowColor = 'rgba(255,201,77,0.9)'; ctx.shadowBlur = r * 0.9; }
     ctx.fillStyle = m.color;
     ctx.beginPath(); ctx.roundRect(cx - r, cy - r * 0.85, r * 2, r * 1.7, r * 0.55); ctx.fill();
@@ -3021,6 +3201,13 @@ function drawRace() {
         ctx.globalAlpha = Math.max(0, p.life);
         ctx.strokeStyle = '#eaf6ff'; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 2.5, p.y - p.vy * 2.5); ctx.stroke();
+      } else if (p.kind === 'splinter') {
+        // P2 crate-smash debris: tumbling brown plank shards under gravity
+        p.vy += 0.08; p.rot += p.vr;
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+        ctx.fillStyle = p.c; ctx.fillRect(-p.size, -p.size * 0.35, p.size * 2, p.size * 0.7);
+        ctx.restore();
       } else {
         ctx.globalAlpha = Math.max(0, p.life) * 0.45;
         ctx.fillStyle = '#c8cde6';
@@ -4366,6 +4553,20 @@ function spawnFinishPuff(snap) {
   const ts = +cv.dataset.ts, cx = (snap.x + 0.5) * ts, cy = (snap.y + 0.5) * ts;
   for (let i = 0; i < 10; i++) fxPush({ kind: 'dust', x: cx, y: cy,
     vx: (Math.random() - 0.5) * 2.4, vy: -Math.random() * 2 - 0.3, size: 2 + Math.random() * 2, life: 0.7 });
+}
+// P2 crate smash: the crate cell bursts into tumbling plank splinters + dust.
+// Called by processTickEvents as it deletes the cell from R.crateAlive, so the
+// next drawRace frame already paints the cell as road under the debris.
+function spawnCrateSmash(cellX, cellY) {
+  const cv = $('raceCanvas'); if (!cv || !R) return;
+  const ts = +cv.dataset.ts, cx = (cellX + 0.5) * ts, cy = (cellY + 0.5) * ts;
+  const woods = ['#8a5a2b', '#a06a33', '#5f3d1c'];
+  for (let i = 0; i < 12; i++) fxPush({ kind: 'splinter', x: cx, y: cy,
+    vx: (Math.random() - 0.5) * 4.5, vy: -Math.random() * 3.5 - 0.5,
+    rot: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 0.5,
+    size: ts * (0.08 + Math.random() * 0.1), c: pick(woods), life: 0.6 + Math.random() * 0.3 });
+  for (let i = 0; i < 6; i++) fxPush({ kind: 'dust', x: cx, y: cy,
+    vx: (Math.random() - 0.5) * 2, vy: -Math.random() * 1.5, size: 2.5 + Math.random() * 2.5, life: 0.6 });
 }
 
 // ------------------------------------------------------------ boot
