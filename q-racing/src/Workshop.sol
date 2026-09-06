@@ -4,6 +4,7 @@ pragma solidity ^0.8.26;
 import {TrackManager} from "./TrackManager.sol";
 import {QRaceEngine} from "./QRaceEngine.sol";
 import {Learnability} from "./MazeGen.sol";
+import {TileTable} from "./TileTable.sol";
 import {Bytes} from "./Bytes.sol";
 import {IPetLens} from "./PetLens.sol";
 
@@ -305,6 +306,9 @@ contract Workshop {
     }
 
     function _countFinish(bytes calldata tiles) internal pure returns (uint256 c) {
-        for (uint256 i; i < tiles.length; i++) if (uint8(tiles[i]) & 4 != 0) c++; // F_FINISH
+        // L2 step 1 (research/l2-rules-as-data.md): the finish flag is a ROW of
+        // the default tile-class table, not an inline `& 4` — route through it so
+        // the publish gate cannot drift from the engine's finish semantics.
+        for (uint256 i; i < tiles.length; i++) if (TileTable.isFinish(uint8(tiles[i]))) c++;
     }
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
+import {TileTable} from "./TileTable.sol";
+
 /// @title MazeGen — on-chain maze authoring for the daily track.
 /// @notice Solidity port of the JS maze author used for the fixed tier tracks:
 ///         an iterative recursive-backtracker on odd cells, then "braiding"
@@ -260,10 +262,15 @@ library MazeGen {
 ///         DIFFERENT optimal move. High aliasing means a memoryless learner
 ///         cannot represent a correct policy, however long it trains.
 library Learnability {
-    uint8 internal constant F_WALL = 1;
-    uint8 internal constant F_STICKY = 2;
-    uint8 internal constant F_FINISH = 4;
-    uint8 internal constant DEFAULT_BOOST_SPEED = 3;
+    // L2 step 1 (research/l2-rules-as-data.md): the tile flag constants and the
+    // observation ladder below are no longer a private COPY of the engine's tile
+    // semantics — every flag/affordance/speed read routes through TileTable, the
+    // default tile-class table, so this authoring-time scorer can never drift
+    // from what the engine actually observes (the QUADSTART mis-scoring bug that
+    // stateHash's docstring records was exactly such a drift). The two byte
+    // markers below (NORMAL_ROAD / PAINT_ROAD) are AUTHORING-heuristic constants,
+    // not tile-class identity, and stay local — TileTable has no such row (see
+    // aliasCap).
 
     /// Admissibility caps for aliasPct. UNPAINTED submissions keep the historic
     /// 25 bar (measured: aliasing <=24% -> 87% of brains converge). PAINTED
@@ -321,12 +328,16 @@ library Learnability {
             if (tx < 0 || ty < 0 || uint256(tx) >= w || uint256(ty) >= h) flag = 0;
             else {
                 uint8 b = uint8(tiles[uint256(ty) * w + uint256(tx)]);
-                uint8 spd = b >> 4; if (spd == 0) spd = 1;
-                if (b & F_WALL != 0) flag = 0;
-                else if (b & F_STICKY != 0) flag = 1;
-                else if (spd >= DEFAULT_BOOST_SPEED) flag = 2;
-                else if (b & F_FINISH != 0) flag = 3;
-                else if (b >> 4 == 0) flag = 6; // paint (D12): road physics, distinct look
+                // The ladder ORDER + flag ALPHABET (0..6) stay engine truth (the
+                // sense encoder, per l2-rules-as-data.md); only the per-row
+                // predicates are TileTable reads. Byte-exact mirror of
+                // QRaceEngine.stateHash minus the crate/hurdle prefix (class
+                // bytes are authored nowhere in a generated maze).
+                if (TileTable.isWall(b)) flag = 0;
+                else if (TileTable.isSticky(b)) flag = 1;
+                else if (TileTable.speed(b) >= TileTable.DEFAULT_BOOST_SPEED) flag = 2;
+                else if (TileTable.isFinish(b)) flag = 3;
+                else if (TileTable.isPaint(b)) flag = 6; // paint (D12): road physics, distinct look
                 else flag = 4;
             }
             key |= flag << (i * 4);
@@ -344,7 +355,7 @@ library Learnability {
         uint256 head; uint256 tail;
         for (uint256 i; i < n; i++) {
             dist[i] = type(uint16).max;
-            if (uint8(tiles[i]) & F_FINISH != 0) { dist[i] = 0; q[tail++] = uint16(i); }
+            if (TileTable.isFinish(uint8(tiles[i]))) { dist[i] = 0; q[tail++] = uint16(i); }
         }
         while (head < tail) {
             uint256 cur = q[head++];
@@ -355,7 +366,7 @@ library Learnability {
                 if (k == 0) ny--; else if (k == 1) ny++; else if (k == 2) nx--; else nx++;
                 if (nx < 0 || ny < 0 || uint256(nx) >= w || uint256(ny) >= h) continue;
                 uint256 ni = uint256(ny) * w + uint256(nx);
-                if (uint8(tiles[ni]) & F_WALL != 0 || dist[ni] != type(uint16).max) continue;
+                if (TileTable.isWall(uint8(tiles[ni])) || dist[ni] != type(uint16).max) continue;
                 dist[ni] = nd;
                 q[tail++] = uint16(ni);
             }
@@ -377,8 +388,8 @@ library Learnability {
         uint8[] memory optMask = new uint8[](n);
         uint256 m;
         for (uint256 i; i < n; i++) {
-            if (uint8(tiles[i]) & F_WALL != 0) continue;
-            if (uint8(tiles[i]) & F_FINISH != 0) continue;
+            if (TileTable.isWall(uint8(tiles[i]))) continue;
+            if (TileTable.isFinish(uint8(tiles[i]))) continue;
             if (dist[i] == type(uint16).max) continue;
             uint256 cx = i % w; uint256 cy = i / w;
             // first pass: min neighbour distance; second: mark every dir hitting it
@@ -388,7 +399,7 @@ library Learnability {
                 if (k == 0) ny--; else if (k == 1) ny++; else if (k == 2) nx--; else nx++;
                 if (nx < 0 || ny < 0 || uint256(nx) >= w || uint256(ny) >= h) continue;
                 uint256 ni = uint256(ny) * w + uint256(nx);
-                if (uint8(tiles[ni]) & F_WALL != 0) continue;
+                if (TileTable.isWall(uint8(tiles[ni]))) continue;
                 if (dist[ni] < bd) bd = dist[ni];
             }
             if (bd >= dist[i]) continue; // no progress move (dead cell); skip
@@ -398,7 +409,7 @@ library Learnability {
                 if (k == 0) ny--; else if (k == 1) ny++; else if (k == 2) nx--; else nx++;
                 if (nx < 0 || ny < 0 || uint256(nx) >= w || uint256(ny) >= h) continue;
                 uint256 ni = uint256(ny) * w + uint256(nx);
-                if (uint8(tiles[ni]) & F_WALL != 0) continue;
+                if (TileTable.isWall(uint8(tiles[ni]))) continue;
                 if (dist[ni] == bd) mask |= uint8(1 << k);
             }
             hashes[m] = stateHash(tiles, w, h, cx, cy);
