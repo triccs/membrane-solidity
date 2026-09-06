@@ -352,5 +352,104 @@ contract WorldRegistryModeTest is Test {
         assertEq(cfg.crateReward, 0);
         assertEq(cfg.harvestReward, 0);
         assertEq(cfg.ripenTicks, 0);
+        // CARRY v1 fields stay off too — a plain world is byte-exact legacy.
+        assertFalse(cfg.carryEnabled);
+        assertEq(cfg.deliverReward, 0);
+        assertFalse(cfg.deliverRewardTeam);
+    }
+
+    // ======================================================================
+    //  CARRY v1 (L2 step 4 extension): the pickup/deliver verb
+    // ======================================================================
+
+    // -- happy path: EVENT_COUNT delivery (CARRY) world ----------------------
+    function test_register_carry_delivery_world() public {
+        (uint256[] memory rungs, uint256 trial) = _bundle(alice);
+        WorldRegistry.ModeSpec memory m = _emptyMode();
+        m.winCondition = 2;   // EVENT_COUNT
+        m.winEventClass = 3;  // EV_DELIVER (CARRY v1) — accepted BECAUSE carryEnabled
+        m.carryEnabled = true;
+        m.deliverReward = 40;
+        m.deliverTeam = false; // INDIVIDUAL credit (#47 default)
+        m.tileClasses = abi.encodePacked(bytes1(0x90), bytes1(0xA0)); // PICKUP_ITEM + BELT
+
+        vm.prank(alice);
+        uint32 id = reg.registerModeWorld(rungs, trial, 650, 100, 44, "Delivery", m);
+        (bool hasMode, WorldRegistry.ModeSpec memory got) = reg.worldModeSpec(id);
+        assertTrue(hasMode);
+        assertEq(got.winCondition, 2);
+        assertEq(got.winEventClass, 3);
+        assertTrue(got.carryEnabled);
+        assertEq(got.deliverReward, 40);
+        assertFalse(got.deliverTeam);
+    }
+
+    // -- EV_DELIVER is accepted ONLY WITH carryEnabled -----------------------
+    function test_reject_ev_deliver_without_carry() public {
+        WorldRegistry.ModeSpec memory m = _emptyMode();
+        m.winCondition = 2;   // EVENT_COUNT
+        m.winEventClass = 3;  // EV_DELIVER
+        m.carryEnabled = false; // ...but carry not armed
+        vm.prank(alice);
+        vm.expectRevert(WorldRegistry.CarryRequired.selector);
+        reg.registerModeWorld(_dummyRungs(), 2, 650, 100, 44 /* nonzero maxTicks */, "x", m);
+    }
+
+    // -- a deliver reward with no carry mechanic is meaningless --------------
+    function test_reject_deliver_reward_without_carry() public {
+        WorldRegistry.ModeSpec memory m = _emptyMode();
+        m.winCondition = 0;    // FINISH_ORDER
+        m.deliverReward = 40;  // reward set...
+        m.carryEnabled = false; // ...but no carry mechanic
+        vm.prank(alice);
+        vm.expectRevert(WorldRegistry.CarryRequired.selector);
+        reg.registerModeWorld(_dummyRungs(), 2, 650, 100, 0, "x", m);
+    }
+
+    // -- deliverReward is bounded on BOTH signs like the other rewards -------
+    function test_reject_deliver_reward_over_bound() public {
+        WorldRegistry.ModeSpec memory m = _emptyMode();
+        m.carryEnabled = true;
+        m.deliverReward = 2000; // > MAX_EVENT_REWARD (1024)
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(WorldRegistry.BadReward.selector, int16(2000)));
+        reg.registerModeWorld(_dummyRungs(), 2, 650, 100, 0, "x", m);
+    }
+
+    function test_reject_negative_deliver_reward_over_bound() public {
+        WorldRegistry.ModeSpec memory m = _emptyMode();
+        m.carryEnabled = true;
+        m.deliverReward = -2000; // < -MAX_EVENT_REWARD
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(WorldRegistry.BadReward.selector, int16(-2000)));
+        reg.registerModeWorld(_dummyRungs(), 2, 650, 100, 0, "x", m);
+    }
+
+    // -- EVENT_COUNT still bounds the event class at MAX_EVENT_CLASS (3) -----
+    function test_reject_event_class_over_bound() public {
+        WorldRegistry.ModeSpec memory m = _emptyMode();
+        m.winCondition = 2;
+        m.winEventClass = 4;   // > MAX_EVENT_CLASS (3) — no such event class
+        m.carryEnabled = true;
+        vm.prank(alice);
+        vm.expectRevert(WorldRegistry.BadEventCount.selector);
+        reg.registerModeWorld(_dummyRungs(), 2, 650, 100, 44, "x", m);
+    }
+
+    // -- applyMode maps the three CARRY fields onto the RaceCfg --------------
+    function test_applymode_maps_carry_onto_cfg() public pure {
+        WorldRegistry.ModeSpec memory m;
+        m.winCondition = 2;   // EVENT_COUNT
+        m.winEventClass = 3;  // EV_DELIVER
+        m.carryEnabled = true;
+        m.deliverReward = 40;
+        m.deliverTeam = true;
+        QRaceEngine.RaceCfg memory cfg;
+        cfg = ModeCfgLib.applyMode(cfg, m);
+        assertEq(cfg.winCond, 2);
+        assertEq(cfg.winEventClass, 3);
+        assertTrue(cfg.carryEnabled, "carry mechanic armed");
+        assertEq(cfg.deliverReward, 40);
+        assertTrue(cfg.deliverRewardTeam, "deliverTeam -> cfg.deliverRewardTeam");
     }
 }

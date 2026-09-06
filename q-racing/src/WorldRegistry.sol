@@ -6,6 +6,22 @@ import {QRaceEngine} from "./QRaceEngine.sol";
 import {TileTable} from "./TileTable.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
+// ── ModeSpec value constants (SINGLE SOURCE, file-level) ─────────────────────
+// These are file-level so BOTH WorldRegistry (which re-exposes them as public
+// constant getters, API unchanged) and ModeSpecLib (the shared validation gate)
+// read the SAME values with plain unqualified access — a contract's `public
+// constant` is NOT reachable as `WorldRegistry.X` from a library, so hoisting the
+// values here is what keeps the two registration surfaces from drifting.
+uint8   constant MS_WIN_FINISH_ORDER = 0; // racing (row zero); default/legacy
+uint8   constant MS_WIN_ELIMINATION  = 1; // deathmatch: last car alive
+uint8   constant MS_WIN_EVENT_COUNT  = 2; // most events at maxTicks (harvest/deliver)
+uint8   constant MS_EV_DELIVER       = 3; // EVENT class EV_DELIVER (CARRY v1)
+uint8   constant MS_MAX_EVENT_CLASS  = 3; // bound on a declared winEventClass (EV_SMASH..EV_DELIVER)
+uint8   constant MS_MAX_CAR_HP       = 128;
+int16   constant MS_MAX_EVENT_REWARD = 1024;
+uint8   constant MS_MAX_RIPEN_TICKS  = 64;
+uint256 constant MS_MAX_CUSTOM_TILE_CLASSES = 4;
+
 /// @title WorldRegistry — the permissionless "what is a World" for the open era.
 /// @notice The community-owned parallel to WorldCampaign's owner-registered
 ///         worlds (research/evolution-tree.md, "After the campaign: the open
@@ -123,29 +139,45 @@ contract WorldRegistry {
     uint256 public constant MAX_RUNGS = 12;
 
     // --- ModeSpec win conditions (mirror QRaceEngine's three shipped values) --
-    uint8 public constant WIN_FINISH_ORDER = 0; // racing (row zero); default/legacy
-    uint8 public constant WIN_ELIMINATION = 1;  // deathmatch: last car alive
-    uint8 public constant WIN_EVENT_COUNT = 2;  // most events at maxTicks (harvest)
+    // NB these are LITERALS, not `= MS_...` aliases: an external caller reads them
+    // as `WorldRegistry.WIN_EVENT_COUNT` (the app / wager lane / world-builder do),
+    // and Solidity only resolves `ContractName.CONSTANT` when the constant folds to
+    // a compile-time literal — an alias to a file-level constant does NOT. The
+    // file-level MS_* twins carry the SAME values for ModeSpecLib (a library cannot
+    // read a contract's constants at all); keep the two in lockstep.
+    uint8 public constant WIN_FINISH_ORDER = 0; // == MS_WIN_FINISH_ORDER; racing (row zero); default/legacy
+    uint8 public constant WIN_ELIMINATION = 1;  // == MS_WIN_ELIMINATION; deathmatch: last car alive
+    uint8 public constant WIN_EVENT_COUNT = 2;  // == MS_WIN_EVENT_COUNT; most events at maxTicks (harvest/deliver)
+
+    // --- ModeSpec EVENT classes (mirror QRaceEngine's EV_* event-class enum) ---
+    /// The tallied EVENT_COUNT class (spec.winEventClass) indexes a SEPARATE enum
+    /// from the win-condition selectors above: EV_SMASH 0 / EV_HIT 1 / EV_HARVEST 2
+    /// / EV_DELIVER 3 (CARRY v1). MAX_EVENT_CLASS is the bound on a declared event
+    /// class — it must NOT be conflated with WIN_EVENT_COUNT (a win-condition value
+    /// == 2), which would wrongly reject EV_DELIVER. Literals for the same
+    /// ContractName.CONSTANT reason as the win conditions above.
+    uint8 public constant EV_DELIVER = 3;      // == MS_EV_DELIVER
+    uint8 public constant MAX_EVENT_CLASS = 3; // == MS_MAX_EVENT_CLASS
 
     // --- ModeSpec bounds (the wager-integrity value gate) --------------------
     /// CAR/ENTITY PARAMS: an ELIMINATION world needs a positive starting HP. The
     /// ceiling admits every shipped playable value (small-box duels ran hp 40-64;
     /// deathmatch practice used 100) with generous head-room; the raw field is a
     /// uint8, so this bounds real gameplay, not overflow.
-    uint8 public constant MAX_CAR_HP = 128;
+    uint8 public constant MAX_CAR_HP = 128;    // == MS_MAX_CAR_HP
     /// EVENT-REWARD magnitude bound. Rewards are plain int16 point values folded
     /// per-tick into a car's step reward (shipped: crate 8, hit 8, harvest 25);
     /// ±1024 is ~40x the largest shipped value and keeps a summed-over-ticks fold
     /// far from int overflow while leaving creators wide shaping latitude.
-    int16 public constant MAX_EVENT_REWARD = 1024;
+    int16 public constant MAX_EVENT_REWARD = 1024; // == MS_MAX_EVENT_REWARD
     /// Harvest TIMER bound (tended -> ripe delay). Shipped Farm2Sim used 2, the
     /// engine default is 3; 64 caps a pathological ripen against typical tick
     /// budgets. 0 is allowed and maps to the engine default.
-    uint8 public constant MAX_RIPEN_TICKS = 64;
+    uint8 public constant MAX_RIPEN_TICKS = 64; // == MS_MAX_RIPEN_TICKS
     /// Distinct custom tile classes per world (research/l2-rules-as-data.md wager
     /// integrity: "3-4 custom tile classes/world"). Bounds the perceptual load a
     /// single world places on a pet's sense bus.
-    uint256 public constant MAX_CUSTOM_TILE_CLASSES = 4;
+    uint256 public constant MAX_CUSTOM_TILE_CLASSES = 4; // == MS_MAX_CUSTOM_TILE_CLASSES
 
     // --- wiring -------------------------------------------------------------
     Workshop public immutable workshop;
@@ -171,6 +203,12 @@ contract WorldRegistry {
         uint8 winEventClass;  // EVENT_COUNT tallied class (-> cfg.winEventClass)
         bool  winEventTeam;   // EVENT_COUNT team-sum vs per-car (-> cfg.winEventTeam)
         bytes tileClasses;    // the distinct custom tile-class bytes the world uses (<= 4)
+        // CARRY v1 (L2 step 4 extension, research/verb-frontier.md): the pickup/
+        // deliver verb, mode-gated. Appended at the END so the legacy field layout
+        // above is untouched (an all-zero spec still reads FINISH_ORDER racing).
+        bool  carryEnabled;   // arms the pickup/drop CONTACT machinery (-> cfg.carryEnabled)
+        int16 deliverReward;  // EV_DELIVER reward   (-> cfg.deliverReward; ±MAX_EVENT_REWARD)
+        bool  deliverTeam;    // EV_DELIVER payee TEAM vs ACTOR (-> cfg.deliverRewardTeam)
     }
 
     // --- worlds -------------------------------------------------------------
@@ -207,6 +245,7 @@ contract WorldRegistry {
     error TooManyTileClasses(uint256 got);     // more than MAX_CUSTOM_TILE_CLASSES declared
     error UnboundTileClass(uint8 b);           // declared class has no affordance binding
     error DuplicateTileClass(uint8 b);         // same class byte declared twice
+    error CarryRequired();                     // EV_DELIVER win / deliverReward needs carryEnabled
 
     // --- events -------------------------------------------------------------
     event WorldRegistered(
@@ -253,8 +292,10 @@ contract WorldRegistry {
 
     /// Permissionless world registration WITH a creator ModeSpec (L2 step 4). Same
     /// (a)/(b)/(c) integrity gates as registerWorld, plus the ModeSpec is validated
-    /// (see _validateMode: the law-of-verbs tile-class gate + bounded values +
-    /// winCondition ∈ {0,1,2}) and frozen immutably against the world. No fee.
+    /// (see ModeSpecLib.validate: the law-of-verbs tile-class gate + bounded values +
+    /// winCondition ∈ {0,1,2}) and frozen immutably against the world. No fee. The
+    /// validation lives in ModeSpecLib so WorldCampaign shares the SAME gate (one
+    /// source of truth — no drift between the two registration surfaces).
     function registerModeWorld(
         uint256[] calldata rungTracks,
         uint256 trialTrack,
@@ -264,7 +305,7 @@ contract WorldRegistry {
         string calldata name,
         ModeSpec calldata spec
     ) external returns (uint32 worldId) {
-        _validateMode(spec, maxTicks);
+        ModeSpecLib.validate(spec, maxTicks);
         return _register(rungTracks, trialTrack, barX10, dnf, maxTicks, name, spec, true);
     }
 
@@ -322,57 +363,12 @@ contract WorldRegistry {
     }
 
     // ------------------------------------------------------- mode validation
-    /// The wager-integrity + law-of-verbs gate for a creator ModeSpec (L2 step 4).
-    /// Reverts on any unplayable-by-construction or out-of-bounds spec.
-    function _validateMode(ModeSpec calldata spec, uint16 maxTicks) internal pure {
-        // WIN-CONDITION must be one of the three shipped selectors.
-        if (spec.winCondition > WIN_EVENT_COUNT) revert BadWinCondition(spec.winCondition);
-
-        // CAR/ENTITY PARAMS: ELIMINATION needs 1..MAX_CAR_HP; every other mode must
-        // leave carHp 0 (an HP with no elimination rule is meaningless & would
-        // mis-derive the engine's dm branch).
-        if (spec.winCondition == WIN_ELIMINATION) {
-            if (spec.carHp == 0 || spec.carHp > MAX_CAR_HP) revert BadCarHp(spec.carHp);
-        } else {
-            if (spec.carHp != 0) revert BadCarHp(spec.carHp);
-        }
-
-        // EVENT-REWARD magnitudes bounded (both signs).
-        _boundReward(spec.smashReward);
-        _boundReward(spec.hitReward);
-        _boundReward(spec.hitPenalty);
-        _boundReward(spec.harvestReward);
-
-        // Harvest TIMER bounded (0 = engine default, allowed).
-        if (spec.ripenTicks > MAX_RIPEN_TICKS) revert BadRipenTicks(spec.ripenTicks);
-
-        // WIN-CONDITION extra fields. EVENT_COUNT needs a finite tick budget to
-        // tally against and a valid tallied class (0..WIN_EVENT_COUNT are the
-        // shipped event classes EV_SMASH/EV_HIT/EV_HARVEST); every other mode must
-        // leave the EVENT_COUNT fields inert so the spec reads unambiguously.
-        if (spec.winCondition == WIN_EVENT_COUNT) {
-            if (maxTicks == 0) revert BadEventCount();
-            if (spec.winEventClass > WIN_EVENT_COUNT) revert BadEventCount();
-        } else {
-            if (spec.winEventClass != 0 || spec.winEventTeam) revert BadEventCount();
-        }
-
-        // TILE CLASSES: bounded count, each affordance-bound or reserved-enabled
-        // (the law of verbs as a gate), no duplicates.
-        uint256 n = spec.tileClasses.length;
-        if (n > MAX_CUSTOM_TILE_CLASSES) revert TooManyTileClasses(n);
-        for (uint256 i; i < n; i++) {
-            uint8 b = uint8(spec.tileClasses[i]);
-            if (!TileTable.registerableClass(b)) revert UnboundTileClass(b);
-            for (uint256 j; j < i; j++) {
-                if (uint8(spec.tileClasses[j]) == b) revert DuplicateTileClass(b);
-            }
-        }
-    }
-
-    function _boundReward(int16 r) internal pure {
-        if (r > MAX_EVENT_REWARD || r < -MAX_EVENT_REWARD) revert BadReward(r);
-    }
+    /// The wager-integrity + law-of-verbs gate lives in ModeSpecLib.validate (below
+    /// this contract), NOT inline here: WorldCampaign registers mode worlds too and
+    /// must run the IDENTICAL gate, so the validation is a single shared library
+    /// function (one source of truth — no drift between registration surfaces). The
+    /// errors it reverts with are declared on THIS contract (above) so the selectors
+    /// are stable for callers/tests.
 
     // ---------------------------------------------------------------- views
     /// The full world bundle, for WorldCampaign-style consumers to run
@@ -451,6 +447,86 @@ contract WorldRegistry {
     }
 }
 
+/// @title ModeSpecLib — the ONE creator-ModeSpec validation gate (L2 step 4)
+/// @notice The wager-integrity + law-of-verbs gate for a creator ModeSpec, shared
+///         by BOTH registration surfaces — WorldRegistry.registerModeWorld (open
+///         era) and WorldCampaign.registerWorldMode (owner campaign). Kept as a
+///         free internal library so there is a SINGLE source of truth: the two
+///         contracts cannot drift on what a legal mode is. Reverts with errors
+///         declared on WorldRegistry so selectors stay stable for callers/tests.
+library ModeSpecLib {
+    /// Reverts on any unplayable-by-construction or out-of-bounds spec. `maxTicks`
+    /// is the trial/eval per-race tick budget the world runs at (EVENT_COUNT needs
+    /// a finite budget to tally against).
+    function validate(WorldRegistry.ModeSpec calldata spec, uint16 maxTicks) internal pure {
+        // WIN-CONDITION must be one of the three shipped selectors.
+        if (spec.winCondition > MS_WIN_EVENT_COUNT) {
+            revert WorldRegistry.BadWinCondition(spec.winCondition);
+        }
+
+        // CAR/ENTITY PARAMS: ELIMINATION needs 1..MAX_CAR_HP; every other mode must
+        // leave carHp 0 (an HP with no elimination rule is meaningless & would
+        // mis-derive the engine's dm branch).
+        if (spec.winCondition == MS_WIN_ELIMINATION) {
+            if (spec.carHp == 0 || spec.carHp > MS_MAX_CAR_HP) {
+                revert WorldRegistry.BadCarHp(spec.carHp);
+            }
+        } else {
+            if (spec.carHp != 0) revert WorldRegistry.BadCarHp(spec.carHp);
+        }
+
+        // EVENT-REWARD magnitudes bounded (both signs), CARRY's deliverReward too.
+        _boundReward(spec.smashReward);
+        _boundReward(spec.hitReward);
+        _boundReward(spec.hitPenalty);
+        _boundReward(spec.harvestReward);
+        _boundReward(spec.deliverReward);
+
+        // Harvest TIMER bounded (0 = engine default, allowed).
+        if (spec.ripenTicks > MS_MAX_RIPEN_TICKS) {
+            revert WorldRegistry.BadRipenTicks(spec.ripenTicks);
+        }
+
+        // WIN-CONDITION extra fields. EVENT_COUNT needs a finite tick budget to
+        // tally against and a valid tallied event class — bounded by MAX_EVENT_CLASS
+        // (EV_SMASH 0 / EV_HIT 1 / EV_HARVEST 2 / EV_DELIVER 3), NOT WIN_EVENT_COUNT
+        // (which is a win-condition value == 2 and would wrongly reject EV_DELIVER).
+        // Tallying EV_DELIVER requires the carry mechanic armed. Every other mode
+        // must leave the EVENT_COUNT fields inert so the spec reads unambiguously.
+        if (spec.winCondition == MS_WIN_EVENT_COUNT) {
+            if (maxTicks == 0) revert WorldRegistry.BadEventCount();
+            if (spec.winEventClass > MS_MAX_EVENT_CLASS) revert WorldRegistry.BadEventCount();
+            if (spec.winEventClass == MS_EV_DELIVER && !spec.carryEnabled) {
+                revert WorldRegistry.CarryRequired();
+            }
+        } else {
+            if (spec.winEventClass != 0 || spec.winEventTeam) revert WorldRegistry.BadEventCount();
+        }
+
+        // CARRY v1: a deliver reward with no carry mechanic is meaningless — the
+        // EV_DELIVER reward row can only fire when carryEnabled arms pickup/drop.
+        if (spec.deliverReward != 0 && !spec.carryEnabled) revert WorldRegistry.CarryRequired();
+
+        // TILE CLASSES: bounded count, each affordance-bound or reserved-enabled
+        // (the law of verbs as a gate), no duplicates.
+        uint256 n = spec.tileClasses.length;
+        if (n > MS_MAX_CUSTOM_TILE_CLASSES) revert WorldRegistry.TooManyTileClasses(n);
+        for (uint256 i; i < n; i++) {
+            uint8 b = uint8(spec.tileClasses[i]);
+            if (!TileTable.registerableClass(b)) revert WorldRegistry.UnboundTileClass(b);
+            for (uint256 j; j < i; j++) {
+                if (uint8(spec.tileClasses[j]) == b) revert WorldRegistry.DuplicateTileClass(b);
+            }
+        }
+    }
+
+    function _boundReward(int16 r) internal pure {
+        if (r > MS_MAX_EVENT_REWARD || r < -MS_MAX_EVENT_REWARD) {
+            revert WorldRegistry.BadReward(r);
+        }
+    }
+}
+
 /// @title ModeCfgLib — map a registered WorldRegistry.ModeSpec onto a RaceCfg
 /// @notice The one-line plumbing a race RUNNER uses to apply a world's creator
 ///         ModeSpec to the QRaceEngine.RaceCfg it is about to run (L2 step 4).
@@ -490,6 +566,11 @@ library ModeCfgLib {
         cfg.harvestRewardTeam = m.harvestTeam;
         // Harvest TIMER (0 -> engine DEFAULT_RIPEN_TICKS in buildMode).
         cfg.ripenTicks = m.ripenTicks;
+        // CARRY v1 (L2 step 4): mechanic gate + EV_DELIVER reward row. An all-zero
+        // spec leaves cfg.carryEnabled false / deliverReward 0 -> byte-exact no-op.
+        cfg.carryEnabled = m.carryEnabled;
+        cfg.deliverReward = m.deliverReward;
+        cfg.deliverRewardTeam = m.deliverTeam;
         return cfg;
     }
 }

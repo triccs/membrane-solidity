@@ -2,6 +2,7 @@
 pragma solidity ^0.8.26;
 
 import {QRaceEngine} from "./QRaceEngine.sol";
+import {WorldRegistry, ModeSpecLib, ModeCfgLib, MS_WIN_EVENT_COUNT} from "./WorldRegistry.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 interface IPetNFTView {
@@ -86,6 +87,11 @@ contract WorldCampaign {
         uint32 trialBarX10;
         uint16 trialDnf;
         uint16 trialMaxTicks; // 0 = engine default
+        // L2 step 4: the world's creator game-mode (all-zero for a world registered
+        // via registerWorld/registerWorldFull == FINISH_ORDER racing, byte-exact
+        // legacy). Set only by registerWorldMode; applied to every train/trial cfg
+        // via ModeCfgLib.applyMode (a zero spec is a no-op, so W1-W4 stay byte-exact).
+        WorldRegistry.ModeSpec mode;
     }
 
     uint32 public worldCount;
@@ -155,6 +161,29 @@ contract WorldCampaign {
         uint16 trialMaxTicks
     ) external onlyOwner returns (uint32 worldId) {
         return _register(rungTracks, trialTrack, rootable, trialBarX10, trialDnf, trialMaxTicks);
+    }
+
+    /// L2 step 4: register a world WITH a creator ModeSpec (arms ELIMINATION /
+    /// EVENT_COUNT / the CARRY verb). `m` is validated by the SAME law-of-verbs gate
+    /// WorldRegistry uses (ModeSpecLib.validate — one shared source, no drift) and
+    /// then frozen against the world (no setter; a re-register mints a new world).
+    /// `trialMaxTicks` is the tick budget the trial runs at and the budget the mode
+    /// gate validates against — an EVENT_COUNT world therefore requires a nonzero
+    /// trialMaxTicks (0 == engine default is rejected for EVENT_COUNT by construction).
+    /// The mode is applied to every train() and trial() RaceCfg via ModeCfgLib; a
+    /// zero spec is a no-op, so plain worlds stay byte-exact legacy racing.
+    function registerWorldMode(
+        uint256[] calldata rungTracks,
+        uint256 trialTrack,
+        bool rootable,
+        uint32 trialBarX10,
+        uint16 trialDnf,
+        uint16 trialMaxTicks,
+        WorldRegistry.ModeSpec calldata m
+    ) external onlyOwner returns (uint32 worldId) {
+        ModeSpecLib.validate(m, trialMaxTicks);
+        worldId = _register(rungTracks, trialTrack, rootable, trialBarX10, trialDnf, trialMaxTicks);
+        worlds[worldId].mode = m; // frozen creator mode
     }
 
     function _register(
@@ -282,6 +311,9 @@ contract WorldCampaign {
             unchecked {
                 cfg.seed = b.walk + (b.races + s) * 137;
             }
+            // L2 step 4: apply the world's creator mode (zero spec == no-op, so a
+            // plain FINISH_ORDER world trains byte-exact legacy).
+            cfg = ModeCfgLib.applyMode(cfg, w.mode);
             engine.runRace(msg.sender, ids, trk, cfg);
         }
         b.races += n;
@@ -304,6 +336,10 @@ contract WorldCampaign {
         uint8 kind = engine.brainKind(id);
         uint256[] memory ids = new uint256[](1);
         ids[0] = id;
+        // L2 step 4: an EVENT_COUNT world certifies on DELIVERIES (score-more-is-
+        // better), so the per-race score and the bar comparison INVERT vs a finish-
+        // time racing world. All other win conditions keep the exact legacy path.
+        bool eventCount = w.mode.winCondition == MS_WIN_EVENT_COUNT;
         uint32 total;
         uint32 seedBase;
         unchecked {
@@ -318,12 +354,21 @@ contract WorldCampaign {
             unchecked {
                 cfg.seed = seedBase + uint32(r * 977);
             }
+            cfg = ModeCfgLib.applyMode(cfg, w.mode);
             (, bool fin, uint16 steps) = engine.runRace(msg.sender, ids, w.trialTrack, cfg);
-            total += fin ? steps : w.trialDnf;
+            if (eventCount) {
+                // Delivery count for the bud car (ids[0]) via the CARRY readout the
+                // CarrySim harness uses; empty when the race did not arm carry.
+                (, uint16[] memory dv) = engine.getLastRaceCarry(msg.sender);
+                total += dv.length != 0 ? uint32(dv[0]) : 0;
+            } else {
+                total += fin ? steps : w.trialDnf;
+            }
         }
         meanX10 = total * 10 / uint32(TRIAL_RACES);
         b.trials++;
-        certified = meanX10 <= w.trialBarX10;
+        // EVENT_COUNT: deliveries >= bar; racing: finish-time mean <= bar.
+        certified = eventCount ? (meanX10 >= w.trialBarX10) : (meanX10 <= w.trialBarX10);
         if (certified) b.certified = true;
         emit Trial(msg.sender, worldId, slot, meanX10, certified);
     }

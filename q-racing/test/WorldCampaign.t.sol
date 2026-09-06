@@ -6,6 +6,7 @@ import {TrackManager} from "../src/TrackManager.sol";
 import {QRaceEngine} from "../src/QRaceEngine.sol";
 import {PetNFT} from "../src/PetNFT.sol";
 import {WorldCampaign, IPetNFTView} from "../src/WorldCampaign.sol";
+import {WorldRegistry} from "../src/WorldRegistry.sol";
 import {MockCDT} from "../src/MockCDT.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {TrackData} from "../script/TrackData.sol";
@@ -164,5 +165,125 @@ contract WorldCampaignTest is Test {
         vm.prank(alice);
         vm.expectRevert();         // MockCDT InsufficientAllowance
         wc.budFromPet(w1, 0, alicePet, 1);
+    }
+
+    // ======================================================================
+    //  L2 step 4: creator ModeSpec worlds + the CARRY verb (EVENT_COUNT)
+    // ======================================================================
+
+    uint8 constant WALL = 0x11;
+    uint8 constant ROAD = 0x10;
+    uint8 constant START = 0x18;
+    uint8 constant FIN = 0x14;
+    uint8 constant ITEM = 0x90;   // TileTable.PICKUP_ITEM
+    uint8 constant DEPOT = 0xA0;  // TileTable.BELT (deposit-on-route)
+
+    function _set(bytes memory t, uint256 w, uint256 x, uint256 y, uint8 b) internal pure {
+        t[y * w + x] = bytes1(b);
+    }
+
+    /// A tiny 1-wide carry corridor: START, ITEM, DEPOT, ITEM, FIN top->bottom
+    /// (3x6). Driving down auto-picks-up then auto-drops (EV_DELIVER). Trivial
+    /// enough that a lightly-trained tabular bud delivers through wc.train/trial.
+    function _corridor() internal returns (uint256 id) {
+        uint8 w = 3; uint8 h = 6;
+        bytes memory t = new bytes(uint256(w) * h);
+        for (uint256 i; i < t.length; i++) t[i] = bytes1(WALL);
+        _set(t, w, 1, 1, START);
+        _set(t, w, 1, 2, ITEM);
+        _set(t, w, 1, 3, DEPOT);
+        _set(t, w, 1, 4, ITEM);
+        _set(t, w, 1, 5, FIN);
+        id = tm.addTrack(w, h, t);
+    }
+
+    function _carryMode() internal pure returns (WorldRegistry.ModeSpec memory m) {
+        m.winCondition = 2;  // EVENT_COUNT
+        m.winEventClass = 3; // EV_DELIVER
+        m.carryEnabled = true;
+        m.deliverReward = 40;
+    }
+
+    /// Register an EVENT_COUNT carry world with a given trial bar; returns worldId.
+    function _carryWorld(uint32 bar) internal returns (uint32 world) {
+        uint256 r = _corridor();
+        uint256 tr = _corridor();
+        uint256[] memory rungs = new uint256[](1);
+        rungs[0] = r;
+        world = wc.registerWorldMode(rungs, tr, true, bar, 100, 44, _carryMode());
+    }
+
+    // -- registerWorldMode: owner-only, validated, frozen --------------------
+    function test_registerWorldMode_onlyOwner() public {
+        uint256[] memory rungs = new uint256[](1);
+        rungs[0] = rung;
+        vm.prank(address(0xBEEF));
+        vm.expectRevert(WorldCampaign.NotOwner.selector);
+        wc.registerWorldMode(rungs, trialTrack, true, 650, 100, 44, _carryMode());
+    }
+
+    /// registerWorldMode runs the SAME law-of-verbs gate as WorldRegistry: an
+    /// EV_DELIVER world with carry disarmed is rejected (one shared source).
+    function test_registerWorldMode_validation_revert() public {
+        uint256[] memory rungs = new uint256[](1);
+        rungs[0] = rung;
+        WorldRegistry.ModeSpec memory bad = _carryMode();
+        bad.carryEnabled = false; // EV_DELIVER win without the mechanic
+        vm.expectRevert(WorldRegistry.CarryRequired.selector);
+        wc.registerWorldMode(rungs, trialTrack, true, 650, 100, 44, bad);
+    }
+
+    /// The creator mode reaches the engine through wc.train/wc.trial: a
+    /// lightly-trained bud on the carry corridor actually DELIVERS (>0), and the
+    /// carry readout is populated (proving carryEnabled propagated end-to-end).
+    function test_carry_mode_reaches_engine_delivers() public {
+        uint32 world = _carryWorld(1 /* trivial bar */);
+        wc.budFromPet(world, 0, petId, 4242);
+        _raise(world, 0, 32); // cheap: 32 races on a 3x6 track
+        (uint32 mean, bool cert) = wc.trial(world, 0);
+        // deliveries happened -> positive mean (finish-time worlds could not
+        // produce this shape; a DNF would inflate, not this small positive count).
+        assertGt(mean, 0, "carry world produced deliveries through wc flows");
+        assertTrue(cert, "meanX10 >= bar(1) certifies");
+        // the carry readout is non-empty ONLY when carryEnabled reached the engine.
+        (uint16[] memory pk, uint16[] memory dv) = engine.getLastRaceCarry(address(this));
+        assertEq(dv.length, 1, "carry mechanic armed at the engine (per-car delivers)");
+        assertGt(pk[0], 0, "the bud picked items up");
+    }
+
+    /// EVENT_COUNT certification INVERTS the finish-time comparison: score >= bar
+    /// certifies (more deliveries is better), where a racing world uses <=. The
+    /// same trained bud certifies under a LOW bar and FAILS under a HIGH bar — the
+    /// opposite of finish-time, where a low score would pass a high bar.
+    function test_event_count_trial_inverts() public {
+        // LOW bar: trained deliveries clear it -> certified.
+        uint32 easy = _carryWorld(10);
+        wc.budFromPet(easy, 0, petId, 4242);
+        _raise(easy, 0, 32);
+        (uint32 meanEasy, bool certEasy) = wc.trial(easy, 0);
+        assertGt(meanEasy, 0);
+        assertTrue(certEasy, "score >= low bar certifies (EVENT_COUNT direction)");
+
+        // HIGH bar: the SAME modest delivery score is now BELOW the bar -> NOT
+        // certified. Under the legacy racing rule (meanX10 <= bar) this same low
+        // score WOULD pass — so a false here proves the inversion.
+        uint32 hard = _carryWorld(10_000);
+        wc.budFromPet(hard, 1, petId, 4242);
+        _raise(hard, 1, 32);
+        (uint32 meanHard, bool certHard) = wc.trial(hard, 1);
+        assertLt(meanHard, 10_000, "modest delivery score is well below the high bar");
+        assertFalse(certHard, "score < high bar does NOT certify (inverted vs racing)");
+    }
+
+    /// Regression: a plain racing world (registerWorld / zero ModeSpec) keeps the
+    /// EXACT legacy finish-time trial — applyMode is a no-op, certification stays
+    /// the <= direction. w1 was registered via registerWorld (no mode).
+    function test_regression_racing_world_trial_unchanged() public {
+        wc.budFromPet(w1, 0, petId, 4242);
+        _raise(w1, 0, 240);
+        (uint32 mean, bool cert) = wc.trial(w1, 0);
+        // finish-time semantics: a fast mean is BELOW the bar and certifies.
+        assertLe(mean, wc.TRIAL_BAR_X10(), "racing world still scores finish time");
+        assertTrue(cert, "racing certification is the legacy <= direction");
     }
 }
