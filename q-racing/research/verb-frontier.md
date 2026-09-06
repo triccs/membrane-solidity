@@ -225,3 +225,106 @@ free dm upgrade once RAM + S-DM coexist — measure with S-DM data per the memo)
 (2) the true positional/line-denial depth lives in dm, not racing (forward-shove
 can't overtake); (3) if a future arm shows seat-bias in simultaneous rams,
 escalate the index tie-break to the shipped seed-rotation primitive (#45).
+
+## MEASURED (2026-09-06, CARRY v1)
+
+CARRY/HAND-OFF built as a CONTACT pickup/drop verb (ZERO new actions) and measured
+(test/CarrySim.t.sol, a *Sim so the default suite excludes it; TABULAR movers — the
+holding bit lives in the tabular state hash; 8 rotating seeds/arm). VERDICT:
+**ADOPT** — the pickup->deliver loop CLOSES, the delivery half is a genuine LEARNED
+INTERNAL-STATE skill (the first in the game), and it is byte-exact when off. CARRY
+is the substrate CTF/delivery/Overcooked ride on as pure L2 config (EVENT_COUNT +
+winEventClass = EV_DELIVER).
+
+THE RULE (QRaceEngine.sol). carryEnabled arms a per-car CONTACT resolution in the
+post-move per-car loop (QRaceEngine.sol:2191, mirroring the PLOT harvest block, NOT
+the RAM pre-collision pass — carry redirects nothing, it just reads the entered
+cell): drive onto an ITEM tile (0x90) with EMPTY hands -> auto-PICKUP (car.carrying
+:= true, the item overlay cell cleared, pickups++); drive onto a DEPOSIT tile (0xA0,
+the BELT / "DEPOSIT-ON-ROUTE" tile the memo named) while HOLDING -> auto-DROP
+(carrying := false, delivers++, EV_DELIVER emitted). Both tiles are NON-BLOCKING
+road (the move is not reverted). v1 items do NOT respawn (finite-item delivery); the
+race-local item overlay is Sim.itemPresent (1 = un-picked), seeded by the SAME
+one-pass init scan the crate/plot overlays use and ONLY when carryEnabled (so an
+item tile on a non-carry race stays inert reserved road). Deposits need no overlay
+(infinite drop points).
+
+TILES (TileTable.sol:115/119). isPickupItem(0x90) + isDeposit(0xA0) added as the
+fireable/isPlot single-identity affordance rows. Both bytes were ALREADY reserved
+classes (reservedClass gap 0x50..0xC0), so speed()/movementBlocking/registerableClass
+were already correct (non-blocking road, WorldRegistry-registerable) and stay
+byte-exact — the two new rows only give the carry machinery its identity test. No
+WorldRegistry change (it gates on registerableClass, which already accepts both).
+
+INTERNAL-STATE SENSE / BUDGET SPEND. The "holding" bit is the FIRST internal-state
+sense (every prior sense is world-relative). Spend: ZERO new nibble-alphabet value,
+ZERO new NN/world channels, ONE tabular state-hash bit. (a) HOLDING BIT: raceStateHash
+ORs CARRY_HOLD_BIT = 1<<16 (QRaceEngine.sol:885) into the tabular key when carrying —
+stateHash uses only bits 0..15 (the 4 route nibbles), so bit 16 is the first free
+high bit and cleanly forks the policy: the SAME cell has two behaviours (route to
+items when empty, to the deposit when full). (b) ROUTE SENSE: REUSES the plot "work
+ahead" flag VALUE 7 (QRaceEngine.sol:944) — a carry world authors no plots, so 7 is
+unambiguous; it is lit on the cell ahead that is the AFFORDANCE-shaped target for
+THIS car's holding state (an un-picked item when empty, a deposit while holding). No
+new nibble value = the NN flag-decoder aliasing (flag 7 already collides in
+activeFromHash: COL_FLAGS + d*7 + 7) is not worsened. TABULAR ONLY in v1: the NN
+column decoder reads only the low nibbles, so a carried item is invisible to an NN
+brain — NN carry sense DEFERRED (needs a dedicated Tier-C column + the widened flag
+decoder; reserve ext bit 29 / col 57, per RAM's "reserve before spend"). The
+verb-frontier sketch reserved 2-3 channels (holding, item-type, teammate-adjacent);
+CARRY v1 spends ~0 of the shared bus and 1 tabular key bit. Item-type + PASS-to-
+teammate remain deferred (v1 needs only the holding bit, exactly as scoped).
+
+REWARD / WIN-CONDITION. EV_DELIVER = 3 (QRaceEngine.sol:710) routes through the
+generic eventReward seam alongside SMASH/HIT/HARVEST, folded in BOTH the NN and
+tabular applyQUpdates. Default payee = INDIVIDUAL (finding #47's default ruling);
+TEAM available as config for contested geometries. The EVENT_COUNT ranking is
+generalized to tally delivers when winEventClass == EV_DELIVER (QRaceEngine.sol:2282)
+— byte-exact for the shipped EV_HARVEST case — so delivery/CTF is a first-class win
+condition. Readout: getLastRaceCarry (QRaceEngine.sol:2878) exposes per-car
+pickups[] + delivers[] off the replay path (populated for eval races too, so a
+frozen policy's loop is measurable without a reward armed).
+
+MODE GATING (byte-exact bar, the shipped invariant). RaceCfg.carryEnabled (default
+false) -> ModeSpec.carryEnabled via buildMode (QRaceEngine.sol:782). Off => the
+item overlay is never allocated, the contact block and the route/holding sense are
+skipped, no EV_DELIVER folds, and the carry tiles degrade to inert reserved road.
+M-CAR3 confirms it: (a) a carry FIELD with carryEnabled OFF replays byte-IDENTICALLY
+to the SAME field with the item/deposit cells painted plain road (carry tiles ARE
+inert road when off); (b) carry off vs on on a carry-free corridor is replayHash-
+IDENTICAL (the pass is inert without carry tiles). The full default suite is
+byte-exact by construction (no default-suite test sets carryEnabled) and stays
+GREEN: 299/299 (43 suites, 0 failed).
+
+M-CAR1 (does the loop CLOSE?): single pet, 1-wide dead-end shuttle (deposit at the
+bay, 3 items down the lane, finish anchor at the dead end so descending toward items
+is +progress and the come-back is pulled by the +40 delivery). TRAINED (carry on +
+delivery reward): pickups 24 / delivers 24 over 8 races = the PERFECT loop, 3/3 items
+delivered EVERY race (8/8). UNTRAINED control: delivers 6. The gate (trained delivers
+> control) is MET. WHICH-HALF DIAGNOSIS (the requested finding), made concrete by a
+third arm — NO-SIGNAL (carry mechanic ON but deliverReward 0 during training):
+pickups 6 / delivers **0**. So without the reward+holding signal the pet still PICKS
+UP (incidental to driving — the pickup half is free) but NEVER DELIVERS: the delivery
+half is the genuinely LEARNED internal-state skill (redirect toward the deposit once
+holding), and it starves exactly when the holding sense has nothing to optimize
+against. This is the game's first skill that is impossible without an internal-state
+sense — pickup rides on movement, delivery does not.
+
+M-CAR2 (division of labor): 2 pets, INDIVIDUAL credit (#47 default), two dead-end
+item lanes + one shared central deposit, symmetric finish anchor (no lane bias),
+adjacent starts (the #41 "do adjacent pets split?" test). Result: BOTH pets fully
+productive (delivers 7 / 7) with OPPOSITE dominant lanes (car0 right lane 134 vs 111
+ticks, car1 left lane 165 vs 21 ticks) -> laneOwnership = YES. Division of labor
+EMERGES under individual credit on this blocking-lane geometry (consistent with #41
+lane ownership; #47's individual-default holds — no free-rider collapse because the
+1-wide lanes structurally forbid pile-up). Informative, not gating.
+
+M-CAR3 (regression): all three replayHashes identical (see MODE GATING above). Zero
+regression when off.
+
+GATE (loop closes / zero regression when off; M-CAR2 informative): ALL MET -> CARRY
+v1 SHIPS mode-gated off. FOLLOW-UPS: (1) NN carry sense (dedicated Tier-C holding
+column + widened flag decoder — a QBrainLib change) so NN brains can play carry
+worlds; (2) item-type sense channel + PASS-to-teammate (the one possible new CARRY
+action) when a world needs them; (3) TANDEM-CARRY (Tier-3) remains the deferred
+deep-coop prototype behind a "ready-to-lift" tile glow.

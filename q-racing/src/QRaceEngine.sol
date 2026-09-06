@@ -204,6 +204,16 @@ contract QRaceEngine {
     /// Sim.plotTendTick, seeded once per race exactly as the crate overlay is;
     /// authored nowhere in existing tracks, so every legacy replay is byte-exact.
     function isPlot(uint8 b) internal pure returns (bool) { return TileTable.isPlot(b); }
+    /// CARRY v1 (research/verb-frontier.md, the co-op sweep's #1 verb): the CONTACT
+    /// pickup/drop affordances. An item tile (0x90) with EMPTY hands auto-picks-up;
+    /// a deposit tile (0xA0, the "DEPOSIT-ON-ROUTE belt") while HOLDING auto-drops
+    /// + emits EV_DELIVER. ZERO new actions (drive-onto contact, the harvest/P2
+    /// pattern). Both are non-blocking road (reservedClass), authored nowhere in
+    /// existing tracks, and only read when a race arms carryEnabled — so every
+    /// legacy replay is byte-exact. The "holding" bit is the FIRST internal-state
+    /// sense (all prior senses are world-relative); see raceStateHash CARRY_HOLD_BIT.
+    function isPickupItem(uint8 b) internal pure returns (bool) { return TileTable.isPickupItem(b); }
+    function isDeposit(uint8 b) internal pure returns (bool) { return TileTable.isDeposit(b); }
     // Plot STATE-MACHINE states (Sim.plotState byte per cell). RIPE is DERIVED
     // (lazy), never stored: a tended plot reads ripe once mode.ripenTicks ticks
     // have elapsed since plotTendTick (plotStateAt) — no per-tick cell scan, the
@@ -320,6 +330,12 @@ contract QRaceEngine {
         // Off the replay path (does not touch replayHash/pbp). Read via
         // getLastRaceRams.
         uint16[] rams;
+        // CARRY v1 readout (research/verb-frontier.md): per-car cumulative pickups
+        // and deliveries. Populated only when the stored race ran carryEnabled;
+        // empty otherwise. Off the replay path. Read via getLastRaceCarry. Pickups
+        // and delivers together diagnose which loop half a brain learned.
+        uint16[] pickups;
+        uint16[] delivers;
     }
     mapping(address => LastRace) internal lastRace;
 
@@ -523,6 +539,22 @@ contract QRaceEngine {
         // reads nothing. Appended LAST (after histHarvest) so every
         // writeSnapshot / cacheFind assembly offset (all <= 0x2e0) stays valid.
         uint16 rams;
+        // CARRY v1 (research/verb-frontier.md). All zero/empty unless a race arms
+        // carryEnabled, so every legacy / crate / dm / harvest path is byte-exact.
+        // Appended AFTER rams so every writeSnapshot / cacheFind assembly offset
+        // (all <= 0x2e0) stays valid. `carrying` is the persistent INTERNAL STATE
+        // (the holding bit — survives across ticks); `delivered` is the per-tick
+        // drop flag (reset beside crateSmash/harvested, drives histDeliver + the
+        // reused replay bit3). pickups/delivers are cumulative loop-diagnosis
+        // readouts (pickup happens by driving; delivery needs the holding sense to
+        // redirect — so pickups>0 & delivers==0 pinpoints a starved delivery half).
+        bool carrying;
+        bool delivered;
+        uint16 pickups;
+        uint16 delivers;
+        // INDIVIDUAL deliver credit: per-step flag, 1 = this car delivered that
+        // tick. Allocated only when deliverReward != 0; empty (byte-exact) else.
+        uint8[] histDeliver;
     }
 
     struct RaceCfg {
@@ -638,6 +670,20 @@ contract QRaceEngine {
         // mode: the shove deals no damage; shove-into-hazard damage is a deferred
         // deathmatch follow-up. Kind-agnostic (tabular and NN).
         bool ramEnabled;
+        // CARRY v1 (research/verb-frontier.md). All additive with zero/false =
+        // legacy byte-exact (the shipped invariant): a non-carry race allocates and
+        // reads nothing, and buildMode maps these 1:1 into the ModeSpec CARRY rows.
+        // carryEnabled is the MECHANIC gate (arms the pickup/drop contact machinery
+        // + the item overlay + the holding sense — like dmHp gates the fire mechanic
+        // independent of hitReward), so pickups/drops/carrying update even in a
+        // reward-free eval race. deliverReward is the SEPARATE credit (folded only
+        // in training, like hitReward); deliverRewardTeam selects the payee, default
+        // false = INDIVIDUAL credit (the finding-#47 default ruling). Unlocks
+        // CTF/delivery/Overcooked as pure L2 config (EVENT_COUNT + winEventClass =
+        // EV_DELIVER). Kind-agnostic mechanic; the SENSE is tabular-only in v1.
+        bool carryEnabled;
+        int16 deliverReward;
+        bool deliverRewardTeam;
     }
 
     // ================= L2 MODE SPEC (step 2a: deathmatch as data) =============
@@ -661,6 +707,7 @@ contract QRaceEngine {
     uint8 internal constant EV_SMASH = 0;   // event class: fire/contact removed a crate
     uint8 internal constant EV_HIT = 1;     // event class: fire hit a rival car (dm)
     uint8 internal constant EV_HARVEST = 2; // L2 step 2b: CONTACT harvested a ripe plot
+    uint8 internal constant EV_DELIVER = 3; // CARRY v1: CONTACT dropped a carried item on a deposit
     uint8 internal constant PAYEE_ACTOR = 0; // reward paid to the acting car only
     uint8 internal constant PAYEE_TEAM = 1;  // reward paid to every car per tick-event
 
@@ -691,6 +738,12 @@ contract QRaceEngine {
         // (MOVE-into-occupied -> SHOVE) delivery geometry stays engine truth; this
         // flag only decides WHETHER it applies. false = byte-exact legacy.
         bool ramEnabled;     // <- cfg.ramEnabled
+        // CARRY v1 (research/verb-frontier.md). carryEnabled arms the pickup/drop
+        // CONTACT machinery + item overlay + holding sense; deliverReward/payee is
+        // the EV_DELIVER event-reward row (amount 0 = DISARMED, byte-exact, like
+        // SMASH/HIT/HARVEST). Default false/0 = legacy byte-exact.
+        bool carryEnabled;                       // <- cfg.carryEnabled
+        int16 deliverReward; uint8 deliverPayee; // EV_DELIVER (<- deliverReward/deliverRewardTeam)
     }
 
     /// Derive the per-race ModeSpec from RaceCfg (L2 step 2a). Every value maps
@@ -725,6 +778,10 @@ contract QRaceEngine {
         m.harvestPayee = cfg.harvestRewardTeam ? PAYEE_TEAM : PAYEE_ACTOR;
         // RAM / SHOVE: pass the toggle straight through (1:1, no derivation).
         m.ramEnabled = cfg.ramEnabled;
+        // CARRY v1: mechanic gate + EV_DELIVER reward row, 1:1 from cfg.
+        m.carryEnabled = cfg.carryEnabled;
+        m.deliverReward = cfg.deliverReward;
+        m.deliverPayee = cfg.deliverRewardTeam ? PAYEE_TEAM : PAYEE_ACTOR;
     }
 
     struct Sim {
@@ -776,6 +833,19 @@ contract QRaceEngine {
         // ANY car that tick. Empty unless harvestReward != 0 && TEAM payee — the
         // exact shape of smashPerTick. Step index i in applyQUpdates == tick i.
         uint16[] harvestPerTick;
+        // CARRY v1 (research/verb-frontier.md): the race-local ITEM overlay, one
+        // byte per cell (1 = an un-picked item still on this pickup tile, 0 =
+        // none/picked). Seeded by the same O(cells) init scan the crate/plot
+        // overlays use, but ONLY when carryEnabled (an item tile on a non-carry
+        // race stays inert reserved road). Mutated to 0 on PICKUP; v1 items do NOT
+        // respawn (finite-item delivery mode). EMPTY (length 0) for carry-free /
+        // non-carry races, making every carry path a no-op = byte-exact. The
+        // storage tile grid is NEVER mutated; fresh per runRace (Sim is memory).
+        bytes itemPresent;
+        // TEAM deliver credit only: deliverPerTick[tick] = deliveries by ANY car
+        // that tick. Empty unless deliverReward != 0 && TEAM payee — the exact
+        // shape of harvestPerTick. Step index i in applyQUpdates == tick i.
+        uint16[] deliverPerTick;
     }
 
     /// L2 step 2b: the DERIVED plot state at a cell (lazy RIPE, no per-tick scan).
@@ -800,6 +870,19 @@ contract QRaceEngine {
     function plotActionable(uint8 st) internal pure returns (bool) {
         return st == P_UNTENDED || st == P_RIPE;
     }
+
+    /// CARRY v1 holding-bit sense (research/verb-frontier.md). The FIRST
+    /// internal-state sense channel (all others are world-relative). stateHash /
+    /// raceStateHash use only the 16 low bits (4 route nibbles); bit 16 is the first
+    /// free high bit, so setting it distinguishes the "holding" tabular state from
+    /// the empty-handed one WITHOUT touching any route nibble. Read/set only when
+    /// carryEnabled, so every non-carry state hash is byte-exact. TABULAR only: the
+    /// tabular Q-key is the raw uint32, so bit 16 cleanly forks the policy; the NN
+    /// column decoder (activeFromHash) reads only the low nibbles, so a carried
+    /// item is invisible to an NN brain in v1 (NN carry sense DEFERRED — it needs a
+    /// dedicated Tier-C column + the widened flag decoder; reserve ext bit 29 / col
+    /// 57 per the RAM "reserve before spend" precedent).
+    uint32 internal constant CARRY_HOLD_BIT = uint32(1) << 16;
 
     /// D12: the in-race observation — stateHash plus, when cfg.opponentSense,
     /// live unfinished cars overriding their cell's flag with 5. Wall/OOB dirs
@@ -844,6 +927,37 @@ contract QRaceEngine {
                     key = (key & ~(uint32(0xF) << uint32(i * 4))) | (uint32(7) << uint32(i * 4));
                 }
             }
+        }
+        // CARRY v1 ROUTE SENSE + HOLDING BIT (research/verb-frontier.md). REUSE the
+        // plot "work ahead" flag value 7 (NOT a new nibble value — "reuse before
+        // spend", and a carry world authors no plots so 7 is unambiguous), lit on a
+        // cell ahead that is the AFFORDANCE-shaped target for THIS car's holding
+        // state: an un-picked item when empty-handed, a deposit while holding. The
+        // action is identical either way ("drive onto the lit tile"); the CARRY_HOLD
+        // bit below is what makes the two loop halves distinguishable — the pet must
+        // route toward items when empty and toward a deposit when full even when no
+        // target is directly ahead, which is exactly why the holding sense is
+        // load-bearing (the first INTERNAL-STATE skill). Placed after the plot flip
+        // and before the opponent overlay so a rival ON the target still wins the
+        // cell (flag 5). Gated on carryEnabled -> byte-exact off; no-op on carry-
+        // free tracks. TABULAR sense only (see CARRY_HOLD_BIT; NN carry deferred).
+        if (s.mode.carryEnabled) {
+            bool holding = car.carrying;
+            for (uint256 i; i < 4; i++) {
+                (int32 dx, int32 dy) = dirDelta(i);
+                int32 tx = car.x + dx * int32(uint32(car.speed));
+                int32 ty = car.y + dy * int32(uint32(car.speed));
+                if (!inBounds(s.trk, tx, ty)) continue;
+                uint256 cell = uint256(int256(ty)) * s.trk.w + uint256(int256(tx));
+                uint8 cb = uint8(s.trk.tiles[cell]);
+                bool target = holding
+                    ? isDeposit(cb)
+                    : (isPickupItem(cb) && s.itemPresent.length != 0 && uint8(s.itemPresent[cell]) != 0);
+                if (target) {
+                    key = (key & ~(uint32(0xF) << uint32(i * 4))) | (uint32(7) << uint32(i * 4));
+                }
+            }
+            if (holding) key |= CARRY_HOLD_BIT; // the internal-state sense
         }
         if (!s.cfg.opponentSense) return key;
         for (uint256 i; i < 4; i++) {
@@ -1770,6 +1884,7 @@ contract QRaceEngine {
             car.hitWall = false; // reset_car_state_for_tick
             car.crateSmash = false;
             car.harvested = false; // L2 step 2b per-tick harvest flag
+            car.delivered = false; // CARRY v1 per-tick deposit flag
             car.hitDealt = false; // deathmatch per-tick fire-hit flag
             car.dmDodge = false;  // S-DM2 per-tick dodge flag
             car.defTick = 0;      // S-DM2 per-tick defensive-credit code
@@ -2064,6 +2179,36 @@ contract QRaceEngine {
                     }
                 }
             }
+            // CARRY v1 CONTACT (research/verb-frontier.md): the pickup/drop
+            // resolution, applied when a car ENTERS a new cell (same position-
+            // changed gate as PLOT — a camped car does not re-trigger). ZERO new
+            // action: drive onto an item tile with EMPTY hands -> auto-pickup; drive
+            // onto a deposit tile while HOLDING -> auto-drop + EV_DELIVER. Non-
+            // blocking (nxA/nyA NOT reverted; both tiles are road). Gated on
+            // carryEnabled (itemPresent allocated only then), so every legacy / plot
+            // / dm path is byte-exact. Item and deposit tiles are disjoint bytes,
+            // mutually exclusive with plots, so order vs the plot block is moot.
+            if (s.mode.carryEnabled && (nxA[i] != car.x || nyA[i] != car.y)) {
+                uint256 ccell = uint256(int256(nyA[i])) * s.trk.w + uint256(int256(nxA[i]));
+                uint8 cb = uint8(s.trk.tiles[ccell]);
+                if (!car.carrying && isPickupItem(cb)
+                        && s.itemPresent.length != 0 && uint8(s.itemPresent[ccell]) != 0) {
+                    car.carrying = true;             // PICKUP: empty hands -> holding
+                    s.itemPresent[ccell] = 0;        // item consumed (v1 = no respawn)
+                    car.pickups++;
+                } else if (car.carrying && isDeposit(cb)) {
+                    car.carrying = false;            // DROP: holding -> empty hands
+                    car.delivered = true;            // -> histDeliver (individual credit)
+                    car.delivers++;                  // cumulative (EVENT_COUNT readout)
+                    // Reuse the crate replay bit3 for the DELIVER event on a carry-
+                    // only track (no crate smashes / plot harvests, so bit3 ==
+                    // deliver — writeSnapshot needs no new offset).
+                    if (s.crateIntact.length == 0 && s.plotState.length == 0) car.crateSmash = true;
+                    // TEAM deliver credit: count this tick's deliveries (no-op unless
+                    // the TEAM payee armed deliverPerTick).
+                    if (s.deliverPerTick.length != 0) s.deliverPerTick[s.tick]++;
+                }
+            }
             // S-DM2 knife-edge knob: when dmStunNoHist, a stun tick records NO
             // history (the dodge column is not back-pressed by the hit taken while
             // stunned). Default (false) records it as a dodge step. Only ever true
@@ -2094,6 +2239,10 @@ contract QRaceEngine {
                 // harvested this tick. histHarvest is only allocated when
                 // harvestReward != 0, so this no-ops on every other path.
                 if (car.histHarvest.length != 0) car.histHarvest[car.histLen] = car.harvested ? 1 : 0;
+                // CARRY v1 INDIVIDUAL deliver credit: record whether THIS car
+                // delivered this tick. histDeliver is only allocated when
+                // deliverReward != 0, so this no-ops on every other path.
+                if (car.histDeliver.length != 0) car.histDeliver[car.histLen] = car.delivered ? 1 : 0;
                 car.histLen++;
             }
             car.hitWall = hitWall;
@@ -2126,13 +2275,19 @@ contract QRaceEngine {
         // scoring interpretation over these per-car counts; a first-class teams[]
         // split is the reserved CAR/ENTITY PARAMS table, out of 2b scope.)
         if (s.mode.winCondition == WIN_EVENT_COUNT) {
+            // The tallied event depends on winEventClass: harvests for EV_HARVEST
+            // (byte-exact — the only shipped EVENT_COUNT class), delivers for the
+            // CARRY v1 EV_DELIVER delivery/CTF mode.
+            uint16[] memory tally = new uint16[](n);
+            bool deliverWin = s.mode.winEventClass == EV_DELIVER;
+            for (uint256 i; i < n; i++) tally[i] = deliverWin ? s.cars[i].delivers : s.cars[i].harvests;
             uint256 f;
             for (uint256 i; i < n; i++) {
                 uint256 p = f;
                 while (p > 0) {
                     uint256 q = order[p - 1];
-                    bool goesAfter = s.cars[q].harvests < s.cars[i].harvests
-                        || (s.cars[q].harvests == s.cars[i].harvests && tie[q] > tie[i]);
+                    bool goesAfter = tally[q] < tally[i]
+                        || (tally[q] == tally[i] && tie[q] > tie[i]);
                     if (!goesAfter) break;
                     order[p] = order[p - 1];
                     p--;
@@ -2237,8 +2392,10 @@ contract QRaceEngine {
             amt = int256(s.mode.smashReward); payee = s.mode.smashPayee; hist = car.histCrate; team = s.smashPerTick;
         } else if (ev == EV_HIT) {
             amt = int256(s.mode.hitReward); payee = s.mode.hitPayee; hist = car.histHit; // team stays empty (ACTOR-only)
-        } else { // EV_HARVEST (L2 step 2b): plot harvest credit, TEAM per finding #41
+        } else if (ev == EV_HARVEST) { // L2 step 2b: plot harvest credit, TEAM per finding #41
             amt = int256(s.mode.harvestReward); payee = s.mode.harvestPayee; hist = car.histHarvest; team = s.harvestPerTick;
+        } else { // EV_DELIVER (CARRY v1): drop-on-deposit credit, INDIVIDUAL per finding #47
+            amt = int256(s.mode.deliverReward); payee = s.mode.deliverPayee; hist = car.histDeliver; team = s.deliverPerTick;
         }
         if (amt == 0) return 0;
         if (payee == PAYEE_TEAM) {
@@ -2318,6 +2475,7 @@ contract QRaceEngine {
                     reward += eventReward(s, car, i, EV_SMASH);   // race-scoped crate credit
                     reward += eventReward(s, car, i, EV_HIT);     // deathmatch hit credit
                     reward += eventReward(s, car, i, EV_HARVEST); // L2 step 2b plot harvest credit
+                    reward += eventReward(s, car, i, EV_DELIVER); // CARRY v1 deposit credit
                     reward += defCredit(car, s.mode, i);          // S-DM2 dodge/took-hit credit
                     uint256[] memory active = QBrainLib.activeFrom(car.histHash[i], car.histExt[i]);
                     uint256[] memory nextActive =
@@ -2346,6 +2504,7 @@ contract QRaceEngine {
                 reward += eventReward(s, car, i, EV_SMASH);   // race-scoped crate credit
                 reward += eventReward(s, car, i, EV_HIT);     // deathmatch hit credit
                 reward += eventReward(s, car, i, EV_HARVEST); // L2 step 2b plot harvest credit
+                reward += eventReward(s, car, i, EV_DELIVER); // CARRY v1 deposit credit
 
                 uint256 wcur = qTable[car.id][hash]; // Lever 2: single SLOAD (value + seen)
                 int8[4] memory q = (wcur & Q_SEEN_BIT != 0) ? _unpackQ(wcur) : emptyQ(); // storage-first (contract.rs:2022)
@@ -2420,10 +2579,13 @@ contract QRaceEngine {
             uint256 tn = tiles.length;
             bool hasCrate;
             bool hasPlot;
+            bool hasItem;
+            bool carry = s.mode.carryEnabled; // item detection is inert unless armed
             for (uint256 i; i < tn; i++) {
                 uint8 b = uint8(tiles[i]);
                 if (isCrate(b)) hasCrate = true;
                 else if (isPlot(b)) hasPlot = true;
+                else if (carry && isPickupItem(b)) hasItem = true;
             }
             if (hasCrate) {
                 bytes memory ov = new bytes(tn);
@@ -2433,6 +2595,15 @@ contract QRaceEngine {
             if (hasPlot) {
                 s.plotState = new bytes(tn);            // all P_UNTENDED
                 s.plotTendTick = new uint16[](tn);
+            }
+            // CARRY v1: seed the item overlay (1 = un-picked item) only when carry
+            // is armed AND the track places items; deposit tiles need no overlay
+            // (infinite drop points). Merged into this single scan so a carry race
+            // still pays only one full-grid pass.
+            if (hasItem) {
+                bytes memory iv = new bytes(tn);
+                for (uint256 i; i < tn; i++) { if (isPickupItem(uint8(tiles[i]))) iv[i] = 0x01; }
+                s.itemPresent = iv;
             }
         }
 
@@ -2483,6 +2654,9 @@ contract QRaceEngine {
             // L2 step 2b INDIVIDUAL harvest credit history: only when the
             // EV_HARVEST reward is armed (plot track), else nothing allocated.
             if (s.mode.harvestReward != 0) car.histHarvest = new uint8[](s.cfg.maxTicks);
+            // CARRY v1 INDIVIDUAL deliver credit history: only when the EV_DELIVER
+            // reward is armed (a carry-reward race), else nothing allocated.
+            if (s.mode.deliverReward != 0) car.histDeliver = new uint8[](s.cfg.maxTicks);
             car.cacheHash = new uint32[](s.cfg.maxTicks * 2);
             car.cacheQ = new int8[4][](s.cfg.maxTicks * 2);
             car.rpsLastOpp = s.cfg.duelGame == 1 ? 8 : 3;   // no duel history yet (D17: Blotto start state is 8)
@@ -2525,6 +2699,12 @@ contract QRaceEngine {
         // EV_HARVEST reward is armed AND its payee is TEAM (the finding-#41 mode).
         if (s.mode.harvestReward != 0 && s.mode.harvestPayee == PAYEE_TEAM) {
             s.harvestPerTick = new uint16[](uint256(s.cfg.maxTicks) + 1);
+        }
+        // CARRY v1 TEAM deliver counter (see Sim.deliverPerTick): only when the
+        // EV_DELIVER reward is armed AND its payee is TEAM. maxTicks+1 covers the
+        // final tick index; the legacy/individual paths allocate nothing.
+        if (s.mode.deliverReward != 0 && s.mode.deliverPayee == PAYEE_TEAM) {
+            s.deliverPerTick = new uint16[](uint256(s.cfg.maxTicks) + 1);
         }
         writeSnapshot(s);
 
@@ -2611,6 +2791,17 @@ contract QRaceEngine {
             for (uint256 i; i < n; i++) ramArr[i] = s.cars[i].rams;
             lr.rams = ramArr;
         }
+        // CARRY v1 readout: per-car pickups + delivers, only when the mechanic ran.
+        // Off the replay/pbp path, so replayHash is unaffected and every non-carry
+        // race skips it entirely (empty). Populated for eval races too (no reward
+        // needed) so the loop can be measured on a frozen policy.
+        if (s.mode.carryEnabled) {
+            uint16[] memory pk = new uint16[](n);
+            uint16[] memory dv = new uint16[](n);
+            for (uint256 i; i < n; i++) { pk[i] = s.cars[i].pickups; dv[i] = s.cars[i].delivers; }
+            lr.pickups = pk;
+            lr.delivers = dv;
+        }
     }
 
     /// Byte-exact assembly of the obvious loop (3 bounds-checked bytes1
@@ -2680,6 +2871,16 @@ contract QRaceEngine {
     /// stored race. Empty unless the stored race ran with cfg.ramEnabled.
     function getLastRaceRams(address player) external view returns (uint16[] memory rams) {
         return lastRace[player].rams;
+    }
+
+    /// CARRY v1 readout (research/verb-frontier.md): per-car pickups and delivers
+    /// for the stored race. Empty unless the stored race ran with cfg.carryEnabled.
+    function getLastRaceCarry(address player)
+        external view
+        returns (uint16[] memory pickups, uint16[] memory delivers)
+    {
+        LastRace storage lr = lastRace[player];
+        return (lr.pickups, lr.delivers);
     }
 
     /// Port of the Rust `ResetQ { car_id }` handler (contract.rs:282-296):
