@@ -164,3 +164,103 @@ Run: `FOUNDRY_PROFILE=sims forge test --match-contract DeathmatchSim -vv`
 (test/DeathmatchSim.t.sol). Engine seam: src/QRaceEngine.sol
 (coneTargetDm, the dmMode branches in legalMask9 / nnObserve /
 simulateTick fire path, hitCredit, getLastRaceDm).
+
+## MEASURED (2026-09-05, M-DM1b engagement curriculum)
+
+The named gate from #42 — teach a kind-3 pet to FIRE AT BARE CARS, then re-run
+the TTK ladder. New harness test/DeathmatchCurrSim.t.sol (a *Sim.t.sol so the
+default suite still excludes it). NO engine change — dmHp=0 stays byte-exact;
+full default suite green (see run note). One correction to the #42 mental model
+found in the seam first: a FIRE is a COMPOSITE move-and-fire (actions 4-7 fire on
+the pre-move heading THEN move; "firing is never a lost tick", src line ~1378).
+So firing does NOT desync alignment — the #42 under-firing is purely that the
+crate-trained fire columns lose the 9-wide argmax to plain movement when a bare
+car (not a crate) is in the cone.
+
+Apparatus: one movement star raised, promoted+crate-fire-trained ONCE into BASE
+(the shipped phase-a end state), then CLONED (getNNBrain/setNNBrainWeights) per
+arm so only the dm-engagement geometry differs. Eval = the #42 OPEN/COVER/MAZE
+pens vs the pristine passive star, 8 rotating seeds, window 20 (so numbers
+compare). Propensity = fires / same-row(in-cone) ticks. A plain-track
+before/after movement check (meanX10 vs the star; #42 lacked one) was added.
+
+M-DM1b PROPENSITY by arm (OPEN eval; star ref meanX10 mini/pool0 = 218/438):
+  ARM                              OPEN prop%  OPEN hits/100  COVER prop%  move pool0
+  A baseline (OPEN-pen dm 800)       15% (6/40)      3            8%        490  DEGRADED
+  B corridor-only (2-wide chan 800)   n/a (aligned 0) 5           n/a        561  WRECKED
+  C staged (corridor 400 -> OPEN 400) 15% (6/40)      3            8%        410  preserved
+  D bootcamp (6-car 4-wide chan 800) 115% (46/40)    28           58%        457  -4% (mild)
+The control (A) re-derives #42 EXACTLY (6/40 = 15%). Only ARM D — the DENSE-
+TARGET bootcamp (a 6-car channel so the cone is rarely empty) — clears the 50%
+gate, and clears it to the MECHANIC CEILING: hits/100=28 vs #42's derived ~25.
+Corridor-alone (B) WRECKED movement (pool0 561, +28%) and desynced so badly the
+cars never share a row in eval (aligned=0). Staging corridor->OPEN (C) preserved
+movement but the OPEN finish stage ERASED the corridor gains back to the 15%
+basin. hits/100 is the clean headline (prop% >100% is an artifact: with slightly
+perturbed movement the shooter also catches forward-cone shots, so fires can
+exceed same-row ticks).
+
+MOVEMENT-PRESERVATION check: masked strafe-fire training (nnTrainMask 0x0F0) is
+NOT movement-neutral even though promote freezes columns 0-3 — the fire-column
+gradients perturb the SHARED MLP hidden layer, so plain-track pace drifts. The
+drift scales with how movement-like the fire signal is: corridor forward-chase
+(fire+move-down heavily reinforced) is worst (+28%), OPEN perpendicular sparring
+barely moves it (C even got faster), the crowded bootcamp is mild (+4%, all pets
+still finish). D's gate verdict: propensity CLEARED decisively, movement mildly
+taxed (~4%, not wrecked) — the unavoidable cost of the transfer.
+
+M-DM2 TTK (winner = ARM D bootcamp shooter). A 24-tall pen lets the target
+ESCAPE by finishing before hp>~9 worth of hits land, so TTK was swept in a TALL
+(80) pen. Two readings:
+  M-DM2a ASYMMETRIC (shooter vs passive aligned star) — the achievable curve:
+    OPEN  TTK ~= 1.0 * hp   (hp 4/8/12/16/24/32 -> elim tick 4/8/12/16/24/32)
+    COVER TTK ~= 2.0 * hp   (hp 4/8/12/16/24/32 -> elim tick 7/15/23/31/47/63)
+  Against an aligned target the shooter fires ~every tick (1 hp/tick); COVER
+  roughly DOUBLES TTK (hurdles block ~half the shots) — cover now RESOLVES.
+  M-DM2b SYMMETRIC duel (BOTH cars the trained policy — the real mode):
+    0/8 resolved at EVERY hp (4..32), each car lands ~1 hit per match.
+  Two trained shooters DISENGAGE after the opening exchange (mirror desync), so
+  the real 1v1 STALEMATES — #42's "opening hit OR stalemate" returns, now from
+  mutual disengagement, not under-firing.
+
+M-DM3 cover delta (winner, real fire volume): OPEN hits/100=40 vs COVER 27 — a
+clean ~33% reduction (and ~2x TTK in M-DM2a). Cover is now a REAL, measurable
+meta, exactly as the memo predicted once the shooter reliably engages.
+
+M-DM5 verdict refresh: dodge/parry STILL NOT warranted. The trigger is "TTK too
+low / hits land too easily." In the REAL (symmetric) mode hits do NOT land easily
+— the fight does not resolve AT ALL. A defensive verb would make a non-resolving
+fight strictly worse. The mechanic CAN kill (asymmetric TTK proves it), but the
+POLICY, not the HP, is the bottleneck.
+
+Recommended hp (conditional): from the achievable asymmetric curve, hp ~= 24-32
+lands the 30-80 band across both pens (hp=32 -> OPEN 32 / COVER 63; hp=24 ->
+OPEN 24 / COVER 47). This becomes actionable ONLY once symmetric engagement is
+solved.
+
+### Laws
+
+- **DENSITY, not incentive or line-geometry, transfers fire-at-car.** #42 already
+  showed reward (8->20) and budget (800->1600) do not move propensity. This adds:
+  a single sparring partner does not either — even in a dense corridor where it
+  sits on the driving line. What worked was a CROWDED arena (many rivals in-cone
+  at once). Crate-fire generalizes to bare cars only when the cone is almost
+  never empty during training.
+- **The last dense stage wins.** An OPEN-sparring finish (C) erased the corridor's
+  gains and regressed to the 15% basin. Propensity is set by the dominant/last
+  engagement geometry, so the dense stage must be last (or the whole run).
+- **Masked verb-training is not free of the frozen skill.** Strafe-fire gradients
+  leak through the shared hidden layer and tax plain-track movement in proportion
+  to how movement-like the fire signal is (chase +28%, crowd +4%, perpendicular
+  ~0). Keep dm curricula perpendicular/crowded, not single-file chase.
+- **Propensity != engagement.** Fixing fire-at-car (vs a mover) does NOT fix a
+  1v1: two mirror shooters disengage after the opening shot. The next gate is
+  SUSTAINED MUTUAL ENGAGEMENT — candidates: a no-finish ARENA (remove the race
+  incentive that pulls duelists apart), shooter-vs-shooter dm-training (both
+  firing, so holding the lock is rewarded), or a bounded pen they cannot escape.
+  Only after that is the hp recommendation (24-32) worth committing.
+
+Run: `FOUNDRY_PROFILE=sims forge test --match-contract DeathmatchCurrSim -vv`
+(test/DeathmatchCurrSim.t.sol): test_dm_arms (A/B/C), test_dm_arm_d (bootcamp),
+test_dm_ttk (winner propensity + M-DM2a/2b + M-DM3). ~5-6 min each (star raise
+dominates).
