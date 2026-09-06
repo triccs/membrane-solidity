@@ -2,6 +2,8 @@
 pragma solidity ^0.8.26;
 
 import {Workshop} from "./Workshop.sol";
+import {QRaceEngine} from "./QRaceEngine.sol";
+import {TileTable} from "./TileTable.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 /// @title WorldRegistry — the permissionless "what is a World" for the open era.
@@ -77,14 +79,42 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 ///         consumes so a consumer is a thin adapter. WorldCampaign itself is NOT
 ///         wired to this registry — its worlds remain owner-registered.
 ///
-/// ── Fee (flat, placeholder) ────────────────────────────────────────────────
-///         Registration burns a flat REGISTER_CDT_FEE of CDT to the
-///         RevenueDistributor (anti-squat + protocol revenue), mirroring the fee
-///         pattern in WorldCampaign (BUD_CDT_FEE) / PocketGP (hatch) / Genesis.
-///         The owner's royalty model for community worlds is an OPEN question
-///         (evolution-tree.md), so this stays a flat fee for now — a royalty /
-///         revenue-share to the world creator is the likely v2 replacement.
+/// ── No registration fee (OWNER RULING 2026-09-06) ──────────────────────────
+///         The flat 5-CDT registration fee is REMOVED (research/l2-rules-as-data.md
+///         "OWNER RULINGS (2026-09-06)", ruling 2: no world fees). Creator revenue
+///         is a WAGER RAKE instead (~3% of any wager/tournament pot, split evenly
+///         world-creator / race-creator; creatorless content routes its share to
+///         the protocol RevenueDistributor) — earned by the separate wager-escrow
+///         lane, NOT charged here. Anti-squat no longer relies on a fee: the
+///         Workshop publish gates ALREADY throttle spam — every rung and the trial
+///         must be published BY msg.sender through Workshop, which enforces a
+///         daily-publish cap, a size ceiling, and structural + learnability
+///         validation per track. A squatter must first pay those gates (real
+///         compute + the daily cap) for EVERY track in a world, so registration is
+///         gated on genuine authored content, not a token transfer.
+///         The `cdt` / `revDistributor` immutables are RETAINED (constructor
+///         unchanged) so the deploy scripts keep compiling and so the wager lane
+///         has the canonical creatorless-rake sink to read; neither is charged by
+///         registration anymore.
+///
+/// ── Creator ModeSpec (L2 step 4) ───────────────────────────────────────────
+///         A world MAY register an immutable, WORLD-LEVEL ModeSpec (registerModeWorld)
+///         selecting one of the three shipped win conditions (FINISH_ORDER |
+///         ELIMINATION | EVENT_COUNT), car HP, bounded event rewards (smash/hit/
+///         harvest), the harvest ripen timer, and the ≤4 custom tile classes the
+///         world's tracks use. World-level (not per-rung) is the faithful shape: a
+///         world is ONE certification curriculum — every rung trains the same mode
+///         the trial certifies, so a per-rung mode would be incoherent (you cannot
+///         certify ELIMINATION at a trial whose rungs taught FINISH_ORDER). The
+///         spec is validated at registration against the law-of-verbs gate
+///         (TileTable.registerableClass: every declared class must bind to a real
+///         affordance or be a launch-enabled reserved class) and bounded ranges,
+///         then frozen (no setter — registration is once, immutability is by
+///         construction, which the wager lane relies on for pot integrity). A world
+///         registered via plain registerWorld() has NO ModeSpec (hasMode false):
+///         its ModeSpec reads all-zero = FINISH_ORDER racing, byte-exact legacy.
 contract WorldRegistry {
+    using TileTable for uint8;
     // --- constants ----------------------------------------------------------
     /// Rung-count bounds: a world needs at least one curriculum rung, and the
     /// evolution-tree curriculum ladder is bounded (movement-curriculum.md M0-M7
@@ -92,15 +122,56 @@ contract WorldRegistry {
     uint256 public constant MIN_RUNGS = 1;
     uint256 public constant MAX_RUNGS = 12;
 
-    /// Flat anti-squat registration fee (placeholder — royalty model open).
-    /// CDT is a plain 18-decimal ERC20 (no fee-on-transfer / rebasing), so a
-    /// straight transferFrom to the RevenueDistributor is safe.
-    uint256 public constant REGISTER_CDT_FEE = 5e18;
+    // --- ModeSpec win conditions (mirror QRaceEngine's three shipped values) --
+    uint8 public constant WIN_FINISH_ORDER = 0; // racing (row zero); default/legacy
+    uint8 public constant WIN_ELIMINATION = 1;  // deathmatch: last car alive
+    uint8 public constant WIN_EVENT_COUNT = 2;  // most events at maxTicks (harvest)
+
+    // --- ModeSpec bounds (the wager-integrity value gate) --------------------
+    /// CAR/ENTITY PARAMS: an ELIMINATION world needs a positive starting HP. The
+    /// ceiling admits every shipped playable value (small-box duels ran hp 40-64;
+    /// deathmatch practice used 100) with generous head-room; the raw field is a
+    /// uint8, so this bounds real gameplay, not overflow.
+    uint8 public constant MAX_CAR_HP = 128;
+    /// EVENT-REWARD magnitude bound. Rewards are plain int16 point values folded
+    /// per-tick into a car's step reward (shipped: crate 8, hit 8, harvest 25);
+    /// ±1024 is ~40x the largest shipped value and keeps a summed-over-ticks fold
+    /// far from int overflow while leaving creators wide shaping latitude.
+    int16 public constant MAX_EVENT_REWARD = 1024;
+    /// Harvest TIMER bound (tended -> ripe delay). Shipped Farm2Sim used 2, the
+    /// engine default is 3; 64 caps a pathological ripen against typical tick
+    /// budgets. 0 is allowed and maps to the engine default.
+    uint8 public constant MAX_RIPEN_TICKS = 64;
+    /// Distinct custom tile classes per world (research/l2-rules-as-data.md wager
+    /// integrity: "3-4 custom tile classes/world"). Bounds the perceptual load a
+    /// single world places on a pet's sense bus.
+    uint256 public constant MAX_CUSTOM_TILE_CLASSES = 4;
 
     // --- wiring -------------------------------------------------------------
     Workshop public immutable workshop;
     IERC20 public immutable cdt;
     address public immutable revDistributor;
+
+    // --- creator ModeSpec (L2 step 4) ---------------------------------------
+    /// The world-level, creator-supplied, immutable game-mode configuration. Maps
+    /// 1:1 onto the RaceCfg mode fields QRaceEngine.buildMode consumes (see
+    /// ModeCfgLib.applyMode below) so a consumer is a one-line field copy. Every
+    /// field zero == FINISH_ORDER racing == byte-exact legacy, which is exactly
+    /// what a plain (registerWorld) world stores.
+    struct ModeSpec {
+        uint8 winCondition;   // WIN_FINISH_ORDER | WIN_ELIMINATION | WIN_EVENT_COUNT
+        uint8 carHp;          // ELIMINATION starting HP/car (-> cfg.dmHp)
+        int16 smashReward;    // EV_SMASH reward   (-> cfg.crateReward)
+        bool  smashTeam;      // EV_SMASH payee TEAM vs ACTOR (-> cfg.crateRewardTeam)
+        int16 hitReward;      // EV_HIT reward     (-> cfg.hitReward)
+        int16 hitPenalty;     // dodge defensive credit (-> cfg.hitPenalty)
+        int16 harvestReward;  // EV_HARVEST reward (-> cfg.harvestReward)
+        bool  harvestTeam;    // EV_HARVEST payee TEAM vs ACTOR (-> cfg.harvestRewardTeam)
+        uint8 ripenTicks;     // harvest ripen TIMER (-> cfg.ripenTicks; 0 = engine default)
+        uint8 winEventClass;  // EVENT_COUNT tallied class (-> cfg.winEventClass)
+        bool  winEventTeam;   // EVENT_COUNT team-sum vs per-car (-> cfg.winEventTeam)
+        bytes tileClasses;    // the distinct custom tile-class bytes the world uses (<= 4)
+    }
 
     // --- worlds -------------------------------------------------------------
     struct World {
@@ -113,6 +184,8 @@ contract WorldRegistry {
         uint64 trialPublishedAt; // Workshop createdAt of the trial track
         uint64 registeredAt;    // block.timestamp of this registration
         bool exists;
+        bool hasMode;           // L2 step 4: true iff registered via registerModeWorld
+        ModeSpec mode;          // L2 step 4: the creator game mode (all-zero if !hasMode)
         string name;
     }
 
@@ -125,6 +198,15 @@ contract WorldRegistry {
     error BadTrialSpec();                      // barX10 or dnf is zero
     error NotPublisher(uint256 trackId);       // track not published by msg.sender
     error NoWorld();                           // worldId does not exist
+    // --- ModeSpec validation (L2 step 4) ------------------------------------
+    error BadWinCondition(uint8 got);          // winCondition outside {0,1,2}
+    error BadCarHp(uint8 got);                 // ELIMINATION needs 1..MAX_CAR_HP; else must be 0
+    error BadReward(int16 got);                // |reward| exceeds MAX_EVENT_REWARD
+    error BadRipenTicks(uint8 got);            // ripenTicks exceeds MAX_RIPEN_TICKS
+    error BadEventCount();                     // EVENT_COUNT config inconsistent
+    error TooManyTileClasses(uint256 got);     // more than MAX_CUSTOM_TILE_CLASSES declared
+    error UnboundTileClass(uint8 b);           // declared class has no affordance binding
+    error DuplicateTileClass(uint8 b);         // same class byte declared twice
 
     // --- events -------------------------------------------------------------
     event WorldRegistered(
@@ -134,6 +216,9 @@ contract WorldRegistry {
         uint256 rungs,
         uint256 trialTrack
     );
+    /// L2 step 4: emitted alongside WorldRegistered when a world carries a
+    /// creator ModeSpec, so indexers/the wager lane can filter mode worlds.
+    event WorldModeRegistered(uint32 indexed worldId, uint8 winCondition, uint256 tileClasses);
 
     constructor(Workshop _workshop, IERC20 _cdt, address _revDistributor) {
         workshop = _workshop;
@@ -142,16 +227,16 @@ contract WorldRegistry {
     }
 
     // ------------------------------------------------------------- register
-    /// Permissionless world registration. Integrity gates:
+    /// Permissionless RACING world registration (no ModeSpec — FINISH_ORDER, the
+    /// legacy default). Integrity gates:
     ///   (a) every rung track and the trial track must be Workshop-published by
-    ///       msg.sender (Workshop.publisherOf);
+    ///       msg.sender (Workshop.publisherOf) — this IS the anti-squat gate now
+    ///       (each track already paid the Workshop daily-cap + validation);
     ///   (b) the trial track must not appear among the rungs (certification is
     ///       TRANSFER to never-trained content by construction);
-    ///   (c) rung count in [MIN_RUNGS, MAX_RUNGS];
-    ///   (d) a flat REGISTER_CDT_FEE anti-squat fee to the RevenueDistributor.
-    /// Records the trial track's publish time for the creator-advantage
-    /// freshness disclosure. Cheap, external-call-free checks run first so a
-    /// bad-shaped registration never depends on the caller's CDT allowance.
+    ///   (c) rung count in [MIN_RUNGS, MAX_RUNGS].
+    /// No CDT fee is charged (OWNER RULING 2026-09-06). Records the trial track's
+    /// publish time for the creator-advantage freshness disclosure.
     function registerWorld(
         uint256[] calldata rungTracks,
         uint256 trialTrack,
@@ -160,6 +245,41 @@ contract WorldRegistry {
         uint16 maxTicks,
         string calldata name
     ) external returns (uint32 worldId) {
+        // A plain racing world stores an all-zero ModeSpec (== FINISH_ORDER,
+        // byte-exact legacy) and hasMode == false.
+        ModeSpec memory none;
+        return _register(rungTracks, trialTrack, barX10, dnf, maxTicks, name, none, false);
+    }
+
+    /// Permissionless world registration WITH a creator ModeSpec (L2 step 4). Same
+    /// (a)/(b)/(c) integrity gates as registerWorld, plus the ModeSpec is validated
+    /// (see _validateMode: the law-of-verbs tile-class gate + bounded values +
+    /// winCondition ∈ {0,1,2}) and frozen immutably against the world. No fee.
+    function registerModeWorld(
+        uint256[] calldata rungTracks,
+        uint256 trialTrack,
+        uint32 barX10,
+        uint16 dnf,
+        uint16 maxTicks,
+        string calldata name,
+        ModeSpec calldata spec
+    ) external returns (uint32 worldId) {
+        _validateMode(spec, maxTicks);
+        return _register(rungTracks, trialTrack, barX10, dnf, maxTicks, name, spec, true);
+    }
+
+    /// Shared registration core. `hasMode` distinguishes a mode world from a plain
+    /// racing world; `spec` is already validated by the caller when hasMode.
+    function _register(
+        uint256[] calldata rungTracks,
+        uint256 trialTrack,
+        uint32 barX10,
+        uint16 dnf,
+        uint16 maxTicks,
+        string calldata name,
+        ModeSpec memory spec,
+        bool hasMode
+    ) internal returns (uint32 worldId) {
         // (c) bounds first — a mis-sized array reverts with no Workshop lookups.
         uint256 rl = rungTracks.length;
         if (rl < MIN_RUNGS || rl > MAX_RUNGS) revert BadRungCount(rl);
@@ -181,9 +301,6 @@ contract WorldRegistry {
             if (!found || a != msg.sender) revert NotPublisher(rungTracks[i]);
         }
 
-        // (d) anti-squat fee, collected only after the world is proven valid.
-        require(cdt.transferFrom(msg.sender, revDistributor, REGISTER_CDT_FEE), "cdt");
-
         worldId = ++worldCount;
         World storage wl = worlds[worldId];
         wl.creator = msg.sender;
@@ -196,7 +313,65 @@ contract WorldRegistry {
         wl.registeredAt = uint64(block.timestamp);
         wl.exists = true;
         wl.name = name;
+        if (hasMode) {
+            wl.hasMode = true;
+            wl.mode = spec; // frozen: no setter exists, so this is immutable
+            emit WorldModeRegistered(worldId, spec.winCondition, spec.tileClasses.length);
+        }
         emit WorldRegistered(worldId, msg.sender, name, rl, trialTrack);
+    }
+
+    // ------------------------------------------------------- mode validation
+    /// The wager-integrity + law-of-verbs gate for a creator ModeSpec (L2 step 4).
+    /// Reverts on any unplayable-by-construction or out-of-bounds spec.
+    function _validateMode(ModeSpec calldata spec, uint16 maxTicks) internal pure {
+        // WIN-CONDITION must be one of the three shipped selectors.
+        if (spec.winCondition > WIN_EVENT_COUNT) revert BadWinCondition(spec.winCondition);
+
+        // CAR/ENTITY PARAMS: ELIMINATION needs 1..MAX_CAR_HP; every other mode must
+        // leave carHp 0 (an HP with no elimination rule is meaningless & would
+        // mis-derive the engine's dm branch).
+        if (spec.winCondition == WIN_ELIMINATION) {
+            if (spec.carHp == 0 || spec.carHp > MAX_CAR_HP) revert BadCarHp(spec.carHp);
+        } else {
+            if (spec.carHp != 0) revert BadCarHp(spec.carHp);
+        }
+
+        // EVENT-REWARD magnitudes bounded (both signs).
+        _boundReward(spec.smashReward);
+        _boundReward(spec.hitReward);
+        _boundReward(spec.hitPenalty);
+        _boundReward(spec.harvestReward);
+
+        // Harvest TIMER bounded (0 = engine default, allowed).
+        if (spec.ripenTicks > MAX_RIPEN_TICKS) revert BadRipenTicks(spec.ripenTicks);
+
+        // WIN-CONDITION extra fields. EVENT_COUNT needs a finite tick budget to
+        // tally against and a valid tallied class (0..WIN_EVENT_COUNT are the
+        // shipped event classes EV_SMASH/EV_HIT/EV_HARVEST); every other mode must
+        // leave the EVENT_COUNT fields inert so the spec reads unambiguously.
+        if (spec.winCondition == WIN_EVENT_COUNT) {
+            if (maxTicks == 0) revert BadEventCount();
+            if (spec.winEventClass > WIN_EVENT_COUNT) revert BadEventCount();
+        } else {
+            if (spec.winEventClass != 0 || spec.winEventTeam) revert BadEventCount();
+        }
+
+        // TILE CLASSES: bounded count, each affordance-bound or reserved-enabled
+        // (the law of verbs as a gate), no duplicates.
+        uint256 n = spec.tileClasses.length;
+        if (n > MAX_CUSTOM_TILE_CLASSES) revert TooManyTileClasses(n);
+        for (uint256 i; i < n; i++) {
+            uint8 b = uint8(spec.tileClasses[i]);
+            if (!TileTable.registerableClass(b)) revert UnboundTileClass(b);
+            for (uint256 j; j < i; j++) {
+                if (uint8(spec.tileClasses[j]) == b) revert DuplicateTileClass(b);
+            }
+        }
+    }
+
+    function _boundReward(int16 r) internal pure {
+        if (r > MAX_EVENT_REWARD || r < -MAX_EVENT_REWARD) revert BadReward(r);
     }
 
     // ---------------------------------------------------------------- views
@@ -259,5 +434,62 @@ contract WorldRegistry {
         World storage wl = worlds[worldId];
         if (!wl.exists) revert NoWorld();
         return wl.trialTrack;
+    }
+
+    /// The full creator ModeSpec for a world (L2 step 4), for the app and the
+    /// wager lane. `hasMode` is false for a plain racing world, in which case the
+    /// returned ModeSpec is all-zero == FINISH_ORDER racing (byte-exact legacy) —
+    /// safe to apply onto a RaceCfg unconditionally (ModeCfgLib.applyMode).
+    function worldModeSpec(uint32 worldId)
+        external
+        view
+        returns (bool hasMode, ModeSpec memory mode)
+    {
+        World storage wl = worlds[worldId];
+        if (!wl.exists) revert NoWorld();
+        return (wl.hasMode, wl.mode);
+    }
+}
+
+/// @title ModeCfgLib — map a registered WorldRegistry.ModeSpec onto a RaceCfg
+/// @notice The one-line plumbing a race RUNNER uses to apply a world's creator
+///         ModeSpec to the QRaceEngine.RaceCfg it is about to run (L2 step 4).
+///         Every field is a direct 1:1 copy onto the RaceCfg mode fields that
+///         QRaceEngine.buildMode consumes, so the mapping is total and additive:
+///         applying an all-zero ModeSpec (a plain racing world) is a no-op that
+///         leaves the cfg byte-exact legacy. Kept as a free library so the runner
+///         contracts (WorldLoops / WorldCampaign / a future community campaign),
+///         which this lane does not own, integrate with a single call:
+///
+///             (bool hasMode, WorldRegistry.ModeSpec memory m) = reg.worldModeSpec(worldId);
+///             cfg = ModeCfgLib.applyMode(cfg, m); // safe even when !hasMode
+///
+///         winCondition maps to the engine's (dmHp, winCond) pair exactly as
+///         QRaceEngine.buildMode expects: ELIMINATION is DERIVED from dmHp>0 (so
+///         it sets dmHp and leaves winCond 0=auto), EVENT_COUNT sets winCond=2.
+library ModeCfgLib {
+    function applyMode(QRaceEngine.RaceCfg memory cfg, WorldRegistry.ModeSpec memory m)
+        internal
+        pure
+        returns (QRaceEngine.RaceCfg memory)
+    {
+        // WIN-CONDITION -> the engine's dmHp/winCond derivation.
+        if (m.winCondition == 1 /* ELIMINATION */) {
+            cfg.dmHp = m.carHp;      // dmHp>0 makes buildMode derive ELIMINATION
+        } else if (m.winCondition == 2 /* EVENT_COUNT */) {
+            cfg.winCond = 2;
+            cfg.winEventClass = m.winEventClass;
+            cfg.winEventTeam = m.winEventTeam;
+        }
+        // EVENT-REWARD rows.
+        cfg.crateReward = m.smashReward;
+        cfg.crateRewardTeam = m.smashTeam;
+        cfg.hitReward = m.hitReward;
+        cfg.hitPenalty = m.hitPenalty;
+        cfg.harvestReward = m.harvestReward;
+        cfg.harvestRewardTeam = m.harvestTeam;
+        // Harvest TIMER (0 -> engine DEFAULT_RIPEN_TICKS in buildMode).
+        cfg.ripenTicks = m.ripenTicks;
+        return cfg;
     }
 }

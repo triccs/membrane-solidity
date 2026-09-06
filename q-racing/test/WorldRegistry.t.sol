@@ -174,30 +174,34 @@ contract WorldRegistryTest is Test {
         reg.registerWorld(rungs, trial, 650, 0, 0, "ZeroDnf");
     }
 
-    // ---- fee collection -----------------------------------------------------
-    function test_registration_collects_fee() public {
+    // ---- no fee (OWNER RULING 2026-09-06): registration charges nothing ------
+    function test_registration_charges_no_fee() public {
         uint256 rung0 = _publishAs(alice);
         uint256 trial = _publishAs(alice);
         uint256[] memory rungs = new uint256[](1);
         rungs[0] = rung0;
 
+        uint256 aliceBefore = cdt.balanceOf(alice);
         assertEq(cdt.balanceOf(REV), 0);
         vm.prank(alice);
-        reg.registerWorld(rungs, trial, 650, 100, 0, "Fee");
-        assertEq(cdt.balanceOf(REV), reg.REGISTER_CDT_FEE(), "flat fee routed to RevenueDistributor");
+        reg.registerWorld(rungs, trial, 650, 100, 0, "NoFee");
+        assertEq(cdt.balanceOf(REV), 0, "no fee routed to RevenueDistributor");
+        assertEq(cdt.balanceOf(alice), aliceBefore, "registrant CDT untouched");
     }
 
-    /// Without CDT allowance the registration reverts (no free registrations).
-    function test_register_no_approval_reverts() public {
-        address carol = address(0xCA401);
-        cdt.mint(carol, 1000 ether); // has CDT but never approves reg
+    /// Registration needs no CDT and no allowance now — an unfunded, never-approved
+    /// account can still register worlds built from its own published tracks. The
+    /// anti-squat property rides the Workshop publish gates, not a fee.
+    function test_register_without_cdt_or_approval_succeeds() public {
+        address carol = address(0xCA401); // no CDT minted, never approves reg
         uint256 rung0 = _publishAs(carol);
         uint256 trial = _publishAs(carol);
         uint256[] memory rungs = new uint256[](1);
         rungs[0] = rung0;
         vm.prank(carol);
-        vm.expectRevert(); // MockCDT InsufficientAllowance
-        reg.registerWorld(rungs, trial, 650, 100, 0, "NoApproval");
+        uint32 worldId = reg.registerWorld(rungs, trial, 650, 100, 0, "NoCdt");
+        assertEq(worldId, 1);
+        assertEq(cdt.balanceOf(carol), 0, "no CDT required");
     }
 
     // ---- name + creator surface in the event -------------------------------

@@ -118,10 +118,11 @@ launch gates for the deploy pass:
    ship a BYTES->protocol conversion. Until then the BYTES-to-rev routing
    still achieves the SINK semantics (BYTES leave player circulation).
 3. Interface dependency: the escrow reads WorldRegistry.worldSpec
-   (first return = creator) and Workshop.publisherOf(trackId). If the
-   L2 step-4 WorldRegistry (registerModeWorld/worldModeSpec) merges,
-   VERIFY worldSpec still returns `creator` as its first value — the
-   escrow's IWorldRegistryView decodes only that word. publisherOf is an
+   (first return = creator) and Workshop.publisherOf(trackId).
+   VERIFIED 2026-09-06 at the step-4 landing: the registerModeWorld
+   WorldRegistry keeps `creator` as worldSpec's FIRST return value
+   (WorldRegistry.sol worldSpec views) — the escrow's
+   IWorldRegistryView truncated decode stays sound. publisherOf is an
    O(entries) scan; fine at propose/create frequency (Workshop already
    flags the O(1) mapping as its v2 optimization).
 4. rakeBps: DEFAULT 300 (3%), owner-tunable up to the code cap 1000
