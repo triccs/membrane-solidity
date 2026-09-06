@@ -264,3 +264,117 @@ Run: `FOUNDRY_PROFILE=sims forge test --match-contract DeathmatchCurrSim -vv`
 (test/DeathmatchCurrSim.t.sol): test_dm_arms (A/B/C), test_dm_arm_d (bootcamp),
 test_dm_ttk (winner propensity + M-DM2a/2b + M-DM3). ~5-6 min each (star raise
 dominates).
+
+## MEASURED (2026-09-05, M-DM1c symmetric engagement)
+
+The named gate from #43 — find the training/geometry arm that makes a SYMMETRIC
+1v1 (both cars the ARM-D bootcamp policy) actually RESOLVE, then finalize hp and
+the dodge verdict. New harness test/DeathmatchDuelSim.t.sol (a *Sim.t.sol, so the
+default suite still excludes it). NO engine change — dmHp=0 stays byte-exact; the
+X-AFF isFireable(0xF0|0xF1) predicate was left untouched. The shooter is ARM D
+reproduced verbatim (same star, crate-fire BASE, 6-car 4-wide channel bootcamp,
+same seeds/budget); arms E/G are pure eval-GEOMETRY changes on the identical
+trained policy (no retrain), cloned into a mirror id for the duel.
+
+DIAGNOSIS FIRST (decode the symmetric duel's pbp in the exact M-DM2b OPEN tall
+lane pen, hp=8). The per-tick dump is decisive: at the OPENING tick t=1 both cars
+fire (act0=6, act1=5) and both land their one hit — but they are ALREADY one row
+apart (y0=1, y1=2) though both spawned on row 1. The two MIRRORED fire actions
+have different net-y displacement, so the opening exchange itself splits them by a
+row. From t=2 on both just descend (act=1) in lockstep, permanently offset by one
+row: aligned=0 for all 8 seeds, lastAlign=0, each car lands exactly 1 hit, both
+finish at y=78 (tick 77). CAUSE = (b) GEOMETRY starves re-engagement, and
+specifically a 1-DOF corridor: a straight 1-wide lane can never re-close a row
+offset because both cars descend monotonically at identical speed. It is NOT (a)
+racing-to-finish (the cars were disengaged at t=2, the finish is at t=77 — a
+consequence, not the cause) and NOT (c) active avoidance (no lateral DOF; they
+march, they don't flee).
+
+ARMS (symmetric duel, EVALS=8 rotating seeds, maxTicks=100, hp swept 4..80):
+  ARM                              resolved/8 (every hp)   firstElim min/avg/max   note
+  baseline (#43 OPEN tall lane)    0/8                     —                       1 hit each, then row-lock
+  E  large box (interior 11x11)    0/8                     —                       ~<1 hit/race; too much space
+  G  small box (interior 5x5)      8/8                     hp / hp / hp            1 hp/tick; car0 always wins
+  (mid box, interior 7x7)          8/8                     hp / hp / hp            identical to G
+The GATE (>=6/8 within 100 ticks at some hp) is CLEARED by ARM G at EVERY hp
+(8/8), and the mid box matches it. ARM F (shooter-vs-shooter dm-training, damage
+on) was NOT run — the constraint is to stop early when an arm clears, and the
+GEOMETRY alone solved it with the existing D shooter. ARM E FAILS exactly like the
+open lane (0/8, ~6 total hits across 8 races): removing the finish pull (realized
+as a large box, since TrackManager.addTrack REQUIRES a reachable finish —
+`revert "no finish"` / `"start unreachable"`) does nothing, because the finish was
+never the disengager. The true variable is ARENA SIZE / available cone alignment.
+
+Movement-preservation: N/A for E/G — no retraining occurred (they reuse the exact
+ARM-D shooter, whose +4% plain-track tax was already measured in #43). Only ARM F
+would have needed a fresh check, and F was not run.
+
+RESOLUTION-TICK DISTRIBUTION (small/mid box): degenerate-clean. firstElim = hp
+EXACTLY on every one of 8 seeds at every hp (firsts=[hp x8]), dbl=0, and car0
+(entrant 0) wins every match with hits0 = hits1 + 8races (one extra hit/tick).
+i.e. TTK = 1 hp/tick: both cars fire and HIT every tick from t=1, and the winner
+is decided purely by WITHIN-TICK FIRE ORDER (the engine resolves the fire path in
+car-index order, so car0's killing hit lands before car1 can fire that tick — a
+mutual kill is structurally impossible, dbl=0 always).
+
+M-DM3 cover delta (interior-7 box). In the SYMMETRIC duel a cover box is BYTE-FOR-
+BYTE the open box (8/8, firstElim=hp, hits0/1 identical) — because the cars spawn
+adjacent (columns cx-1, cx+1) and lock into a STAND-STILL STAREDOWN on the
+coverless top rows, trading fire every tick, never descending into the hurdle
+field. Cover is inert when nobody moves. But the ASYMMETRIC delta (shooter chasing
+a passive star THROUGH the field) is enormous: OPEN hits/100=79 vs COVER 10 — an
+~87% reduction. Cover is a strong, real meta, but it is TRAVERSAL-GATED: it only
+reads when a car must move through it.
+
+Recommended hp + geometry (real mode): a SMALL bounded box (interior 5-7) is the
+engagement geometry — it resolves 8/8. TTK is linear, 1 hp/tick, and cover-
+INVARIANT in the duel (the staredown never enters cover), so hp directly sets
+match length: hp ~= 40-64 lands the average duel in the 30-80 tick band (hp=40 ->
+40, hp=48 -> 48, hp=64 -> 64). Caveat: with adjacent spawns the fight is a
+start-line staredown; to make cover and positioning matter you must spawn the cars
+apart so a traversal phase exists (but that reopens the large-box disengagement
+risk — an unsolved tension, flagged for design).
+
+M-DM5 dodge/parry verdict: NOW WARRANTED — this INVERTS the #42/#43 "not
+warranted". Those verdicts rested on "hits are RARE" (under-firing, then mutual
+disengagement). With engagement SOLVED, the opposite regime appears in the
+engaging geometry: hits land EVERY tick (1 hp/tick — the maximum possible rate),
+the duel is a deterministic within-tick-order race with ZERO maneuvering, and
+cover is inert. That is precisely the memo's dodge trigger ("TTK too low / hits
+land too easily"). A dodge (negate hits for k ticks, then 1-tick stun) is the
+mechanism that (i) interrupts the every-tick hit stream and (ii) breaks the
+car0-always-wins turn-order determinism by letting the trailing car time an
+interrupt. Recommend building action-9 dodge next, gated on the opponent-in-cone
+threat sense (Tier-C columns 56-71), with the stun tradeoff to keep it from
+dominating.
+
+### Laws
+
+- **Bounded SIZE, not finish removal, drives sustained mutual engagement.** A
+  large box (interior 11) disengages exactly like the open lane (0/8); a small box
+  (interior 5-7) resolves 8/8. The finish/progress pull was never the disengager
+  (diagnosis: cars split at t=2, finish at t=77). What matters is whether the
+  arena keeps both cars in each other's cone by construction.
+- **In a 1-DOF corridor a row offset is permanent, and the opening fire creates
+  it.** Two mirrored shooters fire different-displacement actions on the first
+  tick, split by one row, and a straight lane (both descending at equal speed) can
+  never re-close it. Engagement geometry must offer 2 DOF (a box), not 1 (a lane).
+- **Solving engagement INVERTS the dodge verdict.** Sparse engagement made hits
+  rare (#42/#43: dodge not warranted); dense engagement makes them free every tick
+  (dodge warranted). The defensive verb's trigger is a property of the engagement
+  geometry, not of HP.
+- **Cover is traversal-gated.** Hurdles cut asymmetric hits ~87% (79->10) but are
+  BYTE-inert in a symmetric box duel, because optimal play against every-tick free
+  hits is to stand still at spawn and trade — the hurdle field below is never
+  entered. Cover reads only when the arena forces movement through it.
+- **Symmetric fire resolves in car-index order (dbl=0 always).** The engine's
+  fire path runs index-ascending, so entrant 0's killing hit pre-empts entrant 1's
+  same-tick shot; mirror duels are won by turn order, not policy. The real mode
+  must randomize entrant order (or resolve fire simultaneously, or ship dodge) or
+  the "player is entrant 0" seat wins every 1v1.
+
+Run: `FOUNDRY_PROFILE=sims forge test --match-contract DeathmatchDuelSim -vv`
+(test/DeathmatchDuelSim.t.sol): test_dm_diagnose_and_boxes (diagnosis + ARM E/G +
+mid box), test_dm_final (hp sweep + M-DM3 cover delta), test_dm_arm_f (the
+damage-on retrain — kept wired but NOT NEEDED; geometry cleared the gate). ~6-8
+min each (star raise dominates).
