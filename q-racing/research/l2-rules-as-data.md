@@ -268,8 +268,30 @@ OUT-OF-SCOPE COPIES (findings, deliberate, none a defect):
   time maze scoring — after this pass it is the ONLY unrouted copy of
   the tile semantics, i.e. the drift risk is now concentrated there.
   Queue for a later pass.
+  DRIFT RISK CLOSED (2026-09-06, cleanup pass): the `Learnability`
+  library (MazeGen.sol) no longer keeps a private copy of the tile
+  semantics. Its stateHash ladder now reads TileTable rows
+  (isWall/isSticky/speed>=DEFAULT_BOOST_SPEED/isFinish/isPaint) — a
+  byte-exact mirror of QRaceEngine.stateHash minus the crate/hurdle
+  prefix (class bytes are authored nowhere in a generated maze) — and
+  aliasPct's wall/finish reads route the same way; the four duplicated
+  flag constants (F_WALL/F_STICKY/F_FINISH/DEFAULT_BOOST_SPEED) are
+  DELETED from Learnability. The ladder ORDER + flag ALPHABET (0..6)
+  stay engine truth (the sense encoder), as ruled — only the per-row
+  predicates became table reads. STILL LOCAL, deliberately: (a)
+  aliasCap's NORMAL_ROAD (0x10) / PAINT_ROAD (0x00) byte markers are an
+  AUTHORING heuristic ("does this track carry both a plain-road and a
+  paint tile"), not tile-class identity — TileTable has no such row and
+  isPaint(b) (b>>4==0) would BROADEN the 0x00-exact match, so routing it
+  would change behavior; (b) the MazeGen GENERATOR library (its own
+  F_WALL/F_STICKY/F_FINISH/F_START at the top of the file) is the tile
+  WRITE-path encoder — it authors the byte encoding via set()/bytes1(),
+  generation-specific by construction, and its constants are needed for
+  those writes. Neither is a read-side duplicate of the engine's
+  observation semantics, so neither is a drift risk.
 - Workshop.sol:308 counts finish tiles with an inline `& 4` —
-  authoring-side publish gate, same class.
+  authoring-side publish gate, same class. CLOSED (2026-09-06): now
+  `TileTable.isFinish(...)` (Workshop imports TileTable).
 - The observation flag ALPHABET (0..6) and the ladder ORDER in
   stateHash stay engine code: that is the sense encoder, engine truth
   per this memo. Only its per-row predicates are table reads.
@@ -542,3 +564,28 @@ creator registration lands (step 4), the PLOT row's {ripenTicks, event,
 transition set} graduate into the WorldRegistry-facing table; the overlay
 machinery stays engine truth (the crate/plot pattern is the store, the
 table is the schema).
+
+## OWNER RULINGS (2026-09-06) — step-4 gates resolved
+
+1. TILE CLASSES: launch ALL reserved rows (HAZARD, DIGGABLE, BELT,
+   PICKUP-ITEM, FLAMMABLE/BURNING, CONDUCTIVE, BOULDER). Rationale:
+   a pet's skillset reads as SLOTS THAT FILL — with branching,
+   training a skill that goes unused costs a lineage little; creator
+   usage decides which skills earn the space. Engineering note that
+   makes this cheap: step 2b proved a class can bind to the EXISTING
+   route-flag alphabet at zero new channels (PLOT = flag 7); spend a
+   dedicated Tier-C channel only where a class truly needs one.
+2. NO WORLD FEES: registration fees dropped (the 5 CDT placeholder
+   dies). Creator revenue = a WAGER RAKE instead: world + race
+   creator take ~3% of any wager/tournament pot; the % is
+   volume-tunable by owner ruling.
+3. WAGERS ARE AN ESCROW, NOT A WORLD FEATURE: any two agreed parties
+   can run a wagered match on any content/mode — a P2P escrow system
+   (commit-reveal + frozen-clone invariants carry over from
+   WorldLoops/PocketGP). Worlds don't gate wagers; they earn rake
+   from them.
+4. ENTRY COSTS: none for modes/worlds (deathmatch, harvest, dailies).
+   Entry costs exist ONLY inside wagered tournaments.
+5. VERBS: adopt EVERYTHING viable — maximize creator optionality.
+   Tier-1 (RAM, CARRY, DRAFT) measurement lanes greenlit, RAM first;
+   Tier-2 reservations proceed as gates clear.

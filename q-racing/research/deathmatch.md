@@ -490,3 +490,11 @@ on a memory-tight machine the sims profile OOMs under via_ir with all *Sim files
 present; compile/run this one in isolation (temporarily move the other *Sim.t.sol
 out, `--threads 1 --optimizer-runs 1`) — optimizer runs are behavior-neutral so the
 measured dynamics are unaffected.
+
+## OWNER RULING (2026-09-06): go-live economics
+
+No entry costs for deathmatch games or worlds — entry costs exist
+only in wagered tournaments (see the wager-escrow ruling in
+l2-rules-as-data.md: P2P escrow, creator rake ~3%). The measured
+final config (box 5-7, hp 40-64, fairness ON, dodge OFF) ships as-is;
+go-live is content registration only.

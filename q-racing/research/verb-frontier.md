@@ -129,3 +129,13 @@ The L2 tile-class table gains reserved rows: HAZARD(placed), DIGGABLE,
 BELT, PICKUP-ITEM, FLAMMABLE/BURNING, CONDUCTIVE, BOULDER. Reserving the
 enum slots + sense channels now is cheap; retrofitting them after external
 creators build on L2 is not. That is the whole point of this memo.
+
+## OWNER RULING (2026-09-06): adopt all viable verbs
+
+"Why not all that we can — give creators optionality." Tier-1 (RAM,
+CARRY, DRAFT) measurement lanes greenlit, RAM first (3-genre pick,
+deathmatch-adjacent, near-free). Tier-2 proceeds as its named gates
+clear (MINE shaped-credit experiment, BURROW content demand, SWAP
+duel home, BLOCK stays benched with dodge). The skill-slot framing:
+pets' skill space fills by training; branching makes unused skills
+cheap; creator usage decides which verbs earn permanent space.

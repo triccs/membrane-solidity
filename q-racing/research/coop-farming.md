@@ -101,3 +101,12 @@ Damage model, TTK experimental, dodge/parry candidate with tradeoff
 (1-turn stun), hurdles = cover. Farming and deathmatch share the
 "race-scoped event scoring" need (harvests / hits) — one scoring
 mechanism serves both modes; design them together at build time.
+
+## OWNER RULING (2026-09-06, post-#47): DEFAULT CREDIT = INDIVIDUAL
+
+Finding #47 (geometry picks the credit failure mode) supersedes the
+#41-era "build on team credit" default: team credit's role-teaching
+did not survive open non-blocking fields (free-rider collapse), so
+the DEFAULT is INDIVIDUAL credit. Team credit remains available as
+mode config for blocking/contested geometries where #41 showed it
+shines. Creators pick; individual is the safe default.
