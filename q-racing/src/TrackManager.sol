@@ -26,6 +26,15 @@ contract TrackManager {
     /// reachable). Distances/progress therefore count a crate cell as road,
     /// which is what it becomes once smashed at race time.
     uint8 internal constant CRATE = 0xF0;
+    /// X-AFF (research/l2-rules-as-data.md, 2026-09-05): the NOVA crate — a
+    /// second fireable class, byte 0xF1. Unlike 0xF0 it has bit0 (F_WALL) SET,
+    /// so the reachability BFS below would treat it as a wall unless the
+    /// affordance predicate is consulted; isFireable makes both crate classes
+    /// PASSABLE in the BFS exactly as 0xF0 already is (smashable => reachable).
+    /// Byte-exact for existing tracks: 0xF1 is authored nowhere and 0xF0 already
+    /// fails `& F_WALL`.
+    uint8 internal constant NOVA_CRATE = 0xF1;
+    function isFireable(uint8 b) internal pure returns (bool) { return b == CRATE || b == NOVA_CRATE; }
 
     /// P3 hurdle (research/p3-staging.md S2, owner 2026-09-05): the JUMPABLE
     /// obstacle — JUMP's own tile, as crates are SHOOT's. Byte 0xE0: all four
@@ -126,12 +135,15 @@ contract TrackManager {
                     if (jx < 0 || jy < 0 || jx >= int256(uint256(w)) || jy >= int256(uint256(h))) continue;
                     uint256 ji = uint256(jy) * w + uint256(jx);
                     uint8 jb = uint8(tiles[ji]);
-                    if (jb & F_WALL != 0 || isHurdle(jb) || dist[ji] != type(uint16).max) continue;
+                    if ((jb & F_WALL != 0 && !isFireable(jb)) || isHurdle(jb) || dist[ji] != type(uint16).max) continue;
                     dist[ji] = nd;
                     queue[tail++] = uint16(ji);
                     continue;
                 }
-                if (nb & F_WALL != 0 || dist[ni] != type(uint16).max) continue;
+                // X-AFF: a fireable tile (crate/nova) is passable in the BFS
+                // (smashable => reachable), exactly as 0xF0 already is; 0xF1
+                // shares the F_WALL bit so exclude fireables here.
+                if ((nb & F_WALL != 0 && !isFireable(nb)) || dist[ni] != type(uint16).max) continue;
                 dist[ni] = nd;
                 queue[tail++] = uint16(ni);
             }

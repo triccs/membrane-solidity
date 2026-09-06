@@ -150,7 +150,23 @@ contract QRaceEngine {
     /// observes as speed-1 road. The intact/smashed state lives in a race-local
     /// overlay (Sim.crateIntact), reset every race.
     uint8 internal constant CRATE = 0xF0;
-    function isCrate(uint8 b) internal pure returns (bool) { return b == CRATE; }
+    /// X-AFF (research/l2-rules-as-data.md, 2026-09-05): a SECOND fireable tile
+    /// class — the "NOVA crate", byte 0xF1. Same encoding family as CRATE (all
+    /// flag bits clear, high nibble 0xF), so it too cannot collide with any
+    /// canonical tile and the reachability BFS already treats it as passable.
+    /// It exists to test the affordance claim of the L2 rules-as-data memo: the
+    /// FIRE verb's senses are AFFORDANCE-shaped, not identity-shaped, so a brain
+    /// that only ever saw 0xF0 must engage 0xF1 identically with zero retraining.
+    uint8 internal constant NOVA_CRATE = 0xF1;
+    /// The FIRE verb's AFFORDANCE predicate — the single test the whole fire/
+    /// sense/smash/overlay path keys off. A byte is "fireable" iff it is a crate
+    /// class; identity beyond that is never read downstream. isCrate delegates
+    /// here so EVERY existing 0xF0 comparison site becomes affordance-typed at
+    /// once — the property under test in X-AFF. With no 0xF1 tile on a track the
+    /// predicate is byte-exact with the old `b == CRATE` (0xF1 is authored
+    /// nowhere), so every legacy replay is unchanged.
+    function isFireable(uint8 b) internal pure returns (bool) { return b == CRATE || b == NOVA_CRATE; }
+    function isCrate(uint8 b) internal pure returns (bool) { return isFireable(b); }
 
     /// P3 hurdle (research/p3-staging.md S2, owner 2026-09-05): JUMP's own tile,
     /// as crates are FIRE's. Byte 0xE0 — all flag bits clear, high nibble 0xE
@@ -976,7 +992,10 @@ contract QRaceEngine {
                 uint8 jb = uint8(s.trk.tiles[jcell]);
                 bool intactCrate =
                     isCrate(jb) && s.crateIntact.length != 0 && uint8(s.crateIntact[jcell]) != 0;
-                if (jb & F_WALL == 0 && !isHurdle(jb) && !intactCrate) mask |= 0x0100;
+                // X-AFF: a SMASHED fireable tile is valid road to land on; 0xF1
+                // shares the F_WALL bit so admit fireables (0xF0 already passes
+                // `& F_WALL == 0`). Intact fireables stay blocked via intactCrate.
+                if ((jb & F_WALL == 0 || isFireable(jb)) && !isHurdle(jb) && !intactCrate) mask |= 0x0100;
             }
         }
     }
@@ -1057,13 +1076,19 @@ contract QRaceEngine {
             if (nx >= int32(uint32(t.w))) nx = int32(uint32(t.w)) - 1;
             if (ny >= int32(uint32(t.h))) ny = int32(uint32(t.h)) - 1;
             uint8 cb = tileByte(t, nx, ny);
-            if (cb & F_WALL != 0 || isHurdle(cb)) { nx = x; ny = y; }
+            // X-AFF: a fireable tile is NEVER a movement wall (0xF0 has F_WALL
+            // clear; 0xF1 shares the bit, so exclude it here to keep parity —
+            // byte-exact for 0xF0, which already fails `& F_WALL`).
+            if ((cb & F_WALL != 0 && !isFireable(cb)) || isHurdle(cb)) { nx = x; ny = y; }
         } else {
             uint8 db = tileByte(t, nx, ny);
             // P3: a hurdle is NON-ENTERABLE for movement — wall-like bounce
             // (only JUMP crosses it, and only as the intermediate cell). No
             // existing track contains 0xE0, so legacy movement is byte-exact.
-            if (db & F_WALL != 0 || isHurdle(db)) {
+            // X-AFF: a fireable tile must PASS calcNewPos so the contact-smash
+            // block (simulateTick) can block+smash it; 0xF1 shares the F_WALL
+            // bit, so exclude fireables here (0xF0 already fails `& F_WALL`).
+            if ((db & F_WALL != 0 && !isFireable(db)) || isHurdle(db)) {
                 hitWall = true; nx = x; ny = y;
             }
         }
@@ -1364,7 +1389,9 @@ contract QRaceEngine {
                     uint8 b = uint8(s.trk.tiles[cell]);
                     bool intactCrate =
                         isCrate(b) && s.crateIntact.length != 0 && uint8(s.crateIntact[cell]) != 0;
-                    if (b & F_WALL != 0 || isHurdle(b) || intactCrate) ok = false;
+                    // X-AFF: a smashed fireable is valid road; 0xF1 shares the
+                    // F_WALL bit so exclude fireables (0xF0 already passes).
+                    if ((b & F_WALL != 0 && !isFireable(b)) || isHurdle(b) || intactCrate) ok = false;
                 }
                 if (ok) { nxA[i] = jx; nyA[i] = jy; }
                 else { hwA[i] = true; } // bounce

@@ -111,6 +111,74 @@ binding) REJECTED at registration — the law of verbs as a gate.
    load-bearing claim, measured.
 4. Only then open modeSpec to WorldRegistry registration.
 
+## MEASURED (2026-09-05, X-AFF affordance generalization): PASS — and
+## stronger than predicted: BYTE-IDENTICAL replays, not just parity
+
+The memo's load-bearing claim (a fire-certified brain cannot
+distinguish a novel fireable class from a crate) is CONFIRMED, in a
+stronger form than the prediction: replays on the novel class are
+byte-identical, seed for seed, to the crate replays. Harness:
+test/XAffSim.t.sol (sims profile, test_xaff_fire_affordance).
+
+THE SEAM (isFireable): the engine already routed every crate-byte
+read through isCrate(), so the affordance predicate landed as a
+2-line delegation — isFireable(b) = (b==0xF0 || b==0xF1) with
+isCrate delegating to it (QRaceEngine.sol:168-169). That single edit
+converted all 11 isCrate call sites (stateHash :367, overlay flip
+:573, nnObserve skip :617, coneTarget :886, coneTargetDm :936,
+jump-legality :994, landing speed :1105, jump-exec :1391,
+contact-smash :1452, overlay seed :1799/:1802) to affordance-typed
+at once. ZERO sites had to stay identity-specific.
+
+One structural wrinkle, NOT a sense leak: 0xF1 carries bit0 (F_WALL),
+which 0xF0 does not, so the six GENERIC wall checks that a crate cell
+can reach needed a fireable-exclusion (`& F_WALL != 0 &&
+!isFireable(b)`): engine calcNewPos :1082/:1091, jump landing
+legality :998, jump exec :1394; TrackManager BFS step :146 and
+jump-edge :138 (smashable => reachable, as 0xF0 already is). All six
+are byte-exact for existing content (0xF0 already fails `& F_WALL`;
+0xF1 is authored nowhere). Lesson for the tile-class table: "fireable"
+must IMPLY "not a movement wall" at the affordance level — the table
+should derive the movement row from the affordance bits, not from the
+byte's flag nibble.
+
+APPARATUS: ShootingSim recipe reused byte-for-byte — kind-2 movement
+star (gateall seed 3) -> promoteBrain -> kind-3 shooter, fire columns
+raised masked 0x0F0 on 0xF0-ONLY content (R0 point-blank ->
+gate ladders 0x71/0x7A -> +crate walls 0x8E/0x97, 1360 races; the
+shooter NEVER saw 0xF1). Eval: fresh salt 0xC3 (never trained), one
+geometry painted three ways — all-0xF0 twin, all-0xF1 twin, mixed
+(alternating junctions) — 8 rotating-seed evals each, pbp-decoded
+(fires = lastAction 4-7, smashes = flags bit3).
+
+THE PARITY TABLE (8 evals per arm, identical seeds):
+
+| Arm | fires | smashes | finish mean x10 | finishes | spread |
+|---|---|---|---|---|---|
+| 0xF0 twin | 25 | 25 | 991 | 2/8 | [94,100] |
+| 0xF1 twin | 25 | 25 | 991 | 2/8 | [94,100] |
+| mixed     | 25 | 25 | 991 | 2/8 | [94,100] |
+
+replayHash equality: F0==F1 on all 8 seeds, F0==MIXED on all 8 seeds.
+Zero deviation on every metric — not "within the seed spread" but
+EXACTLY the same races. This is the mechanism the memo predicted made
+visible: no code path downstream of the isFireable predicate ever
+reads the tile byte (senses light on coneTarget RANGE, stateHash maps
+crate->flag, the overlay stores 0/1), so the brain's entire
+input stream is identical between classes and the policy replays
+verbatim. Certified lineages play novel fireable content not just
+"as well" but IDENTICALLY. (The 2/8 finish rate is the known fresh-
+draw variance of salt 0xC3 — irrelevant to parity, which compares
+arms on the same draw.)
+
+Full default suite (from q-racing/, after the seam): 254/254 green
+(41 suites, 0 failed, 0 skipped) — the no-0xF1-content byte-exactness
+bar holds; with no 0xF1 tile authored, isFireable is byte-exact with
+the old `b == CRATE` and every legacy replay is unchanged.
+
+Bonus JUMP/0xE1 parity: SKIPPED (coordinator ruling 2026-09-05,
+machine fragility — fireable-parity only).
+
 ## Open (owner) questions
 
 - Fee/royalty for mode-bearing worlds (5 CDT placeholder; royalty
