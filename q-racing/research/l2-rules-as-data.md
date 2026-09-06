@@ -589,3 +589,8 @@ table is the schema).
 5. VERBS: adopt EVERYTHING viable — maximize creator optionality.
    Tier-1 (RAM, CARRY, DRAFT) measurement lanes greenlit, RAM first;
    Tier-2 reservations proceed as gates clear.
+
+RULING ADDENDUM (2026-09-06): the ~3% wager rake splits EVENLY
+between world creator and race/track creator. Creatorless content
+(base tracks, protocol worlds) routes its rake share to the
+protocol RevenueDistributor.
