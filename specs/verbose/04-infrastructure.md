@@ -540,7 +540,7 @@ struct AssetParams {
     uint256 temp_ltv;                // bootstrap LTV; ≤ MAX_LTV_HARD_CAP
     uint256 max_threshold_to_delay;  // CDP liquidation delay threshold
     address oracle_source;           // per-asset oracle (may differ per cAsset)
-    bool    enabled;                 // governance toggle
+    bool    enabled;                 // DISPLAY-ONLY (ruled 2026-09-06) — see below
     uint64  onboarding_window_end;   // 0 = genesis; block.timestamp+90d = autonomous
 }
 ```
@@ -549,6 +549,17 @@ Recorded under the `assets[denom]` mapping AND mirrored into a
 boolean `assetExists[denom]`. The mirror is necessary because Solidity
 mapping reads always return zero-initialized structs — we need a
 distinguished "no record" state.
+
+**`enabled` is DISPLAY-ONLY, NOT a delisting lever** (owner ruling 2026-09-06;
+KNOWN-BY-DESIGN "`Collateral.enabled` is display-only"). No protocol path
+branches on it — its only reader is `FrontendLens._paramsFor`
+(`contracts/lens/FrontendLens.sol:231-234`, UI surfacing). Risk gating for a
+souring asset lives in the levers that actually bind: dynamic LTV via LtvDisco
+(§3.5), deposit-voted supply caps (HP-41), and onboarding windows (§3.7).
+Post-renounce the flag freezes at `true` forever (`updateAsset` is owner-direct
+and deliberately OFF the timelocked config path, `Collateral._applyConfigChange`
+`Collateral.sol:449-453`). Parity/security audits must not flag `enabled` as a
+missing-enforcement bug.
 
 ### 3.3 The two onboarding paths
 
@@ -589,7 +600,9 @@ already-registered assets. It rejects writes to:
 - `temp_ltv` (revert `TempLtvImmutable`)
 
 The other three fields (`max_threshold_to_delay`, `oracle_source`,
-`enabled`) are owner-mutable in place.
+`enabled`) are owner-mutable in place — but note `enabled` is DISPLAY-ONLY
+(§3.2): mutating it changes no protocol behaviour, only the FrontendLens
+readout, and it freezes at `true` post-renounce.
 
 Proof obligation (**COL-1**): for any post-registration trace,
 `assets[denom].temp_ltv` and `assets[denom].onboarding_window_end` are
@@ -1238,6 +1251,39 @@ folded into `IRevDistRecordRevenue` + `IRevDistReserveAbsorber`).
 `IStaking` is not in `IPhaseD.sol`; the Staking contract has no
 cross-Phase-D callees beyond what `IEmissionsVoting` covers for vote
 checks.
+
+### 5.1 `ICarryCoverage.sol` — carry-spine coverage surface (PORT-ONLY N4)
+
+`contracts/interfaces/ICarryCoverage.sol` (37 lines). Standalone file, NOT part
+of the `IPhaseD.sol` bundle. Two interfaces implementing the CS-1 zero-rated
+deployed-debt discount (docs/CARRY-SPINE-DESIGN.md §2, HP-A16). **PORT-ONLY:
+no Rust analogue** — the Rust protocol has no zero-rated deployed-debt
+discount. Both are consumed by `Cdp._positionCoverage` (`Cdp.sol:4091-4109`)
+via gas-capped `try/catch` (`{gas: VENUE_VIEW_GAS_LIMIT}` = 150k); any failure
+⇒ coverage 0 (the charge side).
+
+| Interface | Lines | Abstracts | Caller | Implementer |
+|---|---|---|---|---|
+| `ICarryCoverage` | 11-22 | `coverageOf(user) → uint256`, `depositPrincipal(user) → uint256` | `Cdp._positionCoverage` | `DeploymentVaultBase` |
+| `ICanonicalVenueSource` | 28-37 | `isFactoryVault(vault) → bool`, `canonicalVenue(vault) → bool` | `Cdp._positionCoverage`, `Cdp.deploymentVaultFactory` (typed field) | `DeploymentVaultFactory` |
+
+- `ICarryCoverage.coverageOf(user)` — CDT-value (WAD, peg-book 1:1 for
+  paired-asset instances) of the user's DEPLOYED PRINCIPAL in the vault:
+  `min(convertToAssets(balanceOf(user)), depositPrincipal(user))`. The
+  principal cap means marked-up venue quotes can never mint coverage (HP-38b:
+  do not rank on claims).
+- `ICarryCoverage.depositPrincipal(user)` — per-user cost-basis ledger:
+  deposits add the asset amount, withdrawals subtract (floored at zero); never
+  includes yield.
+- `ICanonicalVenueSource.canonicalVenue(vault)` — TRUE iff the vault's
+  `(template, venueData)` pair is on the factory owner's canonical-target
+  allowlist. Retroactive: computed from the stored target key, so registering
+  a target canonicalizes existing instances of it. This is the trust anchor
+  for the marks — the allowlist pins REAL external venues (Aave pool, Yearn
+  vault, sUSDe, …) whose quotes the owner audited, killing the
+  hostile-underlying mark-inflation dodge. The Cdp field
+  `deploymentVaultFactory` is typed `ICanonicalVenueSource` and wired SET-ONCE
+  (see 01-credit-core.md §2.A.12, §7.9).
 
 ---
 

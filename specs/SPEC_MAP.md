@@ -276,6 +276,27 @@ their existing synced SHA (no new Rust sync).
 |---|---|---|---|---|
 | CDPP.port.borrow_ltv_gap | port-only (Rust keeps `max_borrow_LTV == max_LTV`) | contracts/Cdp.sol:1235-1256, 4155-4158; contracts/lib/Constants.sol:30 | `<pending-init-sync>` | `max_borrow_LTV = max_LTV − MembraneConstants.BORROW_LTV_GAP` (`3e16`, floored at 0), applied at deposit, top-up, and `_refreshLtvFromCollateral`. The partial-liquidation restore hysteresis; a borrower-churn lever, NOT a bad-debt lever (study: bad-debt probability flat in the gap 0-8%). Owner-ruled 3%, deliberately NOT Disco-manager-set. No Rust analogue. |
 
+#### CDP carry-spine — Solidity port-only (`CS.port.*`)
+
+PORT-ONLY (N4), owner directive 2026-09-06 (`docs/CARRY-SPINE-DESIGN.md`,
+`specs/CAPITAL_LOSS_SURFACE.md` HP-A16/A17). No Rust analogue — the Rust
+protocol has no zero-rated deployed-debt discount. Parity audits MUST NOT flag
+these as drift from `membrane-core`; see KNOWN-BY-DESIGN "Carry-spine
+coverage-scaled zero-rating" (`audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`).
+Quint lift: `solidity_lift/carry_spine.qnt` (`inv_deployed_cost_zero`,
+`inv_charge_le_gain`, `inv_no_retro_free`, `inv_no_negative_carry`,
+`inv_snapshot_sound`). Verbose specs: 01-credit-core.md §2.A.12/§3.F/§7.9,
+04-infrastructure.md §5.1.
+
+| Invariant ID | Quint / origin | Solidity source (file:lines) | Last synced commit | Notes |
+|---|---|---|---|---|
+| CS.port.factory_set_once | solidity_lift/carry_spine.qnt (rate-eligibility source) | contracts/Cdp.sol:596,1059-1066 | `<pending-init-sync>` | `deploymentVaultFactory` (`ICanonicalVenueSource`) wired ONCE by `setDeploymentVaultFactory` (owner, `ZeroAddress` / `DeploymentVaultFactoryAlreadyWired`). While `address(0)` NO venue is rate-eligible and accrual charges the full rate (fail-safe). Event `DeploymentVaultFactorySet` (Cdp.sol:792). |
+| CS.port.coverage_read | solidity_lift/carry_spine.qnt:inv_snapshot_sound | contracts/Cdp.sol:4091-4109 | `<pending-init-sync>` | `_positionCoverage`: a venue counts iff stamped to this position AND `factory.canonicalVenue(venue)` AND `coverageOf(owner)` all succeed within `VENUE_VIEW_GAS_LIMIT` (150k) gas-capped try/catch; every failure ⇒ 0 (charge side, never DoS). Bounded by `MAX_DEPLOYMENT_VENUES_PER_POSITION` (=3). |
+| CS.port.coverage_zero_rating | solidity_lift/carry_spine.qnt:inv_deployed_cost_zero, inv_charge_le_gain, inv_no_retro_free | contracts/Cdp.sol:4133-4158; contracts/Cdp.sol:4190-4203 | `<pending-init-sync>` | `_accruePosition` STEP 1b: `cov = min(_positionCoverage(p), coveredAtLastAccrual)`; `gross = 0` if `cov ≥ principalDebt` else `mulRatio(gross, principalDebt − cov, principalDebt)`; snapshot updated AFTER charging. `_accrueSegments` returns `principalSum = Σ seg.amount` per pool (the coverage denominator). Both pools + fixed segments discounted (HP-43(1)). Event `CoverageApplied` (Cdp.sol:793). |
+| CS.port.claim_stamp | solidity_lift/carry_spine.qnt (single-position claim) | contracts/Cdp.sol:603,2689-2699,2727-2729,2908-2910 | `<pending-init-sync>` | `venueCoverageClaimedBy[owner][venue]` stamped to `positionId` at first `registerDeploymentVenue` (STEP 5), cleared on `deregisterDeploymentVenue` and `markVenueLiquidationFailed`; one venue's coverage counts for at most ONE position per owner (kills multi-position double-cover). |
+| CS.port.coverage_interface | port-only (L0 seam) | contracts/interfaces/ICarryCoverage.sol | `<pending-init-sync>` | `ICarryCoverage` (`coverageOf`, `depositPrincipal`) impl by DeploymentVaultBase; `ICanonicalVenueSource` (`isFactoryVault`, `canonicalVenue`) impl by DeploymentVaultFactory. `coverageOf = min(convertToAssets(balanceOf(u)), depositPrincipal(u))` — principal cap means marked-up quotes never mint coverage (HP-38b). |
+| CS.port.deploy_wiring | port-only (deploy conformance) | script/DeployFullSystem.s.sol:715-747,1216-1229 | `<pending-init-sync>` | `_wireCarrySpine`: factory + 4 audited templates + one in-sim canonical target, then SET-ONCE `cdp.setDeploymentVaultFactory`. `_assertConformance` reverts the sim if `cdp.deploymentVaultFactory() != dvFactory` or the templates are missing — "deployed debt is free" can never ship as dead surface. |
+
 ### Liquidation Engine — 9-step reply chain
 
 | Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |

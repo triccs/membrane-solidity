@@ -1741,6 +1741,45 @@ No owner, no setter; deployed CREATE2 via `RuleVaultFactory`/`LqBidderDeployer`
   `test_compound_doesNotSellAuctionEscrowedCollateral_ybold146`); share-price
   fill-conversion invariance (`testFuzz_navDip_roundTripCannotExtract`).
 
+### 10.7 Carry-spine — free deployed debt (CS-1/CS-2, W-carry) {#carry-spine}
+
+Added 2026-09-06 (owner directive; design of record `docs/CARRY-SPINE-DESIGN.md`,
+loss rows `specs/CAPITAL_LOSS_SURFACE.md` HP-A16/A17). PORT-ONLY (N4): no Rust
+analogue — the Rust protocol has no zero-rated deployed-debt discount. Makes
+the carry USP's spine present-tense true: debt is zero-rated to the extent it
+is covered by the position owner's deployed PRINCIPAL in canonical factory
+venues, so deployed debt is FREE and negative carry is impossible by
+construction (HP-43(1); the charge can never exceed the realized gain).
+
+The CDP-side surface (`_positionCoverage`, `_accruePosition` STEP 1b,
+`_accrueSegments` principalSum, `venueCoverageClaimedBy`, the SET-ONCE
+`deploymentVaultFactory`, events `DeploymentVaultFactorySet`/`CoverageApplied`)
+is specified in **01-credit-core.md §2.A.12, §3.F, §7.9**; the coverage
+interface `ICarryCoverage.sol` (`ICarryCoverage` + `ICanonicalVenueSource`) in
+**04-infrastructure.md §5.1**. Quint lift:
+`specs/quint/solidity_lift/carry_spine.qnt` (`inv_deployed_cost_zero`,
+`inv_charge_le_gain`, `inv_no_retro_free`, `inv_no_negative_carry`,
+`inv_snapshot_sound`). SPEC_MAP rows `CS.port.*`.
+
+**Deploy wiring** (`script/DeployFullSystem._wireCarrySpine`, run at the end of
+`_wire` after the curator + rule-vault frames): deploy the
+`DeploymentVaultFactory` with the four owner-audited templates (`erc4626`,
+`aave-v3`, `yearn-v2`, `susde`); register ONE canonical CDT venue in-sim so the
+allowlist path is exercised end-to-end; then `cdp.setDeploymentVaultFactory(...)`
+(SET-ONCE — the CDP's coverage predicate reads this factory only). Before this
+frame the DeploymentVault wrapper family was never in the canonical deploy, so
+deployed debt could not be zero-rated in the shipped system. `_assertConformance`
+reverts the sim if `cdp.deploymentVaultFactory() != dvFactory`, if the factory
+is missing the wrapper templates, or if the in-sim canonical target is not
+live — so "deployed debt is free" can never ship as dead surface again (the
+pre-2026-09-06 state).
+
+| Edge | Call | Auth | Anchor |
+|---|---|---|---|
+| deploy → cdp | `setDeploymentVaultFactory(factory)` | owner, SET-ONCE | CS-1 / HP-A16 |
+| cdp → factory | `canonicalVenue(vault)` via `ICanonicalVenueSource` seam | — (view, gas-capped try/catch) | CS-1 |
+| cdp → vault | `coverageOf(owner)` via `ICarryCoverage` seam | — (view, gas-capped try/catch) | CS-1 |
+
 ---
 
 ## Appendix A — File index

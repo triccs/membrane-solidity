@@ -988,7 +988,251 @@ contract CuratorVaultTest is Test {
         );
     }
 
+    // ================================================================
+    // Carry-spine: curator fee leg (declareCuratorFee + 7d gate)
+    //   docs/CARRY-SPINE-DESIGN.md §3, ported from a07f8a86.
+    // ================================================================
+
+    function test_CuratorFee_OnlyCurator() public {
+        vm.prank(RANDO);
+        vm.expectRevert(CuratorVault.NotCurator.selector);
+        vault.declareCuratorFee(1e17);
+    }
+
+    function test_CuratorFee_CapAboveWadReverts() public {
+        vm.prank(CURATOR);
+        vm.expectRevert(CuratorVault.CuratorFeeTooHigh.selector);
+        vault.declareCuratorFee(1e18 + 1);
+    }
+
+    function test_CuratorFee_IncreaseIsPendingThenAppliesAfterGate() public {
+        // From 0, declaring 50% is an INCREASE ⇒ pending, not immediate.
+        vm.prank(CURATOR);
+        vault.declareCuratorFee(5e17);
+        assertEq(vault.curatorFeeWad(), 0, "increase must not apply immediately");
+        (uint192 val, uint64 validAt) = vault.pendingCuratorFee();
+        assertEq(val, 5e17, "pending raise queued");
+        assertEq(validAt, uint64(block.timestamp + 7 days), "validAt = now + CURATOR_FEE_GATE_S");
+
+        // Before the gate elapses: applyCuratorFee is a no-op.
+        vault.applyCuratorFee();
+        assertEq(vault.curatorFeeWad(), 0, "still pending before gate");
+
+        // After 7d: applies (permissionless).
+        skip(7 days);
+        vault.applyCuratorFee();
+        assertEq(vault.curatorFeeWad(), 5e17, "applied after gate");
+        (uint192 val2, uint64 validAt2) = vault.pendingCuratorFee();
+        assertEq(val2, 0, "pending cleared");
+        assertEq(validAt2, 0);
+    }
+
+    function test_CuratorFee_DecreaseAppliesImmediately() public {
+        _activateCuratorFee(5e17); // raise to 50% through the gate
+        assertEq(vault.curatorFeeWad(), 5e17);
+
+        // Decrease to 30% is IMMEDIATE and clears any pending.
+        vm.prank(CURATOR);
+        vault.declareCuratorFee(3e17);
+        assertEq(vault.curatorFeeWad(), 3e17, "decrease immediate");
+        (uint192 val,) = vault.pendingCuratorFee();
+        assertEq(val, 0, "pending cleared on decrease");
+    }
+
+    function test_CuratorFee_PendingIncreaseAppliesOnNextSettle() public {
+        registry.setDeclaredRate(address(vault), 0); // isolate the curator leg
+        vm.prank(CURATOR);
+        vault.declareCuratorFee(2e17); // 20% increase → pending
+        skip(7 days);
+        assertEq(vault.curatorFeeWad(), 0, "not applied until the top of settle");
+
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18); // gain 100
+        uint256 curBefore = usdc.balanceOf(CURATOR);
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+
+        // Settle applied the pending fee at its top, then paid 20% of 100.
+        assertEq(vault.curatorFeeWad(), 2e17, "pending applied at top of settle");
+        assertEq(usdc.balanceOf(CURATOR) - curBefore, 20e18, "curator paid at the applied rate");
+    }
+
+    // ================================================================
+    // Carry-spine: three-way split arithmetic in settleProtocolPayment.
+    // ================================================================
+
+    function test_Split_ProtocolCdtCuratorAssetResidualInSharePrice() public {
+        registry.setDeclaredRate(address(vault), 1e17); // p = 10%
+        _activateCuratorFee(3e17); // c = 30%
+        _deposit(ALICE, 1000e18);
+        uint256 baseline = vault.lastSettledAssets(); // 1000
+        uint256 aliceShares = vault.balanceOf(ALICE);
+        _accrueVenueYield(venueA, 200e18); // gain G = 200
+        assertEq(vault.totalAssets(), baseline + 200e18);
+
+        uint256 protocolPay = (200e18 * 1e17) / 1e18; // 20
+        uint256 curatorPay = (200e18 * 3e17) / 1e18; // 60 (<= G - protocolPay = 180)
+
+        uint256 rdBefore = cdt.balanceOf(REVDIST);
+        uint256 curBefore = usdc.balanceOf(CURATOR);
+
+        vm.prank(RANDO);
+        uint256 paid = vault.settleProtocolPayment();
+
+        // Protocol leg: G*p in CDT via master's recordPayment path (fee 0).
+        assertEq(paid, protocolPay, "protocol paid G*p in CDT");
+        assertEq(cdt.balanceOf(REVDIST) - rdBefore, protocolPay, "revdist funded in CDT");
+        assertEq(registry.totalRecorded(address(vault)), protocolPay, "only protocol recorded/ranked");
+
+        // Curator leg: G*c in the DEPOSIT asset (USDC), un-converted, un-ranked.
+        assertEq(usdc.balanceOf(CURATOR) - curBefore, curatorPay, "curator paid G*c in USDC");
+        assertEq(usdc.balanceOf(REVDIST), 0, "curator leg never touched revdist");
+
+        // User leg = residual: TA fell by exactly protocol + curator.
+        uint256 residualTA = baseline + 200e18 - protocolPay - curatorPay;
+        assertEq(vault.totalAssets(), residualTA, "residual backs share price");
+        assertApproxEqAbs(
+            vault.convertToAssets(aliceShares), residualTA, 1, "sole depositor's claim == residual"
+        );
+        assertLe(protocolPay + curatorPay, 200e18, "protocol + curator never exceed G");
+    }
+
+    function test_Split_CuratorPayCappedAtGainMinusProtocol() public {
+        registry.setDeclaredRate(address(vault), 6e17); // p = 60%
+        _activateCuratorFee(8e17); // c = 80% → uncapped 140% of G
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18); // G = 100
+
+        uint256 protocolPay = 60e18;
+        uint256 curatorCapped = 100e18 - protocolPay; // 40, NOT 80
+
+        uint256 curBefore = usdc.balanceOf(CURATOR);
+        vm.prank(RANDO);
+        uint256 paid = vault.settleProtocolPayment();
+
+        assertEq(paid, protocolPay, "protocol paid first");
+        assertEq(usdc.balanceOf(CURATOR) - curBefore, curatorCapped, "curator capped at G - protocolPay");
+        assertEq(vault.totalAssets(), 1000e18, "whole gain distributed: residual is zero");
+    }
+
+    /// @notice Partial liquidity: PROTOCOL FIRST. Route supply to venueA only
+    ///         and cap it low so a deposit leaves idle; accrue yield into
+    ///         venueA then BRICK it so the settle pull can reach only the idle.
+    function test_Split_PartialLiquidityProtocolPaidFirst() public {
+        address[] memory q = new address[](1);
+        q[0] = address(venueA);
+        vm.prank(CURATOR);
+        vault.submitCap(address(venueA), 50e18); // immediate lower
+        vm.prank(ALLOCATOR);
+        vault.setSupplyQueue(q);
+
+        registry.setDeclaredRate(address(vault), 1e17); // p = 10%
+        _activateCuratorFee(8e17); // c = 80%
+        _deposit(ALICE, 100e18); // 50 → venueA, 50 stays idle
+        assertEq(vault.idleLedger(), 50e18, "overflow stayed idle (single-venue queue)");
+        _accrueVenueYield(venueA, 100e18); // venueA 150, gain = 100, idle still 50
+        assertEq(vault.totalAssets(), 200e18);
+        assertEq(vault.lastSettledAssets(), 100e18);
+
+        venueA.setBricked(true); // the pull can extract nothing more
+
+        // need = 10 + 80 = 90; avail = min(90, idle 50) = 50.
+        // protocol FIRST: actual = min(10, 50) = 10; curatorActual = 50 - 10 = 40.
+        uint256 rdBefore = cdt.balanceOf(REVDIST);
+        uint256 curBefore = usdc.balanceOf(CURATOR);
+        vm.prank(RANDO);
+        uint256 paid = vault.settleProtocolPayment();
+
+        assertEq(paid, 10e18, "protocol paid FIRST in full (CDT)");
+        assertEq(cdt.balanceOf(REVDIST) - rdBefore, 10e18, "protocol CDT full");
+        assertEq(usdc.balanceOf(CURATOR) - curBefore, 40e18, "curator gets only the remainder (50 - 10)");
+        assertEq(vault.idleLedger(), 0, "idle fully consumed");
+    }
+
+    function test_Split_NoChargeOnLossPeriodsRatchetUnchanged() public {
+        registry.setDeclaredRate(address(vault), 2e17); // 20%
+        _activateCuratorFee(3e17); // 30%
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18);
+        vm.prank(RANDO);
+        vault.settleProtocolPayment(); // snapshot advances
+
+        // Loss below the snapshot.
+        venueA.takeLoss(200e18);
+        uint256 curBefore = usdc.balanceOf(CURATOR);
+        uint256 rdBefore = cdt.balanceOf(REVDIST);
+        uint256 snapBefore = vault.lastSettledAssets();
+
+        vm.prank(RANDO);
+        uint256 paid = vault.settleProtocolPayment();
+
+        assertEq(paid, 0, "no protocol charge on loss");
+        assertEq(usdc.balanceOf(CURATOR), curBefore, "no curator charge on loss");
+        assertEq(cdt.balanceOf(REVDIST), rdBefore, "revdist untouched on loss");
+        assertEq(vault.lastSettledAssets(), snapBefore, "ratchet unchanged on loss (zeroFloorSub)");
+    }
+
+    function test_Split_CuratorZeroLegIsZeroDoesNotBrick() public {
+        registry.setDeclaredRate(address(vault), 1e17); // 10%
+        _activateCuratorFee(5e17); // 50% active
+        vm.prank(OWNER);
+        vault.setCurator(address(0)); // clear the curator AFTER declaring the fee
+
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18); // gain 100
+        uint256 rdBefore = cdt.balanceOf(REVDIST);
+
+        vm.prank(RANDO);
+        uint256 paid = vault.settleProtocolPayment(); // must NOT brick
+
+        assertEq(paid, 10e18, "protocol still paid with curator unset");
+        assertEq(cdt.balanceOf(REVDIST) - rdBefore, 10e18, "revdist funded");
+        // Curator leg = 0: only protocol's 10 left; residual 90 backs share price.
+        assertEq(vault.totalAssets(), 1090e18, "curator leg 0; only protocol deducted");
+    }
+
+    /// @notice Fuzz the split over p, c ∈ [0, WAD]: protocol == floor(G*p) in
+    ///         CDT, curator == capped floor(G*c) in the deposit asset, the sum
+    ///         never exceeds G, and the residual is exact.
+    function testFuzz_Split_NeverExceedsGain(uint256 p, uint256 c, uint256 gain) public {
+        p = bound(p, 0, 1e18);
+        c = bound(c, 0, 1e18);
+        gain = bound(gain, 1e18, 500_000e18);
+
+        registry.setDeclaredRate(address(vault), p);
+        _activateCuratorFee(c);
+        _deposit(ALICE, 1_000_000e18);
+        uint256 baseline = vault.lastSettledAssets();
+        _accrueVenueYield(venueA, gain);
+
+        uint256 rdBefore = cdt.balanceOf(REVDIST);
+        uint256 curBefore = usdc.balanceOf(CURATOR);
+        vm.prank(RANDO);
+        uint256 paid = vault.settleProtocolPayment();
+
+        uint256 protocolPay = (gain * p) / 1e18;
+        uint256 curatorPay = (gain * c) / 1e18;
+        if (curatorPay > gain - protocolPay) curatorPay = gain - protocolPay;
+
+        assertEq(paid, protocolPay, "protocol == floor(G*p) in CDT");
+        assertEq(cdt.balanceOf(REVDIST) - rdBefore, protocolPay, "revdist CDT delta");
+        assertEq(usdc.balanceOf(CURATOR) - curBefore, curatorPay, "curator == capped floor(G*c) in asset");
+        assertLe(protocolPay + curatorPay, gain, "sum never exceeds G");
+        assertEq(
+            vault.totalAssets(), baseline + gain - protocolPay - curatorPay, "residual exact in share price"
+        );
+    }
+
     // ---------------- internal helpers ----------------
+
+    /// @dev Raise the curator fee to `feeWad` through the 7-day gate (or set it
+    ///      immediately when it is a decrease / no-op).
+    function _activateCuratorFee(uint256 feeWad) internal {
+        vm.prank(CURATOR);
+        vault.declareCuratorFee(feeWad);
+        skip(7 days);
+        vault.applyCuratorFee();
+    }
 
     function _accrueVenueYield(MockVenue venue, uint256 amount) internal {
         // Mint to this test, approve, and donate into the venue as yield.

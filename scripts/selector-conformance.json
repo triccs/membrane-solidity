@@ -36,8 +36,17 @@
     "IBucketRange": [
       "CuratorRegistry"
     ],
+    "ICanonicalVenueSource": [
+      "DeploymentVaultFactory"
+    ],
     "ICapController": [
       "CapController"
+    ],
+    "ICarryCoverage": [
+      "DeploymentVault4626",
+      "DeploymentVaultAaveV3",
+      "DeploymentVaultUSDe",
+      "DeploymentVaultYearnV2"
     ],
     "ICdpBadDebtSink": [
       "Cdp"

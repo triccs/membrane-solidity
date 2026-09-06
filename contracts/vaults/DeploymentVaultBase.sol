@@ -13,6 +13,7 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 import {UpgradeDelay} from "../lib/UpgradeDelay.sol";
 import {IDeploymentVault} from "../interfaces/IDeploymentVault.sol";
+import {ICarryCoverage} from "../interfaces/ICarryCoverage.sol";
 import {ISellWallRouter} from "../interfaces/ISellWallRouter.sol";
 import {MembraneConstants} from "../lib/Constants.sol";
 
@@ -51,7 +52,8 @@ abstract contract DeploymentVaultBase is
     ERC4626Upgradeable,
     UpgradeDelay,
     ReentrancyGuardTransient,
-    IDeploymentVault
+    IDeploymentVault,
+    ICarryCoverage
 {
     using SafeERC20 for IERC20;
     using Math for uint256;
@@ -113,6 +115,18 @@ abstract contract DeploymentVaultBase is
     uint64 public lastCheckpointAt;
 
     mapping(address => YieldIntent) public intents;
+
+    /// @notice Carry-spine cost-basis ledger (CS-1, docs/CARRY-SPINE-DESIGN.md
+    ///         §2): per-user DEPOSITED PRINCIPAL in deposit-token units
+    ///         (== CDT value 1:1, peg-book). Deposits add the asset amount,
+    ///         withdrawals/recalls subtract (floored at zero). NEVER includes
+    ///         yield — the cap in `coverageOf` is what stops a marked-up venue
+    ///         quote from minting zero-rating coverage (HP-38b).
+    /// @dev    Appended at the END of the base storage block. Child variants
+    ///         (DeploymentVault4626/AaveV3/USDe/...) shift down one slot; that
+    ///         is acceptable pre-mainnet — every clone is redeployed fresh from
+    ///         the factory, there is no live layout to preserve.
+    mapping(address => uint256) public depositPrincipal;
 
     // =================================================================
     // Errors
@@ -314,6 +328,7 @@ abstract contract DeploymentVaultBase is
         if (divested) revert VaultDivested();
         shares = super.deposit(assets, receiver);
         idleLedger += assets;
+        depositPrincipal[receiver] += assets; // CS-1 cost basis
         _syncVenueCache();
         _deployExcess();
         emit DepositedForUser(receiver, assets, shares);
@@ -331,6 +346,7 @@ abstract contract DeploymentVaultBase is
         if (divested) revert VaultDivested();
         assets = super.mint(shares, receiver);
         idleLedger += assets;
+        depositPrincipal[receiver] += assets; // CS-1 cost basis
         _syncVenueCache();
         _deployExcess();
         emit DepositedForUser(receiver, assets, shares);
@@ -353,6 +369,7 @@ abstract contract DeploymentVaultBase is
         if (assets > maxA) revert ERC4626ExceededMaxWithdraw(owner_, assets, maxA);
         shares = previewWithdraw(assets);
         _burn(owner_, shares);
+        _reducePrincipal(owner_, assets); // CS-1: withdrawing consumes cost basis
         _payout(receiver, assets);
         _refillBuffer();
         emit WithdrawnForUser(owner_, assets, shares);
@@ -372,6 +389,7 @@ abstract contract DeploymentVaultBase is
         if (shares > maxS) revert ERC4626ExceededMaxRedeem(owner_, shares, maxS);
         assets = previewRedeem(shares);
         _burn(owner_, shares);
+        _reducePrincipal(owner_, assets); // CS-1: redeeming consumes cost basis
         _payout(receiver, assets);
         _refillBuffer();
         emit WithdrawnForUser(owner_, assets, shares);
@@ -419,6 +437,24 @@ abstract contract DeploymentVaultBase is
         uint256 claim = convertToAssets(balanceOf(user));
         uint256 liquid = _liquidCdt();
         return claim < liquid ? claim : liquid;
+    }
+
+    /// @inheritdoc ICarryCoverage
+    /// @dev CS-1 coverage surface (docs/CARRY-SPINE-DESIGN.md §2): the CDT-
+    ///      value (peg-book 1:1 — the deposit-asset amount IS the CDT value
+    ///      for paired-asset instances) of `user`'s DEPLOYED PRINCIPAL,
+    ///      `min(convertToAssets(balanceOf(user)), depositPrincipal(user))`.
+    ///      The principal cap means marked-up venue quotes can never mint
+    ///      coverage. Returns 0 under read-only reentrancy exactly like
+    ///      `retrievableCdt` — Cdp reads this at every accrual under a gas cap
+    ///      and treats any failure/zero as the CHARGE side (no free-rating).
+    ///      Deliberately does NOT walk the Transmuter (unlike `retrievableCdt`
+    ///      liquidity): this must stay cheap.
+    function coverageOf(address user) public view returns (uint256) {
+        if (_reentrancyGuardEntered()) return 0;
+        uint256 claim = convertToAssets(balanceOf(user));
+        uint256 principal = depositPrincipal[user];
+        return claim < principal ? claim : principal;
     }
 
     /// @dev CDT the vault could deliver right now, pool-wide.
@@ -522,6 +558,10 @@ abstract contract DeploymentVaultBase is
         uint256 bal = balanceOf(user);
         if (burn > bal) burn = bal;
         _burn(user, burn);
+        // CS-1: an LE recall DOES consume the user's principal (unlike an
+        // intent fulfillment, which is yield-only). Reduce the cost basis by
+        // the CDT-value actually delivered (peg-book 1:1), floored at zero.
+        _reducePrincipal(user, sent);
 
         // [STEP 4: deliver CDT to the LE (msg.sender), which balance-delta
         //          measures on its side. CDT is protocol-minted, hook-free.]
@@ -811,6 +851,13 @@ abstract contract DeploymentVaultBase is
         //          PRINCIPAL IS NEVER KEEPER-TOUCHABLE — the checkpoint is
         //          the liquidation-ordering answer too: a front-run
         //          fulfillment moves at most yield the user already owned.]
+        // CS-1: because this payout is yield-only (bounded by shares × (rate −
+        // checkpoint), never dipping below the checkpoint), it NEVER dips into
+        // principal — so `depositPrincipal` is deliberately NOT reduced here.
+        // The share burn below lowers `convertToAssets(balanceOf)` toward, but
+        // not below, the retained principal, so `coverageOf`'s min-cap is
+        // unaffected. (If the burn ever exceeded yield, that would be a STEP-1
+        // invariant break, not a principal-ledger concern.)
         uint256 rate = _rate();
         uint256 last = it.lastConversionRate;
         if (rate <= last) return;
@@ -921,6 +968,15 @@ abstract contract DeploymentVaultBase is
 
     function _isCdtVault() internal view returns (bool) {
         return asset() == address(cdt);
+    }
+
+    /// @dev CS-1: subtract `amount` from `user`'s cost basis, floored at zero
+    ///      (subtract `min(amount, principal)`). Called on every principal-
+    ///      consuming exit (withdraw/redeem/LE recall) so coverage tracks the
+    ///      capital actually still deployed.
+    function _reducePrincipal(address user, uint256 amount) internal {
+        uint256 principal = depositPrincipal[user];
+        depositPrincipal[user] = amount < principal ? principal - amount : 0;
     }
 
     /// @dev Spender for `_venueDeposit` approvals (variant venue address).
