@@ -287,3 +287,118 @@ BYTE-EXACTNESS: full default suite 254/254 green TWICE (41 suites,
 the final gate including the paint row. The Diff replay-hash test is
 unchanged and its gas is run-to-run identical across the refactor —
 the replay stream is untouched byte for byte.
+
+## MEASURED (2026-09-06, L2 step 2a — deathmatch as mode config): the
+## first MODE is now DATA — deathmatch reads a per-race ModeSpec, racing
+## is winCondition row zero, byte-exact + flat gas
+
+Migration plan v2 step 2 (deathmatch half) is DONE. The deathmatch
+plumbing no longer branches on the implicit `cfg.dmHp > 0` flag; it
+reads a per-race MODE SPEC derived from RaceCfg at init. Racing is
+winCondition FINISH_ORDER with an empty event table — row zero, as
+ruled. Scope was 2a only: harvest/PLOT (2b) and creator registration
+(step 4) are untouched; RaceCfg keeps its external shape (zero ABI /
+storage / caller change).
+
+(1) THE MODESPEC SHAPE (QRaceEngine.sol:576-623). An internal struct
+built ONCE per race by `buildMode(RaceCfg) pure` (:612) and stored in
+`Sim.mode` (:657); wired at race init right after the cfg defaults
+(runRace :2088). It bundles THREE of the four L2 tables:
+  - WIN-CONDITION: `winCondition` FINISH_ORDER|ELIMINATION — the
+    finish/allDone rule.
+  - the (FIRE,CAR) ENTITY row toggle `entityFireRow` + CAR/ENTITY
+    PARAMS `carHp` (starting HP/car).
+  - EVENT-REWARD rows, re-keyed from the shipped seam: SMASH (<-
+    crateReward/crateRewardTeam, {amount, payee ACTOR|TEAM}) and HIT
+    (<- hitReward, ACTOR-only in v1), plus `hitPenalty` (the dodge
+    defensive credit). `amount == 0` is the DISARMED early-out that
+    keeps every legacy replay byte-exact — identical to the old
+    crateReward/hitReward == 0 checks.
+The mapping is 1:1 and total: `dm = dmHp>0`; winCondition = dm ?
+ELIMINATION : FINISH_ORDER; carHp = dmHp; entityFireRow = dm;
+smashReward = crateReward, smashPayee = crateRewardTeam ? TEAM : ACTOR;
+hitReward = hitReward, hitPayee = ACTOR; hitPenalty = hitPenalty. So
+every mode read below is provably byte-exact with the `cfg.dmHp > 0` /
+`cfg.crateReward` check it replaces.
+
+(2) DM BRANCH SITES RE-ROUTED — 18 executable reads, 0 that could not
+be expressed as mode config:
+  - 9 `cfg.dmHp > 0` gates -> `s.mode.entityFireRow` (fire/sense/
+    legality/dodge) or a win/param read: dodge-threat sense :767,
+    cone DM-target sense :775, legalMask9 fire legality :1114,
+    legalMask10 dodge legality :1223, dodge-stun :1588, deferred DM
+    fire intent :1657, seed-rotated fire resolution :1710; hp seed
+    `carHp>0`/`carHp` :2162-2163; DM readout `winCondition ==
+    ELIMINATION` :2243.
+  - the finish/allDone loop now reads winCondition (:2198-2201): a car
+    is done if finished, or — under ELIMINATION — eliminated. Byte-
+    exact because dmOut can ONLY be set under an entityFireRow-gated
+    pass, so the `elim &&` term never changes the result.
+  - the reward seam: smashCredit + hitCredit COLLAPSED into one
+    generic `eventReward(s, car, i, eventClass)` (:1927) keyed off the
+    mode's event table — EV_SMASH reads smashReward/smashPayee
+    (+smashPerTick|histCrate), EV_HIT reads hitReward (+histHit); the
+    four call sites (NN + tabular reward folds) now pass EV_SMASH/
+    EV_HIT (:2006-2008, :2033-2034). `defCredit` re-keyed to read
+    `mode.hitPenalty` (:1946). The 4 allocation gates in runRace
+    (histCrate :2152, histHit/histDef :2162-2165, smashPerTick :2188)
+    read the mode too, so allocation and fold stay consistent.
+
+(3) WHAT COULD NOT BE MODE CONFIG — stays ENGINE TRUTH, and that is
+CORRECT per the memo's "geometries stay engine truth" rule (each is a
+DELIVERY GEOMETRY / status mechanism the mode only TOGGLES, never
+defines):
+  - the cone scan geometry AND its car-before-crate priority
+    (coneTargetDm called before coneTarget, :1657) — a delivery
+    geometry + scan-priority, engine truth. The mode decides only
+    WHETHER the (FIRE,CAR) row is enabled (entityFireRow), not how the
+    cone reaches a target.
+  - the seed-rotated fire-resolution rotation `mixSeed(seed,tick)%n`
+    (:1710) — the FAIRNESS PRIMITIVE (#45/#46). It is a resolution-
+    ordering geometry, not table data; entityFireRow gates whether it
+    runs, but the rotation math is engine truth (comment added at the
+    site).
+  - the DODGE verb + its STUN status effect (kind-4 kernels, threat
+    sense, 1-tick stun) — a new verb geometry + a status effect. The
+    L2 status-effect table is the deferred 5th table (memo "ONE TABLE
+    AWAY"); until it lands, dodge/stun stay engine code. hitPenalty
+    (the dodge reward) IS in the mode, but the stun mechanic is not.
+    Consistent with dodge being BENCHED (#46, no operating point).
+  - the hp decrement / dmOut freeze itself is the (FIRE,CAR) row's
+    EFFECT transition; carHp is the param. Enabled by the mode, but
+    the transition logic is engine code (the states[]/transitions
+    column that would formalize it is deferred with the crate overlay,
+    per step 1).
+  - `dmStunNoHist` (a stun-history measurement knob) left reading cfg
+    directly — a measurement axis, not a mode-config axis, and part of
+    the deferred status-table surface.
+
+(4) GAS (same stash-swap method as step 1: sum of the 30 Diff+Crates+
+Kind3 tests, same seeds): 2,095,809,147 -> 2,096,295,449 = +0.0232%.
+Comparable to step 1's +0.030%. The cost is the one per-race buildMode
+call + the ModeSpec allocation (a per-RACE struct, NOT the per-cell
+memory struct step 1 rejected). Worst single test +0.45% (the
+16.4M-gas full-race trace test_dump_trace, small absolute); the two
+~955M-gas promote sweeps moved +0.020%/+0.021%. Flat, as predicted for
+a one-struct-per-race derivation. NB step 1's "after" total is this
+run's baseline verbatim (2,095,809,147) — method parity confirmed.
+
+BYTE-EXACTNESS: full default suite 254/254 green (41 suites, 0 failed,
+0 skipped). No default-suite test asserts a stored replayHash constant
+(Diff/test_dump_trace is a trace DUMP, not a hash assert); the enforced
+bar is the behavioral suite — Crates/Kind3 assert concrete race
+outcomes, positions, and rewards, and all pass. The pbp/rps replay
+stream is untouched by construction: no geometry, chooseAction,
+writeSnapshot, or reward VALUE changed — only the SOURCE of the dm
+gates moved from cfg to the 1:1-derived mode. The deathmatch sims that
+encode the measured dynamics (DeathmatchDuelSim/DodgeSim/CurrSim/Sim,
+all `*Sim.t.sol`) are in the DEFAULT-EXCLUDED set and were NOT run
+(machine fragility; they OOM under the sims profile) — their semantics
+are preserved by the same 1:1 equivalence, not re-measured here.
+
+ARCHITECTURE NOTE: the ModeSpec lives in QRaceEngine.sol (co-located
+with RaceCfg/Sim) rather than a ModeTable.sol library, deliberately —
+it is INTERNAL, per-race, and derived, so a cross-file library would
+add via_ir inlining surprises for zero gain at this step. When creator
+registration lands (step 4) and modes become externally-supplied data,
+this is the struct that graduates into the WorldRegistry-facing table.

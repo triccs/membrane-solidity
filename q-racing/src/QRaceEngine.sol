@@ -567,6 +567,60 @@ contract QRaceEngine {
         bool dmStunNoHist;
     }
 
+    // ================= L2 MODE SPEC (step 2a: deathmatch as data) =============
+    // The per-race MODE configuration, DERIVED from RaceCfg at race init
+    // (buildMode) and stored in Sim.mode. It re-expresses the deathmatch plumbing
+    // as three of the four L2 tables (research/l2-rules-as-data.md "The four
+    // tables"): the WIN-CONDITION table, the (FIRE,CAR) ENTITY row toggle +
+    // CAR/ENTITY PARAMS (carHp), and the EVENT-REWARD table (SMASH/HIT re-keyed
+    // from crateReward/hitReward). Racing is winCondition FINISH_ORDER, the
+    // (FIRE,CAR) row OFF, carHp 0 — byte-exact legacy. Deathmatch is ELIMINATION
+    // + entityFireRow + carHp + a HIT event reward. INTERNAL only: RaceCfg keeps
+    // its external shape and maps 1:1, so ABI/storage/callers are unchanged. Not
+    // creator-facing (WorldRegistry registration is step 4). The delivery
+    // geometries this mode COMPOSES — the cone scan, the car-before-crate
+    // priority, the seed-rotated fire-resolution rotation, the dodge/stun verb —
+    // stay ENGINE TRUTH (memo "What stays engine truth"); the mode only toggles
+    // whether they apply and supplies their params.
+    uint8 internal constant WIN_FINISH_ORDER = 0;
+    uint8 internal constant WIN_ELIMINATION = 1;
+    uint8 internal constant EV_SMASH = 0; // event class: fire/contact removed a crate
+    uint8 internal constant EV_HIT = 1;   // event class: fire hit a rival car (dm)
+    uint8 internal constant PAYEE_ACTOR = 0; // reward paid to the acting car only
+    uint8 internal constant PAYEE_TEAM = 1;  // reward paid to every car per tick-event
+
+    struct ModeSpec {
+        uint8 winCondition;   // FINISH_ORDER | ELIMINATION (the finish/allDone rule)
+        uint8 carHp;          // CAR/ENTITY PARAMS: starting HP/car; 0 unless ELIMINATION
+        bool entityFireRow;   // the (FIRE,CAR) row: fire targets a rival car before a crate
+        // EVENT-REWARD rows (eventClass -> amount, payee). amount 0 = DISARMED:
+        // no fold, no allocation, byte-exact — matching the shipped crateReward/
+        // hitReward seam exactly. SMASH is mode-agnostic (coop-farming uses it in
+        // FINISH_ORDER too); HIT is ELIMINATION-only, ACTOR-paid in v1.
+        int16 smashReward; uint8 smashPayee; // EV_SMASH  (<- crateReward/crateRewardTeam)
+        int16 hitReward;   uint8 hitPayee;   // EV_HIT    (<- hitReward)
+        int16 hitPenalty;  // dodge defensive credit (S-DM2). The dodge STATUS
+                           // effect (stun) itself stays engine code — the L2
+                           // status-effect table is a deferred 5th table (memo).
+    }
+
+    /// Derive the per-race ModeSpec from RaceCfg (L2 step 2a). Every value maps
+    /// 1:1 from the existing fields, so the mode reads below are byte-exact with
+    /// the `cfg.dmHp > 0` / `cfg.crateReward` checks they replace. Pure, built
+    /// ONCE per race (not per-cell/per-tick — the step-1 flat-gas concern was
+    /// per-cell memory structs; one per-race struct is negligible).
+    function buildMode(RaceCfg memory cfg) internal pure returns (ModeSpec memory m) {
+        bool dm = cfg.dmHp > 0;
+        m.winCondition = dm ? WIN_ELIMINATION : WIN_FINISH_ORDER;
+        m.carHp = cfg.dmHp;
+        m.entityFireRow = dm;
+        m.smashReward = cfg.crateReward;
+        m.smashPayee = cfg.crateRewardTeam ? PAYEE_TEAM : PAYEE_ACTOR;
+        m.hitReward = cfg.hitReward;
+        m.hitPayee = PAYEE_ACTOR;
+        m.hitPenalty = cfg.hitPenalty;
+    }
+
     struct Sim {
         Trk trk;
         Car[] cars;
@@ -595,6 +649,12 @@ contract QRaceEngine {
         // (each unfinished car records exactly one history entry per tick), so
         // smashPerTick[i] is the team credit basis for each car's step i.
         uint16[] smashPerTick;
+        // L2 step 2a: the per-race MODE configuration, derived from cfg by
+        // buildMode at race init. The dm branches read this instead of the
+        // implicit `cfg.dmHp > 0` flag. Appended last; no assembly indexes Sim by
+        // raw offset (writeSnapshot/shrink operate on named-loaded locals), so
+        // this is offset-safe.
+        ModeSpec mode;
     }
 
     /// D12: the in-race observation — stateHash plus, when cfg.opponentSense,
@@ -704,7 +764,7 @@ contract QRaceEngine {
                 // legality, so sense and legality can never disagree. Kind-4 dm
                 // only; opponent-speed (tierC) is off in dodge mode so col 56 is
                 // otherwise-inactive.
-                if (car.kind == 4 && s.cfg.dmHp > 0 && threatened(s, carIdx)) {
+                if (car.kind == 4 && s.mode.entityFireRow && threatened(s, carIdx)) {
                     ext |= QBrainLib.EXT_DMTHREAT;
                 }
                 // DEATHMATCH: the cone sense reflects the DM target set (a rival
@@ -712,7 +772,7 @@ contract QRaceEngine {
                 // policy transfers to cars — the sense bit that lit for a crate
                 // now lights for a car at the same range, and sense and verb can
                 // never disagree (both read coneTargetDm/coneTarget).
-                if (s.cfg.dmHp > 0) {
+                if (s.mode.entityFireRow) {
                     (bool carF,, uint32 carRng) = coneTargetDm(s, carIdx);
                     if (carF) ext |= uint32(1) << (9 + carRng);
                     else if (s.crateIntact.length != 0) {
@@ -1051,8 +1111,8 @@ contract QRaceEngine {
         Car memory car = s.cars[carIdx];
         mask = 0x000F; // movement always legal
         bool fireable;
-        if (s.cfg.dmHp > 0) {
-            // deathmatch: fire is legal when a rival car OR a crate is in cone
+        if (s.mode.entityFireRow) {
+            // (FIRE,CAR) row on: fire is legal when a rival car OR a crate is in cone
             (bool carFound,,) = coneTargetDm(s, carIdx);
             if (carFound) fireable = true;
             else { (fireable,,) = coneTarget(s, car.x, car.y, car.heading); }
@@ -1160,7 +1220,7 @@ contract QRaceEngine {
     /// legal ONLY when this car is threatened (an enemy has it in cone this tick).
     function legalMask10(Sim memory s, uint256 carIdx) internal pure returns (uint16 mask) {
         mask = legalMask9(s, carIdx);
-        if (s.cfg.dmHp > 0 && threatened(s, carIdx)) mask |= 0x0200; // bit 9 = DODGE
+        if (s.mode.entityFireRow && threatened(s, carIdx)) mask |= 0x0200; // bit 9 = DODGE
     }
 
     /// kind-4 (10-action) twins of epsPick9/bestTie9 — same legality-scoped greedy
@@ -1524,8 +1584,8 @@ contract QRaceEngine {
             // S-DM2 STUN: the tick after a DODGE, the car cannot move or fire (the
             // mandatory tradeoff). It still records history (as a dodge step, so
             // any hit it takes while stunned back-presses the dodge column) and is
-            // fully vulnerable. One tick only. dmMode + kind-4 only.
-            if (s.cfg.dmHp > 0 && car.dmStun) {
+            // fully vulnerable. One tick only. ELIMINATION + kind-4 only.
+            if (s.mode.entityFireRow && car.dmStun) {
                 nxA[i] = car.x; nyA[i] = car.y;
                 car.dmStun = false;
                 stunnedTick[i] = true;
@@ -1591,9 +1651,10 @@ contract QRaceEngine {
                     // positions, order-independent) and APPLIED in the seed-ordered
                     // resolution pass below — never a duel. Only when no car is in
                     // cone does the shot fall back to the (inline, deferred) crate
-                    // smash. dmHp==0 skips straight to the crate path => byte-exact.
+                    // smash. (FIRE,CAR) row off skips straight to the crate path
+                    // => byte-exact.
                     bool deferredDm;
-                    if (s.cfg.dmHp > 0) {
+                    if (s.mode.entityFireRow) {
                         (bool carHit, uint256 tIdx,) = coneTargetDm(s, i);
                         if (carHit) { firedDm[i] = true; fireTarget[i] = tIdx; deferredDm = true; }
                     }
@@ -1642,9 +1703,11 @@ contract QRaceEngine {
         // is not owned by entrant 0 every mirror duel (finding #45). A shooter
         // killed earlier THIS tick (by the order) cannot land its shot; a DODGING
         // target negates the incoming hit (no damage, no credit) — the dodger is
-        // paid, the shooter wasted its turn. Runs only in dmMode, so every legacy
-        // path is untouched.
-        if (s.cfg.dmHp > 0 && n > 0) {
+        // paid, the shooter wasted its turn. Runs only when the (FIRE,CAR) row is
+        // on, so every FINISH_ORDER path is untouched. NB: the seed-rotation math
+        // itself is a DELIVERY-GEOMETRY primitive and stays engine truth (memo);
+        // the mode only decides WHETHER it runs.
+        if (s.mode.entityFireRow && n > 0) {
             uint256 off;
             unchecked { off = uint256(mixSeed(s.cfg.seed, uint32(s.tick))) % n; }
             for (uint256 kk; kk < n; kk++) {
@@ -1846,45 +1909,45 @@ contract QRaceEngine {
         }
     }
 
-    /// RACE-SCOPED EVENT REWARD (research/coop-farming.md): the crate-smash
-    /// credit folded into step i's reward. Zero (early-out) when the hook is
-    /// disarmed (cfg.crateReward == 0), which is what keeps every legacy replay
-    /// byte-exact. INDIVIDUAL credit pays only the smashing car (Car.histCrate).
-    /// TEAM credit pays every car cfg.crateReward for EACH of the tick's smashes
-    /// (Sim.smashPerTick[i]); step i == tick i for every still-racing car, so
-    /// the index aligns. Kind-agnostic — the tabular and NN reward paths both
-    /// add it. The deathmatch hit-reward will reuse this seam unchanged.
-    function smashCredit(Sim memory s, Car memory car, uint256 i) internal pure returns (int256) {
-        int256 cr = int256(s.cfg.crateReward);
-        if (cr == 0) return 0;
-        if (s.cfg.crateRewardTeam) {
-            return i < s.smashPerTick.length ? cr * int256(uint256(s.smashPerTick[i])) : int256(0);
+    /// EVENT-REWARD lookup (L2 step 2a): the reward an EVENT CLASS contributes to
+    /// step i, keyed off the per-race mode's event table (Sim.mode). This is the
+    /// generalization of the shipped crateReward/hitReward seam — ONE lookup for
+    /// both classes (research/l2-rules-as-data.md "EVENT-REWARD TABLE"):
+    ///   - EV_SMASH (<- crateReward): a fire/contact crate removal. PAYEE_TEAM
+    ///     pays every car the amount for EACH of the tick's smashes
+    ///     (Sim.smashPerTick[i]); PAYEE_ACTOR pays only the smashing car
+    ///     (Car.histCrate[i]). Mode-agnostic (coop-farming arms it in
+    ///     FINISH_ORDER too).
+    ///   - EV_HIT (<- hitReward): a deathmatch fire hit on a rival car, ACTOR-paid
+    ///     (Car.histHit[i]).
+    /// amount == 0 is the DISARMED early-out that keeps every legacy replay
+    /// byte-exact (no fold, and the paired history array is never allocated). Step
+    /// i == tick i for every still-racing car, so smashPerTick[i] aligns.
+    /// Byte-exact with the old smashCredit(EV_SMASH) / hitCredit(EV_HIT).
+    function eventReward(Sim memory s, Car memory car, uint256 i, uint8 ev) internal pure returns (int256) {
+        int256 amt; uint8 payee; uint8[] memory hist;
+        if (ev == EV_SMASH) { amt = int256(s.mode.smashReward); payee = s.mode.smashPayee; hist = car.histCrate; }
+        else { amt = int256(s.mode.hitReward); payee = s.mode.hitPayee; hist = car.histHit; }
+        if (amt == 0) return 0;
+        if (payee == PAYEE_TEAM) {
+            return i < s.smashPerTick.length ? amt * int256(uint256(s.smashPerTick[i])) : int256(0);
         }
-        return (i < car.histCrate.length && car.histCrate[i] != 0) ? cr : int256(0);
-    }
-
-    /// DEATHMATCH hit credit (research/deathmatch.md): the shooter-paid per-hit
-    /// reward folded into step i, mirroring smashCredit's individual path.
-    /// histHit is empty unless cfg.dmHp>0 && cfg.hitReward!=0, so this returns 0
-    /// (no allocation touched) on every non-deathmatch path — byte-exact legacy.
-    function hitCredit(Car memory car, RaceCfg memory cfg, uint256 i) internal pure returns (int256) {
-        if (cfg.hitReward == 0) return 0;
-        return (i < car.histHit.length && car.histHit[i] != 0) ? int256(cfg.hitReward) : int256(0);
+        return (i < hist.length && hist[i] != 0) ? amt : int256(0);
     }
 
     /// S-DM2 DEFENSIVE credit (research/deathmatch.md #45): the dodge-tradeoff
-    /// reward folded into step i. histDef[i] == 1 (took a hit) charges
-    /// -hitPenalty; == 2 (dodged an incoming hit) pays +hitPenalty. This is the
-    /// signal that makes DODGE learnable — avoiding damage is worth exactly the
-    /// damage avoided, so dodge is net-positive only when a hit was truly
-    /// incoming, and the following stun (which records as a dodge step and can
-    /// itself take -hitPenalty) back-presses over-dodging. Empty/0 off every path
-    /// but an armed dm race — byte-exact legacy.
-    function defCredit(Car memory car, RaceCfg memory cfg, uint256 i) internal pure returns (int256) {
-        if (cfg.hitPenalty == 0 || i >= car.histDef.length) return 0;
+    /// reward folded into step i, from the mode's hitPenalty. histDef[i] == 1
+    /// (took a hit) charges -hitPenalty; == 2 (dodged an incoming hit) pays
+    /// +hitPenalty. This is the signal that makes DODGE learnable — avoiding
+    /// damage is worth exactly the damage avoided, so dodge is net-positive only
+    /// when a hit was truly incoming, and the following stun (which records as a
+    /// dodge step and can itself take -hitPenalty) back-presses over-dodging.
+    /// Empty/0 off every path but an armed ELIMINATION race — byte-exact legacy.
+    function defCredit(Car memory car, ModeSpec memory mode, uint256 i) internal pure returns (int256) {
+        if (mode.hitPenalty == 0 || i >= car.histDef.length) return 0;
         uint8 d = car.histDef[i];
-        if (d == 1) return -int256(cfg.hitPenalty);
-        if (d == 2) return int256(cfg.hitPenalty);
+        if (d == 1) return -int256(mode.hitPenalty);
+        if (d == 2) return int256(mode.hitPenalty);
         return 0;
     }
 
@@ -1940,9 +2003,9 @@ contract QRaceEngine {
                             : car.histTile[i - 1];
                         reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall, i, len);
                     }
-                    reward += smashCredit(s, car, i); // race-scoped crate credit
-                    reward += hitCredit(car, s.cfg, i); // deathmatch hit credit
-                    reward += defCredit(car, s.cfg, i); // S-DM2 dodge/took-hit credit
+                    reward += eventReward(s, car, i, EV_SMASH); // race-scoped crate credit
+                    reward += eventReward(s, car, i, EV_HIT);   // deathmatch hit credit
+                    reward += defCredit(car, s.mode, i);        // S-DM2 dodge/took-hit credit
                     uint256[] memory active = QBrainLib.activeFrom(car.histHash[i], car.histExt[i]);
                     uint256[] memory nextActive =
                         terminal ? noNext : QBrainLib.activeFrom(car.histHash[i + 1], car.histExt[i + 1]);
@@ -1967,8 +2030,8 @@ contract QRaceEngine {
                     ? uint16(uint256(int256(car.y)) * s.trk.w + uint256(int256(car.x))) // mirrors contract.rs:2010-2013 (final tile)
                     : car.histTile[i - 1];
                 int256 reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall, i, len);
-                reward += smashCredit(s, car, i); // race-scoped crate credit
-                reward += hitCredit(car, s.cfg, i); // deathmatch hit credit
+                reward += eventReward(s, car, i, EV_SMASH); // race-scoped crate credit
+                reward += eventReward(s, car, i, EV_HIT);   // deathmatch hit credit
 
                 uint256 wcur = qTable[car.id][hash]; // Lever 2: single SLOAD (value + seen)
                 int8[4] memory q = (wcur & Q_SEEN_BIT != 0) ? _unpackQ(wcur) : emptyQ(); // storage-first (contract.rs:2022)
@@ -2019,6 +2082,10 @@ contract QRaceEngine {
         if (s.cfg.maxTicks == 0) s.cfg.maxTicks = MAX_TICKS;
         else if (s.cfg.maxTicks > MAX_RACE_TICKS_BOUND) s.cfg.maxTicks = MAX_RACE_TICKS_BOUND;
         if (s.cfg.alphaPpm == 0) s.cfg.alphaPpm = DEFAULT_ALPHA_PPM;
+        // L2 step 2a: derive the per-race mode from cfg (buildMode reads only
+        // dmHp/crateReward/hitReward/hitPenalty, none defaulted above, so this
+        // placement is safe). The dm branches read s.mode from here on.
+        s.mode = buildMode(s.cfg);
         (s.trk.w, s.trk.h, s.trk.fastest, s.trk.tiles, s.trk.progress, s.trk.starts) = trackManager.getTrack(trackId);
         s.trk.ext = trackManager.trackExt(trackId); // empty for canonical tracks
 
@@ -2081,21 +2148,22 @@ contract QRaceEngine {
             car.histAct = new uint8[](s.cfg.maxTicks);
             car.histTile = new uint16[](s.cfg.maxTicks);
             // INDIVIDUAL crate credit history (see Car.histCrate): only when the
-            // reward hook is armed, so the legacy path allocates nothing.
-            if (s.cfg.crateReward != 0) car.histCrate = new uint8[](s.cfg.maxTicks);
+            // EV_SMASH reward is armed, so the legacy path allocates nothing.
+            if (s.mode.smashReward != 0) car.histCrate = new uint8[](s.cfg.maxTicks);
             car.cacheHash = new uint32[](s.cfg.maxTicks * 2);
             car.cacheQ = new int8[4][](s.cfg.maxTicks * 2);
             car.rpsLastOpp = s.cfg.duelGame == 1 ? 8 : 3;   // no duel history yet (D17: Blotto start state is 8)
             car.heading = 1; // P3: face DOWN at the line (ladders descend); only
                              // movement actions change it. Inert for kind 0/1/2.
-            // DEATHMATCH: seed HP and (when a hit reward is armed for training)
-            // the per-step hit-credit history. Both gated on dmHp>0 so legacy
-            // races allocate nothing and stay byte-exact.
-            if (s.cfg.dmHp > 0) {
-                car.hp = s.cfg.dmHp;
-                if (s.cfg.hitReward != 0) car.histHit = new uint8[](s.cfg.maxTicks);
+            // DEATHMATCH: seed HP (CAR/ENTITY PARAMS) and (when the EV_HIT reward
+            // is armed for training) the per-step hit-credit history. Both gated on
+            // carHp>0 so legacy (FINISH_ORDER) races allocate nothing and stay
+            // byte-exact.
+            if (s.mode.carHp > 0) {
+                car.hp = s.mode.carHp;
+                if (s.mode.hitReward != 0) car.histHit = new uint8[](s.cfg.maxTicks);
                 // S-DM2 defensive-credit history (dodge learnability); only when armed.
-                if (s.cfg.hitPenalty != 0) car.histDef = new uint8[](s.cfg.maxTicks);
+                if (s.mode.hitPenalty != 0) car.histDef = new uint8[](s.cfg.maxTicks);
             }
             car.kind = brainKind[car.id];
             if (car.kind != 0) {
@@ -2115,18 +2183,22 @@ contract QRaceEngine {
         // Size for that so a 4-clone livelock cannot revert the race.
         s.rps = new bytes(uint256(s.cfg.maxTicks) * 3 * (n < 2 ? 1 : n - 1));
         // TEAM crate credit per-tick counter (see Sim.smashPerTick): only when
-        // the reward hook is armed AND team credit is on. maxTicks+1 covers the
-        // final tick index; the legacy/individual paths allocate nothing.
-        if (s.cfg.crateReward != 0 && s.cfg.crateRewardTeam) {
+        // the EV_SMASH reward is armed AND its payee is TEAM. maxTicks+1 covers
+        // the final tick index; the legacy/individual paths allocate nothing.
+        if (s.mode.smashReward != 0 && s.mode.smashPayee == PAYEE_TEAM) {
             s.smashPerTick = new uint16[](uint256(s.cfg.maxTicks) + 1);
         }
         writeSnapshot(s);
 
+        // WIN-CONDITION termination: the race ends when every car is done. Under
+        // FINISH_ORDER "done" == finished; under ELIMINATION a car is also done
+        // once eliminated (dmOut). Byte-exact with the old `!finished && !dmOut`
+        // because dmOut can only ever be set under ELIMINATION (the fire pass is
+        // entityFireRow-gated), so the `elim &&` term never changes the result.
+        bool elim = s.mode.winCondition == WIN_ELIMINATION;
         while (s.tick < s.cfg.maxTicks) {
             bool allDone = true;
-            // A dmOut car is done too (deathmatch); dmOut is only set in dmMode,
-            // so this early-out is byte-exact legacy off.
-            for (uint256 i; i < n; i++) if (!s.cars[i].finished && !s.cars[i].dmOut) { allDone = false; break; }
+            for (uint256 i; i < n; i++) if (!s.cars[i].finished && !(elim && s.cars[i].dmOut)) { allDone = false; break; }
             if (allDone) break;
             simulateTick(s);
             s.tick++;
@@ -2166,9 +2238,9 @@ contract QRaceEngine {
         lr.finishedFlags = fin;
         lr.steps = stepsArr;
         // DEATHMATCH readout: per-car hits, alive flags, elimination ticks.
-        // Written only for dm races (dmHp>0); off the replay/pbp path, so it
-        // never affects replayHash and every legacy race skips it entirely.
-        if (s.cfg.dmHp > 0) {
+        // Written only for ELIMINATION races; off the replay/pbp path, so it
+        // never affects replayHash and every FINISH_ORDER race skips it entirely.
+        if (s.mode.winCondition == WIN_ELIMINATION) {
             uint16[] memory hitsArr = new uint16[](n);
             bytes memory aliveArr = new bytes(n);
             uint16[] memory outArr = new uint16[](n);
