@@ -10,6 +10,8 @@ pragma solidity ^0.8.26;
 ///   bit0 = blocks_movement (wall)      bit1 = skip_next_turn (sticky/goo)
 ///   bit2 = is_finish                   bit3 = is_start
 ///   high nibble = speed_modifier (1 = normal, 3 = default boost)
+import {TileTable} from "./TileTable.sol";
+
 contract TrackManager {
     uint8 internal constant F_WALL = 1;
     uint8 internal constant F_STICKY = 2;
@@ -34,7 +36,13 @@ contract TrackManager {
     /// Byte-exact for existing tracks: 0xF1 is authored nowhere and 0xF0 already
     /// fails `& F_WALL`.
     uint8 internal constant NOVA_CRATE = 0xF1;
-    function isFireable(uint8 b) internal pure returns (bool) { return b == CRATE || b == NOVA_CRATE; }
+    /// L2 step 1: the FIRE-affordance row of the default tile-class table
+    /// (TileTable.fireable). Local adapter so every call site is table-routed.
+    function isFireable(uint8 b) internal pure returns (bool) { return TileTable.fireable(b); }
+    /// MOVEMENT-BLOCKING affordance row (TileTable.movementBlocking): wall-flag
+    /// AND-not-fireable, OR jump-only barrier. Replaces the hand-placed
+    /// `& F_WALL != 0 && !isFireable` flag-nibble-plus-exclusion the BFS used.
+    function movementBlocking(uint8 b) internal pure returns (bool) { return TileTable.movementBlocking(b); }
 
     /// P3 hurdle (research/p3-staging.md S2, owner 2026-09-05): the JUMPABLE
     /// obstacle — JUMP's own tile, as crates are SHOOT's. Byte 0xE0: all four
@@ -49,7 +57,9 @@ contract TrackManager {
     /// the hurdle line. No existing track contains 0xE0, so every existing
     /// track's validation/par/progress bytes are unchanged automatically.
     uint8 internal constant HURDLE = 0xE0;
-    function isHurdle(uint8 b) internal pure returns (bool) { return b == HURDLE; }
+    /// L2 step 1: the JUMP-affordance (traversable-barrier) row of the default
+    /// tile-class table (TileTable.traversable).
+    function isHurdle(uint8 b) internal pure returns (bool) { return TileTable.traversable(b); }
 
     /// Hard ceiling on a track's cell count (w*h). MEASURED basis
     /// (script/GasProbe.s.sol, test/GasCeiling.t.sol): track size is dominated
@@ -109,7 +119,7 @@ contract TrackManager {
         uint256 head; uint256 tail;
         for (uint256 i; i < n; i++) {
             dist[i] = type(uint16).max;
-            if (uint8(tiles[i]) & F_FINISH != 0) { dist[i] = 0; queue[tail++] = uint16(i); }
+            if (TileTable.isFinish(uint8(tiles[i]))) { dist[i] = 0; queue[tail++] = uint16(i); }
         }
         if (tail == 0) revert BadTrack("no finish");
         while (head < tail) {
@@ -135,15 +145,17 @@ contract TrackManager {
                     if (jx < 0 || jy < 0 || jx >= int256(uint256(w)) || jy >= int256(uint256(h))) continue;
                     uint256 ji = uint256(jy) * w + uint256(jx);
                     uint8 jb = uint8(tiles[ji]);
-                    if ((jb & F_WALL != 0 && !isFireable(jb)) || isHurdle(jb) || dist[ji] != type(uint16).max) continue;
+                    if (movementBlocking(jb) || dist[ji] != type(uint16).max) continue;
                     dist[ji] = nd;
                     queue[tail++] = uint16(ji);
                     continue;
                 }
                 // X-AFF: a fireable tile (crate/nova) is passable in the BFS
-                // (smashable => reachable), exactly as 0xF0 already is; 0xF1
-                // shares the F_WALL bit so exclude fireables here.
-                if ((nb & F_WALL != 0 && !isFireable(nb)) || dist[ni] != type(uint16).max) continue;
+                // (smashable => reachable); movementBlocking derives that from
+                // the affordance bits (fireable => not a movement wall). nb is
+                // already known non-hurdle here (the isHurdle branch above
+                // consumed it), so this is byte-exact with the old wall check.
+                if (movementBlocking(nb) || dist[ni] != type(uint16).max) continue;
                 dist[ni] = nd;
                 queue[tail++] = uint16(ni);
             }
@@ -154,7 +166,7 @@ contract TrackManager {
         uint16 minStart = type(uint16).max;
         uint16 maxStart;
         for (uint256 i; i < n; i++) {
-            if (uint8(tiles[i]) & F_START == 0) continue;
+            if (!TileTable.isStart(uint8(tiles[i]))) continue;
             if (dist[i] == type(uint16).max) revert BadTrack("start unreachable");
             if (dist[i] < minStart) minStart = dist[i];
             if (dist[i] > maxStart) maxStart = dist[i];

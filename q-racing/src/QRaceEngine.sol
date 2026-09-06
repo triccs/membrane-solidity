@@ -3,6 +3,7 @@ pragma solidity ^0.8.26;
 
 import {TrackManager} from "./TrackManager.sol";
 import {QBrainLib} from "./QBrainLib.sol";
+import {TileTable} from "./TileTable.sol";
 
 /// @title QRaceEngine — Solidity port of membrane-core/contracts/race-engine
 /// @notice On-chain Q-learning race simulation. Cars sense only their 4
@@ -165,8 +166,19 @@ contract QRaceEngine {
     /// once — the property under test in X-AFF. With no 0xF1 tile on a track the
     /// predicate is byte-exact with the old `b == CRATE` (0xF1 is authored
     /// nowhere), so every legacy replay is unchanged.
-    function isFireable(uint8 b) internal pure returns (bool) { return b == CRATE || b == NOVA_CRATE; }
+    /// L2 step 1 (research/l2-rules-as-data.md): the affordance predicates are
+    /// now ROWS of the default tile-class table (TileTable), and these are the
+    /// engine's local adapters onto them — so every existing call site is
+    /// table-routed with no change of its own. isFireable == TileTable.fireable,
+    /// byte-exact with the old `b == CRATE || b == NOVA_CRATE`.
+    function isFireable(uint8 b) internal pure returns (bool) { return TileTable.fireable(b); }
     function isCrate(uint8 b) internal pure returns (bool) { return isFireable(b); }
+    /// MOVEMENT-BLOCKING affordance row (TileTable.movementBlocking), DERIVED
+    /// from the affordance bits: a fireable is never a movement wall BY
+    /// CONSTRUCTION. This one row replaces the six hand-placed
+    /// `& F_WALL != 0 && !isFireable` flag-nibble-plus-exclusion checks X-AFF
+    /// had to scatter (research/l2-rules-as-data.md X-AFF MEASURED, the lesson).
+    function movementBlocking(uint8 b) internal pure returns (bool) { return TileTable.movementBlocking(b); }
 
     /// P3 hurdle (research/p3-staging.md S2, owner 2026-09-05): JUMP's own tile,
     /// as crates are FIRE's. Byte 0xE0 — all flag bits clear, high nibble 0xE
@@ -178,7 +190,9 @@ contract QRaceEngine {
     /// intermediate a JUMP may cross — walls stay absolute, authors can trust
     /// containment forever. See TrackManager.HURDLE for the BFS jump edges.
     uint8 internal constant HURDLE = 0xE0;
-    function isHurdle(uint8 b) internal pure returns (bool) { return b == HURDLE; }
+    /// L2 step 1: the JUMP-affordance (traversable-barrier) row of the default
+    /// tile-class table (TileTable.traversable), byte-exact with `b == HURDLE`.
+    function isHurdle(uint8 b) internal pure returns (bool) { return TileTable.traversable(b); }
 
     /// P3 FIRE (research/p3-staging.md S2, owner 2026-09-05 FINAL): auto-aim
     /// WITHIN THE VISIBILITY CONE. Fire destroys the nearest intact crate within
@@ -338,9 +352,10 @@ contract QRaceEngine {
     function inBounds(Trk memory t, int32 x, int32 y) internal pure returns (bool) {
         return x >= 0 && y >= 0 && x < int32(uint32(t.w)) && y < int32(uint32(t.h));
     }
+    /// L2 step 1: the SPEED row of the default tile-class table
+    /// (TileTable.speed), byte-exact with the old `b >> 4` (0 -> 1).
     function tileSpeed(uint8 b) internal pure returns (uint8 s) {
-        s = b >> 4;
-        if (s == 0) s = 1;
+        return TileTable.speed(b);
     }
 
     /// contract.rs:1309-1348 — 4 dirs x 4-bit TileFlag, lookahead scaled by
@@ -373,11 +388,11 @@ contract QRaceEngine {
                 else if (isHurdle(b)) flag = 0; // P3: a hurdle observes as a WALL
                                                 // (non-enterable, never smashed —
                                                 // no overlay flip ever applies)
-                else if (b & F_WALL != 0) flag = 0;
-                else if (b & F_STICKY != 0) flag = 1;
+                else if (TileTable.isWall(b)) flag = 0;
+                else if (TileTable.isSticky(b)) flag = 1;
                 else if (tileSpeed(b) >= DEFAULT_BOOST_SPEED) flag = 2;
-                else if (b & F_FINISH != 0) flag = 3;
-                else if (b >> 4 == 0) flag = 6; // paint (D12): road physics, distinct look
+                else if (TileTable.isFinish(b)) flag = 3;
+                else if (TileTable.isPaint(b)) flag = 6; // paint (D12): road physics, distinct look
                 else flag = 4;
             }
             key |= flag << (i * 4);
@@ -643,7 +658,7 @@ contract QRaceEngine {
                     // specific NN sense columns are S2 scope, not added here.
                     // P3: a hurdle is wall-like — skip it too (its 0xE speed
                     // nibble must never leak into a tile-speed bucket).
-                    if (!isCrate(b) && !isHurdle(b) && b & F_WALL == 0) {
+                    if (!isCrate(b) && !isHurdle(b) && !TileTable.isWall(b)) {
                         uint32 sp = tileSpeed(b); // 1..15
                         ext |= (sp >= 4 ? 3 : sp - 1) << uint32(i * 2);
                     }
@@ -956,7 +971,7 @@ contract QRaceEngine {
                         break;
                     }
                     // smashed crate = road; the shot passes through
-                } else if (b & F_WALL != 0 || isHurdle(b)) {
+                } else if (movementBlocking(b)) {
                     break; // walls and hurdles block the shot
                 }
             }
@@ -1001,7 +1016,7 @@ contract QRaceEngine {
                 if (isCrate(b)) {
                     if (s.crateIntact.length != 0 && uint8(s.crateIntact[c]) != 0) break; // cover
                     // a smashed crate is road; the shot passes through
-                } else if (b & F_WALL != 0 || isHurdle(b)) {
+                } else if (movementBlocking(b)) {
                     break; // walls and hurdles block (cover)
                 }
             }
@@ -1057,10 +1072,11 @@ contract QRaceEngine {
                 uint8 jb = uint8(s.trk.tiles[jcell]);
                 bool intactCrate =
                     isCrate(jb) && s.crateIntact.length != 0 && uint8(s.crateIntact[jcell]) != 0;
-                // X-AFF: a SMASHED fireable tile is valid road to land on; 0xF1
-                // shares the F_WALL bit so admit fireables (0xF0 already passes
-                // `& F_WALL == 0`). Intact fireables stay blocked via intactCrate.
-                if ((jb & F_WALL == 0 || isFireable(jb)) && !isHurdle(jb) && !intactCrate) mask |= 0x0100;
+                // L2 step 1: landing is legal iff the tile is not movement-
+                // blocking (the affordance row admits a SMASHED fireable as road
+                // by construction) and there is no INTACT crate on it. Byte-exact
+                // with the old `(jb & F_WALL == 0 || isFireable(jb)) && !isHurdle`.
+                if (!movementBlocking(jb) && !intactCrate) mask |= 0x0100;
             }
         }
     }
@@ -1208,19 +1224,19 @@ contract QRaceEngine {
             if (nx >= int32(uint32(t.w))) nx = int32(uint32(t.w)) - 1;
             if (ny >= int32(uint32(t.h))) ny = int32(uint32(t.h)) - 1;
             uint8 cb = tileByte(t, nx, ny);
-            // X-AFF: a fireable tile is NEVER a movement wall (0xF0 has F_WALL
-            // clear; 0xF1 shares the bit, so exclude it here to keep parity —
-            // byte-exact for 0xF0, which already fails `& F_WALL`).
-            if ((cb & F_WALL != 0 && !isFireable(cb)) || isHurdle(cb)) { nx = x; ny = y; }
+            // L2 step 1: a fireable tile is NEVER a movement wall — the
+            // movementBlocking affordance row derives that from the bits, so
+            // there is no per-site `!isFireable` exclusion any more.
+            if (movementBlocking(cb)) { nx = x; ny = y; }
         } else {
             uint8 db = tileByte(t, nx, ny);
             // P3: a hurdle is NON-ENTERABLE for movement — wall-like bounce
-            // (only JUMP crosses it, and only as the intermediate cell). No
-            // existing track contains 0xE0, so legacy movement is byte-exact.
-            // X-AFF: a fireable tile must PASS calcNewPos so the contact-smash
-            // block (simulateTick) can block+smash it; 0xF1 shares the F_WALL
-            // bit, so exclude fireables here (0xF0 already fails `& F_WALL`).
-            if ((db & F_WALL != 0 && !isFireable(db)) || isHurdle(db)) {
+            // (only JUMP crosses it, and only as the intermediate cell).
+            // L2 step 1: a fireable tile must PASS calcNewPos so the contact-
+            // smash block (simulateTick) can block+smash it — the
+            // movementBlocking affordance row excludes fireables by
+            // construction, so no per-site exclusion is needed. Byte-exact.
+            if (movementBlocking(db)) {
                 hitWall = true; nx = x; ny = y;
             }
         }
@@ -1235,8 +1251,8 @@ contract QRaceEngine {
         // crates block entry, see simulateTick). A smashed crate is speed-1 road
         // with no finish/sticky bits.
         car.speed = isCrate(b) ? 1 : tileSpeed(b);
-        if (b & F_FINISH != 0) car.finished = true;
-        if (b & F_STICKY != 0) car.stuck = true;
+        if (TileTable.isFinish(b)) car.finished = true;
+        if (TileTable.isSticky(b)) car.stuck = true;
     }
 
     // ------------------------------------------------------------- collisions
@@ -1542,9 +1558,10 @@ contract QRaceEngine {
                     uint8 b = uint8(s.trk.tiles[cell]);
                     bool intactCrate =
                         isCrate(b) && s.crateIntact.length != 0 && uint8(s.crateIntact[cell]) != 0;
-                    // X-AFF: a smashed fireable is valid road; 0xF1 shares the
-                    // F_WALL bit so exclude fireables (0xF0 already passes).
-                    if ((b & F_WALL != 0 && !isFireable(b)) || isHurdle(b) || intactCrate) ok = false;
+                    // L2 step 1: a smashed fireable is valid road by the
+                    // movementBlocking affordance row; an INTACT crate still
+                    // blocks the landing. Byte-exact with the old inline check.
+                    if (movementBlocking(b) || intactCrate) ok = false;
                 }
                 if (ok) { nxA[i] = jx; nyA[i] = jy; }
                 else { hwA[i] = true; } // bounce
@@ -1812,7 +1829,7 @@ contract QRaceEngine {
         }
         if (hitWall) reward += -8;              // P1 (kinds 0/1/2); per-step (kind 3)
         uint8 tb = uint8(s.trk.tiles[tileIdx]);
-        if (tb & F_STICKY != 0) reward += -5;
+        if (TileTable.isSticky(tb)) reward += -5;
         int256 delta = int256(uint256(uint8(s.trk.progress[tileIdx]))) - int256(uint256(uint8(s.trk.progress[lastTileIdx])));
         if (delta == 0) reward += -1;
         else if (delta < 0) {

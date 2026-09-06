@@ -220,3 +220,70 @@ quest-shaped worlds ("do A then B then C") are inexpressible. Cheap
 closure if creator demand appears: an EVENT-SEQUENCE win condition
 (ordered eventClass list) — still data, sense-bound, bounded. Out of
 v2 scope deliberately, like the status table: demand proves tables.
+
+## MEASURED (2026-09-06, L2 engine pass step 1): the base game now
+## RUNS ON the default tile-class table — byte-exact, flat gas
+
+Migration plan v2 step 1 is DONE. The default TILE-CLASS TABLE exists
+and every tile-identity/flag read on the engine's rule path routes
+through it; racing is row zero, as ruled.
+
+THE TABLE (q-racing/src/TileTable.sol): a library of internal pure
+ROW functions — the "constant function" table form. Rows shipped:
+affordances {fireable (CRATE 0xF0 + NOVA 0xF1), traversable (HURDLE
+0xE0), movementBlocking}, flag rows {isWall/isSticky/isFinish/
+isStart}, the speed row (high nibble, 0 -> 1 road), and the paint row
+(D12 zero-nibble). The memory/fixed-array per-race form was REJECTED:
+inlined pure functions compile to the same bytecode shape as the old
+inline checks — zero storage reads, zero allocation — which is what
+held the flat-gas bar. Reserved columns (states[]/transitions,
+timerClass, emitsEvent, creator registration) stay step-2+ scope.
+
+THE X-AFF LESSON IS NOW STRUCTURAL: movementBlocking is DERIVED from
+the affordance bits — (F_WALL && !fireable) || traversable
+(TileTable.sol:68) — so "fireable => not a movement wall" holds BY
+CONSTRUCTION and the six hand-placed `& F_WALL != 0 && !isFireable`
+exclusions are DELETED: engine calcNewPos x2 (QRaceEngine.sol:1230,
+:1239), jump-landing legality (:1079), jump exec (:1564), TrackManager
+BFS step (:158) and jump-edge (:148) — each is now one
+movementBlocking() lookup. The cone shot-block checks (:974, :1019)
+route through the same row (byte-exact: their isCrate branch runs
+first, so the !fireable term is inert there).
+
+SITE INVENTORY: 28 identity/flag sites in QRaceEngine.sol + 7 in
+TrackManager.sol now route through the table; 0 sites could not.
+The affordance predicates themselves delegate (isFireable/isCrate/
+isHurdle QRaceEngine.sol:174-195; TrackManager.sol:41-62), which
+converted all 11 isCrate sites and every hurdle site at once (the
+X-AFF seam, reused); the stateHash flag ladder (:391-395),
+applyTileEffects (:1253-1255), the actionReward sticky penalty
+(:1832), nnObserve (:661), and the BFS finish/start seeds
+(TrackManager.sol:122, :169) read flag/speed/paint rows. Grep-
+verified: ZERO raw `& F_x` / `== 0xF0|0xF1|0xE0` / `>> 4 == 0`
+checks remain on any engine or TrackManager code path.
+
+OUT-OF-SCOPE COPIES (findings, deliberate, none a defect):
+- MazeGen.sol duplicates the flag constants AND a copy of the
+  stateHash observation ladder (MazeGen.sol:263-329) for authoring-
+  time maze scoring — after this pass it is the ONLY unrouted copy of
+  the tile semantics, i.e. the drift risk is now concentrated there.
+  Queue for a later pass.
+- Workshop.sol:308 counts finish tiles with an inline `& 4` —
+  authoring-side publish gate, same class.
+- The observation flag ALPHABET (0..6) and the ladder ORDER in
+  stateHash stay engine code: that is the sense encoder, engine truth
+  per this memo. Only its per-row predicates are table reads.
+- The crate overlay state machine (Sim.crateIntact seeding/flip)
+  stays engine code — it is the race-local state store the table's
+  states[]/transitions column will formalize in step 2.
+
+GAS (stash-swap before/after, the 30 Diff+Crates+Kind3 tests, same
+seeds): total 2,095,173,301 -> 2,095,809,147 = +0.030%; worst single
+test +0.42% (a 380k-gas fixture); the full-race replay trace
+test_dump_trace went DOWN 36,103 (-0.22%) to 16,407,038. Flat.
+
+BYTE-EXACTNESS: full default suite 254/254 green TWICE (41 suites,
+0 failed, 0 skipped) — once mid-build after the core routing, once as
+the final gate including the paint row. The Diff replay-hash test is
+unchanged and its gas is run-to-run identical across the refactor —
+the replay stream is untouched byte for byte.
