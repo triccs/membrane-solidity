@@ -38,6 +38,55 @@ spec — a queue. Graduate items into real specs/issues when they get built.
 - **NN policy heatmap**: `nnQRow`/`getNNBrain` are the read paths for
   rendering a bud's policy as a per-cell heatmap (client runs the
   forward pass per cell). Replaces the tabular Q-table viewer.
+- **L2 replay renderer SHIPPED (2026-09-06, ui/app.js)**: the replay
+  renderer now draws the L2 tile set on top of the existing P2/P3
+  (crate/hurdle/heading/fire) draws. All additive, all keyed on the
+  new tile bytes / reconstructed events, so every pre-L2 replay renders
+  byte-identical (overlays start empty, `carrying[]` all-false).
+  - **PLOT 0xD0** — 4-state harvest tile (untended dry soil / tended
+    dark furrows / ripe green crop / cut stubble). State reconstructed
+    client-side from the position stream, mirroring the engine: a car
+    ENTERING a plot cell tends (untended->tended, stamps tendTick) or
+    harvests (ripe->harvested); RIPE is DERIVED lazily at render via
+    `plotDisplayState` (tendTick + ripenTicks), exactly the engine's
+    `plotStateAt` discipline — no per-tick cell scan. Harvest fires a
+    green leaf burst.
+  - **CARRY item 0x90 / deposit 0xA0** — pickup glyph (removed from the
+    `itemAlive` overlay on pickup, crate-alive style) + a persistent
+    marked deposit pad; a carried-item marker rides above a holding car.
+    Reconstructed from the position stream + item overlay (same
+    position-changed contact gate as the engine); pickup pops, delivery
+    blooms a green ring.
+  - **RAM shoves** — impact ring + sparks when a car is displaced
+    ACROSS/AGAINST its own facing (`alongHeading` discriminator). This
+    is false-positive-proof on legacy replays: a legally-moving car
+    ALWAYS steps along `DIRS[heading]`, so a non-along-heading
+    displacement can only be an external shove — a normal convoy-follow
+    never trips it. Reads the already-displaced positions from the
+    replay; only synthesizes the FX.
+  - **Reserved classes 0x50..0xC0** (BOULDER/CONDUCTIVE/BURNING/
+    FLAMMABLE/DIGGABLE/HAZARD) — subtle per-class tint + faint glyph so
+    launch-enabled-but-unbuilt creator content is legible instead of
+    invisible black. Speed road-clamped in the tile decode to match
+    `TileTable.speed` (else their high nibble would read as a boost pad).
+  - **QUEUE — replay format gaps found while building this:**
+    1. `cfg.ripenTicks` is NOT carried in the RaceReplay event or
+       `getLastRace`, so the client hard-codes `DEFAULT_RIPEN_TICKS = 3`.
+       A plot track with a non-default ripen timer would render its
+       ripe-transition at the wrong tick (cosmetic only — the harvest
+       event itself is position-driven). Add ripenTicks (and ideally a
+       mode-flags byte: carryEnabled/ramEnabled) to the replay surface
+       if any venue ships a non-default ripen.
+    2. Carry mode is inferred from the presence of item/deposit bytes
+       and ram from the shove signature — both safe today (those bytes
+       are authored nowhere legacy; the shove signature is impossible
+       legacy) but a mode-flags byte would make it explicit.
+  - **TECH DEBT (still open)**: `demo/engine.js` (the no-wallet demo
+    twin) remains P2/P3/L2-free — its SCOPE NOTE covers P2/P3; L2
+    (plot/carry/ram/reserved) is likewise NOT ported. Safe only because
+    the demo generates its own maze bytes and never emits 0xD0/0x90/
+    0xA0/0x50..0xC0. Do NOT feed engine.js an L2 track without porting
+    QRaceEngine's plot/carry/ram semantics first.
 
 ## Product notes
 

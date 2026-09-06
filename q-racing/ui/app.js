@@ -4,6 +4,20 @@
    All game state lives in the PocketGP/QRaceEngine contracts on anvil; this
    file only reads state, sends txs, and animates the play-by-play bytes the
    engine records for every race. Hands off the wheel.
+
+   REPLAY RENDERER SCOPE (2026-09-06): this file renders the full P2/P3/L2 tile
+   set — CRATE 0xF0 (smash + splinters), HURDLE 0xE0 (jump arcs), and now the L2
+   classes: PLOT 0xD0 (4-state harvest machine), CARRY item 0x90 / deposit 0xA0
+   (pickup/deliver), RAM shoves (impact FX from the displaced-position stream), and
+   the reserved future classes 0x50..0xC0 (subtle placeholder tints). All L2 draws
+   are keyed on the new tile bytes / reconstructed events and no-op on legacy
+   replays (crate-alive-style overlays start empty; carrying[] all-false), so every
+   pre-L2 replay renders byte-identical.
+   TECH DEBT: the demo JS twin `demo/engine.js` is STILL P2/P3/L2-free — its own
+   SCOPE NOTE documents the P2/P3 gap; L2 (plot/carry/ram/reserved) is likewise NOT
+   ported there. That stays safe only because the demo generates its own maze bytes
+   and never emits 0xD0/0x90/0xA0/0x50..0xC0; do NOT hand engine.js a track with any
+   L2 byte without porting QRaceEngine.sol's plot/carry/ram semantics first.
    ========================================================================== */
 
 // ------------------------------------------------------------ chain surface
@@ -136,9 +150,23 @@ async function chGetTrack(id) {
       // nibble (0xF vs 0xE). They must be matched before the generic bit-flag decode
       // below, else they'd fall through as super-fast (speed 14/15) boost pads.
       const crate = b === 0xF0, hurdle = b === 0xE0;
+      // L2 (TileTable.sol): the CONTACT/CARRY/reserved class bytes, all low-nibble
+      // zero so every flag bit is clear, all authored nowhere in legacy tracks (so
+      // every existing replay stays byte-exact). Like crate/hurdle they must be
+      // matched here or the generic `b >> 4` speed decode would read their high
+      // nibble as a boost pad (PLOT 0xD0 -> 13×, DEPOSIT 0xA0 -> 10×, ITEM 0x90 ->
+      // 9×, …). TileTable.speed() road-clamps all of them to 1; mirror that.
+      //   PLOT 0xD0 — CONTACT harvest class (4-state machine, reconstructed below)
+      //   PICKUP_ITEM 0x90 / BELT 0xA0 — CARRY item + deposit tiles
+      //   reservedClass 0x50..0xC0 (low nibble 0) — launch-enabled-but-inert
+      //     future creator classes; render as a subtle tint, not invisible black.
+      const plot = b === 0xD0;
+      const item = b === 0x90, deposit = b === 0xA0;                     // CARRY tiles
+      const reserved = (b & 0x0F) === 0 && b >= 0x50 && b <= 0xC0;       // TileTable.reservedClass (incl. item/deposit range)
       row.push({ wall: !!(b & 1), sticky: !!(b & 2), finish: !!(b & 4), start: !!(b & 8),
-                 speed: (crate || hurdle) ? 1 : Math.max(1, b >> 4), progress: progress[y * w + x],
-                 crate, hurdle });
+                 speed: (crate || hurdle || plot || reserved) ? 1 : Math.max(1, b >> 4),
+                 progress: progress[y * w + x],
+                 crate, hurdle, plot, item, deposit, reserved, rbyte: b });
     }
     grid.push(row);
   }
@@ -255,6 +283,30 @@ const DIRS = [[0, -1], [0, 1], [-1, 0], [1, 0]];
 // reconstruction (coneTargetJS below).
 const CONE_LEFT = [2, 3, 1, 0];
 const CONE_RIGHT = [3, 2, 0, 1];
+// L2 RAM shove discriminator: is a (dx,dy) displacement a forward step along
+// `heading`? A legally-moving car ALWAYS steps along its facing (moves/strafes set
+// heading to the move dir; jumps advance along it), so a nonzero displacement that
+// is NOT along-heading can only have come from an external shove. Purely cardinal
+// deltas (the grid has no diagonals), so a same-axis, same-sign test suffices.
+function alongHeading(dx, dy, heading) {
+  const d = DIRS[heading] || [0, 0];
+  const okX = d[0] === 0 ? dx === 0 : (dx !== 0 && Math.sign(dx) === d[0]);
+  const okY = d[1] === 0 ? dy === 0 : (dy !== 0 && Math.sign(dy) === d[1]);
+  return okX && okY;
+}
+// L2 step 4 RESERVED tile-class palette (TileTable.sol BOULDER/CONDUCTIVE/BURNING/
+// FLAMMABLE/DIGGABLE/HAZARD — bytes 0x50/0x60/0x70/0x80/0xB0/0xC0). PICKUP_ITEM
+// (0x90) and BELT (0xA0) share the reserved range but render as CARRY item/deposit,
+// so they are intentionally absent here. Each is a launch-enabled class whose engine
+// behavior is not built yet; the tint just keeps authored future content legible.
+const RESERVED_TINT = {
+  0x50: { c: '#8a93a8', label: '◆' },  // BOULDER — stone grey
+  0x60: { c: '#59d5ff', label: '⌁' },  // CONDUCTIVE — electric cyan
+  0x70: { c: '#ff8a3a', label: '≈' },  // BURNING — ember orange
+  0x80: { c: '#ff5a5a', label: '△' },  // FLAMMABLE — red
+  0xB0: { c: '#b98a4d', label: '⛏' },  // DIGGABLE — dirt brown
+  0xC0: { c: '#ffd23a', label: '⚠' },  // HAZARD — warning yellow
+};
 function stateHashJS(track, x, y, speed) {
   let key = 0;
   for (let i = 0; i < 4; i++) {
@@ -2776,6 +2828,47 @@ function buildCrateAliveSet(track) {
   return s;
 }
 
+// L2 step 4 default ripen TIMER (QRaceEngine.DEFAULT_RIPEN_TICKS). cfg.ripenTicks
+// is NOT carried in the replay/getLastRace surface, so the client cannot know a
+// per-race override; every shipped plot track uses the default. See DEV-NOTES.md
+// "L2 replay renderer" for the queued replay-format field.
+const DEFAULT_RIPEN_TICKS = 3;
+
+// L2 CARRY item overlay (QRaceEngine.Sim.itemPresent mirror): every PICKUP_ITEM
+// (0x90) cell starts with an item present, race-local, reset per replay. A pickup
+// deletes the cell (v1 = no respawn) exactly as a crate smash deletes a crate
+// cell; drawRace consults this set to decide whether an item glyph still renders.
+function buildItemAliveSet(track) {
+  const s = new Set();
+  for (let y = 0; y < track.h; y++) for (let x = 0; x < track.w; x++)
+    if (track.grid[y][x].item) s.add(y * track.w + x);
+  return s;
+}
+
+// L2 step 2b PLOT state overlay (QRaceEngine.Sim.plotState + plotTendTick mirror):
+// one entry per PLOT (0xD0) cell, race-local. Each entry tracks the STORED state
+// (untended/tended/harvested) + the tick it was tended; RIPE is DERIVED lazily
+// from tendTick + ripenTicks (plotDisplayState), never stored — exactly the
+// engine's plotStateAt discipline (no per-tick cell scan). Empty on plot-free
+// tracks, so every legacy replay is untouched.
+function buildPlotState(track) {
+  const m = new Map();
+  for (let y = 0; y < track.h; y++) for (let x = 0; x < track.w; x++)
+    if (track.grid[y][x].plot) m.set(y * track.w + x, { st: 0 /*P_UNTENDED*/, tendTick: 0 });
+  return m;
+}
+
+// Mirror of QRaceEngine.plotStateAt: a P_TENDED (1) plot reads P_RIPE (2) once
+// `ripenTicks` ticks have elapsed since it was tended. `atTick` is the observation
+// tick (the engine reads s.tick; processTickEvents(i) resolves contact at tick i,
+// exactly the pre-increment s.tick that tended the cell). States: 0 untended,
+// 1 tended, 2 ripe (derived), 3 harvested.
+function plotDisplayState(entry, atTick, ripenTicks) {
+  if (!entry) return 0;
+  if (entry.st === 1 && atTick >= entry.tendTick + ripenTicks) return 2;
+  return entry.st;
+}
+
 function playReplay(lr, tierIdx, opts = {}) {
   const track = opts.track || TRACKS[tierIdx];
   const { snapshots, rpsByTick } = decodeReplay(lr, track);
@@ -2785,6 +2878,13 @@ function playReplay(lr, tierIdx, opts = {}) {
     exhibition: !!opts.exhibition,
     snapshots, rpsByTick, meta: carMeta(tierIdx, !!opts.training || lr.training, opts),
     crateAlive: buildCrateAliveSet(track),
+    // L2 race-local overlays (all empty / all-false on legacy tracks -> byte-exact
+    // legacy render). itemAlive + carrying drive CARRY; plotState drives the harvest
+    // PLOT state machine; ripenTicks is the (replay-unavailable) TIMER default.
+    itemAlive: buildItemAliveSet(track),
+    plotState: buildPlotState(track),
+    carrying: new Array(lr.numCars).fill(false),
+    ripenTicks: DEFAULT_RIPEN_TICKS,
     t: -2.2, tickMs: SPEEDS[0][1], speedIdx: 0, playing: true, done: false,
     processed: 0, overlay: false, confetti: [], fx: [], trail: [], countdown: 3, lastFrame: performance.now(),
     finishAnnounced: new Set(), resultShown: false,
@@ -2926,6 +3026,72 @@ function processTickEvents(i) {
     if (nx.lastAction === 8 && (nx.x !== p.x || nx.y !== p.y) && !condensed) {
       feedLine(pick([`${b(c)} hops the hurdle! 🦘`, `${b(c)} clears the barrier clean.`]));
     }
+    // L2 step 2b PLOT CONTACT (QRaceEngine.sol:2161 mirror): a car that ENTERS a
+    // plot cell (position changed) drives the harvest state machine — untended ->
+    // tended (starts the ripen TIMER at this tick), or ripe -> harvested. Read
+    // against the state AS OF tick i (plotDisplayState) — the engine's pre-increment
+    // s.tick that also stamps plotTendTick — so a plot ripened by an earlier tend is
+    // harvested here. Non-blocking (the car keeps the cell). No-op on plot-free
+    // tracks (plotState empty), so every legacy replay is byte-exact.
+    if (R.plotState.size && (nx.x !== p.x || nx.y !== p.y)) {
+      const cell = nx.y * R.track.w + nx.x;
+      const entry = R.plotState.get(cell);
+      if (entry) {
+        const st = plotDisplayState(entry, i, R.ripenTicks);
+        if (st === 0) {                                 // P_UNTENDED -> P_TENDED
+          entry.st = 1; entry.tendTick = i;
+          if (!condensed && Math.random() < 0.5) feedLine(pick([`${b(c)} tills a fresh plot. 🌱`, `${b(c)} works the soil.`]));
+        } else if (st === 2) {                          // P_RIPE -> P_HARVESTED
+          entry.st = 3;
+          spawnHarvestBurst(nx.x, nx.y);
+          feedLine(pick([`${b(c)} harvests a ripe plot! 🌾`, `${b(c)} brings in the crop. 🧺`]), 'hot');
+          if (!condensed) SND.boost();
+        }
+      }
+    }
+    // L2 CARRY CONTACT (QRaceEngine.sol:2191 mirror): drive onto an item tile with
+    // EMPTY hands -> auto-pickup (item consumed, v1 no respawn — mirror the crate
+    // overlay delete); drive onto a deposit tile while HOLDING -> auto-drop + a
+    // deliver flash. Reconstructed purely from the position stream + the item
+    // overlay, same "position changed" contact gate as the engine. No-op unless the
+    // track authors carry tiles (item/deposit both false on legacy tiles).
+    if (nx.x !== p.x || nx.y !== p.y) {
+      const cell = nx.y * R.track.w + nx.x;
+      const tile = R.track.grid[nx.y][nx.x];
+      if (!R.carrying[c] && tile.item && R.itemAlive.has(cell)) {
+        R.carrying[c] = true; R.itemAlive.delete(cell);
+        spawnPickupPop(nx.x, nx.y);
+        if (!condensed) { feedLine(pick([`${b(c)} scoops up the cargo. 📦`, `${b(c)} grabs the parcel!`])); SND.click(); }
+      } else if (R.carrying[c] && tile.deposit) {
+        R.carrying[c] = false;
+        spawnDeliverFlash(nx.x, nx.y);
+        feedLine(pick([`${b(c)} drops the cargo on the belt! ✅`, `${b(c)} makes the delivery. 🎯`]), 'hot');
+        if (!condensed) SND.rps();
+      }
+    }
+    // L2 RAM SHOVE (QRaceEngine.sol:2077 mirror, replay-side): the position stream
+    // already carries the displaced cells, so the only thing to synthesize is the
+    // impact FX. Detection is false-positive-proof against legacy replays: a car
+    // ONLY ever moves along its own facing (a move/strafe sets heading to the move
+    // dir; a jump keeps heading and advances along it) — so a car whose actual
+    // displacement is NOT along DIRS[heading] was moved by an EXTERNAL force, i.e.
+    // shoved. A normal convoy-follow (car takes a cell a rival voluntarily vacated)
+    // moves the rival along ITS OWN heading, so it never trips this. Self-gating:
+    // no shove signature exists on a non-ram replay, so nothing new draws.
+    const ddx = nx.x - p.x, ddy = nx.y - p.y;
+    if ((ddx || ddy) && !alongHeading(ddx, ddy, nx.heading)) {
+      spawnRamImpact(nx.x, nx.y);
+      // the rammer is whoever now sits on this car's old cell (c took B's spot; the
+      // shover took c's — find it for the callout, but the FX fires regardless).
+      let rammer = -1;
+      for (let d = 0; d < next.length; d++) if (d !== c && next[d].x === p.x && next[d].y === p.y) { rammer = d; break; }
+      if (!condensed) {
+        feedLine(rammer >= 0
+          ? pick([`${b(rammer)} RAMS ${b(c)} aside! 💢`, `${b(rammer)} bulldozes ${b(c)} out of the lane!`])
+          : pick([`${b(c)} gets shoved off its line! 💢`]), 'hot');
+        SND.bonk();
+      }
+    }
     if (nx.finished && !p.finished && !R.finishAnnounced.has(c)) {
       R.finishAnnounced.add(c);
       feedLine(`${b(c)} crosses the line in <b>${R.lr.steps[c]}</b> steps! 🏁`, c === 0 ? 'win' : 'hot');
@@ -3005,6 +3171,89 @@ function drawRace() {
       ctx.fillRect(px + ts * 0.12, py + ts * 0.38, ts * 0.76, Math.max(2, ts * 0.11)); // crossbar
       ctx.fillStyle = 'rgba(230,194,104,.28)';                               // second, lower rail
       ctx.fillRect(px + ts * 0.12, py + ts * 0.6, ts * 0.76, Math.max(1.5, ts * 0.07));
+    } else if (tile.plot) {
+      // L2 step 2b PLOT (0xD0): the harvest CONTACT tile. Four visual states,
+      // reconstructed from the position stream (processTickEvents) with RIPE derived
+      // lazily here (plotDisplayState) exactly as the engine derives it — a soil
+      // patch, dark tilled, green crop, or cut stubble. Road base first, so a
+      // plot is visibly a drive-onto tile, never a barrier.
+      ctx.fillStyle = (x + y) % 2 ? '#0e1633' : '#101a3a';
+      ctx.fillRect(px, py, ts, ts);
+      const pst = plotDisplayState(R.plotState.get(y * R.track.w + x), Math.max(0, Math.floor(R.t)), R.ripenTicks);
+      const inset = ts * 0.14, iw = ts - 2 * inset;
+      if (pst === 0) {          // untended — dry soil patch
+        ctx.fillStyle = '#5a4326'; ctx.fillRect(px + inset, py + inset, iw, iw);
+        ctx.fillStyle = 'rgba(120,92,52,.6)';
+        for (const fy of [0.34, 0.52, 0.7]) ctx.fillRect(px + inset, py + ts * fy, iw, Math.max(1, ts * 0.03));
+      } else if (pst === 1) {   // tended — dark tilled furrows
+        ctx.fillStyle = '#3a2c18'; ctx.fillRect(px + inset, py + inset, iw, iw);
+        ctx.strokeStyle = 'rgba(90,70,40,.8)'; ctx.lineWidth = Math.max(1, ts * 0.04);
+        for (const fy of [0.32, 0.5, 0.68]) { ctx.beginPath(); ctx.moveTo(px + inset, py + ts * fy); ctx.lineTo(px + ts - inset, py + ts * fy); ctx.stroke(); }
+      } else if (pst === 2) {   // ripe — green crop
+        ctx.fillStyle = '#2c2010'; ctx.fillRect(px + inset, py + inset, iw, iw);
+        ctx.strokeStyle = '#4ecb6a'; ctx.lineWidth = Math.max(1.5, ts * 0.055); ctx.lineCap = 'round';
+        for (const sx of [0.34, 0.5, 0.66]) {
+          const bx = px + ts * sx;
+          ctx.beginPath(); ctx.moveTo(bx, py + ts * 0.74); ctx.lineTo(bx, py + ts * 0.4); ctx.stroke();
+        }
+        ctx.fillStyle = '#7ff0a0';
+        for (const sx of [0.34, 0.5, 0.66]) { ctx.beginPath(); ctx.arc(px + ts * sx, py + ts * 0.38, ts * 0.07, 0, 7); ctx.fill(); }
+      } else {                  // harvested — cut stubble
+        ctx.fillStyle = '#4a3a22'; ctx.fillRect(px + inset, py + inset, iw, iw);
+        ctx.strokeStyle = 'rgba(180,150,90,.7)'; ctx.lineWidth = Math.max(1, ts * 0.035); ctx.lineCap = 'round';
+        for (const sx of [0.36, 0.5, 0.64]) { ctx.beginPath(); ctx.moveTo(px + ts * sx, py + ts * 0.7); ctx.lineTo(px + ts * sx, py + ts * 0.6); ctx.stroke(); }
+      }
+    } else if (tile.item) {
+      // L2 CARRY item (0x90 PICKUP_ITEM): a small pickup glyph on road, removed
+      // from R.itemAlive on pickup (carry reconstruction) so a collected item
+      // vanishes and the cell reads as plain road — mirrors the crate-alive overlay.
+      ctx.fillStyle = (x + y) % 2 ? '#0e1633' : '#101a3a';
+      ctx.fillRect(px, py, ts, ts);
+      if (R.itemAlive.has(y * R.track.w + x)) {
+        const cx0 = px + ts / 2, cy0 = py + ts / 2, s = ts * 0.2;
+        const bob = Math.sin(performance.now() / 300 + x + y) * ts * 0.04;
+        ctx.save();
+        ctx.shadowColor = 'rgba(89,213,255,.8)'; ctx.shadowBlur = ts * 0.25;
+        ctx.fillStyle = '#ffd23a';
+        ctx.beginPath(); ctx.roundRect(cx0 - s, cy0 - s + bob, s * 2, s * 2, s * 0.4); ctx.fill();
+        ctx.restore();
+        ctx.strokeStyle = 'rgba(120,80,20,.9)'; ctx.lineWidth = Math.max(1, ts * 0.03);
+        ctx.beginPath(); ctx.moveTo(cx0 - s, cy0 + bob); ctx.lineTo(cx0 + s, cy0 + bob);
+        ctx.moveTo(cx0, cy0 - s + bob); ctx.lineTo(cx0, cy0 + s + bob); ctx.stroke();
+      }
+    } else if (tile.deposit) {
+      // L2 CARRY deposit (0xA0 BELT): the DEPOSIT-ON-ROUTE drop pad. Persistent
+      // marked target; a delivery fires spawnDeliverFlash on it (carry reconstruction).
+      ctx.fillStyle = (x + y) % 2 ? '#0e1633' : '#101a3a';
+      ctx.fillRect(px, py, ts, ts);
+      const cx0 = px + ts / 2, cy0 = py + ts / 2;
+      ctx.fillStyle = 'rgba(78,240,178,.14)'; ctx.fillRect(px + ts * 0.1, py + ts * 0.1, ts * 0.8, ts * 0.8);
+      ctx.strokeStyle = '#4ef0b2'; ctx.lineWidth = Math.max(1.5, ts * 0.05);
+      ctx.strokeRect(px + ts * 0.16, py + ts * 0.16, ts * 0.68, ts * 0.68);
+      ctx.beginPath(); ctx.arc(cx0, cy0, ts * 0.14, 0, 7); ctx.stroke();
+      ctx.fillStyle = '#4ef0b2';
+      ctx.beginPath(); ctx.moveTo(cx0, cy0 - ts * 0.28); ctx.lineTo(cx0 - ts * 0.09, cy0 - ts * 0.14); ctx.lineTo(cx0 + ts * 0.09, cy0 - ts * 0.14); ctx.fill(); // down arrow
+    } else if (tile.reserved && RESERVED_TINT[tile.rbyte]) {
+      // L2 step 4 RESERVED CLASS (TileTable 0x50..0xC0, low nibble 0, minus the
+      // item/deposit bytes handled above): a launch-enabled but not-yet-built creator
+      // class. It PLAYS as inert road (speed road-clamped, non-blocking) but must not
+      // render as invisible black — a subtle per-class tint + faint glyph so authored
+      // future content is legible. Purely cosmetic; no state, no gameplay effect.
+      const rt = RESERVED_TINT[tile.rbyte];
+      ctx.fillStyle = (x + y) % 2 ? '#0e1633' : '#101a3a';
+      ctx.fillRect(px, py, ts, ts);
+      ctx.save();
+      ctx.globalAlpha = 0.16; ctx.fillStyle = rt.c;
+      ctx.fillRect(px + ts * 0.12, py + ts * 0.12, ts * 0.76, ts * 0.76);
+      ctx.globalAlpha = 0.5; ctx.strokeStyle = rt.c; ctx.lineWidth = Math.max(1, ts * 0.03);
+      ctx.setLineDash([ts * 0.1, ts * 0.08]);
+      ctx.strokeRect(px + ts * 0.14, py + ts * 0.14, ts * 0.72, ts * 0.72);
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 0.55; ctx.fillStyle = rt.c;
+      ctx.font = `${Math.round(ts * 0.34)}px sans-serif`; ctx.textAlign = 'center';
+      ctx.fillText(rt.label, px + ts / 2, py + ts * 0.62);
+      ctx.textAlign = 'left';
+      ctx.restore();
     } else {
       ctx.fillStyle = (x + y) % 2 ? '#0e1633' : '#101a3a';
       ctx.fillRect(px, py, ts, ts);
@@ -3185,6 +3434,20 @@ function drawRace() {
     }
     if (c1.stuck) { ctx.font = `${Math.round(ts * 0.4)}px sans-serif`; ctx.fillText('💫', cx + r * 0.4, cy - r); }
     if (c0.finished) { ctx.font = `${Math.round(ts * 0.4)}px sans-serif`; ctx.fillText('🏁', cx - r * 0.3, cy - r * 1.05); }
+    // L2 CARRY: a carried-item marker rides above the car while holding (carry
+    // reconstruction toggles R.carrying[ci] on pickup/deposit). Empty on legacy /
+    // non-carry replays, so nothing new draws there.
+    if (R.carrying && R.carrying[ci]) {
+      const my = cy - r * 1.1 - hop * ts * 0.1, ms = r * 0.4;
+      ctx.save();
+      ctx.shadowColor = 'rgba(255,210,58,.8)'; ctx.shadowBlur = r * 0.5;
+      ctx.fillStyle = '#ffd23a';
+      ctx.beginPath(); ctx.roundRect(cx - ms, my - ms, ms * 2, ms * 2, ms * 0.4); ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(120,80,20,.9)'; ctx.lineWidth = Math.max(1, ts * 0.025);
+      ctx.beginPath(); ctx.moveTo(cx - ms, my); ctx.lineTo(cx + ms, my);
+      ctx.moveTo(cx, my - ms); ctx.lineTo(cx, my + ms); ctx.stroke();
+    }
     ctx.restore();
   }
   // FX pool: integrate, draw, prune (flames rise & shrink, sparks streak, dust drifts)
@@ -3202,12 +3465,19 @@ function drawRace() {
         ctx.strokeStyle = '#eaf6ff'; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 2.5, p.y - p.vy * 2.5); ctx.stroke();
       } else if (p.kind === 'splinter') {
-        // P2 crate-smash debris: tumbling brown plank shards under gravity
+        // P2 crate-smash debris (reused by L2 harvest with green shards): tumbling
+        // shards under gravity.
         p.vy += 0.08; p.rot += p.vr;
         ctx.globalAlpha = Math.max(0, p.life);
         ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
         ctx.fillStyle = p.c; ctx.fillRect(-p.size, -p.size * 0.35, p.size * 2, p.size * 0.7);
         ctx.restore();
+      } else if (p.kind === 'ring') {
+        // L2 CARRY deliver + RAM impact: an expanding, fading ring.
+        p.size += p.grow;
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.strokeStyle = p.c; ctx.lineWidth = Math.max(1, p.lw || 2);
+        ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(0.5, p.size), 0, 7); ctx.stroke();
       } else {
         ctx.globalAlpha = Math.max(0, p.life) * 0.45;
         ctx.fillStyle = '#c8cde6';
@@ -4567,6 +4837,42 @@ function spawnCrateSmash(cellX, cellY) {
     size: ts * (0.08 + Math.random() * 0.1), c: pick(woods), life: 0.6 + Math.random() * 0.3 });
   for (let i = 0; i < 6; i++) fxPush({ kind: 'dust', x: cx, y: cy,
     vx: (Math.random() - 0.5) * 2, vy: -Math.random() * 1.5, size: 2.5 + Math.random() * 2.5, life: 0.6 });
+}
+// L2 step 2b HARVEST: a ripe plot bursts into green leaf shards + dust (reuses the
+// splinter FX kind with a green palette).
+function spawnHarvestBurst(cellX, cellY) {
+  const cv = $('raceCanvas'); if (!cv || !R) return;
+  const ts = +cv.dataset.ts, cx = (cellX + 0.5) * ts, cy = (cellY + 0.5) * ts;
+  const leaves = ['#4ecb6a', '#7ff0a0', '#2e9e4e'];
+  for (let i = 0; i < 10; i++) fxPush({ kind: 'splinter', x: cx, y: cy,
+    vx: (Math.random() - 0.5) * 4, vy: -Math.random() * 3.2 - 0.4,
+    rot: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 0.5,
+    size: ts * (0.06 + Math.random() * 0.08), c: pick(leaves), life: 0.55 + Math.random() * 0.3 });
+}
+// L2 CARRY pickup: a quick cyan sparkle + a small pop ring as the item is grabbed.
+function spawnPickupPop(cellX, cellY) {
+  const cv = $('raceCanvas'); if (!cv || !R) return;
+  const ts = +cv.dataset.ts, cx = (cellX + 0.5) * ts, cy = (cellY + 0.5) * ts;
+  for (let i = 0; i < 8; i++) fxPush({ kind: 'spark', x: cx, y: cy,
+    vx: (Math.random() - 0.5) * 4, vy: -Math.random() * 3, size: 1, life: 0.4 + Math.random() * 0.25 });
+  fxPush({ kind: 'ring', x: cx, y: cy, vx: 0, vy: 0, size: ts * 0.1, grow: ts * 0.06, c: '#ffd23a', lw: 2, life: 0.5 });
+}
+// L2 CARRY deliver: a green success ring blooms on the deposit pad.
+function spawnDeliverFlash(cellX, cellY) {
+  const cv = $('raceCanvas'); if (!cv || !R) return;
+  const ts = +cv.dataset.ts, cx = (cellX + 0.5) * ts, cy = (cellY + 0.5) * ts;
+  for (const g of [0.05, 0.09]) fxPush({ kind: 'ring', x: cx, y: cy, vx: 0, vy: 0,
+    size: ts * 0.12, grow: ts * g, c: '#4ef0b2', lw: 2.5, life: 0.55 });
+  for (let i = 0; i < 6; i++) fxPush({ kind: 'dust', x: cx, y: cy,
+    vx: (Math.random() - 0.5) * 2, vy: -Math.random() * 2, size: 2 + Math.random() * 2, life: 0.5 });
+}
+// L2 RAM shove: a white impact ring + sparks at the contact cell.
+function spawnRamImpact(cellX, cellY) {
+  const cv = $('raceCanvas'); if (!cv || !R) return;
+  const ts = +cv.dataset.ts, cx = (cellX + 0.5) * ts, cy = (cellY + 0.5) * ts;
+  fxPush({ kind: 'ring', x: cx, y: cy, vx: 0, vy: 0, size: ts * 0.12, grow: ts * 0.09, c: '#ffffff', lw: 3, life: 0.4 });
+  for (let i = 0; i < 10; i++) fxPush({ kind: 'spark', x: cx, y: cy,
+    vx: (Math.random() - 0.5) * 6, vy: -Math.random() * 3.5, size: 1, life: 0.35 + Math.random() * 0.25 });
 }
 
 // ------------------------------------------------------------ boot
