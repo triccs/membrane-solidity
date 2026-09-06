@@ -255,6 +255,12 @@ contract QRaceEngine {
         bytes rankIdx;       // car indexes in finishing order
         uint16[] steps;
         bytes finishedFlags; // 1 byte per car
+        // DEATHMATCH readout (research/deathmatch.md). Populated only when the
+        // stored race ran with cfg.dmHp > 0; empty otherwise. Read via
+        // getLastRaceDm. Off the replay path (does not touch replayHash/pbp).
+        uint16[] dmHits;     // fire hits dealt, per car
+        bytes dmAlive;       // 1 = alive at race end, 0 = eliminated, per car
+        uint16[] dmOutTick;  // 1-based elimination tick, per car (0 = alive)
     }
     mapping(address => LastRace) internal lastRace;
 
@@ -409,6 +415,23 @@ contract QRaceEngine {
                             // Appended LAST (field index 23 -> offset 0x2e0) so
                             // every writeSnapshot/cacheFind assembly offset
                             // (all <= 0x2c0) stays valid.
+        // DEATHMATCH state (research/deathmatch.md). All zero / empty unless
+        // cfg.dmHp > 0, so the legacy path never touches them and every crate/
+        // replay byte stays exact. All appended AFTER histCrate (field indices
+        // 24-29 -> offsets 0x300-0x3a0), so every writeSnapshot / cacheFind
+        // assembly offset (all <= 0x2e0) stays valid.
+        uint8 hp;         // current HP (set to cfg.dmHp at spawn; 0 = unused).
+        bool dmOut;       // eliminated: hp reached 0 -> frozen, non-blocking,
+                          // non-collidable, non-targetable.
+        bool hitDealt;    // this tick this car landed a fire hit on a rival
+                          // (per-tick, reset beside crateSmash; -> histHit).
+        uint16 hits;      // cumulative fire hits this car dealt (accessor tally).
+        uint16 outTick;   // 1-based tick this car was eliminated (0 = alive).
+        uint8[] histHit;  // INDIVIDUAL hit credit: per training-step flag, 1 =
+                          // this car landed a fire hit that tick. Allocated only
+                          // when cfg.dmHp>0 && cfg.hitReward!=0; read in
+                          // applyQUpdates to fold hitReward into the shooter's
+                          // step reward. Empty (length 0) on every other path.
     }
 
     struct RaceCfg {
@@ -464,6 +487,24 @@ contract QRaceEngine {
         // applies to tabular and NN brains identically.
         int16 crateReward;
         bool crateRewardTeam;
+        // DEATHMATCH (research/deathmatch.md, S-DM v1). dmHp > 0 turns the mode
+        // ON with that starting HP per car; 0 (default) leaves EVERY fire / cone
+        // / collision / reward path byte-exact legacy (no HP, no car targeting,
+        // no allocation). In dmMode the fire scan targets the nearest LIVE rival
+        // CAR in the visibility cone (range SHOOT_RANGE, walls + hurdles + intact
+        // crates block — cover, backward excluded) BEFORE falling back to the
+        // crate scan; a hit decrements the target's hp; at hp 0 the car is OUT
+        // (freezes in place like a finished car — no further move, and it no
+        // longer blocks / collides / can be targeted). A hit resolves ENTIRELY
+        // in the fire path — it never enters the collision-duel machinery.
+        // hitReward is the shooter-paid per-hit credit, folded via the same
+        // smash-credit seam as crateReward (kind-agnostic reward layer).
+        // Replay: a hit sets the crateSmash replay bit3 like a smash; the pbp
+        // format is NOT extended for v1 (dm replay rendering deferred). Per-car
+        // hit tallies, alive flags, and elimination tick are exposed off the
+        // pbp path via getLastRaceDm.
+        uint8 dmHp;
+        int16 hitReward;
     }
 
     struct Sim {
@@ -597,7 +638,19 @@ contract QRaceEngine {
             // forward pass every decision (no int8 row cache), and the history
             // stores this ext word per step, so training sees what the pet saw.
             if (tierA && !world && car.kind == 3) {
-                if (s.crateIntact.length != 0) {
+                // DEATHMATCH: the cone sense reflects the DM target set (a rival
+                // car first, then a crate) so the shooter's crate-trained fire
+                // policy transfers to cars — the sense bit that lit for a crate
+                // now lights for a car at the same range, and sense and verb can
+                // never disagree (both read coneTargetDm/coneTarget).
+                if (s.cfg.dmHp > 0) {
+                    (bool carF,, uint32 carRng) = coneTargetDm(s, carIdx);
+                    if (carF) ext |= uint32(1) << (9 + carRng);
+                    else if (s.crateIntact.length != 0) {
+                        (bool cF,, uint32 cRng) = coneTarget(s, car.x, car.y, car.heading);
+                        if (cF) ext |= uint32(1) << (9 + cRng);
+                    }
+                } else if (s.crateIntact.length != 0) {
                     (bool cFound,, uint32 cRng) = coneTarget(s, car.x, car.y, car.heading);
                     if (cFound) ext |= uint32(1) << (9 + cRng); // rng 1/2/3 -> bit 10/11/12
                 }
@@ -830,6 +883,51 @@ contract QRaceEngine {
         if (found) range = bestRng;
     }
 
+    /// DEATHMATCH cone scan (research/deathmatch.md, S-DM v1): the nearest LIVE
+    /// rival CAR in the shooter's visibility cone — the PRE-move heading axis and
+    /// both perpendiculars, backward excluded, per-axis outward to SHOOT_RANGE.
+    /// Walls, hurdles, AND intact crates block the shot (all three are cover).
+    /// Same axis/priority order as coneTarget (heading first, then left, then
+    /// right; strictly-nearer wins via the rng < bestRng bound), so the car and
+    /// crate scans agree on geometry. Returns the target CAR index; the caller
+    /// falls back to coneTarget (crates) only when this misses. Callers gate on
+    /// cfg.dmHp > 0, so this is never reached on the legacy path.
+    function coneTargetDm(Sim memory s, uint256 shooter)
+        internal pure returns (bool found, uint256 targetIdx, uint32 range)
+    {
+        Car memory sc = s.cars[shooter];
+        uint8[3] memory axes = [sc.heading, leftOf(sc.heading), rightOf(sc.heading)];
+        uint32 bestRng = type(uint32).max;
+        for (uint256 a; a < 3; a++) {
+            (int32 dx, int32 dy) = dirDelta(axes[a]);
+            for (uint32 rng = 1; rng <= SHOOT_RANGE && rng < bestRng; rng++) {
+                int32 tx = sc.x + dx * int32(rng);
+                int32 ty = sc.y + dy * int32(rng);
+                if (!inBounds(s.trk, tx, ty)) break;
+                // a live rival car on this cell is the target (nearest on axis)
+                bool carHere;
+                uint256 ti;
+                for (uint256 j; j < s.cars.length; j++) {
+                    if (j == shooter) continue;
+                    Car memory oc = s.cars[j];
+                    if (oc.finished || oc.dmOut) continue;
+                    if (oc.x == tx && oc.y == ty) { carHere = true; ti = j; break; }
+                }
+                if (carHere) { found = true; targetIdx = ti; bestRng = rng; break; }
+                // otherwise the tile decides whether the shot travels further
+                uint256 c = uint256(int256(ty)) * s.trk.w + uint256(int256(tx));
+                uint8 b = uint8(s.trk.tiles[c]);
+                if (isCrate(b)) {
+                    if (s.crateIntact.length != 0 && uint8(s.crateIntact[c]) != 0) break; // cover
+                    // a smashed crate is road; the shot passes through
+                } else if (b & F_WALL != 0 || isHurdle(b)) {
+                    break; // walls and hurdles block (cover)
+                }
+            }
+        }
+        if (found) range = bestRng;
+    }
+
     /// LEGAL-ACTION MASK for a kind-3 decision (ShootingSim fix, 2026-09-05).
     /// Measured failure without it: after masked fire-column training (0x0F0),
     /// promoted children degraded 343-657 -> 896-911 on plain unseen ladders —
@@ -856,7 +954,15 @@ contract QRaceEngine {
     function legalMask9(Sim memory s, uint256 carIdx) internal pure returns (uint16 mask) {
         Car memory car = s.cars[carIdx];
         mask = 0x000F; // movement always legal
-        (bool fireable,,) = coneTarget(s, car.x, car.y, car.heading);
+        bool fireable;
+        if (s.cfg.dmHp > 0) {
+            // deathmatch: fire is legal when a rival car OR a crate is in cone
+            (bool carFound,,) = coneTargetDm(s, carIdx);
+            if (carFound) fireable = true;
+            else { (fireable,,) = coneTarget(s, car.x, car.y, car.heading); }
+        } else {
+            (fireable,,) = coneTarget(s, car.x, car.y, car.heading);
+        }
         if (fireable) mask |= 0x00F0;
         // JUMP 8: hurdle intermediate + valid landing
         (int32 dx, int32 dy) = dirDelta(car.heading);
@@ -1223,8 +1329,11 @@ contract QRaceEngine {
             Car memory car = s.cars[i];
             car.hitWall = false; // reset_car_state_for_tick
             car.crateSmash = false;
+            car.hitDealt = false; // deathmatch per-tick fire-hit flag
             wasStuck[i] = car.stuck;
-            if (car.finished) { nxA[i] = car.x; nyA[i] = car.y; continue; }
+            // A finished OR eliminated (dmOut) car freezes in place and takes no
+            // turn. dmOut is only ever set in dmMode, so this is byte-exact legacy.
+            if (car.finished || car.dmOut) { nxA[i] = car.x; nyA[i] = car.y; continue; }
             obsA[i] = raceStateHash(s, i);
             if (car.kind != 0) extA[i] = nnObserve(s, i);
             if (car.stuck) { nxA[i] = car.x; nyA[i] = car.y; continue; }
@@ -1270,10 +1379,33 @@ contract QRaceEngine {
                 // happens (selection only offers fire when a target exists, so a
                 // fire always lands; the found-check is defense-in-depth).
                 if (act >= 4) {
-                    (bool fireHit, uint256 fcell,) = coneTarget(s, car.x, car.y, car.heading);
-                    if (fireHit) {
-                        car.crateSmash = true;
-                        smashCells[smashLen++] = fcell;
+                    // DEATHMATCH: a rival car in the cone is the target BEFORE
+                    // any crate — the hit resolves ENTIRELY here (never a duel).
+                    bool resolvedHit;
+                    if (s.cfg.dmHp > 0) {
+                        (bool carHit, uint256 tIdx,) = coneTargetDm(s, i);
+                        if (carHit) {
+                            resolvedHit = true;
+                            car.crateSmash = true; // replay bit3 (a dm hit)
+                            car.hitDealt = true;   // -> histHit (hit credit)
+                            car.hits++;            // cumulative accessor tally
+                            Car memory tgt = s.cars[tIdx]; // aliases the array slot
+                            if (tgt.hp > 0) {
+                                tgt.hp--;
+                                if (tgt.hp == 0) {
+                                    tgt.dmOut = true;
+                                    tgt.outTick = s.tick + 1; // 1-based ticks-to-kill
+                                    nxA[tIdx] = tgt.x; nyA[tIdx] = tgt.y; // freeze now
+                                }
+                            }
+                        }
+                    }
+                    if (!resolvedHit) {
+                        (bool fireHit, uint256 fcell,) = coneTarget(s, car.x, car.y, car.heading);
+                        if (fireHit) {
+                            car.crateSmash = true;
+                            smashCells[smashLen++] = fcell;
+                        }
                     }
                 }
                 // THEN move d (d == act for movement; act-4 for strafe-fire). The
@@ -1310,9 +1442,11 @@ contract QRaceEngine {
         // collisions among unfinished cars (D2); RPS loser stays in place
         bool[] memory resolved = new bool[](n);
         for (uint256 i; i < n; i++) {
-            if (s.cars[i].finished || resolved[i]) continue;
+            // dmOut cars no longer collide/block (deathmatch); dmOut is only set
+            // in dmMode, so the collision-duel machinery is byte-exact legacy off.
+            if (s.cars[i].finished || s.cars[i].dmOut || resolved[i]) continue;
             for (uint256 j = i + 1; j < n; j++) {
-                if (s.cars[j].finished || resolved[j]) continue;
+                if (s.cars[j].finished || s.cars[j].dmOut || resolved[j]) continue;
                 if (nxA[i] == nxA[j] && nyA[i] == nyA[j]) {
                     // D15: contested tile inside the finish no-contact zone —
                     // both cars proceed (overlap allowed), no duel, no event.
@@ -1347,7 +1481,9 @@ contract QRaceEngine {
 
         for (uint256 i; i < n; i++) {
             Car memory car = s.cars[i];
-            if (car.finished) continue;
+            // A finished or (dm) eliminated car takes no step: no history, no
+            // tile effect, no steps++. dmOut only set in dmMode -> legacy exact.
+            if (car.finished || car.dmOut) continue;
             bool hitWall = !wasStuck[i] && hwA[i];
             if (s.cfg.training) {
                 car.histHash[car.histLen] = obsA[i];
@@ -1364,6 +1500,10 @@ contract QRaceEngine {
                 // tick. histCrate is only allocated when cfg.crateReward != 0,
                 // so this no-ops on the legacy/byte-exact path.
                 if (car.histCrate.length != 0) car.histCrate[car.histLen] = car.crateSmash ? 1 : 0;
+                // DEATHMATCH individual hit credit: record whether THIS car
+                // landed a fire hit this tick. histHit is only allocated when
+                // dmHp>0 && hitReward!=0, so this no-ops on every other path.
+                if (car.histHit.length != 0) car.histHit[car.histLen] = car.hitDealt ? 1 : 0;
                 car.histLen++;
             }
             car.hitWall = hitWall;
@@ -1481,6 +1621,15 @@ contract QRaceEngine {
         return (i < car.histCrate.length && car.histCrate[i] != 0) ? cr : int256(0);
     }
 
+    /// DEATHMATCH hit credit (research/deathmatch.md): the shooter-paid per-hit
+    /// reward folded into step i, mirroring smashCredit's individual path.
+    /// histHit is empty unless cfg.dmHp>0 && cfg.hitReward!=0, so this returns 0
+    /// (no allocation touched) on every non-deathmatch path — byte-exact legacy.
+    function hitCredit(Car memory car, RaceCfg memory cfg, uint256 i) internal pure returns (int256) {
+        if (cfg.hitReward == 0) return 0;
+        return (i < car.histHit.length && car.histHit[i] != 0) ? int256(cfg.hitReward) : int256(0);
+    }
+
     /// contract.rs:1988-2092 — reverse pass, storage-first old value,
     /// storage-then-cache bootstrap, F1 fixed-point + half-away rounding
     function applyQUpdates(Sim memory s, uint8[] memory order) internal {
@@ -1533,6 +1682,7 @@ contract QRaceEngine {
                         reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall, i, len);
                     }
                     reward += smashCredit(s, car, i); // race-scoped crate credit
+                    reward += hitCredit(car, s.cfg, i); // deathmatch hit credit
                     uint256[] memory active = QBrainLib.activeFrom(car.histHash[i], car.histExt[i]);
                     uint256[] memory nextActive =
                         terminal ? noNext : QBrainLib.activeFrom(car.histHash[i + 1], car.histExt[i + 1]);
@@ -1556,6 +1706,7 @@ contract QRaceEngine {
                     : car.histTile[i - 1];
                 int256 reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall, i, len);
                 reward += smashCredit(s, car, i); // race-scoped crate credit
+                reward += hitCredit(car, s.cfg, i); // deathmatch hit credit
 
                 uint256 wcur = qTable[car.id][hash]; // Lever 2: single SLOAD (value + seen)
                 int8[4] memory q = (wcur & Q_SEEN_BIT != 0) ? _unpackQ(wcur) : emptyQ(); // storage-first (contract.rs:2022)
@@ -1675,6 +1826,13 @@ contract QRaceEngine {
             car.rpsLastOpp = s.cfg.duelGame == 1 ? 8 : 3;   // no duel history yet (D17: Blotto start state is 8)
             car.heading = 1; // P3: face DOWN at the line (ladders descend); only
                              // movement actions change it. Inert for kind 0/1/2.
+            // DEATHMATCH: seed HP and (when a hit reward is armed for training)
+            // the per-step hit-credit history. Both gated on dmHp>0 so legacy
+            // races allocate nothing and stay byte-exact.
+            if (s.cfg.dmHp > 0) {
+                car.hp = s.cfg.dmHp;
+                if (s.cfg.hitReward != 0) car.histHit = new uint8[](s.cfg.maxTicks);
+            }
             car.kind = brainKind[car.id];
             if (car.kind != 0) {
                 car.model = QBrainLib.load(nnW[car.id], car.kind);
@@ -1702,7 +1860,9 @@ contract QRaceEngine {
 
         while (s.tick < s.cfg.maxTicks) {
             bool allDone = true;
-            for (uint256 i; i < n; i++) if (!s.cars[i].finished) { allDone = false; break; }
+            // A dmOut car is done too (deathmatch); dmOut is only set in dmMode,
+            // so this early-out is byte-exact legacy off.
+            for (uint256 i; i < n; i++) if (!s.cars[i].finished && !s.cars[i].dmOut) { allDone = false; break; }
             if (allDone) break;
             simulateTick(s);
             s.tick++;
@@ -1741,6 +1901,22 @@ contract QRaceEngine {
         lr.rankIdx = rank;
         lr.finishedFlags = fin;
         lr.steps = stepsArr;
+        // DEATHMATCH readout: per-car hits, alive flags, elimination ticks.
+        // Written only for dm races (dmHp>0); off the replay/pbp path, so it
+        // never affects replayHash and every legacy race skips it entirely.
+        if (s.cfg.dmHp > 0) {
+            uint16[] memory hitsArr = new uint16[](n);
+            bytes memory aliveArr = new bytes(n);
+            uint16[] memory outArr = new uint16[](n);
+            for (uint256 i; i < n; i++) {
+                hitsArr[i] = s.cars[i].hits;
+                aliveArr[i] = bytes1(s.cars[i].dmOut ? uint8(0) : uint8(1));
+                outArr[i] = s.cars[i].outTick;
+            }
+            lr.dmHits = hitsArr;
+            lr.dmAlive = aliveArr;
+            lr.dmOutTick = outArr;
+        }
     }
 
     /// Byte-exact assembly of the obvious loop (3 bounds-checked bytes1
@@ -1786,6 +1962,18 @@ contract QRaceEngine {
     {
         LastRace storage lr = lastRace[player];
         return (lr.tierTag, lr.training, lr.ticks, lr.numCars, lr.subjectRank, lr.replayHash, lr.rankIdx, lr.steps, lr.finishedFlags);
+    }
+
+    /// DEATHMATCH readout for the stored race (research/deathmatch.md). Per car:
+    /// `hits` = fire hits dealt, `alive` = 1 byte (1 alive / 0 eliminated),
+    /// `outTick` = 1-based elimination tick (0 = alive). All empty unless the
+    /// stored race ran with cfg.dmHp > 0.
+    function getLastRaceDm(address player)
+        external view
+        returns (uint16[] memory hits, bytes memory alive, uint16[] memory outTick)
+    {
+        LastRace storage lr = lastRace[player];
+        return (lr.dmHits, lr.dmAlive, lr.dmOutTick);
     }
 
     /// Port of the Rust `ResetQ { car_id }` handler (contract.rs:282-296):
