@@ -139,3 +139,89 @@ clear (MINE shaped-credit experiment, BURROW content demand, SWAP
 duel home, BLOCK stays benched with dodge). The skill-slot framing:
 pets' skill space fills by training; branching makes unused skills
 cheap; creator usage decides which verbs earn permanent space.
+
+## MEASURED (2026-09-06, RAM v1)
+
+RAM/SHOVE built as a MOVE resolution rule and measured (test/RamSim.t.sol, a
+*Sim so the default suite excludes it; kind-2 movers, 8 rotating seeds/arm).
+VERDICT: **ADOPT** — the rule fires, shows a measurable controlled depth delta,
+and is byte-exact when off. The depth it delivers in RACING is TEMPO / anti-
+blocking (break through a stalled rival in a narrow lane), NOT the "line denial"
+the sweeps literally promised: a forward-shove pushes the rival further ahead, so
+it cannot enable an overtake. The strategic depth (shove-into-hazard, positional
+denial) is a DEATHMATCH follow-up, exactly as the memo predicted ("RAM is
+deathmatch-adjacent; measure WITH the S-DM data").
+
+THE RULE (QRaceEngine.sol). A car that MOVES (action 0-7, position actually
+changed) into the cell held by a STATIONARY live rival (target's proposed cell ==
+its current cell) SHOVES that rival ONE cell along the mover's heading iff the
+cell behind is FREE (in bounds, not movementBlocking, no intact crate, unoccupied
+by any live car's current OR proposed cell); otherwise the move just STOPS (v1
+legacy behavior — no shove, no damage). Resolved in a dedicated pass in
+simulateTick BETWEEN the dm fire resolution and the collision loop
+(QRaceEngine.sol:1939-1996), so it NEVER enters the collision-duel machinery — a
+successful shove leaves mover and shoved car in distinct cells and the shove cell
+is proven unique, so the pairwise duel loop can't fire on them (mirrors the dm
+fire pass, finding #45). Free-cell check: _cellFreeForShove (QRaceEngine.sol:1499).
+Shoved cars take NO damage in racing; shove-into-hazard damage is the deferred dm
+upgrade. TIE-BREAK for simultaneous rams of one target = ascending car INDEX
+(lowest-index rammer lands the shove; the vacated cell is then contested by the
+normal collision rule). Justified over speed-priority: matches the collision
+loop's i<j and the D8 ranking tie-break, is total/reproducible, and a two-sided
+ram of one stationary target is a rare geometric coincidence — not the every-tick
+killing-blow event #45's seat-bias fix addressed — so it can't produce a
+systematic seat win.
+
+MODE GATING (byte-exact bar, the shipped invariant). RaceCfg.ramEnabled
+(QRaceEngine.sol:640, default false) -> ModeSpec.ramEnabled (line 693) via
+buildMode (line 727). Off => the whole pass is skipped: no nxA/nyA mutated beyond
+the legacy path, no rps duel entry added/removed/reordered. Confirmed byte-exact:
+single-car and walled no-contact two-car replayHashes are IDENTICAL off vs on
+(M-RAM3). The full default suite is byte-exact by construction (no existing test
+sets ramEnabled).
+
+SENSE DECISION / BUDGET SPEND = ZERO new channels. Enemy-directly-ahead is ALREADY
+exposed: the D12 opponentSense flag-5 route nibble (raceStateHash, QRaceEngine.sol
+:819-833) lights the heading-direction lookahead cell whenever a live rival
+occupies it — exactly the cell a mover would ram — for TABULAR brains; NN brains
+also get the richer Tier-C opponent-speed cols 56-71 when opponentSense +
+nnExtInputs. The verb-frontier sketch reserved 2 channels for enemy-adjacent/ram;
+RAM v1 spends 0 of them (reuse before spend). No new action column either (RAM is
+a resolution rule on MOVE, not a choice), so legalMask/chooseAction/applyQUpdates
+are untouched — the pet learns ram implicitly from movement columns + flag-5.
+Measurement readout: per-car shove tally Car.rams (line 525) -> LastRace.rams
+(line 322) -> getLastRaceRams (line 2681), populated only when ramEnabled (off the
+replay path, so replayHash is unaffected).
+
+M-RAM1 (does it fire?):
+- MECHANIC probe (baseline movers, eps 70 so cars move into occupied cells by
+  chance): 11 shoves across 6/8 races -> the rule fires under contact.
+- NATURAL, greedy pets (eps 4): ram-OFF-trained pets = 0 shoves in 0/8 races
+  (they learned LEGACY occupied-cell avoidance: under old rules moving in = a
+  losing duel, so they route around it). ram-ON-trained pets = 6 shoves in 5/8
+  races AND finish 8/8 (vs 6/8) FASTER (meanSteps 15/16 vs 25/18): trained with
+  the rule, pets use the shove to break through instead of stalling. So "do rams
+  occur naturally" depends on the training world — a verb only appears once pets
+  are raised with it on (consistent with the bloodline framing).
+
+M-RAM2 (does it create depth?): the CLEAN controlled A/B — the SAME two ram-
+trained pets, SAME 8 seeds, only ramEnabled flipped. RAM off: win split 4/4,
+meanSteps 17/16, 0 shoves. RAM on: win split 6/2, meanSteps 15/16, 10 shoves in
+6/8 races. Delta: dWin0 = +2, car-0 tempo -2 ticks. Turning the rule on (nothing
+else changed) measurably reshapes outcomes and improves the winner's tempo.
+
+M-RAM1b (learning, head-to-head, CONFOUNDED): ram-trained vs ram-naive, both ram-
+on, = 3/8 for the ram-trained pet (it shoves 3x, the naive pet 0x). Ram usage did
+NOT confer a head-to-head win edge here — but the two are different brains
+(different seeds/partners), so this arm is confounded; M-RAM2's same-pet toggle is
+the load-bearing depth signal, not this.
+
+M-RAM3 (regression): single-car plain corridor and walled no-contact two-lane both
+replayHash-IDENTICAL off vs on. Zero regression when off.
+
+GATE (rams occur / >=1 depth delta / zero regression when off): ALL MET -> RAM v1
+SHIPS mode-gated off. FOLLOW-UPS: (1) shove-into-hazard damage in deathmatch (the
+free dm upgrade once RAM + S-DM coexist — measure with S-DM data per the memo);
+(2) the true positional/line-denial depth lives in dm, not racing (forward-shove
+can't overtake); (3) if a future arm shows seat-bias in simultaneous rams,
+escalate the index tie-break to the shipped seed-rotation primitive (#45).

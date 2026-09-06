@@ -315,6 +315,11 @@ contract QRaceEngine {
         // the stored race ran EVENT_COUNT; empty otherwise. Off the replay path
         // (does not touch replayHash/pbp). Read via getLastRaceHarvest.
         uint16[] harvests;
+        // RAM v1 readout (research/verb-frontier.md): per-car shove tally.
+        // Populated only when the stored race ran ramEnabled; empty otherwise.
+        // Off the replay path (does not touch replayHash/pbp). Read via
+        // getLastRaceRams.
+        uint16[] rams;
     }
     mapping(address => LastRace) internal lastRace;
 
@@ -512,6 +517,12 @@ contract QRaceEngine {
         uint8[] histHarvest; // INDIVIDUAL harvest credit: per-step flag, 1 = this
                              // car harvested that tick. Allocated only when
                              // harvestReward != 0; empty (byte-exact) otherwise.
+        // RAM / SHOVE (research/verb-frontier.md, RAM v1). Cumulative shoves this
+        // car DEALT this race. Only ever incremented when s.mode.ramEnabled
+        // (RaceCfg.ramEnabled) — every legacy / dm / harvest path leaves it 0 and
+        // reads nothing. Appended LAST (after histHarvest) so every
+        // writeSnapshot / cacheFind assembly offset (all <= 0x2e0) stays valid.
+        uint16 rams;
     }
 
     struct RaceCfg {
@@ -615,6 +626,18 @@ contract QRaceEngine {
         uint8 winCond;        // 0 = auto (legacy); 2 = EVENT_COUNT
         uint8 winEventClass;  // eventClass tallied under EVENT_COUNT (EV_HARVEST)
         bool winEventTeam;    // team-sum vs per-car tally under EVENT_COUNT
+        // RAM / SHOVE (research/verb-frontier.md, RAM v1). false (default) = every
+        // movement/collision byte-exact legacy: the RAM resolution pass in
+        // simulateTick is skipped entirely, so no nxA/nyA is mutated beyond the
+        // legacy path and no rps duel entry is added/removed/reordered. true turns
+        // the resolution rule ON: a car MOVING into a STATIONARY rival's cell
+        // shoves it one cell along the mover's heading iff the cell behind is free
+        // (else the move just stops). No new action column and no new sense channel
+        // — the pet reads the enemy-ahead signal off the EXISTING D12 opponentSense
+        // flag-5 route nibble (set opponentSense too to train/exploit it). Racing
+        // mode: the shove deals no damage; shove-into-hazard damage is a deferred
+        // deathmatch follow-up. Kind-agnostic (tabular and NN).
+        bool ramEnabled;
     }
 
     // ================= L2 MODE SPEC (step 2a: deathmatch as data) =============
@@ -664,6 +687,10 @@ contract QRaceEngine {
         // maxTicks). Inert unless winCondition == WIN_EVENT_COUNT.
         uint8 winEventClass; // which eventClass is tallied (EV_HARVEST for harvest mode)
         bool winTeamSum;     // true = team-sum tally, false = per-car
+        // RAM / SHOVE resolution rule (research/verb-frontier.md, RAM v1). The
+        // (MOVE-into-occupied -> SHOVE) delivery geometry stays engine truth; this
+        // flag only decides WHETHER it applies. false = byte-exact legacy.
+        bool ramEnabled;     // <- cfg.ramEnabled
     }
 
     /// Derive the per-race ModeSpec from RaceCfg (L2 step 2a). Every value maps
@@ -696,6 +723,8 @@ contract QRaceEngine {
         m.ripenTicks = cfg.ripenTicks == 0 ? DEFAULT_RIPEN_TICKS : cfg.ripenTicks;
         m.harvestReward = cfg.harvestReward;
         m.harvestPayee = cfg.harvestRewardTeam ? PAYEE_TEAM : PAYEE_ACTOR;
+        // RAM / SHOVE: pass the toggle straight through (1:1, no derivation).
+        m.ramEnabled = cfg.ramEnabled;
     }
 
     struct Sim {
@@ -1460,6 +1489,30 @@ contract QRaceEngine {
         if (TileTable.isSticky(b)) car.stuck = true;
     }
 
+    /// RAM v1 (research/verb-frontier.md): is the cell behind a shove target FREE
+    /// to receive the shoved car? Free = in bounds, not movement-blocking (walls +
+    /// hurdles), not an intact crate (shove-into-hazard is blocked in v1), and
+    /// unoccupied by any live car's CURRENT position AND any live car's PROPOSED
+    /// destination this tick. The proposed-destination check guarantees the shoved
+    /// car lands on a cell no one else contends, so a shove can never manufacture a
+    /// collision-duel. Only ever called on the ramEnabled path.
+    function _cellFreeForShove(Sim memory s, int32 bx, int32 by, int32[] memory nxA, int32[] memory nyA)
+        internal pure returns (bool)
+    {
+        if (!inBounds(s.trk, bx, by)) return false;
+        uint256 cell = uint256(int256(by)) * s.trk.w + uint256(int256(bx));
+        uint8 b = uint8(s.trk.tiles[cell]);
+        if (movementBlocking(b)) return false;
+        if (isCrate(b) && s.crateIntact.length != 0 && uint8(s.crateIntact[cell]) != 0) return false;
+        for (uint256 c; c < s.cars.length; c++) {
+            Car memory cc = s.cars[c];
+            if (cc.finished || cc.dmOut) continue;
+            if (cc.x == bx && cc.y == by) return false;      // currently occupied
+            if (nxA[c] == bx && nyA[c] == by) return false;  // someone else moving there
+        }
+        return true;
+    }
+
     // ------------------------------------------------------------- collisions
     /// Pick a throw for `carId` in `state`, epsilon-greedy over its RPS brain.
     function rpsThrow(uint256 carId, uint8 state, uint32 seed) internal view returns (uint8) {
@@ -1879,6 +1932,58 @@ contract QRaceEngine {
                         tg.outTick = s.tick + 1; // 1-based ticks-to-kill
                         nxA[ti] = tg.x; nyA[ti] = tg.y; // freeze now
                     }
+                }
+            }
+        }
+
+        // ---- RAM / SHOVE resolution (research/verb-frontier.md, RAM v1) -------
+        // Mode-gated: ramEnabled off => the whole pass is skipped => byte-exact
+        // (no nxA/nyA mutated beyond the legacy path, no rps entry emitted or
+        // reordered). When ON, a car that MOVED (action 0-7; position actually
+        // changed) into the cell held by a STATIONARY live rival SHOVES that rival
+        // ONE cell along the mover's heading iff the cell behind it is FREE (in
+        // bounds, not movement-blocking, no intact crate, unoccupied by any live
+        // car's current OR proposed cell); otherwise the move just STOPS (the v1
+        // legacy behavior — no shove, no damage). This resolves ENTIRELY in
+        // movement and NEVER enters the collision-duel machinery (mirrors the dm
+        // fire pass, finding #45): a successful shove leaves the mover and the
+        // shoved car in DISTINCT cells, and the shove cell is proven unique, so the
+        // pairwise duel loop below never fires on them. Shove-into-hazard DAMAGE is
+        // a deathmatch-only follow-up (deferred); shoved cars take no damage here.
+        // Enemy-ahead SENSE is the EXISTING D12 opponentSense flag-5 route nibble —
+        // ZERO new sense channels spent (verb-frontier budget). Deterministic
+        // tie-break for simultaneous rams of one target: ascending car INDEX (the
+        // lowest-index rammer lands the shove; the vacated cell is then contested
+        // by the normal collision rule). Justification: matches the collision
+        // loop's i<j "first entrant resolves first" convention and the D8 ranking
+        // tie-break; a two-sided ram of one stationary target is a rare geometric
+        // coincidence, not the every-tick killing-blow event #45's seat-bias fix
+        // addressed, so it cannot produce a systematic seat win.
+        if (s.mode.ramEnabled) {
+            bool[] memory rammedTgt = new bool[](n);
+            for (uint256 a; a < n; a++) {
+                Car memory mover = s.cars[a];
+                if (mover.finished || mover.dmOut) continue;
+                if (actions[a] > 7) continue;                          // jump/dodge cannot ram
+                if (nxA[a] == mover.x && nyA[a] == mover.y) continue;  // didn't move -> no ram
+                for (uint256 b; b < n; b++) {
+                    if (b == a || rammedTgt[b]) continue;
+                    Car memory tgt = s.cars[b];
+                    if (tgt.finished || tgt.dmOut) continue;
+                    if (tgt.x != nxA[a] || tgt.y != nyA[a]) continue; // not in A's target cell
+                    if (nxA[b] != tgt.x || nyA[b] != tgt.y) break;    // target vacating -> no ram
+                    (int32 hdx, int32 hdy) = dirDelta(mover.heading); // move heading (act 0-7 -> 0-3)
+                    int32 bx = tgt.x + hdx;
+                    int32 by = tgt.y + hdy;
+                    if (_cellFreeForShove(s, bx, by, nxA, nyA)) {
+                        nxA[b] = bx; nyA[b] = by;     // shove B one cell along A's heading
+                        rammedTgt[b] = true;          // B already moved this tick — no double-shove
+                        s.cars[a].rams++;             // credit the shove to the rammer
+                        // A proceeds into B's old cell: nxA[a]/nyA[a] unchanged.
+                    } else {
+                        nxA[a] = mover.x; nyA[a] = mover.y; // behind blocked -> A stops (v1)
+                    }
+                    break; // at most one ram target per mover
                 }
             }
         }
@@ -2498,6 +2603,14 @@ contract QRaceEngine {
             for (uint256 i; i < n; i++) harvArr[i] = s.cars[i].harvests;
             lr.harvests = harvArr;
         }
+        // RAM v1 readout: per-car shove tally, only when the resolution rule ran.
+        // Off the replay/pbp path, so replayHash is unaffected and every non-ram
+        // race skips it entirely (empty).
+        if (s.mode.ramEnabled) {
+            uint16[] memory ramArr = new uint16[](n);
+            for (uint256 i; i < n; i++) ramArr[i] = s.cars[i].rams;
+            lr.rams = ramArr;
+        }
     }
 
     /// Byte-exact assembly of the obvious loop (3 bounds-checked bytes1
@@ -2561,6 +2674,12 @@ contract QRaceEngine {
     /// Empty unless the stored race ran EVENT_COUNT (cfg.winCond == WIN_EVENT_COUNT).
     function getLastRaceHarvest(address player) external view returns (uint16[] memory harvests) {
         return lastRace[player].harvests;
+    }
+
+    /// RAM v1 readout (research/verb-frontier.md): per-car shove tally for the
+    /// stored race. Empty unless the stored race ran with cfg.ramEnabled.
+    function getLastRaceRams(address player) external view returns (uint16[] memory rams) {
+        return lastRace[player].rams;
     }
 
     /// Port of the Rust `ResetQ { car_id }` handler (contract.rs:282-296):
