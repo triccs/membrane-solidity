@@ -835,3 +835,9 @@ test/WorldRegistry.t.sol fee tests flipped to the fee-free contract
 (no CDT balance moves; an unfunded never-approved account registers).
 Full default suite: 276/276 green (43 suites) = 254 existing + 22 new;
 zero failed, zero skipped.
+
+RULING ADDENDUM (2026-09-06, tournament payouts): paid places by
+field size — 8 entrants pay top 3; 6 pay top 2; 4 and 2 pay top 1
+(winner-take-all). Interpolation for odd sizes (coordinator default,
+flag if wrong): 7 -> top 3, 5 -> top 2, 3 -> top 1. Replaces the
+v1 top-half ladder.
