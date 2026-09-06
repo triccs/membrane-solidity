@@ -1,98 +1,122 @@
-# L2 — Rules as Data (the mod layer) — design memo v1 (2026-09-05)
+# L2 — Rules as Data (the mod layer) — design memo v2 (2026-09-05)
 
-Owner ruling (recorded): external creators should be able to build
-creative modes (deathmatch-like, harvest-like) the way Minecraft has
-mods. Agreed approach: NOT arbitrary code hooks (gas, wager-grief,
-and the sense bus forbids it) and NOT hand-cutting every mode —
-promote the three seams every shipped mode needed into
-creator-configurable DATA, exposed through WorldRegistry.
-Prerequisite met: two modes (deathmatch #42, harvest #41) exist on
-hand-cut seams, so the abstraction is measured, not speculative.
-Companion memo: verb-frontier.md (which tile classes and senses to
-reserve; the action/sense budgets).
+Owner rulings (recorded):
+1. External creators build creative modes as DATA, never code (v1).
+2. NEW (v2): the layer must be abstract enough that THE BASE GAME
+   ITSELF is built on it — the tables are not a compatibility shim
+   for modes, they are the engine's own rule representation. Row
+   zero is racing.
+3. NEW (v2): verbs must be abstract enough that EMERGENT ACTIONS
+   compose from them — a verb is not "fire-at-crate"; it is a
+   delivery mechanism whose effect is defined by what it hits.
 
-## The layer boundaries (what creators can and cannot touch)
+Prerequisites met: deathmatch (#42) and harvest (#41) exist on
+hand-cut seams; verb-frontier.md holds the budgets and reserved
+classes. Companion finding that makes ruling 3 cheap: the sweep's
+"free verbs" — BURROW is literally JUMP pointed at a new tile row,
+IGNITE is FIRE pointed at one. The abstraction already wanted out.
 
-- L1 CONTENT (already permissionless): Workshop tracks, WorldRegistry
-  worlds, realm appearance. Unchanged.
-- L2 RULES-AS-DATA (this memo): tile-class behavior, event rewards,
-  win conditions, car params — chosen from ENGINE VOCABULARY, never
-  extending it.
-- L3 CODE (rejected, recorded): no external calls in the tick loop,
-  ever. Reasons: per-tick gas; a mod contract can grief or steer
-  WAGERED races; the law of verbs means arbitrary rules are
-  unplayable by frozen brains anyway (no sense channel = no play).
-- VERBS stay curated protocol additions (head columns + sense +
-  legality + training law each — hard-fork grade). L2 lets creators
-  REUSE verbs on new tile classes, not invent verbs.
+## The verb model (ruling 3 made precise)
 
-## The four tables (a world's modeSpec)
+A VERB is three things, none of which mention a tile class:
+- a DELIVERY GEOMETRY: how the action reaches a target
+- an AFFORDANCE SENSE: input channel(s) saying "a valid target for
+  this geometry is present"
+- a LEGALITY rule: offered iff the affordance sense fires
 
-1. TILE-CLASS TABLE — rows of:
-   (tileByte, states[], transition: {trigger: CONTACT|FIRE|JUMP|TIMER,
-    from, to, delayTicks}, respawnTicks, emits: eventClass)
-   Shipped instances it must express: crate (intact -FIRE-> smashed,
-   race-local overlay), hurdle (stateless barrier + jump edge), plot
-   (untended -CONTACT-> tended -TIMER(k)-> ripe -CONTACT-> harvested).
-   Reserved rows (verb-frontier): HAZARD(placed), DIGGABLE, BELT,
-   PICKUP-ITEM, FLAMMABLE/BURNING, CONDUCTIVE, BOULDER.
+The shipped verb set, restated abstractly:
 
-2. EVENT-REWARD TABLE — rows of:
-   (eventClass, payee: ACTOR|TEAM|SPLIT, amount int16)
-   Shipped instances: crateReward/crateRewardTeam (#41 — TEAM credit
-   is what teaches roles), hitReward (#42, same seam). This table is
-   the generalization of that one seam; zero rows = byte-exact
-   legacy, the shipped invariant.
+| Verb | Geometry | Affordance sense (shipped) |
+|---|---|---|
+| MOVE/CONTACT | enter a cell | tile-speed/wall family |
+| FIRE | cone, range 3, blocked by solids | "target in cone" (cols 28-30) |
+| JUMP | traverse over the next cell | "traversable-barrier ahead" (31-32) |
 
-3. WIN-CONDITION SELECTOR — one of:
-   FINISH_ORDER (racing, default) | EVENT_COUNT(eventClass, per-car
-   or team-sum: harvest, most-hits) | ELIMINATION (last alive/team:
-   deathmatch) | plus maxTicks. Nothing else until a mode needs it.
+An EFFECT is a table lookup: effect = transition[(geometry, tileClass
+or entityClass)]. "Smash a crate" is not a rule in the engine; it is
+the (FIRE, CRATE) row. "Deathmatch damage" is the (FIRE, CAR) row
+with car params. Emergent actions are new rows, not new code:
+(FIRE, FLAMMABLE) = ignite; (JUMP, DIGGABLE) = burrow; (CONTACT,
+PLOT) = tend; (CONTACT, CAR) = ram when the ram row is enabled.
 
-4. CAR PARAMS — (dmHp, teams[], startRotation). Everything else
-   about cars stays engine truth.
+## The payoff that makes this the right architecture: affordance
+## senses = emergent content is ALREADY PLAYABLE
 
-## Sense binding (the constraint that makes it playable)
+The shipped senses are affordance-shaped, not identity-shaped: the
+cone sense says "a fireable target is in the cone," not "a crate is
+in the cone." Consequence, by construction: a fire-certified brain
+CANNOT DISTINGUISH a novel fireable tile class from a crate — every
+certified lineage in existence can play a creator's new FLAMMABLE
+world with ZERO retraining, because its senses fire on the same
+channels. Creators get an installed base of skilled players on day
+one; players' bloodlines appreciate as content grows. This is the
+single strongest economic argument for ruling 2+3.
 
-Every tile class a creator uses must BIND to a sense the engine
-already computes: the tile-type nibble family, the verb senses (cone
-cols 28-30, hurdle 31-32), or a reserved Tier-C channel from the
-verb-frontier sketch. Registration REJECTS a modeSpec whose tiles
-have no bound sense — unplayable-by-construction content is refused
-at the gate, not discovered by players. (This is the law of verbs as
-a validation rule.)
+MUST-VERIFY (experiment X-AFF, queued behind M-DM1b since the engine
+files are busy): bind a second byte to the crate row (a new fireable
+class the brain never saw), run a certified fire brain, measure
+engagement parity with crates. Predicted pass by construction; if it
+fails, the sense encoding has identity leakage and that leak — not
+the table design — is the bug to fix.
 
-## Wager integrity + determinism rules
+## The four tables (a modeSpec; the BASE GAME is the default one)
 
-- modeSpec is committed at world registration and IMMUTABLE (same
-  reasoning as the commit-reveal seed hardening: nothing about a
-  race's rules may change after money enters).
-- All table values bounded (rewards within the Q8.8 shaping range
-  used by shipped modes; state counts, respawn ticks, tile-class
-  count per world capped small — 3-4 classes, per the co-op lane's
-  combinatorial warning).
-- Replay stays the proof: tile-state overlays are race-local (the
-  crate pattern), so replays remain self-contained and hashable.
-- Creator-advantage disclosure (WorldRegistry.creatorAdvantageWarning)
-  extends to modes: fresh modeSpecs surface a freshness warning.
+1. TILE-CLASS TABLE — (tileByte, states[], transitions[{geometry:
+   CONTACT|FIRE|JUMP|TIMER, from, to, delayTicks}], respawnTicks,
+   affordances: {fireable, traversable, contactTransition},
+   emits: eventClass). The DEFAULT table ships rows: track-speed
+   tiles (CONTACT, engine-native), WALL, CRATE (FIRE: intact->
+   smashed), HURDLE (JUMP: traversable), PLOT (CONTACT+TIMER chain).
+   Reserved rows: HAZARD(placed), DIGGABLE, BELT, PICKUP-ITEM,
+   FLAMMABLE/BURNING, CONDUCTIVE, BOULDER.
+2. EVENT-REWARD TABLE — (eventClass, payee ACTOR|TEAM|SPLIT, amount
+   int16). Generalizes the shipped crateReward/hitReward seam; empty
+   = byte-exact legacy (the shipped invariant).
+3. WIN-CONDITION — FINISH_ORDER | EVENT_COUNT(class, car|team) |
+   ELIMINATION, + maxTicks. Racing's FINISH_ORDER is row zero, not a
+   special case.
+4. CAR/ENTITY PARAMS — (hp, teams[], startRotation). Cars are the
+   one entity class; (FIRE, CAR) and (CONTACT, CAR) rows read these.
 
-## Migration plan (the proof of the abstraction)
+## What stays engine truth (never table-driven)
 
-1. Refactor deathmatch onto the tables: dmHp -> car params; hitReward
-   -> event-reward row (HIT, ACTOR, x); elimination -> win-cond. The
-   dm cone-targeting itself stays engine truth (it's verb behavior).
-2. Build harvest ON the tables from day one: plot = the first
-   TIMER-transition tile class; harvest scoring = EVENT_COUNT.
-3. Only then open modeSpec in WorldRegistry registration. Two modes
-   running on the tables = the abstraction is load-bearing before any
-   external creator touches it.
+Delivery geometries themselves (cone math, jump edges, movement
+physics), the sense encoder, TD kernels, collision-duel machinery,
+commit-reveal, and the affordance channel assignments. Creators
+compose geometries x classes; they never define a geometry. New
+GEOMETRIES (a 4th verb) stay hard-fork-grade curated additions —
+each costs head columns + a sense + the training law (verb-frontier
+budget: ~3-6 action slots ever, ~6 unspent sense cols).
+
+## Wager integrity + determinism (unchanged from v1, now hardened)
+
+modeSpec immutable at registration; all values bounded (Q8.8 shaping
+range, 3-4 custom tile classes/world, capped states and respawns);
+tile-state overlays race-local (the crate pattern) so replays stay
+self-contained and hashable; creatorAdvantageWarning extends to
+modes; unplayable-by-construction specs (a tile with no affordance
+binding) REJECTED at registration — the law of verbs as a gate.
+
+## Migration plan v2 (inverted from v1 per ruling 2)
+
+1. ENGINE PASS: introduce the default tile-class table and route the
+   SHIPPED classes through it (crate, hurdle, plot-when-built). The
+   regression bar is absolute: byte-identical replay hashes, full
+   suite green. The table is memory-resident per race (one storage
+   read), so gas should be flat — verify with GasProbe.
+2. Deathmatch + harvest become table configurations (dm = car-hp
+   params + (FIRE,CAR) row + ELIMINATION; harvest = PLOT rows +
+   TEAM event rewards + EVENT_COUNT).
+3. X-AFF experiment (affordance generalization) — the architecture's
+   load-bearing claim, measured.
+4. Only then open modeSpec to WorldRegistry registration.
 
 ## Open (owner) questions
 
-- Fee/royalty for mode-bearing worlds (flat 5 CDT is the placeholder;
-  royalty ruling still open).
-- Which reserved tile classes ship enabled at launch vs. later
-  (each needs its sense channel spent — verb-frontier budget).
-- Whether wagerable WorldLoops ghosts allow modeSpec worlds at launch
-  or racing-only first (conservative default: racing-only wagers
-  until modes have TTK-style measurement histories).
+- Fee/royalty for mode-bearing worlds (5 CDT placeholder; royalty
+  ruling still open).
+- Which reserved tile classes ship ENABLED at launch (each spends a
+  sense channel from the frontier budget).
+- Wagered WorldLoops ghosts: allow modeSpec worlds at launch or
+  racing-only first (recommend racing-only until modes accumulate
+  measurement history).
