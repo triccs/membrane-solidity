@@ -463,41 +463,86 @@ contract WagerEscrowTest is Test {
     }
 
     // ================================================== tournament
-    /// 4-entrant tournament, all fielding identical strong brains: pot = sum of
-    /// entries, rake off the top (creatorless -> REV), the top half of the field
-    /// paid by the placement ladder, the bottom half gets nothing. Value is
-    /// conserved (minted == pot).
-    function test_tournament_ladder_and_rake() public {
-        address[4] memory es = [address(0xE1), address(0xE2), address(0xE3), address(0xE4)];
-        for (uint256 i; i < 4; i++) token.mint(es[i], 1000);
+    /// Run an n-entrant tournament, all fielding identical strong brains on
+    /// creatorless content, and settle it. Returns the rake routed to REV, the
+    /// total minted to entrants, and how many distinct entrants were paid.
+    /// Owner ruling 2026-09-06 (research/l2-rules-as-data.md): paid places by
+    /// field size — n>=7 top 3, n in 5..6 top 2, n in 2..4 winner-take-all.
+    function _runTournament(uint8 n, uint256 stake)
+        internal
+        returns (uint256 rakeToRev, uint256 totalPaid, uint256 paidCount)
+    {
+        uint256 revBefore = token.balanceOf(REV);
+        address[] memory es = new address[](n);
+        for (uint256 i; i < n; i++) {
+            es[i] = address(uint160(0xE000 + i));
+            token.mint(es[i], 1000);
+        }
 
         WagerEscrow.Content memory c = _finishOrder(0);
-        uint256 tid = escrow.createTournament(c, 10, 4);
-        for (uint256 i; i < 4; i++) {
+        uint256 tid = escrow.createTournament(c, stake, n);
+        for (uint256 i; i < n; i++) {
             vm.prank(es[i]);
-            escrow.enterTournament(tid, strongCar, keccak256(abi.encodePacked("t", i)));
+            escrow.enterTournament(tid, strongCar, keccak256(abi.encodePacked("t", tid, i)));
+            assertEq(token.balanceOf(es[i]), 1000 - stake, "entry stake burned");
         }
-        // each entry burned its stake
-        for (uint256 i; i < 4; i++) assertEq(token.balanceOf(es[i]), 990, "entry stake burned");
 
         escrow.startTournament(tid);
         (,,,,, uint64 tb,,) = escrow.getTournament(tid);
         vm.roll(uint256(tb) + 1);
         escrow.settleTournament(tid);
 
-        // pot 40, rake 1 (creatorless -> REV), distributable 39, numPaid 2,
-        // weights [2,1]/3 -> 26 + 13 = 39. Exactly two entrants paid.
-        assertEq(token.balanceOf(REV), 1, "tournament rake to protocol");
-        uint256 totalPaid;
-        uint256 paidCount;
-        for (uint256 i; i < 4; i++) {
-            uint256 bal = token.balanceOf(es[i]);
-            uint256 gain = bal - 990;
+        rakeToRev = token.balanceOf(REV) - revBefore;
+        for (uint256 i; i < n; i++) {
+            uint256 gain = token.balanceOf(es[i]) - (1000 - stake);
             totalPaid += gain;
             if (gain > 0) paidCount++;
         }
-        assertEq(totalPaid, 39, "distributable fully paid, no dust");
-        assertEq(paidCount, 2, "top half of the field paid (numPaid = ceil(4/2))");
+    }
+
+    /// n=8 pays EXACTLY the top 3 (weights 3/2/1); 4th..8th get nothing.
+    /// pot 80, rake 2 (creatorless -> REV), distributable 78 -> 39 + 26 + 13.
+    function test_tournament_n8_pays_top3() public {
+        (uint256 rake, uint256 totalPaid, uint256 paidCount) = _runTournament(8, 10);
+        assertEq(rake, 2, "tournament rake to protocol");
+        assertEq(paidCount, 3, "n>=7 pays exactly top 3 (4th gets 0)");
+        assertEq(totalPaid, 78, "distributable fully paid, no dust (39+26+13)");
+    }
+
+    /// n=6 pays the top 2 (weights 2/1). pot 60, rake 1, distributable 59 ->
+    /// 39 + 19 = 58, 1 unit of dust stays unminted (floor rounding).
+    function test_tournament_n6_pays_top2() public {
+        (uint256 rake, uint256 totalPaid, uint256 paidCount) = _runTournament(6, 10);
+        assertEq(rake, 1, "tournament rake to protocol");
+        assertEq(paidCount, 2, "n in 5..6 pays exactly top 2");
+        assertEq(totalPaid, 58, "top 2 paid 39+19; 1 unit dust unminted");
+    }
+
+    /// n=5 (odd) also pays the top 2. pot 50, rake 1, distributable 49 ->
+    /// 32 + 16 = 48, 1 unit of dust unminted.
+    function test_tournament_n5_pays_top2() public {
+        (uint256 rake, uint256 totalPaid, uint256 paidCount) = _runTournament(5, 10);
+        assertEq(rake, 1, "tournament rake to protocol");
+        assertEq(paidCount, 2, "n in 5..6 pays exactly top 2 (odd size)");
+        assertEq(totalPaid, 48, "top 2 paid 32+16; 1 unit dust unminted");
+    }
+
+    /// n=4 is winner-take-all. pot 40, rake 1, distributable 39 -> winner 39,
+    /// no dust (single paid place divides exactly).
+    function test_tournament_n4_winner_take_all() public {
+        (uint256 rake, uint256 totalPaid, uint256 paidCount) = _runTournament(4, 10);
+        assertEq(rake, 1, "tournament rake to protocol");
+        assertEq(paidCount, 1, "n in 2..4 is winner-take-all");
+        assertEq(totalPaid, 39, "winner takes the whole distributable, no dust");
+    }
+
+    /// n=2 is winner-take-all. stake 20 -> pot 40, rake 1, distributable 39 ->
+    /// winner 39, no dust.
+    function test_tournament_n2_winner_take_all() public {
+        (uint256 rake, uint256 totalPaid, uint256 paidCount) = _runTournament(2, 20);
+        assertEq(rake, 1, "tournament rake to protocol");
+        assertEq(paidCount, 1, "n in 2..4 is winner-take-all");
+        assertEq(totalPaid, 39, "winner takes the whole distributable, no dust");
     }
 
     function test_tournament_cancel_refunds_all() public {

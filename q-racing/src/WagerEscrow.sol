@@ -512,9 +512,9 @@ contract WagerEscrow {
     }
 
     /// SETTLE the tournament: run the single N-car race off the frozen clones,
-    /// rank mode-aware, and pay a placement ladder (top half of the field) from
-    /// the pot minus rake. Re-arms if the seed block aged out. Permissionless,
-    /// CEI + reentrancy-guarded.
+    /// rank mode-aware, and pay a placement ladder (paid places by field size —
+    /// see _paidPlaces) from the pot minus rake. Re-arms if the seed block aged
+    /// out. Permissionless, CEI + reentrancy-guarded.
     function settleTournament(uint256 id) external nonReentrant {
         Tournament storage t = tournaments[id];
         if (t.status != Status.Locked) revert BadState();
@@ -752,14 +752,26 @@ contract WagerEscrow {
         for (uint8 i; i < n; i++) order[i] = uint8(rankIdx[i]);
     }
 
-    /// Pay the placement ladder from `distributable`. The top half of the field
-    /// (ceil(n/2) places) is paid with linear weights (numPaid, numPaid-1, ...,
-    /// 1); integer division rounds DOWN so the sum can never exceed
-    /// `distributable` (dust stays unminted). For n==2 this is winner-take-all.
+    /// Paid places by field size (owner ruling 2026-09-06, research/
+    /// l2-rules-as-data.md "RULING ADDENDUM (2026-09-06, tournament payouts)"):
+    /// n>=7 -> top 3; n in 5..6 -> top 2; n in 2..4 -> top 1 (winner-take-all).
+    /// Replaces the v1 top-half (ceil(n/2)) ladder.
+    function _paidPlaces(uint8 n) internal pure returns (uint8) {
+        if (n >= 7) return 3;
+        if (n >= 5) return 2;
+        return 1;
+    }
+
+    /// Pay the placement ladder from `distributable`. The number of PAID places
+    /// is set by field size (_paidPlaces); within them descending linear weights
+    /// over the paid places ONLY (3 places: 3/2/1; 2 places: 2/1; 1 place: all).
+    /// Integer division rounds DOWN so the sum can never exceed `distributable`
+    /// (dust stays unminted). For a single paid place this is winner-take-all
+    /// with no dust.
     function _payLadder(Entrant[] storage es, uint8[] memory order, uint8 n, uint256 distributable)
         internal
     {
-        uint8 numPaid = (n + 1) / 2;
+        uint8 numPaid = _paidPlaces(n);
         uint256 totalWeight = uint256(numPaid) * (uint256(numPaid) + 1) / 2;
         for (uint8 k; k < numPaid; k++) {
             uint256 weight = uint256(numPaid - k);
