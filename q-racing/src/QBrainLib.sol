@@ -95,6 +95,33 @@ library QBrainLib {
     uint256 internal constant OFF9_W2 = 1168;
     uint256 internal constant OFF9_B2 = 1312;
 
+    // kind-4 MLP layout (OUT=10 COMPOSITE verbs — kind 3 + DODGE at column 9;
+    // S-DM2, research/deathmatch.md finding #45 WARRANTED). KIND DECISION
+    // (2026-09-05): a NEW kind, not a widened kind 3. Widening OUT9 9->10 would
+    // change MLP9_PARAMS (1321->1338), MLP9_WORDS (83->84) AND the W2 row-major
+    // stride (j*OUT9), so every already-stored 83-word kind-3 brain would fail
+    // load()'s `require(w.length == nWords)` and its packed bytes would decode
+    // under the wrong stride — NOT byte-exact. Kind 4 leaves every kind-3 brain
+    // (kind field = 3, 83 words) loadable and byte-identical; promote3to4 grows a
+    // certified shooter into a dodge-capable bud (zero-init column 9). Action
+    // columns: 0..3 movement, 4..7 move-and-FIRE, 8 JUMP (all as kind 3), 9 DODGE
+    // (negate incoming hits this tick, 1-tick stun next tick; see QRaceEngine).
+    // Same Q8.8 math + lane packing as kinds 2/3; only OUT widens 9->10.
+    uint256 internal constant OUT10 = 10;
+    uint256 internal constant MLP10_PARAMS = 1338; // 72*16 + 16 + 16*10 + 10
+    uint256 internal constant MLP10_WORDS = 84; // ceil(1338/16), int16 lanes
+    uint256 internal constant OFF10_B1 = 1152;
+    uint256 internal constant OFF10_W2 = 1168;
+    uint256 internal constant OFF10_B2 = 1328;
+    // The DODGE-THREAT sense (S-DM2): one reserved Tier-C column (verb-frontier
+    // "inbound-shot"). Col 56 (COL_OPPSPD+0) carries "an enemy car has YOU in its
+    // cone this tick"; it is activated only for kind-4 cars in dmMode and only
+    // when opponent-speed sensing (tierC) is OFF (dodge duels run opponentSense
+    // off), so it never collides with the opponent-speed decode of cols 56-71.
+    // Carried by ext bit 28 (EXT_DMTHREAT) so activeFrom emits col 56.
+    uint256 internal constant W1_DODGE_COL = 56;
+    uint32 internal constant EXT_DMTHREAT = uint32(1) << 28;
+
     int256 internal constant GAMMA_PPM = 900_000; // matches QRaceEngine
     /// Max per-param move per TD step. Must be SMALL relative to the int8
     /// range: the reverse pass applies ~100 correlated sequential updates per
@@ -128,6 +155,7 @@ library QBrainLib {
         if (kind == 1) return (LIN_PARAMS, LIN_WORDS);
         if (kind == 2) return (MLP_PARAMS, MLP_WORDS);
         if (kind == 3) return (MLP9_PARAMS, MLP9_WORDS);
+        if (kind == 4) return (MLP10_PARAMS, MLP10_WORDS);
         revert("kind");
     }
 
@@ -168,7 +196,7 @@ library QBrainLib {
             _zeroRange16(w, OFF_B1, OFF_W2);
             _zeroRange16(w, OFF_B2, MLP_PARAMS);
             _structuredW1(w, seed, kind);
-        } else {
+        } else if (kind == 3) {
             // kind 3 (OUT=9): identical W1 structured init and frozen biases;
             // the FIVE NEW action columns (strafe-fire 4..7, JUMP 8) are born at
             // ZERO. Additive skill-stacking: new verbs are learned from a clean
@@ -180,6 +208,17 @@ library QBrainLib {
             unchecked {
                 for (uint256 j; j < HID; ++j) {
                     for (uint256 a = 4; a < OUT9; ++a) _zero16(w, OFF9_W2 + j * OUT9 + a);
+                }
+            }
+        } else {
+            // kind 4 (OUT=10): same structured W1 + frozen biases; the SIX new
+            // action columns (strafe-fire 4..7, JUMP 8, DODGE 9) born at ZERO.
+            _zeroRange16(w, OFF10_B1, OFF10_W2);
+            _zeroRange16(w, OFF10_B2, MLP10_PARAMS);
+            _structuredW1(w, seed, kind);
+            unchecked {
+                for (uint256 j; j < HID; ++j) {
+                    for (uint256 a = 4; a < OUT10; ++a) _zero16(w, OFF10_W2 + j * OUT10 + a);
                 }
             }
         }
@@ -318,7 +357,7 @@ library QBrainLib {
     /// ext word. ext == 0 is bit-exact the v1 flags-only observation.
     function activeFrom(uint32 hash, uint32 ext) internal pure returns (uint256[] memory active) {
         if (ext == 0) return activeFromHash(hash);
-        active = new uint256[](21); // 4 flags + 4 tilespd + 1 ownspd + 8 world + 4 oppspd
+        active = new uint256[](22); // 4 flags + 4 tilespd + 1 ownspd + 8 world + 4 oppspd + 1 dm-threat
         uint256 n;
         unchecked {
             for (uint256 d; d < 4; ++d) {
@@ -334,6 +373,10 @@ library QBrainLib {
                 }
             }
             if (ext & EXT_TIERA != 0) active[n++] = COL_OWNSPD + ((ext >> 8) & 3);
+            // S-DM2 DODGE-THREAT sense: an enemy has YOU in its cone this tick.
+            // Set only for kind-4 dm cars (see QRaceEngine.nnObserve); never set
+            // on any legacy/kind-3 path, so this is byte-exact off.
+            if (ext & EXT_DMTHREAT != 0) active[n++] = W1_DODGE_COL; // col 56
         }
         assembly ("memory-safe") {
             mstore(active, n)
@@ -448,6 +491,29 @@ library QBrainLib {
         }
     }
 
+    /// kind-4 MLP forward (OUT=10) — plain-Solidity twin of forwardMLP9, widened
+    /// to 10 outputs with the kind-4 offsets/stride. Identical Q8.8 math.
+    function forwardMLP10(
+        int256[] memory m,
+        uint256[] memory active,
+        int256[10] memory q,
+        int256[16] memory h
+    ) internal pure {
+        unchecked {
+            for (uint256 j; j < HID; ++j) h[j] = m[OFF10_B1 + j]; // b1 (frozen 0)
+            for (uint256 i; i < active.length; ++i) {
+                uint256 r = active[i] * HID;
+                for (uint256 j; j < HID; ++j) h[j] += m[r + j];
+            }
+            for (uint256 j; j < HID; ++j) if (h[j] < 0) h[j] = h[j] / 8; // leaky ReLU 1/8
+            for (uint256 a; a < OUT10; ++a) {
+                int256 acc;
+                for (uint256 j; j < HID; ++j) acc += m[OFF10_W2 + j * OUT10 + a] * h[j];
+                q[a] = (acc >> 15) + m[OFF10_B2 + a];
+            }
+        }
+    }
+
     /// Collapse q-units into the engine's int8 Q-row convention (cache,
     /// bestTie/epsPick) — RELATIVE and rank-preserving: best action pins to
     /// 127, others sit (qmax - q)/scale below it. An absolute clamp is wrong
@@ -502,6 +568,27 @@ library QBrainLib {
         int256 step = span > 255 ? (span + 254) / 255 : int256(1);
         unchecked {
             for (uint256 a; a < 9; ++a) {
+                if (legal & (uint16(1) << a) == 0) { q[a] = -128; continue; }
+                int256 d = (mx - qu[a]) / step; // 0..255
+                q[a] = int8(int256(127) - (d > 255 ? int256(255) : d));
+            }
+        }
+    }
+
+    /// kind-4 (OUT=10) twin of toQRow9 — same adaptive relative quantization,
+    /// span/step over the LEGAL set only, illegal columns pinned to -128.
+    function toQRow10(int256[10] memory qu, uint16 legal) internal pure returns (int8[10] memory q) {
+        int256 mx = type(int256).min;
+        int256 mn = type(int256).max;
+        for (uint256 a; a < 10; ++a) {
+            if (legal & (uint16(1) << a) == 0) continue;
+            if (qu[a] > mx) mx = qu[a];
+            if (qu[a] < mn) mn = qu[a];
+        }
+        int256 span = mx - mn;
+        int256 step = span > 255 ? (span + 254) / 255 : int256(1);
+        unchecked {
+            for (uint256 a; a < 10; ++a) {
                 if (legal & (uint16(1) << a) == 0) { q[a] = -128; continue; }
                 int256 d = (mx - qu[a]) / step; // 0..255
                 q[a] = int8(int256(127) - (d > 255 ? int256(255) : d));
@@ -728,6 +815,70 @@ library QBrainLib {
         }
     }
 
+    /// kind-4 (OUT=10) TD step — plain-Solidity twin of trainStepMLP9, widened to
+    /// 10 columns. Identical nnTrainMask semantics, masked alpha x8 / clamp x4,
+    /// and aligned-credit contract. Dodge raising uses mask 0x200 (column 9).
+    /// The trainable-W1 sense columns under a mask are the kind-3 cone/hurdle rows
+    /// (28..32) PLUS the dodge-threat row (col 56): both are dm-only senses that
+    /// are inert on movement (never active on plain tracks), so training them
+    /// cannot move any preserved skill (the S2.2 argument, extended to col 56).
+    function trainStepMLP10(
+        int256[] memory m,
+        uint256[] memory active,
+        uint8 action,
+        int256 reward,
+        bool terminal,
+        uint256[] memory nextActive,
+        uint32 alphaPpm,
+        int256[10] memory q,
+        int256[16] memory h,
+        uint16 mask
+    ) internal pure {
+        int256 target = reward * QSCALE_MLP * SUB;
+        if (!terminal) {
+            forwardMLP10(m, nextActive, q, h);
+            int256 mx = q[0];
+            for (uint256 a = 1; a < 10; ++a) {
+                if (q[a] > mx) mx = q[a];
+            }
+            target += (GAMMA_PPM * mx) / 1e6;
+        }
+        forwardMLP10(m, active, q, h);
+
+        unchecked {
+            if (mask != 0 && (mask & (uint16(1) << action)) == 0) return;
+            bool featuresFrozen = mask != 0;
+            int256 delta = target - q[uint256(action)];
+            int256 upd = (int256(uint256(alphaPpm)) * delta) / 1e6;
+            if (featuresFrozen) upd *= 8; // MASKED-ALPHA x8 (JumpSim)
+            int256 clampQ = (featuresFrozen ? int256(4) * STEP_CLAMP : STEP_CLAMP) * SUB;
+
+            for (uint256 j; j < HID; ++j) {
+                uint256 w2Idx = OFF10_W2 + j * OUT10 + uint256(action);
+                int256 w2 = m[w2Idx];
+                _bump16c(m, w2Idx, (upd * h[j]) >> 15, clampQ);
+                if (featuresFrozen) {
+                    int256 vupd = 8 * (int256(uint256(alphaPpm)) * ((delta * w2) >> 11)) / 1e6;
+                    if (h[j] <= 0) vupd /= 8;
+                    if (vupd == 0) continue;
+                    for (uint256 i; i < active.length; ++i) {
+                        uint256 c = active[i];
+                        if ((c >= W1_VERB_LO && c <= W1_VERB_HI) || c == W1_DODGE_COL) {
+                            _bump16c(m, c * HID + j, vupd, clampQ);
+                        }
+                    }
+                    continue;
+                }
+                int256 hupd = (int256(uint256(alphaPpm)) * ((delta * w2) >> 11)) / 1e6;
+                if (h[j] <= 0) hupd /= 8;
+                if (hupd == 0) continue;
+                for (uint256 i; i < active.length; ++i) {
+                    _bump16(m, active[i] * HID + j, hupd);
+                }
+            }
+        }
+    }
+
     /// _bump16 with an explicit per-step clamp (Q8.8 lanes) — the masked
     /// kind-3 path's wider envelope; identical int16 saturation.
     function _bump16c(int256[] memory m, uint256 idx, int256 step, int256 clampQ) private pure {
@@ -780,7 +931,8 @@ library QBrainLib {
     ) internal pure returns (int256[] memory child) {
         if (kind == 1) return _breedLinear(a, b, seed, mutatePct);
         if (kind == 2) return _breedMLP(a, b, seed, mutatePct);
-        return _breedMLP9(a, b, seed, mutatePct);
+        if (kind == 3) return _breedMLP9(a, b, seed, mutatePct);
+        return _breedMLP10(a, b, seed, mutatePct);
     }
 
     /// PROMOTE (research/p3-staging.md S2): grow a converged kind-2 movement
@@ -799,6 +951,26 @@ library QBrainLib {
                     dst[OFF9_W2 + j * OUT9 + a] = src2[OFF_W2 + j * OUT + a];
                 }
                 // columns 4..8 (strafe-fire, JUMP) stay 0
+            }
+            // b1, b2 stay 0
+        }
+    }
+
+    /// PROMOTE3->4 (S-DM2): grow a converged kind-3 shooter into a kind-4
+    /// (dodge-capable) bud. W1 copied VERBATIM, the nine kind-3 action W2 columns
+    /// (movement 0..3, strafe-fire 4..7, JUMP 8) copied into the 10-wide layout,
+    /// the new DODGE column 9 and every bias ZERO. Every kind-3 argmax is
+    /// preserved EXACTLY (same W1 => same h; same columns 0..8; b2 zero on both);
+    /// only column 9 is added, at 0, so the dodge verb starts inert and trains in.
+    function promote3to4(int256[] memory src3) internal pure returns (int256[] memory dst) {
+        dst = new int256[](MLP10_PARAMS);
+        unchecked {
+            for (uint256 i; i < OFF9_B1; ++i) dst[i] = src3[i]; // W1 (0..1151)
+            for (uint256 j; j < HID; ++j) {
+                for (uint256 a; a < OUT9; ++a) {
+                    dst[OFF10_W2 + j * OUT10 + a] = src3[OFF9_W2 + j * OUT9 + a];
+                }
+                // column 9 (DODGE) stays 0
             }
             // b1, b2 stay 0
         }
@@ -875,6 +1047,33 @@ library QBrainLib {
             }
             for (uint256 k; k < OUT9; ++k) {
                 child[OFF9_B2 + k] = (_roll(seed, uint32(2000 + k), 2) == 0 ? a : b)[OFF9_B2 + k];
+            }
+        }
+    }
+
+    /// kind-4 (OUT=10) breeding — unit-granular crossover, same as _breedMLP9,
+    /// widened to the 10-wide W2 row (all action columns, incl. DODGE, travel
+    /// together per neuron).
+    function _breedMLP10(int256[] memory a, int256[] memory b, uint32 seed, uint8 mutatePct)
+        private
+        pure
+        returns (int256[] memory child)
+    {
+        child = new int256[](MLP10_PARAMS);
+        unchecked {
+            for (uint256 j; j < HID; ++j) {
+                int256[] memory src = _roll(seed, uint32(j), 2) == 0 ? a : b;
+                for (uint256 i; i < N_IN; ++i) {
+                    child[i * HID + j] = src[i * HID + j];
+                }
+                child[OFF10_B1 + j] = src[OFF10_B1 + j];
+                for (uint256 k; k < OUT10; ++k) {
+                    child[OFF10_W2 + j * OUT10 + k] = src[OFF10_W2 + j * OUT10 + k];
+                }
+                _maybeMutate16(child, OFF10_W2 + j * OUT10, OUT10, seed, uint32(100 + j), mutatePct);
+            }
+            for (uint256 k; k < OUT10; ++k) {
+                child[OFF10_B2 + k] = (_roll(seed, uint32(2000 + k), 2) == 0 ? a : b)[OFF10_B2 + k];
             }
         }
     }

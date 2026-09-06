@@ -378,3 +378,115 @@ Run: `FOUNDRY_PROFILE=sims forge test --match-contract DeathmatchDuelSim -vv`
 mid box), test_dm_final (hp sweep + M-DM3 cover delta), test_dm_arm_f (the
 damage-on retrain — kept wired but NOT NEEDED; geometry cleared the gate). ~6-8
 min each (star raise dominates).
+
+## MEASURED (2026-09-05, S-DM2 dodge + fairness)
+
+The named gate from #45 — build (A) entrant-order FAIRNESS and (B) the DODGE verb,
+then measure whether dodge restores maneuvering to the solved-but-degenerate
+symmetric duel. Engine: new brain kind 4 (OUT=10) = kind 3 + DODGE at column 9;
+dmHp=0 stays byte-exact and every kind-3 (83-word) brain still loads unchanged
+(full default suite 254/254). New harness test/DeathmatchDodgeSim.t.sol (a *Sim so
+the default suite excludes it). Shooter = ARM D bootcamp reproduced verbatim.
+
+KIND DECISION. Kind 4, NOT a widened kind 3. Widening OUT9 9->10 would change
+MLP9_PARAMS (1321->1338), MLP9_WORDS (83->84) and the W2 row stride (j*OUT9), so
+every stored 83-word kind-3 brain would fail load()'s length check and decode under
+the wrong stride — not byte-exact. Kind 4 adds parallel kernels (forwardMLP10 /
+trainStepMLP10 / toQRow10 / _breedMLP10 / promote3to4) and leaves kind 3 literally
+untouched. promote3to4 copies W1 + the nine kind-3 W2 columns verbatim and zeroes
+column 9, so a certified shooter's every movement/fire/jump argmax is preserved
+EXACTLY (probe: 0 mismatches / 400 hashes, test_kind4_promote_exact). Sense/legality
+for dodge: a Tier-C threat channel — col 56 (ext bit 28 EXT_DMTHREAT), set only for
+kind-4 dm cars when threatened() fires (an enemy has YOU in its auto-aim cone this
+tick, from live positions/headings). Dodge is LEGAL only when threatened; its W1
+row (col 56) trains under the same masked-alpha x8 / clamp x4 / own-transition
+laws as the fire/jump senses (#36). Dodge effect: negate ALL incoming hits the
+tick it is played, then a 1-tick STUN (no move, no fire) — the owner's mandatory
+tradeoff.
+
+(A) FAIRNESS. The dm fire path no longer resolves inline in car-index order.
+simulateTick now RECORDS each shooter's target during loop1 and APPLIES the hits
+in a per-tick SEED-DERIVED rotation (off = mixSeed(seed, tick) % n): a shooter
+killed earlier in the order can't land its shot, so the killing hit is no longer
+owned by entrant 0. dmHp==0 skips the whole pass (byte-exact).
+
+M-DM6 arm 0 (fairness alone, no dodge, kind-3 mirror, small box interior 7, 8
+rotating seeds, hp 16..80). firstElim = hp EXACTLY at every hp (TTK still 1
+hp/tick, dbl=0, resolves 8/8, alignFlips=0 — the #45 staredown is intact). WIN
+SPLIT car0/car1 by hp: 4/4, 3/5, 5/3, 6/2, 4/4 = 22/18 aggregate — seed-dependent
+and roughly balanced. This BREAKS #45's "entrant 0 wins every mirror duel" (was
+8/0 at every hp): the seat no longer decides the fight. Fairness fix SHIPS.
+
+(B) DODGE learnability. Movement + fire PRESERVED: meanX10 on the plain mini
+ladder reads SH_D(k3)/promoted-k4/dodge-trained-k4 = 211/315/315 — promoted ==
+trained, so dodge training (mask 0x200) changes NOTHING on plain tracks; the
+211-vs-315 gap is purely the id-seeded explore/tie-break RNG differing between car
+ids (not a real regression), and OPEN fire hits/100 = 76 -> 76 unchanged. The
+mechanic WORKS end-to-end (arm 1b below fires it 376x/8 races and hits are
+negated). BUT under an honest break-even reward the verb is never chosen:
+
+  ARM (small box int=7, symmetric, 8 seeds)      dodges/8races   resolved   TTK
+  1  dodge-trained, stun BACK-PRESSED (+P avoid   0 / 0 (all hp) 8/8 every  = hp
+     on dodge tick, -P taken on the stun tick)                              (== arm0)
+  1b dodge-trained, stun NOT back-pressed          376 / 376     8/8 hp<=48 ~1.8*hp
+     (dodge over-valued)                           (per 8 races) 0/8 hp>=64 STALL
+
+Arm 1 == arm 0 exactly (dodge0/1 = 0 at every hp): with the stun tick charged the
+symmetric −hitPenalty it avoided, dodge is break-even and loses the argmax to
+firing (+hitReward), so it is never used and the duel is unchanged. Arm 1b removes
+the stun back-pressure to prove the verb functions and to find the other edge: the
+dodge column is then heavily selected (376 dodges / 8 races = ~47% of the 800 live
+ticks), which STRETCHES TTK to ~1.8*hp (firstElim 26/58/90 at hp 16/32/48, hits
+roughly halved) and at hp>=64 STALLS the fight outright (0/8 resolved, one car
+locks into a dodge loop). Critically, alignFlips = 0 in EVERY arm: dodge is a
+STATIONARY block, so it interrupts the temporal hit-stream but never makes the cars
+reposition — the spatial staredown remains a staredown.
+
+ARM 2 (dodge-trained k4 car0 vs dodge-naive k3 car1): dodge0 = 0 at every hp — the
+break-even dodger never dodges even against a non-dodger, so dodge confers NO
+advantage (the mild car0 win edge, 25/15 aggregate, is not attributable to dodge:
+its dodge rate is 0).
+
+VERDICT: dodge does NOT restore maneuvering to the small-box staredown. The verb
+sits on a knife-edge with no useful middle: back-pressed it is never used (duel
+unchanged), over-valued it dominates and stalls (regresses the #45 resolution
+gate), and in neither regime does spatial maneuvering (alignFlips) appear, because
+a negate-in-place dodge has no positional payoff in an every-tick staredown. The
+root cause is sensing + geometry, not the mechanic: (i) dodge value depends on the
+dodger's OWN HP (dodging a lethal blow at hp=1 is worth far more than wasting a
+turn at hp>1), but there is no own-hp internal sense channel, so the policy cannot
+time a clutch survival dodge; and (ii) a stationary negate cannot create an opening
+in a bounded staredown — dodge only pays if the arena rewards repositioning, which
+reopens the #45 large-box disengagement tension.
+
+RECOMMENDED FINAL DUEL CONFIG (unchanged from #45, now fairness-safe): small
+bounded box interior 5-7, hp 40-64 (TTK = 1 hp/tick puts the average duel in the
+30-80 band), FAIRNESS ON (seed-rotated fire resolution — mandatory, else the player
+seat wins every 1v1), DODGE OFF. Ship dodge only after (a) an own-hp internal sense
+channel and (b) a spawn-apart traversal geometry where dodging buys a
+re-position — until then it is inert-or-degenerate.
+
+### Laws
+
+- **Kind, not width, for a new verb.** A widened OUT breaks the stored-brain word
+  count and W2 stride; a new kind with a zero-init promote path keeps every prior
+  brain byte-exact and preserves the parent's argmax exactly (0/400 probe).
+- **Seed-rotated fire resolution is the fairness primitive.** Recording targets in
+  loop1 and applying hits in a mixSeed(seed,tick) rotation converts #45's
+  car-index kill-order (entrant 0 wins 8/0) into a seed-balanced split (22/18) with
+  ZERO change to non-dm content.
+- **A negate-in-place dodge with a mandatory stun has no useful operating point in
+  a staredown.** Back-pressed -> never used (break-even vs firing); over-valued ->
+  stall; neither yields maneuvering (alignFlips=0). Defensive verbs need own-state
+  sensing (hp) and a repositioning payoff (geometry), not just a threat sense.
+- **id-seeded RNG makes cross-id meanX10 an invalid preservation check.** Compare
+  the SAME car id before/after (promoted vs trained = 315/315), never parent-id vs
+  child-id (211 vs 315 is RNG, not regression).
+
+Run: `FOUNDRY_PROFILE=sims forge test --match-contract DeathmatchDodgeSim -vv`
+(test/DeathmatchDodgeSim.t.sol): test_kind4_promote_exact (fast, no star raise —
+promote/forward parity), test_dm6_all (star raise + arms 0/1/1b/2, ~7 min). Note:
+on a memory-tight machine the sims profile OOMs under via_ir with all *Sim files
+present; compile/run this one in isolation (temporarily move the other *Sim.t.sol
+out, `--threads 1 --optimizer-runs 1`) — optimizer runs are behavior-neutral so the
+measured dynamics are unaffected.

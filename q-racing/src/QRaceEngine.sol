@@ -448,6 +448,19 @@ contract QRaceEngine {
                           // when cfg.dmHp>0 && cfg.hitReward!=0; read in
                           // applyQUpdates to fold hitReward into the shooter's
                           // step reward. Empty (length 0) on every other path.
+        // S-DM2 DODGE (research/deathmatch.md #45, kind-4 only). All zero/empty
+        // unless a kind-4 car races in dmMode, so every legacy / kind-3 path is
+        // byte-exact. Appended AFTER histHit (field indices 30-33) so every
+        // writeSnapshot / cacheFind assembly offset (all <= 0x2e0) stays valid.
+        bool dmDodge;     // this tick this car played DODGE (act 9): the fire-
+                          // resolution pass negates every incoming hit on it.
+        bool dmStun;      // set the tick a DODGE is played; the NEXT tick the car
+                          // is stunned (no move, no fire) — the mandatory tradeoff.
+        uint8 defTick;    // per-tick defensive credit code (reset beside hitDealt):
+                          // 1 = took a hit this tick, 2 = dodged an incoming hit.
+        uint8[] histDef;  // per-step copy of defTick; allocated only when
+                          // dmHp>0 && hitPenalty!=0. Folded (+/- hitPenalty) into
+                          // the step reward in applyQUpdates (defCredit).
     }
 
     struct RaceCfg {
@@ -521,6 +534,22 @@ contract QRaceEngine {
         // pbp path via getLastRaceDm.
         uint8 dmHp;
         int16 hitReward;
+        // S-DM2 DODGE tradeoff reward (research/deathmatch.md #45). When nonzero
+        // (and dmHp>0), a car that TAKES a fire hit is charged -hitPenalty on that
+        // step and a car that DODGES an incoming hit is paid +hitPenalty on the
+        // dodge step — the signal that makes DODGE learnable (avoiding damage is
+        // worth something) while the 1-tick stun keeps it from dominating. 0 =
+        // no defensive credit recorded/allocated (byte-exact off; the offense-only
+        // hitReward path is unchanged). Kind-agnostic reward-layer fold.
+        int16 hitPenalty;
+        // S-DM2 stun-credit policy (measurement knob). Default false: the stun
+        // tick records history as a dodge step, so a hit taken while stunned
+        // back-presses the dodge column (dodge is break-even: +hitPenalty avoided
+        // on the dodge tick, -hitPenalty taken on the stun tick). true: the stun
+        // tick records NO history, so the dodge column is NOT back-pressed and the
+        // only stun cost is foregone tempo — used to characterize the dodge
+        // knife-edge (never-used vs stall). Off any non-dm path.
+        bool dmStunNoHist;
     }
 
     struct Sim {
@@ -653,7 +682,16 @@ contract QRaceEngine {
             // disagree. No cache-aliasing concern: kind-3 recomputes its
             // forward pass every decision (no int8 row cache), and the history
             // stores this ext word per step, so training sees what the pet saw.
-            if (tierA && !world && car.kind == 3) {
+            if (tierA && !world && (car.kind == 3 || car.kind == 4)) {
+                // S-DM2: a kind-4 car also emits the DODGE-THREAT sense (col 56,
+                // ext bit 28) when an enemy has it in cone this tick — the input
+                // the dodge column keys off. Same threatened() predicate as dodge
+                // legality, so sense and legality can never disagree. Kind-4 dm
+                // only; opponent-speed (tierC) is off in dodge mode so col 56 is
+                // otherwise-inactive.
+                if (car.kind == 4 && s.cfg.dmHp > 0 && threatened(s, carIdx)) {
+                    ext |= QBrainLib.EXT_DMTHREAT;
+                }
                 // DEATHMATCH: the cone sense reflects the DM target set (a rival
                 // car first, then a crate) so the shooter's crate-trained fire
                 // policy transfers to cars — the sense bit that lit for a crate
@@ -767,6 +805,33 @@ contract QRaceEngine {
             uint8 eps9 = carIdx < s.cfg.raceEps.length ? s.cfg.raceEps[carIdx] : 0;
             if (eps9 > 0) return epsPick9(q9, seed, eps9, 2, legal, 0);
             return bestTie9(q9, seed, legal);
+        }
+
+        if (car.kind == 4) {
+            // 10-action composite MLP (kind 3 + DODGE at column 9). Identical
+            // selection contract as kind 3, widened to 10 and restricted to the
+            // per-decision legal set (legalMask10 — dodge is legal ONLY when an
+            // enemy has this car in its cone this tick). Only kind-4 cars return 9.
+            uint16 legal = legalMask10(s, carIdx);
+            uint32 ext10 = nnObserve(s, carIdx);
+            uint256[] memory active10 = QBrainLib.activeFrom(hash, ext10);
+            int256[10] memory qu10;
+            int256[16] memory hh10;
+            QBrainLib.forwardMLP10(car.model, active10, qu10, hh10);
+            int8[10] memory q10 = QBrainLib.toQRow10(qu10, legal);
+            if (s.cfg.training) {
+                uint16 focus = s.cfg.nnTrainMask & legal;
+                if (s.cfg.epsPct == 0) return bestTie10(q10, seed, legal);
+                if (s.cfg.decay && s.tick > 0 && s.cfg.maxTicks > 0) {
+                    uint32 cur = uint32(s.cfg.epsPct)
+                        - (uint32(s.cfg.epsPct - 1) * uint32(s.tick)) / uint32(s.cfg.maxTicks);
+                    return epsPick10(q10, seed, cur, 3, legal, focus);
+                }
+                return epsPick10(q10, seed, s.cfg.epsPct, 2, legal, focus);
+            }
+            uint8 eps10 = carIdx < s.cfg.raceEps.length ? s.cfg.raceEps[carIdx] : 0;
+            if (eps10 > 0) return epsPick10(q10, seed, eps10, 2, legal, 0);
+            return bestTie10(q10, seed, legal);
         }
 
         int8[4] memory q;
@@ -1046,6 +1111,73 @@ contract QRaceEngine {
         uint256 count;
         int8 best;
         for (uint256 i; i < 9; i++) {
+            if (legal & (uint16(1) << i) == 0) continue;
+            if (count == 0 || q[i] > best) { best = q[i]; ties[0] = uint8(i); count = 1; }
+            else if (q[i] == best) ties[count++] = uint8(i);
+        }
+        if (count == 1) return ties[0];
+        return ties[pseudoRandom(seed, uint32(count))];
+    }
+
+    /// S-DM2 DODGE THREAT (research/deathmatch.md #45): is car `i` currently in
+    /// some LIVE rival's auto-aim cone — i.e. would a rival's fire hit it THIS
+    /// tick? Computed from live positions/headings (not intent): a rival j
+    /// threatens i iff coneTargetDm(j)'s nearest target IS i (same cover-blocking
+    /// scan the fire path uses, so sense and the hit can never disagree). Drives
+    /// both the dodge-threat SENSE (nnObserve, col 56) and dodge LEGALITY
+    /// (legalMask10) — bounding dodge to threatened states so it can't spam.
+    function threatened(Sim memory s, uint256 i) internal pure returns (bool) {
+        Car memory ci = s.cars[i];
+        if (ci.finished || ci.dmOut) return false;
+        for (uint256 j; j < s.cars.length; j++) {
+            if (j == i) continue;
+            Car memory oc = s.cars[j];
+            if (oc.finished || oc.dmOut) continue;
+            (bool found, uint256 tgt,) = coneTargetDm(s, j);
+            if (found && tgt == i) return true;
+        }
+        return false;
+    }
+
+    /// kind-4 legal mask: kind-3's legality (movement 0-3 always; fire 4-7 iff a
+    /// car/crate is in cone; JUMP 8 iff a hurdle is jumpable) PLUS DODGE (bit 9)
+    /// legal ONLY when this car is threatened (an enemy has it in cone this tick).
+    function legalMask10(Sim memory s, uint256 carIdx) internal pure returns (uint16 mask) {
+        mask = legalMask9(s, carIdx);
+        if (s.cfg.dmHp > 0 && threatened(s, carIdx)) mask |= 0x0200; // bit 9 = DODGE
+    }
+
+    /// kind-4 (10-action) twins of epsPick9/bestTie9 — same legality-scoped greedy
+    /// and legal/focus-set explore draw, widened to 10 columns.
+    function epsPick10(int8[10] memory q, uint32 seed, uint32 threshold, uint32 tieOff, uint16 legal, uint16 focus)
+        internal pure returns (uint8)
+    {
+        unchecked {
+            if (pseudoRandom(seed, 100) < threshold) {
+                uint16 pool10 = legal;
+                uint32 drawSeed = seed + 1;
+                if (focus != 0) {
+                    pool10 = focus;
+                    drawSeed = seed + 5;
+                }
+                uint256 nn;
+                for (uint256 i; i < 10; i++) if (pool10 & (uint16(1) << i) != 0) nn++;
+                uint256 r = pseudoRandom(drawSeed, uint32(nn));
+                for (uint256 i; i < 10; i++) {
+                    if (pool10 & (uint16(1) << i) == 0) continue;
+                    if (r == 0) return uint8(i);
+                    r--;
+                }
+            }
+            return bestTie10(q, seed + tieOff, legal);
+        }
+    }
+
+    function bestTie10(int8[10] memory q, uint32 seed, uint16 legal) internal pure returns (uint8) {
+        uint8[10] memory ties;
+        uint256 count;
+        int8 best;
+        for (uint256 i; i < 10; i++) {
             if (legal & (uint16(1) << i) == 0) continue;
             if (count == 0 || q[i] > best) { best = q[i]; ties[0] = uint8(i); count = 1; }
             else if (q[i] == best) ties[count++] = uint8(i);
@@ -1349,12 +1481,23 @@ contract QRaceEngine {
         // distinct contact-smash at its move destination).
         uint256[] memory smashCells = new uint256[](2 * n);
         uint256 smashLen;
+        // S-DM2: deferred deathmatch fire INTENT. In dmMode a car's fire hit is
+        // NOT applied inline (that made entrant 0 always win — the killing hit
+        // resolves in car-index order, so a mutual kill is impossible and the
+        // lower index wins every mirror duel, finding #45). Instead loop1 RECORDS
+        // (shooter -> target); a separate pass below resolves the hits in a
+        // per-tick SEED-DERIVED order (the fairness fix) and honours DODGE.
+        bool[] memory firedDm = new bool[](n);
+        uint256[] memory fireTarget = new uint256[](n);
+        bool[] memory stunnedTick = new bool[](n); // S-DM2: car i was stunned this tick
 
         for (uint256 i; i < n; i++) {
             Car memory car = s.cars[i];
             car.hitWall = false; // reset_car_state_for_tick
             car.crateSmash = false;
             car.hitDealt = false; // deathmatch per-tick fire-hit flag
+            car.dmDodge = false;  // S-DM2 per-tick dodge flag
+            car.defTick = 0;      // S-DM2 per-tick defensive-credit code
             wasStuck[i] = car.stuck;
             // A finished OR eliminated (dmOut) car freezes in place and takes no
             // turn. dmOut is only ever set in dmMode, so this is byte-exact legacy.
@@ -1362,6 +1505,16 @@ contract QRaceEngine {
             obsA[i] = raceStateHash(s, i);
             if (car.kind != 0) extA[i] = nnObserve(s, i);
             if (car.stuck) { nxA[i] = car.x; nyA[i] = car.y; continue; }
+            // S-DM2 STUN: the tick after a DODGE, the car cannot move or fire (the
+            // mandatory tradeoff). It still records history (as a dodge step, so
+            // any hit it takes while stunned back-presses the dodge column) and is
+            // fully vulnerable. One tick only. dmMode + kind-4 only.
+            if (s.cfg.dmHp > 0 && car.dmStun) {
+                nxA[i] = car.x; nyA[i] = car.y;
+                car.dmStun = false;
+                stunnedTick[i] = true;
+                continue;
+            }
             uint8 act = chooseAction(s, i);
             actions[i] = act;
             car.lastAction = act;
@@ -1395,6 +1548,16 @@ contract QRaceEngine {
                 }
                 if (ok) { nxA[i] = jx; nyA[i] = jy; }
                 else { hwA[i] = true; } // bounce
+            } else if (act == 9) {
+                // S-DM2 DODGE (kind-4 only): spend the turn defending. The car
+                // does NOT move and does NOT fire; every incoming hit this tick is
+                // negated (the fire-resolution pass reads dmDodge), and the car is
+                // STUNNED next tick. Heading unchanged. Legality (legalMask10)
+                // only offers dodge when threatened, so this branch is never a
+                // wasted no-op — a hit was incoming.
+                nxA[i] = car.x; nyA[i] = car.y;
+                car.dmDodge = true; // negate incoming hits this tick
+                car.dmStun = true;  // stun NEXT tick (the tradeoff)
             } else {
                 // Movement (0-3) OR move-and-fire (4-7): a COMPOSITE verb. For
                 // 4-7, the FIRE resolves FIRST via cone auto-aim on the PRE-move
@@ -1406,28 +1569,18 @@ contract QRaceEngine {
                 // happens (selection only offers fire when a target exists, so a
                 // fire always lands; the found-check is defense-in-depth).
                 if (act >= 4) {
-                    // DEATHMATCH: a rival car in the cone is the target BEFORE
-                    // any crate — the hit resolves ENTIRELY here (never a duel).
-                    bool resolvedHit;
+                    // DEATHMATCH: a rival car in the cone is the target BEFORE any
+                    // crate. The hit is RECORDED here (against the tick-start
+                    // positions, order-independent) and APPLIED in the seed-ordered
+                    // resolution pass below — never a duel. Only when no car is in
+                    // cone does the shot fall back to the (inline, deferred) crate
+                    // smash. dmHp==0 skips straight to the crate path => byte-exact.
+                    bool deferredDm;
                     if (s.cfg.dmHp > 0) {
                         (bool carHit, uint256 tIdx,) = coneTargetDm(s, i);
-                        if (carHit) {
-                            resolvedHit = true;
-                            car.crateSmash = true; // replay bit3 (a dm hit)
-                            car.hitDealt = true;   // -> histHit (hit credit)
-                            car.hits++;            // cumulative accessor tally
-                            Car memory tgt = s.cars[tIdx]; // aliases the array slot
-                            if (tgt.hp > 0) {
-                                tgt.hp--;
-                                if (tgt.hp == 0) {
-                                    tgt.dmOut = true;
-                                    tgt.outTick = s.tick + 1; // 1-based ticks-to-kill
-                                    nxA[tIdx] = tgt.x; nyA[tIdx] = tgt.y; // freeze now
-                                }
-                            }
-                        }
+                        if (carHit) { firedDm[i] = true; fireTarget[i] = tIdx; deferredDm = true; }
                     }
-                    if (!resolvedHit) {
+                    if (!deferredDm) {
                         (bool fireHit, uint256 fcell,) = coneTarget(s, car.x, car.y, car.heading);
                         if (fireHit) {
                             car.crateSmash = true;
@@ -1465,6 +1618,44 @@ contract QRaceEngine {
         // step-i reward can be paid for all smashes at tick i. smashPerTick is
         // only allocated when team credit is active, so this no-ops otherwise.
         if (s.smashPerTick.length != 0) s.smashPerTick[s.tick] = uint16(smashLen);
+
+        // S-DM2 DEATHMATCH FIRE RESOLUTION (fairness fix + dodge). Apply the
+        // recorded car-hits in a per-tick SEED-DERIVED order (a rotation keyed off
+        // mixSeed(seed, tick)), decoupled from car-index order so the killing hit
+        // is not owned by entrant 0 every mirror duel (finding #45). A shooter
+        // killed earlier THIS tick (by the order) cannot land its shot; a DODGING
+        // target negates the incoming hit (no damage, no credit) — the dodger is
+        // paid, the shooter wasted its turn. Runs only in dmMode, so every legacy
+        // path is untouched.
+        if (s.cfg.dmHp > 0 && n > 0) {
+            uint256 off;
+            unchecked { off = uint256(mixSeed(s.cfg.seed, uint32(s.tick))) % n; }
+            for (uint256 kk; kk < n; kk++) {
+                uint256 si = (kk + off) % n;
+                if (!firedDm[si]) continue;
+                Car memory sh = s.cars[si];
+                if (sh.dmOut || sh.finished) continue; // shooter killed earlier this tick
+                uint256 ti = fireTarget[si];
+                Car memory tg = s.cars[ti];
+                if (tg.dmOut || tg.finished) continue; // target already dead -> miss
+                if (tg.dmDodge) {
+                    tg.defTick = 2; // dodged an incoming hit -> +hitPenalty credit
+                    continue;       // hit negated; shooter gets no credit
+                }
+                sh.crateSmash = true; // replay bit3 (a dm hit)
+                sh.hitDealt = true;   // -> histHit (offense credit)
+                sh.hits++;            // cumulative accessor tally
+                tg.defTick = 1;       // took a hit -> -hitPenalty credit
+                if (tg.hp > 0) {
+                    tg.hp--;
+                    if (tg.hp == 0) {
+                        tg.dmOut = true;
+                        tg.outTick = s.tick + 1; // 1-based ticks-to-kill
+                        nxA[ti] = tg.x; nyA[ti] = tg.y; // freeze now
+                    }
+                }
+            }
+        }
 
         // collisions among unfinished cars (D2); RPS loser stays in place
         bool[] memory resolved = new bool[](n);
@@ -1512,7 +1703,11 @@ contract QRaceEngine {
             // tile effect, no steps++. dmOut only set in dmMode -> legacy exact.
             if (car.finished || car.dmOut) continue;
             bool hitWall = !wasStuck[i] && hwA[i];
-            if (s.cfg.training) {
+            // S-DM2 knife-edge knob: when dmStunNoHist, a stun tick records NO
+            // history (the dodge column is not back-pressed by the hit taken while
+            // stunned). Default (false) records it as a dodge step. Only ever true
+            // in the measurement harness.
+            if (s.cfg.training && !(s.cfg.dmStunNoHist && stunnedTick[i])) {
                 car.histHash[car.histLen] = obsA[i];
                 if (car.kind != 0) car.histExt[car.histLen] = extA[i];
                 // Kind-3 folds the TRUE per-step hitWall into histAct bit 7
@@ -1521,7 +1716,7 @@ contract QRaceEngine {
                 // P1 final-flag quirk stays for kinds 0/1/2 (parity-locked).
                 // Stripped with & 0x0F / read with & 0x80 in applyQUpdates.
                 car.histAct[car.histLen] =
-                    car.kind == 3 ? car.lastAction | (hitWall ? 0x80 : 0) : car.lastAction;
+                    car.kind >= 3 ? car.lastAction | (hitWall ? 0x80 : 0) : car.lastAction;
                 car.histTile[car.histLen] = uint16(uint256(int256(car.y)) * s.trk.w + uint256(int256(car.x)));
                 // INDIVIDUAL crate credit: record whether THIS car smashed this
                 // tick. histCrate is only allocated when cfg.crateReward != 0,
@@ -1531,6 +1726,9 @@ contract QRaceEngine {
                 // landed a fire hit this tick. histHit is only allocated when
                 // dmHp>0 && hitReward!=0, so this no-ops on every other path.
                 if (car.histHit.length != 0) car.histHit[car.histLen] = car.hitDealt ? 1 : 0;
+                // S-DM2 defensive credit: 1 = took a hit, 2 = dodged one. Only
+                // allocated when dmHp>0 && hitPenalty!=0, so no-op elsewhere.
+                if (car.histDef.length != 0) car.histDef[car.histLen] = car.defTick;
                 car.histLen++;
             }
             car.hitWall = hitWall;
@@ -1657,6 +1855,22 @@ contract QRaceEngine {
         return (i < car.histHit.length && car.histHit[i] != 0) ? int256(cfg.hitReward) : int256(0);
     }
 
+    /// S-DM2 DEFENSIVE credit (research/deathmatch.md #45): the dodge-tradeoff
+    /// reward folded into step i. histDef[i] == 1 (took a hit) charges
+    /// -hitPenalty; == 2 (dodged an incoming hit) pays +hitPenalty. This is the
+    /// signal that makes DODGE learnable — avoiding damage is worth exactly the
+    /// damage avoided, so dodge is net-positive only when a hit was truly
+    /// incoming, and the following stun (which records as a dodge step and can
+    /// itself take -hitPenalty) back-presses over-dodging. Empty/0 off every path
+    /// but an armed dm race — byte-exact legacy.
+    function defCredit(Car memory car, RaceCfg memory cfg, uint256 i) internal pure returns (int256) {
+        if (cfg.hitPenalty == 0 || i >= car.histDef.length) return 0;
+        uint8 d = car.histDef[i];
+        if (d == 1) return -int256(cfg.hitPenalty);
+        if (d == 2) return int256(cfg.hitPenalty);
+        return 0;
+    }
+
     /// contract.rs:1988-2092 — reverse pass, storage-first old value,
     /// storage-then-cache bootstrap, F1 fixed-point + half-away rounding
     function applyQUpdates(Sim memory s, uint8[] memory order) internal {
@@ -1672,13 +1886,14 @@ contract QRaceEngine {
                 // per newly-seen state on the tabular path).
                 int256[4] memory qs;
                 int256[9] memory qs9;
+                int256[10] memory qs10;
                 int256[16] memory hs;
                 uint256[] memory noNext;
                 for (uint256 ii = len; ii > 0; ii--) {
                     uint256 i = ii - 1;
                     bool terminal = i + 1 >= len;
                     int256 reward;
-                    if (car.kind == 3) {
+                    if (car.kind >= 3) {
                         // ALIGNED CREDIT (JumpSim root-cause fix, 2026-09-05):
                         // kinds 0/1/2 pay step i for step i-1's move (the ported
                         // Rust pairing — histTile is the PRE-move tile, so the
@@ -1710,6 +1925,7 @@ contract QRaceEngine {
                     }
                     reward += smashCredit(s, car, i); // race-scoped crate credit
                     reward += hitCredit(car, s.cfg, i); // deathmatch hit credit
+                    reward += defCredit(car, s.cfg, i); // S-DM2 dodge/took-hit credit
                     uint256[] memory active = QBrainLib.activeFrom(car.histHash[i], car.histExt[i]);
                     uint256[] memory nextActive =
                         terminal ? noNext : QBrainLib.activeFrom(car.histHash[i + 1], car.histExt[i + 1]);
@@ -1717,8 +1933,10 @@ contract QRaceEngine {
                         QBrainLib.trainStepLinear(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm);
                     } else if (car.kind == 2) {
                         QBrainLib.trainStepMLP(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm, qs, hs, s.cfg.nnTrainMask);
-                    } else {
+                    } else if (car.kind == 3) {
                         QBrainLib.trainStepMLP9(car.model, active, car.histAct[i] & 0x0F, reward, terminal, nextActive, s.cfg.alphaPpm, qs9, hs, s.cfg.nnTrainMask);
+                    } else {
+                        QBrainLib.trainStepMLP10(car.model, active, car.histAct[i] & 0x0F, reward, terminal, nextActive, s.cfg.alphaPpm, qs10, hs, s.cfg.nnTrainMask);
                     }
                 }
                 QBrainLib.flush(nnW[car.id], car.model, car.kind);
@@ -1859,6 +2077,8 @@ contract QRaceEngine {
             if (s.cfg.dmHp > 0) {
                 car.hp = s.cfg.dmHp;
                 if (s.cfg.hitReward != 0) car.histHit = new uint8[](s.cfg.maxTicks);
+                // S-DM2 defensive-credit history (dodge learnability); only when armed.
+                if (s.cfg.hitPenalty != 0) car.histDef = new uint8[](s.cfg.maxTicks);
             }
             car.kind = brainKind[car.id];
             if (car.kind != 0) {
@@ -2025,7 +2245,7 @@ contract QRaceEngine {
     /// resetBrain can re-derive them deterministically).
     function setBrainKind(uint256 carId, uint8 kind, uint32 seed) external {
         if (!callers[msg.sender]) revert NotAuthorized();
-        require(kind <= 3, "kind");
+        require(kind <= 4, "kind");
         uint32[] storage st = qStates[carId];
         for (uint256 i; i < st.length; i++) {
             delete qTable[carId][st[i]];
@@ -2086,6 +2306,25 @@ contract QRaceEngine {
         QBrainLib.flush(nnW[childId], dst, 3);      // overwrite with the promoted weights
     }
 
+    /// PROMOTE3->4 (S-DM2, research/deathmatch.md #45): grow a converged kind-3
+    /// shooter into a kind-4 (DODGE-capable) bud. Every kind-3 feature (W1) and
+    /// all nine action columns are frozen into the child BY CONSTRUCTION — only
+    /// the new DODGE column 9 ever trains, gated by cfg.nnTrainMask (0x200). Every
+    /// kind-3 argmax (movement, fire, jump) is preserved EXACTLY. Parent must be
+    /// kind 3; caller-gated like promoteBrain. The child's prior brain is wiped.
+    function promoteToDodge(uint256 parentId, uint256 childId, uint32 seed) external {
+        if (!callers[msg.sender]) revert NotAuthorized();
+        require(brainKind[parentId] == 3, "parent kind");
+        int256[] memory dst = QBrainLib.promote3to4(QBrainLib.load(nnW[parentId], 3));
+        uint32[] storage cst = qStates[childId];
+        for (uint256 i; i < cst.length; i++) delete qTable[childId][cst[i]];
+        delete qStates[childId];
+        brainKind[childId] = 4;
+        nnSeed[childId] = seed;
+        QBrainLib.initModel(nnW[childId], 4, seed); // size the storage array to 84 words
+        QBrainLib.flush(nnW[childId], dst, 4);      // overwrite with the promoted weights
+    }
+
     /// On-chain forward pass for one observation — the NN brain-viewer read
     /// path (policy heatmaps) and the research harness's probe.
     function nnQRow(uint256 carId, uint32 hash) external view returns (int8[4] memory) {
@@ -2116,6 +2355,18 @@ contract QRaceEngine {
         int256[16] memory hh;
         QBrainLib.forwardMLP9(m, active, qu, hh);
         return QBrainLib.toQRow9(qu, 0x1FF);
+    }
+
+    /// kind-4 twin of nnQRow9: the 10-action Q row (movement + strafe-fire + JUMP
+    /// + DODGE) for one observation. Representation view, quantized over all 10.
+    function nnQRow10(uint256 carId, uint32 hash) external view returns (int8[10] memory) {
+        require(brainKind[carId] == 4, "not kind4");
+        int256[] memory m = QBrainLib.load(nnW[carId], 4);
+        uint256[] memory active = QBrainLib.activeFromHash(hash);
+        int256[10] memory qu;
+        int256[16] memory hh;
+        QBrainLib.forwardMLP10(m, active, qu, hh);
+        return QBrainLib.toQRow10(qu, 0x3FF);
     }
 
     /// Breed a child brain from two parents — the Ghost-pack "molt" primitive,
