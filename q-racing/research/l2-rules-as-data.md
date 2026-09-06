@@ -120,3 +120,35 @@ binding) REJECTED at registration — the law of verbs as a gate.
 - Wagered WorldLoops ghosts: allow modeSpec worlds at launch or
   racing-only first (recommend racing-only until modes accumulate
   measurement history).
+
+## The Minecraft boundary audit (owner probe, 2026-09-05)
+
+Owner: "ensure it's adequately moddable — what in Minecraft couldn't
+we do?" The honest line, and why each gap is or isn't a loss:
+
+CAN (table-expressible): blocks-with-behavior (tile-class rows),
+dimensions (worlds), world-gen (Workshop), visual mods (realms/
+paints), win conditions (3 selectors). ONE TABLE AWAY (deferred by
+owner ruling until demand): status effects (5th entity-status table
+— poison/stun/slow/shield/burn as rows; the dodge 1-turn-stun would
+be its first consumer); item depth beyond the carry bit.
+
+CAN'T, and why it's fine:
+- Crafting/item systems: off-genre; no loss.
+- In-world creator economies: ANTI-GOAL (grief surface in wagered
+  races); platform economy only.
+- Redstone/tile computation + scripted NPC AI: two structural roots
+  — (1) no-code L3 rejection (gas, wager grief), and (2) the players
+  are frozen brains: a mechanic outside the sense bus + verb
+  geometries is invisible and unusable regardless of engine support.
+  The boundary in one line: SENSED-TILE BEHAVIOR + EVENTS + SCORING
+  IS MODDABLE; NEW PERCEPTION OR NEW CHOICE IS PROTOCOL-GRADE.
+- Scripted mobs get a BETTER substitute Minecraft lacks: creators
+  stock worlds with certified GHOST brains — real trained behavior,
+  no scripting language, feeds the breeding economy.
+
+THE ONE WATCH-ITEM: objective scripting. EVENT_COUNT is single-step;
+quest-shaped worlds ("do A then B then C") are inexpressible. Cheap
+closure if creator demand appears: an EVENT-SEQUENCE win condition
+(ordered eventClass list) — still data, sense-bound, bounded. Out of
+v2 scope deliberately, like the status table: demand proves tables.
