@@ -23,6 +23,7 @@ import {MirrorChapter} from "../src/MirrorChapter.sol";
 import {GhostChallenge, IWorldCampaignView, ITrackCount} from "../src/GhostChallenge.sol";
 import {WorldLoops, IWorldCampaignView as IWorldLoopsCampaignView} from "../src/WorldLoops.sol";
 import {WorldRegistry} from "../src/WorldRegistry.sol";
+import {WagerEscrow, IWorkshopPublisher, IWorldRegistryView} from "../src/WagerEscrow.sol";
 import {TrackData} from "./TrackData.sol";
 
 /// Deploys the full Pocket GP stack to anvil, adds the 5 searched tier tracks,
@@ -102,6 +103,25 @@ contract Deploy is Script {
         // touches the engine, so no engine.setCaller is needed.
         WorldRegistry worldRegistry =
             new WorldRegistry(workshop, IERC20(address(cdt)), vm.envOr("REV_DISTRIBUTOR", msg.sender));
+        // WagerEscrow: the P2P wager ESCROW — the creator-revenue spine now that
+        // world-registration fees are dead (owner rulings 2026-09-06,
+        // research/l2-rules-as-data.md). Any two agreed parties (or an N-entrant
+        // field) run a wagered match on ANY content/mode; a ~3% rake off the pot
+        // splits evenly between the world creator (WorldRegistry.worldSpec) and
+        // the race/track creator (Workshop.publisherOf), each creatorless half
+        // routed to the RevenueDistributor. Escrows + races + clones BYTES-native
+        // brains, so it needs BOTH the engine's caller rights (runRace +
+        // setBrainKind/breedBrains for the commit-scoped frozen clone) and a BYTES
+        // minter grant (burn stakes, mint payouts/refunds/rake) — the same wiring
+        // WorldLoops/Wagers/Tournament get above.
+        WagerEscrow wagerEscrow = new WagerEscrow(
+            engine, token,
+            IWorkshopPublisher(address(workshop)),
+            IWorldRegistryView(address(worldRegistry)),
+            vm.envOr("REV_DISTRIBUTOR", msg.sender)
+        );
+        engine.setCaller(address(wagerEscrow), true);
+        game.setTokenMinter(address(wagerEscrow), true);
         Wagers wagers = new Wagers(engine, token, IGame(address(game)), IPetLens(address(lens)));
         engine.setCaller(address(wagers), true);
         game.setTokenMinter(address(wagers), true);
@@ -218,6 +238,7 @@ contract Deploy is Script {
         vm.serializeAddress(json, "ghostChallenge", address(ghostChallenge));
         vm.serializeAddress(json, "worldLoops", address(worldLoops));
         vm.serializeAddress(json, "worldRegistry", address(worldRegistry));
+        vm.serializeAddress(json, "wagerEscrow", address(wagerEscrow));
         vm.serializeAddress(json, "breeding", address(breeding));
         vm.serializeAddress(json, "genesis", address(genesis));
         vm.serializeAddress(json, "workshop", address(workshop));

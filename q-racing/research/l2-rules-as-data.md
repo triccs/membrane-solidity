@@ -594,3 +594,244 @@ RULING ADDENDUM (2026-09-06): the ~3% wager rake splits EVENLY
 between world creator and race/track creator. Creatorless content
 (base tracks, protocol worlds) routes its rake share to the
 protocol RevenueDistributor.
+
+## SHIPPED (2026-09-06, wager escrow): the creator-revenue spine —
+## q-racing/src/WagerEscrow.sol + test/WagerEscrow.t.sol
+
+The rulings above are BUILT. WagerEscrow is a P2P ESCROW (not a World
+feature): any two agreed parties, or an N-entrant field, run a wagered
+match on ANY content/mode; worlds don't gate wagers, they earn rake.
+Entry costs exist ONLY here (a tournament's entry stakes ARE the pot);
+modes/worlds/dailies stay free. It reuses — does not reinvent — the
+WorldLoops/Wagers/PocketGP machinery.
+
+(1) CONTRACT SURFACE (WagerEscrow.sol).
+  1v1 escrow (states None->Open->Locked->Settled/Void):
+   - propose(Content,stake,opponent,car,commit) — burns stake, commits
+     the immutable modeSpec, snapshots the rake payees, fixes the
+     proposer's seed-secret. opponent==0 = open to anyone.
+   - accept(id,car,commit) — burns the matching stake, FREEZES BOTH
+     brains into commit-scoped clones, fixes a FUTURE seed block.
+   - reveal(id,secret) — either party, any order (BadReveal on mismatch).
+   - settle(id) — permissionless; both reveals + mined seed block; races
+     the two frozen clones, reads the winner MODE-AWARE, pays pot-rake;
+     re-arms if the blockhash aged out; refunds both on a tie.
+   - claimForfeit(id) — past targetBlock+COMMIT_TTL: the lone revealer
+     wins by forfeit; if neither revealed, void + refund both.
+   - cancel(id) (proposer, Open) / expire(id) (anyone, Open past
+     PROPOSAL_TTL) — refund the proposer.
+  N-entrant tournament (single up-to-8-car race, ladder by placement):
+   - createTournament(Content,stake,maxEntrants) / enterTournament
+     (burn stake + freeze a per-entry clone, one entry/wallet) /
+     startTournament (creator, >=2 entrants, fix seed block) /
+     settleTournament (permissionless; rank mode-aware; pay the top
+     half by a linear ladder; re-arm on stale hash) / cancelTournament
+     / expireTournament (refund every entry).
+  Admin: setRakeBps (<= MAX_RAKE_BPS=1000, i.e. 10% code cap;
+  DEFAULT_RAKE_BPS=300), setRevDistributor, transferOwnership — the
+  owner can touch NOTHING but the bounded rake param + the rev address.
+  INVARIANTS: stakes escrowed by BURN, minted only on payout/refund; no
+  stuck-funds path (every Open cancellable/expirable, every Locked 1v1
+  resolvable, every tournament refundable-while-open and settle-always);
+  reentrancy-guarded + CEI (status flipped before any mint); modeSpec
+  immutable once accepted; frozen clone carIds keccak-disjoint
+  ("WE.frozen"/"WE.tour").
+
+(2) COMMIT-REVEAL + BRAIN-FREEZE CARRIED OVER (the load-bearing money-
+    race invariants; WorldLoops proved SEED HIDING ALONE IS
+    INSUFFICIENT).
+  - FUTURE-BLOCKHASH: accept (1v1) / start (tournament) fixes
+    targetBlock = block.number + SETTLE_DELAY; the seed folds
+    blockhash(targetBlock), unknowable to everyone until mined; stale
+    hash RE-ARMS to a fresh block (mirror Wagers.settle /
+    WorldLoops.settleWorldGhost).
+  - COMMIT-REVEAL (1v1): each party commits keccak256(secret) and
+    reveals at settle; the seed folds BOTH secrets with the blockhash,
+    so no secret can steer a known seed, and forfeit-on-non-reveal makes
+    revealing the dominant strategy (payoffs equal an honest race). The
+    tournament's N-car single race is blockhash-seeded (nobody can steer
+    it), so per-entrant secrets add no security and are omitted by
+    design.
+  - BRAIN-FREEZE via CLONE: at accept/entry each brain is copied into a
+    frozen clone (breedBrains(car,car,clone,seed,0,100) — the exact-copy
+    idiom, WorldLoops.sol:288) and the CLONE races at settle; the clone
+    is a carId no one trains, so once the seed is public the raced brain
+    can't be re-ground. VERIFIED discriminatingly (test): after accept
+    the live original is wiped to empty, and the frozen clone STILL wins
+    — settle raced the snapshot, not the mutated original.
+
+(3) RAKE FLOW (taken off the top, BEFORE payout):
+    pot = sum(stakes, all burned at commit)
+      -> rake = pot * rakeBps / 10_000            (default 3%, cap 10%)
+           -> worldShare = rake/2  -> world creator  (WorldRegistry
+              .worldSpec) OR RevenueDistributor if creatorless
+           -> trackShare = rake-worldShare -> track creator (Workshop
+              .publisherOf) OR RevenueDistributor if creatorless
+              (both creatorless => ONE mint of the whole rake to the
+               RevenueDistributor = the base-content BYTES sink)
+      -> distributable = pot - rake
+           -> 1v1: minted to the winner (or split back as stakes on a tie)
+           -> tournament: linear placement ladder over the top ceil(n/2)
+              places (weights n,n-1,...; dust unminted; n==2 =>
+              winner-take-all)
+    THE BURN QUESTION (decided): there is NO separate burn on top. For
+    base/protocol content the WHOLE rake leaves player circulation to
+    the RevenueDistributor — the same sink the legacy Wagers rake-BURN
+    preserved — and for creator content that same rake becomes creator
+    revenue. Rake IS the sink/revenue, per the ruling. Creators are
+    snapshotted at propose/create (immutable payees, wager-integrity).
+
+(4) MODE-AWARE OUTCOME. FINISH_ORDER: runRace subject rank (rank 0 =
+    car A). ELIMINATION (dmHp>0): getLastRaceDm's `alive` bitfield (NOT
+    rank — rank reflects track progress at elimination, not survival;
+    tournament ladder scores survivors > dead, then hits / later
+    out-tick). EVENT_COUNT (winCond==2): getLastRaceHarvest tallies.
+    Ties (equal tally / both survive) return each stake, no rake.
+    Content validation rejects winCond==1 (engine-internal), EVENT_COUNT
+    with harvestReward==0 (undecidable), and an out-of-range trackId.
+
+(5) TEST INVENTORY (test/WagerEscrow.t.sol, default profile, mocked
+    Workshop/WorldRegistry so creator vs creatorless is controllable;
+    strong+empty WorldCampaign buds give deterministic FINISH_ORDER):
+    1v1 happy-path strong-wins; freeze-clone-races-snapshot (wipe
+    original, clone still wins); commit-reveal seed hardening (no settle
+    without both reveals / bad reveal / single settle); settle-before-
+    seed-block; re-arm past window; forfeit (lone revealer wins);
+    void-refund (neither reveals); cancel + expire refunds; tie via
+    EVENT_COUNT (plotless => 0/0) and via ELIMINATION (both survive);
+    rake split x3 (both creators / creatorless-world / both-creatorless);
+    rake bounds + owner gate; content validation; tournament ladder+rake
+    (4 entrants, top-half paid, value conserved); tournament cancel
+    refund; tournament guards (bounds/one-entry/full/too-few). 19 new
+    tests, all green. FULL DEFAULT SUITE: 295 tests across 43 suites,
+    0 failed, 0 skipped (276 existing + 19 new; the baseline grew past
+    the memo's 254 via concurrent L2 lanes).
+
+    Coverage note: decisive ELIMINATION/EVENT_COUNT outcomes (shooter
+    kills, real harvests) are measured by the engine's own mode sims
+    (DeathmatchDuelSim/Farm2Sim); the escrow tests verify the winner-
+    READING wiring per mode + the tie rule, not the engine mechanics.
+
+DELIBERATE v1 SIMPLIFICATIONS (follow-ons, none a defect): (a) no
+PetNFT ownership / health / scoutable gate on the fielded car — the
+clone race is non-destructive and the rake targets CONTENT creators not
+pet owners, so the Wagers scouting-consent gate is orthogonal; graft it
+later if consent is wanted. (b) tournament fields cap at 8 (engine car
+limit) — larger fields would need a bracket (Tournament.sol exists).
+(c) BYTES routed to the RevenueDistributor sit there as protocol
+revenue; a BYTES-aware distributor / conversion is a launch item (see
+runbook).
+
+## SHIPPED (2026-09-06, L2 step 4 — creator modeSpec registration)
+
+Migration plan v2 step 4 is DONE: modeSpec is open to creator
+registration in WorldRegistry. The engine (steps 1-2b) already runs the
+modes; this pass added ONLY the registration + validation layer, per
+plan. Uncommitted on feat/qracing-gas-ceiling.
+
+(1) REGISTRATION SURFACE + SPEC SHAPE — WORLD-LEVEL, not per-rung.
+`registerModeWorld(rungs, trial, barX10, dnf, maxTicks, name, ModeSpec)`
+(WorldRegistry.sol) registers a world WITH an immutable creator
+ModeSpec; plain `registerWorld` is unchanged and stores no spec
+(hasMode=false, all-zero spec == FINISH_ORDER racing — default-absent
+is byte-exact legacy). WORLD-level was chosen over per-rung because a
+world is ONE certification curriculum: every rung trains the same mode
+the trial certifies — a per-rung mode could certify ELIMINATION at a
+trial whose rungs taught FINISH_ORDER, which is incoherent; and the
+wager lane prices a world by ONE mode. The registry ModeSpec
+{winCondition, carHp, smash/hit/harvest reward+payee, hitPenalty,
+ripenTicks, winEventClass/winEventTeam, tileClasses bytes} maps 1:1
+onto the RaceCfg fields QRaceEngine.buildMode consumes. IMMUTABILITY is
+by construction: no setter exists; re-registration mints a new worldId
+(wager integrity — a spec can never change under an open pot). Views:
+`worldModeSpec(worldId) -> (bool hasMode, ModeSpec)` for the app +
+wager lane; `WorldModeRegistered` event for indexers. All pre-existing
+surfaces (worldSpec, trialTrackOf, creatorAdvantageWarning,
+publisherOf-based integrity) are untouched/additive-only.
+
+(2) VALIDATION RULE INVENTORY (the law-of-verbs gate,
+WorldRegistry._validateMode, runs BEFORE any external call):
+  - winCondition ∈ {FINISH_ORDER 0, ELIMINATION 1, EVENT_COUNT 2}
+    (the three shipped selectors) else BadWinCondition.
+  - carHp: ELIMINATION requires 1..MAX_CAR_HP=128 (shipped playable
+    range: duels hp 40-64, practice 100); any other mode requires 0
+    (an HP with no elimination rule would mis-derive the engine's dm
+    branch) else BadCarHp.
+  - |smashReward|,|hitReward|,|hitPenalty|,|harvestReward| <=
+    MAX_EVENT_REWARD=1024 (~40x the largest shipped value: crate 8,
+    hit 8, harvest 25 — Farm2Sim HREWARD) else BadReward.
+  - ripenTicks <= MAX_RIPEN_TICKS=64 (shipped: 2; engine default 3;
+    0 allowed = engine default) else BadRipenTicks.
+  - EVENT_COUNT requires maxTicks != 0 (the tally needs a finite
+    clock; the engine runs the FULL budget under EVENT_COUNT) and
+    winEventClass ∈ {EV_SMASH, EV_HIT, EV_HARVEST}; non-EVENT_COUNT
+    modes must leave winEventClass/winEventTeam zero, else
+    BadEventCount.
+  - tileClasses: <= MAX_CUSTOM_TILE_CLASSES=4 distinct bytes (memo
+    bound), no duplicates, and EVERY byte must pass
+    TileTable.registerableClass — affordance-bound (fireable/
+    traversable/plot) OR reserved-launch-enabled; else
+    TooManyTileClasses / DuplicateTileClass / UnboundTileClass. An
+    unplayable-by-construction spec cannot register.
+
+(3) INERT-DEGRADE FOR NOT-YET-BUILT CLASSES (the owner's "all reserved
+rows launch-enabled" ruling made safe): TileTable gains the eight
+reserved class bytes BOULDER 0x50, CONDUCTIVE 0x60, BURNING 0x70,
+FLAMMABLE 0x80, PICKUP_ITEM 0x90, BELT 0xA0, DIGGABLE 0xB0, HAZARD
+0xC0 — the free high-nibble gap between the authored speeds (<= 0x30)
+and the shipped classes (0xD0/0xE0/0xF0), LOW NIBBLE ZERO so every
+flag bit is clear. `reservedClass(b)` is a single range test;
+`registerableClass(b)` = affordance-bound OR reserved. The degrade
+contract: movementBlocking is already false (F_WALL clear, not
+traversable) and — the one behavior change — `speed()` clamps a
+reserved byte to 1 (road), because WITHOUT the clamp 0x50..0xC0 would
+read as speed 5..12 SUPER-BOOST pads (the gap that had to be closed;
+a "wall" failure was never possible, a boost-exploit was). A reserved
+tile therefore observes as NORMAL road (flag 4) to every pet and
+plays as road until its engine row ships. Byte-exact: those bytes are
+authored nowhere (grep-verified across src/test/script — all hits are
+bitmasks/seeds, not tiles). Workshop.publish does not restrict tile
+bytes, so creators can place reserved bytes TODAY and the tracks stay
+playable-by-construction.
+
+(4) FEE REMOVAL + ANTI-SPAM: REGISTER_CDT_FEE and its transferFrom are
+DELETED (owner ruling: no world fees; creator revenue = wager rake,
+built by the wager lane). The fee was NOT load-bearing for anti-spam:
+registration already requires every rung AND the trial to be
+Workshop-published BY msg.sender, and Workshop.publish enforces the
+daily-publish cap + size ceiling + structural/learnability validation
+per track — a squatter pays real compute and the daily cap for every
+track in a world, which is a stronger gate than 5 CDT. The
+cdt/revDistributor constructor args are RETAINED (deploy scripts
+unchanged; revDistributor doubles as the canonical creatorless-rake
+sink the ruling addendum names for the wager lane). worldCount is
+uncapped, as before — a registry entry with no wager volume is inert.
+
+(5) PLUMBING INTO RACE CONFIG: `ModeCfgLib.applyMode(RaceCfg, ModeSpec)
+-> RaceCfg` (WorldRegistry.sol, free library) is the total, additive
+1:1 mapping onto the fields buildMode consumes: ELIMINATION sets
+cfg.dmHp=carHp (the engine derives ELIMINATION from dmHp>0, winCond
+stays 0=auto); EVENT_COUNT sets cfg.winCond/winEventClass/winEventTeam;
+rewards/ripenTicks copy straight across. Applying an all-zero spec is
+a no-op (byte-exact legacy), so a consumer may call it unconditionally.
+The current runners (WorldLoops.claimDaily :213 / ghost :335,
+WorldCampaign.train :273 / trial :313) build RaceCfg inline and read
+WorldCampaign's OWNER-registered worlds — they are not wired to
+WorldRegistry at all (pre-existing, out of this lane's ownership), so
+the one-line integration for the future community-campaign consumer is
+documented in campaign-launch-runbook.md rather than edited in.
+
+(6) TESTS + SUITE: test/WorldRegistryMode.t.sol, 22 tests — plain-world
+default-absent (hasMode false, zero spec), ELIMINATION + EVENT_COUNT +
+reserved-class happy paths, immutability (re-registration = new world,
+original frozen), all 10 validation rejections (bad winCondition, zero/
+over/misplaced carHp, ±reward bounds, ripen bound, EVENT_COUNT zero-
+maxTicks + stray event fields, unbound/duplicate/too-many tile
+classes), the inert-degrade property for all 8 reserved bytes (not
+blocking, not bound to any verb, speed clamps to road) + a guard that
+the clamp does not touch boost pads or shipped classes, and 3
+ModeCfgLib mapping tests (ELIMINATION, EVENT_COUNT, zero-spec no-op).
+test/WorldRegistry.t.sol fee tests flipped to the fee-free contract
+(no CDT balance moves; an unfunded never-approved account registers).
+Full default suite: 276/276 green (43 suites) = 254 existing + 22 new;
+zero failed, zero skipped.

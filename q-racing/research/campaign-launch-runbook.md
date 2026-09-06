@@ -56,3 +56,81 @@ campaign goes live.
 - Sensors/conformance: q-racing is q-racing-scoped — none of the
   membrane-core protocol gates apply, but the repo-level CI (default
   suite incl. replay-hash) is the regression bar for every commit.
+
+## L2 step 4 follow-ons (creator modeSpec registration, 2026-09-06)
+
+Registration layer SHIPPED in WorldRegistry.sol (registerModeWorld /
+worldModeSpec / ModeCfgLib; fee removed per owner ruling). Wiring
+follow-ons for a later merge pass — none of these files were edited by
+the step-4 lane:
+
+1. Deploy.s.sol / DeployMainnet.s.sol: NO change required — the
+   WorldRegistry constructor signature is unchanged (cdt +
+   revDistributor retained; revDistributor is now the creatorless
+   wager-rake sink per the ruling addendum, not a fee sink). Verify the
+   REV_DISTRIBUTOR env var still points at the protocol
+   RevenueDistributor at mainnet deploy.
+2. Community-campaign consumer (the future WorldCampaign-style contract
+   that reads WorldRegistry.worldSpec): after building its RaceCfg for
+   a rung/trial race, add the one-liner
+       (, WorldRegistry.ModeSpec memory m) = reg.worldModeSpec(worldId);
+       cfg = ModeCfgLib.applyMode(cfg, m);
+   applyMode is a no-op for plain racing worlds, so call it
+   unconditionally. Current WorldLoops/WorldCampaign runners read
+   OWNER-registered campaign worlds and need no change until they
+   consume community worlds.
+3. Wager lane: price/permit mode worlds off worldModeSpec(worldId)
+   (hasMode + winCondition tell you the game type; the spec is
+   immutable so a pot can cache it). Recommend racing-only wagered
+   ghosts at launch per the memo's open-question note, flipping mode
+   worlds on as measurement history accumulates.
+4. UI/app: worldModeSpec is the single read for rendering a world's
+   mode badge (FINISH_ORDER/ELIMINATION/EVENT_COUNT), HP, rewards, and
+   declared tile classes; reserved classes (0x50..0xC0) should render
+   as "coming soon" tiles — they PLAY as plain road until their engine
+   rows ship (TileTable inert-degrade).
+5. When a reserved class's engine behavior row lands (HAZARD first,
+   likely), REMOVE its byte from the reservedClass speed-clamp only if
+   its behavior wants a non-road speed — the registration whitelist
+   needs no change (already enabled).
+
+## Wager-escrow follow-ons (creator-revenue spine, 2026-09-06)
+
+WagerEscrow.sol SHIPPED (P2P escrow + N-entrant tournament, ~3% rake
+split world/track creator, creatorless -> RevenueDistributor; owner
+rulings + rake addendum, research/l2-rules-as-data.md). Wiring +
+launch gates for the deploy pass:
+
+1. Deploy.s.sol — DONE: WagerEscrow deployed after WorldRegistry and
+   wired with engine.setCaller(escrow) (runRace + setBrainKind/
+   breedBrains for the commit-scoped frozen clone) + game.setTokenMinter
+   (escrow) (burn stakes, mint payouts/refunds/rake), constructor takes
+   (engine, token, Workshop-as-IWorkshopPublisher, WorldRegistry-as-
+   IWorldRegistryView, REV_DISTRIBUTOR). MIRROR THIS INTO
+   DeployMainnet.s.sol before mainnet (not edited by this lane) —
+   including the mainnet ownership assertion for the escrow's owner.
+2. REV_DISTRIBUTOR env var: the creatorless rake share (and the whole
+   rake for base/protocol content) is minted in BYTES to this address.
+   Point it at the protocol RevenueDistributor. LAUNCH GATE: the rake is
+   BYTES; a RevenueDistributor that expects CDT will simply accumulate
+   BYTES it does not process — decide before launch whether to (a) point
+   the escrow's revDistributor at a BYTES-aware sink/treasury, or (b)
+   ship a BYTES->protocol conversion. Until then the BYTES-to-rev routing
+   still achieves the SINK semantics (BYTES leave player circulation).
+3. Interface dependency: the escrow reads WorldRegistry.worldSpec
+   (first return = creator) and Workshop.publisherOf(trackId). If the
+   L2 step-4 WorldRegistry (registerModeWorld/worldModeSpec) merges,
+   VERIFY worldSpec still returns `creator` as its first value — the
+   escrow's IWorldRegistryView decodes only that word. publisherOf is an
+   O(entries) scan; fine at propose/create frequency (Workshop already
+   flags the O(1) mapping as its v2 optimization).
+4. rakeBps: DEFAULT 300 (3%), owner-tunable up to the code cap 1000
+   (10%). Owner sets the live value post-deploy (volume-tunable per the
+   ruling); no other escrow parameter is owner-controllable and the
+   owner can never touch escrowed stakes.
+5. v1 scope reminders (not blockers): no PetNFT ownership/health/
+   scoutable gate on the fielded car (clone race is non-destructive;
+   graft the Wagers consent gate later if wanted); tournament fields cap
+   at 8 (engine car limit); mode wagers (deathmatch/harvest) work today
+   but recommend racing-first at launch until mode measurement history
+   accumulates (matches the WorldRegistry step-4 note 3).
