@@ -39,6 +39,19 @@ library TileTable {
     uint8 internal constant CRATE = 0xF0; // FIRE class
     uint8 internal constant NOVA_CRATE = 0xF1; // FIRE class (X-AFF 2nd fireable)
     uint8 internal constant HURDLE = 0xE0; // JUMP class
+    /// L2 step 2b (research/l2-rules-as-data.md, research/coop-farming.md): the
+    /// CONTACT class — the harvest PLOT, byte 0xD0. Same encoding family as the
+    /// other class bytes (all four flag bits clear so no flag-driven path fires
+    /// on it; high nibble 0xD is a speed value no authored track uses). It is the
+    /// first tile class with a STATE MACHINE + TIMER (untended -CONTACT-> tended
+    /// -TIMER(ripenTicks)-> ripe -CONTACT-> harvested): the states[]/transitions
+    /// column the step-1 memo reserved. Unlike a crate a plot is NON-BLOCKING
+    /// (drive onto it — the CONTACT verb tends/harvests it) and NOT fireable /
+    /// NOT traversable; movementBlocking(0xD0) is already false by construction
+    /// (F_WALL clear, not traversable). Authored nowhere in existing tracks, so
+    /// every legacy replay is byte-exact. The state overlay + timer live in the
+    /// engine (race-local, Sim.plotState) exactly as the crate overlay does.
+    uint8 internal constant PLOT = 0xD0; // CONTACT class (harvest)
 
     // ================= AFFORDANCE ROWS =================
 
@@ -54,6 +67,16 @@ library TileTable {
     /// intermediate.)
     function traversable(uint8 b) internal pure returns (bool) {
         return b == HURDLE;
+    }
+
+    /// CONTACT affordance (L2 step 2b): a byte is a PLOT iff it is the harvest
+    /// class. This is the single test the plot state-machine / sense / overlay
+    /// path keys off; identity beyond it is never read downstream (the same
+    /// affordance discipline crates hold via fireable). A plot is non-blocking
+    /// road (movementBlocking derives false), so no call site needs its own
+    /// exclusion.
+    function isPlot(uint8 b) internal pure returns (bool) {
+        return b == PLOT;
     }
 
     /// MOVEMENT-BLOCKING affordance — DERIVED from the affordance bits, never
@@ -91,6 +114,9 @@ library TileTable {
     /// 1 = road). Speed 0 with a clear high nibble is the D12 "paint" look —
     /// physics-identical to road.
     function speed(uint8 b) internal pure returns (uint8 s) {
+        if (isPlot(b)) return 1; // L2 step 2b: a PLOT is non-blocking road-speed
+                                 // (its 0xD high nibble must never read as a boost
+                                 // pad); the CONTACT verb, not speed, is its point.
         s = b >> 4;
         if (s == 0) s = 1;
     }

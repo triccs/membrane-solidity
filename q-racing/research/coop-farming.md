@@ -68,6 +68,33 @@ computable off-chain/UI for casual play; on-chain team purses need
 the reward hook). The cooperative-credit experiment runs in sims
 meanwhile and informs the competitive version.
 
+## MEASURED (2026-09-06, L2 step 2b — harvest built on the tables)
+
+The mode is now BUILT on real plots (not the crate proxy): the PLOT tile
+class 0xD0 with a race-local STATE machine + LAZY ripen TIMER (untended
+-CONTACT-> tended -TIMER-> ripe -CONTACT-> harvested), the HARVEST event
+through the generic eventReward seam (TEAM payee), and the EVENT_COUNT
+win condition (team-sum HARVEST at maxTicks). See l2-rules-as-data.md
+"MEASURED (2026-09-06, L2 step 2b)" for the full shape + file:line.
+
+The #41 replication on REAL plots (test/Farm2Sim.t.sol): division of
+labor REPRODUCES — team credit gives clean role-splitting (best rep
+38/40, lane ownership, 100% specialization). Load-bearing qualitative
+result: whenever both pets are productive they own OPPOSITE lanes at
+~100% specialization; the 1-wide dead-end lane structurally forbids the
+pile-up, so the only variance is whether the second pet stays productive
+(co-training collapse, both arms). NUANCE / inversion vs the crate proxy:
+on non-blocking dead-end plots INDIVIDUAL credit is the ROBUST arm and
+TEAM is fragile — the OPPOSITE of #41. Cause is structural: #41's crates
+BLOCKED lanes (pile-up penalty made individual fragile, taught team to
+split); non-blocking plots + no FINISH_ORDER racing pressure (harvest's
+come-back rules racing out) remove the pile-up and surface team credit's
+free-rider tendency instead. The coop-credit hook itself works identically
+on real plots; field geometry decides which failure mode is live. The v1
+scope decision below (individual-credit first, no engine surgery) is thus
+SUPERSEDED: the on-chain reward hook shipped in 2a and harvest is now a
+first-class mode.
+
 ## Deathmatch adjacency (owner ruling recorded)
 
 Damage model, TTK experimental, dodge/parry candidate with tradeoff

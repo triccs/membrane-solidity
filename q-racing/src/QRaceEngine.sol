@@ -194,6 +194,26 @@ contract QRaceEngine {
     /// tile-class table (TileTable.traversable), byte-exact with `b == HURDLE`.
     function isHurdle(uint8 b) internal pure returns (bool) { return TileTable.traversable(b); }
 
+    /// L2 step 2b (research/l2-rules-as-data.md, research/coop-farming.md): the
+    /// CONTACT-affordance row of the default tile-class table (TileTable.isPlot),
+    /// byte 0xD0 — the harvest PLOT. The FIRST tile class with a STATE MACHINE +
+    /// TIMER: untended -CONTACT-> tended -TIMER(mode.ripenTicks)-> ripe -CONTACT->
+    /// harvested (emits an EV_HARVEST event). Non-blocking road (movementBlocking
+    /// is false by construction), so a car drives ONTO it and the CONTACT verb is
+    /// the tend/harvest — no new action. Race-local state lives in Sim.plotState /
+    /// Sim.plotTendTick, seeded once per race exactly as the crate overlay is;
+    /// authored nowhere in existing tracks, so every legacy replay is byte-exact.
+    function isPlot(uint8 b) internal pure returns (bool) { return TileTable.isPlot(b); }
+    // Plot STATE-MACHINE states (Sim.plotState byte per cell). RIPE is DERIVED
+    // (lazy), never stored: a tended plot reads ripe once mode.ripenTicks ticks
+    // have elapsed since plotTendTick (plotStateAt) — no per-tick cell scan, the
+    // crate-overlay discipline (act only on contact/observe).
+    uint8 internal constant P_UNTENDED = 0;
+    uint8 internal constant P_TENDED = 1;
+    uint8 internal constant P_RIPE = 2;
+    uint8 internal constant P_HARVESTED = 3;
+    uint8 internal constant DEFAULT_RIPEN_TICKS = 3; // used when a plot track leaves cfg.ripenTicks 0
+
     /// P3 FIRE (research/p3-staging.md S2, owner 2026-09-05 FINAL): auto-aim
     /// WITHIN THE VISIBILITY CONE. Fire destroys the nearest intact crate within
     /// this many cells across the PRE-move heading axis plus both perpendiculars
@@ -291,6 +311,10 @@ contract QRaceEngine {
         uint16[] dmHits;     // fire hits dealt, per car
         bytes dmAlive;       // 1 = alive at race end, 0 = eliminated, per car
         uint16[] dmOutTick;  // 1-based elimination tick, per car (0 = alive)
+        // L2 step 2b HARVEST readout: per-car harvest tally. Populated only when
+        // the stored race ran EVENT_COUNT; empty otherwise. Off the replay path
+        // (does not touch replayHash/pbp). Read via getLastRaceHarvest.
+        uint16[] harvests;
     }
     mapping(address => LastRace) internal lastRace;
 
@@ -476,6 +500,18 @@ contract QRaceEngine {
         uint8[] histDef;  // per-step copy of defTick; allocated only when
                           // dmHp>0 && hitPenalty!=0. Folded (+/- hitPenalty) into
                           // the step reward in applyQUpdates (defCredit).
+        // L2 step 2b HARVEST (research/coop-farming.md). All zero/empty unless a
+        // plot track arms harvestReward, so every legacy/crate/dm path is byte-
+        // exact. Appended AFTER histDef so every writeSnapshot / cacheFind
+        // assembly offset (all <= 0x2e0) stays valid.
+        bool harvested;      // this tick this car harvested a ripe plot (per-tick,
+                             // reset beside crateSmash). Drives histHarvest; the
+                             // replay bit3 is reused via crateSmash on plot-only
+                             // tracks (writeSnapshot needs no new offset).
+        uint16 harvests;     // cumulative harvests this car made (EVENT_COUNT readout).
+        uint8[] histHarvest; // INDIVIDUAL harvest credit: per-step flag, 1 = this
+                             // car harvested that tick. Allocated only when
+                             // harvestReward != 0; empty (byte-exact) otherwise.
     }
 
     struct RaceCfg {
@@ -565,6 +601,20 @@ contract QRaceEngine {
         // only stun cost is foregone tempo — used to characterize the dodge
         // knife-edge (never-used vs stall). Off any non-dm path.
         bool dmStunNoHist;
+        // L2 step 2b HARVEST (research/coop-farming.md). All additive with zero =
+        // legacy byte-exact (the shipped invariant): a plot-free track never
+        // allocates or reads any of them, and buildMode maps them 1:1 into the
+        // ModeSpec HARVEST rows. harvestReward != 0 arms the plot EVENT_REWARD;
+        // harvestRewardTeam selects the finding-#41 TEAM payee. ripenTicks is the
+        // plot TIMER (0 -> DEFAULT_RIPEN_TICKS). winCond/winEventClass/winEventTeam
+        // expose the EVENT_COUNT WIN-CONDITION selector (winCond == WIN_EVENT_COUNT);
+        // winCond 0 keeps the legacy dm?ELIMINATION:FINISH_ORDER derivation.
+        int16 harvestReward;
+        bool harvestRewardTeam;
+        uint8 ripenTicks;
+        uint8 winCond;        // 0 = auto (legacy); 2 = EVENT_COUNT
+        uint8 winEventClass;  // eventClass tallied under EVENT_COUNT (EV_HARVEST)
+        bool winEventTeam;    // team-sum vs per-car tally under EVENT_COUNT
     }
 
     // ================= L2 MODE SPEC (step 2a: deathmatch as data) =============
@@ -584,8 +634,10 @@ contract QRaceEngine {
     // whether they apply and supplies their params.
     uint8 internal constant WIN_FINISH_ORDER = 0;
     uint8 internal constant WIN_ELIMINATION = 1;
-    uint8 internal constant EV_SMASH = 0; // event class: fire/contact removed a crate
-    uint8 internal constant EV_HIT = 1;   // event class: fire hit a rival car (dm)
+    uint8 internal constant WIN_EVENT_COUNT = 2; // L2 step 2b: most events at maxTicks wins (harvest)
+    uint8 internal constant EV_SMASH = 0;   // event class: fire/contact removed a crate
+    uint8 internal constant EV_HIT = 1;     // event class: fire hit a rival car (dm)
+    uint8 internal constant EV_HARVEST = 2; // L2 step 2b: CONTACT harvested a ripe plot
     uint8 internal constant PAYEE_ACTOR = 0; // reward paid to the acting car only
     uint8 internal constant PAYEE_TEAM = 1;  // reward paid to every car per tick-event
 
@@ -602,6 +654,16 @@ contract QRaceEngine {
         int16 hitPenalty;  // dodge defensive credit (S-DM2). The dodge STATUS
                            // effect (stun) itself stays engine code — the L2
                            // status-effect table is a deferred 5th table (memo).
+        // L2 step 2b HARVEST (research/coop-farming.md). The plot state machine's
+        // TIMER param + its EVENT-REWARD row. amount 0 = DISARMED (no fold, no
+        // allocation) exactly like SMASH/HIT, so a plot-free track is byte-exact.
+        // TEAM payee is the finding-#41 ruling (perfect division of labor).
+        uint8 ripenTicks;                        // TIMER: tended -> ripe delay
+        int16 harvestReward; uint8 harvestPayee; // EV_HARVEST (<- harvestReward/harvestRewardTeam)
+        // WIN-CONDITION extra fields for EVENT_COUNT (win by event tally at
+        // maxTicks). Inert unless winCondition == WIN_EVENT_COUNT.
+        uint8 winEventClass; // which eventClass is tallied (EV_HARVEST for harvest mode)
+        bool winTeamSum;     // true = team-sum tally, false = per-car
     }
 
     /// Derive the per-race ModeSpec from RaceCfg (L2 step 2a). Every value maps
@@ -611,7 +673,16 @@ contract QRaceEngine {
     /// per-cell memory structs; one per-race struct is negligible).
     function buildMode(RaceCfg memory cfg) internal pure returns (ModeSpec memory m) {
         bool dm = cfg.dmHp > 0;
-        m.winCondition = dm ? WIN_ELIMINATION : WIN_FINISH_ORDER;
+        // WIN-CONDITION selector: EVENT_COUNT is explicit (cfg.winCond); otherwise
+        // the legacy derivation (dm -> ELIMINATION, else FINISH_ORDER) is byte-
+        // exact with the pre-2b `cfg.dmHp > 0` check.
+        if (cfg.winCond == WIN_EVENT_COUNT) {
+            m.winCondition = WIN_EVENT_COUNT;
+            m.winEventClass = cfg.winEventClass;
+            m.winTeamSum = cfg.winEventTeam;
+        } else {
+            m.winCondition = dm ? WIN_ELIMINATION : WIN_FINISH_ORDER;
+        }
         m.carHp = cfg.dmHp;
         m.entityFireRow = dm;
         m.smashReward = cfg.crateReward;
@@ -619,6 +690,12 @@ contract QRaceEngine {
         m.hitReward = cfg.hitReward;
         m.hitPayee = PAYEE_ACTOR;
         m.hitPenalty = cfg.hitPenalty;
+        // L2 step 2b HARVEST: the plot TIMER + EVENT_REWARD row, 1:1 from cfg.
+        // ripenTicks defaults only matter on a plot track (else inert); 0 -> a
+        // sane default so a creator that forgets it still gets a playable timer.
+        m.ripenTicks = cfg.ripenTicks == 0 ? DEFAULT_RIPEN_TICKS : cfg.ripenTicks;
+        m.harvestReward = cfg.harvestReward;
+        m.harvestPayee = cfg.harvestRewardTeam ? PAYEE_TEAM : PAYEE_ACTOR;
     }
 
     struct Sim {
@@ -655,6 +732,44 @@ contract QRaceEngine {
         // raw offset (writeSnapshot/shrink operate on named-loaded locals), so
         // this is offset-safe.
         ModeSpec mode;
+        // L2 step 2b PLOT overlay (research/coop-farming.md): the race-local plot
+        // STATE store, one byte per cell (P_UNTENDED/P_TENDED/P_HARVESTED; P_RIPE
+        // is DERIVED, never stored — see plotStateAt). EMPTY (length 0) for plot-
+        // free tracks, which makes every plot code path a no-op and keeps those
+        // replays byte-exact. Seeded by one tile scan in runRace, mutated on
+        // CONTACT; the storage tile grid is NEVER mutated. Fresh per runRace call.
+        bytes plotState;
+        // The TIMER basis: the tick each tended plot was tended, so ripeness is a
+        // lazy read (tick >= plotTendTick + mode.ripenTicks). Same length/lifetime
+        // as plotState; only the P_TENDED entries are meaningful.
+        uint16[] plotTendTick;
+        // TEAM harvest credit only: harvestPerTick[tick] = number of harvests by
+        // ANY car that tick. Empty unless harvestReward != 0 && TEAM payee — the
+        // exact shape of smashPerTick. Step index i in applyQUpdates == tick i.
+        uint16[] harvestPerTick;
+    }
+
+    /// L2 step 2b: the DERIVED plot state at a cell (lazy RIPE, no per-tick scan).
+    /// A P_TENDED plot reads P_RIPE once mode.ripenTicks ticks have elapsed since
+    /// it was tended; every other stored state reads straight through. Only valid
+    /// where plotState is allocated (a plot track) — callers gate on
+    /// plotState.length. This is the plot STATE MACHINE's TIMER transition, read
+    /// on demand exactly where the crate overlay reads intact/smashed on demand.
+    function plotStateAt(Sim memory s, uint256 cell) internal pure returns (uint8) {
+        uint8 raw = uint8(s.plotState[cell]);
+        if (raw == P_TENDED && uint256(s.tick) >= uint256(s.plotTendTick[cell]) + uint256(s.mode.ripenTicks)) {
+            return P_RIPE;
+        }
+        return raw;
+    }
+
+    /// AFFORDANCE predicate for the plot sense: a plot is "actionable" (a valid
+    /// CONTACT target this tick) iff it is untended or ripe — the two states a
+    /// drive-on transitions. This merges the two into ONE affordance-shaped sense
+    /// (like the fire cone senses "fireable in cone", not "crate in cone"), so a
+    /// brain reads "there is farm work ahead", not the plot's identity/state code.
+    function plotActionable(uint8 st) internal pure returns (bool) {
+        return st == P_UNTENDED || st == P_RIPE;
     }
 
     /// D12: the in-race observation — stateHash plus, when cfg.opponentSense,
@@ -676,6 +791,28 @@ contract QRaceEngine {
                 uint256 cell = uint256(int256(ty)) * s.trk.w + uint256(int256(tx));
                 if (isCrate(uint8(s.trk.tiles[cell])) && uint8(s.crateIntact[cell]) == 0) {
                     key = (key & ~(uint32(0xF) << uint32(i * 4))) | (uint32(4) << uint32(i * 4));
+                }
+            }
+        }
+        // L2 step 2b PLOT SENSE (research/coop-farming.md, l2-rules-as-data.md).
+        // An actionable plot (untended or ripe) ahead lights flag 7 in the SAME
+        // 4-directional route channel crates/walls use — no NN ext column spent
+        // (verb-frontier budget: one flag-alphabet value, 7, in the existing
+        // channel). A plot observes as road otherwise (speed row -> flag 4), so
+        // this is the ONLY plot signal a tabular brain gets, and it is affordance-
+        // shaped: "farm work ahead", not the plot's identity. Runs for every
+        // observer; no-op (skipped) on plot-free tracks. Placed after the crate
+        // flip and BEFORE the opponent overlay so a rival ON a plot still wins the
+        // cell (flag 5), matching the crate-then-opponent priority.
+        if (s.plotState.length != 0) {
+            for (uint256 i; i < 4; i++) {
+                (int32 dx, int32 dy) = dirDelta(i);
+                int32 tx = car.x + dx * int32(uint32(car.speed));
+                int32 ty = car.y + dy * int32(uint32(car.speed));
+                if (!inBounds(s.trk, tx, ty)) continue;
+                uint256 cell = uint256(int256(ty)) * s.trk.w + uint256(int256(tx));
+                if (isPlot(uint8(s.trk.tiles[cell])) && plotActionable(plotStateAt(s, cell))) {
+                    key = (key & ~(uint32(0xF) << uint32(i * 4))) | (uint32(7) << uint32(i * 4));
                 }
             }
         }
@@ -718,7 +855,10 @@ contract QRaceEngine {
                     // specific NN sense columns are S2 scope, not added here.
                     // P3: a hurdle is wall-like — skip it too (its 0xE speed
                     // nibble must never leak into a tile-speed bucket).
-                    if (!isCrate(b) && !isHurdle(b) && !TileTable.isWall(b)) {
+                    // L2 step 2b: a plot is road-speed (speed row -> 1) so it would
+                    // emit bucket 0 anyway; skip it explicitly so its 0xD nibble
+                    // can never leak and its signal stays the dedicated plot sense.
+                    if (!isCrate(b) && !isHurdle(b) && !isPlot(b) && !TileTable.isWall(b)) {
                         uint32 sp = tileSpeed(b); // 1..15
                         ext |= (sp >= 4 ? 3 : sp - 1) << uint32(i * 2);
                     }
@@ -1302,8 +1442,13 @@ contract QRaceEngine {
         }
     }
 
-    /// contract.rs:1413-1475 (damage tiles inert, matching the Rust TODO)
-    function applyTileEffects(Car memory car, Trk memory t, int32 nx, int32 ny) internal pure {
+    /// contract.rs:1413-1475 (damage tiles inert, matching the Rust TODO).
+    /// `noFinish` (L2 step 2b): under the EVENT_COUNT win condition (harvest mode)
+    /// a "finish" tile is only a BFS/progress anchor, NOT a racing goal — reaching
+    /// it must not freeze the car (it would stop farming). Passed as
+    /// winCondition == WIN_EVENT_COUNT from the one call site; false on every
+    /// FINISH_ORDER / ELIMINATION path, so that behavior is byte-exact.
+    function applyTileEffects(Car memory car, Trk memory t, int32 nx, int32 ny, bool noFinish) internal pure {
         uint8 b = tileByte(t, nx, ny);
         car.x = nx; car.y = ny;
         car.steps++;
@@ -1311,7 +1456,7 @@ contract QRaceEngine {
         // crates block entry, see simulateTick). A smashed crate is speed-1 road
         // with no finish/sticky bits.
         car.speed = isCrate(b) ? 1 : tileSpeed(b);
-        if (TileTable.isFinish(b)) car.finished = true;
+        if (!noFinish && TileTable.isFinish(b)) car.finished = true;
         if (TileTable.isSticky(b)) car.stuck = true;
     }
 
@@ -1571,6 +1716,7 @@ contract QRaceEngine {
             Car memory car = s.cars[i];
             car.hitWall = false; // reset_car_state_for_tick
             car.crateSmash = false;
+            car.harvested = false; // L2 step 2b per-tick harvest flag
             car.hitDealt = false; // deathmatch per-tick fire-hit flag
             car.dmDodge = false;  // S-DM2 per-tick dodge flag
             car.defTick = 0;      // S-DM2 per-tick defensive-credit code
@@ -1783,6 +1929,36 @@ contract QRaceEngine {
             // tile effect, no steps++. dmOut only set in dmMode -> legacy exact.
             if (car.finished || car.dmOut) continue;
             bool hitWall = !wasStuck[i] && hwA[i];
+            // L2 step 2b PLOT CONTACT (research/coop-farming.md): the plot STATE
+            // MACHINE's CONTACT transitions, applied when a car ENTERS a plot cell
+            // (position changed — a camped car does not re-trigger, so the ripen
+            // TIMER forces routing away and back). Non-blocking, so unlike the
+            // crate contact-smash the move is NOT reverted; the car lands on the
+            // plot. Read against tick-start plot state (plotStateAt): tended is set
+            // this tick with tendTick, ripe is derived from a PRIOR tend, and at
+            // most one car lands per cell (collisions resolved), so this is order-
+            // independent across cars. No-op on plot-free tracks (plotState empty).
+            if (s.plotState.length != 0 && (nxA[i] != car.x || nyA[i] != car.y)) {
+                uint256 pcell = uint256(int256(nyA[i])) * s.trk.w + uint256(int256(nxA[i]));
+                if (isPlot(uint8(s.trk.tiles[pcell]))) {
+                    uint8 pst = plotStateAt(s, pcell);
+                    if (pst == P_UNTENDED) {
+                        s.plotState[pcell] = bytes1(P_TENDED);      // CONTACT: untended -> tended
+                        s.plotTendTick[pcell] = s.tick;             // start the ripen TIMER
+                    } else if (pst == P_RIPE) {
+                        s.plotState[pcell] = bytes1(P_HARVESTED);   // CONTACT: ripe -> harvested
+                        car.harvested = true;                       // -> histHarvest (individual credit)
+                        car.harvests++;                             // cumulative (EVENT_COUNT readout)
+                        // Reuse the crate replay bit3 for the HARVEST event on a
+                        // plot-only track (writeSnapshot needs no new offset; a
+                        // harvest track has no crate smashes, so bit3 == harvest).
+                        if (s.crateIntact.length == 0) car.crateSmash = true;
+                        // TEAM harvest credit: count this tick's harvests (no-op
+                        // unless the TEAM payee armed harvestPerTick).
+                        if (s.harvestPerTick.length != 0) s.harvestPerTick[s.tick]++;
+                    }
+                }
+            }
             // S-DM2 knife-edge knob: when dmStunNoHist, a stun tick records NO
             // history (the dodge column is not back-pressed by the hit taken while
             // stunned). Default (false) records it as a dodge step. Only ever true
@@ -1809,10 +1985,14 @@ contract QRaceEngine {
                 // S-DM2 defensive credit: 1 = took a hit, 2 = dodged one. Only
                 // allocated when dmHp>0 && hitPenalty!=0, so no-op elsewhere.
                 if (car.histDef.length != 0) car.histDef[car.histLen] = car.defTick;
+                // L2 step 2b INDIVIDUAL harvest credit: record whether THIS car
+                // harvested this tick. histHarvest is only allocated when
+                // harvestReward != 0, so this no-ops on every other path.
+                if (car.histHarvest.length != 0) car.histHarvest[car.histLen] = car.harvested ? 1 : 0;
                 car.histLen++;
             }
             car.hitWall = hitWall;
-            applyTileEffects(car, s.trk, nxA[i], nyA[i]);
+            applyTileEffects(car, s.trk, nxA[i], nyA[i], s.mode.winCondition == WIN_EVENT_COUNT);
             if (wasStuck[i]) car.stuck = false; // skip exactly one turn
         }
     }
@@ -1834,6 +2014,28 @@ contract QRaceEngine {
         uint32[] memory tie = new uint32[](n);
         for (uint256 i; i < n; i++) {
             tie[i] = pseudoRandom(mixSeed(s.cfg.seed, uint32(s.cars[i].id)), 1024);
+        }
+        // L2 step 2b: EVENT_COUNT ranks by the tallied event (harvests) DESC, tie
+        // by the same seeded PRNG. No existing test uses EVENT_COUNT, so the
+        // FINISH_ORDER / ELIMINATION ordering below is byte-exact. (Team-sum is a
+        // scoring interpretation over these per-car counts; a first-class teams[]
+        // split is the reserved CAR/ENTITY PARAMS table, out of 2b scope.)
+        if (s.mode.winCondition == WIN_EVENT_COUNT) {
+            uint256 f;
+            for (uint256 i; i < n; i++) {
+                uint256 p = f;
+                while (p > 0) {
+                    uint256 q = order[p - 1];
+                    bool goesAfter = s.cars[q].harvests < s.cars[i].harvests
+                        || (s.cars[q].harvests == s.cars[i].harvests && tie[q] > tie[i]);
+                    if (!goesAfter) break;
+                    order[p] = order[p - 1];
+                    p--;
+                }
+                order[p] = uint8(i);
+                f++;
+            }
+            return order;
         }
         uint256 filled;
         // finished: steps asc, then tie asc
@@ -1925,12 +2127,17 @@ contract QRaceEngine {
     /// i == tick i for every still-racing car, so smashPerTick[i] aligns.
     /// Byte-exact with the old smashCredit(EV_SMASH) / hitCredit(EV_HIT).
     function eventReward(Sim memory s, Car memory car, uint256 i, uint8 ev) internal pure returns (int256) {
-        int256 amt; uint8 payee; uint8[] memory hist;
-        if (ev == EV_SMASH) { amt = int256(s.mode.smashReward); payee = s.mode.smashPayee; hist = car.histCrate; }
-        else { amt = int256(s.mode.hitReward); payee = s.mode.hitPayee; hist = car.histHit; }
+        int256 amt; uint8 payee; uint8[] memory hist; uint16[] memory team;
+        if (ev == EV_SMASH) {
+            amt = int256(s.mode.smashReward); payee = s.mode.smashPayee; hist = car.histCrate; team = s.smashPerTick;
+        } else if (ev == EV_HIT) {
+            amt = int256(s.mode.hitReward); payee = s.mode.hitPayee; hist = car.histHit; // team stays empty (ACTOR-only)
+        } else { // EV_HARVEST (L2 step 2b): plot harvest credit, TEAM per finding #41
+            amt = int256(s.mode.harvestReward); payee = s.mode.harvestPayee; hist = car.histHarvest; team = s.harvestPerTick;
+        }
         if (amt == 0) return 0;
         if (payee == PAYEE_TEAM) {
-            return i < s.smashPerTick.length ? amt * int256(uint256(s.smashPerTick[i])) : int256(0);
+            return i < team.length ? amt * int256(uint256(team[i])) : int256(0);
         }
         return (i < hist.length && hist[i] != 0) ? amt : int256(0);
     }
@@ -2003,9 +2210,10 @@ contract QRaceEngine {
                             : car.histTile[i - 1];
                         reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall, i, len);
                     }
-                    reward += eventReward(s, car, i, EV_SMASH); // race-scoped crate credit
-                    reward += eventReward(s, car, i, EV_HIT);   // deathmatch hit credit
-                    reward += defCredit(car, s.mode, i);        // S-DM2 dodge/took-hit credit
+                    reward += eventReward(s, car, i, EV_SMASH);   // race-scoped crate credit
+                    reward += eventReward(s, car, i, EV_HIT);     // deathmatch hit credit
+                    reward += eventReward(s, car, i, EV_HARVEST); // L2 step 2b plot harvest credit
+                    reward += defCredit(car, s.mode, i);          // S-DM2 dodge/took-hit credit
                     uint256[] memory active = QBrainLib.activeFrom(car.histHash[i], car.histExt[i]);
                     uint256[] memory nextActive =
                         terminal ? noNext : QBrainLib.activeFrom(car.histHash[i + 1], car.histExt[i + 1]);
@@ -2030,8 +2238,9 @@ contract QRaceEngine {
                     ? uint16(uint256(int256(car.y)) * s.trk.w + uint256(int256(car.x))) // mirrors contract.rs:2010-2013 (final tile)
                     : car.histTile[i - 1];
                 int256 reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall, i, len);
-                reward += eventReward(s, car, i, EV_SMASH); // race-scoped crate credit
-                reward += eventReward(s, car, i, EV_HIT);   // deathmatch hit credit
+                reward += eventReward(s, car, i, EV_SMASH);   // race-scoped crate credit
+                reward += eventReward(s, car, i, EV_HIT);     // deathmatch hit credit
+                reward += eventReward(s, car, i, EV_HARVEST); // L2 step 2b plot harvest credit
 
                 uint256 wcur = qTable[car.id][hash]; // Lever 2: single SLOAD (value + seen)
                 int8[4] memory q = (wcur & Q_SEEN_BIT != 0) ? _unpackQ(wcur) : emptyQ(); // storage-first (contract.rs:2022)
@@ -2094,15 +2303,31 @@ contract QRaceEngine {
         // has a crate, so crate-free races pay one O(cells) scan and nothing
         // else — every crate path keys off crateIntact.length and no-ops. The
         // overlay is Sim-memory, so crates reset every race.
+        // L2 step 2b: ONE O(cells) scan detects BOTH class overlays (crate + plot)
+        // so a plot-free / crate-free race still pays only a SINGLE full-grid pass
+        // — merging the plot detection into the crate scan keeps the per-race scan
+        // cost flat vs step 2a (a separate plot pass would double it). crateIntact
+        // is allocated+seeded (1=intact) only when a crate exists; plotState (all
+        // P_UNTENDED) + plotTendTick only when a plot exists. Every crate/plot path
+        // keys off crateIntact.length / plotState.length, so the empty case no-ops.
         {
             bytes memory tiles = s.trk.tiles;
             uint256 tn = tiles.length;
             bool hasCrate;
-            for (uint256 i; i < tn; i++) { if (isCrate(uint8(tiles[i]))) { hasCrate = true; break; } }
+            bool hasPlot;
+            for (uint256 i; i < tn; i++) {
+                uint8 b = uint8(tiles[i]);
+                if (isCrate(b)) hasCrate = true;
+                else if (isPlot(b)) hasPlot = true;
+            }
             if (hasCrate) {
                 bytes memory ov = new bytes(tn);
                 for (uint256 i; i < tn; i++) { if (isCrate(uint8(tiles[i]))) ov[i] = 0x01; }
                 s.crateIntact = ov;
+            }
+            if (hasPlot) {
+                s.plotState = new bytes(tn);            // all P_UNTENDED
+                s.plotTendTick = new uint16[](tn);
             }
         }
 
@@ -2150,6 +2375,9 @@ contract QRaceEngine {
             // INDIVIDUAL crate credit history (see Car.histCrate): only when the
             // EV_SMASH reward is armed, so the legacy path allocates nothing.
             if (s.mode.smashReward != 0) car.histCrate = new uint8[](s.cfg.maxTicks);
+            // L2 step 2b INDIVIDUAL harvest credit history: only when the
+            // EV_HARVEST reward is armed (plot track), else nothing allocated.
+            if (s.mode.harvestReward != 0) car.histHarvest = new uint8[](s.cfg.maxTicks);
             car.cacheHash = new uint32[](s.cfg.maxTicks * 2);
             car.cacheQ = new int8[4][](s.cfg.maxTicks * 2);
             car.rpsLastOpp = s.cfg.duelGame == 1 ? 8 : 3;   // no duel history yet (D17: Blotto start state is 8)
@@ -2188,6 +2416,11 @@ contract QRaceEngine {
         if (s.mode.smashReward != 0 && s.mode.smashPayee == PAYEE_TEAM) {
             s.smashPerTick = new uint16[](uint256(s.cfg.maxTicks) + 1);
         }
+        // L2 step 2b TEAM harvest counter (see Sim.harvestPerTick): only when the
+        // EV_HARVEST reward is armed AND its payee is TEAM (the finding-#41 mode).
+        if (s.mode.harvestReward != 0 && s.mode.harvestPayee == PAYEE_TEAM) {
+            s.harvestPerTick = new uint16[](uint256(s.cfg.maxTicks) + 1);
+        }
         writeSnapshot(s);
 
         // WIN-CONDITION termination: the race ends when every car is done. Under
@@ -2196,10 +2429,14 @@ contract QRaceEngine {
         // because dmOut can only ever be set under ELIMINATION (the fire pass is
         // entityFireRow-gated), so the `elim &&` term never changes the result.
         bool elim = s.mode.winCondition == WIN_ELIMINATION;
+        // L2 step 2b: EVENT_COUNT (harvest) runs the FULL maxTicks — the winner is
+        // the event tally at the limit, so an early all-finished break would cut
+        // farming short. Every FINISH_ORDER / ELIMINATION path is untouched.
+        bool eventCount = s.mode.winCondition == WIN_EVENT_COUNT;
         while (s.tick < s.cfg.maxTicks) {
             bool allDone = true;
             for (uint256 i; i < n; i++) if (!s.cars[i].finished && !(elim && s.cars[i].dmOut)) { allDone = false; break; }
-            if (allDone) break;
+            if (allDone && !eventCount) break;
             simulateTick(s);
             s.tick++;
             writeSnapshot(s);
@@ -2252,6 +2489,14 @@ contract QRaceEngine {
             lr.dmHits = hitsArr;
             lr.dmAlive = aliveArr;
             lr.dmOutTick = outArr;
+        }
+        // L2 step 2b HARVEST readout: per-car harvest tally, only for EVENT_COUNT
+        // races. Off the replay/pbp path, so replayHash is unaffected and every
+        // other win condition skips it.
+        if (s.mode.winCondition == WIN_EVENT_COUNT) {
+            uint16[] memory harvArr = new uint16[](n);
+            for (uint256 i; i < n; i++) harvArr[i] = s.cars[i].harvests;
+            lr.harvests = harvArr;
         }
     }
 
@@ -2310,6 +2555,12 @@ contract QRaceEngine {
     {
         LastRace storage lr = lastRace[player];
         return (lr.dmHits, lr.dmAlive, lr.dmOutTick);
+    }
+
+    /// L2 step 2b HARVEST readout: per-car harvest tally for the stored race.
+    /// Empty unless the stored race ran EVENT_COUNT (cfg.winCond == WIN_EVENT_COUNT).
+    function getLastRaceHarvest(address player) external view returns (uint16[] memory harvests) {
+        return lastRace[player].harvests;
     }
 
     /// Port of the Rust `ResetQ { car_id }` handler (contract.rs:282-296):

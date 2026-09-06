@@ -402,3 +402,143 @@ it is INTERNAL, per-race, and derived, so a cross-file library would
 add via_ir inlining surprises for zero gain at this step. When creator
 registration lands (step 4) and modes become externally-supplied data,
 this is the struct that graduates into the WorldRegistry-facing table.
+
+## MEASURED (2026-09-06, L2 step 2b — harvest on the tables): the FIRST
+## tile class with a STATE MACHINE + TIMER, and the EVENT_COUNT win
+## condition — real plots, byte-exact legacy, division of labor reproduced
+
+Migration plan v2 step 2 is COMPLETE. Deathmatch became config in 2a;
+harvest is now built ON the tables too — the PLOT tile class carries the
+states[]/transitions + timerClass columns the step-1 memo reserved, the
+HARVEST event routes through the 2a generic eventReward seam, and the
+EVENT_COUNT win condition ships. Scope was 2b only: creator registration
+(step 4) is untouched; RaceCfg stays additive (zero-value = byte-exact).
+
+(1) THE PLOT ROW + OVERLAY + TIMER. The default tile-class table gains a
+CONTACT class: PLOT byte 0xD0 (TileTable.sol:44, isPlot :64). Same
+encoding family as CRATE/HURDLE (all flag bits clear, unused speed
+nibble), authored nowhere in existing tracks -> byte-exact. It is
+NON-BLOCKING by construction (movementBlocking(0xD0) already false:
+F_WALL clear, not traversable), so the BFS treats it as passable with NO
+TrackManager change (same as crates). The SPEED row special-cases it to
+road (TileTable.speed :93 returns 1 for a plot, so its 0xD nibble never
+reads as a boost pad and applyTileEffects lands it at speed 1). The race-
+local STATE overlay extends the crate-overlay pattern (QRaceEngine.Sim:
+plotState bytes + plotTendTick uint16[], seeded by ONE tile scan MERGED
+into the crate scan in runRace so a plot-free race still pays a single
+grid pass). States: untended(0)/tended(1)/ripe(2)/harvested(3). The
+TIMER is LAZY — RIPE is DERIVED, never stored: plotStateAt (QRaceEngine.
+sol) reads a tended plot as ripe once mode.ripenTicks ticks have elapsed
+since plotTendTick, so there is NO per-tick cell scan (the crate-overlay
+discipline: act only on contact/observe). Transitions: (CONTACT,
+untended)->tended (records tendTick); tended -TIMER-> ripe (lazy);
+(CONTACT, ripe)->harvested (emits EV_HARVEST). CONTACT fires on ENTRY
+only (position changed) in the simulateTick apply loop — a camped car
+does NOT re-trigger, so the ripen delay forces routing away and back.
+Non-blocking, so unlike the crate contact-smash the move is not reverted.
+
+(2) THE HARVEST EVENT + EVENT_COUNT WIN CONDITION. HARVEST is a new
+eventClass EV_HARVEST=2 keyed into the 2a eventReward seam (QRaceEngine.
+eventReward): TEAM payee per the finding-#41 ruling, amount from
+mode.harvestReward, TEAM basis Sim.harvestPerTick[tick] (the exact shape
+of smashPerTick), ACTOR basis Car.histHarvest. Folded in BOTH reward
+loops (NN + tabular) beside EV_SMASH/EV_HIT; amount 0 is the DISARMED
+early-out (no fold, no allocation) so a plot-free race is byte-exact. The
+WIN-CONDITION table gains WIN_EVENT_COUNT=2 (ModeSpec.winCondition +
+winEventClass/winTeamSum): the race runs the FULL maxTicks (no all-done
+early break) and the winner is the event tally at the limit (rankCars
+EVENT_COUNT branch ranks by Car.harvests desc; getLastRaceHarvest
+readout). Under EVENT_COUNT a finish tile is a BFS/progress ANCHOR only,
+NOT a racing goal (applyTileEffects gains a noFinish param = winCondition
+== WIN_EVENT_COUNT, so a pet never freezes on it and farms the clock) —
+harvest's tend+come-back cycle is intrinsically incompatible with one-way
+FINISH_ORDER racing, so EVENT_COUNT is the natural win condition for it.
+FINISH_ORDER content stays byte-exact: no existing track authors a plot,
+every plot/harvest path is gated on plotState.length / harvestReward, and
+rankCars/applyTileEffects branches are dead unless winCondition changes.
+
+(3) THE SENSE BINDING + BUDGET SPEND. Plots ride the SAME 4-directional
+route channel crates/walls use (raceStateHash): an actionable plot ahead
+lights flag value 7. "Actionable" is AFFORDANCE-shaped — untended OR ripe
+(the two CONTACT-transitionable states) merged into one sense
+(plotActionable), exactly as the fire cone senses say "fireable in cone"
+not "crate in cone"; a tended-unripe or harvested plot reads as plain
+road (flag 4). BUDGET SPEND: ZERO NN ext columns (the ~6 reserved verb-
+frontier sense cols are untouched) — the cost is ONE flag-alphabet value
+(7, previously unused; the alphabet was 0..6) in the EXISTING channel.
+This is the faithful analog of #41's crate proxy, which used the same
+tabular route channel (intact crate = wall flag 0, smashed = road flag 4);
+the plot sense is the same channel, one new value, and a farm-trained (or
+future certified) tabular brain sees plots through the observation stream
+it already reads. (nnObserve also excludes plots from the tierA tile-speed
+bucket for robustness, though a plot's road speed already emitted 0.)
+
+(4) THE #41 REPLICATION ON REAL PLOTS (test/Farm2Sim.t.sol, sims profile,
+budget 2400, ticks 30, ripen 2, harvestReward 25; 10 plots in two 1-wide
+wall-bounded dead-end lanes off a top corridor, no idle bay; 2 co-trained
+tabular pets; harvests decoded from replay bit3, lane by x). The crate
+PROXY is gone — these are real plots with the full tend->ripen->harvest
+cycle. Results (max 40 = 10 plots x 4 eval races; ownership = both pets
+productive AND opposite dominant lanes; spec = harvests in each pet's own
+lane):
+
+| Arm | rep | totalHarvests | ownership | specialization |
+|---|---|---|---|---|
+| A INDIV | 0 | 38/40 | YES | 38/38 (100%) |
+| A INDIV | 1 | 40/40 | YES | 40/40 (100%) |
+| B TEAM  | 0 | 23/40 | no  | 20/23 |
+| B TEAM  | 1 | 38/40 | YES | 38/38 (100%) |
+
+VERDICT: division of labor is REPRODUCED on the real plot machinery —
+TEAM credit gives clean role-splitting (rep1: 38/40, lane ownership, 100%
+specialization). The load-bearing qualitative result is STRONGER than a
+single arm: whenever both pets are productive, specialization is ~100%
+and they own OPPOSITE lanes — the 1-wide dead-end lane STRUCTURALLY
+forbids the both-in-one-lane pile-up, so there is no "pile-up" failure
+mode at all; the only variance is whether the second pet stays productive
+(a co-training-collapse artifact that hits BOTH arms, e.g. TEAM rep0's
+23/40 and INDIV was clean only because direct credit resists it better).
+
+INVERSION vs the crate proxy (a real finding, not a regression): #41
+found TEAM strong / INDIVIDUAL fragile (pile-up). On real plots INDIVIDUAL
+is the ROBUST arm and TEAM is the fragile one. The cause is structural,
+not a credit-model change: #41's crates BLOCKED the lane, so two pets on
+one lane QUEUED (visible pile-up penalty) — that penalty is what made
+individual fragile and taught team to split. Non-blocking dead-end plot
+lanes remove the pile-up entirely (collisions already keep one pet per
+1-wide lane), so individual credit is clean; and without FINISH_ORDER
+racing pressure (which harvest's come-back rules out) team credit's
+free-rider tendency surfaces as the second pet occasionally atrophying.
+NET: the coop-credit hook works identically on real plots; the field
+geometry, not the credit rule, decides which failure mode is live.
+
+(5) GAS (stash-swap, sum of the 30 Diff+Crates+Kind3 tests, same seeds):
+2,096,295,449 -> 2,110,081,084 = +0.66%. Higher than step 1 (+0.03%) /
+2a (+0.023%) because 2b is a FEATURE, not a pure refactor: the cost is the
+third per-step eventReward (EV_HARVEST) fold in the reward loops plus the
+per-tick plotState.length gate on the hot training path (raceStateHash /
+apply loop), amplified by the ~960M-gas kind-3 promote sweeps. The plot
+tile scan was MERGED into the existing crate scan (one grid pass, not two)
+— a naive separate scan measured +0.72%; the merge recovered ~1.4M gas.
+NB the baseline 2,096,295,449 equals the 2a "after" total verbatim, so the
+method matches step 1/2a exactly.
+
+(6) BYTE-EXACTNESS / FULL SUITE: full default suite 254/254 green (41
+suites, 0 failed, 0 skipped) on the final tree. No default-suite test
+authors a plot, so every plot/harvest/EVENT_COUNT branch is dead there
+and the behavioral suite (Crates/Kind3 assert concrete outcomes) is
+unchanged; the Diff trace test's gas is run-to-run identical. Farm2Sim is
+a *Sim research harness (excluded from default, included in sims) — the
+filename deliberately ends "Sim.t.sol" (a "FarmSim2" name would NOT match
+the `test/*Sim.t.sol` glob and would leak the 25-billion-gas sim into the
+default regression suite; caught and fixed during this pass).
+
+ARCHITECTURE NOTE: the plot STATE overlay + LAZY timer live in the engine
+(race-local, replay-self-contained), exactly as the crate overlay does —
+the step-1 memo's reserved states[]/transitions/timerClass columns are
+realized as engine-truth race state, NOT table data, because they are the
+per-race MUTABLE store the (immutable) tile-class row points at. When
+creator registration lands (step 4), the PLOT row's {ripenTicks, event,
+transition set} graduate into the WorldRegistry-facing table; the overlay
+machinery stays engine truth (the crate/plot pattern is the store, the
+table is the schema).
