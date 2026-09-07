@@ -436,7 +436,17 @@ question entirely.
 ≈ `declaredApr` — near-deterministic rather than a noisy quotient — so discovery
 reads a stable number by construction.
 
-#### ⚠ CONFLICT with R11, which merged today (`ce5d3413` / `a7c8d72f`)
+#### ✅ RETRACTED — the "FORGIVEN state" below was my error (owner caught it)
+
+**There is no over-pull, so no forgiven state exists.** `min(aprAmount, gain)`
+already caps the payment at what was earned; the cap binding is the rule working,
+not a shortfall. The only shortfall cause remains R11's original one — the gain
+existed but the vault could not move it (illiquidity) — which is arrears.
+Arrears also cannot violate requirement (2): each period's intended is ≤ that
+period's gain, so **cumulative paid ≤ cumulative earned** however long arrears
+carry. **R11 as merged (`ce5d3413`) is CORRECT and needs no change.**
+
+#### ~~CONFLICT with R11~~ — SPURIOUS, retained only so it is not re-derived
 
 R11's arrears ledger treats **any** shortfall as owed. Under APR-denomination
 there are two shortfall causes and they must be distinguished, or cumulative
@@ -462,6 +472,53 @@ payment exceeds yield and requirement (2) breaks:
    lender-heavy curator wants `a` high and can exit the floor set by raising its
    rate. Cheap because the defining set is thin by construction. **Distinct from
    R15** (that is the denominator; this is set composition). Needs its own pass.
+
+### OWNER RULINGS 2026-09-06 (late) — CS-3 v2 is NOT RATIFIED
+
+Owner: *"I'm not certain I signed off on the CS-3 v2 mechanism bc it likely
+changes with these other points."* **Correct — he did not.** Earlier answers on
+individual sub-questions were not sign-off on the whole; the memo was written as
+though they were. `docs/CARRY-SPINE-OFFSET-DESIGN.md` now carries a NOT RATIFIED
+banner. Four rulings below change it materially and are **not yet folded in**.
+
+**T1 — the 30-day trailing window is DELETED, not shortened.** Owner: *"the vault
+which is paying the rate to the protocol shouldn't be smoothed, only the direct
+debt costs should be smoothed."* Correct, and it falls out of the APR rule: the
+window exists ONLY to convert lumpy payment events into a rate. Make the payment
+time-proportional and `realizedRate ≡ declaredApr` — there is nothing left to
+smooth. `PAYMENT_WINDOW_S` / the 30-slot ring buffer
+(`CuratorRegistry.sol:146-149`) becomes dead surface. Smoothing survives on the
+**borrower side only** (`Cdp._refreshAdaptiveRate`, `Cdp.sol:4309-4325`).
+Kills volatility source #1 at the root rather than lagging it.
+
+**T2 — `avoidanceRate` = depth-weighted average of the cheapest X% of AUM**,
+replacing the lowest-non-empty-bucket mean + `MIN_AUM_DISCOVERY_BPS` 3% dust
+floor (`_refreshAvoidanceRate`, `:802-834`, `:143`). Same construction an order
+book uses for VWAP-to-depth. Removes the bucket-boundary cliff and the dust
+threshold, and **makes R16 expensive**: to move the rate you must control X% of
+AUM, not squeeze a dust vault into a thin bucket. Kills volatility source #2.
+New param: X.
+
+**T3 — 🔴 AUM MUST NOT BE SELF-REPORTED. Derive it from protocol-observed
+flows.** Owner: *"we should be able to track the assets that were sent to the
+vault alongside any shortfalls… if we just force all deployment/curator vault
+allocations to go through our mint flow we can track that as well since the
+self-reporting of AUM was raising its own problems."* This is the strongest item
+in the session and it **supersedes R13-as-the-fix**: capping AUM bounds it from
+ABOVE, and the paying direction is the FLOOR. A tracked-flow ledger
+(`trackedAum[vault]` ++ on observed inflow, −− on observed outflow/shortfall,
+never written by the vault) removes `setAum` (`:533-543`) and the spot
+`totalAssets()` read entirely, so the dTRINITY / Makina / Cream primitives have
+nothing to grip. `drawnOf` (`Transmuter.sol:526,:1959`) already supplies the
+transmuter leg. Implied rule = the containment rule generalized: **capital that
+did not enter through a tracked path does not count.** Larger architectural
+change than anything currently in the memo. **Closes R15 at the root.**
+
+**T4 — APR-denominated payment (see the ruling section above), with the FORGIVEN
+state retracted.**
+
+**Still undecided:** `κ` (usage cap), X (the depth percentage), `declaredApr`
+bounds, and whether the base avoidance rate remains an absolute floor.
 
 ### Findings index (`docs/redteam/`)
 

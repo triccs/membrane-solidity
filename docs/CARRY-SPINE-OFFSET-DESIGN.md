@@ -5,6 +5,22 @@ membrane-solidity (`docs/carry-spine-risk-review`)
 **Scope:** how deployed debt earns a reduced rate permissionlessly, without
 ruining avoidance-rate discovery, and without granting free perpetual leverage.
 
+> ## ⚠ NOT RATIFIED — do not build
+>
+> The owner has **not** signed off on this mechanism (stated 2026-09-06). Earlier
+> answers on individual sub-questions were not sign-off on the whole, and the
+> memo was written as though they were. Four later rulings change it materially
+> and are NOT yet folded in — see `AGENT_BOARD.md`:
+> 1. **APR-denominated curator payment** — `min(declaredApr·AUM·Δt/YEAR, gain)`.
+> 2. **The 30-day trailing window is DELETED**, not shortened: with a
+>    time-proportional payment, `realizedRate ≡ declaredApr`. Smoothing survives
+>    only on the borrower side (`Cdp._refreshAdaptiveRate`).
+> 3. **`avoidanceRate` = depth-weighted average of the cheapest X% of AUM**,
+>    replacing the lowest-bucket mean + 3% dust floor.
+> 4. **AUM must NOT be self-reported** — derive it from protocol-observed flows.
+>    This supersedes R13-as-the-fix and is a larger architectural change than
+>    anything below.
+
 **This is a memo only. No contract was written.** Diffs are PROPOSALS.
 
 **v1 is withdrawn.** It proposed redemption-tested coverage; the owner broke it
