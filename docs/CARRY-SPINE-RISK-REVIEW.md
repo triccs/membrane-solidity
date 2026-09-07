@@ -113,10 +113,17 @@ NOT bind in the normal solvent case (shares were burned correctly, so claim
 tracks true value ≥ inflated principal ⇒ principal leg passes the inflation
 through). Worst case: principal overstated by 5% of the recalled amount —
 coverage errs on the FREE side, violating CS-1's charge-side principle.
-**Fix: `_reducePrincipal(user, fromBuffer + valueSpent)`.** N1: regression
-(recall at nonzero utilization fee, assert principal reduced by pre-fee value) +
-class detector (property: after any recall, principal reduction ≥ value spent) +
-wired in forge test.
+**Fix SHIPPED (2026-09-06): `_reducePrincipal(user, valueSpent)`** on branch
+`fix/carry-spine-recall-principal` (`dc403c02`; R12 removal `bde0cc95`). NOTE:
+the ledger's original formula `fromBuffer + valueSpent` was WRONG — `valueSpent`
+is initialized to `fromBuffer` at `DeploymentVaultBase.sol:505` and already
+includes it; the original form would double-count the buffer (spot-check
+verified). N1 artifacts shipped in `test/CarryCoverage.t.sol`: instance
+regression `test_recall_usdcVault_reducesPrincipalByPreFeeValue` + fuzz class
+detector `testFuzz_recall_principalReductionCoversValueSpent` (256 runs), both
+plain-forge-test wired; pre-fix RED captured in the commit body (997.5 CDT
+principal inflation on a ~99,750 recall at 1% fee). Full suite on the fix
+branch: 3698 passed / 0 failed / 3 skipped; selector gate PASS.
 
 ## R4 — HARDEN proposed (awaiting owner confirm): wrapper auto-poke
 
@@ -173,12 +180,18 @@ No production site reads `depositPrincipal` outside `coverageOf`'s min gate;
 `Cdp.sol:4103` consumes only `coverageOf`. Dust-with-zero-shares is inert
 (claim=0 binds). Only cost-basis ledger in the codebase.
 
-## R10 — PENDING (gas snapshot queued behind the baseline suite run)
+## R10 — ACCEPT (measured 2026-09-06)
 
-Structural bound already known: ≤ 3 venues (`MAX_DEPLOYMENT_VENUES_PER_POSITION`,
-`Cdp.sol:179`) × 2 gas-capped external calls; hostile venues burn only their
-registrant's gas (self-inflicted). Measure `forge snapshot` deltas on
-borrow/repay/liquidate before merge.
+Non-participants pay ~nothing: the only external calls (`factory.canonicalVenue`
+`Cdp.sol:4093`, `venue.coverageOf` `:4098`) sit inside the loop over
+`p.deployedTo` (`:4090`) — empty array ⇒ zero iterations; overhead is two
+SLOADs, and STEP 1b is further gated on `gross > 0 && principalDebt > 0`
+(`:4138`). Participants (opt-in): measured over the CarrySpine/CarryCoverage
+suites, `Cdp.accrue` min 119,715 / median 244,719 / avg 253,132 / max 429,860
+gas (1,569 calls); `registerDeploymentVenue` ~130k; liquidate-with-recall up to
+468k. Structural worst case ≤ 3 venues × 2 views × `VENUE_VIEW_GAS_LIMIT` 150k
+(`Cdp.sol:209`), all charge-side on failure. Cost lands only on the opted-in
+borrower; griefing is self-inflicted gas.
 
 ## R11 — explained; awaiting owner pick (ACCEPT vs small owed-ledger HARDEN)
 
@@ -201,11 +214,44 @@ Full hunk audit vs master: everything traces to the spine except (1) orphaned
 `Collateral.enabled` DISPLAY-ONLY comment ruling (comment-only, self-disclosed
 in KNOWN-BY-DESIGN) — ACCEPT as bundled ruling, note for the merge message.
 
+## R1 addendum — design evolution from the live owner exchange (2026-09-06)
+
+Owner objection 1 (ACCEPTED, revises CS-3): a withdraw-NOW challenge would
+slash honest-but-illiquid venues (sUSDe cooldown, Aave utilization) — "venues
+aren't always gonna be liquid, that's why we had the bond setup." Revision:
+challenges run on the venue's OWN declared exit window (adapter templates know
+each venue's liquidity shape), bond-first slashing absorbs ambiguity (HP-37b
+deterrence posture). A time-boxed challenge still kills A4: capital that must
+be returnable on demand within the window is not free capital; the dwell rule
+traps returned value behind the principal ledger.
+
+Owner proposal (payment-offset): charge the 1% base, credit back what the
+venue pays the protocol (pay 0.5% ⇒ charged 0.5%). Analysis: unfakeable
+(settled CDT), permissionless, kills A4 free — but it is the avoidance rate
+RELOCATED (wrappers are feeless, so a new yield skim funds it ⇒ honest
+deployed cost ≈ avoidance; and a gains-contingent payment goes to 0 in
+zero-yield months ⇒ backend charge snaps to 1% ⇒ negative carry returns).
+Owner's own verdict: "doesn't sound good enough."
+
+Owner question (capital-in-vault as signal): answered — capital is a signal
+only where measurable: template custody (balanceOf fact, but idle-drag =
+HP-39 anti-pattern) or challenged/settled flows. Venue-quoted AUM and
+third-party-depositor signals are fakeable/sybilable (HP-38b).
+
+**Proposed synthesis (pending owner ruling): TWO RAILS** — Rail 1
+payment-offset as the permissionless floor (rate = avoidance − venue's settled
+payment rate; zero machinery, A4-neutral); Rail 2 bonded + challengeable
+targets (venue-native windows, bond-first slash, dwell) as the true-zero-rate
+tier. Fake venues lose on both rails; allowlist demotes to launch bootstrap or
+deletes. Memo to be written on ratification.
+
 ## Remaining to close this pass
 
-1. Owner confirms: R2 accept, R4 auto-poke, R11 pick. R1 CS-3 memo ratification.
-2. Hardening branch(es) off the spine: R3 fix (N1 artifacts), R12 dead-code
-   removal, R4 auto-poke if confirmed.
-3. R10 forge snapshot numbers.
-4. Suite green + coverage gate on the spine after hardenings; then merge per
-   sequencing ruling. Memory file update.
+1. Owner confirms: R2 accept, R4 auto-poke, R11 pick, R1 two-rail ratification
+   (then the CS-3 memo).
+2. DONE: hardening branch `fix/carry-spine-recall-principal` (R3 `dc403c02` +
+   R12 `bde0cc95`, suite 3698/0/3, selector PASS). R4 auto-poke joins it if
+   confirmed.
+3. DONE: R10 measured (see row).
+4. Merge fix branch → spine (real merge message per change-control), coverage
+   gate, then spine → master per sequencing ruling. Memory file update.
