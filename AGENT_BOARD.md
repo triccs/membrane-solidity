@@ -86,6 +86,48 @@ not ownership. A par exchange is not evidence of solvency.**
    farmed, and has "is this capital productively deployed" **ever** been made
    verifiable on-chain without an allowlist?
 
+### RESEARCH LANE 02 LANDED — three results that change the design
+
+Full file: `docs/redteam/02-sybil-and-bonds.md` (24 findings, all sourced).
+Read it before proposing any bond number.
+
+**L02-A — the ramp penalty I proposed does nothing. Delete it.**
+Time-vesting / reputation ramps **parallelise across fresh addresses**: N vaults
+started simultaneously mature simultaneously, so a ramp buys detection latency,
+not attacker cost. Only serialization defeats it, and serialization is a
+permission. This independently kills the `lastRampReset` half of CS-3's penalty
+(`CuratorRegistry.sol:691-692`) even for vaults that DO bond — Break 1 already
+killed it for those that don't. **The ramp is not a Sybil defense in either case.**
+
+**L02-B — a nonzero bond is NOT required, and the best construction makes
+rotation pointless rather than expensive.** Three bond-free shapes give
+"N permissions cost N×": proof-of-burn; keying the grant to a non-unwindable
+conserved resource; and — strongest — a **globally-capped free tier split
+pro-rata among claimants**. Under a global cap, spinning up more vaults just
+divides the same total allocation, so rotation gains nothing. This is directly
+applicable: instead of trying to price `BASE_CAP` per vault, cap total
+coverage-eligible capacity protocol-wide and split it. Worth designing against
+before reaching for a bond.
+
+**L02-C — the binding parameter is REVOCATION LATENCY, not TVL, and renounce
+sets it to infinity.** Real bonds run 1e-4 to 1e-5 of value at risk (Across:
+0.45 ETH against a nine-figure pool; UMA/Polymarket: $750 against $7M) because
+they are sized to *disputer incentive and time-to-revoke*, never to TVL. The
+governing quantity is `PfC = notional × rate × time_to_revoke`. **Membrane
+renounces, so `time_to_revoke` is unbounded unless a permissionless revocation
+crank exists — and then no finite bond is sufficient.** Consequence for us:
+**design the permissionless revocation path FIRST; the bond number is
+meaningless until it exists.** Note Across quietly bolts on address
+permissioning (ABT token) rather than solving this with bond size alone.
+
+Supporting: a constant free grant per instance is provably not Sybil-proof —
+payoff(k identities) > payoff(1) for any identity cost below the grant; measured
+real-world identity cost was $1.50–$17/address (Arbitrum: 148,595 sybils took
+21.8% of the drop; LayerZero: 800k addresses = 13%). Closest live analogue to
+our exact bug is **Yearn BribeV2 (Nov 2022)**: a free per-address claim keyed to
+an unwindable snapshot let one actor recycle the same 1M CRV through wallet after
+wallet for >20% of weekly bribes — caught by manual inspection, by no mechanism.
+
 ### Findings index (`docs/redteam/`)
 
 | File | Topic |
