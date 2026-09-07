@@ -238,12 +238,30 @@ only where measurable: template custody (balanceOf fact, but idle-drag =
 HP-39 anti-pattern) or challenged/settled flows. Venue-quoted AUM and
 third-party-depositor signals are fakeable/sybilable (HP-38b).
 
-**Proposed synthesis (pending owner ruling): TWO RAILS** — Rail 1
-payment-offset as the permissionless floor (rate = avoidance − venue's settled
-payment rate; zero machinery, A4-neutral); Rail 2 bonded + challengeable
-targets (venue-native windows, bond-first slash, dwell) as the true-zero-rate
-tier. Fake venues lose on both rails; allowlist demotes to launch bootstrap or
-deletes. Memo to be written on ratification.
+~~Proposed synthesis: TWO RAILS~~ **OWNER RULING (2026-09-06, later same
+session): challenge idea REJECTED — do not re-propose. PAYMENT-OFFSET is the
+R1 model** (single rail): borrower rate = max(0, avoidance − venue's settled
+payment rate), permissionless, no allowlist/bond/challenge machinery. Owner's
+negative-carry rebuttal accepted: carry flips negative only when venue yield
+< avoidance, bounded to (yield − avoidance), self-correcting (sub-avoidance
+venues get abandoned/redeemed "at some speed"). Economics: deployed borrowers
+net yield − avoidance (toll self-funded from yield, never out of pocket);
+undeployed net −avoidance; the deploy differential = full venue yield.
+
+**Owner's open question + answer (circularity):** if offset payers enter
+avoidance-rate discovery, the rate pegs to its own output (an offset payer's
+rational payment is EXACTLY the current avoidance — paying more buys nothing)
+and freezes at genesis. Resolution: split PRICE-MAKERS from PRICE-TAKERS.
+Discovery stays exclusively on the redemption-exposed curator-vault set
+(`CuratorRegistry.avoidanceRate()`, HP-35b as built), whose payments are
+driven by an independent force (pay-to-rank competition for lender capital
+under redemption pressure). Deployment-wrapper offset payments are price-taker
+flows: routed to RevDist via a SEPARATE ledger that must NEVER enter
+`CuratorRegistry` buckets/rate discovery. Memo wiring items: wrapper gains-only
+skim leg (settled tokens, not quotes — realized withdrawal to RevDist keeps it
+unfakeable vs A4); per-vault offset rate = annualized settled payments / AUM;
+offset attribution to covered borrowers; thin-curator-set fallback = hold-last
++ genesis seed (HP-35 unchanged); allowlist demotes to bootstrap or deletes.
 
 ## Remaining to close this pass
 
