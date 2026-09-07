@@ -277,6 +277,87 @@ notional cap.
 > three lanes is the strongest signal we have. The next design pass should start
 > from prove-by-redeem + revocability, not from a test.
 
+### RESEARCH LANE 05 LANDED — all five in. The two results that decide the design.
+
+Full file: `docs/redteam/05-subsidy-and-rate-gaming.md` (32 sourced findings).
+
+**L05-A — a perpetual zero-rate loan of X is economically a GRANT OF X.** PV of
+`X·r` discounted at `r` **is X**. So an attacker's rational one-time spend to
+secure *durable* eligibility approaches the entire principal — not the annual
+carry, which is what I was implicitly pricing against all session. **Consequence:
+no one-time proof can ever be sufficient. Eligibility must be re-proved with a
+real, recurring, per-period cost.** This is the single hardest constraint found
+all day, and it retroactively invalidates every "the faker would have to spend
+Y once" argument in the memo.
+
+**L05-B — the scaling result: attacker budget is O(X), evasion cost is O(1).**
+At r = 5% the fake-to-budget ratio runs **25:1 at $1M, 250:1 at $10M, 500:1 at
+$100M**. Any fixed-cost predicate is weakest exactly where it matters most. Fixed
+bonds, fixed dwell sizes and fixed test amounts are all disqualified — the cost
+of eligibility must scale with the notional it exempts.
+
+**L05-C — "productively deployed" has NEVER been made verifiable on-chain
+without an allowlist.** Gearbox is the closest and it verifies *custody +
+destination*, not productivity — and a whitelisted DEX adapter is a universal
+escape hatch (swap to stables inside the credit account and sit). Answering the
+open question directly: the honest answer is *none*.
+
+**L05-D — every usage heuristic ever shipped was farmed inside one cycle.**
+Compound COMP lasted 15 days (≥80% of DAI borrow recursive; DAI supplied = 3× the
+DAI in existence). LooksRare hit 94.5% wash volume against zero-reward controls
+at 0.5–9% — proving the reward *causes* the measured activity rather than
+revealing it.
+
+**L05-E — on the reference rate, both directions fail.** Reflexive fails (Sky
+sets its own SSR while supplying $50M/day into the Aave rate it reads);
+non-reflexive also fails (GHO depegged to $0.95, eight rate proposals in eight
+months). The only fix with regulatory precedent is IOSCO's **usage cap**:
+bound referencing notional against the depth of the reference market. Not a
+better formula — a cap. Directly applicable to `avoidanceRate()`.
+
+### 🔴 R15 — NEW, and it is against ALREADY-MERGED code, not CS-3
+
+**`realizedRate` is an `assets ÷ shares` primitive with an attacker-controlled,
+self-reported denominator.**
+
+`realizedRate(vault)` = annualized trailing settled payments ÷ **`reportedAum`**
+(`CuratorRegistry.sol:559-571`), and `reportedAum` is whatever the vault pushed
+via `setAum` (`:533-543`), which validates nothing. A near-zero denominator
+yields an enormous rate — which sets `bucketOf` (`:577-580`) and therefore
+redemption ordering, i.e. **a vault can buy the top of the ladder and be redeemed
+last, for free.**
+
+Lane 05 documents this exact primitive being exploited repeatedly:
+**dTRINITY (2026-03) inflated Aave's `liquidityIndex` 6.2-million-fold and
+PERMANENTLY via a near-zero denominator**; Cream/yUSD $130M; Resupply $9.8M;
+Morpho PT-reUSD $36.4M. Lane 04 independently flagged the same shape
+(Makina 2026-01, share price 1.01 → 1.33 in one tx).
+
+**This is not a CS-3 concern — it is live on master today.** Rate it before the
+merge train, and note it interacts with R13: enforcing `aumCap` bounds AUM from
+above but does nothing about a floor near zero.
+
+---
+
+## SYNTHESIS — where the next design pass must start
+
+All five lanes converge. Nothing in CS-3's mechanism survives; three of its
+*constraints* do.
+
+| Requirement | Source | Kills |
+|---|---|---|
+| Cost must be **recurring**, never one-time | L05-A | every "faker spends Y once" argument |
+| Cost must **scale with notional** | L05-B | fixed bonds, fixed dwell, fixed tests |
+| Only **surrendered value** is atomically provable | L01-A | balance/custody/quote proofs |
+| Persistence must be **non-atomic, in seconds** | L01-D | block-count guards |
+| Grants must be **revocable**, not one-shot | L04-E | permanent eligibility |
+| Never gate on quotes, redemption service, or third-party depositors | L03-E | the entire CS-3 test |
+| Reference rate needs a **usage cap**, not a better formula | L05-E | reflexivity patches |
+
+**That set describes a recurring, notional-scaled, surrendered payment with
+revocable eligibility — i.e. the owner's original payment-offset, with the two
+things it was missing: revocability and a usage cap.** Start there.
+
 ### Findings index (`docs/redteam/`)
 
 | File | Topic |
@@ -293,6 +374,46 @@ notional cap.
   Transmuter draw. `drawnOf` (`Transmuter.sol:526`, written `:1959`) has no cap,
   never decrements (HP-23, `:1948-1949`), and no path compels retirement. Only
   limit is available paired liquidity (`:1943-1945`). Rate before renounce.
-- Merge train still pending: `fix/carry-spine-recall-principal` (R3/R4/R11/R12)
-  → `feat/carry-usp-free-deployed-debt` → master, per the 2026-09-06 sequencing
-  ruling. Not gated on CS-3.
+- **R4 + R11 LANDED and GREEN** on `fix/carry-spine-recall-principal`
+  (`ff351602` R4 auto-poke, `ce5d3413` R11 owed ledger; branch now carries
+  R3 `dc403c02`, R12 `bde0cc95` too). Gates: `forge test` **3824 passed / 0
+  failed / 3 skipped** (baseline 3698; +7 new tests +119 inherited `CdpTest`
+  cases via the new `CarrySpineWithdrawPokeTest is CdpTest` fixture), selector
+  conformance PASS with **no waiver added** (still 3 baseline), both deploy sims
+  exit 0, bare `forge build` clean. Pre-fix RED pasted in both commit bodies
+  (R4: `821917808219178082` = exactly 2× one window — the extra window charged;
+  R11: 2.0 CDT delivered against 98,999 intended = 99.998% of the leg forgiven).
+  Verbose specs synced (§10.1/§10.2/§10.7) + `SPEC_MAP` row
+  `DV.port.withdraw_accrual_poke`.
+  - **Reentrancy finding worth keeping:** the naive R4 placement was a live
+    footgun. `coverageOf` returns 0 while the vault's guard is entered
+    (`DeploymentVaultBase.sol:454`), so a poke fired *inside* `nonReentrant`
+    would have stamped `coveredAtLastAccrual = 0` — **strictly worse than doing
+    nothing**. The poke modifier is therefore declared AHEAD of `nonReentrant`.
+    Safe because the callee is the factory-wired `cdpContract` (never
+    user-supplied), `Cdp.accrue` is itself `nonReentrant`, and everything
+    reachable is `view` (STATICCALL) except `Debt.recordAccruedInterest`
+    (`onlyCdp`, no further external calls).
+  - `Cdp.accrue(address, uint256[])` takes **position IDs, not venues** — the
+    stamp yields the id directly (0 = unstamped ⇒ skipped).
+  - The extcodesize try/catch trap is live here: a value-returning call to a
+    code-less address reverts in the CALLER, where `try/catch` cannot reach it.
+    `cdpAddr.code.length == 0` guard added.
+  - Gas cap `ACCRUE_POKE_GAS = 800_000` kept deliberately: an uncapped `accrue`
+    that OOG'd would burn 63/64 of remaining gas and strand the withdrawal even
+    though `catch` ran — the opposite of "never blocks".
+  - **One design call flagged for owner review:** on a zero-gain (arrears-only)
+    settle, R11 reduces the snapshot by what actually left
+    (`_zeroFloorSub(lastSettledAssets, actual)`) rather than re-basing to
+    `totalAssets()`. Re-basing would drop the baseline below an unrecovered venue
+    loss and silently forgive it. Curator cap stays `gain − windowPay`, not
+    `gain − protocolPay`: arrears outrank the curator in payment ORDER but must
+    not shrink its cap.
+  - N2 confirmed not applicable (`owedProtocol` has no setter; accounting ledger,
+    not a loss-bearing admin param). `CuratorVault.sol` has no SPEC_MAP row at
+    all, so no `Last synced commit` bump applied.
+- **Merge train NOT started** — needs `scripts/coverage.sh` + deploy sims + one
+  forge process at a time; deferred to a fresh session with context to spare.
+  Order: `fix/carry-spine-recall-principal` → `feat/carry-usp-free-deployed-debt`
+  → master, per the 2026-09-06 sequencing ruling. **Not gated on CS-3**, which is
+  broken and parked. **Rate R15 before merging** — it is against merged code.
