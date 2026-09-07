@@ -21,6 +21,9 @@ PROPOSAL, not applied. The hardening branch `fix/carry-spine-recall-principal`
 | 2026-09-06 (later) | **Goal restated:** permissionless deployment vaults, no ruin incentives for the avoidance rate, and "the carry trade experience is positive carry or a closed position." | this memo |
 | 2026-09-06 (later) | **Deployments go INSIDE the redemption-exposed set** (not a parallel immune system, not offset-only). | this memo §3 |
 | 2026-09-06 (later) | **Coverage lapses if untested** — zero-rate requires a fresh pass, not presumed innocence. Sizing left open. | this memo §4 |
+| 2026-09-06 (later) | **Containment:** "to play DVs inside CuratorVaults, it has to be impossible to deposit from them outside of the CVs" — DVs are venue positions of a listed CV, never listed themselves. | §3.1 C1, §6 O7 |
+| 2026-09-06 (later) | **Attack A7** (owner): "an adversary can bring capital back into the venue every month to continue getting a free loan." | §3.2, §6 A7 |
+| 2026-09-06 (later) | **Attack A8** (owner): "if they ever get hit with a rate boost after failing a redemption they'll just fully repay and redeploy." | §3.1.1, §6 A8 |
 
 The last three rulings **supersede** the earlier instruction that wrapper
 payments must never enter `CuratorRegistry` buckets. They must now enter the
@@ -156,22 +159,64 @@ offset again.
 
 ### 3.1 Proposed changes (PROPOSAL, not applied)
 
+**Containment rule (owner, 2026-09-06 — load-bearing):** deployment vaults are
+NOT listed themselves. The **CuratorVault is the listed, redemption-exposed
+member**; DVs are its venue positions, allocated through the existing
+`venueCap[venue]` supply-queue machinery (`contracts/vaults/CuratorVault.sol`
+`_supplyToQueue`). The walk hits the CV; the CV pulls from its DV positions.
+`RedemptionEngine` and `CuratorRegistry` membership need **no changes at all**.
+
+The precondition that makes this sound: **coverage must be unclaimable on capital
+that is not behind a listed CV.** A borrower depositing straight into a DV would
+hold capital no redemption can ever reach — untestable, therefore A4 with the
+front door open. See C1.
+
 | # | Change | Where | Note |
 |---|---|---|---|
-| C1 | `DeploymentVaultBase` implements `serveRedemption` (honor a redemption out of custody + venue `maxWithdraw`, returning `got ≤ take`) | `contracts/vaults/DeploymentVaultBase.sol` | Makes the family a first-class walkable member; must return short rather than revert, matching the engine's `try` contract at `RedemptionEngine.sol:273` |
-| C2 | Deployment vaults become listable: registry consults **both** factories, or `DeploymentVaultFactory` instances are admitted through a second `isFactoryVault` view | `CuratorRegistry.sol:392`, `script/DeployFullSystem.s.sol:1141` | The deploy-conformance `require` currently pins a single factory — it must be widened deliberately, with a new `_assertConformance` line asserting both, so a mis-wire stays deploy-fatal |
-| C3 | Bond posted at listing, reusing the existing curve | `CuratorRegistry.bondOf`, `aumCap` (`:479-485`) | No new bond machinery. See §7 on R13 — the curve must actually be enforced for this to bound anything |
-| C4 | Freshness stamp `lastPassedAt[vault]`, written on any `got == take` serve | `CuratorRegistry` | The only genuinely new state |
-| C5 | Coverage predicate consults freshness; on lapse, charge resumes at the next rung's rate, **forward-only** | `Cdp._positionCoverage` / `_accruePosition` STEP 1b (`Cdp.sol:~4090-4145`) | Forward-only is mandatory — see §6 O2 |
+| C1 | **Coverage requires redemption exposure**: a position's deployed principal is coverage-eligible only while it sits behind a listed, `redemptionExposed` CuratorVault. Direct-to-DV deposits may remain legal but are never coverage-eligible. | `Cdp._positionCoverage` (`Cdp.sol:~4090-4098`); coverage cost-basis ledger moves up from `DeploymentVaultBase.depositPrincipal` to the CV layer | The single most important rule in this memo. Commingles borrower and lender capital in one CV by design — which is precisely why §5's capital-type split is load-bearing, not optional |
+| C2 | ~~Widen the registry factory gate~~ **DROPPED** | — | Superseded by the containment rule: DVs are never listed, so `CuratorRegistry.sol:392` and the deploy-conformance pin at `script/DeployFullSystem.s.sol:1141` are untouched |
+| C3 | Bond and rung come from the CV's existing listing | `CuratorRegistry.bondOf`, `aumCap` (`:479-485`) | No new bond machinery at all. Gated on R13 (§7) |
+| C4 | Freshness stamp `lastPassedAt[vault]`, written on a full `got == take` serve | `CuratorRegistry` | The only genuinely new state |
+| C5 | Coverage predicate consults venue state only; on lapse the charge resumes at the next rung's rate, **forward-only** | `Cdp._positionCoverage` / `_accruePosition` STEP 1b (`Cdp.sol:~4090-4145`) | Forward-only is mandatory (§6 O2). **Zero per-position memory** — see the no-reset rule below |
 | C6 | Discovery weight excludes coverage-claimed principal | `CuratorRegistry.avoidanceRate()` | §5 |
+
+### 3.1.1 The no-reset rule
+
+**Eligibility and the lapse charge must be pure functions of VENUE state. No
+per-position or per-(owner,venue) memory may exist, because the borrower controls
+that lifecycle and will reset it.**
+
+Verified today: `venueCoverageClaimedBy` is a bare
+`mapping(owner => mapping(venue => positionId))` with no timestamp
+(`Cdp.sol:603`); it is granted set-if-unclaimed (`:2696-2698`) and cleared on
+deregister (`:2727-2729`) and on liquidation-fail (`:2908-2910`). A borrower can
+deregister and re-register in the same block and get a fresh claim. No strike,
+cooldown, or penalty state survives a close+reopen anywhere in the coverage
+machinery. The only persistent penalties that exist are venue-scoped:
+`globalVenueBannedUntil` (`Cdp.sol:619,2916-2917`, checked `:2663-2666`,
+`VENUE_BAN_DURATION` = 1 day, `:231`) and the curator-side slash chain (§6 A8).
+
+Corollary: **a newly listed venue starts UNPROVEN.** Coverage is earned by a
+pass, never granted by default — otherwise venue rotation is a free reset.
 
 ### 3.2 What is deliberately NOT built
 
 - No challenge, no challenger stake, no griefing rate-limit. The test is organic
   redemption demand. (Owner ruling: challenges rejected.)
-- No dwell rule, no idle-capital requirement. Serving a redemption is a **par
-  exchange** — it costs a solvent venue nothing and costs a faker everything, so
-  the HP-39 idle-drag anti-pattern is avoided entirely.
+- **No self-serve freshness path. This is the load-bearing omission** (owner
+  attack, 2026-09-06: "an adversary brings capital back into the venue every
+  month to continue getting a free loan"). A venue may not prove liveness on
+  demand, because any on-demand proof is a round trip — capital in, stamp,
+  capital out — priced at one dwell period, and without a dwell it is
+  flash-passable. Freshness is earned ONLY by serving a real redemption, where
+  the assets **permanently leave to a third party**, or by paying into the
+  exempt tier. Monthly re-hydration then buys nothing: there is no transaction
+  to spend the re-hydrated capital on.
+- Consequently no dwell rule and no idle-capital requirement are needed. Serving
+  a redemption is a **par exchange** — costless to a solvent venue, impossible
+  for a faker — so the HP-39 idle-drag anti-pattern is avoided entirely. That
+  argument holds for organic redemptions ONLY; it does not extend to any
+  self-serve proof, and an earlier draft of this memo wrongly implied it did.
 - No voting, no curated set, no owner allowlist beyond bootstrap (§8).
 
 ---
@@ -214,6 +259,20 @@ that makes this shippable pre-renounce.
 money (climb to bucket ≥ 2, exempt) or hold real assets (stay redeemable on a
 tight clock). There is no third branch, which is §2's impossibility result
 turned into a mechanism.
+
+**Accept the consequence, and say it out loud in the copy.** In a long calm
+market with no redemption flow, sub-exempt venues lapse — including honest ones.
+That is not a defect; it is the rule stated plainly:
+
+> **Zero-rate deployed debt is earned by supporting the peg, or by paying.**
+
+A venue that does neither loses the zero rate. This is a stronger and more
+honest USP than "free because your venue was allowlisted," and it is the reason
+no self-serve refresh may exist — a refresh path would let a venue claim the
+benefit of peg support without ever supplying any. If the calm-market lapse rate
+proves too punishing in practice, the escalation is a protocol-initiated
+micro-redemption crank that keeps the ladder exercised — a **liveness** device,
+not a test device, and explicitly out of scope here.
 
 ---
 
@@ -261,7 +320,10 @@ rung). They are excluded only from the discovery *weight*, per the table above.
 | **O3** Honest illiquidity | sUSDe cooldown drives `maxWithdraw` to 0 (`DeploymentVaultUSDe.sol:144`); today's engine slashes on shortfall with no exit-window allowance. Only the USDe adapter declares a window (`:22-28,61-103`); base/4626/Aave/Yearn have none (`DeploymentVaultBase.sol:400`, `DeploymentVault4626.sol:52`). | **OPEN — the sharpest residual risk.** Mitigation: the adapter template declares its venue's exit window, and the freshness clock (not the slash) honors it. Requires an exit-window field on the template family. This is the owner's own 2026-09-06 illiquidity objection, and it applies to the redemption-test model exactly as it applied to challenges. |
 | **O4** Slash does not move the rung | `slash()` touches `bondOf` + `lastRampReset` (capacity ramp) but never the payment-fed bucket (`CuratorRegistry.sol:670-696` vs `:577-580`). A vault that fails a redemption keeps its rung — and therefore its staleness window. | **Wiring gap; must close.** Under §4 the rung *sets the obligation*, so a failure that leaves the rung untouched leaves the obligation untouched. Fail ⇒ demote at least one bucket, or clamp the freshness window to `T_BASE` until a pass. |
 | **O5** Coverage read failure | Any view revert / OOG. | Unchanged from CS-1: `try/catch` + gas cap ⇒ coverage 0 ⇒ **charge side** (`Cdp.sol:209` `VENUE_VIEW_GAS_LIMIT`). |
-| **O6** Widened factory gate | C2 widens a deploy-pinned conformance `require` (`DeployFullSystem.s.sol:1141`). | A mis-wire here silently admits or excludes a whole vault family. New `_assertConformance` lines asserting **both** factories, so the mis-wire class stays deploy-fatal (precedent: the disco-oracle wiring fix, master `315db6e3`). |
+| **O6** | ~~Widened factory gate~~ | C2 dropped. | **Moot** under the containment rule — DVs are never listed, so `CuratorRegistry.sol:392` and the deploy pin at `DeployFullSystem.s.sol:1141` are untouched. Replaced by O7. |
+| **O7** | Uncontained deposit side-door | A borrower deposits straight into a `DeploymentVault`, bypassing every CuratorVault. That capital sits in no listed vault, so no redemption walk can ever reach it — coverage on untestable capital, i.e. A4 with the front door held open. | **Closed by C1**: coverage is unclaimable unless the principal sits behind a listed, `redemptionExposed` CV. Needs a deploy-conformance `require` plus an invariant asserting no coverage-claimed principal exists outside the exposed set, and the cost-basis ledger must move to the CV layer or the two accountings will silently disagree. |
+| **A7** | **Monthly re-hydration** (owner, 2026-09-06) | The faker returns capital to the venue once per `T(k)`, passes the freshness test, withdraws, and free-rides the rest of the window. At zero dwell it is flash-passable and costs ~nothing. | **Closed by §3.2**: there is NO self-serve freshness path. Freshness is earned only by an organic redemption, where the assets leave permanently to a third party. Re-hydrated capital has nothing to spend itself on. The attack is fatal to *any* on-demand proof — which is exactly why none is offered. |
+| **A8** | **Repay-and-redeploy** (owner, 2026-09-06) | After a lapse or failure the borrower fully repays the charged debt and redeploys fresh, resetting the clock. Forward-only charging (O2) then makes the penalty only as long as one repay cycle — ~one tx. | **Closed by §3.1.1**: the penalty is venue-attached and the borrower holds no resettable state. Redeploying into the punished venue changes nothing; rotating to a fresh venue costs a new non-transferable bond (`CuratorRegistry.sol:393,396`) and starts unproven at ramp 0. The existing slash chain is already severe: bond debited up to 10% (`SLASH_DIVISOR`, `:670-676`), `lastRampReset` reset unconditionally (HP-29, `:691-692`), cap multiplier collapsing ×20 → ×5 (`bondCurveWad` 5%→20%, `:489-493` feeding `:479-485`) — a **~77.5% cut to incremental AUM cap**, recoverable only by waiting the full `RAMP_DURATION_S` = **90 days** (`:109`), with no shortcut anywhere in the contract. |
 
 ---
 
@@ -286,6 +348,18 @@ Inflating AUM deflates `realizedRate`, which pushes a vault *down* the ladder
 into more frequent testing — self-punishing, so not the attack — but it also
 dilutes the discovery weight, which is the rate-ruin vector the owner named.
 **Enforce `aumCap` on the deposit path before CS-3 leans on either number.**
+
+**Upgraded 2026-09-06 — R13 is not a dependency, it is the TEETH.** The
+venue-attached penalty that defeats repay-and-redeploy (§6 A8) is delivered
+entirely through the cap: a slash debits the bond AND resets the ramp
+(`CuratorRegistry.sol:670-676,691-692`), which collapses the cap multiplier from
+×20 to ×5 (`:489-493` → `:479-485`) for a hard 90 days (`RAMP_DURATION_S`,
+`:109`). That is a ~77.5% cut to how much capital the venue may hold — which is
+precisely the punishment a faker cannot escape by rotating positions. **But the
+cap is not enforced on inflow, so today that entire penalty is INERT**: a slashed
+venue's cap falls and nothing stops it from holding the same AUM anyway. Fixing
+R13 is what converts the existing, already-merged slash chain from a number into
+a consequence. Nothing else in CS-3 supplies venue-attached teeth.
 
 **Separately surfaced, and larger than R13:** nothing bounds a listed vault's
 Transmuter draw. `drawnOf` (`Transmuter.sol:526`, written `:1959`) is never
@@ -348,11 +422,14 @@ written. Recommendations below are the memo's, not rulings.
    memo.**
 2. Owner rules §9's open parameters, principally `T_BASE`.
 3. N2 rows into `specs/CAPITAL_LOSS_SURFACE.md` (HP-A18) **before** any handler.
-4. Fix R13 (enforce `aumCap` on the deposit path) on its own branch with N1
-   artifacts — CS-3's denominators depend on it (§7).
+4. **Fix R13 first — it is the teeth, not a dependency (§7).** Enforce `aumCap`
+   on the deposit path, own branch, N1 artifacts. Until this lands the entire
+   venue-attached penalty is inert and A8 (repay-and-redeploy) stays open.
 5. Close O4 (failure must move the rung) — cheap, and §4 does not bind without it.
 6. Resolve O3 (per-adapter exit window) — the sharpest residual risk.
-7. Build CS-3 C1–C6 on its own branch off master, **before renounce**.
+7. Build CS-3 C1 + C3–C6 on its own branch off master, **before renounce**. C1
+   (the containment rule) is the largest single item: it moves the coverage
+   cost-basis ledger from `DeploymentVaultBase` up to the CuratorVault layer.
 
 **The single most important decision for the owner is `T_BASE`.** Every other
 parameter is derived, structural, or deferrable; `T_BASE` alone sets how much
