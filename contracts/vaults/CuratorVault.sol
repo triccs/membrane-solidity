@@ -26,19 +26,23 @@ interface ICuratorRegistryDeclaredRate {
     function declaredRate(address vault) external view returns (uint256 rateWad);
 }
 
-/// @dev Local seam to the registry's self-report AUM setter. `setAum` is the
-///      listed vault's own AUM report (registry auth: `msg.sender == vault`,
-///      gated to listed vaults). It is NOT on the committed `ICuratorRegistry`
-///      surface (M1 owns that interface; this file must not edit it), so we
-///      reach it through this minimal local interface — the same self-contained
-///      seam pattern as `ICuratorRegistryDeclaredRate` above and
-///      `LqBidderVault.ICuratorRegistryLite`. The registry NatSpec
-///      (`CuratorRegistry.setAum`) prescribes this call on deposit / withdraw so
-///      the redemption ranking denominator + `bucketMembers` weights track real
-///      capital; without it `reportedAum` stays 0 and `RedemptionEngine._walk`
-///      skips the vault (serves nothing).
-interface ICuratorRegistrySetAum {
-    function setAum(uint256 aum) external;
+/// @dev Local seam to the registry's PROTOCOL-TRACKED AUM ledger (owner ruling
+///      T3, closes R15). Registry auth: `msg.sender == vault`, gated to listed
+///      vaults. Reached through a minimal local interface — the same
+///      self-contained seam pattern as `ICuratorRegistryDeclaredRate` above and
+///      `LqBidderVault.ICuratorRegistryLite`.
+///
+///      These take a FLOW at the moment assets actually move. The predecessor
+///      `setAum(totalAssets())` took a LEVEL, and `totalAssets()` sums
+///      `convertToAssets` over curator-chosen venues — so a venue that marked
+///      itself down drove the ranking denominator to ~0 and bought the top of
+///      the redemption ladder for free (R15; the dTRINITY / Cream / Resupply /
+///      Morpho PT-reUSD / Makina primitive). The mark is now out of the rate
+///      path entirely. Credit on every asset-in, debit on every asset-out, or
+///      the tracked ledger silently drifts from real capital.
+interface ICuratorRegistryAumFlow {
+    function creditAum(uint256 amount) external;
+    function debitAum(uint256 amount) external;
 }
 
 /// @dev Minimal seam to the Transmuter's PUBLIC transmute path (M2 residual,
@@ -420,7 +424,10 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         lastSettledAssets += assets;
         _supplyToQueue(assets);
         _checkHeldLedgers();
-        _syncAum();
+        // Tracked-AUM credit: the depositor's principal is the ONLY inflow the
+        // protocol observes here. Venue yield is deliberately NOT credited —
+        // yield is a mark, and keeping every mark out of the ledger IS the fix.
+        _creditAum(assets);
     }
 
     /// @dev Gathers liquidity into idle (idle first, then withdrawQueue),
@@ -443,7 +450,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         // replenishes it in the SAME tx — no crank. Best-effort, never reverts.
         _refillBuffer();
         _checkHeldLedgers();
-        _syncAum();
+        _debitAum(assets);
     }
 
     /// @dev Below-target buffer top-up. When idle + CDT buffer fell below the
@@ -559,7 +566,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     ///         gain (zeroFloorSub: no charge on loss; losses still liquidate).
     ///
     ///         PAYMENT MUST BE CDT (OWNER RULING 2026-07-21). The registry
-    ///         ledger (`recordPayment` / `reportedAum`) is CDT-value WAD, so
+    ///         ledger (`recordPayment` / `trackedAum`) is CDT-value WAD, so
     ///         the payment is denominated in CDT:
     ///         - CDT-denominated instance (`asset()==cdt`): the gathered payment
     ///           IS CDT — transfer + `recordPayment` directly, no conversion.
@@ -676,7 +683,9 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         }
         emit ProtocolPaymentSettled(gain, paidCdt);
         _checkHeldLedgers();
-        _syncAum();
+        // Both settled legs left the vault (`idleLedger` was debited at each
+        // transfer above), so both are observed outflows.
+        _debitAum(actual + curatorActual);
     }
 
     /// @notice Curator-facing wrapper for the registry's protocol-rate
@@ -1009,19 +1018,34 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         return asset() == address(cdt);
     }
 
-    /// @dev Report current AUM (CDT-value WAD = `totalAssets`) to the registry
-    ///      so the redemption ranking denominator + `bucketMembers` weights
-    ///      track real capital. Called at every point `totalAssets` materially
-    ///      changes (deposit / withdraw / settleProtocolPayment). Guarded by
-    ///      listing: `registry.setAum` reverts `NotListedError` for an unlisted
-    ///      vault, so a not-yet-listed instance's money paths must not brick —
-    ///      skip silently until listing, then self-report thereafter
-    ///      (`LqBidderVault.syncAum` precedent). The registry is trusted +
-    ///      immutable and `setAum` performs no callback into this vault, so the
-    ///      call is safe inside a `nonReentrant` money path.
-    function _syncAum() internal {
-        if (registry.isListed(address(this))) {
-            ICuratorRegistrySetAum(address(registry)).setAum(totalAssets());
+    // -----------------------------------------------------------------
+    // Protocol-tracked AUM flows (owner ruling T3 — closes R15)
+    //
+    // Called at every point assets actually MOVE (deposit / withdraw /
+    // settleProtocolPayment), not at every point `totalAssets` changes — the
+    // difference is the whole fix. Venue re-marks change `totalAssets` and are
+    // correctly invisible here.
+    //
+    // Guarded by listing: the registry reverts `NotListedError` for an unlisted
+    // vault, so a not-yet-listed instance's money paths must not brick — skip
+    // silently until listing, then report every flow thereafter. The registry
+    // is trusted + immutable and neither flow call re-enters this vault, so
+    // both are safe inside a `nonReentrant` money path.
+    // -----------------------------------------------------------------
+
+    /// @dev Credit an observed inflow. Zero is skipped: the registry rejects a
+    ///      zero flow (`ZeroAmount`) and a no-op deposit must not revert.
+    function _creditAum(uint256 amount) internal {
+        if (amount != 0 && registry.isListed(address(this))) {
+            ICuratorRegistryAumFlow(address(registry)).creditAum(amount);
+        }
+    }
+
+    /// @dev Debit an observed outflow. The registry clamps at the vault's
+    ///      current tracked balance, so an over-debit can never underflow.
+    function _debitAum(uint256 amount) internal {
+        if (amount != 0 && registry.isListed(address(this))) {
+            ICuratorRegistryAumFlow(address(registry)).debitAum(amount);
         }
     }
 

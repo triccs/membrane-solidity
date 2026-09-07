@@ -98,11 +98,44 @@ contract CuratorRegistryHandler is Test {
         try reg.declareRate(v, rateWad) {} catch {}
     }
 
-    function setAum(uint256 seed, uint256 aum) external {
+    // ------------------------------------------------------------------
+    // Tracked-AUM flows (T3/R15). The predecessor `setAum(seed, aum)` fuzzed a
+    // LEVEL; there is no level-setter any more, by design.
+    //
+    // GHOST STATE. `peakAum`/`peakDay` record the highest tracked AUM ever
+    // observed for a vault and the day it was observed. That is the ground
+    // truth the class detector checks the denominator against: while the peak
+    // is still inside the AUM window, NO sequence of credits, debits, slashes,
+    // payments or warps may drive `rateDenominator` below it. This is what
+    // makes the detector catch the CLASS ("a rate denominator can be driven
+    // below tracked inflows") rather than the R15 instance.
+    // ------------------------------------------------------------------
+
+    mapping(address => uint256) public peakAum;
+    mapping(address => uint256) public peakDay;
+
+    function _recordPeak(address v) internal {
+        uint256 aum = reg.trackedAum(v);
+        if (aum >= peakAum[v]) {
+            peakAum[v] = aum;
+            peakDay[v] = block.timestamp / reg.SLOT_DURATION_S();
+        }
+    }
+
+    function creditAum(uint256 seed, uint256 amount) external {
         address v = _vault(seed);
-        aum = bound(aum, 0, 1_000_000_000e18);
+        amount = bound(amount, 0, 1_000_000_000e18);
         vm.prank(v);
-        try reg.setAum(aum) {} catch {}
+        try reg.creditAum(amount) {} catch {}
+        _recordPeak(v);
+    }
+
+    function debitAum(uint256 seed, uint256 amount) external {
+        address v = _vault(seed);
+        amount = bound(amount, 0, 1_000_000_000e18);
+        vm.prank(v);
+        try reg.debitAum(amount) {} catch {}
+        _recordPeak(v);
     }
 
     function slash(uint256 seed, uint256 failedAmount) external {
@@ -258,6 +291,87 @@ contract CuratorRegistryInvariantsTest is Test {
         address[3] memory vs = _vaults();
         for (uint256 i = 0; i < 3; i++) {
             assertLe(reg.bucketOf(vs[i]), reg.MAX_BUCKET_INDEX());
+        }
+    }
+
+    // ----------------------------------------------------------------
+    // R15 CLASS DETECTOR (bug-to-hardening artifact 2 of 3; the instance
+    // regression is test/regression/R15TrackedAum.t.sol).
+    //
+    // THE CLASS: "a rate denominator can be driven below the capital the
+    // protocol actually observed entering." R15 was one instance of it — a
+    // self-reported `setAum(totalAssets())` following a curator-chosen venue
+    // mark toward zero. The four invariants below fail for ANY member of the
+    // class, whatever the route: a new level-setter, an unguarded debit, a
+    // high-water that ages out early, a restored zero-denominator clamp.
+    //
+    // They run under plain `forge test` — Foundry picks up `invariant_*` on
+    // this contract, and `targetContract(handler)` is already wired in setUp.
+    // ----------------------------------------------------------------
+
+    /// @notice THE requirement, stated directly: the rate denominator is never
+    ///         below net tracked inflow. `trackedInflow - trackedOutflow` is
+    ///         computed from the two independent monotone legs rather than read
+    ///         from `trackedAum`, so a bug that desynchronizes the ledger from
+    ///         its own flow history is caught here too.
+    function invariant_rate_denominator_never_below_net_tracked_inflow() public view {
+        address[3] memory vs = _vaults();
+        for (uint256 i = 0; i < 3; i++) {
+            uint256 net = reg.trackedInflow(vs[i]) - reg.trackedOutflow(vs[i]);
+            assertGe(
+                reg.rateDenominator(vs[i]),
+                net,
+                "R15 class: denominator driven below net observed inflow"
+            );
+        }
+    }
+
+    /// @notice Ledger conservation: outflow can never exceed inflow, and the
+    ///         two legs must reconcile to the live balance exactly. A clamped
+    ///         debit must record only the amount it APPLIED, never the amount
+    ///         requested — otherwise the identity drifts and the invariant
+    ///         above starts checking against a number that means nothing.
+    function invariant_tracked_ledger_conserved() public view {
+        address[3] memory vs = _vaults();
+        for (uint256 i = 0; i < 3; i++) {
+            uint256 inflow = reg.trackedInflow(vs[i]);
+            uint256 outflow = reg.trackedOutflow(vs[i]);
+            assertGe(inflow, outflow, "R15 class: outflow exceeded inflow");
+            assertEq(inflow - outflow, reg.trackedAum(vs[i]), "R15 class: ledger legs do not reconcile");
+        }
+    }
+
+    /// @notice The window floor holds. While a peak is still inside the AUM
+    ///         window, no sequence of operations may drop the denominator below
+    ///         it — this is what stops "pay once, withdraw everything, divide a
+    ///         full window of payments by ~0."
+    function invariant_denominator_floored_by_live_window_peak() public view {
+        address[3] memory vs = _vaults();
+        uint256 today = block.timestamp / reg.SLOT_DURATION_S();
+        for (uint256 i = 0; i < 3; i++) {
+            uint256 peak = handler.peakAum(vs[i]);
+            if (peak == 0) continue;
+            // Live iff the peak's slot has not yet aged out of the ring.
+            if (today >= handler.peakDay(vs[i]) + reg.AUM_SLOTS()) continue;
+            assertGe(
+                reg.rateDenominator(vs[i]),
+                peak,
+                "R15 class: window high-water aged out early / did not floor the denominator"
+            );
+        }
+    }
+
+    /// @notice The zero rule points the RIGHT way. A vault with no observed
+    ///         capital must yield NO rate, hence bucket 0, hence redeemed
+    ///         FIRST. The pre-fix code clamped `denom = 1` here, which handed
+    ///         exactly that vault the TOP of the ladder for free. Any
+    ///         reintroduction of a nonzero-clamp fails this.
+    function invariant_untracked_capital_earns_no_rank() public view {
+        address[3] memory vs = _vaults();
+        for (uint256 i = 0; i < 3; i++) {
+            if (reg.rateDenominator(vs[i]) != 0) continue;
+            assertEq(reg.realizedRate(vs[i]), 0, "R15 class: rate manufactured from a zero denominator");
+            assertEq(reg.bucketOf(vs[i]), 0, "R15 class: untracked vault ranked above bucket 0");
         }
     }
 

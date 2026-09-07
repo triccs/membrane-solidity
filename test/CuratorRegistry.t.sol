@@ -273,9 +273,9 @@ contract CuratorRegistryTest is Test {
         _listBonded(VAULT, 1_000e18);
         vm.prank(VAULT);
         reg.beginUnbond(VAULT, BASE_CAP);
-        // Report AUM above the declared cap ⇒ completion blocked.
+        // Track AUM above the declared cap ⇒ completion blocked.
         vm.prank(VAULT);
-        reg.setAum(BASE_CAP + 1);
+        reg.creditAum(BASE_CAP + 1);
         vm.warp(block.timestamp + 7 days + 1);
         vm.prank(VAULT);
         vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.AumExceedsCap.selector, BASE_CAP + 1, BASE_CAP));
@@ -288,7 +288,7 @@ contract CuratorRegistryTest is Test {
         vm.prank(VAULT);
         reg.beginUnbond(VAULT, BASE_CAP); // full winddown ⇒ requiredBond 0
         vm.prank(VAULT);
-        reg.setAum(BASE_CAP); // at cap is allowed (<=)
+        reg.creditAum(BASE_CAP); // at cap is allowed (<=)
         vm.warp(block.timestamp + 7 days + 1);
 
         uint256 pre = cdt.balanceOf(VAULT);
@@ -306,6 +306,72 @@ contract CuratorRegistryTest is Test {
         vm.prank(VAULT);
         vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NoPendingUnbond.selector, VAULT));
         reg.completeUnbond(VAULT);
+    }
+
+    // ================================================================
+    // creditAum / debitAum: auth, zero-guard, clamp (T3 — closes R15)
+    //
+    // The AUM ledger takes FLOWS, never a level. There is deliberately no
+    // setter, so these two entrypoints are the whole write surface and their
+    // guards are the whole write policy.
+    // ================================================================
+
+    function test_CreditAum_RejectsUnlistedCaller() public {
+        _init(ENGINE);
+        address stranger = address(0xDEAD01);
+        vm.prank(stranger);
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotListedError.selector, stranger));
+        reg.creditAum(1_000e18);
+    }
+
+    function test_DebitAum_RejectsUnlistedCaller() public {
+        _init(ENGINE);
+        address stranger = address(0xDEAD02);
+        vm.prank(stranger);
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotListedError.selector, stranger));
+        reg.debitAum(1_000e18);
+    }
+
+    function test_CreditAum_RejectsZero() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+        vm.prank(VAULT);
+        vm.expectRevert(CuratorRegistry.ZeroAmount.selector);
+        reg.creditAum(0);
+    }
+
+    function test_DebitAum_RejectsZero() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+        vm.prank(VAULT);
+        vm.expectRevert(CuratorRegistry.ZeroAmount.selector);
+        reg.debitAum(0);
+    }
+
+    /// @dev An outflow larger than the tracked balance CLAMPS at zero rather
+    ///      than reverting: bricking a vault's withdraw path to defend a
+    ///      ranking number would trap depositors. The clamp must also keep the
+    ///      gross legs honest — `trackedOutflow` records what was APPLIED, so
+    ///      the `inflow - outflow == trackedAum` identity survives it.
+    function test_DebitAum_ClampsInsteadOfUnderflowing() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+
+        vm.prank(VAULT);
+        reg.creditAum(100e18);
+        assertEq(reg.trackedAum(VAULT), 100e18);
+
+        vm.prank(VAULT);
+        reg.debitAum(250e18); // over-debit: must not underflow
+
+        assertEq(reg.trackedAum(VAULT), 0, "clamped to zero, no underflow");
+        assertEq(reg.trackedInflow(VAULT), 100e18, "gross inflow untouched");
+        assertEq(reg.trackedOutflow(VAULT), 100e18, "outflow records the APPLIED amount");
+        assertEq(
+            reg.trackedInflow(VAULT) - reg.trackedOutflow(VAULT),
+            reg.trackedAum(VAULT),
+            "inflow - outflow == trackedAum survives the clamp"
+        );
     }
 
     // ================================================================
@@ -332,9 +398,13 @@ contract CuratorRegistryTest is Test {
         reg.list(VAULT);
         // AUM 1,000,000e18; pay 1,000e18 over the trailing 30-day window.
         vm.prank(VAULT);
-        reg.setAum(1_000_000e18);
+        reg.creditAum(1_000_000e18);
         vm.prank(VAULT);
         reg.recordPayment(VAULT, 1_000e18);
+
+        // The seam: `rateDenominator` (not `trackedAum`) is what the rate
+        // divides by. With no withdrawal yet the two coincide.
+        assertEq(reg.rateDenominator(VAULT), 1_000_000e18, "denominator = tracked AUM");
 
         // annualized = 1_000e18 × YEAR / 30days ; rate = annualized × 1e18 / aum
         uint256 annualized =
@@ -347,7 +417,7 @@ contract CuratorRegistryTest is Test {
         _init(ENGINE);
         reg.list(VAULT);
         vm.prank(VAULT);
-        reg.setAum(1_000_000e18);
+        reg.creditAum(1_000_000e18);
         assertEq(reg.realizedRate(VAULT), 0);
         assertEq(reg.bucketOf(VAULT), 0);
     }
@@ -367,7 +437,7 @@ contract CuratorRegistryTest is Test {
         _init(ENGINE);
         reg.list(VAULT);
         vm.prank(VAULT);
-        reg.setAum(1_000_000e18);
+        reg.creditAum(1_000_000e18);
         // Choose a payment that lands the vault in a nonzero bucket.
         vm.prank(VAULT);
         reg.recordPayment(VAULT, 10_000e18);
@@ -389,7 +459,7 @@ contract CuratorRegistryTest is Test {
         _init(ENGINE);
         reg.list(VAULT);
         vm.prank(VAULT);
-        reg.setAum(1_000_000e18);
+        reg.creditAum(1_000_000e18);
         vm.prank(VAULT);
         reg.recordPayment(VAULT, 10_000e18);
         uint256 b = reg.bucketIndexOf(VAULT);
@@ -567,7 +637,7 @@ contract CuratorRegistryTest is Test {
     ///      lowest bucket and exercise the AUM-weighted average.
     function _seedRate(address vault, uint256 aum, uint256 pay) internal {
         vm.prank(vault);
-        reg.setAum(aum);
+        reg.creditAum(aum); // fresh vault ⇒ a credit from 0 IS the level
         vm.prank(vault);
         reg.recordPayment(vault, pay);
     }

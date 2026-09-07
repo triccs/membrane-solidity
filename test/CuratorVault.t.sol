@@ -125,12 +125,33 @@ contract MockRegistry is ICuratorRegistry {
         recordCalls++;
     }
 
-    // The vault self-reports its AUM on deposit / withdraw / settle (D3 fix).
-    // Record it so a test can assert the vault keeps the registry in sync.
-    mapping(address => uint256) public reportedAum;
+    // Protocol-TRACKED AUM (T3, closes R15). The vault pushes FLOWS — a credit
+    // when principal is pulled in, a debit when it leaves — and never a level.
+    // The mock accumulates them exactly as the real registry does (clamped
+    // debit, monotone gross legs) so a test asserting on `trackedAum` measures
+    // the vault's push rather than echoing back whatever it was handed.
+    mapping(address => uint256) public trackedAum;
+    mapping(address => uint256) public trackedInflow;
+    mapping(address => uint256) public trackedOutflow;
 
-    function setAum(uint256 aum) external {
-        reportedAum[msg.sender] = aum;
+    function creditAum(uint256 amount) external override {
+        require(amount != 0, "zero");
+        trackedInflow[msg.sender] += amount;
+        trackedAum[msg.sender] += amount;
+    }
+
+    function debitAum(uint256 amount) external override {
+        require(amount != 0, "zero");
+        uint256 current = trackedAum[msg.sender];
+        uint256 applied = amount > current ? current : amount;
+        trackedOutflow[msg.sender] += applied;
+        trackedAum[msg.sender] = current - applied;
+    }
+
+    /// @dev The ranking denominator seam. No high-water in the mock — the
+    ///      window floor is the real registry's job and is covered there.
+    function rateDenominator(address vault) external view override returns (uint256) {
+        return trackedAum[vault];
     }
 
     // --- unused surface (revert if hit) ---

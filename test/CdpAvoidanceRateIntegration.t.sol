@@ -84,7 +84,7 @@ contract CdpAvoidanceRateIntegrationTest is CdpTest {
         if (!registry.isListed(VAULTX)) {
             registry.list(VAULTX);
             vm.prank(VAULTX);
-            registry.setAum(1_000e18); // discovery denominator
+            registry.creditAum(1_000e18); // discovery denominator (T3 flow ledger)
         }
         vm.prank(VAULTX);
         registry.recordPayment(VAULTX, payment);

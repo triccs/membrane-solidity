@@ -28,8 +28,8 @@ contract Bug08MockRevDist is IRevDistRevenueRouter {
 }
 
 /// @title Bug08 — dust-AUM bucket-index blowup bricks the registry
-/// @notice `realizedRate` divides by `max(reportedAum, 1)`. A vault with zero
-///         (or dust) AUM and any recorded payment gets an astronomical rate,
+/// @notice `realizedRate` divides by the vault's AUM denominator. A vault with
+///         dust AUM and any recorded payment gets an astronomical rate,
 ///         so `bucketOf` maps it to a bucket index around 1e27. `_bucketAdd`
 ///         latches that into `_maxSeenBucket`, and every later
 ///         `_findMinNonEmpty` / `_refreshAvoidanceRate` walks the index range
@@ -67,11 +67,17 @@ contract Bug08_DustAumBucketIndexBlowup is Test {
     }
 
     /// @dev Instance regression (fails on the bug, fast — pure view math, no
-    ///      bucket walk): a zero-AUM vault with one recorded payment must not
+    ///      bucket walk): a dust-AUM vault with one recorded payment must not
     ///      map beyond the top bucket.
+    ///
+    ///      T3/R15 NOTE: the dust must be 1 wei of TRACKED AUM, not 0. Post-R15
+    ///      a zero denominator short-circuits `realizedRate` to 0 (bucket 0), so
+    ///      seeding 0 would make this assertion vacuous and stop exercising the
+    ///      clamp. 1 wei is the smallest denominator that still produces the
+    ///      runaway rate Bug08 is about.
     function test_bucketOf_dustAum_clampedToMaxBucket() public {
         vm.prank(V1);
-        reg.setAum(0);
+        reg.creditAum(1);
         vm.prank(V1);
         reg.recordPayment(V1, 100_000e18);
 
@@ -89,12 +95,12 @@ contract Bug08_DustAumBucketIndexBlowup is Test {
     ///      slots and can never complete on-chain.
     function test_registryOpsBoundedAfterDustPoisoning() public {
         vm.prank(V1);
-        reg.setAum(0);
+        reg.creditAum(1); // dust denominator ⇒ runaway rate (see note above)
         vm.prank(V1);
         reg.recordPayment(V1, 100_000e18);
 
         vm.prank(V2);
-        reg.setAum(1_000_000e18);
+        reg.creditAum(1_000_000e18);
         uint256 gasBefore = gasleft();
         vm.prank(V2);
         reg.recordPayment(V2, 1_000e18);

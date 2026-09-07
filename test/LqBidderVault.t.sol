@@ -16,11 +16,16 @@ import {RuleVaultLens} from "../contracts/lens/RuleVaultLens.sol";
 import {UniswapV3SellWallRouter, ISwapRouter} from "../contracts/UniswapV3SellWallRouter.sol";
 
 /// @dev Minimal listed-curator-registry stand-in for the payment surface the
-///      LqBidderVault pushes to (isListed / recordPayment / setAum / declareRate).
+///      LqBidderVault pushes to (isListed / recordPayment / creditAum / debitAum
+///      / declareRate). The AUM surface is a FLOW ledger (T3/R15): the mock
+///      accumulates credits and debits the way the real registry does, so a test
+///      asserting on `aum` is measuring the vault's push, not a stub echo.
 contract MockLiteRegistry is ICuratorRegistryLite {
     mapping(address => bool) public listed;
     mapping(address => uint256) public recorded;
-    mapping(address => uint256) public aum;
+    mapping(address => uint256) public aum; // net tracked principal
+    mapping(address => uint256) public inflow; // cumulative gross in
+    mapping(address => uint256) public outflow; // cumulative gross out
     mapping(address => uint256) public declared;
 
     function setListed(address v, bool b) external {
@@ -36,8 +41,20 @@ contract MockLiteRegistry is ICuratorRegistryLite {
         recorded[v] += amt;
     }
 
-    function setAum(uint256 a) external {
-        aum[msg.sender] = a;
+    function creditAum(uint256 a) external {
+        require(listed[msg.sender], "not listed");
+        require(a != 0, "zero");
+        inflow[msg.sender] += a;
+        aum[msg.sender] += a;
+    }
+
+    function debitAum(uint256 a) external {
+        require(listed[msg.sender], "not listed");
+        require(a != 0, "zero");
+        uint256 cur = aum[msg.sender];
+        uint256 applied = a > cur ? cur : a; // clamped, mirrors the registry
+        outflow[msg.sender] += applied;
+        aum[msg.sender] = cur - applied;
     }
 
     function declareRate(address v, uint256 r) external {

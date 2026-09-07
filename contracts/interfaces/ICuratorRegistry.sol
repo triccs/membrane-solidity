@@ -55,8 +55,26 @@ interface ICuratorRegistry {
     ///         change is younger than the 7-day gate (HP-5).
     function declareRate(address vault, uint256 rateWad) external;
 
-    /// @notice Trailing realized payment rate (payments ÷ AUM, WAD, over the
-    ///         trailing window) — the ranking key (HP-5, size-neutral).
+    /// @notice Credit an OBSERVED inflow to the vault's protocol-tracked AUM
+    ///         (owner ruling T3, closes R15). Auth: the listed vault itself,
+    ///         called at the moment assets are actually pulled in. Takes a FLOW,
+    ///         never a LEVEL — there is deliberately no AUM setter.
+    function creditAum(uint256 amount) external;
+
+    /// @notice Debit an OBSERVED outflow/shortfall from tracked AUM. Auth: the
+    ///         listed vault itself, at the moment assets actually leave.
+    function debitAum(uint256 amount) external;
+
+    /// @notice The ranking rate DENOMINATOR: `max(window AUM high-water,
+    ///         current tracked AUM)`. Read this rather than `trackedAum` — the
+    ///         high-water is what stops a withdrawal from manufacturing a rate
+    ///         the vault never earned (R15).
+    function rateDenominator(address vault) external view returns (uint256);
+
+    /// @notice Trailing realized payment rate (payments ÷ `rateDenominator`,
+    ///         WAD, over the trailing window) — the ranking key (HP-5,
+    ///         size-neutral). Zero denominator ⇒ zero rate ⇒ bucket 0 ⇒
+    ///         redeemed FIRST: unmeasured capital gets the worst rung.
     function realizedRate(address vault) external view returns (uint256);
 
     /// @notice The vault's currently declared payment % (WAD) — read by the

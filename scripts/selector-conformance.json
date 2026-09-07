@@ -111,7 +111,7 @@
     "ICuratorRegistryRateViews": [
       "CuratorRegistry"
     ],
-    "ICuratorRegistrySetAum": [
+    "ICuratorRegistryAumFlow": [
       "CuratorRegistry"
     ],
     "ICuratorRegistryViews": [

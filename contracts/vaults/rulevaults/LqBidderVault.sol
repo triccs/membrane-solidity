@@ -126,7 +126,8 @@ interface ISellRouterLite {
 
 interface ICuratorRegistryLite {
     function isListed(address vault) external view returns (bool);
-    function setAum(uint256 aum) external;
+    function creditAum(uint256 amount) external;
+    function debitAum(uint256 amount) external;
     function declareRate(address vault, uint256 rateWad) external;
 }
 
@@ -165,7 +166,7 @@ interface ICuratorRegistryLite {
 ///         IMMUTABLE at construction. There is NO owner/guardian and NO setter.
 ///         The only mutating entrypoints are the standard 4626
 ///         `deposit`/`withdraw`, `redeemAsComposition`, and the PERMISSIONLESS
-///         cranks (`elect`, `syncAum`, `syncDeclaredRate`).
+///         cranks (`elect`, `syncDeclaredRate`).
 ///
 ///         NO PROTOCOL FEE. LQ bidders do not pay the protocol — deployment
 ///         venues do — and the venue is a separate wrapper holding a position
@@ -274,7 +275,6 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     // =================================================================
 
     event Elected(uint256 totalShares, uint256 totalElected);
-    event AumSynced(uint256 aum);
     event CollateralSold(uint256 amountIn, uint256 cdtOut, uint256 saleFloor);
     event AuctionKicked(address indexed kicker, uint256 amount);
     event AuctionTaken(address indexed taker, uint256 amount, uint256 cost, uint256 feeCdt);
@@ -516,6 +516,7 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         super._deposit(caller, receiver, assets, shares); // pulls CDT → vault, mints shares
         idleLedger += assets;
         _enterTranche(assets);
+        _creditAum(assets);
     }
 
     /// @dev Exit enough tranche shares to realize `assets` CDT, deflating the
@@ -547,6 +548,7 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         }
         super._withdraw(caller, receiver, owner_, assets, shares); // burns shares, sends CDT
         idleLedger -= assets;
+        _debitAum(assets);
     }
 
     /// @notice Bounded to realizable liquidity: idle + the full tranche position
@@ -608,18 +610,19 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     // If a fee is ever wanted, it belongs on the venue wrapper, not here.
 
     // =================================================================
-    // Crank 2/3: AUM + declared-rate sync (permissionless)
+    // Crank 2/3: declared-rate sync (permissionless)
+    //
+    // `syncAum()` was DELETED here (owner ruling T3, closes R15). It pushed
+    // `setAum(totalAssets())` — a LEVEL derived from external marks
+    // (`tranchePosition()` reads the Transmuter's tranche rate,
+    // `pendingCollateralValue()` quotes through `sellRouter.expectedCdtFor`),
+    // any of which moving toward zero drove the ranking denominator to ~0 and
+    // bought the top of the redemption ladder for free. AUM is now
+    // flow-accumulated at the moment CDT actually moves — see `_creditAum` /
+    // `_debitAum` on the deposit / withdraw / composition-redeem paths. There is
+    // deliberately no crank: a permissionless level-push is exactly the shape
+    // being removed.
     // =================================================================
-
-    /// @notice PERMISSIONLESS. Report current AUM (CDT-value WAD) to the
-    ///         registry so the ranking denominator tracks real capital.
-    function syncAum() external {
-        if (_listed()) {
-            uint256 ta = totalAssets();
-            ICuratorRegistryLite(registry).setAum(ta);
-            emit AumSynced(ta);
-        }
-    }
 
     /// @notice PERMISSIONLESS. Declare this vault's protocol rate to the
     ///         registry as ZERO — an LQ bidder takes no protocol fee, so a
@@ -753,6 +756,11 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
             IERC20(address(cdt)).safeTransfer(receiver, cdtOut);
         }
         if (pairedOut > 0) IERC20(pairedTok).safeTransfer(receiver, pairedOut);
+
+        // The CDT leg is the only part of this exit denominated in the tracked
+        // ledger's unit; the paired leg is debited by the tranche exit that
+        // produced it, and double-counting it here would over-debit.
+        _debitAum(cdtOut);
 
         emit RedeemedAsComposition(_msgSender(), receiver, owner_, shares, cdtOut, pairedOut);
     }
@@ -1041,6 +1049,17 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
 
     function _listed() internal view returns (bool) {
         return registry != address(0) && ICuratorRegistryLite(registry).isListed(address(this));
+    }
+
+    /// @dev Protocol-tracked AUM flows (T3/R15). Reported at the moment CDT
+    ///      actually moves, never as a mark-derived level. Skipped while
+    ///      unlisted so an un-listed instance's money paths never brick.
+    function _creditAum(uint256 amount) internal {
+        if (amount != 0 && _listed()) ICuratorRegistryLite(registry).creditAum(amount);
+    }
+
+    function _debitAum(uint256 amount) internal {
+        if (amount != 0 && _listed()) ICuratorRegistryLite(registry).debitAum(amount);
     }
 
     function _single(uint256 amount)
