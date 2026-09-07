@@ -982,7 +982,37 @@ discovery weight or `a` (T9 condition 2 — honoured). A reference toggle was ad
 because **φ is denominated in the rate it defends**: floored at genesis it is
 stronger at small fees and weaker at large ones.
 
-### T14 — φ scope: redemption YES, opens PROMISING, closes NO (owner Qs, 2026-09-06)
+### ✅ T16 — φ IS RULED: REDEMPTION FEE ONLY. Thread closed, do not reopen.
+
+Owner: *"So 'fee on redemptions below avoidance' should be fine then, why are we
+complicating this further? That charges the shielder. But it increases the cost
+of a portion of the bottom 9%. I think that's worth it."*
+
+**RULED — final:** φ = fee on every redemption below the current avoidance rate,
+linear graduation `swapFee × (1 − o_v/a)`, ≥ 50 bp. **No open fee. No close fee.**
+T14 below is superseded — the open-fee exploration was scope creep on a problem
+already solved by T13, and is **rejected, not deferred**.
+
+**Owner's cost analysis, accepted and correct:** the fee charges the shielder; the
+spillover falls on part of the bottom X% (honest low-payers inside the discovery
+slice). That is the entire deadweight, it is bounded to that slice, and it is the
+price of the queue bottom being **painful instead of comfortable** — the property
+Liquity V2 gets for free.
+
+**Reframe worth keeping on T13's "3× cost" headline:** φ moves `a` from 0.395% to
+**1.223%**, which is ≈ the **1% `GENESIS_AVOIDANCE_RATE_WAD`
+(`CuratorRegistry.sol:136`) the owner already configured as the intended level.**
+So φ is not distorting the rate away from intent — it holds it near where it was
+designed to sit. **The 0.395% no-φ figure is the anomaly**: a rate that low barely
+functions as a leverage brake or a revenue line. φ is not insurance bought at 3×;
+it is what makes the rate land where it was specified.
+
+**Still recorded, not re-litigated (T13):** φ's two failure corners — a volatile
+market with a 20% cohort (`a` = 0.046%, better than dead but not pricing), and
+above the ridge at 16%/mo volume where φ ON (0.50%) sits marginally below φ OFF
+(0.60%).
+
+### ~~T14~~ — SUPERSEDED BY T16. Retained only so the open-fee is not re-proposed.
 
 **"Fee every redemption below the current avoidance rate" is already the ruled
 design** — the linear curve `φ = swapFee × (1 − o_v/a)` is zero at `o_v = a` and
