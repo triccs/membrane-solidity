@@ -263,6 +263,23 @@ unfakeable vs A4); per-vault offset rate = annualized settled payments / AUM;
 offset attribution to covered borrowers; thin-curator-set fallback = hold-last
 + genesis seed (HP-35 unchanged); allowlist demotes to bootstrap or deletes.
 
+**Curator-mix follow-up (owner, same session — pending ruling):** today
+borrowers do NOT interface through curator vaults (R6: CuratorVault is not
+IDeployableVenue; borrowers → wrappers → venues; lenders → curator vaults).
+If borrowers were routed through curator vaults, the vault-TYPE price-maker/
+taker split breaks (borrower-heavy curator vaults would sit in the lowest
+bucket paying exactly avoidance ⇒ re-peg). Generalization that survives both
+architectures: split by CAPITAL type, not vault type — **discovery weight =
+vault AUM − Σ coverage-claimed principal** (measurable today via
+`venueCoverageClaimedBy` + `depositPrincipal`); offset-claiming capital is a
+price-taker wherever it sits, unmarked (lender) capital is the price-maker.
+Layering then becomes a product choice, not a security requirement.
+**Probation option (owner):** offsets activate only after ~90d of clean
+settled payments per target (asset-onboarding precedent), with a veto during
+probation sourced from Disco MBRN stake (precedent: template-governance
+ruling 2026-08-25 — owner + Disco MBRN vote; renounce-proof). Composable
+defense-in-depth on top of the offset, not a replacement.
+
 ## Remaining to close this pass
 
 1. Owner confirms: R2 accept, R4 auto-poke, R11 pick, R1 two-rail ratification
