@@ -45,6 +45,10 @@ rail is its own memo + branch off master, built before renounce.**
 
 ## R1 — HARDEN (owner ruling 2026-09-06: "zero rate on deployments needs to be permissionless")
 
+> **SUPERSEDED — read `docs/CARRY-SPINE-OFFSET-DESIGN.md` (CS-3) for the ruled
+> mechanism.** Everything below is the derivation that led there and is kept for
+> provenance. Two claims in it are withdrawn; see "Remaining to close this pass" §5.
+
 The owner ruled mid-review that rate-eligibility must not freeze at the
 launch-curated allowlist. Adversarial findings that shaped the mechanism:
 
@@ -89,7 +93,7 @@ retro-charges the faker's whole open window (R2 semantics as teeth);
 bootstrap rail. Open params for the memo: bond size, challenge stake, dwell
 length, rate limit.
 
-## R2 — ACCEPT (explained to owner; runbook recorded)
+## R2 — ACCEPT (owner-confirmed 2026-09-06; runbook recorded)
 
 Confirmed: no grace window (`DeploymentVaultFactory.sol:172-179` flips a bool),
 `canonicalVenue` read live (`:186-188`), min-clamp `Cdp.sol:4145` charges the
@@ -125,7 +129,7 @@ plain-forge-test wired; pre-fix RED captured in the commit body (997.5 CDT
 principal inflation on a ~99,750 recall at 1% fee). Full suite on the fix
 branch: 3698 passed / 0 failed / 3 skipped; selector gate PASS.
 
-## R4 — HARDEN proposed (awaiting owner confirm): wrapper auto-poke
+## R4 — HARDEN (owner-confirmed 2026-09-06: "ship the auto-poke"): wrapper auto-poke
 
 Mitigation half-REFUTED: `Cdp.accrue` is permissionless (`Cdp.sol:2364-2380`)
 but `CdpRouter` has no accrue in `ICdpForRouter` (CdpRouter.sol:12-27) and
@@ -135,6 +139,9 @@ bounded: one window of avoidance-rate interest on the withdrawn coverage.
 **Proposed fix: `DeploymentVaultBase.withdraw/redeem` best-effort
 `try cdp.accrue(owner_, [venueCoverageClaimedBy(owner_, this)])` BEFORE
 `_reducePrincipal`** — covered window settles at zero automatically.
+**Owner ruling 2026-09-06: SHIP IT** onto `fix/carry-spine-recall-principal`,
+with N1 artifacts. Best-effort only — a revert in `accrue` must never block a
+withdrawal; the catch branch falls back to exactly today's charge-side behavior.
 
 ## R5 — ACCEPT (copy is disciplined; two app-repo handoffs)
 
@@ -193,7 +200,7 @@ gas (1,569 calls); `registerDeploymentVenue` ~130k; liquidate-with-recall up to
 (`Cdp.sol:209`), all charge-side on failure. Cost lands only on the opted-in
 borrower; griefing is self-inflicted gas.
 
-## R11 — explained; awaiting owner pick (ACCEPT vs small owed-ledger HARDEN)
+## R11 — HARDEN (owner ruling 2026-09-06: owed ledger)
 
 Confirmed: partial-liquidity settles silently forgive unpaid legs —
 `lastSettledAssets = totalAssets()` unconditional (`CuratorVault.sol:614`), no
@@ -204,6 +211,12 @@ curator-depositor can engineer illiquid self-settles to dodge the protocol leg;
 counter-pressure is ranking + redemption walks (bites only when redemption
 volume exists). Options put to owner: ACCEPT (HP-38c posture) vs ~10-line owed
 ledger (`owedProtocol += protocolPay − actual`, paid first next settle).
+**Owner ruled the owed ledger 2026-09-06**; shipping on
+`fix/carry-spine-recall-principal` with N1 artifacts. Second reason it is the
+right call, surfaced after the ruling: CS-3 makes `realizedRate()` = settled
+payments ÷ AUM the LADDER RUNG (`CuratorRegistry.sol:559-571,577-580`), so a
+forgiven leg understates a vault's rung and buys it a longer freshness window —
+the leak stops being revenue-only and becomes a discipline bypass.
 
 ## R12 — HARDEN (trivial) + ACCEPT (disclosed scope-creep)
 
@@ -297,20 +310,79 @@ CuratorVault class by design ("curator vaults are FOR the deployment venues"),
 so the capital-type discovery rule (weight = AUM − coverage-claimed principal)
 is LOAD-BEARING, not optional, in the offset memo.
 
-**NEW FLAG (R13, from the verification sweep — needs its own pass):** the
-bond→AUM-cap curve (`CuratorRegistry.sol:479-485`) appears NOT enforced as a
-hard gate on `CuratorVault.deposit`/`maxDeposit` nor on `drawForVault` — it is
-checked only at `beginUnbond` (`CuratorRegistry.sol:455`). If confirmed, the
-HP-28 "universal AUM cap" is advisory on the deposit path. Verify intent vs
-gap before the offset memo leans on bonded caps.
+## R13 — GAP (verified 2026-09-06; owner ruling: "it's GAP")
+
+The bond→AUM-cap curve is **not** enforced on any capital-inflow path. Verified:
+
+- Curve: `aumCap(vault) = BASE_CAP + bondOf·DECIMAL_FRACTIONAL/bondCurveWad(ramp)`,
+  `CuratorRegistry.sol:479-485` (`bondCurveWad` linear 20%→5% over the ramp, `:489-493`).
+- **Deposit path has no check.** `CuratorVault._deposit`
+  (`contracts/vaults/CuratorVault.sol:388-400`) pulls assets, mints, credits
+  `idleLedger`, walks the supply queue, calls `_syncAum()` — no cap comparison.
+  No `maxDeposit`/`maxMint` override exists in the file, so OZ ERC4626's default
+  `type(uint256).max` applies unmodified.
+- **AUM is self-reported and unvalidated.** `_syncAum` (`:960-965`) calls
+  `registry.setAum(totalAssets())`; `CuratorRegistry.setAum` (`:533-543`) stores
+  whatever the vault reports with zero comparison to `aumCap(vault)` and no
+  `_checkInvariants()` call.
+- **`drawForVault` has no check.** `Transmuter.sol:1950-1961` gates only on
+  `_requireListedVault()` + paired-balance sufficiency (`:1943-1945`).
+- **The only revert-gated use is cap REDUCTION:** `beginUnbond`
+  (`CuratorRegistry.sol:437-443`, `newCap >= currentCap` reverts) and
+  `completeUnbond` (`:455`, `reportedAum > u.newCap` reverts). `_checkInvariants`
+  at `:862` asserts only `cap ≥ BASE_CAP` (curve sanity), never `aum ≤ cap`.
+- **HP-28 says the opposite of the code:** "ALL vaults … are AUM-capped by bond ×
+  multiplier, regardless of transmuter usage"
+  (`docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md:192`). Nothing in
+  `03-KNOWN-BY-DESIGN.md` rules the deposit-path absence intentional — this is a
+  gap, not a documented decision.
+
+**Owner's question answered — does the cap cap Transmuter usage? NO.** The capped
+quantity is the vault's whole `totalAssets()` (idle + buffer + venue positions,
+`CuratorVault.sol:373-374`), not a transmuter figure; `drawnOf` is never compared
+to `aumCap` or any cap. Drawn USDC does land in `idleLedger`
+(`CuratorVault.sol:806`) and so feeds `totalAssets`, so enforcing the cap on
+inflow would bound draw **transitively** — usable for the permissionless-rate
+question as a ceiling on vault size, not as a draw-specific gate.
+
+**Fix on its own branch with N1 artifacts:** `maxDeposit`/`maxMint` override +
+a hard require in `_deposit` against `registry.aumCap(address(this))`.
+**On CS-3's critical path** — the offset memo uses AUM as the denominator of both
+the ladder rung and the discovery weight (`docs/CARRY-SPINE-OFFSET-DESIGN.md` §7).
+
+## R14 — NEW FLAG (surfaced by the R13 sweep; needs its own pass)
+
+**Nothing bounds a listed vault's Transmuter draw.** `drawnOf`
+(`Transmuter.sol:526`, written `:1959`) is never compared to any cap; there is no
+global draw cap, no per-vault draw cap, no utilization bound. The only constraint
+on `drawForVault` is available paired liquidity (`Transmuter.sol:1943-1945`).
+`drawnOf` never decrements — profits do not reduce it (HP-23, `:1948-1949`) — and
+nothing forces retirement: `retiredOf` is bounded BY `drawnOf` (`:1977-1978`) but
+no path compels it. HP-28's "regardless of transmuter usage"
+(`DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md:192`) reads as deliberate about the cap's
+scope, but says nothing about a draw bound existing elsewhere. Larger than R13;
+rate it before renounce.
 
 ## Remaining to close this pass
 
-1. Owner confirms: R2 accept, R4 auto-poke, R11 pick, R1 two-rail ratification
-   (then the CS-3 memo).
+1. DONE 2026-09-06: R2 ACCEPT+runbook, R4 auto-poke SHIP, R11 owed ledger — all
+   owner-confirmed. R1 ratified in a dedicated memo (see below).
 2. DONE: hardening branch `fix/carry-spine-recall-principal` (R3 `dc403c02` +
-   R12 `bde0cc95`, suite 3698/0/3, selector PASS). R4 auto-poke joins it if
-   confirmed.
+   R12 `bde0cc95`, suite 3698/0/3, selector PASS); R4 + R11 landing on it.
 3. DONE: R10 measured (see row).
-4. Merge fix branch → spine (real merge message per change-control), coverage
+4. DONE: R13 verified = GAP (own row above). NEW: R14 opened.
+5. **R1 mechanism ratified and superseded into its own memo:
+   `docs/CARRY-SPINE-OFFSET-DESIGN.md` (CS-3, 2026-09-06).** The payment-offset
+   survives as the ladder ORDERING, not the price: deployment vaults join the
+   redemption-exposed set and inherit the merged bond+slash immune system
+   (`RedemptionEngine.sol:273-288`, `CuratorRegistry.sol:670-696`), coverage
+   requires a FRESH redemption pass with a rung-scaled staleness window, and the
+   lapse charge is the next rung's rate, forward-only. Open param for owner
+   ruling: `T_BASE`. Two review-pass claims are WITHDRAWN by that memo: (a) that
+   a free-riding venue would never be reached by a redemption — the walk is
+   lowest-realized-rate-first (`RedemptionEngine.sol:217-218`), so free-riders
+   are tested FIRST; (b) that wrapper payments must never enter `CuratorRegistry`
+   buckets — they must (the bucket IS the rung); only the discovery WEIGHT
+   excludes coverage-claimed principal.
+6. Merge fix branch → spine (real merge message per change-control), coverage
    gate, then spine → master per sequencing ruling. Memory file update.
