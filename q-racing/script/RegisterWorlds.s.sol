@@ -55,6 +55,29 @@ pragma solidity ^0.8.26;
         protocol = bar 650 DRAFT, dnf 100, maxTicks engine-default (strong band
                    508-717 rotating)
 
+    World 5 "Delivery" (NOT rootable — the CARRY-verb world; same branch-in-
+    and-raise path as W3/W4, masking the carry column). Content is
+    research/verb-frontier.md's CARRY verb as measured by test/CarrySim.t.sol
+    (contact pickup on an ITEM tile 0x90 with empty hands, contact drop +
+    EV_DELIVER on a DEPOSIT tile 0xA0 while holding; TABULAR-only in v1):
+        rungs  = R0 "porter corridor" (single item -> single deposit, no
+                 fork — the intro rung), R1 "shuttle" (byte-for-byte port of
+                 CarrySim's M-CAR1, the measured 24/24 perfect loop), R2
+                 "fork" (NEW geometry: two fork/merge segments gating the
+                 efficient line on carry state — item branch while empty,
+                 deposit branch while holding)
+        trial  = "delivery run" (NEW geometry, never a rung): a fork-gated
+                 item, a second on-line item, then a fork-gated deposit
+        protocol = carryEnabled=true, deliverReward=40 (CarrySim's measured
+                   DREWARD), deliverTeam=false (individual credit), win
+                   condition EVENT_COUNT / EV_DELIVER, dnf 100, maxTicks 44
+                   (CarrySim's TICKS). trialBarX10 = 12 MEASURED
+                   (2026-09-06, #32 grind protocol, test/W5DeliverySim.t.sol
+                   on the registered WorldBuilder geometry: INTENDED 16-20
+                   passes 40/40 at 12, BLIND max 2 / MEMORIZER max 7 both
+                   0/40 — mid-gap of the perfect-separation window (7,16];
+                   scoring is deliveries, HIGHER is better, ceiling 20)
+
     World 1 and World 2 SHARE the 0x0A/0x0B venturi tracks: WorldBuilder
     builds each ONCE and both worlds' rung lists reference the same trackId.
     Worlds 3 and 4 introduce only NEW tracks (no sharing with W1/W2, and even
@@ -144,11 +167,18 @@ contract RegisterWorlds is Script {
         console.log("  crate wall 0x97    ", r.wall97);
         console.log("  shoot trial 0xE2   ", r.shootTrial);
 
+        console.log("== world 5 (Delivery) tracks ==");
+        console.log("  R0 porter corridor ", r.w5R0);
+        console.log("  R1 shuttle         ", r.w5R1);
+        console.log("  R2 fork            ", r.w5R2);
+        console.log("  delivery-run trial ", r.w5Trial);
+
         console.log("== worlds registered ==");
         console.log("  world1 (Movement) id", r.world1Id);
         console.log("  world2 (Venturi)  id", r.world2Id);
         console.log("  world3 (Jumping)  id", r.world3Id);
         console.log("  world4 (Shooting) id", r.world4Id);
+        console.log("  world5 (Delivery) id", r.world5Id);
     }
 
     /*//////////////////////////////////////////////////////////////////////

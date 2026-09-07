@@ -88,3 +88,15 @@ Branch newborns raise 3-10x faster (finding #19: 160-1120 races vs
 1500-3000 fresh). The curriculum is therefore not a fixed grind: deep
 lines clear the same rungs faster — lineage quality is FELT in the
 core loop, not just in frozen stats.
+
+## Addendum (2026-09-06): beyond movement, World 5 Delivery
+
+The per-skill worlds this file's intro promised (line 5-6) now run
+through World 5. W5 DELIVERY is branch-in only (never rootable, same
+budFromBud path as W3 Jumping / W4 Shooting) — a pet trains CARRY only
+AFTER clearing the movement Ghost above, never as its first arc. Its
+certification bar is EVENT_COUNT and INVERTED versus this file's
+finish-time rungs: more deliveries is better, not fewer steps. Content,
+the registration seam, and the measurement protocol are canonical in
+research/w5-delivery-world.md — this file stays the record of the
+movement arc (M0-GHOST) only.

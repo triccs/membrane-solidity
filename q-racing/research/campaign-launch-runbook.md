@@ -13,7 +13,11 @@ campaign goes live.
    ownership assertions.
 2. RegisterWorlds.s.sol — registers W1 Movement (bar 650), W2 Venturi
    (600), W3 Jumping (600 MEASURED, ungrindable), W4 Shooting (700
-   MEASURED). From the deploy key.
+   MEASURED), W5 Delivery (registered via
+   `wc.registerWorldMode(rungs5, w5Trial, false, 12, 100, 44, w5Mode)`
+   — the CARRY mode spec, bar 12 MEASURED (2026-09-06 via the #32
+   grind lane, see research/w5-delivery-world.md). From the deploy
+   key.
 3. RegisterStarters.s.sol — imports the three founders from
    script/data/genesis-stars.json (ladder sprinter / ring ace /
    balanced) via setNNBrainWeights -> Genesis.setStarterLine. NOTE:
@@ -21,8 +25,8 @@ campaign goes live.
    broadcast (owner != caller). Re-runnable.
 4. WorldLoops follow-ons (documented in RegisterWorlds.s.sol tail):
    registerDaily(worldId, rewardBytes) + registerWorldGhost(worldId,
-   certifiedGhostCarId) per world — economics + ghost stock are owner
-   judgment (ghost brains minted like starter lines).
+   certifiedGhostCarId) per world, INCLUDING W5 — economics + ghost
+   stock are owner judgment (ghost brains minted like starter lines).
 5. mintStarter opens (3 CDT; every budding 1 CDT; Trials free).
 
 ## Hard invariants (enforced in code, verify in prod once)
@@ -53,6 +57,17 @@ campaign goes live.
   mirror NN brains (and now kind 3).
 - P3: S1 shipped (crates); S2 building (kind 3 + SHOOT/JUMP + mask +
   PROMOTE); S3 = W3/W4 content (w3-shooting-world.md drafted).
+- W5 Delivery: trialBarX10 is 12, MEASURED 2026-09-06 via the
+  #32-protocol grind lane (test/W5DeliverySim.t.sol, three 40-attempt
+  arms: INTENDED 40/40, BLIND and MEMORIZER 0/40) — see
+  research/w5-delivery-world.md for content, seam, and the full
+  measurement protocol. Its EVENT_COUNT bar is INVERTED vs every
+  other campaign world (higher deliveries certifies, not lower
+  finish-time), so do not copy the W3/W4 grind-hardening number
+  convention when reading it. Launch-flag recommendation: the L2
+  step-4 wager-lane note above (racing-only wagered ghosts at launch,
+  mode worlds flipped on as measurement history accumulates) already
+  covers W5 as a mode world — no separate gate needed beyond that.
 - Sensors/conformance: q-racing is q-racing-scoped — none of the
   membrane-core protocol gates apply, but the repo-level CI (default
   suite incl. replay-hash) is the regression bar for every commit.
