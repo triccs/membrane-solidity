@@ -358,6 +358,49 @@ All five lanes converge. Nothing in CS-3's mechanism survives; three of its
 revocable eligibility — i.e. the owner's original payment-offset, with the two
 things it was missing: revocability and a usage cap.** Start there.
 
+### OPEN — carry-stability / rate-volatility (owner raised 2026-09-06, UNRESOLVED)
+
+Owner: *"Without absolute positive carry, our avoidance rate is as volatile as
+the venues in play. That's not a great user experience at all."* **No fix chosen
+— owner dismissed the options and the decision is pending. Do not implement
+anything here.** Verified facts only, below.
+
+**Already exists (may not be widely known):** the borrower-facing rate is
+**already clamped and smoothed**. `Cdp._refreshAdaptiveRate` (`Cdp.sol:4309-4325`)
+reads `avoidanceRate()` (`:4317`), clamps into
+`[minAdaptiveRate, maxAdaptiveRate]`, then applies
+`CdpInternal.adaptiveSmoothRate` exponential smoothing before accrual. The
+registry's own output is **unsmoothed** and can jump between consecutive calls,
+but that raw jumpiness does not reach the borrower directly. Falls back to
+`ratesConfig.baseInterestRate` if `avoidanceRateSource` is unwired.
+
+**Three distinct volatility sources:**
+
+| # | Source | Evidence | Smoothing helps? |
+|---|---|---|---|
+| 1 | 30-day trailing payment window, annualized **×12.2** — one lumpy settled payment spikes a vault's `realizedRate` for a full month | `PAYMENT_WINDOW_S = 30 * 1 days` (`CuratorRegistry.sol:146-149`); `realizedRate` `:562-571` | partly — lags it |
+| 2 | The rate is the **AUM-weighted mean of the LOWEST non-empty bucket only**, filtered to `redemptionExposed` and `aum ≥ MIN_AUM_DISCOVERY_BPS` (300 = 3%), else hold-last | `_refreshAvoidanceRate` `:802-834`, `:820`, `:825`, `:143`; genesis `GENESIS_AVOIDANCE_RATE_WAD = 1e16` (1%) `:136`, seeded `:365` | no — a thin set, and bucket-composition changes are discrete jumps |
+| 3 | **Procyclicality** — `a` is what vaults pay to avoid being redeemed, so it rises with redemption pressure while venue yields do not. Squeezes carry hardest in stress and pushes deleveraging into stress. | structural | **no — smoothing a procyclical signal only lags it. Speed and range are boundable; a correlation sign is not.** |
+
+**Separate finding: `declaredRate` does NOT feed `avoidanceRate()`.** The
+aggregation is built entirely from `realizedRate` (payment-window based), so the
+7-day `DECLARE_GATE_S` (`CuratorRegistry.sol:115`, gating `declareRate` `:551-556`)
+does **not** throttle a vault's contribution to the borrower-facing rate — only
+the 30-day payment window does. ⚠ Check this against N2 row **HP-A17**, which
+cites "the registry's own 7d `DECLARE_GATE_S` on the protocol rate" as a **WIN**
+mitigation; if that gate does not reach the borrower-facing path, the row's
+mitigation story is weaker than written. (`declaredRate` IS read by
+`CuratorVault.settleProtocolPayment` for the protocol leg — the finding is scoped
+to the avoidance-rate path, not to the split.)
+
+**Options put to the owner and NOT chosen** (recorded so they are not
+re-derived): (a) gains-cap the charge at `θ ×` the borrower's realized gains —
+delivers absolute positive carry and decorrelates from `a`; newly affordable only
+because the `κ` usage cap bounds A4's payoff to bounded pro-rata dilution rather
+than unbounded free leverage; (b) tighten the existing clamp/smoothing, lengthen
+the payment window, switch from lowest-bucket-mean to a median across buckets —
+cheapest, existing machinery, but bounds speed only, not sign; (c) both.
+
 ### Findings index (`docs/redteam/`)
 
 | File | Topic |
