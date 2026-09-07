@@ -6,6 +6,29 @@ ruining avoidance-rate discovery and without putting carry traders into silent
 negative carry. Supersedes the R1 mechanism slot in
 `docs/CARRY-SPINE-RISK-REVIEW.md`.
 
+> ## ⛔ DO NOT BUILD — two load-bearing arguments in this memo are FALSE
+>
+> Owner red-team, 2026-09-06, both confirmed against the code. See
+> `AGENT_BOARD.md` for the full write-up.
+>
+> 1. **The bond/slash penalty is a no-op.** §6 A8 claims a ~77.5% capacity cut
+>    and a 90-day recovery. That only bites vaults that BONDED. `BASE_CAP =
+>    100_000e18` is granted free and unbonded (`CuratorRegistry.sol:99,479-485`),
+>    and `slashed = min(failedAmount, bondOf/SLASH_DIVISOR)` is **zero** at
+>    `bondOf == 0` (`:670-676`). An attacker never bonds, takes the free tier,
+>    and rotates to a fresh vault for gas. Every tooth in this memo bites only
+>    honest participants.
+> 2. **"A served redemption is capital permanently leaving" is wrong economics.**
+>    It is a par exchange — the vault surrenders assets and receives CDT of
+>    ~equal value. Real cost is the depeg spread, not the notional. So the
+>    freshness test (§3.2, §4, §6 A7) proves momentary liquidity ACCESS, which is
+>    purchasable atomically, not ownership. An attacker who is both the vault and
+>    the venue supplies the assets on demand from borrowed capital.
+>
+> Still standing: the impossibility result (§2), the containment rule (§3.1), the
+> no-reset rule (§3.1.1), and R13 as necessary-but-insufficient (§7). Research
+> lanes in `docs/redteam/` are open against the questions this raises.
+
 **This is a memo only. No contract was written.** Every diff below is a
 PROPOSAL, not applied. The hardening branch `fix/carry-spine-recall-principal`
 (R3/R4/R11/R12) is separate work and is not gated on this memo.
