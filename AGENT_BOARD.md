@@ -401,6 +401,68 @@ than unbounded free leverage; (b) tighten the existing clamp/smoothing, lengthen
 the payment window, switch from lowest-bucket-mean to a median across buckets —
 cheapest, existing machinery, but bounds speed only, not sign; (c) both.
 
+### RULED 2026-09-06 — APR-DENOMINATED CURATOR RATE (resolves the volatility ask)
+
+Owner: the curator chooses the rate, but it must **(1) not automatically scale
+with yield** (so not a flat %), and **(2) not exceed the yield unless it is the
+protocol's base avoidance rate**.
+
+**Mechanism — no APR estimation anywhere:**
+
+```
+protocolPay = min( declaredApr × AUM × Δt / YEAR ,  gain )
+                   time-proportional term            raw amount cap
+```
+
+- **Doesn't scale with yield**: double the yield, first term unchanged.
+- **Never exceeds yield**: the cap is on the AMOUNT, so no estimator is involved.
+- **Rate property emerges from the `min`**: over any horizon,
+  `effective o = min(declaredApr, realized yield APR)`. Underearn ⇒ the gain cap
+  binds and the paid rate IS the yield; overearn ⇒ the APR term binds.
+- Requirement (2)'s exception is the borrower-side statement: cost exceeds yield
+  ONLY at the base avoidance rate, which is the irreducible case from §2's
+  impossibility result.
+
+**Do NOT annualize a single settlement flow to estimate yield APR.** Settlement
+is permissionless and `Δt` is curator-controlled, so settling right after a yield
+event gives tiny `Δt` / large `g` / enormous implied APR — the ×12.2 spike
+relocated into the cap. The error is ASYMMETRIC: overshoot loosens the cap (lets
+`o` inflate and cheapen borrower debt beyond what is real), undershoot tightens
+it (charge-side, safe). Unbiased-on-average with curator-controlled variance and
+a one-sided exploit is not safe to gate on. The `min`-on-amounts form avoids the
+question entirely.
+
+**Side benefit:** kills volatility source #1. `realizedRate` becomes
+≈ `declaredApr` — near-deterministic rather than a noisy quotient — so discovery
+reads a stable number by construction.
+
+#### ⚠ CONFLICT with R11, which merged today (`ce5d3413` / `a7c8d72f`)
+
+R11's arrears ledger treats **any** shortfall as owed. Under APR-denomination
+there are two shortfall causes and they must be distinguished, or cumulative
+payment exceeds yield and requirement (2) breaks:
+
+| `protocolPay > actual` because | Treatment |
+|---|---|
+| vault had the gain, lacked liquidity | **ARREARS (owed)** — R11 as shipped |
+| vault never earned the gain | **FORGIVEN (not owed)** — new, required |
+
+#### Curator motives for raising the declared rate (owner asked for the full set)
+
+1. **Avoid redemptions** — pay more, rank higher, walked later. The intended one.
+2. **Attract borrower flow (benign, wanted)** — a higher `o` lowers deployed-debt
+   cost for borrowers behind that vault, so curators compete to cheapen borrower
+   debt. Keep this incentive.
+3. **🔴 Manipulate `avoidanceRate` via BUCKET MEMBERSHIP (new, adversarial).**
+   `_refreshAvoidanceRate` (`CuratorRegistry.sol:802-834`) averages only the
+   **lowest non-empty bucket**, filtered at `MIN_AUM_DISCOVERY_BPS = 300` (3%,
+   `:143`). So the declared rate also chooses whether a vault is in the set that
+   *defines* `a`. A borrower-heavy curator wants `a` low and can park a
+   just-over-3% vault paying near-zero in the floor bucket to drag it down; a
+   lender-heavy curator wants `a` high and can exit the floor set by raising its
+   rate. Cheap because the defining set is thin by construction. **Distinct from
+   R15** (that is the denominator; this is set composition). Needs its own pass.
+
 ### Findings index (`docs/redteam/`)
 
 | File | Topic |
