@@ -982,6 +982,61 @@ discovery weight or `a` (T9 condition 2 — honoured). A reference toggle was ad
 because **φ is denominated in the rate it defends**: floored at genesis it is
 stronger at small fees and weaker at large ones.
 
+### T14 — φ scope: redemption YES, opens PROMISING, closes NO (owner Qs, 2026-09-06)
+
+**"Fee every redemption below the current avoidance rate" is already the ruled
+design** — the linear curve `φ = swapFee × (1 − o_v/a)` is zero at `o_v = a` and
+rises continuously below it. Ruled and simulated (T13): linear, ≥ 50 bp.
+
+**Opens vs closes are ASYMMETRIC:**
+
+```
+OPEN fee   → taxes AUM ACCUMULATION at low `o`.
+             The shield's power IS its AUM share, so this attacks the
+             mechanism at its SOURCE.                                  ✓
+CLOSE fee  → taxes AUM DISSOLUTION at low `o`. Penalises a bad vault for
+             SHRINKING and adds exit friction to depositor capital
+             (HP-39 shape) ⇒ makes the shield STICKIER.                ✗ reject
+```
+
+**The open fee may be the CHEAPER φ that T13 said to look for.** T13's headline
+problem is that redemption-φ costs ~3× baseline `a` even with **no** attacker,
+because it is a permanent expected cost priced into every vault's rate forever.
+An open fee is paid **only during accumulation** — a steady-state honest vault
+pays nothing, while a cohort growing into shield size pays continuously. Same
+target, far better cost profile. **Simulate before ruling.**
+
+Three things to check first:
+1. Borne by the **vault** ⇒ griefing vector: deposit into a rival's low-paying
+   vault to tax it.
+2. Borne by the **depositor** ⇒ user-facing entry friction.
+3. Either way it penalises honest **new** vaults, which start with no payment
+   history and therefore low `o` (same class as "a new venue starts unproven").
+
+### T15 — CuratorVault DOES mint shares; containment scoping RULED
+
+**Verified:** `CuratorVault` is ERC-4626 — `_deposit` pulls assets and mints via
+`super` (`contracts/vaults/CuratorVault.sol:388-400`); no `maxDeposit`/`maxMint`
+override, so OZ defaults apply.
+
+**Owner scoping ruling** — shares are needed only for lending curation:
+
+| Surface | Needs shares? | Decision |
+|---|---|---|
+| **Lending curation** (pooled lender capital) | yes — fungible claims on a pool | keep ERC-4626 as-is |
+| **Borrower deployment** (containment) | **no** | **SEGREGATED POSITION** — `DeploymentVaultBase.depositPrincipal` moved up one layer, unchanged |
+| **DV curation as a vault** | yes, eventually | **DEFERRED** — later feature, not a CS-3 dependency |
+
+**This settles the containment fork in favour of the easy branch.** It removes the
+per-depositor cost-basis ledger work and the share-transfer question entirely, and
+`venueCoverageClaimedBy` maps directly per-owner-per-CV. Containment is now a
+port, not a design.
+
+Still to specify: the deploy-conformance assertion + invariant that no
+coverage-claimed principal exists outside the `redemptionExposed` set (memo §6
+O7), and whether direct-to-DV deposits are refused outright or merely made
+coverage-ineligible.
+
 ### Findings index (`docs/redteam/`)
 
 | File | Topic |
