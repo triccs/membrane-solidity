@@ -796,6 +796,83 @@ Secondary: adversarial cohorts pinned to AUM share (a redemption is a par
 exchange, so the refund is turnover, not loss — its economic cost is entirely
 φ); 24-period burn-in; constant total AUM; sub-linear capital attachment.
 
+### 🔑 T9 — φ FOUND: transmuter swap fee on redemption of a non-payer (owner, 2026-09-06)
+
+Owner: *"What if we made it so that a redeem when you are paying 0% charges the
+transmuter's swap fee?"* **This is the missing φ from R18, and it is better than
+anything proposed in-thread.**
+
+```
+redeemed vault paying 0%  →  charged the transmuter swap fee on the redeemed amount
+     ├─ borne by the REDEEMED vault                     ✓ R18 requirement
+     ├─ proportional to amount redeemed                 ✓ R18 requirement
+     └─ targets exactly the shield cohort, nobody else  ✓
+
+break-even from the sim:  8 bp (cohort s=5%) … 77 bp (s=45%)
+transmuter usage fee:     up to MAX_USAGE_FEE = 5e16 = 5% (`lib/Constants.sol:34`)
+                          ⇒ clears break-even by ~10–60×
+```
+
+Uses an existing, already-parameterised fee — **no new knob** — and it destroys
+the shield economics because absorbing the redemption stream stops being free.
+Closes the loop opened by L03-A (a par exchange costs nothing, therefore the
+queue cannot price).
+
+**Two conditions it needs to actually work:**
+1. **GRADUATE it, do not cliff it.** A trigger of "paying exactly 0%" is defeated
+   by paying 1 wei/yr. φ must decline in `o_v` — e.g. `swapFee × (1 − o_v/a)` —
+   so partial payment buys partial relief. This also supplies the
+   "proportional to position" property the R18 break-even called for.
+2. **The fee MUST NOT count toward `o_v`.** Otherwise a vault buys its own rate by
+   being redeemed and the shield becomes a payment channel. It is revenue to
+   RevDist, never a settled payment for discovery purposes.
+
+### OWNER RULINGS 2026-09-06 (late) — parameters
+
+**T10 — exclusion window is a STATIC 14 DAYS.** Resolves the T6 open question
+("permanent, decaying, or until a successful serve?"). A fixed window never
+re-imports the weak PASS branch as a release condition. Simpler and strictly
+safer.
+
+**T11 — κ SHOULD PROBABLY BE DROPPED.** Owner: *"I'm still unsure what we need k
+for?"* Both justifications have dissolved:
+
+| κ was for | Status |
+|---|---|
+| IOSCO — stop referencing notional dominating the rate | **Redundant** — the discovery split already excludes coverage-claimed principal from discovery weight by construction |
+| Anti-Sybil — fixed grant split pro-rata makes rotation pointless | **Dead with R17/T8** — rotation gains nothing anyway |
+
+What remains is a **revenue budget** ("the protocol will not forgo more than
+κ × price-maker capital in interest") — a fiscal choice, not a security control.
+The simulator concurs independently: κ sizes the subsidy, not its price. Drop it
+unless a budget cap is wanted for its own sake. It was my parameter, not a
+requirement.
+
+**T12 — X ≈ 9%, on volatility grounds.** Owner: *"the attack scenario is
+secondary to general vol and vol is already smoothed for the non-deployed
+borrowers."* Consistent with the sim: X moves `a` by only 2.6 bp across a
+tenfold depth change, the borrower path is already clamped + smoothed
+(`Cdp._refreshAdaptiveRate`, `Cdp.sol:4309-4325`), and R18 shows the real threat
+runs through the QUEUE, not through depth. **⚠ Interaction to respect: low X
+LOWERS the R18 collapse threshold.** Collapse hit at a 5%-of-AUM cohort carrying
+10% discovery weight against X = 40%; at X = 9% a cohort of about that size fills
+the entire slice, so `a` → 0 directly rather than gradually. **X = 9% is safe
+only conditional on φ (T9) existing.**
+
+### 🔴 OPEN — the containment flow has NOT been designed
+
+Owner asked directly. Honest answer: **no.** Containment is a one-line requirement
+(memo C1 / §3.2), not a designed flow. Nothing exists for:
+- how a borrower's position maps to CuratorVault shares;
+- where the coverage cost-basis ledger lives once it moves up from
+  `DeploymentVaultBase.depositPrincipal` to the CV layer;
+- how direct-to-DV deposits are refused, or merely excluded from coverage;
+- the deploy-conformance assertion + invariant that no coverage-claimed principal
+  exists outside the `redemptionExposed` set (memo §6 O7).
+
+This is a real design task and it is a prerequisite for CS-3, since coverage
+eligibility depends on it.
+
 ### Findings index (`docs/redteam/`)
 
 | File | Topic |
