@@ -674,6 +674,52 @@ the open question is quantitative: what share of AUM must a self-dealer control,
 at what `κ` and `X`, before depressing `a` nets positive after its own
 queue-position and AUM-drain costs? Simulator re-tasked with exactly that.
 
+### ✅ T8 — R17 IS DEAD. The setter/taker split is ENFORCED, not assumed (owner)
+
+Owner: *"The private/public split doesn't collapse. Curator = deployer or
+curation owner, its the same incentives. Borrower = non-deployed borrower."*
+
+**Role definitions (authoritative):** Curator = deployer or curation owner —
+**same incentives, one class**. Borrower = the **non-deployed** borrower.
+
+**This kills R17 outright, and my self-dealing residual (T7) with it.** The split
+is not an assumption about who happens to be whom — the mechanism enforces it,
+because *being deployed is exactly what puts you in the paying class*:
+
+```
+deployed      → operates through a vault → IS a curator/deployer
+              → charge = max(0, a − o_v) → lowering it requires PAYING o_v
+              → bears queue position privately              ← SETTER
+
+not deployed  → in no vault, no o_v      → pays full `a`
+              → cannot influence `a`                        ← TAKER
+```
+
+A deployed borrower **never receives the taker's price at all**, so there is no
+seam to self-deal through. My "curator-borrower is both setter and taker"
+imagined capturing the taker's benefit while holding setter's control — but the
+taker's "benefit" is paying full freight. Nothing to capture. The two classes are
+**exhaustive and disjoint by construction.**
+
+**Dominance argument (why suppressing `a` is never worth it, at any size):** to
+zero your charge you need `o_v ≥ a`. *Paying* costs `a × your own AUM` and is
+targeted. *Suppressing* `a` requires controlling X% of TOTAL AUM at near-zero
+rates — which sets your own `o_v` to zero, so you then need `a ≈ 0` across the
+whole cheap slice, while eating redemption drain on all of that AUM. Strictly
+dominated. (Simulator asked to verify numerically rather than assume it.)
+
+**Retract T7's containment worry too, and note the direction of the error:** I
+claimed containment makes self-dealing easier. Wrong, and backwards —
+containment pushes borrowers into the class that **pays**, which is the correct
+place for them.
+
+**Standing lesson from T5→T8:** before flagging a mechanism as collapsible, ask
+whether the roles are separated *by assumption* or *by construction*. I flagged
+R17 three times in three different shapes (free-rider capture → self-dealing →
+dead) because I kept reasoning about identities instead of about what the
+mechanism forces. The public price is also **escapable by deploying** — which is
+the USP, not a leak.
+
 ### Findings index (`docs/redteam/`)
 
 | File | Topic |
