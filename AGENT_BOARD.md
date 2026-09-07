@@ -720,6 +720,82 @@ dead) because I kept reasoning about identities instead of about what the
 mechanism forces. The public price is also **escapable by deploying** — which is
 the USP, not a leak.
 
+### 🔴 R18 — THE QUEUE SHIELD. Simulator result, 2026-09-06. The real defect.
+
+Simulator (`docs/cs3-v2-simulator.html`, rebuilt under the T5 queue-position
+anchor) confirms **R17 is withdrawn outright** — the setter/taker split holds as
+ruled, and discovery-weight capture is simply not the mechanism (X sweep is flat:
+0.396% → 0.422% across X = 10–100%). The benign dynamic is confirmed too:
+~10–12 distinct `o` levels across 16 vaults, none pinned at zero, borrower-flow
+elasticity bids `o_v` up.
+
+**What replaces it is a QUEUE problem, not a pricing-capture problem.**
+
+```
+walk order = lowest `o` first
+   → an o=0 cohort stands at the HEAD and ABSORBS the redemption stream
+   → and absorbing is FREE for it: serving is a par exchange (L03-A)
+   → once cohort AUM share > per-period volume,
+     paying vaults' measured exposure = 0.00%
+   → every curator's private motive to pay dies AT ONCE  →  a → 0
+```
+
+**Standing first in the queue is not a punishment — it is a SERVICE to everyone
+behind you.** A solvent non-payer shields the payers, removing the only reason
+anyone pays.
+
+**⚠ This overturns the T6-era conclusion that a solvent non-payer is "price
+discovery, not an attack." It IS the attack.** Collapse arrives at a **5%-of-AUM**
+non-payer cohort (discovery weight 10% against X = 40%). `a` prices only on a
+ridge: it dies below the ridge (shield) and above it (~4× cohort share, where
+everyone is redeemed regardless of position, so paying buys nothing).
+
+**🔴 The dominance argument I asserted in T8 FAILS, and the reason is scale.**
+Suppression's drain cost **saturates** — an `o=0` position absorbs ~24%/yr of
+system AUM *whatever its size* — while its benefit is **linear in queue
+position**, so suppression has **increasing returns**. You never need X% of AUM,
+only enough to stand in front of the queue. The comparison reduces to
+
+```
+        φ  >  a₀ · s / V              (independent of leverage)
+```
+
+Break-even friction: **8 bp at cohort share s = 5%, rising to 77 bp at 45%**
+(12-seed median 18 → 166 bp) — against lane 03's measured real friction of
+**0–22 bp**. **And because φ* scales with `a₀`, there is NO fee level at which
+the mechanism is both worth attacking and safe from it.** It cannot be tuned out.
+
+**THE PRESCRIPTION — one missing quantity.** `φ`: **an economic cost per unit
+redeemed, borne by the redeemed vault, proportional to its position. Nothing in
+the mechanism creates one today.** This closes the loop with lane 03: the ladder
+can only price if *being redeemed costs something*, and a par exchange costs
+nothing. Designing φ is the next open problem, and it is upstream of every
+parameter.
+
+**T6 — NULL RESULT (agent reported this against its own earlier draft).**
+Toggling exclusion-on-failure moves `a` by **0.3 bp** (0.412% vs 0.409%) even
+while excluding 37% of the book, because **the shield cohort PASSES its
+redemptions** — solvent, merely non-paying. T6 remains correct as a rule and
+costs nothing, but this simulator is **not evidence for it**, and it does nothing
+against the shield.
+
+**X and κ are NOT the binding constraints.** X moves `a` by 2.6 bp across a
+tenfold change in depth and cannot rescue a collapsed rate; κ sizes the subsidy,
+not its price. **Pick X on R16 manipulation cost alone** — the
+R16-vs-negative-carry trade-off flagged earlier was measuring the wrong thing.
+
+**Three load-bearing modelling choices, all flagged in-page — read before
+trusting the numbers:** (1) flow-vs-flow objective with annualized drain capped
+at AUM, because the NPV-of-permanent-loss framing has no pure equilibrium
+(Bertrand–Edgeworth) and produced an artifact crawling at exactly the probe step;
+(2) curators integrate the walk over a fat-tailed volume belief, without which
+escape is binary and no interior optimum exists; (3) non-payer declarations are
+**endogenous outputs, not hard-coded** — they still come out 0, because the
+penalty for not paying is proportional to `a` and therefore self-destructs.
+Secondary: adversarial cohorts pinned to AUM share (a redemption is a par
+exchange, so the refund is turnover, not loss — its economic cost is entirely
+φ); 24-period burn-in; constant total AUM; sub-linear capital attachment.
+
 ### Findings index (`docs/redteam/`)
 
 | File | Topic |
