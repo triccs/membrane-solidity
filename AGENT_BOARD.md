@@ -412,8 +412,46 @@ things it was missing: revocability and a usage cap.** Start there.
   - N2 confirmed not applicable (`owedProtocol` has no setter; accounting ledger,
     not a loss-bearing admin param). `CuratorVault.sol` has no SPEC_MAP row at
     all, so no `Last synced commit` bump applied.
-- **Merge train NOT started** — needs `scripts/coverage.sh` + deploy sims + one
-  forge process at a time; deferred to a fresh session with context to spare.
-  Order: `fix/carry-spine-recall-principal` → `feat/carry-usp-free-deployed-debt`
-  → master, per the 2026-09-06 sequencing ruling. **Not gated on CS-3**, which is
-  broken and parked. **Rate R15 before merging** — it is against merged code.
+- **MERGE TRAIN COMPLETE — the carry spine is on master.** Nothing pushed.
+  - `ffc2cf5d` — `Merge fix/carry-spine-recall-principal: R3/R4/R11/R12
+    carry-spine hardenings` (clean, **0 conflicts** — the fix branch was cut from
+    spine tip `f44de61d` and the spine had not moved).
+  - `a7c8d72f` — `Merge feat/carry-usp-free-deployed-debt: the carry USP made
+    present-tense true …` into master. Master was an ancestor of the spine, so
+    the merged tree is byte-identical to the gated spine tree
+    (`git diff master spine` = 0).
+  - Gates on the merged spine: bare `forge build` exit 0; **3824 passed / 0
+    failed / 3 skipped** (identical to the fix-branch tip ⇒ no cross-interaction
+    regression); selector conformance **PASS**, waiver register unchanged at 3
+    (the branch added `ICdpAccruePoke → Cdp` as a *classification*, not a
+    waiver); `scripts/coverage.sh` **89.36 line / 69.87 branch**, up +0.02pp /
+    +0.14pp on the 89.34/69.73 baseline — still red against the 95/90 gate,
+    pre-existing; both deploy sims exit 0.
+
+### 🔴 NEW LAUNCH BLOCKER — `LtvDisco` initcode now breaches EIP-3860
+
+Measured on the merged tree: **`LtvDisco` initcode margin is −213 B.** The
+change-control skill §3 records **+90 B** as of 2026-07-11, so the table is stale
+and the drift accumulated across earlier merges — **not** this one.
+
+Why this is worse than the known runtime red: EIP-170 (24,576 B runtime) is the
+*accepted* baseline the whole repo runs against, and dev paths route around it at
+execution time (`anvil --code-size-limit`, `forge script
+--disable-code-size-limit`). **EIP-3860 caps INITCODE at 49,152 B, and a breach
+means the contract cannot be deployed on mainnet at all.** The green deploy sims
+do **not** disprove this — they run with the size limit disabled.
+
+Runtime sizes on the merged tree for the known trio: Cdp 47,698 / LtvDisco
+48,447 / Transmuter 45,331 B. Hand to **membrane-launch-campaign**; re-measure
+and refresh its byte table, which is the source of truth and is now wrong.
+
+### ⚠ Master's tree changed: 780 `out/` artifacts untracked
+
+The spine untracks 780 `out/` build artifacts from master, inherited from
+`f44de61d` (781 deletions, zero re-adds). **`out/` is not in `.gitignore` on
+either branch**, so it now shows as untracked noise after any build. Functionally
+harmless; named explicitly in the merge message rather than landed silently.
+Needs an ignore-or-restore decision — deliberately not improvised.
+
+- **R15 not fixed** (correctly): pre-existing on master, not introduced by the
+  spine, so it did not block the merge. It IS on CS-3 v2's critical path.
