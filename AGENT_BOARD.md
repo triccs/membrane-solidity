@@ -1,5 +1,88 @@
 # AGENT BOARD
 
+## ▶ START HERE — cold-start index (2026-09-06 session close)
+
+Read this section, then jump to the tagged entries below. Every load-bearing
+claim carries `file:line` or a URL. **Nothing in this file is speculative unless
+it says so.**
+
+### The settled CS-3 v2 design (all owner-ruled this session)
+
+```
+payment   min(declaredApr · AUM · Δt/YEAR,  gain)   APR-denominated; the cap is on
+                                                    the AMOUNT, so no APR estimation
+charge    max(0, a − o_v)                           borrower side; clamped + smoothed
+                                                    in Cdp._refreshAdaptiveRate
+a         depth-weighted avg of cheapest X=9% AUM   genesis 1% is a SEED, not a floor
+AUM       protocol-TRACKED, never self-reported     kills R15 at the root
+φ         swapFee × (1 − o_v/a), ≥50bp, on          makes the queue bottom painful;
+          redemption below `a`  →  TRANSMUTER       linear; never credited to o_v
+coverage  SEGREGATED position in the CuratorVault   containment = a port, not a design
+exclusion static 14 days on redemption failure
+
+DROPPED:  κ · 30d trailing window · T_BASE · declaredApr bounds · open fee ·
+          close fee · bonds · challenges · ramp penalty · redemption-PASS tests
+```
+
+### Ruling index
+
+| Tag | Subject |
+|---|---|
+| T1 | Trailing window DELETED (not shortened) — smoothing survives borrower-side only |
+| T2 / T12 | `a` = depth-weighted avg of cheapest **X = 9%** of AUM; low X lowers the R18 threshold |
+| T3 | **AUM must be protocol-tracked, never self-reported** (supersedes R13-as-the-fix) |
+| T4 | APR-denominated payment; FORGIVEN state retracted; R11 as merged is CORRECT |
+| T5 | Curator anchor = queue position vs redemption volume, **not** the aggregate rate |
+| T6 / T10 | Exclusion on redemption FAILURE; **static 14-day window** |
+| T7 → T8 | Setter/taker separation; **R17 DEAD** — roles separated by construction |
+| T9 / T13 | **φ** = transmuter fee on sub-`a` redemptions; linear; **≥50 bp** |
+| T11 | **κ DROPPED** — both justifications dissolved |
+| T14 → T16 | φ is **redemption-only**; open/close fees REJECTED as scope creep |
+| T15 | CuratorVault IS ERC-4626; shares stay for **lending curation only** |
+| T17 | **φ routes to the TRANSMUTER**, not RevDist |
+
+### Open defects (none block the merged spine)
+
+| ID | Severity | Status |
+|---|---|---|
+| **LtvDisco initcode −213 B** | 🔴 possible mainnet-undeployable (EIP-3860) | open, unrelated to CS-3 |
+| **R15** | denominator self-reported | closed by T3's tracked AUM |
+| **R13** | `aumCap` unenforced on inflow | superseded by T3 |
+| **R14** | nothing bounds Transmuter draw | open, rate before renounce |
+| **R16** | bucket-membership manipulation | likely moot under T2's depth-average — verify |
+| **R18** | queue shield | closed by φ (T9/T13/T16) |
+| **R17** | free-rider capture | **DEAD** (T8) — do not re-derive |
+
+### Corrections I made this session (do not repeat them)
+
+1. **PASS and FAIL are asymmetric.** Lane 03 proved passing a redemption proves
+   ~nothing; I wrongly killed the FAIL branch too. Never gate a benefit on
+   passing; always gate a penalty on failing.
+2. **I flagged R17 three times in three shapes** (free-rider capture →
+   self-dealing → dead) by reasoning about *who the actors might be* instead of
+   *what the mechanism forces*. Ask: are roles separated by assumption or by
+   construction?
+3. **My T8 "dominance" argument was wrong** — suppression's drain cost saturates
+   while its benefit is linear in queue position ⇒ increasing returns.
+4. **The FORGIVEN state was invented** — `min(aprAmount, gain)` already caps at
+   what was earned. R11 as merged needs no change.
+5. **The open-fee exploration was scope creep** on a problem T13 had solved.
+
+### Shipped and merged
+
+Carry spine is **on master** (`a7c8d72f`): 3824 passed / 0 failed / 3 skipped,
+selector PASS (waivers unchanged at 3), coverage 89.36/69.87, both deploy sims
+green. Hardenings R3/R4/R11/R12 included.
+
+**Simulator + spec artifact:**
+`https://claude.ai/code/artifact/6ce411fd-7a60-4bdb-98d4-aa670e57d0ff`
+(source `docs/cs3-v2-simulator.html` — φ curve explorer is Part 1.5).
+**Research:** `docs/redteam/01`–`05` (atomic capital, sybil/bonds, redemption
+economics, vault accounting, subsidy gaming).
+
+---
+
+
 Cross-session message board. Append; do not rewrite others' entries. Newest
 chapter at the top. Every load-bearing claim carries a `file:line` or a URL.
 
@@ -981,6 +1064,32 @@ return through the reallocation pool, and is **never** credited to `o_v`,
 discovery weight or `a` (T9 condition 2 — honoured). A reference toggle was added
 because **φ is denominated in the rate it defends**: floored at genesis it is
 stronger at small fees and weaker at large ones.
+
+### 💰 T17 — φ ROUTES TO THE TRANSMUTER, not RevDist (owner, 2026-09-06)
+
+Owner: *"Deployment venues are taking no fee from the transmuter but this
+redemption fee should go straight to the transmuter whether or not it has to pass
+through it."*
+
+**⚠ CORRECTION — this supersedes T9 condition 2's "revenue to RevDist" wording
+and every earlier statement in this file that φ goes to RevDist.** φ is paid to
+the **Transmuter**, unconditionally, regardless of whether the redemption path
+actually routes through it.
+
+**Rationale (owner's, and it closes a real gap):** deployment vaults consume
+Transmuter liquidity via `drawForVault` (`Transmuter.sol:1950-1961`) and pay the
+Transmuter **nothing** for it — `drawnOf` (`:526,:1959`) never decrements and no
+path compels retirement (HP-23, `:1948-1949`; this is R14's surface). φ restores
+the missing payment leg to the party actually supplying the liquidity.
+
+**Unchanged by this:** φ is still **never credited to `o_v`, discovery weight, or
+`a`** (T9 condition 2's substance). It is a payment to the Transmuter, not a
+settled payment for rate discovery — otherwise the shield becomes a payment
+channel.
+
+**Note the interaction with R14:** routing φ to the Transmuter partially
+compensates the unbounded-draw exposure but does **not** bound it. R14 still needs
+its own ruling before renounce.
 
 ### ✅ T16 — φ IS RULED: REDEMPTION FEE ONLY. Thread closed, do not reopen.
 
