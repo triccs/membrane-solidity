@@ -873,6 +873,48 @@ Owner asked directly. Honest answer: **no.** Containment is a one-line requireme
 This is a real design task and it is a prerequisite for CS-3, since coverage
 eligibility depends on it.
 
+### 📌 WHY R18 HITS US AND NOT LIQUITY V2 (asked twice — write it down properly)
+
+Same queue shape, two different consequences. **Either difference alone would be
+survivable; together they are R18.**
+
+**Difference 1 — what redemption DOES to the redeemed party.**
+
+| | Liquity V2 | CS-3 v2 |
+|---|---|---|
+| Mechanically | trove's debt repaid, collateral taken at par | vault hands assets over, receives CDT at par |
+| Who bears it | **the borrower loses their LEVERAGED POSITION** — involuntarily closed, the exact thing they were paying to keep | **depositors are made whole**; the curator loses only future fees. Capital left at par ⇒ **turnover, not loss** |
+| So the queue bottom is | **painful** ⇒ nobody volunteers to sit there ⇒ the queue self-organises | **comfortable** ⇒ someone always will — and while they do they **shield everyone behind them** |
+
+A 0-rate Liquity trove is volunteering to have its position destroyed. A 0-rate
+vault of ours is volunteering to process withdrawals at par, which costs it
+~nothing and may be exactly what its depositors want.
+
+**Difference 2 — what the rate IS.** In Liquity the rate is ONLY a private cost,
+so it drifting down is harmless — cheap borrowing when the peg is strong is the
+mechanism working, and Liquity's rates do fall in calm periods with nothing
+breaking. For us `a` is ALSO the public price charged to undeployed borrowers and
+the protocol's brake on leverage, so the same benign drift zeroes our revenue and
+our leverage brake.
+
+φ (T9) attacks difference 1 directly: it makes the queue bottom painful, which is
+the property Liquity gets for free.
+
+### CONTAINMENT — easy or not depends on ONE fork (owner asked: "easy scope no?")
+
+| | Borrower holds CV **shares** | Borrower holds a **segregated position** in the CV |
+|---|---|---|
+| Cost basis | ERC-4626 shares carry none ⇒ need a new per-depositor principal ledger | `DeploymentVaultBase.depositPrincipal` **moved up one layer, unchanged** |
+| Share transfers | does coverage follow the shares? new question | non-fungible ⇒ does not arise |
+| `venueCoverageClaimedBy` | per-owner-per-venue stops mapping (a CV allocates across many venues) | maps directly, per-owner-per-CV |
+| Scope | **moderate** — real accounting work | **easy — a port, not a design** |
+
+**Recommendation: segregated position.** It sidesteps every hard part at once and
+reuses the ledger that already exists. Still to specify either way: the
+deploy-conformance assertion + invariant that no coverage-claimed principal
+exists outside the `redemptionExposed` set (memo §6 O7), and whether direct-to-DV
+deposits are refused outright or merely made coverage-ineligible.
+
 ### Findings index (`docs/redteam/`)
 
 | File | Topic |
