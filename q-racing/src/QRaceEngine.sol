@@ -336,6 +336,11 @@ contract QRaceEngine {
         // and delivers together diagnose which loop half a brain learned.
         uint16[] pickups;
         uint16[] delivers;
+        // DRAFT v1 readout (research/verb-frontier.md): per-car slipstream tally
+        // (successful +1-cell advances while tucked behind a rival). Populated only
+        // when the stored race ran draftEnabled; empty otherwise. Off the replay
+        // path (does not touch replayHash/pbp). Read via getLastRaceDrafts.
+        uint16[] drafts;
     }
     mapping(address => LastRace) internal lastRace;
 
@@ -555,6 +560,15 @@ contract QRaceEngine {
         // INDIVIDUAL deliver credit: per-step flag, 1 = this car delivered that
         // tick. Allocated only when deliverReward != 0; empty (byte-exact) else.
         uint8[] histDeliver;
+        // DRAFT v1 (research/verb-frontier.md). Cumulative slipstream advances this
+        // car earned this race (a +1-cell bonus taken while tucked behind a rival).
+        // Only ever incremented when s.mode.draftEnabled (RaceCfg.draftEnabled) —
+        // every legacy / dm / harvest / carry path leaves it 0 and reads nothing.
+        // Appended LAST so every writeSnapshot / cacheFind assembly offset (all
+        // <= 0x2e0) stays valid. There is NO per-tick flag / no history column:
+        // DRAFT arms no reward event (the tempo IS the reward, paid through the
+        // existing finish-order/progress signal), so it needs no histDraft.
+        uint16 drafts;
     }
 
     struct RaceCfg {
@@ -684,6 +698,20 @@ contract QRaceEngine {
         bool carryEnabled;
         int16 deliverReward;
         bool deliverRewardTeam;
+        // DRAFT v1 (research/verb-frontier.md). false (default) = every movement/
+        // collision byte-exact legacy: the DRAFT resolution pass in simulateTick is
+        // skipped entirely, so no nxA/nyA is mutated beyond the legacy/RAM path and
+        // no rps duel entry is added/removed/reordered. true turns the move-modifier
+        // ON: a car MOVING while TUCKED behind a rival (a live rival occupies the
+        // cell exactly `speed` ahead on its heading — THE SAME cell the D12
+        // opponentSense flag-5 overlay lights) advances ONE extra cell along its
+        // heading iff that cell is free (else the move is unchanged). No new action
+        // column, no new sense channel (the pet reads the pocket off the EXISTING
+        // flag-5 route nibble — set opponentSense too to train/exploit it), and no
+        // reward event (the tempo edge is paid by the existing finish-order signal).
+        // Kind-agnostic (tabular and NN). The slipstream CAN overtake (unlike RAM's
+        // forward-shove): the drafter ends one cell past the rival's pocket.
+        bool draftEnabled;
     }
 
     // ================= L2 MODE SPEC (step 2a: deathmatch as data) =============
@@ -744,6 +772,10 @@ contract QRaceEngine {
         // SMASH/HIT/HARVEST). Default false/0 = legacy byte-exact.
         bool carryEnabled;                       // <- cfg.carryEnabled
         int16 deliverReward; uint8 deliverPayee; // EV_DELIVER (<- deliverReward/deliverRewardTeam)
+        // DRAFT v1 (research/verb-frontier.md). The (MOVE-while-tucked -> +1-cell
+        // SLIPSTREAM) delivery geometry stays engine truth; this flag only decides
+        // WHETHER it applies. false = byte-exact legacy.
+        bool draftEnabled;   // <- cfg.draftEnabled
     }
 
     /// Derive the per-race ModeSpec from RaceCfg (L2 step 2a). Every value maps
@@ -782,6 +814,8 @@ contract QRaceEngine {
         m.carryEnabled = cfg.carryEnabled;
         m.deliverReward = cfg.deliverReward;
         m.deliverPayee = cfg.deliverRewardTeam ? PAYEE_TEAM : PAYEE_ACTOR;
+        // DRAFT v1: pass the toggle straight through (1:1, no derivation).
+        m.draftEnabled = cfg.draftEnabled;
     }
 
     struct Sim {
@@ -2103,6 +2137,60 @@ contract QRaceEngine {
             }
         }
 
+        // ---- DRAFT / SLIPSTREAM resolution (research/verb-frontier.md, DRAFT v1) --
+        // Mode-gated: draftEnabled off => the whole pass is skipped => byte-exact
+        // (no nxA/nyA mutated beyond the legacy/RAM path, no rps entry emitted or
+        // reordered). When ON, a car that MOVED (action 0-7; position actually
+        // changed) while TUCKED behind a live rival gets the SLIPSTREAM bonus: it
+        // advances ONE extra cell along its heading beyond its landing cell iff that
+        // cell is FREE (the RAM free-cell test _cellFreeForShove: in bounds, not
+        // movement-blocking, no intact crate, unoccupied by any live car's CURRENT
+        // OR proposed cell); otherwise the move is unchanged (the v1 no-op — no
+        // bonus, no tally). "Tucked" = a live rival occupies the cell exactly
+        // `speed` cells ahead on the mover's heading — THE SAME cell the D12
+        // opponentSense flag-5 overlay lights (raceStateHash), read against the SAME
+        // tick-start rival positions the observation snapshot (obsA) used — so the
+        // pocket the pet SENSED is exactly the pocket that pays. ZERO new sense
+        // channels, ZERO new action column, ZERO reward event: the tempo IS the
+        // reward (the extra cell lands the drafter closer to the finish, reinforced
+        // by the existing finish-order/progress signal). Unlike RAM's forward-shove
+        // (which pushes the rival further ahead and cannot overtake), the slipstream
+        // CAN overtake — the drafter ends one cell PAST the rival's pocket. The
+        // advance resolves ENTIRELY in movement BEFORE the collision loop, so a
+        // drafter that overtakes into a contested cell still duels by the normal
+        // rule (a slipstream is a tempo edge, never a collision bypass). Placed
+        // AFTER the RAM pass so ram+draft compose deterministically (draft reads the
+        // post-RAM nxA base); v1 measures them independently (draft on, ram off).
+        // No tie-break needed — DRAFT never contends a cell between two movers (the
+        // free-cell test rejects any cell another car's current/proposed occupies),
+        // so distinct drafters always extend into distinct cells.
+        if (s.mode.draftEnabled) {
+            for (uint256 a; a < n; a++) {
+                Car memory mover = s.cars[a];
+                if (mover.finished || mover.dmOut) continue;
+                if (actions[a] > 7) continue;                          // jump/dodge cannot draft
+                if (nxA[a] == mover.x && nyA[a] == mover.y) continue;  // didn't move -> no draft
+                (int32 hdx, int32 hdy) = dirDelta(mover.heading);
+                // the slipstream pocket: the flag-5 cell, `speed` ahead on heading
+                int32 px = mover.x + hdx * int32(uint32(mover.speed));
+                int32 py = mover.y + hdy * int32(uint32(mover.speed));
+                bool tucked;
+                for (uint256 b; b < n; b++) {
+                    if (b == a) continue;
+                    Car memory rv = s.cars[b];
+                    if (rv.finished || rv.dmOut) continue;
+                    if (rv.x == px && rv.y == py) { tucked = true; break; } // rival in the pocket
+                }
+                if (!tucked) continue;
+                int32 ex = nxA[a] + hdx;   // one cell past the landing cell, along heading
+                int32 ey = nyA[a] + hdy;
+                if (_cellFreeForShove(s, ex, ey, nxA, nyA)) {
+                    nxA[a] = ex; nyA[a] = ey; // slipstream: +1 cell along heading
+                    s.cars[a].drafts++;       // credit the draft to the tucked mover
+                }
+            }
+        }
+
         // collisions among unfinished cars (D2); RPS loser stays in place
         bool[] memory resolved = new bool[](n);
         for (uint256 i; i < n; i++) {
@@ -2802,6 +2890,15 @@ contract QRaceEngine {
             lr.pickups = pk;
             lr.delivers = dv;
         }
+        // DRAFT v1 readout: per-car slipstream tally, only when the modifier ran.
+        // Off the replay/pbp path, so replayHash is unaffected and every non-draft
+        // race skips it entirely (empty). Populated for eval races too (no reward
+        // needed) so a frozen policy's draft usage is measurable.
+        if (s.mode.draftEnabled) {
+            uint16[] memory drArr = new uint16[](n);
+            for (uint256 i; i < n; i++) drArr[i] = s.cars[i].drafts;
+            lr.drafts = drArr;
+        }
     }
 
     /// Byte-exact assembly of the obvious loop (3 bounds-checked bytes1
@@ -2881,6 +2978,13 @@ contract QRaceEngine {
     {
         LastRace storage lr = lastRace[player];
         return (lr.pickups, lr.delivers);
+    }
+
+    /// DRAFT v1 readout (research/verb-frontier.md): per-car slipstream tally
+    /// (successful +1-cell advances taken while tucked behind a rival) for the
+    /// stored race. Empty unless the stored race ran with cfg.draftEnabled.
+    function getLastRaceDrafts(address player) external view returns (uint16[] memory drafts) {
+        return lastRace[player].drafts;
     }
 
     /// Port of the Rust `ResetQ { car_id }` handler (contract.rs:282-296):

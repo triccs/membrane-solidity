@@ -328,3 +328,112 @@ column + widened flag decoder — a QBrainLib change) so NN brains can play carr
 worlds; (2) item-type sense channel + PASS-to-teammate (the one possible new CARRY
 action) when a world needs them; (3) TANDEM-CARRY (Tier-3) remains the deferred
 deep-coop prototype behind a "ready-to-lift" tile glow.
+
+## MEASURED (2026-09-06, DRAFT v1)
+
+DRAFT/SLIPSTREAM built as a MOVE-MODIFIER (a resolution rule on MOVE, ZERO new
+actions) and measured (test/DraftSim.t.sol, a *Sim so the default suite excludes it;
+kind-2 NN movers with opponentSense — RAM's recipe, since DRAFT is the opponent-
+sense verb; 8 rotating seeds/arm). VERDICT: **ADOPT** — the slipstream fires, it is
+byte-exact when off, and the clean controlled A/B shows a measurable win + tempo
+delta. HONEST CAVEAT that separates DRAFT from RAM and CARRY: DRAFT is a PURELY
+PASSIVE modifier (it fires whenever a car is tucked behind a rival, never a chosen
+action), so an off-trained pet drafts just as much as an on-trained one — there is
+no "only-appears-when-trained-with-it-on" bloodline property here (M-DRF1). What
+DRAFT delivers is not a learned verb but pure RACING DEPTH: flip it on and the SAME
+pets race measurably faster AND the trailing car can overtake a stalled leader it
+otherwise never could (the M-DRF2 delta). That is exactly what the frontier promised
+this verb (":61 near-zero risk, pure racing depth"); the passivity is the reason it
+is near-zero risk.
+
+THE RULE (QRaceEngine.sol). A car that MOVES (action 0-7, position actually changed)
+while TUCKED behind a live rival gets the SLIPSTREAM bonus: it advances ONE extra
+cell along its heading beyond its landing cell iff that cell is FREE; otherwise the
+move is unchanged (v1 no-op — no bonus, no tally). "Tucked" = a live rival occupies
+the cell exactly `speed` cells ahead on the mover's heading — THE SAME cell the D12
+opponentSense flag-5 overlay lights (raceStateHash) — read against the tick-start
+rival positions the observation snapshot (obsA) used, so the pocket the pet SENSED
+is exactly the pocket that pays. Resolved in a dedicated pass in simulateTick placed
+AFTER the RAM shove pass and BEFORE the collision loop (QRaceEngine.sol:2140-2192),
+reusing the RAM free-cell helper _cellFreeForShove (QRaceEngine.sol:1613) for the
+extra cell (in bounds, not movementBlocking, no intact crate, unoccupied by any live
+car's current OR proposed cell). Because the free-cell test rejects any cell another
+car's current/proposed occupies, distinct drafters always extend into distinct cells,
+so — unlike RAM — DRAFT needs NO tie-break. Unlike RAM's forward-shove (which pushes
+the rival FURTHER ahead and can never enable an overtake, finding of RAM v1), the
+slipstream ends one cell PAST the rival's pocket: it CAN overtake a stalled or slower
+leader (the extra cell is free precisely when the leader is stuck on goo / skipping a
+turn; when the leader is cruising, its own proposed cell fills the extra cell and the
+free-cell test cleanly denies the bonus — no free overtake of a moving rival). The
+advance resolves entirely in movement before the collision loop, so a drafter that
+pops into a contested cell still duels by the normal rule — a slipstream is a tempo
+edge, never a collision bypass. Per-car tally Car.drafts (QRaceEngine.sol:571) counts
+SUCCESSFUL slipstreams -> LastRace.drafts (:343) -> getLastRaceDrafts (:2986),
+populated only when draftEnabled (off the replay path, so replayHash is unaffected).
+
+MODE GATING (byte-exact bar, the shipped invariant). RaceCfg.draftEnabled
+(QRaceEngine.sol:714, default false) -> ModeSpec.draftEnabled (:778) via buildMode
+(:818). Off => the whole pass is skipped: no nxA/nyA mutated beyond the legacy/RAM
+path, no rps duel entry added/removed/reordered, no drafts tallied, lr.drafts empty.
+Confirmed byte-exact by M-DRF3: single-car plain corridor and walled no-contact
+two-lane both replayHash-IDENTICAL off vs on. The full default suite is byte-exact by
+construction (no existing test sets draftEnabled) and stays green.
+
+SENSE DECISION / BUDGET SPEND = ZERO — the CHEAPEST verb yet (cheaper than RAM). No
+new sense channel, no new nibble-alphabet value, no new NN/world column, no tabular
+key bit, no new action column, AND no reward event. The pocket the mechanic reads is
+exactly the cell the EXISTING D12 opponentSense flag-5 route nibble lights
+(raceStateHash, `car.x + dx*speed` along each direction), so the enemy-ahead signal
+the pet already senses IS the draft trigger — the mechanic scans live positions
+directly (as RAM does), but because it uses the identical `speed`-ahead-on-heading
+cell, the sense and mechanic agree EXACTLY (better than RAM, whose flag-5 reuse the
+RAM v1 memo flagged as only approximately aligned). No reward is armed because the
+tempo IS the reward: the extra cell lands the drafter closer to the finish, reinforced
+by the existing finish-order/progress signal, so applyQUpdates / legalMask /
+chooseAction are all untouched. The verb-frontier sketch reserved 1 channel for
+draft-ahead (:123); DRAFT v1 spends 0 of it (reuse before spend). Kind-agnostic
+(tabular and NN both get the flag-5 signal; measured on NN).
+
+M-DRF1 (does it fire? + the passivity finding):
+- MECHANIC probe (baseline movers, eps 70 so cars tuck behind a goo-stalled rival by
+  chance): 18 slipstreams (10/8) across 5/8 races -> the rule fires under contact.
+- APPEARANCE check, greedy pets (eps 4), both draft-ON at eval: draft-OFF-trained pets
+  = 27 slipstreams (12/15) in 8/8 races; draft-ON-trained pets = 22 (10/12) in 7/8.
+  So off-trained pets draft AS MUCH as on-trained — because on a forced-single-file
+  corridor being tucked is a GEOMETRIC consequence of racing, not a learned choice.
+  This is the honest inverse of RAM (off-trained = 0 shoves, they learned to avoid the
+  occupied cell) and CARRY (delivery starves without the holding sense): DRAFT is the
+  purest "free verb / move-modifier, sensed not chosen" in the canon, so the bloodline
+  "only-appears-when-raised-with-it-on" framing does NOT apply — the verb appears for
+  anyone tucked. DRAFT's value is depth (M-DRF2), not gated appearance.
+
+M-DRF2 (does it create depth? — the load-bearing controlled A/B): the SAME two draft-
+trained pets, SAME 8 seeds, only draftEnabled flipped. DRAFT off: win split 5/3,
+meanSteps 16/17, 0 slipstreams (0/8 races). DRAFT on: win split 3/5, meanSteps 14/14,
+21 slipstreams in 8/8 races. Delta: dWin0 = -2 (the win split swings 5/3 -> 3/5 — the
+trailing car uses the slipstream to overtake a leader it could never pass on a 1-wide
+track), car-0 tempo -2 ticks, car-1 tempo -3 ticks. Turning the modifier on (nothing
+else changed) measurably reshapes the finish order AND speeds BOTH pets up. This is
+the load-bearing depth signal (mirrors RAM's M-RAM2: one flag flipped, a real win +
+tempo delta).
+
+M-DRF1b (learning, head-to-head, CONFOUNDED): draft-trained DA vs draft-naive B, both
+draft-on, = 5/3 for the draft-trained pet (11 slipstreams vs the naive pet's 9). The
+trained pet wins more and drafts slightly more — but the two are different brains
+(different seeds/partners), so this arm is confounded, consistent with the passivity
+finding (both pets draft freely). M-DRF2's same-pet toggle is the load-bearing signal,
+not this.
+
+M-DRF3 (regression): single-car plain corridor and walled no-contact two-lane both
+replayHash-IDENTICAL off vs on. Zero regression when off.
+
+GATE (slipstreams occur / >=1 depth delta / zero regression when off): ALL MET -> DRAFT
+v1 SHIPS mode-gated off. FOLLOW-UPS: (1) LONGER pocket K (slipstream from >1 cell back)
+would need a real new sense channel (flag-5 only lights the single `speed`-ahead cell)
+— reserve the draft-ahead channel (:123), do not spend it until a world wants trailing-
+at-range drafting; (2) a DRAFT-vs-lateral tradeoff (pull in behind vs hold your own
+lane) is the geometry that WOULD make drafting a learned choice — author a 2-wide
+merge track if a world needs draft to be a skill rather than a passive bonus; (3)
+because DRAFT overtakes past a STALLED leader, it composes naturally with the goo /
+skip-turn tiles and (in deathmatch) with RAM's shove-into-hazard — a shoved-then-drafted
+combo is a deferred dm measurement once both run together.
