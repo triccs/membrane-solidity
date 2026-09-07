@@ -915,6 +915,73 @@ deploy-conformance assertion + invariant that no coverage-claimed principal
 exists outside the `redemptionExposed` set (memo §6 O7), and whether direct-to-DV
 deposits are refused outright or merely made coverage-ineligible.
 
+### ✅ T13 — φ RESULT: linear curve, ≥50 bp, closes R18. But φ is NOT free.
+
+Simulator Part 1.5 (curve explorer) + Part 2 (φ engine). Artifact republished.
+
+**Curve choice: LINEAR.** At a 5% cohort, X = 9%:
+
+| shape | resulting `a` |
+|---|---|
+| **linear** | **1.70%** |
+| concave / shoulder | 1.16% |
+| convex | 0.60% — weakest graduated shape at EVERY size (discounts fastest near zero) |
+| cliff | **0.025% — fails** |
+
+Concave edges ahead only at a 20% cohort (0.79% vs linear 0.65%).
+**Graduated-vs-cliff is the whole result; the choice among graduated shapes is
+second order.**
+
+**The cliff is confirmed broken numerically** (T9 condition 1): its argmin is the
+smallest positive declaration that exists — 0.12 bp on the grid, 1 wei in a
+contract — so φ never fires and the shield survives intact.
+
+**φ CLOSES R18.** φ OFF at X = 9% collapses at a 5% cohort (0.395% → 0.012%;
+0.000% at 10%+; 12-seed median 0.000%). φ ON (linear, 500 bp): **no cohort from
+2.5% to 45% collapses** (1.70 / 1.15 / 0.65 / 0.28%; 12-seed median 1.61% at
+s = 5%).
+
+**The mechanism is deterrence, not punishment — and this is the good news:** the
+cohort's *endogenous* declaration moves 0.000% → 1.70%. **It stops being a
+non-payer rather than being out-priced as one.** φ is mostly never collected
+(0–4 bp/yr).
+
+**Fee ladder — the parameter answer:** 0 / 5 / 10 / 25 bp **still collapse**;
+**50 bp is the first rung that prices**; 500 bp is the ceiling. So φ needs
+**≥ ~50 bp** — an order of magnitude under `MAX_USAGE_FEE` (500 bp,
+`lib/Constants.sol:34`), but **2–5× above lane 03's measured 0–22 bp of natural
+friction**, i.e. it must be a real added fee, not a repackaging of existing
+friction.
+
+**Attacker optima** (defaults a = 41 bp, s = 5%, V = 2%/mo, fee = 500 bp):
+φ OFF → 0 bp; cliff → 0.1 bp; **linear / convex / concave / shoulder all → 5.2 bp
+(13% of `a`)**. The graduated shapes coincide because **the attacker buys QUEUE
+POSITION, not relief** — it climbs only until the redemption stream stops reaching
+it. They separate only in the NO-ESCAPE regime (V > ~15.8%/mo), where
+linear/concave/shoulder force 100% of `a` and convex stops at 89% (74% at p = 4).
+
+#### ⚠ Two things the agent explicitly did not oversell — read before ruling
+
+1. **φ IS NOT NEUTRAL.** With **no attacker at all**, φ lifts `a` from 0.395% to
+   **1.223%** — roughly 3×. That is a **real cost to every borrower**, paid
+   permanently, to insure against a cohort that may never appear. φ is a
+   deterrent, not a revenue line (collects 0–4 bp/yr). **This is the trade-off to
+   rule on, and it is not obviously worth it at low attack probability.**
+2. **φ fails in two corners:** a volatile market with a 20% cohort (`a` = 0.046%
+   — better than dead, but not pricing), and above the ridge at 16%/mo volume
+   where φ ON (0.50%) sits *marginally below* φ OFF (0.60%).
+
+**Modelling choices (flagged in-page):** Part 1.5 is partial equilibrium — one
+vault moving against a book frozen uniform on [0, a] — and integrates the same
+fat-tailed volume belief as the main sim; without that belief, queue escape is a
+step function and **every shape lands identically**, which is why the belief
+integration is load-bearing. In Part 2, φ is priced off the last printed `a`,
+enters each private objective as `−φ(d)·drain`, is deducted from AUM, does **not**
+return through the reallocation pool, and is **never** credited to `o_v`,
+discovery weight or `a` (T9 condition 2 — honoured). A reference toggle was added
+because **φ is denominated in the rate it defends**: floored at genesis it is
+stronger at small fees and weaker at large ones.
+
 ### Findings index (`docs/redteam/`)
 
 | File | Topic |
