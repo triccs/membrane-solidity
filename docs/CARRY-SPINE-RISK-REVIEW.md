@@ -280,6 +280,30 @@ probation sourced from Disco MBRN stake (precedent: template-governance
 ruling 2026-08-25 — owner + Disco MBRN vote; renounce-proof). Composable
 defense-in-depth on top of the offset, not a replacement.
 
+**ARCHITECTURE CORRECTION (owner, same session — code-verified):** the review's
+"lenders → curator vaults" framing was BACKWARDS. Reality on master: lender/
+tranche capital sits RAW in Transmuter junior/senior (`userTranches`) and
+LtvDisco (`backingDeposits`) and is NEVER walked by the RedemptionEngine — the
+walk (`RedemptionEngine.sol:220-273`) touches only `redemptionExposed` members,
+which are gated to the CuratorVault factory family (`CuratorRegistry.sol:391-410`
+via `isFactoryVault`). CuratorVaults are open-deposit ERC-4626 vehicles FOR
+deploying into the venue layer (curator manages allocation; can draw transmuter
+USDC via `drawForVault`, HP-23 tracker `Transmuter.sol:1950-1961`). The
+lender-management wrappers (TrancheVault → transmuter senior via `enterVault`,
+`TrancheVault.sol:338-350,568-575`; DiscoVault → LtvDisco MBRN backing,
+`DiscoVault.sol:451-470`) exist ONLY on `feat/points-emissions-affiliates` —
+not on master. Consequence: the price-maker and offset-claimer roles SHARE the
+CuratorVault class by design ("curator vaults are FOR the deployment venues"),
+so the capital-type discovery rule (weight = AUM − coverage-claimed principal)
+is LOAD-BEARING, not optional, in the offset memo.
+
+**NEW FLAG (R13, from the verification sweep — needs its own pass):** the
+bond→AUM-cap curve (`CuratorRegistry.sol:479-485`) appears NOT enforced as a
+hard gate on `CuratorVault.deposit`/`maxDeposit` nor on `drawForVault` — it is
+checked only at `beginUnbond` (`CuratorRegistry.sol:455`). If confirmed, the
+HP-28 "universal AUM cap" is advisory on the deposit path. Verify intent vs
+gap before the offset memo leans on bonded caps.
+
 ## Remaining to close this pass
 
 1. Owner confirms: R2 accept, R4 auto-poke, R11 pick, R1 two-rail ratification
