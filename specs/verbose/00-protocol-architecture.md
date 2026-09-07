@@ -1612,6 +1612,32 @@ and are slashed on failed redemptions.
   `_deposit`, `_withdraw`, `settleProtocolPayment` — so `reportedAum` tracks
   real capital (D3 fix: without it `reportedAum` stayed 0 and
   `RedemptionEngine._walk` skipped every vault, serving nothing).
+  **Owed-protocol arrears ledger (R11, owner ruling 2026-09-06 — carry-spine
+  risk review):** the settle gathers both legs from INSTANT liquidity only, so
+  under engineered illiquidity the intended `declaredRate x gain` can exceed
+  what is gatherable. `lastSettledAssets = totalAssets()` previously advanced
+  unconditionally, marking the gain recognized and making the unpaid remainder
+  permanently uncharge­able — a curator-depositor could dodge the protocol leg
+  by draining the venue ahead of the permissionless crank, and the forgiven leg
+  understated the per-vault realized rate the carry-spine offset design reads
+  back. The shortfall now accrues to `uint256 public owedProtocol`
+  (deposit-asset units; a bare scalar — single `asset()`, single curator, single
+  sink) and is paid FIRST on the next settle, ahead of that window's protocol
+  leg and ahead of any curator leg, via `protocolPay = owedProtocol + windowPay`
+  in front of the existing protocol-first `min()`. Events
+  `ProtocolPaymentOwed(added, totalOwed)` / `ProtocolArrearsPaid(paid,
+  remainingOwed)`. **Invariant:** `Σ gathered protocol legs + owedProtocol ==
+  Σ intended protocol legs` — no leg is ever forgiven (telescoping identity
+  `owedProtocol' = (owedProtocol + windowPay) - actual`). Not an admin
+  parameter — no setter exists, so N2 does not apply. Ordering and posture are
+  otherwise unchanged: protocol-first survives, and `windowPay` is still driven
+  purely by `gain`, so the gains-only posture holds. Two carve-outs: a
+  zero-gain settle now proceeds when arrears exist (restitution of an
+  already-recognized obligation, not a new charge), and on that path the
+  snapshot is reduced by exactly what left the vault
+  (`_zeroFloorSub(lastSettledAssets, actual)`) rather than re-based to
+  `totalAssets()`, which would drop the baseline below an unrecovered venue loss
+  and silently forgive it.
 - **`RedemptionEngine`** (`contracts/RedemptionEngine.sol`, W3) — fast-lane
   lender liquidity: walks the registry buckets ascending, pro-rata by AUM per
   0.5% bucket (HP-25), in-place `serveRedemption` swaps sized to each vault's
@@ -1628,7 +1654,7 @@ and are slashed on failed redemptions.
 |---|---|---|---|
 | factory → vault | `new CuratorVault{salt}` (CREATE2) | permissionless | HP-52 |
 | registry → factory | `IFactoryView.isFactoryVault(vault)` on `list` | — (view gate) | — |
-| vault → registry | `recordPayment(self, amt)` after `settleProtocolPayment` | listed vault, self | HP-5/38c |
+| vault → registry | `recordPayment(self, amt)` after `settleProtocolPayment` (arrears-first: `owedProtocol` is paid ahead of the current window's leg) | listed vault, self | HP-5/38c, R11 |
 | vault → registry | `setAum(totalAssets)` on `_deposit` / `_withdraw` / `settleProtocolPayment` (`ICuratorRegistrySetAum` seam, `isListed`-guarded) | listed vault, self | HP-5 (D3) |
 | vault → registry | `declareRate` | listed vault, self | HP-5 |
 | vault → registry | `bondCurve` / `aumCap` reads | — (view) | HP-7/37c |
