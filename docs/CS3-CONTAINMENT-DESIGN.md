@@ -241,7 +241,8 @@ ghost-tracked:
   coverage is always 0, which is ruling C1 stated as an executable property.
 
 These need `_positionCoverage` observable, so Cdp gains a thin PORT-ONLY view
-`positionCoverage(address owner, uint256 positionId)`.
+`positionCoverage(uint256 positionId)` (positions are keyed by id alone, so the
+owner argument sketched earlier was redundant).
 
 ---
 

@@ -700,6 +700,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         the venue exposes zero retrievable CDT for this user (or
     ///         reverted). Prevents bogus pointers bloating `deployedTo[]`.
     error VenueHasNoFunds(address venue);
+    /// @dev CS-3 containment (docs/CS3-CONTAINMENT-DESIGN.md ruling C1): the
+    ///      venue is not a canonical, listed, redemption-exposed CuratorVault.
+    error VenueNotCoverageEligible(address venue);
     /// @notice `setAvoidanceRateSource` called after the source was wired.
     error AvoidanceRateSourceAlreadyWired();
     /// @notice `setDeploymentVaultFactory` called after the factory was wired.
@@ -2679,6 +2682,35 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         }
         // [/STEP 4]
 
+        // [STEP 4b: CS-3 CONTAINMENT hard gate (docs/CS3-CONTAINMENT-DESIGN.md
+        //           §3, rulings C1/C2). Coverage is unclaimable unless the
+        //           principal sits behind a listed, redemption-exposed
+        //           CuratorVault — capital in a bare DeploymentVault is in no
+        //           listed vault, so no redemption walk can reach it, and
+        //           zero-rating it would be zero-rating something the protocol
+        //           cannot test.
+        //
+        //           HARD revert rather than a silent zero (contrast STEP 5,
+        //           which is a stamp): a DeploymentVault can never BECOME a
+        //           CuratorVault, so a silent zero here would be a permanently
+        //           mystifying "why is my rate not reduced". `_positionCoverage`
+        //           still re-reads the same predicate live at every accrual, so
+        //           the owner's allowlist stays RETROACTIVE in both directions —
+        //           this gate does not pin eligibility at registration time.
+        //
+        //           Direct-to-DeploymentVault deposits are ALLOWED (ruling C1);
+        //           they are simply never coverage-eligible and pay full rate.
+        //           A reverting/unwired factory fails CLOSED here, which is the
+        //           charge side, consistent with `_positionCoverage`.]
+        ICanonicalVenueSource covSource = deploymentVaultFactory;
+        if (address(covSource) == address(0)) revert VenueNotCoverageEligible(venue);
+        try covSource.canonicalVenue{gas: VENUE_VIEW_GAS_LIMIT}(venue) returns (bool ok) {
+            if (!ok) revert VenueNotCoverageEligible(venue);
+        } catch {
+            revert VenueNotCoverageEligible(venue);
+        }
+        // [/STEP 4b]
+
         p.deployedTo.push(DeploymentVenue({venue: venue, deployedAmount: deployedAmount}));
 
         // [STEP 5: carry-spine coverage claim (CS-1). First registrant of a
@@ -4075,14 +4107,32 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         registered venues.
     /// @dev    A venue counts iff: (a) this position holds the per-owner
     ///         coverage stamp for it; (b) the SET-ONCE factory says it is
-    ///         canonical (factory-minted AND its (template, venueData) pair
-    ///         is on the owner's allowlist — marks from arbitrary underlyings
-    ///         are never trusted, HP-38b); (c) its `coverageOf` (=
+    ///         canonical — under CS-3 CONTAINMENT that now means a
+    ///         CuratorVault which is on the owner's coverage allowlist AND
+    ///         listed AND `redemptionExposed`, i.e. reachable by a redemption
+    ///         walk (docs/CS3-CONTAINMENT-DESIGN.md §4-§5; the DeploymentVault
+    ///         leg of this predicate is RETIRED, ruling C3); (c) its
+    ///         `coverageOf` (=
     ///         min(claim, deposit principal)) answers within the same
     ///         150k-gas budget the LE gives venue views. Every failure mode
     ///         — unwired factory, revert, out-of-gas — contributes ZERO
     ///         coverage: errors land on the charge side, never the free side.
     ///         Bounded by MAX_DEPLOYMENT_VENUES_PER_POSITION (=3).
+    /// @notice PORT-ONLY (N4) read view: the coverage `_accruePosition` would
+    ///         measure for `positionId` right now, before the
+    ///         `min(now, atLastAccrual)` snapshot clamp.
+    /// @dev    Exists so the CS-3 containment property (board item O7 — "no
+    ///         coverage-claimed principal exists outside the redemptionExposed
+    ///         set") is directly assertable from
+    ///         `test/invariants/CoverageContainmentInvariants.t.sol` rather
+    ///         than inferred from interest deltas. Returns 0 for an unknown
+    ///         position instead of reverting: this is a view for observers.
+    function positionCoverage(uint256 positionId) external view returns (uint256) {
+        StoredPosition storage p = _positions[positionId];
+        if (!p.exists) return 0;
+        return _positionCoverage(p);
+    }
+
     function _positionCoverage(StoredPosition storage p) internal view returns (uint256 cov) {
         ICanonicalVenueSource factory = deploymentVaultFactory;
         if (address(factory) == address(0)) return 0;

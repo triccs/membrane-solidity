@@ -48,10 +48,10 @@
       "DeploymentVaultUSDe",
       "DeploymentVaultYearnV2"
     ],
-    "ICdpBadDebtSink": [
+    "ICdpAccruePoke": [
       "Cdp"
     ],
-    "ICdpAccruePoke": [
+    "ICdpBadDebtSink": [
       "Cdp"
     ],
     "ICdpBlacklistExtraction": [
@@ -95,6 +95,9 @@
     ],
     "ICollateralViews": [
       "Collateral"
+    ],
+    "ICuratorContainment": [
+      "CuratorRegistry"
     ],
     "ICuratorRegistry": [
       "CuratorRegistry"
@@ -171,9 +174,6 @@
     "ILiqQueueView": [
       "LiqQueue"
     ],
-    "ILqRegistryViewLite": [
-      "LqProfileRegistry"
-    ],
     "ILiquidationEngine": [
       "LiquidationEngine"
     ],
@@ -200,6 +200,9 @@
     ],
     "ILqPot": [
       "TranchePotAdapter"
+    ],
+    "ILqRegistryViewLite": [
+      "LqProfileRegistry"
     ],
     "ILqSeed": [
       "LqProfileRegistry"
