@@ -22,6 +22,9 @@ import {WorldCampaign, IPetNFTView} from "../src/WorldCampaign.sol";
 import {MockCDT} from "../src/MockCDT.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {WorldBuilder} from "../script/WorldBuilder.sol";
+import {WorldRegistry, MS_WIN_EVENT_COUNT, MS_EV_DELIVER} from "../src/WorldRegistry.sol";
+import {WorldLoops, IWorldCampaignView} from "../src/WorldLoops.sol";
+import {Bytes} from "../src/Bytes.sol";
 
 contract RegisterWorldsTest is Test {
     TrackManager tm;
@@ -202,5 +205,64 @@ contract RegisterWorldsTest is Test {
         assertTrue(_tilesContain(rungs4[0], 0xF0), "W4 R0 has 0xF0");
 
         assertTrue(r.world3Id != r.world4Id, "distinct verb world ids");
+    }
+
+    /// World 5 "Delivery" (the CARRY-verb EVENT_COUNT world) + its WorldLoops
+    /// go-live wiring (campaign-launch-runbook.md step 4): the daily registers,
+    /// the wagered ghost is REFUSED in code (racing-only at launch — a
+    /// FINISH_ORDER-ranked settle duel must never score a delivery world).
+    function test_build_registers_delivery_world_and_loops_wiring() public {
+        WorldBuilder.BuildResult memory r = WorldBuilder.build(tm, wc);
+
+        // ---- World 5 "Delivery": 3 rungs, not rootable, bar 12 MEASURED ----
+        (
+            uint256[] memory rungs5,
+            uint256 trialTrack5,
+            bool rootable5,
+            bool live5,
+            uint32 trialBarX10_5,
+            uint16 trialDnf5,
+            uint16 trialMaxTicks5
+        ) = wc.worldInfo(r.world5Id);
+        assertEq(rungs5.length, 3, "world5 rung count");
+        assertFalse(rootable5, "world5 not rootable");
+        assertTrue(live5, "world5 live");
+        assertEq(trialBarX10_5, 12, "world5 trial bar (12 MEASURED: deliveries, HIGHER is better)");
+        assertEq(trialDnf5, 100, "world5 trial dnf");
+        assertEq(trialMaxTicks5, 44, "world5 trial maxTicks (CarrySim TICKS)");
+        assertEq(trialTrack5, r.w5Trial, "world5 trial track id");
+
+        // exact rung order: R0 porter corridor, R1 shuttle, R2 fork
+        assertEq(rungs5[0], r.w5R0);
+        assertEq(rungs5[1], r.w5R1);
+        assertEq(rungs5[2], r.w5R2);
+        for (uint256 i; i < rungs5.length; i++) {
+            assertTrue(rungs5[i] != trialTrack5, "world5 trial must not be a rung");
+        }
+
+        // the CARRY tiles (ITEM 0x90 / DEPOT 0xA0) are on the artifact tracks
+        assertTrue(_tilesContain(rungs5[0], 0x90), "W5 R0 has ITEM 0x90");
+        assertTrue(_tilesContain(rungs5[0], 0xA0), "W5 R0 has DEPOT 0xA0");
+        assertTrue(_tilesContain(trialTrack5, 0x90), "W5 trial has ITEM 0x90");
+        assertTrue(_tilesContain(trialTrack5, 0xA0), "W5 trial has DEPOT 0xA0");
+
+        // the frozen creator mode is the CARRY EVENT_COUNT spec
+        WorldRegistry.ModeSpec memory m = wc.worldMode(r.world5Id);
+        assertEq(m.winCondition, MS_WIN_EVENT_COUNT, "world5 wins by EVENT_COUNT");
+        assertEq(m.winEventClass, MS_EV_DELIVER, "world5 tallies EV_DELIVER");
+        assertTrue(m.carryEnabled, "world5 carry armed");
+        assertEq(m.deliverReward, int16(40), "world5 deliver reward (DREWARD)");
+
+        // ---- WorldLoops step-4 wiring: daily registrable; wagered ghost
+        //      REFUSED in code (racing-only at launch, runbook ruling) --------
+        WorldLoops wl = new WorldLoops(engine, IWorldCampaignView(address(wc)), new Bytes(address(this)));
+        wl.registerDaily(r.world5Id, 40, true);
+        assertTrue(wl.dailyLive(r.world5Id), "W5 daily registers");
+        vm.expectRevert(WorldLoops.ModeGhostUnsupported.selector);
+        wl.registerWorldGhost(r.world5Id, 1, true);
+        assertFalse(wl.worldGhostLive(r.world5Id), "W5 wagering stays closed");
+        // the racing worlds' ghost registration is untouched by the guard
+        wl.registerWorldGhost(r.world1Id, 1, true);
+        assertTrue(wl.worldGhostLive(r.world1Id), "W1 ghost registers");
     }
 }

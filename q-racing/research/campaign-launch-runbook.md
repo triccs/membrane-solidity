@@ -24,9 +24,16 @@ campaign goes live.
    the engine owner must SELF-REGISTER as an engine caller inside the
    broadcast (owner != caller). Re-runnable.
 4. WorldLoops follow-ons (documented in RegisterWorlds.s.sol tail):
-   registerDaily(worldId, rewardBytes) + registerWorldGhost(worldId,
-   certifiedGhostCarId) per world, INCLUDING W5 — economics + ghost
-   stock are owner judgment (ghost brains minted like starter lines).
+   registerDaily(worldId, rewardBytes) per world, INCLUDING W5 — claimDaily
+   is mode-aware as of the 2026-09-06 W5 go-live pass (applies the world's
+   frozen ModeSpec via ModeCfgLib; W5's EVENT_COUNT daily pays on >=1
+   delivery, never on `fin`, which is structurally false under EVENT_COUNT's
+   noFinish) — and registerWorldGhost(worldId, certifiedGhostCarId) for the
+   RACING worlds only: the call REVERTS (ModeGhostUnsupported) for any
+   non-FINISH_ORDER world, so W5 gets NO wagered ghost until a mode-duel
+   settle design is measured (the wager-lane ruling below, now enforced in
+   code, not op discipline). Economics + ghost stock are owner judgment
+   (ghost brains minted like starter lines).
 5. mintStarter opens (3 CDT; every budding 1 CDT; Trials free).
 
 ## Hard invariants (enforced in code, verify in prod once)
@@ -64,10 +71,11 @@ campaign goes live.
   measurement protocol. Its EVENT_COUNT bar is INVERTED vs every
   other campaign world (higher deliveries certifies, not lower
   finish-time), so do not copy the W3/W4 grind-hardening number
-  convention when reading it. Launch-flag recommendation: the L2
-  step-4 wager-lane note above (racing-only wagered ghosts at launch,
-  mode worlds flipped on as measurement history accumulates) already
-  covers W5 as a mode world — no separate gate needed beyond that.
+  convention when reading it. Launch flag: racing-only wagered ghosts
+  is now ENFORCED in code (WorldLoops.registerWorldGhost reverts
+  ModeGhostUnsupported for W5/any mode world) and W5's daily IS
+  supported (mode-aware claimDaily pays on >=1 delivery, never on the
+  structurally-false `fin`) — no separate operational gate needed.
 - Sensors/conformance: q-racing is q-racing-scoped — none of the
   membrane-core protocol gates apply, but the repo-level CI (default
   suite incl. replay-hash) is the regression bar for every commit.
@@ -91,14 +99,17 @@ the step-4 lane:
        (, WorldRegistry.ModeSpec memory m) = reg.worldModeSpec(worldId);
        cfg = ModeCfgLib.applyMode(cfg, m);
    applyMode is a no-op for plain racing worlds, so call it
-   unconditionally. Current WorldLoops/WorldCampaign runners read
-   OWNER-registered campaign worlds and need no change until they
-   consume community worlds.
+   unconditionally. WorldCampaign's train/trial already do this; as of
+   the 2026-09-06 W5 go-live pass WorldLoops does too (mode-aware
+   claimDaily + applyMode at ghost settle, reading the new
+   WorldCampaign.worldMode view).
 3. Wager lane: price/permit mode worlds off worldModeSpec(worldId)
    (hasMode + winCondition tell you the game type; the spec is
-   immutable so a pot can cache it). Recommend racing-only wagered
-   ghosts at launch per the memo's open-question note, flipping mode
-   worlds on as measurement history accumulates.
+   immutable so a pot can cache it). Racing-only wagered ghosts at
+   launch is now ENFORCED in WorldLoops.registerWorldGhost (reverts
+   ModeGhostUnsupported for non-FINISH_ORDER worlds); flip mode worlds
+   on by lifting that guard together with a measured mode-duel settle
+   design.
 4. UI/app: worldModeSpec is the single read for rendering a world's
    mode badge (FINISH_ORDER/ELIMINATION/EVENT_COUNT), HP, rewards, and
    declared tile classes; reserved classes (0x50..0xC0) should render

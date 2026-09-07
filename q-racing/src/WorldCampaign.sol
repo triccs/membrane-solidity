@@ -391,6 +391,16 @@ contract WorldCampaign {
         return (w.rungTracks, w.trialTrack, w.rootable, w.live, w.trialBarX10, w.trialDnf, w.trialMaxTicks);
     }
 
+    /// L2 step 4 follow-on: the world's frozen creator ModeSpec (all-zero for a
+    /// plain racing world registered via registerWorld/registerWorldFull).
+    /// Read by WorldLoops — its mode-aware daily applies this via
+    /// ModeCfgLib.applyMode exactly as train()/trial() do, and its wagered-ghost
+    /// registration refuses non-FINISH_ORDER worlds off this view (racing-only
+    /// wagered ghosts at launch, campaign-launch-runbook.md).
+    function worldMode(uint32 worldId) external view returns (WorldRegistry.ModeSpec memory) {
+        return worlds[worldId].mode;
+    }
+
     function budInfo(address player, uint32 worldId, uint8 slot)
         external
         view

@@ -7,6 +7,7 @@ import {QRaceEngine} from "../src/QRaceEngine.sol";
 import {PetNFT} from "../src/PetNFT.sol";
 import {WorldCampaign, IPetNFTView} from "../src/WorldCampaign.sol";
 import {WorldLoops, IWorldCampaignView} from "../src/WorldLoops.sol";
+import {WorldRegistry, MS_WIN_EVENT_COUNT, MS_EV_DELIVER} from "../src/WorldRegistry.sol";
 import {Bytes} from "../src/Bytes.sol";
 import {MockCDT} from "../src/MockCDT.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -295,5 +296,107 @@ contract WorldLoopsTest is Test {
 
         // slot freed: a new commit is accepted
         wl.challengeWorldGhost(w1, 0, 10, _commit(_secret(10)));
+    }
+
+    // ================================================= MODE WORLDS (W5 shape)
+    // The W5 "Delivery" go-live wiring (campaign-launch-runbook.md step 4):
+    // dailies are mode-aware (EVENT_COUNT pays on >=1 delivery, never on `fin`
+    // — finish tiles are disarmed under EVENT_COUNT), wagered ghosts are
+    // racing-only in code. Content here is this file's bespoke-minimal idiom
+    // (a micro porter corridor, not the real W5 geometry — that needs the
+    // sims-profile budgets, see W5DeliverySim.t.sol).
+
+    uint8 constant M_WALL = 0x11;
+    uint8 constant M_ROAD = 0x10;
+    uint8 constant M_START = 0x18;
+    uint8 constant M_FIN = 0x14;
+    uint8 constant M_ITEM = 0x90;  // TileTable.PICKUP_ITEM
+    uint8 constant M_DEPOT = 0xA0; // TileTable.BELT (deposit)
+
+    function _setTile(bytes memory t, uint256 w, uint256 x, uint256 y, uint8 b) internal pure {
+        t[y * w + x] = bytes1(b);
+    }
+
+    /// The smallest track where the CARRY loop closes: a 1-wide corridor
+    /// START -> ITEM -> ROAD -> DEPOT -> FIN. The FIN tile is the BFS anchor
+    /// only — inert under EVENT_COUNT (noFinish).
+    function _addCarryCorridor() internal returns (uint256 id) {
+        uint256 w = 7;
+        uint256 h = 3;
+        bytes memory t = new bytes(w * h);
+        for (uint256 i; i < t.length; i++) t[i] = bytes1(M_WALL);
+        _setTile(t, w, 1, 1, M_START);
+        _setTile(t, w, 2, 1, M_ITEM);
+        _setTile(t, w, 3, 1, M_ROAD);
+        _setTile(t, w, 4, 1, M_DEPOT);
+        _setTile(t, w, 5, 1, M_FIN);
+        id = tm.addTrack(uint8(w), uint8(h), t);
+    }
+
+    /// W5's ModeSpec shape (WorldBuilder.sol's w5Mode): EVENT_COUNT over
+    /// EV_DELIVER with the carry mechanic armed at CarrySim's measured DREWARD.
+    function _w5Spec() internal pure returns (WorldRegistry.ModeSpec memory m) {
+        m.winCondition = MS_WIN_EVENT_COUNT;
+        m.winEventClass = MS_EV_DELIVER;
+        m.carryEnabled = true;
+        m.deliverReward = 40;
+        m.tileClasses = hex"90a0";
+    }
+
+    /// Registers a rootable micro-delivery world running W5's ModeSpec on
+    /// `rungTrack`, opens its daily, and buds+trains slot 0 for `races` races
+    /// (wc.train applies the mode, so the bud trains with carry armed).
+    function _makeEventWorld(uint256 rungTrack, uint32 races) internal returns (uint32 wid) {
+        uint256[] memory rungs = new uint256[](1);
+        rungs[0] = rungTrack;
+        uint256 trial = _addCarryCorridor(); // fresh id: never a rung
+        wid = wc.registerWorldMode(rungs, trial, true, 12, 100, 44, _w5Spec());
+        wl.registerDaily(wid, DAILY_REWARD, true);
+        wc.budFromPet(wid, 0, petId, 0x7777);
+        for (uint32 done; done < races; done += 16) {
+            wc.train(wid, 0, 0, 16);
+        }
+    }
+
+    function test_daily_event_count_pays_on_delivery() public {
+        uint32 w5 = _makeEventWorld(_addCarryCorridor(), 64);
+        uint256 before = bytesTok.balanceOf(address(this));
+        (bool achieved,) = wl.claimDaily(w5, 0);
+        assertTrue(achieved, "trained micro-porter delivers the daily");
+        assertEq(bytesTok.balanceOf(address(this)), before + DAILY_REWARD, "EVENT_COUNT daily pays on delivery");
+        assertTrue(wl.dailyClaimed(wl.today(), w5, address(this)));
+        // once-a-day slot holds across the mode branch too
+        wl.claimDaily(w5, 0);
+        assertEq(bytesTok.balanceOf(address(this)), before + DAILY_REWARD, "no second payout same day");
+    }
+
+    function test_daily_event_count_no_delivery_no_pay() public {
+        // Carry armed but the rung (ROOKIE) has NO item tiles: delivers is
+        // structurally 0, and under EVENT_COUNT `fin` can never substitute
+        // (noFinish disarms finish tiles) -> the daily must not pay.
+        uint256 rookieCopy = _addRookieCopy();
+        uint32 wNo = _makeEventWorld(rookieCopy, 0);
+        uint256 before = bytesTok.balanceOf(address(this));
+        (bool achieved,) = wl.claimDaily(wNo, 0);
+        assertFalse(achieved, "no delivery possible, daily not achieved");
+        assertEq(bytesTok.balanceOf(address(this)), before, "no delivery, no BYTES");
+        assertFalse(wl.dailyClaimed(wl.today(), wNo, address(this)));
+    }
+
+    function _addRookieCopy() internal returns (uint256 id) {
+        (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE();
+        id = tm.addTrack(w, h, tiles);
+    }
+
+    function test_ghost_register_reverts_on_mode_world() public {
+        // A wrong-scoring wagered ghost must not ship: the settle duel ranks
+        // FINISH_ORDER only, so mode worlds are refused at registration.
+        uint32 w5 = _makeEventWorld(_addCarryCorridor(), 0);
+        vm.expectRevert(WorldLoops.ModeGhostUnsupported.selector);
+        wl.registerWorldGhost(w5, 12345, true);
+        assertFalse(wl.worldGhostLive(w5), "mode world wagering stays closed");
+        // a plain racing world still registers fine
+        wl.registerWorldGhost(w1, 12345, true);
+        assertTrue(wl.worldGhostLive(w1));
     }
 }

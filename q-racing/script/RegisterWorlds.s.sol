@@ -196,12 +196,20 @@ contract RegisterWorlds is Script {
         and trains off this contract" op Genesis starter lines / GhostPack
         members already use — see WorldLoops.sol's registerWorldGhost comment).
 
-        Per world (Movement / Venturi / Jumping / Shooting), the owner would
-        run, from the WorldLoops address (WORLD_LOOPS env var, owner key):
+        Per world (Movement / Venturi / Jumping / Shooting / Delivery), the
+        owner would run, from the WorldLoops address (WORLD_LOOPS env var,
+        owner key):
 
             worldLoops.registerDaily(worldId, rewardBytes, true);
-                // rewardBytes: flat BYTES paid once/day/(player,world) on a
-                // finished eval race over that world's rungs (see claimDaily).
+                // rewardBytes: flat BYTES paid once/day/(player,world) on an
+                // ACHIEVED eval race over that world's rungs (see claimDaily).
+                // claimDaily is mode-aware (W5 go-live): it applies the
+                // world's frozen ModeSpec (ModeCfgLib.applyMode — byte-exact
+                // no-op for W1-W4) and pays on the world's own objective —
+                // a finish for a racing world, >=1 delivery for W5's
+                // EVENT_COUNT (finish tiles are disarmed under EVENT_COUNT,
+                // so a fin-gated payout would never fire there). W5's daily
+                // IS registrable like the others.
 
             worldLoops.registerWorldGhost(worldId, ghostCarId, true);
                 // ghostCarId: a certified stock brain minted+trained by the
@@ -209,6 +217,11 @@ contract RegisterWorlds is Script {
                 // same op as Genesis lines / GhostPack members), then
                 // referenced here — WorldLoops never trains it, only races it
                 // via runRace(cfg.duelGame = 1, D17 Lane Blotto) at settle.
+                // RACING-ONLY AT LAUNCH: this call REVERTS
+                // (ModeGhostUnsupported) for any non-FINISH_ORDER world, so
+                // W5 "Delivery" gets NO wagered ghost until a mode-duel
+                // settle design is measured — the runbook's wager-lane
+                // ruling enforced in code, not by operator discipline.
 
         This is deliberately left as documentation, not code: unlike track
         registration (deterministic from WorldBuilder's salts), the per-world

@@ -3,11 +3,14 @@ pragma solidity ^0.8.26;
 
 import {QRaceEngine} from "./QRaceEngine.sol";
 import {Bytes} from "./Bytes.sol";
+import {WorldRegistry, ModeCfgLib, MS_WIN_FINISH_ORDER, MS_WIN_EVENT_COUNT} from "./WorldRegistry.sol";
 
 /// Read surface of WorldCampaign (src/WorldCampaign.sol) that WorldLoops needs:
 /// a bud's existence/carId (budInfo — keyed by player, so passing msg.sender
 /// both authenticates the caller and locates THEIR bud, exactly the auth idiom
-/// GhostChallenge uses) and a world's rungs + trial track (worldInfo).
+/// GhostChallenge uses), a world's rungs + trial track (worldInfo), and the
+/// world's frozen creator ModeSpec (worldMode — mode-aware daily + the
+/// racing-only wagered-ghost gate).
 interface IWorldCampaignView {
     function budInfo(address player, uint32 worldId, uint8 slot)
         external
@@ -26,6 +29,8 @@ interface IWorldCampaignView {
             uint16 trialDnf,
             uint16 trialMaxTicks
         );
+
+    function worldMode(uint32 worldId) external view returns (WorldRegistry.ModeSpec memory);
 }
 
 /// @title WorldLoops — the UNIFICATION layer: per-world DAILY + wagerable GHOST.
@@ -61,6 +66,17 @@ interface IWorldCampaignView {
 ///     GhostPack clone idiom GhostPack.sol:172) and races THAT clone at settle.
 ///     The clone is a distinct carId WorldCampaign never touches, so once the
 ///     seed is public the player cannot re-train and re-simulate to grind a win.
+///
+/// MODE WORLDS (L2 step 4 follow-on, W5 "Delivery" go-live):
+///   - DAILY is mode-aware: every daily RaceCfg gets the world's frozen creator
+///     ModeSpec via ModeCfgLib.applyMode (the WorldCampaign.train/trial idiom;
+///     zero spec == byte-exact no-op for W1-W4), and the payout gate is the
+///     world's own objective — finish for racing, >=1 delivery for EVENT_COUNT
+///     (finish tiles are disarmed there, so gating on `fin` would never pay).
+///   - WAGERED GHOST is racing-only at launch: registerWorldGhost REVERTS
+///     (ModeGhostUnsupported) for any non-FINISH_ORDER world, because the
+///     settle duel has no measured operating point for mode games — see the
+///     guard's comment and campaign-launch-runbook.md's wager-lane ruling.
 contract WorldLoops {
     // --- economics (mirrored from PocketGP) --------------------------------
     uint32 public constant DAY = 1 days;
@@ -135,10 +151,13 @@ contract WorldLoops {
     error SeedNotReady();      // the seed block has not been mined yet
     error BadReveal();         // keccak256(reveal) != commitHash
     error NotStale();          // commit not yet past its cancel deadline
+    error ModeGhostUnsupported(); // wagered ghosts are racing-only at launch (see registerWorldGhost)
 
     event DailyRegistered(uint32 indexed worldId, uint256 rewardBytes, bool live);
     event WorldGhostRegistered(uint32 indexed worldId, uint256 ghostCarId, bool live);
-    event DailyRun(address indexed player, uint32 indexed worldId, uint8 slot, uint32 day, uint256 track, bool finished, uint16 steps, bool paid);
+    // `achieved` = the daily's objective was met: a finish for a racing world,
+    // >=1 delivery for an EVENT_COUNT world (finish tiles are disarmed there).
+    event DailyRun(address indexed player, uint32 indexed worldId, uint8 slot, uint32 day, uint256 track, bool achieved, uint16 steps, bool paid);
     event WorldGhostCommitted(address indexed player, uint32 indexed worldId, uint8 slot, uint256 stake, uint16 multPct, uint64 targetBlock);
     event WorldGhostRearmed(address indexed player, uint64 targetBlock);
     event WorldGhostSettled(address indexed player, uint32 indexed worldId, uint256 stake, uint16 multPct, bool won, bool paid);
@@ -178,6 +197,15 @@ contract WorldLoops {
     function registerWorldGhost(uint32 worldId, uint256 ghostCarId, bool live) external onlyOwner {
         (,,, bool wLive,,,) = campaign.worldInfo(worldId);
         if (!wLive) revert BadWorld();
+        // RACING-ONLY wagered ghosts at launch (campaign-launch-runbook.md, the
+        // L2 step-4 wager-lane ruling): the settle duel (2 cars, D17 Lane Blotto
+        // on the trial track) has a measured operating point for FINISH_ORDER
+        // worlds only. A mode world's duel (EVENT_COUNT delivery contention,
+        // ELIMINATION) has no measurement history, so wagering on one is refused
+        // IN CODE rather than by operator discipline — a wrong-scoring ghost
+        // must not ship. Lift this guard only together with a measured mode-duel
+        // settle design (the engine's rankCars already tallies EVENT_COUNT).
+        if (campaign.worldMode(worldId).winCondition != MS_WIN_FINISH_ORDER) revert ModeGhostUnsupported();
         worldGhost[worldId] = ghostCarId;
         worldGhostLive[worldId] = live;
         emit WorldGhostRegistered(worldId, ghostCarId, live);
@@ -196,7 +224,7 @@ contract WorldLoops {
     /// v1: the "fresh-ish" track is a day-index rotation over the world's rungs.
     /// A true fresh-draw generator (a maze generator seeded per day, à la
     /// DailyMaze) is v2 — documented, not built here.
-    function claimDaily(uint32 worldId, uint8 slot) external returns (bool finished, uint16 steps) {
+    function claimDaily(uint32 worldId, uint8 slot) external returns (bool achieved, uint16 steps) {
         if (!dailyLive[worldId]) revert DailyClosed();
         if (slot >= 9) revert BadSlot();
         (bool exists,,,, uint256 carId) = campaign.budInfo(msg.sender, worldId, slot);
@@ -217,18 +245,35 @@ contract WorldLoops {
         cfg.nnExtInputs = engine.brainKind(carId) != 0; // world-channel senses for NN kinds
         // block-stable, owner-free daily seed: pure (day, world, track).
         cfg.seed = uint32(uint256(keccak256(abi.encodePacked("WL.daily", worldId, d, track))));
+        // Apply the world's frozen creator mode unconditionally (the
+        // WorldCampaign.train/trial idiom): a zero spec is a byte-exact no-op,
+        // so W1-W4 racing dailies are unchanged; a W5-style EVENT_COUNT world
+        // races with carry armed, exactly the environment its buds trained in.
+        WorldRegistry.ModeSpec memory m = campaign.worldMode(worldId);
+        cfg = ModeCfgLib.applyMode(cfg, m);
         (, bool fin, uint16 st) = engine.runRace(msg.sender, ids, track, cfg);
-        finished = fin;
         steps = st;
+        // The daily's objective: a finish for a racing world; >=1 delivery for
+        // an EVENT_COUNT world. Under EVENT_COUNT the engine disarms finish
+        // tiles (noFinish — QRaceEngine.applyTileEffects), so `fin` is
+        // structurally false there and the CARRY tally is the only meaningful
+        // signal — the same getLastRaceCarry readout WorldCampaign.trial()
+        // scores its EVENT_COUNT bar with.
+        if (m.winCondition == MS_WIN_EVENT_COUNT) {
+            (, uint16[] memory dv) = engine.getLastRaceCarry(msg.sender);
+            achieved = dv.length != 0 && dv[0] != 0;
+        } else {
+            achieved = fin;
+        }
 
         bool paid;
-        if (fin && !dailyClaimed[d][worldId][msg.sender]) {
+        if (achieved && !dailyClaimed[d][worldId][msg.sender]) {
             uint256 reward = dailyReward[worldId];
             dailyClaimed[d][worldId][msg.sender] = true;
             paid = reward > 0;
             if (paid) token.mint(msg.sender, reward);
         }
-        emit DailyRun(msg.sender, worldId, slot, d, track, fin, st, paid);
+        emit DailyRun(msg.sender, worldId, slot, d, track, achieved, st, paid);
     }
 
     // ------------------------------------------------------------ ghost wager
@@ -342,6 +387,12 @@ contract WorldLoops {
         cfg.nnExtInputs = engine.brainKind(c.frozenId) != 0;
         cfg.duelGame = 1;      // D17 Lane Blotto (mirror PocketGP settle, PocketGP.sol:755)
         cfg.noLearnMask = 3;   // freeze BOTH duel brains: the frozen clone stays frozen and the owner's ghost product is never mutated by a venue run
+        // Apply the world's frozen creator mode (WorldCampaign.train/trial
+        // idiom; zero spec == byte-exact no-op). registerWorldGhost only admits
+        // FINISH_ORDER worlds, so this can arm at most flavor mechanics, never
+        // a different win condition — the mode is immutable post-registration,
+        // so reading it at settle equals reading it at commit.
+        cfg = ModeCfgLib.applyMode(cfg, campaign.worldMode(c.worldId));
         (uint8 rank,,) = engine.runRace(msg.sender, ids, c.trialTrack, cfg);
         settled = true;
         won = rank == 0;
