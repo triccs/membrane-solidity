@@ -363,6 +363,39 @@ no path compels it. HP-28's "regardless of transmuter usage"
 scope, but says nothing about a draw bound existing elsewhere. Larger than R13;
 rate it before renounce.
 
+## R15 — CRITICAL, against ALREADY-MERGED code (opened 2026-09-06)
+
+**`realizedRate` is an `assets ÷ shares` primitive with a self-reported,
+attacker-controlled denominator.**
+
+`realizedRate(vault)` = annualized trailing settled payments ÷ `reportedAum`
+(`CuratorRegistry.sol:559-571`). `reportedAum` is whatever the vault pushed via
+`setAum` (`:533-543`), which stores it with **no validation and no
+`_checkInvariants()` call**; the only writer is `CuratorVault._syncAum`
+(`contracts/vaults/CuratorVault.sol:960-965`) passing its own `totalAssets()`.
+
+A near-zero denominator yields an unbounded rate. That rate sets `bucketOf`
+(`:577-580`), which is the redemption ladder rung — the walk is
+lowest-realized-rate-first (`RedemptionEngine.sol:217-218`). **So a vault can buy
+the top of the ladder and be redeemed LAST, for free**, by under-reporting AUM.
+
+This exact primitive has been exploited repeatedly (`docs/redteam/05`, `04`):
+**dTRINITY 2026-03 inflated Aave's `liquidityIndex` 6.2-million-fold and
+PERMANENTLY** via a near-zero denominator; Cream/yUSD $130M; Resupply $9.8M;
+Morpho PT-reUSD $36.4M; Makina 2026-01 ($4.13M, share price 1.01 → 1.33 in one
+tx using 280M USDC).
+
+**Fix (also §3.1 of the CS-3 v2 memo): floor the denominator at
+`coverageClaimedPrincipal`**, so it can never be smaller than the notional being
+subsidised — structural, not a magic constant. `MIN_DENOM` as a backstop.
+
+**Interaction with R13:** enforcing `aumCap` bounds AUM from ABOVE and does
+nothing about a floor near zero. R13 and R15 are complements, not substitutes.
+
+**Does NOT block the carry-spine merge train** — it is pre-existing on master and
+not introduced by the spine. But it is on CS-3's critical path, since the offset
+is computed from this quantity.
+
 ## Remaining to close this pass
 
 1. DONE 2026-09-06: R2 ACCEPT+runbook, R4 auto-poke SHIP, R11 owed ledger — all
