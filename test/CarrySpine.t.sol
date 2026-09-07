@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+
 import {CdpTest, MockTransmuterPegSwap} from "./Cdp.t.sol";
+import {MockExternalVenue} from "./DeploymentVault/MockExternalVenue.sol";
 import {Cdp} from "../contracts/Cdp.sol";
+import {DeploymentVault4626} from "../contracts/vaults/DeploymentVault4626.sol";
+import {DeploymentVaultFactory} from "../contracts/vaults/DeploymentVaultFactory.sol";
 import {ICarryCoverage, ICanonicalVenueSource} from "../contracts/interfaces/ICarryCoverage.sol";
 import {IDeployableVenue} from "../contracts/interfaces/IDeployableVenue.sol";
 import {MembraneAccessControl} from "../contracts/lib/AccessControl.sol";
@@ -538,5 +543,239 @@ contract CarrySpineTest is CdpTest {
         if (covLo < DEBT) {
             assertEq(dLo, MembraneMath.mulRatio(dBase, DEBT - covLo, DEBT));
         }
+    }
+}
+
+/// @notice R4 (owner ruling 2026-09-06, carry-spine risk review). Wires a REAL
+///         `DeploymentVault4626` minted by a REAL `DeploymentVaultFactory` to a
+///         REAL `Cdp`, which nothing in the suite did before: `CarrySpineTest`
+///         above stubs the venue, and the DeploymentVault battery stubs the Cdp
+///         with a code-less EOA. Only the real pair exercises the interaction
+///         this hardening is about.
+///
+///         The defect: `Cdp.accrue` is permissionless (Cdp.sol:2359) but no
+///         venue deposit/withdraw routes through `CdpRouter`, so an EOA could
+///         not atomically settle its covered window before shrinking coverage.
+///         STEP 1b charges a window at `min(coverage now, coverage at last
+///         accrual)` (Cdp.sol:4138-4150), so a withdraw landing first
+///         retro-charges the WHOLE elapsed window at the post-withdraw
+///         coverage — up to a full window of avoidance-rate interest on
+///         coverage the borrower actually had. The fix auto-pokes `accrue`
+///         ahead of `withdraw`/`redeem` (DeploymentVaultBase
+///         `pokeCoverageAccrual`).
+contract CarrySpineWithdrawPokeTest is CdpTest {
+    DeploymentVaultFactory internal dvFactory;
+    DeploymentVault4626 internal dvImpl;
+    MockExternalVenue internal extVenue;
+    DeploymentVault4626 internal vault;
+
+    uint256 internal constant COLLAT = 1000e18;
+    uint256 internal constant DEBT = 100e18;
+    uint256 internal constant WINDOW = 30 days;
+    uint256 internal constant SEED = 10_000e18;
+    bytes32 internal constant IMPL_ID = bytes32("erc4626");
+
+    address internal constant CREATOR = address(0xC0DE);
+
+    function setUp() public override {
+        super.setUp();
+
+        // The factory's `cdpContract` is IMMUTABLE, so the real Cdp must exist
+        // first — hence the derived setUp rather than a shared fixture.
+        // `usdc_`/`transmuter_`/`sellWallRouter_` only need to be non-zero:
+        // this is a CDT-denominated vault, so the factory hands it
+        // `transmuter = address(0)` and no USDC path is ever taken.
+        dvFactory = new DeploymentVaultFactory(
+            OWNER,
+            GOV,
+            address(cdt),
+            address(newToken), // stand-in "usdc" leg, never used by a CDT vault
+            address(0xBEEF), // transmuter (unused for CDT vaults)
+            address(0x1E1E), // liquidationEngine
+            address(cdp),
+            address(0x50AA) // sellWallRouter
+        );
+        dvImpl = new DeploymentVault4626();
+        extVenue = new MockExternalVenue(IERC20(address(cdt)));
+
+        vm.startPrank(OWNER);
+        dvFactory.registerImplementation(IMPL_ID, address(dvImpl));
+        // CS-1: canonical target, else `canonicalVenue` is false and Cdp never
+        // counts the vault's coverage at all.
+        dvFactory.registerCanonicalVenueTarget(IMPL_ID, abi.encode(address(extVenue)));
+        cdt.mint(CREATOR, SEED);
+        cdt.mint(ALICE, 1_000_000e18);
+        vm.stopPrank();
+
+        vm.startPrank(CREATOR);
+        cdt.approve(address(dvFactory), type(uint256).max);
+        vault = DeploymentVault4626(
+            dvFactory.createVault(
+                IMPL_ID, address(cdt), "dvCDT", "dvCDT", abi.encode(address(extVenue)), SEED
+            )
+        );
+        vm.stopPrank();
+
+        vm.prank(OWNER);
+        cdp.setDeploymentVaultFactory(address(dvFactory));
+    }
+
+    // ---------------- helpers ----------------
+
+    function _pending(uint256 pid) internal view returns (uint256 pi) {
+        (,, pi,,,) = cdp.position(pid);
+    }
+
+    /// @dev Borrower with a REAL covered position: ATOM collateral, CDT debt,
+    ///      `vaultDeposit` CDT parked in the real deployment vault, and the
+    ///      vault registered as this position's coverage venue.
+    function _openCoveredReal(address user, uint256 vaultDeposit)
+        internal
+        returns (uint256 pid)
+    {
+        pid = _depositAtom(user, COLLAT);
+        vm.prank(user);
+        cdp.increaseDebt(pid, ATOM, DEBT);
+
+        vm.startPrank(user);
+        cdt.approve(address(vault), vaultDeposit);
+        vault.deposit(vaultDeposit, user);
+        vm.stopPrank();
+
+        // `registerDeploymentVenue` probes `retrievableCdt(user) > 0`, so the
+        // deposit above has to land first.
+        vm.prank(user);
+        cdp.registerDeploymentVenue(pid, address(vault), DEBT);
+        assertEq(
+            cdp.venueCoverageClaimedBy(user, address(vault)), pid, "coverage stamp not taken"
+        );
+    }
+
+    // ---------------- R4 instance regression ----------------
+
+    /// @notice R4 INSTANCE REGRESSION. A fully covered borrower exits the vault
+    ///         one window after the last accrual. Pre-fix the exit shrinks
+    ///         coverage to zero with the window still un-accrued, so the next
+    ///         accrual charges that ENTIRE window at zero coverage — a full
+    ///         window of interest the borrower was covered for. Post-fix the
+    ///         withdraw auto-pokes `Cdp.accrue` first and the window settles
+    ///         free.
+    function test_R4_redeemPokesAccrual_windowNotRetroCharged() public {
+        uint256 pid = _openCoveredReal(ALICE, 4 * DEBT);
+
+        skip(WINDOW);
+        cdp.accrue(ALICE, _idArr(pid)); // warm the snapshot (charged in full)
+        uint256 w1 = _pending(pid);
+        assertGt(w1, 0, "baseline window must cost something");
+
+        skip(WINDOW);
+        cdp.accrue(ALICE, _idArr(pid));
+        assertEq(_pending(pid), w1, "covered steady-state window is free");
+
+        skip(WINDOW);
+        uint256 shares = vault.balanceOf(ALICE);
+        vm.prank(ALICE);
+        vault.redeem(shares, ALICE, ALICE); // auto-poke fires here
+        assertEq(vault.coverageOf(ALICE), 0, "exit removed all coverage");
+
+        cdp.accrue(ALICE, _idArr(pid));
+        assertEq(
+            _pending(pid), w1, "exit window must settle at the PRE-withdraw coverage (free)"
+        );
+    }
+
+    /// @notice Same for the `withdraw` (asset-denominated) leg.
+    function test_R4_withdrawPokesAccrual_windowNotRetroCharged() public {
+        uint256 pid = _openCoveredReal(ALICE, 4 * DEBT);
+
+        skip(WINDOW);
+        cdp.accrue(ALICE, _idArr(pid));
+        uint256 w1 = _pending(pid);
+        assertGt(w1, 0);
+
+        skip(WINDOW);
+        uint256 maxA = vault.maxWithdraw(ALICE);
+        vm.prank(ALICE);
+        vault.withdraw(maxA, ALICE, ALICE);
+
+        cdp.accrue(ALICE, _idArr(pid));
+        assertEq(_pending(pid), w1, "withdraw window settled at pre-withdraw coverage");
+    }
+
+    /// @notice The poke is BEST-EFFORT and must NEVER block a withdrawal: an
+    ///         unstamped depositor skips it entirely, and a `Cdp.accrue` that
+    ///         reverts degrades to exactly today's behavior (the charge side).
+    function test_R4_pokeIsBestEffort_neverBlocksWithdrawal() public {
+        // (a) unstamped depositor: no coverage stamp for this vault.
+        vm.startPrank(ALICE);
+        cdt.approve(address(vault), DEBT);
+        vault.deposit(DEBT, ALICE);
+        uint256 bal = cdt.balanceOf(ALICE);
+        vault.redeem(vault.balanceOf(ALICE), ALICE, ALICE);
+        vm.stopPrank();
+        assertGt(cdt.balanceOf(ALICE), bal, "unstamped exit still delivered assets");
+
+        // (b) stamped borrower whose `Cdp.accrue` reverts.
+        uint256 pid = _openCoveredReal(BOB, 4 * DEBT);
+        skip(WINDOW);
+        cdp.accrue(BOB, _idArr(pid));
+        skip(WINDOW);
+        vm.mockCallRevert(
+            address(cdp), abi.encodeWithSelector(Cdp.accrue.selector), "accrue exploded"
+        );
+
+        // Read the share balance BEFORE pranking: the inner `balanceOf` call
+        // would otherwise consume the one-shot prank (see CarryCoverage.t.sol).
+        uint256 bobShares = vault.balanceOf(BOB);
+        uint256 bobBefore = cdt.balanceOf(BOB);
+        vm.prank(BOB);
+        vault.redeem(bobShares, BOB, BOB);
+        assertGt(cdt.balanceOf(BOB), bobBefore, "a reverting poke must not block the exit");
+        vm.clearMockedCalls();
+    }
+
+    // ---------------- R4 class detector ----------------
+
+    /// @notice R4 CLASS DETECTOR: no user exit path may leave a stale
+    ///         un-accrued covered window. Mechanically — after ANY
+    ///         withdraw/redeem, an immediately following `Cdp.accrue` must be a
+    ///         NO-OP, because the exit already settled the window. Pre-fix that
+    ///         follow-up accrual books a whole window of interest at the
+    ///         post-exit coverage for every fuzzed elapsed time and exit size.
+    function testFuzz_R4_exitLeavesNoUnaccruedWindow(
+        uint256 elapsedSeed,
+        uint256 fracSeed,
+        bool useRedeem
+    ) public {
+        uint256 elapsed = bound(elapsedSeed, 1 hours, 180 days);
+        uint256 frac = bound(fracSeed, 1, 100); // percent of the stake exited
+
+        // Coverage deliberately BELOW the debt so every window carries a
+        // nonzero charge — the detector must bite on every input.
+        uint256 pid = _openCoveredReal(ALICE, DEBT / 2);
+
+        skip(WINDOW);
+        cdp.accrue(ALICE, _idArr(pid)); // warm the snapshot
+
+        skip(elapsed);
+        uint256 shares = (vault.balanceOf(ALICE) * frac) / 100;
+        if (shares == 0) shares = 1;
+        vm.startPrank(ALICE);
+        if (useRedeem) {
+            vault.redeem(shares, ALICE, ALICE);
+        } else {
+            uint256 assets = vault.previewRedeem(shares);
+            if (assets == 0) assets = 1;
+            vault.withdraw(assets, ALICE, ALICE);
+        }
+        vm.stopPrank();
+
+        uint256 pendingAfterExit = _pending(pid);
+        cdp.accrue(ALICE, _idArr(pid));
+        assertEq(
+            _pending(pid),
+            pendingAfterExit,
+            "exit left an un-accrued covered window (Cdp.accrue was not a no-op)"
+        );
     }
 }

@@ -1774,11 +1774,44 @@ is missing the wrapper templates, or if the in-sim canonical target is not
 live — so "deployed debt is free" can never ship as dead surface again (the
 pre-2026-09-06 state).
 
+**Withdraw auto-poke (R4, owner ruling 2026-09-06 — carry-spine risk review).**
+`Cdp.accrue` is permissionless, but no venue deposit/withdraw routes through
+`CdpRouter`, so an EOA could not atomically settle its covered window before a
+withdrawal shrank coverage. Because STEP 1b charges a window at
+`min(coverage now, coverage at last accrual)`, a withdraw landing first
+retro-charged the WHOLE elapsed window at the post-withdraw coverage — up to a
+full window of avoidance-rate interest on coverage the borrower actually had.
+`DeploymentVaultBase.withdraw` / `redeem` therefore fire
+`_pokeCoverageAccrual(owner_)` (modifier `pokeCoverageAccrual`, seam interface
+`ICdpAccruePoke`): read `venueCoverageClaimedBy(owner_, address(this))` and, if
+this vault holds the stamp, `accrue(owner_, [positionId])`.
+
+Two properties are load-bearing:
+- **Runs OUTSIDE the vault's `nonReentrant` guard** — declared ahead of
+  `nonReentrant` in the modifier list. `coverageOf` returns 0 while the guard is
+  entered (read-only-reentrancy charge-side fallback), so a poke fired from
+  inside the guard would report ZERO coverage and stamp
+  `coveredAtLastAccrual = 0` — strictly worse than doing nothing. Safe because
+  `cdpContract` is factory-wired (never user-supplied), `Cdp.accrue` is itself
+  `nonReentrant`, and everything reachable from it is either a STATICCALL view
+  or the `onlyCdp` `Debt.recordAccruedInterest` (no callbacks, no transfers);
+  and because the poke is the FIRST statement, no vault state has yet been read
+  or cached.
+- **Best-effort, never blocking.** Skipped when `cdpContract` is unset or
+  code-less (the extcodesize precheck on a value-returning call reverts in the
+  CALLER, where `try/catch` cannot reach it) and when the stamp is 0 (no wasted
+  gas for non-participants). Stamp-read and `accrue` are both gas-capped
+  (`EXT_VIEW_GAS` / `ACCRUE_POKE_GAS = 800_000`) and wrapped in `try/catch`; an
+  uncapped call that OOG'd would consume 63/64 of the remaining gas and strand
+  the withdrawal even though `catch` ran. Every failure mode degrades to exactly
+  the pre-R4 behavior — the charge side.
+
 | Edge | Call | Auth | Anchor |
 |---|---|---|---|
 | deploy → cdp | `setDeploymentVaultFactory(factory)` | owner, SET-ONCE | CS-1 / HP-A16 |
 | cdp → factory | `canonicalVenue(vault)` via `ICanonicalVenueSource` seam | — (view, gas-capped try/catch) | CS-1 |
 | cdp → vault | `coverageOf(owner)` via `ICarryCoverage` seam | — (view, gas-capped try/catch) | CS-1 |
+| vault → cdp | `venueCoverageClaimedBy(owner, self)` then `accrue(owner, [pid])` via `ICdpAccruePoke` seam, on `withdraw` / `redeem` | — (permissionless, gas-capped try/catch, pre-guard) | R4 |
 
 ---
 
