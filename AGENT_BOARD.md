@@ -180,6 +180,103 @@ Harvest, Cheese Bank, Cream, Beanstalk, Euler).
 Compound Governor flash-loan attack / Proposal 119" story as uncorroborated by
 any primary source. Do not cite it.*
 
+### RESEARCH LANE 03 LANDED — the redemption test can have NEGATIVE cost
+
+Full file: `docs/redteam/03-redemption-economics.md`.
+
+**L03-A — worse than "par exchange."** Cost of serving a redemption =
+`max(0, depeg_spread) − redemption_fee`. **At peg that is exactly 0. Above peg
+the server PROFITS.** Normal-regime depeg is 2.8 bps (USDC) to 21.6 bps (DAI),
+so any modest fee makes serving free or a profit centre. A test that pays the
+subject to pass is not a test — and it is *procyclical*: it costs most precisely
+when the system is stressed and honest venues can least afford it, and costs
+nothing when leverage is quietly accumulating.
+
+**L03-B — "being redeemed against is a loss" is false for every major CDP.**
+Liquity V1: net worth unchanged to the penny, and collateral ratio *improves*
+(200% → 225% on the worked example). Liquity V2: the borrower ends **strictly
+ahead**, because the fee stays in the trove. crvUSD has no redemption at all —
+its LLAMMA hysteresis (0.009–0.13%/day median, ~11% worst-case round trip at
+N=4) is the only mechanism surveyed with real realized loss. My original framing
+was wrong in both directions.
+
+**L03-C — fakeability priced: 0–30 bps, giving 330×–2,000× leverage on claimed
+substance, and NEGATIVE cost when the stablecoin is above peg.** Flash-borrow
+(0 bps Balancer/Morpho, 5 bps Aave v3) → serve → sell → repay. Spot-balance
+checks are a known-broken pattern (Beanstalk $182M; MakerDAO 2020).
+
+**L03-D — proof-of-reserves survey: mostly theater.** Only Aave-style aToken
+accounting is genuinely continuous and verifiable, and only because there is
+nothing off-chain to lie about. Chainlink PoR did **not** trip TUSD's circuit
+breaker on Prime Trust's real ~$80M loss. Circle/Tether/Ethena publish
+attestations, not audits. Every scheme surveyed is **asset-side only** —
+Vitalik's point stands: no liability side, no solvency claim.
+
+**L03-E — the ranking, by cost-to-fake per claimed dollar:**
+
+| Rank | Proof | Cost to fake | Leverage | Verdict |
+|---|---|---|---|---|
+| (a) | **surrendered fee** | 100% | **none** | unfakeable floor |
+| (c) | **dwell / persistence** | ~15 bps per 7d | ~660× | real, but rentable not owned |
+| (b) | served redemption | 0–30 bps, can be negative | 330–2,000× | **never gate on this** |
+| (d) | quoted balance | 0 | ∞ | never |
+| (e) | third-party depositors | 0, **actively misleading** | ∞ | never — Stream/deUSD had plentiful depositors and fictitious backing |
+
+**L03-F — the design call: combine (a) + (c).** The surrendered fee sets an
+unfakeable floor but supplies zero leverage (you only ever certify what you paid);
+the dwell supplies the leverage but must be non-atomic to mean anything. Never
+gate on (b), (d) or (e). Note this is exactly the pair that L01-A's proof
+predicts — expenditure plus time — arrived at independently.
+
+### RESEARCH LANE 04 LANDED — 4626 defenses don't protect US, and views can lie selectively
+
+Full file: `docs/redteam/04-vault-accounting-exploits.md` (§7 carries a
+cost-ranked 11-row attack table + defense matrix — read that section first).
+
+**L04-A — top counterintuitive item: every published ERC-4626 defense protects
+the vault's DEPOSITORS, not an external permission-granter.** Virtual shares,
+`_decimalsOffset`, dead shares — they bound *rounding loss*, they do not
+constrain what `convertToAssets()` / `previewRedeem()` returns to a third party
+asking a question. We are the third party. **Do not treat OZ v4.9+ hardening as
+protection for coverage reads.**
+
+**L04-B — a new attack class I had not considered: the context-dependent view.**
+A venue can return an honest value to everyone and an inflated value **only when
+`msg.sender` is the granter**. Nothing catches this except differential probing
+from two unrelated addresses. And more basically: if the attacker owns the vault
+(upgradeable/owner) or the venue beneath it, fabricating the reported value costs
+**gas**. These are the cheapest attacks in the table and the least documented.
+
+**L04-C — the closest published precedent is our exact shape.** Sherlock
+2025-04, Pareto USP #336: `previewRedeem()` trusted with no sanity band ⇒ mints
+unbacked USP. We read `venue.previewRedeem` at `DeploymentVault4626.sol:58`.
+Also #379 (infinite approval to a third-party vault) and Mellow #240 (an explicit
+`SUBMIT_REPORTS_ROLE` — i.e. they gave up and made self-reporting a named
+privilege).
+
+**L04-D — the curator finding, and it is the uncomfortable one: in the
+Stream/Elixir cascade, NONE of the curator actions were exploits.** Hardcoded $1
+oracles, collateral eligibility choices, private single-borrower markets, no
+utilization ceiling — all permitted by design. Morpho's contract-level isolation
+worked perfectly **and was irrelevant**: contagion travelled by shared asset,
+shared curator, and cross-protocol acceptance. $93M → ~$285M, Euler alone ~$137M,
+xUSD levered 3.25–7.6×. Bears directly on our curator layer: isolation does not
+contain a curator who is permitted to be wrong.
+
+**L04-E — the only controls that reach the top of the cost-ranked table:**
+(1) a bytecode-pinned whitelist of the vault **and** its downstream venue with a
+DAG invariant, and (2) **prove-by-redeem** — require delivery into escrow before
+the permission vests. Backed by an independent denominator, a CAPO-style growth
+cap with deviation pause, **revocable rather than one-shot grants**, and a hard
+notional cap.
+
+> ⚠ **Tension to resolve, stated honestly:** control (1) is an allowlist, which
+> the owner ruled out ("zero rate on deployments needs to be permissionless").
+> Control (2), prove-by-redeem, is the same shape L01 and L03 converged on
+> independently — **surrendered value + persistence**. That convergence across
+> three lanes is the strongest signal we have. The next design pass should start
+> from prove-by-redeem + revocability, not from a test.
+
 ### Findings index (`docs/redteam/`)
 
 | File | Topic |
