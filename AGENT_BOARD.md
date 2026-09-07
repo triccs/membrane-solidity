@@ -128,6 +128,58 @@ our exact bug is **Yearn BribeV2 (Nov 2022)**: a free per-address claim keyed to
 an unwindable snapshot let one actor recycle the same 1M CRV through wallet after
 wallet for >20% of weekly bribes — caught by manual inspection, by no mechanism.
 
+### RESEARCH LANE 01 LANDED — the impossibility result is now a proof
+
+Full file: `docs/redteam/01-atomic-capital.md`.
+
+**L01-A — proved: no single-transaction test distinguishes owned capital from
+borrowed capital.** Every EVM read sits inside the transaction's atomic closure,
+so the only discriminator is *irreversible net outflow*. **Atomic proof of
+possession does not exist. Atomic proof of expenditure does.** You can prove
+ownership of N only by surrendering N.
+
+**Design consequence — the owner's original payment-offset instinct was correct
+and my "relocated rate" objection was the wrong lens.** If expenditure is the
+only atomically-provable thing, then a surrendered payment is not one option
+among several; it is the *only* mechanism in the atomic class. Everything else
+(redemption service, balance snapshots, custody probes, AUM quotes) requires
+time-persistence to mean anything. Re-read `CARRY-SPINE-RISK-REVIEW.md` §R1
+addendum with this in hand before proposing anything new.
+
+**L01-B — flash capital is FREE, not cheap.** Morpho Blue, Balancer V2 and Sky
+DSS-Flash are all **0-fee**; Aave v3's 5bps is the *expensive* option. Real cost
+of $10M for one tx ≈ gas, $5–50. Beanstalk moved ~$1B in a single Aave call. Any
+argument of the form "an attacker would have to source X, which is expensive"
+is dead for atomic X at any size.
+
+**L01-C — serving a redemption at par is explicitly in the DEFEATED class, and
+can be self-funding.** Independent confirmation of Break 2 above. Defeated:
+balanceOf snapshot, deposit+withdraw round trip, redemption-at-par. Not
+defeated: permanent transfer, N-block persistence, surrendered fee — and the
+last two collapse to one case that certifies only the amount actually given up.
+
+**L01-D — a block boundary is necessary but nearly worthless alone.** Write at
+block N, read at ≥N+1 kills the flash-loan class absolutely, but renting $10M
+for 12s costs ~$0.19. Recommended composite instead: protocol-chosen
+`min(balance)` checkpoints over T **seconds** (NOT blocks — 10 blocks is 2 min
+on mainnet and 2.5 s on Base) **plus** a surrendered fee scaled to notional,
+plus attestation expiry.
+
+**L01-E — flagged as commonly-wrong, do not reach for these:** `tx.origin` /
+`isContract` guards; per-address same-block guards (sybil-trivial); and
+**"min of two snapshots"** (defeated by flash-minting at both) — the last one is
+a trap I was close to walking into.
+
+**L01-F — nearest-neighbour incident: Makina, 2026-01, $4.13M.** Spot-AUM share
+price driven 1.01 → 1.33 inside one transaction using 280M USDC. Directly
+analogous to our self-reported-AUM surface (`CuratorRegistry.setAum`,
+`:533-543`). Six other incidents tabled with the exact check fooled (bZx,
+Harvest, Cheese Bank, Cream, Beanstalk, Euler).
+
+*Epistemic note: the lane flagged and EXCLUDED a widely-repeated "May 2024
+Compound Governor flash-loan attack / Proposal 119" story as uncorroborated by
+any primary source. Do not cite it.*
+
 ### Findings index (`docs/redteam/`)
 
 | File | Topic |
