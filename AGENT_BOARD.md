@@ -587,6 +587,93 @@ R16 manipulation cost 5.9% of AUM at X=30 → 12.3% at X=100, but negative-carry
 cells 1.6% → 14.8%. X is not a "set it high" parameter. **Both numbers predate
 the T5 correction and must be re-read after the re-run.**
 
+### 🔑 T6 — EXCLUSION-ON-FAILURE closes R17 (owner, 2026-09-06)
+
+Owner: *"if the free-rider's redemption fails, they get slingshot back to the
+avoidance rate that doesn't include them in the calculation."* Correct, and it
+was in his own v1 ladder proposal (`CARRY-SPINE-RISK-REVIEW.md` §R1 addendum).
+**I dropped it when writing v2 and should not have.**
+
+**The rule:** a vault whose redemption FAILS is (a) excluded from the `a`
+computation, and (b) its borrowers are charged `a` computed **excluding that
+vault**. So a free-rider sets the number but does not receive the number — which
+is exactly the property whose absence makes a public price collapsible (T5).
+
+**🔴 The error I made, and the lesson: PASS and FAIL are ASYMMETRIC signals.**
+Lane 03 (`docs/redteam/03-redemption-economics.md`) proved that *passing* a
+redemption proves almost nothing — par exchange, flash-satisfiable, sometimes
+profitable (cost = `max(0, depeg_spread) − redemption_fee`, ≤ 0 at or above peg).
+I generalised that to "the redemption test is worthless" and killed the whole
+mechanism. **Wrong.** Failing is a high-precision NEGATIVE signal: you do not
+accidentally fail if you hold the assets. Cheap to fake a pass; essentially
+impossible to fake a fail.
+
+> **Correct reading of L03: discard the PASS branch, keep the FAIL branch.**
+> Never gate a benefit on passing. Always gate a penalty on failing.
+
+**R17 is therefore CLOSED for the case that matters**, and narrowed rather than
+merely killed:
+
+| Vault type | Depresses `a`? | Redemption fails? | Verdict |
+|---|---|---|---|
+| **Hollow** (can't serve) | yes | **yes** | **Attack — closed by exclusion.** Sets the number, charged `a_excl_self` |
+| **Solvent non-payer** (real assets, chooses not to pay) | yes | no | **Not an attack — this is price discovery.** Low redemption pressure ⇒ nobody must pay to avoid it ⇒ `a` → 0 ⇒ leverage unpriced because it does not yet need pricing. `a` rises when the peg is pressured and vaults bid for queue position. Same countercyclicality the owner flagged from the borrower side. |
+
+**Wiring note:** the machinery already exists — `RedemptionEngine._walk` detects
+shortfall and slashes (`RedemptionEngine.sol:273-288`). What is missing is the
+exclusion write, not the detection. Interacts with O4 (a failure must move the
+vault's standing, `CuratorRegistry.slash` `:670-696` touches `bondOf` and
+`lastRampReset` but not the discovery set).
+
+**Still open on this thread:** whether exclusion is permanent, decaying, or
+lasts until a subsequent successful serve — and note that "until a successful
+serve" re-imports the weak PASS branch as a *release* condition, which may be
+acceptable since it releases a penalty rather than granting a benefit. Owner
+ruling needed.
+
+### 🔑 T7 — SETTER/TAKER SEPARATION reframes R17 (owner, 2026-09-06)
+
+Owner: *"our 'public price' rate is not public for the curators, its private for
+them, private for the setters. The public price is pricing people who can't set
+it."*
+
+**This supersedes the T5 framing of the collapse risk.** A curator's decision is
+entirely private — payment out of gains vs redemption protection — and `a` never
+enters it. Borrowers face the public price and **cannot set it**. The two sets
+are disjoint, so the "cheapest participants set a price they themselves benefit
+from" pathology does not apply.
+
+**Stronger: free-riding is strictly dominated.** A borrower's charge is
+`max(0, a − o_v)` — their OWN vault's rate, not just the aggregate:
+
+```
+o_v ↑  →  that vault's borrowers charged LESS  →  borrower capital migrates in
+       →  curator AUM ↑ → fee income ↑,  and queue position ↑ → less drain
+
+o_v = 0 →  its own borrowers charged the MOST, least AUM, worst queue position;
+           the benefit of a depressed `a` is a DIFFUSE positive externality
+           shared by every curator, while every cost is CONCENTRATED on the
+           free-rider. No individual can move `a` enough to pay for its own
+           queue position.
+```
+
+So rate-depression is **under-provided, not farmed** — a collective-action
+problem whose individual incentive points away from free-riding.
+
+**🔴 The real residual: SELF-DEALING.** The separation holds only where
+curator ≠ borrower. A curator who is also the borrower behind their own vault is
+both setter and taker, and the split collapses. Same vector as R11's engineered
+illiquidity (curator controls both the fee and the liquidity). **Note the
+containment rule PUSHES borrowers into curator vaults, making self-dealing easier
+rather than harder** — a cost of containment I had not priced.
+
+**R17 restated:** not "free-riders capture the cheap slice" (which a correct
+private-incentive model says will not happen) but **"a self-dealing
+curator-borrower is simultaneously setter and taker."** Narrower, checkable, and
+the open question is quantitative: what share of AUM must a self-dealer control,
+at what `κ` and `X`, before depressing `a` nets positive after its own
+queue-position and AUM-drain costs? Simulator re-tasked with exactly that.
+
 ### Findings index (`docs/redteam/`)
 
 | File | Topic |
