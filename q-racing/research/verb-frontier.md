@@ -223,7 +223,8 @@ GATE (rams occur / >=1 depth delta / zero regression when off): ALL MET -> RAM v
 SHIPS mode-gated off. FOLLOW-UPS: (1) shove-into-hazard damage in deathmatch (the
 free dm upgrade once RAM + S-DM coexist — measure with S-DM data per the memo);
 (2) the true positional/line-denial depth lives in dm, not racing (forward-shove
-can't overtake); (3) if a future arm shows seat-bias in simultaneous rams,
+can't overtake) [MEASURED 2026-09-06 -> BENCHED, no operating point; see "RAM x DM
+line-denial" below]; (3) if a future arm shows seat-bias in simultaneous rams,
 escalate the index tie-break to the shipped seed-rotation primitive (#45).
 
 ## MEASURED (2026-09-06, CARRY v1)
@@ -437,3 +438,85 @@ merge track if a world needs draft to be a skill rather than a passive bonus; (3
 because DRAFT overtakes past a STALLED leader, it composes naturally with the goo /
 skip-turn tiles and (in deathmatch) with RAM's shove-into-hazard — a shoved-then-drafted
 combo is a deferred dm measurement once both run together.
+
+## MEASURED (2026-09-06, RAM x DM line-denial)
+
+The queued RAM v1 FOLLOW-UP #2 (":225-226 — the true positional/line-denial depth
+lives in dm, not racing") measured over the SHIPPED primitives (test/RamDmSim.t.sol,
+a *Sim so the default suite excludes it; ARM D dm bootcamp shooter reproduced
+VERBATIM from DeathmatchDuelSim, cloned symmetric; 8 rotating seeds/arm; small-box
+config per deathmatch.md #42-46). VERDICT: **BENCH — no operating point.** The dm+RAM
+wiring is live and byte-exact-off, but the ranged-fire dm optimum STRUCTURALLY
+excludes the melee shove, so line-denial never fires in the deathmatch duel: flipping
+ramEnabled is a perfect no-op across every hp and both open/cover geometry. This is
+the honest dodge precedent (#46): BUILT, BENCHED, no viable operating point. NOTE:
+shove-into-hazard damage (FOLLOW-UP #1) stays queued behind the HAZARD 0xC0 tile row
+(no engine behavior yet, verb-frontier.md:64-65 / TileTable.sol:78) — explicitly OUT
+OF SCOPE here; this lane added no engine code.
+
+WHY IT CANNOT FIRE (the structural mismatch). The RAM rule shoves only when a car
+MOVES into a STATIONARY rival's cell with the cell behind free (QRaceEngine.sol RAM
+pass :2111, after the dm fire pass :2058). The dm fire mechanic rewards RANGED
+standoff (SHOOT_RANGE 3, TTK = 1 hp/tick, seed-rotated fairness #45). A greedy dm
+policy that fires at range never chooses to close-and-shove — firing dominates
+melee-contact. And the shove is PURELY POSITIONAL (no damage in dm today), so its
+only possible payoff — displacing a rival out of cover / into a fire lane — depends
+on the ORDINARY fire pass on the FOLLOWING tick seeing the new cell. Since the policy
+never generates the contact, that payoff is never realized.
+
+M-LD1a WIRING (does the dm+RAM pass fire at all?): forced-contact sticky 1-wide
+corridor (RamSim recipe), dmHp=200 so fire can't end the 48-tick window, eps 70 to
+force moves into the goo-frozen leader -> **32 shoves across 6/8 races** (15/17 per
+seat), alongside 137/112 fire hits. So the pass is LIVE in dm mode; every 0 elsewhere
+is policy/geometry, not a broken feature.
+
+M-LD1b (does it fire in the DUEL box?): interior-7 cover box. eps70 = 0 shoves / 0
+resolved (random wander never lands the stationary-into-contact config). GREEDY (the
+real policy) = resolves 8/8 at firstElim 48/48/48 (TTK = hp exactly, confirming #45),
+379/381 fire hits, and **0 shoves**. The trained shooters staredown and trade fire;
+they never move into contact.
+
+M-LD2 CONTROLLED A/B (flip ONLY ramEnabled, same pets, same seeds): OPEN box hp
+40/48/64 and COVER box hp 48. ram-off and ram-on are **byte-identical on every metric**
+— resolved 8/8, firstElim = hp exactly (40/48/64), hits (317/315, 381/379, 508/508,
+cover 380/380), 0 shoves both sides. dWin = 0, dTTK = 0. Turning the rule on changes
+NOTHING in the resolved duel because no shove ever fires.
+
+M-LD2b FORCED-CONTACT (2-wide short channel, RAM's best shot): greedy = 0 shoves
+(off == on identical, 0/8 resolved, fire alone too slow at hp48/100t). Only under
+exploration (eps 40) does the policy stumble into 3 shoves across 2/8 races — and
+even those change no resolution. So forced adjacency alone does NOT give RAM an
+operating point; a greedy fire policy still won't shove.
+
+M-LD3 LINE-DENIAL vs COVER (shooter vs passive mover, the literal "shove out of
+cover" test): in the cover box the shooter's fire is cut 215 -> 34 hits (~84%, matches
+the #43 cover finding) and its rival sits aligned 453 ticks behind the hurdle field.
+RAM recovers **none of it**: 0 shoves, identical hits/aligned/kills off vs on. The
+ranged shooter never closes to shove the hidden rival into the fire line — the
+promised mechanic fires zero times.
+
+M-LD4 REGRESSION: a walled two-lane dm pen (cars can never contact, walls block the
+cone) -> replayHash(ram off) == replayHash(ram on), byte-exact
+(0xd2a188..9b14). The RAM pass is inert in dm without contact, as in racing (M-RAM3).
+
+GATE (shoves occur in dm AND >=1 arm shows a line-denial delta AND zero regression):
+wiring fires (32 shoves) and regression is clean, but the DEPTH criterion FAILS — every
+duel/asymmetric arm shows an exactly-zero delta because the policy never shoves. So
+RAM x DM line-denial is **BENCHED**, not adopted (RAM v1 in racing still SHIPS —
+this only benches the dm line-denial follow-up).
+
+### Laws (generalizable)
+- A purely-positional contact verb has no operating point against a RANGED win
+  condition: firing at range strictly dominates closing to melee, so a greedy policy
+  never generates the contact the verb needs. Line-denial by shove needs either a
+  melee-damage credit or shove-into-hazard damage to make closing worthwhile.
+- The measured dm duel (#45: box 5-7, hp 40-64, fairness ON, dodge OFF) is a
+  fire-trade staredown — TTK = hp exactly, no maneuvering contact — so ANY
+  contact-triggered verb (RAM, and by the same logic melee CARRY-steal) is a no-op
+  there. Contact verbs belong to a movement/collision win condition, not elimination-
+  by-fire.
+- Reviving RAM line-denial in dm is gated on the HAZARD 0xC0 engine row (shove-into-
+  hazard damage) — a fire-INDEPENDENT payoff for the shove. Until that row exists,
+  the follow-up stays queued; re-measure only after HAZARD ships.
+
+Run:  FOUNDRY_PROFILE=sims forge test --match-contract RamDmSim -vv
