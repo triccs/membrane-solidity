@@ -35,6 +35,11 @@ import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {FrontendLens} from "../contracts/lens/FrontendLens.sol";
 import {DiscoCapVoting} from "../contracts/DiscoCapVoting.sol";
 // W7 rule vaults (PORT-ONLY, §A12): automated rule-based curator templates.
+import {DeploymentVaultFactory} from "../contracts/vaults/DeploymentVaultFactory.sol";
+import {DeploymentVault4626} from "../contracts/vaults/DeploymentVault4626.sol";
+import {DeploymentVaultAaveV3} from "../contracts/vaults/DeploymentVaultAaveV3.sol";
+import {DeploymentVaultYearnV2} from "../contracts/vaults/DeploymentVaultYearnV2.sol";
+import {DeploymentVaultUSDe} from "../contracts/vaults/DeploymentVaultUSDe.sol";
 import {RuleVaultFactory, LqBidderDeployer} from "../contracts/vaults/rulevaults/RuleVaultFactory.sol";
 import {LqBidderVault} from "../contracts/vaults/rulevaults/LqBidderVault.sol";
 import {RotationStrategist} from "../contracts/vaults/rulevaults/RotationStrategist.sol";
@@ -250,6 +255,7 @@ contract DeployFullSystem is Script {
         CapController capController;
         CuratorRegistry curatorRegistry;
         CuratorVaultFactory curatorFactory;
+        DeploymentVaultFactory dvFactory;
         RedemptionEngine redemptionEngine;
         FrontendLens frontendLens;
         DiscoCapVoting capVoting;
@@ -691,6 +697,53 @@ contract DeployFullSystem is Script {
         // frame, AFTER the curator layer is initialized, and touches NONE of the
         // existing curator/HP-41/backstop wiring above.
         _wireRuleVaults(s);
+
+        // Carry-spine (CS-1, PORT-ONLY N4, docs/CARRY-SPINE-DESIGN.md): the
+        // borrower deployment surface. Before this frame the DeploymentVault
+        // wrapper family was never in the canonical deploy at all — deployed
+        // debt could not be zero-rated in the shipped system.
+        _wireCarrySpine(owner, s);
+    }
+
+    /// @dev Carry-spine (CS-1/CS-2, PORT-ONLY N4, docs/CARRY-SPINE-DESIGN.md
+    ///      §2, HP-A16): deploy the DeploymentVault wrapper factory with the
+    ///      four owner-audited templates, register ONE canonical target (a
+    ///      passive CDT venue) so the allowlist path is exercised end-to-end
+    ///      in the sim, and wire the factory as the CDP's SET-ONCE
+    ///      rate-eligibility source. Until targets are registered a venue
+    ///      contributes zero coverage (fail-safe: full-rate accrual).
+    function _wireCarrySpine(address owner, Sys memory s) internal {
+        s.dvFactory = new DeploymentVaultFactory(
+            owner,
+            vm.envOr("GOVERNANCE", address(0xBEEF)),
+            address(s.cdt),
+            s.pairedAsset,
+            address(s.transmuter),
+            address(s.engine),
+            address(s.cdp),
+            address(s.sellWall)
+        );
+        s.dvFactory.registerImplementation(bytes32("erc4626"), address(new DeploymentVault4626()));
+        s.dvFactory.registerImplementation(bytes32("aave-v3"), address(new DeploymentVaultAaveV3()));
+        s.dvFactory.registerImplementation(bytes32("yearn-v2"), address(new DeploymentVaultYearnV2()));
+        s.dvFactory.registerImplementation(bytes32("susde"), address(new DeploymentVaultUSDe()));
+
+        // One canonical CDT venue registered in-sim so the allowlist path is
+        // non-vacuous (mainnet targets are a pre-renounce ops step, HP-A16).
+        PassiveVenue4626 carryVenue =
+            new PassiveVenue4626(IERC20(address(s.cdt)), "Carry Venue", "cvCDT");
+        s.dvFactory.registerCanonicalVenueTarget(
+            bytes32("erc4626"), abi.encode(address(carryVenue))
+        );
+        require(
+            s.dvFactory.canonicalTarget(
+                keccak256(abi.encode(bytes32("erc4626"), abi.encode(address(carryVenue))))
+            ),
+            "DEPLOY: canonical carry target not registered"
+        );
+
+        // SET-ONCE: the CDP's coverage predicate reads this factory only.
+        s.cdp.setDeploymentVaultFactory(address(s.dvFactory));
     }
 
     /// @dev W6 Stage 3 (PORT-ONLY N4, docs/W6-TRANSMUTER-LIQUIDATOR-DESIGN.md):
@@ -1160,6 +1213,20 @@ contract DeployFullSystem is Script {
         require(
             s.cdt.hasRole(burner, address(s.liqQueue)), "DEPLOY: liqQueue needs CDT BURNER_ROLE"
         );
+
+        // Carry-spine (CS-1, HP-A16): the CDP's rate-eligibility source must
+        // be THIS factory, the factory must carry the audited templates, and
+        // the in-sim canonical target must be live — otherwise "deployed debt
+        // is free" ships as dead surface (the pre-2026-09-06 state).
+        require(
+            address(s.cdp.deploymentVaultFactory()) == address(s.dvFactory),
+            "DEPLOY: cdp.deploymentVaultFactory != dvFactory"
+        );
+        require(
+            s.dvFactory.implementations(bytes32("erc4626")) != address(0)
+                && s.dvFactory.implementations(bytes32("aave-v3")) != address(0),
+            "DEPLOY: dvFactory missing wrapper templates"
+        );
     }
 
     function _log(Sys memory s) internal pure {
@@ -1186,5 +1253,6 @@ contract DeployFullSystem is Script {
         console2.log("CapController", address(s.capController));
         console2.log("CuratorVaultFactory", address(s.curatorFactory));
         console2.log("CuratorRegistry", address(s.curatorRegistry));
+        console2.log("DeploymentVaultFactory", address(s.dvFactory));
     }
 }

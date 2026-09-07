@@ -541,3 +541,69 @@ parity audits MUST NOT flag any of them as drift from `membrane-core`.
   → Spec: `specs/verbose/01-credit-core.md` §7.5.1-7.5.2. Regressions: `test_D7_CreditPrice_*` in
   `test/Cdp.t.sol` (4). Found by the sensory loop — D7 in `tools/sensory/hypothesis/DIAGNOSES.md`,
   surfaced because it silently made the `conversion-rate` h1/h2/h9 creditPrice levers vacuous.
+
+## `Collateral.enabled` is display-only — NOT a delisting lever (ruled 2026-09-06)
+
+- **What looks wrong:** every registered asset carries a `bool enabled` (`Collateral.sol`
+  `AssetParams`), settable pre-renounce via `updateAsset`, and NOTHING in the protocol reads it —
+  no deposit gate, no borrow gate, no liquidation branch. An auditor's first read is "dead
+  delisting switch / missing enforcement."
+- **Why it's intentional:** verified 2026-09-06 — the only reader anywhere is
+  `contracts/lens/FrontendLens.sol:231-234` (`_paramsFor`, UI surfacing); no test exercises a
+  disabled asset against an open position; `Collateral._applyConfigChange` (`Collateral.sol:449-453`)
+  confirms `enabled` is deliberately OFF the timelocked config path. A functional delisting lever
+  would contradict the renounce-and-freeze autonomy design: post-renounce the flag freezes at
+  `true` forever, so as an enforcement switch it would be dead weight in the end-state anyway.
+  Risk control for a souring asset lives in the levers that actually bind: dynamic LTV via
+  LtvDisco (falls toward the disco floor), deposit-voted supply caps (HP-41), and onboarding
+  windows. This matches the HP-21 philosophy: display tags de-emphasize, protocol mechanisms gate.
+- **Disposition (owner-directed 2026-09-06, absorbed from the pending 'enabled'-toggle chip;
+  determination per this evidence):** intended DISPLAY-ONLY. Field comment rewritten in
+  `Collateral.sol` so readers stop assuming a delisting lever; no deposit gate added (adding one
+  would be a new admin capital-relevance axis needing its own N2 row, for a lever that freezes
+  useless at renounce). Parity/security audits must not flag `enabled` as a missing-enforcement
+  bug; a proposal to make it BINDING must arrive as a fresh design review, not a "fix".
+
+## Carry-spine coverage-scaled zero-rating + deployment-vault factory wiring (PORT-ONLY; owner-directed 2026-09-06)
+
+- **What looks wrong:** `Cdp._accruePosition` (`contracts/Cdp.sol:4133-4158`) SCALES a position's
+  gross interest DOWN — to zero when fully covered — using a coverage figure read from external
+  deployment-vault contracts (`_positionCoverage`, `Cdp.sol:4091-4109`), gated by a new SET-ONCE
+  factory (`deploymentVaultFactory`, `Cdp.sol:596`) and a per-owner claim map
+  (`venueCoverageClaimedBy`, `Cdp.sol:603`). A parity auditor diffing against `membrane-core` sees:
+  an interest discount with no Rust counterpart; a `CoverageApplied` event (`Cdp.sol:793`) upstream
+  has never emitted; an `ICarryCoverage` / `ICanonicalVenueSource` interface pair
+  (`contracts/interfaces/ICarryCoverage.sol`) that no Rust module mirrors; a factory allowlist
+  (`canonicalVenue` / `registerCanonicalVenueTarget`) with no upstream analogue; and the whole
+  DeploymentVault wrapper family newly wired into `DeployFullSystem._wireCarrySpine`
+  (`script/DeployFullSystem.s.sol:715-747`). First read: "the port invented a way to make debt free
+  — is this a dropped charge / a broken accrual?"
+- **Why it's intentional:** this IS the carry USP's spine, made present-tense true by owner directive
+  2026-09-06 (`docs/CARRY-SPINE-DESIGN.md` is canonical; N2 loss rows at
+  `specs/CAPITAL_LOSS_SURFACE.md` HP-A16/A17). The Rust protocol has NO zero-rated deployed-debt
+  discount — there is nothing to be in parity with; this is an additive PORT-ONLY organ, not a
+  divergence from a Rust behaviour. The design is charge-side-safe by construction: (a) coverage is
+  `min(claim, deposit principal)` so marked-up venue yield never covers debt (HP-38b: do not rank on
+  claims); (b) only `canonicalVenue`-allowlisted, owner-audited underlyings count, killing the
+  hostile-underlying mark-inflation and HP-31 shell-vault dodges; (c) the charge uses
+  `min(coverage now, coverage at last accrual)` so a mid-window deposit cannot retro-zero-rate the
+  elapsed undeployed window; (d) every coverage read is gas-capped `try/catch` — unwired factory,
+  revert, or out-of-gas all yield ZERO coverage (full-rate accrual), never a DoS. Net: total cost on
+  deployed debt ≤ realized yield, zero cost when yield is zero — negative carry is impossible by
+  construction (HP-43(1)). Formalized in `specs/quint/solidity_lift/carry_spine.qnt`
+  (`inv_deployed_cost_zero`, `inv_charge_le_gain`, `inv_no_retro_free`, `inv_no_negative_carry`,
+  `inv_snapshot_sound`).
+- **Disposition (owner-directed 2026-09-06):** intended PORT-ONLY (N4). Parity audits must NOT flag
+  as `membrane-core` drift: the coverage-scaled zero-rated deployed-debt discount and its
+  `CoverageApplied` event; the `ICarryCoverage` / `ICanonicalVenueSource` interfaces; the
+  canonical-target allowlist; or the `_wireCarrySpine` deploy frame. The `setDeploymentVaultFactory`
+  SET-ONCE sink follows the settled renounce-and-freeze config philosophy (frozen at renounce like
+  `setAvoidanceRateSource`). Non-vacuity is deploy-gated: `_assertConformance`
+  (`script/DeployFullSystem.s.sol:1216-1229`) reverts the sim if
+  `cdp.deploymentVaultFactory() != dvFactory` or the audited templates are missing, so the discount
+  can never ship as dead surface (the pre-2026-09-06 state).
+- **Citations / spec:** `contracts/Cdp.sol` (grep `CS-1` / `CS-2`); `contracts/interfaces/ICarryCoverage.sol`;
+  `script/DeployFullSystem.s.sol` `_wireCarrySpine`; SPEC_MAP rows `CS.port.*`; verbose specs
+  01-credit-core.md §2.A.12/§3.F/§7.9, 04-infrastructure.md §5.1, 00-protocol-architecture.md §10.7.
+  A proposal to make coverage bind on ANY non-allowlisted or non-principal-capped basis must arrive
+  as a fresh design review, not a "fix".

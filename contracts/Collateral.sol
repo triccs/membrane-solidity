@@ -47,7 +47,12 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
         uint256 temp_ltv; // bootstrap LTV; ≤ MAX_LTV_HARD_CAP
         uint256 max_threshold_to_delay; // CDP threshold for liquidation delay
         address oracle_source; // per-asset price oracle
-        bool enabled; // governance toggle
+        // DISPLAY-ONLY (ruling 2026-09-06; KNOWN-BY-DESIGN "Collateral.enabled").
+        // NOT a delisting lever: no protocol path branches on it — its only
+        // reader is FrontendLens._paramsFor. Risk gating lives in dynamic LTV,
+        // voted supply caps and onboarding windows. Post-renounce it freezes
+        // at `true` forever (updateAsset is owner-direct, not timelocked).
+        bool enabled;
         uint64 onboarding_window_end; // 0 = genesis; T+90d = autonomous
     }
 

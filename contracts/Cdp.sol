@@ -31,6 +31,7 @@ import {
     ILiquidationEngine
 } from "./interfaces/IPhaseD.sol";
 import {IAvoidanceRateSource} from "./interfaces/IAvoidanceRateSource.sol";
+import {ICarryCoverage, ICanonicalVenueSource} from "./interfaces/ICarryCoverage.sol";
 import {IDeployableVenue} from "./interfaces/IDeployableVenue.sol";
 import {IFiatTokenBlacklist} from "./interfaces/IFiatTokenBlacklist.sol";
 import {ISellWallRouter} from "./interfaces/ISellWallRouter.sol";
@@ -373,6 +374,12 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // MAX_DEPLOYMENT_VENUES_PER_POSITION (=3) so the linear scan in
         // `_step1_5_venueRecall` is O(constant).
         DeploymentVenue[] deployedTo;
+        // Carry-spine (CS-1): coverage (CDT-value of deployed principal in
+        // canonical venues) observed at the LAST accrual boundary. Accrual
+        // charges the uncovered fraction using min(now, this snapshot) so a
+        // deposit made mid-window can never retro-zero-rate the elapsed
+        // undeployed time. PORT-ONLY (N4), docs/CARRY-SPINE-DESIGN.md §2.
+        uint256 coveredAtLastAccrual;
     }
 
     mapping(uint256 => StoredPosition) internal _positions;
@@ -580,6 +587,21 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md §A7 HP-41.
     address public supplyCapVoter;
 
+    /// @notice Carry-spine (CS-1) — SET-ONCE factory whose canonical-venue
+    ///         verdict decides rate-eligibility of a registered deployment
+    ///         venue. While unwired (`address(0)`) NO venue is
+    ///         rate-eligible and every position accrues at the full rate —
+    ///         the fail-safe (charge-side) direction. PORT-ONLY (N4):
+    ///         docs/CARRY-SPINE-DESIGN.md §2, HP-A16.
+    ICanonicalVenueSource public deploymentVaultFactory;
+
+    /// @notice Carry-spine (CS-1) — per-owner-per-venue single-position
+    ///         coverage claim. A venue's coverage counts ONLY toward the
+    ///         position stamped here (first registrant wins; cleared on
+    ///         deregister / LE removal), killing the multi-position
+    ///         double-cover on one vault claim. 0 ⇒ unclaimed.
+    mapping(address => mapping(address => uint256)) public venueCoverageClaimedBy;
+
     /// @notice REMEDIATION (Stream 4 / DV-2) — global venue ban registry.
     ///         A venue is banned protocol-wide (not per-position) when it
     ///         fails a liquidation recall: reverts in either
@@ -680,6 +702,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     error VenueHasNoFunds(address venue);
     /// @notice `setAvoidanceRateSource` called after the source was wired.
     error AvoidanceRateSourceAlreadyWired();
+    /// @notice `setDeploymentVaultFactory` called after the factory was wired.
+    error DeploymentVaultFactoryAlreadyWired();
     /// @notice `setSupplyCapVoter` called after the voter was wired (HP-41).
     error SupplyCapVoterAlreadyWired();
     /// @notice `setVotedSupplyCap` called by a non-`supplyCapVoter` (HP-41).
@@ -759,6 +783,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
     /// @notice REMEDIATION (Stream 4 / DV-1).
     event DeploymentVenueRegistered(uint256 indexed positionId, address indexed venue, uint256 deployedAmount);
+    /// @notice Carry-spine (CS-1) wiring + per-accrual coverage telemetry.
+    event DeploymentVaultFactorySet(address indexed factory);
+    event CoverageApplied(uint256 indexed positionId, uint256 coverage, uint256 principalDebt);
     /// @notice REMEDIATION (Stream 4 / DV-1).
     event DeploymentVenueDeregistered(uint256 indexed positionId, address indexed venue);
     /// @notice REMEDIATION (Stream 4 / DV-2). Emitted by the engine-only
@@ -1017,6 +1044,22 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         `AvoidanceRateSourceAlreadyWired` on a second set. Until this
     ///         is wired (the pre-W3 state) the destination falls back to
     ///         `ratesConfig.baseInterestRate`. See HP-35 / HP-35b.
+    /// @notice Carry-spine (CS-1) — wire the deployment-vault factory whose
+    ///         `canonicalVenue` verdict gates zero-rated coverage. Owner-only,
+    ///         SET-ONCE (same house style + rationale as
+    ///         `setAvoidanceRateSource`: the rate-eligibility oracle must not
+    ///         be swappable under live positions). Until wired, coverage is 0
+    ///         everywhere and accrual charges the full rate (fail-safe).
+    ///         PORT-ONLY (N4): docs/CARRY-SPINE-DESIGN.md §2, HP-A16.
+    function setDeploymentVaultFactory(address factory) external onlyOwner {
+        if (factory == address(0)) revert ZeroAddress();
+        if (address(deploymentVaultFactory) != address(0)) {
+            revert DeploymentVaultFactoryAlreadyWired();
+        }
+        deploymentVaultFactory = ICanonicalVenueSource(factory);
+        emit DeploymentVaultFactorySet(factory);
+    }
+
     function setAvoidanceRateSource(address source) external onlyOwner {
         if (source == address(0)) revert ZeroAddress();
         if (avoidanceRateSource != address(0)) revert AvoidanceRateSourceAlreadyWired();
@@ -2637,6 +2680,19 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [/STEP 4]
 
         p.deployedTo.push(DeploymentVenue({venue: venue, deployedAmount: deployedAmount}));
+
+        // [STEP 5: carry-spine coverage claim (CS-1). First registrant of a
+        //          venue per owner takes the coverage stamp; the venue's
+        //          deployed principal zero-rates ONLY that position (kills
+        //          the multi-position double-cover). New coverage does not
+        //          retro-apply to the elapsed window: the STEP-1b snapshot
+        //          min() charges it. Position ids start at 1, so 0 is the
+        //          unclaimed sentinel.]
+        if (venueCoverageClaimedBy[msg.sender][venue] == 0) {
+            venueCoverageClaimedBy[msg.sender][venue] = positionId;
+        }
+        // [/STEP 5]
+
         emit DeploymentVenueRegistered(positionId, venue, deployedAmount);
     }
 
@@ -2659,6 +2715,13 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                     p.deployedTo[i] = p.deployedTo[n - 1];
                 }
                 p.deployedTo.pop();
+                // Carry-spine (CS-1): release the coverage stamp. The now-
+                // uncovered window since the last accrual is charged in full
+                // by the STEP-1b min() — poke `accrue` BEFORE deregistering
+                // to settle the covered window at zero first.
+                if (venueCoverageClaimedBy[p.owner][venue] == positionId) {
+                    delete venueCoverageClaimedBy[p.owner][venue];
+                }
                 emit DeploymentVenueDeregistered(positionId, venue);
                 return;
             }
@@ -2835,6 +2898,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                         p.deployedTo[i] = p.deployedTo[n - 1];
                     }
                     p.deployedTo.pop();
+                    // Carry-spine (CS-1): a recall-failed venue loses its
+                    // coverage stamp with the pointer.
+                    if (venueCoverageClaimedBy[p.owner][venue] == positionId) {
+                        delete venueCoverageClaimedBy[p.owner][venue];
+                    }
                     break;
                 }
             }
@@ -4002,6 +4070,39 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         `_positionEffectiveRate` before each segment-append).
     ///         Per-asset pending_revenue routing is owned by the
     ///         RevenueDistributor (Phase C), not the rate engine.
+    /// @notice Carry-spine (CS-1, PORT-ONLY N4): CDT-value of the owner's
+    ///         deployed PRINCIPAL across this position's rate-eligible
+    ///         registered venues.
+    /// @dev    A venue counts iff: (a) this position holds the per-owner
+    ///         coverage stamp for it; (b) the SET-ONCE factory says it is
+    ///         canonical (factory-minted AND its (template, venueData) pair
+    ///         is on the owner's allowlist — marks from arbitrary underlyings
+    ///         are never trusted, HP-38b); (c) its `coverageOf` (=
+    ///         min(claim, deposit principal)) answers within the same
+    ///         150k-gas budget the LE gives venue views. Every failure mode
+    ///         — unwired factory, revert, out-of-gas — contributes ZERO
+    ///         coverage: errors land on the charge side, never the free side.
+    ///         Bounded by MAX_DEPLOYMENT_VENUES_PER_POSITION (=3).
+    function _positionCoverage(StoredPosition storage p) internal view returns (uint256 cov) {
+        ICanonicalVenueSource factory = deploymentVaultFactory;
+        if (address(factory) == address(0)) return 0;
+        uint256 n = p.deployedTo.length;
+        for (uint256 i = 0; i < n; ++i) {
+            address venue = p.deployedTo[i].venue;
+            if (venueCoverageClaimedBy[p.owner][venue] != p.position_id) continue;
+            try factory.canonicalVenue{gas: VENUE_VIEW_GAS_LIMIT}(venue) returns (bool ok) {
+                if (!ok) continue;
+            } catch {
+                continue;
+            }
+            try ICarryCoverage(venue).coverageOf{gas: VENUE_VIEW_GAS_LIMIT}(p.owner) returns (
+                uint256 c
+            ) {
+                cov += c;
+            } catch {}
+        }
+    }
+
     function _accruePosition(StoredPosition storage p) internal {
         if (p.rate_segments.length == 0 && p.peg_rate_segments.length == 0) {
             p.lastAccrued = uint64(block.timestamp);
@@ -4015,9 +4116,41 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         //          first, then peg pool — rates.rs:1186-1224 treats them
         //          symmetrically.]
         uint256 gross = 0;
-        gross += _accrueSegments(p.rate_segments, elapsed);
-        gross += _accrueSegments(p.peg_rate_segments, elapsed);
+        uint256 principalDebt;
+        {
+            (uint256 g1, uint256 s1) = _accrueSegments(p.rate_segments, elapsed);
+            (uint256 g2, uint256 s2) = _accrueSegments(p.peg_rate_segments, elapsed);
+            gross = g1 + g2;
+            principalDebt = s1 + s2;
+        }
         // [/STEP 1]
+
+        // [STEP 1b: carry-spine coverage discount (CS-1/CS-2, PORT-ONLY N4 —
+        //          docs/CARRY-SPINE-DESIGN.md §2, HP-A16). Debt covered by the
+        //          owner's deployed PRINCIPAL in canonical factory venues
+        //          accrues ZERO interest. The window is charged against
+        //          min(coverage now, coverage at the last accrual boundary):
+        //          every measurement error (mid-window deposit, venue read
+        //          failure, unwired factory) lands on the CHARGE side, never
+        //          the free side. Applies to BOTH pools' gross interest,
+        //          fixed segments included (HP-43(1): a deployed borrower
+        //          pays zero regardless of lock structure).]
+        if (gross > 0 && principalDebt > 0) {
+            uint256 covNow = _positionCoverage(p);
+            uint256 cov = covNow < p.coveredAtLastAccrual ? covNow : p.coveredAtLastAccrual;
+            if (cov > 0) {
+                if (cov >= principalDebt) {
+                    gross = 0;
+                } else {
+                    gross = MembraneMath.mulRatio(gross, principalDebt - cov, principalDebt);
+                }
+                emit CoverageApplied(p.position_id, cov, principalDebt);
+            }
+            p.coveredAtLastAccrual = covNow;
+        }
+        // (gross == 0 windows skip the coverage read: nothing to discount and
+        //  the stale snapshot can only under-count via the min() — charge side.)
+        // [/STEP 1b]
 
         // [STEP 2: apply SystemDiscounts]
         uint256 discount = address(systemDiscounts) != address(0)
@@ -4052,9 +4185,12 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     function _accrueSegments(
         CdpInternal.RateSegment[] storage segments,
         uint256 elapsed
-    ) internal view returns (uint256 grossInterest) {
+    ) internal view returns (uint256 grossInterest, uint256 principalSum) {
         for (uint256 i = 0; i < segments.length; ++i) {
             CdpInternal.RateSegment storage seg = segments[i];
+            // Carry-spine (CS-2): the pool's principal sum is the coverage
+            // denominator in `_accruePosition` STEP 1b.
+            principalSum += seg.amount;
             if (seg.amount != 0 && seg.rate != 0) {
                 grossInterest += CdpInternal.segmentInterest(seg.amount, seg.rate, elapsed);
             }

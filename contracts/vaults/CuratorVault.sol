@@ -179,6 +179,60 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     ///         principal-adjusted baseline). Gains are measured against it.
     uint256 public lastSettledAssets;
 
+    /// @notice R11 arrears ledger, deposit-asset units. The protocol leg of a
+    ///         settle is gathered from INSTANT liquidity only; under
+    ///         engineered illiquidity the gathered amount can fall short of
+    ///         the intended `declaredRate x gain`. Before R11 the shortfall
+    ///         was silently forgiven — `lastSettledAssets` advanced to
+    ///         `totalAssets()` unconditionally, so the unpaid remainder was
+    ///         never chargeable again and a curator-depositor could dodge the
+    ///         protocol leg (and understate the vault's realized rate) by
+    ///         draining liquidity ahead of the permissionless crank. The
+    ///         shortfall is now carried here and paid FIRST on the next
+    ///         settle, ahead of that window's protocol leg and ahead of any
+    ///         curator leg. Single-asset vault (one `asset()`, one curator,
+    ///         one revenueDistributor) ⇒ a bare scalar, not a per-key map.
+    ///         Not an admin parameter: no setter exists, so N2 does not apply.
+    ///         INVARIANT: `Σ gathered protocol legs + owedProtocol` equals
+    ///         `Σ intended protocol legs` — no leg is ever forgiven.
+    uint256 public owedProtocol;
+
+    // -----------------------------------------------------------------
+    // Carry-spine curator fee leg (docs/CARRY-SPINE-DESIGN.md §1, §3)
+    // -----------------------------------------------------------------
+    // SCOPED PORT of commit a07f8a86 (feat/points-emissions-affiliates)
+    // onto master's CuratorVault. The three-way user/protocol/manager
+    // revenue split (HP-2): the PROTOCOL leg keeps master's existing
+    // `recordPayment` API + CDT-conversion path unchanged; the CURATOR
+    // leg (below) is paid in the deposit asset, un-converted and
+    // un-ranked; the USER leg is the residual left in share price.
+    //
+    // DELIBERATELY EXCLUDED (points-coupled, stay on the branch, per
+    // docs/CARRY-SPINE-DESIGN.md §1): `curatorAffiliate` /
+    // `curatorAffiliateShareWad`, the `IPointsAwardable`/`PointsSystem`
+    // import + award calls, the `lossFloorAssets`/`_handleRealizedLoss`
+    // loss bridge, the registry `settlePayment` pull-API change, and the
+    // fee-sacrifice toggle.
+
+    /// @notice HP-2 three-way split, curator leg: the curator's declared
+    ///         share of realized gain (WAD), paid at settlement in the
+    ///         vault's deposit asset. Market-discovered: the curator prices
+    ///         the fee, depositors price the curator by arriving or leaving.
+    ///         NEVER counted toward `recordPayment` — only the PROTOCOL cut
+    ///         may feed the redemption ranking + avoidance rate (HP-35b),
+    ///         otherwise a curator could rank on money paid to itself.
+    uint256 public curatorFeeWad;
+
+    /// @notice Pending curator-fee INCREASE (HP-5 Flex precedent: rate
+    ///         declarations are gated so depositors can exit first).
+    ///         Decreases apply immediately. Reuses the `PendingUint192`
+    ///         struct that backs the venue-cap timelock.
+    PendingUint192 public pendingCuratorFee;
+
+    /// @notice Gate on curator-fee increases. Mirrors the registry's
+    ///         `DECLARE_GATE_S` on the protocol-rate declaration.
+    uint256 public constant CURATOR_FEE_GATE_S = 7 days;
+
     // =================================================================
     // Events
     // =================================================================
@@ -194,6 +248,16 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     event PendingCapRevoked(address indexed venue);
     event Reallocated(address indexed caller, uint256 totalWithdrawn, uint256 totalSupplied);
     event ProtocolPaymentSettled(uint256 gain, uint256 paid);
+    /// @notice R11: part of the intended protocol leg could not be gathered
+    ///         from instant liquidity and was carried forward instead of
+    ///         being forgiven.
+    event ProtocolPaymentOwed(uint256 added, uint256 totalOwed);
+    /// @notice R11: carried-forward arrears were (partly) collected.
+    event ProtocolArrearsPaid(uint256 paid, uint256 remainingOwed);
+    event ProtocolRateDeclared(uint256 rateWad);
+    event CuratorFeeDeclared(uint256 feeWad, uint64 validAt);
+    event CuratorFeeSet(uint256 feeWad);
+    event CuratorFeeSettled(address indexed curator, uint256 amount);
     event RedemptionServed(address indexed lender, uint256 usdcServed, uint256 cdtIn);
     event BufferRebalanced(uint256 movedCdt, uint256 deployed);
     event BufferTargetSet(uint256 targetWad);
@@ -222,6 +286,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     error AlreadySet();
     error ReallocationNotNetZero(uint256 withdrawn, uint256 supplied);
     error BufferTargetTooHigh();
+    error CuratorFeeTooHigh();
 
     // =================================================================
     // Modifiers
@@ -509,26 +574,67 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     ///           the trailing-30d window (redeemed first — the intended teeth).
     ///         Returns the CDT actually recorded.
     function settleProtocolPayment() external nonReentrant returns (uint256 paidCdt) {
+        _applyPendingCuratorFee();
         uint256 ta = totalAssets();
         uint256 gain = _zeroFloorSub(ta, lastSettledAssets);
-        if (gain == 0) return 0;
+        // R11: arrears from earlier partial-liquidity settles keep this crank
+        // live even on a zero-gain window — the obligation was already
+        // recognized then, so collecting it later is restitution, not a new
+        // charge. Gains-only posture is untouched: `windowPay` below is still
+        // driven purely by `gain`.
+        uint256 arrears = owedProtocol;
+        if (gain == 0 && arrears == 0) return 0;
 
         uint256 rate = ICuratorRegistryDeclaredRate(address(registry)).declaredRate(address(this));
-        uint256 pay = gain.mulDiv(rate, WAD);
-        if (pay == 0) {
-            // Rate is zero: nothing owed, but the gain is now recognized.
+        uint256 windowPay = gain.mulDiv(rate, WAD);
+        // HP-2 three-way split (docs/CARRY-SPINE-DESIGN.md §3): the curator's
+        // declared cut of the SAME realized gain, capped so protocol + curator
+        // never exceed it. The residual stays in the vault backing share price
+        // — the user cut. An unset curator (address 0) earns nothing rather
+        // than bricking this permissionless settle with a transfer-to-zero.
+        // The cap is against THIS window's protocol leg only: arrears are a
+        // prior window's obligation and must not shrink the curator's cap
+        // (they outrank it in the payment order below instead).
+        uint256 curatorPay = curator == address(0) ? 0 : gain.mulDiv(curatorFeeWad, WAD);
+        if (curatorPay > gain - windowPay) curatorPay = gain - windowPay;
+        // R11: arrears ride at the FRONT of the protocol leg, so the
+        // protocol-first `min()` below pays them ahead of this window's
+        // protocol payment and ahead of any curator comp.
+        uint256 protocolPay = arrears + windowPay;
+        if (protocolPay == 0 && curatorPay == 0) {
+            // Nothing owed: the gain is now recognized.
             lastSettledAssets = ta;
             return 0;
         }
 
-        // Gather the payment into idle (realized ⇒ withdrawable). Partial if
-        // instant liquidity is short — record only what actually converts.
-        _pullForWithdraw(pay);
-        uint256 actual = pay < idleLedger ? pay : idleLedger;
+        // Gather both legs into idle (realized ⇒ withdrawable). Partial if
+        // instant liquidity is short — PROTOCOL FIRST: the ranking teeth
+        // (HP-38c) are never shorted in favor of curator comp.
+        _pullForWithdraw(protocolPay + curatorPay);
+        uint256 avail =
+            protocolPay + curatorPay < idleLedger ? protocolPay + curatorPay : idleLedger;
+        uint256 actual = protocolPay < avail ? protocolPay : avail;
+        uint256 curatorActual = avail - actual;
+
+        // [R11: record the un-gathered remainder instead of forgiving it.
+        //  `owedProtocol_new = (arrears + windowPay) - actual` telescopes to
+        //  `Σ windowPay - Σ actual`, i.e. the running unpaid balance.]
+        uint256 newOwed = protocolPay - actual;
+        if (newOwed != arrears) {
+            if (newOwed > arrears) {
+                emit ProtocolPaymentOwed(newOwed - arrears, newOwed);
+            } else {
+                emit ProtocolArrearsPaid(arrears - newOwed, newOwed);
+            }
+            owedProtocol = newOwed;
+        }
+        // [/R11]
+
         if (actual > 0) {
             idleLedger -= actual;
             if (_isCdtVault()) {
-                // The gathered asset IS CDT — hand off + record directly.
+                // The gathered asset IS CDT — hand off + record directly
+                // (master's existing recordPayment API, unchanged).
                 cdt.safeTransfer(revenueDistributor, actual);
                 registry.recordPayment(address(this), actual);
                 paidCdt = actual;
@@ -545,10 +651,79 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
             }
         }
 
-        lastSettledAssets = totalAssets();
+        if (curatorActual > 0) {
+            // Curator comp is paid in the DEPOSIT asset, un-converted and
+            // un-ranked: only the protocol leg above touches the transmuter
+            // (HP-13 fee is the protocol leg's cost) and only the protocol
+            // leg reaches the ranking ledger (HP-35b — ranking on money paid
+            // to yourself is the exact hole this ordering closes).
+            idleLedger -= curatorActual;
+            IERC20(asset()).safeTransfer(curator, curatorActual);
+            emit CuratorFeeSettled(curator, curatorActual);
+        }
+
+        // R11: on a GAIN window the whole gain is now recognized, so re-basing
+        // to the post-payment balance is right (the user residual raises the
+        // base). On a ZERO-GAIN window this settle only collected arrears out
+        // of principal — re-basing to `totalAssets()` there would drop the
+        // baseline below an UNRECOVERED venue loss and silently forgive it, so
+        // the baseline is instead reduced by exactly what left the vault
+        // (`curatorActual` is necessarily 0 on that path: `curatorPay == 0`).
+        if (gain > 0) {
+            lastSettledAssets = totalAssets();
+        } else {
+            lastSettledAssets = _zeroFloorSub(lastSettledAssets, actual);
+        }
         emit ProtocolPaymentSettled(gain, paidCdt);
         _checkHeldLedgers();
         _syncAum();
+    }
+
+    /// @notice Curator-facing wrapper for the registry's protocol-rate
+    ///         declaration (docs/CARRY-SPINE-DESIGN.md §3). Without this a
+    ///         plain CuratorVault could never call `declareRate` (registry
+    ///         auth is `msg.sender == vault`, CuratorRegistry.sol:551-552),
+    ///         so `declaredRate` sat at 0 forever: the vault paid nothing,
+    ///         lived in the bottom redemption bucket, and polluted the
+    ///         avoidance rate. The registry's own 7-day gate still applies.
+    function declareProtocolRate(uint256 rateWad) external onlyCurator {
+        registry.declareRate(address(this), rateWad);
+        emit ProtocolRateDeclared(rateWad);
+    }
+
+    /// @notice Declare the curator fee (WAD share of realized gain).
+    ///         Decreases apply immediately; increases mature after
+    ///         `CURATOR_FEE_GATE_S` so depositors can exit first (HP-5
+    ///         precedent). Anyone can finalize a matured increase via
+    ///         `applyCuratorFee`, and settlement applies it automatically.
+    function declareCuratorFee(uint256 feeWad) external onlyCurator {
+        if (feeWad > WAD) revert CuratorFeeTooHigh();
+        if (feeWad <= curatorFeeWad) {
+            curatorFeeWad = feeWad;
+            delete pendingCuratorFee;
+            emit CuratorFeeSet(feeWad);
+        } else {
+            uint64 validAt = uint64(block.timestamp + CURATOR_FEE_GATE_S);
+            pendingCuratorFee = PendingUint192({value: uint192(feeWad), validAt: validAt});
+            emit CuratorFeeDeclared(feeWad, validAt);
+        }
+    }
+
+    /// @notice Finalize a matured curator-fee increase. Permissionless.
+    function applyCuratorFee() external {
+        _applyPendingCuratorFee();
+    }
+
+    /// @dev No-op unless a pending curator-fee increase has matured. Called
+    ///      at the top of `settleProtocolPayment` so a matured raise applies
+    ///      automatically on the next settle.
+    function _applyPendingCuratorFee() internal {
+        PendingUint192 memory p = pendingCuratorFee;
+        if (p.validAt != 0 && block.timestamp >= p.validAt) {
+            curatorFeeWad = uint256(p.value);
+            delete pendingCuratorFee;
+            emit CuratorFeeSet(uint256(p.value));
+        }
     }
 
     // `pendingProtocolPayment()` retired to VaultLens

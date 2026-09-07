@@ -8,6 +8,7 @@ import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.s
 
 import {MembraneAccessControl} from "../lib/AccessControl.sol";
 import {DeploymentVaultBase} from "./DeploymentVaultBase.sol";
+import {ICanonicalVenueSource} from "../interfaces/ICarryCoverage.sol";
 
 /// @dev Initializer surface shared by every vault variant.
 interface IVaultInit {
@@ -32,7 +33,11 @@ interface IVaultInit {
 ///         (protocol-audited code); vault instances are untrusted by the
 ///         core (the CDP/LE venue machinery already assumes that) and
 ///         trusted only by their own depositors.
-contract DeploymentVaultFactory is MembraneAccessControl, ReentrancyGuard {
+contract DeploymentVaultFactory is
+    MembraneAccessControl,
+    ReentrancyGuard,
+    ICanonicalVenueSource
+{
     using SafeERC20 for IERC20;
 
     // =================================================================
@@ -66,6 +71,23 @@ contract DeploymentVaultFactory is MembraneAccessControl, ReentrancyGuard {
     address[] public allVaults;
 
     // =================================================================
+    // Carry-spine canonical-target allowlist (CS-1, docs/CARRY-SPINE-DESIGN.md)
+    // =================================================================
+
+    /// @notice Owner's canonical-target allowlist, keyed by
+    ///         `keccak256(abi.encode(implId, venueData))`. TRUE means the
+    ///         owner audited that (implementation, external venue) pair and
+    ///         trusts its marks for rate-eligibility. Curation is launch-
+    ///         window-only: it freezes at renounce like every other config
+    ///         sink (the repo's settled philosophy — intended).
+    mapping(bytes32 => bool) public canonicalTarget;
+
+    /// @notice The target key stamped at creation for each factory vault, so
+    ///         `canonicalVenue` is computed LIVE — registering a target
+    ///         canonicalizes pre-existing instances of it retroactively.
+    mapping(address => bytes32) public vaultTargetKey;
+
+    // =================================================================
     // Errors / events
     // =================================================================
 
@@ -77,6 +99,8 @@ contract DeploymentVaultFactory is MembraneAccessControl, ReentrancyGuard {
     error ProbeFailed(string leg);
 
     event ImplementationRegistered(bytes32 indexed id, address implementation);
+    event CanonicalTargetRegistered(bytes32 indexed targetKey, bytes32 indexed implId, bytes venueData);
+    event CanonicalTargetUnregistered(bytes32 indexed targetKey, bytes32 indexed implId, bytes venueData);
     event VaultCreated(
         address indexed vault,
         bytes32 indexed implId,
@@ -120,6 +144,47 @@ contract DeploymentVaultFactory is MembraneAccessControl, ReentrancyGuard {
         if (implementation == address(0)) revert ZeroAddress();
         implementations[id] = implementation;
         emit ImplementationRegistered(id, implementation);
+    }
+
+    // =================================================================
+    // Carry-spine: canonical-target curation (CS-1)
+    // =================================================================
+
+    /// @notice Owner-only: allowlist an (implementation, external venue) pair
+    ///         as a CANONICAL rate-eligibility target. `implId` + `venueData`
+    ///         must match the values a vault was (or will be) created with —
+    ///         the key is `keccak256(abi.encode(implId, venueData))`, computed
+    ///         identically at creation. Registration is RETROACTIVE: existing
+    ///         instances of the pair become canonical the moment this lands.
+    ///         Pre-renounce curation window; freezes at renounce.
+    function registerCanonicalVenueTarget(bytes32 implId, bytes calldata venueData)
+        external
+        onlyOwner
+    {
+        bytes32 targetKey = keccak256(abi.encode(implId, venueData));
+        canonicalTarget[targetKey] = true;
+        emit CanonicalTargetRegistered(targetKey, implId, venueData);
+    }
+
+    /// @notice Owner-only: remove a target from the canonical allowlist
+    ///         (symmetric with `registerCanonicalVenueTarget`; retroactive —
+    ///         flips every instance of the pair to non-canonical).
+    function unregisterCanonicalVenueTarget(bytes32 implId, bytes calldata venueData)
+        external
+        onlyOwner
+    {
+        bytes32 targetKey = keccak256(abi.encode(implId, venueData));
+        canonicalTarget[targetKey] = false;
+        emit CanonicalTargetUnregistered(targetKey, implId, venueData);
+    }
+
+    /// @inheritdoc ICanonicalVenueSource
+    /// @dev Computed LIVE from the stored target key, so a target registered
+    ///      after a vault was created still canonicalizes it. A foreign
+    ///      address (not factory-minted) is never canonical: `isFactoryVault`
+    ///      is false and its `vaultTargetKey` is the zero key.
+    function canonicalVenue(address vault) external view returns (bool) {
+        return isFactoryVault[vault] && canonicalTarget[vaultTargetKey[vault]];
     }
 
     // =================================================================
@@ -191,6 +256,10 @@ contract DeploymentVaultFactory is MembraneAccessControl, ReentrancyGuard {
         // [STEP 3: registry.]
         vaultFor[impl][venueKey] = vault;
         isFactoryVault[vault] = true;
+        // CS-1: stamp the (implId, venueData) target key so `canonicalVenue`
+        // resolves LIVE against `canonicalTarget` — a target registered later
+        // canonicalizes this instance retroactively.
+        vaultTargetKey[vault] = keccak256(abi.encode(implId, venueData));
         allVaults.push(vault);
         emit VaultCreated(vault, implId, msg.sender, depositToken, venueData, seedAmount - half);
     }

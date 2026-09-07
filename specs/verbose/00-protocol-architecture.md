@@ -1612,6 +1612,32 @@ and are slashed on failed redemptions.
   `_deposit`, `_withdraw`, `settleProtocolPayment` — so `reportedAum` tracks
   real capital (D3 fix: without it `reportedAum` stayed 0 and
   `RedemptionEngine._walk` skipped every vault, serving nothing).
+  **Owed-protocol arrears ledger (R11, owner ruling 2026-09-06 — carry-spine
+  risk review):** the settle gathers both legs from INSTANT liquidity only, so
+  under engineered illiquidity the intended `declaredRate x gain` can exceed
+  what is gatherable. `lastSettledAssets = totalAssets()` previously advanced
+  unconditionally, marking the gain recognized and making the unpaid remainder
+  permanently uncharge­able — a curator-depositor could dodge the protocol leg
+  by draining the venue ahead of the permissionless crank, and the forgiven leg
+  understated the per-vault realized rate the carry-spine offset design reads
+  back. The shortfall now accrues to `uint256 public owedProtocol`
+  (deposit-asset units; a bare scalar — single `asset()`, single curator, single
+  sink) and is paid FIRST on the next settle, ahead of that window's protocol
+  leg and ahead of any curator leg, via `protocolPay = owedProtocol + windowPay`
+  in front of the existing protocol-first `min()`. Events
+  `ProtocolPaymentOwed(added, totalOwed)` / `ProtocolArrearsPaid(paid,
+  remainingOwed)`. **Invariant:** `Σ gathered protocol legs + owedProtocol ==
+  Σ intended protocol legs` — no leg is ever forgiven (telescoping identity
+  `owedProtocol' = (owedProtocol + windowPay) - actual`). Not an admin
+  parameter — no setter exists, so N2 does not apply. Ordering and posture are
+  otherwise unchanged: protocol-first survives, and `windowPay` is still driven
+  purely by `gain`, so the gains-only posture holds. Two carve-outs: a
+  zero-gain settle now proceeds when arrears exist (restitution of an
+  already-recognized obligation, not a new charge), and on that path the
+  snapshot is reduced by exactly what left the vault
+  (`_zeroFloorSub(lastSettledAssets, actual)`) rather than re-based to
+  `totalAssets()`, which would drop the baseline below an unrecovered venue loss
+  and silently forgive it.
 - **`RedemptionEngine`** (`contracts/RedemptionEngine.sol`, W3) — fast-lane
   lender liquidity: walks the registry buckets ascending, pro-rata by AUM per
   0.5% bucket (HP-25), in-place `serveRedemption` swaps sized to each vault's
@@ -1628,7 +1654,7 @@ and are slashed on failed redemptions.
 |---|---|---|---|
 | factory → vault | `new CuratorVault{salt}` (CREATE2) | permissionless | HP-52 |
 | registry → factory | `IFactoryView.isFactoryVault(vault)` on `list` | — (view gate) | — |
-| vault → registry | `recordPayment(self, amt)` after `settleProtocolPayment` | listed vault, self | HP-5/38c |
+| vault → registry | `recordPayment(self, amt)` after `settleProtocolPayment` (arrears-first: `owedProtocol` is paid ahead of the current window's leg) | listed vault, self | HP-5/38c, R11 |
 | vault → registry | `setAum(totalAssets)` on `_deposit` / `_withdraw` / `settleProtocolPayment` (`ICuratorRegistrySetAum` seam, `isListed`-guarded) | listed vault, self | HP-5 (D3) |
 | vault → registry | `declareRate` | listed vault, self | HP-5 |
 | vault → registry | `bondCurve` / `aumCap` reads | — (view) | HP-7/37c |
@@ -1740,6 +1766,78 @@ No owner, no setter; deployed CREATE2 via `RuleVaultFactory`/`LqBidderDeployer`
   auction escrow (yBOLD-#146 sibling,
   `test_compound_doesNotSellAuctionEscrowedCollateral_ybold146`); share-price
   fill-conversion invariance (`testFuzz_navDip_roundTripCannotExtract`).
+
+### 10.7 Carry-spine — free deployed debt (CS-1/CS-2, W-carry) {#carry-spine}
+
+Added 2026-09-06 (owner directive; design of record `docs/CARRY-SPINE-DESIGN.md`,
+loss rows `specs/CAPITAL_LOSS_SURFACE.md` HP-A16/A17). PORT-ONLY (N4): no Rust
+analogue — the Rust protocol has no zero-rated deployed-debt discount. Makes
+the carry USP's spine present-tense true: debt is zero-rated to the extent it
+is covered by the position owner's deployed PRINCIPAL in canonical factory
+venues, so deployed debt is FREE and negative carry is impossible by
+construction (HP-43(1); the charge can never exceed the realized gain).
+
+The CDP-side surface (`_positionCoverage`, `_accruePosition` STEP 1b,
+`_accrueSegments` principalSum, `venueCoverageClaimedBy`, the SET-ONCE
+`deploymentVaultFactory`, events `DeploymentVaultFactorySet`/`CoverageApplied`)
+is specified in **01-credit-core.md §2.A.12, §3.F, §7.9**; the coverage
+interface `ICarryCoverage.sol` (`ICarryCoverage` + `ICanonicalVenueSource`) in
+**04-infrastructure.md §5.1**. Quint lift:
+`specs/quint/solidity_lift/carry_spine.qnt` (`inv_deployed_cost_zero`,
+`inv_charge_le_gain`, `inv_no_retro_free`, `inv_no_negative_carry`,
+`inv_snapshot_sound`). SPEC_MAP rows `CS.port.*`.
+
+**Deploy wiring** (`script/DeployFullSystem._wireCarrySpine`, run at the end of
+`_wire` after the curator + rule-vault frames): deploy the
+`DeploymentVaultFactory` with the four owner-audited templates (`erc4626`,
+`aave-v3`, `yearn-v2`, `susde`); register ONE canonical CDT venue in-sim so the
+allowlist path is exercised end-to-end; then `cdp.setDeploymentVaultFactory(...)`
+(SET-ONCE — the CDP's coverage predicate reads this factory only). Before this
+frame the DeploymentVault wrapper family was never in the canonical deploy, so
+deployed debt could not be zero-rated in the shipped system. `_assertConformance`
+reverts the sim if `cdp.deploymentVaultFactory() != dvFactory`, if the factory
+is missing the wrapper templates, or if the in-sim canonical target is not
+live — so "deployed debt is free" can never ship as dead surface again (the
+pre-2026-09-06 state).
+
+**Withdraw auto-poke (R4, owner ruling 2026-09-06 — carry-spine risk review).**
+`Cdp.accrue` is permissionless, but no venue deposit/withdraw routes through
+`CdpRouter`, so an EOA could not atomically settle its covered window before a
+withdrawal shrank coverage. Because STEP 1b charges a window at
+`min(coverage now, coverage at last accrual)`, a withdraw landing first
+retro-charged the WHOLE elapsed window at the post-withdraw coverage — up to a
+full window of avoidance-rate interest on coverage the borrower actually had.
+`DeploymentVaultBase.withdraw` / `redeem` therefore fire
+`_pokeCoverageAccrual(owner_)` (modifier `pokeCoverageAccrual`, seam interface
+`ICdpAccruePoke`): read `venueCoverageClaimedBy(owner_, address(this))` and, if
+this vault holds the stamp, `accrue(owner_, [positionId])`.
+
+Two properties are load-bearing:
+- **Runs OUTSIDE the vault's `nonReentrant` guard** — declared ahead of
+  `nonReentrant` in the modifier list. `coverageOf` returns 0 while the guard is
+  entered (read-only-reentrancy charge-side fallback), so a poke fired from
+  inside the guard would report ZERO coverage and stamp
+  `coveredAtLastAccrual = 0` — strictly worse than doing nothing. Safe because
+  `cdpContract` is factory-wired (never user-supplied), `Cdp.accrue` is itself
+  `nonReentrant`, and everything reachable from it is either a STATICCALL view
+  or the `onlyCdp` `Debt.recordAccruedInterest` (no callbacks, no transfers);
+  and because the poke is the FIRST statement, no vault state has yet been read
+  or cached.
+- **Best-effort, never blocking.** Skipped when `cdpContract` is unset or
+  code-less (the extcodesize precheck on a value-returning call reverts in the
+  CALLER, where `try/catch` cannot reach it) and when the stamp is 0 (no wasted
+  gas for non-participants). Stamp-read and `accrue` are both gas-capped
+  (`EXT_VIEW_GAS` / `ACCRUE_POKE_GAS = 800_000`) and wrapped in `try/catch`; an
+  uncapped call that OOG'd would consume 63/64 of the remaining gas and strand
+  the withdrawal even though `catch` ran. Every failure mode degrades to exactly
+  the pre-R4 behavior — the charge side.
+
+| Edge | Call | Auth | Anchor |
+|---|---|---|---|
+| deploy → cdp | `setDeploymentVaultFactory(factory)` | owner, SET-ONCE | CS-1 / HP-A16 |
+| cdp → factory | `canonicalVenue(vault)` via `ICanonicalVenueSource` seam | — (view, gas-capped try/catch) | CS-1 |
+| cdp → vault | `coverageOf(owner)` via `ICarryCoverage` seam | — (view, gas-capped try/catch) | CS-1 |
+| vault → cdp | `venueCoverageClaimedBy(owner, self)` then `accrue(owner, [pid])` via `ICdpAccruePoke` seam, on `withdraw` / `redeem` | — (permissionless, gas-capped try/catch, pre-guard) | R4 |
 
 ---
 

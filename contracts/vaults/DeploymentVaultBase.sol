@@ -13,6 +13,7 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 import {UpgradeDelay} from "../lib/UpgradeDelay.sol";
 import {IDeploymentVault} from "../interfaces/IDeploymentVault.sol";
+import {ICarryCoverage} from "../interfaces/ICarryCoverage.sol";
 import {ISellWallRouter} from "../interfaces/ISellWallRouter.sol";
 import {MembraneConstants} from "../lib/Constants.sol";
 
@@ -34,6 +35,20 @@ interface ICdpRepayMin {
         external;
 }
 
+/// @dev Minimal in-repo CDP surface for the R4 coverage auto-poke. Both
+///      members are permissionless on Cdp (`accrue` is
+///      `external nonReentrant notFrozen`, Cdp.sol:2359; the stamp is a
+///      public mapping getter, Cdp.sol:603).
+interface ICdpAccruePoke {
+    /// @notice owner => venue => positionId claiming that venue's coverage
+    ///         (0 = unclaimed).
+    function venueCoverageClaimedBy(address owner_, address venue)
+        external
+        view
+        returns (uint256);
+    function accrue(address positionOwner, uint256[] calldata positionIds) external;
+}
+
 /// @title  DeploymentVaultBase
 /// @notice Abstract EIP-4626 deployment vault per AUTONOMOUS_COLLATERAL
 ///         §11.8: user deposits (USDC or CDT) deploy into ONE external
@@ -51,7 +66,8 @@ abstract contract DeploymentVaultBase is
     ERC4626Upgradeable,
     UpgradeDelay,
     ReentrancyGuardTransient,
-    IDeploymentVault
+    IDeploymentVault,
+    ICarryCoverage
 {
     using SafeERC20 for IERC20;
     using Math for uint256;
@@ -74,6 +90,15 @@ abstract contract DeploymentVaultBase is
     /// @dev Gas reserved for our own bookkeeping after the venue withdraw
     ///      inside `repayUserDebt` (Cdp.VENUE_CALL_GAS_LIMIT envelope).
     uint256 internal constant REPAY_RESERVE_GAS = 150_000;
+    /// @dev R4: gas cap on the best-effort `Cdp.accrue` poke fired ahead of a
+    ///      user withdraw/redeem. Capped, not uncapped, precisely so the poke
+    ///      can NEVER block a withdrawal: an uncapped call that OOGs consumes
+    ///      63/64 of the remaining gas and leaves the caller unable to finish
+    ///      even though `catch` ran. Sized well above a single-position
+    ///      accrual (which is bounded by MAX_DEPLOYMENT_VENUES_PER_POSITION=3
+    ///      coverage reads at Cdp.VENUE_VIEW_GAS_LIMIT=150k each, plus one
+    ///      Debt write) while leaving room for the withdraw itself.
+    uint256 internal constant ACCRUE_POKE_GAS = 800_000;
 
     // =================================================================
     // Storage
@@ -114,6 +139,18 @@ abstract contract DeploymentVaultBase is
 
     mapping(address => YieldIntent) public intents;
 
+    /// @notice Carry-spine cost-basis ledger (CS-1, docs/CARRY-SPINE-DESIGN.md
+    ///         §2): per-user DEPOSITED PRINCIPAL in deposit-token units
+    ///         (== CDT value 1:1, peg-book). Deposits add the asset amount,
+    ///         withdrawals/recalls subtract (floored at zero). NEVER includes
+    ///         yield — the cap in `coverageOf` is what stops a marked-up venue
+    ///         quote from minting zero-rating coverage (HP-38b).
+    /// @dev    Appended at the END of the base storage block. Child variants
+    ///         (DeploymentVault4626/AaveV3/USDe/...) shift down one slot; that
+    ///         is acceptable pre-mainnet — every clone is redeployed fresh from
+    ///         the factory, there is no live layout to preserve.
+    mapping(address => uint256) public depositPrincipal;
+
     // =================================================================
     // Errors
     // =================================================================
@@ -142,6 +179,34 @@ abstract contract DeploymentVaultBase is
 
     modifier onlyLiquidationEngine() {
         if (msg.sender != liquidationEngine) revert NotLiquidationEngine();
+        _;
+    }
+
+    /// @dev R4 coverage auto-poke. Settles the owner's covered interest window
+    ///      at the CURRENT (pre-withdraw) coverage before the withdraw shrinks
+    ///      it.
+    ///
+    ///      Why it must run OUTSIDE `nonReentrant`: `coverageOf` returns 0
+    ///      while this vault's guard is entered (read-only-reentrancy
+    ///      charge-side fallback, see `coverageOf` below). A poke fired from
+    ///      inside the guard would therefore report ZERO coverage and stamp
+    ///      `coveredAtLastAccrual = 0` — strictly WORSE than doing nothing.
+    ///      Declaring this modifier ahead of `nonReentrant` runs it before the
+    ///      guard is set, so Cdp reads the real coverage.
+    ///
+    ///      Reentrancy: safe. The callee is `cdpContract`, wired once by the
+    ///      factory at initialize (never user-supplied), and `Cdp.accrue` is
+    ///      itself `nonReentrant`. Everything reachable from it is either a
+    ///      `view` (STATICCALL — factory `canonicalVenue`, venue `coverageOf`,
+    ///      SystemDiscounts, Oracle: cannot write state, cannot move tokens)
+    ///      or the single non-view `Debt.recordAccruedInterest`, which is
+    ///      `onlyCdp` and makes no further external calls. No path re-enters
+    ///      this vault mutably. And because the poke is the FIRST statement of
+    ///      the call, no vault state has been read or cached yet, so even a
+    ///      hypothetical re-entry has no stale value to exploit — every read
+    ///      below happens afterwards, under the guard.
+    modifier pokeCoverageAccrual(address owner_) {
+        _pokeCoverageAccrual(owner_);
         _;
     }
 
@@ -314,6 +379,7 @@ abstract contract DeploymentVaultBase is
         if (divested) revert VaultDivested();
         shares = super.deposit(assets, receiver);
         idleLedger += assets;
+        depositPrincipal[receiver] += assets; // CS-1 cost basis
         _syncVenueCache();
         _deployExcess();
         emit DepositedForUser(receiver, assets, shares);
@@ -331,6 +397,7 @@ abstract contract DeploymentVaultBase is
         if (divested) revert VaultDivested();
         assets = super.mint(shares, receiver);
         idleLedger += assets;
+        depositPrincipal[receiver] += assets; // CS-1 cost basis
         _syncVenueCache();
         _deployExcess();
         emit DepositedForUser(receiver, assets, shares);
@@ -339,6 +406,7 @@ abstract contract DeploymentVaultBase is
     function withdraw(uint256 assets, address receiver, address owner_)
         public
         override
+        pokeCoverageAccrual(owner_)
         nonReentrant
         rateAssured
         returns (uint256 shares)
@@ -353,6 +421,7 @@ abstract contract DeploymentVaultBase is
         if (assets > maxA) revert ERC4626ExceededMaxWithdraw(owner_, assets, maxA);
         shares = previewWithdraw(assets);
         _burn(owner_, shares);
+        _reducePrincipal(owner_, assets); // CS-1: withdrawing consumes cost basis
         _payout(receiver, assets);
         _refillBuffer();
         emit WithdrawnForUser(owner_, assets, shares);
@@ -362,6 +431,7 @@ abstract contract DeploymentVaultBase is
     function redeem(uint256 shares, address receiver, address owner_)
         public
         override
+        pokeCoverageAccrual(owner_)
         nonReentrant
         rateAssured
         returns (uint256 assets)
@@ -372,6 +442,7 @@ abstract contract DeploymentVaultBase is
         if (shares > maxS) revert ERC4626ExceededMaxRedeem(owner_, shares, maxS);
         assets = previewRedeem(shares);
         _burn(owner_, shares);
+        _reducePrincipal(owner_, assets); // CS-1: redeeming consumes cost basis
         _payout(receiver, assets);
         _refillBuffer();
         emit WithdrawnForUser(owner_, assets, shares);
@@ -419,6 +490,24 @@ abstract contract DeploymentVaultBase is
         uint256 claim = convertToAssets(balanceOf(user));
         uint256 liquid = _liquidCdt();
         return claim < liquid ? claim : liquid;
+    }
+
+    /// @inheritdoc ICarryCoverage
+    /// @dev CS-1 coverage surface (docs/CARRY-SPINE-DESIGN.md §2): the CDT-
+    ///      value (peg-book 1:1 — the deposit-asset amount IS the CDT value
+    ///      for paired-asset instances) of `user`'s DEPLOYED PRINCIPAL,
+    ///      `min(convertToAssets(balanceOf(user)), depositPrincipal(user))`.
+    ///      The principal cap means marked-up venue quotes can never mint
+    ///      coverage. Returns 0 under read-only reentrancy exactly like
+    ///      `retrievableCdt` — Cdp reads this at every accrual under a gas cap
+    ///      and treats any failure/zero as the CHARGE side (no free-rating).
+    ///      Deliberately does NOT walk the Transmuter (unlike `retrievableCdt`
+    ///      liquidity): this must stay cheap.
+    function coverageOf(address user) public view returns (uint256) {
+        if (_reentrancyGuardEntered()) return 0;
+        uint256 claim = convertToAssets(balanceOf(user));
+        uint256 principal = depositPrincipal[user];
+        return claim < principal ? claim : principal;
     }
 
     /// @dev CDT the vault could deliver right now, pool-wide.
@@ -522,6 +611,19 @@ abstract contract DeploymentVaultBase is
         uint256 bal = balanceOf(user);
         if (burn > bal) burn = bal;
         _burn(user, burn);
+        // CS-1: an LE recall DOES consume the user's principal (unlike an
+        // intent fulfillment, which is yield-only). Reduce the cost basis by
+        // the PRE-FEE value that left the user's position (`valueSpent` =
+        // buffer served 1:1 + deposit token gathered), NOT the post-fee CDT
+        // delivered (`sent`). For USDC vaults the Transmuter usage fee makes
+        // `sent < valueSpent`, so reducing by `sent` would leave principal
+        // inflated by the fee and `coverageOf`'s min() would pass that
+        // inflation through in the solvent case (claim >= principal) — free
+        // coverage, violating CS-1's charge-side principle. `valueSpent` is
+        // the exact basis the shares were burned at above, so the cost basis
+        // and the share ledger stay consistent. CDT vaults take no fee
+        // (`sent == valueSpent`), so this path is behaviour-identical there.
+        _reducePrincipal(user, valueSpent);
 
         // [STEP 4: deliver CDT to the LE (msg.sender), which balance-delta
         //          measures on its side. CDT is protocol-minted, hook-free.]
@@ -811,6 +913,13 @@ abstract contract DeploymentVaultBase is
         //          PRINCIPAL IS NEVER KEEPER-TOUCHABLE — the checkpoint is
         //          the liquidation-ordering answer too: a front-run
         //          fulfillment moves at most yield the user already owned.]
+        // CS-1: because this payout is yield-only (bounded by shares × (rate −
+        // checkpoint), never dipping below the checkpoint), it NEVER dips into
+        // principal — so `depositPrincipal` is deliberately NOT reduced here.
+        // The share burn below lowers `convertToAssets(balanceOf)` toward, but
+        // not below, the retained principal, so `coverageOf`'s min-cap is
+        // unaffected. (If the burn ever exceeded yield, that would be a STEP-1
+        // invariant break, not a principal-ledger concern.)
         uint256 rate = _rate();
         uint256 last = it.lastConversionRate;
         if (rate <= last) return;
@@ -921,6 +1030,54 @@ abstract contract DeploymentVaultBase is
 
     function _isCdtVault() internal view returns (bool) {
         return asset() == address(cdt);
+    }
+
+    /// @dev CS-1: subtract `amount` from `user`'s cost basis, floored at zero
+    ///      (subtract `min(amount, principal)`). Called on every principal-
+    ///      consuming exit (withdraw/redeem/LE recall) so coverage tracks the
+    ///      capital actually still deployed.
+    /// @dev R4 (owner ruling 2026-09-06, carry-spine risk review): best-effort
+    ///      `Cdp.accrue` poke ahead of a withdraw/redeem.
+    ///
+    ///      `Cdp.accrue` is permissionless (Cdp.sol:2359) but nothing routes a
+    ///      venue withdraw through `CdpRouter`, so an EOA could not atomically
+    ///      settle its covered window before shrinking coverage. Cdp's STEP-1b
+    ///      clamp charges the window at `min(coverage now, coverage at last
+    ///      accrual)` (Cdp.sol:4138-4150), so a withdraw that lands first
+    ///      retro-charges the WHOLE elapsed window at the post-withdraw
+    ///      coverage — up to a full window of avoidance-rate interest on
+    ///      coverage the borrower actually had. Poking here settles the window
+    ///      at the pre-withdraw coverage, automatically and for free.
+    ///
+    ///      BEST-EFFORT ONLY. Every failure mode degrades to exactly today's
+    ///      behavior (the charge side), never to a blocked withdrawal:
+    ///        - `cdpContract` unset or code-less (unit fixtures stub it with an
+    ///          EOA): skipped up front. Required — Solidity's extcodesize
+    ///          precheck on a value-returning call to a code-less address
+    ///          reverts in THIS contract, where `try/catch` cannot catch it.
+    ///        - not stamped for this vault (`positionId == 0`): skipped, so a
+    ///          non-participant pays no extra gas.
+    ///        - stamp read reverts / accrue reverts / accrue OOGs: swallowed.
+    function _pokeCoverageAccrual(address owner_) internal {
+        address cdpAddr = cdpContract;
+        if (cdpAddr == address(0) || cdpAddr.code.length == 0) return;
+        uint256 positionId;
+        try ICdpAccruePoke(cdpAddr).venueCoverageClaimedBy{gas: EXT_VIEW_GAS}(
+            owner_, address(this)
+        ) returns (uint256 id) {
+            positionId = id;
+        } catch {
+            return;
+        }
+        if (positionId == 0) return;
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = positionId;
+        try ICdpAccruePoke(cdpAddr).accrue{gas: ACCRUE_POKE_GAS}(owner_, ids) {} catch {}
+    }
+
+    function _reducePrincipal(address user, uint256 amount) internal {
+        uint256 principal = depositPrincipal[user];
+        depositPrincipal[user] = amount < principal ? principal - amount : 0;
     }
 
     /// @dev Spender for `_venueDeposit` approvals (variant venue address).

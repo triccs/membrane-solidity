@@ -35,6 +35,7 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
     CuratorVault internal vault;
 
     address internal constant BONDER = address(0xB0FDE);
+    address internal constant CURATOR = address(0xC0FFEE);
     bytes32 internal constant CDT_ASSET = bytes32("CDT");
     /// @dev The served-asset denom the registry attributes slash revenue under
     ///      post-fix (== the Transmuter's `paired_asset_denom`). Deliberately
@@ -90,6 +91,45 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         cdt.approve(address(registry), bond);
         registry.postBond(address(vault), bond);
         vm.stopPrank();
+    }
+
+    // =================================================================
+    // Carry-spine: declareProtocolRate un-bricks the dormant protocol leg
+    //   against the REAL CuratorRegistry (docs/CARRY-SPINE-DESIGN.md §3).
+    //   The registry's declareRate requires msg.sender == vault, so a plain
+    //   CuratorVault had no way to set its rate before this wrapper existed.
+    // =================================================================
+
+    function test_DeclareProtocolRate_SetsRegistryRateAnd7dGateBites() public {
+        _listAndBond(1_000e18);
+        vm.prank(OWNER);
+        vault.setCurator(CURATOR);
+
+        vm.prank(CURATOR);
+        vault.declareProtocolRate(1e17); // 10%
+        assertEq(registry.declaredRate(address(vault)), 1e17, "registry declaredRate set via wrapper");
+
+        // The registry's own 7-day re-declare gate now bites.
+        vm.prank(CURATOR);
+        vm.expectRevert();
+        vault.declareProtocolRate(2e17);
+        assertEq(registry.declaredRate(address(vault)), 1e17, "rate unchanged while gated");
+
+        // After the gate elapses, a re-declare succeeds.
+        skip(7 days);
+        vm.prank(CURATOR);
+        vault.declareProtocolRate(2e17);
+        assertEq(registry.declaredRate(address(vault)), 2e17, "re-declare accepted after gate");
+    }
+
+    function test_DeclareProtocolRate_OnlyCurator() public {
+        _listAndBond(1_000e18);
+        vm.prank(OWNER);
+        vault.setCurator(CURATOR);
+        // ALICE is neither curator nor owner.
+        vm.prank(ALICE);
+        vm.expectRevert(CuratorVault.NotCurator.selector);
+        vault.declareProtocolRate(1e17);
     }
 
     // =================================================================
