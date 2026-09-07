@@ -1223,6 +1223,133 @@ contract CuratorVaultTest is Test {
         );
     }
 
+    // -----------------------------------------------------------------
+    // R11 — owed-protocol ledger (owner ruling 2026-09-06, carry-spine
+    // risk review). Pre-fix `lastSettledAssets = totalAssets()` advanced
+    // UNCONDITIONALLY, so a protocol leg that instant liquidity could only
+    // partly fund was silently forgiven: the gain was marked recognized and
+    // the remainder was never chargeable again. Under engineered illiquidity
+    // (a curator-depositor draining the venue ahead of the permissionless
+    // crank) that is a dodge of the protocol leg, and it understates the
+    // per-vault realized rate the carry-spine offset design reads back.
+    // -----------------------------------------------------------------
+
+    /// @dev Cap venueA low so a deposit leaves idle, book the gain INSIDE
+    ///      venueA, then brick venueA so the settle pull can reach only the
+    ///      idle slice. `protocolPay` then strictly exceeds what is gatherable.
+    function _shortedSettleSetup(uint256 rateWad, uint256 principal, uint256 cap, uint256 gain)
+        internal
+    {
+        address[] memory q = new address[](1);
+        q[0] = address(venueA);
+        vm.prank(CURATOR);
+        vault.submitCap(address(venueA), cap); // immediate lower
+        vm.prank(ALLOCATOR);
+        vault.setSupplyQueue(q);
+
+        registry.setDeclaredRate(address(vault), rateWad);
+        _deposit(ALICE, principal); // `cap` → venueA, the rest stays idle
+        _accrueVenueYield(venueA, gain); // gain lands in venueA, not in idle
+        venueA.setBricked(true); // the pull can extract nothing more
+    }
+
+    /// @notice R11 INSTANCE REGRESSION. 100% declared rate over a 100 gain with
+    ///         only 50 gatherable: the protocol leg is shorted by 50. Once
+    ///         liquidity returns there is NO new gain, so pre-fix the 50 is
+    ///         gone forever. Post-fix it is carried in the arrears ledger and
+    ///         collected first on the next settle. Asserted as a cumulative
+    ///         BALANCE DELTA on the RevenueDistributor — the value-moving path.
+    function test_R11_partialLiquidity_shortfallNotForgiven() public {
+        _shortedSettleSetup(1e18, 100e18, 50e18, 100e18);
+        assertEq(vault.idleLedger(), 50e18, "only the idle slice is gatherable");
+        assertEq(vault.totalAssets(), 200e18, "gain of 100 on a principal of 100");
+
+        uint256 rdBefore = cdt.balanceOf(REVDIST);
+        vm.prank(RANDO);
+        uint256 paid1 = vault.settleProtocolPayment();
+        assertEq(paid1, 50e18, "protocol leg SHORTED by illiquidity (intended 100)");
+        assertEq(cdt.balanceOf(REVDIST) - rdBefore, 50e18, "only half delivered so far");
+
+        // Liquidity returns. No NEW gain exists, so the ONLY thing that can
+        // fund the remainder is a carried-forward obligation.
+        venueA.setBricked(false);
+        vm.prank(RANDO);
+        uint256 paid2 = vault.settleProtocolPayment();
+
+        assertEq(paid2, 50e18, "arrears collected FIRST on the next settle");
+        assertEq(
+            cdt.balanceOf(REVDIST) - rdBefore,
+            100e18,
+            "cumulative protocol CDT == full intended leg (no leg forgiven)"
+        );
+    }
+
+    /// @notice R11: the arrears ledger itself accrues and clears, and the
+    ///         curator leg never jumps the queue ahead of it.
+    function test_R11_owedProtocolLedgerAccruesThenClears() public {
+        _activateCuratorFee(5e17); // c = 50%, must stay behind the arrears
+        _shortedSettleSetup(5e17, 100e18, 50e18, 100e18); // p = 50%
+
+        // need = 50 (protocol) + 50 (curator) = 100; gatherable = idle 50.
+        // Protocol first ⇒ protocol takes all 50, curator gets 0, owed = 0.
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+        assertEq(vault.owedProtocol(), 0, "protocol leg fully funded: nothing owed");
+
+        // Now short the PROTOCOL leg itself: a fresh gain with zero idle.
+        _accrueVenueYield(venueA, 100e18); // still bricked ⇒ nothing gatherable
+        uint256 curBefore = usdc.balanceOf(CURATOR);
+        uint256 rdBefore = cdt.balanceOf(REVDIST);
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+        assertEq(vault.owedProtocol(), 50e18, "whole protocol leg carried as arrears");
+        assertEq(cdt.balanceOf(REVDIST), rdBefore, "nothing gatherable, nothing paid");
+        assertEq(usdc.balanceOf(CURATOR), curBefore, "curator paid nothing ahead of arrears");
+
+        venueA.setBricked(false);
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+        assertEq(vault.owedProtocol(), 0, "arrears cleared once liquidity returns");
+        assertEq(cdt.balanceOf(REVDIST) - rdBefore, 50e18, "arrears delivered in CDT");
+    }
+
+    /// @notice R11 CLASS DETECTOR. Over fuzzed (rate, gain, liquidity split)
+    ///         no protocol leg is EVER forgiven: after liquidity is restored
+    ///         and the crank is run to quiescence, the cumulative CDT
+    ///         delivered to the RevenueDistributor equals the full intended
+    ///         `floor(gain x rate)`, and the arrears ledger is empty. Any
+    ///         window whose gatherable liquidity fell short of the intended
+    ///         leg permanently loses the remainder pre-fix.
+    function testFuzz_R11_protocolLegNeverForgiven(uint256 p, uint256 gain, uint256 capSeed)
+        public
+    {
+        p = bound(p, 1e16, 1e18); // 1% .. 100%
+        gain = bound(gain, 1e18, 100_000e18);
+        uint256 principal = 100_000e18;
+        uint256 cap = bound(capSeed, 1e18, principal - 1e18);
+
+        _shortedSettleSetup(p, principal, cap, gain);
+        uint256 intended = (gain * p) / 1e18;
+        uint256 rdBefore = cdt.balanceOf(REVDIST);
+
+        vm.prank(RANDO);
+        vault.settleProtocolPayment(); // possibly short
+
+        // Liquidity returns; crank to quiescence.
+        venueA.setBricked(false);
+        for (uint256 i = 0; i < 3; ++i) {
+            vm.prank(RANDO);
+            vault.settleProtocolPayment();
+        }
+
+        assertEq(vault.owedProtocol(), 0, "arrears must drain once liquidity is back");
+        assertEq(
+            cdt.balanceOf(REVDIST) - rdBefore,
+            intended,
+            "cumulative protocol CDT == intended leg: no leg forgiven"
+        );
+    }
+
     // ---------------- internal helpers ----------------
 
     /// @dev Raise the curator fee to `feeWad` through the 7-day gate (or set it

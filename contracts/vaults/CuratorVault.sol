@@ -179,6 +179,24 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     ///         principal-adjusted baseline). Gains are measured against it.
     uint256 public lastSettledAssets;
 
+    /// @notice R11 arrears ledger, deposit-asset units. The protocol leg of a
+    ///         settle is gathered from INSTANT liquidity only; under
+    ///         engineered illiquidity the gathered amount can fall short of
+    ///         the intended `declaredRate x gain`. Before R11 the shortfall
+    ///         was silently forgiven — `lastSettledAssets` advanced to
+    ///         `totalAssets()` unconditionally, so the unpaid remainder was
+    ///         never chargeable again and a curator-depositor could dodge the
+    ///         protocol leg (and understate the vault's realized rate) by
+    ///         draining liquidity ahead of the permissionless crank. The
+    ///         shortfall is now carried here and paid FIRST on the next
+    ///         settle, ahead of that window's protocol leg and ahead of any
+    ///         curator leg. Single-asset vault (one `asset()`, one curator,
+    ///         one revenueDistributor) ⇒ a bare scalar, not a per-key map.
+    ///         Not an admin parameter: no setter exists, so N2 does not apply.
+    ///         INVARIANT: `Σ gathered protocol legs + owedProtocol` equals
+    ///         `Σ intended protocol legs` — no leg is ever forgiven.
+    uint256 public owedProtocol;
+
     // -----------------------------------------------------------------
     // Carry-spine curator fee leg (docs/CARRY-SPINE-DESIGN.md §1, §3)
     // -----------------------------------------------------------------
@@ -230,6 +248,12 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     event PendingCapRevoked(address indexed venue);
     event Reallocated(address indexed caller, uint256 totalWithdrawn, uint256 totalSupplied);
     event ProtocolPaymentSettled(uint256 gain, uint256 paid);
+    /// @notice R11: part of the intended protocol leg could not be gathered
+    ///         from instant liquidity and was carried forward instead of
+    ///         being forgiven.
+    event ProtocolPaymentOwed(uint256 added, uint256 totalOwed);
+    /// @notice R11: carried-forward arrears were (partly) collected.
+    event ProtocolArrearsPaid(uint256 paid, uint256 remainingOwed);
     event ProtocolRateDeclared(uint256 rateWad);
     event CuratorFeeDeclared(uint256 feeWad, uint64 validAt);
     event CuratorFeeSet(uint256 feeWad);
@@ -553,17 +577,30 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         _applyPendingCuratorFee();
         uint256 ta = totalAssets();
         uint256 gain = _zeroFloorSub(ta, lastSettledAssets);
-        if (gain == 0) return 0;
+        // R11: arrears from earlier partial-liquidity settles keep this crank
+        // live even on a zero-gain window — the obligation was already
+        // recognized then, so collecting it later is restitution, not a new
+        // charge. Gains-only posture is untouched: `windowPay` below is still
+        // driven purely by `gain`.
+        uint256 arrears = owedProtocol;
+        if (gain == 0 && arrears == 0) return 0;
 
         uint256 rate = ICuratorRegistryDeclaredRate(address(registry)).declaredRate(address(this));
-        uint256 protocolPay = gain.mulDiv(rate, WAD);
+        uint256 windowPay = gain.mulDiv(rate, WAD);
         // HP-2 three-way split (docs/CARRY-SPINE-DESIGN.md §3): the curator's
         // declared cut of the SAME realized gain, capped so protocol + curator
         // never exceed it. The residual stays in the vault backing share price
         // — the user cut. An unset curator (address 0) earns nothing rather
         // than bricking this permissionless settle with a transfer-to-zero.
+        // The cap is against THIS window's protocol leg only: arrears are a
+        // prior window's obligation and must not shrink the curator's cap
+        // (they outrank it in the payment order below instead).
         uint256 curatorPay = curator == address(0) ? 0 : gain.mulDiv(curatorFeeWad, WAD);
-        if (curatorPay > gain - protocolPay) curatorPay = gain - protocolPay;
+        if (curatorPay > gain - windowPay) curatorPay = gain - windowPay;
+        // R11: arrears ride at the FRONT of the protocol leg, so the
+        // protocol-first `min()` below pays them ahead of this window's
+        // protocol payment and ahead of any curator comp.
+        uint256 protocolPay = arrears + windowPay;
         if (protocolPay == 0 && curatorPay == 0) {
             // Nothing owed: the gain is now recognized.
             lastSettledAssets = ta;
@@ -578,6 +615,20 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
             protocolPay + curatorPay < idleLedger ? protocolPay + curatorPay : idleLedger;
         uint256 actual = protocolPay < avail ? protocolPay : avail;
         uint256 curatorActual = avail - actual;
+
+        // [R11: record the un-gathered remainder instead of forgiving it.
+        //  `owedProtocol_new = (arrears + windowPay) - actual` telescopes to
+        //  `Σ windowPay - Σ actual`, i.e. the running unpaid balance.]
+        uint256 newOwed = protocolPay - actual;
+        if (newOwed != arrears) {
+            if (newOwed > arrears) {
+                emit ProtocolPaymentOwed(newOwed - arrears, newOwed);
+            } else {
+                emit ProtocolArrearsPaid(arrears - newOwed, newOwed);
+            }
+            owedProtocol = newOwed;
+        }
+        // [/R11]
 
         if (actual > 0) {
             idleLedger -= actual;
@@ -611,7 +662,18 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
             emit CuratorFeeSettled(curator, curatorActual);
         }
 
-        lastSettledAssets = totalAssets();
+        // R11: on a GAIN window the whole gain is now recognized, so re-basing
+        // to the post-payment balance is right (the user residual raises the
+        // base). On a ZERO-GAIN window this settle only collected arrears out
+        // of principal — re-basing to `totalAssets()` there would drop the
+        // baseline below an UNRECOVERED venue loss and silently forgive it, so
+        // the baseline is instead reduced by exactly what left the vault
+        // (`curatorActual` is necessarily 0 on that path: `curatorPay == 0`).
+        if (gain > 0) {
+            lastSettledAssets = totalAssets();
+        } else {
+            lastSettledAssets = _zeroFloorSub(lastSettledAssets, actual);
+        }
         emit ProtocolPaymentSettled(gain, paidCdt);
         _checkHeldLedgers();
         _syncAum();

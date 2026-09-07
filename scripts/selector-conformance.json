@@ -51,6 +51,9 @@
     "ICdpBadDebtSink": [
       "Cdp"
     ],
+    "ICdpAccruePoke": [
+      "Cdp"
+    ],
     "ICdpBlacklistExtraction": [
       "Cdp"
     ],

@@ -668,11 +668,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         the interest is burned as a last resort.
     error NoAttributionKey();
     error UnregisteredCollateral(bytes32 denom);
-    /// @notice Autonomous `setAssetToken` (LtvDisco path) tried to re-point a
-    ///         denom that already has an ERC20 wired. Create-once: the
-    ///         self-wiring trigger may only register a NEW denom, never swap
-    ///         an existing denom's collateral token (a fund-draining vector).
-    error AssetTokenAlreadyWired(bytes32 denom);
     // ZeroAddress() inherited from MembraneAccessControl.
     error OracleNotSet();
     error AssetTokenNotSet(bytes32 denom);
