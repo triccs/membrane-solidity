@@ -520,6 +520,73 @@ state retracted.**
 **Still undecided:** `κ` (usage cap), X (the depth percentage), `declaredApr`
 bounds, and whether the base avoidance rate remains an absolute floor.
 
+### 🔑 T5 — THE CURATOR ANCHOR IS QUEUE POSITION, NOT `a` (owner, 2026-09-06)
+
+Owner: *"Liquity v2's redemption incentive doesn't collapse its rates though so
+why would it for us?"* This is the most useful correction of the session and it
+invalidates a modelling assumption I made, plus possibly R17.
+
+**Why Liquity V2 doesn't collapse:** a trove's rate is its OWN PRIVATE COST. It
+is redeemed lowest-rate-first, so the consequence lands on the participant that
+chose the low rate. Nobody else's price is set by it. **A private cost cannot
+collapse — each participant bears its own choice.**
+
+**Why CS-3 v2 as written could:** `a` is a PUBLIC PRICE derived from the cheapest
+X%, charged to borrowers — and under §5's discovery split the free-riders both
+dominate that set and benefit from the low price. **A public price derived from
+the cheapest participants collapses when those participants are its
+beneficiaries.** That is the R17 shape.
+
+**The modelling error:** I had curators anchoring on `a(t−1)` — a RELATIVE
+quantity with no floor, which chases itself down. That produced the degenerate
+fixed point the first simulator hit, which the build agent then patched with an
+invented "affordability anchor". **The real anchor was available all along:
+curators race QUEUE POSITION against expected REDEMPTION VOLUME** — an ABSOLUTE
+quantity, which cannot chase itself.
+
+**The curator's real cost of being redeemed** (reconciles with L03-A, where
+serving a redemption is a par exchange costing ~0): redemption **drains AUM, and
+AUM is the curator's fee base.** So the decision rule is
+
+```
+maximise:  curatorFeeRate · E[AUM retained]  −  payment
+```
+
+a well-defined interior optimum that never references `a`. Rates do not collapse
+for the same reason Liquity's do not.
+
+**⚠ R17 IS THEREFORE IN QUESTION, NOT CONFIRMED.** Under the corrected anchor,
+free-riders sit at the bottom of the queue and **bleed AUM to every redemption**,
+which shrinks exactly the discovery weight that gave them capture. Free-riding is
+not costless. The simulator is being re-run with the queue-position anchor to
+determine whether R17 survives, and if so to characterise the precise
+(X, κ, redemption volume, free-rider share) region where `a` still collapses —
+that region, not manipulation cost, would be the real constraint on X.
+**Do not act on R17 until that re-run reports.**
+
+**Also ruled (owner, same message):**
+- The genesis 1% is a **SEED, not a floor** — used only when discovery has no
+  qualifying data (hold-last). Treating it as a permanent floor would force cost
+  above yield in low-yield regimes for no reason.
+- **`declaredApr` needs NO upper bound** — the gain cap already binds what a
+  curator can actually pay; declaring more just means "pay 100% of gains", which
+  is the curator-fee question already ruled as market discipline (R7). One fewer
+  parameter.
+- Consequence worth keeping: because `a` is built from payments each capped at
+  their own venue's yield, **`a` inherits the cap** —
+  `a ≤ weighted-avg(y_i)` over the cheap slice. So negative carry means
+  RELATIVE underperformance vs the cheapest slice, not "yield below 1%". That is
+  the closest thing to absolute positive carry the impossibility result permits.
+
+**Artifact (owner's working tool):** the CS-3 v2 spec + live param simulator is
+published at `https://claude.ai/code/artifact/6ce411fd-7a60-4bdb-98d4-aa670e57d0ff`
+(source `docs/cs3-v2-simulator.html`). First run reproduced the headline: stress
+crash moved market yield −290 bps while `a` moved −41 bps (Δa/Δy ≈ 0.17 — falls
+with the market, far from 1:1). It also showed the X trade-off is genuine:
+R16 manipulation cost 5.9% of AUM at X=30 → 12.3% at X=100, but negative-carry
+cells 1.6% → 14.8%. X is not a "set it high" parameter. **Both numbers predate
+the T5 correction and must be re-read after the re-run.**
+
 ### Findings index (`docs/redteam/`)
 
 | File | Topic |
