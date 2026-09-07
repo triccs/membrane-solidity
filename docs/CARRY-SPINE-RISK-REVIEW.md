@@ -33,3 +33,179 @@ Adversarial per-row: try to REFUTE the mitigation, not confirm it. Use the
 evm-defi-audit skill's posture; read `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`
 first (N3). Code changes that fall out go through bug-to-hardening (N1) on their
 own branches; rulings get dated entries per membrane-change-control §5.
+
+---
+
+# Verdicts — review pass 2026-09-06
+
+Owner was live during the pass; dated rulings below are from that session.
+**Sequencing ruling (owner 2026-09-06): spine merges to master AFTER the small
+hardenings from this review land on the spine branch; the R1 permissionless
+rail is its own memo + branch off master, built before renounce.**
+
+## R1 — HARDEN (owner ruling 2026-09-06: "zero rate on deployments needs to be permissionless")
+
+The owner ruled mid-review that rate-eligibility must not freeze at the
+launch-curated allowlist. Adversarial findings that shaped the mechanism:
+
+- **Attack×lever matrix**: template + probe + principal ledger + stamp + min-clamp
+  kill simple-swap venues, address swaps, mark inflation, double-cover,
+  retro-timing, and gas-bombs (A1-A3, A5-A8). The open hole is **A4
+  behave-then-backdoor**: a venue that honors the creation probe
+  (`DeploymentVaultFactory.sol:238-252`) then returns deposits to its owner
+  while quoting `claim = principal`. One-tx, ~zero-capital via flash-deposit-drain
+  (deposit X, venue hands it back same tx; wrapper principal ledger and venue
+  quote both stay X forever ⇒ permanent full coverage). The transmuter gate
+  (`DeploymentVaultBase.sol:466-487`) prices only the recall/conversion path —
+  A4 never touches it. Payoff is bounded to avoidance-rate evasion
+  (HP-A16: never principal loss), but evasion becomes free for anyone who can
+  deploy a contract — guts the only price on perpetual CDT leverage.
+- **Why the template cannot gate this**: the wrapper's two load-bearing inputs
+  cross into creator-chosen code — `venue = abi.decode(venueData)` at
+  `DeploymentVault4626.sol:25`, money leaves via `venue.deposit` (`:39`), value
+  is `venue.previewRedeem` (`:58`). Same structure as the HP-38b ruling at the
+  curator layer (audited code, curator-influenceable quote input): a quote is a
+  claim; don't rate on claims.
+- **Branch sweep (2026-09-06)**: NO unmerged branch contains any venue
+  rate-eligibility mechanism beyond `isFactoryVault` + the allowlist.
+  `feat/points-emissions-affiliates` is curator-reward alignment, not venue
+  authenticity. `the-mechanism-library/` has nothing venue-shaped. The only
+  bonded/slashed non-owner-curated eligibility model in repo history is the
+  MERGED `CuratorRegistry` bond+slash (`CuratorRegistry.sol:194` `bondOf`,
+  HP-7/8/37c) — a template to port, not a ready solution.
+
+**Mechanism proposal (CS-3, NEW this session — not from any prior chat/doc;
+pending owner ratification of a dedicated design memo):** port the
+CuratorRegistry bond shape down to venue targets + make the creation probe
+continuous: (1) permissionless bonded `registerCanonicalVenueTarget`;
+(2) permissionless challenge = forced withdrawal of the wrapper's claimed
+value into template custody (HP-34 realized-withdrawable doctrine — "the
+probe, re-runnable at any time, sized to the claim"); (3) dwell rule defeats
+flash-passes (challenged value sits in wrapper custody; pulling it out shrinks
+coverage); (4) failure ⇒ slash + de-canonicalize, and the min-clamp
+retro-charges the faker's whole open window (R2 semantics as teeth);
+(5) challenger stakes a fee paid to depositors on a passed challenge
+(prices griefing), rate-limited per target. Allowlist stays as launch
+bootstrap rail. Open params for the memo: bond size, challenge stake, dwell
+length, rate limit.
+
+## R2 — ACCEPT (explained to owner; runbook recorded)
+
+Confirmed: no grace window (`DeploymentVaultFactory.sol:172-179` flips a bool),
+`canonicalVenue` read live (`:186-188`), min-clamp `Cdp.sol:4145` charges the
+WHOLE elapsed window at `min(covNow, covLast)` ⇒ unregister retro-charges up to
+100% of the window (overcharge = gross·u/D, unbounded in D). Reasons to accept:
+pre-renounce-only lever (verified: onlyOwner, no other callers, renounce zeroes
+owner); charge-side bias is the design's stated posture; retro-charge is the
+CORRECT outcome for a caught fake venue (and becomes CS-3's teeth); for honest
+delists the free mitigation is operational — `Cdp.accrue` is permissionless
+(`Cdp.sol:2364`), so poke all affected positions BEFORE unregistering.
+**Runbook: never unregister an honest target without a prior accrue sweep.**
+
+## R3 — HARDEN (owner-confirmed "simple fix"; N1 branch off the spine)
+
+REFUTED mitigation. `repayUserDebt` burns shares at pre-fee value
+(`DeploymentVaultBase.sol:557`, `valueSpent`) but reduces principal by post-fee
+CDT received (`:564`, `sent = fromBuffer + cdtFromConversion`, where the
+transmuter's public path takes `uf ≤ MAX_USAGE_FEE = 5e16` — `Transmuter.sol:1773-1788`,
+`lib/Constants.sol:34`). The claim leg of `coverageOf`'s min (`:453-458`) does
+NOT bind in the normal solvent case (shares were burned correctly, so claim
+tracks true value ≥ inflated principal ⇒ principal leg passes the inflation
+through). Worst case: principal overstated by 5% of the recalled amount —
+coverage errs on the FREE side, violating CS-1's charge-side principle.
+**Fix: `_reducePrincipal(user, fromBuffer + valueSpent)`.** N1: regression
+(recall at nonzero utilization fee, assert principal reduced by pre-fee value) +
+class detector (property: after any recall, principal reduction ≥ value spent) +
+wired in forge test.
+
+## R4 — HARDEN proposed (awaiting owner confirm): wrapper auto-poke
+
+Mitigation half-REFUTED: `Cdp.accrue` is permissionless (`Cdp.sol:2364-2380`)
+but `CdpRouter` has no accrue in `ICdpForRouter` (CdpRouter.sol:12-27) and
+venue deposits/withdrawals never pass through the router, so the design memo's
+"frontends poke atomically" is not achievable in one tx for EOAs. Damage
+bounded: one window of avoidance-rate interest on the withdrawn coverage.
+**Proposed fix: `DeploymentVaultBase.withdraw/redeem` best-effort
+`try cdp.accrue(owner_, [venueCoverageClaimedBy(owner_, this)])` BEFORE
+`_reducePrincipal`** — covered window settles at zero automatically.
+
+## R5 — ACCEPT (copy is disciplined; two app-repo handoffs)
+
+`membrane-app/docs/marketing/no-dials-usp.md:33-39` carries the correct
+qualifier and future-gates present-tense claims on the master merge (verified
+unmerged); no live page ships "zero interest" unqualified (grep-verified).
+Handoffs (app repo): (1) `SEO_RULESET.md:110` lists "interest-free crypto loan"
+as a target keyword with no qualifier — conflicts with the MYCELIUM_NARRATIVE
+ban (Aug 24) if followed literally; (2) reconcile that ban with no-dials-usp's
+(later, Sept 6) "Deployed debt IS free" language.
+
+## R6 — ACCEPT (no borrower-side leak through CDT vaults)
+
+`CuratorVault` does not implement `IDeployableVenue` ⇒ not registrable on a
+position; no wiring path from coverage/accrual into the curator layer (grep:
+zero cross-references). Avoidance-rate discovery excludes CDT vaults from
+numerator AND denominator (`CuratorRegistry.sol:820`); redemption walk skips
+them (`RedemptionEngine.sol:243,254`). The deferred HP-31 floor is vault-side
+fairness only. Interacts with R1: CS-3, if ratified, supplies the discipline
+machinery both halves can share.
+
+## R7 — ACCEPT (owner ruling 2026-09-06: keep 100%, market discipline)
+
+Cap verified `CuratorVault.sol:638` (≤ WAD); 7d raise gate solid (re-declares
+only extend, never shorten; decreases immediate); protocol leg gathered first
+(`:574-580`). The review surfaced the illiquidity-trap combo (curator controls
+both fee and exit liquidity — `maxWithdraw` bounded by `_instantLiquidity()`,
+no fee-specific lock) and the owner ruled it a depositor-diligence problem;
+gains-only charging means principal is never at risk. Dated ruling recorded here.
+
+## R8 — ACCEPT (document; public getter suffices)
+
+Stamp semantics confirmed (`Cdp.sol:2696-2698` set-if-unclaimed, `:2727-2729`
+clear, `:2908-2910` clear-on-liquidation-fail). First-registrant monopoly per
+owner+venue is intended anti-double-cover. No lens exposure, but
+`venueCoverageClaimedBy` is a public mapping — the auto-getter + events serve
+frontends. App-note: expose the stamp in the venue UI; poke accrue before
+deregister (comment at `Cdp.sol:2723-2726`).
+
+## R9 — ACCEPT (grep-verified)
+
+No production site reads `depositPrincipal` outside `coverageOf`'s min gate;
+`Cdp.sol:4103` consumes only `coverageOf`. Dust-with-zero-shares is inert
+(claim=0 binds). Only cost-basis ledger in the codebase.
+
+## R10 — PENDING (gas snapshot queued behind the baseline suite run)
+
+Structural bound already known: ≤ 3 venues (`MAX_DEPLOYMENT_VENUES_PER_POSITION`,
+`Cdp.sol:179`) × 2 gas-capped external calls; hostile venues burn only their
+registrant's gas (self-inflicted). Measure `forge snapshot` deltas on
+borrow/repay/liquidate before merge.
+
+## R11 — explained; awaiting owner pick (ACCEPT vs small owed-ledger HARDEN)
+
+Confirmed: partial-liquidity settles silently forgive unpaid legs —
+`lastSettledAssets = totalAssets()` unconditional (`CuratorVault.sol:614`), no
+owed variable exists, protocol-first split (`:576-580`) means curator shorts
+first. One-way revenue leak to depositors; not principal-touching. Gaming
+vector: settle is permissionless and the curator controls liquidity ⇒ a
+curator-depositor can engineer illiquid self-settles to dodge the protocol leg;
+counter-pressure is ranking + redemption walks (bites only when redemption
+volume exists). Options put to owner: ACCEPT (HP-38c posture) vs ~10-line owed
+ledger (`owedProtocol += protocolPay − actual`, paid first next settle).
+
+## R12 — HARDEN (trivial) + ACCEPT (disclosed scope-creep)
+
+Full hunk audit vs master: everything traces to the spine except (1) orphaned
+`error AssetTokenAlreadyWired` + stale "create-once" comment at
+`Cdp.sol:668-675` — dead residue of the reverted stale-branch auth hunk
+(zero references repo-wide); **remove on the hardening branch**; (2) the
+`Collateral.enabled` DISPLAY-ONLY comment ruling (comment-only, self-disclosed
+in KNOWN-BY-DESIGN) — ACCEPT as bundled ruling, note for the merge message.
+
+## Remaining to close this pass
+
+1. Owner confirms: R2 accept, R4 auto-poke, R11 pick. R1 CS-3 memo ratification.
+2. Hardening branch(es) off the spine: R3 fix (N1 artifacts), R12 dead-code
+   removal, R4 auto-poke if confirmed.
+3. R10 forge snapshot numbers.
+4. Suite green + coverage gate on the spine after hardenings; then merge per
+   sequencing ruling. Memory file update.
