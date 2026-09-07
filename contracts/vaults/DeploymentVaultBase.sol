@@ -560,8 +560,17 @@ abstract contract DeploymentVaultBase is
         _burn(user, burn);
         // CS-1: an LE recall DOES consume the user's principal (unlike an
         // intent fulfillment, which is yield-only). Reduce the cost basis by
-        // the CDT-value actually delivered (peg-book 1:1), floored at zero.
-        _reducePrincipal(user, sent);
+        // the PRE-FEE value that left the user's position (`valueSpent` =
+        // buffer served 1:1 + deposit token gathered), NOT the post-fee CDT
+        // delivered (`sent`). For USDC vaults the Transmuter usage fee makes
+        // `sent < valueSpent`, so reducing by `sent` would leave principal
+        // inflated by the fee and `coverageOf`'s min() would pass that
+        // inflation through in the solvent case (claim >= principal) — free
+        // coverage, violating CS-1's charge-side principle. `valueSpent` is
+        // the exact basis the shares were burned at above, so the cost basis
+        // and the share ledger stay consistent. CDT vaults take no fee
+        // (`sent == valueSpent`), so this path is behaviour-identical there.
+        _reducePrincipal(user, valueSpent);
 
         // [STEP 4: deliver CDT to the LE (msg.sender), which balance-delta
         //          measures on its side. CDT is protocol-minted, hook-free.]

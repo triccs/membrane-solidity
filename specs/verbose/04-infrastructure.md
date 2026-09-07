@@ -1274,7 +1274,16 @@ via gas-capped `try/catch` (`{gas: VENUE_VIEW_GAS_LIMIT}` = 150k); any failure
   do not rank on claims).
 - `ICarryCoverage.depositPrincipal(user)` — per-user cost-basis ledger:
   deposits add the asset amount, withdrawals subtract (floored at zero); never
-  includes yield.
+  includes yield. An LE recall (`repayUserDebt`) reduces the ledger by the
+  **pre-fee value that left the position** — `valueSpent` = CDT buffer served
+  1:1 + deposit token gathered — i.e. the SAME basis the user's shares are
+  burned at, NOT the post-fee CDT delivered to the LE. For USDC vaults the
+  Transmuter usage fee makes the delivered CDT strictly smaller than
+  `valueSpent`; reducing by the delivered amount would leave the ledger
+  inflated by the fee and, via `coverageOf`'s `min(claim, principal)` in the
+  solvent case (`claim ≥ principal`), pass that inflation through as free
+  coverage — a CS-1 charge-side violation (R3, fixed 2026-09-06). CDT vaults
+  take no fee, so the two bases coincide there.
 - `ICanonicalVenueSource.canonicalVenue(vault)` — TRUE iff the vault's
   `(template, venueData)` pair is on the factory owner's canonical-target
   allowlist. Retroactive: computed from the stored target key, so registering

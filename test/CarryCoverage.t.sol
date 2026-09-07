@@ -8,6 +8,7 @@ import {MockExternalVenue} from "./DeploymentVault/MockExternalVenue.sol";
 import {DeploymentVaultBase} from "../contracts/vaults/DeploymentVaultBase.sol";
 import {DeploymentVault4626} from "../contracts/vaults/DeploymentVault4626.sol";
 import {IDeploymentVault} from "../contracts/interfaces/IDeploymentVault.sol";
+import {MembraneConstants} from "../contracts/lib/Constants.sol";
 
 /// @notice Carry-spine coverage surface (CS-1, docs/CARRY-SPINE-DESIGN.md §2):
 ///         the per-user cost-basis principal ledger on DeploymentVaultBase,
@@ -140,6 +141,123 @@ contract CarryCoverageTest is DVFixture {
         uint256 sent = vaultCdt.repayUserDebt(ALICE, type(uint128).max);
         assertGt(sent, 100_000e18, "full recall exceeded principal (needed for floor test)");
         assertEq(vaultCdt.depositPrincipal(ALICE), 0, "principal floored at zero");
+    }
+
+    // -----------------------------------------------------------------
+    // R3 recall principal skew: USDC/transmuter path with a NONZERO usage
+    // fee. The share burn is at PRE-FEE value (`valueSpent`); principal must
+    // be reduced by that SAME pre-fee value, not the smaller post-fee CDT
+    // `sent`. Reducing by `sent` leaves principal inflated by the fee, and
+    // `coverageOf`'s min(claim, principal) passes the inflation through in
+    // the solvent case (claim >= principal) — free coverage, violating CS-1's
+    // charge-side principle.
+    // -----------------------------------------------------------------
+
+    /// @dev Seed the Transmuter with paired (USDC) LP so the USDC->CDT
+    ///      conversion has floor room. Mirrors Recall.t.sol's helper (which
+    ///      lives on that fixture, not the shared DVFixture).
+    function _seedTransmuterPairedLocal(uint256 amount) internal {
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = ASSET;
+        j[0] = true;
+        v[0] = amount;
+        vm.startPrank(BOB);
+        usdc.approve(address(transmuter), amount);
+        transmuter.enterVault(BOB, 0, amount, a, j, v, bytes32(0));
+        vm.stopPrank();
+    }
+
+    /// @dev Instance regression (R3): recall through the USDC/transmuter path
+    ///      at the fixture's 1% usage fee. depositPrincipal must drop by the
+    ///      PRE-FEE deposit-token value that left the vault on ALICE's behalf
+    ///      (measured as the USDC that left vault+venue), which STRICTLY
+    ///      exceeds the post-fee CDT `sent`. Pre-fix (reduce by `sent`) this
+    ///      fails: principal is left inflated by the fee.
+    function test_recall_usdcVault_reducesPrincipalByPreFeeValue() public {
+        _seedTransmuterCdt(2_000_000e18); // CDT swap inventory (out-side)
+        _seedTransmuterPairedLocal(2_000_000e18); // paired LP floor room
+        _deposit(vaultUsdc, ALICE, 100_000e18);
+        uint256 principalBefore = vaultUsdc.depositPrincipal(ALICE);
+        assertEq(principalBefore, 100_000e18, "principal booked at deposit");
+
+        // Pre-fee value spent == deposit-token that leaves vault+venue for the
+        // Transmuter (fromBuffer == 0 for a fresh vault, so valueSpent == the
+        // USDC gathered/converted).
+        uint256 usdcBefore =
+            usdc.balanceOf(address(vaultUsdc)) + usdc.balanceOf(address(venueUsdc));
+
+        uint256 r = vaultUsdc.retrievableCdt(ALICE);
+        assertGt(r, 0, "nothing retrievable - bad seed");
+        vm.prank(LE);
+        uint256 sent = vaultUsdc.repayUserDebt(ALICE, r);
+        assertGt(sent, 0, "recall delivered nothing");
+
+        uint256 usdcAfter =
+            usdc.balanceOf(address(vaultUsdc)) + usdc.balanceOf(address(venueUsdc));
+        uint256 valueSpent = usdcBefore - usdcAfter; // pre-fee deposit-token consumed
+
+        // The usage fee makes the post-fee CDT delivered strictly less than the
+        // pre-fee value spent — the two reduction bases are distinguishable.
+        assertGt(valueSpent, sent, "fee must make pre-fee value exceed CDT sent");
+
+        uint256 principalReduction = principalBefore - vaultUsdc.depositPrincipal(ALICE);
+        // THE FIX: principal drops by the pre-fee value spent (the share-burn
+        // basis), NOT the post-fee CDT `sent`.
+        assertEq(principalReduction, valueSpent, "principal reduced by PRE-FEE value");
+        assertGt(
+            principalReduction,
+            sent,
+            "regression guard: reduction must exceed post-fee CDT sent"
+        );
+    }
+
+    /// @dev Class detector (R3): over fuzzed usage-fee levels and recall sizes,
+    ///      the principal reduction must be AT LEAST the pre-fee value that
+    ///      actually left the vault on the user's behalf (floored by the
+    ///      pre-recall principal). This catches the CLASS — a ledger reduced by
+    ///      VALUE-RECEIVED (post-fee) instead of VALUE-SPENT (pre-fee) errs on
+    ///      the coverage-free side and fails here for any nonzero fee.
+    function testFuzz_recall_principalReductionCoversValueSpent(
+        uint256 feeWad,
+        uint256 depositAmt,
+        uint256 recallAmt
+    ) public {
+        // usage_fee must be nonzero (UsageFeeZero reverts) and <= the cap.
+        feeWad = bound(feeWad, 1, MembraneConstants.MAX_USAGE_FEE);
+        depositAmt = bound(depositAmt, 1_000e18, 500_000e18);
+        recallAmt = bound(recallAmt, 1e18, depositAmt);
+
+        // Set the utilization-curve base fee (= effective fee at low u).
+        vm.prank(OWNER);
+        transmuter.updateOperationalConfig(feeWad, 0, false, 1e17, 1e17, 14 days, 2 days);
+
+        // Deep inventory both sides so utilization stays low and the
+        // conversion never floors out on liquidity.
+        _seedTransmuterCdt(4_000_000e18);
+        _seedTransmuterPairedLocal(4_000_000e18);
+
+        _deposit(vaultUsdc, ALICE, depositAmt);
+        uint256 principalBefore = vaultUsdc.depositPrincipal(ALICE);
+
+        uint256 usdcBefore =
+            usdc.balanceOf(address(vaultUsdc)) + usdc.balanceOf(address(venueUsdc));
+        vm.prank(LE);
+        vaultUsdc.repayUserDebt(ALICE, recallAmt);
+        uint256 usdcAfter =
+            usdc.balanceOf(address(vaultUsdc)) + usdc.balanceOf(address(venueUsdc));
+        uint256 valueSpent = usdcBefore - usdcAfter; // pre-fee value that left
+
+        uint256 principalReduction = principalBefore - vaultUsdc.depositPrincipal(ALICE);
+
+        // Floored by principal (a recall exceeding principal can only zero it).
+        uint256 expectedFloor = valueSpent < principalBefore ? valueSpent : principalBefore;
+        assertGe(
+            principalReduction,
+            expectedFloor,
+            "principal under-reduced: value-received (post-fee) ledger leak"
+        );
     }
 
     // -----------------------------------------------------------------
