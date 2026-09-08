@@ -238,9 +238,20 @@ contract MockFeeExtractor is ICollateralFeeExtractor {
         lockbox = lb;
     }
 
+    /// @notice Denoms this mock reports issuer-frozen from `pullFee` /
+    ///         `sellCollateralViaWall` (mirrors the CDP's SeizureTransfer
+    ///         verdict without moving tokens).
+    mapping(bytes32 => bool) public frozenDenom;
+
+    function setFrozenDenom(bytes32 asset, bool frozen) external {
+        frozenDenom[asset] = frozen;
+    }
+
     function pullFee(uint256 positionId, address owner_, bytes32 asset, uint256 amount, address recipient)
         external
+        returns (bool frozenSkip)
     {
+        if (frozenDenom[asset]) return true;
         calls.push(PullFeeCall({
             positionId: positionId,
             positionOwner: owner_,
@@ -255,6 +266,7 @@ contract MockFeeExtractor is ICollateralFeeExtractor {
             // wire an in-test mintable ERC20 that auto-approves.
             tok.transferFrom(lockbox, recipient, amount);
         }
+        return false;
     }
 
     /// @notice Configurable realized sell-wall proceeds (default 0 ⇒ no-op).
@@ -264,12 +276,16 @@ contract MockFeeExtractor is ICollateralFeeExtractor {
         sellWallRealized = amount;
     }
 
-    function sellCollateralViaWall(uint256, address, bytes32[] calldata, uint256[] calldata, uint256)
+    function sellCollateralViaWall(uint256, address, bytes32[] calldata denoms, uint256[] calldata, uint256)
         external
         view
-        returns (uint256)
+        returns (uint256, bool[] memory)
     {
-        return sellWallRealized;
+        bool[] memory fz = new bool[](denoms.length);
+        for (uint256 i = 0; i < denoms.length; i++) {
+            fz[i] = frozenDenom[denoms[i]];
+        }
+        return (sellWallRealized, fz);
     }
 
     function callsLength() external view returns (uint256) {

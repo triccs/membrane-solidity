@@ -11,6 +11,7 @@ import {Collateral, IDiscoOracle} from "../../contracts/Collateral.sol";
 import {Debt} from "../../contracts/Debt.sol";
 import {SystemDiscounts} from "../../contracts/SystemDiscounts.sol";
 import {MembraneToken} from "../../contracts/lib/Tokenfactory.sol";
+import {MembraneConstants} from "../../contracts/lib/Constants.sol";
 
 // =====================================================================
 // Mock collaborators (matching the unit test set; minimized).
@@ -293,8 +294,35 @@ contract CdpInvariantsTest is Test {
     function test_Inv_MaxLtvCapped_False() public pure {
         Cdp.Basket memory b;
         b.collateral_types = new Cdp.CollateralType[](1);
-        b.collateral_types[0].max_LTV = 1e18; // > 99%
+        b.collateral_types[0].max_LTV = 1e18; // 100% — above the 90% hard cap
         assertFalse(Cdp.inv_max_ltv_capped(b));
+    }
+
+    /// @notice Regression: the ghost oracle must not be looser than the cap
+    ///         production enforces. This library once carried a local
+    ///         `MAX_LTV_HARD_CAP = 99e16`, so an LTV in (90%, 99%] violated
+    ///         `Collateral.sol`'s real cap without tripping this invariant.
+    function test_Inv_MaxLtvCapped_RejectsAboveProductionHardCap() public pure {
+        Cdp.Basket memory b;
+        b.collateral_types = new Cdp.CollateralType[](1);
+
+        // Just above the production cap, but below the retired 99e16 literal.
+        b.collateral_types[0].max_LTV = MembraneConstants.MAX_LTV_HARD_CAP + 1;
+        assertFalse(Cdp.inv_max_ltv_capped(b), "must reject LTV above production hard cap");
+
+        // Mid-band sanity: 95% sits inside the old blind spot.
+        b.collateral_types[0].max_LTV = 95e16;
+        assertFalse(Cdp.inv_max_ltv_capped(b), "must reject 95% LTV");
+
+        // Exactly at the cap is still legal (production uses a strict `>`).
+        b.collateral_types[0].max_LTV = MembraneConstants.MAX_LTV_HARD_CAP;
+        assertTrue(Cdp.inv_max_ltv_capped(b), "cap boundary itself must remain legal");
+    }
+
+    /// @notice The ghost oracle's cap must BE the production constant, not a
+    ///         copy of its current value — this is what stops future drift.
+    function test_Inv_MaxLtvHardCap_TracksProductionConstant() public pure {
+        assertEq(Cdp.MAX_LTV_HARD_CAP, MembraneConstants.MAX_LTV_HARD_CAP);
     }
 
     function test_Inv_PositionDebtAtMinimumOrZero() public pure {

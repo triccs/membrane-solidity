@@ -60,20 +60,23 @@ interface IDebtBurnSite {
 }
 
 /// @title ICdpBlacklistExtraction
-/// @notice Net-new (PORT NOTE: no Quint parity) cross-organ stub for the USDC
-///         blacklist auction. The CDP holds per-position USDC custody clones;
-///         the Auction reads their blacklist state, quotes the frozen amount,
-///         and on settlement asks the CDP to repay the position's debt with the
-///         proceeds + detach the clone (sold path) or route the position into
-///         the bad-debt cycle (unsold path). Default `address(0)` ⇒ the
-///         blacklist auction is disabled.
+/// @notice Net-new (PORT NOTE: no Quint parity) cross-organ stub for the
+///         blacklist auction — generalized from its USDC-only origin to ANY
+///         collateral denom observed issuer-frozen. The CDP holds per-position
+///         multi-token custody clones; the Auction reads their frozen state
+///         (live issuer probe OR the CDP's engine-recorded observation),
+///         quotes the lot at oracle value, and on settlement asks the CDP to
+///         repay the position's debt with the proceeds + detach the clone
+///         (sold path) or route the position into the bad-debt cycle (unsold
+///         path). Default `address(0)` ⇒ the blacklist auction is disabled.
 interface ICdpBlacklistExtraction {
-    function isUsdcCloneBlacklisted(uint256 positionId) external view returns (bool);
+    function isPositionCollateralFrozen(uint256 positionId) external view returns (bool);
     function quoteFrozenAuction(uint256 positionId)
         external
         view
-        returns (address clone, uint256 usdcAmount, address positionOwner);
-    function extractFrozenUsdc(uint256 positionId, address winner, uint256 proceeds, address sendExcessTo) external;
+        returns (address clone, uint256 faceValue, address positionOwner);
+    function extractFrozenCollateral(uint256 positionId, address winner, uint256 proceeds, address sendExcessTo)
+        external;
     function routeFrozenToBadDebt(uint256 positionId) external;
 }
 
@@ -182,7 +185,7 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
     struct BlacklistAuction {
         uint256 sourcePositionId;
         address custodyClone;
-        uint256 frozenUsdcAmount; // total frozen USDC being auctioned (face)
+        uint256 frozenFaceValue; // CDT-denominated oracle value of the frozen lot at start
         address sendExcessTo; // proceeds above the position's debt (default: owner)
         uint64 auctionStartTime;
         uint64 auctionEndTime; // past this, unsettled ⇒ failed ⇒ bad-debt route
@@ -327,7 +330,7 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
     error BlacklistAuctionDisabled();
     error BlacklistAuctionActive(uint256 positionId);
     error BlacklistAuctionNotFound(uint256 positionId);
-    error UsdcNotBlacklisted(uint256 positionId);
+    error CollateralNotFrozen(uint256 positionId);
     error NothingToAuction(uint256 positionId);
     error BlacklistAuctionExpired(uint256 positionId);
     error BlacklistAuctionStillLive(uint256 positionId);
@@ -382,7 +385,7 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
     event CdpBlacklistExtractionUpdated(address previous, address current);
     event BlacklistAuctionDurationUpdated(uint64 previous, uint64 current);
     event BlacklistAuctionStarted(
-        uint256 indexed positionId, address indexed clone, uint256 usdcAmount, address sendExcessTo, uint64 endTime
+        uint256 indexed positionId, address indexed clone, uint256 faceValue, address sendExcessTo, uint64 endTime
     );
     event BlacklistAuctionSettled(uint256 indexed positionId, address indexed winner, uint256 price);
     event BlacklistAuctionCancelled(uint256 indexed positionId);
@@ -999,35 +1002,59 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
         emit BlacklistAuctionDurationUpdated(prev, duration);
     }
 
-    /// @notice Open a Dutch auction for a position's frozen (blacklisted) USDC.
-    ///         Permissionless — the on-chain `isUsdcCloneBlacklisted` gate makes
-    ///         it unforgeable.
+    /// @notice Open a Dutch auction for a position's issuer-frozen collateral
+    ///         (any custodied denom, not just USDC).
+    ///         Permissionless — safe because the frozen gate is unforgeable by
+    ///         a permissionless caller: `isPositionCollateralFrozen` is the
+    ///         union of (a) a LIVE staticcall into the issuer's own freeze
+    ///         list (Circle/Tether ABIs) and (b) the CDP's recorded
+    ///         `observedFrozen` flag, which is writable ONLY inside the
+    ///         engine-gated seizure path of a real liquidation, where the
+    ///         ERC20 transfer itself failed behind gas-floor and
+    ///         recipient-discrimination guards (see `SeizureTransfer`). No
+    ///         permissionless entrypoint can plant either signal.
     function startBlacklistAuction(uint256 positionId) external nonReentrant {
         if (address(cdpBlacklistExtraction) == address(0)) revert BlacklistAuctionDisabled();
         if (blacklistAuctions[positionId].exists) revert BlacklistAuctionActive(positionId);
-        if (!cdpBlacklistExtraction.isUsdcCloneBlacklisted(positionId)) revert UsdcNotBlacklisted(positionId);
+        if (!cdpBlacklistExtraction.isPositionCollateralFrozen(positionId)) revert CollateralNotFrozen(positionId);
 
-        (address clone, uint256 usdcAmount, address positionOwner) =
+        (address clone, uint256 faceValue, address positionOwner) =
             cdpBlacklistExtraction.quoteFrozenAuction(positionId);
-        if (usdcAmount == 0 || clone == address(0)) revert NothingToAuction(positionId);
+        // ZERO-FACE-VALUE ESCAPE (owner ruling 2026-08-27). A worthless lot may
+        // now OPEN, and this is the only reason the frozen position ever
+        // reaches a write-off: `routeFrozenToBadDebt` is `onlyAuction` and
+        // `concludeUnsoldBlacklistAuction` requires an EXISTING auction, so
+        // rejecting the start here severed the last exit. Two real lots quote
+        // 0 — a balance the issuer DESTROYED outright (Tether
+        // `destroyBlackFunds`) and a POOLED sub-floor position that owns no
+        // clone. Both are unsellable by construction, so the window exists
+        // purely to expire into the bad-debt cascade; {settleBlacklistAuction}
+        // refuses a zero-face lot outright, which is what keeps this from
+        // becoming a free-clone giveaway.
 
         uint64 endTime = uint64(block.timestamp) + blacklistAuctionDuration;
         blacklistAuctions[positionId] = BlacklistAuction({
             sourcePositionId: positionId,
             custodyClone: clone,
-            frozenUsdcAmount: usdcAmount,
+            frozenFaceValue: faceValue,
             sendExcessTo: positionOwner,
             auctionStartTime: uint64(block.timestamp),
             auctionEndTime: endTime,
             exists: true
         });
-        emit BlacklistAuctionStarted(positionId, clone, usdcAmount, positionOwner, endTime);
+        emit BlacklistAuctionStarted(positionId, clone, faceValue, positionOwner, endTime);
         _checkInvariants();
     }
 
     /// @notice Current CDT price a buyer would pay to settle `positionId`'s
-    ///         blacklist auction. Decays from the USDC face toward a floor as
-    ///         the discount curve grows.
+    ///         blacklist auction. Decays from the lot's oracle face value
+    ///         toward a floor as the discount curve grows.
+    /// @dev    The face value is a SNAPSHOT from auction start; the deliverable
+    ///         is whatever the clone actually holds at settlement (the issuer
+    ///         can destroy a frozen balance outright — Tether
+    ///         `destroyBlackFunds`). Buyers must check the clone's live
+    ///         balances before settling; the auction itself never reverts on a
+    ///         drained clone.
     function blacklistAuctionPrice(uint256 positionId) external view returns (uint256) {
         BlacklistAuction memory a = blacklistAuctions[positionId];
         if (!a.exists) revert BlacklistAuctionNotFound(positionId);
@@ -1037,18 +1064,24 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
     function _blacklistPrice(BlacklistAuction memory a) internal view returns (uint256) {
         uint256 d = _getDiscountRatio(a.auctionStartTime);
         return MembraneMath.mulRatio(
-            a.frozenUsdcAmount, MembraneMath.DECIMAL_FRACTIONAL - d, MembraneMath.DECIMAL_FRACTIONAL
+            a.frozenFaceValue, MembraneMath.DECIMAL_FRACTIONAL - d, MembraneMath.DECIMAL_FRACTIONAL
         );
     }
 
-    /// @notice Buy the frozen USDC: pay the discounted CDT price, which the CDP
+    /// @notice Buy the frozen lot: pay the discounted CDT price, which the CDP
     ///         uses to repay the position's debt (excess → original owner); the
     ///         custody clone is detached to the buyer, who claims directly from
-    ///         it once Circle un-freezes it.
+    ///         it once the issuer un-freezes it.
     function settleBlacklistAuction(uint256 positionId) external nonReentrant returns (uint256 price) {
         BlacklistAuction memory a = blacklistAuctions[positionId];
         if (!a.exists) revert BlacklistAuctionNotFound(positionId);
         if (block.timestamp > a.auctionEndTime) revert BlacklistAuctionExpired(positionId);
+        // A zero-face lot has nothing to deliver: it was opened only so the
+        // position can expire into the bad-debt cascade (see
+        // {startBlacklistAuction}). Settling it would price at 0 and hand the
+        // custody clone away for free while the position keeps its residual
+        // debt AND loses its collateral accounting — a strand, not a sale.
+        if (a.frozenFaceValue == 0) revert NothingToAuction(positionId);
 
         price = _blacklistPrice(a);
 
@@ -1062,17 +1095,19 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
             Tokenfactory.pull(cdt, msg.sender, address(this), price);
             cdt.forceApprove(address(cdpBlacklistExtraction), price);
         }
-        cdpBlacklistExtraction.extractFrozenUsdc(positionId, msg.sender, price, a.sendExcessTo);
+        cdpBlacklistExtraction.extractFrozenCollateral(positionId, msg.sender, price, a.sendExcessTo);
 
         emit BlacklistAuctionSettled(positionId, msg.sender, price);
         _checkInvariants();
     }
 
-    /// @notice Retire a blacklist auction whose clone Circle has un-frozen —
-    ///         the position can now resolve its USDC normally.
+    /// @notice Retire a blacklist auction whose collateral the issuer has
+    ///         un-frozen — the position can now resolve it normally. (An
+    ///         engine-observed freeze clears when a real outbound transfer of
+    ///         the denom succeeds again — see the CDP's withdraw path.)
     function cancelBlacklistAuction(uint256 positionId) external nonReentrant {
         if (!blacklistAuctions[positionId].exists) revert BlacklistAuctionNotFound(positionId);
-        if (cdpBlacklistExtraction.isUsdcCloneBlacklisted(positionId)) revert CloneStillFrozen(positionId);
+        if (cdpBlacklistExtraction.isPositionCollateralFrozen(positionId)) revert CloneStillFrozen(positionId);
         delete blacklistAuctions[positionId];
         emit BlacklistAuctionCancelled(positionId);
     }
