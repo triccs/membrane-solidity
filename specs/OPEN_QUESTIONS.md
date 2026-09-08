@@ -79,13 +79,13 @@ Whether the legacy `MANAGER_PERFORMANCE` storage should be deleted outright or k
 
 ---
 
-## 3. Volatility tracker — SUSPENDED
+## 3. Volatility tracker — UN-SUSPENDED (narrow scope)
 
 ### Context
 
-A natural extension of the TWAL oracle (`specs/quint/shared/twal_oracle.qnt`) would be a parallel volatility tracker — a per-asset rolling buffer of price observations producing a realized-volatility metric for use in dynamic LTV / liquidation-threshold tuning.
+A natural extension of the TWAL oracle (`specs/quint/shared/twal_oracle.qnt`) would be a parallel volatility tracker — a per-asset rolling buffer of price observations producing a realized-volatility metric.
 
-### Decision (2026-04-30)
+### Decision (2026-04-30) — suspended
 
 **Suspended.** Do not implement the volatility tracker at this time. Rationale:
 
@@ -93,13 +93,24 @@ A natural extension of the TWAL oracle (`specs/quint/shared/twal_oracle.qnt`) wo
 - A volatility tracker introduces a new param surface (window length, weight scheme, threshold mappings) that would expand the access-control review burden before its risk benefit is proven.
 - The TWAL buffer shape is reusable if/when the team revisits this — same circular-buffer + bucket-deduplication semantics will apply to a price observation log.
 
-### What the spec MUST NOT do
+### Decision (2026-08-19) — un-suspended, owner ruling
 
-- Add any `var volatility_for: ...` or `VOLATILITY_BUFFER` storage.
-- Add any `Vol_*` event variant.
-- Reference a volatility metric from any organ's invariant or action.
+**Un-suspended, narrowly.** `contracts/VolatilityTracker.sol` (new) is a port of the Rust `CollateralVolatility` tracker (`membrane-core/contracts/cdp/src/state.rs:91-98`, update path `query.rs:402-434`, predicate `positions.rs:3871-3889`). Scope is deliberately narrow:
 
-If the team un-suspends this, append a fourth question section (or move this one) and write the spec module before adding state.
+- The tracker feeds **only** the borrower-class points/emissions predicate in `PointsSystem.onDebtAction` / `settleWindow` (`PointsSystem.sol:337-393`) — whether a position is "in a volatile window" for the debt-retired weighting.
+- It does **NOT** feed dynamic LTV or liquidation-threshold tuning — the original 2026-04-30 use case is still not built. `Cdp.sol` and `Collateral.sol` do not read `VolatilityTracker` anywhere.
+- The 2026-04-30 rationale (new param surface expanding access-control review burden) is answered structurally: `VolatilityTracker.sol` has **zero owner-tunable params**. `MIN_SAMPLE_MOVE`, `MIN_SAMPLE_INTERVAL_S`, and `VOLATILITY_LIST_LIMIT` are `constant`; the price source (`oracle`) is `immutable`, set once at construction with no setter. There is no owner, no governance, no timelocked field on this contract — nothing for an access-control review to gate.
+- Divergences from the Rust reference (O(1) ring buffer instead of `remove(0)` shift; a 1% `MIN_SAMPLE_MOVE` save-floor per owner ruling; a 1-hour `MIN_SAMPLE_INTERVAL_S` cadence gate; `index`/`volatility_list` not ported since they only ever fed Rust's supply-cap damping, never the window predicate) are documented in `VolatilityTracker.sol:38-78` and in `specs/verbose/03-auxiliary-economic.md` §6bis.
+
+### What the spec MUST NOT do — fences lifted, narrowly
+
+The 2026-04-30 fences (no `volatility_for` storage, no `Vol_*` events, no invariant/action reference to a volatility metric) are **lifted for `contracts/VolatilityTracker.sol` and its `PointsSystem.sol` consumer only**. They still apply to every other organ: no other contract (Cdp, Collateral, LtvDisco, Oracle, TwalOracle, …) may add volatility-derived state, events, or invariant/action references without a fresh decision here.
+
+By: owner ruling, 2026-08-19 (see `specs/verbose/03-auxiliary-economic.md` §6bis for the full spec).
+
+### Amendment (2026-08-20) — window predicate replaced
+
+The `latest > buffer mean` predicate described above (`positions.rs:3871-3889` parity) was **replaced** by a cross-asset owner ruling: staleness gate + absolute-move arm + gated-EWMA-ratio arm, after a multi-asset backtest showed the mean rule fires at 13-15% precision on every asset regardless of its actual volatility. Everything else in this entry (scope, zero-param design, ring-buffer divergences) is unaffected. Full predicate, constants, and the backtest numbers: `specs/verbose/03-auxiliary-economic.md` §6bis.3/§6bis.5.
 
 ## 4. Docs/code mismatch — System Discounts formula
 

@@ -7,6 +7,7 @@ import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
 
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {ICuratorRegistry} from "../contracts/interfaces/ICuratorRegistry.sol";
 import {ITransmuterDrawTracker} from "../contracts/interfaces/ITransmuterDrawTracker.sol";
 import {VaultLens} from "../contracts/lens/VaultLens.sol";
@@ -103,6 +104,12 @@ contract MockVenue is ERC20 {
 /// @dev Records payments; declaredRate settable (the vault reads it through
 ///      its local ICuratorRegistryDeclaredRate seam).
 contract MockRegistry is ICuratorRegistry {
+    address public override revenueDistributor;
+    function setRevenueDistributor(address r) external { revenueDistributor = r; }
+    IERC20 public override cdt;
+    function setCdt(address c) external { cdt = IERC20(c); }
+    address public override curatorAllocator;
+    function setCuratorAllocator(address a) external { curatorAllocator = a; }
     mapping(address => uint256) public declared;
     mapping(address => uint256) public totalRecorded;
     uint256 public recordCalls;
@@ -125,13 +132,14 @@ contract MockRegistry is ICuratorRegistry {
         recordCalls++;
     }
 
-    // The vault self-reports its AUM on deposit / withdraw / settle (D3 fix).
-    // Record it so a test can assert the vault keeps the registry in sync.
-    mapping(address => uint256) public reportedAum;
+    mapping(address => uint256) public trackedAum;
+    function creditAum(address vault, uint256 amount) external override { trackedAum[vault] += amount; }
+    function debitAum(address vault, uint256 amount) external override { trackedAum[vault] -= amount; }
+    function rateDenominator(address) external pure override returns (uint256) { return 0; }
 
-    function setAum(uint256 aum) external {
-        reportedAum[msg.sender] = aum;
-    }
+    function pointsSystem() external pure override returns (address) { return address(0); }
+    function settlePayment(uint256) external pure override { revert("legacy vault must not pull"); }
+    function slashOnLoss(address, uint256) external pure override returns (uint256) { revert("na"); }
 
     // --- unused surface (revert if hit) ---
     function list(address) external pure override {revert("na");}
@@ -253,6 +261,7 @@ contract CuratorVaultTest is Test {
     MockToken internal cdt;
     MockToken internal usdc;
     MockRegistry internal registry;
+    CuratorAllocator internal protocolAllocator;
     MockDrawTracker internal drawTracker;
 
     CuratorVault internal vault; // USDC-deposit instance
@@ -279,6 +288,10 @@ contract CuratorVaultTest is Test {
         cdt = new MockToken("CDT", "CDT");
         usdc = new MockToken("USDC", "USDC");
         registry = new MockRegistry();
+        registry.setCdt(address(cdt));
+        registry.setRevenueDistributor(REVDIST);
+        protocolAllocator = new CuratorAllocator(registry, address(cdt), address(usdc));
+        registry.setCuratorAllocator(address(protocolAllocator));
         drawTracker = new MockDrawTracker(cdt, usdc);
         ENGINE = address(new MockEngine(address(usdc)));
 
@@ -338,8 +351,8 @@ contract CuratorVaultTest is Test {
 
     function _deposit(address user, uint256 amount) internal returns (uint256 shares) {
         vm.startPrank(user);
-        usdc.approve(address(vault), amount);
-        shares = vault.deposit(amount, user);
+        usdc.approve(address(protocolAllocator), amount);
+        shares = protocolAllocator.allocate(address(vault), amount);
         vm.stopPrank();
     }
 
@@ -686,8 +699,8 @@ contract CuratorVaultTest is Test {
         // Deposit 1000 CDT.
         cdt.mint(ALICE, 1000e18);
         vm.startPrank(ALICE);
-        cdt.approve(address(cVault), 1000e18);
-        cVault.deposit(1000e18, ALICE);
+        cdt.approve(address(protocolAllocator), 1000e18);
+        protocolAllocator.allocate(address(cVault), 1000e18);
         vm.stopPrank();
 
         // Venue yields 100 CDT.
@@ -762,9 +775,9 @@ contract CuratorVaultTest is Test {
         deal(address(cdt), address(vault), 100e18); // drain 200 CDT past the ledger
         usdc.mint(ALICE, 10e18);
         vm.startPrank(ALICE);
-        usdc.approve(address(vault), 10e18);
+        usdc.approve(address(protocolAllocator), 10e18);
         vm.expectRevert(abi.encodeWithSelector(CuratorVault.HeldLedgerMismatch.selector, 100e18, 300e18));
-        vault.deposit(10e18, ALICE);
+        protocolAllocator.allocate(address(vault), 10e18);
         vm.stopPrank();
     }
 
@@ -787,9 +800,9 @@ contract CuratorVaultTest is Test {
         // The next money path detects held(40+10) < tracked(100+10) and reverts.
         usdc.mint(ALICE, 10e18);
         vm.startPrank(ALICE);
-        usdc.approve(address(vault), 10e18);
+        usdc.approve(address(protocolAllocator), 10e18);
         vm.expectRevert(abi.encodeWithSelector(CuratorVault.HeldLedgerMismatch.selector, 50e18, 110e18));
-        vault.deposit(10e18, ALICE);
+        protocolAllocator.allocate(address(vault), 10e18);
         vm.stopPrank();
     }
 

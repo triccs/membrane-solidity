@@ -141,7 +141,7 @@ contract RuleVaultFactoryTest is Test {
 
     /// @dev The split exists purely for EIP-170: the factory must NOT embed a
     ///      second template's init code and must stay under the code cap.
-    function test_Constructor_FactoryStaysUnderEip170() public view {
+    function test_Constructor_FactoryStaysUnderEip170() public {
         // Size pin is production-codegen-specific: coverage instrumentation
         // (--ir-minimum, optimizer off) inflates the factory to ~35k. Skip
         // under the coverage run (COVERAGE exported by scripts/coverage.sh +
@@ -149,6 +149,11 @@ contract RuleVaultFactoryTest is Test {
         if (vm.envOr("COVERAGE", false)) return;
         assertLt(address(factory).code.length, 24_576, "factory exceeds EIP-170");
         assertGt(address(deployer).code.length, 0, "deployer has no code");
+        assertLt(
+            type(RuleVaultFactory).creationCode.length,
+            49_152,
+            "factory initcode exceeds EIP-3860"
+        );
     }
 
     // ================================================================
@@ -351,8 +356,8 @@ contract RuleVaultFactoryTest is Test {
     }
 
     /// @dev BYTE-IDENTICAL: the superset must mint the same `CuratorVault`
-    ///      runtime code (and at the same CREATE2 address) as the base factory
-    ///      would — the "zero behavior change" claim in the contract NatSpec.
+    ///      runtime code as the base factory. Their CREATE2 addresses differ
+    ///      because each factory is the deployer.
     function test_InheritedCuratorPath_IsByteIdenticalToTheBaseFactory() public {
         CuratorVaultFactory base = new CuratorVaultFactory();
         bytes32 salt = keccak256("same-salt");
@@ -363,7 +368,7 @@ contract RuleVaultFactoryTest is Test {
         assertEq(
             keccak256(viaSuperset.code), keccak256(viaBase.code), "template code diverged"
         );
-        // Same init-code hash + same salt ⇒ both factories predict identically.
+        // Each factory's prediction must match its own deployment address.
         assertEq(
             factory.predictCuratorVault(_curatorParams(), salt),
             viaSuperset,

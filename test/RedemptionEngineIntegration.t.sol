@@ -7,6 +7,7 @@ import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 
 import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
 import {CuratorRegistry, IRevDistRevenueRouter} from "../contracts/CuratorRegistry.sol";
+import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
 import {ITransmuterDrawTracker} from "../contracts/interfaces/ITransmuterDrawTracker.sol";
@@ -43,8 +44,9 @@ contract Venue is ERC20 {
     ///      Models a real ERC-4626 lending market under utilization — the ONLY
     ///      way a vault's AUM can legitimately exceed its instant USDC liquidity,
     ///      which is precisely what the redemption slash mechanism defends
-    ///      against. Post-D3-fix `reportedAum == totalAssets`, so under-serve
-    ///      must be constructed from real illiquidity, not a decoupled setAum.
+    ///      against. Lending does not move `trackedAum` either (it is neither an
+    ///      inflow nor an outflow of principal), so under-serve here is built
+    ///      from real illiquidity — there is no AUM setter left to fake it with.
     uint256 public lentOut;
     address internal constant LEND_SINK = address(0x1E4D51);
 
@@ -176,6 +178,7 @@ contract RevDistSink is IRevDistRevenueRouter {
 contract RedemptionEngineIntegrationTest is Test {
     // ---- real contracts under test ----
     CuratorRegistry internal registry;
+    CuratorAllocator internal allocator;
     RedemptionEngine internal engine;
     CuratorVaultFactory internal factory;
     CuratorVault internal vault;
@@ -190,7 +193,10 @@ contract RedemptionEngineIntegrationTest is Test {
     address internal constant OWNER = address(0xA11CE);
     address internal constant GOV = address(0xB0B);
     address internal constant CURATOR = address(0xC0FFEE);
-    address internal constant ALLOCATOR = address(0xA110C);
+    /// @dev The vault's OWN MetaMorpho-style reallocation role. Renamed from
+    ///      `ALLOCATOR` so it cannot be read as the `CuratorAllocator` protocol
+    ///      organ (`allocator` above) — unrelated concepts, same word.
+    address internal constant VAULT_ALLOCATOR = address(0xA110C);
     address internal constant BONDER = address(0xB0FDE);
     address internal constant DEPOSITOR = address(0xD3903);
     address internal constant LENDER = address(0x1E4DE2);
@@ -209,9 +215,14 @@ contract RedemptionEngineIntegrationTest is Test {
         factory = new CuratorVaultFactory();
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
         // Engine needs the registry; registry.initialize needs the engine.
-        engine = new RedemptionEngine(address(registry), address(cdt), address(usdc), address(0x712A));
+        engine = new RedemptionEngine(address(registry), address(cdt), address(usdc), address(draw));
+        // T3/R15: the tracked-AUM ledger's SOLE writer, deployed between the
+        // registry and its initialize exactly as DeployFullSystem does.
+        allocator = new CuratorAllocator(registry, address(cdt), address(usdc));
         vm.startPrank(OWNER);
-        registry.initialize(address(revdist), address(factory), address(engine));
+        registry.initialize(
+            address(revdist), address(factory), address(engine), address(allocator)
+        );
         // Wire the served-asset denom the way DeployFullSystem._wireCurator does:
         // slash revenue keys on it (USDC == the engine's served asset), not the
         // old undeliverable bytes32("CDT") key.
@@ -237,7 +248,7 @@ contract RedemptionEngineIntegrationTest is Test {
         venue = new Venue(IERC20(address(usdc)));
         vm.startPrank(OWNER);
         vault.setCurator(CURATOR);
-        vault.setIsAllocator(ALLOCATOR, true);
+        vault.setIsAllocator(VAULT_ALLOCATOR, true);
         vm.stopPrank();
         vm.prank(CURATOR);
         vault.submitCap(address(venue), 100_000_000e18); // raise 0 -> timelocked
@@ -245,7 +256,7 @@ contract RedemptionEngineIntegrationTest is Test {
         vault.acceptCap(address(venue));
         address[] memory q = new address[](1);
         q[0] = address(venue);
-        vm.prank(ALLOCATOR);
+        vm.prank(VAULT_ALLOCATOR);
         vault.setSupplyQueue(q);
 
         // List + bond the vault in the real registry (permissionless list;
@@ -264,7 +275,21 @@ contract RedemptionEngineIntegrationTest is Test {
 
     // ---------------- helpers ----------------
 
-    function _deposit(uint256 amount) internal returns (uint256 shares) {
+    /// @dev Route capital in through the ORGAN. Tracked AUM is written only by
+    ///      `CuratorAllocator`, so this — not `vault.deposit` — is the funding
+    ///      path that earns a vault a place on the redemption ladder. The
+    ///      allocator ends up holding the shares (CuratorVault shares are
+    ///      non-transferable), booking DEPOSITOR's claim in its own ledger.
+    function _allocate(uint256 amount) internal returns (uint256 shares) {
+        vm.startPrank(DEPOSITOR);
+        usdc.approve(address(allocator), amount);
+        shares = allocator.allocate(address(vault), amount);
+        vm.stopPrank();
+    }
+
+    /// @dev A DIRECT deposit — deliberately bypassing the organ. Used only to
+    ///      pin the containment rule (un-routed capital earns no tracked AUM).
+    function _depositDirect(uint256 amount) internal returns (uint256 shares) {
         vm.startPrank(DEPOSITOR);
         usdc.approve(address(vault), amount);
         shares = vault.deposit(amount, DEPOSITOR);
@@ -302,12 +327,19 @@ contract RedemptionEngineIntegrationTest is Test {
     // ================================================================
 
     function test_RealRedemption_ServesUsdcAndBuffersCdt() public {
-        // Deposit 1,000 USDC — routed into the venue by the supply walk.
-        uint256 shares = _deposit(1_000e18);
+        // Route 1,000 USDC in through the organ — on into the venue by the
+        // supply walk.
+        uint256 shares = _allocate(1_000e18);
         assertGt(shares, 0);
+        // The ORGAN custodies the shares; DEPOSITOR's claim on them is the
+        // allocator's book. Non-transferable shares make this forced, not a
+        // choice.
         assertEq(vault.balanceOf(DEPOSITOR), shares);
-        // AUM is self-reported on deposit (D3 fix) — no manual setAum needed.
-        assertEq(registry.reportedAum(address(vault)), 1_000e18, "AUM synced on deposit");
+        assertEq(allocator.shareOf(DEPOSITOR, address(vault)), shares);
+        // Principal is credited to the tracked ledger by the allocator, in the
+        // same transaction it moved the money (D3 + T3) — no manual admin call
+        // anywhere.
+        assertEq(registry.trackedAum(address(vault)), 1_000e18, "principal credited on allocation");
 
         // Land the vault in a real (nonzero) realized-payment bucket.
         _recordRealPayment(200e18, 1e17 /*10%*/);
@@ -336,46 +368,61 @@ contract RedemptionEngineIntegrationTest is Test {
         assertEq(vault.cdtBufferLedger() - bufBefore, 400e18, "cdtBufferLedger credited 1:1");
         assertEq(cdt.balanceOf(address(vault)), vault.cdtBufferLedger(), "real CDT backs the buffer ledger");
 
-        // Position NOT closed (HP-3, in-place swap): depositor shares intact,
-        // total supply unchanged.
+        // Position NOT closed (HP-3, in-place swap): the depositor's claim is
+        // intact (held by the organ), total supply unchanged.
         assertEq(vault.balanceOf(DEPOSITOR), shares, "depositor shares intact");
+        assertEq(allocator.shareOf(DEPOSITOR, address(vault)), shares, "claim intact");
         assertEq(vault.totalSupply(), totalSupplyBefore, "no shares burned");
 
         // The _checkHeldLedgers tripwire held (redemption did not revert) — and a
-        // fresh deposit still passes it, proving ledgers stayed consistent.
-        _deposit(10e18);
+        // fresh allocation still passes it, proving ledgers stayed consistent.
+        _allocate(10e18);
 
         // No slash on a full serve.
         assertEq(revdist.callCount(), 0, "no slash routed on a full serve");
     }
 
     // ================================================================
-    // D3 — INSTANCE REGRESSION (bug-to-hardening N1): a funded vault serves a
-    // real redemption WITHOUT any manual registry.setAum. The vault must report
-    // its OWN AUM on deposit. Pre-fix (CuratorVault never called setAum)
-    // reportedAum stays 0, RedemptionEngine._walk skips the vault
+    // D3 — INSTANCE REGRESSION (bug-to-hardening N1), RE-AIMED BY THE ORGAN
+    // RULE: a funded vault serves a real redemption with NO manual registry
+    // call of any kind. Pre-fix (nothing ever touched the registry's AUM
+    // surface) tracked AUM stays 0, RedemptionEngine._walk skips the vault
     // (`if (totalAum == 0) continue;`, RedemptionEngine.sol:245) and served==0
     // while the redeemer's CDT is still pulled into a claim — a silent no-op
-    // that takes user funds. NOTE: this deliberately does NOT call `_setAum`
-    // (the helper above pranks as the vault); pranking setAum is the
-    // mock-tautology that hid D3 from G7a. The load-bearing assertion is a REAL
-    // USDC balance delta for the redeemer, not an emit.
+    // that takes user funds.
+    //
+    // WHAT CHANGED, STATED PLAINLY. The original wording of this test was "the
+    // VAULT must credit its own inflow on deposit". That is now false, and
+    // deliberately so: a vault that authors its own denominator is the R15
+    // defect, so `CuratorVault` reports nothing and a bare `vault.deposit()`
+    // credits ZERO (pinned directly below in
+    // `test_UnroutedDepositEarnsNoTrackedAum`). The D3 property that survives —
+    // and it is the one D3 was actually about — is that funding the vault
+    // through the PRODUCTION path files the flow with NO human in the loop.
+    // There is still no admin AUM entrypoint to prank (T3 deleted the setter,
+    // and the organ rule deleted the vault's push), so the fixture-side
+    // mock-tautology that hid D3 from G7a stays permanently closed. The
+    // load-bearing assertion is a REAL USDC balance delta for the redeemer.
     // ================================================================
 
-    function test_D3_DepositSyncsAum_RedemptionServesWithoutManualSetAum() public {
+    function test_D3_AllocationCreditsAum_RedemptionServesWithoutManualCall() public {
         uint256 lenderUsdcBefore = usdc.balanceOf(LENDER);
 
-        // Fund the vault via a plain deposit — the fix makes deposit self-report
-        // AUM to the registry. No _setAum, no _recordRealPayment.
-        _deposit(1_000e18);
+        // Fund the vault the production way — the allocator credits the tracked
+        // ledger itself. No admin call, no _recordRealPayment.
+        _allocate(1_000e18);
 
-        // The vault reported its own AUM on deposit (the D3 fix).
+        // The allocation credited exactly the principal it pulled in.
         assertEq(
-            registry.reportedAum(address(vault)),
-            vault.totalAssets(),
-            "vault self-reported AUM on deposit"
+            registry.trackedAum(address(vault)),
+            1_000e18,
+            "allocation credited the principal it pulled in"
         );
-        assertGt(registry.reportedAum(address(vault)), 0, "reportedAum nonzero after funding");
+        assertEq(registry.trackedInflow(address(vault)), 1_000e18, "gross inflow == allocation");
+        assertEq(registry.trackedOutflow(address(vault)), 0, "nothing has left yet");
+        // The D3 point that still holds: the walk can SEE this vault with no
+        // manual intervention.
+        assertGt(registry.trackedAum(address(vault)), 0, "tracked AUM nonzero after funding");
 
         // Refresh the settled bucket membership the walk reads (harmless).
         registry.pokeRank(address(vault));
@@ -394,38 +441,158 @@ contract RedemptionEngineIntegrationTest is Test {
     }
 
     // ================================================================
-    // D3 — CLASS DETECTOR (bug-to-hardening N1): the vault MUST keep
-    // registry.reportedAum in sync with its own totalAssets at EVERY point AUM
-    // materially changes — deposit, withdraw, settleProtocolPayment. This is the
-    // mechanical category check: it catches any money path that mutates
-    // totalAssets without reporting it, not just the one deposit occurrence.
+    // THE CONTAINMENT RULE, pinned. Capital that did not enter through the
+    // organ earns the vault NOTHING — not a partial credit, not an eventual
+    // one. This is the deliberate cost of the organ design and the property
+    // most likely to be "fixed" by a future contributor who reads a zero
+    // denominator as a bug, so it gets its own test rather than a comment.
+    //
+    // The error direction is what makes it safe: un-routed capital UNDER-states
+    // the denominator, and an under-stated denominator with no payments leaves
+    // the vault at bucket 0 — redeemed FIRST. Unmeasured capital gets the worst
+    // rung, never the best.
     // ================================================================
 
-    function test_D3_ReportedAumTracksTotalAssetsAcrossMutations() public {
-        // (1) deposit
-        _deposit(1_000e18);
-        assertEq(
-            registry.reportedAum(address(vault)),
-            vault.totalAssets(),
-            "AUM synced after deposit"
-        );
-
-        // (2) withdraw
+    function test_DirectDepositFailsClosed_NoUntrackedCoverage() public {
         vm.startPrank(DEPOSITOR);
-        vault.withdraw(300e18, DEPOSITOR, DEPOSITOR);
+        usdc.approve(address(vault), 1_000e18);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                CuratorVault.DepositMustUseCuratorAllocator.selector, DEPOSITOR
+            )
+        );
+        vault.deposit(1_000e18, DEPOSITOR);
         vm.stopPrank();
+
+        assertEq(vault.balanceOf(DEPOSITOR), 0, "no shares minted outside allocator");
+        assertEq(vault.coverageOf(DEPOSITOR), 0, "no untracked coverage admitted");
+        assertEq(registry.trackedAum(address(vault)), 0, "no untracked AUM admitted");
+    }
+
+    // ================================================================
+    // D3 — CLASS DETECTOR (bug-to-hardening N1), RE-AIMED BY T3/R15 AND AGAIN
+    // BY THE ORGAN RULE.
+    //
+    // The ORIGINAL detector asserted `reportedAum == vault.totalAssets()` at
+    // every mutation. That equality WAS the R15 defect: it made the ranking
+    // denominator a function of `totalAssets()`, which sums VENUE MARKS.
+    //
+    // Its SUCCESSOR asserted that every vault money path files its own flow
+    // (deposit credits, withdraw debits, settle debits). That is false now, and
+    // the reason is the point of the rework: a vault does not write this ledger
+    // at all. So the detector is re-aimed a second time, to the invariant the
+    // organ ledger actually promises:
+    //
+    //   trackedAum == Σ principal the ALLOCATOR routed in
+    //               − Σ principal the ALLOCATOR routed out,
+    //   and NOTHING ELSE MOVES IT — not a venue mark, not a fee settlement,
+    //   not a direct deposit, not a venue lending its book out.
+    //
+    // The breadth is unchanged: it still walks a mark-only path (venue yield)
+    // and a real-outflow path (settleProtocolPayment). What changed is the
+    // expected answer on the second one. A fee settlement genuinely moves
+    // assets out of the vault and the ledger does NOT follow it — which
+    // OVER-states tracked AUM by the fee. That direction is deliberate and
+    // safe: a larger denominator LOWERS realizedRate, which moves the vault
+    // toward being redeemed EARLIER, so the measurement error lands on the
+    // vault's own cost side (the same discipline as the CS-1 coverage `min()`).
+    // The opposite convention — debiting fee outflows — would let a vault
+    // shrink its own denominator by settling, which is the R15 direction
+    // re-entered through the fee path.
+    //
+    // This still catches the D3 class ("the ledger and the money can drift
+    // apart"), just against the correct definition of the ledger: any path that
+    // writes tracked AUM without the allocator having moved capital, or an
+    // allocator route that fails to write it, breaks one of these assertions.
+    // ================================================================
+
+    function test_D3_TrackedAumTracksRoutedPrincipalOnly() public {
+        // (1) allocate — principal routed in by the organ.
+        _allocate(1_000e18);
+        assertEq(registry.trackedAum(address(vault)), 1_000e18, "allocation credited");
+        assertEq(registry.trackedInflow(address(vault)), 1_000e18, "gross inflow");
+        assertEq(registry.trackedOutflow(address(vault)), 0, "no outflow yet");
+
+        // (2) unwind ~30% — principal routed back out by the organ. The debit is
+        //     read from the allocator's OWN principal book rather than hardcoded,
+        //     so the assertion tests the mirror (ledger == routed principal)
+        //     instead of re-deriving the pro-rata arithmetic that produced it.
+        uint256 held = allocator.shareOf(DEPOSITOR, address(vault));
+        vm.prank(DEPOSITOR);
+        uint256 assetsOut = allocator.unwind(address(vault), (held * 3) / 10);
+
+        uint256 principalLeft = allocator.principalOf(DEPOSITOR, address(vault));
+        uint256 principalOut = 1_000e18 - principalLeft;
+        assertGt(principalOut, 0, "unwind debited real principal");
+        assertEq(registry.trackedAum(address(vault)), principalLeft, "unwind debited");
+        assertEq(registry.trackedOutflow(address(vault)), principalOut, "gross outflow");
         assertEq(
-            registry.reportedAum(address(vault)),
-            vault.totalAssets(),
-            "AUM synced after withdraw"
+            registry.trackedAum(address(vault)),
+            allocator.principalOf(DEPOSITOR, address(vault)),
+            "registry ledger mirrors the organ's routed-principal book"
+        );
+        // NAV fell by exactly what left. Tolerance of 2 wei, not 0: the exit is
+        // now expressed in SHARES (the organ's unit) rather than in an exact
+        // asset amount, so it carries one extra shares->assets conversion
+        // through the venue. The claim being made is "only principal moved",
+        // not "the ERC-4626 rounding is zero".
+        assertApproxEqAbs(
+            vault.totalAssets(), 1_000e18 - assetsOut, 2, "NAV agrees while only principal has moved"
         );
 
-        // (3) harvest / settleProtocolPayment
-        _recordRealPayment(200e18, 1e17 /*10%*/);
+        uint256 aumAfterUnwind = registry.trackedAum(address(vault));
+        uint256 navAfterUnwind = vault.totalAssets();
+
+        // (3) VENUE YIELD ALONE — a MARK, not a flow. This is the R15 assertion:
+        //     totalAssets rises, the ledger must not. Under the old
+        //     `reportedAum == totalAssets` rule this step was impossible to
+        //     express, because the mark WAS the reported number.
+        vm.prank(address(vault));
+        registry.declareRate(address(vault), 1e17 /*10%*/);
+        usdc.mint(address(this), 200e18);
+        usdc.approve(address(venue), 200e18);
+        venue.accrueYield(200e18);
+
+        assertApproxEqAbs(
+            vault.totalAssets(), navAfterUnwind + 200e18, 2, "venue mark lifted NAV"
+        );
         assertEq(
-            registry.reportedAum(address(vault)),
+            registry.trackedAum(address(vault)), aumAfterUnwind, "yield did NOT move tracked AUM"
+        );
+        assertLt(
+            registry.trackedAum(address(vault)),
             vault.totalAssets(),
-            "AUM synced after settleProtocolPayment"
+            "tracked AUM is principal, not NAV - the two are DECOUPLED by design"
+        );
+
+        // (4) settleProtocolPayment — a real outflow of ASSETS that is NOT a
+        //     routed-principal outflow. The protocol leg leaves as CDT via the
+        //     transmute seam and the curator leg as the deposit asset; neither
+        //     went through the allocator, so neither may touch the ledger.
+        uint256 navBefore = vault.totalAssets();
+        uint256 aumBefore = registry.trackedAum(address(vault));
+        uint256 outflowBefore = registry.trackedOutflow(address(vault));
+
+        vault.settleProtocolPayment();
+
+        uint256 assetsThatLeft = navBefore - vault.totalAssets();
+        assertGt(assetsThatLeft, 0, "settle actually paid something out");
+        assertEq(
+            registry.trackedOutflow(address(vault)),
+            outflowBefore,
+            "settle is not a routed outflow - the vault cannot debit the ledger"
+        );
+        assertEq(
+            registry.trackedAum(address(vault)),
+            aumBefore,
+            "tracked AUM unmoved by a fee settlement (over-states, the SAFE direction)"
+        );
+
+        // The ledger identity holds across all four steps.
+        assertEq(
+            registry.trackedInflow(address(vault)) - registry.trackedOutflow(address(vault)),
+            registry.trackedAum(address(vault)),
+            "inflow - outflow == trackedAum"
         );
     }
 
@@ -434,13 +601,15 @@ contract RedemptionEngineIntegrationTest is Test {
     // ================================================================
 
     function test_RealRedemption_UnderServeSlashesToRevenueDistributor() public {
-        // REAL under-serve (post-D3-fix): the vault genuinely has 1,000 AUM
-        // (deposited, self-reported on deposit) but the venue lent out 800, so
-        // only 200 USDC is instantly serveable. reportedAum == totalAssets (the
-        // fix's invariant) — the shortfall is real illiquidity, NOT a faked AUM.
-        _deposit(1_000e18);
+        // REAL under-serve: the vault genuinely has 1,000 of tracked principal
+        // (routed in by the organ, credited on the same line the money moved)
+        // but the venue lent out 800, so only 200 USDC is instantly serveable.
+        // Lending is neither an inflow nor an outflow, so the ledger is
+        // untouched — the shortfall is real illiquidity, and with the AUM setter
+        // deleted and the vault's self-report deleted it CANNOT be faked.
+        _allocate(1_000e18);
         venue.lend(800e18);
-        assertEq(registry.reportedAum(address(vault)), 1_000e18, "AUM = real deposited capital");
+        assertEq(registry.trackedAum(address(vault)), 1_000e18, "AUM = real deposited capital");
         assertEq(vault.totalAssets(), 1_000e18, "NAV unchanged by venue utilization");
         assertEq(vault.instantLiquidity(), 200e18, "only 200 USDC instantly serveable");
         registry.pokeRank(address(vault));
@@ -481,11 +650,12 @@ contract RedemptionEngineIntegrationTest is Test {
 
     function test_RealRedemption_SlashCappedAtTenPercentOfBond() public {
         // Huge REAL AUM, tiny instant liquidity, tiny bond => the shortfall
-        // dwarfs the 10% slash cap. Deposit 1,000,000 (self-reported on deposit)
-        // then lend out all but 1 USDC of instant liquidity.
-        _deposit(1_000_000e18);
-        venue.lend(999_999e18); // 1 USDC serveable; setUp bond=100k => cap = 10k
-        assertEq(registry.reportedAum(address(vault)), 1_000_000e18, "real 1M AUM");
+        // dwarfs the 10% slash cap. Route 500,000 in through the organ
+        // (credited on allocation) then lend out all but 1 USDC of instant
+        // liquidity.
+        _allocate(500_000e18);
+        venue.lend(499_999e18); // 1 USDC serveable; setUp bond=100k => cap = 10k
+        assertEq(registry.trackedAum(address(vault)), 500_000e18, "real 500k AUM");
 
         registry.pokeRank(address(vault));
         uint256 bondBefore = registry.bondOf(address(vault));

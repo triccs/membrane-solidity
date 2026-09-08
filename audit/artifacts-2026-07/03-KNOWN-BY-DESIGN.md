@@ -138,16 +138,28 @@ extended for it (PORT-ONLY per docs/W2-SCAFFOLD.md N4). Entries below in the
   CDT buffer, in-place `serveRedemption` swap. → Source: HP-3/11/30/34/38c; CURATOR-LAYER-MAPPING adopted
   shapes.
 
-- **`CuratorVaultFactory` is a bare CREATE2 factory that deploys `new CuratorVault` directly — it does
+- **`CuratorVaultFactory` is a CREATE2 factory backed by an immutable init-code store — it does
   NOT mint proxies and does NOT run the funded conformance probe that `DeploymentVaultFactory` runs.**
   → `CuratorVault` is CONSTRUCTOR-based and fully immutable (no `initialize`, no proxy, no UUPS/clone,
-  no upgrade path); CREATE2 fixes the creation bytecode so every instance is byte-identical to the
-  audited template. There is no post-deploy state to probe, so constructor-immutability + the template
+  no upgrade path). Added 2026-09-08: the factory constructor creates a runtime container whose bytes
+  exactly equal `type(CuratorVault).creationCode`; deployment copies those bytes, appends constructor
+  args, and executes CREATE2 from the factory itself. This removes template initcode from the factory
+  runtime without changing deterministic addresses or deployed vault code. There is no post-deploy
+  state to probe, so constructor-immutability + the template
   audit cover what the DeploymentVault probe covers for its *upgradeable proxies*. `isFactoryVault` is a
   deliberate ALIAS of `isCuratorVault` so `CuratorRegistry`'s committed `IFactoryView` gate points at
   THIS factory (curator vaults are constructor-based; the clone/UUPS `DeploymentVaultFactory` shape does
   not fit — scaffold-consistent resolution, docs/W2-SCAFFOLD.md M2). Do NOT flag the "missing probe" or
   the alias as an inconsistency with `DeploymentVaultFactory`. → Source: HP-52 template model; W2-SCAFFOLD.
+
+- **`CuratorAllocator` and registry `trackedAum` have no Rust analogue (added 2026-09-08).** → PORT-ONLY
+  owner T3/T18 routing: all counted curator capital enters through the immutable allocator, while
+  nontransferable vault shares remain owned by the actual user for coverage and recall. The allocator
+  measures only canonical CDT/paired-asset flows; ordinary exits and LE recalls atomically debit the
+  conservative principal cost basis and registry AUM. Direct CuratorVault deposits fail closed, and
+  recall-side registry debit is O(1), leaving discovery caches dirty until a permissionless refresh.
+  Do NOT flag the extra organ, direct-deposit restriction, or last-settled cache as parity drift.
+  → Source: `specs/CAPITAL_LOSS_SURFACE.md` HP-A21; `specs/SPEC_MAP.md` CV.port.tracked_aum.
 
 - **`Cdp.avoidanceRateSource` / `IAvoidanceRateSource` is a settable seam that is unwired
   (`address(0)`) and falls back to the config base rate; and W1 DELETED the CreditPriceController +

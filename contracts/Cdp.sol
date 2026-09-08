@@ -16,6 +16,7 @@ import {DecimalNormalizer} from "./lib/DecimalNormalizer.sol";
 import {Collateral} from "./Collateral.sol";
 import {Debt} from "./Debt.sol";
 import {SystemDiscounts} from "./SystemDiscounts.sol";
+import {IPointsDebtSource, IPointsAwardable, PointsSystem} from "./PointsSystem.sol";
 // Oracle is imported indirectly via the IOracleMin interface above; the
 // concrete `Oracle` contract conforms to IOracleMin in production. We
 // avoid the direct dependency to keep the test surface mock-friendly.
@@ -156,6 +157,12 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
     /// @notice cdp.qnt:35 — per-user position cap.
     uint256 public constant MAX_POSITIONS_AMOUNT = 9;
+
+    /// @notice Per-position collateral-asset cap (owner ruling 2026-08-19).
+    ///         Previously UNBOUNDED — `collateral_assets` grew by unchecked
+    ///         push, so every per-asset loop (`_resolvePrices`, accrual,
+    ///         the points volatility check) inherited unbounded iteration.
+    uint256 public constant MAX_COLLATERAL_ASSETS = 9;
 
     /// @notice cdp.qnt:36 — per-position affiliate cap.
     uint256 public constant AFFILIATE_LIMIT_PER_POS = 3;
@@ -445,6 +452,12 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         up the full Uniswap V3 stack.
     IOracleMin public oracle;
 
+    /// @notice PointsSystem debt-action hook (volatility-window borrower
+    ///         weight). address(0) = points not wired; every hook call is
+    ///         skipped, nothing else changes. One-shot wired via
+    ///         `setPointsSystem` — launch wiring only, immutable after.
+    address public pointsSystem;
+
     /// @notice Per-denom ERC20 mapping for collateral pull/push.
     /// @dev    Tokenfactory denom-keyed transfers on CosmWasm map to
     ///         per-asset ERC20s on EVM. Owner registers each denom → ERC20
@@ -698,6 +711,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     error SellWallSlippage(uint256 received, uint256 minOut);
     error PositionNotFound(uint256 positionId);
     error TooManyPositions();
+    error TooManyCollateralAssets(uint256 limit);
     error EmptyFunds();
     error AssetNotInBasket(bytes32 denom);
     error NotPositionOwner();
@@ -811,6 +825,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     event CollateralRateAlignmentChecked(bytes32 asset);
     event AffiliateAdded(uint256 indexed positionId, address indexed affiliate, uint256 fee);
     event OracleUpdated(address indexed previous, address indexed current);
+    event PointsSystemWired(address indexed pointsSystem);
+    event PointsHookFailed(uint256 indexed positionId);
+    event AffiliateFeePaid(uint256 indexed positionId, address indexed affiliate, uint256 amount);
     event AssetTokenUpdated(bytes32 indexed denom, address indexed previous, address indexed current);
     event RatesConfigUpdated(uint256 baseRate, uint256 maxRate, uint256 minRate);
     event AvoidanceRateSourceSet(address indexed source);
@@ -994,6 +1011,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         _initialized = true;
         emit OracleUpdated(prevOracle, oracle_);
         emit Initialized(msg.sender);
+    }
+
+    /// @notice One-shot wiring of the PointsSystem debt-action hook.
+    ///         Launch-only: reverts once set, so post-renounce the points
+    ///         wiring is frozen like the rest of the organ graph.
+    function setPointsSystem(address pointsSystem_) external onlyOwner {
+        if (pointsSystem != address(0)) revert AlreadyInitialized();
+        if (pointsSystem_ == address(0)) revert ZeroAddress();
+        pointsSystem = pointsSystem_;
+        emit PointsSystemWired(pointsSystem_);
     }
 
     /// @notice Register the ERC20 for a Tokenfactory denom. Owner-only.
@@ -1416,6 +1443,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             // Merge into stored collateral list (Quint merge_fund).
             uint256 idx = _findStoredCassetIdx(p, f.denom);
             if (idx == type(uint256).max) {
+                if (p.collateral_assets.length >= MAX_COLLATERAL_ASSETS) {
+                    revert TooManyCollateralAssets(MAX_COLLATERAL_ASSETS);
+                }
                 p.collateral_assets.push(
                     CdpInternal.CAsset({
                         asset_denom: f.denom,
@@ -1689,6 +1719,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // Rust `positions.rs:1465`: `accrue(position)` first so the new
         // segment's rate snapshot reflects current adaptive state.
         _accruePosition(p);
+        // Points hook — same pre-mutation insertion as the 3-arg overload.
+        _notifyPoints(p, positionId, CdpInternal.totalPositionDebt(_loadMemPosition(p)));
         // [/STEP 5]
 
         // [STEP 6: compute the segment's rate snapshot + append to the pool.]
@@ -1804,6 +1836,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [STEP 1: accrue then snapshot]
         _accruePosition(p);
         uint256 currentDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
+        // Points hook — Rust `check_volatile_window_and_update` at
+        // `positions.rs:701`: after accrue, BEFORE this repay's own debt
+        // change, so the window snapshot cannot include this action.
+        _notifyPoints(p, positionId, currentDebt);
         // H3: snapshot the position's per-duration fixed totals AFTER accrual
         // (which already released caps for any naturally-expired segments) so we
         // can release the caps for whatever this repay pops early.
@@ -3780,8 +3816,68 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         if (msg.sender != address(this)) revert NotSelf();
         StoredPosition storage p = _positions[positionId];
         IERC20 cdt = IERC20(address(debtContract.cdt()));
-        Tokenfactory.send(cdt, address(revenueDistributor), amount);
-        _attributeRevenueByCollateral(p, amount);
+
+        // Affiliate carve (owner ruling 2026-08-20: borrower affiliates are
+        // PAID + POINTED; the port had left `_affiliations` as dead
+        // bookkeeping while Rust paid on repay out of the revenue slice —
+        // `credit_burn_rev_msg` → `split_affiliate_fee`,
+        // positions.rs:3694-3849). Each registered row takes its own fee
+        // rate of the interest slice; the TOTAL is clamped to
+        // `affiliateFeeMax` in registration order (PORT SIMPLIFICATION of
+        // Rust's time-vintage split, matching LtvDisco's equal-split
+        // precedent). Runs inside this self-call's try/catch, so a failure
+        // rolls the whole forward back to the burn path — liveness
+        // unchanged. Points are best-effort per the house pattern.
+        uint256 residual = amount;
+        {
+            AffiliateData[] storage affs = _affiliations[positionId];
+            uint256 n = affs.length;
+            if (n > 0) {
+                uint256 capLeft =
+                    MembraneMath.mulRatio(amount, affiliateFeeMax, MembraneConstants.DECIMAL_FRACTIONAL);
+                address ps = pointsSystem;
+                for (uint256 i = 0; i < n && capLeft > 0; ++i) {
+                    uint256 cut = MembraneMath.mulRatio(
+                        amount, affs[i].fee, MembraneConstants.DECIMAL_FRACTIONAL
+                    );
+                    if (cut > capLeft) cut = capLeft;
+                    if (cut == 0) continue;
+                    capLeft -= cut;
+                    address aff = affs[i].affiliate;
+                    // Fee-sacrifice (owner design 2026-08-20): pay (1 - r)
+                    // of the cut; the sacrificed share is simply NOT carved
+                    // and rides the residual to the RevenueDistributor —
+                    // protocol revenue is the "boost others' yield" leg
+                    // here. Points award stays on the FULL cut; the
+                    // multiplier is applied inside the PointsSystem.
+                    uint256 payout = cut;
+                    if (ps != address(0)) {
+                        uint256 r = IPointsAwardable(ps).sacrificeRatioWad(
+                            aff, PointsSystem.Class.Borrower
+                        );
+                        if (r > 0) {
+                            payout = cut
+                                - MembraneMath.mulRatio(
+                                    cut, r, MembraneConstants.DECIMAL_FRACTIONAL
+                                );
+                        }
+                    }
+                    if (payout > 0) {
+                        residual -= payout;
+                        Tokenfactory.send(cdt, aff, payout);
+                    }
+                    emit AffiliateFeePaid(positionId, aff, payout);
+                    if (ps != address(0)) {
+                        try IPointsAwardable(ps).awardAffiliateFee(
+                            aff, cut, PointsSystem.Class.Borrower
+                        ) {} catch {}
+                    }
+                }
+            }
+        }
+
+        Tokenfactory.send(cdt, address(revenueDistributor), residual);
+        _attributeRevenueByCollateral(p, residual);
     }
 
     /// @notice Split `amount` of collected interest revenue across the
@@ -4625,6 +4721,32 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @dev    Reverts with `OracleNotSet` if `oracle == address(0)`.
     ///         Reverts via the oracle's `whenPriceSafe(asset)` modifier
     ///         on any unsafe price.
+    /// @notice Points-hook forwarder — the Rust
+    ///         `check_volatile_window_and_update` call sites
+    ///         (`positions.rs:701`, `:1483`) map to this. Callers run it
+    ///         AFTER `_accruePosition` and BEFORE their own debt mutation,
+    ///         passing the pre-action total debt — that ordering is what
+    ///         makes borrow-then-repay inside one window net to zero weight.
+    /// @dev    Best-effort: a points/tracker failure must never brick a
+    ///         repay or a borrow (house pattern: LtvDisco's
+    ///         `PointsCreditFailed`). Loop bounded by
+    ///         MAX_COLLATERAL_ASSETS = 9.
+    function _notifyPoints(StoredPosition storage p, uint256 positionId, uint256 totalDebt)
+        private
+    {
+        address ps = pointsSystem;
+        if (ps == address(0)) return;
+        uint256 n = p.collateral_assets.length;
+        bytes32[] memory denoms = new bytes32[](n);
+        for (uint256 i = 0; i < n; ++i) {
+            denoms[i] = p.collateral_assets[i].asset_denom;
+        }
+        try IPointsDebtSource(ps).onDebtAction(positionId, p.owner, totalDebt, denoms) {}
+        catch {
+            emit PointsHookFailed(positionId);
+        }
+    }
+
     function _resolvePrices(StoredPosition storage p)
         internal
         view

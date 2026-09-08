@@ -7,6 +7,8 @@ import {FrontendLens} from "../contracts/lens/FrontendLens.sol";
 import {Collateral} from "../contracts/Collateral.sol";
 import {Auction} from "../contracts/Auction.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
+import {LtvDisco} from "../contracts/LtvDisco.sol";
+import {PointsSystem} from "../contracts/PointsSystem.sol";
 
 /// @title  MockCdp
 /// @notice Minimal stand-in for `contracts/Cdp.sol`, replicating ONLY the
@@ -276,5 +278,178 @@ contract FrontendLensTest is Test {
 
         FrontendLens.LiveAuction[] memory live = lens.liveFeeAuctions();
         assertEq(live.length, 0);
+    }
+}
+
+/// @title  LensDiscoPoints
+/// @notice Points stand-in for `previewClaimRevenue` exactness tests. The lens
+///         reads `sacrificeRatioWad(user,class)` via a HARD view call; the real
+///         claim also fires the best-effort award hooks (no-ops here so they
+///         never revert). Mirrors `MockDiscoPoints` in test/LtvDisco.t.sol.
+contract LensDiscoPoints {
+    mapping(address => mapping(PointsSystem.Class => uint256)) public sacrificeRatioWad;
+
+    function setSacrifice(address user, PointsSystem.Class class_, uint256 r) external {
+        sacrificeRatioWad[user][class_] = r;
+    }
+
+    function awardLenderRevenue(address, uint256) external {}
+    function awardAffiliateFee(address, uint256, PointsSystem.Class) external {}
+}
+
+/// @title  FrontendLensClaimPreviewTest
+/// @notice GAP 1 — `previewClaimRevenue` is a byte-faithful dry-run of the real
+///         `LtvDisco.claimRevenueForUser`. The decisive assertions stand up a
+///         real LtvDisco + points, accrue revenue, set affiliate/depositor
+///         fee-sacrifice ratios, PREVIEW, then execute the REAL claim and assert
+///         every returned component equals the actual transfer / pool delta to
+///         the wei (rich scenario + the r=0 identity path).
+contract FrontendLensClaimPreviewTest is Test {
+    FrontendLens internal lens;
+    LtvDisco internal disco;
+    LensDiscoPoints internal points;
+    MembraneToken internal mbrn;
+    MembraneToken internal cdt;
+
+    address internal constant OWNER = address(0xA11CE);
+    address internal constant GOV = address(0xB0B);
+    address internal constant ALICE = address(0xA1);
+    address internal constant MANAGER = address(0xCAFE);
+    address internal constant AFF = address(0xA5501);
+    address internal constant REVDIST = address(0xDEC);
+
+    bytes32 internal constant ATOM = bytes32("uatom");
+
+    function setUp() public {
+        mbrn = new MembraneToken("MBRN", "MBRN", OWNER);
+        cdt = new MembraneToken("CDT", "CDT", OWNER);
+        points = new LensDiscoPoints();
+
+        LtvDisco.Config memory cfg = LtvDisco.Config({
+            minimumDeposit: 1e18,
+            unstakingPeriod: 14 days,
+            unstakeExecutionWindow: 2 days,
+            ltvSwitchingPeriod: 14 days,
+            ltvSwitchingExecutionWindow: 2 days,
+            managerFeeChangePeriod: 14 days,
+            managerFeeChangeExecutionWindow: 2 days,
+            affiliateFee: 1e16, // 1%
+            maxManagementFee: 25e16
+        });
+        disco = new LtvDisco(OWNER, GOV, IERC20(address(mbrn)), IERC20(address(cdt)), cfg);
+
+        vm.startPrank(OWNER);
+        address[] memory emptyQuotes;
+        disco.initialize(
+            address(0), // acquisition (unused on the claim path)
+            address(0), // auction
+            address(0), // cdp
+            address(0), // collateralStream1
+            address(0), // emissionsVoting
+            address(0), // liquidationEngine
+            address(0), // oracleStream1
+            address(points), // pointsSystem — WIRED
+            emptyQuotes,
+            REVDIST, // revenueDistributor
+            address(0),
+            address(0)
+        );
+
+        bytes32 minter = mbrn.MINTER_ROLE();
+        mbrn.grantRole(minter, OWNER);
+        mbrn.mint(ALICE, 1_000_000e18);
+
+        bytes32 cdtMinter = cdt.MINTER_ROLE();
+        cdt.grantRole(cdtMinter, OWNER);
+        cdt.mint(REVDIST, 1_000_000e18);
+        vm.stopPrank();
+
+        vm.prank(ALICE);
+        mbrn.approve(address(disco), type(uint256).max);
+        vm.prank(REVDIST);
+        cdt.approve(address(disco), type(uint256).max);
+
+        // The claim/redeem previews take their target as a parameter, so the
+        // lens's collateral/cdp/auction immutables are irrelevant here.
+        lens = new FrontendLens(address(0), address(0), address(0));
+    }
+
+    /// @notice Rich scenario: affiliate 50% sacrifice, depositor 20% — preview
+    ///         matches the real claim's transfers + pool delta to the wei, and
+    ///         satisfies the conservation identity.
+    function test_previewClaimRevenue_matchesRealClaim_allSacrifices() public {
+        vm.prank(ALICE);
+        disco.submitDeposit(ATOM, 0, 100e18, address(0), address(0));
+        vm.prank(ALICE);
+        disco.setAffiliate(ALICE, AFF, bytes32("ref"));
+
+        points.setSacrifice(AFF, PointsSystem.Class.Lender, 5e17); // 50%
+        points.setSacrifice(ALICE, PointsSystem.Class.Lender, 2e17); // 20%
+
+        vm.prank(REVDIST);
+        disco.addRevenue(ATOM, 10e18);
+
+        (uint256 grossShare, uint256 affFees, uint256 userPayout, uint256 sacrificed) =
+            lens.previewClaimRevenue(address(disco), ALICE, ATOM);
+
+        // Conservation: every wei of the gross share is paid or sacrificed.
+        assertEq(grossShare, affFees + userPayout + sacrificed, "conservation identity");
+        assertEq(grossShare, 10e18, "grossShare == full pool for the sole depositor");
+
+        // Hand-computed pins.
+        assertEq(affFees, 5e16, "aff: 0.1 cut - 0.05 sacrifice = 0.05");
+        assertEq(userPayout, 792e16, "user: residual 9.9 - 20% = 7.92");
+        assertEq(sacrificed, 203e16, "sacrificed: 0.05 + 1.98 = 2.03");
+
+        // Now execute the REAL claim and match every component to the wei.
+        uint256 affBefore = cdt.balanceOf(AFF);
+        uint256 aliceBefore = cdt.balanceOf(ALICE);
+        uint256 poolBefore = disco.revenuePoolOf(ATOM);
+
+        disco.claimRevenueForUser(ALICE, ATOM);
+
+        assertEq(cdt.balanceOf(AFF) - affBefore, affFees, "affiliate transfer == affiliateFees");
+        assertEq(cdt.balanceOf(ALICE) - aliceBefore, userPayout, "user transfer == userPayout");
+        assertEq(disco.revenuePoolOf(ATOM) - poolBefore, sacrificed, "pool delta == sacrificedTotal");
+    }
+
+    /// @notice r = 0 everywhere: full payouts, nothing sacrificed — preview is
+    ///         byte-identical to the legacy claim.
+    function test_previewClaimRevenue_zeroSacrifice_matchesRealClaim() public {
+        vm.prank(ALICE);
+        disco.submitDeposit(ATOM, 0, 100e18, address(0), address(0));
+        vm.prank(ALICE);
+        disco.setAffiliate(ALICE, AFF, bytes32("ref"));
+
+        vm.prank(REVDIST);
+        disco.addRevenue(ATOM, 10e18);
+
+        (uint256 grossShare, uint256 affFees, uint256 userPayout, uint256 sacrificed) =
+            lens.previewClaimRevenue(address(disco), ALICE, ATOM);
+
+        assertEq(grossShare, 10e18);
+        assertEq(affFees, 1e17, "full affiliate cut");
+        assertEq(userPayout, 99e17, "full residual 10 - 0.1");
+        assertEq(sacrificed, 0, "nothing sacrificed at r=0");
+
+        uint256 affBefore = cdt.balanceOf(AFF);
+        uint256 aliceBefore = cdt.balanceOf(ALICE);
+        uint256 poolBefore = disco.revenuePoolOf(ATOM);
+
+        disco.claimRevenueForUser(ALICE, ATOM);
+
+        assertEq(cdt.balanceOf(AFF) - affBefore, affFees);
+        assertEq(cdt.balanceOf(ALICE) - aliceBefore, userPayout);
+        assertEq(disco.revenuePoolOf(ATOM) - poolBefore, sacrificed);
+    }
+
+    /// @notice No deposit ⇒ all-zeros (STEP 1 early-out).
+    function test_previewClaimRevenue_noDeposit_returnsZeros() public view {
+        (uint256 g, uint256 a, uint256 u, uint256 s) =
+            lens.previewClaimRevenue(address(disco), ALICE, ATOM);
+        assertEq(g, 0);
+        assertEq(a, 0);
+        assertEq(u, 0);
+        assertEq(s, 0);
     }
 }

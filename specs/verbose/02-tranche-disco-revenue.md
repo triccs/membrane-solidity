@@ -117,7 +117,7 @@ revert with typed errors.
 | `affiliate_fee`                           | `uint256` | B   | `updateOperationalConfig` (≤ `MAX_AFFILIATE_FEE`) |
 | `send_swap_fee`                           | `bool`    | B   | `updateOperationalConfig` |
 | `revenue_distributor_fee_percentage`      | `uint256` | B   | `updateOperationalConfig` (≤ `MAX_REVDIST_PERCENTAGE`) |
-| `max_management_fee`                      | `uint256` | B   | `updateOperationalConfig` (≤ `MAX_MAX_MGT_FEE = 1e18`; raised from Quint 25% to 100% — per-manager INCREASE-TIMELOCKED flow protects depositors) |
+| `max_management_fee`                      | `uint256` | B   | `updateOperationalConfig` (≤ `MAX_MAX_MGT_FEE = 1e18`). **Retained but inert (no live reader) post-§6** — validated/settable, surfaced by lens/tests, but no longer read by any live flow (per-user manager machinery DELETED per docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 — all per-user management consolidates into wrapper-vault families). |
 | `switching_period`                        | `uint64`  | B   | `updateOperationalConfig` (≥ `MIN_SWITCHING_PERIOD_S = 7 days`) |
 | `switching_execution_window`              | `uint64`  | B   | `updateOperationalConfig` |
 | `cdtTargetRatio` (standalone slot, P-19)  | `uint256` | B   | `setCompositionTarget` (owner; ≤ 1e18, `RatioAboveOne`) |
@@ -205,16 +205,19 @@ Mirrors Rust `ensure_deposit_alignment` + `compute_effective_cdt_target_ratio`
 Acquisition-routed deposit total; read by `Acquisition` via
 `ITransmuterAcquisitionView.acquisitionDepositTotal()`.
 
-**Manager subsystem** (`:L220-L228`):
+**Manager subsystem — DELETED** (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6,
+RULED 2026-08-23 — all per-user management consolidates into wrapper-vault
+families; the per-user manager machinery is DELETED from the base organs).
+The `transmuterManager`, `transmuterManagerFee`, `managedUsers`,
+`managedUserCount` mappings and the `FeeChangeRequest` struct +
+`pendingFeeChange` mapping are removed. **No-dormant-flows resolution:**
+`transmuterManagerFee` was a DEAD fee — declared but NEVER charged on any
+path — so deleting it also RESOLVES the standing no-dormant-flows violation.
+`userPrincipalBase` (T-13) is NOT a manager field and is retained:
 
 | Slot                                            | Semantic                                       |
 |-------------------------------------------------|------------------------------------------------|
-| `mapping(address => address) transmuterManager` | user → manager                                  |
-| `mapping(address => uint256) transmuterManagerFee` | manager → fee (DECIMAL_FRACTIONAL units)     |
-| `mapping(address => mapping(address => bool)) managedUsers` | mgr → user → bool                  |
-| `mapping(address => uint256) managedUserCount`  | mgr → live count                                |
 | `mapping(address => uint256) userPrincipalBase` | user → CDT-equivalent principal (T-13)          |
-| `mapping(address => FeeChangeRequest) pendingFeeChange` | one pending fee-up per manager           |
 
 **Switching intents** (`:L230-L243`):
 
@@ -278,6 +281,22 @@ credits `intentBudget[user][kind][asset][junior] += vt_amount`;
   and its `AffiliatePaid` event are gone. STEP 8 is registration-only now
   (see 2.1.x `enterVault`).
 
+**Appreciation-points state (owner ruling 2026-08-20, "no dormant
+flows"):**
+
+- `mapping(address => mapping(bytes32 => mapping(bool => uint256))) public
+  costBasis` (`:L290`) — per-(user, asset, junior) cost basis in the same
+  value units as `TrancheState.total_staked`. Grown on every credit path,
+  prorated out (floor) on every exit path; `realized = stake − basisOut`
+  is the share-price appreciation given up at exit. See §3.3bis.
+- `address public points` (`:L538`) — SET-ONCE PointsSystem wiring via
+  `setPointsSystem` (`:L1972-1977`, owner-gated, `RegistryAlreadyWired` on
+  re-point, same house sink convention as `setCuratorRegistry`, §9.1).
+  While `points == 0`, exits skip appreciation-point awards but still
+  track `costBasis` correctly (so wiring later back-fills nothing wrong —
+  the accounting was live the whole time, only the award was dark).
+  **POINTS ONLY — this wiring never moves funds.**
+
 **Hard caps (port-immutable)** (`:L177-L193`):
 
 ```
@@ -300,17 +319,23 @@ MAX_EPOCHS_PER_CALL         = 64
 | `unstakeExecutionWindow`           | 0                                        | `_applyConfigChange("disco.unstake_execution_window")` |
 | `ltvSwitchingPeriod`               | `≥ MIN_SWITCHING_PERIOD_S` (`= 7 days`)  | `_applyConfigChange("disco.ltv_switching_period")` |
 | `ltvSwitchingExecutionWindow`      | 0                                        | `_applyConfigChange("disco.ltv_switch_exec_window")` |
-| `managerFeeChangePeriod`           | `≥ MIN_SWITCHING_PERIOD_S`              | `_applyConfigChange("disco.mgr_fee_change_period")` |
-| `managerFeeChangeExecutionWindow`  | 0                                        | `_applyConfigChange("disco.mgr_fee_exec_window")` |
+| `managerFeeChangePeriod`           | `≥ MIN_SWITCHING_PERIOD_S`              | `_applyConfigChange("disco.mgr_fee_change_period")` — **retained but inert (no live reader) post-§6** |
+| `managerFeeChangeExecutionWindow`  | 0                                        | `_applyConfigChange("disco.mgr_fee_exec_window")` — **retained but inert (no live reader) post-§6** |
 | `affiliateFee`                     | `≤ MAX_AFFILIATE_FEE = 5%`              | `_applyConfigChange("disco.affiliate_fee")` |
-| `maxManagementFee`                 | `≤ MAX_MANAGEMENT_FEE = 100%` (Solidity lift; INCREASE-TIMELOCKED at the per-manager level) | `_applyConfigChange("disco.max_management_fee")` |
+| `maxManagementFee`                 | `≤ MAX_MANAGEMENT_FEE = 100%`            | `_applyConfigChange("disco.max_management_fee")` — **retained but inert (no live reader) post-§6** (still validated/settable, surfaced by `FrontendLens.discoConfig`, constructed across tests/deploy; no longer read by any live flow) |
+
+The three `managerFee*` config fields above survive as INERT config only
+(docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 — the per-user
+manager machinery is DELETED from the base organs; all per-user management
+consolidates into wrapper-vault families). The `MAX_MANAGEMENT_FEE` constant
+and `NotOwnerOrManager` error are likewise retained.
 
 **Constants:**
 
 ```
 AFFILIATE_LIMIT                     = 10           (per-user)
 MAX_USER_DEPOSITS_PER_ASSET         = 100          (LTV-Mn-01 loop bound)
-MAX_MANAGED_DEPOSITS_PER_MANAGER    = 256          (Pass-B-C-2)
+# MAX_MANAGED_DEPOSITS_PER_MANAGER  — DELETED (per-user manager machinery removed; see §6 ruling below)
 UNSTAKE_COOLDOWN_S                  = 14 days
 UNSTAKE_EXECUTION_WINDOW_S          =  2 days
 LTV_SWITCHING_PERIOD_S              = 14 days
@@ -354,13 +379,10 @@ FEE_CHANGE_WINDOW_S                 =  2 days
 | `mapping(bytes32 => BackingDeposit) backingDeposits`                        | `keccak(asset, slot, user, depositId) → record`         |
 | `mapping(address => mapping(bytes32 => bytes32[])) _userDepositKeys`        | per-(user, asset) deposit-key list                       |
 | `mapping(address => mapping(bytes32 => mapping(bytes32 => bool))) _userDepositPresent` | presence map (O(1) membership)                |
-| `mapping(address => bytes32[]) _managedDepositKeys`                         | manager → keys; capped at 256                            |
-| `mapping(address => mapping(bytes32 => bool)) _managedDepositPresent`       | presence map for above                                   |
-| `mapping(address => uint256) managerFee`                                    | per-manager fee (DECIMAL_FRACTIONAL)                     |
+| ~~`_managedDepositKeys` / `_managedDepositPresent` / `managerFee` / `pendingFeeChange` (+ `PendingFeeChange` struct)~~ | **DELETED** — per-user manager machinery removed (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 — all per-user management consolidates into wrapper-vault families) |
 | `mapping(bytes32 => UnstakeRequest) unstakeRequests`                        | request lifecycle                                        |
 | `mapping(uint256 => LowerLTVIntent) lowerLTVIntents`                        | intent ID → row                                          |
 | `mapping(bytes32 => uint256) depositLTVIntent`                              | deposit-key → live intent ID (or 0)                      |
-| `mapping(address => PendingFeeChange) pendingFeeChange`                     | one pending fee-up per manager                           |
 | `mapping(bytes32 => uint256) nextDepositId`                                 | per-asset deposit-id counter                             |
 | `mapping(bytes32 => AssetAuction) assetAuction`                             | per-asset snapshot + freeze (BD §2.1)                    |
 | `mapping(bytes32 => uint256) depositLossIndex`                              | per-asset slash accumulator (DECIMAL_FRACTIONAL, cap=1e18) |
@@ -684,6 +706,7 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   ts.vault_token_supply      += newShares
   totalTrancheStaked         += trancheAmounts[i]
   userTranches[effRec][a][j] += newShares
+  costBasis[effRec][a][j]    += trancheAmounts[i]   // §3.3bis — appreciation-points basis
   if ¬trancheJunior[i] ∧ seniorJoinedAtEpoch[a][effRec] == 0:
       seniorJoinedAtEpoch[a][effRec] := epochId[a] + 1
   ```
@@ -696,7 +719,12 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
 - **Events:** `EnteredVault(sender, effRec, fundsCdt, fundsPaired, affiliate)`,
   optional `AffiliateRegistered`. (SEV-3: the `AffiliatePaid` event was
   DELETED — STEP 8 registers the affiliate but pays nothing, so emitting a
-  payment event was dishonest.)
+  payment event was dishonest.) **Still true after 2026-08-20**: a
+  registered `enterVault` affiliate is compensated only at the
+  depositor's EXIT, and only in POINTS, via `_realizeAppreciation`
+  (§3.3bis) — `enterVault` itself moves no affiliate funds, by design
+  (see the `costBasis` credit above, which is what makes that later
+  realization possible).
 - **Postcondition:** `_assertRateNonDecreasing` per touched tranche.
 - **P-19 alignment gate (STEP 4c):** when `compositionLeeway > 0 ∧
   (totalTrancheStaked > 0 ∨ acquisitionDepositTotalValue > 0)`, the
@@ -711,8 +739,10 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
 #### 2.1.8 `exitVault(effectiveUser, recipient, trancheAssets[], trancheJunior[], vtAmounts[])` (`:L984`)
 
 - **Auth:** `msg.sender ∈ {effectiveUser, this, acquisition_contract, cdp_contract}`.
-- **Manager-binding guard:** `transmuterManager[effectiveUser] == msg.sender ∧ effectiveUser != msg.sender` → revert
-  (managers cannot directly exit user balance).
+- ~~**Manager-binding guard**~~ — **DELETED** (docs/CURATOR-INCENTIVE-ALIGNMENT.md
+  §6, RULED 2026-08-23 — per-user manager machinery removed from the base organs;
+  all per-user management consolidates into wrapper-vault families). The former
+  guard rejecting a manager-delegate exit of user balance no longer exists.
 - **Preconditions** (non-acquisition, non-CDP path):
   ```
   ∀i: _requireExitPermitted(effectiveUser, asset[i], junior[i], vtAmounts[i])
@@ -724,11 +754,18 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
 - **State writes (per `i`):**
   ```
   userBal := userTranches[user][a][j]
-  stake   := vtAmounts[i] × ts.total_staked / ts.vault_token_supply       // round down
+  vtAmounts[i] > userBal ⇒ revert InsufficientShares                      // no burns exist; raw balance is authoritative
+  // Tithe-ledger quote (§3.3ter): rho = (T + D)/S; sacrificers are
+  // debited their outstanding tithe d pro-rata. Ledger unwired ⇒ the
+  // legacy gross-rate branch below, bit-identical.
+  (stake, ptsFlush, wasSac) := ledger.onExit(user, a, j, vtAmounts[i], T, S)
+                               // wired: stake = vt·(T+D)/S − ceil(d·part), capped ≤ T
+  stake   := vtAmounts[i] × ts.total_staked / ts.vault_token_supply       // UNWIRED legacy branch (round down)
   userTranches[user][a][j] := userBal − vtAmounts[i]
   ts.vault_token_supply    -= vtAmounts[i]
   ts.total_staked          -= stake
   totalTrancheStaked       -= stake
+  _realizeAppreciation(user, a, j, vtAmounts[i], userBal, stake, wasSac)    // §3.3bis, POINTS ONLY; award skipped for active sacrificers
 
   if ¬j ∧ userTranches[user][a][false] == 0:                              // T-10
       delete seniorJoinedAtEpoch[a][user]
@@ -738,6 +775,8 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   ```
 - **External calls:** `Tokenfactory.send(cdt, rcpt, stake)` per entry.
   Senior path: `_materializeSeniorSnapshots(user, asset)` first (T-3).
+  `_realizeAppreciation` best-effort calls `PointsSystem.awardLenderRevenue`
+  / `awardAffiliateFee` (§3.3bis) — never funds, never blocks the exit.
 - **Events:** `ExitedVault(sender, effectiveUser, recipient, stake)` per entry.
 - **Postcondition:** `_assertRateNonDecreasing` per tranche.
 - **Failure modes:** `WindowMalformed`, `NotIntentOwner`, `AssetInOnboarding`,
@@ -811,11 +850,19 @@ which **raises** the per-share rate. Requires `_requireValidCollateralAsset`
 
 #### 2.1.12 `repayUserDebt(uint256 positionId, bytes32 asset, bool junior, uint256 cdtAmount)` (`:L1365`)
 
-REMEDIATION (P-3). Burns the user's share-equivalent (rounded UP) of
-`cdtAmount` from `userTranches`, calls `ICdpRepay.repay(positionId,
-msg.sender, cdtAmount, asset)`, forwards any CDP refund back to the
-user. T-3 + T-10 + T-13 side-effects preserved. Bypasses the intent
-gate explicitly (Rust parity).
+REMEDIATION (P-3). With the tithe ledger wired, the share burn is sized
+by `ledger.onDrawShares` (§3.3ter): `sharesToBurn = ceil(cdtAmount /
+rho_net)` where `rho_net` is the caller's per-share claim net of their
+tithe debt; a `cdtAmount` above the net claim reverts
+`RepayExceedsUserStake(cdtAmount, netClaim)`. Unwired ⇒ legacy
+`ceil(cdtAmount·S/T)`, bit-identical. Then burns the shares from
+`userTranches`, calls `ICdpRepay.repay(positionId, msg.sender,
+cdtAmount, asset)`, forwards any CDP refund back to the user. T-3 +
+T-10 + T-13 side-effects preserved. Bypasses the intent gate explicitly
+(Rust parity). Also calls `_realizeAppreciation` on the burned shares
+(§3.3bis) — the repaid stake is treated as an exit for
+appreciation-points purposes, same POINTS ONLY best-effort rule as
+`exitVault` (award skipped for active sacrificers, §3.3ter dedup).
 
 #### 2.1.13 `transferDepositOwnership(fromUser, toUser, asset, junior, vtAmount)` (`:L1510`)
 
@@ -838,13 +885,34 @@ if userTranches[fromUser][asset][false] == 0:
 Without this rule, BAD_DEBT_WATERFALL §5.3 ("new entrants excluded")
 would be evaded by laundering shares through a fresh address.
 
+**Cost basis follows the transferred shares** (proportional to
+`vtAmount / fromBal`, floored): `costBasis[fromUser][a][j] -=
+basisMoved; costBasis[toUser][a][j] += basisMoved`. No realization
+here — a transfer is not an exit, so no points award fires (§3.3bis).
+**Tithe debt ALSO follows the shares** (§3.3ter): `ledger.onTransfer`
+touches both parties (materialize + points flush) and moves
+`d·vtAmount/fromBal` (floored — the sender retains the dust) to the
+receiver; `D` and rho are untouched by the transfer.
+
 #### 2.1.14 `requestTrancheUpdate(user, addAssets[], addJunior[], addAmounts[], removeAssets[], removeJunior[], removeAmounts[])` (`:L1603`)
 
-- **Auth:** `transmuterManager[user] == msg.sender`.
+- **Auth:** user-only — reverts `NotIntentOwner` unless `msg.sender == user`.
+  The former manager-delegate auth (`transmuterManager[user] == msg.sender`)
+  is DELETED (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 —
+  per-user manager machinery removed from the base organs).
 - **Net-zero check:** `Σ addAmounts == Σ removeAmounts` (`NetZeroViolation`).
 - **T-1 fix:** mutates **both** `userTranches[user][a][j]` and
   `ts.vault_token_supply` by the same delta (legacy mutated only the
   supply, enabling rate manipulation).
+- **Tithe-ledger touch + debt gate (§3.3ter):** every touched tranche
+  is touched (materialize + points flush) BEFORE the reshuffle; a
+  REMOVE on a position with outstanding tithe debt `d > 0` reverts
+  `SacrificeDebtOutstanding` — debt can neither cross tranche ledgers
+  (each tranche has its own Y/π accumulators) nor be left behind on a
+  shrunken position without resurrecting the negative-claim clamp.
+  A sacrificer with outstanding tithe debt routes through exit + re-enter
+  (which settles the debt) instead. After the reshuffle, `ledger.onVtSet` re-syncs the
+  ledger's share mirror for every touched tranche.
 - **State writes:**
   ```
   // remove side (asset gated by P-20 + onboarding via _requireWithdrawAllowed):
@@ -857,21 +925,26 @@ would be evaded by laundering shares through a fresh address.
   if ¬addJunior[i] ∧ seniorJoinedAtEpoch[a][user] == 0:
       seniorJoinedAtEpoch[a][user] := epochId[a] + 1
   ```
+- **Cost basis reshuffle (Transmuter.sol:2870-2915, §3.3bis):** the
+  removed side prorates `costBasis` out by share weight (floor) into a
+  `movedBasis` accumulator — no realization, this is not an exit. The
+  add side redistributes `movedBasis` across the new legs proportional
+  to `addAmounts[i] / removed`; `added == removed` (net-zero) makes
+  `removed` the correct add-side denominator.
 - **Postcondition:** per-share rate preserved on every touched tranche
   (no `total_staked` change).
 
-#### 2.1.15 Manager subsystem (`:L1714-L1781`)
+#### 2.1.15 Manager subsystem — DELETED
 
-```
-setTransmuterManager(newManager)              — user-self; toggles managed-user count.
-requestManagerFeeChange(newFee)               — decrease applies INSTANTLY; increase queues.
-executeManagerFeeChange(manager)              — within [unlock, expire] window.
-cancelManagerFeeChange()                      — manager-self.
-clearTransmuterManagerFee(manager)            — anyone, only when managedUserCount[manager] == 0.
-```
-
-Floor: `config.switching_period ≥ MIN_SWITCHING_PERIOD_S`. Cap:
-`newFee ≤ config.max_management_fee`.
+**DELETED** (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 —
+all per-user management consolidates into wrapper-vault families; the
+per-user manager machinery is DELETED from the base organs). The former
+entrypoints `setTransmuterManager`, `requestManagerFeeChange`,
+`executeManagerFeeChange`, `cancelManagerFeeChange`,
+`clearTransmuterManagerFee` and the `ManagerFeeChangeRequested/Changed/Cancelled`
+events are all removed. **No-dormant-flows resolution:** the deleted
+`transmuterManagerFee` was a DEAD fee — declared but NEVER charged on any
+path — so its removal also RESOLVES the standing no-dormant-flows violation.
 
 #### 2.1.16 Switching intents (`:L1792-L1859`)
 
@@ -902,22 +975,39 @@ setAffiliate(affiliate)             — caller-self.
 addToRateHistory()                  — rate-limited 1 day.
 updateVolumeWindow()                — permissionless.
 _applyConfigChange(field, newValue) — timelocked Cat-A.
+setCuratorRegistry(registry)        — owner, SET-ONCE (§9.1).
+setPointsSystem(points_)            — owner, SET-ONCE (`:L1972-1977`,
+                                       `RegistryAlreadyWired` on re-point;
+                                       gates appreciation-point awards, §3.3bis).
 ```
 
 ### 2.2 LtvDisco — externals (32 callable + 9 view + 11 admin)
 
 #### Deposit lifecycle
 
-- **`submitDeposit(asset, slot, amount, user, manager, revenueDestination) → key`**
-  (`LtvDisco.sol:L605`). Preconditions:
+- **`submitDeposit(asset, slot, amount, user, revenueDestination) → key`**
+  (`LtvDisco.sol:L605`). The `manager` param is DELETED
+  (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 — per-user
+  manager machinery removed from the base organs). Preconditions:
   `amount ≥ config.minimumDeposit`, `¬assetAuction[asset].active`,
   `assetQueue.active` if queue exists, `depositLossIndex[asset] < 1e18`.
   ERC-4626-style mint with `vtMinted = amount × 1e18 / (1e18 − λ)`
   (LTV-C-02 fix — fresh deposits land 1:1 effective MBRN post-haircut).
-  Caps: `_userDepositKeys[user][asset].length < 100`,
-  `_managedDepositKeys[manager].length < 256` (Pass-B-C-2).
-- **`depositOnBehalf(asset, slot, amount, recipient, manager, _) → depositId`**
-  (`:L751`). Acquisition-only; delegates to `submitDeposit`.
+  Cap: `_userDepositKeys[user][asset].length < 100` (the former
+  `_managedDepositKeys` cap is deleted with the manager machinery).
+- **`depositOnBehalf(asset, slot, amount, recipient, affiliate) → depositId`**
+  (`:L847`). The `manager` param is DELETED (§6 ruling above).
+  Acquisition-only; delegates to `submitDeposit(..., address(0))`
+  — the `revenueDestination` slot is hardcoded zero, never the passed
+  `affiliate`. **Owner ruling 2026-08-20 ("no dormant flows"):** the
+  `affiliate` param was previously silently dropped (LtvDisco.sol:859-886 fix).
+  It now REGISTERS `affiliate` for `recipient` through the same list +
+  guards `setAffiliate` uses (§2.2 affiliate) — cap
+  `AFFILIATE_LIMIT`, dedupe against an already-known affiliate, skip on
+  `affiliate == recipient` (self-referral) or `affiliate == 0`. Every
+  guard is a silent SKIP, never a revert: a referral must never block
+  the deposit itself. `AffiliateSet(recipient, affiliate, bytes32(0))`
+  emitted only when a new row is actually pushed.
 - **`requestUnstake(depositKey, vtAmount) → requestKey`** (`:L777`).
   Auth: `d.user == msg.sender`. **Auto-claims** revenue (LTVP-Mn-01) before
   recording the request. Blocked if asset has active emissions vote
@@ -936,19 +1026,24 @@ _applyConfigChange(field, newValue) — timelocked Cat-A.
   (`:L1001`).
 - **`executeLowerLTVMove(id)`** (`:L1031`).
 - **`cancelLowerLTVMove(id)`** (`:L1044`).
-- **`updateDeposit(depositKey, newOwner, newManager, newRevenueDest, clearManager, clearRevenueDest)`**
-  (`:L1867`). Owner OR current manager for manager rotation
-  (auto-claims first; LTVP-M-03). Owner-only for ownership change /
-  revenue-dest change.
+- **`updateDeposit(depositKey, newOwner, newRevenueDest, clearRevenueDest)`**
+  (`:L1867`). The `newManager` / `clearManager` params are DELETED
+  (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 — per-user
+  manager machinery removed from the base organs). Auth is now
+  **deposit-owner-only** for ownership change / revenue-dest change (the
+  former "owner OR current manager for manager rotation" path is gone).
 
-#### Manager / affiliate
+#### Manager fee change — DELETED
 
-- **`requestManagerFeeChange(newFee)`** (`:L1059`). Decrease instant;
-  increase queued.
-- **`executeManagerFeeChange(manager)`** (`:L1082`).
-- **`cancelManagerFeeChange()`** (`:L1095`).
-- **`cleanManagerFee(manager)`** (`:L2033`). Permissionless GC when
-  `_managedDepositKeys[manager].length == 0`.
+`requestManagerFeeChange`, `executeManagerFeeChange`,
+`cancelManagerFeeChange`, `cleanManagerFee` are all **DELETED** along with
+`_attachManager` / `_detachManager` and the `managedDepositKeysAt/Length`
+views (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 — per-user
+manager machinery removed from the base organs; all per-user management
+consolidates into wrapper-vault families).
+
+#### Affiliate
+
 - **`setAffiliate(user, affiliate, label)`** (`:L1971`). **Pass-B-C-1 gate:**
   `affiliate != user` (else `AffiliateSelfRelabel`). Cap `AFFILIATE_LIMIT = 10`.
 - **`removeAffiliate(affiliate)`** (`:L2006`). Caller-self.
@@ -972,10 +1067,14 @@ _applyConfigChange(field, newValue) — timelocked Cat-A.
   Auth: `auctionContract`. Pulls MBRN, bumps `assetTotalMbrn` (rate
   goes UP).
 - **`claimRevenueForUser(user, asset) → paid`** (`:L1134`). Pro-rata over
-  per-asset `revenuePoolOf` against `userVT / assetTotalVT`; deducts
-  manager-fee per `d.manager` (Σ over user's deposits), affiliate-fee
-  split (equal across affiliates — port simplification of Rust
-  time-decay).
+  per-asset `revenuePoolOf` against `userVT / assetTotalVT`; the former
+  manager-fee deduction is DELETED (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6,
+  RULED 2026-08-23 — per-user manager machinery removed). Remaining legs:
+  affiliate-fee split (equal across affiliates — port simplification of Rust
+  time-decay) then residual-to-depositor. Every leg (affiliate,
+  residual-to-depositor) pays `(1 − r)` of its own fee-sacrifice election
+  and folds the forgone `r` share back into `revenuePoolOf[asset]` — see
+  §4.2bis (STEP 3.5).
 
 #### Bad-debt waterfall
 
@@ -1000,7 +1099,7 @@ _applyConfigChange(field, newValue) — timelocked Cat-A.
 - `userBalanceOf(user, asset)`.
 - `depositBalanceOf(depositKey)`.
 - `isAssetFrozen(asset)`.
-- `userDepositKeysAt/Length`, `managedDepositKeysAt/Length`.
+- `userDepositKeysAt/Length`. (`managedDepositKeysAt/Length` DELETED — §6 ruling.)
 - `affiliateCountOf`, `affiliateAt`.
 
 #### Admin (`:L543-L588`, `:L726-L746`, `:L1816`)
@@ -1462,6 +1561,152 @@ Pays `stake` of **CDT** regardless of deposit shape (Quint:451-531).
 This is why `B-2 / P-19` matters: the CDT balance backing the
 `stake` payout obligation must not be siphoned by paired→CDT swaps.
 
+### 3.3bis Appreciation points — cost basis, POINTS ONLY (owner ruling 2026-08-20)
+
+PORT-ONLY, no Rust analogue — "no dormant flows: affiliates paid &
+pointed for borrowing, lending and risk management." The Rust reference
+(`execute_enter_vault`, `membrane-core/contracts/transmuter/src/contract.rs:486-491`)
+only ever REGISTERED a transmuter affiliate and never paid one a cent;
+the Solidity port carried that gap forward honestly (§2.1.7's SEV-3
+note). This mechanism is the resolution the owner chose: not
+funds-out-of-principal (rejected — see the `enterVault` OPEN SPEC ITEM
+comment at `Transmuter.sol:1471-1474`, which explains why a real
+fee-on-deposit would break tranche conservation or let a depositor
+rebate their own deposit), but **POINTS on realized share-price
+appreciation at exit**. No CDT ever moves for this; the conservation
+argument at `Transmuter.sol:1425-1490` (§0.4/§9.2 in this doc) is
+untouched by construction.
+
+**Cost basis** (`costBasis[user][asset][junior]`, `Transmuter.sol:283-290`)
+tracks each user's CDT-equivalent principal per tranche, in the same
+units as `TrancheState.total_staked`:
+- **Credited** on `enterVault` (§2.1.7, full `trancheAmounts[i]`).
+- **Moved** (not credited or realized) on `transferDepositOwnership`
+  (§2.1.13) and `requestTrancheUpdate` (§2.1.14), proportional to shares
+  moved, floored.
+- **Prorated out and realized** on every share-BURNING exit path:
+  `exitVault` (§2.1.8), `drawForLiquidation` (`Transmuter.sol:2328`, the
+  involuntary liquidation-walk draw — §9's `ITransmuterDrawTracker`
+  seam), and `repayUserDebt` (§2.1.12).
+- **Independent of the sacrifice tithe** (§3.3ter): the tithe ledger
+  (SacrificeLedger satellite) runs its own Y-accumulator debt
+  accounting and never reads or writes `costBasis` — the two ledgers
+  are layered, not merged. `costBasis` continues to serve the r = 0
+  population's exit-realization awards; active sacrificers' exit
+  awards are skipped (their points flow through the ledger flush) but
+  their basis bookkeeping still runs so r-flips stay correct.
+
+**`_realizeAppreciation(user, asset, junior, vtExited, vtBefore, stake)`**
+(`Transmuter.sol:1990-2032`):
+
+```
+basisOut := vtBefore == 0 ? 0 : basis × vtExited / vtBefore     // floor, prorate
+costBasis[user][asset][junior] -= basisOut                       // ALWAYS, even if points unwired
+if points == address(0): return
+realized := stake > basisOut ? stake − basisOut : 0
+if realized == 0: return
+awardLenderRevenue(user, realized)                                // depositor, Lender class
+for each row in affiliates[user] (registration order, ratio capped at 100%):
+    affPts := realized × fee_i / DECIMAL_FRACTIONAL
+    awardAffiliateFee(affiliate_i, affPts, Class.Lender)           // Lender class — the
+                                                                    // fee comes out of a
+                                                                    // depositor's appreciation
+```
+
+Both award calls are `try/catch`-wrapped individually — a PointsSystem
+revert on either the depositor or one affiliate row can never brick the
+exit that triggered it (same best-effort house pattern as every other
+`IPointsAwardable` call site, §6.2 in `03-auxiliary-economic.md`). Basis
+is decremented UNCONDITIONALLY, before the `points == 0` early return, so
+post-wiring accounting is correct even for exits that happened before
+`setPointsSystem` was called.
+
+**Why `Lender` class, not a new class**: same rule as LtvDisco's
+affiliate payments (owner ruling 2026-08-19, "affiliates earn fees in
+the same vein that managers do, by fee, but in the class that their
+affiliate is earning said fee in") — the fee is skimmed from a
+depositor's Lender-class appreciation, so the affiliate earns
+Lender-class weight too. See `03-auxiliary-economic.md` §6.2's weight-
+source table.
+
+### 3.3ter Sacrifice tithe ledger — keeper-free, O(1) (owner rulings 2026-08-20 → 2026-08-23)
+
+Full derivation, the five identities with proofs, worked examples to
+the wei, the loss-corner ruling, and the rounding table live in
+`docs/SACRIFICE-TITHE-LEDGER.md`; the reference model is
+`specs/models/sacrifice_tithe_model.py` (3000 random interleavings +
+1500 order permutations, all green). This section is the wiring map.
+
+**History:** the 2026-08-20 continuous settlement-burn design
+(per-user `_settleSacrifice` cranks) and its aggregate pending-burn
+successor were BOTH retired on 2026-08-23 — the first scales O(active
+sacrificers) in cranks, the second failed its own acceptance test
+(adjusted-rate exits deflate the pledge: the T-9 exit assert fires,
+and non-sacrificer payouts were order-dependent at ~1% for ≥3 users).
+The replacement is a DEBT ledger, not a burn ledger.
+
+**Mechanism** (state lives in the `SacrificeLedger` satellite —
+`contracts/SacrificeLedger.sol`, Transmuter-only mutation auth,
+SET-ONCE wiring both directions):
+
+```
+Y      : per-tranche cumulative yield-per-share, += R/S at every yield
+         event (addRevenue, distributeSwapFees; NEVER on losses)
+d_u    : per-sacrificer tithe debt, accrues r_u·vt_u·ΔY between touches
+         (linear: r and vt are constant between touches); stored in
+         raw² units so materialization is EXACTLY D-preserving
+D      : Σ pending+stored tithes, O(1) via ΣrVt and Σ(rVt·Y_entry)
+rho    : (T + D)/S — THE one quoted rate everywhere
+claim  : vt·rho − d (zero-floored; the clamp provably never binds
+         outside the MIN_PI regime)
+π      : loss index (RULED Option B, pari passu): on loss L,
+         π ·= (T−L)/T so every claim component scales uniformly;
+         MIN_PI = 1e6 floor; full wipe ⇒ epoch bump (state folds to 0)
+```
+
+NO burns anywhere; exits DEBIT. Owner rationale for pari passu
+(recorded 2026-08-23): "protecting base with E is false because yield
+becomes the base as soon as it's earned."
+
+**Identities** (asserted in `test_tithe_*` + `testFuzz_tithe_identities`):
+1. exit at rho leaves rho invariant (T-9 harness redefined to rho);
+2. mint at rho leaves rho invariant — `enterVault`'s mint denominator
+   is `(T + D)`, or new depositors would scoop the pending boost;
+3. yield events only raise rho;
+4. Σ claims == T at all times (never-overstate; structural
+   `min(claim, T)` payment cap at exits);
+5. non-sacrificer payouts order-independent to ≤1 wei per prior exit.
+
+**Hook map (Transmuter → ledger; every hook skipped while unwired —
+bit-identical legacy behavior):**
+
+| Hook | Sites |
+|---|---|
+| `onYield(a, j, R, S)` | `addRevenue`, `distributeSwapFees` (before the T bump) |
+| `onLoss(a, j, L, T_before)` | `absorbFromJunior`, `absorbFromSenior`, `assignBadDebt` (both tranches) |
+| `onTouch` + `onVtSet` | `enterVault` (touch → mint at T+D → mirror sync), `requestTrancheUpdate` (touch + debt gate → mirror sync) |
+| `onExit(user, a, j, vt, T, S)` | `exitVault` — returns the rho-quoted payment net of the debt debit |
+| `onDrawShares(user, a, j, cdt, T, S)` | `drawForLiquidation` (net-claim clamp), `repayUserDebt` (revert on shortfall) |
+| `onTransfer(from, to, a, j, vt)` | `transferDepositOwnership` — debt moves pro-rata with shares |
+| `currentD` / `claimOf` | mint denominator, T-9 harness, `previewSettledBalance`, `userStakeCdt` (LQ election bound quotes the NET claim — overstatement is queue insolvency) |
+
+**Points**: the ledger accrues each sacrificer's FULL yield share
+(`vt·ΔY`, un-tithed) against the same Y accumulator while their cached
+r > 0, and returns it from each touch; the Transmuter awards it
+best-effort via `awardLenderRevenue` (depositor-only per the standing
+ruling; the (1+r) multiplier stays internal to PointsSystem). Dedup:
+while cached r > 0 the exit-realization AWARD (§3.3bis) is skipped for
+that (user, tranche); basis bookkeeping always runs.
+
+**Election semantics**: r is CACHED per (user, tranche) and re-synced
+from `PointsSystem.sacrificeRatioWad` at every touch. Tithe already
+accrued at the old r is honored (it is priced into every quote others
+have received); raising r only accrues forward. Retired surfaces:
+`settleSacrifice` (no cranks exist to poke), `SacrificeSettled`, the
+full-exit clamp (no burns ⇒ raw balances are authoritative again), and
+`previewSettledBalance`'s burn fields (`pendingBurnVt` is now always 0;
+`stakeValue` returns `claim = vt·rho − d`).
+
 ### 3.4 Senior-haircut snapshot ledger (BAD_DEBT_WATERFALL §5)
 
 ```
@@ -1583,7 +1828,7 @@ unknown asset with `exitVault` payout.
 ```
 struct BackingDeposit {
     address user;
-    address manager;          // 0 ⇒ unmanaged
+    // manager field DELETED — docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23
     address depositor;        // for clawback (acquisition)
     address revenueDestination;  // 0 ⇒ default to user
     uint256 vaultTokens;
@@ -1606,6 +1851,69 @@ invariant (port simplification):
     raw_total = assetTotalMbrn[asset]
     raw_total / VT_total ≈ (1 − λ) post any slash
 ```
+
+### 4.2bis Fee-sacrifice fold-back — `_claimRevenueInternal` STEP 3.5 (owner design 2026-08-20)
+
+Full spec of the sacrifice election itself lives in
+`03-auxiliary-economic.md` §6.4bis; this is the LtvDisco-side payout
+mechanics. `_sacrificeOf(user, class_)` (`LtvDisco.sol:1330-1338`) is
+the ratio lookup every fee leg in `_claimRevenueInternal`
+(`LtvDisco.sol:1343-1519`) consults, zero when
+`pointsSystemContract == address(0)` (sacrifice then has no effect,
+matching the points credits themselves being skipped):
+
+```solidity
+function _sacrificeOf(address user, PointsSystem.Class class_)
+    internal view returns (uint256)
+{
+    address ps = pointsSystemContract;
+    if (ps == address(0)) return 0;
+    return IPointsAwardable(ps).sacrificeRatioWad(user, class_);
+}
+```
+
+Three legs each pay `(1 − r)` of their own fee and accumulate the
+forgone `r` share into a running `sacrificed` total, while the
+**points award keeps passing the FULL pre-sacrifice fee** — the
+`(1 + r)` multiplier is applied inside `PointsSystem._accrueFee` off
+the same election state, so the fee actually given up and the boost
+actually collected can never diverge (the atomic-consistency argument,
+§6.4bis):
+
+The former **STEP — manager fee** is DELETED (docs/CURATOR-INCENTIVE-ALIGNMENT.md
+§6, RULED 2026-08-23 — per-user manager machinery removed; `awardManagerFee`
+gone). The claim flow is now STEP 1 (user share) → STEP 2 (affiliate split)
+→ STEP 3 (depositor residual) → STEP 3.5 (sacrifice fold-back) → STEP 4
+(post-actions):
+
+```
+// STEP 2 — affiliate split, per affiliate row:
+affPayout  := each − mulRatio(each, _sacrificeOf(aff, Class.Lender), 1e18)
+sacrificed += each − affPayout
+cdt.safeTransfer(aff, affPayout)                        // if affPayout > 0
+awardAffiliateFee(aff, each, Class.Lender)               // FULL fee, best-effort
+
+// STEP 3 — residual to the depositor:
+userPayout := userAmount − mulRatio(userAmount, _sacrificeOf(user, Class.Lender), 1e18)
+sacrificed += userAmount − userPayout
+cdt.safeTransfer(recipient, userPayout)                 // if userPayout > 0
+awardLenderRevenue(user, userAmount)                     // FULL amount, best-effort
+
+// STEP 3.5 — fold-back:
+if sacrificed > 0:
+    revenuePoolOf[asset] += sacrificed
+    emit RevenueSacrificed(asset, sacrificed)
+```
+
+**Ordering is load-bearing**: STEP 3.5 runs AFTER every leg's share of
+`claimed` has already been computed from the PRE-fold-back
+`revenuePoolOf[asset]`, so folding the sacrificed amount back cannot
+distort the split it was computed from. Donation semantics — the
+sacrificer's own future claims get only their own small pro-rata slice
+of what they gave up, same as any other depositor of the asset; the
+rest boosts everyone else's `revenuePoolOf[asset] / assetTotalVT[asset]`
+rate. This is the LtvDisco instance of the general "forgone fees boost
+others at the payer's own pool" rule (§6.4bis).
 
 ### 4.3 `queueAuction` reservation flow (BD §2.1)
 
@@ -1673,24 +1981,14 @@ Wired into 10 production paths (per `:L1742-L1747` NatSpec):
 `claimRevenueForUser`, `addBadDebt`, `sendMBRNForSale`,
 `addDepositTokenRevenue`.
 
-### 4.6 Managed-deposit cap (Pass-B C-2)
+### 4.6 Managed-deposit cap (Pass-B C-2) — DELETED
 
-```
-MAX_MANAGED_DEPOSITS_PER_MANAGER = 256
-
-_attachManager(depositKey, manager):
-    if manager == 0: return
-    if ¬present:
-        require _managedDepositKeys[manager].length < 256
-                   else revert ManagedDepositLimitExceeded
-        _managedDepositKeys[manager].push(depositKey)
-        _managedDepositPresent[manager][depositKey] := true
-```
-
-**Why 256:** the Rust port has no cap. Solidity-side gas guard:
-`_detachManager` scans the array linearly; 256 keeps worst case
-under ~50k gas. `MAX_USER_DEPOSITS_PER_ASSET = 100` already caps
-per-user; 256 accommodates a manager aggregating across assets.
+**DELETED** (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 —
+per-user manager machinery removed from the base organs; all per-user
+management consolidates into wrapper-vault families). The
+`MAX_MANAGED_DEPOSITS_PER_MANAGER` constant, the `_attachManager` /
+`_detachManager` helpers, and the `_managedDepositKeys` /
+`_managedDepositPresent` mappings they guarded no longer exist.
 
 ### 4.7 Affiliate self-relabel block (Pass-B C-1)
 
@@ -1701,8 +1999,8 @@ setAffiliate(user, affiliate, label):
     ...
 ```
 
-Closes the drain where a user/manager re-routed `config.affiliateFee × claimed`
-back to themselves via `claimRevenueForUser` STEP 3.
+Closes the drain where a user re-routed `config.affiliateFee × claimed`
+back to themselves via `claimRevenueForUser`'s affiliate split.
 
 ### 4.8 Rate-ceiling removal (Pass-B C-3)
 
@@ -1980,7 +2278,7 @@ Acquisition acts as recipient for tranche deposits:
         → userTranches[acquisition][asset][junior] += newShares
 
 Acquisition routes Disco deposits on behalf of users:
-    LtvDisco.depositOnBehalf(asset, slot, amount, recipient, manager, _)
+    LtvDisco.depositOnBehalf(asset, slot, amount, recipient, affiliate)
         → backingDeposits.depositor = acquisition_contract (clawback eligible)
         → backingDeposits.user      = recipient
 
@@ -2026,7 +2324,7 @@ Format: `INV-ID | predicate | enforcement site(s) | runtime/handler`.
 | ID                                   | Predicate                                                                 | Site                                | Mode    |
 |--------------------------------------|---------------------------------------------------------------------------|-------------------------------------|---------|
 | `T-INV-1` tranche-stake conservation | `Σ over (a, j) of ts.total_staked == totalTrancheStaked`                  | every mutator                       | handler |
-| `T-INV-2` VT-rate monotone           | post-action `r(a, j) ≥ r_pre(a, j)` (slash exempt; T-9)                   | `_assertRateNonDecreasing`          | runtime |
+| `T-INV-2` VT-rate monotone           | post-action `rho(a, j) ≥ rho_pre(a, j)` where `rho = (T + D)/S` with the tithe ledger wired (D = 0 unwired — legacy `T/S`); slash exempt (T-9) | `_assertRateNonDecreasing`          | runtime |
 | `T-INV-3` rate-history monotone-time | `rateHistory[i].timestamp + RATE_HISTORY_MIN_INTERVAL_S ≤ rateHistory[i+1].timestamp` | `addToRateHistory` guard  | runtime |
 | `T-INV-4` haircut conservation       | `Σ_e outstandingClaim[e][a] + Σ_(u) claimRefilled[u][a] = Σ_e _initialResidualAt[e][a]` | refill paths     | handler |
 | `T-INV-5` join-epoch monotone        | `seniorJoinedAtEpoch[a][u] ∈ {0} ∪ {epochId[a]_at_first_entry + 1}`        | enterVault / requestTrancheUpdate / transferDepositOwnership | handler |
@@ -2036,6 +2334,8 @@ Format: `INV-ID | predicate | enforcement site(s) | runtime/handler`.
 | `T-INV-9` swap-availability          | `cdt.balanceOf(this) ≥ seniorRefillEscrow + totalTrancheStaked` (after swap) | `transmute` STEP 4               | runtime |
 | `T-INV-10` affiliate-cap             | `affiliates[u].length ≤ AFFILIATE_LIMIT`                                  | `_addAffiliateFromDeposit`          | runtime |
 | `T-INV-11` history-cap               | `transmuteHistory.length ≤ TRANSMUTE_HISTORY_CAP`                         | `_appendTransmuteSnapshot`          | runtime |
+| `T-INV-12` tithe-ledger conservation | `Σ claims == T` at all times (`claim_u = vt_u·rho − d_u`, rho = `(T+D)/S`); exits/mints leave rho invariant; losses scale rho by exactly `(T−L)/T`; ledger touches are D-preserving (raw² materialization) | `SacrificeLedger` + `testFuzz_tithe_identities` (§3.3ter) | fuzz+model |
+| `T-INV-13` tithe never-overstate | every exit payment ≤ remaining `T` (structural `min(claim, T)` cap); full drain in ANY order conserves value exactly with pool-favoring terminal dust | `onExit`/`onDrawShares` caps (§3.3ter) | runtime+fuzz |
 
 ### 8.2 LtvDisco
 
@@ -2046,7 +2346,7 @@ Format: `INV-ID | predicate | enforcement site(s) | runtime/handler`.
 | `D-INV-3` hard-cap snapshot         | `assetAuction[a].mbrnUsed ≤ mbrnAllocated ≤ mbrnUnderAssetSnapshot`       | `sendMBRNForSale` STEP 2               | runtime |
 | `D-INV-4` freeze idempotency        | `queueAuction` while `active=true` reverts; `clearBadDebtFreeze` no-op when already lifted | `_queueAuctionInternal`, `clearBadDebtFreeze` | runtime |
 | `D-INV-5` per-user deposit cap      | `|_userDepositKeys[u][a]| ≤ 100`                                          | `submitDeposit`                        | runtime |
-| `D-INV-6` per-manager deposit cap   | `|_managedDepositKeys[m]| ≤ 256`                                          | `_attachManager`                        | runtime |
+| ~~`D-INV-6` per-manager deposit cap~~ | **DELETED** — per-user manager machinery removed (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23) | — | — |
 | `D-INV-7` affiliate cap             | `|_affiliates[u]| ≤ 10`                                                   | `setAffiliate`                          | runtime |
 | `D-INV-8` affiliate self-relabel    | `_affiliates[u][i].affiliateAddress != u`                                 | `setAffiliate` Pass-B-C-1 guard        | runtime |
 | `D-INV-9` `assetTotalVT` consistency | `assetTotalVT[a] == Σ over keys k with assetOfDeposit[k]==a of backingDeposits[k].vaultTokens` | submit/unstake/_removeDeposit | handler |
@@ -2121,7 +2421,7 @@ Every `REMEDIATION (X)` marker in source, mapped to audit finding + fix mechanis
 | `T-13`             | `userPrincipalBase` decrement                              | Keep base in sync with active stake.                                                  |
 | **LtvDisco**       |                                                          |                                                                                      |
 | `Pass-B-C-1`       | `setAffiliate` STEP 0 (`:L1976`)                           | `revert AffiliateSelfRelabel` when `affiliate == user`.                               |
-| `Pass-B-C-2`       | `_attachManager` (`:L1684`)                                | `MAX_MANAGED_DEPOSITS_PER_MANAGER = 256`.                                              |
+| ~~`Pass-B-C-2`~~   | ~~`_attachManager`~~                                       | **DELETED** — `MAX_MANAGED_DEPOSITS_PER_MANAGER` + `_attachManager` removed with the per-user manager machinery (§6, RULED 2026-08-23). |
 | `Pass-B-C-3`       | `_assertVTRateNonDecreasing` (`:L1753`)                    | Remove unmotivated `100×` ceiling; align with Rust monotone-only.                     |
 | `LTV-C-01` / `LTVP-C-01` | `clearBadDebtFreeze` (`:L1519`)                       | LIFT-ONLY; CDP shortfall owned by Auction.                                            |
 | `LTV-C-02` / `LTVP-C-02` | `submitDeposit` STEP 2 (`:L646`)                       | Mint VT with `(1−λ)` scaling so fresh deposit lands 1:1 effective.                    |
@@ -2134,11 +2434,11 @@ Every `REMEDIATION (X)` marker in source, mapped to audit finding + fix mechanis
 | `LTVP-Mn-03`       | `completeUnstake` remainder check (`:L911`)                 | Reject partial below `minimumDeposit`.                                                 |
 | `LTVP-M-01`        | `requestUnstake` emissions vote-lock (`:L804`)              | Block while user has active emissions votes.                                          |
 | `LTVP-M-02`        | `completeUnstake` liq cooldown (`:L869`)                    | Block within `unstakingPeriod` of last-liq.                                            |
-| `LTVP-M-03`        | `updateDeposit` (`:L1867`)                                  | Manager rotation auto-claims first.                                                   |
+| `LTVP-M-03`        | `updateDeposit` (`:L1867`)                                  | Owner-only owner/revenue-dest change (manager-rotation path DELETED — §6, 2026-08-23).  |
 | `LTVP-M-05`        | `addDepositTokenRevenue` (`:L1294`)                         | MBRN-yield-back-to-depositors path.                                                    |
-| `LTVP-M-06`        | `_claimRevenueInternal` (`:L1146`)                          | Manager-fee + affiliate-fee split + PointsSystem credit.                              |
+| `LTVP-M-06`        | `_claimRevenueInternal` (`:L1146`)                          | Affiliate-fee split + PointsSystem credit (manager-fee leg DELETED — §6, 2026-08-23).   |
 | `LTVP-M-07`        | `setAffiliate` (`:L1971`) + `removeAffiliate` (`:L2006`)    | Affiliate registry with cap.                                                          |
-| `LTVP-Mn-10`       | `cleanManagerFee` (`:L2033`)                                | Permissionless GC.                                                                   |
+| ~~`LTVP-Mn-10`~~   | ~~`cleanManagerFee`~~                                       | **DELETED** — per-user manager machinery removed (§6, RULED 2026-08-23).               |
 | `LTVP-Mn-11`       | `pruneExpiredUnstakes` (`:L2044`)                           | Permissionless GC.                                                                   |
 | `LTVP-Mn-12`       | `pruneExpiredLTVIntents` (`:L2058`)                         | Permissionless GC.                                                                   |
 | **RevenueDistributor** |                                                      |                                                                                      |
@@ -2264,7 +2564,7 @@ Flat list — `ID | statement | affected | difficulty`.
 | VO-20 | `submitDeposit` reverts when `depositLossIndex[a] == 1e18` (`AssetFullySlashed`)                     | `submitDeposit`                                                      | trivial   |
 | VO-21 | `submitDeposit` mint formula yields effective balance ≥ `amount × (1 − ε)` post-haircut              | `submitDeposit` STEP 2 + `_effectiveBalance`                          | medium    |
 | VO-22 | `_userVtTotal[u][a] == Σ over k in _userDepositKeys[u][a] of d.vaultTokens`                          | every Disco mutator that touches `vaultTokens`                       | hard      |
-| VO-23 | `_managedDepositKeys[m].length ≤ 256`                                                                | `_attachManager`                                                     | trivial   |
+| ~~VO-23~~ | ~~`_managedDepositKeys[m].length ≤ 256`~~ | **DELETED** — per-user manager machinery removed (§6, RULED 2026-08-23) | — |
 | VO-24 | `setAffiliate` reverts when `affiliate == user`                                                       | `setAffiliate`                                                       | trivial   |
 | VO-25 | `_assertVTRateNonDecreasing(asset)` post every Disco mutator (auction-active exempt)                  | 10 wired paths                                                        | medium    |
 | VO-26 | `assetAuction[a].active ⇒ requestUnstake / completeUnstake / submitDeposit revert`                   | all three sites                                                        | easy      |
@@ -2293,8 +2593,8 @@ Flat list — `ID | statement | affected | difficulty`.
 (`contracts/interfaces/ITransmuterDrawTracker.sol`) — the W2/W4 seam for the
 deployment-vault honey-pot model (`docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md`
 HP-12/13/14/23/51). PORT-ONLY: no Rust analogue. Tests:
-`test/TransmuterDrawTracker.t.sol` (16). Consumer: `CuratorVault.rebalanceBuffer`
-(`contracts/vaults/CuratorVault.sol:553`).
+`test/TransmuterDrawTracker.t.sol` (16). Consumer: `VenueVault.rebalanceBuffer`
+(`contracts/vaults/VenueVault.sol:553`).
 
 ### 9.1 State
 

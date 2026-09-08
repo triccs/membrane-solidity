@@ -24,6 +24,9 @@
     "                   Deleting an entry is how you close the defect."
   ],
   "targets": {
+    "IAllocatorCuratorVault": [
+      "CuratorVault"
+    ],
     "IAuctionForLtvDisco": [
       "Auction"
     ],
@@ -121,8 +124,8 @@
     "ICuratorRegistryRateViews": [
       "CuratorRegistry"
     ],
-    "ICuratorRegistrySetAum": [
-      "CuratorRegistry"
+    "ICuratorAllocatorBurn": [
+      "CuratorAllocator"
     ],
     "ICuratorRegistryViews": [
       "CuratorRegistry"
@@ -146,7 +149,6 @@
       "Debt"
     ],
     "IDeployableVenue": [
-      "CuratorVault",
       "DeploymentVault4626",
       "DeploymentVaultAaveV3",
       "DeploymentVaultUSDe",
@@ -171,7 +173,7 @@
       "LtvDisco"
     ],
     "IFactoryView": [
-      "CuratorVaultFactory"
+      "VenueVaultFactory"
     ],
     "IFrontendLensSkin": [
       "FrontendLens"
@@ -243,9 +245,6 @@
       "LtvDisco"
     ],
     "ILtvDiscoRateView": [
-      "LtvDisco"
-    ],
-    "ILtvDiscoSkinViews": [
       "LtvDisco"
     ],
     "IOracleForDisco": [
@@ -355,7 +354,47 @@
       "DeploymentVaultYearnV2"
     ],
     "IVaultRegistryMin": [
-      "CuratorVaultFactory"
+      "VenueVaultFactory"
+    ],
+    "ICdpPositionReader": [
+      "Cdp"
+    ],
+    "ICuratorRegistryIsListed": [
+      "CuratorRegistry"
+    ],
+    "ILtvDiscoClaimViews": [
+      "LtvDisco"
+    ],
+    "ILtvDiscoBacking": [
+      "LtvDisco"
+    ],
+    "IPointsDebtSource": [
+      "PointsSystem"
+    ],
+    "IPointsLossReport": [
+      "PointsSystem"
+    ],
+    "IPointsEpochClaim": [
+      "PointsSystem"
+    ],
+    "IPointsDepositor": [
+      "PointsSystem"
+    ],
+    "IVaultCurator": [
+      "CuratorVault"
+    ],
+    "IVolPriceSource": [
+      "Oracle"
+    ],
+    "IVolWindowSource": [
+      "VolatilityTracker"
+    ],
+    "IVaultRedemptionCapable": [
+      "DiscoVault",
+      "TrancheVault"
+    ],
+    "ISacrificeLedger": [
+      "SacrificeLedger"
     ]
   },
   "external": {
