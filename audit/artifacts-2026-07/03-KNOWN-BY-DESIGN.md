@@ -656,3 +656,108 @@ left as-is *because* it is unreachable. If this surface is ever re-activated, fi
 
 Canonical source: `docs/CS3-CONTAINMENT-DESIGN.md` §3 (ruling C1, and the reversed-then-restored
 correction block), §7 (ruling C5).
+
+## Custody / issuer-freeze / blacklist auction (PORT-ONLY — exists only in membrane-solidity; owner ruling 2026-08-25, implemented 2026-08-27)
+
+- **The entire subsystem has no Rust or Quint counterpart.** `contracts/lib/PositionCustody.sol`,
+  `contracts/lib/SeizureTransfer.sol`, `contracts/lib/AssetFreezeList.sol`, `Cdp.observedFrozen` +
+  `custodyOf` + `isCustodiedDenom` + `probeFrozen`, and the `Auction` blacklist-auction lifecycle
+  (`startBlacklistAuction` / `settleBlacklistAuction` / `cancelBlacklistAuction` /
+  `concludeUnsoldBlacklistAuction` / `routeFrozenToBadDebt`) are net-new port additions. `membrane-core`
+  models no issuer that can freeze a holder's balance, so there is nothing to be in parity WITH.
+  → **Parity audits must NOT flag any of it as drift.** Source: owner ruling 2026-08-25; merge
+  `da7a760b`. Spec: `specs/FROZEN_COLLATERAL.md`, `specs/verbose/01-credit-core.md`.
+
+- **A liquidation deliberately does NOT close a frozen position, and deliberately skips the post-op
+  solvency assert on it.** Looks like a missing full-close and a disabled invariant. It is neither:
+  the frozen collateral physically cannot be seized, so the cascade takes the seizable collateral and
+  leaves the position OPEN holding [frozen entry + residual debt] for the blacklist auction to resolve.
+  Asserting solvency there would value the frozen entry at live oracle price and revert the very
+  liquidation that made progress. → Do not "fix" `Cdp.liquidate`'s `!frozen` gates.
+
+- **`liquidate` reads the freeze verdict TWICE** (STEP 2.5 and again at STEP 4.4, after the engine
+  returns). Looks redundant. It is load-bearing: the STEP 2.5 snapshot predates the cascade and cannot
+  see a freeze that the engine only discovers AT the seizure transfer (the unknown-freeze-ABI case,
+  which is the entire reason `observedFrozen` exists). Without the refresh, a mid-cascade discovery
+  read a stale `false` and `_closePositionFully` WIPED the position's collateral accounting — orphaning
+  a clone that still physically held the funds and leaving the lot permanently unauctionable.
+  → The re-read only ever promotes `false -> true`. Do not "optimize" it away.
+
+- **A blacklist auction may open on a lot worth ZERO, and that auction can never be settled.** Looks
+  like a pointless auction and a contradiction. It is the only write-off path for two real states —
+  a balance the issuer DESTROYED outright (Tether `destroyBlackFunds`) and a POOLED sub-floor position
+  that owns no clone. `routeFrozenToBadDebt` is `onlyAuction` and `concludeUnsoldBlacklistAuction`
+  requires an EXISTING auction, so rejecting the zero-value start (the pre-2026-08-27 behaviour)
+  severed the last exit and left residual debt with NO write-off path at all. The window exists purely
+  to expire into the bad-debt cascade; `settleBlacklistAuction` refusing a zero-face lot is what keeps
+  it from becoming a free-clone giveaway. Source: owner ruling 2026-08-27.
+
+- **Sub-floor (below `CUSTODY_VALUE_FLOOR`, $5) positions stay POOLED and may be frozen and auctioned
+  like any other.** Looks like an unprotected class of user. Owner ruling 2026-08-27: "The minimum is
+  a spam detector which means handling it adversarially isn't bad, we can freeze AND Auction, these
+  will never be real users." → Do not file findings that sub-floor pooled positions receive weaker
+  freeze handling than custodied ones.
+
+- **`Cdp.probeFrozen` is PERMISSIONLESS and writes state.** Looks like an unguarded write to the flag
+  that gates a 99%-off Dutch auction. It is guarded, but by CONSTRUCTION rather than by an access
+  check — see `specs/CAPITAL_LOSS_SURFACE.md` row CU-4 for the full stack. The short version: the
+  probe has no recipient argument to abuse, enforces the 400k gas floor before AND after so an OOG
+  cannot be read as a freeze, requires a non-zero balance and moves 1 wei to ITSELF so it cannot
+  false-positive on an honest token, and fails toward "not frozen" in every ambiguous case. It is also
+  symmetric — a successful probe CLEARS a stale flag. → Before filing a finding here, read the
+  adversarial tests E4-E8 in `test/UsdcBlacklistAuction.t.sol`; they already encode the griefer.
+
+- **`LiquidationEngine`'s `if (anyAssetFrozen) revert AssetFrozen();` is the ORACLE CIRCUIT-BREAKER,
+  not a blacklist guard.** `anyAssetFrozen` is set from `!_isPriceSafeView` — a stale/degraded price
+  feed — and has nothing to do with issuer blacklists. The name collides with the custody subsystem's
+  vocabulary and reads as a blacklist hard-stop. → Flagged as misleading, not as a defect.
+
+## Custody value floor + clone recycling (PORT-ONLY; owner ruling 2026-08-27, grafted from `feat/custody-phase-b`)
+
+- **Sub-floor positions deliberately do NOT get a custody clone.** A position is promoted into its
+  own `PositionCustody` clone only once its collateral crosses `CUSTODY_VALUE_FLOOR`
+  (`contracts/lib/DeploymentDefaults.sol`, $5); below it the collateral sits in the shared CDP pool.
+  Looks like an isolation gap. It is the deliberate spam-tier boundary — see the owner ruling in the
+  section above ("the minimum is a spam detector … these will never be real users"). → Do not file
+  "sub-floor positions are not isolated" as a finding.
+
+- **Custody is evaluated ONLY at action time** (deposit / withdraw / close / the explicit
+  `ensureUsdcCustody` trigger), never on price drift. A position that crosses the floor purely because
+  the oracle moved does NOT promote or demote until it is next touched. Looks like a missed update; it
+  is what keeps custody movement out of the price path, where it would be both unbounded-gas and
+  front-runnable.
+
+- **No hysteresis band** — promote and demote compare against the SAME threshold. Looks like a
+  flap-inducing oversight. Bounded in practice by the action-time rule above: flapping costs the
+  flapper a deposit/withdraw each time.
+
+- **Demotion is SKIPPED when the clone is frozen.** A frozen clone cannot be swept back into the pool
+  (that is the whole point of the freeze), so a sub-floor frozen position keeps its clone and is left
+  to the blacklist-auction path instead. Looks like the floor failing to apply; it is the freeze
+  taking precedence over the economics.
+
+- **`_reconcileCustody` BAILS OUT ENTIRELY when the oracle is unset** (divergence from
+  `feat/custody-phase-b`, which would demote). `_resolvePricesView` is revert-safe and returns
+  all-zero prices, so a missing feed reads as "$0" and would sweep EVERY isolated position back into
+  the pool on its next action. Refusing to move custody on absent price data is the fail-safe
+  direction: the worst case becomes "stays where it is", not "de-isolated on phantom data".
+
+- **Drained clones are RECYCLED, never destroyed.** EIP-6780 (Cancun) makes `SELFDESTRUCT` unable to
+  erase the code or storage of a contract created in an earlier transaction, so a closed position's
+  clone can never be reclaimed by destruction. `Collateral`'s free-list re-issues it. The candidate
+  loop deliberately SKIPS a failing candidate rather than reverting — a poisoned entry must never be
+  able to block clone acquisition for everyone.
+
+- **Two sources of truth for the clone implementation, on purpose.** `Cdp.usdcCustodyImpl` (setter,
+  authoritative) and `Collateral.custodyImpl` (recycler). The CDP mints locally when `Collateral` is
+  unwired and routes through the recycler when it is wired. The hazard is real and is converted into a
+  DEPLOY-TIME gate: `_assertConformance` pins `collateral.custodyImpl() == cdp.usdcCustodyImpl()`.
+  → Do not "simplify" by deleting one without moving that require.
+
+- **`closePosition` pays an isolated position from its CLONE, not the pool** (fixed 2026-08-27).
+  Recorded because the ASYMMETRY is what looks wrong: `withdraw` and `closePosition` both branch on
+  `isCustodiedDenom` now, and they must stay in lockstep. Before the fix `closePosition` sent
+  unconditionally from the pooled balance, which either reverted or paid the closer out of OTHER
+  USERS' pooled funds. It was invisible because custody used to require an explicit opt-in; the
+  automatic $5 promotion is what made it default-reachable. Regression:
+  `test_Custody_ClosePosition_PaysFromCloneNotSharedPool`.

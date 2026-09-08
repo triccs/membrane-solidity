@@ -971,6 +971,49 @@ script calls `renounceOwnership()` (which is `onlyOwner whenInitialized`).
 At that point `owner = address(0)` and every `onlyOwner` path reverts
 `NotOwner`. The protocol graph is frozen.
 
+**Owner is renounced, never transferred.** The end-state is
+`owner == address(0)`, not `owner == governanceContract`. There is no
+handoff to a DAO, timelock, or multisig. Any doc, comment, or runbook
+step describing an ownership *transfer* to governance is stale.
+
+**The timelock dies with the owner — this is intended.**
+`requestConfigChange` and `cancelConfigChange` are both `onlyOwner`
+(`AccessControl.sol:205`, `:225`). Once the owner slot is zeroed, **no
+new timelocked config change can ever be opened on any organ**, so every
+field reachable only through `_applyConfigChange` is permanently frozen
+at its renounce-time value. The 14d+2d timelock is therefore a
+**launch-window tuning instrument, not an ongoing governance mechanism**.
+
+This satisfies rather than violates the project rule that nothing may be
+owner-gated outside launch: the owner gate on `requestConfigChange` is
+precisely what guarantees the path cannot outlive launch. Widening it to
+`onlyOwnerOrGovernance` would violate that rule by minting a permanent
+admin parameter path. Parameters that must keep moving after launch are
+**capital-aware** — LtvDisco, the adaptive-rate controller, and cap
+controllers respond to protocol state, with no admin in the loop.
+
+Two operational consequences for the launch runbook (see
+`script/DeployFullSystem.s.sol` items F/G):
+1. Any field whose launch value must differ from its constructor default
+   must complete a full request → 14d → execute cycle **before** renounce.
+   Budget ≥16 days between wiring and renounce when that applies.
+2. A request still pending at renounce survives it. `executeConfigChange`
+   is permissionless, so anyone can land it inside its 2-day window, and
+   `cancelConfigChange` is gone — it can no longer be stopped. Verify the
+   pending set is empty before renouncing.
+
+**What survives renounce.** Only the hand-written `onlyGovernance`
+functions, and they are deliberately circuit-breaker shaped rather than
+parameter-setting: `Oracle.setFallbackPrice` / `resetCircuitBreaker` /
+`forceClearFallback` / `setMinQuoteLiqUsd`, `Debt.tripCircuitBreaker`,
+`LtvDisco.setRouteHealthGate`, `PointsSystem.pauseRedemptions`,
+`Cdp.setCreditPrice` (`onlyOwnerOrGovernance`, so gov-only after
+renounce), plus `updateGovernance` (governance rotates itself). Note that
+`_govOrTimelock` — the predicate that would grant governance a *generic*
+immediate bypass of the timelock — has **no callsite anywhere in
+`contracts/`**; it is retained only for Quint parity. Governance cannot
+move a timelocked field.
+
 **Cross-organ wiring inventory (Phase O Stream 3.A) — complete:**
 17 contracts refactored, 33 cross-organ `setX(address)` setters
 deleted, replaced by a single per-contract `initialize(...)`. Per-asset

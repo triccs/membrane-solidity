@@ -117,23 +117,33 @@ interface ICollateralFeeExtractor {
     ///         lockbox to `recipient`. Reverts if the position lacks
     ///         sufficient backing. Idempotent: if `amount == 0`, returns
     ///         a no-op.
+    /// @return frozenSkip true iff the transfer failed because the ISSUER has
+    ///         frozen the position's holdings of `asset` (verdict produced by
+    ///         the CDP's `SeizureTransfer` guard stack — gas floors, bounded
+    ///         returndata, recipient-failure discrimination). Nothing moved;
+    ///         the engine must exclude the asset from the rest of the cascade
+    ///         while still reporting it in `remainingAmounts`. Every other
+    ///         failure reverts.
     function pullFee(uint256 positionId, address positionOwner, bytes32 asset, uint256 amount, address recipient)
-        external;
+        external
+        returns (bool frozenSkip);
 
     /// @notice Step 5 sell wall: swap the per-asset `amounts` of `denoms` from
     ///         the position's lockbox to CDT (via the CDP's pluggable sell-wall
     ///         router), burn the proceeds, and return the CDT repaid. Mirrors
     ///         Rust `Collateral::AuthorizedSellCollateral`. The engine reduces
-    ///         its in-memory `collateralAmounts` by `amounts` so the CDP's
-    ///         post-cascade settlement reconciles. Returns 0 when no router is
-    ///         wired (sell wall skipped → leftover to the bad-debt cascade).
+    ///         its in-memory `collateralAmounts` by `amounts` — except for
+    ///         entries flagged in `frozenSkip`, which did not move (issuer
+    ///         freeze discovered at the transfer; see `pullFee`). Returns 0
+    ///         when no router is wired (sell wall skipped → leftover to the
+    ///         bad-debt cascade).
     function sellCollateralViaWall(
         uint256 positionId,
         address positionOwner,
         bytes32[] calldata denoms,
         uint256[] calldata amounts,
         uint256 minCdtOut
-    ) external returns (uint256 cdtRepaid);
+    ) external returns (uint256 cdtRepaid, bool[] memory frozenSkip);
 }
 
 /// @title  IDebtAuctionStarter
@@ -246,6 +256,12 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         uint256 repayTarget;
         bytes32[] collateralAssets;
         uint256[] collateralAmounts;
+        // Set when a seizure transfer reported the asset issuer-frozen
+        // mid-cascade: later steps skip the asset, its `collateralAmounts`
+        // entry stays UNDEBITED, and it is therefore reported at full value in
+        // `remainingAmounts` — preserving the position entry the blacklist
+        // auction later consumes. Allocated in `_step2_collateralAssess`.
+        bool[] frozenSkip;
         uint256[] cAssetRatios;
         uint256[] cAssetPrices;
         uint256 avgMaxLtv;
@@ -556,6 +572,10 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     event FeeCapHit(uint256 indexed positionId, uint256 requestedCallerRate, uint256 cappedCallerRate);
     event CallerFeePaid(uint256 indexed positionId, address indexed caller, bytes32 indexed asset, uint256 amount);
     event ProtocolFeePaid(uint256 indexed positionId, address indexed recipient, bytes32 indexed asset, uint256 amount);
+    /// @notice A seizure transfer reported the asset issuer-frozen mid-cascade;
+    ///         the asset was masked out of the remaining steps and reported
+    ///         untouched in `remainingAmounts` (blacklist auction takes over).
+    event FrozenAssetSkipped(uint256 indexed positionId, bytes32 indexed asset);
 
     // -----------------------------------------------------------------
     // Constructor
@@ -1280,6 +1300,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                 p.currentLtv,
                 anyAssetFrozen
             ) = v.positionCollateral(p.positionId, p.positionOwner);
+            p.frozenSkip = new bool[](p.collateralAssets.length);
         }
         if (anyAssetFrozen) revert AssetFrozen();
         // [/STEP 1]
@@ -1452,14 +1473,18 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // full debt. When the flag is off repayTarget == totalDebt → unchanged.
         uint256 repayValue = MembraneMath.mulRatio(p.creditPrice, p.repayTarget, MembraneConstants.DECIMAL_FRACTIONAL);
         uint256 collateralValue = _collateralValueTotal(p);
-        // At insolvency (LTV >= 100%) the cascade `repayTarget` is the FULL
-        // debt (venue recall can close debt beyond collateral value), but the
-        // FEE base stays at the Rust semantics — `repay_value` capped at
-        // collateral value (rs:472-473) — because fees are paid FROM the
-        // collateral for the seizure actually performable against it. Without
-        // this cap, full-debt targeting would compose with the fee ramp to
-        // scale fees by debt rather than by what the collateral can answer.
-        // Sub-100% LTV this is a no-op (repayValue <= loanValue < collValue).
+        // FEE-BASE CAP (owner ruling 2026-08-27; Rust rs:472-473 semantics).
+        // `repayTarget` is the FULL debt at insolvency (`baa080a9` — so venue
+        // recall and the cascade chase the whole hole), but the Euler ramp
+        // below is a percentage of the amount ACTUALLY LIQUIDATED, and at
+        // insolvency that is bounded by the seizable collateral. Billing the
+        // ramp against full debt made the insolvency caller fee 20% of debt =
+        // 50% of collateral and cut recovery in half. Clamping the FEE BASE
+        // only — `p.repayTarget` is untouched — keeps the full-debt target and
+        // the Euler semantics simultaneously. Before `fe7c4908` the two
+        // coincided because `_applyFeeCap` always fired at insolvency; the
+        // Euler rebase dropped the rate below `collateralValue/repayValue` and
+        // silently switched that cap off. Sub-100% LTV this is a no-op.
         if (repayValue > collateralValue) repayValue = collateralValue;
         // [/STEP 1]
 
@@ -1499,10 +1524,19 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         }
         // [/STEP 2]
 
-        // [STEP 3: per-asset fee lists (qnt:334-350 build_fee_lists).
+        // [STEP 3+4 FUSED: per-asset fee lists (qnt:334-350 build_fee_lists)
+        //          AND settlement (LE-D-01) in ONE walk.
         //          REMEDIATION (LE-D-08 / Finding #6): convert into
         //          COLLATERAL UNITS via per-asset price BEFORE clamping to
-        //          `posAmount`.]
+        //          `posAmount`.
+        //          WHY FUSED: the extractor's `pullFee` can now discover an
+        //          issuer FREEZE at the transfer itself (`frozenSkip=true`,
+        //          nothing moved). Settling per-asset lets us learn that
+        //          BEFORE recording the asset's fee tuples and BEFORE the
+        //          M1-LE-2 ledger debit — a frozen asset keeps its full
+        //          `collateralAmounts[i]` (so it reaches `remainingAmounts`
+        //          intact for the blacklist auction) and is masked from every
+        //          later cascade step via `frozenSkip`.]
         uint256 n = p.collateralAssets.length;
         bytes32[] memory callerDenoms = new bytes32[](n);
         uint256[] memory callerAmts = new uint256[](n);
@@ -1510,9 +1544,49 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         uint256[] memory protoAmts = new uint256[](n);
         uint256 callerCount;
         uint256 protoCount;
+        ICollateralFeeExtractor ext = feeExtractor;
+        // Protocol fees → protocolFeeRecipient (falls back to this engine if
+        // unset; admin sweeps via the legacy escape hatch).
+        address dest = protocolFeeRecipient == address(0) ? address(this) : protocolFeeRecipient;
         for (uint256 i = 0; i < n; i++) {
             uint256 callerAmt = _feeAmountForAsset(p, i, callerRate, repayValue);
             uint256 protoAmt = _feeAmountForAsset(p, i, protocolRate, repayValue);
+
+            // SETTLEMENT. When the extractor is unset the loop is
+            // accounting-only (Phase C / unit tests) — tuples and debits are
+            // still recorded. Production deploys MUST wire the extractor.
+            if (address(ext) != address(0)) {
+                if (callerAmt > 0) {
+                    if (ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], callerAmt, p.caller)) {
+                        // Issuer freeze: nothing moved, nothing recorded for
+                        // this asset; mask it out of the rest of the cascade.
+                        p.frozenSkip[i] = true;
+                        emit FrozenAssetSkipped(p.positionId, p.collateralAssets[i]);
+                        continue;
+                    }
+                    emit CallerFeePaid(p.positionId, p.caller, p.collateralAssets[i], callerAmt);
+                }
+                if (protoAmt > 0) {
+                    if (ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], protoAmt, dest)) {
+                        // Freeze discovered on the SECOND leg (the caller leg
+                        // above, if any, already moved — record and debit it),
+                        // then mask the asset.
+                        if (callerAmt > 0) {
+                            callerDenoms[callerCount] = p.collateralAssets[i];
+                            callerAmts[callerCount] = callerAmt;
+                            callerCount++;
+                            p.collateralAmounts[i] = callerAmt >= p.collateralAmounts[i]
+                                ? 0
+                                : p.collateralAmounts[i] - callerAmt;
+                        }
+                        p.frozenSkip[i] = true;
+                        emit FrozenAssetSkipped(p.positionId, p.collateralAssets[i]);
+                        continue;
+                    }
+                    emit ProtocolFeePaid(p.positionId, dest, p.collateralAssets[i], protoAmt);
+                }
+            }
+
             if (callerAmt > 0) {
                 callerDenoms[callerCount] = p.collateralAssets[i];
                 callerAmts[callerCount] = callerAmt;
@@ -1524,17 +1598,17 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                 protoCount++;
             }
             // REMEDIATION (M1-LE-2): debit the in-memory snapshot by the fees
-            // that Step 9 will physically pull from the lockbox below. Without
-            // this, Step 3 below reads the PRE-FEE `collateralAmounts[i]` and
-            // tries to pull a quantity the lockbox no longer holds → revert
-            // on every liquidation where `callerAmt + protoAmt > 0`.
+            // Step 9 physically pulled above. Without this, Step 4 reads the
+            // PRE-FEE `collateralAmounts[i]` and tries to pull a quantity the
+            // lockbox no longer holds → revert on every liquidation where
+            // `callerAmt + protoAmt > 0`.
             uint256 totalFee = callerAmt + protoAmt;
             if (totalFee > 0) {
                 // Bounded subtraction: `_feeAmountForAsset` returns 0 when
                 // a single leg would exceed `posAmount = p.collateralAmounts[i]`,
                 // but the SUM of both legs (caller + protocol) can still
                 // exceed `posAmount` even when each leg individually is
-                // below it. We clamp the SUM here so Step 3 reads a
+                // below it. We clamp the SUM so Step 4 reads a
                 // non-negative remaining amount.
                 p.collateralAmounts[i] = totalFee >= p.collateralAmounts[i]
                     ? 0
@@ -1558,30 +1632,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         p.callerFeeAmounts = ca;
         p.protocolFeeDenoms = pd;
         p.protocolFeeAmounts = pa;
-        // [/STEP 3]
-
-        // [STEP 4: SETTLEMENT. REMEDIATION (LE-D-01 / Finding #1).
-        //          Call the fee extractor for every (denom, amount) tuple.
-        //          When the extractor is unset OR the asset isn't mapped,
-        //          the call is a no-op — accounting still records the
-        //          intent on the propagation struct. Production deploys
-        //          MUST wire the extractor before liquidations settle.]
-        ICollateralFeeExtractor ext = feeExtractor;
-        if (address(ext) != address(0)) {
-            // Caller fees → p.caller.
-            for (uint256 i = 0; i < callerCount; i++) {
-                ext.pullFee(p.positionId, p.positionOwner, cd[i], ca[i], p.caller);
-                emit CallerFeePaid(p.positionId, p.caller, cd[i], ca[i]);
-            }
-            // Protocol fees → protocolFeeRecipient (falls back to this
-            // engine if unset; admin sweeps via the legacy escape hatch).
-            address dest = protocolFeeRecipient == address(0) ? address(this) : protocolFeeRecipient;
-            for (uint256 i = 0; i < protoCount; i++) {
-                ext.pullFee(p.positionId, p.positionOwner, pd[i], pa[i], dest);
-                emit ProtocolFeePaid(p.positionId, dest, pd[i], pa[i]);
-            }
-        }
-        // [/STEP 4]
+        // [/STEP 3+4]
 
         return p;
     }
@@ -1653,6 +1704,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
 
         for (uint256 i = 0; i < n; i++) {
             if (p.totalRepaid >= p.repayTarget) break;
+            // Masked by an earlier freeze discovery (Step 9): unseizable.
+            if (i < p.frozenSkip.length && p.frozenSkip[i]) continue;
             uint256 collAmount = p.collateralAmounts[i];
             if (collAmount == 0) continue;
 
@@ -1709,7 +1762,15 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                     if (sentColl > collAmount) sentColl = collAmount;
                     if (sentColl == 0) continue;
                     // Seize exactly `sentColl` into the queue, then consume.
-                    ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], sentColl, address(q));
+                    if (ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], sentColl, address(q))) {
+                        // Issuer freeze discovered at the seizure transfer:
+                        // nothing reached the queue — do NOT invoke it. Mask
+                        // the asset; its ledger entry stays undebited so it is
+                        // reported intact in `remainingAmounts`.
+                        p.frozenSkip[i] = true;
+                        emit FrozenAssetSkipped(p.positionId, p.collateralAssets[i]);
+                        continue;
+                    }
                     (amountSold, amountReceived) =
                         q.liquidate(p.collateralAssets[i], consumeCdt, sentColl, p.positionOwner);
                 } else {
@@ -1887,6 +1948,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         uint256 written;
         for (uint256 i = 0; i < n; i++) {
             if (i >= p.cAssetRatios.length || i >= p.cAssetPrices.length) continue;
+            // Masked by an earlier freeze discovery: unseizable, don't offer it.
+            if (i < p.frozenSkip.length && p.frozenSkip[i]) continue;
             if (p.cAssetPrices[i] == 0 || p.collateralAmounts[i] == 0) continue;
             uint256 creditShare = MembraneMath.mulRatio(remaining, p.cAssetRatios[i], MembraneConstants.DECIMAL_FRACTIONAL);
             if (creditShare == 0) continue;
@@ -1907,14 +1970,23 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             saT[i] = sa[i];
         }
 
-        uint256 realized =
+        (uint256 realized, bool[] memory fz) =
             ICollateralFeeExtractor(address(feeExtractor)).sellCollateralViaWall(p.positionId, p.positionOwner, sdT, saT, 0);
 
-        // Debit the collateral actually sent to be sold.
+        // Debit the collateral actually sent to be sold. An entry the CDP
+        // flagged issuer-frozen did NOT move: mask it for the cascade, keep
+        // its ledger entry undebited, and zero its provenance slot.
         for (uint256 i = 0; i < written; i++) {
+            bool skipped = i < fz.length && fz[i];
             for (uint256 j = 0; j < n; j++) {
                 if (p.collateralAssets[j] == sdT[i]) {
-                    p.collateralAmounts[j] = saT[i] >= p.collateralAmounts[j] ? 0 : p.collateralAmounts[j] - saT[i];
+                    if (skipped) {
+                        p.frozenSkip[j] = true;
+                        emit FrozenAssetSkipped(p.positionId, sdT[i]);
+                        saT[i] = 0;
+                    } else {
+                        p.collateralAmounts[j] = saT[i] >= p.collateralAmounts[j] ? 0 : p.collateralAmounts[j] - saT[i];
+                    }
                     break;
                 }
             }

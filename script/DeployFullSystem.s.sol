@@ -44,6 +44,7 @@ import {RuleVaultFactory, LqBidderDeployer} from "../contracts/vaults/rulevaults
 import {LqBidderVault} from "../contracts/vaults/rulevaults/LqBidderVault.sol";
 import {RotationStrategist} from "../contracts/vaults/rulevaults/RotationStrategist.sol";
 import {PassiveVenue4626} from "../contracts/vaults/rulevaults/PassiveVenue4626.sol";
+import {PositionCustody} from "../contracts/lib/PositionCustody.sol";
 
 /// @title  DeployFullSystem
 /// @notice Full 15+-organ Membrane deploy: the liquidation core
@@ -134,15 +135,34 @@ import {PassiveVenue4626} from "../contracts/vaults/rulevaults/PassiveVenue4626.
 //    wanted, redeploy Auction with stakingContract set (predict Staking's
 //    address) and sendToStakers=true; document the address-prediction.
 //
-// F. OWNERSHIP HANDOFF — transfer owner from the deployer EOA to the governance
-//    timelock/multisig for every organ, and revoke the deployer's token
-//    MINTER/BURNER admin once the protocol roles above are granted.
+// F. OWNERSHIP RENOUNCE — call `renounceOwnership()` on every organ, and revoke
+//    the deployer's token MINTER/BURNER admin once the protocol roles above are
+//    granted. Owner is a LAUNCH-ONLY role: it is renounced to address(0), NOT
+//    transferred to governance or a multisig. `renounceOwnership` is
+//    `whenInitialized`-gated, so each organ's `initialize(...)` must land first.
+//    See INV-6 (frozen core) in specs/verbose/00-protocol-architecture.md.
 //
-// G. TIMELOCKED CONFIG — post-launch tuning of splits, rates, windows, and any
-//    Transmuter/Staking/etc. cross-organ field reachable only via
-//    `_applyConfigChange` goes through requestConfigChange → 14d + 2d →
-//    executeConfigChange. (The deploy-time cross-organ links are all set at
-//    construction or via the immediate setters used above.)
+// G. TIMELOCKED CONFIG — LAUNCH-WINDOW ONLY, AND IT MUST FULLY DRAIN BEFORE F.
+//    `requestConfigChange`/`cancelConfigChange` are `onlyOwner`, so step F
+//    permanently closes them: after renounce no new timelocked change can ever
+//    be opened, and every field reachable only via `_applyConfigChange` is
+//    frozen for the life of the deployment. Any value that must differ from its
+//    constructor default has to complete the full requestConfigChange → 14d +
+//    2d → executeConfigChange cycle BEFORE step F fires. Budget ≥16 days
+//    between wiring and renounce if any such field is in play, and verify no
+//    request is left pending — a pending request survives renounce and stays
+//    executable by anyone in its 2-day window, with no way left to cancel it.
+//    Post-launch parameter movement is capital-aware (LtvDisco, adaptive rates,
+//    cap controllers), never admin-set.
+//
+// G2. GOVERNANCE AFTER RENOUNCE — the only surviving privileged surface is the
+//    hand-written `onlyGovernance` functions: Oracle setFallbackPrice /
+//    resetCircuitBreaker / forceClearFallback / setMinQuoteLiqUsd,
+//    Debt.tripCircuitBreaker, LtvDisco.setRouteHealthGate,
+//    PointsSystem.pauseRedemptions, Cdp.setCreditPrice (owner|gov), and
+//    updateGovernance. These are circuit breakers, not parameter setters.
+//    Set the GOVERNANCE env var to the real multisig — it is load-bearing
+//    forever and cannot be changed by anyone except itself.
 //
 // H. ECONOMIC PARAMETERS — RE-EVALUATE every constant (LTVs, liq fee, interest,
 //    dispersal window, acquisition rates, governance quorum/threshold) against
@@ -261,6 +281,9 @@ contract DeployFullSystem is Script {
         DiscoCapVoting capVoting;
         LqProfileRegistry lqRegistry;
         TranchePotAdapter tranchePotAdapter;
+        /// @dev Per-position issuer-freeze custody clone implementation. Clones
+        ///      are EIP-1167 proxies over this address; see `_wireCustody`.
+        PositionCustody positionCustodyImpl;
     }
 
     function run() external {
@@ -703,6 +726,7 @@ contract DeployFullSystem is Script {
         // wrapper family was never in the canonical deploy at all — deployed
         // debt could not be zero-rated in the shipped system.
         _wireCarrySpine(owner, s);
+        _wireCustody(s);
     }
 
     /// @dev Carry-spine (CS-1/CS-2, PORT-ONLY N4, docs/CARRY-SPINE-DESIGN.md
@@ -854,6 +878,61 @@ contract DeployFullSystem is Script {
 
         // SET-ONCE: the CDP's coverage predicate reads this factory only.
         s.cdp.setDeploymentVaultFactory(address(s.dvFactory));
+    }
+
+    /// @dev Per-position issuer-freeze custody (PORT-ONLY N4,
+    ///      specs/FROZEN_COLLATERAL.md). BOTH branches that built this
+    ///      subsystem left it entirely unwired here — zero references — so the
+    ///      canonical deploy shipped a system in which `Cdp._custodyFor`
+    ///      reverts `CustodyImplUnset` on the first custodied deposit and
+    ///      `Auction.startBlacklistAuction` reverts `BlacklistAuctionDisabled`
+    ///      forever. The whole freeze/auction pipeline was dead on mainnet
+    ///      while every unit test passed, because each test wires its own
+    ///      stack. That is precisely the gap this deploy-conformance gate
+    ///      exists to catch.
+    function _wireCustody(Sys memory s) internal {
+        // The clone implementation. EIP-1167 proxies bake this address into
+        // their runtime code, so an already-minted clone can never be
+        // repointed — see CAPITAL_LOSS_SURFACE row CU-2.
+        s.positionCustodyImpl = new PositionCustody();
+        s.cdp.setUsdcCustodyImpl(address(s.positionCustodyImpl));
+
+        // The clone FACTORY + recycler live on Collateral (Cdp is far over
+        // EIP-170, Collateral has headroom). Without this call the CDP falls
+        // back to minting clones locally and `releaseClone` is a no-op, so
+        // every closed or demoted position strands a clone that EIP-6780 makes
+        // impossible to reclaim — clone count would ratchet with CUMULATIVE
+        // positions instead of with concurrently-isolated ones. Wiring is
+        // CREATE-ONCE on Collateral's side, hence exactly one call, here.
+        // MUST pass the SAME impl as the CDP's slot above: `_assertConformance`
+        // pins them together, because a split between the two would mean the
+        // fallback path and the recycler mint different implementations.
+        s.collateral.wireCustody(address(s.cdp), address(s.positionCustodyImpl));
+
+        // The Auction -> CDP seam the blacklist pipeline calls back through
+        // (`isPositionCollateralFrozen` / `quoteFrozenAuction` /
+        // `extractFrozenCollateral` / `routeFrozenToBadDebt`). Without it
+        // `startBlacklistAuction` reverts `BlacklistAuctionDisabled`, which
+        // also makes `routeFrozenToBadDebt` (onlyAuction) unreachable — so a
+        // frozen position would have no write-off path at all.
+        s.auction.setCdpBlacklistExtraction(address(s.cdp));
+
+        // NOTE — no `setCustodiedDenom` call here, deliberately. Registering a
+        // denom is what ACTIVATES isolation for it; until then the subsystem is
+        // wired and inert rather than wired and broken.
+        //
+        // The CUSTODY_VALUE_FLOOR work has since landed, so the old blocker is
+        // gone: a first deposit of a custodied denom now pulls into the shared
+        // pool under the ordinary "approve the CDP" flow and the CDP migrates
+        // the funds itself on promote (Cdp `_reconcileCustody`). The
+        // approve-the-CLONE path only applies to a position that is ALREADY
+        // isolated. `ensureUsdcCustody` respects the same $5 floor.
+        //
+        // Registration still stays out of this script: which assets carry an
+        // issuer freeze is a risk judgement, not deploy wiring, and flipping a
+        // denom on is a governance action with an app-integration story
+        // attached. It is a `setCustodiedDenom` call away whenever that call is
+        // made.
     }
 
     /// @dev W6 Stage 3 (PORT-ONLY N4, docs/W6-TRANSMUTER-LIQUIDATOR-DESIGN.md):
@@ -1102,6 +1181,37 @@ contract DeployFullSystem is Script {
         require(address(s.engine.positionView()) == address(s.cdp), "DEPLOY: engine.positionView==CDP");
         require(address(s.engine.feeExtractor()) == address(s.cdp), "DEPLOY: engine.feeExtractor==CDP");
         require(address(s.engine.badDebtSink()) == address(s.cdp), "DEPLOY: engine.badDebtSink==CDP");
+
+        // Per-position custody + blacklist auction (PORT-ONLY N4). Both of
+        // these shipped UNWIRED — the failure mode is silent on every unit
+        // test and total on mainnet, which is exactly this gate's remit.
+        require(s.cdp.usdcCustodyImpl() != address(0), "DEPLOY: cdp.usdcCustodyImpl unset -- custody clones cannot mint");
+        require(
+            s.cdp.usdcCustodyImpl() == address(s.positionCustodyImpl),
+            "DEPLOY: cdp.usdcCustodyImpl must be the deployed PositionCustody"
+        );
+        // The clone factory/recycler on Collateral. Unwired, the CDP silently
+        // falls back to local minting and never recycles, so every closed or
+        // demoted position strands a permanently un-reclaimable clone.
+        require(
+            s.collateral.custodyCdp() == address(s.cdp),
+            "DEPLOY: collateral.custodyCdp unset -- custody clones are never recycled"
+        );
+        // Pinned to the SAME implementation as the CDP's own slot: a split
+        // would have the recycler and the fallback path mint different
+        // PositionCustody code, so a position's behavior would depend on which
+        // path happened to serve it.
+        require(
+            s.collateral.custodyImpl() == s.cdp.usdcCustodyImpl(),
+            "DEPLOY: collateral.custodyImpl must match cdp.usdcCustodyImpl"
+        );
+        require(
+            address(s.auction.cdpBlacklistExtraction()) == address(s.cdp),
+            "DEPLOY: auction.cdpBlacklistExtraction unset -- frozen collateral has no auction and no write-off path"
+        );
+        // The CDP must also know the Auction, or the STEP 7 auto-handoff in
+        // `liquidate` silently never fires and frozen positions sit open.
+        require(s.cdp.auctionContract() == address(s.auction), "DEPLOY: cdp.auctionContract==Auction");
 
         // Revenue sinks SET-ONCE wired (the held-revenue flush target is live).
         require(address(s.revdist.transmuter()) == address(s.transmuter), "DEPLOY: revdist.transmuter");

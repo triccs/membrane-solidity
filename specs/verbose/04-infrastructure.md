@@ -703,11 +703,22 @@ without breaking CDP — useful in the Phase-A → Phase-D rollout.
 
 ### 3.10 Collateral invariants
 
-Sourced from `contracts/invariants/CollateralInvariants.sol`. Note that
-file uses a local `MAX_LTV_HARD_CAP = 99e16` for ghost basket modeling;
-the production contract uses `MembraneConstants.MAX_LTV_HARD_CAP = 9e17`
-(90%). The 99% constant is for proof-side margin-of-error; the runtime
-cap is 90%.
+Sourced from `contracts/invariants/CollateralInvariants.sol`. That file's
+`MAX_LTV_HARD_CAP` is bound to `MembraneConstants.MAX_LTV_HARD_CAP = 9e17`
+(90%) — the same constant `Collateral` enforces at runtime — rather than
+restating the value as a literal.
+
+> **Historical note.** This file previously carried a local
+> `MAX_LTV_HARD_CAP = 99e16`, justified as "proof-side margin-of-error."
+> That rationale does not hold for a safety oracle: a ghost predicate
+> that is *looser* than the production cap cannot witness a violation of
+> it. Concretely, any `max_LTV` in the (90%, 99%] band broke the real cap
+> enforced at `Collateral.sol:241-242` while `inv_max_ltv_hard_cap`
+> returned `true`. Margin-of-error slack is sound when you are trying to
+> *establish* a bound; it is unsound when the predicate's job is to
+> *assert* one. The constant is now bound at compile time so the two can
+> never diverge again, and the binding is pinned by
+> `test/invariants/CollateralInvariants.t.sol`.
 
 | ID | Statement | Cost | Fail mode |
 |---|---|---|---|
@@ -1013,6 +1024,59 @@ if pendingChanges[fieldId].createdAt != 0
 ```
 
 prevents a malicious owner from racing two values for the same field.
+
+**Lifetime: the timelock is launch-window-only.** Both entry points to
+this flow — `requestConfigChange` and `cancelConfigChange` — are
+`onlyOwner`. Owner is a launch-only role that is **renounced to
+`address(0)`, never transferred to governance** (INV-6, frozen core).
+So the diagram above describes a mechanism that is reachable only
+between `initialize(...)` and `renounceOwnership()`:
+
+```
+   initialize()        ─── owner alive ───        renounceOwnership()
+        │         requestConfigChange ✓                  │
+        │         cancelConfigChange  ✓                  │
+        │         executeConfigChange ✓ (permissionless) │
+        ▼                                                ▼
+   ┌─────────────────── LAUNCH WINDOW ────────────────────┬── FOREVER ──┐
+   │  timelocked fields are tunable (≥16d per change)     │  FROZEN     │
+   └──────────────────────────────────────────────────────┴─────────────┘
+                                                    requestConfigChange → NotOwner
+                                                    cancelConfigChange  → NotOwner
+                                                    executeConfigChange → still open,
+                                                      but only for a request that was
+                                                      already pending, and now
+                                                      uncancellable
+```
+
+After renounce, **every field reachable only via `_applyConfigChange` is
+permanently frozen at its renounce-time value** on every one of the 21
+inheriting contracts. This is intended, not a defect: the owner gate is
+what guarantees the path cannot outlive launch, satisfying the rule that
+no ongoing path may be owner-gated. Parameters that must keep moving
+post-launch are capital-aware (LtvDisco, adaptive rates, cap
+controllers), not admin-set. Widening these gates to
+`onlyOwnerOrGovernance` would break the rule, not fix a bug.
+
+Two runbook obligations follow (see `script/DeployFullSystem.s.sol`
+items F/G):
+
+- Any field whose intended launch value differs from its constructor
+  default must complete a full 14d+2d cycle **before** renounce.
+- The pending set must be empty at renounce. A pending request survives —
+  `executeConfigChange` is permissionless and `cancelConfigChange` is
+  gone — so it remains landable by anyone inside its 2-day window with no
+  way to stop it.
+
+**Governance has no generic bypass.** `_govOrTimelock`
+(`AccessControl.sol`, the `gov_or_timelock_satisfied` mirror) would grant
+governance an immediate Category-A bypass, but it has **zero callsites in
+`contracts/`** — the Category-A setters it was written for were folded
+into one-shot `initialize(...)` during the frozen-core pivot. It is kept
+only for Quint parity. Governance's real post-renounce surface is the
+hand-written `onlyGovernance` functions listed in
+`00-protocol-architecture.md` §4.1, all of which are circuit breakers
+rather than parameter setters.
 
 #### 4.3.4 `_applyConfigChange(fieldId, newValue)` — the per-contract hook
 

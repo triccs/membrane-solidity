@@ -682,3 +682,10 @@ All seven `sorry` placeholders replaced with concrete proofs. Mathlib pin at `ma
 | LiqFeeCap.liq_fee_cap_safe | lean/.../LiqFeeCap.lean | contracts/liquidation-engine/src/reply.rs:362-388 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | **Proved.** `caller_fee * repay ≤ collateral` under cap. Both `min` arms covered. |
 | DecimalMulRatio.multiplyRatio_eq_div | lean/.../DecimalMulRatio.lean | cosmwasm_std (Decimal::from_ratio) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | **Proved.** Equality when den > 0. |
 | DecimalMulRatio.multiplyRatio_le | lean/.../DecimalMulRatio.lean | same | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | **Proved.** ≤ form covers den = 0 branch. |
+
+## Custody integration (PORT-ONLY, owner ruling 2026-09-08)
+
+| Invariant ID | Quint location | Solidity source | Last synced commit | Notes |
+|---|---|---|---|---|
+| CU.port.extraction_conservation | — (no Rust/Quint custody analogue) | contracts/Cdp.sol | — | Funded engine fee/sell-wall extraction chooses the attached clone or the CDP pool and transfers the requested amount whenever it reports unskipped success. Detector: `testFuzz_Custody_ExtractionConservesTokens` in `test/CustodyFloorRecycling.t.sol`; both routes and holder tiers. |
+| CU.port.explicit_floor | — (no Rust/Quint custody analogue) | contracts/Cdp.sol | — | `ensureUsdcCustody` reconciles at the same $5 floor as deposit/withdraw, returns zero if still pooled, and never creates a bypass clone. Detector: `test_Custody_EnsureRespectsFloorAndPromotesExistingBalance`. |

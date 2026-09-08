@@ -14,3 +14,15 @@ pragma solidity ^0.8.24;
 interface IFiatTokenBlacklist {
     function isBlacklisted(address account) external view returns (bool);
 }
+
+/// @title  ITetherBlacklist
+/// @notice Minimal slice of Tether's (USDT) blacklist surface. Same semantics
+///         as Circle's, different casing: `isBlackListed(address)` (selector
+///         0xe47d6060). Tether can additionally `destroyBlackFunds`, zeroing a
+///         frozen balance outright — callers must tolerate a frozen custody
+///         balance dropping to zero at any time.
+/// @dev    PORT NOTE: net-new, no Quint parity. Probed by AssetFreezeList
+///         alongside the Circle shape.
+interface ITetherBlacklist {
+    function isBlackListed(address account) external view returns (bool);
+}
