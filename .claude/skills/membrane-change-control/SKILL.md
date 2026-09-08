@@ -390,6 +390,72 @@ states *why*.
 > simpler direct conclude → routeFrozenToBadDebt." Under 30 minutes, add to full
 > revert. Test count moved 1774 → 1773, stated in the message.
 
+### N10 — Invariants are TWO-SIDED, and you must name the attacker's direction
+
+Every conservation-style invariant asserts BOTH bounds, and the test body states
+which direction is profitable for an attacker. A bound written only in the safe
+direction cannot fail; it is documentation wearing a test's costume.
+
+Before writing `assertLe`/`assertGe` on a ledger, balance, denominator or
+accounting total, answer in one line **in the test body**: *which way does an
+attacker want this number to move, and what would they gain?* If you cannot
+answer, you have not found the attack surface yet — stop and find it.
+
+Corollary, equally binding: **never assert an error-direction property
+("rounding lands on the safe side", "over-states, which is conservative",
+"self-punishing") in a commit body, NatSpec, or design memo unless a test drives
+the adversarial direction and fails without the fix.** "Safe by construction" is
+a hypothesis until something has tried to make it unsafe.
+
+> **Incident (R22, 2026-09-07).** `CuratorAllocator.unwind` debited principal
+> pro-rata as `principal × shares / held`. The fuzz asserted
+> `trackedAum <= routedTotal` — an UPPER bound, i.e. the safe direction — and
+> passed 256 runs while a venue-markdown loop drained a 1,000,000e18 ledger to
+> ~12,001e18. The exploitable direction was DOWN and was never bounded. The
+> commit body had already claimed the debit "only ever errs on the over-stated
+> side, which is safe"; that claim was written about code its author had not
+> read, and was false. Adding `assertGe(tracked + returned, routed)` caught it
+> immediately — and then caught a SECOND, different exploit in the first
+> attempted fix. Two bugs, one missing bound.
+>
+> Root cause worth generalizing: removing a manipulable input from one TERM does
+> not remove it from the FORMULA. `principalOf` was mark-free — that was the R15
+> fix — but `held` was not: shares bought per unit of principal are
+> `amount / sharePrice`, and share price IS the venue mark. A ratio has two
+> sides. When you kill a manipulable input, enumerate every term and ask what
+> each is derived from, transitively.
+>
+> Second-order lesson: a test asserting `trackedAum == 0` after a full exit read
+> as tidiness, but it FORCED the special case that made the exploit work. When a
+> test pins an exact value that an adversary benefits from reaching, ask what
+> code that assertion forces into existence.
+
+### N11 — Every landed change gets a written retro. No exceptions.
+
+A change is not done when the gates go green. It is done when the retro is
+written. This is a standing owner instruction (2026-09-07), not a suggestion for
+large changes only.
+
+Write it in three places, each serving a different reader:
+
+| Where | What goes there | Read by |
+|---|---|---|
+| `AGENT_BOARD.md` | what was tried and REJECTED, wrong turns with their corrections, findings filed but not fixed | the other lanes, this week |
+| the relevant skill (`membrane-change-control`, `evm-defi-audit`, `formal-verification`) | the generalizable rule, as a numbered non-negotiable with its incident | every future session |
+| `~/.claude/projects/.../memory/` | the behavioral correction — what I did wrong and the trigger that should fire next time | me, cold-start |
+
+The retro must name **what was believed and turned out false**, not just what
+shipped. A retro that only lists what worked has no information in it. Record
+the wrong turn, the evidence that killed it, and the trigger that should have
+caught it earlier.
+
+Bad retro: "Added tracked AUM ledger, all gates green."
+Good retro: "Claimed the rounding erred safe; it didn't; a one-sided fuzz bound
+hid it; the trigger is N10."
+
+Rule of thumb: if the retro contains no sentence starting with "I was wrong
+about", either the change was trivial or the retro is incomplete.
+
 ---
 
 ## 5. How a design decision gets made and recorded
@@ -457,6 +523,14 @@ fail; "N/A" = not triggered.
 - [ ] Fixed a bug: 3 artifacts shipped and wired (N1), not just the fix.
 - [ ] Fixed a bug: PASTED the pre-fix RED test output (revert only contracts/, rebuild, run).
       "It would have failed" is not evidence; the failure text with numbers is.
+- [ ] Every ledger/balance/denominator invariant is TWO-SIDED, and the test body
+      names which direction an attacker profits from (N10). A bound only in the
+      safe direction cannot fail.
+- [ ] No unproven error-direction claim ("errs safe", "conservative",
+      "self-punishing") in any commit body or NatSpec without a test that drives
+      the adversarial direction (N10).
+- [ ] Retro written to AGENT_BOARD + the relevant skill + memory, and it names
+      what I believed that turned out false (N11).
 - [ ] New/changed `interface I*` or cross-contract call: classified in
       scripts/selector-conformance.json; `python3 scripts/check-selector-conformance.py` exits 0.
 - [ ] Closed a selector defect: its `waivers` entry DELETED (that file is the defect register).
