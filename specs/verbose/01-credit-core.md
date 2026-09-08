@@ -791,7 +791,7 @@ uint256 coverage, uint256 principalDebt)` (Cdp.sol:793), is emitted per-accrual
 telemetry from `_accruePosition` STEP 1b (§7.9) whenever a non-zero clamped
 coverage discounts a position's gross interest.
 
-#### 2.A.12 `probeFrozen(uint256 positionId, bytes32 denom) → bool frozen`
+#### 2.A.13 `probeFrozen(uint256 positionId, bytes32 denom) → bool frozen`
 
 (Cdp.sol:3513-3548.) PORT-ONLY (owner ruling 2026-08-27, custody subsystem —
 `specs/FROZEN_COLLATERAL.md`). `nonReentrant`; PERMISSIONLESS.
@@ -852,6 +852,22 @@ coverage discounts a position's gross interest.
 - **Failure modes:** `PositionNotFound`, `DenomNotPositionCollateral`,
   `NoProbeHolder`, `ProbeRequiresBalance` (unknown-ABI leg only),
   `InsufficientSeizureGas` (bubbled, never classified as frozen).
+
+#### 2.A.14 `ensureUsdcCustody(uint256 positionId) → address clone`
+
+Owner ruling 2026-09-08: permissionless, `nonReentrant`, requires an existing
+position. Runs `_reconcileCustody` against the same $5 floor as deposit and
+withdraw. Returns `custodyOf[positionId]`, including zero below the floor.
+Promotion migrates existing pooled custody-denom balances; it never creates
+an empty clone for a position with no custodied collateral. Missing oracle
+leaves custody unchanged. First deposits approve the CDP; subsequent deposits
+into an attached clone approve that clone. Price drift alone does not move custody.
+
+For engine extraction, `pullFee` and `sellCollateralViaWall` select the clone
+only when the denom is custodied **and** a clone exists. Otherwise tokens are
+held and seized from the CDP pool. Every unskipped funded extraction must
+match recipient and holder balance deltas; covered by
+`testFuzz_Custody_ExtractionConservesTokens` in `CustodyFloorRecycling.t.sol`.
 
 ### 2.B `Debt`
 
@@ -2446,9 +2462,9 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-C-33 | [new 2026-09-07 — CS-3 CONTAINMENT] `invariant_deploymentVaultNeverCovers` (ruling C1 as an executable property): for any address `dv` where `canonicalTarget[vaultTargetKey[dv]]` is true but `dv` is not itself allowlisted via `canonicalCoverageVault`, `deploymentVaultFactory.canonicalVenue(dv)` is always false — a reviewed DeploymentVault target never becomes coverage-eligible merely by being canonical under the retired DV leg | `DeploymentVaultFactory.canonicalVenue` (`DeploymentVaultFactory.sol:284-298`) | structural |
 
 | V-C-26 | STEP 4.4's mid-cascade freeze re-read only ever promotes `frozen: false → true` within one `liquidate` call — never `true → false` | `liquidate` (STEP 4.4) | trivial |
-| V-C-27 | STEP 7's auto-handoff to `IBlacklistAuctionStarter.startBlacklistAuction` NEVER reverts `liquidate`, regardless of `auctionContract` being unwired, a non-contract address, or already holding a live auction for the position | `liquidate` (STEP 7) | structural (try/catch + code-size guard) |
-| V-C-28 | `routeFrozenToBadDebt` succeeds only when EVERY remaining `p.collateral_assets[i]` is frozen (custodied or pooled, per `_isFrozenFor`); reverts `FrozenRoutingRequiresAllFrozen` if any entry is seizable. Does NOT require `custodyOf[positionId] != address(0)` | `routeFrozenToBadDebt` | structural |
-| V-C-29 | `probeFrozen` writes `observedFrozen[positionId][denom]` ONLY through `_markObservedFrozen`, and only for a `denom` the position actually holds; a `false` verdict clears a previously-set flag (symmetric) | `probeFrozen` | trivial |
+| V-C-34 | STEP 7's auto-handoff to `IBlacklistAuctionStarter.startBlacklistAuction` NEVER reverts `liquidate`, regardless of `auctionContract` being unwired, a non-contract address, or already holding a live auction for the position | `liquidate` (STEP 7) | structural (try/catch + code-size guard) |
+| V-C-35 | `routeFrozenToBadDebt` succeeds only when EVERY remaining `p.collateral_assets[i]` is frozen (custodied or pooled, per `_isFrozenFor`); reverts `FrozenRoutingRequiresAllFrozen` if any entry is seizable. Does NOT require `custodyOf[positionId] != address(0)` | `routeFrozenToBadDebt` | structural |
+| V-C-36 | `probeFrozen` writes `observedFrozen[positionId][denom]` ONLY through `_markObservedFrozen`, and only for a `denom` the position actually holds; a `false` verdict clears a previously-set flag (symmetric) | `probeFrozen` | trivial |
 | V-D-01 | `basket.cdt_minted ≤ basket.debt_cap` at every reachable state | `mintBorrow`, `_applyConfigChange("debt.debt_cap")` | trivial |
 | V-D-02 | `basket.base_interest_rate ≤ MAX_INTEREST_RATE` at every state | constructor, config change | trivial |
 | V-D-03 | `borrow_limit_pct ≤ MAX_DAILY_BORROW_PCT` at every state | constructor, config change | trivial |

@@ -1081,37 +1081,18 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         emit SellWallRouterUpdated(prev, router);
     }
 
-    /// @notice Deploy (idempotently) the custody clone for an EXISTING
-    ///         position and return its address, so the depositor can approve
-    ///         the clone before a custodied deposit. The first custodied
-    ///         deposit therefore follows a two-step flow: create the position
-    ///         (with any asset) → `ensureUsdcCustody` → approve the clone →
-    ///         deposit. Permissionless: deploying a clone is harmless.
-    /// @dev    LEGACY NAME kept for the published ABI. ONE clone serves the
-    ///         position for EVERY custodied denom, so this is called at most
-    ///         once per position regardless of how many denoms are custodied.
-    ///
-    ///         DELIBERATE OVERRIDE OF `CUSTODY_VALUE_FLOOR`. This is the
-    ///         EXPLICIT opt-in: the caller is ASKING to be isolated, so it
-    ///         force-promotes and does NOT consult the floor. Two reasons it is
-    ///         not a plain `_reconcileCustody` trigger:
-    ///           - the published two-step UX depends on getting a real clone
-    ///             address back BEFORE any custodied collateral exists, i.e.
-    ///             while the position is necessarily under the floor. A
-    ///             floor-respecting version returns address(0) there and the
-    ///             caller approves the zero address;
-    ///           - isolation is the SAFE direction. The floor exists to stop
-    ///             dust from minting clones automatically, not to forbid a user
-    ///             who wants isolation from having it.
-    ///         The automatic, floor-driven promote/demote runs on the
-    ///         deposit / withdraw / close paths — see {_reconcileCustody}.
-    ///
-    ///         A force-isolated position that later falls below the floor IS
-    ///         demoted by the next deposit/withdraw/close, so this cannot be
-    ///         used to permanently pin a dust clone in circulation.
-    function ensureUsdcCustody(uint256 positionId) external returns (address clone) {
-        if (!_positions[positionId].exists) revert PositionNotFound(positionId);
-        return address(_custodyFor(positionId));
+    /// @notice Reconcile custody for an existing position using the same $5
+    ///         floor as deposit/withdraw; return the attached clone or zero.
+    /// @dev    Owner ruling 2026-09-08: explicit creation cannot bypass the
+    ///         floor. First deposits approve the CDP and automatically promote
+    ///         when eligible. Already-isolated deposits approve the clone.
+    ///         Permissionless, with the same reentrancy guard as other paths
+    ///         that move pooled collateral into or out of custody.
+    function ensureUsdcCustody(uint256 positionId) external nonReentrant returns (address clone) {
+        StoredPosition storage p = _positions[positionId];
+        if (!p.exists) revert PositionNotFound(positionId);
+        _reconcileCustody(positionId, p);
+        return custodyOf[positionId];
     }
 
     /// @notice BACKWARD-COMPAT SHIM for the pre-generalization getter name.
@@ -4241,9 +4222,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         if (amount == 0) return false;
         IERC20 token = assetToken[asset];
         if (address(token) == address(0)) return false;
-        if (isCustodiedDenom[asset]) {
-            address clone = custodyOf[positionId];
-            if (clone == address(0)) return false;
+        // A custodied denom below the floor still lives in the CDP pool.
+        // REMEDIATION (custody-pooled-extraction): success must move tokens.
+        address clone = custodyOf[positionId];
+        if (isCustodiedDenom[asset] && clone != address(0)) {
             (, frozenSkip) = IPositionCustody(clone).seize(address(token), recipient, amount);
         } else {
             (, frozenSkip) = SeizureTransfer.attempt(token, recipient, amount);
@@ -4312,10 +4294,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 frozenSkip[i] = true;
                 continue;
             }
-            if (isCustodiedDenom[denoms[i]]) {
-                // Pull custodied collateral out of the position's clone first.
-                address clone = custodyOf[positionId];
-                if (clone == address(0)) continue;
+            address clone = custodyOf[positionId];
+            if (isCustodiedDenom[denoms[i]] && clone != address(0)) {
+                // Pull isolated collateral out of the position's clone first.
+                // Sub-floor custody denoms use the pooled seizure branch below.
                 (uint256 got, bool fz) = IPositionCustody(clone).seize(address(token), address(this), amt);
                 if (fz) {
                     _markObservedFrozen(positionId, denoms[i], amt);

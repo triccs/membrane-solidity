@@ -780,9 +780,9 @@ contract RevenueDistributionIntegrationTest is Test {
         //  test/UsdcBlacklistAuction.t.sol:_openUsdcPosition uses.]
         vm.startPrank(ALICE);
         pid = cdp.deposit(0, ALICE, _funds(ATOM, 1e18));
-        address clone = cdp.ensureUsdcCustody(pid);
-        usdcToken.approve(clone, type(uint256).max);
+        usdcToken.approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, ALICE, _funds(USDC, USDC_COLLATERAL_AMT));
+        address clone = cdp.usdcCustodyOf(pid);
         cdp.withdraw(pid, _funds(ATOM, 1e18));
         // [STEP S-2: borrow AGAINST USDC — this is what sets `p.borrowAsset`,
         //  the attribution key the fix falls back to.]

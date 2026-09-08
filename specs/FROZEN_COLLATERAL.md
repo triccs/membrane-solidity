@@ -383,21 +383,20 @@ destruction. `Collateral` owns a free-list instead:
 
 ### Hybrid deposit/withdraw/close routing
 
-Two custody-entry paths now coexist by design:
+Owner ruling 2026-09-08 supersedes the earlier eager opt-in: explicit clone
+creation respects the same $5 floor as automatic reconciliation.
 
-- **`ensureUsdcCustody(positionId)`** (`Cdp.sol:1093-1096`) remains an EAGER,
-  explicit, immediate force-isolate opt-in — "approve the clone" — unchanged
-  in shape from Phase A. A force-isolated position that later falls below
-  the floor is demoted like any other on its next deposit/withdraw/close; it
-  is not permanently pinned.
-- **The automatic floor path** moves funds INTERNALLY inside the CDP
-  ("approve the CDP") via `_reconcileCustody`'s raw `Tokenfactory.send` +
-  `syncIn`, with no user-facing call required.
-- `feat/custody-phase-b`'s reconcile-only `ensureUsdcCustody` (folding the
-  floor logic directly into that entrypoint, dropping the standalone eager
-  opt-in) was **deliberately NOT ported**: it would break 33 existing test
-  functions across 3 files that call `ensureUsdcCustody` expecting the
-  Phase-A eager-opt-in shape. Both entrypoints stay, side by side.
+- `ensureUsdcCustody(positionId)` is permissionless and `nonReentrant`. It
+  reconciles existing collateral and returns the attached clone, or zero if
+  the position remains pooled. It never creates an empty clone to bypass the floor.
+- First deposits approve the CDP. The floor path moves already-recorded
+  collateral from the pool into the clone internally, using `send` + `syncIn`.
+- Once isolated, subsequent custodied deposits retain the approve-clone path.
+  Clients must read the attached clone after promotion; they must not approve
+  a zero return from `ensureUsdcCustody`.
+- Pooled custodied-denom liquidation uses the CDP as the physical holder.
+  Both fee extraction and sell-wall execution transfer from that holder when
+  no clone is attached; an unskipped result may not silently omit the transfer.
 
 ### `closePosition` custody-routing fix
 

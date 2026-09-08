@@ -40,6 +40,15 @@ contract CFR_Reserve is IRevDistReserveAbsorber {
     function revenueSplit() external pure returns (uint256, uint256, uint256, uint256) { return (0, 0, 0, 0); }
 }
 
+contract CFR_SellWall {
+    uint256 public sold;
+    function sellToCdt(address token, uint256 amount, uint256) external returns (uint256) {
+        require(IERC20(token).balanceOf(address(this)) >= sold + amount, "missing collateral");
+        sold += amount;
+        return 0;
+    }
+}
+
 /// @title  CustodyFloorRecyclingTest
 /// @notice Phase-B custody economics: the `CUSTODY_VALUE_FLOOR` promote/demote
 ///         pair and the `Collateral` clone free-list.
@@ -327,5 +336,78 @@ contract CustodyFloorRecyclingTest is Test {
         // drained the pooled victim to cover Alice.
         assertEq(usdc.balanceOf(address(cdp)), 4e18, "the pooled victim's pooled dust untouched by Alice's close");
         assertEq(usdc.balanceOf(cloneAlice), 0, "Alice's clone drained by the close");
+    }
+
+    function _openCustodyAmount(uint256 amount) internal returns (uint256 pid) {
+        vm.startPrank(ALICE);
+        usdc.approve(address(cdp), type(uint256).max);
+        pid = cdp.deposit(0, ALICE, _funds(USDC, amount));
+        vm.stopPrank();
+    }
+
+    function test_Custody_PooledFeeActuallyTransfers() public {
+        uint256 pid = _openCustodyAmount(4e18);
+        vm.prank(ENGINE);
+        bool skipped = cdp.pullFee(pid, ALICE, USDC, 1e18, BUYER);
+        assertFalse(skipped);
+        assertEq(usdc.balanceOf(BUYER), 1e18, "successful fee must physically transfer");
+        assertEq(usdc.balanceOf(address(cdp)), 3e18);
+    }
+
+    function test_Custody_PooledSellWallActuallyTransfers() public {
+        uint256 pid = _openCustodyAmount(4e18);
+        CFR_SellWall wall = new CFR_SellWall();
+        vm.prank(OWNER);
+        cdp.setSellWallRouter(address(wall));
+        bytes32[] memory denoms = new bytes32[](1);
+        denoms[0] = USDC;
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = 1e18;
+        vm.prank(ENGINE);
+        (, bool[] memory skipped) = cdp.sellCollateralViaWall(pid, ALICE, denoms, amounts, 0);
+        assertFalse(skipped[0]);
+        assertEq(usdc.balanceOf(address(wall)), 1e18, "unskipped sale must physically transfer");
+        assertEq(wall.sold(), 1e18);
+    }
+
+    // Class detector: every successful engine extraction must match physical
+    // custody deltas, independently of the holder tier and extraction route.
+    function testFuzz_Custody_ExtractionConservesTokens(uint96 rawAmount, bool isolated, bool wallRoute) public {
+        uint256 depositAmount = isolated ? 10e18 : 4e18;
+        uint256 amount = bound(uint256(rawAmount), 1, depositAmount);
+        uint256 pid = _openCustodyAmount(depositAmount);
+        address holder = isolated ? cdp.custodyOf(pid) : address(cdp);
+        address recipient = BUYER;
+        bool skipped;
+        if (wallRoute) {
+            CFR_SellWall wall = new CFR_SellWall();
+            recipient = address(wall);
+            vm.prank(OWNER);
+            cdp.setSellWallRouter(recipient);
+            bytes32[] memory denoms = new bytes32[](1);
+            denoms[0] = USDC;
+            uint256[] memory amounts = new uint256[](1);
+            amounts[0] = amount;
+            vm.prank(ENGINE);
+            (, bool[] memory flags) = cdp.sellCollateralViaWall(pid, ALICE, denoms, amounts, 0);
+            skipped = flags[0];
+        } else {
+            vm.prank(ENGINE);
+            skipped = cdp.pullFee(pid, ALICE, USDC, amount, recipient);
+        }
+        assertFalse(skipped);
+        assertEq(usdc.balanceOf(recipient), amount, "recipient delta");
+        assertEq(usdc.balanceOf(holder), depositAmount - amount, "holder delta");
+    }
+
+    function test_Custody_EnsureRespectsFloorAndPromotesExistingBalance() public {
+        uint256 pid = _openCustodyAmount(4e18);
+        assertEq(cdp.ensureUsdcCustody(pid), address(0), "explicit trigger cannot bypass floor");
+        oracle.setPrice(USDC, 125e16); // Exactly $5; price drift alone does not promote.
+        assertEq(cdp.custodyOf(pid), address(0));
+        address clone = cdp.ensureUsdcCustody(pid);
+        assertTrue(clone != address(0));
+        assertEq(usdc.balanceOf(clone), 4e18);
+        assertEq(cdp.ensureUsdcCustody(pid), clone, "idempotent");
     }
 }

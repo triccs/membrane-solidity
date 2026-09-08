@@ -308,9 +308,9 @@ contract LiquidationWiringTest is Test {
         // Mixed position: 50 ATOM + 100 USDC (custodied) backing 80 CDT.
         vm.startPrank(ALICE);
         uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 50e18));
-        address clone = cdp.ensureUsdcCustody(pid);
-        usdc.approve(clone, type(uint256).max);
+        usdc.approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        address clone = cdp.usdcCustodyOf(pid);
         cdp.increaseDebt(pid, USDC, 80e18);
         vm.stopPrank();
         swapRouter.setRate(1e18);
@@ -342,9 +342,9 @@ contract LiquidationWiringTest is Test {
     function _openGhostPosition() internal returns (uint256 pid, address clone) {
         vm.startPrank(ALICE);
         pid = cdp.deposit(0, ALICE, _funds(ATOM, 50e18));
-        clone = cdp.ensureUsdcCustody(pid);
-        ghost.approve(clone, type(uint256).max);
+        ghost.approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, ALICE, _funds(GHOST, 100e18));
+        clone = cdp.usdcCustodyOf(pid);
         cdp.increaseDebt(pid, GHOST, 80e18);
         vm.stopPrank();
         swapRouter.setRate(1e18);
@@ -416,9 +416,9 @@ contract LiquidationWiringTest is Test {
         // Custodied USDC position, frozen via the PROBE-visible path.
         vm.startPrank(ALICE);
         uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 50e18));
-        address clone = cdp.ensureUsdcCustody(pid);
-        usdc.approve(clone, type(uint256).max);
+        usdc.approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        address clone = cdp.usdcCustodyOf(pid);
         vm.stopPrank();
         usdc.blacklist(clone);
 

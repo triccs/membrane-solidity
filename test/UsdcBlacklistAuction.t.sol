@@ -395,9 +395,9 @@ contract UsdcBlacklistAuctionTest is Test {
     function _openUsdcPosition(address user, uint256 usdcAmt, bool usdcOnly) internal returns (uint256 pid, address clone) {
         vm.startPrank(user);
         pid = cdp.deposit(0, user, _funds(ATOM, 1e18)); // seed creates the position
-        clone = cdp.ensureUsdcCustody(pid);
-        usdc.approve(clone, type(uint256).max);
+        usdc.approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, user, _funds(USDC, usdcAmt));
+        clone = cdp.usdcCustodyOf(pid);
         if (usdcOnly) {
             cdp.withdraw(pid, _funds(ATOM, 1e18)); // remove the seed → USDC-only
         }
@@ -424,9 +424,9 @@ contract UsdcBlacklistAuctionTest is Test {
     {
         vm.startPrank(user);
         pid = cdp.deposit(0, user, _funds(ATOM, atomSeed == 0 ? 1e18 : atomSeed));
-        clone = cdp.ensureUsdcCustody(pid);
-        IERC20(token).approve(clone, type(uint256).max);
+        IERC20(token).approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, user, _funds(USDC, amt));
+        clone = cdp.usdcCustodyOf(pid);
         if (atomSeed == 0) cdp.withdraw(pid, _funds(ATOM, 1e18));
         vm.stopPrank();
     }
@@ -563,9 +563,9 @@ contract UsdcBlacklistAuctionTest is Test {
         // USDC + residual debt — to be resolved by the auction next.
         vm.startPrank(ALICE);
         uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 10e18));
-        address clone = cdp.ensureUsdcCustody(pid);
-        usdc.approve(clone, type(uint256).max);
+        usdc.approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        address clone = cdp.usdcCustodyOf(pid);
         cdp.increaseDebt(pid, USDC, 50e18);
         vm.stopPrank();
         usdc.blacklist(clone);
@@ -589,9 +589,9 @@ contract UsdcBlacklistAuctionTest is Test {
         // Full ordering: regular liquidation → auction (unsold) → bad debt.
         vm.startPrank(ALICE);
         uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 10e18));
-        address clone = cdp.ensureUsdcCustody(pid);
-        usdc.approve(clone, type(uint256).max);
+        usdc.approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        address clone = cdp.usdcCustodyOf(pid);
         cdp.increaseDebt(pid, USDC, 50e18);
         vm.stopPrank();
         usdc.blacklist(clone);
@@ -615,9 +615,9 @@ contract UsdcBlacklistAuctionTest is Test {
     function test_Pipeline_LiquidateThenAuctionSold() public {
         vm.startPrank(ALICE);
         uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 10e18));
-        address clone = cdp.ensureUsdcCustody(pid);
-        usdc.approve(clone, type(uint256).max);
+        usdc.approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        address clone = cdp.usdcCustodyOf(pid);
         cdp.increaseDebt(pid, USDC, 50e18);
         vm.stopPrank();
         usdc.blacklist(clone);
@@ -638,9 +638,9 @@ contract UsdcBlacklistAuctionTest is Test {
         // USDC valued at 0, so the protocol isn't at risk: not liquidatable.
         vm.startPrank(ALICE);
         uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 100e18));
-        address clone = cdp.ensureUsdcCustody(pid);
-        usdc.approve(clone, type(uint256).max);
+        usdc.approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        address clone = cdp.usdcCustodyOf(pid);
         cdp.increaseDebt(pid, ATOM, 50e18);
         vm.stopPrank();
         usdc.blacklist(clone);
@@ -907,9 +907,9 @@ contract UsdcBlacklistAuctionTest is Test {
     function test_Liquidate_AutoStartsBlacklistAuction() public {
         vm.startPrank(ALICE);
         uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 10e18));
-        address clone = cdp.ensureUsdcCustody(pid);
-        usdc.approve(clone, type(uint256).max);
+        usdc.approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        address clone = cdp.usdcCustodyOf(pid);
         cdp.increaseDebt(pid, USDC, 50e18);
         vm.stopPrank();
         usdc.blacklist(clone);
@@ -937,9 +937,9 @@ contract UsdcBlacklistAuctionTest is Test {
     function test_Liquidate_SucceedsWhenAutoStartReverts() public {
         vm.startPrank(ALICE);
         uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 10e18));
-        address clone = cdp.ensureUsdcCustody(pid);
-        usdc.approve(clone, type(uint256).max);
+        usdc.approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        address clone = cdp.usdcCustodyOf(pid);
         cdp.increaseDebt(pid, USDC, 50e18);
         vm.stopPrank();
         usdc.blacklist(clone);

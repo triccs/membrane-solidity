@@ -926,7 +926,7 @@ contract DeployFullSystem is Script {
         // pool under the ordinary "approve the CDP" flow and the CDP migrates
         // the funds itself on promote (Cdp `_reconcileCustody`). The
         // approve-the-CLONE path only applies to a position that is ALREADY
-        // isolated, or that opted in via `ensureUsdcCustody`.
+        // isolated. `ensureUsdcCustody` respects the same $5 floor.
         //
         // Registration still stays out of this script: which assets carry an
         // issuer freeze is a risk judgement, not deploy wiring, and flipping a
