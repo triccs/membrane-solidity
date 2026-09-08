@@ -1938,7 +1938,11 @@ Rust port; the Solidity port reuses the same bridge tactics).
 `DeployFullSystem` deploys `OracleTemplateFactory` with the canonical Oracle
 and launch owner, wires `Oracle.oracleFactory`, and checks both directions
 in `_assertConformance`. It also checks every autonomous bootstrap identity:
-CDP → Disco, Disco → queue, queue → Disco, and engine → Disco. Missing
+CDP → Disco, Disco → CDP/engine/queue, queue → Disco, engine → Disco,
+and the two-way Disco ↔ Collateral/Oracle bootstrap and route-push links.
+The core Collateral/Oracle peers are wired even when optional V3 enumeration
+(factory/WETH) remains disabled; `Oracle.initialize(disco)` authorizes route
+voting. Missing
 engine authorization previously let genesis owner wiring pass while the
 first autonomous bootstrap reverted `NotOwner` and rolled back.
 The existing CI deployment simulation enforces this class detector.

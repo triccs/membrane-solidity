@@ -656,22 +656,26 @@ contract DeployFullSystem is Script {
         s.vesting.initialize(address(0));
         s.governance.initialize(address(s.staking));
 
-        // LtvDisco one-shot wiring (V3/oracle peers optional → address(0)).
+        // LtvDisco core peers are required for collateral registration and
+        // route voting; V3 enumeration itself remains optional at launch.
         address[] memory quoteTokens = new address[](0);
         s.disco.initialize(
             address(0), // acquisition organ removed from the deployment
             address(s.auction),
             address(s.cdp),
-            address(0), // collateralStream1 (V3 peer)
+            address(s.collateral), // collateralStream1: autonomous registration
             address(0), // emissionsVoting
             address(s.engine), // liquidationEngine
-            address(0), // oracleStream1 (V3 peer)
+            address(s.oracle), // oracleStream1: canonical route destination
             address(s.points),
             quoteTokens,
             address(s.revdist),
             address(0), // v3Factory
             address(0) // weth
         );
+
+        // Authorize Disco route pushes before launch control is renounced.
+        s.oracle.initialize(address(s.disco));
 
         // LTV-M-03 defense-in-depth: set an explicit, auditable per-asset Disco
         // supply floor for the genesis collateral while the onlyOwner setter is
@@ -1124,6 +1128,9 @@ contract DeployFullSystem is Script {
         require(s.disco.liqQueueContract() == address(s.liqQueue), "DEPLOY: disco.liqQueue self-wire");
         require(s.liqQueue.ltvDiscoContract() == address(s.disco), "DEPLOY: liqQueue.ltvDisco self-wire");
         require(s.engine.ltvDiscoContract() == address(s.disco), "DEPLOY: engine.ltvDisco self-wire");
+        require(s.disco.collateralContract() == address(s.collateral), "DEPLOY: disco.collateral bootstrap");
+        require(s.disco.oracleContract() == address(s.oracle), "DEPLOY: disco.oracle route-push");
+        require(s.oracle.ltvDiscoContract() == address(s.disco), "DEPLOY: oracle.ltvDisco route-push");
         require(s.oracle.oracleFactory() == address(s.oracleFactory), "DEPLOY: oracle.oracleFactory");
         require(s.oracleFactory.oracle() == address(s.oracle), "DEPLOY: oracleFactory.oracle");
         require(s.oracleFactory.owner() == s.oracle.owner(), "DEPLOY: oracleFactory.owner");
