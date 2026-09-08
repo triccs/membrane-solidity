@@ -212,3 +212,44 @@ audits must not flag any of it as drift (see
 | # | Organ / Contract | Action / Param | Loss mechanism | Required mitigation | Design anchor |
 |---|---|---|---|---|---|
 | QR.HP-A16 | `MintClaim` q-racing lazy-mint bridge (PORT-ONLY N4, game periphery — row added 2026-09-02 at MERGE time, AFTER the handler: an N2 sequencing miss on `feat/qracing-mint-claim`, recorded rather than backdated per the HP-A14 precedent) | `setSigner(address)` / `setMintFee(uint256)` / `setFeeRecipient(address)` (owner, immediate, uncapped — plain `Ownable`, no timelock). `claim` pulls `mintFee` CDT via `safeTransferFrom(msg.sender, feeRecipient, mintFee)` (`contracts/qracing/MintClaim.sol:99`) and mints game assets (PetNFT / BYTE) against a backend-signed single-use EIP-712 voucher. | Loss surface: (a) a `setMintFee` raise landing between a user's CDT approve and their `claim` pulls the NEW fee from an already-granted allowance — bounded by the allowance, uncapped by code; (b) a rogue or compromised `signer` mints unbounded BYTE / pets (game-economy inflation; BYTE reaches value only through game wagers, so this is not protocol capital); (c) `setFeeRecipient` redirects FUTURE fees only (the fee is the operator's own revenue, not user principal). | **GOV** (owner key). Structural: the shipped frontend approves the EXACT current fee per claim (`ensureCdtAllowance`, `q-racing/ui/app.js:448-456` — `approve(spender, amt)`, never unlimited), so a mid-flight fee raise makes `transferFrom` revert on a short allowance instead of over-pulling; the residual is a user holding a pre-existing larger CDT allowance to this contract. No user funds rest in the contract (fees forward directly to `feeRecipient` in the same call). Protocol-core isolation: `MintClaim` holds no roles on any protocol organ — worst case is bounded to the game economy plus one fee allowance. | `contracts/qracing/MintClaim.sol:114-129`; `test/QRacingMint.t.sol` |
+
+## AAW. Autonomous adapter-wiring surfaces (pre-code rows, added 2026-08-23)
+
+N2 gate rows for the autonomous adapter-wiring mechanism
+(`docs/AUTONOMOUS-ADAPTER-WIRING-DESIGN.md`, rulings R1–R5). Written BEFORE the
+handlers, per the row-before-handler rule. All new surface is PORT-ONLY (N4) —
+`membrane-core` onboarding is governance-driven and has no counterpart.
+
+| # | Organ / Contract | Action / Param | Loss mechanism | Required mitigation | Design anchor |
+|---|---|---|---|---|---|
+| AAW-A1 | `Oracle.setOracleFactory(address)` | Point the adapter gate at a rogue "factory" whose `isAdapter` lies, so `setAdapterSource` will accept an attacker-minted mispricing adapter for a live denom | **WIN** (owner-only launch wiring — the setter dies at renounce; post-renounce no factory can ever be (re)pointed) + owner-reviewed at wire time | AAW-R1; `Oracle.setOracleFactory` |
+| AAW-A2 | `Oracle.setAdapterSource(bytes32,address)` | Wire a mispricing adapter (inflated growth-clamp params) as the AUTHORITATIVE (fail-closed) source for a live denom — an adapter source outranks routes/legacy with no fallthrough | **WIN** (owner-only launch wiring — dies at renounce; permissionless `setAdapterSource` deferred to the family-keying workstream per R1/DFK-17) + **CAP** (`factory.isAdapter` gate — only template-minted adapter code can ever be a source; `FactoryNotSet`/`NotFactoryAdapter` guard) | AAW-R1, AAW-R2; `Oracle.setAdapterSource` |
+| AAW-A3 | `LtvDisco.setLiqQueueContract` / `LiqQueue.setLtvDiscoContract` / `LiquidationEngine.setLtvDiscoContract` | Grant the STEP BA-7 self-wire identity to an attacker contract, which could then create-once-wire a garbage token→denom mapping on `Cdp`/`LiqQueue`/`Engine` | **WIN** (all three are owner-only launch setters — they die at renounce, so the identity cannot be granted or moved post-renounce; the settled renounce-freezes-config model is never widened) | AAW-R3; the three identity setters |
+
+Rows AAW-A1–A3 are BUILT (2026-08-23) alongside this design — the mitigations
+above are realized in `Oracle.setOracleFactory`/`setAdapterSource` (+ the
+`getPrice`/`isPriceSafe` STEP GP-0.5 authoritative branch) and the three
+owner-only identity setters gating `Cdp.setAssetToken` /
+`LiquidationEngine.setCollateralToken` / `LiqQueue.addQueue` create-once
+self-wire (`LtvDisco._bootstrapAsset` STEP BA-7). PORT-ONLY N4.
+
+## ESA. ExpirySeriesAdapter surfaces (pre-code rows, added 2026-08-25)
+
+N2 gate rows for the `ExpirySeriesAdapter` template (DFK-D1 option C rulings,
+`docs/DFK-D1-DECISION-BRIEF.md` + `docs/DISCO-FAMILY-KEYING-DESIGN.md` R7–R10,
+DFK-17). Written BEFORE the handler, per the row-before-handler rule.
+PORT-ONLY (N4) — no `membrane-core` counterpart prices principal tokens.
+Incident context anchoring the band-param row: Morpho PT-reUSD cascade
+2026-08-25 (thin-pool 15-min TWAP push → $36M liquidations; no bad debt only
+because the discount-curve leg held) and the inverse TWAP-inflation shape
+(Sherlock 2025-06 Notional-Exponent finding, bad debt via overvalued PT).
+
+| # | Organ / Contract | Action / Param | Loss mechanism | Required mitigation | Design anchor |
+|---|---|---|---|---|---|
+| ESA-A1 | `ExpirySeriesAdapter` rate-band + window params (`baselineRateWad`, `maxImpliedRateWad`, `twapDuration`) | Mis-set band edges convert the oracle into an attack lever: `maxImpliedRateWad` too high ⇒ price floor ≈ 0 ⇒ a thin-pool implied-rate push liquidates loopers (PT-reUSD shape); `baselineRateWad` too low ⇒ price ceiling ≈ par ⇒ TWAP inflation borrows against overvalued PT ⇒ bad debt (Notional shape); band mis-ordered or `twapDuration` short ⇒ manipulation passes through un-damped | **CAP** (template code hard-bounds: `MIN_TWAP_SECS`-floor on `twapDuration`; `MIN_BASELINE_RATE_PER_SEC_WAD` / `MAX_IMPLIED_RATE_PER_SEC_WAD_CAP` band-edge bounds — NOTE these are degenerate-value backstops only, the load-bearing ceiling defense is the per-family CURATED baseline (2026-08-26 hardening); `baseline < max` ordering + `TenorExceedsBandRange` full-tenor non-degeneracy enforced at deploy) + **WIN** (params are template-fixed or curated-registry entries riding the family binding's onboarding window — DFK-17: NEVER caller-supplied at wire time) + fail-closed (implied rate outside band ⇒ `ok=false` ⇒ asset unpriceable, borrows AND liquidations halt — the Adapter4626Base realizability idiom, not a silently-served clamp) | DFK-17, R9/R9-am; `ExpirySeriesAdapter._readRawRateWad` |
+| ESA-A2 | Curated SY binding + vendor-selector data consumed by `isMember(denom, familyId)` | A wrong or malicious SY binding points the adapter's underlying leg at the wrong denom (PT priced against an asset it does not redeem into), or curated selectors returning malformed data are trusted ⇒ family LTV inheritance stamps a mispriced member ⇒ borrows against phantom value | **CAP** (machinery gate is template-fixed code: `isPT` ∧ deploy-verified factory allowlist — the binding can only ever select among genuine Pendle-minted PTs; R10(i) min-only aggregation; R10(ii) first-member-inherits-nothing) + **WIN** (binding is proposer-staked through the member's own pool ≥ `assetLtvSupplyFloor`, locked through the onboarding window — R7) + strict low-level staticcall discipline with returndata-length checks on every curated selector, no fallback tolerance (R10(iii)) | R7, R8, R9-am, R10; `ExpirySeriesAdapter.isMember` |
+
+Rows ESA-A1–A2 were written PRE-CODE (2026-08-25). The adapter and factory
+`deployExpirySeries` handler are now implemented by the expiry-series branch;
+`test/ExpirySeriesAdapter.t.sol` covers the band and membership rejection paths.
+Per-SY curated configuration and template activation remain launch decisions.

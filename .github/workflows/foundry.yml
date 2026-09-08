@@ -162,6 +162,20 @@ jobs:
       # side.
       - name: try/catch gate self-test
         run: python3 scripts/check-trycatch-codesize.py --self-test
+      # Swallowed-catch gate (bug-to-hardening: the Bug09 half-onboard class).
+      # An EMPTY `catch {}` around a cross-organ call let a multi-step state
+      # transition half-complete (LtvDisco._bootstrapAsset's oracle push —
+      # asset borrowable with no price route and no retry path; fixed under
+      # R4, instance regression test/regression/Bug09.t.sol). Pure source
+      # sweep, <1s, no build artifacts needed. Allowlist keyed file:function
+      # (scripts/swallowed-catch-allowlist.txt): green on merge, red on any
+      # NEW empty catch until it is reviewed — handled (flag/event/revert) or
+      # explicitly allowlisted.
+      - name: Swallowed-catch gate self-test
+        run: python3 scripts/test-swallowed-catch.py
+
+      - name: Swallowed-catch gate
+        run: scripts/check-swallowed-catch.sh
 
   # COLD MONOLITHIC BUILD GATE (2026-08-09).
   # out/ and cache/solidity-files-cache.json are partially TRACKED in this repo,

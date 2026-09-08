@@ -1,0 +1,61 @@
+# swallowed-catch-allowlist.txt — reviewed-and-intentional empty `catch {}`
+# sites, keyed file:function. Consumed by scripts/check-swallowed-catch.sh
+# (the Bug09 class detector — see test/regression/Bug09.t.sol).
+#
+# An entry here asserts: this catch was REVIEWED and the swallow is
+# best-effort BY DESIGN (the surrounding flow is single-step or the failure
+# is observably handled elsewhere) — NOT a multi-step state transition that
+# can half-complete. Adding an entry is a review act; cite the reasoning in
+# the PR that adds it.
+#
+# Seeded 2026-08-23 from the pre-existing sites at gate introduction (the
+# 22nd site, LtvDisco._bootstrapAsset's oracle push, is the Bug09 instance
+# and was FIXED, not allowlisted).
+
+# Cdp: best-effort notifications / view-path probes around an otherwise
+# atomic flow (liquidation stat push, solvency-view oracle probes, credit
+# price source fallbacks, venue-CDT retrievability view, bad-debt absorb
+# notify legs — each has a non-swallowed primary path).
+contracts/Cdp.sol:liquidate
+contracts/Cdp.sol:_absorbBadDebt
+contracts/Cdp.sol:_retrievableVenueCdt
+contracts/Cdp.sol:_assertPositionSolventPostOp
+contracts/Cdp.sol:_creditPriceWithSource
+# Transmuter: cap read defaults to "no cap" on controller failure
+# (enterVault) and best-effort peg-debt notify (_transmuteCore).
+contracts/Transmuter.sol:enterVault
+contracts/Transmuter.sol:_transmuteCore
+# Deployment vaults: venue deposit/withdraw legs are DESIGNED best-effort —
+# a failed venue op degrades to idle-buffer custody and is surfaced by the
+# probe/`pokeVenueProbe` machinery (see DeploymentVaultBase), never a
+# half-complete ledger.
+contracts/vaults/DeploymentVault4626.sol:_venueDeposit
+contracts/vaults/DeploymentVault4626.sol:_venueWithdraw
+contracts/vaults/DeploymentVaultAaveV3.sol:_venueDeposit
+contracts/vaults/DeploymentVaultAaveV3.sol:_venueWithdraw
+contracts/vaults/DeploymentVaultUSDe.sol:_venueDeposit
+contracts/vaults/DeploymentVaultUSDe.sol:_venueWithdraw
+contracts/vaults/DeploymentVaultYearnV2.sol:_venueDeposit
+contracts/vaults/DeploymentVaultYearnV2.sol:_venueWithdraw
+contracts/vaults/DeploymentVaultBase.sol:fulfillIntents
+contracts/vaults/CuratorVault.sol:_supplyToVenue
+# LqBidderVault: opportunistic claim during compound — nothing mutated
+# before the try; a failed claim just compounds less this round.
+contracts/vaults/rulevaults/LqBidderVault.sol:compound
+
+# Reviewed integration of newer containment/phi code (2026-09-08):
+# Optional decimals() metadata defaults to 18; failed coverage contributes zero.
+contracts/Cdp.sol:setAssetToken
+contracts/Cdp.sol:_positionCoverage
+# A failed utilization quote retains the hard fee floor; lens fields default 0.
+contracts/RedemptionEngine.sol:_walk
+contracts/lens/FrontendLens.sol:_vaultLiquidityFor
+# Optional recall/AUM shims are gas-bounded; mandatory repayment tail uses only
+# actual gathered balance. Accrual pokes are explicitly best-effort (CS-3).
+contracts/vaults/CuratorVault.sol:repayUserDebt
+contracts/vaults/CuratorVault.sol:_pokeCoverageAccrual
+contracts/vaults/DeploymentVaultBase.sol:_pokeCoverageAccrual
+# Failed cooldown changes no ledger, permits later retry; optional claim only
+# increases available auction collateral, which is read from actual balance.
+contracts/vaults/DeploymentVaultUSDe.sol:_onBufferShortfall
+contracts/vaults/rulevaults/LqBidderVault.sol:kickAuction

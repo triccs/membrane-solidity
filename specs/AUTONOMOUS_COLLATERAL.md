@@ -924,6 +924,186 @@ ring-buffer integrity; buffer convergence. Quint:
 
 ---
 
+## §12 — Autonomous adapter-wiring: the end-to-end onboarding self-wire
+
+**PORT-ONLY.** This whole section has NO Rust counterpart (`membrane-core`
+onboarding is governance-driven). Design memo of record:
+[`docs/AUTONOMOUS-ADAPTER-WIRING-DESIGN.md`](../docs/AUTONOMOUS-ADAPTER-WIRING-DESIGN.md)
+(rulings R1–R5, dated 2026-08-23). Registered PORT-ONLY in
+`audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`; parity audits must not flag it
+as drift.
+
+§7 established that a capital-at-risk deposit bootstraps onboarding with NO
+owner step. §12 closes the two remaining ends of that loop: (i) the
+**collateral-organ** side — how the bootstrap self-wires `Cdp` / `LiqQueue` /
+`LiquidationEngine` so the asset is immediately depositable, borrowable, and
+liquidatable; and (ii) the **price-source** side — the oracle-adapter stack
+that lets yield-bearing collateral with no deep UniV3 pool of its own be priced.
+The two halves have **deliberately different trust models** (memo Verdict): the
+collateral self-wire is permissionless and survives renounce; the oracle-adapter
+*wiring* is owner-launch-gated.
+
+### §12.1 — STEP BA-7: the three-organ self-wire (permissionless, post-renounce)
+
+**Rule:** when `LtvDisco._bootstrapAsset` onboards an asset whose denom is the
+token-address trust anchor (`denom == bytes32(uint256(uint160(token)))`), it
+performs three create-once cross-organ registrations in the SAME transaction,
+after the probes and BEFORE `assetBootstrapped` is finalized:
+
+```
+STEP BA-7 (LtvDisco.sol:3277-3298), each leg gated on its wired address:
+    Cdp.setAssetToken(denom, token)                       // if cdpContract != 0
+    LiqQueue.addQueue(denom, 30, 1e24, token)             // if liqQueueContract != 0
+    LiquidationEngine.setCollateralToken(denom, token)    // if engineContract != 0
+```
+
+**Auth model — the disco *identity*, not the owner.** Each target authorises
+the wired `LtvDisco` address as a third caller alongside its existing
+authorisers:
+
+| Target | New auth | Create-once guard | Wired by (owner launch setter) |
+|---|---|---|---|
+| `Cdp.setAssetToken` (`Cdp.sol:950`) | owner **OR** `ltvDisco` (`else revert NotOwner`) | `AssetTokenAlreadyWired(denom)` (`Cdp.sol:705`) | `cdp.initialize`'s disco arg |
+| `LiquidationEngine.setCollateralToken` (`LiquidationEngine.sol:660`) | owner **OR** `ltvDiscoContract` | `CollateralTokenAlreadyWired(asset)` (`LiquidationEngine.sol:495`) | `LiquidationEngine.setLtvDiscoContract` (`:670`) |
+| `LiqQueue.addQueue` (`LiqQueue.sol:1057`) | owner **OR** `positionsContract` **OR** `ltvDiscoContract` | `DuplicateQueue(asset)` (already existed, `LiqQueue.sol:682`) | `LiqQueue.setLtvDiscoContract` (`:802`) |
+
+The disco-side pointer `liqQueueContract` (`LtvDisco.sol:422`) is set by the
+owner launch setter `LtvDisco.setLiqQueueContract` (`:684`). All three launch
+setters are `onlyOwner` and therefore **die at renounce** — consistent with the
+settled renounce-freezes-config model (see §9.1; do NOT widen that gate). Once
+the identities are wired, the bootstrap runs **permissionlessly and
+post-renounce**: the ACW suite fires `bootstrapAssetIfNeeded` from a
+zero-privilege EOA AFTER renouncing ownership on all three organs
+(`test/AutonomousCollateralWiring.t.sol` `setUp` + Test 1).
+
+**Trust anchor + create-once safety (memo R3).** For an autonomous asset the
+denom IS the token address, so first-wire-wins is safe and a re-wire is
+meaningless (`AssetTokenAlreadyWired` / `CollateralTokenAlreadyWired` /
+`DuplicateQueue`). Legacy `bytes32`-label denoms (genesis WETH, etc.) do NOT
+round-trip through `bytes32(uint256(uint160(token)))`, so they **skip** BA-7 and
+stay owner-launch-wired — the round-trip gate (`LtvDisco.sol:3286`) is what
+separates the two populations. The self-wire uses NO `try/catch`: any organ
+revert — e.g. a create-once collision with a denom the owner already
+launch-wired — aborts the WHOLE bootstrap atomically (memo R5). `addQueue` is
+called with the launch-default band `LQ_DEFAULT_MAX_PREMIUM = 30` /
+`LQ_DEFAULT_BID_THRESHOLD = 1e24` (`LtvDisco.sol:2285-2286`), matching every
+genesis collateral's `DeployFullSystem.s.sol` configuration.
+
+**Interaction with §2 (in-window withdraw lock).** A BA-7-wired asset is a
+path-2 asset (§7) and is therefore subject to the §2 90-day hard no-withdraw
+lock exactly like any autonomously-onboarded collateral. The ACW deposit/borrow
+flow (`test/AutonomousCollateralWiring.t.sol` Test 2) must `skip(91 days)` to
+clear the §2 window before its withdraw leg — the self-wire grants immediate
+deposit/borrow capacity, not an exemption from the onboarding-window
+constraints.
+
+### §12.2 — R4: the oracle push is ATOMIC with the bootstrap
+
+**Rule (memo R4).** The half-onboard bug — where `_bootstrapAsset` swallowed a
+`setRouteOracle` failure in a catch-all and left an asset `assetBootstrapped =
+true`, registered on `Collateral`, with NO price route and NO retry path — is
+fixed by making the oracle push atomic. In a **production** bootstrap — route
+enumeration active (`v3Factory != 0`) AND an oracle wired (`oracleContract !=
+0`) — a selectable route MUST be found and MUST push successfully, else the
+whole onboard reverts `BootstrapOracleRouteFailed(asset)` (`LtvDisco.sol:2494`,
+raised at `:3256-3273`). The asset then retries via the permissionless entry
+once a pool exists.
+
+**The voting-path exemption.** When `v3Factory == 0`, routes are supplied
+**out-of-band by stake-weighted route voting**, not by in-bootstrap enumeration.
+That path syncs through `LtvDisco._syncRouteToOracle` (the graceful
+`oracleSyncDiverged` branch), so a route-less bootstrap under `v3Factory == 0`
+is the normal two-phase onboard and stays permissive — BA-7's atomic-push gate
+is deliberately NOT armed there. `oracleContract == 0` (pure harness, e.g. the
+ACW fixture) is likewise permissive. Side benefit: under the production gate a
+token with no observable UniV3 route can no longer squat a denom's create-once
+BA-7 wiring.
+
+### §12.3 — The oracle-adapter half is launch-wired (memo R1)
+
+> ## ⊘ Revision 2026-08-25 — owner ruling: adapter templates stay EVOLVABLE (vote-gated, not frozen; superseded text is struck, not deleted)
+>
+> **OWNER RULING 2026-08-25.** Oracle adapter TEMPLATES stay evolvable post-launch.
+> The owner registers new templates **directly, with NO vote** (pre-renounce,
+> unchanged); **MBRN voting from the LtvDisco stake** becomes the durable
+> **post-renounce** path. This **supersedes in intent** the design that the template
+> set is **permanently** sealed by the one-way `freezeRegistration()` latch with
+> "new factory + re-point `Oracle.oracleFactory`" as the only escape, and it
+> **narrows** the 2026-08-16 autonomy ruling ("nothing owner-gated outside launch"):
+> the resting state is now **vote-gated**, not **frozen**.
+>
+> **⚠ NOT BUILT — this is a dated design ruling with a memo; there is no
+> `TemplateVote.sol`.** Both bullets and the closing paragraph of §12.3 below
+> describe **LIVE CURRENT BEHAVIOUR** and stay accurate until TemplateVote ships:
+> the freeze latch is permanent in the deployed code, and `setAdapterSource` /
+> `setOracleFactory` are `onlyOwner` and die at renounce. The two ⊘ marks below
+> flag intent, not fact.
+>
+> The lever is **`Oracle.setOracleFactory`**, not `registerTemplate` —
+> `registerTemplate` only flips an enable-bit for kinds already compiled into the
+> immutable factory, so it can never add new adapter *code*. `setAdapterSource`
+> must be vote-executable too, or new templates are registerable but un-attachable
+> to any denom. Follow-ons: **TV-R1** weight = the LtvDisco capital-at-risk
+> accumulator (staked, slashable MBRN; idle wallet MBRN has zero weight);
+> **TV-R2** weight is block-number checkpointed, snapshotted at proposal creation;
+> **TV-R3** the stack is a **LAUNCH BLOCKER** — it needs LtvDisco and Oracle code
+> changes that cannot be installed after `renounceOwnership()`.
+>
+> **Canonical source: `docs/TEMPLATE-VOTE-DESIGN.md`** (rulings §7, build order §8).
+> Consistent with the Revision banner in `docs/AUTONOMOUS-ADAPTER-WIRING-DESIGN.md`.
+
+**Rule (memo R1).** The price-source half onboards yield-bearing collateral
+(sUSDS / syrupUSDC / scrvUSD — the yield-dollar carry beachhead) that has no
+deep pool of its own, by pricing `share-rate × underlying-USD`. Its two-part
+trust model:
+
+- **Factory MINTING is permissionless.** `OracleTemplateFactory.deployErc4626Unwrap`
+  takes DATA-only params from any caller and injects the canonical `oracle`
+  itself; the template set is sealed by a one-way `freezeRegistration()` latch,
+  after which adding an adapter FAMILY is a protocol redeploy (new factory +
+  re-point `Oracle.oracleFactory`).
+  ⊘ **AMENDED 2026-08-25 — see the Revision banner.** The latch, its one-way
+  semantics, and the new-factory-plus-re-point escape are UNCHANGED IN CODE and
+  remain live behaviour; what is superseded **in intent** is the ~~permanence~~ —
+  the re-point is no longer owner-only-forever-or-never. Post-TemplateVote a
+  Disco-MBRN vote executes `setOracleFactory` to adopt the new factory, making
+  that "protocol redeploy" a governed, repeatable versioning event rather than a
+  dead end. NOT BUILT: today the only caller is the owner, pre-renounce.
+- **Adapter WIRING is owner launch-gated.** `Oracle.setAdapterSource`
+  (`Oracle.sol:259`, code tag AAW-A2) and `Oracle.setOracleFactory`
+  (`Oracle.sol:249`, code tag AAW-A1) are `onlyOwner` and die at renounce. A
+  wired adapter is AUTHORITATIVE and fail-closed (memo R2): STEP GP-0.5 in
+  `getPrice` (`Oracle.sol:427-437`) and STEP IPS-0.5 in `isPriceSafe`
+  (`Oracle.sol:526-533`) delegate to the adapter and, on `ok == false`, revert
+  `PriceUnavailable` / return `false` — NO fallthrough to routes or the legacy
+  tier. `setAdapterSource` rejects any adapter the factory did not mint
+  (`NotFactoryAdapter`, gated on `IOracleTemplateFactory.isAdapter`).
+
+⊘ **AMENDED 2026-08-25 — see the Revision banner. Scope note: this paragraph is
+about the WIRING gate (`setAdapterSource`, adapter→denom), not about template
+registration; the two are distinct gates.** The sentence
+~~"Post-renounce, no new adapter can be wired"~~ is superseded **in intent**:
+TemplateVote makes `setAdapterSource` vote-executable, so post-renounce a
+Disco-MBRN vote CAN wire a new adapter. It is **not** superseded in fact —
+`setAdapterSource` is `onlyOwner` in the deployed code and TemplateVote is NOT
+BUILT, so the rest of this paragraph (the UniV3-route fallback, the owner-REVIEWED
+clamp params, the DFK-17 reconciliation) is live current behaviour and stays
+accurate. When the vote path ships, DFK-17's precondition binds it exactly as
+written here.
+
+Post-renounce, no new adapter can be wired; post-renounce collateral additions
+use the existing autonomous UniV3-route path (§7, `setRouteOracle`). This
+reconciles the apparent tension with `DISCO-FAMILY-KEYING-DESIGN.md` DFK-17
+("clamp params must be template-fixed before ANY autonomous wiring ships"):
+`deployErc4626Unwrap`'s caller-supplied clamp params are owner-REVIEWED at wire
+time precisely *because* wiring is owner-gated. DFK-17's precondition binds the
+FUTURE permissionless `setAdapterSource`, which ships only with the
+family-keying workstream. Full adapter-stack contract detail (the growth-clamp /
+realizability-probe safety model, the factory freeze latch) lives in the design
+memo and `specs/verbose/04-infrastructure.md`.
+
+---
+
 ## Status
 
 All six enhancements + the bad-debt waterfall + V3-pool oracle

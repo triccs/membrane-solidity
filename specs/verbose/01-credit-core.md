@@ -266,7 +266,8 @@ Rust analogue.
 | `badDebtSink` | `ICdpBadDebtSink` | `0` | CDP's `recordPendingBadDebt`. |
 | `transmuterAssign` | `ITransmuterAssignBadDebt` | `0` | Legacy direct-slash hook. |
 | `positionView` | `ILiquidationPositionView` | `0` | Settable; supplies position data each call. |
-| `collateralToken` | `mapping(bytes32 ⇒ IERC20)` | empty | Per-asset ERC20. |
+| `collateralToken` | `mapping(bytes32 ⇒ IERC20)` | empty | Per-asset ERC20. Create-once via `setCollateralToken` (`CollateralTokenAlreadyWired`, AAW-R3). |
+| `ltvDiscoContract` | `address` | `0` | PORT-ONLY (autonomous adapter-wiring, AAW-R3; `LiquidationEngine.sol:412`). The wired LtvDisco identity — the ONLY non-owner allowed to `setCollateralToken` (STEP BA-7 self-wire). Owner-set via `setLtvDiscoContract` (`onlyOwner`, launch-window only — dies at renounce). See `specs/AUTONOMOUS_COLLATERAL.md` §12. |
 | `feeExtractor` | `ICollateralFeeExtractor` | `0` | LE-D-01: pulls fee tokens from lockbox. |
 | `protocolFeeRecipient` | `address` | `0` | LE-D-01; falls back to `this` then admin sweeps. |
 | `liqFee` | `uint256` | constructor | DECIMAL_FRACTIONAL; ≤ `MAX_LIQ_FEE_LE`. |
@@ -299,7 +300,8 @@ Constants: `MIN_PREMIUM = 1`, `MAX_PREMIUM = 50` (LiqQueue.sol:84),
 | `slots` | `mapping(bytes32 ⇒ mapping(uint256 ⇒ PremiumSlot))` | empty | Per-(asset, premium) Liquity-style bid pool. |
 | `epochScaleSum` | `mapping(bytes32 ⇒ uint256)` | empty | Key = `keccak256(asset, premium, epoch, scale)`. Written by `_partialDraw` (Rust `store_epoch_scale_sum`, bid.rs:651-658) AND `_drainSlot` on every consumption. Read by `_calculateLiquidatedCollateral` (two-portion math) and indirectly by `_calculateRemainingBid` for compute-on-read. Closes CL-5 / LQ-D-12. |
 | `bidIndex` | `mapping(bytes32 ⇒ mapping(uint256 ⇒ BidLoc))` | empty | O(1) `bidId → (premium, idx, waiting)` lookup. Cleared by `_drainSlot` when a bid is fully consumed (REMEDIATION M1-LQ-1). |
-| `collateralToken` | `mapping(bytes32 ⇒ IERC20)` | empty | Per-asset ERC20 paid out on retract/claim. |
+| `collateralToken` | `mapping(bytes32 ⇒ IERC20)` | empty | Per-asset ERC20 paid out on retract/claim. Set at `addQueue`; already create-once (`DuplicateQueue`). |
+| `ltvDiscoContract` | `address` | `0` | PORT-ONLY (autonomous adapter-wiring, AAW-R3; `LiqQueue.sol:452`). Third `addQueue` authoriser alongside owner/positions — the LtvDisco identity performing the STEP BA-7 self-wire. Owner-set via `setLtvDiscoContract` (`onlyOwner`, launch-window only — dies at renounce). See `specs/AUTONOMOUS_COLLATERAL.md` §12. |
 | `claimableCollateral` | `mapping(bytes32 ⇒ mapping(address ⇒ uint256))` | empty | Per-asset, per-bidder aggregate of liquidation collateral that has been moved out of `bids[]` storage by `_drainSlot` (REMEDIATION M1-LQ-1). Drained by `claimLiquidations` for `msg.sender`. |
 
 Per-slot state (`PremiumSlot`, LiqQueue.sol:116-128): `bids[]`,
@@ -805,13 +807,24 @@ step 3 (junior → senior → haircut) — BAD_DEBT_WATERFALL §2.3.
 #### 2.A.11 Owner-only setters (post Phase O Stream 3.D)
 
 `setAssetToken`, `setCreditPrice`, `setCdtDenom`, `registerSupplyCap`.
-Constraints: `onlyOwner`. `setAssetToken` additionally captures the
+Constraints: `onlyOwner` — **EXCEPT `setAssetToken`** (`Cdp.sol:959`),
+which is PORT-ONLY autonomous adapter-wiring (AAW-R3): auth is *owner OR the
+wired `ltvDisco` identity* (`else revert NotOwner`), and it is now **create-once**
+— a second write for a denom reverts `AssetTokenAlreadyWired(denom)`
+(`Cdp.sol:717`), losing the prior overwrite-ability. It reuses the existing
+`ltvDisco` field (§1.1) as the non-owner authoriser; the disco calls it as one
+leg of the STEP BA-7 self-wire (see `specs/AUTONOMOUS_COLLATERAL.md` §12 and
+`specs/verbose/02-tranche-disco-revenue.md`). The event now always emits
+`AssetTokenUpdated(denom, address(0), token)` (`Cdp.sol:973`).
+`setAssetToken` additionally captures the
 token's native decimals into `assetDecimals[denom]` (duck-typed
 `decimals()` try/catch, default 18) for supply-cap unit normalization.
 `registerSupplyCap` absolute caps (`cap > 1e18`) are expressed in
 CANONICAL 18-dec units regardless of native decimals (10M of a 6-dec
 token = `10_000_000e18`); the same convention applies to
-`setVotedSupplyCap` targets voted through `DiscoCapVoting`. The Stream 3.A cross-organ setters
+`setVotedSupplyCap` targets voted through `DiscoCapVoting`.
+
+The Stream 3.A cross-organ setters
 (`setOracle`, `setLiquidationEngine`, `setAuctionContract`,
 `setRevenueDistributor`, `setLtvDisco`, `setTransmuter`) were folded
 into a single one-shot `initialize(...)` and are no longer
@@ -1042,9 +1055,18 @@ cascade (see §6).
 
 `setLiqQueue`, `setDebtAuction`, `setBadDebtSink`,
 `setTransmuterAssign`, `setPositionView`, `setFeeExtractor`,
-`setCollateralToken`, `setProtocolFeeRecipient`. Plus
+`setCollateralToken`, `setProtocolFeeRecipient`, `setLtvDiscoContract`. Plus
 `_applyConfigChange` for `le.liq_fee` (≤ `MAX_LIQ_FEE_LE`),
 `le.liquidation_delay` (> 0), `le.credit_denom` (`bytes32`).
+
+**PORT-ONLY autonomous adapter-wiring (AAW-R3).**
+`setCollateralToken(asset, token)` (`LiquidationEngine.sol:660`) is NO LONGER
+`onlyOwner`: auth is *owner OR the wired `ltvDiscoContract`* (`else revert
+NotOwner`), and it is **create-once** — a re-wire reverts
+`CollateralTokenAlreadyWired(asset)` (`:495`). `setLtvDiscoContract(ltvDisco_)`
+(`:670`) is `onlyOwner`, launch-window only (dies at renounce), and grants the
+STEP BA-7 self-wire identity (event `LtvDiscoContractUpdated`). See
+`specs/AUTONOMOUS_COLLATERAL.md` §12.
 
 #### 2.C.3 `sweep(IERC20 token, address to, uint256 amount)`
 
@@ -1056,9 +1078,14 @@ Admin escape hatch for protocol fees pooled in the engine when
 
 #### 2.D.1 `addQueue(bytes32 bidFor, uint256 maxPremium_, uint256 bidThreshold_, IERC20 collateral)`
 
-(LiqQueue.sol:321-351.) Auth: owner OR `config.positionsContract`.
-Validates premium and threshold; initialises `maxPremium + 1` slots
-with `productSnapshot = 1e18` (qnt:275); writes `collateralToken[bidFor]`.
+(LiqQueue.sol:1057.) Auth: owner OR `config.positionsContract` OR the wired
+`ltvDiscoContract` (PORT-ONLY autonomous adapter-wiring third authoriser,
+AAW-R3; `else revert NotOwnerOrPositions`). Validates premium and threshold;
+already create-once per asset (`DuplicateQueue`, `:682`); initialises
+`maxPremium + 1` slots with `productSnapshot = 1e18` (qnt:275); writes
+`collateralToken[bidFor]`. The disco calls this with the launch-default band
+(`maxPremium = 30`, `bidThreshold = 1e24`) as one leg of the STEP BA-7 self-wire
+(see `specs/AUTONOMOUS_COLLATERAL.md` §12).
 
 #### 2.D.2 `updateQueue(bidFor, maxPremiumSet, maxPremium_, bidThresholdSet, bidThreshold_)`
 
@@ -1136,7 +1163,9 @@ drained (zeroed + added to `total`). Sends `total` collateral via
 
 #### 2.D.7 Admin
 
-`setPositionsContract` (`onlyOwner`), `updateConfig`
+`setPositionsContract` (`onlyOwner`), `setLtvDiscoContract` (`onlyOwner`,
+launch-window only — grants the STEP BA-7 self-wire identity, AAW-R3;
+`LiqQueue.sol:802`, event `LtvDiscoContractUpdated`), `updateConfig`
 (`onlyOwner`, `nonReentrant`), `_applyConfigChange` for
 `liqqueue.waiting_period`, `liqqueue.minimum_bid`,
 `liqqueue.maximum_waiting_bids`, `liqqueue.positions_contract`,
@@ -2527,10 +2556,11 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-C-32 | [new 2026-09-07 — CS-3 CONTAINMENT] `invariant_noCoverageOutsideExposedSet`: for every `(owner, venue)` pair the handler has ever stamped in `venueCoverageClaimedBy`, either the stamp is 0 or `venue` currently satisfies the full C2 conjunction (`canonicalCoverageVault[venue] ∧ isListed(venue) ∧ redemptionExposed(venue)`) — this is retroactive, so it must hold at EVERY reachable state, not just at stamp time | `_positionCoverage`, `DeploymentVaultFactory.canonicalVenue` | cross-organ |
 | V-C-33 | [new 2026-09-07 — CS-3 CONTAINMENT] `invariant_deploymentVaultNeverCovers` (ruling C1 as an executable property): for any address `dv` where `canonicalTarget[vaultTargetKey[dv]]` is true but `dv` is not itself allowlisted via `canonicalCoverageVault`, `deploymentVaultFactory.canonicalVenue(dv)` is always false — a reviewed DeploymentVault target never becomes coverage-eligible merely by being canonical under the retired DV leg | `DeploymentVaultFactory.canonicalVenue` (`DeploymentVaultFactory.sol:284-298`) | structural |
 
-| V-C-26 | STEP 4.4's mid-cascade freeze re-read only ever promotes `frozen: false → true` within one `liquidate` call — never `true → false` | `liquidate` (STEP 4.4) | trivial |
+| V-C-37 | STEP 4.4's mid-cascade freeze re-read only ever promotes `frozen: false → true` within one `liquidate` call — never `true → false` | `liquidate` (STEP 4.4) | trivial |
 | V-C-34 | STEP 7's auto-handoff to `IBlacklistAuctionStarter.startBlacklistAuction` NEVER reverts `liquidate`, regardless of `auctionContract` being unwired, a non-contract address, or already holding a live auction for the position | `liquidate` (STEP 7) | structural (try/catch + code-size guard) |
 | V-C-35 | `routeFrozenToBadDebt` succeeds only when EVERY remaining `p.collateral_assets[i]` is frozen (custodied or pooled, per `_isFrozenFor`); reverts `FrozenRoutingRequiresAllFrozen` if any entry is seizable. Does NOT require `custodyOf[positionId] != address(0)` | `routeFrozenToBadDebt` | structural |
 | V-C-36 | `probeFrozen` writes `observedFrozen[positionId][denom]` ONLY through `_markObservedFrozen`, and only for a `denom` the position actually holds; a `false` verdict clears a previously-set flag (symmetric) | `probeFrozen` | trivial |
+| V-C-38 | [PORT-ONLY, AAW-R3] `setAssetToken(denom, token)` succeeds iff `msg.sender ∈ {owner, ltvDisco}` AND `assetToken[denom] == address(0)` (create-once); a re-wire reverts `AssetTokenAlreadyWired(denom)`, a non-owner-non-disco caller reverts `NotOwner` | `setAssetToken` | trivial |
 | V-D-01 | `basket.cdt_minted ≤ basket.debt_cap` at every reachable state | `mintBorrow`, `_applyConfigChange("debt.debt_cap")` | trivial |
 | V-D-02 | `basket.base_interest_rate ≤ MAX_INTEREST_RATE` at every state | constructor, config change | trivial |
 | V-D-03 | `borrow_limit_pct ≤ MAX_DAILY_BORROW_PCT` at every state | constructor, config change | trivial |
@@ -2565,6 +2595,7 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-LE-17 | Only one in-flight liquidation per position (Step 2 reverts `TimerActive`) | `_step2_collateralAssess` | structural |
 | V-LE-18 | `SavedByDelay` branch fires iff `hasTimer ∧ ¬aboveThreshold ∧ currentLtv ≤ avgMaxLtv` | `_step2_collateralAssess` | trivial |
 | V-LE-19 | Step 9's fee-base clamp never widens the fee: the CAPPED `repayValue' = min(mulRatio(creditPrice, repayTarget, 1e18), collateralValue)` feeds `_applyFeeCap`/`_feeAmountForAsset`, while `p.repayTarget` (read by Steps 3-8) is left at the FULL debt | `_step9_feeTransfer` | arithmetic |
+| V-LE-20 | [PORT-ONLY, AAW-R3] `setCollateralToken(asset, token)` succeeds iff `msg.sender ∈ {owner, ltvDiscoContract}` AND `collateralToken[asset] == address(0)` (create-once); re-wire reverts `CollateralTokenAlreadyWired(asset)`. `setLtvDiscoContract` is `onlyOwner` (launch-window). | `setCollateralToken`, `setLtvDiscoContract` | trivial |
 | V-LQ-01 | `submitBid(amount, …)` reverts if `amount < config.minimumBid` | `submitBid` | trivial |
 | V-LQ-02 | `submitBid` increases `q.currentBidId` by exactly 1 | `submitBid` | trivial |
 | V-LQ-03 | After `submitBid`, `bidIndex[asset][bidId]` is consistent with the bid's storage location | `submitBid` | structural |
@@ -2589,6 +2620,7 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-LQ-16 | `q.bidThreshold ∈ [MIN_BID_THRESHOLD, MAX_BID_THRESHOLD]` at every state | `addQueue`, `updateQueue` | trivial |
 | V-LQ-17 | `IERC20(cdt).balanceOf(LiqQueue) ≥ Σ_{(asset, premium)} slots[asset][premium].totalBidAmount` | composite | cross-organ |
 | V-LQ-18 | For every asset, `collateralToken[asset].balanceOf(LiqQueue) ≥ Σ over active bids of b.pendingLiquidatedCollateral` | composite | cross-organ |
+| V-LQ-25 | [PORT-ONLY, AAW-R3] `addQueue` succeeds for a non-owner iff `msg.sender ∈ {config.positionsContract, ltvDiscoContract}`; else `NotOwnerOrPositions`. Create-once per asset (`DuplicateQueue`) is unchanged. | `addQueue` | trivial |
 | V-X-01 | T3: `Debt.basket.cdt_minted == genesisCdtMinted + Σ mintBorrow − Σ decreaseOutstanding`. Physical `totalSupply()` additionally reflects bad-debt supply burns that don't retire principal (retire-at-absorption). | global | cross-organ |
 | V-X-02 (T3) | `Cdp.creditMinted() == Debt.positionDebtOutstanding() == Debt.basket.cdt_minted − genesisCdtMinted` (exact equality — single writer + view) at every reachable state | global | cross-organ |
 | V-X-02b (T3) | Venue-recall + partial liquidation retires the recalled principal exactly once (`_recalledDebtThisLiq` netting); no double-retire / segment over-drain | global | cross-organ |
@@ -2600,6 +2632,7 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-X-08 | CDP is the only entity that may invoke `Debt.mintBorrow`, `Debt.recordAccruedInterest`, and `Debt.settleRevenue` — all `onlyCdp`. (The prior `Debt.takeRevenue`, RevenueDistributor-only per RDP-15, was DELETED with the mint-on-pull path; the RevenueDistributor no longer calls Debt.) | onlyCdp modifier | trivial |
 | V-X-09 | Positions contract (CDP) is the only entity that may invoke `LiqQueue.liquidate` | `NotPositionsContract` check | trivial |
 | V-X-10 | If `Cdp.basketFrozen == true`, all of `deposit`, `withdraw`, `increaseDebt`, `repay`, `liquidate`, `closePosition`, `accrue` revert with `BasketFrozen()` (`accrueGlobal` deleted) | `notFrozen` modifier | trivial |
+| V-X-11 | [PORT-ONLY, AAW-R3 — STEP BA-7 self-wire] `LtvDisco._bootstrapAsset` writes `Cdp.assetToken[denom]`, `LiqQueue.collateralToken[denom]` (via `addQueue`), and `LiquidationEngine.collateralToken[denom]` in ONE tx iff `denom == bytes32(uint160(token))`; each leg is authorised only by the disco identity granted by the three owner-only launch setters (`LtvDisco.setLiqQueueContract`, `LiqQueue.setLtvDiscoContract`, `LiquidationEngine.setLtvDiscoContract`) which die at renounce; any leg revert aborts the whole bootstrap (no try/catch). | `_bootstrapAsset`, `setAssetToken`, `addQueue`, `setCollateralToken` | cross-organ |
 
 ---
 

@@ -8,6 +8,7 @@ import {MembraneToken, IMintableBurnableERC20} from "../contracts/lib/Tokenfacto
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
 import {FounderRevenue} from "../contracts/FounderRevenue.sol";
 import {Oracle} from "../contracts/Oracle.sol";
+import {OracleTemplateFactory} from "../contracts/oracle/OracleTemplateFactory.sol";
 import {TwalOracle} from "../contracts/TwalOracle.sol";
 import {Collateral} from "../contracts/Collateral.sol";
 import {RevenueDistributor} from "../contracts/RevenueDistributor.sol";
@@ -263,6 +264,7 @@ contract DeployFullSystem is Script {
         ///      PAIRED_ASSET resolution in `run`.
         address pairedAsset;
         Oracle oracle;
+        OracleTemplateFactory oracleFactory;
         TwalOracle twal;
         Collateral collateral;
         FounderRevenue founderRevenue;
@@ -332,6 +334,10 @@ contract DeployFullSystem is Script {
 
         s.oracle =
             new Oracle(owner, gov, ORACLE_FALLBACK_STALENESS_S, ORACLE_MAX_DEVIATION_PCT, ORACLE_CB_TRIP_PCT);
+        // Adapter admission is launch wiring. Template selection, per-SY risk
+        // bands and the one-way freeze remain explicit launch checklist steps.
+        s.oracleFactory = new OracleTemplateFactory(address(s.oracle), owner);
+        s.oracle.setOracleFactory(address(s.oracleFactory));
         s.twal = new TwalOracle(owner, gov);
 
         Collateral.AssetParams[] memory genesis = new Collateral.AssetParams[](1);
@@ -666,6 +672,12 @@ contract DeployFullSystem is Script {
             owner, // protocolFeeRecipient
             address(s.transmuter) // transmuterAssign
         );
+        // AAW-R3: permissionless bootstrap calls all three organs as Disco.
+        // Wiring only their owner paths lets genesis pass but bricks the first
+        // autonomous collateral after renounce (engine rejects NotOwner).
+        s.disco.setLiqQueueContract(address(s.liqQueue));
+        s.liqQueue.setLtvDiscoContract(address(s.disco));
+        s.engine.setLtvDiscoContract(address(s.disco));
         s.engine.setCdtToken(IERC20(address(s.cdt)));
         s.engine.setCollateralToken(WETH, IERC20(address(s.wethToken)));
 
@@ -684,22 +696,26 @@ contract DeployFullSystem is Script {
         s.vesting.initialize(address(0));
         s.governance.initialize(address(s.staking));
 
-        // LtvDisco one-shot wiring (V3/oracle peers optional → address(0)).
+        // LtvDisco core peers are required for collateral registration and
+        // route voting; V3 enumeration itself remains optional at launch.
         address[] memory quoteTokens = new address[](0);
         s.disco.initialize(
             address(0), // acquisition organ removed from the deployment
             address(s.auction),
             address(s.cdp),
-            address(0), // collateralStream1 (V3 peer)
+            address(s.collateral), // collateralStream1: autonomous registration
             address(0), // emissionsVoting
             address(s.engine), // liquidationEngine
-            address(0), // oracleStream1 (V3 peer)
+            address(s.oracle), // oracleStream1: canonical route destination
             address(s.points),
             quoteTokens,
             address(s.revdist),
             address(0), // v3Factory
             address(0) // weth
         );
+
+        // Authorize Disco route pushes before launch control is renounced.
+        s.oracle.initialize(address(s.disco));
 
         // LTV-M-03 defense-in-depth: set an explicit, auditable per-asset Disco
         // supply floor for the genesis collateral while the onlyOwner setter is
@@ -1299,6 +1315,22 @@ contract DeployFullSystem is Script {
         // `liquidate` silently never fires and frozen positions sit open.
         require(s.cdp.auctionContract() == address(s.auction), "DEPLOY: cdp.auctionContract==Auction");
 
+        // AAW deploy regression + class detector: every self-wire caller and
+        // destination must match, including the adapter admission factory.
+        // Executed by the existing CI DeployFullSystem conformance simulation.
+        require(address(s.cdp.ltvDisco()) == address(s.disco), "DEPLOY: cdp.ltvDisco self-wire");
+        require(s.disco.cdpContract() == address(s.cdp), "DEPLOY: disco.cdp self-wire");
+        require(s.disco.liquidationEngineContract() == address(s.engine), "DEPLOY: disco.engine self-wire");
+        require(s.disco.liqQueueContract() == address(s.liqQueue), "DEPLOY: disco.liqQueue self-wire");
+        require(s.liqQueue.ltvDiscoContract() == address(s.disco), "DEPLOY: liqQueue.ltvDisco self-wire");
+        require(s.engine.ltvDiscoContract() == address(s.disco), "DEPLOY: engine.ltvDisco self-wire");
+        require(s.disco.collateralContract() == address(s.collateral), "DEPLOY: disco.collateral bootstrap");
+        require(s.disco.oracleContract() == address(s.oracle), "DEPLOY: disco.oracle route-push");
+        require(s.oracle.ltvDiscoContract() == address(s.disco), "DEPLOY: oracle.ltvDisco route-push");
+        require(s.oracle.oracleFactory() == address(s.oracleFactory), "DEPLOY: oracle.oracleFactory");
+        require(s.oracleFactory.oracle() == address(s.oracle), "DEPLOY: oracleFactory.oracle");
+        require(s.oracleFactory.owner() == s.oracle.owner(), "DEPLOY: oracleFactory.owner");
+
         // Revenue sinks SET-ONCE wired (the held-revenue flush target is live).
         require(address(s.revdist.transmuter()) == address(s.transmuter), "DEPLOY: revdist.transmuter");
         require(
@@ -1618,6 +1650,7 @@ contract DeployFullSystem is Script {
         console2.log("CDT", address(s.cdt));
         console2.log("MBRN", address(s.mbrn));
         console2.log("Oracle", address(s.oracle));
+        console2.log("OracleTemplateFactory (pre-freeze)", address(s.oracleFactory));
         console2.log("TwalOracle", address(s.twal));
         console2.log("Collateral", address(s.collateral));
         console2.log("FounderRevenue", address(s.founderRevenue));

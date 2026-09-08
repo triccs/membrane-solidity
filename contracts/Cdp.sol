@@ -777,6 +777,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     error DeploymentVaultFactoryAlreadyWired();
     /// @notice `setSupplyCapVoter` called after the voter was wired (HP-41).
     error SupplyCapVoterAlreadyWired();
+    /// @notice `setAssetToken` called for a denom whose ERC20 is already wired
+    ///         (create-once — the autonomous self-wire keys on the token-address
+    ///         trust anchor, so first-wire-wins is safe). AAW-R3.
+    error AssetTokenAlreadyWired(bytes32 denom);
     /// @notice `setVotedSupplyCap` called by a non-`supplyCapVoter` (HP-41).
     error NotSupplyCapVoter(address caller);
     /// @notice A cap write exceeded the overflow-sanity bound (HP-41 (c)). Not
@@ -1024,13 +1028,17 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         emit PointsSystemWired(pointsSystem_);
     }
 
-    /// @notice Register the ERC20 for a Tokenfactory denom. Owner-only.
+    /// @notice Register the ERC20 for a Tokenfactory denom. Owner or wired LtvDisco.
     /// @dev    Required before `deposit / withdraw / repay / closePosition`
     ///         can move that denom's funds. Audit C-1 / C-2 / C-5. NOT
     ///         folded into `initialize` — this is per-asset onboarding,
     ///         not cross-organ wiring (Stream 1 territory).
-    function setAssetToken(bytes32 denom, address token) external onlyOwner {
-        address prev = address(assetToken[denom]);
+    /// @dev AUTH: owner OR the wired LtvDisco identity (autonomous STEP BA-7
+    ///      self-wire, AAW-R3). CREATE-ONCE: a denom's ERC20 is wired exactly
+    ///      once — re-wire reverts `AssetTokenAlreadyWired`.
+    function setAssetToken(bytes32 denom, address token) external {
+        if (msg.sender != owner && msg.sender != address(ltvDisco)) revert NotOwner();
+        if (address(assetToken[denom]) != address(0)) revert AssetTokenAlreadyWired(denom);
         assetToken[denom] = IERC20(token);
         // Capture native decimals for supply-cap unit normalization (mirrors
         // LtvDisco STEP BA-1). Try/catch: `decimals()` is OPTIONAL in ERC20;
@@ -1042,7 +1050,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             } catch {}
         }
         assetDecimals[denom] = dec;
-        emit AssetTokenUpdated(denom, prev, token);
+        emit AssetTokenUpdated(denom, address(0), token);
     }
 
     // -----------------------------------------------------------------

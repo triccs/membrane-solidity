@@ -8,6 +8,8 @@ import {MembraneMath} from "./lib/Math.sol";
 import {IUniswapV3Pool} from "./interfaces/IUniswapV3.sol";
 import {V3PoolSelector} from "./lib/V3PoolSelector.sol";
 import {DecimalNormalizer} from "./lib/DecimalNormalizer.sol";
+import {IOracleSource} from "./interfaces/IOracleSource.sol";
+import {IOracleTemplateFactory} from "./interfaces/IOracleTemplateFactory.sol";
 
 /// @title  Oracle
 /// @notice Two-tier price oracle for the Membrane Solidity port. Mirrors
@@ -77,6 +79,17 @@ contract Oracle is MembraneAccessControl, ReentrancyGuard {
     mapping(bytes32 => PriceTuple) public fallbackPrices;
     mapping(bytes32 => bool) public circuitBreaker;
 
+    /// @notice Canonical adapter factory. `setAdapterSource` accepts ONLY
+    ///         adapters this factory minted (`isAdapter`) — the gate that keeps
+    ///         an arbitrary attacker contract out of the price path. Owner-set,
+    ///         launch-window only (dies at renounce).
+    address public oracleFactory;
+
+    /// @notice Per-asset AUTHORITATIVE adapter price source (share-wrapped 4626
+    ///         collateral). When set, `getPrice`/`isPriceSafe` delegate to it and
+    ///         DO NOT fall through to routes/legacy (fail-closed — memo R2).
+    mapping(bytes32 => address) public adapterSource;
+
     /// @notice How long an operator-set fallback price stays usable. Past
     ///         this window the resolver skips it. UV3 is NOT subject to
     ///         this — its TWAP is fresh by construction whenever the pool
@@ -115,6 +128,11 @@ contract Oracle is MembraneAccessControl, ReentrancyGuard {
     error OracleSourcesDisagree(bytes32 asset, uint256 deviationPct, uint256 maxDeviationPct);
 
     error CircuitBreakerTripped(bytes32 asset);
+    /// @notice `setAdapterSource` called before the adapter factory is wired.
+    error FactoryNotSet();
+    /// @notice `adapter` was not minted by the wired `oracleFactory` — only
+    ///         template-minted adapter code may be a price source.
+    error NotFactoryAdapter(address adapter);
     error StalenessOutOfRange(uint256 attempted);
     error DeviationOutOfRange(uint256 attempted);
     error TripThresholdBelowDeviation(uint256 trip, uint256 dev);
@@ -143,6 +161,8 @@ contract Oracle is MembraneAccessControl, ReentrancyGuard {
     event TripThresholdUpdated(uint256 previous, uint256 current);
     event FallbackForceCleared(bytes32 indexed asset);
     event UniswapReadFailed(bytes32 indexed asset);
+    event OracleFactoryUpdated(address previous, address current);
+    event AdapterSourceSet(bytes32 indexed asset, address adapter);
 
     // -----------------------------------------------------------------
     // Tick math constants (Uniswap V3 TickMath)
@@ -222,6 +242,27 @@ contract Oracle is MembraneAccessControl, ReentrancyGuard {
         if (!_isConfigured(sources[asset])) revert UnknownAsset(asset);
         delete sources[asset];
         emit AssetRemoved(asset);
+    }
+
+    /// @notice Wire the canonical adapter factory. Owner-only, launch-window
+    ///         only (dies at renounce). AAW-A1.
+    function setOracleFactory(address factory_) external onlyOwner {
+        if (factory_ == address(0)) revert ZeroAddress();
+        emit OracleFactoryUpdated(oracleFactory, factory_);
+        oracleFactory = factory_;
+    }
+
+    /// @notice Wire a factory-minted adapter as the AUTHORITATIVE price source
+    ///         for `asset` (memo R2 — fail-closed, no fallthrough). Owner-only,
+    ///         launch-window only. Rejects any adapter the factory did not mint.
+    ///         AAW-A2.
+    function setAdapterSource(bytes32 asset, address adapter) external onlyOwner {
+        if (oracleFactory == address(0)) revert FactoryNotSet();
+        if (!IOracleTemplateFactory(oracleFactory).isAdapter(adapter)) {
+            revert NotFactoryAdapter(adapter);
+        }
+        adapterSource[asset] = adapter;
+        emit AdapterSourceSet(asset, adapter);
     }
 
     /// @notice Operator-supplied fallback price (Amendment-5 last-good).
@@ -383,6 +424,18 @@ contract Oracle is MembraneAccessControl, ReentrancyGuard {
         // exact assets the permissionless-trip infrastructure was built for.
         if (circuitBreaker[asset]) revert CircuitBreakerTripped(asset);
 
+        // [STEP GP-0.5: authoritative adapter source (memo R2).]
+        // WHY: a deliberately-wired 4626-unwrap adapter OUTRANKS routes/legacy
+        // and is FAIL-CLOSED — an unrealizable venue (`ok==false`) reverts
+        // rather than falling through to a manipulable secondary source.
+        address adapter = adapterSource[asset];
+        if (adapter != address(0)) {
+            (uint256 ap, bool aok) = IOracleSource(adapter).readPrice(asset);
+            if (!aok) revert PriceUnavailable(asset);
+            return (ap, block.timestamp);
+        }
+        // [/STEP GP-0.5]
+
         // [STEP GP-1: try the median-of-routes path.]
         // WHY: assets with a Stream-1 route set have their canonical price
         // resolved as the median TWAP across surviving routes — manipulating
@@ -469,6 +522,15 @@ contract Oracle is MembraneAccessControl, ReentrancyGuard {
     ///             (`_enforcePriceSafe` doesn't trip).
     function isPriceSafe(bytes32 asset) external view returns (bool) {
         if (circuitBreaker[asset]) return false;
+
+        // [STEP IPS-0.5: authoritative adapter source (memo R2) — no
+        //  fallthrough. The adapter's `ok` bool IS the safety signal.]
+        address adapter = adapterSource[asset];
+        if (adapter != address(0)) {
+            (, bool aok) = IOracleSource(adapter).readPrice(asset);
+            return aok;
+        }
+        // [/STEP IPS-0.5]
 
         // [STEP IPS-1: median-of-routes branch.]
         if (_routeSets[asset].count > 0) {

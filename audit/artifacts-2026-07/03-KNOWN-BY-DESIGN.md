@@ -776,3 +776,156 @@ correction block), §7 (ruling C5).
   USERS' pooled funds. It was invisible because custody used to require an explicit opt-in; the
   automatic $5 promotion is what made it default-reachable. Regression:
   `test_Custody_ClosePosition_PaysFromCloneNotSharedPool`.
+## Autonomous adapter-wiring (PORT-ONLY; added 2026-08-23)
+
+The end-to-end autonomous-onboarding self-wire — the oracle-adapter stack
+(`contracts/oracle/Adapter4626Base.sol`, `Erc4626UnwrapAdapter.sol`,
+`OracleTemplateFactory.sol` + interfaces `IOracleTemplateFactory`/`IOracleView`/`IERC4626Rate`),
+the `Oracle.setOracleFactory`/`setAdapterSource` gate, the STEP BA-7 three-organ self-wire in
+`LtvDisco._bootstrapAsset`, and the three identity setters (`LtvDisco.setLiqQueueContract`,
+`LiqQueue.setLtvDiscoContract`, `LiquidationEngine.setLtvDiscoContract`) — has **no Rust /
+CosmWasm analogue** (`membrane-core` onboarding is governance-driven). Design memo of record,
+rulings R1–R5: `docs/AUTONOMOUS-ADAPTER-WIRING-DESIGN.md` (2026-08-23). Parity audits MUST NOT flag
+any of it as drift. `.qnt` specs are intentionally NOT extended for it (PORT-ONLY). Entries below in
+the *what looks wrong → why intentional → source* shape.
+
+- **Adapter WIRING is owner-launch-gated while factory MINTING is permissionless — the two look
+  inconsistent, and `deployErc4626Unwrap` accepts caller-supplied clamp params.** → By design (memo
+  R1). `OracleTemplateFactory.deployErc4626Unwrap` is permissionless and takes DATA-only params (the
+  factory injects the canonical `oracle`), but `Oracle.setAdapterSource`/`setOracleFactory` are
+  `onlyOwner` and die at renounce. The caller-supplied `maxYieldPerSecondWad` /
+  `redeemDivergenceToleranceWad` are owner-REVIEWED at *wire* time precisely because wiring is
+  owner-gated — which RECONCILES the apparent tension with `DISCO-FAMILY-KEYING-DESIGN.md` DFK-17
+  ("clamp params must be template-fixed before ANY autonomous wiring ships"): DFK-17 binds the FUTURE
+  permissionless `setAdapterSource` shipping with the family-keying workstream, NOT this launch-gated
+  build. `AOR-OQ-1..5` in `AUTONOMOUS-ORACLE-RISK-REGISTER.md` stay open against that future work, not
+  this. A wired adapter is authoritative + fail-closed (memo R2 — GP-0.5/IPS-0.5, no fallthrough). Do
+  NOT flag the mint/wire asymmetry, the caller-supplied clamp params, or the fail-closed no-fallback as
+  bugs. → Source: memo R1/R2; DFK-17.
+- **`Cdp.setAssetToken` and `LiquidationEngine.setCollateralToken` lost their overwrite-ability and now
+  revert on a second write (`AssetTokenAlreadyWired` / `CollateralTokenAlreadyWired`), and both gained
+  a non-owner (`ltvDisco`) caller.** → By design (memo R3). For an autonomous asset `denom ==
+  bytes32(uint160(token))`, so the denom IS the token — first-wire-wins is safe and re-wire is
+  meaningless. Auth becomes *owner OR the wired LtvDisco identity* (granted by the three owner launch
+  setters, which die at renounce — consistent with the settled renounce-freezes-config model).
+  `DeployFullSystem.s.sol` wires each denom exactly once, so genesis is unaffected. Do NOT flag the
+  removed overwrite path or the disco caller as a regression / missing-Rust. → Source: memo R3;
+  `specs/AUTONOMOUS_COLLATERAL.md` §12.
+- **`_bootstrapAsset`'s atomic oracle push (Bug09 fix) only reverts `BootstrapOracleRouteFailed` when
+  `v3Factory != address(0)` — a `v3Factory == 0` bootstrap can still onboard with no oracle route,
+  which looks like the Bug09 half-onboard surviving.** → By design (memo R4, deviation accepted
+  2026-08-23). Voting-based deployments deliberately run `v3Factory == 0` and supply routes
+  out-of-band via route voting (`_syncRouteToOracle` graceful path — see `test/Stream1/RouteVoting.t.sol`);
+  gating the revert on route *enumeration being active* fixes the silent half-onboard exactly where it
+  could occur while keeping the two-phase voting workflow alive. The bug class ("cross-organ call in a
+  swallow-all `catch {}` half-completing a state transition") is mechanically gated by
+  `scripts/check-swallowed-catch.sh` (CI step `Swallowed-catch gate`); its
+  `scripts/swallowed-catch-allowlist.txt` names the reviewed-intentional swallow sites — do NOT flag
+  an allowlisted `catch {}` as the Bug09 class, and do NOT flag the `v3Factory == 0` permissive path
+  as a residual half-onboard. → Source: memo R4; `test/regression/Bug09.t.sol` (RED-on-old-code
+  evidence in its header); `specs/AUTONOMOUS_COLLATERAL.md` §12.2.
+
+- **OWNER RULING 2026-08-25 (SUPERSEDING) — oracle adapter TEMPLATES stay EVOLVABLE; the resting
+  state is VOTE-GATED, not FROZEN.** Owner ask, verbatim: *"allow me the owner and MBRN voting from
+  the Disco to add new oracle adapter templates so that we can continue evolving. To clarify, I the
+  owner dont need a vote."* Two legs: (i) pre-renounce the OWNER registers/points templates
+  directly, no vote — **unchanged from today**; (ii) MBRN voting off the LtvDisco stake becomes the
+  durable **post-renounce** path. This SUPERSEDES the design recorded above and in
+  `AUTONOMOUS-ORACLE-RISK-REGISTER.md` AOR-1/AOR-OQ-6 that the template set is **permanently** sealed
+  by the one-way `freezeRegistration()` latch with "deploy a new factory + re-point
+  `Oracle.oracleFactory`" as the only escape, and it NARROWS the 2026-08-16 autonomy ruling
+  ("nothing owner-gated outside launch") — an MBRN-staked vote is not a standing admin power, so
+  vote-gated is now an ALLOWED resting state where previously only frozen was.
+  **⚠ SCOPE — this is a dated design ruling, NOT shipped code. `TemplateVote` does not exist**
+  (memo only; no `TemplateVote.sol`). Until it ships, every behaviour described above and in
+  `specs/verbose/04-infrastructure.md` / the `OracleTemplateFactory` NatSpec is **LIVE CURRENT
+  BEHAVIOUR**: the freeze latch really is permanent in the deployed code, and there is no vote path.
+  Do NOT read this bullet as "the latch is gone." Three follow-on rulings, same day: **TV-R1** vote
+  weight = the LtvDisco capital-at-risk accumulator (MBRN staked behind live assets and slashable;
+  idle wallet MBRN carries ZERO weight; exiting stake drops at `requestUnstake`); **TV-R2** that
+  weight is block-number CHECKPOINTED and snapshotted at proposal creation (stake acquired after a
+  proposal is posted has zero weight); **TV-R3** the whole stack is a **LAUNCH BLOCKER** — it needs
+  LtvDisco and Oracle code changes that cannot be installed after `renounceOwnership()`, so "add it
+  later" is false. Note the immutability correction that makes the ruling actionable:
+  `registerTemplate` alone can NEVER add new code to an immutable factory — the real lever is making
+  `Oracle.setOracleFactory` (and `setAdapterSource`) vote-executable. → Source: dated owner ruling
+  2026-08-25; **canonical memo `docs/TEMPLATE-VOTE-DESIGN.md`** (TV-R1/TV-R2/TV-R3 in §7, build
+  order §8); amended in `docs/AUTONOMOUS-ADAPTER-WIRING-DESIGN.md` (banner + R1),
+  `docs/AUTONOMOUS-ORACLE-RISK-REGISTER.md` (AOR-1 / summary row / AOR-OQ-6),
+  `specs/AUTONOMOUS_COLLATERAL.md` §12.3.
+- **SUPERSEDED IN INTENT (2026-08-16 → 2026-08-25) — "the template set is sealed FOREVER by
+  `freezeRegistration()`; a new template family is a factory redeploy."** Recorded for provenance,
+  and STILL DESCRIPTIVE OF THE DEPLOYED CODE — the latch, its one-way semantics, and the
+  new-factory-plus-re-point escape hatch are all real today and must not be flagged as bugs. What is
+  superseded is the *intent* that this be the permanent resting state (AOR-OQ-6's "RESOLVED —
+  shape 2, sealed"). The finding behind it stays cited and stays load-bearing: a lister must never be
+  able to register template *code*, only instantiate templates with params, which is why the vote
+  payload in `TEMPLATE-VOTE-DESIGN.md` §5 is deliberately narrow (`registerTemplate` /
+  `setAdapterSource` / `setOracleFactory` only, never an arbitrary batch). → Source: 2026-08-16
+  autonomy ruling (shape 2), narrowed by the 2026-08-25 ruling above.
+
+## Expiry-series oracle adapter (PORT-ONLY; added 2026-08-25)
+
+The PT / expiry-series price-source surface — `contracts/oracle/ExpirySeriesAdapter.sol`, the four
+minimal vendor interfaces in `contracts/interfaces/pendle/`
+(`IPMarketMinimal`/`IPPYLpOracle`/`IPPrincipalTokenMinimal`/`IPYieldContractFactoryMinimal`), and the
+`OracleTemplateFactory.deployExpirySeries` / `setSeriesBandConfig` pair — has **no Rust / CosmWasm
+counterpart**: `membrane-core` prices no principal tokens at all and has no expiry-aware source type.
+Parity audits MUST NOT flag any of it as drift, and `.qnt` specs are intentionally NOT extended for
+it (PORT-ONLY). Design record of record, rulings ESA-R1–R7: `docs/EXPIRY-SERIES-ADAPTER-DESIGN.md`
+(2026-08-25); pre-code loss rows `specs/CAPITAL_LOSS_SURFACE.md` §ESA (ESA-A1/ESA-A2). Entries below
+in the *what looks wrong → why intentional → source* shape.
+
+- **A rate outside the discount band makes the asset UNPRICEABLE — the adapter returns `(0, false)`
+  and both borrows AND liquidations halt, instead of serving a clamped price that would at least let
+  liquidators clear.** → By design (ESA-R2). Fail-closed is deliberate: an out-of-band rate makes the
+  asset unpriceable rather than mispriced. The cross-check's suggested split ("serve the clamped
+  price to liquidations, block only new borrows") is NOT EXPRESSIBLE — for adapter-sourced assets
+  `Oracle.isPriceSafe` IS the adapter's `ok` bool and `Oracle.getPrice` reverts on `ok == false` with
+  no fallthrough (STEP GP-0.5 / IPS-0.5, memo R2). Serving a silently clamped price was rejected
+  because at the band FLOOR it accepts overvalued PT for NEW debt during a genuine rate dislocation —
+  the bad-debt path — and a floored price would not clear liquidations anyway (floor > market ⇒
+  liquidator loss). This matches the existing `Adapter4626Base` realizability idiom and Cdp's
+  per-asset frozen-price handling (`_isPriceSafeView` → `anyAssetFrozen`). Do NOT flag the halt-both
+  behaviour, the absence of a liquidation-only clamp, or the missing fallback as a bug. → Source:
+  ESA-R2; `docs/EXPIRY-SERIES-ADAPTER-DESIGN.md`.
+- **The Pendle yield-contract-factory allowlist and the pinned `PendlePYLpOracle` address are
+  hardcoded constants in the template, which looks like exactly the kind of curated data that
+  DFK-17 says must live in a registry.** → By design (ESA-R4, R9-am applied). The trust tiering is
+  explicit and the two tiers are NOT interchangeable: the factory allowlist (mainnet addresses,
+  legacy + V3–V6, verified against `pendle-core-v2-public` `deployments/1-core.json` 2026-08-25) and
+  the deterministic cross-chain `PendlePYLpOracle` are **template-fixed CODE** — machinery identity,
+  changed only by shipping a new template. Only the per-SY band config
+  (`{underlyingDenom, twapDuration, baselineRatePerSecWad, maxImpliedRatePerSecWad}`) is **curated
+  DATA** (owner pre-freeze now, curated-metadata registry post-launch). A permissionless deployer
+  supplies ONLY the market address — safety params are never caller-supplied (DFK-17; ESA-A1), which
+  is the *opposite* of the `deployErc4626Unwrap` shape and is why this template is safe to expose
+  more widely than that one. Do NOT flag the hardcoded address sets as un-curated config or as a
+  DFK-17 violation. → Source: ESA-R4; DFK-17; `specs/CAPITAL_LOSS_SURFACE.md` ESA-A1.
+- **SY identity is not verified on-chain — the adapter trusts the curated `sy` binding rather than
+  asking Pendle whether the SY is genuine, which reads like a missing validity check.** → By design,
+  and it is a design CONSEQUENCE, not an omission: **no on-chain `isValidSY` registry exists**
+  (verified 2026-08-25 — a `syFactory` is deployed but exposes no validity view). There is nothing to
+  call. SY identity therefore rides the curated binding (ESA-A2, R7), where it is disciplined
+  economically: the binding is proposer-staked through the member's own pool and locked through the
+  onboarding window. What the adapter CAN check, it does, in template-fixed code — `isMember` uses
+  raw staticcalls with explicit `returndata.length == 32` gates (typed try/catch does NOT catch decode
+  failures from a malicious fallback) to require `token.SY() == boundSy` ∧ `token.factory() ∈
+  allowlist` ∧ `factory.isPT(token)` (ESA-R5, R10(iii)). Do NOT flag the absent SY-registry check as a
+  missing gate. → Source: ESA-R4/ESA-R5; `specs/CAPITAL_LOSS_SURFACE.md` ESA-A2.
+- **`deployExpirySeries` self-checks the market's resolved PT but a FAKE market naming a REAL PT
+  still deploys, with attacker-controlled `observe`/`readState` — an acknowledged residual, not an
+  oversight.** → By design and RECORDED (ESA-R7). The deploy-time gate runs the fresh adapter's own
+  `isMember` on the market's resolved PT (allowlist-minted ∧ `isPT` ∧ redeems into the band-config
+  SY) and reverts `MachineryCheckFailed` otherwise, so a fake market naming a FAKE PT cannot mint an
+  adapter. The residual is bounded — the band still constrains the price — and contained today by the
+  fact that `Oracle.setAdapterSource` wiring is owner-reviewed (AAW-A2 WIN). **OBLIGATION carried
+  forward:** before wiring ever becomes permissionless (family workstream, and note the 2026-08-25
+  ruling above makes `setAdapterSource` vote-executable), the deploy or wire path MUST add a
+  market-validity gate (`marketFactory.isValidMarket`) — and the Pendle market-factory series is
+  versioned (V7 exists), so the address set must be re-verified at that time. Related: the adapter
+  constructor is public, but only factory-minted adapters reach `isAdapter`, and the binding registry
+  must likewise consult only factory-minted adapters (registry-side obligation). Do NOT flag the
+  fake-market residual as an unknown finding — flag it only if the permissionless-wiring gate ships
+  WITHOUT the `isValidMarket` check. → Source: ESA-R7; `docs/EXPIRY-SERIES-ADAPTER-DESIGN.md`;
+  `specs/CAPITAL_LOSS_SURFACE.md` §ESA.
