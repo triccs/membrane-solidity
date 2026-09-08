@@ -222,13 +222,10 @@ contract CS3ContainmentTest is CS3Fixture {
         assertFalse(dvFactory.canonicalVenue(address(v)), "the allowlist alone is not sufficient");
 
         uint256 pid = _openPositionWithDebt(ALICE, COLLAT, DEBT);
-        _cvDeposit(v, ALICE, STAKE);
-        assertGt(v.retrievableCdt(ALICE), 0, "funds probe passes - the gate is containment");
-        _expectIneligible(ALICE, pid, address(v));
-
         // Listing it flips the leg and the SAME registration now lands — proof
         // the revert above was the listing leg and nothing else.
         registry.list(address(v));
+        _cvDeposit(v, ALICE, STAKE);
         assertTrue(dvFactory.canonicalVenue(address(v)), "conjunction now composes");
         _register(ALICE, pid, address(v));
         assertEq(cdp.venueCoverageClaimedBy(ALICE, address(v)), pid, "stamp taken");

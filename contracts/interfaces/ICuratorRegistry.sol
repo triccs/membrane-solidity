@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+
 /// @title  ICuratorRegistry
 /// @notice The economic registry of the curator layer (honey-pot design memo,
 ///         docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md): listing, bonds, caps,
@@ -26,6 +28,9 @@ pragma solidity ^0.8.24;
 ///           marks. Ranking reads SETTLED amounts only (HP-38c) — the
 ///           registry records transfers that happened, not accruals.
 interface ICuratorRegistry {
+    function cdt() external view returns (IERC20);
+    function revenueDistributor() external view returns (address);
+    function curatorAllocator() external view returns (address);
     // ---------------- listing + bond ----------------
 
     /// @notice Register a curator vault (must be a factory-recognized
@@ -68,6 +73,12 @@ interface ICuratorRegistry {
     /// @notice Declare/update the vault's payment %. Reverts if the last
     ///         change is younger than the 7-day gate (HP-5).
     function declareRate(address vault, uint256 rateWad) external;
+
+    function creditAum(address vault, uint256 amount) external;
+
+    function debitAum(address vault, uint256 amount) external;
+
+    function rateDenominator(address vault) external view returns (uint256);
 
     /// @notice Trailing realized payment rate (payments ÷ AUM, WAD, over the
     ///         trailing window) — the ranking key (HP-5, size-neutral).

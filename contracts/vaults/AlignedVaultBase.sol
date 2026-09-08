@@ -15,7 +15,7 @@ import {IPointsAwardable, PointsSystem} from "../PointsSystem.sol";
 /// @title  AlignedVaultBase
 /// @notice The family-generic curator-alignment machinery (S4 of the
 ///         wrapped-family consolidation, doc §6). Extracted verbatim from the
-///         first aligned template (`VenueVault`, S3) so the DiscoVault (S5) and
+///         historical first aligned template (`VenueVault`, S3 at 5b24a291) so the DiscoVault (S5) and
 ///         TrancheVault (S6) templates inherit a PROVEN base instead of
 ///         re-implementing L1-3+G. PORT-ONLY — no Rust analogue.
 ///
@@ -35,8 +35,7 @@ import {IPointsAwardable, PointsSystem} from "../PointsSystem.sol";
 ///
 ///         What each template supplies (the venue/strategy seam) via virtual
 ///         hooks:
-///         - `_managedTVL()`   — the skin/gain-ratio denominator (VenueVault:
-///                               `totalAssets()`);
+///         - `_managedTVL()`   — the skin/gain-ratio denominator;
 ///         - `_creditBacking`  — move value INTO user backing (first-loss draw);
 ///         - `_debitBacking`   — remove realized value from backing (curator pay);
 ///         - `_checkBacking`   — the state-vs-balance tripwire.

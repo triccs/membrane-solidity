@@ -29,6 +29,7 @@ import {Transmuter} from "../contracts/Transmuter.sol";
 import {SacrificeLedger} from "../contracts/SacrificeLedger.sol";
 import {CapController} from "../contracts/CapController.sol";
 import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
+import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
 import {LqProfileRegistry} from "../contracts/LqProfileRegistry.sol";
 import {TranchePotAdapter} from "../contracts/TranchePotAdapter.sol";
@@ -264,6 +265,7 @@ contract DeployFullSystem is Script {
         SacrificeLedger sacrificeLedger;
         CapController capController;
         CuratorRegistry curatorRegistry;
+        CuratorAllocator curatorAllocator;
         CuratorVaultFactory curatorFactory;
         DeploymentVaultFactory dvFactory;
         DiscoVaultFactory discoFactory;
@@ -517,6 +519,9 @@ contract DeployFullSystem is Script {
         // DiscoVault and TrancheVault add their distinct pooled products.
         s.curatorFactory = new RuleVaultFactory(new LqBidderDeployer());
         s.curatorRegistry = new CuratorRegistry(owner, gov, IERC20(address(s.cdt)));
+        s.curatorAllocator = new CuratorAllocator(
+            s.curatorRegistry, address(s.cdt), address(s.transmuter.pairedAsset())
+        );
 
         // ---------- roles ----------
         // CDT: debt mints on borrow; cdp/debt/liqQueue/revdist all burn at runtime
@@ -1096,7 +1101,10 @@ contract DeployFullSystem is Script {
         );
 
         s.curatorRegistry.initialize(
-            address(s.revdist), address(s.curatorFactory), address(s.redemptionEngine)
+            address(s.revdist),
+            address(s.curatorFactory),
+            address(s.redemptionEngine),
+            address(s.curatorAllocator)
         );
         s.revdist.setRevenueSource(address(s.curatorRegistry), true);
 
@@ -1480,6 +1488,19 @@ contract DeployFullSystem is Script {
         require(
             s.dvFactory.curatorRegistry() == address(s.curatorRegistry),
             "DEPLOY: dvFactory.curatorRegistry != curatorRegistry"
+        );
+        require(
+            s.curatorRegistry.curatorAllocator() == address(s.curatorAllocator),
+            "DEPLOY: curator allocator unwired"
+        );
+        require(
+            address(s.curatorAllocator.registry()) == address(s.curatorRegistry),
+            "DEPLOY: allocator registry mismatch"
+        );
+        require(
+            s.curatorAllocator.cdt() == address(s.cdt)
+                && s.curatorAllocator.pairedAsset() == address(s.transmuter.pairedAsset()),
+            "DEPLOY: allocator assets mismatch"
         );
     }
 

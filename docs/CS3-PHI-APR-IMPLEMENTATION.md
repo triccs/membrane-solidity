@@ -59,6 +59,17 @@ the actual reserve balance change and unchanged fee ledger. The broader
 utilization curve is not reverified by this integration case. This work does
 not claim full formal verification or close unrelated redemption gas defects.
 
+Tracked-AUM routing increased `CuratorVault` creation bytecode enough for the
+inheriting `RuleVaultFactory` runtime to reach 25,954 bytes. The factory now
+creates one immutable init-code store in its constructor and copies the exact
+stored bytes when deploying a vault. CREATE2 still executes from the factory,
+so existing prediction, event, recognition, and deployed-code semantics remain
+unchanged. Tests pin the store length and hash to
+`type(CuratorVault).creationCode`, both factory runtimes below 24,576 bytes,
+and factory initcode below 49,152 bytes. The measured production sizes are:
+store 23,906 bytes; base factory 1,495-byte runtime / 25,600-byte initcode;
+Rule factory 2,194-byte runtime / 26,393-byte initcode.
+
 ## APR/depth stage
 
 Pending after the φ checkpoint. The recovered draft needs tracked-AUM

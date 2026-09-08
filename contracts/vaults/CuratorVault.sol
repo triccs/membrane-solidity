@@ -29,19 +29,10 @@ interface ICuratorRegistryDeclaredRate {
     function declaredRate(address vault) external view returns (uint256 rateWad);
 }
 
-/// @dev Local seam to the registry's self-report AUM setter. `setAum` is the
-///      listed vault's own AUM report (registry auth: `msg.sender == vault`,
-///      gated to listed vaults). It is NOT on the committed `ICuratorRegistry`
-///      surface (M1 owns that interface; this file must not edit it), so we
-///      reach it through this minimal local interface — the same self-contained
-///      seam pattern as `ICuratorRegistryDeclaredRate` above and
-///      `LqBidderVault.ICuratorRegistryLite`. The registry NatSpec
-///      (`CuratorRegistry.setAum`) prescribes this call on deposit / withdraw so
-///      the redemption ranking denominator + `bucketMembers` weights track real
-///      capital; without it `reportedAum` stays 0 and `RedemptionEngine._walk`
-///      skips the vault (serves nothing).
-interface ICuratorRegistrySetAum {
-    function setAum(uint256 aum) external;
+interface ICuratorAllocatorBurn {
+    function onSharesBurned(address user, uint256 shares, uint256 actualValue)
+        external
+        returns (uint256 principalDebited);
 }
 
 /// @dev Minimal seam to the Transmuter's PUBLIC transmute path (M2 residual,
@@ -177,7 +168,7 @@ contract CuratorVault is
     ///      F2 RE-DERIVATION (2026-09-07). The old flat 150k was ported verbatim
     ///      from `DeploymentVaultBase`, which has exactly ONE venue, and it was
     ///      protecting a tail that walked the `withdrawQueue` TWICE (once to
-    ///      price the burn basis, once inside `_syncAum`) after
+    ///      price the burn basis after
     ///      `_pullForWithdraw` and the Transmuter conversion had already spent
     ///      most of the frame. `repayUserDebt` now takes ONE `totalAssets()`
     ///      walk at the TOP, before any mutation, and reuses it as both the
@@ -198,11 +189,8 @@ contract CuratorVault is
     ///                                                                  -------
     ///                                                                  120,000
     ///
-    ///      The AUM report is deliberately NOT in this reserve. It is the only
-    ///      remaining queue walk in the function, it is contractually optional,
-    ///      and it is fired through the gas-capped `AUM_SYNC_GAS` try/catch
-    ///      AFTER the mandatory tail has already completed — so a tight frame
-    ///      skips it rather than squeezing anything load-bearing.
+    ///      The mandatory allocator debit added by HP-A21 is O(1); no registry
+    ///      bucket walk or avoidance refresh is reachable from the recall tail.
     ///
     ///      DIRECTION OF ERROR. Too LOW and the tail OOGs, the whole recall
     ///      reverts, and `Cdp.markVenueLiquidationFailed` deletes the coverage
@@ -213,27 +201,6 @@ contract CuratorVault is
     ///      Wildly asymmetric, so the constant errs high.
     uint256 internal constant REPAY_RESERVE_GAS = 120_000;
 
-    /// @dev F1 — TOURNIQUET, NOT A FIX. Gas cap on the best-effort registry AUM
-    ///      report that closes `repayUserDebt`.
-    ///
-    ///      THE REAL DEFECT, in one line: a vault MONEY path must never take a
-    ///      synchronous dependency on REGISTRY-side loop cost, because
-    ///      `setAum` → `_recomputeBucket` → `_refreshAvoidanceRate` is an
-    ///      unbounded double loop and the LiquidationEngine BANS the venue when
-    ///      `repayUserDebt` fails.
-    ///
-    ///      The push itself is already condemned: board ruling T3 — "AUM must be
-    ///      protocol-tracked, never self-reported" — deletes exactly this
-    ///      shape, a vault PUSHING `registry.setAum(totalAssets())`. `_syncAum`
-    ///      and every call site of it are PENDING DELETION by the AUM-ledger
-    ///      lane. So this cap is a tourniquet on a limb already scheduled for
-    ///      amputation: it stops the bleeding onto the liquidation path today
-    ///      and is expected to be removed with the push, not maintained. No
-    ///      further gas engineering is warranted here — the property worth
-    ///      pinning is only that a hostile/reverting/OOG registry cannot fail a
-    ///      recall. A skipped sync self-heals on the next
-    ///      deposit/withdraw/settle, all of which still report unconditionally.
-    uint256 internal constant AUM_SYNC_GAS = 150_000;
     /// @dev R4: gas cap on the best-effort `Cdp.accrue` poke fired ahead of a
     ///      user withdraw/redeem. Capped, not uncapped, precisely so the poke
     ///      can NEVER block a withdrawal: an uncapped call that OOGs consumes
@@ -480,6 +447,8 @@ contract CuratorVault is
     error HeldLedgerMismatch(uint256 held, uint256 tracked);
     error SharesNotTransferable();
     error ReceiverMustBeSender();
+    error DepositMustUseCuratorAllocator(address caller);
+    error OnlyCuratorAllocator(address caller);
     error ZeroAddress();
     error TimelockOutOfBounds();
     error MaxQueueLengthExceeded();
@@ -698,16 +667,17 @@ contract CuratorVault is
         override
         nonReentrant
     {
-        if (receiver != caller) revert ReceiverMustBeSender();
+        address routedBy = registry.curatorAllocator();
+        if (caller != routedBy) revert DepositMustUseCuratorAllocator(caller);
+        if (receiver == address(0)) revert ZeroAddress();
         super._deposit(caller, receiver, assets, shares);
         idleLedger += assets;
         lastSettledAssets += assets;
-        // CS-1 cost basis (receiver == caller is enforced above, so this is the
-        // depositor's own basis and never a third party's).
+        // CS-1 cost basis: the allocator names the actual depositor as receiver,
+        // so the user's vault-local basis follows the shares minted to that user.
         depositPrincipal[receiver] += assets;
         _supplyToQueue(assets);
         _checkHeldLedgers();
-        _syncAum();
     }
 
     /// @dev Gathers liquidity into idle (idle first, then withdrawQueue),
@@ -724,6 +694,11 @@ contract CuratorVault is
         // CS-1: the pro-rata basis must be read BEFORE `super._withdraw` burns.
         uint256 sharesBefore = balanceOf(owner_);
         _pullForWithdraw(assets);
+        if (shares != 0) {
+            ICuratorAllocatorBurn(registry.curatorAllocator()).onSharesBurned(
+                owner_, shares, assets
+            );
+        }
         super._withdraw(caller, receiver, owner_, assets, shares);
         idleLedger -= assets;
         lastSettledAssets = _zeroFloorSub(lastSettledAssets, assets);
@@ -736,7 +711,6 @@ contract CuratorVault is
         // replenishes it in the SAME tx — no crank. Best-effort, never reverts.
         _refillBuffer();
         _checkHeldLedgers();
-        _syncAum();
     }
 
     /// @dev Below-target buffer top-up. When idle + CDT buffer fell below the
@@ -819,6 +793,17 @@ contract CuratorVault is
         return super.redeem(shares, receiver, owner_);
     }
 
+    /// @notice Allocator convenience exit; assets and share ownership remain
+    ///         with `user`, while the allocator receives only the return value.
+    function allocatorRedeem(address user, uint256 shares) external returns (uint256 assets) {
+        if (msg.sender != registry.curatorAllocator()) revert OnlyCuratorAllocator(msg.sender);
+        _pokeCoverageAccrual(user);
+        uint256 maximum = maxRedeem(user);
+        if (shares > maximum) revert ERC4626ExceededMaxRedeem(user, shares, maximum);
+        assets = previewRedeem(shares);
+        _withdraw(user, user, user, assets, shares);
+    }
+
     // =================================================================
     // Reallocate (allocator; net-zero invariant)
     // =================================================================
@@ -883,7 +868,7 @@ contract CuratorVault is
     ///         gain (zeroFloorSub: no charge on loss; losses still liquidate).
     ///
     ///         PAYMENT MUST BE CDT (OWNER RULING 2026-07-21). The registry
-    ///         ledger (`recordPayment` / `reportedAum`) is CDT-value WAD, so
+    ///         ledger (`recordPayment` / `trackedAum`) is CDT-value WAD, so
     ///         the payment is denominated in CDT:
     ///         - CDT-denominated instance (`asset()==cdt`): the gathered payment
     ///           IS CDT — transfer + `recordPayment` directly, no conversion.
@@ -1000,7 +985,6 @@ contract CuratorVault is
         }
         emit ProtocolPaymentSettled(gain, paidCdt);
         _checkHeldLedgers();
-        _syncAum();
     }
 
     /// @notice Curator-facing wrapper for the registry's protocol-rate
@@ -1682,6 +1666,9 @@ contract CuratorVault is
         // LOW, which inflates `burn`.
         uint256 burn = valueSpent.mulDiv(supply, taPre, Math.Rounding.Ceil);
         if (burn > sharesBefore) burn = sharesBefore;
+        ICuratorAllocatorBurn(registry.curatorAllocator()).onSharesBurned(
+            user, burn, valueSpent
+        );
         _burn(user, burn);
 
         // [STEP 3b — R3.]
@@ -1714,24 +1701,6 @@ contract CuratorVault is
         emit RecallServed(user, amount, sent);
         _checkHeldLedgers();
 
-        // [STEP 5 — F1 TOURNIQUET (see `AUM_SYNC_GAS`). Best-effort AUM report.
-        //          Everywhere else this call is mandatory; here it must never
-        //          be able to fail a recall whose body has already SUCCEEDED,
-        //          because a failed `repayUserDebt` is a global venue ban plus
-        //          a deleted coverage stamp. Root cause is the self-reported
-        //          AUM push itself, which board ruling T3 deletes — this cap is
-        //          holding the line until the AUM-ledger lane removes
-        //          `_syncAum` entirely, not a design to preserve.
-        //
-        //          F2: this is now the ONLY `withdrawQueue` walk left in the
-        //          function besides STEP 0's, and it is entirely inside the
-        //          gas-capped, try/caught, contractually-OPTIONAL shim — so it
-        //          is NOT covered by `REPAY_RESERVE_GAS` and cannot OOG the
-        //          mandatory tail, which has already completed above.]
-        if (gasleft() > AUM_SYNC_GAS) {
-            try this.extSyncAum{gas: AUM_SYNC_GAS}() {} catch {}
-        }
-        // [/STEP 5]
     }
 
     /// @dev External self-call shim so the withdrawQueue walk can be gas-capped
@@ -1823,46 +1792,6 @@ contract CuratorVault is
 
     function _isCdtVault() internal view returns (bool) {
         return asset() == address(cdt);
-    }
-
-    /// @dev Report current AUM (CDT-value WAD = `totalAssets`) to the registry
-    ///      so the redemption ranking denominator + `bucketMembers` weights
-    ///      track real capital. Called at every point `totalAssets` materially
-    ///      changes (deposit / withdraw / settleProtocolPayment). Guarded by
-    ///      listing: `registry.setAum` reverts `NotListedError` for an unlisted
-    ///      vault, so a not-yet-listed instance's money paths must not brick —
-    ///      skip silently until listing, then self-report thereafter
-    ///      (`LqBidderVault.syncAum` precedent). The registry is trusted +
-    ///      immutable and `setAum` performs no callback into this vault, so the
-    ///      call is safe inside a `nonReentrant` money path.
-    ///
-    ///      PENDING DELETION (board ruling T3 — "AUM must be protocol-tracked,
-    ///      never self-reported"). This whole push is the shape T3 removes; the
-    ///      AUM-ledger lane owns its deletion. Call sites today: `_deposit`,
-    ///      `_withdraw`, `settleProtocolPayment`, and the tourniqueted
-    ///      best-effort one at the tail of `repayUserDebt`.
-    ///
-    ///      F3 (2026-09-07): the `lastVenueTotal` last-known-good cache this
-    ///      used to refresh is DELETED with the `coverageOf` mark it existed to
-    ///      degrade to. Nothing reads it any more, so the split into
-    ///      `_reportAum(venueSum)` had no remaining purpose and is folded back
-    ///      in — one function, one walk, one SSTORE fewer on every money path.
-    function _syncAum() internal {
-        if (registry.isListed(address(this))) {
-            ICuratorRegistrySetAum(address(registry)).setAum(
-                idleLedger + cdtBufferLedger + _venueTotal()
-            );
-        }
-    }
-
-    /// @dev F1: external self-call shim so the recall tail can fire the AUM
-    ///      report gas-capped and try/caught. The report is contractually
-    ///      OPTIONAL there; everywhere else it is mandatory and uncapped. F2:
-    ///      the queue walk lives INSIDE the shim, so the recall's mandatory tail
-    ///      is constant-cost and this walk is charged to the optional budget.
-    function extSyncAum() external {
-        if (msg.sender != address(this)) revert OnlySelf();
-        _syncAum();
     }
 
     /// @dev Walk supplyQueue depositing min(headroom, remaining) into each

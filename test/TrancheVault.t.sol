@@ -728,7 +728,7 @@ contract TrancheVaultFactoryTest is Test {
 
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
         vm.prank(OWNER);
-        registry.initialize(address(0xD15), address(primary), address(0));
+        registry.initialize(address(0xD15), address(primary), address(0), address(0xA110C));
     }
 
     function _params() internal view returns (TrancheVault.CoreParams memory) {

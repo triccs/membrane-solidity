@@ -6,6 +6,7 @@ import {StdStorage, stdStorage} from "forge-std/StdStorage.sol";
 
 import {RealWiringFixture} from "./RealWiringFixture.sol";
 import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
+import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
@@ -33,6 +34,7 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
     using stdStorage for StdStorage;
 
     CuratorRegistry internal registry;
+    CuratorAllocator internal allocator;
     CuratorVaultFactory internal curatorFactory;
     RedemptionEngine internal redemptionEngine;
     CuratorVault internal vault;
@@ -55,6 +57,7 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         // run against real bytecode.
         curatorFactory = new CuratorVaultFactory();
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
+        allocator = new CuratorAllocator(registry, address(cdt), address(usdc));
 
         CuratorVault.CoreParams memory p = CuratorVault.CoreParams({
             owner: OWNER,
@@ -75,7 +78,9 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         redemptionEngine = new RedemptionEngine(address(registry), address(cdt), address(usdc), address(transmuter));
 
         vm.startPrank(OWNER);
-        registry.initialize(address(revdist), address(curatorFactory), address(redemptionEngine)); // :787
+        registry.initialize(
+            address(revdist), address(curatorFactory), address(redemptionEngine), address(allocator)
+        );
         revdist.setRevenueSource(address(registry), true); // :790
         // Mirror DeployFullSystem._wireCurator: attribute slash revenue under the
         // served-asset denom (USDC == Transmuter.paired_asset_denom), NOT "CDT".
@@ -101,8 +106,8 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         vm.prank(OWNER);
         usdc.mint(ALICE, 1_000e18);
         vm.startPrank(ALICE);
-        usdc.approve(address(vault), 1_000e18);
-        vault.deposit(1_000e18, ALICE);
+        usdc.approve(address(allocator), 1_000e18);
+        allocator.allocate(address(vault), 1_000e18);
         vm.stopPrank();
         registry.pokeRank(address(vault));
         // Isolate the φ recipient seam with an already-discovered 100% rate;
@@ -221,6 +226,8 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
     function test_Seam2_WithoutAllowlist_SlashRevertsAndBondIsIntact() public {
         // Fresh registry that is NOT allowlisted on the real RevDist.
         CuratorRegistry orphan = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
+        CuratorAllocator orphanAllocator =
+            new CuratorAllocator(orphan, address(cdt), address(usdc));
         CuratorVault.CoreParams memory p = CuratorVault.CoreParams({
             owner: OWNER,
             asset: address(usdc),
@@ -236,7 +243,12 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         address v2 = curatorFactory.createCuratorVault(p, bytes32(uint256(2)));
 
         vm.startPrank(OWNER);
-        orphan.initialize(address(revdist), address(curatorFactory), address(redemptionEngine));
+        orphan.initialize(
+            address(revdist),
+            address(curatorFactory),
+            address(redemptionEngine),
+            address(orphanAllocator)
+        );
         // Denom set so the slash REACHES recordRevenue — otherwise (unset denom)
         // the slash would skip attribution and succeed, and this test's whole
         // point (the allowlist gate reverting the slash) would be moot.

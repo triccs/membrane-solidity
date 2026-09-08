@@ -9,6 +9,7 @@ import {MockExternalVenue} from "../DeploymentVault/MockExternalVenue.sol";
 
 import {Cdp} from "../../contracts/Cdp.sol";
 import {CuratorRegistry} from "../../contracts/CuratorRegistry.sol";
+import {CuratorAllocator} from "../../contracts/CuratorAllocator.sol";
 import {CuratorVaultFactory} from "../../contracts/CuratorVaultFactory.sol";
 import {CuratorVault} from "../../contracts/vaults/CuratorVault.sol";
 import {DeploymentVault4626} from "../../contracts/vaults/DeploymentVault4626.sol";
@@ -53,13 +54,66 @@ import {DeploymentVaultFactory} from "../../contracts/vaults/DeploymentVaultFact
 ///         external ERC-4626 the DV deploys into) and `CS3MockTransmuter` (the
 ///         CV's `drawTracker`, stubbed so the paired→CDT usage fee is a known
 ///         constant — same justification as `test/CS3Fixture.sol`).
+
+contract GasTailVenue {
+    IERC20 public immutable underlying;
+    mapping(address => uint256) public balanceOf;
+    uint256 public totalShares;
+    uint256 public withdrawGasFloor;
+    bool public consumeAllGasOnWithdraw;
+
+    constructor(IERC20 underlying_) { underlying = underlying_; }
+    function asset() external view returns (address) { return address(underlying); }
+    function setWithdrawGasFloor(uint256 floor) external { withdrawGasFloor = floor; }
+    function setConsumeAllGasOnWithdraw(bool enabled) external { consumeAllGasOnWithdraw = enabled; }
+    function maxDeposit(address) external pure returns (uint256) { return type(uint256).max; }
+    function maxWithdraw(address owner) external view returns (uint256) {
+        uint256 bal = underlying.balanceOf(address(this));
+        return balanceOf[owner] < bal ? balanceOf[owner] : bal;
+    }
+    function previewRedeem(uint256 shares) external pure returns (uint256) { return shares; }
+    function deposit(uint256 assets, address receiver) external returns (uint256 shares) {
+        underlying.transferFrom(msg.sender, address(this), assets);
+        balanceOf[receiver] += assets;
+        totalShares += assets;
+        return assets;
+    }
+    function withdraw(uint256 assets, address receiver, address owner)
+        external returns (uint256 shares)
+    {
+        require(balanceOf[owner] >= assets, "shares");
+        if (consumeAllGasOnWithdraw) {
+            assembly ("memory-safe") {
+                for {} 1 {} {}
+            }
+        }
+        uint256 x;
+        uint256 floor = withdrawGasFloor;
+        while (floor != 0 && gasleft() > floor) { x = uint256(keccak256(abi.encode(x))); }
+        balanceOf[owner] -= assets;
+        totalShares -= assets;
+        underlying.transfer(receiver, assets);
+        return assets;
+    }
+    function redeem(uint256 shares, address receiver, address owner)
+        external returns (uint256 assets)
+    {
+        require(balanceOf[owner] >= shares, "shares");
+        balanceOf[owner] -= shares;
+        totalShares -= shares;
+        underlying.transfer(receiver, shares);
+        return shares;
+    }
+}
+
 contract ContainmentChainRecallTest is RealWiringFixture {
     DeploymentVaultFactory internal dvFactory;
     DeploymentVault4626 internal dvImpl;
     DeploymentVault4626 internal dvPaired; // the CONTAINED DeploymentVault
-    MockExternalVenue internal extVenue;
+    GasTailVenue internal extVenue;
     CuratorVaultFactory internal cvFactory;
     CuratorRegistry internal registry;
+    CuratorAllocator internal curatorAllocator;
     CuratorVault internal cv; // the ONLY registrable venue
     CS3MockTransmuter internal tm;
 
@@ -82,6 +136,8 @@ contract ContainmentChainRecallTest is RealWiringFixture {
     uint256 internal constant COLLAT = 100e18; // WETH @ $2000 = $200k
     uint256 internal constant BORROW = 20_000e18;
 
+    function servedAsset() external view returns (address) { return address(usdc); }
+
     function setUp() public virtual override {
         super.setUp();
 
@@ -102,10 +158,11 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         vm.stopPrank();
 
         tm = new CS3MockTransmuter(IERC20(address(usdc)), IERC20(address(cdt)), FEE_WAD);
-        extVenue = new MockExternalVenue(IERC20(address(usdc)));
+        extVenue = new GasTailVenue(IERC20(address(usdc)));
         dvImpl = new DeploymentVault4626();
         cvFactory = new CuratorVaultFactory();
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
+        curatorAllocator = new CuratorAllocator(registry, address(cdt), address(usdc));
 
         // `liquidationEngine_` MUST be the real engine: it becomes each vault's
         // immutable `onlyLiquidationEngine` principal.
@@ -121,7 +178,9 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         );
 
         vm.startPrank(OWNER);
-        registry.initialize(REVDIST_SINK, address(cvFactory), address(0));
+        registry.initialize(
+            REVDIST_SINK, address(cvFactory), address(this), address(curatorAllocator)
+        );
         dvFactory.registerImplementation(IMPL_ID, address(dvImpl));
         dvFactory.setCuratorRegistry(address(registry));
         cdt.mint(address(tm), 100_000_000e18); // Transmuter CDT inventory
@@ -189,8 +248,8 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         // ---- the borrower deposits into the CV, which supplies the DV, which
         //      deploys into the external venue. Prove the chain actually formed.
         vm.startPrank(ALICE);
-        usdc.approve(address(cv), STAKE);
-        cv.deposit(STAKE, ALICE);
+        usdc.approve(address(curatorAllocator), STAKE);
+        curatorAllocator.allocate(address(cv), STAKE);
         vm.stopPrank();
 
         uint256 dvSharesHeldByCv = dvPaired.balanceOf(address(cv));
@@ -253,9 +312,13 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         uint256 extVenueUsdcBefore = usdc.balanceOf(address(extVenue));
         uint256 aliceCvSharesBefore = cv.balanceOf(ALICE);
         uint256 alicePrincipalBefore = cv.depositPrincipal(ALICE);
+        uint256 trackedBefore = registry.trackedAum(address(cv));
+        uint256 routedBefore = curatorAllocator.principalOf(ALICE, address(cv));
 
         vm.prank(KEEPER);
+        uint256 gasBefore = gasleft();
         engine.liquidate(pid, ALICE);
+        emit log_named_uint("cold routed CuratorVault liquidation gas", gasBefore - gasleft());
 
         // The DeploymentVault's own position shrank — the recall traversed
         // BOTH hops, not just the CuratorVault's surface.
@@ -277,11 +340,79 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         // ...paid for out of the borrower's own CV position, at her cost basis.
         assertLt(cv.balanceOf(ALICE), aliceCvSharesBefore, "the borrower's CV shares were burned");
         assertLt(cv.depositPrincipal(ALICE), alicePrincipalBefore, "and her cost basis reduced");
+        assertLt(
+            curatorAllocator.principalOf(ALICE, address(cv)),
+            routedBefore,
+            "allocator principal debited on recall"
+        );
+        assertLt(registry.trackedAum(address(cv)), trackedBefore, "tracked AUM debited on recall");
+        assertEq(
+            curatorAllocator.shareOf(ALICE, address(cv)),
+            cv.balanceOf(ALICE),
+            "allocator share book matches the user's live shares"
+        );
+        assertEq(cdp.globalVenueBannedUntil(address(cv)), 0, "mandatory callback did not ban vault");
 
         // Containment holds after the recall too: still exactly one pointer,
         // still a CuratorVault.
         assertEq(cdp.deployedToLength(pid), 1, "still one pointer");
         assertEq(cdp.getDeployedTo(pid)[0].venue, address(cv), "still the CuratorVault");
+    }
+
+    /// @notice RED gas gate: the nested venue withdraw deliberately returns
+    ///         with little gas, exercising the mandatory allocator/registry
+    ///         debit against CuratorVault's existing 120k tail reserve.
+    function test_routedRecall_tailSurvivesNearLimitVenueWithdraw() public {
+        extVenue.setWithdrawGasFloor(180_000);
+        test_containedDeploymentVault_isUnregistrable_butStillRecalledThroughTheCuratorVault();
+    }
+
+    /// @notice A child venue consumes its full withdrawal stipend. A preloaded
+    ///         CDT buffer still produces service, so the reserved tail must
+    ///         complete the cold allocator and registry debit atomically.
+    function test_routedRecall_bufferCompletesAccountingAfterChildGasFailure() public {
+        vm.startPrank(ALICE);
+        usdc.approve(address(curatorAllocator), STAKE);
+        curatorAllocator.allocate(address(cv), STAKE);
+        vm.stopPrank();
+
+        uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
+        vm.prank(ALICE);
+        cdp.registerDeploymentVenue(pid, address(cv), STAKE);
+
+        uint256 buffer = 100e18;
+        vm.prank(OWNER);
+        cdt.mint(address(this), buffer);
+        cdt.approve(address(cv), buffer);
+        cv.serveRedemption(buffer, buffer, address(this));
+        assertEq(cv.cdtBufferLedger(), buffer, "fixture: CDT buffer loaded");
+
+        extVenue.setConsumeAllGasOnWithdraw(true);
+        uint256 sharesBefore = cv.balanceOf(ALICE);
+        uint256 principalBefore = curatorAllocator.principalOf(ALICE, address(cv));
+        uint256 aumBefore = registry.trackedAum(address(cv));
+        (uint256 debtBefore,,) = cdp.positionDebt(pid, ALICE);
+
+        vm.prank(KEEPER);
+        uint256 gasBefore = gasleft();
+        engine.liquidate(pid, ALICE);
+        emit log_named_uint("buffer-tail liquidation gas", gasBefore - gasleft());
+
+        (uint256 debtAfter,,) = cdp.positionDebt(pid, ALICE);
+        assertLt(debtAfter, debtBefore, "buffer service did not offset debt");
+        assertLt(cv.balanceOf(ALICE), sharesBefore, "user shares not burned");
+        assertLt(
+            curatorAllocator.principalOf(ALICE, address(cv)),
+            principalBefore,
+            "allocator principal not debited"
+        );
+        assertLt(registry.trackedAum(address(cv)), aumBefore, "registry AUM not debited");
+        assertEq(
+            curatorAllocator.shareOf(ALICE, address(cv)),
+            cv.balanceOf(ALICE),
+            "share books diverged"
+        );
+        assertEq(cdp.globalVenueBannedUntil(address(cv)), 0, "vault was banned");
     }
 
     /// @notice F3 REGRESSION, RESTATED AFTER THE OWNER RULING OF 2026-09-07.
@@ -325,8 +456,8 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         cv.setSupplyQueue(q);
 
         vm.startPrank(ALICE);
-        usdc.approve(address(cv), STAKE);
-        cv.deposit(STAKE, ALICE);
+        usdc.approve(address(curatorAllocator), STAKE);
+        curatorAllocator.allocate(address(cv), STAKE);
         vm.stopPrank();
 
         uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
@@ -392,43 +523,4 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         ids[0] = pid;
     }
 
-    /// @notice F1 TOURNIQUET, the only property worth pinning on a push that
-    ///         board ruling T3 deletes: a hostile / reverting registry must not
-    ///         be able to fail a recall whose body already succeeded. Before the
-    ///         fix the tail's uncapped `_syncAum` bubbled straight out of
-    ///         `repayUserDebt`, and a failed recall is a 24h global ban on the
-    ///         shared coverage venue plus a deleted coverage stamp.
-    function test_F1_hostileRegistry_cannotFailTheRecall() public {
-        vm.startPrank(ALICE);
-        usdc.approve(address(cv), STAKE);
-        cv.deposit(STAKE, ALICE);
-        vm.stopPrank();
-
-        uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
-        vm.prank(ALICE);
-        cdp.registerDeploymentVenue(pid, address(cv), STAKE);
-
-        (uint256 debtBefore,,) = cdp.positionDebt(pid, ALICE);
-        uint256 dvSharesBefore = dvPaired.balanceOf(address(cv));
-
-        // Make the AUM push explode. `setAum` is the only registry call in the
-        // recall tail; everything the recall NEEDS is already done by then.
-        vm.mockCallRevert(
-            address(registry),
-            abi.encodeWithSelector(CuratorRegistry.setAum.selector),
-            "registry exploded"
-        );
-
-        vm.prank(KEEPER);
-        engine.liquidate(pid, ALICE);
-        vm.clearMockedCalls();
-
-        assertLt(dvPaired.balanceOf(address(cv)), dvSharesBefore, "the recall still traversed");
-        (uint256 debtAfter,,) = cdp.positionDebt(pid, ALICE);
-        assertLt(debtAfter, debtBefore, "the recall still offset debt");
-        assertEq(
-            cdp.globalVenueBannedUntil(address(cv)), 0, "and the CuratorVault was NOT banned"
-        );
-        assertEq(cdp.venueCoverageClaimedBy(ALICE, address(cv)), pid, "stamp survived");
-    }
 }

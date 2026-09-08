@@ -40,20 +40,34 @@ contract MockRevDist is IRevDistRevenueRouter {
 ///         with bounded fuzzing. Vaults are a fixed 3-address set (all
 ///         factory-recognized) so the state space stays bounded and the
 ///         invariants can iterate a known membership. Each action pranks the
-///         correct authority (the vault for its own writes; the engine for
-///         slash) and try/catches so a guard revert (not-listed, gate, delay)
-///         is a no-op rather than a handler failure.
+///         correct authority (the vault for its own writes; the ALLOCATOR organ
+///         for the AUM ledger; the engine for slash) and try/catches so a guard
+///         revert (not-listed, gate, delay) is a no-op rather than a handler
+///         failure.
 contract CuratorRegistryHandler is Test {
     CuratorRegistry internal immutable reg;
     MembraneToken internal immutable cdt;
     address internal immutable engine;
+    /// @notice The `CuratorAllocator` organ — the ONLY address the registry
+    ///         accepts on `creditAum`/`debitAum` (T3/R15). Stubbed as an EOA:
+    ///         the registry's write policy is `msg.sender == curatorAllocator`
+    ///         and nothing more, so an EOA exercises all of it while keeping the
+    ///         fuzzed state space to the registry's own storage.
+    address internal immutable allocator;
 
     address[3] public vaults;
 
-    constructor(CuratorRegistry reg_, MembraneToken cdt_, address engine_, address[3] memory vaults_) {
+    constructor(
+        CuratorRegistry reg_,
+        MembraneToken cdt_,
+        address engine_,
+        address allocator_,
+        address[3] memory vaults_
+    ) {
         reg = reg_;
         cdt = cdt_;
         engine = engine_;
+        allocator = allocator_;
         vaults = vaults_;
     }
 
@@ -107,11 +121,93 @@ contract CuratorRegistryHandler is Test {
         try reg.declareRate(v, rateWad) {} catch {}
     }
 
-    function setAum(uint256 seed, uint256 aum) external {
+    // ------------------------------------------------------------------
+    // Tracked-AUM flows (T3/R15). The predecessor `setAum(seed, aum)` fuzzed a
+    // LEVEL; there is no level-setter any more, by design. The predecessor to
+    // THAT — a vault-pranked `creditAum(amount)` — is gone too: the ledger is
+    // organ-written, so the authority here is the allocator and the vault is
+    // named in the argument.
+    //
+    // The `peakAum`/`peakDay` ghost state that used to live here was DELETED
+    // with the 30-day AUM high-water it shadowed. There is no window floor left
+    // to check a peak against, and a ghost that outlived its invariant is worse
+    // than no ghost: it silently keeps passing.
+    // ------------------------------------------------------------------
+
+    function creditAum(uint256 seed, uint256 amount) external {
         address v = _vault(seed);
-        aum = bound(aum, 0, 1_000_000_000e18);
-        vm.prank(v);
-        try reg.setAum(aum) {} catch {}
+        amount = bound(amount, 0, 1_000_000_000e18);
+        vm.prank(allocator);
+        try reg.creditAum(v, amount) {} catch {}
+    }
+
+    function debitAum(uint256 seed, uint256 amount) external {
+        address v = _vault(seed);
+        amount = bound(amount, 0, 1_000_000_000e18);
+        vm.prank(allocator);
+        try reg.debitAum(v, amount) {} catch {}
+    }
+
+    // ------------------------------------------------------------------
+    // ORGAN-EXCLUSIVITY probe (T3/R15). This is the entrypoint the
+    // `invariant_only_allocator_can_move_tracked_aum` detector is built on: it
+    // hammers the ledger from addresses that are NOT the allocator — including
+    // the vault itself, the curator's classic self-report caller, and the owner
+    // — and records whether any of them ever landed.
+    //
+    // GHOST STATE. `unauthorizedLedgerWrites` counts a probe as a WRITE if the
+    // call did not revert OR if `trackedAum` moved across it. Both signals are
+    // kept because they fail differently: a future `creditAum` that swallows a
+    // bad caller and returns quietly trips the first, and one that reverts
+    // AFTER a partial write (or writes through some other path the probe
+    // happens to touch) trips the second. `unauthorizedAttempts` exists so a
+    // reviewer can confirm the probe actually ran rather than reading a zero
+    // that means "never fired".
+    // ------------------------------------------------------------------
+
+    uint256 public unauthorizedLedgerWrites;
+    uint256 public unauthorizedAttempts;
+
+    /// @dev A caller that is deliberately NOT the allocator. The vault itself is
+    ///      the first candidate on purpose — it is the exact caller the old
+    ///      design authorized, so it is the regression that matters most.
+    function _nonAllocator(uint256 seed, address vault_) internal view returns (address who) {
+        uint256 pick = seed % 4;
+        if (pick == 0) who = vault_;
+        else if (pick == 1) who = address(this);
+        else if (pick == 2) who = reg.owner();
+        else who = address(uint160(uint256(keccak256(abi.encode(seed)))));
+        // Never accidentally fuzz INTO the authorized organ — that would make a
+        // legitimate success look like a violation.
+        if (who == allocator || who == address(0)) who = vault_;
+    }
+
+    function creditAumUnauthorized(uint256 seed, uint256 callerSeed, uint256 amount) external {
+        address v = _vault(seed);
+        address who = _nonAllocator(callerSeed, v);
+        amount = bound(amount, 1, 1_000_000_000e18);
+
+        uint256 before = reg.trackedAum(v);
+        unauthorizedAttempts++;
+        vm.prank(who);
+        try reg.creditAum(v, amount) {
+            unauthorizedLedgerWrites++;
+        } catch {}
+        if (reg.trackedAum(v) != before) unauthorizedLedgerWrites++;
+    }
+
+    function debitAumUnauthorized(uint256 seed, uint256 callerSeed, uint256 amount) external {
+        address v = _vault(seed);
+        address who = _nonAllocator(callerSeed, v);
+        amount = bound(amount, 1, 1_000_000_000e18);
+
+        uint256 before = reg.trackedAum(v);
+        unauthorizedAttempts++;
+        vm.prank(who);
+        try reg.debitAum(v, amount) {
+            unauthorizedLedgerWrites++;
+        } catch {}
+        if (reg.trackedAum(v) != before) unauthorizedLedgerWrites++;
     }
 
     function slash(uint256 seed, uint256 failedAmount) external {
@@ -147,6 +243,9 @@ contract CuratorRegistryInvariantsTest is Test {
     address internal constant V2 = address(0xA022);
     address internal constant V3 = address(0xA033);
 
+    /// @dev The `CuratorAllocator` organ (EOA stub — see the handler note).
+    address internal constant ALLOCATOR = address(0xA110C);
+
     function setUp() public {
         cdt = new MembraneToken("CDT", "CDT", OWNER);
         reg = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
@@ -158,10 +257,10 @@ contract CuratorRegistryInvariantsTest is Test {
         factory.setVault(V3, true);
 
         vm.prank(OWNER);
-        reg.initialize(address(revdist), address(factory), ENGINE);
+        reg.initialize(address(revdist), address(factory), ENGINE, ALLOCATOR);
 
         address[3] memory vs = [V1, V2, V3];
-        handler = new CuratorRegistryHandler(reg, cdt, ENGINE, vs);
+        handler = new CuratorRegistryHandler(reg, cdt, ENGINE, ALLOCATOR, vs);
 
         // Fund the handler with CDT and approve the registry so postBond can
         // pull real custody (the bond-conservation invariant is only meaningful
@@ -271,9 +370,119 @@ contract CuratorRegistryInvariantsTest is Test {
     }
 
     // ----------------------------------------------------------------
+    // R15 CLASS DETECTOR (bug-to-hardening artifact 2 of 3; the instance
+    // regression is test/regression/R15TrackedAum.t.sol).
+    //
+    // THE CLASS: "a rate denominator can be driven below the capital the
+    // protocol actually observed entering." R15 was one instance of it — a
+    // self-reported `setAum(totalAssets())` following a curator-chosen venue
+    // mark toward zero. The four invariants below fail for ANY member of the
+    // class, whatever the route: a new level-setter, an unguarded debit, a
+    // restored zero-denominator clamp, or — the one the organ rework adds — a
+    // second writer who can author the number without moving the capital.
+    //
+    // They run under plain `forge test` — Foundry picks up `invariant_*` on
+    // this contract, and `targetContract(handler)` is already wired in setUp.
+    // ----------------------------------------------------------------
+
+    /// @notice THE requirement, stated directly: the rate denominator is never
+    ///         below net tracked inflow. `trackedInflow - trackedOutflow` is
+    ///         computed from the two independent monotone legs rather than read
+    ///         from `trackedAum`, so a bug that desynchronizes the ledger from
+    ///         its own flow history is caught here too.
+    function invariant_rate_denominator_never_below_net_tracked_inflow() public view {
+        address[3] memory vs = _vaults();
+        for (uint256 i = 0; i < 3; i++) {
+            uint256 net = reg.trackedInflow(vs[i]) - reg.trackedOutflow(vs[i]);
+            assertGe(
+                reg.rateDenominator(vs[i]),
+                net,
+                "R15 class: denominator driven below net observed inflow"
+            );
+        }
+    }
+
+    /// @notice Ledger conservation: outflow can never exceed inflow, and the
+    ///         two legs must reconcile to the live balance exactly. A clamped
+    ///         debit must record only the amount it APPLIED, never the amount
+    ///         requested — otherwise the identity drifts and the invariant
+    ///         above starts checking against a number that means nothing.
+    function invariant_tracked_ledger_conserved() public view {
+        address[3] memory vs = _vaults();
+        for (uint256 i = 0; i < 3; i++) {
+            uint256 inflow = reg.trackedInflow(vs[i]);
+            uint256 outflow = reg.trackedOutflow(vs[i]);
+            assertGe(inflow, outflow, "R15 class: outflow exceeded inflow");
+            assertEq(inflow - outflow, reg.trackedAum(vs[i]), "R15 class: ledger legs do not reconcile");
+        }
+    }
+
+    /// @notice ORGAN EXCLUSIVITY: nothing but the wired `curatorAllocator` can
+    ///         move tracked AUM. This replaces the deleted
+    ///         `invariant_denominator_floored_by_live_window_peak`, and it
+    ///         guards the same class from the other end.
+    ///
+    ///         The high-water floor existed because the ledger's writer could
+    ///         not be trusted: a vault reporting its own flows could withdraw
+    ///         its way to a ~0 denominator, so the denominator was floored
+    ///         behind its back. With the writer replaced by an organ that must
+    ///         actually move ERC-20 to write, the correct defense is no longer
+    ///         "distrust the number" but "constrain who may author it" — so the
+    ///         thing to hold invariant is the AUTHORSHIP, not a floor.
+    ///
+    ///         Falsified by any future change that re-admits a second writer:
+    ///         a restored vault self-report, an owner override, a
+    ///         `msg.sender`-keyed convenience path, or an auth check that
+    ///         degrades to a no-op when `curatorAllocator` is unset.
+    function invariant_only_allocator_can_move_tracked_aum() public view {
+        assertEq(
+            handler.unauthorizedLedgerWrites(),
+            0,
+            "R15 class: a non-allocator caller reached the tracked-AUM ledger"
+        );
+    }
+
+    /// @notice The zero rule points the RIGHT way. A vault with no observed
+    ///         capital must yield NO rate, hence bucket 0, hence redeemed
+    ///         FIRST. The pre-fix code clamped `denom = 1` here, which handed
+    ///         exactly that vault the TOP of the ladder for free. Any
+    ///         reintroduction of a nonzero-clamp fails this.
+    function invariant_untracked_capital_earns_no_rank() public view {
+        address[3] memory vs = _vaults();
+        for (uint256 i = 0; i < 3; i++) {
+            if (reg.rateDenominator(vs[i]) != 0) continue;
+            assertEq(reg.realizedRate(vs[i]), 0, "R15 class: rate manufactured from a zero denominator");
+            assertEq(reg.bucketOf(vs[i]), 0, "R15 class: untracked vault ranked above bucket 0");
+        }
+    }
+
+    // ----------------------------------------------------------------
     // Direct predicate branch tests (Foundry invariant runs don't register
     // source coverage; these do).
     // ----------------------------------------------------------------
+
+    /// @dev Proves the organ-exclusivity PROBE actually fires, so
+    ///      `invariant_only_allocator_can_move_tracked_aum` reading zero means
+    ///      "every unauthorized attempt was rejected", not "the entrypoint was
+    ///      never reached". Drives all four `_nonAllocator` branches — vault,
+    ///      handler, owner, and a hashed stranger — against a listed vault with
+    ///      a real balance, so a rejection cannot be confused with a no-op on
+    ///      an empty ledger.
+    function test_probe_unauthorized_aum_writes_are_all_rejected() public {
+        handler.list(0); // list V1
+        vm.prank(ALLOCATOR);
+        reg.creditAum(V1, 1_000e18);
+        assertEq(reg.trackedAum(V1), 1_000e18, "seeded via the organ");
+
+        for (uint256 callerSeed = 0; callerSeed < 4; callerSeed++) {
+            handler.creditAumUnauthorized(0, callerSeed, 500e18);
+            handler.debitAumUnauthorized(0, callerSeed, 500e18);
+        }
+
+        assertEq(handler.unauthorizedAttempts(), 8, "probe did not fire on every branch");
+        assertEq(handler.unauthorizedLedgerWrites(), 0, "a non-allocator caller reached the ledger");
+        assertEq(reg.trackedAum(V1), 1_000e18, "ledger unchanged by 8 unauthorized attempts");
+    }
 
     function test_predicate_bond_conservation_branches() public pure {
         assertTrue(Inv.inv_bond_conservation(100, 100));

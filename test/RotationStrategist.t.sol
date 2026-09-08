@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {RotationStrategist} from "../contracts/vaults/rulevaults/RotationStrategist.sol";
 import {RuleVaultLens} from "../contracts/lens/RuleVaultLens.sol";
 import {MockToken, MockVenue, MockRegistry, MockDrawTracker} from "./CuratorVault.t.sol";
@@ -18,6 +19,7 @@ contract RotationStrategistTest is Test {
     MockToken internal cdt;
     MockRegistry internal registry;
     MockDrawTracker internal drawTracker;
+    CuratorAllocator internal protocolAllocator;
 
     CuratorVault internal vault; // CDT-denominated instance
     MockVenue internal venueA;
@@ -41,7 +43,12 @@ contract RotationStrategistTest is Test {
         vm.warp(30 days);
         cdt = new MockToken("CDT", "CDT");
         registry = new MockRegistry();
-        drawTracker = new MockDrawTracker(cdt, new MockToken("USDC", "USDC"));
+        MockToken paired = new MockToken("USDC", "USDC");
+        registry.setCdt(address(cdt));
+        registry.setRevenueDistributor(REVDIST);
+        protocolAllocator = new CuratorAllocator(registry, address(cdt), address(paired));
+        registry.setCuratorAllocator(address(protocolAllocator));
+        drawTracker = new MockDrawTracker(cdt, paired);
 
         vault = new CuratorVault(
             CuratorVault.CoreParams({
@@ -94,8 +101,8 @@ contract RotationStrategistTest is Test {
 
     function _deposit(address user, uint256 amount) internal {
         vm.startPrank(user);
-        cdt.approve(address(vault), amount);
-        vault.deposit(amount, user);
+        cdt.approve(address(protocolAllocator), amount);
+        protocolAllocator.allocate(address(vault), amount);
         vm.stopPrank();
     }
 
