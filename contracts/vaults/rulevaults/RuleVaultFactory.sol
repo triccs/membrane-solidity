@@ -6,8 +6,8 @@ import {LqBidderVault} from "./LqBidderVault.sol";
 
 /// @title  LqBidderDeployer
 /// @notice Holds the `LqBidderVault` creation bytecode so `RuleVaultFactory`
-///         does not embed a SECOND template's init code (it already inherits
-///         the `CuratorVault` init code from the base factory). Splitting the
+///         does not embed a template's init code. The inherited curator path
+///         likewise reads its immutable init-code store. Splitting the
 ///         deploy keeps `RuleVaultFactory` under EIP-170. CREATE2 address is a
 ///         deterministic function of (this deployer, salt, params). PORT-ONLY.
 contract LqBidderDeployer {
@@ -36,7 +36,7 @@ contract LqBidderDeployer {
 /// @title  RuleVaultFactory  (W7 — factory recognition for rule vaults)
 /// @notice A BEHAVIOR-PRESERVING SUPERSET of `CuratorVaultFactory`: it mints
 ///         the audited `CuratorVault` template exactly as the base factory does
-///         (inherited `createCuratorVault`, byte-identical), AND mints the W7
+///         (inherited stored-initcode CREATE2 path), AND mints the W7
 ///         `LqBidderVault` template (via the split `LqBidderDeployer`),
 ///         recording BOTH in the same `isCuratorVault` recognition set that
 ///         backs `isFactoryVault`. PORT-ONLY (N4).

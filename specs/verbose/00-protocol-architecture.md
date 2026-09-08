@@ -1581,8 +1581,12 @@ and are slashed on failed redemptions.
 ### 10.1 Organs {#curator-organs}
 
 - **`CuratorVaultFactory`** (`contracts/CuratorVaultFactory.sol`) — trivial
-  CREATE2 factory. `createCuratorVault(params, salt)` deploys
-  `new CuratorVault{salt}` and records `isCuratorVault[addr]=true`.
+  CREATE2 factory. Its constructor creates an immutable runtime store whose
+  bytes equal `type(CuratorVault).creationCode`; `createCuratorVault(params,
+  salt)` copies those bytes, appends `abi.encode(params)`, deploys with CREATE2
+  from the factory address, and records `isCuratorVault[addr]=true`. This keeps
+  both the base and superset factory runtimes below EIP-170 without changing
+  predicted addresses or deployed vault code.
   `isFactoryVault` is an ALIAS of `isCuratorVault` so the registry's committed
   `IFactoryView` listing gate consumes this factory unchanged. Constructor-based,
   so — unlike the clone/UUPS `DeploymentVaultFactory` — there is **no funded
@@ -1606,12 +1610,12 @@ and are slashed on failed redemptions.
   (`docs/CURATOR-LAYER-MAPPING.md`), not forked. `settleProtocolPayment`
   force-converts the deposit-asset cut to CDT via the public `transmute()` path
   (W3, owner ruling: payment must be CDT; the conversion fee reducing the
-  recorded amount is the redemption-rank penalty). Self-reports AUM to the
-  registry (`setAum(totalAssets())` via the `ICuratorRegistrySetAum` seam,
-  guarded by `registry.isListed`) at every material `totalAssets` change —
-  `_deposit`, `_withdraw`, `settleProtocolPayment` — so `reportedAum` tracks
-  real capital (D3 fix: without it `reportedAum` stayed 0 and
-  `RedemptionEngine._walk` skipped every vault, serving nothing).
+  recorded amount is the redemption-rank penalty). Counted deposits must route
+  through `CuratorAllocator`; direct deposit and mint fail closed. The allocator
+  measures canonical CDT/paired-asset inflow, while vault shares and coverage
+  principal remain with the user. Every ordinary or LE-driven share burn
+  atomically debits routed principal and `trackedAum`; no venue mark or
+  arbitrary AUM level reaches the ranking path.
   **Owed-protocol arrears ledger (R11, owner ruling 2026-09-06 — carry-spine
   risk review):** the settle gathers both legs from INSTANT liquidity only, so
   under engineered illiquidity the intended `declaredRate x gain` can exceed
@@ -1659,10 +1663,11 @@ and are slashed on failed redemptions.
 
 | Edge | Call | Auth | Anchor |
 |---|---|---|---|
-| factory → vault | `new CuratorVault{salt}` (CREATE2) | permissionless | HP-52 |
+| factory → vault | stored exact initcode + constructor args, CREATE2 from factory | permissionless | HP-52 |
 | registry → factory | `IFactoryView.isFactoryVault(vault)` on `list` | — (view gate) | — |
 | vault → registry | `recordPayment(self, amt)` after `settleProtocolPayment` (arrears-first: `owedProtocol` is paid ahead of the current window's leg) | listed vault, self | HP-5/38c, R11 |
-| vault → registry | `setAum(totalAssets)` on `_deposit` / `_withdraw` / `settleProtocolPayment` (`ICuratorRegistrySetAum` seam, `isListed`-guarded) | listed vault, self | HP-5 (D3) |
+| user → allocator → vault | `allocate(vault, amount)` then `deposit(amount, user)` | permissionless user; vault admits wired allocator only | HP-A21 |
+| vault → allocator → registry | `onSharesBurned` then O(1) `debitAum` on ordinary exit / LE recall | listed vault; wired allocator only | HP-A21 |
 | vault → registry | `declareRate` | listed vault, self | HP-5 |
 | vault → registry | `bondCurve` / `aumCap` reads | — (view) | HP-7/37c |
 | engine → registry | `slash(vault, failedAmount)` | redemption engine ONLY | HP-8 |
@@ -1689,7 +1694,8 @@ allowlisted as a revenue source.
 | `bondOf[v]` / `totalBonded` | segregated CDT bond; conservation vs held balance | HP-8 |
 | `lastRampReset[v]` | reputation clock (listing or last slash) | HP-29/37c |
 | `declaredRate[v]` / `lastDeclareTime[v]` | declared % + 7d gate | HP-5 |
-| `reportedAum[v]` | ranking denominator + bucket weight | HP-5 |
+| `trackedAum[v]` / `trackedInflow[v]` / `trackedOutflow[v]` | allocator-routed principal ledger; ranking denominator and redemption weight | HP-A21 |
+| `rankDirty[v]` | exit changed the denominator; bucket/avoidance cache awaits permissionless refresh | HP-A21 |
 | `bucketIndexOf[v]` / `inBucketSet[v]` | settled 0.5% bucket membership | HP-25 |
 | `pendingUnbond[v]` | winddown (lower cap + 7d delay) | HP-27 |
 

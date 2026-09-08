@@ -7,6 +7,7 @@ import {Stream4Fixture} from "./Stream4/Stream4Fixture.t.sol";
 import {MockExternalVenue} from "./DeploymentVault/MockExternalVenue.sol";
 
 import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
+import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {DeploymentVault4626} from "../contracts/vaults/DeploymentVault4626.sol";
@@ -204,6 +205,7 @@ abstract contract CS3Fixture is Stream4Fixture {
     ///      is wired to, i.e. `Stream4Fixture.mEngine`. Assigned (not a
     ///      constant) in `_wireCanonicalSource`, after `cdp.initialize`.
     address internal CS3_LE;
+    CuratorAllocator internal curatorAllocator;
     address internal constant CURATOR = address(0xC0FFEE);
     address internal constant ALLOC = address(0xA110C);
     address internal constant REVDIST = address(0xDDDD);
@@ -218,6 +220,7 @@ abstract contract CS3Fixture is Stream4Fixture {
         tm = new CS3MockTransmuter(IERC20(address(pairedTok)), IERC20(address(cdt)), FEE_WAD);
         cvFactory = new CuratorVaultFactory();
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
+        curatorAllocator = new CuratorAllocator(registry, address(cdt), address(pairedTok));
 
         dvFactory = new DeploymentVaultFactory(
             OWNER,
@@ -248,7 +251,7 @@ abstract contract CS3Fixture is Stream4Fixture {
         pairedTok.grantRole(pairedTok.MINTER_ROLE(), OWNER);
         // The registry needs a factory to gate listing on and a non-zero slash
         // sink; the redemption engine is optional (only `slash` needs it).
-        registry.initialize(REVDIST, address(cvFactory), address(0));
+        registry.initialize(REVDIST, address(cvFactory), address(0), address(curatorAllocator));
         dvFactory.registerImplementation(IMPL_ID, address(dvImpl));
         // Ruling C3: the DV target allowlist is RETAINED as the owner's audit
         // record. Registering it proves it no longer confers eligibility.
@@ -298,8 +301,8 @@ abstract contract CS3Fixture is Stream4Fixture {
         address a = v.asset();
         if (a == address(pairedTok)) _mintPaired(user, amount);
         vm.startPrank(user);
-        IERC20(a).approve(address(v), amount);
-        v.deposit(amount, user);
+        IERC20(a).approve(address(curatorAllocator), amount);
+        curatorAllocator.allocate(address(v), amount);
         vm.stopPrank();
     }
 

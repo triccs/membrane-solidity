@@ -24,6 +24,9 @@
     "                   Deleting an entry is how you close the defect."
   ],
   "targets": {
+    "IAllocatorCuratorVault": [
+      "CuratorVault"
+    ],
     "IAuctionForLtvDisco": [
       "Auction"
     ],
@@ -121,8 +124,8 @@
     "ICuratorRegistryRateViews": [
       "CuratorRegistry"
     ],
-    "ICuratorRegistrySetAum": [
-      "CuratorRegistry"
+    "ICuratorAllocatorBurn": [
+      "CuratorAllocator"
     ],
     "ICuratorRegistryViews": [
       "CuratorRegistry"

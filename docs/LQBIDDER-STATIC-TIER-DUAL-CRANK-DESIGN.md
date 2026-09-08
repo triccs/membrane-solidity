@@ -178,7 +178,7 @@ The tier discount makes it the *guaranteed-realizable* value (the price the solv
 accept), never an optimistic mark. Oracle-unsafe ⇒ 0 — degrades to today's conservative dip rather
 than reverting every deposit (same "unsafe = no information" stance as the sale path).
 `totalPendingCollateral` stays excluded — it is earmarked to specific holders, not vault NAV. Being
-a pure view, the fix also corrects `previewDeposit`/`maxWithdraw`/`syncAum`, not just mutations.
+a pure view, the fix also corrects `previewDeposit` and `maxWithdraw`, not just mutations.
 The new `ILiqQueueView` selectors are classified in `scripts/selector-conformance.json` (gate §2b).
 
 **Protocol (N1, three artifacts):** PoC/regression first — a Foundry test that deposits after a

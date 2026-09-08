@@ -84,6 +84,20 @@ contract CuratorVaultFactoryTest is Test {
         assertEq(cv.bufferTargetWad(), 1e17);
     }
 
+    function test_InitCodeStore_IsExactAndBounded() public {
+        address store = address(factory.curatorVaultInitCodeStore());
+        bytes memory expected = type(CuratorVault).creationCode;
+        assertEq(store.code.length, expected.length, "initcode-store length");
+        assertEq(store.codehash, keccak256(expected), "initcode-store hash");
+        assertLt(store.code.length, 24_576, "initcode store exceeds EIP-170");
+        assertLt(address(factory).code.length, 24_576, "base factory exceeds EIP-170");
+        assertLt(
+            type(CuratorVaultFactory).creationCode.length,
+            49_152,
+            "factory initcode exceeds EIP-3860"
+        );
+    }
+
     function test_Recognition_UnknownAddressNotRecognized() public view {
         assertFalse(factory.isCuratorVault(address(0xBEEF)));
         assertFalse(factory.isFactoryVault(address(0xBEEF)));
@@ -109,6 +123,21 @@ contract CuratorVaultFactoryTest is Test {
 
         address actual = factory.createCuratorVault(p, salt);
         assertEq(actual, predicted);
+    }
+
+    function test_Predict_MatchesIndependentFactoryAddressFormula() public {
+        CuratorVault.CoreParams memory p = _params();
+        bytes32 salt = keccak256("independent-factory-address-formula");
+        bytes32 initCodeHash =
+            keccak256(abi.encodePacked(type(CuratorVault).creationCode, abi.encode(p)));
+        address independentlyPredicted = address(
+            uint160(
+                uint256(
+                    keccak256(abi.encodePacked(bytes1(0xff), address(factory), salt, initCodeHash))
+                )
+            )
+        );
+        assertEq(factory.predictCuratorVault(p, salt), independentlyPredicted);
     }
 
     function test_Predict_SaltChangesAddress() public view {

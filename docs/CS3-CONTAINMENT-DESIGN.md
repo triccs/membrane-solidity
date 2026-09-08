@@ -553,7 +553,7 @@ coverage, because no mark is read at all.
 | the `claim` term in `coverageOf` | the ruling |
 | `_boundedClaim(shares, degradeToCache)` | existed only to serve it |
 | `lastVenueTotal` (storage slot + its SSTORE on every money path) | existed only as the claim walk's degrade target |
-| `_reportAum(uint256)` | its only remaining job was the cache write; folded back into `_syncAum` |
+| `_reportAum(uint256)` | its only remaining job was the cache write; folded back into `_syncAum` at this containment stage. The 2026-09-08 tracked-AUM integration subsequently removed vault self-reporting entirely. |
 | the claim half of `retrievableCdt` | the second bounded walk; the per-user bound is now `depositPrincipal[user]` (see below) |
 
 | Kept | Why |

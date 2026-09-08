@@ -102,6 +102,9 @@ contract CS3CoverageGasTest is CS3Fixture {
     /// @dev Wire `venues` into `v` (caps -> withdrawQueue membership ->
     ///      supplyQueue) and fund `user` so every venue holds a real position.
     function _buildVault(CuratorVault v, address[] memory venues, address user) internal {
+        // Allocator-routed funding is admitted only for listed curator vaults.
+        if (!registry.isListed(address(v))) registry.list(address(v));
+
         vm.startPrank(OWNER);
         for (uint256 i = 0; i < venues.length; i++) {
             v.submitCap(venues[i], CAP_EACH); // 0 -> CAP_EACH is a RAISE

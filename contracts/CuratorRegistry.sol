@@ -167,6 +167,7 @@ contract CuratorRegistry is
     ///         ships; while zero, `slash` reverts `NotRedemptionEngine`
     ///         (never a silent no-op).
     address public redemptionEngine;
+    address public curatorAllocator;
 
     /// @notice The bytes32 collateral denom that slashed-bond CDT is attributed
     ///         under at the RevenueDistributor. Configured EXPLICITLY (owner
@@ -203,10 +204,12 @@ contract CuratorRegistry is
     mapping(address => uint256) public declaredRate;
     mapping(address => uint64) public lastDeclareTime;
 
-    /// @notice Vault-reported AUM (CDT-value WAD). Reported by the listed vault
-    ///         itself via `setAum`; M2's CuratorVault reports on deposit /
-    ///         withdraw. Ranking denominator + `bucketMembers` weight.
-    mapping(address => uint256) public reportedAum;
+    /// @notice Allocator-routed principal (CDT-value WAD), written only by the wired
+    ///         CuratorAllocator. Ranking denominator + redemption weight.
+    mapping(address => uint256) public trackedAum;
+    mapping(address => uint256) public trackedInflow;
+    mapping(address => uint256) public trackedOutflow;
+    mapping(address => bool) public rankDirty;
 
     /// @notice Trailing-payment ring buffer: `_slotDay` tags each slot with the
     ///         day-index it holds; `_slotAmount` is that day's CDT total. A
@@ -226,7 +229,7 @@ contract CuratorRegistry is
 
     // -----------------------------------------------------------------
     // Bucket membership sets (HP-25) — per-bucket address sets, refreshed
-    // on recordPayment / setAum / pokeRank. `bucketMembers` reads the last
+    // on recordPayment / creditAum / pokeRank. `bucketMembers` reads the last
     // SETTLED assignment (HP-38c), while `bucketOf` is the live ex-ante view.
     // -----------------------------------------------------------------
 
@@ -254,9 +257,9 @@ contract CuratorRegistry is
     ///         wired source reverts (contracts/Cdp.sol:4160-4169).
     uint256 private _lastAvoidanceRate;
 
-    /// @notice Σ reportedAum over redemption-EXPOSED listed vaults — the
+    /// @notice Σ trackedAum over redemption-EXPOSED listed vaults — the
     ///         denominator for the de-minimis discovery floor (G4). Maintained
-    ///         on `setAum` deltas for exposed vaults.
+    ///         on tracked-principal deltas for exposed vaults.
     uint256 private _totalExposedAum;
 
     /// @notice Lowest non-empty bucket index (hint), or NO_BUCKET when every
@@ -288,8 +291,9 @@ contract CuratorRegistry is
     error InvalidNewCap(uint256 newCap, uint256 currentCap);
     error NoPendingUnbond(address vault);
     error UnbondNotReady(uint64 readyTime);
-    error AumExceedsCap(uint256 reportedAum, uint256 newCap);
+    error AumExceedsCap(uint256 trackedAum, uint256 newCap);
     error NotRedemptionEngine(address caller);
+    error NotCuratorAllocator(address caller);
 
     error InvariantViolation_bond_conservation();
     error InvariantViolation_owner_governance_distinct();
@@ -307,7 +311,9 @@ contract CuratorRegistry is
     event UnbondCompleted(address indexed vault, uint256 newCap, uint256 released);
     event PaymentRecorded(address indexed vault, uint256 amount, uint256 trailingTotal);
     event RateDeclared(address indexed vault, uint256 rateWad);
-    event AumReported(address indexed vault, uint256 aum);
+    event AumCredited(address indexed vault, uint256 amount, uint256 newTrackedAum);
+    event AumDebited(address indexed vault, uint256 amount, uint256 newTrackedAum);
+    event RankMarkedDirty(address indexed vault);
     event BucketChanged(address indexed vault, uint256 previous, uint256 current);
     event Slashed(address indexed vault, uint256 failedAmount, uint256 slashed, uint256 newBond);
     /// @notice The served-asset denom used to attribute slash revenue changed.
@@ -349,16 +355,22 @@ contract CuratorRegistry is
     /// @param vaultFactory_       Listing gate. REQUIRED (non-zero).
     /// @param redemptionEngine_   Sole slasher. OPTIONAL — may be zero until W3
     ///                            ships; `slash` reverts while it is zero.
-    function initialize(address revenueDistributor_, address vaultFactory_, address redemptionEngine_)
-        external
-        onlyOwner
-    {
+    function initialize(
+        address revenueDistributor_,
+        address vaultFactory_,
+        address redemptionEngine_,
+        address curatorAllocator_
+    ) external onlyOwner {
         if (_initialized) revert AlreadyInitialized();
-        if (revenueDistributor_ == address(0) || vaultFactory_ == address(0)) revert ZeroAddress();
+        if (
+            revenueDistributor_ == address(0) || vaultFactory_ == address(0)
+                || curatorAllocator_ == address(0)
+        ) revert ZeroAddress();
 
         revenueDistributor = revenueDistributor_;
         vaultFactory = vaultFactory_;
         redemptionEngine = redemptionEngine_; // may be zero
+        curatorAllocator = curatorAllocator_;
 
         // Genesis avoidance-rate seed (§A11 pin). SET-ONCE holds because
         // `initialize` is one-shot; thereafter discovery / hold-last governs.
@@ -452,7 +464,7 @@ contract CuratorRegistry is
         Unbond memory u = pendingUnbond[vault];
         if (!u.active) revert NoPendingUnbond(vault);
         if (block.timestamp < u.readyTime) revert UnbondNotReady(u.readyTime);
-        if (reportedAum[vault] > u.newCap) revert AumExceedsCap(reportedAum[vault], u.newCap);
+        if (trackedAum[vault] > u.newCap) revert AumExceedsCap(trackedAum[vault], u.newCap);
 
         // Bond required to support `newCap` at the current curve.
         uint256 curve = bondCurveWad(rampOf(vault));
@@ -526,20 +538,35 @@ contract CuratorRegistry is
         emit PaymentRecorded(vault, cdtAmount, _trailingPayments(vault));
     }
 
-    /// @notice The listed vault reports its current AUM (CDT-value WAD).
-    /// @dev Auth: the vault itself. M2's CuratorVault calls this on deposit /
-    ///      withdraw so the ranking denominator + `bucketMembers` weights track
-    ///      real capital. Refreshes the vault's bucket (rate moves with AUM).
-    function setAum(uint256 aum) external {
-        address vault = msg.sender;
+    /// @notice Credit allocator-measured principal to a listed vault's AUM.
+    /// @dev The write is capped by the vault's live bond-backed AUM capacity.
+    function creditAum(address vault, uint256 amount) external {
+        if (msg.sender != curatorAllocator) revert NotCuratorAllocator(msg.sender);
         if (!isListed[vault]) revert NotListedError(vault);
-        // Maintain the exposed-AUM running total (G4 discovery denominator).
+        if (amount == 0) revert ZeroAmount();
+        uint256 next = trackedAum[vault] + amount;
+        uint256 cap = aumCap(vault);
+        if (next > cap) revert AumExceedsCap(next, cap);
+        trackedInflow[vault] += amount;
+        _writeTrackedAum(vault, next);
+        emit AumCredited(vault, amount, next);
+    }
+
+    function debitAum(address vault, uint256 amount) external {
+        if (msg.sender != curatorAllocator) revert NotCuratorAllocator(msg.sender);
+        if (!isListed[vault]) revert NotListedError(vault);
+        if (amount == 0) revert ZeroAmount();
+        uint256 current = trackedAum[vault];
+        uint256 applied = amount > current ? current : amount;
+        trackedOutflow[vault] += applied;
+        uint256 next = current - applied;
         if (redemptionExposed[vault]) {
-            _totalExposedAum = _totalExposedAum - reportedAum[vault] + aum;
+            _totalExposedAum = _totalExposedAum - current + next;
         }
-        reportedAum[vault] = aum;
-        _recomputeBucket(vault);
-        emit AumReported(vault, aum);
+        trackedAum[vault] = next;
+        rankDirty[vault] = true;
+        emit RankMarkedDirty(vault);
+        emit AumDebited(vault, applied, next);
     }
 
     /// @inheritdoc ICuratorRegistry
@@ -557,13 +584,18 @@ contract CuratorRegistry is
     }
 
     /// @inheritdoc ICuratorRegistry
-    /// @dev `trailingPayments × 1e18 × YEAR / window / max(aum, 1)`, annualized
-    ///      WAD. Computed in two `mulDiv` steps to stay overflow-safe.
+    /// @dev `trailingPayments × 1e18 × YEAR / window / trackedAum`, annualized
+    ///      WAD. Returns zero when no tracked principal remains. Computed in two
+    ///      `mulDiv` steps to stay overflow-safe.
+    function rateDenominator(address vault) public view returns (uint256) {
+        return trackedAum[vault];
+    }
+
     function realizedRate(address vault) public view returns (uint256) {
         uint256 trailing = _trailingPayments(vault);
         if (trailing == 0) return 0;
-        uint256 denom = reportedAum[vault];
-        if (denom == 0) denom = 1;
+        uint256 denom = rateDenominator(vault);
+        if (denom == 0) return 0;
         // annualized = trailing × SECONDS_PER_YEAR / window
         uint256 annualized = MembraneMath.mulRatio(trailing, MembraneMath.SECONDS_PER_YEAR, PAYMENT_WINDOW_S);
         // rate = annualized × 1e18 / aum
@@ -581,7 +613,7 @@ contract CuratorRegistry is
 
     /// @inheritdoc ICuratorRegistry
     /// @dev Reads the SETTLED bucket assignment (HP-38c): membership is
-    ///      refreshed on `recordPayment` / `setAum` / `pokeRank`. Time-decay
+    ///      refreshed on `recordPayment` / `creditAum` / `pokeRank`. Time-decay
     ///      between refreshes is reflected on the next such call (see
     ///      `pokeRank`); `bucketOf` is the live ex-ante view.
     function bucketMembers(uint256 index)
@@ -596,7 +628,7 @@ contract CuratorRegistry is
         for (uint256 i = 0; i < n; i++) {
             address v = list_[i];
             vaults[i] = v;
-            aums[i] = reportedAum[v];
+            aums[i] = trackedAum[v];
         }
     }
 
@@ -630,6 +662,7 @@ contract CuratorRegistry is
     ///         on its own). Cheap; safe to crank before a redemption walk.
     function pokeRank(address vault) external {
         if (!isListed[vault]) revert NotListedError(vault);
+        rankDirty[vault] = false;
         _recomputeBucket(vault);
     }
 
@@ -709,6 +742,14 @@ contract CuratorRegistry is
         return allVaults.length;
     }
 
+    function _writeTrackedAum(address vault, uint256 next) internal {
+        if (redemptionExposed[vault]) {
+            _totalExposedAum = _totalExposedAum - trackedAum[vault] + next;
+        }
+        trackedAum[vault] = next;
+        _recomputeBucket(vault);
+    }
+
     // =================================================================
     // Internals — ring buffer
     // =================================================================
@@ -731,6 +772,7 @@ contract CuratorRegistry is
     // =================================================================
 
     function _recomputeBucket(address vault) internal {
+        rankDirty[vault] = false;
         uint256 target = bucketOf(vault);
         if (!inBucketSet[vault]) {
             _bucketAdd(target, vault);
@@ -744,7 +786,7 @@ contract CuratorRegistry is
         if (previous == target) {
             // Membership unchanged, but the underlying realized rate / AUM may
             // have moved within the same bucket — refresh so the AUM-weighted
-            // rate tracks (e.g. a `setAum` that keeps the vault in its bucket).
+            // rate tracks (e.g. a payment or allocation that keeps the vault in its bucket).
             _refreshAvoidanceRate();
             return;
         }
@@ -818,7 +860,7 @@ contract CuratorRegistry is
             for (uint256 i = 0; i < n; i++) {
                 address v = members[i];
                 if (!redemptionExposed[v]) continue; // HP-35: CDT vaults excluded
-                uint256 aum = reportedAum[v];
+                uint256 aum = trackedAum[v];
                 if (aum == 0 || aum < minAum) continue; // zero + dust skipped
                 // realizedRate_i × aum_i == annualized trailing CDT payment,
                 // bounded by real token amounts ⇒ no practical overflow.

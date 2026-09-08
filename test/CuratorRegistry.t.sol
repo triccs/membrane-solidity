@@ -53,6 +53,18 @@ contract CuratorRegistryTest is Test {
     address internal constant GOV = address(0xB0B);
     address internal constant ENGINE = address(0xE491E);
 
+    /// @dev Stand-in for the `CuratorAllocator` organ — the SOLE writer of the
+    ///      tracked-AUM ledger (T3/R15). A bare EOA is the RIGHT stub here, not
+    ///      a shortcut: `creditAum`/`debitAum` authorize on
+    ///      `msg.sender == curatorAllocator` and nothing else, so an EOA
+    ///      exercises the registry's entire write policy. Deploying the real
+    ///      allocator would drag an ERC-4626 vault, its asset, and a deposit
+    ///      path into a unit test whose subject is the LEDGER, not the routing —
+    ///      and would make these tests fail for reasons that are not the
+    ///      registry's. The allocator's own behavior is covered end-to-end in
+    ///      test/CuratorAllocator.t.sol.
+    address internal constant ALLOCATOR = address(0xA110C);
+
     // Curator vaults are just addresses that record on their own behalf.
     address internal constant VAULT = address(0xA017);
     address internal constant VAULT2 = address(0xA022);
@@ -83,7 +95,21 @@ contract CuratorRegistryTest is Test {
 
     function _init(address engine) internal {
         vm.prank(OWNER);
-        reg.initialize(address(revdist), address(factory), engine);
+        reg.initialize(address(revdist), address(factory), engine, ALLOCATOR);
+    }
+
+    /// @dev Move tracked AUM the ONLY way it can now be moved: as the allocator
+    ///      organ, naming the vault explicitly. Every AUM-seeding site in this
+    ///      file goes through these two helpers so the auth shape is stated
+    ///      once and cannot drift back to a vault self-report.
+    function _credit(address vault, uint256 amount) internal {
+        vm.prank(ALLOCATOR);
+        reg.creditAum(vault, amount);
+    }
+
+    function _debit(address vault, uint256 amount) internal {
+        vm.prank(ALLOCATOR);
+        reg.debitAum(vault, amount);
     }
 
     function _fund(address who, uint256 amount) internal {
@@ -112,24 +138,38 @@ contract CuratorRegistryTest is Test {
         assertEq(reg.revenueDistributor(), address(revdist));
         assertEq(reg.vaultFactory(), address(factory));
         assertEq(reg.redemptionEngine(), ENGINE);
+        assertEq(reg.curatorAllocator(), ALLOCATOR);
         assertTrue(reg.isInitialized());
     }
 
     function test_Initialize_OnlyOwner() public {
         vm.expectRevert(MembraneAccessControl.NotOwner.selector);
-        reg.initialize(address(revdist), address(factory), ENGINE);
+        reg.initialize(address(revdist), address(factory), ENGINE, ALLOCATOR);
     }
 
     function test_Initialize_RejectsZeroRevDist() public {
         vm.prank(OWNER);
         vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
-        reg.initialize(address(0), address(factory), ENGINE);
+        reg.initialize(address(0), address(factory), ENGINE, ALLOCATOR);
     }
 
     function test_Initialize_RejectsZeroFactory() public {
         vm.prank(OWNER);
         vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
-        reg.initialize(address(revdist), address(0), ENGINE);
+        reg.initialize(address(revdist), address(0), ENGINE, ALLOCATOR);
+    }
+
+    /// @dev The allocator is REQUIRED, unlike the redemption engine below.
+    ///      A zero engine degrades one optional path (`slash` reverts until W3
+    ///      ships); a zero allocator makes the ranking DENOMINATOR permanently
+    ///      unwritable — `creditAum` would compare `msg.sender` against
+    ///      `address(0)` and reject everyone, parking every listed vault at
+    ///      bucket 0 forever with no setter to recover. `initialize` is
+    ///      one-shot, so this must be caught at deploy, not after.
+    function test_Initialize_RejectsZeroAllocator() public {
+        vm.prank(OWNER);
+        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
+        reg.initialize(address(revdist), address(factory), ENGINE, address(0));
     }
 
     function test_Initialize_AllowsZeroEngine() public {
@@ -141,7 +181,7 @@ contract CuratorRegistryTest is Test {
         _init(ENGINE);
         vm.prank(OWNER);
         vm.expectRevert(MembraneAccessControl.AlreadyInitialized.selector);
-        reg.initialize(address(revdist), address(factory), ENGINE);
+        reg.initialize(address(revdist), address(factory), ENGINE, ALLOCATOR);
     }
 
     // ================================================================
@@ -273,9 +313,8 @@ contract CuratorRegistryTest is Test {
         _listBonded(VAULT, 1_000e18);
         vm.prank(VAULT);
         reg.beginUnbond(VAULT, BASE_CAP);
-        // Report AUM above the declared cap ⇒ completion blocked.
-        vm.prank(VAULT);
-        reg.setAum(BASE_CAP + 1);
+        // Track AUM above the declared cap ⇒ completion blocked.
+        _credit(VAULT, BASE_CAP + 1);
         vm.warp(block.timestamp + 7 days + 1);
         vm.prank(VAULT);
         vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.AumExceedsCap.selector, BASE_CAP + 1, BASE_CAP));
@@ -287,8 +326,7 @@ contract CuratorRegistryTest is Test {
         _listBonded(VAULT, 1_000e18);
         vm.prank(VAULT);
         reg.beginUnbond(VAULT, BASE_CAP); // full winddown ⇒ requiredBond 0
-        vm.prank(VAULT);
-        reg.setAum(BASE_CAP); // at cap is allowed (<=)
+        _credit(VAULT, BASE_CAP); // at cap is allowed (<=)
         vm.warp(block.timestamp + 7 days + 1);
 
         uint256 pre = cdt.balanceOf(VAULT);
@@ -306,6 +344,122 @@ contract CuratorRegistryTest is Test {
         vm.prank(VAULT);
         vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NoPendingUnbond.selector, VAULT));
         reg.completeUnbond(VAULT);
+    }
+
+    // ================================================================
+    // creditAum / debitAum: auth, zero-guard, clamp (T3 — closes R15)
+    //
+    // The AUM ledger takes FLOWS, never a level. There is deliberately no
+    // setter, so these two entrypoints are the whole write surface and their
+    // guards are the whole write policy.
+    //
+    // The FIRST guard is the organ rule: `msg.sender == curatorAllocator`, and
+    // nothing else. The vault named in the argument has no say at all — which
+    // is the point, since the predecessor design let the vault write the
+    // denominator it was ranked by.
+    // ================================================================
+
+    /// @dev THE property of the organ design: a LISTED, well-behaved vault —
+    ///      the exact caller the predecessor `creditAum(uint256)` was built to
+    ///      authorize — is now rejected outright. This is not an access-control
+    ///      nicety: the vault is the measured subject, and a measured subject
+    ///      that can write its own denominator can buy the top of the
+    ///      redemption ladder by understating it (R15). Listing does not soften
+    ///      the check, and neither does naming yourself in the argument.
+    function test_CreditAum_RejectsListedVaultCaller() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+        vm.prank(VAULT);
+        vm.expectRevert(
+            abi.encodeWithSelector(CuratorRegistry.NotCuratorAllocator.selector, VAULT)
+        );
+        reg.creditAum(VAULT, 1_000e18);
+        // And nothing moved.
+        assertEq(reg.trackedAum(VAULT), 0, "rejected credit left the ledger untouched");
+    }
+
+    function test_DebitAum_RejectsListedVaultCaller() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+        _credit(VAULT, 1_000e18);
+
+        vm.prank(VAULT);
+        vm.expectRevert(
+            abi.encodeWithSelector(CuratorRegistry.NotCuratorAllocator.selector, VAULT)
+        );
+        reg.debitAum(VAULT, 1_000e18);
+        assertEq(reg.trackedAum(VAULT), 1_000e18, "rejected debit left the ledger untouched");
+    }
+
+    /// @dev The owner is not a back door either. There is no privileged write
+    ///      path to the ledger — only the organ.
+    function test_CreditAum_RejectsOwnerCaller() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+        vm.prank(OWNER);
+        vm.expectRevert(
+            abi.encodeWithSelector(CuratorRegistry.NotCuratorAllocator.selector, OWNER)
+        );
+        reg.creditAum(VAULT, 1_000e18);
+    }
+
+    /// @dev The allocator still cannot credit a vault the registry does not
+    ///      list. The organ check runs FIRST, so this asserts the SECOND guard
+    ///      survived the auth rework rather than being subsumed by it.
+    function test_CreditAum_RejectsUnlistedVault() public {
+        _init(ENGINE);
+        address stranger = address(0xDEAD01);
+        vm.prank(ALLOCATOR);
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotListedError.selector, stranger));
+        reg.creditAum(stranger, 1_000e18);
+    }
+
+    function test_DebitAum_RejectsUnlistedVault() public {
+        _init(ENGINE);
+        address stranger = address(0xDEAD02);
+        vm.prank(ALLOCATOR);
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotListedError.selector, stranger));
+        reg.debitAum(stranger, 1_000e18);
+    }
+
+    function test_CreditAum_RejectsZero() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+        vm.prank(ALLOCATOR);
+        vm.expectRevert(CuratorRegistry.ZeroAmount.selector);
+        reg.creditAum(VAULT, 0);
+    }
+
+    function test_DebitAum_RejectsZero() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+        vm.prank(ALLOCATOR);
+        vm.expectRevert(CuratorRegistry.ZeroAmount.selector);
+        reg.debitAum(VAULT, 0);
+    }
+
+    /// @dev An outflow larger than the tracked balance CLAMPS at zero rather
+    ///      than reverting: bricking a vault's withdraw path to defend a
+    ///      ranking number would trap depositors. The clamp must also keep the
+    ///      gross legs honest — `trackedOutflow` records what was APPLIED, so
+    ///      the `inflow - outflow == trackedAum` identity survives it.
+    function test_DebitAum_ClampsInsteadOfUnderflowing() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+
+        _credit(VAULT, 100e18);
+        assertEq(reg.trackedAum(VAULT), 100e18);
+
+        _debit(VAULT, 250e18); // over-debit: must not underflow
+
+        assertEq(reg.trackedAum(VAULT), 0, "clamped to zero, no underflow");
+        assertEq(reg.trackedInflow(VAULT), 100e18, "gross inflow untouched");
+        assertEq(reg.trackedOutflow(VAULT), 100e18, "outflow records the APPLIED amount");
+        assertEq(
+            reg.trackedInflow(VAULT) - reg.trackedOutflow(VAULT),
+            reg.trackedAum(VAULT),
+            "inflow - outflow == trackedAum survives the clamp"
+        );
     }
 
     // ================================================================
@@ -330,24 +484,26 @@ contract CuratorRegistryTest is Test {
     function test_RealizedRate_TrailingAnnualized() public {
         _init(ENGINE);
         reg.list(VAULT);
-        // AUM 1,000,000e18; pay 1,000e18 over the trailing 30-day window.
+        // AUM 100,000e18; pay 100e18 over the trailing 30-day window.
+        _credit(VAULT, 100_000e18);
         vm.prank(VAULT);
-        reg.setAum(1_000_000e18);
-        vm.prank(VAULT);
-        reg.recordPayment(VAULT, 1_000e18);
+        reg.recordPayment(VAULT, 100e18);
 
-        // annualized = 1_000e18 × YEAR / 30days ; rate = annualized × 1e18 / aum
+        // The seam: every consumer reads `rateDenominator`, never `trackedAum`
+        // directly, so the definition lives in one place.
+        assertEq(reg.rateDenominator(VAULT), 100_000e18, "denominator = tracked AUM");
+
+        // annualized = 100e18 × YEAR / 30days ; rate = annualized × 1e18 / aum
         uint256 annualized =
-            MembraneMath.mulRatio(1_000e18, MembraneMath.SECONDS_PER_YEAR, 30 days);
-        uint256 expected = MembraneMath.mulRatio(annualized, 1e18, 1_000_000e18);
+            MembraneMath.mulRatio(100e18, MembraneMath.SECONDS_PER_YEAR, 30 days);
+        uint256 expected = MembraneMath.mulRatio(annualized, 1e18, 100_000e18);
         assertEq(reg.realizedRate(VAULT), expected);
     }
 
     function test_RealizedRate_ZeroWithoutPayments() public {
         _init(ENGINE);
         reg.list(VAULT);
-        vm.prank(VAULT);
-        reg.setAum(1_000_000e18);
+        _credit(VAULT, 100_000e18);
         assertEq(reg.realizedRate(VAULT), 0);
         assertEq(reg.bucketOf(VAULT), 0);
     }
@@ -366,11 +522,10 @@ contract CuratorRegistryTest is Test {
     function test_Bucket_AssignmentAndMembershipMove() public {
         _init(ENGINE);
         reg.list(VAULT);
-        vm.prank(VAULT);
-        reg.setAum(1_000_000e18);
+        _credit(VAULT, 100_000e18);
         // Choose a payment that lands the vault in a nonzero bucket.
         vm.prank(VAULT);
-        reg.recordPayment(VAULT, 10_000e18);
+        reg.recordPayment(VAULT, 1_000e18);
 
         uint256 b = reg.bucketOf(VAULT);
         assertGt(b, 0);
@@ -382,16 +537,15 @@ contract CuratorRegistryTest is Test {
         (address[] memory members, uint256[] memory aums) = reg.bucketMembers(b);
         assertEq(members.length, 1);
         assertEq(members[0], VAULT);
-        assertEq(aums[0], 1_000_000e18);
+        assertEq(aums[0], 100_000e18);
     }
 
     function test_PokeRank_RefreshesAfterDecay() public {
         _init(ENGINE);
         reg.list(VAULT);
+        _credit(VAULT, 100_000e18);
         vm.prank(VAULT);
-        reg.setAum(1_000_000e18);
-        vm.prank(VAULT);
-        reg.recordPayment(VAULT, 10_000e18);
+        reg.recordPayment(VAULT, 1_000e18);
         uint256 b = reg.bucketIndexOf(VAULT);
         assertGt(b, 0);
 
@@ -566,8 +720,7 @@ contract CuratorRegistryTest is Test {
     ///      under 0.5% ⇒ bucket 0), so several such vaults co-locate in the
     ///      lowest bucket and exercise the AUM-weighted average.
     function _seedRate(address vault, uint256 aum, uint256 pay) internal {
-        vm.prank(vault);
-        reg.setAum(aum);
+        _credit(vault, aum); // fresh vault ⇒ a credit from 0 IS the level
         vm.prank(vault);
         reg.recordPayment(vault, pay);
     }
@@ -582,15 +735,15 @@ contract CuratorRegistryTest is Test {
         _init(ENGINE);
         _listBonded(VAULT, 0);
         _listBonded(VAULT2, 0);
-        _seedRate(VAULT, 100_000e18, 10e18);
-        _seedRate(VAULT2, 200_000e18, 30e18);
+        _seedRate(VAULT, 50_000e18, 5e18);
+        _seedRate(VAULT2, 100_000e18, 15e18);
 
         uint256 r1 = reg.realizedRate(VAULT);
         uint256 r2 = reg.realizedRate(VAULT2);
         // both under 0.5% ⇒ both in bucket 0 (the discovery set).
         assertEq(reg.bucketOf(VAULT), 0);
         assertEq(reg.bucketOf(VAULT2), 0);
-        uint256 expected = (r1 * 100_000e18 + r2 * 200_000e18) / (300_000e18);
+        uint256 expected = (r1 * 50_000e18 + r2 * 100_000e18) / (150_000e18);
         assertEq(reg.avoidanceRate(), expected);
     }
 
