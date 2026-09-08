@@ -55,20 +55,23 @@ interface ICuratorRegistry {
     ///         change is younger than the 7-day gate (HP-5).
     function declareRate(address vault, uint256 rateWad) external;
 
-    /// @notice Credit an OBSERVED inflow to the vault's protocol-tracked AUM
-    ///         (owner ruling T3, closes R15). Auth: the listed vault itself,
-    ///         called at the moment assets are actually pulled in. Takes a FLOW,
-    ///         never a LEVEL — there is deliberately no AUM setter.
-    function creditAum(uint256 amount) external;
+    /// @notice Credit principal the ALLOCATOR routed into `vault` (owner ruling
+    ///         T3, closes R15). Auth: the `CuratorAllocator` organ ONLY, called
+    ///         in the same transaction the capital moves. A vault may NOT credit
+    ///         itself — the ledger is organ-written by design, the same shape as
+    ///         `Transmuter.drawnOf`. Takes a FLOW, never a LEVEL — there is
+    ///         deliberately no AUM setter.
+    function creditAum(address vault, uint256 amount) external;
 
-    /// @notice Debit an OBSERVED outflow/shortfall from tracked AUM. Auth: the
-    ///         listed vault itself, at the moment assets actually leave.
-    function debitAum(uint256 amount) external;
+    /// @notice Debit principal the ALLOCATOR routed back out of `vault`. Auth:
+    ///         the `CuratorAllocator` organ ONLY. Debits routed PRINCIPAL, never
+    ///         the marked exit value. Clamped at zero; `trackedOutflow` records
+    ///         only the applied amount.
+    function debitAum(address vault, uint256 amount) external;
 
-    /// @notice The ranking rate DENOMINATOR: `max(window AUM high-water,
-    ///         current tracked AUM)`. Read this rather than `trackedAum` — the
-    ///         high-water is what stops a withdrawal from manufacturing a rate
-    ///         the vault never earned (R15).
+    /// @notice The ranking rate DENOMINATOR — the published SEAM. Read this
+    ///         rather than `trackedAum` so the denominator's definition lives in
+    ///         one place and no consumer can go around it.
     function rateDenominator(address vault) external view returns (uint256);
 
     /// @notice Trailing realized payment rate (payments ÷ `rateDenominator`,

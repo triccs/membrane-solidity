@@ -148,16 +148,6 @@ contract CuratorRegistry is
     /// @notice Trailing window covered by the ring buffer (seconds).
     uint256 public constant PAYMENT_WINDOW_S = PAYMENT_SLOTS * SLOT_DURATION_S;
 
-    /// @notice AUM high-water ring (T3/R15): 30 daily slots, with its OWN day
-    ///         tags, DELIBERATELY independent of the payment ring above.
-    ///         Reusing `_slotDay` would have been one mapping cheaper, and was
-    ///         rejected: the payment ring is scheduled for deletion under the
-    ///         APR-payment rework (T1), and a numerator change must never be
-    ///         able to silently unfloor the DENOMINATOR.
-    uint256 public constant AUM_SLOTS = 30;
-    /// @notice Window over which the AUM high-water floors the rate denominator.
-    uint256 public constant AUM_WINDOW_S = AUM_SLOTS * SLOT_DURATION_S;
-
     // -----------------------------------------------------------------
     // Immutable wiring
     // -----------------------------------------------------------------
@@ -177,6 +167,19 @@ contract CuratorRegistry is
     ///         ships; while zero, `slash` reverts `NotRedemptionEngine`
     ///         (never a silent no-op).
     address public redemptionEngine;
+    /// @notice CuratorAllocator — the SOLE writer of the tracked-AUM ledger.
+    ///         Required (non-zero). The ledger is written by a protocol ORGAN,
+    ///         never by a vault: the organ moves the capital and stamps the
+    ///         ledger in the SAME transaction, so the number cannot be asserted
+    ///         by the thing being measured. Same shape as the Transmuter's
+    ///         `drawnOf` (contracts/Transmuter.sol:1959), where the Transmuter —
+    ///         not the vault — records what the vault drew.
+    ///
+    ///         DEPLOY ORDER: registry constructor → `new CuratorAllocator(registry)`
+    ///         → `registry.initialize(..., allocator)`. The allocator needs the
+    ///         registry ADDRESS only, which exists before `initialize` runs, so
+    ///         the cycle resolves without a second setter.
+    address public curatorAllocator;
 
     /// @notice The bytes32 collateral denom that slashed-bond CDT is attributed
     ///         under at the RevenueDistributor. Configured EXPLICITLY (owner
@@ -214,16 +217,33 @@ contract CuratorRegistry is
     mapping(address => uint64) public lastDeclareTime;
 
     /// @notice PROTOCOL-TRACKED AUM (CDT-value WAD) — owner ruling T3, closes
-    ///         R15. Flow-accumulated from asset movements the protocol observes
-    ///         (`creditAum` on an inflow, `debitAum` on an outflow), and NEVER
-    ///         level-set from a vault's `totalAssets()` mark.
+    ///         R15. Flow-accumulated from capital the PROTOCOL ITSELF ROUTED,
+    ///         written ONLY by the `curatorAllocator` organ (`creditAum` when it
+    ///         routes principal into a vault, `debitAum` when it routes principal
+    ///         back out), and NEVER level-set from a vault's `totalAssets()`
+    ///         mark.
     ///
-    ///         WHAT THIS MEASURES: principal actually routed in, net of what
-    ///         left. NOT marked value. Venue yield does not credit it, because
-    ///         yield is a mark and marks are the attack surface — the whole
-    ///         point is that no external valuation reaches this number. The
-    ///         containment rule generalized: capital that did not enter through
-    ///         a tracked path does not count.
+    ///         WHAT THIS MEASURES: principal the protocol routed IN through the
+    ///         allocator, net of the principal it routed OUT. NOT marked value,
+    ///         and NOT "everything the vault holds". Venue yield does not credit
+    ///         it, because yield is a mark and marks are the attack surface —
+    ///         the whole point is that no external valuation reaches this number.
+    ///
+    ///         CONTAINMENT RULE (deliberate, not an oversight): capital that did
+    ///         not enter through a tracked path does not count. A direct EOA
+    ///         `deposit()` straight to a vault earns the vault ZERO tracked AUM.
+    ///         That is the design: AUM is a claim about protocol-routed capital,
+    ///         and only the organ that moved the capital may assert it. The
+    ///         alternative — letting the vault report its own inflows — puts the
+    ///         measured back in charge of the measurement, which is the class of
+    ///         defect T3 exists to remove. A curator who wants ranking credit
+    ///         must take protocol-routed capital.
+    ///
+    ///         The error direction is deliberate: un-routed capital UNDER-states
+    ///         AUM, and a lower denominator with no payments still lands the
+    ///         vault in bucket 0 (`realizedRate` returns 0 at denom 0 — the R15
+    ///         inversion), i.e. redeemed FIRST. Under-measurement costs the
+    ///         vault, never the protocol.
     ///
     ///         WHY (R15): the predecessor `reportedAum` was written by
     ///         `setAum(totalAssets())`, and `totalAssets()` sums
@@ -252,15 +272,6 @@ contract CuratorRegistry is
     ///         below net tracked inflow.
     mapping(address => uint256) public trackedInflow;
     mapping(address => uint256) public trackedOutflow;
-
-    /// @notice AUM high-water ring: `_aumSlotDay` tags each slot with the day it
-    ///         holds, `_aumSlotHigh` is the highest tracked AUM seen that day.
-    ///         The rate denominator is floored by the max over live slots, so
-    ///         withdrawing capital cannot manufacture a rate the vault never
-    ///         earned: the numerator's payments and the denominator's capital
-    ///         base age out of their windows together.
-    mapping(address => uint64[AUM_SLOTS]) private _aumSlotDay;
-    mapping(address => uint256[AUM_SLOTS]) private _aumSlotHigh;
 
     /// @notice Trailing-payment ring buffer: `_slotDay` tags each slot with the
     ///         day-index it holds; `_slotAmount` is that day's CDT total. A
@@ -344,6 +355,10 @@ contract CuratorRegistry is
     error UnbondNotReady(uint64 readyTime);
     error AumExceedsCap(uint256 trackedAum, uint256 newCap);
     error NotRedemptionEngine(address caller);
+    /// @notice The tracked-AUM ledger is organ-only: `creditAum` / `debitAum`
+    ///         accept the CuratorAllocator and nothing else — not the vault,
+    ///         not the curator, not the owner.
+    error NotCuratorAllocator(address caller);
 
     error InvariantViolation_bond_conservation();
     error InvariantViolation_owner_governance_distinct();
@@ -406,16 +421,30 @@ contract CuratorRegistry is
     /// @param vaultFactory_       Listing gate. REQUIRED (non-zero).
     /// @param redemptionEngine_   Sole slasher. OPTIONAL — may be zero until W3
     ///                            ships; `slash` reverts while it is zero.
-    function initialize(address revenueDistributor_, address vaultFactory_, address redemptionEngine_)
-        external
-        onlyOwner
-    {
+    /// @param curatorAllocator_   Sole writer of the tracked-AUM ledger.
+    ///                            REQUIRED (non-zero): unlike the redemption
+    ///                            engine, a zero allocator does not degrade one
+    ///                            optional path — it makes the ranking
+    ///                            DENOMINATOR permanently unwritable, so every
+    ///                            listed vault would sit at bucket 0 forever.
+    ///                            Deploy the allocator against this registry's
+    ///                            address first (see `curatorAllocator`).
+    function initialize(
+        address revenueDistributor_,
+        address vaultFactory_,
+        address redemptionEngine_,
+        address curatorAllocator_
+    ) external onlyOwner {
         if (_initialized) revert AlreadyInitialized();
-        if (revenueDistributor_ == address(0) || vaultFactory_ == address(0)) revert ZeroAddress();
+        if (
+            revenueDistributor_ == address(0) || vaultFactory_ == address(0)
+                || curatorAllocator_ == address(0)
+        ) revert ZeroAddress();
 
         revenueDistributor = revenueDistributor_;
         vaultFactory = vaultFactory_;
         redemptionEngine = redemptionEngine_; // may be zero
+        curatorAllocator = curatorAllocator_;
 
         // Genesis avoidance-rate seed (§A11 pin). SET-ONCE holds because
         // `initialize` is one-shot; thereafter discovery / hold-last governs.
@@ -583,23 +612,25 @@ contract CuratorRegistry is
         emit PaymentRecorded(vault, cdtAmount, _trailingPayments(vault));
     }
 
-    /// @notice Credit an OBSERVED inflow to the vault's tracked AUM (T3/R15).
-    /// @dev Auth: the listed vault itself, calling at the moment assets are
-    ///      actually pulled in. This takes a FLOW, never a LEVEL — there is
-    ///      deliberately no way to write the ledger to an arbitrary number, and
-    ///      `setAum(totalAssets())` was deleted rather than validated, because
-    ///      any level-setter re-admits the mark that R15 exploits.
+    /// @notice Credit principal the ALLOCATOR routed into `vault` (T3/R15).
+    /// @dev Auth: `curatorAllocator` ONLY — the organ that moved the capital,
+    ///      stamping the ledger in the same transaction the value moves. The
+    ///      vault may NOT call this. A vault reporting its own inflows put the
+    ///      measured subject in charge of the measurement; the allocator is a
+    ///      protocol contract whose credit is backed by an ERC-20 transfer it
+    ///      just performed, which is the whole point of the organ rule.
     ///
-    ///      Note the incentive: over-crediting RAISES the denominator, which
-    ///      LOWERS `realizedRate`, which moves the vault DOWN into an earlier
-    ///      redemption bucket. Both misreport directions are self-punishing.
+    ///      This takes a FLOW, never a LEVEL — there is deliberately no way to
+    ///      write the ledger to an arbitrary number, and `setAum(totalAssets())`
+    ///      was deleted rather than validated, because any level-setter
+    ///      re-admits the mark that R15 exploits.
     ///
     ///      `aumCap` is deliberately NOT enforced here. The cap bounds AUM from
     ///      ABOVE; R15 is a FLOOR defect. Enforcing it on the credit path would
-    ///      make deposits revert at the cap — a liveness change that closes
+    ///      make allocations revert at the cap — a liveness change that closes
     ///      nothing R15-shaped. (R13, superseded by T3 as the fix.)
-    function creditAum(uint256 amount) external {
-        address vault = msg.sender;
+    function creditAum(address vault, uint256 amount) external {
+        if (msg.sender != curatorAllocator) revert NotCuratorAllocator(msg.sender);
         if (!isListed[vault]) revert NotListedError(vault);
         if (amount == 0) revert ZeroAmount();
         trackedInflow[vault] += amount;
@@ -608,16 +639,21 @@ contract CuratorRegistry is
         emit AumCredited(vault, amount, next);
     }
 
-    /// @notice Debit an OBSERVED outflow (or shortfall) from tracked AUM.
-    /// @dev Auth: the listed vault itself, at the moment assets actually leave.
-    ///      Clamped at the current balance rather than reverting: a vault whose
-    ///      outflows exceed its tracked inflows is already at zero, and bricking
-    ///      its withdraw path would trap depositors to defend a ranking number.
-    ///      The clamp cannot be used to hide capital — it only ever floors the
-    ///      ledger at zero, and the window high-water still holds the rate
-    ///      denominator up regardless (see `rateDenominator`).
-    function debitAum(uint256 amount) external {
-        address vault = msg.sender;
+    /// @notice Debit principal the ALLOCATOR routed back out of `vault`.
+    /// @dev Auth: `curatorAllocator` ONLY, at the moment the capital actually
+    ///      leaves. Clamped at the current balance rather than reverting: a
+    ///      vault whose routed outflows exceed its routed inflows is already at
+    ///      zero, and bricking the unwind path would trap capital to defend a
+    ///      ranking number. The clamp only ever floors the ledger at zero, and
+    ///      `trackedOutflow` records the APPLIED amount, so
+    ///      `trackedInflow - trackedOutflow == trackedAum` still holds exactly.
+    ///
+    ///      The allocator debits routed PRINCIPAL, never realized `assets` — see
+    ///      `CuratorAllocator.unwind`, where debiting the marked exit value would
+    ///      let a profitable exit drive `trackedAum` below what was routed in,
+    ///      re-opening the R15 direction from the other side.
+    function debitAum(address vault, uint256 amount) external {
+        if (msg.sender != curatorAllocator) revert NotCuratorAllocator(msg.sender);
         if (!isListed[vault]) revert NotListedError(vault);
         if (amount == 0) revert ZeroAmount();
         uint256 current = trackedAum[vault];
@@ -642,28 +678,18 @@ contract CuratorRegistry is
         emit RateDeclared(vault, rateWad);
     }
 
-    /// @notice THE rate denominator (T3/R15). The SEAM: read this, never
-    ///         `trackedAum` directly, so the floor cannot be bypassed.
-    /// @dev `max(window AUM high-water, current tracked AUM)`.
-    ///
-    ///      The high-water is what makes the floor bite. Tracked AUM alone is
-    ///      still drainable: deposit 1M, settle one large payment, withdraw
-    ///      everything, and a spot denominator collapses to ~0 while the
-    ///      numerator's payment sits in the trailing window for another 30 days
-    ///      — the same unbounded rate by a slower route. Flooring at the
-    ///      window high-water measures the numerator's payments against the
-    ///      LARGEST capital base present in the same window, so the two age out
-    ///      together and there is no interval in which one outlives the other.
-    ///
-    ///      Direction of the error, deliberately: the high-water OVER-states
-    ///      the base after a genuine withdrawal, which UNDER-states the rate,
-    ///      which moves the vault toward being redeemed EARLIER. Every
-    ///      measurement error lands on the vault's own cost side — the same
-    ///      discipline as the CS-1 coverage `min()`.
+    /// @notice THE rate denominator (T3/R15). The SEAM: every consumer reads
+    ///         this, never `trackedAum` directly, so the denominator definition
+    ///         stays in ONE place and a future change to it cannot be bypassed
+    ///         by a caller that went around it. Other workstreams call this
+    ///         function — do not inline it away.
+    /// @dev Currently the live organ-written ledger, verbatim. The 30-day AUM
+    ///      high-water floor that used to sit here was DELETED by owner ruling:
+    ///      with the ledger written by the allocator organ (which cannot be
+    ///      driven by a venue mark), venue-shortfall miscounts are ACCEPTED and
+    ///      no mark-based correction belongs anywhere in this path.
     function rateDenominator(address vault) public view returns (uint256) {
-        uint256 high = _windowAumHigh(vault);
-        uint256 current = trackedAum[vault];
-        return high > current ? high : current;
+        return trackedAum[vault];
     }
 
     /// @inheritdoc ICuratorRegistry
@@ -845,48 +871,16 @@ contract CuratorRegistry is
     // Internals — tracked-AUM ledger (T3 / R15)
     // =================================================================
 
-    /// @dev The SINGLE writer of `trackedAum`. Both public entrypoints funnel
-    ///      through here so the exposed-total, the high-water stamp and the
-    ///      bucket refresh can never be updated out of step with the ledger.
+    /// @dev The SINGLE writer of `trackedAum`. Both allocator entrypoints funnel
+    ///      through here so the exposed-total and the bucket refresh can never
+    ///      be updated out of step with the ledger.
     function _writeTrackedAum(address vault, uint256 next) internal {
         // Maintain the exposed-AUM running total (G4 discovery denominator).
         if (redemptionExposed[vault]) {
             _totalExposedAum = _totalExposedAum - trackedAum[vault] + next;
         }
         trackedAum[vault] = next;
-        _stampAumHigh(vault, next);
         _recomputeBucket(vault);
-    }
-
-    /// @dev Records `level` into today's high-water slot. A slot whose tag is
-    ///      stale is reset to `level` first (the same aging discipline as the
-    ///      payment ring), so days outside the window drop out naturally. Note
-    ///      a reset does NOT lose an older-but-still-live peak: `_windowAumHigh`
-    ///      maxes across every live slot.
-    function _stampAumHigh(address vault, uint256 level) internal {
-        uint256 day = block.timestamp / SLOT_DURATION_S;
-        uint256 idx = day % AUM_SLOTS;
-        if (_aumSlotDay[vault][idx] != day) {
-            _aumSlotDay[vault][idx] = uint64(day);
-            _aumSlotHigh[vault][idx] = level;
-        } else if (level > _aumSlotHigh[vault][idx]) {
-            _aumSlotHigh[vault][idx] = level;
-        }
-    }
-
-    /// @dev Max tracked AUM over the live window, or 0 when the vault has not
-    ///      moved capital for a full window (in which case `rateDenominator`
-    ///      falls back to the live ledger — correct, since a dormant vault's
-    ///      current balance IS its capital base).
-    function _windowAumHigh(address vault) internal view returns (uint256 high) {
-        uint256 day = block.timestamp / SLOT_DURATION_S;
-        uint256 minDay = day + 1 >= AUM_SLOTS ? day + 1 - AUM_SLOTS : 0;
-        uint64[AUM_SLOTS] storage days_ = _aumSlotDay[vault];
-        uint256[AUM_SLOTS] storage highs = _aumSlotHigh[vault];
-        for (uint256 i = 0; i < AUM_SLOTS; i++) {
-            uint256 d = days_[i];
-            if (d >= minDay && d <= day && highs[i] > high) high = highs[i];
-        }
     }
 
     // =================================================================

@@ -5,6 +5,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {RealWiringFixture} from "./RealWiringFixture.sol";
 import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
+import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
@@ -24,12 +25,19 @@ import {MembraneConstants} from "../contracts/lib/Constants.sol";
 ///         `NotAuthorized` allowlist gate (RevenueDistributor.sol:486), which
 ///         the mock does not have at all.
 ///
-///         Wiring mirrors `DeployFullSystem.s.sol:787-793`:
-///           curatorRegistry.initialize(revdist, curatorFactory, redemptionEngine)
+///         Wiring mirrors `DeployFullSystem.s.sol` `_wireCurator`:
+///           allocator = new CuratorAllocator(curatorRegistry)
+///           curatorRegistry.initialize(revdist, curatorFactory, redemptionEngine, allocator)
 ///           revdist.setRevenueSource(curatorRegistry, true)
 ///           transmuter.setCuratorRegistry(curatorRegistry)
 contract RealCuratorRevenueWiringTest is RealWiringFixture {
     CuratorRegistry internal registry;
+    /// @dev The tracked-AUM organ. This suite never routes capital, but the
+    ///      registry REQUIRES a non-zero allocator at `initialize`, and the
+    ///      point of this file is to mirror the deploy script's wiring exactly —
+    ///      so it deploys the real contract rather than passing a placeholder
+    ///      address the script would never produce.
+    CuratorAllocator internal allocator;
     CuratorVaultFactory internal curatorFactory;
     RedemptionEngine internal redemptionEngine;
     CuratorVault internal vault;
@@ -70,9 +78,17 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         // Real RedemptionEngine (DeployFullSystem.s.sol:785 uses the
         // Transmuter's paired asset as the served asset).
         redemptionEngine = new RedemptionEngine(address(registry), address(cdt), address(usdc));
+        // T3/R15: the tracked-AUM organ, deployed against the registry BEFORE
+        // initialize (the script's order — neither side has a setter).
+        allocator = new CuratorAllocator(registry);
 
         vm.startPrank(OWNER);
-        registry.initialize(address(revdist), address(curatorFactory), address(redemptionEngine)); // :787
+        registry.initialize(
+            address(revdist),
+            address(curatorFactory),
+            address(redemptionEngine),
+            address(allocator)
+        );
         revdist.setRevenueSource(address(registry), true); // :790
         // Mirror DeployFullSystem._wireCurator: attribute slash revenue under the
         // served-asset denom (USDC == Transmuter.paired_asset_denom), NOT "CDT".
@@ -196,9 +212,15 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
             bufferTargetWad: 1e17
         });
         address v2 = curatorFactory.createCuratorVault(p, bytes32(uint256(2)));
+        CuratorAllocator orphanAllocator = new CuratorAllocator(orphan);
 
         vm.startPrank(OWNER);
-        orphan.initialize(address(revdist), address(curatorFactory), address(redemptionEngine));
+        orphan.initialize(
+            address(revdist),
+            address(curatorFactory),
+            address(redemptionEngine),
+            address(orphanAllocator)
+        );
         // Denom set so the slash REACHES recordRevenue — otherwise (unset denom)
         // the slash would skip attribution and succeed, and this test's whole
         // point (the allowlist gate reverting the slash) would be moot.

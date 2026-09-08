@@ -125,31 +125,37 @@ contract MockRegistry is ICuratorRegistry {
         recordCalls++;
     }
 
-    // Protocol-TRACKED AUM (T3, closes R15). The vault pushes FLOWS — a credit
-    // when principal is pulled in, a debit when it leaves — and never a level.
-    // The mock accumulates them exactly as the real registry does (clamped
-    // debit, monotone gross legs) so a test asserting on `trackedAum` measures
-    // the vault's push rather than echoing back whatever it was handed.
+    // Protocol-TRACKED AUM (T3, closes R15). The ledger is ORGAN-written: only
+    // the registry's wired `CuratorAllocator` may credit or debit it, and the
+    // amount is keyed by an explicit `vault` argument rather than `msg.sender`.
+    // The CuratorVault under test deliberately reports NOTHING here — the
+    // `_creditAum`/`_debitAum` push was deleted with the rest of the
+    // self-reporting seam — so these two entrypoints are UNREACHABLE from any
+    // vault path this file exercises. They are kept only because
+    // `ICuratorRegistry` is a concrete-implementation obligation, and they are
+    // written to mirror the real registry's arithmetic (clamped debit, monotone
+    // gross legs) so that if a future vault change ever reaches them the mock
+    // does not quietly diverge from the contract it stands in for.
     mapping(address => uint256) public trackedAum;
     mapping(address => uint256) public trackedInflow;
     mapping(address => uint256) public trackedOutflow;
 
-    function creditAum(uint256 amount) external override {
+    function creditAum(address vault, uint256 amount) external override {
         require(amount != 0, "zero");
-        trackedInflow[msg.sender] += amount;
-        trackedAum[msg.sender] += amount;
+        trackedInflow[vault] += amount;
+        trackedAum[vault] += amount;
     }
 
-    function debitAum(uint256 amount) external override {
+    function debitAum(address vault, uint256 amount) external override {
         require(amount != 0, "zero");
-        uint256 current = trackedAum[msg.sender];
+        uint256 current = trackedAum[vault];
         uint256 applied = amount > current ? current : amount;
-        trackedOutflow[msg.sender] += applied;
-        trackedAum[msg.sender] = current - applied;
+        trackedOutflow[vault] += applied;
+        trackedAum[vault] = current - applied;
     }
 
-    /// @dev The ranking denominator seam. No high-water in the mock — the
-    ///      window floor is the real registry's job and is covered there.
+    /// @dev The ranking denominator seam — the live ledger verbatim, matching
+    ///      the real registry now that the 30-day high-water floor is deleted.
     function rateDenominator(address vault) external view override returns (uint256) {
         return trackedAum[vault];
     }

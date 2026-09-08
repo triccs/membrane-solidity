@@ -50,6 +50,14 @@ contract Bug08_DustAumBucketIndexBlowup is Test {
     address internal constant V1 = address(0xA011);
     address internal constant V2 = address(0xA022);
 
+    /// @dev The `CuratorAllocator` organ, stubbed as a bare EOA. Tracked AUM is
+    ///      now written ONLY by `msg.sender == curatorAllocator`, so an EOA
+    ///      exercises the whole write policy — and Bug08 is about the BUCKET
+    ///      WALK, not about how principal is routed, so a real allocator (and
+    ///      the ERC-4626 vault it would need) would add nothing this regression
+    ///      measures.
+    address internal constant ALLOCATOR = address(0xA110C);
+
     function setUp() public {
         cdt = new MembraneToken("CDT", "CDT", OWNER);
         reg = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
@@ -60,10 +68,17 @@ contract Bug08_DustAumBucketIndexBlowup is Test {
         factory.setVault(V2, true);
 
         vm.prank(OWNER);
-        reg.initialize(address(revdist), address(factory), ENGINE);
+        reg.initialize(address(revdist), address(factory), ENGINE, ALLOCATOR);
 
         reg.list(V1);
         reg.list(V2);
+    }
+
+    /// @dev Seed tracked AUM as the allocator organ — the only caller the
+    ///      registry accepts on the ledger.
+    function _credit(address vault, uint256 amount) internal {
+        vm.prank(ALLOCATOR);
+        reg.creditAum(vault, amount);
     }
 
     /// @dev Instance regression (fails on the bug, fast — pure view math, no
@@ -76,8 +91,7 @@ contract Bug08_DustAumBucketIndexBlowup is Test {
     ///      clamp. 1 wei is the smallest denominator that still produces the
     ///      runaway rate Bug08 is about.
     function test_bucketOf_dustAum_clampedToMaxBucket() public {
-        vm.prank(V1);
-        reg.creditAum(1);
+        _credit(V1, 1);
         vm.prank(V1);
         reg.recordPayment(V1, 100_000e18);
 
@@ -94,13 +108,11 @@ contract Bug08_DustAumBucketIndexBlowup is Test {
     ///      a mainnet-realistic gas budget. Pre-fix this path walks ~1e27
     ///      slots and can never complete on-chain.
     function test_registryOpsBoundedAfterDustPoisoning() public {
-        vm.prank(V1);
-        reg.creditAum(1); // dust denominator ⇒ runaway rate (see note above)
+        _credit(V1, 1); // dust denominator ⇒ runaway rate (see note above)
         vm.prank(V1);
         reg.recordPayment(V1, 100_000e18);
 
-        vm.prank(V2);
-        reg.creditAum(1_000_000e18);
+        _credit(V2, 1_000_000e18);
         uint256 gasBefore = gasleft();
         vm.prank(V2);
         reg.recordPayment(V2, 1_000e18);

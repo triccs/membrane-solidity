@@ -1,0 +1,425 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {Test} from "forge-std/Test.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+
+import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
+import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
+import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
+import {ICuratorRegistry} from "../contracts/interfaces/ICuratorRegistry.sol";
+import {Mintable, Venue, DrawSeam, RevDistSink} from "./RedemptionEngineIntegration.t.sol";
+
+// =====================================================================
+// CuratorAllocator — the routing ORGAN and the SOLE writer of the registry's
+// tracked-AUM ledger (owner ruling T3, closes R15).
+//
+// The subject here is the LEDGER-vs-MONEY correspondence, so nothing on the
+// path is mocked: a real CuratorVaultFactory mints a real CuratorVault over a
+// real ERC-4626 venue, and the real CuratorRegistry is wired to a real
+// allocator. The only stand-ins are the protocol-EXTERNAL seams (the ERC20s,
+// the venue, the Transmuter draw seam, the RevenueDistributor sink) — the same
+// boundary test/RedemptionEngineIntegration.t.sol draws, and its fixtures are
+// reused rather than re-declared so the two files cannot drift apart.
+//
+// THE PROPERTY UNDER TEST, stated once: `trackedAum` equals the principal this
+// contract routed in minus the principal it routed out, and the two numbers
+// move on the same line of the same transaction. Every test below is one way
+// of trying to pull them apart.
+// =====================================================================
+
+contract CuratorAllocatorTest is Test {
+    CuratorRegistry internal registry;
+    CuratorAllocator internal allocator;
+    CuratorVaultFactory internal factory;
+    CuratorVault internal vault;
+
+    Mintable internal cdt;
+    Mintable internal usdc;
+    Venue internal venue;
+    DrawSeam internal draw;
+    RevDistSink internal revdist;
+
+    address internal constant OWNER = address(0xA11CE);
+    address internal constant GOV = address(0xB0B);
+    address internal constant CURATOR = address(0xC0FFEE);
+    /// @dev The vault's OWN reallocation role — NOT the protocol organ.
+    address internal constant VAULT_ALLOCATOR = address(0xA110C);
+    address internal constant ENGINE = address(0xE491E);
+
+    address internal constant MINTER_A = address(0xAAA1);
+    address internal constant MINTER_B = address(0xBBB2);
+
+    uint256 internal constant TL = 1 days;
+    uint256 internal constant PRINCIPAL = 1_000e18;
+
+    function setUp() public {
+        vm.warp(30 days);
+        cdt = new Mintable("CDT");
+        usdc = new Mintable("USDC");
+        revdist = new RevDistSink();
+        draw = new DrawSeam(cdt, usdc);
+
+        factory = new CuratorVaultFactory();
+        registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
+        // Deploy order is load-bearing and is the production order: the
+        // allocator needs the registry's ADDRESS (available the instant the
+        // constructor returns) and the registry authorizes the allocator at
+        // `initialize`. Neither side has a setter, so this is the only order
+        // that resolves the mutual reference.
+        allocator = new CuratorAllocator(registry);
+        vm.startPrank(OWNER);
+        registry.initialize(address(revdist), address(factory), ENGINE, address(allocator));
+        registry.setServedAssetDenom(bytes32("USDC"));
+        vm.stopPrank();
+
+        CuratorVault.CoreParams memory p = CuratorVault.CoreParams({
+            owner: OWNER,
+            asset: address(usdc),
+            name: "cvUSDC",
+            symbol: "cvUSDC",
+            cdt: address(cdt),
+            registry: address(registry),
+            drawTracker: address(draw),
+            revenueDistributor: address(revdist),
+            timelock: TL,
+            bufferTargetWad: 0
+        });
+        vault = CuratorVault(factory.createCuratorVault(p, bytes32("alloc")));
+
+        venue = new Venue(IERC20(address(usdc)));
+        vm.startPrank(OWNER);
+        vault.setCurator(CURATOR);
+        vault.setIsAllocator(VAULT_ALLOCATOR, true);
+        vm.stopPrank();
+        vm.prank(CURATOR);
+        vault.submitCap(address(venue), 100_000_000e18);
+        vm.warp(block.timestamp + TL);
+        vault.acceptCap(address(venue));
+        address[] memory q = new address[](1);
+        q[0] = address(venue);
+        vm.prank(VAULT_ALLOCATOR);
+        vault.setSupplyQueue(q);
+
+        registry.list(address(vault));
+
+        usdc.mint(MINTER_A, 10_000_000e18);
+        usdc.mint(MINTER_B, 10_000_000e18);
+    }
+
+    // ---------------- helpers ----------------
+
+    function _allocate(address who, uint256 amount) internal returns (uint256 shares) {
+        vm.startPrank(who);
+        usdc.approve(address(allocator), amount);
+        shares = allocator.allocate(address(vault), amount);
+        vm.stopPrank();
+    }
+
+    function _unwind(address who, uint256 shares) internal returns (uint256 assets) {
+        vm.prank(who);
+        assets = allocator.unwind(address(vault), shares);
+    }
+
+    /// @dev Book venue profit without routing anything: a donation the venue
+    ///      marks as its own. This is the P&L that must reach the MINTER and
+    ///      must NOT reach the LEDGER.
+    function _accrueVenueYield(uint256 amount) internal {
+        usdc.mint(address(this), amount);
+        usdc.approve(address(venue), amount);
+        venue.accrueYield(amount);
+    }
+
+    // ================================================================
+    // allocate — the credit is the money, and only the money
+    // ================================================================
+
+    /// @notice `allocate` credits EXACTLY what it routed. Not the vault's
+    ///         resulting `totalAssets()`, not the shares it received priced back
+    ///         into assets — the ERC-20 amount that actually landed here. The
+    ///         whole organ rule reduces to this line.
+    function test_Allocate_CreditsExactlyTheRoutedAmount() public {
+        uint256 aBefore = usdc.balanceOf(MINTER_A);
+
+        uint256 shares = _allocate(MINTER_A, PRINCIPAL);
+
+        assertGt(shares, 0, "allocation minted shares");
+        assertEq(usdc.balanceOf(MINTER_A), aBefore - PRINCIPAL, "minter paid the principal");
+
+        assertEq(registry.trackedAum(address(vault)), PRINCIPAL, "credited exactly the routed amount");
+        assertEq(registry.trackedInflow(address(vault)), PRINCIPAL, "gross inflow == routed");
+        assertEq(registry.trackedOutflow(address(vault)), 0, "nothing routed out");
+        assertEq(
+            registry.rateDenominator(address(vault)),
+            PRINCIPAL,
+            "the published denominator seam agrees with the ledger"
+        );
+
+        // Custody: the ORGAN holds the shares (CuratorVault shares are
+        // non-transferable, so it cannot mint them to the minter or receive
+        // them afterwards) and books the minter's claim itself.
+        assertEq(vault.balanceOf(address(allocator)), shares, "organ custodies the shares");
+        assertEq(vault.balanceOf(MINTER_A), 0, "minter holds no vault shares");
+        assertEq(allocator.shareOf(MINTER_A, address(vault)), shares, "claim booked");
+        assertEq(allocator.totalShareOf(address(vault)), shares, "aggregate agrees");
+        assertEq(allocator.principalOf(MINTER_A, address(vault)), PRINCIPAL, "principal booked");
+    }
+
+    /// @notice The ledger sums routed principal across minters — the registry
+    ///         tracks the VAULT, the allocator tracks WHO.
+    function test_Allocate_TwoMintersSumIntoOneVaultLedger() public {
+        _allocate(MINTER_A, PRINCIPAL);
+        _allocate(MINTER_B, 400e18);
+
+        assertEq(registry.trackedAum(address(vault)), PRINCIPAL + 400e18, "ledger is the sum");
+        assertEq(allocator.principalOf(MINTER_A, address(vault)), PRINCIPAL, "A's book");
+        assertEq(allocator.principalOf(MINTER_B, address(vault)), 400e18, "B's book");
+        assertEq(
+            allocator.totalShareOf(address(vault)),
+            vault.balanceOf(address(allocator)),
+            "aggregate share book matches real custody"
+        );
+    }
+
+    function test_Allocate_RejectsUnlistedVault() public {
+        CuratorVault.CoreParams memory p = CuratorVault.CoreParams({
+            owner: OWNER,
+            asset: address(usdc),
+            name: "cvUSDC2",
+            symbol: "cvUSDC2",
+            cdt: address(cdt),
+            registry: address(registry),
+            drawTracker: address(draw),
+            revenueDistributor: address(revdist),
+            timelock: TL,
+            bufferTargetWad: 0
+        });
+        CuratorVault unlisted = CuratorVault(factory.createCuratorVault(p, bytes32("nope")));
+
+        vm.startPrank(MINTER_A);
+        usdc.approve(address(allocator), PRINCIPAL);
+        vm.expectRevert(
+            abi.encodeWithSelector(CuratorAllocator.VaultNotListed.selector, address(unlisted))
+        );
+        allocator.allocate(address(unlisted), PRINCIPAL);
+        vm.stopPrank();
+    }
+
+    function test_Allocate_RejectsZeroAmount() public {
+        vm.prank(MINTER_A);
+        vm.expectRevert(CuratorAllocator.ZeroAmount.selector);
+        allocator.allocate(address(vault), 0);
+    }
+
+    // ================================================================
+    // unwind — the debit is PRINCIPAL, pro-rata, floored
+    // ================================================================
+
+    /// @notice A partial unwind debits the caller's routed principal pro-rata
+    ///         over the caller's OWN book, floored. The floor direction is
+    ///         asserted explicitly (never MORE than the true share) because it
+    ///         is the safety property: an over-debit shrinks the denominator,
+    ///         which RAISES `realizedRate` and moves the vault LATER in the
+    ///         redemption ladder — the R15 direction, re-entered from the debit
+    ///         side.
+    function test_Unwind_DebitsPrincipalProRata() public {
+        uint256 shares = _allocate(MINTER_A, PRINCIPAL);
+
+        uint256 quarter = shares / 4;
+        _unwind(MINTER_A, quarter);
+
+        uint256 debited = PRINCIPAL - allocator.principalOf(MINTER_A, address(vault));
+
+        assertLe(debited, PRINCIPAL / 4, "pro-rata debit is FLOORED, never rounded up");
+        assertGe(debited, PRINCIPAL / 4 - 4, "and is the true share to within rounding dust");
+
+        assertEq(registry.trackedAum(address(vault)), PRINCIPAL - debited, "ledger followed the debit");
+        assertEq(registry.trackedOutflow(address(vault)), debited, "gross outflow == debited");
+        assertEq(
+            registry.trackedAum(address(vault)),
+            allocator.principalOf(MINTER_A, address(vault)),
+            "ledger mirrors the organ's principal book exactly"
+        );
+
+        // Shares moved with the principal.
+        assertEq(allocator.shareOf(MINTER_A, address(vault)), shares - quarter, "claim reduced");
+        assertEq(allocator.totalShareOf(address(vault)), shares - quarter, "aggregate reduced");
+        assertEq(vault.balanceOf(address(allocator)), shares - quarter, "real custody reduced");
+    }
+
+    /// @notice A FULL unwind zeroes the ledger — exactly, not approximately.
+    ///         `unwind` special-cases `shares == held` to debit the entire
+    ///         remaining principal precisely so accumulated floor-dust from
+    ///         earlier partial exits cannot survive a complete exit and strand a
+    ///         permanent phantom denominator. A vault holding a wei of phantom
+    ///         AUM would keep a nonzero denominator and therefore keep a rate
+    ///         after all its capital had left, which is the R15 shape.
+    function test_Unwind_FullExitZeroesTrackedAum() public {
+        uint256 shares = _allocate(MINTER_A, PRINCIPAL);
+
+        // Three awkward partial exits first, so the floor-dust is real.
+        _unwind(MINTER_A, shares / 3);
+        _unwind(MINTER_A, shares / 7);
+        _unwind(MINTER_A, shares / 11);
+        assertGt(registry.trackedAum(address(vault)), 0, "precondition: principal still routed");
+
+        _unwind(MINTER_A, allocator.shareOf(MINTER_A, address(vault)));
+
+        assertEq(registry.trackedAum(address(vault)), 0, "full exit zeroed the ledger");
+        assertEq(allocator.principalOf(MINTER_A, address(vault)), 0, "no phantom principal left");
+        assertEq(allocator.shareOf(MINTER_A, address(vault)), 0, "no claim left");
+        assertEq(allocator.totalShareOf(address(vault)), 0, "no aggregate left");
+        assertEq(
+            registry.trackedInflow(address(vault)),
+            registry.trackedOutflow(address(vault)),
+            "gross legs reconcile at zero"
+        );
+
+        // And the R15 inversion holds at the other end: a vault with no routed
+        // capital yields NO rate, hence bucket 0, hence redeemed FIRST.
+        assertEq(registry.rateDenominator(address(vault)), 0, "denominator is zero");
+        assertEq(registry.realizedRate(address(vault)), 0, "zero denominator yields rate 0");
+        assertEq(registry.bucketOf(address(vault)), 0, "exited vault sits in bucket 0");
+    }
+
+    /// @notice THE asymmetry that makes the ledger a ledger. A profitable exit
+    ///         pays the minter MORE than they routed in, and debits the registry
+    ///         EXACTLY what they routed in — never a wei more. Debiting the
+    ///         marked exit value instead would let venue yield subtract capital
+    ///         that was never added, driving `trackedAum` below the principal
+    ///         actually routed: the R15 direction, entered through the credit
+    ///         side rather than the mark side, and with a venue mark back on the
+    ///         rate path through the redeem quote.
+    function test_Unwind_ProfitableExitDebitsPrincipalNotProceeds() public {
+        uint256 shares = _allocate(MINTER_A, PRINCIPAL);
+
+        // The venue earns. NAV rises; nothing was routed.
+        _accrueVenueYield(300e18);
+        assertGt(vault.totalAssets(), PRINCIPAL, "precondition: the book is in profit");
+        assertEq(registry.trackedAum(address(vault)), PRINCIPAL, "yield is a mark, not a flow");
+
+        uint256 before = usdc.balanceOf(MINTER_A);
+        uint256 assets = _unwind(MINTER_A, shares);
+
+        // The minter takes the profit.
+        assertGt(assets, PRINCIPAL, "profitable exit paid out more than principal");
+        assertEq(usdc.balanceOf(MINTER_A) - before, assets, "proceeds forwarded to the minter");
+
+        // The ledger takes only the principal.
+        assertEq(
+            registry.trackedOutflow(address(vault)),
+            PRINCIPAL,
+            "debited routed principal, NOT the marked proceeds"
+        );
+        assertEq(registry.trackedAum(address(vault)), 0, "ledger back to zero, not below it");
+        assertLe(
+            registry.trackedOutflow(address(vault)),
+            registry.trackedInflow(address(vault)),
+            "a profitable exit can never subtract more than was ever added"
+        );
+    }
+
+    /// @notice Venue ILLIQUIDITY does not desynchronize the ledger. Lending
+    ///         moves no principal in or out, so it must not touch tracked AUM at
+    ///         all; a partial exit taken under illiquidity must still debit
+    ///         exactly the pro-rata principal and leave the registry mirroring
+    ///         the organ's book. This is the shape the redemption slash path
+    ///         depends on — the shortfall it slashes for has to be REAL
+    ///         illiquidity measured against a denominator illiquidity cannot
+    ///         move.
+    function test_Unwind_IlliquidVenueDoesNotDesyncTheLedger() public {
+        uint256 shares = _allocate(MINTER_A, PRINCIPAL);
+
+        // The venue lends out a third — instant liquidity drops but NAV holds.
+        venue.lend(300e18);
+        assertEq(registry.trackedAum(address(vault)), PRINCIPAL, "lending moved no principal");
+
+        uint256 exitable = vault.maxWithdraw(address(allocator));
+        assertLt(exitable, PRINCIPAL, "precondition: the position is not fully liquid");
+
+        // Exit 60% — inside the surviving liquidity, so this is an honest exit
+        // under utilization rather than a forced failure.
+        uint256 partShares = (shares * 6) / 10;
+        _unwind(MINTER_A, partShares);
+        uint256 debited = PRINCIPAL - allocator.principalOf(MINTER_A, address(vault));
+        assertGt(debited, 0, "partial exit debited principal");
+        assertLe(debited, (PRINCIPAL * 6) / 10, "debit is the floored pro-rata share");
+        assertEq(
+            registry.trackedAum(address(vault)),
+            allocator.principalOf(MINTER_A, address(vault)),
+            "ledger still mirrors the organ's book under illiquidity"
+        );
+        assertLe(
+            registry.trackedOutflow(address(vault)),
+            registry.trackedInflow(address(vault)),
+            "outflow never exceeds inflow"
+        );
+    }
+
+    // ================================================================
+    // unwind — custody boundaries
+    // ================================================================
+
+    /// @notice A caller cannot unwind shares it does not have. This is the
+    ///         guard that makes `shareOf` a real claim book rather than a hint:
+    ///         MINTER_B has a live position in the same vault, so the shares
+    ///         genuinely EXIST and the allocator genuinely holds them — the
+    ///         revert has to come from the per-minter book, not from a balance
+    ///         check that would happen to pass.
+    function test_Unwind_RevertsWhenCallerLacksTheShares() public {
+        uint256 bShares = _allocate(MINTER_B, PRINCIPAL);
+        assertEq(vault.balanceOf(address(allocator)), bShares, "the organ does hold these shares");
+
+        vm.prank(MINTER_A);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                CuratorAllocator.InsufficientShares.selector, address(vault), 0, bShares
+            )
+        );
+        allocator.unwind(address(vault), bShares);
+
+        // B's position is untouched, and so is the ledger.
+        assertEq(allocator.shareOf(MINTER_B, address(vault)), bShares, "B's claim intact");
+        assertEq(registry.trackedAum(address(vault)), PRINCIPAL, "ledger untouched");
+    }
+
+    /// @notice Over-unwinding your OWN position fails the same way — the book is
+    ///         checked against the caller's balance, not merely against zero.
+    function test_Unwind_RevertsOnOverUnwindOfOwnPosition() public {
+        uint256 shares = _allocate(MINTER_A, PRINCIPAL);
+
+        vm.prank(MINTER_A);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                CuratorAllocator.InsufficientShares.selector, address(vault), shares, shares + 1
+            )
+        );
+        allocator.unwind(address(vault), shares + 1);
+    }
+
+    function test_Unwind_RejectsZeroShares() public {
+        _allocate(MINTER_A, PRINCIPAL);
+        vm.prank(MINTER_A);
+        vm.expectRevert(CuratorAllocator.ZeroAmount.selector);
+        allocator.unwind(address(vault), 0);
+    }
+
+    // ================================================================
+    // wiring
+    // ================================================================
+
+    /// @notice The organ points at exactly one registry, immutably, and that
+    ///         registry authorizes exactly this organ. A settable registry here
+    ///         would be a back door into the ledger, since the registry
+    ///         authorizes on `msg.sender == curatorAllocator`.
+    function test_Wiring_IsMutualAndImmutable() public view {
+        assertEq(address(allocator.registry()), address(registry), "organ -> registry");
+        assertEq(registry.curatorAllocator(), address(allocator), "registry -> organ");
+    }
+
+    function test_Constructor_RejectsZeroRegistry() public {
+        vm.expectRevert(CuratorAllocator.ZeroAddress.selector);
+        new CuratorAllocator(ICuratorRegistry(address(0)));
+    }
+}

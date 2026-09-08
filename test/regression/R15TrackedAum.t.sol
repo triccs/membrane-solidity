@@ -6,6 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 
 import {CuratorRegistry} from "../../contracts/CuratorRegistry.sol";
+import {CuratorAllocator} from "../../contracts/CuratorAllocator.sol";
 import {CuratorVault} from "../../contracts/vaults/CuratorVault.sol";
 import {CuratorVaultFactory} from "../../contracts/CuratorVaultFactory.sol";
 import {RedemptionEngine} from "../../contracts/RedemptionEngine.sol";
@@ -102,13 +103,24 @@ contract MarkableVenue is ERC20 {
 ///         6.2-million-fold and permanently), Cream/yUSD ($130M), Resupply
 ///         ($9.8M), Morpho PT-reUSD ($36.4M), Makina (2026-01).
 ///
-///         BOTH tests below are written ONLY against surface that exists on both
-///         sides of the fix (`realizedRate`, `bucketOf`, `MAX_BUCKET_INDEX`, and
-///         the vault's own 4626 entrypoints) — deliberately, so they compile and
-///         genuinely FAIL against the pre-fix contracts rather than failing to
-///         build. `git stash` the contract changes and they go red.
+///         The tests below assert ONLY against surface that exists on both sides
+///         of the fix (`realizedRate`, `bucketOf`, `MAX_BUCKET_INDEX`) —
+///         deliberately, so they genuinely FAIL against the pre-fix contracts
+///         rather than failing to build.
+///
+///         CAPITAL IS ROUTED THROUGH THE ORGAN, NOT DEPOSITED DIRECTLY. Tracked
+///         AUM is now written only by `CuratorAllocator`, so a bare
+///         `vault.deposit()` credits NOTHING and every test here would trivially
+///         run against a zero denominator — i.e. would stop testing R15 at all.
+///         The funding path is therefore `allocator.allocate(vault, amount)`,
+///         which is the real production path and still routes through the same
+///         `CuratorVault._deposit` into the same curator-chosen venue. The
+///         attacker's capability is unchanged: they still control
+///         `convertToAssets` on their own venue. What changed is that the number
+///         they control no longer reaches the ledger.
 contract R15TrackedAumTest is Test {
     CuratorRegistry internal registry;
+    CuratorAllocator internal allocator;
     RedemptionEngine internal engine;
     CuratorVaultFactory internal factory;
     CuratorVault internal vault;
@@ -122,7 +134,12 @@ contract R15TrackedAumTest is Test {
     address internal constant OWNER = address(0xA11CE);
     address internal constant GOV = address(0xB0B);
     address internal constant CURATOR = address(0xC0FFEE);
-    address internal constant ALLOCATOR = address(0xA110C);
+    /// @dev The vault's OWN MetaMorpho-style reallocation role (`setIsAllocator`
+    ///      / `setSupplyQueue`). Renamed from `ALLOCATOR` to keep it visibly
+    ///      distinct from the `CuratorAllocator` protocol organ above — the two
+    ///      are unrelated, and conflating them is exactly the confusion the
+    ///      organ's NatSpec warns about.
+    address internal constant VAULT_ALLOCATOR = address(0xA110C);
     address internal constant BONDER = address(0xB0FDE);
     address internal constant DEPOSITOR = address(0xD3903);
 
@@ -142,8 +159,14 @@ contract R15TrackedAumTest is Test {
         factory = new CuratorVaultFactory();
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
         engine = new RedemptionEngine(address(registry), address(cdt), address(usdc));
+        // T3/R15: the tracked-AUM ledger's SOLE writer. Deploy order is
+        // registry -> allocator -> initialize; the allocator only needs the
+        // registry's address, which exists as soon as its constructor returns.
+        allocator = new CuratorAllocator(registry);
         vm.startPrank(OWNER);
-        registry.initialize(address(revdist), address(factory), address(engine));
+        registry.initialize(
+            address(revdist), address(factory), address(engine), address(allocator)
+        );
         registry.setServedAssetDenom(bytes32("USDC"));
         vm.stopPrank();
 
@@ -164,7 +187,7 @@ contract R15TrackedAumTest is Test {
         venue = new MarkableVenue(IERC20(address(usdc)));
         vm.startPrank(OWNER);
         vault.setCurator(CURATOR);
-        vault.setIsAllocator(ALLOCATOR, true);
+        vault.setIsAllocator(VAULT_ALLOCATOR, true);
         vm.stopPrank();
         vm.prank(CURATOR);
         vault.submitCap(address(venue), 100_000_000e18);
@@ -172,7 +195,7 @@ contract R15TrackedAumTest is Test {
         vault.acceptCap(address(venue));
         address[] memory q = new address[](1);
         q[0] = address(venue);
-        vm.prank(ALLOCATOR);
+        vm.prank(VAULT_ALLOCATOR);
         vault.setSupplyQueue(q);
 
         registry.list(address(vault));
@@ -185,10 +208,19 @@ contract R15TrackedAumTest is Test {
         usdc.mint(DEPOSITOR, 10_000_000e18);
     }
 
-    function _deposit(uint256 amount) internal {
+    /// @dev Route `amount` into the vault THROUGH THE ORGAN — the only path that
+    ///      earns tracked AUM. The predecessor helper called
+    ///      `vault.deposit(amount, DEPOSITOR)` directly, which today lands the
+    ///      capital in the venue but credits the ledger NOTHING, leaving every
+    ///      test below dividing by zero and asserting nothing.
+    ///
+    ///      The allocator holds the shares (CuratorVault shares are
+    ///      non-transferable, so it must), and books DEPOSITOR's claim in its own
+    ///      `shareOf`/`principalOf`.
+    function _allocate(uint256 amount) internal {
         vm.startPrank(DEPOSITOR);
-        usdc.approve(address(vault), amount);
-        vault.deposit(amount, DEPOSITOR);
+        usdc.approve(address(allocator), amount);
+        allocator.allocate(address(vault), amount);
         vm.stopPrank();
     }
 
@@ -217,11 +249,15 @@ contract R15TrackedAumTest is Test {
     ///         and `bucketOf` pins at `MAX_BUCKET_INDEX` — the TOP of the ladder,
     ///         redeemed LAST, bought for free.
     ///
-    ///         POST-FIX: tracked AUM is flow-accumulated from the actual 1M
-    ///         deposit and never reads the venue mark, so the bucket does not
-    ///         move at all.
+    ///         POST-FIX: tracked AUM is flow-accumulated by the ALLOCATOR from
+    ///         the principal it actually routed, and never reads the venue mark,
+    ///         so the bucket does not move at all. Note the dust re-sync below
+    ///         goes through the organ too — the point is that even a fresh money
+    ///         path taken AFTER the write-down cannot import the mark, because
+    ///         what it credits is the ERC-20 the allocator just pulled, not
+    ///         anything the venue says the book is worth.
     function test_R15_VenueMarkdownCannotBuyTopOfLadder() public {
-        _deposit(PRINCIPAL);
+        _allocate(PRINCIPAL);
         _settleOneHonestPayment();
 
         uint256 honestRate = registry.realizedRate(address(vault));
@@ -233,8 +269,8 @@ contract R15TrackedAumTest is Test {
         uint256 book = venue.totalAssets();
         venue.markDown((book * 9999) / 10_000);
 
-        // Re-sync the registry through a normal money path (a dust deposit).
-        _deposit(1e18);
+        // Re-sync the registry through a normal money path (a dust allocation).
+        _allocate(1e18);
 
         assertLe(
             registry.bucketOf(address(vault)),
@@ -257,18 +293,23 @@ contract R15TrackedAumTest is Test {
     // R15-2 — exiting the capital must not manufacture a rate
     // =================================================================
 
-    /// @notice The slower route to the same place, and the reason the fix needs
-    ///         a window HIGH-WATER rather than just a flow ledger. Settled
-    ///         payments live in a 30-day trailing window. If the denominator
-    ///         were the SPOT tracked balance, a vault could pay once, withdraw
-    ///         everything, and divide a full window of payments by ~0 — the same
-    ///         unbounded rate, using only honest operations.
+    /// @notice The slower route to the same place, using only honest operations.
+    ///         Settled payments live in a 30-day trailing window. Pay once,
+    ///         then take the capital back out, and a spot denominator collapses
+    ///         while the numerator's payment sits in the window for another 30
+    ///         days — the same unbounded rate, no venue mark required.
     ///
-    ///         The fix measures the numerator's payments against the LARGEST
-    ///         capital base present in the same window, so the two age out
-    ///         together and there is no interval where one outlives the other.
+    ///         WHAT HOLDS THE LINE NOW. The 30-day AUM high-water that used to
+    ///         floor the denominator was deleted with the organ rework, so the
+    ///         defense here is the R15 INVERSION, not a floor: a full exit
+    ///         debits every wei of routed principal (`unwind` special-cases
+    ///         `shares == held` precisely so floor-dust cannot survive a
+    ///         complete exit), the denominator reaches exactly zero, and a zero
+    ///         denominator yields rate 0 — bucket 0, redeemed FIRST. Exiting the
+    ///         capital buys the WORST rung, which is the direction the whole
+    ///         defect is about.
     function test_R15_ExitCannotManufactureRate() public {
-        _deposit(PRINCIPAL);
+        _allocate(PRINCIPAL);
         _settleOneHonestPayment();
 
         uint256 honestRate = registry.realizedRate(address(vault));
@@ -277,10 +318,18 @@ contract R15TrackedAumTest is Test {
         assertLt(honestBucket, registry.MAX_BUCKET_INDEX(), "precondition: honest vault is not at the top");
 
         // Pull the capital back out. Entirely legitimate — that is the point.
-        uint256 out = vault.maxWithdraw(DEPOSITOR);
+        // The shares live on the ALLOCATOR (CuratorVault shares cannot be
+        // transferred, so the organ is the only possible holder); DEPOSITOR's
+        // claim on them is the allocator's own `shareOf` book, and `unwind` is
+        // the exit. Unwinding the WHOLE claim is the faithful translation of
+        // the predecessor's `withdraw(maxWithdraw(DEPOSITOR))`: this vault's
+        // book is fully liquid (no `lentOut`, zero buffer target), so max
+        // withdrawable IS the whole position.
+        uint256 out = vault.maxWithdraw(address(allocator));
         assertGt(out, PRINCIPAL / 2, "precondition: most of the book must be withdrawable");
+        uint256 claim = allocator.shareOf(DEPOSITOR, address(vault));
         vm.prank(DEPOSITOR);
-        vault.withdraw(out, DEPOSITOR, DEPOSITOR);
+        allocator.unwind(address(vault), claim);
 
         assertLe(
             registry.bucketOf(address(vault)),

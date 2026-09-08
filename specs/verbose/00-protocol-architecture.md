@@ -1606,29 +1606,51 @@ and are slashed on failed redemptions.
   (`docs/CURATOR-LAYER-MAPPING.md`), not forked. `settleProtocolPayment`
   force-converts the deposit-asset cut to CDT via the public `transmute()` path
   (W3, owner ruling: payment must be CDT; the conversion fee reducing the
-  recorded amount is the redemption-rank penalty). Reports protocol-TRACKED AUM
-  FLOWS to the registry (`creditAum(assets)` / `debitAum(assets)` via the
-  `ICuratorRegistryAumFlow` seam, guarded by `registry.isListed`) at every point
-  assets actually MOVE — `_deposit`, `_withdraw`, and the settled legs of
-  `settleProtocolPayment` — never at every point `totalAssets` changes.
+  recorded amount is the redemption-rank penalty). **Reports NO AUM at all** —
+  see `CuratorAllocator` below; the `_creditAum` / `_debitAum` helpers and the
+  `ICuratorRegistryAumFlow` seam were deleted.
   **AUM ledger, owner ruling T3 (2026-09-06 carry-spine risk review) — closes
-  R15.** The predecessor pushed `setAum(totalAssets())`, a LEVEL; `totalAssets`
-  sums `convertToAssets` over CURATOR-CHOSEN venues, so a venue marking itself
-  down drove the ranking denominator toward zero, and the registry's
-  `denom == 0 ⇒ denom = 1` clamp turned that into an unbounded `realizedRate` —
-  i.e. `MAX_BUCKET_INDEX`, the TOP of the redemption ladder, redeemed LAST, for
-  free. That is the `assets ÷ shares` primitive behind dTRINITY (2026-03),
-  Cream/yUSD, Resupply, Morpho PT-reUSD and Makina. Marks are now out of the
-  rate path entirely: the ledger measures principal actually routed in, net of
-  what left, and venue yield does NOT credit it. The D3 requirement it replaced
-  still holds — a deposit alone, with no admin call, is enough for
-  `RedemptionEngine._walk` to see the vault.
+  R15.** Two predecessors failed the same test. (1) `setAum(totalAssets())`, a
+  LEVEL: `totalAssets` sums `convertToAssets` over CURATOR-CHOSEN venues, so a
+  venue marking itself down drove the ranking denominator toward zero, and the
+  registry's `denom == 0 ⇒ denom = 1` clamp turned that into an unbounded
+  `realizedRate` — i.e. `MAX_BUCKET_INDEX`, the TOP of the redemption ladder,
+  redeemed LAST, for free. That is the `assets ÷ shares` primitive behind
+  dTRINITY (2026-03), Cream/yUSD, Resupply, Morpho PT-reUSD and Makina.
+  (2) Vault-reported FLOWS (`vault.creditAum(assets)`): better, since a mark can
+  no longer reach the number, but still the measured subject asserting its own
+  measurement. Both are gone. Marks are out of the rate path entirely: the
+  ledger measures principal the PROTOCOL routed in, net of what it routed out,
+  and venue yield does NOT credit it.
+- **`CuratorAllocator`** (`contracts/CuratorAllocator.sol`, PORT-ONLY N4) — THE
+  routing organ for curator-vault capital and the SOLE writer of the registry's
+  tracked-AUM ledger. `allocate(vault, amount)` pulls the vault's `asset()` from
+  the caller, deposits it, holds the shares and credits the registry IN THE SAME
+  TRANSACTION; `unwind(vault, shares)` redeems, debits the caller's routed
+  PRINCIPAL pro-rata (never the marked exit value — a profitable exit would
+  otherwise subtract more than was ever added, re-opening R15 from the credit
+  side) and forwards the proceeds. Per-minter claim book `shareOf` /
+  `principalOf` / `totalShareOf`; the organ HOLDS the shares because
+  `CuratorVault` shares are non-transferable and `_deposit`/`_withdraw` require
+  `receiver == caller`. Immutable `registry`, no owner, no setters, no upgrade
+  hook, no rescue path. Precedent: `Transmuter.drawnOf` — the Transmuter, not
+  the vault, records what the vault drew, on the line that performs the draw.
+  Unrelated to `CuratorVault.isAllocator`, the in-vault MetaMorpho reallocation
+  role.
+  **Containment rule (deliberate):** a direct EOA `deposit()` into a curator
+  vault earns that vault ZERO tracked AUM and therefore zero ranking credit.
+  Tracked AUM is a claim about PROTOCOL-ROUTED capital, not about vault size.
+  The error direction is safe: un-routed capital UNDER-states the denominator,
+  and with no routed capital `realizedRate` returns 0 (the R15 inversion) —
+  bucket 0, redeemed FIRST. Unmeasured capital gets the worst rung, never the
+  best.
   **Trust boundary, stated explicitly:** this is not trustless AUM. It moves the
-  boundary from curator-chosen VENUE MARKS to protocol-authored VAULT BYTECODE
-  (listing is factory-gated), so a curator cannot under-credit without rewriting
-  code they do not control. Both misreport directions are additionally
-  self-punishing: over-crediting or under-debiting RAISES the denominator, LOWERS
-  the rate, and moves the vault DOWN to be redeemed FIRST.
+  boundary from curator-chosen VENUE MARKS, and then from VAULT bytecode, to a
+  single ownerless protocol organ whose every credit is backed by an ERC-20
+  transfer it just performed. `shareOf` is that organ's own book — a smaller
+  boundary than "trust the vault's self-report", not no boundary. Misreport
+  directions remain self-punishing: over-crediting RAISES the denominator,
+  LOWERS the rate, and moves the vault DOWN to be redeemed FIRST.
   **Owed-protocol arrears ledger (R11, owner ruling 2026-09-06 — carry-spine
   risk review):** the settle gathers both legs from INSTANT liquidity only, so
   under engineered illiquidity the intended `declaredRate x gain` can exceed
@@ -1672,7 +1694,9 @@ and are slashed on failed redemptions.
 | factory → vault | `new CuratorVault{salt}` (CREATE2) | permissionless | HP-52 |
 | registry → factory | `IFactoryView.isFactoryVault(vault)` on `list` | — (view gate) | — |
 | vault → registry | `recordPayment(self, amt)` after `settleProtocolPayment` (arrears-first: `owedProtocol` is paid ahead of the current window's leg) | listed vault, self | HP-5/38c, R11 |
-| vault → registry | `creditAum(assets)` on `_deposit`; `debitAum(assets)` on `_withdraw`; `debitAum(actual + curatorActual)` on `settleProtocolPayment` (`ICuratorRegistryAumFlow` seam, `isListed`-guarded). FLOWS only — there is deliberately no AUM level-setter | listed vault, self | HP-5 (D3), T3/R15 |
+| minter → allocator | `allocate(vault, amount)` / `unwind(vault, shares)` — the only path that moves tracked AUM | permissionless (own book) | T3/R15 |
+| allocator → vault | `deposit(amount, self)` / `redeem(shares, self, self)` — forced by non-transferable shares + `receiver == caller` | — | T3/R15 |
+| allocator → registry | `creditAum(vault, amount)` on the routed inflow; `debitAum(vault, principal)` on the routed outflow. FLOWS only — no AUM level-setter, and the VAULT may not call these (`NotCuratorAllocator`) | `curatorAllocator` ONLY | HP-5 (D3), T3/R15 |
 | vault → registry | `declareRate` | listed vault, self | HP-5 |
 | vault → registry | `bondCurve` / `aumCap` reads | — (view) | HP-7/37c |
 | engine → registry | `slash(vault, failedAmount)` | redemption engine ONLY | HP-8 |
@@ -1683,13 +1707,20 @@ and are slashed on failed redemptions.
 | engine → vault | `serveRedemption(usdc, cdtIn, lender)` | redemption engine ONLY | HP-3 |
 
 Deploy wiring (`script/DeployFullSystem.s.sol`): registry
-`constructor(owner, gov, cdt)`; the `RedemptionEngine` is deployed in
-`_wireCurator` first, then `initialize(revdist, curatorFactory, engine)`
-(SET-ONCE — no post-init setter); `cdp.setAvoidanceRateSource(registry)`; then
+`constructor(owner, gov, cdt)`, then `new CuratorAllocator(registry)` (the
+allocator needs only the registry's ADDRESS, which exists once the constructor
+returns, so the mutual reference resolves in one pass with no setter on either
+side); the `RedemptionEngine` is deployed in `_wireCurator`, then
+`initialize(revdist, curatorFactory, engine, allocator)` (SET-ONCE — no
+post-init setter). The 4th arg is **REQUIRED non-zero**: unlike a zero
+redemption engine, which degrades one optional path, a zero allocator makes the
+ranking DENOMINATOR permanently unwritable and parks every listed vault at
+bucket 0 forever. Then `cdp.setAvoidanceRateSource(registry)` and
 `revdist.setRevenueSource(registry, true)` — **required**, or every `slash`
 reverts `NotAuthorized` on the `recordRevenue` hand-off. `_assertConformance`
-asserts the registry is initialized with the factory + revdist addresses and is
-allowlisted as a revenue source.
+asserts the registry is initialized with the factory + revdist addresses, is
+allowlisted as a revenue source, and that the registry/allocator pair points at
+each other in both directions.
 
 ### 10.3 Registry state (selected) {#curator-registry-state}
 
@@ -1699,17 +1730,31 @@ allowlisted as a revenue source.
 | `bondOf[v]` / `totalBonded` | segregated CDT bond; conservation vs held balance | HP-8 |
 | `lastRampReset[v]` | reputation clock (listing or last slash) | HP-29/37c |
 | `declaredRate[v]` / `lastDeclareTime[v]` | declared % + 7d gate | HP-5 |
-| `trackedAum[v]` | protocol-tracked net principal (flow-accumulated, never level-set); bucket weight | HP-5, T3/R15 |
+| `curatorAllocator` | the organ; SOLE writer of the AUM ledger. REQUIRED non-zero at `initialize`, no setter | T3/R15 |
+| `trackedAum[v]` | protocol-ROUTED net principal (flow-accumulated by the allocator, never level-set, never mark-derived); bucket weight | HP-5, T3/R15 |
 | `trackedInflow[v]` / `trackedOutflow[v]` | cumulative gross legs, both monotone; `inflow − outflow == trackedAum` is the ledger-conservation invariant | T3/R15 |
-| `_aumSlotDay[v]` / `_aumSlotHigh[v]` | 30-slot AUM high-water ring with its OWN day tags, deliberately independent of the payment ring (T1 will delete that ring; a numerator change must not silently unfloor the denominator) | T3/R15 |
-| `rateDenominator(v)` (view) | `max(window AUM high-water, trackedAum)` — THE rate denominator. The high-water is load-bearing: without it a vault could pay once, withdraw everything, and divide a full window of payments by ~0 | T3/R15 |
+| `rateDenominator(v)` (view) | THE rate denominator and the published SEAM — every consumer reads this, never `trackedAum` directly, so the definition lives in one place. Currently the live ledger verbatim | T3/R15 |
 | `bucketIndexOf[v]` / `inBucketSet[v]` | settled 0.5% bucket membership | HP-25 |
 | `pendingUnbond[v]` | winddown (lower cap + 7d delay) | HP-27 |
 
 Constants: `BASE_CAP = 100_000e18`, curve `20e16 → 5e16` linear over
 `RAMP_DURATION_S = 90 days`, `BUCKET_WIDTH_WAD = 5e15` (0.5%),
-`SLASH_DIVISOR = 10`, `PAYMENT_SLOTS = 30` daily ring-buffer slots,
-`AUM_SLOTS = 30` / `AUM_WINDOW_S = 30 days` for the AUM high-water ring.
+`SLASH_DIVISOR = 10`, `PAYMENT_SLOTS = 30` daily ring-buffer slots.
+
+**Deleted with the organ rework (owner ruling):** the 30-day AUM high-water ring
+(`AUM_SLOTS` / `AUM_WINDOW_S` / `_aumSlotDay` / `_aumSlotHigh` / `_stampAumHigh`
+/ `_windowAumHigh`) and the floor it put under `rateDenominator`. The floor
+existed because the ledger's writer could not be trusted — a vault reporting its
+own flows could withdraw its way to a ~0 denominator, so the denominator was
+floored behind its back. With the ledger written by an organ that must actually
+move ERC-20 to write it, venue-shortfall miscounts are ACCEPTED and no
+mark-based correction belongs anywhere in this path. **Consequence to be aware
+of:** a PARTIAL exit now shrinks the denominator while the numerator's payments
+remain in the 30-day trailing window, so it can raise `realizedRate` — the
+high-water is no longer there to prevent it. A FULL exit does not: it debits
+every wei of routed principal (`unwind` special-cases `shares == held` so
+floor-dust cannot survive), reaching denominator 0, where `realizedRate` returns
+0 — bucket 0, redeemed FIRST.
 
 ### 10.4 Invariants {#curator-invariants}
 
@@ -1730,14 +1775,16 @@ Predicates in `contracts/invariants/CuratorRegistryInvariants.sol`; runtime
 bug-to-hardening CLASS artifact for "a rate denominator can be driven below the
 capital the protocol actually observed entering." They are fuzzed as
 `invariant_*` on `test/invariants/CuratorRegistryInvariants.t.sol` (handler
-ghost state `peakAum`/`peakDay` supplies the ground truth) and run under plain
-`forge test`. The instance regression is `test/regression/R15TrackedAum.t.sol`.
+ghost counter `unauthorizedLedgerWrites` supplies the ground truth for the
+exclusivity one) and run under plain `forge test`. The instance regression is
+`test/regression/R15TrackedAum.t.sol`; the organ's own behaviour is covered in
+`test/CuratorAllocator.t.sol`.
 
 | ID | Predicate | Cost | Cross-ref |
 |---|---|---|---|
 | denominator ≥ net inflow | `rateDenominator(v) ≥ trackedInflow(v) − trackedOutflow(v)`, computed from the two independent monotone legs so a desynchronized ledger is caught here too | cheap | T3/R15 |
 | ledger conserved | `trackedInflow ≥ trackedOutflow` and `inflow − outflow == trackedAum`; a clamped debit must record only the amount APPLIED | cheap | T3/R15 |
-| window floor holds | while a peak is still inside `AUM_WINDOW_S`, no sequence of credits/debits/slashes/payments/warps drops `rateDenominator` below it | structural | T3/R15 |
+| organ exclusivity | no caller other than the wired `curatorAllocator` may move `trackedAum` — the vault, the curator and the owner are all rejected. Replaces the deleted window-floor detector; guards the same class from the authorship end rather than with a floor | structural | T3/R15 |
 | untracked earns no rank | `rateDenominator(v) == 0 ⇒ realizedRate(v) == 0 ∧ bucketOf(v) == 0` — unmeasured capital gets the WORST rung, never the best. Fails on any reintroduction of the pre-fix `denom = 1` clamp | cheap | T3/R15 |
 
 ### 10.5 Cross-cut with W1 rate machinery {#curator-w1-seam}

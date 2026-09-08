@@ -27,6 +27,7 @@ import {LtvDisco} from "../contracts/LtvDisco.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
 import {CapController} from "../contracts/CapController.sol";
 import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
+import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
 import {LqProfileRegistry} from "../contracts/LqProfileRegistry.sol";
 import {TranchePotAdapter} from "../contracts/TranchePotAdapter.sol";
@@ -254,6 +255,7 @@ contract DeployFullSystem is Script {
         Transmuter transmuter;
         CapController capController;
         CuratorRegistry curatorRegistry;
+        CuratorAllocator curatorAllocator;
         CuratorVaultFactory curatorFactory;
         DeploymentVaultFactory dvFactory;
         RedemptionEngine redemptionEngine;
@@ -508,6 +510,13 @@ contract DeployFullSystem is Script {
         // (a RuleVaultFactory IS-A CuratorVaultFactory).
         s.curatorFactory = new RuleVaultFactory(new LqBidderDeployer());
         s.curatorRegistry = new CuratorRegistry(owner, gov, IERC20(address(s.cdt)));
+        // T3/R15: the tracked-AUM ledger is written by a protocol ORGAN, never
+        // by the vault being measured. The allocator takes the registry ADDRESS
+        // (which exists the moment the constructor above returns) and the
+        // registry is wired back to it at `initialize` — so the mutual reference
+        // resolves in one pass with no post-deploy setter on either side. Deploy
+        // order is load-bearing: registry -> allocator -> registry.initialize.
+        s.curatorAllocator = new CuratorAllocator(s.curatorRegistry);
 
         // ---------- roles ----------
         // CDT: debt mints on borrow; cdp/debt/liqQueue/revdist all burn at runtime
@@ -955,8 +964,17 @@ contract DeployFullSystem is Script {
         s.redemptionEngine =
             new RedemptionEngine(address(s.curatorRegistry), address(s.cdt), served);
 
+        // T3/R15 4th arg: the CuratorAllocator, SOLE writer of the tracked-AUM
+        // ledger. REQUIRED non-zero — a zero allocator does not degrade one
+        // optional path the way a zero redemption engine does, it makes the
+        // ranking DENOMINATOR permanently unwritable and parks every listed
+        // vault at bucket 0 forever. It is deployed in `run` immediately after
+        // the registry (SET-ONCE here — the registry has no setter).
         s.curatorRegistry.initialize(
-            address(s.revdist), address(s.curatorFactory), address(s.redemptionEngine)
+            address(s.revdist),
+            address(s.curatorFactory),
+            address(s.redemptionEngine),
+            address(s.curatorAllocator)
         );
         s.revdist.setRevenueSource(address(s.curatorRegistry), true);
 
@@ -1141,6 +1159,21 @@ contract DeployFullSystem is Script {
             s.curatorRegistry.vaultFactory() == address(s.curatorFactory),
             "DEPLOY: curatorRegistry.vaultFactory != factory"
         );
+        // T3/R15: the tracked-AUM ledger must be wired to THIS allocator, and
+        // that allocator must point back at THIS registry. Both directions are
+        // checked because each alone is satisfiable by a mis-wire: a registry
+        // pointed at a foreign allocator would accept ledger writes backed by
+        // capital this system never routed, and an allocator built against a
+        // foreign registry would silently credit nothing here. Both are
+        // immutable/SET-ONCE, so a bad pair is unrecoverable post-deploy.
+        require(
+            s.curatorRegistry.curatorAllocator() == address(s.curatorAllocator),
+            "DEPLOY: curatorRegistry.curatorAllocator != allocator"
+        );
+        require(
+            address(s.curatorAllocator.registry()) == address(s.curatorRegistry),
+            "DEPLOY: curatorAllocator.registry != curatorRegistry"
+        );
         require(
             s.transmuter.curatorRegistry() == address(s.curatorRegistry),
             "DEPLOY: transmuter.curatorRegistry"
@@ -1253,6 +1286,7 @@ contract DeployFullSystem is Script {
         console2.log("CapController", address(s.capController));
         console2.log("CuratorVaultFactory", address(s.curatorFactory));
         console2.log("CuratorRegistry", address(s.curatorRegistry));
+        console2.log("CuratorAllocator", address(s.curatorAllocator));
         console2.log("DeploymentVaultFactory", address(s.dvFactory));
     }
 }

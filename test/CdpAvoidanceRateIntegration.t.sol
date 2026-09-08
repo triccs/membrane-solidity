@@ -19,9 +19,22 @@ import {CuratorRegistry, IFactoryView} from "../contracts/CuratorRegistry.sol";
 //
 // Inherits CdpTest for the full real-Cdp setUp (collateral ATOM @70% LTV,
 // oracle, debt basket, _depositAtom helper). The registry's factory gate is a
-// stand-in (irrelevant to avoidance-rate discovery — we list bare vault
-// addresses that self-report AUM/payments); the CuratorRegistry itself is the
-// REAL production contract.
+// stand-in, and so is the CuratorAllocator organ — both are irrelevant to
+// avoidance-rate discovery. The CuratorRegistry and the Cdp are the REAL
+// production contracts, which is what G8 is about.
+//
+// WHY THE ALLOCATOR IS AN EOA HERE (T3/R15). Tracked AUM is now written only by
+// `msg.sender == curatorAllocator`, so the ledger's whole write policy is
+// satisfied by any address the registry was initialized with. The REAL
+// `CuratorAllocator` would additionally require `VAULTX` to be a live ERC-4626
+// with a real deposit asset — it calls `asset()`, pulls the ERC-20, and
+// `deposit()`s. `VAULTX` is deliberately a bare code-less address (that is what
+// makes it redemption-EXPOSED and therefore a member of the discovery set), so
+// standing up a real allocator here would mean standing up a real vault, a real
+// asset and a real deposit path — none of which this test measures, all of
+// which could fail for reasons that are not the Cdp/registry seam. The
+// allocator's own routing is covered end-to-end in test/CuratorAllocator.t.sol
+// and test/RedemptionEngineIntegration.t.sol.
 // =====================================================================
 
 contract Erc20Stub is ERC20 {
@@ -51,9 +64,15 @@ contract CdpAvoidanceRateIntegrationTest is CdpTest {
     CuratorRegistry internal registry;
     FactoryStub internal factory;
 
-    // A bare "vault" address that self-reports AUM + payments to the registry
-    // to drive the avoidance rate. Exposed by default (no code => exposed).
+    // A bare "vault" address whose payments drive the avoidance rate. Exposed
+    // by default (no code => exposed). Its tracked AUM is credited BY THE
+    // ALLOCATOR, not by the vault — the vault has no write access to the
+    // ledger it is ranked by (T3/R15).
     address internal constant VAULTX = address(0xF00D01);
+
+    /// @dev The `CuratorAllocator` organ, stubbed as an EOA — see the header
+    ///      note. Sole authorized writer of the tracked-AUM ledger.
+    address internal constant ALLOCATOR = address(0xA110C);
 
     uint256 internal constant GENESIS = 1e16; // registry seed = 1%
     uint256 internal constant BASE_FALLBACK = 5e16; // Cdp baseInterestRate = 5%
@@ -67,7 +86,7 @@ contract CdpAvoidanceRateIntegrationTest is CdpTest {
         RevSink sink = new RevSink();
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
         vm.prank(OWNER);
-        registry.initialize(address(sink), address(factory), address(0xE491E));
+        registry.initialize(address(sink), address(factory), address(0xE491E), ALLOCATOR);
 
         // Wire the REAL registry as Cdp's avoidance-rate source (SET-ONCE).
         vm.prank(OWNER);
@@ -83,8 +102,10 @@ contract CdpAvoidanceRateIntegrationTest is CdpTest {
     function _driveRegistryRate(uint256 payment) internal returns (uint256) {
         if (!registry.isListed(VAULTX)) {
             registry.list(VAULTX);
-            vm.prank(VAULTX);
-            registry.creditAum(1_000e18); // discovery denominator (T3 flow ledger)
+            // Discovery denominator (T3 flow ledger). Credited as the ALLOCATOR
+            // organ — `vm.prank(VAULTX)` would now revert NotCuratorAllocator.
+            vm.prank(ALLOCATOR);
+            registry.creditAum(VAULTX, 1_000e18);
         }
         vm.prank(VAULTX);
         registry.recordPayment(VAULTX, payment);

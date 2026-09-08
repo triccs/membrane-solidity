@@ -124,10 +124,11 @@ interface ISellRouterLite {
     function sellToCdtFrom(address tokenIn, uint256 amountIn, uint256 minCdtOut) external returns (uint256);
 }
 
+/// @dev `creditAum` / `debitAum` were REMOVED from this seam: the tracked-AUM
+///      ledger is organ-written by `CuratorAllocator`, and the registry now
+///      rejects any caller that is not that organ. This vault reports nothing.
 interface ICuratorRegistryLite {
     function isListed(address vault) external view returns (bool);
-    function creditAum(uint256 amount) external;
-    function debitAum(uint256 amount) external;
     function declareRate(address vault, uint256 rateWad) external;
 }
 
@@ -516,7 +517,8 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         super._deposit(caller, receiver, assets, shares); // pulls CDT → vault, mints shares
         idleLedger += assets;
         _enterTranche(assets);
-        _creditAum(assets);
+        // No AUM reporting — organ-written by CuratorAllocator (see the note by
+        // `_listed` below). A direct deposit earns this vault no tracked AUM.
     }
 
     /// @dev Exit enough tranche shares to realize `assets` CDT, deflating the
@@ -548,7 +550,7 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         }
         super._withdraw(caller, receiver, owner_, assets, shares); // burns shares, sends CDT
         idleLedger -= assets;
-        _debitAum(assets);
+        // No AUM reporting — organ-written by CuratorAllocator.
     }
 
     /// @notice Bounded to realizable liquidity: idle + the full tranche position
@@ -618,10 +620,10 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     // `pendingCollateralValue()` quotes through `sellRouter.expectedCdtFor`),
     // any of which moving toward zero drove the ranking denominator to ~0 and
     // bought the top of the redemption ladder for free. AUM is now
-    // flow-accumulated at the moment CDT actually moves — see `_creditAum` /
-    // `_debitAum` on the deposit / withdraw / composition-redeem paths. There is
-    // deliberately no crank: a permissionless level-push is exactly the shape
-    // being removed.
+    // flow-accumulated by the `CuratorAllocator` ORGAN at the moment it routes
+    // capital in or out — this vault reports nothing at all. There is
+    // deliberately no crank and no vault-side reporting: a permissionless
+    // level-push, and a self-reported flow, are both the shape being removed.
     // =================================================================
 
     /// @notice PERMISSIONLESS. Declare this vault's protocol rate to the
@@ -757,10 +759,10 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         }
         if (pairedOut > 0) IERC20(pairedTok).safeTransfer(receiver, pairedOut);
 
-        // The CDT leg is the only part of this exit denominated in the tracked
-        // ledger's unit; the paired leg is debited by the tranche exit that
-        // produced it, and double-counting it here would over-debit.
-        _debitAum(cdtOut);
+        // No AUM reporting — organ-written by CuratorAllocator. Note this path
+        // pays out in kind (CDT + paired), so it is not one the allocator can
+        // drive: an allocator-held position exits through `unwind`/`redeem`,
+        // which debits routed principal there.
 
         emit RedeemedAsComposition(_msgSender(), receiver, owner_, shares, cdtOut, pairedOut);
     }
@@ -1051,16 +1053,14 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         return registry != address(0) && ICuratorRegistryLite(registry).isListed(address(this));
     }
 
-    /// @dev Protocol-tracked AUM flows (T3/R15). Reported at the moment CDT
-    ///      actually moves, never as a mark-derived level. Skipped while
-    ///      unlisted so an un-listed instance's money paths never brick.
-    function _creditAum(uint256 amount) internal {
-        if (amount != 0 && _listed()) ICuratorRegistryLite(registry).creditAum(amount);
-    }
-
-    function _debitAum(uint256 amount) internal {
-        if (amount != 0 && _listed()) ICuratorRegistryLite(registry).debitAum(amount);
-    }
+    // Protocol-tracked AUM — NOT REPORTED HERE, DELIBERATELY. The `_creditAum`
+    // / `_debitAum` helpers were DELETED along with the older `syncAum()` crank
+    // (see the note above `syncDeclaredRate`). The ledger is written by the
+    // `CuratorAllocator` organ in the same transaction it routes capital, the
+    // same shape as `Transmuter.drawnOf`. A vault that reports its own AUM is
+    // the measured subject authoring the measurement — the exact defect class
+    // T3/R15 removes. Capital that did not enter through the allocator earns
+    // this vault no tracked AUM; that is the containment rule, not a gap.
 
     function _single(uint256 amount)
         internal
