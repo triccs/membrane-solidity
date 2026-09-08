@@ -33,6 +33,9 @@
     "IAvoidanceRateSource": [
       "CuratorRegistry"
     ],
+    "IAvoidanceRateQuote": [
+      "CuratorRegistry"
+    ],
     "IBucketRange": [
       "CuratorRegistry"
     ],
@@ -43,15 +46,16 @@
       "CapController"
     ],
     "ICarryCoverage": [
+      "CuratorVault",
       "DeploymentVault4626",
       "DeploymentVaultAaveV3",
       "DeploymentVaultUSDe",
       "DeploymentVaultYearnV2"
     ],
-    "ICdpBadDebtSink": [
+    "ICdpAccruePoke": [
       "Cdp"
     ],
-    "ICdpAccruePoke": [
+    "ICdpBadDebtSink": [
       "Cdp"
     ],
     "ICdpBlacklistExtraction": [
@@ -64,6 +68,9 @@
       "Cdp"
     ],
     "ICdpForRouter": [
+      "Cdp"
+    ],
+    "ICdpLiquidationEngine": [
       "Cdp"
     ],
     "ICdpRepay": [
@@ -95,6 +102,9 @@
     ],
     "ICollateralViews": [
       "Collateral"
+    ],
+    "ICuratorContainment": [
+      "CuratorRegistry"
     ],
     "ICuratorRegistry": [
       "CuratorRegistry"
@@ -136,6 +146,7 @@
       "Debt"
     ],
     "IDeployableVenue": [
+      "CuratorVault",
       "DeploymentVault4626",
       "DeploymentVaultAaveV3",
       "DeploymentVaultUSDe",
@@ -171,9 +182,6 @@
     "ILiqQueueView": [
       "LiqQueue"
     ],
-    "ILqRegistryViewLite": [
-      "LqProfileRegistry"
-    ],
     "ILiquidationEngine": [
       "LiquidationEngine"
     ],
@@ -200,6 +208,9 @@
     ],
     "ILqPot": [
       "TranchePotAdapter"
+    ],
+    "ILqRegistryViewLite": [
+      "LqProfileRegistry"
     ],
     "ILqSeed": [
       "LqProfileRegistry"
@@ -292,7 +303,13 @@
     "ITransmuterDrawTracker": [
       "Transmuter"
     ],
+    "IUtilizationFeeQuote": [
+      "Transmuter"
+    ],
     "ITransmuterJuniorAbsorber": [
+      "Transmuter"
+    ],
+    "ITransmuterLiquidityView": [
       "Transmuter"
     ],
     "ITransmuterPegSwap": [

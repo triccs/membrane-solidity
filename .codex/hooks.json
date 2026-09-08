@@ -1,0 +1,19 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/Users/EBmic/membrane-solidity/.claude/worktrees/gallant-euclid-90ad6d/.codex/hooks/check-spec-sync.sh'"
+          },
+          {
+            "type": "command",
+            "command": "'/Users/EBmic/membrane-solidity/.claude/worktrees/gallant-euclid-90ad6d/.codex/hooks/check-selector-conformance.sh'"
+          }
+        ]
+      }
+    ]
+  }
+}

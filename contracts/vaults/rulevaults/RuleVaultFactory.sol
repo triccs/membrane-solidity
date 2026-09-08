@@ -80,7 +80,40 @@ contract RuleVaultFactory is CuratorVaultFactory {
         external
         returns (address vault)
     {
-        vault = lqDeployer.deploy(params, salt);
+        // EIP-170: forward this call's ABI-encoded arguments to the split
+        // deployer VERBATIM. `LqBidderDeployer.deploy(Params,bytes32)` has an
+        // IDENTICAL parameter list, so `msg.data[4:]` is already a valid
+        // argument encoding for it — while `lqDeployer.deploy(params, salt)`
+        // made solc emit a full re-encoder for a `Params` struct with four
+        // dynamic members (two strings, two uint256[]) to produce a
+        // byte-identical result. Reverts are bubbled with their original data,
+        // so a failing deploy is observationally unchanged.
+        //
+        // ⚠️ THE COUPLING, and what detects a break in it. `.selector` is typed,
+        // so a RENAME cannot silently drift. What is NOT type-checked is the
+        // ARGUMENT ENCODING: this assumes `createLqBidderVault`'s parameter list
+        // and `LqBidderDeployer.deploy`'s are identical. Change either signature
+        // alone and this still COMPILES while forwarding a garbled argument
+        // block — the same arity/order-drift class the selector gate records as
+        // SC-6, and one that gate cannot see through a raw `call`.
+        // The detector is `test/RuleVaultFactory.t.sol`'s param-validation tests
+        // (`RejectsZeroCdt`, `RejectsEmptyLadder`, `RejectsLadderLengthMismatch`):
+        // they decode these params downstream, so a mis-encoding fails them.
+        // That coverage is currently incidental — if those tests are ever
+        // weakened, this forward loses its only guard.
+        //
+        // One deliberate behavioural difference: a CODE-LESS `lqDeployer` used to
+        // revert on solc's extcodesize precheck; it now reverts inside
+        // `abi.decode` on empty returndata. Both revert — only the error differs,
+        // and `lqDeployer` is a constructor immutable exercised by both deploy sims.
+        (bool ok, bytes memory ret) =
+            address(lqDeployer).call(bytes.concat(LqBidderDeployer.deploy.selector, msg.data[4:]));
+        if (!ok) {
+            assembly ("memory-safe") {
+                revert(add(ret, 0x20), mload(ret))
+            }
+        }
+        vault = abi.decode(ret, (address));
         if (vault == address(0)) revert DeployFailed();
 
         // Shared recognition set (backs `isFactoryVault`) so the registry lists it.

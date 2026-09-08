@@ -1,0 +1,434 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+
+import {RealWiringFixture} from "../RealWiringFixture.sol";
+import {CS3MockTransmuter} from "../CS3Fixture.sol";
+import {MockExternalVenue} from "../DeploymentVault/MockExternalVenue.sol";
+
+import {Cdp} from "../../contracts/Cdp.sol";
+import {CuratorRegistry} from "../../contracts/CuratorRegistry.sol";
+import {CuratorVaultFactory} from "../../contracts/CuratorVaultFactory.sol";
+import {CuratorVault} from "../../contracts/vaults/CuratorVault.sol";
+import {DeploymentVault4626} from "../../contracts/vaults/DeploymentVault4626.sol";
+import {DeploymentVaultFactory} from "../../contracts/vaults/DeploymentVaultFactory.sol";
+
+/// @notice CS-3 CONTAINMENT, end to end, under the OWNER RULING of 2026-09-07:
+///         "we are containing DVs in CVs so we don't need the LE to be able to
+///         see them any more."
+///
+///         The shape the ruling asserts:
+///
+///             borrower ──deposit──► CuratorVault ──supplyQueue──► DeploymentVault ──► external 4626
+///                │                       ▲
+///                └──registerDeploymentVenue──┘        (ONLY a CuratorVault)
+///
+///             LiquidationEngine ──recall──► CuratorVault ──_pullForWithdraw──► DeploymentVault
+///
+///         Two properties, and the test fails if either breaks:
+///
+///           (a) CONTAINMENT — a DeploymentVault CANNOT be registered on a
+///               position. `Cdp.registerDeploymentVenue` STEP 4b reverts
+///               `VenueNotCoverageEligible`, so no scarce
+///               `MAX_DEPLOYMENT_VENUES_PER_POSITION` slot is burned on a
+///               pointer that yields no coverage and the LE never walks a dead
+///               entry. `p.deployedTo[]` is CuratorVault-only.
+///
+///           (b) REACHABILITY — the capital the borrower parked BEHIND that
+///               DeploymentVault is still recalled at liquidation, through the
+///               CuratorVault acting as an ordinary ERC-4626 LP. Asserted as a
+///               real value delta out of the DeploymentVault's own position and
+///               a real drop in the position's debt, driven by the REAL
+///               `LiquidationEngine`.
+///
+///         (b) is the property the hard gate depends on. If the CV→DV leg ever
+///             stops recalling, containment stops being contained and borrower
+///             capital becomes unreachable — the same failure the abandoned
+///             soft-gate design was trying to avoid, one layer up.
+///
+/// @dev    REAL: `Cdp`, `LiquidationEngine`, `CuratorRegistry`,
+///         `CuratorVaultFactory`, `CuratorVault`, `DeploymentVaultFactory`,
+///         `DeploymentVault4626`. DOUBLES: `MockExternalVenue` (the genuinely
+///         external ERC-4626 the DV deploys into) and `CS3MockTransmuter` (the
+///         CV's `drawTracker`, stubbed so the paired→CDT usage fee is a known
+///         constant — same justification as `test/CS3Fixture.sol`).
+contract ContainmentChainRecallTest is RealWiringFixture {
+    DeploymentVaultFactory internal dvFactory;
+    DeploymentVault4626 internal dvImpl;
+    DeploymentVault4626 internal dvPaired; // the CONTAINED DeploymentVault
+    MockExternalVenue internal extVenue;
+    CuratorVaultFactory internal cvFactory;
+    CuratorRegistry internal registry;
+    CuratorVault internal cv; // the ONLY registrable venue
+    CS3MockTransmuter internal tm;
+
+    bytes32 internal constant IMPL_ID = bytes32("erc4626");
+    address internal constant SELL_WALL = address(0x50AA);
+    address internal constant REVDIST_SINK = address(0xDDDD);
+    address internal constant KEEPER = address(0x4EEE);
+    address internal constant CURATOR = address(0xC0FFEE);
+    address internal constant ALLOC = address(0xA110C);
+
+    uint256 internal constant FEE_WAD = 1e16; // 1% Transmuter usage fee
+    uint256 internal constant CV_TIMELOCK = 1 days; // CuratorVault MIN_TIMELOCK
+    uint256 internal constant DV_SEED = 10_000e18;
+    uint256 internal constant STAKE = 50_000e18; // ALICE's capital in the CV
+    /// @dev Ruling C1: a direct-to-DeploymentVault position is ALLOWED and is
+    ///      simply never coverage-eligible. ALICE takes a small one purely so
+    ///      `registerDeploymentVenue` STEP 4's PER-CALLER funds probe passes and
+    ///      the revert under test is provably STEP 4b's containment gate.
+    uint256 internal constant DIRECT_DV_STAKE = 1_000e18;
+    uint256 internal constant COLLAT = 100e18; // WETH @ $2000 = $200k
+    uint256 internal constant BORROW = 20_000e18;
+
+    function setUp() public virtual override {
+        super.setUp();
+
+        // `RealWiringFixture` constructs the engine but never initializes it,
+        // so `positionView`/`cdtToken` are unset and Steps 1 and 1.5 no-op.
+        // Point the REAL engine at the REAL Cdp.
+        vm.startPrank(OWNER);
+        engine.initialize(
+            address(0), // badDebtSink
+            address(0), // debtAuction
+            address(0), // feeExtractor
+            address(0), // liqQueue
+            address(cdp), // positionView — the REAL Cdp
+            address(0), // protocolFeeRecipient
+            address(0) // transmuterAssign
+        );
+        engine.setCdtToken(IERC20(address(cdt)));
+        vm.stopPrank();
+
+        tm = new CS3MockTransmuter(IERC20(address(usdc)), IERC20(address(cdt)), FEE_WAD);
+        extVenue = new MockExternalVenue(IERC20(address(usdc)));
+        dvImpl = new DeploymentVault4626();
+        cvFactory = new CuratorVaultFactory();
+        registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
+
+        // `liquidationEngine_` MUST be the real engine: it becomes each vault's
+        // immutable `onlyLiquidationEngine` principal.
+        dvFactory = new DeploymentVaultFactory(
+            OWNER,
+            GOV,
+            address(cdt),
+            address(usdc),
+            address(tm),
+            address(engine),
+            address(cdp),
+            SELL_WALL
+        );
+
+        vm.startPrank(OWNER);
+        registry.initialize(REVDIST_SINK, address(cvFactory), address(0));
+        dvFactory.registerImplementation(IMPL_ID, address(dvImpl));
+        dvFactory.setCuratorRegistry(address(registry));
+        cdt.mint(address(tm), 100_000_000e18); // Transmuter CDT inventory
+        usdc.mint(KEEPER, DV_SEED);
+        usdc.mint(ALICE, STAKE);
+        cdp.setDeploymentVaultFactory(address(dvFactory));
+        vm.stopPrank();
+
+        // ---- the CONTAINED DeploymentVault (usdc-denominated, matching the CV)
+        vm.startPrank(KEEPER);
+        usdc.approve(address(dvFactory), type(uint256).max);
+        dvPaired = DeploymentVault4626(
+            dvFactory.createVault(
+                IMPL_ID, address(usdc), "dvUSD", "dvUSD", abi.encode(address(extVenue)), DV_SEED
+            )
+        );
+        vm.stopPrank();
+
+        // ---- the CuratorVault: the ONLY coverage-eligible venue (C2).
+        CuratorVault.CoreParams memory p = CuratorVault.CoreParams({
+            owner: OWNER,
+            asset: address(usdc), // asset() != cdt ⇒ redemptionExposed (HP-35)
+            name: "cv",
+            symbol: "cv",
+            cdt: address(cdt),
+            registry: address(registry),
+            drawTracker: address(tm),
+            revenueDistributor: REVDIST_SINK,
+            timelock: CV_TIMELOCK,
+            bufferTargetWad: 0
+        });
+        cv = CuratorVault(payable(cvFactory.createCuratorVault(p, bytes32("chain"))));
+        registry.list(address(cv));
+
+        vm.startPrank(OWNER);
+        dvFactory.registerCanonicalCoverageVault(address(cv));
+        // ONE wire (owner ruling 2026-09-07): `onlyLiquidationEngine` derives
+        // live from `Cdp.liquidationEngine()`, so there is no engine address to
+        // supply and no ordering to get wrong.
+        cv.setCdpContract(address(cdp));
+        cv.setCurator(CURATOR);
+        cv.setIsAllocator(ALLOC, true);
+        vm.stopPrank();
+
+        // ---- wire the DV in as the CV's single venue. `_setCap` appends to
+        //      `withdrawQueue`, so one call arms both the recall and the
+        //      valuation walk.
+        vm.prank(CURATOR);
+        cv.submitCap(address(dvPaired), 1_000_000e18); // a raise ⇒ timelocked
+        skip(CV_TIMELOCK);
+        cv.acceptCap(address(dvPaired)); // permissionless apply
+        address[] memory q = new address[](1);
+        q[0] = address(dvPaired);
+        vm.prank(ALLOC);
+        cv.setSupplyQueue(q);
+
+        assertTrue(dvFactory.canonicalVenue(address(cv)), "fixture: the CV is eligible");
+        assertFalse(dvFactory.canonicalVenue(address(dvPaired)), "fixture: the DV is not");
+        assertEq(cv.liquidationEngine(), address(engine), "fixture: LE derived from the Cdp");
+    }
+
+    function test_containedDeploymentVault_isUnregistrable_butStillRecalledThroughTheCuratorVault()
+        public
+    {
+        // ---- the borrower deposits into the CV, which supplies the DV, which
+        //      deploys into the external venue. Prove the chain actually formed.
+        vm.startPrank(ALICE);
+        usdc.approve(address(cv), STAKE);
+        cv.deposit(STAKE, ALICE);
+        vm.stopPrank();
+
+        uint256 dvSharesHeldByCv = dvPaired.balanceOf(address(cv));
+        assertGt(dvSharesHeldByCv, 0, "the CuratorVault holds a DeploymentVault position");
+        assertGt(
+            dvPaired.convertToAssets(dvSharesHeldByCv), 0, "and that position is worth something"
+        );
+        assertGt(cv.coverageOf(ALICE), 0, "the borrower's coverage sits behind that chain");
+
+        uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
+
+        // ================================================================
+        // (a) CONTAINMENT — the DeploymentVault is UNREGISTRABLE.
+        // ================================================================
+        // STEP 4's funds probe is PER-CALLER — `retrievableCdt(msg.sender)`,
+        // Cdp.sol:2675-2679 — and under containment the DV shares are held by
+        // the CuratorVault, not by ALICE. So without a direct position of her
+        // own she would trip `VenueHasNoFunds` and the test would prove the
+        // FUNDS gate rather than the CONTAINMENT gate. Ruling C1 explicitly
+        // ALLOWS a direct-to-DeploymentVault deposit ("allowed but never
+        // coverage-eligible"), so give her one: STEP 4 then passes on real
+        // funds and the revert below is unambiguously STEP 4b.
+        vm.prank(OWNER);
+        usdc.mint(ALICE, DIRECT_DV_STAKE);
+        vm.startPrank(ALICE);
+        usdc.approve(address(dvPaired), DIRECT_DV_STAKE);
+        dvPaired.deposit(DIRECT_DV_STAKE, ALICE);
+        vm.stopPrank();
+        assertGt(
+            dvPaired.retrievableCdt(ALICE), 0, "STEP 4's funds probe must PASS for this to be C1"
+        );
+
+        vm.prank(ALICE);
+        vm.expectRevert(
+            abi.encodeWithSelector(Cdp.VenueNotCoverageEligible.selector, address(dvPaired))
+        );
+        cdp.registerDeploymentVenue(pid, address(dvPaired), STAKE);
+        assertEq(cdp.deployedToLength(pid), 0, "no DV pointer burns a position slot");
+
+        // The CuratorVault, and only the CuratorVault, registers.
+        vm.prank(ALICE);
+        cdp.registerDeploymentVenue(pid, address(cv), STAKE);
+        assertEq(cdp.deployedToLength(pid), 1, "the CV is the sole recall pointer");
+        Cdp.DeploymentVenue[] memory list = cdp.getDeployedTo(pid);
+        assertEq(list[0].venue, address(cv), "and it is the CuratorVault");
+        assertEq(cdp.venueCoverageClaimedBy(ALICE, address(cv)), pid, "stamped");
+        assertGt(cdp.positionCoverage(pid), 0, "and it actually covers");
+
+        // ================================================================
+        // (b) REACHABILITY — the LE recalls Cdp → CV → DV.
+        // ================================================================
+        (uint256 debtBefore,,) = cdp.positionDebt(pid, ALICE);
+        assertGt(debtBefore, 0, "there is debt for a recall to offset");
+
+        // The CV holds no idle: `_deposit` pushed everything down the supply
+        // queue. So any CDT the LE receives MUST have come back up through the
+        // DeploymentVault.
+        assertEq(cv.idleLedger(), 0, "no idle shortcut: the recall must reach the DV");
+        uint256 dvSharesBefore = dvPaired.balanceOf(address(cv));
+        uint256 extVenueUsdcBefore = usdc.balanceOf(address(extVenue));
+        uint256 aliceCvSharesBefore = cv.balanceOf(ALICE);
+        uint256 alicePrincipalBefore = cv.depositPrincipal(ALICE);
+
+        vm.prank(KEEPER);
+        engine.liquidate(pid, ALICE);
+
+        // The DeploymentVault's own position shrank — the recall traversed
+        // BOTH hops, not just the CuratorVault's surface.
+        assertLt(
+            dvPaired.balanceOf(address(cv)),
+            dvSharesBefore,
+            "CHAIN BROKEN: the CuratorVault never pulled from its DeploymentVault"
+        );
+        assertLt(
+            usdc.balanceOf(address(extVenue)),
+            extVenueUsdcBefore,
+            "CHAIN BROKEN: value never came back out of the external venue"
+        );
+
+        // ...and landed as a real debt offset on the position.
+        (uint256 debtAfter,,) = cdp.positionDebt(pid, ALICE);
+        assertLt(debtAfter, debtBefore, "the recall offset no debt");
+
+        // ...paid for out of the borrower's own CV position, at her cost basis.
+        assertLt(cv.balanceOf(ALICE), aliceCvSharesBefore, "the borrower's CV shares were burned");
+        assertLt(cv.depositPrincipal(ALICE), alicePrincipalBefore, "and her cost basis reduced");
+
+        // Containment holds after the recall too: still exactly one pointer,
+        // still a CuratorVault.
+        assertEq(cdp.deployedToLength(pid), 1, "still one pointer");
+        assertEq(cdp.getDeployedTo(pid)[0].venue, address(cv), "still the CuratorVault");
+    }
+
+    /// @notice F3 REGRESSION, RESTATED AFTER THE OWNER RULING OF 2026-09-07.
+    ///
+    ///         The defect: `Cdp._accruePosition` stamps `coverageOf`'s answer
+    ///         into `p.coveredAtLastAccrual` UNCONDITIONALLY (`Cdp.sol:4215`)
+    ///         and `Cdp.accrue` is PERMISSIONLESS, so a gas-bounded read that
+    ///         breaks early is not a harmless under-statement — it is PERSISTED.
+    ///         An attacker who sized gas so the walk priced few or no venues
+    ///         made the protocol store `covNow ~ 0`, charging the closing window
+    ///         in full AND, through the `min(covNow, coveredAtLastAccrual)`
+    ///         clamp, the next window too. Once per window, forever, for free.
+    ///
+    ///         The FIRST fix degraded an incomplete walk to a `lastVenueTotal`
+    ///         cache. Measurement (`test/CS3CoverageGas.t.sol`) then showed that
+    ///         past THREE real DeploymentVault venues the walk NEVER completes
+    ///         inside the 150k envelope, so the "degrade" was not an edge case —
+    ///         it was the normal path, and the mark had quietly become a stale
+    ///         cache wearing an authoritative face. Owner ruling: delete the
+    ///         mark. `coverageOf` is now `depositPrincipal[user]`, one SLOAD.
+    ///
+    ///         So the property this test pins is now the STRONGER one that
+    ///         replaced the cache: coverage is GAS-INDEPENDENT. The capped read
+    ///         equals the uncapped read at any fan-out, because there is no walk
+    ///         left to starve. The `retrievableCdt` leg stays as the fixture's
+    ///         own proof that the 150k envelope really does bind a bounded walk
+    ///         here — it still has one, and it still truncates.
+    function test_F3_gasConstrainedCoverageRead_isGasIndependent() public {
+        // Spread the deposit over a SIX-venue fan-out so the
+        // `VENUE_PROBE_GAS_FLOOR` actually binds inside 150k.
+        uint256 cap = STAKE / 6;
+        vm.prank(CURATOR);
+        cv.submitCap(address(dvPaired), cap); // a LOWER cap applies immediately
+
+        address[] memory q = new address[](6);
+        q[0] = address(dvPaired);
+        for (uint256 i = 1; i < 6; i++) {
+            q[i] = address(_addDvVenue(cap));
+        }
+        vm.prank(ALLOC);
+        cv.setSupplyQueue(q);
+
+        vm.startPrank(ALICE);
+        usdc.approve(address(cv), STAKE);
+        cv.deposit(STAKE, ALICE);
+        vm.stopPrank();
+
+        uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
+        vm.prank(ALICE);
+        cdp.registerDeploymentVenue(pid, address(cv), STAKE);
+
+        uint256 principal = cv.depositPrincipal(ALICE);
+        assertGt(principal, 0, "the borrower is genuinely covered");
+        assertEq(cv.coverageOf(ALICE), principal, "coverage IS the flow ledger");
+
+        // The envelope really does bind a bounded walk at this fan-out: the
+        // liquidity probe, which still walks, visibly loses value under it.
+        uint256 retrCapped = _cappedUint(abi.encodeCall(cv.retrievableCdt, (ALICE)));
+        assertLt(
+            retrCapped,
+            cv.retrievableCdt(ALICE),
+            "fixture: the 150k envelope must actually truncate a bounded walk here"
+        );
+
+        // ...and the PERSISTED read is completely unaffected by it.
+        uint256 covCapped = _cappedUint(abi.encodeCall(cv.coverageOf, (ALICE)));
+        assertEq(covCapped, principal, "F3: a gas-starved coverage read loses NOTHING");
+        assertEq(cdp.positionCoverage(pid), principal, "and the Cdp sees the full figure");
+
+        // The economic consequence: window 1 warms the snapshot at full rate,
+        // window 2 is free. Pre-fix, a gas-starved accrue would have stamped
+        // ~0 and charged window 2 in full as well.
+        skip(30 days);
+        cdp.accrue(ALICE, _idArr(pid));
+        (uint256 d1,,) = cdp.positionDebt(pid, ALICE);
+        skip(30 days);
+        cdp.accrue(ALICE, _idArr(pid));
+        (uint256 d2,,) = cdp.positionDebt(pid, ALICE);
+        assertEq(d2, d1, "F3: the covered window accrues zero, so nothing was zero-stamped");
+    }
+
+    /// @dev Static-call `data` on the CuratorVault under exactly the envelope
+    ///      `Cdp._positionCoverage` allows (`VENUE_VIEW_GAS_LIMIT` = 150k).
+    function _cappedUint(bytes memory data) internal view returns (uint256) {
+        (bool ok, bytes memory ret) = address(cv).staticcall{gas: 150_000}(data);
+        require(ok && ret.length == 32, "capped view failed");
+        return abi.decode(ret, (uint256));
+    }
+
+    function _addDvVenue(uint256 cap) internal returns (DeploymentVault4626 d) {
+        MockExternalVenue ev = new MockExternalVenue(IERC20(address(usdc)));
+        vm.prank(OWNER);
+        usdc.mint(KEEPER, DV_SEED);
+        vm.prank(KEEPER);
+        d = DeploymentVault4626(
+            dvFactory.createVault(
+                IMPL_ID, address(usdc), "dvUSD", "dvUSD", abi.encode(address(ev)), DV_SEED
+            )
+        );
+        vm.prank(CURATOR);
+        cv.submitCap(address(d), cap);
+        skip(CV_TIMELOCK);
+        cv.acceptCap(address(d));
+    }
+
+    function _idArr(uint256 pid) internal pure returns (uint256[] memory ids) {
+        ids = new uint256[](1);
+        ids[0] = pid;
+    }
+
+    /// @notice F1 TOURNIQUET, the only property worth pinning on a push that
+    ///         board ruling T3 deletes: a hostile / reverting registry must not
+    ///         be able to fail a recall whose body already succeeded. Before the
+    ///         fix the tail's uncapped `_syncAum` bubbled straight out of
+    ///         `repayUserDebt`, and a failed recall is a 24h global ban on the
+    ///         shared coverage venue plus a deleted coverage stamp.
+    function test_F1_hostileRegistry_cannotFailTheRecall() public {
+        vm.startPrank(ALICE);
+        usdc.approve(address(cv), STAKE);
+        cv.deposit(STAKE, ALICE);
+        vm.stopPrank();
+
+        uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
+        vm.prank(ALICE);
+        cdp.registerDeploymentVenue(pid, address(cv), STAKE);
+
+        (uint256 debtBefore,,) = cdp.positionDebt(pid, ALICE);
+        uint256 dvSharesBefore = dvPaired.balanceOf(address(cv));
+
+        // Make the AUM push explode. `setAum` is the only registry call in the
+        // recall tail; everything the recall NEEDS is already done by then.
+        vm.mockCallRevert(
+            address(registry),
+            abi.encodeWithSelector(CuratorRegistry.setAum.selector),
+            "registry exploded"
+        );
+
+        vm.prank(KEEPER);
+        engine.liquidate(pid, ALICE);
+        vm.clearMockedCalls();
+
+        assertLt(dvPaired.balanceOf(address(cv)), dvSharesBefore, "the recall still traversed");
+        (uint256 debtAfter,,) = cdp.positionDebt(pid, ALICE);
+        assertLt(debtAfter, debtBefore, "the recall still offset debt");
+        assertEq(
+            cdp.globalVenueBannedUntil(address(cv)), 0, "and the CuratorVault was NOT banned"
+        );
+        assertEq(cdp.venueCoverageClaimedBy(ALICE, address(cv)), pid, "stamp survived");
+    }
+}

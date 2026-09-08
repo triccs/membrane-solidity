@@ -7,6 +7,7 @@ import {DVFixture} from "./DeploymentVault/DVFixture.sol";
 import {MockExternalVenue} from "./DeploymentVault/MockExternalVenue.sol";
 import {DeploymentVaultBase} from "../contracts/vaults/DeploymentVaultBase.sol";
 import {DeploymentVault4626} from "../contracts/vaults/DeploymentVault4626.sol";
+import {DeploymentVaultFactory} from "../contracts/vaults/DeploymentVaultFactory.sol";
 import {IDeploymentVault} from "../contracts/interfaces/IDeploymentVault.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
 
@@ -18,6 +19,19 @@ import {MembraneConstants} from "../contracts/lib/Constants.sol";
 /// @dev    Built on the CDT-vault leg of DVFixture (deposit asset == CDT, so
 ///         principal and claim are both CDT-value 1:1 — the peg-book the
 ///         Cdp-side consumer assumes).
+/// @dev Stand-in for the `CuratorRegistry` surface `canonicalVenue` consults
+///      under CS-3 containment (`isListed` + `redemptionExposed`). These are
+///      FACTORY-predicate tests: the stub isolates the factory's own
+///      conjunction logic. The end-to-end predicate over a real registry +
+///      real `CuratorVault` is `test/CS3Containment.t.sol`.
+contract CCContainmentRegistry {
+    mapping(address => bool) public isListed;
+    mapping(address => bool) public redemptionExposed;
+
+    function setListed(address v, bool ok) external { isListed[v] = ok; }
+    function setExposed(address v, bool ok) external { redemptionExposed[v] = ok; }
+}
+
 contract CarryCoverageTest is DVFixture {
     // -----------------------------------------------------------------
     // Principal ledger: deposit adds, withdraw/redeem subtracts (floored)
@@ -315,35 +329,63 @@ contract CarryCoverageTest is DVFixture {
     }
 
     // -----------------------------------------------------------------
-    // Factory canonical-target allowlist
+    // Factory coverage curation
+    //
+    // MIGRATED for CS-3 containment (docs/CS3-CONTAINMENT-DESIGN.md ruling
+    // C3): the DeploymentVault leg of `canonicalVenue` is RETIRED. The
+    // `canonicalTarget`/`vaultTargetKey` allowlist is retained as the owner's
+    // audit record of reviewed DV targets but no longer gates coverage, so the
+    // "registering a target canonicalizes the venue" assertions below are
+    // retargeted onto the surface that now carries that meaning —
+    // `registerCanonicalCoverageVault`. The intent (owner curation is
+    // retroactive in both directions, and is owner-only) is preserved, and the
+    // demotion itself is now asserted rather than assumed.
     // -----------------------------------------------------------------
+
+    /// @dev Point the factory's containment seam at a stub registry that lists
+    ///      + exposes `vault`, isolating the factory's own conjunction.
+    function _wireContainment(address vault) internal returns (CCContainmentRegistry reg) {
+        reg = new CCContainmentRegistry();
+        reg.setListed(vault, true);
+        reg.setExposed(vault, true);
+        vm.prank(OWNER);
+        factory.setCuratorRegistry(address(reg));
+    }
 
     function test_factory_registerCanonicalizesPreExistingAndNew() public {
         // vaultCdt was created in setUp (pair = erc4626 × venueCdt) BEFORE any
         // registration → not canonical yet.
         assertFalse(factory.canonicalVenue(address(vaultCdt)), "not canonical pre-registration");
 
-        // Register that pair: retroactive to the pre-existing instance.
+        // C3: registering the DV TARGET still records the audit fact, but no
+        // longer canonicalizes the venue for coverage.
         bytes memory vdCdt = abi.encode(address(venueCdt));
         vm.prank(OWNER);
         factory.registerCanonicalVenueTarget(bytes32("erc4626"), vdCdt);
-        assertTrue(factory.canonicalVenue(address(vaultCdt)), "retroactive canonicalization");
+        assertTrue(
+            factory.canonicalTarget(factory.vaultTargetKey(address(vaultCdt))),
+            "target allowlist retained as the audit record"
+        );
+        assertFalse(
+            factory.canonicalVenue(address(vaultCdt)),
+            "C3: a DeploymentVault target no longer confers coverage eligibility"
+        );
 
-        // A brand-new instance of a freshly-registered target is canonical
-        // from creation.
-        MockExternalVenue venue2 = new MockExternalVenue(IERC20(address(cdt)));
+        // The surface that DOES: owner coverage-vault curation, retroactive to
+        // a pre-existing instance exactly as the target allowlist used to be.
+        _wireContainment(address(vaultCdt));
+        assertFalse(factory.canonicalVenue(address(vaultCdt)), "allowlist leg still missing");
         vm.prank(OWNER);
-        factory.registerCanonicalVenueTarget(bytes32("erc4626"), abi.encode(address(venue2)));
-        address v2 = _createVault(address(cdt), address(venue2), "dv2");
-        assertTrue(factory.canonicalVenue(v2), "new instance canonical from creation");
+        factory.registerCanonicalCoverageVault(address(vaultCdt));
+        assertTrue(factory.canonicalVenue(address(vaultCdt)), "retroactive canonicalization");
     }
 
     function test_factory_unregisterFlipsFalse() public {
-        bytes memory vdCdt = abi.encode(address(venueCdt));
+        _wireContainment(address(vaultCdt));
         vm.startPrank(OWNER);
-        factory.registerCanonicalVenueTarget(bytes32("erc4626"), vdCdt);
+        factory.registerCanonicalCoverageVault(address(vaultCdt));
         assertTrue(factory.canonicalVenue(address(vaultCdt)));
-        factory.unregisterCanonicalVenueTarget(bytes32("erc4626"), vdCdt);
+        factory.unregisterCanonicalCoverageVault(address(vaultCdt));
         vm.stopPrank();
         assertFalse(factory.canonicalVenue(address(vaultCdt)), "unregister flips to false");
     }
@@ -352,11 +394,36 @@ contract CarryCoverageTest is DVFixture {
         address foreign = address(0xDEAD);
         assertFalse(factory.isFactoryVault(foreign), "foreign not a factory vault");
         assertFalse(factory.canonicalVenue(foreign), "foreign never canonical");
-        // Even if its (zero) target key were somehow registered, the
-        // isFactoryVault guard keeps it out.
-        vm.prank(OWNER);
+        // Even with the containment seam wired and the registry claiming the
+        // foreign address is listed + exposed, the owner allowlist leg keeps it
+        // out (C2: listing is permissionless, so it is never sufficient).
+        CCContainmentRegistry reg = new CCContainmentRegistry();
+        reg.setListed(foreign, true);
+        reg.setExposed(foreign, true);
+        vm.startPrank(OWNER);
+        factory.setCuratorRegistry(address(reg));
         factory.registerCanonicalVenueTarget(bytes32("erc4626"), abi.encode(address(venueCdt)));
-        assertFalse(factory.canonicalVenue(foreign), "still false after unrelated registration");
+        vm.stopPrank();
+        assertFalse(factory.canonicalVenue(foreign), "listed+exposed but not owner-allowlisted");
+    }
+
+    /// @dev The containment seam is SET-ONCE and the fail-safe direction of an
+    ///      unset registry is "nothing is eligible" (ruling C4).
+    function test_factory_curatorRegistryIsSetOnce_andUnsetFailsClosed() public {
+        vm.prank(OWNER);
+        factory.registerCanonicalCoverageVault(address(vaultCdt));
+        assertEq(factory.curatorRegistry(), address(0), "registry unset by default");
+        assertFalse(
+            factory.canonicalVenue(address(vaultCdt)),
+            "unset registry => nothing is eligible (fail-safe)"
+        );
+
+        CCContainmentRegistry reg = _wireContainment(address(vaultCdt));
+        assertTrue(factory.canonicalVenue(address(vaultCdt)));
+
+        vm.prank(OWNER);
+        vm.expectRevert(DeploymentVaultFactory.CuratorRegistryAlreadyWired.selector);
+        factory.setCuratorRegistry(address(reg));
     }
 
     function test_factory_curationIsOwnerOnly() public {
@@ -368,5 +435,18 @@ contract CarryCoverageTest is DVFixture {
         vm.prank(ALICE);
         vm.expectRevert();
         factory.unregisterCanonicalVenueTarget(bytes32("erc4626"), vdCdt);
+
+        // CS-3 curation surface, same discipline.
+        vm.prank(ALICE);
+        vm.expectRevert();
+        factory.registerCanonicalCoverageVault(address(vaultCdt));
+
+        vm.prank(ALICE);
+        vm.expectRevert();
+        factory.unregisterCanonicalCoverageVault(address(vaultCdt));
+
+        vm.prank(ALICE);
+        vm.expectRevert();
+        factory.setCuratorRegistry(address(0xBEEF));
     }
 }

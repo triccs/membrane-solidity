@@ -742,6 +742,116 @@ contract DeployFullSystem is Script {
             "DEPLOY: canonical carry target not registered"
         );
 
+        // ── CS-3 CONTAINMENT (docs/CS3-CONTAINMENT-DESIGN.md, board T15) ──
+        //
+        // Coverage is unclaimable unless the borrower's principal sits behind a
+        // LISTED, `redemptionExposed` CuratorVault. Capital in a bare
+        // DeploymentVault is in no listed vault, so `RedemptionEngine._walk`
+        // can never reach it, and zero-rating it would be zero-rating capital
+        // the protocol cannot test.
+        //
+        // SET-ONCE: the containment seam. While unset, `canonicalVenue` returns
+        // false for EVERYTHING (coverage globally zero, full-rate accrual) —
+        // the fail-safe direction, and deploy-fatal below so it cannot ship
+        // unset.
+        s.dvFactory.setCuratorRegistry(address(s.curatorRegistry));
+
+        // The sim needs a REDEMPTION-EXPOSED listed vault or the containment
+        // path is vacuous. The two vaults `_wireRuleVaults` lists are both
+        // CDT-denominated, and `CuratorRegistry._isRedemptionExposed` classifies
+        // `asset() == cdt` as NOT exposed — so neither of them can ever be a
+        // coverage venue. Stand up a paired-asset CuratorVault for the purpose,
+        // mirroring the canonical carry venue registered just above (mainnet
+        // coverage vaults are a pre-renounce ops step, HP-A18).
+        CuratorVault coverageVault = CuratorVault(
+            s.curatorFactory.createCuratorVault(
+                CuratorVault.CoreParams({
+                    owner: msg.sender,
+                    asset: s.pairedAsset,
+                    name: "Containment Coverage Vault",
+                    symbol: "ccvUSD",
+                    cdt: address(s.cdt),
+                    registry: address(s.curatorRegistry),
+                    drawTracker: address(s.transmuter),
+                    revenueDistributor: address(s.revdist),
+                    timelock: 1 days,
+                    bufferTargetWad: 0
+                }),
+                keccak256("CS3.containment.coverage")
+            )
+        );
+
+        // C5: this vault is registered in `Cdp.p.deployedTo[]`, which is ALSO
+        // the set the LiquidationEngine recalls from — so it must be recallable
+        // or the first liquidation bans it and releases the coverage stamp.
+        // OWNER RULING 2026-09-07: `setCdpContract` is now the SINGLE wire and
+        // carries both roles — the R4 poke target AND the authority the
+        // `onlyLiquidationEngine` gate derives from. `setLiquidationEngine` is
+        // deleted: a setter that ACCEPTS an engine address is an operator-error
+        // surface on the only path that burns a depositor's shares (HP-A19).
+        // One SET-ONCE call, no ordering constraint, nothing to mis-type.
+        coverageVault.setCdpContract(address(s.cdp));
+
+        s.curatorRegistry.list(address(coverageVault));
+        s.dvFactory.registerCanonicalCoverageVault(address(coverageVault));
+
+        // HP-A19 promises these are deploy-fatal, so they are. An unresolvable
+        // LE makes the vault un-recallable, which the LE punishes with a global
+        // ban that RELEASES the coverage stamp; an unset Cdp additionally
+        // disables the R4 poke and retro-charges a full window on every
+        // withdrawal. Both are invisible at runtime — exactly the shape
+        // 315db6e3 made fatal.
+        require(
+            coverageVault.cdpContract() == address(s.cdp),
+            "DEPLOY: coverage vault cdpContract unwired"
+        );
+        // The DERIVATION, not a stored copy: the vault reads
+        // `Cdp.liquidationEngine()` live, so this asserts the whole chain
+        // vault -> Cdp -> engine. A Cdp wired to the wrong engine is now
+        // deploy-fatal HERE too, which a stored-address assertion could not see.
+        require(
+            coverageVault.liquidationEngine() == address(s.engine),
+            "DEPLOY: coverage vault resolves the wrong LiquidationEngine"
+        );
+
+        // ── O7: containment is DEPLOY-FATAL (design doc §8; precedent is the
+        //    disco-oracle mis-wire fix, 315db6e3). A revert here exits
+        //    `forge script` non-zero and fails CI.
+        //
+        //    POSITIVE — the conjunction actually composes end to end. Asserting
+        //    the three legs separately AND the composed predicate is deliberate:
+        //    the legs localize a failure, the composition proves the seam Cdp
+        //    reads agrees with them.
+        require(
+            s.dvFactory.canonicalCoverageVault(address(coverageVault)),
+            "DEPLOY: coverage vault not on the owner allowlist"
+        );
+        require(
+            s.curatorRegistry.isListed(address(coverageVault)),
+            "DEPLOY: coverage vault not listed"
+        );
+        require(
+            s.curatorRegistry.redemptionExposed(address(coverageVault)),
+            "DEPLOY: coverage vault not redemption-exposed"
+        );
+        require(
+            s.dvFactory.canonicalVenue(address(coverageVault)),
+            "DEPLOY: containment predicate false for the coverage vault"
+        );
+
+        //    NEGATIVE — this is the assertion that catches ruling C3 being
+        //    implemented as an OR instead of an AND. `carryVenue` is a
+        //    REGISTERED CANONICAL TARGET (asserted above), which under the old
+        //    pre-containment rule was exactly what conferred coverage
+        //    eligibility. It must NOT be a coverage venue now: capital sitting
+        //    directly in a DeploymentVault-side target is in no listed vault,
+        //    so no redemption walk can reach it. If this ever passes, direct-
+        //    to-DV coverage has been silently re-admitted.
+        require(
+            !s.dvFactory.canonicalVenue(address(carryVenue)),
+            "DEPLOY: a non-CuratorVault is coverage-eligible (containment broken)"
+        );
+
         // SET-ONCE: the CDP's coverage predicate reads this factory only.
         s.cdp.setDeploymentVaultFactory(address(s.dvFactory));
     }
@@ -952,8 +1062,9 @@ contract DeployFullSystem is Script {
         // prevent.
         address served = address(s.transmuter.pairedAsset());
         require(served != address(0), "DEPLOY: transmuter.pairedAsset unwired");
-        s.redemptionEngine =
-            new RedemptionEngine(address(s.curatorRegistry), address(s.cdt), served);
+        s.redemptionEngine = new RedemptionEngine(
+            address(s.curatorRegistry), address(s.cdt), served, address(s.transmuter)
+        );
 
         s.curatorRegistry.initialize(
             address(s.revdist), address(s.curatorFactory), address(s.redemptionEngine)
@@ -1127,6 +1238,14 @@ contract DeployFullSystem is Script {
             s.redemptionEngine.servedAsset() == address(s.transmuter.pairedAsset()),
             "DEPLOY: engine.servedAsset != transmuter.pairedAsset"
         );
+        require(
+            s.redemptionEngine.transmuter() == address(s.transmuter),
+            "DEPLOY: engine.transmuter != transmuter"
+        );
+        require(
+            s.redemptionEngine.MIN_PHI_BASE_WAD() == 5e15,
+            "DEPLOY: phi base floor != 50bp"
+        );
         // G9/G11: the registry must attribute slash revenue under the SAME denom
         // the Transmuter serves the paired asset as. The transmuter exposes it
         // via the public `config` tuple; `paired_asset_denom` is the 7th member
@@ -1226,6 +1345,20 @@ contract DeployFullSystem is Script {
             s.dvFactory.implementations(bytes32("erc4626")) != address(0)
                 && s.dvFactory.implementations(bytes32("aave-v3")) != address(0),
             "DEPLOY: dvFactory missing wrapper templates"
+        );
+
+        // CS-3 containment (HP-A18, board item O7): the factory must be able to
+        // ask the registry whether a vault is listed and redemption-exposed. An
+        // unset registry is FAIL-SAFE at runtime — `canonicalVenue` returns
+        // false for everything, so every borrower pays full rate — but shipping
+        // it unset would silently make the entire carry spine dead surface, the
+        // same failure mode as the disco-oracle mis-wire (315db6e3). So it is
+        // fatal here rather than merely tested. The positive/negative
+        // containment assertions live inline in `_wireCarrySpine`, next to the
+        // wiring they check.
+        require(
+            s.dvFactory.curatorRegistry() == address(s.curatorRegistry),
+            "DEPLOY: dvFactory.curatorRegistry != curatorRegistry"
         );
     }
 

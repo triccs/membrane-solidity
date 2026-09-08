@@ -732,6 +732,22 @@ contract CuratorVaultTest is Test {
         assertGt(vault.balanceOf(ALICE), 0, "position not closed");
     }
 
+    function test_Phi_PartialFillProratesWithholdingOnActualService() public {
+        _wireEngine();
+        _deposit(ALICE, 300e18);
+        uint256 engineBefore = cdt.balanceOf(ENGINE);
+        uint256 bobBefore = usdc.balanceOf(BOB);
+        vm.startPrank(ENGINE);
+        cdt.approve(address(vault), 475e18);
+        uint256 served = vault.serveRedemption(500e18, 475e18, BOB);
+        vm.stopPrank();
+
+        assertEq(served, 300e18);
+        assertEq(usdc.balanceOf(BOB) - bobBefore, 300e18, "lender receives actual service at par");
+        assertEq(vault.bufferBalance(), 285e18, "5% phi charged on actual 300 served");
+        assertEq(engineBefore - cdt.balanceOf(ENGINE), 285e18, "engine pays vault net of proportional phi");
+    }
+
     /// @dev Exploit tripwire: a CDT drain that bypasses the buffer ledger is
     ///      detected on the next money path (held < tracked ⇒ revert).
     function test_Guard_TripsOnCdtBufferDrain() public {
