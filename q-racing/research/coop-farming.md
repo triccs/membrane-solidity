@@ -1,0 +1,112 @@
+# Co-op Farming — design memo v1 (2026-09-05, owner-delegated)
+
+Owner: "sounds like this doesn't need me" — design proceeds, owner
+reviews. Everything below is built from shipped substrate; the one
+genuinely new mechanism is flagged.
+
+## The mode
+
+Two teams (up to 4 pets each — the measured 8-car cap) on a FIELD
+world; the team with the most harvested crops at the tick limit wins.
+
+- **Plots**: extension-plane-marked cells with a race-local state
+  machine (the crate-overlay pattern, shipped): untended -> tended ->
+  ripe -> harvested. Tending and harvesting are CONTACT verbs (the P2
+  pattern — drive onto the plot; no new actions needed for v1).
+- **Timing skill**: a tended plot ripens k ticks later — the pet must
+  route AWAY and come BACK. This is a memory/routing problem on the
+  frozen movement substrate plus plot-state senses.
+- **Senses**: plot-state-ahead flags ride the world channels (the
+  verb-sense pattern, thrice-shipped: cone-crate 28-30, hurdle 31-32;
+  plots take the remaining reserved channels or realm ext bytes).
+- **Teams**: team assignment at race start; contention between
+  teammates uses the existing collision system (D14 merit or D15
+  no-contact for friendly pass-through — measure which feels right).
+
+## The genuinely new mechanism: cooperative credit
+
+Everything above reuses shipped machinery. The new thing is REWARD:
+today rewards are per-car progress-based; farming needs
+harvest-linked TEAM credit. Engine change: a race-scoped reward hook
+(plot events pay the acting car, or the whole team, or split).
+
+THE RESEARCH QUESTION (unmeasured anywhere in our record): does TD
+under team reward learn DIVISION OF LABOR (you tend north, I tend
+south), or do pets pile onto the same plots? The measured record says
+specialization is scale-free for CONTENT — whether it emerges for
+ROLES is genuinely open and is the most scientifically interesting
+question left in the game.
+
+## The gating experiment (run before any build)
+
+FarmSim (needs the plot overlay + reward hook as a sims-only engine
+branch first — the ONE build prerequisite):
+- Arm A: 2 pets, INDIVIDUAL credit (harvester gets the reward).
+- Arm B: 2 pets, TEAM credit (both get it).
+- Field: 2-lane plot rows (a natural split exists).
+- Measure: total harvests + a division-of-labor index (fraction of
+  harvests per lane per pet — 0.5/0.5 split by lane = perfect roles).
+- Prediction from the record: individual credit -> contention on the
+  nearest plots; team credit -> free-riding risk but possibly
+  emergent splitting via collision avoidance. Nobody knows — that's
+  the point.
+
+## MEASURED (2026-09-05, finding #41): the gating question is ANSWERED
+
+Team credit -> PERFECT division of labor (both reps: lane ownership,
+100% productivity, zero free-riding); individual credit is the
+fragile arm (pile-up risk). The event-reward hook shipped
+(crateReward/crateRewardTeam). BUILD ON TEAM CREDIT. Content law:
+crops must sit on the route (open-center fields harvest nothing).
+
+## v1 scope decision (proposed)
+
+Ship farming as a REALM/mode after the verb worlds: plots overlay +
+contact verbs + individual-credit scoring first (no engine reward
+surgery — score by counting each car's harvest events from the replay,
+computable off-chain/UI for casual play; on-chain team purses need
+the reward hook). The cooperative-credit experiment runs in sims
+meanwhile and informs the competitive version.
+
+## MEASURED (2026-09-06, L2 step 2b — harvest built on the tables)
+
+The mode is now BUILT on real plots (not the crate proxy): the PLOT tile
+class 0xD0 with a race-local STATE machine + LAZY ripen TIMER (untended
+-CONTACT-> tended -TIMER-> ripe -CONTACT-> harvested), the HARVEST event
+through the generic eventReward seam (TEAM payee), and the EVENT_COUNT
+win condition (team-sum HARVEST at maxTicks). See l2-rules-as-data.md
+"MEASURED (2026-09-06, L2 step 2b)" for the full shape + file:line.
+
+The #41 replication on REAL plots (test/Farm2Sim.t.sol): division of
+labor REPRODUCES — team credit gives clean role-splitting (best rep
+38/40, lane ownership, 100% specialization). Load-bearing qualitative
+result: whenever both pets are productive they own OPPOSITE lanes at
+~100% specialization; the 1-wide dead-end lane structurally forbids the
+pile-up, so the only variance is whether the second pet stays productive
+(co-training collapse, both arms). NUANCE / inversion vs the crate proxy:
+on non-blocking dead-end plots INDIVIDUAL credit is the ROBUST arm and
+TEAM is fragile — the OPPOSITE of #41. Cause is structural: #41's crates
+BLOCKED lanes (pile-up penalty made individual fragile, taught team to
+split); non-blocking plots + no FINISH_ORDER racing pressure (harvest's
+come-back rules racing out) remove the pile-up and surface team credit's
+free-rider tendency instead. The coop-credit hook itself works identically
+on real plots; field geometry decides which failure mode is live. The v1
+scope decision below (individual-credit first, no engine surgery) is thus
+SUPERSEDED: the on-chain reward hook shipped in 2a and harvest is now a
+first-class mode.
+
+## Deathmatch adjacency (owner ruling recorded)
+
+Damage model, TTK experimental, dodge/parry candidate with tradeoff
+(1-turn stun), hurdles = cover. Farming and deathmatch share the
+"race-scoped event scoring" need (harvests / hits) — one scoring
+mechanism serves both modes; design them together at build time.
+
+## OWNER RULING (2026-09-06, post-#47): DEFAULT CREDIT = INDIVIDUAL
+
+Finding #47 (geometry picks the credit failure mode) supersedes the
+#41-era "build on team credit" default: team credit's role-teaching
+did not survive open non-blocking fields (free-rider collapse), so
+the DEFAULT is INDIVIDUAL credit. Team credit remains available as
+mode config for blocking/contested geometries where #41 showed it
+shines. Creators pick; individual is the safe default.

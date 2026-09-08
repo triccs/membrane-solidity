@@ -1,0 +1,239 @@
+# Q-Racing Dev Notes — running log
+
+Living file (owner directive 2026-09-04): UI suggestions, art direction,
+product nudges, and implementation notes that arise during research/build
+sessions get APPENDED here, dated, so they survive the session. Not a
+spec — a queue. Graduate items into real specs/issues when they get built.
+
+## UI / UX queue
+
+- **Birth (budding) animation** (owner 2026-09-04): a water droplet
+  drips down from a universal sphere of energy, hits the ground as a
+  puddle, and forms into the pet. Literalism available to the artist:
+  the sphere IS the parent's frozen weights — every droplet the same
+  water; the mutation is the splash. (evolution-tree.md)
+- **Lever readouts as first-class UI** (training-levers.md, owner:
+  training must be experiments with levers, not grind):
+  - Rung-speed meter: races-to-gate on the current rung — the signal
+    that near-perfectly predicts imprint quality (finding #12). "Fast
+    rung = keeper, slow rung = re-imprint" should be READABLE at a
+    glance, e.g. a growth-rate sparkline per bud.
+  - Probe/Trial score history per bud (free to attempt, rotating
+    seeds) — the "am I a prodigy yet?" button, prominent from mid-arc.
+  - Sibling spread view: the 9 slots side-by-side with their probe
+    scores/styles so choosing which to keep is a real comparison.
+  - Teaching-style PRESETS (calm/bold/etc. bundling alpha+eps+cadence)
+    as starter UX before exposing full manual levers.
+- **Slot board**: 9 slots per world, delete-and-rebirth affordance
+  ("the sphere never runs dry" — budding unlimited, SAVING is the
+  scarce act). Rebirth should feel cheap and fast; save should feel
+  ceremonial (it's the 1.6M-gas commitment).
+- **Tree view**: the player's lineage as an actual tree; growth nodes
+  (Trial-certified, can branch) visually distinct from leaves
+  (world-conquerors — valuable racers, but the line ends there).
+  Certification state must be visible wherever budFromBud is offered.
+- **"Ghost" in fiction, "Trial" in code**: the world's certification
+  boss is presented as the Ghost in UI/story; contracts say Trial
+  (name double-booked by PocketGP GHOST_ID + GhostPack).
+- **NN policy heatmap**: `nnQRow`/`getNNBrain` are the read paths for
+  rendering a bud's policy as a per-cell heatmap (client runs the
+  forward pass per cell). Replaces the tabular Q-table viewer.
+- **L2 replay renderer SHIPPED (2026-09-06, ui/app.js)**: the replay
+  renderer now draws the L2 tile set on top of the existing P2/P3
+  (crate/hurdle/heading/fire) draws. All additive, all keyed on the
+  new tile bytes / reconstructed events, so every pre-L2 replay renders
+  byte-identical (overlays start empty, `carrying[]` all-false).
+  - **PLOT 0xD0** — 4-state harvest tile (untended dry soil / tended
+    dark furrows / ripe green crop / cut stubble). State reconstructed
+    client-side from the position stream, mirroring the engine: a car
+    ENTERING a plot cell tends (untended->tended, stamps tendTick) or
+    harvests (ripe->harvested); RIPE is DERIVED lazily at render via
+    `plotDisplayState` (tendTick + ripenTicks), exactly the engine's
+    `plotStateAt` discipline — no per-tick cell scan. Harvest fires a
+    green leaf burst.
+  - **CARRY item 0x90 / deposit 0xA0** — pickup glyph (removed from the
+    `itemAlive` overlay on pickup, crate-alive style) + a persistent
+    marked deposit pad; a carried-item marker rides above a holding car.
+    Reconstructed from the position stream + item overlay (same
+    position-changed contact gate as the engine); pickup pops, delivery
+    blooms a green ring.
+  - **RAM shoves** — impact ring + sparks when a car is displaced
+    ACROSS/AGAINST its own facing (`alongHeading` discriminator). This
+    is false-positive-proof on legacy replays: a legally-moving car
+    ALWAYS steps along `DIRS[heading]`, so a non-along-heading
+    displacement can only be an external shove — a normal convoy-follow
+    never trips it. Reads the already-displaced positions from the
+    replay; only synthesizes the FX.
+  - **Reserved classes 0x50..0xC0** (BOULDER/CONDUCTIVE/BURNING/
+    FLAMMABLE/DIGGABLE/HAZARD) — subtle per-class tint + faint glyph so
+    launch-enabled-but-unbuilt creator content is legible instead of
+    invisible black. Speed road-clamped in the tile decode to match
+    `TileTable.speed` (else their high nibble would read as a boost pad).
+  - **QUEUE — replay format gaps found while building this:**
+    1. `cfg.ripenTicks` is NOT carried in the RaceReplay event or
+       `getLastRace`, so the client hard-codes `DEFAULT_RIPEN_TICKS = 3`.
+       A plot track with a non-default ripen timer would render its
+       ripe-transition at the wrong tick (cosmetic only — the harvest
+       event itself is position-driven). Add ripenTicks (and ideally a
+       mode-flags byte: carryEnabled/ramEnabled) to the replay surface
+       if any venue ships a non-default ripen.
+    2. Carry mode is inferred from the presence of item/deposit bytes
+       and ram from the shove signature — both safe today (those bytes
+       are authored nowhere legacy; the shove signature is impossible
+       legacy) but a mode-flags byte would make it explicit.
+  - **TECH DEBT (still open)**: `demo/engine.js` (the no-wallet demo
+    twin) remains P2/P3/L2-free — its SCOPE NOTE covers P2/P3; L2
+    (plot/carry/ram/reserved) is likewise NOT ported. Safe only because
+    the demo generates its own maze bytes and never emits 0xD0/0x90/
+    0xA0/0x50..0xC0. Do NOT feed engine.js an L2 track without porting
+    QRaceEngine's plot/carry/ram semantics first.
+
+## Product notes
+
+- **TRIAL-BAR PHILOSOPHY RULED (owner 2026-09-05)**: bars sit at the
+  STRICT edge of the measured gap. Rationale (measured): branching
+  copies true parent quality (~lossless), the 3x bloodline raise-speed
+  comes only from strong parents, and lenient bars are grindable under
+  free retries (#32) — leniency compounds weakness down the whole
+  tree; strictness costs only youth re-imprints (9 slots absorb it).
+- **M5 = CHAPTER within the movement arc (owner 2026-09-05)**, with an
+  in-fiction note ("some worlds speak — teach your pet to listen") and
+  the payoff delivered later by an author-taught bonus realm. The
+  permissionless pitch: signs are the only channel authors have to
+  TEACH brains — literate lineages learn authored worlds faster
+  (danger signs, honest-sign mazes, author-painted racing lines; later
+  farming/deathmatch signage composing with hurdle-cover).
+- **THREE FOUNDERS BORN (2026-09-05, script/data/genesis-stars.json)**:
+  ladder-major (junction sprinter, 336-427 unseen), ring-major (flow
+  ace 205 venturi / 976+ ladders — a TRUE specialist), balanced
+  (moderate-everywhere 813-896 — honest versatility-over-mastery, the
+  measured profile of non-specialized broad youth; owner may bless or
+  swap this framing). Ceremony: RegisterStarters.s.sol, re-runnable.
+- **STARTERS = MAJORS (owner direction)**: the three Pokemon-style
+  starters are three measured playstyles — junction sprinter
+  (ladder-major), flow racer (ring-major, the 211-class), balanced
+  line — each fastest in different venues, propagated by branching.
+- **CAMPAIGN ORDER RULED (owner 2026-09-05)**: all movement worlds
+  first (W1 ladders, W2 venturi, long-haul bonuses), then JUMPING
+  (3rd), then SHOOTING (4th), mixed-skill gauntlet worlds LAST
+  (endgame, plateau-scored per finding #38). Sequential solo verb
+  training confirmed as the shipping structure.
+- **GENESIS RULED (owner 2026-09-05)**: owner mints starters; THREE
+  starter lines Pokemon-style — three distinct certified stars with
+  measurably different racing styles (the sibling-spread findings
+  make each line genuinely different).
+- **HURDLE = COVER (owner 2026-09-05)**: shots do NOT pass over
+  hurdles (current implementation kept) — you can hide behind them.
+  This is a deathmatch design seed: hurdles are the cover system.
+- **ONE GAME — UNIFICATION RULING (owner 2026-09-05, architectural)**:
+  the campaign is an EVOLUTION of the old model, not a parallel game.
+  Each World is a COMPLETE SYSTEM: curriculum rungs + its own DAILY
+  (fresh generator draw, earnable) + its own GHOST (wagerable — the
+  challengeGhost pattern, per-world) + its Trial. Venues are
+  individual races. PocketGP is, in retrospect, the original world —
+  its loops are what every world now has. Build consequence: per-world
+  daily + wagerable ghost land in the world layer (WorldCampaign
+  companion); no PocketGP "bridge" needed — one citizenship.
+- **VENUE ECONOMY RULED (owner 2026-09-05)**: entry fees in BYTES,
+  SET BY THE VENUE CREATOR (unless an in-story tourney); purse split
+  1st/2nd/3rd; reuse the existing wager/venue system unless something
+  genuinely needs new plumbing.
+- **DEATHMATCH RULED (owner 2026-09-05)**: DAMAGE model — shots deal
+  damage, shots-to-kill (TTK) is an experimental dial (harder-to-hit
+  => higher TTK tolerable, and vice versa; calibrate by measurement
+  like everything else). Dodge/parry is a candidate SECOND verb with a
+  mandatory tradeoff (e.g. 1-turn stun on use). Composes with hurdle
+  = cover. Design/measure sequence: hit-rate measurement first, then
+  TTK sweep, then dodge tradeoff experiment.
+- **CO-OP FARMING (owner 2026-09-05)**: delegated — design proceeds
+  without further ruling (mutable extension tiles + team scoring),
+  owner reviews the memo.
+- **JUMP-VENUE GATING (owner 2026-09-05)**: capability-flag derived
+  from certification — kind<3 provably cannot jump (no jump action);
+  kind-3 pets prove jumping by beating the jump world's Trial. The
+  Trial IS the capability proof; venues gate on certification state,
+  no DNF discovery needed.
+
+- **Render-scale customization (owner Q 2026-09-05)**: keep the LOGIC
+  grid 1-cell (collision/senses/replays/all findings are
+  cell-granular; logical growth rewrites physics for zero brain
+  benefit) and scale the RENDER layer freely — cells drawn 32-64px+,
+  pets as detailed sprites with gear/paint/animation; appearance-map +
+  paint systems are the existing customization hooks. Roguelike/
+  tactics precedent: rich characters on coarse logic cells.
+- **Verb-stacking clarity (owner Q 2026-09-05)**: NEW-verb stacking
+  works by construction (one brain drives byte-locked + shoots 5/6 +
+  jumps, verbs in separate frozen-able columns; sequential verb worlds
+  lose NOTHING). Same-verb stacking (two movement families) is the
+  open "majors" question. Combined-verbs experiment (one world teaches
+  fire+jump together, mask 0x1F0) running — decides whether the
+  campaign offers a combined Tools World or sequential W3/W4 (both end
+  at the same stacked brain).
+
+- Long-haul (10-14J) worlds certify frozen movement-certified buds
+  (finding #23) — position them as BONUS/prestige content for
+  certified lines, not as skill worlds.
+- New-family worlds (venturi/line-spread, realms, P2/P3) are the real
+  second act: frozen buds fail their Trials, and raising needs a
+  family-tuned curriculum — this difficulty is the game, and the
+  inverted-Ghost mode (post a boss, compete on curriculum design) is
+  its competitive form.
+- Genesis/launch rule: starter pets MUST be certified stock (a
+  memorizer root cannot bootstrap a tree — 0/9 frozen, 0/6 raised,
+  finding #22).
+- Trial protocol is per-world (v1.1): bar/DNF-sentinel/tick-budget set
+  at registerWorldFull; DNF sentinel must exceed the track's
+  finish-step count.
+
+## Modes groundwork (measured)
+
+- **8-pet races: feasible today** (finding #30): engine cap is already
+  n<=8, gas fits (12.6M realistic worst case vs 24M) IF tracks resolve
+  contention (staggered merges/finish rows — never 8-way single-tile
+  convergence), skill preserved under rotation (champ 42% first vs
+  12.5% random). Mode design levers on file: ~90-tick cap, D15
+  noContactTiles. VENUE CANDIDATES AUTHORED (finding #31,
+  EightPetVenueSim): GOOWEAVE + BOOSTGLIDE promote as standard 8-car
+  venues; PAIRMERGE v2 = elite tier @ maxTicks=60 (only track that
+  discriminates among trained brains, 5/12 firsts for the deeper
+  champ). Law: shared-space dud contention is the only gas hazard.
+- **HURDLE tile ruling (owner 2026-09-05)**: walls stay absolute
+  (never jumpable); jumping crosses a DISTINCT hurdle tile (0xE0) —
+  the tile scopes the BFS/progress jump edges so no existing track
+  recalculates. Verb-tile pairing: SHOOT<->crates, JUMP<->hurdles.
+- **P3 GREENLIT (owner 2026-09-04)**: action-space expansion begins.
+  Campaign roadmap: MORE than 2 worlds — World 3 = SHOOTING, World 4 =
+  JUMPING are next. Deathmatch rides the shooting action; jump has a
+  latent mechanic already measured (speed>=2 wall-jumps, gate-3 v2
+  finding). Co-op farming still rides mutable extension tiles
+  (owner-gated).
+
+## Economic notes
+
+- **FEES RULED (owner 2026-09-05)**: initial pet mint = 3 CDT; every
+  budding = 1 CDT. Trials stay free.
+
+- **Permissionless-world royalties** (owner 2026-09-04): open worlds
+  likely need a track-royalty-style flow so world upkeep/development is
+  incentivized — with the explicit caveat that if building worlds is
+  fun enough, the incentive may be unnecessary. Decide when the open
+  environment ships; the Workshop publish path is the natural hook.
+- **Mint fee on ALL pet generation** (owner 2026-09-04): every bud
+  mint carries the fee. Rationale: even though a daily is beaten once,
+  beating the World faster means you START earning its Daily sooner —
+  so speed-through-generation has real value and generation is worth
+  pricing. (Composes with the measured lever economics: rebirth is the
+  re-roll, ~50%/slot conquest at 4 lives — the mint fee prices the
+  re-roll without touching free Trials.)
+
+## Known flakes
+
+- WorldLoops.t.sol showed 6 blockhash/seed-timing-shaped failures once
+  under a full parallel suite run (2026-09-05); passes standalone and
+  on re-run. If it recurs, deflake by pinning roll targets per test.
+
+## How to use this file
+
+Append under the dated section headers above; keep provenance (owner
+ruling vs suggestion vs measured finding) on every line. When an item
+ships, strike it here with a pointer to the commit/spec.

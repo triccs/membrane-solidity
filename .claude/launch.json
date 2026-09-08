@@ -1,0 +1,59 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "solfa-tuner",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8642",
+        "--directory",
+        "/private/tmp/claude-501/-Users-EBmic-membrane-solidity/6672f985-e75c-4253-b99f-58a9093233aa/scratchpad"
+      ],
+      "port": 8642
+    },
+    {
+      "name": "p3-harness",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8643",
+        "--directory",
+        "/private/tmp/claude-501/-Users-EBmic-membrane-solidity/7142bb23-e87d-4ae7-bca4-2677ceb65b1b/scratchpad"
+      ],
+      "port": 8643
+    },
+    {
+      "name": "qracing-ui",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8933",
+        "--directory",
+        "/Users/EBmic/membrane-solidity/q-racing/ui"
+      ],
+      "port": 8933
+    },
+    {
+      "name": "membrane-app",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["-C", "/Users/EBmic/membrane-app", "dev"],
+      "port": 3005
+    },
+    {
+      "name": "qracing-demo",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8934",
+        "--directory",
+        "/Users/EBmic/membrane-solidity/q-racing"
+      ],
+      "port": 8934
+    }
+  ]
+}
