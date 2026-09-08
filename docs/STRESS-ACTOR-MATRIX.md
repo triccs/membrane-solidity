@@ -285,8 +285,10 @@ capped at ~1/e per year downward.
   `minAdaptiveRate = 0` at exactly the moment liquidity is scarcest. The wave
   analysis records the same direction and sign
   (`REDEMPTION-WAVE-FAILURE-ANALYSIS.md:308-340`): *"at the exact moment lender
-  liquidity is scarcest, the discovery mechanism reads 'the lowest bucket is
-  paying nothing' and marks the borrower rate down."*
+  liquidity is scarcest, the historical discovery mechanism read 'the lowest
+  bucket is paying nothing' and marked the borrower rate down."* Owner rulings
+  T1/T2 later deleted that trailing-decay mechanism; current discovery samples
+  the weighted cheapest 9% by declared APR.
 - **Net:** at L3, the marginal cost of new leverage falls toward zero **and** the
   cost of existing deployed leverage is already zero **and** nothing revokes
   coverage. Every price signal the borrower sees says *borrow more, stay

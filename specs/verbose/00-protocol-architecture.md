@@ -1675,15 +1675,16 @@ and are slashed on failed redemptions.
   path), CREATE2 fixes the creation bytecode, and the template audit covers each
   byte-identical instance (HP-52).
 - **`CuratorRegistry`** (`contracts/CuratorRegistry.sol`) — the economic organ:
-  listing (factory-gated), CDT bonds → AUM-cap curve, the trailing-realized
-  payment ledger with 0.5% buckets, and bond slashing. SET-ONCE wired to the
+  listing (factory-gated), CDT bonds → AUM-cap curve, exact declared-APR
+  ordering within 0.5% buckets, segmented APR allowance, and bond slashing.
+  Actual payments are cumulative observability only. SET-ONCE wired to the
   RevenueDistributor + factory + redemption engine (W3). Bond-curve /
   slash-cap / bucket-width are **code constants with no setters**
   (`specs/CAPITAL_LOSS_SURFACE.md` HP-A1/A2). Also implements
-  `IAvoidanceRateSource` (W3, HP-35b): `avoidanceRate()` returns the stored
-  AUM-weighted `realizedRate` of the lowest non-empty bucket's
-  redemption-exposed members, seeded to a 1% genesis constant, hold-last on an
-  empty discovery set.
+  `IAvoidanceRateSource` (W3, HP-35b): `avoidanceRate()` returns the stored,
+  floor-rounded tracked-AUM-weighted `declaredRate` of the cheapest 9% of
+  redemption-exposed AUM, including a partial boundary vault. It is seeded to
+  1% and holds the last valid value on a zero or inconsistent fill.
 - **`CuratorVault`** (`contracts/vaults/CuratorVault.sol`) — ERC-4626 over
   venue-address-keyed wrappers, non-transferable shares, decimals-offset
   inflation defense, net-zero reallocate, gains-only profit tracker, CDT buffer,
@@ -1699,13 +1700,13 @@ and are slashed on failed redemptions.
   arbitrary AUM level reaches the ranking path.
   **Owed-protocol arrears ledger (R11, owner ruling 2026-09-06 — carry-spine
   risk review):** the settle gathers both legs from INSTANT liquidity only, so
-  under engineered illiquidity the intended `declaredRate x gain` can exceed
-  what is gatherable. `lastSettledAssets = totalAssets()` previously advanced
-  unconditionally, marking the gain recognized and making the unpaid remainder
-  permanently uncharge­able — a curator-depositor could dodge the protocol leg
-  by draining the venue ahead of the permissionless crank, and the forgiven leg
-  understated the per-vault realized rate the carry-spine offset design reads
-  back. The shortfall now accrues to `uint256 public owedProtocol`
+  under engineered illiquidity the allowance-capped recognized protocol leg
+  can exceed what is gatherable. `lastSettledAssets = totalAssets()` previously
+  advanced unconditionally, marking the gain recognized and making the unpaid
+  remainder permanently uncharge­able — a curator-depositor could dodge the
+  protocol leg by draining the venue ahead of the permissionless crank, and the
+  forgiven leg hid an unpaid transfer from cumulative payment observability.
+  The shortfall now accrues to `uint256 public owedProtocol`
   (deposit-asset units; a bare scalar — single `asset()`, single curator, single
   sink) and is paid FIRST on the next settle, ahead of that window's protocol
   leg and ahead of any curator leg, via `protocolPay = owedProtocol + windowPay`
@@ -1715,8 +1716,10 @@ and are slashed on failed redemptions.
   Σ intended protocol legs` — no leg is ever forgiven (telescoping identity
   `owedProtocol' = (owedProtocol + windowPay) - actual`). Not an admin
   parameter — no setter exists, so N2 does not apply. Ordering and posture are
-  otherwise unchanged: protocol-first survives, and `windowPay` is still driven
-  purely by `gain`, so the gains-only posture holds. Two carve-outs: a
+  otherwise unchanged: protocol-first survives. Owner ruling 2026-09-08 sets
+  `windowPay = min(checkpointedAprAllowance, gain)` and consumes that full
+  recognized leg before gathering; unused allowance and the exact remainder
+  carry forward, while arrears cannot spend allowance twice. Two carve-outs: a
   zero-gain settle now proceeds when arrears exist (restitution of an
   already-recognized obligation, not a new charge), and on that path the
   snapshot is reduced by exactly what left the vault
@@ -1730,7 +1733,7 @@ and are slashed on failed redemptions.
   (HP-6). The sole slasher + sole `serveRedemption` caller.
   φ prices the queue-head shield on actual service: its base is the larger of
   the live Transmuter utilization quote and 50 bp (capped at 5%), tapering
-  linearly to zero as the vault's trailing `realizedRate` reaches the avoidance
+  linearly to zero as the vault's canonical `declaredRate` reaches the avoidance
   rate. The quote is read once per walk under 30k gas; failure uses 50 bp. The
   lender receives USDC at par, while one aggregated plain-CDT transfer
   replenishes the immutable Transmuter reserve without creating fee-ledger or
@@ -1746,7 +1749,7 @@ and are slashed on failed redemptions.
 |---|---|---|---|
 | factory → vault | stored exact initcode + constructor args, CREATE2 from factory | permissionless | HP-52 |
 | registry → factory | `IFactoryView.isFactoryVault(vault)` on `list` | — (view gate) | — |
-| vault → registry | `recordPayment(self, amt)` after `settleProtocolPayment` (arrears-first: `owedProtocol` is paid ahead of the current window's leg) | listed vault, self | HP-5/38c, R11 |
+| vault → registry | `checkpointAprAllowance(self)` before settlement branches; `recordPayment(self, amt)` after an actual transfer (cumulative observability only) | listed vault, self | HP-5/38c, R11 |
 | user → allocator → vault | `allocate(vault, amount)` then `deposit(amount, user)` | permissionless user; vault admits wired allocator only | HP-A21 |
 | vault → allocator → registry | `onSharesBurned` then O(1) `debitAum` on ordinary exit / LE recall | listed vault; wired allocator only | HP-A21 |
 | vault → registry | `declareRate` | listed vault, self | HP-5 |
@@ -1774,15 +1777,16 @@ allowlisted as a revenue source.
 | `isListed[v]` / `allVaults` | listing set + enumeration | — |
 | `bondOf[v]` / `totalBonded` | segregated CDT bond; conservation vs held balance | HP-8 |
 | `lastRampReset[v]` | reputation clock (listing or last slash) | HP-29/37c |
-| `declaredRate[v]` / `lastDeclareTime[v]` | declared % + 7d gate | HP-5 |
+| `declaredRate[v]` / `lastDeclareTime[v]` | canonical annual WAD APR + 7d gate | HP-5 |
+| `accruedAprAllowance[v]` / `aprAllowanceRemainder[v]` / `lastAllowanceCheckpoint[v]` | segmented APR allowance, exact denominator remainder, and segment boundary | T4 |
 | `trackedAum[v]` / `trackedInflow[v]` / `trackedOutflow[v]` | allocator-routed principal ledger; ranking denominator and redemption weight | HP-A21 |
-| `rankDirty[v]` | exit changed the denominator; bucket/avoidance cache awaits permissionless refresh | HP-A21 |
-| `bucketIndexOf[v]` / `inBucketSet[v]` | settled 0.5% bucket membership | HP-25 |
+| `bucketIndexOf[v]` / `inBucketSet[v]` | declared-APR 0.5% bucket membership; members exactly sorted by `(declaredRate,address)` | HP-25 |
 | `pendingUnbond[v]` | winddown (lower cap + 7d delay) | HP-27 |
 
 Constants: `BASE_CAP = 100_000e18`, curve `20e16 → 5e16` linear over
 `RAMP_DURATION_S = 90 days`, `BUCKET_WIDTH_WAD = 5e15` (0.5%),
-`SLASH_DIVISOR = 10`, `PAYMENT_SLOTS = 30` daily ring-buffer slots.
+`DISCOVERY_DEPTH_BPS = 900`, `APR_ALLOWANCE_DENOMINATOR = 1e18 * 365 days`,
+and `SLASH_DIVISOR = 10`. The trailing payment ring is deleted.
 
 ### 10.4 Invariants {#curator-invariants}
 
@@ -1796,11 +1800,13 @@ Predicates in `contracts/invariants/CuratorRegistryInvariants.sol`; runtime
 | ramp bounded | `rampOf(v) ∈ [0, 1e18]` | cheap | HP-37c |
 | curve bounded | `bondCurveWad ∈ [5e16, 20e16]` | cheap | HP-37c |
 | cap monotone | `aumCap(v) ≥ BASE_CAP` for listed | cheap | HP-7 |
-| bucket = rate/width | `bucketOf(v) == realizedRate(v) / BUCKET_WIDTH_WAD` | cheap | HP-25 |
+| bucket = rate/width | `bucketOf(v) == declaredRate(v) / BUCKET_WIDTH_WAD` (clamped at the top bucket) | cheap | HP-25 |
+| exact member order | adjacent members increase by `(declaredRate,address)` | bounded scan | T1 |
+| allowance remainder canonical | `aprAllowanceRemainder(v) < APR_ALLOWANCE_DENOMINATOR`; saturated allowance has zero remainder | cheap | T4 |
 | owner ≠ governance | two-role split | structural | INV-1 |
 | V-PHI-1 | `0 ≤ φ(actualServed) ≤ 5% × actualServed`; fee rounding favors the vault | arithmetic | HP-A20 |
 | V-PHI-2 | `vault CDT retained + φ routed == USDC actually served`; claim ledger retains only unserved CDT | cross-organ | T16/T17 |
-| V-PHI-3 | fee key is the same trailing `realizedRate` used by bucket rank; φ is zero at/above avoidance | structural | R18 |
+| V-PHI-3 | fee key is the same canonical `declaredRate` used by bucket rank; φ is zero at/above avoidance | structural | R18 |
 | V-PHI-4 | one 30k-capped live quote per walk; revert/OOG/code-less source falls back to 50 bp | external-boundary | HP-A20 |
 
 ### 10.5 Cross-cut with W1 rate machinery {#curator-w1-seam}
@@ -1809,9 +1815,9 @@ The W1 removals (CreditPriceController + CdtOracle delete, under-peg bump delete
 interest-*destination* delete) are HP-1 + HP-19: the repay-remint arb floor
 replaces the redemption/CPC peg mechanism, so the redemption queue manages
 liquidity *timing* only. `Cdp.avoidanceRateSource` / `IAvoidanceRateSource` is
-the intentional config-fallback seam that the **W3** redemption engine's
-lowest-bucket AUM-weighted avoidance rate (HP-35b) feeds; unwired
-(`address(0)`) until then by design.
+the intentional config-fallback seam fed by the registry's cheapest-9%-depth,
+tracked-AUM-weighted declared APR (HP-35b). An unwired source (`address(0)`)
+uses the base-rate fallback by design.
 
 ### 10.6 Rule vaults — LqBidderVault (W7 Template 2) {#rule-vaults-lqbidder}
 

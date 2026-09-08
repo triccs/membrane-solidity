@@ -101,8 +101,8 @@ contract MockVenue is ERC20 {
     }
 }
 
-/// @dev Records payments; declaredRate settable (the vault reads it through
-///      its local ICuratorRegistryDeclaredRate seam).
+/// @dev Records payments and exposes the declared APR / accrued allowance
+///      surfaces consumed by the vault and lens.
 contract MockRegistry is ICuratorRegistry {
     address public override revenueDistributor;
     function setRevenueDistributor(address r) external { revenueDistributor = r; }
@@ -112,7 +112,13 @@ contract MockRegistry is ICuratorRegistry {
     function setCuratorAllocator(address a) external { curatorAllocator = a; }
     mapping(address => uint256) public declared;
     mapping(address => uint256) public totalRecorded;
+    mapping(address => uint256) public override accruedAprAllowance;
+    mapping(address => uint256) public override aprAllowanceRemainder;
     uint256 public recordCalls;
+    uint256 public checkpointCalls;
+    uint256 public consumeCalls;
+    uint256 public totalConsumed;
+    bool public revertRecord;
     address public redemptionEngine; // G1: single source of truth for vault auth
 
     function wireEngine(address e) external {
@@ -123,13 +129,44 @@ contract MockRegistry is ICuratorRegistry {
         declared[vault] = rateWad;
     }
 
+    function setAprAllowance(address vault, uint256 allowance, uint256 remainder) external {
+        accruedAprAllowance[vault] = allowance;
+        aprAllowanceRemainder[vault] = remainder;
+    }
+
+    function setRevertRecord(bool enabled) external {
+        revertRecord = enabled;
+    }
+
     function declaredRate(address vault) external view returns (uint256) {
         return declared[vault];
     }
 
     function recordPayment(address vault, uint256 cdtAmount) external override {
+        if (revertRecord) revert("record revert");
         totalRecorded[vault] += cdtAmount;
         recordCalls++;
+    }
+
+    function checkpointAprAllowance(address vault) external override returns (uint256) {
+        checkpointCalls++;
+        return accruedAprAllowance[vault];
+    }
+
+    function consumeAprAllowance(address vault, uint256 amount)
+        external
+        override
+        returns (uint256 remaining)
+    {
+        require(msg.sender == vault, "not vault");
+        remaining = accruedAprAllowance[vault] - amount;
+        accruedAprAllowance[vault] = remaining;
+        consumeCalls++;
+        totalConsumed += amount;
+    }
+
+    function aprAllowance(address vault) external view override returns (uint256) {
+        return accruedAprAllowance[vault];
     }
 
     mapping(address => uint256) public trackedAum;
@@ -511,6 +548,7 @@ contract CuratorVaultTest is Test {
     ///      views are retired.
     function test_lens_liquidityBandsAndPendingPayment() public {
         registry.setDeclaredRate(address(vault), 1e17); // 10%
+        registry.setAprAllowance(address(vault), 10e18, 0);
         _deposit(ALICE, 1000e18);
         _accrueVenueYield(venueA, 100e18);
         assertEq(
@@ -549,6 +587,17 @@ contract CuratorVaultTest is Test {
         // Loss: pending payment floors at 0.
         venueA.takeLoss(200e18);
         assertEq(lens.pendingProtocolPayment(address(vault)), 0, "no pending on loss");
+    }
+
+    function test_LensPendingPaymentUsesAprAllowanceAndGainCap() public {
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18);
+
+        registry.setAprAllowance(address(vault), 7e18, 0);
+        assertEq(lens.pendingProtocolPayment(address(vault)), 7e18, "allowance binds");
+
+        registry.setAprAllowance(address(vault), 200e18, 0);
+        assertEq(lens.pendingProtocolPayment(address(vault)), 100e18, "gain binds");
     }
 
     // ================================================================
@@ -599,6 +648,7 @@ contract CuratorVaultTest is Test {
 
     function test_SettleHappyPathThenNoop() public {
         registry.setDeclaredRate(address(vault), 1e17); // 10%
+        registry.setAprAllowance(address(vault), 10e18, 0);
         _deposit(ALICE, 1000e18); // baseline = 1000
 
         // Venue yields 100.
@@ -625,8 +675,29 @@ contract CuratorVaultTest is Test {
         assertEq(registry.recordCalls(), 1, "no second record");
     }
 
+    function test_SettleRevertRollsBackAllowanceConsumption() public {
+        registry.setDeclaredRate(address(vault), type(uint256).max);
+        registry.setAprAllowance(address(vault), 10e18, 123);
+        _deposit(ALICE, 1000e18);
+        _accrueVenueYield(venueA, 100e18);
+        uint256 snapshot = vault.lastSettledAssets();
+        uint256 rdBefore = cdt.balanceOf(REVDIST);
+        registry.setRevertRecord(true);
+
+        vm.prank(RANDO);
+        vm.expectRevert(bytes("record revert"));
+        vault.settleProtocolPayment();
+
+        assertEq(registry.accruedAprAllowance(address(vault)), 10e18, "consumption rolled back");
+        assertEq(registry.aprAllowanceRemainder(address(vault)), 123, "remainder unchanged");
+        assertEq(registry.consumeCalls(), 0, "consume write rolled back");
+        assertEq(vault.lastSettledAssets(), snapshot, "gain not recognized on revert");
+        assertEq(cdt.balanceOf(REVDIST), rdBefore, "payment transfer rolled back");
+    }
+
     function test_SettleNoChargeOnLossThenRecovery() public {
         registry.setDeclaredRate(address(vault), 2e17); // 20%
+        registry.setAprAllowance(address(vault), 20e18, 0);
         _deposit(ALICE, 1000e18);
 
         _accrueVenueYield(venueA, 100e18); // +100 → 1100
@@ -643,6 +714,7 @@ contract CuratorVaultTest is Test {
         // Recovery back above the snapshot: yield +300 → 1180 (snapshot 1080).
         _accrueVenueYield(venueA, 300e18);
         // gain measured from snapshot floor = 1180 - 1080 = 100 → 20% = 20.
+        registry.setAprAllowance(address(vault), 20e18, 0);
         assertEq(lens.pendingProtocolPayment(address(vault)), 20e18, "charged from snapshot floor");
         vm.prank(RANDO);
         uint256 onRecovery = vault.settleProtocolPayment();
@@ -671,6 +743,19 @@ contract CuratorVaultTest is Test {
         assertEq(vault.settleProtocolPayment(), 0);
     }
 
+    function test_ZeroGainSettlementPreservesAprAllowanceHorizon() public {
+        _deposit(ALICE, 1000e18);
+        registry.setAprAllowance(address(vault), 77e18, 123);
+        uint256 checkpointsBefore = registry.checkpointCalls();
+
+        vm.prank(RANDO);
+        assertEq(vault.settleProtocolPayment(), 0, "zero gain is a no-op");
+
+        assertEq(registry.checkpointCalls(), checkpointsBefore + 1, "allowance checkpointed first");
+        assertEq(registry.accruedAprAllowance(address(vault)), 77e18, "allowance preserved");
+        assertEq(registry.aprAllowanceRemainder(address(vault)), 123, "remainder preserved");
+    }
+
     /// @notice Non-CDT (USDC) vault: the deposit-asset payment is force-
     ///         converted to CDT via the public transmute path, and the HP-13
     ///         utilization fee reduces the CDT that is recorded (owner ruling
@@ -678,6 +763,7 @@ contract CuratorVaultTest is Test {
     ///         raw USDC `actual`.
     function test_SettleNonCdtConvertsToCdtNetOfFee() public {
         registry.setDeclaredRate(address(vault), 1e17); // 10%
+        registry.setAprAllowance(address(vault), 10e18, 0);
         _deposit(ALICE, 1000e18);
         _accrueVenueYield(venueA, 100e18); // +100 gain
         // Simulate a 10% HP-13 utilization fee on the USDC→CDT conversion.
@@ -703,6 +789,7 @@ contract CuratorVaultTest is Test {
     function test_SettleCdtVaultRecordsDirectlyNoConversion() public {
         (CuratorVault cVault, MockVenue cVenue) = _newCdtVault();
         registry.setDeclaredRate(address(cVault), 2e17); // 20%
+        registry.setAprAllowance(address(cVault), 20e18, 0);
 
         // Deposit 1000 CDT.
         cdt.mint(ALICE, 1000e18);
@@ -1146,6 +1233,7 @@ contract CuratorVaultTest is Test {
 
     function test_Split_ProtocolCdtCuratorAssetResidualInSharePrice() public {
         registry.setDeclaredRate(address(vault), 1e17); // p = 10%
+        registry.setAprAllowance(address(vault), 20e18, 0);
         _activateCuratorFee(3e17); // c = 30%
         _deposit(ALICE, 1000e18);
         uint256 baseline = vault.lastSettledAssets(); // 1000
@@ -1182,6 +1270,7 @@ contract CuratorVaultTest is Test {
 
     function test_Split_CuratorPayCappedAtGainMinusProtocol() public {
         registry.setDeclaredRate(address(vault), 6e17); // p = 60%
+        registry.setAprAllowance(address(vault), 60e18, 0);
         _activateCuratorFee(8e17); // c = 80% → uncapped 140% of G
         _deposit(ALICE, 1000e18);
         _accrueVenueYield(venueA, 100e18); // G = 100
@@ -1210,6 +1299,7 @@ contract CuratorVaultTest is Test {
         vault.setSupplyQueue(q);
 
         registry.setDeclaredRate(address(vault), 1e17); // p = 10%
+        registry.setAprAllowance(address(vault), 10e18, 0);
         _activateCuratorFee(8e17); // c = 80%
         _deposit(ALICE, 100e18); // 50 → venueA, 50 stays idle
         assertEq(vault.idleLedger(), 50e18, "overflow stayed idle (single-venue queue)");
@@ -1234,6 +1324,7 @@ contract CuratorVaultTest is Test {
 
     function test_Split_NoChargeOnLossPeriodsRatchetUnchanged() public {
         registry.setDeclaredRate(address(vault), 2e17); // 20%
+        registry.setAprAllowance(address(vault), 20e18, 0);
         _activateCuratorFee(3e17); // 30%
         _deposit(ALICE, 1000e18);
         _accrueVenueYield(venueA, 100e18);
@@ -1257,6 +1348,7 @@ contract CuratorVaultTest is Test {
 
     function test_Split_CuratorZeroLegIsZeroDoesNotBrick() public {
         registry.setDeclaredRate(address(vault), 1e17); // 10%
+        registry.setAprAllowance(address(vault), 10e18, 0);
         _activateCuratorFee(5e17); // 50% active
         vm.prank(OWNER);
         vault.setCurator(address(0)); // clear the curator AFTER declaring the fee
@@ -1283,6 +1375,8 @@ contract CuratorVaultTest is Test {
         gain = bound(gain, 1e18, 500_000e18);
 
         registry.setDeclaredRate(address(vault), p);
+        uint256 protocolPay = (gain * p) / 1e18;
+        registry.setAprAllowance(address(vault), protocolPay, 0);
         _activateCuratorFee(c);
         _deposit(ALICE, 1_000_000e18);
         uint256 baseline = vault.lastSettledAssets();
@@ -1293,7 +1387,6 @@ contract CuratorVaultTest is Test {
         vm.prank(RANDO);
         uint256 paid = vault.settleProtocolPayment();
 
-        uint256 protocolPay = (gain * p) / 1e18;
         uint256 curatorPay = (gain * c) / 1e18;
         if (curatorPay > gain - protocolPay) curatorPay = gain - protocolPay;
 
@@ -1331,6 +1424,7 @@ contract CuratorVaultTest is Test {
         vault.setSupplyQueue(q);
 
         registry.setDeclaredRate(address(vault), rateWad);
+        registry.setAprAllowance(address(vault), (gain * rateWad) / 1e18, 0);
         _deposit(ALICE, principal); // `cap` → venueA, the rest stays idle
         _accrueVenueYield(venueA, gain); // gain lands in venueA, not in idle
         venueA.setBricked(true); // the pull can extract nothing more
@@ -1367,6 +1461,139 @@ contract CuratorVaultTest is Test {
         );
     }
 
+    /// @notice R11 LIABILITY REGRESSION. Once a partial settle recognizes
+    ///         arrears, those assets are no longer shareholder backing. The
+    ///         incumbent may exit only with the residual; the reserved old
+    ///         position pays the arrears, while a later depositor routed to a
+    ///         different venue keeps the same claim before and after payment.
+    function test_R11_arrearsReservedFromIncumbentAndLaterDepositor() public {
+        _shortedSettleSetup(1e18, 100e18, 50e18, 100e18);
+
+        vm.prank(RANDO);
+        assertEq(vault.settleProtocolPayment(), 50e18, "half paid from idle");
+        assertEq(vault.owedProtocol(), 50e18, "unpaid half is senior arrears");
+        assertEq(vault.totalAssets(), 100e18, "arrears excluded from share value");
+
+        // Liquidity returns before the incumbent exits. The vault physically
+        // owns 150, but ALICE can redeem only the 100 that remains after the
+        // 50 protocol reserve. The old venue position retains that reserve.
+        venueA.setBricked(false);
+        (uint256 instant,,) = lens.liquidityBands(address(vault));
+        assertEq(instant, 100e18, "lens excludes the liquid protocol reserve");
+        uint256 aliceShares = vault.balanceOf(ALICE);
+        uint256 aliceBefore = usdc.balanceOf(ALICE);
+        vm.prank(ALICE);
+        uint256 aliceAssets = vault.redeem(aliceShares, ALICE, ALICE);
+        assertEq(aliceAssets, 100e18, "incumbent cannot extract protocol reserve");
+        assertEq(usdc.balanceOf(ALICE) - aliceBefore, 100e18, "incumbent receives residual only");
+        assertEq(venueA.totalAssets(), 50e18, "old assets remain reserved in venue A");
+        assertEq(vault.totalAssets(), 0, "no shareholder backing remains");
+        assertEq(vault.owedProtocol(), 50e18, "exit cannot transfer arrears");
+        assertEq(registry.trackedAum(address(vault)), 0, "incumbent principal debited from tracked AUM");
+
+        // Route BOB wholly to venue B. The withdraw queue remains A then B,
+        // allowing the arrears settle to prove it consumes the reserved old
+        // position first and leaves BOB's new position untouched.
+        address[] memory q = new address[](1);
+        q[0] = address(venueB);
+        _setSupplyQueue(q);
+        uint256 bobShares = _deposit(BOB, 100e18);
+        assertEq(venueB.totalAssets(), 100e18, "later deposit isolated in venue B");
+        assertEq(vault.convertToAssets(bobShares), 100e18, "later depositor starts whole");
+        assertEq(registry.trackedAum(address(vault)), 100e18, "later principal is tracked exactly once");
+        assertEq(lens.pendingProtocolPayment(address(vault)), 50e18, "lens reports old arrears only");
+
+        uint256 rdBefore = cdt.balanceOf(REVDIST);
+        vm.prank(RANDO);
+        assertEq(vault.settleProtocolPayment(), 50e18, "reserved old assets clear arrears");
+
+        assertEq(vault.owedProtocol(), 0, "arrears cleared");
+        assertEq(venueA.totalAssets(), 0, "settlement consumed old reserved position");
+        assertEq(venueB.totalAssets(), 100e18, "later deposit was not charged");
+        assertEq(vault.convertToAssets(bobShares), 100e18, "later depositor remains whole");
+        assertEq(vault.totalAssets(), 100e18, "share value unchanged by liability payment");
+        assertEq(vault.lastSettledAssets(), 100e18, "arrears payment leaves gain baseline unchanged");
+        assertEq(registry.trackedAum(address(vault)), 100e18, "settlement does not move tracked AUM");
+        assertEq(cdt.balanceOf(REVDIST) - rdBefore, 50e18, "reserved assets reach revenue distributor");
+        assertEq(lens.pendingProtocolPayment(address(vault)), 0, "lens clears with arrears");
+    }
+
+    /// @notice If a later venue loss leaves physical assets below recognized
+    ///         arrears, accepting new principal would make that depositor fill
+    ///         the old deficit. ERC-4626 admission therefore fails closed until
+    ///         the senior liability is fully reserved again.
+    function test_R11_underreservedArrearsRejectNewPrincipal() public {
+        _shortedSettleSetup(1e18, 100e18, 50e18, 100e18);
+        vm.prank(RANDO);
+        vault.settleProtocolPayment();
+        assertEq(vault.owedProtocol(), 50e18, "arrears established");
+
+        // Gross assets fall from 150 to 40 while the senior liability remains
+        // 50. The zero-floor net NAV is 0, but the 10 deficit must not be
+        // silently recapitalized by BOB.
+        venueA.takeLoss(110e18);
+        assertEq(venueA.totalAssets(), 40e18, "physical reserve is deficient");
+        assertEq(vault.totalAssets(), 0, "shareholder NAV floors at zero");
+        assertEq(vault.maxDeposit(BOB), 0, "deposit admission closes on deficit");
+        assertEq(vault.maxMint(BOB), 0, "mint admission closes on deficit");
+
+        uint256 bobBefore = usdc.balanceOf(BOB);
+        vm.startPrank(BOB);
+        usdc.approve(address(protocolAllocator), 100e18);
+        vm.expectRevert();
+        protocolAllocator.allocate(address(vault), 100e18);
+        vm.stopPrank();
+
+        assertEq(usdc.balanceOf(BOB), bobBefore, "new principal remains with depositor");
+        assertEq(vault.balanceOf(BOB), 0, "failed admission mints no vault shares");
+        assertEq(protocolAllocator.shareOf(BOB, address(vault)), 0, "allocator records no shares");
+        assertEq(vault.depositPrincipal(BOB), 0, "failed admission records no principal");
+        assertEq(registry.trackedAum(address(vault)), 100e18, "failed admission leaves tracked AUM unchanged");
+        assertEq(vault.owedProtocol(), 50e18, "old deficit remains with old pool");
+    }
+
+    /// @notice R11/CARRY RECALL REGRESSION. The cheap LE quote must reserve
+    ///         protocol arrears before advertising liquidity, and the actual
+    ///         recall must leave that same reserve intact.
+    function test_R11_recallQuoteAndDeliveryReserveProtocolArrears() public {
+        (CuratorVault cVault, MockVenue cVenue) = _newCdtVault();
+        vm.prank(CURATOR);
+        cVault.submitCap(address(cVenue), 50e18); // immediate lower
+
+        cdt.mint(ALICE, 100e18);
+        vm.startPrank(ALICE);
+        cdt.approve(address(protocolAllocator), 100e18);
+        protocolAllocator.allocate(address(cVault), 100e18);
+        vm.stopPrank();
+
+        registry.setDeclaredRate(address(cVault), 1e18);
+        registry.setAprAllowance(address(cVault), 100e18, 0);
+        cdt.mint(address(this), 100e18);
+        cdt.approve(address(cVenue), 100e18);
+        cVenue.accrueYield(100e18);
+        cVenue.setBricked(true);
+
+        assertEq(cVault.settleProtocolPayment(), 50e18, "idle half pays first");
+        assertEq(cVault.owedProtocol(), 50e18, "other half becomes senior arrears");
+        assertEq(cVault.retrievableCdt(ALICE), 0, "fully reserved liquidity is not advertised");
+
+        cVenue.setBricked(false);
+        assertEq(cVault.retrievableCdt(ALICE), 100e18, "quote exposes only liquidity above the reserve");
+
+        MockCdpEngineSource cdpSource = new MockCdpEngineSource(ENGINE);
+        vm.prank(OWNER);
+        cVault.setCdpContract(address(cdpSource));
+        uint256 engineBefore = cdt.balanceOf(ENGINE);
+        vm.prank(ENGINE);
+        uint256 sent = cVault.repayUserDebt(ALICE, 100e18);
+
+        assertEq(sent, 100e18, "positive residual quote is delivered");
+        assertEq(cdt.balanceOf(ENGINE) - engineBefore, 100e18, "LE receives the quoted residual");
+        assertEq(cVault.owedProtocol(), 50e18, "recall cannot consume protocol arrears");
+        assertEq(cVenue.totalAssets(), 50e18, "physical protocol reserve remains in the venue");
+        assertEq(cVault.retrievableCdt(ALICE), 0, "exhausted shareholder claim is no longer advertised");
+    }
+
     /// @notice R11: the arrears ledger itself accrues and clears, and the
     ///         curator leg never jumps the queue ahead of it.
     function test_R11_owedProtocolLedgerAccruesThenClears() public {
@@ -1381,19 +1608,74 @@ contract CuratorVaultTest is Test {
 
         // Now short the PROTOCOL leg itself: a fresh gain with zero idle.
         _accrueVenueYield(venueA, 100e18); // still bricked ⇒ nothing gatherable
+        registry.setAprAllowance(address(vault), 50e18, 0);
         uint256 curBefore = usdc.balanceOf(CURATOR);
         uint256 rdBefore = cdt.balanceOf(REVDIST);
         vm.prank(RANDO);
         vault.settleProtocolPayment();
         assertEq(vault.owedProtocol(), 50e18, "whole protocol leg carried as arrears");
+        assertEq(lens.pendingProtocolPayment(address(vault)), 50e18, "lens includes arrears on zero gain");
         assertEq(cdt.balanceOf(REVDIST), rdBefore, "nothing gatherable, nothing paid");
         assertEq(usdc.balanceOf(CURATOR), curBefore, "curator paid nothing ahead of arrears");
 
+        registry.setAprAllowance(address(vault), 77e18, 123);
+        uint256 checkpointsBefore = registry.checkpointCalls();
         venueA.setBricked(false);
         vm.prank(RANDO);
         vault.settleProtocolPayment();
         assertEq(vault.owedProtocol(), 0, "arrears cleared once liquidity returns");
         assertEq(cdt.balanceOf(REVDIST) - rdBefore, 50e18, "arrears delivered in CDT");
+        assertEq(registry.checkpointCalls(), checkpointsBefore + 1, "allowance checkpointed first");
+        assertEq(registry.accruedAprAllowance(address(vault)), 77e18, "arrears preserve allowance");
+        assertEq(registry.aprAllowanceRemainder(address(vault)), 123, "arrears preserve remainder");
+    }
+
+    function test_R11_AprCarry_OldArrearsNewGainCuratorAndPartialLiquidity() public {
+        // First window: 100 recognized, only 40 idle/gatherable => old arrears 60.
+        _shortedSettleSetup(1e18, 100e18, 60e18, 100e18);
+        assertEq(vault.settleProtocolPayment(), 40e18, "first window partially paid");
+        assertEq(vault.owedProtocol(), 60e18, "pre-existing arrears established");
+
+        _activateCuratorFee(5e17); // nonzero curator fee; protocol still ranks first
+
+        // Venue is already over its 60 cap, so this principal stays idle and
+        // is the only liquidity available while the venue remains bricked.
+        _deposit(BOB, 50e18);
+        assertEq(vault.idleLedger(), 50e18, "only partial obligation is liquid");
+        _accrueVenueYield(venueA, 20e18);
+        registry.setAprAllowance(address(vault), 100e18, 123);
+
+        uint256 consumedBefore = registry.totalConsumed();
+        uint256 rdBefore = cdt.balanceOf(REVDIST);
+        uint256 curatorBefore = usdc.balanceOf(CURATOR);
+        assertEq(
+            lens.pendingProtocolPayment(address(vault)),
+            80e18,
+            "lens = old arrears 60 + capped new window 20"
+        );
+
+        assertEq(vault.settleProtocolPayment(), 50e18, "all available liquidity goes to protocol");
+
+        assertEq(registry.totalConsumed() - consumedBefore, 20e18, "consume only new windowPay");
+        assertEq(cdt.balanceOf(REVDIST) - rdBefore, 50e18, "old arrears paid first");
+        assertEq(usdc.balanceOf(CURATOR), curatorBefore, "curator waits behind protocol");
+        assertEq(
+            vault.owedProtocol(),
+            30e18,
+            "residual = old 60 - paid 50 + new window 20"
+        );
+        assertEq(registry.accruedAprAllowance(address(vault)), 80e18, "unused allowance carries");
+        assertEq(registry.aprAllowanceRemainder(address(vault)), 123, "remainder carries");
+        assertEq(lens.pendingProtocolPayment(address(vault)), 30e18, "next preview is arrears only");
+
+        uint256 consumedAfterPartial = registry.totalConsumed();
+        venueA.setBricked(false);
+        assertEq(vault.settleProtocolPayment(), 30e18, "next execution matches lens preview");
+        assertEq(vault.owedProtocol(), 0, "arrears clear");
+        assertEq(registry.totalConsumed(), consumedAfterPartial, "arrears consume no allowance");
+        assertEq(registry.accruedAprAllowance(address(vault)), 80e18, "carry survives arrears settle");
+        assertEq(registry.aprAllowanceRemainder(address(vault)), 123, "remainder survives arrears settle");
+        assertEq(lens.pendingProtocolPayment(address(vault)), 0, "lens matches settled state");
     }
 
     /// @notice R11 CLASS DETECTOR. Over fuzzed (rate, gain, liquidity split)

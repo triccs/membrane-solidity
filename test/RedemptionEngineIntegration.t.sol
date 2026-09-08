@@ -303,6 +303,7 @@ contract RedemptionEngineIntegrationTest is Test {
     function _recordRealPayment(uint256 yieldAmount, uint256 rateWad) internal {
         vm.prank(address(vault));
         registry.declareRate(address(vault), rateWad);
+        skip(365 days); // accrue a real allowance segment before recognizing gain
 
         // Donate yield into the venue so totalAssets rises above the baseline.
         usdc.mint(address(this), yieldAmount);
@@ -341,9 +342,10 @@ contract RedemptionEngineIntegrationTest is Test {
         // anywhere.
         assertEq(registry.trackedAum(address(vault)), 1_000e18, "principal credited on allocation");
 
-        // Land the vault in a real (nonzero) realized-payment bucket.
+        // Land the vault in a real (nonzero) declared-APR bucket and record
+        // the actual payment independently for observability.
         _recordRealPayment(200e18, 1e17 /*10%*/);
-        assertGt(registry.trailingPayments(address(vault)), 0, "payment recorded");
+        assertGt(registry.totalPayments(address(vault)), 0, "payment recorded");
         assertGt(registry.bucketOf(address(vault)), 0, "vault sits in a nonzero bucket");
         // Refresh the settled bucket membership the walk reads.
         registry.pokeRank(address(vault));
@@ -351,6 +353,7 @@ contract RedemptionEngineIntegrationTest is Test {
         uint256 bufBefore = vault.cdtBufferLedger();
         uint256 totalSupplyBefore = vault.totalSupply();
         uint256 lenderUsdcBefore = usdc.balanceOf(LENDER);
+        uint256 revenueCallsBefore = revdist.callCount();
 
         // Drive a REAL redemption of 400 CDT.
         (uint256 served, uint256 claimId) = _redeem(400e18, 400e18);
@@ -378,8 +381,9 @@ contract RedemptionEngineIntegrationTest is Test {
         // fresh allocation still passes it, proving ledgers stayed consistent.
         _allocate(10e18);
 
-        // No slash on a full serve.
-        assertEq(revdist.callCount(), 0, "no slash routed on a full serve");
+        // The earlier protocol payment was attributed once; the full serve
+        // itself routes no additional slash revenue.
+        assertEq(revdist.callCount(), revenueCallsBefore, "no slash routed on a full serve");
     }
 
     // ================================================================
@@ -549,6 +553,7 @@ contract RedemptionEngineIntegrationTest is Test {
         //     express, because the mark WAS the reported number.
         vm.prank(address(vault));
         registry.declareRate(address(vault), 1e17 /*10%*/);
+        skip(365 days); // allowance accrues on tracked principal, not the later mark
         usdc.mint(address(this), 200e18);
         usdc.approve(address(venue), 200e18);
         venue.accrueYield(200e18);

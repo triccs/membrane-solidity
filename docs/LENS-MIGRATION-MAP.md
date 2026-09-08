@@ -36,7 +36,7 @@ stateless lens. **App session: migrate these reads to the lens addresses.**
 |---|---|---|---|---|
 | `0x52b1e98d` | `realizedApr(uint256)` | DeploymentVaultBase (all 4 vault variants) | VaultLens.realizedApr(vault,window) | `checkpointHead/checkpointCount/checkpointAt` + `convertToAssets(1e18)` (all public) |
 | `0xd1260edd` | `userDeposit(address)` | DeploymentVaultBase (all 4 vault variants) | VaultLens.userDeposit(vault,user) | `balanceOf` + `convertToAssets` |
-| `0x24bdd82d` | `pendingProtocolPayment()` | CuratorVault | VaultLens.pendingProtocolPayment(vault) | `totalAssets` − `lastSettledAssets` (public) × `CuratorRegistry.declaredRate` (public) |
+| `0x24bdd82d` | `pendingProtocolPayment()` | CuratorVault | VaultLens.pendingProtocolPayment(vault) | `owedProtocol` + `min(totalAssets − lastSettledAssets, CuratorRegistry.aprAllowance(vault))` (all public views) |
 | `0x69b0d36d` | `liquidityBands()` | CuratorVault | VaultLens.liquidityBands(vault) | `instantLiquidity()` + per-venue cooling probe over `withdrawQueue` (length getter added, see below) + `totalAssets()` |
 | `0x7bef0529` | `pendingUnstake()` | DeploymentVaultUSDe | VaultLens.pendingUnstake(vault) | `coolingAssets/cooldownStartedAt/cooldownDurationSnapshot` (public) + `sUsde.cooldownDuration()` |
 | `0x4c854974` | `strandedAssets()` | DeploymentVaultUSDe | VaultLens.strandedAssets(vault) | `sUsde.previewRedeem(sUsde.balanceOf(vault))` |
@@ -86,7 +86,7 @@ LtvDisco +40, UniswapV3SellWallRouter +1,017 (feature growth, not views).
 
 | contract | finding |
 |---|---|
-| CuratorRegistry | All OFF-CHAIN views (`aumCap` 479, `bondCurveWad` 489, `rampOf` 496, `realizedRate` 562, `bucketOf` 577) are KEEP-SELF — called by `beginUnbond`/`completeUnbond`/`_refreshAvoidanceRate`/`_recomputeBucket` (mutating). `trailingPayments` 704 and `allVaultsLength` 708 are KEEP-GETTER. The bucket-walk surface (`bucketMembers`, `lowestNonEmptyBucket`, `highestSeenBucket`, `noBucketSentinel`, `avoidanceRate`) is ON-CHAIN (RedemptionEngine.sol:228-235, Cdp.sol:4465). Not red in the current gate. |
+| CuratorRegistry | `aumCap`, `bondCurveWad`, `rampOf`, `realizedRate` (compatibility alias), `bucketOf`, and `aprAllowance` are KEEP-SELF because state-changing paths consume them or the vault lens needs their canonical preview. The deleted 30-day payment-ring getter is not migrated. The bucket-walk surface (`bucketMembers`, `lowestNonEmptyBucket`, `highestSeenBucket`, `noBucketSentinel`, `avoidanceRate`) remains ON-CHAIN for RedemptionEngine and Cdp. |
 | UniswapV3SellWallRouter | `expectedCdtFor` 228 is ON-CHAIN (LqBidderVault.sol:740 via `ISellRouterLite`). Everything else is auto-getters (KEEP-GETTER). Its +1,017 B baseline regression is feature growth, not view bloat. |
 | CuratorVaultFactory | `isFactoryVault` 75 is ON-CHAIN (CuratorRegistry.sol:392). `predictCuratorVault` 82 is OFF-CHAIN but marginal (~200-400 B; the CREATE2 initcode it hashes is already embedded for `createCuratorVault`) and test-consumed. |
 | RuleVaultFactory / LqBidderDeployer | `allLqBidderVaultsLength` is KEEP-GETTER. `LqBidderDeployer.predict` is OFF-CHAIN but a lens CANNOT replicate it without embedding LqBidderVault's full creation code (which would blow up the lens); the marginal saving over the already-embedded `deploy()` initcode is small. The +5,866 B regression is inherited LqBidderVault growth (see above) plus mechanism logic — not lens-fixable. |

@@ -6,7 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 /// @title  ICuratorRegistry
 /// @notice The economic registry of the curator layer (honey-pot design memo,
 ///         docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md): listing, bonds, caps,
-///         payment ranking, and slashing for curator vaults. PORT-ONLY — no
+///         declared-APR ranking, and slashing for curator vaults. PORT-ONLY — no
 ///         Rust analogue.
 ///
 ///         Design anchors (stable IDs from the memo — do not re-derive):
@@ -14,19 +14,18 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 ///           (CDT-value, 1e18); above it, required bond = bondCurve(t) ×
 ///           incremental cap, starting 20%, floor 5%, LINEAR decay over
 ///           3 months of clean record; any slash resets the ramp clock.
-///         - HP-5:  ranking = trailing REALIZED payments ÷ AUM (rate, never
-///           absolute). Declared-% changes gated 7 days.
+///         - HP-5: ranking uses declared APR, ordered exactly within bounded
+///           0.5%-point buckets. Declared-rate changes are gated 7 days.
 ///         - HP-8:  slash = min(failedWithdrawal, 10% of bond) per incident,
 ///           routed to the RevenueDistributor (never to the lender).
 ///         - HP-25: redemption distribution is bucketed pro-rata per 0.5%-
-///           point payment-rate buckets (code constant).
+///           point declared-APR buckets (code constant).
 ///         - HP-27: bond exit = declared-cap winddown + delay covering
 ///           pending redemption/slash claims; never withdrawable while
 ///           cap-consuming exposure is live.
-///         - HP-30/34: payments recognized on REALIZED gains only, measured
-///           by the vault's standardized on-chain tracker; never on quoted
-///           marks. Ranking reads SETTLED amounts only (HP-38c) — the
-///           registry records transfers that happened, not accruals.
+///         - HP-30/34: payments remain limited to REALIZED gains measured by
+///           the vault's standardized on-chain tracker. Ranking is the
+///           declared APR; actual transfers are bookkeeping only.
 interface ICuratorRegistry {
     function cdt() external view returns (IERC20);
     function revenueDistributor() external view returns (address);
@@ -49,9 +48,12 @@ interface ICuratorRegistry {
     /// @notice Current AUM cap for `vault` = baseCap + bonded/bondCurve(t).
     function aumCap(address vault) external view returns (uint256);
 
-    // ---------------- payment ranking ----------------
+    // ---------------- declared-APR ranking ----------------
 
-    /// @notice Record the primary factory template's already-transferred CDT.
+    /// @notice Attribute and record the primary factory template's
+    ///         already-transferred CDT for cumulative observability. This does
+    ///         not pull tokens again and does not change ranking or avoidance;
+    ///         declared APR remains the canonical ordering key.
     ///         Auth: listed primary-factory vault, for itself. Extra templates
     ///         must use the atomic pull-based settlePayment path below.
     function recordPayment(address vault, uint256 cdtAmount) external;
@@ -59,7 +61,7 @@ interface ICuratorRegistry {
     /// @notice Settle a protocol payment atomically: the registry PULLS
     ///         `cdtAmount` CDT from the calling vault (which must approve
     ///         first) to the RevenueDistributor, attributes it, and records
-    ///         the ranking entry for exactly what moved (owner ruling
+    ///         the cumulative payment entry for exactly what moved (owner ruling
     ///         2026-08-19: payments are reported automatically as revenue
     ///         gets distributed, never claimed). Auth: listed vaults, for
     ///         themselves.
@@ -70,8 +72,8 @@ interface ICuratorRegistry {
     ///         RiskManager-class emission weight.
     function pointsSystem() external view returns (address);
 
-    /// @notice Declare/update the vault's payment %. Reverts if the last
-    ///         change is younger than the 7-day gate (HP-5).
+    /// @notice Declare/update the vault's unbounded annual WAD APR. Reverts if
+    ///         the last change is younger than the 7-day gate (HP-5).
     function declareRate(address vault, uint256 rateWad) external;
 
     function creditAum(address vault, uint256 amount) external;
@@ -80,14 +82,28 @@ interface ICuratorRegistry {
 
     function rateDenominator(address vault) external view returns (uint256);
 
-    /// @notice Trailing realized payment rate (payments ÷ AUM, WAD, over the
-    ///         trailing window) — the ranking key (HP-5, size-neutral).
+    /// @notice Compatibility alias for the canonical declared APR.
     function realizedRate(address vault) external view returns (uint256);
 
-    /// @notice The vault's currently declared payment % (WAD) — read by the
-    ///         vault's settleProtocolPayment. (Reconciliation 2026-07-21:
-    ///         was implicit via the public mapping; formalized here.)
+    /// @notice The vault's canonical declared annual WAD APR, used for exact
+    ///         `(declaredRate,address)` ranking and segmented allowance accrual.
     function declaredRate(address vault) external view returns (uint256);
+
+    /// @notice Checkpoint time-segmented APR allowance under the vault's
+    ///         current declared rate and tracked AUM.
+    function checkpointAprAllowance(address vault) external returns (uint256);
+
+    /// @notice Consume a recognized gains-only protocol leg from the stored
+    ///         allowance. Auth: the listed vault itself. Unused allowance and
+    ///         the exact accrual remainder carry forward.
+    function consumeAprAllowance(address vault, uint256 amount) external returns (uint256 remaining);
+
+    /// @notice Stored allowance plus the live uncheckpointed segment, rounded
+    ///         down with the carried remainder and saturated at uint256 max.
+    function aprAllowance(address vault) external view returns (uint256);
+
+    function accruedAprAllowance(address vault) external view returns (uint256);
+    function aprAllowanceRemainder(address vault) external view returns (uint256);
 
     /// @notice The vault's current 0.5%-bucket index (HP-25), ascending from
     ///         the lowest-paying bucket. Queryable ex-ante by design.
@@ -95,10 +111,7 @@ interface ICuratorRegistry {
 
     /// @notice All listed vaults in bucket `index` with their AUM weights —
     ///         the redemption engine's pro-rata distribution set (HP-25).
-    function bucketMembers(uint256 index)
-        external
-        view
-        returns (address[] memory vaults, uint256[] memory aums);
+    function bucketMembers(uint256 index) external view returns (address[] memory vaults, uint256[] memory aums);
 
     // ---------------- slash (redemption-engine only) ----------------
 

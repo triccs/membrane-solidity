@@ -10,6 +10,13 @@ This memo is the N2/design-review gate for both changes (protocol economics,
 CAPITAL_LOSS_SURFACE-relevant). IDs continue the HP-N series as **CS-N** (carry
 spine); never renumber.
 
+**APR follow-up (owner ruling 2026-09-08):** the historical `declaredRate × gain`
+rows below describe the pre-APR implementation. Current settlement checkpoints
+the time-segmented allowance, recognizes and consumes
+`min(checkpointed allowance, gain)`, and carries unused allowance plus its exact
+remainder. Declared APR is unbounded; the gain cap prevents overcharge and
+underflow. Partial liquidity creates arrears from the already-consumed leg.
+
 ---
 
 ## 1. Step-0 archaeology verdict (do not re-search)

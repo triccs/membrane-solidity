@@ -115,9 +115,6 @@
     "ICuratorRegistry": [
       "CuratorRegistry"
     ],
-    "ICuratorRegistryDeclaredRate": [
-      "CuratorRegistry"
-    ],
     "ICuratorRegistryLite": [
       "CuratorRegistry"
     ],
@@ -179,10 +176,10 @@
       "LiquidationEngine"
     ],
     "IFactoryView": [
-      "VenueVaultFactory"
-    ],
-    "IFrontendLensSkin": [
-      "FrontendLens"
+      "CuratorVaultFactory",
+      "DiscoVaultFactory",
+      "RuleVaultFactory",
+      "TrancheVaultFactory"
     ],
     "ILiqQueueLiquidate": [
       "LiqQueue"
@@ -370,7 +367,7 @@
       "DeploymentVaultYearnV2"
     ],
     "IVaultRegistryMin": [
-      "VenueVaultFactory"
+      "DeploymentVaultFactory"
     ],
     "ICdpPositionReader": [
       "Cdp"

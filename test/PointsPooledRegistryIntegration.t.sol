@@ -48,8 +48,14 @@ contract PointsPooledRegistryIntegrationTest is Test {
         trancheFactory = new TrancheVaultFactory();
         registry = new CuratorRegistry(address(this), GOVERNANCE, IERC20(address(cdt)));
         allocator = new CuratorAllocator(registry, address(cdt), address(usdc));
-        revenue = new RevenueDistributor(address(this), GOVERNANCE, IERC20(address(cdt)),
-            RevenueDistributor.RevenueSplit(0, 0, 0, 1e18), address(0), 0);
+        revenue = new RevenueDistributor(
+            address(this),
+            GOVERNANCE,
+            IERC20(address(cdt)),
+            RevenueDistributor.RevenueSplit(0, 0, 0, 1e18),
+            address(0),
+            0
+        );
         registry.initialize(address(revenue), address(primary), address(0x1005), address(allocator));
         registry.addFactory(address(discoFactory));
         registry.addFactory(address(trancheFactory));
@@ -58,15 +64,52 @@ contract PointsPooledRegistryIntegrationTest is Test {
         points = new PointsSystem(IERC20(address(mbrn)));
         points.initialize(address(0x1001), address(0x1002), address(0x1003), address(0x1004), address(registry));
         registry.setPointsSystem(address(points));
-        current = CuratorVault(payable(primary.createCuratorVault(
-            CuratorVault.CoreParams(address(this), address(cdt), "Current curator", "CV", address(cdt),
-                address(registry), address(0), address(revenue), 1 days, 0), bytes32("current"))));
-        discoPool = DiscoVault(discoFactory.createDiscoVault(
-            DiscoVault.CoreParams(address(this), address(mbrn), "Pooled backing", "DB", address(registry),
-                address(0x1002), address(cdt)), bytes32("disco")));
-        tranchePool = TrancheVault(trancheFactory.createTrancheVault(
-            TrancheVault.CoreParams(address(this), address(cdt), "Pooled tranche", "TV", address(registry),
-                address(0x1003), address(mbrn), DENOM), bytes32("tranche")));
+        current = CuratorVault(
+            payable(primary.createCuratorVault(
+                    CuratorVault.CoreParams(
+                        address(this),
+                        address(cdt),
+                        "Current curator",
+                        "CV",
+                        address(cdt),
+                        address(registry),
+                        address(0),
+                        address(revenue),
+                        1 days,
+                        0
+                    ),
+                    bytes32("current")
+                ))
+        );
+        discoPool = DiscoVault(
+            discoFactory.createDiscoVault(
+                DiscoVault.CoreParams(
+                    address(this),
+                    address(mbrn),
+                    "Pooled backing",
+                    "DB",
+                    address(registry),
+                    address(0x1002),
+                    address(cdt)
+                ),
+                bytes32("disco")
+            )
+        );
+        tranchePool = TrancheVault(
+            trancheFactory.createTrancheVault(
+                TrancheVault.CoreParams(
+                    address(this),
+                    address(cdt),
+                    "Pooled tranche",
+                    "TV",
+                    address(registry),
+                    address(0x1003),
+                    address(mbrn),
+                    DENOM
+                ),
+                bytes32("tranche")
+            )
+        );
         registry.list(address(current));
         registry.list(address(discoPool));
         registry.list(address(tranchePool));
@@ -79,9 +122,9 @@ contract PointsPooledRegistryIntegrationTest is Test {
         address[] memory queue = new address[](1);
         queue[0] = address(venue);
         current.setSupplyQueue(queue);
-        cdt.mint(address(this), 1_000e18);
-        cdt.approve(address(allocator), 1_000e18);
-        allocator.allocate(address(current), 1_000e18);
+        cdt.mint(address(this), 1000e18);
+        cdt.approve(address(allocator), 1000e18);
+        allocator.allocate(address(current), 1000e18);
     }
 
     function test_OneCurrentCuratorPlusDistinctNonCoveragePools() public view {
@@ -94,26 +137,38 @@ contract PointsPooledRegistryIntegrationTest is Test {
         assertTrue(registry.isListed(address(tranchePool)));
         assertFalse(registry.redemptionExposed(address(discoPool)));
         assertFalse(registry.redemptionExposed(address(tranchePool)));
-        assertEq(registry.trackedAum(address(current)), 1_000e18);
+        assertEq(registry.trackedAum(address(current)), 1000e18);
         assertEq(allocator.shareOf(address(this), address(current)), current.balanceOf(address(this)));
     }
 
-    function test_CurrentCuratorTransferAndRankOnceWithoutPrincipalDebit() public {
+    function test_CurrentCuratorTransferAttributesAndRecordsOnceWithoutPrincipalDebit() public {
+        uint256 declaredBefore = registry.declaredRate(address(current));
+        uint256 bucketBefore = registry.bucketOf(address(current));
+        uint256 revenueBalanceBefore = cdt.balanceOf(address(revenue));
+        vm.warp(block.timestamp + 365 days);
         cdt.mint(address(venue), 100e18);
         uint256 paid = current.settleProtocolPayment();
         assertGt(paid, 0);
-        assertEq(cdt.balanceOf(address(revenue)), paid);
-        assertEq(registry.trailingPayments(address(current)), paid);
-        assertEq(registry.trackedAum(address(current)), 1_000e18, "gain fee never debits principal basis");
+        assertEq(
+            cdt.balanceOf(address(revenue)) - revenueBalanceBefore,
+            paid,
+            "recordPayment must not pull the already-pushed CDT twice"
+        );
+        assertEq(registry.totalPayments(address(current)), paid);
+        assertEq(registry.declaredRate(address(current)), declaredBefore, "payment must not change declared APR");
+        assertEq(registry.bucketOf(address(current)), bucketBefore, "payment must not change rank bucket");
+        assertEq(registry.trackedAum(address(current)), 1000e18, "gain fee never debits principal basis");
         assertEq(cdt.allowance(address(current), address(registry)), 0, "no duplicate pull");
-        assertEq(revenue.perAssetRevenueAttribution(DENOM), 0, "current attribution behavior unchanged");
+        assertEq(revenue.perAssetRevenueAttribution(DENOM), paid, "primary push is attributed once");
         assertEq(current.settleProtocolPayment(), 0);
     }
 
     /// @dev Direct registry API boundary. Pooled templates have no production
     /// protocol-payment leg; impersonation tests the auth root and token flow,
     /// not a claim that their reward settlement calls this reserved API.
-    function test_AtomicRegistryPaymentPullsAttributesAndRanksOnce() public {
+    function test_AtomicRegistryPaymentPullsAttributesAndRecordsOnce() public {
+        uint256 declaredBefore = registry.declaredRate(address(discoPool));
+        uint256 bucketBefore = registry.bucketOf(address(discoPool));
         cdt.mint(address(discoPool), 10e18);
         vm.prank(address(discoPool));
         cdt.approve(address(registry), 10e18);
@@ -121,7 +176,9 @@ contract PointsPooledRegistryIntegrationTest is Test {
         registry.settlePayment(10e18);
         assertEq(cdt.balanceOf(address(discoPool)), 0);
         assertEq(cdt.balanceOf(address(revenue)), 10e18);
-        assertEq(registry.trailingPayments(address(discoPool)), 10e18);
+        assertEq(registry.totalPayments(address(discoPool)), 10e18);
+        assertEq(registry.declaredRate(address(discoPool)), declaredBefore, "payment must not change declared APR");
+        assertEq(registry.bucketOf(address(discoPool)), bucketBefore, "payment must not change rank bucket");
         assertEq(revenue.perAssetRevenueAttribution(DENOM), 10e18);
         assertEq(cdt.allowance(address(discoPool), address(registry)), 0);
         assertEq(registry.trackedAum(address(discoPool)), 0, "payments do not invent counted deposits");
@@ -131,7 +188,7 @@ contract PointsPooledRegistryIntegrationTest is Test {
         vm.prank(address(tranchePool));
         vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotFactoryVault.selector, address(tranchePool)));
         registry.recordPayment(address(tranchePool), 10e18);
-        assertEq(registry.trailingPayments(address(tranchePool)), 0);
+        assertEq(registry.totalPayments(address(tranchePool)), 0);
     }
 
     function test_AtomicRegistryPaymentRollsBackWhenRevenueAuthorizationMissing() public {
@@ -145,7 +202,7 @@ contract PointsPooledRegistryIntegrationTest is Test {
         assertEq(cdt.balanceOf(address(discoPool)), 10e18);
         assertEq(cdt.allowance(address(discoPool), address(registry)), 10e18);
         assertEq(cdt.balanceOf(address(revenue)), 0);
-        assertEq(registry.trailingPayments(address(discoPool)), 0);
+        assertEq(registry.totalPayments(address(discoPool)), 0);
     }
 
     function test_PointsWiringDoesNotSilentlyImplementCurrentCuratorIncentives() public {

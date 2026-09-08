@@ -323,16 +323,32 @@ contract CuratorRegistryInvariantsTest is Test {
         }
     }
 
-    /// @notice bucketOf(v) == realizedRate(v) / BUCKET_WIDTH_WAD — the bucket
-    ///         index is exactly the floor-quantized realized rate (HP-25). A
+    /// @notice bucketOf(v) == declaredRate(v) / BUCKET_WIDTH_WAD — the bucket
+    ///         index is exactly the floor-quantized declared APR (HP-25). A
     ///         mutation to the divisor or the quantization breaks this.
     function invariant_bucket_matches_rate() public view {
         address[3] memory vs = _vaults();
         uint256 width = reg.BUCKET_WIDTH_WAD();
         uint256 maxIndex = reg.MAX_BUCKET_INDEX();
         for (uint256 i = 0; i < 3; i++) {
-            uint256 raw = reg.realizedRate(vs[i]) / width;
+            uint256 raw = reg.declaredRate(vs[i]) / width;
             assertEq(reg.bucketOf(vs[i]), raw > maxIndex ? maxIndex : raw);
+        }
+    }
+
+    /// @notice Every settled bucket is strictly ordered by the exact
+    ///         `(declaredRate,address)` key, including the clamped top bucket.
+    function invariant_bucket_members_are_exactly_sorted() public view {
+        uint256 hi = reg.highestSeenBucket();
+        for (uint256 b = reg.lowestNonEmptyBucket(); b <= hi; b++) {
+            (address[] memory members,) = reg.bucketMembers(b);
+            for (uint256 i = 1; i < members.length; i++) {
+                address a = members[i - 1];
+                address z = members[i];
+                uint256 ar = reg.declaredRate(a);
+                uint256 zr = reg.declaredRate(z);
+                assertTrue(ar < zr || (ar == zr && a < z));
+            }
         }
     }
 
@@ -442,17 +458,28 @@ contract CuratorRegistryInvariantsTest is Test {
         );
     }
 
-    /// @notice The zero rule points the RIGHT way. A vault with no observed
-    ///         capital must yield NO rate, hence bucket 0, hence redeemed
-    ///         FIRST. The pre-fix code clamped `denom = 1` here, which handed
-    ///         exactly that vault the TOP of the ladder for free. Any
-    ///         reintroduction of a nonzero-clamp fails this.
-    function invariant_untracked_capital_earns_no_rank() public view {
+    /// @notice Compatibility reads can never reintroduce the deleted trailing
+    ///         payment rate: `realizedRate` aliases the canonical declaration
+    ///         exactly, regardless of tracked AUM or payment history.
+    function invariant_realized_rate_aliases_declared_rate() public view {
         address[3] memory vs = _vaults();
         for (uint256 i = 0; i < 3; i++) {
-            if (reg.rateDenominator(vs[i]) != 0) continue;
-            assertEq(reg.realizedRate(vs[i]), 0, "R15 class: rate manufactured from a zero denominator");
-            assertEq(reg.bucketOf(vs[i]), 0, "R15 class: untracked vault ranked above bucket 0");
+            assertEq(reg.realizedRate(vs[i]), reg.declaredRate(vs[i]));
+        }
+    }
+
+    /// @notice Divmod carry is canonical after every rate/AUM checkpoint.
+    ///         A remainder outside the denominator would double-count whole
+    ///         allowance units on the next segment.
+    function invariant_apr_allowance_remainder_is_canonical() public view {
+        address[3] memory vs = _vaults();
+        uint256 denominator = 1e18 * 365 days;
+        for (uint256 i = 0; i < 3; i++) {
+            assertLt(reg.aprAllowanceRemainder(vs[i]), denominator);
+            assertGe(reg.aprAllowance(vs[i]), reg.accruedAprAllowance(vs[i]));
+            if (reg.accruedAprAllowance(vs[i]) == type(uint256).max) {
+                assertEq(reg.aprAllowanceRemainder(vs[i]), 0);
+            }
         }
     }
 

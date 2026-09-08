@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {StdStorage, stdStorage} from "forge-std/StdStorage.sol";
 
 import {RealWiringFixture} from "./RealWiringFixture.sol";
@@ -9,9 +10,62 @@ import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
 import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+import {VaultLens} from "../contracts/lens/VaultLens.sol";
 import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
 import {Collateral} from "../contracts/Collateral.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
+
+contract AprAllowanceVenue is ERC20 {
+    IERC20 public immutable underlying;
+    bool public bricked;
+
+    constructor(IERC20 underlying_) ERC20("APR venue", "aprV") {
+        underlying = underlying_;
+    }
+
+    function asset() external view returns (address) { return address(underlying); }
+    function setBricked(bool value) external { bricked = value; }
+    function totalAssets() public view returns (uint256) { return underlying.balanceOf(address(this)); }
+
+    function convertToAssets(uint256 shares) public view returns (uint256) {
+        return totalSupply() == 0 ? shares : shares * totalAssets() / totalSupply();
+    }
+
+    function convertToShares(uint256 assets) public view returns (uint256) {
+        return totalSupply() == 0 || totalAssets() == 0
+            ? assets
+            : assets * totalSupply() / totalAssets();
+    }
+
+    function maxWithdraw(address owner) external view returns (uint256) {
+        if (bricked) revert("bricked");
+        uint256 claim = convertToAssets(balanceOf(owner));
+        uint256 held = totalAssets();
+        return claim < held ? claim : held;
+    }
+
+    function deposit(uint256 assets, address receiver) external returns (uint256 shares) {
+        if (bricked) revert("bricked");
+        shares = convertToShares(assets);
+        underlying.transferFrom(msg.sender, address(this), assets);
+        _mint(receiver, shares);
+    }
+
+    function withdraw(uint256 assets, address receiver, address owner)
+        external
+        returns (uint256 shares)
+    {
+        if (bricked) revert("bricked");
+        uint256 ta = totalAssets();
+        shares = totalSupply() == 0 ? assets : (assets * totalSupply() + ta - 1) / ta;
+        _burn(owner, shares);
+        underlying.transfer(receiver, assets);
+    }
+
+    function accrueYield(uint256 amount) external {
+        underlying.transferFrom(msg.sender, address(this), amount);
+    }
+}
 
 /// @title  RealCuratorRevenueWiring
 /// @notice SEAM 2 — real `CuratorRegistry` -> real `RevenueDistributor`.
@@ -38,6 +92,7 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
     CuratorVaultFactory internal curatorFactory;
     RedemptionEngine internal redemptionEngine;
     CuratorVault internal vault;
+    VaultLens internal vaultLens;
 
     address internal constant BONDER = address(0xB0FDE);
     address internal constant CURATOR = address(0xC0FFEE);
@@ -56,6 +111,7 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         // the registry's factory-recognition + redemption-exposure classifier
         // run against real bytecode.
         curatorFactory = new CuratorVaultFactory();
+        vaultLens = new VaultLens();
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
         allocator = new CuratorAllocator(registry, address(cdt), address(usdc));
 
@@ -99,6 +155,55 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         cdt.approve(address(registry), bond);
         registry.postBond(address(vault), bond);
         vm.stopPrank();
+    }
+
+    function _newAprCdtVault(uint256 cap)
+        internal
+        returns (CuratorVault aprVault, AprAllowanceVenue venue)
+    {
+        CuratorVault.CoreParams memory p = CuratorVault.CoreParams({
+            owner: OWNER,
+            asset: address(cdt),
+            name: "APR CDT Vault",
+            symbol: "aprCDT",
+            cdt: address(cdt),
+            registry: address(registry),
+            drawTracker: address(transmuter),
+            revenueDistributor: address(revdist),
+            timelock: 1 days,
+            bufferTargetWad: 0
+        });
+        aprVault = CuratorVault(
+            payable(curatorFactory.createCuratorVault(p, bytes32(uint256(0xA11))))
+        );
+        venue = new AprAllowanceVenue(IERC20(address(cdt)));
+        registry.list(address(aprVault));
+        vm.prank(OWNER);
+        aprVault.setCurator(CURATOR);
+        vm.prank(CURATOR);
+        aprVault.submitCap(address(venue), cap);
+        skip(1 days);
+        aprVault.acceptCap(address(venue));
+        address[] memory queue = new address[](1);
+        queue[0] = address(venue);
+        vm.prank(CURATOR);
+        aprVault.setSupplyQueue(queue);
+    }
+
+    function _allocateCdt(CuratorVault aprVault, uint256 amount) internal {
+        vm.prank(OWNER);
+        cdt.mint(ALICE, amount);
+        vm.startPrank(ALICE);
+        cdt.approve(address(allocator), amount);
+        allocator.allocate(address(aprVault), amount);
+        vm.stopPrank();
+    }
+
+    function _accrueCdt(AprAllowanceVenue venue, uint256 amount) internal {
+        vm.prank(OWNER);
+        cdt.mint(address(this), amount);
+        cdt.approve(address(venue), amount);
+        venue.accrueYield(amount);
     }
 
     function test_Phi_RealVaultAndTransmuter_ReplenishesReserveWithoutFeeCredit() public {
@@ -173,6 +278,112 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         vm.prank(ALICE);
         vm.expectRevert(CuratorVault.NotCurator.selector);
         vault.declareProtocolRate(1e17);
+    }
+
+    function test_AprAllowance_ZeroGainSettlementPreservesElapsedHorizon() public {
+        _listAndBond(1_000e18);
+        vm.prank(OWNER);
+        vault.setCurator(CURATOR);
+
+        vm.prank(OWNER);
+        usdc.mint(ALICE, 1_000e18);
+        vm.startPrank(ALICE);
+        usdc.approve(address(allocator), 1_000e18);
+        allocator.allocate(address(vault), 1_000e18);
+        vm.stopPrank();
+
+        vm.prank(CURATOR);
+        vault.declareProtocolRate(1e17); // 10% APR on 1,000 tracked AUM
+        skip(182 days + 12 hours); // exactly half of 365 days
+
+        assertEq(registry.aprAllowance(address(vault)), 50e18, "live half-year allowance");
+        assertEq(registry.accruedAprAllowance(address(vault)), 0, "not checkpointed yet");
+        assertEq(vault.totalAssets(), vault.lastSettledAssets(), "no gain window");
+
+        vm.prank(ALICE);
+        assertEq(vault.settleProtocolPayment(), 0, "zero gain cannot charge principal");
+        assertEq(registry.accruedAprAllowance(address(vault)), 50e18, "elapsed horizon preserved");
+        assertEq(registry.aprAllowance(address(vault)), 50e18, "checkpoint did not erase allowance");
+        assertEq(registry.totalPayments(address(vault)), 0, "no payment recorded without gain");
+    }
+
+    function test_AprAllowance_UnboundedAprCapsAtGainAndCarriesUnused() public {
+        (CuratorVault aprVault, AprAllowanceVenue venue) = _newAprCdtVault(1_000e18);
+        _allocateCdt(aprVault, 1_000e18);
+        vm.prank(CURATOR);
+        aprVault.declareProtocolRate(type(uint256).max);
+        skip(1);
+        _accrueCdt(venue, 100e18);
+
+        uint256 allowanceBefore = registry.aprAllowance(address(aprVault));
+        assertGt(allowanceBefore, 100e18, "unbounded APR allowance exceeds gain");
+        assertEq(vaultLens.pendingProtocolPayment(address(aprVault)), 100e18, "lens caps at gain");
+        vm.prank(ALICE);
+        assertEq(aprVault.settleProtocolPayment(), 100e18, "unbounded APR cannot overcharge");
+        assertEq(
+            registry.accruedAprAllowance(address(aprVault)),
+            allowanceBefore - 100e18,
+            "unused unbounded-rate allowance carries"
+        );
+        assertEq(aprVault.owedProtocol(), 0, "no arrears with full liquidity");
+    }
+
+    function test_AprAllowance_CarriesAcrossPositiveGainSettlements() public {
+        (CuratorVault aprVault, AprAllowanceVenue venue) = _newAprCdtVault(1_000e18);
+        _allocateCdt(aprVault, 1_000e18);
+        vm.prank(CURATOR);
+        aprVault.declareProtocolRate(1e17);
+        skip(365 days);
+
+        _accrueCdt(venue, 40e18);
+        aprVault.settleProtocolPayment();
+        assertEq(registry.accruedAprAllowance(address(aprVault)), 60e18, "first unused slice carries");
+
+        _accrueCdt(venue, 30e18);
+        aprVault.settleProtocolPayment();
+        assertEq(registry.accruedAprAllowance(address(aprVault)), 30e18, "second unused slice carries");
+
+        _accrueCdt(venue, 50e18);
+        assertEq(vaultLens.pendingProtocolPayment(address(aprVault)), 30e18, "lens sees remaining cap");
+        aprVault.settleProtocolPayment();
+        assertEq(registry.accruedAprAllowance(address(aprVault)), 0, "allowance consumed exactly");
+        assertEq(registry.totalPayments(address(aprVault)), 100e18, "only accrued allowance paid");
+        assertEq(aprVault.totalAssets(), 1_020e18, "unbilled gain remains for depositors");
+    }
+
+    function test_AprAllowance_PartialLiquidityConsumesOnceAndCarriesArrears() public {
+        (CuratorVault aprVault, AprAllowanceVenue venue) = _newAprCdtVault(50e18);
+        _allocateCdt(aprVault, 100e18); // 50 venue + 50 idle
+        vm.prank(CURATOR);
+        aprVault.declareProtocolRate(1e18);
+        skip(365 days);
+        _accrueCdt(venue, 100e18);
+        venue.setBricked(true);
+
+        assertEq(aprVault.settleProtocolPayment(), 50e18, "only idle slice paid");
+        assertEq(registry.accruedAprAllowance(address(aprVault)), 0, "full recognized leg consumed");
+        assertEq(aprVault.owedProtocol(), 50e18, "unpaid half becomes arrears");
+        assertEq(vaultLens.pendingProtocolPayment(address(aprVault)), 50e18, "lens reports arrears only");
+
+        venue.setBricked(false);
+        assertEq(aprVault.settleProtocolPayment(), 50e18, "arrears paid when liquidity returns");
+        assertEq(aprVault.owedProtocol(), 0, "arrears cleared");
+        assertEq(registry.accruedAprAllowance(address(aprVault)), 0, "arrears not double-consumed");
+        assertEq(registry.totalPayments(address(aprVault)), 100e18, "recognized leg paid exactly once");
+    }
+
+    function test_AprAllowance_CapLimitsPaymentBelowGain() public {
+        (CuratorVault aprVault, AprAllowanceVenue venue) = _newAprCdtVault(1_000e18);
+        _allocateCdt(aprVault, 1_000e18);
+        vm.prank(CURATOR);
+        aprVault.declareProtocolRate(1e16); // 1% APR => 10 on 1,000 for one year
+        skip(365 days);
+        _accrueCdt(venue, 100e18);
+
+        assertEq(vaultLens.pendingProtocolPayment(address(aprVault)), 10e18, "lens applies allowance cap");
+        assertEq(aprVault.settleProtocolPayment(), 10e18, "execution applies allowance cap");
+        assertEq(registry.totalPayments(address(aprVault)), 10e18, "negative control pins min");
+        assertEq(aprVault.totalAssets(), 1_090e18, "remaining gain backs shares");
     }
 
     // =================================================================
