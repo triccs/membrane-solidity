@@ -1,0 +1,2122 @@
+<title>CS-3 v2 &#8212; Offset Mechanism &amp; Parameter Simulator</title>
+
+<h2 class="sr-only">CS-3 v2: the recurring notional-scaled offset mechanism for deployed debt, written out in full, followed by an interactive multi-vault simulator in which each curator's declared rate is solved endogenously from a private queue-position objective, so the protocol owner can test the avoidance rate against redemption volume, the discovery depth X and the usage cap kappa. A standalone section, Part 1.5, plots the graduated redemption fee phi against the payment a vault makes, and shows for each candidate curve shape where the attacker chooses to sit.</h2>
+
+<style>
+:root{
+  --ground:#EDF0F3; --ground-2:#E3E8EC; --surface:#FBFCFD; --surface-2:#F3F6F8;
+  --rule:#CBD5DD; --rule-soft:#E1E7EC; --rule-hard:#A9B7C2;
+  --ink:#0F171E; --ink-2:#53616D; --ink-3:#7B8994;
+  --accent:#125E77; --accent-2:#0C4557; --accent-soft:#DAEAF0;
+  --s-a:#125E77; --s-sm:#4C93AB; --s-y:#96590F; --s-o:#6A4E95;
+  --pos:#2C6B4B; --neg:#A6362E; --warn:#95680E;
+  --pos-fill:rgba(44,107,75,.15); --neg-fill:rgba(166,54,46,.16);
+  --grid:rgba(15,23,30,.10); --shadow:0 1px 2px rgba(15,23,30,.05);
+  --f-serif:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;
+  --f-sans:"Avenir Next",Avenir,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --f-mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,"Cascadia Mono",Consolas,"Liberation Mono",monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --ground:#0C1216; --ground-2:#101A20; --surface:#131D24; --surface-2:#17232B;
+    --rule:#28373F; --rule-soft:#1E2C34; --rule-hard:#3C4E59;
+    --ink:#E5ECF1; --ink-2:#98A8B4; --ink-3:#71828F;
+    --accent:#5FB6D2; --accent-2:#8ACFE4; --accent-soft:#0F2E39;
+    --s-a:#5FB6D2; --s-sm:#2E7A92; --s-y:#D2924F; --s-o:#AB92D4;
+    --pos:#5CB07E; --neg:#E0776E; --warn:#CE9E44;
+    --pos-fill:rgba(92,176,126,.16); --neg-fill:rgba(224,119,110,.16);
+    --grid:rgba(229,236,241,.10); --shadow:0 1px 2px rgba(0,0,0,.35);
+  }
+}
+:root[data-theme="light"]{
+  --ground:#EDF0F3; --ground-2:#E3E8EC; --surface:#FBFCFD; --surface-2:#F3F6F8;
+  --rule:#CBD5DD; --rule-soft:#E1E7EC; --rule-hard:#A9B7C2;
+  --ink:#0F171E; --ink-2:#53616D; --ink-3:#7B8994;
+  --accent:#125E77; --accent-2:#0C4557; --accent-soft:#DAEAF0;
+  --s-a:#125E77; --s-sm:#4C93AB; --s-y:#96590F; --s-o:#6A4E95;
+  --pos:#2C6B4B; --neg:#A6362E; --warn:#95680E;
+  --pos-fill:rgba(44,107,75,.15); --neg-fill:rgba(166,54,46,.16);
+  --grid:rgba(15,23,30,.10); --shadow:0 1px 2px rgba(15,23,30,.05);
+}
+:root[data-theme="dark"]{
+  --ground:#0C1216; --ground-2:#101A20; --surface:#131D24; --surface-2:#17232B;
+  --rule:#28373F; --rule-soft:#1E2C34; --rule-hard:#3C4E59;
+  --ink:#E5ECF1; --ink-2:#98A8B4; --ink-3:#71828F;
+  --accent:#5FB6D2; --accent-2:#8ACFE4; --accent-soft:#0F2E39;
+  --s-a:#5FB6D2; --s-sm:#2E7A92; --s-y:#D2924F; --s-o:#AB92D4;
+  --pos:#5CB07E; --neg:#E0776E; --warn:#CE9E44;
+  --pos-fill:rgba(92,176,126,.16); --neg-fill:rgba(224,119,110,.16);
+  --grid:rgba(229,236,241,.10); --shadow:0 1px 2px rgba(0,0,0,.35);
+}
+
+*{box-sizing:border-box}
+body{margin:0}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+
+.page{
+  background:var(--ground); color:var(--ink);
+  font-family:var(--f-serif); font-size:16.5px; line-height:1.62;
+  padding:0 20px 72px; overflow-x:hidden;
+}
+.wrap{max-width:1160px;margin:0 auto}
+.measure{max-width:70ch}
+
+/* ---- type scale ---- */
+.eyebrow{
+  font-family:var(--f-mono); font-size:11px; letter-spacing:.16em; text-transform:uppercase;
+  color:var(--ink-3); margin:0;
+}
+h1{
+  font-family:var(--f-sans); font-weight:600; font-size:clamp(28px,4.4vw,44px);
+  line-height:1.08; letter-spacing:-.018em; margin:10px 0 0; text-wrap:balance;
+}
+h3.sec{
+  font-family:var(--f-mono); font-size:12px; letter-spacing:.15em; text-transform:uppercase;
+  color:var(--ink-2); font-weight:600; margin:0; padding-bottom:8px;
+  border-bottom:1px solid var(--rule-hard);
+}
+h4{
+  font-family:var(--f-sans); font-weight:600; font-size:19px; letter-spacing:-.01em;
+  margin:0; text-wrap:balance;
+}
+h5{
+  font-family:var(--f-mono); font-size:11.5px; letter-spacing:.13em; text-transform:uppercase;
+  color:var(--ink-2); font-weight:600; margin:0;
+}
+p{margin:0;overflow-wrap:break-word}
+li,td,th{overflow-wrap:break-word}
+a{color:var(--accent);text-underline-offset:2px}
+code,.mono{font-family:var(--f-mono);font-size:.86em}
+code{background:var(--surface-2);border:1px solid var(--rule-soft);border-radius:3px;padding:.06em .3em;
+  white-space:pre-wrap;overflow-wrap:break-word}
+.cite{font-family:var(--f-mono);font-size:11.5px;color:var(--ink-3);white-space:nowrap}
+strong{font-weight:700}
+.num{font-variant-numeric:tabular-nums}
+
+/* ---- masthead ---- */
+.masthead{padding:56px 0 30px;border-bottom:2px solid var(--ink);display:flex;flex-direction:column;gap:18px}
+.mast-top{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start;justify-content:space-between}
+.deck{font-size:18px;color:var(--ink-2);max-width:62ch;margin-top:12px}
+.meta{display:flex;flex-wrap:wrap;gap:0;font-family:var(--f-mono);font-size:11.5px;color:var(--ink-3);
+  border-top:1px solid var(--rule);padding-top:12px}
+.meta > span{padding-right:18px;margin-right:18px;border-right:1px solid var(--rule)}
+.meta > span:last-child{border-right:0}
+.chip{
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.12em;text-transform:uppercase;
+  border:1px solid currentColor;border-radius:2px;padding:5px 9px;font-weight:600;white-space:nowrap
+}
+.chip.stop{color:var(--neg);background:var(--neg-fill)}
+.chip.ok{color:var(--pos);background:var(--pos-fill)}
+.chip.warnc{color:var(--warn)}
+.chip.flat{color:var(--ink-3);border-color:var(--rule-hard)}
+
+/* ---- sections ---- */
+.section{padding:44px 0 0;display:flex;flex-direction:column;gap:22px}
+.stack{display:flex;flex-direction:column;gap:14px}
+.stack-lg{display:flex;flex-direction:column;gap:26px}
+
+.clause{display:grid;grid-template-columns:44px 1fr;gap:0 18px;align-items:start}
+.clause-n{
+  font-family:var(--f-mono);font-size:12px;font-weight:600;color:var(--accent);
+  padding-top:5px;letter-spacing:.04em
+}
+.clause-b{display:flex;flex-direction:column;gap:10px;min-width:0}
+
+.formula{
+  font-family:var(--f-mono);font-size:13.5px;line-height:1.75;
+  background:var(--surface);border:1px solid var(--rule);border-left:3px solid var(--accent);
+  border-radius:0 3px 3px 0;padding:14px 16px;overflow-x:auto;white-space:pre;color:var(--ink);
+  box-shadow:var(--shadow)
+}
+.formula .cm{color:var(--ink-3)}
+.formula .hl{color:var(--accent);font-weight:600}
+
+.note{
+  border-left:3px solid var(--rule-hard);padding:2px 0 2px 16px;color:var(--ink-2);font-size:15.5px
+}
+.callout{
+  background:var(--surface);border:1px solid var(--rule);border-radius:3px;padding:18px 20px;
+  display:flex;flex-direction:column;gap:12px;box-shadow:var(--shadow)
+}
+.callout.stopc{border-left:3px solid var(--neg)}
+.callout.warnb{border-left:3px solid var(--warn)}
+
+/* ---- tables ---- */
+.tw{overflow-x:auto;border:1px solid var(--rule);border-radius:3px;background:var(--surface);box-shadow:var(--shadow)}
+table{border-collapse:collapse;width:100%;font-family:var(--f-sans);font-size:13.5px;min-width:520px}
+th,td{text-align:left;padding:9px 14px;border-bottom:1px solid var(--rule-soft);vertical-align:top}
+thead th{
+  font-family:var(--f-mono);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--ink-2);font-weight:600;background:var(--surface-2);border-bottom:1px solid var(--rule);
+  position:sticky;top:0;z-index:1
+}
+tbody tr:last-child td{border-bottom:0}
+td.n,th.n{text-align:right;font-family:var(--f-mono);font-variant-numeric:tabular-nums;font-size:12.5px}
+tbody tr.cur td{background:var(--accent-soft)}
+.tw.scroll{max-height:420px;overflow-y:auto}
+
+ul.tight{margin:0;padding-left:1.15em;display:flex;flex-direction:column;gap:7px}
+ul.tight li::marker{color:var(--ink-3)}
+
+/* ---- simulator ---- */
+.sim{margin-top:56px;border-top:2px solid var(--ink);padding-top:34px}
+.simgrid{display:grid;grid-template-columns:1fr;gap:26px;margin-top:22px}
+@media(min-width:1000px){.simgrid{grid-template-columns:288px minmax(0,1fr);align-items:start}}
+
+.rail{display:flex;flex-direction:column;gap:16px}
+@media(min-width:1000px){.rail{position:sticky;top:18px}}
+.panel{background:var(--surface);border:1px solid var(--rule);border-radius:3px;padding:16px;
+  display:flex;flex-direction:column;gap:14px;box-shadow:var(--shadow)}
+.ctl{display:flex;flex-direction:column;gap:6px}
+.ctl-h{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.ctl-h label{font-family:var(--f-mono);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2)}
+.ctl-v{font-family:var(--f-mono);font-size:13px;font-weight:600;color:var(--accent);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent);height:20px;margin:0}
+select,input[type=number]{
+  width:100%;font-family:var(--f-mono);font-size:12.5px;padding:7px 8px;color:var(--ink);
+  background:var(--surface-2);border:1px solid var(--rule);border-radius:2px
+}
+button.mini{
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;
+  padding:7px 10px;background:var(--surface-2);color:var(--ink);border:1px solid var(--rule);
+  border-radius:2px;cursor:pointer
+}
+button.mini:hover{border-color:var(--accent);color:var(--accent)}
+:where(input,select,button):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(146px,1fr));gap:1px;background:var(--rule);
+  border:1px solid var(--rule);border-radius:3px;overflow:hidden}
+.stat{background:var(--surface);padding:12px 14px;display:flex;flex-direction:column;gap:3px}
+.stat .k{font-family:var(--f-mono);font-size:10px;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-3);line-height:1.35}
+.stat .v{font-family:var(--f-mono);font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.stat .s{font-family:var(--f-sans);font-size:11.5px;color:var(--ink-3);line-height:1.35}
+
+.chartbox{background:var(--surface);border:1px solid var(--rule);border-radius:3px;padding:16px;
+  display:flex;flex-direction:column;gap:10px;box-shadow:var(--shadow)}
+.chart-h{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:baseline}
+.legend{display:flex;flex-wrap:wrap;gap:12px}
+.lg{display:flex;align-items:center;gap:6px;font-family:var(--f-mono);font-size:11px;color:var(--ink-2)}
+.lg i{width:16px;height:0;border-top-width:2.5px;border-top-style:solid;display:inline-block}
+svg.plot{width:100%;height:auto;display:block;overflow:visible}
+svg.plot text{font-family:var(--f-mono);font-size:10px;fill:var(--ink-3)}
+
+.simnote{background:var(--surface-2);border:1px solid var(--rule);border-left:3px solid var(--accent);
+  border-radius:0 3px 3px 0;padding:14px 16px;font-size:15px;color:var(--ink-2)}
+.simnote b{color:var(--ink)}
+.footer{margin-top:56px;border-top:1px solid var(--rule);padding-top:18px;
+  font-family:var(--f-mono);font-size:11.5px;color:var(--ink-3);display:flex;flex-direction:column;gap:6px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+
+<div class="page"><div class="wrap">
+
+<header class="masthead">
+  <p class="simnote"><b>Historical simulator — superseded proposal.</b> Retained for research provenance by owner decision on 2026-09-08. The κ usage-cap and trailing-payment-window experiments below are excluded from current code and specifications. These simulations do not describe the current implementation.</p>
+  <p class="eyebrow">Membrane &#183; carry spine &#183; CS-3</p>
+  <div class="mast-top">
+    <div>
+      <h1>Recurring notional-scaled offset</h1>
+      <p class="deck">The mechanism written out in full, plus a multi-vault simulator in which every curator's declaration is an <b>output</b>, not an assumption. Curators race <b>queue position against redemption volume</b>; the aggregate rate never enters their objective. Built to pick <b>X</b> and <b>&#954;</b> &#8212; and it finds that neither is the binding constraint. The binding one is <b>&#966;</b>, the graduated fee a redeemed vault pays for standing at the head of the queue: <b>Part 1.5 explains and plots it on its own</b>, and Part 2 measures whether it closes the collapse.</p>
+    </div>
+    <span class="chip stop">Not ratified &#8212; do not build</span>
+  </div>
+  <div class="meta">
+    <span>2026-09-07 (v4)</span><span>docs/carry-spine-risk-review</span>
+    <span>adds &#966; (T9) &#183; X = 9% (T12) &#183; 14-day window (T10) &#183; &#954; demoted (T11)</span><span>R17 withdrawn &#183; R18 answered</span>
+  </div>
+</header>
+
+<section class="section">
+  <h3 class="sec">The two classes &#8212; exhaustive, disjoint, enforced</h3>
+  <div class="formula"><span class="hl">CURATOR</span> = deployer or curation owner        <span class="cm">// one class, same incentives</span>
+          deployed &#8658; operates through a vault &#8658; has an o_v
+          charge = <span class="hl">max(0, a &#8722; o_v)</span>   &#8658; lowering it requires PAYING o_v
+          bears queue position privately                    <span class="cm">// SETTER</span>
+
+<span class="hl">BORROWER</span> = the NON-deployed borrower
+          in no vault &#8658; no o_v &#8658; pays full <span class="hl">a</span>, cannot influence it   <span class="cm">// TAKER</span></div>
+  <p class="measure"><b>The split is not an assumption about identities. It is enforced by the mechanism.</b> Being deployed is exactly the thing that puts you in the paying class. There is no configuration in which an entity holds the setter's control while receiving the taker's price, because the taker's "price" is <i>paying full freight</i> &#8212; there is nothing there to capture. A deployed borrower never receives the taker's price at all.</p>
+  <p class="note measure"><b>And the public price is escapable &#8212; by deploying.</b> That is the product, not a leak. A borrower who does nothing pays <code>a</code>; a borrower who deploys through a vault pays <code>max(0, a &#8722; o_v)</code> and can drive it to zero by surrendering venue yield. The public number exists to price the option of <i>not</i> participating. Its escapability is the USP.</p>
+</section>
+
+<section class="section">
+  <h3 class="sec">What changed in this revision</h3>
+  <div class="tw">
+    <table>
+      <thead><tr><th style="width:74px">Ruling</th><th>Change</th><th>What the simulator found</th></tr></thead>
+      <tbody>
+        <tr><td><b>T5</b></td><td>The curator's anchor is <b>queue position vs expected redemption volume</b>, priced as <code>curatorFeeRate &#183; E[AUM retained] &#8722; pay</code>. The v2 anchor <code>declaredApr = max(a(t&#8722;1)&#183;k, share&#183;y)</code> is deleted &#8212; it was a patch for a degenerate fixed point produced by a wrong behavioural model.</td><td><span class="chip ok" style="font-size:9.5px;padding:2px 5px">holds</span> Non-degenerate equilibrium, <code>a</code> never enters a curator's objective.</td></tr>
+        <tr><td><b>T6</b></td><td><b>Exclusion on redemption failure.</b> A failed vault leaves the <code>a</code> set and its borrowers are charged <code>a</code> computed without it. Sets the number, does not receive it.</td><td><span class="chip warnc" style="font-size:9.5px;padding:2px 5px">no effect measured</span> Correct as a rule, but with self-dealing ruled out there is no attack left for it to stop. See &#167;9.</td></tr>
+        <tr><td><b>T7</b></td><td><b>Setter/taker separation</b>, enforced by deployment as above.</td><td><span class="chip ok" style="font-size:9.5px;padding:2px 5px">holds</span> Curators bid <code>o_v</code> up to win borrower flow. But see the shield.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout stopc">
+    <h5>Headline &#8212; R17 is withdrawn, and the dominance argument does not hold</h5>
+    <p class="measure"><b>R17 is dead.</b> v2 claimed &#167;8's discovery split hands price-setting to non-payers, so that <i>if non-payer discovery weight &#8805; X then <code>a</code> &#8801; 0</i>. That is not the mechanism, X is not the threshold, and the setter/taker split does hold exactly as ruled. The X sweep is nearly flat in <code>a</code>. <b>Do not reinstate it.</b></p>
+    <p class="measure"><b>But the dominance argument that replaced it also fails, and that is the finding.</b> The claim was that suppressing <code>a</code> requires controlling X% of <i>total</i> AUM at near-zero while paying is targeted at your own, so paying should strictly dominate at every size. The simulator says otherwise, for a reason the argument does not consider: <b>suppression's cost saturates while its benefit scales.</b> Sitting at <code>o = 0</code> puts you at the front of the redemption queue, where you absorb essentially the entire redemption stream <i>regardless of your size</i> &#8212; so the drain is a fixed cost, the benefit is linear in position, and suppression has <b>increasing returns to scale</b>. You never need X% of AUM; you need only enough to stand in front of the queue, which the simulator puts at around <b>5%</b>.</p>
+  </div>
+</section>
+
+<section class="section">
+  <h3 class="sec">Killed &#8212; do not re-propose</h3>
+  <div class="tw">
+    <table>
+      <thead><tr><th>Dead component</th><th>Killed by</th><th>Why</th></tr></thead>
+      <tbody>
+        <tr><td><b>Bond / slash penalty</b></td><td class="mono">Break 1 &#183; L02-C</td>
+          <td>Attackers never bond. <code>BASE_CAP = 100_000e18</code> is free <span class="cite">CuratorRegistry.sol:99, :479-485</span> and <code>slashed = min(amt, bondOf/SLASH_DIVISOR)</code> is 0 at zero bond <span class="cite">:670-676</span>. Bonds are sized to <code>PfC = notional &#215; rate &#215; time_to_revoke</code>; Membrane renounces, so <code>time_to_revoke</code> is unbounded and <b>no finite bond is sufficient</b>.</td></tr>
+        <tr><td><b>Redemption <i>pass</i> as a freshness test</b></td><td class="mono">Break 2 &#183; L03-A &#183; L01-A</td>
+          <td>Serving a redemption is a par exchange. Cost = <code>max(0, depeg_spread) &#8722; redemption_fee</code> &#8212; <b>exactly 0 at peg, a profit above peg</b>. Purchasable atomically at 0 bps (Morpho Blue, Balancer V2, Sky DSS-Flash are all 0-fee). <b>This same par-exchange property is what breaks the dominance argument below</b> &#8212; it is why sitting in the redemption queue is nearly free.</td></tr>
+        <tr><td><b>Reputation ramp</b></td><td class="mono">L02-A</td>
+          <td>Ramps parallelise across fresh addresses: N vaults started together mature together. Time buys detection latency, not attacker cost. Only serialization defeats it, and serialization is a permission.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note measure">The generalized constraint set that survived all five research lanes: cost must be <b>recurring</b> (L05-A), must <b>scale with notional</b> (L05-B), only <b>surrendered value</b> is atomically provable (L01-A), persistence must be <b>non-atomic and measured in seconds</b> (L01-D), grants must be <b>revocable</b> (L04-E), and a reference rate needs a <b>usage cap, not a better formula</b> (L05-E).</p>
+</section>
+
+<section class="section">
+  <h3 class="sec">Part 1 &#8212; the mechanism</h3>
+
+  <div class="stack-lg">
+
+    <div class="clause">
+      <div class="clause-n">&#167;1</div>
+      <div class="clause-b">
+        <h4>Borrower charge</h4>
+        <div class="formula">charge(borrower behind vault v)  =  <span class="hl">max(0, a &#8722; o_v)</span>        <span class="cm">// accrued continuously</span>
+
+net carry(borrower)             =  <span class="hl">y_v &#8722; max(a, o_v)</span></div>
+        <p class="measure">Where <code>a</code> is the protocol avoidance rate (&#167;4), <code>o_v</code> is the effective offset earned by vault <code>v</code> (&#167;2), and <code>y_v</code> is the venue's realized yield. When <code>o_v &#8805; a</code> the charge is zero and the borrower keeps <code>y &#8722; o</code>; when <code>o_v &lt; a</code> the borrower pays <code>a &#8722; o</code> on top of the <code>o</code> the vault already surrendered, netting <code>y &#8722; a</code>.</p>
+        <p class="note">Cost is <code>max(0, a &#8722; o) &#8804; a</code> at every yield level, for every venue. Revocation is the default state, not an action: stop paying and <code>o &#8594; 0</code>, so the charge returns to the full avoidance rate with no governance step.</p>
+      </div>
+    </div>
+
+    <div class="clause">
+      <div class="clause-n">&#167;2</div>
+      <div class="clause-b">
+        <h4>Curator payment &#8212; APR-denominated <span class="chip ok">Ruled 2026-09-06</span></h4>
+        <div class="formula">pay  =  <span class="hl">min( declaredApr_v &#183; AUM_v &#183; &#916;t / YEAR ,  gain_v )</span>
+             <span class="cm">&#9492;&#9472; time-proportional term &#9472;&#9496;   &#9492;&#9472; raw amount cap &#9472;&#9496;</span>
+
+o_v  =  pay / (AUM_v &#183; &#916;t)  =  <span class="hl">min( declaredApr_v , y_v )</span>   <span class="cm">// emerges, never estimated</span></div>
+        <ul class="tight measure">
+          <li><b>Does not scale with yield.</b> Double the yield and the first term is unchanged.</li>
+          <li><b>Never exceeds yield.</b> The cap is on the <b>amount</b>, so no APR estimator is involved anywhere.</li>
+          <li><b>The rate property emerges from the <code>min</code>.</b> Underearn &#8658; the gain cap binds and the paid rate <i>is</i> the yield. Overearn &#8658; the APR term binds.</li>
+        </ul>
+        <div class="callout">
+          <h5><code>declaredApr</code> needs no upper bound &#8212; retracted</h5>
+          <p class="measure">v2 clamped <code>declaredApr</code> at 25% in the simulator and implied the mechanism might want a ceiling. <b>It does not, and the clamp is deleted.</b> The gain cap already binds what a curator can actually pay: declaring above <code>y_v</code> simply means <i>pay 100% of gains</i>, and <code>o_v = min(declaredApr, y_v) = y_v</code>. A curator choosing to run its vault at a loss to depositors is making the curator-fee decision, <b>already ruled market discipline under R7</b>. There is no separate rate risk for a ceiling to bound.</p>
+        </div>
+        <p class="note">There is <b>no FORGIVEN state</b> &#8212; retracted. <code>min(aprAmount, gain)</code> already caps payment at what was earned. The only shortfall cause remains illiquidity, which is arrears. R11 as merged (<code>ce5d3413</code>) is correct and needs no change.</p>
+      </div>
+    </div>
+
+    <div class="clause">
+      <div class="clause-n">&#167;3</div>
+      <div class="clause-b">
+        <h4>No trailing window <span class="chip ok">T1</span></h4>
+        <p class="measure">The 30-day trailing window is <b>deleted, not shortened</b>. It existed only to convert lumpy payment events into a rate. Once the payment is time-proportional, <code>realizedRate &#8801; declaredApr</code>. <code>PAYMENT_WINDOW_S</code> and the 30-slot ring buffer <span class="cite">CuratorRegistry.sol:146-149</span> become dead surface.</p>
+        <div class="callout">
+          <h5>Smoothing survives on the borrower side only</h5>
+          <p class="measure">Owner: the vault paying the rate to the protocol must not be smoothed; only the direct debt costs are. That already exists &#8212; <code>Cdp._refreshAdaptiveRate</code> <span class="cite">Cdp.sol:4309-4325</span> reads <code>avoidanceRate()</code> <span class="cite">:4317</span>, clamps into <code>[minAdaptiveRate, maxAdaptiveRate]</code>, then applies <code>CdpInternal.adaptiveSmoothRate</code>. The registry's own output stays unsmoothed.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="clause">
+      <div class="clause-n">&#167;4</div>
+      <div class="clause-b">
+        <h4>Avoidance rate &#8212; depth-weighted cheapest X% <span class="chip ok">T2</span></h4>
+        <div class="formula"><span class="cm">// sort listed vaults ascending by o_v, then walk the book to depth</span>
+target  =  X% &#183; &#931; w_v                     <span class="cm">// w_v = discovery weight (&#167;8)</span>
+slice   =  vaults taken in ascending o_v until &#931; w = target
+<span class="hl">a  =  &#931;_slice (o_v &#183; w_v_taken) / &#931;_slice w_v_taken</span>
+
+if &#931; w_v == 0  &#8658;  <span class="hl">hold-last</span></div>
+        <p class="measure">The construction an order book uses for VWAP-to-depth. It replaces the lowest-non-empty-bucket mean and the <code>MIN_AUM_DISCOVERY_BPS = 300</code> dust floor <span class="cite">_refreshAvoidanceRate, CuratorRegistry.sol:802-834, :143</span>. The bucket-boundary cliff and the dust threshold both disappear.</p>
+        <div class="callout warnb">
+          <h5>Simulator result &#8212; X is a weak lever</h5>
+          <p class="measure">Across X = 10% to 100% the mean <code>a</code> moves from 0.396% to 0.422% &#8212; a 2.6 bp spread for a ten-fold change in depth. And it does not move at all in the direction the collapse question cares about: with a non-payer cohort present every X from 10% to 100% leaves <code>a</code> under 2 bp. <b>X buys R16 manipulation resistance and nothing else.</b> Pick it on the R16 column; it will not rescue a collapsed rate.</p>
+        </div>
+        <div class="callout">
+          <h5><b>X = 9%</b> <span class="chip ok">T12 &#183; owner ruling</span> &#8212; and the one interaction it carries</h5>
+          <p class="measure">Ruled on volatility grounds: the attack scenario is secondary to general rate volatility, and volatility is already smoothed on the borrower path <span class="cite">Cdp._refreshAdaptiveRate, Cdp.sol:4309-4325</span>. The sim concurs from the other side &#8212; depth is simply not where the threat runs. <b>The page now opens at X = 9%.</b></p>
+          <p class="measure"><b>&#9888; The interaction to respect: a low X LOWERS the R18 collapse threshold.</b> Collapse was measured at a 5%-of-AUM non-payer cohort carrying 10% discovery weight against X = 40%. At X = 9% a cohort of about that size fills the <i>entire</i> cheap slice, so <code>a</code> goes to zero directly rather than gradually. <b>X = 9% is safe only conditional on &#966; existing</b> &#8212; Part 1.5, and the &#966; sweep in Part 2, are what make it safe.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="clause">
+      <div class="clause-n">&#167;5</div>
+      <div class="clause-b">
+        <h4>Genesis 1% is a SEED, not a floor <span class="chip ok">Owner ruling</span></h4>
+        <p class="measure"><code>GENESIS_AVOIDANCE_RATE_WAD = 1e16</code> <span class="cite">CuratorRegistry.sol:136</span>, seeded at <span class="cite">:365</span>. It is the initial value of the hold-last register, used <b>only when no qualifying data exists</b>. Once any vault has discovery weight, <code>a</code> is whatever the cheapest X% of AUM actually pays &#8212; including below 1%, including zero. <b>Nothing in the mechanism floors <code>a</code> at 1%, and per the ruling nothing should.</b></p>
+        <div class="callout warnb">
+          <h5>Simulator result bearing on the ruling &#8212; not a board claim</h5>
+          <p class="measure">Equilibrium <code>a</code> tracks the curator fee rate linearly and settles roughly an <b>order of magnitude below it</b>, so a realistic 1.5&#8211;2% curator fee supports <code>a &#8776; 20&#8211;40 bps</code>. Genesis 1% is therefore <i>above</i> the equilibrium: under the seed ruling <code>a</code> falls away from 1% in the first live periods and does not return. <b>The 1% is not a soft landing &#8212; it is the highest number the system will print.</b> Consistent with the ruling; worth saying out loud.</p>
+          <p class="measure">The floor counterfactual is a control. It is <b>not a recommendation</b>: forcing <code>a &#8805; 1%</code> pins the printed rate at exactly 1.000% while non-payers still declare 0 and curators still declare 2&#8211;3 bps underneath it. A floor buys borrower revenue, not price discovery.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="clause">
+      <div class="clause-n">&#167;6</div>
+      <div class="clause-b">
+        <h4>Tracked AUM &#8212; never self-reported <span class="chip ok">T3</span></h4>
+        <div class="formula">trackedAum[v]  ++  on protocol-observed inflow
+               &#8722;&#8722;  on protocol-observed outflow / shortfall
+               <span class="hl">never written by the vault</span>
+
+<span class="cm">DELETED: setAum (CuratorRegistry.sol:533-543) &#8212; validates nothing</span>
+<span class="cm">DELETED: spot totalAssets() / previewRedeem reads for this purpose</span></div>
+        <p class="measure">The containment rule generalized: <b>capital that did not enter through a tracked path does not count.</b> Force all deployment and curator-vault allocations through the mint flow and the ledger is a byproduct. <code>drawnOf</code> <span class="cite">Transmuter.sol:526, :1959</span> already supplies the transmuter leg.</p>
+        <p class="measure">This <b>supersedes R13 as the fix and closes R15 at the root.</b> R13 bounds AUM from <i>above</i>; the paying direction is the <i>floor</i>. Today <code>realizedRate</code> is <code>settled payments &#247; reportedAum</code> <span class="cite">CuratorRegistry.sol:559-571</span> &#8212; the <code>assets &#247; shares</code> primitive with an attacker-controlled denominator, which also sets <code>bucketOf</code> <span class="cite">:577-580</span> and therefore redemption order. A tracked-flow ledger leaves that primitive nothing to grip.</p>
+        <p class="note">Containment pushes borrowers into curator vaults. That does <b>not</b> create a setter/taker seam &#8212; it moves them into the <i>paying</i> class, which is the mechanism working as designed. It does concentrate the redemption queue, which is where the residual actually lives (&#167;8).</p>
+      </div>
+    </div>
+
+    <div class="clause">
+      <div class="clause-n">&#167;7</div>
+      <div class="clause-b">
+        <h4>Usage cap &#954; &#8212; <span class="chip warnc">T11 &#183; probably DROP</span></h4>
+        <div class="callout warnb">
+          <h5>Both justifications below have dissolved. &#954; is a fiscal budget, not a security control.</h5>
+          <div class="tw"><table>
+            <thead><tr><th style="width:210px">&#954; was for</th><th>Status</th></tr></thead>
+            <tbody>
+              <tr><td><b>IOSCO</b> &#8212; stop referencing notional dominating the rate</td><td><b>Redundant.</b> The discovery split (&#167;8) already excludes coverage-claimed principal from discovery weight <i>by construction</i>, so referencing notional cannot reach the rate whether or not it is capped.</td></tr>
+              <tr><td><b>Anti-Sybil</b> &#8212; a fixed grant split pro-rata makes rotation pointless</td><td><b>Dead with R17/T8.</b> Rotation gains nothing anyway once the setter/taker split is enforced by deployment.</td></tr>
+            </tbody>
+          </table></div>
+          <p class="measure">What remains is a revenue budget &#8212; <i>"the protocol will not forgo more than &#954; &#215; price-maker capital in interest"</i> &#8212; which is a fiscal choice, not a defence. The simulator agrees independently: <b>&#954; sizes the subsidy, not its price.</b> The &#954; control in Part 2 is retained and relabelled as a <b>fiscal budget knob</b>; read its sweep as "how much subsidy am I willing to fund", never as "how safe is the rate". Drop it unless a budget cap is wanted for its own sake.</p>
+        </div>
+        <p class="measure" style="color:var(--ink-3)"><i>The two arguments below are retained only so they are not re-derived. Both are superseded by the box above.</i></p>
+        <div class="formula"><span class="hl">&#931; coverageClaimedPrincipal  &#8804;  &#954; &#183; &#931; ( AUM_v &#8722; coverageClaimedPrincipal_v )</span>
+
+when it binds:  every claimant's offset pro-rates down by the same
+                factor &#946;  &#8212;  <span class="hl">pro-rata across all claimants, never FCFS</span></div>
+        <p class="measure"><b>Duty one &#8212; the IOSCO usage cap (L05-E).</b> Both reflexive and non-reflexive reference rates fail: Sky sets its own SSR while supplying $50M/day into the Aave rate it reads; GHO depegged to $0.95 across eight rate proposals in eight months. The only fix with regulatory precedent is bounding <i>referencing notional</i> against the <i>depth of the reference market</i>. Not a better formula &#8212; a cap.</p>
+        <p class="measure"><b>Duty two &#8212; the anti-Sybil property (L02-B).</b> You do not make identity expensive; you make the total grant fixed and split it. Under a global cap, spinning up more vaults divides the same allocation, so <b>rotation stops being expensive and starts being pointless</b> &#8212; the only guarantee that survives the measured $1.50&#8211;$17 per-address identity cost.</p>
+        <p class="note">&#954; is the only number that sets how much subsidised leverage can exist at all, and it cannot be changed after renounce. Above roughly 1.0 the referencing notional begins to dominate the reference market. <b>Simulator note:</b> &#954; moves the <i>size</i> of the subsidy and barely moves <code>a</code> &#8212; read the &#954; sweep's last column. It is not a lever on the collapse.</p>
+      </div>
+    </div>
+
+    <div class="clause">
+      <div class="clause-n">&#167;8</div>
+      <div class="clause-b">
+        <h4>Discovery split, and the residual that is actually there</h4>
+        <div class="tw">
+          <table>
+            <thead><tr><th>Quantity</th><th>Denominator</th><th>Used for</th></tr></thead>
+            <tbody>
+              <tr><td class="mono">o_v, realizedRate(v)</td><td class="mono">max(trackedAum, coverageClaimedPrincipal, MIN_DENOM)</td><td>the offset itself; ladder rung</td></tr>
+              <tr><td class="mono">discovery weight w_v</td><td class="mono"><b>AUM &#8722; coverageClaimedPrincipal</b></td><td>setting the avoidance rate</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="measure">Conflating them pegs the rate to its own output. An offset-claiming borrower's rational payment is <i>exactly</i> the current avoidance rate, so if that capital carried discovery weight <code>a</code> would peg to its own output and freeze at genesis. Splitting by <b>capital type</b> survives both architectures. Measurable from <code>venueCoverageClaimedBy</code> <span class="cite">Cdp.sol:603</span> plus <code>depositPrincipal</code>.</p>
+        <div class="callout stopc">
+          <h5>R17 &#8212; withdrawn outright. It did not survive.</h5>
+          <p class="measure"><b>The claim was wrong about the mechanism.</b> v2 said the &#167;8 subtraction hands price-setting to non-payers, so that <code>non-payer discovery weight &#8805; X &#8658; a &#8801; 0</code>. Three things falsify it: the collapse arrives at a <b>5%</b> non-payer cohort whose discovery weight is only 10% against X = 40%; raising X to 80% does not rescue it; and the X sweep is nearly flat in <code>a</code> throughout. <b>Discovery-weight capture is not what is happening, and X is not the threshold. Do not reinstate R17.</b></p>
+          <p class="measure"><b>The setter/taker split holds, exactly as ruled.</b> Being deployed is what puts you in the paying class, so there is no entity that holds setter control while receiving the taker's price. The simulator confirms the benign side of this directly: with no non-payer cohort the equilibrium is healthy &#8212; 10.5 distinct <code>o</code> levels across 16 vaults on the default seed, no vault pinned at zero &#8212; and raising borrower-flow elasticity bids <code>o_v</code> <b>up</b>, because cheaper debt wins borrower flow and borrower flow is fee base. That is T7 working.</p>
+          <p class="measure"><b>What is actually there is a queue problem, not a pricing-capture problem.</b> Redemption walks the book in ascending <code>o_v</code>, so a cohort at <code>o = 0</code> stands at the front and absorbs the stream. Once its AUM share exceeds per-period redemption volume, measured exposure of every paying vault is exactly <b>0.00%</b>. Nobody has captured the price &#8212; <b>the risk signal that was supposed to set it stops arriving</b>, so every curator's private queue-position motive vanishes simultaneously and declarations decay to zero. The condition is <b>non-payer AUM share versus volume</b>. It is not a condition on depth, weight, or &#954;.</p>
+        </div>
+        <div class="callout stopc">
+          <h5>The dominance argument, tested numerically &#8212; it fails, on scale</h5>
+          <p class="measure">The argument: to zero your charge you need <code>o_v &#8805; a</code>, costing <code>a &#215; your own AUM</code>, targeted. Suppressing <code>a</code> instead requires controlling X% of <i>total</i> AUM at near-zero, eating redemption drain on all of it. So paying should strictly dominate at every size. <b>The simulator does not reproduce that, and the reason is that suppression's cost saturates while its benefit scales.</b></p>
+          <p class="measure">Sitting at <code>o = 0</code> means standing at the head of the queue and absorbing essentially the entire redemption stream &#8212; measured at ~24% of system AUM per year <i>whatever the attacker's size</i>. So the drain is a <b>fixed</b> cost while the benefit <code>(a&#8320; &#8722; a&#8321;) &#215; own deployed debt</code> is <b>linear</b> in position. Suppression therefore has increasing returns to scale, and the break-even friction <i>rises</i> with attacker size instead of falling. The algebra collapses to one comparison, independent of leverage:</p>
+          <div class="formula">paying dominates suppressing  &#10234;  <span class="hl">&#966;  &gt;  a&#8320; &#183; s / V_annual</span>
+
+  &#966;  = economic cost per unit redeemed (re-entry friction)
+  s  = attacker AUM as a share of total
+  V  = annual redemption volume as a share of total AUM</div>
+          <p class="measure">At the page's opening settings (calm, 6% curator fee, 2%/mo volume, X = 9% per T12, &#954; = 1) the baseline is <code>a&#8320;</code> &#8776; 0.395% with <code>V</code> &#8776; 24%/yr, and the break-even friction runs <b>8 bp at s = 5%, 16 bp at 10%, 33 bp at 20%, 74 bp at 45%</b> &#8212; the numbers in the table below, reproducible on the default seed. Across 12 seeds the median baseline is roughly double (<code>a&#8320;</code> &#8776; 0.87%, &#966;* 17&#8211;160 bp), so the default seed is the <i>conservative</i> end. <b>Lane 03 measures the real per-churn cost of being redeemed at 0&#8211;22 bps</b> &#8212; a par exchange, zero at peg, a profit above it. Suppression is therefore cheaper than the deterrent threshold at every size above the smallest, and the gap widens with size. <b>The par-exchange property that killed the redemption-pass test is the same property that breaks this argument.</b></p>
+          <p class="measure"><b>Note what the scaling law implies.</b> <code>&#966;* = a&#8320;&#183;s/V</code> is proportional to <code>a&#8320;</code>, so the attack becomes attractive exactly in proportion to how well the mechanism is pricing. At a realistic 1.5&#8211;2% curator fee <code>a&#8320;</code> is only ~25 bps and &#966;* falls to ~5 bp at s = 5% &#8212; but there is correspondingly little left to attack, because the rate has already failed to price. <b>There is no fee level at which the mechanism is both worth attacking and safe from it.</b> <b>The lever this identifies</b> is &#966;, not X and not &#954;: make being redeemed against actually cost the redeemed vault something proportional to its position. Nothing in the mechanism does that today &#8212; <b>which is exactly what T9 supplies, and what Part 1.5 below designs and measures.</b> The rest of this callout is the statement of the problem; the answer is one section down.</p>
+        </div>
+        <p class="note">No-reset rule, retained: eligibility must be a pure function of <b>vault</b> state with zero per-position memory. <code>venueCoverageClaimedBy</code> is a bare mapping with no timestamp <span class="cite">Cdp.sol:603</span>, cleared on deregister <span class="cite">:2727-2729</span>, re-grantable in the same block <span class="cite">:2696-2698</span>. T6's exclusion is vault-scoped and therefore compatible.</p>
+      </div>
+    </div>
+
+    <div class="clause">
+      <div class="clause-n">&#167;9</div>
+      <div class="clause-b">
+        <h4>Exclusion on redemption failure <span class="chip ok">T6</span></h4>
+        <div class="formula">if vault v FAILS a redemption:
+     v is <span class="hl">removed from the discovery set</span>       <span class="cm">// it does not set a</span>
+     v's borrowers are charged <span class="hl">a computed WITHOUT v</span>  <span class="cm">// it does not receive a</span>
+     for <span class="hl">exactly 14 days</span>, then it returns automatically   <span class="cm">// T10</span></div>
+        <p class="measure"><b>The window is a STATIC 14 days</b> <span class="chip ok">T10 &#183; owner ruling</span>, resolving the open question "permanent, decaying, or until a successful serve?". <b>Release-on-successful-serve is the option to avoid:</b> it would re-import the weak PASS branch as a release condition, and lane 03 established that passing a redemption proves close to nothing. A fixed window releases on the calendar, which proves nothing and claims nothing &#8212; simpler and strictly safer. Nothing about it is per-position, so the no-reset rule below is untouched.</p>
+        <p class="measure"><b>The asymmetry is the whole argument, and it is sound.</b> Lane 03 established that <i>passing</i> a redemption proves close to nothing: par exchange, atomically satisfiable, cost <code>max(0, depeg) &#8722; fee</code> &#8212; zero at peg, a profit above it. <i>Failing</i> is a different object: you do not accidentally fail if you are holding the assets. Pass is a low-precision positive signal; fail is a high-precision negative one. The rule generalizes: <b>never gate a benefit on passing; always gate a penalty on failing.</b></p>
+        <div class="callout warnb">
+          <h5>Reported honestly &#8212; the simulator measures no effect from T6</h5>
+          <p class="measure">An earlier draft of this page credited T6 with bounding a self-dealing attack. <b>That attack was ruled out of existence</b> (the setter/taker split is enforced by deployment, so there is no curator-borrower seam), and with the self-dealing archetype removed, <b>toggling T6 changes nothing measurable</b>: at the page defaults <code>a</code> is 0.412% with T6 on against 0.409% with it off &#8212; a third of a basis point &#8212; and 0.005% either way once a 15% non-payer cohort is present. That null holds even though T6 is excluding <b>37% of the book</b> from the discovery set at those settings, which is about as much work as the rule could possibly be doing.</p>
+          <p class="measure">The reason is that T6 only bites when a vault <i>deliberately</i> fails in order to keep undrained AUM sitting at <code>o = 0</code> with full discovery weight. Absent a strategic failer, ordinary liquidity failures are symmetric noise and exclusion is a wash. <b>T6 remains correct as a rule</b> &#8212; it closes the engineered-illiquidity payoff before anyone builds it, and it costs nothing &#8212; but this simulator provides <b>no evidence for it</b>, and it should not be ratified on the strength of a number that is not here. It also does nothing against the shield, because a shielding cohort <i>serves</i> its redemptions perfectly well; that is the entire point of it.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="clause">
+      <div class="clause-n">&#167;10</div>
+      <div class="clause-b">
+        <h4>The Liquity V2 contrast &#8212; private cost vs public price</h4>
+        <div class="tw">
+          <table>
+            <thead><tr><th style="width:148px">&nbsp;</th><th>Liquity V2 borrower-set rates</th><th>CS-3 v2 avoidance rate</th></tr></thead>
+            <tbody>
+              <tr><td><b>What is chosen</b></td><td>Each trove picks its own interest rate.</td><td>Each curator picks its own <code>declaredApr</code>.</td></tr>
+              <tr><td><b>Raced against</b></td><td>Expected redemption volume versus the debt ranked below it &#8212; an <b>absolute quantity</b>.</td><td>Identical: queue position against expected redemption volume.</td></tr>
+              <tr><td><b>Who bears the choice</b></td><td>The trove, and only the trove. A <b>private cost</b>.</td><td>The curator, and only the curator. Also a <b>private cost</b>.</td></tr>
+              <tr><td><b>Public price derived from it?</b></td><td><b>No.</b> Nothing reads the cheapest troves and charges everyone that number.</td><td><b>Yes.</b> <code>a</code> is the VWAP of the cheapest X%, and non-deployed borrowers pay it.</td></tr>
+              <tr><td><b>Are the cheapest setters also its beneficiaries?</b></td><td>n/a &#8212; there is no derived price.</td><td><b>No.</b> Setters are deployed and pay <code>max(0, a &#8722; o_v)</code>; takers are non-deployed and cannot set. Disjoint by construction.</td></tr>
+              <tr><td><b>Can it collapse?</b></td><td><b>No.</b> Undercutting moves you up the queue and lowers nobody else's cost, so there is no shared benefit to race toward.</td><td><b>Not through capture.</b> But yes through the queue &#8212; see below.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="measure"><b>The general principle.</b> A <i>private</i> cost cannot collapse: each participant bears its own choice and gains nothing from anyone else's. A <i>public price derived from the cheapest participants</i> can collapse when those participants are also its beneficiaries &#8212; undercutting then pays twice, once in queue position and once in the price you are charged.</p>
+        <p class="measure"><b>Which one is CS-3 v2? It is the first.</b> The setting side is private: a curator's objective contains its fee base, its queue position and its payment, and <code>a</code> appears nowhere in it. The taking side is public but disjoint: non-deployed borrowers pay <code>a</code> and cannot set it. Because deployment is what moves you between the classes, the cheapest setters are never the beneficiaries, and the Liquity non-collapse argument carries over intact. <b>The escapability of the public price &#8212; deploy and it stops applying to you &#8212; is the product.</b></p>
+        <div class="callout stopc">
+          <h5>Where the analogy actually runs out</h5>
+          <p class="measure">Not in the pricing. In the <b>queue</b>. Liquity V2 has no free-rider tier: every trove bears redemption risk in proportion to its own rate, and <b>no trove can volunteer to stand in front of the others</b>. CS-3 has exactly that gap. A cohort that parks at <code>o = 0</code> and cheerfully serves every redemption absorbs the risk that was supposed to price the whole book, and it does so at a par exchange &#8212; near zero economic cost. <b>&#966; is the repair: it makes serving cost something, so the volunteer at the front is paying for the privilege.</b> The private cost does not get captured; <b>it gets extinguished, because the private risk was extinguished.</b> That is a failure mode with no Liquity analogue, and it is the one thing in this memo that neither X, nor &#954;, nor T6 addresses.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="clause">
+      <div class="clause-n">&#167;11</div>
+      <div class="clause-b">
+        <h4>What it does and does not promise</h4>
+        <div class="tw">
+          <table>
+            <thead><tr><th style="width:96px">&nbsp;</th><th>Claim</th></tr></thead>
+            <tbody>
+              <tr><td><span class="chip ok">Does</span></td><td>Deploying is <b>always weakly better than idle</b> &#8212; cost is <code>max(0, a &#8722; o) &#8804; a</code> at every yield level, for every venue. The offset is published per-vault before the borrower commits. Exit is permissionless. Eligibility can never be bought durably. <b>The public price is escapable by deploying, which is the product.</b></td></tr>
+              <tr><td><span class="chip warnc">Bounded</span></td><td>Carry is negative <b>only on relative underperformance</b> versus the cheap slice &#8212; bounded to <code>(y_v &#8722; a)</code>, self-correcting as sub-avoidance venues are abandoned. Every <code>o_v = min(declaredApr_v, y_v) &#8804; y_v</code>, so <code>a</code> is a weighted mean of realized venue yields on the cheapest slice.</td></tr>
+              <tr><td><span class="chip stop">Cannot</span></td><td><b>Absolute positive carry is impossible.</b> Every EVM read sits inside the transaction's atomic closure, so the only discriminator is irreversible net outflow &#8212; the sole atomically-provable quantity is <b>expenditure</b>. Any charge capped by <i>unverifiable yield</i> is the A4 leak with an extra step.</td></tr>
+              <tr><td><span class="chip stop">Cannot</span></td><td><b>Cannot guarantee a non-zero <code>a</code>.</b> New in v3. The avoidance rate is only as large as the redemption risk paying curators actually face. A cohort willing to sit permanently at the front of the queue removes that risk for everyone else and drives <code>a</code> to zero without paying anything &#8212; and no choice of X, &#954; or T6 prevents it. <b>&#966; (T9) does:</b> with the graduated redemption fee live, the same cohorts are measured re-entering the paying class rather than shielding, and the collapse region closes. See Part 1.5 and the &#966; table in Part 2.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note measure">Second corollary: a perpetual zero-rate loan of <code>X</code> is economically a <b>grant of X</b> &#8212; the present value of <code>X&#183;r</code> discounted at <code>r</code> is <code>X</code>. A rational attacker's one-time spend for durable eligibility approaches the entire principal. <b>"Free" is only true when <code>o &#8805; a</code> and must never be claimed unconditionally.</b> The honest statement: deployed debt costs at most the avoidance rate, less whatever your venue pays; you always do better deployed than idle; you see the number before you commit; you can leave at any time.</p>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<section class="sim" id="phisec">
+  <p class="eyebrow">Part 1.5 &#183; T9 &#183; reads on its own</p>
+  <h4 style="font-size:26px;margin-top:8px">&#966; &#8212; the graduated redemption fee, explained from zero</h4>
+  <p class="deck" style="font-size:16.5px;margin-top:8px">This section is <b>self-contained</b>. Nothing above or below it is needed to read it. It exists to answer one question: <b>what shape should the fee curve have, and does that shape actually move the attacker's chosen payment off zero?</b></p>
+
+  <div class="stack-lg" style="margin-top:26px">
+    <div class="callout">
+      <h5>1 &#183; The problem &#966; exists to solve, in four lines</h5>
+      <div class="formula">redemption walks the book <span class="hl">cheapest-first</span>
+   &#8594; a vault paying <span class="hl">o_v = 0</span> stands at the HEAD of the queue
+   &#8594; and standing there is <span class="hl">FREE</span> &#8212; serving a redemption is a par exchange
+   &#8594; so it absorbs the whole stream, nobody behind it faces any risk,
+     nobody has a private reason to pay, and <span class="hl">a &#8594; 0</span></div>
+      <p class="measure">Standing first in the queue is not a punishment. It is a <b>service</b> to everyone behind you. That is the whole defect (R18): the mechanism prices redemption risk, and a solvent non-payer quietly deletes the risk.</p>
+    </div>
+
+    <div class="callout">
+      <h5>2 &#183; The fix (owner, T9) and the two conditions on it</h5>
+      <p class="measure"><b>A vault that is redeemed while paying nothing is charged the transmuter's swap fee on the amount redeemed.</b> The fee is an existing, already-parameterised number &#8212; <code>MAX_USAGE_FEE = 5e16 = 5%</code> <span class="cite">lib/Constants.sol:34</span> &#8212; so no new knob is created. Being redeemed stops being free, which is exactly the missing quantity.</p>
+      <div class="formula"><span class="hl">&#966;(o_v)  =  swapFee &#215; shape( 1 &#8722; o_v/a )</span>          clamped to [0, swapFee]
+
+  <span class="hl">CLIFF</span>     shape = 1 if o_v == 0 else 0       <span class="cm">// the naive version</span>
+  <span class="hl">LINEAR</span>    shape = u                          <span class="cm">// the owner's candidate</span>
+  <span class="hl">CONVEX</span>    shape = u^p       (p &gt; 1)          <span class="cm">// punishes only the near-zero payers</span>
+  <span class="hl">CONCAVE</span>   shape = u^(1/p)                    <span class="cm">// punishes everyone who underpays</span>
+  <span class="hl">SHOULDER</span>  shape = 1 up to o_v = k&#183;a, then linear to 0
+
+  where u = 1 &#8722; o_v/a       and       o_v &#8805; a  &#8658;  &#966; = 0</div>
+      <ul class="tight measure">
+        <li><b>Condition 1 &#8212; graduated, never a cliff.</b> A trigger of "paying <i>exactly</i> zero" is defeated by paying 1 wei per year. Partial payment must buy partial relief, which is also what supplies the "proportional to position" property R18 asked for.</li>
+        <li><b>Condition 2 &#8212; &#966; must NOT count toward <code>o_v</code>.</b> It is revenue to RevDist, never a settled payment for discovery purposes. If it counted, a vault would buy its own rate by being redeemed and the shield would become a <i>payment channel</i>. In this model &#966; is tracked entirely separately from every vault's declaration; it never enters <code>o_v</code>, the discovery weight, or <code>a</code>.</li>
+      </ul>
+    </div>
+
+    <div class="callout">
+      <h5>3 &#183; What the attacker is actually solving</h5>
+      <p class="measure">A curator choosing <code>o_v</code> is trading a certain payment against an uncertain fee. Two costs, one choice. <b>The design goal is not "&#966; is large" &#8212; it is that the minimum of the total lands somewhere other than zero.</b></p>
+      <div class="formula"><span class="cm">// per period, per unit of TOTAL AUM &#8212; where the redemption stream stops</span>
+redeemed(o) = min( s , max(0, V &#8722; (1&#8722;s)&#183;min(o/a, 1) ) )
+              <span class="cm">// others' declarations assumed spread evenly over [0, a]</span>
+
+<span class="cm">// annual cost, per unit of the vault's OWN AUM</span>
+  pay(o)   = o                                   <span class="cm">// the declaration, surrendered venue yield</span>
+  fee(o)   = 12 &#183; &#966;(o) &#183; redeemed(o) / s          <span class="cm">// charged on what got redeemed</span>
+  <span class="hl">TOTAL(o) = pay(o) + fee(o)   &#8594;  the attacker picks argmin</span></div>
+      <p class="note measure">With &#966; switched off the total is just <code>pay(o) = o</code>, which is minimised at <b>o = 0</b>. That is R18 in one line. Everything below is about which curve shapes move that minimum, and by how much.</p>
+    </div>
+  </div>
+
+  <div class="simgrid">
+    <div class="rail">
+      <div class="panel">
+        <h5>&#966; curve</h5>
+        <div class="ctl">
+          <div class="ctl-h"><label for="pFee">swapFee &#183; the fee at o_v = 0</label><span class="ctl-v" id="vpFee">500 bp</span></div>
+          <input type="range" id="pFee" min="0" max="500" step="5" value="500">
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="pP">p &#183; curve exponent</label><span class="ctl-v" id="vpP">2.0</span></div>
+          <input type="range" id="pP" min="0.2" max="4" step="0.1" value="2">
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="pSh">Highlight shape</label></div>
+          <select id="pSh">
+            <option value="cliff">Cliff &#8212; the naive version</option>
+            <option value="linear" selected>Linear &#8212; the owner's candidate</option>
+            <option value="convex">Convex &#8212; u^p</option>
+            <option value="concave">Concave &#8212; u^(1/p)</option>
+            <option value="shoulder">Shoulder &#8212; flat, then drop</option>
+          </select>
+        </div>
+      </div>
+      <div class="panel">
+        <h5>The book being attacked</h5>
+        <div class="ctl">
+          <div class="ctl-h"><label for="pA">a &#183; current avoidance rate</label><span class="ctl-v" id="vpA">41 bp</span></div>
+          <input type="range" id="pA" min="5" max="300" step="1" value="41">
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="pS">s &#183; attacker cohort share</label><span class="ctl-v" id="vpS">5%</span></div>
+          <input type="range" id="pS" min="1" max="60" step="1" value="5">
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="pV">V &#183; redemption volume</label><span class="ctl-v" id="vpV">2.0%/mo</span></div>
+          <input type="range" id="pV" min="0.5" max="25" step="0.5" value="2">
+        </div>
+        <button class="mini" id="pReset" type="button">Reset to R18 collapse case</button>
+      </div>
+      <div class="panel">
+        <h5>Break-even, from R18</h5>
+        <div id="pBE" style="display:flex;flex-direction:column;gap:10px"></div>
+      </div>
+    </div>
+
+    <div class="stack-lg">
+      <div class="chartbox">
+        <div class="chart-h"><h5>A &#183; the fee curve &#8212; &#966; charged, against what the vault pays</h5>
+          <div class="legend" id="pLg1"></div></div>
+        <svg class="plot" id="pc1" viewBox="0 0 780 250" role="img" aria-label="The graduated redemption fee phi plotted against the vault's own declared payment, for five candidate curve shapes"></svg>
+        <p style="font-size:14px;color:var(--ink-2);margin:0" id="pcap1"></p>
+      </div>
+
+      <div class="chartbox">
+        <div class="chart-h"><h5>B &#183; the thing that matters &#8212; the attacker's total annual cost, and where it bottoms out</h5>
+          <div class="legend" id="pLg2"></div></div>
+        <svg class="plot" id="pc2" viewBox="0 0 780 300" role="img" aria-label="Total annual cost to the attacking vault against its chosen declaration, one curve per candidate shape, with the minimising declaration marked on each"></svg>
+        <p style="font-size:14px;color:var(--ink-2);margin:0" id="pcap2"></p>
+      </div>
+
+      <div class="chartbox">
+        <div class="chart-h"><h5>C &#183; where each shape puts the attacker's optimum</h5></div>
+        <div class="tw"><table id="pT">
+          <thead><tr><th>curve</th><th class="n">&#966;(0)</th><th class="n">attacker picks o*</th><th class="n">o* / a</th><th class="n">&#966; paid at o*</th><th class="n">cost at o*</th><th class="n">cost if it sat at 0</th><th>verdict</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+        <p style="font-size:14px;color:var(--ink-2);margin:0">Costs are annual, in basis points of the attacker's <b>own</b> AUM. <code>o*</code> is the argmin of curve B. <b>The design goal is a large <code>o*/a</code>:</b> a vault that pays the market rate is no longer a non-payer, is no longer at the head of the queue, and is contributing to <code>a</code> instead of deleting it.</p>
+      </div>
+
+      <div class="simnote" id="pAdvice"></div>
+    </div>
+  </div>
+</section>
+
+<section class="sim">
+  <p class="eyebrow">Part 2</p>
+  <h4 style="font-size:26px;margin-top:8px">Multi-vault simulator &#8212; endogenous <span class="mono" style="font-size:.85em">a</span>, endogenous <span class="mono" style="font-size:.85em">declaredApr</span></h4>
+  <p class="deck" style="font-size:16.5px;margin-top:8px">36 monthly periods, &#916;t = 1/12 yr, after a 24-period burn-in so month 0 starts from a converged book. <b>No curator behaviour is assumed:</b> every vault, non-payers included, solves its own private objective each period against last period's ranking. <code>a</code> is a pure output. Seeded and deterministic.</p>
+
+  <div class="simgrid">
+
+    <div class="rail">
+      <div class="panel">
+        <h5>Parameters under decision</h5>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cX">X &#183; discovery depth (T12: 9%)</label><span class="ctl-v" id="vX">9%</span></div>
+          <input type="range" id="cX" min="5" max="100" step="1" value="9">
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cK">&#954; &#183; fiscal budget, not security (T11)</label><span class="ctl-v" id="vK">1.00</span></div>
+          <input type="range" id="cK" min="0.1" max="3" step="0.1" value="1">
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cT6">T6 &#183; exclusion on failure</label></div>
+          <select id="cT6"><option value="1" selected>ON &#8212; failed vault leaves the a-set</option><option value="0">OFF &#8212; failed vault still sets a</option></select>
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cFl">Genesis 1% behaves as</label></div>
+          <select id="cFl"><option value="0" selected>SEED (owner ruling)</option><option value="1">FLOOR (counterfactual)</option></select>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h5>Redemption &amp; curator economics</h5>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cV">Expected redemption volume</label><span class="ctl-v" id="vV">2.0%/mo</span></div>
+          <input type="range" id="cV" min="0.5" max="25" step="0.5" value="2">
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cFee">Curator fee rate</label><span class="ctl-v" id="vFee">6.00%</span></div>
+          <input type="range" id="cFee" min="0.25" max="10" step="0.25" value="6">
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cPhi">&#966; &#183; exogenous friction (table D only)</label><span class="ctl-v" id="vPhi">10 bp</span></div>
+          <input type="range" id="cPhi" min="0" max="200" step="2" value="10">
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cEb">Borrower-flow elasticity</label><span class="ctl-v" id="vEb">3</span></div>
+          <input type="range" id="cEb" min="0" max="20" step="1" value="3">
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cEd">Depositor yield elasticity</label><span class="ctl-v" id="vEd">10</span></div>
+          <input type="range" id="cEd" min="0" max="40" step="2" value="10">
+        </div>
+      </div>
+
+      <div class="panel">
+        <h5>&#966; engine <span class="chip ok" style="font-size:9px;padding:2px 5px">T9</span></h5>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cPhiOn">Redeemed vault pays &#966;</label></div>
+          <select id="cPhiOn">
+            <option value="0">OFF &#8212; being redeemed is free (today)</option>
+            <option value="1" selected>ON &#8212; &#966;(o_v) on the redeemed amount</option>
+          </select>
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cPhiSh">&#966; curve shape</label></div>
+          <select id="cPhiSh">
+            <option value="cliff">Cliff &#8212; zero-payers only</option>
+            <option value="linear" selected>Linear &#8212; swapFee&#183;(1&#8722;o/a)</option>
+            <option value="convex">Convex &#8212; u^p</option>
+            <option value="concave">Concave &#8212; u^(1/p)</option>
+            <option value="shoulder">Shoulder &#8212; flat, then drop</option>
+          </select>
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cPhiF">swapFee</label><span class="ctl-v" id="vPhiF">500 bp</span></div>
+          <input type="range" id="cPhiF" min="0" max="500" step="5" value="500">
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cPhiP">p &#183; curve exponent</label><span class="ctl-v" id="vPhiP">2.0</span></div>
+          <input type="range" id="cPhiP" min="0.2" max="4" step="0.1" value="2">
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cPhiR">&#966; reference rate</label></div>
+          <select id="cPhiR">
+            <option value="0" selected>live a &#8212; owner's formula</option>
+            <option value="1">max(a, genesis 1%) &#8212; anti-degeneracy</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h5>Market &amp; population</h5>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cS">Scenario</label></div>
+          <select id="cS">
+            <option value="calm" selected>Calm &#8212; 5% flat</option>
+            <option value="vol">Volatile &#8212; AR(1), &#963; 2%</option>
+            <option value="stress">Stress crash &#8212; 6% &#8594; 1.2%, redemptions &#215;4.2</option>
+            <option value="boom">Yield boom &#8212; 4% &#8594; 11%</option>
+            <option value="influx">Non-payer influx</option>
+          </select>
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cF">Non-payer AUM share</label><span class="ctl-v" id="vF">0%</span></div>
+          <input type="range" id="cF" min="0" max="70" step="5" value="0">
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cL">Attacker own leverage</label><span class="ctl-v" id="vL">1.0&#215;</span></div>
+          <input type="range" id="cL" min="0.2" max="6" step="0.2" value="1">
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cM">Vault count</label><span class="ctl-v" id="vM">16</span></div>
+          <input type="range" id="cM" min="6" max="40" step="1" value="16">
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cH">Borrower smoothing half-life</label><span class="ctl-v" id="vH">3 mo</span></div>
+          <input type="range" id="cH" min="0" max="12" step="1" value="3">
+        </div>
+      </div>
+
+      <div class="panel">
+        <h5>Inspect</h5>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cVs">Representative vault</label></div>
+          <select id="cVs"></select>
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cT">Month</label><span class="ctl-v" id="vT">36</span></div>
+          <input type="range" id="cT" min="1" max="36" step="1" value="36">
+        </div>
+        <div class="ctl">
+          <div class="ctl-h"><label for="cSeed">Seed</label></div>
+          <div style="display:flex;gap:8px">
+            <input type="number" id="cSeed" value="7" min="1" max="9999" step="1">
+            <button class="mini" id="bReset" type="button">Reset</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="stack-lg" style="min-width:0">
+
+      <div class="stats" id="stats"></div>
+
+      <div class="simnote" id="advice"></div>
+
+      <div class="chartbox">
+        <div class="chart-h">
+          <h5>The signal that prices the mechanism &#8212; redemption exposure of PAYING vaults</h5>
+          <div class="legend">
+            <span class="lg"><i style="border-color:var(--s-o)"></i>mean % of a paying vault's AUM redeemed</span>
+            <span class="lg"><i style="border-color:var(--s-sm);border-top-style:dashed"></i>volume arriving</span>
+          </div>
+        </div>
+        <svg class="plot" id="c4" viewBox="0 0 780 200" role="img" aria-label="Redemption exposure of paying vaults against arriving redemption volume, by month"></svg>
+        <p style="font-size:14px;color:var(--ink-2);margin:0" id="cap4"></p>
+      </div>
+
+      <div class="chartbox">
+        <div class="chart-h"><h5>&#966; ON vs OFF &#8212; does the R18 collapse region close?</h5></div>
+        <p style="font-size:14px;color:var(--ink-2);margin:0">Full re-simulation at each cohort size, twice: once with being-redeemed free (the mechanism as it stands) and once with the &#966; engine live at the current curve and swapFee. <code>a</code> is the printed avoidance rate; <b>o&#772; non-payer</b> is what the shield cohort ends up declaring <i>endogenously</i> &#8212; if &#966; works, the cohort stops being a non-payer at all. Collapse is scored as <code>a</code> falling under <b>half</b> the no-cohort baseline.</p>
+        <div class="tw"><table id="tP">
+          <thead><tr><th class="n">cohort share s</th><th class="n">a &#183; &#966; OFF</th><th class="n">a &#183; &#966; ON</th><th class="n">payer exposure OFF</th><th class="n">payer exposure ON</th><th class="n">o&#772; non-payer, &#966; ON</th><th class="n">&#966; revenue /yr (bp)</th><th>verdict</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+        <p style="font-size:14px;color:var(--ink-2);margin:0" id="capP"></p>
+      </div>
+
+      <div class="chartbox">
+        <div class="chart-h"><h5>&#966; fee ladder &#8212; at what swapFee does it start working?</h5></div>
+        <p style="font-size:14px;color:var(--ink-2);margin:0">Same cohort, sweeping only the fee. The transmuter's ceiling is <code>MAX_USAGE_FEE = 5%</code> = 500 bp <span class="cite">lib/Constants.sol:34</span>; the R18 break-even was 8 bp at s = 5% rising to 77 bp at s = 45%, against lane 03's measured real friction of 0&#8211;22 bp.</p>
+        <div class="tw"><table id="tF">
+          <thead><tr><th class="n">swapFee</th><th class="n">a</th><th class="n">payer exposure</th><th class="n">o&#772; non-payer</th><th class="n">&#966; revenue /yr (bp)</th><th>state</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+        <p style="font-size:14px;color:var(--ink-2);margin:0" id="capF"></p>
+      </div>
+
+      <div class="chartbox">
+        <div class="chart-h"><h5>The dominance test &#8212; pay <span class="mono">o_v = a</span> vs suppress <span class="mono">a</span></h5></div>
+        <p style="font-size:14px;color:var(--ink-2);margin:0">For a would-be attacker of each size, both strategies priced in annual basis points of <b>total</b> tracked AUM. The last column is the per-unit redemption friction &#966; at which paying would start to dominate.</p>
+        <div class="tw"><table id="tD">
+          <thead><tr><th class="n">attacker size s</th><th class="n">a after</th><th class="n">net PAY (bp)</th><th class="n">net SUPPRESS (bp)</th><th class="n">drain through it /yr</th><th class="n">break-even &#966;*</th><th class="n">winner</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+        <p style="font-size:14px;color:var(--ink-2);margin:0" id="capD"></p>
+      </div>
+
+      <div class="chartbox">
+        <div class="chart-h"><h5>The band &#8212; redemption volume &#215; non-payer AUM share</h5></div>
+        <p style="font-size:14px;color:var(--ink-2);margin:0">Mean <code>a</code> at the current X, &#954; and fee. <b>This is the table that decides whether the mechanism prices at all.</b> The anchor dies below the ridge (non-payers shield everyone from redemption) and above it (everyone is redeemed regardless of position, so paying buys nothing). Read it before X or &#954;.</p>
+        <div class="tw"><table id="tB"><thead><tr></tr></thead><tbody></tbody></table></div>
+      </div>
+
+      <div class="chartbox">
+        <div class="chart-h">
+          <h5>Rate panel &#8212; market yield vs endogenous <span class="mono">a</span></h5>
+          <div class="legend">
+            <span class="lg"><i style="border-color:var(--s-y)"></i>market yield</span>
+            <span class="lg"><i style="border-color:var(--s-a)"></i>a(t) &#8212; registry, raw</span>
+            <span class="lg"><i style="border-color:var(--s-sm);border-top-style:dashed"></i>a(t) &#8212; borrower, smoothed</span>
+            <span class="lg"><i style="border-color:var(--s-o)"></i>o_v &#8212; selected vault</span>
+          </div>
+        </div>
+        <svg class="plot" id="c1" viewBox="0 0 780 280" role="img" aria-label="Market yield, endogenous avoidance rate, and the selected vault's offset over 36 months"></svg>
+        <p style="font-size:14px;color:var(--ink-2);margin:0" id="cap1"></p>
+      </div>
+
+      <div class="chartbox">
+        <div class="chart-h">
+          <h5>Borrower panel &#8212; carry behind the selected vault</h5>
+          <div class="legend">
+            <span class="lg"><i style="border-color:var(--s-a)"></i>carry = y_v &#8722; max(a, &#946;&#183;o_v)</span>
+            <span class="lg"><i style="border-color:var(--ink-3)"></i>zero line</span>
+          </div>
+        </div>
+        <svg class="plot" id="c2" viewBox="0 0 780 240" role="img" aria-label="Carry over time for a representative borrower, with the zero line marked"></svg>
+        <h5 style="margin-top:6px">Share of vaults in negative carry, by month</h5>
+        <svg class="plot" id="c3" viewBox="0 0 780 92" role="img" aria-label="Bar strip showing the share of vaults in negative carry each month"></svg>
+      </div>
+
+      <div class="chartbox">
+        <div class="chart-h"><h5>X sweep &#8212; the parameter-selection table</h5></div>
+        <p style="font-size:14px;color:var(--ink-2);margin:0">Full re-simulation at each depth, same seed, same scenario, current &#954;. R16 is the share of total tracked AUM a hostile zero-payer must control to drag <code>a</code> down 25 bps. <b>Note how little the <code>a</code> column moves.</b></p>
+        <div class="tw"><table id="tX">
+          <thead><tr><th class="n">X</th><th class="n">mean a</th><th class="n">a vol (bps)</th><th class="n">&#916;a/&#916;y</th><th class="n">non-payer % of slice</th><th class="n">payer exposure</th><th class="n">neg-carry cells</th><th class="n">R16 AUM share</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </div>
+
+      <div class="chartbox">
+        <div class="chart-h"><h5>&#954; sweep &#8212; how hard the cap bites</h5></div>
+        <div class="tw"><table id="tK">
+          <thead><tr><th class="n">&#954;</th><th class="n">months binding</th><th class="n">mean &#946;</th><th class="n">covered / AUM</th><th class="n">mean charge</th><th class="n">mean a</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </div>
+
+      <div class="chartbox">
+        <div class="chart-h"><h5>Vault book at month <span id="mLbl" class="mono">36</span></h5></div>
+        <div class="tw scroll"><table id="tV">
+          <thead><tr>
+            <th>#</th><th>archetype</th><th class="n">AUM $M</th><th class="n">y_v</th><th class="n">declaredApr</th>
+            <th class="n">pay $k</th><th class="n">o_v</th><th class="n">redeemed</th><th class="n">state</th>
+            <th class="n">in slice</th><th class="n">&#946;&#183;o_v</th><th class="n">charge</th><th class="n">carry</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="section" style="padding-top:34px">
+    <h3 class="sec">Modelling choices not specified by the board</h3>
+    <p class="note measure">Everything here is a <b>simulator choice</b>, not a ruling. The three marked <span class="chip stop" style="font-size:9.5px;padding:2px 5px">load-bearing</span> change the conclusion if you change them, and are the ones to argue with first.</p>
+    <div class="tw"><table>
+      <thead><tr><th style="width:186px">Choice</th><th>What the simulator does, and why</th></tr></thead>
+      <tbody>
+        <tr><td><b>Curator objective</b> <span class="chip stop" style="font-size:9.5px;padding:2px 5px">load-bearing</span></td>
+          <td><b>Flow versus flow, in $/yr:</b> <code>U(d) = fee&#183;(AUM &#8722; drainAnn(d)) + fee&#183;eBor&#183;(chgBar &#8722; charge_i(d))&#183;AUM &#8722; min(d,y)&#183;AUM</code>, with <code>drainAnn = min(AUM, R(d)/&#916;t)</code>. Queue position must be re-bought <i>every</i> period, so a one-period payment cannot buy a permanent stock; that caps willingness-to-pay at the curator's own fee rate and gives the game an equilibrium. <b>The NPV-of-permanent-loss alternative was tried and rejected:</b> it makes willingness-to-pay unbounded, the game becomes Bertrand&#8211;Edgeworth with no pure equilibrium, and simulated <code>a</code> is an artifact that crawls at exactly the probe step (verified: 1 bp/period, 36 periods, 36 bps).</td></tr>
+        <tr><td><b>Volume belief</b> <span class="chip stop" style="font-size:9.5px;padding:2px 5px">load-bearing</span></td>
+          <td>The curator integrates the exact redemption walk over a <b>fat-tailed</b> volume distribution (multipliers 0.35&#8211;6.0, mean &#8776;1.3, 3% weight on the 6&#215; tail). This is what makes depth worth buying: one basis point above the frontier survives the median event, well above it survives the spike. Against a single known volume the escape decision is binary and no interior optimum exists. Rival positions are last period's actuals (fictitious play) with a persistent per-curator volume bias, &#963; = 0.45 log.</td></tr>
+        <tr><td><b>Non-payer behaviour</b> <span class="chip stop" style="font-size:9.5px;padding:2px 5px">load-bearing</span></td>
+          <td><b>Not hard-coded.</b> A non-payer is a curator with zero deposit-fee monetization that is also the deployer behind its own vault (own leverage 0.35&#8211;1.6&#215;). It solves the same objective as everyone else <i>plus</i> its own borrowers' charge, and it internalizes its own effect on <code>a</code>. Declaring 0 is an <b>output</b>. It still comes out 0 &#8212; because at <code>a &#8776; 0</code> its own-charge saving is worth nothing, which is the self-referential part of the dominance argument.</td></tr>
+        <tr><td>Attacker cohort</td>
+          <td><b>Pinned to its slider AUM share</b>: the attacker refunds whatever redemption drained. Without the pin it is wiped out in burn-in and there is nothing to measure. The refund is reported as <b>turnover</b>, not cost &#8212; per lane 03 a redemption is a par exchange, so the drain is a re-deployment requirement. Its economic cost is entirely the &#966; slider, which is the parameter the whole dominance result turns on.</td></tr>
+        <tr><td>Redemption failure</td>
+          <td>A vault fails when volume reaching it exceeds its liquid fraction (drawn 0.35&#8211;1.00 of AUM). Failure costs a 15% AUM depositor-flight penalty and, under T6, exclusion from the discovery set for 3 months. Vault-scoped, so it does not violate the &#167;8 no-reset rule. <b>No strategic failer is modelled</b> &#8212; the self-dealing archetype was removed after the role definitions were clarified.</td></tr>
+        <tr><td>Capital dynamics</td>
+          <td>Total tracked AUM <b>held constant</b> so the run isolates composition from growth. Redeemed capital plus 4%/yr baseline is reallocated with weight <code>(AUM &#8722; R)^0.90 &#183; exp(eDep&#183;(net yield &#8722; mean) + eBor&#183;(mean charge &#8722; charge))</code>. The sub-linear exponent prevents the preferential-attachment runaway pure size-proportional allocation produces. Default depositor elasticity is deliberately low, consistent with measured savings-vault yield-inelasticity.</td></tr>
+        <tr><td>Redemption pressure</td>
+          <td>Volume is <code>V &#183; pressure(scenario, t) &#183; noise</code>. Stress ramps pressure to <b>4.2&#215;</b> through the crash and decays after; boom sits at 0.7&#215; (strong peg, few redemptions); volatile oscillates. This is the correlation with stress the anchor is tested against.</td></tr>
+        <tr><td>Dominance arithmetic</td>
+          <td><code>netPAY = a&#8320;&#183;s&#183;(L&#8722;1)</code> and <code>netSUPPRESS = (a&#8320;&#8722;a&#8321;)&#183;L&#183;s &#8722; &#966;&#183;R</code>, where <code>a&#8321;</code> and the drain <code>R</code> are measured from a full re-simulation at each size, not assumed. Both are annual, in units of total AUM. The difference reduces to <code>&#966;&#183;R &#8722; a&#8320;&#183;s</code>, independent of leverage <code>L</code>.</td></tr>
+        <tr><td>Population</td><td>18% of vaults (min 1) are high-fee curators, 1.7&#8211;2.6&#215; fee multiplier &#8212; a bigger fee base to defend, therefore a higher willingness to pay. Not a separate behavioural rule. Only borrowers behind a vault with <code>o_v &gt; 0</code> claim coverage.</td></tr>
+        <tr><td>&#954; binding form</td><td>Allowed coverage is <code>&#954;&#183;A/(1+&#954;)</code> from <code>C &#8804; &#954;(A&#8722;C)</code>; <code>&#946; = min(1, allowed/desired)</code>. &#946; scales the borrower's <b>offset</b> and the claimed principal used for discovery weight. <code>a</code> is built from raw <code>o_v</code> &#8212; &#946; rations the benefit, not what a vault paid.</td></tr>
+        <tr><td>Yields &amp; AUM</td><td><code>y_i(t) = max(0, market(t)&#183;mult_i + spread_i + &#949;)</code>; <code>mult &#8712; [0.6, 1.45]</code>, <code>spread &#8712; [&#8722;1.5%, +2.5%]</code>, <code>&#949; ~ N(0, 0.4%)</code>. Initial AUM log-normal, median &#8776; $5M. <b>No upper clamp on <code>declaredApr</code></b> &#8212; see &#167;2.</td></tr>
+        <tr><td>&#966; &#8212; how it is charged</td>
+          <td>A redeemed vault pays <code>&#966;(o_v) = swapFee &#215; shape(1 &#8722; o_v/a)</code> on the amount redeemed, priced off the <b>last printed <code>a</code></b> (the number a curator can actually see when it declares). The charge enters every curator's private objective as <code>&#8722; &#966;(d) &#215; drain(d)</code>, so it scales with the same queue position the declaration buys. It is <b>subtracted from the vault's AUM and does not return through the reallocation pool</b> &#8212; unlike redeemed principal, which is turnover. <b>It is never added to <code>o_v</code>, to discovery weight, or to <code>a</code></b> (T9 condition 2).</td></tr>
+        <tr><td>&#966; reference rate</td>
+          <td>The relief threshold is <code>o_v &#8805; a</code>, which means &#966; weakens as <code>a</code> falls &#8212; the defence is denominated in the thing it defends. Default is the owner's formula (live <code>a</code>); the toggle floors the denominator at genesis 1%. Measured difference at a 20% cohort: the floored version is <b>stronger at small fees</b> (10&#8211;25 bp: 0.04&#8211;0.08% vs 0.02%) and <b>weaker at large ones</b> (100 bp: 0.19% vs 0.27%), because it demands a payment of 1% for relief the live version sells for much less.</td></tr>
+        <tr><td>Part 1.5 is partial equilibrium</td>
+          <td>The &#966; explorer moves <b>one</b> vault against a book frozen at a uniform spread over <code>[0, a]</code>, integrating the same fat-tailed volume belief the multi-vault model uses. That is the right frame for "what does this vault do" and the wrong one for "where does the rate settle", because &#966; lifts every declaration at once. Part 2 is the equilibrium version; the two agree on <b>cliff fails / graduated works</b> and Part 2 is what separates the graduated shapes.</td></tr>
+        <tr><td>R16 metric</td><td>Binary search on the smallest injected zero-<code>o</code> weight &#966; moving <code>a</code> down &#8805;25 bps, reported as <code>&#966;/(1+&#966;)</code> of total AUM, median across 36 periods. <span class="mono">n/a</span> when <code>a &lt; 25 bps</code> already &#8212; which is most of the parameter space.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+
+  <div class="section" style="padding-top:34px">
+    <h3 class="sec">Findings: simulator result vs board claim</h3>
+    <div class="tw"><table>
+      <thead><tr><th style="width:112px">Status</th><th>Statement</th></tr></thead>
+      <tbody>
+        <tr><td><span class="chip flat">Board claim</span></td><td><b>Role definitions.</b> Curator = deployer or curation owner, one class, same incentives. Borrower = the non-deployed borrower. The two are exhaustive and disjoint by construction. <i>Owner, authoritative.</i></td></tr>
+        <tr><td><span class="chip flat">Board claim</span></td><td>T5 &#8212; curators race queue position against expected redemption volume, not the aggregate rate. <i>Owner, by analogy to Liquity V2.</i></td></tr>
+        <tr><td><span class="chip flat">Board claim</span></td><td>T6 &#8212; exclusion on redemption failure; never gate a benefit on passing, always gate a penalty on failing. <i>Owner, restored from the v1 ladder.</i></td></tr>
+        <tr><td><span class="chip flat">Board claim</span></td><td>T7 &#8212; the setter/taker split is enforced by deployment, so there is no seam to self-deal through. <i>Owner.</i></td></tr>
+        <tr><td><span class="chip flat">Board claim</span></td><td>Genesis 1% is a seed, not a floor. <i>Owner ruling.</i> &#183; <code>declaredApr</code> needs no upper bound. <i>R7.</i></td></tr>
+        <tr><td><span class="chip ok">Sim result</span></td><td><b>The benign dynamic is real.</b> With no non-payer cohort the equilibrium is non-degenerate &#8212; ~10&#8211;12 distinct <code>o</code> levels across 16 vaults, IQR &#8776; 10 bps, no vault pinned at zero &#8212; and raising borrower-flow elasticity bids <code>o_v</code> <b>up</b>. T7's competitive mechanism confirmed.</td></tr>
+        <tr><td><span class="chip stop">Sim result</span></td><td><b>R17 withdrawn.</b> Non-payer discovery weight &#8805; X is neither necessary nor sufficient. Collapse arrives at 5% non-payer AUM where discovery weight is 10% against X = 40%; X = 80% does not rescue it; the X sweep is nearly flat in <code>a</code>. At the T12 default of X = 9% the same cohort collapses it just as hard (0.012%), which is the interaction T12 flags: a low X lowers the collapse threshold, so X = 9% is safe only because &#966; is there. Discovery-weight capture is not the mechanism.</td></tr>
+        <tr><td><span class="chip stop">Sim result</span></td><td><b>The dominance argument fails, on scale.</b> Suppression's drain cost saturates (an <code>o = 0</code> position absorbs ~24%/yr of system AUM regardless of its size) while its benefit is linear in position, so it has <b>increasing returns to scale</b>. Break-even friction <code>&#966;* = a&#8320;&#183;s/V</code> runs 8 bp at s = 5% rising to 77 bp at 45% on the default seed (12-seed median 18&#8594;166 bp), against lane 03's measured 0&#8211;22 bps.</td></tr>
+        <tr><td><span class="chip stop">Sim result</span></td><td><b>The shield.</b> An <code>o = 0</code> cohort stands at the head of the redemption queue; once its AUM share exceeds per-period volume, paying vaults' measured exposure is exactly 0.00% and every curator's private motive vanishes at once. Not capture &#8212; the risk signal stops arriving. No Liquity V2 analogue, since no trove can volunteer to stand in front.</td></tr>
+        <tr><td><span class="chip warnc">Sim result</span></td><td><b>Two collapse regimes, so the anchor prices only on a ridge.</b> Below it the shield removes exposure; far above it every vault is redeemed regardless of position and paying buys nothing.</td></tr>
+        <tr><td><span class="chip warnc">Sim result</span></td><td><b>T6 shows no measured effect.</b> With the self-dealing archetype removed there is no strategic failer, and toggling T6 changes <code>a</code> by 0.3 bp (0.412% vs 0.409%) while excluding 37% of the book. Correct as a rule and free to keep, but <b>this simulator is not evidence for it</b> and it does nothing against the shield.</td></tr>
+        <tr><td><span class="chip warnc">Sim result</span></td><td><b>Level.</b> <code>a</code> scales linearly with the curator fee rate and settles roughly an order of magnitude below it, so a 1.5&#8211;2% fee supports <code>a</code> &#8776; 20&#8211;40 bps &#8212; well under the 1% genesis seed.</td></tr>
+        <tr><td><span class="chip warnc">Sim result</span></td><td><b>A floor does not restore discovery.</b> Forcing <code>a &#8805; 1%</code> pins the printed rate at 1.000% while non-payers still declare 0 and curators 2&#8211;3 bps underneath. It buys borrower revenue, not a price.</td></tr>
+        <tr><td><span class="chip stop">Sim result</span></td><td><b>The lever the model actually identifies is &#966;</b> &#8212; an economic cost per unit redeemed, borne by the redeemed vault and proportional to its position. Nothing in the mechanism creates one today, and X, &#954; and T6 are all silent on it.</td></tr>
+        <tr><td><span class="chip ok">Sim result</span></td><td><b>&#966; (T9) closes the R18 collapse region, and it is not close.</b> At the T12 default X = 9%, &#966; OFF collapses at a <b>5%</b> cohort (<code>a</code> 0.395% &#8594; 0.012%, and 0.000% at 10% and above; 12-seed median 0.000% at s = 5%). With the linear curve at the 500 bp transmuter ceiling, <b>no cohort size in 2.5&#8211;45% collapses</b>: <code>a</code> holds at 1.70 / 1.15 / 0.65 / 0.28% (12-seed median 1.61% at s = 5%, 0.72% at s = 20%). The mechanism is the cohort's own optimum moving: its endogenous declaration goes from <b>0.000% to 1.70%</b>, i.e. <b>it stops being a non-payer</b> rather than being out-priced as one.</td></tr>
+        <tr><td><span class="chip ok">Sim result</span></td><td><b>The fee needed is far below the ceiling but far above natural friction.</b> Fee ladder at a 5% cohort: 0/5/10/25 bp all still collapse (<code>a</code> &#8804; 0.10%), <b>50 bp is the first rung that prices</b> (0.40%, at the no-attack baseline), 100 bp gives 0.80%, 500 bp gives 1.70%. <b>&#966; starts working at ~50 bp</b> &#8212; an order of magnitude under <code>MAX_USAGE_FEE</code>, and 2&#8211;5&#215; above lane 03's measured 0&#8211;22 bp, which is exactly why the fee has to be <i>charged</i> rather than hoped for.</td></tr>
+        <tr><td><span class="chip stop">Sim result</span></td><td><b>The cliff is worthless &#8212; measured, not argued.</b> Charging only vaults paying <i>exactly</i> zero leaves <code>a</code> at <b>0.025%</b> against 1.70% for the linear curve at the same fee, because the cohort's optimum moves to the smallest positive declaration that exists (2 bp here, 1 wei in a contract) and the fee never fires. <b>Graduated-vs-cliff is the whole result;</b> the choice among graduated shapes is second order: linear 1.70% / concave 1.16% / shoulder 1.16% / <b>convex 0.60%</b> at s = 5%, and at s = 20% concave 0.79% / shoulder 0.70% / linear 0.65% / convex 0.23%. <b>Convex is the weakest graduated shape at every size</b> &#8212; it sells relief too cheaply near zero.</td></tr>
+        <tr><td><span class="chip warnc">Sim result</span></td><td><b>&#966; is not neutral: it lifts the printed rate.</b> With no attacker at all, <code>a</code> goes from 0.395% (&#966; OFF) to 1.223% (&#966; ON, linear, 500 bp), because paying is now the way to avoid a fee and every curator bids its declaration up. That is a <b>real cost to borrowers</b>, not free safety, and it is the knob to trade against the fee level &#8212; the ladder shows the rate rising monotonically with the fee.</td></tr>
+        <tr><td><span class="chip warnc">Sim result</span></td><td><b>Two places &#966; does not rescue &#8212; stated so the claim is not oversold.</b> (1) <b>Volatile markets with a large cohort:</b> under the AR(1) scenario at a 20% cohort, &#966; lifts <code>a</code> only from 0.000% to <b>0.046%</b> &#8212; better than dead, still not pricing. (2) <b>Above the ridge:</b> at 16%/mo volume with a 20% cohort, everyone is redeemed regardless of position, and &#966; ON (0.50%) sits marginally <i>below</i> &#966; OFF (0.60%) &#8212; when position buys nothing, charging for position buys nothing either. &#966; repairs the <b>below-ridge</b> failure, which is the one R18 identified; it does not widen the ridge at the top.</td></tr>
+        <tr><td><span class="chip warnc">Sim result</span></td><td><b>&#966; collects almost nothing, by design.</b> Realized &#966; revenue runs <b>0&#8211;4 bp of AUM per year</b> at every cohort size tested: once declarations move up, there is very little left at the head of the queue to charge. It is a deterrent, not a revenue line, and it should never be budgeted as one.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<div class="footer">
+  <span>Source of record: AGENT_BOARD.md (rulings T1&#8211;T7, role definitions, R13/R14/R15/R16, synthesis, impossibility result) &#183; docs/CARRY-SPINE-OFFSET-DESIGN.md (v2 memo, NOT RATIFIED) &#183; docs/redteam/01&#8211;05, esp. 03-redemption-economics.md</span>
+  <span>The simulator is a parameter-selection instrument. It models the ruled mechanism; it does not model contract-level behaviour, gas, or the tracked-AUM ledger of &#167;6.</span>
+</div>
+
+</div></div>
+
+<script>
+(function(){
+"use strict";
+var N = 36, DT = 1/12, GEN = 0.01, EPS = 1e-4, MINAUM = 2.5e5, G0 = 0.04;
+var FAILPEN = 0.15, FAILCOOL = 3, ATTACH = 0.90, TAU_B = 1.0, BURN = 24, BELIEF = 0.45;
+
+function mk(seed){
+  var s = (seed>>>0) || 1;
+  function u(){ s |= 0; s = s + 0x6D2B79F5 | 0;
+    var t = Math.imul(s ^ s>>>15, 1 | s);
+    t = t + Math.imul(t ^ t>>>7, 61 | t) ^ t;
+    return ((t ^ t>>>14)>>>0) / 4294967296; }
+  return { u:u, r:function(a,b){ return a + (b-a)*u(); },
+    n:function(){ var a=Math.max(1e-9,u()), b=u();
+      return Math.sqrt(-2*Math.log(a))*Math.cos(6.283185307179586*b); } };
+}
+function clamp(v,a,b){ return v<a?a:(v>b?b:v); }
+
+/* ================= phi -- the graduated redemption fee (T9) =================
+   phi(o_v) = swapFee * shape(1 - o_v/a), clamped to [0, swapFee], zero at o_v >= a.
+   It is charged to the REDEEMED vault on the AMOUNT REDEEMED, and it is never added
+   to o_v, to discovery weight, or to a: it is RevDist revenue, not a settled payment. */
+var SHAPES=[
+  {k:"cliff",    n:"Cliff",    c:"var(--neg)"},
+  {k:"linear",   n:"Linear",   c:"var(--s-a)"},
+  {k:"convex",   n:"Convex",   c:"var(--s-o)"},
+  {k:"concave",  n:"Concave",  c:"var(--s-y)"},
+  {k:"shoulder", n:"Shoulder", c:"var(--s-sm)"}
+];
+function shoulderK(p){ return clamp(p/5, 0.04, 0.80); }   /* plateau width, in units of a */
+function phiShape(u, k, p){                                /* u = 1 - o/a, in [0,1] */
+  if(u<=0) return 0;
+  if(u>1) u=1;
+  if(k==="cliff")    return u>=1-1e-12 ? 1 : 0;            /* "paying exactly 0" -- 1 wei defeats it */
+  if(k==="linear")   return u;
+  if(k==="convex")   return Math.pow(u, Math.max(1.01, p));
+  if(k==="concave")  return Math.pow(u, 1/Math.max(1.01, p));
+  if(k==="shoulder"){ var kk=shoulderK(p); return u >= 1-kk ? 1 : u/(1-kk); }
+  return 0;
+}
+function phiRate(o, a, fee, k, p){
+  if(!(fee>0) || !k || k==="off") return 0;
+  return fee*clamp(phiShape(1 - o/Math.max(a,1e-9), k, p), 0, 1);
+}
+/* attacker's total annual cost, per unit of its OWN AUM, as a function of its declaration.
+   redeemed(o) is where the cheapest-first walk stops: the other vaults' declarations are
+   taken as spread evenly over [0,a], so a share min(o/a,1) of them sits ahead of it.
+   The arriving volume is NOT a single number: it is integrated over the same fat-tailed
+   belief the multi-vault model uses (QM/QW below, mean ~1.3x, a 6x tail at 3% weight).
+   Without that integration queue escape is a step function, every graduated shape escapes
+   at exactly the same point, and the shape comparison becomes an artifact of assuming the
+   attacker knows the size of the next redemption. */
+function eRed(o, cfg){
+  var e=0, k, ahead=(1-cfg.s)*Math.min(o/cfg.a, 1);
+  for(k=0;k<QM.length;k++) e += QW[k]*Math.min(cfg.s, Math.max(0, cfg.V*QM[k] - ahead));
+  return e;
+}
+function attackCurve(cfg, k){
+  var n=420, i, pts=[], best=null;
+  for(i=0;i<=n;i++){
+    var o = cfg.a*1.25*i/n;
+    var red = eRed(o, cfg);
+    var cPay = o;
+    var cPhi = cfg.s>0 ? 12*phiRate(o, cfg.a, cfg.fee, k, cfg.p)*red/cfg.s : 0;
+    var tot = cPay + cPhi;
+    pts.push({o:o, tot:tot, pay:cPay, phi:cPhi, red:red});
+    if(best===null || tot < best.tot - 1e-15) best={o:o, tot:tot, pay:cPay, phi:cPhi, red:red, i:i};
+  }
+  return { pts:pts, best:best, at0:pts[0].tot, step:cfg.a*1.25/n };
+}
+
+function market(scn, rnd){
+  var y = new Array(N), t, v;
+  if(scn==="calm"){ for(t=0;t<N;t++) y[t]=clamp(0.05+0.004*Math.sin(t/5)+0.0012*rnd.n(),0.004,0.2); }
+  else if(scn==="vol"){ v=0.05; for(t=0;t<N;t++){ v=0.05+0.78*(v-0.05)+0.019*rnd.n(); y[t]=clamp(v,0.004,0.18); } }
+  else if(scn==="stress"){ for(t=0;t<N;t++){
+      if(t<12) v=0.062;
+      else if(t<17) v=0.062+(0.010-0.062)*((t-11)/5);
+      else if(t<26) v=0.011;
+      else v=0.011+(0.035-0.011)*((t-25)/10);
+      y[t]=clamp(v+0.0018*rnd.n(),0.002,0.2); } }
+  else if(scn==="boom"){ for(t=0;t<N;t++){
+      v = t<=20 ? 0.038+(0.115-0.038)*(t/20) : 0.115+(0.095-0.115)*((t-20)/15);
+      y[t]=clamp(v+0.003*rnd.n(),0.004,0.25); } }
+  else { for(t=0;t<N;t++) y[t]=clamp(0.052+0.0018*rnd.n(),0.004,0.2); }
+  return y;
+}
+function frBoost(scn,t){
+  if(scn!=="influx") return 0;
+  if(t<6) return 0;
+  if(t>=24) return 0.45;
+  return 0.45*((t-6)/18);
+}
+function pressure(scn,t){
+  if(scn==="stress"){
+    if(t<9) return 1.0;
+    if(t<18) return 1.0 + 3.2*((t-9)/9);
+    if(t<27) return 4.2 - 2.4*((t-18)/9);
+    return 1.8 - 0.5*((t-27)/9);
+  }
+  if(scn==="boom") return 0.7;
+  if(scn==="vol")  return 1.0 + 0.9*Math.max(0, Math.sin(t/2.7));
+  return 1.0;
+}
+
+/* depth-weighted VWAP over cheapest X% of discovery weight (excluded vaults never appear) */
+function depthA(items, Xpct, last){
+  var tot=0,i;
+  for(i=0;i<items.length;i++) tot += items[i].w;
+  if(tot<=0) return { a:last, sliceW:0, frShare:0, totW:0, held:true };
+  var s = items.slice().sort(function(p,q){ return p.o-q.o; });
+  var target = tot*Xpct/100, acc=0, num=0, frw=0;
+  for(i=0;i<s.length;i++){
+    var take = Math.min(s[i].w, target-acc);
+    if(take<=1e-12) break;
+    num += s[i].o*take; acc += take;
+    if(s[i].fr) frw += take;
+  }
+  if(acc<=0) return { a:last, sliceW:0, frShare:0, totW:tot, held:true };
+  return { a:num/acc, sliceW:acc, frShare:frw/acc, totW:tot, held:false };
+}
+function r16(items, Xpct, a0){
+  if(a0 < 0.0025) return null;
+  var tot=0,i; for(i=0;i<items.length;i++) tot+=items[i].w;
+  if(tot<=0) return null;
+  var lo=0, hi=5;
+  var f=function(phi){ return depthA(items.concat([{o:0,w:tot*phi,fr:true}]), Xpct, a0).a; };
+  if(f(hi) > a0-0.0025) return null;
+  for(i=0;i<40;i++){ var m=(lo+hi)/2; if(f(m) <= a0-0.0025) hi=m; else lo=m; }
+  return hi/(1+hi);
+}
+
+/* redemption walk: consume AUM in ascending o until V exhausted; ties pro-rata by AUM */
+function walk(os, aums, V){
+  var M=os.length, R=new Array(M), i;
+  for(i=0;i<M;i++) R[i]=0;
+  if(!(V>0)) return R;
+  var idx=[]; for(i=0;i<M;i++) idx.push(i);
+  idx.sort(function(p,q){ return (os[p]-os[q]) || (p-q); });
+  var rem=V, g=0;
+  while(g<M && rem>1e-9){
+    var h=g, o0=os[idx[g]], cap=0;
+    while(h<M && os[idx[h]] <= o0+1e-12){ cap += aums[idx[h]]; h++; }
+    var take=Math.min(rem, cap);
+    if(cap>0) for(var j=g;j<h;j++) R[idx[j]] = take*aums[idx[j]]/cap;
+    rem -= take; g=h;
+  }
+  return R;
+}
+/* ---- the curator's BELIEF about how much volume reaches it at declaration dd ----
+   The curator does not know how big the next redemption will be. Volume is lumpy and
+   fat-tailed, so DEPTH is what it is buying: sitting one basis point above the current
+   frontier protects only against the median event, while sitting well above it also
+   survives the spike. Integrating the exact walk over a fat-tailed volume distribution
+   (QM/QW, mean ~1.3x, 6x tail at 3% weight) is what gives the objective an interior
+   optimum. Evaluated against a single known V the escape decision is binary, the game
+   is a pure Bertrand-Edgeworth cycle with no equilibrium in pure strategies, and the
+   simulated rate is an artifact that crawls at the probe step size. */
+var QM = [0.35, 0.60, 0.90, 1.30, 2.00, 3.50, 6.00];
+var QW = [0.18, 0.22, 0.22, 0.17, 0.12, 0.06, 0.03];
+function expHit(oth, aumI, dd, V){
+  var e=0, k;
+  for(k=0;k<QM.length;k++) e += QW[k]*hitAt(oth, aumI, dd, V*QM[k]);
+  return e;
+}
+/* exact position in the walk, with pro-rata sharing inside a tie group */
+function hitAt(oth, aumI, dd, V){
+  var below=0, eq=0, i;
+  for(i=0;i<oth.length;i++){
+    if(oth[i].o < dd-1e-12) below += oth[i].a;
+    else if(oth[i].o < dd+1e-12) eq += oth[i].a;
+  }
+  var rem = Math.max(0, V-below), grp = aumI+eq;
+  return grp>0 ? Math.min(aumI, rem*aumI/grp) : 0;
+}
+/* log grid of candidate declarations, plus zero */
+function grid(yI){
+  var hi = Math.min(Math.max(yI, 0.004), 0.35), g=[0], i, n=30;
+  for(i=0;i<=n;i++) g.push(2e-4*Math.pow(hi/2e-4, i/n));
+  return g;
+}
+
+/* ---------------- curator best response ----------------
+   PRIVATE objective, all terms ANNUAL FLOWS in $/yr. `a` never enters as a thing the
+   curator sets (T7); it appears only as the price this curator's BORROWERS face.
+     U(d) =  fee * ( AUM - drainAnn(d) )                  fee income on the surviving base
+           + fee * eBor * (chgBar - chg_i(d)) * AUM * TAU_B   borrower flow won by cheap debt
+           - min(d,y) * AUM                                the payment, also an annual rate
+     drainAnn(d) = min( AUM, R(d)/DT )   -- this period's hit, annualized, capped at the base
+   Flow-vs-flow is the load-bearing choice: queue position must be re-bought EVERY period,
+   so a one-period payment cannot buy a permanent stock. It bounds willingness-to-pay at
+   the curator's own fee rate (+ the borrower-flow term), which is what gives the game an
+   equilibrium at all. An NPV-of-permanent-loss framing has no pure equilibrium
+   (Bertrand-Edgeworth) and degenerates into a crawl at the probe step size.
+   Ties resolve to the cheapest d: declare the MINIMUM that clears the frontier. */
+function bestD(oth, aumI, yI, fee, V, aPrev, chgBar, eBor, pf){
+  var g = grid(yI), best=0, bu=-Infinity, i;
+  for(i=0;i<g.length;i++){
+    var dd = Math.min(g[i], yI);
+    var drain = Math.min(aumI, expHit(oth, aumI, dd, V)/DT);
+    var chg = Math.max(0, aPrev - dd);
+    /* phi: charged on the redeemed amount, so it scales with the SAME drain the queue
+       position determines -- which is precisely what makes standing at the head costly. */
+    var u = fee*(aumI - drain) + fee*eBor*(chgBar - chg)*aumI*TAU_B - dd*aumI - pf(dd)*drain;
+    if(u > bu + 1e-9){ bu=u; best=dd; }
+  }
+  return best;
+}
+
+/* -------------- internalizing best response (free-rider / self-dealer) --------------
+   Adds the OWN-BORROWER term: this entity is also the borrower behind its own vault,
+   so it captures  -ownDebt * max(0, a(d) - o) * DT  and it internalizes its own effect
+   on a by recomputing the depth-VWAP with its own weight swapped in.
+   Strategy space also includes FAIL (serve nothing, keep AUM, pay the depositor-flight
+   penalty, and under T6 drop out of the discovery set entirely). */
+function bestInternal(ctx){
+  var oth=ctx.oth, aumI=ctx.aumI, yI=ctx.yI, fee=ctx.fee, V=ctx.V, own=ctx.ownDebt;
+  var base=ctx.baseItems, wI=ctx.wI, X=ctx.X, last=ctx.last, t6=ctx.t6;
+  var aOf = function(dd, weight){
+    return depthA(base.concat([{o:dd, w:weight, fr:true}]), X, last).a;
+  };
+  var pf = ctx.pf || function(){ return 0; };
+  var U = function(d){
+    var dd = Math.min(d, yI);
+    var Ri = expHit(oth, aumI, dd, ctx.V);
+    var drain = Math.min(aumI, Ri/DT);
+    var wLeft = Math.max(0, wI*(aumI>0 ? (aumI-Ri)/aumI : 0));
+    var chg = Math.max(0, aOf(dd, wLeft) - ctx.beta*dd);
+    return fee*(aumI - drain) - dd*aumI - own*chg - pf(dd)*drain;
+  };
+  var cand=grid(yI), best=0, bu=-Infinity, fail=false, i;
+  for(i=0;i<cand.length;i++){ var u=U(Math.min(cand[i],yI)); if(u > bu + 1e-9){ bu=u; best=Math.min(cand[i],yI); } }
+  var uServe = bu;
+  /* FAIL branch: serve nothing, keep the AUM, eat the depositor-flight penalty.
+     T6 ON  -> excluded from the a-set, so failing buys NO drag on a.
+     T6 OFF -> keeps full discovery weight at o = 0: maximum drag, zero drain. */
+  if(ctx.mayFail){
+    var aF = t6 ? depthA(base, X, last).a : aOf(0, wI);
+    var uF = fee*aumI*(1-FAILPEN) - own*Math.max(0, aF);
+    if(uF > bu + 1e-9){ bu=uF; best=0; fail=true; }
+  }
+  return { d:best, fail:fail, u:bu, uServe:uServe };
+}
+
+function run(p){
+  var rnd = mk(p.seed*7919 + 13);
+  var M = p.M, i, t, j;
+  var V0 = [];
+  for(i=0;i<M;i++){
+    V0.push({
+      id:i+1,
+      aum0: clamp(5e6*Math.exp(rnd.n()*0.9), 4e5, 4e8),
+      mult: rnd.r(0.60,1.45),
+      spread: rnd.r(-0.015,0.025),
+      feeM: rnd.r(0.65,1.45),
+      overM: rnd.r(1.7,2.6),
+      liq: rnd.r(0.35,1.00),
+      load: rnd.r(0.20,1.20),
+      frLoad: rnd.r(0.35,1.60),
+      belief: Math.exp(BELIEF*rnd.n()),          /* persistent view of redemption volume */
+      d0: GEN*rnd.r(0.05,2.2)                    /* symmetry-breaking initial declaration */
+    });
+  }
+  var ord=[]; for(i=0;i<M;i++) ord.push(i);
+  for(i=M-1;i>0;i--){ var jj=Math.floor(rnd.u()*(i+1)); var tmp=ord[i]; ord[i]=ord[jj]; ord[jj]=tmp; }
+  var nOver = Math.max(1, Math.round(0.18*M));
+  var noise = []; for(t=0;t<N;t++){ var row0=[]; for(i=0;i<M;i++) row0.push(rnd.n()*0.004); noise.push(row0); }
+  var vnoise = []; for(t=0;t<N;t++) vnoise.push(clamp(1+0.18*rnd.n(), 0.4, 1.9));
+
+  var my = market(p.scn, mk(p.seed*104729 + 5));
+  var A=[], AS=[], OV=[], NEG=[], BIND=[], BETA=[], COV=[], SLICEFR=[], FRW=[], FRAUM=[],
+      R16=[], BOOK=[], CHG=[], VOL=[], FAILS=[], FAILADV=[], FAILHON=[], EXCL=[],
+      ODISP=[], OZERO=[], TOPFR=[], REDNP=[], PHIREV=[], PHINP=[], ONP=[];
+  var last = GEN, sm = GEN, chgBar = GEN, poolFrac = 0.02, lastBeta = 1;
+  var lam = p.hl>0 ? Math.pow(0.5, 1/p.hl) : 0;
+
+  var aum = []; for(i=0;i<M;i++) aum.push(V0[i].aum0);
+  var A0=0; for(i=0;i<M;i++) A0+=aum[i];
+  var lastO = []; for(i=0;i<M;i++) lastO.push(V0[i].d0);
+  var lastD = []; for(i=0;i<M;i++) lastD.push(V0[i].d0);
+  var cool = []; for(i=0;i<M;i++) cool.push(0);
+
+  for(var tt=-BURN; tt<N; tt++){
+    var warm = tt<0; t = warm?0:tt;
+    var frShare = clamp(p.fr + frBoost(p.scn,t), 0, 0.92);
+    var frAumShare = frShare;
+    var nFR = clamp(Math.round(frShare*M), 0, Math.max(0, M-nOver-2));
+    var type = new Array(M);
+    for(i=0;i<M;i++) type[ord[i]] = i<nFR ? "free" : (i>=M-nOver ? "over" : "payer");
+
+    var A_tot=0; for(i=0;i<M;i++) A_tot += aum[i];
+    var Vt = p.V * A_tot * pressure(p.scn,t) * vnoise[t];
+    if(!warm) VOL.push(A_tot>0 ? Vt/A_tot : 0);
+
+    var y=new Array(M), fee=new Array(M), d=new Array(M), o=new Array(M), failed=new Array(M);
+    for(i=0;i<M;i++){
+      y[i] = Math.max(0, my[t]*V0[i].mult + V0[i].spread + noise[t][i]);
+      fee[i] = type[i]==="free" ? 0 : (type[i]==="over" ? p.fee*V0[i].overM : p.fee*V0[i].feeM);
+      failed[i]=false;
+    }
+    var othBase=[]; for(i=0;i<M;i++) othBase.push({o:lastO[i], a:aum[i], i:i});
+    othBase.sort(function(x,z){ return x.o-z.o; });
+
+    /* phi is priced off the LAST printed a -- the number every curator can see when it
+       declares. Reference choice matters: on the live a the relief threshold collapses
+       with the rate it is defending; floored at genesis it does not. */
+    var aRef = p.phiRef ? Math.max(last, GEN) : Math.max(last, 1e-9);
+    var pf = function(dd){
+      return p.phiOn ? phiRate(dd, aRef, p.phiFee, p.phiSh, p.phiP) : 0;
+    };
+
+    /* ordinary curators: private objective, a exogenous */
+    for(i=0;i<M;i++){
+      if(type[i]==="self"){ d[i]=0; continue; }
+      var oth=[]; for(j=0;j<M;j++) if(othBase[j].i!==i) oth.push(othBase[j]);
+      if(type[i]==="free"){
+        /* A free-rider earns no deposit fee, so it has no fee base to defend -- but it IS
+           the borrower behind its own vault, and redemption closes exactly the subsidised
+           positions it exists to hold. Its declaration is therefore an OUTPUT, not an
+           assumption: it internalizes both its own charge and its own effect on a. */
+        var bi=[]; for(var q2=0;q2<M;q2++) if(q2!==i && cool[q2]<=0 && d[q2]!==undefined)
+          bi.push({o:Math.min(d[q2],y[q2]), w:Math.max(0,aum[q2]*(1-V0[q2].load*0.5)), fr:false});
+        d[i] = bestInternal({ oth:oth, aumI:aum[i], yI:y[i], fee:0, V:Vt*V0[i].belief,
+          ownDebt: aum[i]*V0[i].frLoad, baseItems:bi, wI:aum[i], X:p.X, last:last,
+          beta:lastBeta, t6:p.t6, mayFail:false, pf:pf }).d;
+      }
+      else d[i] = bestD(oth, aum[i], y[i], fee[i], Vt*V0[i].belief, last, chgBar, p.eBor, pf);
+      o[i] = Math.min(d[i], y[i]);
+    }
+
+    /* ---- realized redemption, then T6 failure test ---- */
+    var R = walk(o, aum, Vt);
+    /* phi is realized on what was actually redeemed, and it LEAVES the vault (to RevDist).
+       It is never added to o[i], to the discovery weight, or to a -- condition 2 of T9. */
+    var PH=new Array(M), phTot=0, phNP=0, onpS=0, onpN=0;
+    for(i=0;i<M;i++){
+      PH[i] = pf(o[i])*R[i];
+      phTot += PH[i];
+      if(type[i]==="free"){ phNP += PH[i]; onpS += o[i]; onpN++; }
+    }
+    if(!warm){
+      PHIREV.push(A_tot>0 ? phTot*12/A_tot : 0);
+      PHINP.push(A_tot>0 ? phNP*12/A_tot : 0);
+      ONP.push(onpN>0 ? onpS/onpN : null);
+    }
+    var nFail=0, advF=0, advN=0, honF=0, honN=0;
+    for(i=0;i<M;i++){
+      var f = (R[i] > V0[i].liq*aum[i] + 1e-6);
+      if(f){ failed[i]=true; nFail++; }
+      if(failed[i]) cool[i]=FAILCOOL; else if(cool[i]>0) cool[i]--;
+      var adv = (type[i]==="free");
+      if(adv){ advN++; if(failed[i]) advF++; } else { honN++; if(failed[i]) honF++; }
+    }
+    if(!warm){ FAILS.push(nFail/M); FAILADV.push(advN>0?advF/advN:0); FAILHON.push(honN>0?honF/honN:0); }
+
+    var row=[], C_des=0;
+    for(i=0;i<M;i++){
+      var gain = y[i]*aum[i]*DT;
+      var pay  = Math.min(d[i]*aum[i]*DT, gain);
+      var des  = o[i]>0 ? aum[i]*V0[i].load : 0;
+      C_des += des;
+      row.push({ id:V0[i].id, type:type[i], aum:aum[i], y:y[i], d:d[i], fee:fee[i],
+                 gain:gain, pay:pay, o:o[i], des:des, red:R[i], phi:PH[i], phiR:pf(o[i]),
+                 redPct: aum[i]>0?R[i]/aum[i]:0, failed:failed[i],
+                 excl: p.t6 && cool[i]>0 });
+    }
+    var allowed = p.k*A_tot/(1+p.k);
+    var beta = C_des>0 ? Math.min(1, allowed/C_des) : 1;
+    lastBeta = beta;
+
+    var items=[], covered=0, nExcl=0;
+    for(i=0;i<M;i++){
+      var c = beta*row[i].des; covered += c;
+      row[i].claimed = c;
+      row[i].w = Math.max(0, row[i].aum - c);
+      if(p.t6 && row[i].excl){ nExcl++; continue; }          /* T6: excluded from the a set */
+      items.push({ o:row[i].o, w:row[i].w, fr:(row[i].type==="free") });
+    }
+    if(!warm) EXCL.push(nExcl/M);
+    var res = depthA(items, p.X, last);
+    var a = Math.max(res.a, p.floor||0);   /* genesis as FLOOR, counterfactual */
+    if(!warm) SLICEFR.push(res.held ? 0 : res.frShare);
+    var wF=0, wT=0, aF2=0;
+    for(i=0;i<items.length;i++){ wT += items[i].w; if(items[i].fr) wF += items[i].w; }
+    for(i=0;i<M;i++) if(row[i].type==="free") aF2 += aum[i];
+    if(!warm) FRW.push(wT>0 ? wF/wT : 0);
+    if(!warm) FRAUM.push(A_tot>0 ? aF2/A_tot : 0);
+    last = a;
+    sm = (t===0 || lam===0) ? a : sm*lam + a*(1-lam);
+    var ab = p.hl>0 ? sm : a;
+
+    var neg=0, chgSum=0, cbNum=0;
+    for(i=0;i<M;i++){
+      var oe = beta*row[i].o;
+      row[i].oe = oe;
+      row[i].charge = Math.max(0, ab - oe);
+      row[i].carry  = row[i].y - Math.max(ab, oe);
+      row[i].inSlice = false;
+      if(row[i].carry < 0) neg++;
+      chgSum += row[i].charge; cbNum += row[i].charge*row[i].aum;
+    }
+    chgBar = A_tot>0 ? cbNum/A_tot : 0;
+    var srt = row.slice().sort(function(x,z){ return x.o-z.o; });
+    var tg = wT*p.X/100, acc2=0;
+    for(i=0;i<srt.length;i++){ if(acc2>=tg-1e-9) break; if(p.t6&&srt[i].excl) continue; srt[i].inSlice=true; acc2 += srt[i].w; }
+
+    /* o dispersion diagnostics (T7 test 2: is the equilibrium degenerate?) */
+    var os=[]; for(i=0;i<M;i++) os.push(o[i]);
+    var osS=os.slice().sort(function(x,z){return x-z;});
+    var q1=osS[Math.floor(M*0.25)], q3=osS[Math.min(M-1,Math.floor(M*0.75))];
+    if(!warm) ODISP.push(q3-q1);
+    var nz=0; for(i=0;i<M;i++) if(o[i]<=1e-9) nz++;
+    if(!warm) OZERO.push(nz/M);
+
+    if(!warm){
+      A.push(a); AS.push(ab); NEG.push(neg/M); BIND.push(beta<0.9999); BETA.push(beta);
+      COV.push(A_tot>0?covered/A_tot:0); CHG.push(chgSum/M);
+      R16.push(r16(items, p.X, a));
+      BOOK.push(row);
+    }
+
+    /* ---- AUM dynamics: drain, then reallocate replacement capital ---- */
+    var net=new Array(M), mn=0, redTot=0, redNP=0;
+    for(i=0;i<M;i++){ net[i] = y[i] - o[i] - fee[i]; mn += net[i]*aum[i]; redTot += R[i];
+                      if(type[i]==="free") redNP += R[i]; }
+    if(!warm) REDNP.push(A_tot>0 ? redNP/A_tot : 0);
+    mn = A_tot>0 ? mn/A_tot : 0;
+    var wgt=new Array(M), wsum=0;
+    for(i=0;i<M;i++){
+      var pen = failed[i] ? -0.7 : 0;                    /* depositors flee a failed gate */
+      var e = p.eDep*(net[i]-mn) + p.eBor*(chgBar-row[i].charge) + pen;
+      wgt[i] = Math.pow(Math.max(aum[i]-R[i]-PH[i], MINAUM), ATTACH) * Math.exp(clamp(e,-1.5,1.5));
+      wsum += wgt[i];
+    }
+    var poolIn = redTot + G0*A_tot*DT;
+    poolFrac = A_tot>0 ? poolIn/A_tot : 0;
+    for(i=0;i<M;i++){
+      var drop = failed[i] ? FAILPEN : 0;
+      /* the redeemed principal comes back through the pool (par exchange, turnover);
+         the phi charge does NOT -- it is a real economic loss to the redeemed vault. */
+      aum[i] = Math.max(MINAUM, (aum[i]-R[i]-PH[i])*(1-drop) + (wsum>0 ? poolIn*wgt[i]/wsum : 0));
+    }
+    /* Adversarial cohorts are PINNED to their target AUM share: the attacker refunds
+       whatever redemption drained. The injection is the recurring, notional-scaled cost
+       of holding the position, reported as an annual % of the position. */
+    var pin = function(isMine, share){
+      if(!(share>0)) return null;
+      var cur=0, tot=0, kk;
+      for(kk=0;kk<M;kk++){ tot+=aum[kk]; if(isMine(kk)) cur+=aum[kk]; }
+      var rest = tot-cur, want = share<0.999 ? rest*share/(1-share) : rest*999;
+      if(cur<=0) return null;
+      var sc = want/cur;
+      for(kk=0;kk<M;kk++) if(isMine(kk)) aum[kk] = Math.max(MINAUM, aum[kk]*sc);
+      return (want-cur)/cur/DT;
+    };
+    var tf = pin(function(kk){ return type[kk]==="free"; }, frShare>0?frAumShare:0);
+    /* total tracked AUM is held constant so the run isolates COMPOSITION from growth */
+    var tot2=0; for(i=0;i<M;i++) tot2+=aum[i];
+    if(tot2>0){ var sc2=A0/tot2; for(i=0;i<M;i++) aum[i]=Math.max(MINAUM, aum[i]*sc2); }
+    if(!warm) TOPFR.push(tf);
+    for(i=0;i<M;i++){ lastO[i]=o[i]; lastD[i]=d[i]; }
+  }
+
+  var sv = clamp(p.sel|0, 0, M-1);
+  for(t=0;t<N;t++) OV.push(BOOK[t][sv].oe);
+  var CARRY=[]; for(t=0;t<N;t++) CARRY.push(BOOK[t][sv].carry);
+
+  return { my:my, A:A, AS:AS, OV:OV, CARRY:CARRY, NEG:NEG, BIND:BIND, BETA:BETA,
+           COV:COV, SLICEFR:SLICEFR, FRW:FRW, FRAUM:FRAUM, TOPFR:TOPFR, REDNP:REDNP, FAILADV:FAILADV, FAILHON:FAILHON,
+           R16:R16, BOOK:BOOK, CHG:CHG, VOL:VOL, FAILS:FAILS, EXCL:EXCL,
+           PHIREV:PHIREV, PHINP:PHINP, ONP:ONP,
+           ODISP:ODISP, OZERO:OZERO, M:M, sel:sv, };
+}
+
+function mean(x){ var s=0,n=0,i; for(i=0;i<x.length;i++){ if(x[i]==null||isNaN(x[i]))continue; s+=x[i]; n++; } return n?s/n:0; }
+function sd(x){ var m=mean(x), s=0, i; for(i=0;i<x.length;i++) s+=(x[i]-m)*(x[i]-m); return Math.sqrt(s/Math.max(1,x.length)); }
+function corr(a,b){ var ma=mean(a), mb=mean(b), n=0,da=0,db=0,i;
+  for(i=0;i<a.length;i++){ n+=(a[i]-ma)*(b[i]-mb); da+=(a[i]-ma)*(a[i]-ma); db+=(b[i]-mb)*(b[i]-mb); }
+  return (da<=0||db<=0)?0:n/Math.sqrt(da*db); }
+function slope(y,x){ var mx=mean(x), my2=mean(y), n=0,dd=0,i;
+  for(i=0;i<x.length;i++){ n+=(x[i]-mx)*(y[i]-my2); dd+=(x[i]-mx)*(x[i]-mx); }
+  return dd<=0?0:n/dd; }
+function median(x){ var v=x.filter(function(q){return q!=null&&!isNaN(q);}).sort(function(p,q){return p-q;});
+  if(!v.length) return null; var h=Math.floor(v.length/2);
+  return v.length%2 ? v[h] : (v[h-1]+v[h])/2; }
+function negCells(r){ var c=0,n=0,t,i;
+  for(t=0;t<N;t++) for(i=0;i<r.M;i++){ n++; if(r.BOOK[t][i].carry<0) c++; }
+  return n?c/n:0; }
+function tail(x,k){ return x.slice(Math.max(0,x.length-k)); }
+/* ================= DOM wiring ================= */
+var $=function(id){ return document.getElementById(id); };
+var ids=["cX","cK","cT6","cFl","cV","cFee","cEb","cEd","cPhi","cPhiOn","cPhiSh","cPhiF","cPhiP","cPhiR",
+         "cS","cF","cL","cM","cH","cVs","cT","cSeed"];
+var DEF={cX:"9",cK:"1",cT6:"1",cFl:"0",cV:"2",cFee:"6",cEb:"3",cEd:"10",cPhi:"10",
+         cPhiOn:"1",cPhiSh:"linear",cPhiF:"500",cPhiP:"2",cPhiR:"0",
+         cS:"calm",cF:"0",cL:"1",cM:"16",cH:"3",cT:"36",cSeed:"7"};
+var lastM=0, timer=null;
+
+function params(){
+  return { X:+$("cX").value, k:+$("cK").value, scn:$("cS").value,
+           fr:(+$("cF").value)/100, M:+$("cM").value, hl:+$("cH").value,
+           V:(+$("cV").value)/100, fee:(+$("cFee").value)/100,
+           eBor:+$("cEb").value, eDep:+$("cEd").value,
+           t6:$("cT6").value==="1", floor:$("cFl").value==="1"?0.01:0,
+           phiOn:$("cPhiOn").value==="1", phiSh:$("cPhiSh").value,
+           phiFee:(+$("cPhiF").value)/10000, phiP:+$("cPhiP").value,
+           phiRef:$("cPhiR").value==="1",
+           seed:clamp(+$("cSeed").value||1,1,9999), sel:(+($("cVs").value||0)) };
+}
+function npMeanO(r){
+  var s=0,n=0,t,i;
+  for(t=0;t<N;t++) for(i=0;i<r.M;i++){ var b=r.BOOK[t][i]; if(b.type==="free"){ s+=b.o; n++; } }
+  return n? s/n : null;
+}
+function syncVaultSelect(M){
+  if(M===lastM) return;
+  lastM=M;
+  var cur=+($("cVs").value||0), s="", i;
+  for(i=0;i<M;i++) s += '<option value="'+i+'">vault '+(i+1)+'</option>';
+  $("cVs").innerHTML=s;
+  $("cVs").value = String(clamp(cur,0,M-1));
+}
+function pc(v,d){ return (v*100).toFixed(d===undefined?2:d)+"%"; }
+function bps(v){ return Math.round(v*10000); }
+function payerExposure(r){
+  var s=0,n=0,t,i;
+  for(t=0;t<N;t++) for(i=0;i<r.M;i++){ var b=r.BOOK[t][i];
+    if(b.type!=="free"){ s+=b.redPct; n++; } }
+  return n? s/n : 0;
+}
+function distinctO(r){
+  var s=0,t;
+  for(t=0;t<N;t++){ var u={}; for(var i=0;i<r.M;i++) u[Math.round(r.BOOK[t][i].o*1e5)]=1;
+    s += Object.keys(u).length; }
+  return s/N;
+}
+function exposureSeries(r){
+  var out=[],t,i;
+  for(t=0;t<N;t++){ var s=0,n=0;
+    for(i=0;i<r.M;i++){ var b=r.BOOK[t][i]; if(b.type!=="free"){ s+=b.redPct; n++; } }
+    out.push(n?s/n:0); }
+  return out;
+}
+
+/* ---------- SVG helpers ---------- */
+function ticks(lo,hi,c){
+  var span=(hi-lo)||1, raw=span/c, mag=Math.pow(10,Math.floor(Math.log(raw)/Math.LN10));
+  var nm=raw/mag, step=(nm<=1?1:nm<=2?2:nm<=5?5:10)*mag;
+  var out=[], v=Math.ceil(lo/step-1e-9)*step;
+  for(; v<=hi+1e-9; v+=step) out.push(v);
+  return out;
+}
+function pathOf(a, x, y){
+  var d="", i, started=false;
+  for(i=0;i<a.length;i++){
+    if(a[i]==null||isNaN(a[i])) continue;
+    d += (started?"L":"M") + x(i).toFixed(1) + " " + y(a[i]).toFixed(1) + " ";
+    started=true;
+  }
+  return d;
+}
+var clipN=0;
+function lineChart(el, opts){
+  var W=780, H=opts.H||280, L=54, R=14, T=12, B=26;
+  var lo=opts.lo, hi=opts.hi;
+  var x=function(i){ return L + i*(W-L-R)/Math.max(1,N-1); };
+  var y=function(v){ return T + (1-(v-lo)/Math.max(1e-9,hi-lo))*(H-T-B); };
+  var s="", i, tk=ticks(lo,hi,5);
+  for(i=0;i<tk.length;i++){
+    var yy=y(tk[i]).toFixed(1);
+    s += '<line x1="'+L+'" y1="'+yy+'" x2="'+(W-R)+'" y2="'+yy+'" stroke="var(--grid)" stroke-width="1"/>'
+       + '<text x="'+(L-8)+'" y="'+(+yy+3.5)+'" text-anchor="end">'+(tk[i]*100).toFixed(opts.dp==null?1:opts.dp)+'%</text>';
+  }
+  for(i=0;i<N;i+=6) s += '<text x="'+x(i).toFixed(1)+'" y="'+(H-8)+'" text-anchor="middle">'+i+'</text>';
+  s += '<line x1="'+L+'" y1="'+T+'" x2="'+L+'" y2="'+(H-B)+'" stroke="var(--rule-hard)" stroke-width="1"/>';
+  if(opts.zero && lo<0 && hi>0){
+    s += '<line x1="'+L+'" y1="'+y(0).toFixed(1)+'" x2="'+(W-R)+'" y2="'+y(0).toFixed(1)+'" stroke="var(--ink-3)" stroke-width="1.25"/>';
+  }
+  if(opts.fill){
+    var a=opts.fill.data, d=pathOf(a,x,y), cid="cs3clip"+(++clipN);
+    var poly = d + "L"+x(N-1).toFixed(1)+" "+y(0).toFixed(1)+" L"+x(0).toFixed(1)+" "+y(0).toFixed(1)+" Z";
+    s += '<defs><clipPath id="'+cid+'"><path d="'+poly+'"/></clipPath></defs>'
+      + '<rect x="'+L+'" y="'+T+'" width="'+(W-L-R)+'" height="'+Math.max(0,y(0)-T)+'" fill="var(--pos-fill)" clip-path="url(#'+cid+')"/>'
+      + '<rect x="'+L+'" y="'+y(0)+'" width="'+(W-L-R)+'" height="'+Math.max(0,(H-B)-y(0))+'" fill="var(--neg-fill)" clip-path="url(#'+cid+')"/>';
+  }
+  for(i=0;i<opts.series.length;i++){
+    var se=opts.series[i];
+    s += '<path d="'+pathOf(se.data,x,y)+'" fill="none" stroke="'+se.c+'" stroke-width="'+(se.w||2)+'"'
+       + (se.dash?' stroke-dasharray="5 4"':'') + ' stroke-linejoin="round" stroke-linecap="round"/>';
+  }
+  if(opts.marker!=null){
+    var mx=x(opts.marker).toFixed(1);
+    s += '<line x1="'+mx+'" y1="'+T+'" x2="'+mx+'" y2="'+(H-B)+'" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="2 3"/>';
+  }
+  el.setAttribute("viewBox","0 0 "+W+" "+H);
+  el.innerHTML=s;
+}
+function barStrip(el, data, marker){
+  var W=780, H=92, L=54, R=14, T=8, B=22;
+  var bw=(W-L-R)/N, s="", i;
+  var hi=Math.max(0.2, Math.max.apply(null, data));
+  s += '<line x1="'+L+'" y1="'+(H-B)+'" x2="'+(W-R)+'" y2="'+(H-B)+'" stroke="var(--rule-hard)" stroke-width="1"/>';
+  s += '<text x="'+(L-8)+'" y="'+(T+8)+'" text-anchor="end">'+Math.round(hi*100)+'%</text>';
+  s += '<text x="'+(L-8)+'" y="'+(H-B)+'" text-anchor="end">0</text>';
+  for(i=0;i<N;i++){
+    var h=(data[i]/hi)*(H-T-B);
+    s += '<rect x="'+(L+i*bw+1).toFixed(1)+'" y="'+(H-B-h).toFixed(1)+'" width="'+(bw-2).toFixed(1)+'" height="'+Math.max(0,h).toFixed(1)
+       + '" fill="'+(i===marker?"var(--neg)":"var(--s-o)")+'" opacity="'+(i===marker?1:0.62)+'"/>';
+  }
+  for(i=0;i<N;i+=6) s += '<text x="'+(L+i*bw+bw/2).toFixed(1)+'" y="'+(H-6)+'" text-anchor="middle">'+i+'</text>';
+  el.innerHTML=s;
+}
+
+/* ---------- generic x/y chart, used by the phi explorer ---------- */
+function xyChart(el, o){
+  var W=780, H=o.H||260, L=64, R=18, T=16, B=42;
+  var lg = !!o.log, i, j;
+  var lx = function(v){ return L + (v-o.x0)/Math.max(1e-12,(o.x1-o.x0))*(W-L-R); };
+  var ly = function(v){
+    if(lg){
+      var a=Math.log(Math.max(v,o.y0))/Math.LN10, b=Math.log(o.y0)/Math.LN10, c=Math.log(o.y1)/Math.LN10;
+      return T + (1-(a-b)/Math.max(1e-9,c-b))*(H-T-B);
+    }
+    return T + (1-(v-o.y0)/Math.max(1e-12,(o.y1-o.y0)))*(H-T-B);
+  };
+  var s="", yt=[];
+  if(lg){
+    var d0=Math.floor(Math.log(o.y0)/Math.LN10), d1=Math.ceil(Math.log(o.y1)/Math.LN10);
+    for(i=d0;i<=d1;i++) for(j=0;j<3;j++){
+      var v=[1,2,5][j]*Math.pow(10,i);
+      if(v>=o.y0*0.999 && v<=o.y1*1.001) yt.push(v);
+    }
+  } else yt = ticks(o.y0,o.y1,5);
+  for(i=0;i<yt.length;i++){
+    var yy=ly(yt[i]).toFixed(1);
+    s += '<line x1="'+L+'" y1="'+yy+'" x2="'+(W-R)+'" y2="'+yy+'" stroke="var(--grid)" stroke-width="1"/>'
+       + '<text x="'+(L-8)+'" y="'+(+yy+3.5)+'" text-anchor="end">'+o.yfmt(yt[i])+'</text>';
+  }
+  var xt = ticks(o.x0,o.x1,6);
+  for(i=0;i<xt.length;i++){
+    s += '<text x="'+lx(xt[i]).toFixed(1)+'" y="'+(H-20)+'" text-anchor="middle">'+o.xfmt(xt[i])+'</text>';
+  }
+  s += '<line x1="'+L+'" y1="'+T+'" x2="'+L+'" y2="'+(H-B)+'" stroke="var(--rule-hard)" stroke-width="1"/>'
+     + '<line x1="'+L+'" y1="'+(H-B)+'" x2="'+(W-R)+'" y2="'+(H-B)+'" stroke="var(--rule-hard)" stroke-width="1"/>'
+     + '<text x="'+((L+W-R)/2)+'" y="'+(H-4)+'" text-anchor="middle" style="font-size:10.5px">'+o.xlab+'</text>';
+  if(o.vlines) for(i=0;i<o.vlines.length;i++){
+    var vl=o.vlines[i], vx=lx(vl.x).toFixed(1);
+    s += '<line x1="'+vx+'" y1="'+T+'" x2="'+vx+'" y2="'+(H-B)+'" stroke="'+(vl.c||"var(--ink-3)")+'" stroke-width="1.2" stroke-dasharray="3 3"/>';
+    if(vl.label) s += '<text x="'+(+vx+5)+'" y="'+(T+11)+'" style="font-size:10px" fill="'+(vl.c||"var(--ink-3)")+'">'+vl.label+'</text>';
+  }
+  for(i=0;i<o.series.length;i++){
+    var se=o.series[i], d="", st=false;
+    for(j=0;j<se.pts.length;j++){
+      var px=se.pts[j][0], py=se.pts[j][1];
+      if(py==null||isNaN(py)) continue;
+      d += (st?"L":"M")+lx(px).toFixed(1)+" "+ly(py).toFixed(1)+" ";
+      st=true;
+    }
+    s += '<path d="'+d+'" fill="none" stroke="'+se.c+'" stroke-width="'+(se.w||2)+'"'
+       + (se.dash?' stroke-dasharray="5 4"':'')+' stroke-linejoin="round" stroke-linecap="round" opacity="'+(se.op==null?1:se.op)+'"/>';
+  }
+  if(o.marks) for(i=0;i<o.marks.length;i++){
+    var m=o.marks[i], mx=lx(m.x), myy=ly(m.y);
+    s += '<line x1="'+mx.toFixed(1)+'" y1="'+myy.toFixed(1)+'" x2="'+mx.toFixed(1)+'" y2="'+(H-B)+'" stroke="'+m.c+'" stroke-width="1" stroke-dasharray="2 3" opacity="0.75"/>'
+       + '<circle cx="'+mx.toFixed(1)+'" cy="'+myy.toFixed(1)+'" r="4.5" fill="var(--surface)" stroke="'+m.c+'" stroke-width="2.2"/>';
+    if(m.label){
+      var anc = mx > W-R-90 ? "end" : "start", dx = anc==="end" ? -8 : 8;
+      s += '<text x="'+(mx+dx).toFixed(1)+'" y="'+(myy-8).toFixed(1)+'" text-anchor="'+anc+'" style="font-size:10.5px;font-weight:600" fill="'+m.c+'">'+m.label+'</text>';
+    }
+  }
+  el.setAttribute("viewBox","0 0 "+W+" "+H);
+  el.innerHTML=s;
+}
+
+/* ================= PART 1.5 -- the phi curve explorer ================= */
+function phiCfg(){
+  return { fee:(+$("pFee").value)/10000, a:(+$("pA").value)/10000,
+           s:(+$("pS").value)/100, V:(+$("pV").value)/100, p:+$("pP").value,
+           hi:$("pSh").value };
+}
+function drawPhi(){
+  var c=phiCfg(), i;
+  $("vpFee").textContent=$("pFee").value+" bp";
+  $("vpP").textContent=(+$("pP").value).toFixed(1)+(c.hi==="shoulder"?" (k="+shoulderK(c.p).toFixed(2)+")":"");
+  $("vpA").textContent=$("pA").value+" bp";
+  $("vpS").textContent=$("pS").value+"%";
+  $("vpV").textContent=(+$("pV").value).toFixed(1)+"%/mo";
+
+  var xmax=c.a*1.25, n=240;
+  var s1=[], lg1="", lg2="";
+  for(i=0;i<SHAPES.length;i++){
+    var sh=SHAPES[i], pts=[], j;
+    if(sh.k==="cliff") pts=[[0,c.fee],[0,0],[xmax,0]];
+    else for(j=0;j<=n;j++){ var ox=xmax*j/n; pts.push([ox, phiRate(ox,c.a,c.fee,sh.k,c.p)]); }
+    var on = sh.k===c.hi;
+    s1.push({pts:pts, c:sh.c, w:on?3.2:1.6, op:on?1:0.42});
+    lg1 += '<span class="lg" style="opacity:'+(on?1:0.55)+'"><i style="border-color:'+sh.c+'"></i>'+sh.n+(on?" \u25c0":"")+'</span>';
+  }
+  xyChart($("pc1"), { H:250, x0:0, x1:xmax, y0:0, y1:Math.max(c.fee*1.12, 1e-4), series:s1,
+    xfmt:function(v){ return Math.round(v*1e4)+""; }, yfmt:function(v){ return Math.round(v*1e4)+""; },
+    xlab:"the vault's own declared payment o_v, in basis points \u2014 dashed line is o_v = a, where relief becomes total",
+    vlines:[{x:c.a, c:"var(--ink-3)", label:"o_v = a"}] });
+  $("pLg1").innerHTML=lg1;
+  $("pcap1").innerHTML="&#966; charged per unit redeemed, in basis points, at swapFee = <b>"+$("pFee").value
+    +" bp</b> and a = <b>"+$("pA").value+" bp</b>. Every shape starts at the full fee and reaches zero at <code>o_v = a</code>. "
+    +"<b>The cliff is the whole problem in one glyph:</b> it is the full fee at exactly zero and nothing one wei to the right.";
+
+  /* ---- attacker curves ---- */
+  var beRes=[], marks=[], s2=[], costMax=0, costMin=Infinity;
+  var off=attackCurve(c,"off");
+  s2.push({pts:off.pts.map(function(q){return [q.o,q.tot];}), c:"var(--ink-3)", w:1.8, dash:true, op:0.85});
+  for(i=0;i<off.pts.length;i++) costMax=Math.max(costMax, off.pts[i].tot);
+  for(i=0;i<SHAPES.length;i++){
+    var sh2=SHAPES[i], ac=attackCurve(c, sh2.k), on2=sh2.k===c.hi, k;
+    for(k=0;k<ac.pts.length;k++) costMax=Math.max(costMax, ac.pts[k].tot);
+    costMin=Math.min(costMin, ac.best.tot);
+    s2.push({pts:ac.pts.map(function(q){return [q.o,q.tot];}), c:sh2.c, w:on2?3.2:1.6, op:on2?1:0.4});
+    if(on2) s2.push({pts:ac.pts.map(function(q){return [q.o,q.phi];}), c:sh2.c, w:1.3, dash:true, op:0.75});
+    marks.push({x:ac.best.o, y:ac.best.tot, c:sh2.c,
+      label:on2?(sh2.n+" o* = "+(ac.best.o*1e4).toFixed(1)+" bp"):""});
+    lg2 += '<span class="lg" style="opacity:'+(on2?1:0.55)+'"><i style="border-color:'+sh2.c+'"></i>'+sh2.n+'</span>';
+    beRes.push({sh:sh2, ac:ac});
+  }
+  lg2 += '<span class="lg"><i style="border-color:var(--ink);border-top-style:dashed"></i>&#966; component of the highlighted shape</span>';
+  lg2 += '<span class="lg"><i style="border-color:var(--ink-3);border-top-style:dashed"></i>&#966; OFF &#8212; today</span>';
+  marks.push({x:0, y:Math.max(off.pts[0].tot,2e-5), c:"var(--ink-3)", label:"\u03c6 OFF: o* = 0"});
+  var y1=Math.max(costMax*1.5, 1e-3);
+  xyChart($("pc2"), { H:300, log:true, x0:0, x1:xmax, y0:2e-5, y1:y1, series:s2, marks:marks,
+    xfmt:function(v){ return Math.round(v*1e4)+""; },
+    yfmt:function(v){ return (v*1e4>=1?Math.round(v*1e4):(v*1e4).toFixed(1))+""; },
+    xlab:"chosen o_v, basis points  \u2014  y: total annual cost, bp of the vault's own AUM (log scale)",
+    vlines:[{x:c.a, c:"var(--ink-3)", label:"o_v = a"}] });
+  $("pLg2").innerHTML=lg2;
+
+  /* ---- readout ---- */
+  var phiStar = c.V>0 ? c.a*c.s/(12*c.V) : null;              /* R18: phi* = a*s/V_annual */
+  var ratio = phiStar!=null && phiStar>0 ? c.fee/phiStar : null;
+  var beH = "";
+  beH += '<div class="stat" style="padding:0"><span class="k">break-even &#966;* = a&#183;s / V<sub>annual</sub></span>'
+      +  '<span class="v" style="font-size:17px">'+(phiStar==null?"n/a":(phiStar*1e4).toFixed(1)+" bp")+'</span>'
+      +  '<span class="s">below this, sitting at zero is cheaper than paying</span></div>';
+  beH += '<div class="stat" style="padding:0"><span class="k">swapFee &#966;(0)</span>'
+      +  '<span class="v" style="font-size:17px;color:'+(ratio!=null&&ratio>1?"var(--pos)":"var(--neg)")+'">'
+      +  Math.round(c.fee*1e4)+' bp</span><span class="s">'
+      +  (ratio==null?"":(ratio>1?"clears break-even by <b>"+(ratio<100?ratio.toFixed(1):Math.round(ratio))+"\u00d7</b>":"<b>does NOT clear break-even</b>"))+'</span></div>';
+  beH += '<div class="stat" style="padding:0"><span class="k">lane 03 real friction</span>'
+      +  '<span class="v" style="font-size:17px;color:var(--ink-3)">0\u201322 bp</span>'
+      +  '<span class="s">what being redeemed costs today &#8212; a par exchange. This is the number &#966; replaces.</span></div>';
+  /* which regime are we in? escape from the queue is available iff climbing to o_v = a puts
+     more AUM ahead of the attacker than even the fat tail of the volume belief can consume. */
+  var esc = (1-c.s) >= c.V*QM[QM.length-1];
+  beH += '<div class="stat" style="padding:0"><span class="k">regime</span>'
+      +  '<span class="v" style="font-size:15px;color:'+(esc?"var(--warn)":"var(--pos)")+'">'
+      +  (esc?"ESCAPE AVAILABLE":"NO ESCAPE")+'</span><span class="s">'
+      +  (esc?"the attacker can climb out of the redemption stream without paying the full <code>a</code>; the shapes then share a minimum and only <b>graduated vs cliff</b> separates them"
+            :"volume outruns the queue, so &#966; must be bought off with real payment &#8212; this is where the shapes genuinely differ")
+      +  '</span></div>';
+  $("pBE").innerHTML=beH;
+
+  /* ---- table ---- */
+  var rows="";
+  rows += '<tr><td><b>&#966; OFF</b> <span style="color:var(--ink-3)">\u2014 today</span></td><td class="n">0</td>'
+       +  '<td class="n"><b>0 bp</b></td><td class="n">0%</td><td class="n">0</td>'
+       +  '<td class="n">'+(off.best.tot*1e4).toFixed(1)+'</td><td class="n">'+(off.at0*1e4).toFixed(1)+'</td>'
+       +  '<td style="color:var(--neg)"><b>SHIELD \u2014 free to sit at zero</b></td></tr>';
+  for(i=0;i<beRes.length;i++){
+    var b=beRes[i].ac.best, shp=beRes[i].sh, rel=b.o/c.a;
+    var vd, vc;
+    if(rel>=0.6){ vd="PAYS \u2014 off the head of the queue, near the market rate"; vc="var(--pos)"; }
+    else if(rel>=0.08){ vd="CLIMBS \u2014 pays "+Math.round(rel*100)+"% of a to get out of the stream"; vc="var(--pos)"; }
+    else if(rel>0.02){ vd="marginal \u2014 "+Math.round(rel*100)+"% of a"; vc="var(--warn)"; }
+    else { vd="DODGES \u2014 1 wei defeats it, stays at the head"; vc="var(--neg)"; }
+    rows += '<tr'+(shp.k===c.hi?' class="cur"':'')+'><td><span style="color:'+shp.c+'">\u25a0</span> <b>'+shp.n+'</b></td>'
+      +'<td class="n">'+Math.round(c.fee*1e4)+'</td>'
+      +'<td class="n"><b>'+(b.o*1e4).toFixed(1)+' bp</b></td>'
+      +'<td class="n">'+(rel*100).toFixed(rel<0.1?1:0)+'%</td>'
+      +'<td class="n">'+(phiRate(b.o,c.a,c.fee,shp.k,c.p)*1e4).toFixed(1)+'</td>'
+      +'<td class="n">'+(b.tot*1e4).toFixed(1)+'</td>'
+      +'<td class="n">'+(beRes[i].ac.at0*1e4).toFixed(1)+'</td>'
+      +'<td style="color:'+vc+'"><b>'+vd+'</b></td></tr>';
+  }
+  $("pT").tBodies[0].innerHTML=rows;
+
+  /* ---- captions and reading ---- */
+  var cliff=beRes[0].ac.best, lin=beRes[1].ac.best, cvx=beRes[2].ac.best, ccv=beRes[3].ac.best, shd=beRes[4].ac.best;
+  $("pcap2").innerHTML="Log scale, because the two costs live decades apart. The <b>dashed grey</b> line is the mechanism as it stands: "
+    +"total cost is just the payment, so it falls monotonically to <b>zero at o_v = 0</b> \u2014 that is R18, drawn. "
+    +"It is also the <i>payment component</i> of every other curve, so each solid line is the grey line plus that shape's fee. "
+    +"The <b>thin dashed line in the highlighted colour</b> is that fee on its own. The ringed dot is where the shape puts the "
+    +"attacker's optimum. <b>A shape only works if its dot is far from the left wall.</b>";
+
+  var lines=[];
+  lines.push("<b>Read the dots, not the curves.</b> The fee curve (A) is not the result; the position of the minimum in (B) is. "
+    +"At these settings the attacker's chosen <code>o_v</code> is <b>"+(cliff.o*1e4).toFixed(1)+" bp</b> under the cliff, <b>"
+    +(lin.o*1e4).toFixed(1)+" bp</b> under linear, <b>"+(cvx.o*1e4).toFixed(1)+" bp</b> under convex, <b>"
+    +(ccv.o*1e4).toFixed(1)+" bp</b> under concave and <b>"+(shd.o*1e4).toFixed(1)+" bp</b> under the shoulder, against a = <b>"
+    +$("pA").value+" bp</b>. With &#966; off it is <b>0</b>.");
+  lines.push("<b>The single biggest result on this page: graduated vs cliff is the whole game, and the choice among the graduated "
+    +"shapes is second order.</b> "+(esc
+      ? "In the ESCAPE regime the attacker is not buying relief at all &#8212; it is buying <i>queue position</i>, climbing only until the "
+        +"redemption stream stops reaching it (here "+(lin.o*1e4).toFixed(1)+" bp, "+Math.round(lin.o/c.a*100)+"% of a), at which point &#966; "
+        +"is irrelevant because there is nothing to charge it on. Every graduated shape therefore lands on the <b>same</b> minimum, and the "
+        +"shape only decides how expensive the wrong side of that point is."
+      : "In the NO-ESCAPE regime the stream reaches the attacker wherever it stands, so the fee has to be bought off with real payment. "
+        +"This is where the shapes separate: <b>convex is the weak one</b> &#8212; it discounts fastest, so the attacker stops at "
+        +Math.round(cvx.o/c.a*100)+"% of a, while linear/concave/shoulder push it to "+Math.round(Math.max(lin.o,ccv.o,shd.o)/c.a*100)+"%.")
+    +" Raise <b>V</b> past "+((1-c.s)/QM[QM.length-1]*100).toFixed(1)+"%/mo at this cohort size to cross between the two regimes and watch the dots move.");
+  lines.push("<b>Why the cliff fails, precisely.</b> Its optimum sits at the smallest positive declaration that exists \u2014 here "
+    +(cliff.o*1e4).toFixed(2)+" bp, which is an artifact of the grid step; in a real contract it is <b>1 wei per year</b>. "
+    +"The attacker pays a rounding error, the fee never fires, and it keeps its place at the head of the queue. "
+    +"<b>A cliff does not deter a non-payer, it renames one.</b> That is condition 1 of T9, and it is the entire reason the curve has to be graduated.");
+  lines.push("<b>The break-even test from R18.</b> Paying dominates suppressing exactly when <code>&#966; &gt; a&#8320;&#183;s/V<sub>annual</sub></code>. "
+    +"Here that threshold is <b>"+(phiStar==null?"n/a":(phiStar*1e4).toFixed(1)+" bp")+"</b> at cohort share "+$("pS").value
+    +"% and volume "+$("pV").value+"%/mo, and the transmuter's fee is <b>"+Math.round(c.fee*1e4)+" bp</b>"
+    +(ratio!=null&&ratio>1?" \u2014 clearing it by <b>"+(ratio<100?ratio.toFixed(1):Math.round(ratio))+"\u00d7</b>. "
+      :" \u2014 <b style='color:var(--neg)'>which does not clear it</b>. ")
+    +"The reason the margin is so wide is that the fee is charged on <b>turnover</b> (about "+Math.round(c.V*1200)
+    +"% of AUM a year passes through the queue) while the payment it replaces is charged on <b>stock</b>. "
+    +"A fee an order of magnitude smaller than the ceiling still clears.");
+  lines.push("<b>What &#966; must not do.</b> The fee is revenue to RevDist and <b>never counts toward <code>o_v</code></b>. "
+    +"If it did, the shield cohort would be buying its own discovery rate by standing in the queue and being charged \u2014 "
+    +"the shield would become a payment channel and the fee would finance exactly the position it is meant to price out. "
+    +"Nothing in this model credits &#966; to any declaration.");
+  lines.push("<b>What this section deliberately does not model.</b> It is a <b>partial equilibrium</b>: the attacker moves, the rest of the "
+    +"book is frozen at its assumed spread over [0, a]. That is the right frame for \"what does one vault do\", and the wrong frame for "
+    +"\"what does the rate settle at\", because &#966; pushes <i>everyone's</i> declaration up at once, which moves the queue the attacker is "
+    +"trying to climb. Part 2 below runs the full game with all declarations endogenous, and there the shapes do separate: on the default "
+    +"book, <b>linear</b> holds the rate highest against a small cohort, <b>concave</b> holds up best against a large one, and <b>convex is "
+    +"the weakest graduated shape at every size</b> &#8212; consistent with what the dots show here.");
+  lines.push("<b>One degeneracy to name.</b> The relief threshold is <code>o_v &#8805; a</code>, so &#966; weakens exactly as <code>a</code> falls: "
+    +"if the rate has already collapsed, buying full relief costs almost nothing and the graduated curve tends back toward a cliff. "
+    +"&#966; is therefore a <i>defence of a working rate</i>, not a way to restart a dead one. Part 2 carries a toggle "
+    +"(<b>&#966; reference rate</b>) that floors the denominator at genesis 1% and measures the difference.");
+  $("pAdvice").innerHTML=lines.join("<br><br>");
+}
+
+function draw(){
+  $("vX").textContent=$("cX").value+"%";
+  $("vK").textContent=(+$("cK").value).toFixed(2);
+  $("vV").textContent=(+$("cV").value).toFixed(1)+"%/mo";
+  $("vFee").textContent=(+$("cFee").value).toFixed(2)+"%";
+  $("vEb").textContent=$("cEb").value;
+  $("vEd").textContent=$("cEd").value;
+  $("vPhi").textContent=$("cPhi").value+" bp";
+  $("vPhiF").textContent=$("cPhiF").value+" bp";
+  $("vPhiP").textContent=(+$("cPhiP").value).toFixed(1)
+    +($("cPhiSh").value==="shoulder"?" (k="+shoulderK(+$("cPhiP").value).toFixed(2)+")":"");
+  $("vF").textContent=$("cF").value+"%";
+  $("vL").textContent=(+$("cL").value).toFixed(1)+"\u00d7";
+  $("vM").textContent=$("cM").value;
+  $("vH").textContent=(+$("cH").value===0?"off":$("cH").value+" mo");
+  $("vT").textContent=$("cT").value;
+  syncVaultSelect(+$("cM").value);
+
+  var p=params(), r=run(p), t=clamp(+$("cT").value-1,0,N-1);
+  var phi=(+$("cPhi").value)/10000, L=+$("cL").value;
+  $("mLbl").textContent=(t+1);
+
+  /* ---- stats ---- */
+  var aVol=sd(r.A), aSlope=slope(r.A,r.my), nc=negCells(r);
+  var bindPct=r.BIND.filter(Boolean).length/N, r16m=median(r.R16);
+  var expo=payerExposure(r), volMean=mean(r.VOL), frw=mean(r.FRW), sliceFr=mean(r.SLICEFR);
+  var shielded = p.fr>0 && expo<0.002;
+  var dOlev=distinctO(r), live=mean(r.A)>0.001;
+  var npo = p.fr>0 ? npMeanO(r) : null;
+
+  var st=[
+    ["mean a", pc(mean(r.A),3), live?"endogenous \u2014 the anchor is pricing":"collapsed \u2014 the anchor is not pricing"],
+    ["payer redemption exposure", pc(expo,2),
+      shielded?"ZERO \u2014 non-payers absorb the whole stream":"paying vaults are genuinely at risk"],
+    ["non-payer AUM vs volume", pc(p.fr,0)+" vs "+pc(volMean,1),
+      p.fr>volMean?"AUM share EXCEEDS volume \u2014 shield is on":"volume breaks through the shield"],
+    ["distinct o levels", dOlev.toFixed(1)+" / "+r.M, dOlev>r.M*0.5?"non-degenerate distribution":"pooled \u2014 book has collapsed"],
+    ["a volatility", bps(aVol)+" bps", "std-dev over 36 mo"],
+    ["\u0394a / \u0394y pass-through", aSlope.toFixed(2), Math.abs(aSlope)<1?"a moves less than 1:1":"a over-tracks yields"],
+    ["non-payer discovery weight", pc(frw,0), frw*100>=p.X?"\u2265 X \u2014 but this is NOT the binding thing":"below X = "+p.X+"%"],
+    ["non-payers in slice", pc(sliceFr,0), "share of the cheap slice's weight"],
+    ["redemption failures", pc(mean(r.FAILS),0)+" / "+pc(mean(r.EXCL),0),
+      "vaults failing / excluded by T6"],
+    ["negative-carry cells", pc(nc,1), "vault \u00d7 month, all vaults"],
+    ["\u03ba binds", pc(bindPct,0), "months; mean \u03b2 "+mean(r.BETA).toFixed(2)],
+    ["R16 \u2014 AUM to move a 25bps", r16m==null?"n/a":pc(r16m,1), r16m==null?"a already below 25 bps":"median across 36 mo"],
+    ["\u03c6 revenue", p.phiOn?(bps(mean(r.PHIREV))+" bp"):"off",
+      p.phiOn?"annual, % of AUM \u2014 to RevDist, never credited to any o_v":"being redeemed is free \u2014 R18 stands"],
+    ["non-payer declaration", npo==null?"n/a \u2014 no cohort":pc(npo,3),
+      npo==null?"set a non-payer AUM share":(npo>0.0002?"the shield cohort is PAYING \u2014 it is no longer a non-payer":"still sitting at zero")]
+  ];
+  var h="",i;
+  for(i=0;i<st.length;i++){
+    var k=st[i][0], col="var(--ink)";
+    if(k==="payer redemption exposure") col = shielded?"var(--neg)":"var(--pos)";
+    else if(k==="mean a") col = live?"var(--pos)":"var(--neg)";
+    else if(k==="non-payer AUM vs volume") col = p.fr>volMean?"var(--neg)":"var(--pos)";
+    else if(k==="distinct o levels") col = dOlev>r.M*0.5?"var(--pos)":"var(--neg)";
+    else if(k.indexOf("negative")>=0) col="var(--neg)";
+    else if(k.indexOf("\u03c6")===0) col = p.phiOn?"var(--pos)":"var(--ink-3)";
+    else if(k==="non-payer declaration") col = npo==null?"var(--ink-3)":(npo>0.0002?"var(--pos)":"var(--neg)");
+    else if(k.charAt(0)==="R") col="var(--s-o)";
+    h += '<div class="stat"><span class="k">'+k+'</span><span class="v" style="color:'+col+'">'+st[i][1]+'</span><span class="s">'+st[i][2]+'</span></div>';
+  }
+  $("stats").innerHTML=h;
+
+  /* ---- charts ---- */
+  var all=r.my.concat(r.A, r.AS, r.OV);
+  lineChart($("c1"), { lo:0, hi:Math.max.apply(null,all)*1.12, marker:t, series:[
+    {data:r.my,c:"var(--s-y)",w:2},
+    {data:r.OV,c:"var(--s-o)",w:1.8},
+    {data:r.AS,c:"var(--s-sm)",w:1.8,dash:true},
+    {data:r.A ,c:"var(--s-a)",w:3}
+  ]});
+  var ex=exposureSeries(r);
+  lineChart($("c4"), { H:200, dp:1, lo:0, hi:Math.max(0.01, Math.max.apply(null,ex.concat(r.VOL))*1.15), marker:t,
+    series:[{data:r.VOL,c:"var(--s-sm)",w:1.8,dash:true},{data:ex,c:"var(--s-o)",w:2.6}] });
+  var cl=Math.min.apply(null,r.CARRY), ch=Math.max.apply(null,r.CARRY), pad=Math.max(0.004,(ch-cl)*0.18);
+  lineChart($("c2"), { H:240, lo:Math.min(cl-pad,-0.004), hi:Math.max(ch+pad,0.004), zero:true, marker:t,
+    fill:{data:r.CARRY}, series:[{data:r.CARRY,c:"var(--s-a)",w:2.6}] });
+  barStrip($("c3"), r.NEG, t);
+
+  $("cap1").innerHTML = "Month "+(t+1)+": market yield "+pc(r.my[t])+" \u00b7 a "+pc(r.A[t],3)
+    +" \u00b7 borrower-facing a "+pc(r.AS[t],3)+" \u00b7 o_v "+pc(r.OV[t],3)+".";
+  $("cap4").innerHTML = "Mean exposure of a paying vault: <b>"+pc(expo,2)+"</b> of its AUM per month, against "
+    +pc(volMean,1)+" of system AUM arriving. "
+    +(shielded
+      ? "<b style='color:var(--neg)'>The non-payer cohort absorbs the stream before it reaches anyone who pays</b>, so no paying curator has a queue-position motive and every declaration decays toward zero. This is the whole failure \u2014 not discovery weight."
+      : "Volume reaches paying vaults, so the queue-position motive is live and declarations are bid up against it.");
+
+  /* ---- phi ON vs OFF: does the R18 collapse region close? ---- */
+  var FSP=[0.025,0.05,0.10,0.20,0.45], prows="";
+  var baseOff = mean(run(Object.assign({},p,{fr:0,phiOn:false})).A);
+  var baseOn  = mean(run(Object.assign({},p,{fr:0})).A);
+  var thrOff=null, thrOn=null, firstOn=null;
+  for(i=0;i<FSP.length;i++){
+    var sP=FSP[i];
+    var rOff=run(Object.assign({},p,{fr:sP,phiOn:false}));
+    var rOn =run(Object.assign({},p,{fr:sP,phiOn:true}));
+    var aOff=mean(rOff.A), aOn=mean(rOn.A);
+    /* both columns are scored against the SAME reference -- the rate the mechanism prints
+       with no cohort and no phi. Scoring the phi column against its own (higher) baseline
+       would penalise phi for lifting the rate. */
+    var colOff=aOff<baseOff*0.5, colOn=aOn<baseOff*0.5;
+    if(colOff && thrOff==null) thrOff=sP;
+    if(colOn && thrOn==null) thrOn=sP;
+    var npOn=npMeanO(rOn);
+    if(firstOn==null) firstOn=npOn;
+    prows += '<tr'+(Math.abs(sP-p.fr)<1e-9?' class="cur"':'')+'><td class="n">'+pc(sP,1)+'</td>'
+      +'<td class="n" style="color:'+(colOff?"var(--neg)":"var(--pos)")+'"><b>'+pc(aOff,3)+'</b></td>'
+      +'<td class="n" style="color:'+(colOn?"var(--neg)":"var(--pos)")+'"><b>'+pc(aOn,3)+'</b></td>'
+      +'<td class="n">'+pc(payerExposure(rOff),2)+'</td>'
+      +'<td class="n">'+pc(payerExposure(rOn),2)+'</td>'
+      +'<td class="n"><b>'+(npOn==null?"n/a":pc(npOn,3))+'</b></td>'
+      +'<td class="n">'+bps(mean(rOn.PHIREV))+' bp</td>'
+      +'<td style="color:'+(colOn?"var(--neg)":(colOff?"var(--pos)":"var(--ink-3)"))+'"><b>'
+      +(colOn?"still collapses":(colOff?"CLOSED by \u03c6":"no collapse either way"))+'</b></td></tr>';
+  }
+  $("tP").tBodies[0].innerHTML=prows;
+  $("capP").innerHTML="Both columns are scored against one reference: the rate with <b>no cohort and no &#966;</b>, <b>"+pc(baseOff,3)
+    +"</b>. Collapse = falling under half of it. With no cohort and &#966; ON the rate is <b>"+pc(baseOn,3)+"</b> &#8212; "
+    +"&#966; also <i>raises</i> the printed rate in the benign case, because paying is now the way to avoid a fee, so curators bid their "
+    +"declarations up. Collapse threshold: <b style='color:var(--neg)'>"+(thrOff==null?"none in range":pc(thrOff,1)+" cohort")
+    +"</b> with &#966; OFF, <b style='color:"+(thrOn==null?"var(--pos)":"var(--neg)")+"'>"
+    +(thrOn==null?"none in range \u2014 the region is CLOSED":pc(thrOn,1)+" cohort")+"</b> with &#966; ON at "
+    +$("cPhiF").value+" bp on the "+$("cPhiSh").value+" curve. "
+    +"The column that explains it is <b>o&#772; non-payer</b>: under &#966; the cohort's own private optimum stops being zero, so there is "
+    +"no longer anything standing at the head of the queue for free.";
+
+  /* ---- phi fee ladder ---- */
+  var FEES=[0,5,10,25,50,100,250,500], frLad = p.fr>0?p.fr:0.05, frows="", worksAt=null;
+  var ladBase = mean(run(Object.assign({},p,{fr:0,phiOn:false})).A);
+  for(i=0;i<FEES.length;i++){
+    var rf=run(Object.assign({},p,{fr:frLad, phiOn:FEES[i]>0, phiFee:FEES[i]/10000}));
+    var af=mean(rf.A), okf=af>=ladBase*0.5, npf=npMeanO(rf);
+    if(okf && worksAt==null && FEES[i]>0) worksAt=FEES[i];
+    frows += '<tr'+(Math.abs(FEES[i]-(+$("cPhiF").value))<1e-9?' class="cur"':'')+'><td class="n">'+FEES[i]+' bp</td>'
+      +'<td class="n" style="color:'+(okf?"var(--pos)":"var(--neg)")+'"><b>'+pc(af,3)+'</b></td>'
+      +'<td class="n">'+pc(payerExposure(rf),2)+'</td>'
+      +'<td class="n">'+(npf==null?"n/a":pc(npf,3))+'</td>'
+      +'<td class="n">'+bps(mean(rf.PHIREV))+' bp</td>'
+      +'<td style="color:'+(okf?"var(--pos)":"var(--neg)")+'"><b>'+(okf?"prices":"collapsed")+'</b></td></tr>';
+  }
+  $("tF").tBodies[0].innerHTML=frows;
+  $("capF").innerHTML="Cohort held at <b>"+pc(frLad,1)+"</b> of AUM, curve <b>"+$("cPhiSh").value+"</b>, everything else at the current settings. "
+    +"Scored against the no-cohort baseline of "+pc(ladBase,3)+". <b>"
+    +(worksAt==null
+      ? "<span style='color:var(--neg)'>No fee in this ladder restores the rate at this cohort size.</span>"
+      : "&#966; starts working at <span style='color:var(--pos)'>"+worksAt+" bp</span>")+"</b> &#8212; compare that with the 5% ("
+    +"500 bp) ceiling the transmuter already carries, and with the 0&#8211;22 bp of natural friction that is all the mechanism has today.";
+
+  /* ---- the dominance test (always run with the phi ENGINE OFF: this table asks what
+         friction WOULD be needed, and prices it from the slider, so switching the engine
+         on here would count the same cost twice) ---- */
+  var a0 = mean(run(Object.assign({},p,{fr:0,phiOn:false})).A);
+  var sizes=[0.05,0.10,0.15,0.20,0.30,0.45], drows="", anyPayWins=false;
+  for(i=0;i<sizes.length;i++){
+    var s=sizes[i], rr=run(Object.assign({},p,{fr:s,phiOn:false}));
+    var a1=mean(rr.A), rnp=mean(rr.REDNP)*12;
+    var netPay = a0*s*(L-1);
+    var netSup = (a0-a1)*L*s - phi*rnp;
+    var phiStar = rnp>1e-9 ? (a0-a1)*L*s/(rnp*L) * L : null;
+    phiStar = rnp>1e-9 ? ((a0-a1)*L*s)/rnp : null;
+    var payWins = netPay > netSup;
+    if(payWins) anyPayWins=true;
+    drows += '<tr'+(Math.abs(s-p.fr)<1e-9?' class="cur"':'')+'><td class="n">'+pc(s,0)+'</td>'
+      +'<td class="n">'+pc(a1,3)+'</td>'
+      +'<td class="n">'+(netPay*1e4).toFixed(2)+'</td>'
+      +'<td class="n">'+(netSup*1e4).toFixed(2)+'</td>'
+      +'<td class="n">'+pc(rnp,1)+'</td>'
+      +'<td class="n"><b>'+(phiStar==null?"n/a":Math.round(phiStar*1e4)+" bp")+'</b></td>'
+      +'<td class="n" style="color:'+(payWins?"var(--pos)":"var(--neg)")+'"><b>'+(payWins?"PAY":"SUPPRESS")+'</b></td></tr>';
+  }
+  $("tD").tBodies[0].innerHTML=drows;
+  $("capD").innerHTML = "Baseline <code>a\u2080</code> = <b>"+pc(a0,3)+"</b> with no non-payers. "
+    +"Both columns are annual, in basis points of <b>total</b> tracked AUM, at own leverage "+L.toFixed(1)+"\u00d7 and friction "
+    +$("cPhi").value+" bp. The algebra reduces to a single comparison independent of leverage: "
+    +"<b>paying dominates suppressing exactly when \u03c6 &gt; a\u2080\u00b7s / V<sub>annual</sub></b>. "
+    +(anyPayWins
+      ? "At this friction some sizes fall on the PAY side \u2014 read where the column flips."
+      : "<b style='color:var(--neg)'>At this friction SUPPRESS wins at every size tested.</b>")
+    +" Lane 03 measures the real per-churn cost of being redeemed at <b>0\u201322 bps</b> \u2014 compare that against the break-even column."
+    +" <b>This table is always computed with the \u03c6 engine OFF</b>, because it is the table that asks how much friction would be needed;"
+    +" \u03c6 supplies it at "+$("cPhiF").value+" bp on the "+$("cPhiSh").value+" curve, which is the "
+    +(( +$("cPhiF").value)/1e4 > 0.0077 ? "<b style='color:var(--pos)'>right order of magnitude at every size in the column</b>"
+                                        : "<b style='color:var(--warn)'>same order as the smallest sizes only</b>")+".";
+
+  /* ---- band table ---- */
+  var VS=[0.01,0.02,0.04,0.08,0.16], FS=[0,0.05,0.10,0.20];
+  var head='<tr><th class="n">volume \u2193 / non-payer \u2192</th>';
+  for(i=0;i<FS.length;i++) head+='<th class="n">'+pc(FS[i],0)+'</th>';
+  $("tB").tHead.innerHTML=head+'</tr>';
+  var brows="";
+  for(i=0;i<VS.length;i++){
+    brows += '<tr><td class="n">'+pc(VS[i],0)+'/mo</td>';
+    for(var j2=0;j2<FS.length;j2++){
+      var av=mean(run(Object.assign({},p,{V:VS[i],fr:FS[j2]})).A);
+      var liveC = av>0.002;
+      brows += '<td class="n" style="background:'+(liveC?"var(--pos-fill)":"var(--neg-fill)")
+        +';color:'+(liveC?"var(--pos)":"var(--neg)")+'"><b>'+pc(av,2)+'</b></td>';
+    }
+    brows += '</tr>';
+  }
+  $("tB").tBodies[0].innerHTML=brows;
+
+  /* ---- X sweep ---- */
+  var XS=[10,20,40,60,80,100], rows="";
+  for(i=0;i<XS.length;i++){
+    var q=Object.assign({},p,{X:XS[i]}), rq=run(q), rm=median(rq.R16);
+    rows += '<tr'+(XS[i]===p.X?' class="cur"':'')+'><td class="n">'+XS[i]+'%</td>'
+      +'<td class="n">'+pc(mean(rq.A),3)+'</td>'
+      +'<td class="n">'+bps(sd(rq.A))+'</td>'
+      +'<td class="n">'+slope(rq.A,rq.my).toFixed(2)+'</td>'
+      +'<td class="n">'+pc(mean(rq.SLICEFR),0)+'</td>'
+      +'<td class="n">'+pc(payerExposure(rq),2)+'</td>'
+      +'<td class="n">'+pc(negCells(rq),1)+'</td>'
+      +'<td class="n"><b>'+(rm==null?"n/a":pc(rm,1))+'</b></td></tr>';
+  }
+  $("tX").tBodies[0].innerHTML=rows;
+
+  /* ---- kappa sweep ---- */
+  var KS=[0.25,0.5,1,2,3], krows="";
+  for(i=0;i<KS.length;i++){
+    var r2=run(Object.assign({},p,{k:KS[i]}));
+    krows += '<tr'+(Math.abs(KS[i]-p.k)<1e-9?' class="cur"':'')+'><td class="n">'+KS[i].toFixed(2)+'</td>'
+      +'<td class="n">'+pc(r2.BIND.filter(Boolean).length/N,0)+'</td>'
+      +'<td class="n">'+mean(r2.BETA).toFixed(2)+'</td>'
+      +'<td class="n">'+pc(mean(r2.COV),1)+'</td>'
+      +'<td class="n">'+pc(mean(r2.CHG),3)+'</td>'
+      +'<td class="n">'+pc(mean(r2.A),3)+'</td></tr>';
+  }
+  $("tK").tBodies[0].innerHTML=krows;
+
+  /* ---- book ---- */
+  var bk=r.BOOK[t], br="";
+  var TL={free:'<span class="chip stop" style="font-size:9.5px;padding:2px 5px">non-payer</span>',
+          payer:'<span class="chip flat" style="font-size:9.5px;padding:2px 5px">curator</span>',
+          over:'<span class="chip ok" style="font-size:9.5px;padding:2px 5px">high-fee curator</span>'};
+  for(i=0;i<bk.length;i++){
+    var b=bk[i];
+    var state = b.failed?'<span style="color:var(--neg)">FAILED</span>'
+              : (b.excl?'<span style="color:var(--warn)">excluded</span>':'<span style="color:var(--ink-3)">ok</span>');
+    br += '<tr'+(i===r.sel?' class="cur"':'')+'><td class="n">'+b.id+'</td><td>'+TL[b.type]+'</td>'
+      +'<td class="n">'+(b.aum/1e6).toFixed(1)+'</td>'
+      +'<td class="n">'+pc(b.y)+'</td><td class="n">'+pc(b.d,3)+'</td>'
+      +'<td class="n">'+(b.pay/1e3).toFixed(1)+'</td>'
+      +'<td class="n"><b>'+pc(b.o,3)+'</b></td>'
+      +'<td class="n">'+pc(b.redPct,0)+'</td>'
+      +'<td class="n">'+state+'</td>'
+      +'<td class="n">'+(b.inSlice?'<span style="color:var(--s-a)">yes</span>':'<span style="color:var(--ink-3)">\u2014</span>')+'</td>'
+      +'<td class="n">'+pc(b.oe,3)+'</td><td class="n">'+pc(b.charge,3)+'</td>'
+      +'<td class="n" style="color:'+(b.carry<0?"var(--neg)":"var(--pos)")+'"><b>'+pc(b.carry)+'</b></td></tr>';
+  }
+  $("tV").tBodies[0].innerHTML=br;
+
+  /* ---- live advice ---- */
+  var lines=[];
+  lines.push("<b>R17 is dead \u2014 read this first.</b> The v2 claim was that non-payers capture the cheap slice once their "
+    +"discovery weight exceeds X. Here their discovery weight is "+pc(frw,0)+" against X = "+p.X+"%, and it is <b>not</b> what "
+    +"decides anything: the X sweep moves <code>a</code> barely at all. The setter/taker split holds exactly as ruled \u2014 "
+    +"being deployed is what puts you in the paying class, so a deployed borrower never receives the taker's price and there is "
+    +"no seam to capture. <b>What replaces R17 is not a capture story at all.</b>");
+  lines.push("<b>The shield.</b> Payer exposure here is <b>"+pc(expo,2)+"</b> of AUM per month against "+pc(volMean,1)
+    +" of volume arriving. "
+    +(shielded
+      ? "<b style='color:var(--neg)'>Non-payers sit at the front of the redemption queue and absorb the whole stream</b>, so no paying "
+        +"curator faces any queue risk, the private incentive T5 relies on is switched off for everyone at once, and <code>a</code> decays to "
+        +pc(mean(r.A),3)+". Nobody captured the price; the signal that sets it stopped arriving."
+      : "Volume reaches paying vaults, the queue-position motive is live, and <code>a</code> holds at "+pc(mean(r.A),3)+".")
+    +" The condition is <b>non-payer AUM share versus per-period volume</b> \u2014 not depth, not weight.");
+  lines.push("<b>The dominance test.</b> The owner's argument is that suppressing <code>a</code> requires X% of total AUM at near-zero "
+    +"while paying is targeted at your own, so paying should strictly dominate at every size. <b>It does not, and the reason is "
+    +"scale.</b> A suppressor's drain cost saturates \u2014 sitting at <code>o = 0</code> means absorbing the whole redemption stream, which is "
+    +pc(mean(r.REDNP)*12,1)+" of system AUM per year <i>whatever its size</i> \u2014 while its benefit scales linearly with its position. "
+    +"Suppression therefore has <b>increasing returns to scale</b> and the break-even friction rises with attacker size rather than falling. "
+    +"Read the break-even column against lane 03's measured 0\u201322 bps.");
+  lines.push("<b>\u03c6 \u2014 what the toggle is doing.</b> "
+    +(p.phiOn
+      ? "The engine is <b>ON</b>: a redeemed vault pays <code>\u03c6(o_v) = "+$("cPhiF").value
+        +" bp \u00d7 "+$("cPhiSh").value+"(1 \u2212 o_v/a)</code> on the amount redeemed, the charge leaves the vault to RevDist, "
+        +"and it is <b>never</b> credited to its <code>o_v</code>. Collapse threshold moves from <b>"
+        +(thrOff==null?"none in range":pc(thrOff,1))+"</b> (\u03c6 OFF) to <b>"
+        +(thrOn==null?"none in range \u2014 closed":pc(thrOn,1))+"</b> (\u03c6 ON). "
+      : "The engine is <b>OFF</b>, which is the mechanism as it stands: being redeemed is a par exchange and costs the redeemed vault "
+        +"nothing, so the shield is free. Switch it on and re-read the \u03c6 table above. ")
+    +"Two things to watch in the \u03c6 table: whether the <b>o\u0304 non-payer</b> column comes off zero \u2014 that is the shield dissolving "
+    +"rather than being out-priced \u2014 and the fee ladder, which locates the smallest fee that still works. "
+    +"<b>\u03c6 is measured against the live <code>a</code> by default</b> (the owner's formula); the reference toggle floors it at genesis 1%, "
+    +"which matters only once <code>a</code> has already fallen, because relief is priced in units of the rate \u03c6 is defending.");
+  lines.push("<b>Picking X and \u03ba.</b> At X = "+p.X+"% the cheap slice is "+pc(sliceFr,0)+" non-payer weight and R16 costs "
+    +(r16m==null?"nothing \u2014 a is already under 25 bps":pc(r16m,1)+" of tracked AUM to move a 25 bps")
+    +". \u03ba = "+p.k.toFixed(2)+" binds in "+pc(bindPct,0)+" of months at mean \u03b2 "+mean(r.BETA).toFixed(2)+". "
+    +"<b>Neither is the constraint that matters.</b> The X sweep is nearly flat in <code>a</code>, and \u03ba moves the subsidy's size, not its price. "
+    +"The parameter that decides whether the mechanism prices at all is redemption volume against the non-payer cohort \u2014 the band table.");
+  lines.push("<b>The benign dynamic, where it survives.</b> With no non-payers the equilibrium is healthy: "
+    +distinctO(run(Object.assign({},p,{fr:0}))).toFixed(1)+" distinct <code>o</code> levels across "+r.M+" vaults, "
+    +"no vault pinned at zero, and raising borrower-flow elasticity bids <code>o_v</code> <b>up</b> \u2014 curators compete to offer cheaper "
+    +"debt because cheaper debt wins borrower flow, which is fee base. That is T7 working. It needs the shield to be absent.");
+  $("advice").innerHTML=lines.join("<br><br>");
+}
+
+function schedule(){ if(timer) clearTimeout(timer); timer=setTimeout(draw, 120); }
+for(var q=0;q<ids.length;q++){
+  var e=$(ids[q]);
+  e.addEventListener("input",schedule);
+  e.addEventListener("change",schedule);
+}
+$("bReset").addEventListener("click",function(){
+  for(var k in DEF) if(Object.prototype.hasOwnProperty.call(DEF,k)) $(k).value=DEF[k];
+  lastM=0; draw();
+});
+
+/* ---- Part 1.5 wiring: independent of the heavy simulator above ---- */
+var pIds=["pFee","pP","pSh","pA","pS","pV"];
+var pDEF={pFee:"500",pP:"2",pSh:"linear",pA:"41",pS:"5",pV:"2"};
+var pTimer=null;
+function pSchedule(){ if(pTimer) clearTimeout(pTimer); pTimer=setTimeout(drawPhi, 30); }
+for(var q2=0;q2<pIds.length;q2++){
+  var e2=$(pIds[q2]);
+  e2.addEventListener("input",pSchedule);
+  e2.addEventListener("change",pSchedule);
+}
+$("pReset").addEventListener("click",function(){
+  for(var k2 in pDEF) if(Object.prototype.hasOwnProperty.call(pDEF,k2)) $(k2).value=pDEF[k2];
+  drawPhi();
+});
+
+drawPhi();
+draw();
+})();
+</script>
