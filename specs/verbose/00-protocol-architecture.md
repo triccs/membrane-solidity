@@ -1643,6 +1643,13 @@ and are slashed on failed redemptions.
   0.5% bucket (HP-25), in-place `serveRedemption` swaps sized to each vault's
   `instantLiquidity()`, slash-on-under-serve (HP-8), seniority claim queue
   (HP-6). The sole slasher + sole `serveRedemption` caller.
+  φ prices the queue-head shield on actual service: its base is the larger of
+  the live Transmuter utilization quote and 50 bp (capped at 5%), tapering
+  linearly to zero as the vault's trailing `realizedRate` reaches the avoidance
+  rate. The quote is read once per walk under 30k gas; failure uses 50 bp. The
+  lender receives USDC at par, while one aggregated plain-CDT transfer
+  replenishes the immutable Transmuter reserve without creating fee-ledger or
+  tranche claims (`RedemptionEngine._walk`, owner T9/T13/T16/T17, 2026-09-08).
 - **`LqProfileRegistry`** (`contracts/LqProfileRegistry.sol`, W3) — STANDALONE
   LQ cross-asset profile system (HP-50/51/52/52b/53); port of
   `specs/quint/solidity_lift/lq_profiles.qnt`, gas-gated at C=32 (HP-54). The
@@ -1704,6 +1711,10 @@ Predicates in `contracts/invariants/CuratorRegistryInvariants.sol`; runtime
 | cap monotone | `aumCap(v) ≥ BASE_CAP` for listed | cheap | HP-7 |
 | bucket = rate/width | `bucketOf(v) == realizedRate(v) / BUCKET_WIDTH_WAD` | cheap | HP-25 |
 | owner ≠ governance | two-role split | structural | INV-1 |
+| V-PHI-1 | `0 ≤ φ(actualServed) ≤ 5% × actualServed`; fee rounding favors the vault | arithmetic | HP-A20 |
+| V-PHI-2 | `vault CDT retained + φ routed == USDC actually served`; claim ledger retains only unserved CDT | cross-organ | T16/T17 |
+| V-PHI-3 | fee key is the same trailing `realizedRate` used by bucket rank; φ is zero at/above avoidance | structural | R18 |
+| V-PHI-4 | one 30k-capped live quote per walk; revert/OOG/code-less source falls back to 50 bp | external-boundary | HP-A20 |
 
 ### 10.5 Cross-cut with W1 rate machinery {#curator-w1-seam}
 

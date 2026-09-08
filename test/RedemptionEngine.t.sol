@@ -14,6 +14,23 @@ contract TU is ERC20 {
     }
 }
 
+contract MockPhiRecipient {
+    uint256 public quote;
+    uint256 public mode;
+
+    function setQuote(uint256 quote_) external { quote = quote_; }
+    function setMode(uint256 mode_) external { mode = mode_; }
+    function currentUtilizationFeeWad() external view returns (uint256) {
+        if (mode == 1) revert("quote unavailable");
+        if (mode == 2) {
+            uint256 x;
+            while (gasleft() > 100) { unchecked { ++x; } }
+            return x;
+        }
+        return quote;
+    }
+}
+
 /// @dev A curator vault stand-in for the redemption lane. Holds served-asset
 ///      (USDC) liquidity; `serveRedemption` pulls the FULL cdtIn (matching the
 ///      real vault) and serves `min(usdcRequested, serveCap)` — `serveCap`
@@ -49,7 +66,10 @@ contract MockRedemptionVault {
         uint256 servable = capSet ? serveCap : liquidity;
         served = usdcRequested < servable ? usdcRequested : servable;
         // G2: pull ONLY the CDT matching what we serve (1:1), never the full cdtIn.
-        uint256 cdtKeep = served < cdtIn ? served : cdtIn;
+        if (cdtIn > usdcRequested) cdtIn = usdcRequested;
+        uint256 requestedFee = usdcRequested - cdtIn;
+        uint256 charged = usdcRequested == 0 ? 0 : (requestedFee * served) / usdcRequested;
+        uint256 cdtKeep = served - charged;
         if (cdtKeep > 0) cdt.transferFrom(msg.sender, address(this), cdtKeep);
         if (served > 0) {
             usdc.transfer(lender, served);
@@ -91,6 +111,13 @@ contract MockRedRegistry {
     mapping(address => uint256) public slashedOf;
     uint256 public slashCalls;
     mapping(address => bool) internal _notExposed; // default: exposed
+    mapping(address => uint256) public realizedRate;
+    uint256 public avoidanceRate;
+
+    function setRates(address vault, uint256 realized, uint256 avoidance) external {
+        realizedRate[vault] = realized;
+        avoidanceRate = avoidance;
+    }
 
     function setNotExposed(address v) external {
         _notExposed[v] = true;
@@ -135,6 +162,7 @@ contract RedemptionEngineTest is Test {
     TU internal usdc;
     MockRedRegistry internal registry;
     RedemptionEngine internal engine;
+    MockPhiRecipient internal phiRecipient;
 
     address internal constant LENDER = address(0x1E4DE2);
     address internal constant BOB = address(0xB0B2);
@@ -144,7 +172,8 @@ contract RedemptionEngineTest is Test {
         cdt = new TU("CDT");
         usdc = new TU("USDC");
         registry = new MockRedRegistry();
-        engine = new RedemptionEngine(address(registry), address(cdt), address(usdc));
+        phiRecipient = new MockPhiRecipient();
+        engine = new RedemptionEngine(address(registry), address(cdt), address(usdc), address(phiRecipient));
     }
 
     function _mkVault(uint256 liq) internal returns (MockRedemptionVault v) {
@@ -177,6 +206,163 @@ contract RedemptionEngineTest is Test {
         assertEq(served, 500e18);
         assertEq(claimId, engine.noClaimSentinel()); // fully served
         assertEq(usdc.balanceOf(LENDER), 500e18);
+    }
+
+    function test_Phi_FloorLinearTaperAndLenderPar() public {
+        MockRedemptionVault v = _mkVault(1_000e18);
+        _bucket(0, address(v), 1_000e18);
+        registry.setRates(address(v), 1e16, 2e16); // halfway to avoidance
+
+        (uint256 served,) = _redeem(100e18, 100e18, 8);
+        assertEq(served, 100e18);
+        assertEq(usdc.balanceOf(LENDER), 100e18);
+        assertEq(cdt.balanceOf(address(v)), 99.75e18); // 50bp base × 1/2
+        assertEq(cdt.balanceOf(address(phiRecipient)), 0.25e18);
+        assertEq(cdt.balanceOf(address(engine)), 0);
+    }
+
+    function test_Phi_UsesLiveQuoteAndCapsAtFivePercent() public {
+        MockRedemptionVault v = _mkVault(1_000e18);
+        _bucket(0, address(v), 1_000e18);
+        registry.setRates(address(v), 0, 1e18);
+        phiRecipient.setQuote(9e16); // defensive cap at 5%
+
+        _redeem(100e18, 100e18, 8);
+        assertEq(cdt.balanceOf(address(v)), 95e18);
+        assertEq(cdt.balanceOf(address(phiRecipient)), 5e18);
+    }
+
+    function test_Phi_RevertingQuoteFallsBackToFloor() public {
+        MockRedemptionVault v = _mkVault(100e18);
+        _bucket(0, address(v), 100e18);
+        registry.setRates(address(v), 0, 1e18);
+        phiRecipient.setMode(1);
+        _redeem(100e18, 100e18, 8);
+        assertEq(cdt.balanceOf(address(phiRecipient)), 0.5e18);
+    }
+
+    function test_Phi_GasBurningQuoteFallsBackToFloor() public {
+        MockRedemptionVault v = _mkVault(100e18);
+        _bucket(0, address(v), 100e18);
+        registry.setRates(address(v), 0, 1e18);
+        phiRecipient.setMode(2);
+        _redeem(100e18, 100e18, 8);
+        assertEq(cdt.balanceOf(address(phiRecipient)), 0.5e18);
+    }
+
+    function test_Phi_ZeroAtOrAboveAvoidance() public {
+        MockRedemptionVault v = _mkVault(1_000e18);
+        _bucket(0, address(v), 1_000e18);
+        registry.setRates(address(v), 2e16, 2e16);
+        phiRecipient.setQuote(5e16);
+
+        _redeem(100e18, 100e18, 8);
+        assertEq(cdt.balanceOf(address(v)), 100e18);
+        assertEq(cdt.balanceOf(address(phiRecipient)), 0);
+    }
+
+    function test_Phi_AvoidanceZeroDisablesTaper() public {
+        MockRedemptionVault v = _mkVault(100e18);
+        _bucket(0, address(v), 100e18);
+        registry.setRates(address(v), 0, 0);
+        phiRecipient.setQuote(5e16);
+        _redeem(100e18, 100e18, 8);
+        assertEq(cdt.balanceOf(address(v)), 100e18);
+        assertEq(cdt.balanceOf(address(phiRecipient)), 0);
+    }
+
+    function test_Phi_ExactFloorQuoteUsesFiftyBasisPoints() public {
+        MockRedemptionVault v = _mkVault(100e18);
+        _bucket(0, address(v), 100e18);
+        registry.setRates(address(v), 0, 1e18);
+        phiRecipient.setQuote(5e15);
+        _redeem(100e18, 100e18, 8);
+        assertEq(cdt.balanceOf(address(phiRecipient)), 0.5e18);
+    }
+
+    function test_Phi_MultipleRatesAggregateOnceAndConserve() public {
+        MockRedemptionVault low = _mkVault(100e18);
+        MockRedemptionVault mid = _mkVault(100e18);
+        address[] memory vs = new address[](2);
+        uint256[] memory aums = new uint256[](2);
+        vs[0] = address(low);
+        vs[1] = address(mid);
+        aums[0] = 100e18;
+        aums[1] = 100e18;
+        registry.setBucket(0, vs, aums);
+        registry.setRates(address(low), 0, 1e18);
+        registry.setRates(address(mid), 0.5e18, 1e18);
+
+        _redeem(200e18, 200e18, 8);
+        assertEq(cdt.balanceOf(address(low)), 99.5e18);
+        assertEq(cdt.balanceOf(address(mid)), 99.75e18);
+        assertEq(cdt.balanceOf(address(phiRecipient)), 0.75e18);
+        assertEq(cdt.balanceOf(address(engine)), 0);
+    }
+
+    function test_Phi_FulfillClaimChargesAndKeepsClaimLedgerSolvent() public {
+        uint256 claimId = _openClaim(LENDER, 100e18);
+        MockRedemptionVault v = _mkVault(100e18);
+        _bucket(0, address(v), 100e18);
+        registry.setRates(address(v), 0, 1e18);
+
+        uint256 served = engine.fulfillClaim(claimId, 8);
+        assertEq(served, 100e18);
+        assertEq(usdc.balanceOf(LENDER), 100e18);
+        assertEq(cdt.balanceOf(address(v)), 99.5e18);
+        assertEq(cdt.balanceOf(address(phiRecipient)), 0.5e18);
+        assertEq(engine.claimedCdt(), 0);
+        assertEq(cdt.balanceOf(address(engine)), 0);
+    }
+
+    function test_Phi_PartialServeChargesActualVolumeAndPreservesClaim() public {
+        MockRedemptionVault v = _mkVault(100e18);
+        v.setServeCap(40e18);
+        _bucket(0, address(v), 1_000e18);
+        registry.setRates(address(v), 0, 1e18);
+
+        (uint256 served, uint256 claimId) = _redeem(100e18, 0, 8);
+        assertEq(served, 40e18);
+        assertEq(cdt.balanceOf(address(v)), 39.8e18);
+        assertEq(cdt.balanceOf(address(phiRecipient)), 0.2e18);
+        (, uint256 remaining, bool active) = engine.claims(claimId);
+        assertEq(remaining, 60e18);
+        assertTrue(active);
+        assertEq(cdt.balanceOf(address(engine)), 60e18);
+    }
+
+    function test_Phi_DustRoundsFeeDown() public {
+        MockRedemptionVault v = _mkVault(1);
+        _bucket(0, address(v), 1);
+        registry.setRates(address(v), 0, 1e18);
+        phiRecipient.setQuote(5e16);
+
+        _redeem(1, 1, 8);
+        assertEq(cdt.balanceOf(address(v)), 1);
+        assertEq(cdt.balanceOf(address(phiRecipient)), 0);
+    }
+
+    function testFuzz_Phi_ConservesActualService(uint96 requestedSeed, uint96 servedSeed, uint64 quoteSeed, uint64 rateSeed) public {
+        uint256 requested = bound(uint256(requestedSeed), 1, 1_000_000e18);
+        uint256 actual = bound(uint256(servedSeed), 1, requested);
+        uint256 quote = bound(uint256(quoteSeed), 0, 1e17);
+        uint256 realized = bound(uint256(rateSeed), 0, 1e18);
+        MockRedemptionVault v = _mkVault(actual);
+        v.setServeCap(actual);
+        _bucket(0, address(v), requested);
+        registry.setRates(address(v), realized, 1e18);
+        phiRecipient.setQuote(quote);
+
+        (uint256 served,) = _redeem(requested, 0, 8);
+        uint256 base = quote < 5e15 ? 5e15 : quote;
+        if (base > 5e16) base = 5e16;
+        uint256 feeRate = (base * (1e18 - realized)) / 1e18;
+        uint256 requestedFee = (requested * feeRate) / 1e18;
+        uint256 expectedFee = (requestedFee * actual) / requested;
+        assertEq(served, actual);
+        assertEq(cdt.balanceOf(address(phiRecipient)), expectedFee);
+        assertEq(cdt.balanceOf(address(v)), actual - expectedFee);
+        assertEq(cdt.balanceOf(address(engine)), requested - actual);
     }
 
     function test_Redeem_WalksAscendingLowestFirst() public {
@@ -388,6 +574,8 @@ contract RedemptionEngineTest is Test {
 
     function test_Constructor_RejectsZero() public {
         vm.expectRevert(RedemptionEngine.ZeroAddress.selector);
-        new RedemptionEngine(address(0), address(cdt), address(usdc));
+        new RedemptionEngine(address(0), address(cdt), address(usdc), address(phiRecipient));
+        vm.expectRevert(RedemptionEngine.ZeroAddress.selector);
+        new RedemptionEngine(address(registry), address(cdt), address(usdc), address(0));
     }
 }

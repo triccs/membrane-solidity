@@ -194,6 +194,15 @@ shape.
   excluded via `redemptionExposed[]` (an `asset()==cdt` probe at `list()`). Do NOT flag the non-reverting
   view, the CDT-vault exclusion, or the 3% floor. → Source: HP-35/35b; §A11; gap G4.
 
+- **A below-avoidance CuratorVault receives less CDT than the USDC it serves in a redemption.** → PORT-ONLY
+  queue shield φ (owner decisions T9/T13/T16/T17, 2026-09-08): the lender remains at par, while the vault
+  pays a linear fee keyed to the same trailing `realizedRate` used for queue rank. The base is the larger
+  of the live Transmuter utilization quote and the implementation's 50 bp floor, capped by the existing
+  5% `MAX_USAGE_FEE`; there is no new governance knob. Partial fills pay only on actual service. One plain
+  CDT transfer replenishes the immutable Transmuter reserve and deliberately creates no fee-ledger or
+  tranche claim. Do not flag the vault-side CDT shortfall or unattributed Transmuter transfer as drift.
+  → Source: `RedemptionEngine._walk`, `CuratorVault.serveRedemption`, HP-A20.
+
 - **Every curator asset-holding contract asserts `heldBalance >= trackedLedger` on its money paths and
   reverts on a mismatch.** → Owner requirement (exploit tripwire): `RedemptionEngine._assertSolvent`
   (cdt.balanceOf ≥ `claimedCdt`), `CuratorVault._checkHeldLedgers` (cdt ≥ `cdtBufferLedger`, asset ≥

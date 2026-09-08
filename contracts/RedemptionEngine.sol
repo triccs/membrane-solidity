@@ -6,6 +6,16 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {ICuratorRegistry} from "./interfaces/ICuratorRegistry.sol";
 import {ICuratorVault} from "./interfaces/ICuratorVault.sol";
+import {MembraneConstants} from "./lib/Constants.sol";
+import {MembraneMath} from "./lib/Math.sol";
+
+interface IUtilizationFeeQuote {
+    function currentUtilizationFeeWad() external view returns (uint256);
+}
+
+interface IAvoidanceRateQuote {
+    function avoidanceRate() external view returns (uint256);
+}
 
 /// @dev Bucket-range views the engine needs to walk the queue ascending. These
 ///      are read from the CuratorRegistry (added alongside this engine).
@@ -68,6 +78,9 @@ contract RedemptionEngine is ReentrancyGuard {
     ///         read this via `servedAsset()` to know what to deliver; a non-USDC
     ///         vault must source/swap into it or be slashed (G9).
     address public immutable servedAsset;
+    address public immutable transmuter;
+    uint256 public constant MIN_PHI_BASE_WAD = 5e15;
+    uint256 public constant PHI_QUOTE_GAS = 30_000;
 
     /// @notice Max vaults touched per `redeem`/`fulfillClaim` walk (HP-6).
     uint256 public constant MAX_WALK = 32;
@@ -102,6 +115,8 @@ contract RedemptionEngine is ReentrancyGuard {
     event ClaimCancelled(uint256 indexed claimId, uint256 refunded);
     event VaultServed(address indexed vault, uint256 bucket, uint256 requested, uint256 served);
     event VaultSlashed(address indexed vault, uint256 shortfall, uint256 slashed);
+    event RedemptionFeeCharged(address indexed vault, uint256 servedAmount, uint256 charged);
+    event RedemptionFeeRouted(address indexed recipient, uint256 amount);
 
     error ZeroAddress();
     error ZeroAmount();
@@ -115,11 +130,14 @@ contract RedemptionEngine is ReentrancyGuard {
     // sentinel: "no claim opened"
     uint256 internal constant NO_CLAIM = type(uint256).max;
 
-    constructor(address registry_, address cdt_, address servedAsset_) {
-        if (registry_ == address(0) || cdt_ == address(0) || servedAsset_ == address(0)) revert ZeroAddress();
+    constructor(address registry_, address cdt_, address servedAsset_, address transmuter_) {
+        if (registry_ == address(0) || cdt_ == address(0) || servedAsset_ == address(0) || transmuter_ == address(0)) {
+            revert ZeroAddress();
+        }
         registry = ICuratorRegistry(registry_);
         cdt = IERC20(cdt_);
         servedAsset = servedAsset_;
+        transmuter = transmuter_;
     }
 
     // =================================================================
@@ -231,6 +249,17 @@ contract RedemptionEngine is ReentrancyGuard {
         if (lo == none) return (0, remaining);
 
         uint256 walked;
+        uint256 feeTotal;
+        uint256 curveBase = MIN_PHI_BASE_WAD;
+        // A failed or gas-burning live quote degrades to the hard 50bp floor;
+        // it cannot block a lender exit.
+        if (transmuter.code.length > 0) {
+            try IUtilizationFeeQuote(transmuter).currentUtilizationFeeWad{gas: PHI_QUOTE_GAS}() returns (uint256 quoted) {
+                if (quoted > curveBase) curveBase = quoted;
+            } catch {}
+        }
+        if (curveBase > MembraneConstants.MAX_USAGE_FEE) curveBase = MembraneConstants.MAX_USAGE_FEE;
+        uint256 avoidance = IAvoidanceRateQuote(address(registry)).avoidanceRate();
         for (uint256 b = lo; b <= hi && walked < cap && remaining > 0; ++b) {
             (address[] memory vaults, uint256[] memory aums) = registry.bucketMembers(b);
             uint256 nMembers = vaults.length;
@@ -268,14 +297,27 @@ contract RedemptionEngine is ReentrancyGuard {
                     continue;
                 }
 
-                cdt.forceApprove(vault, take);
+                uint256 realized = registry.realizedRate(vault);
+                uint256 feeRate;
+                if (avoidance > 0 && realized < avoidance) {
+                    feeRate = MembraneMath.mulRatio(curveBase, avoidance - realized, avoidance);
+                }
+                uint256 requestedFee = MembraneMath.mulRatio(take, feeRate, MembraneConstants.DECIMAL_FRACTIONAL);
+                uint256 cdtIn = take - requestedFee;
+                cdt.forceApprove(vault, cdtIn);
+                uint256 heldBefore = cdt.balanceOf(address(this));
                 // G1: a reverting vault is slashed, never allowed to DoS the walk.
-                try ICuratorVault(vault).serveRedemption(take, take, lender) returns (uint256 got) {
+                try ICuratorVault(vault).serveRedemption(take, cdtIn, lender) returns (uint256 got) {
                     cdt.forceApprove(vault, 0);
                     if (got > take) got = take; // defensive
+                    uint256 heldAfter = cdt.balanceOf(address(this));
+                    uint256 pulled = heldBefore > heldAfter ? heldBefore - heldAfter : 0;
+                    uint256 charged = got > pulled ? got - pulled : 0;
                     served += got;
-                    remaining -= got; // G2: the vault kept only `got` CDT
+                    remaining -= got; // lender served at par; vault kept `got` net of φ
+                    feeTotal += charged;
                     emit VaultServed(vault, b, take, got);
+                    if (charged > 0) emit RedemptionFeeCharged(vault, got, charged);
                     if (got < take) {
                         uint256 slashed = registry.slash(vault, take - got);
                         emit VaultSlashed(vault, take - got, slashed);
@@ -289,6 +331,10 @@ contract RedemptionEngine is ReentrancyGuard {
             }
         }
         leftover = remaining;
+        if (feeTotal > 0) {
+            cdt.safeTransfer(transmuter, feeTotal);
+            emit RedemptionFeeRouted(transmuter, feeTotal);
+        }
     }
 
     /// @dev Exploit tripwire (state-vs-balance): the engine's real CDT balance

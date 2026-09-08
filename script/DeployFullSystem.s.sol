@@ -1062,8 +1062,9 @@ contract DeployFullSystem is Script {
         // prevent.
         address served = address(s.transmuter.pairedAsset());
         require(served != address(0), "DEPLOY: transmuter.pairedAsset unwired");
-        s.redemptionEngine =
-            new RedemptionEngine(address(s.curatorRegistry), address(s.cdt), served);
+        s.redemptionEngine = new RedemptionEngine(
+            address(s.curatorRegistry), address(s.cdt), served, address(s.transmuter)
+        );
 
         s.curatorRegistry.initialize(
             address(s.revdist), address(s.curatorFactory), address(s.redemptionEngine)
@@ -1236,6 +1237,14 @@ contract DeployFullSystem is Script {
         require(
             s.redemptionEngine.servedAsset() == address(s.transmuter.pairedAsset()),
             "DEPLOY: engine.servedAsset != transmuter.pairedAsset"
+        );
+        require(
+            s.redemptionEngine.transmuter() == address(s.transmuter),
+            "DEPLOY: engine.transmuter != transmuter"
+        );
+        require(
+            s.redemptionEngine.MIN_PHI_BASE_WAD() == 5e15,
+            "DEPLOY: phi base floor != 50bp"
         );
         // G9/G11: the registry must attribute slash revenue under the SAME denom
         // the Transmuter serves the paired asset as. The transmuter exposes it

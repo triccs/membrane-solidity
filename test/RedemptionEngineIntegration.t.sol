@@ -209,7 +209,7 @@ contract RedemptionEngineIntegrationTest is Test {
         factory = new CuratorVaultFactory();
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
         // Engine needs the registry; registry.initialize needs the engine.
-        engine = new RedemptionEngine(address(registry), address(cdt), address(usdc));
+        engine = new RedemptionEngine(address(registry), address(cdt), address(usdc), address(0x712A));
         vm.startPrank(OWNER);
         registry.initialize(address(revdist), address(factory), address(engine));
         // Wire the served-asset denom the way DeployFullSystem._wireCurator does:

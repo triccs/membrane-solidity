@@ -33,6 +33,9 @@
     "IAvoidanceRateSource": [
       "CuratorRegistry"
     ],
+    "IAvoidanceRateQuote": [
+      "CuratorRegistry"
+    ],
     "IBucketRange": [
       "CuratorRegistry"
     ],
@@ -298,6 +301,9 @@
       "Transmuter"
     ],
     "ITransmuterDrawTracker": [
+      "Transmuter"
+    ],
+    "IUtilizationFeeQuote": [
       "Transmuter"
     ],
     "ITransmuterJuniorAbsorber": [

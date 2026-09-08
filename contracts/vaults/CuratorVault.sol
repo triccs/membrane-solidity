@@ -1088,7 +1088,14 @@ contract CuratorVault is
 
         // G2: pull ONLY the CDT matching what we served (1:1 at peg). Never the
         // full cdtIn — that is the leak an under-serving vault used to keep.
-        uint256 cdtKeep = usdcServed < cdtIn ? usdcServed : cdtIn;
+        // Prorate the engine's CDT allocation to actual service. At par
+        // (`cdtIn == usdcRequested`) this remains exactly `usdcServed`; when φ
+        // is withheld, a partial fill pays the same proportional fee instead
+        // of escaping it merely because `usdcServed < cdtIn`.
+        if (cdtIn > usdcRequested) cdtIn = usdcRequested;
+        uint256 requestedFee = usdcRequested - cdtIn;
+        uint256 charged = usdcRequested == 0 ? 0 : requestedFee.mulDiv(usdcServed, usdcRequested);
+        uint256 cdtKeep = usdcServed - charged;
         if (cdtKeep > 0) {
             cdt.safeTransferFrom(msg.sender, address(this), cdtKeep);
             cdtBufferLedger += cdtKeep;
