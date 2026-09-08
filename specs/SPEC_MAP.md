@@ -598,6 +598,31 @@ overstatement that conservation accounting alone cannot see.
 | TF.inv_mint_burn_only_authority | infrastructure/tokenfactory.qnt:inv_mint_burn_only_authority | tokenfactory module behavior | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Structural. |
 | TF.inv_no_unauthorized_mint | infrastructure/tokenfactory.qnt:inv_no_unauthorized_mint | tokenfactory module behavior | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Structural via Mint precondition. |
 
+## Autonomous adapter-wiring — Solidity port-parity (`AAW.port.*`)
+
+**PORT-ONLY, no Rust counterpart** (`membrane-core` onboarding is
+governance-driven). Cross-organ mechanism spanning Oracle + Cdp +
+LiquidationEngine + LiqQueue + LtvDisco + the new `contracts/oracle/` adapter
+stack and `contracts/interfaces/` (`IOracleTemplateFactory`/`IOracleView`/`IERC4626Rate`).
+Canonical source: design memo `docs/AUTONOMOUS-ADAPTER-WIRING-DESIGN.md`
+(rulings R1–R5, provenance date **2026-08-23**); canonical spec
+`specs/AUTONOMOUS_COLLATERAL.md` §12; registered in
+`audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`. Parity audits MUST NOT flag any
+of it as drift. `.qnt` specs are intentionally NOT extended (PORT-ONLY); the
+`<pending-init-sync>` marker keeps these rows out of the Rust-drift pass (Part 1)
+while the Solidity-existence gate (Part 2) guards them.
+
+| Invariant ID | Quint / origin | Solidity source (file:lines) | Last synced commit | Notes |
+|---|---|---|---|---|
+| AAW.port.oracle_factory_gate | port-only (memo R1/A1/A2, 2026-08-23) | contracts/Oracle.sol:86,91,249,259 | `<pending-init-sync>` | `oracleFactory` + `adapterSource` state; `setOracleFactory` (AAW-A1) / `setAdapterSource` (AAW-A2) both `onlyOwner`, launch-window. `setAdapterSource` reverts `FactoryNotSet` / `NotFactoryAdapter` unless `IOracleTemplateFactory.isAdapter(adapter)`. Tests: `test/Oracle4626Adapter.t.sol`. |
+| AAW.port.adapter_authoritative_failclosed | port-only (memo R2, 2026-08-23) | contracts/Oracle.sol:427-437,526-533 | `<pending-init-sync>` | STEP GP-0.5 (`getPrice`) / IPS-0.5 (`isPriceSafe`): a wired `adapterSource[asset]` outranks routes/legacy and is fail-closed — `ok==false` ⇒ `revert PriceUnavailable` / `isPriceSafe==false`, NO fallthrough. |
+| AAW.port.adapter_stack | port-only (memo, 2026-08-23) | contracts/oracle/Adapter4626Base.sol, Erc4626UnwrapAdapter.sol, OracleTemplateFactory.sol | `<pending-init-sync>` | 4626-unwrap price stack (`share-rate × underlying-USD`); growth-clamp + realizability probe; factory MINTING permissionless, template set sealed by one-way `freezeRegistration()`; `isAdapter` gate. Interfaces: `IOracleTemplateFactory`/`IOracleView`/`IERC4626Rate`. Tests: `test/Oracle4626Adapter.t.sol`. |
+| AAW.port.cdp_asset_token_create_once | port-only (memo R3, 2026-08-23) | contracts/Cdp.sol:705,950-955 | `<pending-init-sync>` | `setAssetToken` auth becomes owner-OR-`ltvDisco`; create-once (`AssetTokenAlreadyWired`). Reuses the existing `ltvDisco` field as authoriser. Tests: `test/AutonomousCollateralWiring.t.sol`. |
+| AAW.port.engine_collateral_token_create_once | port-only (memo R3, 2026-08-23) | contracts/LiquidationEngine.sol:412,495,660-673 | `<pending-init-sync>` | New `ltvDiscoContract` + `setLtvDiscoContract` (owner, launch-window). `setCollateralToken` owner-OR-disco, create-once (`CollateralTokenAlreadyWired`). Tests: `test/AutonomousCollateralWiring.t.sol`. |
+| AAW.port.liqqueue_third_authoriser | port-only (memo R3, 2026-08-23) | contracts/LiqQueue.sol:452,802-805,1057-1060 | `<pending-init-sync>` | New `ltvDiscoContract` + `setLtvDiscoContract` (owner, launch-window). `addQueue` gains disco as a third authoriser (owner/positions/disco); already create-once (`DuplicateQueue`). Tests: `test/AutonomousCollateralWiring.t.sol`. |
+| AAW.port.ba7_self_wire | port-only (memo R3/R5, 2026-08-23) | contracts/LtvDisco.sol:422,684,2285-2286,3277-3298 | `<pending-init-sync>` | STEP BA-7: `_bootstrapAsset` self-wires all three organs in one tx iff `denom==bytes32(uint160(token))`; new `liqQueueContract` + `setLiqQueueContract`; band defaults `LQ_DEFAULT_MAX_PREMIUM=30`/`LQ_DEFAULT_BID_THRESHOLD=1e24`. No try/catch — any organ revert aborts the bootstrap. Permissionless + post-renounce. Tests: `test/AutonomousCollateralWiring.t.sol`. |
+| AAW.port.r4_atomic_oracle_push | port-only (memo R4, 2026-08-23) | contracts/LtvDisco.sol:2494,3256-3274 | `<pending-init-sync>` | Production bootstrap (`oracleContract!=0 ∧ v3Factory!=0`) must land a route atomically or `revert BootstrapOracleRouteFailed(asset)` — replaces the swallowed `setRouteOracle` catch (half-onboard bug). `v3Factory==0` (route-voting path, `_syncRouteToOracle`) and `oracleContract==0` (harness) stay permissive. |
+
 ## Cross-organ compositions (Phase E / Amendment 10) — full coverage
 
 | Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |

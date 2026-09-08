@@ -406,6 +406,11 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     mapping(bytes32 => IERC20) public collateralToken;
     ICollateralFeeExtractor public feeExtractor;
 
+    /// @notice The wired LtvDisco identity — the ONLY non-owner allowed to
+    ///         `setCollateralToken` (autonomous STEP BA-7 self-wire, AAW-R3).
+    ///         Owner-set, launch-window only (dies at renounce).
+    address public ltvDiscoContract;
+
     /// @notice REMEDIATION (Stream 4 / DV-3): the CDT ERC20 the engine uses
     ///         for balance-delta accounting during venue recall. Settable
     ///         via `setCdtToken` (owner-only). When `address(0)`, the
@@ -485,6 +490,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     // -----------------------------------------------------------------
 
     error LiqFeeAboveCap(uint256 attempted, uint256 cap);
+    /// @notice `setCollateralToken` called for an already-wired asset
+    ///         (create-once — AAW-R3).
+    error CollateralTokenAlreadyWired(bytes32 asset);
     error LiquidationDelayZero();
     error AssetFrozen();
     error TimerActive();
@@ -519,6 +527,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     event PositionViewUpdated(address indexed previous, address indexed current);
     event FeeExtractorUpdated(address indexed previous, address indexed current);
     event CollateralTokenUpdated(bytes32 indexed asset, address previous, address current);
+    event LtvDiscoContractUpdated(address previous, address current);
     event ProtocolFeeRecipientUpdated(address indexed previous, address indexed current);
     event LiqFeeUpdated(uint256 previous, uint256 current);
     event LiqDebtMinimumUpdated(uint256 previous, uint256 current);
@@ -646,10 +655,21 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         collateral denom so transfer-side calls can resolve the
     ///         concrete token. Per-asset onboarding — NOT folded into
     ///         `initialize`.
-    function setCollateralToken(bytes32 asset, IERC20 token) external onlyOwner {
-        address prev = address(collateralToken[asset]);
+    /// @dev AUTH: owner OR the wired LtvDisco identity (autonomous STEP BA-7,
+    ///      AAW-R3). CREATE-ONCE: an asset's ERC20 is wired exactly once.
+    function setCollateralToken(bytes32 asset, IERC20 token) external {
+        if (msg.sender != owner && msg.sender != ltvDiscoContract) revert NotOwner();
+        if (address(collateralToken[asset]) != address(0)) revert CollateralTokenAlreadyWired(asset);
         collateralToken[asset] = token;
-        emit CollateralTokenUpdated(asset, prev, address(token));
+        emit CollateralTokenUpdated(asset, address(0), address(token));
+    }
+
+    /// @notice Wire the LtvDisco identity authorised to `setCollateralToken`
+    ///         during autonomous onboarding. Owner-only, launch-window only
+    ///         (dies at renounce). AAW-R3.
+    function setLtvDiscoContract(address ltvDisco_) external onlyOwner {
+        emit LtvDiscoContractUpdated(ltvDiscoContract, ltvDisco_);
+        ltvDiscoContract = ltvDisco_;
     }
 
     /// @notice REMEDIATION (Stream 4 / DV-3): register the CDT ERC20 the

@@ -58,6 +58,9 @@
     "ICdpBadDebtSink": [
       "Cdp"
     ],
+    "ICdpSelfWire": [
+      "Cdp"
+    ],
     "ICdpBlacklistExtraction": [
       "Cdp"
     ],
@@ -170,6 +173,9 @@
     "IDiscoOracle": [
       "LtvDisco"
     ],
+    "IEngineSelfWire": [
+      "LiquidationEngine"
+    ],
     "IFactoryView": [
       "CuratorVaultFactory"
     ],
@@ -177,6 +183,9 @@
       "FrontendLens"
     ],
     "ILiqQueueLiquidate": [
+      "LiqQueue"
+    ],
+    "ILiqQueueSelfWire": [
       "LiqQueue"
     ],
     "ILiqQueueView": [
@@ -256,7 +265,14 @@
     ],
     "IOracleSource": [
       "ChainlinkAdapter",
+      "Erc4626UnwrapAdapter",
       "UniswapV3Adapter"
+    ],
+    "IOracleTemplateFactory": [
+      "OracleTemplateFactory"
+    ],
+    "IOracleView": [
+      "Oracle"
     ],
     "IPointsAwardable": [
       "PointsSystem"
@@ -358,12 +374,18 @@
   "external": {
     "IAaveV3PoolMinimal": "Aave V3 Pool \u2014 third-party lending venue.",
     "IAggregatorV3": "Chainlink AggregatorV3 price feed.",
+    "IERC20Decimals": "Any ERC20. Read in Erc4626UnwrapAdapter's constructor off the vault's `asset()` — the underlying token is caller/venue-supplied, not an in-repo contract.",
     "IERC20DecimalsLite": "Any ERC20. Deliberately duck-typed; the target is arbitrary collateral, not an in-repo contract.",
     "IERC20DecimalsMin": "Any ERC20. Cdp supply-cap decimals probe (setAssetToken); same duck-typed shape as IERC20DecimalsLite, distinct name to avoid an import collision with LtvDisco's file-level declaration.",
     "IERC20Permit": "EIP-2612 on arbitrary ERC20s (CdpRouter permit path). MembraneToken satisfies it, but the call target is user-supplied.",
+    "IERC4626Rate": "Any third-party ERC-4626 yield vault (sUSDS/syrupUSDC/scrvUSD/...) priced by Erc4626UnwrapAdapter; the vault address is constructor-supplied at adapter deployment, not an in-repo contract.",
     "IExternalVenue4626": "Any third-party ERC-4626 venue a DeploymentVault deploys into.",
     "IFiatTokenBlacklist": "Circle FiatTokenV2 (USDC) blacklist surface.",
     "IMintableBurnableERC20": "Protocol-controlled ERC20s. MembraneToken implements it, but Tokenfactory casts arbitrary IERC20 handles.",
+    "IPMarketMinimal": "Pendle PMarket. readTokens() is read by ExpirySeriesAdapter (constructor + realizability probe); the market address is curated/deploy-supplied, not an in-repo contract.",
+    "IPPYLpOracle": "Pendle PendlePYLpOracle (template-fixed address). getPtToAssetRate/getOracleState read by ExpirySeriesAdapter; third-party infra, not an in-repo contract.",
+    "IPPrincipalTokenMinimal": "Pendle PrincipalToken. expiry()/isExpired() (and SY()/factory() via low-level staticcall) consumed by ExpirySeriesAdapter; the PT is a Pendle-minted token, not an in-repo contract.",
+    "IPYieldContractFactoryMinimal": "Pendle YieldContractFactory. isPT(address) checked by ExpirySeriesAdapter.isMember via low-level staticcall against a template-fixed allowlist; third-party contract, not in-repo.",
     "IStakedUsdeMinimal": "Ethena sUSDe.",
     "ISwapRouter": "Uniswap V3 SwapRouter.",
     "IUniswapV3Factory": "Uniswap V3 factory.",

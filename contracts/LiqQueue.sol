@@ -446,6 +446,11 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     /// @notice Per-asset collateral ERC20. Set at `addQueue`.
     mapping(bytes32 => IERC20) public collateralToken;
 
+    /// @notice The wired LtvDisco identity — a third `addQueue` authoriser
+    ///         alongside owner/positions (autonomous STEP BA-7 self-wire,
+    ///         AAW-R3). Owner-set, launch-window only (dies at renounce).
+    address public ltvDiscoContract;
+
     /// @notice Per-asset, per-bidder aggregate of liquidation collateral that
     ///         has been moved out of the `bids[]` storage by `_drainSlot`.
     /// @dev    REMEDIATION (M1-LQ-1): once a bid is fully drained, its
@@ -627,6 +632,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     event Liquidated(bytes32 indexed asset, uint256 cdtConsumed, uint256 collateralSold);
     event LiquidationsClaimed(bytes32 indexed asset, address indexed user, uint256 collateral);
     event PositionsContractUpdated(address previous, address current);
+    event LtvDiscoContractUpdated(address previous, address current);
     /// @notice REMEDIATION (M1-LQ-1): emitted when `_drainSlot` migrates a
     ///         drained bid's pending collateral into `claimableCollateral`.
     event DrainedClaimAccrued(bytes32 indexed asset, address indexed bidder, uint256 indexed bidId, uint256 amount);
@@ -788,6 +794,14 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         lqTransmuter = ILqTransmuterDraw(transmuter_);
         _lqBackstopWired = true;
         emit LqBackstopWired(registry_, transmuter_);
+    }
+
+    /// @notice Wire the LtvDisco identity authorised to `addQueue` during
+    ///         autonomous onboarding (AAW-R3). Owner-only, launch-window only
+    ///         (dies at renounce).
+    function setLtvDiscoContract(address ltvDisco_) external onlyOwner {
+        emit LtvDiscoContractUpdated(ltvDiscoContract, ltvDisco_);
+        ltvDiscoContract = ltvDisco_;
     }
 
     /// @dev Every money path funnels through here. ONE internal helper wrapping
@@ -1041,7 +1055,9 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     ///                    on payouts in `retractBid` / `claimLiquidations`.
     ///                    May be `address(0)` for accounting-only flows.
     function addQueue(bytes32 bidFor, uint256 maxPremium_, uint256 bidThreshold_, IERC20 collateral) external nonReentrant {
-        if (msg.sender != owner && msg.sender != config.positionsContract) revert NotOwnerOrPositions();
+        if (msg.sender != owner && msg.sender != config.positionsContract && msg.sender != ltvDiscoContract) {
+            revert NotOwnerOrPositions();
+        }
         if (maxPremium_ < MIN_PREMIUM || maxPremium_ > MAX_PREMIUM) {
             revert PremiumOutOfRange(maxPremium_, MIN_PREMIUM, MAX_PREMIUM);
         }

@@ -8,6 +8,7 @@ import {MembraneToken, IMintableBurnableERC20} from "../contracts/lib/Tokenfacto
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
 import {FounderRevenue} from "../contracts/FounderRevenue.sol";
 import {Oracle} from "../contracts/Oracle.sol";
+import {OracleTemplateFactory} from "../contracts/oracle/OracleTemplateFactory.sol";
 import {TwalOracle} from "../contracts/TwalOracle.sol";
 import {Collateral} from "../contracts/Collateral.sol";
 import {RevenueDistributor} from "../contracts/RevenueDistributor.sol";
@@ -234,6 +235,7 @@ contract DeployFullSystem is Script {
         ///      PAIRED_ASSET resolution in `run`.
         address pairedAsset;
         Oracle oracle;
+        OracleTemplateFactory oracleFactory;
         TwalOracle twal;
         Collateral collateral;
         FounderRevenue founderRevenue;
@@ -293,6 +295,10 @@ contract DeployFullSystem is Script {
 
         s.oracle =
             new Oracle(owner, gov, ORACLE_FALLBACK_STALENESS_S, ORACLE_MAX_DEVIATION_PCT, ORACLE_CB_TRIP_PCT);
+        // Adapter admission is launch wiring. Template selection, per-SY risk
+        // bands and the one-way freeze remain explicit launch checklist steps.
+        s.oracleFactory = new OracleTemplateFactory(address(s.oracle), owner);
+        s.oracle.setOracleFactory(address(s.oracleFactory));
         s.twal = new TwalOracle(owner, gov);
 
         Collateral.AssetParams[] memory genesis = new Collateral.AssetParams[](1);
@@ -626,6 +632,12 @@ contract DeployFullSystem is Script {
             owner, // protocolFeeRecipient
             address(s.transmuter) // transmuterAssign
         );
+        // AAW-R3: permissionless bootstrap calls all three organs as Disco.
+        // Wiring only their owner paths lets genesis pass but bricks the first
+        // autonomous collateral after renounce (engine rejects NotOwner).
+        s.disco.setLiqQueueContract(address(s.liqQueue));
+        s.liqQueue.setLtvDiscoContract(address(s.disco));
+        s.engine.setLtvDiscoContract(address(s.disco));
         s.engine.setCdtToken(IERC20(address(s.cdt)));
         s.engine.setCollateralToken(WETH, IERC20(address(s.wethToken)));
 
@@ -1103,6 +1115,19 @@ contract DeployFullSystem is Script {
         require(address(s.engine.feeExtractor()) == address(s.cdp), "DEPLOY: engine.feeExtractor==CDP");
         require(address(s.engine.badDebtSink()) == address(s.cdp), "DEPLOY: engine.badDebtSink==CDP");
 
+        // AAW deploy regression + class detector: every self-wire caller and
+        // destination must match, including the adapter admission factory.
+        // Executed by the existing CI DeployFullSystem conformance simulation.
+        require(address(s.cdp.ltvDisco()) == address(s.disco), "DEPLOY: cdp.ltvDisco self-wire");
+        require(s.disco.cdpContract() == address(s.cdp), "DEPLOY: disco.cdp self-wire");
+        require(s.disco.liquidationEngineContract() == address(s.engine), "DEPLOY: disco.engine self-wire");
+        require(s.disco.liqQueueContract() == address(s.liqQueue), "DEPLOY: disco.liqQueue self-wire");
+        require(s.liqQueue.ltvDiscoContract() == address(s.disco), "DEPLOY: liqQueue.ltvDisco self-wire");
+        require(s.engine.ltvDiscoContract() == address(s.disco), "DEPLOY: engine.ltvDisco self-wire");
+        require(s.oracle.oracleFactory() == address(s.oracleFactory), "DEPLOY: oracle.oracleFactory");
+        require(s.oracleFactory.oracle() == address(s.oracle), "DEPLOY: oracleFactory.oracle");
+        require(s.oracleFactory.owner() == s.oracle.owner(), "DEPLOY: oracleFactory.owner");
+
         // Revenue sinks SET-ONCE wired (the held-revenue flush target is live).
         require(address(s.revdist.transmuter()) == address(s.transmuter), "DEPLOY: revdist.transmuter");
         require(
@@ -1366,6 +1391,7 @@ contract DeployFullSystem is Script {
         console2.log("CDT", address(s.cdt));
         console2.log("MBRN", address(s.mbrn));
         console2.log("Oracle", address(s.oracle));
+        console2.log("OracleTemplateFactory (pre-freeze)", address(s.oracleFactory));
         console2.log("TwalOracle", address(s.twal));
         console2.log("Collateral", address(s.collateral));
         console2.log("FounderRevenue", address(s.founderRevenue));
