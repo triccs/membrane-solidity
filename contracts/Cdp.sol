@@ -735,6 +735,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     error UnregisteredCollateral(bytes32 denom);
     // ZeroAddress() inherited from MembraneAccessControl.
     error OracleNotSet();
+    error MissingContractCode(address target);
     error AssetTokenNotSet(bytes32 denom);
     error PriceUnsafe(bytes32 asset);
     error LiquidationGraceActive(uint256 nowTs, uint256 graceEnds);
@@ -3412,7 +3413,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             // REMEDIATION (custody-oracle-outage): unavailable valuation is
             // not evidence of a below-floor position. Keep the tolerant
             // rate-engine `_resolvePricesView` fallback out of custody moves.
-            if (address(oracle) == address(0)) return;
+            if (address(oracle).code.length == 0) return;
             uint256 count = p.collateral_assets.length;
             uint256[] memory prices = new uint256[](count);
             for (uint256 i = 0; i < count; ++i) {
@@ -3852,6 +3853,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                     // multiplier is applied inside the PointsSystem.
                     uint256 payout = cut;
                     if (ps != address(0)) {
+                        if (ps.code.length == 0) revert MissingContractCode(ps);
                         uint256 r = IPointsAwardable(ps).sacrificeRatioWad(
                             aff, PointsSystem.Class.Borrower
                         );
@@ -4735,7 +4737,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         private
     {
         address ps = pointsSystem;
-        if (ps == address(0)) return;
+        if (ps.code.length == 0) return;
         uint256 n = p.collateral_assets.length;
         bytes32[] memory denoms = new bytes32[](n);
         for (uint256 i = 0; i < n; ++i) {
@@ -4885,11 +4887,12 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
     function _positionCoverage(StoredPosition storage p) internal view returns (uint256 cov) {
         ICanonicalVenueSource factory = deploymentVaultFactory;
-        if (address(factory) == address(0)) return 0;
+        if (address(factory).code.length == 0) return 0;
         uint256 n = p.deployedTo.length;
         for (uint256 i = 0; i < n; ++i) {
             address venue = p.deployedTo[i].venue;
             if (venueCoverageClaimedBy[p.owner][venue] != p.position_id) continue;
+            if (venue.code.length == 0) continue;
             try factory.canonicalVenue{gas: VENUE_VIEW_GAS_LIMIT}(venue) returns (bool ok) {
                 if (!ok) continue;
             } catch {

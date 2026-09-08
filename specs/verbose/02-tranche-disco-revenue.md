@@ -1602,7 +1602,7 @@ units as `TrancheState.total_staked`:
 ```
 basisOut := vtBefore == 0 ? 0 : basis × vtExited / vtBefore     // floor, prorate
 costBasis[user][asset][junior] -= basisOut                       // ALWAYS, even if points unwired
-if points == address(0): return
+if points.code.length == 0: return
 realized := stake > basisOut ? stake − basisOut : 0
 if realized == 0: return
 awardLenderRevenue(user, realized)                                // depositor, Lender class
@@ -1613,13 +1613,14 @@ for each row in affiliates[user] (registration order, ratio capped at 100%):
                                                                     // depositor's appreciation
 ```
 
-Both award calls are `try/catch`-wrapped individually — a PointsSystem
-revert on either the depositor or one affiliate row can never brick the
-exit that triggered it (same best-effort house pattern as every other
-`IPointsAwardable` call site, §6.2 in `03-auxiliary-economic.md`). Basis
-is decremented UNCONDITIONALLY, before the `points == 0` early return, so
-post-wiring accounting is correct even for exits that happened before
-`setPointsSystem` was called.
+Both award calls are `try/catch`-wrapped individually, and `_awardRealized`
+returns before either call when the configured PointsSystem has no code
+(`Transmuter.sol:2118-2144`). A reverting or code-less points peer can therefore
+never brick the exit that triggered it (same best-effort house pattern as every
+other `IPointsAwardable` call site, §6.2 in `03-auxiliary-economic.md`). Basis is
+decremented UNCONDITIONALLY before `_awardRealized` is reached
+(`Transmuter.sol:2096-2106`), so optional award failure cannot preserve stale
+cost basis.
 
 **Why `Lender` class, not a new class**: same rule as LtvDisco's
 affiliate payments (owner ruling 2026-08-19, "affiliates earn fees in

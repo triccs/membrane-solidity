@@ -621,6 +621,37 @@ contract DiscoVaultTest is Test {
         assertEq(dv, 10e18, "award rides the gross leg");
     }
 
+    function test_Revenue_CodelessPoints_ZeroFeeStillSettles() public {
+        address ghost = address(0xC0DE1E55);
+        assertEq(ghost.code.length, 0, "fixture must be code-less");
+        registry.setPointsSystem(ghost);
+        _open(DENOM, 600e18);
+        disco.setClaimable(address(vault), DENOM, 100e18);
+
+        bytes32[] memory denoms = new bytes32[](1);
+        denoms[0] = DENOM;
+        assertEq(vault.claimRevenue(denoms), 100e18, "zero fee never consults points");
+        assertEq(vault.undistributedCdt(), 100e18, "all revenue reaches depositors");
+    }
+
+    function test_Revenue_CodelessPoints_PositiveFeeFailsClosedBeforeSettlement() public {
+        _setFee(1e17);
+        address ghost = address(0xC0DE1E55);
+        assertEq(ghost.code.length, 0, "fixture must be code-less");
+        registry.setPointsSystem(ghost);
+        _open(DENOM, 600e18);
+        disco.setClaimable(address(vault), DENOM, 100e18);
+
+        bytes32[] memory denoms = new bytes32[](1);
+        denoms[0] = DENOM;
+        vm.expectRevert(
+            abi.encodeWithSelector(bytes4(keccak256("MissingContractCode(address)")), ghost)
+        );
+        vault.claimRevenue(denoms);
+        assertEq(vault.cdtFeeBufferLedger(), 0, "no partial curator settlement");
+        assertEq(vault.undistributedCdt(), 0, "no unsacrificed depositor credit");
+    }
+
     function test_Revenue_AwardHonestSkinAndGain() public {
         _setFee(1e17);
         registry.setBond(address(vault), 100e18);

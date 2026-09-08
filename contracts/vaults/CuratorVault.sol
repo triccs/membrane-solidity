@@ -1613,7 +1613,7 @@ contract CuratorVault is
         //          and convert if this is a paired-asset instance.]
         uint256 stillNeeded = target - fromBuffer;
         uint256 cdtFromConversion = 0;
-        if (stillNeeded > 0) {
+        if (stillNeeded > 0 && (_isCdtVault() || address(drawTracker).code.length != 0)) {
             if (idleLedger < stillNeeded && gasleft() > REPAY_RESERVE_GAS) {
                 // Queue walk with reserve gas. `_pullForWithdraw` already
                 // try/catches each venue so no venue revert bubbles, but the

@@ -109,6 +109,20 @@ contract VolatilityTrackerTest is Test {
         new VolatilityTracker(IVolPriceSource(address(0)));
     }
 
+    function test_CodelessOracle_ObservationsSkipWithoutState() public {
+        address ghost = address(0xC0DE1E55);
+        assertEq(ghost.code.length, 0, "fixture must be code-less");
+        VolatilityTracker codeless = new VolatilityTracker(IVolPriceSource(ghost));
+
+        assertFalse(codeless.observe(ATOM), "single observation skips");
+        bytes32[] memory assets = new bytes32[](2);
+        assets[0] = ATOM;
+        assets[1] = OSMO;
+        assertEq(codeless.observeMany(assets), 0, "batch observations skip");
+        assertEq(codeless.sampleCount(ATOM), 0, "no partial state write");
+        assertEq(codeless.sampleCount(OSMO), 0, "no batch state write");
+    }
+
     // -----------------------------------------------------------------
     // First sighting: seed only, no sample
     // -----------------------------------------------------------------

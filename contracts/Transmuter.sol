@@ -2116,6 +2116,7 @@ contract Transmuter is
     ///      2026-08-20): sacrifice settlements award the depositor directly
     ///      and never route through this affiliate bundle.
     function _awardRealized(address pts, address user, uint256 realized) internal {
+        if (pts.code.length == 0) return;
         // Depositor: Lender-class weight for the realized appreciation.
         try IPointsAwardable(pts).awardLenderRevenue(user, realized) {} catch {}
 
@@ -2167,7 +2168,7 @@ contract Transmuter is
     function _flushPoints(address user, uint256 amount) internal {
         if (amount == 0) return;
         address pts = points;
-        if (pts == address(0)) return;
+        if (pts.code.length == 0) return;
         try IPointsAwardable(pts).awardLenderRevenue(user, amount) {} catch {}
     }
 

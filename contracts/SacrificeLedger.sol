@@ -145,7 +145,7 @@ contract SacrificeLedger {
 
     function _liveRatio(address user) internal view returns (uint256 r) {
         address pts = points;
-        if (pts == address(0)) return 0;
+        if (pts.code.length == 0) return 0;
         try IPointsAwardable(pts).sacrificeRatioWad(user, PointsSystem.Class.Lender)
         returns (uint256 rr) {
             r = rr > WAD ? WAD : rr;

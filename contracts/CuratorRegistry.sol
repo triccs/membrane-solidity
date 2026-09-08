@@ -923,7 +923,7 @@ contract CuratorRegistry is
     ///      `points.reportCuratorLoss`; never reverts the slash on failure.
     function _reportLossToPoints(address vault, uint256 lossRatioWad) internal {
         address ps = pointsSystem;
-        if (ps == address(0)) return;
+        if (ps.code.length == 0) return;
         // Codeless-vault guard: try/catch does NOT catch the caller-side
         // extcodesize check, which would revert the slash itself. Same
         // defensive pattern as `_isRedemptionExposed`.

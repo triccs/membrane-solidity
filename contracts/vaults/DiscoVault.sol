@@ -672,6 +672,7 @@ contract DiscoVault is AlignedVaultBase {
             uint256 curatorNet = fee - affCut;
 
             address ps = registry.pointsSystem();
+            if (ps != address(0) && ps.code.length == 0) revert MissingContractCode(ps);
             affPaid = _afterSacrifice(ps, aff, affCut);
             curatorBuffered = _afterSacrifice(ps, c, curatorNet);
             // Sacrificed shares boost the depositors (fold-back, the same
@@ -760,7 +761,7 @@ contract DiscoVault is AlignedVaultBase {
         uint256 supply = totalSupply();
         if (supply == 0) revert NoShares();
         address ps = registry.pointsSystem();
-        if (ps == address(0)) return 0;
+        if (ps.code.length == 0) return 0;
         for (uint256 i = 0; i < epochs.length; i++) {
             try IPointsEpochClaim(ps).claim(epochs[i], PointsSystem.Class.Lender) returns (uint256 amt) {
                 total += amt;

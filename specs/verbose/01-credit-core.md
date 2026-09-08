@@ -591,6 +591,10 @@ Participates in invariants: `inv_max_premium_within_bounds`,
       off the same election state, so the fee actually forgone and the
       points boost actually collected can never diverge (same
       atomic-consistency argument as every other sacrifice site).
+      A configured but code-less PointsSystem is treated as a broken mandatory
+      election source: `forwardInterestRevenue` reverts before paying the
+      unsacrificed affiliate amount, and the outer self-call catch burns the
+      whole interest slice (`Cdp.sol:3816-3874`).
       **DIVERGENCE from Rust**:
       Rust paid CDP affiliates through the `RevenuePromise`/distributor
       reply pipeline and never awarded them emission weight; the
@@ -2337,8 +2341,9 @@ bounded by `MAX_DEPLOYMENT_VENUES_PER_POSITION` (=3). A venue counts iff:
    principal)`) answers within `VENUE_VIEW_GAS_LIMIT` (150k, the same budget
    the LE gives venue views).
 
-Every failure mode — unwired factory (`return 0`), `canonicalVenue` revert or
-false, `coverageOf` revert or out-of-gas — contributes ZERO coverage. Both
+Every failure mode — unwired or code-less factory (`return 0`), code-less venue,
+`canonicalVenue` revert or false, `coverageOf` revert or out-of-gas — contributes
+ZERO coverage. Both
 external reads are gas-capped `try/catch` (`{gas: VENUE_VIEW_GAS_LIMIT}`): a
 hostile or broken venue cannot DoS accrual, and the charge-side fallback is
 the only failure direction. The `coverageOf` principal cap means marked-up

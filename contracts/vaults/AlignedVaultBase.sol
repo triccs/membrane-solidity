@@ -185,6 +185,7 @@ abstract contract AlignedVaultBase is ERC4626, ReentrancyGuardTransient {
     // =================================================================
 
     error ZeroAddress();
+    error MissingContractCode(address target);
 
     // The role-auth errors (NotOwner/NotCurator), the non-transferability error
     // (SharesNotTransferable), and the fee-cap error (CuratorFeeTooHigh) are
@@ -363,6 +364,7 @@ abstract contract AlignedVaultBase is ERC4626, ReentrancyGuardTransient {
     ///      later. Points ride the FULL leg values; the sacrifice multiplier is
     ///      applied inside PointsSystem off the same election state.
     function _settleCuratorLeg(uint256 curatorActual, uint256 ta, uint256 gain) internal {
+        if (address(registry).code.length == 0) revert MissingContractCode(address(registry));
         // Affiliate leg (owner ruling 2026-08-20): a curator-declared share OF
         // THE CURATOR'S OWN fee. The protocol and user cuts are untouched.
         uint256 affCut = 0;
@@ -396,6 +398,7 @@ abstract contract AlignedVaultBase is ERC4626, ReentrancyGuardTransient {
         // (gross of sacrifice), 1e18-normalized. Best-effort: points being
         // unwired or reverting must never brick a permissionless settle.
         if (ps != address(0)) {
+            if (ps.code.length == 0) revert MissingContractCode(ps);
             uint256 scale = 10 ** (18 - ERC20(asset()).decimals());
             if (curatorNet > 0) {
                 // HONEST measurement (S3): the L1 skin ratio = (registry bond +
@@ -425,6 +428,7 @@ abstract contract AlignedVaultBase is ERC4626, ReentrancyGuardTransient {
         returns (uint256)
     {
         if (ps == address(0) || amount == 0) return amount;
+        if (ps.code.length == 0) revert MissingContractCode(ps);
         return amount
             - amount.mulDiv(
                 IPointsAwardable(ps).sacrificeRatioWad(actor, PointsSystem.Class.RiskManager), WAD
@@ -444,6 +448,7 @@ abstract contract AlignedVaultBase is ERC4626, ReentrancyGuardTransient {
     ///      the implicit HWM keeps gating fee accrual until full recovery. Both
     ///      cross-organ calls are best-effort.
     function _handleRealizedLoss(uint256 ta, uint256 refAssets) internal {
+        if (address(registry).code.length == 0) revert MissingContractCode(address(registry));
         uint256 newLoss = refAssets - ta; // refAssets > ta guaranteed by caller
         uint256 absorbed = _absorbLossFromBuffer(newLoss);
 
@@ -451,7 +456,7 @@ abstract contract AlignedVaultBase is ERC4626, ReentrancyGuardTransient {
 
         address ps = registry.pointsSystem();
         address c = curator;
-        if (ps != address(0) && c != address(0)) {
+        if (ps.code.length != 0 && c != address(0)) {
             try IPointsAwardable(ps).reportCuratorLoss(c, lossRatioWad) {} catch {}
         }
         try registry.slashOnLoss(address(this), lossRatioWad) {} catch {}

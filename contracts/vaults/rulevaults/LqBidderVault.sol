@@ -293,6 +293,7 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     // transferable so they compose with other protocols, and withdrawal
     // authority is the ERC4626 owner/allowance rule (see `_withdraw`).
     error ZeroAddress();
+    error MissingContractCode(address target);
     error BadLadder();
     error LqRegistryNotWired();
     error NothingToClaim();
@@ -490,6 +491,7 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
             }
         }
         if (amt == 0) return 0;
+        if (address(sellRouter).code.length == 0) return 0;
         try sellRouter.expectedCdtFor(ct, amt) returns (uint256 v) {
             return Math.mulDiv(v, 100, 100 + lowestTier);
         } catch {
@@ -862,6 +864,9 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     ///         lands, so kick-spam earns nothing; same "no fee on no-op" rule
     ///         as `compound`).
     function kickAuction() external nonReentrant {
+        if (address(liqQueue).code.length == 0) {
+            revert MissingContractCode(address(liqQueue));
+        }
         try liqQueue.claimLiquidations(trancheAsset, new uint256[](0)) {} catch {}
         _sweepExpiredAuction();
         if (auctionAmount > 0) revert AuctionActive();

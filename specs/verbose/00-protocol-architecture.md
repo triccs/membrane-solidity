@@ -1937,6 +1937,18 @@ Two properties are load-bearing:
 | cdp → vault | `coverageOf(owner)` via `ICarryCoverage` seam | — (view, gas-capped try/catch) | CS-1 |
 | vault → cdp | `venueCoverageClaimedBy(owner, self)` then `accrue(owner, [pid])` via `ICdpAccruePoke` seam, on `withdraw` / `redeem` | — (permissionless, gas-capped try/catch, pre-guard) | R4 |
 
+**V-EXT-CODE-1 — code-less high-level-call boundary.** A Solidity high-level
+call performs caller-frame code/returndata validation that a surrounding
+`try/catch` cannot contain. The tolerant calls covered by V-EXT-CODE-1 probe
+`target.code.length` first and take their documented fallback; mandatory
+fee-sacrifice elections fail closed instead of paying an unsacrificed amount.
+The CuratorVault recall is the value-moving edge case: with a code-less paired
+converter, STEP 1 may still serve its existing CDT buffer, but STEP 2 does not
+pull idle/venue assets that cannot be converted (`CuratorVault.sol:1608-1655`).
+The wired class detector is `scripts/check-trycatch-codesize.py`; focused
+boundaries live at `test/VolatilityTracker.t.sol:112`,
+`test/DiscoVault.t.sol:624`, and `test/CuratorVault.t.sol:756`.
+
 ---
 
 ## Appendix A — File index

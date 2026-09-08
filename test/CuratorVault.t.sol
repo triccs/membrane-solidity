@@ -175,6 +175,14 @@ contract MockEngine {
     }
 }
 
+contract MockCdpEngineSource {
+    address public immutable liquidationEngine;
+
+    constructor(address engine_) {
+        liquidationEngine = engine_;
+    }
+}
+
 /// @dev Draw tracker seam: CDT→USDC at 1:1 (mints USDC out, pulls CDT in).
 ///      Also stands in for the Transmuter's PUBLIC `transmute` path used by
 ///      `settleProtocolPayment` on a non-CDT vault (USDC→CDT), with a settable
@@ -743,6 +751,52 @@ contract CuratorVaultTest is Test {
         assertEq(vault.bufferBalance(), 300e18, "only served CDT credited (G2: no leak)");
         // Position not closed: shares intact.
         assertGt(vault.balanceOf(ALICE), 0, "position not closed");
+    }
+
+    function test_RepayUserDebt_CodelessDrawTracker_ServesBufferOnly() public {
+        _deposit(ALICE, 300e18);
+        _creditBuffer(vault, 100e18);
+        MockCdpEngineSource cdpSource = new MockCdpEngineSource(ENGINE);
+        vm.prank(OWNER);
+        vault.setCdpContract(address(cdpSource));
+        vm.etch(address(drawTracker), hex"");
+
+        uint256 idleBefore = vault.idleLedger();
+        uint256 vaultUsdcBefore = usdc.balanceOf(address(vault));
+        uint256 venueSharesBefore = venueA.balanceOf(address(vault));
+        uint256 engineBefore = cdt.balanceOf(ENGINE);
+        vm.prank(ENGINE);
+        uint256 sent = vault.repayUserDebt(ALICE, 200e18);
+
+        assertEq(sent, 100e18, "only the existing CDT buffer is served");
+        assertEq(cdt.balanceOf(ENGINE) - engineBefore, 100e18, "buffer reaches the engine");
+        assertEq(vault.cdtBufferLedger(), 0, "served buffer is debited");
+        assertEq(vault.idleLedger(), idleBefore, "paired asset is not debited for a skipped conversion");
+        assertEq(usdc.balanceOf(address(vault)), vaultUsdcBefore, "idle paired tokens stay put");
+        assertEq(venueA.balanceOf(address(vault)), venueSharesBefore, "venue shares stay put");
+    }
+
+    function test_RepayUserDebt_CodelessDrawTracker_ZeroBufferIsNoOp() public {
+        _deposit(ALICE, 300e18);
+        MockCdpEngineSource cdpSource = new MockCdpEngineSource(ENGINE);
+        vm.prank(OWNER);
+        vault.setCdpContract(address(cdpSource));
+        vm.etch(address(drawTracker), hex"");
+
+        uint256 idleBefore = vault.idleLedger();
+        uint256 vaultUsdcBefore = usdc.balanceOf(address(vault));
+        uint256 venueSharesBefore = venueA.balanceOf(address(vault));
+        uint256 sharesBefore = vault.balanceOf(ALICE);
+        uint256 principalBefore = vault.depositPrincipal(ALICE);
+        vm.prank(ENGINE);
+        uint256 sent = vault.repayUserDebt(ALICE, 100e18);
+
+        assertEq(sent, 0, "no conversion means no CDT service");
+        assertEq(vault.idleLedger(), idleBefore, "idle ledger is untouched");
+        assertEq(vault.balanceOf(ALICE), sharesBefore, "no shares burn on a no-op");
+        assertEq(vault.depositPrincipal(ALICE), principalBefore, "principal is untouched");
+        assertEq(usdc.balanceOf(address(vault)), vaultUsdcBefore, "idle paired tokens stay put");
+        assertEq(venueA.balanceOf(address(vault)), venueSharesBefore, "venue shares stay put");
     }
 
     function test_Phi_PartialFillProratesWithholdingOnActualService() public {
@@ -1399,6 +1453,15 @@ contract CuratorVaultTest is Test {
 
     function _wireEngine() internal {
         registry.wireEngine(ENGINE);
+    }
+
+    function _creditBuffer(CuratorVault v, uint256 amount) internal {
+        registry.wireEngine(ENGINE);
+        cdt.mint(ENGINE, amount);
+        vm.startPrank(ENGINE);
+        cdt.approve(address(v), amount);
+        v.serveRedemption(amount, amount, BOB);
+        vm.stopPrank();
     }
 
     /// @dev Build a CDT-denominated CuratorVault (asset()==cdt) over a single

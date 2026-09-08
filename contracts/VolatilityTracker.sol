@@ -238,6 +238,7 @@ contract VolatilityTracker {
     ///         repay or a liquidation.
     /// @return sampled True if a new sample was written.
     function observe(bytes32 asset) external returns (bool sampled) {
+        if (address(oracle).code.length == 0) return false;
         uint256 price;
         try oracle.getPrice(asset) returns (uint256 p, uint256) {
             price = p;
@@ -252,6 +253,7 @@ contract VolatilityTracker {
     /// @dev    Deliberately tolerant: a denom whose oracle read fails is
     ///         skipped, not reverted, for the same brick-safety reason.
     function observeMany(bytes32[] calldata assets) external returns (uint256 sampledCount) {
+        if (address(oracle).code.length == 0) return 0;
         uint256 n = assets.length;
         for (uint256 i = 0; i < n; ++i) {
             uint256 price;

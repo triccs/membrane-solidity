@@ -500,7 +500,7 @@ contract TrancheVault is AlignedVaultBase {
         uint256 supply = totalSupply();
         if (supply == 0) revert NoShares();
         address ps = registry.pointsSystem();
-        if (ps == address(0)) return 0;
+        if (ps.code.length == 0) return 0;
         for (uint256 i = 0; i < epochs.length; i++) {
             try IPointsDepositor(ps).claim(epochs[i], PointsSystem.Class.Lender) returns (uint256 amt)
             {
