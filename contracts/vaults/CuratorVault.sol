@@ -13,6 +13,9 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {ICuratorVault} from "../interfaces/ICuratorVault.sol";
 import {ICuratorRegistry} from "../interfaces/ICuratorRegistry.sol";
 import {ITransmuterDrawTracker} from "../interfaces/ITransmuterDrawTracker.sol";
+import {ICarryCoverage} from "../interfaces/ICarryCoverage.sol";
+import {IDeployableVenue} from "../interfaces/IDeployableVenue.sol";
+import {MembraneConstants} from "../lib/Constants.sol";
 
 /// @dev Local extension seam: the vault needs the registry's *declared*
 ///      payment rate (WAD) to compute `settleProtocolPayment`. The committed
@@ -61,6 +64,48 @@ interface IRedemptionServedAsset {
     function servedAsset() external view returns (address);
 }
 
+/// @dev Minimal seam to the Transmuter's LIVE paired→CDT liquidity bounds,
+///      needed by `_liquidCdtBounded` (CS-3, docs/CS3-CONTAINMENT-DESIGN.md
+///      §7) so `retrievableCdt` never over-promises the LiquidationEngine on a
+///      paired-asset instance. The vault's `drawTracker` address IS the
+///      Transmuter (contracts/Transmuter.sol:1555), the same address the
+///      `ITransmuteSwap` seam above points at; these three views are simply not
+///      on `ITransmuterDrawTracker`. Mirrors `DeploymentVaultBase`'s
+///      `ITransmuterVaultView` (:23-30) minus `transmute`, which
+///      `ITransmuteSwap` already covers here.
+interface ITransmuterLiquidityView {
+    function seniorRefillEscrow() external view returns (uint256);
+    function cumulativePairedDeposited() external view returns (uint256);
+    function cumulativePairedSwappedIn() external view returns (uint256);
+}
+
+/// @dev Minimal in-repo CDP surface for the R4 coverage auto-poke. Ported
+///      verbatim from `DeploymentVaultBase.sol:42-50` (declaring it locally
+///      keeps this file free of a DeploymentVaultBase import). Both members are
+///      permissionless on Cdp (`accrue` is `external nonReentrant notFrozen`,
+///      Cdp.sol:2359; the stamp is a public mapping getter, Cdp.sol:603).
+/// @dev Minimal local seam for the Cdp's LIVE LiquidationEngine wire
+///      (`Cdp.sol:426` — `ILiquidationEngine public liquidationEngine`, so the
+///      auto-getter is part of the Cdp ABI). OWNER RULING 2026-09-07: the
+///      CuratorVault does not STORE an engine address and offers no setter that
+///      accepts one; it derives the only address allowed to call
+///      `repayUserDebt` from the Cdp it is wired to. Removing the parameter
+///      removes the operator-error class outright, which is the right treatment
+///      for the single principal-theft primitive in this change.
+interface ICdpLiquidationEngine {
+    function liquidationEngine() external view returns (address);
+}
+
+interface ICdpAccruePoke {
+    /// @notice owner => venue => positionId claiming that venue's coverage
+    ///         (0 = unclaimed).
+    function venueCoverageClaimedBy(address owner_, address venue)
+        external
+        view
+        returns (uint256);
+    function accrue(address positionOwner, uint256[] calldata positionIds) external;
+}
+
 /// @title  CuratorVault
 /// @notice ERC-4626 curator vault over protocol venue wrappers (existing
 ///         DeploymentVault instances), keyed by venue ADDRESS. Reimplements
@@ -80,7 +125,24 @@ interface IRedemptionServedAsset {
 ///         (no dead-deposit bootstrap step). Split-direction rounding: the
 ///         inherited OZ ERC-4626 conversions round against the caller on every
 ///         money path (deposit → shares floor, withdraw → shares ceil, etc.).
-contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
+///
+///         CS-3 CONTAINMENT (docs/CS3-CONTAINMENT-DESIGN.md rulings T15/C5):
+///         a listed, `redemptionExposed` CuratorVault is the ONLY venue a Cdp
+///         position may register for carry coverage, and `Cdp.p.deployedTo[]`
+///         is dual-purpose — it is both the coverage set AND the set the
+///         LiquidationEngine recalls from. So this contract answers the whole
+///         carry surface ported up from `DeploymentVaultBase`: `ICarryCoverage`
+///         (`depositPrincipal` + `coverageOf`) and `IDeployableVenue`
+///         (`retrievableCdt` + `repayUserDebt`). Shares are already
+///         non-transferable, so a share balance IS the segregated per-owner
+///         position T15 requires — only the cost basis was missing.
+contract CuratorVault is
+    ERC4626,
+    ReentrancyGuardTransient,
+    ICuratorVault,
+    ICarryCoverage,
+    IDeployableVenue
+{
     using SafeERC20 for IERC20;
     using Math for uint256;
 
@@ -102,6 +164,113 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     uint256 internal constant MAX_TIMELOCK = 2 weeks;
 
     uint256 internal constant WAD = 1e18;
+
+    /// @dev CS-3: gas cap on every external VIEW probe fired from a coverage /
+    ///      recall path (the Cdp coverage stamp). Ported from
+    ///      `DeploymentVaultBase.EXT_VIEW_GAS`.
+    uint256 internal constant EXT_VIEW_GAS = 40_000;
+    /// @dev CS-3: gas reserved for our own bookkeeping after the best-effort
+    ///      venue gather inside `repayUserDebt`, so the recall always has room
+    ///      to burn shares, transfer CDT and re-check the ledgers inside
+    ///      `LiquidationEngine.VENUE_CALL_GAS_LIMIT` (500k).
+    ///
+    ///      F2 RE-DERIVATION (2026-09-07). The old flat 150k was ported verbatim
+    ///      from `DeploymentVaultBase`, which has exactly ONE venue, and it was
+    ///      protecting a tail that walked the `withdrawQueue` TWICE (once to
+    ///      price the burn basis, once inside `_syncAum`) after
+    ///      `_pullForWithdraw` and the Transmuter conversion had already spent
+    ///      most of the frame. `repayUserDebt` now takes ONE `totalAssets()`
+    ///      walk at the TOP, before any mutation, and reuses it as both the
+    ///      claim basis and the burn basis, so the MANDATORY tail is
+    ///      CONSTANT-COST — no queue walk survives in it at any queue length,
+    ///      and the reserve is a flat constant again rather than a per-venue
+    ///      function:
+    ///
+    ///          `_burn` (holder balance + totalSupply SSTOREs)           ~10,000
+    ///          `cdtBufferLedger` decrement (SSTORE)                      ~5,000
+    ///          principal pro-rata debit + `lastSettledAssets` (2 SSTORE) ~12,000
+    ///          `cdt.safeTransfer` to the LE (ERC20 transfer)            ~40,000
+    ///          `_checkHeldLedgers` (two `balanceOf` staticcalls)        ~10,000
+    ///          RecallServed event + frame/branch overhead               ~13,000
+    ///                                                                  -------
+    ///                                                                   90,000
+    ///          margin (x1.33)                                           ~30,000
+    ///                                                                  -------
+    ///                                                                  120,000
+    ///
+    ///      The AUM report is deliberately NOT in this reserve. It is the only
+    ///      remaining queue walk in the function, it is contractually optional,
+    ///      and it is fired through the gas-capped `AUM_SYNC_GAS` try/catch
+    ///      AFTER the mandatory tail has already completed — so a tight frame
+    ///      skips it rather than squeezing anything load-bearing.
+    ///
+    ///      DIRECTION OF ERROR. Too LOW and the tail OOGs, the whole recall
+    ///      reverts, and `Cdp.markVenueLiquidationFailed` deletes the coverage
+    ///      stamp and applies a 24h global ban keyed on venue address with no
+    ///      un-ban path — for the single shared coverage venue of every carry
+    ///      borrower. Too HIGH and `extRecallPull` gathers less, so the LE
+    ///      recovers less THIS round and measures it by balance delta anyway.
+    ///      Wildly asymmetric, so the constant errs high.
+    uint256 internal constant REPAY_RESERVE_GAS = 120_000;
+
+    /// @dev F1 — TOURNIQUET, NOT A FIX. Gas cap on the best-effort registry AUM
+    ///      report that closes `repayUserDebt`.
+    ///
+    ///      THE REAL DEFECT, in one line: a vault MONEY path must never take a
+    ///      synchronous dependency on REGISTRY-side loop cost, because
+    ///      `setAum` → `_recomputeBucket` → `_refreshAvoidanceRate` is an
+    ///      unbounded double loop and the LiquidationEngine BANS the venue when
+    ///      `repayUserDebt` fails.
+    ///
+    ///      The push itself is already condemned: board ruling T3 — "AUM must be
+    ///      protocol-tracked, never self-reported" — deletes exactly this
+    ///      shape, a vault PUSHING `registry.setAum(totalAssets())`. `_syncAum`
+    ///      and every call site of it are PENDING DELETION by the AUM-ledger
+    ///      lane. So this cap is a tourniquet on a limb already scheduled for
+    ///      amputation: it stops the bleeding onto the liquidation path today
+    ///      and is expected to be removed with the push, not maintained. No
+    ///      further gas engineering is warranted here — the property worth
+    ///      pinning is only that a hostile/reverting/OOG registry cannot fail a
+    ///      recall. A skipped sync self-heals on the next
+    ///      deposit/withdraw/settle, all of which still report unconditionally.
+    uint256 internal constant AUM_SYNC_GAS = 150_000;
+    /// @dev R4: gas cap on the best-effort `Cdp.accrue` poke fired ahead of a
+    ///      user withdraw/redeem. Capped, not uncapped, precisely so the poke
+    ///      can NEVER block a withdrawal: an uncapped call that OOGs consumes
+    ///      63/64 of the remaining gas and leaves the caller unable to finish
+    ///      even though `catch` ran. Sized well above a single-position accrual
+    ///      (bounded by MAX_DEPLOYMENT_VENUES_PER_POSITION=3 coverage reads at
+    ///      Cdp.VENUE_VIEW_GAS_LIMIT=150k each, plus one Debt write) while
+    ///      leaving room for the withdraw itself.
+    uint256 internal constant ACCRUE_POKE_GAS = 800_000;
+
+    /// @dev CS-3: gas that must REMAIN before `retrievableCdt` / `coverageOf`
+    ///      enter another `withdrawQueue` probe. Below it the walk `break`s and
+    ///      the partial sum is returned (see the asymmetry note on
+    ///      `retrievableCdt`: under-statement costs recovery, an OOG costs a
+    ///      global venue ban and releases the coverage stamp).
+    ///
+    ///      SIZING. The expensive unit is one probe, not one loop iteration: a
+    ///      queue entry is a DeploymentVault wrapper whose `maxWithdraw` /
+    ///      `convertToAssets` cascades into ITS OWN venue view, itself capped at
+    ///      `DeploymentVaultBase.EXT_VIEW_GAS` (40k), plus the cold-account and
+    ///      `code.length` costs on our side — call it ~50k worst case. The floor
+    ///      must also leave room for the `TRANSMUTER_TAIL_GAS_FLOOR` tail that
+    ///      may follow the loop, so: 50k probe + 25k tail = 75k. Under the LE's
+    ///      150k envelope this yields a partial (conservative) figure instead of
+    ///      a ban; under an uncapped caller — `Cdp.registerDeploymentVenue`
+    ///      STEP 4 forwards all remaining gas — it never binds and the full
+    ///      exact figure is returned.
+    uint256 internal constant VENUE_PROBE_GAS_FLOOR = 75_000;
+
+    /// @dev CS-3: gas that must remain before the four Transmuter reads that
+    ///      close `_liquidCdtBounded` on a paired-asset instance
+    ///      (`cumulativePairedDeposited`, `cumulativePairedSwappedIn`,
+    ///      `cdt.balanceOf`, `seniorRefillEscrow` ≈ 20k, plus the mulDiv
+    ///      haircut). Below it the function returns `cdtBufferLedger` alone,
+    ///      which costs no external call and is a true lower bound on
+    ///      deliverable CDT.
+    uint256 internal constant TRANSMUTER_TAIL_GAS_FLOOR = 40_000;
 
     // =================================================================
     // Immutable wiring
@@ -233,6 +402,38 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     ///         `DECLARE_GATE_S` on the protocol-rate declaration.
     uint256 public constant CURATOR_FEE_GATE_S = 7 days;
 
+    // -----------------------------------------------------------------
+    // CS-3 containment: carry coverage + LE recall (ported from
+    // DeploymentVaultBase — docs/CS3-CONTAINMENT-DESIGN.md §7, ruling C5)
+    // -----------------------------------------------------------------
+
+    /// @notice Cdp. Carries BOTH roles now (OWNER RULING 2026-09-07): the
+    ///         target of the R4 coverage auto-poke, AND the authority the
+    ///         `onlyLiquidationEngine` gate derives from. Wired SET-ONCE by the
+    ///         owner (`setCdpContract`) and it is the ONLY wire — there is no
+    ///         stored engine address and no setter that accepts one.
+    ///
+    ///         Unset is fail-safe in both roles: the poke is a silent no-op
+    ///         (exactly as on the DV, `DeploymentVaultBase.sol:1063`) and
+    ///         `liquidationEngine()` resolves to `address(0)`, so
+    ///         `repayUserDebt` reverts and the vault is merely un-recallable.
+    ///         It also cannot be registered as a coverage venue in that state
+    ///         only if its funds probe fails — see `retrievableCdt`.
+    address public cdpContract;
+
+    /// @notice Carry-spine cost-basis ledger (CS-1, docs/CARRY-SPINE-DESIGN.md
+    ///         §2; lifted one layer by T15, docs/CS3-CONTAINMENT-DESIGN.md §2):
+    ///         per-user DEPOSITED PRINCIPAL in deposit-token units (== CDT value
+    ///         1:1, peg-book). Deposits add the asset amount, withdrawals and LE
+    ///         recalls subtract (floored at zero). NEVER includes yield — the cap
+    ///         in `coverageOf` is what stops a marked-up venue quote from minting
+    ///         zero-rating coverage (HP-38b).
+    /// @dev    Lenders accrue a principal entry too, harmlessly: coverage only
+    ///         ever materialises for an address Cdp has stamped in
+    ///         `venueCoverageClaimedBy`. Byte-for-byte how DeploymentVaultBase
+    ///         already behaves.
+    mapping(address => uint256) public override depositPrincipal;
+
     // =================================================================
     // Events
     // =================================================================
@@ -261,6 +462,11 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     event RedemptionServed(address indexed lender, uint256 usdcServed, uint256 cdtIn);
     event BufferRebalanced(uint256 movedCdt, uint256 deployed);
     event BufferTargetSet(uint256 targetWad);
+    /// @notice CS-3: an LE recall was served. `sent` is the CDT delivered
+    ///         (post Transmuter usage fee on a paired-asset instance); the LE
+    ///         balance-delta measures its own side and does not trust this.
+    event RecallServed(address indexed user, uint256 requested, uint256 sent);
+    event CdpContractSet(address indexed cdpContract);
 
     // =================================================================
     // Errors
@@ -287,6 +493,9 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     error ReallocationNotNetZero(uint256 withdrawn, uint256 supplied);
     error BufferTargetTooHigh();
     error CuratorFeeTooHigh();
+    error NotLiquidationEngine();
+    error OnlySelf();
+    error CdpContractAlreadyWired();
 
     // =================================================================
     // Modifiers
@@ -306,6 +515,75 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         if (!isAllocator[msg.sender] && msg.sender != curator && msg.sender != owner) {
             revert NotAllocator();
         }
+        _;
+    }
+
+    /// @dev CS-3 ruling C5: `repayUserDebt` burns a user's shares and sends CDT
+    ///      to `msg.sender`, so the caller gate is the sharp edge of this whole
+    ///      change (HP-A19). OWNER RULING 2026-09-07 removed the stored address
+    ///      and its setter entirely: the gate READS LIVE from the Cdp. It cannot
+    ///      be mis-typed, it cannot drift if the Cdp re-wires, and there is no
+    ///      "wire the LE after the Cdp" ordering to get wrong. `cdpContract`
+    ///      unset ⇒ resolves to `address(0)` ⇒ every call reverts (fail-safe).
+    modifier onlyLiquidationEngine() {
+        if (msg.sender != _liquidationEngine()) revert NotLiquidationEngine();
+        _;
+    }
+
+    /// @notice The ONLY address permitted to call `repayUserDebt`, derived live
+    ///         from `Cdp.liquidationEngine()`. Public so a deploy-conformance
+    ///         `require` can prove the derivation end to end rather than
+    ///         trusting a stored copy.
+    function liquidationEngine() public view returns (address) {
+        return _liquidationEngine();
+    }
+
+    function _liquidationEngine() internal view returns (address) {
+        address cdpAddr = cdpContract;
+        // Code-less guard: Solidity's extcodesize precheck on a value-returning
+        // call to a code-less address reverts HERE, where nothing can catch it.
+        if (cdpAddr == address(0) || cdpAddr.code.length == 0) return address(0);
+        try ICdpLiquidationEngine(cdpAddr).liquidationEngine{gas: EXT_VIEW_GAS}() returns (
+            address le
+        ) {
+            return le;
+        } catch {
+            return address(0); // unreadable Cdp ⇒ un-recallable, never open
+        }
+    }
+
+    /// @dev R4 coverage auto-poke. Settles the owner's covered interest window
+    ///      at the CURRENT (pre-withdraw) coverage before the withdraw shrinks
+    ///      it. `Cdp._accruePosition` clamps with
+    ///      `cov = min(covNow, p.coveredAtLastAccrual)` (Cdp.sol:4140), so a
+    ///      coverage drop mid-window retro-charges the ENTIRE window at the
+    ///      reduced figure; poking first settles the window at the real
+    ///      coverage.
+    ///
+    ///      Why it must run OUTSIDE `nonReentrant`: `coverageOf` returns 0 while
+    ///      this vault's guard is entered (read-only-reentrancy charge-side
+    ///      fallback, see `coverageOf` below). A poke fired from inside the
+    ///      guard would therefore report ZERO coverage and stamp
+    ///      `coveredAtLastAccrual = 0` — strictly WORSE than doing nothing.
+    ///      On CuratorVault the guard sits on the INTERNAL `_deposit`/`_withdraw`
+    ///      overrides, not on the public entrypoints, so this modifier is
+    ///      declared on the PUBLIC `withdraw`/`redeem` overrides (which then call
+    ///      `super`) rather than alongside `nonReentrant`. Deposits are not
+    ///      poked: they never shrink coverage.
+    ///
+    ///      Reentrancy: safe. The callee is `cdpContract`, wired set-once by the
+    ///      owner (never user-supplied), and `Cdp.accrue` is itself
+    ///      `nonReentrant`. Everything reachable from it is either a `view`
+    ///      (STATICCALL — factory `canonicalVenue`, venue `coverageOf`,
+    ///      SystemDiscounts, Oracle: cannot write state, cannot move tokens) or
+    ///      the single non-view `Debt.recordAccruedInterest`, which is `onlyCdp`
+    ///      and makes no further external calls. No path re-enters this vault
+    ///      mutably. And because the poke is the FIRST statement of the call, no
+    ///      vault state has been read or cached yet, so even a hypothetical
+    ///      re-entry has no stale value to exploit — every read below happens
+    ///      afterwards, under the guard.
+    modifier pokeCoverageAccrual(address owner_) {
+        _pokeCoverageAccrual(owner_);
         _;
     }
 
@@ -395,13 +673,19 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     ///         idle and the CDT buffer (peg-book 1:1). A wrapper whose view
     ///         reverts contributes 0 (conservative — never over-states).
     function totalAssets() public view override(ERC4626) returns (uint256) {
-        uint256 sum = idleLedger + cdtBufferLedger;
+        return idleLedger + cdtBufferLedger + _venueTotal();
+    }
+
+    /// @dev F3: the COMPLETE `Σ withdrawQueue` valuation, unbounded by design —
+    ///      this is the money path and must stay exact. `_refreshVenueTotal`
+    ///      caches it for `coverageOf`'s conservative degrade.
+    function _venueTotal() internal view returns (uint256 sum) {
         uint256 len = withdrawQueue.length;
         for (uint256 i = 0; i < len; i++) {
             sum += _venueAssets(withdrawQueue[i]);
         }
-        return sum;
     }
+
 
     // =================================================================
     // Deposit / withdraw with queue walks + ledger accounting
@@ -418,6 +702,9 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         super._deposit(caller, receiver, assets, shares);
         idleLedger += assets;
         lastSettledAssets += assets;
+        // CS-1 cost basis (receiver == caller is enforced above, so this is the
+        // depositor's own basis and never a third party's).
+        depositPrincipal[receiver] += assets;
         _supplyToQueue(assets);
         _checkHeldLedgers();
         _syncAum();
@@ -434,10 +721,16 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         uint256 shares
     ) internal override nonReentrant {
         if (receiver != caller || owner_ != caller) revert ReceiverMustBeSender();
+        // CS-1: the pro-rata basis must be read BEFORE `super._withdraw` burns.
+        uint256 sharesBefore = balanceOf(owner_);
         _pullForWithdraw(assets);
         super._withdraw(caller, receiver, owner_, assets, shares);
         idleLedger -= assets;
         lastSettledAssets = _zeroFloorSub(lastSettledAssets, assets);
+        // CS-1 cost basis: an exit consumes principal in proportion to the
+        // SHARES it burns, never to the assets it received. See
+        // `_debitPrincipalProRata`.
+        _debitPrincipalProRata(owner_, shares, sharesBefore);
         // Owner ruling (overrides the v1 "below-target top-up not done" note):
         // a withdrawal that drops instant liquidity below the buffer target
         // replenishes it in the SAME tx — no crank. Best-effort, never reverts.
@@ -456,7 +749,14 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         uint256 targetAbs = totalAssets().mulDiv(bufferTargetWad, WAD);
         uint256 buffered = idleLedger + cdtBufferLedger;
         if (buffered >= targetAbs) return;
-        uint256 need = targetAbs - buffered;
+        _drainQueueInto(targetAbs - buffered);
+    }
+
+    /// @dev EIP-170: the single head→tail withdrawQueue drain shared verbatim by
+    ///      `_refillBuffer` and `_pullForWithdraw` (the two loops were
+    ///      byte-identical). Best-effort — `_withdrawFromVenue` try/catches each
+    ///      venue — and credits `idleLedger` by exactly what arrived.
+    function _drainQueueInto(uint256 need) private {
         uint256 len = withdrawQueue.length;
         for (uint256 i = 0; i < len && need > 0; i++) {
             uint256 got = _withdrawFromVenue(withdrawQueue[i], need);
@@ -493,6 +793,30 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         uint256 claim = convertToAssets(bal);
         if (claim <= maxA) return bal;
         return convertToShares(maxA);
+    }
+
+    /// @dev R4 poke placement. The `nonReentrant` guard lives on the INTERNAL
+    ///      `_withdraw` override, so these two thin public wrappers are the only
+    ///      place the poke can run BEFORE the guard is entered. See the
+    ///      `pokeCoverageAccrual` modifier for why an in-guard poke would be
+    ///      strictly worse than no poke at all. `deposit`/`mint` are NOT poked:
+    ///      a deposit only ever grows coverage.
+    function withdraw(uint256 assets, address receiver, address owner_)
+        public
+        override(ERC4626)
+        pokeCoverageAccrual(owner_)
+        returns (uint256)
+    {
+        return super.withdraw(assets, receiver, owner_);
+    }
+
+    function redeem(uint256 shares, address receiver, address owner_)
+        public
+        override(ERC4626)
+        pokeCoverageAccrual(owner_)
+        returns (uint256)
+    {
+        return super.redeem(shares, receiver, owner_);
     }
 
     // =================================================================
@@ -1000,10 +1324,495 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
         emit BufferTargetSet(newTargetWad);
     }
 
+    /// @notice CS-3 ruling C5a — wire the Cdp. Owner-only, SET-ONCE: there is
+    ///         no re-wire path, no owner drain path and no post-renounce mover.
+    ///         Precedent `Cdp.setDeploymentVaultFactory` (Cdp.sol:1057-1063).
+    /// @dev    OWNER RULING 2026-09-07 made this the SINGLE wire carrying BOTH
+    ///         roles. The companion `setLiquidationEngine(address)` is DELETED:
+    ///         `repayUserDebt` BURNS A USER'S SHARES and sends CDT to
+    ///         `msg.sender`, so any setter that ACCEPTS an engine address is an
+    ///         operator-error surface on the only principal-theft primitive in
+    ///         this change (HP-A19). Removing the parameter removes the error
+    ///         class rather than mitigating it — the gate now derives the
+    ///         engine live from `Cdp.liquidationEngine()` and follows a Cdp
+    ///         re-wire automatically, where a stored copy would silently
+    ///         authorize a stale address.
+    ///
+    ///         The poke role stays weak: it is only ever reached through a
+    ///         gas-capped `try/catch`, so a wrong Cdp costs a wasted stipend and
+    ///         a missed window settle — which charges MORE interest, not less.
+    ///         Unset ⇒ the poke short-circuits AND the recall gate closes.
+    function setCdpContract(address cdp) external onlyOwner {
+        if (cdp == address(0)) revert ZeroAddress();
+        if (cdpContract != address(0)) revert CdpContractAlreadyWired();
+        cdpContract = cdp;
+        emit CdpContractSet(cdp);
+    }
+
+
+    // =================================================================
+    // CS-3 containment: carry coverage + LE recall
+    // (ported from DeploymentVaultBase — docs/CS3-CONTAINMENT-DESIGN.md §7)
+    // =================================================================
+
+    /// @inheritdoc IDeployableVenue
+    /// @notice CDT deliverable for `user` right now through the FULL conversion
+    ///         path. Port of `DeploymentVaultBase.sol:488-493`, made
+    ///         GAS-DEGRADING for the curator-vault fan-out (see below). Returns
+    ///         0 (the LE's legitimate-skip path, never a ban) under read-only
+    ///         reentrancy. Also the value `Cdp.registerDeploymentVenue` STEP 4
+    ///         probes (Cdp.sol:2675-2679) and rejects on zero-or-revert.
+    ///
+    /// @dev GAS ASYMMETRY — the reason the liquidity walk below is bounded
+    ///      rather than a plain loop. The DV answers this view over ONE venue; a
+    ///      CuratorVault answers it over up to `MAX_QUEUE_LENGTH` wrappers. The
+    ///      `LiquidationEngine._step1_5_venueRecall` probe allots only
+    ///      `Cdp.VENUE_VIEW_GAS_LIMIT` (150k) and BANS the venue globally if
+    ///      this view reverts or out-of-gases — and a ban RELEASES the coverage
+    ///      stamp (Cdp.sol:2901-2905). Weigh the two failure modes:
+    ///
+    ///        under-statement  ⇒ the LE recalls less than it could this round.
+    ///                           Bounded, recoverable, and the LE balance-delta
+    ///                           measures what it actually receives anyway, so
+    ///                           the number was never trusted.
+    ///        out-of-gas       ⇒ global venue ban + released coverage stamp.
+    ///                           Unbounded and NOT self-healing.
+    ///
+    ///      Those are wildly asymmetric, so this view ALWAYS prefers the
+    ///      under-statement: `_liquidCdtBounded` checks `gasleft()` against
+    ///      `VENUE_PROBE_GAS_FLOOR` before entering another probe and `break`s
+    ///      early, and a partial sum is a valid conservative LOWER BOUND.
+    ///
+    /// @dev F3 (OWNER RULING 2026-09-07) — THE PER-USER TERM IS THE FLOW LEDGER,
+    ///      NOT A POOLED CLAIM. This used to be
+    ///      `min(_boundedClaim(shares), _liquidCdtBounded())`, i.e. a SECOND
+    ///      gas-bounded `withdrawQueue` walk on top of the liquidity walk. Both
+    ///      the claim walk and its `_boundedClaim` helper are DELETED with the
+    ///      same ruling that made `coverageOf` a flow ledger (see below), and the
+    ///      per-user bound is now `depositPrincipal[user]` — one SLOAD.
+    ///
+    ///      Why that is the right bound HERE, and not merely the cheap one. This
+    ///      view is a PROBE, never an authority: `repayUserDebt` STEP 0
+    ///      recomputes the true pooled claim from a fresh `totalAssets()` and
+    ///      caps the ask at `min(amount, claim)` itself, and the LE measures its
+    ///      own balance delta. So the only hard requirements are (i) NONZERO for
+    ///      a genuine depositor, because `Cdp.registerDeploymentVenue` STEP 4
+    ///      rejects zero-or-revert (Cdp.sol:2675-2679), and (ii) never revert,
+    ///      never OOG. `depositPrincipal` satisfies both and keeps STEP 4's
+    ///      PER-CALLER meaning intact — it is nonzero exactly for an address that
+    ///      deposited and has not fully exited. Direction of error: after gains
+    ///      it UNDER-states (the safe side named above); after losses it
+    ///      over-states, which costs nothing because STEP 0 re-caps at the real
+    ///      claim before a single token moves.
+    function retrievableCdt(address user) public view override returns (uint256) {
+        if (_reentrancyGuardEntered()) return 0;
+        uint256 principal = depositPrincipal[user];
+        if (principal == 0) return 0;
+        uint256 liquid = _liquidCdtBounded();
+        return principal < liquid ? principal : liquid;
+    }
+
+    /// @inheritdoc ICarryCoverage
+    /// @notice CS-1 coverage surface (docs/CARRY-SPINE-DESIGN.md §2, lifted one
+    ///         layer by T15): the CDT-value (peg-book 1:1 — the deposit-asset
+    ///         amount IS the CDT value on a paired instance) of `user`'s
+    ///         DEPLOYED PRINCIPAL. **It is now exactly `depositPrincipal[user]`:
+    ///         a pure flow ledger, one SLOAD, no venue reads, no `totalAssets`
+    ///         walk, no external call of any kind.**
+    ///
+    /// @dev OWNER RULING 2026-09-07 (F3), and the measurement that decided it.
+    ///
+    ///      This used to be `min(_boundedClaim(shares), depositPrincipal[user])`
+    ///      — a pooled MARK capped by the cost basis. The mark was deleted, and
+    ///      NOT because it was too expensive. `test/CS3CoverageGas.t.sol`
+    ///      measured the walk cold, through an external staticcall, over real
+    ///      `DeploymentVault4626` venues:
+    ///
+    ///        queue len   1        3         4         5         10
+    ///        cold gas    46,553   111,221   143,555   175,889   337,560
+    ///        completes
+    ///        under 150k? yes      yes       NO        NO        NO
+    ///
+    ///      The second row is the finding. The walk is gas-FLOORED, so under
+    ///      `Cdp.VENUE_VIEW_GAS_LIMIT` it does not out-of-gas — it `break`s at
+    ///      `VENUE_PROBE_GAS_FLOOR` and falls back to a cached venue total. Past
+    ///      THREE real venues it therefore stopped pricing venues at all and
+    ///      returned a stale figure, while still presenting as an authoritative
+    ///      mark. Demonstrated directly: a real 500e18 venue loss taken AFTER
+    ///      the cache was stamped read back through a 150k stipend as the FULL
+    ///      principal, i.e. the degrade hid precisely the loss the mark existed
+    ///      to detect. The owner is not capping queue length (a venue skip-list
+    ///      is going in instead), so the mark could not be made honest by
+    ///      bounding the fan-out. The choice was never "strong mark vs weak flow
+    ///      ledger" — it was an honest ledger versus a mark that silently
+    ///      degrades into a cache. Hence this.
+    ///
+    ///      THE ACCEPTED TRADEOFF, AND AN OPEN GAP. STATED PLAINLY, NOT PAPERED.
+    ///
+    ///      Coverage is measured from `depositPrincipal` alone. There is no
+    ///      mark, so an UNREALIZED LOSS IS INVISIBLE: a venue can halve, and as
+    ///      long as nobody exits, `coverageOf` still reports the full deposited
+    ///      principal and the borrower keeps zero-rated debt against capital
+    ///      that no longer exists. **This error lands on the FREE side** — the
+    ///      side the rest of this carry spine refuses on principle
+    ///      (Cdp.sol:4082-4084).
+    ///
+    ///      The intended compensating control is EXCLUSION-ON-REDEMPTION-FAILURE
+    ///      (board T6/T10): a vault that cannot serve a redemption loses
+    ///      `redemptionExposed` and therefore coverage eligibility, because that
+    ///      leg is one of the three in the C2 conjunction. **THAT CONTROL IS NOT
+    ///      IMPLEMENTED AS OF 2026-09-07.** Verified by grep, not assumed:
+    ///        - `redemptionExposed` has exactly ONE write site, at listing
+    ///          (`CuratorRegistry.sol:401`); every other occurrence is a read.
+    ///        - `isListed` is set true at `CuratorRegistry.sol:395` and is NEVER
+    ///          set false anywhere in `contracts/`.
+    ///        - `CuratorRegistry.slash` (`:664-697`) touches NEITHER flag. It
+    ///          debits the bond and resets the reputation ramp; that is all.
+    ///        - There is no `delist` / `unlist` / `setRedemptionExposed`
+    ///          entrypoint anywhere in `contracts/`.
+    ///      So a vault can fail every redemption forever, keep both flags, keep
+    ///      serving as a canonical coverage venue, and keep zero-rating its
+    ///      borrowers' debt. **Until T6/T10 ships, this free-side error is
+    ///      UNDETECTED.**
+    ///
+    ///      What DOES exist, neither of which closes the gap:
+    ///        - `DeploymentVaultFactory.unregisterCanonicalCoverageVault`
+    ///          (`:248`) kills the `canonicalCoverageVault` leg and therefore
+    ///          coverage at the next accrual — but it is `onlyOwner`, requires
+    ///          the owner to notice off-chain and act, and freezes permanently
+    ///          at renounce.
+    ///        - `Cdp.markVenueLiquidationFailed` (`Cdp.sol:2937`) automatically
+    ///          releases the coverage stamp — but it fires on a LIQUIDATION
+    ///          RECALL failure, not a redemption failure, and only for a
+    ///          position actually being liquidated. It is not the T6/T10
+    ///          control and does not substitute for it.
+    ///
+    ///      NOTE for whoever ships T6/T10: this contract previously carried a
+    ///      comment asserting the redemption test as a live control. It was
+    ///      wrong — the codebase documented a safety property it did not
+    ///      implement. Do not reintroduce that sentence without the write site
+    ///      to back it. Independently corroborated in
+    ///      `docs/STRESS-ACTOR-MATRIX.md:45-56` and its ruling question RQ1
+    ///      (`:540-548`, which names this very line), and in
+    ///      `docs/REDEMPTION-WAVE-FAILURE-ANALYSIS.md:32-38`. Full write-up:
+    ///      `docs/CS3-CONTAINMENT-DESIGN.md` §12.3.
+    ///
+    ///      WHAT SURVIVES. The loss is still charged the moment it is REALIZED:
+    ///      every exit path debits the basis PRO RATA BY SHARES
+    ///      (`_debitPrincipalProRata`), so a user who redeems into a halved
+    ///      vault retires the full share fraction of their principal and
+    ///      coverage falls with it. HP-38b also still holds, and more strongly
+    ///      than before: a marked-UP venue cannot mint coverage, because no mark
+    ///      is read at all.
+    ///
+    ///      Returns 0 under read-only reentrancy, unchanged — `Cdp` reads this
+    ///      at every accrual and treats any failure or zero as the CHARGE side.
+    function coverageOf(address user) public view override returns (uint256) {
+        if (_reentrancyGuardEntered()) return 0;
+        return depositPrincipal[user];
+    }
+
+    /// @dev CDT the vault could deliver right now, pool-wide. Port of
+    ///      `DeploymentVaultBase._liquidCdt` (:513-537) onto CuratorVault
+    ///      primitives: the DV's `idleLedger + _venueLiquidSafe()` (one venue)
+    ///      becomes idle + Σ withdrawQueue `maxWithdraw` (each already
+    ///      try/catch-degraded to 0), plus the CDT buffer on a CDT instance —
+    ///      exactly the DV's two cases.
+    ///
+    ///      GAS-BOUNDED, private, and used ONLY by `retrievableCdt` (see the
+    ///      asymmetry note there). It deliberately does NOT call
+    ///      `_instantLiquidity()`, which is on the redemption/withdraw path and
+    ///      must stay exact: the early-exit lives here instead. Two floors:
+    ///        - `VENUE_PROBE_GAS_FLOOR` before each venue probe. A wrapper's
+    ///          `maxWithdraw` can itself cascade into ITS venue view, so one
+    ///          probe is the expensive unit and the floor is sized to cover a
+    ///          worst-case probe PLUS the Transmuter tail below.
+    ///        - `TRANSMUTER_TAIL_GAS_FLOOR` before the four Transmuter reads on
+    ///          a paired instance. Falling below it returns `cdtBufferLedger`
+    ///          alone — the already-converted CDT is deliverable with no
+    ///          external call at all, so it is the free conservative floor.
+    function _liquidCdtBounded() private view returns (uint256) {
+        uint256 depositTokenLiquid = idleLedger;
+        if (_isCdtVault()) depositTokenLiquid += cdtBufferLedger;
+        uint256 len = withdrawQueue.length;
+        for (uint256 i = 0; i < len; i++) {
+            if (gasleft() < VENUE_PROBE_GAS_FLOOR) break;
+            depositTokenLiquid += _venueMaxWithdraw(withdrawQueue[i]);
+        }
+        if (_isCdtVault()) {
+            // asset() == cdt: no conversion path, buffer already folded in.
+            return depositTokenLiquid;
+        }
+        if (gasleft() < TRANSMUTER_TAIL_GAS_FLOOR) return cdtBufferLedger;
+        // Paired-asset instance: conversion capped by the Transmuter's LIVE
+        // bounds — mirror transmute STEP 2b (LP floor) + STEP 4 (escrow-only,
+        // post-P-19), then haircut by the max usage fee (conservative: never
+        // over-promise the LE). The `drawTracker` address IS the Transmuter.
+        ITransmuterLiquidityView tr = ITransmuterLiquidityView(address(drawTracker));
+        uint256 lpDeposited = tr.cumulativePairedDeposited();
+        uint256 lpSwapped = tr.cumulativePairedSwappedIn();
+        uint256 lpFloorRoom = lpDeposited > lpSwapped ? lpDeposited - lpSwapped : 0;
+        uint256 convertible =
+            depositTokenLiquid < lpFloorRoom ? depositTokenLiquid : lpFloorRoom;
+        uint256 netCdt = convertible
+            - convertible.mulDiv(
+                MembraneConstants.MAX_USAGE_FEE, MembraneConstants.DECIMAL_FRACTIONAL
+            );
+        uint256 trCdtBal = cdt.balanceOf(address(drawTracker));
+        uint256 escrow = tr.seniorRefillEscrow();
+        uint256 trInstant = trCdtBal > escrow ? trCdtBal - escrow : 0;
+        if (netCdt > trInstant) netCdt = trInstant;
+        return cdtBufferLedger + netCdt;
+    }
+
+    /// @inheritdoc IDeployableVenue
+    /// @notice LE-only recall (port of `DeploymentVaultBase.repayUserDebt`,
+    ///         :546-633): best-effort, revert-free, swap-free (Transmuter
+    ///         conversion only), balance-delta measured everywhere. The LE
+    ///         measures its own delta and does not trust the return value.
+    // REENTRANCY: guarded DESPITE onlyLiquidationEngine — this function calls
+    // untrusted external code (venue wrappers, transmuter) mid-body, and the LE
+    // invokes it via gas-metered try/catch, so a guard revert degrades to a
+    // venue ban, never a cascade deadlock (Phase N.0 carve-out inapplicable).
+    function repayUserDebt(address user, uint256 amount)
+        external
+        override
+        onlyLiquidationEngine
+        nonReentrant
+        returns (uint256 sent)
+    {
+        // [STEP 0 — F2: the ONE AND ONLY `withdrawQueue` walk on the mandatory
+        //          path, taken HERE, before any mutation, while the LE's whole
+        //          500k `VENUE_CALL_GAS_LIMIT` is still available. `taPre` then
+        //          serves BOTH consumers: the claim cap below and the burn basis
+        //          in STEP 3. The pre-fix code walked the queue twice, late —
+        //          once via `convertToAssets` here and once via `_venueTotal()`
+        //          in the tail — after `_pullForWithdraw` and the Transmuter
+        //          conversion had already burned most of the frame, protected by
+        //          a reserve constant ported from a ONE-venue DeploymentVault.
+        //
+        //          `claim` is `ERC4626._convertToAssets(shares, Floor)` written
+        //          out term for term (OZ ERC4626.sol: `shares.mulDiv(
+        //          totalAssets() + 1, totalSupply() + 10 ** _decimalsOffset(),
+        //          rounding)`) over the already-taken `taPre`, so it is
+        //          bit-identical to `convertToAssets(balanceOf(user))` and costs
+        //          no second walk.
+        //
+        //          The ask is capped at the user's OWN pooled claim, so a recall
+        //          can never reach another depositor's shares (HP-A19
+        //          structural mitigation).]
+        uint256 taPre = totalAssets();
+        uint256 supply = totalSupply();
+        uint256 sharesBefore = balanceOf(user);
+        uint256 claim = sharesBefore.mulDiv(
+            taPre + 1, supply + 10 ** _decimalsOffset(), Math.Rounding.Floor
+        );
+        uint256 target = amount < claim ? amount : claim;
+        // `target > 0` already implies `taPre > 0` (a zero-asset vault floors
+        // every claim to 0 under the virtual-share offset); the explicit guard
+        // is here because a division-by-zero revert on this path is not a
+        // failed recall, it is a global venue ban plus a deleted coverage stamp.
+        if (target == 0 || taPre == 0) return 0;
+
+        // [STEP 1: serve from the pre-converted CDT buffer.]
+        uint256 fromBuffer = target < cdtBufferLedger ? target : cdtBufferLedger;
+        uint256 valueSpent = fromBuffer; // deposit-token-equivalent burned from the pool
+
+        // [STEP 2: gather deposit token (idle first, then the withdrawQueue)
+        //          and convert if this is a paired-asset instance.]
+        uint256 stillNeeded = target - fromBuffer;
+        uint256 cdtFromConversion = 0;
+        if (stillNeeded > 0) {
+            if (idleLedger < stillNeeded && gasleft() > REPAY_RESERVE_GAS) {
+                // Queue walk with reserve gas. `_pullForWithdraw` already
+                // try/catches each venue so no venue revert bubbles, but the
+                // gas cap is still load-bearing: an OOG inside a child call
+                // burns 63/64 of the remaining gas, and without the external
+                // shim there would be nothing left to burn shares and deliver.
+                try this.extRecallPull{gas: gasleft() - REPAY_RESERVE_GAS}(stillNeeded) {} catch {}
+            }
+            uint256 gathered = stillNeeded < idleLedger ? stillNeeded : idleLedger;
+            if (_isCdtVault()) {
+                // asset() == cdt: the gathered deposit token IS CDT, no
+                // conversion path and no usage fee.
+                idleLedger -= gathered;
+                cdtFromConversion = gathered;
+                valueSpent += gathered;
+            } else if (gathered > 0) {
+                // Transmuter conversion (permissionless paired→CDT direction),
+                // the SAME path `settleProtocolPayment` uses. The
+                // `retrievableCdt` read in this same tx already reflected the
+                // live bound, but clamp defensively via try/catch.
+                idleLedger -= gathered;
+                uint256 preCdt = cdt.balanceOf(address(this));
+                IERC20 a = IERC20(asset());
+                a.forceApprove(address(drawTracker), gathered);
+                try ITransmuteSwap(address(drawTracker)).transmute(false, gathered, address(this)) {
+                    cdtFromConversion = cdt.balanceOf(address(this)) - preCdt;
+                    valueSpent += gathered;
+                    a.forceApprove(address(drawTracker), 0);
+                } catch {
+                    // Conversion refused: zero the approval, restore the
+                    // ledger, serve buffer only.
+                    a.forceApprove(address(drawTracker), 0);
+                    idleLedger += gathered;
+                }
+            }
+        }
+
+        sent = fromBuffer + cdtFromConversion;
+        if (sent == 0) return 0;
+
+        // [STEP 3: burn the user's shares for the VALUE consumed (buffer at 1:1
+        //          + deposit token spent — the conversion fee is the liquidated
+        //          user's cost), rounding UP, capped at balance.]
+        cdtBufferLedger -= fromBuffer;
+        // F2: no queue walk here. `taPre` from STEP 0 IS the pre-deduction
+        // basis, so the old `idleLedger + cdtBufferLedger + _venueTotal() +
+        // valueSpent` reconstruction is DELETED rather than re-derived — and it
+        // was never exactly equal to `taPre` anyway, because a `_pullForWithdraw`
+        // that loses value to venue exit slippage makes the reconstruction read
+        // LOW, which inflates `burn`.
+        uint256 burn = valueSpent.mulDiv(supply, taPre, Math.Rounding.Ceil);
+        if (burn > sharesBefore) burn = sharesBefore;
+        _burn(user, burn);
+
+        // [STEP 3b — R3.]
+        // CS-1: an LE recall DOES consume the user's principal, and it consumes
+        // it PRO RATA BY THE SHARES JUST BURNED — the same rule every other exit
+        // path uses (see `_debitPrincipalProRata`). R3 survives the change and
+        // is now structural rather than a choice of subtrahend: the burn basis
+        // is the PRE-FEE `valueSpent`, so a paired-asset instance's Transmuter
+        // usage fee is charged to the liquidated user through the share count,
+        // and the principal debit follows that share count exactly. Debiting the
+        // post-fee `sent` would have left principal inflated by the fee — free
+        // coverage — and debiting `valueSpent` directly would have been the
+        // subtract-by-assets defect. Cost basis and share ledger stay consistent
+        // by construction, and a full burn (`burn == sharesBefore`) zeroes the
+        // principal exactly.
+        _debitPrincipalProRata(user, burn, sharesBefore);
+
+        // CuratorVault-only (no DV analogue — the DV has no profit baseline):
+        // a recall is economically a withdrawal, not a curator loss, so lower
+        // the HP-30 gain baseline by exactly what left the vault. Same
+        // treatment `_withdraw` gives an ordinary exit; without it the next
+        // `settleProtocolPayment` would read `gain == 0` until the vault
+        // re-earned the recalled principal and the protocol leg would be
+        // silently under-collected.
+        lastSettledAssets = _zeroFloorSub(lastSettledAssets, valueSpent);
+
+        // [STEP 4: deliver CDT to the LE (msg.sender), which balance-delta
+        //          measures on its side. CDT is protocol-minted, hook-free.]
+        cdt.safeTransfer(msg.sender, sent);
+        emit RecallServed(user, amount, sent);
+        _checkHeldLedgers();
+
+        // [STEP 5 — F1 TOURNIQUET (see `AUM_SYNC_GAS`). Best-effort AUM report.
+        //          Everywhere else this call is mandatory; here it must never
+        //          be able to fail a recall whose body has already SUCCEEDED,
+        //          because a failed `repayUserDebt` is a global venue ban plus
+        //          a deleted coverage stamp. Root cause is the self-reported
+        //          AUM push itself, which board ruling T3 deletes — this cap is
+        //          holding the line until the AUM-ledger lane removes
+        //          `_syncAum` entirely, not a design to preserve.
+        //
+        //          F2: this is now the ONLY `withdrawQueue` walk left in the
+        //          function besides STEP 0's, and it is entirely inside the
+        //          gas-capped, try/caught, contractually-OPTIONAL shim — so it
+        //          is NOT covered by `REPAY_RESERVE_GAS` and cannot OOG the
+        //          mandatory tail, which has already completed above.]
+        if (gasleft() > AUM_SYNC_GAS) {
+            try this.extSyncAum{gas: AUM_SYNC_GAS}() {} catch {}
+        }
+        // [/STEP 5]
+    }
+
+    /// @dev External self-call shim so the withdrawQueue walk can be gas-capped
+    ///      inside `repayUserDebt` (port of
+    ///      `DeploymentVaultBase.extRecallVenueWithdraw`, :637-641).
+    ///      `_pullForWithdraw` credits `idleLedger` itself; on revert the whole
+    ///      shim's state changes roll back and the recall serves buffer only.
+    function extRecallPull(uint256 amount) external {
+        if (msg.sender != address(this)) revert OnlySelf();
+        _pullForWithdraw(amount);
+    }
 
     // =================================================================
     // Internal helpers
     // =================================================================
+
+    /// @dev CS-1 cost-basis debit on an EXIT. PURE PRO-RATA BY SHARES, rounded
+    ///      UP. Replaces the ported `_reducePrincipal(user, assets)`
+    ///      subtract-by-ASSETS shape (`DeploymentVaultBase.sol:1078-1081`),
+    ///      which is a live defect one layer up.
+    ///
+    ///      WHY SUBTRACT-BY-ASSETS IS WRONG. A CuratorVault share price moves;
+    ///      the DeploymentVault's cost basis was written when assets and shares
+    ///      were interchangeable. Under a LOSS an exit returns fewer assets than
+    ///      the fraction of principal it retires, so debiting the assets figure
+    ///      leaves principal high — the FREE side. Deposit 100 (principal 100,
+    ///      shares 100), the vault halves, redeem all 100 shares for 50 assets:
+    ///      subtract-by-assets leaves `depositPrincipal == 50` on an EMPTIED
+    ///      position, i.e. residual coverage backed by nothing.
+    ///
+    ///      WHY NOT `min(assets, proRata)`. That is the same defect wearing a
+    ///      cap (see the sibling lane's `CuratorAllocator.sol:318`): under loss
+    ///      the `min` selects the ASSETS term, so principal-per-share ratchets
+    ///      UPWARD without bound across repeated loss-exits (1.0 -> 1.5 -> 2.5).
+    ///      There is no `min` against an assets term here, by design.
+    ///
+    ///      TWO PROPERTIES THIS GUARANTEES:
+    ///        1. `sharesBurned == sharesBefore` (full exit) debits EXACTLY
+    ///           `principal`, so an emptied position always lands on 0 — no
+    ///           residue. The explicit branch makes that structural rather than
+    ///           a consequence of `Ceil` arithmetic.
+    ///        2. Rounding is `Ceil`, so principal errs LOW and many small exits
+    ///           drain it slightly FAST. That is the CHARGE side. `Floor` would
+    ///           leave principal high, which is the free side this codebase
+    ///           refuses.
+    function _debitPrincipalProRata(address user, uint256 sharesBurned, uint256 sharesBefore)
+        internal
+    {
+        if (sharesBurned == 0 || sharesBefore == 0) return;
+        uint256 principal = depositPrincipal[user];
+        if (principal == 0) return;
+        if (sharesBurned >= sharesBefore) {
+            depositPrincipal[user] = 0;
+            return;
+        }
+        uint256 debit = principal.mulDiv(sharesBurned, sharesBefore, Math.Rounding.Ceil);
+        depositPrincipal[user] = debit < principal ? principal - debit : 0;
+    }
+
+    /// @dev R4: settle `owner_`'s covered-interest window at the pre-withdraw
+    ///      coverage, automatically and for free. Port of
+    ///      `DeploymentVaultBase._pokeCoverageAccrual` (:1061-1076).
+    ///
+    ///      BEST-EFFORT ONLY. Every failure mode degrades to exactly today's
+    ///      behavior (the charge side), never to a blocked withdrawal:
+    ///        - `cdpContract` unset or code-less (unit fixtures stub it with an
+    ///          EOA): skipped up front. Required — Solidity's extcodesize
+    ///          precheck on a value-returning call to a code-less address
+    ///          reverts in THIS contract, where `try/catch` cannot catch it.
+    ///        - not stamped for this vault (`positionId == 0`): skipped, so a
+    ///          non-participant pays no extra gas.
+    ///        - stamp read reverts / accrue reverts / accrue OOGs: swallowed.
+    function _pokeCoverageAccrual(address owner_) internal {
+        address cdpAddr = cdpContract;
+        if (cdpAddr == address(0) || cdpAddr.code.length == 0) return;
+        uint256 positionId;
+        try ICdpAccruePoke(cdpAddr).venueCoverageClaimedBy{gas: EXT_VIEW_GAS}(
+            owner_, address(this)
+        ) returns (uint256 id) {
+            positionId = id;
+        } catch {
+            return;
+        }
+        if (positionId == 0) return;
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = positionId;
+        try ICdpAccruePoke(cdpAddr).accrue{gas: ACCRUE_POKE_GAS}(owner_, ids) {} catch {}
+    }
 
     function _isCdtVault() internal view returns (bool) {
         return asset() == address(cdt);
@@ -1019,10 +1828,34 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     ///      (`LqBidderVault.syncAum` precedent). The registry is trusted +
     ///      immutable and `setAum` performs no callback into this vault, so the
     ///      call is safe inside a `nonReentrant` money path.
+    ///
+    ///      PENDING DELETION (board ruling T3 — "AUM must be protocol-tracked,
+    ///      never self-reported"). This whole push is the shape T3 removes; the
+    ///      AUM-ledger lane owns its deletion. Call sites today: `_deposit`,
+    ///      `_withdraw`, `settleProtocolPayment`, and the tourniqueted
+    ///      best-effort one at the tail of `repayUserDebt`.
+    ///
+    ///      F3 (2026-09-07): the `lastVenueTotal` last-known-good cache this
+    ///      used to refresh is DELETED with the `coverageOf` mark it existed to
+    ///      degrade to. Nothing reads it any more, so the split into
+    ///      `_reportAum(venueSum)` had no remaining purpose and is folded back
+    ///      in — one function, one walk, one SSTORE fewer on every money path.
     function _syncAum() internal {
         if (registry.isListed(address(this))) {
-            ICuratorRegistrySetAum(address(registry)).setAum(totalAssets());
+            ICuratorRegistrySetAum(address(registry)).setAum(
+                idleLedger + cdtBufferLedger + _venueTotal()
+            );
         }
+    }
+
+    /// @dev F1: external self-call shim so the recall tail can fire the AUM
+    ///      report gas-capped and try/caught. The report is contractually
+    ///      OPTIONAL there; everywhere else it is mandatory and uncapped. F2:
+    ///      the queue walk lives INSIDE the shim, so the recall's mandatory tail
+    ///      is constant-cost and this walk is charged to the optional budget.
+    function extSyncAum() external {
+        if (msg.sender != address(this)) revert OnlySelf();
+        _syncAum();
     }
 
     /// @dev Walk supplyQueue depositing min(headroom, remaining) into each
@@ -1050,13 +1883,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault {
     ///      the withdrawQueue (best-effort, try/catch skip).
     function _pullForWithdraw(uint256 assets) internal {
         if (idleLedger >= assets) return;
-        uint256 need = assets - idleLedger;
-        uint256 len = withdrawQueue.length;
-        for (uint256 i = 0; i < len && need > 0; i++) {
-            uint256 got = _withdrawFromVenue(withdrawQueue[i], need);
-            idleLedger += got;
-            need = got >= need ? 0 : need - got;
-        }
+        _drainQueueInto(assets - idleLedger);
     }
 
     /// @dev Position value in `venue`, deposit-asset units. Conservative 0 on

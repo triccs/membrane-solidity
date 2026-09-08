@@ -607,3 +607,43 @@ parity audits MUST NOT flag any of them as drift from `membrane-core`.
   01-credit-core.md §2.A.12/§3.F/§7.9, 04-infrastructure.md §5.1, 00-protocol-architecture.md §10.7.
   A proposal to make coverage bind on ANY non-allowlisted or non-principal-capped basis must arrive
   as a fresh design review, not a "fix".
+
+## CS-3 containment: the DeploymentVault carry surface is DEAD SURFACE (2026-09-07)
+
+**Protocol-owner ruling 2026-09-07, verbatim:** *"We are containing DVs in CVs so we don't need
+the LE to be able to see them anymore."*
+
+Under CS-3 containment a borrower never holds a `DeploymentVault` position directly. They deposit
+into a listed, `redemptionExposed` `CuratorVault`, which holds DeploymentVaults as ordinary
+ERC-4626 venue positions through `venueCap`/`supplyQueue`. Borrower capital reaches the
+LiquidationEngine *through* the CuratorVault, which pulls from its DV venues as an LP.
+`Cdp.registerDeploymentVenue` therefore hard-reverts `VenueNotCoverageEligible` for anything that
+is not a canonical listed exposed CuratorVault, and `registerDeploymentVenue` is the ONLY writer of
+`p.deployedTo[]`.
+
+**Consequence — these are now unreachable in production and MUST NOT be reported as defects:**
+
+| Symbol | Why it is dead |
+|---|---|
+| `DeploymentVaultBase.depositPrincipal` (`:152`) | only consumed by the DV's own `coverageOf` |
+| `DeploymentVaultBase.coverageOf` (`:506-511`) | `Cdp._positionCoverage` can only reach a registered venue, and a DV can no longer be registered |
+| `DeploymentVaultBase.repayUserDebt` (`:546-633`) | the LE walks `p.deployedTo[]`, which now contains only CuratorVaults |
+| `DeploymentVaultBase.pokeCoverageAccrual` / `_pokeCoverageAccrual` (`:185-211`, `:1061-1076`) | reads `venueCoverageClaimedBy[owner][dv]`, which can never be nonzero, so it short-circuits at `positionId == 0` |
+| `DeploymentVaultBase._reducePrincipal` (`:1078-1081`) | only called from the above |
+
+**The code is deliberately NOT deleted.** It is audited, tested, and the exact surface a future
+"DV curation as a shared vault" feature would re-activate (that feature is DEFERRED by board ruling
+T15, not cancelled). Deleting it would have to be re-derived later.
+
+→ **Parity audits and security passes must not flag this surface as drift, dead code, or an
+unreachable-code defect.** Verify the containment gate is still in place before rating anything on
+it — if `Cdp.registerDeploymentVenue`'s STEP 4b gate is ever relaxed, every one of these becomes
+live again and its findings re-open (rule N7).
+
+**Known live defect within the dead surface, recorded rather than fixed:** `_reducePrincipal` is
+called with ASSETS (`:424`, `:445`, `:626`), not shares, so under a venue loss principal-per-share
+ratchets upward. The CuratorVault layer fixed this with pure pro-rata rounded Ceil; the DV layer was
+left as-is *because* it is unreachable. If this surface is ever re-activated, fix that first.
+
+Canonical source: `docs/CS3-CONTAINMENT-DESIGN.md` §3 (ruling C1, and the reversed-then-restored
+correction block), §7 (ruling C5).

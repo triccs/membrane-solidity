@@ -29,6 +29,16 @@ anything not `registry.redemptionExposed(...)`
 a direct DV depositor. Zero-rating that capital is zero-rating something the
 protocol cannot test — which is the whole fake-venue class CS-3 exists to close.
 
+> **Scope of this claim (added 2026-09-07, read §12.3 before relying on it).**
+> This is a statement about REACHABILITY: capital behind a listed,
+> `redemptionExposed` vault is *in principle* addressable by a redemption walk,
+> and capital in a bare DeploymentVault is not. That predicate is real and
+> enforced. It is **not** a claim that a FAILED walk has consequences —
+> exclusion-on-redemption-failure (T6/T10) is not implemented, `isListed` is
+> never cleared and `slash` does not touch `redemptionExposed`. So the venue is
+> *testable* but is not currently *tested*. Do not read §1 as a solvency
+> guarantee.
+
 ## 2. What T15 settled, and what it actually costs in code
 
 T15 took the **easy fork**: the borrower gets a *segregated, non-fungible
@@ -84,17 +94,56 @@ punished, not blocked, and not special-cased — they simply pay the full rate.
 spine is built on (`Cdp.sol:4082-4084`: "Every failure mode … contributes ZERO
 coverage: errors land on the charge side, never the free side").
 
-Enforcement is **two-layered**, matching the shape already used for
+Enforcement is at the **coverage stamp**, matching the shape already used for
 `venueCoverageClaimedBy` + `canonicalVenue`:
 
-- **hard gate at registration** — `Cdp.registerDeploymentVenue` reverts
-  `VenueNotCoverageEligible` for anything that is not a canonical, listed,
-  redemption-exposed CuratorVault. A DV can never become one, so the revert is
-  permanent and immediate rather than a silent zero.
-- **soft gate at accrual** — `Cdp._positionCoverage` re-reads the predicate live
-  and contributes 0 on any failure. Preserves the deliberate retroactivity of
-  the allowlist: the owner unregistering a vault kills coverage in the next
-  accrual without touching any position.
+- **at registration** — `Cdp.registerDeploymentVenue` STEP 4b evaluates
+  eligibility and STEP 5 grants the `venueCoverageClaimedBy` stamp *only* if it
+  holds. Registration itself always succeeds.
+- **at accrual** — `Cdp._positionCoverage` re-reads the predicate live and
+  contributes 0 on any failure. Preserves the deliberate retroactivity of the
+  allowlist: the owner unregistering a vault kills coverage in the next accrual
+  without touching any position.
+
+> **⚠️ THE CORRECTION BELOW WAS ITSELF REVERSED. Read the OWNER RULING after it.**
+> Both entries are kept because the round trip is the useful record: the same
+> fact — `deployedTo[]` has two roles — supports either gate, and which one is
+> right depends on whether a borrower can hold a DV position at all.
+>
+> **CORRECTION, 2026-09-07.** This was first built as a **hard revert** at
+> registration, and that was wrong — it contradicted this very ruling. An
+> adversarial test pass found why: `registerDeploymentVenue` is the ONLY writer
+> of `p.deployedTo[]` (`Cdp.sol:2714`), and that array is dual-purpose — it is
+> also what `LiquidationEngine._step1_5_venueRecall` walks. So rejecting a venue
+> did not merely deny it coverage, it made a borrower's capital in that venue
+> permanently **unrecallable at liquidation**, silently deleting Stream 4
+> (DV-1..DV-5) for the entire DeploymentVault family. Strictly worse than the
+> free-rate it was meant to prevent.
+>
+> The lesson generalises and is the same one §7/C5 records from the other
+> direction: **`deployedTo[]` carries two independent roles — the recall set and
+> the coverage set — and every gate on it must say which one it is gating.**
+>
+> **OWNER RULING, 2026-09-07 — supersedes the correction above. The gate is HARD
+> again.** *"We are containing DVs in CVs so we don't need the LE to be able to
+> see them anymore."*
+>
+> The correction assumed a borrower could hold a DeploymentVault position that
+> the LE must still be able to recall. Under containment they cannot: the
+> borrower deposits into the CuratorVault, and the CV holds DVs as ordinary
+> ERC-4626 venue positions via `venueCap`/`supplyQueue`. Borrower capital reaches
+> the LE *through* the CV, which pulls from its DV venues as an LP. So both roles
+> of `deployedTo[]` are CuratorVault-only, nothing is severed, and the gate can
+> be hard. Independent reason to prefer the revert over a silent skip:
+> `MAX_DEPLOYMENT_VENUES_PER_POSITION` is 3, so tolerating an ineligible pointer
+> burns a scarce slot and makes the LE walk a dead entry at every liquidation.
+>
+> **Consequence, still owed (rule N7):** this makes `DeploymentVaultBase`'s
+> `depositPrincipal`, `coverageOf`, `repayUserDebt` and the R4
+> `pokeCoverageAccrual` unreachable in production —
+> `venueCoverageClaimedBy[owner][dv]` can never be nonzero. That needs a dated
+> protocol-owner ruling in `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md` so
+> parity audits do not flag it as drift. The code is NOT to be deleted.
 
 ## 4. Ruling C2 — eligibility = owner-canonical AND listed AND `redemptionExposed`
 
@@ -121,6 +170,15 @@ coverageEligible(v)  ⟺  canonicalCoverageVault[v]        // owner-curated
 This is a **pure function of vault state with zero per-position memory**, which is
 the no-reset requirement of `docs/CARRY-SPINE-OFFSET-DESIGN.md:129-133`.
 
+> **What each leg actually proves (added 2026-09-07).** `canonicalCoverageVault`
+> proves owner review. `isListed` proves code identity (factory-minted).
+> `redemptionExposed` proves the vault is *classified* as redemption-serving —
+> it is set once at listing (`CuratorRegistry.sol:401`) from `asset() != cdt`
+> and is **never re-evaluated against behaviour**. None of the three legs is a
+> solvency or liveness test, and none of them is ever revoked by a redemption
+> failure. The conjunction is a real, enforced gate on WHO may claim coverage;
+> it is not a control on whether that vault still holds the capital. See §12.3.
+
 It is also **strictly tightening**: the eligible set was `{canonical DVs}` and
 becomes `{canonical listed exposed CVs}`, and those two sets are disjoint.
 Coverage can only shrink, never grow, relative to master.
@@ -141,9 +199,12 @@ recorded honestly rather than deleted — deleting just-merged curation surface 
 make a diff smaller is the wrong trade.
 
 Note what is *not* lost. The HP-38b mark-inflation defence never lived in
-`canonicalTarget`; it lives in the `min(claim, principal)` cap inside
-`coverageOf`, which is ported unchanged. An inflated mark cannot mint coverage
-above what was actually deposited, at either layer.
+`canonicalTarget`. At the DV layer it lives in the `min(claim, principal)` cap
+inside `coverageOf`. At the CuratorVault layer, **as of the F3 ruling (§12), it
+is stronger still: there is no `claim` term at all**, so coverage is
+`depositPrincipal` and an inflated mark is not merely capped, it is never read.
+An inflated mark cannot mint coverage above what was actually deposited, at
+either layer — by a cap on one and by construction on the other.
 
 ## 6. Ruling C4 — Cdp reads containment through the existing seam
 
@@ -177,7 +238,7 @@ So the port up one layer is the **whole** carry surface, not just the ledger:
 | Ported from `DeploymentVaultBase` | To `CuratorVault` |
 |---|---|
 | `depositPrincipal` + `_reducePrincipal` (`:152,1078-1081`) | new, identical |
-| `coverageOf` = `min(convertToAssets(balanceOf(u)), depositPrincipal[u])`, 0 under guard (`:506-511`) | new, identical |
+| `coverageOf` = `min(convertToAssets(balanceOf(u)), depositPrincipal[u])`, 0 under guard (`:506-511`) | new, then **DIVERGED by the F3 ruling (§12): the CuratorVault's is `depositPrincipal[u]` alone — no `claim` term, no venue read.** The `_reentrancyGuardEntered()` zero-return is unchanged. |
 | `retrievableCdt` (`:488-493`) | new, CV liquidity basis |
 | `repayUserDebt` LE recall incl. the R3 **pre-fee** `valueSpent` principal reduction (`:546-633`) | new, reusing `_pullForWithdraw` + the existing `drawTracker` transmute path |
 | R4 `pokeCoverageAccrual` declared **ahead of** `nonReentrant` (`:185-211`) | new, on `_withdraw`'s public entrypoints |
@@ -235,8 +296,11 @@ ghost-tracked:
 - `invariant_noCoverageOutsideExposedSet` — for every `(owner, venue)` the handler
   has ever stamped, either the stamp is 0 or the venue satisfies the full C2
   conjunction. This is O7 stated literally.
-- `invariant_coverageNeverExceedsPrincipal` — the `min(claim, principal)` cap
-  holds at the CV layer too, so no mark can mint coverage.
+- `invariant_coverageNeverExceedsPrincipal` — coverage never exceeds the
+  cost-basis ledger, so no mark can mint coverage. Post-F3 (§12) this holds by
+  EQUALITY at the CV layer rather than by a `min()`: `coverageOf` IS
+  `depositPrincipal`. The invariant is kept as written because it still binds
+  the DV layer, where the `min(claim, principal)` cap is live.
 - `invariant_deploymentVaultNeverCovers` — a direct-to-DV depositor's position
   coverage is always 0, which is ruling C1 stated as an executable property.
 
@@ -277,7 +341,261 @@ a venue position of a CuratorVault, held through the existing `venueCap`
 supply-queue machinery. `RedemptionEngine` and `CuratorRegistry` membership are
 untouched.
 
-## 10. Explicitly out of scope
+## 10. F2 — one queue walk, at the top (SHIPPED 2026-09-07)
+
+`repayUserDebt` used to walk the `withdrawQueue` **twice, late**: once via
+`convertToAssets(balanceOf(user))` for the claim cap and once via `_venueTotal()`
+for the burn basis, both after `_pullForWithdraw` and the Transmuter conversion
+had already spent most of the frame — protected by a `REPAY_RESERVE_GAS` constant
+ported verbatim from a **one-venue** `DeploymentVaultBase`. The LE allots the
+whole call 500k and **bans the venue** (releasing the coverage stamp) on failure,
+so an OOG there is the most expensive failure in the contract.
+
+It now takes **one** walk, at the top, before any mutation:
+
+```
+uint256 taPre  = totalAssets();     // ONE walk, full budget available
+uint256 supply = totalSupply();
+uint256 claim  = shares.mulDiv(taPre + 1, supply + 10 ** _decimalsOffset(), Floor);
+uint256 target = min(amount, claim);
+...gather / convert / burn...
+uint256 burn   = valueSpent.mulDiv(supply, taPre, Ceil);
+```
+
+`claim` reproduces the pinned `ERC4626._convertToAssets(shares, Floor)`
+(`lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC4626.sol:238-240`)
+term for term, so it is bit-identical to the call it replaces. `taPre` **is** the
+pre-deduction basis, so the `idleLedger + cdtBufferLedger + _venueTotal() +
+valueSpent` reconstruction is deleted rather than re-derived — it was also
+strictly worse, because a `_pullForWithdraw` that loses value to venue exit
+slippage makes the reconstruction read LOW, which inflates `burn`.
+
+Consequences:
+
+- `REPAY_RESERVE_GAS` is a **flat 120,000** again (`CuratorVault.sol:214`),
+  itemised in its NatSpec, because the mandatory tail is constant-cost at every
+  queue length. `_repayReserveGas()` and the `PER_VENUE` term are deleted.
+- The only surviving walk is the **optional** AUM report, moved inside the
+  `AUM_SYNC_GAS`-capped `extSyncAum` self-call shim and fired only after the
+  mandatory tail has already completed. It can no longer squeeze anything
+  load-bearing.
+
+## 11. The cost-basis debit is PRO-RATA BY SHARES, rounded UP (SHIPPED 2026-09-07)
+
+`DeploymentVaultBase` debits `depositPrincipal` by the **assets** an exit
+received (`:424`, `:445`, `:626`). That is only sound where assets and shares are
+interchangeable. A CuratorVault share price moves, so the ported shape is a live
+defect one layer up **and it errs on the free side**: deposit 100, the vault
+halves, redeem the entire balance for 50 assets ⇒ `depositPrincipal == 50` on an
+**emptied** position, i.e. residual coverage backed by nothing.
+
+`CuratorVault._debitPrincipalProRata` (`:1757`) replaces it on **both** exit
+paths (`_withdraw` and the `repayUserDebt` recall):
+
+```
+debit = mulDiv(principal, sharesBurned, sharesBefore, Ceil)
+```
+
+- **No `min` against an assets term.** That variant — the shape a sibling lane
+  shipped at `CuratorAllocator.sol:318` — selects the assets term under loss, so
+  principal-per-share ratchets upward without bound across repeated loss-exits
+  (measured 1.0 → 1.5 → 2.5).
+- `sharesBurned == sharesBefore` debits exactly `principal`, so a full exit lands
+  on 0 with no residue (made structural by an explicit branch, not left to `Ceil`
+  arithmetic).
+- `Ceil` makes principal err **low**: many small exits drain it slightly fast,
+  which is the charge side. `Floor` would leave it high — the free side.
+
+Detectors: `test/CS3Containment.t.sol` §10 — full-exit-at-a-loss zeroes the
+basis, a fuzzed exit/re-enter cycle never ratchets basis-per-share, one user's
+loss-exit cannot move another's basis, tiny-exit rounding is strictly on the
+charge side, and the LE recall path takes the same rule.
+
+## 12. F3 — MEASURED, THEN RULED: `coverageOf` is a flow ledger (2026-09-07)
+
+### 12.1 The measurement that decided it
+
+The proposed fix was to delete the `claim` term from `coverageOf`, making it a
+pure `depositPrincipal` flow ledger. That trades away the only on-chain
+detection of an **unrealized** venue loss, and it was originally justified on an
+unmeasured assumption: that a `MAX_QUEUE_LENGTH` fan-out cannot fit inside
+`Cdp.VENUE_VIEW_GAS_LIMIT` (150,000, `Cdp.sol:209`, applied at `:4167`).
+
+The assumption was not tested, so it was tested
+(`test/CS3CoverageGas.t.sol`, cold, external staticcall, pre-ruling code):
+
+| queue len | `coverageOf` cold, REAL `DeploymentVault4626` | completes under a real 150k stipend? |
+|---|---|---|
+| 1 | 46,553 | yes |
+| 3 | 111,221 | yes |
+| 4 | 143,555 | **NO** |
+| 5 | 175,889 | **NO** |
+| 10 | 337,560 | **NO** |
+
+| queue len | `coverageOf` cold, cheapest-possible `MockVenue` (a strict floor) | completes? |
+|---|---|---|
+| 1 | 25,918 | yes |
+| 3 | 49,316 | yes |
+| 5 | 72,714 | yes |
+| 10 | 131,210 | **NO** |
+
+**The second column is the finding, not the first.** "Gas used when gas is
+plentiful" was the wrong question. The walk is gas-FLOORED
+(`VENUE_PROBE_GAS_FLOOR`), so under a stipend it never out-of-gassed — it
+`break`s and fell back to `lastVenueTotal`. Past **three real venues** it
+therefore stopped pricing venues at all on every accrual, while still presenting
+as an authoritative mark. Demonstrated directly rather than argued: a real
+500e18 venue loss taken **after** the cache was stamped read back through a 150k
+stipend as the **full principal** — the degrade hid precisely the loss the mark
+existed to detect.
+
+### 12.2 The ruling
+
+> **OWNER RULING, 2026-09-07: "F3 flow ledger seems like the answer."**
+
+The choice was never *strong mark vs weak flow ledger*. It was **an honest
+ledger versus a mark that silently degrades into a cache while still looking
+authoritative.** Queue length is not being capped at 3 — a **venue skip-list** is
+going in instead — so the mark could not have been rescued by bounding the
+fan-out.
+
+```
+coverageOf(user)  =  depositPrincipal[user]      // one SLOAD, O(1), no external call
+```
+
+Measured after: **3,138 gas cold, identical at queue length 1, 5 and 10.**
+`Cdp.positionCoverage` over three registered CVs of ten venues each fell from
+319,600 to **69,205** cold.
+
+### 12.3 The accepted tradeoff — and the control that does NOT exist
+
+Coverage is measured from `depositPrincipal` alone. There is no mark, so **an
+unrealized loss is invisible**: a venue can halve with nobody exiting and
+coverage still reads full principal, so the borrower keeps zero-rated debt
+against capital that no longer exists. **This error lands on the FREE side** —
+the side the rest of the carry spine refuses on principle (`Cdp.sol:4082-4084`).
+
+The intended compensating control is **exclusion-on-redemption-failure (board
+T6/T10)**: a vault that cannot serve loses `redemptionExposed` and therefore
+coverage eligibility, because that leg is one of the three in the C2
+conjunction.
+
+> ### ⚠️ THAT CONTROL IS NOT IMPLEMENTED AS OF 2026-09-07.
+>
+> Verified by grep on this branch, not assumed:
+>
+> | Claim | Reality |
+> |---|---|
+> | a failing vault loses `redemptionExposed` | `redemptionExposed` has exactly **one** write site — `CuratorRegistry.sol:401`, at listing. Every other occurrence in `contracts/` is a read. |
+> | a failing vault is delisted | `isListed` is set true at `CuratorRegistry.sol:395` and is **never set false anywhere in `contracts/`**. |
+> | `slash` performs the exclusion | `CuratorRegistry.slash` (`:664-697`) touches **neither** flag. It debits the bond and resets the reputation ramp; that is all. |
+> | there is some other exclusion entrypoint | There is no `delist` / `unlist` / `setRedemptionExposed` function anywhere in `contracts/`. |
+>
+> **A vault can fail every redemption forever, keep both flags, keep serving as
+> a canonical coverage venue, and keep zero-rating its borrowers' debt.** With
+> the `claim` term gone there is now no mechanism anywhere that detects a vault
+> whose capital evaporated. Until T6/T10 ships, this free-side error is
+> **UNDETECTED**.
+
+**What does exist, neither of which closes the gap:**
+
+| Mechanism | Why it is not the control |
+|---|---|
+| `DeploymentVaultFactory.unregisterCanonicalCoverageVault` (`:248`) | Kills the `canonicalCoverageVault` leg, so coverage dies at the next accrual. But it is `onlyOwner`, it requires the owner to notice off-chain and act, and it **freezes permanently at renounce**. Manual, not feedback. |
+| `Cdp.markVenueLiquidationFailed` (`Cdp.sol:2937`) | Automatically drops the pointer and releases the coverage stamp — but it fires on a **liquidation recall** failure, not a redemption failure, and only for a position actually being liquidated. Adjacent, not equivalent. |
+
+**Correction of the record.** An earlier draft of this section, and a comment in
+`CuratorVault.coverageOf`, asserted the redemption test as a live control. That
+was wrong: the codebase documented a safety property it did not implement. Both
+have been rewritten to state the gap. The sentence must not be reintroduced
+without a write site to back it.
+
+**Independently corroborated — three lanes reached this by different routes,
+which is why it should be treated as settled rather than re-litigated:**
+
+| Record | What it says |
+|---|---|
+| `docs/STRESS-ACTOR-MATRIX.md:45-56` | Grep-verified the same three facts and concludes the free-side error has *"no detector at all"*, with manual `unregisterCanonicalCoverageVault` as the only revocation path. |
+| `docs/STRESS-ACTOR-MATRIX.md:540-548` (RQ1) | Names `CuratorVault.sol:1453` and this document as the two places asserting the phantom control, and raises "implement the revocation control, or retract the F3 ruling's premise" as a ruling question. Its option (a) — have `slash` clear `redemptionExposed` — is noted there as also fixing AMP-1/AMP-3/AMP-4 and a pro-cyclical loop in one change. |
+| `docs/REDEMPTION-WAVE-FAILURE-ANALYSIS.md:32-38` | Same fact from the redemption-wave direction. |
+
+**This lane does not rule on the fix.** The flow ledger ships either way — the
+measurement in §12.1 showed the mark was reading a stale cache past three real
+venues, so it was never the protection it appeared to be and retaining it would
+not have closed the gap. But note the consequence honestly: **F3 removed a
+control that was already broken, and the control that was supposed to cover for
+it does not exist.** The net exposure is unchanged by this lane and non-zero.
+RQ1 is the owner's call.
+
+**Two different claims, which this document previously blurred (see §1, §4):**
+
+- The containment **PREDICATE** — `canonicalCoverageVault ∧ isListed ∧
+  redemptionExposed` — is **real and enforced**, at registration
+  (`Cdp.registerDeploymentVenue` STEP 4b, a hard revert) and live at every
+  accrual (`Cdp._positionCoverage`). Capital in a bare DeploymentVault genuinely
+  cannot claim coverage. Nothing in this section weakens that.
+- The **FAILURE FEEDBACK** that was supposed to make the predicate
+  self-correcting — a vault that stops being able to pay losing its exposure
+  flag — **does not exist**. §1's "zero-rating something the protocol cannot
+  test" is an argument about reachability by a redemption *walk*, which is a
+  property of the predicate; it is **not** a claim that a failed walk has
+  consequences. It currently has none.
+
+**What survives regardless:** the loss is charged in full the moment it is
+**realized**, because every exit debits the basis pro rata by shares (§11). And
+HP-38b holds *more* strongly than before — a marked-**up** venue cannot mint
+coverage, because no mark is read at all.
+
+### 12.4 What was deleted, and what stayed
+
+| Deleted | Why |
+|---|---|
+| the `claim` term in `coverageOf` | the ruling |
+| `_boundedClaim(shares, degradeToCache)` | existed only to serve it |
+| `lastVenueTotal` (storage slot + its SSTORE on every money path) | existed only as the claim walk's degrade target |
+| `_reportAum(uint256)` | its only remaining job was the cache write; folded back into `_syncAum` |
+| the claim half of `retrievableCdt` | the second bounded walk; the per-user bound is now `depositPrincipal[user]` (see below) |
+
+| Kept | Why |
+|---|---|
+| `_liquidCdtBounded()` | `retrievableCdt` still owes the LE a liquidity figure — that walk is irreducible |
+| `VENUE_PROBE_GAS_FLOOR`, `TRANSMUTER_TAIL_GAS_FLOOR` | still used by `_liquidCdtBounded`, so the "if nothing else uses them" condition does not fire |
+| the `_reentrancyGuardEntered()` zero-return on both views | unchanged; read-only reentrancy still answers on the charge side |
+
+**`retrievableCdt`'s per-user bound.** It became
+`min(depositPrincipal[user], _liquidCdtBounded())`. This view is a *probe*, never
+an authority: `repayUserDebt` STEP 0 recomputes the true pooled claim from a
+fresh `totalAssets()` and caps the ask itself, and the LE balance-deltas its own
+side. The only hard requirements are that it be **nonzero for a genuine
+depositor** — `Cdp.registerDeploymentVenue` STEP 4 rejects zero-or-revert, and
+that probe is PER-CALLER — and that it never revert or OOG. `depositPrincipal`
+satisfies both and preserves STEP 4's meaning exactly. Direction of error: after
+gains it under-states (the safe side this view already documents); after losses
+it over-states, which costs nothing because STEP 0 re-caps before a token moves.
+Side benefit: dropping the second walk also brought `retrievableCdt` on 3 real
+venues from 169,489 back under the 150k envelope to 141,622.
+
+### 12.5 Regression detectors
+
+- `test/CS3Containment.t.sol` §10 — `coverageOf` makes **no external call**,
+  proved with a venue mock that reverts on every function (`balanceOf` included,
+  which is what `_venueAssets` probes first) while holding a real position; plus
+  a gas assertion (`< 5,000`) that no probe can be hiding inside it.
+- `test/CS3Containment.t.sol` §10 — the accepted tradeoff itself is executable:
+  an unrealized halving leaves coverage at full principal (asserted, so nobody
+  later "discovers" it as a bug), while a realized exit retires the full share
+  fraction.
+- `test/CS3CoverageGas.t.sol` — `coverageOf` cost is **constant in queue
+  length** at 1/5/10 real DeploymentVaults.
+- `test/regression/ContainmentChainRecall.t.sol::test_F3_gasConstrainedCoverageRead_isGasIndependent`
+  — under the real 150k envelope, at a six-venue fan-out that provably truncates
+  `retrievableCdt`, the coverage read loses nothing.
+- `test/CS3Containment.t.sol` §11 — the pro-rata/`Ceil` detectors are now
+  **load-bearing**: with no `claim` cap, `depositPrincipal` IS the coverage, so a
+  ratchet in the debit arithmetic is a direct free-coverage bug rather than
+  something a `min()` absorbs.
+
+## 13. Explicitly out of scope
 
 - **DV-curation-as-a-shared-vault** — deferred by T15, a later feature, not a CS-3
   dependency. Not built here.

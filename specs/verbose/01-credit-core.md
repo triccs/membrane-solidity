@@ -172,7 +172,7 @@ Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
 | `cdtDenom` | `bytes32` | `0` | Cdp.sol:296. Key under which CDT price is registered in `oracle`. NOT a constructor param and NOT set by `initialize` — `setCdtDenom` is the only writer and MUST be called post-deploy, or the credit price silently pins to the peg (§7.5.2, D7). Deploy-gated by `DeployFullSystem._assertConformance`. |
 | `rateLastAccruedAt` | `mapping(bytes32 ⇒ uint64)` | empty | Cdp.sol:305. Per-asset last `_refreshAdaptiveRate` timestamp. |
 | `globalVenueBannedUntil` | `mapping(address ⇒ uint64)` | empty | REMEDIATION (Stream 4 / DV-2). Global venue-ban registry. Stamped to `now + VENUE_BAN_DURATION` by `markVenueLiquidationFailed`. Read by `registerDeploymentVenue` (rejection gate) and by `LiquidationEngine._step1_5_venueRecall` (skip-on-banned). |
-| `deploymentVaultFactory` | `ICanonicalVenueSource` | `address(0)` | Cdp.sol:596. Carry-spine (CS-1, PORT-ONLY N4). SET-ONCE factory whose `canonicalVenue` verdict decides rate-eligibility of a registered deployment venue. While unwired NO venue is rate-eligible and every position accrues at the full rate (fail-safe / charge-side). Written once by `setDeploymentVaultFactory` (Cdp.sol:1059-1066). |
+| `deploymentVaultFactory` | `ICanonicalVenueSource` | `address(0)` | Cdp.sol:596. Carry-spine (CS-1, PORT-ONLY N4). SET-ONCE factory whose `canonicalVenue` verdict decides rate-eligibility of a registered deployment venue. While unwired NO venue is rate-eligible and every position accrues at the full rate (fail-safe / charge-side). Written once by `setDeploymentVaultFactory` (Cdp.sol:1059-1066). Under CS-3 CONTAINMENT (§7.10, PORT-ONLY N4) the SAME selector's meaning is narrowed to `canonicalCoverageVault[v] ∧ isListed(v) ∧ redemptionExposed(v)` inside the factory (`DeploymentVaultFactory.sol:284-298`) — Cdp itself gains no new wire, ruling C4. |
 | `venueCoverageClaimedBy` | `mapping(address ⇒ mapping(address ⇒ uint256))` | empty | Cdp.sol:603. Carry-spine (CS-1). Per-owner-per-venue single-position coverage claim: `venueCoverageClaimedBy[owner][venue] = positionId`. First registrant wins (stamped at `registerDeploymentVenue`, cleared on deregister / LE removal). `0` = unclaimed sentinel (position ids start at 1). Kills the multi-position double-cover on one vault claim. |
 | `_trancheViewExternal` | `address` | `0` | Cdp.sol:558. Optional external view for §3 borrow cap; unused in current tests. |
 | `_lentIntoTrancheStore` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:559. Stub for `lent_into_tranche(asset)`. |
@@ -1114,10 +1114,25 @@ User-facing externals (`Cdp.sol`):
   only. Rejects: position-not-found, not-owner, cap-reached
   (`TooManyDeploymentVenues(3)`), already-registered
   (`VenueAlreadyRegistered`), currently-banned
-  (`VenueGloballyBanned(venue, until)`), and venue-empty
-  (`VenueHasNoFunds`). The empty-check probes
+  (`VenueGloballyBanned(venue, until)`), venue-empty
+  (`VenueHasNoFunds`), and — CS-3 CONTAINMENT, STEP 4b
+  (`Cdp.sol:2685-2712`, §7.10 — added this branch) — NOT coverage-eligible
+  (`VenueNotCoverageEligible(venue)`, `Cdp.sol:705`). The empty-check probes
   `IDeployableVenue.retrievableCdt(msg.sender)` immediately — a revert
-  or zero return is treated as no-funds (rejects bogus pointers).
+  or zero return is treated as no-funds (rejects bogus pointers). STEP 4b
+  is a HARD revert, not a silent zero: it re-reads
+  `deploymentVaultFactory.canonicalVenue(venue)` gas-capped at
+  `VENUE_VIEW_GAS_LIMIT` and reverts on `false`, revert, or an unwired
+  factory (fail-closed = charge side). A DeploymentVault can never become
+  a CuratorVault, so pinning eligibility at registration time would just
+  be a permanently silent zero-rate; the hard revert surfaces it
+  immediately instead. `_positionCoverage` still re-reads the SAME
+  predicate live at every accrual (STEP 4b does not cache the verdict), so
+  the owner's allowlist stays RETROACTIVE in both directions exactly as
+  before CS-3. Direct-to-DeploymentVault deposits remain ALLOWED at the
+  vault layer (ruling C1) — this gate only blocks the COVERAGE
+  registration path, and a rejected registrant simply never enters
+  `deployedTo[]`/`venueCoverageClaimedBy` and pays the full rate.
   Carry-spine (CS-1, STEP 5, Cdp.sol:2689-2699): if
   `venueCoverageClaimedBy[msg.sender][venue] == 0` (unclaimed), stamp it
   to `positionId` — first registrant of a venue per owner takes the
@@ -1133,6 +1148,13 @@ User-facing externals (`Cdp.sol`):
   poke `accrue` BEFORE deregistering to settle the covered window at zero
   first.
 - `getDeployedTo(positionId)` view, `deployedToLength(positionId)` view.
+- `positionCoverage(positionId)` view (`Cdp.sol:4130-4134`). PORT-ONLY (N4),
+  added for CS-3 CONTAINMENT (§7.10, board item O7): returns
+  `_positionCoverage(p)` for the position RIGHT NOW, i.e. before the STEP-1b
+  `min(now, atLastAccrual)` snapshot clamp applied at the next accrual.
+  Returns `0` for an unknown position instead of reverting — it is an
+  observer view, meant to make `invariant_noCoverageOutsideExposedSet`
+  directly assertable rather than inferred from interest deltas.
 
 Engine-only externals (gated by `onlyEngine`):
 
@@ -1917,15 +1939,19 @@ p.coveredAtLastAccrual = covNow                   // snapshot AFTER charging
 - `gross == 0` windows skip the coverage read entirely — nothing to discount,
   and the stale snapshot can only under-count via the `min()` (charge side).
 
-**`_positionCoverage(p)` (Cdp.sol:4091-4109).** CDT-value of the owner's
+**`_positionCoverage(p)` (Cdp.sol:4136-4154).** CDT-value of the owner's
 deployed principal across the position's rate-eligible registered venues,
 bounded by `MAX_DEPLOYMENT_VENUES_PER_POSITION` (=3). A venue counts iff:
 
 1. `venueCoverageClaimedBy[p.owner][venue] == p.position_id` (this position
    holds the per-owner coverage stamp);
-2. the SET-ONCE `deploymentVaultFactory.canonicalVenue(venue)` returns true
-   (factory-minted AND its `(template, venueData)` pair is on the owner's
-   allowlist — marks from arbitrary underlyings are never trusted, HP-38b);
+2. the SET-ONCE `deploymentVaultFactory.canonicalVenue(venue)` returns true —
+   under CS-3 CONTAINMENT (§7.10) this is no longer "factory-minted AND on
+   the owner's target allowlist"; it is
+   `canonicalCoverageVault[v] ∧ isListed(v) ∧ redemptionExposed(v)` computed
+   inside the factory (`DeploymentVaultFactory.sol:284-298`). Marks from
+   arbitrary underlyings are still never trusted (HP-38b — see §7.10 for
+   where that defence actually lives now);
 3. `ICarryCoverage(venue).coverageOf(p.owner)` (= `min(claim, deposit
    principal)`) answers within `VENUE_VIEW_GAS_LIMIT` (150k, the same budget
    the LE gives venue views).
@@ -1936,6 +1962,99 @@ external reads are gas-capped `try/catch` (`{gas: VENUE_VIEW_GAS_LIMIT}`): a
 hostile or broken venue cannot DoS accrual, and the charge-side fallback is
 the only failure direction. The `coverageOf` principal cap means marked-up
 venue quotes can never mint coverage.
+
+### 7.10 CS-3 coverage containment (PORT-ONLY N4)
+
+`docs/CS3-CONTAINMENT-DESIGN.md`, board ruling T15, rulings C1–C6; capital-loss
+rows HP-A18/HP-A19 (`specs/CAPITAL_LOSS_SURFACE.md:174-175`). No Rust analogue.
+
+**The rule.** Coverage (§7.9's zero-rating of deployed debt) is unclaimable
+unless the borrower's principal sits behind a **listed, `redemptionExposed`**
+CuratorVault. Capital deposited straight into a bare `DeploymentVault` is in no
+listed vault — `RedemptionEngine._walk` iterates `registry.bucketMembers(b)`
+and skips anything not `registry.redemptionExposed(...)`
+(`RedemptionEngine.sol:243,254`) — so no redemption walk can ever reach a
+direct DV depositor. Zero-rating capital the protocol cannot test is exactly
+the fake-venue class CS-3 closes.
+
+**The eligibility conjunction (ruling C2).** `canonicalVenue(v)` in
+`DeploymentVaultFactory` (`DeploymentVaultFactory.sol:284-298`), the same
+`ICanonicalVenueSource` selector `_positionCoverage` already read pre-CS-3:
+
+```
+coverageEligible(v)  ⟺  canonicalCoverageVault[v]        // owner-curated (DeploymentVaultFactory.sol:125)
+                      ∧  registry.isListed(v)             // factory-minted, listed
+                      ∧  registry.redemptionExposed(v)    // reachable by a redemption walk
+```
+
+Necessary AND-conjunction, not OR: `CuratorRegistry.list()` is permissionless
+(gated only on `isFactoryVault`), so listing alone proves code identity, not
+good behaviour — the economic machinery that would give listing teeth (φ,
+exclusion-on-failure, the tracked AUM denominator) is not built yet. A pure
+function of vault state with zero per-position memory (no reset via
+repay-and-redeploy); strictly tightening relative to pre-CS-3 master —
+`{canonical DVs}` → `{canonical listed exposed CVs}`, two disjoint sets, so
+coverage can only shrink. The HP-38b cost-basis discipline is unmoved by this
+change, but its FORM differs by layer: at the DV layer it is the
+`min(claim, depositPrincipal)` cap inside `coverageOf` (§7.9 point 3); at the
+CuratorVault layer the F3 ruling (2026-09-07) deleted the `claim` term outright,
+so coverage IS `depositPrincipal` and no mark is read at all. Stronger against
+mark inflation, weaker against an UNREALIZED loss — see
+`docs/CS3-CONTAINMENT-DESIGN.md` §12.3 for the accepted tradeoff and the
+compensating control that is NOT yet implemented (`04-infrastructure.md §5.2`).
+
+**Two-layer enforcement.** Same shape as `venueCoverageClaimedBy` +
+`canonicalVenue` generally:
+
+| Layer | Where | Failure mode |
+|---|---|---|
+| HARD gate at registration | `Cdp.registerDeploymentVenue` STEP 4b (`Cdp.sol:2685-2712`) | Reverts `VenueNotCoverageEligible(venue)` (`Cdp.sol:705`) for anything not coverage-eligible. A DeploymentVault can never become a CuratorVault, so this is a permanent, immediate rejection rather than a silent zero — silence here would be a permanently mystifying "why is my rate not reduced". |
+| SOFT gate at accrual | `Cdp._positionCoverage` (`Cdp.sol:4136-4154`, §7.9) | Re-reads the SAME predicate live every accrual; contributes 0 on any failure (unwired registry, revert, out-of-gas, non-eligible). Preserves retroactivity: an owner unregistering a coverage vault drops coverage to 0 on the next accrual with zero per-position bookkeeping to unwind. |
+
+STEP 4b does **not** cache the verdict — it is a precondition gate only, so
+the owner's allowlist stays retroactive in both directions exactly as it did
+pre-CS-3 (registering after the fact still doesn't retro-apply; §7.9's
+`min(now, atLastAccrual)` snapshot still owns that clamp).
+
+**Ruling C4 — Cdp gains no new wire.** Cdp keeps reading
+`deploymentVaultFactory.canonicalVenue(v)` through the existing
+`ICanonicalVenueSource` seam (`Cdp.sol:4137`); the factory alone consults the
+registry. Reason stated in the design doc: `Cdp` runtime is 47,698 B against
+the 24,576 B EIP-170 ceiling and is a tracked launch blocker — one seam, one
+set-once wire (in the factory), one deploy assertion, and the Cdp diff stays
+at the registration gate plus the `positionCoverage` view.
+
+**Ruling C5 — the CS-1 coverage set and the LE recall set are the SAME
+`p.deployedTo[]`.** Registering a CuratorVault as a coverage venue therefore
+also registers it as an LE-recall target. `registerDeploymentVenue` STEP 4
+already probes `IDeployableVenue(venue).retrievableCdt(msg.sender)` and
+rejects on zero-or-revert (`Cdp.sol:2678-2682`) before STEP 4b's containment
+check ever runs, so a CuratorVault that cannot answer the `IDeployableVenue`
+surface (`retrievableCdt`, `repayUserDebt`) never gets as far as claiming
+coverage. Post-registration, the same coupling holds in the other direction:
+if the CuratorVault later fails a liquidation recall,
+`markVenueLiquidationFailed` swap-and-pop-removes it from `p.deployedTo[]`
+AND releases the coverage stamp in the same call (`Cdp.sol:2908-2910`, §3.F)
+— a banned venue can never keep zero-rating debt. The CuratorVault-side half
+of this coupling (the ported `depositPrincipal`/`coverageOf`/`retrievableCdt`/
+`repayUserDebt`/`pokeCoverageAccrual` surface, and the `setLiquidationEngine`/
+`setCdpContract` set-once wiring) is documented in `04-infrastructure.md §5.2`
+— none of it touches `Cdp.sol`.
+
+**Deploy-fatality (ruling C6, board item O7).**
+`script/DeployFullSystem.s.sol::_assertConformance` and `_wireCarrySpine`
+carry five `require`s (precedent `315db6e3`, the disco-oracle mis-wire fix):
+the registry wire (`dvFactory.curatorRegistry() == curatorRegistry`), the
+positive conjunction on the sim's coverage vault (allowlisted, listed,
+exposed, AND the composed `canonicalVenue` true), and a NEGATIVE assertion
+that the sim's plain canonical DeploymentVault target is NOT coverage-eligible
+— the assertion that would catch ruling C3 being implemented as an OR instead
+of an AND.
+
+Invariant coverage (`test/invariants/CoverageContainmentInvariants.t.sol`):
+`invariant_noCoverageOutsideExposedSet` (O7 stated literally),
+`invariant_coverageNeverExceedsPrincipal`, `invariant_deploymentVaultNeverCovers`
+(ruling C1 as an executable property).
 
 ---
 
@@ -2016,8 +2135,11 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-C-25 | `cdt_minted` in Debt tracks position debt exactly: incremented only by `mintBorrow`, decremented only by `decreaseOutstanding` (T3 sole decrementer). `settleRevenue` and `burnAgainstBadDebt` do NOT touch `cdt_minted`. | Debt mutators | trivial |
 | V-C-27 | [new 2026-09-06 — carry-spine CS-1, PORT-ONLY N4] `setDeploymentVaultFactory` is `onlyOwner`, rejects `address(0)` (`ZeroAddress`), and reverts `DeploymentVaultFactoryAlreadyWired` on the second wire (SET-ONCE); while `deploymentVaultFactory == address(0)`, `_positionCoverage` returns 0 and `_accruePosition` charges the full rate (fail-safe) | `setDeploymentVaultFactory`, `_positionCoverage` | structural |
 | V-C-28 | [new 2026-09-06 — CS-1/CS-2] In `_accruePosition` STEP 1b the applied coverage is `cov = min(_positionCoverage(p), p.coveredAtLastAccrual)`; discounted `gross = 0` when `cov ≥ principalDebt` else `mulRatio(gross, principalDebt − cov, principalDebt)`. The charge is monotone-nondecreasing in a smaller snapshot (a mid-window deposit cannot retro-zero-rate the elapsed window) | `_accruePosition`, `_accrueSegments` | arithmetic |
-| V-C-29 | [new 2026-09-06 — CS-1] `_positionCoverage` counts a venue iff `venueCoverageClaimedBy[p.owner][venue] == p.position_id` AND `factory.canonicalVenue(venue)` AND `coverageOf(owner)` all succeed within `VENUE_VIEW_GAS_LIMIT`; every failure (unwired factory, revert, out-of-gas, non-canonical) contributes ZERO — coverage never DoS-es accrual and never exceeds `Σ min(claim, principal)` | `_positionCoverage` | cross-organ |
+| V-C-29 | [new 2026-09-06 — CS-1] `_positionCoverage` counts a venue iff `venueCoverageClaimedBy[p.owner][venue] == p.position_id` AND `factory.canonicalVenue(venue)` AND `coverageOf(owner)` all succeed within `VENUE_VIEW_GAS_LIMIT`; every failure (unwired factory, revert, out-of-gas, non-canonical) contributes ZERO — coverage never DoS-es accrual and never exceeds `Σ min(claim, principal)` at the DV layer / `Σ depositPrincipal` at the CuratorVault layer (F3 ruling 2026-09-07 deleted the CV's `claim` term) | `_positionCoverage` | cross-organ |
 | V-C-30 | [new 2026-09-06 — CS-1] `venueCoverageClaimedBy[owner][venue]` is set at most once (first registrant wins) by `registerDeploymentVenue` and cleared only by `deregisterDeploymentVenue` / `markVenueLiquidationFailed` for the stamping position; one venue's coverage counts for at most ONE position per owner | `registerDeploymentVenue`, `deregisterDeploymentVenue`, `markVenueLiquidationFailed` | structural |
+| V-C-31 | [new 2026-09-07 — CS-3 CONTAINMENT, PORT-ONLY N4, board O7] `registerDeploymentVenue` STEP 4b reverts `VenueNotCoverageEligible(venue)` for any `venue` where `deploymentVaultFactory.canonicalVenue(venue)` is false, reverts, or the factory is unwired — no venue enters `p.deployedTo[]`/`venueCoverageClaimedBy` unless it passed the containment conjunction AT REGISTRATION TIME | `registerDeploymentVenue` STEP 4b (`Cdp.sol:2685-2712`) | structural |
+| V-C-32 | [new 2026-09-07 — CS-3 CONTAINMENT] `invariant_noCoverageOutsideExposedSet`: for every `(owner, venue)` pair the handler has ever stamped in `venueCoverageClaimedBy`, either the stamp is 0 or `venue` currently satisfies the full C2 conjunction (`canonicalCoverageVault[venue] ∧ isListed(venue) ∧ redemptionExposed(venue)`) — this is retroactive, so it must hold at EVERY reachable state, not just at stamp time | `_positionCoverage`, `DeploymentVaultFactory.canonicalVenue` | cross-organ |
+| V-C-33 | [new 2026-09-07 — CS-3 CONTAINMENT] `invariant_deploymentVaultNeverCovers` (ruling C1 as an executable property): for any address `dv` where `canonicalTarget[vaultTargetKey[dv]]` is true but `dv` is not itself allowlisted via `canonicalCoverageVault`, `deploymentVaultFactory.canonicalVenue(dv)` is always false — a reviewed DeploymentVault target never becomes coverage-eligible merely by being canonical under the retired DV leg | `DeploymentVaultFactory.canonicalVenue` (`DeploymentVaultFactory.sol:284-298`) | structural |
 | V-D-01 | `basket.cdt_minted ≤ basket.debt_cap` at every reachable state | `mintBorrow`, `_applyConfigChange("debt.debt_cap")` | trivial |
 | V-D-02 | `basket.base_interest_rate ≤ MAX_INTEREST_RATE` at every state | constructor, config change | trivial |
 | V-D-03 | `borrow_limit_pct ≤ MAX_DAILY_BORROW_PCT` at every state | constructor, config change | trivial |

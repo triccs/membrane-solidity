@@ -43,6 +43,7 @@
       "CapController"
     ],
     "ICarryCoverage": [
+      "CuratorVault",
       "DeploymentVault4626",
       "DeploymentVaultAaveV3",
       "DeploymentVaultUSDe",
@@ -64,6 +65,9 @@
       "Cdp"
     ],
     "ICdpForRouter": [
+      "Cdp"
+    ],
+    "ICdpLiquidationEngine": [
       "Cdp"
     ],
     "ICdpRepay": [
@@ -139,6 +143,7 @@
       "Debt"
     ],
     "IDeployableVenue": [
+      "CuratorVault",
       "DeploymentVault4626",
       "DeploymentVaultAaveV3",
       "DeploymentVaultUSDe",
@@ -296,6 +301,9 @@
       "Transmuter"
     ],
     "ITransmuterJuniorAbsorber": [
+      "Transmuter"
+    ],
+    "ITransmuterLiquidityView": [
       "Transmuter"
     ],
     "ITransmuterPegSwap": [
