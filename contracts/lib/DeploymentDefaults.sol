@@ -49,4 +49,34 @@ library MembraneDeploymentDefaults {
     ///         (or set both to the same value) so the partial-liquidation floor
     ///         and the CDP's own minimum-debt enforcement agree.
     uint256 internal constant DEBT_MINIMUM = 100e18;
+
+    // -----------------------------------------------------------------
+    // Cdp — custody isolation floor
+    // -----------------------------------------------------------------
+
+    /// @notice `Cdp`'s per-position custody isolation floor. A position is
+    ///         promoted into its own `PositionCustody` clone only once the USD
+    ///         value of its collateral reaches this floor; below it the
+    ///         (custodied) collateral sits in the shared CDP pool. Demotion
+    ///         folds it back into the pool once value falls below the same
+    ///         floor. Read by `Cdp._reconcileCustody` (contracts/Cdp.sol).
+    /// @dev    Credit-VALUE units — `CdpInternal.collateralValue` returns
+    ///         Σ price·amount / 1e18 with the oracle scaled so 1e18 == $1, the
+    ///         SAME scale as {DEBT_MINIMUM}. This default is ~$5: the
+    ///         owner-approved threshold, evaluated IDENTICALLY in both
+    ///         directions (no hysteresis band).
+    ///
+    ///         WHY A FLOOR AT ALL: without it every dust deposit of a custodied
+    ///         denom mints a permanent EIP-1167 clone, and EIP-6780 (Cancun)
+    ///         makes SELFDESTRUCT unable to erase a contract created in an
+    ///         earlier transaction — so spam deposits would ratchet clone state
+    ///         forever with no way to reclaim it. The floor plus the
+    ///         `Collateral` free-list bound that growth to the high-water mark
+    ///         of concurrently-isolated positions.
+    ///
+    ///         Sized well BELOW {DEBT_MINIMUM} so any BORROWING position is
+    ///         always isolated: a position carrying the $100 minimum debt
+    ///         necessarily holds far more than $5 of collateral, so only
+    ///         never-borrowed dust is ever left pooled.
+    uint256 internal constant CUSTODY_VALUE_FLOOR = 5e18;
 }

@@ -971,6 +971,49 @@ script calls `renounceOwnership()` (which is `onlyOwner whenInitialized`).
 At that point `owner = address(0)` and every `onlyOwner` path reverts
 `NotOwner`. The protocol graph is frozen.
 
+**Owner is renounced, never transferred.** The end-state is
+`owner == address(0)`, not `owner == governanceContract`. There is no
+handoff to a DAO, timelock, or multisig. Any doc, comment, or runbook
+step describing an ownership *transfer* to governance is stale.
+
+**The timelock dies with the owner — this is intended.**
+`requestConfigChange` and `cancelConfigChange` are both `onlyOwner`
+(`AccessControl.sol:205`, `:225`). Once the owner slot is zeroed, **no
+new timelocked config change can ever be opened on any organ**, so every
+field reachable only through `_applyConfigChange` is permanently frozen
+at its renounce-time value. The 14d+2d timelock is therefore a
+**launch-window tuning instrument, not an ongoing governance mechanism**.
+
+This satisfies rather than violates the project rule that nothing may be
+owner-gated outside launch: the owner gate on `requestConfigChange` is
+precisely what guarantees the path cannot outlive launch. Widening it to
+`onlyOwnerOrGovernance` would violate that rule by minting a permanent
+admin parameter path. Parameters that must keep moving after launch are
+**capital-aware** — LtvDisco, the adaptive-rate controller, and cap
+controllers respond to protocol state, with no admin in the loop.
+
+Two operational consequences for the launch runbook (see
+`script/DeployFullSystem.s.sol` items F/G):
+1. Any field whose launch value must differ from its constructor default
+   must complete a full request → 14d → execute cycle **before** renounce.
+   Budget ≥16 days between wiring and renounce when that applies.
+2. A request still pending at renounce survives it. `executeConfigChange`
+   is permissionless, so anyone can land it inside its 2-day window, and
+   `cancelConfigChange` is gone — it can no longer be stopped. Verify the
+   pending set is empty before renouncing.
+
+**What survives renounce.** Only the hand-written `onlyGovernance`
+functions, and they are deliberately circuit-breaker shaped rather than
+parameter-setting: `Oracle.setFallbackPrice` / `resetCircuitBreaker` /
+`forceClearFallback` / `setMinQuoteLiqUsd`, `Debt.tripCircuitBreaker`,
+`LtvDisco.setRouteHealthGate`, `PointsSystem.pauseRedemptions`,
+`Cdp.setCreditPrice` (`onlyOwnerOrGovernance`, so gov-only after
+renounce), plus `updateGovernance` (governance rotates itself). Note that
+`_govOrTimelock` — the predicate that would grant governance a *generic*
+immediate bypass of the timelock — has **no callsite anywhere in
+`contracts/`**; it is retained only for Quint parity. Governance cannot
+move a timelocked field.
+
 **Cross-organ wiring inventory (Phase O Stream 3.A) — complete:**
 17 contracts refactored, 33 cross-organ `setX(address)` setters
 deleted, replaced by a single per-contract `initialize(...)`. Per-asset
@@ -1064,12 +1107,18 @@ max_ltv arm is governed inside hard caps and remains on the
 timelocked path.
 
 **Category D — allowlists → constructor.** Examples:
-`Transmuter.allowlist` setters, `Staking.fee-source allowlist`,
-`PointsSystem` source registry setters. Migration: list seeded once at
-construction. `LiqQueue.updateConfig` (a monolithic owner-set on
-queue config) was deleted in Phase O Stream 3.D
-(`contracts/LiqQueue.sol`); field-level updates remain available via
-the timelocked `_applyConfigChange` path.
+`Transmuter.allowlist` setters, `Staking.fee-source allowlist`.
+Migration: list seeded once at construction. `LiqQueue.updateConfig`
+(a monolithic owner-set on queue config) was deleted in Phase O
+Stream 3.D (`contracts/LiqQueue.sol`); field-level updates remain
+available via the timelocked `_applyConfigChange` path.
+`PointsSystem`'s four source-registry allowlists (owner-gated
+`setXxxSource` toggles) moved out of this category entirely per owner
+ruling 2026-08-19: the rewritten `PointsSystem.sol` has no allowlist
+and no owner at all — its two wired peers (`cdp`, `ltvDisco`) are set
+once via a deployer-gated one-shot `initialize`, i.e. the Category A
+shape (`PointsSystem.sol:274-284`; `specs/verbose/03-auxiliary-economic.md`
+§6.5).
 
 **Category E — circuit-breaker freezes → autonomous (Phase O
 Stream 3.D — COMPLETE 2026-05-12).** Examples deleted:
@@ -1229,10 +1278,42 @@ Per `audit/PHASE-N0-REENTRANCY.md` lines 54-69:
 | `LtvDisco.clearBadDebtFreeze` | `NotAuction` | Auction ⟶ Disco; termination |
 | `RevenueDistributor.toggleBadDebtFulfillment` | `onlyCdp` | CDP ⟶ RevDist |
 | `Staking.depositFee` | `NotFeeSource` allowlist | revenue producers ⟶ Staking |
-| `PointsSystem.awardManagementPoints` | allowlist | CDP-only |
-| `PointsSystem.awardAffiliateFee` | allowlist | RevDist/Transmuter/Disco |
-| `PointsSystem.awardManagerFee` | allowlist | Disco-only |
-| `PointsSystem.awardActionPoints` | allowlist | per-action source allowlist |
+| `PointsSystem.onDebtAction` | `NotCdp` (immutable, one-shot) | CDP ⟶ PointsSystem; borrower-class volatility-window hook (`repay`, both `increaseDebt` overloads) |
+| ~~`PointsSystem.awardManagerFee`~~ | **DELETED** — removed from the contract AND `IPointsAwardable` (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 — per-user manager machinery removed from the base organs; RiskManager class now accrues only via `awardCuratorFee` + RiskManager-class affiliate legs) | — |
+| `PointsSystem.awardLenderRevenue` | `msg.sender ∈ {ltvDisco, transmuter}` (both immutable, one-shot) | LtvDisco ⟶ PointsSystem (depositor revenue) or Transmuter ⟶ PointsSystem (realized appreciation, POINTS ONLY); Lender-class weight |
+| `PointsSystem.awardAffiliateFee` | `NotAffiliateSource` (`msg.sender ∈ {ltvDisco, cdp, transmuter}`, immutable, one-shot) **or** `curatorRegistry.isListed(msg.sender)` | LtvDisco / CDP / Transmuter ⟶ PointsSystem (each an immutable peer), or any listed VenueVault ⟶ PointsSystem; caller-specified class weight |
+| `PointsSystem.awardCuratorFee` | `NotListedVault` (`curatorRegistry.isListed(msg.sender)`) | VenueVault ⟶ PointsSystem; RiskManager-class weight |
+| `PointsSystem.sacrificeRatioWad` (view, owner design 2026-08-20) | none — open read | LtvDisco / Cdp / Transmuter / any listed VenueVault ⟶ PointsSystem; every fee-backed payer reads its payee's election in the SAME call that both moves the fee and awards points (`03-auxiliary-economic.md` §6.4bis) |
+
+Reworked 2026-08-19 (owner ruling): the prior four-allowlist auth model
+(`awardManagementPoints` / `awardAffiliateFee` / `awardManagerFee` /
+`awardActionPoints`, each gated by its own `mapping(address => bool)`)
+is deleted. `awardManagementPoints` and `awardActionPoints` have no
+successor — the borrower class is now driven by `onDebtAction`, a new
+CDP⟶PointsSystem hook. **`awardAffiliateFee` DOES have a successor**
+(superseding an earlier 2026-08-19 draft ruling that dropped it
+entirely): it now takes an explicit `Class class_` parameter and
+accrues weight in the class of the actor whose activity generated the
+fee — `LtvDisco.sol` STEP 3 pays the affiliate split in CDT exactly as
+before and now also passes `Class.Lender`. A new `awardCuratorFee` hook
+was added the same day (curator layer, RiskManager class), gated on
+`curatorRegistry.isListed(msg.sender)` rather than a single immutable
+peer, since the caller set (listed vaults) is open-ended by design.
+
+**Widened again 2026-08-20** (owner ruling, "no dormant flows:
+affiliates paid & pointed for borrowing, lending and risk management"):
+the `cdp` peer in `awardAffiliateFee`'s auth check went from
+authorized-but-unused to a LIVE call site (`Cdp.forwardInterestRevenue`'s
+interest-carve, `Class.Borrower`); `transmuter` was ADDED as a fourth
+immutable peer, both for `awardLenderRevenue` (realized tranche
+appreciation, POINTS ONLY — no CDT moves on this call) and
+`awardAffiliateFee` (`Class.Lender`); and `awardAffiliateFee` gained
+the SAME `curatorRegistry.isListed` OR-branch `awardCuratorFee` already
+used, so a listed `VenueVault` can report its own curator's affiliate
+cut (`Class.RiskManager`) without a fifth immutable peer. Every hook is
+one-shot-wired via `initialize` (now 5-arg — `transmuter` added) rather
+than a toggleable allowlist. See
+`specs/verbose/03-auxiliary-economic.md` §6.2, §6.2bis, §6.3, §9.5.
 
 Additionally, some cross-contract callbacks (e.g.,
 `Transmuter.absorbFromJunior` with `onlyCdp + nonReentrant`,
@@ -1581,8 +1662,12 @@ and are slashed on failed redemptions.
 ### 10.1 Organs {#curator-organs}
 
 - **`CuratorVaultFactory`** (`contracts/CuratorVaultFactory.sol`) — trivial
-  CREATE2 factory. `createCuratorVault(params, salt)` deploys
-  `new CuratorVault{salt}` and records `isCuratorVault[addr]=true`.
+  CREATE2 factory. Its constructor creates an immutable runtime store whose
+  bytes equal `type(CuratorVault).creationCode`; `createCuratorVault(params,
+  salt)` copies those bytes, appends `abi.encode(params)`, deploys with CREATE2
+  from the factory address, and records `isCuratorVault[addr]=true`. This keeps
+  both the base and superset factory runtimes below EIP-170 without changing
+  predicted addresses or deployed vault code.
   `isFactoryVault` is an ALIAS of `isCuratorVault` so the registry's committed
   `IFactoryView` listing gate consumes this factory unchanged. Constructor-based,
   so — unlike the clone/UUPS `DeploymentVaultFactory` — there is **no funded
@@ -1606,12 +1691,12 @@ and are slashed on failed redemptions.
   (`docs/CURATOR-LAYER-MAPPING.md`), not forked. `settleProtocolPayment`
   force-converts the deposit-asset cut to CDT via the public `transmute()` path
   (W3, owner ruling: payment must be CDT; the conversion fee reducing the
-  recorded amount is the redemption-rank penalty). Self-reports AUM to the
-  registry (`setAum(totalAssets())` via the `ICuratorRegistrySetAum` seam,
-  guarded by `registry.isListed`) at every material `totalAssets` change —
-  `_deposit`, `_withdraw`, `settleProtocolPayment` — so `reportedAum` tracks
-  real capital (D3 fix: without it `reportedAum` stayed 0 and
-  `RedemptionEngine._walk` skipped every vault, serving nothing).
+  recorded amount is the redemption-rank penalty). Counted deposits must route
+  through `CuratorAllocator`; direct deposit and mint fail closed. The allocator
+  measures canonical CDT/paired-asset inflow, while vault shares and coverage
+  principal remain with the user. Every ordinary or LE-driven share burn
+  atomically debits routed principal and `trackedAum`; no venue mark or
+  arbitrary AUM level reaches the ranking path.
   **Owed-protocol arrears ledger (R11, owner ruling 2026-09-06 — carry-spine
   risk review):** the settle gathers both legs from INSTANT liquidity only, so
   under engineered illiquidity the intended `declaredRate x gain` can exceed
@@ -1643,6 +1728,13 @@ and are slashed on failed redemptions.
   0.5% bucket (HP-25), in-place `serveRedemption` swaps sized to each vault's
   `instantLiquidity()`, slash-on-under-serve (HP-8), seniority claim queue
   (HP-6). The sole slasher + sole `serveRedemption` caller.
+  φ prices the queue-head shield on actual service: its base is the larger of
+  the live Transmuter utilization quote and 50 bp (capped at 5%), tapering
+  linearly to zero as the vault's trailing `realizedRate` reaches the avoidance
+  rate. The quote is read once per walk under 30k gas; failure uses 50 bp. The
+  lender receives USDC at par, while one aggregated plain-CDT transfer
+  replenishes the immutable Transmuter reserve without creating fee-ledger or
+  tranche claims (`RedemptionEngine._walk`, owner T9/T13/T16/T17, 2026-09-08).
 - **`LqProfileRegistry`** (`contracts/LqProfileRegistry.sol`, W3) — STANDALONE
   LQ cross-asset profile system (HP-50/51/52/52b/53); port of
   `specs/quint/solidity_lift/lq_profiles.qnt`, gas-gated at C=32 (HP-54). The
@@ -1652,10 +1744,11 @@ and are slashed on failed redemptions.
 
 | Edge | Call | Auth | Anchor |
 |---|---|---|---|
-| factory → vault | `new CuratorVault{salt}` (CREATE2) | permissionless | HP-52 |
+| factory → vault | stored exact initcode + constructor args, CREATE2 from factory | permissionless | HP-52 |
 | registry → factory | `IFactoryView.isFactoryVault(vault)` on `list` | — (view gate) | — |
 | vault → registry | `recordPayment(self, amt)` after `settleProtocolPayment` (arrears-first: `owedProtocol` is paid ahead of the current window's leg) | listed vault, self | HP-5/38c, R11 |
-| vault → registry | `setAum(totalAssets)` on `_deposit` / `_withdraw` / `settleProtocolPayment` (`ICuratorRegistrySetAum` seam, `isListed`-guarded) | listed vault, self | HP-5 (D3) |
+| user → allocator → vault | `allocate(vault, amount)` then `deposit(amount, user)` | permissionless user; vault admits wired allocator only | HP-A21 |
+| vault → allocator → registry | `onSharesBurned` then O(1) `debitAum` on ordinary exit / LE recall | listed vault; wired allocator only | HP-A21 |
 | vault → registry | `declareRate` | listed vault, self | HP-5 |
 | vault → registry | `bondCurve` / `aumCap` reads | — (view) | HP-7/37c |
 | engine → registry | `slash(vault, failedAmount)` | redemption engine ONLY | HP-8 |
@@ -1682,7 +1775,8 @@ allowlisted as a revenue source.
 | `bondOf[v]` / `totalBonded` | segregated CDT bond; conservation vs held balance | HP-8 |
 | `lastRampReset[v]` | reputation clock (listing or last slash) | HP-29/37c |
 | `declaredRate[v]` / `lastDeclareTime[v]` | declared % + 7d gate | HP-5 |
-| `reportedAum[v]` | ranking denominator + bucket weight | HP-5 |
+| `trackedAum[v]` / `trackedInflow[v]` / `trackedOutflow[v]` | allocator-routed principal ledger; ranking denominator and redemption weight | HP-A21 |
+| `rankDirty[v]` | exit changed the denominator; bucket/avoidance cache awaits permissionless refresh | HP-A21 |
 | `bucketIndexOf[v]` / `inBucketSet[v]` | settled 0.5% bucket membership | HP-25 |
 | `pendingUnbond[v]` | winddown (lower cap + 7d delay) | HP-27 |
 
@@ -1704,6 +1798,10 @@ Predicates in `contracts/invariants/CuratorRegistryInvariants.sol`; runtime
 | cap monotone | `aumCap(v) ≥ BASE_CAP` for listed | cheap | HP-7 |
 | bucket = rate/width | `bucketOf(v) == realizedRate(v) / BUCKET_WIDTH_WAD` | cheap | HP-25 |
 | owner ≠ governance | two-role split | structural | INV-1 |
+| V-PHI-1 | `0 ≤ φ(actualServed) ≤ 5% × actualServed`; fee rounding favors the vault | arithmetic | HP-A20 |
+| V-PHI-2 | `vault CDT retained + φ routed == USDC actually served`; claim ledger retains only unserved CDT | cross-organ | T16/T17 |
+| V-PHI-3 | fee key is the same trailing `realizedRate` used by bucket rank; φ is zero at/above avoidance | structural | R18 |
+| V-PHI-4 | one 30k-capped live quote per walk; revert/OOG/code-less source falls back to 50 bp | external-boundary | HP-A20 |
 
 ### 10.5 Cross-cut with W1 rate machinery {#curator-w1-seam}
 
@@ -1839,6 +1937,18 @@ Two properties are load-bearing:
 | cdp → vault | `coverageOf(owner)` via `ICarryCoverage` seam | — (view, gas-capped try/catch) | CS-1 |
 | vault → cdp | `venueCoverageClaimedBy(owner, self)` then `accrue(owner, [pid])` via `ICdpAccruePoke` seam, on `withdraw` / `redeem` | — (permissionless, gas-capped try/catch, pre-guard) | R4 |
 
+**V-EXT-CODE-1 — code-less high-level-call boundary.** A Solidity high-level
+call performs caller-frame code/returndata validation that a surrounding
+`try/catch` cannot contain. The tolerant calls covered by V-EXT-CODE-1 probe
+`target.code.length` first and take their documented fallback; mandatory
+fee-sacrifice elections fail closed instead of paying an unsacrificed amount.
+The CuratorVault recall is the value-moving edge case: with a code-less paired
+converter, STEP 1 may still serve its existing CDT buffer, but STEP 2 does not
+pull idle/venue assets that cannot be converted (`CuratorVault.sol:1608-1655`).
+The wired class detector is `scripts/check-trycatch-codesize.py`; focused
+boundaries live at `test/VolatilityTracker.t.sol:112`,
+`test/DiscoVault.t.sol:624`, and `test/CuratorVault.t.sol:756`.
+
 ---
 
 ## Appendix A — File index
@@ -1886,3 +1996,29 @@ Per-contract verbose specs (siblings of this file):
 
 This document is the protocol-level entry; the per-contract specs
 ground each invariant above in code-level detail.
+
+
+### Points and pooled management integration (owner decision 2026-09-08)
+
+Current `CuratorVault` remains the sole external-venue pool, created through
+`RuleVaultFactory is CuratorVaultFactory`; its carry, containment, recall,
+redemption φ and arrears behavior are preserved. The additional factories are
+`DiscoVaultFactory` for pooled MBRN backing management and `TrancheVaultFactory`
+for pooled CDT tranche management. Both inherit `AlignedVaultBase` and explicitly
+report `redemptionCapable() == false`; listing them does not grant carry coverage.
+Their shared points/fee/affiliate/loss machinery is specified in
+`03-auxiliary-economic.md` §6.4quinquies–sexies. The older external-venue template
+is historical source at commit `5b24a291`; no separate VenueVault is deployed or
+compiled. All missing current-CuratorVault incentive integration remains the
+owner-requested non-blocking canonical-board follow-up.
+
+`CuratorRegistry.recordPayment` preserves the primary template's existing
+transfer-then-record flow and accepts only listed primary-factory instances.
+`settlePayment` remains the atomic registry boundary for a listed vault that
+approves CDT: one pull, one revenue attribution, and one `_recordPayment` call.
+DiscoVault/TrancheVault have no protocol-payment leg; their ordinary reward
+settlements do not call either registry payment method. Source:
+`contracts/CuratorRegistry.sol` (`recordPayment`, `settlePayment`),
+`contracts/vaults/DiscoVault.sol` (`processRevenue`),
+`contracts/vaults/TrancheVault.sol` (`settle`), and
+`script/DeployFullSystem.s.sol` (`_wireCurator`).

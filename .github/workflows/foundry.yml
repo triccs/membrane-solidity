@@ -125,6 +125,58 @@ jobs:
       - name: Denom-key conformance
         run: python3 scripts/check-denom-key-conformance.py
 
+      # try/catch non-contract-guard gate (bug-to-hardening: "the try/catch
+      # does not catch it"). `IFoo(addr).bar()` emits an extcodesize(addr)
+      # check BEFORE the call, and that check reverts in the CALLER'S frame —
+      # so a surrounding `try { } catch { }` never sees it. Code written and
+      # reviewed as "optional, failures tolerated" therefore actually means
+      # "revert the whole transaction if the target is an EOA or an unwired
+      # placeholder". `!= address(0)` does NOT fix it: address(0) is one of
+      # infinitely many code-less addresses. Only `addr.code.length` does.
+      #
+      # Found in production at Cdp.sol STEP 7 (the blacklist-auction auto-
+      # start): a test wired auctionContract to a non-contract and the whole
+      # liquidation reverted. Fixed at Cdp.sol:2434; this gate is what stops
+      # the next one being written. The repo already applied the guard as a
+      # house convention in seven places (CuratorRegistry, CuratorVault, the
+      # three lens files) — sporadically remembered, now mechanically enforced.
+      #
+      # Source-only: no ABIs, no deploy, ~1s. It sits in this job for the same
+      # reason as the selector gate — one place to look when a conformance
+      # check goes red — not because it needs the build.
+      #
+      # Carries a recorded baseline (the `waivers` block in
+      # scripts/trycatch-codesize.json), so it is green on merge and red on
+      # anything NEW. It ALSO fails on a STALE waiver, so closing a defect
+      # means deleting its entry rather than letting the register rot into
+      # decoration.
+      - name: try/catch non-contract guard
+        run: python3 scripts/check-trycatch-codesize.py --advisory
+
+      # The gate above can only protect the tree if it still discriminates.
+      # --self-test runs an embedded fixture (one zero-guard-only snippet, one
+      # code.length-guarded snippet, one self-call) and asserts the detector
+      # flags exactly one — and flags it as `zero-guard-only`, not as safe.
+      # Without this a parser regression would turn the gate silently green:
+      # the same rot mode the stale-waiver check exists to prevent on the data
+      # side.
+      - name: try/catch gate self-test
+        run: python3 scripts/check-trycatch-codesize.py --self-test
+      # Swallowed-catch gate (bug-to-hardening: the Bug09 half-onboard class).
+      # An EMPTY `catch {}` around a cross-organ call let a multi-step state
+      # transition half-complete (LtvDisco._bootstrapAsset's oracle push —
+      # asset borrowable with no price route and no retry path; fixed under
+      # R4, instance regression test/regression/Bug09.t.sol). Pure source
+      # sweep, <1s, no build artifacts needed. Allowlist keyed file:function
+      # (scripts/swallowed-catch-allowlist.txt): green on merge, red on any
+      # NEW empty catch until it is reviewed — handled (flag/event/revert) or
+      # explicitly allowlisted.
+      - name: Swallowed-catch gate self-test
+        run: python3 scripts/test-swallowed-catch.py
+
+      - name: Swallowed-catch gate
+        run: scripts/check-swallowed-catch.sh
+
   # COLD MONOLITHIC BUILD GATE (2026-08-09).
   # out/ and cache/solidity-files-cache.json are partially TRACKED in this repo,
   # so every "fresh" checkout — CI runner or clone alike — actually starts WARM:

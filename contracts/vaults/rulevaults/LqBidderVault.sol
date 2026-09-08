@@ -126,7 +126,6 @@ interface ISellRouterLite {
 
 interface ICuratorRegistryLite {
     function isListed(address vault) external view returns (bool);
-    function setAum(uint256 aum) external;
     function declareRate(address vault, uint256 rateWad) external;
 }
 
@@ -165,7 +164,7 @@ interface ICuratorRegistryLite {
 ///         IMMUTABLE at construction. There is NO owner/guardian and NO setter.
 ///         The only mutating entrypoints are the standard 4626
 ///         `deposit`/`withdraw`, `redeemAsComposition`, and the PERMISSIONLESS
-///         cranks (`elect`, `syncAum`, `syncDeclaredRate`).
+///         cranks (`elect`, `syncDeclaredRate`, `compound`, auction handling).
 ///
 ///         NO PROTOCOL FEE. LQ bidders do not pay the protocol — deployment
 ///         venues do — and the venue is a separate wrapper holding a position
@@ -274,7 +273,6 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     // =================================================================
 
     event Elected(uint256 totalShares, uint256 totalElected);
-    event AumSynced(uint256 aum);
     event CollateralSold(uint256 amountIn, uint256 cdtOut, uint256 saleFloor);
     event AuctionKicked(address indexed kicker, uint256 amount);
     event AuctionTaken(address indexed taker, uint256 amount, uint256 cost, uint256 feeCdt);
@@ -295,6 +293,7 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     // transferable so they compose with other protocols, and withdrawal
     // authority is the ERC4626 owner/allowance rule (see `_withdraw`).
     error ZeroAddress();
+    error MissingContractCode(address target);
     error BadLadder();
     error LqRegistryNotWired();
     error NothingToClaim();
@@ -492,6 +491,7 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
             }
         }
         if (amt == 0) return 0;
+        if (address(sellRouter).code.length == 0) return 0;
         try sellRouter.expectedCdtFor(ct, amt) returns (uint256 v) {
             return Math.mulDiv(v, 100, 100 + lowestTier);
         } catch {
@@ -608,18 +608,8 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     // If a fee is ever wanted, it belongs on the venue wrapper, not here.
 
     // =================================================================
-    // Crank 2/3: AUM + declared-rate sync (permissionless)
+    // Declared-rate sync (permissionless)
     // =================================================================
-
-    /// @notice PERMISSIONLESS. Report current AUM (CDT-value WAD) to the
-    ///         registry so the ranking denominator tracks real capital.
-    function syncAum() external {
-        if (_listed()) {
-            uint256 ta = totalAssets();
-            ICuratorRegistryLite(registry).setAum(ta);
-            emit AumSynced(ta);
-        }
-    }
 
     /// @notice PERMISSIONLESS. Declare this vault's protocol rate to the
     ///         registry as ZERO — an LQ bidder takes no protocol fee, so a
@@ -874,6 +864,9 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     ///         lands, so kick-spam earns nothing; same "no fee on no-op" rule
     ///         as `compound`).
     function kickAuction() external nonReentrant {
+        if (address(liqQueue).code.length == 0) {
+            revert MissingContractCode(address(liqQueue));
+        }
         try liqQueue.claimLiquidations(trancheAsset, new uint256[](0)) {} catch {}
         _sweepExpiredAuction();
         if (auctionAmount > 0) revert AuctionActive();

@@ -118,6 +118,23 @@ contract MockCoverageVenue is ICarryCoverage, IDeployableVenue {
     }
 }
 
+/// @notice Minimal stand-in for the `CuratorRegistry` surface
+///         `DeploymentVaultFactory.canonicalVenue` consults under CS-3
+///         containment (`isListed` + `redemptionExposed`, see
+///         `DeploymentVaultFactory.ICuratorContainment`).
+/// @dev    Used ONLY by `CarrySpineWithdrawPokeTest` below to keep the R4
+///         DeploymentVault-layer regression executable — see the note on that
+///         contract. The real predicate (against the real `CuratorRegistry`,
+///         with a real `CuratorVault`) is exercised in
+///         `test/CS3Containment.t.sol`.
+contract MockContainmentRegistry {
+    mapping(address => bool) public isListed;
+    mapping(address => bool) public redemptionExposed;
+
+    function setListed(address v, bool ok) external { isListed[v] = ok; }
+    function setExposed(address v, bool ok) external { redemptionExposed[v] = ok; }
+}
+
 contract CarrySpineTest is CdpTest {
     MockCanonicalFactory internal factory;
     MockCoverageVenue internal venue;
@@ -184,13 +201,34 @@ contract CarrySpineTest is CdpTest {
 
     // -----------------------------------------------------------------
     // 1. Baseline — factory unwired ⇒ unchanged full-rate behavior
+    //
+    // MIGRATED for CS-3 containment (docs/CS3-CONTAINMENT-DESIGN.md ruling
+    // C1). The original test registered the venue with the factory UNWIRED and
+    // asserted both windows charged in full. `registerDeploymentVenue` STEP 4b
+    // now fails CLOSED on an unwired factory, so that registration reverts
+    // before any accrual can be observed. The original intent — "an unwired
+    // factory buys no discount, behaviour is the plain full-rate baseline" —
+    // is preserved as the strictly STRONGER pair below: the pointer cannot be
+    // created at all, and the resulting position accrues exactly the
+    // uncovered baseline in both windows.
     // -----------------------------------------------------------------
 
-    function test_baseline_unwiredFactory_fullInterest() public {
-        // Venue registered, coverage high — but the factory is NOT wired, so
-        // no venue is rate-eligible and both windows charge in full.
-        uint256 pid = _openCovered(ALICE, 2 * DEBT);
+    function test_baseline_unwiredFactory_registrationRejected_andFullInterest() public {
+        uint256 pid = _depositAtom(ALICE, COLLAT);
+        _borrow(ALICE, pid, DEBT);
+        venue.setCoverage(ALICE, 2 * DEBT); // coverage high, and irrelevant
 
+        // Hard gate: no factory ⇒ the venue pointer is refused outright.
+        vm.prank(ALICE);
+        vm.expectRevert(
+            abi.encodeWithSelector(Cdp.VenueNotCoverageEligible.selector, address(venue))
+        );
+        cdp.registerDeploymentVenue(pid, address(venue), DEBT);
+        assertEq(cdp.deployedToLength(pid), 0, "no pointer created");
+        assertEq(cdp.venueCoverageClaimedBy(ALICE, address(venue)), 0, "no stamp taken");
+
+        // ...and the position therefore accrues the plain full rate in BOTH
+        // windows — the original assertion, unchanged.
         skip(WINDOW);
         cdp.accrue(ALICE, _idArr(pid));
         uint256 w1 = _pending(pid);
@@ -201,6 +239,7 @@ contract CarrySpineTest is CdpTest {
         uint256 w2 = _pending(pid) - w1;
         assertEq(w2, w1, "unwired factory: second window charged in full too");
         assertEq(_totalAccrued(pid), _pending(pid), "total mirrors pending (no repay)");
+        assertEq(cdp.positionCoverage(pid), 0, "unwired factory => zero coverage");
     }
 
     // -----------------------------------------------------------------
@@ -308,12 +347,38 @@ contract CarrySpineTest is CdpTest {
 
     // -----------------------------------------------------------------
     // 6. Non-canonical venue never covers
+    //
+    // MIGRATED for CS-3 containment. The original flipped the venue
+    // non-canonical BEFORE registering; STEP 4b now rejects that registration
+    // outright, so the accrual-side assertion was unreachable. Both halves of
+    // the two-layer gate (docs/CS3-CONTAINMENT-DESIGN.md §3) are now asserted
+    // in one test, and the original "full interest both windows" claim is kept
+    // verbatim on the soft-gate half.
     // -----------------------------------------------------------------
 
     function test_nonCanonicalVenue_neverCovers() public {
         _wireFactory();
-        factory.setCanonical(address(venue), false); // factory-minted but not canonical
-        uint256 pid = _openCovered(ALICE, 2 * DEBT);
+
+        uint256 pid = _depositAtom(ALICE, COLLAT);
+        _borrow(ALICE, pid, DEBT);
+
+        // (a) HARD gate at registration: not canonical ⇒ no pointer.
+        factory.setCanonical(address(venue), false); // factory-minted, not canonical
+        vm.prank(ALICE);
+        vm.expectRevert(
+            abi.encodeWithSelector(Cdp.VenueNotCoverageEligible.selector, address(venue))
+        );
+        cdp.registerDeploymentVenue(pid, address(venue), DEBT);
+        assertEq(cdp.deployedToLength(pid), 0, "no pointer created");
+
+        // (b) SOFT gate at accrual: register while canonical, then revoke. The
+        //     predicate is re-read live at every accrual, so the position pays
+        //     full interest in both windows exactly as the original asserted.
+        factory.setCanonical(address(venue), true);
+        _register(ALICE, pid, address(venue));
+        venue.setCoverage(ALICE, 2 * DEBT);
+        factory.setCanonical(address(venue), false);
+        assertEq(cdp.positionCoverage(pid), 0, "revoked venue contributes zero coverage");
 
         skip(WINDOW);
         cdp.accrue(ALICE, _idArr(pid));
@@ -563,11 +628,27 @@ contract CarrySpineTest is CdpTest {
 ///         coverage the borrower actually had. The fix auto-pokes `accrue`
 ///         ahead of `withdraw`/`redeem` (DeploymentVaultBase
 ///         `pokeCoverageAccrual`).
+///
+///         CS-3 MIGRATION NOTE (docs/CS3-CONTAINMENT-DESIGN.md ruling C3). The
+///         DeploymentVault leg of `canonicalVenue` is retired, so a real
+///         `DeploymentVault4626` can no longer be registered as a coverage
+///         venue against a production `CuratorRegistry` (it is not a
+///         CuratorVaultFactory instance, so `list()` refuses it). To keep this
+///         R4 regression — which is about `DeploymentVaultBase`'s
+///         `pokeCoverageAccrual`, NOT about the containment predicate —
+///         executable, the factory's containment seam is pointed at a
+///         `MockContainmentRegistry` that lists this vault. Nothing about the
+///         assertion intent changes: the fixture only restores the
+///         registration precondition the original test had for free. The
+///         containment predicate itself is asserted for real, against a real
+///         `CuratorRegistry` + `CuratorVault`, in `test/CS3Containment.t.sol`
+///         — which also carries the CuratorVault-layer twin of this R4 test.
 contract CarrySpineWithdrawPokeTest is CdpTest {
     DeploymentVaultFactory internal dvFactory;
     DeploymentVault4626 internal dvImpl;
     MockExternalVenue internal extVenue;
     DeploymentVault4626 internal vault;
+    MockContainmentRegistry internal contReg;
 
     uint256 internal constant COLLAT = 1000e18;
     uint256 internal constant DEBT = 100e18;
@@ -616,8 +697,19 @@ contract CarrySpineWithdrawPokeTest is CdpTest {
         );
         vm.stopPrank();
 
-        vm.prank(OWNER);
+        // CS-3: `canonicalVenue` is now the containment conjunction
+        // (canonicalCoverageVault ∧ isListed ∧ redemptionExposed). See the
+        // migration note on this contract — the mock registry restores the
+        // registration precondition so the R4 assertions stay reachable.
+        contReg = new MockContainmentRegistry();
+        contReg.setListed(address(vault), true);
+        contReg.setExposed(address(vault), true);
+        vm.startPrank(OWNER);
+        dvFactory.setCuratorRegistry(address(contReg));
+        dvFactory.registerCanonicalCoverageVault(address(vault));
         cdp.setDeploymentVaultFactory(address(dvFactory));
+        vm.stopPrank();
+        assertTrue(dvFactory.canonicalVenue(address(vault)), "fixture: venue must be eligible");
     }
 
     // ---------------- helpers ----------------

@@ -138,16 +138,28 @@ extended for it (PORT-ONLY per docs/W2-SCAFFOLD.md N4). Entries below in the
   CDT buffer, in-place `serveRedemption` swap. → Source: HP-3/11/30/34/38c; CURATOR-LAYER-MAPPING adopted
   shapes.
 
-- **`CuratorVaultFactory` is a bare CREATE2 factory that deploys `new CuratorVault` directly — it does
+- **`CuratorVaultFactory` is a CREATE2 factory backed by an immutable init-code store — it does
   NOT mint proxies and does NOT run the funded conformance probe that `DeploymentVaultFactory` runs.**
   → `CuratorVault` is CONSTRUCTOR-based and fully immutable (no `initialize`, no proxy, no UUPS/clone,
-  no upgrade path); CREATE2 fixes the creation bytecode so every instance is byte-identical to the
-  audited template. There is no post-deploy state to probe, so constructor-immutability + the template
+  no upgrade path). Added 2026-09-08: the factory constructor creates a runtime container whose bytes
+  exactly equal `type(CuratorVault).creationCode`; deployment copies those bytes, appends constructor
+  args, and executes CREATE2 from the factory itself. This removes template initcode from the factory
+  runtime without changing deterministic addresses or deployed vault code. There is no post-deploy
+  state to probe, so constructor-immutability + the template
   audit cover what the DeploymentVault probe covers for its *upgradeable proxies*. `isFactoryVault` is a
   deliberate ALIAS of `isCuratorVault` so `CuratorRegistry`'s committed `IFactoryView` gate points at
   THIS factory (curator vaults are constructor-based; the clone/UUPS `DeploymentVaultFactory` shape does
   not fit — scaffold-consistent resolution, docs/W2-SCAFFOLD.md M2). Do NOT flag the "missing probe" or
   the alias as an inconsistency with `DeploymentVaultFactory`. → Source: HP-52 template model; W2-SCAFFOLD.
+
+- **`CuratorAllocator` and registry `trackedAum` have no Rust analogue (added 2026-09-08).** → PORT-ONLY
+  owner T3/T18 routing: all counted curator capital enters through the immutable allocator, while
+  nontransferable vault shares remain owned by the actual user for coverage and recall. The allocator
+  measures only canonical CDT/paired-asset flows; ordinary exits and LE recalls atomically debit the
+  conservative principal cost basis and registry AUM. Direct CuratorVault deposits fail closed, and
+  recall-side registry debit is O(1), leaving discovery caches dirty until a permissionless refresh.
+  Do NOT flag the extra organ, direct-deposit restriction, or last-settled cache as parity drift.
+  → Source: `specs/CAPITAL_LOSS_SURFACE.md` HP-A21; `specs/SPEC_MAP.md` CV.port.tracked_aum.
 
 - **`Cdp.avoidanceRateSource` / `IAvoidanceRateSource` is a settable seam that is unwired
   (`address(0)`) and falls back to the config base rate; and W1 DELETED the CreditPriceController +
@@ -193,6 +205,15 @@ shape.
   deliberately non-reverting so Cdp's hard-revert-on-wired-broken seam is safe; CDT-denominated vaults are
   excluded via `redemptionExposed[]` (an `asset()==cdt` probe at `list()`). Do NOT flag the non-reverting
   view, the CDT-vault exclusion, or the 3% floor. → Source: HP-35/35b; §A11; gap G4.
+
+- **A below-avoidance CuratorVault receives less CDT than the USDC it serves in a redemption.** → PORT-ONLY
+  queue shield φ (owner decisions T9/T13/T16/T17, 2026-09-08): the lender remains at par, while the vault
+  pays a linear fee keyed to the same trailing `realizedRate` used for queue rank. The base is the larger
+  of the live Transmuter utilization quote and the implementation's 50 bp floor, capped by the existing
+  5% `MAX_USAGE_FEE`; there is no new governance knob. Partial fills pay only on actual service. One plain
+  CDT transfer replenishes the immutable Transmuter reserve and deliberately creates no fee-ledger or
+  tranche claim. Do not flag the vault-side CDT shortfall or unattributed Transmuter transfer as drift.
+  → Source: `RedemptionEngine._walk`, `CuratorVault.serveRedemption`, HP-A20.
 
 - **Every curator asset-holding contract asserts `heldBalance >= trackedLedger` on its money paths and
   reverts on a mismatch.** → Owner requirement (exploit tripwire): `RedemptionEngine._assertSolvent`
@@ -607,3 +628,304 @@ parity audits MUST NOT flag any of them as drift from `membrane-core`.
   01-credit-core.md §2.A.12/§3.F/§7.9, 04-infrastructure.md §5.1, 00-protocol-architecture.md §10.7.
   A proposal to make coverage bind on ANY non-allowlisted or non-principal-capped basis must arrive
   as a fresh design review, not a "fix".
+
+## CS-3 containment: the DeploymentVault carry surface is DEAD SURFACE (2026-09-07)
+
+**Protocol-owner ruling 2026-09-07, verbatim:** *"We are containing DVs in CVs so we don't need
+the LE to be able to see them anymore."*
+
+Under CS-3 containment a borrower never holds a `DeploymentVault` position directly. They deposit
+into a listed, `redemptionExposed` `CuratorVault`, which holds DeploymentVaults as ordinary
+ERC-4626 venue positions through `venueCap`/`supplyQueue`. Borrower capital reaches the
+LiquidationEngine *through* the CuratorVault, which pulls from its DV venues as an LP.
+`Cdp.registerDeploymentVenue` therefore hard-reverts `VenueNotCoverageEligible` for anything that
+is not a canonical listed exposed CuratorVault, and `registerDeploymentVenue` is the ONLY writer of
+`p.deployedTo[]`.
+
+**Consequence — these are now unreachable in production and MUST NOT be reported as defects:**
+
+| Symbol | Why it is dead |
+|---|---|
+| `DeploymentVaultBase.depositPrincipal` (`:152`) | only consumed by the DV's own `coverageOf` |
+| `DeploymentVaultBase.coverageOf` (`:506-511`) | `Cdp._positionCoverage` can only reach a registered venue, and a DV can no longer be registered |
+| `DeploymentVaultBase.repayUserDebt` (`:546-633`) | the LE walks `p.deployedTo[]`, which now contains only CuratorVaults |
+| `DeploymentVaultBase.pokeCoverageAccrual` / `_pokeCoverageAccrual` (`:185-211`, `:1061-1076`) | reads `venueCoverageClaimedBy[owner][dv]`, which can never be nonzero, so it short-circuits at `positionId == 0` |
+| `DeploymentVaultBase._reducePrincipal` (`:1078-1081`) | only called from the above |
+
+**The code is deliberately NOT deleted.** It is audited, tested, and the exact surface a future
+"DV curation as a shared vault" feature would re-activate (that feature is DEFERRED by board ruling
+T15, not cancelled). Deleting it would have to be re-derived later.
+
+→ **Parity audits and security passes must not flag this surface as drift, dead code, or an
+unreachable-code defect.** Verify the containment gate is still in place before rating anything on
+it — if `Cdp.registerDeploymentVenue`'s STEP 4b gate is ever relaxed, every one of these becomes
+live again and its findings re-open (rule N7).
+
+**Known live defect within the dead surface, recorded rather than fixed:** `_reducePrincipal` is
+called with ASSETS (`:424`, `:445`, `:626`), not shares, so under a venue loss principal-per-share
+ratchets upward. The CuratorVault layer fixed this with pure pro-rata rounded Ceil; the DV layer was
+left as-is *because* it is unreachable. If this surface is ever re-activated, fix that first.
+
+Canonical source: `docs/CS3-CONTAINMENT-DESIGN.md` §3 (ruling C1, and the reversed-then-restored
+correction block), §7 (ruling C5).
+
+## Custody / issuer-freeze / blacklist auction (PORT-ONLY — exists only in membrane-solidity; owner ruling 2026-08-25, implemented 2026-08-27)
+
+- **The entire subsystem has no Rust or Quint counterpart.** `contracts/lib/PositionCustody.sol`,
+  `contracts/lib/SeizureTransfer.sol`, `contracts/lib/AssetFreezeList.sol`, `Cdp.observedFrozen` +
+  `custodyOf` + `isCustodiedDenom` + `probeFrozen`, and the `Auction` blacklist-auction lifecycle
+  (`startBlacklistAuction` / `settleBlacklistAuction` / `cancelBlacklistAuction` /
+  `concludeUnsoldBlacklistAuction` / `routeFrozenToBadDebt`) are net-new port additions. `membrane-core`
+  models no issuer that can freeze a holder's balance, so there is nothing to be in parity WITH.
+  → **Parity audits must NOT flag any of it as drift.** Source: owner ruling 2026-08-25; merge
+  `da7a760b`. Spec: `specs/FROZEN_COLLATERAL.md`, `specs/verbose/01-credit-core.md`.
+
+- **A liquidation deliberately does NOT close a frozen position, and deliberately skips the post-op
+  solvency assert on it.** Looks like a missing full-close and a disabled invariant. It is neither:
+  the frozen collateral physically cannot be seized, so the cascade takes the seizable collateral and
+  leaves the position OPEN holding [frozen entry + residual debt] for the blacklist auction to resolve.
+  Asserting solvency there would value the frozen entry at live oracle price and revert the very
+  liquidation that made progress. → Do not "fix" `Cdp.liquidate`'s `!frozen` gates.
+
+- **`liquidate` reads the freeze verdict TWICE** (STEP 2.5 and again at STEP 4.4, after the engine
+  returns). Looks redundant. It is load-bearing: the STEP 2.5 snapshot predates the cascade and cannot
+  see a freeze that the engine only discovers AT the seizure transfer (the unknown-freeze-ABI case,
+  which is the entire reason `observedFrozen` exists). Without the refresh, a mid-cascade discovery
+  read a stale `false` and `_closePositionFully` WIPED the position's collateral accounting — orphaning
+  a clone that still physically held the funds and leaving the lot permanently unauctionable.
+  → The re-read only ever promotes `false -> true`. Do not "optimize" it away.
+
+- **A blacklist auction may open on a lot worth ZERO, and that auction can never be settled.** Looks
+  like a pointless auction and a contradiction. It is the only write-off path for two real states —
+  a balance the issuer DESTROYED outright (Tether `destroyBlackFunds`) and a POOLED sub-floor position
+  that owns no clone. `routeFrozenToBadDebt` is `onlyAuction` and `concludeUnsoldBlacklistAuction`
+  requires an EXISTING auction, so rejecting the zero-value start (the pre-2026-08-27 behaviour)
+  severed the last exit and left residual debt with NO write-off path at all. The window exists purely
+  to expire into the bad-debt cascade; `settleBlacklistAuction` refusing a zero-face lot is what keeps
+  it from becoming a free-clone giveaway. Source: owner ruling 2026-08-27.
+
+- **Sub-floor (below `CUSTODY_VALUE_FLOOR`, $5) positions stay POOLED and may be frozen and auctioned
+  like any other.** Looks like an unprotected class of user. Owner ruling 2026-08-27: "The minimum is
+  a spam detector which means handling it adversarially isn't bad, we can freeze AND Auction, these
+  will never be real users." → Do not file findings that sub-floor pooled positions receive weaker
+  freeze handling than custodied ones.
+
+- **`Cdp.probeFrozen` is PERMISSIONLESS and writes state.** Looks like an unguarded write to the flag
+  that gates a 99%-off Dutch auction. It is guarded, but by CONSTRUCTION rather than by an access
+  check — see `specs/CAPITAL_LOSS_SURFACE.md` row CU-4 for the full stack. The short version: the
+  probe has no recipient argument to abuse, enforces the 400k gas floor before AND after so an OOG
+  cannot be read as a freeze, requires a non-zero balance and moves 1 wei to ITSELF so it cannot
+  false-positive on an honest token, and fails toward "not frozen" in every ambiguous case. It is also
+  symmetric — a successful probe CLEARS a stale flag. → Before filing a finding here, read the
+  adversarial tests E4-E8 in `test/UsdcBlacklistAuction.t.sol`; they already encode the griefer.
+
+- **`LiquidationEngine`'s `if (anyAssetFrozen) revert AssetFrozen();` is the ORACLE CIRCUIT-BREAKER,
+  not a blacklist guard.** `anyAssetFrozen` is set from `!_isPriceSafeView` — a stale/degraded price
+  feed — and has nothing to do with issuer blacklists. The name collides with the custody subsystem's
+  vocabulary and reads as a blacklist hard-stop. → Flagged as misleading, not as a defect.
+
+## Custody value floor + clone recycling (PORT-ONLY; owner ruling 2026-08-27, grafted from `feat/custody-phase-b`)
+
+- **Sub-floor positions deliberately do NOT get a custody clone.** A position is promoted into its
+  own `PositionCustody` clone only once its collateral crosses `CUSTODY_VALUE_FLOOR`
+  (`contracts/lib/DeploymentDefaults.sol`, $5); below it the collateral sits in the shared CDP pool.
+  Looks like an isolation gap. It is the deliberate spam-tier boundary — see the owner ruling in the
+  section above ("the minimum is a spam detector … these will never be real users"). → Do not file
+  "sub-floor positions are not isolated" as a finding.
+
+- **Custody is evaluated ONLY at action time** (deposit / withdraw / close / the explicit
+  `ensureUsdcCustody` trigger), never on price drift. A position that crosses the floor purely because
+  the oracle moved does NOT promote or demote until it is next touched. Looks like a missed update; it
+  is what keeps custody movement out of the price path, where it would be both unbounded-gas and
+  front-runnable.
+
+- **No hysteresis band** — promote and demote compare against the SAME threshold. Looks like a
+  flap-inducing oversight. Bounded in practice by the action-time rule above: flapping costs the
+  flapper a deposit/withdraw each time.
+
+- **Demotion is SKIPPED when the clone is frozen.** A frozen clone cannot be swept back into the pool
+  (that is the whole point of the freeze), so a sub-floor frozen position keeps its clone and is left
+  to the blacklist-auction path instead. Looks like the floor failing to apply; it is the freeze
+  taking precedence over the economics.
+
+- **`_reconcileCustody` BAILS OUT ENTIRELY on unavailable or unsafe valuation.** This includes
+  an unset oracle, a configured feed's price/safety read reverting, or any collateral component
+  reporting unsafe. `_resolvePricesView` remains tolerant for rate callers, but custody now reads
+  complete safe prices independently; otherwise an unavailable feed's zero fallback could sweep
+  an isolated position back into the pool. Fresh integration review reproduced that failure after
+  the 2026-09-08 explicit-floor change; instance/class regressions in `CustodyFloorRecycling.t.sol`
+  now preserve clone, balances and recycler through outages and allow demotion once a valid
+  below-floor quote returns. Refusing to move custody without valid price data preserves isolation.
+
+- **Drained clones are RECYCLED, never destroyed.** EIP-6780 (Cancun) makes `SELFDESTRUCT` unable to
+  erase the code or storage of a contract created in an earlier transaction, so a closed position's
+  clone can never be reclaimed by destruction. `Collateral`'s free-list re-issues it. The candidate
+  loop deliberately SKIPS a failing candidate rather than reverting — a poisoned entry must never be
+  able to block clone acquisition for everyone.
+
+- **Two sources of truth for the clone implementation, on purpose.** `Cdp.usdcCustodyImpl` (setter,
+  authoritative) and `Collateral.custodyImpl` (recycler). The CDP mints locally when `Collateral` is
+  unwired and routes through the recycler when it is wired. The hazard is real and is converted into a
+  DEPLOY-TIME gate: `_assertConformance` pins `collateral.custodyImpl() == cdp.usdcCustodyImpl()`.
+  → Do not "simplify" by deleting one without moving that require.
+
+- **`closePosition` pays an isolated position from its CLONE, not the pool** (fixed 2026-08-27).
+  Recorded because the ASYMMETRY is what looks wrong: `withdraw` and `closePosition` both branch on
+  `isCustodiedDenom` now, and they must stay in lockstep. Before the fix `closePosition` sent
+  unconditionally from the pooled balance, which either reverted or paid the closer out of OTHER
+  USERS' pooled funds. It was invisible because custody used to require an explicit opt-in; the
+  automatic $5 promotion is what made it default-reachable. Regression:
+  `test_Custody_ClosePosition_PaysFromCloneNotSharedPool`.
+## Autonomous adapter-wiring (PORT-ONLY; added 2026-08-23)
+
+The end-to-end autonomous-onboarding self-wire — the oracle-adapter stack
+(`contracts/oracle/Adapter4626Base.sol`, `Erc4626UnwrapAdapter.sol`,
+`OracleTemplateFactory.sol` + interfaces `IOracleTemplateFactory`/`IOracleView`/`IERC4626Rate`),
+the `Oracle.setOracleFactory`/`setAdapterSource` gate, the STEP BA-7 three-organ self-wire in
+`LtvDisco._bootstrapAsset`, and the three identity setters (`LtvDisco.setLiqQueueContract`,
+`LiqQueue.setLtvDiscoContract`, `LiquidationEngine.setLtvDiscoContract`) — has **no Rust /
+CosmWasm analogue** (`membrane-core` onboarding is governance-driven). Design memo of record,
+rulings R1–R5: `docs/AUTONOMOUS-ADAPTER-WIRING-DESIGN.md` (2026-08-23). Parity audits MUST NOT flag
+any of it as drift. `.qnt` specs are intentionally NOT extended for it (PORT-ONLY). Entries below in
+the *what looks wrong → why intentional → source* shape.
+
+- **Adapter WIRING is owner-launch-gated while factory MINTING is permissionless — the two look
+  inconsistent, and `deployErc4626Unwrap` accepts caller-supplied clamp params.** → By design (memo
+  R1). `OracleTemplateFactory.deployErc4626Unwrap` is permissionless and takes DATA-only params (the
+  factory injects the canonical `oracle`), but `Oracle.setAdapterSource`/`setOracleFactory` are
+  `onlyOwner` and die at renounce. The caller-supplied `maxYieldPerSecondWad` /
+  `redeemDivergenceToleranceWad` are owner-REVIEWED at *wire* time precisely because wiring is
+  owner-gated — which RECONCILES the apparent tension with `DISCO-FAMILY-KEYING-DESIGN.md` DFK-17
+  ("clamp params must be template-fixed before ANY autonomous wiring ships"): DFK-17 binds the FUTURE
+  permissionless `setAdapterSource` shipping with the family-keying workstream, NOT this launch-gated
+  build. `AOR-OQ-1..5` in `AUTONOMOUS-ORACLE-RISK-REGISTER.md` stay open against that future work, not
+  this. A wired adapter is authoritative + fail-closed (memo R2 — GP-0.5/IPS-0.5, no fallthrough). Do
+  NOT flag the mint/wire asymmetry, the caller-supplied clamp params, or the fail-closed no-fallback as
+  bugs. → Source: memo R1/R2; DFK-17.
+- **`Cdp.setAssetToken` and `LiquidationEngine.setCollateralToken` lost their overwrite-ability and now
+  revert on a second write (`AssetTokenAlreadyWired` / `CollateralTokenAlreadyWired`), and both gained
+  a non-owner (`ltvDisco`) caller.** → By design (memo R3). For an autonomous asset `denom ==
+  bytes32(uint160(token))`, so the denom IS the token — first-wire-wins is safe and re-wire is
+  meaningless. Auth becomes *owner OR the wired LtvDisco identity* (granted by the three owner launch
+  setters, which die at renounce — consistent with the settled renounce-freezes-config model).
+  `DeployFullSystem.s.sol` wires each denom exactly once, so genesis is unaffected. Do NOT flag the
+  removed overwrite path or the disco caller as a regression / missing-Rust. → Source: memo R3;
+  `specs/AUTONOMOUS_COLLATERAL.md` §12.
+- **`_bootstrapAsset`'s atomic oracle push (Bug09 fix) only reverts `BootstrapOracleRouteFailed` when
+  `v3Factory != address(0)` — a `v3Factory == 0` bootstrap can still onboard with no oracle route,
+  which looks like the Bug09 half-onboard surviving.** → By design (memo R4, deviation accepted
+  2026-08-23). Voting-based deployments deliberately run `v3Factory == 0` and supply routes
+  out-of-band via route voting (`_syncRouteToOracle` graceful path — see `test/Stream1/RouteVoting.t.sol`);
+  gating the revert on route *enumeration being active* fixes the silent half-onboard exactly where it
+  could occur while keeping the two-phase voting workflow alive. The bug class ("cross-organ call in a
+  swallow-all `catch {}` half-completing a state transition") is mechanically gated by
+  `scripts/check-swallowed-catch.sh` (CI step `Swallowed-catch gate`); its
+  `scripts/swallowed-catch-allowlist.txt` names the reviewed-intentional swallow sites — do NOT flag
+  an allowlisted `catch {}` as the Bug09 class, and do NOT flag the `v3Factory == 0` permissive path
+  as a residual half-onboard. → Source: memo R4; `test/regression/Bug09.t.sol` (RED-on-old-code
+  evidence in its header); `specs/AUTONOMOUS_COLLATERAL.md` §12.2.
+
+- **OWNER RULING 2026-08-25 (SUPERSEDING) — oracle adapter TEMPLATES stay EVOLVABLE; the resting
+  state is VOTE-GATED, not FROZEN.** Owner ask, verbatim: *"allow me the owner and MBRN voting from
+  the Disco to add new oracle adapter templates so that we can continue evolving. To clarify, I the
+  owner dont need a vote."* Two legs: (i) pre-renounce the OWNER registers/points templates
+  directly, no vote — **unchanged from today**; (ii) MBRN voting off the LtvDisco stake becomes the
+  durable **post-renounce** path. This SUPERSEDES the design recorded above and in
+  `AUTONOMOUS-ORACLE-RISK-REGISTER.md` AOR-1/AOR-OQ-6 that the template set is **permanently** sealed
+  by the one-way `freezeRegistration()` latch with "deploy a new factory + re-point
+  `Oracle.oracleFactory`" as the only escape, and it NARROWS the 2026-08-16 autonomy ruling
+  ("nothing owner-gated outside launch") — an MBRN-staked vote is not a standing admin power, so
+  vote-gated is now an ALLOWED resting state where previously only frozen was.
+  **⚠ SCOPE — this is a dated design ruling, NOT shipped code. `TemplateVote` does not exist**
+  (memo only; no `TemplateVote.sol`). Until it ships, every behaviour described above and in
+  `specs/verbose/04-infrastructure.md` / the `OracleTemplateFactory` NatSpec is **LIVE CURRENT
+  BEHAVIOUR**: the freeze latch really is permanent in the deployed code, and there is no vote path.
+  Do NOT read this bullet as "the latch is gone." Three follow-on rulings, same day: **TV-R1** vote
+  weight = the LtvDisco capital-at-risk accumulator (MBRN staked behind live assets and slashable;
+  idle wallet MBRN carries ZERO weight; exiting stake drops at `requestUnstake`); **TV-R2** that
+  weight is block-number CHECKPOINTED and snapshotted at proposal creation (stake acquired after a
+  proposal is posted has zero weight); **TV-R3** the whole stack is a **LAUNCH BLOCKER** — it needs
+  LtvDisco and Oracle code changes that cannot be installed after `renounceOwnership()`, so "add it
+  later" is false. Note the immutability correction that makes the ruling actionable:
+  `registerTemplate` alone can NEVER add new code to an immutable factory — the real lever is making
+  `Oracle.setOracleFactory` (and `setAdapterSource`) vote-executable. → Source: dated owner ruling
+  2026-08-25; **canonical memo `docs/TEMPLATE-VOTE-DESIGN.md`** (TV-R1/TV-R2/TV-R3 in §7, build
+  order §8); amended in `docs/AUTONOMOUS-ADAPTER-WIRING-DESIGN.md` (banner + R1),
+  `docs/AUTONOMOUS-ORACLE-RISK-REGISTER.md` (AOR-1 / summary row / AOR-OQ-6),
+  `specs/AUTONOMOUS_COLLATERAL.md` §12.3.
+- **SUPERSEDED IN INTENT (2026-08-16 → 2026-08-25) — "the template set is sealed FOREVER by
+  `freezeRegistration()`; a new template family is a factory redeploy."** Recorded for provenance,
+  and STILL DESCRIPTIVE OF THE DEPLOYED CODE — the latch, its one-way semantics, and the
+  new-factory-plus-re-point escape hatch are all real today and must not be flagged as bugs. What is
+  superseded is the *intent* that this be the permanent resting state (AOR-OQ-6's "RESOLVED —
+  shape 2, sealed"). The finding behind it stays cited and stays load-bearing: a lister must never be
+  able to register template *code*, only instantiate templates with params, which is why the vote
+  payload in `TEMPLATE-VOTE-DESIGN.md` §5 is deliberately narrow (`registerTemplate` /
+  `setAdapterSource` / `setOracleFactory` only, never an arbitrary batch). → Source: 2026-08-16
+  autonomy ruling (shape 2), narrowed by the 2026-08-25 ruling above.
+
+## Expiry-series oracle adapter (PORT-ONLY; added 2026-08-25)
+
+The PT / expiry-series price-source surface — `contracts/oracle/ExpirySeriesAdapter.sol`, the four
+minimal vendor interfaces in `contracts/interfaces/pendle/`
+(`IPMarketMinimal`/`IPPYLpOracle`/`IPPrincipalTokenMinimal`/`IPYieldContractFactoryMinimal`), and the
+`OracleTemplateFactory.deployExpirySeries` / `setSeriesBandConfig` pair — has **no Rust / CosmWasm
+counterpart**: `membrane-core` prices no principal tokens at all and has no expiry-aware source type.
+Parity audits MUST NOT flag any of it as drift, and `.qnt` specs are intentionally NOT extended for
+it (PORT-ONLY). Design record of record, rulings ESA-R1–R7: `docs/EXPIRY-SERIES-ADAPTER-DESIGN.md`
+(2026-08-25); pre-code loss rows `specs/CAPITAL_LOSS_SURFACE.md` §ESA (ESA-A1/ESA-A2). Entries below
+in the *what looks wrong → why intentional → source* shape.
+
+- **A rate outside the discount band makes the asset UNPRICEABLE — the adapter returns `(0, false)`
+  and both borrows AND liquidations halt, instead of serving a clamped price that would at least let
+  liquidators clear.** → By design (ESA-R2). Fail-closed is deliberate: an out-of-band rate makes the
+  asset unpriceable rather than mispriced. The cross-check's suggested split ("serve the clamped
+  price to liquidations, block only new borrows") is NOT EXPRESSIBLE — for adapter-sourced assets
+  `Oracle.isPriceSafe` IS the adapter's `ok` bool and `Oracle.getPrice` reverts on `ok == false` with
+  no fallthrough (STEP GP-0.5 / IPS-0.5, memo R2). Serving a silently clamped price was rejected
+  because at the band FLOOR it accepts overvalued PT for NEW debt during a genuine rate dislocation —
+  the bad-debt path — and a floored price would not clear liquidations anyway (floor > market ⇒
+  liquidator loss). This matches the existing `Adapter4626Base` realizability idiom and Cdp's
+  per-asset frozen-price handling (`_isPriceSafeView` → `anyAssetFrozen`). Do NOT flag the halt-both
+  behaviour, the absence of a liquidation-only clamp, or the missing fallback as a bug. → Source:
+  ESA-R2; `docs/EXPIRY-SERIES-ADAPTER-DESIGN.md`.
+- **The Pendle yield-contract-factory allowlist and the pinned `PendlePYLpOracle` address are
+  hardcoded constants in the template, which looks like exactly the kind of curated data that
+  DFK-17 says must live in a registry.** → By design (ESA-R4, R9-am applied). The trust tiering is
+  explicit and the two tiers are NOT interchangeable: the factory allowlist (mainnet addresses,
+  legacy + V3–V6, verified against `pendle-core-v2-public` `deployments/1-core.json` 2026-08-25) and
+  the deterministic cross-chain `PendlePYLpOracle` are **template-fixed CODE** — machinery identity,
+  changed only by shipping a new template. Only the per-SY band config
+  (`{underlyingDenom, twapDuration, baselineRatePerSecWad, maxImpliedRatePerSecWad}`) is **curated
+  DATA** (owner pre-freeze now, curated-metadata registry post-launch). A permissionless deployer
+  supplies ONLY the market address — safety params are never caller-supplied (DFK-17; ESA-A1), which
+  is the *opposite* of the `deployErc4626Unwrap` shape and is why this template is safe to expose
+  more widely than that one. Do NOT flag the hardcoded address sets as un-curated config or as a
+  DFK-17 violation. → Source: ESA-R4; DFK-17; `specs/CAPITAL_LOSS_SURFACE.md` ESA-A1.
+- **SY identity is not verified on-chain — the adapter trusts the curated `sy` binding rather than
+  asking Pendle whether the SY is genuine, which reads like a missing validity check.** → By design,
+  and it is a design CONSEQUENCE, not an omission: **no on-chain `isValidSY` registry exists**
+  (verified 2026-08-25 — a `syFactory` is deployed but exposes no validity view). There is nothing to
+  call. SY identity therefore rides the curated binding (ESA-A2, R7), where it is disciplined
+  economically: the binding is proposer-staked through the member's own pool and locked through the
+  onboarding window. What the adapter CAN check, it does, in template-fixed code — `isMember` uses
+  raw staticcalls with explicit `returndata.length == 32` gates (typed try/catch does NOT catch decode
+  failures from a malicious fallback) to require `token.SY() == boundSy` ∧ `token.factory() ∈
+  allowlist` ∧ `factory.isPT(token)` (ESA-R5, R10(iii)). Do NOT flag the absent SY-registry check as a
+  missing gate. → Source: ESA-R4/ESA-R5; `specs/CAPITAL_LOSS_SURFACE.md` ESA-A2.
+- **`deployExpirySeries` self-checks the market's resolved PT but a FAKE market naming a REAL PT
+  still deploys, with attacker-controlled `observe`/`readState` — an acknowledged residual, not an
+  oversight.** → By design and RECORDED (ESA-R7). The deploy-time gate runs the fresh adapter's own
+  `isMember` on the market's resolved PT (allowlist-minted ∧ `isPT` ∧ redeems into the band-config
+  SY) and reverts `MachineryCheckFailed` otherwise, so a fake market naming a FAKE PT cannot mint an
+  adapter. The residual is bounded — the band still constrains the price — and contained today by the
+  fact that `Oracle.setAdapterSource` wiring is owner-reviewed (AAW-A2 WIN). **OBLIGATION carried
+  forward:** before wiring ever becomes permissionless (family workstream, and note the 2026-08-25
+  ruling above makes `setAdapterSource` vote-executable), the deploy or wire path MUST add a
+  market-validity gate (`marketFactory.isValidMarket`) — and the Pendle market-factory series is
+  versioned (V7 exists), so the address set must be re-verified at that time. Related: the adapter
+  constructor is public, but only factory-minted adapters reach `isAdapter`, and the binding registry
+  must likewise consult only factory-minted adapters (registry-side obligation). Do NOT flag the
+  fake-market residual as an unknown finding — flag it only if the permissionless-wiring gate ships
+  WITHOUT the `isValidMarket` check. → Source: ESA-R7; `docs/EXPIRY-SERIES-ADAPTER-DESIGN.md`;
+  `specs/CAPITAL_LOSS_SURFACE.md` §ESA.

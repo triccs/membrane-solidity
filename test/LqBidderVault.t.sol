@@ -15,12 +15,24 @@ import {ICuratorRegistryLite} from "../contracts/vaults/rulevaults/LqBidderVault
 import {RuleVaultLens} from "../contracts/lens/RuleVaultLens.sol";
 import {UniswapV3SellWallRouter, ISwapRouter} from "../contracts/UniswapV3SellWallRouter.sol";
 
-/// @dev Minimal listed-curator-registry stand-in for the payment surface the
-///      LqBidderVault pushes to (isListed / recordPayment / setAum / declareRate).
+/// @dev Minimal listed-curator-registry stand-in for the surface the
+///      LqBidderVault actually pushes to: isListed / recordPayment /
+///      declareRate.
+///
+///      NO AUM SURFACE, DELIBERATELY (T3/R15). The mock used to carry an
+///      `aum`/`inflow`/`outflow` flow ledger with `creditAum(uint256)` /
+///      `debitAum(uint256)` entrypoints keyed on `msg.sender`, mirroring the
+///      vault's self-report. That seam is GONE: the tracked-AUM ledger is
+///      organ-written by `CuratorAllocator`, the registry rejects any caller
+///      that is not that organ, and `ICuratorRegistryLite`
+///      (contracts/vaults/rulevaults/LqBidderVault.sol) no longer declares
+///      either function. Keeping the stubs would have compiled — they were
+///      never interface members — while asserting, in a mock, that a vault may
+///      still write its own denominator. That is exactly the claim the design
+///      removed, so the stubs are removed with it.
 contract MockLiteRegistry is ICuratorRegistryLite {
     mapping(address => bool) public listed;
     mapping(address => uint256) public recorded;
-    mapping(address => uint256) public aum;
     mapping(address => uint256) public declared;
 
     function setListed(address v, bool b) external {
@@ -34,10 +46,6 @@ contract MockLiteRegistry is ICuratorRegistryLite {
     function recordPayment(address v, uint256 amt) external {
         require(listed[v], "not listed");
         recorded[v] += amt;
-    }
-
-    function setAum(uint256 a) external {
-        aum[msg.sender] = a;
     }
 
     function declareRate(address v, uint256 r) external {

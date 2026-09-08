@@ -1,0 +1,6 @@
+{
+  "usdc": "0x021DBfF4A864Aa25c51F0ad2Cd73266Fde66199d",
+  "weth": "0x3abBB0D6ad848d64c8956edC9Bf6f18aC22E1485",
+  "router": "0x2498e8059929e18e2a2cED4e32ef145fa2F4a744",
+  "factory": "0x4CF4dd3f71B67a7622ac250f8b10d266Dc5aEbcE"
+}

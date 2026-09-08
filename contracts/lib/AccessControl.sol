@@ -166,10 +166,34 @@ abstract contract MembraneAccessControl {
     /// @notice Permanently relinquish the owner role. Only callable AFTER
     ///         `initialize(...)` has flipped `_initialized = true`.
     /// @dev    Phase O Stream 3.A — after this call, every `onlyOwner`
-    ///         path reverts `NotOwner`. The contract is then governed only
-    ///         by `onlyGovernance` paths and timelocked config changes.
-    ///         Cross-organ wiring (`initialize`) is one-shot, so the
-    ///         protocol graph is frozen post-renounce.
+    ///         path reverts `NotOwner`. Cross-organ wiring (`initialize`)
+    ///         is one-shot, so the protocol graph is frozen post-renounce.
+    ///
+    ///         THE TIMELOCK DIES WITH THE OWNER. `requestConfigChange` and
+    ///         `cancelConfigChange` are both `onlyOwner`, so once
+    ///         `owner == address(0)` **no new timelocked config change can
+    ///         ever be opened**. Every field reachable only through
+    ///         `_applyConfigChange` is permanently frozen at whatever value
+    ///         it held at renounce time. The sole residue is a request that
+    ///         was already pending when renounce fired: `executeConfigChange`
+    ///         is permissionless, so such a request can still land inside its
+    ///         2-day window — and can no longer be cancelled.
+    ///
+    ///         This is INTENDED, not an oversight. Owner is a launch-only
+    ///         role that is renounced, never transferred to governance; the
+    ///         14d+2d timelock is a launch-window tuning instrument, not an
+    ///         ongoing governance mechanism. Per the project rule that no
+    ///         ongoing path may be owner-gated, parameters that must keep
+    ///         moving after launch are capital-aware (LtvDisco, adaptive
+    ///         rates, cap controllers) rather than set by any admin role.
+    ///         Widening these two gates to `onlyOwnerOrGovernance` would
+    ///         VIOLATE that rule by creating a permanent admin param path.
+    ///
+    ///         What survives renounce is only `onlyGovernance` — and that
+    ///         surface is deliberately circuit-breaker shaped (oracle
+    ///         fallback/CB reset, debt CB trip, route-health gate, pause),
+    ///         not parameter-setting. See `specs/verbose/04-infrastructure.md`
+    ///         §4.3.3 and `specs/verbose/00-protocol-architecture.md` INV-6.
     function renounceOwnership() external onlyOwner whenInitialized {
         address previous = owner;
         owner = address(0);
@@ -258,9 +282,26 @@ abstract contract MembraneAccessControl {
     ///         either (a) governance multisig direct or (b) a satisfied
     ///         timelock window.
     /// @dev    Mirrors `quint/lib/access_control.qnt:gov_or_timelock_satisfied`.
-    ///         Used by Category-A action callsites that bypass `executeConfigChange`
-    ///         (i.e., one-shot Cat-A actions whose value is encoded in the
-    ///         calldata, not as a stored config field).
+    ///         Intended for Category-A action callsites that bypass
+    ///         `executeConfigChange` (i.e., one-shot Cat-A actions whose value
+    ///         is encoded in the calldata, not as a stored config field).
+    ///
+    ///         CURRENTLY UNUSED. As of the Phase O frozen-core pivot there is
+    ///         no callsite for this predicate anywhere in `contracts/` — the
+    ///         Category-A setters it was written for were folded into the
+    ///         one-shot `initialize(...)` and deleted. It is retained solely
+    ///         for 1:1 correspondence with the Quint model.
+    ///
+    ///         Consequence: governance has NO generic immediate-bypass of the
+    ///         timelock. Governance's real powers are exactly the hand-written
+    ///         `onlyGovernance` functions on the organs (Oracle fallback/CB,
+    ///         `Debt.tripCircuitBreaker`, `LtvDisco.setRouteHealthGate`,
+    ///         `PointsSystem.pauseRedemptions`, `Cdp.setCreditPrice`) plus
+    ///         `updateGovernance`. NatSpec elsewhere calling governance "the
+    ///         immediate-action role per `MembraneAccessControl`" refers to
+    ///         those specific functions, not to a general capability granted
+    ///         here. Do not cite this predicate as evidence that governance
+    ///         can move a timelocked field — it cannot.
     function _govOrTimelock(bytes32 fieldId) internal view returns (bool) {
         if (msg.sender == governance) return true;
         ConfigChangeRequest memory r = pendingChanges[fieldId];

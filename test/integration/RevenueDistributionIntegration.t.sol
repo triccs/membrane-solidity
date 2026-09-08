@@ -15,7 +15,7 @@ import {SystemDiscounts} from "../../contracts/SystemDiscounts.sol";
 import {Transmuter} from "../../contracts/Transmuter.sol";
 import {MembraneConstants} from "../../contracts/lib/Constants.sol";
 import {MembraneToken} from "../../contracts/lib/Tokenfactory.sol";
-import {UsdcCustody} from "../../contracts/lib/UsdcCustody.sol";
+import {PositionCustody} from "../../contracts/lib/PositionCustody.sol";
 import {MockFiatToken} from "../mocks/MockFiatToken.sol";
 
 // =====================================================================
@@ -122,7 +122,7 @@ contract RevenueDistributionIntegrationTest is Test {
 
     /// @dev Set by `_enableUsdcCollateral()`.
     MockFiatToken internal usdcToken;
-    UsdcCustody internal usdcCustodyImpl;
+    PositionCustody internal usdcCustodyImpl;
 
     uint256 internal constant USDC_COLLATERAL_AMT = 1_000e18;
     uint256 internal constant USDC_BORROW_AMT = 500e18;
@@ -349,7 +349,7 @@ contract RevenueDistributionIntegrationTest is Test {
 
         vm.startPrank(LP);
         mbrn.approve(address(disco), type(uint256).max);
-        disco.submitDeposit(ATOM, 0, DISCO_DEPOSIT, LP, address(0), address(0));
+        disco.submitDeposit(ATOM, 0, DISCO_DEPOSIT, LP, address(0));
         vm.stopPrank();
 
         // Sanity: all three sinks are live BEFORE the test body runs.
@@ -715,7 +715,7 @@ contract RevenueDistributionIntegrationTest is Test {
     //   insolvent — the whole liquidation would revert. The one production
     //   path that deliberately leaves an OPEN position with debt and no
     //   collateral is the USDC-blacklist auction settlement,
-    //   `Cdp.extractFrozenUsdc` (Cdp.sol:3495-3497 documents exactly this:
+    //   `Cdp.extractFrozenCollateral` (nee extractFrozenUsdc) (Cdp.sol:3495-3497 documents exactly this:
     //   "The position may be left insolvent (residual debt after USDC
     //   removal) — that is intentional"). So that is the cascade driven here.
     // =================================================================
@@ -724,7 +724,7 @@ contract RevenueDistributionIntegrationTest is Test {
     ///      in bounds (`via_ir` is on repo-wide).
     function _deployUsdcDoubles() internal {
         usdcToken = new MockFiatToken("USD Coin", "USDC");
-        usdcCustodyImpl = new UsdcCustody();
+        usdcCustodyImpl = new PositionCustody();
     }
 
     /// @notice Onboard USDC as a REAL registered collateral + custodied denom.
@@ -780,9 +780,9 @@ contract RevenueDistributionIntegrationTest is Test {
         //  test/UsdcBlacklistAuction.t.sol:_openUsdcPosition uses.]
         vm.startPrank(ALICE);
         pid = cdp.deposit(0, ALICE, _funds(ATOM, 1e18));
-        address clone = cdp.ensureUsdcCustody(pid);
-        usdcToken.approve(clone, type(uint256).max);
+        usdcToken.approve(address(cdp), type(uint256).max);
         cdp.deposit(pid, ALICE, _funds(USDC, USDC_COLLATERAL_AMT));
+        address clone = cdp.usdcCustodyOf(pid);
         cdp.withdraw(pid, _funds(ATOM, 1e18));
         // [STEP S-2: borrow AGAINST USDC — this is what sets `p.borrowAsset`,
         //  the attribution key the fix falls back to.]
@@ -804,7 +804,7 @@ contract RevenueDistributionIntegrationTest is Test {
         assertTrue(cdp.isUsdcCloneBlacklisted(pid), "setup: the custody clone must read as blacklisted");
 
         // [STEP S-5: the blacklist auction settles at a deep discount. The REAL
-        //  `Cdp.extractFrozenUsdc` runs: it repays what the proceeds cover,
+        //  `Cdp.extractFrozenCollateral` (nee extractFrozenUsdc) runs: it repays what the proceeds cover,
         //  removes 100% of the collateral, and deliberately leaves the position
         //  OPEN and insolvent. The caller is the fixture's auction stub — the
         //  same stubbed-counterparty idiom `setUp` already uses for the engine;
@@ -814,7 +814,7 @@ contract RevenueDistributionIntegrationTest is Test {
         vm.prank(AUCTION_STUB);
         cdt.approve(address(cdp), type(uint256).max);
         vm.prank(AUCTION_STUB);
-        cdp.extractFrozenUsdc(pid, BUYER, BLACKLIST_AUCTION_PROCEEDS, ALICE);
+        cdp.extractFrozenCollateral(pid, BUYER, BLACKLIST_AUCTION_PROCEEDS, ALICE);
 
         // [STEP S-6: the state under test — debt outstanding, NO collateral.]
         assertEq(_collateralLen(pid), 0, "the seizure must have taken 100% of the collateral");

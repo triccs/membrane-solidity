@@ -20,12 +20,27 @@ import {
 import {V3PoolSelector} from "./lib/V3PoolSelector.sol";
 import {DecimalNormalizer} from "./lib/DecimalNormalizer.sol";
 import {IOracleForDisco, ICollateralForDisco} from "./interfaces/IPhaseO.sol";
-import {IPointsAwardable} from "./PointsSystem.sol";
+import {IPointsAwardable, PointsSystem} from "./PointsSystem.sol";
 
 interface IERC20DecimalsLite {
     function decimals() external view returns (uint8);
     function balanceOf(address who) external view returns (uint256);
     function transfer(address to, uint256 amount) external returns (bool);
+}
+
+/// @title  STEP BA-7 self-wire surfaces (AAW-R3)
+/// @notice The three create-once cross-organ registrations the disco performs
+///         for an autonomous asset. Each organ authorises this disco identity.
+interface ICdpSelfWire {
+    function setAssetToken(bytes32 denom, address token) external;
+}
+
+interface ILiqQueueSelfWire {
+    function addQueue(bytes32 bidFor, uint256 maxPremium, uint256 bidThreshold, IERC20 collateral) external;
+}
+
+interface IEngineSelfWire {
+    function setCollateralToken(bytes32 asset, IERC20 token) external;
 }
 
 /// @title  IAuctionForLtvDisco
@@ -44,7 +59,6 @@ interface ILtvDiscoForAcquisition {
         uint256 slot,
         uint256 amount,
         address recipient,
-        address manager,
         address affiliate
     ) external returns (uint256 depositId);
 }
@@ -70,11 +84,11 @@ interface ICollateralPeerView {
 ///           1. `backingDeposits` keyed by `keccak256(abi.encode(asset, slot,
 ///              user, depositId))`. Mirror in `userDeposits` map.
 ///           2. Compound-swap reply chain collapsed to synchronous calls.
-///           3. Bidirectional `managedDeposits` ↔ `backingDeposits.manager`
-///              maintained via paired-mapping helpers.
+///           3. Per-user management DELETED (docs/CURATOR-INCENTIVE-ALIGNMENT.md
+///              §6, RULED 2026-08-23): all management moves to wrapper-vault
+///              families; the per-deposit `manager` field and its fee machinery
+///              are gone from this organ.
 ///           4. Lower-LTV moves REVERT direct path; intent flow only.
-///           5. Per OQ#2: MANAGER_PERFORMANCE NOT ported; manager P&L is
-///              events-only.
 ///           6. Per-user effective deposit balance = `raw × (1 − loss_index)`.
 ///           7. Per-asset freeze blocks every withdrawal path during auction.
 ///           8. `_assertVTRateNonDecreasing()` runtime hook called at the
@@ -101,25 +115,6 @@ contract LtvDisco is
     ///         caps the unbounded loop in `_userVtFor` and friends.
     uint256 public constant MAX_USER_DEPOSITS_PER_ASSET = 100;
 
-    /// @notice REMEDIATION (Pass-B-C-2): Maximum number of live managed
-    ///         deposits a single manager can hold. Bounds the linear scan
-    ///         in `_detachManager` (1539-1547) so the manager-rotation
-    ///         path in `updateDeposit` / `_removeDeposit` cannot be
-    ///         DoS'd by depositors spamming a victim manager with tiny
-    ///         deposits.
-    ///
-    /// @dev    Choice of 256: the Rust port has NO explicit cap on
-    ///         `_managedDepositKeys` (verified in
-    ///         `/Users/EBmic/membrane-core/contracts/ltv_disco/src/state.rs`
-    ///         and `execute.rs:1161-1244`), so we pick the smallest value
-    ///         that comfortably exceeds any plausible legitimate use
-    ///         (`MAX_USER_DEPOSITS_PER_ASSET = 100`, plus several assets
-    ///         per manager) while keeping `_detachManager`'s O(n) scan
-    ///         under ~50 k gas at worst case. 256 is also a power of two
-    ///         which Solc folds cleanly. Operators that hit the cap can
-    ///         direct depositors to a co-manager address.
-    uint256 public constant MAX_MANAGED_DEPOSITS_PER_MANAGER = 256;
-
     // -----------------------------------------------------------------
     // Constants — qnt:1338-1465 + AccessControl floors
     // -----------------------------------------------------------------
@@ -136,13 +131,11 @@ contract LtvDisco is
     /// @notice qnt:1384 — lower-LTV execution window (2d).
     uint256 public constant LTV_SWITCHING_EXECUTION_WINDOW_S = 2 days;
 
-    /// @notice qnt:1410 — manager-fee-change period (14d).
-    uint256 public constant FEE_CHANGE_PERIOD_S = 14 days;
-
-    /// @notice qnt:1413 — manager-fee-change execution window (2d).
-    uint256 public constant FEE_CHANGE_WINDOW_S = 2 days;
-
-    /// @notice 25% — manager-fee hard cap (Constants.sol).
+    /// @notice 25% — management-fee hard cap (Constants.sol). Retained as an
+    ///         inert config bound: per-deposit manager fees are DELETED (§6
+    ///         RULED 2026-08-23), but `config.maxManagementFee` survives as a
+    ///         config field (surfaced by FrontendLens.discoConfig + pervasively
+    ///         constructed in tests/deploy) so this cap still validates it.
     uint256 public constant MAX_MANAGEMENT_FEE = MembraneConstants.MAX_MAX_MGT_FEE;
 
     /// @notice 5% — affiliate-fee hard cap (Constants.sol).
@@ -152,15 +145,16 @@ contract LtvDisco is
     // Types — qnt:40-133
     // -----------------------------------------------------------------
 
-    /// @notice qnt:40-50 — per-deposit record. Manager / depositor / revenue
-    ///         destination optional (encoded as address(0) for None).
+    /// @notice qnt:40-50 — per-deposit record. Depositor / revenue destination
+    ///         optional (encoded as address(0) for None).
     /// @dev    Audit LTV-Mn-03: legacy `compoundClaims` slot removed (the
     ///         port collapses compound-swap to a synchronous claim path; the
     ///         field was set but never read). The boolean was a wasted slot
     ///         write on every deposit.
+    ///         §6 RULED 2026-08-23: the per-deposit `manager` field is DELETED —
+    ///         management moves to wrapper-vault families.
     struct BackingDeposit {
         address user;
-        address manager;
         address depositor;
         address revenueDestination;
         uint256 vaultTokens;
@@ -199,16 +193,6 @@ contract LtvDisco is
         uint256 srcSlot;
         uint256 dstSlot;
         uint256 vtAmount;
-        uint256 createdAt;
-        uint256 unlockTime;
-        uint256 expireTime;
-        bool active;
-    }
-
-    /// @notice qnt:97-103 — pending manager-fee change.
-    struct PendingFeeChange {
-        address manager;
-        uint256 newFee;
         uint256 createdAt;
         uint256 unlockTime;
         uint256 expireTime;
@@ -298,13 +282,6 @@ contract LtvDisco is
     mapping(address => mapping(bytes32 => bytes32[])) internal _userDepositKeys;
     mapping(address => mapping(bytes32 => mapping(bytes32 => bool))) internal _userDepositPresent;
 
-    /// @notice qnt:142 — manager -> set of deposit keys they manage.
-    mapping(address => bytes32[]) internal _managedDepositKeys;
-    mapping(address => mapping(bytes32 => bool)) internal _managedDepositPresent;
-
-    /// @notice qnt:143 — manager -> current fee (DECIMAL_FRACTIONAL units).
-    mapping(address => uint256) public managerFee;
-
     /// @notice qnt:147 — request key -> active unstake request.
     mapping(bytes32 => UnstakeRequest) public unstakeRequests;
 
@@ -312,9 +289,6 @@ contract LtvDisco is
     mapping(uint256 => LowerLTVIntent) public lowerLTVIntents;
     mapping(bytes32 => uint256) public depositLTVIntent; // 0 ⇒ none
     uint256 public nextLTVIntentId;
-
-    /// @notice qnt:156 — manager -> pending fee change.
-    mapping(address => PendingFeeChange) public pendingFeeChange;
 
     /// @notice Per-asset deposit-id counter for stable key derivation.
     mapping(bytes32 => uint256) public nextDepositId;
@@ -401,6 +375,11 @@ contract LtvDisco is
     address public liquidationEngineContract;
     address public pointsSystemContract;
 
+    /// @notice The LiqQueue this disco self-wires during autonomous onboarding
+    ///         (STEP BA-7). Owner-set via `setLiqQueueContract`, launch-window
+    ///         only (dies at renounce). Zero ⇒ the queue leg of BA-7 is skipped.
+    address public liqQueueContract;
+
     // -----------------------------------------------------------------
     // Errors — typed per style rule 2
     // -----------------------------------------------------------------
@@ -409,6 +388,8 @@ contract LtvDisco is
     error NotAuction();
     error NotAcquisition();
     error NotRevenueDistributor();
+    /// @notice Auth failure on a depositor-only path. (Name retained for
+    ///         selector stability; the manager role is DELETED per §6.)
     error NotOwnerOrManager();
     error InvalidConfig();
     error ZeroAmount();
@@ -434,8 +415,6 @@ contract LtvDisco is
     error LowerLTVMoveDirectForbidden();
     error IntentMissing(uint256 id);
     error IntentWindowNotOpen(uint256 nowTs, uint256 unlockTime, uint256 expireTime);
-    error PendingFeeChangeMissing(address manager);
-    error PendingFeeChangeExists(address manager);
     error FeeAboveCap(uint256 fee, uint256 cap);
     error AffiliateFeeAboveCap(uint256 fee, uint256 cap);
     error AssetFrozenForAuction(bytes32 asset);
@@ -457,29 +436,19 @@ contract LtvDisco is
     error LiquidationLockout(uint256 lockoutUntil);
     error AffiliateLimitReached(address user, uint256 cap);
     error AffiliateNotFound(address user, address affiliate);
-    error ManagerHasActiveDeposits(address manager);
     error WithdrawalRemainderBelowMinimum(uint256 remaining, uint256 minimum);
-    error NotDepositOwnerForUpdate(address sender, bytes32 key);
     error NotAuthorizedAffiliate(address sender);
     /// @notice REMEDIATION (Pass-B-C-1): the proposed affiliate equals the
-    ///         user themselves, which would let a manager / user relabel
-    ///         themselves as their own affiliate and recycle the
-    ///         `config.affiliateFee` share back to themselves on every
-    ///         `claimRevenueForUser` (drain of the affiliate-fee path).
-    ///         Affiliate is contractually a *third party* introducing the
-    ///         user to the protocol — the role makes no sense when the
-    ///         identities collide.
+    ///         user themselves, which would let a user relabel themselves as
+    ///         their own affiliate and recycle the `config.affiliateFee` share
+    ///         back to themselves on every `claimRevenueForUser` (drain of the
+    ///         affiliate-fee path). Affiliate is contractually a *third party*
+    ///         introducing the user to the protocol — the role makes no sense
+    ///         when the identities collide.
     error AffiliateSelfRelabel();
-    /// @notice REMEDIATION (Pass-B-C-2): per-manager managed-deposit cap.
-    ///         The `_managedDepositKeys[manager]` array is iterated whenever
-    ///         a deposit detaches from its manager (`_detachManager`); an
-    ///         attacker who creates an unbounded number of tiny deposits
-    ///         pointing at a target manager could DoS the rotation path
-    ///         via gas exhaustion. Hard-cap at `MAX_MANAGED_DEPOSITS_PER_MANAGER`.
-    error ManagedDepositLimitExceeded(address manager, uint256 cap);
 
     // -----------------------------------------------------------------
-    // Events — manager P&L is events-only per OQ#2
+    // Events
     // -----------------------------------------------------------------
 
     event DepositSubmitted(
@@ -488,7 +457,6 @@ contract LtvDisco is
         address indexed user,
         uint256 slot,
         uint256 amount,
-        address manager,
         address depositor,
         address revenueDestination
     );
@@ -500,7 +468,6 @@ contract LtvDisco is
     event UnstakeCompleted(bytes32 indexed requestKey, bytes32 indexed depositKey, address indexed user, uint256 amount);
     event UnstakeCancelled(bytes32 indexed requestKey, address indexed user);
     event AcquisitionUnstaked(bytes32 indexed depositKey, address indexed depositor, uint256 amount);
-    event ManagerAssigned(bytes32 indexed depositKey, address indexed previous, address indexed current);
     event RevenueAdded(bytes32 indexed asset, uint256 amount);
     event ExcessYieldAdded(bytes32 indexed asset, uint256 amount);
     event RevenueClaimed(address indexed user, bytes32 indexed asset, uint256 amount);
@@ -509,11 +476,6 @@ contract LtvDisco is
     );
     event LowerLTVMoveExecuted(uint256 indexed intentId, bytes32 indexed depositKey);
     event LowerLTVMoveCancelled(uint256 indexed intentId, bytes32 indexed depositKey);
-    event ManagerFeeChangeRequested(address indexed manager, uint256 newFee, uint256 unlockTime);
-    event ManagerFeeChanged(address indexed manager, uint256 oldFee, uint256 newFee, bool instant);
-    event ManagerFeeChangeCancelled(address indexed manager);
-    event ManagerEarnedFee(address indexed manager, bytes32 indexed asset, uint256 fee);
-    event ManagerLossAbsorbed(address indexed manager, bytes32 indexed asset, uint256 loss);
     event AuctionQueued(bytes32 indexed asset, uint256 residual, uint256 reservedCdt, uint256 snapshot);
     event MBRNSentForSale(bytes32 indexed asset, address indexed buyer, uint256 mbrn, uint256 lossIndexAfter);
     event AuctionFreezeLifted(bytes32 indexed asset, uint256 reservedCdt, uint256 cdtFulfilled, uint256 shortfall);
@@ -525,6 +487,7 @@ contract LtvDisco is
     event RevenueDistributorUpdated(address previous, address current);
     event EmissionsVotingContractUpdated(address previous, address current);
     event LiquidationEngineContractUpdated(address previous, address current);
+    event LiqQueueContractUpdated(address previous, address current);
     event PointsSystemContractUpdated(address previous, address current);
     // Audit-remediation events:
     event AssetQueueCreated(bytes32 indexed asset, uint256 minLTV, uint256 maxLTV);
@@ -534,19 +497,17 @@ contract LtvDisco is
         bytes32 indexed depositKey,
         address oldOwner,
         address newOwner,
-        address oldManager,
-        address newManager,
         address oldRevenueDest,
         address newRevenueDest
     );
     event AffiliateSet(address indexed user, address indexed affiliate, bytes32 label);
     event AffiliateEarnedFee(address indexed affiliate, bytes32 indexed asset, uint256 amount);
-    event ManagerFeeCleaned(address indexed manager);
     event ExpiredUnstakesPruned(uint256 count);
     event ExpiredLTVIntentsPruned(uint256 count);
     event DepositTokenRevenueAdded(bytes32 indexed asset, uint256 amount);
 
     event PointsCreditFailed(address indexed beneficiary, uint256 amount, bool isManager);
+    event RevenueSacrificed(bytes32 indexed asset, uint256 amount);
 
     // -----------------------------------------------------------------
     // Modifiers
@@ -656,12 +617,22 @@ contract LtvDisco is
         emit AssetLtvSupplyFloorUpdated(asset, floorValue);
     }
 
+    /// @notice Wire the LiqQueue this disco self-wires during autonomous
+    ///         onboarding (STEP BA-7). Owner-only, launch-window only (dies at
+    ///         renounce). AAW-R3. LiqQueue must grant this disco reciprocally
+    ///         via `LiqQueue.setLtvDiscoContract`.
+    function setLiqQueueContract(address liqQueue_) external onlyOwner {
+        emit LiqQueueContractUpdated(liqQueueContract, liqQueue_);
+        liqQueueContract = liqQueue_;
+    }
+
     // -----------------------------------------------------------------
     // Deposit submission (qnt:297-355)
     // -----------------------------------------------------------------
 
-    /// @notice qnt:297-355 SubmitDeposit. Three explicit address params per
-    ///         the port plan: `manager`, `depositor`, `revenueDestination`.
+    /// @notice qnt:297-355 SubmitDeposit. Two explicit address params per
+    ///         the port plan: `depositor`, `revenueDestination` (the `manager`
+    ///         param is DELETED per §6 RULED 2026-08-23).
     /// @dev    `address(0)` ⇒ "None" for the optional fields.
     ///         Heavy comments per audit style rule. Logical steps numbered
     ///         to make the post-slash share-mint path reviewable without
@@ -676,7 +647,6 @@ contract LtvDisco is
         uint256 slot,
         uint256 amount,
         address user,
-        address manager,
         address revenueDestination
     ) public nonReentrant returns (bytes32 key) {
         // [STEP 1: argument & queue preconditions]
@@ -743,7 +713,6 @@ contract LtvDisco is
 
         backingDeposits[key] = BackingDeposit({
             user: owner_,
-            manager: manager,
             depositor: depositor,
             revenueDestination: revenueDestination,
             vaultTokens: vtMinted,
@@ -766,11 +735,6 @@ contract LtvDisco is
 
         // Audit LTV-Mn-01: keep the cached aggregate VT total in sync.
         _userVtTotal[owner_][asset] += vtMinted;
-
-        // Bidirectional manager link (port decision #3).
-        if (manager != address(0)) {
-            _attachManager(key, manager);
-        }
         // [/STEP 3]
 
         // [STEP 4: pull MBRN + update per-asset totals]
@@ -807,7 +771,7 @@ contract LtvDisco is
         }
         // [/STEP 4]
 
-        emit DepositSubmitted(key, asset, owner_, slot, amount, manager, depositor, revenueDestination);
+        emit DepositSubmitted(key, asset, owner_, slot, amount, depositor, revenueDestination);
 
         _assertVTRateNonDecreasing(asset);
     }
@@ -849,13 +813,40 @@ contract LtvDisco is
         uint256 slot,
         uint256 amount,
         address recipient,
-        address manager,
-        address /* affiliate */
+        address affiliate
     ) external returns (uint256 depositId) {
         if (msg.sender != acquisitionContract) revert NotAcquisition();
         // Acquisition is the depositor (clawback-eligible per qnt:1056-1149).
-        submitDeposit(asset, slot, amount, recipient, manager, address(0));
+        submitDeposit(asset, slot, amount, recipient, address(0));
         depositId = nextDepositId[asset];
+        // Owner ruling 2026-08-20 (no dormant flows): the affiliate param
+        // was silently dropped here (hardcoded address(0) into a slot that
+        // is actually `revenueDestination`, a different concept). Register
+        // the referral for the RECIPIENT through the same path
+        // `setAffiliate` uses, same guards, skipping only when it would
+        // revert (limit hit / self-referral) — a referral must never block
+        // the deposit itself.
+        if (affiliate != address(0) && affiliate != recipient) {
+            AffiliateData[] storage list = _affiliates[recipient];
+            bool known = false;
+            for (uint256 i = 0; i < list.length; ++i) {
+                if (list[i].affiliateAddress == affiliate) {
+                    known = true;
+                    break;
+                }
+            }
+            if (!known && list.length < AFFILIATE_LIMIT) {
+                list.push(
+                    AffiliateData({
+                        affiliateAddress: affiliate,
+                        affiliateFee: config.affiliateFee,
+                        timeAffiliated: block.timestamp,
+                        label: bytes32(0)
+                    })
+                );
+                emit AffiliateSet(recipient, affiliate, bytes32(0));
+            }
+        }
     }
 
     // -----------------------------------------------------------------
@@ -1007,7 +998,6 @@ contract LtvDisco is
         bool drain = d.vaultTokens == 0;
         address user = r.user;
         bytes32 dkey = r.depositKey;
-        address mgr = d.manager;
         // Decrement the cached per-(user, asset) VT total (audit LTV-Mn-01).
         _userVtTotal[user][asset] = _userVtTotal[user][asset] >= burnVt
             ? _userVtTotal[user][asset] - burnVt
@@ -1046,9 +1036,6 @@ contract LtvDisco is
         if (payoutMbrn > 0) mbrn.safeTransfer(user, payoutMbrn);
 
         emit UnstakeCompleted(requestKey, dkey, user, payoutMbrn);
-        // Avoid unused-variable warning for `mgr` (kept for clarity in
-        // future manager-loss-attribution refactors).
-        mgr;
 
         _assertVTRateNonDecreasing(asset);
     }
@@ -1142,7 +1129,7 @@ contract LtvDisco is
     function moveDeposit(bytes32 depositKey, uint256 newSlot, bool isLowerLTV) external nonReentrant {
         BackingDeposit storage d = backingDeposits[depositKey];
         if (!d.exists) revert DepositMissing(depositKey);
-        if (msg.sender != d.user && msg.sender != d.manager) revert NotOwnerOrManager();
+        if (msg.sender != d.user) revert NotOwnerOrManager();
         if (isLowerLTV) revert LowerLTVMoveDirectForbidden();
         // Higher-LTV path: in this minimal port, slot is encoded as a parameter
         // rather than a stored field, so the move is a pure event for off-chain
@@ -1158,7 +1145,7 @@ contract LtvDisco is
     {
         BackingDeposit storage d = backingDeposits[depositKey];
         if (!d.exists) revert DepositMissing(depositKey);
-        if (msg.sender != d.user && msg.sender != d.manager) revert NotOwnerOrManager();
+        if (msg.sender != d.user) revert NotOwnerOrManager();
 
         intentId = nextLTVIntentId++;
         uint256 unlockTs = block.timestamp + config.ltvSwitchingPeriod;
@@ -1198,58 +1185,11 @@ contract LtvDisco is
         LowerLTVIntent storage i = lowerLTVIntents[intentId];
         if (!i.active) revert IntentMissing(intentId);
         BackingDeposit storage d = backingDeposits[i.depositKey];
-        if (msg.sender != d.user && msg.sender != d.manager) revert NotOwnerOrManager();
+        if (msg.sender != d.user) revert NotOwnerOrManager();
         bytes32 dk = i.depositKey;
         delete lowerLTVIntents[intentId];
         delete depositLTVIntent[dk];
         emit LowerLTVMoveCancelled(intentId, dk);
-    }
-
-    // -----------------------------------------------------------------
-    // Manager fee — DECREASE-INSTANT, INCREASE-TIMELOCKED (qnt:919-1054)
-    // -----------------------------------------------------------------
-
-    function requestManagerFeeChange(uint256 newFee) external nonReentrant {
-        if (newFee > config.maxManagementFee) revert FeeAboveCap(newFee, config.maxManagementFee);
-        uint256 cur = managerFee[msg.sender];
-        if (newFee <= cur) {
-            // Decrease applies instantly.
-            managerFee[msg.sender] = newFee;
-            emit ManagerFeeChanged(msg.sender, cur, newFee, true);
-            return;
-        }
-        if (pendingFeeChange[msg.sender].active) revert PendingFeeChangeExists(msg.sender);
-        uint256 unlockTs = block.timestamp + config.managerFeeChangePeriod;
-        uint256 expireTs = unlockTs + config.managerFeeChangeExecutionWindow;
-        pendingFeeChange[msg.sender] = PendingFeeChange({
-            manager: msg.sender,
-            newFee: newFee,
-            createdAt: block.timestamp,
-            unlockTime: unlockTs,
-            expireTime: expireTs,
-            active: true
-        });
-        emit ManagerFeeChangeRequested(msg.sender, newFee, unlockTs);
-    }
-
-    function executeManagerFeeChange(address manager) external nonReentrant {
-        PendingFeeChange storage p = pendingFeeChange[manager];
-        if (!p.active) revert PendingFeeChangeMissing(manager);
-        if (block.timestamp < p.unlockTime || block.timestamp > p.expireTime) {
-            revert IntentWindowNotOpen(block.timestamp, p.unlockTime, p.expireTime);
-        }
-        uint256 oldFee = managerFee[manager];
-        uint256 newFee = p.newFee;
-        managerFee[manager] = newFee;
-        delete pendingFeeChange[manager];
-        emit ManagerFeeChanged(manager, oldFee, newFee, false);
-    }
-
-    function cancelManagerFeeChange() external nonReentrant {
-        PendingFeeChange storage p = pendingFeeChange[msg.sender];
-        if (!p.active) revert PendingFeeChangeMissing(msg.sender);
-        delete pendingFeeChange[msg.sender];
-        emit ManagerFeeChangeCancelled(msg.sender);
     }
 
     // -----------------------------------------------------------------
@@ -1270,14 +1210,15 @@ contract LtvDisco is
     }
 
     /// @notice qnt:867-913 / Rust execute.rs:1670-1925 ClaimRevenueForUser.
-    /// @dev    Audit LTVP-M-06 fix — restores manager-fee + affiliate-fee
-    ///         split and points-system best-effort credit, on top of the
-    ///         port's simplified per-asset pool model.
+    /// @dev    Audit LTVP-M-06 fix — affiliate-fee split and points-system
+    ///         best-effort credit, on top of the port's simplified per-asset
+    ///         pool model. Per-deposit manager fees are DELETED (§6 RULED
+    ///         2026-08-23), so the flow is STEP 1 → affiliates → depositor
+    ///         residual → sacrifice fold-back.
     ///
     ///         [STEP 1] determine share of pool the user is entitled to.
-    ///         [STEP 2] deduct sum(managerFee[d.manager]) across deposits.
-    ///         [STEP 3] deduct user's affiliate split.
-    ///         [STEP 4] transfer residual to revenue-destination (or user).
+    ///         [STEP 2] deduct user's affiliate split.
+    ///         [STEP 3] transfer residual to revenue-destination (or user).
     ///         [STEP 5] post-actions: PointsSystem credit (try/catch) and
     ///                  per-deposit lastClaimedAt bump.
     ///
@@ -1293,6 +1234,19 @@ contract LtvDisco is
     {
         paid = _claimRevenueInternal(user, asset, type(uint256).max);
         _assertVTRateNonDecreasing(asset);
+    }
+
+    /// @dev Fee-sacrifice ratio lookup (owner design 2026-08-20). Zero when
+    ///      points are unwired — sacrifice then has no effect, matching the
+    ///      points credits themselves being skipped.
+    function _sacrificeOf(address user, PointsSystem.Class class_)
+        internal
+        view
+        returns (uint256)
+    {
+        address ps = pointsSystemContract;
+        if (ps == address(0)) return 0;
+        return IPointsAwardable(ps).sacrificeRatioWad(user, class_);
     }
 
     /// @dev Heavy-lift claim logic, callable from `claimRevenueForUser` AND
@@ -1323,41 +1277,16 @@ contract LtvDisco is
         revenueClaimedOf[user][asset] = already + claimed;
         // [/STEP 1]
 
-        // [STEP 2: manager-fee deduction]
-        // WHY (LTVP-M-06): Rust per-deposit walk attributes the fee to
-        // `d.manager`'s `MANAGER_FEE`. On the port we aggregate by manager
-        // (one transfer per manager) for gas. The fee is computed against
-        // each deposit's pro-rata share of the user's total VT.
-        // Bounded by `_userDepositKeys[user][asset].length ≤
-        // MAX_USER_DEPOSITS_PER_ASSET = 100` — gas-safe.
-        uint256 managerTaken;
-        {
-            bytes32[] storage dkeys = _userDepositKeys[user][asset];
-            uint256 n = dkeys.length;
-            for (uint256 i = 0; i < n; ++i) {
-                BackingDeposit storage d = backingDeposits[dkeys[i]];
-                address mgr = d.manager;
-                if (mgr == address(0)) continue;
-                uint256 feeBps = managerFee[mgr];
-                if (feeBps == 0) continue;
-                uint256 perDepShare = MembraneMath.mulRatio(claimed, d.vaultTokens, userVt);
-                uint256 fee = MembraneMath.mulRatio(perDepShare, feeBps, MembraneConstants.DECIMAL_FRACTIONAL);
-                if (fee == 0) continue;
-                managerTaken += fee;
-                // CEI: write state, then external transfer, then events.
-                cdt.safeTransfer(mgr, fee);
-                emit ManagerEarnedFee(mgr, asset, fee);
-                // PointsSystem credit — best-effort (Rust `reply_on_error`).
-                if (pointsSystemContract != address(0)) {
-                    try IPointsAwardable(pointsSystemContract).awardManagerFee(mgr, fee) {} catch {
-                        emit PointsCreditFailed(mgr, fee, true);
-                    }
-                }
-            }
-        }
-        // [/STEP 2]
+        // Fee-sacrifice accumulator (owner design 2026-08-20): every leg
+        // pays `(1 - r)` of its fee and the forgone `r` share is folded
+        // back into `revenuePoolOf[asset]` after STEP 3, boosting every
+        // depositor of the asset. Points awards keep passing the FULL fee
+        // — the PointsSystem applies the `(1 + r)` multiplier internally
+        // off the same election state, so boost and sacrifice can never
+        // diverge within the transaction.
+        uint256 sacrificed;
 
-        // [STEP 3: affiliate-fee split]
+        // [STEP 2: affiliate-fee split]
         // WHY (LTVP-M-07): Rust runs `split_affiliate_fee` (time-decay) and
         // pays the per-affiliate share. Port stores `AffiliateData[]` cap'd
         // at 10 entries. Loop is bounded.
@@ -1377,10 +1306,23 @@ contract LtvDisco is
                         if (each == 0) break;
                         address aff = affs[i].affiliateAddress;
                         affiliateTaken += each;
-                        cdt.safeTransfer(aff, each);
-                        emit AffiliateEarnedFee(aff, asset, each);
+                        uint256 affPayout = each
+                            - MembraneMath.mulRatio(
+                                each,
+                                _sacrificeOf(aff, PointsSystem.Class.Lender),
+                                MembraneConstants.DECIMAL_FRACTIONAL
+                            );
+                        sacrificed += each - affPayout;
+                        if (affPayout > 0) cdt.safeTransfer(aff, affPayout);
+                        emit AffiliateEarnedFee(aff, asset, affPayout);
+                        // Owner ruling 2026-08-19: affiliates earn weight
+                        // by fee, in the CLASS of the actor whose activity
+                        // generated it — this fee comes out of a
+                        // depositor's revenue claim, so Lender.
                         if (pointsSystemContract != address(0)) {
-                            try IPointsAwardable(pointsSystemContract).awardAffiliateFee(aff, each) {} catch {
+                            try IPointsAwardable(pointsSystemContract).awardAffiliateFee(
+                                aff, each, PointsSystem.Class.Lender
+                            ) {} catch {
                                 emit PointsCreditFailed(aff, each, false);
                             }
                         }
@@ -1388,11 +1330,11 @@ contract LtvDisco is
                 }
             }
         }
-        // [/STEP 3]
+        // [/STEP 2]
 
-        // [STEP 4: residual to user (or revenueDestination if all of the
+        // [STEP 3: residual to user (or revenueDestination if all of the
         // user's deposits share one).]
-        userAmount = claimed > managerTaken + affiliateTaken ? claimed - managerTaken - affiliateTaken : 0;
+        userAmount = claimed > affiliateTaken ? claimed - affiliateTaken : 0;
         // WHY: Rust resolves `recipient_addr` from the optional
         // `compound_action.recipient_address`. Port uses the most-recent
         // deposit's `revenueDestination` for back-compat with the legacy
@@ -1404,11 +1346,41 @@ contract LtvDisco is
                 address dest = backingDeposits[dkeys[0]].revenueDestination;
                 if (dest != address(0)) recipient = dest;
             }
-            cdt.safeTransfer(recipient, userAmount);
+            uint256 userPayout = userAmount
+                - MembraneMath.mulRatio(
+                    userAmount,
+                    _sacrificeOf(user, PointsSystem.Class.Lender),
+                    MembraneConstants.DECIMAL_FRACTIONAL
+                );
+            sacrificed += userAmount - userPayout;
+            if (userPayout > 0) cdt.safeTransfer(recipient, userPayout);
+            // Lender-class weight (owner ruling 2026-08-19: "depositors get
+            // points based on revenue"). Credited to `user` — the depositor
+            // whose deposits earned it — not the payout destination, which
+            // may be a contract. Best-effort, same pattern as the affiliate
+            // credit in STEP 2.
+            if (pointsSystemContract != address(0)) {
+                try IPointsAwardable(pointsSystemContract).awardLenderRevenue(user, userAmount) {}
+                catch {
+                    emit PointsCreditFailed(user, userAmount, false);
+                }
+            }
         }
-        // [/STEP 4]
+        // [/STEP 3]
 
-        // [STEP 5: post-actions]
+        // [STEP 3.5: fold sacrificed fees back into the asset's revenue
+        // pool — this is the "give up fees to boost others' yield" leg.
+        // Added AFTER all of this claim's numbers were computed, so the
+        // fold-back cannot distort the in-flight split; it raises every
+        // depositor's future share pro-rata (donation semantics — the
+        // sacrificer reclaims only their own small pro-rata slice).]
+        if (sacrificed > 0) {
+            revenuePoolOf[asset] += sacrificed;
+            emit RevenueSacrificed(asset, sacrificed);
+        }
+        // [/STEP 3.5]
+
+        // [STEP 4: post-actions]
         {
             bytes32[] storage dkeys = _userDepositKeys[user][asset];
             uint256 n = dkeys.length;
@@ -1417,7 +1389,7 @@ contract LtvDisco is
             }
         }
         emit RevenueClaimed(user, asset, userAmount);
-        // [/STEP 5]
+        // [/STEP 4]
     }
 
     /// @notice IDiscoExcessYield — RevenueDistributor routes the disco-share
@@ -1782,14 +1754,6 @@ contract LtvDisco is
         return _userDepositKeys[user][asset].length;
     }
 
-    function managedDepositKeysAt(address manager, uint256 i) external view returns (bytes32) {
-        return _managedDepositKeys[manager][i];
-    }
-
-    function managedDepositKeysLength(address manager) external view returns (uint256) {
-        return _managedDepositKeys[manager].length;
-    }
-
     // -----------------------------------------------------------------
     // Internal helpers
     // -----------------------------------------------------------------
@@ -1838,50 +1802,9 @@ contract LtvDisco is
         return assetOfDeposit[key];
     }
 
-    function _attachManager(bytes32 depositKey, address manager) internal {
-        if (manager == address(0)) return;
-        if (!_managedDepositPresent[manager][depositKey]) {
-            // REMEDIATION (Pass-B-C-2): enforce the per-manager cap BEFORE the
-            // push. Without this gate, any depositor can call `submitDeposit`
-            // (or `updateDeposit` to rotate IN to a victim manager) with
-            // `manager = victim` an unbounded number of times, exhausting
-            // the gas of every subsequent `_detachManager` walk —
-            // effectively DoSing the manager-rotation / deposit-removal
-            // paths for `victim`. The Rust port has no analogous cap (see
-            // `/Users/EBmic/membrane-core/contracts/ltv_disco/src/state.rs`,
-            // no MANAGED_DEPOSITS storage bound) so this is a Solidity-only
-            // gas-safety guard.
-            uint256 nextLen = _managedDepositKeys[manager].length;
-            if (nextLen >= MAX_MANAGED_DEPOSITS_PER_MANAGER) {
-                revert ManagedDepositLimitExceeded(manager, MAX_MANAGED_DEPOSITS_PER_MANAGER);
-            }
-            _managedDepositKeys[manager].push(depositKey);
-            _managedDepositPresent[manager][depositKey] = true;
-        }
-    }
-
-    function _detachManager(bytes32 depositKey, address manager) internal {
-        if (manager == address(0)) return;
-        if (_managedDepositPresent[manager][depositKey]) {
-            _managedDepositPresent[manager][depositKey] = false;
-            // Lazy O(n) removal from the array; acceptable for the
-            // conservative-bound user-managed test scenarios.
-            bytes32[] storage arr = _managedDepositKeys[manager];
-            uint256 len = arr.length;
-            for (uint256 i = 0; i < len; ++i) {
-                if (arr[i] == depositKey) {
-                    arr[i] = arr[len - 1];
-                    arr.pop();
-                    return;
-                }
-            }
-        }
-    }
-
     function _removeDeposit(bytes32 asset, bytes32 depositKey) internal {
         BackingDeposit storage d = backingDeposits[depositKey];
         address user = d.user;
-        address mgr = d.manager;
         uint256 remainingVt = d.vaultTokens;
 
         if (_userDepositPresent[user][asset][depositKey]) {
@@ -1896,7 +1819,6 @@ contract LtvDisco is
                 }
             }
         }
-        if (mgr != address(0)) _detachManager(depositKey, mgr);
 
         // Audit LTV-Mn-01: decrement the cached aggregate to track removal.
         // Drained deposits have vaultTokens==0; the subtract is safe.
@@ -2027,38 +1949,30 @@ contract LtvDisco is
     // New handlers (parity remediation)
     // -----------------------------------------------------------------
 
-    /// @notice UpdateDeposit — change `manager`, `revenueDestination`, or
-    ///         `user` (deposit owner) on a live deposit.
+    /// @notice UpdateDeposit — change `revenueDestination` or `user` (deposit
+    ///         owner) on a live deposit.
     /// @dev    LTVP-M-03 fix. Ports Rust `update_deposit`
-    ///         (execute.rs:1161-1244). Auto-claims revenue before any
-    ///         manager change so prior-manager fees settle correctly.
-    ///         Auth: owner OR current manager for manager change; owner
-    ///         only for `user` (ownership) change.
+    ///         (execute.rs:1161-1244). Auth: deposit owner only. The manager
+    ///         rotation path is DELETED (§6 RULED 2026-08-23).
     function updateDeposit(
         bytes32 depositKey,
         address newOwner,
-        address newManager,
         address newRevenueDest,
-        bool clearManager,
         bool clearRevenueDest
     ) external nonReentrant {
         // [STEP 1: load + auth]
         BackingDeposit storage d = backingDeposits[depositKey];
         if (!d.exists) revert DepositMissing(depositKey);
-        bool isOwner = msg.sender == d.user;
-        bool isManager = d.manager != address(0) && msg.sender == d.manager;
-        if (!isOwner && !isManager) revert NotOwnerOrManager();
+        if (msg.sender != d.user) revert NotOwnerOrManager();
         bytes32 asset = _assetForDeposit(depositKey, d);
         // [/STEP 1]
 
         // Capture old values for the event.
         address oldOwner = d.user;
-        address oldManager = d.manager;
         address oldRevenueDest = d.revenueDestination;
 
         // [STEP 2: ownership change — owner-only]
         if (newOwner != address(0)) {
-            if (!isOwner) revert NotDepositOwnerForUpdate(msg.sender, depositKey);
             // Move the deposit key in the (user, asset) index. Rebuild
             // presence flags atomically.
             if (newOwner != oldOwner) {
@@ -2085,35 +1999,16 @@ contract LtvDisco is
         }
         // [/STEP 2]
 
-        // [STEP 3: manager rotation — auto-claim first]
-        // WHY: prior manager's fees must be settled before they lose
-        // attribution. Rust runs `claim_revenue_for_deposit` here.
-        if (newManager != address(0) || clearManager) {
-            address effectiveNewManager = clearManager ? address(0) : newManager;
-            if (effectiveNewManager != oldManager) {
-                // Auto-claim revenue for the current user (post any owner change).
-                _claimRevenueInternal(d.user, asset, type(uint256).max);
-                if (oldManager != address(0)) _detachManager(depositKey, oldManager);
-                d.manager = effectiveNewManager;
-                if (effectiveNewManager != address(0)) _attachManager(depositKey, effectiveNewManager);
-                emit ManagerAssigned(depositKey, oldManager, effectiveNewManager);
-            }
-        }
-        // [/STEP 3]
-
-        // [STEP 4: revenue destination — owner-only]
+        // [STEP 3: revenue destination — owner-only]
         if (newRevenueDest != address(0) || clearRevenueDest) {
-            if (!isOwner && msg.sender != d.user) revert NotDepositOwnerForUpdate(msg.sender, depositKey);
             d.revenueDestination = clearRevenueDest ? address(0) : newRevenueDest;
         }
-        // [/STEP 4]
+        // [/STEP 3]
 
         emit DepositUpdated(
             depositKey,
             oldOwner,
             d.user,
-            oldManager,
-            d.manager,
             oldRevenueDest,
             d.revenueDestination
         );
@@ -2128,11 +2023,10 @@ contract LtvDisco is
     ///
     /// REMEDIATION (Pass-B-C-1): reject `affiliateAddress == user`. The
     /// affiliate role is contractually a *third party* introducing the user
-    /// to the protocol — when the user (or, for managed deposits, the
-    /// manager who tends to be the user record's revenue beneficiary) relabels
-    /// themselves as their own affiliate, `claimRevenueForUser` STEP 3
-    /// (1170-1200) diverts `config.affiliateFee × claimed` back to them as
-    /// the affiliate sink — *on top of* the residual user payout in STEP 4.
+    /// to the protocol — when the user relabels themselves as their own
+    /// affiliate, `claimRevenueForUser` STEP 2 diverts `config.affiliateFee ×
+    /// claimed` back to them as the affiliate sink — *on top of* the residual
+    /// user payout in STEP 3.
     /// The Rust source at `execute.rs:2348-2392` does not enforce this gate,
     /// so this is a Solidity-side spec-tightening. We use the strict
     /// equality `affiliateAddress == user` so the check is independent of
@@ -2196,16 +2090,6 @@ contract LtvDisco is
         return _affiliates[user][i];
     }
 
-    /// @notice CleanManagerFee — GC `managerFee[manager]` once the manager
-    ///         has no active deposits. Ports Rust `clean_manager_fee`
-    ///         (execute.rs:2179-2203). Permissionless storage GC.
-    /// @dev    LTVP-Mn-10 fix.
-    function cleanManagerFee(address manager) external nonReentrant {
-        if (_managedDepositKeys[manager].length != 0) revert ManagerHasActiveDeposits(manager);
-        if (managerFee[manager] == 0) return; // no-op
-        delete managerFee[manager];
-        emit ManagerFeeCleaned(manager);
-    }
 
     /// @notice PruneExpiredUnstakes — permissionless GC of unstake rows
     ///         whose `expireTime < now`. Quint qnt:498-531 / LTVP-Mn-11.
@@ -2257,6 +2141,13 @@ contract LtvDisco is
     ///         `constant` to avoid a cross-organ read for what is a
     ///         protocol-level constant.
     uint32 public constant ROUTE_TWAP_SECS = 3600;
+
+    /// @notice STEP BA-7 default LiqQueue band for an autonomously-onboarded
+    ///         asset. Matches `DeployFullSystem.s.sol` LQ_MAX_PREMIUM (30) /
+    ///         LQ_BID_THRESHOLD (1e24) — the launch-configured defaults every
+    ///         genesis collateral is wired with.
+    uint256 public constant LQ_DEFAULT_MAX_PREMIUM = 30;
+    uint256 public constant LQ_DEFAULT_BID_THRESHOLD = 1e24;
 
     /// @notice Minimum `observationCardinality` a pool must carry to enter the
     ///         active set — a non-forgeable lower bound on distinct-block
@@ -2460,6 +2351,11 @@ contract LtvDisco is
     error VoteUnderflow(uint256 attempted, uint256 current);
     error FeeOnTransferAsset(bytes32 asset);
     error NoBootstrapInfrastructure();
+    /// @notice R4 — a production bootstrap (oracle wired) had no selectable
+    ///         price route, or the `setRouteOracle` push reverted. The whole
+    ///         onboard aborts atomically; the asset retries via the
+    ///         permissionless entry once a route exists.
+    error BootstrapOracleRouteFailed(bytes32 asset);
     /// @notice REMEDIATION (Phase O.1.B): non-Collateral caller of the
     ///         genesis-asset bootstrap-flip entry. Mirrors `NotLtvDisco`
     ///         on Collateral / Oracle.
@@ -3220,13 +3116,50 @@ contract LtvDisco is
             // §14.2: seed the asset's allowed-quote set with the bootstrap
             // route's terminal quote (the genesis pricing denomination).
             _seedAllowedQuote(asset, V3PoolSelector.routeTerminalQuote(pickedRoute));
-            if (oracleContract != address(0)) {
-                V3PoolSelector.Route[] memory pushed = new V3PoolSelector.Route[](1);
-                pushed[0] = pickedRoute;
-                try IOracleForDisco(oracleContract).setRouteOracle(asset, pushed, ROUTE_TWAP_SECS) {} catch {}
+        }
+        // R4 (atomic oracle push): a PRODUCTION bootstrap — one where route
+        // ENUMERATION is active (`v3Factory != 0`) and an oracle is wired — MUST
+        // land a price route atomically; NO swallow-all. If enumeration found no
+        // selectable route, OR the push reverts, the whole onboard aborts
+        // (`BootstrapOracleRouteFailed`) and the asset retries via the
+        // permissionless entry once a pool exists. When `v3Factory == 0` routes
+        // are supplied out-of-band by route VOTING (`_syncRouteToOracle`, the
+        // graceful `oracleSyncDiverged` path), so a route-less bootstrap is the
+        // normal two-phase onboard — permissive. `oracleContract == 0` (pure
+        // harness, e.g. the ACW fixture) is likewise permissive.
+        if (oracleContract != address(0) && v3Factory != address(0)) {
+            if (pickedRoute.length == 0) revert BootstrapOracleRouteFailed(asset);
+            V3PoolSelector.Route[] memory pushed = new V3PoolSelector.Route[](1);
+            pushed[0] = pickedRoute;
+            try IOracleForDisco(oracleContract).setRouteOracle(asset, pushed, ROUTE_TWAP_SECS) {}
+            catch {
+                revert BootstrapOracleRouteFailed(asset);
             }
         }
         // [/STEP BA-6]
+
+        // [STEP BA-7: autonomous cross-organ self-wire (create-once, AAW-R3).]
+        // WHY: for an autonomous asset the denom IS the token address (the trust
+        // anchor), so `denom == bytes32(uint160(token))` round-trips. Legacy
+        // bytes32-label denoms (genesis WETH/…) DON'T round-trip and skip this —
+        // they are launch-wired by the owner. Each leg is gated on its wired
+        // address; NO try/catch — any organ revert (e.g. a create-once collision
+        // with a launch-wired denom) aborts the whole bootstrap.
+        address token = tokenAddr;
+        if (bytes32(uint256(uint160(token))) == asset) {
+            if (cdpContract != address(0)) {
+                ICdpSelfWire(cdpContract).setAssetToken(asset, token);
+            }
+            if (liqQueueContract != address(0)) {
+                ILiqQueueSelfWire(liqQueueContract).addQueue(
+                    asset, LQ_DEFAULT_MAX_PREMIUM, LQ_DEFAULT_BID_THRESHOLD, IERC20(token)
+                );
+            }
+            if (liquidationEngineContract != address(0)) {
+                IEngineSelfWire(liquidationEngineContract).setCollateralToken(asset, IERC20(token));
+            }
+        }
+        // [/STEP BA-7]
 
         emit AssetBootstrapped(asset, startingLtv, dec);
     }

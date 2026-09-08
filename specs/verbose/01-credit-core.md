@@ -45,7 +45,11 @@ Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
 `ITransmuterJuniorAbsorber`, `ITransmuterSeniorAbsorber`,
 `ILiquidationEngine`, `ICdpBadDebtSink`, `ILiqQueueLiquidate`,
 `ITransmuterAssignBadDebt`, `IDebtAuctionStarter`,
-`ICollateralFeeExtractor`, `ILiquidationPositionView`.
+`ICollateralFeeExtractor`, `ILiquidationPositionView`. As of the STEP 7
+auto-handoff (owner ruling 2026-08-27, §3.E), `Cdp.liquidate` also calls
+`IBlacklistAuctionStarter.startBlacklistAuction` — declared locally at the
+top of `Cdp.sol` (not `IPhaseD.sol`) since it is the single-method Auction
+boundary for the PORT-ONLY custody subsystem (`specs/FROZEN_COLLATERAL.md`).
 
 ### 0.2 Assumptions and global constants
 
@@ -59,8 +63,13 @@ Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
     `MAX_LIQ_FEE_LE = 5e16` (5%) — see `LiquidationEngine.sol:256`).
   - `MAX_AFFILIATE_FEE`, `MAX_INTEREST_RATE_BPS` (the hard rate cap
     consumed by the rate engine),
-    `MAX_DAILY_BORROW_PCT`, `MAX_LTV_HARD_CAP = 99e16` (in
-    `CdpInvariants`), `DAILY_WINDOW_S = 1 day`.
+    `MAX_DAILY_BORROW_PCT`, `MAX_LTV_HARD_CAP = 9e17` (90%),
+    `DAILY_WINDOW_S = 1 day`.
+  - `MAX_LTV_HARD_CAP` is the single source of truth for the max-LTV
+    ceiling. The ghost-invariant libraries (`CdpInvariants`,
+    `CollateralInvariants`) bind their local `MAX_LTV_HARD_CAP` to this
+    constant rather than restating the literal, so the safety oracle can
+    never be looser than the cap `Collateral`/`Cdp` actually enforce.
 - `MembraneMath` (`lib/Math.sol`):
   - `mulRatio(a, b, c) := floor(a * b / c)` (OZ `Math.mulDiv` default
     floor). Floor is pro-protocol everywhere.
@@ -130,6 +139,16 @@ Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
 | `VENUE_LIQ_MIN_RESERVE_GAS` | `uint32` | `300_000` | REMEDIATION (Stream 4 / DV-5). Minimum gas reserve before each venue call so the remainder of the cascade has headroom. |
 | `VENUE_BAN_DURATION` | `uint32` | `1 days` | REMEDIATION (Stream 4 / DV-2). Duration of the GLOBAL ban placed on a venue that fails a liquidation recall. |
 
+PORT-ONLY custody-floor constant (grafted from `feat/custody-phase-b`, owner
+ruling 2026-08-27; see KNOWN-BY-DESIGN "Custody value floor + clone
+recycling" and `specs/FROZEN_COLLATERAL.md`): read from
+`MembraneDeploymentDefaults`, not `Cdp.sol`, so it is not in the table above.
+`CUSTODY_VALUE_FLOOR = 5e18` (`contracts/lib/DeploymentDefaults.sol:81`) —
+same 1e18-scaled-USD credit-value units as `DEBT_MINIMUM = 100e18`
+(`DeploymentDefaults.sol:51`), and deliberately far below it so any
+BORROWING position is always custody-isolated. Consumed only by
+`Cdp._reconcileCustody` (§2.A.1/§2.A.2/§2.A.6, §3.G). No Rust analogue.
+
 #### Mutable storage
 
 | Name | Type | Initial | Meaning / mutators |
@@ -145,7 +164,7 @@ Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
 | `currentPositionId` | `uint256` | `1` (constructor) | Cdp.sol:175. Post-increment counter. |
 | `userPositionIds` | `mapping(address ⇒ uint256[])` | empty | Cdp.sol:178. Per-user position id list. |
 | `_positions` | `mapping(uint256 ⇒ StoredPosition)` | empty | Cdp.sol:202. Position storage. |
-| `_affiliations` | `mapping(uint256 ⇒ AffiliateData[])` | empty | Cdp.sol:205. Per-position affiliate list. |
+| `_affiliations` | `mapping(uint256 ⇒ AffiliateData[])` | empty | Cdp.sol:205, struct at :246-251 (`affiliate`, `fee`, `label`, `timeAffiliated`). Per-position affiliate list; PAID + POINTED per interest-forward (owner ruling 2026-08-20 — see §2.A.4/§2.A.8), not dead bookkeeping. |
 | `repayPropagation` | `LiquidationPropagation` | zero | Cdp.sol:209. Snapshot set by `liquidate`; cleared post-cascade. |
 | `collateralRateAssurance` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:213. Per-asset accounting used by rate-assurance invariants. |
 | `affiliateFeeMax` | `uint256` | constructor | Cdp.sol:217. ≤ `MAX_AFFILIATE_FEE`. |
@@ -172,7 +191,7 @@ Their interfaces appear here only via `IPhaseD.sol` typed boundaries:
 | `cdtDenom` | `bytes32` | `0` | Cdp.sol:296. Key under which CDT price is registered in `oracle`. NOT a constructor param and NOT set by `initialize` — `setCdtDenom` is the only writer and MUST be called post-deploy, or the credit price silently pins to the peg (§7.5.2, D7). Deploy-gated by `DeployFullSystem._assertConformance`. |
 | `rateLastAccruedAt` | `mapping(bytes32 ⇒ uint64)` | empty | Cdp.sol:305. Per-asset last `_refreshAdaptiveRate` timestamp. |
 | `globalVenueBannedUntil` | `mapping(address ⇒ uint64)` | empty | REMEDIATION (Stream 4 / DV-2). Global venue-ban registry. Stamped to `now + VENUE_BAN_DURATION` by `markVenueLiquidationFailed`. Read by `registerDeploymentVenue` (rejection gate) and by `LiquidationEngine._step1_5_venueRecall` (skip-on-banned). |
-| `deploymentVaultFactory` | `ICanonicalVenueSource` | `address(0)` | Cdp.sol:596. Carry-spine (CS-1, PORT-ONLY N4). SET-ONCE factory whose `canonicalVenue` verdict decides rate-eligibility of a registered deployment venue. While unwired NO venue is rate-eligible and every position accrues at the full rate (fail-safe / charge-side). Written once by `setDeploymentVaultFactory` (Cdp.sol:1059-1066). |
+| `deploymentVaultFactory` | `ICanonicalVenueSource` | `address(0)` | Cdp.sol:596. Carry-spine (CS-1, PORT-ONLY N4). SET-ONCE factory whose `canonicalVenue` verdict decides rate-eligibility of a registered deployment venue. While unwired NO venue is rate-eligible and every position accrues at the full rate (fail-safe / charge-side). Written once by `setDeploymentVaultFactory` (Cdp.sol:1059-1066). Under CS-3 CONTAINMENT (§7.10, PORT-ONLY N4) the SAME selector's meaning is narrowed to `canonicalCoverageVault[v] ∧ isListed(v) ∧ redemptionExposed(v)` inside the factory (`DeploymentVaultFactory.sol:284-298`) — Cdp itself gains no new wire, ruling C4. |
 | `venueCoverageClaimedBy` | `mapping(address ⇒ mapping(address ⇒ uint256))` | empty | Cdp.sol:603. Carry-spine (CS-1). Per-owner-per-venue single-position coverage claim: `venueCoverageClaimedBy[owner][venue] = positionId`. First registrant wins (stamped at `registerDeploymentVenue`, cleared on deregister / LE removal). `0` = unclaimed sentinel (position ids start at 1). Kills the multi-position double-cover on one vault claim. |
 | `_trancheViewExternal` | `address` | `0` | Cdp.sol:558. Optional external view for §3 borrow cap; unused in current tests. |
 | `_lentIntoTrancheStore` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:559. Stub for `lent_into_tranche(asset)`. |
@@ -247,7 +266,8 @@ Rust analogue.
 | `badDebtSink` | `ICdpBadDebtSink` | `0` | CDP's `recordPendingBadDebt`. |
 | `transmuterAssign` | `ITransmuterAssignBadDebt` | `0` | Legacy direct-slash hook. |
 | `positionView` | `ILiquidationPositionView` | `0` | Settable; supplies position data each call. |
-| `collateralToken` | `mapping(bytes32 ⇒ IERC20)` | empty | Per-asset ERC20. |
+| `collateralToken` | `mapping(bytes32 ⇒ IERC20)` | empty | Per-asset ERC20. Create-once via `setCollateralToken` (`CollateralTokenAlreadyWired`, AAW-R3). |
+| `ltvDiscoContract` | `address` | `0` | PORT-ONLY (autonomous adapter-wiring, AAW-R3; `LiquidationEngine.sol:412`). The wired LtvDisco identity — the ONLY non-owner allowed to `setCollateralToken` (STEP BA-7 self-wire). Owner-set via `setLtvDiscoContract` (`onlyOwner`, launch-window only — dies at renounce). See `specs/AUTONOMOUS_COLLATERAL.md` §12. |
 | `feeExtractor` | `ICollateralFeeExtractor` | `0` | LE-D-01: pulls fee tokens from lockbox. |
 | `protocolFeeRecipient` | `address` | `0` | LE-D-01; falls back to `this` then admin sweeps. |
 | `liqFee` | `uint256` | constructor | DECIMAL_FRACTIONAL; ≤ `MAX_LIQ_FEE_LE`. |
@@ -280,7 +300,8 @@ Constants: `MIN_PREMIUM = 1`, `MAX_PREMIUM = 50` (LiqQueue.sol:84),
 | `slots` | `mapping(bytes32 ⇒ mapping(uint256 ⇒ PremiumSlot))` | empty | Per-(asset, premium) Liquity-style bid pool. |
 | `epochScaleSum` | `mapping(bytes32 ⇒ uint256)` | empty | Key = `keccak256(asset, premium, epoch, scale)`. Written by `_partialDraw` (Rust `store_epoch_scale_sum`, bid.rs:651-658) AND `_drainSlot` on every consumption. Read by `_calculateLiquidatedCollateral` (two-portion math) and indirectly by `_calculateRemainingBid` for compute-on-read. Closes CL-5 / LQ-D-12. |
 | `bidIndex` | `mapping(bytes32 ⇒ mapping(uint256 ⇒ BidLoc))` | empty | O(1) `bidId → (premium, idx, waiting)` lookup. Cleared by `_drainSlot` when a bid is fully consumed (REMEDIATION M1-LQ-1). |
-| `collateralToken` | `mapping(bytes32 ⇒ IERC20)` | empty | Per-asset ERC20 paid out on retract/claim. |
+| `collateralToken` | `mapping(bytes32 ⇒ IERC20)` | empty | Per-asset ERC20 paid out on retract/claim. Set at `addQueue`; already create-once (`DuplicateQueue`). |
+| `ltvDiscoContract` | `address` | `0` | PORT-ONLY (autonomous adapter-wiring, AAW-R3; `LiqQueue.sol:452`). Third `addQueue` authoriser alongside owner/positions — the LtvDisco identity performing the STEP BA-7 self-wire. Owner-set via `setLtvDiscoContract` (`onlyOwner`, launch-window only — dies at renounce). See `specs/AUTONOMOUS_COLLATERAL.md` §12. |
 | `claimableCollateral` | `mapping(bytes32 ⇒ mapping(address ⇒ uint256))` | empty | Per-asset, per-bidder aggregate of liquidation collateral that has been moved out of `bids[]` storage by `_drainSlot` (REMEDIATION M1-LQ-1). Drained by `claimLiquidations` for `msg.sender`. |
 
 Per-slot state (`PremiumSlot`, LiqQueue.sol:116-128): `bids[]`,
@@ -398,10 +419,18 @@ Participates in invariants: `inv_max_premium_within_bounds`,
     Absolute caps (`cap > 1e18`) are canonical-unit ceilings; ratio caps
     (`cap ≤ 1e18`) compare the canonical current against the
     canonical-normalized basket total (mixed-decimal safe).
+  - **STEP 2.5 (custody reconciliation, 2026-08-27)** —
+    `_reconcileCustody(finalPositionId, p)` (Cdp.sol:1423-1428). Promotes the
+    position into its own `PositionCustody` clone once collateral value
+    crosses `CUSTODY_VALUE_FLOOR`; a no-op below the floor. See
+    `specs/FROZEN_COLLATERAL.md` "Custody value floor + clone recycling" and
+    §3.G below for the full mechanics.
 - **External calls:**
   - `Tokenfactory.pull(assetToken[f.denom], msg.sender, this, f.amount)`
     iff `assetToken[denom] != address(0)`.
   - `Collateral.currentMaxLTV(f.denom)` iff `collateral != address(0)`.
+  - `_reconcileCustody` → `Collateral.acquireClone` (recycled or freshly
+    minted) + `IPositionCustody.syncIn` per custodied denom, on promote only.
 - **Events:** `Deposit(positionOwner, finalPositionId, f.denom, f.amount)` per fund.
 - **Postconditions:**
   - `_assertCollateralRateAlignment()` succeeds (Cdp.sol:1478).
@@ -437,12 +466,27 @@ Participates in invariants: `inv_max_premium_within_bounds`,
   - `collateralRateAssurance[denom] -= amount` (saturating).
   - `supplyCaps[idx].current -= amount` (saturating); re-run
     `_enforceSupplyCap`.
-  - `Tokenfactory.send(token, msg.sender, amount)` per fund.
+  - `Tokenfactory.send(token, msg.sender, amount)` per fund — HYBRID
+    ROUTING (custody floor): a custodied denom with a live clone exits via
+    `IPositionCustody(custodyOf[positionId]).pushOut(...)` instead
+    (Cdp.sol:1523-1531); the shared-pool `Tokenfactory.send` runs only when
+    the denom is uncustodied or the position has no clone (below the floor).
   - `_refreshLtvFromCollateral(p)` on remaining entries.
+  - **STEP 3.5 (custody reconciliation, 2026-08-27)** —
+    `_reconcileCustody(positionId, p)` (Cdp.sol:1546-1551). Demotes the
+    position out of its clone once collateral value falls below
+    `CUSTODY_VALUE_FLOOR`, sweeping the clone's balances back into the pool
+    and returning it to `Collateral`'s free-list — SKIPPED if the clone is
+    frozen for any custodied denom (left for the blacklist-auction path
+    instead). No-op if the oracle is unset (bails out rather than reading a
+    zeroed price as "$0" and demoting everything). See
+    `specs/FROZEN_COLLATERAL.md` and §3.G.
   - Post-mutation solvency check on the in-memory snapshot using
     oracle-resolved prices.
 - **External calls:** `Collateral`, `oracle.isPriceSafe`,
-  `oracle.getPrice` (via `_resolvePrices`), `Tokenfactory.send`.
+  `oracle.getPrice` (via `_resolvePrices`), `Tokenfactory.send`,
+  `IPositionCustody.pushOut` (custodied payout), `_reconcileCustody` →
+  `IPositionCustody.sweepTo` + `Collateral.releaseClone` (on demote).
 - **Events:** `Withdraw(owner, positionId, denom, amount)` per fund.
 - **Postconditions:**
   - `!CdpInternal.insolvent(mp(p), prices)` → else
@@ -516,19 +560,67 @@ Participates in invariants: `inv_max_premium_within_bounds`,
     Cdp.sol:3358-3401; only when `interestPaid > 0`). Runs AFTER every
     mutation to `p` settles (CEI). If `basket.distribute_revenue == true`
     and the RevenueDistributor is wired, the slice is delivered as REAL
-    CDT through the self-call `forwardInterestRevenue` (Cdp.sol:3411-3417,
-    `onlySelf`), which `Tokenfactory.send`s it to the distributor and
-    attributes it per collateral denom by oracle-value weight
-    (`_attributeRevenueByCollateral`, Cdp.sol:3429-3487; last asset takes
-    the rounding remainder; a zero-collateral position — reachable via
-    `extractFrozenUsdc`, NOT `liquidate` which asserts solvency — falls
-    back to `p.borrowAsset`). The send + attribution are wrapped in
-    `try/catch`: a failing sink BURNS the slice and emits
-    `InterestRevenueForwardFailed(positionId, interestPaid)` — it NEVER
-    blocks the repayment. When `distribute_revenue == false` the slice is
-    burned outright (Rust `!distribute_revenue`). Either way, STEP CIR-3
-    calls `Debt.settleRevenue(interestPaid)` to draw the booked ledger
-    down to match what was collected.
+    CDT through the self-call `forwardInterestRevenue` (Cdp.sol:3450-3496,
+    `onlySelf`).
+    - **Affiliate carve (owner ruling 2026-08-20, "no dormant flows":
+      borrower affiliates are PAID + POINTED)**, Cdp.sol:3455-3492. Runs
+      FIRST, inside `forwardInterestRevenue`'s own try/catch, so a failed
+      affiliate leg falls back to the whole-slice burn path exactly like
+      any other sink failure — liveness unchanged. Each row of
+      `_affiliations[positionId]` takes its own `fee` rate of
+      `interestPaid`; the running total is clamped to `affiliateFeeMax` in
+      REGISTRATION ORDER (PORT SIMPLIFICATION of Rust's time-vintage split
+      — `split_affiliate_fee`, `positions.rs:3823-3849` — which weighted
+      by how long each affiliate had been registered; the port instead
+      pays first-registered-first, capped, matching LtvDisco's own
+      equal-priority precedent). Each cut is sent directly in CDT
+      (`Tokenfactory.send`, `AffiliateFeePaid(positionId, affiliate,
+      amount)` emitted per row) and best-effort pointed
+      `Class.Borrower` via `IPointsAwardable.awardAffiliateFee`
+      (`try/catch`, never blocks the forward).
+      **Fee-sacrifice (owner design 2026-08-20)**, `Cdp.sol:3489-3499`:
+      each affiliate row reads its OWN `sacrificeRatioWad(aff,
+      Class.Borrower)` and its `payout` is `(1 − r)` of `cut`; the
+      forgone `r` share is simply never carved out of `residual` — the
+      accumulator only ever subtracts `payout`, not `cut`, so an
+      un-carved share rides straight through to the RevenueDistributor
+      instead of being separately re-added. Protocol revenue is the
+      "boost others" leg here (§6.4bis in `03-auxiliary-economic.md`):
+      a sacrificing affiliate raises what every collateral denom's
+      revenue attribution receives that same call. The points award is
+      unaffected by the sacrifice: `awardAffiliateFee` is still passed
+      the FULL `cut`, and `PointsSystem` applies `(1 + r)` internally
+      off the same election state, so the fee actually forgone and the
+      points boost actually collected can never diverge (same
+      atomic-consistency argument as every other sacrifice site).
+      A configured but code-less PointsSystem is treated as a broken mandatory
+      election source: `forwardInterestRevenue` reverts before paying the
+      unsacrificed affiliate amount, and the outer self-call catch burns the
+      whole interest slice (`Cdp.sol:3816-3874`).
+      **DIVERGENCE from Rust**:
+      Rust paid CDP affiliates through the `RevenuePromise`/distributor
+      reply pipeline and never awarded them emission weight; the
+      Solidity port pays inline and ALSO points — the points leg is a
+      deliberate addition per the owner ruling, not a parity gap.
+    - `residual = interestPaid − Σ payout` (payout, not cut — so any
+      sacrificed share rides the residual per the note above);
+      `Tokenfactory.send`s it to the
+      distributor and attributes it per collateral denom by oracle-value
+      weight (`_attributeRevenueByCollateral`, Cdp.sol:3508-onward; last
+      asset takes the rounding remainder; a zero-collateral position —
+      reachable via `extractFrozenCollateral` (any-denom since Phase B; see
+      `specs/FROZEN_COLLATERAL.md`), NOT `liquidate` which asserts
+      solvency — falls back to `p.borrowAsset`).
+    - The affiliate carve + send + attribution together are wrapped in
+      `try/catch` at the `_collectInterestRevenue` call site: a failing
+      sink BURNS the FULL slice (affiliates included — there is no
+      partial-forward state) and emits
+      `InterestRevenueForwardFailed(positionId, interestPaid)` — it NEVER
+      blocks the repayment. When `distribute_revenue == false` the slice is
+      burned outright (Rust `!distribute_revenue`), so affiliates earn
+      nothing that epoch — same rule as before this change. Either way,
+      STEP CIR-3 calls `Debt.settleRevenue(interestPaid)` to draw the
+      booked ledger down to match what was collected.
   - T3: STEP 4 `_retireDebt(principalPaid)` → `Debt.decreaseOutstanding`
     (principal only, saturating).
   - `totalBorrowedAgainstAsset[borrowAsset] -= principalPaid` and
@@ -536,9 +628,14 @@ Participates in invariants: `inv_max_premium_within_bounds`,
 - **External calls:** `Tokenfactory.pull/burn/send` on the CDT token
   (read via `debtContract.cdt()`); `Debt.settleRevenue`;
   `Debt.decreaseOutstanding`; self-call `forwardInterestRevenue` →
-  `RevenueDistributor.recordRevenue` (per attributed denom).
+  `RevenueDistributor.recordRevenue` (per attributed denom) and, per
+  registered affiliate, `Tokenfactory.send` + best-effort
+  `PointsSystem.awardAffiliateFee(affiliate, cut, Class.Borrower)`.
 - **Events:** `Repaid(positionOwner, positionId, effectiveAmount)`;
-  `InterestRevenueForwardFailed` on a sink failure.
+  `AffiliateFeePaid(positionId, affiliate, amount)` per affiliate row
+  paid inside `forwardInterestRevenue`; `InterestRevenueForwardFailed`
+  on a sink failure (affiliate cuts included — the whole slice burns
+  together).
 - **Postconditions:**
   - If `remainingDebt > 0`, then `remainingDebt >= debtMinimum`
     (audit M-5, post-decrement).
@@ -549,7 +646,13 @@ Participates in invariants: `inv_max_premium_within_bounds`,
 
 #### 2.A.5 `liquidate(uint256 positionId, address positionOwner)`
 
-(Cdp.sol:977-1107; cdp.qnt:727-772; Rust `liquidations.rs:73-82`.)
+(Cdp.sol:2200-2439; cdp.qnt:727-772; Rust `liquidations.rs:73-82`.)
+
+> **NOTE:** this entry predates the F1 partial-liquidation settlement and the
+> Phase B custody/freeze pipeline; §3.E is the current, accurate account of
+> post-cascade settlement (including frozen-position handling) and
+> supersedes the bullet list below wherever they conflict. `specs/FROZEN_COLLATERAL.md`
+> is the canonical design doc for everything frozen-related.
 
 - **Auth:** any caller (a permissionless keeper path); `nonReentrant`,
   `notFrozen`.
@@ -557,7 +660,10 @@ Participates in invariants: `inv_max_premium_within_bounds`,
   - Position exists; owner matches.
   - Post-unfreeze grace: if `freezeTimer.endTime != 0` and `now <
     freezeTimer.endTime + 1h`, revert `LiquidationGraceActive`.
-  - `_accruePosition(p)`; `CdpInternal.insolvent(mp(p), prices)`
+  - `_accruePosition(p)`; `(bool frozen,) = _frozenCollateralIdx(positionId)`
+    (STEP 2.5) snapshots the freeze verdict BEFORE the engine runs — used to
+    pick `_liquidationPrices` (frozen entries priced 0) vs `_resolvePrices`,
+    and threaded through the whole call as the `frozen` local. `CdpInternal.insolvent(mp(p), prices)`
     (else `InsolventAfterAction()`).
   - For each position asset: `_requirePriceSafe(denom)` (Parity C-5).
 - **State writes (B-1 fix; Track 1.C):**
@@ -580,18 +686,45 @@ Participates in invariants: `inv_max_premium_within_bounds`,
   4. `liquidationStatsLength = (liquidationStatsLength + 1) %
      (liquidationStatLimit + 1)` (ring-buffer; M-9).
   5. `repayPropagation.active = false`.
+  - **STEP 4.4 (mid-cascade freeze re-read, 2026-08-27):** immediately after
+    the engine call returns, `if (!frozen) (frozen,) = _frozenCollateralIdx(positionId)`.
+    The STEP 2.5 snapshot cannot see a freeze the engine only discovers AT the
+    seizure transfer itself (the unknown-freeze-ABI case `observedFrozen`
+    exists for); without the refresh, the STEP 4.5 `fully && !frozen` /
+    `!settled && !frozen` branches and the STEP 6 solvency assert all read a
+    stale `false`. Only ever promotes `false → true`. See §3.E.
+  - **STEP 6 (skip-for-frozen):** `_assertPositionSolventPostOp` runs only
+    when `p.exists && !frozen && !timerOnlyLane` — a frozen position is left
+    open above `maxLtv` on purpose (the frozen entry is unseizable and priced
+    0), so asserting live-price solvency there would revert the very call
+    that made progress.
+  - **STEP 7 (auto-handoff, owner ruling 2026-08-27):** `if (frozen && p.exists
+    && auctionContract.code.length != 0)`, `try IBlacklistAuctionStarter(auctionContract).startBlacklistAuction(positionId) {} catch {}`.
+    Opens the blacklist auction in the SAME transaction that discovered (or
+    already knew of) the freeze, rather than depending on a second
+    permissionless call that no keeper is incentivized to make (an all-frozen
+    position prices collateral at 0, so the gas-indexed caller stipend caps
+    to 0 too). `try/catch` — and the `code.length` check ahead of it, since
+    Solidity's `extcodesize` guard on a high-level call to a non-contract
+    address reverts BEFORE `catch` can see it — are both load-bearing:
+    `liquidate` must never revert because the auction organ is unwired,
+    mid-upgrade, or already holds a live auction for this position. The
+    permissionless `Auction.startBlacklistAuction` entrypoint remains the
+    retry path on failure.
 - **External calls:** `ILiquidationEngine.liquidate` (which in turn
-  drives every Phase-D organ — see §3.B).
+  drives every Phase-D organ — see §3.B); `IBlacklistAuctionStarter.startBlacklistAuction`
+  (STEP 7, try/catch, only when frozen).
 - **Events:** `PositionLiquidated(owner, positionId)`.
 - **Postconditions:**
-  - `!_positions[positionId].exists`.
+  - `!_positions[positionId].exists` UNLESS the position is left open by a
+    partial liquidation or a frozen residual (§3.E).
   - `_assertCollateralRateAlignment()` holds.
   - Any unabsorbed bad debt is routed through `_absorbBadDebt` via
     `LE → Cdp.recordPendingBadDebt`.
-- **Failure modes:** Post-cascade state-wipe is unconditional; the
-  engine must absorb whatever it can, and the residual feeds the
-  waterfall. Replay liquidations on the same id revert at
-  `PositionNotFound` (because `exists=false`).
+- **Failure modes:** Replay liquidations on a fully-closed id revert at
+  `PositionNotFound` (because `exists=false`). A frozen position is NEVER
+  fully closed regardless of what the engine reports (§3.E) — the entry must
+  survive for the blacklist auction.
 
 #### 2.A.6 `closePosition(uint256 positionId, uint256 closePercentage, bytes32 borrowAsset)`
 
@@ -612,6 +745,23 @@ owner-only.
   `entry.asset_amount * clamped / 1e18`; push back via
   `Tokenfactory.send`; splice drained entries. On full close (`clamped
   == 1e18`), `delete _affiliations[positionId]`.
+  - **STEP 6 custody-routing fix (2026-08-27).** The payout loop now mirrors
+    `withdraw`'s custody branch (Cdp.sol:2823-2831): a custodied denom with a
+    live clone pays out via `IPositionCustody(custodyOf[positionId]).pushOut(...)`;
+    otherwise `Tokenfactory.send` from the shared pool, as before. **Prior
+    bug:** the payout was unconditional `Tokenfactory.send`, so closing an
+    ISOLATED position either reverted (pool short) or paid the closer out of
+    OTHER USERS' pooled funds — invisible under Phase A because custody
+    required the explicit `ensureUsdcCustody` opt-in; the automatic
+    `CUSTODY_VALUE_FLOOR` promotion (§1.1, §3.G) made isolation
+    default-reachable and the bug live. Regression:
+    `test_Custody_ClosePosition_PaysFromCloneNotSharedPool`
+    (`test/CustodyFloorRecycling.t.sol:298`); captured pre-fix RED:
+    `ERC20InsufficientBalance(cdp, 4e18, 6e18)`.
+  - **STEP 6.5 (custody reconciliation, 2026-08-27)** —
+    `_reconcileCustody(positionId, p)` (Cdp.sol:2844-2851), same demote
+    semantics as `withdraw` STEP 3.5 above (a close only ever shrinks
+    collateral value, so this site never promotes).
 - **Postconditions:** `remainingDebt == 0 ∨ remainingDebt >= debtMinimum`.
 - **Events:** `PositionClosed(owner, positionId)`; per-asset
   `Withdraw` events for the payout.
@@ -629,9 +779,17 @@ and collected on repay (MINT-on-pull → COLLECT-on-repay).
 
 #### 2.A.8 `setAffiliate(uint256 positionId, address affiliate, uint256 fee, bytes32 label)`
 
-(Cdp.sol:1309-1333.) `nonReentrant`, owner-only. Parity M-2/M-3:
+(Cdp.sol:2664-onward.) `nonReentrant`, position-owner-only. Parity M-2/M-3:
 `fee == 0` is allowed; existing affiliate may self-update; cap of
-`AFFILIATE_LIMIT_PER_POS`.
+`AFFILIATE_LIMIT_PER_POS`; `fee > affiliateFeeMax` reverts
+`AffiliateFeeAboveMax`. **A row registered here is now a LIVE payment
+instruction, not dead bookkeeping**: every `repay`/`closePosition`
+interest-forward runs the affiliate carve in `forwardInterestRevenue`
+(§2.A.4) that pays each row its `fee` share of the interest slice, in
+registration order, capped by `affiliateFeeMax` in total, and points
+the payee `Class.Borrower` (owner ruling 2026-08-20). Rows are cleared
+on full close (`delete _affiliations[positionId]`, Audit M-8) and on
+liquidation (Cdp.sol:553).
 
 #### 2.A.9 `recordPendingBadDebt(bytes32 asset, uint256 amount)`
 
@@ -649,13 +807,24 @@ step 3 (junior → senior → haircut) — BAD_DEBT_WATERFALL §2.3.
 #### 2.A.11 Owner-only setters (post Phase O Stream 3.D)
 
 `setAssetToken`, `setCreditPrice`, `setCdtDenom`, `registerSupplyCap`.
-Constraints: `onlyOwner`. `setAssetToken` additionally captures the
+Constraints: `onlyOwner` — **EXCEPT `setAssetToken`** (`Cdp.sol:959`),
+which is PORT-ONLY autonomous adapter-wiring (AAW-R3): auth is *owner OR the
+wired `ltvDisco` identity* (`else revert NotOwner`), and it is now **create-once**
+— a second write for a denom reverts `AssetTokenAlreadyWired(denom)`
+(`Cdp.sol:717`), losing the prior overwrite-ability. It reuses the existing
+`ltvDisco` field (§1.1) as the non-owner authoriser; the disco calls it as one
+leg of the STEP BA-7 self-wire (see `specs/AUTONOMOUS_COLLATERAL.md` §12 and
+`specs/verbose/02-tranche-disco-revenue.md`). The event now always emits
+`AssetTokenUpdated(denom, address(0), token)` (`Cdp.sol:973`).
+`setAssetToken` additionally captures the
 token's native decimals into `assetDecimals[denom]` (duck-typed
 `decimals()` try/catch, default 18) for supply-cap unit normalization.
 `registerSupplyCap` absolute caps (`cap > 1e18`) are expressed in
 CANONICAL 18-dec units regardless of native decimals (10M of a 6-dec
 token = `10_000_000e18`); the same convention applies to
-`setVotedSupplyCap` targets voted through `DiscoCapVoting`. The Stream 3.A cross-organ setters
+`setVotedSupplyCap` targets voted through `DiscoCapVoting`.
+
+The Stream 3.A cross-organ setters
 (`setOracle`, `setLiquidationEngine`, `setAuctionContract`,
 `setRevenueDistributor`, `setLtvDisco`, `setTransmuter`) were folded
 into a single one-shot `initialize(...)` and are no longer
@@ -695,6 +864,88 @@ The second carry-spine event, `CoverageApplied(uint256 indexed positionId,
 uint256 coverage, uint256 principalDebt)` (Cdp.sol:793), is emitted per-accrual
 telemetry from `_accruePosition` STEP 1b (§7.9) whenever a non-zero clamped
 coverage discounts a position's gross interest.
+
+#### 2.A.13 `probeFrozen(uint256 positionId, bytes32 denom) → bool frozen`
+
+(Cdp.sol:3513-3548.) PORT-ONLY (owner ruling 2026-08-27, custody subsystem —
+`specs/FROZEN_COLLATERAL.md`). `nonReentrant`; PERMISSIONLESS.
+
+- **Auth:** any caller (a permissionless keeper lever) — safe by
+  CONSTRUCTION, not by an access check; see the guard stack below.
+- **Preconditions:**
+  - Position exists (`PositionNotFound`).
+  - `denom` is one of `p.collateral_assets[i].asset_denom` (`DenomNotPositionCollateral`).
+  - `assetToken[denom] != address(0)` (`DenomNotPositionCollateral`).
+  - If `isCustodiedDenom[denom]`: `custodyOf[positionId] != address(0)`
+    (`NoProbeHolder`).
+- **State writes:**
+  - Custodied denom: `frozen = IPositionCustody(custodyOf[positionId]).probeSelfFrozen(token)`
+    → `PositionCustody.probeSelfFrozen` (`onlyCdp`) → `SeizureTransfer.probeSelf(token)`.
+  - Pooled denom (below `CUSTODY_VALUE_FLOOR`): `frozen = SeizureTransfer.probeSelf(token)`
+    runs inline against `address(this)` (owner ruling 2026-08-27 — sub-floor
+    positions never left the shared pool and are treated adversarially like
+    any other).
+  - `frozen == true`: `_markObservedFrozen(positionId, denom, 0)` — the SAME
+    single writer the engine's seizure path uses, so the flag means the same
+    thing however it was earned.
+  - `frozen == false` and `observedFrozen[positionId][denom]` was set:
+    SYMMETRIC clear — `delete observedFrozen[positionId][denom]`, emit
+    `CollateralFreezeCleared`. Narrows auctionability only, so it needs no
+    gate.
+- **What this breaks:** the chicken-and-egg where `observedFrozen` could
+  previously ONLY be planted by a real seizure inside `LiquidationEngine`,
+  reachable only through `liquidate`, which first demands insolvency at FULL
+  oracle price — so an unknown-freeze-ABI position could never be liquidated
+  early, because the freeze could never be recorded early. `probeFrozen`
+  breaks the cycle at the DETECTION end only. **Deliberately NOT a
+  liquidation-gate bypass**: `insolvent` in `liquidate` is untouched; this
+  only writes the flag, and the pre-existing zeroed-price path
+  (`_liquidationPrices`) makes the position insolvent on its own.
+- **Theft-safety guard stack** (`SeizureTransfer.probeSelf`, inherited in
+  full since the destination is fixed at `address(this)`): (a) NO RECIPIENT
+  ARGUMENT exists by construction — there is nowhere to put one, deleting the
+  recipient-discrimination attack class rather than checking for it; (b) gas
+  floor `SEIZE_GAS_FLOOR = 400_000`, checked BEFORE the call and re-checked
+  (`floor/64`, EIP-150) AFTER a failed call, so underfunding the outer call
+  cannot manufacture an inner OOG read as a freeze; (c) non-zero balance
+  REQUIRED (`ProbeRequiresBalance` otherwise) and the probe moves EXACTLY 1
+  wei to itself — a zero-balance or zero-value probe would false-positive on
+  every honest token, so the probe fails toward NOT-FROZEN in every
+  ambiguous case; (d) position must exist and must actually hold `denom`
+  (gates E and F above); (e) the holder is DERIVED from state
+  (`custodyOf[positionId]` or `this`), never caller-supplied.
+- **Residual, accepted:** a token that forbids `to == msg.sender` reads as
+  frozen. Not new surface — `SeizureTransfer.attempt`'s self-transfer retry
+  leg already classifies such a token identically — so the prober inherits
+  the subsystem's existing self-transfer assumption. `observedFrozen` stays
+  recoverable (a later successful probe, or a successful withdraw of the
+  denom), never terminal.
+- **Cross-reference:** `specs/CAPITAL_LOSS_SURFACE.md` row CU-4 (full
+  adversarial writeup); `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`
+  "Custody / issuer-freeze / blacklist auction".
+- **Failure modes:** `PositionNotFound`, `DenomNotPositionCollateral`,
+  `NoProbeHolder`, `ProbeRequiresBalance` (unknown-ABI leg only),
+  `InsufficientSeizureGas` (bubbled, never classified as frozen).
+
+#### 2.A.14 `ensureUsdcCustody(uint256 positionId) → address clone`
+
+Owner ruling 2026-09-08: permissionless, `nonReentrant`, requires an existing
+position. Runs `_reconcileCustody` against the same $5 floor as deposit and
+withdraw. Returns `custodyOf[positionId]`, including zero below the floor.
+Promotion migrates existing pooled custody-denom balances; it never creates
+an empty clone for a position with no custodied collateral. Custody valuation
+requires every component's price read and safety read to succeed and report
+safe; unset/reverting/unsafe oracle data leaves custody and recycler state
+unchanged. Legitimate safe below-floor values still allow demotion once reads
+recover. Rate helpers retain their existing tolerant fallback semantics.
+First deposits approve the CDP; subsequent deposits
+into an attached clone approve that clone. Price drift alone does not move custody.
+
+For engine extraction, `pullFee` and `sellCollateralViaWall` select the clone
+only when the denom is custodied **and** a clone exists. Otherwise tokens are
+held and seized from the CDP pool. Every unskipped funded extraction must
+match recipient and holder balance deltas; covered by
+`testFuzz_Custody_ExtractionConservesTokens` in `CustodyFloorRecycling.t.sol`.
 
 ### 2.B `Debt`
 
@@ -776,7 +1027,7 @@ See BAD_DEBT_WATERFALL §2.5.
 emits `DebtRetired(amount, cdt_minted)`; invariant guard at end. The ONLY
 decrementer of the debt counter — Cdp calls it (via `_retireDebt`) for every
 debt reduction it orchestrates: `repay`, `closePosition`, `applyVenueRecall`,
-`extractFrozenUsdc`, liquidation settlement (`_applyPartialLiquidation` /
+`extractFrozenCollateral`, liquidation settlement (`_applyPartialLiquidation` /
 `_closePositionFully`), and bad-debt writeoff. Does NOT touch the daily mint
 window. `positionDebtOutstanding()` (view) returns `cdt_minted − genesisCdtMinted`
 (position-only == Rust `total_all_debt()`); `Cdp.creditMinted()` is a view over it.
@@ -804,9 +1055,18 @@ cascade (see §6).
 
 `setLiqQueue`, `setDebtAuction`, `setBadDebtSink`,
 `setTransmuterAssign`, `setPositionView`, `setFeeExtractor`,
-`setCollateralToken`, `setProtocolFeeRecipient`. Plus
+`setCollateralToken`, `setProtocolFeeRecipient`, `setLtvDiscoContract`. Plus
 `_applyConfigChange` for `le.liq_fee` (≤ `MAX_LIQ_FEE_LE`),
 `le.liquidation_delay` (> 0), `le.credit_denom` (`bytes32`).
+
+**PORT-ONLY autonomous adapter-wiring (AAW-R3).**
+`setCollateralToken(asset, token)` (`LiquidationEngine.sol:660`) is NO LONGER
+`onlyOwner`: auth is *owner OR the wired `ltvDiscoContract`* (`else revert
+NotOwner`), and it is **create-once** — a re-wire reverts
+`CollateralTokenAlreadyWired(asset)` (`:495`). `setLtvDiscoContract(ltvDisco_)`
+(`:670`) is `onlyOwner`, launch-window only (dies at renounce), and grants the
+STEP BA-7 self-wire identity (event `LtvDiscoContractUpdated`). See
+`specs/AUTONOMOUS_COLLATERAL.md` §12.
 
 #### 2.C.3 `sweep(IERC20 token, address to, uint256 amount)`
 
@@ -818,9 +1078,14 @@ Admin escape hatch for protocol fees pooled in the engine when
 
 #### 2.D.1 `addQueue(bytes32 bidFor, uint256 maxPremium_, uint256 bidThreshold_, IERC20 collateral)`
 
-(LiqQueue.sol:321-351.) Auth: owner OR `config.positionsContract`.
-Validates premium and threshold; initialises `maxPremium + 1` slots
-with `productSnapshot = 1e18` (qnt:275); writes `collateralToken[bidFor]`.
+(LiqQueue.sol:1057.) Auth: owner OR `config.positionsContract` OR the wired
+`ltvDiscoContract` (PORT-ONLY autonomous adapter-wiring third authoriser,
+AAW-R3; `else revert NotOwnerOrPositions`). Validates premium and threshold;
+already create-once per asset (`DuplicateQueue`, `:682`); initialises
+`maxPremium + 1` slots with `productSnapshot = 1e18` (qnt:275); writes
+`collateralToken[bidFor]`. The disco calls this with the launch-default band
+(`maxPremium = 30`, `bidThreshold = 1e24`) as one leg of the STEP BA-7 self-wire
+(see `specs/AUTONOMOUS_COLLATERAL.md` §12).
 
 #### 2.D.2 `updateQueue(bidFor, maxPremiumSet, maxPremium_, bidThresholdSet, bidThreshold_)`
 
@@ -898,7 +1163,9 @@ drained (zeroed + added to `total`). Sends `total` collateral via
 
 #### 2.D.7 Admin
 
-`setPositionsContract` (`onlyOwner`), `updateConfig`
+`setPositionsContract` (`onlyOwner`), `setLtvDiscoContract` (`onlyOwner`,
+launch-window only — grants the STEP BA-7 self-wire identity, AAW-R3;
+`LiqQueue.sol:802`, event `LtvDiscoContractUpdated`), `updateConfig`
 (`onlyOwner`, `nonReentrant`), `_applyConfigChange` for
 `liqqueue.waiting_period`, `liqqueue.minimum_bid`,
 `liqqueue.maximum_waiting_bids`, `liqqueue.positions_contract`,
@@ -913,25 +1180,39 @@ drained (zeroed + added to `total`). Sends `total` collateral via
 ```
 caller ─keeper──▶ Cdp.liquidate(positionId, owner)
        │
-       │  [STEP 1] post-unfreeze grace check + accrue + insolvency check
-       │  [STEP 2] _requirePriceSafe per asset
-       │  [STEP 3] repayPropagation = (owner, pid, caller, 0, true)
+       │  [STEP 1] post-unfreeze grace check + accrue
+       │  [STEP 2.5] frozen = _frozenCollateralIdx(pid)   // PRE-cascade snapshot
+       │  [STEP 2]   insolvency check (frozen-aware prices)
+       │  [STEP 3]   _requirePriceSafe per asset
+       │  [STEP 4]   repayPropagation = (owner, pid, caller, 0, true)
        │
-       └────────▶ LiquidationEngine.liquidate(pid, owner)
+       └────────▶ LiquidationEngine.liquidate(pid, owner, caller)
                         │
                         │  Build memory propagation `p`.
-                        │  Step 1 → 2 → (early-exit?) → 9 → 3 → 4 → 5 → 6 → 7 → 8
+                        │  Step 1 → 1.5 → 2 → (early-exit?) → 9 → 3 → 4 → 5 → 6 → 7 → 8
                         ▼
-                  (see §6 full step-by-step)
+                  (see §6 full step-by-step; a seizure that hits a real
+                  freeze mid-cascade writes Cdp.observedFrozen and masks
+                  the asset — never reverts the cascade)
 
        ◀────── returns
        │
-       │  [STEP 4.5 — B-1 fix] zero p.rate_segments, pending_interest,
-       │                   collateral_assets, affiliations;
-       │                   decrement creditMinted, totalBorrowedAgainstAsset,
-       │                   supplyCaps; flip p.exists = false.
+       │  [STEP 4.4] if (!frozen) frozen = _frozenCollateralIdx(pid)  // RE-READ,
+       │             only promotes false→true — catches a freeze the engine
+       │             discovered mid-cascade that STEP 2.5 could not see.
+       │  [STEP 4.5 — F1 + B-1] read engine's LiquidationResult:
+       │             fully && !frozen  -> _closePositionFully (replay guard)
+       │             valid && !fully   -> _applyPartialLiquidation (stays open)
+       │             !settled && !frozen -> legacy/mock fallback full-close
+       │             (a FROZEN position is NEVER fully closed — the frozen
+       │              entry must survive for the blacklist auction)
        │  [STEP 5] liquidationStatsLength ring-buffer
-       │  [STEP 6] _assertCollateralRateAlignment
+       │  [STEP 6] _assertCollateralRateAlignment, then
+       │           _assertPositionSolventPostOp IFF p.exists && !frozen && !timerOnlyLane
+       │  [STEP 7] AUTO-HANDOFF (owner ruling 2026-08-27): if frozen && p.exists
+       │           && auctionContract is a contract, try/catch
+       │           IBlacklistAuctionStarter.startBlacklistAuction(pid) — never
+       │           reverts the liquidation on failure.
        │  repayPropagation.active = false
        ▼
    PositionLiquidated event.
@@ -1091,6 +1372,67 @@ Min-2: `Cdp` calls the 3-arg `engine.liquidate(positionId, owner, msg.sender)`,
 forwarding the real liquidator so the caller/keeper fee routes to them rather
 than to the CDP.
 
+**Frozen-position interaction (PORT-ONLY, `specs/FROZEN_COLLATERAL.md`, owner
+rulings 2026-08-25 / 2026-08-27).** `liquidate` tracks a local `frozen` flag
+threaded through the whole call:
+
+- **STEP 2.5** snapshots it BEFORE the engine runs, via
+  `_frozenCollateralIdx(positionId)` — the union of the live issuer-freeze
+  probe and the recorded `observedFrozen` flag. A known-frozen entry is
+  priced 0 for the pre-cascade solvency check, so the engine never asks to
+  seize it either (`positionCollateral` prices it 0 too): the cascade
+  liquidates the SEIZABLE remainder and leaves the frozen entry physically
+  in place.
+- **STEP 4.4 (2026-08-27 fix)** re-reads the flag immediately after the
+  engine returns: `if (!frozen) (frozen,) = _frozenCollateralIdx(positionId)`.
+  This closes a gap the STEP 2.5 snapshot cannot: a freeze the engine only
+  discovers AT the seizure transfer itself (`SeizureTransfer.attempt` failing
+  on an unknown-freeze-ABI token, which is the entire reason
+  `Cdp.observedFrozen` exists). Before this fix, all three downstream
+  consumers of `frozen` read the STEP-2.5-stale `false`:
+  - the STEP 4.5 `fully && !frozen` branch would run `_closePositionFully`,
+    WIPING the position's collateral accounting and orphaning a custody
+    clone that still physically held the frozen funds — the auction's
+    `quoteFrozenAuction` would then see an empty collateral list and the lot
+    would be unauctionable forever;
+  - the `!settled && !frozen` legacy-fallback branch wiped the same way;
+  - the STEP 6 `_assertPositionSolventPostOp` — which ALWAYS values every
+    entry at LIVE oracle price, ignoring `observedFrozen` — would revert the
+    whole transaction, rolling back the `observedFrozen` write the seizure
+    path had just earned.
+  The re-read only ever promotes `false → true`; a position frozen at STEP
+  2.5 stays frozen. See `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`
+  "Custody / issuer-freeze / blacklist auction" for the by-design framing
+  (do not "optimize away" the double read).
+- **STEP 4.5** additionally gates on the refreshed `frozen`: `fully &&
+  !frozen` is required for `_closePositionFully`, and `!settled && !frozen`
+  for the legacy fallback — a FROZEN position is NEVER fully closed
+  regardless of what the engine reports, because the frozen entry must
+  survive (open position, residual debt) for the blacklist auction.
+- **STEP 6** skips `_assertPositionSolventPostOp` when `frozen` (in addition
+  to the pre-existing `!p.exists` and `timerOnlyLane` skips) — the frozen
+  entry is intentionally left backing residual debt above `maxLtv` at live
+  price pending the auction; asserting solvency there would revert progress
+  the cascade already made.
+- **STEP 7 (auto-handoff, owner ruling 2026-08-27):** `if (frozen && p.exists
+  && auctionContract.code.length != 0)`, `try IBlacklistAuctionStarter(auctionContract).startBlacklistAuction(positionId) {} catch {}`.
+  Before this, `Auction.startBlacklistAuction` had no deadline and no caller
+  incentive and nothing in the codebase invoked it — the keeper who would
+  have to call it separately earns NOTHING on an all-frozen position, since
+  collateral value is 0 and the gas-indexed caller stipend (§6 Step 9) caps
+  to 0 with it. A fee-less second transaction is a step that, empirically,
+  never happens (the same class of problem the retired
+  `hasGoneThroughUSDCAuction` flag had — the fix is always to make the flow
+  SHORTER). Folding the start into the SAME transaction that ran the cascade
+  closes that gap. `try/catch`, PLUS the `auctionContract.code.length != 0`
+  guard ahead of it, are both load-bearing: Solidity emits an `extcodesize`
+  check before a high-level external call that reverts in the CALLER's frame
+  (a bare `!= address(0)` check does not cover a non-contract address), and
+  a failure inside the call itself (unwired organ, an already-live auction
+  for this position) must cost the auction one block, never the liquidation.
+  The permissionless `Auction.startBlacklistAuction(positionId)` entrypoint
+  remains the retry path.
+
 ### 3.F Deployment-vault venue recall (Stream 4)
 
 REMEDIATION (Stream 4 / DV-1..DV-7). Spec source:
@@ -1114,10 +1456,25 @@ User-facing externals (`Cdp.sol`):
   only. Rejects: position-not-found, not-owner, cap-reached
   (`TooManyDeploymentVenues(3)`), already-registered
   (`VenueAlreadyRegistered`), currently-banned
-  (`VenueGloballyBanned(venue, until)`), and venue-empty
-  (`VenueHasNoFunds`). The empty-check probes
+  (`VenueGloballyBanned(venue, until)`), venue-empty
+  (`VenueHasNoFunds`), and — CS-3 CONTAINMENT, STEP 4b
+  (`Cdp.sol:2685-2712`, §7.10 — added this branch) — NOT coverage-eligible
+  (`VenueNotCoverageEligible(venue)`, `Cdp.sol:705`). The empty-check probes
   `IDeployableVenue.retrievableCdt(msg.sender)` immediately — a revert
-  or zero return is treated as no-funds (rejects bogus pointers).
+  or zero return is treated as no-funds (rejects bogus pointers). STEP 4b
+  is a HARD revert, not a silent zero: it re-reads
+  `deploymentVaultFactory.canonicalVenue(venue)` gas-capped at
+  `VENUE_VIEW_GAS_LIMIT` and reverts on `false`, revert, or an unwired
+  factory (fail-closed = charge side). A DeploymentVault can never become
+  a CuratorVault, so pinning eligibility at registration time would just
+  be a permanently silent zero-rate; the hard revert surfaces it
+  immediately instead. `_positionCoverage` still re-reads the SAME
+  predicate live at every accrual (STEP 4b does not cache the verdict), so
+  the owner's allowlist stays RETROACTIVE in both directions exactly as
+  before CS-3. Direct-to-DeploymentVault deposits remain ALLOWED at the
+  vault layer (ruling C1) — this gate only blocks the COVERAGE
+  registration path, and a rejected registrant simply never enters
+  `deployedTo[]`/`venueCoverageClaimedBy` and pays the full rate.
   Carry-spine (CS-1, STEP 5, Cdp.sol:2689-2699): if
   `venueCoverageClaimedBy[msg.sender][venue] == 0` (unclaimed), stamp it
   to `positionId` — first registrant of a venue per owner takes the
@@ -1133,6 +1490,13 @@ User-facing externals (`Cdp.sol`):
   poke `accrue` BEFORE deregistering to settle the covered window at zero
   first.
 - `getDeployedTo(positionId)` view, `deployedToLength(positionId)` view.
+- `positionCoverage(positionId)` view (`Cdp.sol:4130-4134`). PORT-ONLY (N4),
+  added for CS-3 CONTAINMENT (§7.10, board item O7): returns
+  `_positionCoverage(p)` for the position RIGHT NOW, i.e. before the STEP-1b
+  `min(now, atLastAccrual)` snapshot clamp applied at the next accrual.
+  Returns `0` for an unknown position instead of reverting — it is an
+  observer view, meant to make `invariant_noCoverageOutsideExposedSet`
+  directly assertable rather than inferred from interest deltas.
 
 Engine-only externals (gated by `onlyEngine`):
 
@@ -1212,6 +1576,55 @@ Verification obligations (§9):
   Step 1.5 — capped at `3 × 650k = 1.95M gas`, well under block
   limits.
 
+### 3.G `Cdp` ↔ `Collateral` custody-floor reconciliation (2026-08-27, grafted from `feat/custody-phase-b`)
+
+PORT-ONLY. Canonical design doc: `specs/FROZEN_COLLATERAL.md` "Custody value
+floor + clone recycling"; this section covers only the cross-organ call
+shape. `Collateral` itself (the clone free-list: `wireCustody`,
+`acquireClone`, `releaseClone`, `custodyFreeListLength`) is out of this
+document's scope (§0.1 excludes `Collateral`) and is specified there.
+
+`Cdp._reconcileCustody(positionId, p)` (Cdp.sol:3611-3664) is called from
+three sites, always AFTER the site's own primary state mutation, never on
+price drift alone (§1.1 constants note above):
+
+| Call site | Cdp.sol | Direction possible |
+|---|---|---|
+| `deposit` STEP 2.5 | 1423-1428 | promote only (deposit only grows value) |
+| `withdraw` STEP 3.5 | 1546-1551 | demote only (withdraw only shrinks value) |
+| `closePosition` STEP 6.5 | 2844-2851 | demote only (close only shrinks value) |
+
+Cross-organ calls made by `_reconcileCustody`:
+
+- **Promote**: `Collateral.acquireClone(positionId)` (`onlyCustodyCdp`;
+  reused off the free-list when a valid candidate exists, else freshly
+  minted via `Clones.clone`), then per custodied denom held: a raw
+  `Tokenfactory.send` (pool → clone) followed by
+  `IPositionCustody(clone).syncIn(token)` (`onlyCdp`) to credit the balance
+  delta.
+- **Demote**: `IPositionCustody(clone).sweepTo(address(this))` (`onlyCdp`;
+  reverts `SweepIncomplete` if any token fails to fully drain), then
+  `Collateral.releaseClone(positionId, clone)` (`onlyCustodyCdp`) to return
+  the clone to the free-list.
+- **Skip condition (demote only)**: `_isCloneFrozenAnyCustodied(positionId)`
+  — a frozen clone cannot be swept, so demote is skipped outright and the
+  clone is left for the blacklist-auction path.
+- **Fail-safe on unset oracle**: `_reconcileCustody` returns immediately
+  when `address(oracle) == address(0)`, rather than let
+  `_resolvePricesView`'s revert-safe all-zero-price fallback read as "$0"
+  and demote every isolated position. A deliberate divergence from
+  `feat/custody-phase-b`, which would demote in that case.
+
+Two sources of truth for the clone implementation address —
+`Cdp.usdcCustodyImpl` (Cdp.sol:457, authoritative setter, legacy name kept
+for ABI stability) and `Collateral.custodyImpl` (recycler's own copy) — are
+independent storage slots by design; the CDP mints locally when `Collateral`
+is unwired and routes through the recycler when wired. Pinned equal at
+deploy time only: `script/DeployFullSystem.s.sol:1002-1005`
+(`_assertConformance`). Cross-reference: `specs/CAPITAL_LOSS_SURFACE.md` row
+CU-5; `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md` "Custody value floor +
+clone recycling".
+
 ---
 
 ## 4. Invariants
@@ -1231,7 +1644,7 @@ Verification obligations (§9):
 | `inv_affiliate_limit` | `forall pid: |_affiliations[pid]| ≤ AFFILIATE_LIMIT_PER_POS` | `setAffiliate` rejects on cap | ghost | log |
 | `inv_affiliate_fees_capped` | `forall a in _affiliations: a.fee ≤ affiliateFeeMax` | `setAffiliate` rejects if fee > max | ghost | log |
 | `inv_liq_fee_capped` | `liqFee ≤ MAX_LIQ_FEE` (= 5e16 in invariants library) | constructor + `_applyConfigChange("cdp.liq_fee")` | cheap | revert |
-| `inv_max_ltv_capped` | `forall sc in supplyCaps: collateral.currentMaxLTV(sc.asset_denom) ≤ MAX_LTV_HARD_CAP (99e16)` | governance of `Collateral`; bootstrapped via `MAX_LTV_HARD_CAP` | expensive | revert |
+| `inv_max_ltv_capped` | `forall sc in supplyCaps: collateral.currentMaxLTV(sc.asset_denom) ≤ MAX_LTV_HARD_CAP (9e17)` | governance of `Collateral`; bound to `MembraneConstants.MAX_LTV_HARD_CAP` | expensive | revert |
 | `inv_position_debt_at_minimum_or_zero` | `forall p: totalDebt(p) == 0 ∨ totalDebt(p) ≥ debtMinimum` | enforced by `repay`, `increaseDebt`, `closePosition` | structural | no-op |
 | `inv_supply_caps_respected` | `forall sc: toCanonical(sc.current, decimals) ≤ sc.cap` (when cap is absolute) | `_enforceSupplyCap` on every increment (canonical 18-dec units) | expensive | circuit-breaker |
 | `inv_liquidation_stats_capped` | `liquidationStatsLength ≤ liquidationStatLimit` | ring-buffer modulo | cheap | log |
@@ -1357,6 +1770,12 @@ markers visible in the four source files. Tests under `test/`.)
 | F3 | `deposit` credited unregistered denoms with no token movement (phantom collateral) | `deposit` reverts `UnregisteredCollateral(denom)` when `assetToken[denom] == 0` | `test_F3_Deposit_RevertsOnUnregisteredCollateral` |
 | F4 | `deposit` credited nominal `f.amount`, not the received amount (fee-on-transfer over-credit) | `deposit` credits the `balanceOf` delta across the pull | `test_F4_Deposit_CreditsReceivedNotNominal` |
 | Peg-debt (Critical) | `peg_rate_segments` was minted but NEVER drained → peg debt unrepayable, counted forever | LIFO drain extended to `peg_rate_segments` (Rust default order) in repay / closePosition / applyVenueRecall / `_applyPartialLiquidation`; deleted in `_closePositionFully` | `test_PegDebt_CanBeRepaid` |
+| STEP 4.4 (custody, 2026-08-27) | mid-cascade freeze discovery read a STEP-2.5-stale `frozen == false`: `_closePositionFully` wiped the collateral accounting and orphaned a still-funded custody clone (unauctionable forever), and STEP 6's live-price solvency assert reverted the tx and rolled back the just-earned `observedFrozen` write | `liquidate` STEP 4.4 re-reads `_frozenCollateralIdx(positionId)` after the engine returns whenever the STEP 2.5 snapshot was `false`; only ever promotes `false → true` (Cdp.sol:2316) | `test_Liquidate_MidCascadeFreeze_FullyReport_DoesNotWipePosition`, `test_Liquidate_MidCascadeFreeze_PartialAboveMaxLtv_DoesNotRevert` (`test/UsdcBlacklistAuction.t.sol`) |
+| STEP 7 auto-handoff (owner ruling 2026-08-27) | `Auction.startBlacklistAuction` had no deadline and no caller incentive — nothing in the codebase ever called it, so a frozen residual could sit unauctioned indefinitely | `liquidate` STEP 7 try/catches `IBlacklistAuctionStarter(auctionContract).startBlacklistAuction(positionId)` when `frozen && p.exists && auctionContract.code.length != 0` (Cdp.sol:2434) | `test_Liquidate_AutoStartsBlacklistAuction`, `test_Liquidate_SucceedsWhenAutoStartReverts` (`test/UsdcBlacklistAuction.t.sol`) |
+| `routeFrozenToBadDebt` clone relaxation (owner ruling 2026-08-27, "zero-face-value escape") | requiring a custody clone left two real states with NO write-off path: an issuer-DESTROYED balance (clone exists, holds 0) and a POOLED sub-floor position (no clone at all) — `routeFrozenToBadDebt` is `onlyAuction` and the only caller (`concludeUnsoldBlacklistAuction`) requires an existing auction, so both cases were permanently stranded | clone optional (`_routeFrozenToBadDebtInternal` already no-ops the detach at `clone == address(0)`); per-entry predicate loosened from "custodied AND frozen" to "FROZEN" (custodied or pooled) — `FrozenRoutingRequiresAllFrozen` still reverts if any entry is un-frozen/seizable (Cdp.sol:3958-3973) | `test_RouteFrozenToBadDebt_PooledPositionWithNoClone`, `test_Auction_DestroyedBalance_StartsUnsettleableAndRoutesToBadDebt`, `test_Auction_ZeroFaceValue_CanNeverBeSettled` (`test/UsdcBlacklistAuction.t.sol`) |
+| `probeFrozen` early-detection lever (owner ruling 2026-08-27) | an unknown-freeze-ABI position could never be liquidated early: `observedFrozen` could only be planted by a seizure inside a real liquidation, which first demands insolvency at FULL oracle price — chicken-and-egg | new permissionless `Cdp.probeFrozen(positionId, denom)` (§2.A.12) runs the same probe outside a liquidation and writes the same flag through the same `_markObservedFrozen` setter; NOT a bypass of the `insolvent` precondition | 3 positive + 5 adversarial `test_ProbeFrozen_*` (`test/UsdcBlacklistAuction.t.sol`) per `specs/CAPITAL_LOSS_SURFACE.md` row CU-4 |
+| `closePosition` custody-routing fix (2026-08-27, grafted from `feat/custody-phase-b`) | STEP 6 payout was unconditional `Tokenfactory.send` from the shared pool, ignoring custody clones — `withdraw` had always branched on `isCustodiedDenom`, `closePosition` did not, so closing an ISOLATED position either reverted or paid the closer out of OTHER USERS' pooled funds. Invisible under Phase A (custody required the explicit `ensureUsdcCustody` opt-in); the automatic `CUSTODY_VALUE_FLOOR` promotion (§1.1, §3.G) made it default-reachable | STEP 6 now branches on `isCustodiedDenom[d] && custodyOf[positionId] != address(0)` to `IPositionCustody(clone).pushOut(...)`, mirroring `withdraw` (Cdp.sol:2823-2831) | `test_Custody_ClosePosition_PaysFromCloneNotSharedPool` (`test/CustodyFloorRecycling.t.sol:298`); captured pre-fix RED: `ERC20InsufficientBalance(cdp, 4e18, 6e18)` |
+| Custody value floor + clone recycling (2026-08-27, grafted from `feat/custody-phase-b`) | Phase A cloned every custodied-denom position unconditionally — permanent EIP-1167 clones for dust deposits, with EIP-6780 (Cancun) preventing `SELFDESTRUCT` reclaim of a clone created in an earlier tx | `CUSTODY_VALUE_FLOOR = 5e18` (`DeploymentDefaults.sol:81`) gates promote/demote via `Cdp._reconcileCustody` (§3.G); `Collateral`'s free-list recycles released clones instead of abandoning them | `test/CustodyFloorRecycling.t.sol` (4 tests: promote-migrates-pooled, recycle-reuse, sub-floor-stays-pooled, close-pays-from-clone) |
 
 ### Debt.sol
 
@@ -1385,6 +1804,7 @@ markers visible in the four source files. Tests under `test/`.)
 | Finding #12 | `statAt` used `require("...")` | Typed `StatOutOfBounds(idx, len)` | `test_StatAt_OutOfBoundsReverts` |
 | M1-LE-1 (Track 1) | LE Step 3 + LiqQueue.liquidate double-pulled collateral | LiqQueue removes its `pull`, adds balance-check instead | `test_LE_LqQueueTransfer_PrefundsQueue` (asserts queue balance delta == post-fee collateral; `vm.expectCall` proves the pre-funded Step-3 transfer) |
 | M1-LE-2 (Track 1) | Step 9 → Step 3 ordering inverted | Step 9 debits the in-memory `collateralAmounts[i]` by the fee, Step 3 reads post-fee | `test_LE_LqQueueTransfer_PrefundsQueue` (prefund amount asserted equal to `collateralAmount - (callerFee + protoFee)`) |
+| Fee-base cap (owner ruling 2026-08-27) | `baa080a` made `p.repayTarget` the FULL debt at insolvency; `fe7c4908`'s Euler-v1 caller-fee ramp (rulings 2026-08-12..14) then billed its percentage against that full-debt `repayValue`, and once the ramp rate fell below `collateralValue/repayValue` the pre-existing `_applyFeeCap` (which used to fire unconditionally at insolvency) silently stopped compensating — insolvency caller fee reached 20% of debt = 50% of collateral. On the pinned `PartialLiquidation.t.sol` fixture (debt 1000, collateral 400, LTV 1.1) recovery silently fell 390 → 150 | `_step9_feeTransfer` clamps the FEE BASE only: `if (repayValue > collateralValue) repayValue = collateralValue` (LiquidationEngine.sol:1487); `p.repayTarget` stays untouched at full debt, so venue recall and the cascade still chase the whole hole | `test_SeizeAll_TargetsFullDebt_MaximizesRecovery` (retuned, 390→300), `test_InsolvencyFees_NeverExceedSeizableCollateral` (new N1 class detector) — both `PartialLiquidation.t.sol` |
 
 ### LiqQueue.sol
 
@@ -1537,7 +1957,7 @@ Gas-griefing bound: at most
 
 ### Step 9 — FeeTransfer (run before Step 3, per Quint dispatch order)
 
-(LiquidationEngine.sol:1349-1483; Rust `liquidations.rs:134-138`.)
+(LiquidationEngine.sol:1465-1637; Rust `liquidations.rs:134-138`.)
 
 **PORT-ONLY caller-fee divergence** (liquidation fee + modes rework, owner
 rulings 2026-08-12..14; KNOWN-BY-DESIGN "Liquidation fee + modes rework").
@@ -1561,11 +1981,27 @@ This supersedes LE-D-06's Rust-parity formula (`currentLtv − avgMaxLtv`, Rust
      `callerRate += mulRatio(stipend, 1e18, repayValue)` (credit value, no
      oracle; 0 at basefee 0 so tests/anvil are unaffected).
   2. `protocolRate = liqFee`.
-  3. `repayValue = mulRatio(creditPrice, totalDebt, 1e18)`.
+  3. `repayValue = mulRatio(creditPrice, p.repayTarget, 1e18)` — F1 threads
+     `repayTarget` (the FULL debt at insolvency, `baa080a`) through the fee
+     base, not raw `totalDebt`.
   4. `collateralValue = _collateralValueTotal(p) = Σ mulRatio(cAssetPrices[i],
      collateralAmounts[i], 1e18)`.
+  4.5. **FEE-BASE CAP (owner ruling 2026-08-27, LiquidationEngine.sol:1487):**
+     `if (repayValue > collateralValue) repayValue = collateralValue` — only
+     the local `repayValue` used for THIS step's fee math is clamped;
+     `p.repayTarget` itself is untouched, so venue recall and the cascade
+     still target the full debt. Without this clamp the Euler-v1 ramp (item
+     1) bills its percentage against full debt at insolvency (up to 2× the
+     seizable collateral), and once the ramp rate falls below
+     `collateralValue/repayValue`, step 5's `_applyFeeCap` — which fired
+     unconditionally in the pre-Euler world — no longer trips to compensate.
+     On the pinned `PartialLiquidation.t.sol` fixture (debt 1000, collateral
+     400, LTV 1.1) recovery had silently fallen 390 → 150; the cap restores
+     it to 300 (`test_SeizeAll_TargetsFullDebt_MaximizesRecovery`, retuned;
+     `test_InsolvencyFees_NeverExceedSeizableCollateral`, new N1 class
+     detector sweeping 4 insolvent LTV bands).
   5. Apply `_applyFeeCap(callerRate, protocolRate, repayValue,
-     collateralValue)`: when
+     collateralValue)` (using the now-capped `repayValue`): when
      `(callerRate + protocolRate) * repayValue > collateralValue`,
      collapse to `(min(1%, collateralValue/repayValue), 0)` (qnt:140-151).
   6. For each asset i:
@@ -1917,25 +2353,123 @@ p.coveredAtLastAccrual = covNow                   // snapshot AFTER charging
 - `gross == 0` windows skip the coverage read entirely — nothing to discount,
   and the stale snapshot can only under-count via the `min()` (charge side).
 
-**`_positionCoverage(p)` (Cdp.sol:4091-4109).** CDT-value of the owner's
+**`_positionCoverage(p)` (Cdp.sol:4136-4154).** CDT-value of the owner's
 deployed principal across the position's rate-eligible registered venues,
 bounded by `MAX_DEPLOYMENT_VENUES_PER_POSITION` (=3). A venue counts iff:
 
 1. `venueCoverageClaimedBy[p.owner][venue] == p.position_id` (this position
    holds the per-owner coverage stamp);
-2. the SET-ONCE `deploymentVaultFactory.canonicalVenue(venue)` returns true
-   (factory-minted AND its `(template, venueData)` pair is on the owner's
-   allowlist — marks from arbitrary underlyings are never trusted, HP-38b);
+2. the SET-ONCE `deploymentVaultFactory.canonicalVenue(venue)` returns true —
+   under CS-3 CONTAINMENT (§7.10) this is no longer "factory-minted AND on
+   the owner's target allowlist"; it is
+   `canonicalCoverageVault[v] ∧ isListed(v) ∧ redemptionExposed(v)` computed
+   inside the factory (`DeploymentVaultFactory.sol:284-298`). Marks from
+   arbitrary underlyings are still never trusted (HP-38b — see §7.10 for
+   where that defence actually lives now);
 3. `ICarryCoverage(venue).coverageOf(p.owner)` (= `min(claim, deposit
    principal)`) answers within `VENUE_VIEW_GAS_LIMIT` (150k, the same budget
    the LE gives venue views).
 
-Every failure mode — unwired factory (`return 0`), `canonicalVenue` revert or
-false, `coverageOf` revert or out-of-gas — contributes ZERO coverage. Both
+Every failure mode — unwired or code-less factory (`return 0`), code-less venue,
+`canonicalVenue` revert or false, `coverageOf` revert or out-of-gas — contributes
+ZERO coverage. Both
 external reads are gas-capped `try/catch` (`{gas: VENUE_VIEW_GAS_LIMIT}`): a
 hostile or broken venue cannot DoS accrual, and the charge-side fallback is
 the only failure direction. The `coverageOf` principal cap means marked-up
 venue quotes can never mint coverage.
+
+### 7.10 CS-3 coverage containment (PORT-ONLY N4)
+
+`docs/CS3-CONTAINMENT-DESIGN.md`, board ruling T15, rulings C1–C6; capital-loss
+rows HP-A18/HP-A19 (`specs/CAPITAL_LOSS_SURFACE.md:174-175`). No Rust analogue.
+
+**The rule.** Coverage (§7.9's zero-rating of deployed debt) is unclaimable
+unless the borrower's principal sits behind a **listed, `redemptionExposed`**
+CuratorVault. Capital deposited straight into a bare `DeploymentVault` is in no
+listed vault — `RedemptionEngine._walk` iterates `registry.bucketMembers(b)`
+and skips anything not `registry.redemptionExposed(...)`
+(`RedemptionEngine.sol:243,254`) — so no redemption walk can ever reach a
+direct DV depositor. Zero-rating capital the protocol cannot test is exactly
+the fake-venue class CS-3 closes.
+
+**The eligibility conjunction (ruling C2).** `canonicalVenue(v)` in
+`DeploymentVaultFactory` (`DeploymentVaultFactory.sol:284-298`), the same
+`ICanonicalVenueSource` selector `_positionCoverage` already read pre-CS-3:
+
+```
+coverageEligible(v)  ⟺  canonicalCoverageVault[v]        // owner-curated (DeploymentVaultFactory.sol:125)
+                      ∧  registry.isListed(v)             // factory-minted, listed
+                      ∧  registry.redemptionExposed(v)    // reachable by a redemption walk
+```
+
+Necessary AND-conjunction, not OR: `CuratorRegistry.list()` is permissionless
+(gated only on `isFactoryVault`), so listing alone proves code identity, not
+good behaviour — the economic machinery that would give listing teeth (φ,
+exclusion-on-failure, the tracked AUM denominator) is not built yet. A pure
+function of vault state with zero per-position memory (no reset via
+repay-and-redeploy); strictly tightening relative to pre-CS-3 master —
+`{canonical DVs}` → `{canonical listed exposed CVs}`, two disjoint sets, so
+coverage can only shrink. The HP-38b cost-basis discipline is unmoved by this
+change, but its FORM differs by layer: at the DV layer it is the
+`min(claim, depositPrincipal)` cap inside `coverageOf` (§7.9 point 3); at the
+CuratorVault layer the F3 ruling (2026-09-07) deleted the `claim` term outright,
+so coverage IS `depositPrincipal` and no mark is read at all. Stronger against
+mark inflation, weaker against an UNREALIZED loss — see
+`docs/CS3-CONTAINMENT-DESIGN.md` §12.3 for the accepted tradeoff and the
+compensating control that is NOT yet implemented (`04-infrastructure.md §5.2`).
+
+**Two-layer enforcement.** Same shape as `venueCoverageClaimedBy` +
+`canonicalVenue` generally:
+
+| Layer | Where | Failure mode |
+|---|---|---|
+| HARD gate at registration | `Cdp.registerDeploymentVenue` STEP 4b (`Cdp.sol:2685-2712`) | Reverts `VenueNotCoverageEligible(venue)` (`Cdp.sol:705`) for anything not coverage-eligible. A DeploymentVault can never become a CuratorVault, so this is a permanent, immediate rejection rather than a silent zero — silence here would be a permanently mystifying "why is my rate not reduced". |
+| SOFT gate at accrual | `Cdp._positionCoverage` (`Cdp.sol:4136-4154`, §7.9) | Re-reads the SAME predicate live every accrual; contributes 0 on any failure (unwired registry, revert, out-of-gas, non-eligible). Preserves retroactivity: an owner unregistering a coverage vault drops coverage to 0 on the next accrual with zero per-position bookkeeping to unwind. |
+
+STEP 4b does **not** cache the verdict — it is a precondition gate only, so
+the owner's allowlist stays retroactive in both directions exactly as it did
+pre-CS-3 (registering after the fact still doesn't retro-apply; §7.9's
+`min(now, atLastAccrual)` snapshot still owns that clamp).
+
+**Ruling C4 — Cdp gains no new wire.** Cdp keeps reading
+`deploymentVaultFactory.canonicalVenue(v)` through the existing
+`ICanonicalVenueSource` seam (`Cdp.sol:4137`); the factory alone consults the
+registry. Reason stated in the design doc: `Cdp` runtime is 47,698 B against
+the 24,576 B EIP-170 ceiling and is a tracked launch blocker — one seam, one
+set-once wire (in the factory), one deploy assertion, and the Cdp diff stays
+at the registration gate plus the `positionCoverage` view.
+
+**Ruling C5 — the CS-1 coverage set and the LE recall set are the SAME
+`p.deployedTo[]`.** Registering a CuratorVault as a coverage venue therefore
+also registers it as an LE-recall target. `registerDeploymentVenue` STEP 4
+already probes `IDeployableVenue(venue).retrievableCdt(msg.sender)` and
+rejects on zero-or-revert (`Cdp.sol:2678-2682`) before STEP 4b's containment
+check ever runs, so a CuratorVault that cannot answer the `IDeployableVenue`
+surface (`retrievableCdt`, `repayUserDebt`) never gets as far as claiming
+coverage. Post-registration, the same coupling holds in the other direction:
+if the CuratorVault later fails a liquidation recall,
+`markVenueLiquidationFailed` swap-and-pop-removes it from `p.deployedTo[]`
+AND releases the coverage stamp in the same call (`Cdp.sol:2908-2910`, §3.F)
+— a banned venue can never keep zero-rating debt. The CuratorVault-side half
+of this coupling (the ported `depositPrincipal`/`coverageOf`/`retrievableCdt`/
+`repayUserDebt`/`pokeCoverageAccrual` surface, and the `setLiquidationEngine`/
+`setCdpContract` set-once wiring) is documented in `04-infrastructure.md §5.2`
+— none of it touches `Cdp.sol`.
+
+**Deploy-fatality (ruling C6, board item O7).**
+`script/DeployFullSystem.s.sol::_assertConformance` and `_wireCarrySpine`
+carry five `require`s (precedent `315db6e3`, the disco-oracle mis-wire fix):
+the registry wire (`dvFactory.curatorRegistry() == curatorRegistry`), the
+positive conjunction on the sim's coverage vault (allowlisted, listed,
+exposed, AND the composed `canonicalVenue` true), and a NEGATIVE assertion
+that the sim's plain canonical DeploymentVault target is NOT coverage-eligible
+— the assertion that would catch ruling C3 being implemented as an OR instead
+of an AND.
+
+Invariant coverage (`test/invariants/CoverageContainmentInvariants.t.sol`):
+`invariant_noCoverageOutsideExposedSet` (O7 stated literally),
+`invariant_coverageNeverExceedsPrincipal`, `invariant_deploymentVaultNeverCovers`
+(ruling C1 as an executable property).
 
 ---
 
@@ -2016,8 +2550,17 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-C-25 | `cdt_minted` in Debt tracks position debt exactly: incremented only by `mintBorrow`, decremented only by `decreaseOutstanding` (T3 sole decrementer). `settleRevenue` and `burnAgainstBadDebt` do NOT touch `cdt_minted`. | Debt mutators | trivial |
 | V-C-27 | [new 2026-09-06 — carry-spine CS-1, PORT-ONLY N4] `setDeploymentVaultFactory` is `onlyOwner`, rejects `address(0)` (`ZeroAddress`), and reverts `DeploymentVaultFactoryAlreadyWired` on the second wire (SET-ONCE); while `deploymentVaultFactory == address(0)`, `_positionCoverage` returns 0 and `_accruePosition` charges the full rate (fail-safe) | `setDeploymentVaultFactory`, `_positionCoverage` | structural |
 | V-C-28 | [new 2026-09-06 — CS-1/CS-2] In `_accruePosition` STEP 1b the applied coverage is `cov = min(_positionCoverage(p), p.coveredAtLastAccrual)`; discounted `gross = 0` when `cov ≥ principalDebt` else `mulRatio(gross, principalDebt − cov, principalDebt)`. The charge is monotone-nondecreasing in a smaller snapshot (a mid-window deposit cannot retro-zero-rate the elapsed window) | `_accruePosition`, `_accrueSegments` | arithmetic |
-| V-C-29 | [new 2026-09-06 — CS-1] `_positionCoverage` counts a venue iff `venueCoverageClaimedBy[p.owner][venue] == p.position_id` AND `factory.canonicalVenue(venue)` AND `coverageOf(owner)` all succeed within `VENUE_VIEW_GAS_LIMIT`; every failure (unwired factory, revert, out-of-gas, non-canonical) contributes ZERO — coverage never DoS-es accrual and never exceeds `Σ min(claim, principal)` | `_positionCoverage` | cross-organ |
+| V-C-29 | [new 2026-09-06 — CS-1] `_positionCoverage` counts a venue iff `venueCoverageClaimedBy[p.owner][venue] == p.position_id` AND `factory.canonicalVenue(venue)` AND `coverageOf(owner)` all succeed within `VENUE_VIEW_GAS_LIMIT`; every failure (unwired factory, revert, out-of-gas, non-canonical) contributes ZERO — coverage never DoS-es accrual and never exceeds `Σ min(claim, principal)` at the DV layer / `Σ depositPrincipal` at the CuratorVault layer (F3 ruling 2026-09-07 deleted the CV's `claim` term) | `_positionCoverage` | cross-organ |
 | V-C-30 | [new 2026-09-06 — CS-1] `venueCoverageClaimedBy[owner][venue]` is set at most once (first registrant wins) by `registerDeploymentVenue` and cleared only by `deregisterDeploymentVenue` / `markVenueLiquidationFailed` for the stamping position; one venue's coverage counts for at most ONE position per owner | `registerDeploymentVenue`, `deregisterDeploymentVenue`, `markVenueLiquidationFailed` | structural |
+| V-C-31 | [new 2026-09-07 — CS-3 CONTAINMENT, PORT-ONLY N4, board O7] `registerDeploymentVenue` STEP 4b reverts `VenueNotCoverageEligible(venue)` for any `venue` where `deploymentVaultFactory.canonicalVenue(venue)` is false, reverts, or the factory is unwired — no venue enters `p.deployedTo[]`/`venueCoverageClaimedBy` unless it passed the containment conjunction AT REGISTRATION TIME | `registerDeploymentVenue` STEP 4b (`Cdp.sol:2685-2712`) | structural |
+| V-C-32 | [new 2026-09-07 — CS-3 CONTAINMENT] `invariant_noCoverageOutsideExposedSet`: for every `(owner, venue)` pair the handler has ever stamped in `venueCoverageClaimedBy`, either the stamp is 0 or `venue` currently satisfies the full C2 conjunction (`canonicalCoverageVault[venue] ∧ isListed(venue) ∧ redemptionExposed(venue)`) — this is retroactive, so it must hold at EVERY reachable state, not just at stamp time | `_positionCoverage`, `DeploymentVaultFactory.canonicalVenue` | cross-organ |
+| V-C-33 | [new 2026-09-07 — CS-3 CONTAINMENT] `invariant_deploymentVaultNeverCovers` (ruling C1 as an executable property): for any address `dv` where `canonicalTarget[vaultTargetKey[dv]]` is true but `dv` is not itself allowlisted via `canonicalCoverageVault`, `deploymentVaultFactory.canonicalVenue(dv)` is always false — a reviewed DeploymentVault target never becomes coverage-eligible merely by being canonical under the retired DV leg | `DeploymentVaultFactory.canonicalVenue` (`DeploymentVaultFactory.sol:284-298`) | structural |
+
+| V-C-37 | STEP 4.4's mid-cascade freeze re-read only ever promotes `frozen: false → true` within one `liquidate` call — never `true → false` | `liquidate` (STEP 4.4) | trivial |
+| V-C-34 | STEP 7's auto-handoff to `IBlacklistAuctionStarter.startBlacklistAuction` NEVER reverts `liquidate`, regardless of `auctionContract` being unwired, a non-contract address, or already holding a live auction for the position | `liquidate` (STEP 7) | structural (try/catch + code-size guard) |
+| V-C-35 | `routeFrozenToBadDebt` succeeds only when EVERY remaining `p.collateral_assets[i]` is frozen (custodied or pooled, per `_isFrozenFor`); reverts `FrozenRoutingRequiresAllFrozen` if any entry is seizable. Does NOT require `custodyOf[positionId] != address(0)` | `routeFrozenToBadDebt` | structural |
+| V-C-36 | `probeFrozen` writes `observedFrozen[positionId][denom]` ONLY through `_markObservedFrozen`, and only for a `denom` the position actually holds; a `false` verdict clears a previously-set flag (symmetric) | `probeFrozen` | trivial |
+| V-C-38 | [PORT-ONLY, AAW-R3] `setAssetToken(denom, token)` succeeds iff `msg.sender ∈ {owner, ltvDisco}` AND `assetToken[denom] == address(0)` (create-once); a re-wire reverts `AssetTokenAlreadyWired(denom)`, a non-owner-non-disco caller reverts `NotOwner` | `setAssetToken` | trivial |
 | V-D-01 | `basket.cdt_minted ≤ basket.debt_cap` at every reachable state | `mintBorrow`, `_applyConfigChange("debt.debt_cap")` | trivial |
 | V-D-02 | `basket.base_interest_rate ≤ MAX_INTEREST_RATE` at every state | constructor, config change | trivial |
 | V-D-03 | `borrow_limit_pct ≤ MAX_DAILY_BORROW_PCT` at every state | constructor, config change | trivial |
@@ -2051,6 +2594,8 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-LE-16 | `_timerKey(owner, pid)` is injective on `(owner, pid)` | `_timerKey` | trivial (keccak collision-resistance) |
 | V-LE-17 | Only one in-flight liquidation per position (Step 2 reverts `TimerActive`) | `_step2_collateralAssess` | structural |
 | V-LE-18 | `SavedByDelay` branch fires iff `hasTimer ∧ ¬aboveThreshold ∧ currentLtv ≤ avgMaxLtv` | `_step2_collateralAssess` | trivial |
+| V-LE-19 | Step 9's fee-base clamp never widens the fee: the CAPPED `repayValue' = min(mulRatio(creditPrice, repayTarget, 1e18), collateralValue)` feeds `_applyFeeCap`/`_feeAmountForAsset`, while `p.repayTarget` (read by Steps 3-8) is left at the FULL debt | `_step9_feeTransfer` | arithmetic |
+| V-LE-20 | [PORT-ONLY, AAW-R3] `setCollateralToken(asset, token)` succeeds iff `msg.sender ∈ {owner, ltvDiscoContract}` AND `collateralToken[asset] == address(0)` (create-once); re-wire reverts `CollateralTokenAlreadyWired(asset)`. `setLtvDiscoContract` is `onlyOwner` (launch-window). | `setCollateralToken`, `setLtvDiscoContract` | trivial |
 | V-LQ-01 | `submitBid(amount, …)` reverts if `amount < config.minimumBid` | `submitBid` | trivial |
 | V-LQ-02 | `submitBid` increases `q.currentBidId` by exactly 1 | `submitBid` | trivial |
 | V-LQ-03 | After `submitBid`, `bidIndex[asset][bidId]` is consistent with the bid's storage location | `submitBid` | structural |
@@ -2075,6 +2620,7 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-LQ-16 | `q.bidThreshold ∈ [MIN_BID_THRESHOLD, MAX_BID_THRESHOLD]` at every state | `addQueue`, `updateQueue` | trivial |
 | V-LQ-17 | `IERC20(cdt).balanceOf(LiqQueue) ≥ Σ_{(asset, premium)} slots[asset][premium].totalBidAmount` | composite | cross-organ |
 | V-LQ-18 | For every asset, `collateralToken[asset].balanceOf(LiqQueue) ≥ Σ over active bids of b.pendingLiquidatedCollateral` | composite | cross-organ |
+| V-LQ-25 | [PORT-ONLY, AAW-R3] `addQueue` succeeds for a non-owner iff `msg.sender ∈ {config.positionsContract, ltvDiscoContract}`; else `NotOwnerOrPositions`. Create-once per asset (`DuplicateQueue`) is unchanged. | `addQueue` | trivial |
 | V-X-01 | T3: `Debt.basket.cdt_minted == genesisCdtMinted + Σ mintBorrow − Σ decreaseOutstanding`. Physical `totalSupply()` additionally reflects bad-debt supply burns that don't retire principal (retire-at-absorption). | global | cross-organ |
 | V-X-02 (T3) | `Cdp.creditMinted() == Debt.positionDebtOutstanding() == Debt.basket.cdt_minted − genesisCdtMinted` (exact equality — single writer + view) at every reachable state | global | cross-organ |
 | V-X-02b (T3) | Venue-recall + partial liquidation retires the recalled principal exactly once (`_recalledDebtThisLiq` netting); no double-retire / segment over-drain | global | cross-organ |
@@ -2086,6 +2632,7 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-X-08 | CDP is the only entity that may invoke `Debt.mintBorrow`, `Debt.recordAccruedInterest`, and `Debt.settleRevenue` — all `onlyCdp`. (The prior `Debt.takeRevenue`, RevenueDistributor-only per RDP-15, was DELETED with the mint-on-pull path; the RevenueDistributor no longer calls Debt.) | onlyCdp modifier | trivial |
 | V-X-09 | Positions contract (CDP) is the only entity that may invoke `LiqQueue.liquidate` | `NotPositionsContract` check | trivial |
 | V-X-10 | If `Cdp.basketFrozen == true`, all of `deposit`, `withdraw`, `increaseDebt`, `repay`, `liquidate`, `closePosition`, `accrue` revert with `BasketFrozen()` (`accrueGlobal` deleted) | `notFrozen` modifier | trivial |
+| V-X-11 | [PORT-ONLY, AAW-R3 — STEP BA-7 self-wire] `LtvDisco._bootstrapAsset` writes `Cdp.assetToken[denom]`, `LiqQueue.collateralToken[denom]` (via `addQueue`), and `LiquidationEngine.collateralToken[denom]` in ONE tx iff `denom == bytes32(uint160(token))`; each leg is authorised only by the disco identity granted by the three owner-only launch setters (`LtvDisco.setLiqQueueContract`, `LiqQueue.setLtvDiscoContract`, `LiquidationEngine.setLtvDiscoContract`) which die at renounce; any leg revert aborts the whole bootstrap (no try/catch). | `_bootstrapAsset`, `setAssetToken`, `addQueue`, `setCollateralToken` | cross-organ |
 
 ---
 
@@ -2128,7 +2675,11 @@ Debt   ─── cdt (CDT ERC20)
 | `Cdp.withdraw` | Cdp.sol | 684-763 |
 | `Cdp.increaseDebt` | Cdp.sol | 772-865 |
 | `Cdp.repay` | Cdp.sol | 1904-2046 |
-| `Cdp.liquidate` | Cdp.sol | 977-1107 |
+| `Cdp.liquidate` | Cdp.sol | 2200-2439 |
+| `Cdp.probeFrozen` | Cdp.sol | 3513-3548 |
+| `Cdp.routeFrozenToBadDebt` | Cdp.sol | 3949-3982 |
+| `Cdp._reconcileCustody` | Cdp.sol | 3611-3664 |
+| `Cdp.ensureUsdcCustody` | Cdp.sol | 1093-1096 |
 | `Cdp.closePosition` | Cdp.sol | 2401-2565 |
 | `Cdp.accrue` | Cdp.sol | 2578-2609 |
 | `Cdp.setAffiliate` | Cdp.sol | 1309-1333 |
@@ -2153,7 +2704,7 @@ Debt   ─── cdt (CDT ERC20)
 | `LE.liquidate` | LiquidationEngine.sol | 541-572 |
 | `LE._step1_debtAccrue` | LiquidationEngine.sol | 589-611 |
 | `LE._step2_collateralAssess` | LiquidationEngine.sol | 626-747 |
-| `LE._step9_feeTransfer` | LiquidationEngine.sol | 765-871 |
+| `LE._step9_feeTransfer` | LiquidationEngine.sol | 1465-1637 |
 | `LE._step3_lqQueueTransfer` | LiquidationEngine.sol | 887-913 |
 | `LE._step4_lqQueue` | LiquidationEngine.sol | 929-995 |
 | `LE._step5_sellWall` | LiquidationEngine.sol | 1010-1085 |

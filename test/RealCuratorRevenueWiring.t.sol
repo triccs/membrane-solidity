@@ -2,9 +2,11 @@
 pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {StdStorage, stdStorage} from "forge-std/StdStorage.sol";
 
 import {RealWiringFixture} from "./RealWiringFixture.sol";
 import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
+import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
@@ -29,7 +31,10 @@ import {MembraneConstants} from "../contracts/lib/Constants.sol";
 ///           revdist.setRevenueSource(curatorRegistry, true)
 ///           transmuter.setCuratorRegistry(curatorRegistry)
 contract RealCuratorRevenueWiringTest is RealWiringFixture {
+    using stdStorage for StdStorage;
+
     CuratorRegistry internal registry;
+    CuratorAllocator internal allocator;
     CuratorVaultFactory internal curatorFactory;
     RedemptionEngine internal redemptionEngine;
     CuratorVault internal vault;
@@ -52,6 +57,7 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         // run against real bytecode.
         curatorFactory = new CuratorVaultFactory();
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
+        allocator = new CuratorAllocator(registry, address(cdt), address(usdc));
 
         CuratorVault.CoreParams memory p = CuratorVault.CoreParams({
             owner: OWNER,
@@ -69,10 +75,12 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
 
         // Real RedemptionEngine (DeployFullSystem.s.sol:785 uses the
         // Transmuter's paired asset as the served asset).
-        redemptionEngine = new RedemptionEngine(address(registry), address(cdt), address(usdc));
+        redemptionEngine = new RedemptionEngine(address(registry), address(cdt), address(usdc), address(transmuter));
 
         vm.startPrank(OWNER);
-        registry.initialize(address(revdist), address(curatorFactory), address(redemptionEngine)); // :787
+        registry.initialize(
+            address(revdist), address(curatorFactory), address(redemptionEngine), address(allocator)
+        );
         revdist.setRevenueSource(address(registry), true); // :790
         // Mirror DeployFullSystem._wireCurator: attribute slash revenue under the
         // served-asset denom (USDC == Transmuter.paired_asset_denom), NOT "CDT".
@@ -91,6 +99,41 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         cdt.approve(address(registry), bond);
         registry.postBond(address(vault), bond);
         vm.stopPrank();
+    }
+
+    function test_Phi_RealVaultAndTransmuter_ReplenishesReserveWithoutFeeCredit() public {
+        _listAndBond(1_000e18);
+        vm.prank(OWNER);
+        usdc.mint(ALICE, 1_000e18);
+        vm.startPrank(ALICE);
+        usdc.approve(address(allocator), 1_000e18);
+        allocator.allocate(address(vault), 1_000e18);
+        vm.stopPrank();
+        registry.pokeRank(address(vault));
+        // Isolate the φ recipient seam with an already-discovered 100% rate;
+        // a sole zero-rate cohort otherwise refreshes the live avoidance rate
+        // to zero, where no vault is mathematically below `a`.
+        stdstore.target(address(registry)).sig(registry.avoidanceRate.selector).checked_write(1e18);
+
+        uint256 transmuterCdtBefore = cdt.balanceOf(address(transmuter));
+        uint256 undistBefore = transmuter.undistributedFees();
+        uint256 bufferBefore = vault.cdtBufferLedger();
+        uint256 liveQuote = transmuter.currentUtilizationFeeWad();
+        uint256 expectedBase = liveQuote < 5e15 ? 5e15 : liveQuote;
+        if (expectedBase > MembraneConstants.MAX_USAGE_FEE) expectedBase = MembraneConstants.MAX_USAGE_FEE;
+        uint256 expectedPhi = (100e18 * expectedBase) / 1e18;
+        vm.cool(address(transmuter));
+        vm.prank(OWNER);
+        cdt.mint(ALICE, 100e18);
+        vm.startPrank(ALICE);
+        cdt.approve(address(redemptionEngine), 100e18);
+        (uint256 served,) = redemptionEngine.redeem(100e18, 100e18, 8);
+        vm.stopPrank();
+
+        assertEq(served, 100e18, "lender remains at par");
+        assertEq(vault.cdtBufferLedger() - bufferBefore, 100e18 - expectedPhi, "vault receives served amount net of phi");
+        assertEq(cdt.balanceOf(address(transmuter)) - transmuterCdtBefore, expectedPhi, "live quote funds reserve");
+        assertEq(transmuter.undistributedFees(), undistBefore, "plain transfer creates no fee-ledger claim");
     }
 
     // =================================================================
@@ -183,6 +226,8 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
     function test_Seam2_WithoutAllowlist_SlashRevertsAndBondIsIntact() public {
         // Fresh registry that is NOT allowlisted on the real RevDist.
         CuratorRegistry orphan = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
+        CuratorAllocator orphanAllocator =
+            new CuratorAllocator(orphan, address(cdt), address(usdc));
         CuratorVault.CoreParams memory p = CuratorVault.CoreParams({
             owner: OWNER,
             asset: address(usdc),
@@ -198,7 +243,12 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         address v2 = curatorFactory.createCuratorVault(p, bytes32(uint256(2)));
 
         vm.startPrank(OWNER);
-        orphan.initialize(address(revdist), address(curatorFactory), address(redemptionEngine));
+        orphan.initialize(
+            address(revdist),
+            address(curatorFactory),
+            address(redemptionEngine),
+            address(orphanAllocator)
+        );
         // Denom set so the slash REACHES recordRevenue — otherwise (unset denom)
         // the slash would skip attribution and succeed, and this test's whole
         // point (the allowlist gate reverting the slash) would be moot.

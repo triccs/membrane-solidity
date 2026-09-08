@@ -20,6 +20,7 @@ import {
     ICollateral,
     ICdpRepay
 } from "./interfaces/IPhaseD.sol";
+import {IPointsAwardable, PointsSystem} from "./PointsSystem.sol";
 
 /// @title  ILtvDiscoBootstrap (Stream 1 / Phase O)
 /// @notice Transmuter calls `bootstrapAssetIfNeeded` at the head of
@@ -34,6 +35,46 @@ interface ILtvDiscoBootstrap {
 ///         draw/retire budget: is `vault` a listed curator vault?
 interface ICuratorRegistryMin {
     function isListed(address vault) external view returns (bool);
+}
+
+/// @title  ISacrificeLedger (docs/SACRIFICE-TITHE-LEDGER.md)
+/// @notice The keeper-free fee-sacrifice tithe ledger satellite. The one
+///         quoted rate everywhere becomes ρ = (T + D)/S once wired; while
+///         unwired every hook is skipped and behavior is bit-identical to
+///         the pre-ledger Transmuter.
+interface ISacrificeLedger {
+    function onYield(bytes32 asset, bool junior, uint256 amount, uint256 supply) external;
+    function onLoss(bytes32 asset, bool junior, uint256 loss, uint256 stakedBefore) external;
+    function onTouch(address user, bytes32 asset, bool junior)
+        external
+        returns (uint256 ptsFlush, uint256 dReal, uint256 dCurrent);
+    function onVtSet(address user, bytes32 asset, bool junior, uint256 vtNow) external;
+    function onExit(
+        address user,
+        bytes32 asset,
+        bool junior,
+        uint256 vtExit,
+        uint256 staked,
+        uint256 supply
+    ) external returns (uint256 payment, uint256 ptsFlush, bool wasSacrificer);
+    function onDrawShares(
+        address user,
+        bytes32 asset,
+        bool junior,
+        uint256 targetCdt,
+        uint256 staked,
+        uint256 supply
+    )
+        external
+        returns (bool ok, uint256 vtBurn, uint256 netClaim, uint256 ptsFlush, bool wasSacrificer);
+    function onTransfer(address from, address to, bytes32 asset, bool junior, uint256 vtAmount)
+        external
+        returns (uint256 ptsFlushFrom, uint256 ptsFlushTo);
+    function currentD(bytes32 asset, bool junior) external view returns (uint256);
+    function claimOf(address user, bytes32 asset, bool junior, uint256 staked, uint256 supply)
+        external
+        view
+        returns (uint256 claim, uint256 dReal);
 }
 
 /// @title  ILqSeed (W6 Stage 2a)
@@ -95,8 +136,6 @@ interface ILqVirtualBid {
 ///           • The 1:1 CDT↔paired swap with `usage_fee` (Rust:937-1094).
 ///           • `addRevenue` rate-rise mechanism (Rust:724-767).
 ///           • `distributeSwapFees` proportional fee distribution (Rust:771-823).
-///           • The manager subsystem with 14d+2d fee-change window
-///             (Quint:748-1051).
 ///           • Switching-intent flow gated on `exitVault` per Quint
 ///             `tranche_entry_covered` predicate (Quint:291-321).
 ///           • The Phase-D senior haircut snapshot ledger and FIFO refill
@@ -113,7 +152,6 @@ interface ILqVirtualBid {
 ///           3. `enterVault` / `exitVault` — STEP 1-N, intent gate at STEP 2 of exit.
 ///           4. Senior haircut ledger: `absorbFromSenior` / `claimRefill` /
 ///              `refillSeniorClaim`.
-///           5. Manager subsystem.
 ///
 ///         PORT NOTE: where the Quint spec and Rust source diverge, this
 ///         contract follows Quint per `SOLIDITY_PORT_GUIDE.md`. The Rust
@@ -172,16 +210,6 @@ contract Transmuter is
         uint64 expire_time;
     }
 
-    /// @notice Pending manager-fee change (increase only). Quint:144-150.
-    struct FeeChangeRequest {
-        address manager;
-        uint256 new_fee;
-        uint64 created_at;
-        uint64 unlock_time;
-        uint64 expire_time;
-        bool active;
-    }
-
     /// @notice Operational config. Quint:72-106.
     /// @dev    Cat-A fields (cross-organ contract addresses + token denoms)
     ///         are gated through `_applyConfigChange` (14d+2d timelock).
@@ -197,6 +225,9 @@ contract Transmuter is
         uint256 affiliate_fee;
         bool send_swap_fee;
         uint256 revenue_distributor_fee_percentage;
+        // Inert since §6 (RULED 2026-08-23): the manager fee it capped is
+        // DELETED. Retained as a config field (constructed across tests/deploy
+        // + validated by `_validateConfig`) — never read by any live flow.
         uint256 max_management_fee;
         uint64 switching_period;
         uint64 switching_execution_window;
@@ -279,6 +310,15 @@ contract Transmuter is
     /// @dev    Quint:157 USER_TRANCHES.
     mapping(address => mapping(bytes32 => mapping(bool => uint256))) public userTranches;
 
+    /// @notice Per-(user, asset, junior) cost basis, in the SAME value units
+    ///         as `TrancheState.total_staked` (CDT-equivalent). Written at
+    ///         every path that credits a user's tranche stake and prorated
+    ///         out at every exit path. Realized share-price appreciation
+    ///         (`stake - basisOut`) is awarded as Lender-class POINTS only —
+    ///         nothing is carved from principal (see Transmuter §appreciation
+    ///         points; `_realizeAppreciation`).
+    mapping(address => mapping(bytes32 => mapping(bool => uint256))) public costBasis;
+
     /// @notice Per-(asset, junior) tranche state. Quint:159 TRANCHE_STATES.
     mapping(bytes32 => mapping(bool => TrancheState)) public trancheStates;
 
@@ -293,15 +333,9 @@ contract Transmuter is
     ///         `_assertAcquisitionRateAssurance`.
     uint256 public acquisitionDepositTotalValue;
 
-    /// @notice Manager subsystem. Quint:178-180.
-    mapping(address => address) public transmuterManager; // user -> manager
-    mapping(address => uint256) public transmuterManagerFee; // manager -> fee
-    mapping(address => mapping(address => bool)) public managedUsers; // mgr -> user -> bool
-    mapping(address => uint256) public managedUserCount; // mgr -> count
+    /// @notice Per-user deposited-principal base, kept in sync with active
+    ///         stake on entry/exit/draw (audit T-13).
     mapping(address => uint256) public userPrincipalBase;
-
-    /// @notice Pending manager-fee changes (one per manager).
-    mapping(address => FeeChangeRequest) public pendingFeeChange;
 
     /// @notice Switching intents and per-user index.
     mapping(uint256 => SwitchingIntent) public switchingIntents;
@@ -520,6 +554,21 @@ contract Transmuter is
     ///         revert `NotWired` — never no-op (house sink convention).
     address public curatorRegistry;
 
+    /// @notice PointsSystem sink. SET-ONCE via `setPointsSystem` (owner-gated).
+    ///         While zero, appreciation-point awards at exit are skipped
+    ///         (exits behave exactly as before wiring); once set, exits report
+    ///         realized appreciation as Lender-class points (best-effort — a
+    ///         points revert never bricks an exit). POINTS ONLY, no transfers.
+    address public points;
+
+    /// @notice SacrificeLedger satellite (docs/SACRIFICE-TITHE-LEDGER.md).
+    ///         SET-ONCE via `setSacrificeLedger` (owner-gated). While zero,
+    ///         every ledger hook is skipped and all tranche math is
+    ///         bit-identical to the pre-ledger Transmuter; once wired, the
+    ///         quoted rate everywhere becomes rho = (T + D)/S (D = the
+    ///         outstanding sacrifice tithe) -- keeper-free boost, no burns.
+    address public sacrificeLedger;
+
     /// @notice Per-vault cumulative GROSS CDT→USDC drawn (monotone; profits
     ///         never decrease it). HP-23. Auto-getter satisfies
     ///         `ITransmuterDrawTracker.drawnOf`.
@@ -585,7 +634,6 @@ contract Transmuter is
     error NotCdp();
     error NotRevenueDistributor();
     error NotAcquisition();
-    error NotManager();
     error NotIntentOwner();
     error ZeroAmount();
     error UsageFeeAboveCap();
@@ -601,12 +649,6 @@ contract Transmuter is
     error UnknownIntentKind();
     error InsufficientShares(uint256 requested, uint256 have);
     error NetZeroViolation(uint256 added, uint256 removed);
-    error FeeAboveMax(uint256 fee, uint256 max);
-    error NoPendingFeeChange();
-    error PendingFeeChangeAlreadyActive();
-    error FeeDecreasesApplyInstantly();
-    error NoManagedUsers();
-    error ManagerStillHasUsers();
     error RateAssuranceFailed(bytes32 asset, bool junior);
     error InvalidSwapFunds();
     error InsufficientPairedBalance();
@@ -639,6 +681,7 @@ contract Transmuter is
     error ExceedsUsdcLpFloor(uint256 requested, uint256 available);
     error NotWired();
     error RegistryAlreadyWired();
+    error SacrificeDebtOutstanding(bytes32 asset, bool junior, uint256 debt);
     error NotListedVault(address vault);
     error RetireExceedsBudget(uint256 retiredAfter, uint256 drawn);
     error InvariantViolation_RetireGtDraw(address vault);
@@ -686,10 +729,7 @@ contract Transmuter is
     /// @notice `refillLargestFirst` hit its per-call claim cap with holes still
     ///         open; the remainder heals on the next distribution.
     event RecapClaimCapHit(uint256 openClaimsRemaining, uint256 unfilledAmount);
-    event TrancheUpdateApplied(address indexed manager, address indexed user, uint256 added, uint256 removed);
-    event ManagerFeeChangeRequested(address indexed manager, uint256 newFee, uint64 unlockTime, uint64 expireTime);
-    event ManagerFeeChanged(address indexed manager, uint256 oldFee, uint256 newFee, bool instant);
-    event ManagerFeeChangeCancelled(address indexed manager);
+    event TrancheUpdateApplied(address indexed user, uint256 added, uint256 removed);
     event SwitchRequested(uint256 indexed id, address indexed user, IntentKind kind, uint64 unlockTime);
     event SwitchExecuted(uint256 indexed id, address indexed user, IntentKind kind);
     event SwitchCancelled(uint256 indexed id, address indexed user);
@@ -729,6 +769,8 @@ contract Transmuter is
     event CdtSideTotalsUpdated(uint256 cdtSideTotal, uint256 pairedSideTotal);
     event CompositionTargetUpdated(uint256 cdtTargetRatio, uint256 compositionLeeway);
     event CuratorRegistrySet(address indexed curatorRegistry);
+    event PointsSystemSet(address indexed points);
+    event SacrificeLedgerSet(address indexed ledger);
     event VaultDrawn(address indexed vault, uint256 cdtIn, uint256 usdcOut, uint256 drawnCumulative);
     event VaultRetired(address indexed vault, uint256 usdcIn, uint256 cdtOut, uint256 retiredCumulative);
     // W6 Stage 2
@@ -820,6 +862,13 @@ contract Transmuter is
 
         // [STEP 2: apply slash; supply unchanged (only rate degrades).]
         if (absorbed > 0) {
+            // Tithe-ledger loss hook (RULED pari passu, spec section 6):
+            // pi scales by (T-L)/T so tithe debts shrink with every claim.
+            if (sacrificeLedger != address(0)) {
+                ISacrificeLedger(sacrificeLedger).onLoss(
+                    asset, true, absorbed, j.total_staked
+                );
+            }
             j.total_staked -= absorbed;
             totalTrancheStaked -= absorbed;
 
@@ -855,6 +904,12 @@ contract Transmuter is
         // [STEP 1: clamp absorb to current senior stake.]
         absorbed = amount > s.total_staked ? s.total_staked : amount;
         if (absorbed > 0) {
+            // Tithe-ledger loss hook (RULED pari passu, spec section 6).
+            if (sacrificeLedger != address(0)) {
+                ISacrificeLedger(sacrificeLedger).onLoss(
+                    asset, false, absorbed, s.total_staked
+                );
+            }
             s.total_staked -= absorbed;
             totalTrancheStaked -= absorbed;
 
@@ -926,9 +981,20 @@ contract Transmuter is
         uint256 totalLoss = jLoss + sLoss;
         if (totalLoss > 0) {
             if (jLoss > 0) {
+                // Tithe-ledger loss hooks (RULED pari passu, spec section 6).
+                if (sacrificeLedger != address(0)) {
+                    ISacrificeLedger(sacrificeLedger).onLoss(
+                        asset, true, jLoss, j.total_staked
+                    );
+                }
                 j.total_staked -= jLoss;
             }
             if (sLoss > 0) {
+                if (sacrificeLedger != address(0)) {
+                    ISacrificeLedger(sacrificeLedger).onLoss(
+                        asset, false, sLoss, s.total_staked
+                    );
+                }
                 s.total_staked -= sLoss;
             }
             totalTrancheStaked -= totalLoss;
@@ -1369,18 +1435,45 @@ contract Transmuter is
         // [STEP 7: credit shares per entry.]
         for (uint256 i = 0; i < trancheAssets.length; i++) {
             TrancheState storage ts = trancheStates[trancheAssets[i]][trancheJunior[i]];
+            // Tithe-ledger touch BEFORE the mint (materializes the
+            // depositor's pending tithe, flushes their points) and read the
+            // outstanding tithe D: the mint denominator is (T + D) so a new
+            // deposit cannot scoop the pending boost (identity 2,
+            // docs/SACRIFICE-TITHE-LEDGER.md). Unwired ledger => D = 0.
+            uint256 dPending;
+            {
+                address led = sacrificeLedger;
+                if (led != address(0)) {
+                    (uint256 fl,, uint256 dCur) = ISacrificeLedger(led).onTouch(
+                        effRec, trancheAssets[i], trancheJunior[i]
+                    );
+                    _flushPoints(effRec, fl);
+                    dPending = dCur;
+                }
+            }
             uint256 newShares;
             if (ts.vault_token_supply == 0 || ts.total_staked == 0) {
                 // First depositor: 1:1 share-stake. We branch here because
                 // any other formula would divide by zero or invent shares.
                 newShares = trancheAmounts[i];
             } else {
-                newShares = (trancheAmounts[i] * ts.vault_token_supply) / ts.total_staked;
+                newShares = (trancheAmounts[i] * ts.vault_token_supply)
+                    / (ts.total_staked + dPending);
             }
             ts.total_staked += trancheAmounts[i];
             ts.vault_token_supply += newShares;
             totalTrancheStaked += trancheAmounts[i];
             userTranches[effRec][trancheAssets[i]][trancheJunior[i]] += newShares;
+            if (sacrificeLedger != address(0)) {
+                ISacrificeLedger(sacrificeLedger).onVtSet(
+                    effRec,
+                    trancheAssets[i],
+                    trancheJunior[i],
+                    userTranches[effRec][trancheAssets[i]][trancheJunior[i]]
+                );
+            }
+            // Cost basis grows by the value staked (appreciation-points §).
+            costBasis[effRec][trancheAssets[i]][trancheJunior[i]] += trancheAmounts[i];
 
             // Track senior join-epoch for BAD_DEBT_WATERFALL §5.3.
             if (!trancheJunior[i]) {
@@ -1495,17 +1588,7 @@ contract Transmuter is
         if (!authOk) revert NotIntentOwner();
         // [/STEP 1]
 
-        // [STEP 2: manager-binding guard. A manager of `effectiveUser`
-        //          cannot directly exit their balance — they must defer to
-        //          the user themselves. Even if the manager is also an
-        //          auth-OK channel (e.g., the CDP itself), this rejects.]
-        address mgr = transmuterManager[effectiveUser];
-        if (mgr != address(0) && mgr == msg.sender && effectiveUser != msg.sender) {
-            revert NotIntentOwner();
-        }
-        // [/STEP 2]
-
-        // [STEP 3: per-tranche state mutation, with the intent gate before
+        // [STEP 2: per-tranche state mutation, with the intent gate before
         //          burning shares. The intent gate (audit T-4 / P-2) is the
         //          on-chain port of the Quint `tranche_entry_covered`
         //          predicate. Acquisition and CDP routes bypass the gate
@@ -1538,17 +1621,53 @@ contract Transmuter is
                 _materializeSeniorSnapshots(effectiveUser, trancheAssets[i]);
             }
 
-            // Burn shares and pay out stake at current rate (rounds down).
+            // Burn shares and pay out at rho = (T + D)/S via the tithe
+            // ledger (identity 1: the exit leaves rho invariant; a
+            // sacrificer's payment is debited their outstanding tithe).
+            // Unwired ledger => legacy gross rate, bit-identical.
             uint256 stake;
-            if (ts.vault_token_supply == 0) {
-                stake = 0;
-            } else {
-                stake = (vtAmounts[i] * ts.total_staked) / ts.vault_token_supply;
+            bool skipAward;
+            {
+                address led = sacrificeLedger;
+                if (led != address(0)) {
+                    (uint256 pay, uint256 fl, bool wasSac) = ISacrificeLedger(led).onExit(
+                        effectiveUser,
+                        trancheAssets[i],
+                        trancheJunior[i],
+                        vtAmounts[i],
+                        ts.total_staked,
+                        ts.vault_token_supply
+                    );
+                    _flushPoints(effectiveUser, fl);
+                    stake = pay;
+                    skipAward = wasSac;
+                } else if (ts.vault_token_supply == 0) {
+                    stake = 0;
+                } else {
+                    stake = (vtAmounts[i] * ts.total_staked) / ts.vault_token_supply;
+                }
             }
-            userTranches[effectiveUser][trancheAssets[i]][trancheJunior[i]] = userBal - vtAmounts[i];
+            userTranches[effectiveUser][trancheAssets[i]][trancheJunior[i]] =
+                userBal - vtAmounts[i];
             ts.vault_token_supply -= vtAmounts[i];
             ts.total_staked -= stake;
             totalTrancheStaked -= stake;
+
+            // Realize share-price appreciation as Lender-class POINTS (never
+            // funds; best-effort — cannot brick the exit). `userBal` is the
+            // pre-burn share balance used to prorate cost basis. Award is
+            // skipped for active sacrificers (their points flow through the
+            // ledger flush — wiring ruling 2026-08-23); basis bookkeeping
+            // always runs.
+            _realizeAppreciation(
+                effectiveUser,
+                trancheAssets[i],
+                trancheJunior[i],
+                vtAmounts[i],
+                userBal,
+                stake,
+                skipAward
+            );
 
             // CDT-side and paired-side LP reduction (proportional to stake redeemed).
             // Uses contract-wide ratio: cdtReduction = stake * cdtSideTotal / prevTotal.
@@ -1937,6 +2056,171 @@ contract Transmuter is
         emit CuratorRegistrySet(registry);
     }
 
+    /// @notice SET-ONCE PointsSystem wiring (owner-gated, house sink
+    ///         convention — re-pointing reverts `RegistryAlreadyWired`).
+    ///         While `points == 0`, exits skip appreciation-point awards and
+    ///         behave exactly as before wiring (cost basis is still tracked so
+    ///         wiring later stays correct). POINTS ONLY — no funds move.
+    function setPointsSystem(address points_) external onlyOwner {
+        if (points_ == address(0)) revert ZeroAddress();
+        if (points != address(0)) revert RegistryAlreadyWired();
+        points = points_;
+        emit PointsSystemSet(points_);
+    }
+
+    /// @notice Realize tranche share-price appreciation for a share exit and
+    ///         award it as Lender-class POINTS (never funds). Prorates the
+    ///         user's cost basis out by the fraction of shares exited (floor),
+    ///         so `realized = stake - basisOut` is the appreciation being
+    ///         given up. Awards the depositor the full realized amount and
+    ///         each registered affiliate `realized * affiliate_fee` (total
+    ///         ratio capped at 100% defensively). Every points call is
+    ///         best-effort (`try/catch`) so an exit can NEVER brick on points.
+    /// @dev    Called from EVERY share-burning exit path (`exitVault`,
+    ///         `drawForLiquidation`, `repayUserDebt`). Basis is reduced even
+    ///         when `points == 0` so post-wiring accounting stays correct.
+    function _realizeAppreciation(
+        address user,
+        bytes32 asset,
+        bool junior,
+        uint256 vtExited,
+        uint256 vtBefore,
+        uint256 stake,
+        bool skipAward
+    ) internal {
+        // Prorate basis out (floor). basisOut <= basis since vtExited <= vtBefore.
+        // Basis bookkeeping ALWAYS runs (it must stay correct across r
+        // flips); only the AWARD is skipped for active sacrificers, whose
+        // points flow through the tithe-ledger flush instead (wiring ruling
+        // 2026-08-23 -- the ledger owns sacrifice only).
+        uint256 basis = costBasis[user][asset][junior];
+        uint256 basisOut = vtBefore == 0 ? 0 : (basis * vtExited) / vtBefore;
+        costBasis[user][asset][junior] = basis - basisOut;
+
+        if (skipAward) return;
+        address pts = points;
+        if (pts == address(0)) return;
+        uint256 realized = stake > basisOut ? stake - basisOut : 0;
+        if (realized == 0) return;
+
+        _awardRealized(pts, user, realized);
+    }
+
+    /// @dev Award bundle for a realized appreciation amount: the depositor
+    ///      gets Lender-class weight for the FULL `realized` (any sacrifice
+    ///      multiplier is internal to PointsSystem — we always pass the full
+    ///      pre-sacrifice value), and each registered affiliate gets
+    ///      `realized * affiliate_fee` (cumulative ratio capped at 100%
+    ///      defensively). Every call is best-effort (`try/catch`) so no
+    ///      caller can brick on points. EXIT-REALIZATION ONLY (owner ruling
+    ///      2026-08-20): sacrifice settlements award the depositor directly
+    ///      and never route through this affiliate bundle.
+    function _awardRealized(address pts, address user, uint256 realized) internal {
+        if (pts.code.length == 0) return;
+        // Depositor: Lender-class weight for the realized appreciation.
+        try IPointsAwardable(pts).awardLenderRevenue(user, realized) {} catch {}
+
+        // Registered affiliates: Lender-class weight = realized * feeRatio,
+        // cumulative ratio capped at DECIMAL_FRACTIONAL (100%) defensively.
+        AffiliateRecord[] storage list = affiliates[user];
+        uint256 len = list.length;
+        uint256 ratioUsed;
+        for (uint256 i = 0; i < len; i++) {
+            uint256 fee = list[i].affiliate_fee;
+            uint256 remaining = MembraneConstants.DECIMAL_FRACTIONAL - ratioUsed;
+            if (fee > remaining) fee = remaining;
+            ratioUsed += fee;
+            if (fee != 0) {
+                uint256 affPts =
+                    MembraneMath.mulRatio(realized, fee, MembraneConstants.DECIMAL_FRACTIONAL);
+                if (affPts != 0) {
+                    try IPointsAwardable(pts).awardAffiliateFee(
+                        list[i].affiliate_address, affPts, PointsSystem.Class.Lender
+                    ) {} catch {}
+                }
+            }
+            if (ratioUsed >= MembraneConstants.DECIMAL_FRACTIONAL) break;
+        }
+    }
+
+    /// @notice SET-ONCE SacrificeLedger wiring (owner-gated, house sink
+    ///         convention -- re-pointing reverts `RegistryAlreadyWired`).
+    ///         While `sacrificeLedger == 0` every ledger hook is skipped and
+    ///         all tranche math is bit-identical to the pre-ledger code.
+    function setSacrificeLedger(address ledger_) external onlyOwner {
+        if (ledger_ == address(0)) revert ZeroAddress();
+        if (sacrificeLedger != address(0)) revert RegistryAlreadyWired();
+        sacrificeLedger = ledger_;
+        emit SacrificeLedgerSet(ledger_);
+    }
+
+    /// @dev Outstanding sacrifice tithe D for a tranche (0 when the ledger
+    ///      is unwired). The one quoted rate everywhere is (T + D)/S.
+    function _dOf(bytes32 asset, bool junior) internal view returns (uint256) {
+        address led = sacrificeLedger;
+        if (led == address(0)) return 0;
+        return ISacrificeLedger(led).currentD(asset, junior);
+    }
+
+    /// @dev Best-effort Lender-class award of a ledger points flush (the
+    ///      full yield share the tithe accrual measured; multiplier is
+    ///      internal to PointsSystem). Never bricks the caller.
+    function _flushPoints(address user, uint256 amount) internal {
+        if (amount == 0) return;
+        address pts = points;
+        if (pts.code.length == 0) return;
+        try IPointsAwardable(pts).awardLenderRevenue(user, amount) {} catch {}
+    }
+
+    /// @dev Tithe-ledger touch for `requestTrancheUpdate`. On the REMOVE
+    ///      side an outstanding tithe debt reverts (spec section 8 --
+    ///      debt can neither cross tranche ledgers nor stay behind on a
+    ///      shrunken position without resurrecting the negative-claim
+    ///      clamp). No-op while the ledger is unwired.
+    function _touchLedgerForUpdate(address user, bytes32 asset, bool junior, bool isRemove)
+        internal
+    {
+        address led = sacrificeLedger;
+        if (led == address(0)) return;
+        (uint256 fl, uint256 dReal,) = ISacrificeLedger(led).onTouch(user, asset, junior);
+        _flushPoints(user, fl);
+        if (isRemove && dReal > 0) revert SacrificeDebtOutstanding(asset, junior, dReal);
+    }
+
+    /// @notice Preview what a full exit pays `user` RIGHT NOW for this
+    ///         tranche position: `claim = vt * rho - d` with
+    ///         rho = (T + D)/S and d the user's outstanding tithe debt
+    ///         (docs/SACRIFICE-TITHE-LEDGER.md). There are NO pending
+    ///         burns in the tithe design -- `vtBalance` is always the raw
+    ///         share balance and `pendingBurnVt` is always 0 (kept for
+    ///         ABI continuity with the retired settlement-burn design).
+    ///         While the ledger is unwired this is the legacy vt*T/S.
+    /// @return vtBalance     The user's share balance (unchanged by exits'
+    ///                       ledger touches -- no burns).
+    /// @return stakeValue    The CDT value a full exit pays right now.
+    /// @return pendingBurnVt Always 0 (no settlement burns exist).
+    function previewSettledBalance(address user, bytes32 asset, bool junior)
+        external
+        view
+        returns (uint256 vtBalance, uint256 stakeValue, uint256 pendingBurnVt)
+    {
+        TrancheState storage ts = trancheStates[asset][junior];
+        uint256 vt = userTranches[user][asset][junior];
+        vtBalance = vt;
+        pendingBurnVt = 0;
+        if (vt == 0 || ts.vault_token_supply == 0) {
+            return (vt, 0, 0);
+        }
+        address led = sacrificeLedger;
+        if (led == address(0)) {
+            stakeValue = (vt * ts.total_staked) / ts.vault_token_supply;
+        } else {
+            (stakeValue,) = ISacrificeLedger(led).claimOf(
+                user, asset, junior, ts.total_staked, ts.vault_token_supply
+            );
+        }
+    }
+
     /// @inheritdoc ITransmuterDrawTracker
     /// @dev    HP-12: the ONLY entrypoint through which a curator vault can
     ///         terminate the CDT→USDC (draw) direction — the public
@@ -2130,6 +2414,17 @@ contract Transmuter is
     function userStakeCdt(address user, bytes32 asset, bool junior) public view returns (uint256) {
         TrancheState memory ts = trancheStates[asset][junior];
         if (ts.vault_token_supply == 0) return 0;
+        // With the tithe ledger wired this is the user's NET claim
+        // (vt*rho - d) -- exactly what `drawForLiquidation` will honour, so
+        // the LQ election bound can never overstate drawable capacity
+        // ("understatement is safe; overstatement is queue insolvency").
+        address led = sacrificeLedger;
+        if (led != address(0)) {
+            (uint256 claim,) = ISacrificeLedger(led).claimOf(
+                user, asset, junior, ts.total_staked, ts.vault_token_supply
+            );
+            return claim;
+        }
         return (userTranches[user][asset][junior] * ts.total_staked) / ts.vault_token_supply;
     }
 
@@ -2178,7 +2473,13 @@ contract Transmuter is
         // For senior draws, materialize pending epoch snapshots BEFORE reducing
         // the senior share (audit T-3, mirrors `exitVault`).
         if (!junior) _materializeSeniorSnapshots(user, asset);
-        // `_materializeSeniorSnapshots` can move the user's share balance.
+        // Defensive re-read. NOTE: in the CURRENT implementation
+        // `_materializeSeniorSnapshots` only writes snapshot bookkeeping
+        // (shareAtSnapshot/snapshotted/lastMaterializedEpoch) and never
+        // mutates `userTranches` — the earlier design where it applied
+        // balance haircuts directly is gone. The sacrifice settlement
+        // above, however, DOES burn shares, so the re-read stays correct
+        // and necessary.
         userBal = userTranches[user][asset][junior];
         if (userBal == 0) return 0;
 
@@ -2212,21 +2513,46 @@ contract Transmuter is
             if (drawn == 0) return 0;
         }
 
-        // CEIL: burn at least the proportional shares, so the post-draw rate is
-        // >= the pre-draw rate for everyone who did NOT participate.
-        uint256 vtBurn = (drawn * supply + staked - 1) / staked;
-        if (vtBurn > userBal) {
-            // Clamp to what this depositor actually still owns; re-price the CDT
-            // DOWN (floor) so the burn still covers it.
-            vtBurn = userBal;
-            drawn = (vtBurn * staked) / supply;
-            if (drawn == 0) return 0;
+        // Share burn sized at rho = (T + D)/S NET of the user's tithe debt
+        // via the ledger (ceil: the drawing user eats the rounding dust so
+        // the rate stays non-decreasing for everyone else). Unwired ledger
+        // => legacy ceil at the gross rate, bit-identical.
+        uint256 vtBurn;
+        bool skipAward;
+        {
+            address led = sacrificeLedger;
+            if (led != address(0)) {
+                (, uint256 vtB, uint256 net, uint256 fl, bool wasSac) = ISacrificeLedger(led)
+                    .onDrawShares(user, asset, junior, drawn, staked, supply);
+                _flushPoints(user, fl);
+                if (net == 0) return 0;
+                if (drawn > net) drawn = net; // net-claim clamp (mirrors legacy userBal clamp)
+                vtBurn = vtB;
+                skipAward = wasSac;
+            } else {
+                // CEIL: burn at least the proportional shares, so the post-draw
+                // rate is >= the pre-draw rate for everyone who did NOT participate.
+                vtBurn = (drawn * supply + staked - 1) / staked;
+                if (vtBurn > userBal) {
+                    // Clamp to what this depositor actually still owns; re-price
+                    // the CDT DOWN (floor) so the burn still covers it.
+                    vtBurn = userBal;
+                    drawn = (vtBurn * staked) / supply;
+                    if (drawn == 0) return 0;
+                }
+            }
         }
+        if (vtBurn > userBal) vtBurn = userBal; // defensive vs mirror drift
 
         userTranches[user][asset][junior] = userBal - vtBurn;
         ts.vault_token_supply = supply - vtBurn;
         ts.total_staked = staked - drawn;
         totalTrancheStaked -= drawn;
+
+        // Realize appreciation on the involuntarily-drawn shares as POINTS
+        // (basis MUST be prorated out here or remaining basis goes stale;
+        // best-effort award, never bricks the liquidation walk).
+        _realizeAppreciation(user, asset, junior, vtBurn, userBal, drawn, skipAward);
 
         // HP-50: the election ledger lives in the QUEUE, which shrinks the
         // filled leg AND eagerly shrinks every OTHER leg of the same principal
@@ -2351,6 +2677,12 @@ contract Transmuter is
             }
             if (share == 0) continue;
 
+            // Tithe-ledger yield hook (same semantics as addRevenue).
+            if (sacrificeLedger != address(0)) {
+                ISacrificeLedger(sacrificeLedger).onYield(
+                    assets[i], juniors[i], share, ts.vault_token_supply
+                );
+            }
             ts.total_staked += share;
             totalTrancheStaked += share;
             distributed += share;
@@ -2389,6 +2721,13 @@ contract Transmuter is
         _snapshotRateAssurance(asset, junior, ts);
 
         Tokenfactory.pull(cdt, msg.sender, address(this), amount);
+        // Tithe-ledger yield hook BEFORE the stake bump (dY = R/S uses the
+        // unchanged supply; T is read by the ledger only at touches).
+        if (sacrificeLedger != address(0)) {
+            ISacrificeLedger(sacrificeLedger).onYield(
+                asset, junior, amount, ts.vault_token_supply
+            );
+        }
         ts.total_staked += amount;
         totalTrancheStaked += amount;
         emit RevenueAdded(asset, junior, amount);
@@ -2469,10 +2808,28 @@ contract Transmuter is
         if (!junior) {
             _materializeSeniorSnapshots(msg.sender, asset);
         }
-        // shares = ceil(cdtAmount * vault_token_supply / total_staked).
-        uint256 sharesToBurn = (cdtAmount * ts.vault_token_supply + ts.total_staked - 1)
-            / ts.total_staked;
+        // shares = ceil(cdtAmount / rho_net) via the tithe ledger (rho =
+        // (T + D)/S net of the caller's tithe debt); unwired ledger =>
+        // legacy ceil at the gross rate, bit-identical.
+        uint256 sharesToBurn;
         uint256 userBal = userTranches[msg.sender][asset][junior];
+        bool skipAward;
+        {
+            address led = sacrificeLedger;
+            if (led != address(0)) {
+                (, uint256 vtB, uint256 net, uint256 fl, bool wasSac) = ISacrificeLedger(led)
+                    .onDrawShares(
+                        msg.sender, asset, junior, cdtAmount, ts.total_staked, ts.vault_token_supply
+                    );
+                _flushPoints(msg.sender, fl);
+                if (cdtAmount > net) revert RepayExceedsUserStake(cdtAmount, net);
+                sharesToBurn = vtB;
+                skipAward = wasSac;
+            } else {
+                sharesToBurn = (cdtAmount * ts.vault_token_supply + ts.total_staked - 1)
+                    / ts.total_staked;
+            }
+        }
         if (sharesToBurn > userBal) {
             // Surface the user-equivalent CDT for clearer error UX.
             uint256 available = (userBal * ts.total_staked) / ts.vault_token_supply;
@@ -2485,6 +2842,11 @@ contract Transmuter is
         // is left on the supply side, which is favourable to the rate.
         ts.total_staked -= cdtAmount;
         totalTrancheStaked -= cdtAmount;
+
+        // Realize appreciation on the repaid shares as POINTS (basis prorated
+        // out; best-effort award, never bricks the repay). `cdtAmount` is the
+        // stake value given up.
+        _realizeAppreciation(msg.sender, asset, junior, sharesToBurn, userBal, cdtAmount, skipAward);
         // [/STEP 3]
 
         // [STEP 4: T-10 — reset seniorJoinedAtEpoch on full senior exit so a
@@ -2640,10 +3002,42 @@ contract Transmuter is
         // [/STEP 3]
 
         // [STEP 4: balance check + transfer.]
+        // Tithe-ledger touch for BOTH parties: pending tithes materialize,
+        // points flush, and the sender's debt moves PRO-RATA with the
+        // shares (receiver inherits -- spec section 8; conservation and rho
+        // untouched). No burns exist, so requests sized to the raw balance
+        // are always valid (the settlement-era clamp is retired).
+        {
+            address led = sacrificeLedger;
+            if (led != address(0)) {
+                (uint256 flF, uint256 flT) =
+                    ISacrificeLedger(led).onTransfer(fromUser, toUser, asset, junior, vtAmount);
+                _flushPoints(fromUser, flF);
+                _flushPoints(toUser, flT);
+            }
+        }
         uint256 fromBal = userTranches[fromUser][asset][junior];
         if (vtAmount > fromBal) revert InsufficientShares(vtAmount, fromBal);
         userTranches[fromUser][asset][junior] = fromBal - vtAmount;
         userTranches[toUser][asset][junior] += vtAmount;
+        // Authoritative mirror sync (post-touch, anchors fresh).
+        if (sacrificeLedger != address(0)) {
+            ISacrificeLedger(sacrificeLedger).onVtSet(
+                fromUser, asset, junior, userTranches[fromUser][asset][junior]
+            );
+            ISacrificeLedger(sacrificeLedger).onVtSet(
+                toUser, asset, junior, userTranches[toUser][asset][junior]
+            );
+        }
+        // Cost basis follows the transferred shares (proportional, floor) so
+        // realized appreciation stays conserved across the ownership move —
+        // no realization here (a transfer is not an exit). POINTS ONLY.
+        {
+            uint256 basisMoved =
+                fromBal == 0 ? 0 : (costBasis[fromUser][asset][junior] * vtAmount) / fromBal;
+            costBasis[fromUser][asset][junior] -= basisMoved;
+            costBasis[toUser][asset][junior] += basisMoved;
+        }
         // [/STEP 4]
 
         // Note: cdtSideTotal and pairedSideTotal are not changed — ownership transfer
@@ -2682,9 +3076,10 @@ contract Transmuter is
 
         emit DepositOwnershipTransferred(fromUser, toUser, asset, junior, vtAmount);
 
-        // [STEP 6: rate-assurance — must be exactly-equal pre/post because
-        //          we moved ONLY user-share balances; `ts.vault_token_supply`
-        //          and `ts.total_staked` are untouched.]
+        // [STEP 6: rate-assurance — exactly-equal pre/post for the transfer
+        //          itself (only user-share balances moved); the sacrifice
+        //          settlement above may have RAISED the rate, which the
+        //          non-decreasing check admits.]
         _assertRateNonDecreasing(asset, junior);
         // [/STEP 6]
     }
@@ -2693,8 +3088,10 @@ contract Transmuter is
     // RequestTrancheUpdate — Quint:958-1020, audit T-1 fix
     // =================================================================
 
-    /// @notice Manager-driven net-zero share reshuffle for `user`. The user
-    ///         must have authorized `msg.sender` as their manager.
+    /// @notice Net-zero share reshuffle for the caller's own position. Per §6
+    ///         (RULED 2026-08-23) the manager-delegate path is DELETED — only
+    ///         the user themselves may reshuffle (`msg.sender == user`);
+    ///         wrapper vaults act AS the depositor so they need no delegate role.
     /// @dev    AUDIT T-1 FIX: the function now updates BOTH the per-user
     ///         share map (`userTranches`) AND the per-tranche supply
     ///         (`trancheStates.vault_token_supply`) by the SAME deltas so
@@ -2712,10 +3109,8 @@ contract Transmuter is
         bool[] calldata removeJunior,
         uint256[] calldata removeAmounts
     ) external nonReentrant {
-        // [STEP 1: manager-auth.]
-        if (transmuterManager[user] == address(0) || transmuterManager[user] != msg.sender) {
-            revert NotManager();
-        }
+        // [STEP 1: caller-auth — user acts on their own position only.]
+        if (msg.sender != user) revert NotIntentOwner();
         if (addAssets.length != addJunior.length || addAssets.length != addAmounts.length) {
             revert WindowMalformed();
         }
@@ -2733,12 +3128,21 @@ contract Transmuter is
             _requireWithdrawAllowed(addAssets[i]);
             TrancheState storage ts = trancheStates[addAssets[i]][addJunior[i]];
             _snapshotRateAssurance(addAssets[i], addJunior[i], ts);
+            // Tithe-ledger touch on every touched tranche (materialize +
+            // points flush). No burns exist, so balances are stable.
+            _touchLedgerForUpdate(user, addAssets[i], addJunior[i], false);
         }
         for (uint256 i = 0; i < removeAssets.length; i++) {
             _requireValidCollateralAsset(removeAssets[i]);
             _requireWithdrawAllowed(removeAssets[i]);
             TrancheState storage ts = trancheStates[removeAssets[i]][removeJunior[i]];
             _snapshotRateAssurance(removeAssets[i], removeJunior[i], ts);
+            // REMOVE side: outstanding tithe debt cannot cross tranche
+            // ledgers (each tranche has its own Y/pi) and cannot be left on
+            // a shrunken position (spec section 8) -- revert if d > 0; the
+            // manager routes through exit + re-enter instead (which settles
+            // the debt). Rare, manager-only path.
+            _touchLedgerForUpdate(user, removeAssets[i], removeJunior[i], true);
         }
         // [/STEP 2]
 
@@ -2752,6 +3156,10 @@ contract Transmuter is
         //         share balance now — the legacy port allowed mismatch.]
         uint256 added;
         uint256 removed;
+        // Cost basis moved off the remove side, redistributed onto the add
+        // side below so appreciation stays conserved across the net-zero
+        // reshuffle (no realization — this is not an exit). POINTS ONLY.
+        uint256 movedBasis;
         for (uint256 i = 0; i < removeAssets.length; i++) {
             removed += removeAmounts[i];
             TrancheState storage ts = trancheStates[removeAssets[i]][removeJunior[i]];
@@ -2762,6 +3170,13 @@ contract Transmuter is
                 _materializeSeniorSnapshots(user, removeAssets[i]);
             }
             userTranches[user][removeAssets[i]][removeJunior[i]] = userBal - removeAmounts[i];
+            {
+                uint256 rb = userBal == 0
+                    ? 0
+                    : (costBasis[user][removeAssets[i]][removeJunior[i]] * removeAmounts[i]) / userBal;
+                costBasis[user][removeAssets[i]][removeJunior[i]] -= rb;
+                movedBasis += rb;
+            }
             // Saturating subtract on supply: with the new user-mirror
             // bookkeeping we should never underflow, but keep the saturate
             // as belt-and-braces in case of pre-existing divergence.
@@ -2783,6 +3198,12 @@ contract Transmuter is
             TrancheState storage ts = trancheStates[addAssets[i]][addJunior[i]];
             userTranches[user][addAssets[i]][addJunior[i]] += addAmounts[i];
             ts.vault_token_supply += addAmounts[i];
+            // Redistribute the removed basis by share weight (net-zero
+            // enforces `added == removed`, so `removed` is the add-side total).
+            if (removed != 0) {
+                costBasis[user][addAssets[i]][addJunior[i]] +=
+                    (movedBasis * addAmounts[i]) / removed;
+            }
             if (!addJunior[i]) {
                 uint256 currentEpoch = epochId[addAssets[i]];
                 if (seniorJoinedAtEpoch[addAssets[i]][user] == 0) {
@@ -2791,9 +3212,25 @@ contract Transmuter is
             }
         }
         if (added != removed) revert NetZeroViolation(added, removed);
+        // Authoritative ledger mirror sync for every touched tranche
+        // (post-touch, anchors fresh).
+        if (sacrificeLedger != address(0)) {
+            for (uint256 i = 0; i < addAssets.length; i++) {
+                ISacrificeLedger(sacrificeLedger).onVtSet(
+                    user, addAssets[i], addJunior[i],
+                    userTranches[user][addAssets[i]][addJunior[i]]
+                );
+            }
+            for (uint256 i = 0; i < removeAssets.length; i++) {
+                ISacrificeLedger(sacrificeLedger).onVtSet(
+                    user, removeAssets[i], removeJunior[i],
+                    userTranches[user][removeAssets[i]][removeJunior[i]]
+                );
+            }
+        }
         // [/STEP 3]
 
-        emit TrancheUpdateApplied(msg.sender, user, added, removed);
+        emit TrancheUpdateApplied(user, added, removed);
 
         // [STEP 4: rate-assurance post-condition. With the T-1 fix, the
         //          per-share rate of EVERY touched tranche is preserved
@@ -2808,79 +3245,6 @@ contract Transmuter is
             _assertRateNonDecreasing(removeAssets[i], removeJunior[i]);
         }
         // [/STEP 4]
-    }
-
-    // =================================================================
-    // Manager subsystem — Quint:748-1051
-    // =================================================================
-
-    function setTransmuterManager(address newManager) external nonReentrant {
-        address prev = transmuterManager[msg.sender];
-        if (prev != address(0)) {
-            if (managedUsers[prev][msg.sender]) {
-                managedUsers[prev][msg.sender] = false;
-                managedUserCount[prev] -= 1;
-            }
-        }
-        if (newManager == address(0)) {
-            delete transmuterManager[msg.sender];
-        } else {
-            transmuterManager[msg.sender] = newManager;
-            if (!managedUsers[newManager][msg.sender]) {
-                managedUsers[newManager][msg.sender] = true;
-                managedUserCount[newManager] += 1;
-            }
-        }
-    }
-
-    function requestManagerFeeChange(uint256 newFee) external nonReentrant {
-        if (managedUserCount[msg.sender] == 0) revert NoManagedUsers();
-        if (newFee > config.max_management_fee) revert FeeAboveMax(newFee, config.max_management_fee);
-
-        uint256 currentFee = transmuterManagerFee[msg.sender];
-        if (newFee <= currentFee) {
-            transmuterManagerFee[msg.sender] = newFee;
-            emit ManagerFeeChanged(msg.sender, currentFee, newFee, true);
-            return;
-        }
-
-        if (pendingFeeChange[msg.sender].active) revert PendingFeeChangeAlreadyActive();
-        uint64 nowTs = uint64(block.timestamp);
-        uint64 unlock = nowTs + config.switching_period;
-        uint64 expire = unlock + config.switching_execution_window;
-        pendingFeeChange[msg.sender] = FeeChangeRequest({
-            manager: msg.sender,
-            new_fee: newFee,
-            created_at: nowTs,
-            unlock_time: unlock,
-            expire_time: expire,
-            active: true
-        });
-        emit ManagerFeeChangeRequested(msg.sender, newFee, unlock, expire);
-    }
-
-    function executeManagerFeeChange(address manager) external nonReentrant {
-        FeeChangeRequest memory r = pendingFeeChange[manager];
-        if (!r.active) revert NoPendingFeeChange();
-        uint64 nowTs = uint64(block.timestamp);
-        if (nowTs < r.unlock_time) revert IntentNotReady();
-        if (nowTs > r.expire_time) revert IntentExpired();
-        uint256 oldFee = transmuterManagerFee[manager];
-        transmuterManagerFee[manager] = r.new_fee;
-        delete pendingFeeChange[manager];
-        emit ManagerFeeChanged(manager, oldFee, r.new_fee, false);
-    }
-
-    function cancelManagerFeeChange() external nonReentrant {
-        FeeChangeRequest memory r = pendingFeeChange[msg.sender];
-        if (!r.active) revert NoPendingFeeChange();
-        delete pendingFeeChange[msg.sender];
-        emit ManagerFeeChangeCancelled(msg.sender);
-    }
-
-    function clearTransmuterManagerFee(address manager) external {
-        if (managedUserCount[manager] != 0) revert ManagerStillHasUsers();
-        delete transmuterManagerFee[manager];
     }
 
     // =================================================================
@@ -3222,9 +3586,12 @@ contract Transmuter is
     }
 
     function _snapshotRateAssurance(bytes32 asset, bool junior, TrancheState storage ts) internal {
+        // With the tithe ledger wired, the assured rate is rho = (T + D)/S
+        // (docs/SACRIFICE-TITHE-LEDGER.md identity 1: exits/mints leave rho
+        // invariant, yield raises it). Unwired => D = 0, legacy T/S.
         trancheRateAssurance[asset][junior] = TrancheRateAssurance({
             pre_vault_token_supply: ts.vault_token_supply,
-            pre_total_staked: ts.total_staked
+            pre_total_staked: ts.total_staked + _dOf(asset, junior)
         });
     }
 
@@ -3247,8 +3614,8 @@ contract Transmuter is
 
         uint256 preRate =
             (ra.pre_total_staked * MembraneConstants.DECIMAL_FRACTIONAL) / ra.pre_vault_token_supply;
-        uint256 postRate =
-            (ts.total_staked * MembraneConstants.DECIMAL_FRACTIONAL) / ts.vault_token_supply;
+        uint256 postRate = ((ts.total_staked + _dOf(asset, junior))
+            * MembraneConstants.DECIMAL_FRACTIONAL) / ts.vault_token_supply;
 
         if (postRate < preRate) revert RateAssuranceFailed(asset, junior);
 

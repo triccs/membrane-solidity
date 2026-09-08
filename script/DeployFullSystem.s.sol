@@ -8,6 +8,7 @@ import {MembraneToken, IMintableBurnableERC20} from "../contracts/lib/Tokenfacto
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
 import {FounderRevenue} from "../contracts/FounderRevenue.sol";
 import {Oracle} from "../contracts/Oracle.sol";
+import {OracleTemplateFactory} from "../contracts/oracle/OracleTemplateFactory.sol";
 import {TwalOracle} from "../contracts/TwalOracle.sol";
 import {Collateral} from "../contracts/Collateral.sol";
 import {RevenueDistributor} from "../contracts/RevenueDistributor.sol";
@@ -20,18 +21,27 @@ import {LiquidationEngine} from "../contracts/LiquidationEngine.sol";
 import {UniswapV3SellWallRouter} from "../contracts/UniswapV3SellWallRouter.sol";
 import {SystemDiscounts} from "../contracts/SystemDiscounts.sol";
 import {PointsSystem} from "../contracts/PointsSystem.sol";
+import {VolatilityTracker, IVolPriceSource} from "../contracts/VolatilityTracker.sol";
 import {Vesting} from "../contracts/Vesting.sol";
 import {Staking} from "../contracts/Staking.sol";
 import {Governance} from "../contracts/Governance.sol";
 import {LtvDisco} from "../contracts/LtvDisco.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
+import {SacrificeLedger} from "../contracts/SacrificeLedger.sol";
 import {CapController} from "../contracts/CapController.sol";
 import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
+import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
 import {LqProfileRegistry} from "../contracts/LqProfileRegistry.sol";
 import {TranchePotAdapter} from "../contracts/TranchePotAdapter.sol";
 import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+// S5 wrapped-family consolidation (doc §6): the pooled-disco template family.
+import {DiscoVaultFactory} from "../contracts/DiscoVaultFactory.sol";
+import {DiscoVault} from "../contracts/vaults/DiscoVault.sol";
+// S6 wrapped-family consolidation (doc §6, FINAL): the tranche template family.
+import {TrancheVaultFactory} from "../contracts/TrancheVaultFactory.sol";
+import {TrancheVault} from "../contracts/vaults/TrancheVault.sol";
 import {FrontendLens} from "../contracts/lens/FrontendLens.sol";
 import {DiscoCapVoting} from "../contracts/DiscoCapVoting.sol";
 // W7 rule vaults (PORT-ONLY, §A12): automated rule-based curator templates.
@@ -44,6 +54,7 @@ import {RuleVaultFactory, LqBidderDeployer} from "../contracts/vaults/rulevaults
 import {LqBidderVault} from "../contracts/vaults/rulevaults/LqBidderVault.sol";
 import {RotationStrategist} from "../contracts/vaults/rulevaults/RotationStrategist.sol";
 import {PassiveVenue4626} from "../contracts/vaults/rulevaults/PassiveVenue4626.sol";
+import {PositionCustody} from "../contracts/lib/PositionCustody.sol";
 
 /// @title  DeployFullSystem
 /// @notice Full 15+-organ Membrane deploy: the liquidation core
@@ -134,15 +145,34 @@ import {PassiveVenue4626} from "../contracts/vaults/rulevaults/PassiveVenue4626.
 //    wanted, redeploy Auction with stakingContract set (predict Staking's
 //    address) and sendToStakers=true; document the address-prediction.
 //
-// F. OWNERSHIP HANDOFF — transfer owner from the deployer EOA to the governance
-//    timelock/multisig for every organ, and revoke the deployer's token
-//    MINTER/BURNER admin once the protocol roles above are granted.
+// F. OWNERSHIP RENOUNCE — call `renounceOwnership()` on every organ, and revoke
+//    the deployer's token MINTER/BURNER admin once the protocol roles above are
+//    granted. Owner is a LAUNCH-ONLY role: it is renounced to address(0), NOT
+//    transferred to governance or a multisig. `renounceOwnership` is
+//    `whenInitialized`-gated, so each organ's `initialize(...)` must land first.
+//    See INV-6 (frozen core) in specs/verbose/00-protocol-architecture.md.
 //
-// G. TIMELOCKED CONFIG — post-launch tuning of splits, rates, windows, and any
-//    Transmuter/Staking/etc. cross-organ field reachable only via
-//    `_applyConfigChange` goes through requestConfigChange → 14d + 2d →
-//    executeConfigChange. (The deploy-time cross-organ links are all set at
-//    construction or via the immediate setters used above.)
+// G. TIMELOCKED CONFIG — LAUNCH-WINDOW ONLY, AND IT MUST FULLY DRAIN BEFORE F.
+//    `requestConfigChange`/`cancelConfigChange` are `onlyOwner`, so step F
+//    permanently closes them: after renounce no new timelocked change can ever
+//    be opened, and every field reachable only via `_applyConfigChange` is
+//    frozen for the life of the deployment. Any value that must differ from its
+//    constructor default has to complete the full requestConfigChange → 14d +
+//    2d → executeConfigChange cycle BEFORE step F fires. Budget ≥16 days
+//    between wiring and renounce if any such field is in play, and verify no
+//    request is left pending — a pending request survives renounce and stays
+//    executable by anyone in its 2-day window, with no way left to cancel it.
+//    Post-launch parameter movement is capital-aware (LtvDisco, adaptive rates,
+//    cap controllers), never admin-set.
+//
+// G2. GOVERNANCE AFTER RENOUNCE — the only surviving privileged surface is the
+//    hand-written `onlyGovernance` functions: Oracle setFallbackPrice /
+//    resetCircuitBreaker / forceClearFallback / setMinQuoteLiqUsd,
+//    Debt.tripCircuitBreaker, LtvDisco.setRouteHealthGate,
+//    PointsSystem.pauseRedemptions, Cdp.setCreditPrice (owner|gov), and
+//    updateGovernance. These are circuit breakers, not parameter setters.
+//    Set the GOVERNANCE env var to the real multisig — it is load-bearing
+//    forever and cannot be changed by anyone except itself.
 //
 // H. ECONOMIC PARAMETERS — RE-EVALUATE every constant (LTVs, liq fee, interest,
 //    dispersal window, acquisition rates, governance quorum/threshold) against
@@ -234,6 +264,7 @@ contract DeployFullSystem is Script {
         ///      PAIRED_ASSET resolution in `run`.
         address pairedAsset;
         Oracle oracle;
+        OracleTemplateFactory oracleFactory;
         TwalOracle twal;
         Collateral collateral;
         FounderRevenue founderRevenue;
@@ -247,20 +278,30 @@ contract DeployFullSystem is Script {
         LiquidationEngine engine;
         UniswapV3SellWallRouter sellWall;
         PointsSystem points;
+        VolatilityTracker volTracker;
         Vesting vesting;
         Staking staking;
         Governance governance;
         LtvDisco disco;
         Transmuter transmuter;
+        SacrificeLedger sacrificeLedger;
         CapController capController;
         CuratorRegistry curatorRegistry;
+        CuratorAllocator curatorAllocator;
         CuratorVaultFactory curatorFactory;
         DeploymentVaultFactory dvFactory;
+        DiscoVaultFactory discoFactory;
+        DiscoVault discoVault;
+        TrancheVaultFactory trancheFactory;
+        TrancheVault trancheVault;
         RedemptionEngine redemptionEngine;
         FrontendLens frontendLens;
         DiscoCapVoting capVoting;
         LqProfileRegistry lqRegistry;
         TranchePotAdapter tranchePotAdapter;
+        /// @dev Per-position issuer-freeze custody clone implementation. Clones
+        ///      are EIP-1167 proxies over this address; see `_wireCustody`.
+        PositionCustody positionCustodyImpl;
     }
 
     function run() external {
@@ -293,6 +334,10 @@ contract DeployFullSystem is Script {
 
         s.oracle =
             new Oracle(owner, gov, ORACLE_FALLBACK_STALENESS_S, ORACLE_MAX_DEVIATION_PCT, ORACLE_CB_TRIP_PCT);
+        // Adapter admission is launch wiring. Template selection, per-SY risk
+        // bands and the one-way freeze remain explicit launch checklist steps.
+        s.oracleFactory = new OracleTemplateFactory(address(s.oracle), owner);
+        s.oracle.setOracleFactory(address(s.oracleFactory));
         s.twal = new TwalOracle(owner, gov);
 
         Collateral.AssetParams[] memory genesis = new Collateral.AssetParams[](1);
@@ -406,7 +451,12 @@ contract DeployFullSystem is Script {
             owner, gov, address(s.cdp), address(s.oracle), uniSwapRouter, bytes32("CDT"), address(s.cdt)
         );
 
-        s.points = new PointsSystem(owner, gov);
+        // Epoch-budgeted emissions: PointsSystem mints MBRN lazily on claim
+        // (MINTER_ROLE granted in the roles section). No owner/governance —
+        // deployer-gated one-shot initialize in _wire is the only wiring.
+        s.points = new PointsSystem(IERC20(address(s.mbrn)));
+        // Oracle-agnostic volatility tracker feeding the borrower class.
+        s.volTracker = new VolatilityTracker(IVolPriceSource(address(s.oracle)));
         // Founder proportional vest (PORT-ONLY): FOUNDER env selects the
         // founder address; defaults to a representative non-zero address so
         // the sim exercises the founder paths. Set the REAL founder wallet
@@ -494,20 +544,13 @@ contract DeployFullSystem is Script {
 
         s.capController = new CapController(address(s.transmuter));
 
-        // Curator layer (PORT-ONLY, W2 — docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md):
-        // the constructor-based curator-vault factory + the economic registry.
-        // The factory is the registry's IFactoryView listing gate (curator
-        // vaults are constructor-immutable, so the clone/UUPS DeploymentVault
-        // factory doesn't fit — see CuratorVaultFactory NatSpec).
-        // W7 (§A12): the registry's single trusted factory is the
-        // behavior-preserving RuleVaultFactory SUPERSET — it mints byte-identical
-        // CuratorVaults for every existing path AND recognizes rule-based
-        // LqBidderVaults, so those ride the same listing/payment machinery
-        // without touching the frozen CuratorRegistry/CuratorVault. The
-        // conformance require `vaultFactory() == curatorFactory` is preserved
-        // (a RuleVaultFactory IS-A CuratorVaultFactory).
+        // Keep the current CuratorVault/RuleVaultFactory primary path for carry.
+        // DiscoVault and TrancheVault add their distinct pooled products.
         s.curatorFactory = new RuleVaultFactory(new LqBidderDeployer());
         s.curatorRegistry = new CuratorRegistry(owner, gov, IERC20(address(s.cdt)));
+        s.curatorAllocator = new CuratorAllocator(
+            s.curatorRegistry, address(s.cdt), address(s.transmuter.pairedAsset())
+        );
 
         // ---------- roles ----------
         // CDT: debt mints on borrow; cdp/debt/liqQueue/revdist all burn at runtime
@@ -529,6 +572,9 @@ contract DeployFullSystem is Script {
         // organ holding mint rights is the worst of both worlds.
         s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.auction));
         s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.staking));
+        // PointsSystem mints the 100k/month emissions on claim; the epoch
+        // pie is the supply cap (claim formula bounds each class's mint).
+        s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.points));
 
         // ---------- cross-organ wiring (post-deploy, no timelock) ----------
         _wire(owner, s);
@@ -626,6 +672,12 @@ contract DeployFullSystem is Script {
             owner, // protocolFeeRecipient
             address(s.transmuter) // transmuterAssign
         );
+        // AAW-R3: permissionless bootstrap calls all three organs as Disco.
+        // Wiring only their owner paths lets genesis pass but bricks the first
+        // autonomous collateral after renounce (engine rejects NotOwner).
+        s.disco.setLiqQueueContract(address(s.liqQueue));
+        s.liqQueue.setLtvDiscoContract(address(s.disco));
+        s.engine.setLtvDiscoContract(address(s.disco));
         s.engine.setCdtToken(IERC20(address(s.cdt)));
         s.engine.setCollateralToken(WETH, IERC20(address(s.wethToken)));
 
@@ -644,22 +696,26 @@ contract DeployFullSystem is Script {
         s.vesting.initialize(address(0));
         s.governance.initialize(address(s.staking));
 
-        // LtvDisco one-shot wiring (V3/oracle peers optional → address(0)).
+        // LtvDisco core peers are required for collateral registration and
+        // route voting; V3 enumeration itself remains optional at launch.
         address[] memory quoteTokens = new address[](0);
         s.disco.initialize(
             address(0), // acquisition organ removed from the deployment
             address(s.auction),
             address(s.cdp),
-            address(0), // collateralStream1 (V3 peer)
+            address(s.collateral), // collateralStream1: autonomous registration
             address(0), // emissionsVoting
             address(s.engine), // liquidationEngine
-            address(0), // oracleStream1 (V3 peer)
+            address(s.oracle), // oracleStream1: canonical route destination
             address(s.points),
             quoteTokens,
             address(s.revdist),
             address(0), // v3Factory
             address(0) // weth
         );
+
+        // Authorize Disco route pushes before launch control is renounced.
+        s.oracle.initialize(address(s.disco));
 
         // LTV-M-03 defense-in-depth: set an explicit, auditable per-asset Disco
         // supply floor for the genesis collateral while the onlyOwner setter is
@@ -672,14 +728,29 @@ contract DeployFullSystem is Script {
         // Transmuter ↔ CapController back-wire; LtvDisco bootstrap stream.
         s.transmuter.initialize(address(s.disco), address(s.capController));
 
-        // PointsSystem source allowlists.
-        s.points.setManagementSource(address(s.cdp), true);
-        s.points.setAffiliateSource(address(s.revdist), true);
-        s.points.setAffiliateSource(address(s.transmuter), true);
-        s.points.setAffiliateSource(address(s.disco), true);
-        s.points.setManagerSource(address(s.disco), true);
-        s.points.setActionSource(address(s.engine), true);
-        s.points.setActionSource(address(s.governance), true);
+        // PointsSystem wiring (allowlist setters retired with the owner-gated
+        // surface — auth is one-shot immutable addresses now). LtvDisco's
+        // side was already wired via its initialize above; the CDP hook is
+        // net-new one-shot wiring.
+        s.points.initialize(
+            address(s.cdp),
+            address(s.disco),
+            address(s.transmuter),
+            address(s.volTracker),
+            address(s.curatorRegistry)
+        );
+        s.cdp.setPointsSystem(address(s.points));
+        // Reverse wiring: listed vaults read the points address off the
+        // registry to award curator fees as RiskManager weight.
+        s.curatorRegistry.setPointsSystem(address(s.points));
+        // Transmuter reports realized tranche appreciation as Lender-class
+        // points for depositors and their affiliates (POINTS ONLY, no funds).
+        s.transmuter.setPointsSystem(address(s.points));
+        // SacrificeLedger satellite (docs/SACRIFICE-TITHE-LEDGER.md):
+        // keeper-free fee-sacrifice tithe ledger. SET-ONCE both directions.
+        s.sacrificeLedger = new SacrificeLedger();
+        s.sacrificeLedger.initialize(address(s.transmuter), address(s.points));
+        s.transmuter.setSacrificeLedger(address(s.sacrificeLedger));
 
         // W6 Stage 3 (HP-45/46/47/49/51) transmuter-as-liquidator backstop —
         // its own frame, deliberately BEFORE the curator/HP-41 frames so it
@@ -703,6 +774,7 @@ contract DeployFullSystem is Script {
         // wrapper family was never in the canonical deploy at all — deployed
         // debt could not be zero-rated in the shipped system.
         _wireCarrySpine(owner, s);
+        _wireCustody(s);
     }
 
     /// @dev Carry-spine (CS-1/CS-2, PORT-ONLY N4, docs/CARRY-SPINE-DESIGN.md
@@ -742,8 +814,173 @@ contract DeployFullSystem is Script {
             "DEPLOY: canonical carry target not registered"
         );
 
+        // ── CS-3 CONTAINMENT (docs/CS3-CONTAINMENT-DESIGN.md, board T15) ──
+        //
+        // Coverage is unclaimable unless the borrower's principal sits behind a
+        // LISTED, `redemptionExposed` CuratorVault. Capital in a bare
+        // DeploymentVault is in no listed vault, so `RedemptionEngine._walk`
+        // can never reach it, and zero-rating it would be zero-rating capital
+        // the protocol cannot test.
+        //
+        // SET-ONCE: the containment seam. While unset, `canonicalVenue` returns
+        // false for EVERYTHING (coverage globally zero, full-rate accrual) —
+        // the fail-safe direction, and deploy-fatal below so it cannot ship
+        // unset.
+        s.dvFactory.setCuratorRegistry(address(s.curatorRegistry));
+
+        // The sim needs a REDEMPTION-EXPOSED listed vault or the containment
+        // path is vacuous. The two vaults `_wireRuleVaults` lists are both
+        // CDT-denominated, and `CuratorRegistry._isRedemptionExposed` classifies
+        // `asset() == cdt` as NOT exposed — so neither of them can ever be a
+        // coverage venue. Stand up a paired-asset CuratorVault for the purpose,
+        // mirroring the canonical carry venue registered just above (mainnet
+        // coverage vaults are a pre-renounce ops step, HP-A18).
+        CuratorVault coverageVault = CuratorVault(
+            s.curatorFactory.createCuratorVault(
+                CuratorVault.CoreParams({
+                    owner: msg.sender,
+                    asset: s.pairedAsset,
+                    name: "Containment Coverage Vault",
+                    symbol: "ccvUSD",
+                    cdt: address(s.cdt),
+                    registry: address(s.curatorRegistry),
+                    drawTracker: address(s.transmuter),
+                    revenueDistributor: address(s.revdist),
+                    timelock: 1 days,
+                    bufferTargetWad: 0
+                }),
+                keccak256("CS3.containment.coverage")
+            )
+        );
+
+        // C5: this vault is registered in `Cdp.p.deployedTo[]`, which is ALSO
+        // the set the LiquidationEngine recalls from — so it must be recallable
+        // or the first liquidation bans it and releases the coverage stamp.
+        // OWNER RULING 2026-09-07: `setCdpContract` is now the SINGLE wire and
+        // carries both roles — the R4 poke target AND the authority the
+        // `onlyLiquidationEngine` gate derives from. `setLiquidationEngine` is
+        // deleted: a setter that ACCEPTS an engine address is an operator-error
+        // surface on the only path that burns a depositor's shares (HP-A19).
+        // One SET-ONCE call, no ordering constraint, nothing to mis-type.
+        coverageVault.setCdpContract(address(s.cdp));
+
+        s.curatorRegistry.list(address(coverageVault));
+        s.dvFactory.registerCanonicalCoverageVault(address(coverageVault));
+
+        // HP-A19 promises these are deploy-fatal, so they are. An unresolvable
+        // LE makes the vault un-recallable, which the LE punishes with a global
+        // ban that RELEASES the coverage stamp; an unset Cdp additionally
+        // disables the R4 poke and retro-charges a full window on every
+        // withdrawal. Both are invisible at runtime — exactly the shape
+        // 315db6e3 made fatal.
+        require(
+            coverageVault.cdpContract() == address(s.cdp),
+            "DEPLOY: coverage vault cdpContract unwired"
+        );
+        // The DERIVATION, not a stored copy: the vault reads
+        // `Cdp.liquidationEngine()` live, so this asserts the whole chain
+        // vault -> Cdp -> engine. A Cdp wired to the wrong engine is now
+        // deploy-fatal HERE too, which a stored-address assertion could not see.
+        require(
+            coverageVault.liquidationEngine() == address(s.engine),
+            "DEPLOY: coverage vault resolves the wrong LiquidationEngine"
+        );
+
+        // ── O7: containment is DEPLOY-FATAL (design doc §8; precedent is the
+        //    disco-oracle mis-wire fix, 315db6e3). A revert here exits
+        //    `forge script` non-zero and fails CI.
+        //
+        //    POSITIVE — the conjunction actually composes end to end. Asserting
+        //    the three legs separately AND the composed predicate is deliberate:
+        //    the legs localize a failure, the composition proves the seam Cdp
+        //    reads agrees with them.
+        require(
+            s.dvFactory.canonicalCoverageVault(address(coverageVault)),
+            "DEPLOY: coverage vault not on the owner allowlist"
+        );
+        require(
+            s.curatorRegistry.isListed(address(coverageVault)),
+            "DEPLOY: coverage vault not listed"
+        );
+        require(
+            s.curatorRegistry.redemptionExposed(address(coverageVault)),
+            "DEPLOY: coverage vault not redemption-exposed"
+        );
+        require(
+            s.dvFactory.canonicalVenue(address(coverageVault)),
+            "DEPLOY: containment predicate false for the coverage vault"
+        );
+
+        //    NEGATIVE — this is the assertion that catches ruling C3 being
+        //    implemented as an OR instead of an AND. `carryVenue` is a
+        //    REGISTERED CANONICAL TARGET (asserted above), which under the old
+        //    pre-containment rule was exactly what conferred coverage
+        //    eligibility. It must NOT be a coverage venue now: capital sitting
+        //    directly in a DeploymentVault-side target is in no listed vault,
+        //    so no redemption walk can reach it. If this ever passes, direct-
+        //    to-DV coverage has been silently re-admitted.
+        require(
+            !s.dvFactory.canonicalVenue(address(carryVenue)),
+            "DEPLOY: a non-CuratorVault is coverage-eligible (containment broken)"
+        );
+
         // SET-ONCE: the CDP's coverage predicate reads this factory only.
         s.cdp.setDeploymentVaultFactory(address(s.dvFactory));
+    }
+
+    /// @dev Per-position issuer-freeze custody (PORT-ONLY N4,
+    ///      specs/FROZEN_COLLATERAL.md). BOTH branches that built this
+    ///      subsystem left it entirely unwired here — zero references — so the
+    ///      canonical deploy shipped a system in which `Cdp._custodyFor`
+    ///      reverts `CustodyImplUnset` on the first custodied deposit and
+    ///      `Auction.startBlacklistAuction` reverts `BlacklistAuctionDisabled`
+    ///      forever. The whole freeze/auction pipeline was dead on mainnet
+    ///      while every unit test passed, because each test wires its own
+    ///      stack. That is precisely the gap this deploy-conformance gate
+    ///      exists to catch.
+    function _wireCustody(Sys memory s) internal {
+        // The clone implementation. EIP-1167 proxies bake this address into
+        // their runtime code, so an already-minted clone can never be
+        // repointed — see CAPITAL_LOSS_SURFACE row CU-2.
+        s.positionCustodyImpl = new PositionCustody();
+        s.cdp.setUsdcCustodyImpl(address(s.positionCustodyImpl));
+
+        // The clone FACTORY + recycler live on Collateral (Cdp is far over
+        // EIP-170, Collateral has headroom). Without this call the CDP falls
+        // back to minting clones locally and `releaseClone` is a no-op, so
+        // every closed or demoted position strands a clone that EIP-6780 makes
+        // impossible to reclaim — clone count would ratchet with CUMULATIVE
+        // positions instead of with concurrently-isolated ones. Wiring is
+        // CREATE-ONCE on Collateral's side, hence exactly one call, here.
+        // MUST pass the SAME impl as the CDP's slot above: `_assertConformance`
+        // pins them together, because a split between the two would mean the
+        // fallback path and the recycler mint different implementations.
+        s.collateral.wireCustody(address(s.cdp), address(s.positionCustodyImpl));
+
+        // The Auction -> CDP seam the blacklist pipeline calls back through
+        // (`isPositionCollateralFrozen` / `quoteFrozenAuction` /
+        // `extractFrozenCollateral` / `routeFrozenToBadDebt`). Without it
+        // `startBlacklistAuction` reverts `BlacklistAuctionDisabled`, which
+        // also makes `routeFrozenToBadDebt` (onlyAuction) unreachable — so a
+        // frozen position would have no write-off path at all.
+        s.auction.setCdpBlacklistExtraction(address(s.cdp));
+
+        // NOTE — no `setCustodiedDenom` call here, deliberately. Registering a
+        // denom is what ACTIVATES isolation for it; until then the subsystem is
+        // wired and inert rather than wired and broken.
+        //
+        // The CUSTODY_VALUE_FLOOR work has since landed, so the old blocker is
+        // gone: a first deposit of a custodied denom now pulls into the shared
+        // pool under the ordinary "approve the CDP" flow and the CDP migrates
+        // the funds itself on promote (Cdp `_reconcileCustody`). The
+        // approve-the-CLONE path only applies to a position that is ALREADY
+        // isolated. `ensureUsdcCustody` respects the same $5 floor.
+        //
+        // Registration still stays out of this script: which assets carry an
+        // issuer freeze is a risk judgement, not deploy wiring, and flipping a
+        // denom on is a governance action with an app-integration story
+        // attached. It is a `setCustodiedDenom` call away whenever that call is
+        // made.
     }
 
     /// @dev W6 Stage 3 (PORT-ONLY N4, docs/W6-TRANSMUTER-LIQUIDATOR-DESIGN.md):
@@ -832,9 +1069,11 @@ contract DeployFullSystem is Script {
     ///      LtvDisco's bytecode is unchanged — the vote ledger lives here.
     ///      docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md §A7 HP-41.
     function _wireCapVoting(Sys memory s) internal {
-        // The HP-40 skin lens (guardrail d) — published alongside every vote.
+        // FrontendLens is still deployed for its other read surfaces; the
+        // manager-skin metric it once fed to the voting contract is DELETED
+        // (§6 RULED 2026-08-23), so DiscoCapVoting no longer takes the lens.
         s.frontendLens = new FrontendLens(address(s.collateral), address(s.cdp), address(s.auction));
-        s.capVoting = new DiscoCapVoting(address(s.disco), address(s.cdp), address(s.frontendLens));
+        s.capVoting = new DiscoCapVoting(address(s.disco), address(s.cdp));
         // SET-ONCE: the voting contract becomes the sole voted-cap writer.
         s.cdp.setSupplyCapVoter(address(s.capVoting));
     }
@@ -952,11 +1191,15 @@ contract DeployFullSystem is Script {
         // prevent.
         address served = address(s.transmuter.pairedAsset());
         require(served != address(0), "DEPLOY: transmuter.pairedAsset unwired");
-        s.redemptionEngine =
-            new RedemptionEngine(address(s.curatorRegistry), address(s.cdt), served);
+        s.redemptionEngine = new RedemptionEngine(
+            address(s.curatorRegistry), address(s.cdt), served, address(s.transmuter)
+        );
 
         s.curatorRegistry.initialize(
-            address(s.revdist), address(s.curatorFactory), address(s.redemptionEngine)
+            address(s.revdist),
+            address(s.curatorFactory),
+            address(s.redemptionEngine),
+            address(s.curatorAllocator)
         );
         s.revdist.setRevenueSource(address(s.curatorRegistry), true);
 
@@ -969,6 +1212,55 @@ contract DeployFullSystem is Script {
         // "curator.served_asset_denom" timelock field. Enforced against the
         // transmuter's paired denom in `_assertConformance`.
         s.curatorRegistry.setServedAssetDenom(bytes32("USDC"));
+
+        // S5 (wrapped-family consolidation, doc §6): the pooled-disco template
+        // family. The DiscoVaultFactory is a SECOND approved listing factory
+        // (multi-factory registry — RuleVaultFactory is 140 B from EIP-170 and
+        // cannot absorb another embedded init code). Flagship instance created
+        // + listed so the sim exercises the whole flow; it self-classifies
+        // redemption-INCAPABLE (MBRN-denominated ⇒ the engine walk skips it).
+        s.discoFactory = new DiscoVaultFactory();
+        s.curatorRegistry.addFactory(address(s.discoFactory));
+        s.discoVault = DiscoVault(
+            s.discoFactory.createDiscoVault(
+                DiscoVault.CoreParams({
+                    owner: msg.sender,
+                    mbrn: address(s.mbrn),
+                    name: "Disco Vault MBRN",
+                    symbol: "dvMBRN",
+                    registry: address(s.curatorRegistry),
+                    disco: address(s.disco),
+                    cdt: address(s.cdt)
+                }),
+                keccak256("S5.disco.flagship")
+            )
+        );
+        s.curatorRegistry.list(address(s.discoVault));
+
+        // S6 (wrapped-family consolidation, doc §6, FINAL): the tranche template
+        // family — the THIRD approved listing factory. Generalizes LqBidderVault
+        // as an aligned (L1-3+G) curator-managed vault over a Transmuter tranche
+        // (asset = CDT). Flagship instance created + listed over the WETH senior
+        // tranche; it self-classifies redemption-INCAPABLE (CDT-denominated ⇒ the
+        // engine walk skips it), replacing the DEAD `transmuterManagerFee` (§4 P4).
+        s.trancheFactory = new TrancheVaultFactory();
+        s.curatorRegistry.addFactory(address(s.trancheFactory));
+        s.trancheVault = TrancheVault(
+            s.trancheFactory.createTrancheVault(
+                TrancheVault.CoreParams({
+                    owner: msg.sender,
+                    cdt: address(s.cdt),
+                    name: "Tranche Vault CDT",
+                    symbol: "tvCDT",
+                    registry: address(s.curatorRegistry),
+                    transmuter: address(s.transmuter),
+                    mbrn: address(s.mbrn),
+                    trancheAsset: WETH
+                }),
+                keccak256("S6.tranche.flagship")
+            )
+        );
+        s.curatorRegistry.list(address(s.trancheVault));
 
         // W4: wire the draw tracker's vault-auth source (SET-ONCE, HP-23).
         s.transmuter.setCuratorRegistry(address(s.curatorRegistry));
@@ -991,6 +1283,53 @@ contract DeployFullSystem is Script {
         require(address(s.engine.positionView()) == address(s.cdp), "DEPLOY: engine.positionView==CDP");
         require(address(s.engine.feeExtractor()) == address(s.cdp), "DEPLOY: engine.feeExtractor==CDP");
         require(address(s.engine.badDebtSink()) == address(s.cdp), "DEPLOY: engine.badDebtSink==CDP");
+
+        // Per-position custody + blacklist auction (PORT-ONLY N4). Both of
+        // these shipped UNWIRED — the failure mode is silent on every unit
+        // test and total on mainnet, which is exactly this gate's remit.
+        require(s.cdp.usdcCustodyImpl() != address(0), "DEPLOY: cdp.usdcCustodyImpl unset -- custody clones cannot mint");
+        require(
+            s.cdp.usdcCustodyImpl() == address(s.positionCustodyImpl),
+            "DEPLOY: cdp.usdcCustodyImpl must be the deployed PositionCustody"
+        );
+        // The clone factory/recycler on Collateral. Unwired, the CDP silently
+        // falls back to local minting and never recycles, so every closed or
+        // demoted position strands a permanently un-reclaimable clone.
+        require(
+            s.collateral.custodyCdp() == address(s.cdp),
+            "DEPLOY: collateral.custodyCdp unset -- custody clones are never recycled"
+        );
+        // Pinned to the SAME implementation as the CDP's own slot: a split
+        // would have the recycler and the fallback path mint different
+        // PositionCustody code, so a position's behavior would depend on which
+        // path happened to serve it.
+        require(
+            s.collateral.custodyImpl() == s.cdp.usdcCustodyImpl(),
+            "DEPLOY: collateral.custodyImpl must match cdp.usdcCustodyImpl"
+        );
+        require(
+            address(s.auction.cdpBlacklistExtraction()) == address(s.cdp),
+            "DEPLOY: auction.cdpBlacklistExtraction unset -- frozen collateral has no auction and no write-off path"
+        );
+        // The CDP must also know the Auction, or the STEP 7 auto-handoff in
+        // `liquidate` silently never fires and frozen positions sit open.
+        require(s.cdp.auctionContract() == address(s.auction), "DEPLOY: cdp.auctionContract==Auction");
+
+        // AAW deploy regression + class detector: every self-wire caller and
+        // destination must match, including the adapter admission factory.
+        // Executed by the existing CI DeployFullSystem conformance simulation.
+        require(address(s.cdp.ltvDisco()) == address(s.disco), "DEPLOY: cdp.ltvDisco self-wire");
+        require(s.disco.cdpContract() == address(s.cdp), "DEPLOY: disco.cdp self-wire");
+        require(s.disco.liquidationEngineContract() == address(s.engine), "DEPLOY: disco.engine self-wire");
+        require(s.disco.liqQueueContract() == address(s.liqQueue), "DEPLOY: disco.liqQueue self-wire");
+        require(s.liqQueue.ltvDiscoContract() == address(s.disco), "DEPLOY: liqQueue.ltvDisco self-wire");
+        require(s.engine.ltvDiscoContract() == address(s.disco), "DEPLOY: engine.ltvDisco self-wire");
+        require(s.disco.collateralContract() == address(s.collateral), "DEPLOY: disco.collateral bootstrap");
+        require(s.disco.oracleContract() == address(s.oracle), "DEPLOY: disco.oracle route-push");
+        require(s.oracle.ltvDiscoContract() == address(s.disco), "DEPLOY: oracle.ltvDisco route-push");
+        require(s.oracle.oracleFactory() == address(s.oracleFactory), "DEPLOY: oracle.oracleFactory");
+        require(s.oracleFactory.oracle() == address(s.oracle), "DEPLOY: oracleFactory.oracle");
+        require(s.oracleFactory.owner() == s.oracle.owner(), "DEPLOY: oracleFactory.owner");
 
         // Revenue sinks SET-ONCE wired (the held-revenue flush target is live).
         require(address(s.revdist.transmuter()) == address(s.transmuter), "DEPLOY: revdist.transmuter");
@@ -1127,6 +1466,14 @@ contract DeployFullSystem is Script {
             s.redemptionEngine.servedAsset() == address(s.transmuter.pairedAsset()),
             "DEPLOY: engine.servedAsset != transmuter.pairedAsset"
         );
+        require(
+            s.redemptionEngine.transmuter() == address(s.transmuter),
+            "DEPLOY: engine.transmuter != transmuter"
+        );
+        require(
+            s.redemptionEngine.MIN_PHI_BASE_WAD() == 5e15,
+            "DEPLOY: phi base floor != 50bp"
+        );
         // G9/G11: the registry must attribute slash revenue under the SAME denom
         // the Transmuter serves the paired asset as. The transmuter exposes it
         // via the public `config` tuple; `paired_asset_denom` is the 7th member
@@ -1141,6 +1488,51 @@ contract DeployFullSystem is Script {
             s.curatorRegistry.vaultFactory() == address(s.curatorFactory),
             "DEPLOY: curatorRegistry.vaultFactory != factory"
         );
+        // S5: the disco-family factory is an APPROVED extra listing factory and
+        // its flagship is listed but redemption-INCAPABLE (MBRN-denominated —
+        // the engine walk must skip it or it would be slashed for USDC it
+        // structurally cannot serve).
+        require(
+            s.curatorRegistry.approvedFactory(address(s.discoFactory)),
+            "DEPLOY: discoFactory not approved on curatorRegistry"
+        );
+        require(
+            s.discoFactory.isFactoryVault(address(s.discoVault)),
+            "DEPLOY: discoVault not factory-recognized"
+        );
+        require(s.curatorRegistry.isListed(address(s.discoVault)), "DEPLOY: discoVault not listed");
+        require(
+            !s.curatorRegistry.redemptionExposed(address(s.discoVault)),
+            "DEPLOY: discoVault must be redemption-incapable"
+        );
+        require(s.discoVault.asset() == address(s.mbrn), "DEPLOY: discoVault.asset != MBRN");
+        require(address(s.discoVault.disco()) == address(s.disco), "DEPLOY: discoVault.disco");
+        require(address(s.discoVault.cdt()) == address(s.cdt), "DEPLOY: discoVault.cdt");
+        // S6: the tranche-family factory is a THIRD approved listing factory and
+        // its flagship is listed but redemption-INCAPABLE (CDT-denominated — the
+        // engine walk must skip it).
+        require(
+            s.curatorRegistry.approvedFactory(address(s.trancheFactory)),
+            "DEPLOY: trancheFactory not approved on curatorRegistry"
+        );
+        require(
+            s.trancheFactory.isFactoryVault(address(s.trancheVault)),
+            "DEPLOY: trancheVault not factory-recognized"
+        );
+        require(
+            s.curatorRegistry.isListed(address(s.trancheVault)), "DEPLOY: trancheVault not listed"
+        );
+        require(
+            !s.curatorRegistry.redemptionExposed(address(s.trancheVault)),
+            "DEPLOY: trancheVault must be redemption-incapable"
+        );
+        require(s.trancheVault.asset() == address(s.cdt), "DEPLOY: trancheVault.asset != CDT");
+        require(
+            address(s.trancheVault.transmuter()) == address(s.transmuter),
+            "DEPLOY: trancheVault.transmuter"
+        );
+        require(address(s.trancheVault.mbrn()) == address(s.mbrn), "DEPLOY: trancheVault.mbrn");
+        require(s.trancheVault.trancheAsset() == WETH, "DEPLOY: trancheVault.trancheAsset != WETH");
         require(
             s.transmuter.curatorRegistry() == address(s.curatorRegistry),
             "DEPLOY: transmuter.curatorRegistry"
@@ -1163,16 +1555,14 @@ contract DeployFullSystem is Script {
 
         // W5 (HP-41): the deposit-vote cap writer must be SET-ONCE wired as the
         // CDP's authorized voted-cap setter, and the voting contract must read
-        // the live disco + skin lens, or cap votes cannot reach the CDP.
+        // the live disco, or cap votes cannot reach the CDP. (The manager-skin
+        // lens wiring is DELETED per §6 RULED 2026-08-23.)
         require(
             s.cdp.supplyCapVoter() == address(s.capVoting),
             "DEPLOY: cdp.supplyCapVoter != capVoting"
         );
         require(address(s.capVoting.disco()) == address(s.disco), "DEPLOY: capVoting.disco != disco");
         require(address(s.capVoting.cdp()) == address(s.cdp), "DEPLOY: capVoting.cdp != cdp");
-        require(
-            address(s.capVoting.lens()) == address(s.frontendLens), "DEPLOY: capVoting.lens != frontendLens"
-        );
 
         // W6 Stage 3 (HP-46B/47/49/51): the transmuter's VIRTUAL bids must be
         // wired both directions THROUGH THE QUEUE, or the queue's slot walk sees
@@ -1227,12 +1617,40 @@ contract DeployFullSystem is Script {
                 && s.dvFactory.implementations(bytes32("aave-v3")) != address(0),
             "DEPLOY: dvFactory missing wrapper templates"
         );
+
+        // CS-3 containment (HP-A18, board item O7): the factory must be able to
+        // ask the registry whether a vault is listed and redemption-exposed. An
+        // unset registry is FAIL-SAFE at runtime — `canonicalVenue` returns
+        // false for everything, so every borrower pays full rate — but shipping
+        // it unset would silently make the entire carry spine dead surface, the
+        // same failure mode as the disco-oracle mis-wire (315db6e3). So it is
+        // fatal here rather than merely tested. The positive/negative
+        // containment assertions live inline in `_wireCarrySpine`, next to the
+        // wiring they check.
+        require(
+            s.dvFactory.curatorRegistry() == address(s.curatorRegistry),
+            "DEPLOY: dvFactory.curatorRegistry != curatorRegistry"
+        );
+        require(
+            s.curatorRegistry.curatorAllocator() == address(s.curatorAllocator),
+            "DEPLOY: curator allocator unwired"
+        );
+        require(
+            address(s.curatorAllocator.registry()) == address(s.curatorRegistry),
+            "DEPLOY: allocator registry mismatch"
+        );
+        require(
+            s.curatorAllocator.cdt() == address(s.cdt)
+                && s.curatorAllocator.pairedAsset() == address(s.transmuter.pairedAsset()),
+            "DEPLOY: allocator assets mismatch"
+        );
     }
 
     function _log(Sys memory s) internal pure {
         console2.log("CDT", address(s.cdt));
         console2.log("MBRN", address(s.mbrn));
         console2.log("Oracle", address(s.oracle));
+        console2.log("OracleTemplateFactory (pre-freeze)", address(s.oracleFactory));
         console2.log("TwalOracle", address(s.twal));
         console2.log("Collateral", address(s.collateral));
         console2.log("FounderRevenue", address(s.founderRevenue));
@@ -1254,5 +1672,9 @@ contract DeployFullSystem is Script {
         console2.log("CuratorVaultFactory", address(s.curatorFactory));
         console2.log("CuratorRegistry", address(s.curatorRegistry));
         console2.log("DeploymentVaultFactory", address(s.dvFactory));
+        console2.log("DiscoVaultFactory", address(s.discoFactory));
+        console2.log("DiscoVault (flagship)", address(s.discoVault));
+        console2.log("TrancheVaultFactory", address(s.trancheFactory));
+        console2.log("TrancheVault (flagship)", address(s.trancheVault));
     }
 }

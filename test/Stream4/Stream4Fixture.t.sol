@@ -12,6 +12,7 @@ import {Debt} from "../../contracts/Debt.sol";
 import {SystemDiscounts} from "../../contracts/SystemDiscounts.sol";
 import {MembraneToken} from "../../contracts/lib/Tokenfactory.sol";
 import {IDeployableVenue} from "../../contracts/interfaces/IDeployableVenue.sol";
+import {ICanonicalVenueSource} from "../../contracts/interfaces/ICarryCoverage.sol";
 
 import {
     ICdpAuctionShortfallHandler,
@@ -237,6 +238,34 @@ contract EmptyVenue is IDeployableVenue {
 // Test fixture base class
 // =====================================================================
 
+/// @dev CS-3 containment (docs/CS3-CONTAINMENT-DESIGN.md ruling C1).
+///      `Cdp.registerDeploymentVenue` STEP 4b HARD-REVERTS
+///      `VenueNotCoverageEligible` unless `deploymentVaultFactory.canonicalVenue(v)`
+///      is true, and an UNWIRED factory fails closed. The Stream-4 battery is
+///      about registration/deregistration bookkeeping and engine-only recall
+///      sinks — the eligibility predicate itself is orthogonal to every
+///      assertion here and is tested in `test/CS3Containment.t.sol`. So the
+///      fixture wires an always-eligible source and the original intents are
+///      preserved verbatim.
+///
+///      Note this changes NOTHING about accrual in these suites: the Stream-4
+///      venues (`HonestVenue` etc.) do not implement `ICarryCoverage`, so
+///      `Cdp._positionCoverage`'s gas-capped `coverageOf` probe reverts and
+///      contributes zero coverage exactly as before.
+contract S4CanonicalSource is ICanonicalVenueSource {
+    bool public allEligible = true;
+    mapping(address => bool) public denied;
+
+    function setAllEligible(bool ok) external { allEligible = ok; }
+    function setDenied(address v, bool d) external { denied[v] = d; }
+
+    function isFactoryVault(address) external pure returns (bool) { return true; }
+
+    function canonicalVenue(address vault) external view returns (bool) {
+        return allEligible && !denied[vault];
+    }
+}
+
 abstract contract Stream4Fixture is Test {
     Cdp internal cdp;
     Collateral internal collateral;
@@ -252,6 +281,7 @@ abstract contract Stream4Fixture is Test {
     S4MockEngine internal mEngine;
     S4DiscoStub internal discoStub;
     S4Oracle internal oracle;
+    S4CanonicalSource internal canonicalSource;
 
     address internal constant OWNER = address(0xA11CE);
     address internal constant GOV = address(0xB0B);
@@ -344,8 +374,22 @@ abstract contract Stream4Fixture is Test {
         cdp.setAssetToken(ATOM, address(atomToken));
         vm.stopPrank();
 
+        _wireCanonicalSource();
+
         _mintAndApprove(ALICE, 10_000e18);
         _mintAndApprove(BOB, 10_000e18);
+    }
+
+    /// @dev CS-3 STEP 4b: `registerDeploymentVenue` is gated on venue
+    ///      coverage-eligibility and an UNWIRED factory fails CLOSED, so this
+    ///      base must always wire something. `Cdp.setDeploymentVaultFactory` is
+    ///      SET-ONCE, hence the `virtual` hook — a derived fixture that needs
+    ///      the REAL `DeploymentVaultFactory` (e.g. `test/CS3Fixture.sol`)
+    ///      overrides this instead of double-wiring.
+    function _wireCanonicalSource() internal virtual {
+        canonicalSource = new S4CanonicalSource();
+        vm.prank(OWNER);
+        cdp.setDeploymentVaultFactory(address(canonicalSource));
     }
 
     function _mintAndApprove(address user, uint256 amount) internal {

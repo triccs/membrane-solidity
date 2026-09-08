@@ -329,7 +329,7 @@ The Staking seed's signature — many payout-shaped functions, near-zero movemen
 | `DeploymentVaultBase.sol` | 12 | 17 | `compoundRewards` is the gap |
 | `Transmuter.sol` | 16 | 22 | affiliate path is the gap |
 | `Cdp.sol` / `LtvDisco.sol` / `Auction.sol` / `LiqQueue.sol` | 18 / 18 / 11 / 7 | 23 / 10 / 12 / 1 + delegated | clean apart from the SEV-4 rows |
-| `Debt`, `Collateral`, `CapController`, `SystemDiscounts`, `TranchePotAdapter`, `DiscoCapVoting`, `Governance`, `CuratorVaultFactory`, `LiquidationEscrow`, `FounderRevenue`, `PointsSystem`, `RedemptionEngine`, `CuratorRegistry`, `CuratorVault`, `LqBidderVault`, `UsdcCustody`, `CdpRouter`, `UniswapV3SellWallRouter`, `RotationStrategist`, all 4 `DeploymentVault*` | — | — | verified clean (accrual-only by design, or every branch reaches a primitive) |
+| `Debt`, `Collateral`, `CapController`, `SystemDiscounts`, `TranchePotAdapter`, `DiscoCapVoting`, `Governance`, `CuratorVaultFactory`, `LiquidationEscrow`, `FounderRevenue`, `PointsSystem`, `RedemptionEngine`, `CuratorRegistry`, `CuratorVault`, `LqBidderVault`, `PositionCustody`, `CdpRouter`, `UniswapV3SellWallRouter`, `RotationStrategist`, all 4 `DeploymentVault*` | — | — | verified clean (accrual-only by design, or every branch reaches a primitive) |
 
 ---
 
