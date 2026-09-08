@@ -19,17 +19,24 @@ import {IRevDistReserveAbsorber} from "../contracts/interfaces/IPhaseD.sol";
 
 contract CFR_Oracle is IOracleMin {
     mapping(bytes32 => uint256) public prices;
+    mapping(bytes32 => uint8) public failureMode;
+
+    function setFailureMode(bytes32 asset, uint8 mode) external {
+        failureMode[asset] = mode;
+    }
 
     function setPrice(bytes32 a, uint256 p) external {
         prices[a] = p;
     }
 
     function getPrice(bytes32 a) external view returns (uint256, uint256) {
+        require(failureMode[a] != 1, "oracle unavailable");
         return (prices[a], block.timestamp);
     }
 
-    function isPriceSafe(bytes32) external pure returns (bool) {
-        return true;
+    function isPriceSafe(bytes32 a) external view returns (bool) {
+        require(failureMode[a] != 3, "safety unavailable");
+        return failureMode[a] != 2;
     }
 }
 
@@ -409,5 +416,49 @@ contract CustodyFloorRecyclingTest is Test {
         assertTrue(clone != address(0));
         assertEq(usdc.balanceOf(clone), 4e18);
         assertEq(cdp.ensureUsdcCustody(pid), clone, "idempotent");
+    }
+
+    function _assertCustodyUnchangedWithoutPrice(uint256 amount, bytes32 failingDenom, uint8 mode) internal {
+        uint256 pid = _openCustodyAmount(amount);
+        vm.startPrank(ALICE);
+        atomToken.approve(address(cdp), type(uint256).max);
+        cdp.deposit(pid, ALICE, _funds(ATOM, 1e18));
+        vm.stopPrank();
+        address clone = cdp.custodyOf(pid);
+        uint256 freeBefore = collateral.custodyFreeListLength();
+        uint256 poolBefore = usdc.balanceOf(address(cdp));
+        // Set a below-floor quote but make its health/availability unknown.
+        // The missing quote can be for either component of the aggregate.
+        oracle.setPrice(USDC, 1e15);
+        oracle.setFailureMode(failingDenom, mode);
+        vm.prank(BOB); // unrelated permissionless caller
+        assertEq(cdp.ensureUsdcCustody(pid), clone, "unavailable value must retain clone");
+        assertEq(cdp.custodyOf(pid), clone);
+        assertEq(usdc.balanceOf(clone), amount, "isolation balance preserved");
+        assertEq(usdc.balanceOf(address(cdp)), poolBefore, "no sweep into pool");
+        assertEq(collateral.custodyFreeListLength(), freeBefore, "no recycling during outage");
+
+        // Availability restored: the now-known low valuation legitimately demotes.
+        oracle.setFailureMode(failingDenom, 0);
+        vm.prank(BOB);
+        assertEq(cdp.ensureUsdcCustody(pid), address(0));
+        assertEq(usdc.balanceOf(clone), 0);
+        assertEq(usdc.balanceOf(address(cdp)), poolBefore + amount);
+        assertEq(collateral.custodyFreeListLength(), freeBefore + 1);
+    }
+
+    function test_Custody_EnsureOracleRevertPreservesIsolation() public {
+        _assertCustodyUnchangedWithoutPrice(10e18, USDC, 1);
+    }
+
+    // Class detector: custody must not move on unavailable partial valuations,
+    // whether the failing component is custodied or pooled and whether the
+    // oracle fails by reverting, reporting unsafe, or failing its safety view.
+    function testFuzz_Custody_UnavailableValuationCannotChangeIsolation(
+        uint96 rawAmount, bool failNonCustodied, uint8 rawMode
+    ) public {
+        uint256 amount = bound(uint256(rawAmount), 5e18, 100e18);
+        uint8 mode = uint8(bound(uint256(rawMode), 1, 3));
+        _assertCustodyUnchangedWithoutPrice(amount, failNonCustodied ? ATOM : USDC, mode);
     }
 }

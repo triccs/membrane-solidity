@@ -52,3 +52,38 @@ selector conformance and `DRIFT_BASE=eb6715d5` spec-drift checks passed (the
 latter reports existing absent Rust-source references before `check_drift: clean`).
 Full deploy simulation, full-suite execution and contract sizes were not run
 in this custody lane due to the shared machine's disk/memory pressure.
+
+## Independent-review follow-up: unavailable custody valuation
+
+Fresh parent review found that the new permissionless reconcile trigger made
+an existing `_reconcileCustody` fallback externally triggerable: with a
+configured oracle whose `getPrice` reverts, `_resolvePricesView` substitutes
+zero and an isolated position is swept into the pool and its clone recycled.
+An unset-oracle check did not protect against a configured feed outage.
+
+The additional instance regression is
+`test_Custody_EnsureOracleRevertPreservesIsolation`. The class detector is
+`testFuzz_Custody_UnavailableValuationCannotChangeIsolation`: it varies the
+position amount, the failing mixed-collateral component (custodied USDC or
+pooled ATOM), and the failure mode (price revert, unsafe price, safety-view
+revert). It asserts unchanged clone identity, clone/pool balances and recycler
+length during the failure, then restores valid below-floor pricing and asserts
+that normal demotion resumes. Both tests are standard `forge test` cases.
+
+Negative control: before the follow-up fix, both tests failed because the
+permissionless ensure returned zero instead of the attached clone. The class
+counterexample selected an unsafe USDC quote. Evidence:
+`/private/tmp/custody-oracle-red.log`.
+
+The fix reads complete safe prices locally within custody reconciliation and
+returns before custody writes on any unavailable/unsafe component. The tolerant
+`_resolvePricesView` helper and unrelated rate-engine semantics are unchanged.
+
+Follow-up validation: all 10 CustodyFloorRecycling tests passed after the fix,
+including 10,000 extraction-conservation fuzz cases and 10,001 unavailable-
+valuation cases (the latter includes the cached negative counterexample).
+Command: `forge test --offline --match-path test/CustodyFloorRecycling.t.sol
+--fuzz-runs 10000 --threads 1 -vv`; output
+`/private/tmp/custody-oracle-green.log`. This supersedes the earlier 8-test
+floor result. The earlier 40-test compatibility run predates this follow-up;
+no additional compatibility build was launched with only 176MiB disk free.

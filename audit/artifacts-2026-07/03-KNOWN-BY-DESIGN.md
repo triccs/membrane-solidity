@@ -736,11 +736,14 @@ correction block), §7 (ruling C5).
   to the blacklist-auction path instead. Looks like the floor failing to apply; it is the freeze
   taking precedence over the economics.
 
-- **`_reconcileCustody` BAILS OUT ENTIRELY when the oracle is unset** (divergence from
-  `feat/custody-phase-b`, which would demote). `_resolvePricesView` is revert-safe and returns
-  all-zero prices, so a missing feed reads as "$0" and would sweep EVERY isolated position back into
-  the pool on its next action. Refusing to move custody on absent price data is the fail-safe
-  direction: the worst case becomes "stays where it is", not "de-isolated on phantom data".
+- **`_reconcileCustody` BAILS OUT ENTIRELY on unavailable or unsafe valuation.** This includes
+  an unset oracle, a configured feed's price/safety read reverting, or any collateral component
+  reporting unsafe. `_resolvePricesView` remains tolerant for rate callers, but custody now reads
+  complete safe prices independently; otherwise an unavailable feed's zero fallback could sweep
+  an isolated position back into the pool. Fresh integration review reproduced that failure after
+  the 2026-09-08 explicit-floor change; instance/class regressions in `CustodyFloorRecycling.t.sol`
+  now preserve clone, balances and recycler through outages and allow demotion once a valid
+  below-floor quote returns. Refusing to move custody without valid price data preserves isolation.
 
 - **Drained clones are RECYCLED, never destroyed.** EIP-6780 (Cancun) makes `SELFDESTRUCT` unable to
   erase the code or storage of a contract created in an earlier transaction, so a closed position's

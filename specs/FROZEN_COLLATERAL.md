@@ -394,6 +394,11 @@ creation respects the same $5 floor as automatic reconciliation.
 - Once isolated, subsequent custodied deposits retain the approve-clone path.
   Clients must read the attached clone after promotion; they must not approve
   a zero return from `ensureUsdcCustody`.
+- Reconciliation requires a complete, safe valuation of every collateral
+  component. An unset oracle, failed price read, unsafe quote or failed safety
+  read leaves custody and recycler state unchanged. An outage is not evidence
+  that collateral is below $5; once valid quotes return, ordinary floor
+  promotion/demotion resumes. Rate-engine zero-price fallbacks are unchanged.
 - Pooled custodied-denom liquidation uses the CDP as the physical holder.
   Both fee extraction and sell-wall execution transfer from that holder when
   no clone is attached; an unskipped result may not silently omit the transfer.
