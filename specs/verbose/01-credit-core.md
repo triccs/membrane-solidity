@@ -859,8 +859,12 @@ Owner ruling 2026-09-08: permissionless, `nonReentrant`, requires an existing
 position. Runs `_reconcileCustody` against the same $5 floor as deposit and
 withdraw. Returns `custodyOf[positionId]`, including zero below the floor.
 Promotion migrates existing pooled custody-denom balances; it never creates
-an empty clone for a position with no custodied collateral. Missing oracle
-leaves custody unchanged. First deposits approve the CDP; subsequent deposits
+an empty clone for a position with no custodied collateral. Custody valuation
+requires every component's price read and safety read to succeed and report
+safe; unset/reverting/unsafe oracle data leaves custody and recycler state
+unchanged. Legitimate safe below-floor values still allow demotion once reads
+recover. Rate helpers retain their existing tolerant fallback semantics.
+First deposits approve the CDP; subsequent deposits
 into an attached clone approve that clone. Price drift alone does not move custody.
 
 For engine extraction, `pullFee` and `sellCollateralViaWall` select the clone

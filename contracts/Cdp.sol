@@ -3373,13 +3373,21 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
         bool wantIsolated;
         if (holdsCustodied) {
-            // VALUATION REQUIRES A LIVE ORACLE. `_resolvePricesView` is
-            // revert-safe and yields all-zero prices when the oracle is unset,
-            // which would read as "worth $0" and DEMOTE every isolated
-            // position on its next action. Custody must never move because a
-            // price feed is missing, so bail out and leave custody as-is.
+            // REMEDIATION (custody-oracle-outage): unavailable valuation is
+            // not evidence of a below-floor position. Keep the tolerant
+            // rate-engine `_resolvePricesView` fallback out of custody moves.
             if (address(oracle) == address(0)) return;
-            uint256[] memory prices = _resolvePricesView(p);
+            uint256 count = p.collateral_assets.length;
+            uint256[] memory prices = new uint256[](count);
+            for (uint256 i = 0; i < count; ++i) {
+                bytes32 denom = p.collateral_assets[i].asset_denom;
+                if (!_isPriceSafeView(denom)) return;
+                try oracle.getPrice(denom) returns (uint256 px, uint256) {
+                    prices[i] = px;
+                } catch {
+                    return;
+                }
+            }
             uint256 cv = CdpInternal.collateralValue(_loadMemPosition(p), prices);
             wantIsolated = cv >= MembraneDeploymentDefaults.CUSTODY_VALUE_FLOOR;
         }
