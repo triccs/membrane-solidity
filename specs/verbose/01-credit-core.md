@@ -1050,10 +1050,11 @@ Cdp._refreshAdaptiveRate(denom):
     rateLastAccruedAt[denom] = now
 ```
 
-The destination is the avoidance rate — the LQ lowest-bucket AUM-weighted
-rate once the redemption engine (W3) ships (HP-35b) — wired SET-ONCE via
-`setAvoidanceRateSource`. Until then the config fallback
-(`baseInterestRate`) holds. The surviving smoothing / clamp / variable
+The destination is the avoidance rate — the floor-rounded weighted declared
+APR over the cheapest 9% of redemption-exposed tracked AUM, including a
+partial boundary vault (HP-35b) — wired SET-ONCE via
+`setAvoidanceRateSource`. An unwired source uses the config fallback
+(`baseInterestRate`). The surviving smoothing / clamp / variable
 rate-segment machinery is unchanged.
 
 ### 3.E `Cdp.liquidate` post-cascade position settlement (B-1 + F1 partial liquidation)
@@ -1732,10 +1733,11 @@ destination = avoidanceRateSource != 0
 destination = clamp(destination, minAdaptiveRate, maxAdaptiveRate)
 ```
 
-The avoidance rate is (once W3 ships) the LQ lowest-0.5%-bucket
-AUM-weighted payment rate (HP-35b). The source is wired SET-ONCE via
+The avoidance rate is the floor-rounded tracked-AUM-weighted declared APR over
+the cheapest 9% of redemption-exposed curator AUM, including a partial boundary
+vault (HP-35b). The source is wired SET-ONCE via
 `setAvoidanceRateSource`; a wired source that reverts HARD-REVERTS the
-refresh (no silent fallback). Until W3 the config fallback holds.
+refresh (no silent fallback). An unwired source uses the config fallback.
 LtvDisco's `comparativeSupply` / `queryAverageLTV` views are now dead on
 the Cdp side (Stage-4 cleanup, out of scope).
 

@@ -24,7 +24,7 @@ pragma solidity ^0.8.24;
 ///           liquidate). Tracking is on-chain and template-standardized;
 ///           offchain venues are disallowed (HP-34).
 ///         - HP-38c: settleProtocolPayment is PERMISSIONLESSLY callable —
-///           rival curators crank laggards; ranking reads settled only.
+///           rival curators can checkpoint and settle laggards.
 ///         - HP-3: redemption = in-place swap. The redemption engine delivers
 ///           lender CDT and takes venue USDC; the vault's position is NOT
 ///           closed — received CDT tops up the buffer and re-converts to
@@ -33,10 +33,14 @@ pragma solidity ^0.8.24;
 interface ICuratorVault /* is IERC4626 */ {
     // ---------------- protocol payment (HP-30/34/38c) ----------------
 
-    /// @notice Realize gains since the last settlement snapshot and transfer
-    ///         declaredRate × realizedGain in CDT to the RevenueDistributor,
-    ///         then registry.recordPayment. Permissionless. No-op (returns 0)
-    ///         when realized gain is zero or negative.
+    /// @notice Checkpoint the vault's time-segmented APR allowance, realize
+    ///         gains since the last settlement snapshot, and transfer the
+    ///         payable protocol leg in CDT to the RevenueDistributor before
+    ///         registry.recordPayment. The recognized leg is
+    ///         `min(checkpointed allowance, gain)`; unused allowance carries,
+    ///         while any liquidity shortfall becomes arrears after being
+    ///         consumed once. Permissionless. A zero-gain call may still settle
+    ///         arrears without consuming allowance.
     function settleProtocolPayment() external returns (uint256 paidCdt);
 
     // `pendingProtocolPayment()` retired to VaultLens

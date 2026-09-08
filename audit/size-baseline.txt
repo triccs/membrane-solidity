@@ -19,9 +19,9 @@ Collateral	6932
 CollateralInvariants	57
 Create2	57
 CuratorAllocator	4231
-CuratorRegistry	14196
+CuratorRegistry	15781
 CuratorRegistryInvariants	57
-CuratorVault	21913
+CuratorVault	21995
 CuratorVaultFactory	1495
 CuratorVaultInitCodeStore	57
 Debt	7076

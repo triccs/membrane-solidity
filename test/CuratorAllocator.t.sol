@@ -336,10 +336,9 @@ contract CuratorAllocatorTest is Test {
     /// @notice A partial unwind debits the caller's routed principal pro-rata
     ///         over the caller's OWN book, floored. The floor direction is
     ///         asserted explicitly (never MORE than the true share) because it
-    ///         is the safety property: an over-debit shrinks the denominator,
-    ///         which RAISES `realizedRate` and moves the vault LATER in the
-    ///         redemption ladder — the R15 direction, re-entered from the debit
-    ///         side.
+    ///         is the safety property: an over-debit shrinks the redemption
+    ///         obligation and APR allowance base below observed principal — the
+    ///         R15 direction, re-entered from the debit side.
     function test_Unwind_DebitsPrincipalProRata() public {
         uint256 shares = _allocate(MINTER_A, PRINCIPAL);
 
@@ -406,9 +405,9 @@ contract CuratorAllocatorTest is Test {
     ///         claim must settle exactly (nothing left to redeem), but the
     ///         PRINCIPAL leg may only fall by what actually returned, so
     ///         rounding leaves a wei-scale residue. Over-statement is the safe
-    ///         direction — a larger denominator LOWERS `realizedRate` and moves
-    ///         the vault toward being redeemed EARLIER. Do not "tighten" this
-    ///         back to `== 0`; that assertion is what the exploit needed.
+    ///         direction: it cannot shrink redemption duty or APR allowance.
+    ///         Do not "tighten" this back to `== 0`; that assertion is what the
+    ///         exploit needed.
     function test_Unwind_FullExitSettlesClaimAndLeavesOnlyDust() public {
         uint256 shares = _allocate(MINTER_A, PRINCIPAL);
 
@@ -439,14 +438,14 @@ contract CuratorAllocatorTest is Test {
         );
 
         // The residue must never be an ADVANTAGE: it can only raise the
-        // denominator, so the rate can only be lower than the true one.
+        // redemption weight and APR allowance base.
         assertGe(
             registry.rateDenominator(address(vault)),
             0,
             "denominator never negative"
         );
-        assertEq(registry.realizedRate(address(vault)), 0, "no payments recorded, so rate 0");
-        assertEq(registry.bucketOf(address(vault)), 0, "fully exited vault sits in bucket 0");
+        assertEq(registry.realizedRate(address(vault)), 0, "no APR declared, so rate 0");
+        assertEq(registry.bucketOf(address(vault)), 0, "undeclared vault sits in bucket 0");
     }
 
     /// @notice THE asymmetry that makes the ledger a ledger. A profitable exit

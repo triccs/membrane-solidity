@@ -9,6 +9,13 @@ stamped below. Every mechanism here is a PROPOSAL pinned to the existing
 chassis; nothing in this memo is applied. The in-flight bad-debt-waterfall WIP
 was checkpointed in `fb3f663` and is NOT touched by this memo.
 
+**Superseded rate policy (2026-09-08):** owner rulings T1/T2 replaced this
+memo's trailing-payment rank and lowest-bucket discovery proposal. Current code
+uses canonical declared APR, exact `(declaredRate,address)` order, and the
+weighted cheapest 9% of exposed tracked AUM. The 30-day payment ring is deleted;
+`recordPayment` is cumulative observability only. Historical rows below remain
+as design provenance and are not current behavior.
+
 ## Verdict
 
 **Feasible on the existing chassis: YES, substantially** — ~70% of the vault

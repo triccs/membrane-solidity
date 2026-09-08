@@ -20,8 +20,9 @@ aggregated CDT transfer replenishes the Transmuter reserve, as required by T17.
 It does not increase `undistributedFees` or tranche claims, and is not credited
 to the curator's rate or discovery weight.
 
-At this stage `queueRate` is `realizedRate`. The APR stage must change both
-queue ranking and φ to the same replacement key in one change.
+This paragraph records the completed φ checkpoint. The APR/depth stage below
+subsequently changed `queueRate`, queue ordering, and φ to the same canonical
+`declaredRate` key.
 
 ### Verification, 2026-09-08
 
@@ -72,8 +73,25 @@ Rule factory 2,194-byte runtime / 26,393-byte initcode.
 
 ## APR/depth stage
 
-Pending after the φ checkpoint. The recovered draft needs tracked-AUM
-integration, accrual checkpoints before APR/capital changes, and a shared queue
-and φ key. The owner has been asked whether unused APR allowance carries across
-positive-gain settlements; the recovered T4 ruling does not settle that case.
-Zero-gain calls must not erase elapsed allowance, including arrears-only calls.
+The registry now orders each bounded bucket exactly by `(declaredRate,address)`;
+both the redemption queue and φ read that declared APR key. The avoidance rate
+is the floor-rounded, tracked-AUM-weighted average over the cheapest 9% of
+redemption-exposed AUM, including a partial final vault. Divmod accumulation
+retains multiplication remainders, and an inconsistent or zero fill holds the
+last valid avoidance rate.
+
+Each vault has a time-segmented APR allowance. The registry checkpoints before
+declared-rate and tracked-AUM changes with denominator `1e18 * 365 days`, carries
+the exact division remainder, and saturates at `uint256.max` without evaluating
+an overflowing intermediate. A permissionless settlement checkpoints before
+testing gain or arrears, so zero-gain and arrears-only calls preserve the elapsed
+allowance horizon. `VaultLens.pendingProtocolPayment` displays arrears plus the
+lesser of current gain and the live accrued allowance.
+
+Owner ruling 2026-09-08: unused allowance carries forward after a positive-gain
+settlement. Settlement consumes exactly `min(checkpointed allowance, gain)` when
+that gain is recognized, before gathering liquidity. Any unfunded part becomes
+`owedProtocol`, so the same allowance cannot be charged twice. The exact
+division remainder is unchanged. Zero-gain and arrears-only calls consume no
+allowance, and an outer transaction revert rolls consumption back atomically.
+The lens uses the same arrears-plus-capped-gain expression as execution.

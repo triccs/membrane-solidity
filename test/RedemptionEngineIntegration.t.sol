@@ -303,6 +303,7 @@ contract RedemptionEngineIntegrationTest is Test {
     function _recordRealPayment(uint256 yieldAmount, uint256 rateWad) internal {
         vm.prank(address(vault));
         registry.declareRate(address(vault), rateWad);
+        skip(365 days); // accrue a real allowance segment before recognizing gain
 
         // Donate yield into the venue so totalAssets rises above the baseline.
         usdc.mint(address(this), yieldAmount);
@@ -341,9 +342,10 @@ contract RedemptionEngineIntegrationTest is Test {
         // anywhere.
         assertEq(registry.trackedAum(address(vault)), 1_000e18, "principal credited on allocation");
 
-        // Land the vault in a real (nonzero) realized-payment bucket.
+        // Land the vault in a real (nonzero) declared-APR bucket and record
+        // the actual payment independently for observability.
         _recordRealPayment(200e18, 1e17 /*10%*/);
-        assertGt(registry.trailingPayments(address(vault)), 0, "payment recorded");
+        assertGt(registry.totalPayments(address(vault)), 0, "payment recorded");
         assertGt(registry.bucketOf(address(vault)), 0, "vault sits in a nonzero bucket");
         // Refresh the settled bucket membership the walk reads.
         registry.pokeRank(address(vault));
@@ -549,6 +551,7 @@ contract RedemptionEngineIntegrationTest is Test {
         //     express, because the mark WAS the reported number.
         vm.prank(address(vault));
         registry.declareRate(address(vault), 1e17 /*10%*/);
+        skip(365 days); // allowance accrues on tracked principal, not the later mark
         usdc.mint(address(this), 200e18);
         usdc.approve(address(venue), 200e18);
         venue.accrueYield(200e18);

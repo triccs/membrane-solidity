@@ -5,6 +5,11 @@
 **Status:** 🔴 **NOT RATIFIED** — analysis only. No code changed. Every design
 option below is presented for an owner ruling, not adopted.
 
+**Superseded input (2026-09-08):** the trailing-payment ring and its decay path
+analyzed below were deleted by owner ruling T1. Queue/φ rank now uses declared
+APR, and avoidance is the weighted cheapest 9% of exposed tracked AUM. The old
+wave path remains below as historical threat-model evidence, not current code.
+
 ---
 
 ## 0. The question

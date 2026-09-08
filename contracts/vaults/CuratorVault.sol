@@ -17,18 +17,6 @@ import {ICarryCoverage} from "../interfaces/ICarryCoverage.sol";
 import {IDeployableVenue} from "../interfaces/IDeployableVenue.sol";
 import {MembraneConstants} from "../lib/Constants.sol";
 
-/// @dev Local extension seam: the vault needs the registry's *declared*
-///      payment rate (WAD) to compute `settleProtocolPayment`. The committed
-///      `ICuratorRegistry` exposes the `declareRate` setter and the trailing
-///      `realizedRate` view, but NOT a getter for the current declared rate.
-///      We read it through this minimal local interface so this module stays
-///      self-contained (M1 owns `ICuratorRegistry`; this file must not edit
-///      it). The M1 CuratorRegistry is expected to expose `declaredRate` —
-///      SEAM ASSUMPTION, flagged in the module report.
-interface ICuratorRegistryDeclaredRate {
-    function declaredRate(address vault) external view returns (uint256 rateWad);
-}
-
 interface ICuratorAllocatorBurn {
     function onSharesBurned(address user, uint256 shares, uint256 actualValue)
         external
@@ -318,7 +306,7 @@ contract CuratorVault is
     /// @notice R11 arrears ledger, deposit-asset units. The protocol leg of a
     ///         settle is gathered from INSTANT liquidity only; under
     ///         engineered illiquidity the gathered amount can fall short of
-    ///         the intended `declaredRate x gain`. Before R11 the shortfall
+    ///         the intended protocol payment. Before R11 the shortfall
     ///         was silently forgiven — `lastSettledAssets` advanced to
     ///         `totalAssets()` unconditionally, so the unpaid remainder was
     ///         never chargeable again and a curator-depositor could dodge the
@@ -862,8 +850,8 @@ contract CuratorVault is
     // Protocol payment (HP-30/34/38c)
     // =================================================================
 
-    /// @notice PERMISSIONLESS. Realize gains since the last snapshot and pay
-    ///         `declaredRate × realizedGain` to the RevenueDistributor, then
+    /// @notice PERMISSIONLESS. Checkpoint the time-segmented APR allowance,
+    ///         realize gains since the last snapshot, pay the protocol leg, then
     ///         `registry.recordPayment`. No-op (returns 0) on zero/negative
     ///         gain (zeroFloorSub: no charge on loss; losses still liquidate).
     ///
@@ -879,23 +867,28 @@ contract CuratorVault is
     ///           non-CDT asset takes a reduced realized margin (moving it up the
     ///           redemption queue). No try/catch: if the transmuter genuinely
     ///           cannot convert, this PERMISSIONLESS settle simply reverts and
-    ///           is retried later; meanwhile the vault's realizedRate decays via
-    ///           the trailing-30d window (redeemed first — the intended teeth).
+    ///           is retried later; declared APR remains the queue rank key.
     ///         Returns the CDT actually recorded.
     function settleProtocolPayment() external nonReentrant returns (uint256 paidCdt) {
         _applyPendingCuratorFee();
+        // Close the elapsed APR segment even when this settlement has no gain.
+        uint256 allowance = registry.checkpointAprAllowance(address(this));
         uint256 ta = totalAssets();
         uint256 gain = _zeroFloorSub(ta, lastSettledAssets);
         // R11: arrears from earlier partial-liquidity settles keep this crank
         // live even on a zero-gain window — the obligation was already
         // recognized then, so collecting it later is restitution, not a new
-        // charge. Gains-only posture is untouched: `windowPay` below is still
-        // driven purely by `gain`.
+        // charge. Gains-only posture is untouched: `windowPay` below is capped
+        // by `gain`.
         uint256 arrears = owedProtocol;
         if (gain == 0 && arrears == 0) return 0;
 
-        uint256 rate = ICuratorRegistryDeclaredRate(address(registry)).declaredRate(address(this));
-        uint256 windowPay = gain.mulDiv(rate, WAD);
+        // Owner ruling 2026-09-08: unused allowance carries forward. Consume
+        // the full recognized protocol leg now, before liquidity gathering;
+        // any unpaid portion becomes owedProtocol and cannot be charged twice.
+        // A downstream revert rolls this registry write back atomically.
+        uint256 windowPay = allowance < gain ? allowance : gain;
+        if (windowPay != 0) registry.consumeAprAllowance(address(this), windowPay);
         // HP-2 three-way split (docs/CARRY-SPINE-DESIGN.md §3): the curator's
         // declared cut of the SAME realized gain, capped so protocol + curator
         // never exceed it. The residual stays in the vault backing share price
