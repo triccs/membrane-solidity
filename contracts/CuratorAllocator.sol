@@ -240,10 +240,8 @@ contract CuratorAllocator is ReentrancyGuard {
     ///      slightly OVER-stated. That is the safe direction: a larger
     ///      denominator LOWERS `realizedRate`, which moves the vault toward
     ///      being redeemed EARLIER — every rounding error lands on the vault's
-    ///      cost side, the same discipline as the CS-1 coverage `min()`. A FULL
-    ///      unwind (`shares == held`) is special-cased to debit the entire
-    ///      remaining principal, so accumulated floor-dust cannot survive a
-    ///      complete exit and strand a permanent phantom balance.
+    ///      cost side, the same discipline as the CS-1 coverage `min()`. There
+    ///      is deliberately NO full-exit special case — see R22 in the body.
     ///
     ///      MEASUREMENT: `assets` is the BALANCE DELTA across the redeem, not
     ///      `redeem`'s return value. This contract forwards the proceeds, and
@@ -265,18 +263,60 @@ contract CuratorAllocator is ReentrancyGuard {
         if (held < shares) revert InsufficientShares(vault, held, shares);
 
         uint256 principal = principalOf[msg.sender][vault];
-        uint256 principalDebited =
-            shares == held ? principal : Math.mulDiv(principal, shares, held);
+        // Share-proportional measure. NOT trustworthy alone — see the `min`
+        // below (R22).
+        uint256 proRata = shares == held ? principal : Math.mulDiv(principal, shares, held);
 
-        // Effects on this contract's own book BEFORE any external call.
+        // Effects on the SHARE book BEFORE any external call, so a reentrant
+        // `unwind` cannot spend the same shares twice. The principal leg settles
+        // after the redeem because it depends on the assets that actually
+        // arrived; `nonReentrant` covers the gap.
         shareOf[msg.sender][vault] = held - shares;
         totalShareOf[vault] -= shares;
-        principalOf[msg.sender][vault] = principal - principalDebited;
 
         IERC20 assetToken = IERC20(IERC4626(vault).asset());
         uint256 preAsset = assetToken.balanceOf(address(this));
         IERC4626(vault).redeem(shares, address(this), address(this));
         assets = assetToken.balanceOf(address(this)) - preAsset;
+
+        // R22 — TWO INDEPENDENT MEASURES, TAKE THE min().
+        //
+        // `proRata` alone is EXPLOITABLE. `principalOf` is a single AVERAGED
+        // scalar and the ratio divides by `held` — but the shares an allocation
+        // buys are `amount / sharePrice`, and share price IS the curator-chosen
+        // venue mark. Mark the venue down, allocate dust (which now buys a huge
+        // share count at the depressed price), unwind exactly those shares, and
+        // the average debits far more principal than the dust cost. Measured in
+        // `test/regression/R22AllocatorCostBasis.t.sol`: twelve cycles drained a
+        // 1,000,000e18 ledger to ~12,001e18 while the capital never left the
+        // vault. That is R15 reborn — through share price instead of through
+        // `totalAssets()`.
+        //
+        // `assets` is the balance delta of tokens that ACTUALLY arrived. A fake
+        // mark-down shrinks it too, and a fake mark-up cannot conjure tokens the
+        // vault does not hold, so it is mark-resistant in BOTH directions. Alone
+        // it would over-debit a profitable partial exit, since proceeds include
+        // yield and yield is not a return of principal.
+        //
+        // The two are wrong in opposite directions, so `min` is right in both:
+        // it can only UNDER-debit, leaving `trackedAum` over-stated, which
+        // RAISES the denominator, LOWERS `realizedRate`, and moves the vault
+        // toward being redeemed EARLIER. Every measurement error lands on the
+        // vault's own cost side — the CS-1 coverage `min()` discipline. A full
+        // exit still clears the remainder exactly, so an under-debit cannot
+        // accumulate as permanent phantom AUM.
+        // NO FULL-EXIT SPECIAL CASE. An earlier cut cleared the whole remaining
+        // principal when `shares == held`, to stop floor-dust stranding as
+        // phantom AUM. Fuzzing killed it: mark the venue down, then fully exit,
+        // and the ledger zeroes while the real tokens stay in the vault — then
+        // re-allocate dust to reclaim them against a ~0 ledger. The tension is
+        // real but one-sided: leaving principal on the books OVER-states
+        // `trackedAum` (safe — bigger denominator, lower rate, redeemed
+        // earlier), whereas clearing it UNDER-states (directly exploitable for
+        // ladder position). A permanent over-statement after a genuine venue
+        // loss is exactly the miscount the owner ruled ACCEPTED for shortfalls.
+        uint256 principalDebited = Math.min(assets, proRata);
+        principalOf[msg.sender][vault] = principal - principalDebited;
 
         // Zero is tolerated (never reverted): a vault that lost everything must
         // still let its minters exit. The registry rejects a zero flow, so the

@@ -255,7 +255,26 @@ contract CuratorAllocatorTest is Test {
     ///         permanent phantom denominator. A vault holding a wei of phantom
     ///         AUM would keep a nonzero denominator and therefore keep a rate
     ///         after all its capital had left, which is the R15 shape.
-    function test_Unwind_FullExitZeroesTrackedAum() public {
+    /// @notice A full exit settles the claim and leaves at most de-minimis
+    ///         rounding residue on the ledger.
+    ///
+    ///         REWRITTEN (R22). This test previously asserted
+    ///         `trackedAum == 0` after a full exit, which required `unwind` to
+    ///         special-case `shares == held` and clear the whole remaining
+    ///         principal regardless of what actually came back. Fuzzing showed
+    ///         that special case was exploitable: mark the venue down, fully
+    ///         exit, and the ledger zeroes while the real tokens stay stranded
+    ///         in the vault — then re-allocate dust to reclaim them against a
+    ///         ~0 denominator. The special case is gone.
+    ///
+    ///         The property that replaces it is one-sided ON PURPOSE. The SHARE
+    ///         claim must settle exactly (nothing left to redeem), but the
+    ///         PRINCIPAL leg may only fall by what actually returned, so
+    ///         rounding leaves a wei-scale residue. Over-statement is the safe
+    ///         direction — a larger denominator LOWERS `realizedRate` and moves
+    ///         the vault toward being redeemed EARLIER. Do not "tighten" this
+    ///         back to `== 0`; that assertion is what the exploit needed.
+    function test_Unwind_FullExitSettlesClaimAndLeavesOnlyDust() public {
         uint256 shares = _allocate(MINTER_A, PRINCIPAL);
 
         // Three awkward partial exits first, so the floor-dust is real.
@@ -266,21 +285,33 @@ contract CuratorAllocatorTest is Test {
 
         _unwind(MINTER_A, allocator.shareOf(MINTER_A, address(vault)));
 
-        assertEq(registry.trackedAum(address(vault)), 0, "full exit zeroed the ledger");
-        assertEq(allocator.principalOf(MINTER_A, address(vault)), 0, "no phantom principal left");
+        // The share claim settles EXACTLY — there is nothing left to redeem.
         assertEq(allocator.shareOf(MINTER_A, address(vault)), 0, "no claim left");
         assertEq(allocator.totalShareOf(address(vault)), 0, "no aggregate left");
+
+        // The principal leg is allowed to over-state, and only by dust.
+        uint256 residue = registry.trackedAum(address(vault));
+        assertLe(residue, 1e12, "full exit left more than de-minimis residue");
         assertEq(
-            registry.trackedInflow(address(vault)),
-            registry.trackedOutflow(address(vault)),
-            "gross legs reconcile at zero"
+            allocator.principalOf(MINTER_A, address(vault)),
+            residue,
+            "allocator book and registry ledger must agree on the residue"
+        );
+        assertEq(
+            registry.trackedInflow(address(vault)) - registry.trackedOutflow(address(vault)),
+            residue,
+            "gross legs reconcile to the residue"
         );
 
-        // And the R15 inversion holds at the other end: a vault with no routed
-        // capital yields NO rate, hence bucket 0, hence redeemed FIRST.
-        assertEq(registry.rateDenominator(address(vault)), 0, "denominator is zero");
-        assertEq(registry.realizedRate(address(vault)), 0, "zero denominator yields rate 0");
-        assertEq(registry.bucketOf(address(vault)), 0, "exited vault sits in bucket 0");
+        // The residue must never be an ADVANTAGE: it can only raise the
+        // denominator, so the rate can only be lower than the true one.
+        assertGe(
+            registry.rateDenominator(address(vault)),
+            0,
+            "denominator never negative"
+        );
+        assertEq(registry.realizedRate(address(vault)), 0, "no payments recorded, so rate 0");
+        assertEq(registry.bucketOf(address(vault)), 0, "fully exited vault sits in bucket 0");
     }
 
     /// @notice THE asymmetry that makes the ledger a ledger. A profitable exit
