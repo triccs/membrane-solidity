@@ -38,18 +38,16 @@ library MembraneConstants {
     /// @dev    `quint/lib/access_control.qnt:53` MAX_REVDIST_PERCENTAGE.
     uint256 internal constant MAX_REVDIST_PERCENTAGE = 5e17;
 
-    /// @notice 100% — manager-fee ceiling on Disco managed deposits.
+    /// @notice 100% — management-fee ceiling (Quint baseline was 25%).
     /// @dev    Quint reference: `quint/lib/access_control.qnt:54`
-    ///         MAX_MAX_MGT_FEE. The Quint baseline used 25% (Cosmos
-    ///         spec); the Solidity port raises this to 100% because
-    ///         `LtvDisco.requestManagerFeeChange` already enforces a
-    ///         DECREASE-INSTANT / INCREASE-TIMELOCKED discipline at the
-    ///         per-manager level
-    ///         (`config.managerFeeChangePeriod` + execution window).
-    ///         Depositors who object to a pending fee increase have
-    ///         the full notice window to withdraw before it takes
-    ///         effect. The fee cannot be raised by surprise, so the
-    ///         global ceiling does not need to be tight.
+    ///         MAX_MAX_MGT_FEE. Retained as the validation bound for the
+    ///         now-INERT `maxManagementFee` / `max_management_fee` config
+    ///         fields on LtvDisco / Transmuter: the per-user manager-fee
+    ///         machinery those fields once capped is DELETED
+    ///         (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 —
+    ///         management moved to wrapper-vault families). The constant and
+    ///         the config fields survive so the config schema and its
+    ///         floor/ceiling validation stay stable.
     uint256 internal constant MAX_MAX_MGT_FEE = 1e18;
 
     /// @notice 10% — CDP liquidation-fee ceiling.

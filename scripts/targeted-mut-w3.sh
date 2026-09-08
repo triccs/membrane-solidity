@@ -9,7 +9,7 @@
 #     + cancelClaim / _assertSolvent
 #   - CuratorRegistry._refreshAvoidanceRate (3% de-minimis floor, lowest-
 #     qualifying-bucket scan) + slash
-#   - CuratorVault.serveRedemption (USDC-serve + cdtKeep G2 sizing) + _checkHeldLedgers
+#   - VenueVault.serveRedemption (USDC-serve + cdtKeep G2 sizing) + _checkHeldLedgers
 #
 # A mutant is KILLED iff the suite goes RED. Survivors are triaged in
 # docs/W3-MUTATION-REPORT.md.
@@ -19,7 +19,7 @@ cd "$(dirname "$0")/.."
 
 RE=contracts/RedemptionEngine.sol
 CR=contracts/CuratorRegistry.sol
-CV=contracts/vaults/CuratorVault.sol
+CV=contracts/vaults/VenueVault.sol
 
 BK=/private/tmp/claude-501/-Users-EBmic-membrane-solidity/18985d32-a74f-4600-b3c5-5443c1f1e0b9/scratchpad/w3mut
 mkdir -p "$BK"
@@ -54,7 +54,7 @@ run_mut () {
 
 REGLOB='test/RedemptionEngine*.t.sol'
 CRGLOB='test/CuratorRegistry.t.sol'
-CVGLOB='test/CuratorVault.t.sol'
+CVGLOB='test/VenueVault.t.sol'
 
 echo "===== RedemptionEngine._walk / cancelClaim / _assertSolvent ====="
 run_mut RE01_g2_leak            "$RE" "$REGLOB" 'remaining -= got;' 'remaining -= take;'
@@ -81,7 +81,7 @@ run_mut CR07_slash_cap_aor      "$CR" "$CRGLOB" 'uint256 cap = bond / SLASH_DIVI
 run_mut CR08_slash_cap_ror      "$CR" "$CRGLOB" 'slashed = failedAmount > cap ? cap : failedAmount;' 'slashed = failedAmount < cap ? cap : failedAmount;'
 run_mut CR09_slash_debit_aor    "$CR" "$CRGLOB" 'bondOf[vault] = bond - slashed;' 'bondOf[vault] = bond + slashed;'
 
-echo "===== CuratorVault.serveRedemption / _checkHeldLedgers ====="
+echo "===== VenueVault.serveRedemption / _checkHeldLedgers ====="
 run_mut CV01_cdtkeep_g2         "$CV" "$CVGLOB" 'uint256 cdtKeep = usdcServed < cdtIn ? usdcServed : cdtIn;' 'uint256 cdtKeep = usdcServed > cdtIn ? usdcServed : cdtIn;'
 run_mut CV02_asset_eq           "$CV" "$CVGLOB" '// G9: deliver USDC.
         if (asset() == usdc) {' '// G9: deliver USDC.

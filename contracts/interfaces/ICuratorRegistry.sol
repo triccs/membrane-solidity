@@ -46,10 +46,24 @@ interface ICuratorRegistry {
 
     // ---------------- payment ranking ----------------
 
-    /// @notice Record a settled protocol payment (CDT already transferred to
-    ///         the RevenueDistributor by the vault's settleProtocolPayment).
-    ///         Auth: listed vaults only, for themselves.
+    /// @notice Record the primary factory template's already-transferred CDT.
+    ///         Auth: listed primary-factory vault, for itself. Extra templates
+    ///         must use the atomic pull-based settlePayment path below.
     function recordPayment(address vault, uint256 cdtAmount) external;
+
+    /// @notice Settle a protocol payment atomically: the registry PULLS
+    ///         `cdtAmount` CDT from the calling vault (which must approve
+    ///         first) to the RevenueDistributor, attributes it, and records
+    ///         the ranking entry for exactly what moved (owner ruling
+    ///         2026-08-19: payments are reported automatically as revenue
+    ///         gets distributed, never claimed). Auth: listed vaults, for
+    ///         themselves.
+    function settlePayment(uint256 cdtAmount) external;
+
+    /// @notice PointsSystem address (zero until wired) — listed vaults read
+    ///         this to award their curator's settled fee as
+    ///         RiskManager-class emission weight.
+    function pointsSystem() external view returns (address);
 
     /// @notice Declare/update the vault's payment %. Reverts if the last
     ///         change is younger than the 7-day gate (HP-5).
@@ -84,6 +98,19 @@ interface ICuratorRegistry {
     ///         AND failure) is established by the caller's context — the
     ///         engine only reaches a vault via the ascending bucket walk.
     function slash(address vault, uint256 failedAmount) external returns (uint256 slashed);
+
+    /// @notice Slash `vault`'s bond PRO-RATA to a realized allocation loss
+    ///         (`lossRatioWad` = realized principal loss ÷ managed TVL, WAD,
+    ///         clamped to 1e18): `slashed = bond × lossRatioWad`. Auth: the
+    ///         listed vault ITSELF (`msg.sender == vault`) — the same trust
+    ///         root as `settlePayment`/`beginUnbond`. Slashed CDT follows the
+    ///         same RevenueDistributor destination as `slash`, and the
+    ///         reputation clock resets. The S3 interchangeability bridge (owner
+    ///         ruling 2026-08-26): bond counts toward curator skin ONLY because
+    ///         it bleeds on allocation loss exactly like own-share capital. The
+    ///         calling vault reports its own curator's loss to PointsSystem in
+    ///         the same tx, so this does NOT re-report.
+    function slashOnLoss(address vault, uint256 lossRatioWad) external returns (uint256 slashed);
 
     // ---------------- views ----------------
 

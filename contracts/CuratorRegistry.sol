@@ -53,6 +53,37 @@ interface IVaultAsset {
     function asset() external view returns (address);
 }
 
+/// @title  IVaultRedemptionCapable
+/// @notice OPTIONAL self-classification probe (S5 multi-template): a template
+///         whose deposit asset is neither CDT nor USD-side capital (e.g. the
+///         MBRN-denominated `DiscoVault`) declares itself redemption-INCAPABLE
+///         so the engine's bucket walk skips it instead of slashing a vault
+///         that has no USDC to serve. Safe to trust: listings are factory-
+///         gated to audited templates that hard-code the truthful answer;
+///         vaults without the probe fall back to the `asset() != cdt` rule.
+interface IVaultRedemptionCapable {
+    function redemptionCapable() external view returns (bool);
+}
+
+/// @title  IVaultCurator
+/// @notice Minimal read of a listed vault's curator role, used ONLY to resolve
+///         the reported-loss subject when a slash path fires
+///         `points.reportCuratorLoss`. Probed defensively (try/catch): a
+///         non-standard listed vault that does not expose `curator()` simply
+///         skips the points report — the bond slash itself never depends on it.
+interface IVaultCurator {
+    function curator() external view returns (address);
+}
+
+/// @title  IPointsLossReport
+/// @notice The PointsSystem loss hook. Wired so the registry's slash paths can
+///         forfeit a curator's unvested RiskManager weight (L2) and feed the
+///         L3 loss score. PointsSystem accepts the registry as a caller (the
+///         auth trust root itself), alongside listed vaults.
+interface IPointsLossReport {
+    function reportCuratorLoss(address curator, uint256 lossRatioWad) external;
+}
+
 /// @title  CuratorRegistry
 /// @notice Curator-layer M1 (docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md): listing,
 ///         bonds + AUM caps, the realized-payment ranking ledger with 0.5%
@@ -135,6 +166,10 @@ contract CuratorRegistry is
     ///         discovered from the lowest 0.5% bucket (HP-35b) or held-last.
     uint256 public constant GENESIS_AVOIDANCE_RATE_WAD = 1e16;
 
+    /// @notice Bound on the approved extra-factory set (S5 multi-factory) —
+    ///         `list()` walks it once per listing.
+    uint256 public constant MAX_EXTRA_FACTORIES = 8;
+
     /// @notice De-minimis floor for the avoidance-rate discovery set (HP-35 /
     ///         G4): a member must hold at least this fraction of TOTAL
     ///         redemption-exposed AUM to help set the borrower rate, so a dust
@@ -163,10 +198,27 @@ contract CuratorRegistry is
     address public revenueDistributor;
     /// @notice DeploymentVaultFactory — `list()` gate. Required.
     address public vaultFactory;
+
+    /// @notice Additional approved template factories (S5 multi-factory,
+    ///         doc §6): the wrapped-family templates each ship their own
+    ///         CREATE2 factory (`RuleVaultFactory` is 140 B from EIP-170 and
+    ///         cannot absorb another embedded init code), so `list()` accepts
+    ///         a vault recognized by the primary `vaultFactory` OR any factory
+    ///         approved here. Launch-window wiring (`onlyOwner`, add-only) —
+    ///         renounce freezes the set, matching the house SET-ONCE
+    ///         semantics of `vaultFactory` itself.
+    mapping(address => bool) public approvedFactory;
+    address[] public extraFactories;
     /// @notice Redemption engine (W3) — the SOLE slasher. May be zero until W3
     ///         ships; while zero, `slash` reverts `NotRedemptionEngine`
     ///         (never a silent no-op).
     address public redemptionEngine;
+
+    /// @notice PointsSystem — listed vaults read this to award their
+    ///         curator's settled fee as RiskManager-class emission weight
+    ///         (owner ruling 2026-08-19). May be zero (points unwired);
+    ///         vaults treat zero as skip-the-award.
+    address public pointsSystem;
 
     /// @notice The bytes32 collateral denom that slashed-bond CDT is attributed
     ///         under at the RevenueDistributor. Configured EXPLICITLY (owner
@@ -281,6 +333,8 @@ contract CuratorRegistry is
 
     error NotFactoryVault(address vault);
     error AlreadyListed(address vault);
+    error FactoryAlreadyApproved(address factory);
+    error TooManyFactories();
     error NotListedError(address vault);
     error NotVault(address caller, address vault);
     error ZeroAmount();
@@ -310,8 +364,14 @@ contract CuratorRegistry is
     event AumReported(address indexed vault, uint256 aum);
     event BucketChanged(address indexed vault, uint256 previous, uint256 current);
     event Slashed(address indexed vault, uint256 failedAmount, uint256 slashed, uint256 newBond);
+    /// @notice A pro-rata allocation-loss slash (`slashOnLoss`), distinct from
+    ///         the redemption-incident `slash`.
+    event SlashedOnLoss(address indexed vault, uint256 lossRatioWad, uint256 slashed, uint256 newBond);
     /// @notice The served-asset denom used to attribute slash revenue changed.
     event ServedAssetDenomSet(bytes32 denom);
+    event PointsSystemSet(address pointsSystem);
+    event FactoryApproved(address factory);
+    event PaymentRevenueUnattributed(address indexed vault, uint256 amount);
     /// @notice A slash could not attribute its CDT because `servedAssetDenom`
     ///         was unset: the CDT was transferred to the RevenueDistributor but
     ///         NOT recorded, so it sits there unattributed until the denom is
@@ -375,21 +435,63 @@ contract CuratorRegistry is
     ///         alongside `initialize` at deploy time; post-renounce, governance
     ///         adjusts it through the "curator.served_asset_denom" timelock
     ///         field. Not gated on `_initialized`.
+    /// @notice Owner wires the PointsSystem address (SET-ONCE, house sink
+    ///         pattern). Launch wiring only.
+    function setPointsSystem(address pointsSystem_) external onlyOwner {
+        if (pointsSystem != address(0)) revert AlreadyInitialized();
+        if (pointsSystem_ == address(0)) revert ZeroAddress();
+        pointsSystem = pointsSystem_;
+        emit PointsSystemSet(pointsSystem_);
+    }
+
     function setServedAssetDenom(bytes32 denom) external onlyOwner {
         servedAssetDenom = denom;
         emit ServedAssetDenomSet(denom);
+    }
+
+    /// @notice Approve an additional template factory for `list()` (S5
+    ///         multi-factory). Launch-window wiring, mirroring
+    ///         `setPointsSystem`: `onlyOwner`, add-only (no removal), bounded
+    ///         so `list()`'s recognition walk stays O(few). Post-renounce the
+    ///         factory set is frozen — intended (house renounce-freezes
+    ///         semantics).
+    function addFactory(address factory_) external onlyOwner {
+        if (factory_ == address(0)) revert ZeroAddress();
+        if (approvedFactory[factory_] || factory_ == vaultFactory) {
+            revert FactoryAlreadyApproved(factory_);
+        }
+        if (extraFactories.length >= MAX_EXTRA_FACTORIES) revert TooManyFactories();
+        approvedFactory[factory_] = true;
+        extraFactories.push(factory_);
+        emit FactoryApproved(factory_);
+    }
+
+    function extraFactoriesLength() external view returns (uint256) {
+        return extraFactories.length;
     }
 
     // =================================================================
     // Listing + bond
     // =================================================================
 
+    /// @dev A vault is listable when the primary `vaultFactory` OR any
+    ///      approved extra factory (S5 multi-factory) recognizes it. Bounded
+    ///      walk (`MAX_EXTRA_FACTORIES`).
+    function _factoryRecognized(address vault) internal view returns (bool) {
+        if (IFactoryView(vaultFactory).isFactoryVault(vault)) return true;
+        uint256 n = extraFactories.length;
+        for (uint256 i = 0; i < n; i++) {
+            if (IFactoryView(extraFactories[i]).isFactoryVault(vault)) return true;
+        }
+        return false;
+    }
+
     /// @inheritdoc ICuratorRegistry
     /// @dev Permissionless, but `vault` must be a factory-recognized instance
     ///      and not already listed. Grants the bond-free base cap and starts
     ///      the reputation clock.
     function list(address vault) external whenInitialized nonReentrant {
-        if (!IFactoryView(vaultFactory).isFactoryVault(vault)) revert NotFactoryVault(vault);
+        if (!_factoryRecognized(vault)) revert NotFactoryVault(vault);
         if (isListed[vault]) revert AlreadyListed(vault);
 
         isListed[vault] = true;
@@ -505,15 +607,50 @@ contract CuratorRegistry is
     // Payment ranking
     // =================================================================
 
-    /// @inheritdoc ICuratorRegistry
-    /// @dev Auth: the vault records its OWN settled payments
-    ///      (`msg.sender == vault && isListed`). Pure bookkeeping — the CDT was
-    ///      already transferred to the RevenueDistributor by the vault's
-    ///      `settleProtocolPayment`. Refreshes the vault's bucket.
+    /// @notice Compatibility for the primary factory's CuratorVault template.
+    /// @dev The vault transferred CDT to revenueDistributor immediately before
+    ///      this call. Extra points templates use settlePayment instead. Never
+    ///      pull or attribute the same payment twice (owner-approved coexistence,
+    ///      2026-09-08).
     function recordPayment(address vault, uint256 cdtAmount) external {
         if (msg.sender != vault || !isListed[vault]) revert NotVault(msg.sender, vault);
+        if (!IFactoryView(vaultFactory).isFactoryVault(vault)) revert NotFactoryVault(vault);
+        if (cdtAmount == 0) revert ZeroAmount();
+        _recordPayment(vault, cdtAmount);
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    /// @dev Owner ruling 2026-08-19: "recordPayment can not be self-reported,
+    ///      it should be reported automatically as revenue gets distributed."
+    ///      This is the replacement: the registry PULLS the CDT from the
+    ///      calling vault straight to the RevenueDistributor and records
+    ///      exactly what moved — the transfer and the ranking entry are one
+    ///      atomic action, so a vault can no longer claim a payment it did
+    ///      not make. The primary factory retains its immutable legacy
+    ///      transfer-then-record path; extra templates cannot call that path. Attribution mirrors `slash`: recorded as revenue under
+    ///      `servedAssetDenom` when configured (closing the previously
+    ///      unattributed-settlement gap), emitted as unattributed otherwise.
+    ///      Auth: any listed vault; the vault must have approved the
+    ///      registry for `cdtAmount` beforehand.
+    function settlePayment(uint256 cdtAmount) external {
+        address vault = msg.sender;
+        if (!isListed[vault]) revert NotVault(vault, vault);
         if (cdtAmount == 0) revert ZeroAmount();
 
+        cdt.safeTransferFrom(vault, revenueDistributor, cdtAmount);
+        bytes32 denom = servedAssetDenom;
+        if (denom != bytes32(0)) {
+            IRevDistRevenueRouter(revenueDistributor).recordRevenue(denom, cdtAmount);
+        } else {
+            emit PaymentRevenueUnattributed(vault, cdtAmount);
+        }
+
+        _recordPayment(vault, cdtAmount);
+    }
+
+    /// @dev Ranking-ledger write shared by atomic `settlePayment` and the primary
+    ///      factory compatibility `recordPayment` path. Trailing-30d slot ring + bucket refresh.
+    function _recordPayment(address vault, uint256 cdtAmount) internal {
         uint256 day = block.timestamp / SLOT_DURATION_S;
         uint256 idx = day % PAYMENT_SLOTS;
         if (_slotDay[vault][idx] != day) {
@@ -691,9 +828,77 @@ contract CuratorRegistry is
         // Reset the reputation clock (HP-29: any slash resets the ramp).
         lastRampReset[vault] = uint64(block.timestamp);
 
+        // A redemption-incident slash is a forfeiture SIGNAL: forfeit the
+        // curator's unvested RiskManager points (L2). A redemption failure is
+        // misconduct, not a measured principal loss, so the L3 loss score is
+        // fed lossRatio 0 (pure forfeiture, per PointsSystem's slash-signal
+        // contract). Best-effort: the points hook must never brick a slash.
+        _reportLossToPoints(vault, 0);
+
         _assertVaultBounds(vault);
         emit Slashed(vault, failedAmount, slashed, bondOf[vault]);
         _checkInvariants();
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    /// @dev The S3 allocation-loss bridge (owner ruling 2026-08-26): the
+    ///      listed vault reports a realized settle-loss and its bond is slashed
+    ///      PRO-RATA to `lossRatioWad`, so bonded capital bleeds on allocation
+    ///      losses exactly as own-share capital does — the precondition that
+    ///      lets the bond count toward curator skin. Slashed CDT follows the
+    ///      same RevenueDistributor path as `slash`; the reputation clock
+    ///      resets. Does NOT itself call `points.reportCuratorLoss`: the vault
+    ///      reports its own curator's loss in the same tx (auth as a listed
+    ///      vault), so re-reporting here would double-forfeit.
+    function slashOnLoss(address vault, uint256 lossRatioWad)
+        external
+        nonReentrant
+        returns (uint256 slashed)
+    {
+        if (msg.sender != vault) revert NotVault(msg.sender, vault);
+        if (!isListed[vault]) revert NotListedError(vault);
+
+        uint256 bond = bondOf[vault];
+        uint256 ratio = lossRatioWad > MembraneConstants.DECIMAL_FRACTIONAL
+            ? MembraneConstants.DECIMAL_FRACTIONAL
+            : lossRatioWad;
+        slashed = MembraneMath.mulRatio(bond, ratio, MembraneConstants.DECIMAL_FRACTIONAL);
+
+        if (slashed > 0) {
+            bondOf[vault] = bond - slashed;
+            totalBonded -= slashed;
+            cdt.safeTransfer(revenueDistributor, slashed);
+            bytes32 denom = servedAssetDenom;
+            if (denom != bytes32(0)) {
+                IRevDistRevenueRouter(revenueDistributor).recordRevenue(denom, slashed);
+            } else {
+                emit SlashRevenueUnattributed(vault, slashed);
+            }
+        }
+
+        // Any slash resets the reputation clock (HP-29).
+        lastRampReset[vault] = uint64(block.timestamp);
+
+        _assertVaultBounds(vault);
+        emit SlashedOnLoss(vault, lossRatioWad, slashed, bondOf[vault]);
+        _checkInvariants();
+    }
+
+    /// @dev Best-effort points loss report shared by the slash paths. Resolves
+    ///      the vault's curator (defensive probe) and calls
+    ///      `points.reportCuratorLoss`; never reverts the slash on failure.
+    function _reportLossToPoints(address vault, uint256 lossRatioWad) internal {
+        address ps = pointsSystem;
+        if (ps == address(0)) return;
+        // Codeless-vault guard: try/catch does NOT catch the caller-side
+        // extcodesize check, which would revert the slash itself. Same
+        // defensive pattern as `_isRedemptionExposed`.
+        if (vault.code.length == 0) return;
+        try IVaultCurator(vault).curator() returns (address c) {
+            if (c != address(0)) {
+                try IPointsLossReport(ps).reportCuratorLoss(c, lossRatioWad) {} catch {}
+            }
+        } catch {}
     }
 
     // =================================================================
@@ -839,6 +1044,12 @@ contract CuratorRegistry is
     ///      safe because production listings are factory-gated to real vaults.
     function _isRedemptionExposed(address vault) internal view returns (bool) {
         if (vault.code.length == 0) return true; // no code ⇒ default exposed
+        // Optional template self-classification first (S5): an audited
+        // non-USD template (MBRN-denominated DiscoVault) opts out of the
+        // engine walk it structurally cannot serve.
+        try IVaultRedemptionCapable(vault).redemptionCapable() returns (bool capable) {
+            return capable;
+        } catch {}
         try IVaultAsset(vault).asset() returns (address a) {
             return a != address(cdt);
         } catch {

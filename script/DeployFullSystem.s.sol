@@ -20,11 +20,13 @@ import {LiquidationEngine} from "../contracts/LiquidationEngine.sol";
 import {UniswapV3SellWallRouter} from "../contracts/UniswapV3SellWallRouter.sol";
 import {SystemDiscounts} from "../contracts/SystemDiscounts.sol";
 import {PointsSystem} from "../contracts/PointsSystem.sol";
+import {VolatilityTracker, IVolPriceSource} from "../contracts/VolatilityTracker.sol";
 import {Vesting} from "../contracts/Vesting.sol";
 import {Staking} from "../contracts/Staking.sol";
 import {Governance} from "../contracts/Governance.sol";
 import {LtvDisco} from "../contracts/LtvDisco.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
+import {SacrificeLedger} from "../contracts/SacrificeLedger.sol";
 import {CapController} from "../contracts/CapController.sol";
 import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
 import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
@@ -32,6 +34,12 @@ import {LqProfileRegistry} from "../contracts/LqProfileRegistry.sol";
 import {TranchePotAdapter} from "../contracts/TranchePotAdapter.sol";
 import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+// S5 wrapped-family consolidation (doc §6): the pooled-disco template family.
+import {DiscoVaultFactory} from "../contracts/DiscoVaultFactory.sol";
+import {DiscoVault} from "../contracts/vaults/DiscoVault.sol";
+// S6 wrapped-family consolidation (doc §6, FINAL): the tranche template family.
+import {TrancheVaultFactory} from "../contracts/TrancheVaultFactory.sol";
+import {TrancheVault} from "../contracts/vaults/TrancheVault.sol";
 import {FrontendLens} from "../contracts/lens/FrontendLens.sol";
 import {DiscoCapVoting} from "../contracts/DiscoCapVoting.sol";
 // W7 rule vaults (PORT-ONLY, §A12): automated rule-based curator templates.
@@ -247,15 +255,21 @@ contract DeployFullSystem is Script {
         LiquidationEngine engine;
         UniswapV3SellWallRouter sellWall;
         PointsSystem points;
+        VolatilityTracker volTracker;
         Vesting vesting;
         Staking staking;
         Governance governance;
         LtvDisco disco;
         Transmuter transmuter;
+        SacrificeLedger sacrificeLedger;
         CapController capController;
         CuratorRegistry curatorRegistry;
         CuratorVaultFactory curatorFactory;
         DeploymentVaultFactory dvFactory;
+        DiscoVaultFactory discoFactory;
+        DiscoVault discoVault;
+        TrancheVaultFactory trancheFactory;
+        TrancheVault trancheVault;
         RedemptionEngine redemptionEngine;
         FrontendLens frontendLens;
         DiscoCapVoting capVoting;
@@ -406,7 +420,12 @@ contract DeployFullSystem is Script {
             owner, gov, address(s.cdp), address(s.oracle), uniSwapRouter, bytes32("CDT"), address(s.cdt)
         );
 
-        s.points = new PointsSystem(owner, gov);
+        // Epoch-budgeted emissions: PointsSystem mints MBRN lazily on claim
+        // (MINTER_ROLE granted in the roles section). No owner/governance —
+        // deployer-gated one-shot initialize in _wire is the only wiring.
+        s.points = new PointsSystem(IERC20(address(s.mbrn)));
+        // Oracle-agnostic volatility tracker feeding the borrower class.
+        s.volTracker = new VolatilityTracker(IVolPriceSource(address(s.oracle)));
         // Founder proportional vest (PORT-ONLY): FOUNDER env selects the
         // founder address; defaults to a representative non-zero address so
         // the sim exercises the founder paths. Set the REAL founder wallet
@@ -494,18 +513,8 @@ contract DeployFullSystem is Script {
 
         s.capController = new CapController(address(s.transmuter));
 
-        // Curator layer (PORT-ONLY, W2 — docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md):
-        // the constructor-based curator-vault factory + the economic registry.
-        // The factory is the registry's IFactoryView listing gate (curator
-        // vaults are constructor-immutable, so the clone/UUPS DeploymentVault
-        // factory doesn't fit — see CuratorVaultFactory NatSpec).
-        // W7 (§A12): the registry's single trusted factory is the
-        // behavior-preserving RuleVaultFactory SUPERSET — it mints byte-identical
-        // CuratorVaults for every existing path AND recognizes rule-based
-        // LqBidderVaults, so those ride the same listing/payment machinery
-        // without touching the frozen CuratorRegistry/CuratorVault. The
-        // conformance require `vaultFactory() == curatorFactory` is preserved
-        // (a RuleVaultFactory IS-A CuratorVaultFactory).
+        // Keep the current CuratorVault/RuleVaultFactory primary path for carry.
+        // DiscoVault and TrancheVault add their distinct pooled products.
         s.curatorFactory = new RuleVaultFactory(new LqBidderDeployer());
         s.curatorRegistry = new CuratorRegistry(owner, gov, IERC20(address(s.cdt)));
 
@@ -529,6 +538,9 @@ contract DeployFullSystem is Script {
         // organ holding mint rights is the worst of both worlds.
         s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.auction));
         s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.staking));
+        // PointsSystem mints the 100k/month emissions on claim; the epoch
+        // pie is the supply cap (claim formula bounds each class's mint).
+        s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.points));
 
         // ---------- cross-organ wiring (post-deploy, no timelock) ----------
         _wire(owner, s);
@@ -672,14 +684,29 @@ contract DeployFullSystem is Script {
         // Transmuter ↔ CapController back-wire; LtvDisco bootstrap stream.
         s.transmuter.initialize(address(s.disco), address(s.capController));
 
-        // PointsSystem source allowlists.
-        s.points.setManagementSource(address(s.cdp), true);
-        s.points.setAffiliateSource(address(s.revdist), true);
-        s.points.setAffiliateSource(address(s.transmuter), true);
-        s.points.setAffiliateSource(address(s.disco), true);
-        s.points.setManagerSource(address(s.disco), true);
-        s.points.setActionSource(address(s.engine), true);
-        s.points.setActionSource(address(s.governance), true);
+        // PointsSystem wiring (allowlist setters retired with the owner-gated
+        // surface — auth is one-shot immutable addresses now). LtvDisco's
+        // side was already wired via its initialize above; the CDP hook is
+        // net-new one-shot wiring.
+        s.points.initialize(
+            address(s.cdp),
+            address(s.disco),
+            address(s.transmuter),
+            address(s.volTracker),
+            address(s.curatorRegistry)
+        );
+        s.cdp.setPointsSystem(address(s.points));
+        // Reverse wiring: listed vaults read the points address off the
+        // registry to award curator fees as RiskManager weight.
+        s.curatorRegistry.setPointsSystem(address(s.points));
+        // Transmuter reports realized tranche appreciation as Lender-class
+        // points for depositors and their affiliates (POINTS ONLY, no funds).
+        s.transmuter.setPointsSystem(address(s.points));
+        // SacrificeLedger satellite (docs/SACRIFICE-TITHE-LEDGER.md):
+        // keeper-free fee-sacrifice tithe ledger. SET-ONCE both directions.
+        s.sacrificeLedger = new SacrificeLedger();
+        s.sacrificeLedger.initialize(address(s.transmuter), address(s.points));
+        s.transmuter.setSacrificeLedger(address(s.sacrificeLedger));
 
         // W6 Stage 3 (HP-45/46/47/49/51) transmuter-as-liquidator backstop —
         // its own frame, deliberately BEFORE the curator/HP-41 frames so it
@@ -942,9 +969,11 @@ contract DeployFullSystem is Script {
     ///      LtvDisco's bytecode is unchanged — the vote ledger lives here.
     ///      docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md §A7 HP-41.
     function _wireCapVoting(Sys memory s) internal {
-        // The HP-40 skin lens (guardrail d) — published alongside every vote.
+        // FrontendLens is still deployed for its other read surfaces; the
+        // manager-skin metric it once fed to the voting contract is DELETED
+        // (§6 RULED 2026-08-23), so DiscoCapVoting no longer takes the lens.
         s.frontendLens = new FrontendLens(address(s.collateral), address(s.cdp), address(s.auction));
-        s.capVoting = new DiscoCapVoting(address(s.disco), address(s.cdp), address(s.frontendLens));
+        s.capVoting = new DiscoCapVoting(address(s.disco), address(s.cdp));
         // SET-ONCE: the voting contract becomes the sole voted-cap writer.
         s.cdp.setSupplyCapVoter(address(s.capVoting));
     }
@@ -1080,6 +1109,55 @@ contract DeployFullSystem is Script {
         // "curator.served_asset_denom" timelock field. Enforced against the
         // transmuter's paired denom in `_assertConformance`.
         s.curatorRegistry.setServedAssetDenom(bytes32("USDC"));
+
+        // S5 (wrapped-family consolidation, doc §6): the pooled-disco template
+        // family. The DiscoVaultFactory is a SECOND approved listing factory
+        // (multi-factory registry — RuleVaultFactory is 140 B from EIP-170 and
+        // cannot absorb another embedded init code). Flagship instance created
+        // + listed so the sim exercises the whole flow; it self-classifies
+        // redemption-INCAPABLE (MBRN-denominated ⇒ the engine walk skips it).
+        s.discoFactory = new DiscoVaultFactory();
+        s.curatorRegistry.addFactory(address(s.discoFactory));
+        s.discoVault = DiscoVault(
+            s.discoFactory.createDiscoVault(
+                DiscoVault.CoreParams({
+                    owner: msg.sender,
+                    mbrn: address(s.mbrn),
+                    name: "Disco Vault MBRN",
+                    symbol: "dvMBRN",
+                    registry: address(s.curatorRegistry),
+                    disco: address(s.disco),
+                    cdt: address(s.cdt)
+                }),
+                keccak256("S5.disco.flagship")
+            )
+        );
+        s.curatorRegistry.list(address(s.discoVault));
+
+        // S6 (wrapped-family consolidation, doc §6, FINAL): the tranche template
+        // family — the THIRD approved listing factory. Generalizes LqBidderVault
+        // as an aligned (L1-3+G) curator-managed vault over a Transmuter tranche
+        // (asset = CDT). Flagship instance created + listed over the WETH senior
+        // tranche; it self-classifies redemption-INCAPABLE (CDT-denominated ⇒ the
+        // engine walk skips it), replacing the DEAD `transmuterManagerFee` (§4 P4).
+        s.trancheFactory = new TrancheVaultFactory();
+        s.curatorRegistry.addFactory(address(s.trancheFactory));
+        s.trancheVault = TrancheVault(
+            s.trancheFactory.createTrancheVault(
+                TrancheVault.CoreParams({
+                    owner: msg.sender,
+                    cdt: address(s.cdt),
+                    name: "Tranche Vault CDT",
+                    symbol: "tvCDT",
+                    registry: address(s.curatorRegistry),
+                    transmuter: address(s.transmuter),
+                    mbrn: address(s.mbrn),
+                    trancheAsset: WETH
+                }),
+                keccak256("S6.tranche.flagship")
+            )
+        );
+        s.curatorRegistry.list(address(s.trancheVault));
 
         // W4: wire the draw tracker's vault-auth source (SET-ONCE, HP-23).
         s.transmuter.setCuratorRegistry(address(s.curatorRegistry));
@@ -1260,6 +1338,51 @@ contract DeployFullSystem is Script {
             s.curatorRegistry.vaultFactory() == address(s.curatorFactory),
             "DEPLOY: curatorRegistry.vaultFactory != factory"
         );
+        // S5: the disco-family factory is an APPROVED extra listing factory and
+        // its flagship is listed but redemption-INCAPABLE (MBRN-denominated —
+        // the engine walk must skip it or it would be slashed for USDC it
+        // structurally cannot serve).
+        require(
+            s.curatorRegistry.approvedFactory(address(s.discoFactory)),
+            "DEPLOY: discoFactory not approved on curatorRegistry"
+        );
+        require(
+            s.discoFactory.isFactoryVault(address(s.discoVault)),
+            "DEPLOY: discoVault not factory-recognized"
+        );
+        require(s.curatorRegistry.isListed(address(s.discoVault)), "DEPLOY: discoVault not listed");
+        require(
+            !s.curatorRegistry.redemptionExposed(address(s.discoVault)),
+            "DEPLOY: discoVault must be redemption-incapable"
+        );
+        require(s.discoVault.asset() == address(s.mbrn), "DEPLOY: discoVault.asset != MBRN");
+        require(address(s.discoVault.disco()) == address(s.disco), "DEPLOY: discoVault.disco");
+        require(address(s.discoVault.cdt()) == address(s.cdt), "DEPLOY: discoVault.cdt");
+        // S6: the tranche-family factory is a THIRD approved listing factory and
+        // its flagship is listed but redemption-INCAPABLE (CDT-denominated — the
+        // engine walk must skip it).
+        require(
+            s.curatorRegistry.approvedFactory(address(s.trancheFactory)),
+            "DEPLOY: trancheFactory not approved on curatorRegistry"
+        );
+        require(
+            s.trancheFactory.isFactoryVault(address(s.trancheVault)),
+            "DEPLOY: trancheVault not factory-recognized"
+        );
+        require(
+            s.curatorRegistry.isListed(address(s.trancheVault)), "DEPLOY: trancheVault not listed"
+        );
+        require(
+            !s.curatorRegistry.redemptionExposed(address(s.trancheVault)),
+            "DEPLOY: trancheVault must be redemption-incapable"
+        );
+        require(s.trancheVault.asset() == address(s.cdt), "DEPLOY: trancheVault.asset != CDT");
+        require(
+            address(s.trancheVault.transmuter()) == address(s.transmuter),
+            "DEPLOY: trancheVault.transmuter"
+        );
+        require(address(s.trancheVault.mbrn()) == address(s.mbrn), "DEPLOY: trancheVault.mbrn");
+        require(s.trancheVault.trancheAsset() == WETH, "DEPLOY: trancheVault.trancheAsset != WETH");
         require(
             s.transmuter.curatorRegistry() == address(s.curatorRegistry),
             "DEPLOY: transmuter.curatorRegistry"
@@ -1282,16 +1405,14 @@ contract DeployFullSystem is Script {
 
         // W5 (HP-41): the deposit-vote cap writer must be SET-ONCE wired as the
         // CDP's authorized voted-cap setter, and the voting contract must read
-        // the live disco + skin lens, or cap votes cannot reach the CDP.
+        // the live disco, or cap votes cannot reach the CDP. (The manager-skin
+        // lens wiring is DELETED per §6 RULED 2026-08-23.)
         require(
             s.cdp.supplyCapVoter() == address(s.capVoting),
             "DEPLOY: cdp.supplyCapVoter != capVoting"
         );
         require(address(s.capVoting.disco()) == address(s.disco), "DEPLOY: capVoting.disco != disco");
         require(address(s.capVoting.cdp()) == address(s.cdp), "DEPLOY: capVoting.cdp != cdp");
-        require(
-            address(s.capVoting.lens()) == address(s.frontendLens), "DEPLOY: capVoting.lens != frontendLens"
-        );
 
         // W6 Stage 3 (HP-46B/47/49/51): the transmuter's VIRTUAL bids must be
         // wired both directions THROUGH THE QUEUE, or the queue's slot walk sees
@@ -1387,5 +1508,9 @@ contract DeployFullSystem is Script {
         console2.log("CuratorVaultFactory", address(s.curatorFactory));
         console2.log("CuratorRegistry", address(s.curatorRegistry));
         console2.log("DeploymentVaultFactory", address(s.dvFactory));
+        console2.log("DiscoVaultFactory", address(s.discoFactory));
+        console2.log("DiscoVault (flagship)", address(s.discoVault));
+        console2.log("TrancheVaultFactory", address(s.trancheFactory));
+        console2.log("TrancheVault (flagship)", address(s.trancheVault));
     }
 }

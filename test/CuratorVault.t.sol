@@ -133,6 +133,10 @@ contract MockRegistry is ICuratorRegistry {
         reportedAum[msg.sender] = aum;
     }
 
+    function pointsSystem() external pure override returns (address) { return address(0); }
+    function settlePayment(uint256) external pure override { revert("legacy vault must not pull"); }
+    function slashOnLoss(address, uint256) external pure override returns (uint256) { revert("na"); }
+
     // --- unused surface (revert if hit) ---
     function list(address) external pure override {revert("na");}
     function postBond(address, uint256) external pure override {revert("na");}

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {MembraneMath} from "../lib/Math.sol";
+import {MembraneConstants} from "../lib/Constants.sol";
+import {IPointsAwardable, PointsSystem} from "../PointsSystem.sol";
+
 /// @title  ICollateralViews
 /// @notice Minimal read slice of `contracts/Collateral.sol`. Only the public
 ///         views the lens aggregates are declared. `assets(...)` is the
@@ -87,29 +91,56 @@ interface ICuratorVaultViews {
     function bufferBalance() external view returns (uint256);
 }
 
-/// @title  ILtvDiscoSkinViews
-/// @notice Minimal read slice of `contracts/LtvDisco.sol` for the HP-40
-///         skin-in-the-game metric (W5). `backingDeposits` is the auto-generated
-///         getter for the public `mapping(bytes32 => BackingDeposit)`
-///         (LtvDisco.sol:294); tuple order mirrors the struct at
-///         LtvDisco.sol:161-170. Reading via public getters keeps the
-///         size-constrained LtvDisco (EIP-170 trio) from carrying extra bytecode.
-interface ILtvDiscoSkinViews {
-    function managedDepositKeysLength(address manager) external view returns (uint256);
-    function managedDepositKeysAt(address manager, uint256 i) external view returns (bytes32);
-    function depositBalanceOf(bytes32 depositKey) external view returns (uint256);
+/// @title  ILtvDiscoClaimViews
+/// @notice Minimal read slice of `contracts/LtvDisco.sol` needed to mirror
+///         `_claimRevenueInternal` STEP 1-4.5 (LtvDisco.sol:1343-1521) as a
+///         pure view. Every member is a public getter on the real LtvDisco
+///         (line refs inline); reading them keeps the size-constrained
+///         LtvDisco (EIP-170 trio) from carrying a bespoke preview entrypoint.
+interface ILtvDiscoClaimViews {
+    function assetTotalVT(bytes32 asset) external view returns (uint256); // LtvDisco.sol:349
+    function revenuePoolOf(bytes32 asset) external view returns (uint256); // :341
+    function revenueClaimedOf(address user, bytes32 asset) external view returns (uint256); // :345
+    function pointsSystemContract() external view returns (address); // :402
+    function userDepositKeysLength(address user, bytes32 asset) external view returns (uint256); // :1871
+    function userDepositKeysAt(address user, bytes32 asset, uint256 i) external view returns (bytes32); // :1867
+    /// @dev auto-getter for `mapping(bytes32 => BackingDeposit)` (:294); tuple
+    ///      order mirrors the struct at LtvDisco.sol (the `manager` field is
+    ///      DELETED per §6 RULED 2026-08-23).
     function backingDeposits(bytes32 key)
         external
         view
         returns (
             address user,
-            address manager,
             address depositor,
             address revenueDestination,
             uint256 vaultTokens,
             uint256 lastClaimedAt,
             uint256 startTime,
             bool exists
+        );
+    function affiliateCountOf(address user) external view returns (uint256); // :2281
+    /// @dev `affiliateAt` (:2285) returns the `AffiliateData` struct (:175-181);
+    ///      the flat tuple below is ABI-identical (value-type fields).
+    function affiliateAt(address user, uint256 i)
+        external
+        view
+        returns (address affiliateAddress, uint256 affiliateFee, uint256 timeAffiliated, bytes32 label);
+    /// @dev auto-getter for the public `Config config` (:260); the 8th field
+    ///      (`affiliateFee`) is the STEP 3 split rate. Struct at :248-257.
+    function config()
+        external
+        view
+        returns (
+            uint256 minimumDeposit,
+            uint256 unstakingPeriod,
+            uint256 unstakeExecutionWindow,
+            uint256 ltvSwitchingPeriod,
+            uint256 ltvSwitchingExecutionWindow,
+            uint256 managerFeeChangePeriod,
+            uint256 managerFeeChangeExecutionWindow,
+            uint256 affiliateFee,
+            uint256 maxManagementFee
         );
 }
 
@@ -460,34 +491,121 @@ contract FrontendLens {
         }
     }
 
-    /// @notice HP-40 skin-in-the-game metric (W5, pure visibility — no mechanism
-    ///         change). A Disco manager's OWN capital in the tranches it manages
-    ///         (deposits where `user == manager`), its total managed TVL, and the
-    ///         ratio (WAD). "The same capital that eats collateral losses should
-    ///         be visible" to the depositors trusting its LTV — and, per HP-41,
-    ///         its cap votes. Iterates the manager's bounded managed-deposit set
-    ///         (capped per LTV-Mn, so this stays O(bounded)). Values are
-    ///         post-slash effective MBRN via `depositBalanceOf`.
-    /// @return ownCapital   effective MBRN the manager beneficially owns.
-    /// @return managedTvl   effective MBRN across all deposits it manages.
-    /// @return skinRatioWad ownCapital / managedTvl in 1e18 WAD (0 if TVL == 0).
-    function managerSkin(address disco, address manager)
+    // -----------------------------------------------------------------
+    // LtvDisco claim preview (total APR incl. the fee-sacrifice boost)
+    // -----------------------------------------------------------------
+
+    /// @notice Exact dry-run of `LtvDisco.claimRevenueForUser(user, asset)`:
+    ///         what `user` would receive right now, split into the affiliate
+    ///         and depositor legs, plus the total fee sacrificed back into the
+    ///         asset's revenue pool (the "give up fees to boost others' yield"
+    ///         leg — the boost half of the frontend APR). The per-deposit
+    ///         manager leg is DELETED (§6 RULED 2026-08-23).
+    /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded
+    ///         from parity audits. This is a byte-faithful mirror of
+    ///         `_claimRevenueInternal` STEP 1-4.5 (LtvDisco.sol:1343-1521) with
+    ///         `maxClaim` unbounded (the public claim path passes no top-up
+    ///         bound). Same math primitive (`MembraneMath.mulRatio`, floor),
+    ///         same order of operations, same DECIMAL_FRACTIONAL scale.
+    ///
+    ///         EXACTNESS NOTES:
+    ///           - `userVt` is the RAW `Σ backingDeposits[key].vaultTokens` over
+    ///             the user's deposit keys — this equals `_userVtFor`
+    ///             (LtvDisco.sol:1908, the raw `_userVtTotal` aggregate) in every
+    ///             consistent state, and is deliberately NOT the slash-adjusted
+    ///             `depositBalanceOf`/`userBalanceOf` (:1850-1861) which layer
+    ///             `_effectiveBalance` on top. The mutating claim uses the raw
+    ///             value, so this preview does too.
+    ///           - fee-sacrifice per leg reads `sacrificeRatioWad(actor, class)`
+    ///             from `pointsSystemContract` exactly like `_sacrificeOf`
+    ///             (:1330-1338); 0 when points is unwired.
+    /// @return grossShare      claimable pool slice = pool·userVt/totalVT − claimed.
+    /// @return affiliateFees   Σ affiliate PAYOUTS (post-Lender-sacrifice).
+    /// @return userPayout      depositor residual PAYOUT (post-Lender-sacrifice).
+    /// @return sacrificedTotal Σ forgone across both legs (folded into
+    ///                         `revenuePoolOf[asset]` by the real claim's STEP 3.5).
+    ///                         Invariant: grossShare == affiliateFees
+    ///                         + userPayout + sacrificedTotal.
+    function previewClaimRevenue(address disco, address user, bytes32 asset)
         external
         view
-        returns (uint256 ownCapital, uint256 managedTvl, uint256 skinRatioWad)
+        returns (
+            uint256 grossShare,
+            uint256 affiliateFees,
+            uint256 userPayout,
+            uint256 sacrificedTotal
+        )
     {
-        ILtvDiscoSkinViews d = ILtvDiscoSkinViews(disco);
-        uint256 n = d.managedDepositKeysLength(manager);
-        for (uint256 i = 0; i < n; ++i) {
-            bytes32 key = d.managedDepositKeysAt(manager, i);
-            (address user,,,,,,, bool exists) = d.backingDeposits(key);
-            if (!exists) continue;
-            uint256 val = d.depositBalanceOf(key);
-            managedTvl += val;
-            if (user == manager) ownCapital += val;
+        ILtvDiscoClaimViews d = ILtvDiscoClaimViews(disco);
+
+        // [STEP 1] user share (LtvDisco.sol:1347-1366; maxClaim unbounded).
+        uint256 totalVt = d.assetTotalVT(asset);
+        if (totalVt == 0) return (0, 0, 0, 0);
+
+        uint256 nKeys = d.userDepositKeysLength(user, asset);
+        uint256 userVt;
+        for (uint256 i = 0; i < nKeys; ++i) {
+            (,,, uint256 vt,,,) = d.backingDeposits(d.userDepositKeysAt(user, asset, i));
+            userVt += vt;
         }
-        // Floor division ⇒ understatement-safe (never over-reports skin).
-        skinRatioWad = managedTvl == 0 ? 0 : (ownCapital * 1e18) / managedTvl;
+        if (userVt == 0) return (0, 0, 0, 0);
+
+        uint256 claimed;
+        {
+            uint256 share = MembraneMath.mulRatio(d.revenuePoolOf(asset), userVt, totalVt);
+            uint256 already = d.revenueClaimedOf(user, asset);
+            if (share <= already) return (0, 0, 0, 0);
+            claimed = share - already; // maxClaim unbounded ⇒ no cap
+        }
+        grossShare = claimed;
+
+        address ps = d.pointsSystemContract();
+
+        // [STEP 2] affiliate equal-split; per-affiliate Lender sacrifice.
+        uint256 affiliateTaken;
+        {
+            uint256 m = d.affiliateCountOf(user);
+            (,,,,,,, uint256 affiliateFee,) = d.config();
+            if (m > 0 && affiliateFee > 0) {
+                uint256 affPool = MembraneMath.mulRatio(claimed, affiliateFee, MembraneConstants.DECIMAL_FRACTIONAL);
+                if (affPool > 0) {
+                    uint256 each = affPool / m;
+                    for (uint256 i = 0; i < m; ++i) {
+                        if (each == 0) break;
+                        (address aff,,,) = d.affiliateAt(user, i);
+                        affiliateTaken += each;
+                        uint256 affPayout = each
+                            - MembraneMath.mulRatio(
+                                each, _discoSacrifice(ps, aff, PointsSystem.Class.Lender), MembraneConstants.DECIMAL_FRACTIONAL
+                            );
+                        affiliateFees += affPayout;
+                        sacrificedTotal += each - affPayout;
+                    }
+                }
+            }
+        }
+
+        // [STEP 3] residual to user; reduced by the user's Lender sacrifice.
+        uint256 userAmount =
+            claimed > affiliateTaken ? claimed - affiliateTaken : 0;
+        userPayout = userAmount
+            - MembraneMath.mulRatio(
+                userAmount, _discoSacrifice(ps, user, PointsSystem.Class.Lender), MembraneConstants.DECIMAL_FRACTIONAL
+            );
+        sacrificedTotal += userAmount - userPayout;
+        // [STEP 3.5] the real claim folds `sacrificedTotal` into
+        // `revenuePoolOf[asset]`; that mutation does not alter this split.
+    }
+
+    /// @dev Mirror of `LtvDisco._sacrificeOf` (LtvDisco.sol:1330-1338): the
+    ///      fee-sacrifice election for (user, class), 0 when points is unwired.
+    function _discoSacrifice(address ps, address user, PointsSystem.Class class_)
+        private
+        view
+        returns (uint256)
+    {
+        if (ps == address(0)) return 0;
+        return IPointsAwardable(ps).sacrificeRatioWad(user, class_);
     }
 
     // -----------------------------------------------------------------
@@ -502,7 +620,7 @@ contract FrontendLens {
     ///         from parity audits.
     ///
     ///         `registry` is passed per-call rather than wired as a fourth
-    ///         immutable — same convention as `managerSkin(disco, manager)`
+    ///         immutable — same convention as the other explicit-target views
     ///         above. This keeps the 3-arg constructor (and therefore the
     ///         deployed ABI / `script/DeployFullSystem.s.sol:667`) untouched.
     ///

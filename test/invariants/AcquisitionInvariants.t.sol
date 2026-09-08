@@ -38,7 +38,7 @@ contract MirrorTransmuter is ITransmuterAcquisitionView {
 contract HandlerDisco is ILtvDiscoForAcquisition {
     uint256 public next = 1;
 
-    function depositOnBehalf(bytes32, uint256, uint256, address, address, address)
+    function depositOnBehalf(bytes32, uint256, uint256, address, address)
         external
         returns (uint256)
     {
@@ -75,10 +75,9 @@ contract AcquisitionHandler is Test {
         amount = bound(amount, 100, 1e21);
         Acquisition.MbrnIntentOption[] memory empty = new Acquisition.MbrnIntentOption[](0);
         address recipient = (routing & 1) == 1 ? address(0xBEEF) : address(0);
-        address manager = (routing & 2) == 2 ? address(0xCAFE) : address(0);
         address affiliate = (routing & 4) == 4 ? address(0xFACE) : address(0);
         vm.prank(_actor(actorSeed));
-        try aq.submitDeposit(amount, empty, recipient, manager, affiliate) {} catch {}
+        try aq.submitDeposit(amount, empty, recipient, affiliate) {} catch {}
     }
 
     function withdraw(uint256 actorSeed, uint256 amount) external {

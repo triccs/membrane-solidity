@@ -84,11 +84,20 @@ contract CuratorRegistryHandler is Test {
         try reg.completeUnbond(v) {} catch {}
     }
 
-    function recordPayment(uint256 seed, uint256 amount) external {
+    function settlePayment(uint256 seed, uint256 amount) external {
         address v = _vault(seed);
-        amount = bound(amount, 1, 100_000e18);
+        // Only listed vaults can settle; unlisted callers revert (no-op here).
+        if (!reg.isListed(v)) return;
+        uint256 bal = cdt.balanceOf(address(this));
+        if (bal == 0) return;
+        amount = bound(amount, 1, bal < 100_000e18 ? bal : 100_000e18);
+        // Fund the vault from the handler stash and approve so the registry can
+        // PULL the CDT (the new atomic settlePayment shape).
+        cdt.transfer(v, amount);
         vm.prank(v);
-        try reg.recordPayment(v, amount) {} catch {}
+        cdt.approve(address(reg), amount);
+        vm.prank(v);
+        try reg.settlePayment(amount) {} catch {}
     }
 
     function declareRate(uint256 seed, uint256 rateWad) external {
