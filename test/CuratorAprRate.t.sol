@@ -557,6 +557,8 @@ contract CuratorAprRateVaultTest is Test {
         v.setCurator(CURATOR);
         v.setIsAllocator(VAULT_ALLOCATOR, true);
         vm.stopPrank();
+        vm.prank(CURATOR);
+        v.acceptCurator();
 
         vm.prank(CURATOR);
         v.submitCap(address(venue), 1_000_000e18);

@@ -177,6 +177,7 @@ contract MockRegistry is ICuratorRegistry {
     function pointsSystem() external pure override returns (address) { return address(0); }
     function settlePayment(uint256) external pure override { revert("legacy vault must not pull"); }
     function slashOnLoss(address, uint256) external pure override returns (uint256) { revert("na"); }
+    function slashAmountOnLoss(address, uint256, uint256) external pure override returns (uint256) { revert("na"); }
 
     // --- unused surface (revert if hit) ---
     function list(address) external pure override {revert("na");}
@@ -363,6 +364,8 @@ contract CuratorVaultTest is Test {
         vault.setGuardian(GUARDIAN);
         vault.setIsAllocator(ALLOCATOR, true);
         vm.stopPrank();
+        vm.prank(CURATOR);
+        vault.acceptCurator();
 
         // Enable both venues. Setting a cap from 0 is a RAISE ⇒ timelocked;
         // submit, warp, then accept. Route supply A→B afterward.
@@ -1218,13 +1221,13 @@ contract CuratorVaultTest is Test {
 
         _deposit(ALICE, 1000e18);
         _accrueVenueYield(venueA, 100e18); // gain 100
-        uint256 curBefore = usdc.balanceOf(CURATOR);
         vm.prank(RANDO);
         vault.settleProtocolPayment();
 
-        // Settle applied the pending fee at its top, then paid 20% of 100.
+        // Settle applied the pending fee at its top, then first-loss buffered
+        // 20% of 100 for the curator.
         assertEq(vault.curatorFeeWad(), 2e17, "pending applied at top of settle");
-        assertEq(usdc.balanceOf(CURATOR) - curBefore, 20e18, "curator paid at the applied rate");
+        assertEq(vault.feeBufferLedger(), 20e18, "curator fee buffered at the applied rate");
     }
 
     // ================================================================
@@ -1245,8 +1248,6 @@ contract CuratorVaultTest is Test {
         uint256 curatorPay = (200e18 * 3e17) / 1e18; // 60 (<= G - protocolPay = 180)
 
         uint256 rdBefore = cdt.balanceOf(REVDIST);
-        uint256 curBefore = usdc.balanceOf(CURATOR);
-
         vm.prank(RANDO);
         uint256 paid = vault.settleProtocolPayment();
 
@@ -1255,8 +1256,10 @@ contract CuratorVaultTest is Test {
         assertEq(cdt.balanceOf(REVDIST) - rdBefore, protocolPay, "revdist funded in CDT");
         assertEq(registry.totalRecorded(address(vault)), protocolPay, "only protocol recorded/ranked");
 
-        // Curator leg: G*c in the DEPOSIT asset (USDC), un-converted, un-ranked.
-        assertEq(usdc.balanceOf(CURATOR) - curBefore, curatorPay, "curator paid G*c in USDC");
+        // Curator leg: G*c in the deposit asset, first-loss buffered,
+        // un-converted, and un-ranked.
+        assertEq(vault.feeBufferLedger(), curatorPay, "curator buffered G*c in USDC");
+        assertEq(usdc.balanceOf(CURATOR), 0, "unvested curator fee is not transferred");
         assertEq(usdc.balanceOf(REVDIST), 0, "curator leg never touched revdist");
 
         // User leg = residual: TA fell by exactly protocol + curator.
@@ -1278,12 +1281,11 @@ contract CuratorVaultTest is Test {
         uint256 protocolPay = 60e18;
         uint256 curatorCapped = 100e18 - protocolPay; // 40, NOT 80
 
-        uint256 curBefore = usdc.balanceOf(CURATOR);
         vm.prank(RANDO);
         uint256 paid = vault.settleProtocolPayment();
 
         assertEq(paid, protocolPay, "protocol paid first");
-        assertEq(usdc.balanceOf(CURATOR) - curBefore, curatorCapped, "curator capped at G - protocolPay");
+        assertEq(vault.feeBufferLedger(), curatorCapped, "curator buffer capped at G - protocolPay");
         assertEq(vault.totalAssets(), 1000e18, "whole gain distributed: residual is zero");
     }
 
@@ -1312,13 +1314,12 @@ contract CuratorVaultTest is Test {
         // need = 10 + 80 = 90; avail = min(90, idle 50) = 50.
         // protocol FIRST: actual = min(10, 50) = 10; curatorActual = 50 - 10 = 40.
         uint256 rdBefore = cdt.balanceOf(REVDIST);
-        uint256 curBefore = usdc.balanceOf(CURATOR);
         vm.prank(RANDO);
         uint256 paid = vault.settleProtocolPayment();
 
         assertEq(paid, 10e18, "protocol paid FIRST in full (CDT)");
         assertEq(cdt.balanceOf(REVDIST) - rdBefore, 10e18, "protocol CDT full");
-        assertEq(usdc.balanceOf(CURATOR) - curBefore, 40e18, "curator gets only the remainder (50 - 10)");
+        assertEq(vault.feeBufferLedger(), 40e18, "curator buffers only the remainder (50 - 10)");
         assertEq(vault.idleLedger(), 0, "idle fully consumed");
     }
 
@@ -1383,7 +1384,6 @@ contract CuratorVaultTest is Test {
         _accrueVenueYield(venueA, gain);
 
         uint256 rdBefore = cdt.balanceOf(REVDIST);
-        uint256 curBefore = usdc.balanceOf(CURATOR);
         vm.prank(RANDO);
         uint256 paid = vault.settleProtocolPayment();
 
@@ -1392,7 +1392,7 @@ contract CuratorVaultTest is Test {
 
         assertEq(paid, protocolPay, "protocol == floor(G*p) in CDT");
         assertEq(cdt.balanceOf(REVDIST) - rdBefore, protocolPay, "revdist CDT delta");
-        assertEq(usdc.balanceOf(CURATOR) - curBefore, curatorPay, "curator == capped floor(G*c) in asset");
+        assertEq(vault.feeBufferLedger(), curatorPay, "curator buffer == capped floor(G*c)");
         assertLe(protocolPay + curatorPay, gain, "sum never exceeds G");
         assertEq(
             vault.totalAssets(), baseline + gain - protocolPay - curatorPay, "residual exact in share price"
@@ -1769,6 +1769,8 @@ contract CuratorVaultTest is Test {
         cVault.setCurator(CURATOR);
         cVault.setIsAllocator(ALLOCATOR, true);
         vm.stopPrank();
+        vm.prank(CURATOR);
+        cVault.acceptCurator();
 
         vm.prank(CURATOR);
         cVault.submitCap(address(cVenue), 1_000_000e18);

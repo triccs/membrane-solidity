@@ -19,10 +19,10 @@ Collateral	6932
 CollateralInvariants	57
 Create2	57
 CuratorAllocator	4231
-CuratorRegistry	14196
+CuratorRegistry	18814
 CuratorRegistryInvariants	57
-CuratorVault	21913
-CuratorVaultFactory	1495
+CuratorVault	24216
+CuratorVaultFactory	1716
 CuratorVaultInitCodeStore	57
 Debt	7076
 DebtInvariants	57
@@ -82,7 +82,7 @@ Oracle	20169
 OracleInvariants	57
 Panic	57
 PassiveVenue4626	3789
-PointsSystem	7772
+PointsSystem	10010
 PointsSystemInvariants	57
 RW_DiscoLtv	225
 RW_Oracle	390
@@ -91,7 +91,7 @@ RevenueDistributor	13731
 RevenueDistributorInvariants	57
 RevertOnEveryCallVenue	1123
 RotationStrategist	4268
-RuleVaultFactory	2194
+RuleVaultFactory	2415
 RuleVaultLens	2129
 SafeCast	57
 SafeERC20	57

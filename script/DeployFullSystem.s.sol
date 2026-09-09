@@ -332,8 +332,7 @@ contract DeployFullSystem is Script {
             s.pairedAsset = address(new MembraneToken("USD Coin", "USDC", owner));
         }
 
-        s.oracle =
-            new Oracle(owner, gov, ORACLE_FALLBACK_STALENESS_S, ORACLE_MAX_DEVIATION_PCT, ORACLE_CB_TRIP_PCT);
+        s.oracle = new Oracle(owner, gov, ORACLE_FALLBACK_STALENESS_S, ORACLE_MAX_DEVIATION_PCT, ORACLE_CB_TRIP_PCT);
         // Adapter admission is launch wiring. Template selection, per-SY risk
         // bands and the one-way freeze remain explicit launch checklist steps.
         s.oracleFactory = new OracleTemplateFactory(address(s.oracle), owner);
@@ -548,9 +547,8 @@ contract DeployFullSystem is Script {
         // DiscoVault and TrancheVault add their distinct pooled products.
         s.curatorFactory = new RuleVaultFactory(new LqBidderDeployer());
         s.curatorRegistry = new CuratorRegistry(owner, gov, IERC20(address(s.cdt)));
-        s.curatorAllocator = new CuratorAllocator(
-            s.curatorRegistry, address(s.cdt), address(s.transmuter.pairedAsset())
-        );
+        s.curatorAllocator =
+            new CuratorAllocator(s.curatorRegistry, address(s.cdt), address(s.transmuter.pairedAsset()));
 
         // ---------- roles ----------
         // CDT: debt mints on borrow; cdp/debt/liqQueue/revdist all burn at runtime
@@ -624,15 +622,16 @@ contract DeployFullSystem is Script {
         s.revdist.setTransmuter(address(s.transmuter));
 
         // CDP: now that LtvDisco + Transmuter exist, wire them (were 0 in core).
-        s.cdp.initialize(
-            address(s.auction),
-            address(s.engine),
-            address(s.disco), // ltvDisco
-            address(s.oracle),
-            address(s.revdist),
-            address(s.transmuter), // transmuterJunior
-            address(s.transmuter) // transmuterSenior
-        );
+        s.cdp
+            .initialize(
+                address(s.auction),
+                address(s.engine),
+                address(s.disco), // ltvDisco
+                address(s.oracle),
+                address(s.revdist),
+                address(s.transmuter), // transmuterJunior
+                address(s.transmuter) // transmuterSenior
+            );
         s.cdp.registerSupplyCap(WETH, type(uint128).max);
         s.cdp.setAssetToken(WETH, address(s.wethToken));
         s.cdp.setSellWallRouter(address(s.sellWall));
@@ -650,28 +649,30 @@ contract DeployFullSystem is Script {
         s.cdp.setCdtDenom(bytes32("CDT"));
 
         // Auction: wire its bad-debt MBRN-sale sinks.
-        s.auction.initialize(
-            address(s.cdp), // cdpShortfallHandler
-            address(s.debt), // debtBurnSite
-            address(s.disco), // ltvDiscoContract
-            address(s.disco), // ltvDiscoSink
-            address(s.revdist) // revenueRouter
-        );
+        s.auction
+            .initialize(
+                address(s.cdp), // cdpShortfallHandler
+                address(s.debt), // debtBurnSite
+                address(s.disco), // ltvDiscoContract
+                address(s.disco), // ltvDiscoSink
+                address(s.revdist) // revenueRouter
+            );
 
         // LiqQueue: the ENGINE is the caller of q.liquidate, not the CDP.
         s.liqQueue.initialize(address(s.engine));
         s.liqQueue.addQueue(WETH, LQ_MAX_PREMIUM, LQ_BID_THRESHOLD, IERC20(address(s.wethToken)));
 
         // LiquidationEngine: CDP is positionView + feeExtractor; transmuter for assign.
-        s.engine.initialize(
-            address(s.cdp), // badDebtSink
-            address(0), // debtAuction (dropped; bad debt → cascade)
-            address(s.cdp), // feeExtractor
-            address(s.liqQueue),
-            address(s.cdp), // positionView
-            owner, // protocolFeeRecipient
-            address(s.transmuter) // transmuterAssign
-        );
+        s.engine
+            .initialize(
+                address(s.cdp), // badDebtSink
+                address(0), // debtAuction (dropped; bad debt → cascade)
+                address(s.cdp), // feeExtractor
+                address(s.liqQueue),
+                address(s.cdp), // positionView
+                owner, // protocolFeeRecipient
+                address(s.transmuter) // transmuterAssign
+            );
         // AAW-R3: permissionless bootstrap calls all three organs as Disco.
         // Wiring only their owner paths lets genesis pass but bricks the first
         // autonomous collateral after renounce (engine rejects NotOwner).
@@ -683,12 +684,11 @@ contract DeployFullSystem is Script {
 
         // Launch collateral (carry GTM) — each asset onboards only when its
         // token address is provided via env, so sims skip this entirely.
-        _onboardLaunchAsset(s, SUSDS, SUSDS_MAX_LTV, SUSDS_SUPPLY_CAP,
-            vm.envOr("SUSDS_TOKEN", address(0)));
-        _onboardLaunchAsset(s, SYRUPUSDC, SYRUPUSDC_MAX_LTV, SYRUPUSDC_SUPPLY_CAP,
-            vm.envOr("SYRUPUSDC_TOKEN", address(0)));
-        _onboardLaunchAsset(s, SCRVUSD, SCRVUSD_MAX_LTV, SCRVUSD_SUPPLY_CAP,
-            vm.envOr("SCRVUSD_TOKEN", address(0)));
+        _onboardLaunchAsset(s, SUSDS, SUSDS_MAX_LTV, SUSDS_SUPPLY_CAP, vm.envOr("SUSDS_TOKEN", address(0)));
+        _onboardLaunchAsset(
+            s, SYRUPUSDC, SYRUPUSDC_MAX_LTV, SYRUPUSDC_SUPPLY_CAP, vm.envOr("SYRUPUSDC_TOKEN", address(0))
+        );
+        _onboardLaunchAsset(s, SCRVUSD, SCRVUSD_MAX_LTV, SCRVUSD_SUPPLY_CAP, vm.envOr("SCRVUSD_TOKEN", address(0)));
 
         // Staking / Vesting / Governance one-shot wiring.
         s.staking.initialize(address(s.revdist));
@@ -699,20 +699,21 @@ contract DeployFullSystem is Script {
         // LtvDisco core peers are required for collateral registration and
         // route voting; V3 enumeration itself remains optional at launch.
         address[] memory quoteTokens = new address[](0);
-        s.disco.initialize(
-            address(0), // acquisition organ removed from the deployment
-            address(s.auction),
-            address(s.cdp),
-            address(s.collateral), // collateralStream1: autonomous registration
-            address(0), // emissionsVoting
-            address(s.engine), // liquidationEngine
-            address(s.oracle), // oracleStream1: canonical route destination
-            address(s.points),
-            quoteTokens,
-            address(s.revdist),
-            address(0), // v3Factory
-            address(0) // weth
-        );
+        s.disco
+            .initialize(
+                address(0), // acquisition organ removed from the deployment
+                address(s.auction),
+                address(s.cdp),
+                address(s.collateral), // collateralStream1: autonomous registration
+                address(0), // emissionsVoting
+                address(s.engine), // liquidationEngine
+                address(s.oracle), // oracleStream1: canonical route destination
+                address(s.points),
+                quoteTokens,
+                address(s.revdist),
+                address(0), // v3Factory
+                address(0) // weth
+            );
 
         // Authorize Disco route pushes before launch control is renounced.
         s.oracle.initialize(address(s.disco));
@@ -732,13 +733,14 @@ contract DeployFullSystem is Script {
         // surface — auth is one-shot immutable addresses now). LtvDisco's
         // side was already wired via its initialize above; the CDP hook is
         // net-new one-shot wiring.
-        s.points.initialize(
-            address(s.cdp),
-            address(s.disco),
-            address(s.transmuter),
-            address(s.volTracker),
-            address(s.curatorRegistry)
-        );
+        s.points
+            .initialize(
+                address(s.cdp),
+                address(s.disco),
+                address(s.transmuter),
+                address(s.volTracker),
+                address(s.curatorRegistry)
+            );
         s.cdp.setPointsSystem(address(s.points));
         // Reverse wiring: listed vaults read the points address off the
         // registry to award curator fees as RiskManager weight.
@@ -802,15 +804,10 @@ contract DeployFullSystem is Script {
 
         // One canonical CDT venue registered in-sim so the allowlist path is
         // non-vacuous (mainnet targets are a pre-renounce ops step, HP-A16).
-        PassiveVenue4626 carryVenue =
-            new PassiveVenue4626(IERC20(address(s.cdt)), "Carry Venue", "cvCDT");
-        s.dvFactory.registerCanonicalVenueTarget(
-            bytes32("erc4626"), abi.encode(address(carryVenue))
-        );
+        PassiveVenue4626 carryVenue = new PassiveVenue4626(IERC20(address(s.cdt)), "Carry Venue", "cvCDT");
+        s.dvFactory.registerCanonicalVenueTarget(bytes32("erc4626"), abi.encode(address(carryVenue)));
         require(
-            s.dvFactory.canonicalTarget(
-                keccak256(abi.encode(bytes32("erc4626"), abi.encode(address(carryVenue))))
-            ),
+            s.dvFactory.canonicalTarget(keccak256(abi.encode(bytes32("erc4626"), abi.encode(address(carryVenue))))),
             "DEPLOY: canonical carry target not registered"
         );
 
@@ -836,21 +833,22 @@ contract DeployFullSystem is Script {
         // mirroring the canonical carry venue registered just above (mainnet
         // coverage vaults are a pre-renounce ops step, HP-A18).
         CuratorVault coverageVault = CuratorVault(
-            s.curatorFactory.createCuratorVault(
-                CuratorVault.CoreParams({
-                    owner: msg.sender,
-                    asset: s.pairedAsset,
-                    name: "Containment Coverage Vault",
-                    symbol: "ccvUSD",
-                    cdt: address(s.cdt),
-                    registry: address(s.curatorRegistry),
-                    drawTracker: address(s.transmuter),
-                    revenueDistributor: address(s.revdist),
-                    timelock: 1 days,
-                    bufferTargetWad: 0
-                }),
-                keccak256("CS3.containment.coverage")
-            )
+            s.curatorFactory
+                .createCuratorVault(
+                    CuratorVault.CoreParams({
+                        owner: msg.sender,
+                        asset: s.pairedAsset,
+                        name: "Containment Coverage Vault",
+                        symbol: "ccvUSD",
+                        cdt: address(s.cdt),
+                        registry: address(s.curatorRegistry),
+                        drawTracker: address(s.transmuter),
+                        revenueDistributor: address(s.revdist),
+                        timelock: 1 days,
+                        bufferTargetWad: 0
+                    }),
+                    keccak256("CS3.containment.coverage")
+                )
         );
 
         // C5: this vault is registered in `Cdp.p.deployedTo[]`, which is ALSO
@@ -865,6 +863,7 @@ contract DeployFullSystem is Script {
         coverageVault.setCdpContract(address(s.cdp));
 
         s.curatorRegistry.list(address(coverageVault));
+        s.curatorRegistry.setIncentivesEnabled(address(coverageVault), true);
         s.dvFactory.registerCanonicalCoverageVault(address(coverageVault));
 
         // HP-A19 promises these are deploy-fatal, so they are. An unresolvable
@@ -873,10 +872,7 @@ contract DeployFullSystem is Script {
         // disables the R4 poke and retro-charges a full window on every
         // withdrawal. Both are invisible at runtime — exactly the shape
         // 315db6e3 made fatal.
-        require(
-            coverageVault.cdpContract() == address(s.cdp),
-            "DEPLOY: coverage vault cdpContract unwired"
-        );
+        require(coverageVault.cdpContract() == address(s.cdp), "DEPLOY: coverage vault cdpContract unwired");
         // The DERIVATION, not a stored copy: the vault reads
         // `Cdp.liquidationEngine()` live, so this asserts the whole chain
         // vault -> Cdp -> engine. A Cdp wired to the wrong engine is now
@@ -898,13 +894,12 @@ contract DeployFullSystem is Script {
             s.dvFactory.canonicalCoverageVault(address(coverageVault)),
             "DEPLOY: coverage vault not on the owner allowlist"
         );
+        require(s.curatorRegistry.isListed(address(coverageVault)), "DEPLOY: coverage vault not listed");
         require(
-            s.curatorRegistry.isListed(address(coverageVault)),
-            "DEPLOY: coverage vault not listed"
+            s.curatorRegistry.incentivesEnabled(address(coverageVault)), "DEPLOY: coverage vault incentives disabled"
         );
         require(
-            s.curatorRegistry.redemptionExposed(address(coverageVault)),
-            "DEPLOY: coverage vault not redemption-exposed"
+            s.curatorRegistry.redemptionExposed(address(coverageVault)), "DEPLOY: coverage vault not redemption-exposed"
         );
         require(
             s.dvFactory.canonicalVenue(address(coverageVault)),
@@ -1004,13 +999,9 @@ contract DeployFullSystem is Script {
     ///         price source installed per checklist §C (for these share
     ///         tokens, the ERC-4626 unwrap adapter) before borrowing works —
     ///         getPrice() reverts until then, which is the intended failsafe.
-    function _onboardLaunchAsset(
-        Sys memory s,
-        bytes32 denom,
-        uint256 maxLtv,
-        uint256 supplyCap,
-        address token
-    ) internal {
+    function _onboardLaunchAsset(Sys memory s, bytes32 denom, uint256 maxLtv, uint256 supplyCap, address token)
+        internal
+    {
         if (token == address(0) || supplyCap == 0) return;
         Collateral.AssetParams memory p;
         p.denom = denom;
@@ -1095,10 +1086,8 @@ contract DeployFullSystem is Script {
         // ── Template 1: RotationStrategist over a standard CuratorVault ──
         // Two passive CDT venues are the rotation set; the strategist is the
         // vault's SOLE allocator (zero-discretion rule crank).
-        PassiveVenue4626 venueA =
-            new PassiveVenue4626(IERC20(address(s.cdt)), "Rotation Venue A", "rvA");
-        PassiveVenue4626 venueB =
-            new PassiveVenue4626(IERC20(address(s.cdt)), "Rotation Venue B", "rvB");
+        PassiveVenue4626 venueA = new PassiveVenue4626(IERC20(address(s.cdt)), "Rotation Venue A", "rvA");
+        PassiveVenue4626 venueB = new PassiveVenue4626(IERC20(address(s.cdt)), "Rotation Venue B", "rvB");
 
         CuratorVault cv = CuratorVault(
             f.createCuratorVault(
@@ -1131,6 +1120,8 @@ contract DeployFullSystem is Script {
         cv.submitCap(address(venueA), 5_000_000e18);
         cv.submitCap(address(venueB), 5_000_000e18);
         s.curatorRegistry.list(address(cv));
+        s.curatorRegistry.setIncentivesEnabled(address(cv), true);
+        require(s.curatorRegistry.incentivesEnabled(address(cv)), "DEPLOY: rotation CuratorVault incentives disabled");
         cv.transferOwnership(address(strat)); // owner renounced onto the rule
 
         // ── Template 2: LqBidderVault over the WETH senior tranche ──
@@ -1191,16 +1182,13 @@ contract DeployFullSystem is Script {
         // prevent.
         address served = address(s.transmuter.pairedAsset());
         require(served != address(0), "DEPLOY: transmuter.pairedAsset unwired");
-        s.redemptionEngine = new RedemptionEngine(
-            address(s.curatorRegistry), address(s.cdt), served, address(s.transmuter)
-        );
+        s.redemptionEngine =
+            new RedemptionEngine(address(s.curatorRegistry), address(s.cdt), served, address(s.transmuter));
 
-        s.curatorRegistry.initialize(
-            address(s.revdist),
-            address(s.curatorFactory),
-            address(s.redemptionEngine),
-            address(s.curatorAllocator)
-        );
+        s.curatorRegistry
+            .initialize(
+                address(s.revdist), address(s.curatorFactory), address(s.redemptionEngine), address(s.curatorAllocator)
+            );
         s.revdist.setRevenueSource(address(s.curatorRegistry), true);
 
         // G9/G11: slash revenue is attributed under the SERVED-asset denom
@@ -1222,18 +1210,19 @@ contract DeployFullSystem is Script {
         s.discoFactory = new DiscoVaultFactory();
         s.curatorRegistry.addFactory(address(s.discoFactory));
         s.discoVault = DiscoVault(
-            s.discoFactory.createDiscoVault(
-                DiscoVault.CoreParams({
-                    owner: msg.sender,
-                    mbrn: address(s.mbrn),
-                    name: "Disco Vault MBRN",
-                    symbol: "dvMBRN",
-                    registry: address(s.curatorRegistry),
-                    disco: address(s.disco),
-                    cdt: address(s.cdt)
-                }),
-                keccak256("S5.disco.flagship")
-            )
+            s.discoFactory
+                .createDiscoVault(
+                    DiscoVault.CoreParams({
+                        owner: msg.sender,
+                        mbrn: address(s.mbrn),
+                        name: "Disco Vault MBRN",
+                        symbol: "dvMBRN",
+                        registry: address(s.curatorRegistry),
+                        disco: address(s.disco),
+                        cdt: address(s.cdt)
+                    }),
+                    keccak256("S5.disco.flagship")
+                )
         );
         s.curatorRegistry.list(address(s.discoVault));
 
@@ -1246,19 +1235,20 @@ contract DeployFullSystem is Script {
         s.trancheFactory = new TrancheVaultFactory();
         s.curatorRegistry.addFactory(address(s.trancheFactory));
         s.trancheVault = TrancheVault(
-            s.trancheFactory.createTrancheVault(
-                TrancheVault.CoreParams({
-                    owner: msg.sender,
-                    cdt: address(s.cdt),
-                    name: "Tranche Vault CDT",
-                    symbol: "tvCDT",
-                    registry: address(s.curatorRegistry),
-                    transmuter: address(s.transmuter),
-                    mbrn: address(s.mbrn),
-                    trancheAsset: WETH
-                }),
-                keccak256("S6.tranche.flagship")
-            )
+            s.trancheFactory
+                .createTrancheVault(
+                    TrancheVault.CoreParams({
+                        owner: msg.sender,
+                        cdt: address(s.cdt),
+                        name: "Tranche Vault CDT",
+                        symbol: "tvCDT",
+                        registry: address(s.curatorRegistry),
+                        transmuter: address(s.transmuter),
+                        mbrn: address(s.mbrn),
+                        trancheAsset: WETH
+                    }),
+                    keccak256("S6.tranche.flagship")
+                )
         );
         s.curatorRegistry.list(address(s.trancheVault));
 
@@ -1287,7 +1277,9 @@ contract DeployFullSystem is Script {
         // Per-position custody + blacklist auction (PORT-ONLY N4). Both of
         // these shipped UNWIRED — the failure mode is silent on every unit
         // test and total on mainnet, which is exactly this gate's remit.
-        require(s.cdp.usdcCustodyImpl() != address(0), "DEPLOY: cdp.usdcCustodyImpl unset -- custody clones cannot mint");
+        require(
+            s.cdp.usdcCustodyImpl() != address(0), "DEPLOY: cdp.usdcCustodyImpl unset -- custody clones cannot mint"
+        );
         require(
             s.cdp.usdcCustodyImpl() == address(s.positionCustodyImpl),
             "DEPLOY: cdp.usdcCustodyImpl must be the deployed PositionCustody"
@@ -1333,9 +1325,7 @@ contract DeployFullSystem is Script {
 
         // Revenue sinks SET-ONCE wired (the held-revenue flush target is live).
         require(address(s.revdist.transmuter()) == address(s.transmuter), "DEPLOY: revdist.transmuter");
-        require(
-            address(s.revdist.discoExcessYield()) == address(s.disco), "DEPLOY: revdist.discoExcessYield"
-        );
+        require(address(s.revdist.discoExcessYield()) == address(s.disco), "DEPLOY: revdist.discoExcessYield");
 
         // Dynamic-LTV wiring (LTV-wiring defect). `Collateral.currentMaxLTV`
         // short-circuits to `temp_ltv` and NEVER reads Disco when `discoOracle`
@@ -1408,9 +1398,7 @@ contract DeployFullSystem is Script {
         require(s.capController.transmuter() == address(s.transmuter), "DEPLOY: capController.transmuter");
 
         // Governance ↔ Staking, Staking ↔ RevDist.
-        require(
-            address(s.governance.stakingVotingPower()) == address(s.staking), "DEPLOY: governance.staking"
-        );
+        require(address(s.governance.stakingVotingPower()) == address(s.staking), "DEPLOY: governance.staking");
 
         // CDT burn authority for the runtime burners (the latent gap the core
         // script left open). bytes32 role from the token.
@@ -1432,8 +1420,7 @@ contract DeployFullSystem is Script {
         // must land exactly 4y after the Vesting vest-start, and the skim
         // must route to the FounderRevenue sweep-vault.
         require(
-            s.revdist.founderRevenueRecipient() == address(s.founderRevenue),
-            "DEPLOY: revdist.founderRevenueRecipient"
+            s.revdist.founderRevenueRecipient() == address(s.founderRevenue), "DEPLOY: revdist.founderRevenueRecipient"
         );
         require(
             s.revdist.founderRevenueExpiry()
@@ -1466,14 +1453,8 @@ contract DeployFullSystem is Script {
             s.redemptionEngine.servedAsset() == address(s.transmuter.pairedAsset()),
             "DEPLOY: engine.servedAsset != transmuter.pairedAsset"
         );
-        require(
-            s.redemptionEngine.transmuter() == address(s.transmuter),
-            "DEPLOY: engine.transmuter != transmuter"
-        );
-        require(
-            s.redemptionEngine.MIN_PHI_BASE_WAD() == 5e15,
-            "DEPLOY: phi base floor != 50bp"
-        );
+        require(s.redemptionEngine.transmuter() == address(s.transmuter), "DEPLOY: engine.transmuter != transmuter");
+        require(s.redemptionEngine.MIN_PHI_BASE_WAD() == 5e15, "DEPLOY: phi base floor != 50bp");
         // G9/G11: the registry must attribute slash revenue under the SAME denom
         // the Transmuter serves the paired asset as. The transmuter exposes it
         // via the public `config` tuple; `paired_asset_denom` is the 7th member
@@ -1496,10 +1477,7 @@ contract DeployFullSystem is Script {
             s.curatorRegistry.approvedFactory(address(s.discoFactory)),
             "DEPLOY: discoFactory not approved on curatorRegistry"
         );
-        require(
-            s.discoFactory.isFactoryVault(address(s.discoVault)),
-            "DEPLOY: discoVault not factory-recognized"
-        );
+        require(s.discoFactory.isFactoryVault(address(s.discoVault)), "DEPLOY: discoVault not factory-recognized");
         require(s.curatorRegistry.isListed(address(s.discoVault)), "DEPLOY: discoVault not listed");
         require(
             !s.curatorRegistry.redemptionExposed(address(s.discoVault)),
@@ -1515,28 +1493,17 @@ contract DeployFullSystem is Script {
             s.curatorRegistry.approvedFactory(address(s.trancheFactory)),
             "DEPLOY: trancheFactory not approved on curatorRegistry"
         );
-        require(
-            s.trancheFactory.isFactoryVault(address(s.trancheVault)),
-            "DEPLOY: trancheVault not factory-recognized"
-        );
-        require(
-            s.curatorRegistry.isListed(address(s.trancheVault)), "DEPLOY: trancheVault not listed"
-        );
+        require(s.trancheFactory.isFactoryVault(address(s.trancheVault)), "DEPLOY: trancheVault not factory-recognized");
+        require(s.curatorRegistry.isListed(address(s.trancheVault)), "DEPLOY: trancheVault not listed");
         require(
             !s.curatorRegistry.redemptionExposed(address(s.trancheVault)),
             "DEPLOY: trancheVault must be redemption-incapable"
         );
         require(s.trancheVault.asset() == address(s.cdt), "DEPLOY: trancheVault.asset != CDT");
-        require(
-            address(s.trancheVault.transmuter()) == address(s.transmuter),
-            "DEPLOY: trancheVault.transmuter"
-        );
+        require(address(s.trancheVault.transmuter()) == address(s.transmuter), "DEPLOY: trancheVault.transmuter");
         require(address(s.trancheVault.mbrn()) == address(s.mbrn), "DEPLOY: trancheVault.mbrn");
         require(s.trancheVault.trancheAsset() == WETH, "DEPLOY: trancheVault.trancheAsset != WETH");
-        require(
-            s.transmuter.curatorRegistry() == address(s.curatorRegistry),
-            "DEPLOY: transmuter.curatorRegistry"
-        );
+        require(s.transmuter.curatorRegistry() == address(s.curatorRegistry), "DEPLOY: transmuter.curatorRegistry");
         require(
             s.curatorRegistry.revenueDistributor() == address(s.revdist),
             "DEPLOY: curatorRegistry.revenueDistributor != revdist"
@@ -1557,10 +1524,7 @@ contract DeployFullSystem is Script {
         // CDP's authorized voted-cap setter, and the voting contract must read
         // the live disco, or cap votes cannot reach the CDP. (The manager-skin
         // lens wiring is DELETED per §6 RULED 2026-08-23.)
-        require(
-            s.cdp.supplyCapVoter() == address(s.capVoting),
-            "DEPLOY: cdp.supplyCapVoter != capVoting"
-        );
+        require(s.cdp.supplyCapVoter() == address(s.capVoting), "DEPLOY: cdp.supplyCapVoter != capVoting");
         require(address(s.capVoting.disco()) == address(s.disco), "DEPLOY: capVoting.disco != disco");
         require(address(s.capVoting.cdp()) == address(s.cdp), "DEPLOY: capVoting.cdp != cdp");
 
@@ -1569,40 +1533,27 @@ contract DeployFullSystem is Script {
         // zero virtual depth (registry unwired) OR the fill-time draw reverts
         // (transmuter consumer unwired). Each leg asserted here.
         require(s.lqRegistry.isInitialized(), "DEPLOY: lqRegistry not initialized");
-        require(
-            s.lqRegistry.lqPot() == address(s.tranchePotAdapter),
-            "DEPLOY: lqRegistry.lqPot != tranchePotAdapter"
-        );
+        require(s.lqRegistry.lqPot() == address(s.tranchePotAdapter), "DEPLOY: lqRegistry.lqPot != tranchePotAdapter");
         require(
             s.tranchePotAdapter.transmuter() == address(s.transmuter),
             "DEPLOY: tranchePotAdapter.transmuter != transmuter"
         );
-        require(
-            address(s.tranchePotAdapter.cdt()) == address(s.cdt), "DEPLOY: tranchePotAdapter.cdt != CDT"
-        );
+        require(address(s.tranchePotAdapter.cdt()) == address(s.cdt), "DEPLOY: tranchePotAdapter.cdt != CDT");
         require(s.lqRegistry.liquidator() == address(s.liqQueue), "DEPLOY: lqRegistry.liquidator != liqQueue");
-        require(
-            s.lqRegistry.virtualSeeder() == address(s.transmuter),
-            "DEPLOY: lqRegistry.virtualSeeder != transmuter"
-        );
+        require(s.lqRegistry.virtualSeeder() == address(s.transmuter), "DEPLOY: lqRegistry.virtualSeeder != transmuter");
         require(s.transmuter.lqRegistry() == address(s.lqRegistry), "DEPLOY: transmuter.lqRegistry");
         require(
             s.transmuter.liquidationConsumer() == address(s.liqQueue),
             "DEPLOY: transmuter.liquidationConsumer != liqQueue"
         );
+        require(address(s.liqQueue.lqRegistry()) == address(s.lqRegistry), "DEPLOY: liqQueue.lqRegistry != registry");
         require(
-            address(s.liqQueue.lqRegistry()) == address(s.lqRegistry), "DEPLOY: liqQueue.lqRegistry != registry"
-        );
-        require(
-            address(s.liqQueue.lqTransmuter()) == address(s.transmuter),
-            "DEPLOY: liqQueue.lqTransmuter != transmuter"
+            address(s.liqQueue.lqTransmuter()) == address(s.transmuter), "DEPLOY: liqQueue.lqTransmuter != transmuter"
         );
         // The queue burns the CDT it consumes (native escrow + virtual draw);
         // the grant is pre-existing, asserted here because Stage 3 now relies on
         // it to cover the drawn tranche CDT as well.
-        require(
-            s.cdt.hasRole(burner, address(s.liqQueue)), "DEPLOY: liqQueue needs CDT BURNER_ROLE"
-        );
+        require(s.cdt.hasRole(burner, address(s.liqQueue)), "DEPLOY: liqQueue needs CDT BURNER_ROLE");
 
         // Carry-spine (CS-1, HP-A16): the CDP's rate-eligibility source must
         // be THIS factory, the factory must carry the audited templates, and
@@ -1632,12 +1583,10 @@ contract DeployFullSystem is Script {
             "DEPLOY: dvFactory.curatorRegistry != curatorRegistry"
         );
         require(
-            s.curatorRegistry.curatorAllocator() == address(s.curatorAllocator),
-            "DEPLOY: curator allocator unwired"
+            s.curatorRegistry.curatorAllocator() == address(s.curatorAllocator), "DEPLOY: curator allocator unwired"
         );
         require(
-            address(s.curatorAllocator.registry()) == address(s.curatorRegistry),
-            "DEPLOY: allocator registry mismatch"
+            address(s.curatorAllocator.registry()) == address(s.curatorRegistry), "DEPLOY: allocator registry mismatch"
         );
         require(
             s.curatorAllocator.cdt() == address(s.cdt)

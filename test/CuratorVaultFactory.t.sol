@@ -86,10 +86,24 @@ contract CuratorVaultFactoryTest is Test {
 
     function test_InitCodeStore_IsExactAndBounded() public {
         address store = address(factory.curatorVaultInitCodeStore());
+        address tailStore = address(factory.curatorVaultInitCodeStoreTail());
         bytes memory expected = type(CuratorVault).creationCode;
-        assertEq(store.code.length, expected.length, "initcode-store length");
-        assertEq(store.codehash, keccak256(expected), "initcode-store hash");
+        bytes memory headCode = store.code;
+        bytes memory tailCode = tailStore.code;
+        assertEq(uint8(headCode[0]), 0, "head shard lacks EIP-3541 sentinel");
+        assertEq(uint8(tailCode[0]), 0, "tail shard lacks EIP-3541 sentinel");
+
+        uint256 headLength = headCode.length - 1;
+        uint256 tailLength = tailCode.length - 1;
+        bytes memory reconstructed = new bytes(headLength + tailLength);
+        assembly ("memory-safe") {
+            extcodecopy(store, add(reconstructed, 0x20), 1, headLength)
+            extcodecopy(tailStore, add(add(reconstructed, 0x20), headLength), 1, tailLength)
+        }
+        assertEq(reconstructed.length, expected.length, "reconstructed initcode length");
+        assertEq(keccak256(reconstructed), keccak256(expected), "reconstructed initcode hash");
         assertLt(store.code.length, 24_576, "initcode store exceeds EIP-170");
+        assertLt(tailStore.code.length, 24_576, "tail initcode store exceeds EIP-170");
         assertLt(address(factory).code.length, 24_576, "base factory exceeds EIP-170");
         assertLt(
             type(CuratorVaultFactory).creationCode.length,
@@ -145,6 +159,15 @@ contract CuratorVaultFactoryTest is Test {
         address a = factory.predictCuratorVault(p, bytes32(uint256(7)));
         address b = factory.predictCuratorVault(p, bytes32(uint256(8)));
         assertTrue(a != b);
+    }
+
+    function test_OversizedConstructorStringsRejectForPredictAndCreate() public {
+        CuratorVault.CoreParams memory p = _params();
+        p.name = new string(20_000);
+        vm.expectPartialRevert(CuratorVaultFactory.InitCodeTooLarge.selector);
+        factory.predictCuratorVault(p, bytes32(uint256(77)));
+        vm.expectPartialRevert(CuratorVaultFactory.InitCodeTooLarge.selector);
+        factory.createCuratorVault(p, bytes32(uint256(77)));
     }
 
     function test_Create_SameSaltReverts() public {

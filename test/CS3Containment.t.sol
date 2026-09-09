@@ -357,6 +357,8 @@ contract CS3ContainmentTest is CS3Fixture {
         cvPaired.setCurator(CURATOR);
         cvPaired.setIsAllocator(ALLOC, true);
         vm.stopPrank();
+        vm.prank(CURATOR);
+        cvPaired.acceptCurator();
 
         vm.prank(CURATOR);
         cvPaired.submitCap(address(mv), 1_000_000e18); // a raise ⇒ timelocked

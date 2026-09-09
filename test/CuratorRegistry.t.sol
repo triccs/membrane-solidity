@@ -229,6 +229,22 @@ contract CuratorRegistryTest is Test {
         reg.setPointsSystem(address(0x9015));
     }
 
+    function test_SetIncentivesEnabled_RequiresListedVaultAndOwner() public {
+        _init(ENGINE);
+        vm.prank(OWNER);
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotListedError.selector, VAULT));
+        reg.setIncentivesEnabled(VAULT, true);
+        reg.list(VAULT);
+        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
+        reg.setIncentivesEnabled(VAULT, true);
+        vm.prank(OWNER);
+        reg.setIncentivesEnabled(VAULT, true);
+        assertTrue(reg.incentivesEnabled(VAULT));
+        vm.prank(OWNER);
+        reg.setIncentivesEnabled(VAULT, false);
+        assertFalse(reg.incentivesEnabled(VAULT));
+    }
+
     // ================================================================
     // Listing (factory-gated, dedupe)
     // ================================================================
@@ -237,12 +253,24 @@ contract CuratorRegistryTest is Test {
         _init(ENGINE);
         reg.list(VAULT);
         assertTrue(reg.isListed(VAULT));
+        assertFalse(reg.incentivesEnabled(VAULT), "listing does not imply owner incentive approval");
         assertEq(reg.aumCap(VAULT), BASE_CAP); // base cap, no bond
         assertEq(reg.allVaultsLength(), 1);
         // Fresh vault lands in bucket 0.
         (address[] memory vaults,) = reg.bucketMembers(0);
         assertEq(vaults.length, 1);
         assertEq(vaults[0], VAULT);
+    }
+
+    function test_List_PermissionlessDoesNotAutoEnable_OwnerOptsIn() public {
+        _init(ENGINE);
+        vm.prank(address(0x5157));
+        reg.list(VAULT);
+        assertFalse(reg.incentivesEnabled(VAULT), "permissionless listing cannot enable rewards");
+
+        vm.prank(OWNER);
+        reg.setIncentivesEnabled(VAULT, true);
+        assertTrue(reg.incentivesEnabled(VAULT), "owner can explicitly opt in a listed vault");
     }
 
     function test_List_RejectsNonFactoryVault() public {
@@ -908,6 +936,18 @@ contract CuratorRegistryTest is Test {
         vm.prank(VAULT);
         assertEq(reg.slashOnLoss(VAULT, 5e17), 0);
         assertEq(revdist.callCount(), 0);
+    }
+
+    function test_SlashAmountOnLoss_UsesExactIncidentDeltaAndVaultAuth() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 100e18);
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotVault.selector, address(this), VAULT));
+        reg.slashAmountOnLoss(VAULT, 37e18, 37e16);
+
+        vm.prank(VAULT);
+        assertEq(reg.slashAmountOnLoss(VAULT, 37e18, 37e16), 37e18);
+        assertEq(reg.bondOf(VAULT), 63e18, "registry applies the vault-derived incident delta exactly");
+        assertEq(cdt.balanceOf(address(reg)), reg.totalBonded(), "exact slash preserves bond custody");
     }
 
     /// @notice The redemption-incident slash() forfeits the curator's points:

@@ -94,6 +94,8 @@ contract CuratorAllocatorTest is Test {
         vault.setIsAllocator(VAULT_ALLOCATOR, true);
         vm.stopPrank();
         vm.prank(CURATOR);
+        vault.acceptCurator();
+        vm.prank(CURATOR);
         vault.submitCap(address(venue), 100_000_000e18);
         vm.warp(block.timestamp + TL);
         vault.acceptCap(address(venue));

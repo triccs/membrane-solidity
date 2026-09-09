@@ -87,9 +87,15 @@ contract MockCdp is ICdpPositionReader {
 ///         Any address can be toggled listed/unlisted.
 contract MockCuratorRegistry {
     mapping(address => bool) public listed;
+    mapping(address => bool) public incentivesEnabled;
 
     function setListed(address vault, bool ok) external {
         listed[vault] = ok;
+        incentivesEnabled[vault] = ok;
+    }
+
+    function setIncentivesEnabled(address vault, bool ok) external {
+        incentivesEnabled[vault] = ok;
     }
 
     function isListed(address vault) external view returns (bool) {
@@ -337,6 +343,14 @@ contract PointsSystemTest is Test {
         vm.prank(VAULT);
         vm.expectRevert(abi.encodeWithSelector(PointsSystem.NotListedVault.selector, VAULT));
         points.awardCuratorFee(CURATOR, 33e18, 1e17, 0);
+    }
+
+    function test_AwardCuratorFee_RejectsListedButDisabledCaller() public {
+        registry.setListed(VAULT, true);
+        registry.setIncentivesEnabled(VAULT, false);
+        vm.prank(VAULT);
+        vm.expectRevert(abi.encodeWithSelector(PointsSystem.NotListedVault.selector, VAULT));
+        points.awardCuratorFee(CURATOR, 33e18, SKIN_TARGET, 0);
     }
 
     function test_AwardCuratorFee_ZeroValueNoOp() public {

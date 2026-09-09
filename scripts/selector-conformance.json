@@ -58,6 +58,9 @@
     "ICdpAccruePoke": [
       "Cdp"
     ],
+    "ICdpCuratorCoveragePoke": [
+      "Cdp"
+    ],
     "ICdpBadDebtSink": [
       "Cdp"
     ],
@@ -112,6 +115,18 @@
     "ICuratorContainment": [
       "CuratorRegistry"
     ],
+    "ICuratorAffiliatePoints": [
+      "PointsSystem"
+    ],
+    "ICuratorExactLossRegistry": [
+      "CuratorRegistry"
+    ],
+    "ICuratorIncentiveVaultView": [
+      "CuratorVault"
+    ],
+    "ICuratorIncentiveRegistryView": [
+      "CuratorRegistry"
+    ],
     "ICuratorRegistry": [
       "CuratorRegistry"
     ],
@@ -128,6 +143,9 @@
       "CuratorAllocator"
     ],
     "ICuratorRegistryViews": [
+      "CuratorRegistry"
+    ],
+    "ICuratorTrackedAumView": [
       "CuratorRegistry"
     ],
     "ICuratorVault": [

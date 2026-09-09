@@ -91,6 +91,8 @@ contract R22AllocatorCostBasisTest is Test {
         vault.setIsAllocator(VAULT_ALLOCATOR, true);
         vm.stopPrank();
         vm.prank(CURATOR);
+        vault.acceptCurator();
+        vm.prank(CURATOR);
         vault.submitCap(address(venue), 100_000_000e18);
         vm.warp(block.timestamp + TL);
         vault.acceptCap(address(venue));
@@ -169,6 +171,7 @@ contract R22AllocatorCostBasisTest is Test {
             if (book > 1) venue.markDown((book * 99) / 100);
 
             uint256 dust = 1_000e18;
+            if (registry.trackedAum(address(vault)) + dust > registry.aumCap(address(vault))) break;
             uint256 got = _allocate(ATTACKER, dust);
             if (got == 0) break;
             returnedToAttacker += _unwind(ATTACKER, got);
@@ -205,6 +208,7 @@ contract R22AllocatorCostBasisTest is Test {
         for (uint256 i = 0; i < 6; i++) {
             uint256 book = venue.totalAssets();
             if (book > 1) venue.markDown((book * 90) / 100);
+            if (registry.trackedAum(address(vault)) + 1_000e18 > registry.aumCap(address(vault))) break;
             uint256 got = _allocate(ATTACKER, 1_000e18);
             if (got == 0) break;
             _unwind(ATTACKER, got);
@@ -268,6 +272,7 @@ contract R22AllocatorCostBasisTest is Test {
             if (action == 0) {
                 uint256 amount = bound(s, 1e18, 500_000e18);
                 if (usdc.balanceOf(ATTACKER) < amount) continue;
+                if (registry.trackedAum(address(vault)) + amount > registry.aumCap(address(vault))) continue;
                 if (_allocate(ATTACKER, amount) == 0) continue;
                 routedTotal += amount;
             } else if (action == 1) {

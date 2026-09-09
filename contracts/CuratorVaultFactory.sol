@@ -10,10 +10,13 @@ import {CuratorVault} from "./vaults/CuratorVault.sol";
 ///      the template out of the factory runtime while preserving its deployer
 ///      address and deterministic addresses.
 contract CuratorVaultInitCodeStore {
-    constructor() {
-        bytes memory initCode = type(CuratorVault).creationCode;
+    constructor(bytes memory initCode) {
+        // EIP-3541 rejects runtime code beginning with 0xEF. Prefix every
+        // shard with a STOP sentinel and have the factory copy from offset 1,
+        // so arbitrary template bytes are safe at shard boundaries.
+        bytes memory stored = bytes.concat(hex"00", initCode);
         assembly ("memory-safe") {
-            return(add(initCode, 0x20), mload(initCode))
+            return(add(stored, 0x20), mload(stored))
         }
     }
 }
@@ -54,6 +57,7 @@ contract CuratorVaultInitCodeStore {
 contract CuratorVaultFactory {
     /// @notice Immutable runtime container for the audited vault initcode.
     CuratorVaultInitCodeStore public immutable curatorVaultInitCodeStore;
+    CuratorVaultInitCodeStore public immutable curatorVaultInitCodeStoreTail;
 
     /// @notice Recognition set — true iff `vault` was minted by this factory.
     mapping(address => bool) public isCuratorVault;
@@ -62,16 +66,25 @@ contract CuratorVaultFactory {
     address[] public allVaults;
 
     error DeployFailed();
+    error InitCodeTooLarge(uint256 length);
 
     event CuratorVaultCreated(
-        address indexed vault,
-        address indexed creator,
-        bytes32 indexed salt,
-        CuratorVault.CoreParams params
+        address indexed vault, address indexed creator, bytes32 indexed salt, CuratorVault.CoreParams params
     );
 
     constructor() {
-        curatorVaultInitCodeStore = new CuratorVaultInitCodeStore();
+        bytes memory full = type(CuratorVault).creationCode;
+        uint256 cut = full.length < 20_000 ? full.length : 20_000;
+        bytes memory head = new bytes(cut);
+        bytes memory tail = new bytes(full.length - cut);
+        for (uint256 i; i < cut; i += 32) {
+            assembly ("memory-safe") { mstore(add(add(head, 32), i), mload(add(add(full, 32), i))) }
+        }
+        for (uint256 i; i < tail.length; i += 32) {
+            assembly ("memory-safe") { mstore(add(add(tail, 32), i), mload(add(add(full, 32), add(cut, i)))) }
+        }
+        curatorVaultInitCodeStore = new CuratorVaultInitCodeStore(head);
+        curatorVaultInitCodeStoreTail = new CuratorVaultInitCodeStore(tail);
     }
 
     /// @notice Deterministically deploy a `CuratorVault` from `params` at `salt`
@@ -119,11 +132,17 @@ contract CuratorVaultFactory {
         returns (bytes memory initCode)
     {
         address store = address(curatorVaultInitCodeStore);
-        uint256 templateLength = store.code.length;
+        address tailStore = address(curatorVaultInitCodeStoreTail);
+        uint256 headLength = store.code.length - 1;
+        uint256 tailLength = tailStore.code.length - 1;
+        uint256 templateLength = headLength + tailLength;
         bytes memory encodedParams = abi.encode(params);
-        initCode = new bytes(templateLength + encodedParams.length);
+        uint256 initCodeLength = templateLength + encodedParams.length;
+        if (initCodeLength > 49_152) revert InitCodeTooLarge(initCodeLength);
+        initCode = new bytes(initCodeLength);
         assembly ("memory-safe") {
-            extcodecopy(store, add(initCode, 0x20), 0, templateLength)
+            extcodecopy(store, add(initCode, 0x20), 1, headLength)
+            extcodecopy(tailStore, add(add(initCode, 0x20), headLength), 1, tailLength)
         }
         uint256 destination;
         assembly ("memory-safe") {

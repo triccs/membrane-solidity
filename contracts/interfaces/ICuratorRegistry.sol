@@ -129,12 +129,18 @@ interface ICuratorRegistry {
     ///         listed vault ITSELF (`msg.sender == vault`) — the same trust
     ///         root as `settlePayment`/`beginUnbond`. Slashed CDT follows the
     ///         same RevenueDistributor destination as `slash`, and the
-    ///         reputation clock resets. The S3 interchangeability bridge (owner
-    ///         ruling 2026-08-26): bond counts toward curator skin ONLY because
-    ///         it bleeds on allocation loss exactly like own-share capital. The
+    ///         reputation clock resets. Bond remains an independent loss
+    ///         backstop; permissionless bond is excluded from curator skin
+    ///         until its economic owner can be attributed. The
     ///         calling vault reports its own curator's loss to PointsSystem in
     ///         the same tx, so this does NOT re-report.
     function slashOnLoss(address vault, uint256 lossRatioWad) external returns (uint256 slashed);
+
+    /// @notice Slash an exact allocation-loss amount already derived from a
+    ///         stable incident bond basis. CuratorVault uses this form so one
+    ///         economic loss has the same bond cost whether realized in one
+    ///         exit or many. Auth and routing match `slashOnLoss`.
+    function slashAmountOnLoss(address vault, uint256 amount, uint256 lossRatioWad) external returns (uint256 slashed);
 
     // ---------------- views ----------------
 

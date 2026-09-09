@@ -181,6 +181,8 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         vm.prank(OWNER);
         aprVault.setCurator(CURATOR);
         vm.prank(CURATOR);
+        aprVault.acceptCurator();
+        vm.prank(CURATOR);
         aprVault.submitCap(address(venue), cap);
         skip(1 days);
         aprVault.acceptCap(address(venue));
@@ -252,6 +254,8 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         _listAndBond(1_000e18);
         vm.prank(OWNER);
         vault.setCurator(CURATOR);
+        vm.prank(CURATOR);
+        vault.acceptCurator();
 
         vm.prank(CURATOR);
         vault.declareProtocolRate(1e17); // 10%
@@ -274,6 +278,8 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         _listAndBond(1_000e18);
         vm.prank(OWNER);
         vault.setCurator(CURATOR);
+        vm.prank(CURATOR);
+        vault.acceptCurator();
         // ALICE is neither curator nor owner.
         vm.prank(ALICE);
         vm.expectRevert(CuratorVault.NotCurator.selector);
@@ -284,6 +290,8 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         _listAndBond(1_000e18);
         vm.prank(OWNER);
         vault.setCurator(CURATOR);
+        vm.prank(CURATOR);
+        vault.acceptCurator();
 
         vm.prank(OWNER);
         usdc.mint(ALICE, 1_000e18);

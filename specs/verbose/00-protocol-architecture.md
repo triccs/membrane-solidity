@@ -1662,12 +1662,17 @@ and are slashed on failed redemptions.
 ### 10.1 Organs {#curator-organs}
 
 - **`CuratorVaultFactory`** (`contracts/CuratorVaultFactory.sol`) — trivial
-  CREATE2 factory. Its constructor creates an immutable runtime store whose
-  bytes equal `type(CuratorVault).creationCode`; `createCuratorVault(params,
-  salt)` copies those bytes, appends `abi.encode(params)`, deploys with CREATE2
-  from the factory address, and records `isCuratorVault[addr]=true`. This keeps
-  both the base and superset factory runtimes below EIP-170 without changing
-  predicted addresses or deployed vault code.
+  CREATE2 factory. Its constructor splits `type(CuratorVault).creationCode` at
+  20,000 bytes across two immutable runtime stores. Each store prefixes its
+  shard with a STOP sentinel so an arbitrary shard boundary cannot begin with
+  EIP-3541's forbidden `0xEF`; `_curatorVaultInitCode` copies both shards from
+  offset one, reconstructs the exact template bytes, appends
+  `abi.encode(params)`, and enforces the 49,152-byte EIP-3860 initcode ceiling
+  (`contracts/CuratorVaultFactory.sol:8-21,57-60,75-88,129-156`).
+  `createCuratorVault(params, salt)` then deploys that exact reconstruction with
+  CREATE2 and records `isCuratorVault[addr]=true`; prediction hashes the same
+  reconstruction, so the split changes neither predicted addresses nor deployed
+  vault code (`contracts/CuratorVaultFactory.sol:90-126`).
   `isFactoryVault` is an ALIAS of `isCuratorVault` so the registry's committed
   `IFactoryView` listing gate consumes this factory unchanged. Constructor-based,
   so — unlike the clone/UUPS `DeploymentVaultFactory` — there is **no funded
@@ -1685,6 +1690,18 @@ and are slashed on failed redemptions.
   floor-rounded tracked-AUM-weighted `declaredRate` of the cheapest 9% of
   redemption-exposed AUM, including a partial boundary vault. It is seeded to
   1% and holds the last valid value on a zero or inconsistent fill.
+  Factory recognition and `list(vault)` remain permissionless, but listing does
+  not grant incentive authority. The registry owner must explicitly enable each
+  reviewed CuratorVault instance. This opt-in is the trust boundary around the
+  vault's configured curator, allocator, timelocked caps, and queues: only a
+  configuration constrained to trusted venues may be enabled. This is an
+  explicit registry-owner trust decision; cap and queue admission do not
+  independently authenticate venue factories. Pooled-family incentive
+  integrations remain outside the current scope. PointsSystem enforces
+  the resulting `incentivesEnabled[vault]` bit on curator, affiliate, and
+  listed-vault loss reports (`contracts/CuratorRegistry.sol:448-451,496-515`;
+  `contracts/vaults/CuratorVault.sol:1331-1427`;
+  `contracts/PointsSystem.sol:581-690,721-735`).
 - **`CuratorVault`** (`contracts/vaults/CuratorVault.sol`) — ERC-4626 over
   venue-address-keyed wrappers, non-transferable shares, decimals-offset
   inflation defense, net-zero reallocate, gains-only profit tracker, CDT buffer,
@@ -1698,6 +1715,81 @@ and are slashed on failed redemptions.
   principal remain with the user. Every ordinary or LE-driven share burn
   atomically debits routed principal and `trackedAum`; no venue mark or
   arbitrary AUM level reaches the ranking path.
+  **Curator incentive facet:** each vault constructor creates one fixed
+  per-instance facet and stores its address once in the namespaced layout,
+  `CuratorIncentiveFacet` and initializes it by `delegatecall`; the facet rejects
+  direct calls through an immutable self-address guard
+  (`contracts/vaults/CuratorVault.sol:573-584,1098-1106`;
+  `contracts/vaults/CuratorIncentiveFacet.sol:32-73`). Its state is isolated at
+  `keccak256("membrane.curator.vault.incentives.v1")` in
+  `CuratorIncentiveStorage.Layout`, including curator proposal, affiliate,
+  own-share TWA, four fee buckets, per-venue and total deployed principal, one
+  vault-wide loss incident, and retryable pending loss
+  (`contracts/vaults/CuratorIncentiveStorage.sol:4-39`). A third-party
+  curator becomes liable only after accepting the owner's proposal; an
+  affiliate likewise accepts the curator's proposal and share. Either active
+  payee may self-renounce future authority only after all deployed venue
+  principal retires. Replacement or removal of an accepted role has the same
+  guard, so accepted historical risk cannot be shed; a first appointment may
+  accept already-deployed risk because no incumbent is being replaced.
+  Renunciation preserves the stored beneficiary address so previously buffered
+  fees remain payable to their historical payees
+  (`contracts/vaults/CuratorIncentiveFacet.sol:77-178`;
+  `contracts/vaults/CuratorVault.sol:1111-1129,1434-1453`).
+  Supply and withdrawal use observed pre/post asset and venue-share balances.
+  Principal is retired only when the vault's actual venue shares decrease, and
+  only `retiredPrincipal > assetsReceived` queues realized loss; a mark decline
+  or failed view alone cannot slash
+  (`contracts/vaults/CuratorIncentiveFacet.sol:282-366`;
+  `contracts/vaults/CuratorVault.sol:1988-2062`). The first realized loss fixes
+  one allocator-measured, vault-wide managed-AUM denominator in
+  `lossSlashBasis`. Cumulative loss, the fixed basis, and applied slash survive
+  venue ordering and partial exits until `totalVenuePrincipal == 0`; retiring or
+  recovering one venue cannot reset the incident. A final lossless retirement
+  clears it only with no pending batch; a final lossy retirement clears it only
+  after successful processing. Loss processing is one atomic
+  delegatecall: exact registry slash, authorized curator and
+  affiliate point reports, oldest-first fee-buffer absorption, then pending-batch
+  clear. Its bond target uses current `bondOf(vault) + lossSlashApplied`, so a
+  top-up during the open incident joins liability; only the target less prior
+  applied slash is due. Venue and exit fragmentation therefore cannot change
+  total liability (`contracts/vaults/CuratorIncentiveStorage.sol:33-39`;
+  `contracts/vaults/CuratorIncentiveFacet.sol:310-334,368-407,471-478`;
+  `contracts/CuratorRegistry.sol:919-949`). An incentive-disabled vault skips
+  only unauthorized PointsSystem writes, so disabled hooks cannot freeze an
+  exit. Any other failure preserves the whole batch for permissionless
+  `retryCuratorLoss` (`contracts/vaults/CuratorVault.sol:1148-1159`).
+  Both curator and affiliate legs are sacrifice-adjusted and buffered. A bounded
+  four-slot ring represents 30-day epochs with a three-epoch vest; any caller may
+  release mature amounts to the stored historical beneficiaries, including after
+  a permitted post-retirement curator or affiliate self-renunciation
+  (`contracts/vaults/CuratorIncentiveFacet.sol:111-178,205-269,435-468`;
+  `contracts/vaults/CuratorVault.sol:1111-1151`). Skin uses only the curator's
+  time-weighted own shares and caps down immediately when those shares exit
+  (`contracts/vaults/CuratorIncentiveFacet.sol:171-175,221-227,413-426`;
+  `contracts/vaults/CuratorVault.sol:605-614`). Registry bond is excluded from
+  skin because permissionless `postBond` records no payer ownership and
+  `completeUnbond` returns release to the vault, not an attributable payer
+  (`contracts/CuratorRegistry.sol:521-584`).
+  PointsSystem's vesting, skin, multiplier, discount, decay, and slope numbers
+  remain `OWNER_TBD_*` proposals pending an owner launch ruling
+  (`contracts/PointsSystem.sol:343-397`).
+  Ordinary withdraw/redeem paths process prior loss, perform the venue pull,
+  process loss created by that same pull, and only then quote and burn. A
+  terminal exit drains withdrawable or provably worthless positions and then
+  proves that every queued venue has a readable zero share balance and zero
+  recorded principal before the final quote. Queue removal additionally needs a
+  zero cap and the same proof; failed views do not prove retirement. A nonzero
+  venue asset return without an observed share burn reverts the delegated frame.
+  Redeem includes the newly absorbed fee buffer in the exiting user's assets, so
+  the loss-realizing redeemer receives first-loss recovery
+  (`contracts/vaults/CuratorVault.sol:790-855,1395-1427,2002-2019`;
+  `contracts/vaults/CuratorIncentiveFacet.sol:310-366`).
+  The public selectors stay on CuratorVault. Fee gating and custody-moving buffer
+  release, plus measured venue supply/withdraw/redeem, execute inside the fixed
+  facet by delegatecall and mutate only the namespaced layout; direct facet calls
+  reject (`contracts/vaults/CuratorVault.sol:1067-1170,2030-2062`;
+  `contracts/vaults/CuratorIncentiveFacet.sol:66-73,177-397`).
   **Owed-protocol arrears ledger (R11, owner ruling 2026-09-06 — carry-spine
   risk review):** the settle gathers both legs from INSTANT liquidity only, so
   under engineered illiquidity the allowance-capped recognized protocol leg
@@ -1747,12 +1839,17 @@ and are slashed on failed redemptions.
 
 | Edge | Call | Auth | Anchor |
 |---|---|---|---|
-| factory → vault | stored exact initcode + constructor args, CREATE2 from factory | permissionless | HP-52 |
+| factory → vault | two STOP-sentinel shards reconstructed exactly + constructor args, CREATE2 from factory | permissionless | `contracts/CuratorVaultFactory.sol:75-156` |
 | registry → factory | `IFactoryView.isFactoryVault(vault)` on `list` | — (view gate) | — |
+| listing caller → registry | `list(vault)` grants registry membership without incentive authority | permissionless, factory-recognition gated | `contracts/CuratorRegistry.sol:496-515` |
+| owner → registry | `setIncentivesEnabled(vault, enabled)` explicitly opts a reviewed, trusted/configuration-constrained CuratorVault into hooks | registry owner only; pooled families out of scope | `contracts/CuratorRegistry.sol:448-451`; `contracts/vaults/CuratorVault.sol:1331-1427` |
 | vault → registry | `checkpointAprAllowance(self)` before settlement branches; `recordPayment(self, amt)` after an actual transfer (cumulative observability only) | listed vault, self | HP-5/38c, R11 |
 | user → allocator → vault | `allocate(vault, amount)` then `deposit(amount, user)` | permissionless user; vault admits wired allocator only | HP-A21 |
 | vault → allocator → registry | `onSharesBurned` then O(1) `debitAum` on ordinary exit / LE recall | listed vault; wired allocator only | HP-A21 |
 | vault → registry | `declareRate` | listed vault, self | HP-5 |
+| vault → incentive facet | `delegatecall` for curator/affiliate consent, the fee gate and custody, measured venue deltas, fee ring and pending loss | vault wrappers only; direct facet calls reject | `contracts/vaults/CuratorVault.sol:1067-1170,2030-2062` |
+| facet → registry + PointsSystem | exact `slashAmountOnLoss`; `reportCuratorLoss` for curator and affiliate; curator/affiliate fee awards | listed CuratorVault explicitly enabled by registry owner | `contracts/vaults/CuratorIncentiveFacet.sol:205-250,368-407` |
+| any caller → vault | `retryCuratorLoss`; `withdrawBufferedFees` mature release | permissionless cranks; funds route to the historical beneficiaries stored with the liabilities | `contracts/vaults/CuratorVault.sol:1132-1159` |
 | vault → registry | `bondCurve` / `aumCap` reads | — (view) | HP-7/37c |
 | engine → registry | `slash(vault, failedAmount)` | redemption engine ONLY | HP-8 |
 | engine → registry | `bucketMembers` / `lowestNonEmptyBucket` walk | — (view) | HP-38c |
@@ -1775,6 +1872,7 @@ allowlisted as a revenue source.
 | Var | Meaning | Anchor |
 |---|---|---|
 | `isListed[v]` / `allVaults` | listing set + enumeration | — |
+| `incentivesEnabled[v]` | false after permissionless listing; explicit registry-owner opt-in for a reviewed CuratorVault trust/configuration boundary | `contracts/CuratorRegistry.sol:448-451,496-515` |
 | `bondOf[v]` / `totalBonded` | segregated CDT bond; conservation vs held balance | HP-8 |
 | `lastRampReset[v]` | reputation clock (listing or last slash) | HP-29/37c |
 | `declaredRate[v]` / `lastDeclareTime[v]` | canonical annual WAD APR + 7d gate | HP-5 |
@@ -1808,6 +1906,21 @@ Predicates in `contracts/invariants/CuratorRegistryInvariants.sol`; runtime
 | V-PHI-2 | `vault CDT retained + φ routed == USDC actually served`; claim ledger retains only unserved CDT | cross-organ | T16/T17 |
 | V-PHI-3 | fee key is the same canonical `declaredRate` used by bucket rank; φ is zero at/above avoidance | structural | R18 |
 | V-PHI-4 | one 30k-capped live quote per walk; revert/OOG/code-less source falls back to 50 bp | external-boundary | HP-A20 |
+| V-CVI-1 | Every facet mutation executes in vault storage by delegatecall; direct calls revert; incentive state is confined to the fixed namespaced slot while the public ABI stays on CuratorVault | structural | `contracts/vaults/CuratorVault.sol:1067-1170,2030-2062`; `contracts/vaults/CuratorIncentiveStorage.sol:4-46` |
+| V-CVI-2 | Permissionless listing does not enable hooks; each reviewed CuratorVault requires explicit registry-owner opt-in within a trusted/configuration-constrained venue boundary, and pooled families remain out of scope | cross-organ | `contracts/CuratorRegistry.sol:448-451,496-515`; `contracts/vaults/CuratorVault.sol:1331-1427`; `contracts/PointsSystem.sol:581-735` |
+| V-CVI-3 | A realized loss is queued only from measured venue-share retirement and equals `max(retiredPrincipal - assetsReceived, 0)`; one vault-wide managed-AUM basis and cumulative loss persist until all deployed venue principal retires | arithmetic | `contracts/vaults/CuratorIncentiveFacet.sol:282-366,368-407,471-478` |
+| V-CVI-4 | Exact slash, enabled curator-and-affiliate point reports, buffer absorption, and pending-loss clear are atomic; bond top-ups join an open incident through current bond plus applied slash; disabled points authority cannot block exits; failed processing remains retryable | cross-organ | `contracts/vaults/CuratorIncentiveFacet.sol:368-407`; `contracts/CuratorRegistry.sol:919-949`; `contracts/vaults/CuratorVault.sol:1148-1159` |
+| V-CVI-5 | Accepted curator and affiliate roles cannot be removed or renounced while deployed principal remains; first appointment may accept existing risk, and buffered fees later release once to their historical payees | arithmetic | `contracts/vaults/CuratorIncentiveFacet.sol:77-178,435-468` |
+| V-CVI-6 | Skin is own-share TWA only; same-block deposits do not wash in and exits cap the accumulator immediately; registry bond never enters the numerator | arithmetic | `contracts/vaults/CuratorIncentiveFacet.sol:171-175,221-227,413-426` |
+| V-CVI-7 | A loss realized by an exit is absorbed before its final quote/burn; terminal exit and queue removal require readable zero venue shares plus zero recorded principal, and nonzero asset return requires a measured share burn | cross-organ | `contracts/vaults/CuratorVault.sol:790-855,1395-1427,2002-2019`; `contracts/vaults/CuratorIncentiveFacet.sol:310-366` |
+| V-CVI-8 | Incentive settlement preserves protocol-first arrears, allowance carry/remainder, exact-once payment attribution, and proportional φ on actual service | cross-organ | `contracts/vaults/CuratorVault.sol:922-1029,1173-1215`; `contracts/CuratorRegistry.sol:620-684,798-827,997-1129` |
+
+**Verification status.** V-CVI-1 through V-CVI-8 have focused L4 Foundry
+coverage in `test/CuratorVaultIncentivesIntegration.t.sol:190-433`; exact shard
+reconstruction is separately asserted in `test/CuratorVaultFactory.t.sol:87-106`.
+No CuratorVault incentive L7 mutation campaign is recorded in the current
+property catalogue, so these obligations are executable regression coverage,
+not a formal-verification or mutation-survival claim.
 
 ### 10.5 Cross-cut with W1 rate machinery {#curator-w1-seam}
 
@@ -2008,20 +2121,31 @@ ground each invariant above in code-level detail.
 
 Current `CuratorVault` remains the sole external-venue pool, created through
 `RuleVaultFactory is CuratorVaultFactory`; its carry, containment, recall,
-redemption φ and arrears behavior are preserved. The additional factories are
+redemption φ and arrears behavior are preserved. Curator alignment is now live
+through the vault's fixed delegatecall facet and namespaced storage;
+the current loss, fee, skin, vesting, and authorization obligations are
+V-CVI-1 through V-CVI-8 in §10.4
+(`contracts/vaults/CuratorVault.sol:573-591,779-842,922-1029,1083-1155`;
+`contracts/vaults/CuratorIncentiveFacet.sol:18-309`).
+The additional factories are
 `DiscoVaultFactory` for pooled MBRN backing management and `TrancheVaultFactory`
 for pooled CDT tranche management. Both inherit `AlignedVaultBase` and explicitly
 report `redemptionCapable() == false`; listing them does not grant carry coverage.
 Their shared points/fee/affiliate/loss machinery is specified in
 `03-auxiliary-economic.md` §6.4quinquies–sexies. The older external-venue template
 is historical source at commit `5b24a291`; no separate VenueVault is deployed or
-compiled. All missing current-CuratorVault incentive integration remains the
-owner-requested non-blocking canonical-board follow-up.
+compiled.
 
-`CuratorRegistry.recordPayment` preserves the primary template's existing
-transfer-then-record flow and accepts only listed primary-factory instances.
+`CuratorRegistry.recordPayment` preserves the current template's existing
+transfer-then-record flow and accepts only the listed vault itself
+(`contracts/CuratorRegistry.sol:620-684`).
 `settlePayment` remains the atomic registry boundary for a listed vault that
 approves CDT: one pull, one revenue attribution, and one `_recordPayment` call.
+CuratorVault does not use that pull boundary: it transfers CDT once and calls
+`recordPayment` once, while `owedProtocol`, consumed allowance, carried remainder,
+and φ remain on their existing exact-once paths
+(`contracts/vaults/CuratorVault.sol:922-1029,1173-1215`;
+`contracts/CuratorRegistry.sol:620-684,798-827,997-1129`).
 DiscoVault/TrancheVault have no protocol-payment leg; their ordinary reward
 settlements do not call either registry payment method. Source:
 `contracts/CuratorRegistry.sol` (`recordPayment`, `settlePayment`),

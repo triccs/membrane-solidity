@@ -71,6 +71,8 @@ contract RotationStrategistTest is Test {
         vm.startPrank(OWNER);
         vault.setCurator(CURATOR);
         vm.stopPrank();
+        vm.prank(CURATOR);
+        vault.acceptCurator();
 
         // Caps: raise both (timelocked), then split routing by lowering A.
         vm.startPrank(CURATOR);

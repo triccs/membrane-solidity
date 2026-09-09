@@ -224,6 +224,8 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         cv.setCurator(CURATOR);
         cv.setIsAllocator(ALLOC, true);
         vm.stopPrank();
+        vm.prank(CURATOR);
+        cv.acceptCurator();
 
         // ---- wire the DV in as the CV's single venue. `_setCap` appends to
         //      `withdrawQueue`, so one call arms both the recall and the

@@ -15,11 +15,17 @@ import {ITransmuterDrawTracker} from "../interfaces/ITransmuterDrawTracker.sol";
 import {ICarryCoverage} from "../interfaces/ICarryCoverage.sol";
 import {IDeployableVenue} from "../interfaces/IDeployableVenue.sol";
 import {MembraneConstants} from "../lib/Constants.sol";
+import {CuratorIncentiveFacet} from "./CuratorIncentiveFacet.sol";
+import {CuratorIncentiveStorage as Incentives} from "./CuratorIncentiveStorage.sol";
 
 interface ICuratorAllocatorBurn {
     function onSharesBurned(address user, uint256 shares, uint256 actualValue)
         external
         returns (uint256 principalDebited);
+}
+
+interface ICuratorTrackedAumView {
+    function trackedAum(address vault) external view returns (uint256);
 }
 
 /// @dev Minimal seam to the Transmuter's PUBLIC transmute path (M2 residual,
@@ -70,13 +76,6 @@ interface ITransmuterLiquidityView {
 ///      for the single principal-theft primitive in this change.
 interface ICdpLiquidationEngine {
     function liquidationEngine() external view returns (address);
-}
-
-interface ICdpAccruePoke {
-    /// @notice owner => venue => positionId claiming that venue's coverage
-    ///         (0 = unclaimed).
-    function venueCoverageClaimedBy(address owner_, address venue) external view returns (uint256);
-    function accrue(address positionOwner, uint256[] calldata positionIds) external;
 }
 
 /// @title  CuratorVault
@@ -185,7 +184,6 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     ///      (bounded by MAX_DEPLOYMENT_VENUES_PER_POSITION=3 coverage reads at
     ///      Cdp.VENUE_VIEW_GAS_LIMIT=150k each, plus one Debt write) while
     ///      leaving room for the withdraw itself.
-    uint256 internal constant ACCRUE_POKE_GAS = 800_000;
 
     /// @dev CS-3: gas that must REMAIN before `retrievableCdt` / `coverageOf`
     ///      enter another `withdrawQueue` probe. Below it the walk `break`s and
@@ -314,19 +312,12 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     // -----------------------------------------------------------------
     // Carry-spine curator fee leg (docs/CARRY-SPINE-DESIGN.md §1, §3)
     // -----------------------------------------------------------------
-    // SCOPED PORT of commit a07f8a86 (feat/points-emissions-affiliates)
-    // onto master's CuratorVault. The three-way user/protocol/manager
-    // revenue split (HP-2): the PROTOCOL leg keeps master's existing
-    // `recordPayment` API + CDT-conversion path unchanged; the CURATOR
-    // leg (below) is paid in the deposit asset, un-converted and
-    // un-ranked; the USER leg is the residual left in share price.
-    //
-    // DELIBERATELY EXCLUDED (points-coupled, stay on the branch, per
-    // docs/CARRY-SPINE-DESIGN.md §1): `curatorAffiliate` /
-    // `curatorAffiliateShareWad`, the `IPointsAwardable`/`PointsSystem`
-    // import + award calls, the `lossFloorAssets`/`_handleRealizedLoss`
-    // loss bridge, the registry `settlePayment` pull-API change, and the
-    // fee-sacrifice toggle.
+    // The compact `CuratorIncentiveFacet` now owns bounded affiliate,
+    // fee-first-loss vesting and curator-share TWA state. This vault keeps the
+    // value-moving and authenticated PointsSystem/registry calls so custody and
+    // protocol-first arrears ordering stay in one audited boundary. Registry
+    // `settlePayment` remains intentionally unused: the primary template keeps
+    // its exact-once push-to-distributor then `recordPayment` attribution path.
 
     /// @notice HP-2 three-way split, curator leg: the curator's declared
     ///         share of realized gain (WAD), paid at settlement in the
@@ -335,14 +326,6 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     ///         NEVER counted toward `recordPayment` — only the PROTOCOL cut
     ///         may feed the redemption ranking + avoidance rate (HP-35b),
     ///         otherwise a curator could rank on money paid to itself.
-    uint256 public curatorFeeWad;
-
-    /// @notice Pending curator-fee INCREASE (HP-5 Flex precedent: rate
-    ///         declarations are gated so depositors can exit first).
-    ///         Decreases apply immediately. Reuses the `PendingUint192`
-    ///         struct that backs the venue-cap timelock.
-    PendingUint192 public pendingCuratorFee;
-
     /// @notice Gate on curator-fee increases. Mirrors the registry's
     ///         `DECLARE_GATE_S` on the protocol-rate declaration.
     uint256 public constant CURATOR_FEE_GATE_S = 7 days;
@@ -385,6 +368,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
 
     event OwnerSet(address indexed owner);
     event CuratorSet(address indexed curator);
+    event CuratorProposed(address indexed curator);
     event GuardianSet(address indexed guardian);
     event AllocatorSet(address indexed allocator, bool enabled);
     event SupplyQueueSet(address indexed caller, address[] queue);
@@ -404,6 +388,16 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     event CuratorFeeDeclared(uint256 feeWad, uint64 validAt);
     event CuratorFeeSet(uint256 feeWad);
     event CuratorFeeSettled(address indexed curator, uint256 amount);
+    event CuratorAffiliateSet(address indexed affiliate, uint256 shareWad);
+    event CuratorAffiliateProposed(address indexed affiliate, uint256 shareWad);
+    event CuratorAffiliateFeeSettled(address indexed affiliate, uint256 amount);
+    event CuratorFeeBuffered(uint256 indexed epoch, uint256 amount, uint256 bufferTotal);
+    event BufferedFeesWithdrawn(
+        address indexed curator, address indexed affiliate, uint256 amount, uint256 throughEpoch
+    );
+    event RealizedLoss(uint256 newLoss, uint256 lossRatioWad, uint256 absorbedFromBuffer);
+    event CuratorLossQueued(uint256 loss, uint256 basis, uint256 totalLoss);
+    event CuratorLossSlashSucceeded(uint256 loss, uint256 lossRatioWad);
     event RedemptionServed(address indexed lender, uint256 usdcServed, uint256 cdtIn);
     event BufferRebalanced(uint256 movedCdt, uint256 deployed);
     event BufferTargetSet(uint256 targetWad);
@@ -443,6 +437,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     error NotLiquidationEngine();
     error OnlySelf();
     error CdpContractAlreadyWired();
+    error PendingCuratorLoss();
 
     // =================================================================
     // Modifiers
@@ -528,7 +523,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     ///      re-entry has no stale value to exploit — every read below happens
     ///      afterwards, under the guard.
     modifier pokeCoverageAccrual(address owner_) {
-        _pokeCoverageAccrual(owner_);
+        _tryDelegateIncentives(abi.encodeCall(CuratorIncentiveFacet.pokeCoverage, (cdpContract, owner_)));
         _;
     }
 
@@ -577,6 +572,8 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
         revenueDistributor = p.revenueDistributor;
         timelock = p.timelock;
         bufferTargetWad = p.bufferTargetWad;
+        Incentives.layout().facet = address(new CuratorIncentiveFacet());
+        _delegateIncentives(abi.encodeCall(CuratorIncentiveFacet.initialize, ()));
 
         emit OwnerSet(p.owner);
         emit BufferTargetSet(p.bufferTargetWad);
@@ -593,6 +590,12 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     /// @dev Mint/burn only — shares are non-transferable (house rule).
     function _update(address from, address to, uint256 value) internal override {
         if (from != address(0) && to != address(0)) revert SharesNotTransferable();
+        address c = curator;
+        if (c != address(0) && (from == c || to == c)) {
+            uint256 held = balanceOf(c);
+            uint256 heldAfter = from == c ? held - value : held + value;
+            _delegateIncentives(abi.encodeCall(CuratorIncentiveFacet.checkpointSkin, (held, heldAfter)));
+        }
         super._update(from, to, value);
     }
 
@@ -647,11 +650,13 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
         if (receiver == address(0)) revert ZeroAddress();
         super._deposit(caller, receiver, assets, shares);
         idleLedger += assets;
-        lastSettledAssets += assets;
+        _baselineAdd(assets);
         // CS-1 cost basis: the allocator names the actual depositor as receiver,
         // so the user's vault-local basis follows the shares minted to that user.
         depositPrincipal[receiver] += assets;
-        _supplyToQueue(assets);
+        // Registry AUM is credited by CuratorAllocator only after this deposit
+        // returns, so include the in-flight principal in any supply-loss basis.
+        _supplyToQueue(assets, ICuratorTrackedAumView(address(registry)).trackedAum(address(this)) + assets);
         _checkHeldLedgers();
     }
 
@@ -661,7 +666,6 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     function _withdraw(address caller, address receiver, address owner_, uint256 assets, uint256 shares)
         internal
         override
-        nonReentrant
     {
         if (receiver != caller || owner_ != caller) revert ReceiverMustBeSender();
         // CS-1: the pro-rata basis must be read BEFORE `super._withdraw` burns.
@@ -672,7 +676,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
         }
         super._withdraw(caller, receiver, owner_, assets, shares);
         idleLedger -= assets;
-        lastSettledAssets = _zeroFloorSub(lastSettledAssets, assets);
+        _baselineSub(assets);
         // CS-1 cost basis: an exit consumes principal in proportion to the
         // SHARES it burns, never to the assets it received. See
         // `_debitPrincipalProRata`.
@@ -702,11 +706,14 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     ///      byte-identical). Best-effort — `_withdrawFromVenue` try/catches each
     ///      venue — and credits `idleLedger` by exactly what arrived.
     function _drainQueueInto(uint256 need) private {
+        bool worthlessOnly = need == type(uint256).max;
         uint256 len = withdrawQueue.length;
-        for (uint256 i = 0; i < len && need > 0; i++) {
-            uint256 got = _withdrawFromVenue(withdrawQueue[i], need);
+        for (uint256 i = 0; i < len && (worthlessOnly || need > 0); i++) {
+            address venue = withdrawQueue[i];
+            if (worthlessOnly && _venueMaxWithdraw(venue) != 0) continue;
+            uint256 got = _withdrawFromVenue(venue, worthlessOnly ? 1 : need);
             idleLedger += got;
-            need = got >= need ? 0 : need - got;
+            if (!worthlessOnly) need = got >= need ? 0 : need - got;
         }
     }
 
@@ -717,15 +724,22 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     ///      last line of every path that moves idle asset or the CDT buffer.
     function _checkHeldLedgers() internal view {
         uint256 cdtHeld = cdt.balanceOf(address(this));
-        if (cdtHeld < cdtBufferLedger) revert HeldLedgerMismatch(cdtHeld, cdtBufferLedger);
         uint256 assetHeld = IERC20(asset()).balanceOf(address(this));
-        if (assetHeld < idleLedger) revert HeldLedgerMismatch(assetHeld, idleLedger);
+        uint256 tracked = idleLedger + Incentives.layout().feeBufferLedger;
+        if (_isCdtVault()) {
+            tracked += cdtBufferLedger;
+            if (cdtHeld < tracked) revert HeldLedgerMismatch(cdtHeld, tracked);
+        } else {
+            if (cdtHeld < cdtBufferLedger) revert HeldLedgerMismatch(cdtHeld, cdtBufferLedger);
+            if (assetHeld < tracked) revert HeldLedgerMismatch(assetHeld, tracked);
+        }
     }
 
     /// @notice Deposits fail closed while physical assets do not fully reserve
     ///         recognized protocol arrears. Otherwise new principal would fill
     ///         the old deficit before acquiring any ERC-4626 share value.
     function maxDeposit(address) public view override(ERC4626) returns (uint256) {
+        if (Incentives.layout().pendingLoss != 0) return 0;
         uint256 arrears = owedProtocol;
         if (arrears != 0 && _grossAssets() < arrears) return 0;
         return type(uint256).max;
@@ -753,39 +767,90 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
         return convertToShares(maxA);
     }
 
-    /// @dev R4 poke placement. The `nonReentrant` guard lives on the INTERNAL
-    ///      `_withdraw` override, so these two thin public wrappers are the only
-    ///      place the poke can run BEFORE the guard is entered. See the
-    ///      `pokeCoverageAccrual` modifier for why an in-guard poke would be
-    ///      strictly worse than no poke at all. `deposit`/`mint` are NOT poked:
-    ///      a deposit only ever grows coverage.
+    /// @dev R4 poke placement. The coverage poke is the outer modifier and
+    ///      therefore runs before the reentrancy guard. The wrappers also
+    ///      realize venue loss and apply first-loss fees before the final
+    ///      ERC-4626 quote/burn. `deposit`/`mint` are not poked because a
+    ///      deposit only ever grows coverage.
     function withdraw(uint256 assets, address receiver, address owner_)
         public
         override(ERC4626)
         pokeCoverageAccrual(owner_)
-        returns (uint256)
+        nonReentrant
+        returns (uint256 shares)
     {
-        return super.withdraw(assets, receiver, owner_);
+        _clearPendingLoss();
+        uint256 maximum = maxWithdraw(owner_);
+        if (assets > maximum) revert ERC4626ExceededMaxWithdraw(owner_, assets, maximum);
+        _pullForWithdraw(assets);
+        _clearPendingLoss();
+        shares = previewWithdraw(assets);
+        uint256 supply = totalSupply();
+        if (shares != 0 && (shares >= supply || (assets == maximum && balanceOf(owner_) == supply))) {
+            // A fixed-asset withdrawal can round to the final share supply
+            // while a zero-valued venue position still exists. Retire it and
+            // apply fee-first-loss recovery before fixing the terminal quote.
+            _drainQueueInto(type(uint256).max - 1);
+            _requireNoVenuePositions();
+            _clearPendingLoss();
+            maximum = maxWithdraw(owner_);
+            if (assets > maximum) revert ERC4626ExceededMaxWithdraw(owner_, assets, maximum);
+            shares = previewWithdraw(assets);
+        }
+        _withdraw(msg.sender, receiver, owner_, assets, shares);
     }
 
     function redeem(uint256 shares, address receiver, address owner_)
         public
         override(ERC4626)
         pokeCoverageAccrual(owner_)
-        returns (uint256)
+        nonReentrant
+        returns (uint256 assets)
     {
-        return super.redeem(shares, receiver, owner_);
+        assets = _prepareRedeem(owner_, shares);
+        _withdraw(msg.sender, receiver, owner_, assets, shares);
     }
 
     /// @notice Allocator convenience exit; assets and share ownership remain
     ///         with `user`, while the allocator receives only the return value.
-    function allocatorRedeem(address user, uint256 shares) external returns (uint256 assets) {
+    function allocatorRedeem(address user, uint256 shares)
+        external
+        pokeCoverageAccrual(user)
+        nonReentrant
+        returns (uint256 assets)
+    {
         if (msg.sender != registry.curatorAllocator()) revert OnlyCuratorAllocator(msg.sender);
-        _pokeCoverageAccrual(user);
-        uint256 maximum = maxRedeem(user);
-        if (shares > maximum) revert ERC4626ExceededMaxRedeem(user, shares, maximum);
-        assets = previewRedeem(shares);
+        assets = _prepareRedeem(user, shares);
         _withdraw(user, user, user, assets, shares);
+    }
+
+    function _prepareRedeem(address owner_, uint256 shares) internal returns (uint256 assets) {
+        _clearPendingLoss();
+        // A final supply exit must retire every withdrawable or provably
+        // worthless venue position before its quote. Otherwise idle backing
+        // could let the last shares burn while venue principal and fee-first-
+        // loss capital remain orphaned.
+        if (shares != 0 && shares == totalSupply()) {
+            _drainQueueInto(type(uint256).max - 1);
+            _requireNoVenuePositions();
+            _clearPendingLoss();
+        }
+        uint256 maximum = maxRedeem(owner_);
+        if (shares > maximum) revert ERC4626ExceededMaxRedeem(owner_, shares, maximum);
+        assets = previewRedeem(shares);
+        _pullForWithdraw(assets);
+        uint256 idleBefore = idleLedger;
+        _clearPendingLoss();
+        // The loss-realizing redeemer receives the fee buffer consumed by the
+        // same pull; otherwise the recovery would accrue only to those who
+        // stayed after the impaired shares were retired.
+        assets += idleLedger - idleBefore;
+    }
+
+    function _clearPendingLoss() internal {
+        if (Incentives.layout().pendingLoss != 0 && !_processPendingLoss()) {
+            revert PendingCuratorLoss();
+        }
     }
 
     // =================================================================
@@ -829,7 +894,8 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
                 uint256 headroom = cap > current ? cap - current : 0;
                 if (want > headroom) want = headroom;
                 if (want > idleLedger) want = idleLedger;
-                uint256 supplied = _supplyToVenue(venue, want);
+                uint256 supplied =
+                    _supplyToVenue(venue, want, ICuratorTrackedAumView(address(registry)).trackedAum(address(this)));
                 idleLedger -= supplied;
                 totalSupplied += supplied;
             }
@@ -870,6 +936,11 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
         _applyPendingCuratorFee();
         // Close the elapsed APR segment even when this settlement has no gain.
         uint256 allowance = registry.checkpointAprAllowance(address(this));
+        // First-loss absorption changes fee-buffer capital back into shareholder
+        // backing. Process it before measuring gain; the unchanged high-water
+        // baseline makes that recovery close the existing deficit before any
+        // later gain becomes chargeable.
+        bool incentivesReady = _processPendingLoss();
         uint256 ta = totalAssets();
         uint256 gain = _zeroFloorSub(ta, lastSettledAssets);
         // R11: arrears from earlier partial-liquidity settles keep this crank
@@ -894,7 +965,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
         // The cap is against THIS window's protocol leg only: arrears are a
         // prior window's obligation and must not shrink the curator's cap
         // (they take priority in the settlement order below instead).
-        uint256 curatorPay = curator == address(0) ? 0 : gain.mulDiv(curatorFeeWad, WAD);
+        uint256 curatorPay = curator == address(0) ? 0 : gain.mulDiv(Incentives.layout().curatorFeeWad, WAD);
         if (curatorPay > gain - windowPay) curatorPay = gain - windowPay;
         // R11: arrears ride at the FRONT of the protocol leg, so the
         // protocol-first `min()` below pays them ahead of this window's
@@ -948,15 +1019,15 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
             }
         }
 
-        if (curatorActual > 0) {
-            // Curator comp is paid in the DEPOSIT asset, un-converted and
-            // un-ranked: only the protocol leg above touches the transmuter
-            // (HP-13 fee is the protocol leg's cost) and only the protocol
-            // leg reaches the ranking ledger (HP-35b — ranking on money paid
-            // to yourself is the exact hole this ordering closes).
-            idleLedger -= curatorActual;
-            IERC20(asset()).safeTransfer(curator, curatorActual);
-            emit CuratorFeeSettled(curator, curatorActual);
+        // A venue pull above may have retired principal at a realized loss.
+        // Slash/forfeit/absorb that durable batch before creating any new fee
+        // claim. Failure does not revert protocol/arrears settlement; it simply
+        // leaves this window's curator amount in shareholder backing.
+        if (incentivesReady && Incentives.layout().pendingLoss != 0) {
+            incentivesReady = _processPendingLoss();
+        }
+        if (incentivesReady && curatorActual > 0) {
+            _settleCuratorIncentives(curatorActual, ta, gain);
         }
 
         // R11: on a GAIN window the whole gain is now recognized, so re-basing
@@ -990,33 +1061,105 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     ///         precedent). Anyone can finalize a matured increase via
     ///         `applyCuratorFee`, and settlement applies it automatically.
     function declareCuratorFee(uint256 feeWad) external onlyCurator {
-        if (feeWad > WAD) revert CuratorFeeTooHigh();
-        if (feeWad <= curatorFeeWad) {
-            curatorFeeWad = feeWad;
-            delete pendingCuratorFee;
-            emit CuratorFeeSet(feeWad);
-        } else {
-            uint64 validAt = uint64(block.timestamp + CURATOR_FEE_GATE_S);
-            pendingCuratorFee = PendingUint192({value: uint192(feeWad), validAt: validAt});
-            emit CuratorFeeDeclared(feeWad, validAt);
-        }
+        _delegateIncentives(msg.data);
     }
 
     /// @notice Finalize a matured curator-fee increase. Permissionless.
     function applyCuratorFee() external {
-        _applyPendingCuratorFee();
+        _delegateIncentives(msg.data);
     }
 
     /// @dev No-op unless a pending curator-fee increase has matured. Called
     ///      at the top of `settleProtocolPayment` so a matured raise applies
     ///      automatically on the next settle.
     function _applyPendingCuratorFee() internal {
-        PendingUint192 memory p = pendingCuratorFee;
-        if (p.validAt != 0 && block.timestamp >= p.validAt) {
-            curatorFeeWad = uint256(p.value);
-            delete pendingCuratorFee;
-            emit CuratorFeeSet(uint256(p.value));
-        }
+        _delegateIncentives(abi.encodeCall(CuratorIncentiveFacet.applyCuratorFee, ()));
+    }
+
+    function curatorFeeWad() external view returns (uint256) {
+        return Incentives.layout().curatorFeeWad;
+    }
+
+    function pendingCuratorFee() external view returns (uint192 value, uint64 validAt) {
+        Incentives.Layout storage s = Incentives.layout();
+        return (s.pendingCuratorFeeValue, s.pendingCuratorFeeValidAt);
+    }
+
+    // =================================================================
+    // Curator alignment facet wrappers
+    // =================================================================
+
+    function _delegateIncentives(bytes memory data) internal returns (bytes memory out) {
+        (bool ok, bytes memory ret) = _tryDelegateIncentives(data);
+        if (!ok) assembly { revert(add(ret, 32), mload(ret)) }
+        return ret;
+    }
+
+    function _tryDelegateIncentives(bytes memory data) internal returns (bool ok, bytes memory out) {
+        (ok, out) = Incentives.layout().facet.delegatecall(data);
+    }
+
+    function setCuratorAffiliate(address affiliate, uint256 shareWad) external onlyCurator {
+        _delegateIncentives(msg.data);
+    }
+
+    function acceptCuratorAffiliate() external {
+        _delegateIncentives(msg.data);
+    }
+
+    /// @notice Revoke future affiliate fee and loss attribution. Previously
+    ///         buffered fees keep their historical payee and remain withdrawable.
+    function renounceCuratorAffiliate() external {
+        _clearPendingLoss();
+        _delegateIncentives(msg.data);
+    }
+
+    function curatorAffiliate() external view returns (address) {
+        Incentives.Layout storage s = Incentives.layout();
+        return s.affiliateConsented ? s.affiliate : address(0);
+    }
+
+    function curatorAffiliateShareWad() external view returns (uint256) {
+        return Incentives.layout().affiliateShareWad;
+    }
+
+    function feeBufferLedger() external view returns (uint256) {
+        return Incentives.layout().feeBufferLedger;
+    }
+
+    function pendingCuratorLoss() external view returns (uint256) {
+        return Incentives.layout().pendingLoss;
+    }
+
+    function withdrawBufferedFees(uint256) external nonReentrant returns (uint256 paid) {
+        paid = abi.decode(_delegateIncentives(msg.data), (uint256));
+        _checkHeldLedgers();
+    }
+
+    function retryCuratorLoss() external nonReentrant returns (bool complete) {
+        complete = _processPendingLoss();
+        _checkHeldLedgers();
+    }
+
+    function _processPendingLoss() internal returns (bool complete) {
+        (bool ok, bytes memory ret) =
+            _tryDelegateIncentives(abi.encodeCall(CuratorIncentiveFacet.processLoss, (address(registry))));
+        if (!ok) return false;
+        (uint256 absorbed, bool done) = abi.decode(ret, (uint256, bool));
+        if (absorbed != 0) idleLedger += absorbed;
+        return done;
+    }
+
+    function _settleCuratorIncentives(uint256 actual, uint256 ta, uint256 gain) internal {
+        uint256 buffered = abi.decode(
+            _delegateIncentives(
+                abi.encodeCall(
+                    CuratorIncentiveFacet.settleFees, (actual, ta, gain, address(registry), ERC20(asset()).decimals())
+                )
+            ),
+            (uint256)
+        );
+        if (buffered != 0) idleLedger -= buffered;
     }
 
     // `pendingProtocolPayment()` retired to VaultLens
@@ -1077,9 +1220,9 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
         // usdcServed at peg ⇒ neutral either way.
         if (asset() == usdc) {
             if (cdtKeep >= usdcServed) {
-                lastSettledAssets += (cdtKeep - usdcServed);
+                _baselineAdd(cdtKeep - usdcServed);
             } else {
-                lastSettledAssets = _zeroFloorSub(lastSettledAssets, usdcServed - cdtKeep);
+                _baselineSub(usdcServed - cdtKeep);
             }
         }
 
@@ -1142,7 +1285,8 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
         if (_isCdtVault()) {
             cdtBufferLedger -= excess;
             idleLedger += excess;
-            uint256 deployed = _supplyToQueue(excess);
+            uint256 deployed =
+                _supplyToQueue(excess, ICuratorTrackedAumView(address(registry)).trackedAum(address(this)));
             emit BufferRebalanced(excess, deployed);
             _checkHeldLedgers();
             return;
@@ -1161,12 +1305,12 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
         // The swap's book delta (usdcOut vs excess CDT at 1:1) shifts the
         // baseline so the conversion is not mischarged as gain/loss.
         if (usdcOut >= excess) {
-            lastSettledAssets += (usdcOut - excess);
+            _baselineAdd(usdcOut - excess);
         } else {
-            lastSettledAssets = _zeroFloorSub(lastSettledAssets, excess - usdcOut);
+            _baselineSub(excess - usdcOut);
         }
         idleLedger += usdcOut;
-        uint256 dep = _supplyToQueue(usdcOut);
+        uint256 dep = _supplyToQueue(usdcOut, ICuratorTrackedAumView(address(registry)).trackedAum(address(this)));
         emit BufferRebalanced(excess, dep);
         _checkHeldLedgers();
     }
@@ -1257,11 +1401,13 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
             newQueue[i] = withdrawQueue[idx];
         }
 
-        // Any dropped venue must be fully retired (cap==0 AND zero position).
+        // Any dropped venue must be fully retired (cap==0, zero shares, and
+        // zero recorded principal). A failed venue view is not proof of zero.
         for (uint256 i = 0; i < oldLen; i++) {
             if (seen[i]) continue;
             address venue = withdrawQueue[i];
-            if (venueCap[venue] != 0 || _venueAssets(venue) != 0) revert MissingVenue(venue);
+            if (venueCap[venue] != 0) revert MissingVenue(venue);
+            _delegateIncentives(abi.encodeCall(CuratorIncentiveFacet.requireVenueRetired, (venue)));
             _inWithdrawQueue[venue] = false;
         }
 
@@ -1274,8 +1420,25 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     // =================================================================
 
     function setCurator(address newCurator) external onlyOwner {
+        bool applied = abi.decode(_delegateIncentives(msg.data), (bool));
+        if (!applied) return;
         curator = newCurator;
         emit CuratorSet(newCurator);
+    }
+
+    function acceptCurator() external {
+        address next = abi.decode(_delegateIncentives(msg.data), (address));
+        curator = next;
+        emit CuratorSet(next);
+    }
+
+    /// @notice Revoke this vault's curator authority and all future incentive
+    ///         or loss attribution. Historical fee buckets keep their payee.
+    function renounceCurator() external onlyCurator {
+        _clearPendingLoss();
+        _delegateIncentives(msg.data);
+        curator = address(0);
+        emit CuratorSet(address(0));
     }
 
     function setGuardian(address newGuardian) external onlyOwner {
@@ -1676,7 +1839,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
         // `settleProtocolPayment` would read `gain == 0` until the vault
         // re-earned the recalled principal and the protocol leg would be
         // silently under-collected.
-        lastSettledAssets = _zeroFloorSub(lastSettledAssets, valueSpent);
+        _baselineSub(valueSpent);
 
         // [STEP 4: deliver CDT to the LE (msg.sender), which balance-delta
         //          measures on its side. CDT is protocol-minted, hook-free.]
@@ -1753,23 +1916,6 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     ///        - not stamped for this vault (`positionId == 0`): skipped, so a
     ///          non-participant pays no extra gas.
     ///        - stamp read reverts / accrue reverts / accrue OOGs: swallowed.
-    function _pokeCoverageAccrual(address owner_) internal {
-        address cdpAddr = cdpContract;
-        if (cdpAddr == address(0) || cdpAddr.code.length == 0) return;
-        uint256 positionId;
-        try ICdpAccruePoke(cdpAddr).venueCoverageClaimedBy{gas: EXT_VIEW_GAS}(owner_, address(this)) returns (
-            uint256 id
-        ) {
-            positionId = id;
-        } catch {
-            return;
-        }
-        if (positionId == 0) return;
-        uint256[] memory ids = new uint256[](1);
-        ids[0] = positionId;
-        try ICdpAccruePoke(cdpAddr).accrue{gas: ACCRUE_POKE_GAS}(owner_, ids) {} catch {}
-    }
-
     function _isCdtVault() internal view returns (bool) {
         return asset() == address(cdt);
     }
@@ -1777,7 +1923,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     /// @dev Walk supplyQueue depositing min(headroom, remaining) into each
     ///      venue; try/catch skip a reverting/banned venue. Returns the total
     ///      deployed (idle is debited by exactly this).
-    function _supplyToQueue(uint256 assets) internal returns (uint256 deployed) {
+    function _supplyToQueue(uint256 assets, uint256 managedBasis) internal returns (uint256 deployed) {
         uint256 remaining = assets < idleLedger ? assets : idleLedger;
         uint256 len = supplyQueue.length;
         for (uint256 i = 0; i < len && remaining > 0; i++) {
@@ -1788,7 +1934,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
             if (current >= cap) continue;
             uint256 headroom = cap - current;
             uint256 amt = remaining < headroom ? remaining : headroom;
-            uint256 supplied = _supplyToVenue(venue, amt);
+            uint256 supplied = _supplyToVenue(venue, amt, managedBasis);
             idleLedger -= supplied;
             deployed += supplied;
             remaining -= supplied;
@@ -1824,6 +1970,11 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
         }
     }
 
+    function _requireNoVenuePositions() private {
+        address[] memory venues = withdrawQueue;
+        _delegateIncentives(abi.encodeCall(CuratorIncentiveFacet.requireNoVenuePositions, (venues)));
+    }
+
     function _venueMaxWithdraw(address venue) internal view returns (uint256) {
         if (venue.code.length == 0) return 0; // see _venueAssets (non-contract guard)
         try IERC4626(venue).maxWithdraw(address(this)) returns (uint256 v) {
@@ -1836,16 +1987,14 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     /// @dev Deposit `amount` deposit-asset into `venue`; measured by our own
     ///      asset-balance delta (a partial/refused accept must not desync the
     ///      ledger). Returns the amount actually deployed.
-    function _supplyToVenue(address venue, uint256 amount) internal returns (uint256 supplied) {
+    function _supplyToVenue(address venue, uint256 amount, uint256 managedBasis) internal returns (uint256 supplied) {
         if (amount == 0) return 0;
         if (venue.code.length == 0) return 0; // non-contract guard (see _venueAssets)
-        IERC20 a = IERC20(asset());
-        uint256 pre = a.balanceOf(address(this));
-        a.forceApprove(venue, amount);
-        try IERC4626(venue).deposit(amount, address(this)) {} catch {}
-        a.forceApprove(venue, 0);
-        uint256 post = a.balanceOf(address(this));
-        supplied = pre - post; // tokens that actually left the vault
+        (bool ok, bytes memory ret) = _tryDelegateIncentives(
+            abi.encodeCall(CuratorIncentiveFacet.measuredSupply, (venue, amount, asset(), managedBasis))
+        );
+        if (!ok) return 0;
+        supplied = abi.decode(ret, (uint256));
     }
 
     /// @dev Withdraw up to `amount` deposit-asset from `venue` into the vault;
@@ -1854,14 +2003,20 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
         if (amount == 0) return 0;
         uint256 max = _venueMaxWithdraw(venue);
         uint256 amt = amount < max ? amount : max;
-        if (amt == 0) return 0;
-        IERC20 a = IERC20(asset());
-        uint256 pre = a.balanceOf(address(this));
-        try IERC4626(venue).withdraw(amt, address(this), address(this)) {}
-        catch {
-            return 0;
-        }
-        got = a.balanceOf(address(this)) - pre;
+        uint256 managedBasis = ICuratorTrackedAumView(address(registry)).trackedAum(address(this));
+        // The delegate subcall makes our measured pre/withdraw/post sequence atomic.
+        // If either balance view fails after a successful venue withdrawal, the
+        // child frame rolls the withdrawal back and this best-effort path skips
+        // the venue; slashing never trusts a venue-returned shares value.
+        (bool ok, bytes memory ret) = max == 0
+            ? _tryDelegateIncentives(
+                abi.encodeCall(CuratorIncentiveFacet.measuredRedeemWorthless, (venue, asset(), managedBasis))
+            )
+            : _tryDelegateIncentives(
+                abi.encodeCall(CuratorIncentiveFacet.measuredWithdraw, (venue, amt, asset(), managedBasis))
+            );
+        if (!ok) return 0;
+        got = abi.decode(ret, (uint256));
     }
 
     /// @dev idle + Σ venue instant maxWithdraw (+ CDT buffer on a CDT vault).
@@ -1877,5 +2032,13 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
 
     function _zeroFloorSub(uint256 a, uint256 b) internal pure returns (uint256) {
         return a > b ? a - b : 0;
+    }
+
+    function _baselineAdd(uint256 amount) internal {
+        lastSettledAssets += amount;
+    }
+
+    function _baselineSub(uint256 amount) internal {
+        lastSettledAssets = _zeroFloorSub(lastSettledAssets, amount);
     }
 }

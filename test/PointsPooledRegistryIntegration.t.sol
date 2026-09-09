@@ -113,6 +113,9 @@ contract PointsPooledRegistryIntegrationTest is Test {
         registry.list(address(current));
         registry.list(address(discoPool));
         registry.list(address(tranchePool));
+        registry.setIncentivesEnabled(address(current), true);
+        registry.setIncentivesEnabled(address(discoPool), true);
+        registry.setIncentivesEnabled(address(tranchePool), true);
         current.setCurator(address(this));
         current.declareProtocolRate(1e17);
         venue = new PassiveVenue4626(IERC20(address(cdt)), "Yield venue", "YV");
@@ -205,11 +208,15 @@ contract PointsPooledRegistryIntegrationTest is Test {
         assertEq(registry.totalPayments(address(discoPool)), 0);
     }
 
-    function test_PointsWiringDoesNotSilentlyImplementCurrentCuratorIncentives() public {
+    function test_CurrentCuratorIncentivesReachRealPointsSystem() public {
         current.declareCuratorFee(1e17);
-        vm.warp(block.timestamp + 7 days);
+        // This fixture's original 1,000-share allocation is owned by the
+        // curator (`address(this)`). Age that owned position across the full
+        // skin window so the positive points assertion cannot be satisfied by
+        // an unowned permissionless registry bond.
+        vm.warp(block.timestamp + 90 days);
         cdt.mint(address(venue), 100e18);
         current.settleProtocolPayment();
-        assertEq(points.userWeight(points.currentEpoch(), PointsSystem.Class.RiskManager, address(this)), 0);
+        assertGt(points.userWeight(points.currentEpoch(), PointsSystem.Class.RiskManager, address(this)), 0);
     }
 }

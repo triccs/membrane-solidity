@@ -74,6 +74,7 @@ interface IVaultRedemptionCapable {
 ///         skips the points report — the bond slash itself never depends on it.
 interface IVaultCurator {
     function curator() external view returns (address);
+    function curatorAffiliate() external view returns (address);
 }
 
 /// @title  IPointsLossReport
@@ -226,6 +227,9 @@ contract CuratorRegistry is ICuratorRegistry, IAvoidanceRateSource, MembraneAcce
 
     /// @notice Listing flag.
     mapping(address => bool) public isListed;
+    /// @notice Owner-reviewed vaults allowed to submit RiskManager points.
+    ///         Listing remains permissionless; points authority does not.
+    mapping(address => bool) public incentivesEnabled;
     /// @notice Segregated bond CDT per vault (own accounting; non-yielding;
     ///         never counted as anything else).
     mapping(address => uint256) public bondOf;
@@ -344,6 +348,7 @@ contract CuratorRegistry is ICuratorRegistry, IAvoidanceRateSource, MembraneAcce
     // -----------------------------------------------------------------
 
     event Listed(address indexed vault);
+    event IncentivesEnabled(address indexed vault, bool enabled);
     event BondPosted(address indexed vault, address indexed payer, uint256 amount, uint256 newBond);
     event UnbondBegun(address indexed vault, uint256 newCap, uint64 readyTime);
     event UnbondCompleted(address indexed vault, uint256 newCap, uint256 released);
@@ -438,6 +443,12 @@ contract CuratorRegistry is ICuratorRegistry, IAvoidanceRateSource, MembraneAcce
         if (pointsSystem_ == address(0)) revert ZeroAddress();
         pointsSystem = pointsSystem_;
         emit PointsSystemSet(pointsSystem_);
+    }
+
+    function setIncentivesEnabled(address vault, bool enabled) external onlyOwner {
+        if (!isListed[vault]) revert NotListedError(vault);
+        incentivesEnabled[vault] = enabled;
+        emit IncentivesEnabled(vault, enabled);
     }
 
     function setServedAssetDenom(bytes32 denom) external onlyOwner {
@@ -885,8 +896,9 @@ contract CuratorRegistry is ICuratorRegistry, IAvoidanceRateSource, MembraneAcce
     /// @dev The S3 allocation-loss bridge (owner ruling 2026-08-26): the
     ///      listed vault reports a realized settle-loss and its bond is slashed
     ///      PRO-RATA to `lossRatioWad`, so bonded capital bleeds on allocation
-    ///      losses exactly as own-share capital does — the precondition that
-    ///      lets the bond count toward curator skin. Slashed CDT follows the
+    ///      losses as an independent backstop. Permissionless bond is excluded
+    ///      from curator skin until its economic owner can be attributed.
+    ///      Slashed CDT follows the
     ///      same RevenueDistributor path as `slash`; the reputation clock
     ///      resets. Does NOT itself call `points.reportCuratorLoss`: the vault
     ///      reports its own curator's loss in the same tx (auth as a listed
@@ -900,6 +912,24 @@ contract CuratorRegistry is ICuratorRegistry, IAvoidanceRateSource, MembraneAcce
             lossRatioWad > MembraneConstants.DECIMAL_FRACTIONAL ? MembraneConstants.DECIMAL_FRACTIONAL : lossRatioWad;
         slashed = MembraneMath.mulRatio(bond, ratio, MembraneConstants.DECIMAL_FRACTIONAL);
 
+        _applyAllocationLossSlash(vault, lossRatioWad, slashed, bond);
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    function slashAmountOnLoss(address vault, uint256 amount, uint256 lossRatioWad)
+        external
+        nonReentrant
+        returns (uint256 slashed)
+    {
+        if (msg.sender != vault) revert NotVault(msg.sender, vault);
+        if (!isListed[vault]) revert NotListedError(vault);
+
+        uint256 bond = bondOf[vault];
+        slashed = amount < bond ? amount : bond;
+        _applyAllocationLossSlash(vault, lossRatioWad, slashed, bond);
+    }
+
+    function _applyAllocationLossSlash(address vault, uint256 lossRatioWad, uint256 slashed, uint256 bond) private {
         if (slashed > 0) {
             bondOf[vault] = bond - slashed;
             totalBonded -= slashed;
@@ -934,6 +964,11 @@ contract CuratorRegistry is ICuratorRegistry, IAvoidanceRateSource, MembraneAcce
             if (c != address(0)) {
                 try IPointsLossReport(ps).reportCuratorLoss(c, lossRatioWad) {} catch {}
             }
+            try IVaultCurator(vault).curatorAffiliate() returns (address affiliate) {
+                if (affiliate != address(0) && affiliate != c) {
+                    try IPointsLossReport(ps).reportCuratorLoss(affiliate, lossRatioWad) {} catch {}
+                }
+            } catch {}
         } catch {}
     }
 
