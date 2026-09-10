@@ -186,19 +186,15 @@ abstract contract DeploymentVaultBase is
     ///      at the CURRENT (pre-withdraw) coverage before the withdraw shrinks
     ///      it.
     ///
-    ///      Why it must run OUTSIDE `nonReentrant`: `coverageOf` returns 0
-    ///      while this vault's guard is entered (read-only-reentrancy
-    ///      charge-side fallback, see `coverageOf` below). A poke fired from
-    ///      inside the guard would therefore report ZERO coverage and stamp
-    ///      `coveredAtLastAccrual = 0` — strictly WORSE than doing nothing.
-    ///      Declaring this modifier ahead of `nonReentrant` runs it before the
-    ///      guard is set, so Cdp reads the real coverage.
+    ///      The modifier remains ahead of `nonReentrant` so accrual precedes
+    ///      every vault mutation. Cdp now reads allocator `principalOf`, not
+    ///      this vault's guard-dependent `coverageOf` observer.
     ///
     ///      Reentrancy: safe. The callee is `cdpContract`, wired once by the
     ///      factory at initialize (never user-supplied), and `Cdp.accrue` is
     ///      itself `nonReentrant`. Everything reachable from it is either a
-    ///      `view` (STATICCALL — factory `canonicalVenue`, venue `coverageOf`,
-    ///      SystemDiscounts, Oracle: cannot write state, cannot move tokens)
+    ///      `view` (STATICCALL — allocator `principalOf`, SystemDiscounts,
+    ///      Oracle: cannot write state, cannot move tokens)
     ///      or the single non-view `Debt.recordAccruedInterest`, which is
     ///      `onlyCdp` and makes no further external calls. No path re-enters
     ///      this vault mutably. And because the poke is the FIRST statement of

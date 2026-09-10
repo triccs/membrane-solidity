@@ -9,19 +9,10 @@ import {MockVenue} from "./CuratorVault.t.sol";
 import {Cdp} from "../contracts/Cdp.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 
-/// @notice CS-3 CONTAINMENT (docs/CS3-CONTAINMENT-DESIGN.md, rulings C1–C6).
-///         Coverage — the zero rate on deployed debt — is unclaimable unless the
-///         borrower's principal sits behind a venue satisfying the FULL
-///         conjunction
-///
-///             canonicalCoverageVault[v] ∧ isListed(v) ∧ redemptionExposed(v)
-///
-///         i.e. an owner-curated, listed, redemption-exposed CuratorVault.
-///
-///         Enforcement is two-layered (§3): a HARD revert
-///         (`VenueNotCoverageEligible`) at `Cdp.registerDeploymentVenue`
-///         STEP 4b, and a SOFT zero at every accrual, so the owner's allowlist
-///         stays retroactive in both directions.
+/// @notice CS-3 CONTAINMENT (docs/CS3-CONTAINMENT-DESIGN.md).
+///         Deployed-principal coverage is measured by CuratorAllocator and
+///         bound to the borrower's position. Registry listing and factory
+///         provenance describe the vault graph; they do not grant a zero rate.
 ///
 ///         OWNER RULING 2026-09-07 settles why the registration gate may be
 ///         hard even though `p.deployedTo[]` is also the list
@@ -30,8 +21,8 @@ import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 ///         directly — they deposit into the CV, which holds DVs as ordinary
 ///         ERC-4626 venue positions. Borrower capital therefore reaches the LE
 ///         through the CuratorVault, which pulls from its DV venues as an LP.
-///         Both roles of the array are CuratorVault-only, so the gate is hard,
-///         and `test/regression/ContainmentChainRecall.t.sol` proves the chain
+///         Both roles of the array are CuratorVault-only, and
+///         `test/regression/ContainmentChainRecall.t.sol` proves the chain
 ///         Cdp → CuratorVault → DeploymentVault actually recalls end to end.
 ///
 /// @dev    House rule — value-delta discipline: every money-moving assertion in
@@ -62,8 +53,6 @@ contract CS3ContainmentTest is CS3Fixture {
         registry.list(address(cvCtl));
 
         vm.startPrank(OWNER);
-        dvFactory.registerCanonicalCoverageVault(address(cvPaired));
-        dvFactory.registerCanonicalCoverageVault(address(cvCtl));
         // C5a: ONE SET-ONCE wire now (owner ruling 2026-09-07) — it carries the
         // R4 poke target AND the derived `onlyLiquidationEngine` authority.
         // `cvCtl` is deliberately left UNWIRED: it is simultaneously the
@@ -71,278 +60,23 @@ contract CS3ContainmentTest is CS3Fixture {
         cvPaired.setCdpContract(address(cdp));
         vm.stopPrank();
 
-        // Sanity: the fixture's conjunction actually composes (C6 §8 item 3).
-        assertTrue(dvFactory.canonicalVenue(address(cvPaired)), "fixture: cvPaired eligible");
-        assertTrue(dvFactory.canonicalVenue(address(cvCtl)), "fixture: cvCtl eligible");
+        assertTrue(registry.isListed(address(cvPaired)), "fixture: paired vault not listed");
+        assertTrue(registry.isListed(address(cvCtl)), "fixture: control vault not listed");
     }
 
     // -----------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------
 
-    function _register(address user, uint256 pid, address venue) internal {
-        vm.prank(user);
-        cdp.registerDeploymentVenue(pid, venue, DEBT);
-    }
-
-    /// @notice The CS-3 ineligibility assertion: STEP 4b refuses the pointer
-    ///         outright, so no scarce `MAX_DEPLOYMENT_VENUES_PER_POSITION` slot
-    ///         is burned and the LE never walks a dead entry. Coverage is zero
-    ///         because nothing was ever registered.
-    function _expectIneligible(address user, uint256 pid, address venue) internal {
-        uint256 lenBefore = cdp.deployedToLength(pid);
-
-        vm.prank(user);
-        vm.expectRevert(abi.encodeWithSelector(Cdp.VenueNotCoverageEligible.selector, venue));
-        cdp.registerDeploymentVenue(pid, venue, DEBT);
-
-        assertEq(cdp.deployedToLength(pid), lenBefore, "no pointer created");
-        assertEq(cdp.venueCoverageClaimedBy(user, venue), 0, "no stamp taken");
-        assertEq(cdp.positionCoverage(pid), 0, "and therefore zero coverage");
-    }
-
-    /// @notice A fully covered borrower behind `v`: ATOM collateral, CDT debt,
-    ///         `STAKE` of the vault's deposit asset parked in `v`, and `v`
-    ///         registered as this position's coverage venue.
+    /// @notice A fully covered borrower behind `v`, funded and bound through
+    ///         the allocator's measured-principal path.
     function _openCovered(CuratorVault v, address user) internal returns (uint256 pid) {
         pid = _openPositionWithDebt(user, COLLAT, DEBT);
-        _cvDeposit(v, user, STAKE);
-        _register(user, pid, address(v));
-    }
-
-    // =================================================================
-    // 1. Ruling C1 — a bare DeploymentVault is never a coverage venue
-    // =================================================================
-
-    function test_C1_bareDeploymentVault_registrationReverts() public {
-        uint256 pid = _openPositionWithDebt(ALICE, COLLAT, DEBT);
-
-        // Direct-to-DV deposits are ALLOWED at the VAULT layer (ruling C1:
-        // allowed, not refused). Prove it with a balance delta, and prove the
-        // STEP-4 funds probe passes — so the revert below is unambiguously the
-        // containment gate and not `VenueHasNoFunds`.
-        uint256 cdtBefore = cdt.balanceOf(ALICE);
-        vm.startPrank(ALICE);
-        cdt.approve(address(dv), STAKE);
-        dv.deposit(STAKE, ALICE);
+        if (v.asset() == address(pairedTok)) _mintPaired(user, STAKE);
+        vm.startPrank(user);
+        IERC20(v.asset()).approve(address(curatorAllocator), STAKE);
+        curatorAllocator.allocate(pid, address(v), STAKE);
         vm.stopPrank();
-        assertEq(cdtBefore - cdt.balanceOf(ALICE), STAKE, "DV deposit is allowed and settles");
-        assertGt(dv.retrievableCdt(ALICE), 0, "STEP-4 funds probe would pass");
-
-        // Ruling C3: the DV target allowlist is retained (the fixture registered
-        // this vault's target) but no longer confers eligibility.
-        assertTrue(
-            dvFactory.canonicalTarget(dvFactory.vaultTargetKey(address(dv))),
-            "target allowlist retained as the owner's audit record"
-        );
-        assertFalse(dvFactory.canonicalVenue(address(dv)), "C3: the DV leg is retired");
-
-        // Even owner-allowlisting the DV cannot save it: `CuratorRegistry.list`
-        // refuses a non-CuratorVaultFactory instance, so the `isListed` leg is
-        // unsatisfiable for a DeploymentVault, forever.
-        vm.prank(OWNER);
-        dvFactory.registerCanonicalCoverageVault(address(dv));
-        vm.expectRevert();
-        registry.list(address(dv));
-        assertFalse(registry.isListed(address(dv)), "a DV can never be listed");
-        assertFalse(dvFactory.canonicalVenue(address(dv)), "allowlist alone is not enough");
-
-        // The DV reports real coverage of its own, and the gate still refuses:
-        // eligibility is a property of the VENUE, not of the deposit.
-        assertGt(dv.coverageOf(ALICE), 0, "the DV itself reports real coverage...");
-        _expectIneligible(ALICE, pid, address(dv));
-        assertEq(cdp.positionCoverage(pid), 0, "...which no position can ever claim");
-
-        // And the position pays the plain full rate in both windows — ruling
-        // C1's "not punished, not blocked, and not special-cased".
-        skip(WINDOW);
-        cdp.accrue(ALICE, _idArr(pid));
-        uint256 w1 = _pending(pid);
-        assertGt(w1, 0);
-        skip(WINDOW);
-        cdp.accrue(ALICE, _idArr(pid));
-        assertEq(_pending(pid) - w1, w1, "a DV depositor pays the full rate, both windows");
-    }
-
-    // =================================================================
-    // 2. Ruling C2 — the full conjunction registers AND covers
-    // =================================================================
-
-    function test_C2_canonicalListedExposedCuratorVault_registersAndCovers() public {
-        uint256 pid = _openCovered(cvPaired, ALICE);
-
-        // Every leg of the conjunction, read off the real organs.
-        assertTrue(dvFactory.canonicalCoverageVault(address(cvPaired)), "owner-curated");
-        assertTrue(registry.isListed(address(cvPaired)), "listed");
-        assertTrue(registry.redemptionExposed(address(cvPaired)), "redemption-exposed");
-
-        assertEq(cdp.deployedToLength(pid), 1, "pointer created");
-        assertEq(cdp.venueCoverageClaimedBy(ALICE, address(cvPaired)), pid, "stamp taken");
-        assertEq(cvPaired.depositPrincipal(ALICE), STAKE, "cost basis booked");
-        assertEq(cdp.positionCoverage(pid), STAKE, "nonzero coverage, capped at principal");
-
-        // And it actually zero-rates: window 1 warms the snapshot at the full
-        // rate (the anti-retro clamp), window 2 accrues nothing.
-        skip(WINDOW);
-        cdp.accrue(ALICE, _idArr(pid));
-        uint256 w1 = _pending(pid);
-        assertGt(w1, 0, "cold-snapshot window charged in full");
-
-        skip(WINDOW);
-        cdp.accrue(ALICE, _idArr(pid));
-        assertEq(_pending(pid), w1, "covered window accrues zero");
-    }
-
-    // =================================================================
-    // 3. Each leg of the conjunction independently kills eligibility
-    // =================================================================
-
-    function test_C2_leg_notAllowlisted_killsEligibility() public {
-        CuratorVault v = _newCuratorVault(address(pairedTok), bytes32("legAllow"));
-        registry.list(address(v)); // listed
-        assertTrue(registry.redemptionExposed(address(v)), "exposed (non-CDT asset)");
-        assertFalse(dvFactory.canonicalCoverageVault(address(v)), "NOT owner-allowlisted");
-
-        assertFalse(dvFactory.canonicalVenue(address(v)), "listed+exposed is not sufficient");
-
-        uint256 pid = _openPositionWithDebt(ALICE, COLLAT, DEBT);
-        _cvDeposit(v, ALICE, STAKE);
-        assertGt(v.retrievableCdt(ALICE), 0, "funds probe passes - the gate is containment");
-        assertGt(v.coverageOf(ALICE), 0, "the vault reports coverage it cannot confer");
-        _expectIneligible(ALICE, pid, address(v));
-    }
-
-    function test_C2_leg_notListed_killsEligibility() public {
-        CuratorVault v = _newCuratorVault(address(pairedTok), bytes32("legList"));
-        vm.prank(OWNER);
-        dvFactory.registerCanonicalCoverageVault(address(v)); // owner-allowlisted
-        assertFalse(registry.isListed(address(v)), "NOT listed");
-        assertFalse(registry.redemptionExposed(address(v)), "exposure is classified at list time");
-
-        assertFalse(dvFactory.canonicalVenue(address(v)), "the allowlist alone is not sufficient");
-
-        uint256 pid = _openPositionWithDebt(ALICE, COLLAT, DEBT);
-        // Listing it flips the leg and the SAME registration now lands — proof
-        // the revert above was the listing leg and nothing else.
-        registry.list(address(v));
-        _cvDeposit(v, ALICE, STAKE);
-        assertTrue(dvFactory.canonicalVenue(address(v)), "conjunction now composes");
-        _register(ALICE, pid, address(v));
-        assertEq(cdp.venueCoverageClaimedBy(ALICE, address(v)), pid, "stamp taken");
-        assertEq(cdp.positionCoverage(pid), STAKE, "eligible => covered");
-    }
-
-    /// @dev A CDT-denominated CuratorVault is classified NOT redemption-exposed
-    ///      at listing (`CuratorRegistry._isRedemptionExposed`: `asset() != cdt`,
-    ///      HP-35), so no redemption walk can reach its depositors — precisely
-    ///      the capital CS-3 refuses to zero-rate.
-    function test_C2_leg_cdtDenominated_notRedemptionExposed_killsEligibility() public {
-        CuratorVault v = _newCuratorVault(address(cdt), bytes32("legCdt"));
-        registry.list(address(v));
-        vm.prank(OWNER);
-        dvFactory.registerCanonicalCoverageVault(address(v));
-
-        assertTrue(dvFactory.canonicalCoverageVault(address(v)), "owner-allowlisted");
-        assertTrue(registry.isListed(address(v)), "listed");
-        assertFalse(registry.redemptionExposed(address(v)), "CDT-denominated => not exposed");
-
-        assertFalse(dvFactory.canonicalVenue(address(v)), "two of three legs is not enough");
-
-        uint256 pid = _openPositionWithDebt(ALICE, COLLAT, DEBT);
-        _cvDeposit(v, ALICE, STAKE);
-        assertGt(v.retrievableCdt(ALICE), 0, "funds probe passes - the gate is containment");
-        _expectIneligible(ALICE, pid, address(v));
-    }
-
-    // =================================================================
-    // 4. RETROACTIVITY — the property that made the gate a HARD revert at
-    //    registration but a SOFT zero at accrual
-    // =================================================================
-
-    function test_C1_unregisterCoverageVault_dropsCoverageWithoutTouchingPosition() public {
-        uint256 pid = _openCovered(cvPaired, ALICE);
-        assertEq(cdp.positionCoverage(pid), STAKE, "covered before revocation");
-
-        uint256 lenBefore = cdp.deployedToLength(pid);
-        uint256 stampBefore = cdp.venueCoverageClaimedBy(ALICE, address(cvPaired));
-        uint256 principalBefore = cvPaired.depositPrincipal(ALICE);
-        uint256 sharesBefore = cvPaired.balanceOf(ALICE);
-
-        vm.prank(OWNER);
-        dvFactory.unregisterCanonicalCoverageVault(address(cvPaired));
-
-        // Soft gate: the predicate is re-read live, so the NEXT read is zero.
-        assertFalse(dvFactory.canonicalVenue(address(cvPaired)), "revoked");
-        assertEq(cdp.positionCoverage(pid), 0, "coverage drops to zero on the next read");
-
-        // ...WITHOUT touching the position or the vault position.
-        assertEq(cdp.deployedToLength(pid), lenBefore, "pointer untouched");
-        assertEq(
-            cdp.venueCoverageClaimedBy(ALICE, address(cvPaired)), stampBefore, "stamp untouched"
-        );
-        assertEq(cvPaired.depositPrincipal(ALICE), principalBefore, "principal untouched");
-        assertEq(cvPaired.balanceOf(ALICE), sharesBefore, "shares untouched");
-
-        // And it bites at accrual: the revoked windows charge in full.
-        skip(WINDOW);
-        cdp.accrue(ALICE, _idArr(pid));
-        uint256 w1 = _pending(pid);
-        assertGt(w1, 0);
-        skip(WINDOW);
-        cdp.accrue(ALICE, _idArr(pid));
-        assertEq(_pending(pid) - w1, w1, "revoked venue: full interest, both windows");
-
-        // Re-registering restores eligibility with no per-position bookkeeping
-        // to unwind — the same retroactivity in the other direction.
-        vm.prank(OWNER);
-        dvFactory.registerCanonicalCoverageVault(address(cvPaired));
-        assertEq(cdp.positionCoverage(pid), STAKE, "restored");
-    }
-
-    // =================================================================
-    // 5. Ruling C4 — an unset / unreachable CuratorRegistry fails SAFE
-    // =================================================================
-
-    function test_C4_unsetCuratorRegistry_makesEverythingIneligible() public {
-        // A second factory, identical except its containment seam was never
-        // wired. Its allowlist is populated; the registry leg is not.
-        vm.startPrank(OWNER);
-        dvFactoryUnwired.registerCanonicalCoverageVault(address(cvPaired));
-        dvFactoryUnwired.registerCanonicalCoverageVault(address(cvCtl));
-        vm.stopPrank();
-
-        assertEq(dvFactoryUnwired.curatorRegistry(), address(0), "seam unwired");
-        assertTrue(dvFactoryUnwired.canonicalCoverageVault(address(cvPaired)), "allowlisted");
-        assertFalse(
-            dvFactoryUnwired.canonicalVenue(address(cvPaired)),
-            "unset registry => ineligible (fail-safe)"
-        );
-        assertFalse(dvFactoryUnwired.canonicalVenue(address(cvCtl)), "for EVERY vault");
-        assertFalse(dvFactoryUnwired.canonicalVenue(address(dv)), "and every DeploymentVault");
-    }
-
-    /// @dev The live half of the same fail-safe: a registry that stops answering
-    ///      (no code / reverting) after a position is already registered
-    ///      contributes ZERO coverage rather than reverting the accrual — errors
-    ///      land on the CHARGE side, never the free side.
-    function test_C4_unreachableRegistry_dropsCoverageToZero() public {
-        uint256 pid = _openCovered(cvPaired, ALICE);
-        assertEq(cdp.positionCoverage(pid), STAKE, "covered while the seam answers");
-
-        vm.etch(address(registry), hex"");
-        assertEq(address(registry).code.length, 0, "registry has no code");
-
-        assertFalse(dvFactory.canonicalVenue(address(cvPaired)), "code-less registry => false");
-        assertEq(cdp.positionCoverage(pid), 0, "coverage zero, and no revert");
-
-        // `accrue` must still succeed and charge the full rate.
-        skip(WINDOW);
-        cdp.accrue(ALICE, _idArr(pid));
-        uint256 w1 = _pending(pid);
-        assertGt(w1, 0);
-        skip(WINDOW);
-        cdp.accrue(ALICE, _idArr(pid));
-        assertEq(_pending(pid) - w1, w1, "full charge, both windows");
     }
 
     // =================================================================

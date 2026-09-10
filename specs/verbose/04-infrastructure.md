@@ -1438,18 +1438,15 @@ checks.
 
 ### 5.1 `ICarryCoverage.sol` — carry-spine coverage surface (PORT-ONLY N4)
 
-`contracts/interfaces/ICarryCoverage.sol` (37 lines). Standalone file, NOT part
-of the `IPhaseD.sol` bundle. Two interfaces implementing the CS-1 zero-rated
-deployed-debt discount (docs/CARRY-SPINE-DESIGN.md §2, HP-A16). **PORT-ONLY:
-no Rust analogue** — the Rust protocol has no zero-rated deployed-debt
-discount. Both are consumed by `Cdp._positionCoverage` (`Cdp.sol:4091-4109`)
-via gas-capped `try/catch` (`{gas: VENUE_VIEW_GAS_LIMIT}` = 150k); any failure
-⇒ coverage 0 (the charge side).
+`contracts/interfaces/ICarryCoverage.sol` remains a standalone vault-observer
+interface. Cdp no longer consumes vault `coverageOf` or `depositPrincipal` as
+interest amount authority; it reads the set-once CuratorAllocator's gas-capped
+`principalOf(user, vault)` ledger. A failed read contributes zero coverage.
 
 | Interface | Lines | Abstracts | Caller | Implementer |
 |---|---|---|---|---|
-| `ICarryCoverage` | 11-22 | `coverageOf(user) → uint256`, `depositPrincipal(user) → uint256` | `Cdp._positionCoverage` | `DeploymentVaultBase`, and (CS-3) `CuratorVault` — note the two implementations DIVERGE on `coverageOf`, see §5.2.2 |
-| `ICanonicalVenueSource` | 28-37 | `isFactoryVault(vault) → bool`, `canonicalVenue(vault) → bool` | `Cdp._positionCoverage`, `Cdp.deploymentVaultFactory` (typed field) | `DeploymentVaultFactory` |
+| `ICarryCoverage` | vault observer views | vault-local accounting and recall bounds | observers | `DeploymentVaultBase`, `CuratorVault` |
+| `ICanonicalVenueSource` | **removed** | factory-authored coverage authority no longer exists | — | — |
 
 - `ICarryCoverage.coverageOf(user)` — CDT-value (WAD, peg-book 1:1 for
   paired-asset instances) of the user's DEPLOYED PRINCIPAL in the vault. **Two
@@ -1506,13 +1503,22 @@ via gas-capped `try/catch` (`{gas: VENUE_VIEW_GAS_LIMIT}` = 150k); any failure
 
 ### 5.2 CS-3 coverage containment (`DeploymentVaultFactory` + `CuratorVault`, PORT-ONLY N4)
 
+> **Implemented authority (supersedes historical canonical-predicate references
+> below):** DeploymentVaultFactory supplies template/instance provenance only;
+> it is not permissioned per-vault coverage approval. The canonical-target,
+> canonical-coverage, and factory-registry coverage surfaces are removed.
+> CuratorAllocator alone binds/synchronizes Cdp's bounded recall pointers and
+> `principalOf(user, vault)` is the interest amount authority. Failed recall
+> creates a 12-hour venue-address operational timeout that retains the existing
+> pointer, binding, and 0%-interest coverage.
+
 `docs/CS3-CONTAINMENT-DESIGN.md`, board ruling T15, rulings C1–C6;
 `specs/CAPITAL_LOSS_SURFACE.md:174-175` (HP-A18/HP-A19). No Rust analogue —
 see `01-credit-core.md §7.10` for the Cdp-side hard/soft gate pair this
 predicate feeds; this section is the factory- and vault-side machinery that
 predicate reads.
 
-#### 5.2.1 `DeploymentVaultFactory` — the containment predicate
+#### 5.2.1 Historical factory predicate — superseded by the implemented authority above
 
 New local seam interface, declared in-file rather than imported from a shared
 `ICuratorRegistry` so the factory takes no dependency on a surface being
@@ -1570,12 +1576,12 @@ predicate.
 
 #### 5.2.2 `CuratorVault` — the ported recall + coverage surface (ruling C5/C5a)
 
-`p.deployedTo[]` on `Cdp` is dual-purpose — the coverage set (§7.10) AND the
-set `LiquidationEngine` recalls from. A CuratorVault registered into it must
-therefore answer the `IDeployableVenue` surface or the first liquidation bans
-it and releases the coverage stamp (`Cdp.markVenueLiquidationFailed`,
-`Cdp.sol:2908-2910`). `registerDeploymentVenue` STEP 4 already proves this at
-registration time by probing `retrievableCdt` and rejecting on zero-or-revert.
+`p.deployedTo[]` is the bounded CuratorVault recall-pointer set. It is inserted
+or refreshed only through allocator-authenticated callbacks after positive
+measured principal; borrower register/deregister selectors are removed. A failed
+recall creates a 12-hour venue-address operational timeout and retains the
+pointer, unique position binding, and 0%-interest coverage. Final allocator
+principal burn removes the pointer and binding.
 
 | Ported from `DeploymentVaultBase` | To `CuratorVault` | Semantics |
 |---|---|---|
@@ -1597,24 +1603,16 @@ stipend and a missed window settle (which OVER-charges, not under-charges).
 Both are SET-ONCE with no re-wire path, and both are asserted deploy-fatal in
 `_assertConformance` (§5.2.3).
 
-#### 5.2.3 Deploy-conformance (`script/DeployFullSystem.s.sol`)
+#### 5.2.3 Deploy-conformance and invariant coverage
 
-Precedent for deploy-fatality: the disco-oracle wiring fix on master
-(`315db6e3`). Five `require`s, each failing `forge script` non-zero on revert:
+Deploy conformance asserts registered factory templates, instance provenance,
+and reciprocal Cdp/CuratorAllocator wiring. It has no canonical per-vault
+allowlist assertion.
 
-1. `dvFactory.curatorRegistry() == address(curatorRegistry)` — containment
-   seam wired (checked in `_assertConformance`).
-2. `dvFactory.canonicalCoverageVault(coverageVault)` — the sim's coverage
-   vault is on the owner allowlist (checked in `_wireCarrySpine`).
-3. `curatorRegistry.isListed(coverageVault)` — listed.
-4. `curatorRegistry.redemptionExposed(coverageVault)` — redemption-exposed.
-5. `dvFactory.canonicalVenue(coverageVault)` — the composed predicate agrees
-   with the three legs asserted separately (localizes vs. proves composition).
-
-Plus the NEGATIVE assertion `!dvFactory.canonicalVenue(carryVenue)` where
-`carryVenue` is a plain registered canonical DeploymentVault target — the
-assertion that would catch ruling C3 being implemented as an `OR` instead of
-an `AND` (a non-CuratorVault silently re-admitted to coverage).
+The allocator-driven `CoverageContainmentInvariants` suite checks measured
+principal conservation, one binding per `(owner, vault)`, at most three recall
+pointers, partial/final burn synchronization, retention throughout a 12-hour
+venue-address timeout, and rebind only after principal reaches zero.
 
 ---
 

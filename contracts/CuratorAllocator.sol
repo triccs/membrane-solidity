@@ -62,6 +62,7 @@ contract CuratorAllocator is ReentrancyGuard {
     error NotRegistryOwner(address caller);
     error CdpAlreadyWired();
     error CdpNotWired();
+    error PositionIdRequired();
     error InvalidCdpWiring(address cdp, address configuredAllocator);
     error PositionBindingMismatch(address user, address vault, uint256 existing, uint256 requested);
 
@@ -126,6 +127,7 @@ contract CuratorAllocator is ReentrancyGuard {
         nonReentrant
         returns (uint256 shares)
     {
+        if (cdp != address(0)) revert PositionIdRequired();
         shares = _allocate(0, msg.sender, msg.sender, vault, amount, false);
     }
 

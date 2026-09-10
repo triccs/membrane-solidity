@@ -137,7 +137,7 @@ boundary for the PORT-ONLY custody subsystem (`specs/FROZEN_COLLATERAL.md`).
 | `VENUE_VIEW_GAS_LIMIT` | `uint32` | `150_000` | REMEDIATION (Stream 4 / DV-5). Gas budget for `IDeployableVenue.retrievableCdt`. |
 | `VENUE_CALL_GAS_LIMIT` | `uint32` | `500_000` | REMEDIATION (Stream 4 / DV-5). Gas budget for `IDeployableVenue.repayUserDebt`. |
 | `VENUE_LIQ_MIN_RESERVE_GAS` | `uint32` | `300_000` | REMEDIATION (Stream 4 / DV-5). Minimum gas reserve before each venue call so the remainder of the cascade has headroom. |
-| `VENUE_BAN_DURATION` | `uint32` | `1 days` | REMEDIATION (Stream 4 / DV-2). Duration of the GLOBAL ban placed on a venue that fails a liquidation recall. |
+| `VENUE_BAN_DURATION` | `uint32` | `12 hours` | REMEDIATION (Stream 4 / DV-2). Venue-address operational timeout after a failed recall; existing pointer, binding, and 0%-interest coverage remain. |
 
 PORT-ONLY custody-floor constant (grafted from `feat/custody-phase-b`, owner
 ruling 2026-08-27; see KNOWN-BY-DESIGN "Custody value floor + clone
@@ -190,9 +190,8 @@ BORROWING position is always custody-isolated. Consumed only by
 | `cpcTargetCreditPrice` | `uint256` | `1e18` (constructor) | Cdp.sol:289. CPC peg target. |
 | `cdtDenom` | `bytes32` | `0` | Cdp.sol:296. Key under which CDT price is registered in `oracle`. NOT a constructor param and NOT set by `initialize` — `setCdtDenom` is the only writer and MUST be called post-deploy, or the credit price silently pins to the peg (§7.5.2, D7). Deploy-gated by `DeployFullSystem._assertConformance`. |
 | `rateLastAccruedAt` | `mapping(bytes32 ⇒ uint64)` | empty | Cdp.sol:305. Per-asset last `_refreshAdaptiveRate` timestamp. |
-| `globalVenueBannedUntil` | `mapping(address ⇒ uint64)` | empty | REMEDIATION (Stream 4 / DV-2). Global venue-ban registry. Stamped to `now + VENUE_BAN_DURATION` by `markVenueLiquidationFailed`. Read by `registerDeploymentVenue` (rejection gate) and by `LiquidationEngine._step1_5_venueRecall` (skip-on-banned). |
-| `deploymentVaultFactory` | `ICanonicalVenueSource` | `address(0)` | Cdp.sol:596. Carry-spine (CS-1, PORT-ONLY N4). SET-ONCE factory whose `canonicalVenue` verdict decides rate-eligibility of a registered deployment venue. While unwired NO venue is rate-eligible and every position accrues at the full rate (fail-safe / charge-side). Written once by `setDeploymentVaultFactory` (Cdp.sol:1059-1066). Under CS-3 CONTAINMENT (§7.10, PORT-ONLY N4) the SAME selector's meaning is narrowed to `canonicalCoverageVault[v] ∧ isListed(v) ∧ redemptionExposed(v)` inside the factory (`DeploymentVaultFactory.sol:284-298`) — Cdp itself gains no new wire, ruling C4. |
-| `venueCoverageClaimedBy` | `mapping(address ⇒ mapping(address ⇒ uint256))` | empty | Cdp.sol:603. Carry-spine (CS-1). Per-owner-per-venue single-position coverage claim: `venueCoverageClaimedBy[owner][venue] = positionId`. First registrant wins (stamped at `registerDeploymentVenue`, cleared on deregister / LE removal). `0` = unclaimed sentinel (position ids start at 1). Kills the multi-position double-cover on one vault claim. |
+| `globalVenueBannedUntil` | `mapping(address ⇒ uint64)` | empty | Venue-address operational timeout stamped to `now + 12 hours` by `markVenueLiquidationFailed`. LiquidationEngine skips active timeouts and allocator binding rejects increases; existing pointer, binding, and coverage remain. |
+| `venueCoverageClaimedBy` | `mapping(address ⇒ mapping(address ⇒ uint256))` | empty | Per-owner/per-vault single-position binding. Written only by allocator-authenticated `bindCuratorAllocation` after positive principal and cleared only by `syncCuratorPrincipal` when allocator principal reaches zero. Recall failure retains it. |
 | `_trancheViewExternal` | `address` | `0` | Cdp.sol:558. Optional external view for §3 borrow cap; unused in current tests. |
 | `_lentIntoTrancheStore` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:559. Stub for `lent_into_tranche(asset)`. |
 
@@ -210,7 +209,7 @@ BORROWING position is always custody-isolated. Consumed only by
 | `exists` | `bool` | Flipped to `false` by `liquidate` post-cascade (B-1 fix) so replay liquidations revert. |
 | `borrowAsset` | `bytes32` | The single asset borrowed against (Class A; M-7). |
 | `lastAccrued` | `uint64` | Last `_accruePosition` stamp. |
-| `deployedTo` | `DeploymentVenue[]` | REMEDIATION (Stream 4 / DV-1). Bounded list (max `MAX_DEPLOYMENT_VENUES_PER_POSITION = 3`) of external `IDeployableVenue` pointers holding the owner's CDT. Mutated by `registerDeploymentVenue` / `deregisterDeploymentVenue` (owner-only) and `markVenueLiquidationFailed` (engine-only swap-and-pop). Read by `LiquidationEngine._step1_5_venueRecall` via `getDeployedTo(positionId)`. |
+| `deployedTo` | `DeploymentVenue[]` | Bounded list (max 3) of allocator-authenticated CuratorVault recall pointers. Allocator callbacks insert/refresh it from measured principal; final principal burn removes it. Recall failure retains it through the 12-hour timeout. |
 | `coveredAtLastAccrual` | `uint256` | Cdp.sol:382. Carry-spine (CS-1, PORT-ONLY N4). Coverage (CDT-value of deployed principal in canonical venues) observed at the LAST accrual boundary. `_accruePosition` STEP 1b charges the uncovered fraction against `min(coverage now, this snapshot)`, so a deposit made mid-window can never retro-zero-rate the elapsed undeployed time (anti-retro-gaming clamp; errors land on the charge side). |
 
 Participates in invariants: `inv_credit_minted_nonneg`,
@@ -838,32 +837,16 @@ target is the compile-time constant
 and the per-asset "lent into tranche" figure is read live from the
 wired Transmuter via `ITransmuterTrancheView.trancheTotalStaked`.
 
-#### 2.A.12 `setDeploymentVaultFactory(address factory)` — carry-spine SET-ONCE (CS-1)
+#### 2.A.12 [removed] factory-authored coverage authority
 
-(Cdp.sol:1059-1066; PORT-ONLY N4, no Rust analogue; docs/CARRY-SPINE-DESIGN.md
-§2, HP-A16.)
+`setDeploymentVaultFactory`, the Cdp factory field, and
+`ICanonicalVenueSource` were removed. Cdp now has a set-once CuratorAllocator
+wire; `_positionCoverage` reads its gas-capped `principalOf(owner, vault)`
+ledger for allocator-authenticated bindings. Factory registration remains
+template provenance and is not permissioned per-vault coverage approval.
 
-- **Auth:** `onlyOwner`. SET-ONCE (same house style + rationale as
-  `setAvoidanceRateSource`: the rate-eligibility oracle must not be swappable
-  under live positions).
-- **Preconditions:** `factory != address(0)` → else `ZeroAddress()`;
-  `deploymentVaultFactory == address(0)` → else
-  `DeploymentVaultFactoryAlreadyWired()`.
-- **State writes:** `deploymentVaultFactory = ICanonicalVenueSource(factory)`.
-- **Events:** `DeploymentVaultFactorySet(address indexed factory)`
-  (Cdp.sol:792).
-- **Postcondition:** the coverage predicate `_positionCoverage` reads this
-  factory and only this factory. Until wired, coverage is 0 everywhere and
-  accrual charges the full rate (fail-safe).
-- **Deploy wiring:** `DeployFullSystem._wireCarrySpine` calls it after
-  standing up the `DeploymentVaultFactory` + templates + one canonical
-  target; `_assertConformance` reverts the sim if
-  `cdp.deploymentVaultFactory() != dvFactory`.
-
-The second carry-spine event, `CoverageApplied(uint256 indexed positionId,
-uint256 coverage, uint256 principalDebt)` (Cdp.sol:793), is emitted per-accrual
-telemetry from `_accruePosition` STEP 1b (§7.9) whenever a non-zero clamped
-coverage discounts a position's gross interest.
+`CoverageApplied(uint256 indexed positionId, uint256 coverage, uint256 principalDebt)`
+remains per-accrual telemetry for non-zero clamped allocator coverage.
 
 #### 2.A.13 `probeFrozen(uint256 positionId, bytes32 denom) → bool frozen`
 
@@ -1451,53 +1434,18 @@ State surface:
   `(venue, deployedAmount)` tuples.
 - `globalVenueBannedUntil[venue]` — protocol-wide cooldown registry.
 
-User-facing externals (`Cdp.sol`):
+Allocator-authenticated Cdp callbacks:
 
-- `registerDeploymentVenue(positionId, venue, deployedAmount)`. Owner
-  only. Rejects: position-not-found, not-owner, cap-reached
-  (`TooManyDeploymentVenues(3)`), already-registered
-  (`VenueAlreadyRegistered`), currently-banned
-  (`VenueGloballyBanned(venue, until)`), venue-empty
-  (`VenueHasNoFunds`), and — CS-3 CONTAINMENT, STEP 4b
-  (`Cdp.sol:2685-2712`, §7.10 — added this branch) — NOT coverage-eligible
-  (`VenueNotCoverageEligible(venue)`, `Cdp.sol:705`). The empty-check probes
-  `IDeployableVenue.retrievableCdt(msg.sender)` immediately — a revert
-  or zero return is treated as no-funds (rejects bogus pointers). STEP 4b
-  is a HARD revert, not a silent zero: it re-reads
-  `deploymentVaultFactory.canonicalVenue(venue)` gas-capped at
-  `VENUE_VIEW_GAS_LIMIT` and reverts on `false`, revert, or an unwired
-  factory (fail-closed = charge side). A DeploymentVault can never become
-  a CuratorVault, so pinning eligibility at registration time would just
-  be a permanently silent zero-rate; the hard revert surfaces it
-  immediately instead. `_positionCoverage` still re-reads the SAME
-  predicate live at every accrual (STEP 4b does not cache the verdict), so
-  the owner's allowlist stays RETROACTIVE in both directions exactly as
-  before CS-3. Direct-to-DeploymentVault deposits remain ALLOWED at the
-  vault layer (ruling C1) — this gate only blocks the COVERAGE
-  registration path, and a rejected registrant simply never enters
-  `deployedTo[]`/`venueCoverageClaimedBy` and pays the full rate.
-  Carry-spine (CS-1, STEP 5, Cdp.sol:2689-2699): if
-  `venueCoverageClaimedBy[msg.sender][venue] == 0` (unclaimed), stamp it
-  to `positionId` — first registrant of a venue per owner takes the
-  coverage claim; the venue's deployed principal then zero-rates ONLY that
-  position (kills the multi-position double-cover). New coverage does NOT
-  retro-apply to the elapsed window — the STEP-1b `min()` snapshot charges
-  it (§7.9).
-- `deregisterDeploymentVenue(positionId, venue)`. Owner only.
-  Swap-and-pop O(1). Reverts with `VenueNotRegistered` if absent.
-  Carry-spine (CS-1, Cdp.sol:2727-2729): releases the coverage stamp when
-  `venueCoverageClaimedBy[p.owner][venue] == positionId`. The now-uncovered
-  window since the last accrual is charged in full by the STEP-1b `min()` —
-  poke `accrue` BEFORE deregistering to settle the covered window at zero
-  first.
-- `getDeployedTo(positionId)` view, `deployedToLength(positionId)` view.
-- `positionCoverage(positionId)` view (`Cdp.sol:4130-4134`). PORT-ONLY (N4),
-  added for CS-3 CONTAINMENT (§7.10, board item O7): returns
-  `_positionCoverage(p)` for the position RIGHT NOW, i.e. before the STEP-1b
-  `min(now, atLastAccrual)` snapshot clamp applied at the next accrual.
-  Returns `0` for an unknown position instead of reverting — it is an
-  observer view, meant to make `invariant_noCoverageOutsideExposedSet`
-  directly assertable rather than inferred from interest deltas.
+- `bindCuratorAllocation(positionId, user, vault, operator)` accepts only the
+  set-once allocator. It requires valid position authority, positive allocator
+  `principalOf`, an inactive venue-address timeout for increases, the
+  three-pointer cap, and an unclaimed or same-position binding.
+- `syncCuratorPrincipal(positionId, user, vault)` accepts only the allocator.
+  Partial burns refresh informational `deployedAmount`; the final principal burn
+  clears the unique binding and removes the bounded recall pointer.
+- Borrower `registerDeploymentVenue` and `deregisterDeploymentVenue` selectors
+  are removed.
+- `getDeployedTo`, `deployedToLength`, and `positionCoverage` remain views.
 
 Engine-only externals (gated by `onlyEngine`):
 
@@ -1508,12 +1456,11 @@ Engine-only externals (gated by `onlyEngine`):
   `supplyCaps[].debt_total`), updates the venue's informational
   `deployedAmount`, and burns the equivalent CDT from the CDP's own
   balance to keep `creditMinted` in lockstep with token supply.
-- `markVenueLiquidationFailed(positionId, venue)`. Swap-and-pop removes
-  the venue from the position and sets
-  `globalVenueBannedUntil[venue] = block.timestamp + VENUE_BAN_DURATION`
-  (1 day). Carry-spine (CS-1, Cdp.sol:2908-2910): a recall-failed venue
-  also loses its coverage stamp with the pointer (a banned venue can never
-  keep zero-rating debt).
+- `markVenueLiquidationFailed(positionId, venue)` retains the pointer and
+  single-position binding, and sets
+  `globalVenueBannedUntil[venue] = block.timestamp + 12 hours`. The timeout is
+  operational only: principal remains deployed and remains 0%-interest coverage.
+
 
 Engine-side flow (`LiquidationEngine._step1_5_venueRecall`,
 LiquidationEngine.sol after Step 1):
@@ -1541,15 +1488,13 @@ LiquidationEngine.sol after Step 1):
      - `p.totalRepaid += applied`.
    - Break when `totalRepaid >= totalDebt` (position fully covered).
 
-Why GLOBAL ban (vs per-position) — DV-2 reasoning:
+Why VENUE-ADDRESS timeout (vs per-position) — DV-2 reasoning:
 
-A venue that misbehaves for one user is overwhelmingly likely buggy or
-adversarial for ALL users. Per-position bans would let a malicious
-venue keep griefing fresh positions ad infinitum. The 1-day global ban
-combined with the 150k / 500k gas budgets caps griefing at **one
-wasted liquidation per ban-window per venue, protocol-wide**. After
-the window expires, legitimate venues can be re-registered (so a
-transient outage doesn't permanently exile a benign vault).
+One failing address is skipped protocol-wide for 12 hours, capping repeated
+recall grief. The timeout also rejects allocation increases, but does not erase
+measured principal or retroactively charge borrowers whose capital remains
+deployed. Expiry automatically re-enables recall.
+
 
 Why BALANCE-DELTA — DV-3 reasoning:
 
@@ -1566,8 +1511,9 @@ Verification obligations (§9):
   `min(a, p.debtPre)`; `creditMinted` decreased by the same;
   `totalBorrowedAgainstAsset[p.borrowAsset]` decreased by the same;
   `supplyCaps[p.borrowAsset].debt_total` decreased by the same.
-- After `markVenueLiquidationFailed(p, v)`: `v ∉ p.deployedTo` AND
-  `globalVenueBannedUntil[v] == block.timestamp + VENUE_BAN_DURATION`.
+- After `markVenueLiquidationFailed(p, v)`: the pointer and binding remain,
+  `positionCoverage(p)` is unchanged, and `globalVenueBannedUntil[v]` is at
+  least `block.timestamp + 12 hours`.
 - For any `liquidate(p)` call: for each `(v, _) ∈ p.deployedTo_pre`,
   `v` is either fully recalled, partially recalled, or banned. No
   venue is silently skipped except (a) banned venues, (b) gas-reserve
@@ -1651,7 +1597,7 @@ clone recycling".
 | `inv_liquidation_stats_capped` | `liquidationStatsLength ≤ liquidationStatLimit` | ring-buffer modulo | cheap | log |
 | `inv_owner_governance_distinct` | `owner ≠ governance` | `AccessControl._initAccessControl` rejects equality | cheap | revert |
 | `inv_no_unilateral_capital_loss_path_CDP` | `inv_liq_fee_capped ∧ inv_max_ltv_capped ∧ inv_owner_governance_distinct` | composite | cheap | revert |
-| `inv_deployment_venues_bounded` (Stream 4 / DV-1) | `forall pid: |_positions[pid].deployedTo| ≤ MAX_DEPLOYMENT_VENUES_PER_POSITION` (= 3) | `registerDeploymentVenue` reverts with `TooManyDeploymentVenues` at the cap; only owner-callable; `markVenueLiquidationFailed` only shrinks. | cheap | revert |
+| `inv_deployment_venues_bounded` (Stream 4 / DV-1) | `forall pid: |_positions[pid].deployedTo| ≤ 3` | allocator-authenticated binding enforces the cap; final allocator principal burn removes pointers | cheap | revert |
 | `inv_venue_recall_credit_minted_lockstep` (Stream 4 / DV-3) | After every successful `applyVenueRecall(p, v, a)`: outstanding decremented by exactly `min(a, debtPre(p))` (via `Debt.decreaseOutstanding`) AND the matching CDT burn either succeeds OR the residual sits on the CDP awaiting admin sweep — supply never inflates. | `applyVenueRecall` retires via `_retireDebt` and burns from its own balance | structural | revert / log |
 | `inv_venue_recall_no_double_retire` (T3) | On a venue-recall + PARTIAL liquidation, the recalled principal is retired EXACTLY ONCE: the engine's `debtRepaid` (which includes the recall) is netted by `_recalledDebtThisLiq` before `_applyPartialLiquidation` drains/retires, so `cdt_minted` falls by `recall + cascade`, never `2·recall + cascade`. | `liquidate` resets the accumulator; `applyVenueRecall` accumulates the engine's `applied`; the partial branch subtracts it. Regression: `test_F1_VenueRecall_PartialLiq_RetiresRecallOnce` (fail-on-bug verified). | structural | revert |
 | `inv_venue_global_ban_monotone` (Stream 4 / DV-2) | `globalVenueBannedUntil[v]` is only written by `markVenueLiquidationFailed` to `block.timestamp + VENUE_BAN_DURATION`; the value only goes up before the natural-time expiry. | only-engine modifier on the sole mutator | cheap | log |
@@ -2355,32 +2301,24 @@ p.coveredAtLastAccrual = covNow                   // snapshot AFTER charging
 - `gross == 0` windows skip the coverage read entirely — nothing to discount,
   and the stale snapshot can only under-count via the `min()` (charge side).
 
-**`_positionCoverage(p)` (Cdp.sol:4136-4154).** CDT-value of the owner's
-deployed principal across the position's rate-eligible registered venues,
-bounded by `MAX_DEPLOYMENT_VENUES_PER_POSITION` (=3). A venue counts iff:
-
-1. `venueCoverageClaimedBy[p.owner][venue] == p.position_id` (this position
-   holds the per-owner coverage stamp);
-2. the SET-ONCE `deploymentVaultFactory.canonicalVenue(venue)` returns true —
-   under CS-3 CONTAINMENT (§7.10) this is no longer "factory-minted AND on
-   the owner's target allowlist"; it is
-   `canonicalCoverageVault[v] ∧ isListed(v) ∧ redemptionExposed(v)` computed
-   inside the factory (`DeploymentVaultFactory.sol:284-298`). Marks from
-   arbitrary underlyings are still never trusted (HP-38b — see §7.10 for
-   where that defence actually lives now);
-3. `ICarryCoverage(venue).coverageOf(p.owner)` (= `min(claim, deposit
-   principal)`) answers within `VENUE_VIEW_GAS_LIMIT` (150k, the same budget
-   the LE gives venue views).
-
-Every failure mode — unwired or code-less factory (`return 0`), code-less venue,
-`canonicalVenue` revert or false, `coverageOf` revert or out-of-gas — contributes
-ZERO coverage. Both
-external reads are gas-capped `try/catch` (`{gas: VENUE_VIEW_GAS_LIMIT}`): a
-hostile or broken venue cannot DoS accrual, and the charge-side fallback is
-the only failure direction. The `coverageOf` principal cap means marked-up
-venue quotes can never mint coverage.
+**`_positionCoverage(p)`.** Cdp sums
+`CuratorAllocator.principalOf(p.owner, vault)` over the position's at-most-three
+allocator-bound recall pointers. The allocator ledger is the sole interest
+amount authority; vault marks and factory/registry allowlists are not consulted.
+Each allocator read is gas-capped and a failure contributes zero, so the error
+lands on the charge side. The 12-hour recall timeout does not remove coverage
+because principal remains deployed.
 
 ### 7.10 CS-3 coverage containment (PORT-ONLY N4)
+
+> **Implemented authority (supersedes the historical predicate discussion
+> below):** only CuratorAllocator may bind/synchronize a bounded recall pointer,
+> and `principalOf(owner, vault)` is the interest amount authority. Borrower
+> registration/deregistration and factory canonical coverage authority are
+> removed. Factory listing/provenance identifies template origin and is not
+> permissioned per-vault approval. A failed recall creates a 12-hour
+> venue-address operational timeout while retaining pointer, binding, and
+> 0%-interest coverage.
 
 `docs/CS3-CONTAINMENT-DESIGN.md`, board ruling T15, rulings C1–C6; capital-loss
 rows HP-A18/HP-A19 (`specs/CAPITAL_LOSS_SURFACE.md:174-175`). No Rust analogue.
@@ -2550,13 +2488,13 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-C-23 | After `liquidate(pid, _)`, `_affiliations[pid].length == 0` | `liquidate` | trivial |
 | V-C-24 | `assertNoDuplicateFunds(funds)` reverts iff `∃ i ≠ j: funds[i].denom == funds[j].denom` | `CdpInternal.assertNoDuplicateFunds` | trivial |
 | V-C-25 | `cdt_minted` in Debt tracks position debt exactly: incremented only by `mintBorrow`, decremented only by `decreaseOutstanding` (T3 sole decrementer). `settleRevenue` and `burnAgainstBadDebt` do NOT touch `cdt_minted`. | Debt mutators | trivial |
-| V-C-27 | [new 2026-09-06 — carry-spine CS-1, PORT-ONLY N4] `setDeploymentVaultFactory` is `onlyOwner`, rejects `address(0)` (`ZeroAddress`), and reverts `DeploymentVaultFactoryAlreadyWired` on the second wire (SET-ONCE); while `deploymentVaultFactory == address(0)`, `_positionCoverage` returns 0 and `_accruePosition` charges the full rate (fail-safe) | `setDeploymentVaultFactory`, `_positionCoverage` | structural |
+| V-C-27 | [deprecated — factory coverage authority removed] Cdp uses its set-once CuratorAllocator wire | `setCuratorAllocator`, `_positionCoverage` | structural |
 | V-C-28 | [new 2026-09-06 — CS-1/CS-2] In `_accruePosition` STEP 1b the applied coverage is `cov = min(_positionCoverage(p), p.coveredAtLastAccrual)`; discounted `gross = 0` when `cov ≥ principalDebt` else `mulRatio(gross, principalDebt − cov, principalDebt)`. The charge is monotone-nondecreasing in a smaller snapshot (a mid-window deposit cannot retro-zero-rate the elapsed window) | `_accruePosition`, `_accrueSegments` | arithmetic |
-| V-C-29 | [new 2026-09-06 — CS-1] `_positionCoverage` counts a venue iff `venueCoverageClaimedBy[p.owner][venue] == p.position_id` AND `factory.canonicalVenue(venue)` AND `coverageOf(owner)` all succeed within `VENUE_VIEW_GAS_LIMIT`; every failure (unwired factory, revert, out-of-gas, non-canonical) contributes ZERO — coverage never DoS-es accrual and never exceeds `Σ min(claim, principal)` at the DV layer / `Σ depositPrincipal` at the CuratorVault layer (F3 ruling 2026-09-07 deleted the CV's `claim` term) | `_positionCoverage` | cross-organ |
-| V-C-30 | [new 2026-09-06 — CS-1] `venueCoverageClaimedBy[owner][venue]` is set at most once (first registrant wins) by `registerDeploymentVenue` and cleared only by `deregisterDeploymentVenue` / `markVenueLiquidationFailed` for the stamping position; one venue's coverage counts for at most ONE position per owner | `registerDeploymentVenue`, `deregisterDeploymentVenue`, `markVenueLiquidationFailed` | structural |
-| V-C-31 | [new 2026-09-07 — CS-3 CONTAINMENT, PORT-ONLY N4, board O7] `registerDeploymentVenue` STEP 4b reverts `VenueNotCoverageEligible(venue)` for any `venue` where `deploymentVaultFactory.canonicalVenue(venue)` is false, reverts, or the factory is unwired — no venue enters `p.deployedTo[]`/`venueCoverageClaimedBy` unless it passed the containment conjunction AT REGISTRATION TIME | `registerDeploymentVenue` STEP 4b (`Cdp.sol:2685-2712`) | structural |
-| V-C-32 | [new 2026-09-07 — CS-3 CONTAINMENT] `invariant_noCoverageOutsideExposedSet`: for every `(owner, venue)` pair the handler has ever stamped in `venueCoverageClaimedBy`, either the stamp is 0 or `venue` currently satisfies the full C2 conjunction (`canonicalCoverageVault[venue] ∧ isListed(venue) ∧ redemptionExposed(venue)`) — this is retroactive, so it must hold at EVERY reachable state, not just at stamp time | `_positionCoverage`, `DeploymentVaultFactory.canonicalVenue` | cross-organ |
-| V-C-33 | [new 2026-09-07 — CS-3 CONTAINMENT] `invariant_deploymentVaultNeverCovers` (ruling C1 as an executable property): for any address `dv` where `canonicalTarget[vaultTargetKey[dv]]` is true but `dv` is not itself allowlisted via `canonicalCoverageVault`, `deploymentVaultFactory.canonicalVenue(dv)` is always false — a reviewed DeploymentVault target never becomes coverage-eligible merely by being canonical under the retired DV leg | `DeploymentVaultFactory.canonicalVenue` (`DeploymentVaultFactory.sol:284-298`) | structural |
+| V-C-29 | `_positionCoverage` sums gas-capped `CuratorAllocator.principalOf(owner, vault)` for allocator-bound pointers; read failure contributes zero and an operational timeout retains coverage | `_positionCoverage`, `_curatorPrincipal` | cross-organ |
+| V-C-30 | the unique `(owner, vault)` binding is created only by allocator callback after positive principal and cleared only at zero principal; recall failure retains it | `bindCuratorAllocation`, `syncCuratorPrincipal` | structural |
+| V-C-31 | [superseded — borrower registration removed] only CuratorAllocator may insert/update a bounded recall pointer after factory-provenance and vault-wiring checks | `CuratorAllocator.allocate`, `Cdp.bindCuratorAllocation` | structural |
+| V-C-32 | allocator-driven invariant covers positive-principal binding, bounded pointers, partial/final burns, 12-hour timeout retention, and rebind after zero principal | `CoverageContainmentInvariants` | cross-organ |
+| V-C-33 | [superseded — canonical predicate removed] factory provenance identifies a template; it is not permissioned per-vault coverage approval or an interest amount source | `DeploymentVaultFactory.isFactoryVault`, `CuratorAllocator._allocate` | structural |
 
 | V-C-37 | STEP 4.4's mid-cascade freeze re-read only ever promotes `frozen: false → true` within one `liquidate` call — never `true → false` | `liquidate` (STEP 4.4) | trivial |
 | V-C-34 | STEP 7's auto-handoff to `IBlacklistAuctionStarter.startBlacklistAuction` NEVER reverts `liquidate`, regardless of `auctionContract` being unwired, a non-contract address, or already holding a live auction for the position | `liquidate` (STEP 7) | structural (try/catch + code-size guard) |
@@ -2693,7 +2631,7 @@ Debt   ─── cdt (CDT ERC20)
 | `Cdp._positionCoverage` (carry-spine CS-1) | Cdp.sol | 4091-4109 |
 | `Cdp._accruePosition` STEP 1b (carry-spine CS-1/CS-2) | Cdp.sol | 4133-4158 |
 | `Cdp._accrueSegments` (carry-spine CS-2 principalSum) | Cdp.sol | 4190-4203 |
-| `Cdp.setDeploymentVaultFactory` (carry-spine CS-1 SET-ONCE) | Cdp.sol | 1059-1066 |
+| [removed] `Cdp.setDeploymentVaultFactory` coverage wire | Superseded by set-once `Cdp.setCuratorAllocator`; factory remains template provenance only | current |
 | `Cdp._positionEffectiveRate` | Cdp.sol | 1735-1780 |
 | `Cdp._refreshAdaptiveRate` | Cdp.sol | 1808-1881 |
 | `Cdp._creditPriceForController` | Cdp.sol | 1893-1906 |

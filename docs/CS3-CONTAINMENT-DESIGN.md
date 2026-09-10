@@ -71,7 +71,27 @@ contend: shares carry the pooled claim, `depositPrincipal` carries the cost basi
 
 ---
 
-## 3. Ruling C1 — direct-to-DeploymentVault deposits are ALLOWED, never coverage-eligible
+## 2.1 Implemented authority cleanup (supersedes §§3–9 where they conflict)
+
+Borrowers no longer register or deregister deployment venues.
+`CuratorAllocator.allocate(positionId, vault, amount)` measures principal and
+atomically calls `Cdp.bindCuratorAllocation`; Cdp accepts binding/sync callbacks
+only from its set-once allocator. `CuratorAllocator.principalOf(owner, vault)` is
+the sole interest amount authority.
+
+DeploymentVaultFactory retains template registration and `isFactoryVault`
+provenance. That provenance identifies template origin and is not permissioned
+per-vault coverage approval. The former `canonicalTarget`,
+`canonicalCoverageVault`, factory registry wire, and `canonicalVenue` coverage
+authority are removed.
+
+`deployedTo[]` remains a bounded recall-pointer list with one position binding
+per `(owner, vault)`. A failed recall creates a **12-hour operational timeout
+keyed by venue address**. It retains the existing pointer, binding, and
+allocator-measured 0%-interest coverage because the principal remains deployed.
+Only a final allocator principal burn releases the pointer and binding.
+
+## 3. Historical C1 rationale — superseded by §2.1 where authority changed
 
 **Ruled: allowed but never coverage-eligible.** Not refused.
 
@@ -145,7 +165,7 @@ Enforcement is at the **coverage stamp**, matching the shape already used for
 > protocol-owner ruling in `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md` so
 > parity audits do not flag it as drift. The code is NOT to be deleted.
 
-## 4. Ruling C2 — eligibility = owner-canonical AND listed AND `redemptionExposed`
+## 4. Historical C2 predicate — superseded by §2.1
 
 `CuratorRegistry.list()` is **permissionless** — the only gate is
 `IFactoryView(vaultFactory).isFactoryVault(vault)`
@@ -183,7 +203,7 @@ It is also **strictly tightening**: the eligible set was `{canonical DVs}` and
 becomes `{canonical listed exposed CVs}`, and those two sets are disjoint.
 Coverage can only shrink, never grow, relative to master.
 
-## 5. Ruling C3 — the DV leg of `canonicalVenue` is retired
+## 5. Historical C3 predicate shape — superseded by §2.1
 
 `ICanonicalVenueSource.canonicalVenue(address)` keeps its selector and its
 meaning — *"this address is an owner-blessed coverage venue"* — but its
@@ -206,7 +226,7 @@ is stronger still: there is no `claim` term at all**, so coverage is
 An inflated mark cannot mint coverage above what was actually deposited, at
 either layer — by a cap on one and by construction on the other.
 
-## 6. Ruling C4 — Cdp reads containment through the existing seam
+## 6. Historical C4 seam — superseded by §2.1
 
 Cdp does **not** get a `curatorRegistry` wire. It keeps reading
 `deploymentVaultFactory.canonicalVenue(v)` through `ICanonicalVenueSource`
@@ -266,7 +286,7 @@ vault is simply un-recallable (it also cannot be registered, because a CV with n
 funds fails the STEP-4 probe); no Cdp ⇒ the poke is a no-op, exactly as on the DV
 (`DeploymentVaultBase.sol:1063`).
 
-## 8. Ruling C6 — O7: the containment assertion is deploy-fatal, and an invariant
+## 8. Historical C6 assertions — superseded by §2.1
 
 Board item O7: *"no coverage-claimed principal exists outside the
 `redemptionExposed` set."* Precedent for deploy-fatality is the disco-oracle
@@ -310,7 +330,7 @@ owner argument sketched earlier was redundant).
 
 ---
 
-## 9. The flow, before and after
+## 9. Historical flow — superseded by §2.1
 
 ```diff
   BEFORE (master a7c8d72f)                AFTER (containment)
@@ -348,7 +368,7 @@ untouched.
 for the burn basis, both after `_pullForWithdraw` and the Transmuter conversion
 had already spent most of the frame — protected by a `REPAY_RESERVE_GAS` constant
 ported verbatim from a **one-venue** `DeploymentVaultBase`. The LE allots the
-whole call 500k and **bans the venue** (releasing the coverage stamp) on failure,
+whole call 500k and applies a **12-hour operational venue timeout** on failure while retaining the pointer, binding, and 0%-interest coverage,
 so an OOG there is the most expensive failure in the contract.
 
 It now takes **one** walk, at the top, before any mutation:
@@ -467,7 +487,12 @@ Measured after: **3,138 gas cold, identical at queue length 1, 5 and 10.**
 `Cdp.positionCoverage` over three registered CVs of ten venues each fell from
 319,600 to **69,205** cold.
 
-### 12.3 The accepted tradeoff — and the control that does NOT exist
+### 12.3 The accepted tradeoff — historical predicate analysis
+
+> **Current authority:** §2.1 supersedes the canonical predicate and manual
+> registration discussion below. The live failure response is a 12-hour
+> venue-address operational timeout that retains pointer, binding, and
+> allocator-measured 0%-interest coverage.
 
 Coverage is measured from `depositPrincipal` alone. There is no mark, so **an
 unrealized loss is invisible**: a venue can halve with nobody exiting and
@@ -566,10 +591,9 @@ coverage, because no mark is read at all.
 `min(depositPrincipal[user], _liquidCdtBounded())`. This view is a *probe*, never
 an authority: `repayUserDebt` STEP 0 recomputes the true pooled claim from a
 fresh `totalAssets()` and caps the ask itself, and the LE balance-deltas its own
-side. The only hard requirements are that it be **nonzero for a genuine
-depositor** — `Cdp.registerDeploymentVenue` STEP 4 rejects zero-or-revert, and
-that probe is PER-CALLER — and that it never revert or OOG. `depositPrincipal`
-satisfies both and preserves STEP 4's meaning exactly. Direction of error: after
+side. It remains a conservative, non-reverting liquidity probe for a genuine
+depositor. Admission and interest coverage come from allocator-authenticated
+binding and `principalOf`, not from this return value. Direction of error: after
 gains it under-states (the safe side this view already documents); after losses
 it over-states, which costs nothing because STEP 0 re-caps before a token moves.
 Side benefit: dropping the second walk also brought `retrievableCdt` on 3 real

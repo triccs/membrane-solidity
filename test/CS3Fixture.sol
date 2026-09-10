@@ -162,23 +162,20 @@ contract RevertOnEveryCallVenue {
 ///         (docs/CS3-CONTAINMENT-DESIGN.md). Stands the REAL organs up end to
 ///         end on top of `Stream4Fixture`'s real `Cdp`:
 ///
-///           Cdp ──(SET-ONCE)──► DeploymentVaultFactory ──(SET-ONCE)──► CuratorRegistry
-///                                        ▲                                   ▲
-///                            canonicalCoverageVault[]                 isListed / redemptionExposed
+///           Cdp ◄──► CuratorAllocator ──► CuratorVault ──► DeploymentVault
 ///
-///         Every leg of the C2 conjunction is a property of a DIFFERENT
-///         contract, so nothing in that chain is stubbed: a stub anywhere would
-///         let the composition pass while the real one fails — exactly the
-///         failure ruling C6 (§8 item 4) calls out. The only stub is the
-///         Transmuter seam above.
+///         The allocator measures deployed principal and binds its recall
+///         pointer into Cdp. Factory provenance and registry listing remain
+///         descriptive inputs to the vault graph, not coverage authority.
+///         The only stub is the Transmuter seam above.
 ///
 ///         Extends `Stream4Fixture` (rather than `CdpTest`) deliberately: it is
 ///         `abstract` and carries no test functions, so the derived suites do
 ///         not silently re-run another contract's unit battery.
 abstract contract CS3Fixture is Stream4Fixture {
     // Real organs.
-    DeploymentVaultFactory internal dvFactory; // the containment seam (C4)
-    DeploymentVaultFactory internal dvFactoryUnwired; // no registry (C4 fail-safe)
+    DeploymentVaultFactory internal dvFactory;
+    DeploymentVaultFactory internal dvFactoryUnwired;
     DeploymentVault4626 internal dvImpl;
     DeploymentVault4626 internal dv; // a BARE DeploymentVault (ruling C1)
     MockExternalVenue internal extVenue;
@@ -203,7 +200,7 @@ abstract contract CS3Fixture is Stream4Fixture {
     ///      address — `onlyLiquidationEngine` reads `Cdp.liquidationEngine()`
     ///      live. So the LE these fixtures must prank is whatever the real Cdp
     ///      is wired to, i.e. `Stream4Fixture.mEngine`. Assigned (not a
-    ///      constant) in `_wireCanonicalSource`, after `cdp.initialize`.
+    ///      constant) in `_wireCarryAllocator`, after `cdp.initialize`.
     address internal CS3_LE;
     CuratorAllocator internal curatorAllocator;
     address internal constant CURATOR = address(0xC0FFEE);
@@ -214,7 +211,7 @@ abstract contract CS3Fixture is Stream4Fixture {
     ///      the REAL factory behind the SET-ONCE `Cdp` wire. Runs inside
     ///      `Stream4Fixture.setUp`, i.e. after `cdp` exists (the factory's
     ///      `cdpContract` is immutable, so ordering is load-bearing).
-    function _wireCanonicalSource() internal override {
+    function _wireCarryAllocator() internal override {
         CS3_LE = address(mEngine); // the address the REAL Cdp is wired to
         pairedTok = new MembraneToken("Paired", "PUSD", OWNER);
         tm = new CS3MockTransmuter(IERC20(address(pairedTok)), IERC20(address(cdt)), FEE_WAD);
@@ -253,13 +250,10 @@ abstract contract CS3Fixture is Stream4Fixture {
         // sink; the redemption engine is optional (only `slash` needs it).
         registry.initialize(REVDIST, address(cvFactory), address(0), address(curatorAllocator));
         dvFactory.registerImplementation(IMPL_ID, address(dvImpl));
-        // Ruling C3: the DV target allowlist is RETAINED as the owner's audit
-        // record. Registering it proves it no longer confers eligibility.
-        dvFactory.registerCanonicalVenueTarget(IMPL_ID, abi.encode(address(extVenue)));
-        dvFactory.setCuratorRegistry(address(registry));
+        cdp.setCuratorAllocator(address(curatorAllocator));
+        curatorAllocator.setCdp(address(cdp));
         cdt.mint(CREATOR, DV_SEED);
         cdt.mint(address(tm), 100_000_000e18); // Transmuter CDT inventory
-        cdp.setDeploymentVaultFactory(address(dvFactory));
         vm.stopPrank();
 
         vm.startPrank(CREATOR);
@@ -300,9 +294,11 @@ abstract contract CS3Fixture is Stream4Fixture {
     function _cvDeposit(CuratorVault v, address user, uint256 amount) internal {
         address a = v.asset();
         if (a == address(pairedTok)) _mintPaired(user, amount);
+        uint256 positionId = curatorAllocator.boundPositionOf(user, address(v));
+        if (positionId == 0) positionId = _openPositionWithDebt(user, 1e18, 0);
         vm.startPrank(user);
         IERC20(a).approve(address(curatorAllocator), amount);
-        curatorAllocator.allocate(address(v), amount);
+        curatorAllocator.allocate(positionId, address(v), amount);
         vm.stopPrank();
     }
 

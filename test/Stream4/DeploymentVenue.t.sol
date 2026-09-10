@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {Stream4Fixture, HonestVenue, EmptyVenue, RevertViewVenue} from "./Stream4Fixture.t.sol";
+import {Stream4Fixture, HonestVenue} from "./Stream4Fixture.t.sol";
 import {Cdp} from "../../contracts/Cdp.sol";
 
-/// @notice REMEDIATION (Stream 4 / DV-1, DV-2, DV-4): registration +
-///         deregistration + ownership + per-position cap + reject-on-empty
-///         + reject-on-banned coverage.
+/// @notice Allocator-authored deployment pointers, their per-position bound,
+///         and their engine-only recall controls.
 contract DeploymentVenueTest is Stream4Fixture {
     HonestVenue internal v1;
     HonestVenue internal v2;
     HonestVenue internal v3;
     HonestVenue internal v4;
-
     uint256 internal pid;
 
     function setUp() public override {
@@ -21,126 +19,103 @@ contract DeploymentVenueTest is Stream4Fixture {
         v2 = new HonestVenue(cdt);
         v3 = new HonestVenue(cdt);
         v4 = new HonestVenue(cdt);
-        // Fund the venues so the registration probe (retrievableCdt) sees
-        // non-zero. The funding amount doesn't matter — DV-4 only checks
-        // `> 0`.
-        v1.fund(ALICE, 100e18);
-        v2.fund(ALICE, 100e18);
-        v3.fund(ALICE, 100e18);
-        v4.fund(ALICE, 100e18);
-
         pid = _openPositionWithDebt(ALICE, 1000e18, 100e18);
     }
 
-    function test_Register_HappyPath() public {
-        vm.prank(ALICE);
-        cdp.registerDeploymentVenue(pid, address(v1), 100e18);
-        assertEq(cdp.deployedToLength(pid), 1);
+    function test_Bind_HappyPath() public {
+        _bindVenue(pid, ALICE, address(v1), 100e18);
         Cdp.DeploymentVenue[] memory list = cdp.getDeployedTo(pid);
+        assertEq(list.length, 1);
         assertEq(list[0].venue, address(v1));
         assertEq(list[0].deployedAmount, 100e18);
     }
 
-    function test_Register_OnlyOwner() public {
+    function test_Bind_OnlyAllocator() public {
         vm.prank(BOB);
-        vm.expectRevert(Cdp.NotPositionOwner.selector);
-        cdp.registerDeploymentVenue(pid, address(v1), 100e18);
+        vm.expectRevert(abi.encodeWithSelector(Cdp.NotCuratorAllocator.selector, BOB));
+        cdp.bindCuratorAllocation(pid, ALICE, address(v1), ALICE);
     }
 
-    function test_Register_RejectsZeroAddress() public {
-        vm.prank(ALICE);
-        vm.expectRevert();
-        cdp.registerDeploymentVenue(pid, address(0), 100e18);
-    }
-
-    function test_Register_RejectsUnknownPosition() public {
-        vm.prank(ALICE);
+    function test_Bind_RejectsUnknownPosition() public {
+        s4Allocator.setPrincipal(ALICE, address(v1), 100e18);
         vm.expectRevert(abi.encodeWithSelector(Cdp.PositionNotFound.selector, uint256(9999)));
-        cdp.registerDeploymentVenue(9999, address(v1), 100e18);
+        s4Allocator.bind(9999, ALICE, address(v1), ALICE);
     }
 
-    function test_Register_RejectsDuplicateVenue() public {
-        vm.startPrank(ALICE);
-        cdp.registerDeploymentVenue(pid, address(v1), 100e18);
-        vm.expectRevert(abi.encodeWithSelector(Cdp.VenueAlreadyRegistered.selector, address(v1)));
-        cdp.registerDeploymentVenue(pid, address(v1), 100e18);
-        vm.stopPrank();
+    function test_Bind_RejectsWrongPositionOwner() public {
+        s4Allocator.setPrincipal(BOB, address(v1), 100e18);
+        vm.expectRevert(abi.encodeWithSelector(Cdp.PositionNotFound.selector, pid));
+        s4Allocator.bind(pid, BOB, address(v1), BOB);
     }
 
-    function test_Register_RejectsAtMaxCap() public {
-        vm.startPrank(ALICE);
-        cdp.registerDeploymentVenue(pid, address(v1), 1e18);
-        cdp.registerDeploymentVenue(pid, address(v2), 1e18);
-        cdp.registerDeploymentVenue(pid, address(v3), 1e18);
-        vm.expectRevert(abi.encodeWithSelector(Cdp.TooManyDeploymentVenues.selector, uint8(3)));
-        cdp.registerDeploymentVenue(pid, address(v4), 1e18);
-        vm.stopPrank();
+    function test_Bind_RejectsUnauthorizedOperator() public {
+        s4Allocator.setPrincipal(ALICE, address(v1), 100e18);
+        vm.expectRevert(Cdp.NotPositionOwner.selector);
+        s4Allocator.bind(pid, ALICE, address(v1), BOB);
     }
 
-    function test_Register_RejectsEmptyVenue() public {
-        EmptyVenue empty = new EmptyVenue();
-        vm.prank(ALICE);
-        vm.expectRevert(abi.encodeWithSelector(Cdp.VenueHasNoFunds.selector, address(empty)));
-        cdp.registerDeploymentVenue(pid, address(empty), 100e18);
+    function test_Bind_RebindUpdatesInsteadOfDuplicating() public {
+        _bindVenue(pid, ALICE, address(v1), 100e18);
+        _bindVenue(pid, ALICE, address(v1), 75e18);
+        Cdp.DeploymentVenue[] memory list = cdp.getDeployedTo(pid);
+        assertEq(list.length, 1);
+        assertEq(list[0].deployedAmount, 75e18);
     }
 
-    function test_Register_RejectsRevertingVenue() public {
-        RevertViewVenue bad = new RevertViewVenue();
-        vm.prank(ALICE);
-        vm.expectRevert(abi.encodeWithSelector(Cdp.VenueHasNoFunds.selector, address(bad)));
-        cdp.registerDeploymentVenue(pid, address(bad), 100e18);
+    function test_Bind_RejectsAtMaxCap() public {
+        _bindVenue(pid, ALICE, address(v1), 1e18);
+        _bindVenue(pid, ALICE, address(v2), 1e18);
+        _bindVenue(pid, ALICE, address(v3), 1e18);
+        s4Allocator.setPrincipal(ALICE, address(v4), 1e18);
+        vm.expectRevert(
+            abi.encodeWithSelector(Cdp.TooManyDeploymentVenues.selector, uint8(3))
+        );
+        s4Allocator.bind(pid, ALICE, address(v4), ALICE);
     }
 
-    function test_Register_RejectsGloballyBanned() public {
-        // Pre-bake a global ban for v1, then registration must reject it.
-        uint64 bannedUntil = uint64(block.timestamp + 1 days);
+    function test_Bind_RejectsZeroMeasuredPrincipal() public {
+        vm.expectRevert(abi.encodeWithSelector(Cdp.VenueHasNoFunds.selector, address(v1)));
+        s4Allocator.bind(pid, ALICE, address(v1), ALICE);
+    }
+
+    function test_Bind_RejectsGloballyBanned() public {
+        uint64 bannedUntil = uint64(block.timestamp + 12 hours);
         vm.prank(address(mEngine));
         cdp.markVenueLiquidationFailed(pid, address(v1));
-        // markVenueLiquidationFailed sets ban := now + VENUE_BAN_DURATION
         assertEq(cdp.globalVenueBannedUntil(address(v1)), bannedUntil);
 
-        vm.prank(ALICE);
+        s4Allocator.setPrincipal(ALICE, address(v1), 100e18);
         vm.expectRevert(
             abi.encodeWithSelector(Cdp.VenueGloballyBanned.selector, address(v1), bannedUntil)
         );
-        cdp.registerDeploymentVenue(pid, address(v1), 100e18);
+        s4Allocator.bind(pid, ALICE, address(v1), ALICE);
     }
 
-    function test_Register_AcceptsAfterBanExpiry() public {
-        // Trigger ban, then warp past it and re-register.
+    function test_Bind_AcceptsAfterBanExpiry() public {
         vm.prank(address(mEngine));
         cdp.markVenueLiquidationFailed(pid, address(v1));
-        vm.warp(block.timestamp + 1 days + 1);
-
-        vm.prank(ALICE);
-        cdp.registerDeploymentVenue(pid, address(v1), 100e18);
+        skip(12 hours + 1);
+        _bindVenue(pid, ALICE, address(v1), 100e18);
         assertEq(cdp.deployedToLength(pid), 1);
     }
 
-    function test_Deregister_HappyPath() public {
-        vm.startPrank(ALICE);
-        cdp.registerDeploymentVenue(pid, address(v1), 100e18);
-        cdp.registerDeploymentVenue(pid, address(v2), 100e18);
-        cdp.deregisterDeploymentVenue(pid, address(v1));
-        vm.stopPrank();
-
+    function test_Sync_UpdatesAndZeroRemovesPointer() public {
+        _bindVenue(pid, ALICE, address(v1), 100e18);
+        s4Allocator.setPrincipal(ALICE, address(v1), 40e18);
+        s4Allocator.sync(pid, ALICE, address(v1));
         Cdp.DeploymentVenue[] memory list = cdp.getDeployedTo(pid);
-        assertEq(list.length, 1);
-        assertEq(list[0].venue, address(v2));
+        assertEq(list[0].deployedAmount, 40e18);
+
+        s4Allocator.setPrincipal(ALICE, address(v1), 0);
+        s4Allocator.sync(pid, ALICE, address(v1));
+        assertEq(cdp.deployedToLength(pid), 0);
+        assertEq(cdp.venueCoverageClaimedBy(ALICE, address(v1)), 0);
     }
 
-    function test_Deregister_OnlyOwner() public {
-        vm.prank(ALICE);
-        cdp.registerDeploymentVenue(pid, address(v1), 100e18);
+    function test_Sync_OnlyAllocator() public {
         vm.prank(BOB);
-        vm.expectRevert(Cdp.NotPositionOwner.selector);
-        cdp.deregisterDeploymentVenue(pid, address(v1));
-    }
-
-    function test_Deregister_RejectsUnknownVenue() public {
-        vm.prank(ALICE);
-        vm.expectRevert(abi.encodeWithSelector(Cdp.VenueNotRegistered.selector, address(v2)));
-        cdp.deregisterDeploymentVenue(pid, address(v2));
+        vm.expectRevert(abi.encodeWithSelector(Cdp.NotCuratorAllocator.selector, BOB));
+        cdp.syncCuratorPrincipal(pid, ALICE, address(v1));
     }
 
     function test_Constants_AreLockedDesign() public view {
@@ -148,7 +123,7 @@ contract DeploymentVenueTest is Stream4Fixture {
         assertEq(cdp.VENUE_VIEW_GAS_LIMIT(), 150_000);
         assertEq(cdp.VENUE_CALL_GAS_LIMIT(), 500_000);
         assertEq(cdp.VENUE_LIQ_MIN_RESERVE_GAS(), 300_000);
-        assertEq(cdp.VENUE_BAN_DURATION(), 1 days);
+        assertEq(cdp.VENUE_BAN_DURATION(), 12 hours);
     }
 
     function test_OnlyEngine_CanApplyRecall() public {

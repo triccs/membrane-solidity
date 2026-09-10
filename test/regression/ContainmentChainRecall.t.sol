@@ -185,11 +185,9 @@ contract ContainmentChainRecallTest is RealWiringFixture {
             REVDIST_SINK, address(cvFactory), address(this), address(curatorAllocator)
         );
         dvFactory.registerImplementation(IMPL_ID, address(dvImpl));
-        dvFactory.setCuratorRegistry(address(registry));
         cdt.mint(address(tm), 100_000_000e18); // Transmuter CDT inventory
         usdc.mint(KEEPER, DV_SEED);
         usdc.mint(ALICE, STAKE);
-        cdp.setDeploymentVaultFactory(address(dvFactory));
         cdp.setCuratorAllocator(address(curatorAllocator));
         curatorAllocator.setCdp(address(cdp));
         vm.stopPrank();
@@ -221,7 +219,6 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         registry.list(address(cv));
 
         vm.startPrank(OWNER);
-        dvFactory.registerCanonicalCoverageVault(address(cv));
         // ONE wire (owner ruling 2026-09-07): `onlyLiquidationEngine` derives
         // live from `Cdp.liquidationEngine()`, so there is no engine address to
         // supply and no ordering to get wrong.
@@ -244,8 +241,8 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         vm.prank(ALLOC);
         cv.setSupplyQueue(q);
 
-        assertTrue(dvFactory.canonicalVenue(address(cv)), "fixture: the CV is eligible");
-        assertFalse(dvFactory.canonicalVenue(address(dvPaired)), "fixture: the DV is not");
+        assertTrue(registry.isListed(address(cv)), "fixture: CuratorVault provenance/listing missing");
+        assertFalse(registry.isListed(address(dvPaired)), "fixture: bare DeploymentVault was listed");
         assertEq(cv.liquidationEngine(), address(engine), "fixture: LE derived from the Cdp");
     }
 
@@ -284,8 +281,12 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         );
 
         vm.prank(ALICE);
-        vm.expectRevert(Cdp.ManualVenueRegistrationDisabled.selector);
-        cdp.registerDeploymentVenue(pid, address(dvPaired), STAKE);
+        (bool manualBind,) = address(cdp).call(
+            abi.encodeWithSignature(
+                "registerDeploymentVenue(uint256,address,uint256)", pid, address(dvPaired), STAKE
+            )
+        );
+        assertFalse(manualBind, "borrower register selector remains callable");
         assertEq(cdp.deployedToLength(pid), 1, "manual DV call changed the auto-bound pointer");
 
         // The CuratorVault, and only the CuratorVault, was auto-bound.

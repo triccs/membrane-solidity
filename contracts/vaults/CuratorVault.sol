@@ -131,8 +131,8 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
 
     uint256 internal constant WAD = 1e18;
 
-    /// @dev CS-3: gas cap on every external VIEW probe fired from a coverage /
-    ///      recall path (the Cdp coverage stamp). Ported from
+    /// @dev CS-3: gas cap on every external VIEW probe fired from a recall
+    ///      path. Ported from
     ///      `DeploymentVaultBase.EXT_VIEW_GAS`.
     uint256 internal constant EXT_VIEW_GAS = 40_000;
     /// @dev CS-3: gas reserved for our own bookkeeping after the best-effort
@@ -168,10 +168,10 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     ///      bucket walk or avoidance refresh is reachable from the recall tail.
     ///
     ///      DIRECTION OF ERROR. Too LOW and the tail OOGs, the whole recall
-    ///      reverts, and `Cdp.markVenueLiquidationFailed` deletes the coverage
-    ///      stamp and applies a 24h global ban keyed on venue address with no
-    ///      un-ban path — for the single shared coverage venue of every carry
-    ///      borrower. Too HIGH and `extRecallPull` gathers less, so the LE
+    ///      reverts, and `Cdp.markVenueLiquidationFailed` applies a 12-hour
+    ///      operational ban keyed on venue address while retaining the existing
+    ///      allocator binding, recall pointer, and 0%-interest coverage. Too
+    ///      HIGH and `extRecallPull` gathers less, so the LE
     ///      recovers less THIS round and measures it by balance delta anyway.
     ///      Wildly asymmetric, so the constant errs high.
     uint256 internal constant REPAY_RESERVE_GAS = 120_000;
@@ -189,7 +189,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     ///      enter another `withdrawQueue` probe. Below it the walk `break`s and
     ///      the partial sum is returned (see the asymmetry note on
     ///      `retrievableCdt`: under-statement costs recovery, an OOG costs a
-    ///      global venue ban and releases the coverage stamp).
+    ///      12-hour operational venue ban).
     ///
     ///      SIZING. The expensive unit is one probe, not one loop iteration: a
     ///      queue entry is a DeploymentVault wrapper whose `maxWithdraw` /
@@ -199,9 +199,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     ///      must also leave room for the `TRANSMUTER_TAIL_GAS_FLOOR` tail that
     ///      may follow the loop, so: 50k probe + 25k tail = 75k. Under the LE's
     ///      150k envelope this yields a partial (conservative) figure instead of
-    ///      a ban; under an uncapped caller — `Cdp.registerDeploymentVenue`
-    ///      STEP 4 forwards all remaining gas — it never binds and the full
-    ///      exact figure is returned.
+    ///      a ban. Uncapped observers receive the full exact figure.
     uint256 internal constant VENUE_PROBE_GAS_FLOOR = 75_000;
 
     /// @dev CS-3: gas that must remain before the four Transmuter reads that
@@ -500,22 +498,18 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     ///      reduced figure; poking first settles the window at the real
     ///      coverage.
     ///
-    ///      Why it must run OUTSIDE `nonReentrant`: `coverageOf` returns 0 while
-    ///      this vault's guard is entered (read-only-reentrancy charge-side
-    ///      fallback, see `coverageOf` below). A poke fired from inside the
-    ///      guard would therefore report ZERO coverage and stamp
-    ///      `coveredAtLastAccrual = 0` — strictly WORSE than doing nothing.
-    ///      On CuratorVault the guard sits on the INTERNAL `_deposit`/`_withdraw`
-    ///      overrides, not on the public entrypoints, so this modifier is
-    ///      declared on the PUBLIC `withdraw`/`redeem` overrides (which then call
-    ///      `super`) rather than alongside `nonReentrant`. Deposits are not
-    ///      poked: they never shrink coverage.
+    ///      The modifier remains on the PUBLIC `withdraw`/`redeem` entrypoints
+    ///      so accrual happens before any vault mutation and before the allocator
+    ///      synchronizes the reduced principal. Cdp now reads allocator
+    ///      `principalOf`; the vault's guard-dependent `coverageOf` is only a
+    ///      legacy observer. Deposits are not poked because they do not shrink
+    ///      coverage.
     ///
     ///      Reentrancy: safe. The callee is `cdpContract`, wired set-once by the
     ///      owner (never user-supplied), and `Cdp.accrue` is itself
     ///      `nonReentrant`. Everything reachable from it is either a `view`
-    ///      (STATICCALL — factory `canonicalVenue`, venue `coverageOf`,
-    ///      SystemDiscounts, Oracle: cannot write state, cannot move tokens) or
+    ///      (STATICCALL — allocator `principalOf`, SystemDiscounts, Oracle:
+    ///      cannot write state, cannot move tokens) or
     ///      the single non-view `Debt.recordAccruedInterest`, which is `onlyCdp`
     ///      and makes no further external calls. No path re-enters this vault
     ///      mutably. And because the poke is the FIRST statement of the call, no
@@ -1465,7 +1459,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
 
     /// @notice CS-3 ruling C5a — wire the Cdp. Owner-only, SET-ONCE: there is
     ///         no re-wire path, no owner drain path and no post-renounce mover.
-    ///         Precedent `Cdp.setDeploymentVaultFactory` (Cdp.sol:1057-1063).
+    ///         This matches the protocol's set-once organ-wiring pattern.
     /// @dev    OWNER RULING 2026-09-07 made this the SINGLE wire carrying BOTH
     ///         roles. The companion `setLiquidationEngine(address)` is DELETED:
     ///         `repayUserDebt` BURNS A USER'S SHARES and sends CDT to
@@ -1498,23 +1492,24 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     ///         path. Port of `DeploymentVaultBase.sol:488-493`, made
     ///         GAS-DEGRADING for the curator-vault fan-out (see below). Returns
     ///         0 (the LE's legitimate-skip path, never a ban) under read-only
-    ///         reentrancy. Also the value `Cdp.registerDeploymentVenue` STEP 4
-    ///         probes (Cdp.sol:2675-2679) and rejects on zero-or-revert.
+    ///         reentrancy. It is a liquidity probe used by the LiquidationEngine
+    ///         only; allocator principal, not this value, controls carry coverage.
     ///
     /// @dev GAS ASYMMETRY — the reason the liquidity walk below is bounded
     ///      rather than a plain loop. The DV answers this view over ONE venue; a
     ///      CuratorVault answers it over up to `MAX_QUEUE_LENGTH` wrappers. The
     ///      `LiquidationEngine._step1_5_venueRecall` probe allots only
     ///      `Cdp.VENUE_VIEW_GAS_LIMIT` (150k) and BANS the venue globally if
-    ///      this view reverts or out-of-gases — and a ban RELEASES the coverage
-    ///      stamp (Cdp.sol:2901-2905). Weigh the two failure modes:
+    ///      this view reverts or out-of-gases. The resulting 12-hour ban pauses
+    ///      recall attempts but retains the pointer, binding, and coverage.
+    ///      Weigh the two failure modes:
     ///
     ///        under-statement  ⇒ the LE recalls less than it could this round.
     ///                           Bounded, recoverable, and the LE balance-delta
     ///                           measures what it actually receives anyway, so
     ///                           the number was never trusted.
-    ///        out-of-gas       ⇒ global venue ban + released coverage stamp.
-    ///                           Unbounded and NOT self-healing.
+    ///        out-of-gas       ⇒ 12-hour global venue-address ban.
+    ///                           Self-clearing, but delays recovery.
     ///
     ///      Those are wildly asymmetric, so this view ALWAYS prefers the
     ///      under-statement: `_liquidCdtBounded` checks `gasleft()` against
@@ -1533,12 +1528,10 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     ///      view is a PROBE, never an authority: `repayUserDebt` STEP 0
     ///      recomputes the true pooled claim from a fresh `totalAssets()` and
     ///      caps the ask at `min(amount, claim)` itself, and the LE measures its
-    ///      own balance delta. So the only hard requirements are (i) NONZERO for
-    ///      a genuine depositor, because `Cdp.registerDeploymentVenue` STEP 4
-    ///      rejects zero-or-revert (Cdp.sol:2675-2679), and (ii) never revert,
-    ///      never OOG. `depositPrincipal` satisfies both and keeps STEP 4's
-    ///      PER-CALLER meaning intact — it is nonzero exactly for an address that
-    ///      deposited and has not fully exited. Direction of error: after gains
+    ///      own balance delta. This view should never revert or OOG;
+    ///      `depositPrincipal` supplies a conservative per-user bound and is
+    ///      nonzero exactly for an address that deposited and has not fully
+    ///      exited. Direction of error: after gains
     ///      it UNDER-states (the safe side named above); after losses it
     ///      over-states, which costs nothing because STEP 0 re-caps at the real
     ///      claim before a single token moves. Senior protocol arrears are
@@ -1557,100 +1550,13 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     }
 
     /// @inheritdoc ICarryCoverage
-    /// @notice CS-1 coverage surface (docs/CARRY-SPINE-DESIGN.md §2, lifted one
-    ///         layer by T15): the CDT-value (peg-book 1:1 — the deposit-asset
-    ///         amount IS the CDT value on a paired instance) of `user`'s
-    ///         DEPLOYED PRINCIPAL. **It is now exactly `depositPrincipal[user]`:
-    ///         a pure flow ledger, one SLOAD, no venue reads, no `totalAssets`
-    ///         walk, no external call of any kind.**
-    ///
-    /// @dev OWNER RULING 2026-09-07 (F3), and the measurement that decided it.
-    ///
-    ///      This used to be `min(_boundedClaim(shares), depositPrincipal[user])`
-    ///      — a pooled MARK capped by the cost basis. The mark was deleted, and
-    ///      NOT because it was too expensive. `test/CS3CoverageGas.t.sol`
-    ///      measured the walk cold, through an external staticcall, over real
-    ///      `DeploymentVault4626` venues:
-    ///
-    ///        queue len   1        3         4         5         10
-    ///        cold gas    46,553   111,221   143,555   175,889   337,560
-    ///        completes
-    ///        under 150k? yes      yes       NO        NO        NO
-    ///
-    ///      The second row is the finding. The walk is gas-FLOORED, so under
-    ///      `Cdp.VENUE_VIEW_GAS_LIMIT` it does not out-of-gas — it `break`s at
-    ///      `VENUE_PROBE_GAS_FLOOR` and falls back to a cached venue total. Past
-    ///      THREE real venues it therefore stopped pricing venues at all and
-    ///      returned a stale figure, while still presenting as an authoritative
-    ///      mark. Demonstrated directly: a real 500e18 venue loss taken AFTER
-    ///      the cache was stamped read back through a 150k stipend as the FULL
-    ///      principal, i.e. the degrade hid precisely the loss the mark existed
-    ///      to detect. The owner is not capping queue length (a venue skip-list
-    ///      is going in instead), so the mark could not be made honest by
-    ///      bounding the fan-out. The choice was never "strong mark vs weak flow
-    ///      ledger" — it was an honest ledger versus a mark that silently
-    ///      degrades into a cache. Hence this.
-    ///
-    ///      THE ACCEPTED TRADEOFF, AND AN OPEN GAP. STATED PLAINLY, NOT PAPERED.
-    ///
-    ///      Coverage is measured from `depositPrincipal` alone. There is no
-    ///      mark, so an UNREALIZED LOSS IS INVISIBLE: a venue can halve, and as
-    ///      long as nobody exits, `coverageOf` still reports the full deposited
-    ///      principal and the borrower keeps zero-rated debt against capital
-    ///      that no longer exists. **This error lands on the FREE side** — the
-    ///      side the rest of this carry spine refuses on principle
-    ///      (Cdp.sol:4082-4084).
-    ///
-    ///      The intended compensating control is EXCLUSION-ON-REDEMPTION-FAILURE
-    ///      (board T6/T10): a vault that cannot serve a redemption loses
-    ///      `redemptionExposed` and therefore coverage eligibility, because that
-    ///      leg is one of the three in the C2 conjunction. **THAT CONTROL IS NOT
-    ///      IMPLEMENTED AS OF 2026-09-07.** Verified by grep, not assumed:
-    ///        - `redemptionExposed` has exactly ONE write site, at listing
-    ///          (`CuratorRegistry.sol:401`); every other occurrence is a read.
-    ///        - `isListed` is set true at `CuratorRegistry.sol:395` and is NEVER
-    ///          set false anywhere in `contracts/`.
-    ///        - `CuratorRegistry.slash` (`:664-697`) touches NEITHER flag. It
-    ///          debits the bond and resets the reputation ramp; that is all.
-    ///        - There is no `delist` / `unlist` / `setRedemptionExposed`
-    ///          entrypoint anywhere in `contracts/`.
-    ///      So a vault can fail every redemption forever, keep both flags, keep
-    ///      serving as a canonical coverage venue, and keep zero-rating its
-    ///      borrowers' debt. **Until T6/T10 ships, this free-side error is
-    ///      UNDETECTED.**
-    ///
-    ///      What DOES exist, neither of which closes the gap:
-    ///        - `DeploymentVaultFactory.unregisterCanonicalCoverageVault`
-    ///          (`:248`) kills the `canonicalCoverageVault` leg and therefore
-    ///          coverage at the next accrual — but it is `onlyOwner`, requires
-    ///          the owner to notice off-chain and act, and freezes permanently
-    ///          at renounce.
-    ///        - `Cdp.markVenueLiquidationFailed` (`Cdp.sol:2937`) automatically
-    ///          releases the coverage stamp — but it fires on a LIQUIDATION
-    ///          RECALL failure, not a redemption failure, and only for a
-    ///          position actually being liquidated. It is not the T6/T10
-    ///          control and does not substitute for it.
-    ///
-    ///      NOTE for whoever ships T6/T10: this contract previously carried a
-    ///      comment asserting the redemption test as a live control. It was
-    ///      wrong — the codebase documented a safety property it did not
-    ///      implement. Do not reintroduce that sentence without the write site
-    ///      to back it. Independently corroborated in
-    ///      `docs/STRESS-ACTOR-MATRIX.md:45-56` and its ruling question RQ1
-    ///      (`:540-548`, which names this very line), and in
-    ///      `docs/REDEMPTION-WAVE-FAILURE-ANALYSIS.md:32-38`. Full write-up:
-    ///      `docs/CS3-CONTAINMENT-DESIGN.md` §12.3.
-    ///
-    ///      WHAT SURVIVES. The loss is still charged the moment it is REALIZED:
-    ///      every exit path debits the basis PRO RATA BY SHARES
-    ///      (`_debitPrincipalProRata`), so a user who redeems into a halved
-    ///      vault retires the full share fraction of their principal and
-    ///      coverage falls with it. HP-38b also still holds, and more strongly
-    ///      than before: a marked-UP venue cannot mint coverage, because no mark
-    ///      is read at all.
-    ///
-    ///      Returns 0 under read-only reentrancy, unchanged — `Cdp` reads this
-    ///      at every accrual and treats any failure or zero as the CHARGE side.
+    /// @notice Legacy observer surface exposing this vault's per-user
+    ///         cost-basis ledger. Carry interest no longer reads this value:
+    ///         `CuratorAllocator.principalOf(user, vault)` is the sole amount
+    ///         authority, reached through Cdp's allocator-authenticated binding.
+    /// @dev The ledger remains useful to bound liquidation liquidity. Realized
+    ///      exits debit it pro rata by shares; unrealized venue marks are not
+    ///      included. Read-only reentrancy returns zero for this observer.
     function coverageOf(address user) public view override returns (uint256) {
         if (_reentrancyGuardEntered()) return 0;
         return depositPrincipal[user];
@@ -1750,7 +1656,7 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
         // `target > 0` already implies `taPre > 0` (a zero-asset vault floors
         // every claim to 0 under the virtual-share offset); the explicit guard
         // is here because a division-by-zero revert on this path is not a
-        // failed recall, it is a global venue ban plus a deleted coverage stamp.
+        // failed recall, it is a 12-hour operational venue-address ban.
         if (target == 0 || taPre == 0) return 0;
 
         // [STEP 1: serve from the pre-converted CDT buffer.]

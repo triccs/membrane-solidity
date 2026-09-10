@@ -102,6 +102,39 @@ contract CS3CoverageGasTest is CS3Fixture {
     /// @dev Wire `venues` into `v` (caps -> withdrawQueue membership ->
     ///      supplyQueue) and fund `user` so every venue holds a real position.
     function _buildVault(CuratorVault v, address[] memory venues, address user) internal {
+        _configureVault(v, venues);
+        uint256 need = CAP_EACH * venues.length;
+        if (v.asset() == address(cdt)) {
+            vm.prank(OWNER);
+            cdt.mint(user, need);
+        }
+        _cvDeposit(v, user, need);
+        assertEq(v.withdrawQueueLength(), venues.length, "fixture: queue depth");
+    }
+
+    function _buildVaultForPosition(
+        CuratorVault v,
+        address[] memory venues,
+        address user,
+        uint256 positionId
+    ) internal {
+        _configureVault(v, venues);
+        uint256 need = CAP_EACH * venues.length;
+        address asset_ = v.asset();
+        if (asset_ == address(cdt)) {
+            vm.prank(OWNER);
+            cdt.mint(user, need);
+        } else {
+            _mintPaired(user, need);
+        }
+        vm.startPrank(user);
+        IERC20(asset_).approve(address(curatorAllocator), need);
+        curatorAllocator.allocate(positionId, address(v), need);
+        vm.stopPrank();
+        assertEq(v.withdrawQueueLength(), venues.length, "fixture: queue depth");
+    }
+
+    function _configureVault(CuratorVault v, address[] memory venues) internal {
         // Allocator-routed funding is admitted only for listed curator vaults.
         if (!registry.isListed(address(v))) registry.list(address(v));
 
@@ -116,16 +149,6 @@ contract CS3CoverageGasTest is CS3Fixture {
         }
         vm.prank(OWNER);
         v.setSupplyQueue(venues);
-
-        // Deposit exactly `n x CAP_EACH` so the supply walk fills every venue
-        // and the fan-out under measurement is genuinely `n` deep.
-        uint256 need = CAP_EACH * venues.length;
-        if (v.asset() == address(cdt)) {
-            vm.prank(OWNER);
-            cdt.mint(user, need);
-        }
-        _cvDeposit(v, user, need);
-        assertEq(v.withdrawQueueLength(), venues.length, "fixture: queue depth");
     }
 
     function _mockVenues(address asset_, uint256 n) internal returns (address[] memory venues) {
@@ -310,13 +333,10 @@ contract CS3CoverageGasTest is CS3Fixture {
     }
 
     // =================================================================
-    // GRID 5 — the POSITION-level figure: Cdp.positionCoverage over 3 venues
-    //          (MAX_DEPLOYMENT_VENUES_PER_POSITION), each a 10-venue CV.
-    //          `_positionCoverage` caps EACH of `canonicalVenue` and
-    //          `coverageOf` at VENUE_VIEW_GAS_LIMIT, so the position-level
-    //          worst case is ~6 x 150k = 900k of stipend. Post-ruling the
-    //          `coverageOf` leg is O(1), so what remains here is the factory
-    //          `canonicalVenue` predicate, not the vault.
+    // GRID 5 — the POSITION-level figure: Cdp.positionCoverage over 3
+    //          allocator-bound CuratorVaults. The read is three capped
+    //          principalOf calls and is independent of each vault's ten
+    //          downstream venues.
     // =================================================================
 
     function test_gas_positionCoverage_threeVenues_tenVenueVaults() public {
@@ -327,14 +347,9 @@ contract CS3CoverageGasTest is CS3Fixture {
         for (uint256 j = 0; j < 3; j++) {
             CuratorVault v = _newCuratorVault(address(pairedTok), bytes32(uint256(0x7000 + j)));
             registry.list(address(v));
-            vm.startPrank(OWNER);
-            dvFactory.registerCanonicalCoverageVault(address(v));
-            vm.stopPrank();
             address[] memory venues = _mockVenues(address(pairedTok), 10);
-            _buildVault(v, venues, ALICE);
+            _buildVaultForPosition(v, venues, ALICE, pid);
             coolSet.push(address(v));
-            vm.prank(ALICE);
-            cdp.registerDeploymentVenue(pid, address(v), 30e18);
         }
         assertEq(cdp.deployedToLength(pid), 3, "fixture: 3 registered venues");
 

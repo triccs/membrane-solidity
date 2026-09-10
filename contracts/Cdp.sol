@@ -32,7 +32,6 @@ import {
     ILiquidationEngine
 } from "./interfaces/IPhaseD.sol";
 import {IAvoidanceRateSource} from "./interfaces/IAvoidanceRateSource.sol";
-import {ICanonicalVenueSource} from "./interfaces/ICarryCoverage.sol";
 import {IDeployableVenue} from "./interfaces/IDeployableVenue.sol";
 import {AssetFreezeList} from "./lib/AssetFreezeList.sol";
 import {SeizureTransfer} from "./lib/SeizureTransfer.sol";
@@ -247,11 +246,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @notice REMEDIATION (Stream 4 / DV-2) — duration of the GLOBAL
     ///         ban placed on a venue after its first failed liquidation
     ///         (revert on retrievableCdt, revert on repayUserDebt, or
-    ///         silent zero-delta transfer). 1 day is long enough for a
-    ///         buggy venue to be patched / users to deregister, short
-    ///         enough that a transient venue outage doesn't permanently
-    ///         block its users from CDT yield.
-    uint32 public constant VENUE_BAN_DURATION = 1 days;
+    ///         silent zero-delta transfer). The owner-approved 12-hour window
+    ///         pauses repeated failing calls while keeping a transient outage
+    ///         from permanently blocking recall.
+    uint32 public constant VENUE_BAN_DURATION = 12 hours;
 
     // -----------------------------------------------------------------
     // Types — cdp.qnt:84-156
@@ -360,16 +358,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @notice Per-user list of positions.
     mapping(address => uint256[]) public userPositionIds;
 
-    /// @notice REMEDIATION (Stream 4 / DV-1) — per-position deployment
-    ///         venue pointer. Each entry is a contract implementing
-    ///         `IDeployableVenue`. `deployedAmount` is informational only;
-    ///         the protocol uses balance-delta accounting on recall, so
-    ///         it does NOT trust this value when computing debt offsets.
+    /// @notice REMEDIATION (Stream 4 / DV-1) — allocator-maintained
+    ///         per-position deployment venue pointer. Each entry is a contract
+    ///         implementing `IDeployableVenue`. `deployedAmount` mirrors the
+    ///         allocator's measured principal; recall still uses balance-delta
+    ///         accounting and never trusts it for debt offsets.
     /// @dev    Rust ref: `DeploymentVenue` (positions.rs) +
     ///         `liquidations.rs:600-689`.
     struct DeploymentVenue {
         address venue;          // implements IDeployableVenue
-        uint256 deployedAmount; // CDT the user reports having sent there (informational)
+        uint256 deployedAmount; // allocator-measured principal (informational for recall)
     }
 
     /// @notice Position storage by id. Position structs hold collateral and
@@ -397,8 +395,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // MAX_DEPLOYMENT_VENUES_PER_POSITION (=3) so the linear scan in
         // `_step1_5_venueRecall` is O(constant).
         DeploymentVenue[] deployedTo;
-        // Carry-spine (CS-1): coverage (CDT-value of deployed principal in
-        // canonical venues) observed at the LAST accrual boundary. Accrual
+        // Carry-spine (CS-1): allocator-measured deployed principal observed
+        // at the LAST accrual boundary. Accrual
         // charges the uncovered fraction using min(now, this snapshot) so a
         // deposit made mid-window can never retro-zero-rate the elapsed
         // undeployed time. PORT-ONLY (N4), docs/CARRY-SPINE-DESIGN.md §2.
@@ -649,19 +647,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md §A7 HP-41.
     address public supplyCapVoter;
 
-    /// @notice Carry-spine (CS-1) — SET-ONCE factory whose canonical-venue
-    ///         verdict decides rate-eligibility of a registered deployment
-    ///         venue. While unwired (`address(0)`) NO venue is
-    ///         rate-eligible and every position accrues at the full rate —
-    ///         the fail-safe (charge-side) direction. PORT-ONLY (N4):
-    ///         docs/CARRY-SPINE-DESIGN.md §2, HP-A16.
-    ICanonicalVenueSource public deploymentVaultFactory;
-
     /// @notice Carry-spine (CS-1) — per-owner-per-venue single-position
     ///         coverage claim. A venue's coverage counts ONLY toward the
-    ///         position stamped here (first registrant wins; cleared on
-    ///         deregister / LE removal), killing the multi-position
-    ///         double-cover on one vault claim. 0 ⇒ unclaimed.
+    ///         position stamped here. The allocator binds the first position
+    ///         and releases the stamp only when measured principal reaches
+    ///         zero, killing multi-position double-cover. 0 ⇒ unclaimed.
     mapping(address => mapping(address => uint256)) public venueCoverageClaimedBy;
 
     /// @notice REMEDIATION (Stream 4 / DV-2) — global venue ban registry.
@@ -671,13 +661,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         but transfers zero CDT. WHY GLOBAL: a venue that misbehaves
     ///         for one user is overwhelmingly likely to misbehave for all
     ///         — buggy code, drained reserves, or actively malicious. The
-    ///         ban runs for `VENUE_BAN_DURATION` (1 day) from the failure
+    ///         ban runs for `VENUE_BAN_DURATION` (12 hours) from the failure
     ///         timestamp; subsequent liquidations skip the venue without
-    ///         burning gas. Registration also rejects banned venues. After
-    ///         the ban expires the venue can be re-registered (so a
-    ///         transient outage doesn't permanently exile a legitimate
-    ///         yield vault). Storage is `uint64` — `block.timestamp + 1 day`
-    ///         fits easily.
+    ///         burning gas. Allocator binding also rejects banned venues.
+    ///         After the ban expires recall and new allocation binding resume.
+    ///         Storage is `uint64`; `block.timestamp + 12 hours` fits easily.
     mapping(address => uint64) public globalVenueBannedUntil;
 
     /// @notice Per-position operator approvals. `positionOperator[owner][op]`
@@ -765,28 +753,13 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         (`MAX_DEPLOYMENT_VENUES_PER_POSITION = 3`).
     error TooManyDeploymentVenues(uint8 limit);
     error TooManyRateSegments(uint256 count, uint256 limit);
-    /// @notice REMEDIATION (Stream 4 / DV-1): venue is already registered
-    ///         against this position. Deregister first to update.
-    error VenueAlreadyRegistered(address venue);
-    /// @notice REMEDIATION (Stream 4 / DV-1): venue lookup miss in the
-    ///         position's `deployedTo[]` array.
-    error VenueNotRegistered(address venue);
-    /// @notice REMEDIATION (Stream 4 / DV-4): registration probe found
-    ///         the venue exposes zero retrievable CDT for this user (or
-    ///         reverted). Prevents bogus pointers bloating `deployedTo[]`.
+    /// @notice The allocator reports zero deployed principal for this user and
+    ///         venue, so no recall pointer may be bound.
     error VenueHasNoFunds(address venue);
-    /// @dev CS-3 containment (docs/CS3-CONTAINMENT-DESIGN.md ruling C1): the
-    ///      venue is not a canonical, listed, redemption-exposed CuratorVault.
-    ///      Owner ruling 2026-09-07: DVs are CONTAINED IN CVs, so a borrower
-    ///      never holds a DV position and the LE never needs to see one.
-    error VenueNotCoverageEligible(address venue);
     /// @notice `setAvoidanceRateSource` called after the source was wired.
     error AvoidanceRateSourceAlreadyWired();
-    /// @notice `setDeploymentVaultFactory` called after the factory was wired.
-    error DeploymentVaultFactoryAlreadyWired();
     error CuratorAllocatorAlreadyWired();
     error NotCuratorAllocator(address caller);
-    error ManualVenueRegistrationDisabled();
     error PositionBindingClaimed(address user, address venue, uint256 positionId);
     error InvalidCuratorAllocatorWiring(address allocator, address configuredCdp);
     /// @notice `setSupplyCapVoter` called after the voter was wired (HP-41).
@@ -877,8 +850,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
     /// @notice REMEDIATION (Stream 4 / DV-1).
     event DeploymentVenueRegistered(uint256 indexed positionId, address indexed venue, uint256 deployedAmount);
-    /// @notice Carry-spine (CS-1) wiring + per-accrual coverage telemetry.
-    event DeploymentVaultFactorySet(address indexed factory);
+    /// @notice Carry-spine per-accrual coverage telemetry.
     event CoverageApplied(uint256 indexed positionId, uint256 coverage, uint256 principalDebt);
     /// @notice REMEDIATION (Stream 4 / DV-1).
     event DeploymentVenueDeregistered(uint256 indexed positionId, address indexed venue);
@@ -1189,20 +1161,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         `AvoidanceRateSourceAlreadyWired` on a second set. Until this
     ///         is wired (the pre-W3 state) the destination falls back to
     ///         `ratesConfig.baseInterestRate`. See HP-35 / HP-35b.
-    /// @notice Carry-spine (CS-1) — wire the deployment-vault factory whose
-    ///         `canonicalVenue` verdict gates zero-rated coverage. Owner-only,
-    ///         SET-ONCE (same house style + rationale as
-    ///         `setAvoidanceRateSource`: the rate-eligibility oracle must not
-    ///         be swappable under live positions). Until wired, coverage is 0
-    ///         everywhere and accrual charges the full rate (fail-safe).
-    ///         PORT-ONLY (N4): docs/CARRY-SPINE-DESIGN.md §2, HP-A16.
-    function setDeploymentVaultFactory(address factory) external onlyOwner {
-        if (factory == address(0)) revert ZeroAddress();
-        if (address(deploymentVaultFactory) != address(0)) {
-            revert DeploymentVaultFactoryAlreadyWired();
-        }
-        deploymentVaultFactory = ICanonicalVenueSource(factory);
-        emit DeploymentVaultFactorySet(factory);
+    function setAvoidanceRateSource(address source) external onlyOwner {
+        if (source == address(0)) revert ZeroAddress();
+        if (avoidanceRateSource != address(0)) revert AvoidanceRateSourceAlreadyWired();
+        avoidanceRateSource = source;
+        emit AvoidanceRateSourceSet(source);
     }
 
     /// @notice Wire the CuratorAllocator whose measured-principal ledger
@@ -1223,13 +1186,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         }
         curatorAllocator = allocator_;
         emit CuratorAllocatorSet(allocator_);
-    }
-
-    function setAvoidanceRateSource(address source) external onlyOwner {
-        if (source == address(0)) revert ZeroAddress();
-        if (avoidanceRateSource != address(0)) revert AvoidanceRateSourceAlreadyWired();
-        avoidanceRateSource = source;
-        emit AvoidanceRateSourceSet(source);
     }
 
     // REMEDIATION (Phase O Stream 3.D — `setCpcTargetCreditPrice` deletion).
@@ -2916,160 +2872,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     // griefing at one wasted liquidation per ban-window per venue.
     // -----------------------------------------------------------------
 
-    /// @notice Register a deployment-vault pointer against a position.
-    /// @dev    REMEDIATION (Stream 4 / DV-1, DV-2, DV-4):
-    ///         - Only the position owner may add pointers.
-    ///         - Position is capped at `MAX_DEPLOYMENT_VENUES_PER_POSITION`.
-    ///         - Globally-banned venues are rejected with `VenueGloballyBanned`.
-    ///         - Duplicate pointers within the same position are rejected.
-    ///         - We IMMEDIATELY probe `IDeployableVenue.retrievableCdt(msg.sender)`
-    ///           and reject when zero / reverts (`VenueHasNoFunds`). This
-    ///           prevents users from bloating `deployedTo[]` with empty
-    ///           or unimplemented contract addresses, which would force the
-    ///           LE to burn gas on dead pointers during liquidation.
-    /// @param  positionId      target position.
-    /// @param  venue           contract implementing `IDeployableVenue`.
-    /// @param  deployedAmount  informational; the protocol never trusts
-    ///                         this number for accounting — balance-delta
-    ///                         is the canonical signal.
-    function registerDeploymentVenue(uint256 positionId, address venue, uint256 deployedAmount)
-        external
-        nonReentrant
-    {
-        if (curatorAllocator != address(0)) revert ManualVenueRegistrationDisabled();
-        if (venue == address(0)) revert ZeroAddress();
-        StoredPosition storage p = _positions[positionId];
-        if (!p.exists) revert PositionNotFound(positionId);
-        if (p.owner != msg.sender) revert NotPositionOwner();
-
-        // [STEP 1: per-position cap]
-        if (p.deployedTo.length >= MAX_DEPLOYMENT_VENUES_PER_POSITION) {
-            revert TooManyDeploymentVenues(MAX_DEPLOYMENT_VENUES_PER_POSITION);
-        }
-        // [/STEP 1]
-
-        // [STEP 2: global-ban gate]
-        uint64 bannedUntil = globalVenueBannedUntil[venue];
-        if (bannedUntil > block.timestamp) {
-            revert VenueGloballyBanned(venue, bannedUntil);
-        }
-        // [/STEP 2]
-
-        // [STEP 3: duplicate check]
-        uint256 n = p.deployedTo.length;
-        for (uint256 i = 0; i < n; ++i) {
-            if (p.deployedTo[i].venue == venue) revert VenueAlreadyRegistered(venue);
-        }
-        // [/STEP 3]
-
-        // [STEP 4: immediate-probe — confirm the venue has funds for THIS
-        //          user right now. Wrapped in try/catch so an EOA / non-
-        //          conformant contract is rejected with the typed error
-        //          rather than bubbling an opaque revert.]
-        try IDeployableVenue(venue).retrievableCdt(msg.sender) returns (uint256 retrievable) {
-            if (retrievable == 0) revert VenueHasNoFunds(venue);
-        } catch {
-            revert VenueHasNoFunds(venue);
-        }
-        // [/STEP 4]
-
-        // [STEP 4b: CS-3 CONTAINMENT eligibility probe (docs/CS3-CONTAINMENT-DESIGN.md
-        //           §3, rulings C1/C2). Coverage is unclaimable unless the
-        //           principal sits behind a listed, redemption-exposed
-        //           CuratorVault — capital in a bare DeploymentVault is in no
-        //           listed vault, so no redemption walk can reach it, and
-        //           zero-rating it would be zero-rating something the protocol
-        //           cannot test.
-        //
-        //           HARD revert. `p.deployedTo[]` is dual-purpose — it is
-        //           both the coverage set and the set
-        //           `LiquidationEngine._step1_5_venueRecall` walks — so a gate
-        //           here has to say which role it is gating. OWNER RULING
-        //           2026-09-07 settles it: DeploymentVaults are CONTAINED IN
-        //           CuratorVaults, so a borrower never holds a DV position
-        //           directly and the LE never needs to see one. Borrower
-        //           capital reaches the LE through the CuratorVault, which
-        //           pulls from its DV venues as an ordinary ERC-4626 LP. Both
-        //           roles of this array are therefore CuratorVault-only and the
-        //           gate can be hard.
-        //
-        //           Positive reason to revert rather than silently skip the
-        //           stamp: MAX_DEPLOYMENT_VENUES_PER_POSITION is 3, so a
-        //           tolerated ineligible pointer burns a scarce slot and makes
-        //           the LE walk a dead entry at every liquidation.
-        //
-        //           This does NOT pin eligibility at registration time —
-        //           `_positionCoverage` re-reads the same predicate live at
-        //           every accrual, so the owner's allowlist stays RETROACTIVE
-        //           in both directions. A reverting/unwired factory fails
-        //           CLOSED, the charge side, consistent with
-        //           `_positionCoverage`.]
-        ICanonicalVenueSource covSource = deploymentVaultFactory;
-        if (address(covSource) == address(0)) revert VenueNotCoverageEligible(venue);
-        try covSource.canonicalVenue{gas: VENUE_VIEW_GAS_LIMIT}(venue) returns (bool ok) {
-            if (!ok) revert VenueNotCoverageEligible(venue);
-        } catch {
-            revert VenueNotCoverageEligible(venue);
-        }
-        // [/STEP 4b]
-
-        p.deployedTo.push(DeploymentVenue({venue: venue, deployedAmount: deployedAmount}));
-
-        // [STEP 5: carry-spine coverage claim (CS-1). First registrant of a
-        //          venue per owner takes the coverage stamp; the venue's
-        //          deployed principal zero-rates ONLY that position (kills
-        //          the multi-position double-cover). New coverage does not
-        //          retro-apply to the elapsed window: the STEP-1b snapshot
-        //          min() charges it. Position ids start at 1, so 0 is the
-        //          unclaimed sentinel.]
-        //          CS-3 CONTAINMENT: nothing ineligible ever reaches this
-        //          line — STEP 4b already reverted it — so the stamp is
-        //          unconditional. Containment lives at STEP 4b, and
-        //          `_positionCoverage` re-reads the same predicate live at
-        //          every accrual, so a later revocation still zeroes coverage
-        //          without touching this stamp.]
-        if (venueCoverageClaimedBy[msg.sender][venue] == 0) {
-            venueCoverageClaimedBy[msg.sender][venue] = positionId;
-        }
-        // [/STEP 5]
-
-        emit DeploymentVenueRegistered(positionId, venue, deployedAmount);
-    }
-
-    /// @notice Remove a deployment-vault pointer from a position.
-    /// @dev    REMEDIATION (Stream 4 / DV-1): swap-and-pop O(1) removal.
-    ///         Only the position owner may deregister. Reverts with
-    ///         `VenueNotRegistered` if the venue is absent.
-    function deregisterDeploymentVenue(uint256 positionId, address venue)
-        external
-        nonReentrant
-    {
-        if (curatorAllocator != address(0)) revert ManualVenueRegistrationDisabled();
-        StoredPosition storage p = _positions[positionId];
-        if (!p.exists) revert PositionNotFound(positionId);
-        if (p.owner != msg.sender) revert NotPositionOwner();
-
-        uint256 n = p.deployedTo.length;
-        for (uint256 i = 0; i < n; ++i) {
-            if (p.deployedTo[i].venue == venue) {
-                if (i != n - 1) {
-                    p.deployedTo[i] = p.deployedTo[n - 1];
-                }
-                p.deployedTo.pop();
-                // Carry-spine (CS-1): release the coverage stamp. The now-
-                // uncovered window since the last accrual is charged in full
-                // by the STEP-1b min() — poke `accrue` BEFORE deregistering
-                // to settle the covered window at zero first.
-                if (venueCoverageClaimedBy[p.owner][venue] == positionId) {
-                    delete venueCoverageClaimedBy[p.owner][venue];
-                }
-                emit DeploymentVenueDeregistered(positionId, venue);
-                return;
-            }
-        }
-        revert VenueNotRegistered(venue);
-    }
-
     /// @notice CuratorAllocator-only allocation callback. The allocation and
     ///         this binding are one transaction, so any failed ownership,
     ///         operator, cap, or ban check rolls the vault deposit back.
@@ -3277,17 +3079,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         }
         // [/STEP 3]
 
-        // [STEP 4: informational venue-side bookkeeping]
-        uint256 n = p.deployedTo.length;
-        for (uint256 i = 0; i < n; ++i) {
-            if (p.deployedTo[i].venue == venue) {
-                p.deployedTo[i].deployedAmount = recalledAmount >= p.deployedTo[i].deployedAmount
-                    ? 0
-                    : p.deployedTo[i].deployedAmount - recalledAmount;
-                break;
-            }
-        }
-        // [/STEP 4]
+        // STEP 4 intentionally has no pointer mutation. The venue burns the
+        // user's shares before this callback, and CuratorAllocator's
+        // authenticated `onSharesBurned` callback synchronizes the measured
+        // principal into `deployedAmount`. Decrementing it again here would
+        // double-count the same recall.
 
         // [STEP 5: burn the recalled CDT to keep `creditMinted` in lockstep
         //          with the live token supply. WHY HERE: the LE forwarded
@@ -3326,8 +3122,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///           the ban is operational only and deployed principal remains
     ///           zero-interest coverage while the venue is temporarily skipped.
     ///         - Sets or extends `globalVenueBannedUntil[venue]`.
-    ///         - Subsequent liquidations skip the venue entirely; new
-    ///           registrations reject it.
+    ///         - Subsequent liquidations skip the venue entirely; allocator
+    ///           binding rejects new principal until the ban expires.
     function markVenueLiquidationFailed(uint256 positionId, address venue)
         external
         onlyEngine
@@ -4988,12 +4784,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @notice PORT-ONLY (N4) read view: the coverage `_accruePosition` would
     ///         measure for `positionId` right now, before the
     ///         `min(now, atLastAccrual)` snapshot clamp.
-    /// @dev    Exists so the CS-3 containment property (board item O7 — "no
-    ///         coverage-claimed principal exists outside the redemptionExposed
-    ///         set") is directly assertable from
-    ///         `test/invariants/CoverageContainmentInvariants.t.sol` rather
-    ///         than inferred from interest deltas. Returns 0 for an unknown
-    ///         position instead of reverting: this is a view for observers.
+    /// @dev    Exposes the allocator-derived amount for harnesses and
+    ///         observers. Returns 0 for an unknown position instead of
+    ///         reverting.
     function positionCoverage(uint256 positionId) external view returns (uint256) {
         StoredPosition storage p = _positions[positionId];
         if (!p.exists) return 0;
