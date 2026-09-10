@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
@@ -332,27 +333,35 @@ contract CuratorAllocatorTest is Test {
     }
 
     // ================================================================
-    // unwind — the debit is PRINCIPAL, pro-rata, floored
+    // unwind — the debit is PRINCIPAL, pro-rata, rounded toward the charge side
     // ================================================================
 
     /// @notice A partial unwind debits the caller's routed principal pro-rata
-    ///         over the caller's OWN book, floored. The floor direction is
-    ///         asserted explicitly (never MORE than the true share) because it
-    ///         is the safety property: an over-debit shrinks the redemption
-    ///         obligation and APR allowance base below observed principal — the
-    ///         R15 direction, re-entered from the debit side.
+    ///         over the caller's OWN book, rounded up. The ceiling direction is
+    ///         asserted explicitly: leaving fractional principal behind after
+    ///         its shares burn would preserve unbacked redemption/APR weight.
     function test_Unwind_DebitsPrincipalProRata() public {
-        uint256 shares = _allocate(MINTER_A, PRINCIPAL);
+        _allocate(MINTER_A, PRINCIPAL);
+        usdc.mint(address(this), 1e18);
+        usdc.approve(address(venue), 1e18);
+        venue.accrueYield(1e18);
+        _allocate(MINTER_A, 1e18);
 
-        uint256 quarter = shares / 4;
-        _unwind(MINTER_A, quarter);
+        uint256 shares = allocator.shareOf(MINTER_A, address(vault));
+        uint256 principal = allocator.principalOf(MINTER_A, address(vault));
+        uint256 sharesToBurn = shares / 3;
+        if (mulmod(principal, sharesToBurn, shares) == 0) sharesToBurn++;
+        uint256 floorDebit = Math.mulDiv(principal, sharesToBurn, shares);
+        uint256 expectedDebit = Math.mulDiv(principal, sharesToBurn, shares, Math.Rounding.Ceil);
 
-        uint256 debited = PRINCIPAL - allocator.principalOf(MINTER_A, address(vault));
+        _unwind(MINTER_A, sharesToBurn);
 
-        assertLe(debited, PRINCIPAL / 4, "pro-rata debit is FLOORED, never rounded up");
-        assertGe(debited, PRINCIPAL / 4 - 4, "and is the true share to within rounding dust");
+        uint256 debited = principal - allocator.principalOf(MINTER_A, address(vault));
 
-        assertEq(registry.trackedAum(address(vault)), PRINCIPAL - debited, "ledger followed the debit");
+        assertGt(expectedDebit, floorDebit, "precondition: exercise must distinguish ceil from floor");
+        assertEq(debited, expectedDebit, "pro-rata debit must round toward the charge side");
+
+        assertEq(registry.trackedAum(address(vault)), principal - debited, "ledger followed the debit");
         assertEq(registry.trackedOutflow(address(vault)), debited, "gross outflow == debited");
         assertEq(
             registry.trackedAum(address(vault)),
@@ -361,9 +370,9 @@ contract CuratorAllocatorTest is Test {
         );
 
         // Shares moved with the principal.
-        assertEq(allocator.shareOf(MINTER_A, address(vault)), shares - quarter, "claim reduced");
-        assertEq(allocator.totalShareOf(address(vault)), shares - quarter, "aggregate reduced");
-        assertEq(vault.balanceOf(MINTER_A), shares - quarter, "user shares reduced");
+        assertEq(allocator.shareOf(MINTER_A, address(vault)), shares - sharesToBurn, "claim reduced");
+        assertEq(allocator.totalShareOf(address(vault)), shares - sharesToBurn, "aggregate reduced");
+        assertEq(vault.balanceOf(MINTER_A), shares - sharesToBurn, "user shares reduced");
     }
 
     function test_DirectUserRedeem_AtomicallyDebitsAllocatorAndRegistry() public {
@@ -391,25 +400,10 @@ contract CuratorAllocatorTest is Test {
         assertEq(registry.trackedAum(address(vault)), PRINCIPAL);
     }
 
-    /// @notice A full exit settles the claim and leaves at most de-minimis
-    ///         rounding residue on the ledger.
-    ///
-    ///         REWRITTEN (R22). This test previously asserted
-    ///         `trackedAum == 0` after a full exit, which required `unwind` to
-    ///         special-case `shares == held` and clear the whole remaining
-    ///         principal regardless of what actually came back. Fuzzing showed
-    ///         that special case was exploitable: mark the venue down, fully
-    ///         exit, and the ledger zeroes while the real tokens stay stranded
-    ///         in the vault — then re-allocate dust to reclaim them against a
-    ///         ~0 denominator. The special case is gone.
-    ///
-    ///         The property that replaces it is one-sided ON PURPOSE. The SHARE
-    ///         claim must settle exactly (nothing left to redeem), but the
-    ///         PRINCIPAL leg may only fall by what actually returned, so
-    ///         rounding leaves a wei-scale residue. Over-statement is the safe
-    ///         direction: it cannot shrink redemption duty or APR allowance.
-    ///         Do not "tighten" this back to `== 0`; that assertion is what the
-    ///         exploit needed.
+    /// @notice A full share exit retires the full principal claim exactly.
+    ///         Exit value is telemetry; using it as the debit basis strands
+    ///         phantom AUM after loss and keeps redemption/APR weight alive
+    ///         without any shares or capital behind it.
     function test_Unwind_FullExitSettlesClaimAndLeavesOnlyDust() public {
         uint256 shares = _allocate(MINTER_A, PRINCIPAL);
 
@@ -425,27 +419,16 @@ contract CuratorAllocatorTest is Test {
         assertEq(allocator.shareOf(MINTER_A, address(vault)), 0, "no claim left");
         assertEq(allocator.totalShareOf(address(vault)), 0, "no aggregate left");
 
-        // The principal leg is allowed to over-state, and only by dust.
         uint256 residue = registry.trackedAum(address(vault));
-        assertLe(residue, 1e12, "full exit left more than de-minimis residue");
-        assertEq(
-            allocator.principalOf(MINTER_A, address(vault)),
-            residue,
-            "allocator book and registry ledger must agree on the residue"
-        );
+        assertEq(residue, 0, "full exit must clear tracked AUM");
+        assertEq(allocator.principalOf(MINTER_A, address(vault)), 0, "full exit must clear principal");
         assertEq(
             registry.trackedInflow(address(vault)) - registry.trackedOutflow(address(vault)),
             residue,
             "gross legs reconcile to the residue"
         );
 
-        // The residue must never be an ADVANTAGE: it can only raise the
-        // redemption weight and APR allowance base.
-        assertGe(
-            registry.rateDenominator(address(vault)),
-            0,
-            "denominator never negative"
-        );
+        assertEq(registry.rateDenominator(address(vault)), 0, "empty vault has no APR denominator");
         assertEq(registry.realizedRate(address(vault)), 0, "no APR declared, so rate 0");
         assertEq(registry.bucketOf(address(vault)), 0, "undeclared vault sits in bucket 0");
     }

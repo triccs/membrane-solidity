@@ -129,7 +129,11 @@ contract CuratorAllocator is ReentrancyGuard {
 
     /// @dev Intentionally not `nonReentrant`: this callback is required during
     ///      `unwind`. Authentication and effects-before-registry-call make the
-    ///      callback closed to arbitrary reentry.
+    ///      callback closed to arbitrary reentry. Principal follows the share
+    ///      fraction burned, independent of `actualValue` (which is retained as
+    ///      realized-exit telemetry). This mirrors CuratorVault's local
+    ///      `depositPrincipal` debit: ceil toward the charge side, with an exact
+    ///      zero on a full burn.
     function onSharesBurned(address user, uint256 shares, uint256 actualValue)
         external
         returns (uint256 principalDebited)
@@ -141,8 +145,9 @@ contract CuratorAllocator is ReentrancyGuard {
         if (held != live) revert ShareBookMismatch(vault, user, held, live);
         if (shares == 0 || shares > live) revert InsufficientShares(vault, live, shares);
         uint256 principal = principalOf[user][vault];
-        uint256 proRata = Math.mulDiv(principal, shares, live);
-        principalDebited = Math.min(actualValue, proRata);
+        principalDebited = shares == live
+            ? principal
+            : Math.mulDiv(principal, shares, live, Math.Rounding.Ceil);
         shareOf[user][vault] = held - shares;
         totalShareOf[vault] -= shares;
         principalOf[user][vault] = principal - principalDebited;

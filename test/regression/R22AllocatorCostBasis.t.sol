@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 import {CuratorRegistry} from "../../contracts/CuratorRegistry.sol";
 import {CuratorAllocator} from "../../contracts/CuratorAllocator.sol";
@@ -12,25 +13,20 @@ import {RedemptionEngine} from "../../contracts/RedemptionEngine.sol";
 import {Mintable, DrawSeam, RevDistSink} from "../RedemptionEngineIntegration.t.sol";
 import {MarkableVenue} from "./R15TrackedAum.t.sol";
 
-/// @title  R22 — can the venue mark re-enter the ledger through share price?
-/// @notice FALSIFICATION ATTEMPT against the claim made when `CuratorAllocator`
-///         landed: "unwind's pro-rata principal debit only ever errs on the
-///         over-stated side, which is safe."
+/// @title  R22 — allocator and vault cost bases must retire together
+/// @notice REGRESSION + CLASS DETECTOR for the allocator's lossy-burn defect.
 ///
-///         THE SUSPICION. `principalOf[minter][vault]` is a single AVERAGED
-///         scalar and `unwind` debits `principal × shares / held`. The principal
-///         is mark-free — that was the R15 fix. But `held` is NOT: the shares a
-///         given allocation buys are `amount / sharePrice`, and share price is
-///         `totalAssets / totalSupply`, i.e. the curator-chosen venue mark. So
-///         marking the venue DOWN before allocating buys more shares per unit of
-///         principal, skewing the average cost basis, skewing the debit.
+///         THE DEFECT. CuratorVault retires `depositPrincipal` by the fraction
+///         of shares burned, rounded toward the charge side. CuratorAllocator
+///         used `min(actualValue, shareProRataPrincipal)` instead. A lossy full
+///         exit therefore burned every share and zeroed the vault-local basis,
+///         while leaving the realized loss stranded in allocator principal and
+///         registry tracked AUM with no owner and no remaining claim.
 ///
-///         If that is real, R15 is reborn through a different door: the attacker
-///         cannot write the ledger, but can still move it with a mark.
-///
-///         Each test states the property it is trying to BREAK. A pass here is
-///         a real negative result, not a tautology — `test_R22_ProbeIsLive`
-///         proves the attack machinery actually moves the numbers it claims to.
+///         THE RULE. Realized assets describe the exit outcome. Cost basis is
+///         attached to shares and must retire solely with those shares. The
+///         deterministic full-loss regression proves the instance; the focused
+///         fuzz and sequence fuzz enforce the whole proportional-debit class.
 contract R22AllocatorCostBasisTest is Test {
     CuratorRegistry internal registry;
     CuratorAllocator internal allocator;
@@ -144,28 +140,68 @@ contract R22AllocatorCostBasisTest is Test {
         );
     }
 
+    /// @notice INSTANCE REGRESSION: realized venue loss changes the assets paid
+    ///         for a share burn, but cannot leave principal attached to shares
+    ///         that no longer exist. A full exit retires both books exactly.
+    function test_R22_LossyFullExitZerosAllocatorPrincipalAndTrackedAum() public {
+        uint256 shares = _allocate(ATTACKER, PRINCIPAL);
+        venue.markDown(venue.totalAssets() / 2);
+
+        uint256 assetsOut = _unwind(ATTACKER, shares);
+
+        assertLt(assetsOut, PRINCIPAL, "precondition: exit must realize a loss");
+        assertEq(vault.balanceOf(ATTACKER), 0, "vault shares not fully burned");
+        assertEq(allocator.shareOf(ATTACKER, address(vault)), 0, "allocator shares not fully burned");
+        assertEq(allocator.principalOf(ATTACKER, address(vault)), 0, "principal survived a full burn");
+        assertEq(vault.depositPrincipal(ATTACKER), 0, "vault-local principal survived a full burn");
+        assertEq(registry.trackedAum(address(vault)), 0, "tracked AUM survived a full burn");
+        assertEq(registry.trackedOutflow(address(vault)), PRINCIPAL, "full principal was not retired");
+    }
+
+    /// @notice CLASS DETECTOR: every lossy partial burn consumes the same
+    ///         share-pro-rata cost basis in both the allocator and CuratorVault.
+    ///         `actualValue` is outcome telemetry, never the debit denominator.
+    function testFuzz_R22_LossyBurnDebitsPureShareProRata(uint16 lossBpsSeed, uint16 burnBpsSeed) public {
+        uint256 shares = _allocate(ATTACKER, PRINCIPAL);
+        uint256 lossBps = bound(uint256(lossBpsSeed), 1_000, 9_000);
+        venue.markDown(Math.mulDiv(venue.totalAssets(), lossBps, 10_000));
+
+        uint256 burnBps = bound(uint256(burnBpsSeed), 1_000, 9_000);
+        uint256 sharesToBurn = Math.mulDiv(shares, burnBps, 10_000);
+        uint256 principalBefore = allocator.principalOf(ATTACKER, address(vault));
+        uint256 expectedDebit = Math.mulDiv(principalBefore, sharesToBurn, shares, Math.Rounding.Ceil);
+
+        uint256 assetsOut = _unwind(ATTACKER, sharesToBurn);
+
+        assertLt(assetsOut, expectedDebit, "precondition: burn must realize a loss");
+        assertEq(
+            allocator.principalOf(ATTACKER, address(vault)),
+            principalBefore - expectedDebit,
+            "allocator debit depends on realized assets instead of burned shares"
+        );
+        assertEq(
+            vault.depositPrincipal(ATTACKER),
+            principalBefore - expectedDebit,
+            "allocator and vault-local cost bases diverged"
+        );
+        assertEq(
+            registry.trackedAum(address(vault)),
+            principalBefore - expectedDebit,
+            "registry and allocator cost bases diverged"
+        );
+    }
+
     // =================================================================
-    // THE ATTACK — mark down, allocate dust, unwind the cheap shares
+    // Cost-basis alignment under mark changes
     // =================================================================
 
-    /// @notice PROPERTY UNDER ATTACK: tracked AUM must never fall far below the
-    ///         principal the protocol actually routed in and has not returned.
-    ///
-    ///         Attack: allocate 1M honestly. Then repeatedly (a) mark the venue
-    ///         down, (b) allocate a dust amount — which now buys a huge share
-    ///         count at the depressed price — and (c) unwind exactly those dust
-    ///         shares. Each cycle the averaged cost basis debits far more
-    ///         principal than the dust actually cost, so `trackedAum` should
-    ///         collapse while ~1M of real capital never left the vault.
-    ///
-    ///         A smaller denominator means a LARGER `realizedRate`, a HIGHER
-    ///         bucket, and a later redemption — the R15 prize, reached without
-    ///         ever writing the ledger.
-    function test_R22_MarkdownCannotDrainTrackedAumViaCostBasis() public {
+    /// @notice Repeated markdown/allocation/exit cycles cannot split the three
+    ///         cost-basis books. Each burn applies the same ceil-rounded share
+    ///         fraction even though the assets returned are below that debit.
+    function test_R22_MarkdownCannotDecoupleCostBasisBooks() public {
         _allocate(ATTACKER, PRINCIPAL);
         assertEq(registry.trackedAum(address(vault)), PRINCIPAL, "precondition: 1M routed");
 
-        uint256 returnedToAttacker;
         for (uint256 i = 0; i < 12; i++) {
             uint256 book = venue.totalAssets();
             if (book > 1) venue.markDown((book * 99) / 100);
@@ -174,23 +210,20 @@ contract R22AllocatorCostBasisTest is Test {
             if (registry.trackedAum(address(vault)) + dust > registry.aumCap(address(vault))) break;
             uint256 got = _allocate(ATTACKER, dust);
             if (got == 0) break;
-            returnedToAttacker += _unwind(ATTACKER, got);
+            uint256 held = allocator.shareOf(ATTACKER, address(vault));
+            uint256 principal = allocator.principalOf(ATTACKER, address(vault));
+            uint256 expectedDebit = Math.mulDiv(principal, got, held, Math.Rounding.Ceil);
+            uint256 assetsOut = _unwind(ATTACKER, got);
+            assertLt(assetsOut, expectedDebit, "precondition: cycle did not realize a loss");
+            uint256 expectedRemaining = principal - expectedDebit;
+            assertEq(
+                allocator.principalOf(ATTACKER, address(vault)),
+                expectedRemaining,
+                "R22: allocator did not debit share-pro-rata principal"
+            );
+            assertEq(vault.depositPrincipal(ATTACKER), expectedRemaining, "R22: vault basis diverged");
+            assertEq(registry.trackedAum(address(vault)), expectedRemaining, "R22: registry basis diverged");
         }
-
-        uint256 tracked = registry.trackedAum(address(vault));
-        uint256 routedNet = allocator.principalOf(ATTACKER, address(vault));
-
-        // The allocator's own book and the registry must agree — if they drift,
-        // one of them is lying about how much principal is outstanding.
-        assertEq(tracked, routedNet, "R22: registry ledger drifted from the allocator's own book");
-
-        // The real question: has the ledger collapsed relative to capital that
-        // was routed in and never came back out?
-        assertGe(
-            tracked + returnedToAttacker + 1e18,
-            PRINCIPAL,
-            "R22: cost-basis averaging let a venue markdown drain tracked AUM without returning the capital"
-        );
     }
 
     /// @notice PROPERTY UNDER ATTACK: one minter's activity must never move
@@ -226,10 +259,9 @@ contract R22AllocatorCostBasisTest is Test {
         );
     }
 
-    /// @notice PROPERTY UNDER ATTACK: splitting an exit must not change the
-    ///         total principal debited. If N small unwinds debit more than one
-    ///         big unwind of the same shares, the split is free ledger drainage.
-    function test_R22_SplitExitDebitsNoMoreThanSingleExit() public {
+    /// @notice Splitting a full exit may introduce charge-side ceil rounding,
+    ///         but consuming the final share must still zero every basis book.
+    function test_R22_SplitAndSingleFullExitBothZeroPrincipal() public {
         uint256 sharesA = _allocate(ATTACKER, PRINCIPAL);
         uint256 snap = vm.snapshotState();
 
@@ -237,34 +269,25 @@ contract R22AllocatorCostBasisTest is Test {
         _unwind(ATTACKER, sharesA);
         uint256 trackedSingle = registry.trackedAum(address(vault));
 
-        // Path 2: the same shares, drained in eight slices.
+        // Path 2: seven slices, then the exact remainder.
         vm.revertToState(snap);
         uint256 slice = sharesA / 8;
-        for (uint256 i = 0; i < 8; i++) {
+        for (uint256 i = 0; i < 7; i++) {
             _unwind(ATTACKER, slice);
         }
+        _unwind(ATTACKER, allocator.shareOf(ATTACKER, address(vault)));
         uint256 trackedSplit = registry.trackedAum(address(vault));
 
-        assertGe(
-            trackedSplit,
-            trackedSingle,
-            "R22: slicing the exit debited MORE principal than one exit of the same shares"
-        );
+        assertEq(trackedSingle, 0, "R22: single full exit left principal");
+        assertEq(trackedSplit, 0, "R22: split full exit left principal");
+        assertEq(allocator.principalOf(ATTACKER, address(vault)), 0, "allocator basis survived split exit");
+        assertEq(vault.depositPrincipal(ATTACKER), 0, "vault basis survived split exit");
     }
 
-    /// @notice PROPERTY UNDER ATTACK (fuzz): across arbitrary interleavings of
-    ///         allocate / unwind / venue re-marks, the ledger must stay pinned
-    ///         to the allocator's own book AND bounded on BOTH sides.
-    ///
-    ///         The lower bound is the one that matters and the one I originally
-    ///         omitted. My first version of this fuzz asserted only
-    ///         `tracked <= routed` — an upper bound, i.e. a bound in the SAFE
-    ///         direction — so it passed while the markdown attack was draining
-    ///         the ledger to dust. A one-sided invariant cannot catch a
-    ///         one-sided attack; the exploitable direction is DOWN.
-    function testFuzz_R22_LedgerBoundedOnBothSides(uint256[8] calldata seeds) public {
-        uint256 routedTotal;
-        uint256 returnedTotal;
+    /// @notice Sequence detector: allocations add exact principal, burns remove
+    ///         ceil-rounded share-pro-rata principal, and marks change neither.
+    function testFuzz_R22_LedgerTracksShareBasisAcrossSequences(uint256[8] calldata seeds) public {
+        uint256 expectedPrincipal;
         for (uint256 i = 0; i < 8; i++) {
             uint256 s = seeds[i];
             uint256 action = s % 3;
@@ -274,38 +297,30 @@ contract R22AllocatorCostBasisTest is Test {
                 if (usdc.balanceOf(ATTACKER) < amount) continue;
                 if (registry.trackedAum(address(vault)) + amount > registry.aumCap(address(vault))) continue;
                 if (_allocate(ATTACKER, amount) == 0) continue;
-                routedTotal += amount;
+                expectedPrincipal += amount;
             } else if (action == 1) {
                 uint256 held = allocator.shareOf(ATTACKER, address(vault));
                 if (held == 0) continue;
                 uint256 want = bound(s, 1, held);
+                uint256 debit = want == held
+                    ? expectedPrincipal
+                    : Math.mulDiv(expectedPrincipal, want, held, Math.Rounding.Ceil);
                 vm.prank(ATTACKER);
-                try allocator.unwind(address(vault), want) returns (uint256 got) {
-                    returnedTotal += got;
-                } catch {}
+                try allocator.unwind(address(vault), want) returns (uint256) {
+                    expectedPrincipal -= debit;
+                } catch { }
             } else {
                 uint256 book = venue.totalAssets();
                 if (book > 1) venue.markDown(bound(s, 1, book - 1));
             }
-        }
 
-        assertEq(
-            registry.trackedAum(address(vault)),
-            allocator.principalOf(ATTACKER, address(vault)),
-            "R22: registry ledger and allocator book diverged"
-        );
-        assertLe(
-            registry.trackedAum(address(vault)),
-            routedTotal,
-            "R22 (upper): tracked AUM exceeds the principal ever routed in"
-        );
-        // THE LOAD-BEARING ONE. Principal may only leave the ledger to the
-        // extent tokens actually left the protocol. A markdown is not a
-        // withdrawal, so no sequence of re-marks may open a gap here.
-        assertGe(
-            registry.trackedAum(address(vault)) + returnedTotal + 1e18,
-            routedTotal,
-            "R22 (lower): tracked AUM fell below routed-minus-returned - a mark drained the ledger"
-        );
+            assertEq(
+                allocator.principalOf(ATTACKER, address(vault)),
+                expectedPrincipal,
+                "R22: allocator departed from ghost share basis"
+            );
+            assertEq(vault.depositPrincipal(ATTACKER), expectedPrincipal, "R22: vault basis departed from ghost");
+            assertEq(registry.trackedAum(address(vault)), expectedPrincipal, "R22: registry basis departed from ghost");
+        }
     }
 }
