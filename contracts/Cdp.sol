@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 
 import {MembraneAccessControl} from "./lib/AccessControl.sol";
 import {MembraneConstants} from "./lib/Constants.sol";
@@ -190,6 +191,19 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         continues to compare `creditPriceForController(...)` against
     ///         this target during `_refreshAdaptiveRate`.
     uint256 public constant CPC_TARGET_CREDIT_PRICE = MembraneConstants.DECIMAL_FRACTIONAL;
+
+    /// @notice EIP-712 type hash for gasless position-operator approvals.
+    /// @dev    PORT-ONLY. The signed payload binds the owner, operator,
+    ///         approval value, current per-owner nonce, and deadline. The
+    ///         domain separator below additionally binds chain and contract.
+    bytes32 public constant PERMIT_POSITION_OPERATOR_TYPEHASH = keccak256(
+        "PermitPositionOperator(address owner,address operator,bool approved,uint256 nonce,uint256 deadline)"
+    );
+
+    bytes32 private constant _EIP712_DOMAIN_TYPEHASH =
+        keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
+    bytes32 private constant _EIP712_NAME_HASH = keccak256("Membrane Cdp");
+    bytes32 private constant _EIP712_VERSION_HASH = keccak256("1");
 
     // -----------------------------------------------------------------
     // Constants — Stream 4 (deployment vaults)
@@ -679,6 +693,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         state variables; no existing slot order changed.
     mapping(address => mapping(address => bool)) public positionOperator;
 
+    /// @notice Next nonce accepted by `permitPositionOperator` for each owner.
+    /// @dev    Separate nonce lanes prevent one owner's permits from affecting
+    ///         any other owner's signed approvals.
+    mapping(address => uint256) public positionOperatorNonces;
+
     /// @notice SET-ONCE CuratorAllocator organ. Its measured principal ledger
     ///         is the sole authority for deployed-debt carry coverage.
     address public curatorAllocator;
@@ -777,6 +796,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @notice REMEDIATION (Stream 4 / DV-2): venue is currently under
     ///         the post-failure global ban. Try again after `untilTimestamp`.
     error VenueGloballyBanned(address venue, uint64 untilTimestamp);
+    /// @notice A position-operator permit was submitted after its deadline.
+    error PositionOperatorPermitExpired(uint256 deadline);
+    /// @notice The permit did not recover to the claimed position owner.
+    error PositionOperatorInvalidSigner(address signer, address owner);
 
     // -----------------------------------------------------------------
     // Events
@@ -1311,6 +1334,46 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         if (operator == address(0)) revert ZeroAddress();
         positionOperator[msg.sender][operator] = approved;
         emit PositionOperatorSet(msg.sender, operator, approved);
+    }
+
+    /// @notice Grant or revoke a position operator using an EIP-712 signature.
+    /// @dev    Anyone may relay the permit. The owner-specific nonce makes each
+    ///         signature single-use; the EIP-712 domain prevents replay across
+    ///         chains or Cdp deployments. This preserves the same approval
+    ///         state and event as `setPositionOperator`.
+    function permitPositionOperator(
+        address owner,
+        address operator,
+        bool approved,
+        uint256 deadline,
+        uint8 v,
+        bytes32 r,
+        bytes32 s
+    ) external {
+        if (owner == address(0) || operator == address(0)) revert ZeroAddress();
+        if (block.timestamp > deadline) revert PositionOperatorPermitExpired(deadline);
+
+        uint256 nonce = positionOperatorNonces[owner];
+        bytes32 structHash =
+            keccak256(abi.encode(PERMIT_POSITION_OPERATOR_TYPEHASH, owner, operator, approved, nonce, deadline));
+        bytes32 digest = keccak256(abi.encodePacked("\x19\x01", DOMAIN_SEPARATOR(), structHash));
+        (address signer, ECDSA.RecoverError recoverError,) = ECDSA.tryRecover(digest, v, r, s);
+        if (recoverError != ECDSA.RecoverError.NoError || signer != owner) {
+            revert PositionOperatorInvalidSigner(signer, owner);
+        }
+
+        positionOperatorNonces[owner] = nonce + 1;
+        positionOperator[owner][operator] = approved;
+        emit PositionOperatorSet(owner, operator, approved);
+    }
+
+    /// @notice EIP-712 domain separator for position-operator permits.
+    /// @dev    Recomputed so signatures remain fork-safe if `block.chainid`
+    ///         changes. `address(this)` prevents cross-deployment replay.
+    function DOMAIN_SEPARATOR() public view returns (bytes32) {
+        return keccak256(
+            abi.encode(_EIP712_DOMAIN_TYPEHASH, _EIP712_NAME_HASH, _EIP712_VERSION_HASH, block.chainid, address(this))
+        );
     }
 
     /// @notice True when `msg.sender` may act on a position owned by

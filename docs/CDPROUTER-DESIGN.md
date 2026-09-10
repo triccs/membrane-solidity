@@ -1,16 +1,42 @@
 # CdpRouter Feasibility — Design Memo (Workstream W4)
 
-**Date:** 2026-07-06 · **Repo:** membrane-solidity (worktree `frontend-support-views`)
-**Scope:** Can a periphery router execute multi-step CDP flows atomically on behalf of a
-user — `depositAndBorrow` and `repayAndWithdraw` — given `Cdp.sol`'s authorization model?
+**Date:** 2026-07-06 · **Implementation update:** 2026-09-10
+**Scope:** PORT-ONLY, stateless periphery flows that preserve position ownership and
+CuratorVault attribution while composing Cdp and CuratorAllocator actions atomically.
 
-**This is a memo only. No `CdpRouter.sol` / `CdpRouter.t.sol` was written**, because the
-condition for shipping router code (Cdp already permits every step today) is NOT met.
-`Cdp.sol` is user WIP and was NOT edited. The diff in §5 is a PROPOSAL, not applied.
+**Status: IMPLEMENTED.** The feasibility analysis below is retained as historical design
+provenance. Its pre-implementation statements and proposed diff are superseded by this update.
+
+## Implementation update (owner-approved 2026-09-10)
+
+- `Cdp.positionOperator[owner][operator]` remains the opt-in authorization used by
+  `increaseDebt` and `withdraw`; outbound CDT and collateral remain owner-targeted
+  (`contracts/Cdp.sol:_authorizedFor`, `increaseDebt`, `withdraw`).
+- `Cdp.permitPositionOperator` adds EIP-712 first-use authorization with a per-owner nonce and
+  deadline. The signed payload binds owner, operator, approval value, nonce, deadline, chain id,
+  and Cdp deployment address. Invalid signer, wrong operator/domain, expiry, and direct replay
+  revert (`contracts/Cdp.sol:permitPositionOperator`, `DOMAIN_SEPARATOR`).
+- `CdpRouter.depositBorrowAndAllocate` consumes that permit when approval is not already live,
+  pulls permitted collateral, creates or reuses a position owned by the caller, borrows CDT to
+  that owner, pulls the freshly minted CDT under ERC-2612 permit/allowance, and calls
+  `CuratorAllocator.allocateFor(positionId, owner, vault, amount)`. Vault shares, allocator
+  principal, the position binding, carry coverage, and the bounded recall pointer are all
+  attributed to the owner (`contracts/periphery/CdpRouter.sol:depositBorrowAndAllocate`).
+- Public relay of the operator permit cannot deny service: if the desired approval is already
+  live, the router skips re-consuming the stale signature. Direct Cdp replay still fails.
+- Router custody assertions compare every touched token's exit balance to its entry balance.
+  Unsolicited donated dust therefore cannot globally block the router, while any balance change
+  caused by the active flow still reverts (`contracts/periphery/CdpRouter.sol:_assertBalanceUnchanged`).
+- `DeployFullSystem` deploys one immutable router bound to the canonical Cdp, CDT, and
+  CuratorAllocator and asserts those three addresses during deploy conformance
+  (`script/DeployFullSystem.s.sol:_assertConformance`).
+- Focused coverage is `test/CdpRouter.t.sol`: new/existing position success, owner/share/principal
+  attribution, direct replay plus relayed-permit fallback, expiry, wrong signer/operator/owner,
+  wrong deployment and chain domains, donated-dust continuity, and legacy router behavior.
 
 ---
 
-## Verdict
+## Historical verdict (superseded)
 
 **Router possible today: PARTIALLY — and NOT for either requested end-to-end flow.**
 

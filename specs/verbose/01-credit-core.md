@@ -138,6 +138,7 @@ boundary for the PORT-ONLY custody subsystem (`specs/FROZEN_COLLATERAL.md`).
 | `VENUE_CALL_GAS_LIMIT` | `uint32` | `500_000` | REMEDIATION (Stream 4 / DV-5). Gas budget for `IDeployableVenue.repayUserDebt`. |
 | `VENUE_LIQ_MIN_RESERVE_GAS` | `uint32` | `300_000` | REMEDIATION (Stream 4 / DV-5). Minimum gas reserve before each venue call so the remainder of the cascade has headroom. |
 | `VENUE_BAN_DURATION` | `uint32` | `12 hours` | REMEDIATION (Stream 4 / DV-2). Venue-address operational timeout after a failed recall; existing pointer, binding, and 0%-interest coverage remain. |
+| `PERMIT_POSITION_OPERATOR_TYPEHASH` | `bytes32` | EIP-712 type hash | PORT-ONLY signed operator approval over `(owner, operator, approved, nonce, deadline)`; the domain additionally binds chain id and Cdp deployment. |
 
 PORT-ONLY custody-floor constant (grafted from `feat/custody-phase-b`, owner
 ruling 2026-08-27; see KNOWN-BY-DESIGN "Custody value floor + clone
@@ -194,6 +195,8 @@ BORROWING position is always custody-isolated. Consumed only by
 | `venueCoverageClaimedBy` | `mapping(address ⇒ mapping(address ⇒ uint256))` | empty | Per-owner/per-vault single-position binding. Written only by allocator-authenticated `bindCuratorAllocation` after positive principal and cleared only by `syncCuratorPrincipal` when allocator principal reaches zero. Recall failure retains it. |
 | `_trancheViewExternal` | `address` | `0` | Cdp.sol:558. Optional external view for §3 borrow cap; unused in current tests. |
 | `_lentIntoTrancheStore` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:559. Stub for `lent_into_tranche(asset)`. |
+| `positionOperator` | `mapping(address ⇒ mapping(address ⇒ bool))` | empty | PORT-ONLY opt-in owner-to-operator grant. `setPositionOperator` writes directly; `permitPositionOperator` writes after EIP-712 validation. `increaseDebt` and `withdraw` accept the owner or an approved operator but keep payouts owner-targeted. |
+| `positionOperatorNonces` | `mapping(address ⇒ uint256)` | empty | Per-owner EIP-712 nonce. A successful `permitPositionOperator` consumes exactly one; failed, expired, wrong-domain, and replayed signatures leave it unchanged. |
 
 #### Per-position storage (`StoredPosition`, Cdp.sol:182-200)
 
@@ -217,6 +220,18 @@ Participates in invariants: `inv_credit_minted_nonneg`,
 `inv_max_ltv_capped`, `inv_liq_fee_capped`,
 `inv_liquidation_stats_capped`, `inv_owner_governance_distinct`,
 `inv_no_unilateral_capital_loss_path_CDP` (composite).
+
+### 1.1a `CdpRouter` (PORT-ONLY stateless periphery)
+
+| Name | Type | Initial | Meaning |
+|---|---|---|---|
+| `cdp` | `ICdpForRouter` immutable | constructor | Canonical Cdp whose user positions the router operates. |
+| `cdt` | `IERC20` immutable | constructor | CDT used by repay and carry-allocation legs. |
+| `curatorAllocator` | `ICuratorAllocatorForRouter` immutable | constructor | Sole allocator called by `depositBorrowAndAllocate`; `DeployFullSystem` binds and asserts all three immutable addresses. |
+
+The router has no mutable configuration or admin authority. Every flow preserves each touched
+token's entry balance, so unsolicited donations cannot deny service and active calls cannot leave
+new custody behind (`contracts/periphery/CdpRouter.sol:_assertBalanceUnchanged`).
 
 ### 1.2 `Debt`
 
@@ -837,6 +852,21 @@ target is the compile-time constant
 and the per-asset "lent into tranche" figure is read live from the
 wired Transmuter via `ITransmuterTrancheView.trancheTotalStaked`.
 
+#### 2.A.11a `setPositionOperator` / `permitPositionOperator` (PORT-ONLY)
+
+- `setPositionOperator(operator, approved)` is owner-authenticated by `msg.sender`; a zero
+  operator reverts. It writes `positionOperator[msg.sender][operator]` and emits
+  `PositionOperatorSet`.
+- `permitPositionOperator(owner, operator, approved, deadline, v, r, s)` is permissionless to
+  relay. It rejects zero owner/operator and `block.timestamp > deadline`, hashes the current
+  `positionOperatorNonces[owner]`, and accepts only an OpenZeppelin ECDSA recovery equal to
+  `owner`. The EIP-712 domain binds `"Membrane Cdp"`, version `"1"`, `block.chainid`, and
+  `address(this)` (`contracts/Cdp.sol:permitPositionOperator`, `DOMAIN_SEPARATOR`).
+- Success increments the owner's nonce exactly once, writes the same approval mapping, and emits
+  the same event as the direct setter. Replay, wrong signer/operator, expiry, a signature for
+  another Cdp deployment, or a post-signature chain-id change reverts without consuming the
+  nonce (`test/CdpRouter.t.sol`).
+
 #### 2.A.12 [removed] factory-authored coverage authority
 
 `setDeploymentVaultFactory`, the Cdp factory field, and
@@ -929,6 +959,28 @@ only when the denom is custodied **and** a clone exists. Otherwise tokens are
 held and seized from the CDP pool. Every unskipped funded extraction must
 match recipient and holder balance deltas; covered by
 `testFuzz_Custody_ExtractionConservesTokens` in `CustodyFloorRecycling.t.sol`.
+
+### 2.Abis `CdpRouter` (PORT-ONLY periphery)
+
+- `depositAndBorrow` pulls optional ERC-2612-permitted collateral, creates or tops up a position
+  owned by `msg.sender`, and borrows as that owner's approved operator. Cdp sends borrowed CDT
+  directly to the position owner.
+- `repayAndWithdraw` binds `positionId` to `msg.sender`, pulls permitted CDT, repays, withdraws as
+  operator, and leaves collateral owner-targeted. Only the current call's repayment refund is
+  swept; pre-existing donated balances remain untouched.
+- `depositBorrowAndAllocate` optionally consumes a signed `permitPositionOperator`, pulls
+  collateral, creates or reuses the caller's position, borrows CDT to the caller, then pulls the
+  vault asset under ERC-2612 permit/allowance and calls
+  `CuratorAllocator.allocateFor(finalPositionId, caller, vault, allocationAmount)`. A new position
+  requires non-empty collateral; an existing position may omit the top-up. The requested
+  allocation must be non-zero.
+- Before any existing-position action, the router requires `Cdp.position(positionId).owner ==
+  msg.sender`. Before an operator action it requires the live approval. When a submitted operator
+  permit was already relayed, the live approval lets the call continue without replaying the
+  signature; Cdp itself remains replay-protected.
+- All three flows are `nonReentrant`, atomic, and compare touched token exit balances to their
+  entry balances. Any downstream failure rolls back permits, transfers, debt, shares, principal,
+  binding, coverage, and recall-pointer changes (`contracts/periphery/CdpRouter.sol`).
 
 ### 2.B `Debt`
 
@@ -1157,6 +1209,25 @@ launch-window only — grants the STEP BA-7 self-wire identity, AAW-R3;
 ---
 
 ## 3. Cross-organ interactions
+
+### 3.0 Borrower single-transaction carry allocation
+
+```text
+user signature + transaction
+  → Cdp.permitPositionOperator(user, CdpRouter, true, nonce, deadline)
+  → CdpRouter pulls collateral and Cdp.deposit(..., positionOwner = user)
+  → Cdp.increaseDebt(positionId, ..., amount)              [CDT minted to user]
+  → CdpRouter pulls user CDT under permit/allowance
+  → CuratorAllocator.allocateFor(positionId, user, vault, amount)
+      → vault.deposit(amount, receiver = user)
+      → allocator records measured principal and binding
+      → Cdp.bindCuratorAllocation / syncCuratorPrincipal
+```
+
+The router is the payer only for the transient vault-asset transfer. The position owner, vault
+share receiver, allocator principal owner, coverage owner, and recall binding user are the same
+`msg.sender`. `DeployFullSystem` constructs the router with immutable canonical Cdp, CDT, and
+CuratorAllocator addresses and checks them in `_assertConformance`.
 
 ### 3.A `Cdp.liquidate` → `LiquidationEngine.liquidate` (9-step cascade)
 
@@ -2501,6 +2572,8 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-C-35 | `routeFrozenToBadDebt` succeeds only when EVERY remaining `p.collateral_assets[i]` is frozen (custodied or pooled, per `_isFrozenFor`); reverts `FrozenRoutingRequiresAllFrozen` if any entry is seizable. Does NOT require `custodyOf[positionId] != address(0)` | `routeFrozenToBadDebt` | structural |
 | V-C-36 | `probeFrozen` writes `observedFrozen[positionId][denom]` ONLY through `_markObservedFrozen`, and only for a `denom` the position actually holds; a `false` verdict clears a previously-set flag (symmetric) | `probeFrozen` | trivial |
 | V-C-38 | [PORT-ONLY, AAW-R3] `setAssetToken(denom, token)` succeeds iff `msg.sender ∈ {owner, ltvDisco}` AND `assetToken[denom] == address(0)` (create-once); a re-wire reverts `AssetTokenAlreadyWired(denom)`, a non-owner-non-disco caller reverts `NotOwner` | `setAssetToken` | trivial |
+| V-C-39 | [PORT-ONLY, 2026-09-10] `permitPositionOperator` succeeds iff the deadline is live and ECDSA recovers `owner` from the current per-owner nonce and the domain for this chain and Cdp deployment; success consumes one nonce and writes the requested approval, while replay/wrong signer/operator/deployment/chain reverts without a write | `permitPositionOperator`, `DOMAIN_SEPARATOR` | structural |
+| V-C-40 | [PORT-ONLY, 2026-09-10] A successful `depositBorrowAndAllocate` leaves the caller as position owner and vault-share receiver, records allocator principal/binding/coverage for that caller, preserves every touched router token entry balance, and is not denied by prior public relay of the same operator permit | `CdpRouter.depositBorrowAndAllocate`, `CuratorAllocator.allocateFor`, `Cdp.bindCuratorAllocation` | cross-organ |
 | V-D-01 | `basket.cdt_minted ≤ basket.debt_cap` at every reachable state | `mintBorrow`, `_applyConfigChange("debt.debt_cap")` | trivial |
 | V-D-02 | `basket.base_interest_rate ≤ MAX_INTEREST_RATE` at every state | constructor, config change | trivial |
 | V-D-03 | `borrow_limit_pct ≤ MAX_DAILY_BORROW_PCT` at every state | constructor, config change | trivial |

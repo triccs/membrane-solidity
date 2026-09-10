@@ -121,6 +121,9 @@
     "ICuratorAllocatorCoverage": [
       "CuratorAllocator"
     ],
+    "ICuratorAllocatorForRouter": [
+      "CuratorAllocator"
+    ],
     "ICuratorExactLossRegistry": [
       "CuratorRegistry"
     ],

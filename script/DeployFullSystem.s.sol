@@ -14,6 +14,7 @@ import {Collateral} from "../contracts/Collateral.sol";
 import {RevenueDistributor} from "../contracts/RevenueDistributor.sol";
 import {Debt} from "../contracts/Debt.sol";
 import {Cdp} from "../contracts/Cdp.sol";
+import {CdpRouter} from "../contracts/periphery/CdpRouter.sol";
 import {Auction} from "../contracts/Auction.sol";
 import {LiqQueue} from "../contracts/LiqQueue.sol";
 import {LiquidationEscrow} from "../contracts/LiquidationEscrow.sol";
@@ -288,6 +289,7 @@ contract DeployFullSystem is Script {
         CapController capController;
         CuratorRegistry curatorRegistry;
         CuratorAllocator curatorAllocator;
+        CdpRouter cdpRouter;
         CuratorVaultFactory curatorFactory;
         DeploymentVaultFactory dvFactory;
         DiscoVaultFactory discoFactory;
@@ -549,6 +551,7 @@ contract DeployFullSystem is Script {
         s.curatorRegistry = new CuratorRegistry(owner, gov, IERC20(address(s.cdt)));
         s.curatorAllocator =
             new CuratorAllocator(s.curatorRegistry, address(s.cdt), address(s.transmuter.pairedAsset()));
+        s.cdpRouter = new CdpRouter(address(s.cdp), address(s.cdt), address(s.curatorAllocator));
 
         // ---------- roles ----------
         // CDT: debt mints on borrow; cdp/debt/liqQueue/revdist all burn at runtime
@@ -1527,6 +1530,12 @@ contract DeployFullSystem is Script {
                 && s.curatorAllocator.pairedAsset() == address(s.transmuter.pairedAsset()),
             "DEPLOY: allocator assets mismatch"
         );
+        require(
+            address(s.cdpRouter.cdp()) == address(s.cdp)
+                && address(s.cdpRouter.cdt()) == address(s.cdt)
+                && address(s.cdpRouter.curatorAllocator()) == address(s.curatorAllocator),
+            "DEPLOY: cdp router immutable mismatch"
+        );
     }
 
     function _log(Sys memory s) internal pure {
@@ -1541,6 +1550,7 @@ contract DeployFullSystem is Script {
         console2.log("SystemDiscounts", address(s.discounts));
         console2.log("Debt", address(s.debt));
         console2.log("CDP", address(s.cdp));
+        console2.log("CdpRouter", address(s.cdpRouter));
         console2.log("Auction", address(s.auction));
         console2.log("LiqQueue", address(s.liqQueue));
         console2.log("LiquidationEscrow", address(s.liqEscrow));
