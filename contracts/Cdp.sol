@@ -32,7 +32,7 @@ import {
     ILiquidationEngine
 } from "./interfaces/IPhaseD.sol";
 import {IAvoidanceRateSource} from "./interfaces/IAvoidanceRateSource.sol";
-import {ICarryCoverage, ICanonicalVenueSource} from "./interfaces/ICarryCoverage.sol";
+import {ICanonicalVenueSource} from "./interfaces/ICarryCoverage.sol";
 import {IDeployableVenue} from "./interfaces/IDeployableVenue.sol";
 import {AssetFreezeList} from "./lib/AssetFreezeList.sol";
 import {SeizureTransfer} from "./lib/SeizureTransfer.sol";
@@ -72,6 +72,11 @@ interface ITransmuterPegSwap {
     function transmute(bool cdtIn, uint256 amount, address recipient)
         external
         returns (uint256 received, uint256 fee);
+}
+
+interface ICuratorAllocatorCoverage {
+    function principalOf(address user, address vault) external view returns (uint256);
+    function cdp() external view returns (address);
 }
 
 
@@ -686,6 +691,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         state variables; no existing slot order changed.
     mapping(address => mapping(address => bool)) public positionOperator;
 
+    /// @notice SET-ONCE CuratorAllocator organ. Its measured principal ledger
+    ///         is the sole authority for deployed-debt carry coverage.
+    address public curatorAllocator;
+
     // -----------------------------------------------------------------
     // Errors
     // -----------------------------------------------------------------
@@ -775,6 +784,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     error AvoidanceRateSourceAlreadyWired();
     /// @notice `setDeploymentVaultFactory` called after the factory was wired.
     error DeploymentVaultFactoryAlreadyWired();
+    error CuratorAllocatorAlreadyWired();
+    error NotCuratorAllocator(address caller);
+    error ManualVenueRegistrationDisabled();
+    error PositionBindingClaimed(address user, address venue, uint256 positionId);
+    error InvalidCuratorAllocatorWiring(address allocator, address configuredCdp);
     /// @notice `setSupplyCapVoter` called after the voter was wired (HP-41).
     error SupplyCapVoterAlreadyWired();
     /// @notice `setAssetToken` called for a denom whose ERC20 is already wired
@@ -843,6 +857,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @dev    PORT-ONLY periphery-enablement (position operators) — no Rust
     ///         counterpart; excluded from parity audits. Owner-approved 2026-07-06.
     event PositionOperatorSet(address indexed owner, address indexed operator, bool approved);
+    event CuratorAllocatorSet(address indexed allocator);
 
     // USDC blacklist isolation (net-new)
     event UsdcCustodyImplUpdated(address indexed previous, address indexed current);
@@ -1188,6 +1203,26 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         }
         deploymentVaultFactory = ICanonicalVenueSource(factory);
         emit DeploymentVaultFactorySet(factory);
+    }
+
+    /// @notice Wire the CuratorAllocator whose measured-principal ledger
+    ///         authorizes carry coverage and whose callbacks maintain the
+    ///         bounded liquidation-recall pointers. Owner-only, SET-ONCE.
+    function setCuratorAllocator(address allocator_) external onlyOwner {
+        if (allocator_ == address(0)) revert ZeroAddress();
+        if (curatorAllocator != address(0)) revert CuratorAllocatorAlreadyWired();
+        if (allocator_.code.length == 0) revert MissingContractCode(allocator_);
+        address configuredCdp;
+        try ICuratorAllocatorCoverage(allocator_).cdp() returns (address configured) {
+            configuredCdp = configured;
+        } catch {
+            revert InvalidCuratorAllocatorWiring(allocator_, address(0));
+        }
+        if (configuredCdp != address(0) && configuredCdp != address(this)) {
+            revert InvalidCuratorAllocatorWiring(allocator_, configuredCdp);
+        }
+        curatorAllocator = allocator_;
+        emit CuratorAllocatorSet(allocator_);
     }
 
     function setAvoidanceRateSource(address source) external onlyOwner {
@@ -2901,6 +2936,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         external
         nonReentrant
     {
+        if (curatorAllocator != address(0)) revert ManualVenueRegistrationDisabled();
         if (venue == address(0)) revert ZeroAddress();
         StoredPosition storage p = _positions[positionId];
         if (!p.exists) revert PositionNotFound(positionId);
@@ -3008,6 +3044,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         external
         nonReentrant
     {
+        if (curatorAllocator != address(0)) revert ManualVenueRegistrationDisabled();
         StoredPosition storage p = _positions[positionId];
         if (!p.exists) revert PositionNotFound(positionId);
         if (p.owner != msg.sender) revert NotPositionOwner();
@@ -3031,6 +3068,109 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             }
         }
         revert VenueNotRegistered(venue);
+    }
+
+    /// @notice CuratorAllocator-only allocation callback. The allocation and
+    ///         this binding are one transaction, so any failed ownership,
+    ///         operator, cap, or ban check rolls the vault deposit back.
+    function bindCuratorAllocation(
+        uint256 positionId,
+        address user,
+        address venue,
+        address operator
+    ) external {
+        if (msg.sender != curatorAllocator) revert NotCuratorAllocator(msg.sender);
+        StoredPosition storage p = _positions[positionId];
+        if (!p.exists || p.owner != user) revert PositionNotFound(positionId);
+        if (operator != user && !positionOperator[user][operator]) revert NotPositionOwner();
+
+        uint64 bannedUntil = globalVenueBannedUntil[venue];
+        if (bannedUntil > block.timestamp) revert VenueGloballyBanned(venue, bannedUntil);
+
+        uint256 principal = _curatorPrincipal(user, venue);
+        if (principal == 0) revert VenueHasNoFunds(venue);
+
+        uint256 claimedPosition = venueCoverageClaimedBy[user][venue];
+        if (claimedPosition != 0 && claimedPosition != positionId) {
+            revert PositionBindingClaimed(user, venue, claimedPosition);
+        }
+
+        uint256 n = p.deployedTo.length;
+        for (uint256 i = 0; i < n; ++i) {
+            if (p.deployedTo[i].venue == venue) {
+                p.deployedTo[i].deployedAmount = principal;
+                venueCoverageClaimedBy[user][venue] = positionId;
+                emit DeploymentVenueRegistered(positionId, venue, principal);
+                return;
+            }
+        }
+        if (n >= MAX_DEPLOYMENT_VENUES_PER_POSITION) {
+            revert TooManyDeploymentVenues(MAX_DEPLOYMENT_VENUES_PER_POSITION);
+        }
+        p.deployedTo.push(DeploymentVenue({venue: venue, deployedAmount: principal}));
+        venueCoverageClaimedBy[user][venue] = positionId;
+        emit DeploymentVenueRegistered(positionId, venue, principal);
+    }
+
+    /// @notice CuratorAllocator-only principal update. Partial burns update the
+    ///         informational pointer amount; a zero balance atomically releases
+    ///         the one-position stamp and removes the liquidation pointer.
+    function syncCuratorPrincipal(uint256 positionId, address user, address venue) external {
+        if (msg.sender != curatorAllocator) revert NotCuratorAllocator(msg.sender);
+        uint256 principal = _curatorPrincipal(user, venue);
+        StoredPosition storage p = _positions[positionId];
+
+        if (principal == 0) {
+            if (venueCoverageClaimedBy[user][venue] == positionId) {
+                delete venueCoverageClaimedBy[user][venue];
+            }
+            // Closed positions retain their owner and bounded recall storage.
+            // Remove that stale pointer on the final principal burn as well.
+            if (p.owner == user) _removeDeploymentPointer(p, venue, positionId);
+            return;
+        }
+
+        if (!p.exists) {
+            // A terminal liquidation closes the Cdp position independently of
+            // the user's CuratorVault shares. Keep the exact tuple bound until
+            // its measured principal reaches zero so partial exits remain live
+            // without allowing that principal to move to another position.
+            if (venueCoverageClaimedBy[user][venue] == positionId) return;
+            revert PositionNotFound(positionId);
+        }
+        if (p.owner != user) revert PositionNotFound(positionId);
+        if (venueCoverageClaimedBy[user][venue] != positionId) return;
+        uint256 n = p.deployedTo.length;
+        for (uint256 i = 0; i < n; ++i) {
+            if (p.deployedTo[i].venue == venue) {
+                p.deployedTo[i].deployedAmount = principal;
+                return;
+            }
+        }
+    }
+
+    function _removeDeploymentPointer(
+        StoredPosition storage p,
+        address venue,
+        uint256 positionId
+    ) internal {
+        uint256 n = p.deployedTo.length;
+        for (uint256 i = 0; i < n; ++i) {
+            if (p.deployedTo[i].venue != venue) continue;
+            if (i != n - 1) p.deployedTo[i] = p.deployedTo[n - 1];
+            p.deployedTo.pop();
+            emit DeploymentVenueDeregistered(positionId, venue);
+            return;
+        }
+    }
+
+    function _curatorPrincipal(address user, address venue) internal view returns (uint256 principal) {
+        address allocator = curatorAllocator;
+        if (allocator.code.length == 0) return 0;
+        try ICuratorAllocatorCoverage(allocator).principalOf{gas: VENUE_VIEW_GAS_LIMIT}(user, venue)
+        returns (uint256 measured) {
+            principal = measured;
+        } catch {}
     }
 
     /// @notice Engine-only: apply a recalled CDT amount against a
@@ -3176,43 +3316,25 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         emit VenueRecallSucceeded(positionId, venue, toDrain);
     }
 
-    /// @notice Engine-only: mark a venue's liquidation attempt as failed.
-    ///         Removes the venue from the position and GLOBAL-bans it for
-    ///         `VENUE_BAN_DURATION` (1 day).
+    /// @notice Engine-only: mark a venue's liquidation attempt as failed and
+    ///         GLOBAL-ban further recall attempts for `VENUE_BAN_DURATION`.
     /// @dev    REMEDIATION (Stream 4 / DV-2, DV-5):
     ///         - Called by the LE when `retrievableCdt` reverts /
     ///           out-of-gases, when `repayUserDebt` reverts, or when the
     ///           balance-delta after `repayUserDebt` is zero.
-    ///         - Swap-and-pop deletion from the position-level list.
-    ///         - Sets `globalVenueBannedUntil[venue] = now + 1 day`.
+    ///         - Retains the position pointer and one-position coverage stamp:
+    ///           the ban is operational only and deployed principal remains
+    ///           zero-interest coverage while the venue is temporarily skipped.
+    ///         - Sets or extends `globalVenueBannedUntil[venue]`.
     ///         - Subsequent liquidations skip the venue entirely; new
     ///           registrations reject it.
     function markVenueLiquidationFailed(uint256 positionId, address venue)
         external
         onlyEngine
     {
-        StoredPosition storage p = _positions[positionId];
-        // Defensive: position may have been closed mid-cascade; the ban
-        // still applies globally.
-        if (p.exists) {
-            uint256 n = p.deployedTo.length;
-            for (uint256 i = 0; i < n; ++i) {
-                if (p.deployedTo[i].venue == venue) {
-                    if (i != n - 1) {
-                        p.deployedTo[i] = p.deployedTo[n - 1];
-                    }
-                    p.deployedTo.pop();
-                    // Carry-spine (CS-1): a recall-failed venue loses its
-                    // coverage stamp with the pointer.
-                    if (venueCoverageClaimedBy[p.owner][venue] == positionId) {
-                        delete venueCoverageClaimedBy[p.owner][venue];
-                    }
-                    break;
-                }
-            }
-        }
-
         uint64 bannedUntil = uint64(block.timestamp + VENUE_BAN_DURATION);
+        uint64 currentBan = globalVenueBannedUntil[venue];
+        if (currentBan > bannedUntil) bannedUntil = currentBan;
         globalVenueBannedUntil[venue] = bannedUntil;
         emit VenueLiquidationFailed(positionId, venue, bannedUntil);
     }
@@ -4853,31 +4975,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         `_positionEffectiveRate` before each segment-append).
     ///         Per-asset pending_revenue routing is owned by the
     ///         RevenueDistributor (Phase C), not the rate engine.
-    /// @notice Carry-spine (CS-1, PORT-ONLY N4): CDT-value of the owner's
-    ///         deployed PRINCIPAL across this position's rate-eligible
-    ///         registered venues.
-    /// @dev    A venue counts iff: (a) this position holds the per-owner
-    ///         coverage stamp for it; (b) the SET-ONCE factory says it is
-    ///         canonical — under CS-3 CONTAINMENT that now means a
-    ///         CuratorVault which is on the owner's coverage allowlist AND
-    ///         listed AND `redemptionExposed`, i.e. reachable IN PRINCIPLE by a
-    ///         redemption walk (docs/CS3-CONTAINMENT-DESIGN.md §4-§5; the
-    ///         DeploymentVault leg of this predicate is RETIRED, ruling C3).
-    ///         NOTE that "reachable" is a claim about ADDRESSABILITY, not
-    ///         solvency: as of 2026-09-07 a FAILED redemption has no
-    ///         consequence — `redemptionExposed` is written once at listing
-    ///         (CuratorRegistry.sol:401), `isListed` is never cleared, and
-    ///         `slash` touches neither — so this predicate gates WHO may claim
-    ///         coverage, not whether that vault still holds the capital
-    ///         (design doc §12.3); (c) its `coverageOf` answers within the same
-    ///         150k-gas budget the LE gives venue views. `coverageOf` is
-    ///         `min(claim, deposit principal)` on a DeploymentVault but
-    ///         `depositPrincipal` alone on a CuratorVault, which is the only
-    ///         venue kind that can be canonical under CS-3 (F3 ruling
-    ///         2026-09-07, design doc §12). Every failure mode — unwired
-    ///         factory, revert, out-of-gas — contributes ZERO coverage: errors
-    ///         land on the charge side, never the free side.
-    ///         Bounded by MAX_DEPLOYMENT_VENUES_PER_POSITION (=3).
+    /// @notice Carry-spine (CS-1, PORT-ONLY N4): measured deployed principal
+    ///         across this position's allocator-bound CuratorVaults.
+    /// @dev    A venue counts iff this position owns its per-user stamp. A
+    ///         failed-recall ban pauses recall attempts but does not revoke the
+    ///         zero-interest treatment of principal that remains deployed. The
+    ///         SET-ONCE CuratorAllocator's `principalOf` ledger is the only amount
+    ///         authority; vault `coverageOf` marks and factory owner lists are
+    ///         not consulted. The read is gas-capped and fail-closed, so an
+    ///         unwired/reverting allocator contributes zero coverage. The
+    ///         pointer walk remains bounded at three venues.
     /// @notice PORT-ONLY (N4) read view: the coverage `_accruePosition` would
     ///         measure for `positionId` right now, before the
     ///         `min(now, atLastAccrual)` snapshot clamp.
@@ -4894,23 +5001,12 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     }
 
     function _positionCoverage(StoredPosition storage p) internal view returns (uint256 cov) {
-        ICanonicalVenueSource factory = deploymentVaultFactory;
-        if (address(factory).code.length == 0) return 0;
+        if (curatorAllocator.code.length == 0) return 0;
         uint256 n = p.deployedTo.length;
         for (uint256 i = 0; i < n; ++i) {
             address venue = p.deployedTo[i].venue;
             if (venueCoverageClaimedBy[p.owner][venue] != p.position_id) continue;
-            if (venue.code.length == 0) continue;
-            try factory.canonicalVenue{gas: VENUE_VIEW_GAS_LIMIT}(venue) returns (bool ok) {
-                if (!ok) continue;
-            } catch {
-                continue;
-            }
-            try ICarryCoverage(venue).coverageOf{gas: VENUE_VIEW_GAS_LIMIT}(p.owner) returns (
-                uint256 c
-            ) {
-                cov += c;
-            } catch {}
+            cov += _curatorPrincipal(p.owner, venue);
         }
     }
 

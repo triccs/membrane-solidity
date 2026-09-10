@@ -23,18 +23,16 @@ import {DeploymentVaultFactory} from "../../contracts/vaults/DeploymentVaultFact
 ///
 ///             borrower ──deposit──► CuratorVault ──supplyQueue──► DeploymentVault ──► external 4626
 ///                │                       ▲
-///                └──registerDeploymentVenue──┘        (ONLY a CuratorVault)
+///                └──allocator auto-bind─┘              (ONLY a CuratorVault)
 ///
 ///             LiquidationEngine ──recall──► CuratorVault ──_pullForWithdraw──► DeploymentVault
 ///
 ///         Two properties, and the test fails if either breaks:
 ///
-///           (a) CONTAINMENT — a DeploymentVault CANNOT be registered on a
-///               position. `Cdp.registerDeploymentVenue` STEP 4b reverts
-///               `VenueNotCoverageEligible`, so no scarce
-///               `MAX_DEPLOYMENT_VENUES_PER_POSITION` slot is burned on a
-///               pointer that yields no coverage and the LE never walks a dead
-///               entry. `p.deployedTo[]` is CuratorVault-only.
+///           (a) CONTAINMENT — configured Cdp instances reject borrower-driven
+///               registration. The CuratorAllocator atomically binds only the
+///               listed CuratorVault receiving measured principal, so a bare
+///               DeploymentVault cannot consume a recall-pointer slot.
 ///
 ///           (b) REACHABILITY — the capital the borrower parked BEHIND that
 ///               DeploymentVault is still recalled at liquidation, through the
@@ -128,15 +126,20 @@ contract ContainmentChainRecallTest is RealWiringFixture {
     uint256 internal constant CV_TIMELOCK = 1 days; // CuratorVault MIN_TIMELOCK
     uint256 internal constant DV_SEED = 10_000e18;
     uint256 internal constant STAKE = 50_000e18; // ALICE's capital in the CV
-    /// @dev Ruling C1: a direct-to-DeploymentVault position is ALLOWED and is
-    ///      simply never coverage-eligible. ALICE takes a small one purely so
-    ///      `registerDeploymentVenue` STEP 4's PER-CALLER funds probe passes and
-    ///      the revert under test is provably STEP 4b's containment gate.
+    /// @dev A direct-to-DeploymentVault position remains possible outside the
+    ///      carry path. It cannot self-register for coverage once allocator
+    ///      auto-binding is wired.
     uint256 internal constant DIRECT_DV_STAKE = 1_000e18;
     uint256 internal constant COLLAT = 100e18; // WETH @ $2000 = $200k
     uint256 internal constant BORROW = 20_000e18;
 
     function servedAsset() external view returns (address) { return address(usdc); }
+
+    function _makePositionLiquidatable() internal {
+        // 100 WETH now values at 10k against a 20k debt, so Cdp's own
+        // solvency and price-safety gates authorize the engine call.
+        oracle.setPrice(WETH, 100e18);
+    }
 
     function setUp() public virtual override {
         super.setUp();
@@ -187,6 +190,8 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         usdc.mint(KEEPER, DV_SEED);
         usdc.mint(ALICE, STAKE);
         cdp.setDeploymentVaultFactory(address(dvFactory));
+        cdp.setCuratorAllocator(address(curatorAllocator));
+        curatorAllocator.setCdp(address(cdp));
         vm.stopPrank();
 
         // ---- the CONTAINED DeploymentVault (usdc-denominated, matching the CV)
@@ -247,11 +252,13 @@ contract ContainmentChainRecallTest is RealWiringFixture {
     function test_containedDeploymentVault_isUnregistrable_butStillRecalledThroughTheCuratorVault()
         public
     {
+        uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
         // ---- the borrower deposits into the CV, which supplies the DV, which
-        //      deploys into the external venue. Prove the chain actually formed.
+        //      deploys into the external venue. The same allocator transaction
+        //      binds the measured principal to the borrower's position.
         vm.startPrank(ALICE);
         usdc.approve(address(curatorAllocator), STAKE);
-        curatorAllocator.allocate(address(cv), STAKE);
+        curatorAllocator.allocate(pid, address(cv), STAKE);
         vm.stopPrank();
 
         uint256 dvSharesHeldByCv = dvPaired.balanceOf(address(cv));
@@ -261,19 +268,11 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         );
         assertGt(cv.coverageOf(ALICE), 0, "the borrower's coverage sits behind that chain");
 
-        uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
-
         // ================================================================
         // (a) CONTAINMENT — the DeploymentVault is UNREGISTRABLE.
         // ================================================================
-        // STEP 4's funds probe is PER-CALLER — `retrievableCdt(msg.sender)`,
-        // Cdp.sol:2675-2679 — and under containment the DV shares are held by
-        // the CuratorVault, not by ALICE. So without a direct position of her
-        // own she would trip `VenueHasNoFunds` and the test would prove the
-        // FUNDS gate rather than the CONTAINMENT gate. Ruling C1 explicitly
-        // ALLOWS a direct-to-DeploymentVault deposit ("allowed but never
-        // coverage-eligible"), so give her one: STEP 4 then passes on real
-        // funds and the revert below is unambiguously STEP 4b.
+        // Give ALICE a real direct DV position as a negative control. Even real
+        // funds cannot enter the carry set through the disabled manual API.
         vm.prank(OWNER);
         usdc.mint(ALICE, DIRECT_DV_STAKE);
         vm.startPrank(ALICE);
@@ -281,19 +280,15 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         dvPaired.deposit(DIRECT_DV_STAKE, ALICE);
         vm.stopPrank();
         assertGt(
-            dvPaired.retrievableCdt(ALICE), 0, "STEP 4's funds probe must PASS for this to be C1"
+            dvPaired.retrievableCdt(ALICE), 0, "negative-control DV position has no funds"
         );
 
         vm.prank(ALICE);
-        vm.expectRevert(
-            abi.encodeWithSelector(Cdp.VenueNotCoverageEligible.selector, address(dvPaired))
-        );
+        vm.expectRevert(Cdp.ManualVenueRegistrationDisabled.selector);
         cdp.registerDeploymentVenue(pid, address(dvPaired), STAKE);
-        assertEq(cdp.deployedToLength(pid), 0, "no DV pointer burns a position slot");
+        assertEq(cdp.deployedToLength(pid), 1, "manual DV call changed the auto-bound pointer");
 
-        // The CuratorVault, and only the CuratorVault, registers.
-        vm.prank(ALICE);
-        cdp.registerDeploymentVenue(pid, address(cv), STAKE);
+        // The CuratorVault, and only the CuratorVault, was auto-bound.
         assertEq(cdp.deployedToLength(pid), 1, "the CV is the sole recall pointer");
         Cdp.DeploymentVenue[] memory list = cdp.getDeployedTo(pid);
         assertEq(list[0].venue, address(cv), "and it is the CuratorVault");
@@ -373,14 +368,11 @@ contract ContainmentChainRecallTest is RealWiringFixture {
     ///         CDT buffer still produces service, so the reserved tail must
     ///         complete the cold allocator and registry debit atomically.
     function test_routedRecall_bufferCompletesAccountingAfterChildGasFailure() public {
+        uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
         vm.startPrank(ALICE);
         usdc.approve(address(curatorAllocator), STAKE);
-        curatorAllocator.allocate(address(cv), STAKE);
+        curatorAllocator.allocate(pid, address(cv), STAKE);
         vm.stopPrank();
-
-        uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
-        vm.prank(ALICE);
-        cdp.registerDeploymentVenue(pid, address(cv), STAKE);
 
         uint256 buffer = 100e18;
         vm.prank(OWNER);
@@ -457,14 +449,11 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         vm.prank(ALLOC);
         cv.setSupplyQueue(q);
 
+        uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
         vm.startPrank(ALICE);
         usdc.approve(address(curatorAllocator), STAKE);
-        curatorAllocator.allocate(address(cv), STAKE);
+        curatorAllocator.allocate(pid, address(cv), STAKE);
         vm.stopPrank();
-
-        uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
-        vm.prank(ALICE);
-        cdp.registerDeploymentVenue(pid, address(cv), STAKE);
 
         uint256 principal = cv.depositPrincipal(ALICE);
         assertGt(principal, 0, "the borrower is genuinely covered");
@@ -496,6 +485,227 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         assertEq(d2, d1, "F3: the covered window accrues zero, so nothing was zero-stamped");
     }
 
+    function test_autoBind_repeatAllocationUpdatesOnePointer() public {
+        uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
+        vm.startPrank(ALICE);
+        usdc.approve(address(curatorAllocator), STAKE);
+        curatorAllocator.allocate(pid, address(cv), STAKE / 2);
+        curatorAllocator.allocate(pid, address(cv), STAKE / 2);
+        vm.stopPrank();
+
+        assertEq(cdp.deployedToLength(pid), 1, "repeat allocation duplicated recall pointer");
+        assertEq(cdp.positionCoverage(pid), STAKE, "coverage did not follow measured principal");
+        assertEq(cdp.getDeployedTo(pid)[0].deployedAmount, STAKE, "pointer amount not refreshed");
+    }
+
+    function test_autoBind_rejectsCrossPositionAndRollsBackAllocation() public {
+        uint256 first = _openBorrow(ALICE, COLLAT, BORROW);
+        uint256 second = _openBorrow(ALICE, COLLAT, BORROW);
+        vm.startPrank(ALICE);
+        usdc.approve(address(curatorAllocator), STAKE);
+        curatorAllocator.allocate(first, address(cv), STAKE / 2);
+        uint256 balanceBefore = usdc.balanceOf(ALICE);
+        uint256 sharesBefore = cv.balanceOf(ALICE);
+        uint256 principalBefore = curatorAllocator.principalOf(ALICE, address(cv));
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                CuratorAllocator.PositionBindingMismatch.selector,
+                ALICE,
+                address(cv),
+                first,
+                second
+            )
+        );
+        curatorAllocator.allocate(second, address(cv), STAKE / 2);
+        vm.stopPrank();
+
+        assertEq(usdc.balanceOf(ALICE), balanceBefore, "failed bind spent user assets");
+        assertEq(cv.balanceOf(ALICE), sharesBefore, "failed bind minted shares");
+        assertEq(
+            curatorAllocator.principalOf(ALICE, address(cv)),
+            principalBefore,
+            "failed bind changed principal"
+        );
+        assertEq(cdp.deployedToLength(second), 0, "failed bind wrote second pointer");
+    }
+
+    function test_allocateFor_requiresOperatorAndAttributesRouterFundsToUser() public {
+        uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
+        uint256 amount = STAKE / 4;
+        vm.prank(OWNER);
+        usdc.mint(KEEPER, amount * 2);
+        vm.prank(OWNER);
+        usdc.mint(BOB, amount);
+        vm.startPrank(BOB);
+        usdc.approve(address(curatorAllocator), amount);
+        vm.expectRevert(abi.encodeWithSelector(Cdp.PositionNotFound.selector, pid));
+        curatorAllocator.allocateFor(pid, BOB, address(cv), amount);
+        vm.stopPrank();
+        assertEq(curatorAllocator.principalOf(BOB, address(cv)), 0, "wrong owner persisted");
+
+        vm.prank(KEEPER);
+        usdc.approve(address(curatorAllocator), amount * 2);
+
+        vm.prank(KEEPER);
+        vm.expectRevert(Cdp.NotPositionOwner.selector);
+        curatorAllocator.allocateFor(pid, ALICE, address(cv), amount);
+        assertEq(curatorAllocator.principalOf(ALICE, address(cv)), 0, "unauthorized bind persisted");
+
+        vm.prank(ALICE);
+        cdp.setPositionOperator(KEEPER, true);
+        uint256 payerBefore = usdc.balanceOf(KEEPER);
+        vm.prank(KEEPER);
+        curatorAllocator.allocateFor(pid, ALICE, address(cv), amount);
+
+        assertEq(usdc.balanceOf(KEEPER), payerBefore - amount, "operator was not the payer");
+        assertGt(cv.balanceOf(ALICE), 0, "user did not receive shares");
+        assertEq(curatorAllocator.principalOf(ALICE, address(cv)), amount, "wrong beneficiary");
+        assertEq(cdp.positionCoverage(pid), amount, "operator allocation was not covered");
+    }
+
+    function test_cdpBindingCallbacksRejectNonAllocator() public {
+        uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
+        vm.expectRevert(abi.encodeWithSelector(Cdp.NotCuratorAllocator.selector, address(this)));
+        cdp.bindCuratorAllocation(pid, ALICE, address(cv), ALICE);
+        vm.expectRevert(abi.encodeWithSelector(Cdp.NotCuratorAllocator.selector, address(this)));
+        cdp.syncCuratorPrincipal(pid, ALICE, address(cv));
+    }
+
+    function test_fullBurnUnbindsAndAllowsRebindToAnotherPosition() public {
+        uint256 first = _openBorrow(ALICE, COLLAT, BORROW);
+        uint256 second = _openBorrow(ALICE, COLLAT, BORROW);
+        vm.startPrank(ALICE);
+        usdc.approve(address(curatorAllocator), STAKE);
+        uint256 shares = curatorAllocator.allocate(first, address(cv), STAKE / 2);
+        vm.stopPrank();
+
+        vm.prank(ALICE);
+        curatorAllocator.unwind(address(cv), shares);
+        assertEq(curatorAllocator.principalOf(ALICE, address(cv)), 0, "principal survived full burn");
+        assertEq(curatorAllocator.boundPositionOf(ALICE, address(cv)), 0, "allocator binding survived");
+        assertEq(cdp.venueCoverageClaimedBy(ALICE, address(cv)), 0, "Cdp stamp survived");
+        assertEq(cdp.deployedToLength(first), 0, "recall pointer survived");
+
+        vm.startPrank(ALICE);
+        usdc.approve(address(curatorAllocator), STAKE / 2);
+        curatorAllocator.allocate(second, address(cv), STAKE / 2);
+        vm.stopPrank();
+        assertEq(curatorAllocator.boundPositionOf(ALICE, address(cv)), second, "rebind failed");
+        assertEq(cdp.deployedToLength(second), 1, "new recall pointer missing");
+    }
+
+    /// @notice A terminal Cdp close must not strand CuratorVault exits. Live
+    ///         principal stays bound to the closed position until the final
+    ///         share is burned, then both ledgers release it for reuse.
+    function test_closedPosition_partialUnwindKeepsBindingUntilFinalZeroThenRebinds() public {
+        uint256 first = _openBorrow(ALICE, COLLAT, BORROW);
+        uint256 second = _openBorrow(ALICE, COLLAT, BORROW);
+        vm.startPrank(ALICE);
+        usdc.approve(address(curatorAllocator), STAKE);
+        curatorAllocator.allocate(first, address(cv), STAKE);
+        vm.stopPrank();
+
+        // Prevent the liquidation from recalling the vault, leaving live
+        // allocator principal after the position itself closes terminally.
+        vm.prank(address(engine));
+        cdp.markVenueLiquidationFailed(first, address(cv));
+        _makePositionLiquidatable();
+        _mockFullLiquidationResult(first, ALICE);
+        vm.prank(KEEPER);
+        cdp.liquidate(first, ALICE);
+        vm.clearMockedCalls();
+
+        uint256[] memory ids = _idArr(first);
+        vm.expectRevert(abi.encodeWithSelector(Cdp.PositionNotFound.selector, first));
+        cdp.accrue(ALICE, ids);
+        uint256 liveShares = curatorAllocator.shareOf(ALICE, address(cv));
+        assertGt(liveShares, 1, "fixture: no shares survived terminal close");
+        assertEq(curatorAllocator.boundPositionOf(ALICE, address(cv)), first, "binding released early");
+
+        vm.prank(ALICE);
+        curatorAllocator.unwind(address(cv), liveShares / 2);
+        assertGt(curatorAllocator.principalOf(ALICE, address(cv)), 0, "partial exit zeroed principal");
+        assertEq(
+            curatorAllocator.boundPositionOf(ALICE, address(cv)), first, "partial exit released binding"
+        );
+        assertEq(cdp.venueCoverageClaimedBy(ALICE, address(cv)), first, "partial exit cleared stamp");
+
+        vm.startPrank(ALICE);
+        usdc.approve(address(curatorAllocator), 1e18);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                CuratorAllocator.PositionBindingMismatch.selector,
+                ALICE,
+                address(cv),
+                first,
+                second
+            )
+        );
+        curatorAllocator.allocate(second, address(cv), 1e18);
+        vm.stopPrank();
+
+        uint256 remainingShares = curatorAllocator.shareOf(ALICE, address(cv));
+        vm.prank(ALICE);
+        curatorAllocator.unwind(address(cv), remainingShares);
+        assertEq(curatorAllocator.principalOf(ALICE, address(cv)), 0, "final exit left principal");
+        assertEq(curatorAllocator.boundPositionOf(ALICE, address(cv)), 0, "final exit left binding");
+        assertEq(cdp.venueCoverageClaimedBy(ALICE, address(cv)), 0, "final exit left stamp");
+        assertEq(cdp.deployedToLength(first), 0, "final exit left stale recall pointer");
+
+        vm.warp(cdp.globalVenueBannedUntil(address(cv)) + 1);
+        vm.startPrank(ALICE);
+        usdc.approve(address(curatorAllocator), 1e18);
+        curatorAllocator.allocate(second, address(cv), 1e18);
+        vm.stopPrank();
+        assertEq(curatorAllocator.boundPositionOf(ALICE, address(cv)), second, "rebind failed");
+    }
+
+    function test_maxThreeAutoBindings_fourthCallbackRollsBackDeposit() public {
+        uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
+        CuratorVault[4] memory vaults;
+        for (uint256 i = 0; i < 4; ++i) vaults[i] = _newIdleCuratorVault(bytes32(i + 1));
+
+        vm.startPrank(ALICE);
+        usdc.approve(address(curatorAllocator), 4e18);
+        for (uint256 i = 0; i < 3; ++i) {
+            curatorAllocator.allocate(pid, address(vaults[i]), 1e18);
+        }
+        uint256 balanceBefore = usdc.balanceOf(ALICE);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Cdp.TooManyDeploymentVenues.selector, cdp.MAX_DEPLOYMENT_VENUES_PER_POSITION()
+            )
+        );
+        curatorAllocator.allocate(pid, address(vaults[3]), 1e18);
+        vm.stopPrank();
+
+        assertEq(cdp.deployedToLength(pid), 3, "pointer cap not enforced");
+        assertEq(usdc.balanceOf(ALICE), balanceBefore, "callback failure spent assets");
+        assertEq(vaults[3].balanceOf(ALICE), 0, "callback failure minted shares");
+        assertEq(
+            curatorAllocator.principalOf(ALICE, address(vaults[3])),
+            0,
+            "callback failure booked principal"
+        );
+    }
+
+    function test_positionCoverageReadsAllocatorWithoutCallingVaultCoverage() public {
+        uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
+        vm.startPrank(ALICE);
+        usdc.approve(address(curatorAllocator), STAKE / 2);
+        curatorAllocator.allocate(pid, address(cv), STAKE / 2);
+        vm.stopPrank();
+
+        vm.mockCallRevert(
+            address(cv), abi.encodeCall(cv.coverageOf, (ALICE)), bytes("vault coverage forbidden")
+        );
+        assertEq(
+            cdp.positionCoverage(pid),
+            curatorAllocator.principalOf(ALICE, address(cv)),
+            "Cdp consulted vault coverage instead of allocator principal"
+        );
+    }
+
     /// @dev Static-call `data` on the CuratorVault under exactly the envelope
     ///      `Cdp._positionCoverage` allows (`VENUE_VIEW_GAS_LIMIT` = 150k).
     function _cappedUint(bytes memory data) internal view returns (uint256) {
@@ -518,6 +728,33 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         cv.submitCap(address(d), cap);
         skip(CV_TIMELOCK);
         cv.acceptCap(address(d));
+    }
+
+    function _newIdleCuratorVault(bytes32 salt) internal returns (CuratorVault v) {
+        CuratorVault.CoreParams memory p = CuratorVault.CoreParams({
+            owner: OWNER,
+            asset: address(usdc),
+            name: "idle",
+            symbol: "idle",
+            cdt: address(cdt),
+            registry: address(registry),
+            drawTracker: address(tm),
+            revenueDistributor: REVDIST_SINK,
+            timelock: CV_TIMELOCK,
+            bufferTargetWad: 0
+        });
+        v = CuratorVault(payable(cvFactory.createCuratorVault(p, salt)));
+        registry.list(address(v));
+    }
+
+    function _mockFullLiquidationResult(uint256 positionId, address user) internal {
+        bytes32[] memory noDenoms = new bytes32[](0);
+        uint256[] memory noAmounts = new uint256[](0);
+        vm.mockCall(
+            address(engine),
+            abi.encodeWithSelector(engine.lastLiquidationResult.selector),
+            abi.encode(positionId, user, 0, true, true, false, noDenoms, noAmounts)
+        );
     }
 
     function _idArr(uint256 pid) internal pure returns (uint256[] memory ids) {

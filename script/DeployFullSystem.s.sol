@@ -1189,6 +1189,11 @@ contract DeployFullSystem is Script {
             .initialize(
                 address(s.revdist), address(s.curatorFactory), address(s.redemptionEngine), address(s.curatorAllocator)
             );
+        // Measured-principal carry coverage and liquidation-recall pointers
+        // require an exact reciprocal Cdp <-> allocator wire. Both setters are
+        // one-shot, so complete this before launch ownership is renounced.
+        s.cdp.setCuratorAllocator(address(s.curatorAllocator));
+        s.curatorAllocator.setCdp(address(s.cdp));
         s.revdist.setRevenueSource(address(s.curatorRegistry), true);
 
         // G9/G11: slash revenue is attributed under the SERVED-asset denom
@@ -1587,6 +1592,14 @@ contract DeployFullSystem is Script {
         );
         require(
             address(s.curatorAllocator.registry()) == address(s.curatorRegistry), "DEPLOY: allocator registry mismatch"
+        );
+        require(
+            s.cdp.curatorAllocator() == address(s.curatorAllocator),
+            "DEPLOY: cdp.curatorAllocator != curatorAllocator"
+        );
+        require(
+            s.curatorAllocator.cdp() == address(s.cdp),
+            "DEPLOY: allocator.cdp != cdp"
         );
         require(
             s.curatorAllocator.cdt() == address(s.cdt)

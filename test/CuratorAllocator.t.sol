@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
@@ -11,6 +12,33 @@ import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
 import {ICuratorRegistry} from "../contracts/interfaces/ICuratorRegistry.sol";
 import {Mintable, Venue, DrawSeam, RevDistSink} from "./RedemptionEngineIntegration.t.sol";
+
+contract SingleHopFeeToken is ERC20 {
+    address public taxedSender;
+    uint256 public immutable feeWad;
+
+    constructor(uint256 feeWad_) ERC20("Fee token", "FEE") {
+        feeWad = feeWad_;
+    }
+
+    function mint(address to, uint256 amount) external { _mint(to, amount); }
+    function setTaxedSender(address sender) external { taxedSender = sender; }
+
+    function transferFrom(address from, address to, uint256 value) public override returns (bool) {
+        if (from != taxedSender) return super.transferFrom(from, to, value);
+        _spendAllowance(from, _msgSender(), value);
+        uint256 fee = Math.mulDiv(value, feeWad, 1e18);
+        if (fee != 0) _transfer(from, address(0xFEE), fee);
+        _transfer(from, to, value - fee);
+        return true;
+    }
+}
+
+contract MockCdpAllocatorWire {
+    address public curatorAllocator;
+
+    constructor(address allocator_) { curatorAllocator = allocator_; }
+}
 
 // =====================================================================
 // CuratorAllocator — the routing ORGAN and the SOLE writer of the registry's
@@ -205,6 +233,45 @@ contract CuratorAllocatorTest is Test {
         assertEq(allocator.shareOf(MINTER_A, address(vault)), shares, "claim booked");
         assertEq(allocator.totalShareOf(address(vault)), shares, "aggregate agrees");
         assertEq(allocator.principalOf(MINTER_A, address(vault)), PRINCIPAL, "principal booked");
+    }
+
+    function test_Allocate_CreditsActualReceivedWhenInputTokenChargesFee() public {
+        SingleHopFeeToken feeAsset = new SingleHopFeeToken(0.1e18);
+        CuratorVaultFactory localFactory = new CuratorVaultFactory();
+        CuratorRegistry localRegistry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
+        CuratorAllocator localAllocator =
+            new CuratorAllocator(localRegistry, address(cdt), address(feeAsset));
+        vm.prank(OWNER);
+        localRegistry.initialize(
+            address(revdist), address(localFactory), ENGINE, address(localAllocator)
+        );
+        CuratorVault.CoreParams memory p = CuratorVault.CoreParams({
+            owner: OWNER,
+            asset: address(feeAsset),
+            name: "fee vault",
+            symbol: "fee-vault",
+            cdt: address(cdt),
+            registry: address(localRegistry),
+            drawTracker: address(draw),
+            revenueDistributor: address(revdist),
+            timelock: TL,
+            bufferTargetWad: 0
+        });
+        CuratorVault feeVault =
+            CuratorVault(localFactory.createCuratorVault(p, bytes32("actual-received")));
+        localRegistry.list(address(feeVault));
+
+        feeAsset.mint(MINTER_A, PRINCIPAL);
+        feeAsset.setTaxedSender(MINTER_A);
+        vm.startPrank(MINTER_A);
+        feeAsset.approve(address(localAllocator), PRINCIPAL);
+        localAllocator.allocate(address(feeVault), PRINCIPAL);
+        vm.stopPrank();
+
+        uint256 received = PRINCIPAL * 9 / 10;
+        assertEq(localAllocator.principalOf(MINTER_A, address(feeVault)), received);
+        assertEq(localRegistry.trackedAum(address(feeVault)), received);
+        assertEq(feeVault.convertToAssets(feeVault.balanceOf(MINTER_A)), received);
     }
 
     /// @notice The ledger sums routed principal across minters — the registry
@@ -572,5 +639,34 @@ contract CuratorAllocatorTest is Test {
     function test_Constructor_RejectsZeroRegistry() public {
         vm.expectRevert(CuratorAllocator.ZeroAddress.selector);
         new CuratorAllocator(ICuratorRegistry(address(0)), address(cdt), address(usdc));
+    }
+
+    function test_SetCdp_RequiresExactReciprocalAllocatorWire() public {
+        MockCdpAllocatorWire unwired = new MockCdpAllocatorWire(address(0));
+        vm.prank(OWNER);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                CuratorAllocator.InvalidCdpWiring.selector, address(unwired), address(0)
+            )
+        );
+        allocator.setCdp(address(unwired));
+
+        MockCdpAllocatorWire foreign = new MockCdpAllocatorWire(address(0xBAD));
+        vm.prank(OWNER);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                CuratorAllocator.InvalidCdpWiring.selector, address(foreign), address(0xBAD)
+            )
+        );
+        allocator.setCdp(address(foreign));
+
+        MockCdpAllocatorWire exact = new MockCdpAllocatorWire(address(allocator));
+        vm.prank(OWNER);
+        allocator.setCdp(address(exact));
+        assertEq(allocator.cdp(), address(exact), "exact reciprocal wire rejected");
+
+        vm.prank(OWNER);
+        vm.expectRevert(CuratorAllocator.CdpAlreadyWired.selector);
+        allocator.setCdp(address(exact));
     }
 }

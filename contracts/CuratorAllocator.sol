@@ -16,6 +16,23 @@ interface IAllocatorCuratorVault is IERC4626 {
     function revenueDistributor() external view returns (address);
 }
 
+interface IAllocatorRegistryOwner {
+    function owner() external view returns (address);
+}
+
+interface ICdpCuratorAllocationBinding {
+    function curatorAllocator() external view returns (address);
+
+    function bindCuratorAllocation(
+        uint256 positionId,
+        address user,
+        address vault,
+        address operator
+    ) external;
+
+    function syncCuratorPrincipal(uint256 positionId, address user, address vault) external;
+}
+
 /// @notice Routes every counted CuratorVault deposit while leaving vault shares
 ///         with the user. It is the sole writer of the registry's tracked-AUM
 ///         ledger; vaults may report only observed share burns back to this organ.
@@ -25,8 +42,10 @@ contract CuratorAllocator is ReentrancyGuard {
     ICuratorRegistry public immutable registry;
     address public immutable cdt;
     address public immutable pairedAsset;
+    address public cdp;
     mapping(address => mapping(address => uint256)) public shareOf;
     mapping(address => mapping(address => uint256)) public principalOf;
+    mapping(address => mapping(address => uint256)) public boundPositionOf;
     mapping(address => uint256) public totalShareOf;
 
     error ZeroAddress();
@@ -40,8 +59,14 @@ contract CuratorAllocator is ReentrancyGuard {
     error InvalidDecimals(address asset, uint8 decimals);
     error RegistryCdtMismatch(address expected, address actual);
     error InvalidVaultWiring(address vault);
+    error NotRegistryOwner(address caller);
+    error CdpAlreadyWired();
+    error CdpNotWired();
+    error InvalidCdpWiring(address cdp, address configuredAllocator);
+    error PositionBindingMismatch(address user, address vault, uint256 existing, uint256 requested);
 
     event Allocated(address indexed user, address indexed vault, uint256 amount, uint256 shares);
+    event CdpWired(address indexed cdp);
     event PrincipalDebited(
         address indexed user,
         address indexed vault,
@@ -74,12 +99,74 @@ contract CuratorAllocator is ReentrancyGuard {
         pairedAsset = pairedAsset_;
     }
 
+    /// @notice One-shot wiring to the Cdp organ which owns deployment-position
+    ///         bindings. The registry owner may perform launch wiring only.
+    function setCdp(address cdp_) external {
+        if (msg.sender != IAllocatorRegistryOwner(address(registry)).owner()) {
+            revert NotRegistryOwner(msg.sender);
+        }
+        if (cdp_ == address(0)) revert ZeroAddress();
+        if (cdp != address(0)) revert CdpAlreadyWired();
+        if (cdp_.code.length == 0) revert InvalidCdpWiring(cdp_, address(0));
+        address configuredAllocator;
+        try ICdpCuratorAllocationBinding(cdp_).curatorAllocator() returns (address configured) {
+            configuredAllocator = configured;
+        } catch {
+            revert InvalidCdpWiring(cdp_, address(0));
+        }
+        if (configuredAllocator != address(this)) {
+            revert InvalidCdpWiring(cdp_, configuredAllocator);
+        }
+        cdp = cdp_;
+        emit CdpWired(cdp_);
+    }
+
     function allocate(address vault, uint256 amount)
         external
         nonReentrant
         returns (uint256 shares)
     {
+        shares = _allocate(0, msg.sender, msg.sender, vault, amount, false);
+    }
+
+    /// @notice Allocate the caller's assets and atomically bind the measured
+    ///         principal to one of the caller's Cdp positions.
+    function allocate(uint256 positionId, address vault, uint256 amount)
+        external
+        nonReentrant
+        returns (uint256 shares)
+    {
+        shares = _allocate(positionId, msg.sender, msg.sender, vault, amount, true);
+    }
+
+    /// @notice Operator path used by periphery routers. Assets and vault shares
+    ///         are pulled from the calling router after its user-facing flow,
+    ///         while vault shares and measured principal are attributed to
+    ///         `user`. Cdp validates that the caller is the user or an approved
+    ///         position operator before accepting the binding.
+    function allocateFor(uint256 positionId, address user, address vault, uint256 amount)
+        external
+        nonReentrant
+        returns (uint256 shares)
+    {
+        if (user == address(0)) revert ZeroAddress();
+        shares = _allocate(positionId, msg.sender, user, vault, amount, true);
+    }
+
+    function _allocate(
+        uint256 positionId,
+        address payer,
+        address user,
+        address vault,
+        uint256 amount,
+        bool bindPosition
+    ) internal returns (uint256 shares) {
         if (amount == 0) revert ZeroAmount();
+        if (bindPosition && cdp == address(0)) revert CdpNotWired();
+        uint256 existingPosition = boundPositionOf[user][vault];
+        if (bindPosition && existingPosition != 0 && existingPosition != positionId) {
+            revert PositionBindingMismatch(user, vault, existingPosition, positionId);
+        }
         if (!registry.isListed(vault)) revert VaultNotListed(vault);
         if (
             IAllocatorCuratorVault(vault).registry() != address(registry)
@@ -91,18 +178,26 @@ contract CuratorAllocator is ReentrancyGuard {
         address assetAddress = address(assetToken);
         if (assetAddress != cdt && assetAddress != pairedAsset) revert UnsupportedAsset(assetAddress);
         uint256 pre = assetToken.balanceOf(address(this));
-        assetToken.safeTransferFrom(msg.sender, address(this), amount);
+        assetToken.safeTransferFrom(payer, address(this), amount);
         uint256 received = assetToken.balanceOf(address(this)) - pre;
         if (received == 0) revert ZeroAmount();
         assetToken.forceApprove(vault, received);
-        shares = IERC4626(vault).deposit(received, msg.sender);
+        shares = IERC4626(vault).deposit(received, user);
         assetToken.forceApprove(vault, 0);
         if (shares == 0) revert ZeroSharesMinted(vault, received);
-        shareOf[msg.sender][vault] += shares;
+        shareOf[user][vault] += shares;
         totalShareOf[vault] += shares;
-        principalOf[msg.sender][vault] += received;
+        principalOf[user][vault] += received;
         registry.creditAum(vault, received);
-        emit Allocated(msg.sender, vault, received, shares);
+        if (bindPosition) {
+            ICdpCuratorAllocationBinding(cdp).bindCuratorAllocation(
+                positionId, user, vault, msg.sender
+            );
+            boundPositionOf[user][vault] = positionId;
+        } else if (existingPosition != 0) {
+            ICdpCuratorAllocationBinding(cdp).syncCuratorPrincipal(existingPosition, user, vault);
+        }
+        emit Allocated(user, vault, received, shares);
     }
 
     /// @notice Convenience exit. The vault transfers assets directly to the user
@@ -152,6 +247,11 @@ contract CuratorAllocator is ReentrancyGuard {
         totalShareOf[vault] -= shares;
         principalOf[user][vault] = principal - principalDebited;
         if (principalDebited != 0) registry.debitAum(vault, principalDebited);
+        uint256 positionId = boundPositionOf[user][vault];
+        if (positionId != 0) {
+            ICdpCuratorAllocationBinding(cdp).syncCuratorPrincipal(positionId, user, vault);
+            if (principalOf[user][vault] == 0) delete boundPositionOf[user][vault];
+        }
         emit PrincipalDebited(user, vault, shares, actualValue, principalDebited);
     }
 }
