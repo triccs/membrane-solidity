@@ -160,7 +160,7 @@ contract DeployFullSystem is Script {
     uint256 internal constant AFFILIATE_FEE_MAX = 1e16;
     uint256 internal constant MAX_ADAPTIVE_RATE = 2e18;
     uint256 internal constant BORROW_LIMIT_PCT = 1e17;
-    uint256 internal constant LIQ_FEE = 1e16;
+    uint256 internal constant LIQ_FEE = 0; // owner ruling 2026-09-14: protocol liquidation fee is 0
     uint256 internal constant LIQUIDATION_DELAY_S = 8 hours;
     uint64 internal constant LQ_WAITING_PERIOD_S = 60;
     uint256 internal constant LQ_MIN_BID = 5e18;
