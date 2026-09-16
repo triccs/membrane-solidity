@@ -16,3 +16,8 @@ tools/sensory/.regen.log
 tools/sensory/sandbox/world.json
 tools/sensory/hypothesis/runs/
 tools/sensory/.run.lock
+
+# gas-audit: Morpho profile build artifacts (never tracked)
+out-morpho/
+cache-morpho/
+snapshots/
