@@ -22,7 +22,7 @@ refunds — never subtract `__refund` from it.
 | item | code | build/sizes | ABI | suites | traces | gas | deploy sims | commit |
 |---|---|---|---|---|---|---|---|---|
 | D1 | done | done | done | done | done | done | done | see below |
-| D2 | — | — | — | — | — | — | — | — |
+| D2 | done | done | done | done | done | done | done | see below |
 | D10 | — | — | — | — | — | — | — | — |
 | D14 | — | — | — | — | — | — | — | — |
 
@@ -135,3 +135,74 @@ protocol return value is identical.
 
 **Deploy sims** — `DeployLiquidationCore.s.sol` and `DeployFullSystem.s.sol`
 both print "Script ran successfully".
+
+---
+
+## D2 — delete `Cdp.repayPropagation` (write-only state)
+
+### Reader sweep (done before editing)
+
+`grep -rn "repayPropagation|LiquidationPropagation"` over `contracts/ test/ script/`:
+the ONLY non-comment hits for `repayPropagation` were `Cdp.sol:410` (the
+declaration), `Cdp.sol:2072-2078` (the write) and `Cdp.sol:2186` (the clear).
+Zero readers in `contracts/`, `contracts/invariants/`, `contracts/lens/`,
+`script/` or `test/`. `LiquidationEngine.LiquidationPropagation` is a DIFFERENT,
+memory-only struct and is untouched.
+GAS_DECISIONS notes the membrane-app ABI file lists the `repayPropagation()`
+getter with no functional use — that is the one off-repo consumer.
+
+### Results
+
+**Sizes** — Cdp **54,518 → 54,297 B (−221)**, i.e. it SHRANK (the size gate on
+Cdp is satisfied). LiquidationEngine 21,538, Debt 7,199, LiqQueue 21,881,
+LiquidationEscrow 3,057, LqProfileRegistry 20,468 — all unchanged from D1.
+
+**ABI** (`abi-Cdp-{before,after}-P1-D2.json`, 255 → 254 entries). Delta is
+exactly ONE removal and nothing else: `function repayPropagation()`.
+
+**Storage layout** — `repayPropagation` occupied 5 slots (`targetOwner`,
+`targetPositionId`, `caller`, `totalRepaid`, `active`), so every Cdp slot
+declared after it shifts DOWN by five (`oracle` 34 → 29 is the one the suite
+depends on; see the test edit). Slots 0-11, including
+`freezeTimer` (slot 4, hard-coded by `test/Cdp.t.sol`), are unmoved. No proxy
+or upgrade path exists.
+
+**Gas** — `--isolate`, `membrane-isolate-P1-D2.json` vs `…-P1-D1.json`:
+
+| scenario | P1-D1 | P1-D2 | Δ | vs N3 baseline |
+|---|---:|---:|---:|---:|
+| **S2 bandBreach steady** | 662,730 | **645,596** | **−17,134** | −113,690 |
+| **S2 steady fee0** | 645,939 | **628,805** | **−17,134** | −113,690 |
+| **S1r registryWired steady** | 711,679 | **694,545** | **−17,134** | −113,690 |
+| **S1r steady fee0** | 694,888 | **677,754** | **−17,134** | −113,690 |
+| S1 timerExpiry steady | 733,514 | 721,980 | −11,534 | −127,990 |
+| S2 virgin | 966,914 | 895,680 | −71,234 | −184,890 |
+| S3 3slots virgin | 1,187,889 | 1,116,655 | −71,234 | −184,890 |
+| S3b walk30 virgin | 980,898 | 909,664 | −71,234 | −184,890 |
+| S5 smallPosition steady | 631,398 | 614,263 | −17,135 | −113,691 |
+| S6 batch N1 / N5 / N20 | 687,242 / 1,924,766 / 6,749,940 | 667,308 / 1,899,496 / 6,520,144 | −19,934 / −25,270 / −229,796 | |
+| S7b / S7c / S7d | 671,270 / 683,817 / 722,752 | 654,136 / 666,683 / 705,618 | −17,134 ea | |
+| C0 / C1 controls | 21,191 / 4,057 | 21,191 / 4,057 | **0** | 0 |
+
+−17,134 against the slot map's −16,800 estimate for C2. The virgin figure is
+four times larger because on a virgin CDP all five slots are `0→x`.
+
+**REFUNDS MOVE, and that is expected**: the `active` flag was written `true`
+then cleared to `false` inside the same transaction, which earned an EIP-3529
+`x→0` refund. Removing the pair removes the refund: 93,600 → 73,700 on the
+steady scenarios (−19,900 everywhere). The `--isolate` snapshot is ALREADY net,
+so this is fully priced in the −17,134 above; the gross saving was −37,034.
+This is the only trace-visible difference besides the gas readout itself.
+
+**Suites** — full run: **4,171 passed / 9 failed / 3 skipped**, byte-identical
+to D1 and to the documented pre-existing set. **No test assertion was edited.**
+One test CONSTANT changed (see the commit body): `CDP_ORACLE_SLOT` 34 → 29 in
+`test/gas-audit/MembraneLiquidateGas.t.sol`, forced by the 5-slot shift.
+
+**Traces** — `S2` 507 lines / `S1r` 592 lines vs `-P1-D1` with gas stripped:
+the only differing lines are the harness's gas-measurement return, its
+`(balance, gas, 0, refund, balance)` tuple and the `snapshotValue` refund
+argument (93,600 → 73,700). Every call target, argument, `emit` and protocol
+return value identical.
+
+**Deploy sims** — both print "Script ran successfully".

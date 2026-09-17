@@ -165,7 +165,7 @@ BORROWING position is always custody-isolated. Consumed only by
 | `userPositionIds` | `mapping(address ⇒ uint256[])` | empty | Cdp.sol:178. Per-user position id list. |
 | `_positions` | `mapping(uint256 ⇒ StoredPosition)` | empty | Cdp.sol:202. Position storage. |
 | `_affiliations` | `mapping(uint256 ⇒ AffiliateData[])` | empty | Cdp.sol:205, struct at :246-251 (`affiliate`, `fee`, `label`, `timeAffiliated`). Per-position affiliate list; PAID + POINTED per interest-forward (owner ruling 2026-08-20 — see §2.A.4/§2.A.8), not dead bookkeeping. |
-| `repayPropagation` | `LiquidationPropagation` | zero | Cdp.sol:209. Snapshot set by `liquidate`; cleared post-cascade. |
+| ~~`repayPropagation`~~ | ~~`LiquidationPropagation`~~ | — | **REMOVED by PROPOSAL D2** (`proposal/liquidation-gas-behavioral`, awaiting the owner's ruling — NOT on master). It was a WRITE-ONLY snapshot: set at the top of `liquidate` and cleared at the end, 5 storage slots per liquidation, and no contract, lens, script or test ever read the auto-getter. The public getter `repayPropagation()` therefore disappears from the ABI (the membrane-app ABI file lists it, with no functional use). The cascade is synchronous on EVM (Translation Rule 4), so `active` was never observable as `true` from outside the call frame; the target owner / position id / caller are already carried by the `liquidationEngine.liquidate(positionId, positionOwner, msg.sender)` arguments and the `PositionLiquidated` event. **PORT DIVERGENCE pending the ruling:** `cdp.qnt:144-156` still models `liquidation_propagation`. |
 | `collateralRateAssurance` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:213. Per-asset accounting used by rate-assurance invariants. |
 | `affiliateFeeMax` | `uint256` | constructor | Cdp.sol:217. ≤ `MAX_AFFILIATE_FEE`. |
 | `liqFee` | `uint256` | constructor | Cdp.sol:220. ≤ `MAX_LIQ_FEE`. |
@@ -739,8 +739,8 @@ Participates in invariants: `inv_max_premium_within_bounds`,
     (else `InsolventAfterAction()`).
   - For each position asset: `_requirePriceSafe(denom)` (Parity C-5).
 - **State writes (B-1 fix; Track 1.C):**
-  1. `repayPropagation = LiquidationPropagation(positionOwner,
-     positionId, msg.sender, 0, true)`.
+  1. ~~`repayPropagation = LiquidationPropagation(positionOwner,
+     positionId, msg.sender, 0, true)`~~ — REMOVED by PROPOSAL D2.
   2. `liquidationEngine.liquidate(positionId, positionOwner)` runs the
      9-step cascade.
   3. AFTER the engine returns, the CDP wipes per-position state to
@@ -757,7 +757,7 @@ Participates in invariants: `inv_max_premium_within_bounds`,
        `p.exists = false`.
   4. `liquidationStatsLength = (liquidationStatsLength + 1) %
      (liquidationStatLimit + 1)` (ring-buffer; M-9).
-  5. `repayPropagation.active = false`.
+  5. ~~`repayPropagation.active = false`~~ — REMOVED by PROPOSAL D2.
   - **STEP 4.4 (mid-cascade freeze re-read, 2026-08-27):** immediately after
     the engine call returns, `if (!frozen) (frozen,) = _frozenCollateralIdx(positionId)`.
     The STEP 2.5 snapshot cannot see a freeze the engine only discovers AT the
@@ -1256,7 +1256,7 @@ caller ─keeper──▶ Cdp.liquidate(positionId, owner)
        │  [STEP 2.5] frozen = _frozenCollateralIdx(pid)   // PRE-cascade snapshot
        │  [STEP 2]   insolvency check (frozen-aware prices)
        │  [STEP 3]   _requirePriceSafe per asset
-       │  [STEP 4]   repayPropagation = (owner, pid, caller, 0, true)
+       │  [STEP 4]   (PROPOSAL D2: the repayPropagation stage is removed)
        │
        └────────▶ LiquidationEngine.liquidate(pid, owner, caller)
                         │
@@ -1285,7 +1285,7 @@ caller ─keeper──▶ Cdp.liquidate(positionId, owner)
        │           && auctionContract is a contract, try/catch
        │           IBlacklistAuctionStarter.startBlacklistAuction(pid) — never
        │           reverts the liquidation on failure.
-       │  repayPropagation.active = false
+       │  (PROPOSAL D2: repayPropagation.active = false is removed)
        ▼
    PositionLiquidated event.
 ```
@@ -2575,7 +2575,8 @@ Invariant coverage (`test/invariants/CoverageContainmentInvariants.t.sol`):
   extension.
 - **Parity Min-2** — `ILiquidationEngine.liquidate(positionId, owner)`
   signature does not pass `msg.sender`. Engine sees the CDP contract
-  as caller. The `repayPropagation.caller` field is informational only.
+  as caller. The `repayPropagation.caller` field is informational only
+  (and is removed entirely by PROPOSAL D2).
 - **LQ-D-12 — CLOSED (Stream5 Rust-parity pass).** Cross-epoch /
   cross-scale claim recovery via the Liquity two-portion formula is now
   the canonical claim path. `_calculateLiquidatedCollateral` ports

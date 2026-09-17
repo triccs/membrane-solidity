@@ -275,16 +275,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         uint64 timeAffiliated;
     }
 
-    /// @notice Liquidation propagation snapshot — cdp.qnt:144-156.
-    ///         Per Translation Rule 4 the engine call is synchronous on EVM,
-    ///         so the `active` flag is informational only.
-    struct LiquidationPropagation {
-        address targetOwner;
-        uint256 targetPositionId;
-        address caller;
-        uint256 totalRepaid;
-        bool active;
-    }
+    // PROPOSAL D2 (gas): `struct LiquidationPropagation` (cdp.qnt:144-156) and
+    // the `repayPropagation` state it backed are GONE. Per Translation Rule 4
+    // the engine call is synchronous on EVM, so the snapshot was informational
+    // only and nothing ever read it back. See the removal note at the old
+    // declaration site below.
 
     /// @notice Freeze-timer pair — mirrors Rust `FREEZE_TIMER`
     ///         (`positions.rs:3372-3393`). On freeze, `startTime` stamps now;
@@ -405,9 +400,15 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @notice Per-position affiliations.
     mapping(uint256 => AffiliateData[]) internal _affiliations;
 
-    /// @notice Liquidation in-flight propagation (cdp.qnt:144-156). Set by
-    ///         `liquidate()` and cleared on cascade settle.
-    LiquidationPropagation public repayPropagation;
+    // PROPOSAL D2 (gas): `LiquidationPropagation public repayPropagation`
+    // removed. It was WRITE-ONLY: set at the top of `liquidate()` and cleared
+    // at the end, five storage slots per liquidation, and no contract, lens,
+    // script or off-chain caller ever read the auto-getter. The information it
+    // mirrored (target owner, position id, caller) is already carried by the
+    // synchronous `liquidationEngine.liquidate(positionId, positionOwner,
+    // msg.sender)` argument list and by the `PositionLiquidated` event.
+    // PORT DIVERGENCE pending the owner's ruling: `cdp.qnt:144-156` still
+    // models `liquidation_propagation`.
 
     /// @notice Per-asset rate assurance snapshot — mirrors
     ///         `collateral_rate_assurance` storage in cdp.qnt:204.
@@ -2064,18 +2065,13 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         }
         // [/STEP 3]
 
-        // [STEP 4: stage the propagation, call engine]
+        // [STEP 4: call engine]
         // Min-2 (FIXED): forward the real liquidator (`msg.sender`) to the
         // engine via the 3-arg `liquidate`, so the keeper/caller fee routes to
         // the actual liquidator and not to this CDP (which the engine would
-        // otherwise see as `msg.sender`). Also mirrored into `repayPropagation`.
-        repayPropagation = LiquidationPropagation({
-            targetOwner: positionOwner,
-            targetPositionId: positionId,
-            caller: msg.sender,
-            totalRepaid: 0,
-            active: true
-        });
+        // otherwise see as `msg.sender`).
+        // PROPOSAL D2 (gas): the `repayPropagation` mirror that used to be
+        // staged here is removed — write-only state, five slots per call.
 
         // Timer-only lane flag — must survive to STEP 6, where the post-op
         // solvency assert is skipped: an in-band position is DELIBERATELY left
@@ -2183,7 +2179,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [/STEP 5]
 
         emit PositionLiquidated(positionOwner, positionId);
-        repayPropagation.active = false;
+        // PROPOSAL D2 (gas): `repayPropagation.active = false` removed with the
+        // struct — the cascade is synchronous, so the flag was never observable
+        // as `true` by anything outside this call frame.
 
         _assertCollateralRateAlignment();
 

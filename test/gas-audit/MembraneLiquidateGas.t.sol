@@ -54,7 +54,8 @@ import {
 ///         STEADY STATE vs VIRGIN — the axis this suite exists to separate.
 ///         The FIRST liquidation an engine ever performs pays a one-off
 ///         zero->nonzero SSTORE bill that no subsequent one pays: `_lastResult`,
-///         the stats ring buffer, `repayPropagation`,
+///         the stats ring buffer (removed by PROPOSAL D1), `repayPropagation`
+///         (removed by PROPOSAL D2),
 ///         `lastLiquidationTimestampForAsset` and the fee-recipient balances all
 ///         go cold-to-warm exactly once (measured: 14 zero->nonzero SSTOREs in
 ///         the engine on the virgin call; in a 5-position batch, position #1
@@ -168,11 +169,15 @@ contract MembraneLiquidateGasTest is RealWiringFixture, GasAttribution {
     ///      no scenario uses it.
     uint256 internal constant MAX_PREMIUM_HARD_CAP = 50;
 
-    /// @dev `Cdp.oracle` (Cdp.sol:453). `Cdp.initialize` is one-shot and the
+    /// @dev `Cdp.oracle`. `Cdp.initialize` is one-shot and the
     ///      fixture already spent it, so the S7 scenarios repoint the CDP at a
     ///      different `IOracleMin` by writing the slot directly. Slot index from
     ///      `forge inspect Cdp storageLayout`.
-    uint256 internal constant CDP_ORACLE_SLOT = 34;
+    ///      PROPOSAL D2 moved this 34 -> 29: deleting `repayPropagation`
+    ///      (5 slots, declared ahead of `oracle`) shifts every later Cdp slot
+    ///      down by five. `_pointCdpAtOracle`'s `require` makes a wrong index a
+    ///      loud failure, not a silently mis-measured scenario.
+    uint256 internal constant CDP_ORACLE_SLOT = 29;
     /// @dev `Collateral.discoOracle` (Collateral.sol:86). `Collateral.initialize`
     ///      is likewise one-shot (Collateral.sol:573-585) and the fixture spent
     ///      it with `address(0)`, so the production wiring is restored by slot
@@ -341,7 +346,8 @@ contract MembraneLiquidateGasTest is RealWiringFixture, GasAttribution {
 
     /// @notice STEADY STATE. Burn one throwaway liquidation through the freshly
     ///         wired engine so every zero->nonzero slot on the shared path
-    ///         (`_lastResult`, the stats ring buffer, `repayPropagation`,
+    ///         (`_lastResult`, the stats ring buffer — removed by PROPOSAL D1,
+    ///         `repayPropagation` — removed by PROPOSAL D2,
     ///         `lastLiquidationTimestampForAsset`, the protocol-fee recipient's
     ///         token balances) is already non-zero when the measured call runs.
     /// @dev    MUST run after `_wireEngine()` and BEFORE the scenario seeds its
