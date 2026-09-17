@@ -204,7 +204,6 @@ contract LiquidationEngineInvariants is Test {
         c.governance = engine.governance();
         c.liq_fee = engine.liqFee();
         c.liquidation_delay_seconds = engine.liquidationDelay();
-        c.stats_cap = 500;
     }
 
     function invariant_liq_fee_capped() public view {
@@ -221,9 +220,10 @@ contract LiquidationEngineInvariants is Test {
 
     // PROPOSAL D1: `invariant_stats_capped` is REMOVED, not weakened. It read
     // `engine.statsLength()`, and with the `_stats` ring gone there is no
-    // on-chain length to bound — the predicate would only ever be fed a
-    // constant. `LE.inv_stats_capped` itself is untouched and still covered by
-    // the three pure unit tests below (`test_inv_stats_capped_*`).
+    // on-chain length to bound. The D1 fixup finished the job: the library
+    // predicate `LE.inv_stats_capped` and `LE.Config.stats_cap` are deleted
+    // too, along with the three `test_inv_stats_capped_*` unit tests that only
+    // fed it literals (they proved `100 <= 500`, not anything about the engine).
 
     function invariant_no_unilateral_capital_loss_path_LE() public view {
         assertTrue(LE.inv_no_unilateral_capital_loss_path_LE(_liveConfig()));
@@ -278,24 +278,6 @@ contract LiquidationEngineInvariants is Test {
         t.windowStart = 30;
         t.windowEnd = 20;
         assertFalse(LE.inv_timer_window_wellformed(t));
-    }
-
-    function test_inv_stats_capped_BelowCap() public pure {
-        LE.Config memory c;
-        c.stats_cap = 500;
-        assertTrue(LE.inv_stats_capped(100, c));
-    }
-
-    function test_inv_stats_capped_AtCap() public pure {
-        LE.Config memory c;
-        c.stats_cap = 500;
-        assertTrue(LE.inv_stats_capped(500, c));
-    }
-
-    function test_inv_stats_capped_AboveCapFails() public pure {
-        LE.Config memory c;
-        c.stats_cap = 500;
-        assertFalse(LE.inv_stats_capped(501, c));
     }
 
     function test_inv_liq_fee_capped_AtCap() public pure {

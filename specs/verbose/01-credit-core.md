@@ -294,15 +294,17 @@ timestamp replaces the former). Measured: −96,556 gas per steady liquidation
 while the ring is below cap (≈−26,000 once it would have wrapped),
 LiquidationEngine 22,251 → 21,538 B.
 **PORT DIVERGENCE pending the ruling:** `specs/quint` still models
-`liquidation_stats` (qnt:110) and `inv_liquidation_stats_capped`; the Quint
-model must drop the ring if this proposal is accepted.
+`liquidation_stats` (qnt:110) and `inv_stats_capped` (qnt:805); the Quint
+model must drop the ring if this proposal is accepted. On the Solidity side the
+lifted predicate is already gone — `LiquidationEngineInvariants.inv_stats_capped`
+and `Config.stats_cap` were deleted with the ring, because the only thing left
+that could feed them was a literal written by a test.
 `Cdp.liquidationStatsLength` / `liquidationStatLimit` are a SEPARATE counter
 and are untouched, as is `lastLiquidationTimestampForAsset` (read on-chain by
 `LtvDisco.completeUnstake`).
 
 Participates in invariants: `inv_only_one_in_flight`,
 `inv_outcome_well_formed`, `inv_timer_window_wellformed`,
-`inv_stats_capped` (D1: no longer has live state to bind — see above),
 `inv_liq_fee_capped`,
 `inv_liquidation_delay_positive`, `inv_owner_governance_distinct`,
 `inv_fee_cap_safety`, `inv_chain_complete_structural`,
@@ -1791,7 +1793,7 @@ the integrated interest that was booked.
 | `inv_only_one_in_flight` | `¬(f1.active ∧ f2.active ∧ f1.pid ≠ f2.pid)` | cheap | revert |
 | `inv_outcome_well_formed` | `finalized ⇒ totalDebt > 0 ∨ totalCollateral > 0` (stub `|| true` in current code) | cheap | revert (effectively log) |
 | `inv_timer_window_wellformed` | `windowStart ≤ windowEnd` | cheap | revert |
-| `inv_stats_capped` | `_stats.length ≤ LIQUIDATION_STATS_CAP (500)` | cheap | log | *(PROPOSAL D1: the library predicate stays, but `_stats` is gone, so there is no live length to feed it — the Foundry `invariant_stats_capped` is removed and only the pure unit tests exercise it.)* |
+| ~~`inv_stats_capped`~~ | ~~`_stats.length ≤ LIQUIDATION_STATS_CAP (500)`~~ | — | — | *(PROPOSAL D1: DELETED. `_stats` is gone, so there was no live length to feed the predicate; the Foundry `invariant_stats_capped`, the library function `LiquidationEngineInvariants.inv_stats_capped` and its `Config.stats_cap` field are all removed. Quint still models it — PORT-ONLY divergence pending the D1 ruling.)* |
 | `inv_liq_fee_capped` | `liqFee ≤ MAX_LIQ_FEE_LE (5e16)` | cheap | revert |
 | `inv_liquidation_delay_positive` | `liquidationDelay > 0` | cheap | revert |
 | `inv_owner_governance_distinct` | `owner ≠ governance` | cheap | revert |

@@ -691,10 +691,24 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // call the setters. Governance can still change them later via
         // `setResidualDustValue` / `setLiqDebtMinimum`. Keep `liqDebtMinimum` in
         // step with the CDP's `debtMinimum` (see MembraneDeploymentDefaults).
-        // Both constants are code-fixed and far below `type(uint96).max`
-        // (1e18 and 100e18 against 7.9e28), so no runtime check is needed here.
-        _residualDustValue = uint96(MembraneDeploymentDefaults.RESIDUAL_DUST_VALUE);
-        _liqDebtMinimum = uint96(MembraneDeploymentDefaults.DEBT_MINIMUM);
+        //
+        // PROPOSAL D14 (fixup, P1 refuter): the constructor is the SECOND write
+        // path into these packed `uint96` fields, so it carries the same
+        // `ConfigValueAboveCap` bound the setters do. Today both constants are
+        // code-fixed and far below `type(uint96).max` (1e18 and 100e18 against
+        // 7.9e28), so solc folds these two comparisons away and they cost
+        // nothing; if a future edit to `DeploymentDefaults` ever raised one past
+        // the bound, the constructor reverts instead of silently truncating the
+        // deployed default. Without this the setters were guarded and the
+        // constructor was not.
+        if (MembraneDeploymentDefaults.RESIDUAL_DUST_VALUE > type(uint96).max) {
+            revert ConfigValueAboveCap(MembraneDeploymentDefaults.RESIDUAL_DUST_VALUE, type(uint96).max);
+        }
+        if (MembraneDeploymentDefaults.DEBT_MINIMUM > type(uint96).max) {
+            revert ConfigValueAboveCap(MembraneDeploymentDefaults.DEBT_MINIMUM, type(uint96).max);
+        }
+        _residualDustValue = uint96(MembraneDeploymentDefaults.RESIDUAL_DUST_VALUE); // cap-checked above
+        _liqDebtMinimum = uint96(MembraneDeploymentDefaults.DEBT_MINIMUM); // cap-checked above
     }
 
     /// @notice Engine mirror of the CDP `debt_minimum` config, in credit-VALUE
