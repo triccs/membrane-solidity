@@ -50,11 +50,78 @@ contract Debt is MembraneAccessControl {
         uint256 minted_in_window; // sum of mints since window roll
     }
 
-    Basket public basket;
+    /// @dev GAS (N3a) — PACKED STORAGE IMAGE of `Basket` plus the former
+    ///      top-level `borrow_limit_pct`. Same values, same semantics, fewer
+    ///      slots: `base_interest_rate`, `last_accrued`, `borrow_limit_pct`
+    ///      and the two flags share ONE slot (26 of 32 bytes), so the
+    ///      `_checkInvariants()` config snapshot costs 1 cold SLOAD instead
+    ///      of 3.
+    ///
+    ///      BOTH narrowings are already guaranteed by a PRE-EXISTING cap, so
+    ///      no accepted input range moves:
+    ///        * `base_interest_rate <= MAX_INTEREST_RATE_BPS` (1e18 < 2^64) —
+    ///          checked in the constructor (`:173`) and in
+    ///          `_applyConfigChange("debt.base_interest_rate")`;
+    ///        * `borrow_limit_pct  <= MAX_DAILY_BORROW_PCT` (1e17 < 2^64) —
+    ///          checked in the constructor (`:170`) and in
+    ///          `_applyConfigChange("debt.borrow_limit_pct")`.
+    ///      Both entrypoints still TAKE and DECODE a full `uint256` and still
+    ///      revert on exactly the same inputs; the `uint64` cast happens only
+    ///      after the cap check has passed.
+    ///
+    ///      The EXTERNAL SURFACE is unchanged: `basket()` and
+    ///      `borrow_limit_pct()` below are hand-written getters with exactly
+    ///      the signatures (names, types, order, mutability) that the
+    ///      auto-getters of `Basket public basket` / `uint256 public
+    ///      borrow_limit_pct` had. `Basket` itself is UNTOUCHED because it is
+    ///      also the constructor's argument type.
+    struct BasketStore {
+        uint256 cdt_minted;
+        uint256 pending_revenue;
+        uint256 debt_cap;
+        uint64 base_interest_rate;
+        uint64 last_accrued;
+        // Static daily borrow-flow limit per spec amendment 5.
+        // `<= MAX_DAILY_BORROW_PCT`. Enforced both at config-write and runtime.
+        uint64 borrow_limit_pct;
+        bool circuit_breaker;
+        bool distribute_revenue;
+    }
+
+    BasketStore internal _basket;
     BorrowWindow public borrowWindow;
+
+    /// @notice The debt basket. ABI-identical to the auto-getter it replaces.
+    function basket()
+        external
+        view
+        returns (
+            uint256 cdt_minted,
+            uint256 pending_revenue,
+            uint256 debt_cap,
+            uint256 base_interest_rate,
+            uint64 last_accrued,
+            bool circuit_breaker,
+            bool distribute_revenue
+        )
+    {
+        BasketStore storage b = _basket;
+        return (
+            b.cdt_minted,
+            b.pending_revenue,
+            b.debt_cap,
+            b.base_interest_rate,
+            b.last_accrued,
+            b.circuit_breaker,
+            b.distribute_revenue
+        );
+    }
+
     /// @notice Static daily borrow-flow limit per spec amendment 5.
-    /// @dev    `<= MAX_DAILY_BORROW_PCT`. Enforced both at config-write and runtime.
-    uint256 public borrow_limit_pct;
+    /// @dev    ABI-identical to the auto-getter it replaces.
+    function borrow_limit_pct() external view returns (uint256) {
+        return _basket.borrow_limit_pct;
+    }
 
     /// @notice The CDP contract. Sole authorized caller of state-changing entrypoints.
     address public immutable cdpContract;
@@ -177,14 +244,24 @@ contract Debt is MembraneAccessControl {
         cdpContract = cdpContract_;
         cdt = cdt_;
         genesisCdtMinted = initial.cdt_minted;
-        basket = initial;
+        // Field-by-field because storage is the packed `BasketStore` image of
+        // the `Basket` the deployer passes. Same final state as the former
+        // `basket = initial;`.
+        _basket.cdt_minted = initial.cdt_minted;
+        _basket.pending_revenue = initial.pending_revenue;
+        _basket.debt_cap = initial.debt_cap;
+        // Safe: the cap check above already rejected anything above 1e18.
+        _basket.base_interest_rate = uint64(initial.base_interest_rate);
+        _basket.last_accrued = initial.last_accrued;
+        _basket.circuit_breaker = initial.circuit_breaker;
         // `distribute_revenue` defaults TRUE regardless of what the deployer
         // passed in `initial` — the Rust instantiate hard-codes it on
         // (membrane-core contracts/cdp/src/contract.rs, basket construction),
         // and a FALSE deploy would silently burn all interest revenue.
         // Governance can flip it afterwards via `debt.distribute_revenue`.
-        basket.distribute_revenue = true;
-        borrow_limit_pct = limitPct;
+        _basket.distribute_revenue = true;
+        // Safe: the cap check above already rejected anything above 1e17.
+        _basket.borrow_limit_pct = uint64(limitPct);
         borrowWindow = BorrowWindow({
             window_start: uint64(block.timestamp),
             minted_at_window_start: initial.cdt_minted,
@@ -216,9 +293,9 @@ contract Debt is MembraneAccessControl {
     // REENTRANCY: intra-protocol callback gated by onlyCdp; nonReentrant would deadlock the cascade
     function recordAccruedInterest(uint256 amount) external onlyCdp {
         if (amount == 0) return;
-        basket.pending_revenue += amount;
-        basket.last_accrued = uint64(block.timestamp);
-        emit InterestAccrued(amount, basket.pending_revenue);
+        _basket.pending_revenue += amount;
+        _basket.last_accrued = uint64(block.timestamp);
+        emit InterestAccrued(amount, _basket.pending_revenue);
         // NO `_checkInvariants()` here — deliberate, and not a coverage gap.
         // The Debt invariants read `cdt_minted`, `debt_cap`, the borrow
         // window, `base_interest_rate` and `borrow_limit_pct`; NONE of them
@@ -247,10 +324,10 @@ contract Debt is MembraneAccessControl {
     // REENTRANCY: intra-protocol callback gated by onlyCdp; nonReentrant would deadlock the cascade
     function settleRevenue(uint256 amount) external onlyCdp returns (uint256 settled) {
         if (amount == 0) return 0;
-        uint256 prev = basket.pending_revenue;
-        basket.pending_revenue = CdpInternal.satSub(prev, amount);
-        settled = prev - basket.pending_revenue;
-        emit RevenueSettled(amount, settled, basket.pending_revenue);
+        uint256 prev = _basket.pending_revenue;
+        _basket.pending_revenue = CdpInternal.satSub(prev, amount);
+        settled = prev - _basket.pending_revenue;
+        emit RevenueSettled(amount, settled, _basket.pending_revenue);
         // No `_checkInvariants()` — same reasoning as `recordAccruedInterest`:
         // `pending_revenue` is not an input to any Debt invariant.
     }
@@ -261,13 +338,13 @@ contract Debt is MembraneAccessControl {
     // REENTRANCY: intra-protocol callback gated by onlyCdp; nonReentrant would deadlock the cascade
     function mintBorrow(address recipient, uint256 amount) external onlyCdp {
         if (amount == 0) revert ZeroAmount();
-        if (basket.circuit_breaker) revert CircuitBreakerTripped();
+        if (_basket.circuit_breaker) revert CircuitBreakerTripped();
 
         // Roll the window if expired.
         if (block.timestamp >= uint256(borrowWindow.window_start) + MembraneConstants.DAILY_WINDOW_S) {
             borrowWindow = BorrowWindow({
                 window_start: uint64(block.timestamp),
-                minted_at_window_start: basket.cdt_minted,
+                minted_at_window_start: _basket.cdt_minted,
                 minted_in_window: 0
             });
             emit WindowRolled(borrowWindow.window_start, borrowWindow.minted_at_window_start);
@@ -277,10 +354,10 @@ contract Debt is MembraneAccessControl {
         uint256 newWindow = borrowWindow.minted_in_window + amount;
         if (newWindow > quota) revert DailyQuotaExceeded(newWindow, quota);
 
-        uint256 newMinted = basket.cdt_minted + amount;
-        if (newMinted > basket.debt_cap) revert DebtCapExceeded(newMinted, basket.debt_cap);
+        uint256 newMinted = _basket.cdt_minted + amount;
+        if (newMinted > _basket.debt_cap) revert DebtCapExceeded(newMinted, _basket.debt_cap);
 
-        basket.cdt_minted = newMinted;
+        _basket.cdt_minted = newMinted;
         borrowWindow.minted_in_window = newWindow;
 
         Tokenfactory.mint(cdt, recipient, amount);
@@ -357,8 +434,8 @@ contract Debt is MembraneAccessControl {
     // REENTRANCY: intra-protocol callback gated by onlyCdp; nonReentrant would deadlock the cascade.
     function decreaseOutstanding(uint256 amount) external onlyCdp {
         if (amount == 0) return;
-        basket.cdt_minted = CdpInternal.satSub(basket.cdt_minted, amount);
-        emit DebtRetired(amount, basket.cdt_minted);
+        _basket.cdt_minted = CdpInternal.satSub(_basket.cdt_minted, amount);
+        emit DebtRetired(amount, _basket.cdt_minted);
         _checkInvariants();
     }
 
@@ -370,7 +447,7 @@ contract Debt is MembraneAccessControl {
     ///         stay parity-correct even if `genesis > 0`. In production
     ///         (`genesis == 0`) this equals `cdt_minted`.
     function positionDebtOutstanding() external view returns (uint256) {
-        return basket.cdt_minted > genesisCdtMinted ? basket.cdt_minted - genesisCdtMinted : 0;
+        return _basket.cdt_minted > genesisCdtMinted ? _basket.cdt_minted - genesisCdtMinted : 0;
     }
 
     // -----------------------------------------------------------------
@@ -402,7 +479,7 @@ contract Debt is MembraneAccessControl {
 
     /// @notice Trip the circuit breaker. Governance-only.
     function tripCircuitBreaker(bool tripped) external onlyGovernance {
-        basket.circuit_breaker = tripped;
+        _basket.circuit_breaker = tripped;
         emit CircuitBreakerSet(tripped);
         _checkInvariants();
     }
@@ -413,27 +490,29 @@ contract Debt is MembraneAccessControl {
             uint256 newCap = abi.decode(newValue, (uint256));
             // Cannot drop the cap below outstanding minted CDT — would
             // immediately violate `inv_debt_under_cap`. Reject at config-write.
-            if (newCap < basket.cdt_minted) revert DebtCapExceeded(basket.cdt_minted, newCap);
-            basket.debt_cap = newCap;
+            if (newCap < _basket.cdt_minted) revert DebtCapExceeded(_basket.cdt_minted, newCap);
+            _basket.debt_cap = newCap;
         } else if (fieldId == bytes32("debt.base_interest_rate")) {
             uint256 r = abi.decode(newValue, (uint256));
             if (r > MembraneConstants.MAX_INTEREST_RATE_BPS) {
                 revert InterestRateAboveCap(r, MembraneConstants.MAX_INTEREST_RATE_BPS);
             }
-            basket.base_interest_rate = r;
+            // Safe: the cap check above already rejected anything above 1e18.
+            _basket.base_interest_rate = uint64(r);
         } else if (fieldId == bytes32("debt.borrow_limit_pct")) {
             uint256 p = abi.decode(newValue, (uint256));
             if (p > MembraneConstants.MAX_DAILY_BORROW_PCT) {
                 revert BorrowLimitAboveCap(p, MembraneConstants.MAX_DAILY_BORROW_PCT);
             }
-            borrow_limit_pct = p;
+            // Safe: the cap check above already rejected anything above 1e17.
+            _basket.borrow_limit_pct = uint64(p);
         } else if (fieldId == bytes32("debt.distribute_revenue")) {
             // Mirrors Rust `Basket.distribute_revenue`. FALSE makes the CDP
             // burn the interest portion of every repayment outright instead
             // of forwarding it to the RevenueDistributor
             // (membrane-core contracts/cdp/src/positions.rs:3683-3812).
             bool d = abi.decode(newValue, (bool));
-            basket.distribute_revenue = d;
+            _basket.distribute_revenue = d;
             emit DistributeRevenueSet(d);
         } else {
             revert UnknownConfigField(fieldId);
@@ -451,8 +530,8 @@ contract Debt is MembraneAccessControl {
     ///      ≤ a few SLOADs — no iteration.
     function _checkInvariants() private view {
         DebtInvariants.Basket memory b = DebtInvariants.Basket({
-            cdt_minted: basket.cdt_minted,
-            debt_cap: basket.debt_cap,
+            cdt_minted: _basket.cdt_minted,
+            debt_cap: _basket.debt_cap,
             minted_in_window: borrowWindow.minted_in_window,
             window_quota: _windowQuota(),
             window_start: uint256(borrowWindow.window_start),
@@ -461,8 +540,8 @@ contract Debt is MembraneAccessControl {
         DebtInvariants.Config memory c = DebtInvariants.Config({
             owner: owner,
             governance: governance,
-            interest_rate: basket.base_interest_rate,
-            borrow_limit_pct: borrow_limit_pct
+            interest_rate: _basket.base_interest_rate,
+            borrow_limit_pct: _basket.borrow_limit_pct
         });
 
         if (!DebtInvariants.inv_debt_under_cap(b)) {
@@ -497,10 +576,10 @@ contract Debt is MembraneAccessControl {
         // zero minted, fall back to `debt_cap` (mints are still hard-bounded by
         // the debt-cap check in `mintBorrow`) so borrowing can bootstrap.
         if (borrowWindow.minted_at_window_start == 0) {
-            return basket.debt_cap;
+            return _basket.debt_cap;
         }
         return MembraneMath.mulRatio(
-            borrowWindow.minted_at_window_start, borrow_limit_pct, MembraneConstants.DECIMAL_FRACTIONAL
+            borrowWindow.minted_at_window_start, _basket.borrow_limit_pct, MembraneConstants.DECIMAL_FRACTIONAL
         );
     }
 

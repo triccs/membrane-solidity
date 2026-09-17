@@ -158,8 +158,15 @@ contract LiquidationEscrow is ReentrancyGuardTransient {
     }
 
     /// @dev Same guard for a collateral token against its obligation ledger.
-    function _assertCollateralBacked(IERC20 token) internal view {
-        if (token.balanceOf(address(this)) < collateralHeld[address(token)]) {
+    /// @param held The ledger value for `token`. GAS (N3b): both call sites
+    ///        have just WRITTEN this exact value and still hold it in scope,
+    ///        and `move` is `nonReentrant` and is the only writer of
+    ///        `collateralHeld`, so re-loading the slot here (even across the
+    ///        `token.send` in `OP_PAY_COLLATERAL`) can only ever return the
+    ///        same number. Passing it in removes that redundant SLOAD without
+    ///        changing which comparison runs or what it compares.
+    function _assertCollateralBacked(IERC20 token, uint256 held) internal view {
+        if (token.balanceOf(address(this)) < held) {
             revert CollateralLedgerMismatch();
         }
     }
@@ -262,7 +269,7 @@ contract LiquidationEscrow is ReentrancyGuardTransient {
             IERC20 token = IERC20(address(uint160(a)));
             uint256 held = collateralHeld[address(token)] + c;
             collateralHeld[address(token)] = held;
-            _assertCollateralBacked(token);
+            _assertCollateralBacked(token, held);
             emit CollateralReceived(address(token), c, held);
             return;
         } else if (op == OP_PAY_COLLATERAL) {
@@ -274,7 +281,7 @@ contract LiquidationEscrow is ReentrancyGuardTransient {
             }
             collateralHeld[address(token)] = held;
             token.send(address(uint160(b)), c);
-            _assertCollateralBacked(token);
+            _assertCollateralBacked(token, held);
             emit CollateralPaid(address(token), address(uint160(b)), c, held);
             return;
         } else {
@@ -283,5 +290,5 @@ contract LiquidationEscrow is ReentrancyGuardTransient {
         // Every CDT branch falls through to THE TRIPWIRE.
         _assertCdtBacked();
     }
-
 }
+

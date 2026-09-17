@@ -24,7 +24,7 @@ CuratorRegistryInvariants	57
 CuratorVault	21913
 CuratorVaultFactory	1495
 CuratorVaultInitCodeStore	57
-Debt	7076
+Debt	7199
 DebtInvariants	57
 DecimalNormalizer	57
 DenomResolver	57
