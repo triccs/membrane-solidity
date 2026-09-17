@@ -290,26 +290,67 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         so the calling CDP can settle the position (reduce-not-zero) after
     ///         the synchronous call returns. Read-after-return avoids a reentrant
     ///         callback into CDP's `nonReentrant` frame.
-    /// @dev    `valid` is false on timer-only / early-exit paths (no settlement).
-    struct LiquidationResult {
-        uint256 positionId;
-        address owner;
-        uint256 debtRepaid;
-        bool fullyLiquidated;   // collateral exhausted → CDP closes the position
-        bool valid;             // the engine ran and stashed a result this call
-        // Timer-only / SavedByDelay: the engine armed (or cleared) the delay
-        // timer and touched NOTHING — the CDP must neither settle nor fall
-        // back to the legacy full close. Before this flag, `valid == false`
-        // was overloaded to mean both "legacy engine → full-close" and
-        // "timer-only → don't touch", and the CDP's fallback full-closed
-        // positions inside the delay band (sensory D-run 2026-08-14; latent
-        // while D1 kept the band empty).
-        bool timerOnly;
-        bytes32[] remainingDenoms;
-        uint256[] remainingAmounts;
+    /// @dev    `_lrValid` is false on timer-only / early-exit paths (no settlement).
+    /// @dev    PROPOSAL D3 (gas): the record lives in EIP-1153 TRANSIENT storage.
+    ///         The ONLY consumer is `Cdp.liquidate`, which reads it back through
+    ///         `lastLiquidationResult()` in the SAME transaction, immediately
+    ///         after the synchronous `liquidate()` call returns (Cdp.sol:2122).
+    ///         Persisting it cost a full struct write (6 slots, plus the
+    ///         delete+push churn on the two arrays) on every liquidation.
+    ///         OBSERVABLE CHANGE: once the transaction ends the record is gone,
+    ///         so `lastLiquidationResult()` reports the empty/invalid tuple
+    ///         instead of the last liquidation. The getter's signature, the
+    ///         in-transaction values and the CDP readback are unchanged.
+    ///         A batch liquidating many positions in one transaction still sees
+    ///         each result overwritten before the next readback: `_lrValid` is
+    ///         cleared at the top of every `_runLiquidation` and both stash
+    ///         sites re-stamp every field, exactly as the storage version did.
+    uint256 internal transient _lrPositionId;
+    address internal transient _lrOwner;
+    uint256 internal transient _lrDebtRepaid;
+    bool internal transient _lrFullyLiquidated;   // collateral exhausted → CDP closes the position
+    bool internal transient _lrValid;             // the engine ran and stashed a result this call
+    // Timer-only / SavedByDelay: the engine armed (or cleared) the delay
+    // timer and touched NOTHING — the CDP must neither settle nor fall
+    // back to the legacy full close. Before this flag, `valid == false`
+    // was overloaded to mean both "legacy engine → full-close" and
+    // "timer-only → don't touch", and the CDP's fallback full-closed
+    // positions inside the delay band (sensory D-run 2026-08-14; latent
+    // while D1 kept the band empty).
+    bool internal transient _lrTimerOnly;
+
+    /// @dev The two `remaining*` arrays are pushed in lockstep and always have
+    ///      the SAME length, so one transient length serves both. `transient` is
+    ///      value-types-only in solc 0.8.28, so the elements keep a manual
+    ///      transient layout at `_LR_{DENOM,AMOUNT}_BASE + i` — the same pattern
+    ///      `LqProfileRegistry` uses for its draw session.
+    uint256 internal transient _lrRemLen;
+
+    /// @dev Keccak-derived so they are disjoint from the compiler-assigned
+    ///      transient slots (0,1,2,…) of the seven variables above, and from
+    ///      `ReentrancyGuardTransient`'s own keccak-derived guard slot.
+    uint256 private constant _LR_DENOM_BASE =
+        uint256(keccak256("membrane.LiquidationEngine.lastResult.denoms"));
+    uint256 private constant _LR_AMOUNT_BASE =
+        uint256(keccak256("membrane.LiquidationEngine.lastResult.amounts"));
+
+    /// @dev Element read of a manual transient array. Every index read is
+    ///      provably in range (`lastLiquidationResult` iterates `i < _lrRemLen`),
+    ///      so the absence of solc's array bounds check is not observable.
+    function _lrGet(uint256 base, uint256 i) private view returns (uint256 v) {
+        assembly ("memory-safe") {
+            v := tload(add(base, i))
+        }
     }
 
-    LiquidationResult internal _lastResult;
+    /// @dev Element write of a manual transient array. Indices are in range for
+    ///      the same reason (`_stashLiquidationResult` writes `i < _lrRemLen`,
+    ///      the length it sets on the same pass).
+    function _lrSet(uint256 base, uint256 i, uint256 v) private {
+        assembly ("memory-safe") {
+            tstore(add(base, i), v)
+        }
+    }
 
     /// @notice qnt:92-95 LiquidationTimer. Persistent across calls (delay
     ///         window).
@@ -989,8 +1030,10 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
 
         // F1: invalidate any prior stashed result up front. Only a completed
         // cascade re-validates it; early-exit paths leave it invalid so CDP
-        // does not mis-settle on a timer-only call.
-        _lastResult.valid = false;
+        // does not mis-settle on a timer-only call. In a batch this also clears
+        // the PREVIOUS position's result from transient storage, so a cascade
+        // that reverts to an early exit can never leave a stale `valid`.
+        _lrValid = false;
 
         // Build the propagation; threads through every step in memory.
         LiquidationPropagation memory p;
@@ -1019,14 +1062,16 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             // hitting its legacy full-close fallback. Deliberately does NOT
             // stamp `lastLiquidationTimestampForAsset` (see SC-5 note in
             // `_stashLiquidationResult`: timer-only stamping is grief-able).
-            _lastResult.positionId = p.positionId;
-            _lastResult.owner = p.positionOwner;
-            _lastResult.debtRepaid = 0;
-            _lastResult.fullyLiquidated = false;
-            _lastResult.timerOnly = true;
-            _lastResult.valid = true;
-            delete _lastResult.remainingDenoms;
-            delete _lastResult.remainingAmounts;
+            _lrPositionId = p.positionId;
+            _lrOwner = p.positionOwner;
+            _lrDebtRepaid = 0;
+            _lrFullyLiquidated = false;
+            _lrTimerOnly = true;
+            _lrValid = true;
+            // 1:1 with the two `delete`s this replaced: the reader only walks
+            // `i < _lrRemLen`, so zeroing the length hides any elements an
+            // earlier liquidation in this same transaction left behind.
+            _lrRemLen = 0;
             _step8_badDebtCheck(p);
             return;
         }
@@ -1048,12 +1093,12 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         debited down to), the actual debt repaid, and whether the
     ///         position is fully liquidated (collateral exhausted).
     function _stashLiquidationResult(LiquidationPropagation memory p) internal {
-        _lastResult.positionId = p.positionId;
-        _lastResult.owner = p.positionOwner;
-        _lastResult.debtRepaid = p.totalRepaid;
-        _lastResult.fullyLiquidated = _collateralValueTotal(p) <= _residualDustValue;
-        _lastResult.timerOnly = false;
-        _lastResult.valid = true;
+        _lrPositionId = p.positionId;
+        _lrOwner = p.positionOwner;
+        _lrDebtRepaid = p.totalRepaid;
+        _lrFullyLiquidated = _collateralValueTotal(p) <= _residualDustValue;
+        _lrTimerOnly = false;
+        _lrValid = true;
 
         // [STEP 0: SC-5 — stamp the per-denom liquidation clock for LTVP-M-02.]
         // WHY HERE: `_stashLiquidationResult` is called from exactly ONE place —
@@ -1071,7 +1116,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // sell-wall cascade actually settled against `p.collateralAssets`, i.e.
         // collateral was genuinely seized — the exact event whose bad debt the
         // Disco lockout exists to make depositors absorb. It is deliberately
-        // the same instant as `_lastResult.valid = true`: "a real liquidation
+        // the same instant as `_lrValid = true`: "a real liquidation
         // happened this call" is precisely the lockout's trigger condition.
         // NOTE: iterate `p.collateralAssets` (the position's FULL original denom
         // set), not the surviving `remainingDenoms` below — a denom drained to
@@ -1083,15 +1128,24 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         emit AssetLiquidationStamped(p.positionId, block.timestamp);
         // [/STEP 0]
 
-        delete _lastResult.remainingDenoms;
-        delete _lastResult.remainingAmounts;
+        // Rebuild the two remaining-collateral arrays. The old code did
+        // `delete` + `push`; the transient form writes the elements and then
+        // publishes the new length, which is indistinguishable to every reader
+        // (the only reader walks `i < _lrRemLen`, and nothing external can run
+        // between the element writes and the length write — this function makes
+        // no external call after `_collateralValueTotal`, and `liquidate` is
+        // `nonReentrant`). A shorter result therefore hides the tail an earlier
+        // liquidation in the same transaction left, exactly as `delete` did.
         uint256 n = p.collateralAssets.length;
+        uint256 m = 0;
         for (uint256 i = 0; i < n; i++) {
             if (p.collateralAmounts[i] > 0) {
-                _lastResult.remainingDenoms.push(p.collateralAssets[i]);
-                _lastResult.remainingAmounts.push(p.collateralAmounts[i]);
+                _lrSet(_LR_DENOM_BASE, m, uint256(p.collateralAssets[i]));
+                _lrSet(_LR_AMOUNT_BASE, m, p.collateralAmounts[i]);
+                unchecked { ++m; }
             }
         }
+        _lrRemLen = m;
     }
 
     /// @notice F1 — the most recent liquidation's settlement result, read by CDP
@@ -1101,6 +1155,10 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     /// @dev    Legacy 7-tuple consumers abi-decode-fail on the widened tuple
     ///         and land in the CDP's `catch` → legacy fallback, which is the
     ///         designed compatibility lane for legacy/mock engines.
+    /// @dev    PROPOSAL D3 (gas): backed by TRANSIENT storage. Signature and
+    ///         in-transaction values are unchanged; called in a LATER
+    ///         transaction it returns the empty tuple (`valid == false`) rather
+    ///         than the previous liquidation's record.
     function lastLiquidationResult()
         external
         view
@@ -1115,16 +1173,22 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             uint256[] memory remainingAmounts
         )
     {
-        LiquidationResult storage r = _lastResult;
+        uint256 n = _lrRemLen;
+        remainingDenoms = new bytes32[](n);
+        remainingAmounts = new uint256[](n);
+        for (uint256 i = 0; i < n; i++) {
+            remainingDenoms[i] = bytes32(_lrGet(_LR_DENOM_BASE, i));
+            remainingAmounts[i] = _lrGet(_LR_AMOUNT_BASE, i);
+        }
         return (
-            r.positionId,
-            r.owner,
-            r.debtRepaid,
-            r.fullyLiquidated,
-            r.valid,
-            r.timerOnly,
-            r.remainingDenoms,
-            r.remainingAmounts
+            _lrPositionId,
+            _lrOwner,
+            _lrDebtRepaid,
+            _lrFullyLiquidated,
+            _lrValid,
+            _lrTimerOnly,
+            remainingDenoms,
+            remainingAmounts
         );
     }
 

@@ -200,7 +200,12 @@ contract MembraneLiquidateGasTest is RealWiringFixture, GasAttribution {
     ///      twin scenario. `_zeroProtocolLiqFee` re-reads both fields
     ///      afterwards, so a layout drift fails loudly instead of silently
     ///      measuring the wrong thing.
-    uint256 internal constant ENGINE_FEE_EXTRACTOR_LIQFEE_SLOT = 16;
+    ///      PROPOSAL D3 moved this 16 -> 10: moving `_lastResult` (6 slots,
+    ///      declared ahead of every engine pointer) into transient storage
+    ///      shifts every later engine slot down by six. The two `require`s in
+    ///      `_zeroProtocolLiqFee` make a wrong index a loud failure, not a
+    ///      silently mis-measured scenario.
+    uint256 internal constant ENGINE_FEE_EXTRACTOR_LIQFEE_SLOT = 10;
 
     /// @dev `LiquidationEngine.sol:584` / `:583` — the two fee events emitted by
     ///      the SAME per-asset loop (`:1590` guards the protocol leg on
