@@ -21,8 +21,10 @@ contract VenueRecall_FailureTest is Stream4LEFixture {
         view_.pushVenue(1, address(bad), 1000e18);
         _stageSolventCollateral();
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        // N12: LiquidationEngine.liquidate is Cdp-only; prank as the wired
+        // positionView and forward the original caller as the keeper.
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.failHistoryLength(), 1, "venue marked failed");
         (, address banned) = view_.failHistory(0);
@@ -38,8 +40,8 @@ contract VenueRecall_FailureTest is Stream4LEFixture {
         view_.pushVenue(1, address(bad), 1000e18);
         _stageSolventCollateral();
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.failHistoryLength(), 1);
         assertEq(view_.recallHistoryLength(), 0);
@@ -53,8 +55,8 @@ contract VenueRecall_FailureTest is Stream4LEFixture {
         view_.pushVenue(1, address(silent), 1000e18);
         _stageSolventCollateral();
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.failHistoryLength(), 1, "silent failure banned");
         assertEq(view_.recallHistoryLength(), 0);
@@ -66,8 +68,8 @@ contract VenueRecall_FailureTest is Stream4LEFixture {
         view_.pushVenue(1, address(empty), 1000e18);
         _stageSolventCollateral();
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.failHistoryLength(), 0, "empty venue is legitimate, not failure");
         assertEq(view_.recallHistoryLength(), 0);
@@ -88,8 +90,8 @@ contract VenueRecall_FailureTest is Stream4LEFixture {
         view_.pushVenue(1, address(good), 500e18);
         _stageSolventCollateral();
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.failHistoryLength(), 1, "bad venue marked failed");
         assertEq(view_.recallHistoryLength(), 1, "good venue paid");

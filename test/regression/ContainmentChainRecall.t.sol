@@ -315,9 +315,11 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         uint256 trackedBefore = registry.trackedAum(address(cv));
         uint256 routedBefore = curatorAllocator.principalOf(ALICE, address(cv));
 
-        vm.prank(KEEPER);
+        // N12: LiquidationEngine.liquidate is Cdp-only; prank as the real Cdp
+        // (positionView) and forward the original caller as the keeper.
+        vm.prank(address(cdp));
         uint256 gasBefore = gasleft();
-        engine.liquidate(pid, ALICE);
+        engine.liquidate(pid, ALICE, KEEPER);
         emit log_named_uint("cold routed CuratorVault liquidation gas", gasBefore - gasleft());
 
         // The DeploymentVault's own position shrank — the recall traversed
@@ -393,9 +395,9 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         uint256 aumBefore = registry.trackedAum(address(cv));
         (uint256 debtBefore,,) = cdp.positionDebt(pid, ALICE);
 
-        vm.prank(KEEPER);
+        vm.prank(address(cdp));
         uint256 gasBefore = gasleft();
-        engine.liquidate(pid, ALICE);
+        engine.liquidate(pid, ALICE, KEEPER);
         emit log_named_uint("buffer-tail liquidation gas", gasBefore - gasleft());
 
         (uint256 debtAfter,,) = cdp.positionDebt(pid, ALICE);

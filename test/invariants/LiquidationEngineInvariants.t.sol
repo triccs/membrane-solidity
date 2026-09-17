@@ -149,8 +149,13 @@ contract LiquidationEngineHandler is Test {
         view_.setShape(td, currentLtv, maxLtv, sellWall);
 
         positionId = bound(positionId, 1, 100);
-        vm.prank(_actor(actorSeed));
-        try engine.liquidate(positionId, _posOwner(ownerSeed)) {} catch {}
+        // N12: LiquidationEngine.liquidate is Cdp-only; prank as the wired
+        // positionView (MirrorView stands in for Cdp) and forward the
+        // fuzzed actor as the keeper. Pranking as the actor here would make
+        // every fuzzed call revert into the catch, silently vacuous-ing
+        // every invariant this handler drives.
+        vm.prank(address(view_));
+        try engine.liquidate(positionId, _posOwner(ownerSeed), _actor(actorSeed)) {} catch {}
     }
 
     function tick(uint256 jumpSeconds) external {
