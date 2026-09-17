@@ -178,6 +178,30 @@ contract MembraneLiquidateGasTest is RealWiringFixture, GasAttribution {
     ///      it with `address(0)`, so the production wiring is restored by slot
     ///      write. Slot index from `forge inspect Collateral storageLayout`.
     uint256 internal constant COLLATERAL_DISCO_ORACLE_SLOT = 7;
+    /// @dev `{feeExtractor (offset 0, 20 B) | _liqFee (offset 20, 12 B)}`
+    ///      (LiquidationEngine.sol:424-441). Slot index from
+    ///      `forge inspect LiquidationEngine storageLayout`.
+    ///
+    ///      The engine's protocol `liqFee` has NO plain setter — it is one of
+    ///      the three timelocked fields
+    ///      (`AccessControl.requestConfigChange` :229 →`executeConfigChange`
+    ///      :258 → `LiquidationEngine._applyConfigChange` :814), so changing it
+    ///      through its own API would need `skip(14 days)` and shift the whole
+    ///      accrual timeline; and a freshly-constructed fee-0 engine could not
+    ///      be reached at all, because `Cdp.initialize` pins the engine pointer
+    ///      one-shot (Cdp.sol:1008) and the fixture already spent it
+    ///      (RealWiringFixture.sol:305). Zeroing the packed field in place is
+    ///      therefore the only way to hold every OTHER input identical to the
+    ///      twin scenario. `_zeroProtocolLiqFee` re-reads both fields
+    ///      afterwards, so a layout drift fails loudly instead of silently
+    ///      measuring the wrong thing.
+    uint256 internal constant ENGINE_FEE_EXTRACTOR_LIQFEE_SLOT = 16;
+
+    /// @dev `LiquidationEngine.sol:584` / `:583` — the two fee events emitted by
+    ///      the SAME per-asset loop (`:1590` guards the protocol leg on
+    ///      `protoAmt > 0`).
+    bytes32 private constant SIG_PROTOCOL_FEE_PAID = keccak256("ProtocolFeePaid(uint256,address,bytes32,uint256)");
+    bytes32 private constant SIG_CALLER_FEE_PAID = keccak256("CallerFeePaid(uint256,address,bytes32,uint256)");
 
     LiqQueue internal queue;
     LiquidationEscrow internal escrowC;
@@ -911,6 +935,94 @@ contract MembraneLiquidateGasTest is RealWiringFixture, GasAttribution {
 
         assertLt(cdp.positionDebt(pid), debtBefore, "S1r slots: debt repaid");
         assertGt(cdp.positionDebt(pid), 0, "S1r slots: true partial");
+    }
+
+    // =================================================================
+    // fee0 — the owner-ruled production shape: protocol liquidation fee 0
+    // =================================================================
+    //
+    // The owner ruled the protocol liquidation fee is 0 in production (the
+    // deploy scripts set `LIQ_FEE = 0`), and the engine already skips the
+    // protocol leg when the amount is 0 (`LiquidationEngine.sol:1590`
+    // `if (protoAmt > 0)`). These two scenarios price that shape.
+    //
+    // They are the fee-0 twins of `S2_bandBreach_steady` and
+    // `S1r_bandBreach_registryWired_steady`: IDENTICAL setup, identical bids,
+    // identical position, identical warm/cold state — the fee is zeroed as the
+    // very LAST setup step, AFTER `_prime()`, so everything the twin warms is
+    // warmed here too and the ONLY difference is inside the measured call.
+
+    /// @dev Zero the engine's protocol `liqFee` in place, preserving the
+    ///      `feeExtractor` that shares its slot. See
+    ///      `ENGINE_FEE_EXTRACTOR_LIQFEE_SLOT` for why this is a slot write and
+    ///      not a setter call.
+    function _zeroProtocolLiqFee() internal {
+        address ext = address(engine.feeExtractor());
+        require(ext != address(0), "fee0: call after _wireEngine");
+        require(engine.liqFee() != 0, "fee0: fee already 0, scenario is not a twin");
+
+        bytes32 slot = bytes32(ENGINE_FEE_EXTRACTOR_LIQFEE_SLOT);
+        uint256 w = uint256(vm.load(address(engine), slot));
+        // Keep the low 160 bits (`feeExtractor`), clear the high 96 (`_liqFee`).
+        vm.store(address(engine), slot, bytes32(w & uint256(type(uint160).max)));
+
+        require(engine.liqFee() == 0, "fee0: liqFee slot write failed (layout drift?)");
+        require(address(engine.feeExtractor()) == ext, "fee0: slot write clobbered feeExtractor");
+    }
+
+    function _setupS2steadyFee0() internal returns (uint256 pid) {
+        pid = _setupS2steady();
+        _zeroProtocolLiqFee();
+    }
+
+    function _setupS1rSteadyFee0() internal returns (uint256 pid) {
+        pid = _setupS1rSteady();
+        _zeroProtocolLiqFee();
+    }
+
+    /// @dev With `liqFee == 0` the protocol leg is skipped for every asset, so
+    ///      `ProtocolFeePaid` must be absent — while `CallerFeePaid` must still
+    ///      fire, because the keeper rate carries the gas stipend independently
+    ///      of the protocol rate (`LiquidationEngine.sol:1559-1563`).
+    function _assertFee0Events() internal {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bool keeperPaid;
+        for (uint256 i = 0; i < logs.length; ++i) {
+            if (logs[i].topics.length == 0) continue;
+            bytes32 sig = logs[i].topics[0];
+            assertTrue(sig != SIG_PROTOCOL_FEE_PAID, "fee0: ProtocolFeePaid must not be emitted");
+            if (sig == SIG_CALLER_FEE_PAID) keeperPaid = true;
+        }
+        assertTrue(keeperPaid, "fee0: the keeper fee is still paid");
+    }
+
+    function test_S2_bandBreach_steady_fee0() public {
+        uint256 pid = _setupS2steadyFee0();
+        uint256 debtBefore = cdp.positionDebt(pid);
+
+        vm.recordLogs();
+        vm.prank(KEEPER);
+        cdp.liquidate(pid, ALICE);
+        _snap("S2_bandBreach_steady_fee0");
+
+        _assertFee0Events();
+        assertLt(cdp.positionDebt(pid), debtBefore, "S2 fee0: debt repaid");
+        assertGt(cdp.positionDebt(pid), 0, "S2 fee0: true partial");
+        assertFalse(engine.isTimerActive(pid, ALICE), "S2 fee0: breach path arms no timer");
+    }
+
+    function test_S1r_bandBreach_registryWired_steady_fee0() public {
+        uint256 pid = _setupS1rSteadyFee0();
+        uint256 debtBefore = cdp.positionDebt(pid);
+
+        vm.recordLogs();
+        vm.prank(KEEPER);
+        cdp.liquidate(pid, ALICE);
+        _snap("S1r_bandBreach_registryWired_steady_fee0");
+
+        _assertFee0Events();
+        assertLt(cdp.positionDebt(pid), debtBefore, "S1r fee0: debt repaid");
+        assertGt(cdp.positionDebt(pid), 0, "S1r fee0: true partial");
     }
 
     // =================================================================
