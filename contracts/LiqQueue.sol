@@ -1151,10 +1151,11 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     // =================================================================
 
     /// @notice Owner-only (qnt:333). `maxPremium`/`bidThreshold` are
-    ///         optionals via the `*Set` flag pattern. Setting a new
-    ///         `maxPremium` does NOT auto-grow slot storage — slots
-    ///         beyond the previous max are zero-valued, with
-    ///         `productSnapshot` initialised lazily on first touch.
+    ///         optionals via the `*Set` flag pattern. Growing `maxPremium`
+    ///         eagerly initialises every tier in `(oldMax, newMax]` that has
+    ///         never been initialised (`productSnapshot == 0`); a tier that a
+    ///         previous shrink left outside the window keeps its bids and its
+    ///         drawn-down state and is left untouched when it re-enters.
     function updateQueue(
         bytes32 bidFor,
         bool maxPremiumSet,
@@ -1171,9 +1172,42 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
             }
             // Initialise any newly-exposed slots so `productSnapshot > 0`
             // (LQ.inv_product_snapshot_positive) holds without a lazy hop.
+            //
+            // VIRGINITY GUARD: a tier in `(oldMax, newMax]` is NOT necessarily
+            // new. `updateQueue` never touches the slot arrays, so a SHRINK
+            // leaves the tiers above the window holding their `bids[]`, their
+            // `totalBidAmount` AND their drawn-down `productSnapshot`; a later
+            // GROW walks straight back over them. Re-initialising `P` to 1.0
+            // there while the bids keep an older `b.productSnapshot` makes
+            // `_calculateRemainingBid` (`mulDiv(b.amount, s.P, b.P)`)
+            // materialise MORE principal than the tier escrows — Σ live bids
+            // > `s.totalBidAmount`, which breaks
+            // `invariant_total_bid_amount_matches_active_sum` and lets a
+            // bidder retract more CDT than the tier holds (or, on the tier's
+            // last bid, underflow-brick the retract).
+            //
+            // `productSnapshot == 0` is the exact virginity test. The field is
+            // written in only four places and NONE of them can produce 0 on a
+            // live tier: `addQueue` and this loop set
+            // DECIMAL_FRACTIONAL, `_drainSlot` RESETS to
+            // DECIMAL_FRACTIONAL (never 0), and `_partialDraw`
+            // sets DECIMAL_FRACTIONAL on the pool-emptied branch and otherwise
+            // clamps the scale-bumped product at 1 rather than letting it
+            // floor to 0. So `P == 0` <=> the slot has never been initialised,
+            // and the guard preserves `LQ.inv_product_snapshot_positive` for
+            // every genuinely new tier.
+            //
+            // `liqPremium` and `lastTotal` are deliberately left alone on a
+            // live tier too. `liqPremium` is a pure function of `p`, so
+            // skipping the write is value-identical; `lastTotal` is a
+            // write-only port-parity field (neither is read anywhere in this
+            // contract), so neither can change behaviour — but keeping them
+            // inside the single guard keeps "initialise" meaning exactly
+            // "first initialisation".
             if (maxPremium_ > q.maxPremium) {
                 for (uint256 p = q.maxPremium + 1; p <= maxPremium_; ++p) {
                     PremiumSlot storage s = slots[bidFor][p];
+                    if (s.productSnapshot != 0) continue; // live tier — leave it alone
                     s.productSnapshot = MembraneConstants.DECIMAL_FRACTIONAL;
                     s.liqPremium = p * 1e16;
                     s.lastTotal = uint64(block.timestamp);
