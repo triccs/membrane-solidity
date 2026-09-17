@@ -402,6 +402,17 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     /// @notice qnt:50 — the address of the on-chain LiqQueue. Settable.
     ILiqQueueLiquidate public liqQueue;
 
+    /// @notice F1 residual-collateral dust threshold (credit-VALUE units) — the
+    ///         backing store for the `residualDustValue()` getter.
+    /// @dev    PROPOSAL D14 (gas): declared here so it PACKS into `liqQueue`'s
+    ///         slot (address 20 B + uint96 12 B = 32 B). Unlike the shipped
+    ///         `_liqFee` pack, this one is NOT free: the field had no ceiling,
+    ///         so `setResidualDustValue` gains an explicit
+    ///         `ConfigValueAboveCap` bound at `type(uint96).max`. Without that
+    ///         bound the narrowing would silently truncate an admin value,
+    ///         which is why it was skipped in the behaviour-neutral lane.
+    uint96 internal _residualDustValue;
+
     /// @notice qnt:52 — the optional debt-auction starter (MBRN sale).
     ///         Settable. Default address(0) ⇒ skip.
     IDebtAuctionStarter public debtAuction;
@@ -417,6 +428,13 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     /// @notice Per-position view data provider. Settable. Default
     ///         address(0) ⇒ all reads return zero (test mode).
     ILiquidationPositionView public positionView;
+
+    /// @notice Engine mirror of the CDP `debt_minimum` (credit-VALUE units) —
+    ///         the backing store for the `liqDebtMinimum()` getter.
+    /// @dev    PROPOSAL D14 (gas): packs into `positionView`'s slot; bounded at
+    ///         `type(uint96).max` by `setLiqDebtMinimum`. See
+    ///         `_residualDustValue` for why the bound is required.
+    uint96 internal _liqDebtMinimum;
 
     /// @notice REMEDIATION (LE-D-01 / LE-D-03): per-collateral-asset ERC20
     ///         + the org that owns "release this collateral" semantics.
@@ -463,27 +481,18 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         this at the RevenueDistributor.
     address public protocolFeeRecipient;
 
-    /// @notice Engine mirror of the CDP `debt_minimum` config, in credit-VALUE
-    ///         units (DECIMAL_FRACTIONAL-scaled), used by `_getRepayQuantities`
-    ///         to floor the partial-liquidation repay target (Rust
-    ///         `cdp/src/liquidations.rs:485-499`). When 0 the floor branch is a
-    ///         no-op and the engine repays exactly the computed partial amount.
-    ///         Set via `setLiqDebtMinimum` to match `Cdp.debtMinimum`.
-    uint256 public liqDebtMinimum;
-
-    /// @notice F1 residual-collateral dust threshold (credit-VALUE units). After
-    ///         the cascade, if the position's REMAINING collateral value is at or
-    ///         below this, the position is treated as fully liquidated: it closes
-    ///         and any still-uncovered debt becomes bad debt. Wires the "< $1
-    ///         residual" threshold the cascade previously left as a TODO. 0 =
-    ///         exact ("exhausted" only when literally nothing remains).
-    uint256 public residualDustValue;
+    /// @notice qnt:56 liquidation_delay — the backing store for the
+    ///         `liquidationDelay()` getter.
+    /// @dev    PROPOSAL D14 (gas): packs into `protocolFeeRecipient`'s slot
+    ///         (address 20 B + uint64 8 B). Bounded at `type(uint64).max` on
+    ///         BOTH write paths (constructor and
+    ///         `_applyConfigChange("le.liquidation_delay")`); the existing
+    ///         `> 0` floor is unchanged. `type(uint64).max` seconds is about
+    ///         5.8e11 years.
+    uint64 internal _liquidationDelay;
 
     /// @notice qnt:55 credit_denom (None encoded as bytes32(0)).
     bytes32 public creditDenom;
-
-    /// @notice qnt:56 liquidation_delay.
-    uint256 public liquidationDelay;
 
     /// @notice qnt:111 liquidation_timers[(owner, positionId)] -> timer.
     mapping(bytes32 => LiquidationTimer) internal _timers;
@@ -543,6 +552,13 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     error PositionNotRecovered();
     error InvalidPositionView();
     error UnknownConfigField(bytes32 fieldId);
+    /// @notice PROPOSAL D14: an admin config value exceeded the ceiling of the
+    ///         packed type that stores it. Thrown by `setLiqDebtMinimum` and
+    ///         `setResidualDustValue` (`type(uint96).max`) and by both
+    ///         `liquidationDelay` write paths (`type(uint64).max`). These
+    ///         ceilings are NEW — before D14 the three fields had no upper
+    ///         bound at all.
+    error ConfigValueAboveCap(uint256 value, uint256 cap);
     // PROPOSAL D1 (gas): `StatOutOfBounds(uint256,uint256)` removed — its only
     // thrower was `statAt`, which is gone with the ring buffer.
     /// @notice REMEDIATION (Finding #8 / LE-D-10): zero credit price with
@@ -623,15 +639,50 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         _initAccessControl(owner_, governance_);
         if (liqFee_ > MAX_LIQ_FEE_LE) revert LiqFeeAboveCap(liqFee_, MAX_LIQ_FEE_LE);
         if (liquidationDelay_ == 0) revert LiquidationDelayZero();
+        // PROPOSAL D14: new upper bound so the packed uint64 cannot truncate.
+        if (liquidationDelay_ > type(uint64).max) {
+            revert ConfigValueAboveCap(liquidationDelay_, type(uint64).max);
+        }
         _liqFee = uint96(liqFee_); // cap-checked above; MAX_LIQ_FEE_LE << 2^96
-        liquidationDelay = liquidationDelay_;
+        _liquidationDelay = uint64(liquidationDelay_); // cap-checked above
         creditDenom = creditDenom_;
         // F1 deploy defaults — applied at instantiation so the deployer need not
         // call the setters. Governance can still change them later via
         // `setResidualDustValue` / `setLiqDebtMinimum`. Keep `liqDebtMinimum` in
         // step with the CDP's `debtMinimum` (see MembraneDeploymentDefaults).
-        residualDustValue = MembraneDeploymentDefaults.RESIDUAL_DUST_VALUE;
-        liqDebtMinimum = MembraneDeploymentDefaults.DEBT_MINIMUM;
+        // Both constants are code-fixed and far below `type(uint96).max`
+        // (1e18 and 100e18 against 7.9e28), so no runtime check is needed here.
+        _residualDustValue = uint96(MembraneDeploymentDefaults.RESIDUAL_DUST_VALUE);
+        _liqDebtMinimum = uint96(MembraneDeploymentDefaults.DEBT_MINIMUM);
+    }
+
+    /// @notice Engine mirror of the CDP `debt_minimum` config, in credit-VALUE
+    ///         units (DECIMAL_FRACTIONAL-scaled), used by `_getRepayQuantities`
+    ///         to floor the partial-liquidation repay target (Rust
+    ///         `cdp/src/liquidations.rs:485-499`). When 0 the floor branch is a
+    ///         no-op and the engine repays exactly the computed partial amount.
+    ///         Set via `setLiqDebtMinimum` to match `Cdp.debtMinimum`.
+    /// @dev    PROPOSAL D14: ABI-identical stand-in for the auto-getter that
+    ///         `uint256 public liqDebtMinimum` generated — same name, same
+    ///         `uint256` return, same `view` mutability.
+    function liqDebtMinimum() external view returns (uint256) {
+        return _liqDebtMinimum;
+    }
+
+    /// @notice F1 residual-collateral dust threshold (credit-VALUE units). After
+    ///         the cascade, if the position's REMAINING collateral value is at or
+    ///         below this, the position is treated as fully liquidated: it closes
+    ///         and any still-uncovered debt becomes bad debt. 0 = exact
+    ///         ("exhausted" only when literally nothing remains).
+    /// @dev    PROPOSAL D14: ABI-identical stand-in for the auto-getter.
+    function residualDustValue() external view returns (uint256) {
+        return _residualDustValue;
+    }
+
+    /// @notice qnt:56 liquidation_delay.
+    /// @dev    PROPOSAL D14: ABI-identical stand-in for the auto-getter.
+    function liquidationDelay() external view returns (uint256) {
+        return _liquidationDelay;
     }
 
     /// @notice qnt:54 liq_fee.
@@ -736,9 +787,14 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         with `Cdp.debtMinimum`. 0 disables the floor (repay exact partial).
     /// @dev    Owner-only config; non-timelocked like the other per-asset wiring
     ///         setters. Part of partial-liquidation parity (F1).
+    /// @dev    PROPOSAL D14: NEW upper bound at `type(uint96).max` (~7.9e28, i.e.
+    ///         ~79 billion at 18 dp). Before D14 this setter accepted any
+    ///         `uint256`; it now reverts `ConfigValueAboveCap` above the bound
+    ///         so the packed `uint96` store cannot silently truncate.
     function setLiqDebtMinimum(uint256 value) external onlyOwner {
-        uint256 prev = liqDebtMinimum;
-        liqDebtMinimum = value;
+        if (value > type(uint96).max) revert ConfigValueAboveCap(value, type(uint96).max);
+        uint256 prev = _liqDebtMinimum;
+        _liqDebtMinimum = uint96(value); // cap-checked above
         emit LiqDebtMinimumUpdated(prev, value);
     }
 
@@ -823,9 +879,12 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     /// @notice Set the residual-collateral dust threshold (credit-VALUE units)
     ///         used to decide, post-cascade, whether a position is fully
     ///         liquidated. 0 = exact.
+    /// @dev    PROPOSAL D14: NEW upper bound at `type(uint96).max`, same
+    ///         reasoning as `setLiqDebtMinimum`.
     function setResidualDustValue(uint256 value) external onlyOwner {
-        uint256 prev = residualDustValue;
-        residualDustValue = value;
+        if (value > type(uint96).max) revert ConfigValueAboveCap(value, type(uint96).max);
+        uint256 prev = _residualDustValue;
+        _residualDustValue = uint96(value); // cap-checked above
         emit ResidualDustValueUpdated(prev, value);
     }
 
@@ -848,8 +907,10 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         } else if (fieldId == bytes32("le.liquidation_delay")) {
             uint256 v = abi.decode(newValue, (uint256));
             if (v == 0) revert LiquidationDelayZero();
-            uint256 prev = liquidationDelay;
-            liquidationDelay = v;
+            // PROPOSAL D14: new upper bound so the packed uint64 cannot truncate.
+            if (v > type(uint64).max) revert ConfigValueAboveCap(v, type(uint64).max);
+            uint256 prev = _liquidationDelay;
+            _liquidationDelay = uint64(v); // cap-checked above
             emit LiquidationDelayUpdated(prev, v);
         } else if (fieldId == bytes32("le.credit_denom")) {
             bytes32 v = abi.decode(newValue, (bytes32));
@@ -870,7 +931,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     function isTimerActive(uint256 positionId, address owner_) external view returns (bool) {
         LiquidationTimer memory t = _timers[_timerKey(owner_, positionId)];
         if (!t.active) return false;
-        return block.timestamp < uint256(t.startTime) + liquidationDelay;
+        return block.timestamp < uint256(t.startTime) + _liquidationDelay;
     }
 
     // PROPOSAL D1 (gas): `statsLength()` and `statAt(uint256)` are GONE with
@@ -990,7 +1051,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         _lastResult.positionId = p.positionId;
         _lastResult.owner = p.positionOwner;
         _lastResult.debtRepaid = p.totalRepaid;
-        _lastResult.fullyLiquidated = _collateralValueTotal(p) <= residualDustValue;
+        _lastResult.fullyLiquidated = _collateralValueTotal(p) <= _residualDustValue;
         _lastResult.timerOnly = false;
         _lastResult.valid = true;
 
@@ -1364,13 +1425,13 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // episode is acted on within [delay, 2*delay); past that, clear and
         // reclassify fresh (in-band -> TimerStarted restart; above the
         // window -> Immediate, so deep breaches gain no delay).
-        if (hasTimer && block.timestamp >= uint256(t.startTime) + 2 * liquidationDelay) {
+        if (hasTimer && block.timestamp >= uint256(t.startTime) + 2 * uint256(_liquidationDelay)) {
             delete _timers[key];
             emit LiquidationTimerCleared(p.positionId, p.positionOwner);
             hasTimer = false;
         }
-        bool timerExpired = hasTimer && block.timestamp >= uint256(t.startTime) + liquidationDelay;
-        bool timerActive_ = hasTimer && block.timestamp < uint256(t.startTime) + liquidationDelay;
+        bool timerExpired = hasTimer && block.timestamp >= uint256(t.startTime) + _liquidationDelay;
+        bool timerActive_ = hasTimer && block.timestamp < uint256(t.startTime) + _liquidationDelay;
         if (hasTimer) {
             p.timerStartedAt = t.startTime;
             p.timerStartedAtSet = true;
@@ -2088,7 +2149,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         //   dry without clearing the target.
         // - collateral remains: a successful partial; the residual debt stays on
         //   the still-open position and is NOT bad debt.
-        bool collateralExhausted = _collateralValueTotal(p) <= residualDustValue;
+        bool collateralExhausted = _collateralValueTotal(p) <= _residualDustValue;
         uint256 badDebt = (collateralExhausted && p.totalDebt > p.totalRepaid)
             ? (p.totalDebt - p.totalRepaid)
             : 0;
@@ -2172,7 +2233,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         //   dry without clearing the target.
         // - collateral remains: a successful partial; the residual debt stays on
         //   the still-open position and is NOT bad debt.
-        bool collateralExhausted = _collateralValueTotal(p) <= residualDustValue;
+        bool collateralExhausted = _collateralValueTotal(p) <= _residualDustValue;
         uint256 badDebt = (collateralExhausted && p.totalDebt > p.totalRepaid)
             ? (p.totalDebt - p.totalRepaid)
             : 0;
@@ -2435,7 +2496,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // at least CHUNK_GAS_MULT × the current gas stipend so its fixed cost
         // stays <= ~2% of its size. In gas crises this scales chunks up
         // instead of letting the auction starve (2026-08-12 study).
-        uint256 dMin = liqDebtMinimum;
+        uint256 dMin = _liqDebtMinimum;
         uint256 gasFloor = _gasStipendValue() * CHUNK_GAS_MULT;
         if (gasFloor > dMin) dMin = gasFloor;
         if (dMin != 0 && repayValue < dMin) {

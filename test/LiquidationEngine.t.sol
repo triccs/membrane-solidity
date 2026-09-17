@@ -472,6 +472,24 @@ contract LiquidationEngineTest is Test {
         assertEq(e.liquidationDelay(), 1);
     }
 
+    /// @notice PROPOSAL D14 — `liquidationDelay` is stored packed as a `uint64`,
+    ///         so the constructor gains an upper bound it never had. Above the
+    ///         bound it must REVERT, not truncate.
+    function test_Constructor_RejectsDelayAboveUint64Cap() public {
+        uint256 over = uint256(type(uint64).max) + 1;
+        vm.expectRevert(
+            abi.encodeWithSelector(LiquidationEngine.ConfigValueAboveCap.selector, over, uint256(type(uint64).max))
+        );
+        new LiquidationEngine(OWNER, GOV, FIVE_PCT, over, CDT);
+    }
+
+    /// @notice PROPOSAL D14 — the boundary value is still ACCEPTED and reads
+    ///         back exactly, i.e. the narrowing does not truncate at the edge.
+    function test_Constructor_AcceptsDelayAtUint64Cap() public {
+        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, FIVE_PCT, uint256(type(uint64).max), CDT);
+        assertEq(e.liquidationDelay(), uint256(type(uint64).max));
+    }
+
     // -----------------------------------------------------------------
     // Setters
     // -----------------------------------------------------------------
@@ -560,6 +578,67 @@ contract LiquidationEngineTest is Test {
         vm.warp(block.timestamp + MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
         vm.expectRevert(LiquidationEngine.LiquidationDelayZero.selector);
         engine.executeConfigChange(fid);
+    }
+
+    /// @notice PROPOSAL D14 — the timelocked delay path gains the same
+    ///         `uint64` ceiling as the constructor.
+    function test_ConfigChange_LiquidationDelay_RejectsAboveUint64Cap() public {
+        bytes32 fid = bytes32("le.liquidation_delay");
+        uint256 over = uint256(type(uint64).max) + 1;
+        bytes memory v = abi.encode(over);
+
+        vm.prank(OWNER);
+        engine.requestConfigChange(fid, v);
+        vm.warp(block.timestamp + MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
+        vm.expectRevert(
+            abi.encodeWithSelector(LiquidationEngine.ConfigValueAboveCap.selector, over, uint256(type(uint64).max))
+        );
+        engine.executeConfigChange(fid);
+    }
+
+    /// @notice PROPOSAL D14 — boundary value accepted and read back exactly.
+    function test_ConfigChange_LiquidationDelay_AcceptsUint64Cap() public {
+        bytes32 fid = bytes32("le.liquidation_delay");
+        bytes memory v = abi.encode(uint256(type(uint64).max));
+
+        vm.prank(OWNER);
+        engine.requestConfigChange(fid, v);
+        vm.warp(block.timestamp + MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
+        engine.executeConfigChange(fid);
+        assertEq(engine.liquidationDelay(), uint256(type(uint64).max));
+    }
+
+    /// @notice PROPOSAL D14 — `setLiqDebtMinimum` gains a `uint96` ceiling it
+    ///         never had (it was `onlyOwner` with no bound at all).
+    function test_SetLiqDebtMinimum_RejectsAboveUint96Cap() public {
+        uint256 over = uint256(type(uint96).max) + 1;
+        vm.prank(OWNER);
+        vm.expectRevert(
+            abi.encodeWithSelector(LiquidationEngine.ConfigValueAboveCap.selector, over, uint256(type(uint96).max))
+        );
+        engine.setLiqDebtMinimum(over);
+    }
+
+    function test_SetLiqDebtMinimum_AcceptsUint96Cap() public {
+        vm.prank(OWNER);
+        engine.setLiqDebtMinimum(uint256(type(uint96).max));
+        assertEq(engine.liqDebtMinimum(), uint256(type(uint96).max));
+    }
+
+    /// @notice PROPOSAL D14 — same new ceiling on `setResidualDustValue`.
+    function test_SetResidualDustValue_RejectsAboveUint96Cap() public {
+        uint256 over = uint256(type(uint96).max) + 1;
+        vm.prank(OWNER);
+        vm.expectRevert(
+            abi.encodeWithSelector(LiquidationEngine.ConfigValueAboveCap.selector, over, uint256(type(uint96).max))
+        );
+        engine.setResidualDustValue(over);
+    }
+
+    function test_SetResidualDustValue_AcceptsUint96Cap() public {
+        vm.prank(OWNER);
+        engine.setResidualDustValue(uint256(type(uint96).max));
+        assertEq(engine.residualDustValue(), uint256(type(uint96).max));
     }
 
     function test_ConfigChange_CreditDenom() public {

@@ -24,7 +24,7 @@ refunds — never subtract `__refund` from it.
 | D1 | done | done | done | done | done | done | done | see below |
 | D2 | done | done | done | done | done | done | done | see below |
 | D10 | done | done | done | done | done | done | done | see below |
-| D14 | — | — | — | — | — | — | — | — |
+| D14 | done | done | done | done | done | done | done | see below |
 
 ## Environment notes
 
@@ -278,3 +278,112 @@ lines are the harness's gas-measurement return and its `(balance, gas, 0,
 refund, balance)` tuple. **Refund 73,700 in both.**
 
 **Deploy sims** — both print "Script ran successfully".
+
+---
+
+## D14 — explicit admin bounds + pack the engine's hot config
+
+### Design
+
+Three fields had NO upper bound at all, which is exactly why the shipped
+behaviour-neutral batch (N2/C6) could pack only `liqFee`: narrowing an unbounded
+field would silently truncate an admin value. D14 adds the bound FIRST, then
+packs, mirroring the shipped `{feeExtractor, _liqFee uint96}` pattern:
+
+| field | new store | rides in the slot of | new bound | write paths bounded |
+|---|---|---|---|---|
+| `residualDustValue` | `uint96 _residualDustValue` | `liqQueue` (slot 10, off 20) | `type(uint96).max` | `setResidualDustValue` |
+| `liqDebtMinimum` | `uint96 _liqDebtMinimum` | `positionView` (slot 14, off 20) | `type(uint96).max` | `setLiqDebtMinimum` |
+| `liquidationDelay` | `uint64 _liquidationDelay` | `protocolFeeRecipient` (slot 19, off 20) | `type(uint64).max` | constructor **and** `_applyConfigChange("le.liquidation_delay")` |
+
+One new error serves all three: `ConfigValueAboveCap(uint256 value, uint256 cap)`.
+The existing `> 0` floor on the delay is unchanged. Constructor defaults
+(`RESIDUAL_DUST_VALUE = 1e18`, `DEBT_MINIMUM = 100e18`) are code-fixed constants
+far below `type(uint96).max` (7.9e28), so they need no runtime check.
+Each field keeps an explicit `external view returns (uint256)` getter with the
+same name, return type and mutability the auto-getter had.
+
+### Results
+
+**Sizes** — LiquidationEngine **21,538 → 21,784 B (+246)**, ceiling 22,500 →
+**716 B of headroom**. Still 467 B BELOW where the engine started this branch
+(22,251). Cdp 54,297, Debt 7,193, LiqQueue 21,881, LiquidationEscrow 3,057,
+LqProfileRegistry 20,468 — unchanged.
+
+**ABI** (`abi-LiquidationEngine-{before,after}-P1-D14.json`, 115 → 116). Compared
+on full signatures (name + input types + output types + mutability), the delta is
+exactly ONE addition and nothing else: `error ConfigValueAboveCap(uint256,uint256)`.
+`liqDebtMinimum()`, `residualDustValue()` and `liquidationDelay()` are unchanged
+`uint256`-returning `view` functions.
+
+**Storage layout** (`forge inspect`) — packing confirmed:
+
+```
+liqQueue              slot 10 off 0  (20)   _residualDustValue  slot 10 off 20 (12)
+positionView          slot 14 off 0  (20)   _liqDebtMinimum     slot 14 off 20 (12)
+feeExtractor          slot 16 off 0  (20)   _liqFee             slot 16 off 20 (12)   [unchanged, shipped C6]
+protocolFeeRecipient  slot 19 off 0  (20)   _liquidationDelay   slot 19 off 20  (8)
+```
+
+Slots 0-19 are unmoved — including slot 16, which
+`test/gas-audit/MembraneLiquidateGas.t.sol` hard-codes as
+`ENGINE_FEE_EXTRACTOR_LIQFEE_SLOT` for the fee0 scenarios. The three `uint256`
+declarations are gone, so the four variables after them shift DOWN by three:
+`creditDenom` 22→20, `_timers` 24→21, `_instantMode` 25→22,
+`lastLiquidationTimestampForAsset` 26→23. Nothing in `test/` or `script/` pokes
+those. No proxy or upgrade path exists (same caveat the shipped `1bc4d5f4`
+carried).
+
+**Gas** — `--isolate`, `membrane-isolate-P1-D14.json` vs `…-P1-D10.json`.
+**No refund changed on any scenario.**
+
+| scenario | P1-D10 | P1-D14 | Δ |
+|---|---:|---:|---:|
+| **S2 bandBreach steady** | 633,855 | **629,870** | **−3,985** |
+| **S2 steady fee0** | 617,064 | **613,079** | **−3,985** |
+| **S1r registryWired steady** | 682,804 | **678,819** | **−3,985** |
+| **S1r steady fee0** | 666,013 | **662,028** | **−3,985** |
+| S1 timerExpiry steady | 710,239 | 704,264 | −5,975 (the delay field is read 4× on this lane) |
+| S2 virgin / S3 / S3b | 883,939 / 1,104,914 / 897,923 | 879,954 / 1,100,929 / 893,938 | −3,985 ea |
+| S5 smallPosition steady | 602,522 | 598,537 | −3,985 |
+| S6 batch N1 / N5 / N20 | 655,567 / 1,880,791 / 6,475,324 | 651,582 / 1,876,866 / 6,471,624 | −3,985 / −3,925 / −3,700 |
+| S7b / S7c / S7d | 642,395 / 654,942 / 693,877 | 638,410 / 650,957 / 689,892 | −3,985 ea |
+| C0 / C1 controls | 21,191 / 4,057 | 21,191 / 4,057 | **0** |
+
+Against GAS_DECISIONS' −6,300 estimate. The gap is the shipped `_liqFee` pack
+(N2/C6, −2,065) already having taken its share of the same saving: D14 collects
+what remains of C6's 9-slot → 5-slot plan. Batch scenarios gain the same amount
+ONCE per transaction, not per position, because the config slots go cold once.
+
+**Suites** — full run: **4,179 passed / 9 failed / 3 skipped** (4,191 total).
+Same 9 pre-existing failures. Total moves 4,183 → 4,191 = **+8**, exactly the
+eight NEW tests listed in the commit body. No existing assertion was changed.
+
+**Traces** — `S2` / `S1r` vs `-P1-D10` with gas stripped: the ONLY differing
+lines are the harness's gas-measurement return and its `(balance, gas, 0,
+refund, balance)` tuple. **Refund 73,700 in both.**
+
+**Deploy sims** — both print "Script ran successfully".
+
+---
+
+## Cumulative, all four items, against the N3 baseline
+
+| scenario | N3 | after D14 | Δ | % |
+|---|---:|---:|---:|---:|
+| **S2 bandBreach steady** | 759,286 | **629,870** | **−129,416** | **−17.04%** |
+| **S2 steady fee0** (owner-ruled production fee) | 742,495 | **613,079** | **−129,416** | **−17.43%** |
+| **S1r registryWired steady** | 808,235 | **678,819** | **−129,416** | **−16.01%** |
+| **S1r steady fee0** (production shape) | 791,444 | **662,028** | **−129,416** | **−16.35%** |
+| S1 timerExpiry steady | 849,970 | 704,264 | −145,706 | −17.14% |
+| S2 virgin | 1,080,570 | 879,954 | −200,616 | −18.57% |
+| S6 batch N20 | 8,405,344 | 6,471,624 | −1,933,720 | −23.01% |
+| C0 / C1 controls | 21,191 / 4,057 | 21,191 / 4,057 | 0 | 0 |
+
+Per item on S2 steady: D1 −96,556 · D2 −17,134 · D10 −11,741 · D14 −3,985.
+After the ring wraps (past a deployment's first 500 liquidations) D1 drops to
+about −26,000 from the slot model, so the long-run total is about **−58,900**.
+
+Sizes across the four items: LiquidationEngine 22,251 → 21,784 (**−467**),
+Cdp 54,518 → 54,297 (**−221**), Debt 7,199 → 7,193 (**−6**); LiqQueue,
+LiquidationEscrow and LqProfileRegistry byte-identical throughout.
