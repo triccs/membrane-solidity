@@ -60,10 +60,10 @@ contract Debt is MembraneAccessControl {
     ///      BOTH narrowings are already guaranteed by a PRE-EXISTING cap, so
     ///      no accepted input range moves:
     ///        * `base_interest_rate <= MAX_INTEREST_RATE_BPS` (1e18 < 2^64) —
-    ///          checked in the constructor (`:173`) and in
+    ///          checked in the constructor and in
     ///          `_applyConfigChange("debt.base_interest_rate")`;
     ///        * `borrow_limit_pct  <= MAX_DAILY_BORROW_PCT` (1e17 < 2^64) —
-    ///          checked in the constructor (`:170`) and in
+    ///          checked in the constructor and in
     ///          `_applyConfigChange("debt.borrow_limit_pct")`.
     ///      Both entrypoints still TAKE and DECODE a full `uint256` and still
     ///      revert on exactly the same inputs; the `uint64` cast happens only

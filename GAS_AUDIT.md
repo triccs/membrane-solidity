@@ -304,3 +304,37 @@ liquidate(asset, …)
 Where it went (S2 steady, trace frames): `LiqQueue::liquidate` 243,752 → 159,042 (−84,710) and the engine's external `LiqQueue::totalBidSupply` 82,806 → 13,073 (−69,733); every other frame is byte-identical. Batch marginal per extra position 439,807 → 405,462. The §4 estimate was −148k; measured −154k. The remaining queue cost (159k) is the consume path itself (escrow `move` ×2 47.7k, per-tier fill bookkeeping, events) plus, when the registry is wired, the unchanged full consume walk — a registry-side occupancy mask (R1b, needs a `LqProfileRegistry` change) would let registry-wired fills skip empty tiers there too.
 
 New Membrane/Morpho ratio after R1: 775,517 / 107,433 = **7.2×** (6.7× vs the real-IRM 116,528).
+
+---
+
+## 9. Behaviour-neutral reduction program — results (2026-09-16/17, branch `feat/liquidation-gas-neutral`)
+
+Owner rule in force: no functional behaviour change without sign-off; decisions batched in [`GAS_DECISIONS.md`](GAS_DECISIONS.md). Everything below is shipped as one revertible commit per item, each proven by identical `-vvvv` traces (calls, args, emits, returns), set-identical ABIs, unmodified suites, both deploy-conformance sims, and a separate adversarial refuter that read only the committed diff.
+
+| Commit | Change | Steady cold liquidation |
+|---|---|--:|
+| — | audit baseline (§1) | 929,960 |
+| `5dd3ed9c` | R1 tier-occupancy bitmap (§8) | 775,517 |
+| `076fbce7` | N1 transient reentrancy guards on engine / queue / escrow; queue walk bound read once; invariant config read once | 765,664 |
+| `b71bf811` | C4 `LqProfileRegistry` draw session in EIP-1153 transient storage | registry-wired 845,269 → 814,613 |
+| `1bc4d5f4` | C6 `liqFee` packed beside `feeExtractor` (ABI-identical getter); fee-0 scenarios added | 763,599 |
+| `d09c0000` | N3 Debt hot config packed behind ABI-identical getters; escrow read-after-write removed | **759,286** |
+
+| Shape | Start | Now | Δ |
+|---|--:|--:|--:|
+| Plain queue, fixture protocol fee 1% | 929,960 | 759,286 | −170,674 (−18.4%) |
+| Registry-wired (production shape), fee 1% | 1,007,211 | 808,235 | −198,976 (−19.8%) |
+| Plain, owner-ruled protocol fee 0 | — | **742,495** | |
+| Registry-wired, protocol fee 0 (**production config**) | — | **791,444** | |
+| Batch of 20, per tx | 9,310,824 | 8,405,344 | −905,480 |
+
+Against Morpho's `liquidate` (107,433 cold; 116,528 with the real AdaptiveCurveIrm): plain fee-0 is 6.9× / 6.4×, down from 8.7× / 8.0×.
+
+**What the slot-level sweep changed about §4.** `gas-audit/results/SLOT-MAP-S2-steady.md` names every storage slot the liquidation touches (456 of 467 accesses attributed; its EIP-2929/2200/3529 model reproduces the measured refund exactly). Storage is ~70% of the transaction. Corrections to §4's estimates: transient guards are worth ≈ 2,000 net each, not 8,000 (the persistent guard's restore-to-original refund makes it cheap net; R5(a) was −45k, measured −8k for all four); the engine's `_stats` ring costs **96,000 per liquidation for a deployment's first 500 liquidations** and ≈ 26,000 after it wraps (R6 said 30k) and `lastLiquidationTimestampForAsset` must NOT be dropped (LtvDisco reads it); R8's Debt round-trip merge is worth ≈ 1.5k, not 20k; the `_lastResult` handoff is confirmed at 30.7k.
+
+**Why the neutral lane stops here.** Everything left either changes something observable (the big items: stats ring 96k, result handoff 31k, write-only `repayPropagation` 17k, price memoisation ~50k on real adapters, Debt invariant check 13k, event diet ~20k — decisions D1–D14) or needs bytes on `Cdp`, which measures 54,518 B and is size-gated (three proven Cdp items worth ≈ 8k are parked behind policy question P1). Candidates measured and rejected on bytes-per-gas: LiqQueue config re-reads (≤ 700 gas for the last 95 B of headroom), escrow no-op guard (+11 B for ~200 gas), three of four engine config pairs (their setters have no upper bound, so narrowing would change accepted inputs → D14).
+
+**Measurement lessons added to the harness notes** (`gas-audit/N1-PROGRESS.md`…`N3-PROGRESS.md`): the `--isolate` snapshot is already net of refunds (subtracting the recorded refund again flips signs); under via-IR at `runs = 200` size deltas are not additive (one hoisted local alone cost +385 B, inside a configuration +66 B) — select and measure configurations; `out/` and `cache/` are tracked here, and restoring them forces a full 13-minute rebuild and makes artifact-derived sizes stale (`audit/size-baseline.txt` matches those stale committed artifacts, not master's source).
+
+**Found on the way, not gas** (details in `GAS_DECISIONS.md`): the `updateQueue` grow re-init defect (fixed on the isolated branch `fix/liqqueue-updatequeue-grow-reinit`, `fb1b778d`); the LiqQueue invariant suite was vacuous for liquidations because `setUp` never initialised the queue (fixed test-only, `b7bac6fd`, and the R1 invariants now hold under real fuzzed liquidations at depth 400); the spec's bid-sum tightness bound is not a true invariant — measured drift ≤ 1 wei per accrual, replaced test-side by a ghost-bounded bound (`30cc223d`).
+

@@ -1435,8 +1435,8 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         //          snapshotted BEFORE the loop: promotions only ever REMOVE
         //          waiting bids, so no tier can gain one mid-walk.
         //          C10: `q.maxPremium` is hoisted into `mp` for the whole
-        //          walk. It is written ONLY by `addQueue` (:1129) and
-        //          `updateQueue` (:1181), both `external nonReentrant` on this
+        //          walk. It is written ONLY by `addQueue` and
+        //          `updateQueue`, both `external nonReentrant` on this
         //          contract, so neither can run between here and STEP 4 while
         //          `liquidate`'s own guard is held — the value is invariant
         //          across both loops and every `_rangeMask` argument.

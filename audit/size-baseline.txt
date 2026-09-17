@@ -47,7 +47,7 @@ LiqQueue	21881
 LiqQueueInvariants	57
 LiquidationEngine	21122
 LiquidationEngineInvariants	57
-LiquidationEscrow	3070
+LiquidationEscrow	3057
 LowLevelCall	57
 LqBidderDeployer	21486
 LqBidderVault	17302
