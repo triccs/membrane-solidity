@@ -1067,11 +1067,47 @@ contract LqProfileRegistry is MembraneAccessControl {
     // record was a `memory` array threaded through the walk struct; across the
     // contract seam it has to survive one external call, so it is written here
     // and cleared by the paired `legCredit`.
-    uint256[] internal _drawV;
-    uint256[] internal _drawP;
-    bytes32 internal _drawAsset;
-    uint256 internal _drawPremium;
-    bool internal _drawOpen;
+    //
+    // GAS (N2/C4): the record lives in EIP-1153 TRANSIENT storage. It is opened
+    // by `legConsume` and closed by the paired `legCredit` within ONE call chain
+    // from `LiqQueue.liquidate` — `LiqQueue._consumeSlotLegs` calls `legConsume`
+    // (`LiqQueue.sol:2386`) and the SAME loop iteration calls `legCredit`
+    // (`LiqQueue.sol:1549`) — so the session can never span transactions, and
+    // `legCredit` already reverts `NoOpenDraw()` on any mismatch. Nothing reads
+    // these five: they are `internal` (no auto-getter), no view returns them,
+    // and no other contract, lens, script or test names them.
+    //
+    // `transient` is VALUE-TYPES-ONLY in solc 0.8.28, so the two draw ARRAYS
+    // keep a manual transient layout: the length in a transient variable here,
+    // the elements at `_DRAW_{V,P}_BASE + i` through `_drawGet`/`_drawSet`.
+    uint256 internal transient _drawVLen;
+    uint256 internal transient _drawPLen;
+    bytes32 internal transient _drawAsset;
+    uint256 internal transient _drawPremium;
+    bool internal transient _drawOpen;
+
+    /// @dev Transient element bases for the two draw arrays. Keccak-derived, so
+    ///      they are disjoint from the compiler-assigned transient slots
+    ///      (0,1,2,…) of the five variables above.
+    uint256 private constant _DRAW_V_BASE = uint256(keccak256("membrane.LqProfileRegistry.draw.v"));
+    uint256 private constant _DRAW_P_BASE = uint256(keccak256("membrane.LqProfileRegistry.draw.p"));
+
+    /// @dev Element read of a manual transient array. Every index this contract
+    ///      reads is provably in range (`_creditLeg` iterates `i < len`), so the
+    ///      absence of solc's array bounds check is not observable.
+    function _drawGet(uint256 base, uint256 i) private view returns (uint256 v) {
+        assembly ("memory-safe") {
+            v := tload(add(base, i))
+        }
+    }
+
+    /// @dev Element write of a manual transient array. Indices are in range for
+    ///      the same reason (`_fillLeg` writes `i < n`, the length it just set).
+    function _drawSet(uint256 base, uint256 i, uint256 v) private {
+        assembly ("memory-safe") {
+            tstore(add(base, i), v)
+        }
+    }
 
     // -----------------------------------------------------------------
     // Leg errors. Selectors are deliberately IDENTICAL to the ones `LiqQueue`
@@ -1472,9 +1508,11 @@ contract LqProfileRegistry is MembraneAccessControl {
         onlyLiquidator
         returns (uint256 consume, uint256 nPart, uint256 vFilled, uint256 pFilled, uint256 vRequested)
     {
-        // Open the draw record for the paired `legCredit`.
-        delete _drawV;
-        delete _drawP;
+        // Open the draw record for the paired `legCredit`. Zeroing the two
+        // lengths is exactly what `delete _drawV` / `delete _drawP` did: the
+        // arrays become empty and their old elements unreachable.
+        _drawVLen = 0;
+        _drawPLen = 0;
         _drawAsset = asset;
         _drawPremium = premium;
         _drawOpen = true;
@@ -1543,9 +1581,15 @@ contract LqProfileRegistry is MembraneAccessControl {
         uint256 vTotal = vs.totalBidAmount;
         uint256 n = vs.bids.length;
 
-        uint256[] storage drawn = virt ? _drawV : _drawP;
+        // Same effect as the old `drawn.push(0)` x n against a freshly
+        // `delete`d storage array: length n, every element zero. Set BEFORE the
+        // early return, exactly as the push loop was, so a zero-depth leg still
+        // leaves a length-n all-zero record for `_creditLeg` to walk.
+        uint256 drawBase = virt ? _DRAW_V_BASE : _DRAW_P_BASE;
+        if (virt) _drawVLen = n;
+        else _drawPLen = n;
         for (uint256 i = 0; i < n; ++i) {
-            drawn.push(0);
+            _drawSet(drawBase, i, 0);
         }
         if (vTotal == 0 || n == 0) return 0;
 
@@ -1588,7 +1632,7 @@ contract LqProfileRegistry is MembraneAccessControl {
             }
             b.amount -= share;
             remaining -= share;
-            drawn[i] = got;
+            _drawSet(drawBase, i, got);
             filled += got;
 
             // THE HP-50 EAGER CROSS-LEG PATCH. Deplete by `share` (what this leg
@@ -1606,32 +1650,31 @@ contract LqProfileRegistry is MembraneAccessControl {
     ///         so the queue's `claimLiquidations` pays THEM.
     function legCredit(bytes32 asset, uint256 premium, uint256 vColl, uint256 pColl) external onlyLiquidator {
         if (!_drawOpen || asset != _drawAsset || premium != _drawPremium) revert NoOpenDraw();
-        _creditLeg(asset, premium, vColl, VIRTUAL_SLOT_BASE, _drawV);
-        _creditLeg(asset, premium, pColl, PHY_SLOT_BASE, _drawP);
-        delete _drawV;
-        delete _drawP;
+        _creditLeg(asset, premium, vColl, VIRTUAL_SLOT_BASE);
+        _creditLeg(asset, premium, pColl, PHY_SLOT_BASE);
+        _drawVLen = 0;
+        _drawPLen = 0;
         _drawOpen = false;
     }
 
     /// @dev Iterated tail→head so the swap-and-pop never disturbs an unvisited
     ///      index. Floor rounding leaves at most `n` wei of dust unattributed —
     ///      never over-attributed.
-    function _creditLeg(bytes32 asset, uint256 premium, uint256 coll, uint256 base, uint256[] storage drawn)
-        internal
-    {
-        uint256 n = drawn.length;
+    function _creditLeg(bytes32 asset, uint256 premium, uint256 coll, uint256 base) internal {
+        bool virt = base == VIRTUAL_SLOT_BASE;
+        uint256 drawBase = virt ? _DRAW_V_BASE : _DRAW_P_BASE;
+        uint256 n = virt ? _drawVLen : _drawPLen;
         uint256 filled;
         for (uint256 i = 0; i < n; ++i) {
-            filled += drawn[i];
+            filled += _drawGet(drawBase, i);
         }
         if (filled == 0) return;
 
         LegSlot storage vs = legSlots[asset][base + premium];
-        bool virt = base == VIRTUAL_SLOT_BASE;
         for (uint256 i = n; i > 0; --i) {
             uint256 idx = i - 1;
             LegBid storage b = vs.bids[idx];
-            uint256 got = drawn[idx];
+            uint256 got = _drawGet(drawBase, idx);
             uint256 c = (got == 0 || coll == 0) ? 0 : OZMath.mulDiv(coll, got, filled);
             if (c > 0) b.pending += c;
             if (got > 0) {
