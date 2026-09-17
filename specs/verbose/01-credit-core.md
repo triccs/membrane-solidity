@@ -1096,7 +1096,21 @@ See BAD_DEBT_WATERFALL §2.5.
 #### 2.B.4a `decreaseOutstanding(uint256 amount)`  — T3 sole decrementer
 
 (Debt.sol.) `onlyCdp`. `basket.cdt_minted = satSub(basket.cdt_minted, amount)`;
-emits `DebtRetired(amount, cdt_minted)`; invariant guard at end. The ONLY
+emits `DebtRetired(amount, cdt_minted)`. ~~invariant guard at end~~ —
+**PROPOSAL D10** (`proposal/liquidation-gas-behavioral`, awaiting the owner's
+ruling — NOT on master) removes the `_checkInvariants()` call from this
+decrease-only path, the same treatment `recordAccruedInterest` and
+`settleRevenue` already have. The function mutates exactly one field,
+`cdt_minted`, and only downwards, so: `inv_debt_under_cap` moves towards
+satisfaction; `inv_interest_rate_capped` and `inv_borrow_limit_pct_capped` are
+config-only; `inv_minted_in_window_under_quota` reads `minted_in_window` and
+`_windowQuota()` (`minted_at_window_start`, `borrow_limit_pct`, and `debt_cap`
+on the zero-start carve-out) — `cdt_minted` is not an input to either side;
+`inv_window_wellformed` depends only on `window_start`; and
+`inv_no_unilateral_capital_loss_path_DBT` is the conjunction of the first
+three. What is lost is a defence-in-depth tripwire on a path that cannot trip
+it: measured −11,741 gas per steady liquidation (the check snapshotted 8 config
+slots on every call). Mint-side checks are untouched. The ONLY
 decrementer of the debt counter — Cdp calls it (via `_retireDebt`) for every
 debt reduction it orchestrates: `repay`, `closePosition`, `applyVenueRecall`,
 `extractFrozenCollateral`, liquidation settlement (`_applyPartialLiquidation` /

@@ -23,7 +23,7 @@ refunds — never subtract `__refund` from it.
 |---|---|---|---|---|---|---|---|---|
 | D1 | done | done | done | done | done | done | done | see below |
 | D2 | done | done | done | done | done | done | done | see below |
-| D10 | — | — | — | — | — | — | — | — |
+| D10 | done | done | done | done | done | done | done | see below |
 | D14 | — | — | — | — | — | — | — | — |
 
 ## Environment notes
@@ -204,5 +204,77 @@ the only differing lines are the harness's gas-measurement return, its
 `(balance, gas, 0, refund, balance)` tuple and the `snapshotValue` refund
 argument (93,600 → 73,700). Every call target, argument, `emit` and protocol
 return value identical.
+
+**Deploy sims** — both print "Script ran successfully".
+
+---
+
+## D10 — no `_checkInvariants()` on `Debt.decreaseOutstanding`
+
+### The claim, verified predicate by predicate
+
+`decreaseOutstanding(amount)` is `onlyCdp`, returns early on `amount == 0`, and
+mutates EXACTLY ONE field — `_basket.cdt_minted` — and only downwards
+(`CdpInternal.satSub`). Against `contracts/invariants/DebtInvariants.sol` and
+the snapshot `Debt._checkInvariants()` builds (`Debt.sol:531-545`):
+
+| predicate | reads | can a monotone decrease of `cdt_minted` newly violate it? |
+|---|---|---|
+| `inv_debt_under_cap` | `cdt_minted`, `debt_cap` | **No.** `debt_cap` is untouched and `cdt_minted` only falls, so the predicate moves TOWARDS satisfaction. |
+| `inv_interest_rate_capped` | `base_interest_rate` | **No** — config-only, not read or written here. Enforced in the constructor and `_applyConfigChange`. |
+| `inv_borrow_limit_pct_capped` | `borrow_limit_pct` | **No** — same. |
+| `inv_minted_in_window_under_quota` | `borrowWindow.minted_in_window`, `_windowQuota()` | **No.** `minted_in_window` is untouched (this path deliberately does not move the daily window). `_windowQuota()` (`Debt.sol:570-584`) reads `borrowWindow.minted_at_window_start`, `_basket.borrow_limit_pct` and, on the zero-start carve-out, `_basket.debt_cap`. `cdt_minted` is NOT an input to either side of the comparison, so shrinking it cannot shrink the bound. **This was the only predicate that needed real checking** — a quota defined as a percentage of outstanding debt WOULD have been newly violable. It is a percentage of `minted_at_window_start`. |
+| `inv_window_wellformed` | `borrowWindow.window_start` | **No** — `window_start <= window_start + DAILY_WINDOW_S`, untouched. |
+| `inv_no_unilateral_capital_loss_path_DBT` | conjunction of the first three | **No** — inherits their argument. |
+
+None is kept. The precedent is in the same file: `recordAccruedInterest`
+(`:299-307`) and `settleRevenue` (`:331-332`) already skip the check with the
+same "not an input to any Debt invariant" reasoning. **Mint-side checks are
+untouched** — `mintBorrow`, `_applyConfigChange` and the admin setters all
+still call `_checkInvariants()`.
+
+### Results
+
+**Sizes** — Debt **7,199 → 7,193 B (−6)**. Cdp 54,297, LiquidationEngine
+21,538, LiqQueue 21,881, LiquidationEscrow 3,057, LqProfileRegistry 20,468 —
+all unchanged.
+
+**ABI** — `abi-Debt-{before,after}-P1-D10.json`, 84 entries each, **byte-identical
+after `jq -S`**. No ABI change at all (the removal is an internal call).
+
+**Storage layout** — unchanged (nothing declared or removed).
+
+**Gas** — `--isolate`, `membrane-isolate-P1-D10.json` vs `…-P1-D2.json`.
+**No refund changed on any scenario.**
+
+| scenario | P1-D2 | P1-D10 | Δ | vs N3 baseline |
+|---|---:|---:|---:|---:|
+| **S2 bandBreach steady** | 645,596 | **633,855** | **−11,741** | −125,431 |
+| **S2 steady fee0** | 628,805 | **617,064** | **−11,741** | −125,431 |
+| **S1r registryWired steady** | 694,545 | **682,804** | **−11,741** | −125,431 |
+| **S1r steady fee0** | 677,754 | **666,013** | **−11,741** | −125,431 |
+| S1 timerExpiry steady | 721,980 | 710,239 | −11,741 | −139,731 |
+| S2 virgin | 895,680 | 883,939 | −11,741 | −196,631 |
+| S3 3slots virgin | 1,116,655 | 1,104,914 | −11,741 | −196,631 |
+| S3b walk30 virgin | 909,664 | 897,923 | −11,741 | −196,631 |
+| S5 smallPosition steady | 614,263 | 602,522 | −11,741 | −125,432 |
+| S6 batch N1 / N5 / N20 | 667,308 / 1,899,496 / 6,520,144 | 655,567 / 1,880,791 / 6,475,324 | −11,741 / −18,705 / −44,820 | |
+| S7b / S7c / S7d | 654,136 / 666,683 / 705,618 | 642,395 / 654,942 / 693,877 | −11,741 ea | |
+| C0 / C1 controls | 21,191 / 4,057 | 21,191 / 4,057 | **0** | 0 |
+
+Against the slot map's −12,600 estimate for C5. The batch scenarios gain LESS
+per position than the single ones because Debt's config slots are cold only
+once per transaction — the saving is the cold-read saving, not a per-entry one.
+
+**Suites** — full run: **4,171 passed / 9 failed / 3 skipped**, identical to D1
+and D2 and to the documented pre-existing set. **Zero test edits** — no test in
+the repo asserts a `Debt` invariant revert (`grep -rn "InvariantViolation_inv_"
+test/` returns nothing), and the Foundry invariant suite checks the predicates
+itself after each call rather than relying on the in-contract guard, so its
+coverage is unaffected.
+
+**Traces** — `S2` / `S1r` vs `-P1-D2` with gas stripped: the ONLY differing
+lines are the harness's gas-measurement return and its `(balance, gas, 0,
+refund, balance)` tuple. **Refund 73,700 in both.**
 
 **Deploy sims** — both print "Script ran successfully".
