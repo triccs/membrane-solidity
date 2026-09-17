@@ -96,6 +96,418 @@ contract LiqQueueTest is Test {
     }
 
     // -----------------------------------------------------------------
+    // R1 — per-asset tier-occupancy bitmap (PORT-ONLY gas index).
+    //
+    // The masks are a pure INDEX over a tier's REAL escrowed state:
+    //   active  bit p set <=> bids.length > 0 || totalBidAmount > 0
+    //   waiting bit p set <=> waitingBids.length > 0
+    // The active side is an OR because a floored `_accrueBid` can strand DUST
+    // in `totalBidAmount` after the last bid is popped (see
+    // `test_TierMask_DustAfterLastRetract_KeepsBitAndSupply`). These tests pin
+    // the index to that real state at every write site, and pin the three
+    // mask-gated walks to the behaviour they had before the index existed.
+    // -----------------------------------------------------------------
+
+    /// @dev The mask's ACTIVE predicate, evaluated from public views.
+    function _expectActiveBit(bytes32 asset, uint256 p) internal view returns (uint256) {
+        (uint256 total,,,,, uint256 nb,) = q.getSlot(asset, p);
+        return (nb > 0 || total > 0) ? 1 : 0;
+    }
+
+    function _u1(uint256 a) internal pure returns (uint256[] memory out) {
+        out = new uint256[](1);
+        out[0] = a;
+    }
+
+    function _u2(uint256 a, uint256 b) internal pure returns (uint256[] memory out) {
+        out = new uint256[](2);
+        out[0] = a;
+        out[1] = b;
+    }
+
+    function _u3(uint256 a, uint256 b, uint256 c) internal pure returns (uint256[] memory out) {
+        out = new uint256[](3);
+        out[0] = a;
+        out[1] = b;
+        out[2] = c;
+    }
+
+    function test_TierMask_SetOnSubmit_ClearOnFullRetract() public {
+        _addQueue();
+        (uint256 a, uint256 w) = q.tierMasks(ATOM);
+        assertEq(a, 0, "virgin queue has no active bits");
+        assertEq(w, 0, "virgin queue has no waiting bits");
+
+        vm.prank(ALICE);
+        uint256 id1 = q.submitBid(ATOM, 3, 100_000, address(0));
+        (a, w) = q.tierMasks(ATOM);
+        assertEq(a, uint256(1) << 3, "submit sets the tier bit");
+        assertEq(w, 0, "active submit sets no waiting bit");
+
+        // A second bid in the SAME tier must not disturb the mask.
+        vm.prank(BOB);
+        uint256 id2 = q.submitBid(ATOM, 3, 100_000, address(0));
+        (a,) = q.tierMasks(ATOM);
+        assertEq(a, uint256(1) << 3, "repeat submit is idempotent on the mask");
+
+        // Retracting one of two leaves the tier occupied.
+        vm.prank(BOB);
+        q.retractBid(ATOM, id2, 0);
+        (a,) = q.tierMasks(ATOM);
+        assertEq(a, uint256(1) << 3, "bit survives while a bid remains");
+        assertEq(q.escrowedBidSupply(ATOM), 100_000);
+
+        // Retracting the LAST bid clears it.
+        vm.prank(ALICE);
+        q.retractBid(ATOM, id1, 0);
+        (a, w) = q.tierMasks(ATOM);
+        assertEq(a, 0, "full retract of the last bid clears the bit");
+        assertEq(w, 0);
+        (,,,,, uint256 nb,) = q.getSlot(ATOM, 3);
+        assertEq(nb, 0);
+        assertEq(q.escrowedBidSupply(ATOM), 0);
+    }
+
+    function test_TierMask_WaitingPromotionMovesBit() public {
+        _addQueue();
+        // A bid too large for the active side of an EMPTY tier lands in
+        // `waitingBids[]` with `bids[]` still empty, so the two masks are
+        // cleanly separated: waiting bit set, active bit clear.
+        vm.prank(ALICE);
+        q.submitBid(ATOM, 4, 6_000_000, address(0));
+        (uint256 a, uint256 w) = q.tierMasks(ATOM);
+        assertEq(a, 0, "waiting-only tier sets no active bit");
+        assertEq(w, uint256(1) << 4, "waiting bit set");
+        (,,,,, uint256 nb, uint256 nw) = q.getSlot(ATOM, 4);
+        assertEq(nb, 0);
+        assertEq(nw, 1);
+        // The waiting principal is NOT escrowed supply until promotion.
+        assertEq(q.escrowedBidSupply(ATOM), 0);
+
+        // Elapse the waiting period; STEP 3 of `liquidate` promotes it.
+        skip(2 days);
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 1_000, 1e18, address(0));
+
+        (a, w) = q.tierMasks(ATOM);
+        assertEq(w, 0, "promotion clears the waiting bit");
+        assertEq(a, uint256(1) << 4, "promotion sets the active bit");
+        (,,,,, nb, nw) = q.getSlot(ATOM, 4);
+        assertEq(nb, 1, "bid is now active");
+        assertEq(nw, 0, "waiting list is empty");
+        assertEq(q.escrowedBidSupply(ATOM), 6_000_000 - 1_000);
+    }
+
+    function test_TierMask_DrainClears_PartialDrawKeeps() public {
+        _addQueue();
+        vm.prank(ALICE);
+        q.submitBid(ATOM, 1, 100_000, address(0));
+        (uint256 a,) = q.tierMasks(ATOM);
+        assertEq(a, uint256(1) << 1);
+
+        // Partial draw — `_partialDraw` never touches `bids[]`.
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 40_000, 1e18, address(0));
+        (a,) = q.tierMasks(ATOM);
+        assertEq(a, uint256(1) << 1, "partial draw keeps the tier bit");
+        (uint256 total,,,,, uint256 nb,) = q.getSlot(ATOM, 1);
+        assertEq(total, 60_000);
+        assertEq(nb, 1);
+        assertEq(q.escrowedBidSupply(ATOM), 60_000);
+
+        // Full drain — `_drainSlot` pops every bid, so the bit must clear.
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 60_000, 1e18, address(0));
+        (a,) = q.tierMasks(ATOM);
+        assertEq(a, 0, "drain clears the tier bit");
+        (total,,,,, nb,) = q.getSlot(ATOM, 1);
+        assertEq(total, 0);
+        assertEq(nb, 0);
+        assertEq(q.escrowedBidSupply(ATOM), 0);
+    }
+
+    function test_TierMask_ShrinkMaxPremium_ExcludesButKeepsBit() public {
+        _addQueue(); // maxPremium = 5
+        vm.prank(ALICE);
+        q.submitBid(ATOM, 1, 100_000, address(0));
+        vm.prank(BOB);
+        q.submitBid(ATOM, 5, 200_000, address(0));
+        (uint256 a,) = q.tierMasks(ATOM);
+        assertEq(a, (uint256(1) << 1) | (uint256(1) << 5));
+        assertEq(q.escrowedBidSupply(ATOM), 300_000);
+
+        // Shrink the live premium range below tier 5. `updateQueue` does not
+        // touch the slot arrays, so the bit MUST survive — it is the range
+        // mask, not the bitmap, that excludes the tier (identical to the old
+        // `p <= q.maxPremium` loop bound).
+        vm.prank(OWNER);
+        q.updateQueue(ATOM, true, 3, false, 0);
+        (a,) = q.tierMasks(ATOM);
+        assertEq(a, (uint256(1) << 1) | (uint256(1) << 5), "shrink keeps the out-of-range bit");
+        assertEq(q.escrowedBidSupply(ATOM), 100_000, "supply excludes the out-of-range tier");
+
+        // A liquidation large enough to eat everything leaves tier 5 alone.
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 1_000_000, 1e18, address(0));
+        (uint256 t5,,,,, uint256 nb5,) = q.getSlot(ATOM, 5);
+        assertEq(t5, 200_000, "out-of-range tier untouched by the walk");
+        assertEq(nb5, 1);
+        (uint256 t1,,,,, uint256 nb1,) = q.getSlot(ATOM, 1);
+        assertEq(t1, 0, "in-range tier fully drained");
+        assertEq(nb1, 0);
+        (a,) = q.tierMasks(ATOM);
+        assertEq(a, uint256(1) << 5, "tier 1 bit cleared, tier 5 bit intact");
+
+        // Grow the range back: the tier re-enters supply and is consumed.
+        vm.prank(OWNER);
+        q.updateQueue(ATOM, true, 5, false, 0);
+        assertEq(q.escrowedBidSupply(ATOM), 200_000, "regrown range re-admits the tier");
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 1_000_000, 1e18, address(0));
+        (t5,,,,, nb5,) = q.getSlot(ATOM, 5);
+        assertEq(t5, 0, "tier 5 consumed once back in range");
+        assertEq(nb5, 0);
+        (a,) = q.tierMasks(ATOM);
+        assertEq(a, 0);
+    }
+
+    /// @dev R1 DIFFERENTIAL: for a spread of tier layouts, the mask-gated
+    ///      STEP 3 / STEP 4 walks must land byte-identically on a naive
+    ///      ascending-fill reference computed in the test from `getSlot`
+    ///      BEFORE the call, and `totalBidSupply` must equal the naive tier
+    ///      sum both before and after.
+    function test_TierMask_WalkEquivalence() public {
+        _walkCase(bytes32("wq1"), _u1(1), 1_500_000);
+        _walkCase(bytes32("wq2"), _u3(1, 2, 3), 2_500_000);
+        _walkCase(bytes32("wq3"), _u1(30), 500_000);
+        _walkCase(bytes32("wq4"), _u3(0, 7, 30), 3_000_000);
+        // R1 review follow-up: a tier at the MAX_PREMIUM edge (bit 50 must be
+        // inside `_rangeMask(50)`), and retract-churned tiers whose
+        // `totalBidAmount` has drifted off Σ live principals by floor residue.
+        // wq5: budget exceeds supply, so tier 50 is actually CONSUMED —
+        // proves bit 50 is inside `_rangeMask(50)` on the walk, not just in
+        // the supply sum (which wq7 below covers, leaving tier 50 unfilled).
+        _walkCase(bytes32("wq5"), 50, _u2(1, 50), 10_000_000, false);
+        _walkCase(bytes32("wq6"), 40, _u3(0, 7, 30), 3_000_000, true);
+        _walkCase(bytes32("wq7"), 50, _u2(5, 50), 5_000_000, true);
+    }
+
+    function _walkCase(bytes32 asset, uint256[] memory activeTiers, uint256 maxAmount) internal {
+        _walkCase(asset, 40, activeTiers, maxAmount, false);
+    }
+
+    /// @dev One differential case. `bidThreshold` is pinned at the 1_000_000
+    ///      floor so a SECOND 1_000_000 bid in the same tier is forced onto
+    ///      the waiting list (`total + amount >= threshold + minimumBid`).
+    /// @param withRetracts seed tier `RETRACT_TIER` with TWO active bids,
+    ///        take a tiny partial draw against them, then retract one FULLY
+    ///        and one PARTIALLY. Both retract paths debit `totalBidAmount` by
+    ///        a FLOORED live principal, so the tier enters the measured walk
+    ///        with `totalBidAmount` drifted off Σ `b.amount` — the state the
+    ///        adversarial review used to refute the old mask invariant.
+    function _walkCase(
+        bytes32 asset,
+        uint256 maxPremium_,
+        uint256[] memory activeTiers,
+        uint256 maxAmount,
+        bool withRetracts
+    ) internal {
+        uint256[] memory waitingTiers = _u2(2, 9);
+        uint256 retractTier = 4; // disjoint from every tier used by the cases
+
+        vm.prank(OWNER);
+        q.addQueue(asset, maxPremium_, 1_000_000, IERC20(address(coll)));
+
+        if (withRetracts) {
+            // Seeded FIRST and drawn against while it is the only occupied
+            // tier, so the 7-wei draw definitely lands here.
+            vm.prank(ALICE);
+            uint256 rA = q.submitBid(asset, retractTier, 400_000, address(0));
+            vm.prank(BOB);
+            uint256 rB = q.submitBid(asset, retractTier, 400_000, address(0));
+            vm.prank(POSITIONS);
+            q.liquidate(asset, 7, 1e18, address(0));
+            vm.prank(ALICE);
+            q.retractBid(asset, rA, 0); // FULL
+            vm.prank(BOB);
+            q.retractBid(asset, rB, 100_000); // PARTIAL
+            (, , , , , uint256 nbR, ) = q.getSlot(asset, retractTier);
+            assertEq(nbR, 1, "retract tier keeps the partially-retracted bid");
+        }
+
+        for (uint256 i = 0; i < activeTiers.length; ++i) {
+            vm.prank(ALICE);
+            q.submitBid(asset, activeTiers[i], 1_000_000, address(0));
+        }
+        for (uint256 i = 0; i < waitingTiers.length; ++i) {
+            uint256 t = waitingTiers[i];
+            (,,,,, uint256 nbSeed,) = q.getSlot(asset, t);
+            if (nbSeed == 0) {
+                vm.prank(BOB);
+                q.submitBid(asset, t, 1_000_000, address(0));
+            }
+            vm.prank(CAROL);
+            q.submitBid(asset, t, 1_000_000, address(0));
+            (,,,,,, uint256 nwSeed) = q.getSlot(asset, t);
+            assertGt(nwSeed, 0, "waiting tier must actually hold a waiting bid");
+        }
+
+        uint256 maxP = q.getQueue(asset).maxPremium;
+
+        // Reference pre-state. The `skip` below elapses EVERY `waitEnd`, so
+        // STEP 3 promotes every waiting bid and the post-promotion tier total
+        // is `activeTotal + sum(waiting principals)`.
+        uint256[] memory pre = new uint256[](maxP + 1);
+        // `_consumeSlotLegs` zeroes a tier's `slotTotal` when `bids.length ==
+        // 0`, so a DUST-ONLY tier (empty array, non-zero `totalBidAmount`) is
+        // visited and consumes nothing. Model that explicitly.
+        bool[] memory consumable = new bool[](maxP + 1);
+        uint256 naiveBefore;
+        for (uint256 p = 0; p <= maxP; ++p) {
+            (uint256 total,,,,, uint256 nb, uint256 nw) = q.getSlot(asset, p);
+            naiveBefore += total;
+            uint256 waitingSum;
+            for (uint256 i = 0; i < nw; ++i) {
+                waitingSum += q.getWaitingBid(asset, p, i).amount;
+            }
+            pre[p] = total + waitingSum;
+            // After STEP 3 promotes every waiting bid, `bids` is non-empty iff
+            // it already was or the tier had a waiting bid.
+            consumable[p] = nb > 0 || nw > 0;
+        }
+        assertEq(q.totalBidSupply(asset), naiveBefore, "totalBidSupply != naive tier sum BEFORE");
+
+        skip(2 days);
+
+        // Naive ascending fill over the post-promotion totals.
+        uint256 supply;
+        for (uint256 p = 0; p <= maxP; ++p) {
+            if (consumable[p]) supply += pre[p];
+        }
+        uint256 budget = maxAmount < supply ? maxAmount : supply;
+        uint256[] memory expected = new uint256[](maxP + 1);
+        for (uint256 p = 0; p <= maxP; ++p) {
+            if (!consumable[p]) {
+                expected[p] = pre[p];
+                continue;
+            }
+            uint256 consume = budget < pre[p] ? budget : pre[p];
+            expected[p] = pre[p] - consume;
+            budget -= consume;
+        }
+
+        vm.prank(POSITIONS);
+        q.liquidate(asset, maxAmount, 1e18, address(0));
+
+        uint256 naiveAfter;
+        (uint256 activeMask,) = q.tierMasks(asset);
+        for (uint256 p = 0; p <= maxP; ++p) {
+            (uint256 total,,,,, uint256 nb,) = q.getSlot(asset, p);
+            assertEq(total, expected[p], "tier total != naive ascending-fill reference");
+            naiveAfter += total;
+            // And the index still agrees with the state it indexes (OR form).
+            assertEq((activeMask >> p) & 1, (nb > 0 || total > 0) ? 1 : 0, "tier bit != OR predicate AFTER");
+        }
+        assertEq(q.totalBidSupply(asset), naiveAfter, "totalBidSupply != naive tier sum AFTER");
+    }
+
+    /// @dev R1 REGRESSION (adversarial-review counterexample). `_accrueBid` /
+    ///      `_calculateRemainingBid` materialise a bid's live principal with a
+    ///      FLOORING `mulDiv`, and `retractBid` debits only that floored amount
+    ///      from `s.totalBidAmount` (LiqQueue.sol:1343) BEFORE `_removeBid`
+    ///      pops the bid (:1348). So after a partial draw, a full retract of
+    ///      the LAST bid in a tier leaves `bids.length == 0` with
+    ///      `totalBidAmount > 0` — DUST. That dust is pre-existing behaviour:
+    ///      the naive supply sum counts it and the next bid into the tier
+    ///      inherits it. The tier bit must therefore stay SET (it is the OR
+    ///      `bids.length > 0 || totalBidAmount > 0`), or the masked
+    ///      `_totalBidSupply` would silently under-report by the dust and the
+    ///      STEP-4 skip would stop being byte-exact.
+    function test_TierMask_DustAfterLastRetract_KeepsBitAndSupply() public {
+        _addQueue(); // maxPremium 5, bidThreshold 5_000_000, minimumBid 1_000
+
+        vm.prank(ALICE);
+        uint256 idA = q.submitBid(ATOM, 1, 1_000_000, address(0));
+        vm.prank(BOB);
+        uint256 idB = q.submitBid(ATOM, 1, 1_000_000, address(0));
+        (uint256 total,,,,, uint256 nb,) = q.getSlot(ATOM, 1);
+        assertEq(total, 2_000_000, "both bids active");
+        assertEq(nb, 2);
+
+        // A 3-wei partial draw. `_partialDraw` is O(1): it bumps the slot
+        // product and debits `totalBidAmount`, leaving both `b.amount`
+        // snapshots stale at 1_000_000.
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 3, 1e18, address(0));
+        (total,,,,, nb,) = q.getSlot(ATOM, 1);
+        assertEq(total, 1_999_997, "partial draw debited 3");
+        assertEq(nb, 2, "partial draw pops nothing");
+
+        // Each full retract debits floor(1_000_000 * 1_999_997 / 2_000_000)
+        // = 999_998, i.e. ONE WEI LESS than the bid's pro-rata share.
+        vm.prank(ALICE);
+        q.retractBid(ATOM, idA, 0);
+        (total,,,,, nb,) = q.getSlot(ATOM, 1);
+        assertEq(nb, 1, "one bid left");
+        assertEq(total, 999_999, "first retract under-debits by 1 wei");
+
+        vm.prank(BOB);
+        q.retractBid(ATOM, idB, 0);
+        (total,,,,, nb,) = q.getSlot(ATOM, 1);
+
+        // THE COUNTEREXAMPLE: empty bid array, non-zero total.
+        assertEq(nb, 0, "tier 1 bid array is empty");
+        uint256 dust = total;
+        assertGt(dust, 0, "dust survived the last retract");
+        assertEq(dust, 1, "dust is exactly the 2x1-wei floor residue");
+
+        // The bit MUST stay set under the OR definition.
+        (uint256 a,) = q.tierMasks(ATOM);
+        assertEq((a >> 1) & 1, 1, "dust-only tier keeps its active bit");
+
+        // ...which is exactly what makes the masked supply views equal the
+        // naive sum over EVERY tier.
+        uint256 naive;
+        for (uint256 p = 0; p <= 5; ++p) {
+            (uint256 t,,,,,,) = q.getSlot(ATOM, p);
+            naive += t;
+        }
+        assertEq(naive, dust, "the dust is the whole naive sum");
+        assertEq(q.escrowedBidSupply(ATOM), naive, "escrowedBidSupply != naive tier sum");
+        assertEq(q.totalBidSupply(ATOM), naive, "totalBidSupply != naive tier sum");
+
+        // A liquidate against the dust-only queue is a no-op on the tier:
+        // `_consumeSlotLegs` zeroes `slotTotal` when `bids.length == 0`, so
+        // the visited tier consumes nothing — byte-identical to pre-R1.
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 1_000, 1e18, address(0));
+        (total,,,,, nb,) = q.getSlot(ATOM, 1);
+        assertEq(total, dust, "dust-only tier consumes nothing");
+        assertEq(nb, 0);
+        (a,) = q.tierMasks(ATOM);
+        assertEq((a >> 1) & 1, 1, "bit still set after the no-op liquidate");
+
+        // PRE-EXISTING INHERITANCE: the next bid into the tier absorbs the
+        // dust into the slot total. R1 must not change that.
+        vm.prank(CAROL);
+        q.submitBid(ATOM, 1, 500_000, address(0));
+        (total,,,,, nb,) = q.getSlot(ATOM, 1);
+        assertEq(total, 500_000 + dust, "new bid inherits the stranded dust");
+        assertEq(nb, 1);
+        assertEq(q.escrowedBidSupply(ATOM), 500_000 + dust);
+
+        // And the tier consumes normally again.
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 200_000, 1e18, address(0));
+        (total,,,,, nb,) = q.getSlot(ATOM, 1);
+        assertEq(total, 500_000 + dust - 200_000, "normal consumption resumes");
+        assertEq(nb, 1);
+        (uint256 aEnd,) = q.tierMasks(ATOM);
+        assertEq((aEnd >> 1) & 1, _expectActiveBit(ATOM, 1), "mask bit tracks the refilled tier");
+        assertEq((aEnd >> 1) & 1, 1);
+    }
+
+    // -----------------------------------------------------------------
     // Constructor
     // -----------------------------------------------------------------
 

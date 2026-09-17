@@ -45,7 +45,7 @@ Morpho, same scenario (M1_partial_cold): `Morpho::liquidate` 107,433 = self 73,4
 
 **The single largest structural gap** (§5) is the LiqQueue tier walk: four passes over `0..maxPremium` (production `LQ_MAX_PREMIUM = 30`) per collateral asset per liquidation, 78 cold SLOADs, ≈ 326k of the 930k. Closing it needs a storage-layout **addition** (a non-empty-tier bitmap and a running supply total per asset), not a migration.
 
-**After every "none / needs-review" reduction in §4** (est. −445k) the steady cold path lands near **≈ 485k**, i.e. ≈ 4.2× Morpho's real-IRM `liquidate` (≈ 4.9× on execution gas excluding the shared 22k intrinsic). The residual is the price of the mechanism: five contracts on the path instead of one, pre-funded tiered bids with escrow accounting instead of a liquidator `transferFrom`, and per-position rate segments instead of shares.
+**R1 is now implemented and measured** (§8): the steady cold path is **775,517** (−154,443, −16.6%) with no behavioural change. **After every remaining "none / needs-review" reduction in §4** (est. −296k more) it lands near **≈ 480k**, i.e. ≈ 4.1× Morpho's real-IRM `liquidate` (≈ 4.8× on execution gas excluding the shared 22k intrinsic). The residual is the price of the mechanism: five contracts on the path instead of one, pre-funded tiered bids with escrow accounting instead of a liquidator `transferFrom`, and per-position rate segments instead of shares.
 
 ---
 
@@ -183,7 +183,7 @@ Savings are against **S2 steady = 929,960** unless stated. "Measured" = a scenar
 
 | # | Reduction | Saving | Cost | Risk | Where |
 |---|---|---|---|---|---|
-| **R1** | **LiqQueue tier index (H6).** Keep a per-asset `uint256` bitmap of tiers holding active **or waiting** bids (set on `submitBid` and promotion, cleared only when both `bids` and `waitingBids` are empty) and a running `totalBidSupply[asset]` (updated on submit/retract/drain). Iterate set bits ascending — identical fill order. Delete the engine's pre-call `totalBidSupply` view (the queue can return the fill). Removes 3 of the 4 O(maxPremium) walks and the 4th's empty-tier cost. | **≈ −148k measured components:** `totalBidSupply` view 82,806 + waiting-bid walk ≈ 66–70k (31 cold `waitingBids.length`, `LiqQueue.sol:2091`) + 2,965 / empty tier crossed (S3b; S2 crosses one) − ~8k for the two new reads | M | none (fill order preserved; add bitmap-consistency invariant to the Quint mirror) | `contracts/LiqQueue.sol:1369-1371` (waiting walk), `:1396` + `:2139-2142` (`_totalBidSupply`), `:1410` (consume walk), `:2169-2191` (`_consumeSlotLegs`), `:2091` (`_processWaitingBids`); `contracts/LiquidationEngine.sol:1771` (external `totalBidSupply`) → `LiqQueue.sol:1675` |
+| **R1** ✅ implemented, §8 | **LiqQueue tier index (H6).** Keep a per-asset `uint256` bitmap of tiers holding active **or waiting** bids (set on `submitBid` and promotion, cleared only when both `bids` and `waitingBids` are empty) and a running `totalBidSupply[asset]` (updated on submit/retract/drain). Iterate set bits ascending — identical fill order. Delete the engine's pre-call `totalBidSupply` view (the queue can return the fill). Removes 3 of the 4 O(maxPremium) walks and the 4th's empty-tier cost. | **≈ −148k measured components:** `totalBidSupply` view 82,806 + waiting-bid walk ≈ 66–70k (31 cold `waitingBids.length`, `LiqQueue.sol:2091`) + 2,965 / empty tier crossed (S3b; S2 crosses one) − ~8k for the two new reads | M | none (fill order preserved; add bitmap-consistency invariant to the Quint mirror) | `contracts/LiqQueue.sol:1369-1371` (waiting walk), `:1396` + `:2139-2142` (`_totalBidSupply`), `:1410` (consume walk), `:2169-2191` (`_consumeSlotLegs`), `:2091` (`_processWaitingBids`); `contracts/LiquidationEngine.sol:1771` (external `totalBidSupply`) → `LiqQueue.sol:1675` |
 | **R2** | **Engine↔Cdp handoff by memory, not storage.** Cdp passes a `PositionSnapshot` (debt, collateral, prices, LTV averages, `deployedTo`) into `engine.liquidate` and the engine **returns** the result struct instead of stashing `_lastResult` (5 scalar slots + two delete-then-push arrays every call) for Cdp to read back through `try lastLiquidationResult()`. Drops `positionCollateral`, `accrueAndReadDebt`, `getDeployedTo`, `lastLiquidationResult` callbacks. | ≈ −70k: callbacks 22,322 + 16,875 + 2,949 + 2,822 (measured frames) + stash churn est. 25k (5 x→0, 4 re-push, 3 x→y) | M/L (ILiquidationEngine interface; Cdp bytecode at EIP-170 — measure `--sizes`) | none | `LiquidationEngine.sol:972-1052` (`_stashLiquidationResult`), `:1026-1050`, `:1080`, `:1304`; `Cdp.sol:2086-2130`, `:4208-4218`, `:4243` |
 | **R3** | **Price memoization (H5).** Resolve `getPrice`/`isPriceSafe` once per asset (and once for CDT) at the top of `Cdp.liquidate`, pass down in memory; for external batching add an EIP-1153 transient per-tx cache keyed by denom (100 gas per re-read). 11 reads → 3. | **−55k measured** at real-Chainlink shape (S7d: 69,895 → ~15k); est. −300k at real PT shape (11 reads × ~30k each — S7e unbuilt, see §6) | M | none (all reads are same-block today) | `Cdp.sol:4760-4780` (`_resolvePrices`, `_requirePriceSafe`), `:5214-5223` (`_resolvePricesView`), `:5176-5190` (`_creditPriceWithSource`), `:4304-4310`; `Oracle.sol:416-455`, `:523-535` |
 | **R4** | **Collateral custody hops (H1).** Today the "transfer-free" queue path moves collateral **four** times (CDP→keeper, CDP→protocol, CDP→LiqQueue, LiqQueue→Escrow) plus a CDT burn and two `escrow.move` bookings. (a) Send the seizure CDP→Escrow directly (LiqQueue custodies nothing since N4 anyway): −1 transfer, −1 `pullFee`, −1 `move`. (b) Accrue the protocol fee to a claimable accumulator instead of transferring per liquidation. Keeper fee stays physical. | ≈ −35k: (a) the LiqQueue hop = `transfer` 7,972 + `balanceOf` checks/call overhead ≈ 10k (none); (b) protocol-fee `pullFee` frame 12,950 − one accumulator SSTORE ≈ 8k (needs review); (c) folding the escrow's separate receive booking (`move` 15,821) into the seizure transfer ≈ 16k (needs review) | M | (a) none; (b) **needs review** — changes *when* the protocol receives its fee, not how much; (c) **needs review** — touches the `_move` EIP-170 seam and the custody ruling | `LiquidationEngine.sol:1716-1789` (`_step4_lqQueue`), `:1485-1665` (`_step9_feeTransfer`); `LiqQueue.sol:1355-1361`; `LiquidationEscrow.sol:229`; `Cdp.sol:4331` (`pullFee`) |
@@ -228,9 +228,9 @@ The second gap — the engine↔Cdp storage handoff and callbacks (R2, ≈ 70k) 
 | | gas | vs Morpho `liquidate` (mock IRM 107,433 / real IRM 116,528) |
 |---|---|---|
 | Today, S2 steady cold | 929,960 | 8.7× / 8.0× |
-| − R1 (148k) − R2 (70k) − R3 (55k) − R4a (10k) − R5 (45k) − R8 (20k) − R10 (8k) − R11 (3k) [risk **none**, Σ 359k] | ≈ 571k | 5.3× / 4.9× |
-| − R4b+c (24k) − R6 (30k) − R7 (25k) − R9 (6k) [**needs review**, Σ 85k] | **≈ 485k** | **4.5× / 4.2×** |
-| Execution-only (both minus the ~22k intrinsic+calldata) | ≈ 463k vs 85k / 95k | 5.4× / 4.9× |
+| − R1 (**154k measured**, §8) − R2 (70k) − R3 (55k) − R4a (10k) − R5 (45k) − R8 (20k) − R10 (8k) − R11 (3k) [risk **none**, Σ 365k] | ≈ 565k | 5.3× / 4.8× |
+| − R4b+c (24k) − R6 (30k) − R7 (25k) − R9 (6k) [**needs review**, Σ 85k] | **≈ 480k** | **4.5× / 4.1×** |
+| Execution-only (both minus the ~22k intrinsic+calldata) | ≈ 458k vs 85k / 95k | 5.4× / 4.8× |
 | Batch marginal, est. after R1–R5 (shared state already warm) | ≈ 250k (from 440k) | vs 27.9k |
 
 Sum-of-parts caveat: items overlap slightly (R2 and R3 both remove `positionCollateral` work; R4a and R5 both touch cold-account charges), so treat 485k as ±30k until the changes are measured with this suite. The remaining ≈4× is architectural (§3): five contracts and 52 external calls instead of one and four; escrowed tiered bids instead of a liquidator `transferFrom`; per-position segments instead of shares; 60+ SSTOREs of position/queue/escrow/debt state instead of 12.
@@ -264,3 +264,43 @@ python3 gas-audit/tools/trace_items.py gas-audit/results/trace-S2_bandBreach_ste
 ```
 
 Artifacts: `gas-audit/results/membrane-{isolate,noisolate}.json`, `gas-audit/morpho/results-{isolate,noisolate}.json` (snapshot + `__refund` per scenario), `attr-*-{isolate,noisolate}.json`, `trace-*-isolate.txt`, `ATTRIBUTION-{membrane,morpho}.md`, `PROVENANCE-membrane.md`, `gas-audit/morpho/PROVENANCE.md`. Tests: `test/gas-audit/MembraneLiquidateGas.t.sol` (26 tests), `gas-audit/morpho/MorphoLiquidateGas.t.sol` (19 tests), shared harness `gas-audit/lib/GasAttribution.sol`.
+
+---
+
+## 8. R1 implemented and re-measured (2026-09-16, branch `feat/liqqueue-tier-bitmap`)
+
+**Change** (`contracts/LiqQueue.sol`, PORT-ONLY index, no Rust counterpart): two per-asset bitmaps appended after the last state variable —
+`activeTierMask[asset]` bit *p* ⇔ (`slots[asset][p].bids.length > 0` **or** `totalBidAmount > 0`), `waitingTierMask[asset]` bit *p* ⇔ `slots[asset][p].waitingBids.length > 0` — maintained at the five array write sites (`submitBid` both branches, waiting-bid promotion, `_removeBid`, `_drainSlot`; `_partialDraw` never touches the arrays) and consulted by three walks, all still ascending over `0..maxPremium` with a range mask:
+
+```
+liquidate(asset, …)
+├─ STEP 3  waiting-bid promotion   for p in 0..maxPremium: skip unless waitingTierMask bit p   ← was: 31 cold SLOADs
+├─ STEP 4  _totalBidSupply         sum only set bits of activeTierMask                          ← was: 31 cold SLOADs (×2: engine pre-call + internal)
+└─ STEP 4  consume walk            registry unwired: skip unless activeTierMask bit p            ← exact: _consumeSlotLegs already returns 0 for empty tiers
+                                   registry wired:   unchanged full walk (a tier with no escrowed bids can still hold VIRT/PHY legs, LqProfileRegistry.sol:1484)
+```
+
+**The first version was refuted and fixed.** The initial active-bit definition (`bids.length > 0` only) rested on "`totalBidAmount > 0 ⇒ bids.length > 0`". A separate refuter broke it in four calls: bid principal is materialised with a floor (`_calculateRemainingBid` `mulDiv`), so after a partial draw, fully retracting the last bid leaves wei-scale dust in `totalBidAmount` with an empty `bids[]`; the old naive sum counted that dust, the masked sum did not (wei-level change to `wantTotal`, and the engine's `consumeCdt == 0` branch on a dust-only queue). The shipped definition keeps the bit set while *either* is nonzero and never zeroes `totalBidAmount` anywhere new, so the masked `_totalBidSupply` equals the naive sum in every reachable state by construction, and a dust-only tier is still visited (and is still a no-op) exactly as before. Pinned by `test_TierMask_DustAfterLastRetract_KeepsBitAndSupply` and fuzzed (the handler now also does full retracts and queue shrinks, with a deterministic `test_handler_actions_land` proving those actions are not swallowed). A second refuter pass could not break the three equivalence claims.
+
+**Runtime guarantees preserved** (measured, not argued): fill order, per-tier amounts, promotion, views, reverts are unchanged — every existing queue test passes unmodified (`test/LiqQueue.t.sol` 92/0 incl. the 1k/10k-iteration stress regimes and the ≤600k O(1)-in-bid-count assertion; `test/invariants/LiqQueueInvariants.t.sol` 30/0; `LqVirtualBidInvariants` 8/0; `LqProfile/*` 39/0; `LiquidationQueueWiring` 3/0; `N1CdpThresholdToDelay` 3/0; `regression/*` 37/0; `LiquidationEngine.t.sol` 57/0; `Hp50SharedPrincipal` 17/0; `W6Stage3LqVirtualBid` 13/0; `gas-audit/*` 26/0 both modes; both deploy-conformance sims run successfully). New: three fuzz invariants (`invariant_active_mask_matches_bids`, `invariant_waiting_mask_matches_waiting_bids`, `invariant_escrowed_supply_matches_naive_sum`), five unit tests (set/clear on submit/retract, promotion moves the bit, drain clears / partial draw keeps, `updateQueue` shrink excludes but keeps the bit and grow re-includes, dust after last retract keeps bit and supply) and a differential walk-equivalence test against a naive ascending-fill reference (incl. retracts after a partial draw and a bid at tier 50). Specs: `specs/verbose/01-credit-core.md` LiqQueue section + two `SPEC_MAP.md` rows. Size: LiqQueue 21,399 → **21,815 B** (+416, 2,761 B under EIP-170; `audit/size-baseline.txt` updated from 21,163, which also absorbs 236 B of earlier unbaselined drift); storage layout append-only. Bookkeeping cost outside liquidation: `submitBid`/`retractBid` +1–2 SLOADs and an SSTORE only when a tier changes emptiness; waiting-bid promotion ≈ +200 gas per promoted bid.
+
+**Out of scope, found on the way (pre-existing on master):** `updateQueue`'s grow loop re-initialises `productSnapshot` for every tier in `(oldMax, newMax]` even when a prior shrink left live, partially-drawn bids there, which would over-state those bids' remaining principal. Owner-only path; not touched by R1 (the fuzz handler is shrink-only for that reason) and tracked as its own bug-to-hardening task.
+
+**Gas, `--isolate`, same harness as §1** (`gas-audit/results/membrane-isolate-R1.json`):
+
+| Scenario | Before | After R1 | Δ |
+|---|---:|---:|---:|
+| **S2 band breach, 1 tier, steady (headline)** | 929,960 | **775,517** | **−154,443 (−16.6%)** |
+| S2 virgin | 1,251,244 | 1,096,801 | −154,443 |
+| S1 timer expiry, steady | 1,020,662 | 866,219 | −154,443 |
+| S3 3 tiers, virgin | 1,462,091 | 1,318,155 | −143,936 |
+| S3b bid at tier 30, virgin | 1,337,243 | 1,114,033 | −223,210 (−16.7%) |
+| S1r registry wired, steady | 1,007,211 | 855,126 | −152,085 |
+| S5 small position, steady | 898,628 | 744,185 | −154,443 |
+| S6 batch N1 / N5 / N20 | 954,472 / 2,713,716 / 9,310,824 | 800,029 / 2,421,501 / 8,501,964 | −154,443 / −292,215 / −808,860 |
+| S7b / S7c / S7d oracle shapes | 938,500 / 951,047 / 989,982 | 784,057 / 796,604 / 835,539 | −154,443 each |
+| C0 / C1 controls | 21,191 / 4,057 | unchanged | 0 |
+
+Where it went (S2 steady, trace frames): `LiqQueue::liquidate` 243,752 → 159,042 (−84,710) and the engine's external `LiqQueue::totalBidSupply` 82,806 → 13,073 (−69,733); every other frame is byte-identical. Batch marginal per extra position 439,807 → 405,462. The §4 estimate was −148k; measured −154k. The remaining queue cost (159k) is the consume path itself (escrow `move` ×2 47.7k, per-tier fill bookkeeping, events) plus, when the registry is wired, the unchanged full consume walk — a registry-side occupancy mask (R1b, needs a `LqProfileRegistry` change) would let registry-wired fills skip empty tiers there too.
+
+New Membrane/Morpho ratio after R1: 775,517 / 107,433 = **7.2×** (6.7× vs the real-IRM 116,528).
