@@ -135,7 +135,7 @@ Noted, pre-existing: the engine→Cdp readback window is safe only because `_isF
 
 | # | Item | Expected effect | Status |
 |---|---|---|---|
-| D15 | **Deferred LiqQueue settlement (owner's idea).** A liquidation records what each tier consumed and received in one packed cumulative slot; the product/sum indexes are folded in before the next bid-set change in that tier (submit, retract, claim, waiting-bid promotion). Exact while a tier's bid set is fixed (pro-rata consumption composes); differs at wei level (fewer floors) and in when views update unless they fold pending in. Full drains stop looping over every bid — today `_drainSlot` is O(bids in tier) with NO cap on active bids per tier, a liveness risk on its own. | est. −19k per tier touched in steady state, −54k on a tier's first draw, ≈ −100k per fully drained tier (more with many bids); index cost moves to the next bidder action, once per flush | to build on the proposal branch |
+| D15 | **Deferred LiqQueue settlement (owner's idea).** A liquidation records what each tier consumed and received in one packed cumulative slot; the product/sum indexes are folded in before the next bid-set change in that tier (submit, retract, claim, waiting-bid promotion). Exact while a tier's bid set is fixed (pro-rata consumption composes); differs at wei level (fewer floors) and in when views update unless they fold pending in. Full drains stop looping over every bid — today `_drainSlot` is O(bids in tier) with NO cap on active bids per tier, a liveness risk on its own. | **BUILT + MEASURED: −31,596 steady, −157,003 on the 3-tier/two-drained shape, and a 200-bid drain goes 1,980,152 → 118,774 gas.** Bidder side pays it back at +68,148 on the first `submitBid` after a run of liquidations, +4,719 retract, +3,801 claim. Size +1,108 B. | **BUILT on the proposal branch — see the D15 block below** |
 | D16 | **Recalibrate the keeper stipend.** `STIPEND_REF_VALUE = 20e18` at 5 gwei matches ≈ 1M gas; the path is ≈ 760k now (≈ 600k with the proposals), so borrowers overpay ≈ 30–45%, and the gas-indexed chunk floor (50 × stipend) is proportionally too high. Alternative: a stipend that rises over time until a keeper takes it. | lowers borrower cost and the chunk floor by the same factor | **owner lean 2026-09-17: moot** — owner dislikes the stipend itself and prefers the pure Euler %-of-debt fee; do not build. Open consequence: whether the stipend is REMOVED is its own behaviour ruling (see lite-CDP memo) |
 | D17 | **Make every position able to pay for its own liquidation.** Preferred: an absolute keeper buffer `B` in the trigger — liquidatable when `collateralValue ≤ debt ÷ maxLTV + B`, `B` = liquidation gas × stress basefee × ETH price per chain. Minimum debt then becomes a UX choice; spam is self-funding; fixes 96%-LTV collateral too; every gas reduction lowers `B` one-for-one. Alternatives: per-asset static minimum sized for stress gas (≈ $600 volatile / $3,300 at 96% LTV at 50 gwei — Liquity/Maker territory); cap on aggregate sub-floor debt; protocol-paid stipend for sub-floor positions; Base for the small-position product. | removes the unliquidatable band instead of shrinking it | **owner lean 2026-09-17: probably NO to the static buffer** (same objection as the stipend). With a pure %-fee a position pays its keeper only if it is large ⇒ small users must be POOLED (G3+G5), not buffered |
 | G1 | **Batch liquidation entrypoint that shares fixed costs** (one price resolution, one queue walk, one escrow move and burn for N positions). Measured today through a plain wrapper: marginal 405k per extra position vs 760k alone. | est. 200–250k marginal per position | to build |
@@ -146,3 +146,80 @@ Noted, pre-existing: the engine→Cdp readback window is safe only because `_isF
 
 **P1 refuter notes (proposal commits D1/D2/D10/D14):** stated changes and mechanics confirmed. To fix on the branch: D14's constructor narrows two defaults without the new cap check; D2 invalidates the seed-corpus anchor CDP-C-6; D1 leaves a dead `inv_stats_capped` predicate; D1's commit body wrongly says `timerStartedAt` is unrecoverable (`LiquidationTimerStarted` carries it). For the ruling: accepting D1 or D2 is a TWO-REPO change (the drift gate diffs this repo's Quint tree against membrane-core's); and D1 could save ≈ 2k more because `StatsAppended` duplicates `LiquidationOutcomeFinalized` on the main path.
 
+
+## P3 batch — D15 is BUILT and measured on `proposal/liquidation-gas-behavioral`
+
+Full evidence — design, exactness argument, differential output, every test edit —
+in `gas-audit/P3-PROGRESS.md`. Also on this branch: `fixup(P1)` (`6cc99e56`) closing
+the three P1-refuter items (constructor cap guard — 0 B, 0 gas; seed-corpus CDP-C-6
+re-anchor; the dead `inv_stats_capped` deletion).
+
+**What D15 does.** `LiqQueue.liquidate` now only RECORDS, per tier, the CDT consumed
+and the collateral received, into one packed never-zeroed slot. The Liquity
+product/sum/epoch/scale indexes and the `epochScaleSum` entry are folded in ONCE,
+before that tier's next bid-set change (`submitBid`, `retractBid`,
+`claimLiquidations`, waiting-bid promotion); views fold on read. A full drain is just
+`totalBidAmount` hitting zero — **no walk over the tier's bids at all**.
+
+| scenario | P2 (D3+D4) | P3 (D15) | delta |
+|---|--:|--:|--:|
+| S2 steady | 602,517 | 570,921 | **−31,596** |
+| S2 steady fee0 (the production config) | 585,726 | 554,130 | **−31,596** |
+| S1r registry-wired fee0 | 634,675 | 603,111 | −31,564 |
+| S3 — 3 tiers, two drained | 926,092 | **769,089** | **−157,003** |
+| S3b — 30-tier walk | 719,101 | 687,679 | −31,422 |
+| batch N5 / N20 | 1,850,501 / 6,448,964 | 1,819,205 / 6,411,293 | −31,296 / −37,671 |
+| **`liquidate` draining a 200-bid tier** | **1,980,152** | **118,774** | **−1,861,378** |
+
+That last row is the liveness item: there is no cap on active bids per tier, so the
+eager drain was unbounded. Measured flat on the deferred side — 20 bids 118,768 vs
+200 bids 100,670.
+
+**Where the cost went.** On a tier carrying three unsettled draws: `submitBid`
+232,207 → 300,355 (**+68,148**), `retractBid` 121,220 → 125,939 (+4,719),
+`claimLiquidations` 84,831 → 88,632 (+3,801). Paid ONCE per pending era by whoever
+acts first, not per liquidation.
+
+**How exact it is — measured, not argued.** `test/LiqQueueDeferredDifferential.t.sol`
+drives identical op sequences against a verbatim copy of the pre-D15 contract
+(`contracts/test-harness/LiqQueueEagerReference.sol`) and the new one, asserting after
+EVERY op. 257 fuzz runs plus a 720-op deterministic run, all green:
+- worst `|deferred − eager|` over every compared quantity: **5,872 wei**;
+- worst case where a BIDDER came out lower on the deferred side: **0**;
+- bit-equal every time: whether an op reverts and with which error, and BOTH tier masks.
+
+The differential caught two REAL defects in the first cut, neither of them rounding
+(both fixed, both now pinned by the oracle): a dust-only tier whose dead records made
+it consumable was being allocated an entire `sentAmount` for 767 wei; and `_accrueBid`
+was resurrecting retired records. See P3-PROGRESS.
+
+**Six things need your ruling:**
+
+1. **A drained bid's record now SURVIVES** as a dead old-epoch entry until its owner
+   next acts (it reads back as zero principal and carries its full collateral share).
+   `claimableCollateral` and `DrainedClaimAccrued` become write-never/never-emitted:
+   the share sits on the bid itself. Consequence: a drained bidder claims with
+   `claimLiquidations(asset, [bidId])`; the empty-array form now reverts `ZeroAmount`
+   for them. `retractBid` on such a record succeeds returning 0 and pops it, where it
+   used to revert `BidNotFound`. `SlotDrained` moves to flush time.
+2. **`test_LiqQueue_DrainCyclesDoNotAccumulateStaleBids` is inverted on purpose.**
+   It pinned the M1-LQ-1 remediation: `bids.length` back to 0 after every drain.
+   What M1-LQ-1 protected against was the drain's O(bids) walk, and that walk is gone
+   from every path — so array growth is no longer a gas vector, only storage the
+   submitter already paid for at `submitBid`. The test now pins the gas property
+   instead. If you want the array bounded as well, that is a separate mechanism.
+3. **`getSlot(...).activeBids` is now the RAW array length** and counts dead records.
+   The live count is a new view, `liveBidCount(asset, premium)`. Everything
+   load-bearing — the consume walk, the R1 masks, the invariant — was restated on the
+   live count, so their meaning is unchanged; but an off-chain reader of `getSlot`'s
+   6th value sees a different number.
+4. **Size: LiqQueue 21,881 → 22,989 B (+1,108)**, which is 689 B OVER the 22,300 B
+   budget I was given, with 1,587 B of EIP-170 headroom left. Shrink levers are
+   listed in P3-PROGRESS; none is measured, and size deltas here are not additive.
+5. **`totalBidSupply` is no longer bit-equal to the eager path** once a bid has been
+   fully retracted off a drawn tier — by the same wei-scale mechanism as finding F2,
+   in the deferred path's favour (it strands less). Worst measured 5,872 wei.
+6. **PORT-ONLY divergence.** Quint (`organs/liq_queue.qnt`) and the Rust reference
+   (`bid.rs:591-680` `execute_pool_liquidation`, `bid.rs:687-752` `set_slot_total`)
+   still settle EAGERLY inside the walk. Accepting D15 is a TWO-REPO change, like D1
+   and D2.

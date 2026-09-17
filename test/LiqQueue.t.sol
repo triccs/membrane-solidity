@@ -109,9 +109,15 @@ contract LiqQueueTest is Test {
     // -----------------------------------------------------------------
 
     /// @dev The mask's ACTIVE predicate, evaluated from public views.
+    ///      PROPOSAL D15: the bid-count half is `liveBidCount`, not `getSlot`'s
+    ///      6th return. Those were the same number before D15; afterwards
+    ///      `getSlot` reports the RAW array length, which also counts the dead
+    ///      old-epoch records a deferred drain leaves in place, while the mask
+    ///      (like `_consumeSlotLegs`) is stated on the tier's LIVE set. Using the
+    ///      raw length here would assert that a drained tier is still occupied.
     function _expectActiveBit(bytes32 asset, uint256 p) internal view returns (uint256) {
-        (uint256 total,,,,, uint256 nb,) = q.getSlot(asset, p);
-        return (nb > 0 || total > 0) ? 1 : 0;
+        (uint256 total,,,,,,) = q.getSlot(asset, p);
+        return (q.liveBidCount(asset, p) > 0 || total > 0) ? 1 : 0;
     }
 
     function _u1(uint256 a) internal pure returns (uint256[] memory out) {
@@ -215,14 +221,18 @@ contract LiqQueueTest is Test {
         assertEq(nb, 1);
         assertEq(q.escrowedBidSupply(ATOM), 60_000);
 
-        // Full drain — `_drainSlot` pops every bid, so the bit must clear.
+        // Full drain. PROPOSAL D15: no bid walk, so the record stays in the
+        // array as a DEAD old-epoch entry — but it is no longer a LIVE member,
+        // and the mask (like `_consumeSlotLegs`) is stated on `liveBids`, so the
+        // bit clears exactly as it did when the eager drain popped the array.
         vm.prank(POSITIONS);
         q.liquidate(ATOM, 60_000, 1e18, address(0));
         (a,) = q.tierMasks(ATOM);
         assertEq(a, 0, "drain clears the tier bit");
         (total,,,,, nb,) = q.getSlot(ATOM, 1);
         assertEq(total, 0);
-        assertEq(nb, 0);
+        assertEq(nb, 1, "D15: the RAW array still holds the dead record");
+        assertEq(q.liveBidCount(ATOM, 1), 0, "D15: but it is not a live member");
         assertEq(q.escrowedBidSupply(ATOM), 0);
     }
 
@@ -254,7 +264,10 @@ contract LiqQueueTest is Test {
         assertEq(nb5, 1);
         (uint256 t1,,,,, uint256 nb1,) = q.getSlot(ATOM, 1);
         assertEq(t1, 0, "in-range tier fully drained");
-        assertEq(nb1, 0);
+        // PROPOSAL D15: the dead record survives in the RAW array, but it is not
+        // a live member, so the bit clears exactly as before.
+        assertEq(nb1, 1, "D15: raw array keeps the dead record");
+        assertEq(q.liveBidCount(ATOM, 1), 0, "D15: no live members left");
         (a,) = q.tierMasks(ATOM);
         assertEq(a, uint256(1) << 5, "tier 1 bit cleared, tier 5 bit intact");
 
@@ -266,7 +279,8 @@ contract LiqQueueTest is Test {
         q.liquidate(ATOM, 1_000_000, 1e18, address(0));
         (t5,,,,, nb5,) = q.getSlot(ATOM, 5);
         assertEq(t5, 0, "tier 5 consumed once back in range");
-        assertEq(nb5, 0);
+        assertEq(nb5, 1, "D15: raw array keeps the dead record");
+        assertEq(q.liveBidCount(ATOM, 5), 0, "D15: no live members left");
         (a,) = q.tierMasks(ATOM);
         assertEq(a, 0);
     }
@@ -406,7 +420,14 @@ contract LiqQueueTest is Test {
             assertEq(total, expected[p], "tier total != naive ascending-fill reference");
             naiveAfter += total;
             // And the index still agrees with the state it indexes (OR form).
-            assertEq((activeMask >> p) & 1, (nb > 0 || total > 0) ? 1 : 0, "tier bit != OR predicate AFTER");
+            // PROPOSAL D15: the bid half of the OR is the LIVE count (see
+            // `_expectActiveBit`); `nb` is the raw array length and may exceed it.
+            assertGe(nb, q.liveBidCount(asset, p), "raw array length covers the live set");
+            assertEq(
+                (activeMask >> p) & 1,
+                (q.liveBidCount(asset, p) > 0 || total > 0) ? 1 : 0,
+                "tier bit != OR predicate AFTER"
+            );
         }
         assertEq(q.totalBidSupply(asset), naiveAfter, "totalBidSupply != naive tier sum AFTER");
     }
@@ -1058,11 +1079,22 @@ contract LiqQueueTest is Test {
         assertEq(total, 0);
         assertEq(epoch, 1);
         assertEq(prod, 1e18);
-        // M1-LQ-1: slot bids[] is empty after drain; bidIndex cleared too.
-        assertEq(activeBids, 0);
-        assertFalse(q.getBidLoc(ATOM, aliceId).exists);
-        // Bidder's accrued collateral lives in the per-bidder aggregate.
-        assertEq(q.claimableCollateral(ATOM, ALICE), 1e18);
+        // PROPOSAL D15: the drain no longer walks the tier, so the bid record
+        // SURVIVES as a dead old-epoch entry. It is worth no principal, it still
+        // carries its full collateral share, and it is popped when ALICE next
+        // acts. The per-bidder `claimableCollateral` aggregate is never written.
+        assertEq(activeBids, 1, "D15: dead record stays in the RAW array");
+        assertEq(q.liveBidCount(ATOM, 1), 0, "D15: it is not a live member");
+        assertTrue(q.getBidLoc(ATOM, aliceId).exists, "D15: bidIndex entry survives");
+        assertEq(q.getActiveBidLive(ATOM, 1, 0), 0, "dead record is worth no principal");
+        assertEq(q.claimableCollateral(ATOM, ALICE), 0, "D15: aggregate is write-never");
+        assertEq(q.pendingCollateral(ATOM, aliceId), 1e18, "collateral sits on the bid itself");
+        // Claiming by id pays exactly what the eager aggregate paid.
+        uint256 balBefore = coll.balanceOf(ALICE);
+        vm.prank(ALICE);
+        uint256 paid = q.claimLiquidations(ATOM, _u1(aliceId));
+        assertEq(paid, 1e18);
+        assertEq(coll.balanceOf(ALICE) - balBefore, 1e18);
     }
 
     function test_Liquidate_MaxAmountClampsSupply() public {
@@ -1112,10 +1144,13 @@ contract LiqQueueTest is Test {
         // Slot 1 drained (lowest): total == 0, bids[] empty, index cleared.
         (uint256 lowTotal,,,,, uint256 lowActiveBids,) = q.getSlot(ATOM, 1);
         assertEq(lowTotal, 0);
-        assertEq(lowActiveBids, 0);
-        assertFalse(q.getBidLoc(ATOM, lowPremId).exists);
-        // BOB's accrued collateral migrated to the aggregate.
-        assertEq(q.claimableCollateral(ATOM, BOB), 1e18);
+        // PROPOSAL D15: the drained tier keeps its (dead) record and its bidIndex
+        // entry; BOB's collateral stays on the bid instead of moving to the
+        // per-bidder aggregate.
+        assertEq(lowActiveBids, 1, "D15: dead record stays until its owner acts");
+        assertTrue(q.getBidLoc(ATOM, lowPremId).exists, "D15: bidIndex entry survives");
+        assertEq(q.claimableCollateral(ATOM, BOB), 0, "D15: aggregate is write-never");
+        assertEq(q.pendingCollateral(ATOM, lowPremId), 1e18, "collateral sits on the bid itself");
         // High-premium slot untouched.
         assertTrue(q.getBidLoc(ATOM, highPremId).exists);
         (uint256 highTotal,,,,,,) = q.getSlot(ATOM, 5);
@@ -1179,18 +1214,24 @@ contract LiqQueueTest is Test {
         // the bid is removed from storage.
         vm.prank(POSITIONS);
         q.liquidate(ATOM, 1e18, 1e18, address(0));
-        // BidIndex is cleared for fully-drained bids (M1-LQ-1).
-        assertFalse(q.getBidLoc(ATOM, id).exists);
-        // Aggregate now holds the bidder's pre-drain share.
-        assertEq(q.claimableCollateral(ATOM, ALICE), 1e18);
-        // Alice claims via the empty-bidIds aggregate path.
-        uint256[] memory ids = new uint256[](0);
+        // PROPOSAL D15: the bidIndex entry SURVIVES the drain, and the share
+        // stays on the bid instead of moving to the aggregate — so the claim goes
+        // through the ordinary per-id path. The empty-bidIds form now reverts
+        // `ZeroAmount` for this bidder, which is the disclosed UX change.
+        assertTrue(q.getBidLoc(ATOM, id).exists, "D15: bidIndex entry survives the drain");
+        assertEq(q.claimableCollateral(ATOM, ALICE), 0, "D15: aggregate is write-never");
+        assertEq(q.pendingCollateral(ATOM, id), 1e18, "share sits on the bid itself");
+        uint256[] memory empty = new uint256[](0);
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSignature("ZeroAmount()"));
+        q.claimLiquidations(ATOM, empty);
+        // Alice claims by id and receives EXACTLY what the eager aggregate paid.
         uint256 balBefore = coll.balanceOf(ALICE);
         vm.prank(ALICE);
-        uint256 paid = q.claimLiquidations(ATOM, ids);
+        uint256 paid = q.claimLiquidations(ATOM, _u1(id));
         assertEq(paid, 1e18);
         assertEq(coll.balanceOf(ALICE) - balBefore, 1e18);
-        assertEq(q.claimableCollateral(ATOM, ALICE), 0);
+        assertEq(q.pendingCollateral(ATOM, id), 0, "bid's pending is zeroed by the claim");
     }
 
     function test_ClaimLiquidations_PartialAccrual() public {
@@ -1348,6 +1389,9 @@ contract LiqQueueTest is Test {
         _addQueue();
         uint256 cycles = 100;
         uint256 perCycleBid = 100_000;
+        uint256 gasFirst;
+        uint256 gasLast;
+        uint256 gUsed;
         for (uint256 i = 0; i < cycles; ++i) {
             // Place a fresh dust bid (well above minimumBid=1_000) at the
             // lowest premium so it consistently sits in slot 1.
@@ -1356,24 +1400,45 @@ contract LiqQueueTest is Test {
             // Fully drain slot 1: maxAmount = bid principal so wantTotal
             // equals slotTotal → drain path is taken in `liquidate`.
             vm.prank(POSITIONS);
-            q.liquidate(ATOM, perCycleBid, 1e15, address(0));
-            // After each drain, `s.bids[]` for slot 1 should be empty.
+            {
+                uint256 g0 = gasleft();
+                q.liquidate(ATOM, perCycleBid, 1e15, address(0));
+                gUsed = g0 - gasleft();
+            }
+            // PROPOSAL D15 INVERTS THIS TEST'S PROPERTY, ON PURPOSE.
+            // The drain no longer walks the tier, so a dead record per cycle
+            // stays in `s.bids[]`. What M1-LQ-1 actually protected against was
+            // the drain's O(bids) walk; that walk is gone from EVERY path, so
+            // array length is no longer a gas vector — it is storage the
+            // submitter already paid for. The property worth pinning is
+            // therefore the GAS one, asserted below.
             (,,,,, uint256 activeBids,) = q.getSlot(ATOM, 1);
-            assertEq(activeBids, 0, "drain must clear bids[]");
+            assertEq(activeBids, i + 1, "D15: one dead record per drained cycle");
+            assertEq(q.liveBidCount(ATOM, 1), 0, "D15: no LIVE members after a drain");
+            if (i == 0) gasFirst = gUsed;
+            if (i + 1 == cycles) gasLast = gUsed;
         }
-        // Final state: zero stale bids, aggregate holds cumulative collateral.
-        (,,,,, uint256 finalActiveBids,) = q.getSlot(ATOM, 1);
-        assertEq(finalActiveBids, 0);
-        // Aggregate accumulates the per-cycle collateral (1e15 each × 100).
-        assertEq(q.claimableCollateral(ATOM, ALICE), cycles * 1e15);
-        // Claim path: empty bidIds drains the aggregate.
-        uint256[] memory ids = new uint256[](0);
+        // THE property: the liquidation's gas does NOT grow with the number of
+        // records sitting in the tier. Pre-D15 this loop's 100th cycle walked
+        // 1 bid (the drain popped them), so it was flat for a different reason;
+        // here it is flat although the array is 100 long.
+        assertLe(gasLast, gasFirst + 5_000, "D15: drain gas must not track bids[] length");
+        // Every cycle's collateral is still owed to ALICE, now on her own bid
+        // records rather than the aggregate.
+        assertEq(q.claimableCollateral(ATOM, ALICE), 0, "D15: aggregate is write-never");
+        uint256 owed;
+        uint256 nextId = q.getQueue(ATOM).currentBidId;
+        uint256[] memory ids = new uint256[](cycles);
+        for (uint256 bidId = 1; bidId < nextId; ++bidId) {
+            owed += q.pendingCollateral(ATOM, bidId);
+            ids[bidId - 1] = bidId;
+        }
+        assertEq(owed, cycles * 1e15, "D15: same total, per-bid instead of aggregated");
         uint256 balBefore = coll.balanceOf(ALICE);
         vm.prank(ALICE);
         uint256 paid = q.claimLiquidations(ATOM, ids);
         assertEq(paid, cycles * 1e15);
         assertEq(coll.balanceOf(ALICE) - balBefore, paid);
-        assertEq(q.claimableCollateral(ATOM, ALICE), 0);
     }
 
     // -----------------------------------------------------------------
@@ -1462,8 +1527,10 @@ contract LiqQueueTest is Test {
         // Allowance still zero (would have been irrelevant either way,
         // but proves no approval was ever needed).
         assertEq(coll2.allowance(POSITIONS, address(q)), 0);
-        // Queue's pre-funded 1e18 now lives in ALICE's claimable aggregate.
-        assertEq(q.claimableCollateral(ATOM2, ALICE), 1e18);
+        // PROPOSAL D15: the drain no longer migrates to the aggregate; the
+        // queue's pre-funded 1e18 is owed to ALICE on her own bid record.
+        assertEq(q.claimableCollateral(ATOM2, ALICE), 0, "D15: aggregate is write-never");
+        assertEq(q.pendingCollateral(ATOM2, 1), 1e18, "owed on ALICE's bid record");
     }
 
     // Finding #5 (§5 row 1152) — named `test_ClaimLiquidations_RejectsDuplicates`
@@ -1568,20 +1635,23 @@ contract LiqQueueTest is Test {
         (uint256 sold, uint256 received) = q.liquidate(ATOM, 100_000, 1e18, address(0));
         assertEq(received, 100_000);
         assertEq(sold, 1e18);
-        // Post-drain: bid record + index popped; aggregate carries the full share.
-        assertFalse(q.getBidLoc(ATOM, aliceId).exists, "bid index cleared");
+        // Post-drain, PROPOSAL D15: the record + index SURVIVE as a dead
+        // old-epoch entry and carry the full pre-drain share themselves. The
+        // property this test exists for — that a drain never loses a bidder's
+        // accrued collateral — is unchanged; only the ledger it lands on moved.
+        assertTrue(q.getBidLoc(ATOM, aliceId).exists, "D15: bid index survives the drain");
         (,,,,, uint256 nb,) = q.getSlot(ATOM, 1);
-        assertEq(nb, 0, "bids[] popped on drain");
-        assertEq(q.claimableCollateral(ATOM, ALICE), 1e18, "aggregate == pre-drain pending");
-        // Subsequent claim via empty-bidIds aggregate path delivers the
-        // exact pre-drain pending.
-        uint256[] memory empty = new uint256[](0);
+        assertEq(nb, 1, "D15: dead record survives the drain");
+        assertEq(q.getActiveBidLive(ATOM, 1, 0), 0, "dead record is worth no principal");
+        assertEq(q.claimableCollateral(ATOM, ALICE), 0, "D15: aggregate is write-never");
+        assertEq(q.pendingCollateral(ATOM, aliceId), 1e18, "record == pre-drain pending");
+        // The claim goes by id and delivers the exact pre-drain pending.
         uint256 balBefore = coll.balanceOf(ALICE);
         vm.prank(ALICE);
-        uint256 paid = q.claimLiquidations(ATOM, empty);
-        assertEq(paid, 1e18, "claim returns full aggregate");
+        uint256 paid = q.claimLiquidations(ATOM, _u1(aliceId));
+        assertEq(paid, 1e18, "claim returns the full pre-drain share");
         assertEq(coll.balanceOf(ALICE) - balBefore, 1e18, "ALICE received pre-drain share");
-        assertEq(q.claimableCollateral(ATOM, ALICE), 0, "aggregate drained");
+        assertEq(q.pendingCollateral(ATOM, aliceId), 0, "record's pending drained");
     }
 
     // LQ-D-03 (§5 row 1145).
@@ -1628,7 +1698,10 @@ contract LiqQueueTest is Test {
         q.liquidate(ATOM, 1_000, 1e10, address(0));
         // Slot-0 consumed CAROL's bid (full drain). Slot-1 untouched; BOB
         // still in waiting; waitEnd still in future.
-        assertFalse(q.getBidLoc(ATOM, consumeId).exists, "slot-0 bid drained");
+        // PROPOSAL D15: the drained slot-0 bid survives as a dead record until
+        // CAROL acts; the property under test here is BOB's waiting bid.
+        assertTrue(q.getBidLoc(ATOM, consumeId).exists, "D15: drained record survives");
+        assertEq(q.getActiveBidLive(ATOM, 0, 0), 0, "slot-0 bid drained to zero principal");
         LiqQueue.BidLoc memory locMid = q.getBidLoc(ATOM, waitId);
         assertTrue(locMid.waiting, "still waiting (waitEnd not elapsed, no capacity)");
         (uint256 slot1TotalMid,,,,, , uint256 waitingMid) = q.getSlot(ATOM, 1);
@@ -1779,15 +1852,17 @@ contract LiqQueueTest is Test {
         // Single bidder → drain the slot fully.
         vm.prank(POSITIONS);
         q.liquidate(ATOM, 500_000, 1e18, address(0));
-        // Aggregate populated by `_drainSlot` pre-accrual.
-        assertEq(q.claimableCollateral(ATOM, ALICE), 1e18, "drain pre-accrual = sentAmount");
-        // Slot epoch advanced; live read of the (popped) bid returns 0.
-        assertFalse(q.getBidLoc(ATOM, aliceId).exists, "bid popped on drain");
-        // ALICE claims via aggregate path.
-        uint256[] memory empty = new uint256[](0);
+        // PROPOSAL D15: no aggregate; the two-portion recovery now runs on the
+        // SURVIVING dead record, reading the closing `epochScaleSum[(e, s)]` the
+        // fold wrote. That is precisely the cross-epoch path LQ-D-12 is about,
+        // so this test now exercises it more directly than it used to.
+        assertEq(q.claimableCollateral(ATOM, ALICE), 0, "D15: aggregate is write-never");
+        assertTrue(q.getBidLoc(ATOM, aliceId).exists, "D15: record survives the drain");
+        assertEq(q.getActiveBidLive(ATOM, 1, 0), 0, "cross-epoch read gives zero principal");
+        assertEq(q.pendingCollateral(ATOM, aliceId), 1e18, "two-portion cross-epoch share");
         uint256 balBefore = coll.balanceOf(ALICE);
         vm.prank(ALICE);
-        uint256 paid = q.claimLiquidations(ATOM, empty);
+        uint256 paid = q.claimLiquidations(ATOM, _u1(aliceId));
         assertEq(paid, 1e18, "two-portion path resolves to drain share");
         assertEq(coll.balanceOf(ALICE) - balBefore, 1e18);
         // epochScaleSum for the closed epoch was persisted at the drain.

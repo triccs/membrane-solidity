@@ -313,18 +313,79 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     }
 
     /// @notice qnt:53-66 — `PremiumSlot`. Stored per (asset, premium).
+    /// @dev    PROPOSAL D15 (deferred settlement): `totalBidAmount` stays EAGER —
+    ///         a liquidation debits it on the spot, so effective tier capacity,
+    ///         `totalBidSupply()`, `escrowedBidSupply()`, the R1 masked supply
+    ///         walk and the drain test all read it unchanged. What is DEFERRED is
+    ///         the Liquity index work: `sumSnapshot`, `productSnapshot`,
+    ///         `currentEpoch`, `currentScale` and `epochScaleSum[...]` are folded
+    ///         ("flushed") once, before the tier's NEXT bid-set change, from the
+    ///         two cumulative counters below.
     struct PremiumSlot {
         Bid[] bids;
         Bid[] waitingBids;
         uint256 liqPremium;
         uint256 sumSnapshot;
         uint256 productSnapshot;
-        uint256 totalBidAmount;
+        /// @dev PROPOSAL D15 — narrowed from `uint256` so `liveBids` shares its
+        ///      slot. 2^224 is 2.7e67, ~43 orders of magnitude above
+        ///      `MAX_BID_THRESHOLD`; the two growth sites still check it rather
+        ///      than narrow silently.
+        uint224 totalBidAmount;
+        /// @notice PROPOSAL D15 — the number of bids in `bids[]` that are still
+        ///         MEMBERS of the tier's live set, i.e. exactly what
+        ///         `bids.length` was before D15. It differs from `bids.length`
+        ///         only by the dead old-epoch records a deferred drain leaves
+        ///         behind, and it is what every liveness test must use.
+        ///
+        ///         LOAD-BEARING: `_consumeSlotLegs` gates a tier's consumable
+        ///         depth on it. Gating on `bids.length` instead would let a
+        ///         DUST-ONLY tier (no live bids, floor residue left in
+        ///         `totalBidAmount` by the last full retract — GAS_DECISIONS F3)
+        ///         be consumed the moment a dead record sat in its array, and a
+        ///         767-wei "fill" would then be allocated the WHOLE `sentAmount`
+        ///         by the pro-rata split. The differential caught exactly that.
+        ///
+        ///         It shares `totalBidAmount`'s slot on purpose: the consume walk
+        ///         reads both in ONE SLOAD where it used to read the array-length
+        ///         slot and the total separately.
+        uint32 liveBids;
         uint64 lastTotal;
         uint256 currentEpoch;
         uint256 currentScale;
         uint256 residueCollateral;
         uint256 residueBid;
+        /// PROPOSAL D15 — cumulative CDT / collateral this tier has EVER had drawn.
+        /// Written by `_recordDraw` on the liquidation path; ONE packed slot, and
+        /// NEVER zeroed, so after the first draw every later write is a
+        /// non-zero→non-zero SSTORE instead of a 20k zero→non-zero one.
+        uint128 cumCdt;
+        uint128 cumColl;
+        /// PROPOSAL D15 — the prefix of (`cumCdt`, `cumColl`) already folded into
+        /// the indexes above. `pending = cum - settled`; a tier is fully
+        /// pending-drained exactly when `totalBidAmount == 0` with pending > 0.
+        uint128 setCdt;
+        uint128 setColl;
+    }
+
+    /// @notice PROPOSAL D15 — one tier's state with its pending draws FOLDED IN,
+    ///         computed on read. `_foldPending` writes exactly this struct back to
+    ///         storage; every view and every per-bid calculation consumes it, so a
+    ///         reader can never see half-settled indexes.
+    /// @dev    `keyEpoch`/`keyScale`/`keySum` carry the single `epochScaleSum`
+    ///         entry the fold would rewrite — the one at the PRE-fold (epoch,
+    ///         scale). Nothing else in that map can move, because a fold only ever
+    ///         advances from the live (epoch, scale) forwards.
+    struct SlotView {
+        uint256 total;
+        uint256 product;
+        uint256 sum;
+        uint256 epoch;
+        uint256 scale;
+        uint256 keyEpoch;
+        uint256 keyScale;
+        uint256 keySum;
+        bool dirty;
     }
 
     /// @notice qnt:68-74 — `Queue`. One per `bid_for_denom` asset.
@@ -732,6 +793,17 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     // =================================================================
     // Errors
     // =================================================================
+
+    /// @notice PROPOSAL D15 — a tier's cumulative draw counter would exceed
+    ///         `uint128`. Unreachable in practice (2^128 wei is 3.4e20 tokens at
+    ///         18 dp, cumulative over the LIFETIME of a single premium tier); it
+    ///         exists so the packing can never silently truncate.
+    error CumulativeDrawOverflow();
+
+    /// @notice PROPOSAL D15 — a tier's escrowed depth would exceed `uint224`.
+    ///         Unreachable below 2.7e67 wei; it exists so the packing that gives
+    ///         `liveBids` a free slot can never silently truncate.
+    error TierDepthOverflow();
 
     error NotPositionsContract();
     error NotOwnerOrPositions();
@@ -1223,6 +1295,14 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         if (liqPremium_ > q.maxPremium) revert PremiumAboveMax(liqPremium_, q.maxPremium);
 
         PremiumSlot storage s = slots[bidFor][liqPremium_];
+        // [PROPOSAL D15: settle this tier's deferred draws BEFORE the bid set
+        //  changes. Two things depend on it: the new bid must snapshot the FOLDED
+        //  product/sum/epoch/scale, and a tier that was fully pending-drained must
+        //  bump its epoch here so the incoming bid starts in the new epoch (the
+        //  eager drain did that inside `liquidate`). `fitsActive` and
+        //  `totalBidAmount` are unaffected — the fold never moves them.]
+        _foldPending(bidFor, liqPremium_, s);
+        // [/D15]
         address ownerAddr = bidOwner == address(0) ? msg.sender : bidOwner;
 
         // qnt:381 — fits_active = slot.total + bid_amount < threshold + min_bid.
@@ -1252,7 +1332,11 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
             b.waitEnd = 0;
             b.waiting = false;
             s.bids.push(b);
-            s.totalBidAmount += bidAmount;
+            // PROPOSAL D15: `liveBids` tracks the pre-D15 `bids.length`.
+            uint256 newTotal_ = uint256(s.totalBidAmount) + bidAmount;
+            if (newTotal_ > type(uint224).max) revert TierDepthOverflow();
+            s.totalBidAmount = uint224(newTotal_);
+            s.liveBids += 1;
             bidIndex[bidFor][bidId] =
                 BidLoc({premium: liqPremium_, indexPlusOne: s.bids.length, waiting: false, exists: true});
             // R1: this tier now holds at least one active bid.
@@ -1308,9 +1392,22 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         if (!loc.exists) revert BidNotFound(bidId);
 
         PremiumSlot storage s = slots[bidFor][loc.premium];
+        // [PROPOSAL D15: settle deferred draws before touching the bid set, so
+        //  `_accrueBid`, `b.amount` and `s.totalBidAmount -= retracted` below all
+        //  run against folded indexes — the dust semantics pinned by
+        //  `test_TierMask_DustAfterLastRetract_KeepsBitAndSupply` are unchanged.]
+        _foldPending(bidFor, loc.premium, s);
+        // [/D15]
         uint256 idx = loc.indexPlusOne - 1;
         Bid storage b = loc.waiting ? s.waitingBids[idx] : s.bids[idx];
         if (b.user != msg.sender) revert NotBidOwner(msg.sender, b.user);
+
+        // [PROPOSAL D15: is this record still a MEMBER of the tier's live set?
+        //  A record a deferred drain left behind sits at an older epoch — the
+        //  eager path had already popped it, so it must not be counted out of
+        //  `liveBids` twice. Read BEFORE `_accrueBid` rolls the snapshot forward.]
+        bool liveMember = !loc.waiting && b.epochSnapshot == s.currentEpoch;
+        // [/D15]
 
         // [STEP 1: accrue + settle pending collateral on active bids.]
         uint256 collateralToSend;
@@ -1341,11 +1438,14 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
 
         b.amount -= retracted;
         if (!loc.waiting) {
-            s.totalBidAmount -= retracted;
+            s.totalBidAmount = uint224(uint256(s.totalBidAmount) - retracted);
         }
 
         // [STEP 4: on full retract, remove the bid from its list + index.]
         if (b.amount == 0) {
+            // PROPOSAL D15: decrement BEFORE `_removeBid`, whose
+            // `_syncTierBitAfterPop` reads `liveBids`.
+            if (liveMember) s.liveBids -= 1;
             _removeBid(bidFor, bidId, loc.waiting, loc.premium, idx);
         }
         // [/STEP 4]
@@ -1530,15 +1630,14 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
             // [/split]
 
             if (f.nPart > 0) {
-                PremiumSlot storage s = slots[asset][p];
-                if (f.nPart == f.slotTotal) {
-                    // Full drain (qnt:194-207). Reset product/sum, bump epoch.
-                    _drainSlot(asset, p, s, nColl);
-                } else {
-                    // Partial draw (qnt:208-228). Scale active bids
-                    // proportionally and advance product/sum.
-                    _partialDraw(asset, p, s, f.nPart, nColl);
-                }
+                // PROPOSAL D15: RECORD, do not settle. `_recordDraw` debits the
+                // tier's live `totalBidAmount` and adds (consumed, received) to its
+                // cumulative counters; the Liquity product/sum/epoch/scale fold
+                // happens once, later, on the tier's next bid-set change. A FULL
+                // drain is just `totalBidAmount` hitting 0 — no loop over the
+                // tier's bids, so the liquidation's cost no longer grows with the
+                // number of bidders in it.
+                _recordDraw(asset, p, slots[asset][p], f.nPart, nColl);
             }
             // The winnings belong to the DEPOSITORS, split in exactly the
             // proportion their capital funded the fill. Credited to their own
@@ -1687,6 +1786,9 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
             Bid storage b = s.bids[idx];
             if (b.user != msg.sender) revert NotBidOwner(msg.sender, b.user);
 
+            // [PROPOSAL D15: settle this tier's deferred draws before accruing.
+            //  Idempotent, so claiming several bids in the same tier folds once.]
+            _foldPending(asset, loc.premium, s);
             _accrueBid(b, asset, loc.premium, s);
             uint256 owed = b.pendingLiquidatedCollateral;
             if (owed > 0) {
@@ -1735,16 +1837,13 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
             uint256 waitingBidsLen
         )
     {
+        // PROPOSAL D15: report POST-FOLD values. The stored indexes lag the
+        // liquidations that have already happened; folding on read is what keeps
+        // this view, the invariant suite and off-chain consumers consistent with
+        // what a bidder would actually get.
         PremiumSlot storage s = slots[asset][premium];
-        return (
-            s.totalBidAmount,
-            s.productSnapshot,
-            s.sumSnapshot,
-            s.currentEpoch,
-            s.currentScale,
-            s.bids.length,
-            s.waitingBids.length
-        );
+        SlotView memory v = _slotView(s);
+        return (v.total, v.product, v.sum, v.epoch, v.scale, s.bids.length, s.waitingBids.length);
     }
 
     function getActiveBid(bytes32 asset, uint256 premium, uint256 idx) external view returns (Bid memory) {
@@ -1771,6 +1870,17 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     ///         the invariant suite and off-chain tooling.
     function tierMasks(bytes32 asset) external view returns (uint256 active, uint256 waiting) {
         return (activeTierMask[asset], waitingTierMask[asset]);
+    }
+
+    /// @notice PROPOSAL D15 — the number of bids in `slots[asset][premium].bids`
+    ///         that are still members of the tier's LIVE set. This is the number
+    ///         `getSlot(...).activeBids` reported before D15; after it, that
+    ///         return value is the RAW array length, which additionally counts the
+    ///         dead old-epoch records a deferred drain leaves behind (they read
+    ///         back as zero principal and are popped when their owner next acts).
+    ///         Iterate `bids[]` with the raw length; test liveness with this.
+    function liveBidCount(bytes32 asset, uint256 premium) external view returns (uint256) {
+        return slots[asset][premium].liveBids;
     }
 
     /// @notice The queue's CONSUMABLE CDT for `asset`: escrowed native bids PLUS
@@ -1880,7 +1990,8 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         if (loc.waiting) return 0;
         PremiumSlot storage s = slots[asset][loc.premium];
         Bid memory b = s.bids[loc.indexPlusOne - 1];
-        (uint256 liquidated,) = _calculateLiquidatedCollateral(asset, loc.premium, b, s);
+        // PROPOSAL D15: fold the tier's pending draws in before attributing.
+        (uint256 liquidated,) = _calculateLiquidatedCollateral(asset, loc.premium, b, _slotView(s));
         return b.pendingLiquidatedCollateral + liquidated;
     }
 
@@ -1898,7 +2009,8 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     {
         PremiumSlot storage s = slots[asset][premium];
         Bid memory b = s.bids[idx];
-        (remainingPrincipal,) = _calculateRemainingBid(b, s);
+        // PROPOSAL D15: fold the tier's pending draws in before attributing.
+        (remainingPrincipal,) = _calculateRemainingBid(b, _slotView(s));
     }
 
     // =================================================================
@@ -1919,17 +2031,34 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     ///      `pendingLiquidatedCollateral` (bid.rs:543) so the next
     ///      claim/retract can drain it. Caller is responsible for
     ///      emitting any external transfers.
+    /// @dev PROPOSAL D15: every caller (`retractBid`, `claimLiquidations`) runs
+    ///      `_foldPending` on the tier first, so the storage read below is already
+    ///      settled and the `SlotView` it builds is clean (`dirty == false`).
     function _accrueBid(Bid storage b, bytes32 asset, uint256 premium, PremiumSlot storage s) internal {
         Bid memory snap = b; // snapshot read for view-only math
-        (uint256 remaining,) = _calculateRemainingBid(snap, s);
-        (uint256 liquidated,) = _calculateLiquidatedCollateral(asset, premium, snap, s);
+        SlotView memory v = _slotView(s);
+        (uint256 remaining,) = _calculateRemainingBid(snap, v);
+        (uint256 liquidated,) = _calculateLiquidatedCollateral(asset, premium, snap, v);
         if (liquidated > 0) b.pendingLiquidatedCollateral += liquidated;
-        // Roll the bid's snapshots + live principal forward.
         b.amount = remaining;
-        b.productSnapshot = s.productSnapshot;
-        b.sumSnapshot = s.sumSnapshot;
-        b.epochSnapshot = s.currentEpoch;
-        b.scaleSnapshot = s.currentScale;
+        // [PROPOSAL D15: roll the snapshots forward ONLY for a record that is
+        //  still in the tier's CURRENT epoch. A record a deferred drain RETIRED
+        //  sits at an older epoch, and that gap is what makes `liveBids`
+        //  decidable at `retractBid` time — rolling it forward would make a dead
+        //  record indistinguishable from a live one and underflow the counter.
+        //  Leaving it behind is safe and costs nothing: `remaining` is already 0
+        //  for a retired record, so `b.amount == 0` makes every later
+        //  `_calculateRemainingBid` / `_calculateLiquidatedCollateral` on it
+        //  return 0 regardless of its stale snapshots — it cannot double-claim.
+        //  `epochSnapshot` is no longer written at all: on the live path it
+        //  already equals `v.epoch`, so this also drops one SSTORE from every
+        //  retract and claim.]
+        if (snap.epochSnapshot == v.epoch) {
+            b.productSnapshot = v.product;
+            b.sumSnapshot = v.sum;
+            b.scaleSnapshot = v.scale;
+        }
+        // [/D15]
     }
 
     /// @dev Port of Rust `calculate_remaining_bid` (bid.rs:862-913).
@@ -1942,22 +2071,25 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     ///        - scale_diff == 0  → remaining = b.amount * P_now / P_snap
     ///        - scale_diff == 1  → remaining = b.amount * P_now / P_snap / 1e9
     ///        - scale_diff >= 2  → 0 (precision rot beyond two scales)
-    function _calculateRemainingBid(Bid memory b, PremiumSlot storage s)
+    function _calculateRemainingBid(Bid memory b, SlotView memory v)
         internal
-        view
+        pure
         returns (uint256 remaining, uint256 residue)
     {
         if (b.productSnapshot == 0) return (0, 0);
         // Cross-epoch pool was emptied → bid is fully consumed (bid.rs:866-868).
-        if (s.currentEpoch != b.epochSnapshot) return (0, 0);
+        // PROPOSAL D15: a tier that is pending-drained reaches this branch through
+        // the FOLDED epoch in `v`, so a dead bid reads 0 without the eager drain
+        // ever having had to walk the tier and delete it.
+        if (v.epoch != b.epochSnapshot) return (0, 0);
         // scale_diff = slot.scale - bid.scale (checked-sub via underflow-revert).
-        uint256 scaleDiff = s.currentScale - b.scaleSnapshot;
+        uint256 scaleDiff = v.scale - b.scaleSnapshot;
         if (scaleDiff == 0) {
             // bid.rs:869-870 — no scale bump.
-            remaining = OZMath.mulDiv(b.amount, s.productSnapshot, b.productSnapshot);
+            remaining = OZMath.mulDiv(b.amount, v.product, b.productSnapshot);
         } else if (scaleDiff == 1) {
             // bid.rs:871-876 — one scale bump; divide by SCALE_FACTOR.
-            uint256 scaled = OZMath.mulDiv(b.amount, s.productSnapshot, b.productSnapshot);
+            uint256 scaled = OZMath.mulDiv(b.amount, v.product, b.productSnapshot);
             remaining = scaled / SCALE_FACTOR;
         } else {
             // bid.rs:877-878 — beyond two scale bumps the remaining is 0.
@@ -1979,22 +2111,22 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         bytes32 asset,
         uint256 premium,
         Bid memory b,
-        PremiumSlot storage s
+        SlotView memory v
     ) internal view returns (uint256 liquidated, uint256 residue) {
         if (b.productSnapshot == 0) return (0, 0);
         // Two-portion math depends on the slot's recorded sum at the
         // bid's (epoch, scale). Live-epoch + live-scale also flow through
-        // this branch — `epochScaleSum` is written by `_partialDraw` /
-        // `_drainSlot` on every consumption, so a same-epoch / same-scale
-        // bid sees its slot's current sum mirrored in the map.
+        // this branch — `epochScaleSum` is written by the fold on every
+        // consumption, so a same-epoch / same-scale bid sees its slot's
+        // current sum mirrored in the map.
         uint256 referenceSum;
-        if (b.epochSnapshot == s.currentEpoch && b.scaleSnapshot == s.currentScale) {
-            // Optimisation: avoid the map lookup; `s.sumSnapshot` is the
-            // live value. Matches Rust where a same-(epoch,scale) read
-            // would land on the just-written value anyway.
-            referenceSum = s.sumSnapshot;
+        if (b.epochSnapshot == v.epoch && b.scaleSnapshot == v.scale) {
+            // Optimisation: avoid the map lookup; `v.sum` is the live value.
+            // Matches Rust where a same-(epoch,scale) read would land on the
+            // just-written value anyway.
+            referenceSum = v.sum;
         } else {
-            referenceSum = epochScaleSum[_epochScaleKey(asset, premium, b.epochSnapshot, b.scaleSnapshot)];
+            referenceSum = _sumAt(asset, premium, b.epochSnapshot, b.scaleSnapshot, v);
         }
         // bid.rs:794-796 — empty / trailing reference → zero accrual.
         if (referenceSum == 0 || referenceSum < b.sumSnapshot) {
@@ -2003,7 +2135,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         uint256 firstPortion = referenceSum - b.sumSnapshot;
         // bid.rs:800-817 — second-portion read at (epoch, scale+1).
         uint256 secondPortion;
-        uint256 nextScaleSum = epochScaleSum[_epochScaleKey(asset, premium, b.epochSnapshot, b.scaleSnapshot + 1)];
+        uint256 nextScaleSum = _sumAt(asset, premium, b.epochSnapshot, b.scaleSnapshot + 1, v);
         if (nextScaleSum > referenceSum) {
             secondPortion = (nextScaleSum - referenceSum) / SCALE_FACTOR;
         }
@@ -2013,184 +2145,201 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         residue = 0; // floor-only; no residue stack.
     }
 
-    /// @dev qnt:194-207 — fully drain a slot. Port of the
-    ///      `expense_per_bid == Decimal::one()` branch of Rust
-    ///      `execute_pool_liquidation` (bid.rs:662-668): epoch bumps,
-    ///      product/sum reset.
-    /// @dev REMEDIATION (M1-LQ-1, supersedes LQ-D-01): the drain
-    ///      PRE-ACCRUES each bid's pending collateral (live-epoch path)
-    ///      via the compute-on-read helpers BEFORE the epoch bump, then
-    ///      MIGRATES that pending collateral into the per-bidder
-    ///      `claimableCollateral` aggregate and DELETES the bid record +
-    ///      `bidIndex` entry (swap-and-pop). The slot's `bids[]` is left
-    ///      empty after the drain. This prevents the unbounded growth
-    ///      attack documented in M1-LQ-1
-    ///      (`audit/PHASE-M-VERIFICATION.md` §5).
-    function _drainSlot(bytes32 asset, uint256 premium, PremiumSlot storage s, uint256 slotCollateral) internal {
-        uint256 total = s.totalBidAmount;
-        if (slotCollateral > 0 && total > 0) {
-            // OG_LIQUITY_REF / bid.rs:633-646 — sumSnapshot accumulator update:
-            //   S += (collateral_offered / total_bids) * P
-            // Combined division+multiplication preserves precision.
-            uint256 deltaSum = OZMath.mulDiv(slotCollateral, s.productSnapshot, total);
-            s.sumSnapshot += deltaSum;
-        }
-
-        // [STEP 1: persist the closing sum at (epoch, scale). Rust
-        //          `store_epoch_scale_sum` (bid.rs:651-658) runs on EVERY
-        //          consumption, including the drain branch; do the same
-        //          so a stragglers-style cross-epoch read can recover
-        //          first-portion collateral.]
-        epochScaleSum[_epochScaleKey(asset, premium, s.currentEpoch, s.currentScale)] = s.sumSnapshot;
-        // [/STEP 1]
-
-        // [STEP 2: REMEDIATION (M1-LQ-1).
-        //          Pre-accrue each bid's pre-drain collateral share via
-        //          the two-portion compute-on-read helper, migrate the
-        //          pending into `claimableCollateral`, and pop the bid out
-        //          of `s.bids[]` / `bidIndex`. Iterate tail→head so the
-        //          swap-and-pop never disturbs an unvisited index.]
-        for (uint256 i = s.bids.length; i > 0; --i) {
-            uint256 idx = i - 1;
-            Bid storage b = s.bids[idx];
-            // Same-epoch + same-scale (the drain hasn't yet bumped them),
-            // so `_calculateLiquidatedCollateral` resolves the reference
-            // sum to `s.sumSnapshot` directly — bid.rs:794+ short-circuit.
-            Bid memory bm = b;
-            (uint256 liquidated,) = _calculateLiquidatedCollateral(asset, premium, bm, s);
-            uint256 owed = b.pendingLiquidatedCollateral + liquidated;
-            address bidder = b.user;
-            uint256 bidId = b.id;
-            if (owed > 0) {
-                claimableCollateral[asset][bidder] += owed;
-                emit DrainedClaimAccrued(asset, bidder, bidId, owed);
-            }
-            s.bids.pop();
-            delete bidIndex[asset][bidId];
-        }
-        // [/STEP 2]
-
-        // [STEP 3: reset the slot's live state. Rust bid.rs:663-667 —
-        //          sumSnapshot = 0, productSnapshot = 1.0,
-        //          currentScale = 0, currentEpoch += 1. `bids[]` is empty.]
-        s.totalBidAmount = 0;
-        s.productSnapshot = MembraneConstants.DECIMAL_FRACTIONAL;
-        s.sumSnapshot = 0;
-        s.currentEpoch += 1;
-        s.currentScale = 0;
-        // R1: STEP 2's tail->head pop loop emptied `s.bids[]` AND
-        // `s.totalBidAmount` is zeroed above — both BEFORE this call — so the
-        // OR predicate is false and the bit is correctly cleared. Ordering is
-        // load-bearing: if the zeroing moved below this line the tier would
-        // keep a stale set bit (still exact for `_totalBidSupply`, since the
-        // masked sum would then include a tier worth 0, but wasteful).
-        _syncTierBitAfterPop(asset, premium, false);
-        // [/STEP 3]
-
-        emit SlotDrained(asset, premium, s.currentEpoch - 1);
+    /// @dev PROPOSAL D15 — `epochScaleSum[(asset, premium, e, sc)]` as it WOULD
+    ///      read once the tier's pending draws are folded. A fold rewrites exactly
+    ///      one entry of that map, the one at the PRE-fold `(epoch, scale)`; every
+    ///      other key is historical and cannot move. So the override is a single
+    ///      key comparison, and when the tier is clean this is the plain lookup.
+    function _sumAt(bytes32 asset, uint256 premium, uint256 e, uint256 sc, SlotView memory v)
+        internal
+        view
+        returns (uint256)
+    {
+        if (v.dirty && e == v.keyEpoch && sc == v.keyScale) return v.keySum;
+        return epochScaleSum[_epochScaleKey(asset, premium, e, sc)];
     }
 
-    /// @dev Port of Rust `execute_pool_liquidation` (bid.rs:591-680).
-    ///      O(1) — no bid walk. Updates only the slot's
-    ///      `product_snapshot`, `sum_snapshot`, `total_bid_amount`, and
-    ///      writes `epoch_scale_sum[(epoch, scale)] = sum_snapshot`. Per-bid
-    ///      live principal + accrued collateral are reconstructed on read
-    ///      via `_calculateRemainingBid` + `_calculateLiquidatedCollateral`.
-    /// @dev REMEDIATION (CL-5 / LQ-D-12): the prior eager-walk
-    ///      implementation rewrote every bid's `amount` (O(num_active_bids)
-    ///      per partial draw). This port mirrors the audited Rust path —
-    ///      bid records are stale post-draw; callers MUST consult the
-    ///      compute-on-read helpers for live values. See
-    ///      `getActiveBidLive`, `pendingCollateral`, the
-    ///      `_calculateRemainingBid` / `_calculateLiquidatedCollateral`
-    ///      helpers above, and the `_accrueBid` settle path used by
-    ///      `retractBid` and `claimLiquidations`.
-    /// @dev Scale-bump: per bid.rs:672-680, when the post-draw product
-    ///      truncates below `SCALE_FACTOR` (1e9) the slot's `currentScale`
-    ///      increments and the product is re-scaled by SCALE_FACTOR before
-    ///      applying the `(1 - expense_per_bid)` factor. The matching
-    ///      claim path is in `_calculateLiquidatedCollateral` (second
-    ///      portion) and `_calculateRemainingBid` (scale_diff == 1 branch).
-    function _partialDraw(
-        bytes32 asset,
-        uint256 premium,
-        PremiumSlot storage s,
-        uint256 cdtToConsume,
-        uint256 slotCollateral
-    ) internal {
-        uint256 total = s.totalBidAmount;
+    // =================================================================
+    // PROPOSAL D15 — DEFERRED SETTLEMENT
+    //
+    // WHAT MOVED. `liquidate` used to fold each touched tier's Liquity indexes
+    // on the spot (`_partialDraw`: sumSnapshot, totalBidAmount,
+    // epochScaleSum[...], productSnapshot + a possible scale bump) and, on a full
+    // drain (`_drainSlot`), to LOOP over every bid in the tier crediting
+    // `claimableCollateral` and popping the record. There is no cap on active
+    // bids per tier, so that loop was unbounded — a liveness risk as well as the
+    // single biggest line item on the liquidation path.
+    //
+    // Now `_recordDraw` debits the tier's live `totalBidAmount` and adds the
+    // (CDT consumed, collateral received) pair to two cumulative counters. The
+    // index fold happens ONCE, in `_foldPending`, before the tier's next bid-set
+    // change: `submitBid`, `retractBid`, `claimLiquidations`, and waiting-bid
+    // promotion inside `liquidate`. Views fold on read via `_slotView`.
+    //
+    // WHY IT IS EXACT. Within a tier consumption is pro-rata, so while the bid
+    // set is fixed, sequential draws (c1,k1),(c2,k2) compose into the aggregate
+    // (c1+c2, k1+k2):
+    //     S:  S + k1·P/T + k2·(P·(T−c1)/T)/(T−c1)  =  S + (k1+k2)·P/T
+    //     P:  P·(T−c1)/T · (T−c1−c2)/(T−c1)        =  P·(T−c1−c2)/T
+    //     T:  T − c1 − c2
+    // and every bidder's live principal d·(T−ΣC)/T and collateral d·ΣK/T follow.
+    // The ONLY differences are wei-level: the fold floors ONCE where the eager
+    // path floored per draw, and `mulDiv` flooring is superadditive, so the
+    // deferred side is never BELOW the eager side for a bidder, and never above
+    // the collateral the tier actually received (ΔS is itself floored).
+    //
+    // A fully consumed tier is simply `totalBidAmount == 0` with pending > 0. Its
+    // bids are left in place as dead OLD-EPOCH records: `_calculateRemainingBid`
+    // already returns 0 on an epoch mismatch, and `_calculateLiquidatedCollateral`
+    // already reconstructs a cross-epoch bidder's share from
+    // `epochScaleSum[(closing epoch, closing scale)]`, which the fold writes. The
+    // record is popped when its owner next acts.
+    // =================================================================
 
-        // [STEP 1: advance sumSnapshot. Rust bid.rs:643-646:
-        //          S += (collateral_to_liquidate / total) * P.
-        //          mulDiv combines the numerator + denominator to preserve
-        //          precision vs split ops; matches Rust's Decimal256
-        //          ordering (mul first, div second).]
-        if (slotCollateral > 0) {
-            uint256 deltaSum = OZMath.mulDiv(slotCollateral, s.productSnapshot, total);
-            s.sumSnapshot += deltaSum;
+    /// @dev PROPOSAL D15 — one tier's state with its pending draws folded in.
+    ///      Reads storage only; `_foldPending` is this function plus the writes.
+    function _slotView(PremiumSlot storage s) internal view returns (SlotView memory v) {
+        v.total = s.totalBidAmount;
+        v.product = s.productSnapshot;
+        v.sum = s.sumSnapshot;
+        v.epoch = s.currentEpoch;
+        v.scale = s.currentScale;
+        v.keyEpoch = v.epoch;
+        v.keyScale = v.scale;
+        uint256 pendCdt = uint256(s.cumCdt) - s.setCdt;
+        uint256 pendColl = uint256(s.cumColl) - s.setColl;
+        if (pendCdt == 0 && pendColl == 0) {
+            v.keySum = v.sum;
+            return v;
         }
-        // [/STEP 1]
-
-        // [STEP 2: advance totalBidAmount. Rust bid.rs:647:
-        //          slot.total_bid_amount = slot.total_bid_amount -
-        //                                   pool_required_stable
-        //          The slot total is the AUTHORITATIVE live supply going
-        //          forward — bid records' `amount` are stale until
-        //          materialised by `_accrueBid` at retract / claim time.]
-        s.totalBidAmount = total - cdtToConsume;
-        // [/STEP 2]
-
-        // [STEP 3: persist the closing sum at (epoch, scale). Rust
-        //          `store_epoch_scale_sum` (bid.rs:651-658). MUST run
-        //          BEFORE the product / epoch / scale advance below so
-        //          the entry indexes the snapshot the bid was at when
-        //          this consumption hit.]
-        epochScaleSum[_epochScaleKey(asset, premium, s.currentEpoch, s.currentScale)] = s.sumSnapshot;
-        // [/STEP 3]
-
-        // [STEP 4: advance productSnapshot. Rust bid.rs:660-681.
-        //          expense_per_bid = cdtToConsume / total. If it equals
-        //          1.0 the pool is emptied → reset (P=1, S=0, scale=0,
-        //          epoch++). Else multiply P by (1 - expense_per_bid),
-        //          and if the new product < SCALE_FACTOR (1e9 raw, i.e.
-        //          1e-9 in Decimal-fractional terms) bump the scale +
-        //          re-scale the product.]
-        if (cdtToConsume == total) {
-            // Pool emptied — Rust bid.rs:662-667. NOTE: this branch is
-            // reachable from `_partialDraw` only when the caller hands us
-            // `cdtToConsume == slotTotal` but the wrapper routed the call
-            // here instead of `_drainSlot`. In current
-            // `liquidate(...)` wiring `_drainSlot` is preferred so this
-            // is a defensive port for symmetry with Rust.
-            s.sumSnapshot = 0;
-            s.productSnapshot = MembraneConstants.DECIMAL_FRACTIONAL;
-            s.currentScale = 0;
-            s.currentEpoch += 1;
+        v.dirty = true;
+        // `totalBidAmount` is debited eagerly, so the tier's depth BEFORE the
+        // pending draws is recoverable without a second counter.
+        uint256 pre = v.total + pendCdt;
+        // [STEP 1: advance sumSnapshot — bid.rs:643-646, S += (K/T)·P.]
+        if (pendColl > 0 && pre > 0) v.sum += OZMath.mulDiv(pendColl, v.product, pre);
+        // [STEP 2: the closing sum at the PRE-fold (epoch, scale) — bid.rs:651-658
+        //  `store_epoch_scale_sum`. This is the single `epochScaleSum` entry a fold
+        //  rewrites, and it is what a cross-epoch / cross-scale bidder reads.]
+        v.keySum = v.sum;
+        if (v.total == 0) {
+            // [STEP 3a: the tier was fully consumed — bid.rs:662-667. Reset the
+            //  indexes and bump the epoch. NO walk over `s.bids`: the records stay
+            //  as dead old-epoch entries and settle when their owner next acts.]
+            v.product = MembraneConstants.DECIMAL_FRACTIONAL;
+            v.sum = 0;
+            v.epoch += 1;
+            v.scale = 0;
         } else {
-            // bid.rs:669-680 — compute (1 - expense_per_bid) * P. We
-            // express `(1 - q/d)` as `(d - q) / d` to keep the math in
-            // integers and match Rust's Decimal256 multiplication order.
-            uint256 remaining = total - cdtToConsume;
-            uint256 newProduct = OZMath.mulDiv(s.productSnapshot, remaining, total);
+            // [STEP 3b: advance productSnapshot — bid.rs:669-680. `(1 − C/T)` is
+            //  expressed as `(T − C)/T` to stay in integers and keep Rust's
+            //  Decimal256 multiplication order. `_recordDraw` guarantees the
+            //  AGGREGATE never crosses a scale bump, so the branch below runs only
+            //  for a pending set of exactly one draw — where it IS the eager step,
+            //  single bump and clamp included.]
+            uint256 newProduct = OZMath.mulDiv(v.product, v.total, pre);
             if (newProduct < SCALE_FACTOR) {
-                // bid.rs:674-679 — scale-bump path. New P =
-                //   Decimal256(old.0 * 1e9) * (1 - expense_per_bid)
-                // Translated: re-scale old `productSnapshot` by 1e9, then
-                // apply the `remaining/total` factor.
-                s.currentScale += 1;
-                uint256 scaledOld = s.productSnapshot * SCALE_FACTOR;
-                newProduct = OZMath.mulDiv(scaledOld, remaining, total);
-                // Floor-on-floor safety: if the scaled product still
-                // underflows to zero, clamp at 1. Rust does not need this
-                // because Decimal256 internally tracks higher precision,
-                // but Solidity's mulDiv flooring can hit 0 on adversarial
-                // inputs; the clamp keeps `_calculateRemainingBid`
-                // well-defined (division by 0 in the helper would revert).
+                v.scale += 1;
+                newProduct = OZMath.mulDiv(v.product * SCALE_FACTOR, v.total, pre);
                 if (newProduct == 0) newProduct = 1;
             }
-            s.productSnapshot = newProduct;
+            v.product = newProduct;
         }
-        // [/STEP 4]
+    }
+
+    /// @dev PROPOSAL D15 — write the folded view back and mark the pending
+    ///      consumed. Idempotent: a clean tier returns before touching storage.
+    function _foldPending(bytes32 asset, uint256 premium, PremiumSlot storage s) internal {
+        uint128 cc = s.cumCdt;
+        uint128 ck = s.cumColl;
+        if (cc == s.setCdt && ck == s.setColl) return;
+
+        SlotView memory v = _slotView(s);
+        epochScaleSum[_epochScaleKey(asset, premium, v.keyEpoch, v.keyScale)] = v.keySum;
+        s.sumSnapshot = v.sum;
+        s.productSnapshot = v.product;
+        if (v.epoch != v.keyEpoch) {
+            s.currentEpoch = v.epoch;
+            emit SlotDrained(asset, premium, v.epoch - 1);
+        }
+        if (v.scale != v.keyScale) s.currentScale = v.scale;
+        s.setCdt = cc;
+        s.setColl = ck;
+        // Belt and braces: `_recordDraw` already retired the live set and cleared
+        // the bit at the moment the tier hit zero, so both lines below are
+        // normally no-ops. They cost one warm SLOAD each and make `_foldPending`
+        // correct on its own, independently of who calls it.
+        // PROPOSAL D15: a drained tier has no live members any more — every
+        // record in `bids[]` is now a dead old-epoch entry. This is what makes
+        // `_consumeSlotLegs` and `_syncTierBitAfterPop` behave EXACTLY as they
+        // did when the eager drain popped the array.
+        if (v.total == 0) s.liveBids = 0;
+        // R1: a tier whose escrowed depth is now zero AND whose bid array is empty
+        // loses its bit. A pending-drained tier still holding dead bid records
+        // KEEPS it — an over-approximation, so `_totalBidSupply` (which adds this
+        // tier's 0) and the consume walk (which sees `slotTotal == 0` and
+        // `continue`s) are both still exact; it only costs one no-op visit.
+        if (v.total == 0) _syncTierBitAfterPop(asset, premium, false);
+    }
+
+    /// @dev PROPOSAL D15 — the liquidation path's ONLY tier write. Debits the live
+    ///      escrowed depth and accumulates the draw. O(1), no bid walk, no index
+    ///      work, and no per-tier `epochScaleSum` write.
+    /// @param c CDT this liquidation consumed from the tier's ESCROWED depth.
+    /// @param k collateral the tier's escrowed share received for it.
+    function _recordDraw(bytes32 asset, uint256 premium, PremiumSlot storage s, uint256 c, uint256 k)
+        internal
+    {
+        uint256 cur = s.totalBidAmount;
+        uint256 newTotal = cur - c;
+        uint256 pendCdt = uint256(s.cumCdt) - s.setCdt;
+
+        // [SCALE-BUMP GUARD. One aggregated fold must never cross a scale bump:
+        //  the eager chain bumps at most ONCE PER DRAW and then clamps, so an
+        //  aggregate that needed two bumps would land on a different (product,
+        //  scale) pair than the eager path and could move the `scaleDiff >= 2`
+        //  wipe boundary — a behaviour difference, not a rounding one. When a draw
+        //  WOULD take the aggregate across the bump, settle the earlier pending
+        //  first (by induction that fold never bumps) and then let this draw fold
+        //  on its own, which is bit-for-bit the eager step. With no pending there
+        //  is nothing to aggregate, so the guard is skipped and the eventual
+        //  single-draw fold is exact by the same argument.]
+        bool splitFold;
+        if (newTotal != 0 && pendCdt != 0) {
+            if (OZMath.mulDiv(s.productSnapshot, newTotal, cur + pendCdt) < SCALE_FACTOR) splitFold = true;
+        }
+        if (splitFold) _foldPending(asset, premium, s);
+        // [/guard]
+
+        s.totalBidAmount = uint224(newTotal); // only ever DECREASES; bound checked at the growth sites
+        if (newTotal == 0) {
+            // [PROPOSAL D15: the tier is fully consumed. Retire its live set NOW,
+            //  not at the fold — `liveBids` shares `totalBidAmount`'s slot, so
+            //  this costs nothing, and it is what keeps three things byte-exact
+            //  with the eager drain from the moment `liquidate` returns:
+            //    - `_consumeSlotLegs` refuses the tier on any LATER draw in the
+            //      same transaction or a later one (eager: `bids.length == 0`);
+            //    - the R1 active bit clears here, exactly where `_drainSlot`
+            //      cleared it, so `tierMasks()` never reports a drained tier as
+            //      occupied;
+            //    - a dust-only tier can never be "filled" by dead records, which
+            //      is the defect the differential caught: 767 wei of stale
+            //      `totalBidAmount` was absorbing an entire `sentAmount`.
+            //  The records themselves stay; they become UNREADABLE as live the
+            //  moment anything folds the tier, because the fold bumps the epoch
+            //  past their snapshot. No caller can observe them in between: every
+            //  entry point that touches a bid folds the tier first.]
+            s.liveBids = 0;
+            _syncTierBitAfterPop(asset, premium, false);
+            // [/D15]
+        }
+        uint256 nc = uint256(s.cumCdt) + c;
+        uint256 nk = uint256(s.cumColl) + k;
+        if (nc > type(uint128).max || nk > type(uint128).max) revert CumulativeDrawOverflow();
+        s.cumCdt = uint128(nc);
+        s.cumColl = uint128(nk);
+
+        if (splitFold) _foldPending(asset, premium, s);
     }
 
     /// @dev REMEDIATION (LQ-D-03): port of Rust `set_slot_total`
@@ -2202,6 +2351,13 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         Queue storage q = queues[asset];
         PremiumSlot storage s = slots[asset][premium];
         uint256 i = 0;
+        // PROPOSAL D15: the promotion below is a BID-SET CHANGE, so the tier's
+        // deferred draws must be folded first — done lazily, on the first actual
+        // promotion, so a tier whose waiting bids all stay put pays nothing.
+        // `capacityAvailable` is evaluated on `totalBidAmount`, which is debited
+        // eagerly by `_recordDraw`, so the promotion DECISION is unaffected by
+        // where the fold sits; only the snapshots the promoted bid inherits are.
+        bool flushed;
         // We use a while-loop because waiting-list size shrinks during
         // promotions and the iterator must NOT advance when an in-place
         // swap-and-pop just moved a tail element into position `i`.
@@ -2210,6 +2366,10 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
             bool waitElapsed = w.waitEnd <= block.timestamp;
             bool capacityAvailable = s.totalBidAmount <= q.bidThreshold;
             if (waitElapsed || capacityAvailable) {
+                if (!flushed) {
+                    _foldPending(asset, premium, s);
+                    flushed = true;
+                }
                 // Promote: pop from waiting, push into active, re-index.
                 uint256 bidId = w.id;
                 // Snapshot the bid into memory for re-emit.
@@ -2233,7 +2393,11 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
                 _syncTierBitAfterPop(asset, premium, true);
                 // Push into active.
                 s.bids.push(mem);
-                s.totalBidAmount += mem.amount;
+                uint256 newTotal_ = uint256(s.totalBidAmount) + mem.amount;
+                if (newTotal_ > type(uint224).max) revert TierDepthOverflow();
+                s.totalBidAmount = uint224(newTotal_);
+                s.liveBids += 1; // PROPOSAL D15
+
                 bidIndex[asset][bidId] = BidLoc({
                     premium: premium,
                     indexPlusOne: s.bids.length,
@@ -2307,7 +2471,10 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         if (waiting) {
             if (s.waitingBids.length != 0) return;
         } else {
-            if (s.bids.length != 0 || s.totalBidAmount != 0) return;
+            // PROPOSAL D15: LIVE members, not raw array length, so a tier whose
+            // only remaining records are dead clears its bit exactly as the eager
+            // drain made it — the R1 mask keeps its pre-D15 meaning bit for bit.
+            if (s.liveBids != 0 || s.totalBidAmount != 0) return;
         }
         uint256 bit = uint256(1) << premium;
         if (waiting) {
@@ -2373,7 +2540,9 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     {
         PremiumSlot storage s = slots[asset][p];
         // ESCROWED native depth (CDT physically pulled at `submitBid`).
-        f.slotTotal = s.bids.length == 0 ? 0 : s.totalBidAmount;
+        // PROPOSAL D15: gate on LIVE bids, not on the raw array length — see
+        // `PremiumSlot.liveBids`. Pre-D15 these were the same number.
+        f.slotTotal = s.liveBids == 0 ? 0 : s.totalBidAmount;
         if (!vw.active) {
             // Registry unwired ⇒ there are no legs of EITHER kind (the PHY
             // principal ledger lives there too), so the queue is escrowed-only
