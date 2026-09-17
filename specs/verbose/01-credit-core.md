@@ -738,6 +738,31 @@ Participates in invariants: `inv_max_premium_within_bounds`,
     and threaded through the whole call as the `frozen` local. `CdpInternal.insolvent(mp(p), prices)`
     (else `InsolventAfterAction()`).
   - For each position asset: `_requirePriceSafe(denom)` (Parity C-5).
+  - **PROPOSAL D4** (`proposal/liquidation-gas-behavioral`, awaiting the owner's
+    ruling — NOT on master): `liquidate` opens a PER-CALL oracle memo in EIP-1153
+    transient storage (`_liqMemoEpoch`, a fresh epoch per call, cleared at every
+    normal exit; a revert rolls the transient writes back on its own). Every
+    RESOLVING call stays exactly as it is — STEP 2b still calls
+    `frozen ? _liquidationPrices : _resolvePrices`, STEP 3 still calls
+    `_requirePriceSafe`, `accrueAndReadDebt` still runs the same credit-price
+    ladder — and the memo is seeded from what those calls ALREADY returned: the
+    resolved price array, the fact that `_requirePriceSafe` returned rather than
+    reverted, and a `CreditPriceSource.Oracle` verdict for `cdtDenom`. No oracle
+    call is added or moved. `_resolvePrices`,
+    `_resolvePricesView`, `_requirePriceSafe`, `_isPriceSafeView`,
+    `_creditPriceWithSource`, `_assertPositionSolventPostOp` and
+    `_reconcileCustody` consult the memo FIRST and fall through to the oracle on
+    a miss. Outside a liquidation `_liqMemoEpoch == 0`, so every one of them is a
+    single TLOAD away from exactly today's behaviour — `deposit`, `withdraw`,
+    `increaseDebt`, `repay` and every view are unchanged. A reverting oracle and
+    a zero price are deliberately NOT memoised, so every unsafe-price and
+    oracle-failure path re-queries and produces the revert / fallback it produces
+    today. Observable change: the second half of a liquidation reuses the price
+    read at entry instead of re-querying — identical for Chainlink and TWAP
+    sources (they cannot move intra-transaction), and different only where an
+    oracle's answer could move mid-transaction, e.g. an ERC-4626-unwrap source
+    that a venue callback moves during the engine's Step-1.5 recall. That closes
+    a mid-transaction manipulation window rather than opening one.
 - **State writes (B-1 fix; Track 1.C):**
   1. ~~`repayPropagation = LiquidationPropagation(positionOwner,
      positionId, msg.sender, 0, true)`~~ — REMOVED by PROPOSAL D2.

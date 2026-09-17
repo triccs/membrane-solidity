@@ -2001,6 +2001,20 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         StoredPosition storage p = _positions[positionId];
         if (!p.exists || p.owner != positionOwner) revert PositionNotFound(positionId);
 
+        // [STEP 0: PROPOSAL D4 (gas) — open the per-liquidation oracle memo.]
+        // A fresh epoch per call, so a batch liquidating many positions in one
+        // transaction re-reads once per position rather than inheriting the
+        // previous position's prices. Cleared at every normal exit below; a
+        // revert rolls the transient writes back on its own.
+        // Opening it here is invisible: nothing reads the oracle before STEP 2b,
+        // and an empty memo always falls through to the call the site made
+        // before.
+        unchecked {
+            _liqMemoSeq += 1;
+        }
+        _liqMemoEpoch = _liqMemoSeq;
+        // [/STEP 0]
+
         // [STEP 1: post-unfreeze grace gate]
         // Rust `liquidations.rs:73-82` — 1-hour window after unfreeze.
         uint256 endTime = freezeTimer.endTime;
@@ -2041,6 +2055,17 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // Rust shares the bare-revert gate (liquidations.rs:128-130) and
         // strands the timer the same way — divergence-with-justification.
         uint256[] memory prices = frozen ? _liquidationPrices(p, positionId) : _resolvePrices(p);
+        // PROPOSAL D4 (gas): seed the price memo from the resolution that just
+        // ran. The resolving call itself is UNCHANGED — same function, same
+        // branch, same `OracleNotSet` / oracle-revert propagation — so this adds
+        // no oracle call and moves none. On the frozen lane a frozen entry is
+        // already priced 0 here and is therefore not memoised, which simply
+        // leaves it to be re-read (and re-zeroed) downstream, exactly as today.
+        for (uint256 i = 0; i < prices.length; ++i) {
+            if (prices[i] != 0) {
+                _memoWrite(_PX_MEMO_BASE, p.collateral_assets[i].asset_denom, prices[i]);
+            }
+        }
         if (!CdpInternal.insolvent(_loadMemPosition(p), prices)) {
             if (
                 address(liquidationEngine) != address(0)
@@ -2053,6 +2078,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 // persist against a healthy position here (in Rust the reply
                 // error rolls it back; the synchronous port would not).
                 liquidationEngine.clearRecoveredTimer(positionId, positionOwner);
+                _liqMemoEpoch = 0; // PROPOSAL D4 — close the memo on this exit
                 return;
             }
             revert InsolventAfterAction();
@@ -2061,7 +2087,15 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
         // [STEP 3: per-asset price-safety (parity C-5)]
         for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
-            _requirePriceSafe(p.collateral_assets[i].asset_denom);
+            bytes32 d = p.collateral_assets[i].asset_denom;
+            // PROPOSAL D4 (gas): the assertion itself is UNCHANGED (its memo is
+            // still empty for this denom here, so it makes the same direct call
+            // and raises the same `PriceUnsafe` / propagates the same oracle
+            // revert). Reaching the next line means the verdict was "safe" — or
+            // that no oracle is wired, whose `true` is what `_isPriceSafeView`
+            // already returns — so it is the verdict the memo records.
+            _requirePriceSafe(d);
+            _memoWrite(_SAFE_MEMO_BASE, d, 1);
         }
         // [/STEP 3]
 
@@ -2229,6 +2263,12 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             catch {}
         }
         // [/STEP 7]
+
+        // [STEP 8: PROPOSAL D4 (gas) — close the per-liquidation oracle memo, so
+        //  a later call in the SAME transaction (another entrypoint, a view, a
+        //  second position in a batch) resolves prices from the oracle again.]
+        _liqMemoEpoch = 0;
+        // [/STEP 8]
     }
 
     /// @notice F1 — full close of a liquidated position (collateral exhausted, or
@@ -3425,11 +3465,15 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             for (uint256 i = 0; i < count; ++i) {
                 bytes32 denom = p.collateral_assets[i].asset_denom;
                 if (!_isPriceSafeView(denom)) return;
-                try oracle.getPrice(denom) returns (uint256 px, uint256) {
-                    prices[i] = px;
-                } catch {
-                    return;
+                uint256 px = _memoRead(_PX_MEMO_BASE, denom); // PROPOSAL D4
+                if (px == 0) {
+                    try oracle.getPrice(denom) returns (uint256 q, uint256) {
+                        px = q;
+                    } catch {
+                        return;
+                    }
                 }
+                prices[i] = px;
             }
             uint256 cv = CdpInternal.collateralValue(_loadMemPosition(p), prices);
             wantIsolated = cv >= MembraneDeploymentDefaults.CUSTODY_VALUE_FLOOR;
@@ -4212,7 +4256,21 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         if (!p.exists || p.owner != positionOwner) revert PositionNotFound(positionId);
         _accruePosition(p);
         totalDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
-        creditPrice = _creditPriceForController();
+        // PROPOSAL D4 (gas): `_creditPriceForController()` is a bare forwarder to
+        // `_creditPriceWithSource()`, so calling the latter makes exactly the
+        // same oracle calls in exactly the same place. Taking the SOURCE as well
+        // lets this seed the CDT memo without a second ladder: `Oracle` means
+        // `isPriceSafe` returned true and `getPrice` returned a non-zero price
+        // in this very call. Any other source is a degraded/unwired read and is
+        // deliberately NOT memoised, so the three downstream readers re-run the
+        // full ladder exactly as they do today.
+        CreditPriceSource cpSrc;
+        (creditPrice, cpSrc) = _creditPriceWithSource();
+        if (cpSrc == CreditPriceSource.Oracle) {
+            bytes32 cd = cdtDenom;
+            _memoWrite(_SAFE_MEMO_BASE, cd, 1);
+            _memoWrite(_PX_MEMO_BASE, cd, creditPrice);
+        }
         venueRecallAmount = _retrievableVenueCdt(p, totalDebt);
     }
 
@@ -4303,6 +4361,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         path reverts; the engine needs a boolean).
     function _isPriceSafeView(bytes32 denom) internal view returns (bool) {
         if (address(oracle) == address(0)) return true;
+        uint256 m = _memoRead(_SAFE_MEMO_BASE, denom); // PROPOSAL D4
+        if (m != 0) return m == 1;
         try oracle.isPriceSafe(denom) returns (bool safe) {
             return safe;
         } catch {
@@ -4619,8 +4679,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         uint256 collateralBackedUSD = 0;
         for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
             CdpInternal.CAsset memory c = p.collateral_assets[i];
-            uint256 price = 0;
-            if (address(oracle) != address(0)) {
+            uint256 price = _memoRead(_PX_MEMO_BASE, c.asset_denom); // PROPOSAL D4
+            if (price == 0 && address(oracle) != address(0)) {
                 try oracle.getPrice(c.asset_denom) returns (uint256 px, uint256) {
                     price = px;
                 } catch {}
@@ -4755,6 +4815,78 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         }
     }
 
+    // -----------------------------------------------------------------
+    // PROPOSAL D4 (gas): per-liquidation oracle memo, in EIP-1153 transient
+    // storage.
+    //
+    // One single-collateral liquidation made ELEVEN oracle reads for TWO denoms
+    // (6 `getPrice` + 5 `isPriceSafe`; 69,895 gas on the real Oracle +
+    // ChainlinkAdapter stack, scenario S7d): `liquidate` resolves prices and
+    // asserts safety, the engine calls back into `accrueAndReadDebt` and
+    // `positionCollateral` which resolve BOTH denoms again, and `liquidate`'s
+    // tail re-reads for the post-op solvency check.
+    //
+    // The memo is open ONLY while `liquidate` is in flight. `_liqMemoEpoch` is
+    // 0 everywhere else, which makes every read helper a single TLOAD and a
+    // fall-through to the call the site made before — so deposit, withdraw,
+    // borrow, repay and any view called outside a liquidation behave EXACTLY as
+    // they did. Keying the slots by the epoch means nothing leaks between
+    // positions in a batch (each `liquidate` opens a fresh epoch) or into a
+    // later call in the same transaction (the epoch is cleared at exit, and a
+    // cleared epoch is not consulted at all).
+    //
+    // ENCODING. Price: the raw price, `0` = not memoised. A genuine 0 price is
+    // therefore simply never memoised — it is re-read, which costs gas and
+    // changes nothing. Safety: `0` = not memoised, `1` = safe, `2` = unsafe.
+    // A REVERTING oracle is deliberately NOT memoised on either axis, so every
+    // unsafe-price and reverting-oracle path re-queries and produces exactly
+    // the revert / fallback it produces today.
+    // -----------------------------------------------------------------
+
+    /// @dev Non-zero only while `liquidate` is running. Keys every memo slot.
+    uint256 internal transient _liqMemoEpoch;
+    /// @dev Monotone within the transaction; source of fresh epoch values.
+    uint256 internal transient _liqMemoSeq;
+
+    /// @dev Keccak-derived, so disjoint from the compiler-assigned sequential
+    ///      transient slots (0,1) of the two variables above.
+    uint256 private constant _PX_MEMO_BASE = uint256(keccak256("membrane.Cdp.liqMemo.price"));
+    uint256 private constant _SAFE_MEMO_BASE = uint256(keccak256("membrane.Cdp.liqMemo.safe"));
+
+    /// @dev Slot for `denom` under `base` in the epoch-`e` memo. Hand-rolled so
+    ///      the key costs no `abi.encode` allocation; it uses the scratch area
+    ///      ABOVE the free-memory pointer without moving it, which is exactly
+    ///      what `memory-safe` permits.
+    function _memoSlot(uint256 base, uint256 e, bytes32 denom) private pure returns (uint256 s) {
+        assembly ("memory-safe") {
+            let m := mload(0x40)
+            mstore(m, base)
+            mstore(add(m, 0x20), e)
+            mstore(add(m, 0x40), denom)
+            s := keccak256(m, 0x60)
+        }
+    }
+
+    /// @dev Returns 0 (= "ask the oracle") whenever no liquidation is in flight.
+    function _memoRead(uint256 base, bytes32 denom) private view returns (uint256 v) {
+        uint256 e = _liqMemoEpoch;
+        if (e == 0) return 0;
+        uint256 s = _memoSlot(base, e, denom);
+        assembly ("memory-safe") {
+            v := tload(s)
+        }
+    }
+
+    /// @dev No-op whenever no liquidation is in flight.
+    function _memoWrite(uint256 base, bytes32 denom, uint256 v) private {
+        uint256 e = _liqMemoEpoch;
+        if (e == 0) return;
+        uint256 s = _memoSlot(base, e, denom);
+        assembly ("memory-safe") {
+            tstore(s, v)
+        }
+    }
+
     function _resolvePrices(StoredPosition storage p)
         internal
         view
@@ -4765,7 +4897,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         if (n == 0) return prices;
         if (address(oracle) == address(0)) revert OracleNotSet();
         for (uint256 i = 0; i < n; ++i) {
-            (uint256 px, ) = oracle.getPrice(p.collateral_assets[i].asset_denom);
+            bytes32 d = p.collateral_assets[i].asset_denom;
+            uint256 px = _memoRead(_PX_MEMO_BASE, d); // PROPOSAL D4
+            if (px == 0) (px, ) = oracle.getPrice(d);
             prices[i] = px;
         }
     }
@@ -4775,7 +4909,12 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         disagreement). Mirrors Rust `check_assets_not_frozen`.
     function _requirePriceSafe(bytes32 denom) internal view {
         if (address(oracle) == address(0)) return; // bootstrap path
-        if (!oracle.isPriceSafe(denom)) revert PriceUnsafe(denom);
+        uint256 m = _memoRead(_SAFE_MEMO_BASE, denom); // PROPOSAL D4
+        if (m == 0) {
+            if (!oracle.isPriceSafe(denom)) revert PriceUnsafe(denom);
+            return;
+        }
+        if (m == 2) revert PriceUnsafe(denom);
     }
 
     /// @notice Parity C-6 — enforce per-asset supply cap.
@@ -5175,13 +5314,27 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         bytes32 denom = cdtDenom;
         bool configured = address(oracle) != address(0) && denom != bytes32(0);
         if (configured) {
-            try oracle.isPriceSafe(denom) returns (bool safe) {
-                if (safe) {
-                    try oracle.getPrice(denom) returns (uint256 px, uint256) {
-                        if (px > 0) return (px, CreditPriceSource.Oracle);
+            // PROPOSAL D4 — same ladder, memo first. `known` reproduces "the
+            // `isPriceSafe` call did not revert"; a memo hit is by construction
+            // a non-reverting observation from earlier in this liquidation.
+            uint256 m = _memoRead(_SAFE_MEMO_BASE, denom);
+            bool known = m != 0;
+            bool safe = m == 1;
+            if (!known) {
+                try oracle.isPriceSafe(denom) returns (bool s) {
+                    known = true;
+                    safe = s;
+                } catch {}
+            }
+            if (known && safe) {
+                uint256 px = _memoRead(_PX_MEMO_BASE, denom);
+                if (px == 0) {
+                    try oracle.getPrice(denom) returns (uint256 q, uint256) {
+                        px = q;
                     } catch {}
                 }
-            } catch {}
+                if (px > 0) return (px, CreditPriceSource.Oracle);
+            }
         }
         uint256 fallbackPrice = creditPriceSnapshot != 0 ? creditPriceSnapshot : CPC_TARGET_CREDIT_PRICE;
         return (fallbackPrice, configured ? CreditPriceSource.OracleDegraded : CreditPriceSource.Unconfigured);
@@ -5214,11 +5367,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         prices = new uint256[](n);
         if (n == 0 || address(oracle) == address(0)) return prices;
         for (uint256 i = 0; i < n; ++i) {
-            try oracle.getPrice(p.collateral_assets[i].asset_denom) returns (uint256 px, uint256) {
-                prices[i] = px;
-            } catch {
-                prices[i] = 0;
+            bytes32 d = p.collateral_assets[i].asset_denom;
+            uint256 px = _memoRead(_PX_MEMO_BASE, d); // PROPOSAL D4
+            if (px == 0) {
+                try oracle.getPrice(d) returns (uint256 q, uint256) {
+                    px = q;
+                } catch {
+                    px = 0;
+                }
             }
+            prices[i] = px;
         }
     }
 
