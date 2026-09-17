@@ -8,18 +8,30 @@ Owner direction (2026-09-17): keep the pure Euler %-of-debt fee (`f = L/M − 1`
 keeper buffer; keep the 8h delay / 4% window (so the two-transaction keeper flow stays); get minimum debt and
 capital cost as low as possible so people can try the protocol; probably a separate, simpler position contract.
 
-Consequence of a pure % fee: a keeper is paid `fee% × repaid debt`, so a liquidation is worth doing only when the
-*unit being liquidated* is large. Measured path cost is 600–760k gas (≈ $3–4 at 1.5 gwei, ≈ $110–140 at 50 gwei,
-ETH ≈ $3,600). At the band breach the fee is ≈ 4% and a partial liquidation repays roughly a third of the debt, so
-even if the keeper received the WHOLE fee (it does not — LiqQueue bidders take the tier premium out of the same
-discount, and the caller fee is capped) it would earn ≈ 1.3% of the unit's debt. The table is therefore a LOWER
-bound on the unit size; the exact keeper share needs to be read off the engine before calibrating:
+Consequence of a pure % fee. The keeper is paid a RATE times the REPAID chunk, not the position's debt
+(`contracts/LiquidationEngine.sol:1680-1697`, `_feeAmountForAsset` `:2452`; the LiqQueue premium and the protocol
+fee are separate rates, so the keeper keeps the whole caller fee):
 
-| basefee | unit debt needed for a keeper to break even (lower bound) |
-|---|---|
-| 1.5 gwei | ≈ $250–300 |
-| 50 gwei | ≈ $8–10k |
-| 450 gwei (2025-10-10 peak) | ≈ $75–95k |
+```text
+keeperPay = callerRate × repayValue          repayValue = chunk that restores borrowable LTV (≈ 35–45% of debt
+callerRate = (L − ref) / L, cap 20%                        at the band breach for 80%-LTV collateral)
+ref        = M            in instant mode
+           = M × 1.04     in delayed mode    ← CODE TODAY (commit 6039d8c5, 2026-08-15)
+           (+ stipend / repayValue on top — the part the owner wants gone)
+```
+
+**Code vs ruling.** The owner's 2026-08-16 ruling (memory `liquidation-fee-euler-exact`) says the fee is measured
+from M on EVERY path, so the window width IS the window-path fee (≈ 4% at the band breach). The engine still carries
+the 08-15 rebase to `M × 1.04`, so in delayed mode the ramp is **zero at both triggers** (timer expiry sits below
+1.04M; the band breach is exactly at it). Today the stipend is therefore the keeper's ONLY pay at the moment a
+delayed position becomes liquidatable. Removing the stipend without applying the 08-16 ruling means nobody is paid
+until the position sinks well past the window. Path cost 600–760k gas ≈ $3–4 at 1.5 gwei, ≈ $110–140 at 50 gwei:
+
+| basefee | unit DEBT for keeper break-even, fee measured from M (ruling): ≈ 3.85% × 0.4·D | same unit under today's code without a stipend |
+|---|---|---|
+| 1.5 gwei | ≈ $250 | fires only once L ≈ 1.05M for a $1k unit |
+| 50 gwei | ≈ $8k | $10k unit fires at L ≈ 1.07M (85.8% for an 80% asset); a $1k unit needs 30% > the 20% cap → never |
+| 450 gwei (2025-10-10 peak) | ≈ $70k | — |
 
 No per-user minimum can satisfy the bottom rows. **So the liquidatable unit must not be the user.** Pool users into
 buckets; the bucket is the unit the engine sees; the user's minimum becomes a rounding/UX number ($1 works).
@@ -103,9 +115,12 @@ math, grid and bucket rules below are identical, so A is not throwaway work.
    propose merging.
 5. **Post-liquidation buckets** sit off-grid (their liquidation price dropped). Proposed: they stay joinable at
    their actual ratio; the grid governs only creation.
-6. **Does the stipend get removed from the main engine too**, or only absent from the lite path? (Today the
-   stipend and the gas-indexed chunk floor `dMin = max(liqDebtMinimum, 50 × stipend)` are engine-level,
-   `contracts/LiquidationEngine.sol:430,2577`, so a lite contract inherits them unless the engine changes.)
+6. **Stipend removal and the fee reference are ONE decision.** The stipend and the gas-indexed chunk floor
+   `dMin = max(liqDebtMinimum, 50 × stipend)` are engine-level (`contracts/LiquidationEngine.sol:430,2577`), so a
+   lite contract inherits them unless the engine changes. Removing the stipend requires (a) measuring the ramp from
+   M per the 08-16 ruling, otherwise keeper pay at the trigger is zero, and (b) a replacement for the chunk floor,
+   which is currently DERIVED from the stipend — the bucket minimum must be stated on the repaid chunk
+   (`repay ≥ gas cost ÷ callerRate`), not on bucket debt.
 
 ## 5. Known hazards to design against (not yet tested — no claims)
 

@@ -66,6 +66,8 @@ Measured lesson for anyone doing byte-sensitive edits here: under via-IR at `opt
 | F4 | While a tier is outside a shrunk premium window its CDT stays escrowed but `totalBidSupply()` / `escrowedBidSupply()` exclude it, so reported supply drops on a shrink and jumps back on a grow; the engine sizes seizures off that number. Bidders in an out-of-range tier can still retract and claim. | Pre-existing, by construction of the window; noted because resizing a live queue has visible side effects. |
 
 
+**F5 (found 2026-09-17 answering the owner's keeper-fee question) — the engine's caller-fee reference contradicts the 2026-08-16 ruling.** `contracts/LiquidationEngine.sol:1680` measures the ramp from `M × 1.04` in delayed mode (commit `6039d8c5`, 2026-08-15); the ruling a day later says from M on every path ("window width IS the window-path fee"). Effect today: `callerRate = 0` at both delayed-mode triggers, so the basefee stipend is the keeper's only pay there — which is why removing the stipend (owner lean) is not separable from this. Also the code normalises by L (`(L−ref)/L`), Euler-exact is `(L−M)/M` (3.85% vs 4.00% at the breach). Behaviour change → owner ruling; not touched.
+
 ## P2 batch — D3 and D4 are BUILT and measured on `proposal/liquidation-gas-behavioral`
 
 | commit | item | S2 steady | S2 fee0 | S1r fee0 | S7d (real adapter) | size |
