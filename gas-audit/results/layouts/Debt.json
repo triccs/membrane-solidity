@@ -1,0 +1,272 @@
+{
+  "storage": [
+    {
+      "astId": 18877,
+      "contract": "contracts/Debt.sol:Debt",
+      "label": "owner",
+      "offset": 0,
+      "slot": "0",
+      "type": "t_address"
+    },
+    {
+      "astId": 18879,
+      "contract": "contracts/Debt.sol:Debt",
+      "label": "governance",
+      "offset": 0,
+      "slot": "1",
+      "type": "t_address"
+    },
+    {
+      "astId": 18882,
+      "contract": "contracts/Debt.sol:Debt",
+      "label": "pendingOwner",
+      "offset": 0,
+      "slot": "2",
+      "type": "t_address"
+    },
+    {
+      "astId": 18885,
+      "contract": "contracts/Debt.sol:Debt",
+      "label": "_initialized",
+      "offset": 20,
+      "slot": "2",
+      "type": "t_bool"
+    },
+    {
+      "astId": 18905,
+      "contract": "contracts/Debt.sol:Debt",
+      "label": "pendingChanges",
+      "offset": 0,
+      "slot": "3",
+      "type": "t_mapping(t_bytes32,t_struct(ConfigChangeRequest)18899_storage)"
+    },
+    {
+      "astId": 14952,
+      "contract": "contracts/Debt.sol:Debt",
+      "label": "basket",
+      "offset": 0,
+      "slot": "4",
+      "type": "t_struct(Basket)14942_storage"
+    },
+    {
+      "astId": 14955,
+      "contract": "contracts/Debt.sol:Debt",
+      "label": "borrowWindow",
+      "offset": 0,
+      "slot": "9",
+      "type": "t_struct(BorrowWindow)14949_storage"
+    },
+    {
+      "astId": 14958,
+      "contract": "contracts/Debt.sol:Debt",
+      "label": "borrow_limit_pct",
+      "offset": 0,
+      "slot": "12",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 14971,
+      "contract": "contracts/Debt.sol:Debt",
+      "label": "revenueDistributor",
+      "offset": 0,
+      "slot": "13",
+      "type": "t_address"
+    },
+    {
+      "astId": 14974,
+      "contract": "contracts/Debt.sol:Debt",
+      "label": "auctionContract",
+      "offset": 0,
+      "slot": "14",
+      "type": "t_address"
+    }
+  ],
+  "types": {
+    "t_address": {
+      "encoding": "inplace",
+      "label": "address",
+      "numberOfBytes": "20"
+    },
+    "t_bool": {
+      "encoding": "inplace",
+      "label": "bool",
+      "numberOfBytes": "1"
+    },
+    "t_bytes32": {
+      "encoding": "inplace",
+      "label": "bytes32",
+      "numberOfBytes": "32"
+    },
+    "t_bytes_storage": {
+      "encoding": "bytes",
+      "label": "bytes",
+      "numberOfBytes": "32"
+    },
+    "t_mapping(t_bytes32,t_struct(ConfigChangeRequest)18899_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct MembraneAccessControl.ConfigChangeRequest)",
+      "numberOfBytes": "32",
+      "value": "t_struct(ConfigChangeRequest)18899_storage"
+    },
+    "t_struct(Basket)14942_storage": {
+      "encoding": "inplace",
+      "label": "struct Debt.Basket",
+      "numberOfBytes": "160",
+      "members": [
+        {
+          "astId": 14928,
+          "contract": "contracts/Debt.sol:Debt",
+          "label": "cdt_minted",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 14930,
+          "contract": "contracts/Debt.sol:Debt",
+          "label": "pending_revenue",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 14932,
+          "contract": "contracts/Debt.sol:Debt",
+          "label": "debt_cap",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 14934,
+          "contract": "contracts/Debt.sol:Debt",
+          "label": "base_interest_rate",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 14936,
+          "contract": "contracts/Debt.sol:Debt",
+          "label": "last_accrued",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 14938,
+          "contract": "contracts/Debt.sol:Debt",
+          "label": "circuit_breaker",
+          "offset": 8,
+          "slot": "4",
+          "type": "t_bool"
+        },
+        {
+          "astId": 14941,
+          "contract": "contracts/Debt.sol:Debt",
+          "label": "distribute_revenue",
+          "offset": 9,
+          "slot": "4",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_struct(BorrowWindow)14949_storage": {
+      "encoding": "inplace",
+      "label": "struct Debt.BorrowWindow",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "astId": 14944,
+          "contract": "contracts/Debt.sol:Debt",
+          "label": "window_start",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 14946,
+          "contract": "contracts/Debt.sol:Debt",
+          "label": "minted_at_window_start",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 14948,
+          "contract": "contracts/Debt.sol:Debt",
+          "label": "minted_in_window",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(ConfigChangeRequest)18899_storage": {
+      "encoding": "inplace",
+      "label": "struct MembraneAccessControl.ConfigChangeRequest",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 18888,
+          "contract": "contracts/Debt.sol:Debt",
+          "label": "fieldId",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 18890,
+          "contract": "contracts/Debt.sol:Debt",
+          "label": "newValue",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_bytes_storage"
+        },
+        {
+          "astId": 18892,
+          "contract": "contracts/Debt.sol:Debt",
+          "label": "proposer",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_address"
+        },
+        {
+          "astId": 18894,
+          "contract": "contracts/Debt.sol:Debt",
+          "label": "createdAt",
+          "offset": 20,
+          "slot": "2",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 18896,
+          "contract": "contracts/Debt.sol:Debt",
+          "label": "unlockTime",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 18898,
+          "contract": "contracts/Debt.sol:Debt",
+          "label": "expireTime",
+          "offset": 8,
+          "slot": "3",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_uint256": {
+      "encoding": "inplace",
+      "label": "uint256",
+      "numberOfBytes": "32"
+    },
+    "t_uint64": {
+      "encoding": "inplace",
+      "label": "uint64",
+      "numberOfBytes": "8"
+    }
+  }
+}

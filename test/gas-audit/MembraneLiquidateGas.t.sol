@@ -680,6 +680,28 @@ contract MembraneLiquidateGasTest is RealWiringFixture, GasAttribution {
         assertLt(cdp.positionDebt(pid), debtBefore, "S2 attr: debt repaid");
     }
 
+    /// @notice Slot-level twin of `test_attr_S2_bandBreach_steady`: identical
+    ///         setup and identical measured call, but the recording is dumped
+    ///         as one JSONL row per storage access (in execution order) so each
+    ///         slot can be attributed to a declared variable.
+    /// @dev    Run NON-isolate — `--isolate` re-frames the call and the row
+    ///         order is what the mapper reads:
+    ///           forge test --skip CuratorAprRate.t.sol \
+    ///             --match-path 'test/gas-audit/*' --match-test 'test_slots_' -vv
+    function test_slots_S2_bandBreach_steady() public {
+        uint256 pid = _setupS2steady();
+        uint256 debtBefore = cdp.positionDebt(pid);
+
+        (address[] memory a, string[] memory l) = _attrAccounts();
+        vm.prank(KEEPER);
+        slotsStart();
+        cdp.liquidate(pid, ALICE);
+        slotsStop("S2_bandBreach_steady", a, l);
+
+        assertLt(cdp.positionDebt(pid), debtBefore, "S2 slots: debt repaid");
+        assertGt(cdp.positionDebt(pid), 0, "S2 slots: true partial");
+    }
+
     function test_S2_bandBreach_virgin() public {
         uint256 pid = _setupS2virgin();
         uint256 debtBefore = cdp.positionDebt(pid);
@@ -873,6 +895,22 @@ contract MembraneLiquidateGasTest is RealWiringFixture, GasAttribution {
         attrStop("S1r_bandBreach_registryWired_steady", a, l);
 
         assertLt(cdp.positionDebt(pid), debtBefore, "S1r attr: debt repaid");
+    }
+
+    /// @notice Slot-level twin of `test_attr_S1r_bandBreach_registryWired_steady`
+    ///         (the production shape: LqProfileRegistry backstop wired).
+    function test_slots_S1r_bandBreach_registryWired_steady() public {
+        uint256 pid = _setupS1rSteady();
+        uint256 debtBefore = cdp.positionDebt(pid);
+
+        (address[] memory a, string[] memory l) = _attrAccountsWithRegistry();
+        vm.prank(KEEPER);
+        slotsStart();
+        cdp.liquidate(pid, ALICE);
+        slotsStop("S1r_bandBreach_registryWired_steady", a, l);
+
+        assertLt(cdp.positionDebt(pid), debtBefore, "S1r slots: debt repaid");
+        assertGt(cdp.positionDebt(pid), 0, "S1r slots: true partial");
     }
 
     // =================================================================

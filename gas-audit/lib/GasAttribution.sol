@@ -171,6 +171,108 @@ abstract contract GasAttribution {
     }
 
     // -----------------------------------------------------------------
+    // slot-level dump (variable attribution)
+    // -----------------------------------------------------------------
+
+    /// @notice Begin a slot-level recording. Twin of `attrStart()` but without
+    ///         the log recorder — the output is one JSONL row per storage
+    ///         access, in execution order, so a downstream mapper can attribute
+    ///         each slot to a declared variable.
+    function slotsStart() internal {
+        _attrRun += 1;
+        _AVM.startStateDiffRecording();
+    }
+
+    /// @notice Stop the slot recording and write
+    ///         `gas-audit/results/slots-<scenario><ATTR_SUFFIX>.jsonl`.
+    /// @dev    One row per non-reverted `StorageAccess`, in execution order:
+    ///           seq, depth, ctx (the frame whose code ran), label, account,
+    ///           slot, isWrite, prev, new, cold
+    ///         `cold` == first touch of (account, slot) in THIS recording, with
+    ///         the same access-list semantics `attrStop` uses (a slot written
+    ///         before being read counts as already touched).
+    ///         Accounts absent from `accounts` are still dumped; their label is
+    ///         their address.
+    function slotsStop(string memory scenario, address[] memory accounts, string[] memory labels) internal {
+        require(accounts.length == labels.length, "GasAttribution: length mismatch");
+
+        VmSafe.AccountAccess[] memory accesses = _AVM.stopAndReturnStateDiff();
+
+        string memory suffix = _AVM.envOr("ATTR_SUFFIX", string(""));
+        string memory path = string.concat(ATTR_DIR, "/slots-", scenario, suffix, ".jsonl");
+        _AVM.writeFile(path, "");
+
+        uint256 seq;
+        uint256 writes;
+        for (uint256 i; i < accesses.length; ++i) {
+            VmSafe.AccountAccess memory a = accesses[i];
+            if (a.reverted) continue;
+            if (a.account == _CHEAT_ADDR || a.account == _CONSOLE_ADDR) continue;
+
+            for (uint256 j; j < a.storageAccesses.length; ++j) {
+                VmSafe.StorageAccess memory s = a.storageAccesses[j];
+                if (s.reverted) continue;
+
+                bool firstTouch = _slotSeenRun[s.account][s.slot] != _attrRun;
+                if (firstTouch) _slotSeenRun[s.account][s.slot] = _attrRun;
+
+                _AVM.writeLine(path, _slotRow(seq, a, s, firstTouch, accounts, labels));
+                seq += 1;
+                if (s.isWrite) writes += 1;
+            }
+        }
+        console2.log(string.concat("=== SLOTS ", scenario, " rows=", _ustr(seq), " writes=", _ustr(writes)));
+        console2.log(string.concat("    -> ", path));
+    }
+
+    function _slotRow(
+        uint256 seq,
+        VmSafe.AccountAccess memory a,
+        VmSafe.StorageAccess memory s,
+        bool firstTouch,
+        address[] memory accounts,
+        string[] memory labels
+    ) private pure returns (string memory) {
+        string memory head = string.concat(
+            '{"seq":',
+            _ustr(seq),
+            ',"depth":',
+            _ustr(uint256(a.depth)),
+            ',"ctx":"',
+            _AVM.toString(a.account),
+            '","label":"',
+            _labelOf(accounts, labels, s.account),
+            '","account":"',
+            _AVM.toString(s.account),
+            '"'
+        );
+        return string.concat(
+            head,
+            ',"slot":"',
+            _AVM.toString(s.slot),
+            '","isWrite":',
+            s.isWrite ? "true" : "false",
+            ',"prev":"',
+            _AVM.toString(s.previousValue),
+            '","new":"',
+            _AVM.toString(s.newValue),
+            '","cold":',
+            firstTouch ? "true" : "false",
+            "}"
+        );
+    }
+
+    function _labelOf(address[] memory accounts, string[] memory labels, address x)
+        private
+        pure
+        returns (string memory)
+    {
+        int256 idx = _indexOf(accounts, x);
+        if (idx < 0) return _AVM.toString(x);
+        return labels[uint256(idx)];
+    }
+
+    // -----------------------------------------------------------------
     // internals
     // -----------------------------------------------------------------
 

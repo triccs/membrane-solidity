@@ -1,0 +1,840 @@
+{
+  "storage": [
+    {
+      "astId": 5553,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "owner",
+      "offset": 0,
+      "slot": "0",
+      "type": "t_address"
+    },
+    {
+      "astId": 5555,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "governance",
+      "offset": 0,
+      "slot": "1",
+      "type": "t_address"
+    },
+    {
+      "astId": 5558,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "pendingOwner",
+      "offset": 0,
+      "slot": "2",
+      "type": "t_address"
+    },
+    {
+      "astId": 5561,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "_initialized",
+      "offset": 20,
+      "slot": "2",
+      "type": "t_bool"
+    },
+    {
+      "astId": 5581,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "pendingChanges",
+      "offset": 0,
+      "slot": "3",
+      "type": "t_mapping(t_bytes32,t_struct(ConfigChangeRequest)5575_storage)"
+    },
+    {
+      "astId": 113,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "profiles",
+      "offset": 0,
+      "slot": "4",
+      "type": "t_mapping(t_uint256,t_struct(Profile)96_storage)"
+    },
+    {
+      "astId": 119,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "legTier",
+      "offset": 0,
+      "slot": "5",
+      "type": "t_mapping(t_uint256,t_mapping(t_bytes32,t_uint256))"
+    },
+    {
+      "astId": 125,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "legActive",
+      "offset": 0,
+      "slot": "6",
+      "type": "t_mapping(t_uint256,t_mapping(t_bytes32,t_bool))"
+    },
+    {
+      "astId": 131,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "legElected",
+      "offset": 0,
+      "slot": "7",
+      "type": "t_mapping(t_uint256,t_mapping(t_bytes32,t_bool))"
+    },
+    {
+      "astId": 135,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "usedCombo",
+      "offset": 0,
+      "slot": "8",
+      "type": "t_mapping(t_bytes32,t_bool)"
+    },
+    {
+      "astId": 137,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "profileCount",
+      "offset": 0,
+      "slot": "9",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 141,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "members",
+      "offset": 0,
+      "slot": "10",
+      "type": "t_array(t_struct(Member)108_storage)dyn_storage"
+    },
+    {
+      "astId": 146,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "native",
+      "offset": 0,
+      "slot": "11",
+      "type": "t_mapping(t_bytes32,t_struct(NativePool)77_storage)"
+    },
+    {
+      "astId": 150,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "slotProfileTotal",
+      "offset": 0,
+      "slot": "12",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 155,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "slotRegistry",
+      "offset": 0,
+      "slot": "13",
+      "type": "t_mapping(t_bytes32,t_array(t_uint256)dyn_storage)"
+    },
+    {
+      "astId": 157,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "lqPot",
+      "offset": 0,
+      "slot": "14",
+      "type": "t_address"
+    },
+    {
+      "astId": 159,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "pot",
+      "offset": 0,
+      "slot": "15",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 162,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "virtualSeeder",
+      "offset": 0,
+      "slot": "16",
+      "type": "t_address"
+    },
+    {
+      "astId": 167,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "seedIdPlus1",
+      "offset": 0,
+      "slot": "17",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 170,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "extPotDrawn",
+      "offset": 0,
+      "slot": "18",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 173,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "liquidator",
+      "offset": 0,
+      "slot": "19",
+      "type": "t_address"
+    },
+    {
+      "astId": 175,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "physIn",
+      "offset": 0,
+      "slot": "20",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 177,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "potFunded",
+      "offset": 0,
+      "slot": "21",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 179,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "physConsumed",
+      "offset": 0,
+      "slot": "22",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 181,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "potDrawn",
+      "offset": 0,
+      "slot": "23",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 183,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "cdtFilled",
+      "offset": 0,
+      "slot": "24",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2877,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "legSlots",
+      "offset": 0,
+      "slot": "25",
+      "type": "t_mapping(t_bytes32,t_mapping(t_uint256,t_struct(LegSlot)2855_storage))"
+    },
+    {
+      "astId": 2885,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "legIndex",
+      "offset": 0,
+      "slot": "26",
+      "type": "t_mapping(t_bytes32,t_mapping(t_uint256,t_struct(LegLoc)2863_storage))"
+    },
+    {
+      "astId": 2892,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "principalLegs",
+      "offset": 0,
+      "slot": "27",
+      "type": "t_mapping(t_bytes32,t_array(t_struct(PrincipalLeg)2869_storage)dyn_storage)"
+    },
+    {
+      "astId": 2897,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "legBidIdPlus1",
+      "offset": 0,
+      "slot": "28",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 2902,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "biddingPrincipal",
+      "offset": 0,
+      "slot": "29",
+      "type": "t_mapping(t_address,t_uint256)"
+    },
+    {
+      "astId": 2905,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "biddingEscrowTotal",
+      "offset": 0,
+      "slot": "30",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2912,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "legClaimable",
+      "offset": 0,
+      "slot": "31",
+      "type": "t_mapping(t_bytes32,t_mapping(t_address,t_uint256))"
+    },
+    {
+      "astId": 2915,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "legBidSeq",
+      "offset": 0,
+      "slot": "32",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2918,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "_drawV",
+      "offset": 0,
+      "slot": "33",
+      "type": "t_array(t_uint256)dyn_storage"
+    },
+    {
+      "astId": 2921,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "_drawP",
+      "offset": 0,
+      "slot": "34",
+      "type": "t_array(t_uint256)dyn_storage"
+    },
+    {
+      "astId": 2923,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "_drawAsset",
+      "offset": 0,
+      "slot": "35",
+      "type": "t_bytes32"
+    },
+    {
+      "astId": 2925,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "_drawPremium",
+      "offset": 0,
+      "slot": "36",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2927,
+      "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+      "label": "_drawOpen",
+      "offset": 0,
+      "slot": "37",
+      "type": "t_bool"
+    }
+  ],
+  "types": {
+    "t_address": {
+      "encoding": "inplace",
+      "label": "address",
+      "numberOfBytes": "20"
+    },
+    "t_array(t_bytes32)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "bytes32[]",
+      "numberOfBytes": "32",
+      "base": "t_bytes32"
+    },
+    "t_array(t_struct(LegBid)2847_storage)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "struct LqProfileRegistry.LegBid[]",
+      "numberOfBytes": "32",
+      "base": "t_struct(LegBid)2847_storage"
+    },
+    "t_array(t_struct(Member)108_storage)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "struct LqProfileRegistry.Member[]",
+      "numberOfBytes": "32",
+      "base": "t_struct(Member)108_storage"
+    },
+    "t_array(t_struct(PrincipalLeg)2869_storage)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "struct LqProfileRegistry.PrincipalLeg[]",
+      "numberOfBytes": "32",
+      "base": "t_struct(PrincipalLeg)2869_storage"
+    },
+    "t_array(t_uint256)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "uint256[]",
+      "numberOfBytes": "32",
+      "base": "t_uint256"
+    },
+    "t_bool": {
+      "encoding": "inplace",
+      "label": "bool",
+      "numberOfBytes": "1"
+    },
+    "t_bytes32": {
+      "encoding": "inplace",
+      "label": "bytes32",
+      "numberOfBytes": "32"
+    },
+    "t_bytes_storage": {
+      "encoding": "bytes",
+      "label": "bytes",
+      "numberOfBytes": "32"
+    },
+    "t_mapping(t_address,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_bytes32,t_array(t_struct(PrincipalLeg)2869_storage)dyn_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct LqProfileRegistry.PrincipalLeg[])",
+      "numberOfBytes": "32",
+      "value": "t_array(t_struct(PrincipalLeg)2869_storage)dyn_storage"
+    },
+    "t_mapping(t_bytes32,t_array(t_uint256)dyn_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => uint256[])",
+      "numberOfBytes": "32",
+      "value": "t_array(t_uint256)dyn_storage"
+    },
+    "t_mapping(t_bytes32,t_bool)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => bool)",
+      "numberOfBytes": "32",
+      "value": "t_bool"
+    },
+    "t_mapping(t_bytes32,t_mapping(t_address,t_uint256))": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => mapping(address => uint256))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_address,t_uint256)"
+    },
+    "t_mapping(t_bytes32,t_mapping(t_uint256,t_struct(LegLoc)2863_storage))": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => mapping(uint256 => struct LqProfileRegistry.LegLoc))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_uint256,t_struct(LegLoc)2863_storage)"
+    },
+    "t_mapping(t_bytes32,t_mapping(t_uint256,t_struct(LegSlot)2855_storage))": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => mapping(uint256 => struct LqProfileRegistry.LegSlot))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_uint256,t_struct(LegSlot)2855_storage)"
+    },
+    "t_mapping(t_bytes32,t_struct(ConfigChangeRequest)5575_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct MembraneAccessControl.ConfigChangeRequest)",
+      "numberOfBytes": "32",
+      "value": "t_struct(ConfigChangeRequest)5575_storage"
+    },
+    "t_mapping(t_bytes32,t_struct(NativePool)77_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct LqProfileRegistry.NativePool)",
+      "numberOfBytes": "32",
+      "value": "t_struct(NativePool)77_storage"
+    },
+    "t_mapping(t_bytes32,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_uint256,t_mapping(t_bytes32,t_bool))": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => mapping(bytes32 => bool))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_bytes32,t_bool)"
+    },
+    "t_mapping(t_uint256,t_mapping(t_bytes32,t_uint256))": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => mapping(bytes32 => uint256))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_bytes32,t_uint256)"
+    },
+    "t_mapping(t_uint256,t_struct(LegLoc)2863_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => struct LqProfileRegistry.LegLoc)",
+      "numberOfBytes": "32",
+      "value": "t_struct(LegLoc)2863_storage"
+    },
+    "t_mapping(t_uint256,t_struct(LegSlot)2855_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => struct LqProfileRegistry.LegSlot)",
+      "numberOfBytes": "32",
+      "value": "t_struct(LegSlot)2855_storage"
+    },
+    "t_mapping(t_uint256,t_struct(Profile)96_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => struct LqProfileRegistry.Profile)",
+      "numberOfBytes": "32",
+      "value": "t_struct(Profile)96_storage"
+    },
+    "t_struct(ConfigChangeRequest)5575_storage": {
+      "encoding": "inplace",
+      "label": "struct MembraneAccessControl.ConfigChangeRequest",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 5564,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "fieldId",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 5566,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "newValue",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_bytes_storage"
+        },
+        {
+          "astId": 5568,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "proposer",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_address"
+        },
+        {
+          "astId": 5570,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "createdAt",
+          "offset": 20,
+          "slot": "2",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 5572,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "unlockTime",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 5574,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "expireTime",
+          "offset": 8,
+          "slot": "3",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_struct(LegBid)2847_storage": {
+      "encoding": "inplace",
+      "label": "struct LqProfileRegistry.LegBid",
+      "numberOfBytes": "160",
+      "members": [
+        {
+          "astId": 2836,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "user",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 2838,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "junior",
+          "offset": 20,
+          "slot": "0",
+          "type": "t_bool"
+        },
+        {
+          "astId": 2840,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "id",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2842,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "amount",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2844,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "pending",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2846,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "trancheAsset",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_bytes32"
+        }
+      ]
+    },
+    "t_struct(LegLoc)2863_storage": {
+      "encoding": "inplace",
+      "label": "struct LqProfileRegistry.LegLoc",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "astId": 2858,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "slotIdx",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2860,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "indexPlusOne",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2862,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "exists",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_struct(LegSlot)2855_storage": {
+      "encoding": "inplace",
+      "label": "struct LqProfileRegistry.LegSlot",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 2850,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "totalBidAmount",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2854,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "bids",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_array(t_struct(LegBid)2847_storage)dyn_storage"
+        }
+      ]
+    },
+    "t_struct(Member)108_storage": {
+      "encoding": "inplace",
+      "label": "struct LqProfileRegistry.Member",
+      "numberOfBytes": "160",
+      "members": [
+        {
+          "astId": 99,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "profileId",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 101,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "deposit",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 103,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "productSnapshot",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 105,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "scaleSnapshot",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 107,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "epochSnapshot",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(NativePool)77_storage": {
+      "encoding": "inplace",
+      "label": "struct LqProfileRegistry.NativePool",
+      "numberOfBytes": "160",
+      "members": [
+        {
+          "astId": 68,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "productSnapshot",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 70,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "sumSnapshot",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 72,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "totalBidAmount",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 74,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "currentScale",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 76,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "currentEpoch",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(PrincipalLeg)2869_storage": {
+      "encoding": "inplace",
+      "label": "struct LqProfileRegistry.PrincipalLeg",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 2866,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "asset",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 2868,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "premium",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(Profile)96_storage": {
+      "encoding": "inplace",
+      "label": "struct LqProfileRegistry.Profile",
+      "numberOfBytes": "224",
+      "members": [
+        {
+          "astId": 80,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "principal",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 82,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "escrow",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint8"
+        },
+        {
+          "astId": 84,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "exists",
+          "offset": 1,
+          "slot": "1",
+          "type": "t_bool"
+        },
+        {
+          "astId": 86,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "productSnapshot",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 88,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "sumSnapshot",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 90,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "currentScale",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 92,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "currentEpoch",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 95,
+          "contract": "contracts/LqProfileRegistry.sol:LqProfileRegistry",
+          "label": "legs",
+          "offset": 0,
+          "slot": "6",
+          "type": "t_array(t_bytes32)dyn_storage"
+        }
+      ]
+    },
+    "t_uint256": {
+      "encoding": "inplace",
+      "label": "uint256",
+      "numberOfBytes": "32"
+    },
+    "t_uint64": {
+      "encoding": "inplace",
+      "label": "uint64",
+      "numberOfBytes": "8"
+    },
+    "t_uint8": {
+      "encoding": "inplace",
+      "label": "uint8",
+      "numberOfBytes": "1"
+    }
+  }
+}

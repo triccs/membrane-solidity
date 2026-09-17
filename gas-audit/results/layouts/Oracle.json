@@ -1,0 +1,491 @@
+{
+  "storage": [
+    {
+      "astId": 3628,
+      "contract": "contracts/Oracle.sol:Oracle",
+      "label": "owner",
+      "offset": 0,
+      "slot": "0",
+      "type": "t_address"
+    },
+    {
+      "astId": 3630,
+      "contract": "contracts/Oracle.sol:Oracle",
+      "label": "governance",
+      "offset": 0,
+      "slot": "1",
+      "type": "t_address"
+    },
+    {
+      "astId": 3633,
+      "contract": "contracts/Oracle.sol:Oracle",
+      "label": "pendingOwner",
+      "offset": 0,
+      "slot": "2",
+      "type": "t_address"
+    },
+    {
+      "astId": 3636,
+      "contract": "contracts/Oracle.sol:Oracle",
+      "label": "_initialized",
+      "offset": 20,
+      "slot": "2",
+      "type": "t_bool"
+    },
+    {
+      "astId": 3656,
+      "contract": "contracts/Oracle.sol:Oracle",
+      "label": "pendingChanges",
+      "offset": 0,
+      "slot": "3",
+      "type": "t_mapping(t_bytes32,t_struct(ConfigChangeRequest)3650_storage)"
+    },
+    {
+      "astId": 53,
+      "contract": "contracts/Oracle.sol:Oracle",
+      "label": "sources",
+      "offset": 0,
+      "slot": "4",
+      "type": "t_mapping(t_bytes32,t_struct(OracleSource)40_storage)"
+    },
+    {
+      "astId": 58,
+      "contract": "contracts/Oracle.sol:Oracle",
+      "label": "fallbackPrices",
+      "offset": 0,
+      "slot": "5",
+      "type": "t_mapping(t_bytes32,t_struct(PriceTuple)48_storage)"
+    },
+    {
+      "astId": 62,
+      "contract": "contracts/Oracle.sol:Oracle",
+      "label": "circuitBreaker",
+      "offset": 0,
+      "slot": "6",
+      "type": "t_mapping(t_bytes32,t_bool)"
+    },
+    {
+      "astId": 65,
+      "contract": "contracts/Oracle.sol:Oracle",
+      "label": "oracleFactory",
+      "offset": 0,
+      "slot": "7",
+      "type": "t_address"
+    },
+    {
+      "astId": 70,
+      "contract": "contracts/Oracle.sol:Oracle",
+      "label": "adapterSource",
+      "offset": 0,
+      "slot": "8",
+      "type": "t_mapping(t_bytes32,t_address)"
+    },
+    {
+      "astId": 73,
+      "contract": "contracts/Oracle.sol:Oracle",
+      "label": "fallbackStalenessS",
+      "offset": 0,
+      "slot": "9",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 75,
+      "contract": "contracts/Oracle.sol:Oracle",
+      "label": "maxDeviationPct",
+      "offset": 0,
+      "slot": "10",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 77,
+      "contract": "contracts/Oracle.sol:Oracle",
+      "label": "cbTripThresholdPct",
+      "offset": 0,
+      "slot": "11",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2315,
+      "contract": "contracts/Oracle.sol:Oracle",
+      "label": "_routeSets",
+      "offset": 0,
+      "slot": "12",
+      "type": "t_mapping(t_bytes32,t_struct(RouteSet)2310_storage)"
+    },
+    {
+      "astId": 2318,
+      "contract": "contracts/Oracle.sol:Oracle",
+      "label": "ltvDiscoContract",
+      "offset": 0,
+      "slot": "13",
+      "type": "t_address"
+    },
+    {
+      "astId": 2323,
+      "contract": "contracts/Oracle.sol:Oracle",
+      "label": "lastGoodMedian",
+      "offset": 0,
+      "slot": "14",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 2327,
+      "contract": "contracts/Oracle.sol:Oracle",
+      "label": "lastGoodMedianAt",
+      "offset": 0,
+      "slot": "15",
+      "type": "t_mapping(t_bytes32,t_uint64)"
+    },
+    {
+      "astId": 2367,
+      "contract": "contracts/Oracle.sol:Oracle",
+      "label": "minQuoteLiqUsd",
+      "offset": 0,
+      "slot": "16",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    }
+  ],
+  "types": {
+    "t_address": {
+      "encoding": "inplace",
+      "label": "address",
+      "numberOfBytes": "20"
+    },
+    "t_array(t_address)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "address[]",
+      "numberOfBytes": "32",
+      "base": "t_address"
+    },
+    "t_array(t_bool)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "bool[]",
+      "numberOfBytes": "32",
+      "base": "t_bool"
+    },
+    "t_array(t_struct(Route)4833_storage)5_storage": {
+      "encoding": "inplace",
+      "label": "struct V3PoolSelector.Route[5]",
+      "numberOfBytes": "640",
+      "base": "t_struct(Route)4833_storage"
+    },
+    "t_array(t_uint24)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "uint24[]",
+      "numberOfBytes": "32",
+      "base": "t_uint24"
+    },
+    "t_bool": {
+      "encoding": "inplace",
+      "label": "bool",
+      "numberOfBytes": "1"
+    },
+    "t_bytes32": {
+      "encoding": "inplace",
+      "label": "bytes32",
+      "numberOfBytes": "32"
+    },
+    "t_bytes_storage": {
+      "encoding": "bytes",
+      "label": "bytes",
+      "numberOfBytes": "32"
+    },
+    "t_contract(IUniswapV3Pool)3621": {
+      "encoding": "inplace",
+      "label": "contract IUniswapV3Pool",
+      "numberOfBytes": "20"
+    },
+    "t_mapping(t_bytes32,t_address)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => address)",
+      "numberOfBytes": "32",
+      "value": "t_address"
+    },
+    "t_mapping(t_bytes32,t_bool)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => bool)",
+      "numberOfBytes": "32",
+      "value": "t_bool"
+    },
+    "t_mapping(t_bytes32,t_struct(ConfigChangeRequest)3650_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct MembraneAccessControl.ConfigChangeRequest)",
+      "numberOfBytes": "32",
+      "value": "t_struct(ConfigChangeRequest)3650_storage"
+    },
+    "t_mapping(t_bytes32,t_struct(OracleSource)40_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct Oracle.OracleSource)",
+      "numberOfBytes": "32",
+      "value": "t_struct(OracleSource)40_storage"
+    },
+    "t_mapping(t_bytes32,t_struct(PriceTuple)48_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct Oracle.PriceTuple)",
+      "numberOfBytes": "32",
+      "value": "t_struct(PriceTuple)48_storage"
+    },
+    "t_mapping(t_bytes32,t_struct(RouteSet)2310_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct Oracle.RouteSet)",
+      "numberOfBytes": "32",
+      "value": "t_struct(RouteSet)2310_storage"
+    },
+    "t_mapping(t_bytes32,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_bytes32,t_uint64)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => uint64)",
+      "numberOfBytes": "32",
+      "value": "t_uint64"
+    },
+    "t_struct(ConfigChangeRequest)3650_storage": {
+      "encoding": "inplace",
+      "label": "struct MembraneAccessControl.ConfigChangeRequest",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 3639,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "fieldId",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 3641,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "newValue",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_bytes_storage"
+        },
+        {
+          "astId": 3643,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "proposer",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_address"
+        },
+        {
+          "astId": 3645,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "createdAt",
+          "offset": 20,
+          "slot": "2",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 3647,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "unlockTime",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 3649,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "expireTime",
+          "offset": 8,
+          "slot": "3",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_struct(OracleSource)40_storage": {
+      "encoding": "inplace",
+      "label": "struct Oracle.OracleSource",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 31,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "uniswapPool",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_contract(IUniswapV3Pool)3621"
+        },
+        {
+          "astId": 33,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "twapSecs",
+          "offset": 20,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 35,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "uniswapInverted",
+          "offset": 24,
+          "slot": "0",
+          "type": "t_bool"
+        },
+        {
+          "astId": 37,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "decimals",
+          "offset": 25,
+          "slot": "0",
+          "type": "t_uint8"
+        },
+        {
+          "astId": 39,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "isUsdPar",
+          "offset": 26,
+          "slot": "0",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_struct(PriceTuple)48_storage": {
+      "encoding": "inplace",
+      "label": "struct Oracle.PriceTuple",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "astId": 43,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "price",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 45,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "updatedAt",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 47,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "valid",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_struct(Route)4833_storage": {
+      "encoding": "inplace",
+      "label": "struct V3PoolSelector.Route",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 4824,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "pools",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_array(t_address)dyn_storage"
+        },
+        {
+          "astId": 4827,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "fees",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_array(t_uint24)dyn_storage"
+        },
+        {
+          "astId": 4830,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "zeroForOne",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_array(t_bool)dyn_storage"
+        },
+        {
+          "astId": 4832,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "length",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint8"
+        }
+      ]
+    },
+    "t_struct(RouteSet)2310_storage": {
+      "encoding": "inplace",
+      "label": "struct Oracle.RouteSet",
+      "numberOfBytes": "672",
+      "members": [
+        {
+          "astId": 2303,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "routes",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_array(t_struct(Route)4833_storage)5_storage"
+        },
+        {
+          "astId": 2305,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "count",
+          "offset": 0,
+          "slot": "20",
+          "type": "t_uint8"
+        },
+        {
+          "astId": 2307,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "twapSecs",
+          "offset": 1,
+          "slot": "20",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 2309,
+          "contract": "contracts/Oracle.sol:Oracle",
+          "label": "exists",
+          "offset": 5,
+          "slot": "20",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_uint24": {
+      "encoding": "inplace",
+      "label": "uint24",
+      "numberOfBytes": "3"
+    },
+    "t_uint256": {
+      "encoding": "inplace",
+      "label": "uint256",
+      "numberOfBytes": "32"
+    },
+    "t_uint32": {
+      "encoding": "inplace",
+      "label": "uint32",
+      "numberOfBytes": "4"
+    },
+    "t_uint64": {
+      "encoding": "inplace",
+      "label": "uint64",
+      "numberOfBytes": "8"
+    },
+    "t_uint8": {
+      "encoding": "inplace",
+      "label": "uint8",
+      "numberOfBytes": "1"
+    }
+  }
+}

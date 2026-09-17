@@ -1,0 +1,1353 @@
+{
+  "storage": [
+    {
+      "astId": 10666,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "owner",
+      "offset": 0,
+      "slot": "0",
+      "type": "t_address"
+    },
+    {
+      "astId": 10668,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "governance",
+      "offset": 0,
+      "slot": "1",
+      "type": "t_address"
+    },
+    {
+      "astId": 10671,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "pendingOwner",
+      "offset": 0,
+      "slot": "2",
+      "type": "t_address"
+    },
+    {
+      "astId": 10674,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "_initialized",
+      "offset": 20,
+      "slot": "2",
+      "type": "t_bool"
+    },
+    {
+      "astId": 10694,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "pendingChanges",
+      "offset": 0,
+      "slot": "3",
+      "type": "t_mapping(t_bytes32,t_struct(ConfigChangeRequest)10688_storage)"
+    },
+    {
+      "astId": 291,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "config",
+      "offset": 0,
+      "slot": "4",
+      "type": "t_struct(Config)288_storage"
+    },
+    {
+      "astId": 302,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "cdpContract",
+      "offset": 0,
+      "slot": "13",
+      "type": "t_address"
+    },
+    {
+      "astId": 305,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "auctionContract",
+      "offset": 0,
+      "slot": "14",
+      "type": "t_address"
+    },
+    {
+      "astId": 308,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "acquisitionContract",
+      "offset": 0,
+      "slot": "15",
+      "type": "t_address"
+    },
+    {
+      "astId": 311,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "revenueDistributor",
+      "offset": 0,
+      "slot": "16",
+      "type": "t_address"
+    },
+    {
+      "astId": 317,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "backingDeposits",
+      "offset": 0,
+      "slot": "17",
+      "type": "t_mapping(t_bytes32,t_struct(BackingDeposit)194_storage)"
+    },
+    {
+      "astId": 325,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "_userDepositKeys",
+      "offset": 0,
+      "slot": "18",
+      "type": "t_mapping(t_address,t_mapping(t_bytes32,t_array(t_bytes32)dyn_storage))"
+    },
+    {
+      "astId": 333,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "_userDepositPresent",
+      "offset": 0,
+      "slot": "19",
+      "type": "t_mapping(t_address,t_mapping(t_bytes32,t_mapping(t_bytes32,t_bool)))"
+    },
+    {
+      "astId": 339,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "unstakeRequests",
+      "offset": 0,
+      "slot": "20",
+      "type": "t_mapping(t_bytes32,t_struct(UnstakeRequest)220_storage)"
+    },
+    {
+      "astId": 345,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "lowerLTVIntents",
+      "offset": 0,
+      "slot": "21",
+      "type": "t_mapping(t_uint256,t_struct(LowerLTVIntent)244_storage)"
+    },
+    {
+      "astId": 349,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "depositLTVIntent",
+      "offset": 0,
+      "slot": "22",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 351,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "nextLTVIntentId",
+      "offset": 0,
+      "slot": "23",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 356,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "nextDepositId",
+      "offset": 0,
+      "slot": "24",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 362,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "assetAuction",
+      "offset": 0,
+      "slot": "25",
+      "type": "t_mapping(t_bytes32,t_struct(AssetAuction)258_storage)"
+    },
+    {
+      "astId": 367,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "depositLossIndex",
+      "offset": 0,
+      "slot": "26",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 372,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "assetTotalMbrn",
+      "offset": 0,
+      "slot": "27",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 377,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "comparativeSupplyOf",
+      "offset": 0,
+      "slot": "28",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 382,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "excessYieldOf",
+      "offset": 0,
+      "slot": "29",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 387,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "revenuePoolOf",
+      "offset": 0,
+      "slot": "30",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 394,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "revenueClaimedOf",
+      "offset": 0,
+      "slot": "31",
+      "type": "t_mapping(t_address,t_mapping(t_bytes32,t_uint256))"
+    },
+    {
+      "astId": 399,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "assetTotalVT",
+      "offset": 0,
+      "slot": "32",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 404,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "lastVTRate",
+      "offset": 0,
+      "slot": "33",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 409,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "assetOfDeposit",
+      "offset": 0,
+      "slot": "34",
+      "type": "t_mapping(t_bytes32,t_bytes32)"
+    },
+    {
+      "astId": 415,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "assetQueues",
+      "offset": 0,
+      "slot": "35",
+      "type": "t_mapping(t_bytes32,t_struct(AssetQueue)268_storage)"
+    },
+    {
+      "astId": 422,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "_affiliates",
+      "offset": 0,
+      "slot": "36",
+      "type": "t_mapping(t_address,t_array(t_struct(AffiliateData)204_storage)dyn_storage)"
+    },
+    {
+      "astId": 427,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "assetLtvSupplyFloor",
+      "offset": 0,
+      "slot": "37",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 434,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "_userVtTotal",
+      "offset": 0,
+      "slot": "38",
+      "type": "t_mapping(t_address,t_mapping(t_bytes32,t_uint256))"
+    },
+    {
+      "astId": 441,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "pendingUnstakeVt",
+      "offset": 0,
+      "slot": "39",
+      "type": "t_mapping(t_address,t_mapping(t_bytes32,t_uint256))"
+    },
+    {
+      "astId": 444,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "emissionsVotingContract",
+      "offset": 0,
+      "slot": "40",
+      "type": "t_address"
+    },
+    {
+      "astId": 446,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "liquidationEngineContract",
+      "offset": 0,
+      "slot": "41",
+      "type": "t_address"
+    },
+    {
+      "astId": 448,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "pointsSystemContract",
+      "offset": 0,
+      "slot": "42",
+      "type": "t_address"
+    },
+    {
+      "astId": 451,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "liqQueueContract",
+      "offset": 0,
+      "slot": "43",
+      "type": "t_address"
+    },
+    {
+      "astId": 5360,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "_routes",
+      "offset": 0,
+      "slot": "44",
+      "type": "t_mapping(t_bytes32,t_array(t_struct(Route)12096_storage)dyn_storage)"
+    },
+    {
+      "astId": 5369,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "votes",
+      "offset": 0,
+      "slot": "45",
+      "type": "t_mapping(t_bytes32,t_mapping(t_uint256,t_mapping(t_address,t_uint256)))"
+    },
+    {
+      "astId": 5376,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "totalVotesByRoute",
+      "offset": 0,
+      "slot": "46",
+      "type": "t_mapping(t_bytes32,t_mapping(t_uint256,t_uint256))"
+    },
+    {
+      "astId": 5383,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "_activeRouteIndices",
+      "offset": 0,
+      "slot": "47",
+      "type": "t_mapping(t_bytes32,t_array(t_uint8)5_storage)"
+    },
+    {
+      "astId": 5387,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "_activeRouteCount",
+      "offset": 0,
+      "slot": "48",
+      "type": "t_mapping(t_bytes32,t_uint8)"
+    },
+    {
+      "astId": 5392,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "assetBootstrapped",
+      "offset": 0,
+      "slot": "49",
+      "type": "t_mapping(t_bytes32,t_bool)"
+    },
+    {
+      "astId": 5397,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "oracleSyncDiverged",
+      "offset": 0,
+      "slot": "50",
+      "type": "t_mapping(t_bytes32,t_bool)"
+    },
+    {
+      "astId": 5402,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "_decimalsCache",
+      "offset": 0,
+      "slot": "51",
+      "type": "t_mapping(t_bytes32,t_uint8)"
+    },
+    {
+      "astId": 5406,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "_decimalsCached",
+      "offset": 0,
+      "slot": "52",
+      "type": "t_mapping(t_bytes32,t_bool)"
+    },
+    {
+      "astId": 5409,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "oracleContract",
+      "offset": 0,
+      "slot": "53",
+      "type": "t_address"
+    },
+    {
+      "astId": 5412,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "collateralContract",
+      "offset": 0,
+      "slot": "54",
+      "type": "t_address"
+    },
+    {
+      "astId": 5415,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "v3Factory",
+      "offset": 0,
+      "slot": "55",
+      "type": "t_address"
+    },
+    {
+      "astId": 5419,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "quoteTokens",
+      "offset": 0,
+      "slot": "56",
+      "type": "t_array(t_address)dyn_storage"
+    },
+    {
+      "astId": 5422,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "weth",
+      "offset": 0,
+      "slot": "57",
+      "type": "t_address"
+    },
+    {
+      "astId": 5426,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "routeHealthGateEnabled",
+      "offset": 20,
+      "slot": "57",
+      "type": "t_bool"
+    },
+    {
+      "astId": 5465,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "_allowedQuotes",
+      "offset": 0,
+      "slot": "58",
+      "type": "t_mapping(t_bytes32,t_array(t_address)dyn_storage)"
+    },
+    {
+      "astId": 5495,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "_quoteWindow",
+      "offset": 0,
+      "slot": "59",
+      "type": "t_mapping(t_bytes32,t_struct(QuoteWindow)5482_storage)"
+    },
+    {
+      "astId": 5505,
+      "contract": "contracts/LtvDisco.sol:LtvDisco",
+      "label": "_quoteVote",
+      "offset": 0,
+      "slot": "60",
+      "type": "t_mapping(t_bytes32,t_mapping(t_uint64,t_mapping(t_address,t_struct(QuoteVote)5489_storage)))"
+    }
+  ],
+  "types": {
+    "t_address": {
+      "encoding": "inplace",
+      "label": "address",
+      "numberOfBytes": "20"
+    },
+    "t_array(t_address)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "address[]",
+      "numberOfBytes": "32",
+      "base": "t_address"
+    },
+    "t_array(t_bool)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "bool[]",
+      "numberOfBytes": "32",
+      "base": "t_bool"
+    },
+    "t_array(t_bytes32)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "bytes32[]",
+      "numberOfBytes": "32",
+      "base": "t_bytes32"
+    },
+    "t_array(t_struct(AffiliateData)204_storage)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "struct LtvDisco.AffiliateData[]",
+      "numberOfBytes": "32",
+      "base": "t_struct(AffiliateData)204_storage"
+    },
+    "t_array(t_struct(Route)12096_storage)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "struct V3PoolSelector.Route[]",
+      "numberOfBytes": "32",
+      "base": "t_struct(Route)12096_storage"
+    },
+    "t_array(t_uint24)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "uint24[]",
+      "numberOfBytes": "32",
+      "base": "t_uint24"
+    },
+    "t_array(t_uint8)5_storage": {
+      "encoding": "inplace",
+      "label": "uint8[5]",
+      "numberOfBytes": "32",
+      "base": "t_uint8"
+    },
+    "t_bool": {
+      "encoding": "inplace",
+      "label": "bool",
+      "numberOfBytes": "1"
+    },
+    "t_bytes32": {
+      "encoding": "inplace",
+      "label": "bytes32",
+      "numberOfBytes": "32"
+    },
+    "t_bytes_storage": {
+      "encoding": "bytes",
+      "label": "bytes",
+      "numberOfBytes": "32"
+    },
+    "t_mapping(t_address,t_array(t_struct(AffiliateData)204_storage)dyn_storage)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => struct LtvDisco.AffiliateData[])",
+      "numberOfBytes": "32",
+      "value": "t_array(t_struct(AffiliateData)204_storage)dyn_storage"
+    },
+    "t_mapping(t_address,t_mapping(t_bytes32,t_array(t_bytes32)dyn_storage))": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => mapping(bytes32 => bytes32[]))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_bytes32,t_array(t_bytes32)dyn_storage)"
+    },
+    "t_mapping(t_address,t_mapping(t_bytes32,t_mapping(t_bytes32,t_bool)))": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => mapping(bytes32 => mapping(bytes32 => bool)))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_bytes32,t_mapping(t_bytes32,t_bool))"
+    },
+    "t_mapping(t_address,t_mapping(t_bytes32,t_uint256))": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => mapping(bytes32 => uint256))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_bytes32,t_uint256)"
+    },
+    "t_mapping(t_address,t_struct(QuoteVote)5489_storage)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => struct LtvDisco.QuoteVote)",
+      "numberOfBytes": "32",
+      "value": "t_struct(QuoteVote)5489_storage"
+    },
+    "t_mapping(t_address,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_bytes32,t_array(t_address)dyn_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => address[])",
+      "numberOfBytes": "32",
+      "value": "t_array(t_address)dyn_storage"
+    },
+    "t_mapping(t_bytes32,t_array(t_bytes32)dyn_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => bytes32[])",
+      "numberOfBytes": "32",
+      "value": "t_array(t_bytes32)dyn_storage"
+    },
+    "t_mapping(t_bytes32,t_array(t_struct(Route)12096_storage)dyn_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct V3PoolSelector.Route[])",
+      "numberOfBytes": "32",
+      "value": "t_array(t_struct(Route)12096_storage)dyn_storage"
+    },
+    "t_mapping(t_bytes32,t_array(t_uint8)5_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => uint8[5])",
+      "numberOfBytes": "32",
+      "value": "t_array(t_uint8)5_storage"
+    },
+    "t_mapping(t_bytes32,t_bool)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => bool)",
+      "numberOfBytes": "32",
+      "value": "t_bool"
+    },
+    "t_mapping(t_bytes32,t_bytes32)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => bytes32)",
+      "numberOfBytes": "32",
+      "value": "t_bytes32"
+    },
+    "t_mapping(t_bytes32,t_mapping(t_bytes32,t_bool))": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => mapping(bytes32 => bool))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_bytes32,t_bool)"
+    },
+    "t_mapping(t_bytes32,t_mapping(t_uint256,t_mapping(t_address,t_uint256)))": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => mapping(uint256 => mapping(address => uint256)))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_uint256,t_mapping(t_address,t_uint256))"
+    },
+    "t_mapping(t_bytes32,t_mapping(t_uint256,t_uint256))": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => mapping(uint256 => uint256))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_uint256,t_uint256)"
+    },
+    "t_mapping(t_bytes32,t_mapping(t_uint64,t_mapping(t_address,t_struct(QuoteVote)5489_storage)))": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => mapping(uint64 => mapping(address => struct LtvDisco.QuoteVote)))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_uint64,t_mapping(t_address,t_struct(QuoteVote)5489_storage))"
+    },
+    "t_mapping(t_bytes32,t_struct(AssetAuction)258_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct LtvDisco.AssetAuction)",
+      "numberOfBytes": "32",
+      "value": "t_struct(AssetAuction)258_storage"
+    },
+    "t_mapping(t_bytes32,t_struct(AssetQueue)268_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct LtvDisco.AssetQueue)",
+      "numberOfBytes": "32",
+      "value": "t_struct(AssetQueue)268_storage"
+    },
+    "t_mapping(t_bytes32,t_struct(BackingDeposit)194_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct LtvDisco.BackingDeposit)",
+      "numberOfBytes": "32",
+      "value": "t_struct(BackingDeposit)194_storage"
+    },
+    "t_mapping(t_bytes32,t_struct(ConfigChangeRequest)10688_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct MembraneAccessControl.ConfigChangeRequest)",
+      "numberOfBytes": "32",
+      "value": "t_struct(ConfigChangeRequest)10688_storage"
+    },
+    "t_mapping(t_bytes32,t_struct(QuoteWindow)5482_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct LtvDisco.QuoteWindow)",
+      "numberOfBytes": "32",
+      "value": "t_struct(QuoteWindow)5482_storage"
+    },
+    "t_mapping(t_bytes32,t_struct(UnstakeRequest)220_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct LtvDisco.UnstakeRequest)",
+      "numberOfBytes": "32",
+      "value": "t_struct(UnstakeRequest)220_storage"
+    },
+    "t_mapping(t_bytes32,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_bytes32,t_uint8)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => uint8)",
+      "numberOfBytes": "32",
+      "value": "t_uint8"
+    },
+    "t_mapping(t_uint256,t_mapping(t_address,t_uint256))": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => mapping(address => uint256))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_address,t_uint256)"
+    },
+    "t_mapping(t_uint256,t_struct(LowerLTVIntent)244_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => struct LtvDisco.LowerLTVIntent)",
+      "numberOfBytes": "32",
+      "value": "t_struct(LowerLTVIntent)244_storage"
+    },
+    "t_mapping(t_uint256,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_uint64,t_mapping(t_address,t_struct(QuoteVote)5489_storage))": {
+      "encoding": "mapping",
+      "key": "t_uint64",
+      "label": "mapping(uint64 => mapping(address => struct LtvDisco.QuoteVote))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_address,t_struct(QuoteVote)5489_storage)"
+    },
+    "t_struct(AffiliateData)204_storage": {
+      "encoding": "inplace",
+      "label": "struct LtvDisco.AffiliateData",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 197,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "affiliateAddress",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 199,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "affiliateFee",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 201,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "timeAffiliated",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 203,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "label",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_bytes32"
+        }
+      ]
+    },
+    "t_struct(AssetAuction)258_storage": {
+      "encoding": "inplace",
+      "label": "struct LtvDisco.AssetAuction",
+      "numberOfBytes": "192",
+      "members": [
+        {
+          "astId": 247,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "mbrnUnderAssetSnapshot",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 249,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "mbrnAllocated",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 251,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "mbrnUsed",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 253,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "cdtFulfilled",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 255,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "reservedCdt",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 257,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "active",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_struct(AssetQueue)268_storage": {
+      "encoding": "inplace",
+      "label": "struct LtvDisco.AssetQueue",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "astId": 261,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "minLTV",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 263,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "maxLTV",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 265,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "exists",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_bool"
+        },
+        {
+          "astId": 267,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "active",
+          "offset": 1,
+          "slot": "2",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_struct(BackingDeposit)194_storage": {
+      "encoding": "inplace",
+      "label": "struct LtvDisco.BackingDeposit",
+      "numberOfBytes": "224",
+      "members": [
+        {
+          "astId": 181,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "user",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 183,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "depositor",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_address"
+        },
+        {
+          "astId": 185,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "revenueDestination",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_address"
+        },
+        {
+          "astId": 187,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "vaultTokens",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 189,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "lastClaimedAt",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 191,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "startTime",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 193,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "exists",
+          "offset": 0,
+          "slot": "6",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_struct(Config)288_storage": {
+      "encoding": "inplace",
+      "label": "struct LtvDisco.Config",
+      "numberOfBytes": "288",
+      "members": [
+        {
+          "astId": 271,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "minimumDeposit",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 273,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "unstakingPeriod",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 275,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "unstakeExecutionWindow",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 277,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "ltvSwitchingPeriod",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 279,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "ltvSwitchingExecutionWindow",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 281,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "managerFeeChangePeriod",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 283,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "managerFeeChangeExecutionWindow",
+          "offset": 0,
+          "slot": "6",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 285,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "affiliateFee",
+          "offset": 0,
+          "slot": "7",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 287,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "maxManagementFee",
+          "offset": 0,
+          "slot": "8",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(ConfigChangeRequest)10688_storage": {
+      "encoding": "inplace",
+      "label": "struct MembraneAccessControl.ConfigChangeRequest",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 10677,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "fieldId",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 10679,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "newValue",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_bytes_storage"
+        },
+        {
+          "astId": 10681,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "proposer",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_address"
+        },
+        {
+          "astId": 10683,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "createdAt",
+          "offset": 20,
+          "slot": "2",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 10685,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "unlockTime",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 10687,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "expireTime",
+          "offset": 8,
+          "slot": "3",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_struct(LowerLTVIntent)244_storage": {
+      "encoding": "inplace",
+      "label": "struct LtvDisco.LowerLTVIntent",
+      "numberOfBytes": "352",
+      "members": [
+        {
+          "astId": 223,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "id",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 225,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "depositKey",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 227,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "asset",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 229,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "user",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_address"
+        },
+        {
+          "astId": 231,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "srcSlot",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 233,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "dstSlot",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 235,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "vtAmount",
+          "offset": 0,
+          "slot": "6",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 237,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "createdAt",
+          "offset": 0,
+          "slot": "7",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 239,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "unlockTime",
+          "offset": 0,
+          "slot": "8",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 241,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "expireTime",
+          "offset": 0,
+          "slot": "9",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 243,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "active",
+          "offset": 0,
+          "slot": "10",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_struct(QuoteVote)5489_storage": {
+      "encoding": "inplace",
+      "label": "struct LtvDisco.QuoteVote",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "astId": 5484,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "add",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 5486,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "sw",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 5488,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "veto",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(QuoteWindow)5482_storage": {
+      "encoding": "inplace",
+      "label": "struct LtvDisco.QuoteWindow",
+      "numberOfBytes": "192",
+      "members": [
+        {
+          "astId": 5467,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "quote",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 5469,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "deadline",
+          "offset": 20,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 5471,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "nonce",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 5473,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "open",
+          "offset": 8,
+          "slot": "1",
+          "type": "t_bool"
+        },
+        {
+          "astId": 5475,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "quorumBase",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 5477,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "addTotal",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 5479,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "switchTotal",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 5481,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "vetoTotal",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(Route)12096_storage": {
+      "encoding": "inplace",
+      "label": "struct V3PoolSelector.Route",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 12087,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "pools",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_array(t_address)dyn_storage"
+        },
+        {
+          "astId": 12090,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "fees",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_array(t_uint24)dyn_storage"
+        },
+        {
+          "astId": 12093,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "zeroForOne",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_array(t_bool)dyn_storage"
+        },
+        {
+          "astId": 12095,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "length",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint8"
+        }
+      ]
+    },
+    "t_struct(UnstakeRequest)220_storage": {
+      "encoding": "inplace",
+      "label": "struct LtvDisco.UnstakeRequest",
+      "numberOfBytes": "224",
+      "members": [
+        {
+          "astId": 207,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "depositKey",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 209,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "user",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_address"
+        },
+        {
+          "astId": 211,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "vaultTokens",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 213,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "createdAt",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 215,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "unlockTime",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 217,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "expireTime",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 219,
+          "contract": "contracts/LtvDisco.sol:LtvDisco",
+          "label": "active",
+          "offset": 0,
+          "slot": "6",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_uint24": {
+      "encoding": "inplace",
+      "label": "uint24",
+      "numberOfBytes": "3"
+    },
+    "t_uint256": {
+      "encoding": "inplace",
+      "label": "uint256",
+      "numberOfBytes": "32"
+    },
+    "t_uint64": {
+      "encoding": "inplace",
+      "label": "uint64",
+      "numberOfBytes": "8"
+    },
+    "t_uint8": {
+      "encoding": "inplace",
+      "label": "uint8",
+      "numberOfBytes": "1"
+    }
+  }
+}
