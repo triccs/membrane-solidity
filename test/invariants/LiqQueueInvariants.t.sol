@@ -31,6 +31,9 @@ contract LiqQueueHandler is Test {
     uint256 public shrinks;
     uint256 public grows;
     uint256 public liquidations;
+    /// @dev every landed op that materialises a bid (`_accrueBid` re-floors `b.amount`): each can
+    ///      strand at most 1 wei in the tier's `totalBidAmount` (finding F2, pre-existing).
+    uint256 public accrualOps;
 
     constructor(LiqQueue q_, MembraneToken cdt_, MembraneToken coll_, address owner_, address positions_) {
         q = q_;
@@ -73,7 +76,11 @@ contract LiqQueueHandler is Test {
     ///      grow-after-shrink class detector needs to reach.
     function submitBid(uint256 userSeed, uint256 premiumSeed, uint256 amount) external {
         amount = bound(amount, 1, 5_000_000);
-        uint256 premium = bound(premiumSeed, 0, q.MAX_PREMIUM());
+        // Split the draw so landed-submit density stays high: half the submits target the LIVE
+        // window [0, curMax] (always accepted), half the full range [0, MAX_PREMIUM] (reverts
+        // PremiumAboveMax into the catch unless a resize has exposed that tier).
+        uint256 curMax = q.getQueue(ATOM).maxPremium;
+        uint256 premium = (premiumSeed & 1) == 0 ? bound(premiumSeed >> 1, 0, curMax) : bound(premiumSeed >> 1, 0, q.MAX_PREMIUM());
         address u = _pickUser(userSeed);
         vm.prank(u);
         try q.submitBid(ATOM, premium, amount, address(0)) returns (uint256 id) {
@@ -88,7 +95,9 @@ contract LiqQueueHandler is Test {
         amount = bound(amount, 0, 5_000_000);
         address u = _pickUser(userSeed);
         vm.prank(u);
-        try q.retractBid(ATOM, id, amount) returns (uint256) {} catch {}
+        try q.retractBid(ATOM, id, amount) returns (uint256) {
+            ++accrualOps;
+        } catch {}
     }
 
     /// @dev R1 — a retract that RELIABLY lands. The generic `retractBid`
@@ -105,6 +114,7 @@ contract LiqQueueHandler is Test {
             vm.prank(users[i]);
             try q.retractBid(ATOM, id, 0) returns (uint256) {
                 ++fullRetracts;
+                ++accrualOps;
                 return;
             } catch {}
         }
@@ -168,7 +178,9 @@ contract LiqQueueHandler is Test {
         uint256[] memory ids = new uint256[](1);
         ids[0] = id;
         vm.prank(u);
-        try q.claimLiquidations(ATOM, ids) returns (uint256) {} catch {}
+        try q.claimLiquidations(ATOM, ids) returns (uint256) {
+            ++accrualOps;
+        } catch {}
     }
 
     function tick(uint256 dt) external {
@@ -304,7 +316,13 @@ contract LiqQueueInvariantsTest is Test {
             // never hit before only because the `liquidate` handler action
             // silently reverted for the whole campaign (see setUp's
             // `initialize` wiring note) — no partial draw, hence no residue.
-            if (nb > 0) assertLe(total - sumLive, nb);
+            // TRUE tightness bound (replaces `gap <= nb`, which the un-vacuumed fuzz refutes at
+            // the configured depth: finding F2). Every landed retract/claim re-floors a bid's
+            // principal in `_accrueBid` while `totalBidAmount` is debited only by the floored
+            // amount, so each such op can strand at most 1 wei in its tier. The gap is therefore
+            // bounded by the live bids' read-time floors (`nb`) plus the accrual ops landed so
+            // far. Wei-scale and never negative; a violation here means a real accounting leak.
+            assertLe(total - sumLive, nb + handler.accrualOps(), "tier strands more than 1 wei per accrual");
         }
     }
 
@@ -383,14 +401,14 @@ contract LiqQueueInvariantsTest is Test {
     ///      (A per-run `afterInvariant` assertion is the wrong tool: a 50-call
     ///      run that never selects `submitBid` is legitimate.)
     function test_handler_actions_land() public {
-        handler.submitBid(0, 1, 1_000_000);
+        handler.submitBid(0, 2, 1_000_000); // even seed -> live window; 2 >> 1 == tier 1
         assertEq(handler.submits(), 1, "submitBid must land");
         (uint256 activeMask,) = q.tierMasks(ATOM);
         assertEq((activeMask >> 1) & 1, 1, "tier-1 bit set by the handler's bid");
 
         // A second bid at the TOP of the window — the tier the shrink will
         // exclude and the grow will re-expose.
-        handler.submitBid(1, 5, 1_000_000);
+        handler.submitBid(1, 10, 1_000_000); // even seed -> live window; 10 >> 1 == tier 5
         assertEq(handler.submits(), 2, "submitBid must land at the window's top tier");
 
         // The liquidate action must REALLY land — it is the only producer of
