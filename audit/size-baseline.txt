@@ -43,7 +43,7 @@ FrontendLens	7382
 Governance	12846
 GovernanceInvariants	57
 Invariants	57
-LiqQueue	21815
+LiqQueue	21881
 LiqQueueInvariants	57
 LiquidationEngine	21122
 LiquidationEngineInvariants	57

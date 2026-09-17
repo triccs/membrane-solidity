@@ -2,7 +2,8 @@
 pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {ReentrancyGuardTransient} from
+    "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import {Tokenfactory} from "./lib/Tokenfactory.sol";
 
 /// @title  LiquidationEscrow
@@ -48,7 +49,7 @@ import {Tokenfactory} from "./lib/Tokenfactory.sol";
 ///         forwards it here in the same call and registers it with
 ///         `receiveCollateral`; from that point the escrow custodies it and pays
 ///         it out only on queue instruction.
-contract LiquidationEscrow is ReentrancyGuard {
+contract LiquidationEscrow is ReentrancyGuardTransient {
     using Tokenfactory for IERC20;
 
     // =================================================================

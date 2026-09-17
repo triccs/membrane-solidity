@@ -3,7 +3,8 @@ pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Math as OZMath} from "@openzeppelin/contracts/utils/math/Math.sol";
-import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {ReentrancyGuardTransient} from
+    "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import {MembraneAccessControl} from "./lib/AccessControl.sol";
 import {MembraneConstants} from "./lib/Constants.sol";
 import {Tokenfactory} from "./lib/Tokenfactory.sol";
@@ -242,7 +243,7 @@ interface ILiquidationEscrow {
 ///           re-enter via ERC777-style collateral hooks.
 ///         - Finding #5: `claimLiquidations` requires strictly-increasing
 ///           bid ids, eliminating duplicate-id griefing.
-contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate {
+contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueLiquidate {
     using Tokenfactory for IERC20;
 
     // =================================================================
@@ -832,7 +833,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
 
         _initialized = true;
         emit Initialized(msg.sender);
-        _checkInvariants();
+        _checkInvariants(owner, governance, config.maximumWaitingBids);
     }
 
     /// @notice W6 Stage 3 (PORT-ONLY N4) — SET-ONCE wiring for the transmuter's
@@ -1433,8 +1434,15 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         //          strict subset with byte-identical effects. The mask is
         //          snapshotted BEFORE the loop: promotions only ever REMOVE
         //          waiting bids, so no tier can gain one mid-walk.
-        uint256 wm = waitingTierMask[asset] & _rangeMask(q.maxPremium);
-        for (uint256 p = 0; p <= q.maxPremium; ++p) {
+        //          C10: `q.maxPremium` is hoisted into `mp` for the whole
+        //          walk. It is written ONLY by `addQueue` (:1129) and
+        //          `updateQueue` (:1181), both `external nonReentrant` on this
+        //          contract, so neither can run between here and STEP 4 while
+        //          `liquidate`'s own guard is held — the value is invariant
+        //          across both loops and every `_rangeMask` argument.
+        uint256 mp = q.maxPremium;
+        uint256 wm = waitingTierMask[asset] & _rangeMask(mp);
+        for (uint256 p = 0; p <= mp; ++p) {
             if ((wm >> p) & 1 == 0) continue;
             _processWaitingBids(asset, p);
         }
@@ -1462,7 +1470,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         // [/STEP 3b]
 
         // [STEP 4: walk slots ascending.]
-        uint256 supply = _totalBidSupply(asset, q.maxPremium) + _legSupply(asset, q.maxPremium, vw);
+        uint256 supply = _totalBidSupply(asset, mp) + _legSupply(asset, mp, vw);
         uint256 wantTotal = maxAmount < supply ? maxAmount : supply;
         // N4: the "nothing to consume" case no longer has its OWN refund +
         // early return. It falls through with `collateralAllocated == 0`, so
@@ -1491,10 +1499,10 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         //     registry VIRT / PHY legs (`slotDepth = escrowedTotal + vDepth +
         //     pDepth`), so the walk MUST stay full. `type(uint256).max` keeps
         //     every iteration, matching today's behaviour byte for byte.
-        uint256 am = vw.active ? type(uint256).max : (activeTierMask[asset] & _rangeMask(q.maxPremium));
+        uint256 am = vw.active ? type(uint256).max : (activeTierMask[asset] & _rangeMask(mp));
 
         // qnt:236-252 — walk_consume: ascending walk over slot indices.
-        for (uint256 p = 0; p <= q.maxPremium && cdtBudget > 0; ++p) {
+        for (uint256 p = 0; p <= mp && cdtBudget > 0; ++p) {
             if ((am >> p) & 1 == 0) continue;
             // [W6 Stage 3 + HP-50: split the slot's consumption PRO-RATA across
             //  the THREE peers at this premium (escrowed / VIRT / PHY) and fill
@@ -2413,15 +2421,22 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     ///      every state-changing external. Per the PHASE-N1 directive,
     ///      capital-loss paths revert here even if the call would
     ///      otherwise succeed.
-    function _checkInvariants() private view {
+    /// @dev C15 — takes its three config reads as ARGUMENTS so
+    ///      `_checkInvariantsForQueue` can SLOAD them once and reuse them for
+    ///      its own per-queue `Config` instead of re-reading all three.
+    ///      Predicate set, evaluation order and revert selectors unchanged.
+    function _checkInvariants(address owner_, address governance_, uint256 waitingBidsCap_)
+        private
+        pure
+    {
         // [STEP 1: global role-distinctness (cheap, 2 SLOAD).]
         LiqQueueInvariants.Config memory c;
-        c.owner = owner;
-        c.governance = governance;
+        c.owner = owner_;
+        c.governance = governance_;
         c.max_premium = 0;
         c.bid_threshold = 0;
         c.max_slots = 0;
-        c.waiting_bids_cap = config.maximumWaitingBids;
+        c.waiting_bids_cap = waitingBidsCap_;
 
         if (!LiqQueueInvariants.inv_owner_governance_distinct(c)) {
             revert InvariantViolation_inv_owner_governance_distinct();
@@ -2455,18 +2470,26 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     ///      bounded SLOADs, no array iteration.
     function _checkInvariantsForQueue(bytes32 asset) private view {
         Queue storage q = queues[asset];
+        // C15: the three global config fields are read ONCE here and handed to
+        // the global check, instead of `_checkInvariants()` reading them and
+        // this function reading them again. Reads have no side effects, so
+        // hoisting them above the global check cannot change behaviour.
+        address owner_ = owner;
+        address governance_ = governance;
+        uint256 waitingBidsCap_ = config.maximumWaitingBids;
         // Queue may not exist on early-return paths; if so, only run the
         // global check.
-        _checkInvariants();
+        _checkInvariants(owner_, governance_, waitingBidsCap_);
         if (!q.exists) return;
 
         LiqQueueInvariants.Config memory c;
-        c.owner = owner;
-        c.governance = governance;
-        c.max_premium = q.maxPremium;
+        uint256 mp_ = q.maxPremium;
+        c.owner = owner_;
+        c.governance = governance_;
+        c.max_premium = mp_;
         c.bid_threshold = q.bidThreshold;
-        c.max_slots = q.maxPremium + 1; // initialised in addQueue
-        c.waiting_bids_cap = config.maximumWaitingBids;
+        c.max_slots = mp_ + 1; // initialised in addQueue
+        c.waiting_bids_cap = waitingBidsCap_;
 
         // [STEP 3: per-queue cheap predicates.]
         if (!LiqQueueInvariants.inv_max_premium_within_bounds(c)) {

@@ -3,7 +3,8 @@ pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {ReentrancyGuardTransient} from
+    "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import {MembraneAccessControl} from "./lib/AccessControl.sol";
 import {MembraneConstants} from "./lib/Constants.sol";
 import {MembraneMath} from "./lib/Math.sol";
@@ -223,7 +224,7 @@ interface IDebtAuctionStarter {
 ///           shortfall to the auction. The `< $1 residual` collateral
 ///           threshold is TODO(remediation) pending a `positionView`
 ///           extension that returns the post-liquidation residual.
-contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, ReentrancyGuard {
+contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
 
     // -----------------------------------------------------------------
