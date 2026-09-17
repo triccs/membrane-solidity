@@ -6,6 +6,8 @@ import {HonestVenue} from "./Stream4Fixture.t.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {MembraneToken} from "../../contracts/lib/Tokenfactory.sol";
 import {LiquidationEngine} from "../../contracts/LiquidationEngine.sol";
+// PROPOSAL D1: `statAt()` is gone; `debtRepaid` comes from the StatsAppended log.
+import {StatsAppendedProbe} from "../StatsAppendedProbe.sol";
 
 /// @notice REMEDIATION (Stream 4 / DV-3): happy-path venue recall.
 contract VenueRecallTest is Stream4LEFixture {
@@ -124,14 +126,15 @@ contract VenueRecallTest is Stream4LEFixture {
         view_.pushVenue(1, address(venue), 1000e18);
         _stageInsolventCollateral(100e18); // collateral value 100 << debt 1000
 
+        vm.recordLogs();
         vm.prank(LIQUIDATOR);
         engine.liquidate(1, POS_OWNER);
 
+        StatsAppendedProbe.Stat memory e = StatsAppendedProbe.at(vm.getRecordedLogs(), address(engine), 0);
         assertEq(view_.recallHistoryLength(), 1, "one full recall");
         (, , uint256 amt) = view_.recallHistory(0);
         assertEq(amt, 1000e18, "recall covers the FULL debt, beyond collateral value");
         assertEq(cdt.balanceOf(address(view_)), 1000e18, "all recalled CDT forwarded to the CDP");
-        LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
         assertEq(e.debtRepaid, 1000e18, "entire debt repaid via recall - nothing stranded");
         assertEq(view_.failHistoryLength(), 0, "no venue failures");
     }
@@ -152,12 +155,13 @@ contract VenueRecallTest is Stream4LEFixture {
         _stageInsolventCollateral(100e18);
         view_.setSellWall(type(uint128).max); // notional absorb — engine must cap at remainder
 
+        vm.recordLogs();
         vm.prank(LIQUIDATOR);
         engine.liquidate(1, POS_OWNER);
 
+        StatsAppendedProbe.Stat memory e = StatsAppendedProbe.at(vm.getRecordedLogs(), address(engine), 0);
         (, , uint256 amt) = view_.recallHistory(0);
         assertEq(amt, 700e18, "recall drained the venue");
-        LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
         assertEq(e.debtRepaid, 1000e18, "sell wall covered the post-recall remainder up to FULL debt");
     }
 }

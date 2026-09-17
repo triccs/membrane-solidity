@@ -219,9 +219,11 @@ contract LiquidationEngineInvariants is Test {
         assertTrue(LE.inv_liquidation_delay_positive(_liveConfig()));
     }
 
-    function invariant_stats_capped() public view {
-        assertTrue(LE.inv_stats_capped(engine.statsLength(), _liveConfig()));
-    }
+    // PROPOSAL D1: `invariant_stats_capped` is REMOVED, not weakened. It read
+    // `engine.statsLength()`, and with the `_stats` ring gone there is no
+    // on-chain length to bound — the predicate would only ever be fed a
+    // constant. `LE.inv_stats_capped` itself is untouched and still covered by
+    // the three pure unit tests below (`test_inv_stats_capped_*`).
 
     function invariant_no_unilateral_capital_loss_path_LE() public view {
         assertTrue(LE.inv_no_unilateral_capital_loss_path_LE(_liveConfig()));
@@ -357,8 +359,10 @@ contract LiquidationEngineInvariants is Test {
 
     function _safety() internal view returns (bool) {
         LE.Config memory c = _liveConfig();
+        // PROPOSAL D1: the `inv_stats_capped(engine.statsLength(), c)` conjunct
+        // is dropped — the ring buffer it measured no longer exists.
         return LE.inv_liq_fee_capped(c) && LE.inv_owner_governance_distinct(c)
-            && LE.inv_liquidation_delay_positive(c) && LE.inv_stats_capped(engine.statsLength(), c)
+            && LE.inv_liquidation_delay_positive(c)
             && LE.inv_no_unilateral_capital_loss_path_LE(c) && LE.inv_chain_complete_structural();
     }
 

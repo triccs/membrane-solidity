@@ -5,6 +5,8 @@ import {Test} from "forge-std/Test.sol";
 import {LiquidationEngine} from "../../contracts/LiquidationEngine.sol";
 import {ILiqQueueLiquidate} from "../../contracts/interfaces/IPhaseD.sol";
 import {MockPositionView, MockBadDebtSink} from "../LiquidationEngine.t.sol";
+// PROPOSAL D1: `statAt()` is gone; `debtRepaid` comes from the StatsAppended log.
+import {StatsAppendedProbe} from "../StatsAppendedProbe.sol";
 
 /// @dev Harness exposing the internal partial-liquidation repay-quantity math
 ///      (`_getRepayQuantities`) for direct unit testing against Rust parity.
@@ -220,10 +222,11 @@ contract PartialLiquidationCascadeTest is Test {
     function test_PartialLiquidation_RepaysOnlyTarget() public {
         _setPosition(1000e18, 2000e18, 65e16, 6e17, 8e17);
 
+        vm.recordLogs();
         engine.liquidate(1, address(0x2222));
 
+        StatsAppendedProbe.Stat memory e = StatsAppendedProbe.at(vm.getRecordedLogs(), address(engine), 0);
         assertEq(queue.lastMaxAmount(), 625e18, "queue request capped at partial target");
-        LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
         assertEq(e.debtRepaid, 625e18, "repaid only the partial target");
         assertEq(sink.callCount(), 0, "residual debt is NOT bad debt");
     }
@@ -233,12 +236,13 @@ contract PartialLiquidationCascadeTest is Test {
     function test_SeizeAll_RoutesUncoveredAsBadDebt() public {
         _setPosition(1000e18, 400e18, 5e17, 5e17, 11e17);
 
+        vm.recordLogs();
         engine.liquidate(2, address(0x2222));
 
         // Fee-independent: seize-all fully closes, so any uncovered debt
         // (totalDebt - repaid) is bad debt. Exact split depends on liq fees
         // debiting collateral, so assert the invariant, not a magic number.
-        LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
+        StatsAppendedProbe.Stat memory e = StatsAppendedProbe.at(vm.getRecordedLogs(), address(engine), 0);
         assertLt(e.debtRepaid, 1000e18, "seize-all cannot cover full debt");
         assertEq(sink.callCount(), 1, "uncovered debt routed as bad debt (full close)");
         assertEq(sink.lastAmount(), 1000e18 - e.debtRepaid, "bad debt == totalDebt - repaid");
@@ -268,10 +272,11 @@ contract PartialLiquidationCascadeTest is Test {
     function test_SeizeAll_TargetsFullDebt_MaximizesRecovery() public {
         _setPosition(1000e18, 400e18, 5e17, 5e17, 11e17);
 
+        vm.recordLogs();
         engine.liquidate(2, address(0x2222));
 
+        StatsAppendedProbe.Stat memory e = StatsAppendedProbe.at(vm.getRecordedLogs(), address(engine), 0);
         assertEq(queue.lastMaxAmount(), 300e18, "queue asked for holdings-bounded remainder, not collateral-value target");
-        LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
         assertEq(e.debtRepaid, 300e18, "all post-fee collateral converted to debt repayment");
         assertEq(sink.lastAmount(), 700e18, "residual bad debt = 1000 - 300");
     }
@@ -287,10 +292,12 @@ contract PartialLiquidationCascadeTest is Test {
         uint256[4] memory ltvs = [uint256(11e17), 15e17, 25e17, 105e16];
         for (uint256 i = 0; i < collats.length; ++i) {
             _setPosition(1000e18, collats[i], 5e17, 5e17, ltvs[i]);
+            vm.recordLogs();
             engine.liquidate(2, address(0x2222));
-            // statAt(i), not statAt(0): each `liquidate` APPENDS a stat, so the
-            // zero index would re-assert iteration 1 forever.
-            LiquidationEngine.LiquidationEvent memory e = engine.statAt(i);
+            // PROPOSAL D1: re-arm per iteration and read THIS iteration's
+            // stat — the same reason the pre-D1 code used `statAt(i)` and not
+            // `statAt(0)`: a zero index would re-assert iteration 1 forever.
+            StatsAppendedProbe.Stat memory e = StatsAppendedProbe.last(vm.getRecordedLogs(), address(engine));
             // Fees are debited from collateral before the queue ask, so the ask
             // is `collateral - fees`. A fee base detached from collateral eats
             // an unbounded share of the lot as the LTV climbs.
@@ -315,9 +322,10 @@ contract PartialLiquidationCascadeTest is Test {
         // only 10 credit (deep slippage) → collateral drained, target missed.
         queue.setBadPrice(ATOM, 1_000_000e18, 10e18);
 
+        vm.recordLogs();
         engine.liquidate(4, address(0x2222));
 
-        LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
+        StatsAppendedProbe.Stat memory e = StatsAppendedProbe.at(vm.getRecordedLogs(), address(engine), 0);
         assertLt(e.debtRepaid, 250e18, "fell short of the partial target");
         // collateral is gone → bad debt is ALL uncovered debt, not just the
         // shortfall against the 250 target.

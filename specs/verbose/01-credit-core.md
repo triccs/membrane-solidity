@@ -247,7 +247,7 @@ Participates in invariants: `inv_debt_under_cap`,
 ### 1.3 `LiquidationEngine`
 
 Constants: `DEFAULT_LIQUIDATION_DELAY_S = 28800` (LiquidationEngine.sol:248),
-`LIQUIDATION_STATS_CAP = 500` (l.249), `MAX_LIQ_FEE_LE = 5e16` (l.256,
+`MAX_LIQ_FEE_LE = 5e16` (l.256,
 stricter than the protocol-wide cap), `ONE_PERCENT_RAW = 1e16` (l.259),
 `MAX_SELL_WALL_SPREAD = 9e17` (l.262).
 
@@ -278,12 +278,32 @@ Rust analogue.
 | `liquidationDelay` | `uint256` | constructor | Per-position delay-window seconds; > 0. |
 | `_timers` | `mapping(bytes32 ⇒ LiquidationTimer)` | empty | Key = `keccak256(owner, positionId)`. Tracks Step-2 delay-window timer. |
 | `_instantMode` | `mapping(bytes32 ⇒ bool)` | empty | PORT-ONLY (liquidation fee + modes rework, rulings 2026-08-12..14). Key = `_timerKey(owner, positionId)`. Per-position instant-liquidation opt-out: when set, Step 2 uses `threshold = avgMaxLtv` (no delay window, no timer ever arms) and the caller-fee ramp references `avgMaxLtv`. Set only by the position owner via `setInstantLiquidationMode(positionId, bool)` (self-keyed to `msg.sender`, LiquidationEngine.sol:675-686), which reverts `ModeChangeWhileAtRisk` while a timer is armed or `currentLtv > avgMaxLtv`. Read via `instantLiquidationMode(owner, positionId)`. No Cdp surface change, no Rust analogue. |
-| `_stats` | `LiquidationEvent[]` | empty | Ring buffer capped at `LIQUIDATION_STATS_CAP`. |
-| `_statsHead` | `uint256` | `0` | Wrap pointer once buffer is full. |
+**PROPOSAL D1 (`proposal/liquidation-gas-behavioral`, awaiting the owner's
+ruling — NOT on master).** The engine's liquidation-stat RING BUFFER is
+removed: `_stats` (`LiquidationEvent[]`, qnt:110 `liquidation_stats`),
+`_statsHead` (qnt:39), the `LIQUIDATION_STATS_CAP = 500` bound and the
+`statsLength()` / `statAt(uint256)` views are all gone, together with the
+`StatOutOfBounds(uint256,uint256)` error that only `statAt` threw. Nothing
+on-chain read any of them (`contracts/`, `contracts/lens/`, `script/` sweep
+clean); `_appendStat` still emits `StatsAppended(positionId, owner, outcome,
+debtRepaid)` with the identical arguments at the identical point in the
+cascade, so history lives in logs and is now UNBOUNDED rather than capped at
+500. `LiquidationEvent.blockTime` and `.timerStartedAt` are not part of the
+event and are therefore no longer observable on-chain (the log's own block
+timestamp replaces the former). Measured: −96,556 gas per steady liquidation
+while the ring is below cap (≈−26,000 once it would have wrapped),
+LiquidationEngine 22,251 → 21,538 B.
+**PORT DIVERGENCE pending the ruling:** `specs/quint` still models
+`liquidation_stats` (qnt:110) and `inv_liquidation_stats_capped`; the Quint
+model must drop the ring if this proposal is accepted.
+`Cdp.liquidationStatsLength` / `liquidationStatLimit` are a SEPARATE counter
+and are untouched, as is `lastLiquidationTimestampForAsset` (read on-chain by
+`LtvDisco.completeUnstake`).
 
 Participates in invariants: `inv_only_one_in_flight`,
 `inv_outcome_well_formed`, `inv_timer_window_wellformed`,
-`inv_stats_capped`, `inv_liq_fee_capped`,
+`inv_stats_capped` (D1: no longer has live state to bind — see above),
+`inv_liq_fee_capped`,
 `inv_liquidation_delay_positive`, `inv_owner_governance_distinct`,
 `inv_fee_cap_safety`, `inv_chain_complete_structural`,
 `inv_no_unilateral_capital_loss_path_LE`.
@@ -1732,7 +1752,7 @@ the integrated interest that was booked.
 | `inv_only_one_in_flight` | `¬(f1.active ∧ f2.active ∧ f1.pid ≠ f2.pid)` | cheap | revert |
 | `inv_outcome_well_formed` | `finalized ⇒ totalDebt > 0 ∨ totalCollateral > 0` (stub `|| true` in current code) | cheap | revert (effectively log) |
 | `inv_timer_window_wellformed` | `windowStart ≤ windowEnd` | cheap | revert |
-| `inv_stats_capped` | `_stats.length ≤ LIQUIDATION_STATS_CAP (500)` | cheap | log |
+| `inv_stats_capped` | `_stats.length ≤ LIQUIDATION_STATS_CAP (500)` | cheap | log | *(PROPOSAL D1: the library predicate stays, but `_stats` is gone, so there is no live length to feed it — the Foundry `invariant_stats_capped` is removed and only the pure unit tests exercise it.)* |
 | `inv_liq_fee_capped` | `liqFee ≤ MAX_LIQ_FEE_LE (5e16)` | cheap | revert |
 | `inv_liquidation_delay_positive` | `liquidationDelay > 0` | cheap | revert |
 | `inv_owner_governance_distinct` | `owner ≠ governance` | cheap | revert |
@@ -1853,7 +1873,7 @@ markers visible in the four source files. Tests under `test/`.)
 | F1 (engine) | engine liquidated the FULL debt and reported nothing back to CDP | Ported `get_repay_quantities` (`_getRepayQuantities`); threaded `repayTarget` through the cascade (capped each source); post-cascade `collateralExhausted` bad-debt; `_stashLiquidationResult` exposes remaining collateral + debtRepaid + fullyLiquidated to CDP. At LTV ≥ 100% the target is the FULL debt, not collateral value — intentional divergence from Rust rs:472-473 (venue recall recovers deployed capital beyond collateral value; a collateral-value cap stranded it as bad debt). See SOLIDITY_PORT_GUIDE §CDP/LE Phase B | `PartialLiquidation.t.sol`, `VenueRecall.t.sol` (`test_Insolvent_*`) |
 | Min-2 (engine) | caller fee bound to `msg.sender` (= the CDP) | 3-arg `liquidate(positionId, owner, caller)` overload sets `p.caller = caller` (the forwarded liquidator) | `test_LE_Min2_CallerFeeRoutesToPassedCaller` |
 | LE-D-14 / Finding #4 | reentrancy via collateral hooks | `nonReentrant` on `liquidate` | covered by Phase N-0 |
-| Finding #12 | `statAt` used `require("...")` | Typed `StatOutOfBounds(idx, len)` | `test_StatAt_OutOfBoundsReverts` |
+| Finding #12 | `statAt` used `require("...")` | Typed `StatOutOfBounds(idx, len)` | ~~`test_StatAt_OutOfBoundsReverts`~~ — MOOT under PROPOSAL D1: `statAt` and `StatOutOfBounds` are removed, so the finding has no surface left and the test is deleted |
 | M1-LE-1 (Track 1) | LE Step 3 + LiqQueue.liquidate double-pulled collateral | LiqQueue removes its `pull`, adds balance-check instead | `test_LE_LqQueueTransfer_PrefundsQueue` (asserts queue balance delta == post-fee collateral; `vm.expectCall` proves the pre-funded Step-3 transfer) |
 | M1-LE-2 (Track 1) | Step 9 → Step 3 ordering inverted | Step 9 debits the in-memory `collateralAmounts[i]` by the fee, Step 3 reads post-fee | `test_LE_LqQueueTransfer_PrefundsQueue` (prefund amount asserted equal to `collateralAmount - (callerFee + protoFee)`) |
 | Fee-base cap (owner ruling 2026-08-27) | `baa080a` made `p.repayTarget` the FULL debt at insolvency; `fe7c4908`'s Euler-v1 caller-fee ramp (rulings 2026-08-12..14) then billed its percentage against that full-debt `repayValue`, and once the ramp rate fell below `collateralValue/repayValue` the pre-existing `_applyFeeCap` (which used to fire unconditionally at insolvency) silently stopped compensating — insolvency caller fee reached 20% of debt = 50% of collateral. On the pinned `PartialLiquidation.t.sol` fixture (debt 1000, collateral 400, LTV 1.1) recovery silently fell 390 → 150 | `_step9_feeTransfer` clamps the FEE BASE only: `if (repayValue > collateralValue) repayValue = collateralValue` (LiquidationEngine.sol:1487); `p.repayTarget` stays untouched at full debt, so venue recall and the cascade still chase the whole hole | `test_SeizeAll_TargetsFullDebt_MaximizesRecovery` (retuned, 390→300), `test_InsolvencyFees_NeverExceedSeizableCollateral` (new N1 class detector) — both `PartialLiquidation.t.sol` |
@@ -2003,8 +2023,9 @@ Gas-griefing bound: at most
      the position is not yet liquidatable and there is no window to open).
   9. If `TimerStarted` (delayed mode), write the timer and short-circuit
      (return `earlyExit = true`); else clear any existing timer.
-- **State writes:** writes to `_timers`, appends to `_stats` on
-  `TimerStarted` / `SavedByDelay`.
+- **State writes:** writes to `_timers`; emits a `StatsAppended` record on
+  `TimerStarted` / `SavedByDelay` (pre-PROPOSAL-D1 this also appended to the
+  `_stats` ring).
 - **Output:** `(p, earlyExit)`.
 
 ### Step 9 — FeeTransfer (run before Step 3, per Quint dispatch order)
@@ -2131,7 +2152,9 @@ This supersedes LE-D-06's Rust-parity formula (`currentLtv − avgMaxLtv`, Rust
   2. `cd = creditDenom == 0 ? bytes32("cdt") : creditDenom` — retained ONLY as
      the degraded-graph fallback (see 5).
   3. `_appendStat(LiquidationEvent{blockTime, pid, owner, outcome,
-     debtRepaid = totalRepaid, timerStartedAt})`.
+     debtRepaid = totalRepaid, timerStartedAt})` — under PROPOSAL D1 this
+     emits `StatsAppended(pid, owner, outcome, totalRepaid)` and stores
+     nothing.
   4. Emit `LiquidationOutcomeFinalized`.
   5. If `badDebt > 0`, split it across the position's OWN collateral denoms via
      `_badDebtAttribution(p, badDebt, cd)` — weighted by `p.cAssetRatios`, with

@@ -2,7 +2,11 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+// PROPOSAL D1: the `_stats` ring and its `statsLength()`/`statAt()` views are
+// gone; the same fields are read back out of the `StatsAppended` log.
+import {StatsAppendedProbe} from "./StatsAppendedProbe.sol";
 import {
     LiquidationEngine,
     ILiquidationPositionView,
@@ -646,13 +650,15 @@ contract LiquidationEngineTest is Test {
         view_.setDebt(50e18, 1e18, 0);
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 4e17, false);
 
+        vm.recordLogs();
         vm.prank(LIQUIDATOR);
         engine.liquidate(7, POS_OWNER);
 
         assertTrue(engine.isTimerActive(7, POS_OWNER));
-        assertEq(engine.statsLength(), 1);
-        LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
-        assertEq(uint256(e.outcome), uint256(LiquidationEngine.LiquidationOutcome.TimerStarted));
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(StatsAppendedProbe.count(logs, address(engine)), 1);
+        StatsAppendedProbe.Stat memory e = StatsAppendedProbe.at(logs, address(engine), 0);
+        assertEq(e.outcome, uint256(LiquidationEngine.LiquidationOutcome.TimerStarted));
         assertEq(e.debtRepaid, 0);
         // No bad-debt routing on the short-circuit path.
         assertEq(sink.callCount(), 0);
@@ -676,12 +682,14 @@ contract LiquidationEngineTest is Test {
         // LiqQueue covers the entire debt.
         lq.setReturn(ATOM, 60e18, 60e18);
 
+        vm.recordLogs();
         vm.prank(LIQUIDATOR);
         engine.liquidate(1, POS_OWNER);
 
-        assertEq(engine.statsLength(), 1);
-        LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
-        assertEq(uint256(e.outcome), uint256(LiquidationEngine.LiquidationOutcome.Immediate));
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(StatsAppendedProbe.count(logs, address(engine)), 1);
+        StatsAppendedProbe.Stat memory e = StatsAppendedProbe.at(logs, address(engine), 0);
+        assertEq(e.outcome, uint256(LiquidationEngine.LiquidationOutcome.Immediate));
         assertEq(e.debtRepaid, 60e18);
         assertEq(sink.callCount(), 0);
         assertEq(da.callCount(), 0);
@@ -703,11 +711,12 @@ contract LiquidationEngineTest is Test {
         lq.setReturn(ATOM, 60e18, 60e18);
         view_.setSellWall(40e18);
 
+        vm.recordLogs();
         vm.prank(LIQUIDATOR);
         engine.liquidate(2, POS_OWNER);
 
-        LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
-        assertEq(uint256(e.outcome), uint256(LiquidationEngine.LiquidationOutcome.Immediate));
+        StatsAppendedProbe.Stat memory e = StatsAppendedProbe.at(vm.getRecordedLogs(), address(engine), 0);
+        assertEq(e.outcome, uint256(LiquidationEngine.LiquidationOutcome.Immediate));
         assertEq(e.debtRepaid, 100e18);
         assertEq(sink.callCount(), 0);
     }
@@ -729,6 +738,7 @@ contract LiquidationEngineTest is Test {
         lq.setReturn(ATOM, 1000e18, 50e18);
         view_.setSellWall(20e18);
 
+        vm.recordLogs();
         vm.prank(LIQUIDATOR);
         engine.liquidate(3, POS_OWNER);
 
@@ -746,11 +756,11 @@ contract LiquidationEngineTest is Test {
 
         assertEq(da.callCount(), 0, "M2: auction skipped when primary sink handles bad debt");
 
-        LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
+        StatsAppendedProbe.Stat memory e = StatsAppendedProbe.at(vm.getRecordedLogs(), address(engine), 0);
         // Outcome remained Immediate because totalRepaid < totalDebt and
         // the prior outcome was Immediate (set in step 2). Per spec qnt:381
         // finalize_outcome only upgrades to Immediate when fully covered.
-        assertEq(uint256(e.outcome), uint256(LiquidationEngine.LiquidationOutcome.Immediate));
+        assertEq(e.outcome, uint256(LiquidationEngine.LiquidationOutcome.Immediate));
         assertEq(e.debtRepaid, 70e18);
     }
 
@@ -937,6 +947,7 @@ contract LiquidationEngineTest is Test {
 
         view_.setDebt(50e18, 1e18, 0);
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 4e17, false);
+        vm.recordLogs();
         engine.liquidate(9, POS_OWNER);
 
         // LTV jumps above threshold; same window.
@@ -947,13 +958,14 @@ contract LiquidationEngineTest is Test {
         // After re-entry, timer is cleared, the stat is finalized.
         assertFalse(engine.isTimerActive(9, POS_OWNER));
         // Two stats: one TimerStarted, one BrokeWindow.
-        assertEq(engine.statsLength(), 2);
-        LiquidationEngine.LiquidationEvent memory e2 = engine.statAt(1);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(StatsAppendedProbe.count(logs, address(engine)), 2);
+        StatsAppendedProbe.Stat memory e2 = StatsAppendedProbe.at(logs, address(engine), 1);
         // PHASE-G: LE-D-07 remediation preserves the Step-2 classification
         // (BrokeWindow) through `_step6_debtUpdate` so off-chain analytics
         // can distinguish "broke the delay window" from "above threshold
         // from the start" (Immediate). See LiquidationEngine.sol L1091-1098.
-        assertEq(uint256(e2.outcome), uint256(LiquidationEngine.LiquidationOutcome.BrokeWindow));
+        assertEq(e2.outcome, uint256(LiquidationEngine.LiquidationOutcome.BrokeWindow));
     }
 
     // -----------------------------------------------------------------
@@ -969,6 +981,7 @@ contract LiquidationEngineTest is Test {
         view_.setDebt(50e18, 1e18, 0);
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 4e17, false);
 
+        vm.recordLogs();
         engine.liquidate(10, POS_OWNER);
         assertTrue(engine.isTimerActive(10, POS_OWNER));
 
@@ -992,8 +1005,8 @@ contract LiquidationEngineTest is Test {
         // PHASE-G: LE-D-07 remediation preserves the Step-2 classification
         // (DelayExpired) through `_step6_debtUpdate`. See LiquidationEngine.sol
         // L1091-1098.
-        LiquidationEngine.LiquidationEvent memory e = engine.statAt(1);
-        assertEq(uint256(e.outcome), uint256(LiquidationEngine.LiquidationOutcome.DelayExpired));
+        StatsAppendedProbe.Stat memory e = StatsAppendedProbe.at(vm.getRecordedLogs(), address(engine), 1);
+        assertEq(e.outcome, uint256(LiquidationEngine.LiquidationOutcome.DelayExpired));
     }
 
     // -----------------------------------------------------------------
@@ -1069,12 +1082,13 @@ contract LiquidationEngineTest is Test {
         lq.setReturn(ATOM, 30e18, 30e18);
         lq.setReturn(OSMO, 70e18, 70e18);
 
+        vm.recordLogs();
         engine.liquidate(13, POS_OWNER);
 
         // LqQueue called twice (one per asset, until totalRepaid >= totalDebt).
         // After ATOM → 30/100. Still need to walk OSMO → 100/100.
         assertEq(lq.callCount(), 2);
-        LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
+        StatsAppendedProbe.Stat memory e = StatsAppendedProbe.at(vm.getRecordedLogs(), address(engine), 0);
         assertEq(e.debtRepaid, 100e18);
     }
 
@@ -1134,22 +1148,16 @@ contract LiquidationEngineTest is Test {
     }
 
     // -----------------------------------------------------------------
-    // statAt() — out of bounds reverts
+    // Stats history — PROPOSAL D1: log stream, no ring buffer
     // -----------------------------------------------------------------
 
-    function test_StatAt_OutOfBoundsReverts() public {
-        // PHASE-G: statAt now reverts with the typed `StatOutOfBounds`
-        // selector instead of the legacy `require("out of bounds")` string.
-        // See LiquidationEngine.sol L334 and L506-508.
-        vm.expectRevert(abi.encodeWithSelector(LiquidationEngine.StatOutOfBounds.selector, uint256(0), uint256(0)));
-        engine.statAt(0);
-    }
-
-    // -----------------------------------------------------------------
-    // Stats ring buffer wrap
-    // -----------------------------------------------------------------
-
-    function test_StatsRingBuffer_WrapsAtCap() public {
+    /// @notice PROPOSAL D1 replacement for `test_StatsRingBuffer_WrapsAtCap`
+    ///         (and for `test_StatAt_OutOfBoundsReverts`, whose only subject
+    ///         was the deleted `statAt` view). With `_stats` gone there is no
+    ///         cap and no wrap: every liquidation emits exactly one
+    ///         `StatsAppended`, past the old 500 boundary, and the record at
+    ///         logical index 0 is the FIRST one — it is never overwritten.
+    function test_StatsAppended_OncePerLiquidation_NoCapNoWrap() public {
         bytes32[] memory a = _arrB(ATOM);
         uint256[] memory n = _arrU(100e18);
         uint256[] memory r = _arrU(1e18);
@@ -1158,22 +1166,20 @@ contract LiquidationEngineTest is Test {
         view_.setDebt(50e18, 1e18, 0);
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 4e17, false);
 
-        // Push 502 distinct timer-only liquidations to exercise the wrap branch.
-        // Each opens a timer for a unique (owner, positionId), each appends
-        // one stat. After 500 the buffer is full; appends 501 and 502
-        // overwrite slots 0 and 1.
+        // 502 distinct timer-only liquidations — the count that used to force
+        // two overwrites of the 500-entry ring.
+        vm.recordLogs();
         for (uint256 i = 0; i < 502; i++) {
             address pOwner = address(uint160(0x1000 + i));
             engine.liquidate(i, pOwner);
         }
 
-        // Length saturates at the cap.
-        assertEq(engine.statsLength(), 500);
-        // statAt(0) reads the wrapped position. After two overwrites,
-        // logical-index-0 is now slot 2 in the underlying array.
-        LiquidationEngine.LiquidationEvent memory e0 = engine.statAt(0);
-        // The owner at logical 0 corresponds to the 3rd liquidation (i=2).
-        assertEq(e0.positionOwner, address(uint160(0x1000 + 2)));
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(StatsAppendedProbe.count(logs, address(engine)), 502, "one stat per liquidation, no cap");
+        // Logical index 0 is still the FIRST liquidation (pre-D1 the ring had
+        // wrapped and reported the 3rd).
+        assertEq(StatsAppendedProbe.at(logs, address(engine), 0).positionOwner, address(uint160(0x1000 + 0)));
+        assertEq(StatsAppendedProbe.at(logs, address(engine), 501).positionOwner, address(uint160(0x1000 + 501)));
     }
 
     // =================================================================
@@ -1257,8 +1263,10 @@ contract LiquidationEngineTest is Test {
         engine.liquidate(103, POS_OWNER);
         assertTrue(engine.isTimerActive(103, POS_OWNER), "timer armed");
 
-        uint256 statsBefore = engine.statsLength();
         uint256 lqCallsBefore = lq.callCount();
+        // PROPOSAL D1: no `statsLength()` to snapshot — record from here and
+        // count the stats this pass emits.
+        vm.recordLogs();
 
         // Pass 2: same position, but currentLtv has recovered ≤ avgMaxLtv.
         // Per LE-D-05, Step 2 emits `LiquidationSavedByDelay` + clears
@@ -1276,9 +1284,10 @@ contract LiquidationEngineTest is Test {
         assertEq(lq.callCount(), lqCallsBefore, "Step 4 not reached on SavedByDelay");
 
         // A single stat was appended with the SavedByDelay outcome.
-        assertEq(engine.statsLength(), statsBefore + 1, "exactly one stat appended");
-        LiquidationEngine.LiquidationEvent memory ev = engine.statAt(engine.statsLength() - 1);
-        assertEq(uint256(ev.outcome), uint256(LiquidationEngine.LiquidationOutcome.SavedByDelay));
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(StatsAppendedProbe.count(logs, address(engine)), 1, "exactly one stat appended");
+        StatsAppendedProbe.Stat memory ev = StatsAppendedProbe.last(logs, address(engine));
+        assertEq(ev.outcome, uint256(LiquidationEngine.LiquidationOutcome.SavedByDelay));
         assertEq(ev.debtRepaid, 0, "SavedByDelay carries zero debtRepaid");
     }
 
@@ -1908,10 +1917,11 @@ contract LiquidationEngineTest is Test {
         lq.setReturn(ATOM, 2000e18, 2000e18);
 
         vm.fee(10 gwei);
+        vm.recordLogs();
         vm.prank(LIQUIDATOR);
         engine.liquidate(502, POS_OWNER);
 
-        LiquidationEngine.LiquidationEvent memory e = engine.statAt(engine.statsLength() - 1);
+        StatsAppendedProbe.Stat memory e = StatsAppendedProbe.last(vm.getRecordedLogs(), address(engine));
         assertEq(e.debtRepaid, 2000e18, "repay target floored to 50 * 40e18 stipend = 2000e18");
     }
 
@@ -1934,10 +1944,11 @@ contract LiquidationEngineTest is Test {
         uint256 expectedOld = 94117647058823529000; //  loan×(L−B)/L (must NOT match)
         lq.setReturn(ATOM, expectedNew, expectedNew);
 
+        vm.recordLogs();
         vm.prank(LIQUIDATOR);
         engine.liquidate(601, POS_OWNER);
 
-        LiquidationEngine.LiquidationEvent memory e = engine.statAt(engine.statsLength() - 1);
+        StatsAppendedProbe.Stat memory e = StatsAppendedProbe.last(vm.getRecordedLogs(), address(engine));
         assertEq(e.debtRepaid, expectedNew, "repay target uses the D2 restore factor");
         assertTrue(e.debtRepaid != expectedOld, "NOT the old (L-B)/L form");
     }

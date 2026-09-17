@@ -319,10 +319,14 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         address caller;
     }
 
-    /// @notice qnt:97-103 LiquidationEvent. Capped ring-buffer of recent
-    ///         liquidations. Push to `_appendStat`.
+    /// @notice qnt:97-103 LiquidationEvent. The per-liquidation stat record,
+    ///         assembled by the cascade and handed to `_appendStat`.
     /// @dev    REMEDIATION (LE-D-14): `timerStartedAt` field added for
     ///         parity with Rust's stat record.
+    /// @dev    PROPOSAL D1 (gas): this record is no longer PERSISTED. It is a
+    ///         `memory` carrier only; `_appendStat` emits `StatsAppended` and
+    ///         keeps nothing. `blockTime` and `timerStartedAt` are not part of
+    ///         the event and are therefore no longer observable on-chain.
     struct LiquidationEvent {
         uint64 blockTime;
         uint256 positionId;
@@ -337,7 +341,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     // -----------------------------------------------------------------
 
     uint256 internal constant DEFAULT_LIQUIDATION_DELAY_S = 28800;
-    uint256 internal constant LIQUIDATION_STATS_CAP = 500;
+    // PROPOSAL D1 (gas): `LIQUIDATION_STATS_CAP = 500` removed with the ring
+    // buffer it bounded. Liquidation history is now unbounded, in logs only.
 
     /// @notice REMEDIATION (Stream 4 / DV-5): venue-recall gas budgets.
     ///         Mirror `Cdp.VENUE_VIEW_GAS_LIMIT` / `VENUE_CALL_GAS_LIMIT`
@@ -509,12 +514,11 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         permanent no-op (fail-open).
     mapping(bytes32 => uint256) public lastLiquidationTimestampForAsset;
 
-    /// @notice qnt:110 liquidation_stats. Bounded ring buffer.
-    LiquidationEvent[] internal _stats;
-
-    /// @notice qnt:39 LIQUIDATION_STATS_CAP. Index of the next slot to
-    ///         overwrite in the ring buffer when at cap.
-    uint256 internal _statsHead;
+    // PROPOSAL D1 (gas): `_stats` (qnt:110 liquidation_stats) and `_statsHead`
+    // (qnt:39) are GONE. They were written on every liquidation and read by
+    // nothing on-chain — the whole record now lives in the `StatsAppended` log.
+    // PORT DIVERGENCE pending the owner's ruling: `specs/quint/organs/*` still
+    // models `liquidation_stats` + `inv_liquidation_stats_capped`.
 
     // -----------------------------------------------------------------
     // Errors
@@ -539,9 +543,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     error PositionNotRecovered();
     error InvalidPositionView();
     error UnknownConfigField(bytes32 fieldId);
-    /// @notice REMEDIATION (Finding #12): typed error replacing
-    ///         `require("out of bounds")` in `statAt`.
-    error StatOutOfBounds(uint256 idx, uint256 len);
+    // PROPOSAL D1 (gas): `StatOutOfBounds(uint256,uint256)` removed — its only
+    // thrower was `statAt`, which is gone with the ring buffer.
     /// @notice REMEDIATION (Finding #8 / LE-D-10): zero credit price with
     ///         non-zero debt cannot value the position. Refuse rather than
     ///         silently route through a dead-code branch.
@@ -870,22 +873,11 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         return block.timestamp < uint256(t.startTime) + liquidationDelay;
     }
 
-    /// @notice Returns the most-recently-recorded liquidation events,
-    ///         oldest first. Bounded by `LIQUIDATION_STATS_CAP`.
-    function statsLength() external view returns (uint256) {
-        return _stats.length;
-    }
-
-    /// @notice Returns stat at logical position `i` (0 = oldest).
-    /// @dev    REMEDIATION (Finding #12): typed error.
-    function statAt(uint256 i) external view returns (LiquidationEvent memory) {
-        uint256 n = _stats.length;
-        if (i >= n) revert StatOutOfBounds(i, n);
-        // When the buffer is full we wrap; until then storage order matches logical order.
-        if (n < LIQUIDATION_STATS_CAP) return _stats[i];
-        // wrapped
-        return _stats[(_statsHead + i) % LIQUIDATION_STATS_CAP];
-    }
+    // PROPOSAL D1 (gas): `statsLength()` and `statAt(uint256)` are GONE with
+    // the ring buffer they read. Liquidation history is the `StatsAppended`
+    // log stream, which carries `positionId`, `owner`, `outcome` and
+    // `debtRepaid` — the record's `blockTime` and `timerStartedAt` are no
+    // longer observable (the log's own block timestamp replaces the former).
 
     /// @notice Public view of the chosen `apply_fee_cap` (qnt:140-151)
     ///         result for unit testing.
@@ -2464,16 +2456,12 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         if (creditRepayAmount > p.totalDebt) creditRepayAmount = p.totalDebt;
     }
 
-    /// @notice qnt:153-156 stats_capped — append with ring-buffer wrap at
-    ///         LIQUIDATION_STATS_CAP.
+    /// @notice Record one liquidation outcome.
+    /// @dev    PROPOSAL D1 (gas): emit-only. The storage ring (qnt:153-156
+    ///         stats_capped, wrap at `LIQUIDATION_STATS_CAP`) is gone; the
+    ///         `StatsAppended` log is emitted with exactly the same four
+    ///         arguments, in the same place in the call, as before.
     function _appendStat(LiquidationEvent memory e) internal {
-        uint256 n = _stats.length;
-        if (n < LIQUIDATION_STATS_CAP) {
-            _stats.push(e);
-        } else {
-            _stats[_statsHead] = e;
-            _statsHead = (_statsHead + 1) % LIQUIDATION_STATS_CAP;
-        }
         emit StatsAppended(e.positionId, e.positionOwner, e.outcome, e.debtRepaid);
     }
 
