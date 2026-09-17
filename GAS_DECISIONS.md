@@ -92,6 +92,39 @@ Full evidence — design, reader sweeps, trace diffs, suite counts — in
    transient record is still live) and FAILS under `--isolate`. No assertion was
    weakened to hide it.
 
+### P2 refuter verdict (2026-09-17) — D3 stands; **D4 as built is NOT recommended**
+
+An independent read-only refuter went through both commits; I re-opened every cited line.
+
+**D4 (`c7e7f6d8`) weakens three safety checks, none of which its commit message discloses:**
+
+1. **Post-op solvency assert is no longer live.** `_assertPositionSolventPostOp` now takes the collateral price
+   from the memo (`contracts/Cdp.sol:4682`) and the credit price from the memo seed — i.e. the PRE-cascade
+   snapshot — while its own header still says "LIVE oracle … deliberately INDEPENDENT" (`:4676`). A price that
+   falls during the cascade lets a liquidation stand that STEP 6 used to revert; a price that rises now reverts one
+   that used to pass.
+2. **The engine's `AssetFrozen` hard stop goes blind to a breaker tripping during venue recall.** STEP 3 stamps
+   `safe = 1` per denom (`:2098`); `_isPriceSafeView` then answers from the memo (`:4364`), and the engine reads it
+   AFTER `_step1_5_venueRecall`'s external calls.
+3. **The memo is still open across STEP 7's external call** (`startBlacklistAuction`, `:2262`; memo closed at
+   `:2270`), so the blacklist auction's stored `frozenFaceValue` can be priced from the pre-cascade snapshot.
+4. Every public Cdp view served to a third party mid-liquidation (`positionCollateral`, `positionCollateralValue`,
+   `quoteFrozenAuction`) answers from the memo. No exploitable integrator found in this repo — unmodelled, not proven.
+5. Gas design: the STEP-2b resolver's memo reads can never hit (pure overhead — the source of the +1,129 on a cheap
+   oracle); the documented "unsafe = 2" encoding is never written (dead branches).
+
+**Queued rework (D4-narrow), to be built and re-measured before this goes on the final list:** never memoise the
+safety axis; the post-op assert reads live; close the memo before STEP 6; serve the memo only to the engine's own
+reads; drop the can't-hit reads and the dead encoding. If the real-adapter saving falls below ≈ 8k, the
+recommendation becomes "reject D4, keep D3".
+
+**D3 (`52442726`) confirmed:** write sites map 1:1 in the same order relative to external calls; same-tx staleness
+is strictly improved (`_lrValid = false` at the top of every run); transient slot bases are collision-free; no
+off-chain reader of `lastLiquidationResult` in membrane-app. To fix on the branch: make the W6Stage3 assertion
+isolate-clean (capture inside the call); pack the four small transient scalars into one word (≈ 4 TSTORE/TLOAD).
+Noted, pre-existing: the engine→Cdp readback window is safe only because `_isFrozenFor` is `internal view`
+(STATICCALL) — a load-bearing property nobody had written down. No storage-layout CI gate exists for the engine.
+
 ## Added 2026-09-17 (owner conversation): minimum debt, stablecoins, and new gas items
 
 **Why gas is a product parameter here.** A position can pay its keeper only out of its buffer at the trigger, so `minimum liquidatable debt ≈ liquidation gas cost ÷ (1/maxLTV − 1)`. At the measured 760k gas and ETH ≈ $3,600: 1.5 gwei (2025 baseline) → $16–21 for 80%-LTV collateral and $98 at 96% LTV; 50 gwei → $550–680 / $3,300; ~450 gwei (reported peak on 2025-10-10, fees elevated ~9 h) → $4,900–6,100 / $29,500. The deploy script's position minimum is 20 CDT (`DEBT_MINIMUM = 20e18`, `script/DeployFullSystem.s.sol:192`), static, i.e. at the floor only in calm gas. On 10-10 blue-chip small positions could have waited out the spike (20–25% buffer vs a 12–15% move over ~9 h); 96%-LTV collateral cannot wait (a 4% depeg consumes the whole buffer).
