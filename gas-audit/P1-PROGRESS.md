@@ -387,3 +387,46 @@ about −26,000 from the slot model, so the long-run total is about **−58,900*
 Sizes across the four items: LiquidationEngine 22,251 → 21,784 (**−467**),
 Cdp 54,518 → 54,297 (**−221**), Debt 7,199 → 7,193 (**−6**); LiqQueue,
 LiquidationEscrow and LqProfileRegistry byte-identical throughout.
+
+---
+
+## Applying the ruling — revert order matters for D1 only
+
+Each commit was tested for standalone reversibility from the branch tip
+(`git show <sha> -- contracts/ test/ specs/ | git apply --check -R -`, then a
+real `git revert -n` for the one that failed):
+
+| commit | item | reverts cleanly from the tip? |
+|---|---|---|
+| `8033e708` | D1 | **one trivial conflict** — see below |
+| `ebd50b1f` | D2 | yes |
+| `88be52b0` | D10 | yes |
+| `17a59f67` | D14 | yes |
+
+D1's conflict is **purely textual and has no logical component**: D1 replaced
+the `StatOutOfBounds` error declaration with a removal comment, and D14 later
+inserted `error ConfigValueAboveCap(uint256,uint256)` on the line immediately
+above it, so `git revert 8033e708` from the tip reports one conflict hunk in
+`contracts/LiquidationEngine.sol`'s error block (plus the same kind of
+adjacency in the `specs/verbose/01-credit-core.md` engine table). The
+resolution is to keep BOTH — restore `StatOutOfBounds`, keep
+`ConfigValueAboveCap`. Nothing in D14 depends on D1, and reverting D1 after
+resolving leaves D2/D10/D14 intact. Reverting D1 BEFORE D14 (or reverting D14
+first) is conflict-free.
+
+## Environment notes for the next session
+
+- A fresh `forge build` here takes 25-40 minutes (via-IR, `Cdp` dominates).
+  **Batch every source edit for an item before building** — this session paid an
+  extra full rebuild for D2 because a hard-coded test slot constant was found
+  after the first build.
+- `forge inspect <C> storageLayout` INVALIDATES the build cache: running it
+  between a build and a `forge test` forces a full recompile. Run it last, or
+  budget for it.
+- Free space on the Data volume fell from 2.8 GiB to 1.8 GiB across the session
+  (98% full). N2 lost an hour to a solc OOM-kill at 100%; watch it.
+- A full `forge test` run OVERWRITES the un-suffixed
+  `gas-audit/results/attr-*.json` and `slots-*.jsonl` baselines (the `test_attr_*`
+  twins write them when `ATTR_SUFFIX` is unset). Restore them with
+  `git checkout -- gas-audit/results/...` after every full-suite run — this
+  session did so after each item.
