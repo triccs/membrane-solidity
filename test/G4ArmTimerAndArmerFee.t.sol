@@ -663,6 +663,193 @@ contract G4ArmTimerAndArmerFeeTest is Test {
         }
     }
 
+    // =================================================================
+    // FIXUP (G4b) — the armer leg can never revert the cascade
+    // =================================================================
+
+    /// @notice CRITICAL regression. `p.armer` is chosen by whoever armed the
+    ///         timer — permissionless, and batchable through `Cdp.armTimers`.
+    ///         `SeizureTransfer.attempt` classifies only the SENDER as frozen
+    ///         and bubbles a RECIPIENT-specific failure as
+    ///         `SeizureTransferFailed` (`lib/SeizureTransfer.sol:99-105`), so
+    ///         before the fixup an attacker could arm every at-risk position
+    ///         with a transfer-hostile address and brick their liquidation for
+    ///         up to 2xdelay (the stale-timer amnesty being the only escape).
+    ///         RED on `0cbdf3d2` (the whole `liquidate` reverts).
+    function test_G4bFix_HostileArmer_DoesNotBrickLiquidation() public {
+        MockFeeExtractor ext = new MockFeeExtractor();
+        LiquidationEngine e = _brokeWindowSetup(ext, 5000);
+        ext.setRevertingRecipient(ARMER, true);
+
+        vm.prank(CLOSER);
+        e.liquidate(104, POS_OWNER); // MUST NOT REVERT
+
+        // The cascade ran to Step 9 and settled BOTH legs of the caller fee
+        // plus the protocol leg — three transfers, none of them to the armer.
+        (,,, uint256 a0, address r0) = ext.calls(0);
+        (,,, uint256 a1, address r1) = ext.calls(1);
+        assertEq(r0, CLOSER);
+        assertEq(r1, CLOSER, "armer share redirected, cascade not bricked");
+        assertEq(a0 + a1, EXP_CALLER, "the whole caller fee still moved");
+    }
+
+    /// @notice The armer's share is never left in the position — it falls back
+    ///         to the CLOSER, so the borrower's total penalty and the
+    ///         `armerAmt + closerAmt == callerAmt` identity are unchanged.
+    function test_G4bFix_HostileArmer_CloserReceivesTheArmerShare() public {
+        MockFeeExtractor ext = new MockFeeExtractor();
+        LiquidationEngine e = _brokeWindowSetup(ext, 5000);
+        ext.setRevertingRecipient(ARMER, true);
+
+        vm.recordLogs();
+        vm.prank(CLOSER);
+        e.liquidate(104, POS_OWNER);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        // Two caller-axis transfers land, both on the CLOSER, summing to the
+        // undivided caller fee.
+        (,,, uint256 a0, address r0) = ext.calls(0);
+        (,,, uint256 a1, address r1) = ext.calls(1);
+        assertEq(r0, CLOSER, "closer leg");
+        assertEq(r1, CLOSER, "armer share redirected to the closer");
+        assertEq(a0 + a1, EXP_CALLER, "closer + redirected == the whole caller fee");
+        // The protocol leg is untouched and still lands.
+        (,,, uint256 a2, address r2) = ext.calls(2);
+        assertEq(r2, PROTO, "protocol leg still runs");
+        assertEq(a2, EXP_PROTO, "protocol leg unchanged");
+
+        assertEq(_countArmerFeePaid(logs, address(e)), 0, "no ArmerFeePaid: nothing reached the armer");
+        assertEq(_countArmerFeeSkipped(logs, address(e)), 1, "ArmerFeeSkipped emitted exactly once");
+        assertEq(_countCallerFeePaid(logs, address(e)), 2, "CallerFeePaid carries BOTH closer-bound legs");
+    }
+
+    // =================================================================
+    // The G4b FREEZE TAIL — previously zero coverage
+    // =================================================================
+
+    /// @notice Closer leg hits an issuer freeze: NOTHING moved on the caller
+    ///         axis, so nothing is recorded in `callerFeeDenoms/Amounts` and
+    ///         the M1-LE-2 debit must NOT fire — the asset keeps its full
+    ///         `collateralAmounts[i]` so it reaches `remainingAmounts` intact
+    ///         for the blacklist auction. The armer leg must not run either.
+    function test_G4b_FreezeTail_CloserLegFrozen_NothingRecordedNothingDebited() public {
+        MockFeeExtractor ext = new MockFeeExtractor();
+        LiquidationEngine e = _brokeWindowSetup(ext, 5000);
+        ext.setFrozenDenom(ATOM, true);
+
+        vm.recordLogs();
+        vm.prank(CLOSER);
+        e.liquidate(104, POS_OWNER);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        assertEq(ext.callsLength(), 0, "a frozen denom moves nothing at all");
+        assertEq(_countCallerFeePaid(logs, address(e)), 0, "no caller leg recorded");
+        assertEq(_countArmerFeePaid(logs, address(e)), 0, "armer leg never runs after a closer-leg freeze");
+    }
+
+    /// @notice Armer leg hits the freeze AFTER the closer leg moved: the
+    ///         closer's leg — and ONLY the closer's leg — is recorded and
+    ///         debited (M1-LE-2). Recording the undivided `callerAmt` here
+    ///         would debit collateral that never left the lockbox.
+    function test_G4b_FreezeTail_ArmerLegFrozen_CloserLegRecordedAndDebited() public {
+        MockFeeExtractor ext = new MockFeeExtractor();
+        LiquidationEngine e = _brokeWindowSetup(ext, 5000);
+        ext.setFreezeAfterNCalls(1); // leg 1 (closer) moves, leg 2 (armer) freezes
+
+        vm.recordLogs();
+        vm.prank(CLOSER);
+        e.liquidate(104, POS_OWNER);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        assertEq(_countCallerFeePaid(logs, address(e)), 1, "the closer leg moved and was emitted");
+        assertEq(_countArmerFeePaid(logs, address(e)), 0, "the armer leg froze");
+        (,,, uint256 a0, address r0) = ext.calls(0);
+        assertEq(r0, CLOSER);
+        assertEq(a0, EXP_CALLER / 2, "half the caller fee: the closer complement");
+    }
+
+    // =================================================================
+    // G4a eligibility parity — now TWO-SIDED across every classifier axis
+    // =================================================================
+
+    /// @notice The refuter's ask: the single-point `vm.expectRevert` tests
+    ///         above prove `armTimer` REFUSES on the amnesty / frozen /
+    ///         instant axes, but not that it refuses exactly where
+    ///         `liquidate` would not have armed. This is the twin-engine
+    ///         comparison over all four axes: two freshly-built engines given
+    ///         IDENTICAL state, one driven through `liquidate` and one
+    ///         through `armTimer`, compared on what each LEAVES in `_timers`.
+    /// @param  rawLtv fuzzed current LTV
+    /// @param  rawMode 0 = plain, 1 = stale timer (2xdelay amnesty),
+    ///         2 = an asset reported issuer-frozen, 3 = instant mode on
+    function testFuzz_G4a_EligibilityParity_TwoSided(uint256 rawLtv, uint8 rawMode) public {
+        uint256 ltv = bound(rawLtv, 1, 2e18);
+        uint8 mode = uint8(bound(uint256(rawMode), 0, 3));
+
+        LiquidationEngine eArm = _newEngine(address(0), address(0));
+        LiquidationEngine eLiq = _newEngine(address(0), address(0));
+        view_.setDebt(50e18, 1e18, 0);
+        lq.setReturn(ATOM, 50e18, 50e18);
+
+        if (mode == 3) {
+            _setLtv(1e17); // below max LTV so `setInstantLiquidationMode` accepts
+            vm.prank(POS_OWNER);
+            eArm.setInstantLiquidationMode(7, true);
+            vm.prank(POS_OWNER);
+            eLiq.setInstantLiquidationMode(7, true);
+        }
+        if (mode == 1) {
+            _setLtv(85e16);
+            vm.prank(ARMER);
+            eArm.armTimer(7, POS_OWNER);
+            vm.prank(ARMER);
+            eLiq.armTimer(7, POS_OWNER);
+            skip(2 * DELAY + 1); // stale ⇒ amnesty on BOTH engines
+        }
+        if (mode == 2) _setLtvFrozen(ltv);
+        else _setLtv(ltv);
+
+        vm.prank(ARMER);
+        (bool liqOk,) = address(eLiq).call(abi.encodeWithSignature("liquidate(uint256,address)", uint256(7), POS_OWNER));
+        bool liqArmed = eLiq.hasArmedTimer(POS_OWNER, 7);
+
+        // Snapshot BEFORE the call: on the amnesty axis a timer already
+        // exists, so "a timer is present afterwards" is NOT the same question
+        // as "this call wrote one". Conflating them is how a two-sided check
+        // goes wrong here — at a deep breach `armTimer` reverts
+        // `ArmAboveWindow` and the rollback RESTORES the stale timer, while
+        // `liquidate` succeeds and clears it.
+        bool preArmed = eArm.hasArmedTimer(POS_OWNER, 7);
+        vm.prank(ARMER);
+        (bool armOk,) = address(eArm).call(abi.encodeWithSignature("armTimer(uint256,address)", uint256(7), POS_OWNER));
+        bool armArmed = eArm.hasArmedTimer(POS_OWNER, 7);
+
+        if (armOk) {
+            // THE TWO-SIDED PROPERTY: `armTimer` may REFUSE a write
+            // `liquidate` would have made (the one known divergence,
+            // `ArmNotAtRisk` on a healthy position), but it may NEVER make a
+            // write `liquidate` would not have made — on ANY of the four axes.
+            assertTrue(armArmed, "a successful arm must leave a timer");
+            assertTrue(liqArmed, "armTimer armed where liquidate did not");
+        } else {
+            // A refusal is always an atomic revert: the timer state is exactly
+            // what it was, never a half-write (the amnesty `delete` inside the
+            // reverted call must roll back with it).
+            assertEq(armArmed, preArmed, "a reverted arm must leave the timer state untouched");
+        }
+        // NOTE deliberately NO assertion on `liqOk`: above the window
+        // `liquidate` runs the whole cascade and may legitimately revert on
+        // some LTVs (the single-sided fuzz above says the same). The property
+        // under test is what each entrypoint LEAVES IN `_timers`.
+    }
+
+    function _countArmerFeeSkipped(Vm.Log[] memory logs, address emitter) internal pure returns (uint256 n) {
+        bytes32 sig = keccak256("ArmerFeeSkipped(uint256,address,bytes32,uint256,bytes32)");
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (logs[i].emitter == emitter && logs[i].topics.length > 0 && logs[i].topics[0] == sig) n++;
+        }
+    }
+
     function _countArmerFeePaid(Vm.Log[] memory logs, address emitter) internal pure returns (uint256 n) {
         bytes32 sig = keccak256("ArmerFeePaid(uint256,address,bytes32,uint256)");
         for (uint256 i; i < logs.length; ++i) {

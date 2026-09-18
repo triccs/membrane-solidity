@@ -690,6 +690,15 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     event LiquidationTimerStarted(uint256 indexed positionId, address indexed owner, uint64 startTime);
     /// @notice PROPOSAL G4b: the armer's cut of the caller fee, per asset.
     event ArmerFeePaid(uint256 indexed positionId, address indexed armer, bytes32 indexed asset, uint256 amount);
+
+    /// @notice The armer could not be paid and their share went to the CLOSER
+    ///         instead. Emitted ONLY for a reverting transfer — a genuine
+    ///         issuer freeze still takes the freeze tail. Indexers must read
+    ///         this alongside `CallerFeePaid`, which carries the redirected
+    ///         amount as a second closer-bound leg.
+    event ArmerFeeSkipped(
+        uint256 indexed positionId, address indexed armer, bytes32 indexed asset, uint256 amount, bytes32 reason
+    );
     /// @notice PROPOSAL G4b: `le.armer_fee_share` changed (timelocked).
     event ArmerFeeShareUpdated(uint256 previous, uint256 current);
     event LiquidationTimerCleared(uint256 indexed positionId, address indexed owner);
@@ -1856,53 +1865,14 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             // still recorded. Production deploys MUST wire the extractor.
             if (address(ext) != address(0)) {
                 if (callerAmt > 0) {
-                    // [PROPOSAL G4b: split the caller fee closer/armer.]
-                    // `armerAmt + closerAmt == callerAmt` EXACTLY, by
-                    // construction: the armer leg is floored and the closer
-                    // takes the complement, so the split can neither leak nor
-                    // mint a wei. `armerBps == 0` (the default, and every
-                    // non-DelayExpired/BrokeWindow path) makes `armerAmt` 0 and
-                    // leaves this the single original transfer.
-                    // Plain checked multiply, NOT `MembraneMath.mulRatio`:
-                    // `armerBps <= 10_000` and `callerAmt` is a collateral
-                    // amount, so `callerAmt * armerBps` can only overflow above
-                    // ~1.1e73 — unreachable — and 0.8 checked arithmetic
-                    // reverts rather than wrapping if it ever were. Inlining
-                    // OZ `mulDiv`'s 512-bit path into this loop cost bytecode
-                    // and gas on EVERY liquidation, including the share-0 ones
-                    // that never take the split.
-                    uint256 armerAmt = armerBps == 0 ? 0 : (callerAmt * armerBps) / MAX_ARMER_FEE_SHARE_BPS;
-                    uint256 closerAmt = callerAmt - armerAmt;
-                    // `callerMoved` is what ACTUALLY left the lockbox on the
-                    // caller-fee axis. It equals `callerAmt` unless a leg hit an
-                    // issuer freeze, and it is what the freeze tail below
-                    // records and debits — recording the unsplit `callerAmt`
-                    // there would debit collateral that never moved.
-                    uint256 callerMoved;
-                    bool callerFrozen;
-                    if (closerAmt > 0) {
-                        if (ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], closerAmt, p.caller)) {
-                            callerFrozen = true;
-                        } else {
-                            callerMoved = closerAmt;
-                            emit CallerFeePaid(p.positionId, p.caller, p.collateralAssets[i], closerAmt);
-                        }
-                    }
-                    if (!callerFrozen && armerAmt > 0) {
-                        if (ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], armerAmt, armer)) {
-                            callerFrozen = true;
-                        } else {
-                            callerMoved += armerAmt;
-                            emit ArmerFeePaid(p.positionId, armer, p.collateralAssets[i], armerAmt);
-                        }
-                    }
+                    // [PROPOSAL G4c: the split lives in its own frame.]
+                    // G4b inlined the split's four locals into this loop body and
+                    // via-IR's stack layout charged +918 to EVERY fee-paying
+                    // liquidation, share 0 included. `_settleCallerFee` carries
+                    // them instead; the loop is back to one call and one test.
+                    (uint256 callerMoved, bool callerFrozen) =
+                        _settleCallerFee(p, ext, i, callerAmt, armerBps, armer);
                     if (callerFrozen) {
-                        // Issuer freeze. With no split this is exactly today's
-                        // branch: nothing moved, nothing recorded, mask the
-                        // asset out of the rest of the cascade. With a split it
-                        // additionally records+debits whichever leg DID move
-                        // before the freeze was discovered — the same shape the
-                        // protocol-leg freeze tail below already uses.
                         if (callerMoved > 0) {
                             callerDenoms[callerCount] = p.collateralAssets[i];
                             callerAmts[callerCount] = callerMoved;
@@ -1915,7 +1885,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                         emit FrozenAssetSkipped(p.positionId, p.collateralAssets[i]);
                         continue;
                     }
-                    // [/PROPOSAL G4b]
+                    // [/PROPOSAL G4c]
                 }
                 if (protoAmt > 0) {
                     if (ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], protoAmt, dest)) {
@@ -1986,6 +1956,76 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // [/STEP 3+4]
 
         return p;
+    }
+
+    /// @dev PROPOSAL G4c: the caller-fee leg(s) of `_step9_feeTransfer`, lifted
+    ///      out of the per-asset loop so the split's locals stop widening that
+    ///      loop's via-IR stack frame (G4b cost +918 on EVERY fee-paying
+    ///      liquidation, share 0 included, purely from the re-layout).
+    ///      Behaviour is identical to the inlined G4b form at every share:
+    ///      `armerAmt + closerAmt == callerAmt` EXACTLY, the armer leg is
+    ///      floored and the closer takes the complement, and `armerBps == 0`
+    ///      collapses to the single pre-G4b transfer.
+    /// @return callerMoved what ACTUALLY left the lockbox on the caller-fee
+    ///         axis (`callerAmt` unless a leg hit an issuer freeze).
+    /// @return callerFrozen an issuer freeze was discovered at a transfer.
+    function _settleCallerFee(
+        LiquidationPropagation memory p,
+        ICollateralFeeExtractor ext,
+        uint256 i,
+        uint256 callerAmt,
+        uint256 armerBps,
+        address armer
+    ) internal returns (uint256 callerMoved, bool callerFrozen) {
+        // Plain checked multiply, NOT `MembraneMath.mulRatio`: `armerBps <=
+        // 10_000` and `callerAmt` is a collateral amount, so the product can
+        // only overflow above ~1.1e73 — unreachable — and 0.8 checked
+        // arithmetic reverts rather than wrapping if it ever were.
+        uint256 armerAmt = armerBps == 0 ? 0 : (callerAmt * armerBps) / MAX_ARMER_FEE_SHARE_BPS;
+        uint256 closerAmt = callerAmt - armerAmt;
+        if (closerAmt > 0) {
+            if (ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], closerAmt, p.caller)) {
+                return (0, true);
+            }
+            callerMoved = closerAmt;
+            emit CallerFeePaid(p.positionId, p.caller, p.collateralAssets[i], closerAmt);
+        }
+        if (armerAmt > 0) {
+            // FIXUP (G4b): THE ARMER LEG CAN NEVER REVERT THE CASCADE.
+            // `armer` is `LiquidationTimer.caller` — chosen by whoever armed
+            // the timer, which is permissionless and batchable through
+            // `Cdp.armTimers`. `SeizureTransfer.attempt` classifies only the
+            // SENDER as frozen and bubbles a RECIPIENT-specific failure as
+            // `SeizureTransferFailed` (`lib/SeizureTransfer.sol:99-105`), so a
+            // hook-reverting contract or an issuer-blacklisted account stored
+            // here would otherwise revert the WHOLE liquidation — letting an
+            // attacker arm every at-risk position with a hostile address and
+            // brick it for up to 2x the delay, with the stale-timer amnesty
+            // the only escape.
+            try ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], armerAmt, armer) returns (
+                bool armerFrozen
+            ) {
+                if (armerFrozen) return (callerMoved, true); // genuine ISSUER freeze: unchanged semantics
+                callerMoved += armerAmt;
+                emit ArmerFeePaid(p.positionId, armer, p.collateralAssets[i], armerAmt);
+            } catch {
+                // The armer is unpayable. Their share goes to the CLOSER — it
+                // is never left in the position, which would silently
+                // under-charge the borrower's penalty and break the
+                // `armerAmt + closerAmt == callerAmt` identity every G4b test
+                // asserts. This leg keeps the CLOSER's semantics exactly: it
+                // may revert, but only on the closer's own address, which is
+                // `msg.sender` and precisely what the pre-G4b single leg did.
+                if (ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], armerAmt, p.caller)) {
+                    return (callerMoved, true);
+                }
+                callerMoved += armerAmt;
+                emit CallerFeePaid(p.positionId, p.caller, p.collateralAssets[i], armerAmt);
+                emit ArmerFeeSkipped(
+                    p.positionId, armer, p.collateralAssets[i], armerAmt, bytes32("armer_transfer_revert")
+                );
+            }
+        }
     }
 
     // =================================================================

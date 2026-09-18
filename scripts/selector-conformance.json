@@ -193,6 +193,9 @@
     "ILiqQueueView": [
       "LiqQueue"
     ],
+    "ILiquidationEngineArm": [
+      "LiquidationEngine"
+    ],
     "ILiquidationEngine": [
       "LiquidationEngine"
     ],

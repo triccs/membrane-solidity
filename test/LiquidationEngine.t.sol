@@ -255,11 +255,37 @@ contract MockFeeExtractor is ICollateralFeeExtractor {
         frozenDenom[asset] = frozen;
     }
 
+    /// @notice Recipients whose transfer REVERTS instead of reporting a freeze.
+    ///         Mirrors the real `SeizureTransfer.attempt`, which classifies
+    ///         only the SENDER as frozen and bubbles a RECIPIENT-specific
+    ///         failure as `SeizureTransferFailed`
+    ///         (`contracts/lib/SeizureTransfer.sol:99-105`) — the shape of a
+    ///         hook-reverting contract or an issuer-blacklisted account.
+    mapping(address => bool) public revertingRecipient;
+
+    error RecipientTransferFailed(address recipient);
+
+    function setRevertingRecipient(address who, bool bad) external {
+        revertingRecipient[who] = bad;
+    }
+
+    /// @notice Report a freeze only from the (1-indexed) Nth `pullFee` onward.
+    ///         Lets a test drive the SECOND leg of a split into the freeze tail
+    ///         while the first leg genuinely moves. 0 = disabled.
+    uint256 public freezeAfterNCalls;
+
+    function setFreezeAfterNCalls(uint256 n) external {
+        freezeAfterNCalls = n;
+    }
+
+
     function pullFee(uint256 positionId, address owner_, bytes32 asset, uint256 amount, address recipient)
         external
         returns (bool frozenSkip)
     {
         if (frozenDenom[asset]) return true;
+        if (revertingRecipient[recipient]) revert RecipientTransferFailed(recipient);
+        if (freezeAfterNCalls != 0 && calls.length >= freezeAfterNCalls) return true;
         calls.push(PullFeeCall({
             positionId: positionId,
             positionOwner: owner_,
