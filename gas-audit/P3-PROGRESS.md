@@ -75,7 +75,12 @@ the copy is faithful).
 - `testFuzz_IdenticalOpSequences`: **257 runs** x 12 ops, green.
 - `test_ReportWorstDeviation`: 40 seeds x 12 ops = **720 ops**, green. MEASURED:
   - worst `|deferred − eager|` over EVERY compared quantity: **5,872 wei**
-  - worst BIDDER shortfall (deferred below eager): **0**
+  - worst BIDDER shortfall (deferred below eager): **0** on this 40-seed
+    deterministic corpus. NOT a general property — FIXUP2's 256-run fuzz found
+    shortfall in BOTH directions once a retract lands mid-run: worst measured
+    486 wei on retractable CDT and 30 wei on collateral received-or-owed,
+    bounded by the `BIDDER_SHORTFALL_TRIPWIRE` regression gate at 5,000 wei.
+    The missing wei is stranded as escrow dust, not lost.
   - tolerance bound in force: 7.21e14 wei — the measured worst is ~1.2e11x inside it.
 - BIT-EQUAL in every run: whether an op reverts and with which error, the WAITING
   tier mask, and the ACTIVE tier mask.
@@ -318,9 +323,16 @@ draws (c1,k1),(c2,k2) compose into the aggregate:
 Every bidder's `d·(T−ΣC)/T` and `d·ΣK/T` follow. The only differences are
 wei-level: the fold floors once where the eager path floored per draw. `mulDiv`'s
 floor is superadditive (`floor(a)+floor(b) ≤ floor(a+b)`) and the eager product
-chain compounds its own flooring, so **the deferred side is never BELOW the
-eager side for a bidder**, and never above what the tier received (ΔS is itself
-floored, so `Σ_i d_i·ΔS/P = ΔS·T/P ≤ K`).
+chain compounds its own flooring, so **for a run of draws with a FIXED bid
+set** the deferred side is never below the eager side for a bidder, and never
+above what the tier received (ΔS is itself floored, so `Σ_i d_i·ΔS/P = ΔS·T/P
+≤ K`). A RETRACT in the middle of such a run breaks the fixed-bid-set premise
+(`retractBid` debits the FLOORED live principal, reseeding the two chains
+differently), so the direction is NOT a property once that happens — MEASURED
+worst case (256-run fuzz): 486 wei on retractable CDT, 30 wei on collateral
+received-or-owed, either direction, bounded by the 5,000-wei
+`BIDDER_SHORTFALL_TRIPWIRE` regression gate; the missing wei is stranded as
+escrow dust, not lost.
 
 ### Divergences that are NOT rounding (for the ruling)
 

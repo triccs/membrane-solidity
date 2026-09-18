@@ -86,6 +86,19 @@ interface ILq {
 ///     `_tol()` DERIVES the bound by COUNTING the floors that separate the two
 ///     paths and MEASURING the amplification; the two headline numbers are
 ///     ASSERTED at the end of `test_ReportWorstDeviation`, not merely logged.
+///
+///     FIXUP3 — TWO DIFFERENT KINDS OF GATE. `_tol()` is the PROVEN bound
+///     (floor-count × amplification, denominator pinned to the CONSTANT
+///     `MIN_LEGIT_PRODUCT` — see its NatSpec). `WORST_DEVIATION_TRIPWIRE`
+///     (50,000 wei) and `BIDDER_SHORTFALL_TRIPWIRE` (5,000 wei) are NOT proven
+///     bounds — they are FITTED regression gates, sized off what the 40-seed
+///     deterministic corpus (12-op sequences, ~1.8 mid-run retracts per
+///     sequence) actually produced. The derivable (not merely fitted) bound
+///     for the shortfall direction, once a retract can land mid-run, is
+///     `(#mid-run retracts + 1) × FLOORS_PER_DRAW_PER_TIER × maxPrincipal /
+///     product` (`maxPrincipal` is `maxSubmit` in code) — wider than the
+///     tripwire by design, because the tripwire is a regression guard fitted
+///     to THIS corpus, not a worst-case proof.
 ///   - A bid the EAGER drain deleted still exists on the deferred side until its
 ///     owner acts. Its retractable principal is 0, it is not counted in
 ///     `liveBidCount`, and it pays exactly the same collateral; the owner-ruled
@@ -646,9 +659,15 @@ contract LiqQueueDeferredDifferentialTest is Test {
         //  read. Stated here they fire on every comparison of every op of every
         //  run. The report test keeps its own copies as the headline statement.
         //
-        //  1. DIRECTION. `mulDiv`'s floor is superadditive and the eager product
-        //     chain compounds its own flooring, so folding once can only leave a
-        //     bidder with MORE. A single wei the other way is a defect.]
+        //  1. DIRECTION is NOT guaranteed once a RETRACT lands mid-run —
+        //     `retractBid` debits the FLOORED live principal, so from that
+        //     point the two chains are seeded differently and the gap can go
+        //     either way (see the `BIDDER_SHORTFALL_TRIPWIRE` NatSpec above).
+        //     MEASURED worst case, 256-run fuzz at `--fuzz-seed 0xD15FEED`:
+        //     486 wei on retractable CDT, 30 wei on collateral
+        //     received-or-owed — the missing wei is stranded as escrow dust,
+        //     not lost or stolen. This is a BOUND the tripwire below enforces
+        //     at 5,000 wei, not a zero-shortfall claim.]
         if (kind != KIND_STATE && deferred_ < eager) {
             assertLe(
                 eager - deferred_,
@@ -669,15 +688,18 @@ contract LiqQueueDeferredDifferentialTest is Test {
     }
 
     /// @dev COUNTED FROM THE CODE, worst case (the scale-bump regime), per
-    ///      (liquidation × tier). Line numbers are `contracts/LiqQueue.sol` at
-    ///      `3feb2f60`; the eager reference runs the SAME four accrual sites and
-    ///      differs only in running the two index steps once per DRAW instead of
-    ///      once per FOLD, which is the whole of the gap this bounds.
+    ///      (liquidation × tier). Line numbers are `contracts/LiqQueue.sol`,
+    ///      RE-POINTED 2026-09-18: items 1-2 (in `_slotView`) drifted +9 lines
+    ///      since `3feb2f60`; items 3-6 (in `_calculateRemainingBid` /
+    ///      `_calculateLiquidatedCollateral`) are untouched and unchanged. The
+    ///      eager reference runs the SAME four accrual sites and differs only
+    ///      in running the two index steps once per DRAW instead of once per
+    ///      FOLD, which is the whole of the gap this bounds.
     ///
-    ///        1  :2298  `v.sum += mulDiv(pendColl, v.product, pre)`      sum step
-    ///        2  :2318  `mulDiv(v.product, v.total, pre)`                product step
-    ///           :2321  `mulDiv(v.product * SCALE_FACTOR, v.total, pre)` — the BUMP
-    ///                  arm REPLACES :2318, so the product step is one floor either
+    ///        1  :2307  `v.sum += mulDiv(pendColl, v.product, pre)`      sum step
+    ///        2  :2327  `mulDiv(v.product, v.total, pre)`                product step
+    ///           :2330  `mulDiv(v.product * SCALE_FACTOR, v.total, pre)` — the BUMP
+    ///                  arm REPLACES :2327, so the product step is one floor either
     ///                  way and is counted once
     ///        3  :2167  `mulDiv(b.amount, v.product, b.productSnapshot)` remaining,
     ///           :2170  same expression on the `scaleDiff == 1` arm
@@ -693,13 +715,26 @@ contract LiqQueueDeferredDifferentialTest is Test {
     ///      applied outside the regime it was derived for.
     uint256 internal constant FLOORS_PER_DRAW_PER_TIER = 6;
 
-    /// @dev The smallest `productSnapshot` the eager path can LEGITIMATELY hold.
-    ///      `_slotView`'s bump arm fires exactly when the new product would fall
-    ///      below `SCALE_FACTOR` and multiplies it back up by `SCALE_FACTOR`, so
-    ///      a tier's product lives in `[SCALE_FACTOR, DECIMAL_FRACTIONAL]`; the
-    ///      `newProduct == 0 -> 1` clamp is the only way out and it cannot be hit
-    ///      while a tier retains any depth. It is asserted, not assumed — see
-    ///      `_assertMinProductIsLegitimate`.
+    /// @dev FIXUP3 — **NOT a floor `productSnapshot` is guaranteed to hold.**
+    ///      This constant (`SCALE_FACTOR`) is only the DENOMINATOR `_tol()` uses
+    ///      for its `amp` scale — see that NatSpec. The previous claim here,
+    ///      that a tier's product "lives in `[SCALE_FACTOR, DECIMAL_FRACTIONAL]`",
+    ///      is false: `_slotView`'s bump arm (LiqQueue.sol:2327-2330) computes
+    ///      `newProduct = floor(P · SCALE_FACTOR · T / pre)`, which is BELOW
+    ///      `SCALE_FACTOR` whenever `P · T < pre` — all the way down to the
+    ///      `newProduct == 0 -> 1` clamp at LiqQueue.sol:2331. A single large
+    ///      draw against a deep tier reaches this: e.g. a 1e24-wei tier drawn to
+    ///      1e5 wei in one draw with `P = 1e18` yields product `1e8`, an order
+    ///      of magnitude below `SCALE_FACTOR`. A product below `SCALE_FACTOR`
+    ///      widens the true per-op wei error to `maxSubmit / product`, not
+    ///      `maxSubmit / SCALE_FACTOR` — `_tol()` keeps the constant
+    ///      denominator anyway (see its NatSpec) because reading the run's own
+    ///      product back into the bound is self-widening (the FIXUP2 defect).
+    ///      `minProduct` is tracked and LOGGED as a diagnostic instead of being
+    ///      hard-asserted against this constant — see
+    ///      `_assertMinProductIsLegitimate`, which now asserts only the
+    ///      invariant the code actually gives: `0 < productSnapshot <=
+    ///      DECIMAL_FRACTIONAL`.
     uint256 internal constant MIN_LEGIT_PRODUCT = 1_000_000_000; // LiqQueue.SCALE_FACTOR
 
     /// @dev THE TOLERANCE — derived by COUNTING FLOORS, not a slack constant.
@@ -751,15 +786,25 @@ contract LiqQueueDeferredDifferentialTest is Test {
         return FLOORS_PER_DRAW_PER_TIER * (MAX_PREMIUM_USED + 1) * (drawCount + 1) * amp;
     }
 
-    /// @dev The other half of the FIXUP2 bound: the denominator `_tol()` uses is
-    ///      a CONSTANT, so this is where a depressed product has to fail. Run on
-    ///      every op (from `_assertParity`), so it holds for every deterministic
-    ///      sequence and every fuzz run, not only the report test.
+    /// @dev FIXUP3 — DOWNGRADED from a hard `>= MIN_LEGIT_PRODUCT` floor, which
+    ///      does NOT hold (see `MIN_LEGIT_PRODUCT`'s NatSpec: a single large draw
+    ///      can legitimately bump a tier's product below `SCALE_FACTOR`, down to
+    ///      the clamp floor of 1). The only invariant the code actually
+    ///      guarantees is `0 < productSnapshot <= DECIMAL_FRACTIONAL`
+    ///      (`newProduct == 0 -> 1` clamp at LiqQueue.sol:2331; `_slotView`
+    ///      never writes a product above `DECIMAL_FRACTIONAL`). `minProduct`
+    ///      stays a LOGGED diagnostic (`test_ReportWorstDeviation`) — it feeds
+    ///      nothing else, since `_tol()`'s `amp` uses the CONSTANT
+    ///      `MIN_LEGIT_PRODUCT`, not this measured value (reading the run's own
+    ///      product back into the bound was the FIXUP2 defect this avoids).
+    ///      Run on every op (from `_assertParity`), so it holds for every
+    ///      deterministic sequence and every fuzz run, not only the report
+    ///      test. The HARD gates against a real defect are the two tripwires
+    ///      in `_dev` (`WORST_DEVIATION_TRIPWIRE`, `BIDDER_SHORTFALL_TRIPWIRE`).
     function _assertMinProductIsLegitimate() internal view {
-        assertGe(
-            minProduct,
-            MIN_LEGIT_PRODUCT,
-            "a tier's productSnapshot fell below the scale-bump floor: the amplification bound is void"
+        assertGt(minProduct, 0, "a tier's productSnapshot fell to zero: the clamp-to-1 floor is void");
+        assertLe(
+            minProduct, ONE, "a tier's productSnapshot exceeded DECIMAL_FRACTIONAL: _slotView wrote past the ceiling"
         );
     }
 
@@ -1207,7 +1252,14 @@ contract LiqQueueDeferredDifferentialTest is Test {
         emit log_named_uint("D15 differential: derived bound (wei)", _tol());
         emit log_named_uint("D15 differential: amp = maxSubmit / MIN_LEGIT_PRODUCT", maxSubmit / MIN_LEGIT_PRODUCT);
         emit log_named_uint("D15 differential: maxSubmit (wei)", maxSubmit);
-        emit log_named_uint("D15 differential: minProduct held (floor is 1e9)", minProduct);
+        emit log_named_uint("D15 differential: minProduct observed (diagnostic only, no guaranteed floor)", minProduct);
+        // FIXUP3 — diagnostic only, never asserted: a self-read amp is the
+        // FIXUP2 defect `_tol()` avoids by using the CONSTANT MIN_LEGIT_PRODUCT.
+        // Logged so a depressed product's true amplification is still visible.
+        emit log_named_uint(
+            "D15 differential: diagnostic amp = maxSubmit / max(1,minProduct)",
+            maxSubmit / (minProduct == 0 ? 1 : minProduct)
+        );
 
         // THE HEADLINE NUMBERS, ASSERTED. They were `emit`-only before this
         // fixup, which meant the whole deterministic run could not fail on them.

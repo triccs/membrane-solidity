@@ -1770,10 +1770,18 @@ contract LiqQueueTest is Test {
         assertLe(gAfterFold, gNoFold + 100, "a fold must not make the NEXT DRAW more expensive");
         // ...and the fold must not have made it absurdly cheaper either: the two
         // draws do the same work. MEASURED 2026-09-18: the folded tier is 2,410
-        // CHEAPER, all of it structural — with `pending == 0` its `_slotView`
-        // takes the clean early return instead of re-deriving sum and product,
-        // and `_recordDraw` skips the split-fold guard's `mulDiv`. Neither is an
-        // SSTORE-class difference, which is what this test is about.
+        // CHEAPER, all of it structural — but NOT from `_slotView`'s early
+        // return (`_slotView` is not on the liquidation path: `liquidate`
+        // reaches it only via `_foldPending`, which only runs through
+        // waiting-bid PROMOTION). The saving is `_recordDraw`'s split-fold
+        // guard: with no pending left after the fold, it skips a cold
+        // `productSnapshot` SLOAD (~2,100 gas) and the `mulDiv` that would
+        // otherwise check it (~300 gas). Neither is an SSTORE-class
+        // difference, which is what this test is about.
+        // CI: this test self-SKIPs without `--isolate` (see the NatSpec
+        // above) and no workflow in .github/workflows/ passes that flag today
+        // — it always shows as skipped in CI, not as a passing regression
+        // check, until a dedicated `--isolate` job runs it.
         assertLe(gNoFold, gAfterFold + 3_000, "the two draws must be doing the same work");
         assertGt(gAfterFold, 100_000, "the measured call must actually be a liquidation");
     }
@@ -1785,8 +1793,10 @@ contract LiqQueueTest is Test {
     /// Four dead records at indices 0..3, all ALICE's. Claiming [a, d] pops `a`
     /// at index 0, which swap-pops the TAIL — `d` — into index 0. The loop's
     /// next iteration must re-read `bidIndex` from storage to find it. If it
-    /// used a stale index it would pay out of `b`'s record (double-paying one
-    /// bidder and stranding another), which no single-id test can catch.
+    /// used a stale index (still 3, `d`'s pre-pop slot) it would read past the
+    /// array's new length and PANIC 0x32 (array out-of-bounds) instead of
+    /// claiming `d` — a crash, not a silent double-pay — which no single-id
+    /// test can catch.
     function test_LiqQueue_D15_Compaction_MultiIdClaim_TailIsALaterTarget() public {
         _addQueue();
         // Distinct principals so a crossed index reads a DIFFERENT number.

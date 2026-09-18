@@ -1307,11 +1307,17 @@ Algorithm:
      fixed sequential draws compose into their aggregate — `S + ΣK·P/T`,
      `P·(T−ΣC)/T`, `T−ΣC` — and the differences are wei-level only (the fold
      floors once where the eager path floored per draw; `mulDiv`'s floor is
-     superadditive, so the deferred side is never below the eager side for a
-     bidder and never above what the tier received). `_recordDraw` carries a
-     guard that forces a settle whenever an aggregated fold would cross a
-     `SCALE_FACTOR` bump, so scale bumps land on exactly the draw the eager
-     chain bumped on.
+     superadditive, so for a run with a FIXED bid set the deferred side is
+     never below the eager side for a bidder and never above what the tier
+     received). A RETRACT mid-run breaks the fixed-bid-set premise (it debits
+     the FLOORED live principal), so the direction is a MEASURED BOUND, not a
+     guarantee, once that happens: worst case 486 wei on retractable CDT / 30
+     wei on collateral received-or-owed, either direction, gated by a
+     5,000-wei regression tripwire (`BIDDER_SHORTFALL_TRIPWIRE` in
+     `test/LiqQueueDeferredDifferential.t.sol`); the missing wei is stranded
+     as escrow dust, not lost. `_recordDraw` carries a guard that forces a
+     settle whenever an aggregated fold would cross a `SCALE_FACTOR` bump, so
+     scale bumps land on exactly the draw the eager chain bumped on.
 
      **PORT-ONLY divergence pending the ruling:** the Rust reference
      (`bid.rs:591-684` `execute_pool_liquidation`, `bid.rs:687-752`

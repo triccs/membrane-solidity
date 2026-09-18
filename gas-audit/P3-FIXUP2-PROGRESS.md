@@ -93,11 +93,19 @@ forge test --match-path test/LiqQueue.t.sol --match-test DrawAfterFold \
 **Per-era cost of the fold, made visible: +17,088 gas** (146,805 − 129,717).
 
 Against the unfolded control the threshold reset is **2,410 CHEAPER**, all of it
-structural: with `pending == 0` the tier's `_slotView` takes the clean early
-return instead of re-deriving sum and product, and `_recordDraw` skips the
-split-fold guard's `mulDiv`. Neither is an SSTORE-class difference. The
-assertions are `gAfterFold <= gNoFold + 100` (the regression guard) and
-`gNoFold <= gAfterFold + 3,000` (the two draws must be doing the same work).
+structural — but NOT from `_slotView`'s early return: `_slotView` is not on the
+liquidation path, `liquidate` reaches it only via `_foldPending`, which only
+runs through waiting-bid PROMOTION. The saving is `_recordDraw`'s split-fold
+guard: with no pending left after the fold, it skips a cold `productSnapshot`
+SLOAD (~2,100 gas) and the `mulDiv` that would otherwise check it (~300 gas).
+Neither is an SSTORE-class difference. The assertions are `gAfterFold <=
+gNoFold + 100` (the regression guard) and `gNoFold <= gAfterFold + 3,000` (the
+two draws must be doing the same work).
+
+**CI NOTE:** this test self-`vm.skip`s without `--isolate` (see above), and no
+workflow under `.github/workflows/` passes `--isolate` today — CI must run it
+under a dedicated `--isolate` invocation or it only ever shows `1 skipped`
+there, never a real pass of this regression check.
 
 **NEGATIVE CONTROL** — zero-at-fold restored, nothing else changed:
 
@@ -157,6 +165,18 @@ SEPARATELY — `_assertMinProductIsLegitimate`, called from `_assertParity`, i.e
 on every op of every sequence and every fuzz run — so a depressed product FAILS
 instead of widening. `maxSubmit` stays measured: it is the harness's own input,
 not contract-derived, so a defect cannot move it.
+
+**FIXUP3 CORRECTION (2026-09-18): the paragraph above is WRONG.**
+`SCALE_FACTOR` is NOT a guaranteed floor — the bump arm's own output,
+`floor(P · SCALE_FACTOR · T / pre)`, is itself below `SCALE_FACTOR` whenever
+`P · T < pre` (a single large draw against a deep tier reaches this; worked
+example in `MIN_LEGIT_PRODUCT`'s NatSpec in the differential).
+`_assertMinProductIsLegitimate` no longer hard-asserts `minProduct >=
+MIN_LEGIT_PRODUCT`; it asserts the invariant the
+code actually gives (`0 < productSnapshot <= DECIMAL_FRACTIONAL`) and keeps
+`minProduct` as a LOGGED diagnostic. `_tol()`'s `amp` still uses the CONSTANT
+`MIN_LEGIT_PRODUCT` as its denominator — that choice was never wrong, only its
+justification here was.
 
 MEASURED, 40-seed corpus (`test_ReportWorstDeviation`):
 
