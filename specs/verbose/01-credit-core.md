@@ -183,6 +183,7 @@ BORROWING position is always custody-isolated. Consumed only by
 | `auctionContract` | `address` | `address(0)` | Cdp.sol:244. Auctioneer; only `handleAuctionShortfall` caller. |
 | `oracle` | `IOracleMin` | constructor | Cdp.sol:252. Trusted price feed. |
 | `assetToken` | `mapping(bytes32 ⇒ IERC20)` | empty | Cdp.sol:259. Per-denom ERC20. |
+| `denomOfToken` | `mapping(address ⇒ bytes32)` | empty | Cdp.sol:473 (2026-09-17). Reverse of `assetToken`, written only by `setAssetToken`: `assetToken[d]==t ⟺ denomOfToken[t]==d` for every wired pair — the injectivity guard behind `TokenAlreadyWired`. |
 | `ratesConfig` | `CdpInternal.RatesConfig` | constructor | Cdp.sol:263. Rate engine config: `baseInterestRate`, `maxAdaptiveRate`, `minAdaptiveRate`, `adjustmentSpeed`. (`cpcMultiplier` / `cpcMarginOfError` removed 2026-07-21; `acquisitionBumpRate` removed 2026-07-21 — HP-22.) |
 | `avoidanceRateSource` | `address` | `address(0)` | Cdp.sol. SET-ONCE seam feeding the adaptive-rate destination (avoidance rate, HP-35). Unwired ⇒ destination falls back to `baseInterestRate`. |
 | `currentAdaptiveRate` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:275. Live per-asset adaptive rate, written by `_refreshAdaptiveRate`. |
@@ -811,7 +812,15 @@ Constraints: `onlyOwner` — **EXCEPT `setAssetToken`** (`Cdp.sol:959`),
 which is PORT-ONLY autonomous adapter-wiring (AAW-R3): auth is *owner OR the
 wired `ltvDisco` identity* (`else revert NotOwner`), and it is now **create-once**
 — a second write for a denom reverts `AssetTokenAlreadyWired(denom)`
-(`Cdp.sol:717`), losing the prior overwrite-ability. It reuses the existing
+(`Cdp.sol:717`), losing the prior overwrite-ability. Since 2026-09-17 it is
+additionally **INJECTIVE**: `setAssetToken` checks the reverse map
+`denomOfToken[token]` (`Cdp.sol:473`) and reverts
+`TokenAlreadyWired(token, existingDenom)` (`Cdp.sol:797`) if the ERC20 is
+already wired under a different denom, writing `denomOfToken[token] = denom`
+(`Cdp.sol:1060-1062`) on success — so `assetToken[d] == t ⟺ denomOfToken[t]
+== d` holds for every wired pair, and no token can be double-listed (e.g.
+once under an owner string denom and again under BA-7's autonomous
+address-cast alias; see `specs/AUTONOMOUS_COLLATERAL.md` §12.1). It reuses the existing
 `ltvDisco` field (§1.1) as the non-owner authoriser; the disco calls it as one
 leg of the STEP BA-7 self-wire (see `specs/AUTONOMOUS_COLLATERAL.md` §12 and
 `specs/verbose/02-tranche-disco-revenue.md`). The event now always emits
@@ -1654,6 +1663,7 @@ clone recycling".
 | `inv_venue_recall_credit_minted_lockstep` (Stream 4 / DV-3) | After every successful `applyVenueRecall(p, v, a)`: outstanding decremented by exactly `min(a, debtPre(p))` (via `Debt.decreaseOutstanding`) AND the matching CDT burn either succeeds OR the residual sits on the CDP awaiting admin sweep — supply never inflates. | `applyVenueRecall` retires via `_retireDebt` and burns from its own balance | structural | revert / log |
 | `inv_venue_recall_no_double_retire` (T3) | On a venue-recall + PARTIAL liquidation, the recalled principal is retired EXACTLY ONCE: the engine's `debtRepaid` (which includes the recall) is netted by `_recalledDebtThisLiq` before `_applyPartialLiquidation` drains/retires, so `cdt_minted` falls by `recall + cascade`, never `2·recall + cascade`. | `liquidate` resets the accumulator; `applyVenueRecall` accumulates the engine's `applied`; the partial branch subtracts it. Regression: `test_F1_VenueRecall_PartialLiq_RetiresRecallOnce` (fail-on-bug verified). | structural | revert |
 | `inv_venue_global_ban_monotone` (Stream 4 / DV-2) | `globalVenueBannedUntil[v]` is only written by `markVenueLiquidationFailed` to `block.timestamp + VENUE_BAN_DURATION`; the value only goes up before the natural-time expiry. | only-engine modifier on the sole mutator | cheap | log |
+| `inv_asset_token_denom_injective` (2026-09-17) | `forall d1, d2, t: assetToken[d1] == t ∧ assetToken[d2] == t ⟹ d1 == d2` — equivalently `assetToken[d] == t ⟺ denomOfToken[t] == d` for every wired pair | `setAssetToken` reads `denomOfToken[token]` before writing either map and reverts `TokenAlreadyWired(token, existingDenom)` if non-zero, so no wiring transaction can ever create a second denom for an already-wired token | structural | revert |
 
 #### 4.A.2 `Debt` (DebtInvariants.sol)
 

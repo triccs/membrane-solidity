@@ -426,11 +426,14 @@ contract FrontendLens {
     /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded
     ///         from parity audits.
     ///
-    ///         NO on-chain reverse (address→denom) mapping exists — the CDP
-    ///         stores only the forward `assetToken` map. This view reconstructs
-    ///         the reverse by scanning `Collateral.assetList()` and matching
-    ///         each denom's `Cdp.assetToken`. O(N) over the bounded asset set;
-    ///         returns the FIRST match (denom→token is expected 1:1). A
+    ///         Since 2026-09-17 the CDP keeps its own reverse map
+    ///         (`Cdp.denomOfToken`, enforced injective by `setAssetToken`);
+    ///         this view predates it and is kept for ABI stability. It
+    ///         reconstructs the reverse by scanning `Collateral.assetList()`
+    ///         and matching each denom's `Cdp.assetToken`. O(N) over the
+    ///         bounded asset set; the first match is the ONLY match (denom→
+    ///         token is 1:1 by the guard) and equals `cdp.denomOfToken(token)`
+    ///         whenever that denom is registered on Collateral. A
     ///         `token == address(0)` query returns `bytes32(0)` without a scan
     ///         since unregistered denoms would spuriously match.
     function denomOf(address token) external view returns (bytes32) {

@@ -465,6 +465,13 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         and `closePosition` use this to move actual tokens.
     mapping(bytes32 => IERC20) public assetToken;
 
+    /// @notice Reverse of {assetToken}: the ONE denom an ERC20 is wired under
+    ///         (`bytes32(0)` = not wired). Written only by `setAssetToken`,
+    ///         which rejects a token that already has a denom, so
+    ///         `assetToken[d] == t  ⟺  denomOfToken[t] == d` for every wired
+    ///         pair — the injectivity guard behind `TokenAlreadyWired`.
+    mapping(address => bytes32) public denomOfToken;
+
     /// @notice Native ERC20 decimals per denom, captured in `setAssetToken`
     ///         (default 18 when the token doesn't answer `decimals()`).
     ///         `0` = never captured ⇒ treated as 18 (identity normalization),
@@ -781,6 +788,13 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         (create-once — the autonomous self-wire keys on the token-address
     ///         trust anchor, so first-wire-wins is safe). AAW-R3.
     error AssetTokenAlreadyWired(bytes32 denom);
+    /// @notice `setAssetToken` called with an ERC20 already wired under
+    ///         `existingDenom`. denom→token is INJECTIVE: one physical token,
+    ///         one denom — otherwise a second listing (e.g. the autonomous
+    ///         address-cast alias of an owner-labelled token) splits the
+    ///         supply cap, custody isolation, LTV and delay window across two
+    ///         keys the caller picks between per action.
+    error TokenAlreadyWired(address token, bytes32 existingDenom);
     /// @notice `setVotedSupplyCap` called by a non-`supplyCapVoter` (HP-41).
     error NotSupplyCapVoter(address caller);
     /// @notice A cap write exceeded the overflow-sanity bound (HP-41 (c)). Not
@@ -1035,10 +1049,20 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         not cross-organ wiring (Stream 1 territory).
     /// @dev AUTH: owner OR the wired LtvDisco identity (autonomous STEP BA-7
     ///      self-wire, AAW-R3). CREATE-ONCE: a denom's ERC20 is wired exactly
-    ///      once — re-wire reverts `AssetTokenAlreadyWired`.
+    ///      once — re-wire reverts `AssetTokenAlreadyWired`. INJECTIVE: an
+    ///      ERC20 is wired under exactly one denom — a second denom for the
+    ///      same token reverts `TokenAlreadyWired` (this is the chokepoint
+    ///      BA-7 hits first, with no try/catch, so an alias bootstrap of an
+    ///      owner-listed token aborts atomically before LiqQueue/engine).
     function setAssetToken(bytes32 denom, address token) external {
         if (msg.sender != owner && msg.sender != address(ltvDisco)) revert NotOwner();
         if (address(assetToken[denom]) != address(0)) revert AssetTokenAlreadyWired(denom);
+        // A zero token never wired anything, and must not claim the reverse
+        // map's `address(0)` key against every later zero-token call.
+        if (token == address(0)) revert ZeroAddress();
+        bytes32 existing = denomOfToken[token];
+        if (existing != bytes32(0)) revert TokenAlreadyWired(token, existing);
+        denomOfToken[token] = denom;
         assetToken[denom] = IERC20(token);
         // Capture native decimals for supply-cap unit normalization (mirrors
         // LtvDisco STEP BA-1). Try/catch: `decimals()` is OPTIONAL in ERC20;

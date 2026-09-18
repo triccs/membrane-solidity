@@ -984,7 +984,13 @@ round-trip through `bytes32(uint256(uint160(token)))`, so they **skip** BA-7 and
 stay owner-launch-wired — the round-trip gate (`LtvDisco.sol:3286`) is what
 separates the two populations. The self-wire uses NO `try/catch`: any organ
 revert — e.g. a create-once collision with a denom the owner already
-launch-wired — aborts the WHOLE bootstrap atomically (memo R5). `addQueue` is
+launch-wired — aborts the WHOLE bootstrap atomically (memo R5). Since
+2026-09-17, `Cdp.setAssetToken` is also INJECTIVE over the token address
+(`denomOfToken`, `Cdp.sol:473`): if `token` is already wired under a
+*different* denom, BA-7's `Cdp.setAssetToken(denom, token)` leg reverts
+`TokenAlreadyWired(token, existingDenom)` (`Cdp.sol:797`) and aborts the whole
+bootstrap the same way, so an owner-listed token can never additionally
+acquire BA-7's autonomous address-cast alias. `addQueue` is
 called with the launch-default band `LQ_DEFAULT_MAX_PREMIUM = 30` /
 `LQ_DEFAULT_BID_THRESHOLD = 1e24` (`LtvDisco.sol:2285-2286`), matching every
 genesis collateral's `DeployFullSystem.s.sol` configuration.

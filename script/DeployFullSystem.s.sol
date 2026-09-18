@@ -253,6 +253,18 @@ contract DeployFullSystem is Script {
 
     uint256 internal constant LAUNCH_THRESHOLD_TO_DELAY = 4e16; // uniform 4%/8h window
 
+    // ── LAUNCH-LISTING REGISTRY (asset-token injectivity) ────────────────────
+    // Every (denom, ERC20) pair this script ACTUALLY listed in the CDP, pushed
+    // at each `setAssetToken` site via `_recordListing`. Script STORAGE, not a
+    // `Sys` field: `Sys` travels as `memory` and a memory array cannot grow.
+    // Recording at the call site (not from the constant table) is what keeps a
+    // SKIPPED launch asset out of the registry — `_onboardLaunchAsset`
+    // early-returns on `token == 0 || supplyCap == 0`, and syrupUSDC ships with
+    // a 0 cap today. Consumed by the "asset-token injectivity" leg of
+    // `_assertConformance`.
+    bytes32[] internal launchDenoms;
+    address[] internal launchTokens;
+
     // Addresses captured during run() for the conformance gate + logging.
     struct Sys {
         MembraneToken cdt;
@@ -635,6 +647,7 @@ contract DeployFullSystem is Script {
         );
         s.cdp.registerSupplyCap(WETH, type(uint128).max);
         s.cdp.setAssetToken(WETH, address(s.wethToken));
+        _recordListing(WETH, address(s.wethToken));
         s.cdp.setSellWallRouter(address(s.sellWall));
         // D7 (2026-08-15): register the oracle key the credit-price ladder
         // reads. `Cdp.ConstructorParams` has NO cdtDenom field and
@@ -1021,8 +1034,21 @@ contract DeployFullSystem is Script {
         s.collateral.addAssetAtInstantiate(p);
         s.cdp.registerSupplyCap(denom, supplyCap);
         s.cdp.setAssetToken(denom, token);
+        _recordListing(denom, token);
         s.liqQueue.addQueue(denom, LQ_MAX_PREMIUM, LQ_BID_THRESHOLD, IERC20(token));
         s.engine.setCollateralToken(denom, IERC20(token));
+    }
+
+    /// @notice Record one CDP asset listing for the injectivity conformance leg.
+    /// @dev    Called IMMEDIATELY AFTER each `s.cdp.setAssetToken(...)`, never
+    ///         before: a listing that reverts (`AssetTokenAlreadyWired` /
+    ///         `TokenAlreadyWired`) aborts the script, and a listing that was
+    ///         never attempted (skipped launch asset) must not be recorded, or
+    ///         the conformance leg would assert against a denom the CDP has
+    ///         never heard of.
+    function _recordListing(bytes32 denom, address token) internal {
+        launchDenoms.push(denom);
+        launchTokens.push(token);
     }
 
     function _wireLiquidationBackstop(Sys memory s) internal {
@@ -1365,6 +1391,45 @@ contract DeployFullSystem is Script {
             s.disco.assetLtvSupplyFloor(WETH) != 0,
             "DEPLOY: disco WETH supply floor unset -- dust deposit could peg WETH to 90% LTV"
         );
+
+        // Asset-token injectivity. In the CDP, denom -> ERC20 must be a
+        // BIJECTION over the listed set: one physical token, one denom. (LiqQueue
+        // and the engine stay denom-keyed only; they are protected because BA-7
+        // hits the CDP first and reverts the whole bootstrap.) The defect this closes is
+        // an owner string label (bytes32("sUSDS")) and the autonomous
+        // address-cast alias bytes32(uint160(token)) both live for one ERC20 —
+        // supply cap, custody isolation, LTV and delay window then split across
+        // two keys the caller picks between per action, with no revert anywhere.
+        // `Cdp.setAssetToken` now reverts `TokenAlreadyWired`; this leg is the
+        // DEPLOY-side proof that the launch basket left the script bijective.
+        // The registry is filled at the listing sites, so an empty one means a
+        // `_recordListing` call was dropped and the whole leg went vacuous.
+        require(launchDenoms.length != 0, "DEPLOY: launch-listing registry empty");
+        require(launchDenoms.length == launchTokens.length, "DEPLOY: launch-listing registry desync");
+        for (uint256 i; i < launchDenoms.length; ++i) {
+            bytes32 listedDenom = launchDenoms[i];
+            address listedToken = launchTokens[i];
+            // Reverse map names THIS denom -- a second listing would have
+            // overwritten nothing, so a mismatch means the token is keyed
+            // elsewhere and this denom's funds move under a foreign key.
+            require(s.cdp.denomOfToken(listedToken) == listedDenom, "DEPLOY: cdp.denomOfToken injective");
+            // Forward map round-trips back to THIS token (catches a denom whose
+            // ERC20 was never wired, which fails open on deposit/withdraw).
+            require(address(s.cdp.assetToken(listedDenom)) == listedToken, "DEPLOY: cdp.assetToken round-trip");
+            // The autonomous BA-7 alias must not be a SECOND live listing for
+            // the same ERC20 -- unless the alias IS the denom, i.e. the asset
+            // was onboarded autonomously and has no owner label at all.
+            bytes32 castAlias = bytes32(uint256(uint160(listedToken)));
+            require(
+                castAlias == listedDenom || address(s.cdp.assetToken(castAlias)) == address(0),
+                "DEPLOY: cdp address-cast alias unwired"
+            );
+            // Pairwise distinct: a duplicated ERC20 makes the reverse-map check
+            // pass for whichever entry won and silently mis-key every other one.
+            for (uint256 j = i + 1; j < launchTokens.length; ++j) {
+                require(launchTokens[j] != listedToken, "DEPLOY: launch tokens pairwise distinct");
+            }
+        }
 
         // Interest-revenue pull chain (RDP-15 fix): RevDist resolves Debt
         // through the CDP, and Debt mints revenue only to the RevDist.
