@@ -1241,6 +1241,31 @@ pending collateral. Rejects partial retract leaving residue
 `0 < r < config.minimumBid` (LQ-D-04). On full retract, removes
 bid via swap-and-pop and clears `bidIndex` entry.
 
+**PROPOSAL D15 — dead records and LAZY COMPACTION (owner ruling
+2026-09-17: "Do the lazy compaction on claim/retract").** A deferred
+drain no longer walks the tier, so the record of a fully-consumed bid
+SURVIVES the liquidation as a dead old-epoch entry (`epochSnapshot`
+behind `slot.currentEpoch`). Retracting such a record:
+
+- folds the tier, then `_accrueBid` pays out its
+  `pendingLiquidatedCollateral` IN FULL and sets `b.amount = 0`;
+- therefore returns `retracted == 0` and moves NO CDT — where the eager
+  path reverted `BidNotFound(bidId)`. RULED: returning 0 rather than
+  reverting, because compaction is now the point of the call (a revert
+  would strand the record in `bids[]` forever) and because
+  `BidNotFound` is a false statement about a record that demonstrably
+  exists. Nothing is lost: the collateral is paid in the same call;
+- swap-pops the record and deletes its `bidIndex` entry, re-keying the
+  moved tail, WITHOUT decrementing `slot.liveBids` (`_recordDraw`
+  already counted a retired record out of the live set at drain time);
+- leaves live records untouched — the same compaction runs in
+  `claimLiquidations`, so after a drain cycle in which every owner
+  settles, `bids.length == liveBids` again. That restores the bounded-
+  array property REMEDIATION M1-LQ-1 gave, which D15's first cut traded
+  away. Tests: `test_LiqQueue_D15_Compaction_*` and
+  `test_LiqQueue_DrainCyclesDoNotAccumulateStaleBids` in
+  `test/LiqQueue.t.sol`.
+
 #### 2.D.5 `liquidate(bytes32 asset, uint256 maxAmount, uint256 sentAmount, address /* owner_ */) → (amountSold, amountReceived)`
 
 (LiqQueue.sol:577-693.) `nonReentrant`. Auth: `msg.sender ==

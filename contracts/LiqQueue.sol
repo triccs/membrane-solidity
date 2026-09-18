@@ -1405,7 +1405,21 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         // [PROPOSAL D15: is this record still a MEMBER of the tier's live set?
         //  A record a deferred drain left behind sits at an older epoch — the
         //  eager path had already popped it, so it must not be counted out of
-        //  `liveBids` twice. Read BEFORE `_accrueBid` rolls the snapshot forward.]
+        //  `liveBids` twice. Read BEFORE `_accrueBid` rolls the snapshot forward.
+        //
+        //  LAZY COMPACTION (owner ruling 2026-09-17: "Do the lazy compaction on
+        //  claim/retract") is ALREADY the behaviour of this function and is kept
+        //  deliberately, not by accident: for a dead record `_accrueBid` pays out
+        //  its collateral (STEP 1) and sets `b.amount = 0`, so STEP 2 computes
+        //  `retracted == 0`, STEP 3's residue is 0, and STEP 4 reaches
+        //  `b.amount == 0` and swap-pops it through `_removeBid` WITHOUT
+        //  decrementing `liveBids` (`liveMember` is false). RULED: it returns
+        //  `0` rather than reverting — the D15-disclosed behaviour. Reverting
+        //  would be WORSE now that compaction is the point of the call: a
+        //  revert leaves the dead record in `bids[]` forever and gives the
+        //  owner no way to reclaim the storage, and `BidNotFound` (what the
+        //  eager path raised) is a lie about a record that demonstrably exists.
+        //  The collateral pay-out is what makes the 0 honest: nothing is lost.]
         bool liveMember = !loc.waiting && b.epochSnapshot == s.currentEpoch;
         // [/D15]
 
@@ -1718,13 +1732,20 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     /// @notice qnt:533-550 — Claim accrued liquidation collateral across
     ///         the caller's bids in `asset`.
     /// @param  asset    collateral asset whose queue holds the bids.
-    /// @param  bidIds   list of bid ids to settle. May be empty if the
-    ///                  caller's only outstanding pay-out is the aggregate
-    ///                  `claimableCollateral[asset][msg.sender]` populated
-    ///                  by `_drainSlot` (REMEDIATION M1-LQ-1). Non-empty
-    ///                  ids MUST be strictly increasing (Finding #5) —
-    ///                  eliminates duplicate-id griefing and bounds
-    ///                  iteration linearly.
+    /// @param  bidIds   list of bid ids to settle. Non-empty ids MUST be
+    ///                  strictly increasing (Finding #5) — eliminates
+    ///                  duplicate-id griefing and bounds iteration linearly.
+    ///                  PROPOSAL D15: an EMPTY list now only works for a caller
+    ///                  with a non-zero HP-50 leg aggregate. The `_drainSlot`
+    ///                  aggregate it used to serve is write-never (a drain no
+    ///                  longer walks the tier), so a drained escrowed bidder
+    ///                  must pass their bid ids — which still resolve, because
+    ///                  the record survives the drain. An empty call with
+    ///                  nothing to pay reverts `ZeroAmount` as before.
+    /// @dev    PROPOSAL D15 — LAZY COMPACTION (owner ruling): claiming a record
+    ///         a drain retired pays its collateral and swap-pops it, so a
+    ///         drain cycle in which every owner claims leaves `bids.length`
+    ///         back at `liveBids`.
     /// @return total    collateral sent to the caller (sum of per-bid
     ///                  pending + drained aggregate).
     function claimLiquidations(bytes32 asset, uint256[] calldata bidIds)
@@ -1791,7 +1812,30 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
             _foldPending(asset, loc.premium, s);
             _accrueBid(b, asset, loc.premium, s);
             uint256 owed = b.pendingLiquidatedCollateral;
-            if (owed > 0) {
+            // [PROPOSAL D15 — LAZY COMPACTION. Owner ruling 2026-09-17: "Do the
+            //  lazy compaction on claim/retract."
+            //  The fold above advanced the tier's epoch past every record a
+            //  deferred drain retired, and `_accrueBid` deliberately does NOT
+            //  roll a retired record's `epochSnapshot` forward — so an epoch
+            //  mismatch HERE is exactly "this record was fully consumed by a
+            //  drain". `_accrueBid` has just credited the last collateral it
+            //  will ever be owed (it also set `b.amount = 0`, so every later
+            //  accrual on it returns 0 regardless of its stale snapshots), and
+            //  this call pays that collateral out below. The record therefore
+            //  carries no value and is swap-popped, which is what keeps
+            //  `bids.length` bounded by the live set across drain cycles.
+            //  `liveBids` is NOT touched: `_recordDraw` already counted a
+            //  retired record out of the live set at the moment of the drain,
+            //  and decrementing again would underflow.
+            //  `_removeBid` re-keys the moved tail in `bidIndex`; every later
+            //  iteration of this loop re-reads `bidIndex` from storage, so it
+            //  sees the fixed-up index.]
+            if (b.epochSnapshot != s.currentEpoch) {
+                // No `pendingLiquidatedCollateral = 0` write: the pop frees the
+                // record's storage, so zeroing it first is a wasted SSTORE.
+                total += owed;
+                _removeBid(asset, bidId, false, loc.premium, idx);
+            } else if (owed > 0) {
                 b.pendingLiquidatedCollateral = 0;
                 total += owed;
             }

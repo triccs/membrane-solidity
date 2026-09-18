@@ -1231,7 +1231,12 @@ contract LiqQueueTest is Test {
         uint256 paid = q.claimLiquidations(ATOM, _u1(id));
         assertEq(paid, 1e18);
         assertEq(coll.balanceOf(ALICE) - balBefore, 1e18);
-        assertEq(q.pendingCollateral(ATOM, id), 0, "bid's pending is zeroed by the claim");
+        // PROPOSAL D15 + LAZY COMPACTION: the drained record is POPPED by the
+        // claim, so this reads 0 through `pendingCollateral`'s `!loc.exists`
+        // early return rather than through a zeroed field. Same value, and the
+        // pay-out above is what proves nothing was lost.
+        assertEq(q.pendingCollateral(ATOM, id), 0, "drained record pays out and is compacted away");
+        assertFalse(q.getBidLoc(ATOM, id).exists, "D15 compaction: claim popped it");
     }
 
     function test_ClaimLiquidations_PartialAccrual() public {
@@ -1380,10 +1385,16 @@ contract LiqQueueTest is Test {
     // drain to zero, repeat, growing `s.bids[]` unboundedly until every
     // subsequent `liquidate()` (which walks `s.bids.length`) gas-OOM'd.
     //
-    // FIX: `_drainSlot` now migrates each drained bid's pending collateral
-    // into a per-bidder aggregate (`claimableCollateral[asset][bidder]`)
-    // and removes the bid from `s.bids[]` + `bidIndex`. This test exercises
-    // 100 drain cycles and asserts `s.bids.length` stays bounded.
+    // FIX: `_drainSlot` migrated each drained bid's pending collateral into a
+    // per-bidder aggregate (`claimableCollateral[asset][bidder]`) and removed
+    // the bid from `s.bids[]` + `bidIndex`.
+    //
+    // PROPOSAL D15 removed `_drainSlot` (a drain no longer walks the tier), and
+    // the owner's LAZY COMPACTION ruling puts the bound back on the other side
+    // of the trade: the dead record survives until its owner settles, and the
+    // claim/retract that settles it pops it. This test therefore asserts BOTH
+    // halves — `bids.length == liveBids` after every settled cycle, AND that the
+    // drain's gas never tracked the array in the first place.
     // -----------------------------------------------------------------
     function test_LiqQueue_DrainCyclesDoNotAccumulateStaleBids() public {
         _addQueue();
@@ -1392,6 +1403,7 @@ contract LiqQueueTest is Test {
         uint256 gasFirst;
         uint256 gasLast;
         uint256 gUsed;
+        uint256 totalPaid;
         for (uint256 i = 0; i < cycles; ++i) {
             // Place a fresh dust bid (well above minimumBid=1_000) at the
             // lowest premium so it consistently sits in slot 1.
@@ -1405,41 +1417,195 @@ contract LiqQueueTest is Test {
                 q.liquidate(ATOM, perCycleBid, 1e15, address(0));
                 gUsed = g0 - gasleft();
             }
-            // PROPOSAL D15 INVERTS THIS TEST'S PROPERTY, ON PURPOSE.
-            // The drain no longer walks the tier, so a dead record per cycle
-            // stays in `s.bids[]`. What M1-LQ-1 actually protected against was
-            // the drain's O(bids) walk; that walk is gone from EVERY path, so
-            // array length is no longer a gas vector — it is storage the
-            // submitter already paid for. The property worth pinning is
-            // therefore the GAS one, asserted below.
+            // PROPOSAL D15 + the owner's LAZY COMPACTION ruling.
+            // The drain no longer walks the tier, so a dead record is left in
+            // `s.bids[]`. It is popped when its owner settles — which this test
+            // now does every cycle, restoring the BOUNDED-ARRAY property the
+            // M1-LQ-1 remediation gave (the pre-fixup version asserted the
+            // INVERSE, `bids.length == i + 1`, and so pinned unbounded growth
+            // as the expected behaviour).
             (,,,,, uint256 activeBids,) = q.getSlot(ATOM, 1);
-            assertEq(activeBids, i + 1, "D15: one dead record per drained cycle");
+            assertEq(activeBids, 1, "D15: exactly one dead record between drain and claim");
             assertEq(q.liveBidCount(ATOM, 1), 0, "D15: no LIVE members after a drain");
+
+            uint256[] memory oneId = new uint256[](1);
+            oneId[0] = i + 1; // ids are monotone from 1, one bid per cycle
+            uint256 balBefore = coll.balanceOf(ALICE);
+            vm.prank(ALICE);
+            uint256 paid = q.claimLiquidations(ATOM, oneId);
+            assertEq(paid, 1e15, "D15: the cycle's whole drain is owed to ALICE");
+            assertEq(coll.balanceOf(ALICE) - balBefore, paid);
+            totalPaid += paid;
+
+            // THE RESTORED BOUND: after every drain cycle in which the owner
+            // settles, the raw array is back to the live set.
+            (,,,,, activeBids,) = q.getSlot(ATOM, 1);
+            assertEq(activeBids, q.liveBidCount(ATOM, 1), "D15 compaction: bids.length == liveBids");
+            assertEq(activeBids, 0, "...and both are zero here");
+
             if (i == 0) gasFirst = gUsed;
             if (i + 1 == cycles) gasLast = gUsed;
         }
-        // THE property: the liquidation's gas does NOT grow with the number of
-        // records sitting in the tier. Pre-D15 this loop's 100th cycle walked
-        // 1 bid (the drain popped them), so it was flat for a different reason;
-        // here it is flat although the array is 100 long.
+        // The OTHER property, unchanged: the liquidation's gas does NOT grow
+        // with the number of records sitting in the tier.
         assertLe(gasLast, gasFirst + 5_000, "D15: drain gas must not track bids[] length");
-        // Every cycle's collateral is still owed to ALICE, now on her own bid
-        // records rather than the aggregate.
+        // The per-bidder aggregate `_drainSlot` used to fill is write-never.
         assertEq(q.claimableCollateral(ATOM, ALICE), 0, "D15: aggregate is write-never");
-        uint256 owed;
-        uint256 nextId = q.getQueue(ATOM).currentBidId;
-        uint256[] memory ids = new uint256[](cycles);
-        for (uint256 bidId = 1; bidId < nextId; ++bidId) {
-            owed += q.pendingCollateral(ATOM, bidId);
-            ids[bidId - 1] = bidId;
-        }
-        assertEq(owed, cycles * 1e15, "D15: same total, per-bid instead of aggregated");
-        uint256 balBefore = coll.balanceOf(ALICE);
-        vm.prank(ALICE);
-        uint256 paid = q.claimLiquidations(ATOM, ids);
-        assertEq(paid, cycles * 1e15);
-        assertEq(coll.balanceOf(ALICE) - balBefore, paid);
+        assertEq(totalPaid, cycles * 1e15, "D15: same total, per-bid instead of aggregated");
     }
+
+    // -----------------------------------------------------------------
+    // PROPOSAL D15 — LAZY COMPACTION (owner ruling 2026-09-17:
+    // "Do the lazy compaction on claim/retract").
+    // -----------------------------------------------------------------
+
+    function _claimOne(address who, uint256 id) internal returns (uint256) {
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        vm.prank(who);
+        return q.claimLiquidations(ATOM, ids);
+    }
+
+    /// (a) A drained 3-bid tier empties as its owners claim, and EVERY
+    ///     swap-and-pop re-keys the record it moved.
+    function test_LiqQueue_D15_Compaction_ClaimPopsDeadRecords_AndReindexes() public {
+        _addQueue();
+        vm.prank(ALICE);
+        uint256 a = q.submitBid(ATOM, 1, 100_000, address(0));
+        vm.prank(BOB);
+        uint256 b = q.submitBid(ATOM, 1, 100_000, address(0));
+        vm.prank(CAROL);
+        uint256 c = q.submitBid(ATOM, 1, 100_000, address(0));
+
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 300_000, 3e15, address(0));
+
+        (,,,,, uint256 raw,) = q.getSlot(ATOM, 1);
+        assertEq(raw, 3, "the drain leaves all three records in place");
+        assertEq(q.liveBidCount(ATOM, 1), 0, "...and none of them is live");
+
+        // `a` sits at index 0, so its pop swaps the TAIL (`c`) into index 0 —
+        // the case that corrupts the index if the fix-up is missing.
+        assertEq(_claimOne(ALICE, a), 1e15);
+        (,,,,, raw,) = q.getSlot(ATOM, 1);
+        assertEq(raw, 2, "one record gone");
+        assertFalse(q.getBidLoc(ATOM, a).exists, "...its index entry with it");
+        assertEq(q.getBidLoc(ATOM, c).indexPlusOne, 1, "the moved tail was re-keyed to index 0");
+        assertEq(q.getBidLoc(ATOM, b).indexPlusOne, 2, "the untouched record kept its index");
+        assertEq(q.liveBidCount(ATOM, 1), 0, "liveBids NEVER moves on a compaction");
+
+        // `b` is now the tail, so this pop takes the no-swap branch.
+        assertEq(_claimOne(BOB, b), 1e15);
+        (,,,,, raw,) = q.getSlot(ATOM, 1);
+        assertEq(raw, 1);
+        assertEq(q.getBidLoc(ATOM, c).indexPlusOne, 1, "c is untouched by the tail pop");
+
+        assertEq(_claimOne(CAROL, c), 1e15);
+        (,,,,, raw,) = q.getSlot(ATOM, 1);
+        assertEq(raw, 0, "the array shrinks to 0");
+        assertEq(q.liveBidCount(ATOM, 1), 0);
+    }
+
+    /// (b) A tier holding BOTH dead and live records: compaction must not
+    ///     disturb a live record's index, its principal, or `liveBids`.
+    function test_LiqQueue_D15_Compaction_LeavesLiveRecordsAlone() public {
+        _addQueue();
+        vm.prank(ALICE);
+        uint256 dead1 = q.submitBid(ATOM, 1, 100_000, address(0));
+        vm.prank(BOB);
+        uint256 dead2 = q.submitBid(ATOM, 1, 100_000, address(0));
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 200_000, 2e15, address(0)); // retires both
+
+        // New bids land in the NEXT epoch (submitBid folds first).
+        vm.prank(CAROL);
+        uint256 live1 = q.submitBid(ATOM, 1, 50_000, address(0));
+        vm.prank(ALICE);
+        uint256 live2 = q.submitBid(ATOM, 1, 50_000, address(0));
+        assertEq(q.liveBidCount(ATOM, 1), 2, "two live members");
+        (,,,,, uint256 raw,) = q.getSlot(ATOM, 1);
+        assertEq(raw, 4, "...in an array of four");
+
+        // `dead1` is at index 0 and `live2` is the tail, so this pop moves a
+        // LIVE record. Then `dead2`'s pop moves the other one.
+        assertEq(_claimOne(ALICE, dead1), 1e15);
+        assertEq(q.liveBidCount(ATOM, 1), 2, "liveBids untouched by compaction");
+        assertEq(_claimOne(BOB, dead2), 1e15);
+        assertEq(q.liveBidCount(ATOM, 1), 2, "...still");
+        (,,,,, raw,) = q.getSlot(ATOM, 1);
+        assertEq(raw, 2, "only the live records remain");
+        assertEq(raw, q.liveBidCount(ATOM, 1), "bids.length == liveBids");
+
+        // Both live records are still addressable and worth their full principal.
+        assertEq(
+            q.getActiveBidLive(ATOM, 1, q.getBidLoc(ATOM, live1).indexPlusOne - 1),
+            50_000,
+            "live1 intact after two swaps"
+        );
+        assertEq(
+            q.getActiveBidLive(ATOM, 1, q.getBidLoc(ATOM, live2).indexPlusOne - 1),
+            50_000,
+            "live2 intact after two swaps"
+        );
+        vm.prank(CAROL);
+        assertEq(q.retractBid(ATOM, live1, 0), 50_000, "live1 retracts in full");
+        vm.prank(ALICE);
+        assertEq(q.retractBid(ATOM, live2, 0), 50_000, "live2 retracts in full");
+        assertEq(q.liveBidCount(ATOM, 1), 0);
+    }
+
+    /// (c) Once a record has been compacted away it is GONE: a second claim or
+    ///     retract reverts `BidNotFound` and moves no money.
+    function test_LiqQueue_D15_Compaction_DoubleClaimPaysNothing() public {
+        _addQueue();
+        vm.prank(ALICE);
+        uint256 id = q.submitBid(ATOM, 1, 100_000, address(0));
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 100_000, 1e15, address(0));
+
+        assertEq(_claimOne(ALICE, id), 1e15, "the first claim pays the whole drain");
+        assertFalse(q.getBidLoc(ATOM, id).exists, "...and compacts the record away");
+
+        uint256 bal = coll.balanceOf(ALICE);
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.BidNotFound.selector, id));
+        q.claimLiquidations(ATOM, ids);
+        assertEq(coll.balanceOf(ALICE), bal, "nothing paid on the second claim");
+
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.BidNotFound.selector, id));
+        q.retractBid(ATOM, id, 0);
+        assertEq(coll.balanceOf(ALICE), bal, "nothing paid on the second retract either");
+    }
+
+    /// RETRACT is the other compaction door, and the D15-disclosed behaviour on
+    /// a dead record is RULED: it pays the collateral, pops the record, and
+    /// returns 0 CDT (the eager path reverted `BidNotFound`).
+    function test_LiqQueue_D15_Compaction_RetractOnDeadRecordPaysAndPops() public {
+        _addQueue();
+        vm.prank(ALICE);
+        uint256 id = q.submitBid(ATOM, 1, 100_000, address(0));
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 100_000, 1e15, address(0));
+
+        uint256 owed = q.pendingCollateral(ATOM, id);
+        assertEq(owed, 1e15, "the dead record still owes the whole drain");
+        uint256 collBefore = coll.balanceOf(ALICE);
+        uint256 cdtBefore = cdt.balanceOf(ALICE);
+
+        vm.prank(ALICE);
+        uint256 retracted = q.retractBid(ATOM, id, 0);
+
+        assertEq(retracted, 0, "RULED: a dead record retracts 0 CDT rather than reverting");
+        assertEq(cdt.balanceOf(ALICE), cdtBefore, "...and moves no CDT");
+        assertEq(coll.balanceOf(ALICE) - collBefore, owed, "...but pays the collateral in full");
+        assertFalse(q.getBidLoc(ATOM, id).exists, "...and compacts the record away");
+        (,,,,, uint256 raw,) = q.getSlot(ATOM, 1);
+        assertEq(raw, q.liveBidCount(ATOM, 1), "bids.length == liveBids");
+    }
+
 
     // -----------------------------------------------------------------
     // CL-4 regression tests — Track CL-2 row #16 / row #17 + named-but-
@@ -1651,7 +1817,10 @@ contract LiqQueueTest is Test {
         uint256 paid = q.claimLiquidations(ATOM, _u1(aliceId));
         assertEq(paid, 1e18, "claim returns the full pre-drain share");
         assertEq(coll.balanceOf(ALICE) - balBefore, 1e18, "ALICE received pre-drain share");
-        assertEq(q.pendingCollateral(ATOM, aliceId), 0, "record's pending drained");
+        // D15 LAZY COMPACTION: popped by the claim, so this is the
+        // `!loc.exists` early return, not a zeroed field.
+        assertEq(q.pendingCollateral(ATOM, aliceId), 0, "record pays out and is compacted away");
+        assertFalse(q.getBidLoc(ATOM, aliceId).exists, "D15 compaction: claim popped it");
     }
 
     // LQ-D-03 (§5 row 1145).
