@@ -929,3 +929,44 @@ in the *what looks wrong → why intentional → source* shape.
   fake-market residual as an unknown finding — flag it only if the permissionless-wiring gate ships
   WITHOUT the `isValidMarket` check. → Source: ESA-R7; `docs/EXPIRY-SERIES-ADAPTER-DESIGN.md`;
   `specs/CAPITAL_LOSS_SURFACE.md` §ESA.
+
+## Delay-timer arming + armer fee split (PORT-ONLY; PROPOSAL G4, added 2026-09-18)
+
+Both items below live on the ISOLATED PROPOSAL branch
+`proposal/liquidation-gas-behavioral` and are NOT approved. They are recorded here
+so an audit pass over that branch does not re-report them as findings. `.qnt`
+specs are deliberately NOT extended (PORT-ONLY); `specs/SPEC_MAP.md` carries
+`LEP.port.arm_timer` and `LEP.port.armer_fee_share`.
+
+- **`armTimer` refuses where `liquidate` arms, and this is intentional.**
+  `_step2_collateralAssess`'s outcome tree has no lower bound: with no timer and
+  any `currentLtv` below the immediate threshold it falls through to
+  `TimerStarted` and arms — including on a perfectly healthy position. That is
+  pre-existing `liquidate` behaviour and G4a does not change it. The new
+  `armTimer` entrypoint refuses at or below `avgMaxLtv` (`ArmNotAtRisk`). Do NOT
+  flag the asymmetry as an arm-path bug: the arm path only ever REFUSES a timer
+  write `liquidate` would have made, never makes one it would not. (The
+  permissionless-arm-on-a-healthy-position surface on `liquidate` itself is the
+  separate, still-open SCA item; G4a neither widens nor closes it.)
+
+- **Arming no longer triggers venue recall.** Today's arm is a full `liquidate`
+  that runs `_step1_5_venueRecall` — an unconditional `getDeployedTo` external
+  call even for a position with no venues — and then early-exits before Step 9.
+  `armTimer` skips it. The recall still runs in full on the `liquidate` that
+  closes the window, so no recall is lost; it is deferred from the arm to the
+  close. This is an ACCEPTED observable change, not an omission.
+
+- **`le.armer_fee_share` at 10_000 starves the closer.** The cap is 100% of the
+  CALLER fee. At the cap the armer takes all of it and nobody is paid to close
+  an expired window. This is the two-sided direction the owner must price when
+  setting the field (N10); it is named in `specs/CAPITAL_LOSS_SURFACE.md` row
+  A7b, not an unnoticed hole.
+
+- **On the `DelayExpired` path the caller fee is ZERO absent a gas stipend, so
+  the split has nothing to divide.** `callerRate = (L - refLtv)/L` and the
+  `DelayExpired` classification requires `L <= refLtv` by construction. The
+  armer's pay on that path therefore comes entirely from the basefee-linear gas
+  stipend — which D16 (owner-ruled 2026-09-17) REMOVES. Do not report this as a
+  G4b implementation defect: it is a property of the Euler ramp that G4b
+  inherits, and it is the open question the owner has to answer before G4b can
+  actually pay an armer on the delay path.

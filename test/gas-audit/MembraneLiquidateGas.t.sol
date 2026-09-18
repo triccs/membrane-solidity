@@ -6,6 +6,7 @@ import {Vm} from "forge-std/Vm.sol";
 import {console2} from "forge-std/console2.sol";
 
 import {RealWiringFixture} from "../RealWiringFixture.sol";
+import {MembraneConstants} from "../../contracts/lib/Constants.sol";
 import {LiquidationEngine} from "../../contracts/LiquidationEngine.sol";
 import {LiqQueue} from "../../contracts/LiqQueue.sol";
 import {LiquidationEscrow} from "../../contracts/LiquidationEscrow.sol";
@@ -154,6 +155,12 @@ contract MembraneLiquidateGasTest is RealWiringFixture, GasAttribution {
     ///      balance slot the measured scenario then reads as already-warm.
     address internal constant PRIMER_BIDDER = address(0x6666);
     address internal constant PRIMER_OWNER = address(0x7777);
+    /// @dev PROPOSAL G4: the keeper that ARMS the delay timer in
+    ///      `S9_expiry_withArmerSplit`. Every other scenario arms and closes
+    ///      with the same `KEEPER`, which is precisely the case G4b's split
+    ///      collapses to a single payment — so the split scenario needs a
+    ///      second address to have anything to measure.
+    address internal constant ARMER_KEEPER = address(0x8888);
 
     /// @dev Production queue depth: `script/DeployFullSystem.s.sol:203`
     ///      (`LQ_MAX_PREMIUM = 30`). The engine's slot walk touches EVERY tier
@@ -1122,6 +1129,217 @@ contract MembraneLiquidateGasTest is RealWiringFixture, GasAttribution {
     /// Instrument floor: an empty external function on a bare contract.
     /// Whatever this reports is pure call-frame overhead that every other
     /// number in the table also carries.
+    // =================================================================
+    // S9 — PROPOSAL G4: arming the delay timer, and paying the armer
+    //
+    // S9 prices the FIRST of the delay path's two keeper transactions. Today
+    // that first call is a full `liquidate` that early-exits after writing the
+    // timer, so `S9_armViaLiquidate_single` is the CONTROL: the same position,
+    // the same arm, through the door that exists today.
+    //
+    // Batch scenarios come in pairs: `...NoMemo...` calls
+    // `LiquidationEngine.armTimers` directly (every position resolves its
+    // prices live), the plain name routes through `Cdp.armTimers`, which opens
+    // ONE D4-narrow memo epoch for the whole batch. The pair IS the answer to
+    // "does the memo pay", on the stub oracle and on the real Chainlink
+    // adapter both.
+    //
+    // Same priming rules as every other headline scenario: `_wireEngine()`,
+    // `_prime()`, then the scenario's own bids and positions, and exactly ONE
+    // accrual warp.
+    // =================================================================
+
+    /// @dev The S1 shape STOPPED BEFORE THE ARM: LTV 81.08%, inside
+    ///      (80%, 83.2%], so the position is armable and nothing has armed it.
+    function _setupS9inBand() internal returns (uint256 pid) {
+        _wireEngine();
+        _prime();
+        _seedBids(BIDDER, _u(1), _u(10_000e18));
+        pid = _openBorrow(ALICE, 10e18, 15_000e18);
+        _setWethPrice(1850e18);
+        _skipAccrual();
+    }
+
+    function _setupS9batch(uint256 n) internal returns (uint256[] memory pids, address[] memory owners) {
+        _wireEngine();
+        _prime();
+        _seedBids(BIDDER, _u(1), _u(200_000e18));
+        pids = new uint256[](n);
+        owners = new address[](n);
+        for (uint256 i; i < n; ++i) {
+            address o = address(uint160(0xA000 + i));
+            owners[i] = o;
+            vm.prank(OWNER);
+            wethToken.mint(o, 100e18);
+            vm.prank(o);
+            wethToken.approve(address(cdp), type(uint256).max);
+            pids[i] = _openBorrow(o, 10e18, 15_000e18);
+        }
+        _setWethPrice(1850e18);
+        _skipAccrual();
+    }
+
+    /// @dev CONTROL: today's arm. A full `liquidate` that runs the accrual, the
+    ///      unconditional venue-recall probe and the collateral assess, writes
+    ///      the timer and early-exits before the fee transfer.
+    function test_S9_armViaLiquidate_single() public {
+        uint256 pid = _setupS9inBand();
+        vm.prank(KEEPER);
+        cdp.liquidate(pid, ALICE);
+        _snap("S9_armViaLiquidate_single");
+        assertTrue(engine.isTimerActive(pid, ALICE), "S9 control: timer armed");
+    }
+
+    function test_S9_armTimer_single() public {
+        uint256 pid = _setupS9inBand();
+        vm.prank(KEEPER);
+        engine.armTimer(pid, ALICE);
+        _snap("S9_armTimer_single");
+        assertTrue(engine.isTimerActive(pid, ALICE), "S9: timer armed");
+    }
+
+    function test_S9_armTimers_N5() public {
+        _runArmBatch(5, true, "S9_armTimers_N5");
+    }
+
+    function test_S9_armTimers_N20() public {
+        _runArmBatch(20, true, "S9_armTimers_N20");
+    }
+
+    function test_S9_armTimersNoMemo_N5() public {
+        _runArmBatch(5, false, "S9_armTimersNoMemo_N5");
+    }
+
+    function test_S9_armTimersNoMemo_N20() public {
+        _runArmBatch(20, false, "S9_armTimersNoMemo_N20");
+    }
+
+    function _runArmBatch(uint256 n, bool throughCdp, string memory name) internal {
+        (uint256[] memory pids, address[] memory owners) = _setupS9batch(n);
+        vm.prank(KEEPER);
+        if (throughCdp) {
+            cdp.armTimers(pids, owners);
+        } else {
+            engine.armTimers(pids, owners);
+        }
+        _snap(name);
+        for (uint256 i; i < n; ++i) {
+            assertTrue(engine.isTimerActive(pids[i], owners[i]), "S9 batch: every timer armed");
+        }
+    }
+
+    /// @dev The same pair on the REAL Chainlink adapter, where an oracle round
+    ///      actually costs something and the memo has something to save.
+    function test_S9_armTimers_N20_realOracle() public {
+        _runArmBatchRealOracle(20, true, "S9_armTimers_N20_realOracle");
+    }
+
+    function test_S9_armTimersNoMemo_N20_realOracle() public {
+        _runArmBatchRealOracle(20, false, "S9_armTimersNoMemo_N20_realOracle");
+    }
+
+    function _runArmBatchRealOracle(uint256 n, bool throughCdp, string memory name) internal {
+        _buildRealChainlinkOracle();
+        _pointCdpAtOracle(address(realOracle));
+        (uint256[] memory pids, address[] memory owners) = _setupS9batch(n);
+        vm.prank(KEEPER);
+        if (throughCdp) {
+            cdp.armTimers(pids, owners);
+        } else {
+            engine.armTimers(pids, owners);
+        }
+        _snap(name);
+        for (uint256 i; i < n; ++i) {
+            assertTrue(engine.isTimerActive(pids[i], owners[i]), "S9 real-oracle batch: every timer armed");
+        }
+    }
+
+    /// @dev The pair that actually PRICES the split.
+    ///
+    ///      `S9_expiry_withArmerSplit` below cannot: `--isolate` runs at
+    ///      basefee 0, the gas stipend is therefore 0, and on the DelayExpired
+    ///      path `callerRate = (L - refLtv)/L` with `L <= refLtv` by the
+    ///      classification itself — so the caller fee is EXACTLY ZERO and there
+    ///      is nothing to divide. BrokeWindow is the firing path that both
+    ///      carries an armer AND charges a caller fee, so it is where the
+    ///      second `pullFee` leg can be measured at all.
+    ///
+    ///      Arm in-band at 1850e18, then breach to 1780e18 (LTV 84.27% > 83.2%)
+    ///      and close. Exactly ONE accrual warp, taken BEFORE the arm so the
+    ///      2xdelay stale-timer amnesty cannot clear the timer under us.
+    function _setupS9brokeWindow(uint256 shareBps) internal returns (uint256 pid) {
+        _wireEngine();
+        if (shareBps != 0) {
+            bytes32 fid = bytes32("le.armer_fee_share");
+            vm.prank(OWNER);
+            engine.requestConfigChange(fid, abi.encode(shareBps));
+            skip(MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
+            engine.executeConfigChange(fid);
+        }
+        _prime();
+        _seedBids(BIDDER, _u(1), _u(10_000e18));
+        pid = _openBorrow(ALICE, 10e18, 15_000e18);
+        _skipAccrual();
+        _setWethPrice(1850e18);
+        vm.prank(ARMER_KEEPER);
+        engine.armTimer(pid, ALICE);
+        _setWethPrice(1780e18);
+    }
+
+    function test_S9_brokeWindow_noSplit() public {
+        uint256 pid = _setupS9brokeWindow(0);
+        uint256 debtBefore = cdp.positionDebt(pid);
+        vm.prank(KEEPER);
+        cdp.liquidate(pid, ALICE);
+        _snap("S9_brokeWindow_noSplit");
+        assertLt(cdp.positionDebt(pid), debtBefore, "S9 BW: debt repaid");
+        assertFalse(engine.isTimerActive(pid, ALICE), "S9 BW: timer cleared");
+    }
+
+    function test_S9_brokeWindow_withArmerSplit() public {
+        uint256 pid = _setupS9brokeWindow(5000);
+        uint256 debtBefore = cdp.positionDebt(pid);
+        vm.prank(KEEPER);
+        cdp.liquidate(pid, ALICE);
+        _snap("S9_brokeWindow_withArmerSplit");
+        assertLt(cdp.positionDebt(pid), debtBefore, "S9 BW split: debt repaid");
+        assertFalse(engine.isTimerActive(pid, ALICE), "S9 BW split: timer cleared");
+    }
+
+    /// @dev S1's timer-expiry close, but ARMED BY A DIFFERENT KEEPER and with
+    ///      `le.armer_fee_share` at 50%, so Step 9 runs the second `pullFee`
+    ///      leg. Compare against `S1_timerExpiry_steady`: the delta IS the cost
+    ///      of paying the armer.
+    ///
+    ///      The share is set BEFORE the position exists: its timelock leg warps
+    ///      14 days, which would otherwise both distort accrual and blow past
+    ///      the 2xdelay stale-timer amnesty.
+    function test_S9_expiry_withArmerSplit() public {
+        _wireEngine();
+        bytes32 fid = bytes32("le.armer_fee_share");
+        vm.prank(OWNER);
+        engine.requestConfigChange(fid, abi.encode(uint256(5000)));
+        skip(MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
+        engine.executeConfigChange(fid);
+
+        _prime();
+        _seedBids(BIDDER, _u(1), _u(10_000e18));
+        uint256 pid = _openBorrow(ALICE, 10e18, 15_000e18);
+        _setWethPrice(1850e18);
+        vm.prank(ARMER_KEEPER);
+        engine.armTimer(pid, ALICE);
+        assertTrue(engine.isTimerActive(pid, ALICE), "S9 split: timer armed");
+        skip(8 hours + 1);
+
+        uint256 debtBefore = cdp.positionDebt(pid);
+        vm.prank(KEEPER);
+        cdp.liquidate(pid, ALICE);
+        _snap("S9_expiry_withArmerSplit");
+
+        assertLt(cdp.positionDebt(pid), debtBefore, "S9 split: debt repaid");
+        assertFalse(engine.isTimerActive(pid, ALICE), "S9 split: timer cleared");
+    }
+
     function test_C0_noopCall() public {
         GasAuditControls target = controls;
 

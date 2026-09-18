@@ -283,6 +283,13 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         bool timerStartedAtSet;
         bool timerStartOnly;
         bool instantMode;
+        // PROPOSAL G4b (gas): the address that ARMED the timer this cascade is
+        // firing on, snapshotted in `_step2_collateralAssess` BEFORE the
+        // `delete _timers[key]` that would otherwise lose it. Non-zero ONLY on
+        // the DelayExpired / BrokeWindow paths (the two outcomes reached with
+        // `hasTimer == true`); zero everywhere else, which is what keeps
+        // `_step9_feeTransfer`'s split off every other path.
+        address armer;
         LiquidationOutcome outcome;
     }
 
@@ -532,6 +539,19 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         5.8e11 years.
     uint64 internal _liquidationDelay;
 
+    /// @notice PROPOSAL G4b (gas): share of the CALLER fee paid to the address
+    ///         that armed the delay timer, in basis points of that fee.
+    /// @dev    Packs into `protocolFeeRecipient`'s slot behind `_liquidationDelay`
+    ///         (address 20 B + uint64 8 B + uint16 2 B = 30 B), and that slot is
+    ///         already read in `_step9_feeTransfer` for `protocolFeeRecipient`,
+    ///         so reading the share costs a WARM SLOAD, not a cold one.
+    ///         `uint16` holds the hard cap of 10_000 bps with room to spare;
+    ///         `_applyConfigChange` rejects anything above it with
+    ///         `ConfigValueAboveCap`, so the narrowing cannot truncate.
+    ///         DEFAULT 0 — today's behaviour exactly: the closer takes the whole
+    ///         caller fee and no second transfer leg is ever attempted.
+    uint16 internal _armerFeeShare;
+
     /// @notice qnt:55 credit_denom (None encoded as bytes32(0)).
     bytes32 public creditDenom;
 
@@ -654,6 +674,10 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         uint256 indexed positionId, address indexed owner, LiquidationOutcome outcome, uint256 debtRepaid
     );
     event LiquidationTimerStarted(uint256 indexed positionId, address indexed owner, uint64 startTime);
+    /// @notice PROPOSAL G4b: the armer's cut of the caller fee, per asset.
+    event ArmerFeePaid(uint256 indexed positionId, address indexed armer, bytes32 indexed asset, uint256 amount);
+    /// @notice PROPOSAL G4b: `le.armer_fee_share` changed (timelocked).
+    event ArmerFeeShareUpdated(uint256 previous, uint256 current);
     event LiquidationTimerCleared(uint256 indexed positionId, address indexed owner);
     event LiquidationSavedByDelay(uint256 indexed positionId, address indexed owner);
     /// @notice REMEDIATION (SC-5 / LTVP-M-02): emitted when a COMPLETED
@@ -768,6 +792,17 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         `uint256` return, same `view` mutability). The backing store is
     ///         the packed `_liqFee` — see its declaration for why the narrowing
     ///         accepts exactly the same inputs as before.
+    function armerFeeShare() external view returns (uint256) {
+        return _armerFeeShare;
+    }
+
+    /// @notice PROPOSAL G4b: the hard cap on `le.armer_fee_share`. 100% of the
+    ///         CALLER fee — never of the protocol fee, and never of the
+    ///         borrower's total penalty, both of which are untouched by the
+    ///         split. At 10_000 the armer takes the whole caller fee and the
+    ///         closer takes none.
+    uint256 public constant MAX_ARMER_FEE_SHARE_BPS = 10_000;
+
     function liqFee() external view returns (uint256) {
         return _liqFee;
     }
@@ -973,6 +1008,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     /// @dev Three timelocked fields:
     ///      - `le.liq_fee`            (uint256, ≤ 5e16)
     ///      - `le.liquidation_delay`  (uint256, > 0)
+    ///      - `le.armer_fee_share`    (uint256, ≤ 10_000 bps)  [PROPOSAL G4b]
     ///      - `le.credit_denom`       (bytes32)
     function _applyConfigChange(bytes32 fieldId, bytes memory newValue) internal override {
         if (fieldId == bytes32("le.liq_fee")) {
@@ -989,6 +1025,17 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             uint256 prev = _liquidationDelay;
             _liquidationDelay = uint64(v); // cap-checked above
             emit LiquidationDelayUpdated(prev, v);
+        } else if (fieldId == bytes32("le.armer_fee_share")) {
+            // PROPOSAL G4b. Bps of the CALLER fee handed to the timer's armer
+            // on the DelayExpired / BrokeWindow paths. CAPITAL_LOSS_SURFACE row
+            // A-LE-G4b: the cap is what bounds it, and what it bounds is a
+            // SPLIT of a fee that is already charged — the borrower pays the
+            // same total at every value of this field.
+            uint256 v = abi.decode(newValue, (uint256));
+            if (v > MAX_ARMER_FEE_SHARE_BPS) revert ConfigValueAboveCap(v, MAX_ARMER_FEE_SHARE_BPS);
+            uint256 prev = _armerFeeShare;
+            _armerFeeShare = uint16(v); // cap-checked above; 10_000 << 2^16
+            emit ArmerFeeShareUpdated(prev, v);
         } else if (fieldId == bytes32("le.credit_denom")) {
             bytes32 v = abi.decode(newValue, (bytes32));
             bytes32 prev = creditDenom;
@@ -1603,6 +1650,11 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             p.timerStartedAtSet = true;
             emit LiquidationTimerStarted(p.positionId, p.positionOwner, uint64(block.timestamp));
         } else if (hasTimer) {
+            // PROPOSAL G4b: the armer is READ HERE, one line before the delete
+            // that destroys it. This is the only path on which `LiquidationTimer.caller`
+            // was ever written and then reached a fee transfer; before G4b the
+            // field was written on every arm and read NOWHERE.
+            p.armer = t.caller;
             // Window broken / expired — clear the timer (qnt:512-513).
             delete _timers[key];
             emit LiquidationTimerCleared(p.positionId, p.positionOwner);
@@ -1746,6 +1798,22 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // Protocol fees → protocolFeeRecipient (falls back to this engine if
         // unset; admin sweeps via the legacy escape hatch).
         address dest = protocolFeeRecipient == address(0) ? address(this) : protocolFeeRecipient;
+        // [PROPOSAL G4b: resolve the armer split ONCE, outside the asset loop.]
+        // `p.armer` is non-zero only on DelayExpired / BrokeWindow (the outcome
+        // test is belt-and-braces over that); the self-pay case collapses to the
+        // single payment it already is; and a zero share leaves `armerBps` at 0,
+        // which makes the per-asset split a single `!= 0` test on a memory word.
+        // The `_armerFeeShare` SLOAD shares `protocolFeeRecipient`'s slot, which
+        // the line above has already warmed.
+        uint256 armerBps;
+        address armer = p.armer;
+        if (
+            armer != address(0) && armer != p.caller
+                && (p.outcome == LiquidationOutcome.DelayExpired || p.outcome == LiquidationOutcome.BrokeWindow)
+        ) {
+            armerBps = _armerFeeShare;
+        }
+        // [/PROPOSAL G4b]
         for (uint256 i = 0; i < n; i++) {
             uint256 callerAmt = _feeAmountForAsset(p, i, callerRate, repayValue);
             uint256 protoAmt = _feeAmountForAsset(p, i, protocolRate, repayValue);
@@ -1755,14 +1823,66 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             // still recorded. Production deploys MUST wire the extractor.
             if (address(ext) != address(0)) {
                 if (callerAmt > 0) {
-                    if (ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], callerAmt, p.caller)) {
-                        // Issuer freeze: nothing moved, nothing recorded for
-                        // this asset; mask it out of the rest of the cascade.
+                    // [PROPOSAL G4b: split the caller fee closer/armer.]
+                    // `armerAmt + closerAmt == callerAmt` EXACTLY, by
+                    // construction: the armer leg is floored and the closer
+                    // takes the complement, so the split can neither leak nor
+                    // mint a wei. `armerBps == 0` (the default, and every
+                    // non-DelayExpired/BrokeWindow path) makes `armerAmt` 0 and
+                    // leaves this the single original transfer.
+                    // Plain checked multiply, NOT `MembraneMath.mulRatio`:
+                    // `armerBps <= 10_000` and `callerAmt` is a collateral
+                    // amount, so `callerAmt * armerBps` can only overflow above
+                    // ~1.1e73 — unreachable — and 0.8 checked arithmetic
+                    // reverts rather than wrapping if it ever were. Inlining
+                    // OZ `mulDiv`'s 512-bit path into this loop cost bytecode
+                    // and gas on EVERY liquidation, including the share-0 ones
+                    // that never take the split.
+                    uint256 armerAmt = armerBps == 0 ? 0 : (callerAmt * armerBps) / MAX_ARMER_FEE_SHARE_BPS;
+                    uint256 closerAmt = callerAmt - armerAmt;
+                    // `callerMoved` is what ACTUALLY left the lockbox on the
+                    // caller-fee axis. It equals `callerAmt` unless a leg hit an
+                    // issuer freeze, and it is what the freeze tail below
+                    // records and debits — recording the unsplit `callerAmt`
+                    // there would debit collateral that never moved.
+                    uint256 callerMoved;
+                    bool callerFrozen;
+                    if (closerAmt > 0) {
+                        if (ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], closerAmt, p.caller)) {
+                            callerFrozen = true;
+                        } else {
+                            callerMoved = closerAmt;
+                            emit CallerFeePaid(p.positionId, p.caller, p.collateralAssets[i], closerAmt);
+                        }
+                    }
+                    if (!callerFrozen && armerAmt > 0) {
+                        if (ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], armerAmt, armer)) {
+                            callerFrozen = true;
+                        } else {
+                            callerMoved += armerAmt;
+                            emit ArmerFeePaid(p.positionId, armer, p.collateralAssets[i], armerAmt);
+                        }
+                    }
+                    if (callerFrozen) {
+                        // Issuer freeze. With no split this is exactly today's
+                        // branch: nothing moved, nothing recorded, mask the
+                        // asset out of the rest of the cascade. With a split it
+                        // additionally records+debits whichever leg DID move
+                        // before the freeze was discovered — the same shape the
+                        // protocol-leg freeze tail below already uses.
+                        if (callerMoved > 0) {
+                            callerDenoms[callerCount] = p.collateralAssets[i];
+                            callerAmts[callerCount] = callerMoved;
+                            callerCount++;
+                            p.collateralAmounts[i] = callerMoved >= p.collateralAmounts[i]
+                                ? 0
+                                : p.collateralAmounts[i] - callerMoved;
+                        }
                         p.frozenSkip[i] = true;
                         emit FrozenAssetSkipped(p.positionId, p.collateralAssets[i]);
                         continue;
                     }
-                    emit CallerFeePaid(p.positionId, p.caller, p.collateralAssets[i], callerAmt);
+                    // [/PROPOSAL G4b]
                 }
                 if (protoAmt > 0) {
                     if (ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], protoAmt, dest)) {

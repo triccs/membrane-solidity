@@ -5,15 +5,16 @@ import {Test} from "forge-std/Test.sol";
 import {Vm} from "forge-std/Vm.sol";
 import {StatsAppendedProbe} from "./StatsAppendedProbe.sol";
 import {LiquidationEngine} from "../contracts/LiquidationEngine.sol";
+import {MembraneConstants} from "../contracts/lib/Constants.sol";
 // The mocks live at file scope in the engine's own suite; reusing them keeps
 // this file from forking a second, divergent fixture.
 import {MockPositionView, MockLiqQueue, MockBadDebtSink, MockTransmuterAssign, MockDebtAuction, MockFeeExtractor}
     from "./LiquidationEngine.t.sol";
 
-/// @title  PROPOSAL G4a — `armTimer` / `armTimers`
+/// @title  PROPOSAL G4 — `armTimer`/`armTimers` (G4a) and the armer fee split (G4b)
 /// @notice ISOLATED PROPOSAL branch. Everything here tests behaviour the owner
 ///         has not yet approved.
-contract G4ArmTimerTest is Test {
+contract G4ArmTimerAndArmerFeeTest is Test {
     LiquidationEngine internal engine;
     MockPositionView internal view_;
     MockLiqQueue internal lq;
@@ -73,6 +74,20 @@ contract G4ArmTimerTest is Test {
 
     function _setLtvFrozen(uint256 currentLtv) internal {
         view_.setCollateral(_arrB(ATOM), _arrU(100e18), _arrU(1e18), _arrU(1e18), M, M, W, currentLtv, true);
+    }
+
+    /// @dev CAUTION: the timelock leg warps 14 DAYS - far past the 2xdelay
+    ///      (16h) stale-timer amnesty. It MUST therefore be called BEFORE any
+    ///      timer the test relies on is armed, or the amnesty silently clears
+    ///      that timer and the test measures the wrong classification.
+    function _setArmerShare(LiquidationEngine e, uint256 bps) internal {
+        bytes32 fid = bytes32("le.armer_fee_share");
+        bytes memory v = abi.encode(bps);
+        vm.prank(OWNER);
+        e.requestConfigChange(fid, v);
+        skip(MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
+        e.executeConfigChange(fid);
+        assertEq(e.armerFeeShare(), bps, "share not applied");
     }
 
     // =================================================================
@@ -342,6 +357,301 @@ contract G4ArmTimerTest is Test {
     }
 
     // =================================================================
+    // G4b — the armer fee split
+    // =================================================================
+
+    /// @dev Arm in-band as ARMER, then break the window so the close classifies
+    ///      as `BrokeWindow` — the ONLY firing path with a non-zero caller fee
+    ///      at basefee 0 (see the DelayExpired test below for why).
+    ///
+    ///      Fee arithmetic, identical to `test_LE_FeeTransfer_DeliversToRecipients`:
+    ///        refLtv     = M·(1+w)                       = 88e16
+    ///        callerRate = (1e18 − 88e16)/1e18           = 12e16
+    ///        protoRate  = liqFee                        = 5e16
+    ///        repayValue = creditPrice·repayTarget/1e18  = 60e18
+    ///        callerAmt  = 12e16·60e18/1e18              = 7.2e18
+    ///        protoAmt   =  5e16·60e18/1e18              = 3.0e18
+    function _brokeWindowSetup(MockFeeExtractor ext, uint256 bps) internal returns (LiquidationEngine e) {
+        e = _newEngine(address(ext), PROTO);
+        // The share goes in FIRST: its timelock leg warps 14 days, which would
+        // otherwise trip the 2xdelay amnesty on the timer armed just below.
+        if (bps != 0) _setArmerShare(e, bps);
+        view_.setDebt(60e18, 1e18, 0);
+        _setLtv(85e16);
+        vm.prank(ARMER);
+        e.armTimer(104, POS_OWNER);
+        _setLtv(1e18); // above the window ⇒ BrokeWindow on the close
+        lq.setReturn(ATOM, 60e18, 60e18);
+    }
+
+    uint256 internal constant EXP_CALLER = 7.2e18;
+    uint256 internal constant EXP_PROTO = 3e18;
+
+    /// @notice share 0 ⇒ byte-identical fee outcome to today: ONE caller leg,
+    ///         the full amount, to the closer; no `ArmerFeePaid` at all.
+    function test_G4b_ShareZero_IsTodaysBehaviour() public {
+        MockFeeExtractor ext = new MockFeeExtractor();
+        LiquidationEngine e = _brokeWindowSetup(ext, 0);
+        assertEq(e.armerFeeShare(), 0, "default share must be 0");
+
+        vm.recordLogs();
+        vm.prank(CLOSER);
+        e.liquidate(104, POS_OWNER);
+
+        (,,, uint256 amt0, address r0) = ext.calls(0);
+        assertEq(r0, CLOSER, "closer takes the whole caller fee");
+        assertEq(amt0, EXP_CALLER, "full caller fee");
+        (,,, uint256 amt1, address r1) = ext.calls(1);
+        assertEq(r1, PROTO, "protocol leg");
+        assertEq(amt1, EXP_PROTO, "protocol leg unchanged");
+        assertEq(_countArmerFeePaid(vm.getRecordedLogs(), address(e)), 0, "no ArmerFeePaid at share 0");
+    }
+
+    /// @notice share 5000 ⇒ the exact per-asset split, and the two-sided
+    ///         invariant: closer + armer == the pre-split caller fee TO THE WEI.
+    function test_G4b_BrokeWindow_SplitsCallerFee() public {
+        MockFeeExtractor ext = new MockFeeExtractor();
+        LiquidationEngine e = _brokeWindowSetup(ext, 5000);
+
+        uint256 expArmer = EXP_CALLER * 5000 / 10_000; // 3.6e18
+        uint256 expCloser = EXP_CALLER - expArmer; // 3.6e18
+
+        vm.expectEmit(true, true, true, true, address(e));
+        emit LiquidationEngine.CallerFeePaid(104, CLOSER, ATOM, expCloser);
+        vm.expectEmit(true, true, true, true, address(e));
+        emit LiquidationEngine.ArmerFeePaid(104, ARMER, ATOM, expArmer);
+
+        vm.prank(CLOSER);
+        e.liquidate(104, POS_OWNER);
+
+        (,,, uint256 amt0, address r0) = ext.calls(0);
+        (,,, uint256 amt1, address r1) = ext.calls(1);
+        (,,, uint256 amt2, address r2) = ext.calls(2);
+        assertEq(r0, CLOSER, "leg 0 = closer");
+        assertEq(amt0, expCloser, "closer leg");
+        // This is also the proof that `armTimer` recorded ARMER in the timer's
+        // `caller` field — the field has no getter, and this payment is the
+        // only way its value is observable.
+        assertEq(r1, ARMER, "leg 1 = the address that armed the timer");
+        assertEq(amt1, expArmer, "armer leg");
+        assertEq(r2, PROTO, "leg 2 = protocol, unmoved");
+        assertEq(amt2, EXP_PROTO, "protocol leg is untouched by the split");
+
+        // TWO-SIDED: no leak, no mint. The split neither creates nor destroys
+        // a wei of the caller fee, in EITHER direction.
+        assertEq(amt0 + amt1, EXP_CALLER, "closer + armer == pre-split caller fee");
+        // And the borrower's total penalty is the same number it was at share 0.
+        assertEq(amt0 + amt1 + amt2, EXP_CALLER + EXP_PROTO, "borrower's total penalty unchanged");
+    }
+
+    /// @notice FUZZ the share: the split is exact at every legal value, the
+    ///         armer leg is floored and the closer takes the exact complement.
+    function testFuzz_G4b_SplitConservesCallerFee(uint256 rawBps) public {
+        uint256 bps = bound(rawBps, 1, 10_000);
+        MockFeeExtractor ext = new MockFeeExtractor();
+        LiquidationEngine e = _brokeWindowSetup(ext, bps);
+
+        vm.prank(CLOSER);
+        e.liquidate(104, POS_OWNER);
+
+        uint256 expArmer = EXP_CALLER * bps / 10_000;
+        uint256 expCloser = EXP_CALLER - expArmer;
+
+        uint256 paidCloser;
+        uint256 paidArmer;
+        uint256 paidProto;
+        for (uint256 i; i < ext.callsLength(); ++i) {
+            (,,, uint256 amt, address r) = ext.calls(i);
+            if (r == CLOSER) paidCloser += amt;
+            else if (r == ARMER) paidArmer += amt;
+            else if (r == PROTO) paidProto += amt;
+        }
+        assertEq(paidArmer, expArmer, "armer leg floored");
+        assertEq(paidCloser, expCloser, "closer takes the complement");
+        assertEq(paidCloser + paidArmer, EXP_CALLER, "conservation: no leak, no mint");
+        assertEq(paidProto, EXP_PROTO, "protocol leg never moves");
+    }
+
+    /// @notice armer == closer collapses to the single payment it already is.
+    function test_G4b_ArmerEqualsCloser_SinglePayment() public {
+        MockFeeExtractor ext = new MockFeeExtractor();
+        LiquidationEngine e = _newEngine(address(ext), PROTO);
+        _setArmerShare(e, 5000);
+        view_.setDebt(60e18, 1e18, 0);
+        _setLtv(85e16);
+        vm.prank(CLOSER); // the CLOSER arms it themselves
+        e.armTimer(104, POS_OWNER);
+        _setLtv(1e18);
+        lq.setReturn(ATOM, 60e18, 60e18);
+
+        vm.recordLogs();
+        vm.prank(CLOSER);
+        e.liquidate(104, POS_OWNER);
+
+        (,,, uint256 amt0, address r0) = ext.calls(0);
+        assertEq(r0, CLOSER, "one caller leg");
+        assertEq(amt0, EXP_CALLER, "self-armer takes the whole caller fee");
+        assertEq(_countArmerFeePaid(vm.getRecordedLogs(), address(e)), 0, "no second leg when armer == closer");
+    }
+
+    /// @notice DelayExpired at basefee 0 pays the CALLER nothing, so there is
+    ///         nothing to split. This is NOT a G4b defect — it is the shape of
+    ///         the Euler ramp: `callerRate = (L − refLtv)/L` and the
+    ///         DelayExpired classification REQUIRES `L <= refLtv`. The armer's
+    ///         pay on this path comes entirely from the gas stipend.
+    function test_G4b_DelayExpired_ZeroCallerFeeAtZeroBasefee() public {
+        MockFeeExtractor ext = new MockFeeExtractor();
+        LiquidationEngine e = _newEngine(address(ext), PROTO);
+        _setArmerShare(e, 5000);
+        view_.setDebt(60e18, 1e18, 0);
+        _setLtv(85e16);
+        vm.prank(ARMER);
+        e.armTimer(104, POS_OWNER);
+        _setLtv(THRESH); // at the threshold ⇒ DelayExpired, not BrokeWindow
+        skip(DELAY + 1);
+        lq.setReturn(ATOM, 60e18, 60e18);
+
+        vm.recordLogs();
+        vm.prank(CLOSER);
+        e.liquidate(104, POS_OWNER);
+
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(_countArmerFeePaid(logs, address(e)), 0, "no armer fee: the caller fee itself is 0");
+        assertEq(_countCallerFeePaid(logs, address(e)), 0, "no caller fee on DelayExpired at basefee 0");
+    }
+
+    /// @notice With a live gas stipend the DelayExpired caller fee is non-zero
+    ///         and DOES split. Same two-sided conservation.
+    function test_G4b_DelayExpired_SplitsTheStipend() public {
+        vm.fee(5 gwei); // the basefee the `--isolate` gas runs use
+        view_.setDebt(60e18, 1e18, 0);
+        lq.setReturn(ATOM, 60e18, 60e18);
+
+        // CONTROL FIRST, share 0, so its own DELAY+1 warp cannot reach the
+        // subject's timer and trip the 2xdelay amnesty.
+        MockFeeExtractor ext0 = new MockFeeExtractor();
+        LiquidationEngine e0 = _newEngine(address(ext0), PROTO);
+        _setLtv(85e16);
+        vm.prank(ARMER);
+        e0.armTimer(105, POS_OWNER);
+        _setLtv(THRESH);
+        skip(DELAY + 1);
+        vm.prank(CLOSER);
+        e0.liquidate(105, POS_OWNER);
+        uint256 unsplit;
+        uint256 proto0;
+        for (uint256 i; i < ext0.callsLength(); ++i) {
+            (,,, uint256 amt, address r) = ext0.calls(i);
+            if (r == CLOSER) unsplit += amt;
+            else if (r == PROTO) proto0 += amt;
+        }
+        assertGt(unsplit, 0, "stipend must make the DelayExpired caller fee non-zero");
+
+        // SUBJECT, share 5000 - the 14-day config warp happens BEFORE the arm.
+        MockFeeExtractor ext = new MockFeeExtractor();
+        LiquidationEngine e = _newEngine(address(ext), PROTO);
+        _setArmerShare(e, 5000);
+        _setLtv(85e16);
+        vm.prank(ARMER);
+        e.armTimer(104, POS_OWNER);
+        _setLtv(THRESH);
+        skip(DELAY + 1);
+        vm.prank(CLOSER);
+        e.liquidate(104, POS_OWNER);
+
+        uint256 paidCloser;
+        uint256 paidArmer;
+        uint256 paidProto;
+        for (uint256 i; i < ext.callsLength(); ++i) {
+            (,,, uint256 amt, address r) = ext.calls(i);
+            if (r == CLOSER) paidCloser += amt;
+            else if (r == ARMER) paidArmer += amt;
+            else if (r == PROTO) paidProto += amt;
+        }
+        assertEq(paidArmer, unsplit * 5000 / 10_000, "armer leg");
+        assertEq(paidCloser + paidArmer, unsplit, "conservation against the share-0 control");
+        assertEq(paidProto, proto0, "protocol leg identical to the share-0 control");
+    }
+
+    /// @notice Timer-only, SavedByDelay and instant paths are untouched: none
+    ///         of them can carry an armer, so none of them can pay one.
+    function test_G4b_TimerOnlyAndSavedByDelay_NoArmerFee() public {
+        MockFeeExtractor ext = new MockFeeExtractor();
+        LiquidationEngine e = _newEngine(address(ext), PROTO);
+        _setArmerShare(e, 5000);
+        view_.setDebt(60e18, 1e18, 0);
+
+        // Timer-only (arm via liquidate): early-exits before Step 9 entirely.
+        _setLtv(85e16);
+        vm.recordLogs();
+        vm.prank(ARMER);
+        e.liquidate(200, POS_OWNER);
+        assertEq(_countArmerFeePaid(vm.getRecordedLogs(), address(e)), 0, "timer-only pays nobody");
+        assertEq(ext.callsLength(), 0, "timer-only moves nothing");
+
+        // SavedByDelay: position recovers under M before the window closes.
+        _setLtv(5e17);
+        vm.recordLogs();
+        vm.prank(CLOSER);
+        e.liquidate(200, POS_OWNER);
+        assertEq(_countArmerFeePaid(vm.getRecordedLogs(), address(e)), 0, "SavedByDelay pays nobody");
+        assertEq(ext.callsLength(), 0, "SavedByDelay moves nothing");
+    }
+
+    /// @notice Immediate (no timer ever armed) cannot pay an armer.
+    function test_G4b_Immediate_NoArmerFee() public {
+        MockFeeExtractor ext = new MockFeeExtractor();
+        LiquidationEngine e = _newEngine(address(ext), PROTO);
+        _setArmerShare(e, 10_000); // maximal share — still nothing to pay
+        view_.setDebt(60e18, 1e18, 0);
+        _setLtv(1e18);
+        lq.setReturn(ATOM, 60e18, 60e18);
+
+        vm.recordLogs();
+        vm.prank(CLOSER);
+        e.liquidate(104, POS_OWNER);
+        assertEq(_countArmerFeePaid(vm.getRecordedLogs(), address(e)), 0, "Immediate has no armer");
+        (,,, uint256 amt0, address r0) = ext.calls(0);
+        assertEq(r0, CLOSER, "closer keeps the whole caller fee");
+        assertEq(amt0, EXP_CALLER, "unsplit");
+    }
+
+    // =================================================================
+    // G4b — the governance parameter
+    // =================================================================
+
+    function test_G4b_ArmerFeeShare_DefaultsToZero() public view {
+        assertEq(engine.armerFeeShare(), 0);
+        assertEq(engine.MAX_ARMER_FEE_SHARE_BPS(), 10_000);
+    }
+
+    function test_G4b_ArmerFeeShare_TimelockedSet() public {
+        _setArmerShare(engine, 2_500);
+    }
+
+    function test_G4b_ArmerFeeShare_RejectsAboveCap() public {
+        bytes32 fid = bytes32("le.armer_fee_share");
+        bytes memory v = abi.encode(uint256(10_001));
+        vm.prank(OWNER);
+        engine.requestConfigChange(fid, v);
+        skip(MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
+        vm.expectRevert(abi.encodeWithSelector(LiquidationEngine.ConfigValueAboveCap.selector, 10_001, 10_000));
+        engine.executeConfigChange(fid);
+    }
+
+    /// @notice The uint16 packing cannot truncate: the cap is enforced ABOVE
+    ///         the narrowing, and the field shares `protocolFeeRecipient`'s
+    ///         slot — so setting it must not disturb that address.
+    function test_G4b_Packing_DoesNotDisturbSlotmates() public {
+        LiquidationEngine e = _newEngine(address(0), PROTO);
+        uint256 delayBefore = e.liquidationDelay();
+        _setArmerShare(e, 10_000);
+        assertEq(e.armerFeeShare(), 10_000, "no truncation at the cap");
+        assertEq(e.protocolFeeRecipient(), PROTO, "slotmate address intact");
+        assertEq(e.liquidationDelay(), delayBefore, "slotmate delay intact");
+    }
+
+    // =================================================================
     // helpers
     // =================================================================
 
@@ -353,5 +663,17 @@ contract G4ArmTimerTest is Test {
         }
     }
 
+    function _countArmerFeePaid(Vm.Log[] memory logs, address emitter) internal pure returns (uint256 n) {
+        bytes32 sig = keccak256("ArmerFeePaid(uint256,address,bytes32,uint256)");
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter == emitter && logs[i].topics.length > 0 && logs[i].topics[0] == sig) n++;
+        }
+    }
 
+    function _countCallerFeePaid(Vm.Log[] memory logs, address emitter) internal pure returns (uint256 n) {
+        bytes32 sig = keccak256("CallerFeePaid(uint256,address,bytes32,uint256)");
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter == emitter && logs[i].topics.length > 0 && logs[i].topics[0] == sig) n++;
+        }
+    }
 }

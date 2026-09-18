@@ -1198,13 +1198,51 @@ Each writes invariants at end.
 external entrypoint. Reverts on `owner_ == 0`. Runs the 9-step
 cascade (see §6).
 
+#### 2.C.1b `armTimer` / `armTimers` (PROPOSAL G4a, 2026-09-18)
+
+`armTimer(uint256 positionId, address owner_)` and
+`armTimers(uint256[] positionIds, address[] owners)` — `nonReentrant`,
+PERMISSIONLESS (mirroring `liquidate`, which carries no Cdp gate). They arm the
+delay-window timer WITHOUT the liquidation machinery: the mutating
+`accrueAndReadDebt`, then `positionCollateral`, then the SAME
+`_step2_collateralAssess` classification in the same order (including the
+2xdelay stale-timer amnesty and its `LiquidationTimerCleared` emit), then the
+same `_timers[key]` write and `LiquidationTimerStarted` emit.
+
+They SKIP: the Step 1.5 venue recall (an unconditional `getDeployedTo` external
+call on today's arm path), the `_lastResult` stash, `StatsAppended`, the
+`lastLiquidationTimestampForAsset` stamp, and Step 9 — which today's arm never
+reaches anyway, because `_runLiquidation` early-exits before it.
+
+Every ineligible state REVERTS — the arm path never liquidates and never
+silently no-ops: `ArmAboveWindow(currentLtv, threshold)`,
+`ArmTimerExpired(startTime, delay)`, `TimerActive`,
+`InstantModeNotLiquidatable`, `AssetFrozen`,
+`ArmNotAtRisk(currentLtv, avgMaxLtv)`, `ArmArrayLengthMismatch`. A batch is
+all-or-nothing.
+
+ONE DELIBERATE DIVERGENCE from `liquidate`: `_step2_collateralAssess`'s tree has
+no lower bound, so with no timer and ANY LTV below the threshold it lands on
+`TimerStarted` and arms — healthy position or not. `armTimer` refuses
+(`ArmNotAtRisk`). It only ever refuses to write a timer `liquidate` would have
+written; it never writes one `liquidate` would not.
+
+`Cdp.armTimers` is a memo-opening forwarder: it opens ONE D4-narrow price-memo
+epoch for the whole batch (`Cdp.liquidate` opens a fresh epoch per position),
+calls the engine, and closes it. Only the CDT credit price actually shares —
+`accrueAndReadDebt` is non-view and seeds it; `positionCollateral` is `view` and
+cannot `tstore`, so collateral prices re-resolve per position. The safety axis
+is never memoised.
+
 #### 2.C.2 Owner-only setters
 
 `setLiqQueue`, `setDebtAuction`, `setBadDebtSink`,
 `setTransmuterAssign`, `setPositionView`, `setFeeExtractor`,
 `setCollateralToken`, `setProtocolFeeRecipient`, `setLtvDiscoContract`. Plus
 `_applyConfigChange` for `le.liq_fee` (≤ `MAX_LIQ_FEE_LE`),
-`le.liquidation_delay` (> 0), `le.credit_denom` (`bytes32`).
+`le.liquidation_delay` (> 0), `le.credit_denom` (`bytes32`), and — PROPOSAL G4b —
+`le.armer_fee_share` (bps of the CALLER fee, ≤ `MAX_ARMER_FEE_SHARE_BPS = 10_000`,
+default 0; see §2.C.1b and `specs/CAPITAL_LOSS_SURFACE.md` row A7b).
 
 **PORT-ONLY autonomous adapter-wiring (AAW-R3).**
 `setCollateralToken(asset, token)` (`LiquidationEngine.sol:660`) is NO LONGER
