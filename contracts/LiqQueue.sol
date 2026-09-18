@@ -283,6 +283,16 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     ///         number traceable to the Rust source.
     uint256 public constant SCALE_FACTOR = 1_000_000_000;
 
+    /// @notice PROPOSAL D15 FIXUP2 — the level at which `_foldPending` RESETS a
+    ///         tier's draw counters to 0 instead of advancing the settled prefix.
+    ///         2^127 ≈ 1.7e38 wei of LIFETIME draws into one tier, i.e. ~1.7e20
+    ///         whole tokens at 18 decimals: never reached in practice, which is
+    ///         the point — the counters keep the cheap non-zero→non-zero SSTORE
+    ///         on the liquidation path, and the reset exists only to make the
+    ///         `CumulativeDrawOverflow` cliff at 2^128 unreachable BY
+    ///         ACCUMULATION (see `_foldPending`).
+    uint128 internal constant CUM_RESET_THRESHOLD = uint128(1) << 127;
+
     // =================================================================
     // Types — qnt:40-86
     // =================================================================
@@ -355,24 +365,25 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         uint256 currentScale;
         uint256 residueCollateral;
         uint256 residueBid;
-        /// PROPOSAL D15 — CDT / collateral drawn from this tier since its last
-        /// fold. Written by `_recordDraw` on the liquidation path; ONE packed
-        /// slot. FIXUP: `_foldPending` ZEROES this pair (and `set*` below), so
-        /// it never accumulates a tier's lifetime — the `CumulativeDrawOverflow`
-        /// cliff at 2^128 is unreachable by accumulation, which matters because
-        /// `cumColl` takes the caller's unbounded `sentAmount`. The price is
-        /// that the first draw after a fold is a 20k zero→non-zero SSTORE
-        /// rather than a 2.9k non-zero→non-zero one; the earlier "NEVER zeroed"
-        /// design traded that 17k against an unbounded-lifetime cliff, and the
-        /// cliff loses.
+        /// PROPOSAL D15 — CDT / collateral drawn from this tier over its
+        /// LIFETIME. Written by `_recordDraw` on the liquidation path; ONE
+        /// packed slot, and MONOTONE NON-DECREASING (the only exception is the
+        /// `CUM_RESET_THRESHOLD` reset in `_foldPending`, which zeroes this pair
+        /// and `set*` together so the difference below is preserved).
+        /// FIXUP2: the counters are deliberately NOT zeroed at every fold. A
+        /// zero-at-fold cycles this slot 0→non-zero→0 forever, so the first draw
+        /// of EVERY era pays a 20k zero→non-zero SSTORE on the LIQUIDATION path
+        /// instead of a 2.9k non-zero→non-zero one (+17.1k per era). Keeping the
+        /// prefix scheme keeps that 2.9k; the 2^128 cliff is closed by the
+        /// threshold reset instead. See `_foldPending`.
         uint128 cumCdt;
         uint128 cumColl;
         /// PROPOSAL D15 — the prefix of (`cumCdt`, `cumColl`) already folded into
-        /// the indexes above. `pending = cum - settled`; a tier is fully
+        /// the indexes above. `pending = cum - set`; a tier is fully
         /// pending-drained exactly when `totalBidAmount == 0` with pending > 0.
-        /// FIXUP: with `_foldPending` zeroing both pairs this is provably 0 at
-        /// rest. It is kept (rather than deleted) so `pending = cum - set`
-        /// remains the stated law and `_foldPending` stays correct on its own.
+        /// Also monotone non-decreasing, and `set <= cum` always: `_foldPending`
+        /// is its only writer and it either assigns the just-read `cum` or
+        /// zeroes both pairs at once.
         uint128 setCdt;
         uint128 setColl;
     }
@@ -2330,30 +2341,57 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
             emit SlotDrained(asset, premium, v.epoch - 1);
         }
         if (v.scale != v.keyScale) s.currentScale = v.scale;
-        // [PROPOSAL D15 FIXUP: ZERO both counters instead of advancing the
-        //  settled prefix. `cum` and `set` are only ever read as the difference
-        //  `cum - set` (`_slotView`, and the early-return above), so zeroing
-        //  both preserves `pending == 0` exactly — and it makes the
-        //  `CumulativeDrawOverflow` cliff UNREACHABLE by accumulation. The
-        //  cliff was real on the collateral leg: `cumCdt` is bounded per drain
+        // [PROPOSAL D15 FIXUP2 — THRESHOLD RESET, not zero-at-fold.
+        //
+        //  THE SCHEME: advance the settled prefix (`set := cum`), so both pairs
+        //  are MONOTONE and the liquidation path's SSTORE on `cum` stays a
+        //  non-zero→non-zero one (2.9k) for the whole life of the tier. Reset
+        //  all four to 0 only when a counter passes `CUM_RESET_THRESHOLD`.
+        //
+        //  WHY NOT ZERO EVERY FOLD (the first fixup, reverted here): zeroing
+        //  cycles the `cum` slot 0→non-zero→0 forever, so the FIRST DRAW OF
+        //  EVERY ERA pays a 20k zero→non-zero SSTORE on the LIQUIDATION path —
+        //  +17.1k per era, moved from the bidder who folds onto the liquidator.
+        //  Every gas-audit scenario is era-1 blind (no tier is folded before the
+        //  measured liquidation), so the regression could not show there; it is
+        //  now pinned by `test_LiqQueue_D15_DrawAfterFold_CostsTheSameAsDrawWithoutFold`.
+        //  Zeroing also left `setCdt/setColl` dead (only ever written 0).
+        //
+        //  WHY THE CLIFF IS STILL CLOSED. `cumCdt` was always bounded per drain
         //  cycle by `MAX_BID_THRESHOLD` (a tier's depth can never exceed
         //  `bidThreshold + minimumBid`), but `cumColl` accumulates the caller's
         //  `sentAmount`, which nothing in this contract bounds — a tier's
         //  LIFETIME collateral could cross 2^128 and brick every later
-        //  liquidation into that tier. After this change each counter holds at
-        //  most ONE unfolded run of draws.
-        //  The `_recordDraw` overflow check STAYS, as belt and braces: a single
-        //  unfolded run is still only bounded by the caller.
-        //  COST: the next draw on a folded tier pays a zero→non-zero SSTORE on
-        //  the `cum` slot (20k) instead of a non-zero→non-zero one (2.9k), and
-        //  earns the matching 4,800 refund here. Measured in P3-PROGRESS.
-        //  The `set*` writes are no-ops once this is the only writer (both are
-        //  provably 0 at rest); they cost 100 gas each on an already-warm slot
-        //  and keep `pending = cum - set` true independently of who calls.]
-        s.cumCdt = 0;
-        s.cumColl = 0;
-        s.setCdt = 0;
-        s.setColl = 0;
+        //  liquidation into it. With the reset:
+        //    (i)  every fold leaves `cum <= CUM_RESET_THRESHOLD` (= 2^127): it
+        //         either passed the threshold and both pairs went to 0, or it
+        //         did not and `cum` is unchanged at or below it;
+        //    (ii) therefore an unfolded RUN starts from at most 2^127, and the
+        //         2^128 wall can only be reached by a run that itself adds more
+        //         than 2^127 — i.e. by ONE caller's own `sentAmount` stream
+        //         between two bidder actions, never by LIFETIME accumulation.
+        //  (ii) is exactly the residue `_recordDraw`'s check at the overflow
+        //  site guards, which is why that check STAYS as belt and braces rather
+        //  than being deleted: the reset removes the unbounded-lifetime cliff,
+        //  not the unbounded-single-run one.
+        //
+        //  SPLIT-FOLD CORRECTNESS WITH `set* != 0`. Everything downstream reads
+        //  only the DIFFERENCE `cum - set` (`_slotView`, and the early return at
+        //  the head of this function), and `set <= cum` always holds because
+        //  this is `set`'s only writer and it assigns the `cum` it just read (or
+        //  zeroes both together). `_recordDraw`'s split path folds first — which
+        //  lands here and makes `pending == 0` whichever branch runs — then adds
+        //  the new draw to `cum` and folds again, so the second fold sees
+        //  `pending == c/k` exactly, with or without a non-zero prefix.]
+        if (cc > CUM_RESET_THRESHOLD || ck > CUM_RESET_THRESHOLD) {
+            s.cumCdt = 0;
+            s.cumColl = 0;
+            s.setCdt = 0;
+            s.setColl = 0;
+        } else {
+            s.setCdt = cc;
+            s.setColl = ck;
+        }
         // Belt and braces: `_recordDraw` already retired the live set and cleared
         // the bit at the moment the tier hit zero, so both lines below are
         // normally no-ops. They cost one warm SLOAD each and make `_foldPending`

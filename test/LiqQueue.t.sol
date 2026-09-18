@@ -8,6 +8,22 @@ import {LiquidationEscrow} from "../contracts/LiquidationEscrow.sol";
 import {MembraneAccessControl} from "../contracts/lib/AccessControl.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 
+/// @dev PROPOSAL D15 FIXUP2 — detector for `forge test --isolate`.
+///      The whole point of the threshold-reset measurement is the price of the
+///      SECOND SSTORE to a slot. Inside one transaction that second write is a
+///      DIRTY-slot write (100 gas) whatever its value, so a gas comparison run
+///      without `--isolate` is vacuous: both sides come out equal even when the
+///      contract is wrong. `poke` twice from two external calls and look at the
+///      price of the second one — 100 means one transaction, ~2,900 means each
+///      call got its own.
+contract SstoreProbe {
+    uint256 internal x = 1;
+
+    function poke(uint256 v) external {
+        x = v;
+    }
+}
+
 contract LiqQueueTest is Test {
     LiqQueue internal q;
     LiquidationEscrow internal esc;
@@ -1611,21 +1627,29 @@ contract LiqQueueTest is Test {
     /// `_recordDraw` accumulates the collateral a tier receives into a `uint128`.
     /// `cumCdt` is bounded per drain cycle (a tier's depth can never exceed
     /// `bidThreshold + minimumBid`), but `cumColl` takes the caller's
-    /// `sentAmount`, which nothing in this contract bounds. While `_foldPending`
-    /// merely ADVANCED a settled prefix, that pair accumulated over the tier's
+    /// `sentAmount`, which nothing in this contract bounds. With `_foldPending`
+    /// merely ADVANCING a settled prefix, that pair accumulated over the tier's
     /// whole LIFETIME, so a tier could cross 2^128 and then revert
-    /// `CumulativeDrawOverflow` on every later liquidation — bricked. The fold
-    /// now ZEROES both counters, so a tier only ever carries ONE unfolded run.
+    /// `CumulativeDrawOverflow` on every later liquidation — bricked.
     ///
-    /// 4 x 1e38 wei is 4e38 > 2^128 (3.40e38) with every individual draw
-    /// comfortably inside it. Pre-fix the FOURTH cycle reverts.
+    /// FIXUP2: the fold does NOT zero on every call (that cost the liquidation
+    /// path a 20k SSTORE per era — see
+    /// `test_LiqQueue_D15_DrawAfterFold_CostsTheSameAsDrawWithoutFold`). It
+    /// resets only when a counter passes `CUM_RESET_THRESHOLD` (2^127), so every
+    /// unfolded run starts from at most 2^127 and LIFETIME accumulation can
+    /// never reach 2^128.
+    ///
+    /// 6 x 1e38 wei is 6e38, 1.76x 2^128 (3.40e38), with every individual draw
+    /// comfortably inside it — and 2^127 is 1.70e38, so the reset branch fires
+    /// on the 2nd, 4th and 6th cycle's fold. Without ANY reset the fourth cycle
+    /// reverts.
     function test_LiqQueue_D15_CumulativeDrawsBeyond2Pow128_DoNotOverflow() public {
         vm.prank(OWNER);
         q.addQueue(OSMO, 5, 1_000_000 ether, IERC20(address(coll)));
 
         uint256 perCycleBid = 1_000_000 ether; // the tier's whole capacity
         uint256 perCycleColl = 1e38;
-        uint256 cycles = 4;
+        uint256 cycles = 6;
         uint256 totalColl;
 
         for (uint256 i = 0; i < cycles; ++i) {
@@ -1647,6 +1671,85 @@ contract LiqQueueTest is Test {
         }
         assertGt(totalColl, uint256(type(uint128).max), "the run must actually cross 2^128");
     }
+
+    /// PROPOSAL D15 FIXUP2 — THE TEST THE FIRST FIXUP LACKED.
+    ///
+    /// The first cut zeroed `cumCdt/cumColl` at EVERY fold. That cycles the slot
+    /// 0 -> non-zero -> 0 forever, so the first draw of every era pays a 20,000
+    /// gas zero->non-zero SSTORE on the LIQUIDATION path instead of a 2,900 gas
+    /// non-zero->non-zero one. Every `--isolate` gas scenario is era-1 BLIND (no
+    /// tier is folded before the measured liquidation), so a +17,100-per-era
+    /// regression on the hottest path in the protocol never showed.
+    ///
+    /// Two identical tiers on two assets. Both take a first partial draw. Only
+    /// ATOM's bidder then FOLDS (a claim). The second draw must cost the same on
+    /// both — the fold must not re-arm a 20k SSTORE for the liquidator.
+    ///
+    /// MUST RUN UNDER `forge test --isolate`: inside one transaction the second
+    /// write to a slot is a dirty-slot write (100 gas) whatever the scheme, so
+    /// the comparison is vacuous. The probe below detects that and SKIPS rather
+    /// than passing on a measurement it did not make.
+    function test_LiqQueue_D15_DrawAfterFold_CostsTheSameAsDrawWithoutFold() public {
+        SstoreProbe probe = new SstoreProbe();
+        probe.poke(2);
+        uint256 gp = gasleft();
+        probe.poke(3);
+        uint256 secondWrite = gp - gasleft();
+        if (secondWrite < 1_000) {
+            emit log_named_uint("SKIPPED (needs --isolate); second same-slot SSTORE cost", secondWrite);
+            vm.skip(true);
+            return;
+        }
+
+        _addQueue();
+        vm.prank(OWNER);
+        q.addQueue(OSMO, 5, 5_000_000, IERC20(address(coll)));
+
+        vm.prank(ALICE);
+        uint256 idAtom = q.submitBid(ATOM, 1, 1_000_000, address(0));
+        vm.prank(ALICE);
+        q.submitBid(OSMO, 1, 1_000_000, address(0));
+
+        // ERA 1 on both tiers: the virgin `cum` slot, 0 -> non-zero either way.
+        vm.prank(POSITIONS);
+        uint256 g = gasleft();
+        q.liquidate(ATOM, 300_000, 3e14, address(0));
+        uint256 gEra1 = g - gasleft();
+        vm.prank(POSITIONS);
+        q.liquidate(OSMO, 300_000, 3e14, address(0));
+
+        // ONLY ATOM is folded, by its bidder, between the two draws.
+        _claimOne(ALICE, idAtom);
+
+        vm.prank(POSITIONS);
+        g = gasleft();
+        q.liquidate(ATOM, 300_000, 3e14, address(0));
+        uint256 gAfterFold = g - gasleft();
+
+        vm.prank(POSITIONS);
+        g = gasleft();
+        q.liquidate(OSMO, 300_000, 3e14, address(0));
+        uint256 gNoFold = g - gasleft();
+
+        emit log_named_uint("D15 era-1 draw (virgin tier)", gEra1);
+        emit log_named_uint("D15 era-2 draw AFTER a bidder fold", gAfterFold);
+        emit log_named_uint("D15 second draw with NO fold between", gNoFold);
+
+        // THE ASSERTION. Zero-at-fold makes `gAfterFold` ~17,100 dearer than
+        // `gNoFold`; the threshold reset leaves it at or below it (the folded
+        // tier additionally SKIPS `_recordDraw`'s split-fold guard, which has no
+        // pending to check, so a small saving in this direction is expected).
+        assertLe(gAfterFold, gNoFold + 100, "a fold must not make the NEXT DRAW more expensive");
+        // ...and the fold must not have made it absurdly cheaper either: the two
+        // draws do the same work. MEASURED 2026-09-18: the folded tier is 2,410
+        // CHEAPER, all of it structural — with `pending == 0` its `_slotView`
+        // takes the clean early return instead of re-deriving sum and product,
+        // and `_recordDraw` skips the split-fold guard's `mulDiv`. Neither is an
+        // SSTORE-class difference, which is what this test is about.
+        assertLe(gNoFold, gAfterFold + 3_000, "the two draws must be doing the same work");
+        assertGt(gAfterFold, 100_000, "the measured call must actually be a liquidation");
+    }
+
 
 
     // -----------------------------------------------------------------
