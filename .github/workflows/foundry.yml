@@ -125,6 +125,60 @@ jobs:
       - name: Denom-key conformance
         run: python3 scripts/check-denom-key-conformance.py
 
+      # Unguarded-mutator classification gate (bug-to-hardening N9 for the
+      # split-contract authorization class; owner ruling 2026-09-17,
+      # change-control N12). Third sibling of the two gates above and the same
+      # failure family: a property Solidity cannot express and no test asks for.
+      #
+      # When a contract is SPLIT, every function that moves onto the split-off
+      # piece keeps the caller set it had while it was INTERNAL to the original.
+      # Solidity carries nothing over — `internal` becomes `external` and the
+      # caller set silently widens from one organ to the whole world. The
+      # compiler is happy; the tests are happy, because they call the new
+      # entrypoint exactly the way the old organ did; and coverage is happy,
+      # because the lines DO execute.
+      #
+      # THE INSTANCE: `LiquidationEngine.liquidate` shipped `external
+      # nonReentrant` with NO sender check while the solvency gate stayed behind
+      # on `Cdp.liquidate`. Anyone could recall a HEALTHY borrower's venue funds
+      # and arm their delay timer. A reminder had already been written for this
+      # class and did not fire — N9 says a recurring class gets a GATE.
+      #
+      # WHAT IT CATCHES: for every contract DeployFullSystem stands up (plus the
+      # transitive closure of what those contracts deploy), every external/public
+      # non-view function — INHERITED ONES TOO, most-derived definition wins — is
+      # checked for a recognized caller gate. `nonReentrant`, `notFrozen` and
+      # `whenNotPaused` are not caller gates, and `msg.sender` used as a mapping
+      # KEY is not a gate either. Everything left over must be classified in
+      # scripts/unguarded-mutators.json: an ERC standard surface, an explicitly
+      # permissionless-by-design entry, or a waiver. A NEW unguarded mutator is
+      # UNCLASSIFIED and red until a human judges it — that friction IS the gate.
+      #
+      # Like check-sizes.sh and the two gates above it carries a recorded
+      # baseline, so it is green on merge and red on anything NEW. It is red BOTH
+      # ways: a register entry whose function is gone, or which is now GUARDED,
+      # is STALE and fails too, so the register cannot rot into a blanket pass.
+      #
+      # It runs in this job because the ABI cross-check needs the `out/`
+      # artifacts the Build step already produced: every compiled nonpayable/
+      # payable ABI entry must have been resolved in source and vice versa, so a
+      # parser miss fails closed instead of silently skipping functions. That is
+      # also why there is no --allow-stale-abi here — the build above is fresh,
+      # so ABI and source MUST agree. ABIs only, a couple of seconds.
+      #
+      # The --self-test step is what stops the gate rotting into a no-op: inline
+      # Solidity fixtures assert every known-bad shape (the bare `liquidate`, a
+      # msg.sender-as-key function, `nonReentrant whenNotPaused` only, an
+      # inherited unguarded mutator, an `only`-named modifier that never reads
+      # the sender, an override that DROPS the base's guard) is still flagged and
+      # every known-good shape is still not, plus the register logic itself
+      # (stale entries fatal, unclassified fatal, standard surfaces base-gated).
+      - name: Unguarded-mutator classification (self-test)
+        run: python3 scripts/check-unguarded-mutators.py --self-test
+
+      - name: Unguarded-mutator classification
+        run: python3 scripts/check-unguarded-mutators.py --verbose
+
       # try/catch non-contract-guard gate (bug-to-hardening: "the try/catch
       # does not catch it"). `IFoo(addr).bar()` emits an extcodesize(addr)
       # check BEFORE the call, and that check reverts in the CALLER'S frame —

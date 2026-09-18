@@ -1,0 +1,971 @@
+{
+  "_README": [
+    "Classification register for scripts/check-unguarded-mutators.py.",
+    "",
+    "THE CLASS: when a contract is SPLIT, every function that moves onto the",
+    "split-off piece keeps the caller set it had while it was internal to the",
+    "original. Solidity carries nothing over -- `internal` becomes `external`",
+    "and the caller set silently widens from one organ to the whole world. The",
+    "compiler is happy, the tests are happy (they call it the way the organ",
+    "did), and coverage is happy (the lines DO execute).",
+    "",
+    "INSTANCE THAT CREATED THIS GATE (owner ruling 2026-09-17, change-control N12):",
+    "  `LiquidationEngine.liquidate` shipped `external nonReentrant` with NO",
+    "  sender check while the solvency gate stayed behind on `Cdp.liquidate`.",
+    "  Anyone could recall a HEALTHY borrower's venue funds and arm their delay",
+    "  timer. The ruling: a split-off organ is callable ONLY by whoever held",
+    "  that authority before the split.",
+    "",
+    "Change-control N9: a recurring class gets a GATE, not a reminder.",
+    "",
+    "STRUCTURE",
+    "  gate_modifiers        -- regexes over modifier NAMES. A name match is not",
+    "                           enough: the checker also proves the modifier body",
+    "                           actually reads msg.sender/_msgSender(), directly or",
+    "                           through an inline_gate_helpers helper. A modifier",
+    "                           that matches by name but never checks the sender is",
+    "                           reported as an advisory finding and buys no pass.",
+    "                           `nonReentrant`, `notFrozen`, `whenNotPaused` are",
+    "                           deliberately absent -- they are not caller gates.",
+    "  inline_gate_helpers   -- regexes over the names of internal helpers whose",
+    "                           CALL counts as an inline caller gate. Verified the",
+    "                           same way (the body must reference the sender).",
+    "  deployed_extra        -- contracts that ARE deployed but that no `new X(` or",
+    "                           `type(X).creationCode` expression names -- clone",
+    "                           implementations reached via Clones.clone, assembly",
+    "                           CREATE2, etc. The checker prints a HINT when it can",
+    "                           infer a cloned implementation type that is missing.",
+    "  exclude_contracts     -- name -> reason. Deployed only on a local/sim chain.",
+    "                           When unsure, do NOT exclude: include it and classify",
+    "                           the functions.",
+    "  standard_surfaces     -- named groups of ERC signatures auto-classified with",
+    "                           ONE rationale. `bases` gates the group on the",
+    "                           contract genuinely inheriting the matching OZ base",
+    "                           (verified through the inheritance walk), so a",
+    "                           hand-rolled `transfer` never gets a free pass.",
+    "  permissionless_by_design -- `Contract.func(abi,types)` -> rationale +",
+    "                           preconditions. ONLY for functions whose own code or",
+    "                           NatSpec makes the justification evident. Inventing a",
+    "                           security rationale here is how the gate starts lying.",
+    "  waivers               -- ACCEPTED-RED BASELINE / DEFECT REGISTER. Each entry",
+    "                           states why_tolerated + what closes it + a doc ref.",
+    "                           Green on merge, red on anything NEW. DELETING an",
+    "                           entry is how a defect closes.",
+    "  _pending_classification -- NOT consulted by the checker. Functions awaiting",
+    "                           the authoritative audit sweep. They stay",
+    "                           UNCLASSIFIED (red) on purpose: red is the honest",
+    "                           state while nobody has judged them.",
+    "",
+    "KEY FORMAT: `Contract.func(canonical ABI types)`, keyed by the DEPLOYED",
+    "contract even when the function is inherited (`CuratorVault.deposit(...)`).",
+    "With `out/` present the exact ABI signature is used. In --source-only mode a",
+    "contract/interface parameter degrades to `address`, an enum to `uint8` and a",
+    "struct to `tuple` (no component list), so for any signature with a",
+    "non-elementary parameter the checker falls back to matching on name + arity."
+  ],
+  "gate_modifiers": [
+    "^only[A-Z_]",
+    "^requiresAuth$",
+    "^auth$",
+    "^whenCalledBy"
+  ],
+  "inline_gate_helpers": [
+    "^_only",
+    "^_require.*(Caller|Auth|Owner|Gov)",
+    "^_check(Owner|Role|Auth)",
+    "^_auth",
+    "^_requireListedVault$"
+  ],
+  "deployed_extra": {
+    "_README": [
+      "Empty on purpose. Every child this system deploys is reachable without a",
+      "manual entry: `new X{salt:...}(...)` (LqBidderVault, DiscoVault,",
+      "TrancheVault, ERC1967Proxy) and `type(X).creationCode` (CuratorVault, via",
+      "CuratorVaultInitCodeStore at contracts/CuratorVaultFactory.sol:14) are both",
+      "walked, as are the constructor bodies of INHERITED contracts. The two",
+      "`Clones.clone` sites (contracts/Cdp.sol:3342, contracts/Collateral.sol:533)",
+      "both clone `PositionCustody`, which DeployFullSystem already instantiates",
+      "directly (script/DeployFullSystem.s.sol:945), so it is in the set already.",
+      "The checker prints a HINT if a clone target's inferred type is ever missing."
+    ]
+  },
+  "exclude_contracts": {
+    "_README": [
+      "Empty on purpose -- `when unsure INCLUDE`.",
+      "",
+      "`MembraneToken` is the one genuine candidate: script/DeployFullSystem.s.sol",
+      "line 99 says 'every token this script deploys is a PLACEHOLDER mock' and",
+      "launch item A replaces them with the real mainnet ERC20s. It is INCLUDED",
+      "anyway, because excluding it would be a bigger hole than it closes: its",
+      "whole mutating surface is either the OZ ERC20/permit standard surface",
+      "(classified by group below) or owner-gated mint/burn (GUARDED), so nothing",
+      "is gained by hiding it -- and if the launch token model lands here instead",
+      "of being replaced, the gate keeps watching it.",
+      "",
+      "`PassiveVenue4626` and `RotationStrategist` are NOT mocks: the deploy script",
+      "stands them up as the two flagship rotation venues and the rule that",
+      "allocates between them (contracts/vaults/rulevaults/PassiveVenue4626.sol:8-14",
+      "-- 'W7 deploy-support venue'), so they stay in."
+    ]
+  },
+  "standard_surfaces": {
+    "_README": [
+      "Each group carries ONE rationale for a whole ERC surface. `bases` gates the",
+      "group on the deployed contract genuinely inheriting the matching base",
+      "(checked through the inheritance walk), and `defined_by_base` additionally",
+      "requires that the definition which WON the walk is that base's own. A",
+      "hand-rolled or locally-overridden `transfer`/`withdraw` therefore gets NO",
+      "free pass -- it is new code and is classified like new code."
+    ],
+    "erc20": {
+      "bases": [
+        "ERC20",
+        "ERC20Upgradeable"
+      ],
+      "defined_by_base": true,
+      "rationale": "OZ ERC20's own surface. `transfer`/`approve` move or delegate ONLY the caller's own balance (self-keyed); `transferFrom` spends msg.sender's allowance. Not an authorization surface this protocol grants.",
+      "signatures": [
+        "transfer(address,uint256)",
+        "approve(address,uint256)",
+        "transferFrom(address,address,uint256)",
+        "increaseAllowance(address,uint256)",
+        "decreaseAllowance(address,uint256)"
+      ]
+    },
+    "erc20_signature_surface": {
+      "bases": [
+        "ERC20Permit",
+        "ERC20PermitUpgradeable",
+        "ERC20Votes",
+        "ERC20VotesUpgradeable"
+      ],
+      "defined_by_base": true,
+      "rationale": "EIP-2612 / EIP-5805: the authorization IS the signature, not the caller. Relaying someone else's signed permit or delegation is the designed use, and the signer's nonce is what prevents replay.",
+      "signatures": [
+        "permit(address,address,uint256,uint256,uint8,bytes32,bytes32)",
+        "delegate(address)",
+        "delegateBySig(address,uint256,uint256,uint8,bytes32,bytes32)"
+      ]
+    },
+    "erc4626": {
+      "bases": [
+        "ERC4626",
+        "ERC4626Upgradeable"
+      ],
+      "defined_by_base": true,
+      "rationale": "OZ ERC4626's own entrypoints. `deposit`/`mint` are self-keyed (assets are pulled from msg.sender); `withdraw`/`redeem` burn `owner`'s shares and the owner != caller path spends msg.sender's share allowance.",
+      "signatures": [
+        "deposit(uint256,address)",
+        "mint(uint256,address)",
+        "withdraw(uint256,address,address)",
+        "redeem(uint256,address,address)"
+      ]
+    },
+    "erc721": {
+      "bases": [
+        "ERC721",
+        "ERC721Upgradeable"
+      ],
+      "defined_by_base": true,
+      "rationale": "OZ ERC721's own surface: every path is gated on ownership or operator approval of the token being moved (`_checkAuthorized`), which is a caller check expressed per-token rather than per-contract. Nothing is deployed from this base today; the group is here so adding one does not silently widen the surface.",
+      "signatures": [
+        "approve(address,uint256)",
+        "setApprovalForAll(address,bool)",
+        "transferFrom(address,address,uint256)",
+        "safeTransferFrom(address,address,uint256)",
+        "safeTransferFrom(address,address,uint256,bytes)"
+      ]
+    },
+    "access_control_renounce": {
+      "bases": [
+        "AccessControl",
+        "AccessControlUpgradeable"
+      ],
+      "defined_by_base": true,
+      "rationale": "OZ AccessControl.renounceRole reverts unless `callerConfirmation == _msgSender()`, so it is self-keyed by construction: a caller can only ever drop their OWN role. (This repo uses its own MembraneAccessControl, so nothing matches today.)",
+      "signatures": [
+        "renounceRole(bytes32,address)"
+      ]
+    }
+  },
+  "permissionless_by_design": {
+    "_README": [
+      "Rationales are QUOTED from the function's own NatSpec with a file:line",
+      "cite -- nothing here is inferred. A function whose code and NatSpec do not",
+      "themselves make the justification evident belongs in",
+      "`_pending_classification` instead, where it stays RED until a human",
+      "judges it. Adding an invented rationale here is how the gate starts lying."
+    ],
+    "Auction.buySuppliedMBRN(uint256,address,uint256)": {
+      "rationale": "Self-keyed auction purchase mirroring Rust `auction/src/contracts.rs` (ungated there too): caller pays CDT to buy MBRN at the current discount (SCA-L5).",
+      "preconditions": "caller-funded (CDT pulled from msg.sender), contracts/Auction.sol:757; ungated in the Rust source too"
+    },
+    "Auction.cancelBlacklistAuction(uint256)": {
+      "rationale": "PORT-ONLY blacklist-auction GC: cancels once the position is verified un-frozen; rides the SCA-L6 frozen-verdict precondition (SCA-L7).",
+      "preconditions": "un-frozen check contracts/Auction.sol:1110; expiry contracts/Auction.sol:1121"
+    },
+    "Auction.concludeUnsoldBlacklistAuction(uint256)": {
+      "rationale": "NatSpec: \"the protocol. Permissionless once the auction window has passed.\" (contracts/Auction.sol:1117) Rides SCA-L6: route requires EVERY entry frozen (Cdp.sol:4058-4071); a zero-debt all-frozen position is written off to treasury with badDebt=0 (SCA-L7).",
+      "preconditions": "stated in the cited NatSpec block, contracts/Auction.sol:1115-1117"
+    },
+    "Auction.executeConfigChange(bytes32)": {
+      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
+      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
+    },
+    "Auction.fulfillBadDebt(bytes32,uint256)": {
+      "rationale": "Self-keyed auction purchase mirroring Rust `auction/src/contracts.rs` (ungated there too): buyer sends CDT to settle bad debt at the auction price (SCA-L5).",
+      "preconditions": "caller-funded (CDT pulled from msg.sender), contracts/Auction.sol:668; ungated in the Rust source too"
+    },
+    "Auction.swapForFee(bytes32,uint256)": {
+      "rationale": "Self-keyed auction purchase mirroring Rust `auction/src/contracts.rs` (ungated there too): buyer pays the quoted CDT fee (SCA-L5).",
+      "preconditions": "caller-funded (CDT pulled from msg.sender), contracts/Auction.sol:485; ungated in the Rust source too"
+    },
+    "Cdp.accrue(address,uint256[])": {
+      "rationale": "Keeper entrypoint mirroring Rust `contract.rs:219` Accrue: advances interest bookkeeping on named positions, closed by a post-op solvency assert (SCA-C4).",
+      "preconditions": "existence check + post-op solvency assert, contracts/Cdp.sol:2632"
+    },
+    "Cdp.deposit(uint256,address,(bytes32,uint256)[])": {
+      "rationale": "Entrypoint mirroring Rust `contract.rs:146` Deposit: caller pays own collateral into any position id; owner-ruled acceptable 2026-09-17 (dust class-pinning) (SCA-C1).",
+      "preconditions": "owner<->id match, contracts/Cdp.sol:1378; caller pays"
+    },
+    "Cdp.executeConfigChange(bytes32)": {
+      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
+      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
+    },
+    "Cdp.liquidate(uint256,address)": {
+      "rationale": "THE liquidation entrypoint mirroring Rust `contract.rs:247`→`liquidations.rs:38`: liquidates only an insolvent position behind grace/accrue/insolvency/price-safety checks (SCA-C3).",
+      "preconditions": "grace contracts/Cdp.sol:2005; accrue contracts/Cdp.sol:2015; insolvency contracts/Cdp.sol:2042-2058; price-safety contracts/Cdp.sol:2062"
+    },
+    "Cdp.probeFrozen(uint256,bytes32)": {
+      "rationale": "NatSpec: \"KEEPER LEVER (owner ruling 2026-08-27) — permissionlessly run a\" (contracts/Cdp.sol:3498)",
+      "preconditions": "stated in the cited NatSpec block, contracts/Cdp.sol:3498-3546"
+    },
+    "Cdp.repay(uint256,address,uint256,bytes32)": {
+      "rationale": "Entrypoint mirroring Rust `contract.rs:197` Repay: caller pays own CDT to repay anyone's debt (SCA-C2).",
+      "preconditions": "owner<->id match, contracts/Cdp.sol:1843; caller pays"
+    },
+    "Cdp.setPositionOperator(address,bool)": {
+      "rationale": "NatSpec: \"No auth beyond `msg.sender` being the granting owner.\" (contracts/Cdp.sol:1318)",
+      "preconditions": "stated in the cited NatSpec block, contracts/Cdp.sol:1310-1318"
+    },
+    "Collateral.executeConfigChange(bytes32)": {
+      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
+      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
+    },
+    "CuratorAllocator.allocate(address,uint256)": {
+      "rationale": "Self-keyed allocator action: operates on the caller's own `shareOf`/`principalOf` accounting (SCA-V4).",
+      "preconditions": "own shareOf/principalOf accounting, contracts/CuratorAllocator.sol:77"
+    },
+    "CuratorAllocator.onSharesBurned(address,uint256,uint256)": {
+      "rationale": "caller-gated (detector miss): callback restricted to a registry-listed vault via `registry.isListed(msg.sender)`, contracts/CuratorAllocator.sol:138 — not a named `onlyX` modifier, so the regex gate misses it.",
+      "preconditions": "registry.isListed(msg.sender) check, contracts/CuratorAllocator.sol:137-138"
+    },
+    "CuratorAllocator.unwind(address,uint256)": {
+      "rationale": "Self-keyed allocator action: operates on the caller's own `shareOf`/`principalOf` accounting (SCA-V4).",
+      "preconditions": "own shareOf/principalOf accounting, contracts/CuratorAllocator.sol:111"
+    },
+    "CuratorRegistry.executeConfigChange(bytes32)": {
+      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
+      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
+    },
+    "CuratorRegistry.list(address)": {
+      "rationale": "NatSpec: \"Permissionless, but `vault` must be a factory-recognized instance\" (contracts/CuratorRegistry.sol:502)",
+      "preconditions": "stated in the cited NatSpec block, contracts/CuratorRegistry.sol:501-504"
+    },
+    "CuratorRegistry.pokeRank(address)": {
+      "rationale": "NatSpec: \"Permissionless refresh of a vault's settled bucket assignment\" (contracts/CuratorRegistry.sol:797)",
+      "preconditions": "stated in the cited NatSpec block, contracts/CuratorRegistry.sol:797-800"
+    },
+    "CuratorRegistry.postBond(address,uint256)": {
+      "rationale": "NatSpec: \"Permissionless payer; the CDT is pulled from `msg.sender` and held\" (contracts/CuratorRegistry.sol:527)",
+      "preconditions": "stated in the cited NatSpec block, contracts/CuratorRegistry.sol:526-529"
+    },
+    "CuratorRegistry.settlePayment(uint256)": {
+      "rationale": "caller-gated (detector miss): restricted to a registry-listed vault via `isListed[msg.sender]`, contracts/CuratorRegistry.sol:650 — an inline check, not a named `onlyX` modifier, so the regex gate misses it.",
+      "preconditions": "isListed[msg.sender] check, contracts/CuratorRegistry.sol:649-650; settles only the caller's own vault"
+    },
+    "CuratorVault.acceptCap(address)": {
+      "rationale": "NatSpec: \"PERMISSIONLESS: apply a pending cap raise once its timelock has\" (contracts/vaults/CuratorVault.sol:1210)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/CuratorVault.sol:1210-1211"
+    },
+    "CuratorVault.applyCuratorFee()": {
+      "rationale": "NatSpec: \"Finalize a matured curator-fee increase. Permissionless.\" (contracts/vaults/CuratorVault.sol:1020)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/CuratorVault.sol:1020-1020"
+    },
+    "CuratorVault.rebalanceBuffer()": {
+      "rationale": "NatSpec: \"PERMISSIONLESS crank. When the CDT buffer is ABOVE target\" (contracts/vaults/CuratorVault.sol:1136)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/CuratorVault.sol:1136-1151"
+    },
+    "CuratorVault.redeem(uint256,address,address)": {
+      "rationale": "ERC-4626 surface: the overridden `_withdraw` enforces `receiver == owner_ == caller` before any transfer, same self-keyed pattern as `withdraw` (SCA-V18).",
+      "preconditions": "receiver == owner_ == caller enforced in `_withdraw`, contracts/vaults/CuratorVault.sol:693"
+    },
+    "CuratorVault.settleProtocolPayment()": {
+      "rationale": "NatSpec: \"PERMISSIONLESS. Realize gains since the last snapshot and pay\" (contracts/vaults/CuratorVault.sol:865)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/CuratorVault.sol:865-884"
+    },
+    "CuratorVault.withdraw(uint256,address,address)": {
+      "rationale": "ERC-4626 surface: the overridden `_withdraw` enforces `receiver == owner_ == caller` (SCA-V18).",
+      "preconditions": "receiver == owner_ == caller enforced in `_withdraw`, contracts/vaults/CuratorVault.sol:693"
+    },
+    "Debt.executeConfigChange(bytes32)": {
+      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
+      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
+    },
+    "DeploymentVault4626.compoundRewards()": {
+      "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: claims venue rewards and credits them per the vault's own accounting (SCA-V11).",
+      "preconditions": "min-interval / probe-failed-window checks in the shared implementation, contracts/vaults/DeploymentVaultBase.sol:996"
+    },
+    "DeploymentVault4626.crankRealizedAPR()": {
+      "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: appends an APR checkpoint, rate-limited by `MIN_CHECKPOINT_INTERVAL` (SCA-V11).",
+      "preconditions": "MIN_CHECKPOINT_INTERVAL rate limit, contracts/vaults/DeploymentVaultBase.sol:833"
+    },
+    "DeploymentVault4626.emergencyDivest()": {
+      "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: requires the `probeFailedSince` window to have elapsed before divesting (SCA-V11).",
+      "preconditions": "probeFailedSince window elapsed, contracts/vaults/DeploymentVaultBase.sol:762"
+    },
+    "DeploymentVault4626.fulfillIntents(address[])": {
+      "rationale": "Crank on `DeploymentVaultBase`: fulfils OTHER users' yield intents that they opted into via their own `setIntent`, paying only yield above the user's checkpoint (SCA-V13).",
+      "preconditions": "target opted in via own setIntent; yield-only above checkpoint; keeper fee user-set, contracts/vaults/DeploymentVaultBase.sol:896"
+    },
+    "DeploymentVault4626.initialize((address,address,string,string,address,address,address,address,address),bytes)": {
+      "rationale": "Clone/proxy initializer, `initializer`-guarded (one-shot); created and initialized atomically by `DeploymentVaultFactory.createVault` (ERC1967Proxy ctor delegatecalls initialize in the same statement) — no front-runnable window.",
+      "preconditions": "atomic clone+init, contracts/vaults/DeploymentVaultFactory.sol:344-346; own initializer contracts/vaults/DeploymentVault4626.sol:23"
+    },
+    "DeploymentVault4626.pokeVenueProbe()": {
+      "rationale": "NatSpec: \"Permissionless health-probe crank: starts/clears the\" (contracts/vaults/DeploymentVaultBase.sol:798)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/DeploymentVaultBase.sol:798-799"
+    },
+    "DeploymentVault4626.rebalanceBuffer()": {
+      "rationale": "NatSpec: \"Permissionless crank: top up the pre-converted CDT slice of\" (contracts/vaults/DeploymentVaultBase.sol:699)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/DeploymentVaultBase.sol:699-700"
+    },
+    "DeploymentVault4626.setIntent(uint8,address,uint256,bytes32,uint16,uint96)": {
+      "rationale": "Self-keyed: records the caller's OWN yield intent, emitting msg.sender (SCA-V13).",
+      "preconditions": "records msg.sender's own intent, contracts/vaults/DeploymentVaultBase.sol:872"
+    },
+    "DeploymentVaultAaveV3.compoundRewards()": {
+      "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: claims venue rewards and credits them per the vault's own accounting (SCA-V11).",
+      "preconditions": "min-interval / probe-failed-window checks in the shared implementation, contracts/vaults/DeploymentVaultBase.sol:996"
+    },
+    "DeploymentVaultAaveV3.crankRealizedAPR()": {
+      "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: appends an APR checkpoint, rate-limited by `MIN_CHECKPOINT_INTERVAL` (SCA-V11).",
+      "preconditions": "MIN_CHECKPOINT_INTERVAL rate limit, contracts/vaults/DeploymentVaultBase.sol:833"
+    },
+    "DeploymentVaultAaveV3.emergencyDivest()": {
+      "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: requires the `probeFailedSince` window to have elapsed before divesting (SCA-V11).",
+      "preconditions": "probeFailedSince window elapsed, contracts/vaults/DeploymentVaultBase.sol:762"
+    },
+    "DeploymentVaultAaveV3.fulfillIntents(address[])": {
+      "rationale": "Crank on `DeploymentVaultBase`: fulfils OTHER users' yield intents that they opted into via their own `setIntent`, paying only yield above the user's checkpoint (SCA-V13).",
+      "preconditions": "target opted in via own setIntent; yield-only above checkpoint; keeper fee user-set, contracts/vaults/DeploymentVaultBase.sol:896"
+    },
+    "DeploymentVaultAaveV3.initialize((address,address,string,string,address,address,address,address,address),bytes)": {
+      "rationale": "Clone/proxy initializer, `initializer`-guarded (one-shot); created and initialized atomically by `DeploymentVaultFactory.createVault` (ERC1967Proxy ctor delegatecalls initialize in the same statement) — no front-runnable window.",
+      "preconditions": "atomic clone+init, contracts/vaults/DeploymentVaultFactory.sol:344-346; own initializer contracts/vaults/DeploymentVaultAaveV3.sol:25"
+    },
+    "DeploymentVaultAaveV3.pokeVenueProbe()": {
+      "rationale": "NatSpec: \"Permissionless health-probe crank: starts/clears the\" (contracts/vaults/DeploymentVaultBase.sol:798)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/DeploymentVaultBase.sol:798-799"
+    },
+    "DeploymentVaultAaveV3.rebalanceBuffer()": {
+      "rationale": "NatSpec: \"Permissionless crank: top up the pre-converted CDT slice of\" (contracts/vaults/DeploymentVaultBase.sol:699)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/DeploymentVaultBase.sol:699-700"
+    },
+    "DeploymentVaultAaveV3.setIntent(uint8,address,uint256,bytes32,uint16,uint96)": {
+      "rationale": "Self-keyed: records the caller's OWN yield intent, emitting msg.sender (SCA-V13).",
+      "preconditions": "records msg.sender's own intent, contracts/vaults/DeploymentVaultBase.sol:872"
+    },
+    "DeploymentVaultFactory.createVault(bytes32,address,string,string,bytes,uint256)": {
+      "rationale": "Section banner: \"Permissionless: create a vault\" (contracts/vaults/DeploymentVaultFactory.sol:300)",
+      "preconditions": "seedAmount is pulled from the caller (@param, contracts/vaults/DeploymentVaultFactory.sol:309-311)"
+    },
+    "DeploymentVaultFactory.executeConfigChange(bytes32)": {
+      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
+      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
+    },
+    "DeploymentVaultUSDe.claimUnstake()": {
+      "rationale": "NatSpec: \"Permissionless: claim cooled-down USDe back to idle.\" (contracts/vaults/DeploymentVaultUSDe.sol:108)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/DeploymentVaultUSDe.sol:108-108"
+    },
+    "DeploymentVaultUSDe.compoundRewards()": {
+      "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: claims venue rewards and credits them per the vault's own accounting (SCA-V11).",
+      "preconditions": "min-interval / probe-failed-window checks in the shared implementation, contracts/vaults/DeploymentVaultBase.sol:996"
+    },
+    "DeploymentVaultUSDe.crankRealizedAPR()": {
+      "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: appends an APR checkpoint, rate-limited by `MIN_CHECKPOINT_INTERVAL` (SCA-V11).",
+      "preconditions": "MIN_CHECKPOINT_INTERVAL rate limit, contracts/vaults/DeploymentVaultBase.sol:833"
+    },
+    "DeploymentVaultUSDe.emergencyDivest()": {
+      "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: requires the `probeFailedSince` window to have elapsed before divesting (SCA-V11).",
+      "preconditions": "probeFailedSince window elapsed, contracts/vaults/DeploymentVaultBase.sol:762"
+    },
+    "DeploymentVaultUSDe.fulfillIntents(address[])": {
+      "rationale": "Crank on `DeploymentVaultBase`: fulfils OTHER users' yield intents that they opted into via their own `setIntent`, paying only yield above the user's checkpoint (SCA-V13).",
+      "preconditions": "target opted in via own setIntent; yield-only above checkpoint; keeper fee user-set, contracts/vaults/DeploymentVaultBase.sol:896"
+    },
+    "DeploymentVaultUSDe.initialize((address,address,string,string,address,address,address,address,address),bytes)": {
+      "rationale": "Clone/proxy initializer, `initializer`-guarded (one-shot); created and initialized atomically by `DeploymentVaultFactory.createVault` (ERC1967Proxy ctor delegatecalls initialize in the same statement) — no front-runnable window.",
+      "preconditions": "atomic clone+init, contracts/vaults/DeploymentVaultFactory.sol:344-346; own initializer contracts/vaults/DeploymentVaultUSDe.sol:47"
+    },
+    "DeploymentVaultUSDe.pokeVenueProbe()": {
+      "rationale": "NatSpec: \"Permissionless health-probe crank: starts/clears the\" (contracts/vaults/DeploymentVaultBase.sol:798)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/DeploymentVaultBase.sol:798-799"
+    },
+    "DeploymentVaultUSDe.rebalanceBuffer()": {
+      "rationale": "NatSpec: \"Permissionless crank: top up the pre-converted CDT slice of\" (contracts/vaults/DeploymentVaultBase.sol:699)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/DeploymentVaultBase.sol:699-700"
+    },
+    "DeploymentVaultUSDe.setIntent(uint8,address,uint256,bytes32,uint16,uint96)": {
+      "rationale": "Self-keyed: records the caller's OWN yield intent, emitting msg.sender (SCA-V13).",
+      "preconditions": "records msg.sender's own intent, contracts/vaults/DeploymentVaultBase.sol:872"
+    },
+    "DeploymentVaultUSDe.startCooldown()": {
+      "rationale": "NatSpec: \"Permissionless once divested (owner anytime): start the\" (contracts/vaults/DeploymentVaultUSDe.sol:60)",
+      "preconditions": "the caller check is CONDITIONAL by design -- `if (msg.sender != owner() && !divested) revert NotDivested()` (contracts/vaults/DeploymentVaultUSDe.sol:69), so it is owner-only until `divested`, then open; plus `AlreadyCooling`"
+    },
+    "DeploymentVaultYearnV2.compoundRewards()": {
+      "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: claims venue rewards and credits them per the vault's own accounting (SCA-V11).",
+      "preconditions": "min-interval / probe-failed-window checks in the shared implementation, contracts/vaults/DeploymentVaultBase.sol:996"
+    },
+    "DeploymentVaultYearnV2.crankRealizedAPR()": {
+      "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: appends an APR checkpoint, rate-limited by `MIN_CHECKPOINT_INTERVAL` (SCA-V11).",
+      "preconditions": "MIN_CHECKPOINT_INTERVAL rate limit, contracts/vaults/DeploymentVaultBase.sol:833"
+    },
+    "DeploymentVaultYearnV2.emergencyDivest()": {
+      "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: requires the `probeFailedSince` window to have elapsed before divesting (SCA-V11).",
+      "preconditions": "probeFailedSince window elapsed, contracts/vaults/DeploymentVaultBase.sol:762"
+    },
+    "DeploymentVaultYearnV2.fulfillIntents(address[])": {
+      "rationale": "Crank on `DeploymentVaultBase`: fulfils OTHER users' yield intents that they opted into via their own `setIntent`, paying only yield above the user's checkpoint (SCA-V13).",
+      "preconditions": "target opted in via own setIntent; yield-only above checkpoint; keeper fee user-set, contracts/vaults/DeploymentVaultBase.sol:896"
+    },
+    "DeploymentVaultYearnV2.initialize((address,address,string,string,address,address,address,address,address),bytes)": {
+      "rationale": "Clone/proxy initializer, `initializer`-guarded (one-shot); created and initialized atomically by `DeploymentVaultFactory.createVault` (ERC1967Proxy ctor delegatecalls initialize in the same statement) — no front-runnable window.",
+      "preconditions": "atomic clone+init, contracts/vaults/DeploymentVaultFactory.sol:344-346; own initializer contracts/vaults/DeploymentVaultYearnV2.sol:38"
+    },
+    "DeploymentVaultYearnV2.pokeVenueProbe()": {
+      "rationale": "NatSpec: \"Permissionless health-probe crank: starts/clears the\" (contracts/vaults/DeploymentVaultBase.sol:798)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/DeploymentVaultBase.sol:798-799"
+    },
+    "DeploymentVaultYearnV2.rebalanceBuffer()": {
+      "rationale": "NatSpec: \"Permissionless crank: top up the pre-converted CDT slice of\" (contracts/vaults/DeploymentVaultBase.sol:699)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/DeploymentVaultBase.sol:699-700"
+    },
+    "DeploymentVaultYearnV2.setIntent(uint8,address,uint256,bytes32,uint16,uint96)": {
+      "rationale": "Self-keyed: records the caller's OWN yield intent, emitting msg.sender (SCA-V13).",
+      "preconditions": "records msg.sender's own intent, contracts/vaults/DeploymentVaultBase.sol:872"
+    },
+    "DiscoCapVoting.applyCap(bytes32)": {
+      "rationale": "NatSpec: \"Permissionless crank: recompute the deposit-weighted cap for\" (contracts/DiscoCapVoting.sol:210)",
+      "preconditions": "stated in the cited NatSpec block, contracts/DiscoCapVoting.sol:210-219"
+    },
+    "DiscoCapVoting.clearVote(bytes32)": {
+      "rationale": "Self-keyed: withdraws the caller's own live proposal for `asset` (SCA-T8).",
+      "preconditions": "operates on the caller's own vote, contracts/DiscoCapVoting.sol:205"
+    },
+    "DiscoVault.applyCuratorFee()": {
+      "rationale": "NatSpec: \"Finalize a matured curator-fee increase. Permissionless.\" (contracts/vaults/AlignedVaultBase.sol:286)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/AlignedVaultBase.sol:286-286"
+    },
+    "DiscoVault.claimLenderPoints(uint256[])": {
+      "rationale": "NatSpec: \"and fold it into the pass-through accumulator. PERMISSIONLESS\" (contracts/vaults/DiscoVault.sol:757)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/DiscoVault.sol:756-759"
+    },
+    "DiscoVault.claimRevenue(bytes32[])": {
+      "rationale": "PERMISSIONLESS crank on the vault layer: pulls the vault's pending CDT revenue for `denoms`, conservative-direction only (SCA-T9).",
+      "preconditions": "NatSpec PERMISSIONLESS + conservative-direction argument, contracts/vaults/DiscoVault.sol:633"
+    },
+    "DiscoVault.collect()": {
+      "rationale": "Self-keyed: collects the caller's own accrued pass-through MBRN emissions (SCA-T9).",
+      "preconditions": "operates on caller's own accrued emissions, contracts/vaults/DiscoVault.sol:781"
+    },
+    "DiscoVault.processRevenue()": {
+      "rationale": "NatSpec: \"`requestUnstake` auto-claims). PERMISSIONLESS.\" (contracts/vaults/DiscoVault.sol:642)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/DiscoVault.sol:640-642"
+    },
+    "DiscoVault.settleLoss()": {
+      "rationale": "NatSpec: \"PERMISSIONLESS. Recognize a realized MBRN principal loss\" (contracts/vaults/DiscoVault.sol:605)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/DiscoVault.sol:605-611"
+    },
+    "DiscoVault.syncBackingWithdraw(bytes32)": {
+      "rationale": "NatSpec: \"Book an unstake's proceeds into idle. PERMISSIONLESS:\" (contracts/vaults/DiscoVault.sol:495)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/DiscoVault.sol:495-501"
+    },
+    "DiscoVaultFactory.createDiscoVault(tuple,bytes32)": {
+      "rationale": "NatSpec: \"args. Permissionless — the template code is audited and\" (contracts/DiscoVaultFactory.sol:41)",
+      "preconditions": "stated in the cited NatSpec block, contracts/DiscoVaultFactory.sol:39-42"
+    },
+    "Erc4626UnwrapAdapter.poke()": {
+      "rationale": "NatSpec: \"Permissionless heartbeat. Re-anchors `lastAcceptedRate` to the\" (contracts/oracle/Adapter4626Base.sol:202)",
+      "preconditions": "stated in the cited NatSpec block, contracts/oracle/Adapter4626Base.sol:202-206"
+    },
+    "ExpirySeriesAdapter.poke()": {
+      "rationale": "NatSpec: \"Permissionless heartbeat. Re-anchors `lastAcceptedRate` to the\" (contracts/oracle/Adapter4626Base.sol:202)",
+      "preconditions": "stated in the cited NatSpec block, contracts/oracle/Adapter4626Base.sol:202-206"
+    },
+    "Governance.executeConfigChange(bytes32)": {
+      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
+      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
+    },
+    "LiqQueue.claimLiquidations(bytes32,uint256[])": {
+      "rationale": "self-keyed: claimable balance and per-bid payout are both keyed to `msg.sender`; each bid is checked against its recorded owner before payout.",
+      "preconditions": "claimableCollateral[asset][msg.sender] contracts/LiqQueue.sol:1547; NotBidOwner check contracts/LiqQueue.sol:1592"
+    },
+    "LiqQueue.depositForBidding(uint256)": {
+      "rationale": "Self-keyed bid-queue entrypoint mirroring the Rust liq-queue: escrows the caller's own CDT as shared bidding principal (SCA-L4).",
+      "preconditions": "principal keyed to msg.sender, contracts/LiqQueue.sol:933,953"
+    },
+    "LiqQueue.electLeg(bytes32,uint256,uint256)": {
+      "rationale": "Self-keyed bid-queue entrypoint: elects/grows a leg backed by the caller's own bidding principal (SCA-L4).",
+      "preconditions": "keyed to msg.sender, contracts/LiqQueue.sol:966-967"
+    },
+    "LiqQueue.executeConfigChange(bytes32)": {
+      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
+      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
+    },
+    "LiqQueue.retractLeg(bytes32,uint256,uint256)": {
+      "rationale": "Self-keyed bid-queue entrypoint: removes depth from one of the caller's own legs (SCA-L4).",
+      "preconditions": "keyed to msg.sender, contracts/LiqQueue.sol:973-974"
+    },
+    "LiqQueue.submitBid(bytes32,uint256,uint256,address)": {
+      "rationale": "Self-keyed bid-queue entrypoint mirroring Rust `bid.rs`: CDT is pulled from the caller; `bidOwner` may name any address as a self-funded gift, never a third-party takeover (SCA-L4).",
+      "preconditions": "caller-funded via LiquidationEscrow, contracts/LiqQueue.sol:1142-1145"
+    },
+    "LiqQueue.withdrawBiddingPrincipal(uint256)": {
+      "rationale": "Self-keyed bid-queue entrypoint: returns the caller's own unconsumed bidding principal (SCA-L4).",
+      "preconditions": "keyed to msg.sender, contracts/LiqQueue.sol:938,953"
+    },
+    "LiquidationEngine.clearRecoveredTimer(uint256,address)": {
+      "rationale": "PORT-ONLY SavedByDelay bookkeeping, permissionless per its NatSpec (LiquidationEngine.sol:760-766): clearing a recovered position's stale timer only restores the borrower's fresh window. RESIDUAL: reads un-accrued debt, so a borrower in-band only by interest since the last touch (≈1bp) can clear their own timer; Cdp-only would close it (SCA-L3).",
+      "preconditions": "armed timer (TimerNotArmed); currentLtv <= avgMaxLtv via positionView (PositionNotRecovered). No accrual, no venue recall, no cascade."
+    },
+    "LiquidationEngine.executeConfigChange(bytes32)": {
+      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
+      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
+    },
+    "LiquidationEngine.setInstantLiquidationMode(uint256,bool)": {
+      "rationale": "self-keyed: PORT-ONLY (owner-ruled 2026-08-14) flag stored under _timerKey(msg.sender, positionId); the engine only reads the key of the Cdp-verified owner, and since N12 no caller can supply a foreign owner to liquidate (SCA-L2).",
+      "preconditions": "ModeChangeWhileAtRisk while a timer is armed or currentLtv > avgMaxLtv"
+    },
+    "LqBidderDeployer.deploy((address,address,bytes32,bool,address,address,address,uint256,uint256,uint256,string,string,uint256[],uint256[]),bytes32)": {
+      "rationale": "PORT-ONLY factory: CREATE2-deploys an isolated `LqBidderVault` from caller-supplied params; fixed init code, instance is not auto-trusted (SCA-L10).",
+      "preconditions": "fixed init code; asset()==cdt ⇒ never redemption-exposed, contracts/vaults/rulevaults/RuleVaultFactory.sol:14"
+    },
+    "LqBidderVault.claimPending(bool)": {
+      "rationale": "self-keyed: reads/clears `pendingClaim[msg.sender]` and pays out to `msg.sender` only.",
+      "preconditions": "pendingClaim[msg.sender] read/cleared and paid to msg.sender, contracts/vaults/rulevaults/LqBidderVault.sol:808-816"
+    },
+    "LqBidderVault.compound()": {
+      "rationale": "NatSpec: \"PERMISSIONLESS. Claim this vault's liquidation winnings from the\" (contracts/vaults/rulevaults/LqBidderVault.sol:754)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/rulevaults/LqBidderVault.sol:754-768"
+    },
+    "LqBidderVault.distributeInKind()": {
+      "rationale": "NatSpec: \"PERMISSIONLESS. Hand the remainder of an EXPIRED auction to the\" (contracts/vaults/rulevaults/LqBidderVault.sol:927)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/rulevaults/LqBidderVault.sol:927-936"
+    },
+    "LqBidderVault.elect()": {
+      "rationale": "NatSpec: \"PERMISSIONLESS. Re-sync the LQ election to the current pooled\" (contracts/vaults/rulevaults/LqBidderVault.sol:572)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/rulevaults/LqBidderVault.sol:572-577"
+    },
+    "LqBidderVault.kickAuction()": {
+      "rationale": "NatSpec: \"PERMISSIONLESS. Open an auction over all free won collateral.\" (contracts/vaults/rulevaults/LqBidderVault.sol:859)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/rulevaults/LqBidderVault.sol:859-865"
+    },
+    "LqBidderVault.redeemAsComposition(uint256,address,address)": {
+      "rationale": "self-keyed: standard ERC-4626/ERC-20 allowance semantics — a non-owner caller must spend the owner's allowance to redeem their shares.",
+      "preconditions": "_spendAllowance(owner_, caller, shares) when caller != owner_, contracts/vaults/rulevaults/LqBidderVault.sol:717"
+    },
+    "LqBidderVault.syncDeclaredRate()": {
+      "rationale": "NatSpec: \"PERMISSIONLESS. Declare this vault's protocol rate to the\" (contracts/vaults/rulevaults/LqBidderVault.sol:614)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/rulevaults/LqBidderVault.sol:614-618"
+    },
+    "LqBidderVault.takeAuction(uint256,uint256)": {
+      "rationale": "NatSpec: \"PERMISSIONLESS (searcher). Buy `amount` of the live auction at\" (contracts/vaults/rulevaults/LqBidderVault.sol:896)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/rulevaults/LqBidderVault.sol:896-899"
+    },
+    "LqProfileRegistry.executeConfigChange(bytes32)": {
+      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
+      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
+    },
+    "LtvDisco.bootstrapAssetIfNeeded(bytes32)": {
+      "rationale": "PORT-ONLY (Phase O), never internal — refuter-killed DEFECT candidate: the 'capital-at-risk' precondition on Transmuter.enterVault is 1 wei and self-satisfying; registering an address-cast denom with LTV 0 is griefing-only (SCA-T1).",
+      "preconditions": "assetBootstrapped idempotence; LTV 0 with no oracle route, contracts/LtvDisco.sol:2843,2979,3009; spec cite specs/AUTONOMOUS_COLLATERAL.md:269,304,1009"
+    },
+    "LtvDisco.claimRevenueForUser(address,bytes32)": {
+      "rationale": "Crank: pays `user`, never the caller, gated by expiry/bootstrapped checks (SCA-T6).",
+      "preconditions": "pays user never caller, contracts/LtvDisco.sol:1345"
+    },
+    "LtvDisco.completeUnstake(bytes32)": {
+      "rationale": "NatSpec: \"permissionless within the window.\" (contracts/LtvDisco.sol:942)",
+      "preconditions": "stated in the cited NatSpec block, contracts/LtvDisco.sol:941-948"
+    },
+    "LtvDisco.executeConfigChange(bytes32)": {
+      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
+      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
+    },
+    "LtvDisco.executeLowerLTVMove(uint256)": {
+      "rationale": "NatSpec: \"qnt:1228-1261 ExecuteLowerLTVMove — permissionless within the window.\" (contracts/LtvDisco.sol:1170)",
+      "preconditions": "stated in the cited NatSpec block, contracts/LtvDisco.sol:1170-1170"
+    },
+    "LtvDisco.pokeOracleSync(bytes32)": {
+      "rationale": "NatSpec: \"Permissionless retry: re-push the asset's current active-route\" (contracts/LtvDisco.sol:2794)",
+      "preconditions": "stated in the cited NatSpec block, contracts/LtvDisco.sol:2794-2799"
+    },
+    "LtvDisco.proposeRoute(bytes32,(address[],uint24[],bool[],uint8))": {
+      "rationale": "Self-keyed Rust ltv_disco entrypoint: proposes a route, gated on hop count and (when enabled) route-health checks — no funds or votes move (SCA-T5).",
+      "preconditions": "assetBootstrapped + hop-count checks, contracts/LtvDisco.sol:2381-2394"
+    },
+    "LtvDisco.pruneExpiredLTVIntents(uint256[])": {
+      "rationale": "NatSpec: \"PruneExpiredLTVIntents — permissionless GC of lower-LTV\" (contracts/LtvDisco.sol:2109)",
+      "preconditions": "stated in the cited NatSpec block, contracts/LtvDisco.sol:2109-2111"
+    },
+    "LtvDisco.pruneExpiredUnstakes(bytes32[])": {
+      "rationale": "NatSpec: \"PruneExpiredUnstakes — permissionless GC of unstake rows\" (contracts/LtvDisco.sol:2094)",
+      "preconditions": "stated in the cited NatSpec block, contracts/LtvDisco.sol:2094-2097"
+    },
+    "LtvDisco.recomputeActiveRoutes(bytes32)": {
+      "rationale": "Crank (qnt `RecomputeActive`): idempotent recompute hook (SCA-T6).",
+      "preconditions": "idempotent recompute, contracts/LtvDisco.sol:2789"
+    },
+    "LtvDisco.removeAffiliate(address)": {
+      "rationale": "Self-keyed: removes an entry from the caller's own `_affiliates[msg.sender]` list (SCA-T5).",
+      "preconditions": "operates on _affiliates[msg.sender], contracts/LtvDisco.sol:2070-2071"
+    },
+    "LtvDisco.resolveQuoteWindow(bytes32)": {
+      "rationale": "NatSpec: \"Resolve the open window for `asset` (§14.4). Permissionless.\" (contracts/LtvDisco.sol:2686)",
+      "preconditions": "stated in the cited NatSpec block, contracts/LtvDisco.sol:2686-2691"
+    },
+    "LtvDisco.submitDeposit(bytes32,uint256,uint256,address,address)": {
+      "rationale": "Self-keyed Rust ltv_disco entrypoint: depositor is always `msg.sender`; the `user` param only redirects WHO gets credit for the deposit, a self-funded gift not a third-party takeover (SCA-T5).",
+      "preconditions": "depositor = msg.sender, contracts/LtvDisco.sol:645,668-669"
+    },
+    "LtvDisco.unvoteRoute(bytes32,uint256,uint256)": {
+      "rationale": "Self-keyed: withdraws the caller's own prior vote weight (SCA-T5).",
+      "preconditions": "votes[asset][routeIdx][msg.sender], contracts/LtvDisco.sol:2426,2431"
+    },
+    "LtvDisco.voteQuoteSwitch(bytes32,uint256,uint256,uint256)": {
+      "rationale": "Self-keyed: casts the caller's own (add, switch, veto) weights, capped by the caller's Disco-slot stake (SCA-T5).",
+      "preconditions": "capped by _voterStake(asset, msg.sender), contracts/LtvDisco.sol:2667-2669"
+    },
+    "LtvDisco.voteRoute(bytes32,uint256,uint256)": {
+      "rationale": "Self-keyed: casts `weight` votes from `msg.sender`, capped by the caller's own stake (SCA-T5).",
+      "preconditions": "votes[asset][routeIdx][msg.sender] capped by _voterStake, contracts/LtvDisco.sol:2406,2411-2414"
+    },
+    "Oracle.commitMedianPrice(bytes32)": {
+      "rationale": "NatSpec: \"REMEDIATION (Phase O.1.B): permissionless updater that advances\" (contracts/Oracle.sol:1102)",
+      "preconditions": "stated in the cited NatSpec block, contracts/Oracle.sol:1102-1110"
+    },
+    "Oracle.executeConfigChange(bytes32)": {
+      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
+      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
+    },
+    "Oracle.tripCircuitBreaker(bytes32,uint256)": {
+      "rationale": "NatSpec: \"Permissionless trip when an ON-CHAIN-ATTESTED UV3 observation\" (contracts/Oracle.sol:288)",
+      "preconditions": "stated in the cited NatSpec block, contracts/Oracle.sol:288-311"
+    },
+    "OracleTemplateFactory.deployErc4626Unwrap(address,bytes32,uint256,uint256)": {
+      "rationale": "NatSpec: \"Deploy an `Erc4626UnwrapAdapter` for `vault`. Permissionless once\" (contracts/oracle/OracleTemplateFactory.sol:214)",
+      "preconditions": "stated in the cited NatSpec block, contracts/oracle/OracleTemplateFactory.sol:214-217"
+    },
+    "OracleTemplateFactory.deployExpirySeries(address)": {
+      "rationale": "NatSpec: \"Permissionless once the `ExpirySeries` template is registered. The\" (contracts/oracle/OracleTemplateFactory.sol:268)",
+      "preconditions": "stated in the cited NatSpec block, contracts/oracle/OracleTemplateFactory.sol:267-277"
+    },
+    "PointsSystem.claim(uint256,uint8)": {
+      "rationale": "Self-keyed: claims the caller's own share of `epoch`'s `class_` budget (SCA-I4).",
+      "preconditions": "operates on caller's own claim, contracts/PointsSystem.sol:825"
+    },
+    "PointsSystem.setSacrifice(uint8,uint256)": {
+      "rationale": "Self-keyed: elects to give up a ratio of the caller's own future fees in `class_` (SCA-I4).",
+      "preconditions": "operates on caller's own sacrifice election, contracts/PointsSystem.sol:550"
+    },
+    "PointsSystem.settleWindow(uint256)": {
+      "rationale": "NatSpec: \"Permissionless settle for a position whose window has closed\" (contracts/PointsSystem.sol:764)",
+      "preconditions": "stated in the cited NatSpec block, contracts/PointsSystem.sol:764-775"
+    },
+    "PositionCustody.initialize(address)": {
+      "rationale": "PORT-ONLY clone bootstrap: one-shot initializer; every call site clones + initializes atomically, no front-runnable window (SCA-C8).",
+      "preconditions": "atomic clone+init, contracts/Cdp.sol:3341; contracts/Collateral.sol:527"
+    },
+    "RedemptionEngine.fulfillClaim(uint256,uint256)": {
+      "rationale": "NatSpec: \"Permissionlessly crank an open claim: walk the queue again (vault\" (contracts/RedemptionEngine.sol:184)",
+      "preconditions": "stated in the cited NatSpec block, contracts/RedemptionEngine.sol:184-187"
+    },
+    "RedemptionEngine.redeem(uint256,uint256,uint256)": {
+      "rationale": "self-keyed: CDT is pulled from and served to `msg.sender` only; any unfilled remainder is recorded with `lender: msg.sender`.",
+      "preconditions": "cdt pulled from and served to msg.sender, contracts/RedemptionEngine.sol:166,169,176"
+    },
+    "RevenueDistributor.distribute(bytes32)": {
+      "rationale": "Keeper crank mirroring the Rust entrypoint: distributes accumulated revenue for `asset` inside its dispersal window (SCA-T7).",
+      "preconditions": "dispersal window check, contracts/RevenueDistributor.sol:568"
+    },
+    "RevenueDistributor.executeConfigChange(bytes32)": {
+      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
+      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
+    },
+    "RevenueDistributor.flushHeld(bytes32)": {
+      "rationale": "NatSpec: \"Permissionless crank: flush all held revenue for `asset` to its\" (contracts/RevenueDistributor.sol:1176)",
+      "preconditions": "stated in the cited NatSpec block, contracts/RevenueDistributor.sol:1176-1178"
+    },
+    "RotationStrategist.rotate()": {
+      "rationale": "NatSpec: \"PERMISSIONLESS rule crank. Shift `maxShiftBps` of deployed\" (contracts/vaults/rulevaults/RotationStrategist.sol:127) OPEN QUESTION (SCA-V17): venue ranking reads PassiveVenue4626.convertToAssets, which is donation-movable by design; no extraction path found, griefing not traced to the end.",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/rulevaults/RotationStrategist.sol:127-134"
+    },
+    "RotationStrategist.syncSupplyQueue()": {
+      "rationale": "NatSpec: \"PERMISSIONLESS. Set the vault's supply queue to the immutable\" (contracts/vaults/rulevaults/RotationStrategist.sol:208)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/rulevaults/RotationStrategist.sol:208-211"
+    },
+    "RuleVaultFactory.createCuratorVault((address,address,string,string,address,address,address,address,uint256,uint256),bytes32)": {
+      "rationale": "NatSpec: \"args. Permissionless — the template code is audited and immutable\" (contracts/CuratorVaultFactory.sol:79)",
+      "preconditions": "stated in the cited NatSpec block, contracts/CuratorVaultFactory.sol:77-81"
+    },
+    "RuleVaultFactory.createLqBidderVault((address,address,bytes32,bool,address,address,address,uint256,uint256,uint256,string,string,uint256[],uint256[]),bytes32)": {
+      "rationale": "NatSpec: \"Permissionless — the template code is audited and immutable.\" (contracts/vaults/rulevaults/RuleVaultFactory.sol:78)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/rulevaults/RuleVaultFactory.sol:75-78"
+    },
+    "Staking.executeConfigChange(bytes32)": {
+      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
+      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
+    },
+    "Staking.refreshLock(address)": {
+      "rationale": "NatSpec: \"Permissionless lock refresh. Quint cite: organs/staking.qnt:518-556.\" (contracts/Staking.sol:459)",
+      "preconditions": "stated in the cited NatSpec block, contracts/Staking.sol:459-460"
+    },
+    "SystemDiscounts.clearDiscountPeriod()": {
+      "rationale": "NatSpec: \"may call (gas-payer permissionless), but the period must be\" (contracts/SystemDiscounts.sol:118)",
+      "preconditions": "stated in the cited NatSpec block, contracts/SystemDiscounts.sol:117-119"
+    },
+    "SystemDiscounts.executeConfigChange(bytes32)": {
+      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
+      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
+    },
+    "TrancheVault.applyCuratorFee()": {
+      "rationale": "NatSpec: \"Finalize a matured curator-fee increase. Permissionless.\" (contracts/vaults/AlignedVaultBase.sol:286)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/AlignedVaultBase.sol:286-286"
+    },
+    "TrancheVault.claimLenderPoints(uint256[])": {
+      "rationale": "NatSpec: \"fold it into the pass-through accumulator. PERMISSIONLESS\" (contracts/vaults/TrancheVault.sol:492)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/TrancheVault.sol:491-494"
+    },
+    "TrancheVault.collect()": {
+      "rationale": "Self-keyed: collects the caller's own accrued pass-through MBRN emissions (SCA-T9).",
+      "preconditions": "operates on caller's own accrued emissions, contracts/vaults/TrancheVault.sol:521"
+    },
+    "TrancheVault.settle()": {
+      "rationale": "NatSpec: \"PERMISSIONLESS. Recognize the tranche position's realized delta\" (contracts/vaults/TrancheVault.sol:438)",
+      "preconditions": "stated in the cited NatSpec block, contracts/vaults/TrancheVault.sol:438-448"
+    },
+    "TrancheVaultFactory.createTrancheVault(tuple,bytes32)": {
+      "rationale": "NatSpec: \"args. Permissionless — the template code is audited and immutable\" (contracts/TrancheVaultFactory.sol:41)",
+      "preconditions": "stated in the cited NatSpec block, contracts/TrancheVaultFactory.sol:39-42"
+    },
+    "Transmuter.addRevenue(bytes32,bool,uint256)": {
+      "rationale": "NatSpec: \"Anyone-callable: deposit CDT/paired into a tranche to bump\" (contracts/Transmuter.sol:2708)",
+      "preconditions": "stated in the cited NatSpec block, contracts/Transmuter.sol:2708-2712; the CDT is pulled from msg.sender (contracts/Transmuter.sol:2723)"
+    },
+    "Transmuter.addToRateHistory()": {
+      "rationale": "Permissionless crank: appends a daily conversion-rate snapshot to `rateHistory`, value never goes to the caller (SCA-T4).",
+      "preconditions": "crank, no caller-directed value, contracts/Transmuter.sol:3420"
+    },
+    "Transmuter.claimRefill(bytes32)": {
+      "rationale": "Self-keyed Rust transmuter entrypoint: drains the caller's own accumulated refill entitlements (SCA-T3).",
+      "preconditions": "own stake, contracts/Transmuter.sol:1144"
+    },
+    "Transmuter.distributeSwapFees(bytes32[],bool[])": {
+      "rationale": "NatSpec: \"Permissionless: distribute accumulated `undistributedFees`\" (contracts/Transmuter.sol:2586)",
+      "preconditions": "stated in the cited NatSpec block, contracts/Transmuter.sol:2586-2593"
+    },
+    "Transmuter.enterVault(address,uint256,uint256,bytes32[],bool[],uint256[],bytes32)": {
+      "rationale": "Self-keyed Rust transmuter entrypoint: caller deposits into one or more (asset, junior) tranches with own funds (SCA-T3).",
+      "preconditions": "caller-funded, contracts/Transmuter.sol:1291"
+    },
+    "Transmuter.executeConfigChange(bytes32)": {
+      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
+      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
+    },
+    "Transmuter.executeSwitch(uint256)": {
+      "rationale": "Crank: advances someone's matured intent, credits `intentBudget[i.user]` never the caller (SCA-T2).",
+      "preconditions": "matured intent required; credits intentBudget[i.user], contracts/Transmuter.sol:3282"
+    },
+    "Transmuter.exitVault(address,address,bytes32[],bool[],uint256[],uint8)": {
+      "rationale": "caller-gated (detector miss): inline identity check requires `effectiveUser == msg.sender` or a privileged system caller (self/Acquisition/Cdp) — not a named modifier, so the regex gate misses it.",
+      "preconditions": "authOk = effectiveUser==msg.sender || isSelf || isAcquisition || isCdp; else revert NotIntentOwner(), contracts/Transmuter.sol:1587-1588"
+    },
+    "Transmuter.pruneExpiredIntent(uint256)": {
+      "rationale": "NatSpec: \"Permissionless prune of an expired intent.\" (contracts/Transmuter.sol:3315)",
+      "preconditions": "stated in the cited NatSpec block, contracts/Transmuter.sol:3315-3319"
+    },
+    "Transmuter.repayUserDebt(uint256,bytes32,bool,uint256)": {
+      "rationale": "Self-keyed Rust `repay_user_debt` port: debits the caller's own tranche stake (SCA-T3).",
+      "preconditions": "debits caller's own stake, contracts/Transmuter.sol:2774"
+    },
+    "Transmuter.requestSwitch(uint8,bytes)": {
+      "rationale": "Self-keyed: opens a switching intent, caller recorded as the user (SCA-T3).",
+      "preconditions": "caller recorded as user, contracts/Transmuter.sol:3259"
+    },
+    "Transmuter.setAffiliate(address)": {
+      "rationale": "Self-keyed: sets the caller's own affiliate, cap enforced (SCA-T3).",
+      "preconditions": "affiliate cap enforced, Rust state.rs:45; contracts/Transmuter.sol:3408"
+    },
+    "Transmuter.toggleLqBid(bytes32,bool,bytes32,uint256,uint256)": {
+      "rationale": "Self-keyed (HP-49): elects an amount of the caller's OWN (asset, junior) tranche (SCA-T3).",
+      "preconditions": "caller's own tranche, contracts/Transmuter.sol:2365"
+    },
+    "Transmuter.transmute(bool,uint256,address)": {
+      "rationale": "Self-keyed Rust transmuter entrypoint: swaps the caller's own CDT for paired-asset 1:1 (SCA-T3).",
+      "preconditions": "caller-funded swap, contracts/Transmuter.sol:1838"
+    },
+    "Transmuter.untoggleLqBid(bytes32,bool,bytes32,uint256,uint256)": {
+      "rationale": "Self-keyed: retracts an amount of the caller's own LQ bid on `(queueAsset, tier)` (SCA-T3).",
+      "preconditions": "caller's own bid, contracts/Transmuter.sol:2383"
+    },
+    "Transmuter.updateVolumeWindow()": {
+      "rationale": "NatSpec: \"Permissionless: roll the current volume window into history\" (contracts/Transmuter.sol:3463)",
+      "preconditions": "stated in the cited NatSpec block, contracts/Transmuter.sol:3463-3464"
+    },
+    "TwalOracle.executeConfigChange(bytes32)": {
+      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
+      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
+    },
+    "UniswapV3SellWallRouter.executeConfigChange(bytes32)": {
+      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
+      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
+    },
+    "UniswapV3SellWallRouter.sellToCdtFrom(address,uint256,uint256)": {
+      "rationale": "NatSpec: \"PERMISSIONLESS collateral→CDT conversion. Pulls `amountIn` of\" (contracts/UniswapV3SellWallRouter.sol:175)",
+      "preconditions": "stated in the cited NatSpec block, contracts/UniswapV3SellWallRouter.sol:175-202"
+    },
+    "Vesting.executeConfigChange(bytes32)": {
+      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
+      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
+    },
+    "Vesting.finalizeFounderVest()": {
+      "rationale": "NatSpec: \"PERMISSIONLESS — cranking promptly at the end stops the\" (contracts/Vesting.sol:481)",
+      "preconditions": "stated in the cited NatSpec block, contracts/Vesting.sol:480-488"
+    },
+    "Vesting.withdrawVestedUnlocked()": {
+      "rationale": "Self-keyed (vesting.qnt:273-358): recipient claims their own unlocked MBRN across all their transmutations, no clawback (SCA-I8).",
+      "preconditions": "own allocation, vest period ended, contracts/Vesting.sol:397"
+    },
+    "VolatilityTracker.observe(bytes32)": {
+      "rationale": "NatSpec: \"PERMISSIONLESS — anyone may crank it, and the CDP calls it on\" (contracts/VolatilityTracker.sol:230)",
+      "preconditions": "stated in the cited NatSpec block, contracts/VolatilityTracker.sol:229-239"
+    },
+    "VolatilityTracker.observeMany(bytes32[])": {
+      "rationale": "Permissionless crank (batch form of `observe`): value read from Oracle, rate-limited by MIN_SAMPLE_INTERVAL_S with a 1% floor (SCA-I5).",
+      "preconditions": "MIN_SAMPLE_INTERVAL_S rate limit + 1% floor, contracts/VolatilityTracker.sol:255,286"
+    }
+  },
+  "waivers": {
+    "_README": [
+      "ACCEPTED-RED BASELINE / DEFECT REGISTER. Empty is the goal state."
+    ],
+    "Auction.settleBlacklistAuction(uint256)": {
+      "why_tolerated": "reported, awaiting owner ruling — no solvency gate lets anyone force-sell a SOLVENT position's custody clone (frozen + non-frozen entries) at the oracle-set Dutch price; behaviour change needs sign-off; code-traced, no PoC yet",
+      "closes": "require insolvent(frozen@0) or zero non-frozen collateral in startBlacklistAuction, or restrict the auctioned lot to FROZEN entries only (owner options in the doc)",
+      "ref": "SCA-L6, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §1"
+    },
+    "Governance.endProposal(uint256,uint256)": {
+      "why_tolerated": "N7: Governance holds no authority over any organ in DeployFullSystem — no deployed organ's `governance` field is wired to `address(s.governance)` (script/DeployFullSystem.s.sol:387 uses the raw `gov` var, not the deployed Governance contract), so voting-power-caller-supplied tallying has null blast radius today",
+      "closes": "wire an organ's authority to the deployed Governance contract, or add a caller/voting-power gate before that wiring lands",
+      "ref": "SCA-I6, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.3"
+    },
+    "Governance.executeProposal(uint256)": {
+      "why_tolerated": "extends SCA-I6's reasoning (verified by re-reading the code; the doc's SCA-I6 row does not name this function): execution is state-gated (`p.status == Passed`, Governance.sol:480) not caller-gated, and the same null-blast-radius fact holds — no organ's governance authority is wired to `address(s.governance)` (DeployFullSystem.s.sol:387 uses the raw `gov` var)",
+      "closes": "same as SCA-I6: wire a real organ's authority to Governance, or add a gate before that wiring lands",
+      "ref": "SCA-I6 (extended — doc gap, see report), docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.3"
+    },
+    "Governance.removeCompletedProposal(uint256)": {
+      "why_tolerated": "N7: same null-blast-radius as endProposal/submitProposal — GC of a finished proposal, no organ recognizes Governance's authority today",
+      "closes": "same as SCA-I6",
+      "ref": "SCA-I6, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.3"
+    },
+    "Governance.submitProposal((string,string,string,(address,bytes)[],uint256,uint256,bool))": {
+      "why_tolerated": "N7: caller supplies its own voting power + total stake; no organ recognizes Governance's authority today so a forged proposal cannot execute anything",
+      "closes": "same as SCA-I6",
+      "ref": "SCA-I6, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.3"
+    },
+    "LqProfileRegistry.deposit(uint256,uint256)": {
+      "why_tolerated": "reported, awaiting owner ruling — costless fake profiles share the same C=32 slot registry and eviction rule as the production VIRT seed leg; can permanently zero the Transmuter-backed virtual liquidation depth for a chosen (asset, tier); code-traced, no PoC yet",
+      "closes": "gate the five to onlyLiquidator / delete them from the deployed contract (move to test harness), or give the seed leg a reserved non-evictable registry seat (owner options in the doc)",
+      "ref": "SCA-L11, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §1"
+    },
+    "LqProfileRegistry.fundPot(uint256)": {
+      "why_tolerated": "reported, awaiting owner ruling — costless fake profiles share the same C=32 slot registry and eviction rule as the production VIRT seed leg; can permanently zero the Transmuter-backed virtual liquidation depth for a chosen (asset, tier); code-traced, no PoC yet",
+      "closes": "gate the five to onlyLiquidator / delete them from the deployed contract (move to test harness), or give the seed leg a reserved non-evictable registry seat (owner options in the doc)",
+      "ref": "SCA-L11, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §1"
+    },
+    "LqProfileRegistry.reelect(uint256,bytes32)": {
+      "why_tolerated": "reported, awaiting owner ruling — costless fake profiles share the same C=32 slot registry and eviction rule as the production VIRT seed leg; can permanently zero the Transmuter-backed virtual liquidation depth for a chosen (asset, tier); code-traced, no PoC yet",
+      "closes": "gate the five to onlyLiquidator / delete them from the deployed contract (move to test harness), or give the seed leg a reserved non-evictable registry seat (owner options in the doc)",
+      "ref": "SCA-L11, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §1"
+    },
+    "LqProfileRegistry.registerProfile(bytes32[],uint256[],uint8,uint256)": {
+      "why_tolerated": "reported, awaiting owner ruling — costless fake profiles share the same C=32 slot registry and eviction rule as the production VIRT seed leg; can permanently zero the Transmuter-backed virtual liquidation depth for a chosen (asset, tier); code-traced, no PoC yet",
+      "closes": "gate the five to onlyLiquidator / delete them from the deployed contract (move to test harness), or give the seed leg a reserved non-evictable registry seat (owner options in the doc)",
+      "ref": "SCA-L11, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §1"
+    },
+    "LqProfileRegistry.seedNative(bytes32,uint256,uint256)": {
+      "why_tolerated": "reported, awaiting owner ruling — costless fake profiles share the same C=32 slot registry and eviction rule as the production VIRT seed leg; can permanently zero the Transmuter-backed virtual liquidation depth for a chosen (asset, tier); code-traced, no PoC yet",
+      "closes": "gate the five to onlyLiquidator / delete them from the deployed contract (move to test harness), or give the seed leg a reserved non-evictable registry seat (owner options in the doc)",
+      "ref": "SCA-L11, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §1"
+    },
+    "Staking.claimRewards(address,address)": {
+      "why_tolerated": "dead surface, owner ruling 2026-07-06 — Staking is not wired as an authority source for any deployed organ",
+      "closes": "delete Staking from the deployed set, or wire+gate it if it is ever activated",
+      "ref": "SCA-I7, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.4"
+    },
+    "Staking.lock((uint64,uint64,uint64,bool))": {
+      "why_tolerated": "dead surface, owner ruling 2026-07-06 — Staking is not wired as an authority source for any deployed organ",
+      "closes": "delete Staking from the deployed set, or wire+gate it if it is ever activated",
+      "ref": "SCA-I7, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.4"
+    },
+    "Staking.restake()": {
+      "why_tolerated": "dead surface, owner ruling 2026-07-06 — Staking is not wired as an authority source for any deployed organ",
+      "closes": "delete Staking from the deployed set, or wire+gate it if it is ever activated",
+      "ref": "SCA-I7, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.4"
+    },
+    "Staking.stake(address,uint256,(uint64,uint64,uint64,bool))": {
+      "why_tolerated": "dead surface, owner ruling 2026-07-06 — Staking is not wired as an authority source for any deployed organ",
+      "closes": "delete Staking from the deployed set, or wire+gate it if it is ever activated",
+      "ref": "SCA-I7, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.4"
+    },
+    "Staking.unstake(uint256,bool)": {
+      "why_tolerated": "dead surface, owner ruling 2026-07-06 — Staking is not wired as an authority source for any deployed organ",
+      "closes": "delete Staking from the deployed set, or wire+gate it if it is ever activated",
+      "ref": "SCA-I7, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.4"
+    },
+    "Staking.withdrawMatured()": {
+      "why_tolerated": "dead surface, owner ruling 2026-07-06 — Staking is not wired as an authority source for any deployed organ",
+      "closes": "delete Staking from the deployed set, or wire+gate it if it is ever activated",
+      "ref": "SCA-I7, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.4"
+    },
+    "Auction.startBlacklistAuction(uint256)": {
+      "why_tolerated": "reported, awaiting owner ruling — the only gate is the frozen verdict; NO solvency gate, so a SOLVENT position's whole custody clone (frozen AND non-frozen custodied entries) can be auctioned by anyone while Cdp.liquidate refuses the same position (Cdp.sol:2042-2058). Live exposure low: DeployFullSystem registers no custodied denom. Code-traced, no PoC yet.",
+      "closes": "owner ruling: require insolvent(frozen@0) in startBlacklistAuction, or restrict the lot to frozen entries, or rule it intended (then move to permissionless_by_design)",
+      "ref": "SCA-L6; docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md"
+    },
+    "Cdp.ensureUsdcCustody(uint256)": {
+      "why_tolerated": "third-party-keyed custody promote/demote with no authorization; outcome is a pure function of collateral value vs CUSTODY_VALUE_FLOOR and a frozen clone is never demoted (Cdp.sol:3463) — benign on the code, but no owner ruling text exists for it (its sibling probeFrozen has one)",
+      "closes": "owner confirms permissionless (then move to permissionless_by_design) or gates it to the position owner/operator",
+      "ref": "SCA-C6; docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md"
+    }
+  },
+  "_pending_classification": {
+    "_README": [
+      "NOT consulted by the checker: every key below is still reported",
+      "UNCLASSIFIED and still fails the gate. That is the honest state while",
+      "nobody has judged them. `note` is the function's own @notice (first 12",
+      "words) or a stated fact -- never a security claim. `third_party_keyed`",
+      "means the signature takes an address/id/denom argument, so the function",
+      "acts on a subject the CALLER names rather than only on msg.sender's own",
+      "funds or position; it is a triage hint, not a verdict.",
+      "",
+      "An authoritative audit sweep is producing the real classification for",
+      "these. Move each into `permissionless_by_design` (with a quoted rationale)",
+      "or `waivers` (why_tolerated + closes + ref), or add a caller gate."
+    ],
+    "entries": []
+  }
+}
