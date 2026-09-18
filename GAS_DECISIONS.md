@@ -68,6 +68,17 @@ Measured lesson for anyone doing byte-sensitive edits here: under via-IR at `opt
 
 **F5 (found 2026-09-17 answering the owner's keeper-fee question) — the engine's caller-fee reference contradicts the 2026-08-16 ruling.** `contracts/LiquidationEngine.sol:1680` measures the ramp from `M × 1.04` in delayed mode (commit `6039d8c5`, 2026-08-15); the ruling a day later says from M on every path ("window width IS the window-path fee"). Effect today: `callerRate = 0` at both delayed-mode triggers, so the basefee stipend is the keeper's only pay there — which is why removing the stipend (owner lean) is not separable from this. Also the code normalises by L (`(L−ref)/L`), Euler-exact is `(L−M)/M` (3.85% vs 4.00% at the breach). **OWNER RULED 2026-09-17: "The fee % should be current LTV / max LTV − 1 on both triggers."** → to be implemented as its own fix branch off master (`fix/caller-fee-euler-exact-from-max-ltv`): reference AND normaliser = `avgMaxLtv` on every path; cap and stipend untouched (stipend removal stays a separate open decision).
 
+## Fee rulings BUILT on `fix/caller-fee-euler-exact-from-max-ltv` (off master) — parent-verified 2026-09-17, refuted, decisions pending
+
+| commit | ruling | verdict |
+|---|---|---|
+| `e3966935` | caller fee `(L − M)/M` on every path | mergeable as-is; N1 instance test fails on master (old ramp paid 0 on the whole timer-expiry path AND at the 4% breach; masked in tests by the stipend being 0 at forge's default basefee) |
+| `eaa2249d` | stipend + `50 × stipend` chunk floor removed | clean, byte-identical floor logic; premise fails on insolvent positions (see below) |
+| `0a666cb2` | `FEE_RAMP_CAP` deleted; equity cap `(caller+protocol) × repay ≤ max(0, C − D)` | **NOT mergeable as-is** — three design consequences for the owner: (1) from L ≈ 0.915 (M = 80%, partial repay) the keeper takes ALL remaining equity and the position lands at exactly 100% LTV; (2) the cap uses PRE-liquidation equity and the fee is computed BEFORE the queue sells at its premium, so when the cap binds post-liquidation equity is −(repaid × premium) — up to 30% of the repaid amount at LQ_MAX_PREMIUM; fix = take the fee after the queue/sell-wall legs settle; (3) positions at ≥ 100% LTV pay zero caller and protocol fee |
+| `ef024220` | `temp_ltv ≥ 10%` at registration, both paths | registration side complete; GAP: post-window `currentMaxLTV` returns Disco's average unfloored, so 0 < M < 10% is reachable (slashed pool at ratio 1e15) → every position liquidatable at L = 0.2%; recommend flooring Disco's output at 10% too |
+
+My run: engine 22,205 → 22,094 B, Collateral 8,352 → 8,446 B; 13 affected suites green; one unrelated pre-existing fuzz failure (`R22AllocatorCostBasis`, allocator code this branch does not touch — task chip spawned). Fixups queued (tests): vacuous Stream4 class detector (all fixtures at equity 0), fuzzes that set `currentLtv` independently of balances, `FeeCapHit` silent on protocol-only binds, stale docs (`03-KNOWN-BY-DESIGN.md:476`, `01-credit-core.md:2629`, `docs/CARRY-VAULT-FACTORY-DESIGN.md`).
+
 ## P2 batch — D3 and D4 are BUILT and measured on `proposal/liquidation-gas-behavioral`
 
 | commit | item | S2 steady | S2 fee0 | S1r fee0 | S7d (real adapter) | size |
