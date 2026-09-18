@@ -66,13 +66,21 @@ interface ILq {
 ///     deferred path does not — GAS_DECISIONS finding F2, in the deferred path's
 ///     favour — and that difference then propagates into the fill amounts.
 ///
-///     `_tol()` states the bound for this harness's parameter box. MEASURED over
-///     257 fuzz runs plus a 720-op deterministic run: worst deviation 5,872 wei,
-///     worst BIDDER shortfall 0.
-///   - A bid the EAGER drain deleted still exists on the deferred side. Its
-///     retractable principal is 0, it is not counted in `liveBidCount`, and it
-///     pays exactly the same collateral; it is popped when its owner next acts.
-///     Asserted in `test_DrainedBid_SurvivesAsDeadRecord_AndPaysTheSame`.
+///     `_tol()` DERIVES the bound by COUNTING the floors that separate the two
+///     paths and MEASURING the amplification; the two headline numbers are
+///     ASSERTED at the end of `test_ReportWorstDeviation`, not merely logged.
+///   - A bid the EAGER drain deleted still exists on the deferred side until its
+///     owner acts. Its retractable principal is 0, it is not counted in
+///     `liveBidCount`, and it pays exactly the same collateral; the owner-ruled
+///     LAZY COMPACTION pops it on the next claim or retract. Asserted in
+///     `test_DrainedBid_SurvivesAsDeadRecord_AndPaysTheSame` and
+///     `test_Compaction_ArrayReturnsToLiveSet_AfterEveryDrainCycle`.
+///   - `claimLiquidations(asset, [])` no longer serves a fully-drained bidder —
+///     `test_EmptyArrayClaim_IsTheDocumentedDivergence`.
+///
+/// COLLATERAL IS NOT PRE-MINTED. Every wei enters through `_preSend` +
+/// `liquidate` (the engine's Step 3), so `_assertConserves` states a real
+/// two-sided law instead of a fact about a 1e30 standing bank.
 contract LiqQueueDeferredDifferentialTest is Test {
     // ---- the two worlds ----------------------------------------------
     ILq internal E; // eager reference
@@ -97,24 +105,62 @@ contract LiqQueueDeferredDifferentialTest is Test {
     mapping(uint256 => address) internal bidOwnerOf;
     mapping(uint256 => uint256) internal bidAmountOf;
 
-    /// number of per-tier draws recorded so far — the multiplier in `_tol()`.
+    /// number of LIQUIDATIONS recorded so far — the draw count in `_tol()`.
+    /// (It used to step by 6 per liquidation, charging a full tier walk to every
+    /// compared quantity; a single bidder's error only ever accumulates from
+    /// draws on that bidder's OWN tier, so the per-tier factor belongs in the
+    /// bound's formula, once, not in this counter.)
     uint256 internal drawCount;
-    /// worst |deferred - eager| the run has seen, reported at the end.
+    /// worst |deferred - eager| the run has seen, ASSERTED at the end.
     uint256 internal worstDeviation;
     /// worst case where a BIDDER-facing quantity came out LOWER on the deferred
-    /// side (the direction that would matter); measured, not assumed.
+    /// side (the direction that would matter); measured, and ASSERTED == 0.
     uint256 internal worstBidderShortfall;
     /// times the two sides disagreed about whether an op reverts (documented cases only).
     uint256 internal documentedDivergences;
+    /// largest principal any bid in this run has carried, and smallest
+    /// `productSnapshot` any tier has actually held. Together they are the
+    /// MEASURED amplification `d / P_snap` in `_tol()` — see its NatSpec.
+    uint256 internal maxSubmit;
+    uint256 internal minProduct;
+    /// Σ collateral the liquidation path has delivered to each side. Collateral
+    /// is NOT pre-minted anywhere: the only way a wei of it enters either world
+    /// is `_preSend` immediately before a `liquidate` that then succeeds.
+    uint256 internal collSentE;
+    uint256 internal collSentD;
 
     uint256 internal constant MAX_PREMIUM_USED = 5;
     uint256 internal constant BID_THRESHOLD = 1_000_000 ether;
     uint256 internal constant MINIMUM_BID = 1_000;
+    /// `MembraneConstants.DECIMAL_FRACTIONAL` — a fresh tier's `productSnapshot`.
+    uint256 internal constant ONE = 1e18;
+
+    /// @dev Return-value comparison mode for `_both`.
+    uint8 internal constant CMP_EXACT = 0; // must be bit-equal
+    uint8 internal constant CMP_BOUNDED = 1; // a bidder-facing amount, within `_tol()`
+    uint8 internal constant CMP_SKIP = 2; // compared elsewhere (claim: by balance delta)
+
+    /// @dev See note 3 in `test_ReportWorstDeviation`: the REGRESSION tripwire on
+    ///      the deterministic 40-seed run, deliberately separate from the
+    ///      derived proof in `_tol()`. MEASURED value is logged by that test and
+    ///      recorded in gas-audit/P3-PROGRESS.md. MEASURED 2026-09-17:
+    ///      **15,259 wei** against a derived bound of 448,641,864 wei. The
+    ///      40 seeds are fixed, so the measured value is exactly reproducible;
+    ///      50,000 leaves ~3.3x of head-room for incidental drift and still
+    ///      fails on any order-of-magnitude regression.
+    uint256 internal constant WORST_DEVIATION_TRIPWIRE = 50_000;
 
     function setUp() public {
         vm.warp(1_700_000_000);
         (E, escE, cdtE, collE) = _deployEager();
         (D, escD, cdtD, collD) = _deployDeferred();
+        // `test_DrainGas_DoesNotGrowWithBidCount` re-runs `setUp()` mid-test, so
+        // the delivery ledgers and the amplification trackers reset here rather
+        // than at their declarations.
+        collSentE = 0;
+        collSentD = 0;
+        maxSubmit = 1;
+        minProduct = ONE;
     }
 
     // =================================================================
@@ -170,6 +216,10 @@ contract LiqQueueDeferredDifferentialTest is Test {
         cdt.grantRole(cdt.BURNER_ROLE(), address(q));
         cdt.grantRole(cdt.BURNER_ROLE(), address(esc));
         coll.grantRole(coll.MINTER_ROLE(), OWNER);
+        // `_unSend` needs it: a `liquidate` that reverts un-does the engine's
+        // pre-send in the same transaction, so the harness must be able to take
+        // the collateral back out rather than leave a standing bank behind.
+        coll.grantRole(coll.BURNER_ROLE(), OWNER);
         vm.stopPrank();
 
         for (uint256 i = 0; i < BIDDERS.length; ++i) {
@@ -178,13 +228,45 @@ contract LiqQueueDeferredDifferentialTest is Test {
             vm.prank(BIDDERS[i]);
             cdt.approve(address(esc), type(uint256).max);
         }
-        // The engine pre-sends collateral before calling `liquidate`; the unit
-        // suite models that with a large pre-funded bank on the queue itself.
-        vm.prank(OWNER);
-        coll.mint(address(q), 1e30);
+        // NO COLLATERAL PRE-MINT. The pre-fixup harness minted 1e30 of the
+        // collateral token to the queue here, which made `_assertConserves`
+        // VACUOUS: every payout, however wrong, was covered by a standing bank
+        // 9 orders of magnitude above anything the run could move. Collateral
+        // now enters ONLY through `_preSend` + `liquidate` — exactly the
+        // LiquidationEngine Step 3 path — so `Σ paid + Σ owed <= Σ delivered`
+        // is a real conservation law on both sides.
 
         vm.prank(OWNER);
         q.addQueue(ATOM, MAX_PREMIUM_USED, BID_THRESHOLD, IERC20(address(coll)));
+    }
+
+    // =================================================================
+    // Collateral delivery — the ONLY source of collateral in this harness.
+    // =================================================================
+
+    /// @dev The LiquidationEngine's Step 3: the caller pre-sends EXACTLY
+    ///      `sentAmount` to the queue, which relays it into the escrow inside
+    ///      `liquidate` and refunds whatever the walk could not allocate back to
+    ///      `msg.sender` (POSITIONS). Nothing else mints collateral, so
+    ///      `delivered = Σ sentAmount − balanceOf(POSITIONS)`.
+    function _preSend(ILq q, MembraneToken coll, uint256 sentAmount) internal {
+        vm.prank(OWNER);
+        coll.mint(address(q), sentAmount);
+    }
+
+    /// @dev …and its inverse, for a `liquidate` that reverted: the pre-send is
+    ///      part of the same engine transaction, so it never happened.
+    function _unSend(ILq q, MembraneToken coll, uint256 sentAmount) internal {
+        vm.prank(OWNER);
+        coll.burn(address(q), sentAmount);
+    }
+
+    function _deliveredE() internal view returns (uint256) {
+        return collSentE - collE.balanceOf(POSITIONS);
+    }
+
+    function _deliveredD() internal view returns (uint256) {
+        return collSentD - collD.balanceOf(POSITIONS);
     }
 
     // =================================================================
@@ -203,7 +285,15 @@ contract LiqQueueDeferredDifferentialTest is Test {
     ///      bound. MEASURED: the fuzz's worst case here is tens of wei on
     ///      1e21-scale bids, and it is in the bidder's favour (the eager path
     ///      strands that residue in `totalBidAmount`; see GAS_DECISIONS finding F2).
-    function _both(address who, bytes memory data, bool exact) internal returns (bool ok, bytes memory ret) {
+    function _both(address who, bytes memory data, uint8 cmp) internal returns (bool ok, bytes memory ret) {
+        (ok, ret) = _bothRaw(who, data, cmp);
+        _assertParity();
+    }
+
+    /// @dev `_both` minus the parity sweep, for the one caller (`_liquidate`)
+    ///      that has to repair the harness's own collateral bookkeeping after a
+    ///      revert BEFORE the sweep runs.
+    function _bothRaw(address who, bytes memory data, uint8 cmp) internal returns (bool ok, bytes memory ret) {
         vm.prank(who);
         (bool okE, bytes memory retE) = address(E).call(data);
         vm.prank(who);
@@ -211,10 +301,15 @@ contract LiqQueueDeferredDifferentialTest is Test {
         assertEq(okE, okD, "divergent success/revert");
         if (!okD) {
             assertEq(retE, retD, "divergent revert data");
-        } else {
+        } else if (cmp != CMP_SKIP) {
             assertEq(retE.length, retD.length, "divergent return width");
             if (retE.length == 32) {
-                _dev(abi.decode(retE, (uint256)), abi.decode(retD, (uint256)), !exact, "call return (1 word)");
+                _dev(
+                    abi.decode(retE, (uint256)),
+                    abi.decode(retD, (uint256)),
+                    cmp == CMP_BOUNDED,
+                    "call return (1 word)"
+                );
             } else if (retE.length == 64) {
                 (uint256 sE, uint256 rE) = abi.decode(retE, (uint256, uint256));
                 (uint256 sD, uint256 rD) = abi.decode(retD, (uint256, uint256));
@@ -224,19 +319,19 @@ contract LiqQueueDeferredDifferentialTest is Test {
                 assertEq(retE, retD, "divergent return data");
             }
         }
-        _assertParity();
         return (okD, retD);
     }
 
     function _submit(address who, uint256 premium, uint256 amount) internal returns (uint256 id) {
         uint256 before = bidIds.length;
         (bool ok, bytes memory ret) =
-            _both(who, abi.encodeCall(ILq.submitBid, (ATOM, premium, amount, address(0))), true);
+            _both(who, abi.encodeCall(ILq.submitBid, (ATOM, premium, amount, address(0))), CMP_EXACT);
         if (!ok) return 0;
         id = abi.decode(ret, (uint256));
         bidIds.push(id);
         bidOwnerOf[id] = who;
         bidAmountOf[id] = amount;
+        if (amount > maxSubmit) maxSubmit = amount;
         assertEq(bidIds.length, before + 1, "bid bookkeeping");
     }
 
@@ -257,45 +352,118 @@ contract LiqQueueDeferredDifferentialTest is Test {
             }
             return;
         }
-        _both(who, abi.encodeCall(ILq.retractBid, (ATOM, bidId, amount)), false);
+        _both(who, abi.encodeCall(ILq.retractBid, (ATOM, bidId, amount)), CMP_BOUNDED);
     }
 
     function _liquidate(uint256 maxAmount, uint256 sentAmount) internal {
         uint256 supplyBefore = D.totalBidSupply(ATOM);
-        (bool ok,) =
-            _both(POSITIONS, abi.encodeCall(ILq.liquidate, (ATOM, maxAmount, sentAmount, address(0))), true);
-        if (ok && supplyBefore > 0) drawCount += MAX_PREMIUM_USED + 1;
+        _preSend(E, collE, sentAmount);
+        _preSend(D, collD, sentAmount);
+        (bool ok,) = _bothRaw(
+            POSITIONS, abi.encodeCall(ILq.liquidate, (ATOM, maxAmount, sentAmount, address(0))), CMP_EXACT
+        );
+        if (ok) {
+            collSentE += sentAmount;
+            collSentD += sentAmount;
+        } else {
+            _unSend(E, collE, sentAmount);
+            _unSend(D, collD, sentAmount);
+        }
+        _assertParity();
+        if (ok && supplyBefore > 0) drawCount += 1;
     }
 
-    /// @dev Claim everything `who` can, on whichever path that side offers, and
-    ///      assert the collateral the two sides actually PAY agrees.
+    /// @dev Claim through ONE call shape driven at BOTH sides, so success/revert
+    ///      and revert data have to match. The pre-fixup harness called each
+    ///      side separately inside a `try/catch` that returned 0 on a revert,
+    ///      which excluded the whole function from revert parity — a `claim`
+    ///      that reverted on one side only was indistinguishable from one that
+    ///      paid nothing on both.
+    ///
+    ///      The id list is the set BOTH sides still hold. Ids only ONE side
+    ///      holds are the D15 divergence (the eager drain deleted the record;
+    ///      the deferred drain retired it in place), and they are settled and
+    ///      asserted separately below so the TOTAL each side pays can still be
+    ///      compared.
     function _claim(address who) internal {
-        uint256 gotE = _claimOn(E, who);
-        uint256 gotD = _claimOn(D, who);
-        _recordDeviation(gotE, gotD, "claim payout");
+        uint256[] memory ids = _commonIds(who);
+        uint256 balE0 = collE.balanceOf(who);
+        uint256 balD0 = collD.balanceOf(who);
+        uint256 aggE = E.claimableCollateral(ATOM, who);
+
+        if (ids.length == 0 && aggE > 0) {
+            // DOCUMENTED DIVERGENCE (D15): `claimLiquidations(asset, [])` no
+            // longer serves a fully-drained bidder, because the aggregate it
+            // drained is write-never. Assert it in BOTH directions rather than
+            // letting `_both` fail on it.
+            documentedDivergences++;
+            vm.prank(who);
+            uint256 gotE = E.claimLiquidations(ATOM, ids);
+            assertEq(gotE, aggE, "eager empty-array claim pays exactly the drained aggregate");
+            vm.prank(who);
+            vm.expectRevert(abi.encodeWithSignature("ZeroAmount()"));
+            D.claimLiquidations(ATOM, ids);
+        } else {
+            // Includes the case `ids.length == 0 && aggE == 0`, where BOTH sides
+            // must revert `ZeroAmount` — itself a parity assertion worth driving.
+            _both(who, abi.encodeCall(ILq.claimLiquidations, (ATOM, ids)), CMP_SKIP);
+        }
+
+        // Sweep the records only the DEFERRED side still holds. This is where
+        // its share of the drained collateral lives (the eager side paid the
+        // same wei out of its aggregate above), and claiming them exercises the
+        // owner-ruled LAZY COMPACTION: each one is popped as it is paid.
+        uint256[] memory dead = _deferredOnlyIds(who);
+        if (dead.length > 0) {
+            documentedDivergences++;
+            for (uint256 i = 0; i < dead.length; ++i) {
+                assertEq(_retractableD(dead[i]), 0, "a record only the deferred side holds must be dead");
+            }
+            vm.prank(who);
+            D.claimLiquidations(ATOM, dead);
+            for (uint256 i = 0; i < dead.length; ++i) {
+                assertFalse(D.getBidLoc(ATOM, dead[i]).exists, "D15 lazy compaction: claiming a dead record pops it");
+            }
+        }
+
+        _recordDeviation(collE.balanceOf(who) - balE0, collD.balanceOf(who) - balD0, "claim payout");
         _assertParity();
     }
 
-    function _claimOn(ILq q, address who) internal returns (uint256) {
-        uint256[] memory ids = _ownedIdsOn(q, who);
-        if (ids.length == 0 && q.claimableCollateral(ATOM, who) == 0) return 0;
-        vm.prank(who);
-        try q.claimLiquidations(ATOM, ids) returns (uint256 got) {
-            return got;
-        } catch {
-            return 0;
-        }
-    }
-
-    function _ownedIdsOn(ILq q, address who) internal view returns (uint256[] memory out) {
+    /// @dev Ids `who` owns that BOTH sides still hold as ACTIVE records,
+    ///      ascending (`bidIds` is append-only and ids are monotone per queue).
+    function _commonIds(address who) internal view returns (uint256[] memory out) {
         uint256 n;
         uint256[] memory tmp = new uint256[](bidIds.length);
         for (uint256 i = 0; i < bidIds.length; ++i) {
             uint256 id = bidIds[i];
             if (bidOwnerOf[id] != who) continue;
-            ILq.BidLoc memory loc = q.getBidLoc(ATOM, id);
-            if (!loc.exists || loc.waiting) continue;
-            tmp[n++] = id; // bidIds is append-only and ids are monotone
+            ILq.BidLoc memory le = E.getBidLoc(ATOM, id);
+            ILq.BidLoc memory ld = D.getBidLoc(ATOM, id);
+            if (!le.exists || le.waiting || !ld.exists || ld.waiting) continue;
+            tmp[n++] = id;
+        }
+        out = new uint256[](n);
+        for (uint256 i = 0; i < n; ++i) {
+            out[i] = tmp[i];
+        }
+    }
+
+    /// @dev Ids ONLY the deferred side still holds — the dead records a deferred
+    ///      drain retires in place. The reverse direction (eager-only) would
+    ///      mean the deferred side LOST a bid and is asserted impossible here.
+    function _deferredOnlyIds(address who) internal returns (uint256[] memory out) {
+        uint256 n;
+        uint256[] memory tmp = new uint256[](bidIds.length);
+        for (uint256 i = 0; i < bidIds.length; ++i) {
+            uint256 id = bidIds[i];
+            if (bidOwnerOf[id] != who) continue;
+            ILq.BidLoc memory le = E.getBidLoc(ATOM, id);
+            ILq.BidLoc memory ld = D.getBidLoc(ATOM, id);
+            if (le.exists && !ld.exists) {
+                assertTrue(false, "the deferred side must never be the one missing a record");
+            }
+            if (!le.exists && ld.exists && !ld.waiting) tmp[n++] = id;
         }
         out = new uint256[](n);
         for (uint256 i = 0; i < n; ++i) {
@@ -317,11 +485,15 @@ contract LiqQueueDeferredDifferentialTest is Test {
         _dev(E.totalBidSupply(ATOM), D.totalBidSupply(ATOM), false, "totalBidSupply");
         _dev(E.escrowedBidSupply(ATOM), D.escrowedBidSupply(ATOM), false, "escrowedBidSupply");
 
-        // 2. per-tier effective capacity, same bound.
+        // 2. per-tier effective capacity, same bound. The products are read on
+        //    the way past to MEASURE the amplification `_tol()` needs (see its
+        //    NatSpec) instead of assuming its theoretical worst case.
         for (uint256 p = 0; p <= MAX_PREMIUM_USED; ++p) {
-            (uint256 tE,,,,,,) = E.getSlot(ATOM, p);
-            (uint256 tD,,,,,,) = D.getSlot(ATOM, p);
+            (uint256 tE, uint256 prodE,,,,,) = E.getSlot(ATOM, p);
+            (uint256 tD, uint256 prodD,,,,,) = D.getSlot(ATOM, p);
             _dev(tE, tD, false, "tier capacity");
+            if (prodE != 0 && prodE < minProduct) minProduct = prodE;
+            if (prodD != 0 && prodD < minProduct) minProduct = prodD;
         }
 
         // 3. tier masks — BOTH exact.
@@ -335,15 +507,26 @@ contract LiqQueueDeferredDifferentialTest is Test {
 
         // 4. per-bidder value, within the same bound, and the shortfall direction
         //    is tracked separately because it is the one that would matter.
+        //    The collateral leg is CUMULATIVE — already-paid plus still-owed —
+        //    because an outstanding-only comparison lets an under-payment hide
+        //    behind a payout that has already happened. It is also what makes
+        //    the two sides comparable mid-`_claim`, where the eager side has
+        //    moved its drained aggregate into the bidder's balance and the
+        //    deferred side still carries the same wei on the dead records.
         for (uint256 i = 0; i < BIDDERS.length; ++i) {
             address who = BIDDERS[i];
             _dev(_retractableOf(E, who), _retractableOf(D, who), true, "retractable CDT");
-            _dev(_claimableOf(E, who), _claimableOf(D, who), true, "claimable collateral");
+            _dev(
+                collE.balanceOf(who) + _claimableOf(E, who),
+                collD.balanceOf(who) + _claimableOf(D, who),
+                true,
+                "collateral received-or-owed"
+            );
         }
 
-        // 5. conservation — neither side can promise more than it escrows.
-        _assertConserves(E, escE, cdtE, collE);
-        _assertConserves(D, escD, cdtD, collD);
+        // 5. conservation — two-sided, and no longer vacuous (no collateral bank).
+        _assertConserves(E, escE, cdtE, collE, _deliveredE());
+        _assertConserves(D, escD, cdtD, collD, _deliveredD());
     }
 
     /// @dev Record and bound one deviation. `bidderFacing` marks the quantities
@@ -398,20 +581,47 @@ contract LiqQueueDeferredDifferentialTest is Test {
         _dev(eager, deferred_, true, what);
     }
 
-    /// @dev The tolerance, derived rather than guessed.
+    uint256 internal constant FLOORS_PER_DRAW_PER_TIER = 4;
+
+    /// @dev THE TOLERANCE — derived by COUNTING FLOORS, not a slack constant.
     ///
-    ///      The fold replaces `Σ_i floor(k_i·P_i/T_i)` with `floor(ΣK·P/T)` and
-    ///      `Π_i floor(P·(T−c_i)/T)` with `floor(P·(T−ΣC)/T)`. Each eager step
-    ///      loses strictly less than 1 wei of `sumSnapshot` / `productSnapshot`,
-    ///      so after `n` absorbed draws the two indexes differ by at most `n`.
-    ///      A bidder's units are `mulDiv(d, Δindex, P_snapshot)`, i.e. the index
-    ///      error amplified by `d / P_snapshot`. In this harness bids are capped
-    ///      at 1e21 wei and `P_snapshot` never falls below `SCALE_FACTOR` (1e9)
-    ///      outside the dedicated scale-bump test, so the amplification is at
-    ///      most 1e12. `drawCount` over-counts (it charges a full tier walk per
-    ///      liquidation), which only makes the bound looser.
+    ///      Within a tier, while its bid set is fixed, consumption is pro-rata,
+    ///      so sequential draws compose EXACTLY (GAS_DECISIONS D15: `P_i/T_i`
+    ///      is invariant across a run of draws). The two implementations are
+    ///      therefore separated by nothing but WHERE the floor divisions sit.
+    ///      Counting them, per (liquidation × tier):
+    ///        1. the sum step      `S += floor(K·P/T)`     — bid.rs:643-646
+    ///        2. the product step  `P  = floor(P·(T−C)/T)` — bid.rs:669-681
+    ///      and once, when the bidder next touches the record:
+    ///        3. `_calculateRemainingBid`         `floor(d·P/P_snap)`
+    ///        4. `_calculateLiquidatedCollateral` `floor(d·ΔS/P_snap)`
+    ///      The EAGER path performs 1 and 2 once PER DRAW; the deferred path
+    ///      performs them once PER FOLD. Each floor loses strictly less than
+    ///      1 wei of the quantity it produces, so `FLOORS = 4` per
+    ///      (liquidation × tier) bounds the index gap. `mulDiv`'s floor is
+    ///      superadditive, so the gap is one-signed — the deferred side is
+    ///      never BELOW the eager side for a bidder, which is asserted
+    ///      separately as `worstBidderShortfall == 0`.
+    ///
+    ///      AMPLIFICATION. A 1-wei index gap is not a 1-wei gap in a bidder's
+    ///      payout: steps 3 and 4 scale it by `d / P_snap`. Both terms are
+    ///      MEASURED rather than assumed — `maxSubmit` is the largest principal
+    ///      any bid in this run actually carries and `minProduct` the smallest
+    ///      `productSnapshot` any tier actually held. Assuming the theoretical
+    ///      worst instead (a bid at 1e21 against `P_snap == SCALE_FACTOR`)
+    ///      readmits the ~1e12 blanket factor this replaces; on a run that never
+    ///      drives a tier near a scale bump the amplification collapses to 1 and
+    ///      the bound IS the floor count.
+    ///
+    ///      `drawCount` counts LIQUIDATIONS. The per-tier factor appears once,
+    ///      here, because the aggregate views (`totalBidSupply`,
+    ///      `escrowedBidSupply`) sum over every tier; a single bidder's error
+    ///      only ever accumulates from draws on that bidder's own tier, so this
+    ///      is an over-count for the per-bidder quantities, by design.
     function _tol() internal view returns (uint256) {
-        return (drawCount + 1) * 1e12;
+        uint256 amp = maxSubmit / minProduct;
+        if (amp == 0) amp = 1;
+        return FLOORS_PER_DRAW_PER_TIER * (MAX_PREMIUM_USED + 1) * (drawCount + 1) * amp;
     }
 
     function _retractableOf(ILq q, address who) internal view returns (uint256 total) {
@@ -441,19 +651,35 @@ contract LiqQueueDeferredDifferentialTest is Test {
         return D.getActiveBidLive(ATOM, loc.premium, loc.indexPlusOne - 1);
     }
 
-    /// @dev Nothing either side promises may exceed what it physically holds.
-    function _assertConserves(ILq q, LiquidationEscrow esc, MembraneToken cdt, MembraneToken coll)
-        internal
-        view
-    {
+    /// @dev Nothing either side promises may exceed what it physically holds, and
+    ///      nothing it has ALREADY paid plus what it still promises may exceed
+    ///      what the liquidation path actually DELIVERED. The second half is the
+    ///      one the pre-fixup harness could not state: with 1e30 of collateral
+    ///      pre-minted to the queue, any over-payment was silently absorbed.
+    function _assertConserves(
+        ILq q,
+        LiquidationEscrow esc,
+        MembraneToken cdt,
+        MembraneToken coll,
+        uint256 delivered
+    ) internal view {
         uint256 owedCdt;
         uint256 owedColl;
+        uint256 paidColl;
         for (uint256 i = 0; i < BIDDERS.length; ++i) {
             owedCdt += _retractableOf(q, BIDDERS[i]);
             owedColl += _claimableOf(q, BIDDERS[i]);
+            paidColl += coll.balanceOf(BIDDERS[i]);
         }
         assertLe(owedCdt, cdt.balanceOf(address(esc)) + cdt.balanceOf(address(q)), "CDT conservation");
-        assertLe(owedColl, coll.balanceOf(address(esc)) + coll.balanceOf(address(q)), "collateral conservation");
+        // The queue relays every wei into the escrow inside `liquidate` and is
+        // not a collateral bank; asserting this is what keeps `delivered`
+        // honest (a stranded pre-send would inflate it).
+        assertEq(coll.balanceOf(address(q)), 0, "queue holds no collateral at rest");
+        // CUSTODY: what is still promised is still held.
+        assertLe(owedColl, coll.balanceOf(address(esc)), "collateral conservation (custody)");
+        // DELIVERY: NEVER OVERPAYS IN AGGREGATE.
+        assertLe(paidColl + owedColl, delivered, "collateral conservation (delivery)");
     }
 
     // =================================================================
@@ -483,7 +709,7 @@ contract LiqQueueDeferredDifferentialTest is Test {
     /// and disappear when its owner acts.
     function test_DrainedBid_SurvivesAsDeadRecord_AndPaysTheSame() public {
         uint256 id0 = _submit(BIDDERS[0], 2, 100e18);
-        _submit(BIDDERS[1], 2, 300e18);
+        uint256 id1 = _submit(BIDDERS[1], 2, 300e18);
         _liquidate(400e18, 80e18); // full drain
 
         assertTrue(D.getBidLoc(ATOM, id0).exists, "deferred keeps the record");
@@ -492,16 +718,143 @@ contract LiqQueueDeferredDifferentialTest is Test {
         assertEq(_retractableD(id0), 0, "dead record is worth no principal");
         assertEq(E.pendingCollateral(ATOM, id0), 0, "eager moved it to the aggregate");
         assertEq(
-            D.pendingCollateral(ATOM, id0) , E.claimableCollateral(ATOM, BIDDERS[0]),
+            D.pendingCollateral(ATOM, id0), E.claimableCollateral(ATOM, BIDDERS[0]),
             "same collateral, different ledger"
         );
 
+        // COMPACTION PATH 1 — CLAIM. `_claim` sweeps the deferred-only record,
+        // pays it, and (owner ruling) pops it in the same call.
+        _claim(BIDDERS[0]);
+        assertFalse(D.getBidLoc(ATOM, id0).exists, "D15 lazy compaction: the claim popped the dead record");
+
+        // COMPACTION PATH 2 — RETRACT, with no claim first. Same outcome: the
+        // collateral is paid, the record is popped, and the call returns 0 CDT
+        // (the D15-disclosed behaviour) where the eager path reverted
+        // `BidNotFound`.
+        uint256 owed = D.pendingCollateral(ATOM, id1);
+        assertGt(owed, 0, "the second dead record still owes collateral");
+        uint256 collBefore = collD.balanceOf(BIDDERS[1]);
+        uint256 cdtBefore = cdtD.balanceOf(BIDDERS[1]);
+        vm.prank(BIDDERS[1]);
+        uint256 retracted = D.retractBid(ATOM, id1, 0);
+        assertEq(retracted, 0, "retract on a dead record returns 0 CDT");
+        assertEq(cdtD.balanceOf(BIDDERS[1]), cdtBefore, "...and moves no CDT");
+        assertEq(collD.balanceOf(BIDDERS[1]) - collBefore, owed, "...but pays the collateral in full");
+        assertFalse(D.getBidLoc(ATOM, id1).exists, "D15 lazy compaction: the retract popped the dead record");
+        // The eager path had nothing left to retract at all.
+        vm.prank(BIDDERS[1]);
+        vm.expectRevert(abi.encodeWithSignature("BidNotFound(uint256)", id1));
+        E.retractBid(ATOM, id1, 0);
+        documentedDivergences++;
+
+        (,,,,, uint256 rawD,) = D.getSlot(ATOM, 2);
+        assertEq(rawD, 0, "every dead record in the tier has been compacted away");
+    }
+
+    /// The owner ruling, stated as a property: after a drain cycle in which
+    /// EVERY owner settles, the deferred side's raw `bids[]` is back to the live
+    /// set. This is the bound the pre-fixup `test_LiqQueue_DrainCyclesDoNot
+    /// AccumulateStaleBids` gave up when D15 inverted it.
+    function test_Compaction_ArrayReturnsToLiveSet_AfterEveryDrainCycle() public {
+        for (uint256 cycle = 0; cycle < 4; ++cycle) {
+            for (uint256 i = 0; i < BIDDERS.length; ++i) {
+                _submit(BIDDERS[i], 1, 100e18);
+            }
+            _liquidate(300e18, 30e18); // exact full drain
+            (,,,,, uint256 rawAfterDrain,) = D.getSlot(ATOM, 1);
+            assertEq(rawAfterDrain, 3, "the drain leaves the records in place");
+            for (uint256 i = 0; i < BIDDERS.length; ++i) {
+                _claim(BIDDERS[i]);
+            }
+            (,,,,, uint256 raw,) = D.getSlot(ATOM, 1);
+            assertEq(raw, 0, "bids.length is back to liveBids (0) after the cycle");
+        }
+    }
+
+    /// The empty-array claim, driven explicitly against the eager oracle rather
+    /// than swallowed by the driver: the eager side pays the drained aggregate,
+    /// the deferred side has no aggregate to pay and reverts `ZeroAmount`.
+    function test_EmptyArrayClaim_IsTheDocumentedDivergence() public {
+        _submit(BIDDERS[0], 1, 100e18);
+        _liquidate(100e18, 25e18); // full drain
+
+        uint256[] memory none = new uint256[](0);
+        uint256 aggE = E.claimableCollateral(ATOM, BIDDERS[0]);
+        assertGt(aggE, 0, "the eager drain populated the aggregate");
+        assertEq(D.claimableCollateral(ATOM, BIDDERS[0]), 0, "the deferred aggregate is write-never");
+
+        vm.prank(BIDDERS[0]);
+        vm.expectRevert(abi.encodeWithSignature("ZeroAmount()"));
+        D.claimLiquidations(ATOM, none);
+
+        vm.prank(BIDDERS[0]);
+        assertEq(E.claimLiquidations(ATOM, none), aggE, "eager pays the aggregate on an empty list");
+
+        // …and the deferred bidder is made whole through the id they still hold.
+        uint256[] memory one = new uint256[](1);
+        one[0] = bidIds[0];
+        uint256 owedD = D.pendingCollateral(ATOM, one[0]);
+        assertEq(owedD, aggE, "same wei, different ledger");
+        vm.prank(BIDDERS[0]);
+        assertEq(D.claimLiquidations(ATOM, one), owedD, "paid through the surviving record");
+        assertFalse(D.getBidLoc(ATOM, bidIds[0]).exists, "...and it is compacted away");
+
+        // Double-claim on a compacted record: nothing paid, and it reverts.
+        uint256 balBefore = collD.balanceOf(BIDDERS[0]);
+        vm.prank(BIDDERS[0]);
+        vm.expectRevert(abi.encodeWithSignature("BidNotFound(uint256)", one[0]));
+        D.claimLiquidations(ATOM, one);
+        assertEq(collD.balanceOf(BIDDERS[0]), balBefore, "nothing paid on the double claim");
+    }
+
+    /// Two FULL drains back to back (e → e+1 → e+2) with the first bidder never
+    /// touching the tier in between. The deferred side has to reconstruct their
+    /// share from the `epochScaleSum` entry the fold wrote for the CLOSING
+    /// (epoch, scale) of an epoch that is now two behind.
+    function test_TwoFullDrains_EpochAdvancesTwice_ClaimOnlyAtTheEnd() public {
+        uint256 id0 = _submit(BIDDERS[0], 1, 100e18);
+        _liquidate(100e18, 30e18); // drain #1 → e+1
+        uint256 id1 = _submit(BIDDERS[1], 1, 200e18);
+        _liquidate(200e18, 40e18); // drain #2 → e+2
+
+        (,,, uint256 epochE,,,) = E.getSlot(ATOM, 1);
+        (,,, uint256 epochD,,,) = D.getSlot(ATOM, 1);
+        assertEq(epochE, 2, "eager tier reached epoch 2");
+        assertEq(epochD, 2, "deferred tier reached epoch 2 (folded on read)");
+
+        // Neither bidder has acted since their bid died.
+        assertEq(D.pendingCollateral(ATOM, id0), 30e18, "epoch-0 bidder owed its whole drain");
+        assertEq(D.pendingCollateral(ATOM, id1), 40e18, "epoch-1 bidder owed its whole drain");
+
         _claim(BIDDERS[0]);
         _claim(BIDDERS[1]);
-        // The owner acting pops the dead record on the deferred side too.
-        vm.prank(BIDDERS[0]);
-        D.retractBid(ATOM, id0, 0);
-        assertFalse(D.getBidLoc(ATOM, id0).exists, "dead record popped on the owner's next action");
+        assertEq(collD.balanceOf(BIDDERS[0]), 30e18, "paid across two epoch bumps");
+        assertEq(collD.balanceOf(BIDDERS[1]), 40e18);
+        assertEq(collE.balanceOf(BIDDERS[0]), 30e18, "...exactly what the eager path paid");
+        assertEq(collE.balanceOf(BIDDERS[1]), 40e18);
+    }
+
+    /// The `scaleDiff >= 2` branch of `_calculateRemainingBid` — the one that
+    /// wipes a principal outright — must be REACHED, and must be reached on the
+    /// same draw on both sides. Without this the split-fold guard in
+    /// `_recordDraw` is untested where it matters most.
+    function test_ScaleBumps_ReachScaleDiffTwo() public {
+        _submit(BIDDERS[0], 3, 1e24);
+        _submit(BIDDERS[1], 3, 1e24); // both at scaleSnapshot 0
+
+        // Each draw leaves 1e-10 of the tier, which drives the product an order
+        // of magnitude below SCALE_FACTOR and forces exactly one bump.
+        _liquidate(2e24 - 2e14, 1e18);
+        _liquidate(2e14 - 2e4, 1e18);
+
+        (,,,, uint256 scaleE,,) = E.getSlot(ATOM, 3);
+        (,,,, uint256 scaleD,,) = D.getSlot(ATOM, 3);
+        assertEq(scaleD, scaleE, "both sides bump on exactly the same draws");
+        assertGe(scaleD, 2, "the sequence must actually reach scaleDiff >= 2");
+        assertEq(_retractableD(bidIds[0]), 0, "scaleDiff >= 2 wipes the principal");
+
+        _claim(BIDDERS[0]);
+        _claim(BIDDERS[1]);
     }
 
     /// Several near-total draws in a row. This is the sequence that would make
@@ -549,8 +902,14 @@ contract LiqQueueDeferredDifferentialTest is Test {
             bidIds.push(id);
             bidOwnerOf[id] = who;
             bidAmountOf[id] = 1e18;
+            if (1e18 > maxSubmit) maxSubmit = 1e18;
         }
         uint256 total = n * 1e18;
+
+        _preSend(E, collE, 50e18);
+        _preSend(D, collD, 50e18);
+        collSentE += 50e18;
+        collSentD += 50e18;
 
         vm.prank(POSITIONS);
         uint256 g0 = gasleft();
@@ -567,7 +926,7 @@ contract LiqQueueDeferredDifferentialTest is Test {
         assertLt(gasDeferred, 400_000, "deferred drain must be O(1) in the bid count");
         assertLt(gasDeferred, gasEager, "deferred must beat eager on a full drain");
 
-        drawCount += MAX_PREMIUM_USED + 1;
+        drawCount += 1;
         _assertParity();
         for (uint256 i = 0; i < BIDDERS.length; ++i) {
             _claim(BIDDERS[i]);
@@ -593,6 +952,8 @@ contract LiqQueueDeferredDifferentialTest is Test {
             vm.prank(BIDDERS[i % BIDDERS.length]);
             D.submitBid(ATOM, 1, 1e18, address(0));
         }
+        _preSend(D, collD, 50e18);
+        collSentD += 50e18;
         vm.prank(POSITIONS);
         uint256 g0 = gasleft();
         D.liquidate(ATOM, n * 1e18, 50e18, address(0));
@@ -601,14 +962,38 @@ contract LiqQueueDeferredDifferentialTest is Test {
 
     /// Multi-tier fills, partial and exact, with waiting-bid promotion in the
     /// middle — the promotion path has to flush the tier it promotes into.
+    ///
+    /// SIZING NOTE (P3 fixup): the pre-fixup version submitted 100e18 against a
+    /// `BID_THRESHOLD` of 1e24 and therefore never created a single waiting bid,
+    /// so the promotion arm — the whole point of the test — never ran. A bid
+    /// only WAITS when `total + amount >= bidThreshold + minimumBid`, and it
+    /// only STAYS waiting while `total > bidThreshold` (`_processWaitingBids`
+    /// promotes on `total <= bidThreshold` at the head of EVERY liquidate walk).
+    /// So the tier is loaded to `bidThreshold + 500` first; the first liquidate
+    /// then bites it below the threshold and the SECOND liquidate promotes into
+    /// a tier that is already carrying deferred draws.
     function test_MultiTier_WithWaitingPromotion() public {
-        _submit(BIDDERS[0], 1, 100e18);
-        _submit(BIDDERS[1], 2, 100e18);
-        _submit(BIDDERS[2], 3, 100e18);
-        _liquidate(150e18, 30e18); // drains tier 1, half-fills tier 2
-        _submit(BIDDERS[0], 2, 50e18);
-        vm.warp(block.timestamp + 2 days);
-        _liquidate(120e18, 40e18);
+        _submit(BIDDERS[0], 1, 9e23);
+        _submit(BIDDERS[1], 2, BID_THRESHOLD - 500); // active
+        _submit(BIDDERS[1], 2, MINIMUM_BID); // active; tier 2 total = threshold + 500
+        uint256 waitId = _submit(BIDDERS[2], 2, 2e23); // ⇒ WAITING
+
+        assertTrue(D.getBidLoc(ATOM, waitId).waiting, "the promotion test needs a real waiting bid");
+        assertTrue(E.getBidLoc(ATOM, waitId).waiting, "...on both sides");
+        (,,,,,, uint256 nwD) = D.getSlot(ATOM, 2);
+        assertEq(nwD, 1, "tier 2 carries exactly one waiting bid");
+
+        // Drains tier 1 and bites tier 2 below the threshold. Tier 2 is over the
+        // threshold at the head of THIS walk, so nothing is promoted yet.
+        _liquidate(1e24, 30e18);
+        assertTrue(D.getBidLoc(ATOM, waitId).waiting, "still waiting after the first walk");
+
+        // …and now the promotion lands in a tier carrying pending draws, which
+        // is the case `_processWaitingBids` has to fold before it pushes.
+        _liquidate(5e23, 40e18);
+        assertFalse(D.getBidLoc(ATOM, waitId).waiting, "the waiting bid was promoted");
+        assertFalse(E.getBidLoc(ATOM, waitId).waiting, "...on both sides");
+
         for (uint256 i = 0; i < BIDDERS.length; ++i) {
             _claim(BIDDERS[i]);
         }
@@ -648,11 +1033,32 @@ contract LiqQueueDeferredDifferentialTest is Test {
         for (uint256 k = 0; k < 40; ++k) {
             _driveSequence(uint256(keccak256(abi.encode("d15-report", k))));
         }
-        emit log_named_uint("D15 differential: ops driven          ", drawCount);
+        emit log_named_uint("D15 differential: liquidations driven  ", drawCount);
         emit log_named_uint("D15 differential: worst |deferred-eager| (wei)", worstDeviation);
         emit log_named_uint("D15 differential: documented divergences", documentedDivergences);
         emit log_named_uint("D15 differential: worst BIDDER shortfall (wei)", worstBidderShortfall);
-        emit log_named_uint("D15 differential: tolerance bound (wei)", _tol());
+        emit log_named_uint("D15 differential: derived bound (wei)", _tol());
+        emit log_named_uint("D15 differential: measured amplification d/P", maxSubmit / minProduct);
+
+        // THE HEADLINE NUMBERS, ASSERTED. They were `emit`-only before this
+        // fixup, which meant the whole deterministic run could not fail on them.
+        //
+        // 1. DIRECTION. `mulDiv`'s floor is superadditive and the eager product
+        //    chain compounds its own flooring, so folding once can only ever
+        //    leave a bidder with MORE than folding per draw. A single wei in the
+        //    other direction is a real defect, not rounding.
+        assertEq(worstBidderShortfall, 0, "a bidder must NEVER be paid less than the eager path");
+        // 2. MAGNITUDE, against the counted-floor bound (see `_tol()`).
+        assertLe(worstDeviation, _tol(), "worst deviation above the derived floor-count bound");
+        // 3. REGRESSION TRIPWIRE, deliberately separate from the proof: the
+        //    bound above is a proof of SAFETY and has slack in it by
+        //    construction (it charges every tier for every liquidation). This
+        //    pins the number the run actually produces, so a change that moves
+        //    the deviation by orders of magnitude fails here even when the proof
+        //    would still admit it. Update it ONLY together with the measured
+        //    value recorded in gas-audit/P3-PROGRESS.md.
+        assertLe(worstDeviation, WORST_DEVIATION_TRIPWIRE, "measured worst deviation regressed");
+        assertGt(documentedDivergences, 0, "the run must actually exercise the drained-record divergence");
     }
 
     /// forge-config: default.fuzz.runs = 256
@@ -739,6 +1145,44 @@ contract LiqQueueDeferredDifferentialTest is Test {
         emit log_named_uint("claim      (pending tier) deferred", gD);
     }
 
+    /// PROPOSAL D15 FIXUP — what LAZY COMPACTION costs, measured on both doors.
+    ///
+    /// Compaction only fires on a DEAD record, so the LIVE claim/retract paths
+    /// are untouched (they pay one extra warm SLOAD of `currentEpoch`, which
+    /// `_foldPending` has already loaded). This reports the two pairs so the
+    /// ruling is priced rather than argued. A dead-record claim is CHEAPER than
+    /// a live one despite the swap-pop, because clearing the record's slots
+    /// earns EIP-3529 refunds; the numbers below are gross (a `gasleft()` delta
+    /// inside one transaction is NOT net of refunds, unlike the `--isolate`
+    /// snapshots in gas-audit/results).
+    function test_CompactionGas_DeadVsLiveRecord() public {
+        // Tier 1: two bids, drained -> two DEAD records.
+        _submitBoth(BIDDERS[0], 1, 1e21);
+        _submitBoth(BIDDERS[1], 1, 1e21);
+        _liquidateBoth(2e21, 1e20);
+
+        // Tier 2: two bids, only partly drawn -> two LIVE records with accruals.
+        _submitBoth(BIDDERS[0], 2, 1e21);
+        _submitBoth(BIDDERS[1], 2, 1e21);
+        _liquidateBoth(1e21, 1e20);
+
+        uint256 gDeadClaim = _gasClaim(D, BIDDERS[0], bidIds[0]);
+        uint256 gLiveClaim = _gasClaim(D, BIDDERS[0], bidIds[2]);
+        uint256 gDeadRetract = _gasRetract(D, BIDDERS[1], bidIds[1]);
+        uint256 gLiveRetract = _gasRetract(D, BIDDERS[1], bidIds[3]);
+
+        emit log_named_uint("claim   on a DEAD record (compaction fires)", gDeadClaim);
+        emit log_named_uint("claim   on a LIVE record (no compaction)   ", gLiveClaim);
+        emit log_named_uint("retract on a DEAD record (compaction fires)", gDeadRetract);
+        emit log_named_uint("retract on a LIVE record (no compaction)   ", gLiveRetract);
+
+        // Both dead records are gone; both live ones settled normally.
+        assertFalse(D.getBidLoc(ATOM, bidIds[0]).exists, "dead claim compacted");
+        assertFalse(D.getBidLoc(ATOM, bidIds[1]).exists, "dead retract compacted");
+        (,,,,, uint256 raw1,) = D.getSlot(ATOM, 1);
+        assertEq(raw1, 0, "tier 1's array is back to its live set");
+    }
+
     function _gasSubmit(ILq q, address who, uint256 tier, uint256 amt) internal returns (uint256) {
         vm.prank(who);
         uint256 g0 = gasleft();
@@ -772,9 +1216,14 @@ contract LiqQueueDeferredDifferentialTest is Test {
         bidIds.push(id);
         bidOwnerOf[id] = who;
         bidAmountOf[id] = amt;
+        if (amt > maxSubmit) maxSubmit = amt;
     }
 
     function _liquidateBoth(uint256 maxAmount, uint256 sent) internal {
+        _preSend(E, collE, sent);
+        _preSend(D, collD, sent);
+        collSentE += sent;
+        collSentD += sent;
         vm.prank(POSITIONS);
         E.liquidate(ATOM, maxAmount, sent, address(0));
         vm.prank(POSITIONS);
