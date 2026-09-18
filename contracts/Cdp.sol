@@ -4300,12 +4300,18 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     }
 
     /// @notice Non-view: accrue interest then return the position's total debt,
-    ///         the credit price, and the CDT recallable from deployment venues.
+    ///         the credit price, the CDT recallable from deployment venues, and
+    ///         how many deployment venues the position has.
     ///         Engine step 1 (`_step1_debtAccrue`). `onlyEngine`.
+    /// @dev    PROPOSAL N4 (gas): `venueCount` is the `deployedTo` length this
+    ///         call already reads inside `_retrievableVenueCdt`. It exists so
+    ///         `LiquidationEngine._step1_5_venueRecall` can skip its
+    ///         `getDeployedTo` external call on a position with no venues; see
+    ///         the note on {ILiquidationPositionView.accrueAndReadDebt}.
     function accrueAndReadDebt(uint256 positionId, address positionOwner)
         external
         onlyEngine
-        returns (uint256 totalDebt, uint256 creditPrice, uint256 venueRecallAmount)
+        returns (uint256 totalDebt, uint256 creditPrice, uint256 venueRecallAmount, uint256 venueCount)
     {
         StoredPosition storage p = _positions[positionId];
         if (!p.exists || p.owner != positionOwner) revert PositionNotFound(positionId);
@@ -4325,7 +4331,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         if (cpSrc == CreditPriceSource.Oracle) {
             _memoWrite(_PX_MEMO_BASE, cdtDenom, creditPrice);
         }
-        venueRecallAmount = _retrievableVenueCdt(p, totalDebt);
+        (venueRecallAmount, venueCount) = _retrievableVenueCdt(p, totalDebt);
     }
 
     /// @notice View variant of {accrueAndReadDebt} (no accrual). Legacy shim for
@@ -4338,7 +4344,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         StoredPosition storage p = _positions[positionId];
         totalDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
         creditPrice = _creditPriceForController();
-        venueRecallAmount = _retrievableVenueCdt(p, totalDebt);
+        (venueRecallAmount,) = _retrievableVenueCdt(p, totalDebt);
     }
 
     /// @notice Engine step 2 (`_step2_collateralAssess`): the position's
@@ -4559,15 +4565,33 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
     /// @notice Total CDT recallable from a position's deployment venues, capped
     ///         at `cap`. Gas-metered, revert-safe per venue.
-    function _retrievableVenueCdt(StoredPosition storage p, uint256 cap) internal view returns (uint256 total) {
+    /// @dev    PROPOSAL N4 (gas): also returns `venueCount` — the length of the
+    ///         `deployedTo` array this walk already loads. The engine's
+    ///         `_step1_5_venueRecall` used to re-learn it with a second
+    ///         `getDeployedTo` external call; handing it back here is free
+    ///         (the slot is read either way) and lets the engine skip that
+    ///         call entirely on a position with no venues. It must stay
+    ///         EXACTLY `getDeployedTo(positionId).length` — never a count of
+    ///         non-zero-address or non-reverting venues — because the engine
+    ///         still has observable work (venue bans, skip events) to do for
+    ///         venues that report nothing.
+    function _retrievableVenueCdt(StoredPosition storage p, uint256 cap)
+        internal
+        view
+        returns (uint256 total, uint256 venueCount)
+    {
         uint256 vn = p.deployedTo.length;
+        venueCount = vn;
         for (uint256 i = 0; i < vn; ++i) {
             address venue = p.deployedTo[i].venue;
             if (venue == address(0)) continue;
             try IDeployableVenue(venue).retrievableCdt{gas: VENUE_VIEW_GAS_LIMIT}(p.owner) returns (uint256 r) {
                 total += r;
             } catch {}
-            if (total >= cap) return cap;
+            if (total >= cap) {
+                total = cap;
+                return (total, venueCount);
+            }
         }
         if (total > cap) total = cap;
     }

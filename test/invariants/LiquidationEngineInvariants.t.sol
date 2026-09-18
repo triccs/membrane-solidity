@@ -57,8 +57,11 @@ contract MirrorView is ILiquidationPositionView {
         return (td, cp, vra);
     }
 
-    function accrueAndReadDebt(uint256, address) external returns (uint256, uint256, uint256) {
-        return (td, cp, vra);
+    // N4: `MirrorView` has no venue surface, so `venueCount` is 0 — the
+    // engine's step 1.5 already produced a no-op here (the `getDeployedTo`
+    // call reverted and was caught); it now skips the call instead.
+    function accrueAndReadDebt(uint256, address) external returns (uint256, uint256, uint256, uint256) {
+        return (td, cp, vra, 0);
     }
 
     function positionCollateral(uint256, address)

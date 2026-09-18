@@ -274,7 +274,7 @@ contract MockLiquidationEngine is ILiquidationEngine {
     }
 
     function _runProbe(uint256 pid, address owner_) internal {
-        (, uint256 cp,) = Cdp(cdpAddr).accrueAndReadDebt(pid, owner_);
+        (, uint256 cp,,) = Cdp(cdpAddr).accrueAndReadDebt(pid, owner_);
         seenCreditPrice = cp;
 
         // --- step 1.5 window: the world moves under the cascade ---

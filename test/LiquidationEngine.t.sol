@@ -92,10 +92,14 @@ contract MockPositionView is ILiquidationPositionView {
     ///      we can stress every Step-2 path without wiring a full Debt.
     ///      CL-3: bumps `accrueCallCount` + flips `mutated` so tests can
     ///      prove the engine took the MUTATING path (not the `view` shim).
-    function accrueAndReadDebt(uint256, address) external returns (uint256, uint256, uint256) {
+    ///      N4: this mock has no venue surface at all (it does not implement
+    ///      `ICdpDeploymentVenueView`), so `venueCount` is always 0 — which is
+    ///      exactly what `getDeployedTo` would have "returned" here: the engine
+    ///      caught the revert and skipped. Same step-1.5 outcome, one CALL less.
+    function accrueAndReadDebt(uint256, address) external returns (uint256, uint256, uint256, uint256) {
         accrueCallCount += 1;
         mutated = true;
-        return (_totalDebt, _creditPrice, _venueRecall);
+        return (_totalDebt, _creditPrice, _venueRecall, 0);
     }
 
     function positionCollateral(uint256, address)

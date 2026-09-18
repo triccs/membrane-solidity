@@ -32,6 +32,79 @@ contract DeploymentVenueTest is Stream4Fixture {
         pid = _openPositionWithDebt(ALICE, 1000e18, 100e18);
     }
 
+    // ---------------------------------------------------------------
+    // PROPOSAL N4 (gas) — the `venueCount` contract
+    //
+    // `LiquidationEngine._step1_5_venueRecall` now SKIPS its `getDeployedTo`
+    // external call when the step-1 accrual reported `venueCount == 0`. That
+    // is only neutral while `accrueAndReadDebt`'s 4th return is EXACTLY
+    // `getDeployedTo(positionId).length`. These tests pin that equality on the
+    // real `Cdp` — including the two shapes where the ACCRUAL's
+    // `venueRecallAmount` is 0 but the venue list is NOT empty, which is
+    // precisely why the gate cannot be on the amount.
+    // ---------------------------------------------------------------
+
+    function test_N4_VenueCount_MirrorsGetDeployedToLength() public {
+        vm.prank(address(mEngine));
+        (,,, uint256 vc0) = cdp.accrueAndReadDebt(pid, ALICE);
+        assertEq(vc0, cdp.getDeployedTo(pid).length, "no venues: count == list length");
+        assertEq(vc0, 0);
+
+        vm.startPrank(ALICE);
+        cdp.registerDeploymentVenue(pid, address(v1), 100e18);
+        cdp.registerDeploymentVenue(pid, address(v2), 100e18);
+        vm.stopPrank();
+
+        vm.prank(address(mEngine));
+        (,,, uint256 vc2) = cdp.accrueAndReadDebt(pid, ALICE);
+        assertEq(vc2, cdp.getDeployedTo(pid).length, "two venues: count == list length");
+        assertEq(vc2, 2);
+
+        vm.prank(ALICE);
+        cdp.deregisterDeploymentVenue(pid, address(v1));
+        vm.prank(address(mEngine));
+        (,,, uint256 vc1) = cdp.accrueAndReadDebt(pid, ALICE);
+        assertEq(vc1, cdp.getDeployedTo(pid).length, "after deregister: count == list length");
+        assertEq(vc1, 1);
+    }
+
+    /// @notice THE REASON THE GATE IS ON THE COUNT, NOT THE AMOUNT. A venue
+    ///         whose `retrievableCdt` REVERTS is swallowed by
+    ///         `_retrievableVenueCdt`'s `catch {}` and contributes 0, so the
+    ///         accrual reports `venueRecallAmount == 0` on a position that
+    ///         still has a venue the engine must visit and BAN. Gating step
+    ///         1.5 on the amount would silently drop that ban (a CDP storage
+    ///         write) — gating on the count keeps it.
+    function test_N4_RevertingVenue_ZeroRecallAmountButNonZeroCount() public {
+        // Registration rejects a reverting venue, so register an honest one
+        // and then make it revert (a venue that bricks AFTER registration is
+        // exactly the live case `markVenueLiquidationFailed` exists for).
+        vm.prank(ALICE);
+        cdp.registerDeploymentVenue(pid, address(v1), 100e18);
+        vm.mockCallRevert(address(v1), abi.encodeWithSignature("retrievableCdt(address)"), "brick");
+
+        vm.prank(address(mEngine));
+        (,, uint256 vra, uint256 vc) = cdp.accrueAndReadDebt(pid, ALICE);
+        assertEq(vra, 0, "reverting venue contributes nothing to the recall estimate");
+        assertEq(vc, 1, "but the position still HAS a venue");
+        assertEq(vc, cdp.getDeployedTo(pid).length);
+    }
+
+    /// @notice Same divergence via an honest-but-EMPTY venue: nothing to
+    ///         recall (`venueRecallAmount == 0`) while the list is non-empty.
+    function test_N4_EmptyVenue_ZeroRecallAmountButNonZeroCount() public {
+        HonestVenue drained = new HonestVenue(cdt);
+        drained.fund(ALICE, 1e18); // non-zero so registration's probe passes
+        vm.prank(ALICE);
+        cdp.registerDeploymentVenue(pid, address(drained), 1e18);
+        drained.fund(ALICE, 0); // now reports zero retrievable
+
+        vm.prank(address(mEngine));
+        (,, uint256 vra, uint256 vc) = cdp.accrueAndReadDebt(pid, ALICE);
+        assertEq(vra, 0, "empty venue: nothing retrievable");
+        assertEq(vc, 1, "but the venue is still registered");
+    }
+
     function test_Register_HappyPath() public {
         vm.prank(ALICE);
         cdp.registerDeploymentVenue(pid, address(v1), 100e18);

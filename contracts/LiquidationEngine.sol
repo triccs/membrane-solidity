@@ -38,9 +38,18 @@ interface ILiquidationPositionView {
     /// @notice Non-view accrual + read. Implementation MUST call the Debt
     ///         organ's `accrueInterest` lever before reading the position
     ///         total. Rust ref: `liquidations.rs:60-78`.
+    /// @dev    PROPOSAL N4 (gas): `venueCount` is the length of the position's
+    ///         deployment-venue pointer list, read from the SAME storage the
+    ///         implementation already walks to produce `venueRecallAmount`.
+    ///         `_step1_5_venueRecall` used to learn this by calling
+    ///         `getDeployedTo` a second time; returning it here lets the engine
+    ///         skip that external call when the list is empty. Implementations
+    ///         MUST return exactly `getDeployedTo(positionId).length` — the two
+    ///         must never disagree, or the engine will skip a recall that would
+    ///         have run.
     function accrueAndReadDebt(uint256 positionId, address owner)
         external
-        returns (uint256 totalDebt, uint256 creditPrice, uint256 venueRecallAmount);
+        returns (uint256 totalDebt, uint256 creditPrice, uint256 venueRecallAmount, uint256 venueCount);
 
     /// @notice Position-level debt + price totals (matches Quint
     ///         `Reply_DebtAccrue` payload). Legacy `view` shim retained for
@@ -250,6 +259,11 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         uint256 totalDebt;
         uint256 creditPrice;
         uint256 venueRecallAmount;
+        // PROPOSAL N4 (gas): how many deployment venues the position has, taken
+        // from the step-1 accrual read. `_step1_5_venueRecall` returns
+        // immediately when this is 0 instead of paying a second external call
+        // to `getDeployedTo` just to learn the list is empty.
+        uint256 venueCount;
         // F1 partial-liquidation: the amount of debt this liquidation TARGETS —
         // the partial amount from `_getRepayQuantities` (only enough to restore
         // the position to avgMaxBorrowLtv, or all collateral when LTV >= 100%).
@@ -1312,7 +1326,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // [STEP 2: call the MUTATING accrual path. This may revert if the
         //          CDP rejects the position (e.g., closed). PORT NOTE:
         //          Rust submits this as a SubMsg; we collapse the round-trip.]
-        (uint256 td, uint256 cp, uint256 vra) = v.accrueAndReadDebt(p.positionId, p.positionOwner);
+        (uint256 td, uint256 cp, uint256 vra, uint256 vc) = v.accrueAndReadDebt(p.positionId, p.positionOwner);
         // [/STEP 2]
 
         // [STEP 3: validate creditPrice is non-zero when totalDebt > 0
@@ -1323,6 +1337,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         p.totalDebt = td;
         p.creditPrice = cp;
         p.venueRecallAmount = vra;
+        p.venueCount = vc;
         // Default the liquidation target to the full debt. Step 2 narrows it to
         // the partial `_getRepayQuantities` amount when partialLiquidationEnabled.
         // Set here (before step 1.5 venue recall) so every pre-step-2 stop has a
@@ -1385,6 +1400,24 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         if (p.totalDebt == 0) return p;
         if (p.totalRepaid >= p.repayTarget) return p;
         // [/STEP 1]
+
+        // [PROPOSAL N4 (gas, NEUTRAL): the step-1 accrual read already walked
+        //  the position's `deployedTo` array to produce `venueRecallAmount`,
+        //  and now hands back its LENGTH. When it is 0 the `getDeployedTo`
+        //  call below can only return an empty array, and the very next line
+        //  (`venues.length == 0`) would `return p` having done nothing — no
+        //  storage write, no event, no revert. Gating on the length here is
+        //  therefore observationally identical and removes one external CALL
+        //  frame (~2.9k) from every liquidation of a position with no venues.
+        //
+        //  NOTE the gate is on the venue COUNT, never on `venueRecallAmount`:
+        //  a position CAN have venues that all report 0 retrievable, and the
+        //  loop below still has observable work to do for them — it BANS a
+        //  venue whose `retrievableCdt` reverts (`markVenueLiquidationFailed`,
+        //  a CDP storage write) and emits `VenueRecallSkipped` for a banned or
+        //  out-of-gas one. Gating on the amount would silently drop all of
+        //  that, so it is NOT neutral.]
+        if (p.venueCount == 0) return p;
 
         // [STEP 2: enumerate the position's deployed-to list once.]
         ICdpDeploymentVenueView cdp = ICdpDeploymentVenueView(address(pv));
@@ -2826,8 +2859,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         if (address(v) == address(0)) revert InvalidPositionView();
 
         // Step 1 parity: the MUTATING accrual read, same call, same order.
-        // `venueRecallAmount` is deliberately dropped — no recall happens here.
-        (uint256 td, uint256 cp,) = v.accrueAndReadDebt(positionId, owner_);
+        // `venueRecallAmount` / `venueCount` are deliberately dropped — no
+        // recall happens here.
+        (uint256 td, uint256 cp,,) = v.accrueAndReadDebt(positionId, owner_);
         if (td > 0 && cp == 0) revert CreditPriceZero();
 
         // Step 2 parity: the collateral snapshot. The four arrays are decoded

@@ -842,7 +842,7 @@ contract RevenueDistributionIntegrationTest is Test {
     ///         once the debt is gone.
     function _accrueUncollateralised(uint256 pid) internal returns (uint256 fullDebt) {
         vm.prank(ENGINE_STUB);
-        (fullDebt,,) = cdp.accrueAndReadDebt(pid, ALICE);
+        (fullDebt,,,) = cdp.accrueAndReadDebt(pid, ALICE);
     }
 
     /// @notice THE REGRESSION: interest owed by a position whose collateral was

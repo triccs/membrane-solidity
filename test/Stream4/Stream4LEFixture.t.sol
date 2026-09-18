@@ -71,8 +71,13 @@ contract MockPositionAndVenueView is ILiquidationPositionView, ICdpDeploymentVen
     function positionDebt(uint256, address) external view returns (uint256, uint256, uint256) {
         return (_totalDebt, _creditPrice, _venueRecall);
     }
-    function accrueAndReadDebt(uint256, address) external returns (uint256, uint256, uint256) {
-        return (_totalDebt, _creditPrice, _venueRecall);
+    // N4: `venueCount` MUST mirror `getDeployedTo(positionId).length` exactly
+    // — it is what the engine now gates step 1.5 on. Derived from the same
+    // `_deployedTo` mapping `getDeployedTo` reads, never from the independently
+    // settable `_venueRecall`, so `pushVenue` alone is enough to keep a venue
+    // test on the recall path.
+    function accrueAndReadDebt(uint256 positionId, address) external returns (uint256, uint256, uint256, uint256) {
+        return (_totalDebt, _creditPrice, _venueRecall, _deployedTo[positionId].length);
     }
     function positionCollateral(uint256, address) external view returns (
         bytes32[] memory, uint256[] memory, uint256[] memory, uint256[] memory,

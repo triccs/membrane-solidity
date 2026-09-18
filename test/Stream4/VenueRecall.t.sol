@@ -164,4 +164,38 @@ contract VenueRecallTest is Stream4LEFixture {
         assertEq(amt, 700e18, "recall drained the venue");
         assertEq(e.debtRepaid, 1000e18, "sell wall covered the post-recall remainder up to FULL debt");
     }
+
+    // ---------------------------------------------------------------
+    // PROPOSAL N4 (gas, NEUTRAL) — the removed CALL frame.
+    //
+    // Step 1's `accrueAndReadDebt` now hands back the position's venue COUNT,
+    // so step 1.5 no longer pays a `getDeployedTo` external call purely to
+    // discover an empty list. These two tests are the frame-level proof: zero
+    // calls when the position has no venue, exactly one when it has.
+    // ---------------------------------------------------------------
+
+    function test_N4_NoVenue_GetDeployedToIsNeverCalled() public {
+        view_.setDebt(500e18, 1e18, 0);
+        // deliberately NO pushVenue
+        _stageSolventCollateral();
+
+        vm.expectCall(address(view_), abi.encodeWithSignature("getDeployedTo(uint256)", uint256(1)), 0);
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(1, POS_OWNER);
+
+        assertEq(view_.recallHistoryLength(), 0, "nothing recalled");
+        assertEq(view_.failHistoryLength(), 0, "nothing banned");
+    }
+
+    function test_N4_WithVenue_GetDeployedToStillCalledExactlyOnce() public {
+        view_.setDebt(500e18, 1e18, 0);
+        view_.pushVenue(1, address(venue), 1000e18);
+        _stageSolventCollateral();
+
+        vm.expectCall(address(view_), abi.encodeWithSignature("getDeployedTo(uint256)", uint256(1)), 1);
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(1, POS_OWNER);
+
+        assertEq(view_.recallHistoryLength(), 1, "the recall still runs in full");
+    }
 }
