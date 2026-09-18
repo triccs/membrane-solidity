@@ -94,11 +94,28 @@ users → BucketVault ──owner of──▶ Cdp pos      users → LiteCdp (2-
 | Bad-debt waterfall | inherited | must implement `recordPendingBadDebt` and the fee-extractor surface and be wired into the cascade |
 | New audit surface | one wrapper contract | one position contract + two auth changes in audited contracts |
 
-**Recommendation.** Pooling — not the contract split — is what removes the minimum-debt floor, and A delivers
+**MEASURED 2026-09-18 (`test/gas-audit/MembranePositionLifecycleGas.t.sol`, `--isolate`, net of refunds, parent-reproduced):**
+
+| user action through Cdp today | gas | @1.5 gwei | @50 gwei |
+|---|--:|--:|--:|
+| join an existing position through a pooled-vault wrapper (deposit + borrow, one tx) | 487,399 | $2.63 | $88 |
+| same via `CdpRouter.depositAndBorrow` directly (control) | 481,542 | $2.60 | $87 |
+| open a NEW position + deposit + borrow, one tx | 733,966 | $3.96 | $132 |
+| deposit only, existing position | 190,817 | $1.03 | $34 |
+| borrow only, existing position | 356,913 | $1.93 | $64 |
+| repay all + withdraw all (`closePosition`) | 392,841 | $2.12 | $71 |
+
+The wrapper indirection itself costs ≈ 5.9k (1.2%); the weight is Cdp's own deposit/borrow path. A bucket join
+under architecture A is therefore ≈ 490k + share accounting (≈ 520–550k) — above the 400k line drawn below, so
+**A only works at L2 gas prices; on mainnet the "$20 to try it" user pays $3–4 in calm gas and ≈ $100 at 50 gwei
+just to join.** Trap found while measuring: `Debt.mintBorrow`'s daily borrow quota (10% of `cdt_minted` at the
+window start, `contracts/Debt.sol:339-366`) bounds how fast buckets can bootstrap — a real constraint, not a test artefact.
+
+**Recommendation (revised after measurement): build B.** Pooling — not the contract split — is what removes the minimum-debt floor, and A delivers
 pooling with zero changes to audited core. But once pooled, the binding cost for a "$20 to try it" user is **their
-own join/exit gas**, and only B lowers that (and lowers the viable bucket size). So: **measure A's join/exit gas
-first** (one new gas scenario, cheap). If a join is ≲ 250k, ship A. If it is 400k+, build B with the minimal
-surgery above (second engine instance rather than a dispatch registry inside the engine). Either way the share
+own join/exit gas**, and only B lowers that (and lowers the viable bucket size). The measurement above answers the A-vs-B question: a join is 487k, past the 400k line, so B — a two-slot bucket
+position with share accounting, targeting a ≈ 150k join — is the path that meets "lowest capital cost" on mainnet; A remains the
+right shape for an L2 deployment where 490k is cents. Either way the share
 math, grid and bucket rules below are identical, so A is not throwaway work.
 
 ## 4. Decisions needed from the owner (all behaviour; none built)
