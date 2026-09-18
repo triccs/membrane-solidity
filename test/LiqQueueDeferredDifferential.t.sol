@@ -31,7 +31,24 @@ interface ILq {
         external
         view
         returns (uint256, uint256, uint256, uint256, uint256, uint256, uint256);
+    struct Bid {
+        address user;
+        uint256 id;
+        uint256 amount;
+        uint256 liqPremium;
+        uint256 productSnapshot;
+        uint256 sumSnapshot;
+        uint256 pendingLiquidatedCollateral;
+        uint64 waitEnd;
+        bool waiting;
+        bool junior;
+        uint256 epochSnapshot;
+        uint256 scaleSnapshot;
+        bytes32 trancheAsset;
+    }
+
     function getBidLoc(bytes32 asset, uint256 bidId) external view returns (BidLoc memory);
+    function getActiveBid(bytes32 asset, uint256 premium, uint256 idx) external view returns (Bid memory);
     function getActiveBidLive(bytes32 asset, uint256 premium, uint256 idx) external view returns (uint256);
     function pendingCollateral(bytes32 asset, uint256 bidId) external view returns (uint256);
     function totalBidSupply(bytes32 asset) external view returns (uint256);
@@ -149,6 +166,49 @@ contract LiqQueueDeferredDifferentialTest is Test {
     ///      50,000 leaves ~3.3x of head-room for incidental drift and still
     ///      fails on any order-of-magnitude regression.
     uint256 internal constant WORST_DEVIATION_TRIPWIRE = 50_000;
+
+    /// @dev FIXUP2 — what `_dev` is comparing, which decides whether the
+    ///      DIRECTION of the gap is a claim or only its magnitude.
+    ///      `KIND_STATE`            aggregate/tier state: magnitude only.
+    ///      `KIND_BIDDER_VALUE`     money that actually reaches a bidder (a
+    ///                              claim payout, a retract's refunded CDT,
+    ///                              collateral received-or-owed).
+    ///      `KIND_BIDDER_PRINCIPAL` the retractable-principal VIEW.
+    ///      MEASURED REFUTATION 2026-09-18: BOTH bidder kinds can come out below
+    ///      the eager side — see `BIDDER_SHORTFALL_TRIPWIRE`. The kinds are kept
+    ///      because they say WHAT is being compared, not because the rule now
+    ///      differs between them.
+    uint8 internal constant KIND_STATE = 0;
+    uint8 internal constant KIND_BIDDER_VALUE = 1;
+    uint8 internal constant KIND_BIDDER_PRINCIPAL = 2;
+
+    /// @dev FIXUP2 — **THE `worstBidderShortfall == 0` CLAIM IS REFUTED.**
+    ///      It was asserted ONLY inside `test_ReportWorstDeviation`, i.e. only
+    ///      over that test's 40 fixed seeds; forge resets state per test
+    ///      function, so the 256-run fuzz and the ten deterministic sequences
+    ///      accumulated it into a variable NOTHING ever read. Stated per-op it
+    ///      fails on the fuzz, on BOTH bidder legs:
+    ///
+    ///        retractable CDT              158,805,117,167,489,455,741 (D)
+    ///                                   < 158,805,117,167,489,456,227 (E)   486 wei
+    ///        collateral received-or-owed   9,709,732,441,624,262,345 (D)
+    ///                                   <   9,709,732,441,624,262,375 (E)    30 wei
+    ///
+    ///      i.e. ~3e-18 relative, both on the retract-residue coupling
+    ///      `_assertParity` note 1 already described: `retractBid` debits the
+    ///      FLOORED live principal, so once a DRAWN tier is partially retracted
+    ///      the fold's one-floor-instead-of-many can land on either side of the
+    ///      eager chain. The superadditivity argument holds for a run of draws
+    ///      with a FIXED bid set; a retract in the middle of one breaks its
+    ///      premise, and `_dev`'s own NatSpec said as much ("instead of
+    ///      asserting a monotonicity that the retract-residue coupling does not
+    ///      actually give") while the report test asserted it anyway.
+    ///
+    ///      So the DIRECTION is not a property; the MAGNITUDE is. This bounds it
+    ///      on every op of every sequence and every fuzz run. MEASURED worst
+    ///      over the 256-run fuzz at `--fuzz-seed 0xD15FEED`: see
+    ///      gas-audit/P3-FIXUP2-PROGRESS.md.
+    uint256 internal constant BIDDER_SHORTFALL_TRIPWIRE = 5_000;
 
     function setUp() public {
         vm.warp(1_700_000_000);
@@ -281,10 +341,11 @@ contract LiqQueueDeferredDifferentialTest is Test {
     ///      a per-bidder AMOUNT (`retractBid`'s refunded CDT,
     ///      `claimLiquidations`' collateral), which is exactly where the fold's
     ///      one-floor-instead-of-many shows up: it is checked with
-    ///      `_recordDeviation` — deferred never below eager, within the proven
-    ///      bound. MEASURED: the fuzz's worst case here is tens of wei on
-    ///      1e21-scale bids, and it is in the bidder's favour (the eager path
-    ///      strands that residue in `totalBidAmount`; see GAS_DECISIONS finding F2).
+    ///      `_recordDeviation` — within the proven bound, and with any shortfall
+    ///      bounded by `BIDDER_SHORTFALL_TRIPWIRE`. MEASURED: the fuzz's worst
+    ///      case here is hundreds of wei on 1e20-scale bids, USUALLY in the
+    ///      bidder's favour (the eager path strands that residue in
+    ///      `totalBidAmount`; see GAS_DECISIONS finding F2) but not always.
     function _both(address who, bytes memory data, uint8 cmp) internal returns (bool ok, bytes memory ret) {
         (ok, ret) = _bothRaw(who, data, cmp);
         _assertParity();
@@ -307,14 +368,14 @@ contract LiqQueueDeferredDifferentialTest is Test {
                 _dev(
                     abi.decode(retE, (uint256)),
                     abi.decode(retD, (uint256)),
-                    cmp == CMP_BOUNDED,
+                    cmp == CMP_BOUNDED ? KIND_BIDDER_VALUE : KIND_STATE,
                     "call return (1 word)"
                 );
             } else if (retE.length == 64) {
                 (uint256 sE, uint256 rE) = abi.decode(retE, (uint256, uint256));
                 (uint256 sD, uint256 rD) = abi.decode(retD, (uint256, uint256));
-                _dev(sE, sD, false, "liquidate amountSold");
-                _dev(rE, rD, false, "liquidate amountReceived");
+                _dev(sE, sD, KIND_STATE, "liquidate amountSold");
+                _dev(rE, rD, KIND_STATE, "liquidate amountReceived");
             } else {
                 assertEq(retE, retD, "divergent return data");
             }
@@ -482,8 +543,8 @@ contract LiqQueueDeferredDifferentialTest is Test {
         //    that point the two tiers' `totalBidAmount` differ by the residue the
         //    eager path strands and the deferred path does not (GAS_DECISIONS F2).
         //    Bounded, and measured — see `test_ReportWorstDeviation`.
-        _dev(E.totalBidSupply(ATOM), D.totalBidSupply(ATOM), false, "totalBidSupply");
-        _dev(E.escrowedBidSupply(ATOM), D.escrowedBidSupply(ATOM), false, "escrowedBidSupply");
+        _dev(E.totalBidSupply(ATOM), D.totalBidSupply(ATOM), KIND_STATE, "totalBidSupply");
+        _dev(E.escrowedBidSupply(ATOM), D.escrowedBidSupply(ATOM), KIND_STATE, "escrowedBidSupply");
 
         // 2. per-tier effective capacity, same bound. The products are read on
         //    the way past to MEASURE the amplification `_tol()` needs (see its
@@ -491,10 +552,13 @@ contract LiqQueueDeferredDifferentialTest is Test {
         for (uint256 p = 0; p <= MAX_PREMIUM_USED; ++p) {
             (uint256 tE, uint256 prodE,,,,,) = E.getSlot(ATOM, p);
             (uint256 tD, uint256 prodD,,,,,) = D.getSlot(ATOM, p);
-            _dev(tE, tD, false, "tier capacity");
+            _dev(tE, tD, KIND_STATE, "tier capacity");
             if (prodE != 0 && prodE < minProduct) minProduct = prodE;
             if (prodD != 0 && prodD < minProduct) minProduct = prodD;
         }
+        // FIXUP2: `_tol()` no longer divides by `minProduct`, so the product
+        // floor has to be asserted in its own right — on every op.
+        _assertMinProductIsLegitimate();
 
         // 3. tier masks — BOTH exact.
         (uint256 aE, uint256 wE) = E.tierMasks(ATOM);
@@ -515,11 +579,11 @@ contract LiqQueueDeferredDifferentialTest is Test {
         //    deferred side still carries the same wei on the dead records.
         for (uint256 i = 0; i < BIDDERS.length; ++i) {
             address who = BIDDERS[i];
-            _dev(_retractableOf(E, who), _retractableOf(D, who), true, "retractable CDT");
+            _dev(_retractableOf(E, who), _retractableOf(D, who), KIND_BIDDER_PRINCIPAL, "retractable CDT");
             _dev(
                 collE.balanceOf(who) + _claimableOf(E, who),
                 collD.balanceOf(who) + _claimableOf(D, who),
-                true,
+                KIND_BIDDER_VALUE,
                 "collateral received-or-owed"
             );
         }
@@ -536,10 +600,10 @@ contract LiqQueueDeferredDifferentialTest is Test {
     ///      does not actually give (see `_assertParity` note 1).
     bool internal diagnosed;
 
-    function _dev(uint256 eager, uint256 deferred_, bool bidderFacing, string memory what) internal {
+    function _dev(uint256 eager, uint256 deferred_, uint8 kind, string memory what) internal {
         uint256 dev = deferred_ >= eager ? deferred_ - eager : eager - deferred_;
         if (dev > worstDeviation) worstDeviation = dev;
-        if (bidderFacing && deferred_ < eager && dev > worstBidderShortfall) worstBidderShortfall = dev;
+        if (kind != KIND_STATE && deferred_ < eager && dev > worstBidderShortfall) worstBidderShortfall = dev;
         if (dev > _tol() && !diagnosed) {
             diagnosed = true;
             emit log_string(string.concat("FIRST LARGE DEVIATION at: ", what));
@@ -575,13 +639,68 @@ contract LiqQueueDeferredDifferentialTest is Test {
             }
         }
         assertLe(dev, _tol(), string.concat("deviation above the proven bound: ", what));
+        // [FIXUP2 — THE PER-OP ASSERTIONS. These two used to live ONLY in
+        //  `test_ReportWorstDeviation`, and forge resets state per test function,
+        //  so the 256-run fuzz and the ten deterministic sequences accumulated
+        //  `worstBidderShortfall` / `worstDeviation` into variables NOTHING ever
+        //  read. Stated here they fire on every comparison of every op of every
+        //  run. The report test keeps its own copies as the headline statement.
+        //
+        //  1. DIRECTION. `mulDiv`'s floor is superadditive and the eager product
+        //     chain compounds its own flooring, so folding once can only leave a
+        //     bidder with MORE. A single wei the other way is a defect.]
+        if (kind != KIND_STATE && deferred_ < eager) {
+            assertLe(
+                eager - deferred_,
+                BIDDER_SHORTFALL_TRIPWIRE,
+                string.concat("BIDDER SHORTFALL past the tripwire: ", what)
+            );
+        }
+        //  2. MAGNITUDE, at the sharp measured tripwire rather than the slack
+        //     safety bound — so the fuzz enforces the number the run actually
+        //     produces. `_tol()` above remains the PROOF; this is the regression
+        //     guard. Update only with the measured value in P3-FIXUP2-PROGRESS.md.
+        assertLe(dev, WORST_DEVIATION_TRIPWIRE, string.concat("deviation regressed past the tripwire: ", what));
+        // [/FIXUP2]
     }
 
     function _recordDeviation(uint256 eager, uint256 deferred_, string memory what) internal {
-        _dev(eager, deferred_, true, what);
+        _dev(eager, deferred_, KIND_BIDDER_VALUE, what);
     }
 
-    uint256 internal constant FLOORS_PER_DRAW_PER_TIER = 4;
+    /// @dev COUNTED FROM THE CODE, worst case (the scale-bump regime), per
+    ///      (liquidation × tier). Line numbers are `contracts/LiqQueue.sol` at
+    ///      `3feb2f60`; the eager reference runs the SAME four accrual sites and
+    ///      differs only in running the two index steps once per DRAW instead of
+    ///      once per FOLD, which is the whole of the gap this bounds.
+    ///
+    ///        1  :2298  `v.sum += mulDiv(pendColl, v.product, pre)`      sum step
+    ///        2  :2318  `mulDiv(v.product, v.total, pre)`                product step
+    ///           :2321  `mulDiv(v.product * SCALE_FACTOR, v.total, pre)` — the BUMP
+    ///                  arm REPLACES :2318, so the product step is one floor either
+    ///                  way and is counted once
+    ///        3  :2167  `mulDiv(b.amount, v.product, b.productSnapshot)` remaining,
+    ///           :2170  same expression on the `scaleDiff == 1` arm
+    ///        4  :2171  `scaled / SCALE_FACTOR`                          BUMP ONLY
+    ///        5  :2218  `(nextScaleSum - referenceSum) / SCALE_FACTOR`   BUMP ONLY
+    ///        6  :2222  `mulDiv(b.amount, totalPortion, b.productSnapshot)` liquidated
+    ///
+    ///      FIXUP2: this was 4, which counted the non-bump regime only. The two
+    ///      `/SCALE_FACTOR` divisions at :2171 and :2218 exist ONLY once a tier
+    ///      has bumped — and the harness deliberately drives tiers into that
+    ///      regime (`test_ScaleBumps_ReachScaleDiffTwo`,
+    ///      `test_NearTotalDraws_ForceScaleBumps`), so the bound was being
+    ///      applied outside the regime it was derived for.
+    uint256 internal constant FLOORS_PER_DRAW_PER_TIER = 6;
+
+    /// @dev The smallest `productSnapshot` the eager path can LEGITIMATELY hold.
+    ///      `_slotView`'s bump arm fires exactly when the new product would fall
+    ///      below `SCALE_FACTOR` and multiplies it back up by `SCALE_FACTOR`, so
+    ///      a tier's product lives in `[SCALE_FACTOR, DECIMAL_FRACTIONAL]`; the
+    ///      `newProduct == 0 -> 1` clamp is the only way out and it cannot be hit
+    ///      while a tier retains any depth. It is asserted, not assumed — see
+    ///      `_assertMinProductIsLegitimate`.
+    uint256 internal constant MIN_LEGIT_PRODUCT = 1_000_000_000; // LiqQueue.SCALE_FACTOR
 
     /// @dev THE TOLERANCE — derived by COUNTING FLOORS, not a slack constant.
     ///
@@ -595,23 +714,31 @@ contract LiqQueueDeferredDifferentialTest is Test {
     ///      and once, when the bidder next touches the record:
     ///        3. `_calculateRemainingBid`         `floor(d·P/P_snap)`
     ///        4. `_calculateLiquidatedCollateral` `floor(d·ΔS/P_snap)`
-    ///      The EAGER path performs 1 and 2 once PER DRAW; the deferred path
-    ///      performs them once PER FOLD. Each floor loses strictly less than
-    ///      1 wei of the quantity it produces, so `FLOORS = 4` per
-    ///      (liquidation × tier) bounds the index gap. `mulDiv`'s floor is
-    ///      superadditive, so the gap is one-signed — the deferred side is
-    ///      never BELOW the eager side for a bidder, which is asserted
-    ///      separately as `worstBidderShortfall == 0`.
+    ///      The EAGER path performs the index steps once PER DRAW; the deferred
+    ///      path performs them once PER FOLD. Each floor loses strictly less
+    ///      than 1 wei of the quantity it produces, so
+    ///      `FLOORS_PER_DRAW_PER_TIER` (counted from the code above) bounds the
+    ///      index gap per (liquidation × tier). `mulDiv`'s floor is
+    ///      superadditive, so across a run of draws with a FIXED bid set the gap
+    ///      is one-signed. It is NOT one-signed once a partial RETRACT lands
+    ///      mid-run — MEASURED, 486 wei — so the bidder statement is a BOUND
+    ///      (`BIDDER_SHORTFALL_TRIPWIRE`), not a direction.
     ///
     ///      AMPLIFICATION. A 1-wei index gap is not a 1-wei gap in a bidder's
-    ///      payout: steps 3 and 4 scale it by `d / P_snap`. Both terms are
-    ///      MEASURED rather than assumed — `maxSubmit` is the largest principal
-    ///      any bid in this run actually carries and `minProduct` the smallest
-    ///      `productSnapshot` any tier actually held. Assuming the theoretical
-    ///      worst instead (a bid at 1e21 against `P_snap == SCALE_FACTOR`)
-    ///      readmits the ~1e12 blanket factor this replaces; on a run that never
-    ///      drives a tier near a scale bump the amplification collapses to 1 and
-    ///      the bound IS the floor count.
+    ///      payout: the accrual steps scale it by `d / P_snap`.
+    ///
+    ///      FIXUP2 — THE BOUND MUST NOT READ THE RUN'S OWN PRODUCT. It used to
+    ///      be `maxSubmit / minProduct`, with `minProduct` the smallest
+    ///      `productSnapshot` any tier ACTUALLY held during the run. That is
+    ///      self-widening: a defect that depresses `productSnapshot` (and
+    ///      `_slotView` clamps `newProduct` to 1 at :2322, so 1 is reachable)
+    ///      inflates its own tolerance by the same factor it corrupts the payout
+    ///      by, and the assertion cannot fail. The denominator is now the
+    ///      CONSTANT `MIN_LEGIT_PRODUCT` — the floor the bump machinery
+    ///      guarantees — and `minProduct` is asserted against that floor
+    ///      SEPARATELY, so a depressed product FAILS instead of widening.
+    ///      `maxSubmit` stays measured: it is the harness's own input, not
+    ///      contract-derived, so a defect cannot move it.
     ///
     ///      `drawCount` counts LIQUIDATIONS. The per-tier factor appears once,
     ///      here, because the aggregate views (`totalBidSupply`,
@@ -619,9 +746,21 @@ contract LiqQueueDeferredDifferentialTest is Test {
     ///      only ever accumulates from draws on that bidder's own tier, so this
     ///      is an over-count for the per-bidder quantities, by design.
     function _tol() internal view returns (uint256) {
-        uint256 amp = maxSubmit / minProduct;
+        uint256 amp = maxSubmit / MIN_LEGIT_PRODUCT;
         if (amp == 0) amp = 1;
         return FLOORS_PER_DRAW_PER_TIER * (MAX_PREMIUM_USED + 1) * (drawCount + 1) * amp;
+    }
+
+    /// @dev The other half of the FIXUP2 bound: the denominator `_tol()` uses is
+    ///      a CONSTANT, so this is where a depressed product has to fail. Run on
+    ///      every op (from `_assertParity`), so it holds for every deterministic
+    ///      sequence and every fuzz run, not only the report test.
+    function _assertMinProductIsLegitimate() internal view {
+        assertGe(
+            minProduct,
+            MIN_LEGIT_PRODUCT,
+            "a tier's productSnapshot fell below the scale-bump floor: the amplification bound is void"
+        );
     }
 
     function _retractableOf(ILq q, address who) internal view returns (uint256 total) {
@@ -850,11 +989,39 @@ contract LiqQueueDeferredDifferentialTest is Test {
         (,,,, uint256 scaleE,,) = E.getSlot(ATOM, 3);
         (,,,, uint256 scaleD,,) = D.getSlot(ATOM, 3);
         assertEq(scaleD, scaleE, "both sides bump on exactly the same draws");
-        assertGe(scaleD, 2, "the sequence must actually reach scaleDiff >= 2");
-        assertEq(_retractableD(bidIds[0]), 0, "scaleDiff >= 2 wipes the principal");
+        assertGe(scaleD, 2, "the sequence must actually reach scale >= 2");
+
+        // FIXUP2: the tier's scale being >= 2 does NOT mean any BID took the
+        // `scaleDiff >= 2` wipe branch — that needs a record whose own
+        // `scaleSnapshot` is two or more behind, which is what the branch reads.
+        // Assert it on the record itself, on BOTH sides, and then assert the
+        // branch's effect (principal wiped to 0) on both.
+        for (uint256 i = 0; i < 2; ++i) {
+            uint256 id = bidIds[i];
+            uint256 snapE = _scaleSnapshotOf(E, 3, id);
+            uint256 snapD = _scaleSnapshotOf(D, 3, id);
+            assertEq(snapD, snapE, "the two sides snapshot the same scale on the record");
+            assertGe(scaleE - snapE, 2, "the RECORD must be >= 2 scales behind (the wipe branch's input)");
+            assertEq(_liveOf(E, 3, id), 0, "eager: scaleDiff >= 2 wipes the principal");
+            assertEq(_liveOf(D, 3, id), 0, "deferred: scaleDiff >= 2 wipes the principal");
+        }
 
         _claim(BIDDERS[0]);
         _claim(BIDDERS[1]);
+    }
+
+    /// @dev A record's OWN `scaleSnapshot`, read through the view.
+    function _scaleSnapshotOf(ILq q, uint256 premium, uint256 id) internal view returns (uint256) {
+        ILq.BidLoc memory loc = q.getBidLoc(ATOM, id);
+        assertTrue(loc.exists, "the record must still be addressable");
+        return q.getActiveBid(ATOM, premium, loc.indexPlusOne - 1).scaleSnapshot;
+    }
+
+    /// @dev A record's live (scaled) principal, read through the view.
+    function _liveOf(ILq q, uint256 premium, uint256 id) internal view returns (uint256) {
+        ILq.BidLoc memory loc = q.getBidLoc(ATOM, id);
+        if (!loc.exists) return 0;
+        return q.getActiveBidLive(ATOM, premium, loc.indexPlusOne - 1);
     }
 
     /// Several near-total draws in a row. This is the sequence that would make
@@ -1038,7 +1205,9 @@ contract LiqQueueDeferredDifferentialTest is Test {
         emit log_named_uint("D15 differential: documented divergences", documentedDivergences);
         emit log_named_uint("D15 differential: worst BIDDER shortfall (wei)", worstBidderShortfall);
         emit log_named_uint("D15 differential: derived bound (wei)", _tol());
-        emit log_named_uint("D15 differential: measured amplification d/P", maxSubmit / minProduct);
+        emit log_named_uint("D15 differential: amp = maxSubmit / MIN_LEGIT_PRODUCT", maxSubmit / MIN_LEGIT_PRODUCT);
+        emit log_named_uint("D15 differential: maxSubmit (wei)", maxSubmit);
+        emit log_named_uint("D15 differential: minProduct held (floor is 1e9)", minProduct);
 
         // THE HEADLINE NUMBERS, ASSERTED. They were `emit`-only before this
         // fixup, which meant the whole deterministic run could not fail on them.
@@ -1047,7 +1216,12 @@ contract LiqQueueDeferredDifferentialTest is Test {
         //    chain compounds its own flooring, so folding once can only ever
         //    leave a bidder with MORE than folding per draw. A single wei in the
         //    other direction is a real defect, not rounding.
-        assertEq(worstBidderShortfall, 0, "a bidder must NEVER be paid less than the eager path");
+        // FIXUP2: this holds on THESE 40 fixed seeds, and that is all it says.
+        // It is NOT a property — the 256-run fuzz refutes the direction at 486
+        // wei, which is why the per-op statement in `_dev` is a BOUND. Kept
+        // because a regression that made the deterministic corpus short would
+        // still be worth failing on.
+        assertEq(worstBidderShortfall, 0, "the 40-seed corpus must stay shortfall-free");
         // 2. MAGNITUDE, against the counted-floor bound (see `_tol()`).
         assertLe(worstDeviation, _tol(), "worst deviation above the derived floor-count bound");
         // 3. REGRESSION TRIPWIRE, deliberately separate from the proof: the

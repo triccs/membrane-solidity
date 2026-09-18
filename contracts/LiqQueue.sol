@@ -2262,9 +2262,18 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     //     T:  T − c1 − c2
     // and every bidder's live principal d·(T−ΣC)/T and collateral d·ΣK/T follow.
     // The ONLY differences are wei-level: the fold floors ONCE where the eager
-    // path floored per draw, and `mulDiv` flooring is superadditive, so the
-    // deferred side is never BELOW the eager side for a bidder, and never above
-    // the collateral the tier actually received (ΔS is itself floored).
+    // path floored per draw, and never above the collateral the tier actually
+    // received (ΔS is itself floored).
+    // DIRECTION — CORRECTED 2026-09-18. `mulDiv` flooring is superadditive, so
+    // across a run of draws with a FIXED bid set the deferred side is never
+    // BELOW the eager side for a bidder. A RETRACT in the middle of such a run
+    // breaks that premise: `retractBid` debits the FLOORED live principal, so
+    // from that point the two chains are seeded differently and the gap can go
+    // either way. MEASURED by the 256-run differential fuzz: worst bidder
+    // shortfall 486 wei on a 1.59e20 principal (~3e-18 relative), on both the
+    // retractable-principal and the collateral-received legs. The property is a
+    // BOUND, not a direction — see `BIDDER_SHORTFALL_TRIPWIRE` in
+    // test/LiqQueueDeferredDifferential.t.sol.
     //
     // A fully consumed tier is simply `totalBidAmount == 0` with pending > 0. Its
     // bids are left in place as dead OLD-EPOCH records: `_calculateRemainingBid`
