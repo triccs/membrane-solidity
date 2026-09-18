@@ -506,9 +506,11 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     ///         Liquity two-portion formula:
     ///           first_portion  = reference_sum - bid.sumSnapshot
     ///           second_portion = (next_scale_sum - reference_sum) / 1e9
-    ///         Written by `_partialDraw` (bid.rs:651-658
-    ///         `store_epoch_scale_sum`) on every liquidation and by
-    ///         `_drainSlot` at the drain site.
+    ///         PROPOSAL D15: written by `_foldPending` (bid.rs:651-658
+    ///         `store_epoch_scale_sum`) — the single entry at the PRE-fold
+    ///         (epoch, scale) — on the tier's next bid-set change, NOT on the
+    ///         liquidation path. Pre-D15 it was written by `_partialDraw` on
+    ///         every liquidation and by `_drainSlot` at the drain site.
     mapping(bytes32 => uint256) public epochScaleSum;
 
     /// @notice O(1) bid lookup index per asset.
@@ -523,7 +525,9 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     address public ltvDiscoContract;
 
     /// @notice Per-asset, per-bidder aggregate of liquidation collateral that
-    ///         has been moved out of the `bids[]` storage by `_drainSlot`.
+    ///         had been moved out of the `bids[]` storage by `_drainSlot`.
+    /// @dev    PROPOSAL D15: WRITE-NEVER on a fresh deploy (`_drainSlot` is
+    ///         gone). Kept, with its getter, for ABI stability.
     /// @dev    REMEDIATION (M1-LQ-1): once a bid is fully drained, its
     ///         pre-accrued `pendingLiquidatedCollateral` is rolled into this
     ///         aggregate (keyed by bidder) and the bid record is removed from
@@ -720,7 +724,8 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     //   2. `_totalBidSupply` — sums `totalBidAmount` only over occupied tiers
     //      (exact by construction: a cleared bit means `totalBidAmount == 0`,
     //      since that field only becomes non-zero at the two push sites, which
-    //      both set the bit, and `_drainSlot` zeroes it BEFORE the sync).
+    //      both set the bit, and PROPOSAL D15 `_recordDraw` zeroes it BEFORE
+    //      the sync, where `_drainSlot` used to).
     //   3. `liquidate` STEP 4, the consume walk — but ONLY while the
     //      LqProfileRegistry is UNWIRED. With the registry wired the walk
     //      stays FULL: a tier with zero escrowed bids can still carry VIRT /
@@ -761,9 +766,11 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     event LiquidationsClaimed(bytes32 indexed asset, address indexed user, uint256 collateral);
     event PositionsContractUpdated(address previous, address current);
     event LtvDiscoContractUpdated(address previous, address current);
-    /// @notice REMEDIATION (M1-LQ-1): emitted when `_drainSlot` migrates a
+    /// @notice REMEDIATION (M1-LQ-1): emitted when `_drainSlot` migrated a
     ///         drained bid's pending collateral into `claimableCollateral`.
-
+    ///         PROPOSAL D15: NEVER EMITTED on a fresh deploy — the drain no
+    ///         longer walks the tier, so the collateral stays on the bid's own
+    ///         `pendingLiquidatedCollateral`. Kept for ABI stability.
     event DrainedClaimAccrued(bytes32 indexed asset, address indexed bidder, uint256 indexed bidId, uint256 amount);
     /// @notice W6 Stage 3 — emitted once on `setLqBackstop` (SET-ONCE).
     event LqBackstopWired(address registry, address transmuter);
@@ -1613,11 +1620,12 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         //     escrowed `bids[]`, so an unoccupied tier makes `_consumeSlotLegs`
         //     return `consume == 0` and the body `continue`s. Skipping it via
         //     the mask is exact. NOTE the mask's active bit is the OR
-        //     `bids.length > 0 || totalBidAmount > 0`, so a DUST-ONLY tier
-        //     (`bids.length == 0`, `totalBidAmount > 0` — see
+        //     `liveBids > 0 || totalBidAmount > 0` (PROPOSAL D15 restated it on
+        //     `liveBids`; pre-D15 that was `bids.length`), so a DUST-ONLY tier
+        //     (`liveBids == 0`, `totalBidAmount > 0` — see
         //     `_syncTierBitAfterPop`) is NOT skipped: it is visited and
-        //     `_consumeSlotLegs` zeroes its `slotTotal` at :2366
-        //     (`s.bids.length == 0 ? 0 : s.totalBidAmount`) exactly as it does
+        //     `_consumeSlotLegs` zeroes its `slotTotal`
+        //     (`s.liveBids == 0 ? 0 : s.totalBidAmount`) exactly as it does
         //     today, so the fill order and amounts are byte-identical.
         //   - registry WIRED: a tier with ZERO escrowed bids can still carry
         //     registry VIRT / PHY legs (`slotDepth = escrowedTotal + vDepth +
@@ -1852,8 +1860,11 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         }
 
         // [STEP 3: REMEDIATION (M1-LQ-1). Drain the per-bidder aggregate
-        //          populated by `_drainSlot`. Single SLOAD + SSTORE; reads
-        //          before the external transfer (CEI).]
+        //          `_drainSlot` used to populate, plus the HP-50 leg aggregate
+        //          collected in STEP 0. Single SLOAD + SSTORE; reads before the
+        //          external transfer (CEI). PROPOSAL D15: the `_drainSlot` half
+        //          is write-never, so on a fresh deploy only the leg aggregate
+        //          can be non-zero here.]
         if (aggregate > 0) {
             claimableCollateral[asset][msg.sender] = 0;
             total += aggregate;
@@ -1914,8 +1925,10 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
 
     /// @notice PORT-ONLY (R1) — the raw tier-occupancy bitmaps for `asset`.
     ///         Bit `p` of `active` is set iff `slots[asset][p]` holds escrowed
-    ///         state at all — `bids.length > 0 || totalBidAmount > 0` (the OR
-    ///         covers the dust a floored retract can strand; see
+    ///         state at all — `liveBids > 0 || totalBidAmount > 0` (PROPOSAL
+    ///         D15: the LIVE set, not the raw `bids.length`, so a drained tier
+    ///         still holding dead records reads UNOCCUPIED exactly as it did
+    ///         pre-D15; the OR covers the dust a floored retract can strand; see
     ///         `_syncTierBitAfterPop`). Bit `p` of `waiting` is set iff its
     ///         `waitingBids` array is non-empty.
     /// @dev    Bits ABOVE the queue's current `maxPremium` may legitimately be
@@ -2350,11 +2363,12 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         // `_consumeSlotLegs` and `_syncTierBitAfterPop` behave EXACTLY as they
         // did when the eager drain popped the array.
         if (v.total == 0) s.liveBids = 0;
-        // R1: a tier whose escrowed depth is now zero AND whose bid array is empty
+        // R1: a tier whose escrowed depth is now zero AND whose LIVE set is empty
         // loses its bit. A pending-drained tier still holding dead bid records
-        // KEEPS it — an over-approximation, so `_totalBidSupply` (which adds this
-        // tier's 0) and the consume walk (which sees `slotTotal == 0` and
-        // `continue`s) are both still exact; it only costs one no-op visit.
+        // CLEARS it, exactly where `_drainSlot` used to: `_syncTierBitAfterPop`
+        // is stated on `liveBids`, not on `bids.length`, so the dead records do
+        // not hold the bit open. That is what makes the R1 masks BIT-EQUAL to the
+        // eager path rather than an over-approximation of it.
         if (v.total == 0) _syncTierBitAfterPop(asset, premium, false);
     }
 
@@ -2564,18 +2578,20 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
 
     /// @dev R1: iterate only OCCUPIED tiers within the live premium range.
     ///      EXACT BY CONSTRUCTION — the active bit is defined as the OR
-    ///      `bids.length > 0 || totalBidAmount > 0`, so every tier this loop
-    ///      skips contributes a provable ZERO to the naive sum:
+    ///      `liveBids > 0 || totalBidAmount > 0` (PROPOSAL D15 restated the
+    ///      first half on the LIVE set; pre-D15 it was `bids.length`), so every
+    ///      tier this loop skips contributes a provable ZERO to the naive sum:
     ///        - `totalBidAmount` only becomes non-zero at the two push sites
     ///          (`submitBid`'s active branch, `_processWaitingBids`'
     ///          promotion), which BOTH `_setTierBit` in the same statement
     ///          group;
-    ///        - `_drainSlot` zeroes `totalBidAmount` BEFORE its
-    ///          `_syncTierBitAfterPop`, so the clear it triggers is honest;
-    ///        - `retractBid` debits `totalBidAmount` (:1343) BEFORE
-    ///          `_removeBid` (:1348) → `_syncTierBitAfterPop`, so the residual
-    ///          DUST a floored `_accrueBid` can leave behind (see that
-    ///          helper's NatSpec) KEEPS the bit and is still summed here.
+    ///        - PROPOSAL D15 `_recordDraw` zeroes `totalBidAmount` and retires
+    ///          `liveBids` BEFORE its `_syncTierBitAfterPop` (as the deleted
+    ///          `_drainSlot` did), so the clear it triggers is honest;
+    ///        - `retractBid` debits `totalBidAmount` BEFORE `_removeBid` →
+    ///          `_syncTierBitAfterPop`, so the residual DUST a floored
+    ///          `_accrueBid` can leave behind (see that helper's NatSpec)
+    ///          KEEPS the bit and is still summed here.
     ///      Fuzz-guarded by LQ.inv_escrowed_supply_matches_naive_sum (equality
     ///      with the naive Σ over ALL p) and LQ.inv_active_mask_matches_bids.
     function _totalBidSupply(bytes32 asset, uint256 maxPremium_) internal view returns (uint256 total) {

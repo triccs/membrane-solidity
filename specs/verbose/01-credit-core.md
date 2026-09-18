@@ -405,7 +405,7 @@ array, and the pro-rata split would allocate a wei-scale "fill" the whole
 `getSlot(...).activeBids` is the raw array length.
 
 **Compute-on-read model (Rust-parity; CL-5 / LQ-D-12 closure).**
-Per the Rust reference (bid.rs:591-680, 862-913), `_partialDraw` is
+Per the Rust reference (bid.rs:591-684 `execute_pool_liquidation`, 862-891 `calculate_remaining_bid`), `_partialDraw` is
 O(1) — it updates the slot's `(productSnapshot, sumSnapshot,
 totalBidAmount)` and writes `epochScaleSum[(epoch, scale)] =
 sumSnapshot`, but does NOT iterate or mutate `bids[i].amount`. After a
@@ -1313,12 +1313,17 @@ Algorithm:
      `SCALE_FACTOR` bump, so scale bumps land on exactly the draw the eager
      chain bumped on.
 
-     **PORT-ONLY divergence pending the ruling:** the Quint model
-     (`organs/liq_queue.qnt`) and the Rust reference (`bid.rs:591-680`
-     `execute_pool_liquidation`, `bid.rs:687-752` `set_slot_total`) still settle
-     EAGERLY inside the walk. If D15 is accepted the Quint actions must defer
-     the index update the same way; if it is rejected the Solidity reverts to
-     the two functions described below.
+     **PORT-ONLY divergence pending the ruling:** the Rust reference
+     (`bid.rs:591-684` `execute_pool_liquidation`, `bid.rs:687-752`
+     `set_slot_total`) settles EAGERLY inside the walk, so accepting D15 is a
+     two-repo change on the RUST side. The Quint model
+     (`organs/liq_queue.qnt`) is NOT a second site to change: it declares
+     `epoch_scale_sum` (`liq_queue.qnt:96`), initialises it empty
+     (`liq_queue.qnt:102`) and then only ever carries it forward unchanged as a
+     frame condition (`:294, :339, :352, :447, :480, :525, :543, :676`) — it
+     never WRITES the map, so it does not model the Liquity index at all and
+     has nothing to defer. (VERIFIED 2026-09-17; the earlier note here named
+     Quint as an eager settler, which it is not.)
 
    - *(pre-D15, for reference)* If `cdtToConsume == slotTotal`: `_drainSlot`
      (REMEDIATION (M1-LQ-1) supersedes LQ-D-01: pre-accrues each bid, migrates
@@ -2024,7 +2029,7 @@ markers visible in the four source files. Tests under `test/`.)
 | LQ-D-14 (Track 1 / M1-LE-1) | inbound double-pull | balance-check-only path | `test_LiqQueue_DoesNotDoublePull` |
 | Finding #3, #4 | non-reentrant external surface | `ReentrancyGuard` on every external | N-0 |
 | Finding #5 | duplicate-id grief in `claimLiquidations` | strictly-increasing `bidIds` | `test_ClaimLiquidations_RejectsDuplicates` (CL-4) |
-| CL-5 / Phase O backlog | `_partialDraw` walks `s.bids[]` O(num_active_bids) | CLOSED (Stream5 Rust-parity pass): `_partialDraw` is now O(1) — ports Rust `execute_pool_liquidation` (bid.rs:591-680). The slot snapshots are the source of truth; per-bid live principal is computed on read via `_calculateRemainingBid` (bid.rs:862-913) and settled at claim/retract time by `_accrueBid`. | `test_PartialDraw_O1_NoIterationCost`, `test_PartialDraw_LiveAmountsMatchEagerScaling`, `test_PartialDraw_EpochAdvanceOnFullEmpty` |
+| CL-5 / Phase O backlog | `_partialDraw` walks `s.bids[]` O(num_active_bids) | CLOSED (Stream5 Rust-parity pass): `_partialDraw` is now O(1) — ports Rust `execute_pool_liquidation` (bid.rs:591-684). The slot snapshots are the source of truth; per-bid live principal is computed on read via `_calculateRemainingBid` (bid.rs:862-913) and settled at claim/retract time by `_accrueBid`. | `test_PartialDraw_O1_NoIterationCost`, `test_PartialDraw_LiveAmountsMatchEagerScaling`, `test_PartialDraw_EpochAdvanceOnFullEmpty` |
 
 ---
 

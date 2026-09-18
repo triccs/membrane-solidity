@@ -214,24 +214,52 @@ was resurrecting retired records. See P3-PROGRESS.
    `claimLiquidations(asset, [bidId])`; the empty-array form now reverts `ZeroAmount`
    for them. `retractBid` on such a record succeeds returning 0 and pops it, where it
    used to revert `BidNotFound`. `SlotDrained` moves to flush time.
-2. **`test_LiqQueue_DrainCyclesDoNotAccumulateStaleBids` is inverted on purpose.**
-   It pinned the M1-LQ-1 remediation: `bids.length` back to 0 after every drain.
-   What M1-LQ-1 protected against was the drain's O(bids) walk, and that walk is gone
-   from every path — so array growth is no longer a gas vector, only storage the
-   submitter already paid for at `submitBid`. The test now pins the gas property
-   instead. If you want the array bounded as well, that is a separate mechanism.
+2. **RULED 2026-09-17 — LAZY COMPACTION ("Do the lazy compaction on claim/retract").**
+   D15's first cut inverted `test_LiqQueue_DrainCyclesDoNotAccumulateStaleBids`, which
+   had pinned the M1-LQ-1 remediation (`bids.length` back to 0 after every drain). The
+   ruling put the bound back on the other side of the trade: `claimLiquidations` and
+   `retractBid` now swap-pop a dead record as they pay it out (re-keying the moved
+   tail, never touching `liveBids`, never touching a live record), so after a drain
+   cycle in which every owner settles, **`bids.length == liveBids`** again. The test
+   asserts that property AND the gas one. Unsettled records still sit in the array —
+   that is storage their submitter paid for and it is no longer a gas vector, because
+   no path walks the tier.
 3. **`getSlot(...).activeBids` is now the RAW array length** and counts dead records.
    The live count is a new view, `liveBidCount(asset, premium)`. Everything
    load-bearing — the consume walk, the R1 masks, the invariant — was restated on the
    live count, so their meaning is unchanged; but an off-chain reader of `getSlot`'s
    6th value sees a different number.
-4. **Size: LiqQueue 21,881 → 22,989 B (+1,108)**, which is 689 B OVER the 22,300 B
-   budget I was given, with 1,587 B of EIP-170 headroom left. Shrink levers are
-   listed in P3-PROGRESS; none is measured, and size deltas here are not additive.
+4. **Size, RESTATED AGAINST EIP-170.** `LiqQueue` 21,881 -> **23,509 B** (D15
+   +1,108, this fixup +520). The earlier "689 B OVER budget" line measured it
+   against **22,300 B, which was the LiquidationEngine's budget, not LiqQueue's**.
+   The only hard ceiling is EIP-170's 24,576 B, and LiqQueue is **1,067 B under
+   it** (initcode 24,237 B, 24,915 B under the 49,152 B initcode limit). It is
+   deployable; `scripts/check-sizes.sh` flags it on the BASELINE rule, not the
+   limit. Measured, not inferred:
+
+```
+$ forge build --sizes --skip CuratorAprRate.t.sol
+| Contract               | Runtime Size (B) | Initcode Size (B) | Runtime Margin (B) | Initcode Margin (B) |
+| LiqQueue               | 23,509           | 24,237            | 1,067              | 24,915              |
+| LiqQueueEagerReference | 21,881           | 22,609            | 2,695              | 26,543              |
+| LiquidationEngine      | 21,565           | 22,146            | 3,011              | 27,006              |
+| LiquidationEscrow      |  3,057           |  3,319            | 21,519             | 45,833              |
+```
+
+   The known-red EIP-170 trio (Cdp 55,019 / LtvDisco 46,869 / Transmuter 50,826)
+   is unchanged by D15 and by this fixup. Shrink levers for LiqQueue are listed
+   in P3-PROGRESS; none is measured, and size deltas here are NOT additive.
 5. **`totalBidSupply` is no longer bit-equal to the eager path** once a bid has been
    fully retracted off a drawn tier — by the same wei-scale mechanism as finding F2,
    in the deferred path's favour (it strands less). Worst measured 5,872 wei.
-6. **PORT-ONLY divergence.** Quint (`organs/liq_queue.qnt`) and the Rust reference
-   (`bid.rs:591-680` `execute_pool_liquidation`, `bid.rs:687-752` `set_slot_total`)
-   still settle EAGERLY inside the walk. Accepting D15 is a TWO-REPO change, like D1
-   and D2.
+6. **PORT-ONLY divergence — RUST ONLY, not Quint (corrected 2026-09-17).** The Rust
+   reference (`bid.rs:591-684` `execute_pool_liquidation`, `bid.rs:687-752`
+   `set_slot_total`) settles EAGERLY inside the walk, so accepting D15 is a two-repo
+   change on the Rust side, like D1 and D2. **Quint is NOT a second site.** The earlier
+   wording named `organs/liq_queue.qnt` as an eager settler; it is not one. That spec
+   declares `epoch_scale_sum` (`liq_queue.qnt:96`), initialises it empty (`:102`) and
+   thereafter only ever carries it forward unchanged as a frame condition (`:294, :339,
+   :352, :447, :480, :525, :543, :676`) — there is no `.put`/`.set` on it anywhere in
+   the file. It does not model the Liquity index at all, so it has nothing to defer.
+   (The old citation also closed `execute_pool_liquidation` at `:680`; that line is the
+   `new_product` arm of a ternary — the function's own closing brace is `:684`.)
