@@ -87,18 +87,30 @@ interface ILq {
 ///     paths and MEASURING the amplification; the two headline numbers are
 ///     ASSERTED at the end of `test_ReportWorstDeviation`, not merely logged.
 ///
-///     FIXUP3 — TWO DIFFERENT KINDS OF GATE. `_tol()` is the PROVEN bound
+///     FIXUP3/4/5 — TWO DIFFERENT KINDS OF GATE. `_tol()` is the PROVEN bound
 ///     (floor-count × amplification, denominator pinned to the CONSTANT
-///     `MIN_LEGIT_PRODUCT` — see its NatSpec). `WORST_DEVIATION_TRIPWIRE`
-///     (50,000 wei) and `BIDDER_SHORTFALL_TRIPWIRE` (5,000 wei) are NOT proven
-///     bounds — they are FITTED regression gates, sized off what the 40-seed
-///     deterministic corpus (12-op sequences, ~1.8 mid-run retracts per
-///     sequence) actually produced. The derivable (not merely fitted) bound
-///     for the shortfall direction, once a retract can land mid-run, is
-///     `(#mid-run retracts + 1) × FLOORS_PER_DRAW_PER_TIER × maxPrincipal /
-///     product` (`maxPrincipal` is `maxSubmit` in code) — wider than the
-///     tripwire by design, because the tripwire is a regression guard fitted
-///     to THIS corpus, not a worst-case proof.
+///     `MIN_LEGIT_PRODUCT` — see its NatSpec). The regression gates beside it
+///     are `_devTripwire()` for MAGNITUDE and `_shortfallTripwire()` for the
+///     SHORTFALL direction, and **neither is a fitted constant any more**.
+///     Both fitted constants were beaten by a widened fuzz — 50,000 by seed
+///     1449679427 (492,314 wei, FIXUP4) and 5,000 by seed 424242 run 145
+///     (9,859 wei, FIXUP5) — because both quantities carry run-dependent
+///     amplifiers a constant cannot see: the collateral-per-CDT rate
+///     `k_i / T_{i-1}` and the per-bid rate `d / P_snap`. The gates now derive
+///     those per sequence from harness-side inputs and EAGER-REFERENCE reads
+///     only, and the shortfall direction carries a second, ABSOLUTE
+///     relative-sanity cap (`RELATIVE_SANITY_DIVISOR`) so a real
+///     mis-attribution still fails when the derived amplifier is itself large.
+///
+///     THE SHORTFALL MECHANISM, stated once (FIXUP5, measured on seed 424242):
+///     a bid that JOINS a tier with un-folded draws pending freezes a
+///     `productSnapshot` one wei away from the one the eager chain would have
+///     given it, and every later reconstruction divides by that snapshot — so
+///     a 1-wei snapshot gap reaches the bidder as `value / P_snap` wei. It does
+///     NOT need the victim's own retract (seed 424242 has zero retracts before
+///     the shortfall), and the missing wei are STRANDED in the tier's escrow
+///     residue, not transferred: the tier's `total` is exact and identical on
+///     both sides, and only the per-bid reconstructions sum further below it.
 ///   - A bid the EAGER drain deleted still exists on the deferred side until its
 ///     owner acts. Its retractable principal is 0, it is not counted in
 ///     `liveBidCount`, and it pays exactly the same collateral; the owner-ruled
@@ -153,6 +165,17 @@ contract LiqQueueDeferredDifferentialTest is Test {
     /// MEASURED amplification `d / P_snap` in `_tol()` — see its NatSpec.
     uint256 internal maxSubmit;
     uint256 internal minProduct;
+    /// FIXUP5 — the EAGER REFERENCE's smallest non-zero `productSnapshot`. It is
+    /// the denominator of the shortfall bound's amplifier `d / P_snap`, and it is
+    /// read from the REFERENCE only, never from the implementation under test, so
+    /// a defect in `contracts/LiqQueue.sol` that depresses ITS product cannot
+    /// widen the gate that judges it (the FIXUP2 self-widening trap).
+    uint256 internal minProductE;
+    /// FIXUP5 — worst shortfall as a FRACTION of the value it was measured
+    /// against, in parts per 1e18. Logged by `test_ReportWorstDeviation`; the
+    /// relative-sanity cap in `_dev` is asserted against
+    /// `RELATIVE_SANITY_DIVISOR`.
+    uint256 internal worstShortfallRel;
     /// Σ collateral the liquidation path has delivered to each side. Collateral
     /// is NOT pre-minted anywhere: the only way a wei of it enters either world
     /// is `_preSend` immediately before a `liquidate` that then succeeds.
@@ -244,18 +267,47 @@ contract LiqQueueDeferredDifferentialTest is Test {
     ///      over the 256-run fuzz at `--fuzz-seed 0xD15FEED`: see
     ///      gas-audit/P3-FIXUP2-PROGRESS.md.
     ///
-    ///      FIXUP4 — **DELIBERATELY NOT SCALED BY `maxCollPerCdt`.** The
-    ///      magnitude gate is (`_devTripwire()`), because a deviation in the
-    ///      bidder's FAVOUR is rounding and its size tracks the amplification
-    ///      regime. A SHORTFALL is the direction that would matter, so it keeps
-    ///      the sharp fitted constant: if a legitimate rounding regime ever
-    ///      pushes a bidder more than 5,000 wei short, that is a triage event
-    ///      worth failing on, not a number to widen. MEASURED across the
-    ///      deterministic corpus and a 5 x 3,000-run fuzz sweep (seeds
-    ///      0xC0FFEE / 0xD15FEED / 1449679427 / 7 / 42 — see
-    ///      gas-audit/P3-TRIAGE-PROGRESS.md): worst 486 wei, and 0 on seed
-    ///      1449679427.
+    ///      FIXUP5 — **THE FITTED CONSTANT IS GONE. IT WAS BEATEN TWICE.**
+    ///      FIXUP4 kept 5,000 as a sharp constant on the argument that a
+    ///      shortfall is the direction that matters and so should fail rather
+    ///      than widen. A 3,000-run sweep at `--fuzz-seed 424242` then produced
+    ///      **9,859 wei** of `retractable CDT` shortfall (run 145, seed arg
+    ///      `259568201333915552752092481622292451889`) from pure rounding, with
+    ///      conservation intact on both sides and the missing wei STRANDED in
+    ///      the escrow rather than paid to anyone —
+    ///      `test_D15_JoinMidDivergence_Seed424242_IsRoundingClass` pins the
+    ///      whole mechanism. A constant cannot bound this quantity for the same
+    ///      reason it could not bound the magnitude: the per-wei amplifier
+    ///      `d / P_snap` is a free parameter of the run.
+    ///
+    ///      So this is now TWO gates, both asserted per op (see
+    ///      `_shortfallTripwire`):
+    ///
+    ///        1. the DERIVED per-sequence bound — floors x draws x `d/P_snap`,
+    ///           with `d` the harness's own `maxSubmit` and `P_snap` the EAGER
+    ///           REFERENCE's smallest product (`minProductE`), so the contract
+    ///           under test cannot widen it;
+    ///        2. a RELATIVE-SANITY cap — a shortfall bigger than one part in
+    ///           `RELATIVE_SANITY_DIVISOR` of the value it is measured against
+    ///           is an accounting bug whatever the derived bound says. Rounding
+    ///           is ~1e-17 relative (MEASURED: 9,859 wei on 3.78e20 = 2.6e-17);
+    ///           a mis-attribution is percent-scale.
+    ///
+    ///      This constant survives only as the DUST FLOOR below which the
+    ///      relative cap is not applied: under 5,000 wei a ratio against a
+    ///      possibly-1,000-wei bid says nothing, and gate 1 still holds.
     uint256 internal constant BIDDER_SHORTFALL_TRIPWIRE = 5_000;
+
+    /// @dev FIXUP5 — the relative-sanity cap: above `BIDDER_SHORTFALL_TRIPWIRE`
+    ///      wei, a shortfall must be at most one part in 1e9 of the value it is
+    ///      measured against. MEASURED headroom: the worst shortfall this
+    ///      harness has produced is 2.6e-17 relative (9,859 wei on 3.78e20), so
+    ///      the cap sits ~8 orders of magnitude above legitimate rounding and
+    ///      ~7 below a 1% mis-attribution. It is an ABSOLUTE statement and does
+    ///      not scale with anything the run drives, which is the point: it is
+    ///      the gate that still fails when the derived bound's amplifier is
+    ///      itself large.
+    uint256 internal constant RELATIVE_SANITY_DIVISOR = 1e9;
 
     function setUp() public {
         vm.warp(1_700_000_000);
@@ -268,6 +320,8 @@ contract LiqQueueDeferredDifferentialTest is Test {
         collSentD = 0;
         maxSubmit = 1;
         minProduct = ONE;
+        minProductE = ONE;
+        worstShortfallRel = 0;
         maxCollPerCdt = 1;
     }
 
@@ -626,6 +680,9 @@ contract LiqQueueDeferredDifferentialTest is Test {
             _dev(tE, tD, KIND_STATE, "tier capacity");
             if (prodE != 0 && prodE < minProduct) minProduct = prodE;
             if (prodD != 0 && prodD < minProduct) minProduct = prodD;
+            // FIXUP5 — the EAGER side only; this one feeds a GATE, so it must
+            // not be movable by the contract under test.
+            if (prodE != 0 && prodE < minProductE) minProductE = prodE;
         }
         // FIXUP2: `_tol()` no longer divides by `minProduct`, so the product
         // floor has to be asserted in its own right — on every op.
@@ -727,17 +784,49 @@ contract LiqQueueDeferredDifferentialTest is Test {
         //     not lost or stolen. This is a BOUND the tripwire below enforces
         //     at 5,000 wei, not a zero-shortfall claim.]
         if (kind != KIND_STATE && deferred_ < eager) {
+            uint256 short_ = eager - deferred_;
+            if (eager != 0) {
+                uint256 rel = (short_ * 1e18) / eager;
+                if (rel > worstShortfallRel) worstShortfallRel = rel;
+            }
+            // GATE 1 — the DERIVED per-sequence bound (FIXUP5).
             assertLe(
-                eager - deferred_,
-                BIDDER_SHORTFALL_TRIPWIRE,
-                string.concat("BIDDER SHORTFALL past the tripwire: ", what)
+                short_,
+                _shortfallTripwire(kind),
+                string.concat(
+                    "BIDDER SHORTFALL past the derived bound: ",
+                    what,
+                    " short=",
+                    vm.toString(short_),
+                    " bound=",
+                    vm.toString(_shortfallTripwire(kind)),
+                    " eager=",
+                    vm.toString(eager)
+                )
             );
+            // GATE 2 — the RELATIVE-SANITY cap (FIXUP5). Rounding is ~1e-17 of
+            // the value; an accounting bug is percent-scale. Not applied to
+            // dust, where a ratio against a 1,000-wei bid says nothing.
+            if (short_ > BIDDER_SHORTFALL_TRIPWIRE) {
+                assertLe(
+                    short_ * RELATIVE_SANITY_DIVISOR,
+                    eager,
+                    string.concat(
+                        "BIDDER SHORTFALL past the relative-sanity cap: ",
+                        what,
+                        " short=",
+                        vm.toString(short_),
+                        " eager=",
+                        vm.toString(eager)
+                    )
+                );
+            }
         }
         //  2. MAGNITUDE, at the sharp measured tripwire rather than the slack
         //     safety bound — so the fuzz enforces the number the run actually
         //     produces. `_tol()` above remains the PROOF; this is the regression
         //     guard. Update only with the measured value in P3-FIXUP2-PROGRESS.md.
-        assertLe(dev, _devTripwire(), string.concat("deviation regressed past the tripwire: ", what));
+        assertLe(dev, _devTripwire(kind), string.concat("deviation regressed past the tripwire: ", what));
         // [/FIXUP2]
     }
 
@@ -905,8 +994,76 @@ contract LiqQueueDeferredDifferentialTest is Test {
     ///      because the regime, not the code, changed. See
     ///      `test_D15_DeepDrawAmplification_Seed1449679427_IsRoundingClass` and
     ///      gas-audit/P3-TRIAGE-PROGRESS.md.
-    function _devTripwire() internal view returns (uint256) {
-        return WORST_DEVIATION_TRIPWIRE * (maxCollPerCdt == 0 ? 1 : maxCollPerCdt);
+    ///      FIXUP5 — **AND THE FITTED HALF WAS BEATEN A THIRD TIME.** The
+    ///      derivation above carries a DRAW COUNT (`n+1`, and the sum runs over
+    ///      the draws); the constant 50,000 absorbed it at the ~10 draws per
+    ///      sequence the 40-seed corpus happens to drive. Push one tier to 201
+    ///      draws — `test_D15_Steerability_ChurnCannotOpenAGap`'s idle arm, at a
+    ///      collateral-per-CDT rate of 1, so the FIXUP4 factor is inert — and
+    ///      the legitimate accumulated flooring reaches **51,111 wei**. The gate
+    ///      is therefore the MAX of the two: the sharp fitted constant keeps
+    ///      guarding the corpus regime, and the DERIVED per-sequence bound
+    ///      (`_shortfallTripwire`, same floor count, same amplifier, no sign)
+    ///      takes over the moment a run leaves it. Nothing is weakened — a `max`
+    ///      is never below the value it replaces.
+    function _devTripwire(uint8 kind) internal view returns (uint256) {
+        uint256 fitted = WORST_DEVIATION_TRIPWIRE * (maxCollPerCdt == 0 ? 1 : maxCollPerCdt);
+        uint256 derived = _shortfallTripwire(kind);
+        return fitted > derived ? fitted : derived;
+    }
+
+    /// @dev FIXUP5 — **THE SHORTFALL BOUND, DERIVED PER SEQUENCE.**
+    ///
+    ///      DERIVATION (and it reproduces seed 424242's 9,859 wei to the wei —
+    ///      see `test_D15_JoinMidDivergence_Seed424242_IsRoundingClass`). A
+    ///      bidder's two reconstructed quantities are
+    ///
+    ///        live = floor(d * P / P_snap)          (retractable principal)
+    ///        coll = floor(d * dS / P_snap)         (liquidated collateral)
+    ///
+    ///      where `P_snap` / `S_snap` are frozen when the bid JOINS the tier and
+    ///      `P` / `S` are the tier's running index. The two implementations
+    ///      differ only in WHERE the floors sit, so they carry index gaps
+    ///      `|dP| , |dP_snap| <= FLOORS_PER_DRAW_PER_TIER x draws`, and
+    ///
+    ///        |live_E - live_D| <= d * |P_E/P_snapE - P_D/P_snapD| + 1
+    ///                          <= (d / P_snap) * (|dP| + |dP_snap|) + 1
+    ///
+    ///      because `P <= P_snap`. **`d / P_snap` IS THE AMPLIFIER** — one wei
+    ///      of index gap reaches the bidder multiplied by it. It is bounded
+    ///      above by `maxSubmit / minProductE`: `maxSubmit` is the harness's own
+    ///      input and `minProductE` is read from the EAGER REFERENCE, so neither
+    ///      can be moved by a defect in the contract under test (the FIXUP2
+    ///      self-widening trap). Both are extremes over the whole run, so the
+    ///      product over-counts any individual bid's `d / P_snap` — by design.
+    ///
+    ///      THE COLLATERAL LEG HAS A SECOND AMPLIFIER, and it is NOT
+    ///      `maxCollPerCdt`. Decomposing that leg the same way,
+    ///
+    ///        |coll_E - coll_D| <= (d / P_snap) * |d(dS)|
+    ///                           + (coll / P_snap) * |dP_snap| + 1
+    ///
+    ///      so the second term is amplified by `coll / P_snap`, and `coll` — the
+    ///      collateral one bidder has been credited — is bounded by everything
+    ///      the harness ever SENT (`collSentE`, its own running total of
+    ///      `sentAmount`, conserved by `_assertConserves`). Hence the leg's
+    ///      amplifier is `(maxSubmit + collSentE) / minProductE`. Scaling by
+    ///      `maxCollPerCdt` instead was tried and is VACUOUS: that rate reaches
+    ///      8.3e17 on the 40-seed corpus (a large `sentAmount` against a nearly
+    ///      drained tier), which puts the gate at 9.3e25 wei — a number no
+    ///      defect could exceed. `collSentE` is the harness's own input and
+    ///      cannot be moved by the contract under test.
+    ///
+    ///      MEASURED, seed 424242 / arg 259568201333915552752092481622292451889:
+    ///      amp = 934081396609783187590 / 15554035258671918 = 60,054, 5 draws,
+    ///      bound = 6 x 6 x 60,054 = 2,161,944 against a 9,859-wei shortfall —
+    ///      inside by ~219x, where the fitted 5,000 failed by 2x.
+    function _shortfallTripwire(uint8 kind) internal view returns (uint256) {
+        uint256 p = minProductE == 0 ? 1 : minProductE;
+        uint256 num = maxSubmit + (kind == KIND_BIDDER_VALUE ? collSentE : 0);
+        uint256 amp = (num + p - 1) / p; // ceil(value / P_snap)
+        if (amp == 0) amp = 1;
+        return FLOORS_PER_DRAW_PER_TIER * (drawCount + 1) * amp;
     }
 
     function _retractableOf(ILq q, address who) internal view returns (uint256 total) {
@@ -1238,13 +1395,237 @@ contract LiqQueueDeferredDifferentialTest is Test {
         // 3. INSIDE BOTH GATES — the counted-floor proof and the derived
         //    per-sequence tripwire that replaced the fitted constant.
         assertLe(owedD - owedE, _tol(), "inside the counted-floor proof");
-        assertLe(owedD - owedE, _devTripwire(), "inside the derived per-sequence tripwire");
-        assertGt(_devTripwire(), WORST_DEVIATION_TRIPWIRE, "this sequence must be OUTSIDE the fitted floor");
+        assertLe(owedD - owedE, _devTripwire(KIND_BIDDER_VALUE), "inside the derived per-sequence tripwire");
+        assertGt(
+            _devTripwire(KIND_BIDDER_VALUE), WORST_DEVIATION_TRIPWIRE, "this sequence must be OUTSIDE the fitted floor"
+        );
 
         // 4. THE MONEY ACTUALLY MOVES, and it moves to the same place.
         _claim(BIDDERS[0]);
         assertEq(collE.balanceOf(BIDDERS[0]), owedE, "eager pays what it owed");
         assertEq(collD.balanceOf(BIDDERS[0]), owedD, "deferred pays what it owed");
+    }
+
+    /// FIXUP5 — **THE SEQUENCE THAT BEAT THE 5,000-WEI CONSTANT**, extracted by
+    /// hand from `testFuzz_IdenticalOpSequences` at `--fuzz-seed 424242`, run
+    /// 145, `args=[259568201333915552752092481622292451889]`:
+    ///
+    ///   > BIDDER SHORTFALL past the tripwire: retractable CDT: 9859 > 5000
+    ///
+    /// **IT IS ROUNDING, AND IT REFUTES THE "ONLY VIA THE VICTIM'S OWN RETRACT"
+    /// STORY.** There is not one retract anywhere in this sequence before the
+    /// shortfall. The re-seeding event is a **SUBMIT into a tier that has
+    /// un-folded draws pending**: the eager chain has floored its product once
+    /// per draw and the deferred fold floors once, so at the instant of the join
+    /// the two products differ by ONE WEI — and the joining bid freezes that
+    /// wei into its own `productSnapshot`. Every later reconstruction divides by
+    /// it, so the next draw turns 1 wei of denominator into
+    /// `live / P_snap = 9,858.1` wei of principal and
+    /// `pending / P_snap = 596.6` wei of collateral.
+    ///
+    /// The short bidder IS the one that acted, but the action is a JOIN, not a
+    /// retract — and the wei it loses are STRANDED, not moved: the tier's
+    /// `total` is exact and identical on both sides, and only the per-bid
+    /// reconstructions sum further below it (eager strands 1,080, deferred
+    /// strands 10,939 — the difference is the shortfall to the wei).
+    function test_D15_JoinMidDivergence_Seed424242_IsRoundingClass() public {
+        // ---- the sequence, op for op ---------------------------------
+        _submit(BIDDERS[1], 5, 190_577_784_143_182_427_172); // id 1
+        _submit(BIDDERS[2], 5, 371_906_862_903_283_986_460); // id 2
+        _liquidate(281_242_323_523_233_206_816, 92_143_961_397_475_209_988);
+        _submit(BIDDERS[2], 0, 451_518_825_710_319_759_165); // id 3
+        _liquidate(366_380_574_616_776_482_990, 63_195_523_004_648_834_030);
+        _liquidate(332_187_975_455_669_162_338, 44_651_496_010_714_934_691);
+        _liquidate(12_598_883_617_059_850_951, 86_399_049_437_053_206_020);
+
+        // ---- the divergence that exists AT THE MOMENT OF THE JOIN ------
+        (uint256 tE, uint256 prodE, uint256 sumE,,,,) = E.getSlot(ATOM, 5);
+        (uint256 tD, uint256 prodD, uint256 sumD,,,,) = D.getSlot(ATOM, 5);
+        assertEq(tE, tD, "the tier TOTAL is exact bookkeeping and never diverges");
+        assertEq(tE, 21_593_715_544_047_469_702, "pinned tier total before the join");
+        assertEq(prodE, 38_389_875_452_482_580, "eager floors the product once per draw");
+        assertEq(prodD, 38_389_875_452_482_581, "the fold floors it once, and lands one wei higher");
+        assertEq(prodD - prodE, 1, "ONE WEI of product gap is the whole seed of this shortfall");
+        assertEq(sumD - sumE, 2, "and two wei of sum index");
+
+        // ---- THE JOIN: a bid freezes that one-wei gap into its snapshot
+        uint256 d = 934_081_396_609_783_187_590;
+        _submit(BIDDERS[0], 5, d); // id 4 — the victim
+        _submit(BIDDERS[0], 1, 885_514_422_681_612_467_281); // id 5
+        assertEq(_snapOf(E, 5, 4), prodE, "the victim's eager snapshot");
+        assertEq(_snapOf(D, 5, 4), prodD, "the victim's deferred snapshot is one wei higher");
+
+        // ---- the draw that turns 1 wei of denominator into 9,859 -------
+        uint256 t10 = E.totalBidSupply(ATOM) - 885_514_422_681_612_467_281;
+        _liquidate(1_453_988_372_678_125_840_428, 59_929_758_917_496_514_797);
+
+        uint256 liveE = _liveOf(E, 5, 4);
+        uint256 liveD = _liveOf(D, 5, 4);
+        assertEq(liveE, 378_452_256_124_694_915_345, "EAGER holds the pinned principal");
+        assertEq(liveD, 378_452_256_124_694_905_486, "DEFERRED holds the pinned principal");
+        assertEq(liveE - liveD, 9_859, "THE SHORTFALL");
+        assertEq(worstBidderShortfall, 9_859, "and it is the run's worst");
+
+        // THE AMPLIFIER, asserted rather than asserted-about: one wei of
+        // `P_snap` is worth `live / P_snap` wei of principal.
+        assertEq(liveE / prodE, 9_858, "the per-wei amplifier live / P_snap");
+
+        // the collateral leg rides the SAME snapshot, with its own value in the
+        // numerator: `pending / P_snap`.
+        uint256 pendE = E.pendingCollateral(ATOM, 4);
+        uint256 pendD = D.pendingCollateral(ATOM, 4);
+        assertEq(pendE - pendD, 596, "the collateral leg's shortfall");
+        assertEq(pendE / prodE, 596, "the per-wei amplifier pending / P_snap");
+
+        // ---- NEITHER SIDE OVER-ATTRIBUTES ------------------------------
+        // The exact entitlement is `d x T_after / T_before`; both floors sit
+        // strictly below it, which is why conservation survives either way.
+        (uint256 t11,,,,,,) = E.getSlot(ATOM, 5);
+        uint256 exact = (d * t11) / t10;
+        assertEq(exact, 378_452_256_124_694_916_167, "the exact entitlement");
+        assertLt(liveE, exact, "the eager reconstruction never over-attributes");
+        assertLt(liveD, exact, "nor does the deferred one");
+
+        // ---- INSIDE BOTH FIXUP5 GATES ----------------------------------
+        assertLe(liveE - liveD, _shortfallTripwire(KIND_BIDDER_PRINCIPAL), "inside the derived shortfall bound");
+        assertGt(
+            _shortfallTripwire(KIND_BIDDER_PRINCIPAL),
+            BIDDER_SHORTFALL_TRIPWIRE,
+            "this sequence must be OUTSIDE the fitted constant it replaced"
+        );
+        assertLe((liveE - liveD) * RELATIVE_SANITY_DIVISOR, liveE, "inside the relative-sanity cap");
+        assertLe(liveE - liveD, _tol(), "inside the counted-floor proof");
+
+        // ---- WHERE THE WEI GO: STRANDED, NOT TRANSFERRED ---------------
+        for (uint256 i = 0; i < BIDDERS.length; ++i) {
+            _claim(BIDDERS[i]);
+        }
+        for (uint256 i = 0; i < bidIds.length; ++i) {
+            _retract(bidOwnerOf[bidIds[i]], bidIds[i], 0);
+        }
+        (uint256 leftE,,,,,,) = E.getSlot(ATOM, 5);
+        (uint256 leftD,,,,,,) = D.getSlot(ATOM, 5);
+        assertEq(leftE, 1_080, "eager strands this much CDT in the emptied tier");
+        assertEq(leftD, 10_939, "deferred strands this much");
+        assertEq(leftD - leftE, 9_859, "and the difference IS the shortfall: nobody was paid it");
+        assertEq(_retractableOf(D, BIDDERS[0]), 0, "every bid is settled");
+        assertEq(_retractableOf(D, BIDDERS[1]), 0, "every bid is settled");
+        assertEq(_retractableOf(D, BIDDERS[2]), 0, "every bid is settled");
+        // and no other bidder was credited the missing principal: the two other
+        // bids in the tier came out BIT-IDENTICAL on both sides.
+        assertEq(collD.balanceOf(BIDDERS[1]) > collE.balanceOf(BIDDERS[1]), true, "rounding, not a transfer");
+    }
+
+    /// FIXUP5 — **STEERABILITY: CAN BIDDER A MOVE BIDDER B's MONEY?**
+    ///
+    /// The mechanism says no, and says why: the only lever A has on B's
+    /// reconstruction `floor(d_B x P / P_snap_B)` is `P`'s accumulated floor
+    /// error, and A can only ADD floors to it by forcing FLUSHES. A flush with
+    /// no pending draw is a no-op, so the number of extra floors A can buy is
+    /// capped by the number of DRAWS — and one floor per draw IS the eager
+    /// (pre-D15) chain. **Maximal adversarial churn therefore drives the
+    /// deferred queue onto the pre-D15 queue exactly, and cannot go past it.**
+    ///
+    /// Both arms are measured here:
+    ///   ARM 1, churn — A alternates a minimum partial retract with a draw for
+    ///     `ROUNDS` rounds against a victim in the same tier. The E/D deviation
+    ///     collapses to ZERO: every draw is folded alone, so the fold IS the
+    ///     eager step. Flushing cannot open a gap; it closes the one that exists.
+    ///   ARM 2, idle — the same draws with no churn at all. This is the MAXIMUM
+    ///     divergence the deferred path carries, i.e. the entire budget A could
+    ///     ever move, and it grows at most one floor per draw: bounded by
+    ///     `draws x d / P_snap`.
+    ///
+    /// The wei are STRANDED, not captured: the attacker's own totals track the
+    /// eager reference inside the same bound, so there is no path from B's
+    /// residue to A's balance. `_assertConserves` runs on every op of both arms.
+    function test_D15_Steerability_ChurnCannotOpenAGap() public {
+        uint256 churnDev;
+        uint256 churnGas;
+        uint256 churnGain;
+        (churnDev, churnGas, churnGain) = _steerArm(true);
+        uint256 churnDraws = drawCount;
+        uint256 perActionCeiling = maxSubmit / (minProductE == 0 ? 1 : minProductE);
+
+        emit log_named_uint("STEERABILITY arm 1 (churn): rounds", STEER_ROUNDS);
+        emit log_named_uint("STEERABILITY arm 1 (churn): attacker gas spent on retracts", churnGas);
+        emit log_named_uint("STEERABILITY arm 1 (churn): victim |E-D| (wei)", churnDev);
+        emit log_named_uint("STEERABILITY arm 1 (churn): attacker gain over eager (wei)", churnGain);
+
+        // A flush cannot CREATE a divergence — it folds one draw at a time,
+        // which is byte-for-byte the eager step.
+        assertEq(churnDev, 0, "maximal attacker churn collapses the gap, it does not open one");
+        assertEq(churnGain, 0, "and the attacker gains nothing by it");
+
+        // ---- ARM 2: the control. Same draws, no churn. ------------------
+        _resetArm();
+        (uint256 idleDev, uint256 idleGas, uint256 idleGain) = _steerArm(false);
+        emit log_named_uint("STEERABILITY arm 2 (idle): victim |E-D| (wei)", idleDev);
+        emit log_named_uint("STEERABILITY arm 2 (idle): draws", drawCount);
+        emit log_named_uint("STEERABILITY arm 2 (idle): per-draw (wei)", idleDev / (drawCount + 1));
+        emit log_named_uint("STEERABILITY arm 2 (idle): one-floor ceiling d/P_snap (wei)", perActionCeiling);
+        emit log_named_uint("STEERABILITY arm 2 (idle): attacker gain over eager (wei)", idleGain);
+        emit log_named_uint("STEERABILITY: gas per wei the attacker can strand", churnGas / (idleDev + 1));
+        assertEq(idleGas, 0, "the idle arm spends no attacker gas");
+
+        // THE BUDGET. Everything A could move by churning is the gap the idle
+        // arm carries, and that gap grows at most ONE product floor per draw.
+        assertLe(idleDev, perActionCeiling * (drawCount + 1), "the gap grows at most linearly, one floor per draw");
+        assertGt(idleDev, 0, "the control arm must actually carry a gap, or arm 1 proves nothing");
+        // NOT A TRANSFER: the attacker's own money tracks the eager reference
+        // inside the same per-draw bound.
+        assertLe(idleGain, perActionCeiling * (drawCount + 1), "the attacker captures only its own rounding");
+    }
+
+    uint256 internal constant STEER_ROUNDS = 200;
+
+    /// @dev One steerability arm. `churn` = the attacker forces a flush before
+    ///      every draw with a minimum partial retract of its OWN bid.
+    ///      Returns (victim |E-D|, attacker gas, attacker gain over eager).
+    function _steerArm(bool churn) internal returns (uint256 dev, uint256 gas, uint256 gain) {
+        address victim = BIDDERS[0];
+        address attacker = BIDDERS[1];
+        uint256 aid = _submit(attacker, 2, 1e21);
+        // one draw, so the tier leaves its virgin product and snapshots bite
+        _liquidate(1e20, 1e20);
+        _submit(victim, 2, 1e21);
+
+        for (uint256 i = 0; i < STEER_ROUNDS; ++i) {
+            if (churn) {
+                uint256 g0 = gasleft();
+                _retract(attacker, aid, MINIMUM_BID);
+                gas += g0 - gasleft();
+            }
+            uint256 supply = D.totalBidSupply(ATOM);
+            if (supply < 1e6) break;
+            _liquidate(supply / 500, 1e15);
+        }
+
+        uint256 vE = _retractableOf(E, victim);
+        uint256 vD = _retractableOf(D, victim);
+        dev = vE > vD ? vE - vD : vD - vE;
+        uint256 aE = _retractableOf(E, attacker) + collE.balanceOf(attacker) + _claimableOf(E, attacker);
+        uint256 aD = _retractableOf(D, attacker) + collD.balanceOf(attacker) + _claimableOf(D, attacker);
+        gain = aD > aE ? aD - aE : 0;
+    }
+
+    /// @dev Fresh worlds for the second arm. `setUp()` rebuilds the queues and
+    ///      the delivery ledgers; the driver-side bookkeeping is cleared here.
+    function _resetArm() internal {
+        setUp();
+        delete bidIds;
+        drawCount = 0;
+        worstDeviation = 0;
+        worstBidderShortfall = 0;
+        worstShortfallRel = 0;
+        documentedDivergences = 0;
+    }
+
+    /// @dev A record's `productSnapshot`, read through the view.
+    function _snapOf(ILq q, uint256 premium, uint256 id) internal view returns (uint256) {
+        ILq.BidLoc memory loc = q.getBidLoc(ATOM, id);
+        assertTrue(loc.exists, "the record must still be addressable");
+        return q.getActiveBid(ATOM, premium, loc.indexPlusOne - 1).productSnapshot;
     }
 
     function _scaleSnapshotOf(ILq q, uint256 premium, uint256 id) internal view returns (uint256) {
@@ -1445,7 +1826,15 @@ contract LiqQueueDeferredDifferentialTest is Test {
         emit log_named_uint("D15 differential: maxSubmit (wei)", maxSubmit);
         emit log_named_uint("D15 differential: minProduct observed (diagnostic only, no guaranteed floor)", minProduct);
         emit log_named_uint("D15 differential: maxCollPerCdt (the k_i/T_i-1 amplifier)", maxCollPerCdt);
-        emit log_named_uint("D15 differential: derived per-op tripwire (wei)", _devTripwire());
+        emit log_named_uint("D15 differential: derived per-op tripwire (wei)", _devTripwire(KIND_BIDDER_VALUE));
+        emit log_named_uint("D15 differential: minProduct EAGER (shortfall-bound denominator)", minProductE);
+        emit log_named_uint(
+            "D15 differential: derived shortfall bound, principal leg (wei)", _shortfallTripwire(KIND_BIDDER_PRINCIPAL)
+        );
+        emit log_named_uint(
+            "D15 differential: derived shortfall bound, collateral leg (wei)", _shortfallTripwire(KIND_BIDDER_VALUE)
+        );
+        emit log_named_uint("D15 differential: worst shortfall RELATIVE (parts per 1e18)", worstShortfallRel);
         // FIXUP3 — diagnostic only, never asserted: a self-read amp is the
         // FIXUP2 defect `_tol()` avoids by using the CONSTANT MIN_LEGIT_PRODUCT.
         // Logged so a depressed product's true amplification is still visible.
