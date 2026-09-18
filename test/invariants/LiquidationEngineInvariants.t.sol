@@ -120,6 +120,13 @@ contract LiquidationEngineHandler is Test {
     address[] public actors;
     address[] public posOwners;
 
+    /// @dev Ghost counters (N12 follow-up). The handler swallows every
+    ///      revert, so without these the suite cannot tell a live chain from
+    ///      one that reverts on every call — the LiqQueueInvariants hole
+    ///      (board 2026-09-17). `test_handler_actions_land` pins them.
+    uint256 public liquidateSuccesses;
+    uint256 public liquidateReverts;
+
     constructor(LiquidationEngine engine_, MirrorView v_) {
         engine = engine_;
         view_ = v_;
@@ -155,7 +162,11 @@ contract LiquidationEngineHandler is Test {
         // every fuzzed call revert into the catch, silently vacuous-ing
         // every invariant this handler drives.
         vm.prank(address(view_));
-        try engine.liquidate(positionId, _posOwner(ownerSeed), _actor(actorSeed)) {} catch {}
+        try engine.liquidate(positionId, _posOwner(ownerSeed), _actor(actorSeed)) {
+            ++liquidateSuccesses;
+        } catch {
+            ++liquidateReverts;
+        }
     }
 
     function tick(uint256 jumpSeconds) external {
@@ -234,6 +245,25 @@ contract LiquidationEngineInvariants is Test {
 
     function invariant_chain_complete_structural() public view {
         assertTrue(LE.inv_chain_complete_structural());
+    }
+
+    // -----------------------------------------------------------------
+    // Vacuity guard — the handler's calls actually LAND (N12 follow-up)
+    // -----------------------------------------------------------------
+
+    /// @notice Deterministic: with the gate in place the handler must still
+    ///         drive real liquidations (it pranks as the wired MirrorView).
+    ///         If someone re-points the prank to an actor, every call reverts
+    ///         `NotCdp` into the catch and this test — not the invariants —
+    ///         is what goes red.
+    function test_handler_actions_land() public {
+        // shape % 4 == 2 ⇒ currentLtv = 2 × maxLtv: above threshold, Immediate.
+        handler.liquidate(0, 0, 7, 2);
+        // shape % 4 == 0 ⇒ below threshold: TimerStarted on a fresh key.
+        handler.liquidate(1, 1, 8, 4);
+        assertGt(handler.liquidateSuccesses(), 0, "vacuous handler: no liquidate call landed");
+        assertEq(handler.liquidateReverts(), 0, "both shaped calls must land");
+        assertTrue(engine.isTimerActive(8, handler.posOwners(1)), "TimerStarted landed on the engine");
     }
 
     // -----------------------------------------------------------------

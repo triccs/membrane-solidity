@@ -32,7 +32,7 @@ something is impossible, stop and report. Phase 1 conventions carry over
   (totalDebt, creditPrice, venueRecall) (Cdp.sol:3708); `positionCollateral(
   pid,owner)` → (assets[],amounts[],ratios[],prices[],avgMaxLtv,…)
   (Cdp.sol:3728); `position(pid)` (Cdp.sol:3657). No lens shortcut exists.
-- Liquidation: `LiquidationEngine.liquidate(pid, owner)` permissionless
+- Liquidation: `Cdp.liquidate(pid, owner)` permissionless keeper entrypoint (solvency-gated); `LiquidationEngine.liquidate` is Cdp-only (N12, 2026-09-17) — the sandbox action calls the Cdp
   (LE.sol:715). Timer vs immediate: threshold = avgMaxLtv +
   avgMaxThresholdToDelay*avgMaxLtv/1e18 (LE.sol:1859); above → immediate,
   below-but-liquidatable → `LiquidationTimerStarted`, expiry after

@@ -929,3 +929,32 @@ in the *what looks wrong → why intentional → source* shape.
   fake-market residual as an unknown finding — flag it only if the permissionless-wiring gate ships
   WITHOUT the `isValidMarket` check. → Source: ESA-R7; `docs/EXPIRY-SERIES-ADAPTER-DESIGN.md`;
   `specs/CAPITAL_LOSS_SURFACE.md` §ESA.
+
+## `LiquidationEngine.liquidate` is Cdp-only — split contracts inherit the original's authorization (PORT-ONLY; owner ruling 2026-09-17, change-control N12)
+
+Owner, verbatim: *"Anytime a contract is split up, we need to only allow the previous contract
+authorization to use it, therefore, CDP should be the only contract that can call engine.liquidate,
+there is no reason for that to be a permissionless call."*
+
+- **`engine.liquidate(positionId, owner, caller)` reverts `NotCdp()` for every caller except the wired
+  `positionView` (the Cdp), and fails closed while unwired. Keepers cannot call the engine.** → By
+  design. The keeper entrypoint is `Cdp.liquidate`, which carries the solvency / grace / price-safety
+  preconditions and forwards the real keeper as `caller` (fee recipient). Rust has no analogue because
+  the liquidation steps are reply handlers INSIDE the CDP contract (`liquidations.rs:128-130` is the
+  gate in front of them); the caller gate is what restores that privacy on a separate address. Do NOT
+  flag the engine entry as "should be permissionless for keepers", and do NOT flag the missing 2-arg
+  `liquidate(positionId, owner)` as interface drift — it was deleted with the gate (once Cdp-only it
+  could only route the keeper fee to the Cdp; Parity Min-2). → Source: owner ruling 2026-09-17;
+  `specs/verbose/01-credit-core.md` §2.C.1; regression `test/regression/N12EngineCallerGate.t.sol`.
+- **Unit tests prank as the mock `positionView` to drive the engine.** → By design (N12 moment 3): the
+  wired view IS the Cdp stand-in. A test that drives the engine from a keeper address is pinning the
+  defect; `test_N12_*` holds the arbitrary-caller-reverts assertions.
+- **`setInstantLiquidationMode` and `clearRecoveredTimer` stay permissionless.** → By design,
+  registered in `scripts/unguarded-mutators.json` with their preconditions. `clearRecoveredTimer`'s
+  un-accrued-debt residual (≤ interest over the episode, borrower-favourable) is recorded as SCA-L3 in
+  `docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md` — flag it only if it grows a value path.
+- **Every OTHER unguarded state-mutating external on a deployed contract is classified in
+  `scripts/unguarded-mutators.json`** (gate: `scripts/check-unguarded-mutators.py`, CI). Read the
+  register before flagging a permissionless function; flag anything the gate reports UNCLASSIFIED.
+  Open items that are NOT by design and await the owner: SCA-L11 (`LqProfileRegistry` Profile/Native
+  surface), SCA-L6 (`Auction.startBlacklistAuction` on a solvent position) — same sweep doc.

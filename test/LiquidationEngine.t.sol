@@ -1009,28 +1009,47 @@ contract LiquidationEngineTest is Test {
     }
 
     // -----------------------------------------------------------------
-    // liquidate — unset positionView ⇒ no-op chain (graceful)
+    // liquidate — caller gate (change-control N12, owner ruling 2026-09-17)
     // -----------------------------------------------------------------
 
-    function test_Liquidate_UnsetPositionView_RunsNoop() public {
-        // Phase O Stream 3.A — fresh engine without a position view.
+    /// @notice Unset positionView ⇒ the entry FAILS CLOSED. Before N12 this
+    ///         test (`..._RunsNoop`) asserted the opposite: an unwired engine
+    ///         armed a timer for any caller. `msg.sender` is never
+    ///         `address(0)`, so an unwired engine accepts nobody.
+    function test_Liquidate_UnsetPositionView_FailsClosed() public {
         LiquidationEngine engineNoView = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
         vm.prank(OWNER);
         engineNoView.initialize(
             address(sink), address(da), address(0), address(lq), address(0), address(0), address(0)
         );
-        engine = engineNoView;
 
-        // currentLtv = 0, threshold = 0 → !aboveThreshold && !timerExpired
-        // → outcome = TimerStarted. The chain short-circuits.
-        // PHASE-2 (N12): positionView is unset (address(0)) on this engine
-        // instance, so there is nothing to prank as. Left un-pranked
-        // (msg.sender = this test contract) on the CURRENT permissionless
-        // engine; after the Cdp-only gate lands this must fail closed
-        // instead — see the flagged PHASE-2 list.
-        engine.liquidate(11, POS_OWNER, address(this));
-        // A timer was opened.
-        assertTrue(engine.isTimerActive(11, POS_OWNER));
+        vm.expectRevert(LiquidationEngine.NotCdp.selector);
+        engineNoView.liquidate(11, POS_OWNER, address(this));
+        vm.prank(OWNER);
+        vm.expectRevert(LiquidationEngine.NotCdp.selector);
+        engineNoView.liquidate(11, POS_OWNER, OWNER);
+        assertFalse(engineNoView.isTimerActive(11, POS_OWNER), "nothing armed");
+    }
+
+    /// @notice Only the wired positionView (the Cdp) may drive the engine.
+    ///         A keeper, the position owner, the engine owner and governance
+    ///         all revert `NotCdp` and arm nothing; the wired view succeeds.
+    ///         N10 direction: the attacker wants the timer ARMED (on a healthy
+    ///         position) — so the reverting callers must leave it unarmed, and
+    ///         the authorized caller must still be able to arm it.
+    function test_Liquidate_OnlyWiredPositionView() public {
+        address[4] memory callers = [LIQUIDATOR, POS_OWNER, OWNER, GOV];
+        for (uint256 i = 0; i < callers.length; ++i) {
+            vm.prank(callers[i]);
+            vm.expectRevert(LiquidationEngine.NotCdp.selector);
+            engine.liquidate(12, POS_OWNER, callers[i]);
+        }
+        assertFalse(engine.isTimerActive(12, POS_OWNER), "unauthorized callers armed nothing");
+
+        // Default MockPositionView shape: currentLtv = 0 ⇒ TimerStarted.
+        vm.prank(address(view_));
+        engine.liquidate(12, POS_OWNER, LIQUIDATOR);
+        assertTrue(engine.isTimerActive(12, POS_OWNER), "the wired view (Cdp stand-in) still drives the chain");
     }
 
     // -----------------------------------------------------------------

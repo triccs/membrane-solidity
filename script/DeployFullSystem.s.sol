@@ -600,7 +600,28 @@ contract DeployFullSystem is Script {
 
         vm.stopBroadcast();
 
+        _assertEngineAcceptsCdp(s);
         _log(s);
+    }
+
+    /// @dev N12 two-sided probe (change-control N10: never assert only the
+    ///      safe direction). `_assertConformance` proves a NON-Cdp caller is
+    ///      refused with `NotCdp`; this proves the Cdp itself is NOT refused
+    ///      by that gate — a gate mutated to the wrong principal would pass
+    ///      the refusal probe and the `positionView == cdp` equality alike.
+    ///      Pranked, so it must run outside the broadcast window. Under
+    ///      STATICCALL the accepted call dies later on the reentrancy guard's
+    ///      state write with EMPTY revert data, which is exactly what is
+    ///      required here: anything but `NotCdp`.
+    function _assertEngineAcceptsCdp(Sys memory s) internal {
+        vm.prank(address(s.cdp));
+        (bool ok, bytes memory ret) = address(s.engine).staticcall(
+            abi.encodeWithSignature("liquidate(uint256,address,address)", uint256(1), address(1), address(1))
+        );
+        require(
+            !ok && !(ret.length == 4 && bytes4(ret) == LiquidationEngine.NotCdp.selector),
+            "DEPLOY: engine.liquidate must ACCEPT the Cdp caller (N12 two-sided)"
+        );
     }
 
     function _wire(address owner, Sys memory s) internal {
@@ -1283,6 +1304,24 @@ contract DeployFullSystem is Script {
         require(address(s.engine.positionView()) == address(s.cdp), "DEPLOY: engine.positionView==CDP");
         require(address(s.engine.feeExtractor()) == address(s.cdp), "DEPLOY: engine.feeExtractor==CDP");
         require(address(s.engine.badDebtSink()) == address(s.cdp), "DEPLOY: engine.badDebtSink==CDP");
+        // change-control N12 (owner ruling 2026-09-17): the engine entry is
+        // Cdp-only. BEHAVIOURAL probe, not just the wiring equality above: a
+        // static call from this script (a non-Cdp address) must die on the
+        // caller gate with `NotCdp`. The gate is applied ahead of
+        // `nonReentrant`, so under STATICCALL a missing or reordered gate
+        // surfaces as a DIFFERENT revert (the guard's state write) and fails
+        // this require.
+        {
+            (bool ok, bytes memory ret) = address(s.engine).staticcall(
+                abi.encodeWithSignature(
+                    "liquidate(uint256,address,address)", uint256(1), address(1), address(2)
+                )
+            );
+            require(
+                !ok && ret.length == 4 && bytes4(ret) == LiquidationEngine.NotCdp.selector,
+                "DEPLOY: engine.liquidate must reject a non-Cdp caller (N12)"
+            );
+        }
 
         // Per-position custody + blacklist auction (PORT-ONLY N4). Both of
         // these shipped UNWIRED — the failure mode is silent on every unit

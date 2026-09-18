@@ -669,8 +669,10 @@ Participates in invariants: `inv_max_premium_within_bounds`,
 - **State writes (B-1 fix; Track 1.C):**
   1. `repayPropagation = LiquidationPropagation(positionOwner,
      positionId, msg.sender, 0, true)`.
-  2. `liquidationEngine.liquidate(positionId, positionOwner)` runs the
-     9-step cascade.
+  2. `liquidationEngine.liquidate(positionId, positionOwner, msg.sender)`
+     runs the 9-step cascade. The Cdp is the ONLY address the engine accepts
+     (§2.C.1, N12) — this function is the user-facing liquidation surface and
+     its STEP 1–3 preconditions are the engine's preconditions.
   3. AFTER the engine returns, the CDP wipes per-position state to
      prevent replay (Cdp.sol:1030-1090):
      - Capture `prevDebt = totalDebt(mp(p))` and `borrowAssetCached`.
@@ -1045,11 +1047,41 @@ Each writes invariants at end.
 
 ### 2.C `LiquidationEngine`
 
-#### 2.C.1 `liquidate(uint256 positionId, address owner_)`
+#### 2.C.1 `liquidate(uint256 positionId, address owner_, address caller_)`
 
-(LiquidationEngine.sol:541-572.) `nonReentrant` (LE-D-14). The
-external entrypoint. Reverts on `owner_ == 0`. Runs the 9-step
-cascade (see §6).
+`onlyCdp` then `nonReentrant` (LE-D-14). Reverts on `owner_ == 0`. Runs the
+9-step cascade (see §6). `caller_` is the keeper-fee recipient (Min-2).
+
+**Auth — Cdp-only (change-control N12, owner ruling 2026-09-17).** `onlyCdp`
+reverts `NotCdp()` unless `msg.sender == address(positionView)` — the wired Cdp,
+set once in `initialize`; it FAILS CLOSED while `positionView == address(0)`.
+The gate is declared AHEAD of `nonReentrant` so a static probe
+(`_assertConformance`) reads `NotCdp` rather than a state-write failure.
+
+- *Why.* In Rust `liquidate` is a CDP entrypoint with the solvency check in
+  front (`liquidations.rs:128-130`) and the steps are reply handlers — internal.
+  The port made the engine its own contract and left the gate on
+  `Cdp.liquidate` (§2.A.5 STEP 2b). While the engine entry was permissionless,
+  anyone could call it on a HEALTHY position: Step 1.5 recalled the borrower's
+  venue CDT against their debt, and Step 2 classified `TimerStarted`, arming the
+  8h delay timer early — the first band entry ≥ 8h later then classified
+  `DelayExpired` and seized with no window. `Cdp`'s `onlyEngine` callbacks and
+  the vaults' `onlyLiquidationEngine` did not help: they authenticate the
+  engine, which is what the attacker drove.
+- *The 2-arg overload `liquidate(positionId, owner_)` is DELETED* (engine and
+  `ILiquidationEngine`). Once Cdp-only it could only bind the keeper fee to
+  `msg.sender` = the Cdp — the Min-2 bug. Keepers call `Cdp.liquidate`, which
+  forwards `msg.sender` as `caller_`.
+- *Still permissionless by design* (registered in
+  `scripts/unguarded-mutators.json`): `setInstantLiquidationMode` — self-keyed
+  under `_timerKey(msg.sender, positionId)`, and the engine only ever reads the
+  key of the Cdp-verified owner; `clearRecoveredTimer` — requires an armed timer
+  and `currentLtv <= avgMaxLtv` (residual: reads un-accrued debt; see
+  `docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md` SCA-L3).
+- *Tests.* `test/regression/N12EngineCallerGate.t.sol` (real wiring);
+  unit suites drive the engine pranked as the wired `positionView`.
+- *Deploy gate.* Both deploy scripts' conformance blocks staticcall
+  `engine.liquidate` from a non-Cdp address and require the `NotCdp` selector.
 
 #### 2.C.2 Owner-only setters
 
@@ -2498,9 +2530,9 @@ Invariant coverage (`test/invariants/CoverageContainmentInvariants.t.sol`):
   threshold from Rust is not wired; ALL residual currently routes to
   the MBRN sale. Awaits a `positionView.residualCollateralValue`
   extension.
-- **Parity Min-2** — `ILiquidationEngine.liquidate(positionId, owner)`
-  signature does not pass `msg.sender`. Engine sees the CDP contract
-  as caller. The `repayPropagation.caller` field is informational only.
+- **Parity Min-2 — CLOSED.** `ILiquidationEngine.liquidate(positionId, owner,
+  caller)` carries the real liquidator; the 2-arg form that bound the fee to
+  `msg.sender` (= the CDP) was deleted with the N12 caller gate (2026-09-17).
 - **LQ-D-12 — CLOSED (Stream5 Rust-parity pass).** Cross-epoch /
   cross-scale claim recovery via the Liquity two-portion formula is now
   the canonical claim path. `_calculateLiquidatedCollateral` ports

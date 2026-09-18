@@ -8,6 +8,7 @@ import {CS3MockTransmuter} from "../CS3Fixture.sol";
 import {MockExternalVenue} from "../DeploymentVault/MockExternalVenue.sol";
 
 import {Cdp} from "../../contracts/Cdp.sol";
+import {LiquidationEngine} from "../../contracts/LiquidationEngine.sol";
 import {CuratorRegistry} from "../../contracts/CuratorRegistry.sol";
 import {CuratorAllocator} from "../../contracts/CuratorAllocator.sol";
 import {CuratorVaultFactory} from "../../contracts/CuratorVaultFactory.sol";
@@ -315,8 +316,20 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         uint256 trackedBefore = registry.trackedAum(address(cv));
         uint256 routedBefore = curatorAllocator.principalOf(ALICE, address(cv));
 
-        // N12: LiquidationEngine.liquidate is Cdp-only; prank as the real Cdp
-        // (positionView) and forward the original caller as the keeper.
+        // N12: LiquidationEngine.liquidate is Cdp-only. This position is
+        // HEALTHY (10% LTV) — before the gate a keeper calling the engine
+        // directly force-unwound the borrower's venue chain, which is exactly
+        // what this test used to do. The keeper is now refused and the chain
+        // is untouched...
+        vm.prank(KEEPER);
+        vm.expectRevert(LiquidationEngine.NotCdp.selector);
+        engine.liquidate(pid, ALICE, KEEPER);
+        assertEq(dvPaired.balanceOf(address(cv)), dvSharesBefore, "N12: keeper recalled nothing");
+        assertEq(cv.balanceOf(ALICE), aliceCvSharesBefore, "N12: borrower shares untouched");
+
+        // ...and REACHABILITY is proven as the Cdp (positionView), forwarding
+        // the keeper as the fee recipient — what `Cdp.liquidate` does once its
+        // solvency gate has passed.
         vm.prank(address(cdp));
         uint256 gasBefore = gasleft();
         engine.liquidate(pid, ALICE, KEEPER);

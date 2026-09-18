@@ -9,6 +9,22 @@ import {LiquidationEngine} from "../../contracts/LiquidationEngine.sol";
 
 /// @notice REMEDIATION (Stream 4 / DV-3): happy-path venue recall.
 contract VenueRecallTest is Stream4LEFixture {
+    /// @notice change-control N12: these recall tests deliberately stage a
+    ///         SOLVENT position (`_stageSolventCollateral`, currentLtv = 0) —
+    ///         reachable only by pranking as the wired positionView (the Cdp
+    ///         stand-in). From any other address the recall must not run: a
+    ///         keeper calling the engine directly used to force-unwind a
+    ///         healthy borrower's venue position.
+    function test_VenueRecall_ArbitraryCallerReverts_NothingRecalled() public {
+        _stageSolventCollateral();
+        uint256 engineCdtBefore = cdt.balanceOf(address(engine));
+        vm.prank(LIQUIDATOR);
+        vm.expectRevert(LiquidationEngine.NotCdp.selector);
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
+        assertEq(cdt.balanceOf(address(engine)), engineCdtBefore, "no CDT recalled");
+        assertFalse(engine.isTimerActive(1, POS_OWNER), "no timer armed");
+    }
+
     HonestVenue internal venue;
 
     function setUp() public override {

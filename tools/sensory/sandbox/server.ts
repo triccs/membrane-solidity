@@ -93,7 +93,7 @@ server.registerTool(
 );
 server.registerTool(
   "runLiquidation",
-  { description: "Call LiquidationEngine.liquidate(positionId, owner) (permissionless).", inputSchema: { positionId: z.string(), owner: z.string(), sender: z.string().optional() } },
+  { description: "Liquidate via Cdp.liquidate(positionId, owner) — the permissionless keeper entrypoint (solvency-gated). LiquidationEngine.liquidate is Cdp-only since N12 (2026-09-17); this tool never calls the engine directly.", inputSchema: { positionId: z.string(), owner: z.string(), sender: z.string().optional() } },
   (a) => envelope(() => A.runLiquidation(a)),
 );
 server.registerTool(

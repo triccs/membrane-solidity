@@ -211,7 +211,7 @@
       "class": "griefing",
       "severity": "griefing",
       "expect": "holds",
-      "predict": "liquidate is permissionless, but a stranger (acct#2) CANNOT grief a HEALTHY position: calling liquidate on a solvent position (no armed timer) reverts InsolventAfterAction and seizes nothing",
+      "predict": "Cdp.liquidate is permissionless (the engine entry behind it is Cdp-only since N12), but a stranger (acct#2) CANNOT grief a HEALTHY position: calling liquidate on a solvent position (no armed timer) reverts InsolventAfterAction and seizes nothing",
       "basis": "Cdp.sol:2123 the liquidation entry requires CdpInternal.insolvent()==true; a healthy position (LTV 75e16 <= 80e16) is not insolvent, and with no armed timer it takes the plain revert InsolventAfterAction branch (Cdp.sol:2137), not the SavedByDelay clear (which needs hasArmedTimer, LE.sol:713). Documents that the permissionless keeper entry (LE.sol:715) cannot be weaponised against solvent borrowers.",
       "actions": [
         {"do": "deposit", "args": {"positionId": "0", "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "funds": [{"denom": "WETH", "amount": "10e18"}]}},

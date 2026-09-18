@@ -262,8 +262,37 @@ contract DeployLiquidationCore is Script {
         require(address(engine.positionView()) == address(cdp), "DEPLOY: engine.positionView must be the CDP");
         require(address(engine.feeExtractor()) == address(cdp), "DEPLOY: engine.feeExtractor must be the CDP");
         require(address(engine.badDebtSink()) == address(cdp), "DEPLOY: engine.badDebtSink must be the CDP");
+        // change-control N12: the engine entry is Cdp-only. Behavioural probe —
+        // a STATICCALL from a non-Cdp address must revert `NotCdp` (the gate
+        // runs ahead of `nonReentrant`, so a missing gate reverts differently).
+        {
+            (bool ok, bytes memory ret) = address(engine).staticcall(
+                abi.encodeWithSignature(
+                    "liquidate(uint256,address,address)", uint256(1), address(1), address(2)
+                )
+            );
+            require(
+                !ok && ret.length == 4 && bytes4(ret) == LiquidationEngine.NotCdp.selector,
+                "DEPLOY: engine.liquidate must reject a non-Cdp caller (N12)"
+            );
+        }
 
         vm.stopBroadcast();
+
+        // N12 two-sided probe (N10): the Cdp itself must NOT be refused by the
+        // caller gate. Pranked ⇒ outside the broadcast window. The accepted
+        // call dies on the reentrancy guard's state write under STATICCALL
+        // (empty revert data) — anything but `NotCdp` passes.
+        {
+            vm.prank(address(cdp));
+            (bool ok, bytes memory ret) = address(engine).staticcall(
+                abi.encodeWithSignature("liquidate(uint256,address,address)", uint256(1), address(1), address(1))
+            );
+            require(
+                !ok && !(ret.length == 4 && bytes4(ret) == LiquidationEngine.NotCdp.selector),
+                "DEPLOY: engine.liquidate must ACCEPT the Cdp caller (N12 two-sided)"
+            );
+        }
 
         console2.log("CDT", address(cdt));
         console2.log("Oracle", address(oracle));

@@ -120,7 +120,12 @@ SubMsg-reply liquidation chain into ONE synchronous call `liquidate(positionId, 
 by Cdp), sells collateral via `UniswapV3SellWallRouter`, routes the residual to a
 bad-debt sink. In the launch wiring `badDebtSink = feeExtractor = positionView = Cdp`,
 `debtAuction = address(0)` (intentionally unwired — see §4), `transmuterAssign = Transmuter`.
-Auth: owner/governance for config; `liquidate` is the entrypoint. **No runtime
+Auth: owner/governance for config; `liquidate(positionId, owner, caller)` is
+**Cdp-only** (`onlyCdp`: `msg.sender == address(positionView)`, fails closed while
+unwired — change-control N12, 2026-09-17; the user-facing entrypoint with the
+solvency gate is `Cdp.liquidate`, which forwards the real keeper as `caller`).
+Permissionless by design, registered in `scripts/unguarded-mutators.json`:
+`setInstantLiquidationMode` (self-keyed) and `clearRecoveredTimer`. **No runtime
 `_checkInvariants` hook** (predicates run only from the Foundry handler).
 
 **LiqQueue.sol** (~1,394 LOC, 8 ext fns) — a Liquity-style per-asset premium-priority
@@ -264,6 +269,7 @@ Adapted from `audit/artifacts-2026-07/02-SYSTEM-MAP.md:61-75` and re-verified ag
 
 ```
 Cdp ──liquidate──> LiquidationEngine ──_step4──> LiqQueue ──> (bidders)
+ │   (auth: msg.sender == positionView == Cdp — N12; keepers call Cdp.liquidate, never the engine)
  │                        │                        (auth: msg.sender == positionsContract == Engine)
  │                        ├─badDebt──> badDebtSink(=Cdp) / transmuterAssign(=Transmuter) / debtAuction(=0)  [M2]
  │                        └─sellCollateralViaWall──> UniswapV3SellWallRouter ──> Oracle

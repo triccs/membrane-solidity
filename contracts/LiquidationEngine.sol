@@ -523,6 +523,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         its max LTV — recovery has not happened.
     error PositionNotRecovered();
     error InvalidPositionView();
+    /// @notice `liquidate` called by anyone other than the wired Cdp
+    ///         (`positionView`). change-control N12.
+    error NotCdp();
     error UnknownConfigField(bytes32 fieldId);
     /// @notice REMEDIATION (Finding #12): typed error replacing
     ///         `require("out of bounds")` in `statAt`.
@@ -881,25 +884,43 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     // External entrypoint — `ILiquidationEngine`
     // -----------------------------------------------------------------
 
-    /// @inheritdoc ILiquidationEngine
-    /// @notice qnt:423-453 Liquidate(sender, position_id, position_owner).
-    ///         Drives the 9-step chain synchronously.
-    /// @dev    REMEDIATION (Finding #4 / LE-D-14): `nonReentrant` added.
-    ///         The downstream `liqQueue.liquidate` may invoke hook-enabled
-    ///         collateral via `_step3_lqQueueTransfer`; without the guard
-    ///         a re-entry could double-route bad debt.
-    function liquidate(uint256 positionId, address owner_) external override nonReentrant {
-        _runLiquidation(positionId, owner_, msg.sender);
+    /// @notice change-control N12 (owner ruling 2026-09-17): the engine is a
+    ///         split-off piece of the CDP. In Rust the liquidation steps are
+    ///         reply handlers INSIDE the CDP contract, reachable only behind
+    ///         its solvency gate (`liquidations.rs:128-130`), so this entry
+    ///         keeps the ORIGINAL caller set: the wired Cdp (`positionView`,
+    ///         set once in `initialize`) and nobody else. Fails CLOSED while
+    ///         unwired (`msg.sender` is never `address(0)`).
+    /// @dev    PORT-ONLY. Applied AHEAD of `nonReentrant` so a static probe
+    ///         (the deploy scripts' conformance block) reads `NotCdp` rather
+    ///         than a state-write failure.
+    modifier onlyCdp() {
+        if (msg.sender != address(positionView)) revert NotCdp();
+        _;
     }
 
-    /// @notice Min-2 fix: liquidate routing the caller fee to `caller_`. The CDP
-    ///         forwards the REAL liquidator here so the keeper fee reaches them
-    ///         instead of the CDP (which is `msg.sender` when CDP calls the
-    ///         engine). Permissionless like the 2-arg form; `caller_` only sets
+    /// @inheritdoc ILiquidationEngine
+    /// @notice qnt:423-453 Liquidate(sender, position_id, position_owner).
+    ///         Drives the 9-step chain synchronously. `caller_` is the REAL
+    ///         liquidator, forwarded by `Cdp.liquidate` (Min-2); it only sets
     ///         the caller-fee recipient.
+    /// @dev    AUTH: `onlyCdp` (N12). `Cdp.liquidate` is the user-facing
+    ///         entrypoint and owns the preconditions (owner/position match,
+    ///         post-unfreeze grace, accrual, solvency, price-safety). This
+    ///         function carries none of its own, so it must never be reachable
+    ///         around them: called directly on a HEALTHY position it recalled
+    ///         the borrower's venue CDT (Step 1.5) and armed the delay timer
+    ///         early (Step 2 -> TimerStarted). The former 2-arg overload was
+    ///         deleted with the gate — Cdp-only, it could only bind the keeper
+    ///         fee to the Cdp (the Min-2 bug).
+    ///         REMEDIATION (Finding #4 / LE-D-14): `nonReentrant`. The
+    ///         downstream `liqQueue.liquidate` may invoke hook-enabled
+    ///         collateral via `_step3_lqQueueTransfer`; without the guard a
+    ///         re-entry could double-route bad debt.
     function liquidate(uint256 positionId, address owner_, address caller_)
         external
         override
+        onlyCdp
         nonReentrant
     {
         _runLiquidation(positionId, owner_, caller_);
