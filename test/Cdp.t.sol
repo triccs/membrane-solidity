@@ -228,8 +228,69 @@ contract MockLiquidationEngine is ILiquidationEngine {
         _rAmounts = amounts;
     }
 
+    // ---- PROPOSAL D4-narrow probe (additive; INERT unless `armProbe` is called,
+    //      so every pre-existing test using this mock is byte-unchanged) ----
+    //
+    // Replays the REAL engine's Cdp-facing call order (verified against
+    // `LiquidationEngine._runLiquidation`):
+    //     step 1    `accrueAndReadDebt`    — BEFORE the venue recall
+    //     step 1.5  venue recall           — the external-call window; a price
+    //                                        move or a breaker trip lands HERE
+    //     step 2    `positionCollateral`   — AFTER the venue recall; its
+    //                                        `anyAssetFrozen` is the engine's
+    //                                        `AssetFrozen` hard stop
+    // so a test can observe exactly what the transient price memo does and does
+    // not serve while the engine's call is in flight.
+    bool internal _probeArmed;
+    MockOracle internal _pOracle;
+    bytes32 internal _pDenom;
+    uint256 internal _pNewPrice; // 0 = leave the price alone
+    bool internal _pFlipUnsafe; // trip the oracle breaker mid-cascade
+    address internal _pThirdParty; // optional re-entrant public-view probe
+    bool internal _pHardStop; // mimic the engine's own `AssetFrozen` revert
+
+    /// @dev What `positionCollateral` answered the ENGINE with, mid-cascade.
+    uint256 public seenEnginePrice;
+    bool public seenAnyAssetFrozen;
+    uint256 public seenCreditPrice;
+
+    error AssetFrozen();
+
+    function armProbe(
+        address oracle_,
+        bytes32 denom,
+        uint256 newPrice,
+        bool flipUnsafe,
+        address thirdParty,
+        bool hardStop
+    ) external {
+        _probeArmed = true;
+        _pOracle = MockOracle(oracle_);
+        _pDenom = denom;
+        _pNewPrice = newPrice;
+        _pFlipUnsafe = flipUnsafe;
+        _pThirdParty = thirdParty;
+        _pHardStop = hardStop;
+    }
+
+    function _runProbe(uint256 pid, address owner_) internal {
+        (, uint256 cp,) = Cdp(cdpAddr).accrueAndReadDebt(pid, owner_);
+        seenCreditPrice = cp;
+
+        // --- step 1.5 window: the world moves under the cascade ---
+        if (_pNewPrice != 0) _pOracle.setPrice(_pDenom, _pNewPrice);
+        if (_pFlipUnsafe) _pOracle.setUnsafe(_pDenom, true);
+        if (_pThirdParty != address(0)) D4nThirdPartyProbe(_pThirdParty).probe(cdpAddr, pid);
+
+        (,,, uint256[] memory px,,,,, bool frozen) = Cdp(cdpAddr).positionCollateral(pid, owner_);
+        seenEnginePrice = px.length > 0 ? px[0] : 0;
+        seenAnyAssetFrozen = frozen;
+        if (frozen && _pHardStop) revert AssetFrozen();
+    }
+
     function liquidate(uint256 _mpid, address _mowner, address) external { this.liquidate(_mpid, _mowner); } // Min-2: 3-arg overload
-    function liquidate(uint256, address) external {
+    function liquidate(uint256 _pid, address _owner) external {
+        if (_probeArmed) _runProbe(_pid, _owner);
         // Step-1.5 venue recall(s) (as the real engine does): drains + retires
         // the recalled principal inside the CDP, and each recall is ALSO included
         // in the `armResult` repaid figure below — the CDP must net them out.
@@ -254,6 +315,18 @@ contract MockLiquidationEngine is ILiquidationEngine {
         // left on the 7-tuple would DECODE-FAIL in Cdp's try → catch → legacy
         // full-close, silently rerouting every armed partial settlement.
         return (_rPid, _rOwner, _rRepaid, _rFully, _resultValid, false, _rDenoms, _rAmounts);
+    }
+}
+
+/// @dev PROPOSAL D4-narrow: an unrelated third party that reads a PUBLIC Cdp
+///      view from INSIDE the engine's cascade (reached via the mock engine's
+///      step-1.5 hook). It must be served the LIVE oracle price, never the
+///      engine's transient memo.
+contract D4nThirdPartyProbe {
+    uint256 public seenValue;
+
+    function probe(address cdp_, uint256 pid) external {
+        seenValue = Cdp(cdp_).positionCollateralValue(pid);
     }
 }
 
@@ -1408,6 +1481,156 @@ contract CdpTest is Test {
         vm.prank(LIQ);
         vm.expectRevert(abi.encodeWithSelector(Cdp.PositionNotFound.selector, pid));
         cdp.liquidate(pid, ALICE);
+    }
+
+    // -----------------------------------------------------------------
+    // PROPOSAL D4-narrow — the transient per-liquidation PRICE memo
+    //
+    // These pin the FIVE boundaries the P2 refuter found D4-as-built had
+    // crossed. Each one fails on `c7e7f6d8`:
+    //   1. the post-op solvency assert (STEP 6) prices LIVE
+    //   2. a breaker tripping during the cascade is visible to the engine's
+    //      `AssetFrozen` hard stop
+    //   3. a third party reading a public view mid-cascade gets the LIVE price
+    //      — while the engine itself is still served the memo (the gas win)
+    //   4. every `liquidate` call gets a FRESH epoch (no batch inheritance)
+    //   (5. the STEP-7 blacklist-auction quote prices LIVE — pinned in
+    //       test/UsdcBlacklistAuction.t.sol, which owns the frozen fixture.)
+    // -----------------------------------------------------------------
+
+    /// @dev Shared staging: 100 ATOM against 50 CDT, then a price cut to $0.40
+    ///      that makes the position liquidatable. The engine is armed to report
+    ///      a PARTIAL settlement that leaves the position OPEN with ~1 CDT of
+    ///      debt — so STEP 6's post-op solvency assert actually runs (a full
+    ///      close sets `exists = false` and skips it).
+    function _stageD4nPartial(address who) internal returns (uint256 pid) {
+        pid = _depositAtom(who, 100e18);
+        vm.prank(who);
+        cdp.increaseDebt(pid, ATOM, 50e18);
+        mockOracle.setPrice(ATOM, 4e17); // $0.40 → insolvent, liquidate proceeds
+        bytes32[] memory rd = new bytes32[](1);
+        rd[0] = ATOM;
+        uint256[] memory ra = new uint256[](1);
+        ra[0] = 100e18;
+        mEngine.armResult(pid, who, 49e18, false, rd, ra);
+    }
+
+    /// @notice CONTROL for the two tests below: with NOTHING moving mid-cascade,
+    ///         the partial settlement stands and STEP 6 passes. Proves the
+    ///         reverts below are caused by the mid-cascade move, not the setup.
+    function test_D4Narrow_PostOpAssert_NoMidCascadeMove_Passes() public {
+        uint256 pid = _stageD4nPartial(ALICE);
+        mEngine.armProbe(address(mockOracle), ATOM, 0, false, address(0), false);
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+        assertEq(mEngine.seenEnginePrice(), 4e17, "engine served the memoised price");
+    }
+
+    /// @notice PINS: the STEP-6 post-op solvency assert re-derives from the LIVE
+    ///         oracle. A price that falls between STEP 2b and STEP 6 must revert
+    ///         the liquidation.
+    /// @dev    REGRESSION IF: the price memo is read by
+    ///         `_assertPositionSolventPostOp`, or stays open past STEP 4.1.
+    ///         On D4-as-built (`c7e7f6d8`) this call SUCCEEDS: STEP 6 is handed
+    ///         the pre-cascade $0.40 from the memo and never sees the crash.
+    function test_D4Narrow_PostOpAssert_MidCascadeCrash_RevertsOnTheLivePrice() public {
+        uint256 pid = _stageD4nPartial(ALICE);
+        // ATOM collapses to $0.001 during the engine's cascade.
+        mEngine.armProbe(address(mockOracle), ATOM, 1e15, false, address(0), false);
+
+        vm.prank(LIQ);
+        (bool ok, bytes memory ret) =
+            address(cdp).call(abi.encodeWithSelector(Cdp.liquidate.selector, pid, ALICE));
+        assertFalse(ok, "post-op assert must reject the crashed position");
+        assertEq(
+            bytes4(ret),
+            Cdp.PositionUnsolventPostOp.selector,
+            "reverted on the LIVE post-op solvency check"
+        );
+    }
+
+    /// @notice PINS: an oracle breaker that trips DURING the cascade is visible
+    ///         to `positionCollateral`'s `anyAssetFrozen` — the flag the engine
+    ///         turns into its `AssetFrozen` hard stop, and which it reads AFTER
+    ///         its Step-1.5 venue recall has made external calls.
+    /// @dev    REGRESSION IF: the SAFETY axis is memoised (D4-as-built stamped
+    ///         `safe = 1` per denom at STEP 3, so `_isPriceSafeView` answered
+    ///         from that stamp and this assertion reads `false`).
+    function test_D4Narrow_BreakerTripMidCascade_IsVisibleToTheEngine() public {
+        uint256 pid = _stageD4nPartial(ALICE);
+        mEngine.armProbe(address(mockOracle), ATOM, 0, true, address(0), false);
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+        assertTrue(mEngine.seenAnyAssetFrozen(), "engine saw the LIVE breaker trip");
+    }
+
+    /// @notice PINS: and the hard stop actually fires — the whole liquidation
+    ///         reverts rather than cascading against a frozen feed.
+    function test_D4Narrow_BreakerTripMidCascade_FiresTheAssetFrozenHardStop() public {
+        uint256 pid = _stageD4nPartial(ALICE);
+        mEngine.armProbe(address(mockOracle), ATOM, 0, true, address(0), true);
+
+        vm.prank(LIQ);
+        (bool ok, bytes memory ret) =
+            address(cdp).call(abi.encodeWithSelector(Cdp.liquidate.selector, pid, ALICE));
+        assertFalse(ok, "AssetFrozen must propagate out of the liquidation");
+        assertEq(bytes4(ret), MockLiquidationEngine.AssetFrozen.selector, "AssetFrozen hard stop");
+    }
+
+    /// @notice PINS BOTH SIDES of the reader gate, in ONE cascade: the engine's
+    ///         own `positionCollateral` is served the memo (that IS the gas
+    ///         saving), while an unrelated contract calling the PUBLIC
+    ///         `positionCollateralValue` from inside the same cascade is served
+    ///         the LIVE price.
+    /// @dev    REGRESSION IF: `_memoRead` stops gating on
+    ///         `msg.sender == the engine`. On D4-as-built the third party reads
+    ///         20e18 → 40e18 (the memo) and this assertion fails.
+    function test_D4Narrow_MemoServesTheEngineOnly_ThirdPartyViewIsLive() public {
+        uint256 pid = _stageD4nPartial(ALICE);
+        D4nThirdPartyProbe tp = new D4nThirdPartyProbe();
+        // ATOM halves to $0.20 mid-cascade, then the third party reads.
+        mEngine.armProbe(address(mockOracle), ATOM, 2e17, false, address(tp), false);
+
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+
+        assertEq(mEngine.seenEnginePrice(), 4e17, "the ENGINE is served the memo (the gas win)");
+        assertEq(tp.seenValue(), 20e18, "a third party mid-cascade is served the LIVE $0.20");
+    }
+
+    /// @notice PINS: a fresh epoch per `liquidate` call — a batch liquidating
+    ///         two positions in ONE transaction must not serve the second
+    ///         position the first one's prices.
+    function test_D4Narrow_FreshEpochPerCall_BatchDoesNotInheritPrices() public {
+        // BOTH positions must borrow BEFORE the price cut (the borrow-LTV gate
+        // would reject the second one at $0.40).
+        uint256 pid1 = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid1, ATOM, 50e18);
+        uint256 pid2 = _depositAtom(BOB, 100e18);
+        vm.prank(BOB);
+        cdp.increaseDebt(pid2, ATOM, 50e18);
+        mockOracle.setPrice(ATOM, 4e17); // both insolvent
+
+        bytes32[] memory rd = new bytes32[](1);
+        rd[0] = ATOM;
+        uint256[] memory ra = new uint256[](1);
+        ra[0] = 100e18;
+
+        // First liquidation memoises $0.40 and then crashes the feed to $0.20.
+        mEngine.armResult(pid1, ALICE, 49e18, false, rd, ra);
+        mEngine.armProbe(address(mockOracle), ATOM, 2e17, false, address(0), false);
+        vm.prank(LIQ);
+        cdp.liquidate(pid1, ALICE);
+        assertEq(mEngine.seenEnginePrice(), 4e17, "first position: memo seeded at $0.40");
+
+        // Second liquidation, SAME transaction: a fresh epoch, so the engine must
+        // be served pid2's own resolution ($0.20), never pid1's memo.
+        mEngine.armResult(pid2, BOB, 49e18, false, rd, ra);
+        mEngine.armProbe(address(mockOracle), ATOM, 0, false, address(0), false);
+        vm.prank(LIQ);
+        cdp.liquidate(pid2, BOB);
+        assertEq(mEngine.seenEnginePrice(), 2e17, "second position re-resolved; no inheritance");
     }
 
     function test_Liquidate_RevertSolvent() public {

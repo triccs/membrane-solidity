@@ -121,12 +121,26 @@ contract BL_Engine is ILiquidationEngine {
         this.liquidate(pid, owner_);
     }
 
+    // PROPOSAL D4-narrow: optional MID-CASCADE oracle move, so a test can prove
+    // that what STEP 7 hands the blacklist auction is the LIVE price and not a
+    // pre-cascade snapshot. INERT unless `armPriceMove` is called.
+    BL_Oracle internal _pmOracle;
+    bytes32 internal _pmDenom;
+    uint256 internal _pmPrice;
+
+    function armPriceMove(address oracle_, bytes32 denom, uint256 newPrice) external {
+        _pmOracle = BL_Oracle(oracle_);
+        _pmDenom = denom;
+        _pmPrice = newPrice;
+    }
+
     function liquidate(uint256 pid, address) external {
         liquidateCalled = true;
         lastLiquidatedPid = pid;
         if (_fdCdp != address(0)) {
             Cdp(_fdCdp).pullFee(pid, _rOwner, _fdDenom, _fdAmount, address(this));
         }
+        if (_pmPrice != 0) _pmOracle.setPrice(_pmDenom, _pmPrice);
     }
 
     function lastLiquidationResult()
@@ -925,6 +939,57 @@ contract UsdcBlacklistAuctionTest is Test {
         assertEq(srcPid, pid, "auction keyed on the liquidated position");
         assertEq(auctionClone, clone, "auction holds the position's clone");
         assertEq(face, 100e18, "face value quoted at oracle price");
+    }
+
+    /// @notice PINS (PROPOSAL D4-narrow): STEP 7 quotes the frozen lot at the
+    ///         LIVE oracle price, never at the pre-cascade snapshot the
+    ///         transient price memo holds.
+    /// @dev    The lot has to contain a NON-frozen custodied entry for the two
+    ///         designs to differ: on the frozen lane STEP 2b resolves through
+    ///         `_liquidationPrices`, which prices the FROZEN denom 0, and a 0 is
+    ///         never memoised. So this makes ATOM custodied too — it lands in
+    ///         the same clone, is priced (and memoised) at $1.00 at STEP 2b,
+    ///         and then halves while the engine runs.
+    ///         REGRESSION IF: the memo survives past STEP 4.1, or is served to a
+    ///         caller other than the engine. On D4-as-built (`c7e7f6d8`) the memo
+    ///         is still open across `startBlacklistAuction`, so the auction
+    ///         records the ATOM leg at the stale $1.00 and the lot is written in
+    ///         at 110e18 instead of 105e18.
+    function test_D4Narrow_BlacklistAuctionQuote_UsesTheLivePrice() public {
+        vm.prank(OWNER);
+        cdp.setCustodiedDenom(ATOM, true);
+
+        vm.startPrank(ALICE);
+        // The ATOM deposit is now the one that mints the clone (STEP 2.5
+        // promote), so the LATER USDC deposit transfers straight into it and
+        // needs the clone — not the CDP — as the approved spender.
+        uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 10e18));
+        address clone = cdp.usdcCustodyOf(pid);
+        usdc.approve(address(cdp), type(uint256).max);
+        usdc.approve(clone, type(uint256).max);
+        cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        cdp.increaseDebt(pid, USDC, 50e18);
+        vm.stopPrank();
+        usdc.blacklist(clone); // frozen at STEP 2.5, so USDC prices 0 at STEP 2b
+
+        // ATOM halves mid-cascade. Both entries survive the partial settlement.
+        mEngine.armPriceMove(address(oracle), ATOM, 5e17);
+        bytes32[] memory rd = new bytes32[](2);
+        rd[0] = ATOM;
+        rd[1] = USDC;
+        uint256[] memory ra = new uint256[](2);
+        ra[0] = 10e18;
+        ra[1] = 100e18;
+        mEngine.armResult(pid, ALICE, 0, false, rd, ra);
+
+        cdp.liquidate(pid, ALICE);
+
+        (,, uint256 face,,,, bool live) = auction.blacklistAuctions(pid);
+        assertTrue(live, "STEP 7 handed the frozen lot to the auction");
+        assertEq(usdc.balanceOf(clone), 100e18, "USDC leg intact");
+        assertEq(atomToken.balanceOf(clone), 10e18, "ATOM leg intact in the same clone");
+        assertEq(face, 100e18 + 5e18, "lot quoted at the LIVE $0.50 ATOM");
+        assertTrue(face != 100e18 + 10e18, "NOT the $1.00 the memo held at STEP 2b");
     }
 
     /// @notice PINS: STEP 7's try/catch is load-bearing — a `startBlacklistAuction`
