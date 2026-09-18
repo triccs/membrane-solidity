@@ -123,8 +123,10 @@ Contract-behaviour edits (expected, they are the stated behaviour change):
   re-pointed at the bid's own `pendingCollateral` and the per-id claim. NO assertion
   about an AMOUNT, an ORDER or a TOTAL was changed: every one still asserts the
   bidder is paid exactly `1e18`.
-- `test_LiqQueue_DrainCyclesDoNotAccumulateStaleBids` — its property is INVERTED on
-  purpose. It asserted `bids.length == 0` after each of 100 drain cycles, i.e. the
+- `test_LiqQueue_DrainCyclesDoNotAccumulateStaleBids` — **SUPERSEDED by the owner's
+  LAZY-COMPACTION ruling (D15b); the property below is no longer inverted, it is
+  restored.** What follows is the D15 state, kept for the record. Its property was
+  INVERTED on purpose. It asserted `bids.length == 0` after each of 100 drain cycles, i.e. the
   M1-LQ-1 unbounded-growth remediation. What M1-LQ-1 actually protected against was
   the drain's O(bids) WALK; that walk is now gone from every path, so array length
   is no longer a gas vector — it is storage the submitter already paid for. The test
@@ -159,11 +161,26 @@ Untouched and green without edits: `test/invariants/LqVirtualBidInvariants.t.sol
 `test/regression/*` (19/19), `test/gas-audit/*` (30/30). The 1k/10k stress regimes
 and the `< 600k` O(1) gas bound in `test/LiqQueue.t.sol` pass unchanged.
 
-### SIZE — OVER THE BRIEF'S BUDGET
+### SIZE — RESTATED AGAINST EIP-170 (the 22,300 B "budget" was not LiqQueue's)
 
-`LiqQueue` 21,881 → **22,989 B (+1,108)**. The brief's budget was 22,300 B, so this
-is **689 B over**; EIP-170 headroom is 1,587 B, so it is still deployable and
-`scripts/check-sizes.sh` fails it only on the BASELINE rule, not the limit.
+`LiqQueue` 21,881 → **22,989 B (+1,108)** at D15, → **23,509 B** after the D15b
+fixup. The "689 B OVER budget" framing measured it against **22,300 B, which was
+the LiquidationEngine's budget**. The only hard ceiling is EIP-170's 24,576 B and
+LiqQueue is **1,067 B under it** (initcode 24,237 B, 24,915 B under the 49,152 B
+initcode limit). It is deployable; `scripts/check-sizes.sh` fails it only on the
+BASELINE rule, not the limit. Measured 2026-09-17:
+
+```
+$ forge build --sizes --skip CuratorAprRate.t.sol
+| Contract               | Runtime Size (B) | Initcode Size (B) | Runtime Margin (B) | Initcode Margin (B) |
+| LiqQueue               | 23,509           | 24,237            | 1,067              | 24,915              |
+| LiqQueueEagerReference | 21,881           | 22,609            | 2,695              | 26,543              |
+| LiquidationEngine      | 21,565           | 22,146            | 3,011              | 27,006              |
+| LiquidationEscrow      |  3,057           |  3,319            | 21,519             | 45,833              |
+```
+
+The known-red EIP-170 trio (Cdp 55,019 / LtvDisco 46,869 / Transmuter 50,826) is
+untouched by D15 and by the fixup.
 Identified levers, none measured: delete the now write-never `claimableCollateral`
 mapping + getter + its `claimLiquidations` branch (ABI removal, several test
 readers); drop `SlotView.keyEpoch`/`keyScale`; fold `_sumAt` into its one hot
@@ -330,3 +347,19 @@ floored, so `Σ_i d_i·ΔS/P = ΔS·T/P ≤ K`).
 - **M1-LQ-1 note:** the unbounded-growth remediation was the drain's bid walk.
   That walk is gone from EVERY path, so array growth is no longer a gas-DoS
   vector; it is now only storage the attacker paid for at `submitBid`.
+  **D15b:** the owner ruled LAZY COMPACTION on claim/retract, so the M1-LQ-1
+  BOUND is back as well: after a drain cycle in which every owner settles,
+  `bids.length == liveBids`. See gas-audit/P3-FIXUP-PROGRESS.md.
+
+
+## D15b — REFUTER FIXUPS
+
+The adversarial review found the MECHANISM sound and the EVIDENCE vacuous. The
+five items, what changed and what it measured, are in
+**`gas-audit/P3-FIXUP-PROGRESS.md`**. Headline: the liquidation path is
+UNCHANGED to slightly cheaper (S2 steady 570,921 -> 570,679, S3 769,089 ->
+768,883, batch N20 6,411,293 -> 6,406,472), the bidder side got CHEAPER
+(submitBid worst +68,148 -> +48,260 over eager), and the differential's two
+headline numbers are now ASSERTED against a bound derived by counting floors
+(448,641,864 wei) instead of a 7.21e14-wei blanket.
+Snapshot: `gas-audit/results/membrane-isolate-P3-D15b.json`.
