@@ -1,5 +1,13 @@
 # P3 FIXUP — D15 refuter items
 
+> **SUPERSEDED IN PART, 2026-09-18.** A second adversarial review found item 2's
+> zero-at-fold a +17,088-per-era regression on the liquidation path, the
+> differential's floor count and amplification bound unsound, and its
+> `worstBidderShortfall == 0` claim REFUTED once asserted per-op. Corrections
+> and the replacement measurements are in **gas-audit/P3-FIXUP2-PROGRESS.md**;
+> the sections below are kept as the record of what the FIRST batch did, with
+> in-place correction notes where a claim is now known to be false.
+
 Worktree `.claude/worktrees/gas-audit-liquidation`, branch
 `proposal/liquidation-gas-behavioral`. D15 itself is `0d2537e5`; this file
 tracks the five fixup items raised by the adversarial review, which found the
@@ -179,17 +187,32 @@ CuratorAprRate.t.sol --isolate` -> `gas-audit/results/membrane-isolate-P3-D15b.j
 `claimLiquidations` / `retractBid`. Every liquidation scenario is within +-0.05%
 of D15, and 11 of 12 moved DOWN. The single regression is S3b (+280, 0.04%).
 
-**The counter-zeroing (item 2) moved gas the OTHER way from what its
-design note feared, and the net is favourable.** Under D15 the FOLD paid a
-zero->non-zero 20k SSTORE on the `set*` slot and the liquidation paid a warm
-2.9k on `cum*`. Zeroing swaps those: the fold now pays 2.9k (and earns the 4,800
-refund) and the FIRST draw after a fold pays 20k. In the gas-audit scenarios no
-tier has been folded before the measured liquidation, so the liquidation side is
-unchanged; the saving lands entirely on the bidder side. On a long-lived tier
-(liquidate -> bidder folds -> liquidate) the pair is ~net zero, with ~17.1k moved
-from the bidder to the liquidator. If the owner would rather keep that 17.1k on
-the bidder side, the alternative is to zero only when `cum` nears the cliff
-(a threshold branch) — more code, same safety, but it was NOT built or measured.
+**CORRECTED 2026-09-18 — the "~net zero" claim below was WRONG, and the
+threshold branch it dismissed is what shipped (`a933abd7`).**
+
+~~The counter-zeroing (item 2) moved gas the OTHER way from what its design note
+feared, and the net is favourable.~~ Under D15 the FOLD paid a zero->non-zero
+20k SSTORE on the `set*` slot and the liquidation paid a warm 2.9k on `cum*`.
+Zeroing swaps those: the fold pays 2.9k (and earns the 4,800 refund) and the
+FIRST draw after a fold pays 20k. In the gas-audit scenarios no tier has been
+folded before the measured liquidation, so the liquidation side looked
+unchanged and the saving looked like a pure bidder-side win.
+
+**It is not net zero: it is +17,088 per era ON THE LIQUIDATION PATH.** Zeroing
+cycles the `cum` slot 0 -> non-zero -> 0 FOREVER, so the first draw of EVERY era
+pays the 20k, not once. The bidder's 4,800 refund does not offset a repeating
+20k on the other side, and the gas scenarios are all era-1 blind, which is why
+nothing here measured it. MEASURED under `--isolate`
+(`test_LiqQueue_D15_DrawAfterFold_CostsTheSameAsDrawWithoutFold`):
+
+| second draw on a tier | zero-at-fold | threshold reset |
+|---|--:|--:|
+| after a bidder FOLD | 146,805 | **129,717** |
+| with NO fold between | 132,115 | 132,127 |
+
+So the threshold branch — "more code, same safety, NOT built or measured" — was
+built, measured and shipped as `CUM_RESET_THRESHOLD = 2^127`. See
+gas-audit/P3-FIXUP2-PROGRESS.md.
 
 ### Bidder side, vs the D15 numbers (`test_BidderSideGas_WhereTheWorkMoved`)
 
