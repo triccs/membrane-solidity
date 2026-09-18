@@ -206,7 +206,7 @@ contract BL_DestroyableFiatToken is ERC20 {
     }
 }
 
-contract UsdcBlacklistAuctionTest is Test {
+abstract contract UsdcBlacklistAuctionBase is Test {
     Cdp internal cdp;
     Collateral internal collateral;
     Debt internal debt;
@@ -339,10 +339,20 @@ contract UsdcBlacklistAuctionTest is Test {
         cdp.registerSupplyCap(ATOM, 10_000_000e18);
         cdp.registerSupplyCap(USDC, 10_000_000e18);
         cdp.setAssetToken(ATOM, address(atomToken));
-        cdp.setAssetToken(USDC, address(usdc));
+        // NOTE: the USDC denom's asset token is deliberately NOT wired here.
+        // `Cdp.setAssetToken` is create-once (`AssetTokenAlreadyWired`), and
+        // several tests need to wire an issuer-token DOUBLE (ghost/destroyable/
+        // unknown-ABI) in place of the default mock via `_useIssuerToken`. Every
+        // path that needs USDC deposited routes through `_ensureUsdcWired`
+        // instead, which wires whichever token that test wants, exactly once.
         // USDC blacklist isolation wiring.
         cdp.setUsdcCustodyImpl(address(custodyImpl));
-        cdp.setCustodiedDenom(USDC, true);
+        // NOTE: `setCustodiedDenom(USDC, true)` is NOT called here. It reverts
+        // `CustodyConfigInvalid` unless the denom's ERC20 is already wired
+        // (`Cdp.sol:1078`), and this fixture defers that wire to
+        // `_ensureUsdcWired` so a test can choose its issuer-token double.
+        // The custody flag is therefore set inside that same helper, in the
+        // required order: setAssetToken THEN setCustodiedDenom.
         cdp.setProtocolTreasury(TREASURY);
         vm.stopPrank();
 
@@ -372,6 +382,27 @@ contract UsdcBlacklistAuctionTest is Test {
 
     // ---- helpers ----
 
+    /// @dev Guards the USDC denom's create-once `setAssetToken` wire (see the
+    ///      NOTE in `setUp`). Every path that needs USDC deposited — the
+    ///      default mock or a swapped issuer-token double — must call this
+    ///      instead of `cdp.setAssetToken` directly, so a test that opens
+    ///      multiple positions (or calls both an `_open*` helper and
+    ///      `_useIssuerToken`) only ever wires it once.
+    bool internal _usdcAssetWired;
+
+    function _ensureUsdcWired(address token) internal {
+        if (!_usdcAssetWired) {
+            vm.startPrank(OWNER);
+            // ORDER IS LOAD-BEARING: `setCustodiedDenom` requires the denom's
+            // ERC20 to be wired already (`Cdp.sol:1078`), so the token wire
+            // must come first. This mirrors the real launch sequence.
+            cdp.setAssetToken(USDC, token);
+            cdp.setCustodiedDenom(USDC, true);
+            vm.stopPrank();
+            _usdcAssetWired = true;
+        }
+    }
+
     function _funds(bytes32 d, uint256 a) internal pure returns (CdpInternal.Fund[] memory f) {
         f = new CdpInternal.Fund[](1);
         f[0] = CdpInternal.Fund({denom: d, amount: a});
@@ -393,6 +424,7 @@ contract UsdcBlacklistAuctionTest is Test {
     ///         plus a dust ATOM seed used only to create the position, then
     ///         optionally remove the seed for a USDC-only position.
     function _openUsdcPosition(address user, uint256 usdcAmt, bool usdcOnly) internal returns (uint256 pid, address clone) {
+        _ensureUsdcWired(address(usdc));
         vm.startPrank(user);
         pid = cdp.deposit(0, user, _funds(ATOM, 1e18)); // seed creates the position
         usdc.approve(address(cdp), type(uint256).max);
@@ -409,8 +441,7 @@ contract UsdcBlacklistAuctionTest is Test {
     ///         or an unknown-ABI token, and fund `user` with it. Custody wiring
     ///         (`isCustodiedDenom`) is unaffected by the swap.
     function _useIssuerToken(address token, address user, uint256 amount) internal {
-        vm.prank(OWNER);
-        cdp.setAssetToken(USDC, token);
+        _ensureUsdcWired(token);
         (bool ok,) = token.call(abi.encodeWithSignature("mint(address,uint256)", user, amount));
         require(ok, "mint");
     }
@@ -422,6 +453,7 @@ contract UsdcBlacklistAuctionTest is Test {
         internal
         returns (uint256 pid, address clone)
     {
+        _ensureUsdcWired(token);
         vm.startPrank(user);
         pid = cdp.deposit(0, user, _funds(ATOM, atomSeed == 0 ? 1e18 : atomSeed));
         IERC20(token).approve(address(cdp), type(uint256).max);
@@ -431,6 +463,48 @@ contract UsdcBlacklistAuctionTest is Test {
         vm.stopPrank();
     }
 
+    /// @notice Stage an unknown-freeze-ABI position that is insolvent at LIVE
+    ///         oracle prices and whose freeze is invisible until the engine's
+    ///         seizure transfer runs. STEP 2.5 must snapshot `frozen == false`;
+    ///         only STEP 4.4's re-read can see the truth.
+    function _stageMidCascadeFreeze(uint256 debtAmt) internal returns (uint256 pid, address clone) {
+        MockGhostFreezeToken ghost = new MockGhostFreezeToken("Ghost USD", "gUSD");
+        _useIssuerToken(address(ghost), ALICE, 1_000_000e18);
+        (pid, clone) = _openCustodiedWith(ALICE, address(ghost), 100e18, 10e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, USDC, debtAmt);
+
+        // Issuer freezes the clone with an ABI nothing on-chain can read.
+        ghost.setFrozenHolder(clone, true);
+        assertFalse(cdp.isUsdcCloneBlacklisted(pid), "STEP 2.5 must see a stale false");
+
+        // Drive the position insolvent at live prices so `liquidate` proceeds
+        // past STEP 2b (a freeze-blind price cut, not the freeze itself).
+        oracle.setPrice(USDC, 2e17);
+        // The engine discovers the freeze at its seizure transfer.
+        mEngine.armFreezeDiscovery(address(cdp), USDC, 1e18);
+    }
+
+    /// @notice Stage a Tether-shaped position whose frozen balance the issuer
+    ///         DESTROYED: the position still records 100 units of collateral,
+    ///         the clone holds nothing, so the lot quotes a face value of 0.
+    function _stageDestroyedBalance() internal returns (uint256 pid, address clone) {
+        BL_DestroyableFiatToken usdt = new BL_DestroyableFiatToken();
+        _useIssuerToken(address(usdt), ALICE, 1_000_000e18);
+        (pid, clone) = _openCustodiedWith(ALICE, address(usdt), 100e18, 0);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, USDC, 50e18);
+
+        usdt.addBlackList(clone);
+        usdt.destroyBlackFunds(clone);
+        assertEq(usdt.balanceOf(clone), 0, "issuer destroyed the balance");
+        assertTrue(cdp.isUsdcCloneBlacklisted(pid), "clone still reads frozen");
+        (, uint256 faceValue,) = cdp.quoteFrozenAuction(pid);
+        assertEq(faceValue, 0, "zero-face lot");
+    }
+}
+
+contract UsdcBlacklistAuction_CustodyAndLifecycleTest is UsdcBlacklistAuctionBase {
     // ============================================================
     // Custody isolation
     // ============================================================
@@ -551,7 +625,9 @@ contract UsdcBlacklistAuctionTest is Test {
         IPositionCustody(clone).claim(address(usdc), TREASURY, 100e18);
         assertEq(usdc.balanceOf(TREASURY), 100e18, "protocol recovered usdc");
     }
+}
 
+contract UsdcBlacklistAuction_LiquidationPipelineTest is UsdcBlacklistAuctionBase {
     // ============================================================
     // Liquidation freeze-awareness
     // ============================================================
@@ -561,6 +637,7 @@ contract UsdcBlacklistAuctionTest is Test {
         // Liquidation runs the engine over the NON-frozen ATOM first (bypassing
         // the frozen USDC) and leaves the position OPEN holding only the frozen
         // USDC + residual debt — to be resolved by the auction next.
+        _ensureUsdcWired(address(usdc));
         vm.startPrank(ALICE);
         uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 10e18));
         usdc.approve(address(cdp), type(uint256).max);
@@ -587,6 +664,7 @@ contract UsdcBlacklistAuctionTest is Test {
 
     function test_Pipeline_LiquidateThenAuctionThenBadDebt() public {
         // Full ordering: regular liquidation → auction (unsold) → bad debt.
+        _ensureUsdcWired(address(usdc));
         vm.startPrank(ALICE);
         uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 10e18));
         usdc.approve(address(cdp), type(uint256).max);
@@ -613,6 +691,7 @@ contract UsdcBlacklistAuctionTest is Test {
     }
 
     function test_Pipeline_LiquidateThenAuctionSold() public {
+        _ensureUsdcWired(address(usdc));
         vm.startPrank(ALICE);
         uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 10e18));
         usdc.approve(address(cdp), type(uint256).max);
@@ -636,6 +715,7 @@ contract UsdcBlacklistAuctionTest is Test {
     function test_Liquidate_SolventAtZero_NotLiquidatable() public {
         // 100 ATOM + 100 USDC backing 50 debt — ATOM alone covers it even with
         // USDC valued at 0, so the protocol isn't at risk: not liquidatable.
+        _ensureUsdcWired(address(usdc));
         vm.startPrank(ALICE);
         uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 100e18));
         usdc.approve(address(cdp), type(uint256).max);
@@ -654,32 +734,12 @@ contract UsdcBlacklistAuctionTest is Test {
         vm.expectRevert(abi.encodeWithSelector(Auction.CollateralNotFrozen.selector, pid));
         auction.startBlacklistAuction(pid);
     }
+}
 
+contract UsdcBlacklistAuction_MidCascadeFreezeTest is UsdcBlacklistAuctionBase {
     // ============================================================
     // A — STEP 4.4 mid-cascade freeze re-read
     // ============================================================
-
-    /// @notice Stage an unknown-freeze-ABI position that is insolvent at LIVE
-    ///         oracle prices and whose freeze is invisible until the engine's
-    ///         seizure transfer runs. STEP 2.5 must snapshot `frozen == false`;
-    ///         only STEP 4.4's re-read can see the truth.
-    function _stageMidCascadeFreeze(uint256 debtAmt) internal returns (uint256 pid, address clone) {
-        MockGhostFreezeToken ghost = new MockGhostFreezeToken("Ghost USD", "gUSD");
-        _useIssuerToken(address(ghost), ALICE, 1_000_000e18);
-        (pid, clone) = _openCustodiedWith(ALICE, address(ghost), 100e18, 10e18);
-        vm.prank(ALICE);
-        cdp.increaseDebt(pid, USDC, debtAmt);
-
-        // Issuer freezes the clone with an ABI nothing on-chain can read.
-        ghost.setFrozenHolder(clone, true);
-        assertFalse(cdp.isUsdcCloneBlacklisted(pid), "STEP 2.5 must see a stale false");
-
-        // Drive the position insolvent at live prices so `liquidate` proceeds
-        // past STEP 2b (a freeze-blind price cut, not the freeze itself).
-        oracle.setPrice(USDC, 2e17);
-        // The engine discovers the freeze at its seizure transfer.
-        mEngine.armFreezeDiscovery(address(cdp), USDC, 1e18);
-    }
 
     /// @notice PINS: an engine reporting `fully` on a position whose freeze was
     ///         discovered MID-CASCADE must NOT be fully closed — the frozen
@@ -742,26 +802,83 @@ contract UsdcBlacklistAuctionTest is Test {
     }
 
     // ============================================================
-    // B — zero-face-value auction escape
+    // D — auto-start handoff (STEP 7)
     // ============================================================
 
-    /// @notice Stage a Tether-shaped position whose frozen balance the issuer
-    ///         DESTROYED: the position still records 100 units of collateral,
-    ///         the clone holds nothing, so the lot quotes a face value of 0.
-    function _stageDestroyedBalance() internal returns (uint256 pid, address clone) {
-        BL_DestroyableFiatToken usdt = new BL_DestroyableFiatToken();
-        _useIssuerToken(address(usdt), ALICE, 1_000_000e18);
-        (pid, clone) = _openCustodiedWith(ALICE, address(usdt), 100e18, 0);
-        vm.prank(ALICE);
+    /// @notice PINS: `liquidate` alone leaves a LIVE blacklist auction — no
+    ///         second, unincentivised keeper call required.
+    /// @dev    REGRESSION IF: STEP 7 is removed. `startBlacklistAuction` pays
+    ///         the caller nothing on an all-frozen position (collateral values
+    ///         at 0, so the gas-indexed stipend caps to 0), so nothing in
+    ///         production ever calls it and the frozen lot sits forever.
+    function test_Liquidate_AutoStartsBlacklistAuction() public {
+        _ensureUsdcWired(address(usdc));
+        vm.startPrank(ALICE);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 10e18));
+        usdc.approve(address(cdp), type(uint256).max);
+        cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        address clone = cdp.usdcCustodyOf(pid);
         cdp.increaseDebt(pid, USDC, 50e18);
+        vm.stopPrank();
+        usdc.blacklist(clone);
 
-        usdt.addBlackList(clone);
-        usdt.destroyBlackFunds(clone);
-        assertEq(usdt.balanceOf(clone), 0, "issuer destroyed the balance");
-        assertTrue(cdp.isUsdcCloneBlacklisted(pid), "clone still reads frozen");
-        (, uint256 faceValue,) = cdp.quoteFrozenAuction(pid);
-        assertEq(faceValue, 0, "zero-face lot");
+        (,,,,,, bool liveBefore) = auction.blacklistAuctions(pid);
+        assertFalse(liveBefore, "no auction before the liquidation");
+
+        _armEngineSeizesAtom(pid, 100e18, 10e18);
+        cdp.liquidate(pid, ALICE); // ONE call, no follow-up
+
+        (uint256 srcPid, address auctionClone, uint256 face,,,, bool live) = auction.blacklistAuctions(pid);
+        assertTrue(live, "liquidate handed the frozen lot straight to the auction");
+        assertEq(srcPid, pid, "auction keyed on the liquidated position");
+        assertEq(auctionClone, clone, "auction holds the position's clone");
+        assertEq(face, 100e18, "face value quoted at oracle price");
     }
+
+    /// @notice PINS: STEP 7's try/catch is load-bearing — a `startBlacklistAuction`
+    ///         that always reverts must cost the auction one block, never the
+    ///         liquidation.
+    /// @dev    REGRESSION IF: the try/catch is dropped (or the auction organ is
+    ///         called unguarded). An unwired, mid-upgrade or already-active
+    ///         auction would then brick `liquidate` for every frozen position —
+    ///         exactly the positions the protocol most needs to close.
+    function test_Liquidate_SucceedsWhenAutoStartReverts() public {
+        _ensureUsdcWired(address(usdc));
+        vm.startPrank(ALICE);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 10e18));
+        usdc.approve(address(cdp), type(uint256).max);
+        cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        address clone = cdp.usdcCustodyOf(pid);
+        cdp.increaseDebt(pid, USDC, 50e18);
+        vm.stopPrank();
+        usdc.blacklist(clone);
+
+        // The auction organ is wired but its starter always reverts.
+        vm.mockCallRevert(
+            address(auction),
+            abi.encodeWithSelector(Auction.startBlacklistAuction.selector, pid),
+            abi.encodeWithSelector(Auction.BlacklistAuctionActive.selector, pid)
+        );
+
+        _armEngineSeizesAtom(pid, 100e18, 10e18);
+        cdp.liquidate(pid, ALICE); // must NOT revert
+
+        assertTrue(mEngine.liquidateCalled(), "the cascade still ran");
+        (,,,, uint256 clen,) = cdp.position(pid);
+        assertEq(clen, 1, "position settled to the frozen residual as normal");
+
+        // The permissionless entrypoint is still the retry path.
+        vm.clearMockedCalls();
+        auction.startBlacklistAuction(pid);
+        (,,,,,, bool live) = auction.blacklistAuctions(pid);
+        assertTrue(live, "retry opens the auction the handoff missed");
+    }
+}
+
+contract UsdcBlacklistAuction_RouteToBadDebtTest is UsdcBlacklistAuctionBase {
+    // ============================================================
+    // B — zero-face-value auction escape
+    // ============================================================
 
     /// @notice PINS: a DESTROYED frozen balance still gets an auction opened, a
     ///         settle that is permanently refused, and — once the duration
@@ -840,6 +957,7 @@ contract UsdcBlacklistAuctionTest is Test {
     ///         the "every entry CUSTODIED and frozen" per-entry predicate. Both
     ///         wedge every pooled freeze with unwritable-off residual debt.
     function test_RouteFrozenToBadDebt_PooledPositionWithNoClone() public {
+        _ensureUsdcWired(address(usdc));
         vm.prank(OWNER);
         cdp.setCustodiedDenom(USDC, false); // pooled: funds stay in the CDP
 
@@ -893,78 +1011,9 @@ contract UsdcBlacklistAuctionTest is Test {
         assertEq(clen, 2, "owner keeps both entries");
         assertGt(cdp.positionDebt(pid), 0, "debt untouched");
     }
+}
 
-    // ============================================================
-    // D — auto-start handoff (STEP 7)
-    // ============================================================
-
-    /// @notice PINS: `liquidate` alone leaves a LIVE blacklist auction — no
-    ///         second, unincentivised keeper call required.
-    /// @dev    REGRESSION IF: STEP 7 is removed. `startBlacklistAuction` pays
-    ///         the caller nothing on an all-frozen position (collateral values
-    ///         at 0, so the gas-indexed stipend caps to 0), so nothing in
-    ///         production ever calls it and the frozen lot sits forever.
-    function test_Liquidate_AutoStartsBlacklistAuction() public {
-        vm.startPrank(ALICE);
-        uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 10e18));
-        usdc.approve(address(cdp), type(uint256).max);
-        cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
-        address clone = cdp.usdcCustodyOf(pid);
-        cdp.increaseDebt(pid, USDC, 50e18);
-        vm.stopPrank();
-        usdc.blacklist(clone);
-
-        (,,,,,, bool liveBefore) = auction.blacklistAuctions(pid);
-        assertFalse(liveBefore, "no auction before the liquidation");
-
-        _armEngineSeizesAtom(pid, 100e18, 10e18);
-        cdp.liquidate(pid, ALICE); // ONE call, no follow-up
-
-        (uint256 srcPid, address auctionClone, uint256 face,,,, bool live) = auction.blacklistAuctions(pid);
-        assertTrue(live, "liquidate handed the frozen lot straight to the auction");
-        assertEq(srcPid, pid, "auction keyed on the liquidated position");
-        assertEq(auctionClone, clone, "auction holds the position's clone");
-        assertEq(face, 100e18, "face value quoted at oracle price");
-    }
-
-    /// @notice PINS: STEP 7's try/catch is load-bearing — a `startBlacklistAuction`
-    ///         that always reverts must cost the auction one block, never the
-    ///         liquidation.
-    /// @dev    REGRESSION IF: the try/catch is dropped (or the auction organ is
-    ///         called unguarded). An unwired, mid-upgrade or already-active
-    ///         auction would then brick `liquidate` for every frozen position —
-    ///         exactly the positions the protocol most needs to close.
-    function test_Liquidate_SucceedsWhenAutoStartReverts() public {
-        vm.startPrank(ALICE);
-        uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 10e18));
-        usdc.approve(address(cdp), type(uint256).max);
-        cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
-        address clone = cdp.usdcCustodyOf(pid);
-        cdp.increaseDebt(pid, USDC, 50e18);
-        vm.stopPrank();
-        usdc.blacklist(clone);
-
-        // The auction organ is wired but its starter always reverts.
-        vm.mockCallRevert(
-            address(auction),
-            abi.encodeWithSelector(Auction.startBlacklistAuction.selector, pid),
-            abi.encodeWithSelector(Auction.BlacklistAuctionActive.selector, pid)
-        );
-
-        _armEngineSeizesAtom(pid, 100e18, 10e18);
-        cdp.liquidate(pid, ALICE); // must NOT revert
-
-        assertTrue(mEngine.liquidateCalled(), "the cascade still ran");
-        (,,,, uint256 clen,) = cdp.position(pid);
-        assertEq(clen, 1, "position settled to the frozen residual as normal");
-
-        // The permissionless entrypoint is still the retry path.
-        vm.clearMockedCalls();
-        auction.startBlacklistAuction(pid);
-        (,,,,,, bool live) = auction.blacklistAuctions(pid);
-        assertTrue(live, "retry opens the auction the handoff missed");
-    }
-
+contract UsdcBlacklistAuction_ProbeFrozenTest is UsdcBlacklistAuctionBase {
     // ============================================================
     // E — probeFrozen keeper lever (positive)
     // ============================================================
@@ -1049,7 +1098,9 @@ contract UsdcBlacklistAuctionTest is Test {
         vm.expectRevert(abi.encodeWithSelector(Auction.CollateralNotFrozen.selector, pid));
         auction.startBlacklistAuction(pid);
     }
+}
 
+contract UsdcBlacklistAuction_ProbeFrozenAdversarialTest is UsdcBlacklistAuctionBase {
     // ============================================================
     // E — probeFrozen ADVERSARIAL: forging a frozen verdict
     // ============================================================

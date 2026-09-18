@@ -76,6 +76,7 @@ Run failing tests verbosely for the trace: `forge test --match-test <name> -vvvv
 | **T7** | Clean clone won't build; missing OZ / forge-std / submodule paths | Submodule + vendored-OZ layout | No (env), but silent vendored-OZ edits ARE a supply-chain trap |
 | **T8** | Multicall3 won't compile: `block.difficulty` error | Post-Paris source under 0.8.28 | No — use the etch pattern |
 | **T9** | A gate script (drift check) "passes" doing nothing, or dies `xargs: unterminated quote` | Apostrophe kills shell gate under `set -e` | **Yes if you reintroduce it** — the gate silently protects nothing |
+| **T10** | `Internal compiler error (CompilerStack.cpp:1417): Assembly exception for bytecode: Tag too large for reserved space` — names NO file | One TEST CONTRACT carries too many cases for solc 0.8.28 + via_ir | No — split the contract (see T10) |
 
 ---
 
@@ -345,6 +346,49 @@ sibling `membrane-core` repo with **no `ref:`** (`drift.yml:23-28`), so it pulls
 stale (as of 2026-07-08), so the Quint baseline-tree parity check compares against outdated specs. This
 is a known open issue — raise it through membrane-change-control; do not silently "fix" it by editing
 the workflow without change-control sign-off.
+
+---
+
+## T10 — `Tag too large for reserved space` (solc ICE, no file named)
+
+**Symptom.** `forge build` dies with:
+`Error: Internal compiler error (/solidity/libsolidity/interface/CompilerStack.cpp:1417):Assembly exception for bytecode: Tag too large for reserved space`
+It names **no file, no line, no contract** — which is what makes it look catastrophic. It is not.
+
+**Cause.** A single contract has accumulated more jump tags than solc 0.8.28 reserves for
+them under `via_ir`. In this repo it is essentially always a **test** contract that has grown
+too many cases sitting on top of a large `setUp()` fixture — not a `contracts/` source file,
+and not a bug in the code under test.
+
+**Fix.** Split the test contract: move the fixture (state, `setUp`, helpers) into an
+`abstract contract XBase is Test`, then put the cases across 2-3 small concrete contracts
+inheriting it. Move the test bodies VERBATIM — the point is to keep the evidence identical
+and only change how it is packaged.
+
+**Discriminating it from T1/T2.** T1 (`Stack too deep`) names a function; T2 (EIP-170) names
+contracts and byte counts; T10 names nothing at all.
+
+**Ranking suspects — rank by CONTRACT SIZE, not by how much you changed.** This is the part
+that costs a cycle if you get it backwards. A brand-new 600-line test file is NOT automatically
+the culprit, and splitting it may not help; a **+35-line edit to an existing ~1000-line test
+contract** is far more likely to be what tipped the limit. List every test file that changed
+since the last green build, sort by the size of the largest contract in each, and suspect the
+top of that list first.
+
+**Bisecting it cheaply.** The ICE aborts before artifacts are written, so every attempt pays a
+full ~15-25 min via_ir compile — do not brute-force it. Two moves that pay for themselves:
+(1) if `contracts/` is unchanged since a known-green build, the culprit is a TEST file by
+elimination — no build needed to establish that; (2) use `forge build --skip <basename>` to
+exclude suspects non-destructively instead of moving files around, and halve the candidate set
+per build.
+
+> **Incident.** First hit on the single-CuratorVault incentive integration (`6603ada4`) — the
+> cases were split across contracts and the build went green. Hit again 2026-09-18 while adding
+> two ~600-line N12 regression suites AND making a +35-line fixture repair to the ~1000-line
+> `UsdcBlacklistAuctionTest`. The wrong guess was made first: both new suites were split, the
+> build stayed red, and a `--skip`-based bisect then showed the culprit was the *repaired*
+> file — the big pre-existing contract that a small edit had tipped over, not the new code.
+> Cost: two full compiles. Rank by contract size first.
 
 ---
 
