@@ -1509,17 +1509,26 @@ contract LiqQueueTest is Test {
         assertEq(q.getBidLoc(ATOM, c).indexPlusOne, 1, "the moved tail was re-keyed to index 0");
         assertEq(q.getBidLoc(ATOM, b).indexPlusOne, 2, "the untouched record kept its index");
         assertEq(q.liveBidCount(ATOM, 1), 0, "liveBids NEVER moves on a compaction");
+        (uint256 activeMask,) = q.tierMasks(ATOM);
+        assertEq((activeMask >> 1) & 1, _expectActiveBit(ATOM, 1), "mask after pop 1");
+        assertEq((activeMask >> 1) & 1, 0, "...and it is CLEAR: no live bid, no depth");
 
         // `b` is now the tail, so this pop takes the no-swap branch.
         assertEq(_claimOne(BOB, b), 1e15);
         (,,,,, raw,) = q.getSlot(ATOM, 1);
         assertEq(raw, 1);
         assertEq(q.getBidLoc(ATOM, c).indexPlusOne, 1, "c is untouched by the tail pop");
+        (activeMask,) = q.tierMasks(ATOM);
+        assertEq((activeMask >> 1) & 1, _expectActiveBit(ATOM, 1), "mask after pop 2");
 
+        // (c) the LAST dead record of a tier that has NOT taken a new bid.
         assertEq(_claimOne(CAROL, c), 1e15);
         (,,,,, raw,) = q.getSlot(ATOM, 1);
         assertEq(raw, 0, "the array shrinks to 0");
         assertEq(q.liveBidCount(ATOM, 1), 0);
+        (activeMask,) = q.tierMasks(ATOM);
+        assertEq((activeMask >> 1) & 1, 0, "the last pop leaves the bit CLEAR");
+        assertEq((activeMask >> 1) & 1, _expectActiveBit(ATOM, 1), "...matching the eager predicate");
     }
 
     /// (b) A tier holding BOTH dead and live records: compaction must not
@@ -1534,25 +1543,38 @@ contract LiqQueueTest is Test {
         q.liquidate(ATOM, 200_000, 2e15, address(0)); // retires both
 
         // New bids land in the NEXT epoch (submitBid folds first).
+        // FIXUP2: DISTINCT principals. With both at 50,000 a crossed index read
+        // the same number on either record, so the index assertion was vacuous.
         vm.prank(CAROL);
         uint256 live1 = q.submitBid(ATOM, 1, 50_000, address(0));
         vm.prank(ALICE);
-        uint256 live2 = q.submitBid(ATOM, 1, 50_000, address(0));
+        uint256 live2 = q.submitBid(ATOM, 1, 70_000, address(0));
         assertEq(q.liveBidCount(ATOM, 1), 2, "two live members");
         (,,,,, uint256 raw,) = q.getSlot(ATOM, 1);
         assertEq(raw, 4, "...in an array of four");
+        (uint256 activeMask,) = q.tierMasks(ATOM);
+        assertEq((activeMask >> 1) & 1, 1, "the new live bids re-set the tier's bit");
 
         // `dead1` is at index 0 and `live2` is the tail, so this pop moves a
         // LIVE record. Then `dead2`'s pop moves the other one.
         assertEq(_claimOne(ALICE, dead1), 1e15);
         assertEq(q.liveBidCount(ATOM, 1), 2, "liveBids untouched by compaction");
+        (activeMask,) = q.tierMasks(ATOM);
+        assertEq((activeMask >> 1) & 1, _expectActiveBit(ATOM, 1), "mask tracks the live set after pop 1");
+        assertEq((activeMask >> 1) & 1, 1, "...and a tier holding live bids KEEPS its bit");
+        // (c) the LAST dead record of a tier that HAS since taken a live bid.
         assertEq(_claimOne(BOB, dead2), 1e15);
         assertEq(q.liveBidCount(ATOM, 1), 2, "...still");
         (,,,,, raw,) = q.getSlot(ATOM, 1);
         assertEq(raw, 2, "only the live records remain");
         assertEq(raw, q.liveBidCount(ATOM, 1), "bids.length == liveBids");
+        (activeMask,) = q.tierMasks(ATOM);
+        assertEq((activeMask >> 1) & 1, 1, "popping the LAST dead record must NOT clear a live tier's bit");
+        assertEq((activeMask >> 1) & 1, _expectActiveBit(ATOM, 1), "...matching the eager predicate");
 
-        // Both live records are still addressable and worth their full principal.
+        // Both live records are still addressable and worth their OWN principal,
+        // asserted BY ID through `bidIndex` — a crossed index now reads 70,000
+        // where 50,000 is expected.
         assertEq(
             q.getActiveBidLive(ATOM, 1, q.getBidLoc(ATOM, live1).indexPlusOne - 1),
             50_000,
@@ -1560,14 +1582,20 @@ contract LiqQueueTest is Test {
         );
         assertEq(
             q.getActiveBidLive(ATOM, 1, q.getBidLoc(ATOM, live2).indexPlusOne - 1),
-            50_000,
+            70_000,
             "live2 intact after two swaps"
+        );
+        assertTrue(
+            q.getBidLoc(ATOM, live1).indexPlusOne != q.getBidLoc(ATOM, live2).indexPlusOne,
+            "the two survivors hold distinct indices"
         );
         vm.prank(CAROL);
         assertEq(q.retractBid(ATOM, live1, 0), 50_000, "live1 retracts in full");
         vm.prank(ALICE);
-        assertEq(q.retractBid(ATOM, live2, 0), 50_000, "live2 retracts in full");
+        assertEq(q.retractBid(ATOM, live2, 0), 70_000, "live2 retracts in full");
         assertEq(q.liveBidCount(ATOM, 1), 0);
+        (activeMask,) = q.tierMasks(ATOM);
+        assertEq((activeMask >> 1) & 1, _expectActiveBit(ATOM, 1), "mask tracks the live set after the retracts");
     }
 
     /// (c) Once a record has been compacted away it is GONE: a second claim or
@@ -1750,6 +1778,77 @@ contract LiqQueueTest is Test {
         assertGt(gAfterFold, 100_000, "the measured call must actually be a liquidation");
     }
 
+    /// PROPOSAL D15 FIXUP2 (item 3a) — MULTIPLE ids in ONE `claimLiquidations`
+    /// call, in the SAME tier, where the first pop moves a record the SAME call
+    /// claims LATER.
+    ///
+    /// Four dead records at indices 0..3, all ALICE's. Claiming [a, d] pops `a`
+    /// at index 0, which swap-pops the TAIL — `d` — into index 0. The loop's
+    /// next iteration must re-read `bidIndex` from storage to find it. If it
+    /// used a stale index it would pay out of `b`'s record (double-paying one
+    /// bidder and stranding another), which no single-id test can catch.
+    function test_LiqQueue_D15_Compaction_MultiIdClaim_TailIsALaterTarget() public {
+        _addQueue();
+        // Distinct principals so a crossed index reads a DIFFERENT number.
+        vm.prank(ALICE);
+        uint256 a = q.submitBid(ATOM, 1, 100_000, address(0));
+        vm.prank(ALICE);
+        uint256 b = q.submitBid(ATOM, 1, 200_000, address(0));
+        vm.prank(ALICE);
+        uint256 c = q.submitBid(ATOM, 1, 300_000, address(0));
+        vm.prank(ALICE);
+        uint256 d = q.submitBid(ATOM, 1, 400_000, address(0));
+
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 1_000_000, 1e15, address(0)); // full drain, all four die
+
+        (uint256 activeMask,) = q.tierMasks(ATOM);
+        assertEq((activeMask >> 1) & 1, 0, "a fully drained tier loses its bit at the drain");
+
+        uint256 owedA = q.pendingCollateral(ATOM, a);
+        uint256 owedB = q.pendingCollateral(ATOM, b);
+        uint256 owedC = q.pendingCollateral(ATOM, c);
+        uint256 owedD = q.pendingCollateral(ATOM, d);
+        assertGt(owedA, 0, "every record is owed something");
+        assertEq(owedA + owedB + owedC + owedD, 1e15, "the four shares are the whole draw");
+
+        uint256 balBefore = coll.balanceOf(ALICE);
+        vm.prank(ALICE);
+        uint256 paid = q.claimLiquidations(ATOM, _u2(a, d));
+
+        // EXACTLY ONCE: the sum of the two claimed shares, no more and no less.
+        assertEq(paid, owedA + owedD, "the two claimed ids pay their own shares, exactly once");
+        assertEq(coll.balanceOf(ALICE) - balBefore, owedA + owedD, "...and that is what moved");
+
+        // Survivors: `b` and `c` untouched and correctly re-keyed. After a's pop
+        // the tail `d` sits at index 0; after d's pop the new tail `c` does.
+        assertFalse(q.getBidLoc(ATOM, a).exists, "a is gone");
+        assertFalse(q.getBidLoc(ATOM, d).exists, "d is gone");
+        assertEq(q.getBidLoc(ATOM, c).indexPlusOne, 1, "c was moved into index 0 by d's pop");
+        assertEq(q.getBidLoc(ATOM, b).indexPlusOne, 2, "b never moved");
+        (,,,,, uint256 raw,) = q.getSlot(ATOM, 1);
+        assertEq(raw, 2, "two records left");
+        assertEq(q.pendingCollateral(ATOM, b), owedB, "b's share is untouched");
+        assertEq(q.pendingCollateral(ATOM, c), owedC, "c's share is untouched");
+        (activeMask,) = q.tierMasks(ATOM);
+        assertEq((activeMask >> 1) & 1, 0, "dead records never hold the bit open");
+        assertEq((activeMask >> 1) & 1, _expectActiveBit(ATOM, 1), "mask matches the live-set predicate");
+
+        // ...and they still pay, in a second multi-id call, with the array now
+        // holding them in swapped positions.
+        balBefore = coll.balanceOf(ALICE);
+        vm.prank(ALICE);
+        uint256 rest = q.claimLiquidations(ATOM, _u2(b, c));
+        assertEq(rest, owedB + owedC, "the survivors pay their own shares");
+        assertEq(coll.balanceOf(ALICE) - balBefore, owedB + owedC, "...and that is what moved");
+        (,,,,, raw,) = q.getSlot(ATOM, 1);
+        assertEq(raw, 0, "the array is empty");
+        assertEq(q.liveBidCount(ATOM, 1), 0);
+        // (c) LAST dead record of a tier that took NO new bid -> bit CLEAR.
+        (activeMask,) = q.tierMasks(ATOM);
+        assertEq(activeMask & (1 << 1), 0, "empty tier, no live bid: bit clear");
+        assertEq(_expectActiveBit(ATOM, 1), 0, "...matching the eager predicate");
+    }
 
 
     // -----------------------------------------------------------------
