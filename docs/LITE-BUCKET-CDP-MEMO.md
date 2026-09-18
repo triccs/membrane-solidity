@@ -13,12 +13,14 @@ Consequence of a pure % fee. The keeper is paid a RATE times the REPAID chunk, n
 fee are separate rates, so the keeper keeps the whole caller fee):
 
 ```text
-keeperPay = callerRate × repayValue          repayValue = chunk that restores borrowable LTV (≈ 35–45% of debt
-callerRate = (L − ref) / L, cap 20%                        at the band breach for 80%-LTV collateral)
+keeperPay = callerRate × repayValue          repayValue = debt × (L − B)/(L(1 − B)), B = borrow LTV (owner-corrected:
+callerRate = (L − ref) / L, cap 20%                        19% at timer expiry, 32% at the 4% breach for an 80%/77% asset)
 ref        = M            in instant mode
            = M × 1.04     in delayed mode    ← CODE TODAY (commit 6039d8c5, 2026-08-15)
            (+ stipend / repayValue on top — the part the owner wants gone)
 ```
+
+**Status 2026-09-17 (later):** the four fee rulings are BUILT on `fix/caller-fee-euler-exact-from-max-ltv` (see GAS_DECISIONS.md); the "code today" column below describes master before that branch.
 
 **Code vs ruling.** The owner's 2026-08-16 ruling (memory `liquidation-fee-euler-exact`) says the fee is measured
 from M on EVERY path, so the window width IS the window-path fee (≈ 4% at the band breach). The engine still carries
@@ -27,11 +29,11 @@ the 08-15 rebase to `M × 1.04`, so in delayed mode the ramp is **zero at both t
 delayed position becomes liquidatable. Removing the stipend without applying the 08-16 ruling means nobody is paid
 until the position sinks well past the window. Path cost 600–760k gas ≈ $3–4 at 1.5 gwei, ≈ $110–140 at 50 gwei:
 
-| basefee | unit DEBT for keeper break-even, fee measured from M (ruling): ≈ 3.85% × 0.4·D | same unit under today's code without a stipend |
+| basefee | unit DEBT for keeper break-even, fee measured from M (ruling): ≈ 4% × 0.32·D | same unit under today's code without a stipend |
 |---|---|---|
-| 1.5 gwei | ≈ $250 | fires only once L ≈ 1.05M for a $1k unit |
-| 50 gwei | ≈ $8k | $10k unit fires at L ≈ 1.07M (85.8% for an 80% asset); a $1k unit needs 30% > the 20% cap → never |
-| 450 gwei (2025-10-10 peak) | ≈ $70k | — |
+| 1.5 gwei | ≈ $300 | fires only once L ≈ 1.05M for a $1k unit |
+| 50 gwei | ≈ $9.5k | $10k unit fires at L ≈ 1.07M (85.8% for an 80% asset); a $1k unit needs 30% > the 20% cap → never |
+| 450 gwei (2025-10-10 peak) | ≈ $85k | — |
 
 No per-user minimum can satisfy the bottom rows. **So the liquidatable unit must not be the user.** Pool users into
 buckets; the bucket is the unit the engine sees; the user's minimum becomes a rounding/UX number ($1 works).
