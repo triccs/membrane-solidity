@@ -123,6 +123,15 @@ interface ITransmuterPegSwap {
 /// @notice F1 — minimal view of the LiquidationEngine's stashed settlement
 ///         result, read by CDP after `engine.liquidate()` returns to settle the
 ///         position (reduce-not-zero) without a reentrant callback.
+/// @title  ILiquidationEngineArm
+/// @notice PROPOSAL G4a (gas): the batch-arm entrypoint on the LiquidationEngine.
+/// @dev    Declared LOCALLY rather than added to `ILiquidationEngine` so the
+///         mock engines in the test suite keep compiling unchanged; the CDP only
+///         ever reaches it through `address(liquidationEngine)`.
+interface ILiquidationEngineArm {
+    function armTimers(uint256[] calldata positionIds, address[] calldata owners) external;
+}
+
 interface ILiquidationEngineResult {
     function lastLiquidationResult()
         external
@@ -4253,6 +4262,42 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     //  the Solidity port merges Debt+Collateral+CDP into this one contract).
     // PORT NOTE: wiring the previously-stubbed engine collateral path.
     // -----------------------------------------------------------------
+
+    /// @notice PROPOSAL G4a (gas): batch-arm delay timers through the CDP so the
+    ///         batch shares ONE D4-narrow price memo instead of re-resolving the
+    ///         oracle per position.
+    /// @dev    This forwarder exists ONLY for the memo. `LiquidationEngine.armTimers`
+    ///         is permissionless and callable directly; it just resolves every
+    ///         position's prices live when it is.
+    ///
+    ///         DELIBERATE DIVERGENCE from `liquidate`'s memo discipline: `liquidate`
+    ///         opens a FRESH epoch per position so a batch never inherits the
+    ///         previous position's prices. This opens ONE epoch for the WHOLE batch
+    ///         — that sharing IS the saving. What it shares is bounded:
+    ///           * only the PRICE axis, never the safety verdict — `_isPriceSafeView`
+    ///             is still asked live per asset inside `positionCollateral`, so a
+    ///             breaker that trips mid-batch still hard-stops every later arm;
+    ///           * in practice only the CDT credit price, because the seeding write
+    ///             lives in `accrueAndReadDebt` (non-view). `positionCollateral` is
+    ///             `view` and cannot `tstore`, so collateral prices are re-resolved
+    ///             per position and are NOT shared;
+    ///           * the arm path moves no value. A price shared across the batch can
+    ///             only arm, or fail to arm, a timer — and a timer armed on a
+    ///             position that recovered mid-batch is cleared by the next
+    ///             `liquidate` through SavedByDelay.
+    function armTimers(uint256[] calldata positionIds, address[] calldata owners)
+        external
+        nonReentrant
+    {
+        ILiquidationEngine le = liquidationEngine;
+        if (address(le) == address(0)) revert ZeroAddress();
+        unchecked {
+            _liqMemoSeq += 1;
+        }
+        _liqMemoGate = (_liqMemoSeq << 160) | uint256(uint160(address(le)));
+        ILiquidationEngineArm(address(le)).armTimers(positionIds, owners);
+        _liqMemoGate = 0;
+    }
 
     /// @notice Non-view: accrue interest then return the position's total debt,
     ///         the credit price, and the CDT recallable from deployment venues.

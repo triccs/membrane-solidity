@@ -607,6 +607,28 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         silently route through a dead-code branch.
     error CreditPriceZero();
 
+    // ---- PROPOSAL G4a (gas): `armTimer` / `armTimers` refusal set. ----
+    // The arm entrypoint NEVER liquidates and NEVER silently no-ops, so every
+    // state in which `liquidate` would have done something OTHER than write a
+    // fresh timer gets its own error. `TimerActive`, `AssetFrozen`,
+    // `InstantModeNotLiquidatable` and `CreditPriceZero` above are reused
+    // verbatim — they already name exactly the state the arm path refuses.
+    /// @notice `armTimer`: `currentLtv` is past the immediate threshold, so
+    ///         `liquidate` would fire Immediate/BrokeWindow, not arm. Call
+    ///         `liquidate` instead.
+    error ArmAboveWindow(uint256 currentLtv, uint256 threshold);
+    /// @notice `armTimer`: a timer is armed AND expired, so `liquidate` would
+    ///         fire DelayExpired (or SavedByDelay), not arm. Call `liquidate`.
+    error ArmTimerExpired(uint64 startTime, uint256 delay);
+    /// @notice `armTimer`: the position is at or below its max LTV — it is not
+    ///         at risk, so there is nothing to arm. NOTE: this is the ONE place
+    ///         the arm path is STRICTER than `liquidate`, which today arms a
+    ///         timer on any position below the threshold including a perfectly
+    ///         healthy one. See the `_arm` doc comment.
+    error ArmNotAtRisk(uint256 currentLtv, uint256 avgMaxLtv);
+    /// @notice `armTimers`: the two calldata arrays are different lengths.
+    error ArmArrayLengthMismatch(uint256 idsLength, uint256 ownersLength);
+
     // -----------------------------------------------------------------
     // Events
     // -----------------------------------------------------------------
@@ -2607,6 +2629,138 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     /// @notice Pack (owner, positionId) into a single mapping key.
     function _timerKey(address owner_, uint256 positionId) internal pure returns (bytes32) {
         return keccak256(abi.encode(owner_, positionId));
+    }
+
+    // =================================================================
+    // PROPOSAL G4a (gas) — arm the delay timer WITHOUT the liquidation
+    // machinery.
+    //
+    // WHY. Today the only way to arm a delay timer is a full `liquidate`
+    // call, which on the TimerStarted path runs `_step1_debtAccrue`,
+    // `_step1_5_venueRecall` (an UNCONDITIONAL `getDeployedTo` external call,
+    // even for a position with no venues), `_step2_collateralAssess`, writes
+    // the timer, stashes a timer-only result and early-exits at the top of
+    // `_runLiquidation` BEFORE `_step9_feeTransfer` — so the armer pays for
+    // all of that and is never paid (G4b pays them).
+    //
+    // WHAT CHANGES, observably:
+    //   * Arming no longer triggers venue recall. A position whose venues
+    //     hold recallable CDT is NOT recalled at arm time; the recall still
+    //     runs in full on the `liquidate` that closes the window. (`liquidate`
+    //     itself is untouched — its own arm path still recalls.)
+    //   * Arming no longer writes the timer-only `_lastResult` stash, appends
+    //     no `StatsAppended` record and stamps no liquidation timestamp.
+    //     `LiquidationTimerStarted` / `LiquidationTimerCleared` are emitted
+    //     exactly as today.
+    //   * The arm path REFUSES where `liquidate` would arm a timer on a
+    //     position at or below `avgMaxLtv`. `liquidate`'s classification tree
+    //     has no lower bound — with no timer and any LTV below the threshold
+    //     it lands on `TimerStarted` and arms, healthy position or not. The
+    //     arm entrypoint will not do that: `ArmNotAtRisk`. This is the single
+    //     deliberate divergence from `liquidate`'s timer behaviour and it only
+    //     ever REFUSES to write a timer that `liquidate` would have written.
+    //
+    // AUTH. Mirrors `liquidate` on this branch: PERMISSIONLESS. If `liquidate`
+    // is ever gated Cdp-only, these two must be gated with it in the same
+    // commit.
+    // =================================================================
+
+    /// @notice Arm the delay-window timer for one position, with none of the
+    ///         liquidation machinery. Reverts (never liquidates, never
+    ///         silently no-ops) unless the position is in-band with no live
+    ///         timer. `msg.sender` is recorded as the armer and is what G4b
+    ///         pays out of the caller fee when the window is closed.
+    function armTimer(uint256 positionId, address owner_) external nonReentrant {
+        _arm(positionId, owner_, msg.sender);
+    }
+
+    /// @notice Batch form of {armTimer}. Arms every listed position or reverts
+    ///         — one ineligible entry reverts the whole batch, exactly as N
+    ///         separate `armTimer` calls would leave the eligible ones armed
+    ///         and the ineligible one reverted, but atomically.
+    /// @dev    The oracle/credit-price sharing this batch exists for is NOT in
+    ///         this contract: the prices come back from the CDP's
+    ///         `accrueAndReadDebt` / `positionCollateral` callbacks, so the
+    ///         memo that serves them has to be the CDP's own D4-narrow price
+    ///         memo. Route a batch through `Cdp.armTimers` to get it; calling
+    ///         this entrypoint directly resolves every position's prices live.
+    function armTimers(uint256[] calldata positionIds, address[] calldata owners) external nonReentrant {
+        uint256 n = positionIds.length;
+        if (n != owners.length) revert ArmArrayLengthMismatch(n, owners.length);
+        for (uint256 i = 0; i < n; ++i) {
+            _arm(positionIds[i], owners[i], msg.sender);
+        }
+    }
+
+    /// @dev The eligibility classification is the SAME decision tree as
+    ///      `_step2_collateralAssess` STEP 2/3/4/5, read in the same order, on
+    ///      the same two CDP reads — so a position this function arms is
+    ///      exactly a position on which `liquidate` would have produced
+    ///      `LiquidationOutcome.TimerStarted`, with an identical
+    ///      `LiquidationTimer` written. The differences are listed on the
+    ///      section header above.
+    function _arm(uint256 positionId, address owner_, address armer) internal {
+        if (owner_ == address(0)) revert ZeroAddress();
+
+        ILiquidationPositionView v = positionView;
+        if (address(v) == address(0)) revert InvalidPositionView();
+
+        // Step 1 parity: the MUTATING accrual read, same call, same order.
+        // `venueRecallAmount` is deliberately dropped — no recall happens here.
+        (uint256 td, uint256 cp,) = v.accrueAndReadDebt(positionId, owner_);
+        if (td > 0 && cp == 0) revert CreditPriceZero();
+
+        // Step 2 parity: the collateral snapshot. The four arrays are decoded
+        // and discarded; only the LTV scalars and the frozen flag classify.
+        (,,,, uint256 avgMaxLtv,, uint256 avgMaxThresholdToDelay, uint256 currentLtv, bool anyAssetFrozen) =
+            v.positionCollateral(positionId, owner_);
+        if (anyAssetFrozen) revert AssetFrozen();
+
+        bytes32 key = _timerKey(owner_, positionId);
+
+        // PORT-ONLY instant mode: the mode's contract is "liquidatable at the
+        // line, never delayed", so no timer is EVER written for it — the same
+        // refusal `_step2_collateralAssess` raises on its TimerStarted branch.
+        if (_instantMode[key]) revert InstantModeNotLiquidatable();
+
+        uint256 threshold = _immediateThreshold(avgMaxLtv, avgMaxThresholdToDelay);
+
+        LiquidationTimer storage t = _timers[key];
+        bool hasTimer = t.active;
+        uint256 delay = _liquidationDelay;
+
+        // PORT-ONLY stale-timer amnesty, mirrored EXACTLY (including the
+        // `LiquidationTimerCleared` emit): a timer nobody acted on for a
+        // further full delay period is evidence the position recovered, and
+        // an in-band position re-arms fresh underneath it.
+        if (hasTimer && block.timestamp >= uint256(t.startTime) + 2 * delay) {
+            delete _timers[key];
+            emit LiquidationTimerCleared(positionId, owner_);
+            hasTimer = false;
+        }
+
+        // Above the window: `liquidate` fires Immediate (no timer) or
+        // BrokeWindow (clears the timer). Neither writes a timer.
+        if (currentLtv > threshold) revert ArmAboveWindow(currentLtv, threshold);
+
+        if (hasTimer) {
+            // Expired: `liquidate` fires DelayExpired, or SavedByDelay if the
+            // position has fallen back under `avgMaxLtv`. Neither arms.
+            if (block.timestamp >= uint256(t.startTime) + delay) {
+                revert ArmTimerExpired(t.startTime, delay);
+            }
+            // Live: `liquidate` reverts `TimerActive` (in-band) or clears via
+            // SavedByDelay (recovered). Neither arms.
+            revert TimerActive();
+        }
+
+        // The one divergence — see the section header.
+        if (currentLtv <= avgMaxLtv) revert ArmNotAtRisk(currentLtv, avgMaxLtv);
+
+        // Byte-for-byte the write `_step2_collateralAssess` makes on the
+        // TimerStarted branch, with the same event.
+        _timers[key] = LiquidationTimer({active: true, startTime: uint64(block.timestamp), caller: armer});
+        emit LiquidationTimerStarted(positionId, owner_, uint64(block.timestamp));
     }
 
     /// @notice Admin escape hatch — when `protocolFeeRecipient` is unset,
