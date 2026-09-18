@@ -355,15 +355,24 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         uint256 currentScale;
         uint256 residueCollateral;
         uint256 residueBid;
-        /// PROPOSAL D15 — cumulative CDT / collateral this tier has EVER had drawn.
-        /// Written by `_recordDraw` on the liquidation path; ONE packed slot, and
-        /// NEVER zeroed, so after the first draw every later write is a
-        /// non-zero→non-zero SSTORE instead of a 20k zero→non-zero one.
+        /// PROPOSAL D15 — CDT / collateral drawn from this tier since its last
+        /// fold. Written by `_recordDraw` on the liquidation path; ONE packed
+        /// slot. FIXUP: `_foldPending` ZEROES this pair (and `set*` below), so
+        /// it never accumulates a tier's lifetime — the `CumulativeDrawOverflow`
+        /// cliff at 2^128 is unreachable by accumulation, which matters because
+        /// `cumColl` takes the caller's unbounded `sentAmount`. The price is
+        /// that the first draw after a fold is a 20k zero→non-zero SSTORE
+        /// rather than a 2.9k non-zero→non-zero one; the earlier "NEVER zeroed"
+        /// design traded that 17k against an unbounded-lifetime cliff, and the
+        /// cliff loses.
         uint128 cumCdt;
         uint128 cumColl;
         /// PROPOSAL D15 — the prefix of (`cumCdt`, `cumColl`) already folded into
         /// the indexes above. `pending = cum - settled`; a tier is fully
         /// pending-drained exactly when `totalBidAmount == 0` with pending > 0.
+        /// FIXUP: with `_foldPending` zeroing both pairs this is provably 0 at
+        /// rest. It is kept (rather than deleted) so `pending = cum - set`
+        /// remains the stated law and `_foldPending` stays correct on its own.
         uint128 setCdt;
         uint128 setColl;
     }
@@ -754,6 +763,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     event LtvDiscoContractUpdated(address previous, address current);
     /// @notice REMEDIATION (M1-LQ-1): emitted when `_drainSlot` migrates a
     ///         drained bid's pending collateral into `claimableCollateral`.
+
     event DrainedClaimAccrued(bytes32 indexed asset, address indexed bidder, uint256 indexed bidId, uint256 amount);
     /// @notice W6 Stage 3 — emitted once on `setLqBackstop` (SET-ONCE).
     event LqBackstopWired(address registry, address transmuter);
@@ -2307,8 +2317,30 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
             emit SlotDrained(asset, premium, v.epoch - 1);
         }
         if (v.scale != v.keyScale) s.currentScale = v.scale;
-        s.setCdt = cc;
-        s.setColl = ck;
+        // [PROPOSAL D15 FIXUP: ZERO both counters instead of advancing the
+        //  settled prefix. `cum` and `set` are only ever read as the difference
+        //  `cum - set` (`_slotView`, and the early-return above), so zeroing
+        //  both preserves `pending == 0` exactly — and it makes the
+        //  `CumulativeDrawOverflow` cliff UNREACHABLE by accumulation. The
+        //  cliff was real on the collateral leg: `cumCdt` is bounded per drain
+        //  cycle by `MAX_BID_THRESHOLD` (a tier's depth can never exceed
+        //  `bidThreshold + minimumBid`), but `cumColl` accumulates the caller's
+        //  `sentAmount`, which nothing in this contract bounds — a tier's
+        //  LIFETIME collateral could cross 2^128 and brick every later
+        //  liquidation into that tier. After this change each counter holds at
+        //  most ONE unfolded run of draws.
+        //  The `_recordDraw` overflow check STAYS, as belt and braces: a single
+        //  unfolded run is still only bounded by the caller.
+        //  COST: the next draw on a folded tier pays a zero→non-zero SSTORE on
+        //  the `cum` slot (20k) instead of a non-zero→non-zero one (2.9k), and
+        //  earns the matching 4,800 refund here. Measured in P3-PROGRESS.
+        //  The `set*` writes are no-ops once this is the only writer (both are
+        //  provably 0 at rest); they cost 100 gas each on an already-warm slot
+        //  and keep `pending = cum - set` true independently of who calls.]
+        s.cumCdt = 0;
+        s.cumColl = 0;
+        s.setCdt = 0;
+        s.setColl = 0;
         // Belt and braces: `_recordDraw` already retired the live set and cleared
         // the bit at the moment the tier hit zero, so both lines below are
         // normally no-ops. They cost one warm SLOAD each and make `_foldPending`

@@ -1606,6 +1606,48 @@ contract LiqQueueTest is Test {
         assertEq(raw, q.liveBidCount(ATOM, 1), "bids.length == liveBids");
     }
 
+    /// PROPOSAL D15 FIXUP — the `CumulativeDrawOverflow` cliff.
+    ///
+    /// `_recordDraw` accumulates the collateral a tier receives into a `uint128`.
+    /// `cumCdt` is bounded per drain cycle (a tier's depth can never exceed
+    /// `bidThreshold + minimumBid`), but `cumColl` takes the caller's
+    /// `sentAmount`, which nothing in this contract bounds. While `_foldPending`
+    /// merely ADVANCED a settled prefix, that pair accumulated over the tier's
+    /// whole LIFETIME, so a tier could cross 2^128 and then revert
+    /// `CumulativeDrawOverflow` on every later liquidation — bricked. The fold
+    /// now ZEROES both counters, so a tier only ever carries ONE unfolded run.
+    ///
+    /// 4 x 1e38 wei is 4e38 > 2^128 (3.40e38) with every individual draw
+    /// comfortably inside it. Pre-fix the FOURTH cycle reverts.
+    function test_LiqQueue_D15_CumulativeDrawsBeyond2Pow128_DoNotOverflow() public {
+        vm.prank(OWNER);
+        q.addQueue(OSMO, 5, 1_000_000 ether, IERC20(address(coll)));
+
+        uint256 perCycleBid = 1_000_000 ether; // the tier's whole capacity
+        uint256 perCycleColl = 1e38;
+        uint256 cycles = 4;
+        uint256 totalColl;
+
+        for (uint256 i = 0; i < cycles; ++i) {
+            vm.prank(ALICE);
+            uint256 id = q.submitBid(OSMO, 1, perCycleBid, address(0));
+            vm.prank(OWNER);
+            coll.mint(address(q), perCycleColl);
+            vm.prank(POSITIONS);
+            q.liquidate(OSMO, perCycleBid, perCycleColl, address(0));
+            totalColl += perCycleColl;
+
+            // The claim FOLDS the tier, and the fold is what zeroes the counters.
+            uint256[] memory ids = new uint256[](1);
+            ids[0] = id;
+            uint256 before = coll.balanceOf(ALICE);
+            vm.prank(ALICE);
+            q.claimLiquidations(OSMO, ids);
+            assertEq(coll.balanceOf(ALICE) - before, perCycleColl, "every cycle pays out in full");
+        }
+        assertGt(totalColl, uint256(type(uint128).max), "the run must actually cross 2^128");
+    }
+
 
     // -----------------------------------------------------------------
     // CL-4 regression tests — Track CL-2 row #16 / row #17 + named-but-
