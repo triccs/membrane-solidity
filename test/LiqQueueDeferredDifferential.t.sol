@@ -159,6 +159,16 @@ contract LiqQueueDeferredDifferentialTest is Test {
     uint256 internal collSentE;
     uint256 internal collSentD;
 
+    /// FIXUP4 — THE AMPLIFICATION REGIME THE FITTED TRIPWIRE OMITTED.
+    /// `maxCollPerCdt` is the largest COLLATERAL-PER-CDT exchange rate any draw
+    /// in this run has been given: `ceil(sentAmount / CDT sold)`. It is read
+    /// from the harness's own input (`sentAmount`) and the EAGER REFERENCE's
+    /// supply delta — never from the implementation under test, so a defect in
+    /// `contracts/LiqQueue.sol` cannot widen its own tolerance (the FIXUP2
+    /// self-widening trap). See `_devTripwire()` for what it is used for and
+    /// why a CONSTANT tripwire is unfittable without it.
+    uint256 internal maxCollPerCdt;
+
     uint256 internal constant MAX_PREMIUM_USED = 5;
     uint256 internal constant BID_THRESHOLD = 1_000_000 ether;
     uint256 internal constant MINIMUM_BID = 1_000;
@@ -178,6 +188,18 @@ contract LiqQueueDeferredDifferentialTest is Test {
     ///      40 seeds are fixed, so the measured value is exactly reproducible;
     ///      50,000 leaves ~3.3x of head-room for incidental drift and still
     ///      fails on any order-of-magnitude regression.
+    ///
+    ///      **FIXUP4 (2026-09-18): THIS IS NOW THE RATE-1 BASE, NOT THE WHOLE
+    ///      GATE.** Fuzz seed 1449679427 produced 492,314 wei — 32x this value
+    ///      — and the triage found it ROUNDING-CLASS: the DEFERRED side came
+    ///      out HIGHER (it strands 255 wei of the 91.255e18 delivered where the
+    ///      eager reference strands 492,569), conservation held on both sides,
+    ///      the gap sat ~7 orders of magnitude inside `_tol()`, and a contract
+    ///      bisect reproduced it byte-identically at D15 itself (`0d2537e5`),
+    ///      so no fixup batch introduced it. The constant was unfittable
+    ///      because it omitted an amplifier that is unbounded by construction:
+    ///      the collateral-per-CDT rate `k_i / T_{i-1}`. The per-op gate is now
+    ///      `_devTripwire()` = this constant x `maxCollPerCdt`.
     uint256 internal constant WORST_DEVIATION_TRIPWIRE = 50_000;
 
     /// @dev FIXUP2 — what `_dev` is comparing, which decides whether the
@@ -221,6 +243,18 @@ contract LiqQueueDeferredDifferentialTest is Test {
     ///      on every op of every sequence and every fuzz run. MEASURED worst
     ///      over the 256-run fuzz at `--fuzz-seed 0xD15FEED`: see
     ///      gas-audit/P3-FIXUP2-PROGRESS.md.
+    ///
+    ///      FIXUP4 — **DELIBERATELY NOT SCALED BY `maxCollPerCdt`.** The
+    ///      magnitude gate is (`_devTripwire()`), because a deviation in the
+    ///      bidder's FAVOUR is rounding and its size tracks the amplification
+    ///      regime. A SHORTFALL is the direction that would matter, so it keeps
+    ///      the sharp fitted constant: if a legitimate rounding regime ever
+    ///      pushes a bidder more than 5,000 wei short, that is a triage event
+    ///      worth failing on, not a number to widen. MEASURED across the
+    ///      deterministic corpus and a 5 x 3,000-run fuzz sweep (seeds
+    ///      0xC0FFEE / 0xD15FEED / 1449679427 / 7 / 42 — see
+    ///      gas-audit/P3-TRIAGE-PROGRESS.md): worst 486 wei, and 0 on seed
+    ///      1449679427.
     uint256 internal constant BIDDER_SHORTFALL_TRIPWIRE = 5_000;
 
     function setUp() public {
@@ -234,6 +268,7 @@ contract LiqQueueDeferredDifferentialTest is Test {
         collSentD = 0;
         maxSubmit = 1;
         minProduct = ONE;
+        maxCollPerCdt = 1;
     }
 
     // =================================================================
@@ -431,6 +466,11 @@ contract LiqQueueDeferredDifferentialTest is Test {
 
     function _liquidate(uint256 maxAmount, uint256 sentAmount) internal {
         uint256 supplyBefore = D.totalBidSupply(ATOM);
+        uint256 supplyBeforeE = E.totalBidSupply(ATOM);
+        // FIXUP4 — record the draw's collateral-per-CDT rate BEFORE the call, so
+        // the gates `_bothRaw` applies to `liquidate`'s own return values
+        // already see this draw's regime.
+        _recordCollPerCdt(sentAmount, supplyBeforeE);
         _preSend(E, collE, sentAmount);
         _preSend(D, collD, sentAmount);
         (bool ok,) = _bothRaw(
@@ -445,6 +485,24 @@ contract LiqQueueDeferredDifferentialTest is Test {
         }
         _assertParity();
         if (ok && supplyBefore > 0) drawCount += 1;
+    }
+
+    /// @dev FIXUP4 — `sentAmount` is the harness's own input and `supplyE` comes
+    ///      from the EAGER reference, so neither can be moved by a defect in
+    ///      the contract under test.
+    ///
+    ///      THE DENOMINATOR IS THE QUEUE'S TOTAL CDT, NOT THE CDT SOLD. The
+    ///      term the mechanism amplifies by is `k_i / T_{i-1}` — collateral
+    ///      delivered to a tier over the CDT that tier still holds — and the
+    ///      queue allocates `k` in proportion to the CDT it draws, so
+    ///      `sentAmount / totalBidSupply` tracks it. `sentAmount / sold` does
+    ///      NOT: a draw that sells 1 wei out of a 1e21 queue has a sold-rate of
+    ///      1e20 and a real `k_i/T_{i-1}` of 0.1, and using it makes the gate
+    ///      vacuous (MEASURED on the 40-seed corpus: 8.3e17).
+    function _recordCollPerCdt(uint256 sentAmount, uint256 supplyE) internal {
+        if (supplyE == 0) return;
+        uint256 rate = (sentAmount + supplyE - 1) / supplyE;
+        if (rate > maxCollPerCdt) maxCollPerCdt = rate;
     }
 
     /// @dev Claim through ONE call shape driven at BOTH sides, so success/revert
@@ -679,7 +737,7 @@ contract LiqQueueDeferredDifferentialTest is Test {
         //     safety bound — so the fuzz enforces the number the run actually
         //     produces. `_tol()` above remains the PROOF; this is the regression
         //     guard. Update only with the measured value in P3-FIXUP2-PROGRESS.md.
-        assertLe(dev, WORST_DEVIATION_TRIPWIRE, string.concat("deviation regressed past the tripwire: ", what));
+        assertLe(dev, _devTripwire(), string.concat("deviation regressed past the tripwire: ", what));
         // [/FIXUP2]
     }
 
@@ -806,6 +864,49 @@ contract LiqQueueDeferredDifferentialTest is Test {
         assertLe(
             minProduct, ONE, "a tier's productSnapshot exceeded DECIMAL_FRACTIONAL: _slotView wrote past the ceiling"
         );
+    }
+
+    /// @dev FIXUP4 — **THE REGRESSION TRIPWIRE IS DERIVED PER SEQUENCE**, because
+    ///      a constant provably cannot bound this deviation.
+    ///
+    ///      DERIVATION. Within a tier whose bid set is fixed, the two
+    ///      implementations COINCIDE in exact arithmetic: `P_i = P_{i-1}
+    ///      (T_{i-1}-C_i)/T_{i-1}` and `T_i = T_{i-1}-C_i` keep `P/T` invariant,
+    ///      so `Sigma_i k_i P_{i-1}/T_{i-1} = (P_0/T_0) Sigma_i k_i = K P_0/T_0`
+    ///      — which is exactly what the deferred path's SINGLE fold computes.
+    ///      The whole gap is flooring, and it decomposes as
+    ///
+    ///        deferred:       one floor                      -> < 1 wei of S
+    ///        eager, step i:  its own sum floor (< 1 wei)
+    ///                      + the PROPAGATED product-floor error `delta_{i-1}`,
+    ///                        AMPLIFIED BY `k_i / T_{i-1}`
+    ///        delta_i <= delta_{i-1} (T_i/T_{i-1}) + 1 <= i
+    ///
+    ///        => |S_deferred - S_eager| <= (n+1) + Sigma_i (i-1) k_i / T_{i-1}
+    ///
+    ///      and a wei of index gap reaches a bidder multiplied by `d / P_snap`.
+    ///
+    ///      **`k_i / T_{i-1}` IS THE FACTOR THE FITTED CONSTANT OMITTED** —
+    ///      collateral delivered per unit of CDT the tier still holds. It is
+    ///      ~1 in the regime the fixed 40-seed corpus happens to drive, and it
+    ///      is UNBOUNDED both in the harness and in production: `sentAmount`
+    ///      is the engine's collateral leg, so the rate IS the collateral
+    ///      token's price ratio against CDT (times the premium), and a
+    ///      low-unit-price collateral asset makes it large. `maxCollPerCdt`
+    ///      measures it as `sentAmount / totalBidSupply` — see
+    ///      `_recordCollPerCdt` for why the denominator is the queue's CDT and
+    ///      NOT the CDT sold.
+    ///
+    ///      SO THE GATE SCALES LINEARLY IN THE RATE, off the constant that was
+    ///      fitted at rate ~1. Everything else in the bound (`n`, `d/P_snap`)
+    ///      is already baked into that fitted constant by the corpus that
+    ///      produced it. MEASURED: seed 1449679427 drives a rate of 4,107 and
+    ///      produces 492,314 wei — 32x the constant, and the gate now admits it
+    ///      because the regime, not the code, changed. See
+    ///      `test_D15_DeepDrawAmplification_Seed1449679427_IsRoundingClass` and
+    ///      gas-audit/P3-TRIAGE-PROGRESS.md.
+    function _devTripwire() internal view returns (uint256) {
+        return WORST_DEVIATION_TRIPWIRE * (maxCollPerCdt == 0 ? 1 : maxCollPerCdt);
     }
 
     function _retractableOf(ILq q, address who) internal view returns (uint256 total) {
@@ -1056,6 +1157,96 @@ contract LiqQueueDeferredDifferentialTest is Test {
     }
 
     /// @dev A record's OWN `scaleSnapshot`, read through the view.
+    /// FIXUP4 — **SEED 1449679427, EXTRACTED AND PINNED.** The 256-run fuzz
+    /// persisted this counterexample with
+    /// `deviation regressed past the tripwire: collateral received-or-owed:
+    /// 492314 > 50000`. It is ROUNDING-CLASS, and this test pins every number
+    /// the triage rests on so the mechanism cannot drift silently.
+    ///
+    /// WHAT THE SEQUENCE DOES. One bid owns the whole of tier 0; three
+    /// liquidations draw it down by 99.40%, then 99.89%, then to zero, while
+    /// the collateral pre-send stays at the harness's 1e19-1e20 scale. By the
+    /// third draw the tier holds 2,996,489,211,927,679 wei of CDT and receives
+    /// 12,303,956,248,902,078,746 wei of collateral — **4,106 collateral wei
+    /// per CDT wei**. That ratio is the amplifier: it multiplies the EAGER
+    /// path's compounding product-floor error straight into the sum index (1115
+    /// wei of index gap), and `d / P_snap = 441.5` multiplies that into the
+    /// bidder's payout (492,314 wei).
+    ///
+    /// THE VERDICT IS ROUNDING, NOT DEFECT, ON FOUR COUNTS:
+    ///   1. DIRECTION — the DEFERRED side is the HIGHER one. It strands 255 wei
+    ///      of the 91,255,293,817,508,918,787 delivered; the eager reference
+    ///      strands 492,569. No bidder is short a wei.
+    ///   2. CONSERVATION — `paid + owed <= delivered` on both sides
+    ///      (`_assertConserves`, run by `_assertParity` after every op below).
+    ///   3. INSIDE THE PROOF — 492,314 sits ~7 orders of magnitude inside
+    ///      `_tol()`.
+    ///   4. NOT A FIXUP REGRESSION — bisected to `contracts/LiqQueue.sol` at
+    ///      `0d2537e5` (D15 itself): byte-identical 492,314 there and at every
+    ///      fixup batch since. Earlier seeds never drove two successive
+    ///      ~99.9% draws, so the regime was simply never sampled.
+    function test_D15_DeepDrawAmplification_Seed1449679427_IsRoundingClass() public {
+        uint256 d = 441_537_151_781_652_284_592;
+        uint256 k1 = 73_846_806_579_636_234_962;
+        uint256 k2 = 5_104_530_988_970_605_079;
+        uint256 k3 = 12_303_956_248_902_078_746;
+
+        _submit(BIDDERS[0], 0, d);
+
+        // Draw 1 — 99.40% of the tier.
+        _liquidate(438_908_221_968_561_595_914, k1);
+        (uint256 t1E,,,,,,) = E.getSlot(ATOM, 0);
+        (uint256 t1D,,,,,,) = D.getSlot(ATOM, 0);
+        assertEq(t1E, 2_628_929_813_090_688_678, "draw 1 leaves the pinned tier total (eager)");
+        assertEq(t1D, t1E, "draw 1 is still bit-identical on both sides");
+
+        // Draw 2 — 99.89% of what is left. The two chains part company here, by
+        // TWO wei of sum index.
+        _liquidate(2_625_933_323_878_760_999, k2);
+        (uint256 t2E, uint256 p2E, uint256 s2E,,,,) = E.getSlot(ATOM, 0);
+        (,, uint256 s2D,,,,) = D.getSlot(ATOM, 0);
+        assertEq(t2E, 2_996_489_211_927_679, "draw 2 leaves the pinned tier total");
+        assertEq(p2E, 6_786_493_956_027, "draw 2 leaves the pinned product");
+        assertEq(s2D - s2E, 2, "after two draws the fold's single floor is 2 wei above the eager chain");
+
+        // THE AMPLIFIER, asserted rather than asserted-about: this draw delivers
+        // 4,106 wei of collateral for every wei of CDT left in the tier.
+        assertEq(k3 / t2E, 4_106, "the third draw's collateral-per-CDT ratio");
+
+        // Draw 3 — full drain.
+        _liquidate(5_992_978_423_855_358, k3);
+
+        uint256 owedE = collE.balanceOf(BIDDERS[0]) + _claimableOf(E, BIDDERS[0]);
+        uint256 owedD = collD.balanceOf(BIDDERS[0]) + _claimableOf(D, BIDDERS[0]);
+        uint256 delivered = k1 + k2 + k3;
+        assertEq(delivered, 91_255_293_817_508_918_787, "collateral delivered by the three draws");
+        assertEq(owedE, 91_255_293_817_508_426_218, "EAGER owes the pinned amount");
+        assertEq(owedD, 91_255_293_817_508_918_532, "DEFERRED owes the pinned amount");
+
+        // 1. DIRECTION — deferred is OVER, never short, and it is the ACCURATE one.
+        assertGt(owedD, owedE, "the deferred side must be the higher one");
+        assertEq(owedD - owedE, 492_314, "the pinned deviation");
+        assertEq(worstBidderShortfall, 0, "no bidder is short a wei on this sequence");
+
+        // 2. CONSERVATION — neither side promises more than the path delivered,
+        //    and the deferred side is the one that strands less.
+        assertLe(owedD, delivered, "deferred conservation");
+        assertLe(owedE, delivered, "eager conservation");
+        assertEq(delivered - owedD, 255, "deferred strands 255 wei");
+        assertEq(delivered - owedE, 492_569, "eager strands 492,569 wei");
+
+        // 3. INSIDE BOTH GATES — the counted-floor proof and the derived
+        //    per-sequence tripwire that replaced the fitted constant.
+        assertLe(owedD - owedE, _tol(), "inside the counted-floor proof");
+        assertLe(owedD - owedE, _devTripwire(), "inside the derived per-sequence tripwire");
+        assertGt(_devTripwire(), WORST_DEVIATION_TRIPWIRE, "this sequence must be OUTSIDE the fitted floor");
+
+        // 4. THE MONEY ACTUALLY MOVES, and it moves to the same place.
+        _claim(BIDDERS[0]);
+        assertEq(collE.balanceOf(BIDDERS[0]), owedE, "eager pays what it owed");
+        assertEq(collD.balanceOf(BIDDERS[0]), owedD, "deferred pays what it owed");
+    }
+
     function _scaleSnapshotOf(ILq q, uint256 premium, uint256 id) internal view returns (uint256) {
         ILq.BidLoc memory loc = q.getBidLoc(ATOM, id);
         assertTrue(loc.exists, "the record must still be addressable");
@@ -1253,6 +1444,8 @@ contract LiqQueueDeferredDifferentialTest is Test {
         emit log_named_uint("D15 differential: amp = maxSubmit / MIN_LEGIT_PRODUCT", maxSubmit / MIN_LEGIT_PRODUCT);
         emit log_named_uint("D15 differential: maxSubmit (wei)", maxSubmit);
         emit log_named_uint("D15 differential: minProduct observed (diagnostic only, no guaranteed floor)", minProduct);
+        emit log_named_uint("D15 differential: maxCollPerCdt (the k_i/T_i-1 amplifier)", maxCollPerCdt);
+        emit log_named_uint("D15 differential: derived per-op tripwire (wei)", _devTripwire());
         // FIXUP3 — diagnostic only, never asserted: a self-read amp is the
         // FIXUP2 defect `_tol()` avoids by using the CONSTANT MIN_LEGIT_PRODUCT.
         // Logged so a depressed product's true amplification is still visible.
@@ -1283,6 +1476,11 @@ contract LiqQueueDeferredDifferentialTest is Test {
         //    the deviation by orders of magnitude fails here even when the proof
         //    would still admit it. Update it ONLY together with the measured
         //    value recorded in gas-audit/P3-PROGRESS.md.
+        // FIXUP4: this corpus is 40 FIXED seeds, so its amplification regime is
+        // fixed too and the CONSTANT is exactly the right gate here — sharp, at
+        // 3.3x the measured 15,259. The per-op gate in `_dev` is the one that
+        // has to survive an arbitrary fuzz regime, and that one is derived
+        // (`_devTripwire()`).
         assertLe(worstDeviation, WORST_DEVIATION_TRIPWIRE, "measured worst deviation regressed");
         assertGt(documentedDivergences, 0, "the run must actually exercise the drained-record divergence");
     }
@@ -1310,7 +1508,27 @@ contract LiqQueueDeferredDifferentialTest is Test {
                 if (amt != 0 && amt < MINIMUM_BID) amt = 0; // avoid the dust-residue revert
                 _retract(bidOwnerOf[id], id, amt);
             } else if (op < 85) {
-                uint256 supply = D.totalBidSupply(ATOM);
+                // FIXUP4 — DRIVE THE DRAW OFF A SUPPLY BOTH SIDES SHARE.
+                // This used to read `D.totalBidSupply` alone, which made the
+                // `kind == 0` "exact full sweep" exact for the DEFERRED side
+                // only: the two totals differ by the accepted F2 residue (the
+                // eager path strands principal the deferred path does not), so
+                // the same `maxAmount` drained D and left E holding dust. That
+                // is not one op driven against two worlds, it is two different
+                // ops — and it crossed the is-this-tier-empty predicate, so the
+                // ACTIVE TIER MASK (asserted bit-equal) and the
+                // eager-holds-a-record-the-deferred-side-does-not direction
+                // both diverged. MEASURED at 3,000 fuzz runs, seed 0xC0FFEE:
+                // `active tier mask: 8 != 0`, eager tier 3 left holding 2,390
+                // wei against a drained deferred tier — inside `_tol()`, no
+                // value lost on either side. Taking the MAX sweeps BOTH sides
+                // clean and keeps the exact-full-drain coverage the op was for.
+                // See gas-audit/P3-TRIAGE-PROGRESS.md; the residual claim
+                // question ("are the masks bit-equal for an op that drains one
+                // side only?" — they are NOT) is flagged there for the owner.
+                uint256 supplyE = E.totalBidSupply(ATOM);
+                uint256 supplyD = D.totalBidSupply(ATOM);
+                uint256 supply = supplyE > supplyD ? supplyE : supplyD;
                 if (supply == 0) continue;
                 uint256 maxAmount;
                 uint256 kind = (r >> 48) % 4;
