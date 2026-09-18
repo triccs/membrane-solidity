@@ -652,7 +652,7 @@ consults `Collateral` through the `ICollateral` interface
 
 ### 3.2 The `AssetParams` struct
 
-`Collateral.sol:39-46`:
+`Collateral.sol:47-70`:
 
 ```solidity
 struct AssetParams {
@@ -662,8 +662,28 @@ struct AssetParams {
     address oracle_source;           // per-asset oracle (may differ per cAsset)
     bool    enabled;                 // DISPLAY-ONLY (ruled 2026-09-06) — see below
     uint64  onboarding_window_end;   // 0 = genesis; block.timestamp+90d = autonomous
+    bool    is_stablecoin;           // PORT-ONLY (owner-ruled 2026-09-17) — see below
 }
 ```
+
+**`is_stablecoin` — PORT-ONLY (owner-ruled 2026-09-17; CAPITAL_LOSS_SURFACE
+SCI-A1).** Packs into the `oracle_source` slot (20+1+8+1 = 30/32 bytes — no
+new storage slot). Set only at asset CREATION (§3.3) and immutable afterwards
+(§3.4). A stablecoin carries **no liquidation-delay window**:
+`max_threshold_to_delay` is forced to `0` at register and update
+(`_requireNoWindowIfStable`, `Collateral.sol:326-332`), so a stable-only
+position is liquidatable at its max LTV with no timer (§8.3/LiquidationEngine
+§Step 2, `01-credit-core.md` §6). The CDP refuses to mix stable and volatile
+collateral in one position (new `requireSameCollateralClass` view, §3.5b), so
+the zero window is always exact — never a value-weighted blend of stable and
+volatile thresholds. Rationale (owner, verbatim): *"We should remove delays
+from stablecoin positions … remove the ability to add stablecoins to
+positions that have volatile assets so we can accurately skip the delay."* At
+~96% max LTV the 4%/8h window puts the immediate-liquidation threshold at
+0.96 × 1.04 = 99.84% LTV (0.16% keeper buffer) — a depeg gives no time to
+wait. PORT-ONLY (rule N4): the Rust `cAsset`
+(`membrane-core/packages/membrane/src/types.rs:432`) has no stable label;
+parity audits must not flag this field as drift.
 
 Recorded under the `assets[denom]` mapping AND mirrored into a
 boolean `assetExists[denom]`. The mirror is necessary because Solidity
@@ -685,10 +705,14 @@ missing-enforcement bug.
 
 #### Path 1 — `addAssetAtInstantiate`
 
-`Collateral.sol:112-116`. Owner-only. Stamps
+`Collateral.sol:201-205`. Owner-only. Stamps
 `onboarding_window_end = 0`, i.e. the asset behaves as fully onboarded
 from day one. Reverts `InvalidParams` if the caller passes a non-zero
-window.
+window. **The only two paths that can set `is_stablecoin = true`** are this
+one and the constructor's genesis-list loop (`Collateral.sol:184-192`, same
+`_registerAsset` call) — both owner-gated (owner-ruled 2026-09-17). Every
+stable label traces to an explicit owner decision at creation time; there is
+no default-true path.
 
 #### Path 2 — `maybeOnboard` (Phase O Stream 1 — REPLACES `addAssetAutonomous`)
 
@@ -711,18 +735,35 @@ Stamps `onboarding_window_end = block.timestamp + 90 days` and
 **deleted**. Tests that used it now `vm.prank(address(disco))` and
 call `maybeOnboard` directly.
 
+**`maybeOnboard` NEVER mints a stable label** (owner-ruled 2026-09-17;
+CAPITAL_LOSS_SURFACE SCI-A1): the built `AssetParams` explicitly sets
+`stamped.is_stablecoin = false` (`Collateral.sol:274-277`) before
+`_registerAsset`. This path has no owner/governance step — it is triggered by
+a permissionless Disco deposit — so an autonomously onboarded asset is
+volatile-class *forever* (the label is immutable, §3.4). The assignment is
+explicit, not a relied-upon zero-default, so a future field reorder cannot
+silently flip it.
+
 ### 3.4 The post-registration immutability constraint
 
-`updateAsset` (`Collateral.sol:133-146`) is the *only* mutator for
+`updateAsset` (`Collateral.sol:289-309`) is the *only* mutator for
 already-registered assets. It rejects writes to:
 
 - `onboarding_window_end` (revert `WindowEndImmutable`)
 - `temp_ltv` (revert `TempLtvImmutable`)
+- `is_stablecoin` (revert `StablecoinLabelImmutable`, `Collateral.sol:301-303`
+  — PORT-ONLY, owner-ruled 2026-09-17; CAPITAL_LOSS_SURFACE SCI-A1)
 
-The other three fields (`max_threshold_to_delay`, `oracle_source`,
-`enabled`) are owner-mutable in place — but note `enabled` is DISPLAY-ONLY
-(§3.2): mutating it changes no protocol behaviour, only the FrontendLens
-readout, and it freezes at `true` post-renounce.
+The remaining two fields (`max_threshold_to_delay`, `oracle_source`) are
+owner-mutable in place, and `enabled` is a third field that is technically
+writable but DISPLAY-ONLY (§3.2): mutating it changes no protocol behaviour,
+only the FrontendLens readout, and it freezes at `true` post-renounce. A
+write to `max_threshold_to_delay` is itself constrained once the asset is
+labelled stable: `_requireNoWindowIfStable` (`Collateral.sol:326-332`) is
+re-run on every `updateAsset` call and reverts
+`StablecoinDelayWindowNonZero(denom, attempted)` if the caller tries to hand
+a stablecoin a non-zero window — so stored state can never contradict the
+label between writes, not just at registration.
 
 Proof obligation (**COL-1**): for any post-registration trace,
 `assets[denom].temp_ltv` and `assets[denom].onboarding_window_end` are
@@ -730,6 +771,14 @@ constant after the first write. This is the Solidity port of
 `quint/organs/collateral.qnt:inv_onboarding_end_immutable` plus an
 analogous `temp_ltv` clause. Both are checked **structurally** at the
 mutator entry point — no runtime invariant is needed.
+
+Proof obligation (**COL-11**, PORT-ONLY, owner-ruled 2026-09-17):
+`assets[denom].is_stablecoin` is constant after the first write (structural,
+`updateAsset` precondition) AND `assets[denom].is_stablecoin ⇒
+assets[denom].max_threshold_to_delay == 0` holds after every write, register
+or update (structural, `_requireNoWindowIfStable` called from both
+`_registerAsset` (`Collateral.sol:317`) and `updateAsset`
+(`Collateral.sol:304`)). No Rust analogue — see §3.2.
 
 ### 3.5 `currentMaxLTV(asset)` — the dynamic LTV view
 
@@ -762,6 +811,39 @@ goes wild, the protocol consumes ≤ 90%.
 > `MIN_DISCO_LTV_SUPPLY` floor in LtvDisco (see `02-tranche-disco-revenue.md`
 > LTV-M-03) because wiring the oracle without a supply floor would let a 1-wei
 > MBRN deposit peg a fresh asset to the 90% hard cap.
+
+### 3.5b `isStablecoin` / `requireSameCollateralClass` — stable/volatile isolation views (PORT-ONLY, owner-ruled 2026-09-17)
+
+`Collateral.sol:445-465`. CAPITAL_LOSS_SURFACE SCI-A1/SCI-A2. No Rust
+analogue; parity audits must not flag either view as drift.
+
+```
+isStablecoin(asset) ≡
+    require assetExists[asset]                       ── else AssetNotRegistered
+    assets[asset].is_stablecoin
+```
+
+`requireSameCollateralClass(existing, added)` (`Collateral.sol:461-465`,
+`external view`) reverts `MixedStableVolatileCollateral(existing, added)`
+unless `isStablecoin(existing) == isStablecoin(added)`. It is the sole
+enforcement point for "a position holds stablecoin collateral OR volatile
+collateral, never both" — consumed by `Cdp.deposit` at the single site where
+a NEW denom enters a position (`01-credit-core.md` §2.A.1, `Cdp.sol:1458-1469`).
+The revert lives in `Collateral`, not `Cdp`, to keep the check off the
+already-over-EIP-170 CDP's bytecode (the same pattern as
+`requireWithdrawAllowed`, §3.7). Because the label is immutable (§3.4),
+comparing a new denom against **any one** existing entry of the position is
+sufficient by induction — every prior entry already passed the same check,
+so they all share one class.
+
+Residual, **not a capital-loss path**: a permissionless third party can pin
+an *empty* position's collateral class with a dust deposit before the
+intended owner deposits (the position's class is whichever denom arrives
+first, and `deposit` is permissionless per position). The position owner
+recovers by withdrawing the dust and depositing the intended asset, or by
+opening a fresh position — no funds are put at risk, only a minor UX
+friction. See `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md` "Stable-collateral
+isolation" and `specs/CAPITAL_LOSS_SURFACE.md` SCI-A2.
 
 ### 3.6 `isValidCollateral(asset)` — the P-20 view
 
@@ -849,6 +931,9 @@ restating the value as a literal.
 | `inv_instantiate_assets_bypass_onboarding` | history witness — only path-1 assets have `window_end == 0` | ghost | log |
 | `inv_autonomous_windows_in_future_when_created` | history witness — every path-2 asset's `window_end` was `> creationTime` | ghost | log |
 | `inv_onboarding_end_immutable` | structural — enforced at `updateAsset` precondition | cheap | revert |
+| `inv_stablecoin_label_immutable` | PORT-ONLY (owner-ruled 2026-09-17) — `is_stablecoin` constant after first write | cheap | revert (`StablecoinLabelImmutable`) |
+| `inv_stablecoin_zero_delay_window` | PORT-ONLY (owner-ruled 2026-09-17) — `is_stablecoin ⇒ max_threshold_to_delay == 0`, checked at register AND update | cheap | revert (`StablecoinDelayWindowNonZero`) |
+| `inv_autonomous_never_stable` | PORT-ONLY (owner-ruled 2026-09-17) — `maybeOnboard` always registers `is_stablecoin == false` | structural | n/a (explicit assignment) |
 
 ---
 
@@ -1779,6 +1864,8 @@ discoOracle   : IDiscoOracle                                    // line 64
 | `currentMaxLTV` | view | — |
 | `isAssetInOnboarding` | view | — |
 | `isValidCollateral` | view | — |
+| `isStablecoin` | view | reverts if unregistered (PORT-ONLY, owner-ruled 2026-09-17) |
+| `requireSameCollateralClass` | view | reverts `MixedStableVolatileCollateral` (PORT-ONLY, owner-ruled 2026-09-17) |
 | `requireWithdrawAllowed` | view | reverts |
 | `requireBorrowAllowed` | view | reverts |
 
@@ -1829,6 +1916,9 @@ once and frozen.
 | `inv_instantiate_assets_bypass_onboarding` | history witness | ghost | FV-only |
 | `inv_autonomous_windows_in_future_when_created` | history witness | ghost | FV-only |
 | `inv_onboarding_end_immutable` | structural | cheap | enforced by `updateAsset` revert paths |
+| `inv_stablecoin_label_immutable` | PORT-ONLY (owner-ruled 2026-09-17), no Rust analogue | cheap | enforced by `updateAsset` (`StablecoinLabelImmutable`) |
+| `inv_stablecoin_zero_delay_window` | PORT-ONLY (owner-ruled 2026-09-17), no Rust analogue | cheap | enforced by `_requireNoWindowIfStable` at register + update (`StablecoinDelayWindowNonZero`) |
+| `inv_autonomous_never_stable` | PORT-ONLY (owner-ruled 2026-09-17), no Rust analogue | structural | `maybeOnboard` hard-codes `is_stablecoin = false` |
 
 ### 9.4 `MembraneAccessControl` (cited at `quint/lib/access_control.qnt`)
 
@@ -1953,6 +2043,9 @@ execution OR an invariant lemma).
 | COL-8 | `requireBorrowAllowed` reverts iff in window AND `totalAfter > lentIntoTranche` | entry | T |
 | COL-9 | `isValidCollateral(0)` returns false | entry | T (vacuous) |
 | COL-10 | `isAssetInOnboarding(unknown)` returns false (no revert) | entry | T |
+| COL-11 | PORT-ONLY (owner-ruled 2026-09-17): `is_stablecoin` is post-registration immutable, AND `is_stablecoin ⇒ max_threshold_to_delay == 0` holds after every register/update write | `updateAsset`, `_registerAsset`, `_requireNoWindowIfStable` | T |
+| COL-12 | PORT-ONLY (owner-ruled 2026-09-17): `maybeOnboard` always registers `is_stablecoin == false` | `maybeOnboard` | T |
+| COL-13 | PORT-ONLY (owner-ruled 2026-09-17): `requireSameCollateralClass(a, b)` reverts iff `isStablecoin(a) != isStablecoin(b)` | `requireSameCollateralClass` | T |
 
 ### AccessControl
 

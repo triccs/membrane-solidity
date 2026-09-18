@@ -327,6 +327,27 @@ Core LTV approach (A–E) still unresolved. The **onboarding-window safety belt*
 
 Still deferred until core LTV choice lands: `CDP.inv_starting_max_ltv_set_without_disco`, `CDP.CurrentMaxLTV` query shape.
 
+#### Collateral — Solidity port-only (`COL.port.*`)
+
+PORT-ONLY (rule N4), owner ruling 2026-09-17 (verbatim): *"We should remove
+delays from stablecoin positions … remove the ability to add stablecoins to
+positions that have volatile assets so we can accurately skip the delay.
+Collateral will need to be labeled a stablecoin upon asset creation."* No
+Rust analogue — the Rust `cAsset`
+(`membrane-core/packages/membrane/src/types.rs:432`) carries no stable
+label. Parity audits MUST NOT flag `is_stablecoin` or its enforcement as
+drift from `membrane-core`. Pre-code loss rows: `specs/CAPITAL_LOSS_SURFACE.md`
+§SCI (SCI-A1/SCI-A2/SCI-A3). KNOWN-BY-DESIGN entry: "Stable-collateral
+isolation" (`audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`). Verbose specs:
+`04-infrastructure.md` §3.2/§3.3/§3.4/§3.5b, `01-credit-core.md` §2.A.1/§1.3/§6
+Step 2.
+
+| Invariant ID | Quint / origin | Solidity source (file:lines) | Last synced commit | Notes |
+|---|---|---|---|---|
+| COL.port.inv_stablecoin_label_immutable | port-only (owner-ruled 2026-09-17; SCI-A1) | contracts/Collateral.sol:289-309 (`updateAsset`), :69 (field) | `<pending-init-sync>` | `is_stablecoin` is set only at creation (constructor genesis list `Collateral.sol:184-192`, or `addAssetAtInstantiate` `Collateral.sol:201-205`) and rejected on any later write that changes it — `updateAsset` reverts `StablecoinLabelImmutable(denom)` (`Collateral.sol:301-303`). |
+| COL.port.inv_stablecoin_zero_delay_window | port-only (owner-ruled 2026-09-17; SCI-A1) | contracts/Collateral.sol:326-332 (`_requireNoWindowIfStable`), called at :317 (register) and :304 (update) | `<pending-init-sync>` | `is_stablecoin ⇒ max_threshold_to_delay == 0`, enforced on every register AND update — reverts `StablecoinDelayWindowNonZero(denom, attempted)` (`Collateral.sol:147`) otherwise. At ~96% max LTV the 4%/8h window puts the immediate-liquidation threshold at 0.96×1.04 = 99.84% LTV (0.16% keeper buffer); a depeg gives no time to wait. |
+| COL.port.inv_autonomous_never_stable | port-only (owner-ruled 2026-09-17; SCI-A1) | contracts/Collateral.sol:274-277 (`maybeOnboard`) | `<pending-init-sync>` | The Disco-only autonomous onboarding path (`maybeOnboard`, permissionless trigger, no owner/governance step) hard-codes `stamped.is_stablecoin = false` before `_registerAsset` — a stable label can only ever originate from an owner-gated creation path. |
+
 ## CDP organ trio (Phase B / Amendment 7) — full coverage
 
 ### CDP / Positions
@@ -362,6 +383,7 @@ their existing synced SHA (no new Rust sync).
 | Invariant ID | Quint / origin | Solidity source (file:lines) | Last synced commit | Notes |
 |---|---|---|---|---|
 | CDPP.port.borrow_ltv_gap | port-only (Rust keeps `max_borrow_LTV == max_LTV`) | contracts/Cdp.sol:1235-1256, 4155-4158; contracts/lib/Constants.sol:30 | `<pending-init-sync>` | `max_borrow_LTV = max_LTV − MembraneConstants.BORROW_LTV_GAP` (`3e16`, floored at 0), applied at deposit, top-up, and `_refreshLtvFromCollateral`. The partial-liquidation restore hysteresis; a borrower-churn lever, NOT a bad-debt lever (study: bad-debt probability flat in the gap 0-8%). Owner-ruled 3%, deliberately NOT Disco-manager-set. No Rust analogue. |
+| CDPP.port.inv_position_single_collateral_class | port-only (owner-ruled 2026-09-17; SCI-A2) | contracts/Cdp.sol:1458-1469; contracts/Collateral.sol:451-465 (`requireSameCollateralClass`) | `<pending-init-sync>` | `deposit`'s new-denom push branch (the ONLY `collateral_assets.push` site; every other path only reduces) calls `Collateral.requireSameCollateralClass(p.collateral_assets[0].asset_denom, f.denom)` whenever the position already holds ≥1 entry and `collateral` is wired — reverts `MixedStableVolatileCollateral(existing, added)` on a class mismatch. Comparing against entry 0 is sufficient by induction: labels are immutable (`COL.port.inv_stablecoin_label_immutable`) and every prior entry already passed the same check. Makes a stable-only position's zero-weighted `avgMaxThresholdToDelay` exact, never a value-weighted blend with volatile collateral. Residual, not a capital-loss path: a permissionless dust deposit can pin an EMPTY position's class before the intended owner deposits (recoverable by withdraw-and-redeposit or opening a fresh position). No Rust analogue. |
 
 #### CDP carry-spine — Solidity port-only (`CS.port.*`)
 
@@ -427,6 +449,7 @@ for the canonical ruling text. Parity audits MUST NOT flag these as drift from
 | LEP.port.gas_stipend | port-only | contracts/LiquidationEngine.sol:695-696, 1385-1388 | `<pending-init-sync>` | Basefee-linear gas stipend riding on `callerRate` as an equivalent rate: `stipend = STIPEND_REF_VALUE=20e18 × block.basefee / STIPEND_REF_BASEFEE=5 gwei` (credit value, no oracle; 0 at basefee 0). No Rust analogue. |
 | LEP.port.gas_indexed_chunk_floor | port-only | contracts/LiquidationEngine.sol:2078-2125 | `<pending-init-sync>` | `_getRepayQuantities` effective `dMin = max(liqDebtMinimum, CHUNK_GAS_MULT=50 × gasStipend)`. Deploy default `liqDebtMinimum` 100e18→2000e18 (`DeployFullSystem` only, script:347; constructor default unchanged). No Rust analogue. |
 | LEP.port.instant_mode | port-only | contracts/LiquidationEngine.sol:675-686, 1187-1331 | `<pending-init-sync>` | Per-position instant-liquidation opt-out `_instantMode[_timerKey(owner,pid)]`: `setInstantLiquidationMode` (owner-self-keyed, reverts `ModeChangeWhileAtRisk` while armed or `currentLtv > avgMaxLtv`); Step 2 uses `threshold = avgMaxLtv` (no window; `TimerStarted` outcome reverts `InstantModeNotLiquidatable`). Event `InstantLiquidationModeSet`; view `instantLiquidationMode`. No Cdp surface change, no Rust analogue. |
+| LEP.port.inv_zero_window_is_instant_mode | port-only (owner-ruled 2026-09-17; SCI-A3) — rides the `LEP.port.instant_mode` branch above, does not add a new one | contracts/LiquidationEngine.sol:1330-1338 | `<pending-init-sync>` | `_step2_collateralAssess` STEP 2: `p.instantMode = _instantMode[key] \|\| p.avgMaxThresholdToDelay == 0`. A stable-only position (`COL.port.inv_stablecoin_zero_delay_window` + `CDPP.port.inv_position_single_collateral_class` ⇒ the value-weighted average is exactly 0, never a blend) is forced into instant mode regardless of the borrower's `_instantMode` opt-in — threshold = `avgMaxLtv`, `_step9_feeTransfer`'s `refLtv = avgMaxLtv` (unchanged code, same branch), no `TimerStarted` / `SavedByDelay` lanes ever open, a solvent-side `liquidate` reverts `InstantModeNotLiquidatable`. `instantLiquidationMode(owner, pid)` still reports ONLY the borrower opt-in flag, not this derived state. No Rust analogue. |
 
 ### Liq Queue — bid auction
 

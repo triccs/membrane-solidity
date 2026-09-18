@@ -23,7 +23,8 @@ interface ICollateralViews {
             uint256 max_threshold_to_delay,
             address oracle_source,
             bool enabled,
-            uint64 onboarding_window_end
+            uint64 onboarding_window_end,
+            bool is_stablecoin
         );
     function currentMaxLTV(bytes32 asset) external view returns (uint256);
     function isAssetInOnboarding(bytes32 asset) external view returns (bool);
@@ -213,6 +214,10 @@ contract FrontendLens {
         bool supplyCapRegistered; // whether a supply-cap row exists on the CDP
         uint256 supplyCap; // cap ceiling (0 when unregistered)
         uint256 currentSupply; // live deposited amount (0 when unregistered)
+        // Immutable stablecoin label (owner-ruled 2026-09-17). A position holds
+        // stablecoin OR volatile collateral, never both; stable-only positions
+        // have no liquidation delay. UIs gate the deposit picker on this.
+        bool isStablecoin;
     }
 
     /// @notice A live fee auction (exists == true on the Auction).
@@ -321,7 +326,9 @@ contract FrontendLens {
         p.token = cdp.assetToken(denom);
         p.currentMaxLTV = collateral.currentMaxLTV(denom);
 
-        (, uint256 tempLtv, uint256 maxThreshold,, bool enabled, uint64 windowEnd) = collateral.assets(denom);
+        (, uint256 tempLtv, uint256 maxThreshold,, bool enabled, uint64 windowEnd, bool isStable) =
+            collateral.assets(denom);
+        p.isStablecoin = isStable;
         p.tempLtv = tempLtv;
         p.maxThresholdToDelay = maxThreshold;
         p.enabled = enabled;

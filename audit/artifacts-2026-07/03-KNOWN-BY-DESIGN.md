@@ -929,3 +929,105 @@ in the *what looks wrong → why intentional → source* shape.
   fake-market residual as an unknown finding — flag it only if the permissionless-wiring gate ships
   WITHOUT the `isValidMarket` check. → Source: ESA-R7; `docs/EXPIRY-SERIES-ADAPTER-DESIGN.md`;
   `specs/CAPITAL_LOSS_SURFACE.md` §ESA.
+
+## Stable-collateral isolation — no delay for stablecoins, no mixed-class positions (PORT-ONLY; owner ruling 2026-09-17)
+
+**Owner ruling, verbatim:** *"We should remove delays from stablecoin positions … remove the
+ability to add stablecoins to positions that have volatile assets so we can accurately skip the
+delay. Collateral will need to be labeled a stablecoin upon asset creation."* Supersedes, FOR
+STABLECOINS ONLY, the 2026-09-11 ruling that every asset carries `max_threshold_to_delay = 4e16`.
+
+- **What looks wrong:** `Collateral.AssetParams` grows a `bool is_stablecoin` field
+  (`Collateral.sol:69`) that no Rust `cAsset` (`membrane-core/packages/membrane/src/types.rs:432`)
+  carries; `Collateral._registerAsset`/`updateAsset` force `max_threshold_to_delay == 0` whenever
+  it is set (`_requireNoWindowIfStable`, `Collateral.sol:326-332`); `Cdp.deposit`'s single
+  `collateral_assets.push` site (`Cdp.sol:1454-1480`) gained a new external call,
+  `collateral.requireSameCollateralClass(...)` (`Cdp.sol:1467-1469`), that can revert a deposit for
+  a reason with no Rust counterpart (`MixedStableVolatileCollateral`); and
+  `LiquidationEngine._step2_collateralAssess` folds a zero `avgMaxThresholdToDelay` into the
+  existing instant-mode flag (`p.instantMode = _instantMode[key] || p.avgMaxThresholdToDelay == 0`,
+  `LiquidationEngine.sol:1338`), so a position nobody ever called `setInstantLiquidationMode` on
+  can still liquidate with **no delay window and no timer**. A parity or security auditor's first
+  read of any of these four pieces in isolation is "undocumented divergence" or "missing
+  precondition."
+- **Why it's intentional:** this is the SCI (Stable-Collateral Isolation) design, ruled 2026-09-17
+  and pre-code-recorded at `specs/CAPITAL_LOSS_SURFACE.md` §SCI (SCI-A1/SCI-A2/SCI-A3) before
+  implementation. Rationale (owner's arithmetic): at the ~96% max LTV the owner targets for
+  stablecoin listings — NOTE this is above today's code-immutable `MAX_LTV_HARD_CAP` = 90%
+  (`Constants.sol:23`), where the same window still gives only 0.90 × 1.04 = 93.6% — the uniform
+  4%/8h delay window (2026-09-11 ruling) puts the immediate-liquidation threshold at
+  0.96 × 1.04 = 99.84% LTV — a 0.16% keeper buffer — and a depeg gives no time to wait for the
+  window to expire; the delay exists to let *volatile* collateral recover from a price wobble, and
+  a stablecoin either holds its peg or it doesn't. The four pieces are one mechanism, not four
+  independent changes: (1) the label is set ONLY on owner-gated creation paths (constructor genesis
+  list `Collateral.sol:184-192`, `addAssetAtInstantiate` `Collateral.sol:201-205`) and is
+  IMMUTABLE afterwards (`updateAsset` reverts `StablecoinLabelImmutable`, `Collateral.sol:301-303`)
+  — no open position's liquidation regime ever changes underneath it; the Disco-only autonomous
+  `maybeOnboard` path hard-codes `is_stablecoin = false` (`Collateral.sol:274-277`) because it has
+  no owner/governance step, so a permissionless bootstrap can never mint a stable label; (2) the
+  zero window is enforced structurally, not just at register (`_requireNoWindowIfStable` re-runs on
+  every `updateAsset`), so stored state can never contradict the label; (3) isolation
+  (`Cdp.sol:1467-1469`) makes the zero window EXACT rather than a value-weighted blend — without
+  it, seeding a high-LTV stablecoin position with a sliver of volatile collateral would buy back
+  the exact thin-buffer delay the ruling removes, and there is exactly one `push` site so the check
+  covers every position by induction over immutable labels (label immutability + single-entry-point
+  is what makes the induction argument sound, not an assumption); (4) the zero-window derivation in
+  `LiquidationEngine` deliberately RIDES the existing PORT-ONLY instant-mode branch
+  (rulings 2026-08-12..14) instead of adding a new one — same threshold formula
+  (`threshold = avgMaxLtv`), same fee reference (`_step9_feeTransfer`'s `refLtv = avgMaxLtv`), same
+  solvent-side revert (`InstantModeNotLiquidatable`) — so **a stable-only position has no
+  liquidation delay** is not a new liquidation code path, just a new way to reach the existing
+  instant-mode path (covered by `test_LE_InstantMode_*` in `test/LiquidationEngine.t.sol` and, for
+  the zero-window entry, by `test/StableCollateralIsolation.t.sol`).
+- **Dust class-pinning — owner-ruled NOT protected against (2026-09-17):** *"Dust-depositing
+  seems unnecessary to protect against since any real position is started by adding collateral,
+  so a user will always have control over which type of position they are setting."*
+  `requireSameCollateralClass` only has something to compare against once a position holds ≥1
+  entry, and `Cdp.deposit` is permissionless per position, so a third party CAN pin the class of
+  an EMPTY pre-existing position (one the owner fully withdrew, or one a liquidation emptied)
+  with a dust deposit. A NEW position is created by the owner's own first deposit
+  (`deposit(0, …)`, atomic), so its class is always the owner's choice. Effect of the pin: the
+  owner's next cross-class deposit into that old position reverts
+  `MixedStableVolatileCollateral`; no funds move and nothing becomes liquidatable. Recovery: open
+  a fresh position (or withdraw the dust). Do not re-flag without a capital-loss path.
+- **Recall-only lane (owner-ruled 2026-09-17, BOTH delay regimes):** `_step1_5_venueRecall`
+  mutates CDP/Debt state BEFORE `_step2_collateralAssess` classifies. When this call's recall
+  CURES the position (`totalRepaid > 0` and post-recall `currentLtv <= avgMaxLtv`) master
+  mishandled it both ways — instant lane: `TimerStarted` ⇒ `revert InstantModeNotLiquidatable` ⇒
+  the completed recall rolled back, identically on every retry; delayed lane: the recall committed
+  but the keeper was paid nothing and a delay timer was armed on a now-HEALTHY position. Rulings:
+  the recall COMMITS; *"the Keeper needs to get paid anytime CDP.liquidate is called by them"*;
+  *"we shouldn't arm the timer of a healthy position"*. Now (STEP 2.5, before SavedByDelay) the
+  engine sets `recallOnly`: the ordinary `_step9_feeTransfer` runs with `repayTarget = totalRepaid`,
+  `currentLtv` = the PRE-recall LTV, and fee reference = max LTV in both modes (a recall is never
+  delayed by the window); Steps 3–5 (collateral cascade) are skipped; a stale timer is CLEARED,
+  never armed; a normal settleable result is stashed (`debtRepaid` = the recall, so the CDP's
+  `rRepaid − _recalledDebtThisLiq` netting retires nothing twice); NO Disco
+  `lastLiquidationTimestampForAsset` stamp. Unchanged by design: a recall that leaves a delayed
+  position IN-BAND still arms the timer (timer-arming keeper pay is a separate gas-lane item —
+  owner: batch-arm off oracle prices); SavedByDelay with no recall stays unpaid (owner: "isn't
+  curing at risk assets so no pay"). A keeper is NEVER paid on a position that was solvent when they
+  called: the lane reverts `PositionNotLiquidatable` when the PRE-recall LTV is <= max LTV (which
+  also rolls the recall back — correct for a healthy position). The former residual (fee debit
+  tipping a just-cured position over the line ⇒ whole call reverted) is CLOSED: `Cdp.liquidate`'s
+  post-check is now "LTV must not increase" (owner-ruled 2026-09-17), not full solvency.
+- **Disposition (owner-ruled 2026-09-17):** intended PORT-ONLY (rule N4). Parity audits MUST NOT
+  flag `is_stablecoin`, `requireSameCollateralClass`/`MixedStableVolatileCollateral`, or the
+  `avgMaxThresholdToDelay == 0` instant-mode derivation as drift from `membrane-core` — there is
+  nothing to be in parity with. A stable-only position having no liquidation delay is BY DESIGN per
+  the ruling; do not re-flag it without new evidence of an actual capital-loss path. The dust
+  class-pinning residual above is likewise owner-ruled (same date).
+  **Launch set (owner-ruled 2026-09-17, "label all three launch assets as stablecoins"):**
+  `script/DeployFullSystem.s.sol` ships `SUSDS_IS_STABLECOIN` / `SYRUPUSDC_IS_STABLECOIN` /
+  `SCRVUSD_IS_STABLECOIN` all `true` — yield-bearing dollars count as stablecoins for this rule,
+  so NO launch asset has the 4%/8h window and none can share a position with WETH. Do not flag
+  the missing window on these assets as a regression of the 2026-09-11 "every asset 4e16" ruling.
+- **Citations / spec:** `contracts/Collateral.sol` (grep `is_stablecoin`, `SCI-A1`);
+  `contracts/Cdp.sol` (grep `SCI-A2`); `contracts/LiquidationEngine.sol` (grep `SCI-A3`);
+  `contracts/lens/FrontendLens.sol` (`ICollateralViews.assets` 7-tuple, `CollateralParams.isStablecoin`);
+  `script/DeployFullSystem.s.sol` `_onboardLaunchAsset` (:1022-1045); `test/StableCollateralIsolation.t.sol`;
+  `specs/CAPITAL_LOSS_SURFACE.md` §SCI; SPEC_MAP rows `COL.port.inv_stablecoin_label_immutable`,
+  `COL.port.inv_stablecoin_zero_delay_window`, `COL.port.inv_autonomous_never_stable`,
+  `CDPP.port.inv_position_single_collateral_class`, `LEP.port.inv_zero_window_is_instant_mode`;
+  verbose specs `04-infrastructure.md` §3.2/§3.3/§3.4/§3.5b, `01-credit-core.md` §2.A.1, §1.3
+  (`_instantMode`), §6 Step 2.

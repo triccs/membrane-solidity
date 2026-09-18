@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {Stream4LEFixture} from "./Stream4LEFixture.t.sol";
+import {HonestVenue} from "./Stream4Fixture.t.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {Vm} from "forge-std/Vm.sol";
+import {LiquidationEngine} from "../../contracts/LiquidationEngine.sol";
+
+/// @title  Venue recall that CURES a position — the paid recall-only lane
+///         (owner ruling 2026-09-17; CAPITAL_LOSS_SURFACE SCI-A3).
+/// @notice Found by the independent refuter pass: Step 1.5 (venue recall)
+///         MUTATES CDP + Debt state BEFORE Step 2 classifies the outcome. In
+///         instant mode a position that the recall CURED classifies
+///         `TimerStarted`, which instant mode turned into a revert — rolling
+///         the completed recall back, identically on every retry. A
+///         stable-collateral carry position (zero window ⇒ instant lane, debt
+///         deployed to a venue) is exactly that shape.
+///
+///         These drive the REAL LiquidationEngine; the position view is the
+///         Stream-4 mock, whose canned `currentLtv` lets each test pin which
+///         side of the line Step 2 sees AFTER the recall.
+contract VenueRecallInstantLaneTest is Stream4LEFixture {
+    HonestVenue internal venue;
+
+    uint256 internal constant MAX_LTV = 9e17;
+    // 1000 units @ $1 against 950 CDT of debt ⇒ the keeper ACTS at 95% LTV.
+    uint256 internal constant COLLATERAL = 1000e18;
+    uint256 internal constant DEBT = 950e18;
+    uint256 internal constant RECALL = 500e18; // venue-funded; cures the position
+
+    function setUp() public override {
+        super.setUp();
+        venue = new HonestVenue(IERC20(address(cdt)));
+        _mintCdt(address(venue), RECALL);
+        venue.fund(POS_OWNER, RECALL);
+    }
+
+    /// @dev `window` = avgMaxThresholdToDelay; `ltv` = what Step 2 reads.
+    function _stage(uint256 window, uint256 ltv) internal {
+        bytes32[] memory assets = new bytes32[](1);
+        assets[0] = ATOM;
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = COLLATERAL;
+        uint256[] memory ratios = new uint256[](1);
+        ratios[0] = 1e18;
+        uint256[] memory prices = new uint256[](1);
+        prices[0] = 1e18;
+        view_.setCollateral(assets, amounts, ratios, prices, MAX_LTV, MAX_LTV - 3e16, window, ltv, false);
+    }
+
+    function _timerLogs(Vm.Log[] memory logs) internal pure returns (uint256 n) {
+        for (uint256 i = 0; i < logs.length; ++i) {
+            if (logs[i].topics[0] == LiquidationEngine.LiquidationTimerStarted.selector) ++n;
+        }
+    }
+
+    /// @dev The caller fee the ordinary Step-9 machinery owes for liquidating
+    ///      `RECALL` of debt at the PRE-recall LTV (95%), instant-lane reference
+    ///      = max LTV (90%): Euler ramp (L − M)/L on the repaid amount, plus the
+    ///      fixture's 5% protocol liqFee (basefee is 0 in tests).
+    function _expectedFees() internal pure returns (uint256 callerFee, uint256 protoFee) {
+        uint256 lPre = DEBT * 1e18 / COLLATERAL; // 95e16
+        uint256 ramp = (lPre - MAX_LTV) * 1e18 / lPre;
+        callerFee = RECALL * ramp / 1e18;
+        protoFee = RECALL * 5e16 / 1e18;
+    }
+
+    function _remaining0() internal view returns (uint256) {
+        (,,,,,, , uint256[] memory rem) = engine.lastLiquidationResult();
+        return rem.length == 0 ? 0 : rem[0];
+    }
+
+    /// @notice INSTANCE REGRESSION + keeper pay. Zero window + a recall that
+    ///         cures the position (Step 2 sees LTV <= max LTV): the recall must
+    ///         COMMIT, the KEEPER IS PAID on the recalled amount ("the Keeper
+    ///         needs to get paid anytime CDP.liquidate is called by them",
+    ///         owner 2026-09-17), nothing else is seized, no timer is armed.
+    ///         Pre-fix this reverted `InstantModeNotLiquidatable`, discarding
+    ///         the recall; the first fix committed it but paid the keeper 0.
+    /// @dev    N10 — which way does an attacker want the fee to move? A KEEPER
+    ///         wants it UP (over-seizure from a cured borrower); a BORROWER
+    ///         wants it to 0 (then no rational keeper ever sends the cure).
+    ///         Both sides are pinned by the exact-amount assertion below.
+    function test_ZeroWindow_RecallCures_CommitsRecall_PaysKeeper_NoTimer() public {
+        view_.setDebt(DEBT, 1e18, 0);
+        view_.pushVenue(1, address(venue), RECALL);
+        _stage(0, 45e16); // zero window; post-recall: cured, 45% <= 90%
+
+        vm.recordLogs();
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(1, POS_OWNER);
+
+        // STATE / BALANCE deltas — the recall persisted.
+        assertEq(view_.recallHistoryLength(), 1, "recall committed, not rolled back");
+        (,, uint256 amt) = view_.recallHistory(0);
+        assertEq(amt, RECALL, "venue funds recalled");
+        assertEq(cdt.balanceOf(address(view_)), RECALL, "recalled CDT physically reached the CDP");
+        assertEq(cdt.balanceOf(address(venue)), 0, "and physically left the venue");
+
+        // A REAL (settleable) result, not the timer-only lane: the CDP must
+        // settle the fee debit. debtRepaid == the recall, so the CDP's cascade
+        // netting (`rRepaid - _recalledDebtThisLiq`) retires nothing twice.
+        (,, uint256 repaid, bool fully, bool valid, bool timerOnly,,) = engine.lastLiquidationResult();
+        assertTrue(valid && !timerOnly, "settleable result");
+        assertFalse(fully, "position stays open");
+        assertEq(repaid, RECALL, "debtRepaid is exactly the recall");
+
+        // KEEPER PAY — exact, both directions.
+        (uint256 callerFee, uint256 protoFee) = _expectedFees();
+        assertGt(callerFee, 0, "vacuity guard: the ramp pays at 95% vs a 90% line");
+        assertApproxEqAbs(
+            _remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "collateral debited by EXACTLY the Step-9 fee on the recall"
+        );
+
+        // No timer lane, and no Disco lockout stamp (nothing was seized into
+        // the cascade; a cured recall cannot produce bad debt).
+        assertEq(_timerLogs(vm.getRecordedLogs()), 0, "no TimerStarted emitted");
+        assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "no timer armed");
+        assertFalse(engine.isTimerActive(1, POS_OWNER), "no timer active");
+        assertEq(engine.lastLiquidationTimestampForAsset(ATOM), 0, "recall-only lane does not stamp the Disco clock");
+    }
+
+    /// @notice Same, for the borrower OPT-IN instant mode (non-zero window):
+    ///         the hole was in the shared branch, so the fix covers both.
+    function test_OptInInstant_RecallCures_CommitsRecall_NoTimer() public {
+        view_.setDebt(DEBT, 1e18, 0);
+        _stage(4e16, 45e16);
+        vm.prank(POS_OWNER);
+        engine.setInstantLiquidationMode(1, true);
+        view_.pushVenue(1, address(venue), RECALL);
+
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(1, POS_OWNER);
+
+        assertEq(view_.recallHistoryLength(), 1, "recall committed");
+        assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "no timer armed");
+        (uint256 callerFee, uint256 protoFee) = _expectedFees();
+        assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "keeper paid on the recall");
+    }
+
+    /// @notice The OTHER side (N10): with NO recall there is nothing to commit,
+    ///         so a solvent-side call on a zero-window position still reverts
+    ///         and still can never arm a timer. A keeper wants this number to
+    ///         move toward "arm/settle on a healthy position" — it must not.
+    function test_ZeroWindow_NoRecall_SolventSide_StillReverts() public {
+        view_.setDebt(DEBT, 1e18, 0);
+        _stage(0, 85e16);
+
+        vm.prank(LIQUIDATOR);
+        vm.expectRevert(LiquidationEngine.InstantModeNotLiquidatable.selector);
+        engine.liquidate(1, POS_OWNER);
+        assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "no timer armed");
+    }
+
+    /// @notice MUTANT KILLER for the `|| avgMaxThresholdToDelay == 0` clause:
+    ///         identical call, only the window differs. Delayed (4%) arms a
+    ///         timer on the solvent side; zero-window must not.
+    function test_Control_NonZeroWindow_SolventSide_ArmsTimer() public {
+        view_.setDebt(DEBT, 1e18, 0);
+        _stage(4e16, 85e16);
+
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(1, POS_OWNER);
+        assertTrue(engine.hasArmedTimer(POS_OWNER, 1), "delayed mode: timer armed (unchanged behaviour)");
+    }
+
+    // -----------------------------------------------------------------
+    // Delayed (volatile) regime — owner rulings 2026-09-17: a curing recall
+    // "should get paid but we shouldn't arm the timer of a healthy position".
+    // -----------------------------------------------------------------
+
+    /// @notice Delayed mode, recall CURES: keeper paid exactly the same Step-9
+    ///         fee (reference = max LTV — a recall is never delayed by the
+    ///         window), and NO timer is armed on the now-healthy position.
+    ///         On master this armed a timer and paid the keeper nothing.
+    function test_Delayed_RecallCures_PaysKeeper_NoTimerOnHealthyPosition() public {
+        view_.setDebt(DEBT, 1e18, 0);
+        view_.pushVenue(1, address(venue), RECALL);
+        _stage(4e16, 45e16);
+
+        vm.recordLogs();
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(1, POS_OWNER);
+
+        assertEq(view_.recallHistoryLength(), 1, "recall committed");
+        assertEq(_timerLogs(vm.getRecordedLogs()), 0, "no TimerStarted on a healthy position");
+        assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "no timer armed on a healthy position");
+        (,, uint256 repaid,, bool valid, bool timerOnly,,) = engine.lastLiquidationResult();
+        assertTrue(valid && !timerOnly, "settleable result");
+        assertEq(repaid, RECALL);
+        (uint256 callerFee, uint256 protoFee) = _expectedFees();
+        assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "keeper paid on the recall, exactly");
+        assertEq(engine.lastLiquidationTimestampForAsset(ATOM), 0, "no Disco stamp");
+    }
+
+    /// @notice Delayed mode, recall does NOT cure but lands IN-BAND (90% <
+    ///         92% <= 93.6%): unchanged — the delay window still applies, the
+    ///         timer arms, the recall commits on the timer-only lane. (Paying
+    ///         the keeper for timer-arming calls is a separate, gas-lane item.)
+    function test_Delayed_RecallLeavesInBand_ArmsTimer_Unchanged() public {
+        view_.setDebt(DEBT, 1e18, 0);
+        view_.pushVenue(1, address(venue), RECALL);
+        _stage(4e16, 92e16);
+
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(1, POS_OWNER);
+
+        assertEq(view_.recallHistoryLength(), 1, "recall committed");
+        assertTrue(engine.hasArmedTimer(POS_OWNER, 1), "in-band: delay timer armed, as before");
+        (,,,, bool valid, bool timerOnly,,) = engine.lastLiquidationResult();
+        assertTrue(valid && timerOnly, "timer-only lane");
+    }
+
+    /// @notice An ARMED timer must not switch keeper pay off: with a timer armed
+    ///         from an earlier in-band episode (still active — no time passes),
+    ///         a later curing recall clears the timer AND pays the keeper (it
+    ///         used to fall into SavedByDelay — recall committed, keeper paid
+    ///         nothing). The lane runs BEFORE the SavedByDelay branch.
+    function test_ArmedTimer_RecallCures_ClearsTimer_PaysKeeper() public {
+        view_.setDebt(DEBT, 1e18, 0);
+        _stage(4e16, 92e16); // in-band, no venue yet
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(1, POS_OWNER);
+        assertTrue(engine.hasArmedTimer(POS_OWNER, 1), "precondition: timer armed");
+
+        view_.pushVenue(1, address(venue), RECALL);
+        _stage(4e16, 45e16); // this call's recall cures it
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(1, POS_OWNER);
+
+        assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "stale timer cleared");
+        (,,,, bool valid, bool timerOnly,,) = engine.lastLiquidationResult();
+        assertTrue(valid && !timerOnly, "NOT the SavedByDelay lane");
+        (uint256 callerFee, uint256 protoFee) = _expectedFees();
+        assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "keeper paid despite the stale timer");
+    }
+
+    /// @notice SavedByDelay with NO recall stays unpaid (owner 2026-09-17:
+    ///         "SavedByDelay isn't curing at risk assets so no pay").
+    function test_SavedByDelay_NoRecall_StaysUnpaid() public {
+        view_.setDebt(DEBT, 1e18, 0);
+        _stage(4e16, 92e16);
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(1, POS_OWNER);
+        _stage(4e16, 85e16); // recovered on its own
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(1, POS_OWNER);
+        assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "timer cleared");
+        (,,,, bool valid, bool timerOnly,,) = engine.lastLiquidationResult();
+        assertTrue(valid && timerOnly, "timer-only lane: nothing debited, nobody paid");
+    }
+
+    /// @notice Pre-recall liquidatability is judged on the CDP gate's OWN
+    ///         formula (debt / value, no credit-price scaling). With CDT below
+    ///         peg the credit-price-scaled LTV can read UNDER max LTV while the
+    ///         CDP gate (raw) admitted the call: 950 / 1000 = 95% raw, but
+    ///         x 0.9 = 85.5% scaled. The lane must still pay and commit —
+    ///         judging on the scaled figure reverted here and rolled the recall
+    ///         back on every retry (refuter pass 2026-09-17).
+    function test_CreditPriceBelowPeg_RawLtvGovernsPay() public {
+        view_.setDebt(DEBT, 9e17, 0); // creditPrice 0.90
+        view_.pushVenue(1, address(venue), RECALL);
+        _stage(0, 45e16);
+
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(1, POS_OWNER);
+
+        assertEq(view_.recallHistoryLength(), 1, "recall committed");
+        (,, uint256 repaid,, bool valid, bool timerOnly,,) = engine.lastLiquidationResult();
+        assertTrue(valid && !timerOnly, "paid lane, not a revert");
+        assertEq(repaid, RECALL);
+        assertLt(_remaining0(), COLLATERAL, "keeper paid");
+    }
+
+    /// @notice Fee BASE is capped at the ordinary restore-to-borrow-LTV target:
+    ///         a recall bigger than that target pays the keeper the SAME fee an
+    ///         ordinary liquidation of the breach would (never ~3x because the
+    ///         venue happened to hold the whole debt).
+    function test_FeeBase_CappedAtOrdinaryTarget() public {
+        // 1000 collateral, debt 950 ⇒ L 95%, B 87%: target = 950 x (0.95-0.87)/(0.95 x 0.13) ≈ 615.4.
+        // Fund the venue with the FULL debt so the recall (950) exceeds the target.
+        _mintCdt(address(venue), DEBT - RECALL);
+        venue.fund(POS_OWNER, DEBT);
+        view_.setDebt(DEBT, 1e18, 0);
+        view_.pushVenue(1, address(venue), DEBT);
+        _stage(0, 0); // fully repaid ⇒ post LTV 0
+
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(1, POS_OWNER);
+
+        (,, uint256 repaid,,,,,) = engine.lastLiquidationResult();
+        assertEq(repaid, DEBT, "whole debt recalled");
+        uint256 lPre = DEBT * 1e18 / COLLATERAL;
+        uint256 b = MAX_LTV - 3e16;
+        uint256 target = (((lPre - b) * 1e18 / lPre) * 1e18 / (1e18 - b)) * DEBT / 1e18;
+        assertLt(target, DEBT, "scenario: target < recall");
+        uint256 ramp = (lPre - MAX_LTV) * 1e18 / lPre;
+        uint256 callerFee = target * ramp / 1e18;
+        uint256 protoFee = target * 5e16 / 1e18;
+        assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "fee on the TARGET, not on the whole recall");
+    }
+
+    /// @notice A keeper is NEVER paid on a position that was SOLVENT when they
+    ///         called (owner 2026-09-17). Healthy position (50% LTV) with venue
+    ///         funds, engine driven directly: the call reverts, so the healthy
+    ///         borrower's venue funds are NOT recalled and NOTHING is billed.
+    ///         Both delay regimes. (Attacker direction: a caller wants a fee —
+    ///         or merely to force-unwind someone's carry — from a healthy
+    ///         position; the revert denies both.)
+    function test_SolventBeforeRecall_NeverPaid_RecallRolledBack() public {
+        view_.setDebt(500e18, 1e18, 0); // 500 debt vs 1000 collateral ⇒ 50% < 90%
+        view_.pushVenue(1, address(venue), RECALL);
+
+        _stage(0, 0);
+        vm.prank(LIQUIDATOR);
+        vm.expectRevert(LiquidationEngine.PositionNotLiquidatable.selector);
+        engine.liquidate(1, POS_OWNER);
+
+        _stage(4e16, 0);
+        vm.prank(LIQUIDATOR);
+        vm.expectRevert(LiquidationEngine.PositionNotLiquidatable.selector);
+        engine.liquidate(1, POS_OWNER);
+
+        assertEq(view_.recallHistoryLength(), 0, "no recall committed against a healthy position");
+        assertEq(cdt.balanceOf(address(venue)), RECALL, "venue funds untouched");
+        assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "and no timer armed on it");
+    }
+
+    /// @notice A recall that does NOT cure leaves the position past the line:
+    ///         the zero-window position proceeds straight into the cascade
+    ///         (Immediate), never the early-exit lane.
+    function test_ZeroWindow_RecallDoesNotCure_ProceedsToCascade() public {
+        view_.setDebt(1500e18, 1e18, 0);
+        view_.pushVenue(1, address(venue), RECALL);
+        _stage(0, 95e16); // still 95% > 90% after the recall
+
+        vm.prank(LIQUIDATOR);
+        engine.liquidate(1, POS_OWNER);
+
+        assertEq(view_.recallHistoryLength(), 1, "recall applied");
+        assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "no timer");
+        (,,,, bool valid, bool timerOnly,,) = engine.lastLiquidationResult();
+        assertTrue(valid, "cascade result stashed");
+        assertFalse(timerOnly, "NOT the early-exit lane: the cascade ran");
+        // CONTROL for the no-stamp assertion above: a real cascade DOES stamp.
+        assertEq(engine.lastLiquidationTimestampForAsset(ATOM), block.timestamp, "cascade stamps the Disco clock");
+    }
+}

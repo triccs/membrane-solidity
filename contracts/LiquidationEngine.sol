@@ -282,6 +282,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         bool timerStartedAtSet;
         bool timerStartOnly;
         bool instantMode;
+        // Position CURED by this call's venue recall (either delay regime): pay
+        // the caller on the recalled amount, seize nothing else (SCI-A3).
+        bool recallOnly;
         LiquidationOutcome outcome;
     }
 
@@ -515,6 +518,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     /// @notice Instant-mode position called for liquidation while still at or
     ///         below its max LTV — instant mode has no timer to arm.
     error InstantModeNotLiquidatable();
+    /// @notice The position was solvent BEFORE this call's venue recall — nothing
+    ///         to liquidate, and a keeper is never paid on a solvent position.
+    error PositionNotLiquidatable();
     /// @notice Liquidation-mode change refused: timer armed or LTV above max.
     error ModeChangeWhileAtRisk();
     /// @notice `clearRecoveredTimer` called with no armed timer.
@@ -954,9 +960,13 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         }
 
         p = _step9_feeTransfer(p);
-        p = _step3_lqQueueTransfer(p);
-        p = _step4_lqQueue(p);
-        p = _step5_sellWall(p);
+        // Defence in depth: with `repayTarget <= totalRepaid` Steps 3-5 are
+        // already no-ops on the recall-only lane; the skip makes it explicit.
+        if (!p.recallOnly) {
+            p = _step3_lqQueueTransfer(p);
+            p = _step4_lqQueue(p);
+            p = _step5_sellWall(p);
+        }
         p = _step6_debtUpdate(p);
         p = _step7_claimUpdate(p);
         _step8_badDebtCheck(p);
@@ -998,11 +1008,19 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // NOTE: iterate `p.collateralAssets` (the position's FULL original denom
         // set), not the surviving `remainingDenoms` below — a denom drained to
         // zero is the most-liquidated one and must lock out hardest.
-        uint256 na = p.collateralAssets.length;
-        for (uint256 i = 0; i < na; i++) {
-            lastLiquidationTimestampForAsset[p.collateralAssets[i]] = block.timestamp;
+        // NOT on the recall-only lane UNLESS it exhausted the collateral: a
+        // position cured by its own venue funds put nothing into the cascade
+        // and produced no bad debt, so there is nothing for the lockout to
+        // make depositors absorb (and a borrower could otherwise steer it).
+        // A dust-collateral position that the lane fully closes DOES route
+        // its residual as bad debt (Steps 7/8), so it stamps like any close.
+        if (!p.recallOnly || _lastResult.fullyLiquidated) {
+            uint256 na = p.collateralAssets.length;
+            for (uint256 i = 0; i < na; i++) {
+                lastLiquidationTimestampForAsset[p.collateralAssets[i]] = block.timestamp;
+            }
+            emit AssetLiquidationStamped(p.positionId, block.timestamp);
         }
-        emit AssetLiquidationStamped(p.positionId, block.timestamp);
         // [/STEP 0]
 
         delete _lastResult.remainingDenoms;
@@ -1329,7 +1347,15 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         bytes32 key = _timerKey(p.positionOwner, p.positionId);
         // PORT-ONLY instant mode: no window, no timer — the threshold IS the
         // max LTV, and the position must already be past it to liquidate.
-        p.instantMode = _instantMode[key];
+        // Owner-ruled 2026-09-17 (SCI-A3): a ZERO delay window is the same
+        // contract, so it rides this branch instead of a new one. Stablecoin
+        // collateral is registered with `max_threshold_to_delay == 0` and the
+        // CDP never mixes it with volatile collateral, so a stable-only
+        // position's weighted window is exactly 0 ⇒ instant: no timer, no
+        // TimerStarted / SavedByDelay lanes, fee referenced to max LTV.
+        // (Only with a wired view: with no position data at all the legacy
+        // shape-coverage no-op run must keep its timer-only exit.)
+        p.instantMode = _instantMode[key] || (address(v) != address(0) && p.avgMaxThresholdToDelay == 0);
         uint256 threshold = p.instantMode
             ? p.avgMaxLtv
             : _immediateThreshold(p.avgMaxLtv, p.avgMaxThresholdToDelay);
@@ -1359,6 +1385,63 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             p.timerStartedAtSet = true;
         }
         // [/STEP 2]
+
+        // [STEP 2.5: RECALL-ONLY lane (owner-ruled 2026-09-17, PORT-ONLY, SCI-A3).
+        //  Step 1.5 recalled venue CDT in THIS call (`totalRepaid` is only ever
+        //  a recall at this point) and that CURED the position — it is back at
+        //  or under max LTV. Both delay regimes used to mishandle this:
+        //   - instant lane: `TimerStarted` ⇒ revert ⇒ the completed recall was
+        //     rolled back, identically on every retry (past its line,
+        //     un-recallable AND un-liquidatable);
+        //   - delayed lane: the recall committed, but the keeper was paid
+        //     nothing and a delay timer was armed on a now-HEALTHY position.
+        //  Rulings: the recall COMMITS; "the Keeper needs to get paid anytime
+        //  CDP.liquidate is called by them"; "we shouldn't arm the timer of a
+        //  healthy position". So this is a real liquidation of `totalRepaid` of
+        //  debt whose repayment source was the venue: run the ordinary Step-9
+        //  fee on exactly that amount, then skip the collateral cascade.
+        //   - fee LTV = the LTV the keeper ACTED at (pre-recall); post-recall is
+        //     <= the line, where the ramp is 0 by construction;
+        //   - fee reference = max LTV in BOTH modes (`instantMode` is only a
+        //     fee/threshold selector from here on): a recall is never delayed
+        //     by the window — it fires the moment the line is crossed;
+        //   - a stale timer on the now-healthy position is cleared, never armed.]
+        if (p.totalRepaid != 0 && p.currentLtv <= p.avgMaxLtv) {
+            if (hasTimer) {
+                delete _timers[key];
+                emit LiquidationTimerCleared(p.positionId, p.positionOwner);
+                p.timerStartedAt = 0;
+                p.timerStartedAtSet = false;
+            }
+            p.recallOnly = true;
+            p.instantMode = true;
+            uint256 cv = _collateralValueTotal(p);
+            if (cv != 0) {
+                uint256 D = MembraneConstants.DECIMAL_FRACTIONAL;
+                // PRE-recall LTV on the SAME formula as the CDP's solvency gate
+                // (`CdpInternal.insolvent`: debt / value, no credit-price
+                // scaling) so "was liquidatable when the keeper called" means
+                // exactly what let the call through. A keeper is NEVER paid on a
+                // position that was solvent when they called (owner
+                // 2026-09-17); this also guards the engine's own entry, where a
+                // caller could otherwise recall a healthy borrower's venue
+                // funds AND bill them — reverting rolls that recall back.
+                uint256 ltvPre = MembraneMath.mulRatio(p.totalDebt, D, cv);
+                if (ltvPre <= p.avgMaxLtv) revert PositionNotLiquidatable();
+                p.currentLtv = ltvPre;
+            }
+            // Fee base = what an ORDINARY liquidation of this breach would have
+            // charged on: the restore-to-borrow-LTV target at the pre-recall
+            // LTV, never more than was actually recalled. Step 1.5 recalls up
+            // to the FULL debt, so billing on `totalRepaid` alone would charge
+            // a carry borrower ~3x the fee of the identical breach without a
+            // venue (refuter pass 2026-09-17).
+            (, uint256 tgt) = _getRepayQuantities(p);
+            p.repayTarget = (tgt != 0 && tgt < p.totalRepaid) ? tgt : p.totalRepaid;
+            p.outcome = LiquidationOutcome.Immediate;
+            return (p, false);
+        }
+        // [/STEP 2.5]
 
         // [STEP 3: SavedByDelay branch (LE-D-05).
         //          WHY: when a previously-armed timer's position has fallen

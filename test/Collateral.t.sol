@@ -88,7 +88,7 @@ contract CollateralTest is Test {
 
     function test_Constructor_RegistersGenesis() public view {
         assertTrue(col.assetExists(ATOM));
-        (bytes32 d, uint256 ltv,,, bool enabled, uint64 windowEnd) = col.assets(ATOM);
+        (bytes32 d, uint256 ltv,,, bool enabled, uint64 windowEnd,) = col.assets(ATOM);
         assertEq(d, ATOM);
         assertEq(ltv, 7e17);
         assertTrue(enabled);
@@ -125,7 +125,7 @@ contract CollateralTest is Test {
         vm.prank(OWNER);
         col.addAssetAtInstantiate(_params(OSMO, 6e17));
         assertTrue(col.assetExists(OSMO));
-        (,,,,, uint64 windowEnd) = col.assets(OSMO);
+        (,,,,, uint64 windowEnd,) = col.assets(OSMO);
         assertEq(windowEnd, 0);
     }
 
@@ -155,7 +155,7 @@ contract CollateralTest is Test {
 
     function test_MaybeOnboard_StampsWindow() public {
         _onboardAutonomous(OSMO, 4e17);
-        (,,,,, uint64 windowEnd) = col.assets(OSMO);
+        (,,,,, uint64 windowEnd,) = col.assets(OSMO);
         assertEq(windowEnd, uint64(block.timestamp + col.ONBOARDING_WINDOW_DURATION()));
     }
 
@@ -201,7 +201,7 @@ contract CollateralTest is Test {
         updated.oracle_source = address(0xBEEF);
         vm.prank(OWNER);
         col.updateAsset(updated);
-        (,,, address oracle, bool enabled,) = col.assets(ATOM);
+        (,,, address oracle, bool enabled,,) = col.assets(ATOM);
         assertEq(oracle, address(0xBEEF));
         assertFalse(enabled);
     }

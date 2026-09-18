@@ -456,6 +456,89 @@ hid it; the trigger is N10."
 Rule of thumb: if the retro contains no sentence starting with "I was wrong
 about", either the change was trivial or the retro is incomplete.
 
+### N12 — A split-off contract inherits the ORIGINAL contract's authorization
+
+Owner ruling 2026-09-17: *"Anytime a contract is split up, we need to only allow
+the previous contract authorization to use it, therefore, CDP should be the only
+contract that can call engine.liquidate, there is no reason for that to be a
+permissionless call."*
+
+When one source contract — a Rust/CosmWasm contract, or a Solidity contract
+carved up for EIP-170 — becomes several deployed contracts, every function on
+the split-off piece that was INTERNAL to the original (a private fn, a reply
+handler, a SubMsg leg, a step in a chain) is now an `external` function with its
+own address. Its caller set MUST stay what it was before the split: the
+contract(s) that held that authority. The original's entrypoint keeps the user-
+facing surface AND its preconditions; the split-off piece is `onlyX`.
+
+The failure this prevents: the precondition (solvency check, ownership check,
+pause gate, reentrancy frame) stays behind on the original, the split-off piece
+ships `external` with no caller gate, and anyone walks around the precondition by
+calling the piece directly. The callee's own `onlyEngine`/`onlyCdp` gates do NOT
+help — they authenticate the split-off piece, which is exactly who the attacker
+is now driving.
+
+Apply it at three moments:
+
+1. **Splitting or porting**: for every new `external` on the split-off piece,
+   write down who could reach that code BEFORE the split. If the answer is "only
+   the original contract", it gets a caller gate in the same commit. "Keepers
+   need to call it" is not an answer — keepers call the ORIGINAL entrypoint,
+   which forwards (`Cdp.liquidate` already forwards the real liquidator via the
+   3-arg `engine.liquidate`).
+2. **Reviewing**: an unguarded state-mutating `external` on an organ that another
+   organ calls is a finding until a register entry says why it is permissionless
+   by design. Views are exempt; a permissionless mutator needs its OWN
+   preconditions, stated.
+3. **Testing**: a unit test that drives the split-off piece directly from an
+   arbitrary address is pinning the defect. Drive it through the original, or
+   prank as the authorized caller and add one test that an arbitrary caller
+   reverts.
+
+> **Incident (2026-09-17).** In Rust, `liquidate` is a CDP entrypoint with the
+> solvency check in front (`liquidations.rs:128-130`); the liquidation steps are
+> reply handlers. The port made `LiquidationEngine` its own contract with a
+> permissionless `liquidate(positionId, owner)` and left the solvency gate on
+> `Cdp.liquidate`. `Cdp.accrueAndReadDebt` / `applyVenueRecall` are `onlyEngine`,
+> so they accept the engine — which anyone can drive. Calling the engine directly
+> on a HEALTHY position (a) recalls the borrower's deployed venue CDT and burns it
+> against their debt, force-unwinding a healthy carry position, and (b) falls
+> through Step 2 to `TimerStarted`, arming the 8h delay timer so the window is
+> pre-consumed before the position ever enters the band. A `Cdp.sol` comment near
+> the solvency gate already noted the recall "would persist against a healthy
+> position" and routed AROUND it instead of closing it. Green tests pinned both
+> behaviours (`test/Stream4/VenueRecall.t.sol` stages `currentLtv = 0` and asserts
+> the recall; the delayed control in `test_LE_InstantMode_NeverArmsTimer` arms a
+> timer on a solvent position). Found by an adversarial refuter pass on an
+> unrelated change. Per N9 this class gets a GATE, not a reminder: an
+> unguarded-mutator scan with a `permissionless-by-design` register.
+
+### N13 — A new revert site lists what MUTATED before it; a new fee base or gate cites the formula it mirrors
+
+Two mechanical checks, each from a bug that a "three-line reuse" shipped
+(stable-collateral lane, 2026-09-17, both caught only by adversarial refuter
+passes):
+
+1. **Before adding — or newly reaching — a `revert`, enumerate every
+   state-mutating step that already ran in the same call.** A revert after a
+   mutating step discards that step, and if the inputs are unchanged on retry
+   the position is dead-ended. Incident: `LiquidationEngine` Step 1.5 (venue
+   recall: burns the borrower's CDT against their debt) runs BEFORE Step 2
+   classifies; routing zero-window positions through instant mode's
+   `TimerStarted ⇒ revert` rolled every curing recall back, identically on
+   every retry. The fix is a lane that commits, not a softer revert.
+2. **A new fee base, threshold or gate that claims to mirror an existing
+   path must be written in the SAME formula as that path — cite the line.**
+   Incidents in one change: the cure lane billed the keeper on the WHOLE
+   recall (Step 1.5 recalls up to full debt) while the ordinary path bills on
+   the restore-to-borrow-LTV target ⇒ ~3x the fee for the same breach; and its
+   "was liquidatable" guard used the credit-price-scaled LTV while
+   `Cdp.liquidate`'s gate (`CdpInternal.insolvent`) uses the raw ratio ⇒ with
+   CDT off-peg the gate admitted calls the lane then reverted — bug 1 again.
+
+Corollary from the same session: a read-only refuter's "no existing-test
+regressions" is a hypothesis; the suite is the evidence (it missed one).
+
 ---
 
 ## 5. How a design decision gets made and recorded
@@ -536,6 +619,8 @@ fail; "N/A" = not triggered.
 - [ ] Closed a selector defect: its `waivers` entry DELETED (that file is the defect register).
 - [ ] New mock standing in for a contracts/ type: a test drives the REAL contract on that path.
 - [ ] Value-moving function touched: a test asserts a BALANCE/STATE DELTA, not a return value or emit.
+- [ ] New/split `external` mutator on an organ: caller set == who could reach that code BEFORE
+      the split (N12); an arbitrary-caller-reverts test exists; permissionless ⇒ register entry.
 - [ ] Audit pass: read 03-KNOWN-BY-DESIGN.md first (N3); no known-by-design item flagged.
 - [ ] .qnt edit: does not diverge from membrane-core baseline except under solidity_lift/.
 ```

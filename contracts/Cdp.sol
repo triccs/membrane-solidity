@@ -746,6 +746,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         operation left a position under-collateralized when measured
     ///         from scratch against live oracle prices and current max-LTVs.
     error PositionUnsolventPostOp(uint256 positionId, uint256 debtUsd, uint256 backedUsd);
+    /// @notice `liquidate` left the position at a HIGHER LTV than it found it.
+    error LiquidationRaisedLtv(uint256 positionId);
 
     /// @notice Peg-debt port — peg-debt path attempted with no Transmuter
     ///         wired. Mirrors Rust `positions.rs:1438-1442`.
@@ -1455,6 +1457,18 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 if (p.collateral_assets.length >= MAX_COLLATERAL_ASSETS) {
                     revert TooManyCollateralAssets(MAX_COLLATERAL_ASSETS);
                 }
+                // PORT-ONLY (owner-ruled 2026-09-17; SCI-A2): a position holds
+                // stablecoin collateral OR volatile collateral, never both, so
+                // a stable-only position's zero delay window is exact instead
+                // of a value-weighted blend. This is the ONLY site where a new
+                // denom enters a position (every other path only reduces), and
+                // labels are immutable, so checking against entry 0 covers the
+                // whole list by induction. Reverts in Collateral
+                // (`MixedStableVolatileCollateral`) to stay off this contract's
+                // bytecode.
+                if (p.collateral_assets.length != 0 && address(collateral) != address(0)) {
+                    collateral.requireSameCollateralClass(p.collateral_assets[0].asset_denom, f.denom);
+                }
                 p.collateral_assets.push(
                     CdpInternal.CAsset({
                         asset_denom: f.denom,
@@ -2040,6 +2054,15 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // Rust shares the bare-revert gate (liquidations.rs:128-130) and
         // strands the timer the same way — divergence-with-justification.
         uint256[] memory prices = frozen ? _liquidationPrices(p, positionId) : _resolvePrices(p);
+        // Pre-liquidation debt + collateral value, for the STEP 6 monotone
+        // check ("a liquidation must not RAISE the position's LTV").
+        uint256 debtPre;
+        uint256 cvPre;
+        {
+            CdpInternal.Position memory mp = _loadMemPosition(p);
+            debtPre = CdpInternal.totalPositionDebt(mp);
+            cvPre = CdpInternal.collateralValue(mp, prices);
+        }
         if (!CdpInternal.insolvent(_loadMemPosition(p), prices)) {
             if (
                 address(liquidationEngine) != address(0)
@@ -2187,17 +2210,32 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
         _assertCollateralRateAlignment();
 
-        // [STEP 6: Invariant B — post-op per-position solvency.] Skip when
-        //         the position was wiped by the cascade (B-1 fix sets
-        //         `exists = false` on full liquidation), AND skip for a FROZEN
-        //         position: it is intentionally left with residual debt backed by
-        //         the (not-yet-liquidatable) frozen USDC pending the blacklist
-        //         auction, so a real-price solvency assertion would wrongly revert.
-        //         ALSO skip on the timer-only lane: an in-band position sits
-        //         above maxLtv by design while the delay timer runs — asserting
-        //         solvency would revert the very call that armed the timer.
+        // [STEP 6: post-liquidation check — LTV MUST NOT INCREASE (owner-ruled
+        //         2026-09-17; replaces Invariant B's full-solvency assert ON THIS
+        //         PATH ONLY — every borrower-driven op still runs
+        //         `_assertPositionSolventPostOp`).
+        //         WHY: liquidation is the one op whose INPUT is an insolvent
+        //         position. Demanding a full cure in one tx turned partial
+        //         progress into NO progress — thin LiqQueue depth, a price tick,
+        //         or a fee leg tipping a just-cured position back over the line
+        //         reverted the whole call, discarding the repayment AND any
+        //         completed venue recall. The barrier that matters here is
+        //         monotonicity: whatever the engine reports, the position must
+        //         not leave WORSE than it arrived (attacker direction: a keeper
+        //         / faulty engine wants MORE collateral out per unit of debt
+        //         repaid — that is exactly an LTV increase).
+        //         Cross-multiplied so an emptied collateral side cannot divide
+        //         by zero: debtPost/cvPost <= debtPre/cvPre.
+        //         Skips unchanged: position wiped by a full close (`exists =
+        //         false`), FROZEN (residual debt backed by not-yet-liquidatable
+        //         USDC pending the blacklist auction; priced 0 pre, live post),
+        //         and the timer-only lane (position untouched by design).]
         if (p.exists && !frozen && !timerOnlyLane) {
-            _assertPositionSolventPostOp(p);
+            CdpInternal.Position memory mpPost = _loadMemPosition(p);
+            uint256 debtPost = CdpInternal.totalPositionDebt(mpPost);
+            if (debtPost * cvPre > debtPre * CdpInternal.collateralValue(mpPost, _resolvePrices(p))) {
+                revert LiquidationRaisedLtv(positionId);
+            }
         }
 
         // [STEP 7: AUTO-HANDOFF to the blacklist auction (owner ruling

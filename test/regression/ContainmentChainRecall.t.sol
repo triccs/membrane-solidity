@@ -260,6 +260,11 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         assertGt(cv.coverageOf(ALICE), 0, "the borrower's coverage sits behind that chain");
 
         uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
+        // Owner-ruled 2026-09-17: a venue recall (and any keeper pay) only ever
+        // happens on a position that is PAST max LTV when the call lands — the
+        // engine reverts `PositionNotLiquidatable` otherwise. Stage the breach:
+        // 20,000 / (100 x $240) = 83.3% > 80%.
+        oracle.setPrice(WETH, 240e18);
 
         // ================================================================
         // (a) CONTAINMENT — the DeploymentVault is UNREGISTRABLE.
@@ -379,6 +384,9 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
         vm.prank(ALICE);
         cdp.registerDeploymentVenue(pid, address(cv), STAKE);
+        // Past max LTV before the engine call (owner-ruled 2026-09-17, see the
+        // test above): 83.3% > 80%.
+        oracle.setPrice(WETH, 240e18);
 
         uint256 buffer = 100e18;
         vm.prank(OWNER);

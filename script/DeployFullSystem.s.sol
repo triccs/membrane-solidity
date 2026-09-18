@@ -240,18 +240,33 @@ contract DeployFullSystem is Script {
     //   SYRUPUSDC_TOKEN 0x80ac24aA929eaF5013f6436cdA2a7ba190f5Cc0b (6 dec — see gate 2)
     //   SCRVUSD_TOKEN   0x0655977FEb2f289A4aB78af67BAB0d17aAb84367 (18 dec)
     bytes32 internal constant SUSDS = bytes32("sUSDS");
-    uint256 internal constant SUSDS_MAX_LTV = 88e16; // threshold ≈ 91.5%
+    uint256 internal constant SUSDS_MAX_LTV = 88e16; // stablecoin-labelled: liquidatable AT 88%, no window
     uint256 internal constant SUSDS_SUPPLY_CAP = 25_000_000e18; // absolute, raw 18-dec
 
     bytes32 internal constant SYRUPUSDC = bytes32("syrupUSDC");
-    uint256 internal constant SYRUPUSDC_MAX_LTV = 86e16; // threshold ≈ 89.4%; exit-queue haircut
+    uint256 internal constant SYRUPUSDC_MAX_LTV = 86e16; // stablecoin-labelled, no window; exit-queue haircut
     uint256 internal constant SYRUPUSDC_SUPPLY_CAP = 0; // BLOCKED on gate 2 (6-dec cap semantics)
 
     bytes32 internal constant SCRVUSD = bytes32("scrvUSD");
-    uint256 internal constant SCRVUSD_MAX_LTV = 86e16; // threshold ≈ 89.4%; thinner venue
+    uint256 internal constant SCRVUSD_MAX_LTV = 86e16; // stablecoin-labelled, no window; thinner venue
     uint256 internal constant SCRVUSD_SUPPLY_CAP = 5_000_000e18; // absolute, raw 18-dec
 
-    uint256 internal constant LAUNCH_THRESHOLD_TO_DELAY = 4e16; // uniform 4%/8h window
+    uint256 internal constant LAUNCH_THRESHOLD_TO_DELAY = 4e16; // 4%/8h window — VOLATILE launch assets only
+
+    // STABLECOIN LABEL (owner ruling 2026-09-17; CAPITAL_LOSS_SURFACE SCI-A1).
+    // `AssetParams.is_stablecoin` is set at asset CREATION and is IMMUTABLE:
+    // a stablecoin carries no liquidation delay (window forced to 0) and can
+    // never share a position with volatile collateral. It CANNOT be corrected
+    // after `addAssetAtInstantiate` — decide before broadcasting.
+    //
+    // OWNER RULING 2026-09-17: "label all three launch assets as stablecoins" —
+    // yield-bearing dollars COUNT as stablecoins for this rule. Consequences,
+    // permanent for each asset: no 4%/8h delay window (liquidatable the moment
+    // LTV > max LTV), and it can never share a position with volatile
+    // collateral (e.g. WETH).
+    bool internal constant SUSDS_IS_STABLECOIN = true;
+    bool internal constant SYRUPUSDC_IS_STABLECOIN = true;
+    bool internal constant SCRVUSD_IS_STABLECOIN = true;
 
     // Addresses captured during run() for the conformance gate + logging.
     struct Sys {
@@ -683,11 +698,11 @@ contract DeployFullSystem is Script {
 
         // Launch collateral (carry GTM) — each asset onboards only when its
         // token address is provided via env, so sims skip this entirely.
-        _onboardLaunchAsset(s, SUSDS, SUSDS_MAX_LTV, SUSDS_SUPPLY_CAP,
+        _onboardLaunchAsset(s, SUSDS, SUSDS_MAX_LTV, SUSDS_SUPPLY_CAP, SUSDS_IS_STABLECOIN,
             vm.envOr("SUSDS_TOKEN", address(0)));
-        _onboardLaunchAsset(s, SYRUPUSDC, SYRUPUSDC_MAX_LTV, SYRUPUSDC_SUPPLY_CAP,
+        _onboardLaunchAsset(s, SYRUPUSDC, SYRUPUSDC_MAX_LTV, SYRUPUSDC_SUPPLY_CAP, SYRUPUSDC_IS_STABLECOIN,
             vm.envOr("SYRUPUSDC_TOKEN", address(0)));
-        _onboardLaunchAsset(s, SCRVUSD, SCRVUSD_MAX_LTV, SCRVUSD_SUPPLY_CAP,
+        _onboardLaunchAsset(s, SCRVUSD, SCRVUSD_MAX_LTV, SCRVUSD_SUPPLY_CAP, SCRVUSD_IS_STABLECOIN,
             vm.envOr("SCRVUSD_TOKEN", address(0)));
 
         // Staking / Vesting / Governance one-shot wiring.
@@ -1009,13 +1024,17 @@ contract DeployFullSystem is Script {
         bytes32 denom,
         uint256 maxLtv,
         uint256 supplyCap,
+        bool isStablecoin,
         address token
     ) internal {
         if (token == address(0) || supplyCap == 0) return;
         Collateral.AssetParams memory p;
         p.denom = denom;
         p.temp_ltv = maxLtv;
-        p.max_threshold_to_delay = LAUNCH_THRESHOLD_TO_DELAY;
+        // SCI-A1: a stablecoin carries NO delay window (Collateral reverts
+        // `StablecoinDelayWindowNonZero` otherwise). The label is immutable.
+        p.is_stablecoin = isStablecoin;
+        p.max_threshold_to_delay = isStablecoin ? 0 : LAUNCH_THRESHOLD_TO_DELAY;
         p.oracle_source = address(s.oracle);
         p.enabled = true;
         s.collateral.addAssetAtInstantiate(p);
@@ -1023,6 +1042,21 @@ contract DeployFullSystem is Script {
         s.cdp.setAssetToken(denom, token);
         s.liqQueue.addQueue(denom, LQ_MAX_PREMIUM, LQ_BID_THRESHOLD, IERC20(token));
         s.engine.setCollateralToken(denom, IERC20(token));
+    }
+
+    /// @dev Conformance leg for the immutable stablecoin label. Skips assets
+    ///      this run did not onboard (token env unset / cap 0). A stablecoin
+    ///      must also read back a ZERO delay window.
+    function _assertStablecoinLabel(Sys memory s, bytes32 denom, bool expected) internal view {
+        if (!s.collateral.assetExists(denom)) return;
+        require(
+            s.collateral.isStablecoin(denom) == expected,
+            "DEPLOY: collateral.isStablecoin != declared label -- IMMUTABLE, redeploy required"
+        );
+        require(
+            !expected || s.collateral.currentThresholdToDelay(denom) == 0,
+            "DEPLOY: stablecoin carries a delay window"
+        );
     }
 
     function _wireLiquidationBackstop(Sys memory s) internal {
@@ -1352,6 +1386,13 @@ contract DeployFullSystem is Script {
             s.collateral.ltvDiscoContract() == address(s.disco),
             "DEPLOY: collateral.ltvDiscoContract != disco -- lowerLTV would revert NotLtvDisco"
         );
+        // SCI-A1 (owner ruling 2026-09-17): the stablecoin label is IMMUTABLE
+        // and cannot be corrected post-deploy, so the registered label must
+        // match this script's declared intent for every asset it onboards.
+        _assertStablecoinLabel(s, WETH, false);
+        _assertStablecoinLabel(s, SUSDS, SUSDS_IS_STABLECOIN);
+        _assertStablecoinLabel(s, SYRUPUSDC, SYRUPUSDC_IS_STABLECOIN);
+        _assertStablecoinLabel(s, SCRVUSD, SCRVUSD_IS_STABLECOIN);
         // LTV-M-03 supply floor must be nonzero, or a 1-wei MBRN deposit pegs a
         // post-window asset to MAX_LTV_HARD_CAP (90%). The renounce-proof code
         // constant is the load-bearing floor; assert it is non-zero (guards a
