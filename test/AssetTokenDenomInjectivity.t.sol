@@ -23,7 +23,8 @@ import {AutonomousCollateralWiringFixture} from "./AutonomousCollateralWiring.t.
 ///         shared pool), one position held the token twice, and the alias
 ///         carried its own LTV / delay window / oracle route.
 ///
-///         FIX: `Cdp.denomOfToken` reverse map + `TokenAlreadyWired` in
+///         FIX: `Cdp.denomOfSegment` reverse map (keyed (token, ltvCap) —
+///         owner ruling 2026-09-19: one denom per SEGMENT) + `TokenAlreadyWired` in
 ///         `Cdp.setAssetToken` — the first organ BA-7 touches, with no
 ///         try/catch, so the alias bootstrap aborts atomically.
 ///
@@ -63,14 +64,19 @@ contract AssetTokenDenomInjectivityTest is AutonomousCollateralWiringFixture {
         cdp.setCustodiedDenom(LABEL, true);
         liqQueue.addQueue(LABEL, 30, 1e24, IERC20(address(newAsset)));
         engine.setCollateralToken(LABEL, IERC20(address(newAsset)));
-        // Launch window closes: nobody can re-wire or delist after this.
-        cdp.renounceOwnership();
-        liqQueue.renounceOwnership();
-        engine.renounceOwnership();
         vm.stopPrank();
 
         vm.prank(ALICE);
         newAsset.approve(address(cdp), type(uint256).max);
+    }
+
+    /// Launch window closes: nobody can re-wire or delist after this.
+    function _renounce() internal {
+        vm.startPrank(OWNER);
+        cdp.renounceOwnership();
+        liqQueue.renounceOwnership();
+        engine.renounceOwnership();
+        vm.stopPrank();
     }
 
     function _addrCast(address t) internal pure returns (bytes32) {
@@ -82,10 +88,14 @@ contract AssetTokenDenomInjectivityTest is AutonomousCollateralWiringFixture {
     // atomically, and the listed token keeps its single denom.
     // =================================================================
     function test_Regression_AliasBootstrapOfListedTokenReverts() public {
-        assertEq(cdp.denomOfToken(address(newAsset)), LABEL, "reverse map set by owner listing");
+        _renounce();
+        assertEq(cdp.denomOfSegment(cdp.segmentOf(LABEL)), LABEL, "reverse map set by owner listing");
+        assertEq(cdp.firstDenomOfToken(address(newAsset)), LABEL, "anchor set by owner listing");
 
+        // The autonomous caller may not add a segment to a listed token at ANY
+        // cap (the anchor check fires before the per-cap segment check).
         vm.prank(RANDO);
-        vm.expectRevert(abi.encodeWithSelector(Cdp.TokenAlreadyWired.selector, address(newAsset), LABEL));
+        vm.expectRevert(abi.encodeWithSelector(Cdp.AutonomousSegmentNotAllowed.selector, address(newAsset), LABEL));
         disco.bootstrapAssetIfNeeded(newDenom);
 
         // Atomic: nothing from BA-1..BA-7 survived.
@@ -101,6 +111,7 @@ contract AssetTokenDenomInjectivityTest is AutonomousCollateralWiringFixture {
     /// The alias denom accepts NO deposits (it never became a collateral key),
     /// so the owner's cap and custody are the only regime for this token.
     function test_Regression_AliasDepositRejected_LabelRegimeBinds() public {
+        _renounce();
         vm.prank(RANDO);
         vm.expectRevert();
         disco.bootstrapAssetIfNeeded(newDenom);
@@ -122,6 +133,7 @@ contract AssetTokenDenomInjectivityTest is AutonomousCollateralWiringFixture {
     /// attempt is swallowed and the deposit fails on the unregistered alias,
     /// while a tranche deposit against the owner's label still lands.
     function test_Regression_EnterVault_AliasSwallowed_LabelNotBricked() public {
+        _renounce();
         address seeder = address(0x5EED);
         vm.prank(OWNER);
         cdt.mint(seeder, 200e18);
@@ -144,26 +156,29 @@ contract AssetTokenDenomInjectivityTest is AutonomousCollateralWiringFixture {
         assertEq(transmuter.trancheTotalStaked(LABEL), 100e18, "label tranche deposit landed");
     }
 
-    /// Owner-side mistake: the same token under two labels. The second
-    /// authorised wire (here the Disco identity, post-renounce) is rejected.
+    /// Owner-side mistake: the same token under two labels at the same cap
+    /// (master's Collateral reports no cap ⇒ both in the cap-0 segment).
     function test_Regression_SecondLabelForSameTokenReverts() public {
         MembraneToken t2 = new MembraneToken("Two", "TWO", OWNER);
-        vm.prank(address(disco));
+        vm.prank(OWNER);
         cdp.setAssetToken(bytes32("TWO-A"), address(t2));
-        vm.prank(address(disco));
+        vm.prank(OWNER);
         vm.expectRevert(abi.encodeWithSelector(Cdp.TokenAlreadyWired.selector, address(t2), bytes32("TWO-A")));
         cdp.setAssetToken(bytes32("TWO-B"), address(t2));
     }
 
-    /// Disco-first: an autonomously listed token cannot later gain a label.
+    /// Disco-first: an autonomously listed token cannot gain an owner label at
+    /// the SAME cap (on master every cap reads 0). At a different cap the owner
+    /// MAY add a segment — see test/AssetTokenSegmentInjectivity.t.sol.
     function test_Regression_LabelAfterAutonomousListingReverts() public {
         MembraneToken t3 = new MembraneToken("Three", "THREE", OWNER);
         bytes32 alias_ = _addrCast(address(t3));
         vm.prank(RANDO);
         disco.bootstrapAssetIfNeeded(alias_);
-        assertEq(cdp.denomOfToken(address(t3)), alias_, "reverse map set by BA-7");
+        assertEq(cdp.denomOfSegment(cdp.segmentOf(alias_)), alias_, "reverse map set by BA-7");
+        assertEq(cdp.firstDenomOfToken(address(t3)), alias_, "anchor set by BA-7");
 
-        vm.prank(address(disco));
+        vm.prank(OWNER);
         vm.expectRevert(abi.encodeWithSelector(Cdp.TokenAlreadyWired.selector, address(t3), alias_));
         cdp.setAssetToken(bytes32("THREE"), address(t3));
     }
@@ -171,10 +186,10 @@ contract AssetTokenDenomInjectivityTest is AutonomousCollateralWiringFixture {
     /// A zero token never wired anything and must not claim the reverse map's
     /// `address(0)` key (refuter F3, 2026-09-17).
     function test_Regression_ZeroTokenRejected() public {
-        vm.prank(address(disco));
+        vm.prank(OWNER);
         vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
         cdp.setAssetToken(bytes32("ZERO"), address(0));
-        assertEq(cdp.denomOfToken(address(0)), bytes32(0), "reverse map untouched");
+        assertEq(cdp.denomOfSegment(cdp.segmentKey(address(0), 0)), bytes32(0), "reverse map untouched");
     }
 
     // =================================================================
@@ -188,15 +203,15 @@ contract AssetTokenDenomInjectivityTest is AutonomousCollateralWiringFixture {
         vm.assume(address(cdp.assetToken(label)) == address(0));
 
         if (labelFirst) {
-            vm.prank(address(disco));
+            vm.prank(OWNER);
             cdp.setAssetToken(label, address(t));
             vm.prank(RANDO);
-            vm.expectRevert(abi.encodeWithSelector(Cdp.TokenAlreadyWired.selector, address(t), label));
+            vm.expectRevert(abi.encodeWithSelector(Cdp.AutonomousSegmentNotAllowed.selector, address(t), label));
             disco.bootstrapAssetIfNeeded(alias_);
         } else {
             vm.prank(RANDO);
             disco.bootstrapAssetIfNeeded(alias_);
-            vm.prank(address(disco));
+            vm.prank(OWNER);
             vm.expectRevert(abi.encodeWithSelector(Cdp.TokenAlreadyWired.selector, address(t), alias_));
             cdp.setAssetToken(label, address(t));
         }
@@ -205,6 +220,8 @@ contract AssetTokenDenomInjectivityTest is AutonomousCollateralWiringFixture {
         bytes32 loser = labelFirst ? alias_ : label;
         assertEq(address(cdp.assetToken(winner)), address(t), "first listing holds");
         assertEq(address(cdp.assetToken(loser)), address(0), "second listing never landed");
-        assertEq(cdp.denomOfToken(address(t)), winner, "reverse map names the one denom");
+        assertEq(cdp.denomOfSegment(cdp.segmentOf(winner)), winner, "reverse map names the one denom");
+        assertEq(cdp.firstDenomOfToken(address(t)), winner, "anchor names the first listing");
+        assertEq(cdp.segmentOf(winner), cdp.segmentKey(address(t), 0), "master Collateral has no ltvCap: cap-0 segment");
     }
 }

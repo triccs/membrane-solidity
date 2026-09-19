@@ -426,16 +426,17 @@ contract FrontendLens {
     /// @dev    PORT-ONLY frontend read surface — no Rust counterpart; excluded
     ///         from parity audits.
     ///
-    ///         Since 2026-09-17 the CDP keeps its own reverse map
-    ///         (`Cdp.denomOfToken`, enforced injective by `setAssetToken`);
-    ///         this view predates it and is kept for ABI stability. It
-    ///         reconstructs the reverse by scanning `Collateral.assetList()`
-    ///         and matching each denom's `Cdp.assetToken`. O(N) over the
-    ///         bounded asset set; the first match is the ONLY match (denom→
-    ///         token is 1:1 by the guard) and equals `cdp.denomOfToken(token)`
-    ///         whenever that denom is registered on Collateral. A
-    ///         `token == address(0)` query returns `bytes32(0)` without a scan
-    ///         since unregistered denoms would spuriously match.
+    ///         Since 2026-09-17 the CDP keeps its own reverse map, keyed by
+    ///         SEGMENT (`Cdp.denomOfSegment[segmentKey(token, ltvCap)]`,
+    ///         enforced injective per (token, cap) by `setAssetToken`; owner
+    ///         ruling 2026-09-19: an asset evolves by adding a segment at a
+    ///         new cap). This view predates it and is kept for ABI stability:
+    ///         it scans `Collateral.assetList()` and returns the FIRST denom
+    ///         whose `Cdp.assetToken` matches — i.e. one of the token's
+    ///         segments (the only one, until segments exist). O(N) over the
+    ///         bounded asset set. A `token == address(0)` query returns
+    ///         `bytes32(0)` without a scan since unregistered denoms would
+    ///         spuriously match.
     function denomOf(address token) external view returns (bytes32) {
         if (token == address(0)) return bytes32(0);
         bytes32[] memory denoms = collateral.assetList();

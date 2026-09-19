@@ -253,6 +253,23 @@ contract DeployFullSystem is Script {
 
     uint256 internal constant LAUNCH_THRESHOLD_TO_DELAY = 4e16; // uniform 4%/8h window
 
+    // ── UNISWAP V3 ROUTE SOURCE (autonomous-collateral pricing) ──────────────
+    // `LtvDisco.v3Factory` is written ONCE in `initialize` (no setter). With it
+    // zero, STEP BA-3/BA-6 skip route enumeration AND the design's fallback is
+    // closed too: `proposeRoute` requires `routeIsCanonical(v3Factory, ...)`,
+    // which is `false` for a zero factory, so no route can ever reach the
+    // Oracle and an autonomously listed asset can be deposited but never
+    // priced or borrowed against (found 2026-09-17). Mainnet canonical
+    // addresses are the chainid-1 defaults; every other chain (anvil, CI sim)
+    // stays at zero unless the env overrides. Quote set = the three deep USD
+    // stables; WETH is the terminal hop. Override: V3_FACTORY, V3_WETH,
+    // V3_QUOTE_TOKENS (comma-separated).
+    address internal constant UNIV3_FACTORY_MAINNET = 0x1F98431c8aD98523631AE4a59f267346ea31F984;
+    address internal constant WETH_MAINNET = 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2;
+    address internal constant USDC_MAINNET = 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48;
+    address internal constant USDT_MAINNET = 0xdAC17F958D2ee523a2206206994597C13D831ec7;
+    address internal constant DAI_MAINNET = 0x6B175474E89094C44Da98b954EedeAC495271d0F;
+
     // ── LAUNCH-LISTING REGISTRY (asset-token injectivity) ────────────────────
     // Every (denom, ERC20) pair this script ACTUALLY listed in the CDP, pushed
     // at each `setAssetToken` site via `_recordListing`. Script STORAGE, not a
@@ -710,8 +727,9 @@ contract DeployFullSystem is Script {
         s.governance.initialize(address(s.staking));
 
         // LtvDisco core peers are required for collateral registration and
-        // route voting; V3 enumeration itself remains optional at launch.
-        address[] memory quoteTokens = new address[](0);
+        // route voting. The V3 route source is REQUIRED on mainnet (see the
+        // UNISWAP V3 ROUTE SOURCE block) and optional elsewhere.
+        (address v3Factory, address v3Weth, address[] memory quoteTokens) = _v3RouteSource();
         s.disco.initialize(
             address(0), // acquisition organ removed from the deployment
             address(s.auction),
@@ -723,8 +741,8 @@ contract DeployFullSystem is Script {
             address(s.points),
             quoteTokens,
             address(s.revdist),
-            address(0), // v3Factory
-            address(0) // weth
+            v3Factory,
+            v3Weth
         );
 
         // Authorize Disco route pushes before launch control is renounced.
@@ -1049,6 +1067,28 @@ contract DeployFullSystem is Script {
     function _recordListing(bytes32 denom, address token) internal {
         launchDenoms.push(denom);
         launchTokens.push(token);
+    }
+
+    /// @notice The Uniswap V3 route source LtvDisco enumerates autonomous
+    ///         assets against: mainnet canonical defaults on chainid 1, zero
+    ///         elsewhere, env-overridable everywhere.
+    function _v3RouteSource() internal view returns (address factory, address weth_, address[] memory quotes) {
+        bool mainnet = block.chainid == 1;
+        address[] memory defaultQuotes;
+        if (mainnet) {
+            defaultQuotes = new address[](3);
+            defaultQuotes[0] = USDC_MAINNET;
+            defaultQuotes[1] = USDT_MAINNET;
+            defaultQuotes[2] = DAI_MAINNET;
+        }
+        factory = vm.envOr("V3_FACTORY", mainnet ? UNIV3_FACTORY_MAINNET : address(0));
+        weth_ = vm.envOr("V3_WETH", mainnet ? WETH_MAINNET : address(0));
+        quotes = vm.envOr("V3_QUOTE_TOKENS", ",", defaultQuotes);
+        // A factory with NO quote set is strictly worse than no factory: BA-3
+        // enumerates nothing and BA-6's atomic gate then rejects EVERY
+        // bootstrap (`BootstrapOracleRouteFailed`), swallowed silently by
+        // Transmuter.enterVault's try/catch. Refuse the half-config on any chain.
+        require(factory == address(0) || quotes.length != 0, "DEPLOY: V3_FACTORY set without V3_QUOTE_TOKENS");
     }
 
     function _wireLiquidationBackstop(Sys memory s) internal {
@@ -1392,16 +1432,34 @@ contract DeployFullSystem is Script {
             "DEPLOY: disco WETH supply floor unset -- dust deposit could peg WETH to 90% LTV"
         );
 
-        // Asset-token injectivity. In the CDP, denom -> ERC20 must be a
-        // BIJECTION over the listed set: one physical token, one denom. (LiqQueue
+        // V3 route source. On mainnet a zero factory means every autonomously
+        // listed asset is depositable but never priceable (BA-3/BA-6 skipped,
+        // route voting dead under the canonical-pool gate, adapter attach
+        // owner-only). Gated on chainid so the CI / anvil sims keep the
+        // harness path.
+        if (block.chainid == 1) {
+            require(s.disco.v3Factory() != address(0), "DEPLOY: disco.v3Factory unset -- autonomous assets could never be priced");
+            require(s.disco.weth() != address(0), "DEPLOY: disco.weth unset -- no two-hop V3 routes");
+            try s.disco.quoteTokens(0) returns (address q0) {
+                require(q0 != address(0), "DEPLOY: disco.quoteTokens[0] zero");
+            } catch {
+                revert("DEPLOY: disco.quoteTokens empty -- V3 route enumeration finds nothing");
+            }
+        }
+
+        // Asset-token injectivity. In the CDP, denom -> (ERC20, ltvCap) must be a
+        // BIJECTION over the listed set: one segment, one denom (owner ruling
+        // 2026-09-19: an asset evolves by adding a segment at a new cap). LiqQueue
         // and the engine stay denom-keyed only; they are protected because BA-7
-        // hits the CDP first and reverts the whole bootstrap.) The defect this closes is
-        // an owner string label (bytes32("sUSDS")) and the autonomous
-        // address-cast alias bytes32(uint160(token)) both live for one ERC20 —
-        // supply cap, custody isolation, LTV and delay window then split across
-        // two keys the caller picks between per action, with no revert anywhere.
-        // `Cdp.setAssetToken` now reverts `TokenAlreadyWired`; this leg is the
-        // DEPLOY-side proof that the launch basket left the script bijective.
+        // hits the CDP first and reverts the whole bootstrap. The defect this
+        // closes is an owner string label (bytes32("sUSDS")) and the autonomous
+        // address-cast alias bytes32(uint160(token)) both live for one ERC20 at
+        // the same cap -- supply cap, custody isolation and delay window then
+        // split across two keys the caller picks between per action, with no
+        // revert anywhere. `Cdp.setAssetToken` now reverts `TokenAlreadyWired`;
+        // this leg is the DEPLOY-side proof the launch basket left the script
+        // bijective. At deploy no autonomous segment can exist yet (listings
+        // precede disco.initialize), so the address-cast alias must be unwired.
         // The registry is filled at the listing sites, so an empty one means a
         // `_recordListing` call was dropped and the whole leg went vacuous.
         require(launchDenoms.length != 0, "DEPLOY: launch-listing registry empty");
@@ -1409,16 +1467,20 @@ contract DeployFullSystem is Script {
         for (uint256 i; i < launchDenoms.length; ++i) {
             bytes32 listedDenom = launchDenoms[i];
             address listedToken = launchTokens[i];
-            // Reverse map names THIS denom -- a second listing would have
-            // overwritten nothing, so a mismatch means the token is keyed
-            // elsewhere and this denom's funds move under a foreign key.
-            require(s.cdp.denomOfToken(listedToken) == listedDenom, "DEPLOY: cdp.denomOfToken injective");
+            // Reverse map names THIS denom for its (token, cap) segment. A
+            // mismatch means either a second listing holds the segment or the
+            // token was wired BEFORE the denom was registered on Collateral
+            // (cap read as 0 at wire time, non-zero now) -- the listing order
+            // the guard depends on was violated.
+            require(
+                s.cdp.denomOfSegment(s.cdp.segmentOf(listedDenom)) == listedDenom,
+                "DEPLOY: cdp.denomOfSegment injective"
+            );
             // Forward map round-trips back to THIS token (catches a denom whose
             // ERC20 was never wired, which fails open on deposit/withdraw).
             require(address(s.cdp.assetToken(listedDenom)) == listedToken, "DEPLOY: cdp.assetToken round-trip");
-            // The autonomous BA-7 alias must not be a SECOND live listing for
-            // the same ERC20 -- unless the alias IS the denom, i.e. the asset
-            // was onboarded autonomously and has no owner label at all.
+            // The autonomous BA-7 alias must not be live at deploy -- unless the
+            // alias IS the denom (a launch asset listed under its address cast).
             bytes32 castAlias = bytes32(uint256(uint160(listedToken)));
             require(
                 castAlias == listedDenom || address(s.cdp.assetToken(castAlias)) == address(0),
