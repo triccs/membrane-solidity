@@ -691,11 +691,15 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     /// @notice PROPOSAL G4b: the armer's cut of the caller fee, per asset.
     event ArmerFeePaid(uint256 indexed positionId, address indexed armer, bytes32 indexed asset, uint256 amount);
 
-    /// @notice The armer could not be paid and their share went to the CLOSER
-    ///         instead. Emitted ONLY for a reverting transfer — a genuine
-    ///         issuer freeze still takes the freeze tail. Indexers must read
-    ///         this alongside `CallerFeePaid`, which carries the redirected
-    ///         amount as a second closer-bound leg.
+    /// @notice The armer could not be paid and their share was redirected to
+    ///         the CLOSER instead. Emitted ONLY for a reverting armer
+    ///         transfer — a genuine issuer freeze on the ARMER leg itself
+    ///         still takes the freeze tail untouched. Fires on every
+    ///         armer-skip path, including when the CLOSER-bound redirect
+    ///         itself then discovers an issuer freeze: in that case this
+    ///         event is followed by `FrozenAssetSkipped` instead of a second
+    ///         `CallerFeePaid` — indexers must not assume the redirect always
+    ///         pairs with a `CallerFeePaid` leg.
     event ArmerFeeSkipped(
         uint256 indexed positionId, address indexed armer, bytes32 indexed asset, uint256 amount, bytes32 reason
     );
@@ -2016,14 +2020,27 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                 // asserts. This leg keeps the CLOSER's semantics exactly: it
                 // may revert, but only on the closer's own address, which is
                 // `msg.sender` and precisely what the pre-G4b single leg did.
+                //
+                // FIXUP (G4d): emit the skip signal BEFORE the redirect can
+                // early-return on a frozen closer. The redirect pull can
+                // itself discover an issuer freeze (`callerFrozen == true`),
+                // in which case the pre-fix code returned above this emit —
+                // an indexer would see `CallerFeePaid` (for the non-armer
+                // share, if any) + `FrozenAssetSkipped` (emitted by the
+                // caller on `callerFrozen`) with no `ArmerFeeSkipped` at all,
+                // losing the "the armer leg specifically was skipped"
+                // signal. `ArmerFeeSkipped` now fires on every armer-skip
+                // path, frozen redirect or not. No amounts or pull order
+                // changed — only where this emit sits relative to the
+                // frozen-return.
+                emit ArmerFeeSkipped(
+                    p.positionId, armer, p.collateralAssets[i], armerAmt, bytes32("armer_transfer_revert")
+                );
                 if (ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], armerAmt, p.caller)) {
                     return (callerMoved, true);
                 }
                 callerMoved += armerAmt;
                 emit CallerFeePaid(p.positionId, p.caller, p.collateralAssets[i], armerAmt);
-                emit ArmerFeeSkipped(
-                    p.positionId, armer, p.collateralAssets[i], armerAmt, bytes32("armer_transfer_revert")
-                );
             }
         }
     }

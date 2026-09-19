@@ -256,6 +256,60 @@ contract G4ArmTimerAndArmerFeeTest is Test {
         assertTrue(e.isTimerActive(7, POS_OWNER), "re-armed fresh");
     }
 
+    /// @notice Deterministic pin of the trap `testFuzz_G4a_EligibilityParity_TwoSided`
+    ///         found by fuzzing (mode 1, a deep breach): a timer goes stale
+    ///         past its 2xdelay amnesty window, but by the time `armTimer` is
+    ///         called again the price has ALSO blown past the immediate
+    ///         threshold. `_arm` runs the amnesty `delete` first, THEN
+    ///         classifies the LTV and reverts `ArmAboveWindow` — so the
+    ///         revert unwinds the whole call, the amnesty delete (and its
+    ///         `LiquidationTimerCleared` emit) never actually lands, and the
+    ///         stale timer survives exactly as armed. `liquidate` on the
+    ///         IDENTICAL state takes the Immediate branch, runs to
+    ///         completion, and DOES clear it.
+    function test_G4a_AmnestyThenArmAboveWindow_RevertRestoresStaleTimer() public {
+        LiquidationEngine eArm = _newEngine(address(0), address(0));
+        LiquidationEngine eLiq = _newEngine(address(0), address(0));
+        view_.setDebt(50e18, 1e18, 0);
+        lq.setReturn(ATOM, 50e18, 50e18);
+
+        // Arm a live timer on both engines while in-band.
+        _setLtv(85e16);
+        vm.prank(ARMER);
+        eArm.armTimer(7, POS_OWNER);
+        vm.prank(ARMER);
+        eLiq.armTimer(7, POS_OWNER);
+        assertTrue(eArm.hasArmedTimer(POS_OWNER, 7), "arm engine timer live");
+        assertTrue(eLiq.hasArmedTimer(POS_OWNER, 7), "liq engine timer live");
+
+        // Go stale: past 2xdelay, the point at which `_arm`'s amnesty branch
+        // deletes the timer — IF the call that reaches it doesn't revert.
+        skip(2 * DELAY + 1);
+
+        // Drop price past the immediate threshold: `_arm` now hits
+        // `ArmAboveWindow` AFTER the amnesty delete has already run.
+        _setLtv(THRESH + 1);
+        uint64 preTimestamp = uint64(vm.getBlockTimestamp()); // NOT block.timestamp: via_ir folds it across skip()
+
+        vm.prank(ARMER);
+        (bool ok, bytes memory err) =
+            address(eArm).call(abi.encodeWithSignature("armTimer(uint256,address)", uint256(7), POS_OWNER));
+
+        assertFalse(ok, "armTimer must refuse above the window even past the stale amnesty");
+        assertEq(bytes4(err), LiquidationEngine.ArmAboveWindow.selector, "ArmAboveWindow");
+        assertEq(uint64(vm.getBlockTimestamp()), preTimestamp, "the call itself moves no time");
+
+        // THE TRAP: the amnesty `delete` ran and then got rolled back with
+        // the revert — the stale timer is STILL present, not cleared.
+        assertTrue(eArm.hasArmedTimer(POS_OWNER, 7), "reverted arm must leave the stale timer in place");
+
+        // `liquidate` on the identical state takes the Immediate branch,
+        // completes, and clears the stale timer as a side effect.
+        vm.prank(ARMER);
+        eLiq.liquidate(7, POS_OWNER);
+        assertFalse(eLiq.hasArmedTimer(POS_OWNER, 7), "liquidate clears the stale timer it replaces");
+    }
+
     function test_G4a_Reverts_AssetFrozen() public {
         LiquidationEngine e = _newEngine(address(0), address(0));
         view_.setDebt(50e18, 1e18, 0);
@@ -768,6 +822,47 @@ contract G4ArmTimerAndArmerFeeTest is Test {
         assertEq(a0, EXP_CALLER / 2, "half the caller fee: the closer complement");
     }
 
+    /// @notice FIXUP (G4d) event-order pin. Hostile armer (the try leg
+    ///         REVERTS) whose redirect to the CLOSER then ALSO discovers an
+    ///         issuer freeze (`freezeAfterNCalls` trips on that second pull).
+    ///         Before the fixup, `_settleCallerFee` returned on the frozen
+    ///         redirect before emitting `ArmerFeeSkipped` — an indexer would
+    ///         see only `CallerFeePaid` (the first, genuinely-moved closer
+    ///         leg) then `FrozenAssetSkipped`, with no signal the armer's
+    ///         leg was ever skipped. `ArmerFeeSkipped` now fires on every
+    ///         armer-skip path, so the sequence is CallerFeePaid ->
+    ///         ArmerFeeSkipped -> FrozenAssetSkipped, with NO second
+    ///         `CallerFeePaid` (the redirect never actually moved anything).
+    function test_G4bFix_FrozenRedirect_EventOrder_ArmerFeeSkippedBeforeFrozen() public {
+        MockFeeExtractor ext = new MockFeeExtractor();
+        LiquidationEngine e = _brokeWindowSetup(ext, 5000);
+        ext.setRevertingRecipient(ARMER, true);
+        ext.setFreezeAfterNCalls(1); // 1st pull (closer leg) moves; 2nd (the redirect) freezes
+
+        vm.recordLogs();
+        vm.prank(CLOSER);
+        e.liquidate(104, POS_OWNER);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        // Only the closer's first leg actually moved anything.
+        assertEq(ext.callsLength(), 1, "only the closer leg pulled anything");
+        (,,, uint256 a0, address r0) = ext.calls(0);
+        assertEq(r0, CLOSER, "closer leg recipient");
+        assertEq(a0, EXP_CALLER / 2, "half the caller fee: the closer complement");
+
+        assertEq(_countCallerFeePaid(logs, address(e)), 1, "exactly one CallerFeePaid: the redirect never moved");
+        assertEq(_countArmerFeePaid(logs, address(e)), 0, "the armer was never paid");
+        assertEq(_countArmerFeeSkipped(logs, address(e)), 1, "ArmerFeeSkipped fires on the frozen-redirect path too");
+
+        uint256 callerFeeIdx = _indexOf(logs, address(e), keccak256("CallerFeePaid(uint256,address,bytes32,uint256)"));
+        uint256 armerSkipIdx =
+            _indexOf(logs, address(e), keccak256("ArmerFeeSkipped(uint256,address,bytes32,uint256,bytes32)"));
+        uint256 frozenSkipIdx = _indexOf(logs, address(e), keccak256("FrozenAssetSkipped(uint256,bytes32)"));
+
+        assertTrue(callerFeeIdx < armerSkipIdx, "ArmerFeeSkipped must follow the closer leg it accompanies");
+        assertTrue(armerSkipIdx < frozenSkipIdx, "ArmerFeeSkipped must fire BEFORE the frozen-return, not after");
+    }
+
     // =================================================================
     // G4a eligibility parity — now TWO-SIDED across every classifier axis
     // =================================================================
@@ -862,5 +957,15 @@ contract G4ArmTimerAndArmerFeeTest is Test {
         for (uint256 i; i < logs.length; ++i) {
             if (logs[i].emitter == emitter && logs[i].topics.length > 0 && logs[i].topics[0] == sig) n++;
         }
+    }
+
+    /// @dev First log index emitted by `emitter` whose topic0 matches `sig`.
+    ///      Reverts if absent — callers pair this with a count assertion so
+    ///      the "not found" case is never silently mistaken for index 0.
+    function _indexOf(Vm.Log[] memory logs, address emitter, bytes32 sig) internal pure returns (uint256 idx) {
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter == emitter && logs[i].topics.length > 0 && logs[i].topics[0] == sig) return i;
+        }
+        revert("signature not found in logs");
     }
 }
