@@ -64,12 +64,20 @@ boundary for the PORT-ONLY custody subsystem (`specs/FROZEN_COLLATERAL.md`).
   - `MAX_AFFILIATE_FEE`, `MAX_INTEREST_RATE_BPS` (the hard rate cap
     consumed by the rate engine),
     `MAX_DAILY_BORROW_PCT`, `MAX_LTV_HARD_CAP = 9e17` (90%),
-    `DAILY_WINDOW_S = 1 day`.
-  - `MAX_LTV_HARD_CAP` is the single source of truth for the max-LTV
-    ceiling. The ghost-invariant libraries (`CdpInvariants`,
-    `CollateralInvariants`) bind their local `MAX_LTV_HARD_CAP` to this
-    constant rather than restating the literal, so the safety oracle can
-    never be looser than the cap `Collateral`/`Cdp` actually enforce.
+    `DAILY_WINDOW_S = 1 day`, `NO_DELAY_LTV_HARD_CAP = 96e16` (96%,
+    `Constants.sol:32`, PORT-ONLY, owner-ruled 2026-09-19).
+  - `MAX_LTV_HARD_CAP` is now the DEFAULT per-asset `max_ltv_cap` (a listing
+    that registers with cap `0`) and the delayed-class boundary — a listing
+    may register a HIGHER immutable cap, up to the absolute ceiling
+    `NO_DELAY_LTV_HARD_CAP` (96%), which also makes it no-delay class
+    (`Collateral.noDelay`, `04-infrastructure.md` §3.4). `Collateral.currentMaxLTV`
+    clamps the Disco-voted LTV to the ASSET's own cap, not the global 90%
+    (§3.5). The ghost-invariant libraries (`CdpInvariants`,
+    `CollateralInvariants`) bind their local `MAX_LTV_HARD_CAP` alias to
+    `NO_DELAY_LTV_HARD_CAP` (the absolute ceiling every asset must satisfy)
+    rather than restating the literal, so the safety oracle can never be
+    looser than the cap `Collateral`/`Cdp` actually enforce; the tighter
+    per-asset bound is enforced by `Collateral.currentMaxLTV` itself.
 - `MembraneMath` (`lib/Math.sol`):
   - `mulRatio(a, b, c) := floor(a * b / c)` (OZ `Math.mulDiv` default
     floor). Floor is pro-protocol everywhere.
@@ -277,7 +285,7 @@ Rust analogue.
 | `creditDenom` | `bytes32` | constructor | CDT denom; `bytes32(0)` is the "default `\"cdt\"`" sentinel. |
 | `liquidationDelay` | `uint256` | constructor | Per-position delay-window seconds; > 0. |
 | `_timers` | `mapping(bytes32 ⇒ LiquidationTimer)` | empty | Key = `keccak256(owner, positionId)`. Tracks Step-2 delay-window timer. |
-| `_instantMode` | `mapping(bytes32 ⇒ bool)` | empty | PORT-ONLY (liquidation fee + modes rework, rulings 2026-08-12..14). Key = `_timerKey(owner, positionId)`. Per-position instant-liquidation opt-out: when set, Step 2 uses `threshold = avgMaxLtv` (no delay window, no timer ever arms) and the caller-fee ramp references `avgMaxLtv`. Set only by the position owner via `setInstantLiquidationMode(positionId, bool)` (self-keyed to `msg.sender`, LiquidationEngine.sol:675-686), which reverts `ModeChangeWhileAtRisk` while a timer is armed or `currentLtv > avgMaxLtv`. Read via `instantLiquidationMode(owner, positionId)`. No Cdp surface change, no Rust analogue. **Owner-ruled 2026-09-17 (PORT-ONLY, SCI-A3):** Step 2's actual instant-mode flag is now `p.instantMode = _instantMode[key] \|\| p.avgMaxThresholdToDelay == 0` (`LiquidationEngine.sol:1338`) — a stable-only position (every stablecoin asset registers with `max_threshold_to_delay == 0`, and `Collateral.requireSameCollateralClass` forbids mixing it with volatile collateral, so the value-weighted average is exactly 0, never a blend) rides this SAME branch without ever touching `_instantMode` storage. `instantLiquidationMode(owner, positionId)` still reports only the borrower opt-in flag — it does NOT reflect a zero-window-derived instant mode; callers who need "is this position in instant mode right now" must derive it from `avgMaxThresholdToDelay == 0 \|\| instantLiquidationMode(...)`, not the view alone. |
+| `_instantMode` | `mapping(bytes32 ⇒ bool)` | empty | PORT-ONLY (liquidation fee + modes rework, rulings 2026-08-12..14). Key = `_timerKey(owner, positionId)`. Per-position instant-liquidation opt-out: when set, Step 2 uses `threshold = avgMaxLtv` (no delay window, no timer ever arms) and the caller-fee ramp references `avgMaxLtv`. Set only by the position owner via `setInstantLiquidationMode(positionId, bool)` (self-keyed to `msg.sender`, LiquidationEngine.sol:675-686), which reverts `ModeChangeWhileAtRisk` while a timer is armed or `currentLtv > avgMaxLtv`. Read via `instantLiquidationMode(owner, positionId)`. No Cdp surface change, no Rust analogue. **Owner-ruled 2026-09-17 (PORT-ONLY, SCI-A3), cap model 2026-09-19:** Step 2's actual instant-mode flag is now `p.instantMode = _instantMode[key] \|\| (address(v) != address(0) && p.avgMaxThresholdToDelay == 0)` (`LiquidationEngine.sol:1358`, logic UNCHANGED by the 09-19 edit) — a no-delay-only position (every asset whose immutable `max_ltv_cap` is above the 90% default registers with `max_threshold_to_delay == 0`, and `Collateral.requireSameCollateralClass` forbids mixing it with delayed collateral, so the value-weighted average is exactly 0, never a blend) rides this SAME branch without ever touching `_instantMode` storage. `instantLiquidationMode(owner, positionId)` still reports only the borrower opt-in flag — it does NOT reflect a zero-window-derived instant mode; callers who need "is this position in instant mode right now" must derive it from `avgMaxThresholdToDelay == 0 \|\| instantLiquidationMode(...)`, not the view alone. |
 | `_stats` | `LiquidationEvent[]` | empty | Ring buffer capped at `LIQUIDATION_STATS_CAP`. |
 | `_statsHead` | `uint256` | `0` | Wrap pointer once buffer is full. |
 
@@ -395,21 +403,21 @@ Participates in invariants: `inv_max_premium_within_bounds`,
     `userPositionIds[positionOwner].length >= MAX_POSITIONS_AMOUNT`,
     revert `TooManyPositions()`.
   - For each `f` in `funds`: `f.amount > 0` (else `ZeroAmount()`).
-  - **Stable/volatile isolation** (owner-ruled 2026-09-17, PORT-ONLY;
+  - **Delayed/no-delay isolation** (owner-ruled 2026-09-17/19, PORT-ONLY;
     CAPITAL_LOSS_SURFACE SCI-A2): on the new-denom push branch only (a fund
     whose denom is not yet in `p.collateral_assets` — `_findStoredCassetIdx`
     returns `type(uint256).max`), if the position already has ≥1 entry AND
     `collateral` is wired, `Collateral.requireSameCollateralClass(
     p.collateral_assets[0].asset_denom, f.denom)` must succeed — else
-    `MixedStableVolatileCollateral(existing, added)` (reverts inside
-    `Collateral`, `Cdp.sol:1467-1469`). A position holds stablecoin
-    collateral OR volatile collateral, never both; comparing against entry 0
-    is sufficient by induction because labels are immutable (`04-infrastructure.md`
-    §3.4) and every existing entry already passed the same check. Not
-    checked on a top-up of an already-held denom (every other path only
-    reduces the list, `Cdp.sol:1454-1480` (the `idx == type(uint256).max`
-    branch, push call at :1470-1480) is the ONLY `collateral_assets.push`
-    site in the codebase).
+    `MixedDelayClassCollateral(existing, added)` (reverts inside
+    `Collateral`, `Cdp.sol:1470-1472`). A position holds delayed collateral
+    (asset `max_ltv_cap` ≤ the 90% default) OR no-delay collateral (cap above
+    it), never both; comparing against entry 0 is sufficient by induction
+    because caps are immutable (`04-infrastructure.md` §3.4) and every
+    existing entry already passed the same check. Not checked on a top-up of
+    an already-held denom (every other path only reduces the list,
+    `Cdp.sol:1454-1483` (the `idx == type(uint256).max` branch, push call at
+    :1473-1483) is the ONLY `collateral_assets.push` site in the codebase).
 - **State writes:**
   - New position: bumps `currentPositionId++`, pushes id into
     `userPositionIds[positionOwner]`, initialises `StoredPosition`
@@ -446,7 +454,7 @@ Participates in invariants: `inv_max_premium_within_bounds`,
   - `Collateral.currentMaxLTV(f.denom)` iff `collateral != address(0)`.
   - `Collateral.requireSameCollateralClass(existingDenom0, f.denom)` iff the
     fund is a new-denom push AND the position already has ≥1 entry AND
-    `collateral != address(0)` (owner-ruled 2026-09-17, PORT-ONLY).
+    `collateral != address(0)` (owner-ruled 2026-09-17/19, PORT-ONLY).
   - `_reconcileCustody` → `Collateral.acquireClone` (recycled or freshly
     minted) + `IPositionCustody.syncIn` per custodied denom, on promote only.
 - **Events:** `Deposit(positionOwner, finalPositionId, f.denom, f.amount)` per fund.
@@ -462,8 +470,8 @@ Participates in invariants: `inv_max_premium_within_bounds`,
     other positions to repay/close, or governance raises the cap.
   - Tokenfactory pull revert (insufficient allowance / balance) →
     revert; caller approves the token.
-  - Mixed stable/volatile new-denom deposit → revert
-    `MixedStableVolatileCollateral(existing, added)` (owner-ruled 2026-09-17,
+  - Mixed delay-class new-denom deposit → revert
+    `MixedDelayClassCollateral(existing, added)` (owner-ruled 2026-09-17/19,
     PORT-ONLY); caller opens a fresh position for the mismatched class, or
     withdraws the position down to zero collateral first (an empty position
     accepts either class on its next deposit).
@@ -1682,7 +1690,7 @@ clone recycling".
 | `inv_affiliate_limit` | `forall pid: |_affiliations[pid]| ≤ AFFILIATE_LIMIT_PER_POS` | `setAffiliate` rejects on cap | ghost | log |
 | `inv_affiliate_fees_capped` | `forall a in _affiliations: a.fee ≤ affiliateFeeMax` | `setAffiliate` rejects if fee > max | ghost | log |
 | `inv_liq_fee_capped` | `liqFee ≤ MAX_LIQ_FEE` (= 5e16 in invariants library) | constructor + `_applyConfigChange("cdp.liq_fee")` | cheap | revert |
-| `inv_max_ltv_capped` | `forall sc in supplyCaps: collateral.currentMaxLTV(sc.asset_denom) ≤ MAX_LTV_HARD_CAP (9e17)` | governance of `Collateral`; bound to `MembraneConstants.MAX_LTV_HARD_CAP` | expensive | revert |
+| `inv_max_ltv_capped` | `forall sc in supplyCaps: collateral.currentMaxLTV(sc.asset_denom) ≤ MAX_LTV_HARD_CAP` — this library's local `MAX_LTV_HARD_CAP` alias is bound to `MembraneConstants.NO_DELAY_LTV_HARD_CAP` (96e16, the absolute ceiling every asset must satisfy, owner-ruled 2026-09-19), NOT the 90% default; the tighter per-asset bound (`≤` the listing's own `max_ltv_cap`) is enforced by `Collateral.currentMaxLTV` itself | governance of `Collateral`; bound to `MembraneConstants.NO_DELAY_LTV_HARD_CAP` (`CdpInvariants.sol:74`) | expensive | revert |
 | `inv_position_debt_at_minimum_or_zero` | `forall p: totalDebt(p) == 0 ∨ totalDebt(p) ≥ debtMinimum` | enforced by `repay`, `increaseDebt`, `closePosition` | structural | no-op |
 | `inv_supply_caps_respected` | `forall sc: toCanonical(sc.current, decimals) ≤ sc.cap` (when cap is absolute) | `_enforceSupplyCap` on every increment (canonical 18-dec units) | expensive | circuit-breaker |
 | `inv_liquidation_stats_capped` | `liquidationStatsLength ≤ liquidationStatLimit` | ring-buffer modulo | cheap | log |
@@ -1958,14 +1966,15 @@ Gas-griefing bound: at most
   3. Read `p.instantMode = _instantMode[_timerKey(owner, pid)] ||
      avgMaxThresholdToDelay == 0` (PORT-ONLY; the opt-in flag from rulings
      2026-08-12..14 OR'd with the zero-window derivation added by the owner
-     ruling 2026-09-17, PORT-ONLY, SCI-A3 —
-     `LiquidationEngine.sol:1330-1338`). A stable-only position always
-     contributes `avgMaxThresholdToDelay == 0` (every stablecoin asset
-     registers with `max_threshold_to_delay == 0`, §3.2/§3.4 of
+     ruling 2026-09-17, PORT-ONLY, SCI-A3, re-ruled to the cap model
+     2026-09-19 — `LiquidationEngine.sol:1346-1358`, logic UNCHANGED by the
+     09-19 edit). A no-delay-only position always contributes
+     `avgMaxThresholdToDelay == 0` (every asset with `max_ltv_cap` above the
+     90% default registers with `max_threshold_to_delay == 0`, §3.2/§3.4 of
      `04-infrastructure.md`, and `Collateral.requireSameCollateralClass`
-     forbids mixing stable and volatile collateral in one position, so the
+     forbids mixing delayed and no-delay collateral in one position, so the
      value-weighted average is exact, never a blend) and so ALWAYS rides
-     this branch — no new outcome class, no new timer lane: a stable-only
+     this branch — no new outcome class, no new timer lane: a no-delay-only
      position gets the same instant-mode treatment as a borrower who opted
      in via `setInstantLiquidationMode`. **Recall-only lane** (STEP 2.5, owner-ruled
      2026-09-17, PORT-ONLY, BOTH delay regimes; evaluated BEFORE the
@@ -2602,7 +2611,7 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-C-15 | [deprecated 2026-07-21 — under-peg bump removed] `applyCreditPriceController` returns `r ≤ MAX_INTEREST_RATE_BPS` | `CdpInternal.applyCreditPriceController` | arithmetic |
 | V-C-16 | `taylorExp(x) ≤ exp(x) * (1 + ε)` for `x ≤ 1e18` and `ε ≤ 2%` (truncation bound) | `CdpInternal.taylorExp` | arithmetic |
 | V-C-17 | `collateralValue(p, prices) == Σ_i mulRatio(prices[i], p.collateral_assets[i].asset_amount, 1e18)` | `CdpInternal.collateralValue` | arithmetic |
-| V-C-18 | `avgMaxLTV(p, prices)` is a value-weighted average bounded by `[0, MAX_LTV_HARD_CAP]` | `CdpInternal.avgMaxLTV` | arithmetic |
+| V-C-18 | `avgMaxLTV(p, prices)` is a value-weighted average bounded by `[0, NO_DELAY_LTV_HARD_CAP]` (96%, the absolute ceiling — each `p.collateral_assets[i].max_LTV` is itself bounded by that entry's own `max_ltv_cap`, ≤ 90% default or ≤ 96% for a no-delay listing, owner-ruled 2026-09-19) | `CdpInternal.avgMaxLTV` | arithmetic |
 | V-C-19 | `repay` clamps `effectiveAmount = min(amount, currentDebt)` and refunds the excess (no token loss) | `repay` | trivial |
 | V-C-20 | `setBasketFrozen(true → false)` stamps `freezeTimer.endTime = now` exactly once per flip | `setBasketFrozen` | trivial |
 | V-C-21 | `recordPendingBadDebt` is callable only by the wired LiquidationEngine | `recordPendingBadDebt` modifier | trivial |
@@ -2623,7 +2632,7 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-C-35 | `routeFrozenToBadDebt` succeeds only when EVERY remaining `p.collateral_assets[i]` is frozen (custodied or pooled, per `_isFrozenFor`); reverts `FrozenRoutingRequiresAllFrozen` if any entry is seizable. Does NOT require `custodyOf[positionId] != address(0)` | `routeFrozenToBadDebt` | structural |
 | V-C-36 | `probeFrozen` writes `observedFrozen[positionId][denom]` ONLY through `_markObservedFrozen`, and only for a `denom` the position actually holds; a `false` verdict clears a previously-set flag (symmetric) | `probeFrozen` | trivial |
 | V-C-38 | [PORT-ONLY, AAW-R3] `setAssetToken(denom, token)` succeeds iff `msg.sender ∈ {owner, ltvDisco}` AND `assetToken[denom] == address(0)` (create-once); a re-wire reverts `AssetTokenAlreadyWired(denom)`, a non-owner-non-disco caller reverts `NotOwner` | `setAssetToken` | trivial |
-| V-C-39 | [new 2026-09-17 — owner ruling, PORT-ONLY, SCI-A2] On `deposit`'s new-denom push branch, when the position already holds ≥1 entry and `collateral` is wired, `Collateral.requireSameCollateralClass(p.collateral_assets[0].asset_denom, f.denom)` succeeds or the call reverts `MixedStableVolatileCollateral`; consequently every `p.collateral_assets[i]` in a stored position shares one `isStablecoin` class at every reachable state | `deposit` (`Cdp.sol:1458-1469`) | structural |
+| V-C-39 | [new 2026-09-17, cap model 2026-09-19 — owner ruling, PORT-ONLY, SCI-A2] On `deposit`'s new-denom push branch, when the position already holds ≥1 entry and `collateral` is wired, `Collateral.requireSameCollateralClass(p.collateral_assets[0].asset_denom, f.denom)` succeeds or the call reverts `MixedDelayClassCollateral`; consequently every `p.collateral_assets[i]` in a stored position shares one derived `noDelay` class (`max_ltv_cap > MAX_LTV_HARD_CAP`) at every reachable state | `deposit` (`Cdp.sol:1460-1471`) | structural |
 | V-D-01 | `basket.cdt_minted ≤ basket.debt_cap` at every reachable state | `mintBorrow`, `_applyConfigChange("debt.debt_cap")` | trivial |
 | V-D-02 | `basket.base_interest_rate ≤ MAX_INTEREST_RATE` at every state | constructor, config change | trivial |
 | V-D-03 | `borrow_limit_pct ≤ MAX_DAILY_BORROW_PCT` at every state | constructor, config change | trivial |

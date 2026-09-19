@@ -240,33 +240,36 @@ contract DeployFullSystem is Script {
     //   SYRUPUSDC_TOKEN 0x80ac24aA929eaF5013f6436cdA2a7ba190f5Cc0b (6 dec — see gate 2)
     //   SCRVUSD_TOKEN   0x0655977FEb2f289A4aB78af67BAB0d17aAb84367 (18 dec)
     bytes32 internal constant SUSDS = bytes32("sUSDS");
-    uint256 internal constant SUSDS_MAX_LTV = 88e16; // stablecoin-labelled: liquidatable AT 88%, no window
+    uint256 internal constant SUSDS_MAX_LTV = 88e16; // bootstrap temp_ltv (fallback while the Disco pool is below its floor); runs at the 96% cap once covered
     uint256 internal constant SUSDS_SUPPLY_CAP = 25_000_000e18; // absolute, raw 18-dec
 
     bytes32 internal constant SYRUPUSDC = bytes32("syrupUSDC");
-    uint256 internal constant SYRUPUSDC_MAX_LTV = 86e16; // stablecoin-labelled, no window; exit-queue haircut
+    uint256 internal constant SYRUPUSDC_MAX_LTV = 86e16; // bootstrap temp_ltv (fallback below the Disco floor); exit-queue haircut
     uint256 internal constant SYRUPUSDC_SUPPLY_CAP = 0; // BLOCKED on gate 2 (6-dec cap semantics)
 
     bytes32 internal constant SCRVUSD = bytes32("scrvUSD");
-    uint256 internal constant SCRVUSD_MAX_LTV = 86e16; // stablecoin-labelled, no window; thinner venue
+    uint256 internal constant SCRVUSD_MAX_LTV = 86e16; // bootstrap temp_ltv (fallback below the Disco floor); thinner venue
     uint256 internal constant SCRVUSD_SUPPLY_CAP = 5_000_000e18; // absolute, raw 18-dec
 
     uint256 internal constant LAUNCH_THRESHOLD_TO_DELAY = 4e16; // 4%/8h window — VOLATILE launch assets only
 
-    // STABLECOIN LABEL (owner ruling 2026-09-17; CAPITAL_LOSS_SURFACE SCI-A1).
-    // `AssetParams.is_stablecoin` is set at asset CREATION and is IMMUTABLE:
-    // a stablecoin carries no liquidation delay (window forced to 0) and can
-    // never share a position with volatile collateral. It CANNOT be corrected
-    // after `addAssetAtInstantiate` — decide before broadcasting.
+    // LTV CAP — the listing's ONE risk parameter (owner rulings 2026-09-17/19;
+    // CAPITAL_LOSS_SURFACE SCI-A1). `AssetParams.max_ltv_cap` is set at asset
+    // CREATION and is IMMUTABLE. Everything else derives from it:
+    //   cap == 90% (default)  ⇒ delayed class: 4%/8h window, Disco LTV ≤ 90%
+    //   cap  > 90% (≤ 96%)    ⇒ NO-DELAY class: liquidatable the moment LTV > max
+    //                            LTV, Disco LTV may be voted up to the cap, and the
+    //                            asset never shares a position with delayed collateral.
+    // It CANNOT be changed after `addAssetAtInstantiate` — to move an asset,
+    // list a NEW segment (same token, new cap) and zero the old supply cap.
     //
-    // OWNER RULING 2026-09-17: "label all three launch assets as stablecoins" —
-    // yield-bearing dollars COUNT as stablecoins for this rule. Consequences,
-    // permanent for each asset: no 4%/8h delay window (liquidatable the moment
-    // LTV > max LTV), and it can never share a position with volatile
-    // collateral (e.g. WETH).
-    bool internal constant SUSDS_IS_STABLECOIN = true;
-    bool internal constant SYRUPUSDC_IS_STABLECOIN = true;
-    bool internal constant SCRVUSD_IS_STABLECOIN = true;
+    // OWNER RULING 2026-09-17: all three launch assets are no-delay ("label all
+    // three launch assets as stablecoins"), with the 96% cap targeted for stable
+    // carry (93% borrow LTV). Their bootstrap `temp_ltv` stays 86–88% below.
+    uint256 internal constant SUSDS_LTV_CAP = 96e16;
+    uint256 internal constant SYRUPUSDC_LTV_CAP = 96e16;
+    uint256 internal constant SCRVUSD_LTV_CAP = 96e16;
+    uint256 internal constant WETH_LTV_CAP = 90e16; // delayed class (default)
 
     // Addresses captured during run() for the conformance gate + logging.
     struct Sys {
@@ -698,11 +701,11 @@ contract DeployFullSystem is Script {
 
         // Launch collateral (carry GTM) — each asset onboards only when its
         // token address is provided via env, so sims skip this entirely.
-        _onboardLaunchAsset(s, SUSDS, SUSDS_MAX_LTV, SUSDS_SUPPLY_CAP, SUSDS_IS_STABLECOIN,
+        _onboardLaunchAsset(s, SUSDS, SUSDS_MAX_LTV, SUSDS_SUPPLY_CAP, SUSDS_LTV_CAP,
             vm.envOr("SUSDS_TOKEN", address(0)));
-        _onboardLaunchAsset(s, SYRUPUSDC, SYRUPUSDC_MAX_LTV, SYRUPUSDC_SUPPLY_CAP, SYRUPUSDC_IS_STABLECOIN,
+        _onboardLaunchAsset(s, SYRUPUSDC, SYRUPUSDC_MAX_LTV, SYRUPUSDC_SUPPLY_CAP, SYRUPUSDC_LTV_CAP,
             vm.envOr("SYRUPUSDC_TOKEN", address(0)));
-        _onboardLaunchAsset(s, SCRVUSD, SCRVUSD_MAX_LTV, SCRVUSD_SUPPLY_CAP, SCRVUSD_IS_STABLECOIN,
+        _onboardLaunchAsset(s, SCRVUSD, SCRVUSD_MAX_LTV, SCRVUSD_SUPPLY_CAP, SCRVUSD_LTV_CAP,
             vm.envOr("SCRVUSD_TOKEN", address(0)));
 
         // Staking / Vesting / Governance one-shot wiring.
@@ -1024,17 +1027,18 @@ contract DeployFullSystem is Script {
         bytes32 denom,
         uint256 maxLtv,
         uint256 supplyCap,
-        bool isStablecoin,
+        uint256 ltvCap,
         address token
     ) internal {
         if (token == address(0) || supplyCap == 0) return;
         Collateral.AssetParams memory p;
         p.denom = denom;
         p.temp_ltv = maxLtv;
-        // SCI-A1: a stablecoin carries NO delay window (Collateral reverts
-        // `StablecoinDelayWindowNonZero` otherwise). The label is immutable.
-        p.is_stablecoin = isStablecoin;
-        p.max_threshold_to_delay = isStablecoin ? 0 : LAUNCH_THRESHOLD_TO_DELAY;
+        // SCI-A1: a no-delay listing (cap above the 90% hard cap) carries NO
+        // window (Collateral reverts `NoDelayAssetHasWindow` otherwise). The
+        // cap is immutable.
+        p.max_ltv_cap = ltvCap;
+        p.max_threshold_to_delay = ltvCap > MembraneConstants.MAX_LTV_HARD_CAP ? 0 : LAUNCH_THRESHOLD_TO_DELAY;
         p.oracle_source = address(s.oracle);
         p.enabled = true;
         s.collateral.addAssetAtInstantiate(p);
@@ -1042,20 +1046,31 @@ contract DeployFullSystem is Script {
         s.cdp.setAssetToken(denom, token);
         s.liqQueue.addQueue(denom, LQ_MAX_PREMIUM, LQ_BID_THRESHOLD, IERC20(token));
         s.engine.setCollateralToken(denom, IERC20(token));
+        // LTV-M-03 per-asset Disco supply floor, set while the onlyOwner setter
+        // is live (pre-renounce). Load-bearing for a no-delay listing: the
+        // floor is the line below which `currentMaxLTV` falls back from the
+        // cap (96%) to `temp_ltv` (86-88%) — a 10pp cliff with no window, so
+        // it must be an auditable, deliberately sized number, not the bare
+        // code minimum. Asserted nonzero in `_assertConformance`.
+        s.disco.setAssetLtvSupplyFloor(denom, MembraneConstants.MIN_DISCO_LTV_SUPPLY);
     }
 
-    /// @dev Conformance leg for the immutable stablecoin label. Skips assets
-    ///      this run did not onboard (token env unset / cap 0). A stablecoin
-    ///      must also read back a ZERO delay window.
-    function _assertStablecoinLabel(Sys memory s, bytes32 denom, bool expected) internal view {
+    /// @dev Conformance leg for the immutable LTV cap. Skips assets this run
+    ///      did not onboard (token env unset / cap 0). A no-delay listing must
+    ///      also read back a ZERO delay window.
+    function _assertLtvCap(Sys memory s, bytes32 denom, uint256 expectedCap) internal view {
         if (!s.collateral.assetExists(denom)) return;
         require(
-            s.collateral.isStablecoin(denom) == expected,
-            "DEPLOY: collateral.isStablecoin != declared label -- IMMUTABLE, redeploy required"
+            s.collateral.ltvCap(denom) == expectedCap,
+            "DEPLOY: collateral.ltvCap != declared cap -- IMMUTABLE, redeploy required"
         );
         require(
-            !expected || s.collateral.currentThresholdToDelay(denom) == 0,
-            "DEPLOY: stablecoin carries a delay window"
+            !s.collateral.noDelay(denom) || s.collateral.currentThresholdToDelay(denom) == 0,
+            "DEPLOY: no-delay listing carries a delay window"
+        );
+        require(
+            !s.collateral.noDelay(denom) || s.disco.assetLtvSupplyFloor(denom) != 0,
+            "DEPLOY: no-delay listing has no Disco supply floor -- dust could peg it to its cap"
         );
     }
 
@@ -1386,13 +1401,13 @@ contract DeployFullSystem is Script {
             s.collateral.ltvDiscoContract() == address(s.disco),
             "DEPLOY: collateral.ltvDiscoContract != disco -- lowerLTV would revert NotLtvDisco"
         );
-        // SCI-A1 (owner ruling 2026-09-17): the stablecoin label is IMMUTABLE
-        // and cannot be corrected post-deploy, so the registered label must
-        // match this script's declared intent for every asset it onboards.
-        _assertStablecoinLabel(s, WETH, false);
-        _assertStablecoinLabel(s, SUSDS, SUSDS_IS_STABLECOIN);
-        _assertStablecoinLabel(s, SYRUPUSDC, SYRUPUSDC_IS_STABLECOIN);
-        _assertStablecoinLabel(s, SCRVUSD, SCRVUSD_IS_STABLECOIN);
+        // SCI-A1 (owner ruling 2026-09-17/19): the LTV cap is IMMUTABLE and
+        // cannot be corrected post-deploy, so the registered cap must match
+        // this script's declared intent for every asset it onboards.
+        _assertLtvCap(s, WETH, WETH_LTV_CAP);
+        _assertLtvCap(s, SUSDS, SUSDS_LTV_CAP);
+        _assertLtvCap(s, SYRUPUSDC, SYRUPUSDC_LTV_CAP);
+        _assertLtvCap(s, SCRVUSD, SCRVUSD_LTV_CAP);
         // LTV-M-03 supply floor must be nonzero, or a 1-wei MBRN deposit pegs a
         // post-window asset to MAX_LTV_HARD_CAP (90%). The renounce-proof code
         // constant is the load-bearing floor; assert it is non-zero (guards a
@@ -1400,11 +1415,11 @@ contract DeployFullSystem is Script {
         // for the genesis asset was set pre-renounce.
         require(
             MembraneConstants.MIN_DISCO_LTV_SUPPLY != 0,
-            "DEPLOY: MIN_DISCO_LTV_SUPPLY zeroed -- dust deposit could peg asset to 90% LTV"
+            "DEPLOY: MIN_DISCO_LTV_SUPPLY zeroed -- dust deposit could peg asset to its full LTV cap"
         );
         require(
             s.disco.assetLtvSupplyFloor(WETH) != 0,
-            "DEPLOY: disco WETH supply floor unset -- dust deposit could peg WETH to 90% LTV"
+            "DEPLOY: disco WETH supply floor unset -- dust deposit could peg WETH to its cap"
         );
 
         // Interest-revenue pull chain (RDP-15 fix): RevDist resolves Debt

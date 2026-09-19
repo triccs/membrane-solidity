@@ -1457,14 +1457,15 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 if (p.collateral_assets.length >= MAX_COLLATERAL_ASSETS) {
                     revert TooManyCollateralAssets(MAX_COLLATERAL_ASSETS);
                 }
-                // PORT-ONLY (owner-ruled 2026-09-17; SCI-A2): a position holds
-                // stablecoin collateral OR volatile collateral, never both, so
-                // a stable-only position's zero delay window is exact instead
-                // of a value-weighted blend. This is the ONLY site where a new
+                // PORT-ONLY (owner-ruled 2026-09-17/19; SCI-A2): a position holds
+                // delayed collateral OR no-delay collateral (asset LTV cap above
+                // the 90% hard cap), never both — "if you cancel delay it has to
+                // be for the full position" — so a no-delay position's zero
+                // window is exact instead of a value-weighted blend. This is the ONLY site where a new
                 // denom enters a position (every other path only reduces), and
                 // labels are immutable, so checking against entry 0 covers the
                 // whole list by induction. Reverts in Collateral
-                // (`MixedStableVolatileCollateral`) to stay off this contract's
+                // (`MixedDelayClassCollateral`) to stay off this contract's
                 // bytecode.
                 if (p.collateral_assets.length != 0 && address(collateral) != address(0)) {
                     collateral.requireSameCollateralClass(p.collateral_assets[0].asset_denom, f.denom);
@@ -4577,14 +4578,21 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         for (uint256 i = 0; i < supplyCaps.length; ++i) {
             SupplyCap memory sc = supplyCaps[i];
             uint256 ltv = 0;
+            uint256 cap = 0;
             if (collWired) {
                 try coll.currentMaxLTV(sc.asset_denom) returns (uint256 v) {
                     ltv = v;
                 } catch {
                     ltv = 0;
                 }
+                try coll.ltvCap(sc.asset_denom) returns (uint256 c) {
+                    cap = c;
+                } catch {
+                    cap = 0;
+                }
             }
-            b.collateral_types[i] = CdpInvariants.CollateralType({denom: sc.asset_denom, max_LTV: ltv});
+            b.collateral_types[i] =
+                CdpInvariants.CollateralType({denom: sc.asset_denom, max_LTV: ltv, max_ltv_cap: cap});
             b.collateral_supply_caps[i] =
                 CdpInvariants.SupplyCap({denom: sc.asset_denom, current: sc.current, cap: sc.cap});
         }

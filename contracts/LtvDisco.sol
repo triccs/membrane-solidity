@@ -787,7 +787,9 @@ contract LtvDisco is
         // [STEP 1: validate]
         if (assetQueues[asset].exists) revert AssetQueueExists(asset);
         if (minLTV == 0 || minLTV >= maxLTV) revert InvalidLtvRange(minLTV, maxLTV);
-        if (maxLTV > MembraneConstants.MAX_LTV_HARD_CAP) revert InvalidLtvRange(minLTV, maxLTV);
+        // Bounded by the ABSOLUTE ceiling; the per-asset cap binds at
+        // `Collateral.currentMaxLTV` (owner-ruled 2026-09-19).
+        if (maxLTV > MembraneConstants.NO_DELAY_LTV_HARD_CAP) revert InvalidLtvRange(minLTV, maxLTV);
         // [/STEP 1]
         // [STEP 2: write]
         assetQueues[asset] = AssetQueue({minLTV: minLTV, maxLTV: maxLTV, exists: true, active: true});
@@ -1711,9 +1713,12 @@ contract LtvDisco is
         if (totalVt == 0) return 0;
         // Map post-slash effective ratio into LTV scale.
         // currentLTV = comparativeSupply × DECIMAL_FRACTIONAL / totalVt
-        // capped at MAX_LTV_HARD_CAP. Saturates 1:1 in the no-slash case.
+        // saturated at the ABSOLUTE ceiling (owner-ruled 2026-09-19): the
+        // per-asset clamp lives in `Collateral.currentMaxLTV`, which caps this
+        // value at the listing's own `max_ltv_cap` (90% default, up to 96% for
+        // a no-delay segment). Saturates 1:1 in the no-slash case.
         uint256 ltv = MembraneMath.mulRatio(raw, MembraneConstants.DECIMAL_FRACTIONAL, totalVt);
-        if (ltv > MembraneConstants.MAX_LTV_HARD_CAP) ltv = MembraneConstants.MAX_LTV_HARD_CAP;
+        if (ltv > MembraneConstants.NO_DELAY_LTV_HARD_CAP) ltv = MembraneConstants.NO_DELAY_LTV_HARD_CAP;
         return ltv;
     }
 

@@ -24,8 +24,8 @@ import {V3PoolSelector} from "../contracts/lib/V3PoolSelector.sol";
 ///         none of these assertions can pass against a mock that fails open.
 ///
 ///         Three properties, each asserted in BOTH directions (N10):
-///           1. LABEL  — `is_stablecoin` is set at creation, immutable, and
-///                       implies a zero delay window in stored state.
+///           1. CAP    — `max_ltv_cap` is set at creation, immutable, clamps the
+///                       Disco LTV, and (cap > 90%) implies a zero delay window.
 ///           2. ISOLATION — no path adds a stable denom to a volatile
 ///                       position or vice-versa; same-class adds still work.
 ///           3. NO DELAY — a stable-only position liquidates AT max LTV with no
@@ -40,8 +40,12 @@ contract StableCollateralIsolationTest is RealWiringFixture {
     // delay regime as the only difference between the two liquidation runs.
     bytes32 internal constant VOL90 = bytes32("VOL90");
 
-    uint256 internal constant STABLE_LTV = 90e16; // == MAX_LTV_HARD_CAP
+    uint256 internal constant STABLE_LTV = 90e16; // == MAX_LTV_HARD_CAP (temp_ltv of every test asset)
     uint256 internal constant WINDOW = 4e16;
+    // The listing's ONE parameter (owner 2026-09-19): cap above the 90% hard cap
+    // ⇒ NO-DELAY class; 0 ⇒ default 90% cap, DELAYED class.
+    uint256 internal constant NO_DELAY_CAP = 96e16;
+    uint256 internal constant DEFAULT_CAP = 0;
 
     address internal constant KEEPER = address(0x4444);
     address internal constant BIDDER = address(0x5555);
@@ -54,17 +58,17 @@ contract StableCollateralIsolationTest is RealWiringFixture {
 
     function setUp() public override {
         super.setUp();
-        usdsToken = _listAsset(USDS, "USDS", STABLE_LTV, 0, true, 1e18);
-        daiToken = _listAsset(DAI, "DAI", STABLE_LTV, 0, true, 1e18);
-        wbtcToken = _listAsset(WBTC, "WBTC", 80e16, WINDOW, false, 60_000e18);
-        vol90Token = _listAsset(VOL90, "VOL90", STABLE_LTV, WINDOW, false, 1e18);
+        usdsToken = _listAsset(USDS, "USDS", STABLE_LTV, 0, NO_DELAY_CAP, 1e18);
+        daiToken = _listAsset(DAI, "DAI", STABLE_LTV, 0, NO_DELAY_CAP, 1e18);
+        wbtcToken = _listAsset(WBTC, "WBTC", 80e16, WINDOW, DEFAULT_CAP, 60_000e18);
+        vol90Token = _listAsset(VOL90, "VOL90", STABLE_LTV, WINDOW, DEFAULT_CAP, 1e18);
     }
 
     // -----------------------------------------------------------------
     // helpers
     // -----------------------------------------------------------------
 
-    function _params(bytes32 denom, uint256 ltv, uint256 window, bool stable)
+    function _params(bytes32 denom, uint256 ltv, uint256 window, uint256 cap)
         internal
         view
         returns (Collateral.AssetParams memory p)
@@ -74,10 +78,10 @@ contract StableCollateralIsolationTest is RealWiringFixture {
         p.max_threshold_to_delay = window;
         p.oracle_source = address(oracle);
         p.enabled = true;
-        p.is_stablecoin = stable;
+        p.max_ltv_cap = cap;
     }
 
-    function _listAsset(bytes32 denom, string memory sym, uint256 ltv, uint256 window, bool stable, uint256 price)
+    function _listAsset(bytes32 denom, string memory sym, uint256 ltv, uint256 window, uint256 cap, uint256 price)
         internal
         returns (MembraneToken token)
     {
@@ -87,7 +91,7 @@ contract StableCollateralIsolationTest is RealWiringFixture {
         // The token ctor grants only DEFAULT_ADMIN_ROLE; `mint` needs MINTER_ROLE
         // (RealWiringFixture.sol:288-291 does the same for its own tokens).
         token.grantRole(token.MINTER_ROLE(), OWNER);
-        collateral.addAssetAtInstantiate(_params(denom, ltv, window, stable));
+        collateral.addAssetAtInstantiate(_params(denom, ltv, window, cap));
         cdp.registerSupplyCap(denom, type(uint128).max);
         cdp.setAssetToken(denom, address(token));
         token.mint(ALICE, 10_000_000e18);
@@ -110,7 +114,7 @@ contract StableCollateralIsolationTest is RealWiringFixture {
     }
 
     function _mixedRevert(bytes32 existing, bytes32 added) internal pure returns (bytes memory) {
-        return abi.encodeWithSelector(Collateral.MixedStableVolatileCollateral.selector, existing, added);
+        return abi.encodeWithSelector(Collateral.MixedDelayClassCollateral.selector, existing, added);
     }
 
     function _assets(uint256 pid, address owner_) internal view returns (bytes32[] memory a) {
@@ -123,7 +127,7 @@ contract StableCollateralIsolationTest is RealWiringFixture {
         bytes32[] memory a = _assets(pid, owner_);
         for (uint256 i = 1; i < a.length; ++i) {
             assertEq(
-                collateral.isStablecoin(a[i]), collateral.isStablecoin(a[0]), "position mixes stable + volatile"
+                collateral.noDelay(a[i]), collateral.noDelay(a[0]), "position mixes stable + volatile"
             );
         }
     }
@@ -132,91 +136,170 @@ contract StableCollateralIsolationTest is RealWiringFixture {
     // 1. LABEL — set at creation, immutable, implies a zero window
     // =================================================================
 
-    function test_Label_SetAtCreation_AndReadable() public view {
-        assertTrue(collateral.isStablecoin(USDS), "USDS labelled stable at creation");
-        assertTrue(collateral.isStablecoin(DAI), "DAI labelled stable at creation");
-        assertFalse(collateral.isStablecoin(WETH), "fixture genesis WETH defaults volatile");
-        assertFalse(collateral.isStablecoin(WBTC), "WBTC volatile");
-        (,, uint256 window,,,, bool stable) = collateral.assets(USDS);
-        assertTrue(stable, "stored label");
-        assertEq(window, 0, "stable => stored window is 0");
+    function test_Cap_SetAtCreation_AndReadable() public view {
+        assertTrue(collateral.noDelay(USDS), "USDS labelled stable at creation");
+        assertTrue(collateral.noDelay(DAI), "DAI labelled stable at creation");
+        assertFalse(collateral.noDelay(WETH), "fixture genesis WETH defaults volatile");
+        assertFalse(collateral.noDelay(WBTC), "WBTC volatile");
+        (,, uint256 window,,,, uint256 cap) = collateral.assets(USDS);
+        assertEq(cap, NO_DELAY_CAP, "stored cap");
+        assertEq(collateral.ltvCap(WBTC), MembraneConstants.MAX_LTV_HARD_CAP, "0 at listing => default 90% cap");
+        assertEq(window, 0, "no-delay => stored window is 0");
         assertEq(collateral.currentThresholdToDelay(USDS), 0, "stable => no delay band");
         assertEq(collateral.currentThresholdToDelay(WBTC), WINDOW, "volatile keeps its band");
     }
 
-    function test_Label_EmitsOnceAtRegistration() public {
+    function test_Cap_EmitsOnceAtRegistration() public {
         bytes32 newStable = bytes32("GHO");
-        vm.expectEmit(true, false, false, false, address(collateral));
-        emit Collateral.AssetLabelledStablecoin(newStable);
+        vm.expectEmit(true, false, false, true, address(collateral));
+        emit Collateral.AssetLtvCapSet(newStable, NO_DELAY_CAP, true);
         vm.prank(OWNER);
-        collateral.addAssetAtInstantiate(_params(newStable, STABLE_LTV, 0, true));
+        collateral.addAssetAtInstantiate(_params(newStable, STABLE_LTV, 0, NO_DELAY_CAP));
     }
 
-    function test_Label_GenesisConstructorPath() public {
+    function test_Cap_GenesisConstructorPath() public {
         Collateral.AssetParams[] memory genesis = new Collateral.AssetParams[](2);
-        genesis[0] = _params(USDS, STABLE_LTV, 0, true);
-        genesis[1] = _params(WETH, 80e16, WINDOW, false);
+        genesis[0] = _params(USDS, STABLE_LTV, 0, NO_DELAY_CAP);
+        genesis[1] = _params(WETH, 80e16, WINDOW, DEFAULT_CAP);
         Collateral c = new Collateral(OWNER, GOV, genesis);
-        assertTrue(c.isStablecoin(USDS));
-        assertFalse(c.isStablecoin(WETH));
+        assertTrue(c.noDelay(USDS));
+        assertFalse(c.noDelay(WETH));
 
         // A stable genesis asset carrying a window is rejected at construction.
         genesis[0].max_threshold_to_delay = WINDOW;
         vm.expectRevert(
-            abi.encodeWithSelector(Collateral.StablecoinDelayWindowNonZero.selector, USDS, WINDOW)
+            abi.encodeWithSelector(Collateral.NoDelayAssetHasWindow.selector, USDS, WINDOW)
         );
         new Collateral(OWNER, GOV, genesis);
     }
 
-    function test_Label_StableWithWindow_RejectedAtCreation() public {
+    function test_Cap_StableWithWindow_RejectedAtCreation() public {
         bytes32 d = bytes32("FRAX");
         vm.prank(OWNER);
-        vm.expectRevert(abi.encodeWithSelector(Collateral.StablecoinDelayWindowNonZero.selector, d, WINDOW));
-        collateral.addAssetAtInstantiate(_params(d, STABLE_LTV, WINDOW, true));
+        vm.expectRevert(abi.encodeWithSelector(Collateral.NoDelayAssetHasWindow.selector, d, WINDOW));
+        collateral.addAssetAtInstantiate(_params(d, STABLE_LTV, WINDOW, NO_DELAY_CAP));
+    }
+
+    /// @dev The cap is bounded above by the absolute ceiling, and the bootstrap
+    ///      LTV by the cap (attacker/owner direction: list at 97%+, or start an
+    ///      asset above its own cap).
+    function test_Cap_OutOfRange_And_TempLtvAboveCap_Rejected() public {
+        bytes32 d = bytes32("HOT");
+        vm.prank(OWNER);
+        vm.expectRevert(abi.encodeWithSelector(Collateral.LtvCapOutOfRange.selector, d, 97e16, 96e16));
+        collateral.addAssetAtInstantiate(_params(d, STABLE_LTV, 0, 97e16));
+        vm.prank(OWNER);
+        vm.expectRevert(abi.encodeWithSelector(Collateral.LtvAboveHardCap.selector, 95e16, 9e17));
+        collateral.addAssetAtInstantiate(_params(d, 95e16, WINDOW, DEFAULT_CAP));
+        // ...but 95% bootstrap LTV under a 96% cap is accepted (the fixture's
+        // Collateral has no Disco oracle, so this reads back `temp_ltv`; the
+        // Disco clamp itself is covered by test_Cap_ClampsDiscoVotedLtv).
+        vm.prank(OWNER);
+        collateral.addAssetAtInstantiate(_params(d, 95e16, 0, NO_DELAY_CAP));
+        assertEq(collateral.ltvCap(d), NO_DELAY_CAP);
+        assertEq(collateral.currentMaxLTV(d), 95e16);
+    }
+
+    /// @dev The class predicate is a strict `>` on the 90% default: exactly 90%
+    ///      is DELAYED, one wei above is NO-DELAY (and then needs window 0).
+    ///      A cap BELOW 90% is legal: delayed class, and it clamps the Disco
+    ///      vote LOWER than the default — a deliberate conservative listing.
+    function test_Cap_Boundary_And_BelowDefault() public {
+        Collateral c = new Collateral(OWNER, GOV, new Collateral.AssetParams[](0));
+        vm.startPrank(OWNER);
+        c.initialize(address(discoLtv), address(0));
+        bytes32 at90 = bytes32("AT90");
+        bytes32 above90 = bytes32("ABOVE90");
+        bytes32 low = bytes32("LOW60");
+        c.addAssetAtInstantiate(_params(at90, 80e16, WINDOW, MembraneConstants.MAX_LTV_HARD_CAP));
+        // one wei above the default with a window is rejected...
+        vm.expectRevert(
+            abi.encodeWithSelector(Collateral.NoDelayAssetHasWindow.selector, above90, WINDOW)
+        );
+        c.addAssetAtInstantiate(_params(above90, 80e16, WINDOW, MembraneConstants.MAX_LTV_HARD_CAP + 1));
+        // ...and accepted with window 0.
+        c.addAssetAtInstantiate(_params(above90, 80e16, 0, MembraneConstants.MAX_LTV_HARD_CAP + 1));
+        c.addAssetAtInstantiate(_params(low, 50e16, WINDOW, 60e16));
+        vm.stopPrank();
+
+        assertFalse(c.noDelay(at90), "exactly 90% is the delayed class");
+        assertTrue(c.noDelay(above90), "90% + 1 wei is the no-delay class");
+        assertFalse(c.noDelay(low), "a cap below the default is delayed");
+        // Same-class pairs mix; cross-class does not.
+        c.requireSameCollateralClass(at90, low);
+        vm.expectRevert(abi.encodeWithSelector(Collateral.MixedDelayClassCollateral.selector, at90, above90));
+        c.requireSameCollateralClass(at90, above90);
+        // A below-default cap clamps the Disco vote lower than the default would.
+        discoLtv.setLtv(low, 85e16);
+        discoLtv.setLtv(at90, 85e16);
+        assertEq(c.currentMaxLTV(low), 60e16, "clamped to the 60% cap");
+        assertEq(c.currentMaxLTV(at90), 85e16, "under the 90% cap the vote rules");
+    }
+
+    /// @dev `currentMaxLTV` clamps the Disco-voted LTV to the ASSET's cap: a
+    ///      96% segment may be voted up to 96; a default listing stays at 90.
+    function test_Cap_ClampsDiscoVotedLtv() public {
+        Collateral c = new Collateral(OWNER, GOV, new Collateral.AssetParams[](0));
+        vm.startPrank(OWNER);
+        c.initialize(address(discoLtv), address(0));
+        c.addAssetAtInstantiate(_params(USDS, 80e16, 0, NO_DELAY_CAP));
+        c.addAssetAtInstantiate(_params(WBTC, 80e16, WINDOW, DEFAULT_CAP));
+        vm.stopPrank();
+        discoLtv.setLtv(USDS, 99e16);
+        discoLtv.setLtv(WBTC, 99e16);
+        assertEq(c.currentMaxLTV(USDS), NO_DELAY_CAP, "no-delay segment clamps to ITS 96% cap");
+        assertEq(c.currentMaxLTV(WBTC), MembraneConstants.MAX_LTV_HARD_CAP, "default listing clamps to 90%");
+        discoLtv.setLtv(USDS, 93e16);
+        assertEq(c.currentMaxLTV(USDS), 93e16, "below the cap the vote rules");
     }
 
     /// @dev Attacker/owner direction (SCI-A1 c): flipping a LIVE label would
     ///      change open positions' liquidation regime retroactively. Both
     ///      directions must revert, and the stored label must not move.
-    function test_Label_Immutable_BothDirections() public {
-        // volatile -> stable (would strip WBTC borrowers of their window)
+    function test_Cap_Immutable_BothDirections() public {
+        // raise 90 -> 96 (would strip WBTC borrowers of their window)
         vm.prank(OWNER);
-        vm.expectRevert(abi.encodeWithSelector(Collateral.StablecoinLabelImmutable.selector, WBTC));
-        collateral.updateAsset(_params(WBTC, 80e16, 0, true));
-        assertFalse(collateral.isStablecoin(WBTC), "label unmoved");
+        vm.expectRevert(
+            abi.encodeWithSelector(Collateral.LtvCapImmutable.selector, WBTC, NO_DELAY_CAP, MembraneConstants.MAX_LTV_HARD_CAP)
+        );
+        collateral.updateAsset(_params(WBTC, 80e16, 0, NO_DELAY_CAP));
+        assertFalse(collateral.noDelay(WBTC), "cap unmoved");
 
-        // stable -> volatile (would hand a 90%-LTV stable position a window)
+        // lower 96 -> 90 (would hand a no-delay position a window and make
+        // its >90% positions instantly liquidatable)
         vm.prank(OWNER);
-        vm.expectRevert(abi.encodeWithSelector(Collateral.StablecoinLabelImmutable.selector, USDS));
-        collateral.updateAsset(_params(USDS, STABLE_LTV, WINDOW, false));
-        assertTrue(collateral.isStablecoin(USDS), "label unmoved");
+        vm.expectRevert(
+            abi.encodeWithSelector(Collateral.LtvCapImmutable.selector, USDS, MembraneConstants.MAX_LTV_HARD_CAP, NO_DELAY_CAP)
+        );
+        collateral.updateAsset(_params(USDS, STABLE_LTV, WINDOW, MembraneConstants.MAX_LTV_HARD_CAP));
+        assertTrue(collateral.noDelay(USDS), "cap unmoved");
     }
 
-    function test_Label_UpdateCannotGiveStableAWindow() public {
+    function test_Cap_UpdateCannotGiveStableAWindow() public {
         vm.prank(OWNER);
-        vm.expectRevert(abi.encodeWithSelector(Collateral.StablecoinDelayWindowNonZero.selector, USDS, WINDOW));
-        collateral.updateAsset(_params(USDS, STABLE_LTV, WINDOW, true));
+        vm.expectRevert(abi.encodeWithSelector(Collateral.NoDelayAssetHasWindow.selector, USDS, WINDOW));
+        collateral.updateAsset(_params(USDS, STABLE_LTV, WINDOW, NO_DELAY_CAP));
         assertEq(collateral.currentThresholdToDelay(USDS), 0, "window still 0");
 
-        // The mutable fields of a stable asset still update (label-preserving).
-        Collateral.AssetParams memory ok = _params(USDS, STABLE_LTV, 0, true);
+        // The mutable fields of a no-delay asset still update (cap 0 = unchanged).
+        Collateral.AssetParams memory ok = _params(USDS, STABLE_LTV, 0, DEFAULT_CAP);
         ok.enabled = false;
         vm.prank(OWNER);
         collateral.updateAsset(ok);
-        (,,,, bool enabled,, bool stable) = collateral.assets(USDS);
+        (,,,, bool enabled,, uint256 cap) = collateral.assets(USDS);
         assertFalse(enabled, "mutable field moved");
-        assertTrue(stable, "label preserved");
+        assertEq(cap, NO_DELAY_CAP, "cap preserved");
 
-        // ...and a volatile asset's window is still freely tunable.
+        // ...and a delayed asset's window is still freely tunable.
         vm.prank(OWNER);
-        collateral.updateAsset(_params(WBTC, 80e16, 2e16, false));
+        collateral.updateAsset(_params(WBTC, 80e16, 2e16, DEFAULT_CAP));
         assertEq(collateral.currentThresholdToDelay(WBTC), 2e16, "volatile window retuned");
     }
 
     /// @dev The Disco-only autonomous path has NO owner/governance step, so it
     ///      can never mint a stable label — and the label is immutable, so an
     ///      autonomously onboarded asset is volatile-class forever.
-    function test_Label_AutonomousOnboarding_IsAlwaysVolatile() public {
+    function test_Cap_AutonomousOnboarding_IsAlwaysVolatile() public {
         bytes32 d = bytes32("AUTO");
         V3PoolSelector.Route memory route;
         // Fresh registry with THIS test standing in as the Disco caller
@@ -225,20 +308,23 @@ contract StableCollateralIsolationTest is RealWiringFixture {
         vm.prank(OWNER);
         c.initialize(address(0), address(this));
         c.maybeOnboard(d, route, 40e16, uint64(block.timestamp + 90 days));
-        assertFalse(c.isStablecoin(d), "autonomous path never labels stable");
+        assertFalse(c.noDelay(d), "autonomous path lists at the default cap: delayed class");
+        assertEq(c.ltvCap(d), MembraneConstants.MAX_LTV_HARD_CAP, "default 90% cap");
         assertGt(c.currentThresholdToDelay(d), 0, "and keeps a delay window");
 
-        Collateral.AssetParams memory flip = _params(d, 40e16, 0, true);
+        Collateral.AssetParams memory flip = _params(d, 40e16, 0, NO_DELAY_CAP);
         flip.oracle_source = address(0);
         flip.onboarding_window_end = uint64(block.timestamp + 90 days);
         vm.prank(OWNER);
-        vm.expectRevert(abi.encodeWithSelector(Collateral.StablecoinLabelImmutable.selector, d));
+        vm.expectRevert(
+            abi.encodeWithSelector(Collateral.LtvCapImmutable.selector, d, NO_DELAY_CAP, MembraneConstants.MAX_LTV_HARD_CAP)
+        );
         c.updateAsset(flip);
     }
 
-    function test_Label_UnregisteredAsset_Reverts() public {
+    function test_Cap_UnregisteredAsset_Reverts() public {
         vm.expectRevert(abi.encodeWithSelector(Collateral.AssetNotRegistered.selector, GHOST));
-        collateral.isStablecoin(GHOST);
+        collateral.noDelay(GHOST);
         vm.expectRevert(abi.encodeWithSelector(Collateral.AssetNotRegistered.selector, GHOST));
         collateral.requireSameCollateralClass(WETH, GHOST);
     }
@@ -442,7 +528,7 @@ contract StableCollateralIsolationTest is RealWiringFixture {
             if (pid != 0) {
                 bytes32[] memory held = _assets(pid, ALICE);
                 if (held.length != 0) {
-                    expectOk = collateral.isStablecoin(held[0]) == collateral.isStablecoin(d);
+                    expectOk = collateral.noDelay(held[0]) == collateral.noDelay(d);
                 }
             }
 
@@ -453,7 +539,7 @@ contract StableCollateralIsolationTest is RealWiringFixture {
                 ++landed;
             } catch (bytes memory err) {
                 assertFalse(expectOk, "a same-class deposit was REJECTED");
-                assertEq(bytes4(err), Collateral.MixedStableVolatileCollateral.selector, "wrong rejection reason");
+                assertEq(bytes4(err), Collateral.MixedDelayClassCollateral.selector, "wrong rejection reason");
             }
             if (pids[slot] != 0) _assertSingleClass(pids[slot], ALICE);
         }

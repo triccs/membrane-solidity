@@ -652,38 +652,62 @@ consults `Collateral` through the `ICollateral` interface
 
 ### 3.2 The `AssetParams` struct
 
-`Collateral.sol:47-70`:
+`Collateral.sol:47-76`:
 
 ```solidity
 struct AssetParams {
     bytes32 denom;
-    uint256 temp_ltv;                // bootstrap LTV; ≤ MAX_LTV_HARD_CAP
+    uint256 temp_ltv;                // bootstrap LTV; ≤ this asset's max_ltv_cap
     uint256 max_threshold_to_delay;  // CDP liquidation delay threshold
     address oracle_source;           // per-asset oracle (may differ per cAsset)
     bool    enabled;                 // DISPLAY-ONLY (ruled 2026-09-06) — see below
     uint64  onboarding_window_end;   // 0 = genesis; block.timestamp+90d = autonomous
-    bool    is_stablecoin;           // PORT-ONLY (owner-ruled 2026-09-17) — see below
+    uint256 max_ltv_cap;             // PORT-ONLY (owner-ruled 2026-09-17/19) — see below
 }
 ```
 
-**`is_stablecoin` — PORT-ONLY (owner-ruled 2026-09-17; CAPITAL_LOSS_SURFACE
-SCI-A1).** Packs into the `oracle_source` slot (20+1+8+1 = 30/32 bytes — no
-new storage slot). Set only at asset CREATION (§3.3) and immutable afterwards
-(§3.4). A stablecoin carries **no liquidation-delay window**:
-`max_threshold_to_delay` is forced to `0` at register and update
-(`_requireNoWindowIfStable`, `Collateral.sol:326-332`), so a stable-only
-position is liquidatable at its max LTV with no timer (§8.3/LiquidationEngine
-§Step 2, `01-credit-core.md` §6). The CDP refuses to mix stable and volatile
-collateral in one position (new `requireSameCollateralClass` view, §3.5b), so
-the zero window is always exact — never a value-weighted blend of stable and
-volatile thresholds. Rationale (owner, verbatim): *"We should remove delays
-from stablecoin positions … remove the ability to add stablecoins to
-positions that have volatile assets so we can accurately skip the delay."* At
-~96% max LTV the 4%/8h window puts the immediate-liquidation threshold at
+**`max_ltv_cap` — PORT-ONLY (owner-ruled 2026-09-17, cap model 2026-09-19;
+CAPITAL_LOSS_SURFACE SCI-A1).** Trailing field, its OWN storage slot (replaced
+a `bool is_stablecoin` that packed into the `oracle_source` slot). Set only at
+asset CREATION (§3.3) and immutable afterwards (§3.4) — it is the listing's
+ONE risk parameter; owner ruling, verbatim: *"make max_ltv_cap the parameter
+and drop the label & just make a UI note in our curator notes on the Board
+that setting this cap enables or disables delays."* `0` at registration means
+the DEFAULT cap, `MAX_LTV_HARD_CAP` (90%). Everything else DERIVES from the
+cap, not from a separately-set label:
+- **Delay class**: `noDelay(cap) := cap > MAX_LTV_HARD_CAP`. A no-delay
+  listing carries **no liquidation-delay window** — `max_threshold_to_delay`
+  is forced to `0` at register and update (`_noDelay`/`_requireNoWindowIfNoDelay`,
+  `Collateral.sol:344-351`), so a no-delay-only position is liquidatable at
+  its max LTV with no timer (§8.3/LiquidationEngine §Step 2,
+  `01-credit-core.md` §6).
+- **Position class**: the CDP refuses to mix delayed and no-delay collateral
+  in one position (`requireSameCollateralClass` view, §3.5b), so the zero
+  window is always exact — never a value-weighted blend.
+- **LTV ceiling**: `currentMaxLTV` (§3.5) clamps the Disco-voted LTV to THIS
+  asset's own cap, not a single global ceiling.
+
+Rationale (owner, verbatim, 2026-09-17): *"We should remove delays from
+stablecoin positions … remove the ability to add stablecoins to positions
+that have volatile assets so we can accurately skip the delay."* At a 96%
+cap the 4%/8h window puts the immediate-liquidation threshold at
 0.96 × 1.04 = 99.84% LTV (0.16% keeper buffer) — a depeg gives no time to
-wait. PORT-ONLY (rule N4): the Rust `cAsset`
-(`membrane-core/packages/membrane/src/types.rs:432`) has no stable label;
-parity audits must not flag this field as drift.
+wait; at the 90% default cap the same window still gives 93.6%. The absolute
+ceiling a cap may register at is `NO_DELAY_LTV_HARD_CAP` = 96e16
+(`Constants.sol:32`, §4.2) — bounded at register, `LtvCapOutOfRange`.
+PORT-ONLY (rule N4): the Rust `cAsset`
+(`membrane-core/packages/membrane/src/types.rs:432`) has no LTV cap or
+stable label; parity audits must not flag this field as drift.
+
+**Evolving a listing:** the cap is immutable per denom, so a listing whose
+risk profile changes is not updated in place — a NEW segment (same
+underlying token, new denom, new cap) is listed, and the old segment's
+supply cap is zeroed. Open positions keep the class/cap they were created
+under. **Unresolved coordination:** this segment model (potentially several
+denoms per token, one per cap) conflicts with the in-flight branch
+`fix/asset-token-denom-injectivity`, which moves toward one denom per token;
+the intended invariant — "one denom per (token, cap)" — is not enforced in
+code today.
 
 Recorded under the `assets[denom]` mapping AND mirrored into a
 boolean `assetExists[denom]`. The mirror is necessary because Solidity
@@ -705,18 +729,18 @@ missing-enforcement bug.
 
 #### Path 1 — `addAssetAtInstantiate`
 
-`Collateral.sol:201-205`. Owner-only. Stamps
+`Collateral.sol:208-212`. Owner-only. Stamps
 `onboarding_window_end = 0`, i.e. the asset behaves as fully onboarded
 from day one. Reverts `InvalidParams` if the caller passes a non-zero
-window. **The only two paths that can set `is_stablecoin = true`** are this
-one and the constructor's genesis-list loop (`Collateral.sol:184-192`, same
-`_registerAsset` call) — both owner-gated (owner-ruled 2026-09-17). Every
-stable label traces to an explicit owner decision at creation time; there is
-no default-true path.
+window. **The only two paths that can set `max_ltv_cap` above the default**
+are this one and the constructor's genesis-list loop (`Collateral.sol:191-199`,
+same `_registerAsset` call) — both owner-gated (owner-ruled 2026-09-17/19).
+Every no-delay listing traces to an explicit owner decision at creation time;
+there is no default-above-90% path.
 
 #### Path 2 — `maybeOnboard` (Phase O Stream 1 — REPLACES `addAssetAutonomous`)
 
-`Collateral.sol:158`. **`onlyLtvDisco`** (intra-protocol callback).
+`Collateral.sol:236`. **`onlyLtvDisco`** (intra-protocol callback).
 Idempotent: returns silently if `asset` is already registered (lets
 `Transmuter.enterVault` call `bootstrapAssetIfNeeded` cheaply on every
 deposit). Permissionless via the LtvDisco bootstrap path — anyone who
@@ -727,7 +751,9 @@ Stamps `onboarding_window_end = block.timestamp + 90 days` and
 `temp_ltv = startingLtv`. Validates:
 
 - `startingLtv ≤ MAX_STARTING_LTV` (`4e17`, 40%)
-- `startingLtv ≤ MAX_LTV_HARD_CAP` (defense-in-depth)
+- `startingLtv ≤ MAX_LTV_HARD_CAP` (defense-in-depth; the asset registers at
+  the default cap on this path, so this bound equals the asset's own cap —
+  see below)
 - `windowEnd == block.timestamp + 90 days` (caller-supplied for
   determinism, re-verified)
 
@@ -735,35 +761,42 @@ Stamps `onboarding_window_end = block.timestamp + 90 days` and
 **deleted**. Tests that used it now `vm.prank(address(disco))` and
 call `maybeOnboard` directly.
 
-**`maybeOnboard` NEVER mints a stable label** (owner-ruled 2026-09-17;
-CAPITAL_LOSS_SURFACE SCI-A1): the built `AssetParams` explicitly sets
-`stamped.is_stablecoin = false` (`Collateral.sol:274-277`) before
-`_registerAsset`. This path has no owner/governance step — it is triggered by
-a permissionless Disco deposit — so an autonomously onboarded asset is
-volatile-class *forever* (the label is immutable, §3.4). The assignment is
-explicit, not a relied-upon zero-default, so a future field reorder cannot
-silently flip it.
+**`maybeOnboard` ALWAYS registers the default cap** (owner-ruled 2026-09-17,
+cap model 2026-09-19; CAPITAL_LOSS_SURFACE SCI-A1): the built `AssetParams`
+explicitly sets `stamped.max_ltv_cap = 0` (`Collateral.sol:281-288`) before
+`_registerAsset`, i.e. `MAX_LTV_HARD_CAP` (90%), the delayed class. This path
+has no owner/governance step — it is triggered by a permissionless Disco
+deposit — so an autonomously onboarded asset is delayed-class *forever* (the
+cap is immutable, §3.4). The assignment is explicit, not a relied-upon
+zero-default, so a future field reorder cannot silently flip it. The owner's
+intended labeller for a HIGHER autonomous cap is an LTVDisco vote at
+bootstrap (2026-09-19, verbatim: *"it has to be an LTVDisco vote on bootstrap
+… if they mess up the liquidation labeling it's on them"*) — this is a
+FOLLOW-UP, **not built**.
 
 ### 3.4 The post-registration immutability constraint
 
-`updateAsset` (`Collateral.sol:289-309`) is the *only* mutator for
+`updateAsset` (`Collateral.sol:299-320`) is the *only* mutator for
 already-registered assets. It rejects writes to:
 
 - `onboarding_window_end` (revert `WindowEndImmutable`)
 - `temp_ltv` (revert `TempLtvImmutable`)
-- `is_stablecoin` (revert `StablecoinLabelImmutable`, `Collateral.sol:301-303`
-  — PORT-ONLY, owner-ruled 2026-09-17; CAPITAL_LOSS_SURFACE SCI-A1)
+- `max_ltv_cap`, when the caller passes a nonzero value that differs from the
+  stored one (revert `LtvCapImmutable`, `Collateral.sol:312-313` — PORT-ONLY,
+  owner-ruled 2026-09-17/19; CAPITAL_LOSS_SURFACE SCI-A1). Passing `0` means
+  "leave the cap unchanged" — `updateAsset` has no other way to express "no
+  change" for a field whose valid range starts above 0.
 
 The remaining two fields (`max_threshold_to_delay`, `oracle_source`) are
 owner-mutable in place, and `enabled` is a third field that is technically
 writable but DISPLAY-ONLY (§3.2): mutating it changes no protocol behaviour,
 only the FrontendLens readout, and it freezes at `true` post-renounce. A
-write to `max_threshold_to_delay` is itself constrained once the asset is
-labelled stable: `_requireNoWindowIfStable` (`Collateral.sol:326-332`) is
-re-run on every `updateAsset` call and reverts
-`StablecoinDelayWindowNonZero(denom, attempted)` if the caller tries to hand
-a stablecoin a non-zero window — so stored state can never contradict the
-label between writes, not just at registration.
+write to `max_threshold_to_delay` is itself constrained once the asset's cap
+places it in the no-delay class: `_requireNoWindowIfNoDelay`
+(`Collateral.sol:344-351`) is re-run on every `updateAsset` call and reverts
+`NoDelayAssetHasWindow(denom, attempted)` if the caller tries to hand a
+no-delay listing a non-zero window — so stored state can never contradict the
+derived class between writes, not just at registration.
 
 Proof obligation (**COL-1**): for any post-registration trace,
 `assets[denom].temp_ltv` and `assets[denom].onboarding_window_end` are
@@ -772,17 +805,18 @@ constant after the first write. This is the Solidity port of
 analogous `temp_ltv` clause. Both are checked **structurally** at the
 mutator entry point — no runtime invariant is needed.
 
-Proof obligation (**COL-11**, PORT-ONLY, owner-ruled 2026-09-17):
-`assets[denom].is_stablecoin` is constant after the first write (structural,
-`updateAsset` precondition) AND `assets[denom].is_stablecoin ⇒
-assets[denom].max_threshold_to_delay == 0` holds after every write, register
-or update (structural, `_requireNoWindowIfStable` called from both
-`_registerAsset` (`Collateral.sol:317`) and `updateAsset`
-(`Collateral.sol:304`)). No Rust analogue — see §3.2.
+Proof obligation (**COL-11**, PORT-ONLY, owner-ruled 2026-09-17/19):
+`assets[denom].max_ltv_cap` is constant after the first write (structural,
+`updateAsset` precondition, `0` meaning "unchanged") AND
+`_noDelay(assets[denom].max_ltv_cap) ⇒ assets[denom].max_threshold_to_delay
+== 0` holds after every write, register or update (structural,
+`_requireNoWindowIfNoDelay` called from both `_registerAsset`
+(`Collateral.sol:333`) and `updateAsset` (`Collateral.sol:315`)). No Rust
+analogue — see §3.2.
 
 ### 3.5 `currentMaxLTV(asset)` — the dynamic LTV view
 
-`Collateral.sol:165-181`. The protocol's max-LTV is **computed**, not
+`Collateral.sol:435-452`. The protocol's max-LTV is **computed**, not
 stored:
 
 ```
@@ -794,12 +828,18 @@ currentMaxLTV(asset) =
     else
         let ltv := discoOracle.queryAverageLTV(asset)
         if ltv == 0                                   then p.temp_ltv
-        if ltv > MAX_LTV_HARD_CAP                     then MAX_LTV_HARD_CAP
+        if ltv > p.max_ltv_cap                        then p.max_ltv_cap
         else                                              ltv
 ```
 
-The hard cap is the post-Disco failsafe. Even if Disco's averaged LTV
-goes wild, the protocol consumes ≤ 90%.
+**Owner-ruled 2026-09-19, PORT-ONLY:** the clamp is now against THIS asset's
+own `max_ltv_cap` (`Collateral.sol:449-451`), not a single global ceiling —
+a 96%-cap no-delay segment may be voted up to 96%, a default listing stays
+clamped at 90%. Even if Disco's averaged LTV goes wild, the protocol consumes
+≤ the listing's own cap, ≤ `NO_DELAY_LTV_HARD_CAP` (96%) absolute
+(`Constants.sol:32`). `LtvDisco.queryAverageLTV`/`createQueue` only bound at
+that absolute ceiling (`02-tranche-disco-revenue.md`); this per-asset clamp
+is the tighter, binding check.
 
 > **Deploy-wiring note (2026-09-02).** The `discoOracle == address(0)` branch was
 > LIVE in production deploys until 2026-09-02: `DeployFullSystem` passed
@@ -810,31 +850,34 @@ goes wild, the protocol consumes ≤ 90%.
 > (`DeployLiquidationCore`, which deliberately has no LtvDisco). Paired with the
 > `MIN_DISCO_LTV_SUPPLY` floor in LtvDisco (see `02-tranche-disco-revenue.md`
 > LTV-M-03) because wiring the oracle without a supply floor would let a 1-wei
-> MBRN deposit peg a fresh asset to the 90% hard cap.
+> MBRN deposit peg a fresh asset to its own cap (90% default, or up to 96% for
+> a no-delay segment).
 
-### 3.5b `isStablecoin` / `requireSameCollateralClass` — stable/volatile isolation views (PORT-ONLY, owner-ruled 2026-09-17)
+### 3.5b `ltvCap` / `noDelay` / `requireSameCollateralClass` — LTV-cap listing isolation views (PORT-ONLY, owner-ruled 2026-09-17, cap model 2026-09-19)
 
-`Collateral.sol:445-465`. CAPITAL_LOSS_SURFACE SCI-A1/SCI-A2. No Rust
-analogue; parity audits must not flag either view as drift.
+`Collateral.sol:468-493`. CAPITAL_LOSS_SURFACE SCI-A1/SCI-A2. No Rust
+analogue; parity audits must not flag any of these views as drift.
 
 ```
-isStablecoin(asset) ≡
+ltvCap(asset) ≡
     require assetExists[asset]                       ── else AssetNotRegistered
-    assets[asset].is_stablecoin
+    assets[asset].max_ltv_cap
+
+noDelay(asset) ≡
+    _noDelay(ltvCap(asset))                           ── cap > MAX_LTV_HARD_CAP (90%)
 ```
 
-`requireSameCollateralClass(existing, added)` (`Collateral.sol:461-465`,
-`external view`) reverts `MixedStableVolatileCollateral(existing, added)`
-unless `isStablecoin(existing) == isStablecoin(added)`. It is the sole
-enforcement point for "a position holds stablecoin collateral OR volatile
-collateral, never both" — consumed by `Cdp.deposit` at the single site where
-a NEW denom enters a position (`01-credit-core.md` §2.A.1, `Cdp.sol:1458-1469`).
-The revert lives in `Collateral`, not `Cdp`, to keep the check off the
-already-over-EIP-170 CDP's bytecode (the same pattern as
-`requireWithdrawAllowed`, §3.7). Because the label is immutable (§3.4),
-comparing a new denom against **any one** existing entry of the position is
-sufficient by induction — every prior entry already passed the same check,
-so they all share one class.
+`requireSameCollateralClass(existing, added)` (`Collateral.sol:486-493`,
+`external view`) reverts `MixedDelayClassCollateral(existing, added)` unless
+`noDelay(existing) == noDelay(added)`. It is the sole enforcement point for
+"a position holds delayed collateral OR no-delay collateral, never both" —
+consumed by `Cdp.deposit` at the single site where a NEW denom enters a
+position (`01-credit-core.md` §2.A.1, `Cdp.sol:1460-1471`). The revert lives
+in `Collateral`, not `Cdp`, to keep the check off the already-over-EIP-170
+CDP's bytecode (the same pattern as `requireWithdrawAllowed`, §3.7). Because
+the cap is immutable (§3.4), comparing a new denom against **any one**
+existing entry of the position is sufficient by induction — every prior
+entry already passed the same check, so they all share one derived class.
 
 Residual, **not a capital-loss path**: a permissionless third party can pin
 an *empty* position's collateral class with a dust deposit before the
@@ -842,8 +885,9 @@ intended owner deposits (the position's class is whichever denom arrives
 first, and `deposit` is permissionless per position). The position owner
 recovers by withdrawing the dust and depositing the intended asset, or by
 opening a fresh position — no funds are put at risk, only a minor UX
-friction. See `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md` "Stable-collateral
-isolation" and `specs/CAPITAL_LOSS_SURFACE.md` SCI-A2.
+friction. See `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md` "LTV-cap
+listings" (was "Stable-collateral isolation") and
+`specs/CAPITAL_LOSS_SURFACE.md` SCI-A2.
 
 ### 3.6 `isValidCollateral(asset)` — the P-20 view
 
@@ -906,9 +950,14 @@ without breaking CDP — useful in the Phase-A → Phase-D rollout.
 ### 3.10 Collateral invariants
 
 Sourced from `contracts/invariants/CollateralInvariants.sol`. That file's
-`MAX_LTV_HARD_CAP` is bound to `MembraneConstants.MAX_LTV_HARD_CAP = 9e17`
-(90%) — the same constant `Collateral` enforces at runtime — rather than
-restating the value as a literal.
+`MAX_LTV_HARD_CAP` alias is bound to `MembraneConstants.NO_DELAY_LTV_HARD_CAP
+= 96e16` (96%, `CollateralInvariants.sol:40`, owner-ruled 2026-09-19) — the
+ABSOLUTE ceiling every asset must satisfy — rather than the 90% default cap,
+so the ghost oracle can never be looser than the real per-asset bound; the
+tighter per-asset clamp (≤ the listing's own `max_ltv_cap`) is enforced by
+`Collateral.currentMaxLTV` itself (§3.5) and witnessed separately by
+`inv_max_ltv_bounded` below, whose `Config.max_ltv_cap` carries the per-asset
+value.
 
 > **Historical note.** This file previously carried a local
 > `MAX_LTV_HARD_CAP = 99e16`, justified as "proof-side margin-of-error."
@@ -920,20 +969,24 @@ restating the value as a literal.
 > *establish* a bound; it is unsound when the predicate's job is to
 > *assert* one. The constant is now bound at compile time so the two can
 > never diverge again, and the binding is pinned by
-> `test/invariants/CollateralInvariants.t.sol`.
+> `test/invariants/CollateralInvariants.t.sol`. Re-bound 2026-09-19 from the
+> flat `MAX_LTV_HARD_CAP` (90%) to `NO_DELAY_LTV_HARD_CAP` (96%) when the
+> per-asset cap model landed — the SAME rationale applies: a ghost bound
+> pinned to the old 90% constant would now be tighter than a legitimately
+> registered 96%-cap asset and falsely flag it.
 
 | ID | Statement | Cost | Fail mode |
 |---|---|---|---|
-| `inv_max_ltv_bounded` | `∀ a ∈ basket. a.max_LTV ≤ max_ltv_cap` | expensive | revert |
-| `inv_max_ltv_hard_cap` | `∀ a ∈ basket. a.max_LTV ≤ MAX_LTV_HARD_CAP` | expensive | revert |
+| `inv_max_ltv_bounded` | `∀ a ∈ basket. a.max_LTV ≤ config.max_ltv_cap` — per-asset config value, pre-existing predicate (unaffected by the 2026-09-19 field rename below; `Config.max_ltv_cap` here is the CALLER-supplied per-asset bound the harness passes in, distinct from but now same-named as `AssetParams.max_ltv_cap`) | expensive | revert |
+| `inv_max_ltv_hard_cap` | `∀ a ∈ basket. a.max_LTV ≤ MAX_LTV_HARD_CAP` — this library's alias, now `NO_DELAY_LTV_HARD_CAP` (96%, absolute), NOT the 90% default | expensive | revert |
 | `inv_owner_governance_distinct` | `owner ≠ governance` | cheap | revert |
 | `inv_no_unilateral_capital_loss_path_COL` | conjunction | composite | revert |
 | `inv_instantiate_assets_bypass_onboarding` | history witness — only path-1 assets have `window_end == 0` | ghost | log |
 | `inv_autonomous_windows_in_future_when_created` | history witness — every path-2 asset's `window_end` was `> creationTime` | ghost | log |
 | `inv_onboarding_end_immutable` | structural — enforced at `updateAsset` precondition | cheap | revert |
-| `inv_stablecoin_label_immutable` | PORT-ONLY (owner-ruled 2026-09-17) — `is_stablecoin` constant after first write | cheap | revert (`StablecoinLabelImmutable`) |
-| `inv_stablecoin_zero_delay_window` | PORT-ONLY (owner-ruled 2026-09-17) — `is_stablecoin ⇒ max_threshold_to_delay == 0`, checked at register AND update | cheap | revert (`StablecoinDelayWindowNonZero`) |
-| `inv_autonomous_never_stable` | PORT-ONLY (owner-ruled 2026-09-17) — `maybeOnboard` always registers `is_stablecoin == false` | structural | n/a (explicit assignment) |
+| `inv_ltv_cap_immutable` | PORT-ONLY (owner-ruled 2026-09-17/19) — `max_ltv_cap` constant after first write (`0` on update means unchanged) | cheap | revert (`LtvCapImmutable`) |
+| `inv_no_delay_iff_cap_above_default` | PORT-ONLY (owner-ruled 2026-09-17/19) — `noDelay(max_ltv_cap) ⇒ max_threshold_to_delay == 0`, checked at register AND update | cheap | revert (`NoDelayAssetHasWindow`) |
+| `inv_autonomous_default_cap` | PORT-ONLY (owner-ruled 2026-09-17/19) — `maybeOnboard` always registers `max_ltv_cap == 0` (the 90% default) | structural | n/a (explicit assignment) |
 
 ---
 
@@ -1105,7 +1158,8 @@ Source of truth: `quint/lib/access_control.qnt:51-80`.
 
 | Constant | Value | Spec field |
 |---|---|---|
-| `MAX_LTV_HARD_CAP` | `9e17` (90%) | `access_control.qnt:51` |
+| `MAX_LTV_HARD_CAP` | `9e17` (90%) — PORT-ONLY reinterpretation (owner-ruled 2026-09-19): now the DEFAULT per-asset `Collateral.AssetParams.max_ltv_cap` (a listing that registers with cap `0`) and the delayed/no-delay class boundary, not an absolute ceiling. See `NO_DELAY_LTV_HARD_CAP` below. | `access_control.qnt:51` |
+| `NO_DELAY_LTV_HARD_CAP` | `96e16` (96%) — PORT-ONLY (owner-ruled 2026-09-19; `Constants.sol:32`). Absolute ceiling for a listing's immutable `max_ltv_cap`; a cap above `MAX_LTV_HARD_CAP` (90%) is a no-delay listing (§3.2/§3.4). No Quint analogue — the Quint tree still treats `MAX_LTV_HARD_CAP` as the sole ceiling; this is a documented port divergence (`SPEC_MAP.md` `AC.MAX_LTV_HARD_CAP=90%` row). | — (PORT-ONLY) |
 | `MAX_USAGE_FEE` | `5e16` (5%) | `access_control.qnt:52` |
 | `MAX_REVDIST_PERCENTAGE` | `5e17` (50%) | `access_control.qnt:53` |
 | `MAX_MAX_MGT_FEE` | `1e18` (100%) — Solidity-port lift of `access_control.qnt:54` (Quint baseline 25%). Per-manager INCREASE-TIMELOCKED flow in `LtvDisco.requestManagerFeeChange` (decrease instant; increase requires `managerFeeChangePeriod + executionWindow`) is what protects depositors; the global ceiling is intentionally permissive. | `access_control.qnt:54` |
@@ -1864,8 +1918,9 @@ discoOracle   : IDiscoOracle                                    // line 64
 | `currentMaxLTV` | view | — |
 | `isAssetInOnboarding` | view | — |
 | `isValidCollateral` | view | — |
-| `isStablecoin` | view | reverts if unregistered (PORT-ONLY, owner-ruled 2026-09-17) |
-| `requireSameCollateralClass` | view | reverts `MixedStableVolatileCollateral` (PORT-ONLY, owner-ruled 2026-09-17) |
+| `ltvCap` | view | reverts if unregistered (PORT-ONLY, owner-ruled 2026-09-17/19) |
+| `noDelay` | view | reverts if unregistered (derived: `ltvCap(asset) > MAX_LTV_HARD_CAP`; PORT-ONLY, owner-ruled 2026-09-19) |
+| `requireSameCollateralClass` | view | reverts `MixedDelayClassCollateral` (PORT-ONLY, owner-ruled 2026-09-17/19) |
 | `requireWithdrawAllowed` | view | reverts |
 | `requireBorrowAllowed` | view | reverts |
 
@@ -1909,16 +1964,16 @@ once and frozen.
 
 | ID | Statement | Cost | Runtime status |
 |---|---|---|---|
-| `inv_max_ltv_bounded` | `∀ a ∈ basket. a.max_LTV ≤ max_ltv_cap` | expensive | structural — `temp_ltv` checked at register |
-| `inv_max_ltv_hard_cap` | `∀ a ∈ basket. a.max_LTV ≤ MAX_LTV_HARD_CAP` | expensive | structural — `_registerAsset` checks |
+| `inv_max_ltv_bounded` | `∀ a ∈ basket. a.max_LTV ≤ config.max_ltv_cap` (per-asset config value) | expensive | structural — `temp_ltv` checked at register |
+| `inv_max_ltv_hard_cap` | `∀ a ∈ basket. a.max_LTV ≤ MAX_LTV_HARD_CAP` — this library's alias, now bound to `NO_DELAY_LTV_HARD_CAP` (96%, absolute; owner-ruled 2026-09-19) | expensive | structural — `_registerAsset` checks |
 | `inv_owner_governance_distinct` | inherited | cheap | inherited |
 | `inv_no_unilateral_capital_loss_path_COL` | conjunction | composite | composite |
 | `inv_instantiate_assets_bypass_onboarding` | history witness | ghost | FV-only |
 | `inv_autonomous_windows_in_future_when_created` | history witness | ghost | FV-only |
 | `inv_onboarding_end_immutable` | structural | cheap | enforced by `updateAsset` revert paths |
-| `inv_stablecoin_label_immutable` | PORT-ONLY (owner-ruled 2026-09-17), no Rust analogue | cheap | enforced by `updateAsset` (`StablecoinLabelImmutable`) |
-| `inv_stablecoin_zero_delay_window` | PORT-ONLY (owner-ruled 2026-09-17), no Rust analogue | cheap | enforced by `_requireNoWindowIfStable` at register + update (`StablecoinDelayWindowNonZero`) |
-| `inv_autonomous_never_stable` | PORT-ONLY (owner-ruled 2026-09-17), no Rust analogue | structural | `maybeOnboard` hard-codes `is_stablecoin = false` |
+| `inv_ltv_cap_immutable` | PORT-ONLY (owner-ruled 2026-09-17/19), no Rust analogue | cheap | enforced by `updateAsset` (`LtvCapImmutable`) |
+| `inv_no_delay_iff_cap_above_default` | PORT-ONLY (owner-ruled 2026-09-17/19), no Rust analogue | cheap | enforced by `_requireNoWindowIfNoDelay` at register + update (`NoDelayAssetHasWindow`) |
+| `inv_autonomous_default_cap` | PORT-ONLY (owner-ruled 2026-09-17/19), no Rust analogue | structural | `maybeOnboard` hard-codes `max_ltv_cap = 0` |
 
 ### 9.4 `MembraneAccessControl` (cited at `quint/lib/access_control.qnt`)
 
@@ -2035,17 +2090,17 @@ execution OR an invariant lemma).
 |---|---|---|---|
 | COL-1 | `temp_ltv` and `onboarding_window_end` are post-registration immutable | `updateAsset` | T |
 | COL-2 | `_registerAsset` rejects `denom == bytes32(0)` | `_registerAsset` | T |
-| COL-3 | `_registerAsset` rejects `temp_ltv > MAX_LTV_HARD_CAP` | `_registerAsset` | T |
+| COL-3 | `_registerAsset` defaults `max_ltv_cap == 0 ⇒ MAX_LTV_HARD_CAP` (90%), rejects `max_ltv_cap > NO_DELAY_LTV_HARD_CAP` (96%, `LtvCapOutOfRange`), and rejects `temp_ltv > max_ltv_cap` (owner-ruled 2026-09-19: bound moved from the flat 90% to the ASSET's own cap) | `_registerAsset` | T |
 | COL-4 | `addAssetAtInstantiate` rejects non-zero `onboarding_window_end` | entry | T |
 | COL-5 | `addAssetAutonomous` stamps `window_end = now + 90 days` regardless of input | entry | E |
-| COL-6 | `currentMaxLTV` returns `temp_ltv` during window, else Disco-driven value, capped at `MAX_LTV_HARD_CAP` | `currentMaxLTV` | M |
+| COL-6 | `currentMaxLTV` returns `temp_ltv` during window, else Disco-driven value, capped at the ASSET's own `max_ltv_cap` (owner-ruled 2026-09-19; was the flat `MAX_LTV_HARD_CAP`) | `currentMaxLTV` | M |
 | COL-7 | `requireWithdrawAllowed` reverts iff in window | entry | T |
 | COL-8 | `requireBorrowAllowed` reverts iff in window AND `totalAfter > lentIntoTranche` | entry | T |
 | COL-9 | `isValidCollateral(0)` returns false | entry | T (vacuous) |
 | COL-10 | `isAssetInOnboarding(unknown)` returns false (no revert) | entry | T |
-| COL-11 | PORT-ONLY (owner-ruled 2026-09-17): `is_stablecoin` is post-registration immutable, AND `is_stablecoin ⇒ max_threshold_to_delay == 0` holds after every register/update write | `updateAsset`, `_registerAsset`, `_requireNoWindowIfStable` | T |
-| COL-12 | PORT-ONLY (owner-ruled 2026-09-17): `maybeOnboard` always registers `is_stablecoin == false` | `maybeOnboard` | T |
-| COL-13 | PORT-ONLY (owner-ruled 2026-09-17): `requireSameCollateralClass(a, b)` reverts iff `isStablecoin(a) != isStablecoin(b)` | `requireSameCollateralClass` | T |
+| COL-11 | PORT-ONLY (owner-ruled 2026-09-17/19): `max_ltv_cap` is post-registration immutable (`0` on update means unchanged), AND `noDelay(max_ltv_cap) ⇒ max_threshold_to_delay == 0` holds after every register/update write | `updateAsset`, `_registerAsset`, `_requireNoWindowIfNoDelay` | T |
+| COL-12 | PORT-ONLY (owner-ruled 2026-09-17/19): `maybeOnboard` always registers `max_ltv_cap == 0` (the 90% default) | `maybeOnboard` | T |
+| COL-13 | PORT-ONLY (owner-ruled 2026-09-17/19): `requireSameCollateralClass(a, b)` reverts iff `noDelay(a) != noDelay(b)` | `requireSameCollateralClass` | T |
 
 ### AccessControl
 

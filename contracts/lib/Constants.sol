@@ -22,6 +22,15 @@ library MembraneConstants {
     /// @dev    `quint/lib/access_control.qnt:51` MAX_LTV_HARD_CAP.
     uint256 internal constant MAX_LTV_HARD_CAP = 9e17;
 
+    /// @notice PORT-ONLY (owner-ruled 2026-09-19). Absolute ceiling for a
+    ///         listing's immutable `Collateral.AssetParams.max_ltv_cap`. A cap
+    ///         ABOVE `MAX_LTV_HARD_CAP` (90%) lists the asset in the NO-DELAY
+    ///         class: no liquidation-delay window, and it never shares a
+    ///         position with delayed collateral. The default cap (a listing
+    ///         that passes 0) is `MAX_LTV_HARD_CAP` itself — the delayed class.
+    ///         Owner target: 96% max / 93% borrow LTV for stable carry.
+    uint256 internal constant NO_DELAY_LTV_HARD_CAP = 96e16;
+
     /// @notice 3pp — fixed gap between an asset's max (liquidation) LTV and
     ///         its borrow LTV: `max_borrow_LTV = max_LTV - BORROW_LTV_GAP`.
     ///         The gap is the partial-liquidation restore hysteresis; sized by
@@ -178,9 +187,11 @@ library MembraneConstants {
     ///         `temp_ltv` instead of believing an asset has real Disco
     ///         coverage. Kills the LTV-M-03 / LTVP-M-09 dust-saturation
     ///         attack: a fresh (unslashed) pool reports `assetTotalMbrn /
-    ///         assetTotalVT == 1e18`, which the read caps at
-    ///         `MAX_LTV_HARD_CAP` (90%), so a 1-wei MBRN deposit would
-    ///         otherwise peg a post-window asset to 90% LTV.
+    ///         assetTotalVT == 1e18`, which `Collateral.currentMaxLTV` clamps
+    ///         to the listing's `max_ltv_cap` (90% default, up to 96% for a
+    ///         no-delay segment — owner 2026-09-19), so a 1-wei MBRN deposit
+    ///         would otherwise peg a post-window asset to its FULL cap, with
+    ///         no delay window above 90%.
     /// @dev    This is a HARD floor — `queryAverageLTV` uses
     ///         `max(assetLtvSupplyFloor[asset], MIN_DISCO_LTV_SUPPLY)`. It is
     ///         load-bearing precisely BECAUSE the per-asset

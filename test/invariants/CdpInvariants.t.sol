@@ -171,7 +171,7 @@ contract CdpInvariantsTest is Test {
         b.collateral_supply_caps = new Cdp.SupplyCap[](caps);
         for (uint256 i = 0; i < caps; ++i) {
             (bytes32 d, uint256 cap, uint256 cur,) = cdp.supplyCaps(i);
-            b.collateral_types[i] = Cdp.CollateralType({denom: d, max_LTV: 0});
+            b.collateral_types[i] = Cdp.CollateralType({denom: d, max_LTV: 0, max_ltv_cap: 0});
             b.collateral_supply_caps[i] = Cdp.SupplyCap({denom: d, current: cur, cap: cap});
         }
 
@@ -302,27 +302,51 @@ contract CdpInvariantsTest is Test {
     ///         production enforces. This library once carried a local
     ///         `MAX_LTV_HARD_CAP = 99e16`, so an LTV in (90%, 99%] violated
     ///         `Collateral.sol`'s real cap without tripping this invariant.
+    ///         Owner-ruled 2026-09-19: the bound every asset must satisfy is
+    ///         the ABSOLUTE ceiling `NO_DELAY_LTV_HARD_CAP` (96%); the tighter
+    ///         per-asset `max_ltv_cap` is enforced by `Collateral.currentMaxLTV`.
     function test_Inv_MaxLtvCapped_RejectsAboveProductionHardCap() public pure {
         Cdp.Basket memory b;
         b.collateral_types = new Cdp.CollateralType[](1);
 
-        // Just above the production cap, but below the retired 99e16 literal.
-        b.collateral_types[0].max_LTV = MembraneConstants.MAX_LTV_HARD_CAP + 1;
+        // Just above the absolute ceiling, but below the retired 99e16 literal.
+        b.collateral_types[0].max_LTV = MembraneConstants.NO_DELAY_LTV_HARD_CAP + 1;
         assertFalse(Cdp.inv_max_ltv_capped(b), "must reject LTV above production hard cap");
 
-        // Mid-band sanity: 95% sits inside the old blind spot.
-        b.collateral_types[0].max_LTV = 95e16;
-        assertFalse(Cdp.inv_max_ltv_capped(b), "must reject 95% LTV");
+        // Mid-band sanity: 97% sits inside the old blind spot.
+        b.collateral_types[0].max_LTV = 97e16;
+        assertFalse(Cdp.inv_max_ltv_capped(b), "must reject 97% LTV");
 
-        // Exactly at the cap is still legal (production uses a strict `>`).
-        b.collateral_types[0].max_LTV = MembraneConstants.MAX_LTV_HARD_CAP;
+        // Exactly at the ceiling is still legal (production uses a strict `>`).
+        b.collateral_types[0].max_LTV = MembraneConstants.NO_DELAY_LTV_HARD_CAP;
         assertTrue(Cdp.inv_max_ltv_capped(b), "cap boundary itself must remain legal");
+    }
+
+    /// @notice Per-asset precision (owner-ruled 2026-09-19, refuter pass): a
+    ///         90%-cap listing whose live max LTV drifts into (90%, 96%] is a
+    ///         breach even though it is under the absolute ceiling — the flat
+    ///         96% bound alone would bless it (the exact blind spot the retired
+    ///         99e16 literal had). A 96%-cap listing at 95% is fine.
+    function test_Inv_MaxLtvCapped_BindsEachAssetToItsOwnCap() public pure {
+        Cdp.Basket memory b;
+        b.collateral_types = new Cdp.CollateralType[](1);
+        b.collateral_types[0].max_ltv_cap = MembraneConstants.MAX_LTV_HARD_CAP; // 90% listing
+        b.collateral_types[0].max_LTV = 95e16;
+        assertFalse(Cdp.inv_max_ltv_capped(b), "90%-cap asset at 95% must trip the ghost check");
+        b.collateral_types[0].max_LTV = MembraneConstants.MAX_LTV_HARD_CAP;
+        assertTrue(Cdp.inv_max_ltv_capped(b), "at its own cap is legal");
+        b.collateral_types[0].max_ltv_cap = MembraneConstants.NO_DELAY_LTV_HARD_CAP; // 96% listing
+        b.collateral_types[0].max_LTV = 95e16;
+        assertTrue(Cdp.inv_max_ltv_capped(b), "96%-cap asset at 95% is legal");
+        b.collateral_types[0].max_ltv_cap = 0; // Collateral unwired: only the ceiling binds
+        b.collateral_types[0].max_LTV = 95e16;
+        assertTrue(Cdp.inv_max_ltv_capped(b), "no cap known: ceiling only");
     }
 
     /// @notice The ghost oracle's cap must BE the production constant, not a
     ///         copy of its current value — this is what stops future drift.
     function test_Inv_MaxLtvHardCap_TracksProductionConstant() public pure {
-        assertEq(Cdp.MAX_LTV_HARD_CAP, MembraneConstants.MAX_LTV_HARD_CAP);
+        assertEq(Cdp.MAX_LTV_HARD_CAP, MembraneConstants.NO_DELAY_LTV_HARD_CAP);
     }
 
     function test_Inv_PositionDebtAtMinimumOrZero() public pure {

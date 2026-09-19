@@ -29,17 +29,17 @@ contract CollateralInvariantsTest is Test {
 
     function test_Inv_MaxLtvHardCap_AcceptsCapBoundary() public pure {
         // Production uses a strict `>`, so the cap itself is legal.
-        assertTrue(Col.inv_max_ltv_hard_cap(_basket(MembraneConstants.MAX_LTV_HARD_CAP)));
+        assertTrue(Col.inv_max_ltv_hard_cap(_basket(MembraneConstants.NO_DELAY_LTV_HARD_CAP)));
     }
 
     /// @notice Regression for the 99e16/9e17 mismatch: an LTV in (90%, 99%]
     ///         violated `Collateral.sol`'s real cap but passed this predicate.
     function test_Inv_MaxLtvHardCap_RejectsAboveProductionCap() public pure {
         assertFalse(
-            Col.inv_max_ltv_hard_cap(_basket(MembraneConstants.MAX_LTV_HARD_CAP + 1)),
+            Col.inv_max_ltv_hard_cap(_basket(MembraneConstants.NO_DELAY_LTV_HARD_CAP + 1)),
             "must reject one wei above the production hard cap"
         );
-        assertFalse(Col.inv_max_ltv_hard_cap(_basket(95e16)), "must reject 95% LTV");
+        assertFalse(Col.inv_max_ltv_hard_cap(_basket(97e16)), "must reject 97% LTV (above the 96% absolute ceiling)");
         assertFalse(Col.inv_max_ltv_hard_cap(_basket(99e16)), "must reject the retired 99% literal");
     }
 
@@ -51,7 +51,9 @@ contract CollateralInvariantsTest is Test {
     /// @notice The ghost cap must BE the production constant, not a copy of its
     ///         current value — this is what prevents the drift recurring.
     function test_MaxLtvHardCap_TracksProductionConstant() public pure {
-        assertEq(Col.MAX_LTV_HARD_CAP, MembraneConstants.MAX_LTV_HARD_CAP);
+        // Owner-ruled 2026-09-19: the ghost bound is the ABSOLUTE ceiling; the
+        // per-asset `max_ltv_cap` is enforced by `Collateral.currentMaxLTV`.
+        assertEq(Col.MAX_LTV_HARD_CAP, MembraneConstants.NO_DELAY_LTV_HARD_CAP);
     }
 
     // -----------------------------------------------------------------
@@ -71,13 +73,13 @@ contract CollateralInvariantsTest is Test {
     function test_Inv_MaxLtvBounded_IsIndependentOfHardCap() public pure {
         Col.Config memory c;
         c.max_ltv_cap = 1e18;
-        assertTrue(Col.inv_max_ltv_bounded(_basket(95e16), c));
-        // ...but the hard-cap predicate still catches it.
-        assertFalse(Col.inv_max_ltv_hard_cap(_basket(95e16)));
+        assertTrue(Col.inv_max_ltv_bounded(_basket(97e16), c));
+        // ...but the hard-cap predicate (absolute 96% ceiling) still catches it.
+        assertFalse(Col.inv_max_ltv_hard_cap(_basket(97e16)));
     }
 
     function testFuzz_Inv_MaxLtvHardCap_MatchesProductionCap(uint256 ltv) public pure {
         ltv = bound(ltv, 0, 2e18);
-        assertEq(Col.inv_max_ltv_hard_cap(_basket(ltv)), ltv <= MembraneConstants.MAX_LTV_HARD_CAP);
+        assertEq(Col.inv_max_ltv_hard_cap(_basket(ltv)), ltv <= MembraneConstants.NO_DELAY_LTV_HARD_CAP);
     }
 }

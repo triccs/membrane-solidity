@@ -61,7 +61,7 @@ import {DeploymentVaultFactory} from "../../contracts/vaults/DeploymentVaultFact
 ///         `test/regression/ContainmentChainRecall.t.sol`).
 contract StableRecallCureKeeperPaidTest is RealWiringFixture {
     // ---- denoms -----------------------------------------------------
-    /// @dev Stablecoin-labelled: `is_stablecoin = true`, window forced to 0.
+    /// @dev No-delay listing: `max_ltv_cap = 96e16` (> 90% hard cap), window forced to 0.
     bytes32 internal constant USDS = bytes32("USDS");
     /// @dev The CONTROL: identical max LTV, VOLATILE label, 4% delay window.
     bytes32 internal constant VOL90 = bytes32("VOL90");
@@ -139,8 +139,8 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
         // `--block-base-fee-per-gas` the runner passes.
         vm.fee(0);
 
-        usdsToken = _listAsset(USDS, "USDS", STABLE_LTV, 0, true, 1e18);
-        vol90Token = _listAsset(VOL90, "VOL90", STABLE_LTV, WINDOW, false, 1e18);
+        usdsToken = _listAsset(USDS, "USDS", STABLE_LTV, 0, 96e16, 1e18); // no-delay class (cap > 90%)
+        vol90Token = _listAsset(VOL90, "VOL90", STABLE_LTV, WINDOW, 0, 1e18); // default cap: delayed class
 
         _wireRealEngine();
         _buildContainmentChain();
@@ -153,7 +153,7 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
         string memory sym,
         uint256 ltv,
         uint256 window,
-        bool stable,
+        uint256 cap,
         uint256 price
     ) internal returns (MembraneToken token) {
         token = new MembraneToken(sym, sym, OWNER);
@@ -165,7 +165,7 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
         p.max_threshold_to_delay = window;
         p.oracle_source = address(oracle);
         p.enabled = true;
-        p.is_stablecoin = stable;
+        p.max_ltv_cap = cap;
 
         vm.startPrank(OWNER);
         collateral.addAssetAtInstantiate(p);
@@ -487,7 +487,7 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
         // ---- preconditions: stable-only ⇒ zero window, real carry position.
         {
             (,,,, uint256 avgMaxLtv,, uint256 avgWindow,,) = cdp.positionCollateral(pid, ALICE);
-            assertTrue(collateral.isStablecoin(USDS), "USDS carries the stablecoin label");
+            assertTrue(collateral.noDelay(USDS), "USDS is a no-delay listing (cap 96% > 90%)");
             assertEq(avgMaxLtv, STABLE_LTV, "max LTV 90%");
             assertEq(avgWindow, 0, "stable-only: NO delay window (this is what makes it instant)");
             assertFalse(
@@ -646,7 +646,7 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
 
         {
             (,,,, uint256 avgMaxLtv,, uint256 avgWindow,,) = cdp.positionCollateral(pid, ALICE);
-            assertFalse(collateral.isStablecoin(VOL90), "asset is VOLATILE-labelled");
+            assertFalse(collateral.noDelay(VOL90), "asset is a default (delayed) listing");
             assertEq(avgMaxLtv, STABLE_LTV, "same max LTV as the stable run");
             assertEq(avgWindow, WINDOW, "and it keeps its 4% delay window");
         }

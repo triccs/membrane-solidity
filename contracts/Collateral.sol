@@ -56,17 +56,23 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
         // at `true` forever (updateAsset is owner-direct, not timelocked).
         bool enabled;
         uint64 onboarding_window_end; // 0 = genesis; T+90d = autonomous
-        // PORT-ONLY (owner-ruled 2026-09-17; CAPITAL_LOSS_SURFACE SCI-A1).
-        // Stablecoin label: set at asset CREATION, immutable afterwards
-        // ({updateAsset} reverts `StablecoinLabelImmutable`). A stablecoin
-        // carries NO liquidation-delay window — `max_threshold_to_delay` is
-        // forced to 0 at register and update — so a stable-only position is
-        // liquidatable at its max LTV with no timer. The CDP refuses to mix
-        // stable and volatile collateral in one position
-        // ({requireSameCollateralClass}), so the zero window is exact, never
-        // a value-weighted blend. Packs into the `oracle_source` slot (30/32
-        // bytes) — no new storage slot.
-        bool is_stablecoin;
+        // PORT-ONLY (owner-ruled 2026-09-17/19; CAPITAL_LOSS_SURFACE SCI-A1).
+        // The asset's LTV CAP — the ONE risk parameter of a listing, set at
+        // CREATION and immutable ({updateAsset} reverts `LtvCapImmutable`).
+        // `0` at registration means the default `MAX_LTV_HARD_CAP` (90%).
+        // Everything else is DERIVED from it:
+        //   - `currentMaxLTV` clamps the Disco-voted LTV to this cap;
+        //   - cap > MAX_LTV_HARD_CAP  ⇒  NO liquidation-delay window
+        //     (`max_threshold_to_delay` forced to 0 — at a 96% cap a 4% window
+        //     would put the immediate threshold at 99.84% LTV, no keeper
+        //     buffer, and a depeg gives no time to wait);
+        //   - that same predicate is the position's collateral CLASS: the
+        //     CDP never mixes delayed and no-delay collateral in one position
+        //     ({requireSameCollateralClass}), so a no-delay position's window
+        //     is exactly 0, never a value-weighted blend.
+        // An asset "evolves" by listing a NEW segment (same token, new cap) —
+        // never by moving this value under open positions.
+        uint256 max_ltv_cap;
     }
 
     // -----------------------------------------------------------------
@@ -142,10 +148,11 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
     error BorrowExceedsTrancheCap(bytes32 denom, uint256 totalAfter, uint256 lent);
     error WindowEndImmutable(uint64 attempted, uint64 existing);
     error TempLtvImmutable(uint256 attempted, uint256 existing);
-    // Stable-collateral isolation (owner-ruled 2026-09-17):
-    error StablecoinLabelImmutable(bytes32 denom);
-    error StablecoinDelayWindowNonZero(bytes32 denom, uint256 attempted);
-    error MixedStableVolatileCollateral(bytes32 existing, bytes32 added);
+    // LTV-cap listing model (owner-ruled 2026-09-17/19):
+    error LtvCapImmutable(bytes32 denom, uint256 attempted, uint256 existing);
+    error LtvCapOutOfRange(bytes32 denom, uint256 attempted, uint256 max);
+    error NoDelayAssetHasWindow(bytes32 denom, uint256 attempted);
+    error MixedDelayClassCollateral(bytes32 existing, bytes32 added);
     error InvalidParams();
     error UnknownConfigField(bytes32 fieldId);
     // REMEDIATION (Stream 1 / Phase O):
@@ -165,9 +172,9 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
     /// @notice Emitted by `maybeOnboard` for Stream-1 autonomous adds.
     event AssetMaybeOnboarded(bytes32 indexed denom, uint256 startingLtv, uint64 windowEnd);
     event AssetUpdated(bytes32 indexed denom);
-    /// @notice Emitted once, at registration, for an asset created with the
-    ///         immutable stablecoin label (owner-ruled 2026-09-17).
-    event AssetLabelledStablecoin(bytes32 indexed denom);
+    /// @notice Emitted once, at registration, with the asset's immutable LTV
+    ///         cap and the delay class it derives (owner-ruled 2026-09-19).
+    event AssetLtvCapSet(bytes32 indexed denom, uint256 cap, bool noDelay);
     event DiscoOracleUpdated(address previous, address current);
     event LtvDiscoContractUpdated(address previous, address current);
     // Phase B — custody clone factory:
@@ -271,10 +278,13 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
         stamped.oracle_source = address(0); // Disco-routed via Oracle.setRouteOracle
         stamped.enabled = true;
         stamped.onboarding_window_end = windowEnd;
-        // SCI-A1: this path has NO owner/governance step, so it can never
-        // mint a stable label — an autonomously onboarded asset is volatile-
-        // class forever (the label is immutable). Explicit, not a default.
-        stamped.is_stablecoin = false;
+        // SCI-A1: this path has NO owner/governance step, so it lists at the
+        // DEFAULT cap (90%, delayed class) — a higher cap needs a Disco vote
+        // at bootstrap (owner 2026-09-19: "it has to be an LTVDisco vote on
+        // bootstrap … if they mess up the liquidation labeling it's on
+        // them"), which this path does not carry yet. Immutable afterwards;
+        // a higher-cap SEGMENT can be listed later under a new denom.
+        stamped.max_ltv_cap = 0;
         _registerAsset(stamped);
         // [/STEP MO-5]
 
@@ -285,7 +295,7 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
     }
 
     /// @notice Owner-only mutator for fields OTHER than `onboarding_window_end`,
-    ///         `temp_ltv` and `is_stablecoin` — all immutable post-registration.
+    ///         `temp_ltv` and `max_ltv_cap` — all immutable post-registration.
     function updateAsset(AssetParams calldata params) external onlyOwner nonReentrant {
         if (!assetExists[params.denom]) revert AssetNotRegistered(params.denom);
         AssetParams storage existing = assets[params.denom];
@@ -295,13 +305,14 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
         if (params.temp_ltv != existing.temp_ltv) {
             revert TempLtvImmutable(params.temp_ltv, existing.temp_ltv);
         }
-        // SCI-A1: the label never flips on a live asset (open positions'
-        // liquidation regime must not change underneath them), and a
-        // stablecoin can never be handed a delay window.
-        if (params.is_stablecoin != existing.is_stablecoin) {
-            revert StablecoinLabelImmutable(params.denom);
+        // SCI-A1: the cap never moves on a live asset (open positions'
+        // liquidation regime and class must not change underneath them; list
+        // a new segment instead). `0` = "unchanged". A no-delay asset can
+        // never be handed a window.
+        if (params.max_ltv_cap != 0 && params.max_ltv_cap != existing.max_ltv_cap) {
+            revert LtvCapImmutable(params.denom, params.max_ltv_cap, existing.max_ltv_cap);
         }
-        _requireNoWindowIfStable(params);
+        _requireNoWindowIfNoDelay(params.denom, existing.max_ltv_cap, params.max_threshold_to_delay);
         existing.max_threshold_to_delay = params.max_threshold_to_delay;
         existing.oracle_source = params.oracle_source;
         existing.enabled = params.enabled;
@@ -311,24 +322,33 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
     function _registerAsset(AssetParams memory p) internal {
         if (p.denom == bytes32(0)) revert InvalidParams();
         if (assetExists[p.denom]) revert AssetAlreadyRegistered(p.denom);
-        if (p.temp_ltv > MembraneConstants.MAX_LTV_HARD_CAP) {
-            revert LtvAboveHardCap(p.temp_ltv, MembraneConstants.MAX_LTV_HARD_CAP);
+        // LTV cap: 0 ⇒ default; otherwise bounded by the absolute ceiling.
+        if (p.max_ltv_cap == 0) p.max_ltv_cap = MembraneConstants.MAX_LTV_HARD_CAP;
+        if (p.max_ltv_cap > MembraneConstants.NO_DELAY_LTV_HARD_CAP) {
+            revert LtvCapOutOfRange(p.denom, p.max_ltv_cap, MembraneConstants.NO_DELAY_LTV_HARD_CAP);
         }
-        _requireNoWindowIfStable(p);
+        if (p.temp_ltv > p.max_ltv_cap) {
+            revert LtvAboveHardCap(p.temp_ltv, p.max_ltv_cap);
+        }
+        _requireNoWindowIfNoDelay(p.denom, p.max_ltv_cap, p.max_threshold_to_delay);
         assets[p.denom] = p;
         assetExists[p.denom] = true;
-        if (p.is_stablecoin) emit AssetLabelledStablecoin(p.denom);
+        emit AssetLtvCapSet(p.denom, p.max_ltv_cap, _noDelay(p.max_ltv_cap));
         // REMEDIATION (Phase O.1.A): index the asset so the peer-ranked
         // starting-LTV view can enumerate the eligible peer set.
         _assetList.push(p.denom);
     }
 
-    /// @dev SCI-A1: `is_stablecoin ⇒ max_threshold_to_delay == 0`, enforced on
-    ///      every write so stored state can never contradict the label.
-    function _requireNoWindowIfStable(AssetParams memory p) private pure {
-        if (p.is_stablecoin && p.max_threshold_to_delay != 0) {
-            revert StablecoinDelayWindowNonZero(p.denom, p.max_threshold_to_delay);
-        }
+    /// @dev The delay class is DERIVED from the cap: above the default hard cap
+    ///      there is no window.
+    function _noDelay(uint256 cap) private pure returns (bool) {
+        return cap > MembraneConstants.MAX_LTV_HARD_CAP;
+    }
+
+    /// @dev SCI-A1: `noDelay ⇒ max_threshold_to_delay == 0`, enforced on every
+    ///      write so stored state can never contradict the derived class.
+    function _requireNoWindowIfNoDelay(bytes32 denom, uint256 cap, uint256 window) private pure {
+        if (_noDelay(cap) && window != 0) revert NoDelayAssetHasWindow(denom, window);
     }
 
     // -----------------------------------------------------------------
@@ -425,8 +445,10 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
         if (ltv == 0) {
             ltv = p.temp_ltv;
         }
-        if (ltv > MembraneConstants.MAX_LTV_HARD_CAP) {
-            ltv = MembraneConstants.MAX_LTV_HARD_CAP;
+        // Clamp to THIS asset's cap (owner-ruled 2026-09-19): a 96% segment
+        // may be voted up to 96; a default listing stays at the 90% hard cap.
+        if (ltv > p.max_ltv_cap) {
+            ltv = p.max_ltv_cap;
         }
     }
 
@@ -442,25 +464,33 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
         return assets[asset].max_threshold_to_delay;
     }
 
-    /// @notice Whether `asset` carries the immutable stablecoin label.
-    function isStablecoin(bytes32 asset) public view returns (bool) {
+    /// @notice The asset's immutable LTV cap (the listing's risk parameter).
+    function ltvCap(bytes32 asset) public view returns (uint256) {
         if (!assetExists[asset]) revert AssetNotRegistered(asset);
-        return assets[asset].is_stablecoin;
+        return assets[asset].max_ltv_cap;
     }
 
-    /// @notice PORT-ONLY (owner-ruled 2026-09-17; SCI-A2). Reverts unless
-    ///         `existing` and `added` share a collateral class (both
-    ///         stablecoin or both volatile). Called by the CDP at the single
-    ///         site where a NEW denom enters a position: a position holds
-    ///         stablecoin collateral OR volatile collateral, never both, so a
-    ///         stable-only position's zero delay window is exact.
+    /// @notice Whether `asset` liquidates with NO delay window — derived: its
+    ///         cap is above the default hard cap. Also the asset's position
+    ///         class (see {requireSameCollateralClass}).
+    function noDelay(bytes32 asset) public view returns (bool) {
+        return _noDelay(ltvCap(asset));
+    }
+
+    /// @notice PORT-ONLY (owner-ruled 2026-09-17/19; SCI-A2). Reverts unless
+    ///         `existing` and `added` share a delay class (both delayed or
+    ///         both no-delay). Called by the CDP at the single site where a
+    ///         NEW denom enters a position: a position holds delayed
+    ///         collateral OR no-delay collateral, never both, so a no-delay
+    ///         position's zero window is exact — "if you cancel delay it has
+    ///         to be for the full position".
     /// @dev    The revert lives here (like {requireWithdrawAllowed}) to keep
-    ///         the check off the over-EIP-170 CDP's bytecode. Labels are
+    ///         the check off the over-EIP-170 CDP's bytecode. Caps are
     ///         immutable, so comparing against ANY one existing entry of the
     ///         position is sufficient by induction.
     function requireSameCollateralClass(bytes32 existing, bytes32 added) external view {
-        if (isStablecoin(existing) != isStablecoin(added)) {
-            revert MixedStableVolatileCollateral(existing, added);
+        if (noDelay(existing) != noDelay(added)) {
+            revert MixedDelayClassCollateral(existing, added);
         }
     }
 
