@@ -86,7 +86,7 @@ Measured lesson for anyone doing byte-sensitive edits here: under via-IR at `opt
 | `cee9dec0` | **commit 12** — chunk-rate freeze REMOVED (pure live `L/M − 1`); solvent-pre lossy partials accepted iff progress AND aggregate L/M not raised (`_assertPartialDidNotDegrade`); insolvent-pre keeps the progress rule; codesize-gate site made SAFE (`code.length` guard); `LQ.port.premium_fill_order_only` row; dead branch dropped | **parent-verified green** (30 suites ok incl. Stream4, wiring, venue, Cdp, Collateral, LtvDisco; 4,000-run fee fuzz; both deploy sims; drift gate = the 3 pre-existing rows; only the 8 known blacklist reds; engine 23,234 B, Cdp 55,472). **Refuter: mergeable WITH FIXES** — the aggregate predicate is not a fill-quality bound: two assets ($900 @ 0.80 + $100 @ 0.30) let the thin leg fill at up to 100% loss; a keeper sandwiches the router's swap (only bound `UniswapV3SellWallRouter.maxSlippage`, DEFAULT 90%, `minCdtOut = 0` from the engine so `Cdp.sol:4555` is dead) — commit 11 reverted that bundle, commit 12 settles it. Tests: headline post-LTVs logged not asserted, no two-asset test reaches the predicate, no chunk continuation, 1.62× salami ratio logged. **Commit 13 building:** governance `sellWallMaxLossBps` (default 2%, cap 20%, CAPITAL_LOSS row first) → per-swap `minCdtOut`, a fill below the floor is SKIPPED not settled; claims corrected; tests. **OWNER ITEMS:** (a) the router's 90% `maxSlippage` default — pre-existing, set per asset before launch; (b) salami slicing: 1.62× realised rate over 5 chunks — accept as the price of an exact live rate, or specify a per-lot cap cleared on every episode-ending path |
 | `346938e5` | **commit 13** — per-swap sell-wall fill floor `sellWallMaxLossBps` (timelock-only, default 2%, cap 20%); a fill below the floor is ROLLED BACK via an external self-call frame and skipped (`SellWallSkipped`), never settled; queue-leg progress still commits | **parent-verified green** (42 suites ok incl. wiring 20/20, venue, Cdp, Stream4; fee fuzz 4,000; both deploy sims; only the 8 known blacklist reds + R22; engine 23,626 B, Cdp 56,204). **Refuter: mechanism HOLDS** (auth, OOG bubbles, a skip lowers the keeper's fee — no farming loop). Fixes: the floor is ONE global uint FROZEN at renounce while the NatSpec claims per-asset retuning; the 200 bps default is unsupported (WETH is genesis; the exit-model sim puts first-attempt DEX slippage at 2–20% with 2% the best case → the wall would skip in 3 of 4 regimes); fails open on a short floor array; the "no setter" test is vacuous; no test settles on the LiqQueue leg alone; no convergence at the shipped default. **OWNER CONSEQUENCE (delay semantics):** the band is 4%, so an accepted lossy partial landing in (M, 1.04M) makes the next call arm the 8h timer — master REVERTED there (stuck), so progress + delay vs none. **Commit 14 building:** per-asset `sell_wall_max_loss_bps` in `Collateral.AssetParams` (timelocked per-asset path; placeholders stables 100 / WETH 300 bps FOR THE OWNER), fail-closed array, real-queue wiring test, convergence at shipped defaults, smaller ABI |
 | `9bef92b7` | **commit 14** — per-asset `sell_wall_max_loss_bps` in `Collateral.AssetParams` (Collateral's FIRST timelocked field; `updateAsset` guarded); discount applied in Cdp; 0 → 200 bps coerced at registration; deploy placeholders WETH 300 / stables 100 bps; `FrontendLens` tuple fixed; real LiqQueue + escrow in the wiring fixture | **parent-verified green** (34 suites incl. Collateral + invariants, LtvDisco, Lens, wiring, venue, Cdp; fee fuzz 4,000; both deploy sims; only the 8 known blacklist reds; engine 23,356 B, Cdp 56,437, Collateral 9,254, FrontendLens 8,807). **Refuter: mergeable with test/docs fixes** → commit 15. **GOVERNANCE FINDING (pre-existing, OWNER):** `Collateral.updateAsset` is onlyOwner + IMMEDIATE — the 4% band, `oracle_source`, `enabled` change in one tx; ALL per-asset fields freeze at renounce; only the new floor is timelocked. Floors are model placeholders frozen at renounce (one asset per 14-day window). App ABI regeneration (mid-struct lens field) is a launch item |
-| `b3db8b66` | **commit 15** (tests/docs): real unwired-Cdp fallback test (mutation-proven: 200 → 50 fails it), CAPITAL_LOSS A3/A6 corrected to OWNER-immediate, A5 moot, new A6b for `max_threshold_to_delay`, KNOWN-BY-DESIGN owner item, orphaned NatSpec deleted, queue+wall-in-one-call test, CDT-burn assertion, AC8 amnesty test (hit and fixed the warp/timestamp CSE trap with `vm.getBlockTimestamp()`), deploy checklist item K (app ABI regen) | agent: wiring 29/29, Cdp 127/127, engine 78/78, Collateral 53/53; parent run pending |
+| `b3db8b66` | **commit 15** (tests/docs): real unwired-Cdp fallback test (mutation-proven: 200 → 50 fails it), CAPITAL_LOSS A3/A6 corrected to OWNER-immediate, A5 moot, new A6b for `max_threshold_to_delay`, KNOWN-BY-DESIGN owner item, orphaned NatSpec deleted, queue+wall-in-one-call test, CDT-burn assertion, AC8 amnesty test (hit and fixed the warp/timestamp CSE trap with `vm.getBlockTimestamp()`), deploy checklist item K (app ABI regen) | **parent-verified 2026-09-19:** wiring 29/29, Cdp 127/127, engine 78/78, Collateral 53/53, Stream4, invariants; **FULL SUITE on the fee-branch tip `b3db8b66`: 151 suites, 4,205 passed / 10 failed / 3 skipped — the 10 are exactly the pre-existing set**; engine 23,356 B, Cdp 56,437, Collateral 9,254 |
 
 My run: engine 22,205 → 22,094 B, Collateral 8,352 → 8,446 B; 13 affected suites green; one unrelated pre-existing fuzz failure (`R22AllocatorCostBasis`, allocator code this branch does not touch — task chip spawned). Fixups queued (tests): vacuous Stream4 class detector (all fixtures at equity 0), fuzzes that set `currentLtv` independently of balances, `FeeCapHit` silent on protocol-only binds, stale docs (`03-KNOWN-BY-DESIGN.md:476`, `01-credit-core.md:2629`, `docs/CARRY-VAULT-FACTORY-DESIGN.md`).
 
@@ -280,3 +280,64 @@ $ forge build --sizes --skip CuratorAprRate.t.sol     # rows grepped out of forg
    the file. It does not model the Liquity index at all, so it has nothing to defer.
    (The old citation also closed `execute_pool_liquidation` at `:680`; that line is the
    `new_product` arm of a ternary — the function's own closing brace is `:684`.)
+
+---
+
+# FINAL DECISION LIST (2026-09-19) — everything that needs the owner, with the measured numbers
+
+All gas numbers: `forge test --isolate`, cold transaction, net of refunds, S2 steady band-breach partial unless stated. Every item below was built by an agent, then reproduced by me (own suite + gas run), then refuted by a separate read-only agent. Nothing is merged to master.
+
+## A. Branches
+
+| branch | base | contents | state |
+|---|---|---|---|
+| `feat/liquidation-gas-neutral` | master 3203e8f5 | R1 masks, N1 transient guards, C4/C6, N3 packing, tooling, `updateQueue` fix on its own branch | behaviour-neutral, refuted, ready to merge; **929,960 → 759,286** |
+| `proposal/liquidation-gas-behavioral` | on top of neutral | D1, D2, D3, D10, D14 (P1), D4 + D4-narrow, D15 (+4 fixup batches), G4a, G4b (+fix), N4, S8 lifecycle scenarios, all docs | each commit independently revertible; **→ 568,640** with D4 in (≈ 570,400 without) |
+| `fix/caller-fee-euler-exact-from-max-ltv` | master | 15 commits: the fee rulings (1–6) and the fee-on-actual-repaid rework (7–15) | ready pending rulings B1–B4; engine 23,356 B |
+
+## B. Rulings needed before ANY merge
+
+| # | decision | recommendation | why |
+|---|---|---|---|
+| B1 | **Cdp STEP 6 semantics** (fee branch commits 10/12): a position already insolvent by value accepts a liquidation iff debt strictly decreased and no collateral was added; a solvent position whose partial lands above M accepts iff progress AND aggregate L/M not raised | **accept** | closes a PRE-EXISTING dead zone (positions in (≈1.09·M, 100%) were unliquidatable on master); composes with the stable-collateral branch's `LiquidationRaisedLtv` by replacing one `else` body — coordinate that merge |
+| B2 | **venue-recalled debt earns no keeper fee** (commit 8) | accept | the position's own deployed funds returning; the keeper sold nothing |
+| B3 | **salami slicing**: with the pure live `L/M − 1`, an insolvent lot cleared in 5 chunks realises **1.62×** the single-chunk fee (3 chunks: bad debt 39.1 vs 27.3 of 100) | accept as the price of an exact live rate, OR specify a per-lot rate cap cleared on every episode-ending path | both mitigations were built and rejected: a rate freeze leaked across episodes and paid above the ruling; a minimum chunk bricks the tail with a lossy sell wall |
+| B4 | **per-asset sell-wall fill floors** (`sell_wall_max_loss_bps`): WETH 300 bps, stables 100 bps are model placeholders (exit-model sim S0 2–20%) — confirm against real pool depth before renounce (frozen after; one asset per 14-day timelock window before) | set from pool depth | at the shipped floors an accepted lossy partial lands inside the 4% delay band → the next call arms the 8h timer (delay semantics; master was stuck there) |
+| B5 | **D4 (Cdp price memo)**: reject both commits, keep D3 | **reject D4** | narrow safe version saves only −4,808 on the real adapter and costs +1,756 on every plain scenario; ceiling −7,342 by construction |
+| B6 | **D15 (deferred LiqQueue settlement)**: −31.6k steady, −157k on a three-tier fill, 200-bid drain 1.98M → 119k; bidder payout can differ from the eager path by wei-level rounding in EITHER direction (worst 9,859 wei on 378e18, join-time snapshot; stranded as escrow dust; not steerable — 200-round attacker test) | **accept**; lazy compaction on claim/retract already ruled | the old "bid arrays stay bounded" property is replaced by compaction on owner action; PORT-ONLY vs Rust (Quint never modelled the walk) |
+| B7 | **G4a arm-only entrypoints** (−31% per arm, −55% per position in a batch of 20; refuses healthy positions) and **G4b armer share** (governance bps, default 0; +918 gas on every fee-paying liquidation even at 0; revert-proof after the fix) | accept G4a; G4b needs the share value and the +918 accepted | needs the N12 Cdp-only gate when merged; **EIP-170: engine + G4 + stable-collateral ≈ 510 B OVER** — choose what merges or fund a size pass |
+| B8 | **size baseline** (`audit/size-baseline.txt`): stale repo-wide (12 contracts incl. Transmuter +5,495); engine +1,883 vs baseline on the fee branch | refresh deliberately in one commit | policy P1 |
+| B9 | **P1 batch** D1 (stats ring), D2 (`repayPropagation`), D10, D14: −129k together; D1/D2 are two-repo Quint changes; D14 caps fixed | accept | numbers in §9 |
+
+## C. Findings outside gas (owner's eyes)
+
+| # | finding | where |
+|---|---|---|
+| C1 | **LiqQueue premium is DEAD CODE** — one call-wide ratio across tiers; Rust prices slots at `price × (1 − premium)`; audit H6 deferred and still open | `LiqQueue.sol:1425`; every rational bidder bids tier 0; when fixed, the fee target and the restorable predicate gain a π term and the D15 differential must re-run |
+| C2 | **`Collateral.updateAsset` is onlyOwner + IMMEDIATE** — the 4%/8h band, `oracle_source`, `enabled` change in one tx; ALL per-asset fields freeze at renounce (no oracle rotation); only the new floor is timelocked; CAPITAL_LOSS A6 falsely claimed TL (corrected) | decide whether those fields should be timelocked, and what happens to a dead per-asset oracle after renounce |
+| C3 | **the caller fee was ZERO on the whole timer-expiry path on master** (ramp measured from 1.04M); the stipend masked it in tests (0 at forge's default basefee) | fixed by commit 1 |
+| C4 | **`UniswapV3SellWallRouter.maxSlippage` defaults to 90%** and no deploy script sets it | set per asset before launch (the engine floor now bounds fills, so it is no longer load-bearing) |
+| C5 | **timer expiry is a half-open window** `[delay, 2×delay)`: past 2×delay the amnesty grants a fresh window | pre-existing, by ruling 2026-08-15; now pinned by a test |
+| C6 | **membrane-app ABI regeneration**: `FrontendLens.CollateralParams` gained a mid-struct field; the app decoder misaligns silently | launch checklist item K |
+| C7 | pre-existing reds: `UsdcBlacklistAuction` ×8 (`AssetTokenAlreadyWired`), `CoverageContainmentInvariants`, `R22AllocatorCostBasis` fuzz (chip), `check-selector-conformance.py` aborts on a missing `VenueVaultFactory` artifact, 3 stale `AAW.port.*` drift rows, 17 pre-existing swallowed-catch sites | none introduced by this program |
+| C8 | `test/CuratorAprRate.t.sol` does not compile on master | every forge command needs `--skip` |
+
+## D. Design memos for later rulings
+
+* `docs/LITE-BUCKET-CDP-MEMO.md` — pooled liquidation-price buckets; **recommendation B (separate LiteCdp)** because a Cdp join costs 487k gas (measured S8); six decisions listed; the daily borrow quota bounds bootstrap.
+* Stable-class 96/93 (Q1) — impact map recorded; **blocked on the stable-label branch**.
+* Post-launch asset removal via Disco — chip `task_ecc0d18f`.
+
+## E. Numbers, end to end
+
+```
+S2 steady band-breach partial (cold, net of refunds)
+  audit start                     929,960
+  neutral program                 759,286   (fee-0 registry-wired production config 791,444)
+  + P1 (D1 D2 D10 D14)            629,870
+  + D3                            601,388
+  + D15 (+fixups)                 570,691
+  + G4b at share 0                571,318   (+918, via-IR)
+  + N4                            568,640
+Morpho Blue, same shape           107,433   (116,528 with the real IRM)
+```
