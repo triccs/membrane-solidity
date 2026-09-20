@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 
+import {MembraneConstants} from "../contracts/lib/Constants.sol";
 import {Cdp} from "../contracts/Cdp.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {MembraneAccessControl} from "../contracts/lib/AccessControl.sol";
@@ -108,30 +109,37 @@ contract AssetTokenSegmentInjectivityTest is Test {
     }
 
     // =================================================================
-    // 3. Unregistered denoms (mock reverts `AssetNotRegistered`) fall to
-    //    the SAME cap-0 segment; a capped denom for the same token is a
-    //    different segment and is allowed.
+    // 3. Unregistered denoms (mock reverts `AssetNotRegistered`) fall to the
+    //    DEFAULT (90%) segment — the same one a registered default listing
+    //    lands in (Collateral normalises a 0 cap to MAX_LTV_HARD_CAP, and the
+    //    guard normalises an unreadable cap the same way — integration fix
+    //    2026-09-20). A denom capped ABOVE the default is a different segment
+    //    and is allowed.
     // =================================================================
-    function test_UnregisteredDenom_FallsToCapZeroSegment() public {
+    function test_UnregisteredDenom_FallsToDefaultSegment() public {
         MembraneToken t = new MembraneToken("Token", "TKN", OWNER);
         bytes32 U1 = bytes32("U1"); // never registered on mockCollateral
         bytes32 U2 = bytes32("U2"); // never registered on mockCollateral
-        bytes32 CAPPED = bytes32("CAPPED");
-        mockCollateral.setCap(CAPPED, 90e16);
-
+        bytes32 D90 = bytes32("D90"); // registered at the default cap
+        bytes32 CAPPED = bytes32("CAPPED"); // registered above the default
+        mockCollateral.setCap(D90, MembraneConstants.MAX_LTV_HARD_CAP);
+        mockCollateral.setCap(CAPPED, 96e16);
         vm.prank(OWNER);
         cdp.setAssetToken(U1, address(t));
-
         vm.prank(OWNER);
         vm.expectRevert(abi.encodeWithSelector(Cdp.TokenAlreadyWired.selector, address(t), U1));
         cdp.setAssetToken(U2, address(t));
-
-        // A capped denom for the same token lands in a different segment.
+        // A REGISTERED default-cap denom is the SAME segment as the unregistered one.
+        vm.prank(OWNER);
+        vm.expectRevert(abi.encodeWithSelector(Cdp.TokenAlreadyWired.selector, address(t), U1));
+        cdp.setAssetToken(D90, address(t));
+        // A denom capped above the default lands in a different segment.
         vm.prank(OWNER);
         cdp.setAssetToken(CAPPED, address(t));
-
-        assertEq(cdp.denomOfSegment(cdp.segmentKey(address(t), 0)), U1, "cap-0 segment held by U1");
-        assertEq(cdp.denomOfSegment(cdp.segmentKey(address(t), 90e16)), CAPPED, "cap-90% segment holds CAPPED");
+        assertEq(
+            cdp.denomOfSegment(cdp.segmentKey(address(t), MembraneConstants.MAX_LTV_HARD_CAP)), U1, "default segment held by U1"
+        );
+        assertEq(cdp.denomOfSegment(cdp.segmentKey(address(t), 96e16)), CAPPED, "96% segment holds CAPPED");
     }
 
     // =================================================================

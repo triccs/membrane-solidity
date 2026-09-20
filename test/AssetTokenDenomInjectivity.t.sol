@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
+import {MembraneConstants} from "../contracts/lib/Constants.sol";
 import {Cdp} from "../contracts/Cdp.sol";
 import {Collateral} from "../contracts/Collateral.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
@@ -223,6 +224,10 @@ contract AssetTokenDenomInjectivityTest is AutonomousCollateralWiringFixture {
         assertEq(address(cdp.assetToken(loser)), address(0), "second listing never landed");
         assertEq(cdp.denomOfSegment(cdp.segmentOf(winner)), winner, "reverse map names the one denom");
         assertEq(cdp.firstDenomOfToken(address(t)), winner, "anchor names the first listing");
-        assertEq(cdp.segmentOf(winner), cdp.segmentKey(address(t), 0), "master Collateral has no ltvCap: cap-0 segment");
+        assertEq(
+            cdp.segmentOf(winner),
+            cdp.segmentKey(address(t), MembraneConstants.MAX_LTV_HARD_CAP),
+            "default (90%) segment: an unregistered or 0-cap listing normalises to the default cap"
+        );
     }
 }

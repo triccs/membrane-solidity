@@ -1119,8 +1119,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @notice `denom`'s segment key as the guard sees it NOW (its wired token
     ///         and the cap Collateral currently reports). Deploy conformance
     ///         asserts `denomOfSegment[segmentOf(d)] == d` for every listing,
-    ///         which also fails if a token was wired before its denom was
-    ///         registered on Collateral (cap read as 0 at wire time).
+    ///         (a denom wired before its Collateral registration reads the
+    ///         default cap, the same segment a default listing lands in).
     function segmentOf(bytes32 denom) external view returns (bytes32) {
         return segmentKey(address(assetToken[denom]), _ltvCapOf(denom));
     }
@@ -1128,13 +1128,20 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @dev The listing's LTV cap as `collateral.ltvCap(denom)` reports it.
     ///      TOLERANT staticcall: no Collateral wired, no code, a Collateral
     ///      that predates the cap field, or an unregistered denom (the real
-    ///      one reverts `AssetNotRegistered`) all read as 0 — those denoms
-    ///      share the cap-0 segment, i.e. plain one-denom-per-token.
+    ///      one reverts `AssetNotRegistered`) all read as the DEFAULT cap
+    ///      (`MAX_LTV_HARD_CAP`, which is also what Collateral normalises a
+    ///      `0` listing to) — so a denom wired before it is registered, and a
+    ///      registered default listing, share ONE segment. Without this
+    ///      normalisation a label wired before registration read as cap 0
+    ///      and slipped past a registered listing of the same token at the
+    ///      default cap (integration defect, 2026-09-20).
     function _ltvCapOf(bytes32 denom) internal view returns (uint256 cap) {
         address c = address(collateral);
-        if (c.code.length == 0) return 0;
-        (bool ok, bytes memory ret) = c.staticcall(abi.encodeWithSignature("ltvCap(bytes32)", denom));
-        if (ok && ret.length >= 32) cap = abi.decode(ret, (uint256));
+        if (c.code.length != 0) {
+            (bool ok, bytes memory ret) = c.staticcall(abi.encodeWithSignature("ltvCap(bytes32)", denom));
+            if (ok && ret.length >= 32) cap = abi.decode(ret, (uint256));
+        }
+        if (cap == 0) cap = MembraneConstants.MAX_LTV_HARD_CAP;
     }
 
     // -----------------------------------------------------------------
