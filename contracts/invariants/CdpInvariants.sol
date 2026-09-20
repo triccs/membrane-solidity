@@ -33,6 +33,11 @@ library CdpInvariants {
     struct CollateralType {
         bytes32 denom;
         uint256 max_LTV;
+        /// @dev The listing's own immutable cap (`Collateral.ltvCap`), 0 when
+        ///      Collateral is unwired. Owner-ruled 2026-09-19: caps are per
+        ///      asset, so the ghost check binds each asset to ITS cap and every
+        ///      asset to the absolute ceiling.
+        uint256 max_ltv_cap;
     }
 
     struct SupplyCap {
@@ -67,7 +72,11 @@ library CdpInvariants {
     ///      looser than the cap `Collateral`/`Cdp` actually enforce. Previously
     ///      a local `99e16` literal, which left an LTV in (90%, 99%] violating
     ///      the real cap without tripping this invariant.
-    uint256 internal constant MAX_LTV_HARD_CAP = MembraneConstants.MAX_LTV_HARD_CAP; // 90%
+    ///      Owner-ruled 2026-09-19: the per-asset `max_ltv_cap` may exceed the
+    ///      90% default up to `NO_DELAY_LTV_HARD_CAP`, so the ABSOLUTE ceiling
+    ///      is the bound every asset must satisfy; the tighter per-asset cap is
+    ///      enforced by `Collateral.currentMaxLTV` itself.
+    uint256 internal constant MAX_LTV_HARD_CAP = MembraneConstants.NO_DELAY_LTV_HARD_CAP; // 96% absolute
 
     // ---------------------------------------------------------------
     // Per-`inv_*` predicates. Names match Quint verbatim.
@@ -128,7 +137,11 @@ library CdpInvariants {
     function inv_max_ltv_capped(Basket memory b) internal pure returns (bool) {
         uint256 n = b.collateral_types.length;
         for (uint256 i = 0; i < n; i++) {
-            if (b.collateral_types[i].max_LTV > MAX_LTV_HARD_CAP) return false;
+            CollateralType memory ct = b.collateral_types[i];
+            if (ct.max_LTV > MAX_LTV_HARD_CAP) return false;
+            // Per-asset precision: a 90%-cap listing drifting into (90%, 96%]
+            // is a breach even though it is under the absolute ceiling.
+            if (ct.max_ltv_cap != 0 && ct.max_LTV > ct.max_ltv_cap) return false;
         }
         return true;
     }

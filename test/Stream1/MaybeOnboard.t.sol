@@ -43,7 +43,7 @@ contract MaybeOnboardTest is Test {
         vm.prank(MOCK_DISCO);
         col.maybeOnboard(OSMO, _route(), 3e17, we);
         assertTrue(col.assetExists(OSMO));
-        (,,,,, uint64 windowEnd) = col.assets(OSMO);
+        (,,,,, uint64 windowEnd,) = col.assets(OSMO);
         assertEq(windowEnd, we);
     }
 
@@ -60,7 +60,7 @@ contract MaybeOnboardTest is Test {
         col.maybeOnboard(OSMO, _route(), 4e17, differentWe);
 
         // Original windowEnd should be untouched.
-        (,,,,, uint64 windowEnd) = col.assets(OSMO);
+        (,,,,, uint64 windowEnd,) = col.assets(OSMO);
         assertEq(windowEnd, we);
     }
 

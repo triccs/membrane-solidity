@@ -1045,9 +1045,9 @@ contract LtvDiscoTest is Test {
         // Pool sized above MIN_DISCO_LTV_SUPPLY (1,000 MBRN) so the supply-floor
         // gate does not fire; the ratio math below is scale-invariant.
         _seed(ALICE, ATOM, 4000e18);
-        // Pre-slash: rate = 4000/4000 = 1.0 → capped at MAX_LTV_HARD_CAP = 90%.
+        // Pre-slash: rate = 4000/4000 = 1.0 → saturated at NO_DELAY_LTV_HARD_CAP = 96% (per-asset cap binds in Collateral; owner 2026-09-19).
         uint256 ltv = disco.queryAverageLTV(ATOM);
-        assertEq(ltv, MembraneConstants.MAX_LTV_HARD_CAP);
+        assertEq(ltv, MembraneConstants.NO_DELAY_LTV_HARD_CAP);
 
         vm.prank(address(cdp));
         disco.queueAuction(ATOM, 2000e18);
@@ -1702,7 +1702,7 @@ contract LtvDiscoTest is Test {
         _seed(ALICE, ATOM, MembraneConstants.MIN_DISCO_LTV_SUPPLY);
         assertEq(
             disco.queryAverageLTV(ATOM),
-            MembraneConstants.MAX_LTV_HARD_CAP,
+            MembraneConstants.NO_DELAY_LTV_HARD_CAP,
             "pool at the floor is a real backer pool and IS trusted"
         );
     }
@@ -1727,7 +1727,7 @@ contract LtvDiscoTest is Test {
     function test_queryAverageLTV_perAsset_floor_raises_constant() public {
         // Above the constant (1,000) so the constant alone would trust it.
         _seed(ALICE, ATOM, 2000e18);
-        assertEq(disco.queryAverageLTV(ATOM), MembraneConstants.MAX_LTV_HARD_CAP);
+        assertEq(disco.queryAverageLTV(ATOM), MembraneConstants.NO_DELAY_LTV_HARD_CAP);
         // Raise the per-asset floor above the current pool → suppressed.
         vm.prank(OWNER);
         disco.setAssetLtvSupplyFloor(ATOM, 5000e18);

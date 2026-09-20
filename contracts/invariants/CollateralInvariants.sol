@@ -33,7 +33,11 @@ library CollateralInvariants {
     ///      looser than the cap `Collateral.currentMaxLTV` actually enforces.
     ///      Previously a local `99e16` literal, which left an LTV in (90%, 99%]
     ///      violating the real cap without tripping this invariant.
-    uint256 internal constant MAX_LTV_HARD_CAP = MembraneConstants.MAX_LTV_HARD_CAP; // 90%
+    ///      Owner-ruled 2026-09-19: the per-asset `max_ltv_cap` may exceed the
+    ///      90% default up to `NO_DELAY_LTV_HARD_CAP`, so the ABSOLUTE ceiling
+    ///      is the bound every asset must satisfy; the tighter per-asset cap is
+    ///      enforced by `Collateral.currentMaxLTV` itself.
+    uint256 internal constant MAX_LTV_HARD_CAP = MembraneConstants.NO_DELAY_LTV_HARD_CAP; // 96% absolute
 
     /// COST: expensive (≥5 SLOAD) | FAIL-MODE: revert
     function inv_max_ltv_bounded(Basket memory b, Config memory c) internal pure returns (bool) {

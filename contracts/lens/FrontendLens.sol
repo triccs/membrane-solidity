@@ -23,8 +23,10 @@ interface ICollateralViews {
             uint256 max_threshold_to_delay,
             address oracle_source,
             bool enabled,
-            uint64 onboarding_window_end
+            uint64 onboarding_window_end,
+            uint256 max_ltv_cap
         );
+    function noDelay(bytes32 asset) external view returns (bool);
     function currentMaxLTV(bytes32 asset) external view returns (uint256);
     function isAssetInOnboarding(bytes32 asset) external view returns (bool);
 }
@@ -213,6 +215,12 @@ contract FrontendLens {
         bool supplyCapRegistered; // whether a supply-cap row exists on the CDP
         uint256 supplyCap; // cap ceiling (0 when unregistered)
         uint256 currentSupply; // live deposited amount (0 when unregistered)
+        // Immutable LTV cap (owner-ruled 2026-09-19) and the delay class it
+        // derives: cap > 90% ⇒ NO liquidation-delay window. A position holds
+        // delayed OR no-delay collateral, never both. UIs gate the deposit
+        // picker on `noDelay` and show the cap as the listing's risk tier.
+        uint256 maxLtvCap;
+        bool noDelay;
     }
 
     /// @notice A live fee auction (exists == true on the Auction).
@@ -321,7 +329,10 @@ contract FrontendLens {
         p.token = cdp.assetToken(denom);
         p.currentMaxLTV = collateral.currentMaxLTV(denom);
 
-        (, uint256 tempLtv, uint256 maxThreshold,, bool enabled, uint64 windowEnd) = collateral.assets(denom);
+        (, uint256 tempLtv, uint256 maxThreshold,, bool enabled, uint64 windowEnd, uint256 cap) =
+            collateral.assets(denom);
+        p.maxLtvCap = cap;
+        p.noDelay = collateral.noDelay(denom);
         p.tempLtv = tempLtv;
         p.maxThresholdToDelay = maxThreshold;
         p.enabled = enabled;

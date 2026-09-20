@@ -1559,6 +1559,62 @@ contract CdpTest is Test {
         assertEq(cdp.positionCollateralValue(pid), 54e18, "collateral reduced to 90 ATOM @ 0.6");
     }
 
+    // -----------------------------------------------------------------
+    // Post-liquidation check: LTV MUST NOT INCREASE (owner-ruled 2026-09-17;
+    // replaces the full-solvency assert on the liquidate path only).
+    // Pre for all three: 100 ATOM @ 0.6 = 60 value, debt 50 ⇒ LTV 83.3% > 70%.
+    // -----------------------------------------------------------------
+
+    function _armLtvCase(uint256 repaid, uint256 remainingAtom) internal returns (uint256 pid) {
+        pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 50e18);
+        mockOracle.setPrice(ATOM, 6e17);
+        bytes32[] memory denoms = new bytes32[](1);
+        denoms[0] = ATOM;
+        uint256[] memory amts = new uint256[](1);
+        amts[0] = remainingAtom;
+        mEngine.armResult(pid, ALICE, repaid, false, denoms, amts);
+    }
+
+    /// PARTIAL PROGRESS COMMITS. Thin fill at a REALISTIC premium: repaid 5 CDT,
+    /// seized 8.58 ATOM (= 5 / 0.6 at par, +3% bidder premium). Post: debt 45 /
+    /// (91.42 × 0.6 = 54.852) = 82.0% — BETTER than 83.3% but still ABOVE the
+    /// 70% max LTV. The old full-solvency assert reverted this (45 > 54.852 × 0.7
+    /// = 38.4), turning partial progress into NO progress; now it lands.
+    function test_Liquidate_PartialProgress_StillAboveMaxLtv_Commits() public {
+        uint256 pid = _armLtvCase(5e18, 9142e16);
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+        assertEq(cdp.positionDebt(pid), 45e18, "repayment committed");
+        assertEq(cdp.positionCollateralValue(pid), 54852e15, "seizure committed (liquidator took a 3% premium)");
+        // Still past the line (the property the old assert refused): 45 > 54.852 × 0.7.
+        assertGt(uint256(45e18), uint256(54852e15) * 7 / 10, "precondition of the test's point: still above max LTV");
+    }
+
+    /// THE BARRIER STILL BITES. Attacker direction: a keeper / faulty engine
+    /// wants MORE collateral out per unit of debt repaid — i.e. a HIGHER LTV.
+    /// Repaid 5 but seized 20 ATOM: 45 / (80 × 0.6 = 48) = 93.75% > 83.3% ⇒ revert,
+    /// and nothing sticks.
+    function test_Liquidate_RaisingLtv_Reverts() public {
+        uint256 pid = _armLtvCase(5e18, 80e18);
+        vm.prank(LIQ);
+        vm.expectRevert(abi.encodeWithSelector(Cdp.LiquidationRaisedLtv.selector, pid));
+        cdp.liquidate(pid, ALICE);
+        assertEq(cdp.positionDebt(pid), 50e18, "rolled back");
+        assertEq(cdp.positionCollateralValue(pid), 60e18, "rolled back");
+    }
+
+    /// Boundary: an LTV left EXACTLY unchanged is allowed ("must not increase").
+    /// Repaid 5 (debt 45 = 90% of 50) and seized 10 ATOM (90 = 90% of 100).
+    function test_Liquidate_LtvUnchanged_Allowed() public {
+        uint256 pid = _armLtvCase(5e18, 90e18);
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+        assertEq(cdp.positionDebt(pid), 45e18);
+        assertEq(cdp.positionCollateralValue(pid), 54e18);
+    }
+
     /// T3 double-retire guard: a Step-1.5 venue recall that is ALSO included in
     /// the engine's partial `debtRepaid` must retire the recalled principal
     /// EXACTLY ONCE (in `applyVenueRecall`), not again in the partial settlement.

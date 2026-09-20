@@ -929,3 +929,136 @@ in the *what looks wrong → why intentional → source* shape.
   fake-market residual as an unknown finding — flag it only if the permissionless-wiring gate ships
   WITHOUT the `isValidMarket` check. → Source: ESA-R7; `docs/EXPIRY-SERIES-ADAPTER-DESIGN.md`;
   `specs/CAPITAL_LOSS_SURFACE.md` §ESA.
+
+## LTV-cap listings — no delay above the 90% default, no mixed-class positions (PORT-ONLY; owner ruling 2026-09-17, cap model 2026-09-19)
+
+**Owner ruling, verbatim (2026-09-17):** *"We should remove delays from stablecoin positions …
+remove the ability to add stablecoins to positions that have volatile assets so we can accurately
+skip the delay. Collateral will need to be labeled a stablecoin upon asset creation."* Supersedes,
+FOR STABLECOINS ONLY, the 2026-09-11 ruling that every asset carries `max_threshold_to_delay = 4e16`.
+
+**Owner ruling, verbatim (2026-09-19, supersedes the boolean label mechanism below):** *"make
+max_ltv_cap the parameter and drop the label & just make a UI note in our curator notes on the
+Board that setting this cap enables or disables delays."* On evolving an asset's risk parameter:
+list a NEW segment (same token, new cap) rather than changing the cap under open positions.
+
+- **What looks wrong:** `Collateral.AssetParams` grows a `uint256 max_ltv_cap` field
+  (`Collateral.sol:75`, trailing field, its own storage slot — replaced a `bool is_stablecoin`)
+  that no Rust `cAsset` (`membrane-core/packages/membrane/src/types.rs:432`) carries;
+  `Collateral._registerAsset`/`updateAsset` force `max_threshold_to_delay == 0` whenever the cap is
+  above the default (`_noDelay`/`_requireNoWindowIfNoDelay`, `Collateral.sol:344-351`);
+  `Collateral.currentMaxLTV` clamps the Disco-voted LTV to the ASSET's own cap instead of a single
+  global ceiling (`Collateral.sol:445-451`); `Cdp.deposit`'s single `collateral_assets.push` site
+  (`Cdp.sol:1454-1481`) gained a new external call, `collateral.requireSameCollateralClass(...)`
+  (`Cdp.sol:1471`), that can revert a deposit for a reason with no Rust counterpart
+  (`MixedDelayClassCollateral`); and `LiquidationEngine._step2_collateralAssess` folds a zero
+  `avgMaxThresholdToDelay` into the existing instant-mode flag
+  (`p.instantMode = _instantMode[key] || (address(v) != address(0) && p.avgMaxThresholdToDelay == 0)`,
+  `LiquidationEngine.sol:1358` — this line and its logic are UNCHANGED by the 2026-09-19 edit),
+  so a position nobody ever called `setInstantLiquidationMode` on can still liquidate with **no
+  delay window and no timer**. A parity or security auditor's first read of any of these pieces in
+  isolation is "undocumented divergence" or "missing precondition."
+- **Why it's intentional:** this is the SCI (stable/no-delay-collateral isolation) design, ruled
+  2026-09-17, pre-code-recorded at `specs/CAPITAL_LOSS_SURFACE.md` §SCI (SCI-A1/SCI-A2/SCI-A3)
+  before implementation, and RE-RULED 2026-09-19 to make the immutable per-asset LTV cap — not a
+  boolean label — the listing's single risk parameter, with the delay-window class and the
+  position's collateral CLASS both DERIVED from it. Rationale (owner's arithmetic, unchanged by the
+  09-19 edit): the 96% no-delay ceiling (`NO_DELAY_LTV_HARD_CAP`, `Constants.sol:32`) is ABOVE the
+  code-immutable default cap `MAX_LTV_HARD_CAP` = 90% (`Constants.sol:23`, now the delayed-class
+  boundary rather than an absolute ceiling) — at a 90% cap the 4%/8h window gives only
+  0.90 × 1.04 = 93.6% immediate threshold, but at a 96% cap the SAME window puts the
+  immediate-liquidation threshold at 0.96 × 1.04 = 99.84% LTV — a 0.16% keeper buffer — and a depeg
+  gives no time to wait for the window to expire; the delay exists to let a position recover from a
+  price wobble, and a listing whose cap is set that high either holds its value or it doesn't. The
+  pieces are one mechanism, not independent changes: (1) the cap is set ONLY on owner-gated
+  creation paths (constructor genesis list `Collateral.sol:191-199`, `addAssetAtInstantiate`
+  `Collateral.sol:208-212`) and is IMMUTABLE afterwards (`updateAsset` reverts `LtvCapImmutable`,
+  `Collateral.sol:312-313`; passing `0` means "leave unchanged") — no open position's liquidation
+  regime ever changes underneath it; the Disco-only autonomous `maybeOnboard` path hard-codes
+  `max_ltv_cap = 0` (`Collateral.sol:281-288`), i.e. the 90% default/delayed class, because it has
+  no owner/governance step — the owner's intended labeller for an autonomous listing's cap is an
+  LTVDisco vote at bootstrap (2026-09-19: *"it has to be an LTVDisco vote on bootstrap … if they
+  mess up the liquidation labeling it's on them"*), which is a FOLLOW-UP, **not built**; (2) the
+  zero window is enforced structurally, not just at register (`_requireNoWindowIfNoDelay` re-runs
+  on every `updateAsset`), so stored state can never contradict the derived class; (3) isolation
+  (`Cdp.sol:1471`) makes the zero window EXACT rather than a value-weighted blend — without it,
+  seeding a high-LTV no-delay position with a sliver of delayed collateral would buy back the exact
+  thin-buffer delay the ruling removes, and there is exactly one `push` site so the check covers
+  every position by induction over immutable caps (cap immutability + single-entry-point is what
+  makes the induction argument sound, not an assumption); (4) the zero-window derivation in
+  `LiquidationEngine` deliberately RIDES the existing PORT-ONLY instant-mode branch
+  (rulings 2026-08-12..14) instead of adding a new one — same threshold formula
+  (`threshold = avgMaxLtv`), same fee reference (`_step9_feeTransfer`'s `refLtv = avgMaxLtv`), same
+  solvent-side revert (`InstantModeNotLiquidatable`) — so **a no-delay-only position has no
+  liquidation delay** is not a new liquidation code path, just a new way to reach the existing
+  instant-mode path (covered by `test_LE_InstantMode_*` in `test/LiquidationEngine.t.sol` and, for
+  the zero-window entry, by `test/StableCollateralIsolation.t.sol`).
+- **Segments — how a listing evolves (owner-ruled 2026-09-19):** the cap is immutable per denom, so
+  an asset that needs a different cap is NOT updated in place — a NEW segment (same underlying
+  token, a new denom, the new cap) is listed, and the OLD segment's supply cap is zeroed so it stops
+  accepting new deposits; open positions keep the cap/class they were created under. **Unresolved
+  coordination:** this segment model (one token → potentially several denoms, one per distinct cap)
+  CONFLICTS with the in-flight branch `fix/asset-token-denom-injectivity`, whose direction is one
+  denom per token. Not reconciled as part of this change; the register should read the intended
+  invariant as "one denom per (token, cap)" until the two branches are coordinated.
+  Owner 2026-09-19, same day: segments do NOT share Disco backing, lender tranches or LiqQueue
+  depth — "it's different-parameter'd borrow risk, so it shouldn't really be shared" — so each
+  (token, cap) segment is a fully separate market on every denom-keyed axis, by design.
+- **Dust class-pinning — owner-ruled NOT protected against (2026-09-17):** *"Dust-depositing
+  seems unnecessary to protect against since any real position is started by adding collateral,
+  so a user will always have control over which type of position they are setting."*
+  `requireSameCollateralClass` only has something to compare against once a position holds ≥1
+  entry, and `Cdp.deposit` is permissionless per position, so a third party CAN pin the class of
+  an EMPTY pre-existing position (one the owner fully withdrew, or one a liquidation emptied)
+  with a dust deposit. A NEW position is created by the owner's own first deposit
+  (`deposit(0, …)`, atomic), so its class is always the owner's choice. Effect of the pin: the
+  owner's next cross-class deposit into that old position reverts
+  `MixedDelayClassCollateral`; no funds move and nothing becomes liquidatable. Recovery: open
+  a fresh position (or withdraw the dust). Do not re-flag without a capital-loss path.
+- **Recall-only lane (owner-ruled 2026-09-17, BOTH delay regimes):** `_step1_5_venueRecall`
+  mutates CDP/Debt state BEFORE `_step2_collateralAssess` classifies. When this call's recall
+  CURES the position (`totalRepaid > 0` and post-recall `currentLtv <= avgMaxLtv`) master
+  mishandled it both ways — instant lane: `TimerStarted` ⇒ `revert InstantModeNotLiquidatable` ⇒
+  the completed recall rolled back, identically on every retry; delayed lane: the recall committed
+  but the keeper was paid nothing and a delay timer was armed on a now-HEALTHY position. Rulings:
+  the recall COMMITS; *"the Keeper needs to get paid anytime CDP.liquidate is called by them"*;
+  *"we shouldn't arm the timer of a healthy position"*. Now (STEP 2.5, before SavedByDelay) the
+  engine sets `recallOnly`: the ordinary `_step9_feeTransfer` runs with `repayTarget = totalRepaid`,
+  `currentLtv` = the PRE-recall LTV, and fee reference = max LTV in both modes (a recall is never
+  delayed by the window); Steps 3–5 (collateral cascade) are skipped; a stale timer is CLEARED,
+  never armed; a normal settleable result is stashed (`debtRepaid` = the recall, so the CDP's
+  `rRepaid − _recalledDebtThisLiq` netting retires nothing twice); NO Disco
+  `lastLiquidationTimestampForAsset` stamp. Unchanged by design: a recall that leaves a delayed
+  position IN-BAND still arms the timer (timer-arming keeper pay is a separate gas-lane item —
+  owner: batch-arm off oracle prices); SavedByDelay with no recall stays unpaid (owner: "isn't
+  curing at risk assets so no pay"). A keeper is NEVER paid on a position that was solvent when they
+  called: the lane reverts `PositionNotLiquidatable` when the PRE-recall LTV is <= max LTV (which
+  also rolls the recall back — correct for a healthy position). The former residual (fee debit
+  tipping a just-cured position over the line ⇒ whole call reverted) is CLOSED: `Cdp.liquidate`'s
+  post-check is now "LTV must not increase" (owner-ruled 2026-09-17), not full solvency. This lane
+  is UNCHANGED by the 2026-09-19 cap-model edit.
+- **Disposition (owner-ruled 2026-09-17, cap model 2026-09-19):** intended PORT-ONLY (rule N4).
+  Parity audits MUST NOT flag `max_ltv_cap`, `requireSameCollateralClass`/`MixedDelayClassCollateral`,
+  or the `avgMaxThresholdToDelay == 0` instant-mode derivation as drift from `membrane-core` — there
+  is nothing to be in parity with. A no-delay-only position having no liquidation delay is BY DESIGN
+  per the ruling; do not re-flag it without new evidence of an actual capital-loss path. The dust
+  class-pinning residual above is likewise owner-ruled (2026-09-17).
+  **Launch set (owner-ruled 2026-09-17, "label all three launch assets as stablecoins"; cap values
+  owner-ruled 2026-09-19):** `script/DeployFullSystem.s.sol` ships `SUSDS_LTV_CAP` /
+  `SYRUPUSDC_LTV_CAP` / `SCRVUSD_LTV_CAP` all `96e16` (`script/DeployFullSystem.s.sol:269-271`) —
+  yield-bearing dollars list at the no-delay cap, so NO launch asset has the 4%/8h window and none
+  can share a position with WETH, which lists at `WETH_LTV_CAP = 90e16` (`:272`, delayed class /
+  default). Do not flag the missing window on the three yield-dollar assets as a regression of the
+  2026-09-11 "every asset 4e16" ruling.
+- **Citations / spec:** `contracts/Collateral.sol` (grep `max_ltv_cap`, `SCI-A1`);
+  `contracts/Cdp.sol` (grep `SCI-A2`); `contracts/LiquidationEngine.sol` (grep `SCI-A3`);
+  `contracts/lens/FrontendLens.sol` (`ICollateralViews.assets` 7-tuple trailing `uint256
+  max_ltv_cap`, new `noDelay(bytes32)`; `CollateralParams.maxLtvCap`/`.noDelay`,
+  `FrontendLens.sol:222-223`); `script/DeployFullSystem.s.sol` `_onboardLaunchAsset`
+  (`:1025-1049`), `_assertLtvCap` (`:1054-1064`); `test/StableCollateralIsolation.t.sol`;
+  `specs/CAPITAL_LOSS_SURFACE.md` §SCI; SPEC_MAP rows `COL.port.inv_ltv_cap_immutable`,
+  `COL.port.inv_no_delay_iff_cap_above_default`, `COL.port.inv_autonomous_default_cap`,
+  `COL.port.inv_current_max_ltv_clamped_to_asset_cap`,
+  `CDPP.port.inv_position_single_collateral_class`, `LEP.port.inv_zero_window_is_instant_mode`;
+  verbose specs `04-infrastructure.md` §3.2/§3.3/§3.4/§3.5/§3.5b, `01-credit-core.md` §2.A.1, §1.3
+  (`_instantMode`), §6 Step 2.
