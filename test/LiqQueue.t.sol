@@ -940,6 +940,105 @@ contract LiqQueueTest is Test {
         assertEq(unwound.nb, 0, "bid popped");
     }
 
+    /// @dev D13 x D15, TWO-SIDED (N10). The sibling test above covers the D13
+    ///      guard (`contracts/LiqQueue.sol:1311`, `if (s.productSnapshot != 0)
+    ///      continue;`) for a PARTIAL draw only. Under D15 the far more
+    ///      dangerous shape is a FULLY DRAINED, UN-FOLDED tier, and nothing
+    ///      covered it:
+    ///
+    ///        - `_recordDraw` zeroes `totalBidAmount` and `liveBids` EAGERLY on
+    ///          a full drain (`:2504`), but the P/S indexes are NOT written —
+    ///          they stay in `cumCdt`/`cumColl` as pending until the next
+    ///          bidder action folds them (`_foldPending`, `:2374`).
+    ///        - So between the liquidation and the next bidder tx the tier
+    ///          reads as EMPTY (`liveBids == 0`) while its stored
+    ///          `productSnapshot` is still the drawn-down value from the
+    ///          previous fold, and `cumCdt > setCdt`.
+    ///        - `updateQueue`'s grow loop tests `s.productSnapshot != 0` on
+    ///          exactly that STORED value. Clobbering it to `1e18` there does
+    ///          not just misreport a view: `_slotView` STEP 1 computes the
+    ///          drained epoch's closing sum as
+    ///          `S += mulDiv(pendColl, s.productSnapshot, pre)` and the fold
+    ///          writes it to `epochScaleSum[(closing epoch, scale)]` — which is
+    ///          THE number a cross-epoch bidder's claim is reconstructed from.
+    ///          Inflating P from 7e17 to 1e18 inflates that sum by 10/7, so the
+    ///          drained bidder claims ~2.857e18 of collateral out of an escrow
+    ///          that only ever received 2e18.
+    ///
+    ///      Direction (N10): the attacker is a bidder who wants the drained
+    ///      epoch's closing sum HIGHER than the collateral the tier actually
+    ///      took in; the exact-amount claim assertion at the end is what pins
+    ///      it, and the tier is only resizable by the owner (GOV).
+    function test_UpdateQueue_RegrowSkipsFullyDrainedUnfoldedTier() public {
+        _addQueue(); // maxPremium = 5
+
+        vm.prank(ALICE);
+        uint256 aliceId = q.submitBid(ATOM, 5, 1_000_000, address(0));
+
+        // [1] PARTIAL draw, then FOLD it — this is what puts a DRAWN-DOWN value
+        //     into the tier's stored `productSnapshot` (a virgin 1e18 would make
+        //     the clobber a no-op and the test vacuous).
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 300_000, 1e18, address(0));
+        uint256[] memory one = new uint256[](1);
+        one[0] = aliceId;
+        vm.prank(ALICE);
+        uint256 claimedPartial = q.claimLiquidations(ATOM, one); // folds the tier
+        assertEq(claimedPartial, 1e18, "partial draw's collateral paid in full");
+
+        SlotSnap memory drawn = _slotSnap(ATOM, 5);
+        assertLt(drawn.prod, 1e18, "vacuity guard: stored productSnapshot is drawn down, not virgin");
+        assertEq(drawn.total, 700_000, "tier holds the drawn-down principal");
+        uint256 epoch0 = drawn.epoch;
+
+        // [2] FULL drain of the tier — and NOTHING folds it afterwards.
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 700_000, 2e18, address(0));
+
+        SlotSnap memory drained = _slotSnap(ATOM, 5);
+        assertEq(drained.total, 0, "tier fully consumed");
+        assertEq(q.liveBidCount(ATOM, 5), 0, "D15: _recordDraw retired the live set eagerly");
+        assertEq(drained.nb, 1, "the dead old-epoch record is still in bids[]");
+
+        // [3] The owner resize that used to clobber it: shrink below the tier,
+        //     then grow back PAST the original window so BOTH arms of the guard
+        //     run (tier 5 drained-but-not-virgin, tiers 6-9 genuinely virgin).
+        vm.startPrank(OWNER);
+        q.updateQueue(ATOM, true, 3, false, 0);
+        q.updateQueue(ATOM, true, 9, false, 0);
+        vm.stopPrank();
+        for (uint256 vp = 6; vp <= 9; ++vp) {
+            (, uint256 virginP,,,,,) = q.getSlot(ATOM, vp);
+            assertEq(virginP, 1e18, "a genuinely virgin tier is still initialised by the grow");
+        }
+
+        // [4] The next bidder folds the tier. The epoch must advance by EXACTLY
+        //     one — the single deferred full drain, no more and no less.
+        vm.prank(BOB);
+        uint256 bobId = q.submitBid(ATOM, 5, 400_000, address(0));
+        SlotSnap memory folded = _slotSnap(ATOM, 5);
+        assertEq(folded.epoch, epoch0 + 1, "exactly one epoch bump for the one deferred drain");
+
+        // [5] THE PROPERTY. The original bidder is cross-epoch now; their claim
+        //     is reconstructed from the closing sum the fold wrote. It must pay
+        //     the full pre-drain collateral of that drain — 2e18 — and no more
+        //     than the escrow ever received. With the D13 guard removed the
+        //     clobbered product inflates that sum and this claim over-draws.
+        vm.prank(ALICE);
+        uint256 claimedDrain = q.claimLiquidations(ATOM, one);
+        assertApproxEqAbs(claimedDrain, 2e18, 2, "drained bidder paid the full pre-drain collateral");
+        assertLe(claimedDrain, 2e18, "and never more than the escrow received");
+
+        // [6] The NEW bidder is untouched by any of it.
+        assertEq(q.liveBidCount(ATOM, 5), 1, "only the new bid is live");
+        SlotSnap memory endSnap = _slotSnap(ATOM, 5);
+        assertEq(endSnap.total, 400_000, "tier holds exactly the new bid");
+        assertEq(endSnap.nb, 1, "the claimed dead record was swap-popped");
+        vm.prank(BOB);
+        uint256 bobOut = q.retractBid(ATOM, bobId, 0);
+        assertEq(bobOut, 400_000, "the new bidder can still exit for their whole principal");
+    }
+
     // -----------------------------------------------------------------
     // submitBid
     // -----------------------------------------------------------------
