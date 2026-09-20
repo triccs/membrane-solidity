@@ -1,5 +1,17 @@
 # P5 / G4 — the two-transaction keeper flow on the delay path
 
+> **HISTORICAL — G4a / G4b WERE NOT MERGED (ruling B7, still OPEN).** The
+> arm-only entrypoints, the armer fee share and the batch memo this file
+> describes are NOT in the tree, and the memo half of it cannot be built at all
+> as written: it is founded on the D4-narrow price memo, which was REJECTED
+> (ruling B5, 2026-09-20). Read every present-tense sentence below as the past
+> tense of the `proposal/liquidation-gas-behavioral` branch, and every
+> `Cdp.sol` / `LiquidationEngine.sol` line citation as a coordinate in that
+> branch, not in this one. Before G4 can land, its capital-loss row
+> (`armer_fee_share` at 10_000 starving the closer) must be written first, per
+> the row-before-handler rule — see `specs/CAPITAL_LOSS_SURFACE.md` §GB,
+> "NOT MERGED — G4a / G4b".
+
 Branch `proposal/liquidation-gas-behavioral` (isolated PROPOSAL lane — behaviour
 changes are allowed here as proposals for the owner, never merged silently).
 Baseline for every number below: `gas-audit/results/membrane-isolate-P4-D4n.json`.

@@ -4,8 +4,9 @@ pragma solidity ^0.8.24;
 // =====================================================================
 // LiqQueueEagerReference — TEST-ONLY EQUIVALENCE ORACLE for PROPOSAL D15.
 //
-// A VERBATIM copy of `contracts/LiqQueue.sol` as it stood at the tip of the
-// P2 batch (commit `9430bae6`), i.e. the EAGER settlement path: every
+// A VERBATIM copy of `contracts/LiqQueue.sol` as it stood on MASTER at
+// `eb8aa18f` — the merge-base of this branch, and the last commit before
+// PROPOSAL D15 — i.e. the EAGER settlement path: every
 // `liquidate` folds each touched tier's Liquity product/sum indexes on the
 // spot and a full drain loops over every bid in the tier.
 //
@@ -14,6 +15,13 @@ pragma solidity ^0.8.24;
 // assert they agree. NOTHING in `contracts/` imports it and it is never
 // deployed. Do not "fix" it: any edit that is not a mechanical re-sync with
 // the pre-D15 file destroys the oracle.
+//
+// PROVENANCE CORRECTED 2026-09-20: the header used to cite commit `9430bae6`,
+// "the tip of the P2 batch". That commit is NOT an ancestor of master
+// (`git merge-base --is-ancestor 9430bae6 master` fails), so the citation was
+// unresolvable for anyone re-syncing the oracle. The body is unchanged and
+// still byte-identical to master's pre-D15 `contracts/LiqQueue.sol` modulo the
+// mechanical renames below; only the commit it names is fixed.
 //
 // Mechanical differences from the original, and ONLY these:
 //   - relative imports re-pointed one directory up;

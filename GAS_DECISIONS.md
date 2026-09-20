@@ -293,7 +293,7 @@ All gas numbers: `forge test --isolate`, cold transaction, net of refunds, S2 st
 | branch | base | contents | state |
 |---|---|---|---|
 | `feat/liquidation-gas-neutral` | master 3203e8f5 | R1 masks, N1 transient guards, C4/C6, N3 packing, tooling, `updateQueue` fix on its own branch | behaviour-neutral, refuted, ready to merge; **929,960 → 759,286** |
-| `proposal/liquidation-gas-behavioral` | on top of neutral | D1, D2, D3, D10, D14 (P1), D4 + D4-narrow, D15 (+4 fixup batches), G4a, G4b (+fix), N4, S8 lifecycle scenarios, all docs | each commit independently revertible; **→ 568,640** with D4 in (≈ 570,400 without) |
+| `proposal/liquidation-gas-behavioral` | on top of neutral | D1, D2, D3, D10, D14 (P1), D4 + D4-narrow, D15 (+4 fixup batches), G4a, G4b (+fix), N4, S8 lifecycle scenarios, all docs | each commit independently revertible; **→ 568,640** with D4 in (≈ 570,400 without). **STALE FOR THE MERGED TREE — 2026-09-20 (N2).** `568,640` was measured on THIS BRANCH, whose contents include D4 **and** G4b. The tree that actually merged (`cecba03f`) has **D4/D4-narrow REJECTED (ruling B5)** and **G4a/G4b NOT MERGED (ruling B7)**, and grafts what is left onto master's post-N12 / stable-collateral shape, which the branch never measured against. Its per-liquidation cost is therefore **UNMEASURED**: do not quote 568,640 (or 570,400, or the `+ G4b at share 0` rung in §E) as the merged tree's number. Re-measuring needs the full documented recipe in `gas-audit/PROVENANCE-membrane.md` §Runbook — `rm -f snapshots/membrane.json`, the `ATTR_SUFFIX=… forge test --match-path 'test/gas-audit/*' --skip CuratorAprRate.t.sol --isolate` run, then `cp snapshots/membrane.json gas-audit/results/…` — where the `rm` is explicitly "NOT optional"; that is three commands, so it was deliberately NOT run as part of the doc-residue pass that added this note. |
 | `fix/caller-fee-euler-exact-from-max-ltv` | master | 15 commits: the fee rulings (1–6) and the fee-on-actual-repaid rework (7–15) | ready pending rulings B1–B4; engine 23,356 B |
 
 ## B. Rulings needed before ANY merge
@@ -341,4 +341,16 @@ S2 steady band-breach partial (cold, net of refunds)
   + G4b at share 0                571,318   (+918, via-IR)
   + N4                            568,640
 Morpho Blue, same shape           107,433   (116,528 with the real IRM)
+
+MERGED TREE (cecba03f)            UNMEASURED
 ```
+
+**The ladder above is the PROPOSAL BRANCH, not the merged tree (note added
+2026-09-20, N2).** Two of its rungs are not in `master` after the merge:
+`D4` was REJECTED (ruling B5) and `G4b at share 0` was NOT MERGED (ruling B7).
+The merged tree also sits on master's post-N12 engine (Cdp-only 3-arg entry),
+the STEP 2.5 recall-only lane and the stable-collateral model, none of which
+this ladder was measured against — so the merged number is NOT `568,640`
+minus a rung, and it is not reconstructible by arithmetic from this table.
+It has to be re-measured with the `gas-audit/PROVENANCE-membrane.md` runbook
+before any figure here is quoted for the merged tree.

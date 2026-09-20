@@ -124,8 +124,15 @@ LiqQueue.liquidate(asset, maxAmount, sentAmount):   [ONE walk, ascending premium
                     same collateral-per-CDT rate every escrowed bid receives.
       native  leg : _drainSlot / _partialDraw with nColl  (UNCHANGED Liquity P/S)
     then: burn ALL consumed CDT (escrowed + drawn) -> amountReceived -> the
-          engine's totalRepaid -> _lastResult.debtRepaid -> Cdp LIFO drain
+          engine's totalRepaid -> _lrDebtRepaid -> Cdp LIFO drain
           (`Cdp._applyPartialLiquidation`, contracts/Cdp.sol:2221-2240).
+          [PROPOSAL D3, merged 2026-09-20: this memo used to name
+           `_lastResult.debtRepaid`. That STORAGE struct is gone; the handoff is
+           the TRANSIENT `_lr*` scalars, read back through the same
+           `lastLiquidationResult()` view. Same value, same instant — but it
+           survives only for the transaction that wrote it, so anything reading
+           it in a LATER transaction (e.g. a test under `forge test --isolate`)
+           now reads zeros.]
 
 Transmuter.drawForLiquidation(user, asset, junior, c):   THE LEDGER MOVES TOO
     vtBurn = ceil(c * vault_token_supply / total_staked)   (CEIL: pro-protocol)

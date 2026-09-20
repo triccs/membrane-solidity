@@ -1,5 +1,16 @@
 # P4 — D4-narrow: the per-liquidation oracle memo, narrowed to what is safe
 
+> **HISTORICAL — D4 AND D4-NARROW WERE REJECTED (owner ruling B5, 2026-09-20).**
+> Nothing in this file is in the tree. No price memo is merged in any form:
+> `_liqMemoGate`, `_memoRead`, `_memoWrite`, `_PX_MEMO_BASE` and `_liqMemoSeq`
+> do not exist in `contracts/Cdp.sol`, so EVERY `Cdp.sol:NNNN` citation below is
+> DANGLING and resolves to unrelated code — read them as coordinates in the
+> rejected branch (`proposal/liquidation-gas-behavioral`), never as a map of the
+> current file. Every price read on the liquidation path goes to the live
+> oracle, exactly as master has it. Kept as the record of WHY it was rejected
+> (see `specs/CAPITAL_LOSS_SURFACE.md` §GB, "REJECTED — no row because there is
+> no code"); do not re-propose a price memo without a new owner ruling.
+
 Branch `proposal/liquidation-gas-behavioral`. This REPLACES PROPOSAL D4
 (`c7e7f6d8`), which the P2 refuter rejected. `c7e7f6d8` is NOT reverted — the
 narrowing is built on top of it.
