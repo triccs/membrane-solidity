@@ -139,10 +139,7 @@ contract LiqQueueHandler is Test {
     ///      (`test_UpdateQueue_GrowAfterShrink_DoesNotClobberLiveTier`).
     function resizeQueue(uint256 maxPremiumSeed) external {
         uint256 curMax = q.getQueue(ATOM).maxPremium;
-        // SHRINK-ONLY on this branch: growing back over a shrunk, partially drawn tier hits the
-        // pre-existing updateQueue re-init defect (fixed on fix/liqqueue-updatequeue-grow-reinit,
-        // pending the owner's ruling). The grow direction ships with that fix.
-        uint256 newMax = bound(maxPremiumSeed, q.MIN_PREMIUM(), curMax);
+        uint256 newMax = bound(maxPremiumSeed, q.MIN_PREMIUM(), q.MAX_PREMIUM());
         vm.prank(owner);
         try q.updateQueue(ATOM, true, newMax, false, 0) {
             if (newMax < curMax) ++shrinks;
@@ -429,6 +426,14 @@ contract LiqQueueInvariantsTest is Test {
         // ... then GROW back over it. This is the exact ordering the
         // grow-after-shrink class detector needs: the re-init loop walks
         // tiers 4..9 and must touch ONLY the genuinely virgin ones.
+        handler.resizeQueue(9);
+        assertEq(handler.grows(), 1, "resizeQueue must land a GROW after the shrink");
+        assertEq(q.getQueue(ATOM).maxPremium, 9, "window grown back to 9");
+        (, uint256 prod5After,,,,,) = q.getSlot(ATOM, 5);
+        assertEq(prod5After, prod5, "the regrow must not re-init the LIVE tier 5");
+        (, uint256 prod9,,,,,) = q.getSlot(ATOM, 9);
+        assertEq(prod9, 1e18, "the genuinely VIRGIN tier 9 was initialised by the grow");
+
         handler.retractFull(2);
         assertEq(handler.fullRetracts(), 1, "retractFull must land");
         (activeMask,) = q.tierMasks(ATOM);

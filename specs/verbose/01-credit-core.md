@@ -1318,6 +1318,26 @@ already create-once per asset (`DuplicateQueue`, `:682`); initialises
 newly-exposed slots so `productSnapshot > 0`. Mutates
 `q.maxPremium` and `q.bidThreshold` per setter flags.
 
+VIRGIN-TIER GUARD. On a GROW the initialisation loop walks
+`(oldMax, newMax]` but writes only tiers whose `productSnapshot == 0`.
+A tier in that range is not necessarily new: `updateQueue` never
+touches the slot arrays, so a prior SHRINK leaves the tiers above the
+window holding their `bids[]`, their `totalBidAmount` and their
+drawn-down `productSnapshot`, and a later grow walks back over them.
+Re-initialising `P` to `DECIMAL_FRACTIONAL` on such a tier while its
+bids keep an older `b.productSnapshot` makes `_calculateRemainingBid`
+(`mulDiv(b.amount, s.P, b.P)`) materialise MORE principal than the tier
+escrows, breaking `Σ live bids ≤ s.totalBidAmount`
+(V-LQ-20; Foundry `invariant_total_bid_amount_matches_active_sum`) and
+letting a bidder retract more CDT than the tier holds. `P == 0` is the
+exact virginity test: no write site can leave a live tier at zero —
+`addQueue` and this loop set `DECIMAL_FRACTIONAL`, `_drainSlot` RESETS
+to `DECIMAL_FRACTIONAL`, and `_partialDraw` clamps a scale-bumped
+product at 1 rather than flooring to 0. `liqPremium` and `lastTotal`
+are left alone on a live tier for the same reason; both are unread
+port-parity fields and `liqPremium` is a pure function of `p`, so
+skipping them is value-identical.
+
 #### 2.D.3 `submitBid(bytes32 bidFor, uint256 liqPremium_, uint256 bidAmount, address bidOwner) → bidId`
 
 (LiqQueue.sol:411-478.) `nonReentrant`. Preconditions:
@@ -2867,6 +2887,7 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-LQ-13 | `claimLiquidations(bidIds)` reverts if `bidIds` is not strictly increasing | `claimLiquidations` | trivial |
 | V-LQ-14 | For every active bid b after any liquidate, `_calculateRemainingBid(b, s).remaining + b.pendingLiquidatedCollateral + _calculateLiquidatedCollateral(...).liquidated` is bounded by the pre-liquidate sum (pro-rata floor rounding is pro-protocol) | `_drainSlot`, `_partialDraw`, `_calculateRemainingBid`, `_calculateLiquidatedCollateral` | arithmetic |
 | V-LQ-19 | `_partialDraw` bumps `s.currentScale` and re-scales the product by `SCALE_FACTOR (1e9)` iff the post-draw product would have truncated below `SCALE_FACTOR` (Rust bid.rs:672-680) | `_partialDraw` | arithmetic |
+| V-LQ-26 | `updateQueue`'s grow loop initialises a tier in `(oldMax, newMax]` IFF that tier is virgin (`s.productSnapshot == 0`); a tier left occupied + drawn above a previously shrunk window keeps its `productSnapshot`, so `Σ live bids ≤ s.totalBidAmount` survives a shrink→grow round-trip | `updateQueue` | structural |
 | V-LQ-20 | `_calculateRemainingBid` returns 0 when `epoch_diff > 0` or `scale_diff >= 2`; same-scale branch returns `b.amount * P_now / P_snap`; `scale_diff == 1` divides that by `SCALE_FACTOR` (Rust bid.rs:862-913) | `_calculateRemainingBid` | arithmetic |
 | V-LQ-21 | `_calculateLiquidatedCollateral` returns 0 when `epochScaleSum[(asset, premium, bid.epoch, bid.scale)] == 0` or `< bid.sumSnapshot` (Rust bid.rs:794-796) | `_calculateLiquidatedCollateral` | trivial |
 | V-LQ-22 | Over any (submitBid → liquidate) iteration regime, the aggregate recovered collateral satisfies `0 < (totalLiquidated - totalClaimed) × 1e18 / totalLiquidated < 1e13` (drift under 0.001%), where `totalClaimed = Σ pendingCollateral(asset, bidId) + claimableCollateral[asset][bidder]`. Mirrors Rust `product_stress_tests.rs:259-266` TOLERANCE = 0.00001. | composite: `_partialDraw`, `_drainSlot`, `_calculateLiquidatedCollateral`, `_calculateRemainingBid` | arithmetic (stress) |

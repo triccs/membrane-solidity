@@ -108,6 +108,24 @@ contract LiqQueueTest is Test {
     // mask-gated walks to the behaviour they had before the index existed.
     // -----------------------------------------------------------------
 
+    /// @dev A whole `getSlot` read in one memory value. `getSlot` returns
+    ///      seven words; unpacking two of them into locals in the same
+    ///      function blows the via_ir stack, so tests that need a
+    ///      before/after comparison snapshot through this helper.
+    struct SlotSnap {
+        uint256 total;
+        uint256 prod;
+        uint256 sum;
+        uint256 epoch;
+        uint256 scale;
+        uint256 nb;
+        uint256 nw;
+    }
+
+    function _slotSnap(bytes32 asset, uint256 p) internal view returns (SlotSnap memory sn) {
+        (sn.total, sn.prod, sn.sum, sn.epoch, sn.scale, sn.nb, sn.nw) = q.getSlot(asset, p);
+    }
+
     /// @dev The mask's ACTIVE predicate, evaluated from public views.
     function _expectActiveBit(bytes32 asset, uint256 p) internal view returns (uint256) {
         (uint256 total,,,,, uint256 nb,) = q.getSlot(asset, p);
@@ -800,6 +818,89 @@ contract LiqQueueTest is Test {
         q.updateQueue(ATOM, true, 3, false, 0);
         LiqQueue.Queue memory got = q.getQueue(ATOM);
         assertEq(got.maxPremium, 3);
+    }
+
+    /// @dev BUG-FIX INSTANCE REGRESSION (N1) — grow-after-shrink must not
+    ///      clobber a LIVE tier.
+    ///
+    ///      `updateQueue`'s grow loop used to re-initialise EVERY tier in
+    ///      `(oldMax, newMax]` unconditionally, on the assumption that a
+    ///      newly-exposed tier is virgin. It is not virgin after a SHRINK:
+    ///      `updateQueue` never touches the slot arrays, so a tier above a
+    ///      shrunk window keeps its `bids[]`, its `totalBidAmount` AND its
+    ///      drawn-down `productSnapshot`. Re-growing over it reset `P` to
+    ///      1.0 while the bids kept their older `b.productSnapshot`, so
+    ///      `_calculateRemainingBid` (`mulDiv(b.amount, s.P, b.P)`)
+    ///      materialised MORE principal than the tier actually holds:
+    ///      Σ live > `totalBidAmount`. That is
+    ///      `invariant_total_bid_amount_matches_active_sum` broken, and it
+    ///      lets a bidder retract more CDT than their tier escrows (here,
+    ///      the last bid in the tier, it underflow-BRICKS the retract at
+    ///      `s.totalBidAmount -= retracted`).
+    function test_UpdateQueue_GrowAfterShrink_DoesNotClobberLiveTier() public {
+        _addQueue(); // maxPremium = 5
+
+        vm.prank(ALICE);
+        uint256 bidId = q.submitBid(ATOM, 5, 1_000_000, address(0));
+
+        // Draw tier 5 down by 3 CDT. `_partialDraw` is O(1): it moves the
+        // slot's P/S and `totalBidAmount` and leaves `bids[]` alone.
+        vm.prank(POSITIONS);
+        q.liquidate(ATOM, 3, 1e18, address(0));
+
+        SlotSnap memory before = _slotSnap(ATOM, 5);
+        assertEq(before.total, 999_997, "partial draw debited the tier");
+        assertLt(before.prod, 1e18, "partial draw moved productSnapshot below 1.0");
+        assertEq(before.nb, 1, "the bid is still in the tier");
+        (uint256 maskBefore,) = q.tierMasks(ATOM);
+        uint256 supplyBefore = q.escrowedBidSupply(ATOM);
+        assertLe(q.getActiveBidLive(ATOM, 5, 0), before.total, "pre-condition: live principal fits the tier");
+
+        // SHRINK below tier 5, then GROW back over it.
+        vm.startPrank(OWNER);
+        q.updateQueue(ATOM, true, 3, false, 0);
+        // Grow PAST the original window (5 -> 9) so BOTH arms of the guard run: tiers 4-5 are
+        // live/initialised and must be left alone, tiers 6-9 are virgin and must be initialised.
+        q.updateQueue(ATOM, true, 9, false, 0);
+        for (uint256 vp = 6; vp <= 9; ++vp) {
+            (, uint256 virginP,,,,,) = q.getSlot(ATOM, vp);
+            assertEq(virginP, 1e18, "a genuinely virgin tier is initialised by the grow");
+        }
+        vm.stopPrank();
+
+        // (a) the live tier's snapshots survive the regrow untouched.
+        SlotSnap memory afterSnap = _slotSnap(ATOM, 5);
+        assertEq(afterSnap.prod, before.prod, "grow must NOT re-init a live tier's productSnapshot");
+        assertEq(afterSnap.sum, before.sum, "sumSnapshot untouched by the regrow");
+        assertEq(afterSnap.epoch, before.epoch, "currentEpoch untouched by the regrow");
+        assertEq(afterSnap.scale, before.scale, "currentScale untouched by the regrow");
+        assertEq(afterSnap.total, before.total, "totalBidAmount untouched by the regrow");
+        assertEq(afterSnap.nb, before.nb, "bids[] untouched by the regrow");
+
+        // (b) Σ materialised live principals still fits the tier — this is
+        //     exactly `invariant_total_bid_amount_matches_active_sum`.
+        uint256 sumLive;
+        for (uint256 i = 0; i < afterSnap.nb; ++i) {
+            sumLive += q.getActiveBidLive(ATOM, 5, i);
+        }
+        assertGe(afterSnap.total, sumLive, "sum of live bid principals exceeds the tier's totalBidAmount");
+        assertLe(afterSnap.total - sumLive, afterSnap.nb, "floor-residue gap bounded by the bid count");
+
+        // (c) the occupancy index + supply views are unchanged by the
+        //     shrink/grow round-trip.
+        (uint256 maskAfter,) = q.tierMasks(ATOM);
+        assertEq(maskAfter, maskBefore, "tier bit changed by the resize round-trip");
+        assertEq(q.escrowedBidSupply(ATOM), supplyBefore, "escrowed supply changed by the resize round-trip");
+
+        // And the bidder can still get out for exactly what the tier holds.
+        // Under the defect this reverts with an arithmetic underflow
+        // (`s.totalBidAmount -= retracted` => 999_997 - 1_000_000).
+        vm.prank(ALICE);
+        uint256 got = q.retractBid(ATOM, bidId, 0);
+        assertEq(got, 999_997, "full retract returns the drawn-down principal, no more");
+        SlotSnap memory unwound = _slotSnap(ATOM, 5);
+        assertEq(unwound.total, 0, "tier fully unwound");
+        assertEq(unwound.nb, 0, "bid popped");
     }
 
     // -----------------------------------------------------------------
