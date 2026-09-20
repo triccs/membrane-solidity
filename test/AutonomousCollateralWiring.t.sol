@@ -396,6 +396,97 @@ contract AutonomousCollateralWiringTest is Test {
     }
 
     // =================================================================
+    // Test 1b — THE POINT OF DEFAULT-ON CUSTODY (owner ruling 2026-09-18):
+    //           an autonomously-onboarded asset is CUSTODIED with no owner
+    //           call, because no owner exists any more.
+    // =================================================================
+
+    /// @notice PINS: `Cdp.isCustodiedDenom(newDenom)` is true after a REAL
+    ///         post-renounce `LtvDisco._bootstrapAsset`, with zero owner
+    ///         involvement — `cdp.owner() == address(0)` for the whole test.
+    ///         There is NO exemption lever to check the other side of: the
+    ///         owner ruled exemptions unnecessary (2026-09-18), so
+    ///         `isCustodiedDenom` is the single conjunct
+    ///         `assetToken[denom] != address(0)` and custody has zero config
+    ///         surface.
+    /// @dev    THE DEFECT THIS CLOSES: `isCustodiedDenom` used to be a written
+    ///         mapping whose only writer was `Cdp.setCustodiedDenom`
+    ///         (`onlyOwner`, and NOT a timelocked config field). After
+    ///         `renounceOwnership` there was therefore no path — owner or
+    ///         governance — that could ever custody this asset. "All collateral
+    ///         custodied" was true for the launch set and false forever after.
+    ///
+    ///         The mechanism is STEP BA-7 (`contracts/LtvDisco.sol:3141-3162`):
+    ///         the bootstrap calls `ICdpSelfWire(cdp).setAssetToken(asset,
+    ///         token)`, and `assetToken[denom] != address(0)` is a conjunct of
+    ///         the derived predicate. The wire IS the activation.
+    ///
+    ///         REGRESSION IF: custody returns to an opt-in registry, or the
+    ///         `assetToken` conjunct is dropped from `isCustodiedDenom` (which
+    ///         would ALSO reintroduce the state the deleted
+    ///         `CustodyConfigInvalid` guarded — see
+    ///         `test_DefaultOn_UnwiredDenomIsNotCustodied`).
+    function test_AutonomousBootstrap_AssetIsCustodiedWithNoOwnerCall() public {
+        assertEq(cdp.owner(), address(0), "no owner exists to register anything");
+
+        // BA-7 wired the ERC20, and that alone makes the denom custodied.
+        assertEq(address(cdp.assetToken(newDenom)), address(newAsset), "BA-7 wired the token");
+        assertTrue(cdp.isCustodiedDenom(newDenom), "autonomous asset is custodied by default");
+
+        // NEGATIVE CONTROL: the predicate is not "always true". A denom BA-7
+        // never touched has no wired ERC20 and is therefore not custodied.
+        assertFalse(cdp.isCustodiedDenom(bytes32("UNSEEN")), "unwired denom is not custodied");
+    }
+
+    /// @notice PINS the REMEDIATION (custody-unmintable) fallback: this fixture
+    ///         wires NO clone source — no `setUsdcCustodyImpl`, no
+    ///         `Collateral.wireCustody` — yet deposits still work and simply
+    ///         stay POOLED.
+    /// @dev    Default-on custody made `_reconcileCustody`'s promote branch
+    ///         reachable for every wired denom. Without the `_custodyMintable()`
+    ///         gate, `_mintOrRecycleClone` would revert `CustodyImplUnset` and
+    ///         BRICK deposit / withdraw / close here — a hard revert on the
+    ///         capital path caused by the ABSENCE of config. Falling back to
+    ///         pooled lands in the sub-floor pooled state, which is already
+    ///         specified, tested, freezable and auctionable.
+    ///
+    ///         Production cannot reach this branch: `_assertConformance` makes
+    ///         an unset `cdp.usdcCustodyImpl()` deploy-fatal
+    ///         (`script/DeployFullSystem.s.sol`).
+    ///
+    ///         REGRESSION IF: the gate is removed. Then this test reverts with
+    ///         `Cdp.CustodyImplUnset`, and so does every other fixture that
+    ///         wires an `assetToken` without a custody impl.
+    function test_DefaultOnCustody_NoCloneSource_StaysPooledInsteadOfReverting() public {
+        assertEq(cdp.usdcCustodyImpl(), address(0), "fixture wires no clone implementation");
+        assertTrue(cdp.isCustodiedDenom(newDenom), "the denom still WANTS custody");
+
+        vm.prank(ALICE);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(newDenom, 100e18));
+
+        assertEq(cdp.usdcCustodyOf(pid), address(0), "no clone could be minted");
+        assertEq(newAsset.balanceOf(address(cdp)), 100e18, "collateral stayed in the shared pool");
+
+        // And the position is still fully operable in the pooled state.
+        //
+        // AUTONOMOUS_COLLATERAL.md 2 locks CDP withdraws while the asset is
+        // inside its 90-day onboarding window (`Collateral.requireWithdrawAllowed`,
+        // `contracts/Collateral.sol:437-443`, called from `contracts/Cdp.sol:1593`)
+        // — an onboarding rule, wholly independent of custody. `bootstrapAssetIfNeeded`
+        // in `setUp` stamped `onboarding_window_end = now + 90 days`, so the exit
+        // leg must clear the window exactly as Test 2 below does. `skip` rather
+        // than `vm.warp`: via-IR folds `block.timestamp` across warps.
+        skip(91 days);
+
+        vm.prank(ALICE);
+        cdp.withdraw(pid, _funds(newDenom, 5e18));
+        assertEq(newAsset.balanceOf(address(cdp)), 95e18, "pooled withdraw works");
+        // Still pooled after the exit: the withdraw came out of the shared
+        // pool, not a container, and none was ever minted.
+        assertEq(cdp.usdcCustodyOf(pid), address(0), "still no clone after the withdraw");
+    }
+
+    // =================================================================
     // Test 2 — a fully-operational asset: deposit, borrow (within the
     //          onboarding-window starting LTV), and partial withdraw.
     // =================================================================

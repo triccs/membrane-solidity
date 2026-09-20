@@ -855,17 +855,16 @@
     "VolatilityTracker.observeMany(bytes32[])": {
       "rationale": "Permissionless crank (batch form of `observe`): value read from Oracle, rate-limited by MIN_SAMPLE_INTERVAL_S with a 1% floor (SCA-I5).",
       "preconditions": "MIN_SAMPLE_INTERVAL_S rate limit + 1% floor, contracts/VolatilityTracker.sol:255,286"
+    },
+    "Auction.settleBlacklistAuction(uint256,uint256)": {
+      "rationale": "permissionless purchase of an issuer-frozen lot — the keeper surface the freeze design depends on. SCA-L6 CLOSED by owner ruling 2026-09-19: the lot is now the FROZEN entries only (healthy custodied collateral is evacuated back to the position before the container is handed over), so a solvent borrower's healthy collateral can no longer be force-sold.",
+      "preconditions": "auction exists and is unexpired; the lot must be priceable (an unpriceable lot reverts rather than being sold at a degraded valuation); the charge is the discounted oracle face of the lot ACTUALLY delivered; and the caller's own `maxPrice` bounds it, so consent is stated rather than inferred."
     }
   },
   "waivers": {
     "_README": [
       "ACCEPTED-RED BASELINE / DEFECT REGISTER. Empty is the goal state."
     ],
-    "Auction.settleBlacklistAuction(uint256)": {
-      "why_tolerated": "reported, awaiting owner ruling — no solvency gate lets anyone force-sell a SOLVENT position's custody clone (frozen + non-frozen entries) at the oracle-set Dutch price; behaviour change needs sign-off; code-traced, no PoC yet",
-      "closes": "require insolvent(frozen@0) or zero non-frozen collateral in startBlacklistAuction, or restrict the auctioned lot to FROZEN entries only (owner options in the doc)",
-      "ref": "SCA-L6, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §1"
-    },
     "Governance.endProposal(uint256,uint256)": {
       "why_tolerated": "N7: Governance holds no authority over any organ in DeployFullSystem — no deployed organ's `governance` field is wired to `address(s.governance)` (script/DeployFullSystem.s.sol:387 uses the raw `gov` var, not the deployed Governance contract), so voting-power-caller-supplied tallying has null blast radius today",
       "closes": "wire an organ's authority to the deployed Governance contract, or add a caller/voting-power gate before that wiring lands",

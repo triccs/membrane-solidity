@@ -11,6 +11,7 @@ import {Collateral, IDiscoOracle} from "../contracts/Collateral.sol";
 import {Debt} from "../contracts/Debt.sol";
 import {SystemDiscounts} from "../contracts/SystemDiscounts.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
+import {MembraneAccessControl} from "../contracts/lib/AccessControl.sol";
 import {PositionCustody, IPositionCustody} from "../contracts/lib/PositionCustody.sol";
 import {SeizureTransfer} from "../contracts/lib/SeizureTransfer.sol";
 import {Auction} from "../contracts/Auction.sol";
@@ -236,6 +237,13 @@ abstract contract UsdcBlacklistAuctionBase is Test {
     bytes32 internal constant MBRN = bytes32("MBRN");
     bytes32 internal constant CDT_DENOM = bytes32("CDT");
 
+    /// @notice Override to `false` in a derived suite that must model a system
+    ///         with NO CLONE SOURCE, so `_custodyMintable()` is false and every
+    ///         above-floor position stays POOLED.
+    function _wiresCustodyImpl() internal view virtual returns (bool) {
+        return true;
+    }
+
     function setUp() public {
         // Genesis collateral: ATOM (70% LTV) + USDC (90% LTV), no onboarding window.
         Collateral.AssetParams[] memory genesis = new Collateral.AssetParams[](2);
@@ -345,14 +353,25 @@ abstract contract UsdcBlacklistAuctionBase is Test {
         // unknown-ABI) in place of the default mock via `_useIssuerToken`. Every
         // path that needs USDC deposited routes through `_ensureUsdcWired`
         // instead, which wires whichever token that test wants, exactly once.
-        // USDC blacklist isolation wiring.
-        cdp.setUsdcCustodyImpl(address(custodyImpl));
-        // NOTE: `setCustodiedDenom(USDC, true)` is NOT called here. It reverts
-        // `CustodyConfigInvalid` unless the denom's ERC20 is already wired
-        // (`Cdp.sol:1078`), and this fixture defers that wire to
-        // `_ensureUsdcWired` so a test can choose its issuer-token double.
-        // The custody flag is therefore set inside that same helper, in the
-        // required order: setAssetToken THEN setCustodiedDenom.
+        // USDC blacklist isolation wiring. Gated on {_wiresCustodyImpl} so a
+        // derived suite can model a system with NO CLONE SOURCE. Unsetting it
+        // afterwards is no longer possible — `setUsdcCustodyImpl` rejects
+        // `address(0)` (2026-09-19), because that was the only way to reach
+        // `_custodyMintable() == false` on a correctly-deployed system and it
+        // let a live misconfiguration hide behind the promote-branch
+        // early-return. Never wiring it is still expressible, and that is the
+        // state the deploy-time `_assertConformance` is there to catch.
+        if (_wiresCustodyImpl()) cdp.setUsdcCustodyImpl(address(custodyImpl));
+        // NOTE: there is no custody configuration call of any kind any more.
+        // CUSTODY IS DEFAULT-ON WITH NO LEVER (owner ruling 2026-09-18, plus
+        // the same-day follow-on that removed the exemption escape hatch), so
+        // `isCustodiedDenom` is the single conjunct `assetToken[d] != 0`. Two
+        // consequences for this fixture:
+        //   - USDC becomes custodied at the moment `_ensureUsdcWired` wires
+        //     whichever issuer-token double the test chose. No ordering
+        //     constraint survives: the wire IS the activation.
+        //   - ATOM (wired just above) is custodied too, where it used to be
+        //     pooled in this suite. That is the ruling, not an accident.
         cdp.setProtocolTreasury(TREASURY);
         vm.stopPrank();
 
@@ -393,11 +412,10 @@ abstract contract UsdcBlacklistAuctionBase is Test {
     function _ensureUsdcWired(address token) internal {
         if (!_usdcAssetWired) {
             vm.startPrank(OWNER);
-            // ORDER IS LOAD-BEARING: `setCustodiedDenom` requires the denom's
-            // ERC20 to be wired already (`Cdp.sol:1078`), so the token wire
-            // must come first. This mirrors the real launch sequence.
+            // ONE CALL, and it is the activation: under default-on custody the
+            // `assetToken` wire is itself what makes `isCustodiedDenom(USDC)`
+            // true. The old two-call ordering constraint is gone.
             cdp.setAssetToken(USDC, token);
-            cdp.setCustodiedDenom(USDC, true);
             vm.stopPrank();
             _usdcAssetWired = true;
         }
@@ -499,7 +517,7 @@ abstract contract UsdcBlacklistAuctionBase is Test {
         usdt.destroyBlackFunds(clone);
         assertEq(usdt.balanceOf(clone), 0, "issuer destroyed the balance");
         assertTrue(cdp.isUsdcCloneBlacklisted(pid), "clone still reads frozen");
-        (, uint256 faceValue,) = cdp.quoteFrozenAuction(pid);
+        (, uint256 faceValue,,) = cdp.quoteFrozenAuction(pid);
         assertEq(faceValue, 0, "zero-face lot");
     }
 }
@@ -570,7 +588,7 @@ contract UsdcBlacklistAuction_CustodyAndLifecycleTest is UsdcBlacklistAuctionBas
         uint256 creditBefore = cdp.creditMinted();
 
         vm.prank(BUYER);
-        auction.settleBlacklistAuction(pid);
+        auction.settleBlacklistAuction(pid, type(uint256).max);
 
         // Debt fully repaid (50), excess (47) to ALICE; USDC removed; clone → BUYER.
         assertEq(cdp.positionDebt(pid), 0, "debt cleared");
@@ -680,7 +698,7 @@ contract UsdcBlacklistAuction_LiquidationPipelineTest is UsdcBlacklistAuctionBas
         // 2) the auction is ALREADY live — `liquidate` STEP 7 opened it in the
         //    same tx (auto-start handoff). The former explicit second call here
         //    now reverts `BlacklistAuctionActive`, which is the handoff working.
-        (,,,,,, bool live) = auction.blacklistAuctions(pid);
+        (,,,,,,, bool live) = auction.blacklistAuctions(pid);
         assertTrue(live, "liquidate auto-started the blacklist auction");
         vm.warp(block.timestamp + auction.blacklistAuctionDuration() + 1);
         // 3) unsold → bad debt + USDC to protocol
@@ -703,11 +721,11 @@ contract UsdcBlacklistAuction_LiquidationPipelineTest is UsdcBlacklistAuctionBas
 
         cdp.liquidate(pid, ALICE); // regular liquidation first (residual debt ~50)
         // STEP 7 auto-started the auction inside `liquidate`; no second call.
-        (,,,,,, bool live) = auction.blacklistAuctions(pid);
+        (,,,,,,, bool live) = auction.blacklistAuctions(pid);
         assertTrue(live, "liquidate auto-started the blacklist auction");
 
         vm.prank(BUYER);
-        auction.settleBlacklistAuction(pid); // buyer pays, repays residual debt
+        auction.settleBlacklistAuction(pid, type(uint256).max); // buyer pays, repays residual debt
         assertEq(cdp.positionDebt(pid), 0, "residual debt repaid by auction proceeds");
         assertEq(IPositionCustody(clone).owner(), BUYER, "frozen USDC to buyer");
     }
@@ -774,7 +792,7 @@ contract UsdcBlacklistAuction_MidCascadeFreezeTest is UsdcBlacklistAuctionBase {
         assertEq(amounts[0], 100e18, "frozen amount preserved in full");
 
         // The lot is still auctionable — the whole point of not wiping it.
-        (address qClone, uint256 faceValue,) = cdp.quoteFrozenAuction(pid);
+        (address qClone, uint256 faceValue,,) = cdp.quoteFrozenAuction(pid);
         assertEq(qClone, clone, "clone still attached to the position");
         assertGt(faceValue, 0, "non-empty auction lot");
     }
@@ -822,13 +840,13 @@ contract UsdcBlacklistAuction_MidCascadeFreezeTest is UsdcBlacklistAuctionBase {
         vm.stopPrank();
         usdc.blacklist(clone);
 
-        (,,,,,, bool liveBefore) = auction.blacklistAuctions(pid);
+        (,,,,,,, bool liveBefore) = auction.blacklistAuctions(pid);
         assertFalse(liveBefore, "no auction before the liquidation");
 
         _armEngineSeizesAtom(pid, 100e18, 10e18);
         cdp.liquidate(pid, ALICE); // ONE call, no follow-up
 
-        (uint256 srcPid, address auctionClone, uint256 face,,,, bool live) = auction.blacklistAuctions(pid);
+        (uint256 srcPid, address auctionClone, uint256 face,,,,, bool live) = auction.blacklistAuctions(pid);
         assertTrue(live, "liquidate handed the frozen lot straight to the auction");
         assertEq(srcPid, pid, "auction keyed on the liquidated position");
         assertEq(auctionClone, clone, "auction holds the position's clone");
@@ -870,7 +888,7 @@ contract UsdcBlacklistAuction_MidCascadeFreezeTest is UsdcBlacklistAuctionBase {
         // The permissionless entrypoint is still the retry path.
         vm.clearMockedCalls();
         auction.startBlacklistAuction(pid);
-        (,,,,,, bool live) = auction.blacklistAuctions(pid);
+        (,,,,,,, bool live) = auction.blacklistAuctions(pid);
         assertTrue(live, "retry opens the auction the handoff missed");
     }
 }
@@ -892,14 +910,14 @@ contract UsdcBlacklistAuction_RouteToBadDebtTest is UsdcBlacklistAuctionBase {
         (uint256 pid, address clone) = _stageDestroyedBalance();
 
         auction.startBlacklistAuction(pid);
-        (,, uint256 face,,,, bool live) = auction.blacklistAuctions(pid);
+        (,, uint256 face,,,,, bool live) = auction.blacklistAuctions(pid);
         assertTrue(live, "zero-face auction opened");
         assertEq(face, 0, "recorded face value is zero");
 
         // Anti-giveaway: it can never be settled, at any price point.
         vm.prank(BUYER);
         vm.expectRevert(abi.encodeWithSelector(Auction.NothingToAuction.selector, pid));
-        auction.settleBlacklistAuction(pid);
+        auction.settleBlacklistAuction(pid, type(uint256).max);
 
         // Expire it — the write-off path the escape exists to reach.
         // TIMESTAMP TRAP: `skip`, never a second `vm.warp` (via_ir folds
@@ -922,27 +940,40 @@ contract UsdcBlacklistAuction_RouteToBadDebtTest is UsdcBlacklistAuctionBase {
     ///         a zero-face lot prices at 0 and ANY caller could take the clone
     ///         (and any balance the issuer later restores) for free, while
     ///         `extractFrozenCollateral` wipes the owner's debt-backed entry.
+    ///
+    ///         WHICH CHECK (2026-09-19). There is now exactly ONE, and it sits
+    ///         AFTER `_effectiveFrozenFace` — on the number that is actually
+    ///         charged, not on the raw start snapshot. The earlier duplicate
+    ///         check on the snapshot was removed deliberately: once the
+    ///         snapshot became a degraded-oracle FALLBACK rather than a
+    ///         ceiling, refusing on it would permanently wedge a lot that
+    ///         quoted 0 during an oracle outage and is worth real money after
+    ///         it. This test is unaffected — the balance here is DESTROYED, so
+    ///         the live quote is 0 with `fullyPriced == true` and the surviving
+    ///         check refuses on exactly the same grounds, at every tick of the
+    ///         curve. If the refusal ever weakens, it is this test that must
+    ///         go red, not this comment that must be softened.
     function test_Auction_ZeroFaceValue_CanNeverBeSettled() public {
         (uint256 pid,) = _stageDestroyedBalance();
         auction.startBlacklistAuction(pid);
-        (,,,, , uint64 endTime,) = auction.blacklistAuctions(pid);
+        (,,,,,, uint64 endTime,) = auction.blacklistAuctions(pid);
 
         vm.prank(BUYER);
         vm.expectRevert(abi.encodeWithSelector(Auction.NothingToAuction.selector, pid));
-        auction.settleBlacklistAuction(pid);
+        auction.settleBlacklistAuction(pid, type(uint256).max);
 
         // Mid-decay (the discount has ticked well past the 3% opener).
         skip(auction.blacklistAuctionDuration() / 2);
         vm.prank(BUYER);
         vm.expectRevert(abi.encodeWithSelector(Auction.NothingToAuction.selector, pid));
-        auction.settleBlacklistAuction(pid);
+        auction.settleBlacklistAuction(pid, type(uint256).max);
 
         // Final tick before expiry — maximum discount, still refused.
         skip(endTime - block.timestamp);
         assertEq(block.timestamp, endTime, "sitting on the last settleable second");
         vm.prank(BUYER);
         vm.expectRevert(abi.encodeWithSelector(Auction.NothingToAuction.selector, pid));
-        auction.settleBlacklistAuction(pid);
+        auction.settleBlacklistAuction(pid, type(uint256).max);
     }
 
     // ============================================================
@@ -956,37 +987,49 @@ contract UsdcBlacklistAuction_RouteToBadDebtTest is UsdcBlacklistAuctionBase {
     ///         `clone == address(0) ⇒ NoUsdcCustody` requirement, or reverts to
     ///         the "every entry CUSTODIED and frozen" per-entry predicate. Both
     ///         wedge every pooled freeze with unwritable-off residual debt.
-    function test_RouteFrozenToBadDebt_PooledPositionWithNoClone() public {
-        _ensureUsdcWired(address(usdc));
-        vm.prank(OWNER);
-        cdp.setCustodiedDenom(USDC, false); // pooled: funds stay in the CDP
-
-        vm.startPrank(ALICE);
-        usdc.approve(address(cdp), type(uint256).max);
-        uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 1e18));
-        cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
-        cdp.withdraw(pid, _funds(ATOM, 1e18)); // USDC-only, pooled
-        cdp.increaseDebt(pid, USDC, 50e18);
-        vm.stopPrank();
-
-        assertEq(cdp.usdcCustodyOf(pid), address(0), "no clone exists for a pooled denom");
-        assertEq(usdc.balanceOf(address(cdp)), 100e18, "funds sit in the shared pool");
-
-        // The issuer freezes the POOL holder — the CDP itself.
-        usdc.blacklist(address(cdp));
-        assertTrue(cdp.isUsdcCloneBlacklisted(pid), "pooled entry reads frozen");
-
-        auction.startBlacklistAuction(pid);
-        skip(auction.blacklistAuctionDuration() + 1);
-
-        uint256 reservedBefore = disco.reservedTotal();
-        auction.concludeUnsoldBlacklistAuction(pid);
-
-        assertGe(disco.reservedTotal() - reservedBefore, 50e18, "pooled debt written off");
-        (,,,, uint256 clen,) = cdp.position(pid);
-        assertEq(clen, 0, "collateral accounting reversed");
-        assertEq(cdp.positionDebt(pid), 0, "no debt left stranded");
-    }
+    ///
+    ///         HOW THE POOLED STATE IS FORCED, and why this route. Custody has
+    ///         no config lever at all now (the exemption axis was removed by
+    ///         owner ruling 2026-09-18), so a custodied denom's position is
+    ///         POOLED in exactly two situations: it is under
+    ///         `CUSTODY_VALUE_FLOOR` ($5), or there is NO CLONE SOURCE and
+    ///         `_reconcileCustody`'s `_custodyMintable()` gate keeps it pooled
+    ///         (`REMEDIATION (custody-unmintable)`). This test takes the
+    ///         second route — it drops `usdcCustodyImpl` back to `address(0)`,
+    ///         and this fixture never calls `Collateral.wireCustody`, so
+    ///         `_custodyMintable()` is false.
+    ///
+    ///         The sub-floor route was REJECTED because it cannot carry this
+    ///         test's subject: below $5 of collateral the position cannot
+    ///         solvently hold the 50e18 of debt whose write-off is the whole
+    ///         assertion, so taking it would have meant shrinking every
+    ///         amount here and testing a materially smaller claim. The
+    ///         no-clone-source route reaches the IDENTICAL state the assertions
+    ///         care about — `custodyOf[pid] == address(0)` with the funds in
+    ///         the shared pool — while leaving the scenario intact. It is a
+    ///         specified, separately-pinned state, not a contrivance: see
+    ///         `test_DefaultOnCustody_NoCloneSource_StaysPooledInsteadOfReverting`
+    ///         (`test/AutonomousCollateralWiring.t.sol`) and
+    ///         `specs/CAPITAL_LOSS_SURFACE.md` CU-6 cap (a). Note it is not a
+    ///         PRODUCTION state — `_assertConformance` makes an unset
+    ///         `usdcCustodyImpl` deploy-fatal — but the pooled state it
+    ///         produces is the same one the sub-floor case produces, and that
+    ///         is what `routeFrozenToBadDebt` sees.
+    ///
+    ///         MOVED 2026-09-19 to `UsdcBlacklistAuction_PooledNoCloneSourceTest`
+    ///         at the foot of this file, and REWRITTEN. Two owner rulings took
+    ///         its old mechanics away at once:
+    ///           - `setUsdcCustodyImpl(address(0))` now reverts `ZeroAddress`,
+    ///             so the pooled state has to be reached by NEVER wiring the
+    ///             implementation (the base fixture's {_wiresCustodyImpl}
+    ///             hook), not by unsetting it afterwards.
+    ///           - A pool blacklist no longer freezes a pooled position at all
+    ///             (`_isFrozenFor` lost its `address(0) -> address(this)`
+    ///             fallback), so the freeze now has to arrive the only way it
+    ///             still can: `observedFrozen`, planted by a real engine-gated
+    ///             seizure failure.
+    ///         The SUBJECT is unchanged — `routeFrozenToBadDebt` must not
+    ///         require a clone — and no assertion was weakened.
 
     /// @notice PINS: THE GUARD, not the change — a position still holding one
     ///         SEIZABLE entry must NEVER route to bad debt. This must pass both
@@ -1231,5 +1274,470 @@ contract UsdcBlacklistAuction_ProbeFrozenAdversarialTest is UsdcBlacklistAuction
         assertEq(usdc.balanceOf(clone), cloneBalBefore, "collateral intact");
         assertEq(cdp.usdcCustodyOf(pid), clone, "clone still the position's");
         assertEq(IPositionCustody(clone).owner(), address(0), "clone never detached");
+    }
+}
+
+// =====================================================================
+// DEFAULT-ON CUSTODY (owner ruling 2026-09-18)
+// =====================================================================
+
+/// @notice Pins the custody DEFAULT itself, not the pipeline that consumes it.
+///         `Cdp.isCustodiedDenom` stopped being a written opt-in registry and
+///         became the derived predicate `assetToken[denom] != address(0)` —
+///         a SINGLE conjunct, because the owner ruled the same day that the
+///         exemption lever that briefly sat alongside it was unnecessary.
+///         Custody therefore has NO configuration surface whatsoever.
+/// @dev    Deliberately SMALL and separate (playbook trap T10: solc 0.8.28
+///         ICEs with `Tag too large for reserved space` when one test contract
+///         carries too many cases). Three cases, no cascade, no auction.
+///
+///         REGRESSION IF: custody reverts to opt-in. Then case 1 fails (a
+///         wired denom would need an owner call), and with it the whole point
+///         of the ruling — an asset onboarded after `renounceOwnership` could
+///         never be custodied, because the only writer was `onlyOwner` with no
+///         timelock field. The autonomous half of that claim is pinned
+///         separately, on a REAL post-renounce bootstrap, by
+///         `test_AutonomousBootstrap_AssetIsCustodiedWithNoOwnerCall`
+///         (`test/AutonomousCollateralWiring.t.sol`).
+contract UsdcBlacklistAuction_DefaultOnCustodyTest is UsdcBlacklistAuctionBase {
+    /// @dev A denom no `setAssetToken` call has ever named.
+    bytes32 internal constant UNWIRED = bytes32("NOPE");
+
+    /// @notice CASE 1 — a denom with a wired ERC20 is custodied with NO owner
+    ///         action at all, and a real deposit lands in a clone.
+    function test_DefaultOn_WiredDenomIsCustodiedWithNoOwnerCall() public {
+        // ATOM's token is wired in `setUp`; nothing else was ever called for
+        // it, and there is no other call that COULD have been made.
+        assertTrue(cdp.isCustodiedDenom(ATOM), "wired denom is custodied by default");
+
+        // The predicate is not cosmetic: the promote actually routes funds.
+        vm.prank(ALICE);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 100e18));
+        address clone = cdp.usdcCustodyOf(pid);
+        assertTrue(clone != address(0), "position isolated with no registration call");
+        assertEq(atomToken.balanceOf(clone), 100e18, "collateral sits in the clone");
+        assertEq(atomToken.balanceOf(address(cdp)), 0, "and not in the shared pool");
+    }
+
+    /// @notice CASE 2 — THE OLD `CustodyConfigInvalid` INVARIANT, now
+    ///         structural. A denom with no wired ERC20 is never custodied, so
+    ///         the state that error rejected is unreachable rather than
+    ///         guarded: nothing can mark it custodied, and no freeze probe can
+    ///         be aimed at a token at `address(0)`.
+    /// @dev    "Unreachable" is now literal. When this was an opt-in mapping
+    ///         the invalid state was one owner call away and `setCustodiedDenom`
+    ///         had to refuse it; with the predicate derived from `assetToken`
+    ///         alone there is no call that names custody at all.
+    function test_DefaultOn_UnwiredDenomIsNotCustodied() public {
+        assertEq(address(cdp.assetToken(UNWIRED)), address(0), "no token wired");
+        assertFalse(cdp.isCustodiedDenom(UNWIRED), "nothing to custody");
+    }
+
+    /// @notice CASE 3 — MONOTONICITY: `isCustodiedDenom` can go false → true
+    ///         but NEVER true → false, because its one and only input
+    ///         (`assetToken`) is create-once.
+    /// @dev    THIS IS A CAPITAL-SAFETY PIN, not a config-hygiene pin. The
+    ///         withdraw/close payout source is chosen from
+    ///         `isCustodiedDenom(d)` at STEP 3 / STEP 6, BEFORE
+    ///         `_reconcileCustody` runs at STEP 3.5 / STEP 6.5. A true → false
+    ///         flip on a denom whose positions still held clone balances would
+    ///         therefore pay the withdrawer out of the SHARED POOL while the
+    ///         funds sat in the clone — reverting when the pool is short, and
+    ///         paying out of OTHER positions' pooled balance when it is not
+    ///         (the 2026-08-27 `closePosition` custody-routing bug class,
+    ///         reached through config instead of code). The deleted
+    ///         `setCustodyExempt` was the only thing that could produce that
+    ///         flip. With it gone the hazard is closed BY CONSTRUCTION, and
+    ///         `AssetTokenAlreadyWired` is the construction.
+    ///
+    ///         REGRESSION IF: a second `assetToken` writer appears, the
+    ///         create-once guard is relaxed to allow a re-wire, an unset/delete
+    ///         path is added, or any new conjunct that an owner or governance
+    ///         can drive is re-introduced into the predicate. Then
+    ///         `specs/CAPITAL_LOSS_SURFACE.md` CU-1 must be re-opened.
+    function test_DefaultOn_CustodyPredicateIsMonotonic() public {
+        assertTrue(cdp.isCustodiedDenom(ATOM), "custodied once the token is wired");
+
+        // The single input is create-once, in BOTH directions that would
+        // matter: you cannot repoint it, and you cannot clear it.
+        vm.prank(OWNER);
+        vm.expectRevert(abi.encodeWithSelector(Cdp.AssetTokenAlreadyWired.selector, ATOM));
+        cdp.setAssetToken(ATOM, address(usdc));
+
+        vm.prank(OWNER);
+        vm.expectRevert(abi.encodeWithSelector(Cdp.AssetTokenAlreadyWired.selector, ATOM));
+        cdp.setAssetToken(ATOM, address(0));
+
+        assertTrue(cdp.isCustodiedDenom(ATOM), "still custodied - no path un-custodies a denom");
+    }
+}
+
+/// @notice The POOLED, NO-CLONE-SOURCE suite. Its own contract because it needs
+///         a fixture the base cannot express after the fact: a system where
+///         `usdcCustodyImpl` was NEVER wired, so `_custodyMintable()` is false
+///         and `_reconcileCustody`'s promote branch leaves every position
+///         POOLED no matter how much collateral it holds.
+/// @dev    WHY NOT JUST UNSET IT. `Cdp.setUsdcCustodyImpl` rejects
+///         `address(0)` as of 2026-09-19: unsetting was the only way to reach
+///         `_custodyMintable() == false` on a correctly-deployed system, and
+///         allowing it let a LIVE misconfiguration hide behind the promote
+///         branch's early return. Never wiring it is still expressible — and
+///         is exactly the mis-deploy `_assertConformance` exists to make fatal.
+///
+///         SMALL ON PURPOSE (playbook T10): solc 0.8.28 ICEs with "Tag too
+///         large for reserved space" when one test contract carries too many
+///         cases, and `UsdcBlacklistAuction_RouteToBadDebtTest` is already
+///         large.
+contract UsdcBlacklistAuction_PooledNoCloneSourceTest is UsdcBlacklistAuctionBase {
+    function _wiresCustodyImpl() internal pure override returns (bool) {
+        return false;
+    }
+
+    /// @notice PINS: a POOLED frozen position routes into the bad-debt cascade
+    ///         with NO clone to detach.
+    /// @dev    REGRESSION IF: `routeFrozenToBadDebt` re-adds the
+    ///         `clone == address(0) => NoUsdcCustody` requirement, or reverts to
+    ///         the "every entry CUSTODIED and frozen" per-entry predicate. Both
+    ///         wedge every pooled freeze with unwritable-off residual debt.
+    ///
+    ///         ALSO PINS, IN THE SAME BODY, THE RULING THAT A POOL BLACKLIST IS
+    ///         NOT A POSITION FREEZE (owner ruling 2026-09-19). Blacklisting
+    ///         the CDP's own address leaves this position reading HEALTHY. That
+    ///         assertion is the load-bearing one: if it ever flips back to
+    ///         true, one issuer action has just made every pooled position
+    ///         auctionable at once.
+    ///
+    ///         SO HOW DOES A POOLED POSITION EVER READ FROZEN? Through
+    ///         `observedFrozen`, and only through it — written by a real
+    ///         seizure failure inside an engine-gated liquidation, which is
+    ///         per-position evidence rather than a shared verdict. That is the
+    ///         route this test takes, and it is the only one left.
+    function test_RouteFrozenToBadDebt_PooledPositionWithNoClone() public {
+        _ensureUsdcWired(address(usdc));
+
+        vm.startPrank(ALICE);
+        usdc.approve(address(cdp), type(uint256).max);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 1e18));
+        cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        cdp.withdraw(pid, _funds(ATOM, 1e18)); // USDC-only, pooled
+        cdp.increaseDebt(pid, USDC, 50e18);
+        vm.stopPrank();
+
+        assertEq(cdp.usdcCustodyOf(pid), address(0), "no clone source: the position stays pooled");
+        assertEq(usdc.balanceOf(address(cdp)), 100e18, "funds sit in the shared pool");
+
+        // The issuer freezes the POOL holder - the CDP itself.
+        usdc.blacklist(address(cdp));
+        assertFalse(
+            cdp.isUsdcCloneBlacklisted(pid),
+            "a pool blacklist is NOT a position freeze - one issuer action must not flip every pooled position"
+        );
+
+        // The only remaining route into a pooled freeze verdict: a real
+        // engine-gated seizure that fails, planting `observedFrozen`.
+        oracle.setPrice(USDC, 2e17); // 20 of collateral against 50 of debt: insolvent
+        bytes32[] memory rd = new bytes32[](1);
+        rd[0] = USDC;
+        uint256[] memory ra = new uint256[](1);
+        ra[0] = 100e18;
+        mEngine.armResult(pid, ALICE, 0, false, rd, ra);
+        mEngine.armFreezeDiscovery(address(cdp), USDC, 1e18);
+        cdp.liquidate(pid, ALICE);
+
+        assertTrue(cdp.observedFrozen(pid, USDC), "the engine's failed seizure recorded the freeze");
+        assertTrue(cdp.isUsdcCloneBlacklisted(pid), "...and THAT is what makes a pooled position frozen");
+
+        // NO EXPLICIT START: `liquidate`'s STEP 7 auto-handoff
+        // (`contracts/Cdp.sol:2293-2295`) already opened the auction inside the
+        // call above, so a second `startBlacklistAuction` here reverts
+        // `BlacklistAuctionActive`. Assert the handoff instead — strictly MORE
+        // than the explicit call proved, because it also pins that the POOLED
+        // lane reaches the auction with no keeper follow-up (the handoff exists
+        // precisely because a zero-face lot pays a keeper nothing). Same idiom
+        // as `UsdcBlacklistAuction_CustodyAndLifecycleTest` (this file, ~:697-702)
+        // and `test_Liquidate_AutoStartsBlacklistAuction` (~:847-853).
+        (, address auctionClone, uint256 face,,,,, bool live) = auction.blacklistAuctions(pid);
+        assertTrue(live, "liquidate auto-started the blacklist auction for the pooled position");
+        assertEq(auctionClone, address(0), "the pooled lot has NO clone to detach");
+        assertEq(face, 0, "a pooled lot quotes zero face - it exists only to expire into bad debt");
+
+        skip(uint256(auction.blacklistAuctionDuration()) + 1);
+
+        uint256 reservedBefore = disco.reservedTotal();
+        auction.concludeUnsoldBlacklistAuction(pid);
+
+        // BOUND RESTORED (was the pre-rewrite assertion, narrowed to `> 0` when
+        // this test moved suites). The cascade mocks all absorb NOTHING
+        // (BL_Reserve, BL_Junior, BL_Senior returns `(0, amount)`), so the whole
+        // residual reaches `BL_Disco.queueAuction` one-for-one; the engine was
+        // armed with `repaid = 0` and the fee pull moved nothing (frozen), so
+        // the full 50 CDT of principal plus accrued interest is still owed at
+        // conclude time. `> 0` would pass on a single wei of write-off.
+        assertGe(disco.reservedTotal() - reservedBefore, 50e18, "pooled debt written off");
+        (,,,, uint256 clen,) = cdp.position(pid);
+        assertEq(clen, 0, "collateral accounting reversed");
+        assertEq(cdp.positionDebt(pid), 0, "no debt left stranded");
+    }
+}
+
+/// @notice NET-NEW COVERAGE for the three owner-ruled companions to default-on
+///         custody (2026-09-19): the FROZEN-ONLY auction lot, deposits that
+///         only ever need a CDP approval, and the refusal to let a pool
+///         blacklist freeze a sub-floor position.
+/// @dev    Deliberately a separate, SMALL contract (playbook T10).
+contract UsdcBlacklistAuction_FrozenOnlyLotTest is UsdcBlacklistAuctionBase {
+    /// @notice PINS ITEM 1: the lot is the frozen entry ONLY. The healthy
+    ///         custodied entry stays on the position and its tokens are
+    ///         evacuated back into the CDP's pool; only the frozen one leaves
+    ///         with the container.
+    /// @dev    REGRESSION IF: `quoteFrozenAuction` stops filtering on
+    ///         `_isFrozenFor`, or the evacuation loop in
+    ///         `extractFrozenCollateral` is dropped, or
+    ///         `_removeFrozenCustodiedCollateral` goes back to removing every
+    ///         custodied entry. Any one of those alone re-opens SCA-L6: under
+    ///         default-on custody a single Circle blacklisting would put the
+    ///         position's whole basket on a permissionless 99%-off block.
+    function test_FrozenOnlyLot_HealthyCustodiedEntryStaysWithThePosition() public {
+        _ensureUsdcWired(address(usdc));
+
+        // ATOM (healthy, custodied) + USDC (about to be frozen, custodied).
+        // BOTH approvals go to the CDP - see the deposit test below.
+        vm.startPrank(ALICE);
+        usdc.approve(address(cdp), type(uint256).max);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 100e18));
+        cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+        address clone = cdp.usdcCustodyOf(pid);
+        cdp.increaseDebt(pid, ATOM, 50e18);
+        vm.stopPrank();
+
+        assertTrue(clone != address(0), "fixture: the position is isolated");
+        assertEq(atomToken.balanceOf(clone), 100e18, "fixture: ATOM shares the clone");
+        assertEq(usdc.balanceOf(clone), 100e18, "fixture: so does USDC");
+
+        usdc.blacklist(clone);
+        assertTrue(cdp.isCloneBlacklisted(pid, USDC), "USDC is frozen");
+        assertFalse(cdp.isCloneBlacklisted(pid, ATOM), "ATOM is not");
+
+        // THE QUOTE: frozen entry only, at oracle value.
+        (address qClone, uint256 face,,) = cdp.quoteFrozenAuction(pid);
+        assertEq(qClone, clone, "the container is still the clone");
+        assertEq(face, 100e18, "lot = the 100 frozen USDC, NOT the 200 in the clone");
+
+        auction.startBlacklistAuction(pid);
+        vm.prank(BUYER);
+        auction.settleBlacklistAuction(pid, type(uint256).max);
+
+        // THE DELIVERY: the same set the quote priced, and nothing else.
+        assertEq(IPositionCustody(clone).owner(), BUYER, "the clone went to the buyer");
+        assertEq(usdc.balanceOf(clone), 100e18, "the frozen USDC is immovable and travelled with it");
+        assertEq(atomToken.balanceOf(clone), 0, "the healthy ATOM did NOT travel with it");
+        assertEq(atomToken.balanceOf(address(cdp)), 100e18, "...it was evacuated into the CDP pool");
+
+        // THE POSITION: keeps the healthy entry, loses only the frozen one.
+        (,,,, uint256 clen,) = cdp.position(pid);
+        assertEq(clen, 1, "only the frozen entry was removed");
+        (bytes32[] memory assets, uint256[] memory amounts,,,,,,,) = cdp.positionCollateral(pid, ALICE);
+        assertEq(assets[0], ATOM, "the healthy entry survives");
+        assertEq(amounts[0], 100e18, "...at its full recorded amount");
+        assertEq(cdp.usdcCustodyOf(pid), address(0), "pointer cleared - the next action re-promotes");
+    }
+
+    /// @notice PINS ITEM 2: a SECOND deposit into an ALREADY-ISOLATED position
+    ///         succeeds with ONLY a CDP approval. The depositor never has to
+    ///         discover, or approve, the per-position clone address.
+    /// @dev    REGRESSION IF: `Cdp.deposit` routes an isolated position's pull
+    ///         back through `IPositionCustody.pullIn`, which does
+    ///         `safeTransferFrom(from, THE CLONE)`. That is the integration
+    ///         break that caused custody registration to be deferred in the
+    ///         first place (commit 74b0c183); under default-on custody it would
+    ///         hit every depositor on every top-up.
+    function test_Deposit_SecondDepositNeedsOnlyACdpApproval() public {
+        _ensureUsdcWired(address(usdc));
+
+        vm.startPrank(ALICE);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 100e18));
+        vm.stopPrank();
+
+        address clone = cdp.usdcCustodyOf(pid);
+        assertTrue(clone != address(0), "fixture: the first deposit already isolated the position");
+
+        // The ONLY approval this depositor ever grants. Nothing is approved to
+        // the clone - assert that explicitly, so the test cannot pass by
+        // accident if a fixture elsewhere starts pre-approving clones.
+        vm.prank(ALICE);
+        usdc.approve(address(cdp), type(uint256).max);
+        assertEq(usdc.allowance(ALICE, clone), 0, "the clone holds NO allowance");
+
+        vm.prank(ALICE);
+        cdp.deposit(pid, ALICE, _funds(USDC, 100e18));
+
+        // Accounting credited, and the funds physically reached the clone.
+        (bytes32[] memory assets, uint256[] memory amounts,,,,,,,) = cdp.positionCollateral(pid, ALICE);
+        assertEq(assets.length, 2, "both denoms are on the position");
+        assertEq(amounts[1], 100e18, "the second deposit was credited in full");
+        assertEq(usdc.balanceOf(clone), 100e18, "...and the CDP moved it into the clone internally");
+        assertEq(usdc.balanceOf(address(cdp)), 0, "nothing was left stranded in the pool");
+        assertEq(cdp.usdcCustodyOf(pid), clone, "same clone - no re-mint");
+    }
+
+    /// @notice PINS ITEM 3: blacklisting the CDP's own address does NOT freeze
+    ///         a SUB-FLOOR (pooled) position.
+    /// @dev    REGRESSION IF: `_isFrozenFor` re-adds the
+    ///         `holder == address(0) => address(this)` fallback, or
+    ///         `probeFrozen` falls back to probing the pool. Either makes ONE
+    ///         issuer action against the CDP flip every sub-floor position to
+    ///         auctionable at once - a shared verdict standing in for a
+    ///         per-position one. The gap that widening was closing does not
+    ///         matter: CUSTODY_VALUE_FLOOR ($5) sits below DEBT_MINIMUM
+    ///         (100e18, ~$100), so only never-borrowed, non-liquidatable dust is ever
+    ///         pooled. This duplicates
+    ///         `CustodyFloorRecycling.test_Custody_SubFloorStaysPooled_BlacklistNoOp`
+    ///         on the auction-side fixture on purpose: the ruling has to hold
+    ///         on the path that can actually sell the collateral.
+    function test_PoolBlacklist_DoesNotFreezeASubFloorPosition() public {
+        _ensureUsdcWired(address(usdc));
+
+        // $3 of USDC: below CUSTODY_VALUE_FLOOR, so it never leaves the pool.
+        vm.startPrank(ALICE);
+        usdc.approve(address(cdp), type(uint256).max);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(USDC, 3e18));
+        vm.stopPrank();
+
+        assertEq(cdp.usdcCustodyOf(pid), address(0), "sub-floor: no clone");
+        assertEq(usdc.balanceOf(address(cdp)), 3e18, "sub-floor: funds are pooled");
+
+        usdc.blacklist(address(cdp));
+
+        assertFalse(cdp.isUsdcCloneBlacklisted(pid), "pool blacklist does not freeze a pooled position");
+        assertFalse(cdp.isCloneBlacklisted(pid, USDC), "pool blacklist does not freeze it per-denom");
+
+        // And the keeper lever REFUSES rather than answering from the pool.
+        vm.expectRevert(abi.encodeWithSelector(Cdp.NoProbeHolder.selector, pid, USDC));
+        cdp.probeFrozen(pid, USDC);
+
+        // The auction door stays shut, which is the consequence that matters.
+        vm.expectRevert(abi.encodeWithSelector(Auction.CollateralNotFrozen.selector, pid));
+        auction.startBlacklistAuction(pid);
+    }
+}
+
+/// @notice The two guards that the 2026-09-19 tree asserts in prose but never
+///         drove: the non-zero custody implementation, and the `observedFrozen`
+///         flag leaving with the entry it was attached to.
+/// @dev    SMALL ON PURPOSE (playbook T10): solc 0.8.28 ICEs with "Tag too
+///         large for reserved space" when one test contract carries too many
+///         cases, and the suites above are already large.
+contract UsdcBlacklistAuction_CustodyGuardsTest is UsdcBlacklistAuctionBase {
+    /// @notice PINS: `setUsdcCustodyImpl(address(0))` REVERTS.
+    /// @dev    WHY THIS NEEDED A TEST. The guard is the SOLE reason
+    ///         `_custodyMintable() == false` is argued unreachable on a live
+    ///         system, and that argument is what lets `_reconcileCustody`'s
+    ///         promote branch silently early-return instead of reverting:
+    ///         unsetting the implementation was the one way to reach the
+    ///         un-mintable state after a correct deploy, which would have left
+    ///         an above-floor position POOLED and let a LIVE misconfiguration
+    ///         hide behind a branch written to absorb a NEVER-configured one.
+    ///         Nothing else in the suite calls this setter with zero, so
+    ///         deleting the guard left the whole suite green — the argument was
+    ///         load-bearing and unpinned.
+    ///
+    ///         REGRESSION IF: the `if (impl == address(0)) revert ZeroAddress();`
+    ///         line is removed. The `expectRevert` flips, and with it the
+    ///         reachability claim that CU-6 CAP (a) rests on.
+    function test_SetUsdcCustodyImpl_RejectsZero() public {
+        assertEq(cdp.usdcCustodyImpl(), address(custodyImpl), "fixture: the impl is wired");
+
+        vm.prank(OWNER);
+        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
+        cdp.setUsdcCustodyImpl(address(0));
+
+        assertEq(cdp.usdcCustodyImpl(), address(custodyImpl), "the refusal left the wire intact");
+
+        // NOT a blanket freeze: a legitimate re-point to a different
+        // implementation still works, so the guard rejects only the state that
+        // breaks the reachability argument.
+        PositionCustody replacement = new PositionCustody();
+        vm.prank(OWNER);
+        cdp.setUsdcCustodyImpl(address(replacement));
+        assertEq(cdp.usdcCustodyImpl(), address(replacement), "a non-zero re-point is still allowed");
+
+        // THE CONSEQUENCE THE GUARD BUYS: with an implementation always set,
+        // the promote branch's `_custodyMintable()` early return cannot fire,
+        // so an above-floor position is never silently left pooled.
+        _ensureUsdcWired(address(usdc));
+        vm.startPrank(ALICE);
+        usdc.approve(address(cdp), type(uint256).max);
+        uint256 pid = cdp.deposit(0, ALICE, _funds(USDC, 100e18));
+        vm.stopPrank();
+        assertTrue(cdp.usdcCustodyOf(pid) != address(0), "above-floor position is ISOLATED, never left pooled");
+    }
+
+    /// @notice PINS: after a blacklist auction sells a denom, a LATER deposit
+    ///         of that same denom is ordinary collateral — not an instantly
+    ///         auctionable lot.
+    /// @dev    THE BUG THIS CLOSES. `observedFrozen` is per-(position, denom)
+    ///         and STICKY, and `_isFrozenFor` short-circuits on it BEFORE it
+    ///         derives a holder, so the flag is a freeze verdict with no live
+    ///         evidence behind it anywhere. `extractFrozenCollateral` removes
+    ///         the entry but used to leave the flag; the only two clears —
+    ///         `withdraw`'s self-heal and `probeFrozen`'s symmetric clear —
+    ///         both require the denom to still be ON the position, so neither
+    ///         reaches a denom that has just been sold out of it.
+    ///
+    ///         WHY IT BECAME THE NORMAL CASE. Before the frozen-only lot,
+    ///         settlement stripped every custodied entry, so a sold position
+    ///         rarely came back. Now the position SURVIVES the sale holding its
+    ///         healthy entries, so "sold, then re-deposits" is the ordinary
+    ///         lifecycle — and every single one of those would have
+    ///         manufactured a stale flag and handed a permissionless caller a
+    ///         99%-off Dutch auction over untouched collateral.
+    ///
+    ///         REGRESSION IF: the `delete observedFrozen` inside
+    ///         `_removeFrozenCustodiedCollateral` is dropped. The
+    ///         `CollateralNotFrozen` expectation below flips to a successful
+    ///         `startBlacklistAuction`.
+    function test_AfterSale_RedepositIsNotAuctionableWithoutFreshEvidence() public {
+        // An UNKNOWN-ABI issuer, so the freeze exists ONLY as the recorded
+        // flag — which is exactly the state the stale flag is made of.
+        MockGhostFreezeToken ghost = new MockGhostFreezeToken("Ghost USD", "gUSD");
+        _useIssuerToken(address(ghost), ALICE, 1_000_000e18);
+        (uint256 pid, address clone) = _openCustodiedWith(ALICE, address(ghost), 100e18, 10e18);
+
+        ghost.setFrozenHolder(clone, true);
+        vm.prank(GRIEFER);
+        assertTrue(cdp.probeFrozen(pid, USDC), "fixture: the keeper lever records the unknown-ABI freeze");
+        assertTrue(cdp.observedFrozen(pid, USDC), "fixture: the sticky flag is set");
+
+        assertEq(ghost.balanceOf(clone), 100e18, "PRE-SETTLE: the frozen gUSD is in the clone");
+        assertEq(atomToken.balanceOf(clone), 10e18, "PRE-SETTLE: the healthy ATOM shares it");
+
+        auction.startBlacklistAuction(pid);
+        vm.prank(BUYER);
+        auction.settleBlacklistAuction(pid, type(uint256).max);
+
+        // THE FLAG LEFT WITH THE ENTRY.
+        assertFalse(cdp.observedFrozen(pid, USDC), "the sale cleared the flag with the entry it removed");
+        assertFalse(cdp.isCloneBlacklisted(pid, USDC), "...so the position reads healthy on that denom");
+
+        // A re-deposit of the SAME denom is ordinary collateral. The issuer has
+        // frozen nothing new; the old clone belongs to the buyer.
+        vm.prank(ALICE);
+        cdp.deposit(pid, ALICE, _funds(USDC, 50e18));
+        address fresh = cdp.usdcCustodyOf(pid);
+        assertTrue(fresh != address(0), "the position re-promoted into a clone");
+        assertTrue(fresh != clone, "...a FRESH one, not the container the buyer owns");
+        assertEq(ghost.balanceOf(fresh), 50e18, "the re-deposit physically landed in it");
+        assertFalse(cdp.isPositionCollateralFrozen(pid), "NO live evidence anywhere: the position is healthy");
+
+        vm.expectRevert(abi.encodeWithSelector(Auction.CollateralNotFrozen.selector, pid));
+        auction.startBlacklistAuction(pid);
+
+        // AND DETECTION IS NOT BROKEN: a genuinely new freeze on the NEW holder
+        // is still found. The clear narrows the verdict to live evidence; it
+        // does not remove the evidence channel.
+        ghost.setFrozenHolder(fresh, true);
+        vm.prank(GRIEFER);
+        assertTrue(cdp.probeFrozen(pid, USDC), "a real new freeze is still detectable");
+        assertTrue(cdp.isPositionCollateralFrozen(pid), "...and re-arms the auction door");
     }
 }

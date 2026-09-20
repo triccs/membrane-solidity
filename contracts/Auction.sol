@@ -71,10 +71,18 @@ interface IDebtBurnSite {
 ///         path). Default `address(0)` ⇒ the blacklist auction is disabled.
 interface ICdpBlacklistExtraction {
     function isPositionCollateralFrozen(uint256 positionId) external view returns (bool);
+    /// @dev `fullyPriced` is FALSE when any frozen entry with a non-zero
+    ///      deliverable amount resolved to a ZERO oracle price — i.e. the CDP
+    ///      could not VALUE it, as distinct from valuing it at nothing. When it
+    ///      is false, `faceValue` is a lower bound: it must never be used to
+    ///      reduce a charge, and never to JUSTIFY one either — a start quote
+    ///      taken with this flag false is recorded as untrustworthy
+    ///      (`BlacklistAuction.startFullyPriced`) and settlement refuses
+    ///      rather than charge off it. See {Auction._effectiveFrozenFace}.
     function quoteFrozenAuction(uint256 positionId)
         external
         view
-        returns (address clone, uint256 faceValue, address positionOwner);
+        returns (address clone, uint256 faceValue, address positionOwner, bool fullyPriced);
     function extractFrozenCollateral(uint256 positionId, address winner, uint256 proceeds, address sendExcessTo)
         external;
     function routeFrozenToBadDebt(uint256 positionId) external;
@@ -185,7 +193,21 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
     struct BlacklistAuction {
         uint256 sourcePositionId;
         address custodyClone;
-        uint256 frozenFaceValue; // CDT-denominated oracle value of the frozen lot at start
+        // CDT-denominated oracle value of the frozen lot at START. NOT a
+        // ceiling and NOT the charge — see {_effectiveFrozenFace}. It is the
+        // LAST-TRUSTWORTHY-NUMBER FALLBACK, used only when the lot cannot be
+        // valued live, because a degraded oracle must not discount the charge
+        // for a set that is still delivered in full. It is meaningful ONLY
+        // together with `startFullyPriced` below; read the two as one value.
+        uint256 frozenFaceValue;
+        // Was the START quote itself a valuation, or a lower bound? FALSE ⇒
+        // `frozenFaceValue` was taken while at least one deliverable frozen
+        // entry had no usable oracle price, so it UNDERSTATES the lot and is
+        // not a number this contract may ever charge off. The flag is stamped
+        // rather than the start being refused because {startBlacklistAuction}
+        // is the ONLY door into the bad-debt write-off (see the ZERO-FACE
+        // ESCAPE there): refusing a degraded start would strand the position.
+        bool startFullyPriced;
         address sendExcessTo; // proceeds above the position's debt (default: owner)
         uint64 auctionStartTime;
         uint64 auctionEndTime; // past this, unsettled ⇒ failed ⇒ bad-debt route
@@ -336,6 +358,12 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
     error BlacklistAuctionStillLive(uint256 positionId);
     error BlacklistAuctionDurationOutOfRange(uint64 value);
     error CloneStillFrozen(uint256 positionId);
+    error BlacklistPriceAboveMax(uint256 positionId, uint256 price, uint256 maxPrice);
+    /// @dev NEITHER the live quote NOR the start snapshot is a valuation, so
+    ///      there is no honest number to charge. DISTINCT FROM
+    ///      {NothingToAuction}, which is a lot priced at zero — see
+    ///      {_effectiveFrozenFace}.
+    error BlacklistLotUnpriceable(uint256 positionId);
 
     // =================================================================
     // Runtime invariant violation errors (PHASE-N1).
@@ -1018,7 +1046,14 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
         if (blacklistAuctions[positionId].exists) revert BlacklistAuctionActive(positionId);
         if (!cdpBlacklistExtraction.isPositionCollateralFrozen(positionId)) revert CollateralNotFrozen(positionId);
 
-        (address clone, uint256 faceValue, address positionOwner) =
+        // STAMP THE QUOTE'S TRUSTWORTHINESS, NOT JUST ITS NUMBER. A quote taken
+        // while a feed is degraded is a LOWER BOUND; recording it as if it were
+        // a valuation is what let a degraded start make an auction
+        // permanently cheap (the fallback in {_effectiveFrozenFace} would
+        // charge off it for the whole seven-day window, even after the oracle
+        // recovered). The start is still ALLOWED while degraded — see the
+        // ZERO-FACE ESCAPE below; it is the only route to a write-off.
+        (address clone, uint256 faceValue, address positionOwner, bool fullyPriced) =
             cdpBlacklistExtraction.quoteFrozenAuction(positionId);
         // ZERO-FACE-VALUE ESCAPE (owner ruling 2026-08-27). A worthless lot may
         // now OPEN, and this is the only reason the frozen position ever
@@ -1037,6 +1072,7 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
             sourcePositionId: positionId,
             custodyClone: clone,
             frozenFaceValue: faceValue,
+            startFullyPriced: fullyPriced,
             sendExcessTo: positionOwner,
             auctionStartTime: uint64(block.timestamp),
             auctionEndTime: endTime,
@@ -1047,18 +1083,162 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
     }
 
     /// @notice Current CDT price a buyer would pay to settle `positionId`'s
-    ///         blacklist auction. Decays from the lot's oracle face value
-    ///         toward a floor as the discount curve grows.
-    /// @dev    The face value is a SNAPSHOT from auction start; the deliverable
-    ///         is whatever the clone actually holds at settlement (the issuer
-    ///         can destroy a frozen balance outright — Tether
-    ///         `destroyBlackFunds`). Buyers must check the clone's live
-    ///         balances before settling; the auction itself never reverts on a
-    ///         drained clone.
+    ///         blacklist auction. Decays from the lot's face value toward a
+    ///         floor as the discount curve grows.
+    /// @dev    THE FACE IS RE-READ LIVE, not served from the start snapshot —
+    ///         this view calls {_effectiveFrozenFace}, exactly as
+    ///         {settleBlacklistAuction} does, so the number quoted here is the
+    ///         number the next block's settlement charges (the two differ only
+    ///         by whatever moves in between, which is the same exposure every
+    ///         Dutch quote carries).
+    ///
+    ///         WHAT THIS REPLACES: this doc used to say the face was a start
+    ///         snapshot and tell buyers to "check the clone's live balances
+    ///         before settling". That instruction was wrong twice over — the
+    ///         clone's live balances INCLUDE the healthy custodied entries that
+    ///         {Cdp.extractFrozenCollateral} evacuates out of the container
+    ///         before handing it over, so reading them overstates the lot; and
+    ///         they say nothing about the FROZEN/healthy classification, which
+    ///         is what actually decides the lot. The lot is
+    ///         `Cdp.quoteFrozenAuction(positionId)` and nothing else; a buyer
+    ///         who wants the deliverable should read that.
+    ///
+    ///         THIS IS THE NUMBER TO PASS AS `maxPrice`. Read it, add whatever
+    ///         slippage the caller is willing to accept for the blocks between
+    ///         the read and the transaction landing, and hand that to
+    ///         {settleBlacklistAuction}. Note the price DECAYS with time, so a
+    ///         `maxPrice` read now is generous, never tight, on any later
+    ///         block AT A FIXED FACE. The two events that can still raise the
+    ///         charge above it are the two a buyer should want to re-quote
+    ///         against: the lot GROWING (a further entry freezes, and the
+    ///         charge follows it up — the buyer is charged for what they get),
+    ///         and the oracle DEGRADING, which discards the live face and
+    ///         falls back to the start snapshot. Both make settlement revert
+    ///         with {BlacklistPriceAboveMax} rather than spend the allowance.
+    ///
+    ///         THIS VIEW REVERTS RATHER THAN SIGNALS when the lot cannot be
+    ///         priced at all ({BlacklistLotUnpriceable}), because its whole
+    ///         contract is "the number settlement charges", and in that state
+    ///         settlement charges NOTHING — it reverts. Every sentinel
+    ///         available is a lie the caller would act on: `0` is already
+    ///         taken by the genuinely worthless lot that {NothingToAuction}
+    ///         describes (re-conflating the two values that
+    ///         `Cdp.quoteFrozenAuction`'s `fullyPriced` flag exists to keep
+    ///         apart), and `type(uint256).max` would be read as a price by any
+    ///         integrator that does not special-case it. A typed revert is
+    ///         catchable — `try auction.blacklistAuctionPrice(...)` gives a
+    ///         UI the exact state — and it matches what this view already does
+    ///         for an unknown auction ({BlacklistAuctionNotFound}).
     function blacklistAuctionPrice(uint256 positionId) external view returns (uint256) {
         BlacklistAuction memory a = blacklistAuctions[positionId];
         if (!a.exists) revert BlacklistAuctionNotFound(positionId);
+        a.frozenFaceValue = _effectiveFrozenFace(a);
         return _blacklistPrice(a);
+    }
+
+    /// @notice CHARGE FOR WHAT IS DELIVERED (owner ruling 2026-09-19). THE
+    ///         PRICED SET IS THE DELIVERED SET, with no cap on either side.
+    /// @dev    THE WHOLE RULE, in the order it is applied:
+    ///
+    ///           live quote fullyPriced           -> charge the DISCOUNTED LIVE
+    ///                                               FACE of the lot actually
+    ///                                               delivered
+    ///           live degraded, snapshot trusted  -> charge off the snapshot
+    ///                                               (the last trustworthy
+    ///                                               number)
+    ///           live degraded, snapshot degraded -> REVERT: we cannot price
+    ///                                               what we are selling
+    ///           always                           -> revert if the price
+    ///                                               exceeds the buyer's
+    ///                                               `maxPrice` (enforced in
+    ///                                               {settleBlacklistAuction})
+    ///
+    ///         INVARIANT ENFORCED HERE: **whenever the delivered lot can be
+    ///         valued at settlement, the winner pays the discounted oracle
+    ///         face of the lot ACTUALLY DELIVERED — exactly, not merely at
+    ///         most.** See {settleBlacklistAuction} for the full statement,
+    ///         the one branch that qualifies it, and why this is the site.
+    ///
+    ///         `Cdp.quoteFrozenAuction` is the SAME function, over the SAME
+    ///         `_isFrozenFor` predicate and the same live clone balances, that
+    ///         `Cdp.extractFrozenCollateral` uses to decide what is evacuated
+    ///         and what is removed. Calling it at settlement time therefore
+    ///         prices exactly the set that is about to be delivered.
+    ///
+    ///         WHY THE `min(liveFace, snapshot)` CAP IS GONE. The cap existed
+    ///         only because {settleBlacklistAuction} carried no `maxPrice`: a
+    ///         face that GREW after the bid would have spent a buyer's standing
+    ///         ERC20 allowance on terms they never agreed to, so the start
+    ///         snapshot was used as a stand-in for consent the buyer had never
+    ///         actually given. Settlement now takes that consent explicitly, so
+    ///         the stand-in is redundant — and it was never free: it paid for
+    ///         itself with a one-sided residual in which a lot that grew
+    ///         mid-auction handed the extra entry to the buyer FOR NOTHING, out
+    ///         of the borrower's collateral. The buyer is protected by their own
+    ///         limit; the borrower's collateral does not leave for free. That
+    ///         residual is CLOSED, not accepted — do not re-add the cap.
+    ///
+    ///         UNKNOWN IS NOT ZERO — WHY `fullyPriced` GATES THE LIVE NUMBER.
+    ///         `Cdp._resolvePricesView` maps "cannot price this" to 0, and the
+    ///         routes into that 0 are many (tripped circuit breaker, unsafe or
+    ///         stale feed, missing route, reverting adapter, unset oracle), so
+    ///         no single route can be fixed to make the number trustworthy.
+    ///         Without the gate, a frozen entry whose feed degraded after the
+    ///         auction opened would contribute NOTHING to `liveFace` and the
+    ///         charge would fall — while the entry, still frozen, is still
+    ///         delivered inside the container. The winner would get it free.
+    ///         **A DEGRADED ORACLE MUST NEVER SILENTLY DISCOUNT THE CHARGE,
+    ///         BECAUSE THE DELIVERED SET DOES NOT SHRINK WITH IT.** So when
+    ///         `fullyPriced` is false the live number is DISCARDED, not floored
+    ///         or blended.
+    ///
+    ///         AND THE SNAPSHOT IS ONLY A FALLBACK IF IT WAS ITSELF A
+    ///         VALUATION. `startBlacklistAuction` stamps `startFullyPriced`
+    ///         alongside the number. A snapshot taken while a feed was already
+    ///         degraded is a LOWER BOUND, not a price; trusting it as a
+    ///         fallback would make an auction opened during an outage cheap for
+    ///         its whole seven-day window, and — under the old `min` — cheap
+    ///         even AFTER the oracle recovered, because the understated
+    ///         snapshot capped the healthy live face. Both halves of that are
+    ///         gone: the live face is charged outright once it is trustworthy
+    ///         again, and a degraded snapshot is never charged off at all.
+    ///
+    ///         WHEN NEITHER IS A VALUATION WE REFUSE, LOUDLY. There is no
+    ///         honest number, and the alternatives are worse than waiting: the
+    ///         live bound under-charges (the winner takes the unpriced entries
+    ///         free), the degraded snapshot is the same understatement one
+    ///         moment earlier, and `maxPrice` cannot rescue either — a buyer's
+    ///         ceiling bounds an over-charge, never an under-charge, and the
+    ///         party losing the under-charge is the BORROWER, who is not the
+    ///         caller and consents to nothing here. The auction window is seven
+    ///         days, so there is room for pricing to recover, and an expiry
+    ///         routes the lot to the bad-debt cascade rather than stranding it.
+    ///         Selling something we cannot price is worse than waiting.
+    ///
+    ///         "WORTH ZERO" IS NOT "CANNOT PRICE", AND THEY STAY APART. A lot
+    ///         genuinely worth nothing returns `fullyPriced == true` with a
+    ///         face of 0 — `Cdp.quoteFrozenAuction` `continue`s on a zero
+    ///         DELIVERABLE AMOUNT before it ever looks at the price, so a
+    ///         destroyed balance (Tether `destroyBlackFunds`) and a pooled
+    ///         position with no clone never raise the flag. That lot leaves
+    ///         here with 0 and is refused by {settleBlacklistAuction} with
+    ///         {NothingToAuction}, which is the ZERO-FACE ESCAPE: the auction
+    ///         stays open, expires, and routes to bad debt. An UNPRICEABLE lot
+    ///         never reaches that check — it reverts here with
+    ///         {BlacklistLotUnpriceable} instead. Two states, two errors, two
+    ///         outcomes; never fold one into the other.
+    function _effectiveFrozenFace(BlacklistAuction memory a) internal view returns (uint256) {
+        (, uint256 liveFace,, bool fullyPriced) = cdpBlacklistExtraction.quoteFrozenAuction(a.sourcePositionId);
+        // 1. The lot can be valued NOW: that value IS the charge. No cap.
+        if (fullyPriced) return liveFace;
+        // 2. It cannot, but the start snapshot was a real valuation: fall back
+        //    to the last trustworthy number. An unpriceable lot is not a cheap
+        //    lot, and the buyer's `maxPrice` is the consent that makes charging
+        //    a number the chain cannot currently re-derive legitimate.
+        if (a.startFullyPriced) return a.frozenFaceValue;
+        // 3. Neither number is a valuation. Refuse to sell what we cannot
+        //    price, and say so in a way nothing can mistake for a zero.
+        revert BlacklistLotUnpriceable(a.sourcePositionId);
     }
 
     function _blacklistPrice(BlacklistAuction memory a) internal view returns (uint256) {
@@ -1072,18 +1252,148 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
     ///         uses to repay the position's debt (excess → original owner); the
     ///         custody clone is detached to the buyer, who claims directly from
     ///         it once the issuer un-freezes it.
-    function settleBlacklistAuction(uint256 positionId) external nonReentrant returns (uint256 price) {
+    /// @dev    PRICED AT SETTLEMENT, NOT AT START (owner-approved 2026-09-19).
+    ///         `frozenFaceValue` is stamped by {startBlacklistAuction} while
+    ///         `Cdp.extractFrozenCollateral` recomputes the delivered lot from
+    ///         `_isFrozenFor` HERE, at settlement. Between those two moments
+    ///         anyone — most profitably the BORROWER, who keeps the entry and
+    ///         still has the proceeds applied to their own debt — could shrink
+    ///         the lot by clearing a stale `observedFrozen` through the
+    ///         permissionless `Cdp.probeFrozen`, and this function — which took
+    ///         only a `positionId`, with no minimum-received and (before
+    ///         `maxPrice`) no maximum-paid either — would charge the full start
+    ///         price for it and not revert.
+    ///
+    ///         {_effectiveFrozenFace} closes that: the charge is the lot's
+    ///         value RIGHT NOW, whichever way it moved.
+    ///
+    ///         THE INVARIANT, STATED ACCURATELY (restated 2026-09-19 for the
+    ///         charge-for-what-is-delivered rule). Two weaker forms preceded it
+    ///         and both are retired. "**The winner can never pay for an entry
+    ///         they do not receive**" was FALSE under the `min` cap, by
+    ///         SUBSTITUTION — entry A (priced into the snapshot) unfreezes,
+    ///         entry B freezes at equal-or-greater value, the live face does
+    ///         not fall, `min` returns the snapshot, and the winner pays the
+    ///         start price for a basket containing no A. "**Never pays MORE
+    ///         than the discounted oracle face of the lot delivered**" was
+    ///         true but one-sided: it permitted paying arbitrarily LESS, which
+    ///         is exactly the residual the cap created. What the code now has
+    ///         is an EQUALITY, in the branch that covers every priceable lot:
+    ///
+    ///           **WHENEVER THE DELIVERED LOT CAN BE VALUED AT SETTLEMENT, THE
+    ///           WINNER PAYS THE DISCOUNTED ORACLE FACE OF THE LOT ACTUALLY
+    ///           DELIVERED — EXACTLY, NOT MERELY AT MOST.**
+    ///
+    ///         True of this code because the charge is
+    ///         `mulRatio(liveFace, 1 - d)` with NO cap on either side, and
+    ///         `liveFace` is `Cdp.quoteFrozenAuction` — the same function, over
+    ///         the same `_isFrozenFor` predicate and the same live clone
+    ///         balances, that `Cdp.extractFrozenCollateral` uses two calls
+    ///         later to decide what stays in the container. The priced set and
+    ///         the delivered set are therefore the same set, read in the same
+    ///         transaction (see ATOMICITY below). Exact to the `mulRatio`
+    ///         floor, which is the shared rounding of every price in this
+    ///         contract and is at most 1 wei of CDT, in the protocol's favour
+    ///         never the buyer's. Both former counterexamples now satisfy it:
+    ///         a SHRUNKEN lot is charged at its smaller live face, and a GROWN
+    ///         one at its larger live face rather than handed over free.
+    ///         Per-entry payment follows as a corollary in this branch — the
+    ///         charge is derived from nothing but the delivered set, so no
+    ///         entry outside it can contribute to the price.
+    ///
+    ///         THE ONE BRANCH THAT QUALIFIES IT is a lot that cannot be valued
+    ///         live: when `quoteFrozenAuction` reports `fullyPriced == false`
+    ///         there is no "oracle face of the lot delivered" to equal, and the
+    ///         charge deliberately falls back to the start snapshot — but ONLY
+    ///         if that snapshot was itself a valuation (`startFullyPriced`).
+    ///         The equality degrades to the buyer's own bound there: the charge
+    ///         never exceeds `maxPrice`, which is why that argument exists. If
+    ///         the snapshot was ALSO taken while degraded there is no honest
+    ///         number at all and settlement REVERTS {BlacklistLotUnpriceable}
+    ///         rather than sell an unpriceable lot; the seven-day window is the
+    ///         room to wait for pricing to recover, and expiry routes to the
+    ///         bad-debt cascade if it does not.
+    ///
+    ///         THIS IS NOT THE ZERO-FACE ESCAPE. A lot the oracle values at
+    ///         NOTHING is priceable — `fullyPriced` stays true — and is refused
+    ///         below with {NothingToAuction} so the auction can expire into the
+    ///         bad-debt cascade. A lot nobody can value reverts
+    ///         {BlacklistLotUnpriceable} from {_effectiveFrozenFace}, one step
+    ///         earlier. Different errors, different remedies; keep them apart.
+    ///
+    ///         BUYER CONSENT IS EXPLICIT (2026-09-19). `maxPrice` replaced an
+    ///         inference: the old single-argument form treated the start
+    ///         snapshot as a ceiling the buyer had agreed to, but the buyer
+    ///         never saw it — they signed an ERC20 allowance, and the contract
+    ///         spent whatever the curve happened to say at inclusion. A second
+    ///         PARAMETER was chosen over an overload that kept the old
+    ///         signature: this is a pre-launch protocol, so an ABI break is
+    ///         acceptable, and an overload would have left the consent-free
+    ///         entrypoint live — every integrator that did not opt in would
+    ///         keep the defect, which is the definition of a SILENT break.
+    ///         Changing the selector makes every stale caller fail loudly (a
+    ///         compile error in-repo, a no-such-function revert on-chain)
+    ///         instead of quietly settling at an unbounded price.
+    ///
+    ///         WHY HERE AND NOT IN THE CDP. The CDP cannot refund an
+    ///         over-charge: `extractFrozenCollateral` routes the surplus above
+    ///         the position's debt to `sendExcessTo`, which IS the position
+    ///         owner — the very party with the incentive to shrink the lot. Any
+    ///         "charge, then refund the difference" shape inside the CDP would
+    ///         pay the attacker their own griefing profit. The only safe place
+    ///         is before the CDT is pulled, which is here. Keeping it here also
+    ///         leaves both organs' responsibilities where they already were:
+    ///         `Cdp` owns the lot and quotes it, `Auction` owns the price and
+    ///         the pull, and the fix adds NO new storage to either.
+    ///
+    ///         ATOMICITY: the quote and the delivery are read in the SAME
+    ///         transaction, under `nonReentrant`, with only the CDT pull (a
+    ///         protocol-owned Tokenfactory token, no hooks) in between, so
+    ///         nothing can move the frozen set between the two reads.
+    /// @param  positionId Position whose blacklist auction is being settled.
+    /// @param  maxPrice   Highest CDT charge the caller accepts. Reverts
+    ///                    {BlacklistPriceAboveMax} if the computed price
+    ///                    exceeds it. Pass {blacklistAuctionPrice} plus the
+    ///                    caller's own tolerance; pass `type(uint256).max` only
+    ///                    to deliberately accept any price.
+    function settleBlacklistAuction(uint256 positionId, uint256 maxPrice)
+        external
+        nonReentrant
+        returns (uint256 price)
+    {
         BlacklistAuction memory a = blacklistAuctions[positionId];
         if (!a.exists) revert BlacklistAuctionNotFound(positionId);
         if (block.timestamp > a.auctionEndTime) revert BlacklistAuctionExpired(positionId);
-        // A zero-face lot has nothing to deliver: it was opened only so the
-        // position can expire into the bad-debt cascade (see
+
+        // CHARGE FOR WHAT IS DELIVERED. The lot is re-valued HERE, on the state
+        // as it stands now — see {_effectiveFrozenFace} for the full rule and
+        // for the {BlacklistLotUnpriceable} refusal it can raise.
+        a.frozenFaceValue = _effectiveFrozenFace(a);
+
+        // ANTI-GIVEAWAY, ON THE NUMBER THAT IS ACTUALLY CHARGED. A zero-face
+        // lot has nothing to deliver: it was opened only so the position can
+        // expire into the bad-debt cascade (see the ZERO-FACE ESCAPE in
         // {startBlacklistAuction}). Settling it would price at 0 and hand the
         // custody clone away for free while the position keeps its residual
         // debt AND loses its collateral accounting — a strand, not a sale.
+        //
+        // THIS IS THE ONLY ZERO CHECK, and it deliberately runs AFTER the
+        // re-valuation rather than on the raw start snapshot. Checking the
+        // snapshot first was load-bearing only while the snapshot was a
+        // ceiling; now that it is a degraded-oracle FALLBACK it is the wrong
+        // number to refuse on, in both directions. A snapshot of 0 taken while
+        // a feed was down would permanently refuse a lot that is worth real
+        // money once the oracle recovers, and a positive snapshot never
+        // rescues a lot that has since gone to 0. The live face is the number
+        // the buyer pays and the number the borrower loses, so it is the
+        // number the refusal has to be about.
         if (a.frozenFaceValue == 0) revert NothingToAuction(positionId);
 
         price = _blacklistPrice(a);
+        // EXPLICIT CONSENT. Checked BEFORE any state is cleared and before any
+        // CDT moves, so a refused price leaves the auction exactly as it was
+        // and costs the caller nothing but gas.
+        if (price > maxPrice) revert BlacklistPriceAboveMax(positionId, price, maxPrice);
 
         // CEI: clear auction state before external calls.
         delete blacklistAuctions[positionId];

@@ -1739,6 +1739,24 @@ and are slashed on failed redemptions.
   LQ cross-asset profile system (HP-50/51/52/52b/53); port of
   `specs/quint/solidity_lift/lq_profiles.qnt`, gas-gated at C=32 (HP-54). The
   transmuter/LiqQueue consumer is W6; the `ILqPot` escrow seam is zero until then.
+  **AUTH (SCA-L11, 2026-09-19):** two principals and no third. `seedVirtual` is
+  `onlyVirtualSeeder` (SET-ONCE, the `Transmuter`); EVERY other state-mutating
+  external is `onlyLiquidator` (owner-set, the `LiqQueue`) — the leg book
+  (`legElect`/`legRetract`/`legPrincipalMove`/`legConsume`/`legCredit`/`legClaim`/
+  `legClaimBid`), the liquidation paths (`liquidateNative`/`liquidateProfile`/
+  `liquidationEvent`/`liquidateVirtual`/`adjustSeed`) AND the standalone registry
+  surface (`registerProfile`/`deposit`/`seedNative`/`fundPot`/`reelect`). Both
+  gates fail closed while unwired. The last five WERE permissionless; because
+  they write the same `slotRegistry`/`slotProfileTotal`/`legActive` that
+  `_placeSeedLeg` writes, under the same `C = 32` cap and displacement-by-size
+  rule, an unfunded address could evict the Transmuter-owned aggregate seed leg
+  and zero the virtual liquidation depth for a chosen `(asset, tier)`
+  permanently. With them gated, `_placeSeedLeg` is the sole writer of
+  `slotRegistry` in a deployed system — one entry per slot — so the cap and the
+  displacement branch are structurally unreachable. Note the contract still pulls
+  NO token on any of these: `amount` is a self-declared ledger number, which is
+  why the invariant suites anchor every solvency predicate to a real escrow
+  balance rather than to `physIn`/`potFunded`.
 
 ### 10.2 Who-calls-whom {#curator-wiring}
 

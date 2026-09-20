@@ -986,22 +986,56 @@ contract DeployFullSystem is Script {
         // frozen position would have no write-off path at all.
         s.auction.setCdpBlacklistExtraction(address(s.cdp));
 
-        // NOTE — no `setCustodiedDenom` call here, deliberately. Registering a
-        // denom is what ACTIVATES isolation for it; until then the subsystem is
-        // wired and inert rather than wired and broken.
+        // NOTE — no per-denom custody call here, and none is needed any more.
+        // CUSTODY IS DEFAULT-ON (owner ruling 2026-09-18): "we cannot trust
+        // depositors or curators to flag an asset as blacklistable, and they
+        // may not even know — so detection stays abstract and we custody
+        // everything." `Cdp.isCustodiedDenom(denom)` is a DERIVED predicate,
+        // `assetToken[denom] != 0`, so every denom this script wires an ERC20
+        // for (`setAssetToken`, above and in `_onboardAsset`) is custodied the
+        // moment it becomes depositable.
         //
-        // The CUSTODY_VALUE_FLOOR work has since landed, so the old blocker is
-        // gone: a first deposit of a custodied denom now pulls into the shared
-        // pool under the ordinary "approve the CDP" flow and the CDP migrates
-        // the funds itself on promote (Cdp `_reconcileCustody`). The
-        // approve-the-CLONE path only applies to a position that is ALREADY
-        // isolated. `ensureUsdcCustody` respects the same $5 floor.
+        // THIS SUPERSEDES the old deferred-registration note. That note argued
+        // isolation should stay inert until a risk judgement was made per
+        // denom. The ruling rejects the premise: which assets carry an issuer
+        // freeze is NOT knowable ex ante, which is exactly why the default
+        // must be protective. The old note also relied on the registration
+        // being "one `setCustodiedDenom` call away" — but that call was
+        // `onlyOwner` with no timelock field, so after `renounceOwnership` it
+        // was zero calls away from nobody: an autonomously onboarded asset
+        // could never be custodied at all.
         //
-        // Registration still stays out of this script: which assets carry an
-        // issuer freeze is a risk judgement, not deploy wiring, and flipping a
-        // denom on is a governance action with an app-integration story
-        // attached. It is a `setCustodiedDenom` call away whenever that call is
-        // made.
+        // The subsystem is not "wired and broken" by being on: the
+        // CUSTODY_VALUE_FLOOR work means a first deposit still pulls into the
+        // shared pool under the ordinary "approve the CDP" flow and the CDP
+        // migrates the funds itself on promote (Cdp `_reconcileCustody`); the
+        // approve-the-CLONE path only ever applies to a position that is
+        // ALREADY isolated, and `ensureUsdcCustody` respects the same $5
+        // floor. `_wireCustody` above is what makes default-on safe, and
+        // `_assertConformance` makes an unset `cdp.usdcCustodyImpl()`
+        // deploy-fatal, so the clone source can never be missing in
+        // production.
+        //
+        // THERE IS NO REMAINING LEVER, and that is the headline for this
+        // deploy: NOTHING about custody has to be done before
+        // `renounceOwnership`, and nothing about it can be done after. The
+        // opt-OUT (`setCustodyExempt`) that briefly stood here was removed the
+        // same day by a follow-on owner ruling — "there is no need for
+        // exemptions" — so custody is a code property, not configuration, and
+        // there is no launch-window checklist item for it and no way to
+        // mis-configure it.
+        //
+        // That removal also CLOSED a capital-loss path rather than merely
+        // retiring an unused knob. `withdraw` and `closePosition` pick their
+        // payout source from `isCustodiedDenom(d)` (STEP 3 / STEP 6) BEFORE
+        // reconciling custody (STEP 3.5 / STEP 6.5), so any flip of that
+        // predicate from true to FALSE while positions still held the denom in
+        // clones would have paid the withdrawer from the SHARED POOL while the
+        // funds sat in the clone. `setCustodyExempt` was the only thing that
+        // could produce such a flip; `Cdp.setAssetToken` is create-once
+        // (`AssetTokenAlreadyWired`), so the predicate is now MONOTONIC and
+        // the flip is unreachable. See `specs/CAPITAL_LOSS_SURFACE.md` rows
+        // CU-1 / CU-6.
     }
 
     /// @dev W6 Stage 3 (PORT-ONLY N4, docs/W6-TRANSMUTER-LIQUIDATOR-DESIGN.md):
