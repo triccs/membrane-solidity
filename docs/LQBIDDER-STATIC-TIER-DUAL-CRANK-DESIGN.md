@@ -63,7 +63,7 @@ it was state. Deleting state makes the vault MORE rule-like, not less.
 ### 2.1 Why not the existing `Auction.sol`
 
 Verified 2026-09-02: the reusable curve in `Auction.sol` decays the **wrong way** — the shared
-primitive `_getDiscountRatio` (`Auction.sol:1236-1250`) grows a discount `d` over time and pays
+primitive `_getDiscountRatio` (`Auction.sol:1320-1334`) grows a discount `d` over time and pays
 `payout = paid·(1−d)` (`:498-505,838-843`), so the buyer's terms get *worse* with time and there is
 **no oracle input anywhere** ("no TWAP, no oracle", `Auction.sol:90-91`). The one path that decays
 downward (`_blacklistPrice`, `:1037-1042`) is a purpose-built USDC-blacklist helper with no oracle

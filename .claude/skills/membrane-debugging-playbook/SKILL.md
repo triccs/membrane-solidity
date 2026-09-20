@@ -76,6 +76,7 @@ Run failing tests verbosely for the trace: `forge test --match-test <name> -vvvv
 | **T7** | Clean clone won't build; missing OZ / forge-std / submodule paths | Submodule + vendored-OZ layout | No (env), but silent vendored-OZ edits ARE a supply-chain trap |
 | **T8** | Multicall3 won't compile: `block.difficulty` error | Post-Paris source under 0.8.28 | No — use the etch pattern |
 | **T9** | A gate script (drift check) "passes" doing nothing, or dies `xargs: unterminated quote` | Apostrophe kills shell gate under `set -e` | **Yes if you reintroduce it** — the gate silently protects nothing |
+| **T11** | `Error (8936): Invalid character in string. If you are trying to use Unicode characters, use a unicode"..." string literal.` | A non-ASCII char (`—`, `⇒`, `×`, `≈`) inside a plain Solidity string literal — almost always an `assert*` message | No — transliterate to ASCII inside the literal, or use `unicode"..."` |
 | **T10** | `Internal compiler error (CompilerStack.cpp:1417): Assembly exception for bytecode: Tag too large for reserved space` — names NO file | One TEST CONTRACT carries too many cases for solc 0.8.28 + via_ir | No — split the contract (see T10) |
 
 ---
@@ -389,6 +390,29 @@ per build.
 > build stayed red, and a `--skip`-based bisect then showed the culprit was the *repaired*
 > file — the big pre-existing contract that a small edit had tipped over, not the new code.
 > Cost: two full compiles. Rank by contract size first.
+
+---
+
+## T11 — `Invalid character in string` (non-ASCII in a Solidity string literal)
+
+**Symptom.** `forge build` fails with `Error (8936): Invalid character in string. If you are
+trying to use Unicode characters, use a unicode"..." string literal.` It DOES name the file,
+line and column, so it is cheap to fix — the cost is that it usually appears in a batch and
+each round trip is a full via_ir compile.
+
+**Cause.** Solidity's plain `"..."` literal accepts ASCII only. An em dash, `⇒`, `×`, `≈`, a
+curly quote — the characters that make prose readable — are legal in comments and NatSpec but
+illegal in a string. In this repo they arrive in `assertEq(..., "message")` third arguments,
+because the house style writes assertion messages as sentences.
+
+**Fix.** Transliterate inside the literal (`—`→`-`, `⇒`→`=>`, `×`→`x`, `≈`→`~`), or make it a
+`unicode"..."` literal. Do NOT strip the characters from comments and NatSpec — they are fine
+there, and that is where the prose belongs.
+
+**Do it in one pass.** solc reports only the first few, so fixing them one at a time costs a
+15-25 min compile each. Sweep every file you touched with a script that rewrites non-ASCII
+ONLY inside double-quoted spans on non-comment lines, then build once. Bitten twice in one
+session (2026-09-18) — the second time after a compile had already been spent on the first.
 
 ---
 

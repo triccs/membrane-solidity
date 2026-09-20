@@ -234,11 +234,21 @@ shape.
   `address(0)`.** → PORT-ONLY LQ cross-asset profile infrastructure (HP-50/51/52/52b/53), a faithful port
   of `specs/quint/solidity_lift/lq_profiles.qnt` gated by the HP-54 gas profiling (C=32 confirmed). It is
   STANDALONE by design in W3 — the transmuter/LiqQueue consumer wiring is W6 — so the escrow-pot seam is
-  intentionally settable-but-zero. **G10:** the value-moving liquidation paths (liquidateNative/Profile,
-  liquidationEvent) are gated `onlyLiquidator` (owner-set; the W6 consumer; zero disables liquidation);
-  registration + deposits stay permissionless. Its never-overstate safety is proven by the 10 Foundry
-  invariants mirroring the Quint model. Do NOT flag the zero pot seam / zero liquidator as an incomplete
-  wire (W6 wires both). → Source: HP-50/51/52/52b/53/54; §A9/§A11; gap G10; `docs/HP54-GAS-REPORT.md`.
+  intentionally settable-but-zero. **G10 (WIDENED 2026-09-19, SCA-L11):** `onlyLiquidator` now covers
+  EVERY mutator on the contract except `seedVirtual` — not just the value-moving liquidation paths
+  (liquidateNative/Profile, liquidationEvent) but also `registerProfile` / `deposit` / `seedNative` /
+  `fundPot` / `reelect`. **The previous text here — "registration + deposits stay permissionless" — was
+  WRONG and is the blessing SCA-L11 disproved.** It rested on the never-overstate invariant, which did
+  hold; but registration also writes `slotRegistry` / `slotProfileTotal` / `legActive`, which the
+  PRODUCTION Transmuter seed leg shares via `_placeSeedLeg` under the same `C = 32` cap and the same
+  displacement-by-size rule. An unfunded address could therefore evict the protocol's own liquidation
+  backstop from a chosen `(asset, tier)`, permanently — an AVAILABILITY defect that a never-overstate
+  argument cannot see. Proven by `test/regression/N12LqProfileSeedEviction.t.sol`, fixed by the gate,
+  and the same file now pins the refusal. Its never-overstate safety remains proven by the Foundry
+  invariants mirroring the Quint model (the fuzz handler is wired as `liquidator`, so no invariant went
+  vacuous). Do NOT flag the zero pot seam / zero liquidator as an incomplete wire (W6 wires both).
+  → Source: HP-50/51/52/52b/53/54; §A9/§A11; gap G10; `docs/HP54-GAS-REPORT.md`; SCA-L11 in
+  `docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md`.
 
 ## Curator layer — W5 (PORT-ONLY; added 2026-07-22)
 
@@ -374,7 +384,10 @@ PORT-ONLY N4 — the `.qnt` specs are intentionally NOT extended for it.
   the batched `liquidationEvent`, which would also sweep the registry's permissionless `seedNative`
   pool and `registerProfile`'d cohorts, none of which is CDT the queue can draw. Do NOT flag the
   under-ask fill as a shortfall bug, nor the unused `liquidationEvent` as dead code (it remains the
-  standalone/model surface with its own invariants). → Source: HP-50/51.
+  standalone/model surface with its own invariants). NB (2026-09-19, SCA-L11): `seedNative` and
+  `registerProfile` are now `onlyLiquidator`, so those cohorts are no longer ARBITRARILY writable — but
+  they are still UNBACKED (the contract pulls no token), which is what makes the distinction drawn here
+  necessary in the first place. → Source: HP-50/51.
 
 - **The won collateral is NOT auctioned synchronously; it is PUSHED to `lqRecycleSink` (the Auction) and
   the proceeds return through the existing RevenueDistributor→`Transmuter.addRevenue` path
@@ -671,9 +684,296 @@ correction block), §7 (ruling C5).
 
 ## Custody / issuer-freeze / blacklist auction (PORT-ONLY — exists only in membrane-solidity; owner ruling 2026-08-25, implemented 2026-08-27)
 
+- **CUSTODY IS DEFAULT-ON WITH NO CONFIG LEVER, and `isCustodiedDenom` is a DERIVED view, not stored
+  state** (owner ruling 2026-09-18, plus the same-day follow-on that removed the exemption lever).
+  Every denom with a wired `assetToken` is custodied, full stop:
+  `isCustodiedDenom(denom) == (assetToken[denom] != address(0))`. Three things look wrong here and
+  none are. (1) *"There is no allowlist — every asset is treated as freezable."* That is the ruling,
+  verbatim: "we cannot trust depositors or curators to flag an asset as blacklistable, and they may
+  not even know — so detection stays abstract and we custody everything." Detection was already
+  abstract (`AssetFreezeList` probes the Circle and Tether ABIs and returns not-frozen for anything
+  else); custody was the asymmetry. (2) *"There is no way to turn isolation off for an asset that
+  turns out not to need it."* Correct, and deliberate — the owner ruled that "there is no need for
+  exemptions" and the lever was deleted before launch. The permissive direction is not merely
+  expensive, it is ABSENT: no state variable, setter, event or timelock field speaks about custody.
+  That also removed a real loss path rather than just a knob (N2 row CU-1): the withdraw/close payout
+  source is read from `isCustodiedDenom` BEFORE custody is reconciled, so a true→false flip would
+  have paid out of the shared pool while the funds sat in a clone. With the lever gone and
+  `setAssetToken` create-once, the predicate is MONOTONIC and that flip is unreachable. (3) *"The
+  `assetToken != 0` conjunct means configuration order changes a security property."* It is the whole
+  mechanism: `LtvDisco`'s STEP BA-7 (`contracts/LtvDisco.sol:3151`) wires `Cdp.setAssetToken` on the
+  autonomous path, so the wire IS the activation and an asset onboarded after `renounceOwnership` is
+  custodied with no owner in existence. → **Do not file "custody has no per-asset risk review",
+  "default-on is over-broad", or "custody cannot be disabled / needs an emergency opt-out" as
+  findings, and do not propose restoring either the opt-in registry or the opt-out exemption.** DO
+  file it if a new writer, an unset path, or any owner-drivable conjunct re-enters the predicate —
+  that would re-open CU-1's loss path. THE DEFECT THE INVERSION CLOSED, for the record:
+  `isCustodiedDenom` had exactly ONE writer, `setCustodiedDenom`, `onlyOwner` and NOT a
+  timelocked config field — so post-renounce assets could never be custodied at all. Spec:
+  `specs/FROZEN_COLLATERAL.md` §"Default-on custody" and §"CLOSED BY CONSTRUCTION"; N2 rows
+  CU-1 / CU-6.
+
+- **The enumeration array `custodiedDenoms` is GONE, and the removal helper walks the POSITION.**
+  Looks like a lost index and an O(n) regression. Under default-on there is no registry to enumerate,
+  so no array could be maintained; and the walk is strictly cheaper, because a position holds at most
+  `MAX_COLLATERAL_ASSETS = 9` entries where the global list could be long and mostly irrelevant. The
+  walk is BACK-TO-FRONT because `_removeCustodiedCollateral` splices swap-with-last-then-pop. Since
+  2026-09-19 the helper is named `_removeFrozenCustodiedCollateral` (`Cdp.sol:3976`, one call site)
+  and additionally filters on `_isFrozenFor(positionId, d)` — see the frozen-only-lot entry below.
+  → Do not file "missing denom enumeration" or re-add the push/pop bookkeeping.
+
+- **A blacklist auction sells ONLY the FROZEN entries; the position keeps its healthy custodied
+  collateral and is left POOLED afterwards** (PORT-ONLY N4; owner ruling 2026-09-19; closes the
+  SCA-L6 amplifier — option (2), CHOSEN and implemented, in
+  `docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md`). `quoteFrozenAuction` used to price EVERY
+  custodied entry the position held, frozen or not, because settlement handed the whole clone over
+  via `detach`. Under default-on custody that meant ONE Circle blacklisting put a position's ENTIRE
+  basket on a permissionless 99%-off block. It now prices only entries where
+  `_isFrozenFor(positionId, denom)` is true, and `extractFrozenCollateral` runs three ordered steps:
+  EVACUATE every non-frozen custodied balance out of the clone into the CDP's shared pool via
+  `PositionCustody.pushOut` (the reverse of the promote's raw-transfer + `syncIn`); remove ONLY the
+  frozen entries; then `detach(winner)` and clear `custodyOf`. Four things look wrong and are not;
+  three MORE looked fine and were real defects, fixed 2026-09-19 and recorded as (5)-(7).
+  (1) *"`observedFrozen` counts toward the lot predicate, so a stale flag can sell a healthy entry."*
+  Deliberate, on two grounds: it is the SAME predicate the delivery path uses, so quote and lot are
+  the same SET (a narrower quote would sell a winner a basket that is not the basket they get —
+  precisely the defect class being closed) — NOTE the same set is not the same MOMENT, and the
+  start-vs-settlement half of that is closed separately by `Auction._effectiveFrozenFace`, see (5)
+  below — and it is the ONLY detection an unknown-ABI issuer has,
+  so excluding it would make such collateral permanently unauctionable and re-open the PHASE-C hole.
+  Staleness is bounded by two permissionless cures (`probeFrozen` clears symmetrically, `withdraw`
+  clears on the self-heal path) plus `Auction.cancelBlacklistAuction`. (2) *"The position is left
+  with no clone after a sale."* That is the already-specified sub-floor POOLED state; its next
+  deposit/withdraw/close re-promotes it into a fresh clone. Re-promoting inline was REJECTED on
+  purpose: this is an `onlyAuction` settlement tail. A revert there cannot strand a winner's funds
+  (their CDT is pulled inside the same transaction, so the buy just does not happen) but it CAN make
+  the sale impossible and wedge a position whose lot nobody can take — do not add an unbounded
+  external call to it. (3) *"`routeFrozenToBadDebt`'s
+  every-entry-frozen guard must now be unreachable."* No: `Auction.concludeUnsoldBlacklistAuction` is
+  its sole caller and runs INSTEAD OF extraction, never after it, so no evacuation has happened when
+  the guard evaluates and the basket reads bit-identically to the pre-change shape. What DOES change
+  is the state a SOLD auction leaves behind — the position keeps healthy entries, which make that
+  guard FAIL on a later unsold auction. The REFUSAL is correct — a position with live seizable
+  collateral belongs in ordinary liquidation — but the STATE it leaves is an OPEN RESIDUAL, not a
+  clean result, and this entry used to call it "correct, not a regression" full stop. The auction
+  record wedges: settle is past its window, cancel refuses while the denom is frozen, conclude
+  reverts here, and no new auction can open. The guard predates the frozen-only lot; its
+  REACHABILITY does not, because before the change a sale left no custodied entry behind, so
+  "mixed-healthy AND previously sold" effectively did not arise. It is now the ordinary shape of a
+  position that has been through one auction. Not ruled; the plausible cures (conclude retires the
+  record without routing, or cancel retires an EXPIRED record regardless of freeze state) are both
+  behaviour changes. (4) *"Evacuation uses `pushOut`, which can revert the
+  whole settlement."* Chosen over `seize`'s classify-and-continue: an unknown-ABI-frozen entry that
+  carries no `observedFrozen` flag reads healthy, its transfer reverts, and settlement reverts with
+  it — because the alternative silently hands the winner an entry the quote never priced, at the
+  borrower's expense. Nobody is stranded (the bidder's CDT is pulled in the same transaction, so the
+  buy simply did not happen) and the cure is a permissionless `probeFrozen`.
+  (5) **WAS A REAL DEFECT, NOW FIXED — priced at START, delivered at SETTLEMENT.** This entry
+  previously filed it as an accepted residual with the excuse "the whole-clone lot had the same
+  start-vs-settle drift, so narrowing the set does not introduce the timing gap." That is FALSE on
+  the freeze axis, which is the whole of it: pre-change the quote priced every custodied entry and
+  the delivery was the whole clone, so freeze state entered NEITHER side. Putting `_isFrozenFor` on
+  both sides is what made them divergeable — and `settleBlacklistAuction` (`Auction.sol:1151`) takes
+  only a `positionId`, with no minimum-received, so the bidder paid for N entries and could receive
+  M<N with no revert. Exploitable for the price of gas by anyone, and best by the BORROWER:
+  `probeFrozen` is permissionless and CLEARS a stale `observedFrozen` on a healthy live probe, so
+  they shrink the lot, keep the entry, and still have the proceeds applied to their own debt. FIXED
+  (owner-approved): `Auction._effectiveFrozenFace` re-reads `Cdp.quoteFrozenAuction` at settlement
+  and both the price view and the settle path decay THAT number — with NO cap against the start
+  snapshot (owner ruling 2026-09-19, "charge for what's delivered, simple") — with a
+  `NothingToAuction` refusal when the re-read is 0. That zero check is now the ONLY one and sits
+  AFTER the re-valuation, on the number actually charged; refusing on the raw snapshot would have
+  permanently wedged a lot that quoted 0 during an oracle outage and is worth real money after it.
+  INVARIANT: **whenever the delivered lot can be valued at settlement, the winner pays the
+  discounted oracle face of the lot ACTUALLY DELIVERED — exactly, not merely at most.** True
+  because the charge is `mulRatio(liveFace, 1 - d)` with no cap on either side, and `liveFace`
+  comes from the same `quoteFrozenAuction`, over the same `_isFrozenFor` predicate and the same
+  live clone balances, that `extractFrozenCollateral` uses two calls later in the SAME transaction
+  to decide what stays in the container — so the priced set and the delivered set are one set.
+  Exact to `mulRatio`'s floor: at most 1 wei of CDT, never in the buyer's favour.
+  (RESTATED 2026-09-19; two weaker forms retired. "The winner can never pay for an entry they do
+  not receive" was refuted by a reviewer on the SUBSTITUTION case under the old cap — a priced
+  entry A unfreezes, an entry B of equal-or-greater value freezes, the live face does not fall,
+  `min` returns the snapshot, and the winner pays the full start price for a basket containing no
+  A. "Never pays MORE than the face delivered" was true but ONE-SIDED: it permitted paying
+  arbitrarily LESS, which is precisely what the cap did whenever the lot GREW. Under the equality,
+  per-entry payment holds again as a corollary, because the charge is derived from nothing but the
+  delivered set. The equality is qualified only by the unpriceable case in (8), where there is no
+  oracle face to equal and the buyer's `maxPrice` is the bound instead — or, if the snapshot is
+  degraded too, settlement reverts.) In `Auction` and not `Cdp` because the CDP's only refund
+  channel is `sendExcessTo` — the position owner, i.e. the griefer.
+  **THE RESIDUAL THIS ENTRY USED TO ACCEPT IS CLOSED, NOT ACCEPTED (owner ruling 2026-09-19).** It
+  read: "an entry that FREEZES mid-auction still travels free" — equivalently, a lot that GROWS is
+  charged the smaller start face. The `min` cap that caused it is gone. Its only justification was
+  the missing `maxPrice` argument (see (8)); the buyer now states that ceiling themselves, and the
+  stand-in was never free — it paid for itself out of the BORROWER's collateral. Do not re-add the
+  cap: the growth case is pinned by `test_SCAL6_lotThatGrowsAfterTheStartIsChargedFor`
+  (`test/regression/N12BlacklistAuctionSolvent.t.sol`), which the pre-ruling code failed.
+  (6) **WAS A REAL DEFECT, NOW FIXED — `observedFrozen` outlived the entry it described.** The flag
+  is per-(position, denom) and sticky, and `_isFrozenFor` short-circuits on it BEFORE deriving a
+  holder, so a flag left on a sold-away denom is a freeze verdict with no live evidence anywhere:
+  the position's next deposit of that denom read FROZEN and was instantly auctionable. Neither
+  existing clear reaches it (both `withdraw`'s self-heal and `probeFrozen`'s symmetric clear require
+  the denom to still be ON the position). The frozen-only lot is what makes "survives the sale and
+  re-deposits" the normal case, so this would have been manufactured on every sale. FIXED:
+  `_removeFrozenCustodiedCollateral` deletes the flag as each entry is removed, after the predicate
+  has selected it.
+  (7) **WAS A REAL DEFECT, NOW FIXED — evacuated amount vs recorded amount.** The evacuation pushes
+  the clone's LIVE balance while the surviving healthy entry kept its full recorded `asset_amount`,
+  so under a fee-on-transfer token the entry became a claim on the SHARED POOL larger than what the
+  pool received, and the next promote would cover the gap with other positions' funds. Pre-change
+  this died at settlement because every custodied entry was stripped — so the deposit path's "this
+  change inherits that caveat; it does not introduce a new one" was true of the deposit leg and
+  false of the tree. FIXED: `extractFrozenCollateral` STEP 1 measures the CDP's own balance delta
+  across the `pushOut` and writes `asset_amount` down to it, with the matching
+  `collateralRateAssurance` and supply-cap decrements (the pair `closePosition` STEP 6 makes on a
+  partial payout) and a splice at zero. No `_enforceSupplyCap` re-check: the decrement only moves
+  toward the cap, and a revert in this tail wedges a lot nobody can then take.
+  (8) **WAS A REAL DEFECT, NOW FIXED — UNKNOWN PRICED AS ZERO, and buyer consent inferred.**
+  `Cdp._resolvePricesView` (`Cdp.sol:5768`) maps every pricing failure to 0 — tripped circuit
+  breaker, unsafe/stale feed, missing route, reverting adapter, unset oracle — and
+  `quoteFrozenAuction` summed `faceValue` straight over those zeros. A frozen entry whose feed
+  degraded between start and settlement therefore contributed NOTHING to the charge while remaining
+  frozen, and so remaining in the container detached to the winner: the winner received it FREE, and
+  `_effectiveFrozenFace`'s `min` actively selected that shrunken number. ZERO is a legitimate price
+  ("worth nothing"); UNKNOWN is not zero, and because every route collapses to the same 0, the fix
+  belongs at the consumer and not in any one adapter. FIXED: `quoteFrozenAuction` returns a fourth
+  value `bool fullyPriced` (false iff some frozen entry with a non-zero deliverable amount resolved
+  to a zero price), and `_effectiveFrozenFace` DISCARDS the live face when it is false — neither floored
+  nor blended in. A destroyed balance (`destroyBlackFunds`) does NOT set the flag: it delivers
+  nothing, so 0 is a valuation.
+  THIRD HALF — **A DEGRADED START SNAPSHOT IS NOT A TRUSTWORTHY FALLBACK EITHER (2026-09-19).**
+  `startBlacklistAuction` read the start quote's `fullyPriced` and threw it away, so an auction
+  OPENED during an outage stamped an understated `frozenFaceValue` — and, because that snapshot
+  also acted as a ceiling, the lot stayed cheap for its whole seven-day window even after the
+  oracle recovered. The flag is now stored as `BlacklistAuction.startFullyPriced` (one `bool`,
+  packed into an existing slot) and the fallback is conditional on it. The whole rule: live quote
+  `fullyPriced` -> charge the DISCOUNTED LIVE FACE of the lot delivered; live degraded + snapshot
+  trusted -> charge off the snapshot, the last trustworthy number; live degraded + snapshot
+  degraded -> REVERT `BlacklistLotUnpriceable`; always -> revert `BlacklistPriceAboveMax` above the
+  buyer's `maxPrice`. The start is still ALLOWED while degraded, because `startBlacklistAuction` is
+  the only door into the write-off (`routeFrozenToBadDebt` is `onlyAuction`,
+  `concludeUnsoldBlacklistAuction` needs an existing auction) and refusing it would strand the
+  position. The revert is deliberate and loud: there is no honest number, a buyer's ceiling bounds
+  an over-charge and never an under-charge, and the party losing an under-charge is the BORROWER,
+  who is not the caller and consents to nothing here; seven days is room for pricing to recover,
+  and expiry routes to the bad-debt cascade. **"WORTH ZERO" AND "CANNOT PRICE" STAY
+  DISTINGUISHABLE**: a lot genuinely worth nothing is PRICEABLE (`quoteFrozenAuction` `continue`s
+  on a zero deliverable amount before it ever looks at a price, so a destroyed balance and a
+  clone-less pooled position return `fullyPriced == true` with face 0), and it is refused
+  `NothingToAuction`, which leaves the ZERO-FACE ESCAPE intact; an unpriceable lot never reaches
+  that check and reverts `BlacklistLotUnpriceable` one step earlier. Two states, two errors, two
+  remedies — never fold one into the other. The public view `blacklistAuctionPrice` PROPAGATES the
+  unpriceable revert rather than returning a sentinel, because its contract is "the number
+  settlement charges" and settlement charges nothing there; `0` is already taken by the worthless
+  lot and `type(uint256).max` reads as a price to any integrator that does not special-case it,
+  while a typed revert is catchable and matches the view's existing `BlacklistAuctionNotFound`.
+  Pinned by `test_SCAL6_degradedStart_isNotPermanentlyCheapOncePricingRecovers` and
+  `test_SCAL6_neitherLiveNorSnapshotTrusted_settlementRevertsAndIsNotAZeroFace`
+  (`test/regression/N12BlacklistAuctionSolvent.t.sol`). SECOND HALF: `settleBlacklistAuction`
+  took only a `positionId` and inferred consent from a ceiling the buyer never saw — the buyer
+  signed an ERC20 allowance and the contract spent whatever the decay curve said at inclusion. It is
+  now `settleBlacklistAuction(uint256 positionId, uint256 maxPrice)` and reverts
+  `BlacklistPriceAboveMax` before any state is cleared or any CDT moves. A second PARAMETER rather
+  than an overload: pre-launch, the ABI break is acceptable, but an overload would have left the
+  consent-free entrypoint live for anyone who did not opt in — a SILENT break — whereas a changed
+  selector fails loudly.
+  ONE RESIDUAL, RECORDED: the `pushOut` revert of (4) is a liveness cost — such a position cannot
+  settle a sale until someone probes it. Detectors:
+  `test_FrozenOnlyLot_HealthyCustodiedEntryStaysWithThePosition` and
+  `test_AfterSale_RedepositIsNotAuctionableWithoutFreshEvidence`
+  (`test/UsdcBlacklistAuction.t.sol`); `test_SCAL6_settlementReprice_unfrozenEntryIsNotPaidFor` and
+  `test_SCAL6_settlementReprice_fullyUnfrozenLotCannotBeTakenForFree`,
+  `test_SCAL6_degradedOracle_unpriceableEntryDoesNotDiscountTheCharge`,
+  `test_SCAL6_settleAboveMaxPriceReverts`, `test_SCAL6_settleAtMaxPriceSucceeds`,
+  `test_SCAL6_lotThatGrowsAfterTheStartIsChargedFor`,
+  `test_SCAL6_degradedStart_isNotPermanentlyCheapOncePricingRecovers` and
+  `test_SCAL6_neitherLiveNorSnapshotTrusted_settlementRevertsAndIsNotAZeroFace`
+  (`test/regression/N12BlacklistAuctionSolvent.t.sol`).
+  → **Do not file "auction sells healthy collateral", "position left without a clone", "stale
+  `observedFrozen` widens the lot", "a lot that grows is delivered free", or the start-vs-settle
+  drift; the first is fixed, the growth residual and the drift are both fixed by (5), and the other
+  two are the recorded design.** DO file the unsold-conclude wedge of (3) — it is open and unruled.
+  DO file any re-appearance of a cap against `frozenFaceValue`, of an unconditional snapshot
+  fallback, or of a sentinel return in place of `BlacklistLotUnpriceable` — each re-opens (5) or (8).
+
+- **A depositor approves the CDP and NEVER a per-position clone** (PORT-ONLY N4; owner ruling
+  2026-09-19, `Cdp.sol:1442`). `Cdp.deposit` used to call
+  `IPositionCustody(clone).pullIn(token, msg.sender, amount)` once a position was isolated, and
+  `pullIn` does `safeTransferFrom(from, THE CLONE)` — so the depositor needed an allowance against a
+  PER-POSITION address that does not exist until the position does and is discoverable only by
+  reading `custodyOf`. That integration break is why custody registration was originally deferred
+  (commit `74b0c183`); under default-on custody it would have hit every depositor on every top-up.
+  Every deposit now pulls from the user to the CDP under the ordinary `approve(cdp)` flow, and an
+  already-isolated position has the funds moved into its clone INTERNALLY with the same raw-transfer
+  + `syncIn` pattern `_reconcileCustody`'s PROMOTE branch uses (from the CDP's own pool, where no
+  allowance exists or should be required). `PositionCustody.pullIn` still exists but the CDP no
+  longer calls it — that is dead-by-design, not an oversight. FEE-ON-TRANSFER, the one thing that
+  looks new and is not: `credited` is still the balance DELTA the CDP actually received (audit fix
+  F4), never the nominal amount, and `syncIn` credits the clone's own landed delta, so a token that
+  skims a SECOND time on the internal hop leaves the clone fractionally short of the position's
+  recorded collateral. That is exactly the pre-existing FEE-ON-TRANSFER CAVEAT documented on
+  `_reconcileCustody`'s promote branch — inherited by this routing, not introduced by it. Detector:
+  `test_Deposit_SecondDepositNeedsOnlyACdpApproval` (`test/UsdcBlacklistAuction.t.sol`). → Do not
+  file "`PositionCustody.pullIn` is unreachable dead code" or "deposit double-transfers"; do not
+  propose restoring the approve-the-clone path. DO file a NEW fee-on-transfer shortfall if it is not
+  the documented promote-branch caveat.
+
+- **THERE IS NO POOLED-HOLDER FALLBACK: a custodied denom on a clone-less position reads NOT FROZEN,
+  and `probeFrozen` REFUSES it with `NoProbeHolder`** (PORT-ONLY N4; owner ruling 2026-09-19).
+  *This entry replaces, and reverses, the one that stood here for one day.* That entry said
+  `probeFrozen` "no longer refuses a custodied denom whose position owns no clone" and that
+  `_isFrozenFor` "falls back to `address(this)` as the holder", called both REQUIRED to keep
+  default-on from narrowing behaviour, and instructed readers not to restore `NoProbeHolder`. **The
+  owner reverted both widenings.** `_isFrozenFor` derives the holder as
+  `isCustodiedDenom(denom) ? custodyOf[positionId] : address(this)` and nothing else (`Cdp.sol:3601`);
+  `probeFrozen` reverts `NoProbeHolder(positionId, denom)` again (declaration `Cdp.sol:741`, revert
+  `Cdp.sol:3722`). The reason the old framing was wrong: a pooled verdict is a SHARED verdict, and
+  `observedFrozen` is a sticky per-position flag, so ONE issuer action against the CDP's own address
+  would have flipped EVERY sub-floor position to frozen — and therefore auctionable at up to 99%
+  off — in a single transaction, with `probeFrozen` as the keeper-drivable write side of it. The
+  "silent detection gap" the fallback closed is not a gap that matters: `CUSTODY_VALUE_FLOOR`
+  ($5, `5e18`) sits deliberately BELOW `DEBT_MINIMUM` (library default `100e18`; the SHIPPED deploy wires `debtMinimum = 20e18`, `script/DeployFullSystem.s.sol:192,394`)
+  (`contracts/lib/DeploymentDefaults.sol:51,81`; the dev note at `:77-80` states the property
+  outright), so any position carrying debt is always above the floor and always isolated in its own
+  clone. Only never-borrowed dust is ever pooled, and dust carrying no debt is not liquidatable in
+  the first place, so there is nothing a freeze verdict on it could enable. Were the case ever to
+  become reachable it must be handled by ordinary individual liquidations, never by a pooled verdict
+  standing in for a per-position one. CONSEQUENCE, recorded deliberately: a pooled position can now
+  read frozen ONLY through `observedFrozen` planted by a real engine-gated seizure failure —
+  per-position evidence rather than a shared verdict. Pinned by
+  `test_Custody_SubFloorStaysPooled_BlacklistNoOp` (`test/CustodyFloorRecycling.t.sol`, whose own
+  comment is the ruling: "Otherwise one issuer action against the CDP would flip every sub-floor
+  position to auctionable at once") and `test_PoolBlacklist_DoesNotFreezeASubFloorPosition`
+  (`test/UsdcBlacklistAuction.t.sol`). → **Do not file "sub-floor positions have a freeze-detection
+  blind spot" or "`probeFrozen` refuses a legitimate position", and do not re-propose either the
+  `address(this)` holder fallback or the pooled probe leg.** DO file it if any path lets a verdict
+  taken against a SHARED address write per-position state.
+
+- **`setUsdcCustodyImpl(address(0))` REVERTS `ZeroAddress`** (PORT-ONLY N4; owner ruling 2026-09-19,
+  `Cdp.sol:1109`). Looks like an owner losing a legitimate ability to unwire a component. Unsetting
+  the implementation is not a legitimate operation: with custody default-ON it was the ONLY way to
+  reach `_custodyMintable() == false` on a correctly-deployed system, and in that state
+  `_reconcileCustody`'s promote branch silently early-returns and leaves an above-floor position
+  POOLED. That early return (the entry below) exists to keep a MISSING wire from bricking the capital
+  path on a mis-deployed system, NOT to absorb a live misconfiguration of a running one. Rejecting
+  zero makes the un-mintable state unreachable after a correct deploy, so the early return can never
+  hide anything. → Do not file "owner cannot unset the custody implementation".
+
+- **`_reconcileCustody` refuses to PROMOTE when no clone source is wired** (`_custodyMintable()`,
+  `REMEDIATION (custody-unmintable)`). Looks like custody silently failing to apply. It is the
+  fail-safe direction: default-on made the promote branch reachable for every wired denom, so without
+  the gate a missing `usdcCustodyImpl` would revert `CustodyImplUnset` on deposit / withdraw / close —
+  a brick on the capital path caused by the ABSENCE of config. The fallback is the sub-floor pooled
+  state, which is specified, tested, freezable and auctionable. Production cannot reach it:
+  `_assertConformance` makes an unset impl DEPLOY-FATAL. Same stance as the neighbouring
+  `REMEDIATION (custody-oracle-outage)` bail. → Do not file "custody can be silently disabled by
+  omitting a wire"; file it against the deploy gate if that gate ever disappears.
+
 - **The entire subsystem has no Rust or Quint counterpart.** `contracts/lib/PositionCustody.sol`,
   `contracts/lib/SeizureTransfer.sol`, `contracts/lib/AssetFreezeList.sol`, `Cdp.observedFrozen` +
-  `custodyOf` + `isCustodiedDenom` + `probeFrozen`, and the `Auction` blacklist-auction lifecycle
+  `custodyOf` + `isCustodiedDenom` + `probeFrozen`, and the `Auction`
+  blacklist-auction lifecycle
   (`startBlacklistAuction` / `settleBlacklistAuction` / `cancelBlacklistAuction` /
   `concludeUnsoldBlacklistAuction` / `routeFrozenToBadDebt`) are net-new port additions. `membrane-core`
   models no issuer that can freeze a holder's balance, so there is nothing to be in parity WITH.
@@ -703,12 +1003,25 @@ correction block), §7 (ruling C5).
   severed the last exit and left residual debt with NO write-off path at all. The window exists purely
   to expire into the bad-debt cascade; `settleBlacklistAuction` refusing a zero-face lot is what keeps
   it from becoming a free-clone giveaway. Source: owner ruling 2026-08-27.
+  **Widened, not changed in kind, by the frozen-only lot (2026-09-19):** because the quote now prices
+  only the FROZEN entries, a position whose frozen denom was DESTROYED can quote 0 even while it still
+  holds valuable HEALTHY custodied entries — a state the whole-clone quote would have priced above
+  zero. The auction opens, can never settle, and expires; `routeFrozenToBadDebt` then correctly
+  REVERTS `FrozenRoutingRequiresAllFrozen`, because those healthy entries are live seizable collateral
+  and belong in ordinary liquidation rather than being written off into the cascade. → Do not file
+  "zero-face auction leaves the position stranded" for a position that still holds seizable
+  collateral; liquidation is its path, not the waterfall.
 
 - **Sub-floor (below `CUSTODY_VALUE_FLOOR`, $5) positions stay POOLED and may be frozen and auctioned
   like any other.** Looks like an unprotected class of user. Owner ruling 2026-08-27: "The minimum is
   a spam detector which means handling it adversarially isn't bad, we can freeze AND Auction, these
   will never be real users." → Do not file findings that sub-floor pooled positions receive weaker
-  freeze handling than custodied ones.
+  freeze handling than custodied ones. **NARROWED 2026-09-19 (see the no-pooled-holder-fallback entry
+  above):** such a position's DETECTION route is now `observedFrozen` from a real engine-gated seizure
+  failure only — `probeFrozen` refuses it (`NoProbeHolder`) and `_isFrozenFor` does not probe the pool
+  on its behalf. The 2026-08-27 stance is unchanged in substance (a sub-floor position that IS frozen
+  is still freezable and auctionable); what was removed is a SHARED, pool-address verdict being
+  written onto individual positions.
 
 - **`Cdp.probeFrozen` is PERMISSIONLESS and writes state.** Looks like an unguarded write to the flag
   that gates a 99%-off Dutch auction. It is guarded, but by CONSTRUCTION rather than by an access
@@ -731,7 +1044,12 @@ correction block), §7 (ruling C5).
   (`contracts/lib/DeploymentDefaults.sol`, $5); below it the collateral sits in the shared CDP pool.
   Looks like an isolation gap. It is the deliberate spam-tier boundary — see the owner ruling in the
   section above ("the minimum is a spam detector … these will never be real users"). → Do not file
-  "sub-floor positions are not isolated" as a finding.
+  "sub-floor positions are not isolated" as a finding. **The 2026-09-18 default-on ruling did not
+  change the floor, and deliberately so** ("sub-floor positions are spam-tier" is a standing,
+  separate ruling) — but it does make the floor MORE load-bearing: with every wired denom custodied,
+  the floor is now the only bound on an unreclaimable (EIP-6780) clone population across the whole
+  collateral set, where before it bounded only the registered denoms. → Treat the floor as a
+  launch-critical parameter, not a nicety; do not file "the floor should also have been inverted".
 
 - **Custody is evaluated ONLY at action time** (deposit / withdraw / close / the explicit
   `ensureUsdcCustody` trigger), never on price drift. A position that crosses the floor purely because
@@ -762,6 +1080,36 @@ correction block), §7 (ruling C5).
   clone can never be reclaimed by destruction. `Collateral`'s free-list re-issues it. The candidate
   loop deliberately SKIPS a failing candidate rather than reverting — a poisoned entry must never be
   able to block clone acquisition for everyone.
+
+- **The free-list scan is BOUNDED at `MAX_FREE_LIST_SCAN` = 5 candidates per `acquireClone`, and the
+  bounded scan still POPS what it inspects** (`contracts/Collateral.sol:140`, loop `:543`; added
+  2026-09-19). Looks like an arbitrary magic number, and like a recycler that gives up too early — a
+  fresh clone is minted while recyclable entries still sit on the list. It is a DoS bound. Skipping a
+  bad candidate handles ONE poisoned entry; it does nothing about MANY. Each candidate costs three
+  external staticcalls (`detached()`, `cdp()`, `isEmpty()`) and `isEmpty()` walks that clone's
+  `_tokens` list, so an unbounded scan let anyone who can get clones released (closing or demoting
+  their OWN positions — permissionless by design) and then donate 1 wei to each build a prefix that
+  is never acceptable: `isEmpty()` reads live `balanceOf`, `_tokens` is never pruned, and nobody can
+  move the dust back out because the released clone is bound to no position. A long enough prefix ran
+  `acquireClone` out of gas; the revert rolled the `pop()`s back with it, making the prefix PERMANENT
+  and bricking every promote — every deposit into a position above `CUSTODY_VALUE_FLOOR`. → Do not
+  file "the recycler mints while the free-list is non-empty" as a finding, and do not "improve" the
+  scan by removing the cap or by skipping candidates without popping them.
+  - **OURS, not inherited.** Before the 2026-09-18 default-on ruling nothing was custodied unless an
+    owner registered the denom, so on the shipped configuration no clone was ever minted or released
+    and `_custodyFreeList` was provably always empty — the unbounded loop had no reachable input.
+    Default-on makes released clones ordinary, which is what makes a poisoned free-list reachable, so
+    the bound belongs to that change rather than being a pre-existing defect we inherited.
+  - **SELF-DRAINING is why it is a rent and not a brick.** Popping every inspected candidate consumes
+    a poisoned prefix 5 entries per acquisition instead of stepping over it, so the attacker must
+    fund and poison 5 fresh promote/demote cycles to tax ONE victim promote by ~95k gas, and a
+    recyclable clone deeper in the list is reached after `ceil(prefix / 5)` acquisitions.
+  - **The cap is deliberately not 0 or 1** — recycling has to survive it. EIP-6780 makes a clone
+    un-reclaimable, so a dead recycler would ratchet the clone population with CUMULATIVE rather than
+    concurrent positions. Both sides are pinned:
+    `test_Custody_FreeListScanIsBounded_PoisonedHeadCannotBrickPromote`,
+    `test_Custody_PoisonedPrefixSelfDrains_DeepCloneEventuallyReached` and
+    `test_Custody_ScanCap_StillRecyclesHeadClone` (`test/CustodyFloorRecycling.t.sol`).
 
 - **Two sources of truth for the clone implementation, on purpose.** `Cdp.usdcCustodyImpl` (setter,
   authoritative) and `Collateral.custodyImpl` (recycler). The CDP mints locally when `Collateral` is
@@ -956,5 +1304,7 @@ there is no reason for that to be a permissionless call."*
 - **Every OTHER unguarded state-mutating external on a deployed contract is classified in
   `scripts/unguarded-mutators.json`** (gate: `scripts/check-unguarded-mutators.py`, CI). Read the
   register before flagging a permissionless function; flag anything the gate reports UNCLASSIFIED.
-  Open items that are NOT by design and await the owner: SCA-L11 (`LqProfileRegistry` Profile/Native
-  surface), SCA-L6 (`Auction.startBlacklistAuction` on a solvent position) — same sweep doc.
+  Open items that are NOT by design and await the owner: SCA-L6 (`Auction.startBlacklistAuction` on a
+  solvent position) — same sweep doc. SCA-L11 (`LqProfileRegistry` Profile/Native surface) is FIXED
+  (2026-09-19, option (1) — the five entrypoints gated `onlyLiquidator`); its five register waivers are
+  removed and the gate passes on them.
