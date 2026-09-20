@@ -411,6 +411,15 @@
     ],
     "ISacrificeLedger": [
       "SacrificeLedger"
+    ],
+    "ILiquidationEscrowRef": [
+      "LiquidationEscrow"
+    ],
+    "ILqTransmuterDrawRef": [
+      "Transmuter"
+    ],
+    "ILqVirtualDepthRef": [
+      "LqProfileRegistry"
     ]
   },
   "external": {

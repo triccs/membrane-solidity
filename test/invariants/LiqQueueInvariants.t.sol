@@ -139,10 +139,7 @@ contract LiqQueueHandler is Test {
     ///      (`test_UpdateQueue_GrowAfterShrink_DoesNotClobberLiveTier`).
     function resizeQueue(uint256 maxPremiumSeed) external {
         uint256 curMax = q.getQueue(ATOM).maxPremium;
-        // SHRINK-ONLY on this branch: growing back over a shrunk, partially drawn tier hits the
-        // pre-existing updateQueue re-init defect (fixed on fix/liqqueue-updatequeue-grow-reinit,
-        // pending the owner's ruling). The grow direction ships with that fix.
-        uint256 newMax = bound(maxPremiumSeed, q.MIN_PREMIUM(), curMax);
+        uint256 newMax = bound(maxPremiumSeed, q.MIN_PREMIUM(), q.MAX_PREMIUM());
         vm.prank(owner);
         try q.updateQueue(ATOM, true, newMax, false, 0) {
             if (newMax < curMax) ++shrinks;
@@ -383,15 +380,27 @@ contract LiqQueueInvariantsTest is Test {
     ///      pops). Under the OR the masked `_totalBidSupply` still equals the
     ///      naive sum — which is what
     ///      `invariant_escrowed_supply_matches_naive_sum` below enforces.
+    /// @dev PROPOSAL D15: the bid half of the OR is the tier's LIVE set
+    ///      (`liveBidCount`), not `getSlot`'s 6th return. They were the same
+    ///      number before D15; afterwards `getSlot` reports the RAW `bids[]`
+    ///      length, which ALSO counts the dead old-epoch records a deferred drain
+    ///      leaves in place. The mask, `_consumeSlotLegs` and
+    ///      `_syncTierBitAfterPop` are all stated on the live set, so the
+    ///      predicate's MEANING is unchanged — a drained tier's bit clears in
+    ///      `_recordDraw` exactly where `_drainSlot` used to clear it. The raw
+    ///      length is additionally asserted to cover the live set, so a bug that
+    ///      let `liveBids` drift ABOVE the array would still fail here.
     function invariant_active_mask_matches_bids() public view {
         (uint256 activeMask,) = q.tierMasks(ATOM);
         uint256 maxP = q.MAX_PREMIUM();
         for (uint256 p = 0; p <= maxP; ++p) {
             (uint256 total,,,,, uint256 nb,) = q.getSlot(ATOM, p);
+            uint256 live = q.liveBidCount(ATOM, p);
+            assertGe(nb, live, "raw bids[] length must cover the live set");
             assertEq(
                 (activeMask >> p) & 1,
-                (nb > 0 || total > 0) ? 1 : 0,
-                "active tier bit != (bids non-empty || totalBidAmount > 0)"
+                (live > 0 || total > 0) ? 1 : 0,
+                "active tier bit != (live bids non-empty || totalBidAmount > 0)"
             );
         }
     }
@@ -429,6 +438,14 @@ contract LiqQueueInvariantsTest is Test {
         // ... then GROW back over it. This is the exact ordering the
         // grow-after-shrink class detector needs: the re-init loop walks
         // tiers 4..9 and must touch ONLY the genuinely virgin ones.
+        handler.resizeQueue(9);
+        assertEq(handler.grows(), 1, "resizeQueue must land a GROW after the shrink");
+        assertEq(q.getQueue(ATOM).maxPremium, 9, "window grown back to 9");
+        (, uint256 prod5After,,,,,) = q.getSlot(ATOM, 5);
+        assertEq(prod5After, prod5, "the regrow must not re-init the LIVE tier 5");
+        (, uint256 prod9,,,,,) = q.getSlot(ATOM, 9);
+        assertEq(prod9, 1e18, "the genuinely VIRGIN tier 9 was initialised by the grow");
+
         handler.retractFull(2);
         assertEq(handler.fullRetracts(), 1, "retractFull must land");
         (activeMask,) = q.tierMasks(ATOM);

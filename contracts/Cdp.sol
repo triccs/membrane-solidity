@@ -275,16 +275,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         uint64 timeAffiliated;
     }
 
-    /// @notice Liquidation propagation snapshot — cdp.qnt:144-156.
-    ///         Per Translation Rule 4 the engine call is synchronous on EVM,
-    ///         so the `active` flag is informational only.
-    struct LiquidationPropagation {
-        address targetOwner;
-        uint256 targetPositionId;
-        address caller;
-        uint256 totalRepaid;
-        bool active;
-    }
+    // PROPOSAL D2 (gas): `struct LiquidationPropagation` (cdp.qnt:144-156) and
+    // the `repayPropagation` state it backed are GONE. Per Translation Rule 4
+    // the engine call is synchronous on EVM, so the snapshot was informational
+    // only and nothing ever read it back. See the removal note at the old
+    // declaration site below.
 
     /// @notice Freeze-timer pair — mirrors Rust `FREEZE_TIMER`
     ///         (`positions.rs:3372-3393`). On freeze, `startTime` stamps now;
@@ -405,9 +400,15 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @notice Per-position affiliations.
     mapping(uint256 => AffiliateData[]) internal _affiliations;
 
-    /// @notice Liquidation in-flight propagation (cdp.qnt:144-156). Set by
-    ///         `liquidate()` and cleared on cascade settle.
-    LiquidationPropagation public repayPropagation;
+    // PROPOSAL D2 (gas): `LiquidationPropagation public repayPropagation`
+    // removed. It was WRITE-ONLY: set at the top of `liquidate()` and cleared
+    // at the end, five storage slots per liquidation, and no contract, lens,
+    // script or off-chain caller ever read the auto-getter. The information it
+    // mirrored (target owner, position id, caller) is already carried by the
+    // synchronous `liquidationEngine.liquidate(positionId, positionOwner,
+    // msg.sender)` argument list and by the `PositionLiquidated` event.
+    // PORT DIVERGENCE pending the owner's ruling: `cdp.qnt:144-156` still
+    // models `liquidation_propagation`.
 
     /// @notice Per-asset rate assurance snapshot — mirrors
     ///         `collateral_rate_assurance` storage in cdp.qnt:204.
@@ -2256,18 +2257,13 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         }
         // [/STEP 3]
 
-        // [STEP 4: stage the propagation, call engine]
+        // [STEP 4: call engine]
         // Min-2 (FIXED): forward the real liquidator (`msg.sender`) to the
         // engine via the 3-arg `liquidate`, so the keeper/caller fee routes to
         // the actual liquidator and not to this CDP (which the engine would
-        // otherwise see as `msg.sender`). Also mirrored into `repayPropagation`.
-        repayPropagation = LiquidationPropagation({
-            targetOwner: positionOwner,
-            targetPositionId: positionId,
-            caller: msg.sender,
-            totalRepaid: 0,
-            active: true
-        });
+        // otherwise see as `msg.sender`).
+        // PROPOSAL D2 (gas): the `repayPropagation` mirror that used to be
+        // staged here is removed — write-only state, five slots per call.
 
         // Timer-only lane flag — must survive to STEP 6, where the post-op
         // solvency assert is skipped: an in-band position is DELIBERATELY left
@@ -2375,7 +2371,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [/STEP 5]
 
         emit PositionLiquidated(positionOwner, positionId);
-        repayPropagation.active = false;
+        // PROPOSAL D2 (gas): `repayPropagation.active = false` removed with the
+        // struct — the cascade is synchronous, so the flag was never observable
+        // as `true` by anything outside this call frame.
 
         _assertCollateralRateAlignment();
 
@@ -4971,19 +4969,25 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     // -----------------------------------------------------------------
 
     /// @notice Non-view: accrue interest then return the position's total debt,
-    ///         the credit price, and the CDT recallable from deployment venues.
+    ///         the credit price, the CDT recallable from deployment venues, and
+    ///         how many deployment venues the position has.
     ///         Engine step 1 (`_step1_debtAccrue`). `onlyEngine`.
+    /// @dev    PROPOSAL N4 (gas): `venueCount` is the `deployedTo` length this
+    ///         call already reads inside `_retrievableVenueCdt`. It exists so
+    ///         `LiquidationEngine._step1_5_venueRecall` can skip its
+    ///         `getDeployedTo` external call on a position with no venues; see
+    ///         the note on {ILiquidationPositionView.accrueAndReadDebt}.
     function accrueAndReadDebt(uint256 positionId, address positionOwner)
         external
         onlyEngine
-        returns (uint256 totalDebt, uint256 creditPrice, uint256 venueRecallAmount)
+        returns (uint256 totalDebt, uint256 creditPrice, uint256 venueRecallAmount, uint256 venueCount)
     {
         StoredPosition storage p = _positions[positionId];
         if (!p.exists || p.owner != positionOwner) revert PositionNotFound(positionId);
         _accruePosition(p);
         totalDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
         creditPrice = _creditPriceForController();
-        venueRecallAmount = _retrievableVenueCdt(p, totalDebt);
+        (venueRecallAmount, venueCount) = _retrievableVenueCdt(p, totalDebt);
     }
 
     /// @notice View variant of {accrueAndReadDebt} (no accrual). Legacy shim for
@@ -4996,7 +5000,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         StoredPosition storage p = _positions[positionId];
         totalDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
         creditPrice = _creditPriceForController();
-        venueRecallAmount = _retrievableVenueCdt(p, totalDebt);
+        (venueRecallAmount,) = _retrievableVenueCdt(p, totalDebt);
     }
 
     /// @notice Engine step 2 (`_step2_collateralAssess`): the position's
@@ -5212,15 +5216,33 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
     /// @notice Total CDT recallable from a position's deployment venues, capped
     ///         at `cap`. Gas-metered, revert-safe per venue.
-    function _retrievableVenueCdt(StoredPosition storage p, uint256 cap) internal view returns (uint256 total) {
+    /// @dev    PROPOSAL N4 (gas): also returns `venueCount` — the length of the
+    ///         `deployedTo` array this walk already loads. The engine's
+    ///         `_step1_5_venueRecall` used to re-learn it with a second
+    ///         `getDeployedTo` external call; handing it back here is free
+    ///         (the slot is read either way) and lets the engine skip that
+    ///         call entirely on a position with no venues. It must stay
+    ///         EXACTLY `getDeployedTo(positionId).length` — never a count of
+    ///         non-zero-address or non-reverting venues — because the engine
+    ///         still has observable work (venue bans, skip events) to do for
+    ///         venues that report nothing.
+    function _retrievableVenueCdt(StoredPosition storage p, uint256 cap)
+        internal
+        view
+        returns (uint256 total, uint256 venueCount)
+    {
         uint256 vn = p.deployedTo.length;
+        venueCount = vn;
         for (uint256 i = 0; i < vn; ++i) {
             address venue = p.deployedTo[i].venue;
             if (venue == address(0)) continue;
             try IDeployableVenue(venue).retrievableCdt{gas: VENUE_VIEW_GAS_LIMIT}(p.owner) returns (uint256 r) {
                 total += r;
             } catch {}
-            if (total >= cap) return cap;
+            if (total >= cap) {
+                total = cap;
+                return (total, venueCount);
+            }
         }
         if (total > cap) total = cap;
     }

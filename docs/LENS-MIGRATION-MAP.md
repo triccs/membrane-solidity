@@ -172,10 +172,16 @@ LqProfileRegistry leg-book read surface consumed by LiqQueue (`potUsable`,
 `legSupply`, `legDepthAt`, `biddingPrincipalOf`, `biddingEscrowTotalOf`, `legBidOf`,
 `legBidCount`, `legPending`).
 
+NO LONGER MOVABLE — DELETED (2026-09-20): `LiquidationEngine.statsLength` and
+`statAt` were listed as movable below. They are GONE: PROPOSAL D1 deleted them
+outright together with the `_stats` ring buffer they read
+(`contracts/LiquidationEngine.sol:584`, `:1015`), so there is nothing left to
+move and they must not be re-added to a lens. The per-liquidation history they
+exposed is now event-only.
+
 Movable (each needs minimal getters for internal state — do the byte math per move):
-`LiquidationEngine.isTimerActive` 666 / `statsLength` 674 / `statAt` 680 (internal
-`_timers`/`_stats`), pure `applyFeeCap` 691 + `immediateThreshold` 700 (zero-getter
-moves); `LiqQueue.getSlot` 1613 / `getActiveBid` / `getWaitingBid` / `getBidLoc` /
+`LiquidationEngine.isTimerActive` (internal `_timers`), pure `applyFeeCap` +
+`immediateThreshold` (zero-getter moves); `LiqQueue.getSlot` 1613 / `getActiveBid` / `getWaitingBid` / `getBidLoc` /
 `physicalBidSupply` / `escrowedBidSupply` / `virtualBidSupply` / `pendingCollateral`
 / `getActiveBidLive` (internal `slots`/`queues`/`bidIndex` — one packed-slot getter
 serves them all); forwarders `biddingPrincipal` 985 / `biddingEscrowTotal` 990

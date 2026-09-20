@@ -1,0 +1,22 @@
+{
+  "S8_borrow_existingPosition": "356913",
+  "S8_borrow_existingPosition__refund": "2800",
+  "S8_deposit_existingPosition": "190817",
+  "S8_deposit_existingPosition__refund": "2800",
+  "S8_openPosition_depositOnly": "459949",
+  "S8_openPosition_depositOnly__refund": "2800",
+  "S8_open_deposit_borrow_oneTx": "733966",
+  "S8_open_deposit_borrow_oneTx__refund": "48200",
+  "S8_open_deposit_borrow_twoCalls_borrow": "329705",
+  "S8_open_deposit_borrow_twoCalls_borrow__refund": "2800",
+  "S8_open_deposit_borrow_twoCalls_deposit": "459949",
+  "S8_open_deposit_borrow_twoCalls_deposit__refund": "2800",
+  "S8_repay_full_withdraw_all": "392841",
+  "S8_repay_full_withdraw_all__refund": "98210",
+  "S8_repay_partial": "343734",
+  "S8_repay_partial__refund": "65300",
+  "S8_router_join_existingPosition_control": "481542",
+  "S8_router_join_existingPosition_control__refund": "48200",
+  "S8_wrapper_open_borrow": "487399",
+  "S8_wrapper_open_borrow__refund": "45400"
+}

@@ -1441,3 +1441,89 @@ there is no reason for that to be a permissionless call."*
   solvent position) — same sweep doc. SCA-L11 (`LqProfileRegistry` Profile/Native surface) is FIXED
   (2026-09-19, option (1) — the five entrypoints gated `onlyLiquidator`); its five register waivers are
   removed and the gate passes on them.
+
+## Gas-behavioral merge — D1/D2/D3/D10/D13/D14/D15 (PORT-ONLY; owner rulings 2026-09-20)
+
+Owner, 2026-09-20 (board §"OWNER RULINGS: gas-behavioral", verbatim): *"Yes to all 4, seems like
+these decisons were agreeed to earlier in the other session anyway."* — accepting **D13**, **B9**
+(the P1 batch D1/D2/D10/D14), **B5** (keep D3, REJECT D4) and **B6** (D15). Recorded here so an
+audit pass over `merge/gas-behavioral` (and, after it lands, over master) does not re-report the
+observable changes below as findings. `.qnt` specs are deliberately NOT extended (PORT-ONLY, rule
+N4); `specs/SPEC_MAP.md` carries `LEP.port.stats_event_only`, `LEP.port.transient_result_handoff`,
+`LEP.port.inv_packed_config_bounded`, `LQP.port.deferred_settlement`,
+`LQP.port.inv_grow_never_reinits_live_tier`, `DBT.port.decrease_only_skips_check`;
+`specs/CAPITAL_LOSS_SURFACE.md` carries §GB (GB-D10/GB-D13/GB-D14/GB-D15).
+
+- **`statsLength()` / `statAt(uint256)` are GONE and liquidation history is unbounded (D1).** →
+  By design. Nothing on-chain ever read the ring (`contracts/`, `contracts/lens/`, `script/` sweep
+  clean); `_appendStat` still emits `StatsAppended(positionId, owner, outcome, debtRepaid)` at the
+  identical point in the cascade. Do NOT flag the missing views as interface drift, the unbounded
+  log as a griefing surface (logs are not state), or `LiquidationEvent.blockTime` /
+  `.timerStartedAt` as dropped fields — the log's own block timestamp replaces the former and the
+  latter was never read. `Cdp.liquidationStatsLength` is a SEPARATE counter and is untouched, as is
+  `lastLiquidationTimestampForAsset` (read on-chain by `LtvDisco.completeUnstake`). PORT
+  DIVERGENCE, tracked as a two-repo follow-up: `specs/quint` still models `liquidation_stats`
+  (qnt:110) and `inv_stats_capped` (qnt:805); the Solidity lifting
+  (`LiquidationEngineInvariants.inv_stats_capped`, `Config.stats_cap`) is already deleted because
+  the only thing left that could feed it was a literal written by a test.
+  `contracts/invariants/Invariants.sol` keeps `InvariantId.LE_stats_capped` deliberately — it has
+  zero callers and removing one entry renumbers every later id across all organs.
+
+- **`lastLiquidationResult()` returns the empty tuple outside the liquidating transaction (D3).**
+  → By design. The record moved to EIP-1153 transient storage; its ONLY consumer is `Cdp.liquidate`,
+  which reads it back in the SAME transaction immediately after the synchronous call returns. The
+  getter's signature, its in-transaction values and the CDP readback are unchanged. Do NOT flag the
+  post-transaction emptiness as lost state or as a reentrancy weakening — reading after return is
+  what avoids a reentrant callback into the CDP's `nonReentrant` frame. **Integration note
+  (2026-09-20):** master's recall-only Disco-clock rule is preserved exactly — the stamp condition
+  is `if (!p.recallOnly || _lrFullyLiquidated)`, reading the transient scalar written six lines
+  earlier, which is the same value at the same instant as master's `_lastResult.fullyLiquidated`.
+
+- **`Cdp.repayPropagation` no longer exists (D2).** → By design. It was write-only state (5 slots
+  per liquidation); the cascade is synchronous, so `active` was never observable as `true` by
+  anything outside the call frame. Do NOT flag the missing public getter as removed
+  functionality. Seed-corpus anchor CDP-C-6 was re-anchored on
+  `// [STEP 4.5: F1 — settle from the engine's reported result.` and re-pointed at
+  `_applyPartialLiquidation` / `_closePositionFully`.
+
+- **`Debt._checkInvariants()` is skipped on decrease-only paths (D10).** → By design. A monotone
+  decrease of `outstanding` cannot cross a ceiling the pre-state already satisfied. Every
+  INCREASING path still asserts. Do NOT flag it as a missing postcondition; DO flag any future
+  edit that makes one of those paths non-monotone.
+
+- **`updateQueue` growing the tier window does not re-initialise a live tier (D13).** → By design
+  (owner-accepted 2026-09-20). Accepted side effects, both intended: a shrink→grow round trip is
+  now a true no-op (the accidental claim-inflation lever is gone), and `getSlot().productSnapshot`
+  on a re-exposed live tier returns the DRAWN value, not `1e18`. A reader that assumed `1e18`
+  meant "fresh tier" is the defect, not this.
+
+- **A bidder's payout can differ from the eager path by wei-level rounding (D15).** → By design and
+  owner-accepted (B6, 2026-09-20). Deferred settlement means a liquidation RECORDS a draw and the
+  next bidder action FOLDS it; the deviation is join-time snapshot ROUNDING, goes either direction,
+  is bounded per operation, and strands as escrow dust. Worst measured case 9,859 wei against a
+  378e18 bid. It is NOT steerable — a 200-round attacker test drives join/retract/claim ordering
+  and cannot force the sign. Do NOT re-report it as a fund-loss finding; DO report any deviation
+  that exceeds the differential suite's asserted bound. The old "bid arrays stay bounded" property
+  is replaced by LAZY COMPACTION of dead records on claim/retract.
+
+- **Three `LiquidationEngine` config fields revert `ConfigValueAboveCap` instead of accepting any
+  `uint256` (D14).** → By design. D14 packs `liqDebtMinimum` / `residualDustValue` into `uint96`
+  and `liquidationDelay` into `uint64`; an unbounded setter would TRUNCATE on the cast. The bound
+  is applied on EVERY write path including the CONSTRUCTOR's narrowing of
+  `MembraneDeploymentDefaults.RESIDUAL_DUST_VALUE` / `DEBT_MINIMUM` (refuter gap, closed on the
+  branch by `6cc99e56`). Both constants are compile-time, so solc folds the two comparisons away —
+  0 B, 0 gas — and a future defaults change reverts the deploy instead of storing a wrapped value.
+
+- **D4 / D4-narrow (the per-liquidation oracle price memo) is REJECTED and absent.** → Owner ruling
+  B5, 2026-09-20. There is no memo, no `_liqMemoGate`, no `_memoRead`/`_memoWrite`: every price read
+  on the liquidation path goes back to the live oracle exactly as master has it. Reason on record:
+  the memo blinds the `AssetFrozen` breaker mid-cascade, weakens the post-op assert, and its ceiling
+  is −7,342 gas by construction. If an audit finds memo code, that is a REGRESSION, not a design.
+
+- **G4a / G4b (`armTimer`/`armTimers`, armer fee share) are NOT merged — ruling B7 is still OPEN.**
+  They were built on `proposal/liquidation-gas-behavioral` and reverted out of `merge/gas-behavioral`
+  on 2026-09-20: never owner-ruled, and the branch's own measurement puts engine + G4 +
+  stable-collateral ≈510 B OVER EIP-170. Do not treat their absence as a dropped feature, and do not
+  re-land them without (a) an owner ruling on the armer share and the +918 gas it costs every
+  fee-paying liquidation even at share 0, (b) a `specs/CAPITAL_LOSS_SURFACE.md` row for
+  `armer_fee_share` written BEFORE the handler, and (c) a size pass.

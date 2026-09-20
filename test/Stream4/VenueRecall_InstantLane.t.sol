@@ -55,6 +55,12 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         }
     }
 
+    function _stampLogs(Vm.Log[] memory logs) internal pure returns (uint256 n) {
+        for (uint256 i = 0; i < logs.length; ++i) {
+            if (logs[i].topics[0] == LiquidationEngine.AssetLiquidationStamped.selector) ++n;
+        }
+    }
+
     /// @dev The caller fee the ordinary Step-9 machinery owes for liquidating
     ///      `RECALL` of debt at the PRE-recall LTV (95%), instant-lane reference
     ///      = max LTV (90%): Euler ramp (L − M)/L on the repaid amount, plus the
@@ -344,5 +350,77 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         assertFalse(timerOnly, "NOT the early-exit lane: the cascade ran");
         // CONTROL for the no-stamp assertion above: a real cascade DOES stamp.
         assertEq(engine.lastLiquidationTimestampForAsset(ATOM), block.timestamp, "cascade stamps the Disco clock");
+    }
+
+    /// @notice TWO-SIDED (N10) for the SC-5 Disco-stamp rule at
+    ///         `LiquidationEngine.sol:1193`,
+    ///         `if (!p.recallOnly || _lrFullyLiquidated)`. Until this test the
+    ///         SECOND disjunct had no coverage at all: every other case here
+    ///         (and both `test/regression/StableRecallCureKeeperPaid.t.sol`
+    ///         cases) pins the NEGATIVE — a curing recall that leaves
+    ///         collateral behind must NOT stamp — and
+    ///         `test_ZeroWindow_RecallDoesNotCure_ProceedsToCascade` pins the
+    ///         `!recallOnly` disjunct. Nothing pinned
+    ///         `recallOnly AND fullyLiquidated => STAMP`, so deleting
+    ///         `|| _lrFullyLiquidated` was a silent, green mutation.
+    ///
+    ///         WHY THE RULE EXISTS (the engine's own SC-5 note, :1176-1184): a
+    ///         recall-only cure puts nothing into the cascade and produces no
+    ///         bad debt, so there is nothing for the Disco lockout to make
+    ///         depositors absorb — and a borrower could otherwise steer it. But
+    ///         a DUST-collateral position that the same lane fully closes DOES
+    ///         route its residual as bad debt through Steps 7/8, so it must
+    ///         stamp like any other close. Which way does an attacker want this
+    ///         to move? A BORROWER wants no stamp (Disco depositors stay liquid
+    ///         and exit ahead of the loss they are about to absorb); the
+    ///         assertion below is what stops that.
+    ///
+    ///         LEVER: `residualDustValue` is D14's owner-settable, `uint96`-
+    ///         bounded field (`setResidualDustValue`, `:962`). Raised above the
+    ///         position's post-fee collateral value it makes
+    ///         `_lrFullyLiquidated = _collateralValueTotal(p) <= _residualDustValue`
+    ///         (`:1158`) true on the recall-only lane, which is exactly the
+    ///         "collateral exhausted" shape without needing a second oracle.
+    function test_RecallCures_CollateralExhausted_StampsDiscoClock_AndCloses() public {
+        vm.warp(1_700_000_000);
+
+        view_.setDebt(DEBT, 1e18, 0);
+        view_.pushVenue(1, address(venue), RECALL);
+        _stage(0, 45e16); // zero window; post-recall 45% <= 90% => the recall CURES
+
+        // 2000e18 > the ~948e18 of collateral left after the Step-9 fee, and far
+        // inside `type(uint96).max` (~7.9e28), so D14's `ConfigValueAboveCap`
+        // does not fire and nothing truncates.
+        vm.prank(OWNER);
+        engine.setResidualDustValue(2 * COLLATERAL);
+        assertEq(engine.residualDustValue(), 2 * COLLATERAL, "precondition: dust threshold raised, not truncated");
+        assertEq(engine.lastLiquidationTimestampForAsset(ATOM), 0, "vacuity guard: clock unstamped before the call");
+
+        vm.recordLogs();
+        vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
+
+        // (1) It really is the RECALL-ONLY lane: the cascade never ran, so the
+        //     only debt repaid is the venue recall itself.
+        assertEq(view_.recallHistoryLength(), 1, "recall committed");
+        (,, uint256 repaid, bool fully, bool valid, bool timerOnly,,) = engine.lastLiquidationResult();
+        assertTrue(valid && !timerOnly, "settleable result, not the timer-only lane");
+        assertEq(repaid, RECALL, "debtRepaid is exactly the recall: Steps 3-5 were skipped");
+        assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "no timer armed on a cured position");
+
+        // (2) ... and it hands the CDP a CLOSE. `fullyLiquidated` is the flag
+        //     `Cdp` reads back out of `lastLiquidationResult()` to close the
+        //     position; the remaining collateral is below the dust threshold.
+        assertTrue(fully, "collateral exhausted => fullyLiquidated handoff to the Cdp");
+        assertLe(_remaining0(), 2 * COLLATERAL, "consistency: what is left really is <= the dust threshold");
+
+        // (3) THE RULE UNDER TEST — the second disjunct stamped the per-denom
+        //     Disco clock, at this instant, exactly once.
+        assertEq(
+            engine.lastLiquidationTimestampForAsset(ATOM),
+            1_700_000_000,
+            "recallOnly + fullyLiquidated MUST stamp the Disco clock (LiquidationEngine.sol:1193)"
+        );
+        assertEq(_stampLogs(vm.getRecordedLogs()), 1, "AssetLiquidationStamped emitted exactly once");
     }
 }
