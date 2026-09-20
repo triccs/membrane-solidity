@@ -1047,11 +1047,13 @@ contract DeployFullSystem is Script {
         s.liqQueue.addQueue(denom, LQ_MAX_PREMIUM, LQ_BID_THRESHOLD, IERC20(token));
         s.engine.setCollateralToken(denom, IERC20(token));
         // LTV-M-03 per-asset Disco supply floor, set while the onlyOwner setter
-        // is live (pre-renounce). Load-bearing for a no-delay listing: the
-        // floor is the line below which `currentMaxLTV` falls back from the
-        // cap (96%) to `temp_ltv` (86-88%) — a 10pp cliff with no window, so
-        // it must be an auditable, deliberately sized number, not the bare
-        // code minimum. Asserted nonzero in `_assertConformance`.
+        // is live (pre-renounce). Owner-ruled 2026-09-20: the code minimum is
+        // the number — Disco supply follows the asset's yield, so a pool this
+        // small means nobody is using the asset as collateral. Below the floor
+        // `currentMaxLTV` falls back from the cap to `temp_ltv`; borrower
+        // notice comes from the 14-day unstaking period (stake leaves only at
+        // `completeUnstake`) and from the LTV-decrease delay tracked as a
+        // follow-up. Asserted nonzero in `_assertConformance`.
         s.disco.setAssetLtvSupplyFloor(denom, MembraneConstants.MIN_DISCO_LTV_SUPPLY);
     }
 
