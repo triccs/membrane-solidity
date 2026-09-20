@@ -3,7 +3,8 @@ pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {ReentrancyGuardTransient} from
+    "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import {MembraneAccessControl} from "./lib/AccessControl.sol";
 import {MembraneConstants} from "./lib/Constants.sol";
 import {MembraneMath} from "./lib/Math.sol";
@@ -223,7 +224,7 @@ interface IDebtAuctionStarter {
 ///           shortfall to the auction. The `< $1 residual` collateral
 ///           threshold is TODO(remediation) pending a `positionView`
 ///           extension that returns the post-liquidation residual.
-contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, ReentrancyGuard {
+contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
 
     // -----------------------------------------------------------------
@@ -425,6 +426,23 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     mapping(bytes32 => IERC20) public collateralToken;
     ICollateralFeeExtractor public feeExtractor;
 
+    /// @notice qnt:54 liq_fee — the backing store for the `liqFee()` getter.
+    /// @dev    GAS (N2/C6): declared here so it PACKS into `feeExtractor`'s slot
+    ///         (address 20 B + uint96 12 B = 32 B), turning the second of the two
+    ///         cold config SLOADs on the fee path into a warm one.
+    ///
+    ///         The narrowing is safe WITHOUT adding any new bound: BOTH write
+    ///         paths already hard-cap the value at `MAX_LIQ_FEE_LE` (5e16) —
+    ///         the constructor at `:607` and the timelocked
+    ///         `_applyConfigChange("le.liq_fee")`. 5e16 is ~1.6e12x smaller than
+    ///         `type(uint96).max`, so no input that is accepted today can
+    ///         truncate. The set of accepted inputs is therefore unchanged.
+    ///
+    ///         The ABI is unchanged too: `liqFee()` below is an explicit getter
+    ///         with the same name, the same `uint256` return type and the same
+    ///         `view` mutability the `public` auto-getter generated.
+    uint96 internal _liqFee;
+
     /// @notice The wired LtvDisco identity — the ONLY non-owner allowed to
     ///         `setCollateralToken` (autonomous STEP BA-7 self-wire, AAW-R3).
     ///         Owner-set, launch-window only (dies at renounce).
@@ -442,9 +460,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         (admin sweeps via `sweep`); production wiring will point
     ///         this at the RevenueDistributor.
     address public protocolFeeRecipient;
-
-    /// @notice qnt:54 liq_fee.
-    uint256 public liqFee;
 
     /// @notice Engine mirror of the CDP `debt_minimum` config, in credit-VALUE
     ///         units (DECIMAL_FRACTIONAL-scaled), used by `_getRepayQuantities`
@@ -611,7 +626,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         _initAccessControl(owner_, governance_);
         if (liqFee_ > MAX_LIQ_FEE_LE) revert LiqFeeAboveCap(liqFee_, MAX_LIQ_FEE_LE);
         if (liquidationDelay_ == 0) revert LiquidationDelayZero();
-        liqFee = liqFee_;
+        _liqFee = uint96(liqFee_); // cap-checked above; MAX_LIQ_FEE_LE << 2^96
         liquidationDelay = liquidationDelay_;
         creditDenom = creditDenom_;
         // F1 deploy defaults — applied at instantiation so the deployer need not
@@ -620,6 +635,16 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // step with the CDP's `debtMinimum` (see MembraneDeploymentDefaults).
         residualDustValue = MembraneDeploymentDefaults.RESIDUAL_DUST_VALUE;
         liqDebtMinimum = MembraneDeploymentDefaults.DEBT_MINIMUM;
+    }
+
+    /// @notice qnt:54 liq_fee.
+    /// @dev    ABI-identical stand-in for the auto-getter that
+    ///         `uint256 public liqFee` used to generate (same name, same
+    ///         `uint256` return, same `view` mutability). The backing store is
+    ///         the packed `_liqFee` — see its declaration for why the narrowing
+    ///         accepts exactly the same inputs as before.
+    function liqFee() external view returns (uint256) {
+        return _liqFee;
     }
 
     // -----------------------------------------------------------------
@@ -820,8 +845,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         if (fieldId == bytes32("le.liq_fee")) {
             uint256 v = abi.decode(newValue, (uint256));
             if (v > MAX_LIQ_FEE_LE) revert LiqFeeAboveCap(v, MAX_LIQ_FEE_LE);
-            uint256 prev = liqFee;
-            liqFee = v;
+            uint256 prev = _liqFee;
+            _liqFee = uint96(v); // cap-checked above; MAX_LIQ_FEE_LE << 2^96
             emit LiqFeeUpdated(prev, v);
         } else if (fieldId == bytes32("le.liquidation_delay")) {
             uint256 v = abi.decode(newValue, (uint256));
@@ -1618,7 +1643,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         if (stipend != 0 && repayValue != 0) {
             callerRate += MembraneMath.mulRatio(stipend, MembraneConstants.DECIMAL_FRACTIONAL, repayValue);
         }
-        uint256 protocolRate = liqFee;
+        uint256 protocolRate = _liqFee;
 
         uint256 requestedCallerRate = callerRate;
         (callerRate, protocolRate) = _applyFeeCap(callerRate, protocolRate, repayValue, collateralValue);

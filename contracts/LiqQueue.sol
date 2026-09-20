@@ -3,7 +3,8 @@ pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Math as OZMath} from "@openzeppelin/contracts/utils/math/Math.sol";
-import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {ReentrancyGuardTransient} from
+    "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import {MembraneAccessControl} from "./lib/AccessControl.sol";
 import {MembraneConstants} from "./lib/Constants.sol";
 import {Tokenfactory} from "./lib/Tokenfactory.sol";
@@ -242,7 +243,7 @@ interface ILiquidationEscrow {
 ///           re-enter via ERC777-style collateral hooks.
 ///         - Finding #5: `claimLiquidations` requires strictly-increasing
 ///           bid ids, eliminating duplicate-id griefing.
-contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate {
+contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueLiquidate {
     using Tokenfactory for IERC20;
 
     // =================================================================
@@ -609,6 +610,63 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     /// @notice SET-ONCE guard for the Stage-3 wiring.
     bool internal _lqBackstopWired;
 
+    // -----------------------------------------------------------------
+    // R1 — TIER-OCCUPANCY INDEX (PORT-ONLY; NO RUST COUNTERPART).
+    //
+    // Two per-asset bitmaps over the premium index. NOTE the ACTIVE bit is an
+    // OR over BOTH pieces of a tier's escrowed state, not just the array:
+    //   bit p of `activeTierMask[asset]`  is set  <=>
+    //        slots[asset][p].bids.length > 0 || slots[asset][p].totalBidAmount > 0
+    //   bit p of `waitingTierMask[asset]` is set  <=>
+    //        slots[asset][p].waitingBids.length > 0
+    //
+    // WHY the OR (and NOT `bids.length > 0` alone): `totalBidAmount` can
+    // outlive the last bid as DUST. `_accrueBid` materialises a bid's live
+    // principal with a FLOORING `mulDiv`, and `retractBid` debits only that
+    // floored amount from `totalBidAmount` before popping the bid, so after a
+    // partial draw a full retract of the last bid can leave `bids.length == 0`
+    // with `totalBidAmount == 1 wei`. That dust is PRE-EXISTING behaviour —
+    // the naive supply sum counts it and the next bid pushed into the tier
+    // inherits it — and NOTHING here zeroes it. Defining the bit as the OR is
+    // what makes the masked `_totalBidSupply` equal the naive Σ in EVERY
+    // reachable state, and keeps the STEP-4 skip exact (a dust-only tier keeps
+    // its bit, is visited, and `_consumeSlotLegs` returns `consume == 0` there
+    // exactly as before).
+    //
+    // INVARIANT (fuzz-enforced — LQ.inv_active_mask_matches_bids /
+    // LQ.inv_waiting_mask_matches_waiting_bids in
+    // test/invariants/LiqQueueInvariants.t.sol): bit set <=> the predicate
+    // above, for EVERY p in [0, MAX_PREMIUM]. The masks track REAL storage and
+    // are deliberately INDEPENDENT of the queue's current `maxPremium`:
+    // `updateQueue` may shrink it, and tiers above the new max keep both their
+    // bids and their bits. They are excluded from every walk by
+    // `_rangeMask(q.maxPremium)`, which is exactly how the `p <= maxPremium`
+    // loop bound excludes them today — so a shrink-then-grow restores the tier
+    // untouched.
+    //
+    // CONSULTED BY exactly three walks:
+    //   1. `liquidate` STEP 3, the waiting-bid promotion walk — skips tiers
+    //      with no waiting bids (`_processWaitingBids` is a no-op there).
+    //   2. `_totalBidSupply` — sums `totalBidAmount` only over occupied tiers
+    //      (exact by construction: a cleared bit means `totalBidAmount == 0`,
+    //      since that field only becomes non-zero at the two push sites, which
+    //      both set the bit, and `_drainSlot` zeroes it BEFORE the sync).
+    //   3. `liquidate` STEP 4, the consume walk — but ONLY while the
+    //      LqProfileRegistry is UNWIRED. With the registry wired the walk
+    //      stays FULL: a tier with zero escrowed bids can still carry VIRT /
+    //      PHY legs (`LqProfileRegistry`: slotDepth = escrowedTotal + vDepth
+    //      + pDepth), and skipping it would silently drop that depth.
+    //
+    // This is a pure gas index. It changes no fill order, no amount consumed,
+    // no promotion, no view result and no revert.
+    // -----------------------------------------------------------------
+
+    /// @notice PORT-ONLY (R1) tier-occupancy index over the ACTIVE bid lists.
+    mapping(bytes32 => uint256) internal activeTierMask;
+
+    /// @notice PORT-ONLY (R1) tier-occupancy index over the WAITING bid lists.
+    mapping(bytes32 => uint256) internal waitingTierMask;
+
 
     // =================================================================
     // Events
@@ -775,7 +833,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
 
         _initialized = true;
         emit Initialized(msg.sender);
-        _checkInvariants();
+        _checkInvariants(owner, governance, config.maximumWaitingBids);
     }
 
     /// @notice W6 Stage 3 (PORT-ONLY N4) — SET-ONCE wiring for the transmuter's
@@ -1197,6 +1255,8 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
             s.totalBidAmount += bidAmount;
             bidIndex[bidFor][bidId] =
                 BidLoc({premium: liqPremium_, indexPlusOne: s.bids.length, waiting: false, exists: true});
+            // R1: this tier now holds at least one active bid.
+            _setTierBit(bidFor, liqPremium_, false);
         } else {
             // qnt:392-399 — waiting bid: snapshots zeroed, wait_end set.
             b.waitEnd = uint64(block.timestamp) + config.waitingPeriod;
@@ -1204,6 +1264,8 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
             s.waitingBids.push(b);
             bidIndex[bidFor][bidId] =
                 BidLoc({premium: liqPremium_, indexPlusOne: s.waitingBids.length, waiting: true, exists: true});
+            // R1: this tier now holds at least one waiting bid.
+            _setTierBit(bidFor, liqPremium_, true);
         }
 
         // qnt:432-435 — current_bid_id += 1.
@@ -1366,7 +1428,22 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         //          Rust `set_slot_total` runs at the head of every per-
         //          premium walk; without it, capital sitting in waiting
         //          bids is dead.]
-        for (uint256 p = 0; p <= q.maxPremium; ++p) {
+        //          R1: `_processWaitingBids` on a tier with an EMPTY
+        //          `waitingBids[]` is a no-op (its `while` never enters), so
+        //          gating the walk on the waiting-occupancy bitmap visits a
+        //          strict subset with byte-identical effects. The mask is
+        //          snapshotted BEFORE the loop: promotions only ever REMOVE
+        //          waiting bids, so no tier can gain one mid-walk.
+        //          C10: `q.maxPremium` is hoisted into `mp` for the whole
+        //          walk. It is written ONLY by `addQueue` and
+        //          `updateQueue`, both `external nonReentrant` on this
+        //          contract, so neither can run between here and STEP 4 while
+        //          `liquidate`'s own guard is held — the value is invariant
+        //          across both loops and every `_rangeMask` argument.
+        uint256 mp = q.maxPremium;
+        uint256 wm = waitingTierMask[asset] & _rangeMask(mp);
+        for (uint256 p = 0; p <= mp; ++p) {
+            if ((wm >> p) & 1 == 0) continue;
             _processWaitingBids(asset, p);
         }
         // [/STEP 3]
@@ -1393,7 +1470,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         // [/STEP 3b]
 
         // [STEP 4: walk slots ascending.]
-        uint256 supply = _totalBidSupply(asset, q.maxPremium) + _legSupply(asset, q.maxPremium, vw);
+        uint256 supply = _totalBidSupply(asset, mp) + _legSupply(asset, mp, vw);
         uint256 wantTotal = maxAmount < supply ? maxAmount : supply;
         // N4: the "nothing to consume" case no longer has its OWN refund +
         // early return. It falls through with `collateralAllocated == 0`, so
@@ -1406,8 +1483,27 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         uint256 cdtConsumed;
         uint256 collateralAllocated;
 
+        // R1: tier-occupancy gate on the consume walk, read AFTER STEP 3 so
+        // every promotion's freshly-set bit is visible.
+        //   - registry UNWIRED (`!vw.active`): a tier's ONLY capital is its
+        //     escrowed `bids[]`, so an unoccupied tier makes `_consumeSlotLegs`
+        //     return `consume == 0` and the body `continue`s. Skipping it via
+        //     the mask is exact. NOTE the mask's active bit is the OR
+        //     `bids.length > 0 || totalBidAmount > 0`, so a DUST-ONLY tier
+        //     (`bids.length == 0`, `totalBidAmount > 0` — see
+        //     `_syncTierBitAfterPop`) is NOT skipped: it is visited and
+        //     `_consumeSlotLegs` zeroes its `slotTotal` at :2366
+        //     (`s.bids.length == 0 ? 0 : s.totalBidAmount`) exactly as it does
+        //     today, so the fill order and amounts are byte-identical.
+        //   - registry WIRED: a tier with ZERO escrowed bids can still carry
+        //     registry VIRT / PHY legs (`slotDepth = escrowedTotal + vDepth +
+        //     pDepth`), so the walk MUST stay full. `type(uint256).max` keeps
+        //     every iteration, matching today's behaviour byte for byte.
+        uint256 am = vw.active ? type(uint256).max : (activeTierMask[asset] & _rangeMask(mp));
+
         // qnt:236-252 — walk_consume: ascending walk over slot indices.
-        for (uint256 p = 0; p <= q.maxPremium && cdtBudget > 0; ++p) {
+        for (uint256 p = 0; p <= mp && cdtBudget > 0; ++p) {
+            if ((am >> p) & 1 == 0) continue;
             // [W6 Stage 3 + HP-50: split the slot's consumption PRO-RATA across
             //  the THREE peers at this premium (escrowed / VIRT / PHY) and fill
             //  the two shadow legs BEFORE the collateral split, so a pot drained
@@ -1661,6 +1757,20 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
 
     function getBidLoc(bytes32 asset, uint256 bidId) external view returns (BidLoc memory) {
         return bidIndex[asset][bidId];
+    }
+
+    /// @notice PORT-ONLY (R1) — the raw tier-occupancy bitmaps for `asset`.
+    ///         Bit `p` of `active` is set iff `slots[asset][p]` holds escrowed
+    ///         state at all — `bids.length > 0 || totalBidAmount > 0` (the OR
+    ///         covers the dust a floored retract can strand; see
+    ///         `_syncTierBitAfterPop`). Bit `p` of `waiting` is set iff its
+    ///         `waitingBids` array is non-empty.
+    /// @dev    Bits ABOVE the queue's current `maxPremium` may legitimately be
+    ///         set — `updateQueue` can shrink the range without touching the
+    ///         underlying arrays — and every walk masks them off. Exposed for
+    ///         the invariant suite and off-chain tooling.
+    function tierMasks(bytes32 asset) external view returns (uint256 active, uint256 waiting) {
+        return (activeTierMask[asset], waitingTierMask[asset]);
     }
 
     /// @notice The queue's CONSUMABLE CDT for `asset`: escrowed native bids PLUS
@@ -1968,6 +2078,13 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         s.sumSnapshot = 0;
         s.currentEpoch += 1;
         s.currentScale = 0;
+        // R1: STEP 2's tail->head pop loop emptied `s.bids[]` AND
+        // `s.totalBidAmount` is zeroed above — both BEFORE this call — so the
+        // OR predicate is false and the bit is correctly cleared. Ordering is
+        // load-bearing: if the zeroing moved below this line the tier would
+        // keep a stale set bit (still exact for `_totalBidSupply`, since the
+        // masked sum would then include a tier worth 0, but wasteful).
+        _syncTierBitAfterPop(asset, premium, false);
         // [/STEP 3]
 
         emit SlotDrained(asset, premium, s.currentEpoch - 1);
@@ -2112,6 +2229,8 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
                     tailLoc.indexPlusOne = i + 1;
                 }
                 s.waitingBids.pop();
+                // R1: the waiting list may have just emptied.
+                _syncTierBitAfterPop(asset, premium, true);
                 // Push into active.
                 s.bids.push(mem);
                 s.totalBidAmount += mem.amount;
@@ -2121,6 +2240,8 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
                     waiting: false,
                     exists: true
                 });
+                // R1: and the active list is now certainly non-empty.
+                _setTierBit(asset, premium, false);
                 emit WaitingBidActivated(asset, bidId, premium);
                 // Do NOT advance i — the new occupant of slot i was just
                 // swapped in from the tail.
@@ -2136,9 +2257,89 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     // Internal helpers
     // =================================================================
 
+    /// @dev R1 — bits 0..`maxPremium_` set. Restricts a tier-mask walk to the
+    ///      queue's live premium range, mirroring the `p <= q.maxPremium` loop
+    ///      bound it stands in for. `maxPremium` is hard-capped at
+    ///      `MAX_PREMIUM` (50) by `addQueue` / `updateQueue`, so the `>= 255`
+    ///      arm is unreachable defensive code against a future cap raise.
+    function _rangeMask(uint256 maxPremium_) internal pure returns (uint256) {
+        return maxPremium_ >= 255 ? type(uint256).max : (uint256(1) << (maxPremium_ + 1)) - 1;
+    }
+
+    /// @dev R1 — mark tier `premium` occupied on the chosen list. Reads first
+    ///      so a push into an ALREADY-occupied tier (the common case) costs a
+    ///      warm SLOAD and no SSTORE.
+    function _setTierBit(bytes32 asset, uint256 premium, bool waiting) internal {
+        uint256 bit = uint256(1) << premium;
+        if (waiting) {
+            uint256 m = waitingTierMask[asset];
+            if (m & bit == 0) waitingTierMask[asset] = m | bit;
+        } else {
+            uint256 m = activeTierMask[asset];
+            if (m & bit == 0) activeTierMask[asset] = m | bit;
+        }
+    }
+
+    /// @dev R1 — re-derive tier `premium`'s bit from REAL storage after a pop.
+    ///      Clears the bit IFF that tier is now unoccupied; writes nothing
+    ///      otherwise, so the mask can never disagree with storage.
+    /// @dev  The ACTIVE bit's occupancy predicate is the OR
+    ///       `bids.length > 0 || totalBidAmount > 0`, so this arm clears only
+    ///       on its negation — `bids.length == 0 && totalBidAmount == 0`, NOT
+    ///       `bids.length == 0` alone. WHY: `totalBidAmount` can survive the
+    ///       last bid as DUST.
+    ///       `_accrueBid` / `_calculateRemainingBid` materialise a bid's live
+    ///       principal with a FLOORING `mulDiv`, and `retractBid` debits only
+    ///       that floored amount (`s.totalBidAmount -= retracted`, :1343)
+    ///       before `_removeBid` pops the bid (:1348) — so a full retract of
+    ///       the last bid after a partial draw can leave `bids.length == 0`
+    ///       with `totalBidAmount > 0`. That dust is PRE-EXISTING behaviour
+    ///       (it is inherited by the next bid pushed into the tier and is
+    ///       counted by the naive supply sum); keeping the bit set is what
+    ///       makes the masked `_totalBidSupply` equal the naive sum in every
+    ///       reachable state, and keeps the STEP-4 consume walk exact (a
+    ///       dust-only tier is still VISITED, and `_consumeSlotLegs` returns
+    ///       `consume == 0` there exactly as it does today).
+    ///       The WAITING arm has no such case: waiting bids are not credited
+    ///       to `totalBidAmount` at all, so it stays `waitingBids.length == 0`.
+    function _syncTierBitAfterPop(bytes32 asset, uint256 premium, bool waiting) internal {
+        PremiumSlot storage s = slots[asset][premium];
+        if (waiting) {
+            if (s.waitingBids.length != 0) return;
+        } else {
+            if (s.bids.length != 0 || s.totalBidAmount != 0) return;
+        }
+        uint256 bit = uint256(1) << premium;
+        if (waiting) {
+            uint256 m = waitingTierMask[asset];
+            if (m & bit != 0) waitingTierMask[asset] = m & ~bit;
+        } else {
+            uint256 m = activeTierMask[asset];
+            if (m & bit != 0) activeTierMask[asset] = m & ~bit;
+        }
+    }
+
+    /// @dev R1: iterate only OCCUPIED tiers within the live premium range.
+    ///      EXACT BY CONSTRUCTION — the active bit is defined as the OR
+    ///      `bids.length > 0 || totalBidAmount > 0`, so every tier this loop
+    ///      skips contributes a provable ZERO to the naive sum:
+    ///        - `totalBidAmount` only becomes non-zero at the two push sites
+    ///          (`submitBid`'s active branch, `_processWaitingBids`'
+    ///          promotion), which BOTH `_setTierBit` in the same statement
+    ///          group;
+    ///        - `_drainSlot` zeroes `totalBidAmount` BEFORE its
+    ///          `_syncTierBitAfterPop`, so the clear it triggers is honest;
+    ///        - `retractBid` debits `totalBidAmount` (:1343) BEFORE
+    ///          `_removeBid` (:1348) → `_syncTierBitAfterPop`, so the residual
+    ///          DUST a floored `_accrueBid` can leave behind (see that
+    ///          helper's NatSpec) KEEPS the bit and is still summed here.
+    ///      Fuzz-guarded by LQ.inv_escrowed_supply_matches_naive_sum (equality
+    ///      with the naive Σ over ALL p) and LQ.inv_active_mask_matches_bids.
     function _totalBidSupply(bytes32 asset, uint256 maxPremium_) internal view returns (uint256 total) {
-        for (uint256 p = 0; p <= maxPremium_; ++p) {
-            total += slots[asset][p].totalBidAmount;
+        uint256 m = activeTierMask[asset] & _rangeMask(maxPremium_);
+        for (uint256 p = 0; m != 0; ++p) {
+            if (m & 1 == 1) total += slots[asset][p].totalBidAmount;
+            m >>= 1;
         }
     }
 
@@ -2220,15 +2421,22 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     ///      every state-changing external. Per the PHASE-N1 directive,
     ///      capital-loss paths revert here even if the call would
     ///      otherwise succeed.
-    function _checkInvariants() private view {
+    /// @dev C15 — takes its three config reads as ARGUMENTS so
+    ///      `_checkInvariantsForQueue` can SLOAD them once and reuse them for
+    ///      its own per-queue `Config` instead of re-reading all three.
+    ///      Predicate set, evaluation order and revert selectors unchanged.
+    function _checkInvariants(address owner_, address governance_, uint256 waitingBidsCap_)
+        private
+        pure
+    {
         // [STEP 1: global role-distinctness (cheap, 2 SLOAD).]
         LiqQueueInvariants.Config memory c;
-        c.owner = owner;
-        c.governance = governance;
+        c.owner = owner_;
+        c.governance = governance_;
         c.max_premium = 0;
         c.bid_threshold = 0;
         c.max_slots = 0;
-        c.waiting_bids_cap = config.maximumWaitingBids;
+        c.waiting_bids_cap = waitingBidsCap_;
 
         if (!LiqQueueInvariants.inv_owner_governance_distinct(c)) {
             revert InvariantViolation_inv_owner_governance_distinct();
@@ -2262,18 +2470,26 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     ///      bounded SLOADs, no array iteration.
     function _checkInvariantsForQueue(bytes32 asset) private view {
         Queue storage q = queues[asset];
+        // C15: the three global config fields are read ONCE here and handed to
+        // the global check, instead of `_checkInvariants()` reading them and
+        // this function reading them again. Reads have no side effects, so
+        // hoisting them above the global check cannot change behaviour.
+        address owner_ = owner;
+        address governance_ = governance;
+        uint256 waitingBidsCap_ = config.maximumWaitingBids;
         // Queue may not exist on early-return paths; if so, only run the
         // global check.
-        _checkInvariants();
+        _checkInvariants(owner_, governance_, waitingBidsCap_);
         if (!q.exists) return;
 
         LiqQueueInvariants.Config memory c;
-        c.owner = owner;
-        c.governance = governance;
-        c.max_premium = q.maxPremium;
+        uint256 mp_ = q.maxPremium;
+        c.owner = owner_;
+        c.governance = governance_;
+        c.max_premium = mp_;
         c.bid_threshold = q.bidThreshold;
-        c.max_slots = q.maxPremium + 1; // initialised in addQueue
-        c.waiting_bids_cap = config.maximumWaitingBids;
+        c.max_slots = mp_ + 1; // initialised in addQueue
+        c.waiting_bids_cap = waitingBidsCap_;
 
         // [STEP 3: per-queue cheap predicates.]
         if (!LiqQueueInvariants.inv_max_premium_within_bounds(c)) {
@@ -2313,5 +2529,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         }
         list.pop();
         delete bidIndex[asset][bidId];
+        // R1: whichever list was popped may have just emptied.
+        _syncTierBitAfterPop(asset, premium, waiting);
     }
 }

@@ -481,6 +481,8 @@ for the canonical ruling text. Parity audits MUST NOT flag these as drift from
 | LQ.inv_no_stability_pool | organs/liq_queue.qnt:inv_no_stability_pool | docs/CDP_MODULAR_PARITY.md:163,422 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | SP removed; no references in liq-queue source. |
 | LQ.inv_only_positions_liquidates | organs/liq_queue.qnt:inv_only_positions_liquidates | contracts/liq-queue/src/bid.rs:359 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Liquidate auth = positions_contract only. |
 | LQ.inv_owner_governance_distinct | organs/liq_queue.qnt:inv_owner_governance_distinct | packages/membrane/src/liq_queue.rs:183 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Amendment 4. |
+| LQ.inv_active_mask_matches_bids | port-only | `<port-only>` | `HEAD` | PORT-ONLY tier-occupancy index (R1 gas work). Bit `p` of `activeTierMask[asset]` is set iff `slots[asset][p].bids.length > 0 \|\| slots[asset][p].totalBidAmount > 0` (an OR — a floored `_accrueBid` can strand dust in `totalBidAmount` after the last bid is popped, and that dust must stay in the masked supply sum), for EVERY `p` in `[0, MAX_PREMIUM]` — independent of the queue's current `max_premium`. No Rust counterpart: the Rust walk re-reads every slot. Fuzzed by `test/invariants/LiqQueueInvariants.t.sol::invariant_active_mask_matches_bids`. |
+| LQ.inv_waiting_mask_matches_waiting_bids | port-only | `<port-only>` | `HEAD` | PORT-ONLY tier-occupancy index (R1 gas work). Bit `p` of `waitingTierMask[asset]` is set iff `slots[asset][p].waitingBids.length > 0`, for EVERY `p` in `[0, MAX_PREMIUM]`. Fuzzed by `test/invariants/LiqQueueInvariants.t.sol::invariant_waiting_mask_matches_waiting_bids`. |
 
 ## Supporting organs (Phase C / Amendment 8) — full coverage
 

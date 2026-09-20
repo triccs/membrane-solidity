@@ -311,6 +311,8 @@ Constants: `MIN_PREMIUM = 1`, `MAX_PREMIUM = 50` (LiqQueue.sol:84),
 | `collateralToken` | `mapping(bytes32 ⇒ IERC20)` | empty | Per-asset ERC20 paid out on retract/claim. Set at `addQueue`; already create-once (`DuplicateQueue`). |
 | `ltvDiscoContract` | `address` | `0` | PORT-ONLY (autonomous adapter-wiring, AAW-R3; `LiqQueue.sol:452`). Third `addQueue` authoriser alongside owner/positions — the LtvDisco identity performing the STEP BA-7 self-wire. Owner-set via `setLtvDiscoContract` (`onlyOwner`, launch-window only — dies at renounce). See `specs/AUTONOMOUS_COLLATERAL.md` §12. |
 | `claimableCollateral` | `mapping(bytes32 ⇒ mapping(address ⇒ uint256))` | empty | Per-asset, per-bidder aggregate of liquidation collateral that has been moved out of `bids[]` storage by `_drainSlot` (REMEDIATION M1-LQ-1). Drained by `claimLiquidations` for `msg.sender`. |
+| `activeTierMask` | `mapping(bytes32 ⇒ uint256)` | empty | PORT-ONLY tier-occupancy index (R1). Bit `p` set ⇔ `slots[asset][p].bids.length > 0 ‖ slots[asset][p].totalBidAmount > 0` (an OR — see “tier-occupancy index” below). |
+| `waitingTierMask` | `mapping(bytes32 ⇒ uint256)` | empty | PORT-ONLY tier-occupancy index (R1). Bit `p` set ⇔ `slots[asset][p].waitingBids` is non-empty. See “tier-occupancy index” below. |
 
 Per-slot state (`PremiumSlot`, LiqQueue.sol:116-128): `bids[]`,
 `waitingBids[]`, `liqPremium`, `sumSnapshot`, `productSnapshot`
@@ -321,6 +323,56 @@ Per-bid state (`Bid`, LiqQueue.sol:101-113): `user`, `id`, `amount`,
 `liqPremium`, `productSnapshot`, `sumSnapshot`,
 `pendingLiquidatedCollateral`, `waitEnd`, `waiting`, `epochSnapshot`,
 `scaleSnapshot`.
+
+**Tier-occupancy index (PORT-ONLY; no Rust counterpart).** `activeTierMask`
+and `waitingTierMask` are two per-asset `uint256` bitmaps over the premium
+index:
+
+- bit `p` of `activeTierMask[asset]` is set ⇔
+  `slots[asset][p].bids.length > 0 ‖ slots[asset][p].totalBidAmount > 0`;
+- bit `p` of `waitingTierMask[asset]` is set ⇔
+  `slots[asset][p].waitingBids.length > 0`.
+
+The active side is an **OR over both pieces of a tier's escrowed state, not
+just the array**, because `totalBidAmount` can outlive the last bid as DUST:
+`_accrueBid`/`_calculateRemainingBid` materialise a bid's live principal with
+a FLOORING `mulDiv`, and `retractBid` debits only that floored amount from
+`totalBidAmount` (`LiqQueue.sol:1343`) before `_removeBid` pops the bid
+(`:1348`) — so after a partial draw, a full retract of a tier's last bid can
+leave `bids.length == 0` with `totalBidAmount == 1 wei`. That residue is
+PRE-EXISTING behaviour (the naive supply sum counts it, and the next bid
+pushed into the tier inherits it); nothing in R1 zeroes it. Defining the bit
+as the OR is what makes the masked `_totalBidSupply` equal the naive Σ in
+every reachable state, and keeps the STEP-4 skip exact — a dust-only tier
+keeps its bit, is visited, and `_consumeSlotLegs` zeroes its `slotTotal`
+(`s.bids.length == 0 ? 0 : s.totalBidAmount`) exactly as before.
+
+The invariant is bit-set ⇔ that predicate for EVERY `p ∈ [0, MAX_PREMIUM]` —
+the masks track real storage and are deliberately independent of the queue's
+current `maxPremium`, because `updateQueue` may shrink that window without
+touching the slots. Out-of-range tiers keep their bits and are excluded from
+every walk by a range mask (`bits 0..maxPremium`), exactly as the old
+`p <= q.maxPremium` loop bound excluded them; a shrink-then-grow therefore
+restores the tier untouched. The bits are maintained at every write site
+(`submitBid` both branches, `_processWaitingBids` promotion, `_removeBid`
+swap-and-pop, `_drainSlot`), and read by exactly three walks: `liquidate`
+STEP 3 (waiting-bid promotion — `_processWaitingBids` on an empty waiting
+list is a no-op, so skipping is exact), `_totalBidSupply` (exact by
+construction: `totalBidAmount` only becomes non-zero at the two push sites,
+which both set the bit, and `_drainSlot` zeroes it before the sync), and
+`liquidate` STEP 4 (the consume walk) **only while the `LqProfileRegistry`
+is unwired**. With the registry wired the consume walk stays FULL: a tier
+with zero escrowed bids can still carry VIRT/PHY legs
+(`LqProfileRegistry`: `slotDepth = escrowedTotal + vDepth + pDepth`), so
+gating it on escrowed occupancy would silently drop that depth. This is a
+pure gas index — no change to fill order, amounts consumed, promotions, view
+results or reverts. Fuzz-guarded by `LQ.inv_active_mask_matches_bids`,
+`LQ.inv_waiting_mask_matches_waiting_bids` and
+`invariant_escrowed_supply_matches_naive_sum` (whose handler fuzzes
+full retracts and `maxPremium` shrink/grow); unit- and differential-tested
+by `test_TierMask_*`, `test_TierMask_DustAfterLastRetract_KeepsBitAndSupply`
+and `test_TierMask_WalkEquivalence` in `test/LiqQueue.t.sol`. Exposed
+read-only via `tierMasks(asset)`.
 
 **Compute-on-read model (Rust-parity; CL-5 / LQ-D-12 closure).**
 Per the Rust reference (bid.rs:591-680, 862-913), `_partialDraw` is

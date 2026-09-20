@@ -1,0 +1,673 @@
+{
+  "storage": [
+    {
+      "astId": 6022,
+      "contract": "contracts/LiqQueue.sol:LiqQueue",
+      "label": "owner",
+      "offset": 0,
+      "slot": "0",
+      "type": "t_address"
+    },
+    {
+      "astId": 6024,
+      "contract": "contracts/LiqQueue.sol:LiqQueue",
+      "label": "governance",
+      "offset": 0,
+      "slot": "1",
+      "type": "t_address"
+    },
+    {
+      "astId": 6027,
+      "contract": "contracts/LiqQueue.sol:LiqQueue",
+      "label": "pendingOwner",
+      "offset": 0,
+      "slot": "2",
+      "type": "t_address"
+    },
+    {
+      "astId": 6030,
+      "contract": "contracts/LiqQueue.sol:LiqQueue",
+      "label": "_initialized",
+      "offset": 20,
+      "slot": "2",
+      "type": "t_bool"
+    },
+    {
+      "astId": 6050,
+      "contract": "contracts/LiqQueue.sol:LiqQueue",
+      "label": "pendingChanges",
+      "offset": 0,
+      "slot": "3",
+      "type": "t_mapping(t_bytes32,t_struct(ConfigChangeRequest)6044_storage)"
+    },
+    {
+      "astId": 448,
+      "contract": "contracts/LiqQueue.sol:LiqQueue",
+      "label": "config",
+      "offset": 0,
+      "slot": "4",
+      "type": "t_struct(Config)399_storage"
+    },
+    {
+      "astId": 454,
+      "contract": "contracts/LiqQueue.sol:LiqQueue",
+      "label": "queues",
+      "offset": 0,
+      "slot": "9",
+      "type": "t_mapping(t_bytes32,t_struct(Queue)384_storage)"
+    },
+    {
+      "astId": 462,
+      "contract": "contracts/LiqQueue.sol:LiqQueue",
+      "label": "slots",
+      "offset": 0,
+      "slot": "10",
+      "type": "t_mapping(t_bytes32,t_mapping(t_uint256,t_struct(PremiumSlot)372_storage))"
+    },
+    {
+      "astId": 467,
+      "contract": "contracts/LiqQueue.sol:LiqQueue",
+      "label": "epochScaleSum",
+      "offset": 0,
+      "slot": "11",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 475,
+      "contract": "contracts/LiqQueue.sol:LiqQueue",
+      "label": "bidIndex",
+      "offset": 0,
+      "slot": "12",
+      "type": "t_mapping(t_bytes32,t_mapping(t_uint256,t_struct(BidLoc)409_storage))"
+    },
+    {
+      "astId": 481,
+      "contract": "contracts/LiqQueue.sol:LiqQueue",
+      "label": "collateralToken",
+      "offset": 0,
+      "slot": "13",
+      "type": "t_mapping(t_bytes32,t_contract(IERC20)8213)"
+    },
+    {
+      "astId": 484,
+      "contract": "contracts/LiqQueue.sol:LiqQueue",
+      "label": "ltvDiscoContract",
+      "offset": 0,
+      "slot": "14",
+      "type": "t_address"
+    },
+    {
+      "astId": 491,
+      "contract": "contracts/LiqQueue.sol:LiqQueue",
+      "label": "claimableCollateral",
+      "offset": 0,
+      "slot": "15",
+      "type": "t_mapping(t_bytes32,t_mapping(t_address,t_uint256))"
+    },
+    {
+      "astId": 499,
+      "contract": "contracts/LiqQueue.sol:LiqQueue",
+      "label": "lqRegistry",
+      "offset": 0,
+      "slot": "16",
+      "type": "t_contract(ILqVirtualDepth)237"
+    },
+    {
+      "astId": 503,
+      "contract": "contracts/LiqQueue.sol:LiqQueue",
+      "label": "lqTransmuter",
+      "offset": 0,
+      "slot": "17",
+      "type": "t_contract(ILqTransmuterDraw)264"
+    },
+    {
+      "astId": 518,
+      "contract": "contracts/LiqQueue.sol:LiqQueue",
+      "label": "_lqBackstopWired",
+      "offset": 20,
+      "slot": "17",
+      "type": "t_bool"
+    },
+    {
+      "astId": 523,
+      "contract": "contracts/LiqQueue.sol:LiqQueue",
+      "label": "activeTierMask",
+      "offset": 0,
+      "slot": "18",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 528,
+      "contract": "contracts/LiqQueue.sol:LiqQueue",
+      "label": "waitingTierMask",
+      "offset": 0,
+      "slot": "19",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    }
+  ],
+  "types": {
+    "t_address": {
+      "encoding": "inplace",
+      "label": "address",
+      "numberOfBytes": "20"
+    },
+    "t_array(t_struct(Bid)344_storage)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "struct LiqQueue.Bid[]",
+      "numberOfBytes": "32",
+      "base": "t_struct(Bid)344_storage"
+    },
+    "t_bool": {
+      "encoding": "inplace",
+      "label": "bool",
+      "numberOfBytes": "1"
+    },
+    "t_bytes32": {
+      "encoding": "inplace",
+      "label": "bytes32",
+      "numberOfBytes": "32"
+    },
+    "t_bytes_storage": {
+      "encoding": "bytes",
+      "label": "bytes",
+      "numberOfBytes": "32"
+    },
+    "t_contract(IERC20)8213": {
+      "encoding": "inplace",
+      "label": "contract IERC20",
+      "numberOfBytes": "20"
+    },
+    "t_contract(ILqTransmuterDraw)264": {
+      "encoding": "inplace",
+      "label": "contract ILqTransmuterDraw",
+      "numberOfBytes": "20"
+    },
+    "t_contract(ILqVirtualDepth)237": {
+      "encoding": "inplace",
+      "label": "contract ILqVirtualDepth",
+      "numberOfBytes": "20"
+    },
+    "t_mapping(t_address,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_bytes32,t_contract(IERC20)8213)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => contract IERC20)",
+      "numberOfBytes": "32",
+      "value": "t_contract(IERC20)8213"
+    },
+    "t_mapping(t_bytes32,t_mapping(t_address,t_uint256))": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => mapping(address => uint256))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_address,t_uint256)"
+    },
+    "t_mapping(t_bytes32,t_mapping(t_uint256,t_struct(BidLoc)409_storage))": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => mapping(uint256 => struct LiqQueue.BidLoc))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_uint256,t_struct(BidLoc)409_storage)"
+    },
+    "t_mapping(t_bytes32,t_mapping(t_uint256,t_struct(PremiumSlot)372_storage))": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => mapping(uint256 => struct LiqQueue.PremiumSlot))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_uint256,t_struct(PremiumSlot)372_storage)"
+    },
+    "t_mapping(t_bytes32,t_struct(ConfigChangeRequest)6044_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct MembraneAccessControl.ConfigChangeRequest)",
+      "numberOfBytes": "32",
+      "value": "t_struct(ConfigChangeRequest)6044_storage"
+    },
+    "t_mapping(t_bytes32,t_struct(Queue)384_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct LiqQueue.Queue)",
+      "numberOfBytes": "32",
+      "value": "t_struct(Queue)384_storage"
+    },
+    "t_mapping(t_bytes32,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_uint256,t_struct(BidLoc)409_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => struct LiqQueue.BidLoc)",
+      "numberOfBytes": "32",
+      "value": "t_struct(BidLoc)409_storage"
+    },
+    "t_mapping(t_uint256,t_struct(PremiumSlot)372_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => struct LiqQueue.PremiumSlot)",
+      "numberOfBytes": "32",
+      "value": "t_struct(PremiumSlot)372_storage"
+    },
+    "t_struct(Bid)344_storage": {
+      "encoding": "inplace",
+      "label": "struct LiqQueue.Bid",
+      "numberOfBytes": "352",
+      "members": [
+        {
+          "astId": 317,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "user",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 319,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "id",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 321,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "amount",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 323,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "liqPremium",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 325,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "productSnapshot",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 327,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "sumSnapshot",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 329,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "pendingLiquidatedCollateral",
+          "offset": 0,
+          "slot": "6",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 331,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "waitEnd",
+          "offset": 0,
+          "slot": "7",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 333,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "waiting",
+          "offset": 8,
+          "slot": "7",
+          "type": "t_bool"
+        },
+        {
+          "astId": 336,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "junior",
+          "offset": 9,
+          "slot": "7",
+          "type": "t_bool"
+        },
+        {
+          "astId": 338,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "epochSnapshot",
+          "offset": 0,
+          "slot": "8",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 340,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "scaleSnapshot",
+          "offset": 0,
+          "slot": "9",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 343,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "trancheAsset",
+          "offset": 0,
+          "slot": "10",
+          "type": "t_bytes32"
+        }
+      ]
+    },
+    "t_struct(BidLoc)409_storage": {
+      "encoding": "inplace",
+      "label": "struct LiqQueue.BidLoc",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "astId": 402,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "premium",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 404,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "indexPlusOne",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 406,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "waiting",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_bool"
+        },
+        {
+          "astId": 408,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "exists",
+          "offset": 1,
+          "slot": "2",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_struct(Config)399_storage": {
+      "encoding": "inplace",
+      "label": "struct LiqQueue.Config",
+      "numberOfBytes": "160",
+      "members": [
+        {
+          "astId": 387,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "positionsContract",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 389,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "osmosisProxyContract",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_address"
+        },
+        {
+          "astId": 391,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "waitingPeriod",
+          "offset": 20,
+          "slot": "1",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 394,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "bidAsset",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_contract(IERC20)8213"
+        },
+        {
+          "astId": 396,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "minimumBid",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 398,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "maximumWaitingBids",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(ConfigChangeRequest)6044_storage": {
+      "encoding": "inplace",
+      "label": "struct MembraneAccessControl.ConfigChangeRequest",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 6033,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "fieldId",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 6035,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "newValue",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_bytes_storage"
+        },
+        {
+          "astId": 6037,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "proposer",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_address"
+        },
+        {
+          "astId": 6039,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "createdAt",
+          "offset": 20,
+          "slot": "2",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 6041,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "unlockTime",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 6043,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "expireTime",
+          "offset": 8,
+          "slot": "3",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_struct(PremiumSlot)372_storage": {
+      "encoding": "inplace",
+      "label": "struct LiqQueue.PremiumSlot",
+      "numberOfBytes": "352",
+      "members": [
+        {
+          "astId": 349,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "bids",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_array(t_struct(Bid)344_storage)dyn_storage"
+        },
+        {
+          "astId": 353,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "waitingBids",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_array(t_struct(Bid)344_storage)dyn_storage"
+        },
+        {
+          "astId": 355,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "liqPremium",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 357,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "sumSnapshot",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 359,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "productSnapshot",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 361,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "totalBidAmount",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 363,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "lastTotal",
+          "offset": 0,
+          "slot": "6",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 365,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "currentEpoch",
+          "offset": 0,
+          "slot": "7",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 367,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "currentScale",
+          "offset": 0,
+          "slot": "8",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 369,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "residueCollateral",
+          "offset": 0,
+          "slot": "9",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 371,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "residueBid",
+          "offset": 0,
+          "slot": "10",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(Queue)384_storage": {
+      "encoding": "inplace",
+      "label": "struct LiqQueue.Queue",
+      "numberOfBytes": "160",
+      "members": [
+        {
+          "astId": 375,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "bidForDenom",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 377,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "maxPremium",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 379,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "currentBidId",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 381,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "bidThreshold",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 383,
+          "contract": "contracts/LiqQueue.sol:LiqQueue",
+          "label": "exists",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_uint256": {
+      "encoding": "inplace",
+      "label": "uint256",
+      "numberOfBytes": "32"
+    },
+    "t_uint64": {
+      "encoding": "inplace",
+      "label": "uint64",
+      "numberOfBytes": "8"
+    }
+  }
+}

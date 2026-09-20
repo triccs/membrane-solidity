@@ -1,0 +1,288 @@
+{
+  "storage": [
+    {
+      "astId": 18877,
+      "contract": "contracts/Collateral.sol:Collateral",
+      "label": "owner",
+      "offset": 0,
+      "slot": "0",
+      "type": "t_address"
+    },
+    {
+      "astId": 18879,
+      "contract": "contracts/Collateral.sol:Collateral",
+      "label": "governance",
+      "offset": 0,
+      "slot": "1",
+      "type": "t_address"
+    },
+    {
+      "astId": 18882,
+      "contract": "contracts/Collateral.sol:Collateral",
+      "label": "pendingOwner",
+      "offset": 0,
+      "slot": "2",
+      "type": "t_address"
+    },
+    {
+      "astId": 18885,
+      "contract": "contracts/Collateral.sol:Collateral",
+      "label": "_initialized",
+      "offset": 20,
+      "slot": "2",
+      "type": "t_bool"
+    },
+    {
+      "astId": 18905,
+      "contract": "contracts/Collateral.sol:Collateral",
+      "label": "pendingChanges",
+      "offset": 0,
+      "slot": "3",
+      "type": "t_mapping(t_bytes32,t_struct(ConfigChangeRequest)18899_storage)"
+    },
+    {
+      "astId": 13755,
+      "contract": "contracts/Collateral.sol:Collateral",
+      "label": "assets",
+      "offset": 0,
+      "slot": "4",
+      "type": "t_mapping(t_bytes32,t_struct(AssetParams)13745_storage)"
+    },
+    {
+      "astId": 13760,
+      "contract": "contracts/Collateral.sol:Collateral",
+      "label": "assetExists",
+      "offset": 0,
+      "slot": "5",
+      "type": "t_mapping(t_bytes32,t_bool)"
+    },
+    {
+      "astId": 13764,
+      "contract": "contracts/Collateral.sol:Collateral",
+      "label": "_assetList",
+      "offset": 0,
+      "slot": "6",
+      "type": "t_array(t_bytes32)dyn_storage"
+    },
+    {
+      "astId": 13768,
+      "contract": "contracts/Collateral.sol:Collateral",
+      "label": "discoOracle",
+      "offset": 0,
+      "slot": "7",
+      "type": "t_contract(IDiscoOracle)13727"
+    },
+    {
+      "astId": 13771,
+      "contract": "contracts/Collateral.sol:Collateral",
+      "label": "ltvDiscoContract",
+      "offset": 0,
+      "slot": "8",
+      "type": "t_address"
+    },
+    {
+      "astId": 13774,
+      "contract": "contracts/Collateral.sol:Collateral",
+      "label": "custodyCdp",
+      "offset": 0,
+      "slot": "9",
+      "type": "t_address"
+    },
+    {
+      "astId": 13777,
+      "contract": "contracts/Collateral.sol:Collateral",
+      "label": "custodyImpl",
+      "offset": 0,
+      "slot": "10",
+      "type": "t_address"
+    },
+    {
+      "astId": 13781,
+      "contract": "contracts/Collateral.sol:Collateral",
+      "label": "_custodyFreeList",
+      "offset": 0,
+      "slot": "11",
+      "type": "t_array(t_address)dyn_storage"
+    }
+  ],
+  "types": {
+    "t_address": {
+      "encoding": "inplace",
+      "label": "address",
+      "numberOfBytes": "20"
+    },
+    "t_array(t_address)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "address[]",
+      "numberOfBytes": "32",
+      "base": "t_address"
+    },
+    "t_array(t_bytes32)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "bytes32[]",
+      "numberOfBytes": "32",
+      "base": "t_bytes32"
+    },
+    "t_bool": {
+      "encoding": "inplace",
+      "label": "bool",
+      "numberOfBytes": "1"
+    },
+    "t_bytes32": {
+      "encoding": "inplace",
+      "label": "bytes32",
+      "numberOfBytes": "32"
+    },
+    "t_bytes_storage": {
+      "encoding": "bytes",
+      "label": "bytes",
+      "numberOfBytes": "32"
+    },
+    "t_contract(IDiscoOracle)13727": {
+      "encoding": "inplace",
+      "label": "contract IDiscoOracle",
+      "numberOfBytes": "20"
+    },
+    "t_mapping(t_bytes32,t_bool)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => bool)",
+      "numberOfBytes": "32",
+      "value": "t_bool"
+    },
+    "t_mapping(t_bytes32,t_struct(AssetParams)13745_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct Collateral.AssetParams)",
+      "numberOfBytes": "32",
+      "value": "t_struct(AssetParams)13745_storage"
+    },
+    "t_mapping(t_bytes32,t_struct(ConfigChangeRequest)18899_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct MembraneAccessControl.ConfigChangeRequest)",
+      "numberOfBytes": "32",
+      "value": "t_struct(ConfigChangeRequest)18899_storage"
+    },
+    "t_struct(AssetParams)13745_storage": {
+      "encoding": "inplace",
+      "label": "struct Collateral.AssetParams",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 13734,
+          "contract": "contracts/Collateral.sol:Collateral",
+          "label": "denom",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 13736,
+          "contract": "contracts/Collateral.sol:Collateral",
+          "label": "temp_ltv",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 13738,
+          "contract": "contracts/Collateral.sol:Collateral",
+          "label": "max_threshold_to_delay",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 13740,
+          "contract": "contracts/Collateral.sol:Collateral",
+          "label": "oracle_source",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_address"
+        },
+        {
+          "astId": 13742,
+          "contract": "contracts/Collateral.sol:Collateral",
+          "label": "enabled",
+          "offset": 20,
+          "slot": "3",
+          "type": "t_bool"
+        },
+        {
+          "astId": 13744,
+          "contract": "contracts/Collateral.sol:Collateral",
+          "label": "onboarding_window_end",
+          "offset": 21,
+          "slot": "3",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_struct(ConfigChangeRequest)18899_storage": {
+      "encoding": "inplace",
+      "label": "struct MembraneAccessControl.ConfigChangeRequest",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 18888,
+          "contract": "contracts/Collateral.sol:Collateral",
+          "label": "fieldId",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 18890,
+          "contract": "contracts/Collateral.sol:Collateral",
+          "label": "newValue",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_bytes_storage"
+        },
+        {
+          "astId": 18892,
+          "contract": "contracts/Collateral.sol:Collateral",
+          "label": "proposer",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_address"
+        },
+        {
+          "astId": 18894,
+          "contract": "contracts/Collateral.sol:Collateral",
+          "label": "createdAt",
+          "offset": 20,
+          "slot": "2",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 18896,
+          "contract": "contracts/Collateral.sol:Collateral",
+          "label": "unlockTime",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 18898,
+          "contract": "contracts/Collateral.sol:Collateral",
+          "label": "expireTime",
+          "offset": 8,
+          "slot": "3",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_uint256": {
+      "encoding": "inplace",
+      "label": "uint256",
+      "numberOfBytes": "32"
+    },
+    "t_uint64": {
+      "encoding": "inplace",
+      "label": "uint64",
+      "numberOfBytes": "8"
+    }
+  }
+}

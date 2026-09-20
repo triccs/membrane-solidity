@@ -1,0 +1,289 @@
+No files changed, compilation skipped
+
+Ran 1 test for gas-audit/morpho/MorphoLiquidateGas.t.sol:MorphoLiquidateGasTest
+[PASS] test_M6_batch_N5() (gas: 2242409)
+Traces:
+  [2266409] MorphoLiquidateGasTest::test_M6_batch_N5()
+    ├─ [324196] → new MorphoBatchLiquidator@0x212224D2F2d262cd093eE13240ca4873fcCBbA3C
+    │   ├─ [24256] ERC20Mock::approve(Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], 115792089237316195423570985008687907853269984665640564039457584007913129639935 [1.157e77])
+    │   │   ├─ emit Approval(owner: MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], spender: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], value: 115792089237316195423570985008687907853269984665640564039457584007913129639935 [1.157e77])
+    │   │   └─ ← [Return] true
+    │   └─ ← [Return] 1112 bytes of code
+    ├─ [49557] ERC20Mock::setBalance(MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], 10000000000000000000000 [1e22])
+    │   └─ ← [Return]
+    ├─ [49533] ERC20Mock::setBalance(MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], 1000000000000000000 [1e18])
+    │   └─ ← [Return]
+    ├─ [0] VM::toString(0) [staticcall]
+    │   └─ ← [Return] "0"
+    ├─ [0] VM::addr(<pk>) [staticcall]
+    │   └─ ← [Return] batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780]
+    ├─ [0] VM::label(batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780], "batch_borrower_0")
+    │   └─ ← [Return]
+    ├─ [49545] ERC20Mock::setBalance(batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780], 100000000000000000000 [1e20])
+    │   └─ ← [Return]
+    ├─ [0] VM::startPrank(batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780])
+    │   └─ ← [Return]
+    ├─ [46200] ERC20Mock::approve(Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], 115792089237316195423570985008687907853269984665640564039457584007913129639935 [1.157e77])
+    │   ├─ emit Approval(owner: batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780], spender: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], value: 115792089237316195423570985008687907853269984665640564039457584007913129639935 [1.157e77])
+    │   └─ ← [Return] true
+    ├─ [86319] Morpho::supplyCollateral(MarketParams({ loanToken: 0x2e234DAe75C793f67A35089C9d99245E1C58470b, collateralToken: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, oracle: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9, irm: 0xc7183455a4C133Ae270771860664b6B7ec320bB1, lltv: 800000000000000000 [8e17] }), 100000000000000000000 [1e20], batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780], 0x)
+    │   ├─ emit SupplyCollateral(id: 0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, caller: batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780], onBehalf: batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780], assets: 100000000000000000000 [1e20])
+    │   ├─ [35168] ERC20Mock::transferFrom(batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780], Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], 100000000000000000000 [1e20])
+    │   │   ├─ emit Transfer(from: batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780], to: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], value: 100000000000000000000 [1e20])
+    │   │   └─ ← [Return] true
+    │   └─ ← [Return]
+    ├─ [103198] Morpho::borrow(MarketParams({ loanToken: 0x2e234DAe75C793f67A35089C9d99245E1C58470b, collateralToken: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, oracle: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9, irm: 0xc7183455a4C133Ae270771860664b6B7ec320bB1, lltv: 800000000000000000 [8e17] }), 79900000000000000000 [7.99e19], 0, batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780], batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780])
+    │   ├─ [2266] OracleMock::price() [staticcall]
+    │   │   └─ ← [Return] 1000000000000000000000000000000000000 [1e36]
+    │   ├─ emit Borrow(id: 0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, caller: batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780], onBehalf: batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780], receiver: batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780], assets: 79900000000000000000 [7.99e19], shares: 79900000000000000000000000 [7.99e25])
+    │   ├─ [29688] ERC20Mock::transfer(batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780], 79900000000000000000 [7.99e19])
+    │   │   ├─ emit Transfer(from: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], to: batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780], value: 79900000000000000000 [7.99e19])
+    │   │   └─ ← [Return] true
+    │   └─ ← [Return] 79900000000000000000 [7.99e19], 79900000000000000000000000 [7.99e25]
+    ├─ [0] VM::stopPrank()
+    │   └─ ← [Return]
+    ├─ [0] VM::toString(1) [staticcall]
+    │   └─ ← [Return] "1"
+    ├─ [0] VM::addr(<pk>) [staticcall]
+    │   └─ ← [Return] batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142]
+    ├─ [0] VM::label(batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142], "batch_borrower_1")
+    │   └─ ← [Return]
+    ├─ [49545] ERC20Mock::setBalance(batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142], 100000000000000000000 [1e20])
+    │   └─ ← [Return]
+    ├─ [0] VM::startPrank(batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142])
+    │   └─ ← [Return]
+    ├─ [46200] ERC20Mock::approve(Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], 115792089237316195423570985008687907853269984665640564039457584007913129639935 [1.157e77])
+    │   ├─ emit Approval(owner: batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142], spender: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], value: 115792089237316195423570985008687907853269984665640564039457584007913129639935 [1.157e77])
+    │   └─ ← [Return] true
+    ├─ [69219] Morpho::supplyCollateral(MarketParams({ loanToken: 0x2e234DAe75C793f67A35089C9d99245E1C58470b, collateralToken: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, oracle: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9, irm: 0xc7183455a4C133Ae270771860664b6B7ec320bB1, lltv: 800000000000000000 [8e17] }), 100000000000000000000 [1e20], batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142], 0x)
+    │   ├─ emit SupplyCollateral(id: 0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, caller: batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142], onBehalf: batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142], assets: 100000000000000000000 [1e20])
+    │   ├─ [18068] ERC20Mock::transferFrom(batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142], Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], 100000000000000000000 [1e20])
+    │   │   ├─ emit Transfer(from: batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142], to: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], value: 100000000000000000000 [1e20])
+    │   │   └─ ← [Return] true
+    │   └─ ← [Return]
+    ├─ [86098] Morpho::borrow(MarketParams({ loanToken: 0x2e234DAe75C793f67A35089C9d99245E1C58470b, collateralToken: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, oracle: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9, irm: 0xc7183455a4C133Ae270771860664b6B7ec320bB1, lltv: 800000000000000000 [8e17] }), 79900000000000000000 [7.99e19], 0, batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142], batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142])
+    │   ├─ [2266] OracleMock::price() [staticcall]
+    │   │   └─ ← [Return] 1000000000000000000000000000000000000 [1e36]
+    │   ├─ emit Borrow(id: 0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, caller: batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142], onBehalf: batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142], receiver: batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142], assets: 79900000000000000000 [7.99e19], shares: 79900000000000000000000000 [7.99e25])
+    │   ├─ [29688] ERC20Mock::transfer(batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142], 79900000000000000000 [7.99e19])
+    │   │   ├─ emit Transfer(from: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], to: batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142], value: 79900000000000000000 [7.99e19])
+    │   │   └─ ← [Return] true
+    │   └─ ← [Return] 79900000000000000000 [7.99e19], 79900000000000000000000000 [7.99e25]
+    ├─ [0] VM::stopPrank()
+    │   └─ ← [Return]
+    ├─ [0] VM::toString(2) [staticcall]
+    │   └─ ← [Return] "2"
+    ├─ [0] VM::addr(<pk>) [staticcall]
+    │   └─ ← [Return] batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10]
+    ├─ [0] VM::label(batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10], "batch_borrower_2")
+    │   └─ ← [Return]
+    ├─ [49545] ERC20Mock::setBalance(batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10], 100000000000000000000 [1e20])
+    │   └─ ← [Return]
+    ├─ [0] VM::startPrank(batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10])
+    │   └─ ← [Return]
+    ├─ [46200] ERC20Mock::approve(Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], 115792089237316195423570985008687907853269984665640564039457584007913129639935 [1.157e77])
+    │   ├─ emit Approval(owner: batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10], spender: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], value: 115792089237316195423570985008687907853269984665640564039457584007913129639935 [1.157e77])
+    │   └─ ← [Return] true
+    ├─ [69219] Morpho::supplyCollateral(MarketParams({ loanToken: 0x2e234DAe75C793f67A35089C9d99245E1C58470b, collateralToken: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, oracle: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9, irm: 0xc7183455a4C133Ae270771860664b6B7ec320bB1, lltv: 800000000000000000 [8e17] }), 100000000000000000000 [1e20], batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10], 0x)
+    │   ├─ emit SupplyCollateral(id: 0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, caller: batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10], onBehalf: batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10], assets: 100000000000000000000 [1e20])
+    │   ├─ [18068] ERC20Mock::transferFrom(batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10], Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], 100000000000000000000 [1e20])
+    │   │   ├─ emit Transfer(from: batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10], to: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], value: 100000000000000000000 [1e20])
+    │   │   └─ ← [Return] true
+    │   └─ ← [Return]
+    ├─ [86098] Morpho::borrow(MarketParams({ loanToken: 0x2e234DAe75C793f67A35089C9d99245E1C58470b, collateralToken: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, oracle: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9, irm: 0xc7183455a4C133Ae270771860664b6B7ec320bB1, lltv: 800000000000000000 [8e17] }), 79900000000000000000 [7.99e19], 0, batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10], batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10])
+    │   ├─ [2266] OracleMock::price() [staticcall]
+    │   │   └─ ← [Return] 1000000000000000000000000000000000000 [1e36]
+    │   ├─ emit Borrow(id: 0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, caller: batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10], onBehalf: batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10], receiver: batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10], assets: 79900000000000000000 [7.99e19], shares: 79900000000000000000000000 [7.99e25])
+    │   ├─ [29688] ERC20Mock::transfer(batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10], 79900000000000000000 [7.99e19])
+    │   │   ├─ emit Transfer(from: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], to: batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10], value: 79900000000000000000 [7.99e19])
+    │   │   └─ ← [Return] true
+    │   └─ ← [Return] 79900000000000000000 [7.99e19], 79900000000000000000000000 [7.99e25]
+    ├─ [0] VM::stopPrank()
+    │   └─ ← [Return]
+    ├─ [0] VM::toString(3) [staticcall]
+    │   └─ ← [Return] "3"
+    ├─ [0] VM::addr(<pk>) [staticcall]
+    │   └─ ← [Return] batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba]
+    ├─ [0] VM::label(batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba], "batch_borrower_3")
+    │   └─ ← [Return]
+    ├─ [49545] ERC20Mock::setBalance(batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba], 100000000000000000000 [1e20])
+    │   └─ ← [Return]
+    ├─ [0] VM::startPrank(batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba])
+    │   └─ ← [Return]
+    ├─ [46200] ERC20Mock::approve(Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], 115792089237316195423570985008687907853269984665640564039457584007913129639935 [1.157e77])
+    │   ├─ emit Approval(owner: batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba], spender: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], value: 115792089237316195423570985008687907853269984665640564039457584007913129639935 [1.157e77])
+    │   └─ ← [Return] true
+    ├─ [69219] Morpho::supplyCollateral(MarketParams({ loanToken: 0x2e234DAe75C793f67A35089C9d99245E1C58470b, collateralToken: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, oracle: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9, irm: 0xc7183455a4C133Ae270771860664b6B7ec320bB1, lltv: 800000000000000000 [8e17] }), 100000000000000000000 [1e20], batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba], 0x)
+    │   ├─ emit SupplyCollateral(id: 0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, caller: batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba], onBehalf: batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba], assets: 100000000000000000000 [1e20])
+    │   ├─ [18068] ERC20Mock::transferFrom(batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba], Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], 100000000000000000000 [1e20])
+    │   │   ├─ emit Transfer(from: batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba], to: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], value: 100000000000000000000 [1e20])
+    │   │   └─ ← [Return] true
+    │   └─ ← [Return]
+    ├─ [86098] Morpho::borrow(MarketParams({ loanToken: 0x2e234DAe75C793f67A35089C9d99245E1C58470b, collateralToken: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, oracle: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9, irm: 0xc7183455a4C133Ae270771860664b6B7ec320bB1, lltv: 800000000000000000 [8e17] }), 79900000000000000000 [7.99e19], 0, batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba], batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba])
+    │   ├─ [2266] OracleMock::price() [staticcall]
+    │   │   └─ ← [Return] 1000000000000000000000000000000000000 [1e36]
+    │   ├─ emit Borrow(id: 0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, caller: batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba], onBehalf: batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba], receiver: batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba], assets: 79900000000000000000 [7.99e19], shares: 79900000000000000000000000 [7.99e25])
+    │   ├─ [29688] ERC20Mock::transfer(batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba], 79900000000000000000 [7.99e19])
+    │   │   ├─ emit Transfer(from: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], to: batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba], value: 79900000000000000000 [7.99e19])
+    │   │   └─ ← [Return] true
+    │   └─ ← [Return] 79900000000000000000 [7.99e19], 79900000000000000000000000 [7.99e25]
+    ├─ [0] VM::stopPrank()
+    │   └─ ← [Return]
+    ├─ [0] VM::toString(4) [staticcall]
+    │   └─ ← [Return] "4"
+    ├─ [0] VM::addr(<pk>) [staticcall]
+    │   └─ ← [Return] batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1]
+    ├─ [0] VM::label(batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1], "batch_borrower_4")
+    │   └─ ← [Return]
+    ├─ [49545] ERC20Mock::setBalance(batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1], 100000000000000000000 [1e20])
+    │   └─ ← [Return]
+    ├─ [0] VM::startPrank(batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1])
+    │   └─ ← [Return]
+    ├─ [46200] ERC20Mock::approve(Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], 115792089237316195423570985008687907853269984665640564039457584007913129639935 [1.157e77])
+    │   ├─ emit Approval(owner: batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1], spender: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], value: 115792089237316195423570985008687907853269984665640564039457584007913129639935 [1.157e77])
+    │   └─ ← [Return] true
+    ├─ [69219] Morpho::supplyCollateral(MarketParams({ loanToken: 0x2e234DAe75C793f67A35089C9d99245E1C58470b, collateralToken: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, oracle: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9, irm: 0xc7183455a4C133Ae270771860664b6B7ec320bB1, lltv: 800000000000000000 [8e17] }), 100000000000000000000 [1e20], batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1], 0x)
+    │   ├─ emit SupplyCollateral(id: 0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, caller: batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1], onBehalf: batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1], assets: 100000000000000000000 [1e20])
+    │   ├─ [18068] ERC20Mock::transferFrom(batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1], Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], 100000000000000000000 [1e20])
+    │   │   ├─ emit Transfer(from: batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1], to: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], value: 100000000000000000000 [1e20])
+    │   │   └─ ← [Return] true
+    │   └─ ← [Return]
+    ├─ [86098] Morpho::borrow(MarketParams({ loanToken: 0x2e234DAe75C793f67A35089C9d99245E1C58470b, collateralToken: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, oracle: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9, irm: 0xc7183455a4C133Ae270771860664b6B7ec320bB1, lltv: 800000000000000000 [8e17] }), 79900000000000000000 [7.99e19], 0, batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1], batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1])
+    │   ├─ [2266] OracleMock::price() [staticcall]
+    │   │   └─ ← [Return] 1000000000000000000000000000000000000 [1e36]
+    │   ├─ emit Borrow(id: 0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, caller: batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1], onBehalf: batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1], receiver: batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1], assets: 79900000000000000000 [7.99e19], shares: 79900000000000000000000000 [7.99e25])
+    │   ├─ [29688] ERC20Mock::transfer(batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1], 79900000000000000000 [7.99e19])
+    │   │   ├─ emit Transfer(from: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], to: batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1], value: 79900000000000000000 [7.99e19])
+    │   │   └─ ← [Return] true
+    │   └─ ← [Return] 79900000000000000000 [7.99e19], 79900000000000000000000000 [7.99e25]
+    ├─ [0] VM::stopPrank()
+    │   └─ ← [Return]
+    ├─ [26468] OracleMock::setPrice(900000000000000000000000000000000000 [9e35])
+    │   └─ ← [Return]
+    ├─ [0] VM::getBlockTimestamp() [staticcall]
+    │   └─ ← [Return] 1
+    ├─ [0] VM::warp(86401 [8.64e4])
+    │   └─ ← [Return]
+    ├─ [2266] OracleMock::price() [staticcall]
+    │   └─ ← [Return] 900000000000000000000000000000000000 [9e35]
+    ├─ [5045] Morpho::position(0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780]) [staticcall]
+    │   └─ ← [Return] Position({ supplyShares: 0, borrowShares: 79900000000000000000000000 [7.99e25], collateral: 100000000000000000000 [1e20] })
+    ├─ [5045] Morpho::position(0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142]) [staticcall]
+    │   └─ ← [Return] Position({ supplyShares: 0, borrowShares: 79900000000000000000000000 [7.99e25], collateral: 100000000000000000000 [1e20] })
+    ├─ [5045] Morpho::position(0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10]) [staticcall]
+    │   └─ ← [Return] Position({ supplyShares: 0, borrowShares: 79900000000000000000000000 [7.99e25], collateral: 100000000000000000000 [1e20] })
+    ├─ [5045] Morpho::position(0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba]) [staticcall]
+    │   └─ ← [Return] Position({ supplyShares: 0, borrowShares: 79900000000000000000000000 [7.99e25], collateral: 100000000000000000000 [1e20] })
+    ├─ [5045] Morpho::position(0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1]) [staticcall]
+    │   └─ ← [Return] Position({ supplyShares: 0, borrowShares: 79900000000000000000000000 [7.99e25], collateral: 100000000000000000000 [1e20] })
+    ├─ [222562] MorphoBatchLiquidator::liquidateMany(MarketParams({ loanToken: 0x2e234DAe75C793f67A35089C9d99245E1C58470b, collateralToken: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, oracle: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9, irm: 0xc7183455a4C133Ae270771860664b6B7ec320bB1, lltv: 800000000000000000 [8e17] }), [0x17F2AF101D9448EAe7995f0D0e9e81492d757780, 0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142, 0xc4103be476fC9E78f42b72D27E8A074C5A678e10, 0x23F972Ba0350831fFCA7cA88a61407072256dfba, 0x95117d7a8b071389d8b87051457967083Ae9F4f1], 23611111111111111108 [2.361e19])
+    │   ├─ [83685] Morpho::liquidate(MarketParams({ loanToken: 0x2e234DAe75C793f67A35089C9d99245E1C58470b, collateralToken: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, oracle: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9, irm: 0xc7183455a4C133Ae270771860664b6B7ec320bB1, lltv: 800000000000000000 [8e17] }), batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780], 23611111111111111108 [2.361e19], 0, 0x)
+    │   │   ├─ [1044] IrmMock::borrowRate(MarketParams({ loanToken: 0x2e234DAe75C793f67A35089C9d99245E1C58470b, collateralToken: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, oracle: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9, irm: 0xc7183455a4C133Ae270771860664b6B7ec320bB1, lltv: 800000000000000000 [8e17] }), Market({ totalSupplyAssets: 10000000000000000000000 [1e22], totalSupplyShares: 10000000000000000000000000000 [1e28], totalBorrowAssets: 399500000000000000000 [3.995e20], totalBorrowShares: 399500000000000000000000000 [3.995e26], lastUpdate: 1, fee: 0 }))
+    │   │   │   └─ ← [Return] 1266806189 [1.266e9]
+    │   │   ├─ emit AccrueInterest(id: 0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, prevBorrowRate: 1266806189 [1.266e9], interest: 43728488907298262 [4.372e16], feeShares: 0)
+    │   │   ├─ [2266] OracleMock::price() [staticcall]
+    │   │   │   └─ ← [Return] 900000000000000000000000000000000000 [9e35]
+    │   │   ├─ emit Liquidate(id: 0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, caller: MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], borrower: batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780], repaidAssets: 19975000000000000003 [1.997e19], repaidShares: 19972813814850187211274777 [1.997e25], seizedAssets: 23611111111111111108 [2.361e19], badDebtAssets: 0, badDebtShares: 0)
+    │   │   ├─ [12588] ERC20Mock::transfer(MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], 23611111111111111108 [2.361e19])
+    │   │   │   ├─ emit Transfer(from: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], to: MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], value: 23611111111111111108 [2.361e19])
+    │   │   │   └─ ← [Return] true
+    │   │   ├─ [18068] ERC20Mock::transferFrom(MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], 19975000000000000003 [1.997e19])
+    │   │   │   ├─ emit Transfer(from: MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], to: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], value: 19975000000000000003 [1.997e19])
+    │   │   │   └─ ← [Return] true
+    │   │   └─ ← [Return] 23611111111111111108 [2.361e19], 19975000000000000003 [1.997e19]
+    │   ├─ [26736] Morpho::liquidate(MarketParams({ loanToken: 0x2e234DAe75C793f67A35089C9d99245E1C58470b, collateralToken: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, oracle: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9, irm: 0xc7183455a4C133Ae270771860664b6B7ec320bB1, lltv: 800000000000000000 [8e17] }), batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142], 23611111111111111108 [2.361e19], 0, 0x)
+    │   │   ├─ [266] OracleMock::price() [staticcall]
+    │   │   │   └─ ← [Return] 900000000000000000000000000000000000 [9e35]
+    │   │   ├─ emit Liquidate(id: 0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, caller: MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], borrower: batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142], repaidAssets: 19975000000000000003 [1.997e19], repaidShares: 19972813814850187211327396 [1.997e25], seizedAssets: 23611111111111111108 [2.361e19], badDebtAssets: 0, badDebtShares: 0)
+    │   │   ├─ [2988] ERC20Mock::transfer(MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], 23611111111111111108 [2.361e19])
+    │   │   │   ├─ emit Transfer(from: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], to: MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], value: 23611111111111111108 [2.361e19])
+    │   │   │   └─ ← [Return] true
+    │   │   ├─ [3668] ERC20Mock::transferFrom(MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], 19975000000000000003 [1.997e19])
+    │   │   │   ├─ emit Transfer(from: MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], to: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], value: 19975000000000000003 [1.997e19])
+    │   │   │   └─ ← [Return] true
+    │   │   └─ ← [Return] 23611111111111111108 [2.361e19], 19975000000000000003 [1.997e19]
+    │   ├─ [26736] Morpho::liquidate(MarketParams({ loanToken: 0x2e234DAe75C793f67A35089C9d99245E1C58470b, collateralToken: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, oracle: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9, irm: 0xc7183455a4C133Ae270771860664b6B7ec320bB1, lltv: 800000000000000000 [8e17] }), batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10], 23611111111111111108 [2.361e19], 0, 0x)
+    │   │   ├─ [266] OracleMock::price() [staticcall]
+    │   │   │   └─ ← [Return] 900000000000000000000000000000000000 [9e35]
+    │   │   ├─ emit Liquidate(id: 0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, caller: MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], borrower: batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10], repaidAssets: 19975000000000000003 [1.997e19], repaidShares: 19972813814850187211382939 [1.997e25], seizedAssets: 23611111111111111108 [2.361e19], badDebtAssets: 0, badDebtShares: 0)
+    │   │   ├─ [2988] ERC20Mock::transfer(MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], 23611111111111111108 [2.361e19])
+    │   │   │   ├─ emit Transfer(from: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], to: MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], value: 23611111111111111108 [2.361e19])
+    │   │   │   └─ ← [Return] true
+    │   │   ├─ [3668] ERC20Mock::transferFrom(MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], 19975000000000000003 [1.997e19])
+    │   │   │   ├─ emit Transfer(from: MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], to: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], value: 19975000000000000003 [1.997e19])
+    │   │   │   └─ ← [Return] true
+    │   │   └─ ← [Return] 23611111111111111108 [2.361e19], 19975000000000000003 [1.997e19]
+    │   ├─ [26736] Morpho::liquidate(MarketParams({ loanToken: 0x2e234DAe75C793f67A35089C9d99245E1C58470b, collateralToken: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, oracle: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9, irm: 0xc7183455a4C133Ae270771860664b6B7ec320bB1, lltv: 800000000000000000 [8e17] }), batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba], 23611111111111111108 [2.361e19], 0, 0x)
+    │   │   ├─ [266] OracleMock::price() [staticcall]
+    │   │   │   └─ ← [Return] 900000000000000000000000000000000000 [9e35]
+    │   │   ├─ emit Liquidate(id: 0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, caller: MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], borrower: batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba], repaidAssets: 19975000000000000003 [1.997e19], repaidShares: 19972813814850187211441748 [1.997e25], seizedAssets: 23611111111111111108 [2.361e19], badDebtAssets: 0, badDebtShares: 0)
+    │   │   ├─ [2988] ERC20Mock::transfer(MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], 23611111111111111108 [2.361e19])
+    │   │   │   ├─ emit Transfer(from: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], to: MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], value: 23611111111111111108 [2.361e19])
+    │   │   │   └─ ← [Return] true
+    │   │   ├─ [3668] ERC20Mock::transferFrom(MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], 19975000000000000003 [1.997e19])
+    │   │   │   ├─ emit Transfer(from: MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], to: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], value: 19975000000000000003 [1.997e19])
+    │   │   │   └─ ← [Return] true
+    │   │   └─ ← [Return] 23611111111111111108 [2.361e19], 19975000000000000003 [1.997e19]
+    │   ├─ [26736] Morpho::liquidate(MarketParams({ loanToken: 0x2e234DAe75C793f67A35089C9d99245E1C58470b, collateralToken: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, oracle: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9, irm: 0xc7183455a4C133Ae270771860664b6B7ec320bB1, lltv: 800000000000000000 [8e17] }), batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1], 23611111111111111108 [2.361e19], 0, 0x)
+    │   │   ├─ [266] OracleMock::price() [staticcall]
+    │   │   │   └─ ← [Return] 900000000000000000000000000000000000 [9e35]
+    │   │   ├─ emit Liquidate(id: 0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, caller: MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], borrower: batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1], repaidAssets: 19975000000000000003 [1.997e19], repaidShares: 19972813814850187211504233 [1.997e25], seizedAssets: 23611111111111111108 [2.361e19], badDebtAssets: 0, badDebtShares: 0)
+    │   │   ├─ [2988] ERC20Mock::transfer(MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], 23611111111111111108 [2.361e19])
+    │   │   │   ├─ emit Transfer(from: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], to: MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], value: 23611111111111111108 [2.361e19])
+    │   │   │   └─ ← [Return] true
+    │   │   ├─ [3668] ERC20Mock::transferFrom(MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], 19975000000000000003 [1.997e19])
+    │   │   │   ├─ emit Transfer(from: MorphoBatchLiquidator: [0x212224D2F2d262cd093eE13240ca4873fcCBbA3C], to: Morpho: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f], value: 19975000000000000003 [1.997e19])
+    │   │   │   └─ ← [Return] true
+    │   │   └─ ← [Return] 23611111111111111108 [2.361e19], 19975000000000000003 [1.997e19]
+    │   └─ ← [Stop]
+    ├─ [0] VM::snapshotGasLastCall("morpho", "M6_batch_N5")
+    │   └─ ← [Return] 222562 [2.225e5]
+    ├─ [0] VM::lastCallGas() [staticcall]
+    │   └─ ← [Return] (9843748114618 [9.843e12], 222562 [2.225e5], 0, 0, 9843747892056 [9.843e12])
+    ├─ [0] VM::snapshotValue("morpho", "M6_batch_N5__refund", 0)
+    │   └─ ← [Return]
+    ├─ [5045] Morpho::position(0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780]) [staticcall]
+    │   └─ ← [Return] Position({ supplyShares: 0, borrowShares: 59927186185149812788725223 [5.992e25], collateral: 76388888888888888892 [7.638e19] })
+    ├─ [0] VM::toString(0) [staticcall]
+    │   └─ ← [Return] "0"
+    ├─ [5045] Morpho::position(0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, batch_borrower_0: [0x17F2AF101D9448EAe7995f0D0e9e81492d757780]) [staticcall]
+    │   └─ ← [Return] Position({ supplyShares: 0, borrowShares: 59927186185149812788725223 [5.992e25], collateral: 76388888888888888892 [7.638e19] })
+    ├─ [0] VM::toString(0) [staticcall]
+    │   └─ ← [Return] "0"
+    ├─ [5045] Morpho::position(0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142]) [staticcall]
+    │   └─ ← [Return] Position({ supplyShares: 0, borrowShares: 59927186185149812788672604 [5.992e25], collateral: 76388888888888888892 [7.638e19] })
+    ├─ [0] VM::toString(1) [staticcall]
+    │   └─ ← [Return] "1"
+    ├─ [5045] Morpho::position(0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, batch_borrower_1: [0x29670A315Ea3da9Bd8B0A7b096Eed960A422a142]) [staticcall]
+    │   └─ ← [Return] Position({ supplyShares: 0, borrowShares: 59927186185149812788672604 [5.992e25], collateral: 76388888888888888892 [7.638e19] })
+    ├─ [0] VM::toString(1) [staticcall]
+    │   └─ ← [Return] "1"
+    ├─ [5045] Morpho::position(0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10]) [staticcall]
+    │   └─ ← [Return] Position({ supplyShares: 0, borrowShares: 59927186185149812788617061 [5.992e25], collateral: 76388888888888888892 [7.638e19] })
+    ├─ [0] VM::toString(2) [staticcall]
+    │   └─ ← [Return] "2"
+    ├─ [5045] Morpho::position(0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, batch_borrower_2: [0xc4103be476fC9E78f42b72D27E8A074C5A678e10]) [staticcall]
+    │   └─ ← [Return] Position({ supplyShares: 0, borrowShares: 59927186185149812788617061 [5.992e25], collateral: 76388888888888888892 [7.638e19] })
+    ├─ [0] VM::toString(2) [staticcall]
+    │   └─ ← [Return] "2"
+    ├─ [5045] Morpho::position(0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba]) [staticcall]
+    │   └─ ← [Return] Position({ supplyShares: 0, borrowShares: 59927186185149812788558252 [5.992e25], collateral: 76388888888888888892 [7.638e19] })
+    ├─ [0] VM::toString(3) [staticcall]
+    │   └─ ← [Return] "3"
+    ├─ [5045] Morpho::position(0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, batch_borrower_3: [0x23F972Ba0350831fFCA7cA88a61407072256dfba]) [staticcall]
+    │   └─ ← [Return] Position({ supplyShares: 0, borrowShares: 59927186185149812788558252 [5.992e25], collateral: 76388888888888888892 [7.638e19] })
+    ├─ [0] VM::toString(3) [staticcall]
+    │   └─ ← [Return] "3"
+    ├─ [5045] Morpho::position(0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1]) [staticcall]
+    │   └─ ← [Return] Position({ supplyShares: 0, borrowShares: 59927186185149812788495767 [5.992e25], collateral: 76388888888888888892 [7.638e19] })
+    ├─ [0] VM::toString(4) [staticcall]
+    │   └─ ← [Return] "4"
+    ├─ [5045] Morpho::position(0xdf7ae48401eb488ba175965d9abc0928345d04528516fd2b29fbbe0026a125d2, batch_borrower_4: [0x95117d7a8b071389d8b87051457967083Ae9F4f1]) [staticcall]
+    │   └─ ← [Return] Position({ supplyShares: 0, borrowShares: 59927186185149812788495767 [5.992e25], collateral: 76388888888888888892 [7.638e19] })
+    ├─ [0] VM::toString(4) [staticcall]
+    │   └─ ← [Return] "4"
+    └─ ← [Return]
+
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 2.63ms (1.62ms CPU time)
+
+Ran 1 test suite in 159.68ms (2.63ms CPU time): 1 tests passed, 0 failed, 0 skipped (1 total tests)

@@ -1,0 +1,1205 @@
+{
+  "storage": [
+    {
+      "astId": 12444,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "owner",
+      "offset": 0,
+      "slot": "0",
+      "type": "t_address"
+    },
+    {
+      "astId": 12446,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "governance",
+      "offset": 0,
+      "slot": "1",
+      "type": "t_address"
+    },
+    {
+      "astId": 12449,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "pendingOwner",
+      "offset": 0,
+      "slot": "2",
+      "type": "t_address"
+    },
+    {
+      "astId": 12452,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "_initialized",
+      "offset": 20,
+      "slot": "2",
+      "type": "t_bool"
+    },
+    {
+      "astId": 12472,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "pendingChanges",
+      "offset": 0,
+      "slot": "3",
+      "type": "t_mapping(t_bytes32,t_struct(ConfigChangeRequest)12466_storage)"
+    },
+    {
+      "astId": 2187,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "config",
+      "offset": 0,
+      "slot": "4",
+      "type": "t_struct(TConfig)2122_storage"
+    },
+    {
+      "astId": 2190,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "ltvDiscoStream1",
+      "offset": 0,
+      "slot": "17",
+      "type": "t_address"
+    },
+    {
+      "astId": 2199,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "userTranches",
+      "offset": 0,
+      "slot": "18",
+      "type": "t_mapping(t_address,t_mapping(t_bytes32,t_mapping(t_bool,t_uint256)))"
+    },
+    {
+      "astId": 2208,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "costBasis",
+      "offset": 0,
+      "slot": "19",
+      "type": "t_mapping(t_address,t_mapping(t_bytes32,t_mapping(t_bool,t_uint256)))"
+    },
+    {
+      "astId": 2216,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "trancheStates",
+      "offset": 0,
+      "slot": "20",
+      "type": "t_mapping(t_bytes32,t_mapping(t_bool,t_struct(TrancheState)2063_storage))"
+    },
+    {
+      "astId": 2224,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "trancheRateAssurance",
+      "offset": 0,
+      "slot": "21",
+      "type": "t_mapping(t_bytes32,t_mapping(t_bool,t_struct(TrancheRateAssurance)2069_storage))"
+    },
+    {
+      "astId": 2227,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "totalTrancheStaked",
+      "offset": 0,
+      "slot": "22",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2230,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "acquisitionDepositTotalValue",
+      "offset": 0,
+      "slot": "23",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2235,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "userPrincipalBase",
+      "offset": 0,
+      "slot": "24",
+      "type": "t_mapping(t_address,t_uint256)"
+    },
+    {
+      "astId": 2241,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "switchingIntents",
+      "offset": 0,
+      "slot": "25",
+      "type": "t_mapping(t_uint256,t_struct(SwitchingIntent)2092_storage)"
+    },
+    {
+      "astId": 2244,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "nextIntentId",
+      "offset": 0,
+      "slot": "26",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2250,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "userIntentIndex",
+      "offset": 0,
+      "slot": "27",
+      "type": "t_mapping(t_address,t_mapping(t_uint256,t_bool))"
+    },
+    {
+      "astId": 2261,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "intentBudget",
+      "offset": 0,
+      "slot": "28",
+      "type": "t_mapping(t_address,t_mapping(t_uint8,t_mapping(t_bytes32,t_mapping(t_bool,t_uint256))))"
+    },
+    {
+      "astId": 2266,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "epochId",
+      "offset": 0,
+      "slot": "29",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 2273,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "snapshotShares",
+      "offset": 0,
+      "slot": "30",
+      "type": "t_mapping(t_uint256,t_mapping(t_bytes32,t_uint256))"
+    },
+    {
+      "astId": 2282,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "shareAtSnapshot",
+      "offset": 0,
+      "slot": "31",
+      "type": "t_mapping(t_uint256,t_mapping(t_bytes32,t_mapping(t_address,t_uint256)))"
+    },
+    {
+      "astId": 2291,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "snapshotted",
+      "offset": 0,
+      "slot": "32",
+      "type": "t_mapping(t_uint256,t_mapping(t_bytes32,t_mapping(t_address,t_bool)))"
+    },
+    {
+      "astId": 2298,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "outstandingClaim",
+      "offset": 0,
+      "slot": "33",
+      "type": "t_mapping(t_uint256,t_mapping(t_bytes32,t_uint256))"
+    },
+    {
+      "astId": 2303,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "oldestOpenEpoch",
+      "offset": 0,
+      "slot": "34",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 2306,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "totalOutstandingHole",
+      "offset": 0,
+      "slot": "35",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2317,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "_openClaims",
+      "offset": 0,
+      "slot": "36",
+      "type": "t_array(t_struct(OpenClaim)2312_storage)dyn_storage"
+    },
+    {
+      "astId": 2324,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "_openClaimIndexPlus1",
+      "offset": 0,
+      "slot": "37",
+      "type": "t_mapping(t_bytes32,t_mapping(t_uint256,t_uint256))"
+    },
+    {
+      "astId": 2335,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "claimRefilled",
+      "offset": 0,
+      "slot": "38",
+      "type": "t_mapping(t_address,t_mapping(t_bytes32,t_uint256))"
+    },
+    {
+      "astId": 2342,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "seniorJoinedAtEpoch",
+      "offset": 0,
+      "slot": "39",
+      "type": "t_mapping(t_bytes32,t_mapping(t_address,t_uint256))"
+    },
+    {
+      "astId": 2345,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "seniorRefillEscrow",
+      "offset": 0,
+      "slot": "40",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2352,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "lastClaimedEpoch",
+      "offset": 0,
+      "slot": "41",
+      "type": "t_mapping(t_address,t_mapping(t_bytes32,t_uint256))"
+    },
+    {
+      "astId": 2359,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "lastMaterializedEpoch",
+      "offset": 0,
+      "slot": "42",
+      "type": "t_mapping(t_address,t_mapping(t_bytes32,t_uint256))"
+    },
+    {
+      "astId": 2374,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "_initialResidualAt",
+      "offset": 0,
+      "slot": "43",
+      "type": "t_mapping(t_uint256,t_mapping(t_bytes32,t_uint256))"
+    },
+    {
+      "astId": 2383,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "_epochClaimPaid",
+      "offset": 0,
+      "slot": "44",
+      "type": "t_mapping(t_address,t_mapping(t_bytes32,t_mapping(t_uint256,t_uint256)))"
+    },
+    {
+      "astId": 2386,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "undistributedFees",
+      "offset": 0,
+      "slot": "45",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2391,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "swapAllowlist",
+      "offset": 0,
+      "slot": "46",
+      "type": "t_mapping(t_address,t_bool)"
+    },
+    {
+      "astId": 2396,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "deploymentVenue",
+      "offset": 0,
+      "slot": "47",
+      "type": "t_mapping(t_address,t_bool)"
+    },
+    {
+      "astId": 2399,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "deployedPairedAsset",
+      "offset": 0,
+      "slot": "48",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2402,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "pendingPairedRevenue",
+      "offset": 0,
+      "slot": "49",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2405,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "cumulativeVolume",
+      "offset": 0,
+      "slot": "50",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2409,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "volumeWindow",
+      "offset": 0,
+      "slot": "51",
+      "type": "t_struct(VolumeWindow)2150_storage"
+    },
+    {
+      "astId": 2412,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "lastRateUpdate",
+      "offset": 0,
+      "slot": "57",
+      "type": "t_uint64"
+    },
+    {
+      "astId": 2417,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "transmuteHistory",
+      "offset": 0,
+      "slot": "58",
+      "type": "t_array(t_struct(TransmuteSnapshot)2162_storage)dyn_storage"
+    },
+    {
+      "astId": 2421,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "volumeHistory",
+      "offset": 0,
+      "slot": "59",
+      "type": "t_array(t_struct(VolumeWindow)2150_storage)dyn_storage"
+    },
+    {
+      "astId": 2425,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "rateHistory",
+      "offset": 0,
+      "slot": "60",
+      "type": "t_array(t_struct(RateHistoryEntry)2136_storage)dyn_storage"
+    },
+    {
+      "astId": 2429,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "capController",
+      "offset": 0,
+      "slot": "61",
+      "type": "t_contract(ICapController)12044"
+    },
+    {
+      "astId": 2432,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "cdtSideTotal",
+      "offset": 0,
+      "slot": "62",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2435,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "pairedSideTotal",
+      "offset": 0,
+      "slot": "63",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2438,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "cdtTargetRatio",
+      "offset": 0,
+      "slot": "64",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2441,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "compositionLeeway",
+      "offset": 0,
+      "slot": "65",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2444,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "cumulativePairedDeposited",
+      "offset": 0,
+      "slot": "66",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2447,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "cumulativePairedSwappedIn",
+      "offset": 0,
+      "slot": "67",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 2450,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "curatorRegistry",
+      "offset": 0,
+      "slot": "68",
+      "type": "t_address"
+    },
+    {
+      "astId": 2453,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "points",
+      "offset": 0,
+      "slot": "69",
+      "type": "t_address"
+    },
+    {
+      "astId": 2456,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "sacrificeLedger",
+      "offset": 0,
+      "slot": "70",
+      "type": "t_address"
+    },
+    {
+      "astId": 2462,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "drawnOf",
+      "offset": 0,
+      "slot": "71",
+      "type": "t_mapping(t_address,t_uint256)"
+    },
+    {
+      "astId": 2468,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "retiredOf",
+      "offset": 0,
+      "slot": "72",
+      "type": "t_mapping(t_address,t_uint256)"
+    },
+    {
+      "astId": 2471,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "lqRegistry",
+      "offset": 0,
+      "slot": "73",
+      "type": "t_address"
+    },
+    {
+      "astId": 2474,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "liquidationConsumer",
+      "offset": 0,
+      "slot": "74",
+      "type": "t_address"
+    },
+    {
+      "astId": 2481,
+      "contract": "contracts/Transmuter.sol:Transmuter",
+      "label": "affiliates",
+      "offset": 0,
+      "slot": "75",
+      "type": "t_mapping(t_address,t_array(t_struct(AffiliateRecord)2130_storage)dyn_storage)"
+    }
+  ],
+  "types": {
+    "t_address": {
+      "encoding": "inplace",
+      "label": "address",
+      "numberOfBytes": "20"
+    },
+    "t_array(t_struct(AffiliateRecord)2130_storage)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "struct Transmuter.AffiliateRecord[]",
+      "numberOfBytes": "32",
+      "base": "t_struct(AffiliateRecord)2130_storage"
+    },
+    "t_array(t_struct(OpenClaim)2312_storage)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "struct Transmuter.OpenClaim[]",
+      "numberOfBytes": "32",
+      "base": "t_struct(OpenClaim)2312_storage"
+    },
+    "t_array(t_struct(RateHistoryEntry)2136_storage)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "struct Transmuter.RateHistoryEntry[]",
+      "numberOfBytes": "32",
+      "base": "t_struct(RateHistoryEntry)2136_storage"
+    },
+    "t_array(t_struct(TransmuteSnapshot)2162_storage)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "struct Transmuter.TransmuteSnapshot[]",
+      "numberOfBytes": "32",
+      "base": "t_struct(TransmuteSnapshot)2162_storage"
+    },
+    "t_array(t_struct(VolumeWindow)2150_storage)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "struct Transmuter.VolumeWindow[]",
+      "numberOfBytes": "32",
+      "base": "t_struct(VolumeWindow)2150_storage"
+    },
+    "t_bool": {
+      "encoding": "inplace",
+      "label": "bool",
+      "numberOfBytes": "1"
+    },
+    "t_bytes32": {
+      "encoding": "inplace",
+      "label": "bytes32",
+      "numberOfBytes": "32"
+    },
+    "t_bytes_storage": {
+      "encoding": "bytes",
+      "label": "bytes",
+      "numberOfBytes": "32"
+    },
+    "t_contract(ICapController)12044": {
+      "encoding": "inplace",
+      "label": "contract ICapController",
+      "numberOfBytes": "20"
+    },
+    "t_enum(IntentKind)2075": {
+      "encoding": "inplace",
+      "label": "enum Transmuter.IntentKind",
+      "numberOfBytes": "1"
+    },
+    "t_mapping(t_address,t_array(t_struct(AffiliateRecord)2130_storage)dyn_storage)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => struct Transmuter.AffiliateRecord[])",
+      "numberOfBytes": "32",
+      "value": "t_array(t_struct(AffiliateRecord)2130_storage)dyn_storage"
+    },
+    "t_mapping(t_address,t_bool)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => bool)",
+      "numberOfBytes": "32",
+      "value": "t_bool"
+    },
+    "t_mapping(t_address,t_mapping(t_bytes32,t_mapping(t_bool,t_uint256)))": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => mapping(bytes32 => mapping(bool => uint256)))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_bytes32,t_mapping(t_bool,t_uint256))"
+    },
+    "t_mapping(t_address,t_mapping(t_bytes32,t_mapping(t_uint256,t_uint256)))": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => mapping(bytes32 => mapping(uint256 => uint256)))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_bytes32,t_mapping(t_uint256,t_uint256))"
+    },
+    "t_mapping(t_address,t_mapping(t_bytes32,t_uint256))": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => mapping(bytes32 => uint256))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_bytes32,t_uint256)"
+    },
+    "t_mapping(t_address,t_mapping(t_uint256,t_bool))": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => mapping(uint256 => bool))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_uint256,t_bool)"
+    },
+    "t_mapping(t_address,t_mapping(t_uint8,t_mapping(t_bytes32,t_mapping(t_bool,t_uint256))))": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => mapping(uint8 => mapping(bytes32 => mapping(bool => uint256))))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_uint8,t_mapping(t_bytes32,t_mapping(t_bool,t_uint256)))"
+    },
+    "t_mapping(t_address,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_bool,t_struct(TrancheRateAssurance)2069_storage)": {
+      "encoding": "mapping",
+      "key": "t_bool",
+      "label": "mapping(bool => struct Transmuter.TrancheRateAssurance)",
+      "numberOfBytes": "32",
+      "value": "t_struct(TrancheRateAssurance)2069_storage"
+    },
+    "t_mapping(t_bool,t_struct(TrancheState)2063_storage)": {
+      "encoding": "mapping",
+      "key": "t_bool",
+      "label": "mapping(bool => struct Transmuter.TrancheState)",
+      "numberOfBytes": "32",
+      "value": "t_struct(TrancheState)2063_storage"
+    },
+    "t_mapping(t_bool,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_bool",
+      "label": "mapping(bool => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_bytes32,t_mapping(t_address,t_bool))": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => mapping(address => bool))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_address,t_bool)"
+    },
+    "t_mapping(t_bytes32,t_mapping(t_address,t_uint256))": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => mapping(address => uint256))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_address,t_uint256)"
+    },
+    "t_mapping(t_bytes32,t_mapping(t_bool,t_struct(TrancheRateAssurance)2069_storage))": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => mapping(bool => struct Transmuter.TrancheRateAssurance))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_bool,t_struct(TrancheRateAssurance)2069_storage)"
+    },
+    "t_mapping(t_bytes32,t_mapping(t_bool,t_struct(TrancheState)2063_storage))": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => mapping(bool => struct Transmuter.TrancheState))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_bool,t_struct(TrancheState)2063_storage)"
+    },
+    "t_mapping(t_bytes32,t_mapping(t_bool,t_uint256))": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => mapping(bool => uint256))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_bool,t_uint256)"
+    },
+    "t_mapping(t_bytes32,t_mapping(t_uint256,t_uint256))": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => mapping(uint256 => uint256))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_uint256,t_uint256)"
+    },
+    "t_mapping(t_bytes32,t_struct(ConfigChangeRequest)12466_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct MembraneAccessControl.ConfigChangeRequest)",
+      "numberOfBytes": "32",
+      "value": "t_struct(ConfigChangeRequest)12466_storage"
+    },
+    "t_mapping(t_bytes32,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_uint256,t_bool)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => bool)",
+      "numberOfBytes": "32",
+      "value": "t_bool"
+    },
+    "t_mapping(t_uint256,t_mapping(t_bytes32,t_mapping(t_address,t_bool)))": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => mapping(bytes32 => mapping(address => bool)))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_bytes32,t_mapping(t_address,t_bool))"
+    },
+    "t_mapping(t_uint256,t_mapping(t_bytes32,t_mapping(t_address,t_uint256)))": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => mapping(bytes32 => mapping(address => uint256)))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_bytes32,t_mapping(t_address,t_uint256))"
+    },
+    "t_mapping(t_uint256,t_mapping(t_bytes32,t_uint256))": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => mapping(bytes32 => uint256))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_bytes32,t_uint256)"
+    },
+    "t_mapping(t_uint256,t_struct(SwitchingIntent)2092_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => struct Transmuter.SwitchingIntent)",
+      "numberOfBytes": "32",
+      "value": "t_struct(SwitchingIntent)2092_storage"
+    },
+    "t_mapping(t_uint256,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_uint8,t_mapping(t_bytes32,t_mapping(t_bool,t_uint256)))": {
+      "encoding": "mapping",
+      "key": "t_uint8",
+      "label": "mapping(uint8 => mapping(bytes32 => mapping(bool => uint256)))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_bytes32,t_mapping(t_bool,t_uint256))"
+    },
+    "t_struct(AffiliateRecord)2130_storage": {
+      "encoding": "inplace",
+      "label": "struct Transmuter.AffiliateRecord",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "astId": 2125,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "affiliate_address",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 2127,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "affiliate_fee",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2129,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "time_affiliated",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_struct(ConfigChangeRequest)12466_storage": {
+      "encoding": "inplace",
+      "label": "struct MembraneAccessControl.ConfigChangeRequest",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 12455,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "fieldId",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 12457,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "newValue",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_bytes_storage"
+        },
+        {
+          "astId": 12459,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "proposer",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_address"
+        },
+        {
+          "astId": 12461,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "createdAt",
+          "offset": 20,
+          "slot": "2",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 12463,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "unlockTime",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 12465,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "expireTime",
+          "offset": 8,
+          "slot": "3",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_struct(OpenClaim)2312_storage": {
+      "encoding": "inplace",
+      "label": "struct Transmuter.OpenClaim",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 2309,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "asset",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 2311,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "epoch",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(RateHistoryEntry)2136_storage": {
+      "encoding": "inplace",
+      "label": "struct Transmuter.RateHistoryEntry",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 2133,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "timestamp",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 2135,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "conversion_rate",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(SwitchingIntent)2092_storage": {
+      "encoding": "inplace",
+      "label": "struct Transmuter.SwitchingIntent",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 2078,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "id",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2080,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "user",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_address"
+        },
+        {
+          "astId": 2083,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "kind",
+          "offset": 20,
+          "slot": "1",
+          "type": "t_enum(IntentKind)2075"
+        },
+        {
+          "astId": 2085,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "data",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_bytes_storage"
+        },
+        {
+          "astId": 2087,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "created_at",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 2089,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "unlock_time",
+          "offset": 8,
+          "slot": "3",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 2091,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "expire_time",
+          "offset": 16,
+          "slot": "3",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_struct(TConfig)2122_storage": {
+      "encoding": "inplace",
+      "label": "struct Transmuter.TConfig",
+      "numberOfBytes": "416",
+      "members": [
+        {
+          "astId": 2095,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "discounts_contract",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 2097,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "cdp_contract",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_address"
+        },
+        {
+          "astId": 2099,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "collateral_contract",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_address"
+        },
+        {
+          "astId": 2101,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "acquisition_contract",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_address"
+        },
+        {
+          "astId": 2103,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "revenue_distributor",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_address"
+        },
+        {
+          "astId": 2105,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "cdt_denom",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 2107,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "paired_asset_denom",
+          "offset": 0,
+          "slot": "6",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 2109,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "usage_fee",
+          "offset": 0,
+          "slot": "7",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2111,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "affiliate_fee",
+          "offset": 0,
+          "slot": "8",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2113,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "send_swap_fee",
+          "offset": 0,
+          "slot": "9",
+          "type": "t_bool"
+        },
+        {
+          "astId": 2115,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "revenue_distributor_fee_percentage",
+          "offset": 0,
+          "slot": "10",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2117,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "max_management_fee",
+          "offset": 0,
+          "slot": "11",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2119,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "switching_period",
+          "offset": 0,
+          "slot": "12",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 2121,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "switching_execution_window",
+          "offset": 8,
+          "slot": "12",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_struct(TrancheRateAssurance)2069_storage": {
+      "encoding": "inplace",
+      "label": "struct Transmuter.TrancheRateAssurance",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 2066,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "pre_vault_token_supply",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2068,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "pre_total_staked",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(TrancheState)2063_storage": {
+      "encoding": "inplace",
+      "label": "struct Transmuter.TrancheState",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 2060,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "vault_token_supply",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2062,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "total_staked",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(TransmuteSnapshot)2162_storage": {
+      "encoding": "inplace",
+      "label": "struct Transmuter.TransmuteSnapshot",
+      "numberOfBytes": "160",
+      "members": [
+        {
+          "astId": 2153,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "offered_asset",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 2155,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "offered_amount",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2157,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "received_asset",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 2159,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "received_amount",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2161,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "block_time",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_struct(VolumeWindow)2150_storage": {
+      "encoding": "inplace",
+      "label": "struct Transmuter.VolumeWindow",
+      "numberOfBytes": "192",
+      "members": [
+        {
+          "astId": 2139,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "cdt_swapped",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2141,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "cdt_received",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2143,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "paired_asset_swapped",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2145,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "paired_asset_received",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 2147,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "block_time",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 2149,
+          "contract": "contracts/Transmuter.sol:Transmuter",
+          "label": "cumulative_volume",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_uint256": {
+      "encoding": "inplace",
+      "label": "uint256",
+      "numberOfBytes": "32"
+    },
+    "t_uint64": {
+      "encoding": "inplace",
+      "label": "uint64",
+      "numberOfBytes": "8"
+    },
+    "t_uint8": {
+      "encoding": "inplace",
+      "label": "uint8",
+      "numberOfBytes": "1"
+    }
+  }
+}
