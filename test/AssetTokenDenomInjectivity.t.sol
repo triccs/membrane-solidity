@@ -55,7 +55,8 @@ contract AssetTokenDenomInjectivityTest is AutonomousCollateralWiringFixture {
                 max_threshold_to_delay: 4e16,
                 oracle_source: address(oracle),
                 enabled: true,
-                onboarding_window_end: 0
+                onboarding_window_end: 0,
+                max_ltv_cap: 0 // default 90% cap (delayed class) — merge fixup after the LTV-cap model landed
             })
         );
         cdp.setAssetToken(LABEL, address(newAsset));
