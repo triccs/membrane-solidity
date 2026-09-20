@@ -88,8 +88,8 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         _stage(0, 45e16); // zero window; post-recall: cured, 45% <= 90%
 
         vm.recordLogs();
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         // STATE / BALANCE deltas — the recall persisted.
         assertEq(view_.recallHistoryLength(), 1, "recall committed, not rolled back");
@@ -130,8 +130,8 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         engine.setInstantLiquidationMode(1, true);
         view_.pushVenue(1, address(venue), RECALL);
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.recallHistoryLength(), 1, "recall committed");
         assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "no timer armed");
@@ -147,9 +147,9 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         view_.setDebt(DEBT, 1e18, 0);
         _stage(0, 85e16);
 
-        vm.prank(LIQUIDATOR);
+        vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
         vm.expectRevert(LiquidationEngine.InstantModeNotLiquidatable.selector);
-        engine.liquidate(1, POS_OWNER);
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
         assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "no timer armed");
     }
 
@@ -160,8 +160,8 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         view_.setDebt(DEBT, 1e18, 0);
         _stage(4e16, 85e16);
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
         assertTrue(engine.hasArmedTimer(POS_OWNER, 1), "delayed mode: timer armed (unchanged behaviour)");
     }
 
@@ -180,8 +180,8 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         _stage(4e16, 45e16);
 
         vm.recordLogs();
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.recallHistoryLength(), 1, "recall committed");
         assertEq(_timerLogs(vm.getRecordedLogs()), 0, "no TimerStarted on a healthy position");
@@ -203,8 +203,8 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         view_.pushVenue(1, address(venue), RECALL);
         _stage(4e16, 92e16);
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.recallHistoryLength(), 1, "recall committed");
         assertTrue(engine.hasArmedTimer(POS_OWNER, 1), "in-band: delay timer armed, as before");
@@ -220,14 +220,14 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
     function test_ArmedTimer_RecallCures_ClearsTimer_PaysKeeper() public {
         view_.setDebt(DEBT, 1e18, 0);
         _stage(4e16, 92e16); // in-band, no venue yet
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
         assertTrue(engine.hasArmedTimer(POS_OWNER, 1), "precondition: timer armed");
 
         view_.pushVenue(1, address(venue), RECALL);
         _stage(4e16, 45e16); // this call's recall cures it
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "stale timer cleared");
         (,,,, bool valid, bool timerOnly,,) = engine.lastLiquidationResult();
@@ -241,11 +241,11 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
     function test_SavedByDelay_NoRecall_StaysUnpaid() public {
         view_.setDebt(DEBT, 1e18, 0);
         _stage(4e16, 92e16);
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
         _stage(4e16, 85e16); // recovered on its own
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
         assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "timer cleared");
         (,,,, bool valid, bool timerOnly,,) = engine.lastLiquidationResult();
         assertTrue(valid && timerOnly, "timer-only lane: nothing debited, nobody paid");
@@ -263,8 +263,8 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         view_.pushVenue(1, address(venue), RECALL);
         _stage(0, 45e16);
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.recallHistoryLength(), 1, "recall committed");
         (,, uint256 repaid,, bool valid, bool timerOnly,,) = engine.lastLiquidationResult();
@@ -286,8 +286,8 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         view_.pushVenue(1, address(venue), DEBT);
         _stage(0, 0); // fully repaid ⇒ post LTV 0
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         (,, uint256 repaid,,,,,) = engine.lastLiquidationResult();
         assertEq(repaid, DEBT, "whole debt recalled");
@@ -303,24 +303,23 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
 
     /// @notice A keeper is NEVER paid on a position that was SOLVENT when they
     ///         called (owner 2026-09-17). Healthy position (50% LTV) with venue
-    ///         funds, engine driven directly: the call reverts, so the healthy
-    ///         borrower's venue funds are NOT recalled and NOTHING is billed.
-    ///         Both delay regimes. (Attacker direction: a caller wants a fee —
-    ///         or merely to force-unwind someone's carry — from a healthy
-    ///         position; the revert denies both.)
+    ///         funds, driven through the (Cdp-only, N12) engine entry: the call
+    ///         reverts, so the healthy borrower's venue funds are NOT recalled
+    ///         and NOTHING is billed. Both delay regimes. Defence in depth
+    ///         behind `Cdp.liquidate`'s own solvency gate.
     function test_SolventBeforeRecall_NeverPaid_RecallRolledBack() public {
         view_.setDebt(500e18, 1e18, 0); // 500 debt vs 1000 collateral ⇒ 50% < 90%
         view_.pushVenue(1, address(venue), RECALL);
 
         _stage(0, 0);
-        vm.prank(LIQUIDATOR);
+        vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
         vm.expectRevert(LiquidationEngine.PositionNotLiquidatable.selector);
-        engine.liquidate(1, POS_OWNER);
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         _stage(4e16, 0);
-        vm.prank(LIQUIDATOR);
+        vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
         vm.expectRevert(LiquidationEngine.PositionNotLiquidatable.selector);
-        engine.liquidate(1, POS_OWNER);
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.recallHistoryLength(), 0, "no recall committed against a healthy position");
         assertEq(cdt.balanceOf(address(venue)), RECALL, "venue funds untouched");
@@ -335,8 +334,8 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         view_.pushVenue(1, address(venue), RECALL);
         _stage(0, 95e16); // still 95% > 90% after the recall
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.recallHistoryLength(), 1, "recall applied");
         assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "no timer");

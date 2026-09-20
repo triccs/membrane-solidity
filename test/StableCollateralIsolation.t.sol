@@ -679,8 +679,8 @@ contract StableCollateralIsolationTest is RealWiringFixture {
 
     /// @notice A SOLVENT stable position can never have a timer armed against
     ///         it — not through the CDP gate, and not through the engine's
-    ///         permissionless entry (which WOULD arm one for a volatile
-    ///         position: the instant-mode guard is what stops it here).
+    ///         (Cdp-only, N12) entry either: the instant-mode guard is what
+    ///         stops it there.
     function test_StableOnly_SolventCall_NeverArmsATimer() public {
         _wireRealEngine();
         uint256 pid = _open(USDS, 10_000e18, 8_600e18);
@@ -689,12 +689,16 @@ contract StableCollateralIsolationTest is RealWiringFixture {
         vm.expectRevert(Cdp.InsolventAfterAction.selector); // CDP solvency gate (pre-existing)
         cdp.liquidate(pid, ALICE);
 
-        // The engine's own entry is permissionless and has NO solvency gate:
-        // this is the assertion the `|| avgMaxThresholdToDelay == 0` clause
-        // exists for (see also test/Stream4/VenueRecall_InstantLane.t.sol).
+        // The engine entry is Cdp-only (N12) — a keeper is refused outright...
         vm.prank(KEEPER);
+        vm.expectRevert(LiquidationEngine.NotCdp.selector);
+        engine.liquidate(pid, ALICE, KEEPER);
+        // ...and even the Cdp cannot arm a timer on a solvent zero-window
+        // position: this is the assertion the `|| avgMaxThresholdToDelay == 0`
+        // clause exists for (see also test/Stream4/VenueRecall_InstantLane.t.sol).
+        vm.prank(address(cdp));
         vm.expectRevert(LiquidationEngine.InstantModeNotLiquidatable.selector);
-        engine.liquidate(pid, ALICE);
+        engine.liquidate(pid, ALICE, KEEPER);
         assertFalse(engine.hasArmedTimer(ALICE, pid), "no timer armed on a solvent stable position");
     }
 
