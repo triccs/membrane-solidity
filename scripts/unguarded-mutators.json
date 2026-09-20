@@ -886,31 +886,6 @@
       "closes": "same as SCA-I6",
       "ref": "SCA-I6, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.3"
     },
-    "LqProfileRegistry.deposit(uint256,uint256)": {
-      "why_tolerated": "reported, awaiting owner ruling — costless fake profiles share the same C=32 slot registry and eviction rule as the production VIRT seed leg; can permanently zero the Transmuter-backed virtual liquidation depth for a chosen (asset, tier); code-traced, no PoC yet",
-      "closes": "gate the five to onlyLiquidator / delete them from the deployed contract (move to test harness), or give the seed leg a reserved non-evictable registry seat (owner options in the doc)",
-      "ref": "SCA-L11, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §1"
-    },
-    "LqProfileRegistry.fundPot(uint256)": {
-      "why_tolerated": "reported, awaiting owner ruling — costless fake profiles share the same C=32 slot registry and eviction rule as the production VIRT seed leg; can permanently zero the Transmuter-backed virtual liquidation depth for a chosen (asset, tier); code-traced, no PoC yet",
-      "closes": "gate the five to onlyLiquidator / delete them from the deployed contract (move to test harness), or give the seed leg a reserved non-evictable registry seat (owner options in the doc)",
-      "ref": "SCA-L11, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §1"
-    },
-    "LqProfileRegistry.reelect(uint256,bytes32)": {
-      "why_tolerated": "reported, awaiting owner ruling — costless fake profiles share the same C=32 slot registry and eviction rule as the production VIRT seed leg; can permanently zero the Transmuter-backed virtual liquidation depth for a chosen (asset, tier); code-traced, no PoC yet",
-      "closes": "gate the five to onlyLiquidator / delete them from the deployed contract (move to test harness), or give the seed leg a reserved non-evictable registry seat (owner options in the doc)",
-      "ref": "SCA-L11, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §1"
-    },
-    "LqProfileRegistry.registerProfile(bytes32[],uint256[],uint8,uint256)": {
-      "why_tolerated": "reported, awaiting owner ruling — costless fake profiles share the same C=32 slot registry and eviction rule as the production VIRT seed leg; can permanently zero the Transmuter-backed virtual liquidation depth for a chosen (asset, tier); code-traced, no PoC yet",
-      "closes": "gate the five to onlyLiquidator / delete them from the deployed contract (move to test harness), or give the seed leg a reserved non-evictable registry seat (owner options in the doc)",
-      "ref": "SCA-L11, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §1"
-    },
-    "LqProfileRegistry.seedNative(bytes32,uint256,uint256)": {
-      "why_tolerated": "reported, awaiting owner ruling — costless fake profiles share the same C=32 slot registry and eviction rule as the production VIRT seed leg; can permanently zero the Transmuter-backed virtual liquidation depth for a chosen (asset, tier); code-traced, no PoC yet",
-      "closes": "gate the five to onlyLiquidator / delete them from the deployed contract (move to test harness), or give the seed leg a reserved non-evictable registry seat (owner options in the doc)",
-      "ref": "SCA-L11, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §1"
-    },
     "Staking.claimRewards(address,address)": {
       "why_tolerated": "dead surface, owner ruling 2026-07-06 — Staking is not wired as an authority source for any deployed organ",
       "closes": "delete Staking from the deployed set, or wire+gate it if it is ever activated",

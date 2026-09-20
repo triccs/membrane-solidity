@@ -13,8 +13,26 @@ import {MembraneToken} from "../../contracts/lib/Tokenfactory.sol";
 
 import {MockCollateralI} from "../invariants/TransmuterInvariants.t.sol";
 
-/// @title  SCA-L11 — the ungated `LqProfileRegistry` profile surface evicts the
-///         production liquidation backstop's seed leg
+/// @title  SCA-L11 — REGRESSION. The `LqProfileRegistry` profile surface can no
+///         longer evict the production liquidation backstop's seed leg.
+///
+/// @notice STATUS: FIXED 2026-09-19, owner-approved, option (1). This file was
+///         the passing PoC of the live defect; it is now the inverted
+///         regression that pins the fix. The FIXTURE, the ATTACK SEQUENCE and
+///         the SUBJECT of every test below are unchanged — only the expected
+///         OUTCOMES moved, exactly as the "WHICH ASSERTION FLIPS WHEN THE FIX
+///         LANDS" block (kept verbatim in spirit below) predicted for option (1).
+///
+/// @notice THE FIX. All five standalone entrypoints
+///         (`registerProfile` / `deposit` / `seedNative` / `fundPot` /
+///         `reelect`) carry `onlyLiquidator`. In the deployed wiring
+///         `liquidator` is the `LiqQueue`, whose `ILqVirtualDepth` view of the
+///         registry does not declare those selectors, so the surface is
+///         unreachable in production and `_placeSeedLeg` becomes the ONLY
+///         writer of `slotRegistry`. One seed per slot (`seedIdPlus1` is
+///         per-slot; the lazy create runs once) ⇒ `reg.length ∈ {0,1}`, never
+///         `C` ⇒ the seed always takes `_placeSeedLeg`'s free branch and can
+///         be neither displaced nor born paused.
 ///
 /// @notice THE RULE. change-control N12 (owner ruling 2026-09-17): a contract
 ///         split off from another inherits the ORIGINAL contract's caller set.
@@ -24,101 +42,109 @@ import {MockCollateralI} from "../invariants/TransmuterInvariants.t.sol";
 /// @notice THE ORIGIN. `LqProfileRegistry` is PORT-ONLY (no Rust analogue). It
 ///         was born as a STANDALONE "registry + invariant fuzz" harness
 ///         (`82905694`, 2026-07-21) whose `registerProfile` / `deposit` /
-///         `seedNative` / `fundPot` / `reelect` are deliberately permissionless
-///         and deliberately pull NO token — `amount` is a self-declared number
-///         and `Profile`/`Member` carry no owner field
-///         (`contracts/LqProfileRegistry.sol:121-152, 307, 378, 411, 424, 691`).
+///         `seedNative` / `fundPot` / `reelect` WERE deliberately
+///         permissionless and still deliberately pull NO token — `amount` is a
+///         self-declared number and `Profile`/`Member` carry no owner field
+///         (`contracts/LqProfileRegistry.sol:131-152, 370, 453, 496, 519, 803`).
 ///         The PRODUCTION leg book (`legElect`, `onlyLiquidator`) was merged
 ///         into the SAME contract later (`ed6b06a6`, 2026-07-25) and shares
 ///         `slotRegistry` / `slotProfileTotal` / `legActive` with the harness
-///         surface. The sweep
+///         surface — which is precisely why "permissionless" stopped being
+///         safe, and what the 2026-09-19 gate closes. The sweep
 ///         `docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md` (SCA-L11)
 ///         recorded that by CODE-TRACE ONLY; per the N10 rule ("I was wrong
 ///         every time I argued a security property instead of testing it")
 ///         that is not evidence. This file is the evidence.
 ///
-/// @notice WHAT IT PINS (present behaviour on the CURRENT tree — this is NOT a
-///         fix, no `contracts/` file was touched):
+/// @notice WHAT IT PINS. The chain the PoC walked, and where the gate now cuts
+///         it. Left is the production seed path (untouched); right is the
+///         attacker's path (severed at its first step).
 ///
-///          production seed path          ungated harness path
+///          production seed path          standalone registry path
 ///          ─────────────────────         ───────────────────────────────
 ///          Transmuter.toggleLqBid        <anyone>.registerProfile(...)
-///            → LiqQueue.submitVirtualBid   :307   no caller gate
-///            → lqRegistry.legElect         :1108  no ERC20 pull
-///                (onlyLiquidator)          :338-341 self-declared `amount`
-///            → _seedVirtual        :467
-///            → _placeSeedLeg       :515-534         :347-366
-///                       ╲                        ╱
-///                        ╲                      ╱
-///                 slotRegistry[_slot(asset,tier)]   — SHARED, cap C = 32 (:94)
-///                 displacement-by-size (`_smallest`) — SHARED
+///            → LiqQueue.submitVirtualBid            │
+///            → lqRegistry.legElect            onlyLiquidator  <-- THE FIX
+///                (onlyLiquidator)               revert NotLiquidator
+///            → _seedVirtual                         ╳  never reaches
+///            → _placeSeedLeg                           slotRegistry
 ///                       │
-///                 legActive[seedId][asset] = false
+///                 slotRegistry[_slot(asset,tier)] — now written by
+///                 _placeSeedLeg ALONE, one entry per slot, so the
+///                 C = 32 cap and `_smallest` displacement are
+///                 structurally unreachable
 ///                       │
-///                 _seedDepthOf → 0                  (:853-860)
+///                 legActive[seedId][asset] stays TRUE
 ///                       │
-///                 _legDepth(VIRT) = min(legSlotTotal, seedDepth) = 0 (:1394-1404)
+///                 _seedDepthOf → the full election
 ///                       │
-///                 legDepthAt / legSupply → 0  ⇒  LiqQueue.liquidate's slot
-///                 walk gives the VIRT leg a zero pro-rata share (:1482-1489)
+///                 _legDepth(VIRT) = min(legSlotTotal, seedDepth) = SEED
 ///                       │
-///                 the Transmuter-backed backstop never pays for that tier
+///                 legDepthAt / legSupply report the backstop ⇒
+///                 LiqQueue.liquidate draws it on a real fill
 ///
 /// @notice N10 ATTACKER DIRECTION AND COST. The adversary wants
 ///         `seedDepthOf(asset, tier)` — and therefore the queue's believed VIRT
 ///         depth at that tier — to move DOWN to ZERO, so a liquidation that
 ///         should have been absorbed by the Transmuter pot finds no bid and the
 ///         protocol eats the shortfall on a position it could have cleared. The
-///         cost is 32 `registerProfile` calls' GAS AND NOTHING ELSE: the
-///         contract pulls no token on any of the five ungated entrypoints, so
-///         the attacker's declared `1_000e18` principals are free, and
-///         `test_SCA_L11_theAttackIsFree_noTokenIsEverPulled` pins that the
-///         attacker's CDT balance is exactly zero before and after.
+///         cost WAS 32 `registerProfile` calls' GAS AND NOTHING ELSE: the
+///         contract pulls no token on any of the five entrypoints, so the
+///         attacker's declared `1_000e18` principals were free. The fix does
+///         not make the attack expensive — it makes it IMPOSSIBLE: the
+///         unfunded-ledger property is untouched (these functions still pull
+///         no token) and the caller gate is what removes the surface.
+///         `test_SCA_L11_gatedSurface_theAttackNowReverts_andNothingIsWritten`
+///         pins both halves.
 ///
-/// @notice WHAT THIS IS NOT. Not an overstatement/insolvency bug. The fake
-///         profiles never enter the leg book (`legSlots`), so they are never
-///         credited collateral and never draw pot CDT; `beliefOf <=
-///         trueContribOf` still holds. This is an AVAILABILITY defect against
-///         our own backstop, and `03-KNOWN-BY-DESIGN.md:233-241` blesses
-///         permissionless registration only on the never-overstate invariant —
-///         it does not cover slot eviction.
+/// @notice WHAT THIS IS NOT. It was never an overstatement/insolvency bug. The
+///         fake profiles never entered the leg book (`legSlots`), so they were
+///         never credited collateral and never drew pot CDT; `beliefOf <=
+///         trueContribOf` held throughout. It was an AVAILABILITY defect
+///         against our own backstop — which is why the G10 blessing in
+///         `03-KNOWN-BY-DESIGN.md` did not cover it: that entry blessed
+///         permissionless registration on the NEVER-OVERSTATE invariant, and
+///         slot eviction is not an overstatement. That entry was corrected
+///         when this fix landed.
 ///
-/// @notice WHICH ASSERTION FLIPS WHEN THE FIX LANDS. Owner options recorded in
-///         the sweep are (1) gate the five harness entrypoints to
+/// @notice WHICH ASSERTION FLIPPED, AND WHY OPTION (1). The sweep recorded two
+///         owner options: (1) gate the five standalone entrypoints to
 ///         `onlyLiquidator` / delete them from the deployed contract, or (2)
-///         give the seed leg a reserved, non-evictable registry seat.
+///         give the seed leg a reserved, non-evictable registry seat. OPTION
+///         (1) SHIPPED, because production never calls any of the five — the
+///         queue reaches this contract only through the leg-book side
+///         (`legElect` / `legRetract` / `legPrincipalMove` / `legSupply` /
+///         `legDepthAt` / `legConsume` / `legCredit` / `legClaim` /
+///         `legClaimBid` / `biddingPrincipalOf` / `biddingEscrowTotalOf` /
+///         `potUsable`) — so the gate REMOVES the surface, whereas a reserved
+///         seat leaves an ungated writer of `slotRegistry` in place and adds
+///         reservation bookkeeping that can itself be got wrong.
 ///
-///         The four SEED tests below —
-///         `test_SCA_L11_control_healthySeedIsActiveAndFills`,
-///         `test_SCA_L11_ungatedProfileSpamEvictsLiveSeed_andZeroesVirtualDepth`,
-///         `test_SCA_L11_liquidationLosesTheTransmuterBackstop`, and
-///         `test_SCA_L11_preFilledSlot_newSeedIsBornPaused` — are sensitive to
-///         BOTH options:
-///           * Under option (1) the 32 `registry.registerProfile(...)` calls in
-///             `_spamSlotToCapacity` begin to REVERT, so that helper must be
-///             wrapped in `vm.expectRevert` and the eviction-outcome
-///             assertions in the three non-control tests above collapse to
-///             their "before" values (the seed is never displaced).
-///           * Under option (2) the calls still succeed but the seed keeps its
-///             seat: `assertFalse(seedActive)` → `assertTrue`,
-///             `assertEq(registry.seedDepthOf(ATOM, TIER), 0)` → `== SEED`,
-///             `assertEq(q.virtualDepthAt(ATOM, TIER), 0)` → `== SEED`, and
-///             `test_SCA_L11_liquidationLosesTheTransmuterBackstop`'s
-///             `received == ESCROWED` → `received == ESCROWED + SEED` with the
-///             tranche ledger DECREMENTED instead of untouched.
-///         Either way `test_SCA_L11_control_healthySeedIsActiveAndFills`
-///         (which never calls `_spamSlotToCapacity`) must stay green — it is
+///         The four SEED tests below were predicted to move like this under
+///         option (1), and DID:
+///           * the 32 `registry.registerProfile(...)` calls in
+///             `_spamSlotToCapacity` now REVERT, so that helper wraps each in
+///             `vm.expectRevert(LqProfileRegistry.NotLiquidator.selector)`;
+///           * the eviction-outcome assertions in the three non-control tests
+///             collapsed to their "before" values — the seed is never
+///             displaced, `seedDepthOf` stays `SEED`, `q.virtualDepthAt` stays
+///             `SEED`, and `received == ESCROWED` became
+///             `received == ESCROWED + SEED` with the tranche ledger
+///             DECREMENTED instead of untouched;
+///           * `_spamSlotToCapacity` is additionally now asserted to leave
+///             `slotRegistryLength == 0`, which option (2) would NOT have
+///             produced — that assertion is what distinguishes the option that
+///             shipped from the one that did not.
+///         `test_SCA_L11_control_healthySeedIsActiveAndFills` (which never
+///         calls `_spamSlotToCapacity`) is UNCHANGED and still green — it is
 ///         the "the fix did not sever the honest path" bound.
 ///
-///         `test_SCA_L11_theAttackIsFree_noTokenIsEverPulled` and
-///         `test_SCA_L11_theOtherUngatedEntrypointsAreOpenToo` touch NO seed —
-///         they only exercise the five ungated entrypoints' cost and
-///         reachability. They are sensitive to option (1) ONLY: gating those
-///         entrypoints makes their `registerProfile` / `deposit` /
-///         `seedNative` / `fundPot` / `reelect` calls revert, so they too need
-///         `vm.expectRevert` wrapping. Option (2) changes only the seed's
-///         eviction resistance, not entrypoint reachability, so both tests
-///         pass UNCHANGED under it.
+///         The two cost/reachability tests were scoped to option (1) and moved
+///         with it: every one of the five entrypoints now reverts
+///         `NotLiquidator` for an arbitrary caller, and the gate fires BEFORE
+///         the body's own precondition checks (a modifier runs first), which
+///         is why `deposit` / `reelect` on a non-existent id revert
+///         `NotLiquidator` rather than `UnknownProfile`.
 ///
 /// @dev    REAL WIRING, NO MOCKS on the pieces that matter: real
 ///         `LqProfileRegistry` + real `LiqQueue` (+ `LiquidationEscrow`) + real
@@ -283,25 +309,38 @@ abstract contract N12LqProfileSeedEvictionBase is Test {
         vm.stopPrank();
     }
 
-    /// @dev THE UNGATED SURFACE. `registerProfile` is `external` with no caller
-    ///      gate and pulls no ERC20 (`contracts/LqProfileRegistry.sol:307-372`).
-    ///      The combo dedupe (`:318-320`) keys on the WHOLE (assets, tiers)
-    ///      tuple, so each call pads a DISTINCT dummy leg to stay unique — the
-    ///      technique already used by `test/Hp50SharedPrincipal.t.sol:704-716`.
-    ///      `assets` must be strictly ascending (`:341`); the dummies are small
-    ///      integers and `bytes32("ATOM")` is left-aligned, so the dummy sorts
-    ///      first.
+    /// @dev THE ATTACK, UNCHANGED — and now REFUSED. Same caller, same combos,
+    ///      same self-declared principals as the PoC form; the only difference
+    ///      is that `registerProfile` carries `onlyLiquidator`, so every one of
+    ///      the `n` calls reverts `NotLiquidator` and NOTHING is written.
+    ///
+    ///      The combo dedupe keys on the WHOLE (assets, tiers) tuple, so each
+    ///      call still pads a DISTINCT dummy leg to stay unique — the technique
+    ///      from `test/Hp50SharedPrincipal.t.sol`. `assets` must be strictly
+    ///      ascending; the dummies are small integers and `bytes32("ATOM")` is
+    ///      left-aligned, so the dummy sorts first. Keeping the inputs valid
+    ///      matters: a call that reverted on shape rather than on AUTH would
+    ///      make this helper prove nothing, so the selector is asserted
+    ///      exactly.
     function _spamSlotToCapacity(uint256 n) internal {
         bytes32[] memory assets = new bytes32[](2);
         uint256[] memory tiers = new uint256[](2);
         assets[1] = ATOM;
         tiers[0] = TIER;
         tiers[1] = TIER;
+        uint256 lenBefore = registry.slotRegistryLength(ATOM, TIER);
         for (uint256 i = 0; i < n; ++i) {
             assets[0] = bytes32(uint256(0x1000 + i));
             vm.prank(ATTACKER);
+            vm.expectRevert(LqProfileRegistry.NotLiquidator.selector);
             registry.registerProfile(assets, tiers, 0 /* PHY */, FAKE + i);
         }
+        // The seat count did not move by so much as one. This is the assertion
+        // that separates the option that shipped (the write never happens) from
+        // option (2) (the write happens, the seed is merely protected).
+        assertEq(
+            registry.slotRegistryLength(ATOM, TIER), lenBefore, "REFUSED: not one fake profile reached slotRegistry"
+        );
     }
 
     /// @dev `legActive[id][asset]` via the only public read of it.
@@ -334,8 +373,8 @@ abstract contract N12LqProfileSeedEvictionBase is Test {
 }
 
 /// @notice Cases 1 and 2 of the SCA-L11 sweep: the healthy control (a live
-///         production seed fills as designed) followed by the eviction attack
-///         that knocks it out via the ungated `registerProfile` surface.
+///         production seed fills as designed) followed by the eviction attack,
+///         which the `registerProfile` gate now refuses outright.
 contract N12LqProfileSeedEviction_ControlAndEvictionTest is N12LqProfileSeedEvictionBase {
     // =================================================================
     // 1. CONTROL — the honest path, untouched
@@ -370,18 +409,21 @@ contract N12LqProfileSeedEviction_ControlAndEvictionTest is N12LqProfileSeedEvic
     }
 
     // =================================================================
-    // 2. THE DEFECT — eviction of a LIVE production seed
+    // 2. THE DEFECT, CLOSED — the LIVE production seed survives the spam
     // =================================================================
 
-    /// @notice SCA-L11, PoC form. Healthy first, then 32 free `registerProfile`
-    ///         calls from an address that holds nothing take the slot to `C` and
-    ///         displace the smallest incumbent — which is the production seed.
-    ///         Every depth read `LiqQueue` performs collapses to zero, and
-    ///         `reelect` cannot undo it because `slotRegistry` is never shrunk
-    ///         (`contracts/LqProfileRegistry.sol:171` is written at `:347,516,
-    ///         625,698` and popped NOWHERE) and `reelect` demands
-    ///         `reg.length < C` (`:699`).
-    function test_SCA_L11_ungatedProfileSpamEvictsLiveSeed_andZeroesVirtualDepth() public {
+    /// @notice SCA-L11, REGRESSION form — same subject as the PoC: can 32 free
+    ///         `registerProfile` calls from an address that holds nothing take
+    ///         the slot to `C` and displace the production seed? They no longer
+    ///         reach `slotRegistry` at all: `onlyLiquidator` refuses each one,
+    ///         the slot keeps its single seed entry, and every depth read
+    ///         `LiqQueue` performs still reports the backstop.
+    ///
+    ///         The PoC's durability section inverts with it. `reelect` was the
+    ///         documented un-pause that could not run because the slot was
+    ///         full; now there is nothing paused to re-elect, and topping the
+    ///         election up GROWS the live depth instead of leaving it at zero.
+    function test_SCA_L11_gatedSurface_liveSeedSurvivesTheSpam_andKeepsItsDepth() public {
         _fatPot();
         _enter(ALICE, WETH, true, 2 * SEED);
         uint256 seedId = _productionSeed(SEED);
@@ -397,66 +439,73 @@ contract N12LqProfileSeedEviction_ControlAndEvictionTest is N12LqProfileSeedEvic
         assertEq(vSupplyBefore, SEED, "before: legSupply reports the backstop");
         assertEq(q.virtualDepthAt(ATOM, TIER), SEED, "before: the queue believes it");
 
-        // --- THE ATTACK. 32 calls: 31 fill the slot to C = 32 alongside the
-        //     seed, the 32nd finds the slot full and displaces `_smallest(reg)`
-        //     — the seed, at SEED < FAKE (`:355-365`).
+        // --- THE ATTACK, ATTEMPTED IN FULL. 32 calls that used to fill the slot
+        //     to C = 32 and displace `_smallest(reg)` — the seed, at
+        //     SEED < FAKE. Each now reverts `NotLiquidator` and the helper
+        //     asserts the seat count never moved.
         uint256 cap = registry.C();
         _spamSlotToCapacity(cap);
-        assertEq(registry.slotRegistryLength(ATOM, TIER), cap, "the slot is pinned at C");
+        assertEq(registry.slotRegistryLength(ATOM, TIER), 1, "the slot still holds ONLY the seed");
 
-        // --- THE OUTCOME. The seed's leg is paused; every consequent read is 0.
-        assertFalse(_seedLegActive(seedId), "AFTER: legActive[seed][ATOM] flipped false");
-        assertEq(registry.seedDepthOf(ATOM, TIER), 0, "AFTER: _seedDepthOf returns 0 (:853-860)");
+        // --- THE OUTCOME. Every read that collapsed to 0 in the PoC is intact.
+        assertTrue(_seedLegActive(seedId), "AFTER: legActive[seed][ATOM] is still true");
+        assertEq(registry.seedDepthOf(ATOM, TIER), SEED, "AFTER: _seedDepthOf still reports the election");
         (uint256 vDepthAfter,) = registry.legDepthAt(ATOM, TIER, registry.potUsable(), registry.biddingEscrowTotalOf());
-        assertEq(vDepthAfter, 0, "AFTER: legDepthAt - the number read during a fill - is 0");
+        assertEq(vDepthAfter, SEED, "AFTER: legDepthAt - the number read during a fill - is unchanged");
         (uint256 vSupplyAfter,) = registry.legSupply(ATOM, 3, registry.potUsable(), registry.biddingEscrowTotalOf());
-        assertEq(vSupplyAfter, 0, "AFTER: legSupply is 0 across every tier of the asset");
-        assertEq(q.virtualDepthAt(ATOM, TIER), 0, "AFTER: the queue no longer believes the backstop");
-        assertEq(q.virtualBidSupply(ATOM), 0, "AFTER: and not at any other premium either");
+        assertEq(vSupplyAfter, SEED, "AFTER: legSupply still reports the backstop across the asset's tiers");
+        assertEq(q.virtualDepthAt(ATOM, TIER), SEED, "AFTER: the queue still believes the backstop");
+        assertEq(q.virtualBidSupply(ATOM), SEED, "AFTER: and at the premium the depositor elected");
 
-        // The depositor's own bid record is untouched — the capital is still
-        // committed and still believed BY THE LEG BOOK; only the shared seed
-        // ledger was knocked out, and `_legDepth` takes the `min` of the two.
+        // The depositor's own bid record is untouched — and now it AGREES with
+        // the shared seed ledger, which is what `_legDepth`'s `min` of the two
+        // was silently hiding when the seed was knocked out.
         (, uint256 liveBid) = q.virtualBidOf(ATOM, TIER, ALICE, true, WETH);
-        assertEq(liveBid, SEED, "the depositor still believes they are bidding - nothing warned them");
+        assertEq(liveBid, SEED, "the depositor's bid record matches the depth actually advertised");
 
-        // --- DURABILITY. `reelect` is the documented un-pause and it cannot run.
+        // --- DURABILITY, INVERTED. `reelect` was the documented un-pause that
+        //     could not run while the slot was full. It is now itself gated, and
+        //     there is nothing to un-pause: from the wired liquidator it refuses
+        //     with `LegNotPaused`, not `NoRoom`.
         vm.prank(ATTACKER);
-        vm.expectRevert(LqProfileRegistry.NoRoom.selector);
+        vm.expectRevert(LqProfileRegistry.NotLiquidator.selector);
         registry.reelect(seedId, ATOM);
         vm.prank(ALICE);
-        vm.expectRevert(LqProfileRegistry.NoRoom.selector);
+        vm.expectRevert(LqProfileRegistry.NotLiquidator.selector);
+        registry.reelect(seedId, ATOM);
+        vm.prank(address(q));
+        vm.expectRevert(LqProfileRegistry.LegNotPaused.selector);
         registry.reelect(seedId, ATOM);
 
-        // --- And topping the election UP does not restore it: `_seedVirtual`'s
-        //     idp != 0 branch grows `principal` but only patches
-        //     `slotProfileTotal` `if (legActive[...])` (`:497-500`), and never
-        //     re-places the leg.
+        // --- And topping the election UP now GROWS the depth, because
+        //     `_seedVirtual`'s idp != 0 branch patches `slotProfileTotal`
+        //     `if (legActive[...])` — which is true.
         _enter(ALICE, WETH, true, 2 * SEED);
         vm.prank(ALICE);
         tr.toggleLqBid(WETH, true, ATOM, TIER, SEED);
-        assertFalse(_seedLegActive(seedId), "PERMANENT: a fresh election does not re-seat the leg");
-        assertEq(registry.seedDepthOf(ATOM, TIER), 0, "PERMANENT: depth stays 0 after a top-up");
-        assertEq(q.virtualDepthAt(ATOM, TIER), 0, "PERMANENT: the queue still sees nothing");
+        assertTrue(_seedLegActive(seedId), "the leg is still seated after a top-up");
+        assertEq(registry.seedDepthOf(ATOM, TIER), 2 * SEED, "the top-up GREW the live seed depth");
+        assertGt(q.virtualDepthAt(ATOM, TIER), SEED, "and the queue sees the larger backstop");
     }
 }
 
 /// @notice Cases 3 and 4 of the SCA-L11 sweep: the real liquidation-time
-///         consequence of the eviction, in both the "seed already live" and
-///         "slot pre-filled first" orderings.
+///         consequence, in both the "seed already live" and "slot pre-filled
+///         first" orderings. Both orderings now end with the backstop intact.
 contract N12LqProfileSeedEviction_ConsequenceTest is N12LqProfileSeedEvictionBase {
     // =================================================================
-    // 3. THE CONSEQUENCE — a real liquidation loses the backstop
+    // 3. THE CONSEQUENCE — a real liquidation KEEPS the backstop
     // =================================================================
 
-    /// @notice The number that matters to us. Same fixture as the control, same
-    ///         liquidation, same collateral — but the slot was spammed first.
-    ///         `LiqQueue.liquidate` gives the VIRT leg a zero pro-rata share
-    ///         (`LqProfileRegistry.legConsume` computes `vPart` from
-    ///         `_legDepth`, `:1482-1489`), so the walk consumes ONLY the
-    ///         ordinary escrowed bid and the transmuter's pot is never drawn.
-    ///         Delta vs the control: `SEED` of liquidation capacity, gone.
-    function test_SCA_L11_liquidationLosesTheTransmuterBackstop() public {
+    /// @notice The number that matters to us, now measured on the fixed tree.
+    ///         Same fixture as the control, same liquidation, same collateral,
+    ///         and the slot is still spammed first — the spam is simply
+    ///         refused. `LiqQueue.liquidate` therefore gives the VIRT leg its
+    ///         FULL pro-rata share (`LqProfileRegistry.legConsume` computes
+    ///         `vPart` from `_legDepth`), the walk consumes the escrowed bid
+    ///         AND the seed, and the transmuter's pot really is drawn.
+    ///         Delta vs the PoC: `SEED` of liquidation capacity, recovered.
+    function test_SCA_L11_gated_liquidationStillDrawsTheTransmuterBackstop() public {
         _fatPot();
         _enter(ALICE, WETH, true, 2 * SEED);
         _productionSeed(SEED);
@@ -465,80 +514,99 @@ contract N12LqProfileSeedEviction_ConsequenceTest is N12LqProfileSeedEvictionBas
 
         _spamSlotToCapacity(registry.C());
 
+        // The spam is REFUSED, so the depositor's VIRT leg is still seated and
+        // still the only one in the book. This is the eviction assertion; it is
+        // taken BEFORE the walk because the walk legitimately closes the leg.
+        assertEq(registry.legBidCount(ATOM, TIER, false), 1, "the VIRT leg book still holds the depositor's bid");
+
         uint256 stakeBefore = tr.userStakeCdt(ALICE, WETH, true);
         uint256 potBefore = cdt.balanceOf(address(tr));
 
-        // Ask for the SAME total the control test consumed in full. With the
-        // seed evicted, `q.totalBidSupply(ATOM)` is now only the escrowed bid
-        // (SEED's leg supply is 0), so `_walk` sizes `sentAmount` down to
-        // `ESCROWED` — exactly as `LiquidationEngine` would, since it never
-        // seizes more collateral than the queue can actually consume.
+        // Ask for the SAME total the control test consumed in full. The seed
+        // survived, so `q.totalBidSupply(ATOM)` is `ESCROWED + SEED` again and
+        // `_walk` sends the whole amount — exactly as `LiquidationEngine`
+        // would, since it sizes what it seizes off the queue's supply.
         (uint256 sold, uint256 received) = _walk(ESCROWED + SEED);
 
-        assertEq(received, ESCROWED, "ONLY the ordinary escrowed bid was consumed");
-        assertEq(
-            sold,
-            ESCROWED,
-            "collateral sold is capped to what the CDT actually bought - NOT the full ESCROWED + SEED request"
-        );
-        assertEq(
-            tr.userStakeCdt(ALICE, WETH, true), stakeBefore, "the transmuter backstop was never drawn"
-        );
-        assertEq(cdt.balanceOf(address(tr)), potBefore, "not one wei left the pot");
+        assertApproxEqAbs(received, ESCROWED + SEED, 2, "the escrowed bid AND the backstop were consumed");
+        assertApproxEqAbs(sold, ESCROWED + SEED, 2, "collateral sold matches the CDT actually consumed 1:1");
+        assertLt(tr.userStakeCdt(ALICE, WETH, true), stakeBefore, "the transmuter backstop really was drawn");
+        assertLt(cdt.balanceOf(address(tr)), potBefore, "and real CDT left the pot to honour it");
 
-        // The fake profiles won nothing: they are not in the leg book, so this
-        // is an AVAILABILITY defect, not an extraction one.
-        assertEq(registry.legBidCount(ATOM, TIER, false), 1, "the spam never entered the VIRT leg book");
-        assertEq(registry.legBidCount(ATOM, TIER, true), 0, "nor the PHY leg book");
+        // Nothing the attacker did is anywhere in the system: no profile was
+        // created at all, so there is no fake cohort to be absent from the leg
+        // book. The seed is the registry's ONLY profile.
+        assertEq(registry.profileCount(), 1, "the registry's only profile is the production seed");
+        // And AFTER the walk it is gone, because it was drawn to zero, not
+        // evicted: `_fillLeg` shaves every bid in the slot pro-rata
+        // (`contracts/LqProfileRegistry.sol:1673`) and `legCredit` pops a bid
+        // the moment its amount reaches 0 (`:1752`). A fully consumed backstop
+        // closing its own leg is the designed end state.
+        assertEq(registry.legBidCount(ATOM, TIER, false), 0, "the depositor's bid closed because it was FILLED");
+        assertEq(registry.legBidCount(ATOM, TIER, true), 0, "and the PHY leg book is untouched");
         assertEq(atomTok.balanceOf(ATTACKER), 0, "the attacker was paid no collateral");
         assertEq(cdt.balanceOf(ATTACKER), 0, "and no CDT");
     }
 
     // =================================================================
-    // 4. THE OTHER DIRECTION — pre-fill the slot, the seed is DOA
+    // 4. THE OTHER DIRECTION — pre-fill the slot FIRST
     // =================================================================
 
-    /// @notice The attack does not need to race a live seed. Fill the slot to
-    ///         `C` FIRST and the production seed created afterwards never
-    ///         activates at all: `_placeSeedLeg`'s full-slot branch sets
-    ///         `legActive[id][asset] = false` when the seed cannot out-size the
-    ///         smallest incumbent (`contracts/LqProfileRegistry.sol:526-533`).
-    ///         The depositor's `toggleLqBid` SUCCEEDS and emits — nothing tells
-    ///         them their bid is inert.
-    function test_SCA_L11_preFilledSlot_newSeedIsBornPaused() public {
+    /// @notice Same subject as the PoC's ordering case: the attack did not need
+    ///         to race a live seed — filling the slot to `C` FIRST made the
+    ///         production seed born paused, because `_placeSeedLeg`'s full-slot
+    ///         branch sets `legActive[id][asset] = false` when the seed cannot
+    ///         out-size the smallest incumbent, and `toggleLqBid` succeeded and
+    ///         emitted with nothing telling the depositor their bid was inert.
+    ///
+    ///         The pre-fill is now refused, so the slot is EMPTY when the seed
+    ///         arrives and `_placeSeedLeg` takes its `reg.length < C` free
+    ///         branch. This is the ordering that proves the fix is structural
+    ///         rather than a race the attacker merely lost: with the five
+    ///         entrypoints gated, `_placeSeedLeg` is the sole writer of
+    ///         `slotRegistry` and the full-slot branch is unreachable.
+    function test_SCA_L11_gated_preFillIsRefused_newSeedIsBornActive() public {
         _fatPot();
         _spamSlotToCapacity(registry.C());
-        assertEq(registry.slotRegistryLength(ATOM, TIER), registry.C(), "slot pre-filled to C");
+        assertEq(registry.slotRegistryLength(ATOM, TIER), 0, "the slot could not be pre-filled at all");
 
         _enter(ALICE, WETH, true, SEED);
-        uint256 seedId = _productionSeed(SEED); // succeeds, silently inert
+        uint256 seedId = _productionSeed(SEED);
 
-        assertFalse(_seedLegActive(seedId), "the seed leg was born paused");
-        assertEq(registry.seedDepthOf(ATOM, TIER), 0, "zero depth from birth");
-        assertEq(q.virtualDepthAt(ATOM, TIER), 0, "the queue never sees the backstop");
+        assertEq(registry.slotRegistryLength(ATOM, TIER), 1, "the seed took the free seat");
+        assertTrue(_seedLegActive(seedId), "the seed leg was born ACTIVE");
+        assertEq(registry.seedDepthOf(ATOM, TIER), SEED, "full depth from birth");
+        assertEq(q.virtualDepthAt(ATOM, TIER), SEED, "the queue sees the backstop");
         (, uint256 liveBid) = q.virtualBidOf(ATOM, TIER, ALICE, true, WETH);
-        assertEq(liveBid, SEED, "but the depositor's bid record says they are bidding SEED");
+        assertEq(liveBid, SEED, "and the depositor's bid record agrees with it");
 
+        // `reelect` is gated too, and there is nothing paused to re-elect.
         vm.prank(ALICE);
-        vm.expectRevert(LqProfileRegistry.NoRoom.selector);
+        vm.expectRevert(LqProfileRegistry.NotLiquidator.selector);
+        registry.reelect(seedId, ATOM);
+        vm.prank(address(q));
+        vm.expectRevert(LqProfileRegistry.LegNotPaused.selector);
         registry.reelect(seedId, ATOM);
     }
 }
 
-/// @notice Cases 5 and 6 of the SCA-L11 sweep: the N10 cost bound (the attack
-///         pulls no token) and completeness across the other ungated
-///         entrypoints the sweep named.
+/// @notice Cases 5 and 6 of the SCA-L11 sweep, inverted: the N10 cost bound
+///         (the attack pulled no token, and now writes no state either) and
+///         completeness across the whole five-function set the sweep named.
 contract N12LqProfileSeedEviction_CostTest is N12LqProfileSeedEvictionBase {
     // =================================================================
     // 5. THE COST SIDE OF THE N10 LINE
     // =================================================================
 
-    /// @notice N10 cost bound, pinned rather than argued. The attacker declares
+    /// @notice Same subject as the PoC: what does the attack cost, and what does
+    ///         it buy? It still costs only gas — the fix deliberately does NOT
+    ///         make these functions pull a token, so the unfunded-ledger
+    ///         property is unchanged and the caller gate is doing all the work.
+    ///         What changed is what it BUYS: nothing. The attacker declares
     ///         32 x `FAKE` (> 32,000e18) of principal while holding ZERO CDT and
-    ///         granting ZERO allowance: `registerProfile` never calls
-    ///         `transferFrom` — the file's only `IERC20` use is the pot READ.
-    ///         The attack's whole price is gas.
-    function test_SCA_L11_theAttackIsFree_noTokenIsEverPulled() public {
+    ///         granting ZERO allowance, and every call reverts before it can
+    ///         write a seat or a wei of declared depth.
+    function test_SCA_L11_gatedSurface_theAttackNowReverts_andNothingIsWritten() public {
         assertEq(cdt.balanceOf(ATTACKER), 0, "attacker starts with nothing");
         assertEq(cdt.allowance(ATTACKER, address(registry)), 0, "and approves nothing");
 
@@ -546,16 +614,20 @@ contract N12LqProfileSeedEviction_CostTest is N12LqProfileSeedEvictionBase {
 
         assertEq(cdt.balanceOf(ATTACKER), 0, "attacker still holds nothing");
         assertEq(cdt.balanceOf(address(registry)), 0, "the registry holds no CDT either");
-        assertEq(registry.slotRegistryLength(ATOM, TIER), registry.C(), "yet the slot is fully occupied");
-        assertGe(registry.slotProfileTotalOf(ATOM, TIER), 32 * FAKE, "with >32,000e18 of declared, unfunded depth");
+        assertEq(registry.slotRegistryLength(ATOM, TIER), 0, "and the slot is EMPTY - not one seat was taken");
+        assertEq(registry.slotProfileTotalOf(ATOM, TIER), 0, "not one wei of declared, unfunded depth was written");
+        assertEq(registry.profileCount(), 0, "no profile was created at all");
     }
 
-    /// @notice Completeness on the ungated set the sweep named: the other four
-    ///         entrypoints are reachable by the same nobody-address and also pull
-    ///         no token (`deposit :378`, `seedNative :411`, `fundPot :424`,
-    ///         `reelect :691`). `reelect` is included in the eviction tests
-    ///         above; the three value-shaped ones are pinned here.
-    function test_SCA_L11_theOtherUngatedEntrypointsAreOpenToo() public {
+    /// @notice Completeness on the set the sweep named: all five entrypoints,
+    ///         including the three value-shaped ones (`deposit`, `seedNative`,
+    ///         `fundPot`) and `reelect`, refuse the same nobody-address.
+    ///
+    ///         `deposit` and `reelect` are called on a profile id that does not
+    ///         exist. That is deliberate: a modifier runs BEFORE the body, so
+    ///         `NotLiquidator` rather than `UnknownProfile` is the proof that
+    ///         the gate — not an incidental precondition — is what refused.
+    function test_SCA_L11_gated_theOtherEntrypointsAreClosedToo() public {
         _fatPot(); // so the external pot ceiling below is a NON-ZERO number
 
         bytes32[] memory assets = new bytes32[](1);
@@ -563,31 +635,44 @@ contract N12LqProfileSeedEviction_CostTest is N12LqProfileSeedEvictionBase {
         assets[0] = ATOM;
         tiers[0] = TIER;
 
-        vm.startPrank(ATTACKER);
-        uint256 id = registry.registerProfile(assets, tiers, 0, FAKE);
-        registry.deposit(id, FAKE); // tops up a profile it does not own
-        registry.seedNative(ATOM, TIER, FAKE); // self-declared native depth
-        registry.fundPot(FAKE); // self-declared internal pot
-        vm.stopPrank();
+        vm.prank(ATTACKER);
+        vm.expectRevert(LqProfileRegistry.NotLiquidator.selector);
+        registry.registerProfile(assets, tiers, 0, FAKE);
+
+        vm.prank(ATTACKER);
+        vm.expectRevert(LqProfileRegistry.NotLiquidator.selector);
+        registry.deposit(0, FAKE); // gate precedes the UnknownProfile check
+
+        vm.prank(ATTACKER);
+        vm.expectRevert(LqProfileRegistry.NotLiquidator.selector);
+        registry.seedNative(ATOM, TIER, FAKE);
+
+        vm.prank(ATTACKER);
+        vm.expectRevert(LqProfileRegistry.NotLiquidator.selector);
+        registry.fundPot(FAKE);
+
+        vm.prank(ATTACKER);
+        vm.expectRevert(LqProfileRegistry.NotLiquidator.selector);
+        registry.reelect(0, ATOM); // gate precedes the UnknownProfile check
 
         assertEq(cdt.balanceOf(ATTACKER), 0, "not one wei was pulled by any of them");
-        assertEq(registry.nativeTotalOf(ATOM, TIER), FAKE, "seedNative wrote unfunded native depth");
-        assertEq(registry.pot(), FAKE, "fundPot wrote unfunded internal pot");
-        // The internal pot is inert in production: `initialize(tranchePotAdapter)`
-        // put the registry in F1 EXTERNAL-pot mode, so `_potUsable` reads the
-        // adapter, not `pot` (`contracts/LqProfileRegistry.sol:1700-1714`).
+        assertEq(registry.profileCount(), 0, "registerProfile wrote no profile");
+        assertEq(registry.nativeTotalOf(ATOM, TIER), 0, "seedNative wrote NO unfunded native depth");
+        assertEq(registry.pot(), 0, "fundPot wrote NO unfunded internal pot");
+        assertEq(registry.physIn(), 0, "and the physical in-flow ledger never moved");
+
+        // The internal pot is inert in production either way:
+        // `initialize(tranchePotAdapter)` put the registry in F1 EXTERNAL-pot
+        // mode, so `_potUsable` reads the adapter, not `pot`. The PoC form of
+        // this test proved that a FAKE internal pot could not inflate the fill
+        // ceiling; the stronger statement now available is that no fake
+        // internal pot can exist at all, while the ceiling is still the real
+        // transmuter pot.
         assertEq(
             registry.potUsable(),
             (adapter.usableCdt() * registry.USABLE_NUM()) / registry.USABLE_DEN(),
             "external-pot mode: the ceiling is the REAL transmuter pot"
         );
-        // Not just `!=` (which would also pass at 0): the real, adapter-backed
-        // ceiling must be strictly BELOW what the fake internal `pot` would
-        // yield (FAKE * 80% = 800e18, far above anything `_fatPot()` can back).
-        assertLt(
-            registry.potUsable(),
-            (registry.pot() * registry.USABLE_NUM()) / registry.USABLE_DEN(),
-            "the fake internal pot does NOT inflate the fill ceiling"
-        );
+        assertGt(registry.potUsable(), 0, "and it is a live, non-zero number - not a vacuous 0 == 0");
     }
 }
